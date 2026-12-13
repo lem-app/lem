@@ -148,11 +148,11 @@ CREATE TABLE machines (
 	enrolled_at             INTEGER NOT NULL,
 	revoked_at              INTEGER
 ) STRICT;
--- ADR-0002 §6: the unique index on Machine.pub is the second guard on confirm.
+-- The unique index on a machine's public key is the second guard on confirm.
 CREATE UNIQUE INDEX machines_public_key ON machines (public_key);
 CREATE INDEX machines_tenant ON machines (tenant_id);
 
--- Every key any machine ever held (§3): a recorded key is never admitted again.
+-- Every key any machine ever held: a recorded key is never admitted again.
 CREATE TABLE machine_keys (
 	public_key  BLOB PRIMARY KEY CHECK (length(public_key) = 32),
 	machine_id  TEXT NOT NULL REFERENCES machines (id),
@@ -177,7 +177,7 @@ CREATE TABLE audit_events (
 ) STRICT;
 CREATE INDEX audit_events_tenant ON audit_events (tenant_id, id);
 
--- Metadata only: the private key lives in a file (ADR-0002 §3, Q5).
+-- Metadata only: the private key lives in a file.
 CREATE TABLE signing_keys (
 	kid          TEXT PRIMARY KEY,
 	public_key   BLOB NOT NULL UNIQUE CHECK (length(public_key) = 32),
@@ -193,11 +193,10 @@ ALTER TABLE enrollments ADD COLUMN hint_agent_version TEXT NOT NULL DEFAULT '';
 	{3, "live side: presence and the inventory cache", `
 ALTER TABLE machines ADD COLUMN last_seen_at INTEGER;
 
--- ADR-0004 §8: the control plane's view of a machine, fed by inventory
--- snapshots. resources holds the snapshot's items exactly as the wire
--- contract admitted them (its allowlist: no cwd, argv, paths or bytes);
--- unknown holds the refs that vanished across a state_id change, until
--- dismissed.
+-- The control plane's view of a machine, fed by inventory snapshots.
+-- resources holds the snapshot's items exactly as the wire contract admitted
+-- them (its allowlist: no cwd, argv, paths or bytes); unknown holds the refs
+-- that vanished across a state_id change, until dismissed.
 CREATE TABLE inventories (
 	machine_id TEXT PRIMARY KEY REFERENCES machines (id),
 	state_id   TEXT NOT NULL,
@@ -208,34 +207,34 @@ CREATE TABLE inventories (
 ) STRICT;
 `, "615df7baa3f68404e7ef0c7b4357b4407a10a75b1b075f73885a73b2c5beaa1d"},
 	{4, "sessions: the last callback's time, and where and in what the session was signed in", `
--- ADR-0007 §3.3: re-authentication freshness is the time of the session's
--- last successful callback (its sign-in or a later step-up), not the
--- provider's auth_time. Every existing session gets an explicit value: its
--- sign-in time, which is no later than its last callback, so no session
--- becomes fresher than it was. The default 0 (1970) is never fresh.
+-- Re-authentication freshness is the time of the session's last successful
+-- callback (its sign-in or a later step-up), not the provider's auth_time.
+-- Every existing session gets an explicit value: its sign-in time, which is
+-- no later than its last callback, so no session becomes fresher than it was.
+-- The default 0 (1970) is never fresh.
 ALTER TABLE sessions ADD COLUMN last_auth_at INTEGER NOT NULL DEFAULT 0;
 UPDATE sessions SET last_auth_at = created_at;
--- ADR-0007 §3.4's list of recent sign-ins: the network the sign-in came
--- from (IPv4 /24 or IPv6 /48, never the address) and a browser and OS
--- summary from a fixed vocabulary (never the User-Agent). Unknown for
--- sessions made before this step.
+-- For the list of recent sign-ins: the network the sign-in came from (IPv4
+-- /24 or IPv6 /48, never the address) and a browser and OS summary from a
+-- fixed vocabulary (never the User-Agent). Unknown for sessions made before
+-- this step.
 ALTER TABLE sessions ADD COLUMN created_network TEXT NOT NULL DEFAULT '';
 ALTER TABLE sessions ADD COLUMN created_agent TEXT NOT NULL DEFAULT '';
 `, "b839a0d500c41e35c5750e90ef4d06d43db14e6d92b070fa6723ad582c829647"},
 	{5, "audit: events of a tenant by type and time", `
--- ADR-0007 §3.4's notices read a tenant's machine.enrolled events of the
--- last 14 days on every /v1/me, and the approval and re-key events of
--- each: by (tenant_id, type, at), so the read is bounded by the window.
+-- The machine notices read a tenant's machine.enrolled events of the last 14
+-- days on every /v1/me, and the approval and re-key events of each: by
+-- (tenant_id, type, at), so the read is bounded by the window.
 CREATE INDEX audit_events_tenant_type_at ON audit_events (tenant_id, type, at);
 `, "de06d0834eb8dc6a4b55b76502478b903a02c0c68842413cb4a83841c97f4e1b"},
 	{6, "the sign-up allowlist", `
--- ADR-0006 §7.2 (R-2), amended by ADR-0007 §3.1: who may sign up. An entry
--- names its provider by issuer URL, the iss of the identities it admits (a
--- slug is configuration and can be renamed). An (iss, sub) entry has its
--- subject from the start. An email entry has a lower-case address and no
--- subject until its first match, when a conditional update binds it to that
--- identity; from then on only that (iss, sub) matches it, whatever email the
--- provider asserts later. Emails are never used to link accounts.
+-- Who may sign up. An entry names its provider by issuer URL, the iss of the
+-- identities it admits (a slug is configuration and can be renamed). An (iss,
+-- sub) entry has its subject from the start. An email entry has a lower-case
+-- address and no subject until its first match, when a conditional update
+-- binds it to that identity; from then on only that (iss, sub) matches it,
+-- whatever email the provider asserts later. Emails are never used to link
+-- accounts.
 CREATE TABLE allowlist (
 	id         TEXT PRIMARY KEY,
 	issuer     TEXT NOT NULL,
@@ -254,9 +253,9 @@ ALTER TABLE audit_events ADD COLUMN allowlist_id TEXT;
 CREATE INDEX audit_events_type ON audit_events (type, id);
 `, "638229a47607d31a3fe2fe01526020e30dedb1b22b59ca23ca179bf01b96a3d9"},
 	{7, "the relay allowance: handles, monthly usage, meter reports", `
--- ADR-0006 Appendix C (R-8). relay_handles maps a relay handle, the
--- pseudonym in a TURN username, back to its user; written at every mint, so
--- the meter's reports, which know handles only, are charged to users.
+-- relay_handles maps a relay handle, the pseudonym in a TURN username, back
+-- to its user; written at every mint, so the meter's reports, which know
+-- handles only, are charged to users.
 CREATE TABLE relay_handles (
 	handle  TEXT PRIMARY KEY CHECK (length(handle) = 16),
 	user_id TEXT NOT NULL REFERENCES users (id)
@@ -279,22 +278,21 @@ CREATE TABLE relay_meter (
 ) STRICT;
 `, "4ea32f66b98135fff96862d82e70483ff0ddbd5f2aa409cdd473e9ddfa1ceaed"},
 	{8, "users: machine notices acknowledged", `
--- ADR-0007 §3.4: the machine-notices banner shows the tenant's machines
--- added or re-keyed after this cursor only: the id of the newest
--- machine.enrolled audit event the user acknowledged ("Dismiss"). Audit
--- ids only grow (AUTOINCREMENT), so two confirmations in one second are
--- told apart, and every later one shows; 0 (never) shows every notice.
+-- The machine-notices banner shows the tenant's machines added or re-keyed
+-- after this cursor only: the id of the newest machine.enrolled audit event
+-- the user acknowledged ("Dismiss"). Audit ids only grow (AUTOINCREMENT), so
+-- two confirmations in one second are told apart, and every later one shows;
+-- 0 (never) shows every notice.
 ALTER TABLE users ADD COLUMN notices_seen_id INTEGER NOT NULL DEFAULT 0;
 `, "0ab3d1c34d6cc2467728514cbc5ccceb01f1f78102fc7fc6ba7b9af2e774bb30"},
 	{9, "workspaces: one document per user", `
--- The dashboard's workspace (docs/design/dashboard-workspace.md §4), the
--- same on every device: the tabs (each its own ID, a machine ID, a kind and
--- a resource ID; no names), the layout, the tab in each pane and the pane
--- in focus, as the canonical JSON of workspace_state (wire schema),
--- checked before it is stored. revision counts the user's writes; a write
--- names the revision it read, and is stored only if that is still current.
--- Additive: an older binary refuses this schema (ErrNewerSchema) rather
--- than ignoring it.
+-- The dashboard's workspace, the same on every device: the tabs (each its own
+-- ID, a machine ID, a kind and a resource ID; no names), the layout, the tab
+-- in each pane and the pane in focus, as the canonical JSON of
+-- workspace_state (wire schema), checked before it is stored. revision counts
+-- the user's writes; a write names the revision it read, and is stored only
+-- if that is still current. Additive: an older binary refuses this schema
+-- (ErrNewerSchema) rather than ignoring it.
 CREATE TABLE workspaces (
 	user_id    TEXT PRIMARY KEY REFERENCES users (id),
 	revision   INTEGER NOT NULL CHECK (revision >= 1),
@@ -304,11 +302,10 @@ CREATE TABLE workspaces (
 `, "4f5f5f2cfe22b8bc521641d634cb1250f01d76ffdfcdaad640a12ac43d5960b4"},
 	{10, "machines: the agent version of the last hello", `
 -- The agent_version of the machine's most recent hello (the wire contract's
--- printable64, checked on intake): display text for the dashboard, kept so
--- an offline machine still shows it. Empty until the machine's agent says
--- hello after this step, and again after a re-key until the new key's agent
--- does. Shown, never acted on: updating stays the owner's lem update
--- (ADR-0005 §8.5).
+-- printable64, checked on intake): display text for the dashboard, kept so an
+-- offline machine still shows it. Empty until the machine's agent says hello
+-- after this step, and again after a re-key until the new key's agent does.
+-- Shown, never acted on: updating stays the owner's lem update.
 ALTER TABLE machines ADD COLUMN agent_version TEXT NOT NULL DEFAULT '';
 `, "ac270d803d0ab3f1d6e668c6ba8cd91fdc0d9a82424655b0e0469b6a14d1b360"},
 	{11, "audit_events: the machine's alias at the event", `
@@ -334,23 +331,22 @@ UPDATE audit_events SET alias = (SELECT m.alias FROM machines m WHERE m.id = aud
 	WHERE type IN ('machine.enrolled', 'machine.key_replaced') AND machine_id IS NOT NULL;
 `, "bf7d16ebb393dd2c8b35bd2bc8103dc40c7871ecba84d575c03222d91059e182"},
 	{12, "the engine: columns and audit reason renamed from agent", `
--- The software on a machine is Lem Engine (v0.1.4); "agent" was its earlier
--- name. Steps 9 and 10 keep it, as every applied step stays byte for byte.
--- RENAME COLUMN keeps each value, type, default and NOT NULL as it is, and
--- no index, view or trigger names these columns, so no existing row can
--- make it fail. The engine's refusal of its approver was audited with the
--- reason 'agent_rejected'; those rows get the code the CP writes from now
--- on, so that one event has one name. Nothing else in the row changes.
+-- The software on a machine is Lem Engine; "agent" was its earlier name.
+-- Steps 9 and 10 keep it, as an applied step's statements never change.
+-- RENAME COLUMN keeps each value, type, default and NOT NULL as it is, and no
+-- index, view or trigger names these columns, so no existing row can make it
+-- fail. The engine's refusal of its approver was audited with the reason
+-- 'agent_rejected'; those rows get the code the CP writes from now on, so
+-- that one event has one name. Nothing else in the row changes.
 ALTER TABLE machines RENAME COLUMN agent_version TO engine_version;
 ALTER TABLE enrollments RENAME COLUMN hint_agent_version TO hint_engine_version;
 UPDATE audit_events SET reason = 'engine_rejected' WHERE type = 'enrollment.denied' AND reason = 'agent_rejected';
 `, "625fbc8e54fb8ed74a0dff49a26fd2d7bf74f7355c4aae0d6e72c2c24b9ca6cf"},
 	{13, "entitlements and abuse reports: users.plan, entitlement_overrides, reports", `
--- ADR-0011 §10.3, step 1 of its §20: entitlements without billing. Every
--- user has a plan; 'free' is the only one the code knows, and a plan it
--- does not know gets the free plan's limits. Existing users get 'free':
--- the limits they have today. Only adds a column with a default and two
--- tables, so no existing row can make it fail.
+-- Entitlements without billing. Every user has a plan; 'free' is the only one
+-- the code knows, and a plan it does not know gets the free plan's limits.
+-- Existing users get 'free': the limits they have today. Only adds a column
+-- with a default and two tables, so no existing row can make it fail.
 ALTER TABLE users ADD COLUMN plan TEXT NOT NULL DEFAULT 'free';
 -- One limit changed for one user by the operator (lem-control admin
 -- entitle): the limit's key, its value (-1 is unlimited), when and why.
@@ -364,14 +360,13 @@ CREATE TABLE entitlement_overrides (
 	note    TEXT NOT NULL,
 	PRIMARY KEY (user_id, key)
 ) STRICT;
--- ADR-0010 §9, ADR-0011 §12.3: abuse reports, one table for shares and
--- publications, read with lem-control admin reports. The reporter is a
--- user, or NULL for an anonymous visitor; the subject is a user, a grant
--- or both (a grant's ID as text: grants have no table yet). The reason is
--- a category the code checks (store.ReportReasons), not the table, so that
--- sharing can add categories without rebuilding a STRICT table. text is
--- the reporter's own words, kept as given (evidence) and made printable
--- where it is shown.
+-- Abuse reports, one table for shares and publications, read with lem-control
+-- admin reports. The reporter is a user, or NULL for an anonymous visitor;
+-- the subject is a user, a grant or both (a grant's ID as text: grants have
+-- no table yet). The reason is a category the code checks
+-- (store.ReportReasons), not the table, so that sharing can add categories
+-- without rebuilding a STRICT table. text is the reporter's own words, kept
+-- as given (evidence) and made printable where it is shown.
 CREATE TABLE reports (
 	id               TEXT PRIMARY KEY,
 	created_at       INTEGER NOT NULL,
@@ -384,19 +379,18 @@ CREATE TABLE reports (
 ) STRICT;
 `, "53258596c19f0ba508791697ddb3dda9954a03567f86d7dd24ce1e8f73328ac7"},
 	{14, "sharing: shares, the audit's grant columns, a report's legal hold", `
--- ADR-0010 §5.2, phase 1: one terminal shared with one Lem user. A row is
--- an invitation and, once the owner confirms it and the engine holds the
--- grant, the CP's mirror of that grant, then its history. The engine's
--- own list is the authority (ADR-0010 §6.1); the CP removes from it
--- (policy.revoke grants), and revoke_pending marks a grant the CP ended
--- that the engine has not yet confirmed gone. Times are Unix seconds, as
--- elsewhere. The link token is 32 random bytes kept only as its SHA-256
--- hash, NULL once the invitation leaves 'invited' (a spent link resolves
--- nothing). invite_email is the lower-cased address an invitation is
--- bound to, NULL for a link-only one, and NULL again 30 days after the
--- share ended (ADR-0010 §9). lifetime is the grant's life in seconds once
--- confirmed; not_after is set when it is. Only adds tables, columns with
--- defaults and indexes, so no existing row can make it fail.
+-- One terminal shared with one Lem user. A row is an invitation and, once the
+-- owner confirms it and the engine holds the grant, the CP's mirror of that
+-- grant, then its history. The engine's own list is the authority; the CP
+-- removes from it (policy.revoke grants), and revoke_pending marks a grant
+-- the CP ended that the engine has not yet confirmed gone. Times are Unix
+-- seconds, as elsewhere. The link token is 32 random bytes kept only as its
+-- SHA-256 hash, NULL once the invitation leaves 'invited' (a spent link
+-- resolves nothing). invite_email is the lower-cased address an invitation is
+-- bound to, NULL for a link-only one, and NULL again 30 days after the share
+-- ended. lifetime is the grant's life in seconds once confirmed; not_after is
+-- set when it is. Only adds tables, columns with defaults and indexes, so no
+-- existing row can make it fail.
 CREATE TABLE shares (
 	id                TEXT PRIMARY KEY,
 	owner_user_id     TEXT NOT NULL REFERENCES users (id),
@@ -439,23 +433,23 @@ CREATE INDEX shares_invites_due ON shares (invite_expires_at) WHERE state IN ('i
 CREATE INDEX shares_active_due ON shares (not_after) WHERE state = 'active';
 CREATE INDEX shares_revoke_pending ON shares (machine_id) WHERE revoke_pending = 1;
 CREATE INDEX shares_ended_email ON shares (ended_at) WHERE invite_email IS NOT NULL;
--- ADR-0010 §8.5: the share events name the grant, its grantee (a Lem
--- user) and its resource. Identifiers only (the audit package checks
--- them); NULL on every other event.
+-- The share events name the grant, its grantee (a Lem user) and its resource.
+-- Identifiers only (the audit package checks them); NULL on every other
+-- event.
 ALTER TABLE audit_events ADD COLUMN grant_id TEXT;
 ALTER TABLE audit_events ADD COLUMN grantee_user_id TEXT;
 ALTER TABLE audit_events ADD COLUMN resource_id TEXT;
 CREATE INDEX audit_events_grant ON audit_events (grant_id, id) WHERE grant_id IS NOT NULL;
--- ADR-0011 §12.5: the operator's legal hold on a report. A held report is
--- never pruned, whatever its age, until the hold is lifted.
+-- The operator's legal hold on a report. A held report is never pruned,
+-- whatever its age, until the hold is lifted.
 ALTER TABLE reports ADD COLUMN held INTEGER NOT NULL DEFAULT 0 CHECK (held IN (0, 1));
 `, "0e6404cffe215e06410750a4d77292e92b954a47905cc1df04e691c91cbf7519"},
 	{15, "shares: email invitations given on acceptance, and the owner's notice of it", `
--- ADR-0010 §18 (2026-12-06): an invitation addressed to an email gives
--- access when its invitee accepts it, under the owner's session that made
--- it (signed in again just before), and only while that session is live.
--- NULL for a link-only invitation, and cleared once the share leaves
--- accepted (or with the address, whichever comes first).
+-- An invitation addressed to an email gives access when its invitee accepts
+-- it, under the owner's session that made it (signed in again just before),
+-- and only while that session is live. NULL for a link-only invitation, and
+-- cleared once the share leaves accepted (or with the address, whichever
+-- comes first).
 ALTER TABLE shares ADD COLUMN invite_sid TEXT
 	CHECK (invite_sid IS NULL OR (invite_email IS NOT NULL AND length(invite_sid) BETWEEN 1 AND 128));
 -- When a share was given on its acceptance: the owner is told (a notice
@@ -465,16 +459,15 @@ ALTER TABLE shares ADD COLUMN owner_notice_at INTEGER
 	CHECK (owner_notice_at IS NULL OR owner_notice_at > 0);
 `, "5cf2c97c623ba9aa27fecaeff03cee9f62c2501c1d3cd8ffb573debd13f8bfec"},
 	{16, "shares: apps (Can use) and a held grant", `
--- ADR-0013 §10.3: an app can be shared, with the role app.user (Can use),
--- and an active app share can be held: its engine reports that a program
--- other than the one pinned for guests serves the app's port (§5.2). SQLite
--- cannot change a CHECK, so the table is rebuilt in this one transaction:
--- the same columns in the same order, with the same constraints but for
--- the resource kind and the role, which go together, plus held. Every row
--- is copied as it is; the old table goes and the new one takes its name;
--- its ten indexes are made again. No table, index, trigger or view refers
--- to shares (reports.subject_grant_id and audit_events.grant_id carry no
--- foreign key), so nothing else changes.
+-- An app can be shared, with the role app.user (Can use), and an active app
+-- share can be held: its engine reports that a program other than the one
+-- pinned for guests serves the app's port. SQLite cannot change a CHECK, so
+-- the table is rebuilt in this one transaction: the same columns in the same
+-- order, with the same constraints but for the resource kind and the role,
+-- which go together, plus held. Every row is copied as it is; the old table
+-- goes and the new one takes its name; its ten indexes are made again. No
+-- table, index, trigger or view refers to shares (reports.subject_grant_id
+-- and audit_events.grant_id carry no foreign key), so nothing else changes.
 CREATE TABLE shares_v16 (
 	id                TEXT PRIMARY KEY,
 	owner_user_id     TEXT NOT NULL REFERENCES users (id),
@@ -503,8 +496,8 @@ CREATE TABLE shares_v16 (
 		CHECK (invite_sid IS NULL OR (invite_email IS NOT NULL AND length(invite_sid) BETWEEN 1 AND 128)),
 	owner_notice_at   INTEGER
 		CHECK (owner_notice_at IS NULL OR owner_notice_at > 0),
-	-- An active app share's engine reports its grant held (ADR-0013 §5.2):
-	-- NULL otherwise, and cleared by every change of state.
+	-- An active app share's engine reports its grant held: NULL otherwise,
+	-- and cleared by every change of state.
 	held              TEXT CHECK (held IS NULL OR (held = 'listener_changed' AND state = 'active'
 	                                                AND resource_kind = 'app')),
 	CHECK ((resource_kind = 'terminal') = (role <> 'app.user')),
@@ -537,11 +530,11 @@ CREATE INDEX shares_revoke_pending ON shares (machine_id) WHERE revoke_pending =
 CREATE INDEX shares_ended_email ON shares (ended_at) WHERE invite_email IS NOT NULL;
 `, "304bb956ebb71e8c9dd256cb0e1e2aa3041cca502bc9b3b2fafa50a8abd194fc"},
 	{17, "tab sessions: resources in their own tab", `
--- ADR-0014 §5.1: a resource open in its own tab. One live row per parent
--- session and t host; a later open under the same parent re-keys it. The
--- row holds no secret: the current key's thumbprint (jkt) and public key
--- (0x04 || X || Y). Ended rows are kept 30 days so a tab loaded later
--- learns why; share_id is a guest's, whose copy is always off.
+-- A resource open in its own tab. One live row per parent session and t host;
+-- a later open under the same parent re-keys it. The row holds no secret: the
+-- current key's thumbprint (jkt) and public key (0x04 || X || Y). Ended rows
+-- are kept 30 days so a tab loaded later learns why; share_id is a guest's,
+-- whose copy is always off.
 CREATE TABLE tab_sessions (
 	id           TEXT PRIMARY KEY,
 	parent_sid   TEXT NOT NULL REFERENCES sessions (sid),
@@ -567,7 +560,7 @@ CREATE INDEX tab_sessions_host ON tab_sessions (host);
 CREATE INDEX tab_sessions_ended ON tab_sessions (ended_at) WHERE ended_at IS NOT NULL;
 CREATE INDEX tab_sessions_parent_ended ON tab_sessions (parent_sid) WHERE end_reason IN ('replaced', 'gone');
 -- Every key a row has held, the current one included, kept as long as the
--- row: a superseded key is answered rekeyed, never unknown (§5.2, §8).
+-- row: a superseded key is answered rekeyed, never unknown.
 CREATE TABLE tab_session_keys (
 	host           TEXT NOT NULL,
 	jkt            TEXT NOT NULL,
@@ -579,15 +572,15 @@ CREATE TABLE tab_session_keys (
 CREATE INDEX tab_session_keys_tab ON tab_session_keys (tab_session_id);
 `, "8088f9d0982198e5b76f42bfde2b48dc161d0f4ef184811dd2751362ff5a0e7a"},
 	{18, "relay: an own and a shared pool per user", `
--- ADR-0015 §8.4 (O-11): each user relays from two pools, own (connections
--- to the user's own machines) and shared (every connection through a
--- share), each with its own TURN handle and its own monthly allowance, so
--- a hostile shared app spends the shared pool only. Every handle recorded
--- before this step is an own handle (the only kind minted until now), and
--- every byte counted before it was counted to the own pool: the DEFAULT
--- and the copy say so, and the own pool's usage this month is unchanged.
--- relay_usage is rebuilt with the pool in its key (nothing references it;
--- its rows are copied whole, so none can fail a check they passed).
+-- Each user relays from two pools, own (connections to the user's own
+-- machines) and shared (every connection through a share), each with its own
+-- TURN handle and its own monthly allowance, so a hostile shared app spends
+-- the shared pool only. Every handle recorded before this step is an own
+-- handle (the only kind minted until now), and every byte counted before it
+-- was counted to the own pool: the DEFAULT and the copy say so, and the own
+-- pool's usage this month is unchanged. relay_usage is rebuilt with the pool
+-- in its key (nothing references it; its rows are copied whole, so none can
+-- fail a check they passed).
 ALTER TABLE relay_handles ADD COLUMN pool TEXT NOT NULL DEFAULT 'own' CHECK (pool IN ('own', 'shared'));
 CREATE TABLE relay_usage_pooled (
 	user_id TEXT NOT NULL REFERENCES users (id),
