@@ -114,7 +114,7 @@ secure() { # name, check, then the scenario's setup command: refused with the ch
   shift 2
   cr_base
   "$@"
-  check "SECURE: ci-reuse: $name: runs" unproven go
+  check "ci-reuse: $name: runs" unproven go
   check "ci-reuse: ... and with check:$chk taken out it would be reused" without "$chk"
 }
 CR_SUITES="runtime go bundle installer macos macos_installer"
@@ -161,15 +161,15 @@ script_change() { cr_files scripts/go-test.sh; }
 secure "a merge that changes scripts/" not-ci script_change
 cr_base
 cr_refs 101 success
-check "SECURE: ci-reuse: a run with no referenced workflows (no record of what it ran): runs" unproven go
+check "ci-reuse: a run with no referenced workflows (no record of what it ran): runs" unproven go
 cr_base
 rm "$CRF/$(fxp "repos/$CR_REPO/actions/runs/101/artifacts?per_page=100")"
-check "SECURE: ci-reuse: a run that recorded no tested tree: runs" unproven go
+check "ci-reuse: a run that recorded no tested tree: runs" unproven go
 cr_base
 cr_runs "$(cr_run 101 success "$CR_HEAD" .github/workflows/gate.yml fix/x octo/lem)"
-check "SECURE: ci-reuse: a run whose head repository is a fork: runs" unproven go
+check "ci-reuse: a run whose head repository is a fork: runs" unproven go
 cr_runs "$(cr_run 101 success "$CR_HEAD" .github/workflows/gate.yml other/branch)"
-check "SECURE: ci-reuse: a run from another head branch: runs" unproven go
+check "ci-reuse: a run from another head branch: runs" unproven go
 cr_runs "$(cr_run 101 success "$CR_OTHER")"
 check "ci-reuse: a run on an earlier head of the pull request proves nothing" unproven go
 cr_runs "$(cr_run 101 success "$CR_HEAD" .github/workflows/other.yml)"
@@ -189,7 +189,7 @@ cr_base
 cr_runs "$(cr_run 102 success)" "$(cr_run 101 success)"
 cr_refs 102 success "refs/pull/7/merge $CR_M"
 cr_jobs 102 '' 'plan;license-headers'
-check "SECURE: ci-reuse: a later bound run with no gate job is not passed over: runs" unproven go
+check "ci-reuse: a later bound run with no gate job is not passed over: runs" unproven go
 # A later run still going: its record may not be
 # written yet, so it is not passed over as unbound.
 running() { cr_runs "$(cr_run 102 '' "$CR_HEAD" .github/workflows/gate.yml fix/x "$CR_REPO" in_progress)" "$(cr_run 101 success)"; cr_refs 102 ''; }
@@ -285,22 +285,22 @@ check "full-green: every workflow's run on main green: passes" green_full
 fg_jobs "$(fg_id go.yml)" "$(fg_wf go.yml)" skipped
 check "full-green: go skipped on main, proven on its pull request: passes" green_full
 unproven_full() { FG_PROOF=false green_full; }
-check "SECURE: full-green: go skipped on main, not proven: refused" not unproven_full
+check "full-green: go skipped on main, not proven: refused" not unproven_full
 fg_jobs "$(fg_id go.yml)" "$(fg_wf go.yml)" skipped latest
 fg_jobs "$(fg_id go.yml)" "$(fg_wf go.yml);go" failure all
-check "SECURE: full-green: go skipped in a re-run, failed in an earlier attempt: refused, though proven" not green_full
+check "full-green: go skipped in a re-run, failed in an earlier attempt: refused, though proven" not green_full
 fg_base
 fg_jobs "$(fg_id e2e.yml)" "$(fg_wf e2e.yml)" skipped
-check "SECURE: full-green: e2e (never reused) skipped: refused, whatever the proof" not green_full
+check "full-green: e2e (never reused) skipped: refused, whatever the proof" not green_full
 fg_base
 fg_jobs "$(fg_id bundle.yml)" "bundle (part 1)" success
-check "SECURE: full-green: a job missing from main's run (not skipped): refused, though proven" not green_full
+check "full-green: a job missing from main's run (not skipped): refused, though proven" not green_full
 fg_base
 fx "repos/$CR_REPO/compare/main...$CR_SHA" '{"status":"ahead"}'
-check "SECURE: full-green: a commit not on main: refused" not green_full
+check "full-green: a commit not on main: refused" not green_full
 fg_base
 fx "repos/$CR_REPO/actions/runs?head_sha=$CR_SHA&per_page=100" '{"workflow_runs":[]}'
-check "SECURE: full-green: no runs on main: refused" not green_full
+check "full-green: no runs on main: refused" not green_full
 
 # A matrix skipped whole is never expanded: GitHub lists one job under the
 # unexpanded name. A main run whose runtime-e2e.yml was reused, at
@@ -315,47 +315,47 @@ fg_mskip() { # name, conclusion, [reuse job row]: runtime-e2e.yml's run is its r
 }
 fg_base
 fg_mskip "$RT_TPL" skipped
-check "SECURE: full-green: runtime-e2e.yml's matrix skipped whole (main's 648a27ba), proven on its pull request: passes" green_full
-check "SECURE: full-green: ... and not proven (ci-reuse.sh, run here): refused" not unproven_full
+check "full-green: runtime-e2e.yml's matrix skipped whole (main's 648a27ba), proven on its pull request: passes" green_full
+check "full-green: ... and not proven (ci-reuse.sh, run here): refused" not unproven_full
 fg_base
 printf '%s\tsuccess\n%s\tskipped\n' "$RT_RJ" "$RT_TPL" | fg_rows "$RT_ID" latest
 printf '%s\tsuccess\n%s\tfailure\n%s\tskipped\n' "$RT_RJ" "$RT_TPL" "$RT_TPL" | fg_rows "$RT_ID" all
-check "SECURE: full-green: the matrix skipped whole in the latest attempt, failed in an earlier one: refused, though proven" not green_full
+check "full-green: the matrix skipped whole in the latest attempt, failed in an earlier one: refused, though proven" not green_full
 for c in success failure cancelled -; do
   fg_base
   fg_mskip "$RT_TPL" "$c"
-  check "SECURE: full-green: runtime-e2e.yml's unexpanded matrix job concluding $c: refused, though proven" not green_full
+  check "full-green: runtime-e2e.yml's unexpanded matrix job concluding $c: refused, though proven" not green_full
 done
 fg_base
 { printf '%s\n' "$RT_RJ${FT}success" "$RT_TPL${FT}failure"; fg_wf runtime-e2e.yml | tr ';' '\n' | sed 's/$/\tsuccess/'; } | fg_rows "$RT_ID"
-check "SECURE: full-green: every listed job green beside its unexpanded matrix job that failed: refused" not green_full
+check "full-green: every listed job green beside its unexpanded matrix job that failed: refused" not green_full
 fg_base
 { printf '%s\n' "$RT_RJ${FT}success" "$RT_TPL${FT}skipped" "runtime-e2e (webkit 1/2)${FT}cancelled"; } | fg_rows "$RT_ID"
-check "SECURE: full-green: a matrix skipped whole beside one of its jobs cancelled: refused, though proven" not green_full
+check "full-green: a matrix skipped whole beside one of its jobs cancelled: refused, though proven" not green_full
 fg_base
 fg_mskip 'bundle (part ${{ matrix.part }})' skipped
-check "SECURE: full-green: another workflow's unexpanded name skipped stands for none of runtime-e2e.yml's: refused" not green_full
+check "full-green: another workflow's unexpanded name skipped stands for none of runtime-e2e.yml's: refused" not green_full
 fg_base
 fg_mskip '${{ matrix.name }}' skipped
-check "SECURE: full-green: a bare \${{ matrix.name }} skipped stands for none: refused" not green_full
+check "full-green: a bare \${{ matrix.name }} skipped stands for none: refused" not green_full
 fg_base
 fg_mskip 'runtime-e2e (${{ matrix.x }})' skipped
-check "SECURE: full-green: an over-general runtime-e2e (\${{ matrix.x }}) skipped stands for none: refused" not green_full
+check "full-green: an over-general runtime-e2e (\${{ matrix.x }}) skipped stands for none: refused" not green_full
 fg_base
 fg_mskip "$RT_TPL" skipped ''
-check "SECURE: full-green: a matrix skipped whole with no reuse job: refused, though proven" not green_full
+check "full-green: a matrix skipped whole with no reuse job: refused, though proven" not green_full
 fg_base
 fg_mskip "$RT_TPL" skipped "$RT_RJ${FT}failure"
-check "SECURE: full-green: a matrix skipped whole when its reuse job failed: refused, though proven" not green_full
+check "full-green: a matrix skipped whole when its reuse job failed: refused, though proven" not green_full
 fg_base
 fg_mskip "$RT_TPL" skipped "reuse / tested on its pull request? (go)${FT}success"
-check "SECURE: full-green: a matrix skipped whole beside another suite's reuse job: refused, though proven" not green_full
+check "full-green: a matrix skipped whole beside another suite's reuse job: refused, though proven" not green_full
 fg_base
 fg_rows "$(fg_id e2e.yml)" <<<'e2e (${{ matrix.lanes }})'"${FT}skipped"
-check "SECURE: full-green: e2e.yml's matrix skipped whole (never reused): refused, whatever the proof" not green_full
+check "full-green: e2e.yml's matrix skipped whole (never reused): refused, whatever the proof" not green_full
 fg_base
 fg_rows "$(fg_id go.yml)" <<<"$(fg_wf go.yml | tr ';' '\n' | sed 's/$/\tskipped/')"
-check "SECURE: full-green: go skipped with no reuse job: refused, though proven" not green_full
+check "full-green: go skipped with no reuse job: refused, though proven" not green_full
 # The template's first literal part is never empty: a table entry made a bare
 # `${{ ... }}` vouches for nothing.
 FGM="$CR/full-green-mutant.sh"
@@ -363,7 +363,7 @@ sed 's/^runtime-e2e\.yml|runtime-e2e (.*$/runtime-e2e.yml|${{ matrix.name }}/' s
 fg_base
 fg_mskip '${{ matrix.name }}' skipped
 bare_entry() { FG_SCRIPT="$FGM" green_full; }
-check "SECURE: full-green: a table entry with no literal start, skipped, stands for none: refused" not bare_entry
+check "full-green: a table entry with no literal start, skipped, stands for none: refused" not bare_entry
 # Each unexpanded name is its workflow's own matrix job `name:`, and the
 # table and the matcher are deploy/bin/lem-green's (staging), the same.
 fg_unexpanded_ok() { # script, workflows directory
@@ -374,19 +374,19 @@ fg_unexpanded_ok() { # script, workflows directory
   done < <(bash "$1" --unexpanded)
   [ "$n" -gt 0 ] && diff <(bash "$1" --unexpanded) <(bash deploy/bin/lem-green unexpanded) >/dev/null
 }
-check "SECURE: full-green: its unexpanded names are its workflows' matrix job names, and lem-green's" fg_unexpanded_ok scripts/ci-full-green.sh .github/workflows
+check "full-green: its unexpanded names are its workflows' matrix job names, and lem-green's" fg_unexpanded_ok scripts/ci-full-green.sh .github/workflows
 sed 's/^bundle\.yml|bundle (part .*$/bundle.yml|bundle (${{ matrix.part }})/' scripts/ci-full-green.sh >"$FGM"
-check "SECURE: full-green: an unexpanded name not its workflow's fails the check" not fg_unexpanded_ok "$FGM" .github/workflows
+check "full-green: an unexpanded name not its workflow's fails the check" not fg_unexpanded_ok "$FGM" .github/workflows
 FGW="$CR/workflows"
 rm -rf "$FGW" && cp -r .github/workflows "$FGW"
 sed -i 's/^    name: installer (\${{ matrix.distro }})$/    name: installer (${{ matrix.os }})/' "$FGW/installer.yml"
 renamed() { ! cmp -s .github/workflows/installer.yml "$FGW/installer.yml" && ! fg_unexpanded_ok scripts/ci-full-green.sh "$FGW"; }
-check "SECURE: full-green: a workflow's matrix job renamed fails the check" renamed
+check "full-green: a workflow's matrix job renamed fails the check" renamed
 fg_tpl() { sed -n "/^$2='function tpl(/,/^  }'\$/p" "$1" | sed "1s/^$2=//"; }
 tpl_same() { local a; a="$(fg_tpl "$1" TPL)" && [ -n "$a" ] && [ "$a" = "$(fg_tpl deploy/bin/lem-green LEM_GREEN_TPL)" ]; }
-check "SECURE: full-green: its matcher (TPL) is lem-green's LEM_GREEN_TPL, the same text" tpl_same scripts/ci-full-green.sh
+check "full-green: its matcher (TPL) is lem-green's LEM_GREEN_TPL, the same text" tpl_same scripts/ci-full-green.sh
 sed 's/if (lit == "" || substr(j, 1, length(lit)) != lit) return 0/if (substr(j, 1, length(lit)) != lit) return 0/' scripts/ci-full-green.sh >"$FGM"
-check "SECURE: full-green: a matcher that differs from lem-green's fails the check" not tpl_same "$FGM"
+check "full-green: a matcher that differs from lem-green's fails the check" not tpl_same "$FGM"
 
 # ---- the reused suites behave alike on a pull request and on main ----
 # In the six reused workflows and gate.yml's runtime job, nothing may
@@ -421,13 +421,13 @@ plant() { # file, after this line (fixed string), insert this line
   awk -v a="$2" -v l="$3" '{print} $0 == a && !d {print l; d = 1}' "$WFT/$1" >"$WFT/x" && mv "$WFT/x" "$WFT/$1"
 }
 plant bundle.yml '    steps:' "      - if: github.event_name == 'push'"
-check "SECURE: reused suites: a main-only step in bundle.yml fails the guard" not event_free "$WFT"
+check "reused suites: a main-only step in bundle.yml fails the guard" not event_free "$WFT"
 plant installer.yml '    steps:' "    if: github.event_name == 'push'"
-check "SECURE: reused suites: a second event \`if\` in installer.yml fails the guard" not event_free "$WFT"
+check "reused suites: a second event \`if\` in installer.yml fails the guard" not event_free "$WFT"
 plant go.yml '    steps:' '    env: { E2E_FULL: "${{ github.ref == '"'"'refs/heads/main'"'"' }}" }'
-check "SECURE: reused suites: a value from github.ref in go.yml fails the guard" not event_free "$WFT"
+check "reused suites: a value from github.ref in go.yml fails the guard" not event_free "$WFT"
 plant gate.yml '          RT_SPLIT: "2"' '          RT_ALL_ENGINES: ${{ github.event_name }}'
-check "SECURE: reused suites: an event-dependent env in gate.yml's runtime job fails the guard" not event_free "$WFT"
+check "reused suites: an event-dependent env in gate.yml's runtime job fails the guard" not event_free "$WFT"
 plant macos.yml '    steps:' '      - run: test "$GITHUB_EVENT_NAME" = push || exit 0'
-check "SECURE: reused suites: a step reading GITHUB_EVENT_NAME in macos.yml fails the guard" not event_free "$WFT"
+check "reused suites: a step reading GITHUB_EVENT_NAME in macos.yml fails the guard" not event_free "$WFT"
 

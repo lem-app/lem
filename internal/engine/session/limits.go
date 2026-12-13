@@ -17,7 +17,7 @@ package session
 
 import "sync"
 
-// Lem: what one peer, one resource and an engine's app peers together may
+// What one peer, one resource and an engine's app peers together may
 // hold at once. Without them one connection could open
 // streams without end, each admitted, each dialling its upstream and each
 // queueing up to a full receive window (1 MiB): hostile script in an app's

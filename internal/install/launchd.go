@@ -409,7 +409,7 @@ func (l *launchd) Verify(ctx context.Context, _ string, paths []string) error {
 func (l *launchd) Linger(context.Context) (bool, error) { return false, nil }
 
 func (l *launchd) SetLinger(context.Context, bool) error {
-	return fmt.Errorf("launchd: linger: %w (Lem runs while you are logged in, ADR-0008 §6.3)", ErrNotOnMacOS)
+	return fmt.Errorf("launchd: linger: %w (Lem runs while you are logged in)", ErrNotOnMacOS)
 }
 
 // errNoTransient: launchd has no transient job. The re-run outside the

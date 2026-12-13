@@ -78,7 +78,7 @@ func TestGuestPermitWithoutShareRefused(t *testing.T) {
 	h.expectConnError(b.cid)
 	for _, s := range h.sent(b.cid) {
 		if s == "established" || s == "offer" {
-			t.Fatalf("SECURE: a guest with no share got %q", s)
+			t.Fatalf("a guest with no share got %q", s)
 		}
 	}
 	// The same permit once the engine holds the share is admitted.
@@ -98,13 +98,13 @@ func TestGuestStreamAdmission(t *testing.T) {
 	h.share(protocol.RoleTerminalViewer, time.Hour)
 	g := h.establish(browserOpts{res: trmA, permitMut: guestPermit(protocol.ActTerminalView)})
 	if _, reset := g.open(1, terminalSYN(trmA)); reset == nil || reset.Code != "not_found" || reset.Message != "not found" {
-		t.Fatalf("SECURE: a viewer's control SYN: %+v", reset)
+		t.Fatalf("a viewer's control SYN: %+v", reset)
 	}
 	if _, reset := g.open(3, viewSYN(trmB)); reset == nil || reset.Code != "not_found" {
-		t.Fatalf("SECURE: a viewer's SYN for another terminal: %+v", reset)
+		t.Fatalf("a viewer's SYN for another terminal: %+v", reset)
 	}
 	if _, reset := g.open(5, `{"type":"http","resource":"`+appA+`"}`); reset == nil || reset.Code != "not_found" {
-		t.Fatalf("SECURE: a viewer's SYN for an app: %+v", reset)
+		t.Fatalf("a viewer's SYN for an app: %+v", reset)
 	}
 	if _, reset := g.open(7, viewSYN(trmA)); reset != nil {
 		t.Fatalf("view: %+v", reset)
@@ -113,7 +113,7 @@ func TestGuestStreamAdmission(t *testing.T) {
 	last := h.res.opens[len(h.res.opens)-1]
 	h.res.mu.Unlock()
 	if last.mode != AttachView || len(h.res.opens) != 1 {
-		t.Fatalf("SECURE: the resource side was asked for %+v (%d opens)", last, len(h.res.opens))
+		t.Fatalf("the resource side was asked for %+v (%d opens)", last, len(h.res.opens))
 	}
 
 	// A "Can type" guest may open either mode.
@@ -159,7 +159,7 @@ func TestViewStreamFilterAlone(t *testing.T) {
 			resized := len(h.res.resizes) > 0
 			h.res.mu.Unlock()
 			if got := f != nil || resized; got != tc.reaches {
-				t.Fatalf("SECURE: input or resize reached the terminal: %v (frame %v, resized %v)", got, f, resized)
+				t.Fatalf("input or resize reached the terminal: %v (frame %v, resized %v)", got, f, resized)
 			}
 		})
 	}
@@ -192,13 +192,13 @@ func TestViewStreamSizeMessages(t *testing.T) {
 		g.send(1, swsp.FlagDAT, p)
 	}
 	if f := g.quiet(1, 500*time.Millisecond); f != nil {
-		t.Fatalf("SECURE: a viewer's answer reached the terminal: % x", f.Payload)
+		t.Fatalf("a viewer's answer reached the terminal: % x", f.Payload)
 	}
 	h.res.mu.Lock()
 	resized := len(h.res.resizes)
 	h.res.mu.Unlock()
 	if resized != 0 {
-		t.Fatalf("SECURE: a viewer resized the terminal %d times", resized)
+		t.Fatalf("a viewer resized the terminal %d times", resized)
 	}
 
 	owner := h.establish(browserOpts{res: trmA})
@@ -227,7 +227,7 @@ func TestRevokeGrantsClosesGuest(t *testing.T) {
 	}
 	h.session().send(&wire.PolicyRevoke{Envelope: env(), Epoch: 0, PermitIDs: []string{}, Grants: []string{shareID}})
 	if got := h.waitClosed(g.cid); got != "closed:revoked" && !strings.HasPrefix(got, "closed:") {
-		t.Fatalf("SECURE: guest connection: %s", got)
+		t.Fatalf("guest connection: %s", got)
 	}
 	h.res.mu.Lock()
 	revoked := append([]string(nil), h.res.revokedShares...)
@@ -257,7 +257,27 @@ func TestShareRemovedEndsGuest(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := h.waitClosed(g.cid); !strings.HasPrefix(got, "closed:") {
-		t.Fatalf("SECURE: guest connection: %s", got)
+		t.Fatalf("guest connection: %s", got)
+	}
+}
+
+// The engine keeps the share and ends an open view at its not_after on
+// its own clock, with the control plane silent and the lease still live.
+func TestShareExpiryEndsAnOpenView(t *testing.T) {
+	h := newHarness(t, harnessOpts{fakeClock: true, cp: sharingCP})
+	h.barrier() // CP time is anchored: the share's not_after is on the engine's clock
+	h.share(protocol.RoleTerminalViewer, 100*time.Second)
+	g := h.establish(browserOpts{res: trmA, permitMut: guestPermit(protocol.ActTerminalView)})
+	if _, reset := g.open(1, viewSYN(trmA)); reset != nil {
+		t.Fatalf("view: %+v", reset)
+	}
+	h.clock.Advance(99 * time.Second)
+	if _, reset := g.open(3, viewSYN(trmA)); reset != nil {
+		t.Fatalf("a view 1 s before the share's not_after was refused: %+v", reset)
+	}
+	h.clock.Advance(time.Second)
+	if got := h.waitClosed(g.cid); !strings.HasPrefix(got, "closed:") {
+		t.Fatalf("at the share's not_after: want the guest's connection closed, got %s", got)
 	}
 }
 
@@ -286,7 +306,7 @@ func TestControlVersionTwo(t *testing.T) {
 	h1 := newHarness(t, harnessOpts{res: setRes})
 	snap = h1.expect(func(v any) bool { _, ok := v.(*wire.InventorySnapshot); return ok }, "snapshot").(*wire.InventorySnapshot)
 	if snap.V != 1 || snap.Grants != nil || snap.AttachedBy != nil {
-		t.Fatalf("SECURE: v1 snapshot: v %d grants %v attached %v", snap.V, snap.Grants, snap.AttachedBy)
+		t.Fatalf("v1 snapshot: v %d grants %v attached %v", snap.V, snap.Grants, snap.AttachedBy)
 	}
 	// policy.revoke with grants, on a version-1 session.
 	s := h1.session()
@@ -294,7 +314,7 @@ func TestControlVersionTwo(t *testing.T) {
 	select {
 	case <-s.closed:
 	case <-time.After(waitLong):
-		t.Fatal("SECURE: a v2 member on a v1 session was accepted")
+		t.Fatal("a v2 member on a v1 session was accepted")
 	}
 	if code := s.code.Load(); code != wire.CloseProtocol {
 		t.Fatalf("close code %d", code)
@@ -306,7 +326,7 @@ func TestControlVersionTwo(t *testing.T) {
 	select {
 	case <-s.closed:
 	case <-time.After(waitLong):
-		t.Fatal("SECURE: a v2 message on a v1 session was accepted")
+		t.Fatal("a v2 message on a v1 session was accepted")
 	}
 }
 
@@ -325,7 +345,7 @@ func TestSharingDarkOnVersionOneSession(t *testing.T) {
 	h.expectConnError(b.cid)
 	owner := h.establish(browserOpts{res: trmA})
 	if _, reset := owner.open(1, viewSYN(trmA)); reset == nil || reset.Code != "not_found" {
-		t.Fatalf("SECURE: a view SYN on a version-1 session: %+v", reset)
+		t.Fatalf("a view SYN on a version-1 session: %+v", reset)
 	}
 
 	// The guest's connection.closed reaches the new session: its leases
@@ -368,10 +388,10 @@ func TestSharingDarkOnVersionOneSession(t *testing.T) {
 	h.session().close(wire.CloseReauth)
 	h.nextSession()
 	if got := h.waitClosed(g.cid); !strings.HasPrefix(got, "closed:") {
-		t.Fatalf("SECURE: the guest's connection after a version-1 session: %s", got)
+		t.Fatalf("the guest's connection after a version-1 session: %s", got)
 	}
 	if w := window.Load(); w != nil {
-		t.Fatalf("SECURE: %s", w)
+		t.Fatalf("%s", w)
 	}
 	time.Sleep(200 * time.Millisecond)
 	for _, s := range h.sent(owner.cid) {
@@ -397,7 +417,7 @@ func TestGuestExpiryFollowsReanchor(t *testing.T) {
 	h.session().close(wire.CloseReauth)
 	h.nextSession()
 	if got := h.waitClosed(g.cid); !strings.HasPrefix(got, "closed:") {
-		t.Fatalf("SECURE: the guest outlived its share's not_after in re-anchored CP time: %s", got)
+		t.Fatalf("the guest outlived its share's not_after in re-anchored CP time: %s", got)
 	}
 }
 

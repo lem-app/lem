@@ -303,3 +303,28 @@ func TestOperationsAreBounded(t *testing.T) {
 	close(h.res.block)
 	<-h.res.opsDone
 }
+
+// Sixteen operations run at once; the seventeenth is refused busy.
+func TestSeventeenthOperationInFlightIsBusy(t *testing.T) {
+	h := newHarness(t, harnessOpts{})
+	h.res.mu.Lock()
+	h.res.block = make(chan struct{})
+	h.res.mu.Unlock()
+	for i := 0; i < 16; i++ {
+		h.operation(createDoc, h.cp.opPermit(t, []byte(createDoc), "key-1", protocol.ActTerminalCreate, testMachine, nil))
+	}
+	waitUntil(t, "16 operations running", func() bool {
+		h.res.mu.Lock()
+		defer h.res.mu.Unlock()
+		return len(h.res.ops) == 16
+	})
+	p := h.cp.opPermit(t, []byte(createDoc), "key-1", protocol.ActTerminalCreate, testMachine, nil)
+	r := h.results(h.operation(createDoc, p), 1)[0]
+	h.res.mu.Lock()
+	running := len(h.res.ops)
+	h.res.mu.Unlock()
+	if r.Error == nil || r.Error.Code != "busy" || !r.Error.Retryable || running != 16 {
+		t.Fatalf("the 17th operation in flight: want a retryable busy with 16 running, got %+v with %d running", r, running)
+	}
+	close(h.res.block)
+}

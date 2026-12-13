@@ -21,12 +21,14 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/gorilla/websocket"
 
 	"github.com/lem-app/lem/internal/engine/devstate"
+	"github.com/lem-app/lem/internal/engine/resources/state"
 	"github.com/lem-app/lem/internal/engine/tlstrust"
 	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
@@ -279,7 +281,7 @@ func TestInventorySnapshots(t *testing.T) {
 	h.res.changed <- struct{}{}
 	next := h.expect(func(v any) bool { _, ok := v.(*wire.InventorySnapshot); return ok }, "second snapshot").(*wire.InventorySnapshot)
 	if d := time.Since(signalled); d > 500*time.Millisecond {
-		t.Errorf("SECURE: a change, already debounced, reached the control plane %s after it was signalled (presence)", d)
+		t.Errorf("a change, already debounced, reached the control plane %s after it was signalled (presence)", d)
 	}
 	if next.Seq != 7 || len(next.Resources) != 1 {
 		t.Fatalf("%+v", next)
@@ -327,10 +329,101 @@ func TestRefusedOriginConfigurationCloses4002(t *testing.T) {
 	select {
 	case <-s.closed:
 	case <-time.After(waitLong):
-		t.Fatal("SECURE: the session stayed open with a refused origin configuration")
+		t.Fatal("the session stayed open with a refused origin configuration")
 	}
 	if code := s.code.Load(); code != wire.CloseProtocol {
 		t.Fatalf("close code %d", code)
 	}
 	h.expect(func(v any) bool { d, ok := v.(*wire.Disconnect); return ok && d.Code == wire.CloseProtocol }, "disconnect 4002")
+}
+
+// The only way in is connection.request with a permit: the signaling
+// messages of the transport Lem forked from (request, pair_request), bare
+// or in Lem's envelope, close the session with 4002 and start nothing.
+func TestLegacyConnectionMessagesClose4002(t *testing.T) {
+	h := newHarness(t, harnessOpts{})
+	for name, msg := range map[string]string{
+		"request":            `{"type":"request","client_id":"c1"}`,
+		"pair_request":       `{"type":"pair_request","client_id":"c1","remote_ip":"192.0.2.1"}`,
+		"request in v1":      `{"v":1,"type":"request","id":"01J00000000000000000000000","client_id":"c1"}`,
+		"pair_request in v1": `{"v":1,"type":"pair_request","id":"01J00000000000000000000000","client_id":"c1"}`,
+		"pair_init in v1":    `{"v":1,"type":"pair_init","id":"01J00000000000000000000000","code":"123456"}`,
+		"offer":              `{"v":1,"type":"offer","id":"01J00000000000000000000000","client_id":"c1","sdp":"v=0"}`,
+	} {
+		s := h.session()
+		s.sendRaw(websocket.TextMessage, []byte(msg))
+		select {
+		case <-s.closed:
+		case <-time.After(waitLong):
+			t.Fatalf("%s: want the session closed with %d, it stayed open", name, wire.CloseProtocol)
+		}
+		if code := s.code.Load(); code != wire.CloseProtocol {
+			t.Fatalf("%s: want close code %d, got %d", name, wire.CloseProtocol, code)
+		}
+		h.nextSession()
+	}
+	if n := h.pcs.Load(); n != 0 {
+		t.Fatalf("a legacy message created %d PeerConnections, want none", n)
+	}
+}
+
+// inventory.ack changes nothing: the inventory goes one way, so whatever
+// seq the control plane acknowledges, the engine sends no snapshot in
+// answer and its state on disk is untouched.
+func TestInventoryAckChangesNothing(t *testing.T) {
+	h := newHarness(t, harnessOpts{})
+	h.expect(func(v any) bool { _, ok := v.(*wire.InventorySnapshot); return ok }, "snapshot")
+	path := filepath.Join(h.dir.Path(), state.FileName)
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, seq := range []uint64{0, 1 << 40} {
+		h.session().send(&wire.InventoryAck{Envelope: env(), Seq: seq})
+	}
+	h.barrier()
+	time.Sleep(200 * time.Millisecond)
+	h.mu.Lock()
+	var snapshots int
+	for _, v := range h.log {
+		if _, ok := v.(*wire.InventorySnapshot); ok {
+			snapshots++
+		}
+	}
+	h.mu.Unlock()
+	if snapshots != 1 {
+		t.Fatalf("want only the session's first snapshot, the engine sent %d after inventory.ack", snapshots)
+	}
+	if after, _ := os.ReadFile(path); !bytes.Equal(after, before) {
+		t.Fatalf("inventory.ack changed state.json:\nbefore %s\nafter  %s", before, after)
+	}
+}
+
+// The engine waits 30 s for hello_ack and no longer. CP time is anchored
+// at its receipt and server_time is stamped at its send, so the wait
+// bounds how far behind CP time can be; a later hello_ack ends the
+// session instead.
+func TestLateHelloAckEndsTheSession(t *testing.T) {
+	waited := make(chan time.Duration, 1)
+	h := newHarness(t, harnessOpts{noSession: true, cp: func(cp *fakeCP) {
+		var once sync.Once
+		cp.beforeHelloAck = func(s *cpSession) {
+			once.Do(func() {
+				start := time.Now()
+				_ = s.ws.SetReadDeadline(start.Add(40 * time.Second))
+				for {
+					if _, _, err := s.ws.ReadMessage(); err != nil {
+						break
+					}
+				}
+				waited <- time.Since(start)
+			})
+		}
+	}})
+	d := <-waited
+	if d < 29*time.Second || d > 35*time.Second {
+		t.Fatalf("with hello_ack held back, the engine ended the session after %v, want 30 s", d)
+	}
+	h.nextSession() // the held one, served nothing
+	h.nextSession() // the engine came back and authenticated again
 }

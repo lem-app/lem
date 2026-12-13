@@ -43,11 +43,10 @@ export default defineConfig({
   // runners, RT_SPLIT within one), each runner against fakes of its own.
   fullyParallel: false,
   workers: 1,
-  // One retry in CI, none locally nor in a mutation run (RT_MUTATE: the
-  // mutated spec is meant to fail, and a retry would only double its time).
+  // One retry in CI, none locally.
   // lib/retry-reporter.ts fails the run when any attempt fails on a
   // `[secure]` assertion, and lists every test that passed only on retry.
-  retries: process.env.CI && !process.env.RT_MUTATE ? 1 : 0,
+  retries: process.env.CI ? 1 : 0,
   timeout: 90_000,
   expect: { timeout: 15_000 },
   forbidOnly: true,

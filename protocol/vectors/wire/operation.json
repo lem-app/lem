@@ -405,7 +405,7 @@
       "name": "share.grant",
       "json": "{\"key\":\"opkey-15\",\"kind\":\"share.grant\",\"target\":{\"kind\":\"app\",\"id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"},\"args\":{\"grant_id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9AP\",\"grantee\":{\"kind\":\"user\",\"sub\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9GB\"},\"role\":\"app.user\",\"not_after\":1796404810000}}",
       "ok": true,
-      "note": "an app, Can use: only on a version 4 session (ADR-0013 §10.1); no display",
+      "note": "an app, Can use: only on a version 4 session; no display",
       "version": 4
     },
     {
@@ -421,7 +421,7 @@
       "name": "share.grant",
       "json": "{\"key\":\"k\",\"kind\":\"share.grant\",\"target\":{\"kind\":\"app\",\"id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"},\"args\":{\"grant_id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9AP\",\"grantee\":{\"kind\":\"user\",\"sub\":\"u\"},\"role\":\"app.user\",\"not_after\":1}}",
       "ok": false,
-      "note": "SECURE: an app grant only on a version 4 session: engines at 2 and 3 share an app without its controls (ADR-0013 §3 F1)",
+      "note": "an app grant only on a version 4 session: engines at 2 and 3 share an app without its controls",
       "version": 3
     },
     {
@@ -429,7 +429,7 @@
       "name": "share.grant",
       "json": "{\"key\":\"k\",\"kind\":\"share.grant\",\"target\":{\"kind\":\"app\",\"id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"},\"args\":{\"grant_id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9AP\",\"grantee\":{\"kind\":\"user\",\"sub\":\"u\"},\"role\":\"app.user\",\"not_after\":1}}",
       "ok": false,
-      "note": "SECURE: as at 3",
+      "note": "as at 3",
       "version": 2
     },
     {
@@ -482,7 +482,7 @@
       "name": "share.grant",
       "json": "{\"key\":\"k\",\"kind\":\"share.grant\",\"target\":{\"kind\":\"app\",\"id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"},\"args\":{\"grant_id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9AP\",\"grantee\":{\"kind\":\"user\",\"sub\":\"u\"},\"role\":\"app.viewer\",\"not_after\":1}}",
       "ok": false,
-      "note": "no view-only role for apps (ADR-0013 §4)"
+      "note": "no view-only role for apps"
     },
     {
       "id": "share-app-id-terminal",
@@ -531,7 +531,7 @@
       "name": "share.grant",
       "json": "{\"key\":\"k\",\"kind\":\"share.grant\",\"target\":{\"kind\":\"terminal\",\"id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},\"args\":{\"grant_id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9VS\",\"grantee\":{\"kind\":\"public\"},\"role\":\"terminal.viewer\",\"not_after\":1}}",
       "ok": false,
-      "note": "a Lem user only in this version (ADR-0010 §6.3)"
+      "note": "a Lem user only in this version"
     },
     {
       "id": "share-on-machine",
@@ -593,7 +593,7 @@
       "name": "terminal.create",
       "json": "{\"key\":\"k\",\"kind\":\"terminal.create\",\"target\":{\"kind\":\"machine\",\"id\":\"m\"},\"args\":{\"label\":\"x\",\"cols\":80,\"rows\":24,\"cwd\":\"/tmp/#(touch x)\"}}",
       "ok": false,
-      "note": "tmux format-expands -c (ADR-0004 T11)"
+      "note": "tmux format-expands -c"
     },
     {
       "id": "cwd-semicolon",
@@ -606,7 +606,7 @@
       "name": "app.create",
       "json": "{\"key\":\"k\",\"kind\":\"app.create\",\"target\":{\"kind\":\"machine\",\"id\":\"m\"},\"args\":{\"label\":\"x\",\"port\":80,\"addr\":\"127.0.0.2\"}}",
       "ok": false,
-      "note": "loopback literals only (ADR-0004 T16)"
+      "note": "loopback literals only"
     },
     {
       "id": "port-0",

@@ -59,12 +59,12 @@ func TestEngineBudgetSpansAppConnectionsAndSparesTerminals(t *testing.T) {
 	waitUntil(t, "three app streams held", func() bool { n, _ := budget.Held(); return n == 3 })
 	stuckPOST(b2, 3)
 	if r := resetOf(b2, 3); r.Code != "busy" || r.Message != "busy" {
-		t.Fatalf("SECURE: a fourth app stream across two connections: %+v", r)
+		t.Fatalf("a fourth app stream across two connections: %+v", r)
 	}
 	// The engine's app budget is full; a terminal still opens.
 	bt := h.establish(browserOpts{res: trmA})
 	if _, reset := bt.open(1, terminalSYN(trmA)); reset != nil {
-		t.Fatalf("SECURE: a full app budget refused a terminal: %+v", reset)
+		t.Fatalf("a full app budget refused a terminal: %+v", reset)
 	}
 	if n, _ := budget.Held(); n != 3 {
 		t.Fatalf("the terminal was counted in the app budget: %d", n)
@@ -83,7 +83,7 @@ func TestResourceBudgetSpansItsConnections(t *testing.T) {
 	waitUntil(t, "two streams of appA held", func() bool { n, _ := rb.Held(); return n == 2 })
 	stuckPOST(b2, 1)
 	if r := resetOf(b2, 1); r.Code != "busy" || r.Message != "busy" {
-		t.Fatalf("SECURE: a third stream of one app across two connections: %+v", r)
+		t.Fatalf("a third stream of one app across two connections: %+v", r)
 	}
 }
 

@@ -129,7 +129,7 @@ else
     meter=(meter)
   fi
   if [ -e "$LEM_STATE_DIR/stopped-$month" ]; then
-    lem_say "the byte stop holds for $month: coturn stays stopped (docs/operations/runbook.md, \"The byte stop tripped\")"
+    lem_say "the byte stop holds for $month: coturn stays stopped (docs/operations/deploy.md, \"The byte stop tripped\")"
     lem_compose --profile meter up --detach --remove-orphans warn "${meter[@]}"
   else
     lem_compose --profile meter up --detach --remove-orphans coturn warn "${meter[@]}"

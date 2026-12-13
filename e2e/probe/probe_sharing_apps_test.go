@@ -31,8 +31,7 @@ package probe
 // frames are same-site with the dashboard (the samesite lane) app sharing
 // is off: the test checks only that (appSharingOff).
 //
-// Every security assertion starts with SECURE:, and each was seen to fail
-// with its control removed.
+// Each security assertion was seen to fail with its control removed.
 
 import (
 	"bytes"
@@ -427,7 +426,7 @@ func (w *appWorld) email(t *testing.T) {
 		t.Errorf("bob's Shared with me: %+v (upstream %+v)", theirs, theirs.Upstream)
 	}
 	if n := grants(); n != 1 {
-		t.Errorf("SECURE: the engine granted X %d times for one invitation accepted once", n)
+		t.Errorf("the engine granted X %d times for one invitation accepted once", n)
 	}
 	w.sx = act
 }
@@ -473,7 +472,7 @@ func (w *appWorld) use(t *testing.T) {
 			break
 		}
 		if time.Since(first) > presenceWithin {
-			t.Errorf("SECURE: %s after bob's first request, the owner's presence does not list him using X: %+v", presenceWithin, p)
+			t.Errorf("%s after bob's first request, the owner's presence does not list him using X: %+v", presenceWithin, p)
 			break
 		}
 		time.Sleep(100 * time.Millisecond)
@@ -483,7 +482,7 @@ func (w *appWorld) use(t *testing.T) {
 	} else {
 		for _, x := range bp.AttachedBy {
 			if x.Resource != w.x {
-				t.Errorf("SECURE: bob's presence of his share of X shows another resource: %+v", x)
+				t.Errorf("bob's presence of his share of X shows another resource: %+v", x)
 			}
 		}
 	}
@@ -501,7 +500,7 @@ func (w *appWorld) use(t *testing.T) {
 		}
 		_, _ = r.ReadAll()
 		if r.Status != x.want {
-			t.Errorf("SECURE: bob's POST with Origin %s got %d, want %d", x.what, r.Status, x.want)
+			t.Errorf("bob's POST with Origin %s got %d, want %d", x.what, r.Status, x.want)
 		}
 	}
 	var own, foreign int
@@ -510,14 +509,14 @@ func (w *appWorld) use(t *testing.T) {
 		case m + "-own":
 			own++
 			if s.Origin != "http://127.0.0.1:8080" {
-				t.Errorf("SECURE: the app saw bob's Origin as %q, not the upstream's", s.Origin)
+				t.Errorf("the app saw bob's Origin as %q, not the upstream's", s.Origin)
 			}
 		case m + "-foreign":
 			foreign++
 		}
 	}
 	if own != 1 || foreign != 0 {
-		t.Errorf("SECURE: the app saw bob's own-label POST %d times and the owner's-label one %d times (want 1, 0)", own, foreign)
+		t.Errorf("the app saw bob's own-label POST %d times and the owner's-label one %d times (want 1, 0)", own, foreign)
 	}
 	ws, err := c.OpenWebSocket(w.x, "/ws", map[string]string{"origin": w.bobOrigin})
 	if err != nil {
@@ -551,7 +550,7 @@ func (w *appWorld) pools(t *testing.T) {
 	t.Logf("upstream peers: the owner's %v then %v, bob's %v", owner, owner2, guest)
 	for p := range guest {
 		if owner[p] || owner2[p] {
-			t.Errorf("SECURE: bob's request reached the app on the owner's upstream connection %s", p)
+			t.Errorf("bob's request reached the app on the owner's upstream connection %s", p)
 		}
 	}
 }
@@ -578,18 +577,18 @@ func (w *appWorld) headers(t *testing.T) {
 	for name, vs := range g.Headers {
 		n := strings.ReplaceAll(strings.ToLower(name), "_", "-")
 		if strings.HasPrefix(n, "lem-") || strings.HasPrefix(n, "x-lem-") || strings.HasPrefix(n, "x-forwarded-") || n == "forwarded" || n == "x-real-ip" {
-			t.Errorf("SECURE: the app received %s: %q from the guest", name, vs)
+			t.Errorf("the app received %s: %q from the guest", name, vs)
 		}
 		for _, v := range vs {
 			for _, id := range []string{w.bob.UserID, "bob@lem.test", "Bob", host, w.sx.ID, w.bobOrigin} {
 				if strings.Contains(v, id) {
-					t.Errorf("SECURE: the app's %s names the guest (%q)", name, v)
+					t.Errorf("the app's %s names the guest (%q)", name, v)
 				}
 			}
 		}
 	}
 	if !reflect.DeepEqual(g.Headers, o.Headers) || g.Host != o.Host || g.Host != "127.0.0.1:8080" {
-		t.Errorf("SECURE: the app tells the guest's request from the owner's: guest %s %v, owner %s %v", g.Host, g.Headers, o.Host, o.Headers)
+		t.Errorf("the app tells the guest's request from the owner's: guest %s %v, owner %s %v", g.Host, g.Headers, o.Host, o.Headers)
 	}
 	if !strings.HasPrefix(g.Remote, "127.0.0.1:") {
 		t.Errorf("the guest's request reached the app from %s", g.Remote)
@@ -617,23 +616,23 @@ func (w *appWorld) methods(t *testing.T) {
 		r, err := send(c, method, path, nil)
 		if err == nil {
 			_, _ = r.ReadAll()
-			t.Errorf("SECURE: %s: %d, want the invalid_argument reset", what, r.Status)
+			t.Errorf("%s: %d, want the invalid_argument reset", what, r.Status)
 			return
 		}
 		if !isReset(err, "invalid_argument") {
-			t.Errorf("SECURE: %s: %v, want the invalid_argument reset", what, err)
+			t.Errorf("%s: %v, want the invalid_argument reset", what, err)
 		}
 	}
 	refusedOverride := func(c *Conn, what, path string, hdr map[string]string) {
 		t.Helper()
 		r, err := send(c, "POST", path, hdr)
 		if err != nil {
-			t.Errorf("SECURE: %s: %v, want the upstream's refusal (502 upstream unavailable)", what, err)
+			t.Errorf("%s: %v, want the upstream's refusal (502 upstream unavailable)", what, err)
 			return
 		}
 		b, _ := r.ReadAll()
 		if r.Status != http.StatusBadGateway || string(b) != "upstream unavailable" {
-			t.Errorf("SECURE: %s: %d %q, want the upstream's refusal (502 upstream unavailable)", what, r.Status, b)
+			t.Errorf("%s: %d %q, want the upstream's refusal (502 upstream unavailable)", what, r.Status, b)
 		}
 	}
 	for i, meth := range []string{"CONNECT", "connect", "TRACE", "Trace", "TRACK", "track"} {
@@ -658,7 +657,7 @@ func (w *appWorld) methods(t *testing.T) {
 		case s.Query == "ov-"+m+"-ok":
 			ok = true
 		case strings.HasPrefix(s.Query, "meth-"+m+"-"), strings.HasPrefix(s.Query, "ov-"+m+"-"):
-			t.Errorf("SECURE: a refused method reached the app: %s %s?%s", s.Method, s.Path, s.Query)
+			t.Errorf("a refused method reached the app: %s %s?%s", s.Method, s.Path, s.Query)
 		}
 	}
 	if !ok {
@@ -706,12 +705,12 @@ func (w *appWorld) reach(t *testing.T) {
 				continue // refused before the upstream
 			}
 			if b, _ := r.ReadAll(); bytes.Contains(b, []byte(`"port":"8081"`)) {
-				t.Errorf("SECURE: bob's path %q reached the 8081 listener", p)
+				t.Errorf("bob's path %q reached the 8081 listener", p)
 			}
 		}
 		_, body, err := w.bc.Get(w.x, "/whoami", map[string]string{"host": h, "x-forwarded-host": h, "x-forwarded-port": "8081", "forwarded": "host=" + h})
 		if err != nil || !bytes.Contains(body, []byte(`"port":"8080"`)) || !bytes.Contains(body, []byte(`"host":"127.0.0.1:8080"`)) {
-			t.Errorf("SECURE: bob's Host %s: the request reached another listener or the app saw another Host: %s %v", h, body, err)
+			t.Errorf("bob's Host %s: the request reached another listener or the app saw another Host: %s %v", h, body, err)
 		}
 	}
 	// A terminal share's connection reaches no app.
@@ -761,7 +760,7 @@ func (w *appWorld) reach(t *testing.T) {
 		return raw(t, w.erin, http.MethodGet, "/v1/shared/"+id+"/presence", nil)
 	}, w.sx.ID, ghost)
 	if ss := as(t, w.erin).Shared(); len(ss) != 0 {
-		t.Errorf("SECURE: erin's Shared with me: %+v", ss)
+		t.Errorf("erin's Shared with me: %+v", ss)
 	}
 	if got := w.shown(t, w.sx.ID); got.State != "active" {
 		t.Errorf("bob's share after the attempts: %+v", got)
@@ -777,7 +776,7 @@ func (w *appWorld) limits(t *testing.T) {
 	w.needs(t, "pools", "others")
 	bc2 := guestOf(t, w.bobUse, w.sx, ConnOpts{})
 	if _, err := w.bobUse.Mint(w.a, w.x, ConnOpts{ShareID: w.sx.ID}); !isLimit(err, "guest_connections_per_person") {
-		t.Errorf("SECURE: bob's third guest connection to X: %v, want 429 limit_reached guest_connections_per_person", err)
+		t.Errorf("bob's third guest connection to X: %v, want 429 limit_reached guest_connections_per_person", err)
 	}
 	dsig := as(t, w.dave).Signal()
 	dc := guestOf(t, dsig, w.dx, ConnOpts{})
@@ -793,15 +792,15 @@ func (w *appWorld) limits(t *testing.T) {
 	open(w.bc, "bob", half)
 	open(bc2, "bob", half)
 	if _, err := openSSE(w.bc, w.x); !isReset(err, "busy") {
-		t.Errorf("SECURE: bob's stream past his %d on X: %v, want the busy reset", guestPersonStreams, err)
+		t.Errorf("bob's stream past his %d on X: %v, want the busy reset", guestPersonStreams, err)
 	}
 	open(dc, "dave", guestAppStreams-guestPersonStreams)
 	if _, err := openSSE(dc, w.x); !isReset(err, "busy") {
-		t.Errorf("SECURE: a guest stream past all guests' %d on X: %v, want the busy reset", guestAppStreams, err)
+		t.Errorf("a guest stream past all guests' %d on X: %v, want the busy reset", guestAppStreams, err)
 	}
 	for i := range appStreams - guestAppStreams {
 		if _, err := openSSE(w.oc, w.x); err != nil {
-			t.Errorf("SECURE: with guests holding %d streams of X, the owner's stream %d of his reserve: %v", guestAppStreams, i+1, err)
+			t.Errorf("with guests holding %d streams of X, the owner's stream %d of his reserve: %v", guestAppStreams, i+1, err)
 			break
 		}
 	}
@@ -812,7 +811,7 @@ func (w *appWorld) limits(t *testing.T) {
 	esig := as(t, w.erin).Signal()
 	ec := guestOf(t, esig, ex, ConnOpts{})
 	if _, err := esig.Mint(w.a, w.x, ConnOpts{ShareID: ex.ID}); !isLimit(err, "guest_connections") {
-		t.Errorf("SECURE: a sixth guest connection to X (the plan's guest_connections is 5): %v, want 429 limit_reached guest_connections", err)
+		t.Errorf("a sixth guest connection to X (the plan's guest_connections is 5): %v, want 429 limit_reached guest_connections", err)
 	}
 	for _, c := range []*Conn{w.bc, bc2, dc, dc2, ec, w.oc} {
 		c.Close()
@@ -886,14 +885,14 @@ func (w *appWorld) relay(t *testing.T) {
 	if p, _ := c.Path(); p != "relay" {
 		t.Fatalf("precondition: bob's relay-only connection's path %q", p)
 	}
-	// SECURE: the credentials a guest connection hands the
+	// the credentials a guest connection hands the
 	// shared app's frame carry the guest's shared handle, never his own, so
 	// the app that harvests them fills his shared pool's quota only.
 	_, bobMe := as(t, w.bob).Me()
 	secret := os.Getenv("LEM_E2E_TURN_SECRET")
 	if h := handleOf(t, credFrom(t, c.Created.ICEServers).User); secret != "" &&
 		(h != cpturn.SharedHandle(secret, bobMe.User.ID) || h == cpturn.Handle(secret, bobMe.User.ID)) {
-		t.Fatalf("SECURE: bob's guest connection's TURN handle %s is not his shared handle", h)
+		t.Fatalf("bob's guest connection's TURN handle %s is not his shared handle", h)
 	}
 	const mb = 8
 	r, err := c.HTTP(w.x, "GET", fmt.Sprintf("/download?mb=%d&seed=11", mb), nil, nil, 0)
@@ -915,10 +914,10 @@ func (w *appWorld) relay(t *testing.T) {
 	t.Logf("MEASURE: bob's %d MiB relayed download: bob's shared pool +%d, his own +%d; the owner's own +%d, shared +%d",
 		mb, b1-b0, bp1.own-bp0.own, o1.own-o0.own, o1.shared-o0.shared)
 	if d := (o1.own - o0.own) + (o1.shared - o0.shared); d >= 1<<20 {
-		t.Errorf("SECURE: the guest's relayed download counted %d bytes to the owner's allowances", d)
+		t.Errorf("the guest's relayed download counted %d bytes to the owner's allowances", d)
 	}
 	if d := bp1.own - bp0.own; d >= 1<<20 {
-		t.Errorf("SECURE: the guest's relayed download through a share counted %d bytes to the guest's own pool", d)
+		t.Errorf("the guest's relayed download through a share counted %d bytes to the guest's own pool", d)
 	}
 }
 
@@ -1081,12 +1080,12 @@ func (w *appWorld) pin(t *testing.T) {
 				t.Logf("MEASURE: %s: bob held %s after", what, time.Since(start).Round(10*time.Millisecond))
 				return
 			case err == nil && st == http.StatusOK && !any200:
-				t.Errorf("SECURE: %s: bob was served the changed program", what)
+				t.Errorf("%s: bob was served the changed program", what)
 				return
 			}
 			time.Sleep(250 * time.Millisecond)
 		}
-		t.Errorf("SECURE: %s: bob was not held within %s", what, d)
+		t.Errorf("%s: bob was not held within %s", what, d)
 	}
 	servedWithin := func(what string, d time.Duration) {
 		t.Helper()
@@ -1098,7 +1097,7 @@ func (w *appWorld) pin(t *testing.T) {
 	ownerServed := func(what string) {
 		t.Helper()
 		if st, body, err := getStatus(opc, p, "/"); err != nil || st != http.StatusOK {
-			t.Errorf("SECURE: %s: the owner's own GET: %d %q %v", what, st, body, err)
+			t.Errorf("%s: the owner's own GET: %d %q %v", what, st, body, err)
 		}
 	}
 	heldShown := func(want string) {
@@ -1125,10 +1124,10 @@ func (w *appWorld) pin(t *testing.T) {
 	select {
 	case <-wsEnded(ws):
 	case <-time.After(5 * time.Second):
-		t.Errorf("SECURE: bob's open WebSocket outlived the hold by 5 s")
+		t.Errorf("bob's open WebSocket outlived the hold by 5 s")
 	}
 	if _, err := pc.OpenWebSocket(p, "/ws", map[string]string{"origin": origin}); !isReset(err, "unavailable") || !strings.Contains(err.Error(), wire.AppChangedText) {
-		t.Errorf("SECURE: a held guest's new WebSocket: %v, want the unavailable reset %q", err, wire.AppChangedText)
+		t.Errorf("a held guest's new WebSocket: %v, want the unavailable reset %q", err, wire.AppChangedText)
 	}
 	heldShown(wire.HeldListenerChanged)
 	// The pinned program alone again: bob is served by itself.
@@ -1148,7 +1147,7 @@ func (w *appWorld) pin(t *testing.T) {
 		time.Sleep(d) // the e2e control plane's re-authentication window is 1 minute
 	}
 	if st, code, _ := as(t, w.owner).Repin(s.ID); st != http.StatusUnauthorized || code != "reauth_required" {
-		t.Errorf("SECURE: Continue sharing without a fresh sign-in: %d %s, want 401 reauth_required", st, code)
+		t.Errorf("Continue sharing without a fresh sign-in: %d %s, want 401 reauth_required", st, code)
 	}
 	heldWithin("after a refused Continue sharing", 5*time.Second, false)
 	w.stepUp(t)
@@ -1176,7 +1175,7 @@ func (w *appWorld) pin(t *testing.T) {
 		t.Errorf("Give access with the app not running: %d %s, want 503 unavailable", st, code)
 	}
 	if got := w.shown(t, sd.ID); got.State != "accepted" {
-		t.Errorf("SECURE: after Give access with the app not running the share is %+v", got)
+		t.Errorf("after Give access with the app not running the share is %+v", got)
 	}
 
 	// 6. Deleting the app ends its share resource_gone; the guest's
@@ -1191,7 +1190,7 @@ func (w *appWorld) pin(t *testing.T) {
 	case <-pc.Dead():
 		t.Logf("MEASURE: bob's connection closed %s after the app's deletion", time.Since(begin).Round(10*time.Millisecond))
 	case <-time.After(revokedWithin):
-		t.Errorf("SECURE: bob's connection to a deleted app outlived its deletion by %s", revokedWithin)
+		t.Errorf("bob's connection to a deleted app outlived its deletion by %s", revokedWithin)
 	}
 	var got, theirs wire.ShareView
 	for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(250 * time.Millisecond) {
@@ -1202,7 +1201,7 @@ func (w *appWorld) pin(t *testing.T) {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Errorf("SECURE: 15 s after the app's deletion its share is, to the owner, %s %q, to bob %s %q, want ended",
+			t.Errorf("15 s after the app's deletion its share is, to the owner, %s %q, to bob %s %q, want ended",
 				got.State, got.EndReason, theirs.State, theirs.EndReason)
 			break
 		}
@@ -1303,9 +1302,9 @@ wait:
 		case e := <-ends:
 			switch {
 			case e.at.Before(begin):
-				t.Errorf("SECURE: bob's %s ended %s before Stop sharing, so it cannot show the end", e.what, begin.Sub(e.at).Round(10*time.Millisecond))
+				t.Errorf("bob's %s ended %s before Stop sharing, so it cannot show the end", e.what, begin.Sub(e.at).Round(10*time.Millisecond))
 			case strings.HasPrefix(e.what, answeredUpload):
-				t.Errorf("SECURE: bob's upload was answered, not cut, at Stop sharing: %s", e.what)
+				t.Errorf("bob's upload was answered, not cut, at Stop sharing: %s", e.what)
 			default:
 				seen = append(seen, e.what)
 				t.Logf("MEASURE: bob's %s ended %s after Stop sharing", e.what, e.at.Sub(begin).Round(10*time.Millisecond))
@@ -1313,7 +1312,7 @@ wait:
 			}
 			break wait
 		case <-deadline:
-			t.Errorf("SECURE: %s after Stop sharing only these of bob's had ended: %q (want his connection, WebSocket, event stream and upload)", revokedWithin, seen)
+			t.Errorf("%s after Stop sharing only these of bob's had ended: %q (want his connection, WebSocket, event stream and upload)", revokedWithin, seen)
 			break wait
 		}
 	}
@@ -1409,17 +1408,17 @@ func (w *appWorld) oldEngine(t *testing.T) {
 		return got.State != "active"
 	})
 	if got := w.shown(t, s.ID); got.State != "ended" || got.EndReason != "lost_on_machine" {
-		t.Errorf("SECURE: an active app share on an engine session below 4: %s %s, want ended lost_on_machine", got.State, got.EndReason)
+		t.Errorf("an active app share on an engine session below 4: %s %s, want ended lost_on_machine", got.State, got.EndReason)
 	}
 	uniform(t, "bob's connection to machine b's app on an engine session below 4", func(id string) (int, []byte) {
 		return guestCall(t, w.bob, w.b, app, id)
 	}, s.ID, otherID(t, s.ID))
 	w.stepUp(t)
 	if st, code, _ := as(t, w.owner).Confirm(sd.ID, Terms(w.shown(t, sd.ID))); st != http.StatusConflict || code != "engine_outdated" {
-		t.Errorf("SECURE: Give access to an app on an engine session below 4: %d %s, want 409 engine_outdated", st, code)
+		t.Errorf("Give access to an app on an engine session below 4: %d %s, want 409 engine_outdated", st, code)
 	}
 	if got := w.shown(t, sd.ID); got.State != "accepted" {
-		t.Errorf("SECURE: after engine_outdated the share is %+v, want accepted", got)
+		t.Errorf("after engine_outdated the share is %+v, want accepted", got)
 	}
 
 	w.restartEngineB(t, false)
@@ -1454,7 +1453,7 @@ func (w *appWorld) oldEngine(t *testing.T) {
 	select {
 	case <-dc.Dead():
 	case <-time.After(revokedWithin):
-		t.Errorf("SECURE: dave's connection to a deleted app outlived its deletion by %s", revokedWithin)
+		t.Errorf("dave's connection to a deleted app outlived its deletion by %s", revokedWithin)
 	}
 	var got, theirs wire.ShareView
 	for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(250 * time.Millisecond) {
@@ -1509,10 +1508,10 @@ func (w *appWorld) expiryEnd(t *testing.T) {
 			off := e.at.Sub(w.exp.notAfter)
 			t.Logf("MEASURE: bob's %s on X2 ended %+.1f s from not_after, the control plane stopped", e.what, off.Seconds())
 			if off < -1500*time.Millisecond || off > 5*time.Second {
-				t.Errorf("SECURE: bob's %s on X2 ended %+.1f s from its grant's not_after", e.what, off.Seconds())
+				t.Errorf("bob's %s on X2 ended %+.1f s from its grant's not_after", e.what, off.Seconds())
 			}
 		case <-timeout:
-			t.Errorf("SECURE: bob's streams on X2 outlived their grant's not_after by 20 s with the control plane down (%d of 3 ended)", n)
+			t.Errorf("bob's streams on X2 outlived their grant's not_after by 20 s with the control plane down (%d of 3 ended)", n)
 			return
 		}
 	}

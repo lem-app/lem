@@ -34,7 +34,7 @@
 #      snapshot that the owner knows of (the restored database has the old
 #      key);
 #   6. the gate opened and the stack started (lem-up). Then move the static
-#      IP to this instance, by hand (the runbook).
+#      IP to this instance, by hand (docs/operations/backup-restore.md).
 # ---------------------------------------------------------------------------
 set -euo pipefail
 # shellcheck source=lem-common.sh

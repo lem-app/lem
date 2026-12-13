@@ -126,7 +126,7 @@ web/tests-runtime/  browser-runtime suite against fakes (Playwright)
 e2e/                end-to-end harness: the merge gate
 protocol/           test vectors shared by Go and JavaScript
 deploy/coturn/      TURN server template
-docs/               protocol, fork ledger, operations, releases
+docs/               protocol, operations, releases
 ```
 
 ## Building and testing
@@ -150,7 +150,6 @@ not, and its disk use.
 ## Documentation
 
 - [Wire messages](./docs/protocol/messages.md)
-- [The BitBang fork: upstream pins and patch ledger](./docs/fork/UPSTREAM.md)
 - [Self-hosting](./docs/operations/self-host.md) · [Operating coturn](./docs/operations/coturn.md)
 - [Releases: building, signing, verifying](./docs/release/README.md) · [Changelog](./CHANGELOG.md)
 - [Security model](./SECURITY.md#security-model)
@@ -160,8 +159,7 @@ not, and its disk use.
 
 See [CONTRIBUTING.md](./CONTRIBUTING.md). Contributors sign the [CLA](./CLA.md) once, through
 the CLA Assistant link on their first pull request, so Lem can keep offering commercial licences. New source
-files need the SPDX header, and changes to imported BitBang files need a patch-ledger entry
-([CLAUDE.md](./CLAUDE.md)).
+files need the SPDX header ([CLAUDE.md](./CLAUDE.md)).
 
 ## License
 

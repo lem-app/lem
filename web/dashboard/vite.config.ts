@@ -82,7 +82,6 @@ export default defineConfig({
     // script-src 'self'; style-src 'self'.
     assetsInlineLimit: 0,
     modulePreload: { polyfill: false },
-    minify: process.env.LEM_DASHBOARD_MINIFY !== '0',
   },
   test: {
     environment: 'jsdom',

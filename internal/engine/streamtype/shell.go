@@ -434,14 +434,13 @@ type shellSession struct {
 	output *shellOutput // drain output before FIN and terminal close
 	done   chan struct{}
 
-	// terminal is the PTY master again, for drainTerminal (Lem, F8): read
+	// terminal is the PTY master again, for drainTerminal: read
 	// only from there, never written, and not taken by takePTY.
 	terminal  io.Reader
 	drainOnce sync.Once
 }
 
-// drainTerminal reads the PTY master to nowhere until it ends (Lem: owner's
-// checks 2026-12-01, F8). Once output is no longer delivered (OnReset has
+// drainTerminal reads the PTY master to nowhere until it ends. Once output is no longer delivered (OnReset has
 // cancelled the pump, Close ends the connection) nothing reads the master,
 // and a child with output still queued for its terminal cannot finish
 // exiting: on macOS the kernel waits, in exit, for a session leader's
@@ -550,7 +549,7 @@ func (h *ShellHandler) Close() {
 	}
 	h.mu.Unlock()
 	for _, sess := range sessions {
-		sess.drainTerminal() // Lem, F8: the child can finish exiting
+		sess.drainTerminal() // the child can finish exiting
 		if sess.process != nil {
 			_ = terminateShellProcess(sess.process)
 		}
@@ -996,7 +995,7 @@ func (h *ShellHandler) OnReset(s Stream, _, _ string) {
 		return
 	}
 	sess.output.cancel()
-	sess.drainTerminal() // Lem, F8: nothing else reads the master now
+	sess.drainTerminal() // nothing else reads the master now
 	if sess.process != nil {
 		_ = terminateShellProcess(sess.process)
 	}

@@ -36,7 +36,6 @@ import {
 import {
   checkRule,
   decode,
-  distinctPanes,
   encode,
   leaf,
   leaves,
@@ -51,10 +50,10 @@ import { normalise, pass, share } from './normalise';
 /** The levels of a tree: a leaf is 1. */
 const depth = (n: TreeNode): number => (n.kind === 'leaf' ? 1 : 1 + Math.max(0, ...n.children.map(depth)));
 
-/** Passes the control plane's checks, the dashboard's rule 7 and the schema. */
+/** Passes the control plane's checks and the schema. */
 function passes(l: Layout): boolean {
   const st = encode(l);
-  return checkRule(st) === 0 && distinctPanes(st.panes) && schemaTakes(st);
+  return checkRule(st) === 0 && schemaTakes(st);
 }
 
 describe('normalise: the shared vectors (protocol/vectors/wire/workspace-v2.json)', () => {
@@ -173,8 +172,7 @@ describe('normalise: the steps', () => {
       apane(3, 8),
       apane(4, 8),
     ];
-    // The control plane takes it (rule 7 there is by share); the dashboard does not.
-    expect(checkRule(encode(l))).toBe(0);
+    expect(checkRule(encode(l))).toBe(7);
     const out = normalise(l).layout;
     expect(out.panes.map((p) => p.id)).toEqual([pid(1), pid(3), pid(4)]);
     expect(passes(out)).toBe(true);

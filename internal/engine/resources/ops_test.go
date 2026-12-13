@@ -49,7 +49,7 @@ func sessions(t *testing.T, e *env) []string {
 // Same key and args: one session and the same operation; same key
 // with other args: idempotency_mismatch; same key after failed: the same
 // failed operation.
-func TestIdempotency(t *testing.T) {
+func TestIdempotencyKeyReplaysOrMismatches(t *testing.T) {
 	e := newEnv(t)
 	args := `{"label":"t","cols":80,"rows":24}`
 	o1 := e.op("key-1", resource.OpTerminalCreate, machine, args)

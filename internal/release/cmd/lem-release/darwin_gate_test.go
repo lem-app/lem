@@ -289,8 +289,8 @@ func TestDarwinGateInstallScript(t *testing.T) {
 	}
 }
 
-// The gate's three owners agree, so that
-// phase 3 flips all of them in one reviewed change and none alone:
+// The gate's three owners agree, so that one change flips all of them
+// and none alone:
 // package.sh's DARWIN_IN_RELEASE, the compiled DarwinReleased, and
 // the tree's install.sh, whose one macos_builds line is what verify wants
 // for that state.

@@ -29,12 +29,12 @@
 # /dev/full); both exist only in the harness (lem_test_mode).
 #
 #   1. the green rule (lem-green judge);
-#   2. lem-staging-pull: which commit, what it refuses (SECURE: both staging
+#   2. lem-staging-pull: which commit, what it refuses (both staging
 #      marks, the signature, the label), the switch, its record, revert only
 #      on evidence that nothing migrated, a power cut at each point, a full
 #      disk, an unhealthy instance before the switch, the host's warning,
 #      pruning, the disk floor, never backwards (git);
-#   3. lem-promote: what it refuses (SECURE: any staging mark, an unsigned
+#   3. lem-promote: what it refuses (any staging mark, an unsigned
 #      image, a commit not on main, older than production's), --dry-run,
 #      a promotion's kept files, a promotion cut short;
 #   4. cosign's download, and the seams ignored outside the harness.
@@ -390,22 +390,22 @@ skip() {
   done
 }
 skip "$GO" go "go (tmux 3.8)" "go (tmux 3.2a)"
-check "SECURE: reused suite: go.yml skipped on main's first attempt, every other attempt green, is green" lgx "$T/jobs.skip" "$T/runs.tsv"
+check "reused suite: go.yml skipped on main's first attempt, every other attempt green, is green" lgx "$T/jobs.skip" "$T/runs.tsv"
 skip "$E2E" "e2e (chromium:1/4)"
-check "SECURE: reused suite: a skipped job of e2e.yml (suite -: never reused) is not green" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
+check "reused suite: a skipped job of e2e.yml (suite -: never reused) is not green" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
 skip "$DASH" dashboard
-check "SECURE: reused suite: dashboard.yml skipped (suite -) is not green" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
+check "reused suite: dashboard.yml skipped (suite -) is not green" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
 skip "$GO" go "go (tmux 3.8)" "go (tmux 3.2a)"
 awk -F'\t' -v OFS='\t' -v k="$GO" '$2 == k {$8 = 2} {print}' "$T/runs.tsv" >"$T/runs.a2"
-check "SECURE: reused suite: skipped in run attempt 2 is not green" fails_with lgx "$T/jobs.skip" "$T/runs.a2"
+check "reused suite: skipped in run attempt 2 is not green" fails_with lgx "$T/jobs.skip" "$T/runs.a2"
 awk -F'\t' -v OFS='\t' -v k="$GO" '$2 == k {$8 = "-"} {print}' "$T/runs.tsv" >"$T/runs.a0"
-check "SECURE: reused suite: skipped in a run of unknown attempt is not green" fails_with lgx "$T/jobs.skip" "$T/runs.a0"
+check "reused suite: skipped in a run of unknown attempt is not green" fails_with lgx "$T/jobs.skip" "$T/runs.a0"
 skip "$GO" "go (tmux 3.8)" "go (tmux 3.2a)"
 printf '%s\tgo\tfailure\t4000\n' "$GO" >>"$T/jobs.skip"
-check "SECURE: reused suite: skipped beside a job with an attempt that failed (its latest green) is not green" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
+check "reused suite: skipped beside a job with an attempt that failed (its latest green) is not green" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
 skip "$GO" "go (tmux 3.8)"
 awk -F'\t' -v OFS='\t' -v k="$GO" '$1 == k && $2 == "go (tmux 3.2a)" {$3 = "cancelled"} {print}' "$T/jobs.skip" >"$T/jobs.x" && mv "$T/jobs.x" "$T/jobs.skip"
-check "SECURE: reused suite: skipped beside a cancelled job is not green" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
+check "reused suite: skipped beside a cancelled job is not green" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
 skip "$GO" "go (tmux 3.8)"
 awk -F'\t' -v OFS='\t' -v k="$GO" '$1 == k && $2 == "go (tmux 3.8)" {$3 = "neutral"} {print}' "$T/jobs.skip" >"$T/jobs.x" && mv "$T/jobs.x" "$T/jobs.skip"
 check "reused suite: a job of an unknown conclusion is not green" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
@@ -430,51 +430,51 @@ unexpanded_names_match() {
 }
 check "unexpanded names: lem-green's are its workflows' own matrix job names" unexpanded_names_match
 mskip "$RT" "$RT_TPL" success
-check "SECURE: reused suite: an unexpanded matrix job concluding success is not green" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
+check "reused suite: an unexpanded matrix job concluding success is not green" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
 mskip "$RT" "$RT_TPL" success
 awk -F'\t' -v OFS='\t' -v k="$RT" '$2 == k {$8 = 2} {print}' "$T/runs.tsv" >"$T/runs.rt2"
-check "SECURE: reused suite: an unexpanded matrix job concluding success in run attempt 2 is not green" \
+check "reused suite: an unexpanded matrix job concluding success in run attempt 2 is not green" \
   fails_with lgx "$T/jobs.skip" "$T/runs.rt2"
 mskip "$E2E" 'e2e (${{ matrix.lanes }})' success
-check "SECURE: reused suite: e2e.yml's unexpanded matrix job concluding success (suite -) is not green" \
+check "reused suite: e2e.yml's unexpanded matrix job concluding success (suite -) is not green" \
   fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
 mskip "$RT" "$RT_TPL" cancelled
-check "SECURE: reused suite: an unexpanded matrix job cancelled is not green" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
+check "reused suite: an unexpanded matrix job cancelled is not green" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
 mskip "$RT" "$RT_TPL" ""
-check "SECURE: reused suite: an unexpanded matrix job of no conclusion is not green" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
+check "reused suite: an unexpanded matrix job of no conclusion is not green" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
 mskip "$RT" '${{ matrix.name }}' skipped
-check "SECURE: reused suite: a bare \${{ matrix.name }} skipped stands for none" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
+check "reused suite: a bare \${{ matrix.name }} skipped stands for none" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
 mskip "$RT" 'runtime-e2e (${{ matrix.x }})' skipped
-check "SECURE: reused suite: an over-general runtime-e2e (\${{ matrix.x }}) skipped stands for none" \
+check "reused suite: an over-general runtime-e2e (\${{ matrix.x }}) skipped stands for none" \
   fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
 cp "$T/jobs.tsv" "$T/jobs.skip"
 printf '%s\t%s\tfailure\t5000\n' "$RT" "$RT_TPL" >>"$T/jobs.skip"
-check "SECURE: reused suite: every listed job green beside its unexpanded matrix job that failed is not green" \
+check "reused suite: every listed job green beside its unexpanded matrix job that failed is not green" \
   fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
 mskip "$RT" "$RT_TPL" skipped
 awk -F'\t' -v OFS='\t' -v k="$RT" '$1 == k && $2 ~ /^reuse \/ / {$3 = "failure"} {print}' "$T/jobs.skip" >"$T/jobs.x" && mv "$T/jobs.x" "$T/jobs.skip"
-check "SECURE: reused suite: a matrix skipped whole when its reuse job failed is not green" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
+check "reused suite: a matrix skipped whole when its reuse job failed is not green" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
 mskip "$RT" "$RT_TPL" skipped
 awk -F'\t' -v k="$RT" '!($1 == k && $2 ~ /^reuse \/ /)' "$T/jobs.skip" >"$T/jobs.x" && mv "$T/jobs.x" "$T/jobs.skip"
-check "SECURE: reused suite: a matrix skipped whole with no reuse job is not green" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
+check "reused suite: a matrix skipped whole with no reuse job is not green" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
 mskip "$RT" "$RT_TPL" skipped
-check "SECURE: reused suite: runtime-e2e.yml's matrix skipped whole (one unexpanded job) on main's first attempt is green" \
+check "reused suite: runtime-e2e.yml's matrix skipped whole (one unexpanded job) on main's first attempt is green" \
   lgx "$T/jobs.skip" "$T/runs.tsv"
 mskip "$RT" "$RT_TPL" skipped
 awk -F'\t' -v OFS='\t' -v k="$RT" '$2 == k {$8 = 2} {print}' "$T/runs.tsv" >"$T/runs.a2"
-check "SECURE: reused suite: a matrix skipped whole in run attempt 2 is not green" fails_with lgx "$T/jobs.skip" "$T/runs.a2"
+check "reused suite: a matrix skipped whole in run attempt 2 is not green" fails_with lgx "$T/jobs.skip" "$T/runs.a2"
 mskip "$RT" "$RT_TPL" failure
-check "SECURE: reused suite: an unexpanded matrix job that failed is not green" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
+check "reused suite: an unexpanded matrix job that failed is not green" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
 mskip "$RT" "$RT_TPL" skipped
 printf '%s\truntime-e2e (webkit 1/2)\tfailure\t4999\n' "$RT" >>"$T/jobs.skip"
-check "SECURE: reused suite: a matrix skipped whole beside an attempt of one of its jobs that failed is not green" \
+check "reused suite: a matrix skipped whole beside an attempt of one of its jobs that failed is not green" \
   fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
 mskip "$RT" 'runtime-e2e (${{ matrix.engine }} ${{ matrix.shard }}/4)' skipped
-check "SECURE: reused suite: an unexpanded name that cannot be the listed jobs stands for none" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
+check "reused suite: an unexpanded name that cannot be the listed jobs stands for none" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
 mskip "$RT" 'bundle (part ${{ matrix.part }})' skipped
-check "SECURE: reused suite: another job's unexpanded name stands for none of runtime-e2e.yml's" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
+check "reused suite: another job's unexpanded name stands for none of runtime-e2e.yml's" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
 mskip "$E2E" 'e2e (${{ matrix.lanes }})' skipped
-check "SECURE: reused suite: e2e.yml's matrix skipped whole (suite -) is not green" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
+check "reused suite: e2e.yml's matrix skipped whole (suite -) is not green" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
 cp "$T/jobs.tsv" "$T/jobs.rerun"
 printf '%s\tgo (tmux 3.8)\tfailure\t3999\n' "$GO" >>"$T/jobs.rerun"
 check "green rule: a job whose older attempt failed and newest (highest id) passed is green" lgx "$T/jobs.rerun" "$T/runs.tsv"
@@ -493,29 +493,29 @@ image 2
 echo app.test >"$LEM_STAGING_MARKER"
 pull
 RC=$?
-check "SECURE: without LEM_STAGING=on in lem.env (the marker there), lem-staging-pull refuses" refused "does not say LEM_STAGING=on"
-check "SECURE: ... and asks nothing" asked_nothing
+check "without LEM_STAGING=on in lem.env (the marker there), lem-staging-pull refuses" refused "does not say LEM_STAGING=on"
+check "... and asks nothing" asked_nothing
 
 staging_ready
 sed -i '/^LEM_STAGING=/d' "$T/etc/lem.env"
 LEM_STAGING=on pull
 RC=$?
-check "SECURE: LEM_STAGING=on from the caller's environment does not count (lem.env has no line)" refused "does not say LEM_STAGING=on"
-check "SECURE: ... and asks nothing" asked_nothing
+check "LEM_STAGING=on from the caller's environment does not count (lem.env has no line)" refused "does not say LEM_STAGING=on"
+check "... and asks nothing" asked_nothing
 
 staging_ready
 rm -f "$LEM_STAGING_MARKER"
 pull
 RC=$?
-check "SECURE: LEM_STAGING=on without the staging marker: refused" refused "there is no staging marker"
-check "SECURE: ... and asks nothing" asked_nothing
+check "LEM_STAGING=on without the staging marker: refused" refused "there is no staging marker"
+check "... and asks nothing" asked_nothing
 
 staging_ready
 echo app.lem.gg >"$LEM_STAGING_MARKER"
 pull
 RC=$?
-check "SECURE: a staging marker naming another host: refused" refused "does not name this host"
-check "SECURE: ... and asks nothing" asked_nothing
+check "a staging marker naming another host: refused" refused "does not name this host"
+check "... and asks nothing" asked_nothing
 
 world on
 api 2 green
@@ -574,29 +574,29 @@ staging_ready
 : >"$FX/signed"
 pull
 RC=$?
-check "SECURE: an image with no signature is refused (exit 1)" test "$RC" = 1
-check "SECURE: ... and nothing changes" unchanged
-check "SECURE: ... the error is kept for status" bash -c '[[ "$(sed -n "s/^last_error=//p" "$1")" == *"SECURE:"* ]]' _ "$T/state/state"
+check "an image with no signature is refused (exit 1)" test "$RC" = 1
+check "... and nothing changes" unchanged
+check "... the error is kept for status" bash -c '[[ "$(sed -n "s/^last_error=//p" "$1")" == *"is not signed by"* ]]' _ "$T/state/state"
 
 staging_ready
 echo "$IMG@${D[2]} https://github.com/lem-app/lem/.github/workflows/other.yml@refs/heads/main ${C[2]}" >"$FX/signed"
 pull
 RC=$?
-check "SECURE: an image signed by another workflow is refused" test "$RC" = 1
-check "SECURE: ... nothing changes" unchanged
+check "an image signed by another workflow is refused" test "$RC" = 1
+check "... nothing changes" unchanged
 
 staging_ready
 # The tag moved to a digest nobody signed (D9); commit 2's signed D2 is elsewhere.
 echo "docker-content-digest: sha256:$(printf '%064d' 9)" >"$(fxurl "https://registry.test/v2/lem-app/lem-control/manifests/main-${C[2]}").headers"
 echo "$IMG@sha256:$(printf '%064d' 9)" >>"$FX/registry"
 pull
-check "SECURE: a tag naming an unsigned digest is refused (exit 1)" test "$?" = 1
-check "SECURE: ... nothing pulled, nothing changes" unchanged
+check "a tag naming an unsigned digest is refused (exit 1)" test "$?" = 1
+check "... nothing pulled, nothing changes" unchanged
 
 staging_ready
 echo "${C[3]}" >"$FX/rev.${D[2]}"
 pull
-check "SECURE: an image labelled with another commit is refused, nothing switched" bash -c '[ "$1" = 1 ] && [ "$(sed -n "s/^LEM_CONTROL_IMAGE=//p" "$2")" = "$3" ]' _ "$?" "$T/etc/lem.env" "$IMG@${D[1]}"
+check "an image labelled with another commit is refused, nothing switched" bash -c '[ "$1" = 1 ] && [ "$(sed -n "s/^LEM_CONTROL_IMAGE=//p" "$2")" = "$3" ]' _ "$?" "$T/etc/lem.env" "$IMG@${D[1]}"
 
 staging_ready
 echo 17 >"$FX/schema.${D[2]}"
@@ -637,7 +637,7 @@ echo 1 >"$FX/restarts.${D[2]}"
 pull
 check "unhealthy after a migration: exit 1" test "$?" = 1
 check "unhealthy after a migration: backed up first" grep -q "^lem-backup $T/state/backups/lem-control-pre-${C[2]:0:7}.tar" "$FX/calls"
-check "SECURE: unhealthy after a migration: NOT reverted (image 2, commit 2's tree)" never_back
+check "unhealthy after a migration: NOT reverted (image 2, commit 2's tree)" never_back
 check "unhealthy after a migration: lem-up ran once" test "$(grep -c '^lem-up' "$FX/calls")" = 1
 check "unhealthy after a migration: status says DOWN" bash -c '[[ "$1" == *"DOWN after a migration"* ]]' _ "$(state status)"
 
@@ -646,7 +646,7 @@ rm -f "$FX/schema.${D[2]}"
 echo 1 >"$FX/restarts.${D[2]}"
 pull
 check "an image whose schema is unknown: backed up first" grep -q "^lem-backup" "$FX/calls"
-check "SECURE: an image whose schema is unknown, unhealthy: NOT reverted" never_back
+check "an image whose schema is unknown, unhealthy: NOT reverted" never_back
 
 staging_ready
 echo 19 >"$FX/schema.${D[2]}"
@@ -701,8 +701,8 @@ wait "$holder" 2>/dev/null
 staging_ready
 LEM_TEST_FULL=switching pull
 RC=$?
-check "SECURE: the record of the switch cannot be written (full disk): refused, nothing changed" refused "could not write the record"
-check "SECURE: ... no record, no half record" bash -c '[ ! -e "$1/switching" ] && [ ! -e "$1/switching.part" ]' _ "$T/state/previous"
+check "the record of the switch cannot be written (full disk): refused, nothing changed" refused "could not write the record"
+check "... no record, no half record" bash -c '[ ! -e "$1/switching" ] && [ ! -e "$1/switching.part" ]' _ "$T/state/previous"
 
 # A power cut after lem.env names the new image, then the boot's lem-up
 # (lem-stack.service) runs it, and it migrates; unhealthy. Never swapped back.
@@ -713,8 +713,8 @@ LEM_TEST_CRASH=env pull
 check "power cut after the image was set: the run died there" bash -c '[ "$1" = "$2" ] && [ -f "$3/switching" ]' _ "$(env_image)" "$IMG@${D[2]}" "$T/state/previous"
 "$T/opt/lem/deploy/bin/lem-up" # the boot
 pull
-check "SECURE: power cut after the image was set, the boot ran it (migrates): NOT swapped back" never_back
-check "SECURE: ... said DOWN, and the record set aside" \
+check "power cut after the image was set, the boot ran it (migrates): NOT swapped back" never_back
+check "... said DOWN, and the record set aside" \
   bash -c '[[ "$1" == *DOWN* ]] && [ -f "$2/switching.left" ] && [ ! -e "$2/switching" ]' _ "$(state status)" "$T/state/previous"
 check "power cut: status names the commit left running (commit 2)" test "$(state commit)" = "${C[2]}"
 
@@ -741,7 +741,7 @@ LEM_TEST_CRASH=env pull
 echo 1 >"$FX/restarts.${D[2]}"
 printf 'commit=%s\nimage=%s\nprevious=%s\nmigrates=no\n' "${C[2]}" "$IMG@${D[2]}" "$IMG@${D[1]}" >"$T/state/previous/switching"
 pull
-check "SECURE: a record cut short (no end=ok), even saying migrates=no: NOT swapped back" never_back
+check "a record cut short (no end=ok), even saying migrates=no: NOT swapped back" never_back
 
 world on
 api 2 green
@@ -775,23 +775,23 @@ pworld
 sed -i 's/^LEM_STAGING=off/LEM_STAGING=on/' "$T/etc/lem.env"
 promote "${C[2]}"
 RC=$?
-check "SECURE: promote refuses where lem.env says LEM_STAGING=on" refused "says LEM_STAGING=on: this is the staging instance"
-check "SECURE: ... and asks nothing" asked_nothing
+check "promote refuses where lem.env says LEM_STAGING=on" refused "says LEM_STAGING=on: this is the staging instance"
+check "... and asks nothing" asked_nothing
 
 pworld
 echo app.test >"$LEM_STAGING_MARKER"
 promote "${C[2]}"
 RC=$?
-check "SECURE: promote refuses where the staging marker exists" refused "exists: this is the staging instance"
-check "SECURE: ... and asks nothing" asked_nothing
+check "promote refuses where the staging marker exists" refused "exists: this is the staging instance"
+check "... and asks nothing" asked_nothing
 
 pworld
 sed -i 's|^LEM_STAGING_URL=.*|LEM_STAGING_URL=https://app.test|' "$T/etc/lem.env"
 staging_runs 2 45 app.test
 promote "${C[2]}"
 RC=$?
-check "SECURE: promote refuses where LEM_APP_HOST is staging's host" refused "is staging's host"
-check "SECURE: ... and asks nothing" asked_nothing
+check "promote refuses where LEM_APP_HOST is staging's host" refused "is staging's host"
+check "... and asks nothing" asked_nothing
 
 pworld
 api 5 green
@@ -799,7 +799,7 @@ image 5
 staging_runs 5 60
 promote "${C[5]}"
 RC=$?
-check "SECURE: promote refuses a commit not on main (git's history)" refused "is not on main"
+check "promote refuses a commit not on main (git's history)" refused "is not on main"
 
 pworld
 api 3 red
@@ -813,7 +813,7 @@ pworld
 : >"$FX/signed"
 promote "${C[2]}"
 RC=$?
-check "SECURE: promote refuses an image with no signature" refused "SECURE: .* is not signed"
+check "promote refuses an image with no signature" refused ".* is not signed"
 
 pworld
 staging_runs 1 600
@@ -844,7 +844,7 @@ pworld
 on 3
 promote "${C[2]}"
 RC=$?
-check "SECURE: promote refuses a commit older than production's (git's history)" \
+check "promote refuses a commit older than production's (git's history)" \
   bash -c '[ "$1" != 0 ] && grep -q "is not a later commit than $2" "$3" && [ "$(sed -n "s/^LEM_CONTROL_IMAGE=//p" "$4")" = "$5" ]' \
   _ "$RC" "${C[3]}" "$T/out" "$T/etc/lem.env" "$IMG@${D[3]}"
 promote --allow-rollback "${C[2]}"
@@ -882,7 +882,7 @@ check "promote --force-untested: staging not asked, unhealthy and no migration: 
 pworld
 LEM_TEST_FULL=switching promote "${C[2]}"
 RC=$?
-check "SECURE: promote: the record of the switch cannot be written (full disk): nothing changed" refused "could not write the record"
+check "promote: the record of the switch cannot be written (full disk): nothing changed" refused "could not write the record"
 
 # A promotion cut short after the image was set; the boot runs it; it
 # migrates and is unhealthy. The next lem-promote keeps the files under their
@@ -895,7 +895,7 @@ LEM_TEST_CRASH=env promote "${C[2]}"
 promote "${C[2]}"
 check "promote cut short: the next run keeps lem.env and the bundle under the commit's name" \
   bash -c 'grep -q "LEM_CONTROL_IMAGE=.*$4" "$1.pre-${3:0:7}" && tar -tf "$2/lem-bundle-pre-${3:0:7}.tar" ./VERSION >/dev/null' _ "$T/etc/lem.env" "$T/keep" "${C[2]}" "${D[1]}"
-check "SECURE: promote cut short after a migration: NOT swapped back" never_back
+check "promote cut short after a migration: NOT swapped back" never_back
 check "promote cut short: says so, and its state is cleared only after the copies" \
   bash -c 'grep -q "LEFT ON its image, DOWN" "$1" && [ ! -e "$2" ]' _ "$T/out" "$T/promote/pre-current"
 
@@ -909,14 +909,14 @@ staging_ready
 printf '#!/bin/sh\nexit 0\n' >"$(fxurl https://cosign.test/v9.9.9/cosign-linux-amd64)"
 LEM_COSIGN="" pull
 RC=$?
-check "SECURE: a downloaded cosign that is not the pinned one is refused, nothing changes" refused "SECURE: the downloaded cosign"
-check "SECURE: ... and nothing of it is kept" test -z "$(ls -A "$T/cosign-dir" 2>/dev/null)"
+check "a downloaded cosign that is not the pinned one is refused, nothing changes" refused "the downloaded cosign"
+check "... and nothing of it is kept" test -z "$(ls -A "$T/cosign-dir" 2>/dev/null)"
 
 seams() {
   env -u LEM_TEST LEM_COSIGN=/bin/true LEM_GITHUB_API=https://elsewhere.test LEM_STAGING_MARKER=/tmp/m LEM_TEST_CRASH=env \
     bash -c '. "$1/deploy/bin/lem-common.sh"; . "$1/deploy/bin/lem-deploy.sh"; echo "$LEM_GITHUB_API ${LEM_COSIGN:-unset} $LEM_STAGING_MARKER ${LEM_TEST_CRASH:-unset}"' _ "$T/opt/lem"
 }
-check "SECURE: outside the harness, the test seams are ignored" \
+check "outside the harness, the test seams are ignored" \
   test "$(seams)" = "https://api.github.com unset /etc/lem/staging-instance unset"
 
 echo "staging-test: $fails failed"

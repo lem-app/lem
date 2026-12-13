@@ -134,7 +134,7 @@ func (g *guestFixture) connectAs(t *testing.T, c ConnectionClaims) *ConnectionLe
 
 // A non-owner is admitted only through a share the engine holds,
 // which admits exactly this subject, resource and action, now.
-func TestS04GuestPermitNeedsAShare(t *testing.T) {
+func TestGuestPermitNeedsAShare(t *testing.T) {
 	g := newGuestFixture(t)
 	l := g.connectAs(t, g.claims())
 	gr, live := l.Grant()
@@ -163,20 +163,20 @@ func TestS04GuestPermitNeedsAShare(t *testing.T) {
 		c := g.claims()
 		mut(&c)
 		if _, err := g.verify(t, c); err == nil {
-			t.Errorf("SECURE: %s: admitted", name)
+			t.Errorf("%s: admitted", name)
 		}
 	}
 	// An expired share admits no one, however fresh the permit.
 	g.setShare(RoleTerminalViewer, 0)
 	if _, err := g.verify(t, g.claims()); err == nil {
-		t.Error("SECURE: an expired share admitted its guest")
+		t.Error("an expired share admitted its guest")
 	}
 }
 
 // The signer mints no pv-1 terminal.view, no grt in pv 1, no guest
 // permit without grt and no pv-2 operation permit; the parser refuses them
 // whoever signed them.
-func TestS04GuestClaimsValidated(t *testing.T) {
+func TestGuestClaimsValidated(t *testing.T) {
 	g := newGuestFixture(t)
 	if _, err := SignConnectionPermit(g.claims(), g.now, g.kid, g.key); err != nil {
 		t.Fatalf("guest permit refused: %v", err)
@@ -192,7 +192,7 @@ func TestS04GuestClaimsValidated(t *testing.T) {
 		c := g.claims()
 		mut(&c)
 		if _, err := SignConnectionPermit(c, g.now, g.kid, g.key); err == nil {
-			t.Errorf("SECURE: %s: minted", name)
+			t.Errorf("%s: minted", name)
 		}
 		if name == "view on an app" {
 			continue // a scope rule: the verifier's, not the parser's (below)
@@ -200,20 +200,20 @@ func TestS04GuestClaimsValidated(t *testing.T) {
 		c.PermitClaims.setTimes(g.now, ConnPermitLifetime)
 		payload, _ := json.Marshal(c)
 		if _, err := parseConnectionClaims(payload); err == nil {
-			t.Errorf("SECURE: %s: parsed", name)
+			t.Errorf("%s: parsed", name)
 		}
 	}
 	op := OperationClaims{PermitClaims: g.claims().PermitClaims, OpKey: "k1", RequestHash: EncodeBase64URL(make([]byte, 32))}
 	op.Resource, op.Action = g.base.MachineID(), ActTerminalCreate
 	if _, err := SignOperationPermit(op, g.now, g.kid, g.key); err == nil {
-		t.Error("SECURE: a pv-2 operation permit minted")
+		t.Error("a pv-2 operation permit minted")
 	}
 }
 
 // A guest's lease ends at the share's not_after, with no word from
 // the control plane; at once when the share is removed; and at a shortened
 // not_after once the verifier is told the shares changed.
-func TestS04GuestLeaseEndsWithItsShare(t *testing.T) {
+func TestGuestLeaseEndsWithItsShare(t *testing.T) {
 	g := newGuestFixture(t)
 	l := g.connectAs(t, g.claims())
 	g.h.clock.Advance(99 * time.Second)
@@ -222,7 +222,7 @@ func TestS04GuestLeaseEndsWithItsShare(t *testing.T) {
 	}
 	g.h.clock.Advance(time.Second)
 	if !isClosed(l.Done()) {
-		t.Fatal("SECURE: guest lease outlived its share's not_after")
+		t.Fatal("guest lease outlived its share's not_after")
 	}
 
 	g = newGuestFixture(t)
@@ -230,11 +230,11 @@ func TestS04GuestLeaseEndsWithItsShare(t *testing.T) {
 	owner := g.connectAs(t, g.base)
 	g.h.shares.remove(shareA)
 	if _, live := l.Grant(); live {
-		t.Fatal("SECURE: Grant still live after the share was removed")
+		t.Fatal("Grant still live after the share was removed")
 	}
 	g.h.v.PolicyChanged()
 	if !isClosed(l.Done()) {
-		t.Fatal("SECURE: guest lease survived its share's removal")
+		t.Fatal("guest lease survived its share's removal")
 	}
 	if isClosed(owner.Done()) {
 		t.Fatal("the owner's lease ended with a share")
@@ -246,7 +246,7 @@ func TestS04GuestLeaseEndsWithItsShare(t *testing.T) {
 	g.h.v.PolicyChanged()
 	g.h.clock.Advance(10 * time.Second)
 	if !isClosed(l.Done()) {
-		t.Fatal("SECURE: guest lease outlived a shortened not_after")
+		t.Fatal("guest lease outlived a shortened not_after")
 	}
 
 	// A share downgraded from "Can type" to "Can view" ends an attach lease.
@@ -258,7 +258,24 @@ func TestS04GuestLeaseEndsWithItsShare(t *testing.T) {
 	g.setShare(RoleTerminalViewer, time.Hour)
 	g.h.v.PolicyChanged()
 	if !isClosed(l.Done()) {
-		t.Fatal("SECURE: an attach lease survived its share's downgrade to Can view")
+		t.Fatal("an attach lease survived its share's downgrade to Can view")
+	}
+}
+
+// A guest's lease ends 300 s after its last extension like the owner's,
+// however long its share still runs: a control plane cut off from the
+// engine cannot revoke the share, and the lease bounds that time.
+func TestGuestLeaseEndsAt300sWithoutExtension(t *testing.T) {
+	g := newGuestFixture(t)
+	g.setShare(RoleTerminalViewer, time.Hour)
+	l := g.connectAs(t, g.claims())
+	g.h.clock.Advance(LeaseDuration - time.Second)
+	if _, live := l.Grant(); !live {
+		t.Fatalf("a guest lease ended before %v", LeaseDuration)
+	}
+	g.h.clock.Advance(time.Second)
+	if !isClosed(l.Done()) {
+		t.Fatalf("a guest lease with no extension outlived %v (its share runs an hour)", LeaseDuration)
 	}
 }
 
@@ -276,7 +293,7 @@ func TestTypistShareAdmitsViewAndAttach(t *testing.T) {
 	c := g.claims()
 	c.Action, c.Resource = ActAppOpen, "app_01JDX5Q0Z8K3M4N5P6R7S8T9VX"
 	if _, err := g.verify(t, c); err == nil {
-		t.Error("SECURE: a terminal share admitted app.open")
+		t.Error("a terminal share admitted app.open")
 	}
 }
 
@@ -294,13 +311,13 @@ func TestSharingDarkOnVersionOne(t *testing.T) {
 	g.h.v.SetSession(s)
 	g.h.v.PolicyChanged()
 	if !isClosed(l.Done()) {
-		t.Fatal("SECURE: a guest lease survived a session without sharing")
+		t.Fatal("a guest lease survived a session without sharing")
 	}
 	if isClosed(owner.Done()) {
 		t.Fatal("the owner's lease ended with the version")
 	}
 	if _, err := g.verify(t, g.claims()); err == nil {
-		t.Fatal("SECURE: a guest permit admitted on a session without sharing")
+		t.Fatal("a guest permit admitted on a session without sharing")
 	}
 	op := OperationClaims{PermitClaims: g.base.PermitClaims, OpKey: "k1"}
 	op.Resource, op.Action = g.trm.ID, ActShareGrant
@@ -318,7 +335,7 @@ func TestSharingDarkOnVersionOne(t *testing.T) {
 	_, err = g.h.v.VerifyOperationRequest([]byte(tok), doc)
 	var re *RejectError
 	if !errors.As(err, &re) || re.Reason != ReasonScope {
-		t.Fatalf("SECURE: share.grant on a session without sharing: %v", err)
+		t.Fatalf("share.grant on a session without sharing: %v", err)
 	}
 	s.Sharing = true
 	g.h.v.SetSession(s)
@@ -331,12 +348,12 @@ func TestSharingDarkOnVersionOne(t *testing.T) {
 	}
 }
 
-// SECURE: sharing an app needs a session at
+// sharing an app needs a session at
 // control version 4. Below it the engine admits no guest permit for an app
 // and no share.grant on an app, and ends the app guest leases admitted
 // before; terminal sharing and the owner's own app connections are
 // unchanged.
-func TestSECUREAppSharingNeedsVersion4(t *testing.T) {
+func TestAppSharingNeedsVersion4(t *testing.T) {
 	g := newGuestFixture(t)
 	var app Ref
 	for _, c := range g.f.Connection {
@@ -394,28 +411,28 @@ func TestSECUREAppSharingNeedsVersion4(t *testing.T) {
 	g.h.v.SetSession(s)
 	g.h.v.PolicyChanged()
 	if !isClosed(guestLease.Done()) {
-		t.Fatal("SECURE: an app guest lease survived a session below 4")
+		t.Fatal("an app guest lease survived a session below 4")
 	}
 	if isClosed(termLease.Done()) || isClosed(ownerLease.Done()) {
 		t.Fatal("a terminal guest's or the owner's lease ended with app sharing")
 	}
 	_, err := g.verify(t, appGuest)
 	if !errors.As(err, &re) || re.Reason != ReasonPrincipal {
-		t.Fatalf("SECURE: an app guest permit on a session below 4: %v", err)
+		t.Fatalf("an app guest permit on a session below 4: %v", err)
 	}
 	// Item 9 refuses it itself, before a lease exists: the check after
 	// registration (shareLive) is the second line, not the only one.
 	below := &Session{Sharing: true, Discovery: true}
 	appScope := Scope{Resource: app, Actions: []Action{ActAppOpen}}
 	if rerr := g.h.v.checkConnPrincipal(appGuest, appScope, g.now, below); rerr == nil || rerr.Reason != ReasonPrincipal {
-		t.Fatalf("SECURE: item 9 admitted an app guest permit below 4: %v", rerr)
+		t.Fatalf("item 9 admitted an app guest permit below 4: %v", rerr)
 	}
 	below.AppSharing = true
 	if rerr := g.h.v.checkConnPrincipal(appGuest, appScope, g.now, below); rerr != nil {
 		t.Fatalf("item 9 refused an app guest permit at 4: %v", rerr)
 	}
 	if err := grant(app); !errors.As(err, &re) || re.Reason != ReasonScope {
-		t.Fatalf("SECURE: an app share.grant on a session below 4: %v", err)
+		t.Fatalf("an app share.grant on a session below 4: %v", err)
 	}
 	if err := grant(g.trm); errors.As(err, &re) && re.Reason == ReasonScope {
 		t.Fatalf("a terminal share.grant refused below 4: %v", err)

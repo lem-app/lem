@@ -47,7 +47,8 @@ The control plane signs you in (through Google, GitHub or another OpenID Connect
 introduces your browser to your machines, and signs a short-lived **permit** for every connection
 and every operation. It never holds a machine's private key and never sees terminal or app
 content. It does see metadata: who connects to which machine and resource, when, and from which
-IP addresses.
+IP addresses. It stores the names you give your terminals and apps (the last inventory each
+machine reported), and never terminal titles or screen contents.
 
 The control plane is trusted with your authority. Anyone who controls it, or who can read and
 rewrite its traffic, can do whatever you can do on every enrolled machine: open terminals, run
@@ -59,8 +60,9 @@ permit-signing key alone mints permits but cannot deliver them to a machine.
 
 ### What the engine enforces by itself
 
-The engine opens no listening port. It connects out to the one control plane it enrolled with and
-checks every permit itself, whatever the control plane says: the signature against the keys it
+The engine opens no TCP listener and uses no fixed or well-known port; while a connection is open
+it holds ordinary ephemeral UDP sockets for that connection only. It connects out to the one
+control plane it enrolled with and checks every permit itself, whatever the control plane says: the signature against the keys it
 pinned at enrolment, that the permit names this machine, your account and the exact resource, its
 expiry (permits live 60 seconds, with 30 seconds of clock tolerance), and that it has not been
 revoked. Each connection is bound to the browser's own WebRTC certificate, so a permit is useless

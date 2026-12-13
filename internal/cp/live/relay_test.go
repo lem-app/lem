@@ -17,7 +17,7 @@ package live_test
 
 // The relay allowance's control-plane side:
 // minting under the allowance and fail-closed, and the meter's report
-// endpoint. Each SECURE test fails without its control.
+// endpoint. Each security test fails without its control.
 
 import (
 	"context"
@@ -151,7 +151,7 @@ func (a *alive) tick(d time.Duration, usage ...relay.Use) relay.Answer {
 	return answer(a.t, send(a.t, a.h, meterReport{rep: relay.Report{CoturnBoot: bootA, Seq: a.seq, Usage: usage}}))
 }
 
-// SECURE: over the allowance a user gets no TURN entry; an
+// over the allowance a user gets no TURN entry; an
 // auto connection is still created, STUN only, saying "exhausted"; a
 // relay-only one is refused with relay_exhausted. The answer to the meter
 // names the user's handle; another user is unaffected; the usage endpoint
@@ -175,14 +175,14 @@ func TestRelayAllowanceExhausted(t *testing.T) {
 	}
 	a = m.tick(relay.Interval, relay.Use{Handle: h, Bytes: 1})
 	if len(a.Over) != 1 || a.Over[0] != h {
-		t.Fatalf("SECURE: at the allowance, the meter is told over=%v, want [%s]", a.Over, h)
+		t.Fatalf("at the allowance, the meter is told over=%v, want [%s]", a.Over, h)
 	}
 	n, note, p := relayOf(t, w, "auto")
 	if p != "" || n != 0 || note != "exhausted" {
-		t.Fatalf("SECURE: over the allowance an auto connection got %d TURN urls, relay %q, problem %q", n, note, p)
+		t.Fatalf("over the allowance an auto connection got %d TURN urls, relay %q, problem %q", n, note, p)
 	}
 	if _, _, p := relayOf(t, w, "relay"); p != "relay_exhausted" {
-		t.Fatalf("SECURE: over the allowance a relay-only connection got %q, want relay_exhausted", p)
+		t.Fatalf("over the allowance a relay-only connection got %q, want relay_exhausted", p)
 	}
 	u := usage(t, w.b)
 	now := w.h.Clock.Now().UTC()
@@ -197,7 +197,7 @@ func TestRelayAllowanceExhausted(t *testing.T) {
 	bm.Snapshot(t, bm.Connect(t, w.h), 1, cptest.Terminal(trm))
 	r := bob.Connections(bm.ID, trm, "relay")
 	if r.Status != http.StatusCreated {
-		t.Fatalf("SECURE: with alice over, bob's relay-only connection: %d %s", r.Status, r.Body)
+		t.Fatalf("with alice over, bob's relay-only connection: %d %s", r.Status, r.Body)
 	}
 	// The next UTC month starts at zero (read from the store: a session
 	// would not outlive the clock moved that far).
@@ -210,7 +210,7 @@ func TestRelayAllowanceExhausted(t *testing.T) {
 	}
 }
 
-// SECURE: a report counts only with the right signature
+// a report counts only with the right signature
 // over its exact bytes, and never with an Origin, Fetch Metadata or a
 // cookie (a browser's request); a refused report is no sign of life.
 func TestRelayReportRefused(t *testing.T) {
@@ -239,20 +239,20 @@ func TestRelayReportRefused(t *testing.T) {
 		{"negative bytes, signed", meterReport{rep: relay.Report{CoturnBoot: bootA, Seq: 1, Usage: []relay.Use{{Handle: h, Bytes: -1}}}}, "bad_request"},
 	} {
 		if r := send(t, w.h, tc.m); r.Error() != tc.want {
-			t.Errorf("SECURE: %s: %d %s, want %s", tc.name, r.Status, r.Body, tc.want)
+			t.Errorf("%s: %d %s, want %s", tc.name, r.Status, r.Body, tc.want)
 		}
 	}
 	if u := usage(t, w.b); u.Used != 0 {
-		t.Fatalf("SECURE: refused reports charged alice %d bytes", u.Used)
+		t.Fatalf("refused reports charged alice %d bytes", u.Used)
 	}
 	// None was a sign of life: with no report counted the meter is stale.
 	w.h.Clock.Advance(relay.StaleAfter)
 	if _, note, _ := relayOf(t, w, "auto"); note != "unavailable" {
-		t.Fatalf("SECURE: refused reports kept the meter alive: relay %q", note)
+		t.Fatalf("refused reports kept the meter alive: relay %q", note)
 	}
 }
 
-// SECURE: each (coturn_boot, seq) counts once: a replay, or
+// each (coturn_boot, seq) counts once: a replay, or
 // a report behind its stream, counts nothing and keeps nothing alive;
 // another boot's seq 1 counts.
 func TestRelayReportReplay(t *testing.T) {
@@ -269,7 +269,7 @@ func TestRelayReportReplay(t *testing.T) {
 	rep.Seq = 1
 	answer(t, send(t, w.h, meterReport{rep: rep}))
 	if u := usage(t, w.b); u.Used != 1000 {
-		t.Fatalf("SECURE: a report replayed charged %d bytes, want 1000", u.Used)
+		t.Fatalf("a report replayed charged %d bytes, want 1000", u.Used)
 	}
 	rep.CoturnBoot, rep.Seq = bootB, 1
 	answer(t, send(t, w.h, meterReport{rep: rep}))
@@ -283,11 +283,11 @@ func TestRelayReportReplay(t *testing.T) {
 		answer(t, send(t, w.h, meterReport{rep: rep}))
 	}
 	if _, note, _ := relayOf(t, w, "auto"); note != "unavailable" {
-		t.Fatalf("SECURE: replayed reports kept the meter alive: relay %q", note)
+		t.Fatalf("replayed reports kept the meter alive: relay %q", note)
 	}
 }
 
-// SECURE: a user is charged at most R × the time since the
+// a user is charged at most R × the time since the
 // previous report; and usage of a handle no mint recorded is charged to no
 // one.
 func TestRelayReportClamp(t *testing.T) {
@@ -298,7 +298,7 @@ func TestRelayReportClamp(t *testing.T) {
 	m.tick(relay.Interval)
 	m.tick(relay.Interval, relay.Use{Handle: h, Bytes: 1 << 40}, relay.Use{Handle: "aaaaaaaaaaaaaaaa", Bytes: 1 << 30})
 	if u := usage(t, w.b); u.Used != int64(relay.Rate)*10 {
-		t.Fatalf("SECURE: 1 TiB in 10 s charged %d, want R x 10 s = %d", u.Used, int64(relay.Rate)*10)
+		t.Fatalf("1 TiB in 10 s charged %d, want R x 10 s = %d", u.Used, int64(relay.Rate)*10)
 	}
 	_, _, aliceID := w.b.Me()
 	db := w.h.Core.DB
@@ -321,11 +321,11 @@ func TestRelayReportClamp(t *testing.T) {
 	}
 	m.seq++
 	if r := send(t, w.h, meterReport{rep: relay.Report{CoturnBoot: bootA, Seq: m.seq, SpanMS: relay.MaxSpan.Milliseconds() + 1}}); r.Error() != "bad_request" {
-		t.Fatalf("SECURE: a span past MaxSpan: %d %s", r.Status, r.Body)
+		t.Fatalf("a span past MaxSpan: %d %s", r.Status, r.Body)
 	}
 }
 
-// SECURE: fail closed, for everyone, on each trigger: no
+// fail closed, for everyone, on each trigger: no
 // counted report for 60 s (with two intervals of grace after a start);
 // over 50 MB
 // unmapped in 5 minutes. A relay-only connection is refused unavailable;
@@ -339,10 +339,10 @@ func TestRelayFailClosed(t *testing.T) {
 		}
 		w.h.Clock.Advance(relay.StartGrace + time.Second)
 		if n, note, _ := relayOf(t, w, "auto"); n != 0 || note != "unavailable" {
-			t.Fatalf("SECURE: no report since the start: %d TURN urls, relay %q", n, note)
+			t.Fatalf("no report since the start: %d TURN urls, relay %q", n, note)
 		}
 		if _, _, p := relayOf(t, w, "relay"); p != "unavailable" {
-			t.Fatalf("SECURE: no report: relay-only got %q", p)
+			t.Fatalf("no report: relay-only got %q", p)
 		}
 		m := &alive{t: t, h: w.h}
 		m.tick(0)
@@ -351,7 +351,7 @@ func TestRelayFailClosed(t *testing.T) {
 		}
 		w.h.Clock.Advance(relay.StaleAfter + time.Second)
 		if _, note, _ := relayOf(t, w, "auto"); note != "unavailable" {
-			t.Fatalf("SECURE: 61 s without a report: relay %q", note)
+			t.Fatalf("61 s without a report: relay %q", note)
 		}
 	})
 	t.Run("no allocations", func(t *testing.T) {
@@ -383,7 +383,7 @@ func TestRelayFailClosed(t *testing.T) {
 		for i := 0; i < 4; i++ {
 			a = m.tick(relay.Interval) // allocs 0
 		}
-		// SECURE: one user's own relay-only
+		// one user's own relay-only
 		// connections that never allocate raise the alert, for the
 		// operator, and close relay for no one: not for her, not for
 		// another user.
@@ -391,14 +391,14 @@ func TestRelayFailClosed(t *testing.T) {
 			t.Fatalf("%d relay-only mints, no allocation: the meter was told alert %q, fail_closed %q", relay.MinMints, a.Alert, a.FailClosed)
 		}
 		if n, note, _ := relayOf(t, w, "auto"); n != 1 || note != "" {
-			t.Fatalf("SECURE: one user's %d relay-only mints with no allocation closed relay: %d TURN urls, relay %q", relay.MinMints, n, note)
+			t.Fatalf("one user's %d relay-only mints with no allocation closed relay: %d TURN urls, relay %q", relay.MinMints, n, note)
 		}
 		bob := w.h.NewBrowser()
 		bob.Login("idp", cptest.Bob.Subject)
 		bm := cptest.EnrollMachine(t, bob, w.h.NewEngine("192.0.2.11"))
 		bm.Snapshot(t, bm.Connect(t, w.h), 1, cptest.Terminal(trm))
 		if r := bob.Connections(bm.ID, trm, "relay"); r.Status != http.StatusCreated {
-			t.Fatalf("SECURE: alice's relay-only mints closed relay for bob: %d %s", r.Status, r.Body)
+			t.Fatalf("alice's relay-only mints closed relay for bob: %d %s", r.Status, r.Body)
 		}
 		// An allocation reported clears the alert.
 		m.h.Clock.Advance(relay.Interval)
@@ -416,10 +416,10 @@ func TestRelayFailClosed(t *testing.T) {
 		m.seq++
 		a := answer(t, send(t, w.h, meterReport{rep: relay.Report{CoturnBoot: bootA, Seq: m.seq, Unmapped: relay.UnmappedLimit + 1, Usage: []relay.Use{}}}))
 		if a.FailClosed == "" {
-			t.Fatal("SECURE: the meter was not told the CP fails closed")
+			t.Fatal("the meter was not told the CP fails closed")
 		}
 		if _, note, _ := relayOf(t, w, "auto"); note != "unavailable" {
-			t.Fatalf("SECURE: over 50 MB unmapped: relay %q", note)
+			t.Fatalf("over 50 MB unmapped: relay %q", note)
 		}
 		for i := 0; i < 31; i++ {
 			m.tick(relay.Interval)
@@ -430,7 +430,7 @@ func TestRelayFailClosed(t *testing.T) {
 	})
 }
 
-// SECURE: a credential is minted only once its handle
+// a credential is minted only once its handle
 // is recorded, so its usage reaches its user; the TTL is capped under an
 // allowance.
 func TestRelayMintRecordsHandle(t *testing.T) {
@@ -442,12 +442,12 @@ func TestRelayMintRecordsHandle(t *testing.T) {
 	m := &alive{t: t, h: w.h}
 	m.tick(relay.Interval, relay.Use{Handle: handleFor(w), Bytes: 1234})
 	if u := usage(t, w.b); u.Used != 1234 {
-		t.Fatalf("SECURE: a minted handle's usage reached its user as %d bytes", u.Used)
+		t.Fatalf("a minted handle's usage reached its user as %d bytes", u.Used)
 	}
 	cfg := *w.h.Core.Config
 	cfg.TURN.TTL = 3 * time.Minute
 	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "at most 2m") {
-		t.Fatalf("SECURE: a 3-minute TTL under an allowance: %v", err)
+		t.Fatalf("a 3-minute TTL under an allowance: %v", err)
 	}
 }
 
@@ -472,7 +472,7 @@ func TestRelayNoAllowance(t *testing.T) {
 	}
 }
 
-// SECURE: the relay allowance is the user's entitlement,
+// the relay allowance is the user's entitlement,
 // on both paths that enforce it, the mint (Decide) and the meter's answer
 // (Over), and on the usage line. An override below the deployment's
 // allowance stops the user at it; one above lets them past it; unlimited is
@@ -505,7 +505,7 @@ func TestRelayAllowanceFollowsEntitlement(t *testing.T) {
 			want = []string{}
 		}
 		if !reflect.DeepEqual(a.Over, want) {
-			t.Fatalf("SECURE: the meter is told over=%v, want %v", a.Over, want)
+			t.Fatalf("the meter is told over=%v, want %v", a.Over, want)
 		}
 	}
 
@@ -513,7 +513,7 @@ func TestRelayAllowanceFollowsEntitlement(t *testing.T) {
 	const low = 10_000_000
 	w.h.MustAdmin("entitle", alice, "relay=10MB", "--note", "test: below the plan")
 	if u := usage(t, w.b); u.Allowance != low {
-		t.Fatalf("SECURE: the usage line says allowance %d, want the override's %d", u.Allowance, low)
+		t.Fatalf("the usage line says allowance %d, want the override's %d", u.Allowance, low)
 	}
 	over(m.tick(relay.Interval, relay.Use{Handle: h, Bytes: low - 1}, relay.Use{Handle: bh, Bytes: low}))
 	if n, _, _ := relayOf(t, w, "auto"); n != 1 {
@@ -521,13 +521,13 @@ func TestRelayAllowanceFollowsEntitlement(t *testing.T) {
 	}
 	over(m.tick(relay.Interval, relay.Use{Handle: h, Bytes: 1}), h)
 	if n, note, p := relayOf(t, w, "auto"); n != 0 || note != "exhausted" || p != "" {
-		t.Fatalf("SECURE: at the override an auto connection got %d TURN urls, relay %q, problem %q", n, note, p)
+		t.Fatalf("at the override an auto connection got %d TURN urls, relay %q, problem %q", n, note, p)
 	}
 	if _, _, p := relayOf(t, w, "relay"); p != "relay_exhausted" {
-		t.Fatalf("SECURE: at the override a relay-only connection got %q", p)
+		t.Fatalf("at the override a relay-only connection got %q", p)
 	}
 	if !bobRelays() {
-		t.Fatal("SECURE: bob, at 10 MB of the deployment's 50, was refused")
+		t.Fatal("bob, at 10 MB of the deployment's 50, was refused")
 	}
 
 	// Above it: past the deployment's allowance, still under hers.
@@ -560,7 +560,7 @@ func TestRelayAllowanceFollowsEntitlement(t *testing.T) {
 	w.h.MustAdmin("entitle", alice, "relay=0", "--note", "test: relay off")
 	over(m.tick(relay.Interval), h)
 	if _, _, p := relayOf(t, w, "relay"); p != "relay_exhausted" {
-		t.Fatalf("SECURE: with relay 0 a relay-only connection got %q", p)
+		t.Fatalf("with relay 0 a relay-only connection got %q", p)
 	}
 
 	// Removed: the plan's, the deployment's 50 MB, which she is over; bob
@@ -571,7 +571,7 @@ func TestRelayAllowanceFollowsEntitlement(t *testing.T) {
 	}
 	over(m.tick(relay.Interval, relay.Use{Handle: bh, Bytes: allowance - low}), h, bh)
 	if bobRelays() {
-		t.Fatal("SECURE: bob at the deployment's allowance still relays")
+		t.Fatal("bob at the deployment's allowance still relays")
 	}
 }
 
@@ -591,7 +591,7 @@ func breakEntitlements(t *testing.T, w *world) (restore func()) {
 	}
 }
 
-// SECURE: the meter is told to end a handle whose user the entitlements
+// the meter is told to end a handle whose user the entitlements
 // lookup does not return (a row the foreign key should have prevented):
 // with no allowance to read, nothing of that handle may relay.
 func TestRelayOverEndsAHandleWithoutAUser(t *testing.T) {
@@ -612,11 +612,11 @@ func TestRelayOverEndsAHandleWithoutAUser(t *testing.T) {
 	conn.Close()
 	a := m.tick(relay.Interval) // usage of it could not be charged: there is no user
 	if !reflect.DeepEqual(a.Over, []string{ghost}) {
-		t.Fatalf("SECURE: a handle without a user: the meter is told over=%v, want [%s]", a.Over, ghost)
+		t.Fatalf("a handle without a user: the meter is told over=%v, want [%s]", a.Over, ghost)
 	}
 }
 
-// SECURE: when the user's entitlements cannot be read, no relay
+// when the user's entitlements cannot be read, no relay
 // credential is minted: the connection is refused (internal) before any
 // permit or handle, auto and relay-only alike; the usage line fails too.
 // Once the lookup works again, relay is minted as before.
@@ -625,7 +625,7 @@ func TestRelayRefusedWhenTheLookupFails(t *testing.T) {
 	restore := breakEntitlements(t, w)
 	for _, transport := range []string{"auto", "relay"} {
 		if n, note, p := relayOf(t, w, transport); p != "internal" || n != 0 {
-			t.Fatalf("SECURE: %s with the lookup failing: %d TURN urls, relay %q, problem %q", transport, n, note, p)
+			t.Fatalf("%s with the lookup failing: %d TURN urls, relay %q, problem %q", transport, n, note, p)
 		}
 	}
 	if r := w.b.Do(http.MethodGet, "/v1/relay/usage", nil); r.Error() != "internal" {
@@ -633,7 +633,7 @@ func TestRelayRefusedWhenTheLookupFails(t *testing.T) {
 	}
 	var handles int
 	if err := w.h.Core.DB.SQL().QueryRow(`SELECT count(*) FROM relay_handles`).Scan(&handles); err != nil || handles != 0 {
-		t.Fatalf("SECURE: with the lookup failing, %d handles were recorded (%v)", handles, err)
+		t.Fatalf("with the lookup failing, %d handles were recorded (%v)", handles, err)
 	}
 	restore()
 	if n, note, p := relayOf(t, w, "auto"); n != 1 || note != "" || p != "" {
@@ -641,7 +641,7 @@ func TestRelayRefusedWhenTheLookupFails(t *testing.T) {
 	}
 }
 
-// SECURE: a report counted while the over-list cannot be
+// a report counted while the over-list cannot be
 // computed still counts toward fail-closed. The meter sends it again (a
 // duplicate, which carries nothing); were its unmapped bytes dropped with
 // the failed answer, an unmapped flood would never close relay.
@@ -659,9 +659,9 @@ func TestRelayReportCountedWhenTheOverListFails(t *testing.T) {
 	restore()
 	a := answer(t, send(t, w.h, flood))
 	if !strings.Contains(a.FailClosed, "unmapped") {
-		t.Fatalf("SECURE: an unmapped flood counted while the over-list failed did not close relay: %+v", a)
+		t.Fatalf("an unmapped flood counted while the over-list failed did not close relay: %+v", a)
 	}
 	if n, note, _ := relayOf(t, w, "auto"); n != 0 || note != "unavailable" {
-		t.Fatalf("SECURE: after the flood an auto connection got %d TURN urls, relay %q", n, note)
+		t.Fatalf("after the flood an auto connection got %d TURN urls, relay %q", n, note)
 	}
 }

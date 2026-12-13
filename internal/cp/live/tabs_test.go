@@ -326,7 +326,7 @@ func revokedPermit(t *testing.T, ctl *cptest.Socket, jti string) {
 			return
 		}
 	}
-	t.Fatalf("SECURE: permit %s not revoked (got %v)", jti, permits)
+	t.Fatalf("permit %s not revoked (got %v)", jti, permits)
 }
 
 func refusals(t *testing.T, w *sworld) []string {
@@ -358,12 +358,12 @@ func TestTabsOffIsNotFound(t *testing.T) {
 			var me map[string]any
 			w.alice.Do(http.MethodGet, "/v1/me", nil).JSON(t, &me)
 			if _, has := me["own_tab"]; has {
-				t.Fatalf("SECURE: me.response has own_tab: %v", me)
+				t.Fatalf("me.response has own_tab: %v", me)
 			}
 			r, _ := tryMint(t, w.alice, w.aliceID, w.m.ID, trm, "", "")
 			unknown := w.alice.Do(http.MethodPost, "/v1/nothing-here", map[string]string{})
 			if r.Error() != "not_found" || !same(r, unknown) {
-				t.Fatalf("SECURE: POST /v1/tabs %d %s", r.Status, r.Body)
+				t.Fatalf("POST /v1/tabs %d %s", r.Status, r.Body)
 			}
 			for _, p := range []string{"/v1/tabs/copy", "/v1/tabs/resolve/t" + strings.Repeat("a", 20)} {
 				m := http.MethodPost
@@ -371,7 +371,7 @@ func TestTabsOffIsNotFound(t *testing.T) {
 					m = http.MethodGet
 				}
 				if r := w.alice.Do(m, p, map[string]string{}); r.Error() != "not_found" {
-					t.Fatalf("SECURE: %s %d", p, r.Status)
+					t.Fatalf("%s %d", p, r.Status)
 				}
 			}
 			host, err := protocol.TabHost(cptest.Origin, w.aliceID, w.m.ID, trm, cptest.Suffix)
@@ -382,13 +382,13 @@ func TestTabsOffIsNotFound(t *testing.T) {
 			for _, p := range []string{"/__lem/tab/nonce", "/__lem/tab/session", "/__lem/tab/token"} {
 				r := c.do(http.MethodPost, p, map[string]string{}, nil)
 				if r.Error() != "not_found" || r.Header.Get("Cache-Control") != "no-store" {
-					t.Fatalf("SECURE: %s %d %s", p, r.Status, r.Body)
+					t.Fatalf("%s %d %s", p, r.Status, r.Body)
 				}
 			}
 			doc := c.do(http.MethodGet, "/", nil, http.Header{"Sec-Fetch-Dest": {"document"},
 				"Sec-Fetch-Mode": {"navigate"}, "Sec-Fetch-Site": {"none"}})
 			if doc.Status != http.StatusForbidden || !strings.Contains(string(doc.Body), "only works inside") {
-				t.Fatalf("SECURE: t host document %d %s", doc.Status, doc.Body)
+				t.Fatalf("t host document %d %s", doc.Status, doc.Body)
 			}
 		})
 	}
@@ -410,12 +410,12 @@ func TestTabMint(t *testing.T) {
 	op := mint(t, w.alice, w.aliceID, w.m.ID, trm, "", "allow")
 	want := tabHostFor(t, w.aliceID, w.m.ID, trm)
 	if op.host != want || len(op.code) != 43 {
-		t.Fatalf("SECURE: minted %+v, want host %s", op, want)
+		t.Fatalf("minted %+v, want host %s", op, want)
 	}
 	r, _ := tryMint(t, w.alice, w.aliceID, w.m.ID, trm, "", "")
 	u := cptest.Body[wire.TabCreateResponse](t, r, "tab.create.response").URL
 	if !strings.HasPrefix(u, "https://"+want+"/__lem/tab/land#i=") || !strings.Contains(u, "&c=") {
-		t.Fatalf("SECURE: url %q", u)
+		t.Fatalf("url %q", u)
 	}
 	body := mintBody(w.aliceID, w.m.ID, trm, "", "", token.Random(32), newTabKey(t).jkt)
 	refused := map[string]struct {
@@ -456,7 +456,7 @@ func TestTabMint(t *testing.T) {
 			r = b.Do(http.MethodPost, "/v1/tabs", bd)
 		}
 		if r.Error() != tc.want {
-			t.Errorf("SECURE: %s: %d %s, want %s", name, r.Status, r.Body, tc.want)
+			t.Errorf("%s: %d %s, want %s", name, r.Status, r.Body, tc.want)
 		}
 	}
 	// An ended share, and an app share where apps cannot be shared.
@@ -466,17 +466,17 @@ func TestTabMint(t *testing.T) {
 		t.Fatalf("revoke %d %s", r.Status, r.Body)
 	}
 	if r, _ := tryMint(t, w.bob, w.bobID, w.m.ID, trm2, s.ID, ""); r.Error() != "not_found" {
-		t.Fatalf("SECURE: an ended share minted: %d", r.Status)
+		t.Fatalf("an ended share minted: %d", r.Status)
 	}
 	// Signed out: no code.
 	signedOut := w.h.NewBrowser()
 	signedOut.As = w.aliceID
 	if r, _ := tryMint(t, signedOut, w.aliceID, w.m.ID, trm, "", ""); r.Error() != "unauthenticated" {
-		t.Fatalf("SECURE: signed out %d", r.Status)
+		t.Fatalf("signed out %d", r.Status)
 	}
 	// GET never mints.
 	if r := w.alice.Do(http.MethodGet, "/v1/tabs", nil); r.Error() != "not_found" {
-		t.Fatalf("SECURE: GET /v1/tabs %d", r.Status)
+		t.Fatalf("GET /v1/tabs %d", r.Status)
 	}
 }
 
@@ -485,7 +485,7 @@ func TestTabMint(t *testing.T) {
 func TestTabMintSameSiteApp(t *testing.T) {
 	w := appSetup(t, wire.VersionAppSharing, true, func(s *cptest.Setup) { s.Config.OwnTabsEnabled = true })
 	if r, _ := tryMint(t, w.alice, w.aliceID, w.m.ID, app1, "", ""); r.Error() != "not_found" {
-		t.Fatalf("SECURE: same-site mint %d", r.Status)
+		t.Fatalf("same-site mint %d", r.Status)
 	}
 }
 
@@ -519,13 +519,13 @@ func TestTabCodesPerUser(t *testing.T) {
 		}
 	}
 	if r, _ := tryMint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""); r.Error() != "rate_limited" {
-		t.Fatalf("SECURE: a 21st code after 20 burnt: %d %s", r.Status, r.Body)
+		t.Fatalf("a 21st code after 20 burnt: %d %s", r.Status, r.Body)
 	}
 	s := w.share(trm2, "terminal.viewer")
 	mint(t, w.bob, w.bobID, w.m.ID, trm2, s.ID, "") // another user is not held up
 	w.h.Clock.Advance(live.TabCodeTTL + time.Second)
 	if r, _ := tryMint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""); r.Error() != "rate_limited" {
-		t.Fatalf("SECURE: expired codes still remembered stopped counting: %d", r.Status)
+		t.Fatalf("expired codes still remembered stopped counting: %d", r.Status)
 	}
 	w.h.Clock.Advance(time.Minute)
 	mint(t, w.alice, w.aliceID, w.m.ID, trm, "", "") // forgotten codes no longer count
@@ -627,20 +627,20 @@ func TestTabExchangeRefusals(t *testing.T) {
 		op := mint(t, w.alice, w.aliceID, w.m.ID, trm, "", "")
 		before := len(refusals(t, w))
 		if r := a.run(op); r.Error() != "not_found" {
-			t.Errorf("SECURE: %s: %d %s", a.name, r.Status, r.Body)
+			t.Errorf("%s: %d %s", a.name, r.Status, r.Body)
 			continue
 		}
 		got := refusals(t, w)
 		if len(got) != before+1 || got[len(got)-1] != a.reason {
-			t.Errorf("SECURE: %s: refusals %v, want %s", a.name, got[before:], a.reason)
+			t.Errorf("%s: refusals %v, want %s", a.name, got[before:], a.reason)
 		}
 		// Spent: the right request now fails too.
 		c := client(op, op.host)
 		if r := c.do(http.MethodPost, "/__lem/tab/session", exchangeBody(t, op, op.key, op.origin()), nil); r.Error() != "not_found" {
-			t.Errorf("SECURE: %s: the code was not spent (%d)", a.name, r.Status)
+			t.Errorf("%s: the code was not spent (%d)", a.name, r.Status)
 		}
 		if got := refusals(t, w); got[len(got)-1] != "spent" {
-			t.Errorf("SECURE: %s: then %v, want spent", a.name, got[len(got)-1])
+			t.Errorf("%s: then %v, want spent", a.name, got[len(got)-1])
 		}
 	}
 
@@ -649,23 +649,23 @@ func TestTabExchangeRefusals(t *testing.T) {
 	land(t, w.h, op)
 	c := &tabClient{t: t, h: w.h, host: op.host, key: op.key, ip: "198.51.100.7"}
 	if r := c.do(http.MethodPost, "/__lem/tab/session", exchangeBody(t, op, op.key, op.origin()), nil); r.Error() != "not_found" {
-		t.Fatalf("SECURE: a code exchanged twice: %d", r.Status)
+		t.Fatalf("a code exchanged twice: %d", r.Status)
 	}
 	// After 61 s: expired.
 	op = mint(t, w.alice, w.aliceID, w.m.ID, trm, "", "")
 	w.h.Clock.Advance(61 * time.Second)
 	c = &tabClient{t: t, h: w.h, host: op.host, key: op.key, ip: "198.51.100.7"}
 	if r := c.do(http.MethodPost, "/__lem/tab/session", exchangeBody(t, op, op.key, op.origin()), nil); r.Error() != "not_found" {
-		t.Fatalf("SECURE: an expired code: %d", r.Status)
+		t.Fatalf("an expired code: %d", r.Status)
 	}
 	if got := refusals(t, w); got[len(got)-1] != "expired" {
-		t.Fatalf("SECURE: expired: %v", got)
+		t.Fatalf("expired: %v", got)
 	}
 	// A code that never existed, alone: the same answer, no audit row.
 	n := len(refusals(t, w))
 	r := c.do(http.MethodPost, "/__lem/tab/session", map[string]string{"code": protocol.EncodeBase64URL(token.Random(32))}, nil)
 	if r.Error() != "not_found" || len(refusals(t, w)) != n {
-		t.Fatalf("SECURE: an unknown code: %d, audits %d → %d", r.Status, n, len(refusals(t, w)))
+		t.Fatalf("an unknown code: %d, audits %d → %d", r.Status, n, len(refusals(t, w)))
 	}
 	// After the parent signed out: access.
 	op = mint(t, w.alice, w.aliceID, w.m.ID, trm, "", "")
@@ -674,10 +674,10 @@ func TestTabExchangeRefusals(t *testing.T) {
 	}
 	c = &tabClient{t: t, h: w.h, host: op.host, key: op.key, ip: "198.51.100.7"}
 	if r := c.do(http.MethodPost, "/__lem/tab/session", exchangeBody(t, op, op.key, op.origin()), nil); r.Error() != "not_found" {
-		t.Fatalf("SECURE: after sign-out: %d", r.Status)
+		t.Fatalf("after sign-out: %d", r.Status)
 	}
 	if got := refusals(t, w); got[len(got)-1] != "access" {
-		t.Fatalf("SECURE: after sign-out: %v", got)
+		t.Fatalf("after sign-out: %v", got)
 	}
 }
 
@@ -696,13 +696,13 @@ func TestTabCodeOfAnotherBrowser(t *testing.T) {
 	}
 	m := &tabClient{t: t, h: w.h, host: mallory.host, key: mallory.key, ip: "198.51.100.7"}
 	if r := m.do(http.MethodPost, "/__lem/tab/session", exchangeBody(t, mallory, mallory.key, mallory.origin()), nil); r.Error() != "not_found" {
-		t.Fatalf("SECURE: the burnt code was exchanged: %d", r.Status)
+		t.Fatalf("the burnt code was exchanged: %d", r.Status)
 	}
 	// And a victim that tries it with its own key and a guessed o: binding.
 	op := mint(t, w.alice, w.aliceID, w.m.ID, trm, "", "")
 	stolen := &open{host: op.host, code: op.code, o: token.Random(32), key: newTabKey(t)}
 	if r := victim.do(http.MethodPost, "/__lem/tab/session", exchangeBody(t, stolen, stolen.key, stolen.origin()), nil); r.Error() != "not_found" {
-		t.Fatalf("SECURE: a code exchanged without its open's secret and key: %d", r.Status)
+		t.Fatalf("a code exchanged without its open's secret and key: %d", r.Status)
 	}
 }
 
@@ -732,7 +732,7 @@ func TestTabAuditHoldsNoSecret(t *testing.T) {
 		"o": protocol.EncodeBase64URL(op.o), "binding": protocol.EncodeBase64URL(bind[:]), "jkt": op.key.jkt,
 		"token": c.token, "x": op.key.jwk["x"].(string)} {
 		if strings.Contains(string(b), secret) {
-			t.Errorf("SECURE: the audit log holds the %s", name)
+			t.Errorf("the audit log holds the %s", name)
 		}
 	}
 }
@@ -813,7 +813,7 @@ func TestTabSignedRoutes(t *testing.T) {
 			b["fp_b"] = fp[:20] + "\n" + fp[21:]
 		}
 		if r := post(to, "/__lem/tab/connections", b); r.Error() != tc.want {
-			t.Errorf("SECURE: %s: %d %s, want %s", name, r.Status, r.Body, tc.want)
+			t.Errorf("%s: %d %s, want %s", name, r.Status, r.Body, tc.want)
 		}
 	}
 	// A reused nonce, and one whose first attempt failed its signature.
@@ -824,39 +824,39 @@ func TestTabSignedRoutes(t *testing.T) {
 		t.Fatalf("bad signature %d", r.Status)
 	}
 	if r := post(c, "/__lem/tab/connections", good); r.Error() != "conflict" {
-		t.Fatalf("SECURE: a nonce whose first attempt failed was taken: %d", r.Status)
+		t.Fatalf("a nonce whose first attempt failed was taken: %d", r.Status)
 	}
 	n = c.nonce()
 	if r := post(c, "/__lem/tab/connections", conn(n, c.key.sign(t, signed("connect", c.origin(), n, fp, "auto")))); r.Status != http.StatusCreated {
 		t.Fatalf("connect %d %s", r.Status, r.Body)
 	}
 	if r := post(c, "/__lem/tab/connections", conn(n, c.key.sign(t, signed("connect", c.origin(), n, fp, "auto")))); r.Error() != "conflict" {
-		t.Fatalf("SECURE: a nonce used twice: %d", r.Status)
+		t.Fatalf("a nonce used twice: %d", r.Status)
 	}
 	// A 61 s old nonce.
 	n = c.nonce()
 	w.h.Clock.Advance(61 * time.Second)
 	if r := post(c, "/__lem/tab/connections", conn(n, c.key.sign(t, signed("connect", c.origin(), n, fp, "auto")))); r.Error() != "conflict" {
-		t.Fatalf("SECURE: an expired nonce: %d", r.Status)
+		t.Fatalf("an expired nonce: %d", r.Status)
 	}
 	// A read token is no signature: a write with it alone gets nothing.
 	if r := post(c, "/__lem/tab/connections", map[string]string{"fp_b": fp, "transport": "auto"}); r.Error() != "bad_request" {
-		t.Fatalf("SECURE: a token-only write: %d", r.Status)
+		t.Fatalf("a token-only write: %d", r.Status)
 	}
 	// The reads: no token, another host's, an expired one.
 	if r := c.do(http.MethodGet, "/__lem/tab/me", nil, http.Header{"Authorization": nil}); r.Error() != "unauthenticated" {
-		t.Fatalf("SECURE: me without a token: %d", r.Status)
+		t.Fatalf("me without a token: %d", r.Status)
 	}
 	stolen := &tabClient{t: t, h: w.h, host: c.host, key: c.key, ip: c.ip, token: other.token}
 	if r := stolen.do(http.MethodGet, "/__lem/tab/me", nil, nil); r.Error() != "unauthenticated" {
-		t.Fatalf("SECURE: another host's token: %d", r.Status)
+		t.Fatalf("another host's token: %d", r.Status)
 	}
 	if r := c.do(http.MethodGet, "/__lem/tab/presence", nil, nil); r.Status != http.StatusOK {
 		t.Fatalf("presence %d %s", r.Status, r.Body)
 	}
 	w.h.Clock.Advance(live.TabTokenTTL)
 	if r := c.do(http.MethodGet, "/__lem/tab/presence", nil, nil); r.Error() != "unauthenticated" {
-		t.Fatalf("SECURE: an expired token: %d", r.Status)
+		t.Fatalf("an expired token: %d", r.Status)
 	}
 	// Every answer carries the API headers and no CORS or cookie.
 	r := c.do(http.MethodPost, "/__lem/tab/nonce", nil, http.Header{"Content-Type": {"application/json"},
@@ -864,12 +864,12 @@ func TestTabSignedRoutes(t *testing.T) {
 	for k, v := range map[string]string{"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
 		"Cross-Origin-Resource-Policy": "same-origin", "Referrer-Policy": "no-referrer"} {
 		if r.Header.Get(k) != v {
-			t.Errorf("SECURE: %s %q", k, r.Header.Get(k))
+			t.Errorf("%s %q", k, r.Header.Get(k))
 		}
 	}
 	for _, k := range []string{"Access-Control-Allow-Origin", "Set-Cookie"} {
 		if r.Header.Get(k) != "" {
-			t.Errorf("SECURE: %s sent", k)
+			t.Errorf("%s sent", k)
 		}
 	}
 }
@@ -894,12 +894,12 @@ func TestTabFetchChecks(t *testing.T) {
 	} {
 		r := c.do(http.MethodPost, "/__lem/tab/nonce", nil, mergeHdr(hdr, http.Header{"Content-Type": {"application/json"}}))
 		if r.Error() != "forbidden_origin" {
-			t.Errorf("SECURE: nonce with %s: %d", name, r.Status)
+			t.Errorf("nonce with %s: %d", name, r.Status)
 		}
 		if !strings.Contains(name, "Origin") && name != "the dashboard" && name != "two Origins" &&
 			!strings.Contains(name, "host") {
 			if r := c.do(http.MethodGet, "/__lem/tab/me", nil, hdr); r.Error() != "forbidden_origin" {
-				t.Errorf("SECURE: me with %s: %d", name, r.Status)
+				t.Errorf("me with %s: %d", name, r.Status)
 			}
 		}
 	}
@@ -907,7 +907,7 @@ func TestTabFetchChecks(t *testing.T) {
 	_, resp, err := w.h.DialHost(c.host, "/__lem/tab/signaling", http.Header{"Origin": {"https://evil.test"},
 		"Sec-Fetch-Site": {"same-origin"}})
 	if err == nil || resp == nil || resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("SECURE: a foreign upgrade: %v %v", err, resp)
+		t.Fatalf("a foreign upgrade: %v %v", err, resp)
 	}
 }
 
@@ -931,7 +931,7 @@ func TestTabNoCookie(t *testing.T) {
 	r := w.h.Do(cptest.Request{Method: http.MethodGet, Path: "/__lem/tab/me", Host: c.host, Cookies: w.alice.Jar,
 		Header: http.Header{"Sec-Fetch-Site": {"same-origin"}}})
 	if r.Error() != "unauthenticated" {
-		t.Fatalf("SECURE: a dashboard cookie read on a t host: %d %s", r.Status, r.Body)
+		t.Fatalf("a dashboard cookie read on a t host: %d %s", r.Status, r.Body)
 	}
 	for _, p := range []string{"/", "/__lem/tab/nonce"} {
 		m := http.MethodGet
@@ -941,7 +941,7 @@ func TestTabNoCookie(t *testing.T) {
 		}
 		r := c.do(m, p, nil, mergeHdr(hdr, http.Header{"Cookie": {"__Host-lem_tab=x; lem_session=y"}}))
 		if r.Header.Get("Set-Cookie") != "" {
-			t.Errorf("SECURE: %s sets a cookie", p)
+			t.Errorf("%s sets a cookie", p)
 		}
 	}
 }
@@ -976,24 +976,24 @@ func TestTabSocketAuth(t *testing.T) {
 		ch := cptest.Expect[wire.TabChallenge](t, s, wait)
 		s.Send(&wire.TabAuth{Envelope: cptest.Env(), JKT: c.key.jkt, Sig: sig(s, ch)})
 		if code := s.CloseCode(wait); code != wire.SignalingProtocol {
-			t.Errorf("SECURE: tab.auth with %s: close %d", name, code)
+			t.Errorf("tab.auth with %s: close %d", name, code)
 		}
 	}
 	// Silence: 4002 after 5 s, and nothing but the challenge was sent.
 	s := c.dialSocket(nil)
 	cptest.Expect[wire.TabChallenge](t, s, wait)
 	if code := s.CloseCode(live.TabSocketAuth + 2*time.Second); code != wire.SignalingProtocol {
-		t.Fatalf("SECURE: a silent socket: close %d", code)
+		t.Fatalf("a silent socket: close %d", code)
 	}
 	if v := s.Recv(10 * time.Millisecond); v != nil {
-		t.Fatalf("SECURE: a silent socket heard %T", v)
+		t.Fatalf("a silent socket heard %T", v)
 	}
 	// A dashboard message before tab.auth: closed too.
 	s = c.dialSocket(nil)
 	cptest.Expect[wire.TabChallenge](t, s, wait)
 	s.Send(&wire.Heartbeat{Envelope: cptest.Env()})
 	if code := s.CloseCode(wait); code != wire.SignalingProtocol {
-		t.Fatalf("SECURE: a heartbeat for tab.auth: close %d", code)
+		t.Fatalf("a heartbeat for tab.auth: close %d", code)
 	}
 }
 
@@ -1016,7 +1016,7 @@ func TestTabConnectionsStayInTheirTab(t *testing.T) {
 	for name, s := range map[string]*cptest.Socket{"the dashboard": ds, "another tab": osock} {
 		s.Send(&wire.ConnectionOpen{Envelope: cptest.Env(), CID: cr.CID})
 		if e := cptest.Expect[wire.BrowserConnectionError](t, s, wait); e.CID != cr.CID || e.Code != "rejected" {
-			t.Fatalf("SECURE: %s opened a tab's connection: %+v", name, e)
+			t.Fatalf("%s opened a tab's connection: %+v", name, e)
 		}
 	}
 	// The dashboard's connection: the tab socket refuses it.
@@ -1024,7 +1024,7 @@ func TestTabConnectionsStayInTheirTab(t *testing.T) {
 	dcr := cptest.Body[wire.ConnectionCreateResponse](t, dr, "connection.create.response")
 	ts.Send(&wire.ConnectionOpen{Envelope: cptest.Env(), CID: dcr.CID})
 	if e := cptest.Expect[wire.BrowserConnectionError](t, ts, wait); e.CID != dcr.CID {
-		t.Fatalf("SECURE: a tab socket opened the dashboard's connection: %+v", e)
+		t.Fatalf("a tab socket opened the dashboard's connection: %+v", e)
 	}
 	// Opened on its own socket, the connection is extended; once the tab's
 	// socket closes it no longer is, and its record goes.
@@ -1052,25 +1052,25 @@ func TestTabEndsWithSignOut(t *testing.T) {
 	// Recorded by the revoking transaction itself, not computed later.
 	if st, _, err := w.h.Core.DB.TabByKey(context.Background(), c.host, c.key.jkt); err != nil ||
 		st.EndedAt == nil || st.EndReason != wire.TabSignedOut {
-		t.Fatalf("SECURE: the row after sign-out %+v %v", st.TabSession, err)
+		t.Fatalf("the row after sign-out %+v %v", st.TabSession, err)
 	}
 	revokedPermit(t, w.ctl, jti)
 	if code := s.CloseCode(wait); code != wire.SignalingSessionEnded {
-		t.Fatalf("SECURE: tab socket close %d", code)
+		t.Fatalf("tab socket close %d", code)
 	}
 	if r := c.do(http.MethodGet, "/__lem/tab/me", nil, nil); r.Error() != "unauthenticated" {
-		t.Fatalf("SECURE: the read token outlived sign-out: %d", r.Status)
+		t.Fatalf("the read token outlived sign-out: %d", r.Status)
 	}
 	if st := c.state(); st != wire.TabSignedOut {
-		t.Fatalf("SECURE: state %q", st)
+		t.Fatalf("state %q", st)
 	}
 	w.h.Clock.Advance(w.h.Core.Config.SessionAbsolute + time.Second)
 	if st := c.state(); st != wire.TabSignedOut {
-		t.Fatalf("SECURE: a signed-out parent later answered %q", st)
+		t.Fatalf("a signed-out parent later answered %q", st)
 	}
 	// Powerless: no connection.
 	if r := c.connectReq("auto"); r.Error() != "not_found" {
-		t.Fatalf("SECURE: a connection after sign-out: %d", r.Status)
+		t.Fatalf("a connection after sign-out: %d", r.Status)
 	}
 }
 
@@ -1081,13 +1081,58 @@ func TestTabEndsWithExpiry(t *testing.T) {
 	c := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
 	w.h.Clock.Advance(w.h.Core.Config.SessionIdle + time.Second)
 	if st := c.state(); st != wire.TabExpired {
-		t.Fatalf("SECURE: before the sweep %q", st)
+		t.Fatalf("before the sweep %q", st)
 	}
 	if _, err := w.h.Core.Auth.SweepSessions(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if st := c.state(); st != wire.TabExpired {
-		t.Fatalf("SECURE: after the sweep %q", st)
+		t.Fatalf("after the sweep %q", st)
+	}
+}
+
+// Using a tab keeps its parent session no longer alive: a tab used every
+// day ends with its parent's idle expiry, counted from the parent's own
+// last use.
+func TestTabUseDoesNotExtendTheParentSession(t *testing.T) {
+	w := tabWorld(t)
+	c := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
+	idle := w.alice.Principal().Session.IdleExpiresAt
+	for w.h.Clock.Now().Add(24 * time.Hour).Before(idle) {
+		w.h.Clock.Advance(24 * time.Hour)
+		if st := c.state(); st != wire.TabLive {
+			t.Fatalf("the tab at %s, before its parent's idle expiry: %q, want %q", w.h.Clock.Now(), st, wire.TabLive)
+		}
+	}
+	w.h.Clock.Advance(idle.Sub(w.h.Clock.Now()) + time.Second)
+	if st := c.state(); st != wire.TabExpired {
+		t.Fatalf("the tab, used daily, past its parent's idle expiry: %q, want %q", st, wire.TabExpired)
+	}
+}
+
+// A guest's tab ends at the share's not_after, seen at the call, before
+// any sweep ends the share.
+func TestGuestTabEndsAtTheSharesExpiry(t *testing.T) {
+	w := tabWorld(t)
+	sv := w.give(w.bob, trm, "terminal.viewer")
+	w.snap(item(sv))
+	c := land(t, w.h, mint(t, w.bob, w.bobID, w.m.ID, trm, sv.ID, ""))
+	s, err := w.h.Core.DB.ShareByID(t.Context(), sv.ID)
+	if err != nil || s.NotAfter == nil {
+		t.Fatalf("the share %+v %v", s, err)
+	}
+	// Bob keeps his own session in use, so that only the share can end
+	// the tab.
+	w.h.Clock.Advance(s.NotAfter.Sub(w.h.Clock.Now()) - time.Hour)
+	if st, _, _ := w.bob.Me(); st != http.StatusOK {
+		t.Fatalf("Bob's session: %d", st)
+	}
+	if st := c.state(); st != wire.TabLive {
+		t.Fatalf("an hour before the share's expiry: %q, want %q", st, wire.TabLive)
+	}
+	w.h.Clock.Advance(time.Hour)
+	if st := c.state(); st != wire.TabShareEnded {
+		t.Fatalf("at the share's expiry: %q, want %q", st, wire.TabShareEnded)
 	}
 }
 
@@ -1119,7 +1164,7 @@ func TestTabUnknownKey(t *testing.T) {
 	r = c.do(http.MethodPost, "/__lem/tab/token", map[string]string{"nonce": n, "jkt": c.key.jkt,
 		"sig": c.key.sign(t, signed("token", other.origin(), n))}, nil)
 	if r.Error() != "not_found" {
-		t.Fatalf("SECURE: a held key's signature over another origin line: %d %s, want not_found", r.Status, r.Body)
+		t.Fatalf("a held key's signature over another origin line: %d %s, want not_found", r.Status, r.Body)
 	}
 	n = c.nonce()
 	r = c.do(http.MethodPost, "/__lem/tab/connections", map[string]string{"fp_b": protocol.EncodeBase64URL(token.Random(32)),
@@ -1147,22 +1192,22 @@ func TestTabRekey(t *testing.T) {
 	}
 	revokedPermit(t, w.ctl, jti)
 	if code := s1.CloseCode(wait); code != wire.SignalingReconnect {
-		t.Fatalf("SECURE: the old key's socket close %d", code)
+		t.Fatalf("the old key's socket close %d", code)
 	}
 	if st := first.state(); st != wire.TabRekeyed {
-		t.Fatalf("SECURE: the old key's state %q", st)
+		t.Fatalf("the old key's state %q", st)
 	}
 	if r := first.do(http.MethodGet, "/__lem/tab/me", nil, nil); r.Error() != "unauthenticated" {
-		t.Fatalf("SECURE: the old key's token still reads: %d", r.Status)
+		t.Fatalf("the old key's token still reads: %d", r.Status)
 	}
 	if r := first.connectReq("auto"); r.Error() != "not_found" {
-		t.Fatalf("SECURE: the old key connected: %d", r.Status)
+		t.Fatalf("the old key connected: %d", r.Status)
 	}
 	s := first.dialSocket(nil)
 	ch := cptest.Expect[wire.TabChallenge](t, s, wait)
 	s.Send(&wire.TabAuth{Envelope: cptest.Env(), JKT: first.key.jkt, Sig: first.key.sign(t, signed("socket", first.origin(), ch.Nonce))})
 	if code := s.CloseCode(wait); code != wire.SignalingReconnect {
-		t.Fatalf("SECURE: the old key's new socket close %d", code)
+		t.Fatalf("the old key's new socket close %d", code)
 	}
 	// The current key works.
 	if st := second.state(); st != wire.TabLive {
@@ -1191,7 +1236,7 @@ func TestTabTokensPerSession(t *testing.T) {
 	}
 	old := &tabClient{t: t, h: w.h, host: c.host, key: c.key, ip: c.ip, token: first}
 	if r := old.do(http.MethodGet, "/__lem/tab/me", nil, nil); r.Error() != "unauthenticated" {
-		t.Fatalf("SECURE: a fifth token kept the first: %d", r.Status)
+		t.Fatalf("a fifth token kept the first: %d", r.Status)
 	}
 	if r := c.do(http.MethodGet, "/__lem/tab/me", nil, nil); r.Status != http.StatusOK {
 		t.Fatalf("the newest token: %d", r.Status)
@@ -1210,7 +1255,7 @@ func TestTabSocketsPerTab(t *testing.T) {
 	eventually(t, "eight tab sockets", func() bool { return w.h.Core.Hub.TabSockets() == live.TabSocketsPerTab })
 	ninth := c.socket()
 	if code := ninth.CloseCode(wait); code != wire.SignalingProtocol {
-		t.Fatalf("SECURE: a ninth tab socket: close %d", code)
+		t.Fatalf("a ninth tab socket: close %d", code)
 	}
 	tabConnect(t, w, c, socks[0])
 }
@@ -1234,7 +1279,7 @@ func TestTabFloodFromOneAddress(t *testing.T) {
 		}
 	}
 	if !limited {
-		t.Fatal("SECURE: an address's nonce flood was never limited")
+		t.Fatal("an address's nonce flood was never limited")
 	}
 	// The same /64 is the same bucket.
 	v6a := &tabClient{t: t, h: w.h, host: c.host, key: newTabKey(t), ip: "2001:db8:1:2::1"}
@@ -1243,12 +1288,12 @@ func TestTabFloodFromOneAddress(t *testing.T) {
 		v6a.do(http.MethodPost, "/__lem/tab/nonce", nil, http.Header{"Content-Type": {"application/json"}})
 	}
 	if r := v6b.do(http.MethodPost, "/__lem/tab/nonce", nil, http.Header{"Content-Type": {"application/json"}}); r.Error() != "rate_limited" {
-		t.Fatalf("SECURE: another address of the /64: %d", r.Status)
+		t.Fatalf("another address of the /64: %d", r.Status)
 	}
 	// The tab's own address is not held up: nonces, tokens, connections,
 	// its socket.
 	if st := c.state(); st != wire.TabLive {
-		t.Fatalf("SECURE: the tab's token under a flood: %q", st)
+		t.Fatalf("the tab's token under a flood: %q", st)
 	}
 	tabConnect(t, w, c, c.socket())
 }
@@ -1263,7 +1308,7 @@ func TestTabCopy(t *testing.T) {
 	s := w.share(trm2, "terminal.typist")
 	g := land(t, w.h, mint(t, w.bob, w.bobID, w.m.ID, trm2, s.ID, "allow"))
 	if me := cptest.Body[wire.TabMeResponse](t, g.do(http.MethodGet, "/__lem/tab/me", nil, nil), "tab.me.response"); me.Copy != "off" {
-		t.Fatalf("SECURE: a guest's tab copy %q", me.Copy)
+		t.Fatalf("a guest's tab copy %q", me.Copy)
 	}
 	c := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", "ask"))
 	sock := c.socket()
@@ -1278,7 +1323,7 @@ func TestTabCopy(t *testing.T) {
 		return w.alice.Do(http.MethodPost, "/v1/tabs/copy", map[string]string{"machine_id": w.m.ID, "copy": mode})
 	}
 	if r := copyReq("allow"); r.Error() != "bad_request" {
-		t.Fatalf("SECURE: copy allow %d", r.Status)
+		t.Fatalf("copy allow %d", r.Status)
 	}
 	if r := copyReq("ask"); r.Status != http.StatusNoContent {
 		t.Fatalf("copy ask %d", r.Status)
@@ -1291,10 +1336,10 @@ func TestTabCopy(t *testing.T) {
 		t.Fatalf("tab.copy %+v", m)
 	}
 	if got := me(); got != "off" {
-		t.Fatalf("SECURE: lowered to %q", got)
+		t.Fatalf("lowered to %q", got)
 	}
 	if r := copyReq("ask"); r.Status != http.StatusNoContent || me() != "off" {
-		t.Fatalf("SECURE: /v1/tabs/copy raised off to %q", me())
+		t.Fatalf("/v1/tabs/copy raised off to %q", me())
 	}
 	// Another session's lowering does not reach this one's tabs, and Bob's
 	// reaches nothing of Alice's.
@@ -1318,11 +1363,11 @@ func TestTabPresenceAndStopSharing(t *testing.T) {
 	owner := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
 	pr := cptest.Body[wire.PresenceResponse](t, owner.do(http.MethodGet, "/__lem/tab/presence", nil, nil), "presence.response")
 	if len(pr.AttachedBy) != 2 {
-		t.Fatalf("SECURE: presence %+v", pr)
+		t.Fatalf("presence %+v", pr)
 	}
 	for _, x := range pr.AttachedBy {
 		if x.Resource != trm {
-			t.Fatalf("SECURE: another resource's presence: %+v", x)
+			t.Fatalf("another resource's presence: %+v", x)
 		}
 	}
 	guest := land(t, w.h, mint(t, w.bob, w.bobID, w.m.ID, trm, s1.ID, ""))
@@ -1331,7 +1376,7 @@ func TestTabPresenceAndStopSharing(t *testing.T) {
 	gp := cptest.Body[wire.PresenceResponse](t, guest.do(http.MethodGet, "/__lem/tab/presence", nil, nil), "presence.response")
 	for _, x := range gp.AttachedBy {
 		if x.Resource != trm {
-			t.Fatalf("SECURE: a guest sees another resource: %+v", x)
+			t.Fatalf("a guest sees another resource: %+v", x)
 		}
 	}
 	revoke := func(c *tabClient, shareID string) *cptest.Response {
@@ -1340,16 +1385,16 @@ func TestTabPresenceAndStopSharing(t *testing.T) {
 			"jkt": c.key.jkt, "sig": c.key.sign(t, signed("revoke", c.origin(), n, shareID))}, nil)
 	}
 	if r := revoke(guest, s1.ID); r.Error() != "not_found" {
-		t.Fatalf("SECURE: a guest's tab stopped sharing: %d", r.Status)
+		t.Fatalf("a guest's tab stopped sharing: %d", r.Status)
 	}
 	if r := revoke(owner, s2.ID); r.Error() != "not_found" {
-		t.Fatalf("SECURE: a tab stopped another resource's share: %d", r.Status)
+		t.Fatalf("a tab stopped another resource's share: %d", r.Status)
 	}
 	// A signature over another share ID.
 	n := owner.nonce()
 	if r := owner.do(http.MethodPost, "/__lem/tab/shares/"+s1.ID+"/revoke", map[string]string{"nonce": n,
 		"jkt": owner.key.jkt, "sig": owner.key.sign(t, signed("revoke", owner.origin(), n, s2.ID))}, nil); r.Error() != "not_found" {
-		t.Fatalf("SECURE: a revoke signed for another share: %d", r.Status)
+		t.Fatalf("a revoke signed for another share: %d", r.Status)
 	}
 	if r := revoke(owner, s1.ID); r.Status != http.StatusNoContent {
 		t.Fatalf("stop sharing %d %s", r.Status, r.Body)
@@ -1358,10 +1403,10 @@ func TestTabPresenceAndStopSharing(t *testing.T) {
 		t.Fatalf("still active: %+v", st)
 	}
 	if code := gs.CloseCode(wait); code != wire.SignalingSessionEnded {
-		t.Fatalf("SECURE: the guest's tab socket close %d", code)
+		t.Fatalf("the guest's tab socket close %d", code)
 	}
 	if st := guest.state(); st != wire.TabShareEnded {
-		t.Fatalf("SECURE: the guest's tab %q", st)
+		t.Fatalf("the guest's tab %q", st)
 	}
 	if st := w.stored(s2.ID); st.State != "active" {
 		t.Fatalf("the other share ended: %+v", st)
@@ -1399,7 +1444,7 @@ func TestTabOwnerSharesAndMark(t *testing.T) {
 	owner := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
 	pr := cptest.Body[wire.PresenceResponse](t, owner.do(http.MethodGet, "/__lem/tab/presence", nil, nil), "presence.response")
 	if len(pr.Shares) != 1 {
-		t.Fatalf("SECURE: the owner's tab's shares %+v (want %s only; ended %s, pending %s)", pr.Shares, s1.ID,
+		t.Fatalf("the owner's tab's shares %+v (want %s only; ended %s, pending %s)", pr.Shares, s1.ID,
 			ended.ID, pending.ID)
 	}
 	if x := pr.Shares[0]; x.ID != s1.ID || x.GranteeID != w.bobID || x.GranteeName != shown.GranteeName ||
@@ -1421,12 +1466,12 @@ func TestTabOwnerSharesAndMark(t *testing.T) {
 	guest := land(t, w.h, mint(t, w.bob, w.bobID, w.m.ID, trm, s1.ID, ""))
 	gr := guest.do(http.MethodGet, "/__lem/tab/presence", nil, nil)
 	if strings.Contains(string(gr.Body), `"shares"`) {
-		t.Fatalf("SECURE: a guest's tab got a share list: %s", gr.Body)
+		t.Fatalf("a guest's tab got a share list: %s", gr.Body)
 	}
 	gp := cptest.Body[wire.PresenceResponse](t, gr, "presence.response")
 	gm := cptest.Body[wire.TabMeResponse](t, guest.do(http.MethodGet, "/__lem/tab/me", nil, nil), "tab.me.response")
 	if gm.OwnerID != w.aliceID || gm.UserID != w.bobID {
-		t.Fatalf("SECURE: the guest's tab.me owner %q user %q (want owner %s)", gm.OwnerID, gm.UserID, w.aliceID)
+		t.Fatalf("the guest's tab.me owner %q user %q (want owner %s)", gm.OwnerID, gm.UserID, w.aliceID)
 	}
 	marked := 0
 	for _, e := range gp.AttachedBy {
@@ -1442,7 +1487,7 @@ func TestTabOwnerSharesAndMark(t *testing.T) {
 	other := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm2, "", ""))
 	op := cptest.Body[wire.PresenceResponse](t, other.do(http.MethodGet, "/__lem/tab/presence", nil, nil), "presence.response")
 	if len(op.Shares) != 1 || op.Shares[0].ID != s2.ID || op.Shares[0].Role != "terminal.typist" {
-		t.Fatalf("SECURE: another resource's tab's shares %+v", op.Shares)
+		t.Fatalf("another resource's tab's shares %+v", op.Shares)
 	}
 }
 
@@ -1522,7 +1567,7 @@ func TestTabResolve(t *testing.T) {
 		t.Fatalf("own app %+v", got)
 	}
 	if r := w.bob.Do(http.MethodGet, "/v1/tabs/resolve/"+label(w.aliceID, app1), nil); r.Error() != "not_found" {
-		t.Fatalf("SECURE: another user's label resolved: %d", r.Status)
+		t.Fatalf("another user's label resolved: %d", r.Status)
 	}
 	s := w.share(trm, "terminal.viewer")
 	r = w.bob.Do(http.MethodGet, "/v1/tabs/resolve/"+label(w.bobID, trm), nil)
@@ -1531,14 +1576,14 @@ func TestTabResolve(t *testing.T) {
 	}
 	for _, bad := range []string{"a" + label(w.aliceID, trm)[1:], "t" + strings.Repeat("A", 20), "t1234", label(w.aliceID, trm) + "x"} {
 		if r := w.alice.Do(http.MethodGet, "/v1/tabs/resolve/"+bad, nil); r.Error() != "not_found" {
-			t.Fatalf("SECURE: %q resolved: %d", bad, r.Status)
+			t.Fatalf("%q resolved: %d", bad, r.Status)
 		}
 	}
 	if r := w.alice.Do(http.MethodPost, "/v1/shares/"+s.ID+"/revoke", nil); r.Status != http.StatusNoContent {
 		t.Fatal(r.Status)
 	}
 	if r := w.bob.Do(http.MethodGet, "/v1/tabs/resolve/"+label(w.bobID, trm), nil); r.Error() != "not_found" {
-		t.Fatalf("SECURE: an ended share's label resolved: %d", r.Status)
+		t.Fatalf("an ended share's label resolved: %d", r.Status)
 	}
 }
 
@@ -1603,7 +1648,7 @@ func TestTabHostRouting(t *testing.T) {
 	// Before any open: the document frames nothing.
 	r := doc("/")
 	if r.Status != http.StatusOK || !strings.Contains(r.Header.Get("Content-Security-Policy"), "frame-src 'none';") {
-		t.Fatalf("SECURE: document before an open: %d %q", r.Status, r.Header.Get("Content-Security-Policy"))
+		t.Fatalf("document before an open: %d %q", r.Status, r.Header.Get("Content-Security-Policy"))
 	}
 	if !strings.Contains(string(r.Body), cptest.Origin) {
 		t.Fatalf("the document is not spliced: %s", r.Body)
@@ -1625,13 +1670,13 @@ func TestTabHostRouting(t *testing.T) {
 	}
 	for k, v := range want {
 		if got := r.Header.Get(k); got != v {
-			t.Errorf("SECURE: %s = %q, want %q", k, got, v)
+			t.Errorf("%s = %q, want %q", k, got, v)
 		}
 	}
 	// Any path is the document, a query and a fragment too.
 	for _, p := range []string{"/x/y?z=1", "/__bb/start", "/__bitbang__/lem-frame.js", "/__lem/tab/me"} {
 		if r := doc(p); r.Status != http.StatusOK || !strings.Contains(string(r.Body), "shell") {
-			t.Errorf("SECURE: document at %s: %d", p, r.Status)
+			t.Errorf("document at %s: %d", p, r.Status)
 		}
 	}
 	// An app's t host frames its a host, exactly.
@@ -1641,13 +1686,13 @@ func TestTabHostRouting(t *testing.T) {
 	ac := &tabClient{t: t, h: w.h, host: appHost, key: newTabKey(t), ip: "198.51.100.7"}
 	if csp := ac.do(http.MethodGet, "/", nil, nav).Header.Get("Content-Security-Policy"); !strings.Contains(csp,
 		"frame-src https://a"+appHost[1:]+"; ") {
-		t.Fatalf("SECURE: an app tab's CSP %q", csp)
+		t.Fatalf("an app tab's CSP %q", csp)
 	}
 	// Not a document: the refusal page.
 	refused := func(name string, r *cptest.Response) {
 		t.Helper()
 		if r.Status != http.StatusForbidden || !strings.Contains(string(r.Body), "only works inside") {
-			t.Errorf("SECURE: %s: %d %s", name, r.Status, r.Body)
+			t.Errorf("%s: %d %s", name, r.Status, r.Body)
 		}
 	}
 	for name, hdr := range map[string]http.Header{
@@ -1681,7 +1726,7 @@ func TestTabHostRouting(t *testing.T) {
 		refused(h, x.do(http.MethodGet, "/__bb/term", nil, nav))
 	}
 	if r := w.alice.Do(http.MethodGet, "/__lem/tab/tab.html", nil); r.Error() != "not_found" {
-		t.Fatalf("SECURE: the dashboard served the shell: %d", r.Status)
+		t.Fatalf("the dashboard served the shell: %d", r.Status)
 	}
 }
 
@@ -1725,10 +1770,10 @@ func TestTabHostIconSaysNothing(t *testing.T) {
 	for _, k := range cases {
 		r := k.c.do(http.MethodGet, path, nil, k.hdr)
 		if r.Status != http.StatusOK || string(r.Body) != tabIconBytes || r.Header.Get("Content-Type") != "image/png" {
-			t.Fatalf("SECURE: %s: %d %q %q", k.name, r.Status, r.Header.Get("Content-Type"), r.Body)
+			t.Fatalf("%s: %d %q %q", k.name, r.Status, r.Header.Get("Content-Type"), r.Body)
 		}
 		if r.Header.Get("Set-Cookie") != "" {
-			t.Errorf("SECURE: %s: the icon set a cookie", k.name)
+			t.Errorf("%s: the icon set a cookie", k.name)
 		}
 		r.Header.Del("Date")
 		if first == nil {
@@ -1737,11 +1782,11 @@ func TestTabHostIconSaysNothing(t *testing.T) {
 		}
 		for name := range mergeHdr(first.Header, r.Header) {
 			if a, b := first.Header.Values(name), r.Header.Values(name); !slices.Equal(a, b) {
-				t.Errorf("SECURE: %s: %s = %q, the open tab's %q", k.name, name, b, a)
+				t.Errorf("%s: %s = %q, the open tab's %q", k.name, name, b, a)
 			}
 		}
 	}
 	if csp := first.Header.Get("Content-Security-Policy"); csp != "default-src 'none'; frame-ancestors 'none'" {
-		t.Errorf("SECURE: the icon's CSP %q", csp)
+		t.Errorf("the icon's CSP %q", csp)
 	}
 }

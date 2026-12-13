@@ -125,11 +125,11 @@ func TestEngineLogStartAndRotation(t *testing.T) {
 	}
 }
 
-// SECURE: a log file that is not this user's
+// a log file that is not this user's
 // is refused, and nothing is written to it. A real file of another user
 // needs root to make; here the required owner is moved instead, and the
 // macOS job does it with a real second user (enginelog_darwin_test.go).
-func TestSECUREEngineLogRefusesAnotherUsersFile(t *testing.T) {
+func TestEngineLogRefusesAnotherUsersFile(t *testing.T) {
 	l, path, opens := testLog(t, 1<<20)
 	if err := os.WriteFile(path, []byte("theirs\n"), 0o666); err != nil {
 		t.Fatal(err)
@@ -140,10 +140,10 @@ func TestSECUREEngineLogRefusesAnotherUsersFile(t *testing.T) {
 	}
 	l.uid = os.Geteuid() + 1
 	if err := l.check(true); err == nil || *opens != 0 {
-		t.Fatalf("SECURE: opened a file owned by uid %d as uid %d (%d opens): %v", os.Geteuid(), l.uid, *opens, err)
+		t.Fatalf("opened a file owned by uid %d as uid %d (%d opens): %v", os.Geteuid(), l.uid, *opens, err)
 	}
 	if read(t, path) != "theirs\n" {
-		t.Fatalf("SECURE: the other user's file was written: %q", read(t, path))
+		t.Fatalf("the other user's file was written: %q", read(t, path))
 	}
 	if fi, _ := os.Stat(path); fi.Mode() != before.Mode() {
 		t.Fatalf("the other user's file mode was changed: %v to %v", before.Mode(), fi.Mode())

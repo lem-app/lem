@@ -66,7 +66,7 @@ func TestSessionList(t *testing.T) {
 
 	list, raw := sessionsOf(t, a1)
 	if list.Provider != "IdP" || len(list.Sessions) != 2 {
-		t.Fatalf("SECURE: Alice's list %+v (want her two live sessions only)", list)
+		t.Fatalf("Alice's list %+v (want her two live sessions only)", list)
 	}
 	// Newest first; this session marked; its network and browser.
 	newest, mine := list.Sessions[0], list.Sessions[1]
@@ -81,14 +81,14 @@ func TestSessionList(t *testing.T) {
 	for _, b := range []*cptest.Browser{a1, a2, bob} {
 		sid := b.Principal().Session.SID
 		if bytes.Contains(raw, []byte(sid)) {
-			t.Fatal("SECURE: the session list carries a sid")
+			t.Fatal("the session list carries a sid")
 		}
 		if bytes.Contains(raw, []byte(b.Jar[auth.SessionCookie])) {
-			t.Fatal("SECURE: the session list carries a cookie")
+			t.Fatal("the session list carries a cookie")
 		}
 	}
 	if l, _ := sessionsOf(t, bob); len(l.Sessions) != 1 || !l.Sessions[0].Current {
-		t.Fatalf("SECURE: Bob's list %+v", l)
+		t.Fatalf("Bob's list %+v", l)
 	}
 	if r := h.NewBrowser().Do(http.MethodGet, "/v1/sessions", nil); r.Error() != "unauthenticated" {
 		t.Fatalf("signed out: %d", r.Status)
@@ -96,6 +96,25 @@ func TestSessionList(t *testing.T) {
 	// Read-only: a POST is not routed.
 	if r := a1.Do(http.MethodPost, "/v1/sessions", nil); r.Status != http.StatusNotFound && r.Status != http.StatusMethodNotAllowed {
 		t.Fatalf("POST /v1/sessions: %d", r.Status)
+	}
+}
+
+// A sign-in keeps only a summary of the browser's User-Agent ("Firefox on
+// Linux"): the string itself, which can single a browser out, is stored
+// nowhere.
+func TestSignInStoresOnlyABrowserSummary(t *testing.T) {
+	h := cptest.New(t)
+	const marker = "lem-ua-marker/7.3"
+	signInAs(t, h, "idp", cptest.Alice.Subject, firefoxLinux+" "+marker)
+	var browser string
+	if err := h.Core.DB.SQL().QueryRow(`SELECT created_agent FROM sessions`).Scan(&browser); err != nil {
+		t.Fatal(err)
+	}
+	if browser != "Firefox on Linux" {
+		t.Errorf("the session stores the browser as %q, want the summary %q", browser, "Firefox on Linux")
+	}
+	if where := h.StoredWhere(marker); len(where) != 0 {
+		t.Errorf("the raw User-Agent is stored in %v, want nowhere", where)
 	}
 }
 
@@ -115,14 +134,14 @@ func TestLogoutAllChecks(t *testing.T) {
 		"foreign site": {"Origin": {"https://evil.test"}},
 	} {
 		if r := a1.DoHeader(http.MethodPost, "/auth/logout-all", nil, hdr); r.Status != http.StatusForbidden {
-			t.Fatalf("SECURE: %s: %d %s", name, r.Status, r.Body)
+			t.Fatalf("%s: %d %s", name, r.Status, r.Body)
 		}
 	}
 	if r := a1.Do(http.MethodPost, "/auth/logout-all", map[string]string{}); r.Status != http.StatusBadRequest {
 		t.Fatalf("a body: %d %s", r.Status, r.Body)
 	}
 	if st, _, _ := a2.Me(); st != http.StatusOK {
-		t.Fatal("SECURE: a refused logout-all revoked a session")
+		t.Fatal("a refused logout-all revoked a session")
 	}
 	r := a1.Do(http.MethodPost, "/auth/logout-all", nil)
 	if r.Status != http.StatusNoContent || r.Header.Get("Set-Cookie") != "" {
@@ -130,12 +149,12 @@ func TestLogoutAllChecks(t *testing.T) {
 	}
 	for name, b := range map[string]*cptest.Browser{"this session": a1, "her other session": a2} {
 		if st, _, _ := b.Me(); st != http.StatusUnauthorized {
-			t.Fatalf("SECURE: %s survived logout-all: %d", name, st)
+			t.Fatalf("%s survived logout-all: %d", name, st)
 		}
 	}
 	for name, b := range map[string]*cptest.Browser{"Bob": bob, "her GitHub account": ag} {
 		if st, _, _ := b.Me(); st != http.StatusOK {
-			t.Fatalf("SECURE: logout-all ended %s's session: %d", name, st)
+			t.Fatalf("logout-all ended %s's session: %d", name, st)
 		}
 	}
 	evs, _ := h.Core.DB.AuditEvents(context.Background(), audit.SessionRevoked)
@@ -179,7 +198,7 @@ func TestMachineNotices(t *testing.T) {
 	n := meOf(t, other).Notices
 	if len(n) != 1 || n[0].Kind != "added" || n[0].MachineID != m.MachineID || n[0].Alias != "laptop" ||
 		n[0].Network != "198.51.100.0/24" || n[0].At != h.Clock.Now().UnixMilli() {
-		t.Fatalf("SECURE: no banner for the added machine on another session: %+v", n)
+		t.Fatalf("no banner for the added machine on another session: %+v", n)
 	}
 	// A replacement of that machine.
 	h.Clock.Advance(time.Hour)
@@ -187,10 +206,10 @@ func TestMachineNotices(t *testing.T) {
 	cptest.Enroll(t, approver, h.NewEngine("192.0.2.81"), map[string]string{"replaces_machine_id": m.MachineID})
 	n = meOf(t, other).Notices
 	if len(n) != 2 || n[0].Kind != "rekeyed" || n[0].MachineID != m.MachineID || n[0].Alias != "laptop" || n[1].Kind != "added" {
-		t.Fatalf("SECURE: no banner for the re-keyed machine on another session: %+v", n)
+		t.Fatalf("no banner for the re-keyed machine on another session: %+v", n)
 	}
 	if n := meOf(t, bob).Notices; len(n) != 0 {
-		t.Fatalf("SECURE: another tenant sees the notices: %+v", n)
+		t.Fatalf("another tenant sees the notices: %+v", n)
 	}
 	// Fourteen days after the replacement, both are gone (seen from a new
 	// session: the old ones have expired by then).
@@ -249,7 +268,7 @@ func TestNoticeAck(t *testing.T) {
 		"foreign site": {"Origin": {"https://evil.test"}},
 	} {
 		if r := other.DoHeader(http.MethodPost, "/v1/notices/ack", map[string]uint64{"seq": firstSeq}, hdr); r.Status != http.StatusForbidden {
-			t.Fatalf("SECURE: %s: %d %s", name, r.Status, r.Body)
+			t.Fatalf("%s: %d %s", name, r.Status, r.Body)
 		}
 	}
 	for name, body := range map[string]any{"no body": nil, "empty": map[string]string{}, "a machine": map[string]any{"seq": firstSeq, "machine_id": first}} {
@@ -261,7 +280,7 @@ func TestNoticeAck(t *testing.T) {
 		t.Fatalf("signed out: %d %s", r.Status, r.Body)
 	}
 	if n := meOf(t, other).Notices; len(n) != 1 {
-		t.Fatalf("SECURE: a refused acknowledgement hid the notice: %+v", n)
+		t.Fatalf("a refused acknowledgement hid the notice: %+v", n)
 	}
 
 	// Dismissed from one session: gone from every session of Alice's, a
@@ -289,7 +308,7 @@ func TestNoticeAck(t *testing.T) {
 	second := enrollAs(t, h, approver, cptest.Alice.Subject)
 	n = meOf(t, later).Notices
 	if len(n) != 1 || n[0].MachineID != second {
-		t.Fatalf("SECURE: a machine added after the banner was dismissed does not show: %+v", n)
+		t.Fatalf("a machine added after the banner was dismissed does not show: %+v", n)
 	}
 	shown := n[0]
 	third := enrollAs(t, h, approver, cptest.Alice.Subject)
@@ -307,7 +326,7 @@ func TestNoticeAck(t *testing.T) {
 		t.Fatalf("ack: %d", r.Status)
 	}
 	if n := meOf(t, later).Notices; len(n) != 1 || n[0].MachineID != third {
-		t.Fatalf("SECURE: a machine confirmed in the same second as the one dismissed is hidden: %+v", n)
+		t.Fatalf("a machine confirmed in the same second as the one dismissed is hidden: %+v", n)
 	}
 	// An older acknowledgement (another tab's, late) changes nothing.
 	if r := ack(other, firstSeq); r.Status != http.StatusNoContent {
@@ -330,7 +349,7 @@ func TestNoticeAck(t *testing.T) {
 	h.Clock.Advance(time.Minute)
 	fourth := enrollAs(t, h, approver, cptest.Alice.Subject)
 	if n := meOf(t, later).Notices; len(n) != 1 || n[0].MachineID != fourth {
-		t.Fatalf("SECURE: an acknowledgement naming a future seq hid a later machine: %+v", n)
+		t.Fatalf("an acknowledgement naming a future seq hid a later machine: %+v", n)
 	}
 
 	// Per user: Bob acknowledges his own machine, confirmed after Alice's
@@ -348,7 +367,7 @@ func TestNoticeAck(t *testing.T) {
 		t.Fatalf("bob's dismissal did not hold: %+v", n)
 	}
 	if n := meOf(t, later).Notices; len(n) != 1 || n[0].MachineID != fourth {
-		t.Fatalf("SECURE: another user's acknowledgement hid Alice's notice: %+v", n)
+		t.Fatalf("another user's acknowledgement hid Alice's notice: %+v", n)
 	}
 	if l, _ := sessionsOf(t, later); len(l.MachineChanges) != 4 || l.MachineChangesMore {
 		t.Fatalf("history: %+v", l.MachineChanges)

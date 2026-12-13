@@ -86,6 +86,11 @@ Without STUN neither end learns a public address. A connection then works only w
 reach each other at their own addresses: on the same network (LAN, VPN), or a machine with a public
 address and its UDP open. Anything else fails. Without the relay as well, nothing falls back.
 
+A browser on the same network as a machine reaches the engine's own address directly. If that
+machine's firewall drops unsolicited inbound UDP, such connections go through the relay instead,
+so a setup without a relay needs inbound UDP to the engine's machine allowed from the local
+network.
+
 **The bundle needs the relay host**, for STUN as much as for relay: `LEM_TURN_HOST` must resolve to
 it, coturn must run there, and UDP 3478 must be open to it. When it does not answer, `lem-up` on the
 control plane says so (`WARNING: STUN at …`), `lem-selfcheck` logs a notice (`NOTICE: STUN at …`,

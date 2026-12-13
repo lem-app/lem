@@ -158,7 +158,7 @@ func TestShareLifecycle(t *testing.T) {
 	if _, err := w.db.Activate(ctx, s.ID, owner, a.Terms(), w.now, w.now, store.Unlimited, store.From{}); !errors.Is(err, store.ErrBadShare) {
 		t.Fatalf("not_after at the grant: %v", err)
 	}
-	// SECURE: the terms the owner saw must be the share's: another
+	// the terms the owner saw must be the share's: another
 	// grantee, role or lifetime is a conflict, and nothing changes.
 	for name, terms := range map[string]store.ShareTerms{
 		"another grantee":  {GranteeUserID: carol, Role: a.Role, Lifetime: a.Lifetime},
@@ -167,7 +167,7 @@ func TestShareLifecycle(t *testing.T) {
 		"no grantee":       {Role: a.Role, Lifetime: a.Lifetime},
 	} {
 		if _, err := w.db.Activate(ctx, s.ID, owner, terms, w.now, w.now.Add(time.Hour), store.Unlimited, store.From{}); !errors.Is(err, store.ErrConflict) {
-			t.Fatalf("SECURE: activate with %s: %v", name, err)
+			t.Fatalf("activate with %s: %v", name, err)
 		}
 	}
 	granted := w.now.Add(2 * time.Hour)
@@ -310,7 +310,7 @@ func TestShareCompareAndSet(t *testing.T) {
 	}
 }
 
-// SECURE: who may accept or decline an invitation. A link-only
+// who may accept or decline an invitation. A link-only
 // invitation only with its link; an email-bound one only by a user whose
 // verified email (at an email-trusted issuer: the caller passes "" when
 // not) is its address, compared case-insensitively, with or without the
@@ -342,15 +342,15 @@ func TestShareInvitationProof(t *testing.T) {
 		"bound, a wrong link":             {bound.ID, wrong, bob, bobMail, store.ErrNotFound},
 	} {
 		if _, err := w.db.Accept(ctx, c.id, c.tok, c.user, c.email, w.now, f); !errors.Is(err, c.want) {
-			t.Errorf("SECURE: accept, %s: %v, want %v", name, err, c.want)
+			t.Errorf("accept, %s: %v, want %v", name, err, c.want)
 		}
 		if _, err := w.db.DeclineInvitation(ctx, c.id, c.tok, c.user, c.email, w.now, f); !errors.Is(err, c.want) {
-			t.Errorf("SECURE: decline, %s: %v, want %v", name, err, c.want)
+			t.Errorf("decline, %s: %v, want %v", name, err, c.want)
 		}
 	}
 	for _, id := range []string{link.ID, bound.ID} {
 		if s, _ := w.db.ShareByID(ctx, id); s.State != store.ShareInvited || s.GranteeUserID != "" {
-			t.Fatalf("SECURE: a refused acceptance changed %+v", s)
+			t.Fatalf("a refused acceptance changed %+v", s)
 		}
 	}
 	// The link takes a link-only invitation for anyone signed in; the
@@ -363,7 +363,7 @@ func TestShareInvitationProof(t *testing.T) {
 	}
 }
 
-// SECURE: the link token is stored only as its hash: neither the token
+// the link token is stored only as its hash: neither the token
 // nor its bytes appear anywhere in the database (every value of every
 // table, and the files on disk); once spent, its hash is gone too and
 // the token resolves nothing.
@@ -425,7 +425,7 @@ func TestShareTokenOnlyHashed(t *testing.T) {
 	}
 	for name, needle := range map[string][]byte{"the token": []byte(tok), "its bytes": raw} {
 		if where := found(needle); len(where) != 0 {
-			t.Fatalf("SECURE: %s is stored in %v", name, where)
+			t.Fatalf("%s is stored in %v", name, where)
 		}
 	}
 	if where := found(hash); len(where) != 1 || where[0] != "shares.token_hash" {
@@ -437,17 +437,17 @@ func TestShareTokenOnlyHashed(t *testing.T) {
 			t.Fatal(err)
 		}
 		if bytes.Contains(b, []byte(tok)) || bytes.Contains(b, raw) {
-			t.Fatalf("SECURE: the token is in %s", f)
+			t.Fatalf("the token is in %s", f)
 		}
 	}
 	if _, err := w.db.Accept(ctx, s.ID, hash, bob, bobMail, w.now, store.From{}); err != nil {
 		t.Fatal(err)
 	}
 	if where := found(hash); len(where) != 0 {
-		t.Fatalf("SECURE: a spent link's hash is kept in %v", where)
+		t.Fatalf("a spent link's hash is kept in %v", where)
 	}
 	if _, err := w.db.ShareByTokenHash(ctx, hash, w.now); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("SECURE: a spent link resolves: %v", err)
+		t.Fatalf("a spent link resolves: %v", err)
 	}
 }
 
@@ -503,6 +503,119 @@ func TestShareLeaveDeclineCancel(t *testing.T) {
 	if evs := shareEvents(t, w.db, inv.ID); evs[1].ActorID != bob || evs[1].GranteeID != bob {
 		t.Errorf("the invitee's decline: %+v", evs[1])
 	}
+}
+
+// Every change of a share's state, and the owner's change of an active
+// share (a repin), writes exactly one audit event naming that share:
+// never none, never two.
+func TestEveryShareTransitionWritesOneAuditEvent(t *testing.T) {
+	ctx := context.Background()
+	w := newShareWorld(t)
+	f := store.From{}
+	events := func() []store.AuditRecord {
+		t.Helper()
+		all, err := w.db.AuditEvents(ctx, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return all
+	}
+	step := func(what string, want audit.Type, do func() (string, error)) {
+		t.Helper()
+		before := len(events())
+		id, err := do()
+		if err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		added := events()[before:]
+		if len(added) != 1 || added[0].Type != want || added[0].GrantID != id {
+			t.Errorf("%s: %d audit events (%s), want exactly one %s naming %s", what, len(added), types(added), want, id)
+		}
+	}
+	one := func(s store.Share, err error) (string, error) { return s.ID, err }
+	only := func(ss []store.Share, err error) (string, error) {
+		if err == nil && len(ss) != 1 {
+			err = fmt.Errorf("%d shares changed, want 1", len(ss))
+		}
+		if err != nil {
+			return "", err
+		}
+		return ss[0].ID, nil
+	}
+	invite := func(what string, role protocol.Role) store.Share {
+		t.Helper()
+		var s store.Share
+		step(what, audit.ShareInvited, func() (string, error) {
+			var err error
+			s, err = w.db.CreateInvitation(ctx, w.share("m_0", term1, role, bobMail), token.HashString(token.Secret()),
+				store.NoInvitationLimits, f)
+			return s.ID, err
+		})
+		return s
+	}
+	accept := func(what string, s store.Share) store.Share {
+		t.Helper()
+		var a store.Share
+		step(what, audit.ShareAccepted, func() (string, error) {
+			var err error
+			a, err = w.db.Accept(ctx, s.ID, nil, bob, bobMail, w.now, f)
+			return a.ID, err
+		})
+		return a
+	}
+	grant := func(what string, a store.Share) {
+		t.Helper()
+		step(what, audit.ShareGranted, func() (string, error) {
+			return one(w.db.Activate(ctx, a.ID, owner, a.Terms(), w.now, w.now.Add(a.Lifetime), store.Unlimited, f))
+		})
+	}
+
+	s := invite("invite", protocol.RoleTerminalViewer)
+	a := accept("accept", s)
+	grant("grant", a)
+	step("revoke", audit.ShareRevoked, func() (string, error) { return one(w.db.Revoke(ctx, s.ID, owner, w.now, f)) })
+
+	s = invite("invite to leave", protocol.RoleTerminalViewer)
+	grant("grant to leave", accept("accept to leave", s))
+	step("leave", audit.ShareLeft, func() (string, error) { return one(w.db.Leave(ctx, s.ID, bob, w.now, f)) })
+
+	s = invite("invite to decline", protocol.RoleTerminalViewer)
+	step("the invitee declines", audit.ShareDeclined, func() (string, error) {
+		return one(w.db.DeclineInvitation(ctx, s.ID, nil, bob, bobMail, w.now, f))
+	})
+	s = invite("invite to refuse", protocol.RoleTerminalViewer)
+	accept("accept to refuse", s)
+	step("the owner declines", audit.ShareDeclined, func() (string, error) {
+		return one(w.db.DeclineAcceptance(ctx, s.ID, owner, w.now, f))
+	})
+	s = invite("invite to cancel", protocol.RoleTerminalViewer)
+	step("cancel", audit.ShareCancelled, func() (string, error) { return one(w.db.Cancel(ctx, s.ID, owner, w.now, f)) })
+	s = invite("invite to stop", protocol.RoleTerminalViewer)
+	step("stop a pending share", audit.ShareCancelled, func() (string, error) { return one(w.db.Revoke(ctx, s.ID, owner, w.now, f)) })
+
+	s = invite("invite to end", protocol.RoleTerminalViewer)
+	grant("grant to end", accept("accept to end", s))
+	step("end", audit.ShareEnded, func() (string, error) { return one(w.db.End(ctx, s.ID, store.EndResourceGone, w.now, f)) })
+	s = invite("invite to lose", protocol.RoleTerminalViewer)
+	grant("grant to lose", accept("accept to lose", s))
+	step("lost on the machine", audit.ShareEnded, func() (string, error) {
+		return only(w.db.EndActiveOnMachine(ctx, "m_0", []string{s.ID}, store.EndLostOnMachine, w.now))
+	})
+
+	app := w.activeApp(t, app1)
+	step("repin", audit.ShareUpdated, func() (string, error) { return one(w.db.Repinned(ctx, app.ID, owner, w.now, f, true)) })
+	step("revoke the app", audit.ShareRevoked, func() (string, error) { return one(w.db.Revoke(ctx, app.ID, owner, w.now, f)) })
+
+	// Nothing else is pending or active now: each sweep changes one share.
+	s = invite("invite to lapse", protocol.RoleTerminalTypist)
+	grant("grant to lapse", accept("accept to lapse", s))
+	invite("invite to let expire", protocol.RoleTerminalViewer)
+	step("expire at not_after", audit.ShareExpired, func() (string, error) {
+		return only(w.db.Sweep(ctx, w.now.Add(store.DefaultShareLifetime[protocol.RoleTerminalTypist])))
+	})
+	step("expire an invitation", audit.ShareExpired, func() (string, error) {
+		return only(w.db.Sweep(ctx, w.now.Add(store.InvitationLifetime)))
+	})
 }
 
 // Sweep expires invitations (invited or accepted) at their expiry and
@@ -673,7 +786,7 @@ func TestShareCreateAndLimits(t *testing.T) {
 	notOwner := w.share("m_0", term1, protocol.RoleTerminalViewer, "")
 	notOwner.OwnerUserID, notOwner.TenantID = bob, "t_bob"
 	if _, err := w.db.CreateInvitation(ctx, notOwner, h, store.NoInvitationLimits, f); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("SECURE: another user shares the owner's machine: %v", err)
+		t.Fatalf("another user shares the owner's machine: %v", err)
 	}
 	if _, err := w.db.CreateInvitation(ctx, w.share("m_9", term1, protocol.RoleTerminalViewer, ""), h,
 		store.NoInvitationLimits, f); !errors.Is(err, store.ErrNotFound) {
@@ -681,7 +794,7 @@ func TestShareCreateAndLimits(t *testing.T) {
 	}
 	if _, err := w.db.CreateInvitation(ctx, w.share("m_0", term1, protocol.RoleTerminalViewer, ""), h,
 		store.InvitationLimits{}, f); !errors.Is(err, store.ErrLimitReached) {
-		t.Fatalf("SECURE: zero limits refuse: %v", err)
+		t.Fatalf("zero limits refuse: %v", err)
 	}
 
 	// People on a resource: a grantee, an address or a link, each once.
@@ -695,7 +808,7 @@ func TestShareCreateAndLimits(t *testing.T) {
 	w.inviteOn(t, "m_0", term1, protocol.RoleTerminalViewer, "carol@example.com", lim)
 	if _, err := w.db.CreateInvitation(ctx, w.share("m_0", term1, protocol.RoleTerminalViewer, ""), token.HashString(token.Secret()),
 		lim, f); !errors.Is(err, store.ErrLimitReached) {
-		t.Fatalf("SECURE: a 4th person on the resource: %v", err)
+		t.Fatalf("a 4th person on the resource: %v", err)
 	}
 	// Another resource is counted apart; the day and pending limits are
 	// the owner's.
@@ -707,11 +820,11 @@ func TestShareCreateAndLimits(t *testing.T) {
 	}
 	if _, err := w.db.CreateInvitation(ctx, w.share("m_0", term2, protocol.RoleTerminalViewer, ""), token.HashString(token.Secret()),
 		store.InvitationLimits{PerDay: 4, Pending: store.Unlimited, PeoplePerResource: store.Unlimited}, f); !errors.Is(err, store.ErrLimitReached) {
-		t.Fatalf("SECURE: the 5th invitation of the day: %v", err)
+		t.Fatalf("the 5th invitation of the day: %v", err)
 	}
 	if _, err := w.db.CreateInvitation(ctx, w.share("m_0", term2, protocol.RoleTerminalViewer, ""), token.HashString(token.Secret()),
 		store.InvitationLimits{PerDay: store.Unlimited, Pending: 4, PeoplePerResource: store.Unlimited}, f); !errors.Is(err, store.ErrLimitReached) {
-		t.Fatalf("SECURE: the 5th pending invitation: %v", err)
+		t.Fatalf("the 5th pending invitation: %v", err)
 	}
 	if _, err := w.db.CreateInvitation(ctx, w.share("m_0", term2, protocol.RoleTerminalViewer, ""), token.HashString(token.Secret()),
 		store.InvitationLimits{PerDay: 5, Pending: 5, PeoplePerResource: 1}, f); err != nil {
@@ -828,12 +941,12 @@ func TestShareReportable(t *testing.T) {
 		{inv.ID, bob, bobMail, h(itok), w.now, false}, {inv.ID, carol, "", h(itok), w.now, false},
 	} {
 		if got, err := w.db.ShareReportable(ctx, c.id, c.user, c.email, c.tokenHash, c.now); err != nil || got != c.want {
-			t.Errorf("SECURE: %s by %s (%q, link %t, at %s): %v %v, want %v", c.id, c.user, c.email, c.tokenHash != nil,
+			t.Errorf("%s by %s (%q, link %t, at %s): %v %v, want %v", c.id, c.user, c.email, c.tokenHash != nil,
 				c.now, got, err, c.want)
 		}
 	}
 	if _, err := w.db.Accept(ctx, link.ID, h(ltok), carol, "", w.now, store.From{}); err != nil {
-		t.Fatalf("SECURE: the check spent the link: %v", err)
+		t.Fatalf("the check spent the link: %v", err)
 	}
 }
 
@@ -904,7 +1017,7 @@ func TestMigration14OnVersion13(t *testing.T) {
 	}
 }
 
-// SECURE: the write is a compare-and-set on the state the transition
+// the write is a compare-and-set on the state the transition
 // read: when the share moves between the read and the write (here a
 // cancel, landing inside the transition's own transaction, so the
 // refusal rolls it back with everything else), the transition is
@@ -924,10 +1037,10 @@ func TestShareTransitionRace(t *testing.T) {
 	restore := store.RaceShare()
 	defer restore()
 	if _, err := w.db.Accept(ctx, inv.ID, token.HashString(tok), bob, bobMail, w.now, f); !errors.Is(err, store.ErrConflict) {
-		t.Fatalf("SECURE: accept raced by a cancel: %v", err)
+		t.Fatalf("accept raced by a cancel: %v", err)
 	}
 	if _, err := w.db.Activate(ctx, acc.ID, owner, accd.Terms(), w.now, w.now.Add(time.Hour), store.Unlimited, f); !errors.Is(err, store.ErrConflict) {
-		t.Fatalf("SECURE: activate raced by a cancel: %v", err)
+		t.Fatalf("activate raced by a cancel: %v", err)
 	}
 	restore()
 	for id, want := range map[string]struct {
@@ -939,7 +1052,7 @@ func TestShareTransitionRace(t *testing.T) {
 	} {
 		s, _ := w.db.ShareByID(ctx, id)
 		if evs := types(shareEvents(t, w.db, id)); s.State != want.state || evs != want.evs {
-			t.Fatalf("SECURE: a raced transition wrote: %+v %s", s, evs)
+			t.Fatalf("a raced transition wrote: %+v %s", s, evs)
 		}
 	}
 }

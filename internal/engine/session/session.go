@@ -47,14 +47,14 @@ type Session struct {
 	OnReady func()
 
 	// Admit, if set, decides every SYN on streams 1 and up before any
-	// handler sees it, in place of the dispatch on the SYN's type (Lem:
-	// ADR-0004 §6.3 admission against the connection's grant). It returns
+	// handler sees it, in place of the dispatch on the SYN's type (admission against
+	// the connection's grant). It returns
 	// the handler that serves this one stream, or a refusal that is sent
 	// as the stream's reset. It runs on the data channel's receive path,
 	// so it must not block.
 	Admit func(syn []byte) (streamtype.StreamHandler, *Refusal)
 
-	// Lem (ADR-0004 §6.5), set before the data channel opens. Each session
+	// Stream budgets, set before the data channel opens. Each session
 	// has its own budget (MaxStreams, MaxQueuedBytes). Resource, if set, is
 	// the budget every session of the connection's one resource shares
 	// (ResourceMaxStreams, ResourceMaxQueuedBytes): a resource open in many
@@ -65,7 +65,7 @@ type Session struct {
 	// traffic can never refuse a terminal's stream or its input.
 	Resource *Budget
 	Engine   *Budget
-	// Guest, set for a guest's app connection (Lem, ADR-0013 §8), is the
+	// Guest, set for a guest's app connection, is the
 	// guest budgets its streams count in too: every guest of the app's, this
 	// guest's on the app, and every guest of the engine's. They keep the
 	// owner's reserves; like Engine, a new stream past one is refused busy.
@@ -169,8 +169,7 @@ func (s *Session) handleStreamFrame(frame protocol.Frame) {
 	// SECURITY: gate every non-stream-0 SYN on a completed handshake.
 	// Without this check, an attacker who has the WebRTC channel up
 	// (post bidirectional-verify) but has not sent `connect` / `auth`
-	// can open application streams directly — bypassing PIN. Reported
-	// by jacopotediosi against OctoPrint-BitBang 0.2.7, PR #1443.
+	// can open application streams directly — bypassing PIN.
 	s.mu.Lock()
 	ready := s.ready
 	st := s.streams[frame.StreamID]
@@ -196,8 +195,8 @@ func (s *Session) handleStreamFrame(frame protocol.Frame) {
 		return
 	}
 
-	// Lem: the stream limits come before admission, so a SYN over them
-	// costs no provider work and no upstream connection (ADR-0004 §6.5).
+	// The stream limits come before admission, so a SYN over them
+	// costs no provider work and no upstream connection.
 	// The slots are the stream's until stopNow.
 	slots := budgets{session: s.budget, resource: s.Resource, engine: s.Engine, guest: s.Guest}
 	if !slots.takeStream() {
@@ -230,15 +229,15 @@ func (s *Session) handleStreamFrame(frame protocol.Frame) {
 // Refusal is how Admit turns a SYN away: the code and message of the
 // stream reset. A handler may also return one (from OnSYN, OnDAT or
 // OnFIN): the stream is then reset with exactly this code and message,
-// never with the generic handler_error and the error's own text (Lem).
+// never with the generic handler_error and the error's own text.
 type Refusal struct{ Code, Message string }
 
 func (r *Refusal) Error() string { return "stream refused: " + r.Code }
 
 // Resetter is implemented by the Stream a handler is given: Reset ends the
 // stream in both directions with a stream_reset of exactly code and
-// message, from any goroutine (Lem: a handler's own pump goroutine refuses
-// or abandons its stream this way).
+// message, from any goroutine (a handler's own pump goroutine refuses or
+// abandons its stream this way).
 type Resetter interface {
 	Reset(code, message string)
 }

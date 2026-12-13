@@ -183,7 +183,7 @@ func TestFindListener(t *testing.T) {
 	}
 }
 
-// SECURE, darwin tables: for an IPv4
+// Darwin tables: for an IPv4
 // dial, a listener of another UID at either wildcard level that serves
 // IPv4 refuses the dial for the pinned UID, whichever level the pinned
 // listener won. Shape of the attack: the victim's AF_INET6 socket on
@@ -193,7 +193,7 @@ func TestFindListener(t *testing.T) {
 // the app too: no darwin row shows a socket is truly v6-only, so the second reading counts it, even beside an AF_INET
 // listener whose row is VflagFixed. A tcp6 row marked VflagFixed (which
 // the parser never makes) is not trusted either.
-func TestSECUREDarwinWildcardLevelsShareOneUID(t *testing.T) {
+func TestDarwinWildcardLevelsShareOneUID(t *testing.T) {
 	a4 := "127.0.0.1:3000"
 	g := Guard{Pin: resource.ListenerPin{UID: me}}
 	darwin := func(v4, v6 []sock, v6only bool) Tables {
@@ -218,7 +218,7 @@ func TestSECUREDarwinWildcardLevelsShareOneUID(t *testing.T) {
 	} {
 		l := FindListener(darwin(c.v4, c.v6, false), netip.MustParseAddrPort(a4))
 		if r := reason(g.checkListener(l, a4)); r != ReasonForeign {
-			t.Errorf("SECURE: darwin, %s: pin uid %d, listener %+v: %s, want %s", c.name, me, l, r, ReasonForeign)
+			t.Errorf("darwin, %s: pin uid %d, listener %+v: %s, want %s", c.name, me, l, r, ReasonForeign)
 		}
 	}
 	// A foreign [::] read as v6-only beside the pinned IPv4 listener (on
@@ -227,12 +227,12 @@ func TestSECUREDarwinWildcardLevelsShareOneUID(t *testing.T) {
 	for _, v4 := range [][]sock{{{"0.0.0.0:3000", 0x0A, me}}, {{"127.0.0.1:3000", 0x0A, me}}} {
 		l := FindListener(darwin(v4, []sock{{"[::]:3000", 0x0A, other}}, true), netip.MustParseAddrPort(a4))
 		if r := reason(g.checkListener(l, a4)); r != ReasonForeign {
-			t.Errorf("SECURE: darwin, %s beside a foreign [::] read as v6-only: %+v, %s", v4[0].ap, l, r)
+			t.Errorf("darwin, %s beside a foreign [::] read as v6-only: %+v, %s", v4[0].ap, l, r)
 		}
 	}
 	none := Guard{Pin: resource.ListenerPin{None: true}}
 	if l := FindListener(darwin(nil, []sock{{"[::]:3000", 0x0A, other}}, true), netip.MustParseAddrPort(a4)); reason(none.checkListener(l, a4)) != ReasonForeign {
-		t.Errorf("SECURE: darwin: none pin, a foreign [::] read as v6-only alone: %+v", l)
+		t.Errorf("darwin: none pin, a foreign [::] read as v6-only alone: %+v", l)
 	}
 	// The pinned UID alone on every level still passes.
 	l := FindListener(darwin([]sock{{"127.0.0.1:3000", 0x0A, me}, {"0.0.0.0:3000", 0x0A, me}}, []sock{{"[::]:3000", 0x0A, me}}, false), netip.MustParseAddrPort(a4))
@@ -241,7 +241,7 @@ func TestSECUREDarwinWildcardLevelsShareOneUID(t *testing.T) {
 	}
 }
 
-// SECURE: on darwin a socket's
+// on darwin a socket's
 // owner can hold its inp_vflag flipped for the whole table read, with a
 // bind() on the bound socket: XNU's tcp6_usr_bind writes vflag 0x2 (any
 // v6 address) or 0x1 (a v4-mapped one), then waits for the table lock the
@@ -250,7 +250,7 @@ func TestSECUREDarwinWildcardLevelsShareOneUID(t *testing.T) {
 // Every other row may be read in the wrong
 // family, so a foreign listener that could take the dial must refuse it in
 // whichever family it reads.
-func TestSECUREDarwinUntrustedVflag(t *testing.T) {
+func TestDarwinUntrustedVflag(t *testing.T) {
 	type row struct {
 		ap    string
 		uid   uint32
@@ -319,7 +319,7 @@ func TestSECUREDarwinUntrustedVflag(t *testing.T) {
 	} {
 		l := FindListener(c.tb, netip.MustParseAddrPort(c.dial))
 		if r := reason(c.g.checkListener(l, c.dial)); r != ReasonForeign {
-			t.Errorf("SECURE: darwin, %s: %+v: %s, want %s", c.name, l, r, ReasonForeign)
+			t.Errorf("darwin, %s: %+v: %s, want %s", c.name, l, r, ReasonForeign)
 		}
 	}
 	// What stays allowed: this user's dual-stack [::] alone, on both
@@ -394,11 +394,11 @@ func TestLinuxV6OnlyBesideIPv4AppIsAllowed(t *testing.T) {
 	// What Linux does refuse is unchanged: a foreign listener that wins.
 	l := FindListener(tables(t, nil, []sock{{"[::]:3000", 0x0A, other}}), netip.MustParseAddrPort(a4))
 	if r := reason(g.checkListener(l, a4)); r != ReasonForeign {
-		t.Errorf("SECURE: another user's [::] alone: %s", r)
+		t.Errorf("another user's [::] alone: %s", r)
 	}
 	l = FindListener(tables(t, nil, []sock{{"[::ffff:0.0.0.0]:3000", 0x0A, other}}), netip.MustParseAddrPort(a4))
 	if r := reason(g.checkListener(l, a4)); r != ReasonForeign {
-		t.Errorf("SECURE: another user's [::ffff:0.0.0.0] alone: %s", r)
+		t.Errorf("another user's [::ffff:0.0.0.0] alone: %s", r)
 	}
 }
 
@@ -645,17 +645,17 @@ func TestDualStack(t *testing.T) {
 		t.Fatalf("foreign dual-stack listener: %s after %d guard check(s)", r, w.n.Load())
 	}
 	if w.bound.Load() {
-		t.Fatal("SECURE: the refusing check left its socket bound or connected")
+		t.Fatal("the refusing check left its socket bound or connected")
 	}
 	if n := l.settledFrom(src, 0); n != 0 {
-		t.Fatalf("SECURE: foreign dual-stack listener reached: %d connection(s) from the refused dial's source %v", n, src)
+		t.Fatalf("foreign dual-stack listener reached: %d connection(s) from the refused dial's source %v", n, src)
 	}
 }
 
 // app.create: another UID's listener fails foreign_listener with that
 // UID; resubmitting with listener_uid set to it pins it. Nothing
 // listening pins the engine; a connect with no row reports "none".
-func TestChoose(t *testing.T) {
+func TestChoosePinsTheListenerOwner(t *testing.T) {
 	ctx := context.Background()
 	l := listen(t, "tcp4", "127.0.0.1:0")
 	p := port(l)
@@ -784,7 +784,7 @@ func TestNoDynamicTargets(t *testing.T) {
 // Forged forwarding and Lem headers, hop-by-hop headers and those
 // nominated in Connection are stripped; nothing is added but
 // X-Forwarded-For from what the engine knows; Host is the literal target.
-func TestHeaders(t *testing.T) {
+func TestProxyStripsForgedAndHopByHopHeaders(t *testing.T) {
 	got := make(chan http.Header, 1)
 	hosts := make(chan string, 1)
 	u, target := newUpstream(t, func(w http.ResponseWriter, r *http.Request) { got <- r.Header.Clone(); hosts <- r.Host })

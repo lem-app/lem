@@ -84,8 +84,7 @@ func waitFor(t *testing.T, condition func() bool) {
 	t.Fatal("condition was not met before timeout")
 }
 
-// TestSYNBeforeAuth_Rejected is the regression test for the
-// jacopotediosi PIN-bypass exploit (PR #1443 review, 2026-06-22):
+// TestSYNBeforeAuth_Rejected is the regression test for a PIN bypass:
 // a non-zero-stream SYN must not reach the registered handler until
 // the stream-0 connect+auth handshake has completed.
 //

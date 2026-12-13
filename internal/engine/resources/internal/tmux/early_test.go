@@ -106,7 +106,7 @@ func TestEarlyControlKeysAreInput(t *testing.T) {
 			t.Errorf("%s: %d attach clients after the keys, want 1", mode, n)
 		}
 		if mode == provider.AttachView && len(got()) != 0 {
-			t.Errorf("SECURE: a view attachment's keys reached the pane: %q", got())
+			t.Errorf("a view attachment's keys reached the pane: %q", got())
 		}
 		_ = st.Close()
 		<-ended

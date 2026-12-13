@@ -156,7 +156,7 @@ func TestCreateKeepsAnExistingState(t *testing.T) {
 	}
 }
 
-// SECURE: state loss is still detected once enrollment writes the first
+// state loss is still detected once enrollment writes the first
 // state. A state.json removed after the engine ran (by accident or to
 // shed the grants it holds), or before its first start, is state loss
 // with key material present: a new state_id and state_lost, never a
@@ -180,7 +180,7 @@ func TestStateDeletedAfterEnrollmentIsStateLoss(t *testing.T) {
 	}
 	s2, op := open(t, d, true)
 	if !op.Lost || s2.Snapshot().StateID == first || len(s2.Snapshot().Resources) != 0 {
-		t.Fatalf("SECURE: state.json deleted after the first run was not reported as state loss: %+v", op)
+		t.Fatalf("state.json deleted after the first run was not reported as state loss: %+v", op)
 	}
 	// Deleted again, before the next start: still loss, every time.
 	second := s2.Snapshot().StateID
@@ -188,7 +188,7 @@ func TestStateDeletedAfterEnrollmentIsStateLoss(t *testing.T) {
 		t.Fatal(err)
 	}
 	if s3, op := open(t, d, true); !op.Lost || s3.Snapshot().StateID == second {
-		t.Fatalf("SECURE: state.json deleted again was not reported as state loss: %+v", op)
+		t.Fatalf("state.json deleted again was not reported as state loss: %+v", op)
 	}
 	// Removed between enrollment and the engine's first start: there is no
 	// telling that from a loss, and it is reported as one.
@@ -200,7 +200,7 @@ func TestStateDeletedAfterEnrollmentIsStateLoss(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, op := open(t, d2, true); !op.Lost {
-		t.Fatalf("SECURE: the enrolled state removed before the first start was not reported as state loss: %+v", op)
+		t.Fatalf("the enrolled state removed before the first start was not reported as state loss: %+v", op)
 	}
 }
 
@@ -330,6 +330,28 @@ func TestPolicyPersisted(t *testing.T) {
 	}
 }
 
+// A revoked permit ID is kept 180 s of CP time from receipt, longer than
+// any connection permit lives, and is dropped only after that.
+func TestRevokedPermitIDKept180Seconds(t *testing.T) {
+	s, _ := open(t, dir(t), true)
+	cp := time.Unix(1_800_000_000, 0)
+	if err := s.Revoke(0, []string{"P"}, cp); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Revoke(0, nil, cp.Add(179*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if !s.Revoked("P") {
+		t.Fatal("a revoked permit ID was dropped 179 s after receipt, want it kept 180 s")
+	}
+	if err := s.Revoke(0, nil, cp.Add(180*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if s.Revoked("P") {
+		t.Fatal("a revoked permit ID was still kept 180 s after receipt, want it dropped then")
+	}
+}
+
 func TestCheckDir(t *testing.T) {
 	// Root, and a directory owned by another UID, are refused.
 	if err := CheckDir(t.TempDir(), 0); err == nil {
@@ -355,7 +377,7 @@ func TestCheckDir(t *testing.T) {
 	}
 }
 
-func TestJournal(t *testing.T) {
+func TestJournalPruneAndMode(t *testing.T) {
 	d := dir(t)
 	j := OpenJournal(d)
 	now := time.Now()

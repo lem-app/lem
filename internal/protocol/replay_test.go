@@ -162,7 +162,7 @@ func TestOperationReplay(t *testing.T) {
 	}
 }
 
-// SECURE: VerifierConfig.Named widens item 8 for terminal.rename and
+// VerifierConfig.Named widens item 8 for terminal.rename and
 // app.rename only. A resource that holds a name but is not active (a
 // stopped terminal; an app the engine has stopped serving) still refuses
 // terminal.stop and app.delete with ReasonResource, while its rename
@@ -189,7 +189,7 @@ func TestNamedOnlyForRenames(t *testing.T) {
 		req := doc(string(c.act), c.kind, c.id, c.args)
 		_, err := h.v.VerifyOperationRequest(h.permit(t, "K", c.id, c.act, req), req)
 		if got := reasonOf(err); got != c.want {
-			t.Fatalf("SECURE: %s on a named, inactive %s: %s, want %s", c.act, c.kind, got, c.want)
+			t.Fatalf("%s on a named, inactive %s: %s, want %s", c.act, c.kind, got, c.want)
 		}
 	}
 }

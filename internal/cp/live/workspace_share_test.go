@@ -26,7 +26,7 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// SECURE: a workspace pane is no grant. Carol
+// a workspace pane is no grant. Carol
 // stores a version-2 pane naming a real, active share of Alice's terminal
 // that is Bob's (a share ID leaks through links and screenshots): the CP
 // stores it, format-checked only, and her connection with it is the same
@@ -53,10 +53,49 @@ func TestWorkspaceForeignShareGainsNothing(t *testing.T) {
 
 	ghost := carol.GuestConnection(noShare, w.m.ID, trm, "auto")
 	if r := carol.GuestConnection(act.ID, w.m.ID, trm, "auto"); r.Status != http.StatusNotFound || !same(r, ghost) {
-		t.Fatalf("SECURE: Carol opening Bob's share from her pane: %d %s (a share that does not exist: %d %s)",
+		t.Fatalf("Carol opening Bob's share from her pane: %d %s (a share that does not exist: %d %s)",
 			r.Status, r.Body, ghost.Status, ghost.Body)
 	}
 	w.ctl.Quiet(300 * time.Millisecond) // nothing reached the engine
 
 	w.guest(w.bob.Signal(), act)
+}
+
+// Bob holds two live shares of Alice's app: a document with a pane through
+// each is refused, and nothing is stored. One pane through either share is
+// stored.
+func TestWorkspaceTwoPanesOnOneSharedAppThroughTwoSharesRefused(t *testing.T) {
+	w := appSetup(t, wire.VersionAppSharing, false)
+	one, two := w.give(w.bob, app1, use), w.give(w.bob, app1, use)
+	w.snap(item(one), item(two))
+	for _, s := range []wire.ShareView{one, two} {
+		if !w.h.Core.Hub.GuestStillAllowed(t.Context(), s.ID, w.bobID, w.aliceID, w.m.ID, app1, w.h.Clock.Now()) {
+			t.Fatalf("share %s is not live", s.ID)
+		}
+	}
+	twoPanes := func(a, b wire.WorkspacePane) wire.WorkspaceState {
+		a.ID, b.ID = "pn_first01", "pn_second1"
+		zero := 0
+		return wire.WorkspaceState{V: 2, V2: &wire.WorkspaceStateV2{
+			Workspaces: []wire.WorkspaceItem{{ID: "ws_main_01"}},
+			Panes:      []wire.WorkspacePane{a, b},
+			Cells: []wire.WorkspaceCell{{Workspace: 0, Weight: workspace.WeightTotal, Split: "row"},
+				{Workspace: 0, Parent: &zero, Weight: 5000, Pane: a.ID}, {Workspace: 0, Parent: &zero, Weight: 5000, Pane: b.ID}},
+		}}
+	}
+	put := func(st wire.WorkspaceState) *cptest.Response {
+		return w.bob.Do(http.MethodPut, "/v1/workspace", map[string]any{"user_id": w.bobID, "revision": 0, "state": st})
+	}
+	app := wire.WorkspacePane{MachineID: w.m.ID, Kind: "app", Ref: app1}
+	through := func(s wire.ShareView) wire.WorkspacePane { p := app; p.ShareID = s.ID; return p }
+	if r := put(twoPanes(through(one), through(two))); r.Status != http.StatusBadRequest || r.Error() != "bad_request" {
+		t.Fatalf("one shared app through two shares in two panes: %d %s", r.Status, r.Body)
+	}
+	if got := cptest.Body[wire.WorkspaceResponse](t, w.bob.Do(http.MethodGet, "/v1/workspace", nil), "workspace.response"); got.Revision != 0 {
+		t.Fatalf("stored: %+v", got)
+	}
+	other := wire.WorkspacePane{MachineID: w.m.ID, Kind: "terminal", Ref: trm2}
+	if r := put(twoPanes(through(two), other)); r.Status != http.StatusOK {
+		t.Fatalf("one pane through one share: %d %s", r.Status, r.Body)
+	}
 }

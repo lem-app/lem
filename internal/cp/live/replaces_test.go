@@ -78,10 +78,10 @@ func (w *sworld) kept(cid, jti string) {
 	w.t.Helper()
 	_, permits := revocations(w.ctl, 300*time.Millisecond)
 	if slices.Contains(permits, jti) {
-		w.t.Fatalf("SECURE: a replaces that was not the caller's own attempt revoked %s on the engine", cid)
+		w.t.Fatalf("a replaces that was not the caller's own attempt revoked %s on the engine", cid)
 	}
 	if !w.h.Core.Hub.HoldsConn(cid) {
-		w.t.Fatalf("SECURE: a replaces that was not the caller's own attempt ended %s", cid)
+		w.t.Fatalf("a replaces that was not the caller's own attempt ended %s", cid)
 	}
 }
 
@@ -155,7 +155,7 @@ func TestReplacesEndsTheAttemptGivenUp(t *testing.T) {
 	}
 }
 
-// The same from a tab, beside the guest's Workspace. SECURE:
+// The same from a tab, beside the guest's Workspace.
 // replaces is signed: added to a body signed without it, or dropped from
 // one signed with it, the request is the uniform not_found and nothing is
 // replaced.
@@ -169,10 +169,10 @@ func TestTabReplacesIsSigned(t *testing.T) {
 	gave, gaveJTI := w.opened(ts, c.connectReq("auto"), false)
 	perPerson(t, c.connectReq("auto"), "precondition: the tab's third, naming nothing")
 	if r := c.connectWith(gave.CID, gave.CID, false); r.Error() != "not_found" {
-		t.Fatalf("SECURE: replaces added to a body signed without it: %d %s", r.Status, r.Body)
+		t.Fatalf("replaces added to a body signed without it: %d %s", r.Status, r.Body)
 	}
 	if r := c.connectWith(gave.CID, "", true); r.Error() != "not_found" {
-		t.Fatalf("SECURE: replaces dropped from a body signed with it: %d %s", r.Status, r.Body)
+		t.Fatalf("replaces dropped from a body signed with it: %d %s", r.Status, r.Body)
 	}
 	w.kept(gave.CID, gaveJTI)
 	r := c.connectWith(gave.CID, gave.CID, true)
@@ -183,7 +183,7 @@ func TestTabReplacesIsSigned(t *testing.T) {
 	w.opened(ts, r, true)
 }
 
-// SECURE: replaces ends only the caller's own attempt. Naming another
+// replaces ends only the caller's own attempt. Naming another
 // user's connection, another session's, one made another way (the
 // dashboard's from a tab, a tab's from the dashboard, a tab connection
 // under another key), one to another resource, one under another share,
@@ -208,7 +208,7 @@ func TestReplacesOnlyTheCallersOwnAttempt(t *testing.T) {
 		sig := w.bob.Signal()
 		w.opened(sig, connReq(w.bob, w.bobID, w.m.ID, trm, s.ID, ""), true)
 		w.opened(sig, connReq(w.bob, w.bobID, w.m.ID, trm, s.ID, ""), true)
-		perPerson(t, connReq(w.bob, w.bobID, w.m.ID, trm, s.ID, theirs.CID), "SECURE: Bob naming Carol's attempt")
+		perPerson(t, connReq(w.bob, w.bobID, w.m.ID, trm, s.ID, theirs.CID), "Bob naming Carol's attempt")
 		w.kept(theirs.CID, theirsJTI)
 	})
 
@@ -219,7 +219,7 @@ func TestReplacesOnlyTheCallersOwnAttempt(t *testing.T) {
 		theirs, theirsJTI := w.opened(other.Signal(), connReq(other, w.bobID, w.m.ID, trm, s.ID, ""), false)
 		sig := w.bob.Signal()
 		w.opened(sig, connReq(w.bob, w.bobID, w.m.ID, trm, s.ID, ""), true)
-		perPerson(t, connReq(w.bob, w.bobID, w.m.ID, trm, s.ID, theirs.CID), "SECURE: naming another session's attempt")
+		perPerson(t, connReq(w.bob, w.bobID, w.m.ID, trm, s.ID, theirs.CID), "naming another session's attempt")
 		w.kept(theirs.CID, theirsJTI)
 	})
 
@@ -232,7 +232,7 @@ func TestReplacesOnlyTheCallersOwnAttempt(t *testing.T) {
 		theirs, theirsJTI := w.opened(sig, connReq(w.bob, w.bobID, w.m.ID, trm2, s2.ID, ""), false)
 		w.opened(sig, connReq(w.bob, w.bobID, w.m.ID, trm, s.ID, ""), true)
 		w.opened(sig, connReq(w.bob, w.bobID, w.m.ID, trm, s.ID, ""), true)
-		perPerson(t, connReq(w.bob, w.bobID, w.m.ID, trm, s.ID, theirs.CID), "SECURE: naming an attempt to another terminal")
+		perPerson(t, connReq(w.bob, w.bobID, w.m.ID, trm, s.ID, theirs.CID), "naming an attempt to another terminal")
 		w.kept(theirs.CID, theirsJTI)
 		// The owner's own, likewise.
 		asig := w.alice.Signal()
@@ -249,7 +249,7 @@ func TestReplacesOnlyTheCallersOwnAttempt(t *testing.T) {
 		sig := w.bob.Signal()
 		up, upJTI := w.opened(sig, connReq(w.bob, w.bobID, w.m.ID, trm, s.ID, ""), true)
 		w.opened(sig, connReq(w.bob, w.bobID, w.m.ID, trm, s.ID, ""), true)
-		perPerson(t, connReq(w.bob, w.bobID, w.m.ID, trm, s.ID, up.CID), "SECURE: naming a connection that connected")
+		perPerson(t, connReq(w.bob, w.bobID, w.m.ID, trm, s.ID, up.CID), "naming a connection that connected")
 		w.kept(up.CID, upJTI)
 	})
 
@@ -261,7 +261,7 @@ func TestReplacesOnlyTheCallersOwnAttempt(t *testing.T) {
 		sig := w.bob.Signal()
 		theirs, theirsJTI := w.opened(sig, connReq(w.bob, w.bobID, w.m.ID, trm3, s.ID, ""), false)
 		w.opened(sig, connReq(w.bob, w.bobID, w.m.ID, trm3, s.ID, ""), true)
-		perPerson(t, c.connectWith(theirs.CID, theirs.CID, true), "SECURE: a tab naming the dashboard's attempt")
+		perPerson(t, c.connectWith(theirs.CID, theirs.CID, true), "a tab naming the dashboard's attempt")
 		w.kept(theirs.CID, theirsJTI)
 	})
 
@@ -272,7 +272,7 @@ func TestReplacesOnlyTheCallersOwnAttempt(t *testing.T) {
 		theirs, theirsJTI := w.opened(c.socket(), c.connectReq("auto"), false)
 		sig := w.bob.Signal()
 		w.opened(sig, connReq(w.bob, w.bobID, w.m.ID, trm3, s.ID, ""), true)
-		perPerson(t, connReq(w.bob, w.bobID, w.m.ID, trm3, s.ID, theirs.CID), "SECURE: the dashboard naming a tab's attempt")
+		perPerson(t, connReq(w.bob, w.bobID, w.m.ID, trm3, s.ID, theirs.CID), "the dashboard naming a tab's attempt")
 		w.kept(theirs.CID, theirsJTI)
 	})
 
@@ -294,7 +294,7 @@ func TestReplacesOnlyTheCallersOwnAttempt(t *testing.T) {
 		w.opened(sig, connReq(w.bob, w.bobID, w.m.ID, trm3, s.ID, ""), true)
 		other := newTabKey(t).jkt
 		w.h.Core.Hub.BeforeReplace(func(cid string) { w.h.Core.Hub.AsMadeUnderKey(cid, other) })
-		perPerson(t, c.connectWith(theirs.CID, theirs.CID, true), "SECURE: naming an attempt under another key")
+		perPerson(t, c.connectWith(theirs.CID, theirs.CID, true), "naming an attempt under another key")
 		w.kept(theirs.CID, theirsJTI)
 	})
 
@@ -308,7 +308,7 @@ func TestReplacesOnlyTheCallersOwnAttempt(t *testing.T) {
 		sig := w.bob.Signal()
 		theirs, theirsJTI := w.opened(sig, connReq(w.bob, w.bobID, w.m.ID, trm, s.ID, ""), false)
 		if r := connReq(w.bob, w.bobID, w.m.ID, trm, s2.ID, theirs.CID); r.Status == http.StatusCreated {
-			t.Fatalf("SECURE: trm under the share of trm2: %d %s", r.Status, r.Body)
+			t.Fatalf("trm under the share of trm2: %d %s", r.Status, r.Body)
 		}
 		w.kept(theirs.CID, theirsJTI)
 	})
@@ -356,7 +356,7 @@ func TestReplacesRevocationReachesTheNextSession(t *testing.T) {
 	}
 }
 
-// SECURE: the guest's cap of two holds under a flood of requests that each
+// the guest's cap of two holds under a flood of requests that each
 // name replaces: at the cap with two connections that connected, naming
 // either of them, a cid that is not his, or nothing of his, never gets a
 // third; and a chain of attempts each replacing the one before leaves him
@@ -373,7 +373,7 @@ func TestReplacesKeepsTheCap(t *testing.T) {
 		for i, n := range []string{c1.CID, c2.CID, token.RandomID16(), c1.CID, c2.CID, c2.CID} {
 			r := connReq(w.bob, w.bobID, w.m.ID, trm, s.ID, n)
 			if r.Status == http.StatusCreated {
-				t.Fatalf("SECURE: request %d of the flood, naming %s, got a third connection", i, n)
+				t.Fatalf("request %d of the flood, naming %s, got a third connection", i, n)
 			}
 		}
 		w.kept(c1.CID, j1)
@@ -396,10 +396,10 @@ func TestReplacesKeepsTheCap(t *testing.T) {
 			gone = append(gone, prev.CID)
 			prev, prevJTI = w.opened(sig, r, false)
 		}
-		perPerson(t, connReq(w.bob, w.bobID, w.m.ID, trm, s.ID, ""), "SECURE: after the chain, a request naming nothing")
+		perPerson(t, connReq(w.bob, w.bobID, w.m.ID, trm, s.ID, ""), "after the chain, a request naming nothing")
 		for _, g := range gone {
 			if w.h.Core.Hub.HoldsConn(g) {
-				t.Fatalf("SECURE: replaced attempt %s still held", g)
+				t.Fatalf("replaced attempt %s still held", g)
 			}
 		}
 	})
