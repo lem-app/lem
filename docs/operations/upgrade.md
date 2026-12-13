@@ -1,8 +1,8 @@
 # Upgrades and rollback
 
 Two kinds of change reach an instance: a new **lem-control** (a release), and new **pinned images**
-(nginx, coturn, lego: `deploy/pins.env`). Both happen in the maintenance window (Sunday 03:00
-Pacific, `LEM_MAINTENANCE_CALENDAR`) unless a CVE says sooner, and both pass the gates first.
+(nginx, coturn, lego: `deploy/pins.env`). Both happen in the maintenance window
+(`LEM_MAINTENANCE_CALENDAR`) unless a CVE says sooner, and both pass the gates first.
 
 ## The gates, before anything is deployed
 
@@ -102,7 +102,7 @@ id), so a wrong `LEM_CONTROL_IMAGE` fails at `lem-up`, never silently.
    `stop_grace_period` (30 s) lets `Hub.Close` send 4000 to every socket and the HTTP server
    drain. Every open tab reconnects once, without a click; terminals keep working
    meanwhile.
-4. Check: `curl https://app.lem.gg/healthz`, `docker logs --since 5m lem-cp-control-1` (no error;
+4. Check: `curl https://app.example.org/healthz`, `docker logs --since 5m lem-cp-control-1` (no error;
    the `control core ready` line shows the same `kid` as before: an upgrade never changes the key),
    a sign-in and a terminal.
 5. **The TURN instance**, right after: bring its bundle to the same tag (as in step 3, with its own
@@ -140,9 +140,9 @@ SQLite client on `/var/lib/lem/control/control.db`:
   removals made since the upgrade, then the static IP). Everything since the snapshot is lost, so
   decide within the maintenance window.
 - **Pages still open from the newer release** keep its dashboard until they are reloaded, and can
-  send fields the older control plane does not know. Since 2026-12-08, a connection request that
-  gives up an earlier attempt names it in `replaces`. A control plane from before then answers
-  that request 400 (an unknown member). The page cannot connect again (a relay fallback or a
+  send fields the older control plane does not know. A newer dashboard's connection request that
+  gives up an earlier attempt names it in `replaces`; a control plane that predates that field
+  answers such a request 400 (an unknown member). The page cannot connect again (a relay fallback or a
   Reconnect) until it is reloaded; the reload serves the older dashboard.
 - **Workspace documents of version 2** (no migration: the same `workspaces.state`
   column). A control plane from before version 2 cannot read such a row: that user's
@@ -304,9 +304,9 @@ until `LEM_SHARING=on` (or `sharing.enabled`) is set, and that needs `LEM_PLANS`
 `unlimited` and `LEM_ABUSE_CONTACT` ([`deploy.md`](deploy.md), "Limits and abuse reports"). The new command, `lem-admin hold-report`, is
 there too.
 
-## The relay's peer list (2026-12-09)
+## The relay's peer list
 
-A TURN host set up before 2026-12-09 refuses every IPv4 peer (the template's
+A TURN host set up from v0.1.10 or earlier refuses every IPv4 peer (the template's
 `denied-peer-ip=::-::ffff:ffff` line; [`coturn.md`](coturn.md), "Checking it"), so a connection
 relays only when both ends relay. **Update the template and restart coturn:** bring the TURN
 host's bundle to a release with the fix (as in "Upgrading lem-control" step 5), then `sudo docker
@@ -365,7 +365,7 @@ default. Leave it unset and `control.json` keeps no `plans` block, as before: no
 and `lem-control` logs a warning at every start. The hosted deployment adds `LEM_PLANS=free`
 before `lem-up`; a self-hosted one may add `free` or `unlimited`. Any other value makes `lem-up`
 refuse. The same release reads `LEM_ABUSE_CONTACT`, the mailbox every refused abuse report names;
-the hosted deployment adds `LEM_ABUSE_CONTACT=abuse@lem.gg`. [`deploy.md`](deploy.md), "Limits and abuse reports", has the blocks each value writes.
+set it to your abuse mailbox. [`deploy.md`](deploy.md), "Limits and abuse reports", has the blocks each value writes.
 
 ## The monthly image bumps (pins.env)
 
