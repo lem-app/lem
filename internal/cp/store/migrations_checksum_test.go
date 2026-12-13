@@ -219,6 +219,12 @@ func TestMigrationsPinned(t *testing.T) {
 			continue
 		}
 		if got := hex.EncodeToString(checksum(m)); got != want {
+			if m.shipped == "" {
+				t.Errorf("migration %d (%q) has no shipped value and its text now hashes to %s, not %s: "+
+					"every database holds %s for it. To reword its comments, give it shipped: %q.",
+					v, m.name, got, want, want, want)
+				continue
+			}
 			t.Errorf("migration %d (%q) records checksum %s, want %s: every database holds %s for it "+
 				"and would refuse this binary (ErrSchemaHistory). Its shipped value is never edited.",
 				v, m.name, got, want, want)
@@ -276,9 +282,9 @@ func TestNewDatabaseRecordsShippedChecksums(t *testing.T) {
 	}
 }
 
-// Open refuses a database whose recorded checksum for a step is neither the
-// step's shipped one nor its text's, and opens it again once it holds the
-// shipped one.
+// Open refuses a database whose recorded checksum for a step differs from
+// the step's shipped one (for a step that carries one, its text's hash is
+// refused too), and opens it again once it holds the shipped one.
 func TestOpenRefusesForeignChecksum(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "cp.db")

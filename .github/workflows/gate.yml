@@ -153,6 +153,10 @@ jobs:
       # entry; it needs the history (fetch-depth 0).
       - name: Patch ledger (scripts/check-patch-ledger.sh)
         run: ./scripts/check-patch-ledger.sh
+      # An applied migration's pins (shipped checksums, statement hashes)
+      # that were there at the merge base are neither modified nor removed.
+      - name: Migration pins (scripts/check-migration-pins.sh)
+        run: ./scripts/check-migration-pins.sh
       - name: Check Lem's vocabulary (scripts/check-terms.sh)
         run: ./scripts/check-terms.sh
       # Every mutation entry still removes what it says and names a test
