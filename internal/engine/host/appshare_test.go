@@ -77,7 +77,7 @@ func TestAppGuestNeedsVersionFour(t *testing.T) {
 	h3.expectConnError(b.cid)
 	for _, s := range h3.sent(b.cid) {
 		if s == "established" || s == "offer" {
-			t.Fatalf("SECURE: an app guest on a v3 session got %q", s)
+			t.Fatalf("an app guest on a v3 session got %q", s)
 		}
 	}
 	owner := h3.establish(browserOpts{res: appA})
@@ -136,14 +136,14 @@ func TestRefusedMethodsAreReset(t *testing.T) {
 	for i, m := range []string{"CONNECT", "connect", "TRACE", "trace", "TRACK", "Track"} {
 		_, reset := owner.open(uint32(2*i+1), appHTTPSYN(m, "/hello"))
 		if reset == nil || reset.Code != "invalid_argument" {
-			t.Fatalf("SECURE: %s: %+v", m, reset)
+			t.Fatalf("%s: %+v", m, reset)
 		}
 	}
 	h.res.mu.Lock()
 	opens := len(h.res.opens)
 	h.res.mu.Unlock()
 	if opens != 0 {
-		t.Fatalf("SECURE: the resource side was asked for %d refused requests", opens)
+		t.Fatalf("the resource side was asked for %d refused requests", opens)
 	}
 }
 
@@ -178,7 +178,7 @@ func TestGuestBudgetsWired(t *testing.T) {
 			continue
 		}
 		if r := resetOf(g, 5); r.Code != session.BusyCode || r.Message != session.BusyMessage {
-			t.Fatalf("SECURE: a guest past his limit: %+v", r)
+			t.Fatalf("a guest past his limit: %+v", r)
 		}
 		stuckPOST(owner, 7)
 		waitUntil(t, "the owner's fourth stream", func() bool { n, _ := h.engine.streams.Held(); return n == 6 })

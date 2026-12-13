@@ -462,7 +462,7 @@ func (p *Provider) Attach(ctx context.Context, id string, mode provider.AttachMo
 	// Raw: the client makes its terminal raw once it runs; before then a
 	// ^C would end it (provider.AttachCommand.Raw). So what it prints
 	// outside its own terminal set-up (a startup error, `[exited]`) has no
-	// carriage returns: accepted (docs/fork/UPSTREAM.md).
+	// carriage returns: accepted.
 	cmd := provider.AttachCommand{Argv: argv, Env: AttachEnv(p.cfg.Env), Cols: cols, Rows: rows, Raw: true}
 	if mode == provider.AttachControl {
 		cmd.HoldInput = p.flushesInput(ctx)
@@ -545,9 +545,9 @@ func parseViewSize(out string) (uint16, uint16, bool) {
 // prefix table: previous, next and last session), through if-shell, which
 // a read-only client may not run. For everyone else they do what they did
 // (Lem keeps tmux's default bindings). The rebind is on the
-// whole Lem tmux server, the owner's clients included. units/tmux.conf is
-// left as it was, so that an update asks for no terminal server restart:
-// the rebind is applied here, before every view attachment.
+// whole Lem tmux server, the owner's clients included. It is applied here,
+// before every view attachment, not in units/tmux.conf, so that changing
+// it needs no terminal server restart.
 // Each keeps its default note (-N; list-keys -N, the prefix ? list),
 // the same in 3.2a to 3.8.
 var viewerKeys = []string{
@@ -566,8 +566,8 @@ var viewerKeys = []string{
 // xterm-256color); tmux 3.8 and older drop OSC 7501 and ignore the name.
 //
 // They are set on the running Lem tmux server before every attachment, as
-// viewerKeys: units/tmux.conf stays v0.1.3's, so an update asks for no
-// terminal server restart and never ends a terminal, and a server started
+// viewerKeys, not in units/tmux.conf, so that changing them needs no
+// terminal server restart (which ends every terminal), and a server started
 // from an older file gets them all the same. Idempotent: the same three
 // values each time, the feature at its own index of terminal-features
 // (statusFeature), never appended again. A client reads the features as it

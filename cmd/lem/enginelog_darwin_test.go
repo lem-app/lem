@@ -74,10 +74,10 @@ func TestDarwinEngineLogTakesStdio(t *testing.T) {
 	t.Logf("LEM_LOG_FILE: stdout, stderr and a panic landed in the file (%d bytes); nothing on the original fds", len(got))
 }
 
-// SECURE: a log file of another user, even one
+// a log file of another user, even one
 // this user may write, is refused and left as it was. The macOS job's
 // second user owns it (sudo chown).
-func TestSECUREDarwinEngineLogRefusesAnotherUsersFile(t *testing.T) {
+func TestDarwinEngineLogRefusesAnotherUsersFile(t *testing.T) {
 	other := os.Getenv("LEM_TEST_FOREIGN_USER")
 	if other == "" {
 		if os.Getenv("LEM_TEST_REQUIRE_LIVE") == "1" {
@@ -101,11 +101,11 @@ func TestSECUREDarwinEngineLogRefusesAnotherUsersFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := l.check(true); err == nil || opens != 0 {
-		t.Fatalf("SECURE: opened %s's writable log file (%d opens): %v", other, opens, err)
+		t.Fatalf("opened %s's writable log file (%d opens): %v", other, opens, err)
 	} else {
-		t.Logf("SECURE: a 0666 log file owned by %s refused: %v", other, err)
+		t.Logf("a 0666 log file owned by %s refused: %v", other, err)
 	}
 	if b, _ := os.ReadFile(path); string(b) != "theirs\n" {
-		t.Fatalf("SECURE: the file was written: %q", b)
+		t.Fatalf("the file was written: %q", b)
 	}
 }

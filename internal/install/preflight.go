@@ -85,7 +85,7 @@ func (in *Installer) checkControlPlane(cp string) error {
 		}
 		if have != "" && have != cp {
 			return refuse(ErrOtherControlPlane, fmt.Sprintf("this machine is enrolled to %s, not %s", have, cp),
-				"to change control plane: stop the engine, rename the state directory aside, run lem enroll --cp <new>, then start it (ADR-0005 §7)")
+				"to change control plane: stop the engine, rename the state directory aside, run lem enroll --cp <new>, then start it")
 		}
 	}
 	return nil
@@ -108,7 +108,7 @@ func (in *Installer) preflightDarwin(ctx context.Context, cp string) (*facts, er
 			why += ": " + err.Error()
 		}
 		return nil, refuse(ErrNoUserManager, "no GUI login session for this user ("+why+")",
-			noGUILogin+". Log in to this Mac at its screen (or turn on automatic login, ADR-0008 §6.3), then rerun; over SSH it works while you are also logged in at the screen")
+			noGUILogin+". Log in to this Mac at its screen (or turn on automatic login), then rerun; over SSH it works while you are also logged in at the screen")
 	}
 	menv, err := in.Systemd.Environment(ctx)
 	if err != nil {
@@ -197,7 +197,7 @@ func (in *Installer) checkLocalFS() error {
 		}
 		if fs := fsTypeOf(mounts, real); network.MatchString(fs) {
 			return refuse(ErrNetworkHome, fmt.Sprintf("%s is on a network file system (%s); hosts sharing it would share one machine identity and one installation", p, fs),
-				"Lem supports only a local home directory for now (ADR-0005 Q11)")
+				"Lem supports only a local home directory for now")
 		}
 	}
 	return nil

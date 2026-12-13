@@ -101,9 +101,8 @@ CLAUDE.md	(Several agents|agents at once)	coding agents working on this reposito
 e2e/README.md	(Several agents|agents at once|Each agent|worktrees/agent-\*|the agent or|next agent)	coding agents working on this repository, and their worktrees' names
 scripts/test/harness/22-worktrees.sh	(Several agents|worktrees/agent-[*ab])	coding agents' worktrees, as the harness tests plant them
 # History, kept as written.
-docs/fork/UPSTREAM.md	[Aa]gent	the patch ledger records each change as it was made
 docs/macos/owner-checks-2026-12-01.md	[Aa]gent	a dated record of what the Mac showed on 2026-12-01
-THIRD_PARTY_NOTICES.md	(internal/agent/|agent packages the host agent)	provenance: paths and a ledger title as they were imported
+THIRD_PARTY_NOTICES.md	internal/agent/	provenance: a removed vendored copy's paths as they were
 docs/adr/0002-implementation-notes.md	(agent_version|agent-transport)	dated notes: migration 2's column, a review's name
 docs/adr/0003-browser-origins-domains-and-runtime-isolation.md	internal/agent/shellweb	a dated code reference
 docs/adr/0003-implementation-notes.md	(agent-transport|feat/agent-)	past workstream and branch names
@@ -122,8 +121,6 @@ internal/install/preflight.go	lem-agent\.service	inside Lem on a machine not yet
 internal/install/internal_test.go	lem-agent\.service	inside Lem on a machine not yet moved from before v0.1.4 (delete after v0.2)
 internal/cp/server/server.go	(/v1/agent/control|called the agent)	the retired endpoint, answered 410 Gone (delete after v0.2)
 internal/cp/server/retired_test.go	/v1/agent/control	the retired endpoint, answered 410 Gone (delete after v0.2)
-internal/engine/resources/internal/tmux/units/*	(The agent never starts a tmux|the agent sets it on)	placed on machines as v0.1.3 placed them, byte for byte: a change would report a terminal server restart pending on every upgraded machine
-internal/install/testdata/plist/gg.lem.tmux.plist.golden	The agent never starts a tmux	the rendered gg.lem.tmux.plist, kept as v0.1.3 placed it
 e2e/macos/legacy-test.sh	(gg\.lem\.agent|\(agent\||lem agent run|called the agent|agent-stopped-itself)	the macOS legacy case: a Mac installed by v0.1.3 (delete after v0.2)
 docs/macos/manual-checks.md	(gg\.lem\.agent(\.plist)?|called the agent|"agent","run"|\(agent\||agent\.log|agent-stopped-itself)	step 13a: a Mac on v0.1.3 (delete after v0.2)
 EOF

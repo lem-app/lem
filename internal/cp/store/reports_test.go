@@ -101,7 +101,7 @@ func TestReportsPageAndPrune(t *testing.T) {
 	}
 }
 
-// SECURE: a csam report is never pruned (its year runs from the report to NCMEC, and a legal hold may keep it longer); a
+// a csam report is never pruned (its year runs from the report to NCMEC, and a legal hold may keep it longer); a
 // report of another category of the same age is.
 func TestPruneKeepsCSAM(t *testing.T) {
 	ctx := context.Background()
@@ -121,11 +121,11 @@ func TestPruneKeepsCSAM(t *testing.T) {
 	}
 	rs, _ := db.Reports(ctx)
 	if len(rs) != 1 || rs[0].ID != "rpt00000000000000000000000001" {
-		t.Fatalf("SECURE: the prune took a csam report: left %+v", rs)
+		t.Fatalf("the prune took a csam report: left %+v", rs)
 	}
 }
 
-// SECURE: a held report (the operator's legal hold) is
+// a held report (the operator's legal hold) is
 // never pruned, whatever its age and category; once the hold is lifted,
 // the next prune takes it. SetReportHold reports a change, and an unknown
 // report is ErrNotFound.
@@ -154,7 +154,7 @@ func TestPruneKeepsHeld(t *testing.T) {
 	}
 	rs, _ := db.Reports(ctx)
 	if len(rs) != 1 || rs[0].ID != held || !rs[0].Held {
-		t.Fatalf("SECURE: the prune took a held report: left %+v", rs)
+		t.Fatalf("the prune took a held report: left %+v", rs)
 	}
 	if changed, err := db.SetReportHold(ctx, held, false, old); err != nil || !changed {
 		t.Fatalf("lift: %v %v", changed, err)

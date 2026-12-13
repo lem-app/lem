@@ -1,8 +1,8 @@
 /**
- * BitBang WebSocket Shim
+ * WebSocket shim
  *
  * Replaces the browser's WebSocket with an implementation that tunnels
- * over the BitBang SWSP data channel. Loaded into the device iframe
+ * over the SWSP data channel. Loaded into the device iframe
  * before the app's own scripts.
  *
  * Communication with the parent -- the connection frame, same origin as this
@@ -17,11 +17,11 @@
  *                     ws_message { streamId, data }
  *                     ws_closed  { streamId, code, reason }
  *
- * Lem: the shim no longer sends cookies; the connection frame takes them
- * from the worker's jar itself and sets the WebSocket's Origin to the
- * upstream's own, never a value from here (ADR-0003 App. B). It forwards
- * the requested subprotocols and reports the selected one. Its listener
- * checks the origin as well as the source (ADR-0003 App. B).
+ * The shim sends no cookies; the connection frame takes them from the
+ * worker's jar itself and sets the WebSocket's Origin to the upstream's own,
+ * never a value from here. It forwards the requested subprotocols and
+ * reports the selected one. Its listener checks the origin as well as the
+ * source.
  */
 
 (function() {

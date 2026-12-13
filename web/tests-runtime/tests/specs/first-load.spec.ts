@@ -14,16 +14,14 @@
 // Public License for more details.
 
 // An app's first visit to its origin, over the relay, in a fresh context
-// (where an iPhone once said "Connected · relayed" over a blank pane for good). The start page loaded before any worker existed,
-// so only a claim makes it controlled: a claim that comes late still makes
-// the content frame, and an app whose document has committed carries no hint
-// though an image of it never finishes (mutations
-// frame-controller-deadline and frame-loaded-on-commit); a worker that never
-// comes up is said at once, with the pane's hint and its Reload
-// (frame-worker-failed-said). The frame's `content` word is display only:
-// forged from the app's realm, it shows or hides the hint and does nothing
-// else (dash-content-acts), and a terminal's frame has none
-// (dash-content-app-only). Chromium and WebKit.
+// (where an iPhone once said "Connected · relayed" over a blank pane for
+// good). The start page loaded before any worker existed, so only a claim
+// makes it controlled: a claim that comes late still makes the content
+// frame, and an app whose document has committed carries no hint though an
+// image of it never finishes; a worker that never comes up is said at once,
+// with the pane's hint and its Reload. The frame's `content` word is display
+// only: forged from the app's realm, it shows or hides the hint and does
+// nothing else, and a terminal's frame has none. Chromium and WebKit.
 
 import type { Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';

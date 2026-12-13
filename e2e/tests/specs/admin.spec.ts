@@ -23,7 +23,7 @@
 // a rebound name and another local origin are refused, the API wants the
 // access token (and the token never shows anywhere), and the public
 // dashboard's bundle has no admin code. The door's rules one by one are
-// SECURE: tests in internal/cp/adminweb.
+// security tests in internal/cp/adminweb.
 //
 // The access token: lem-control writes a fresh one beside the socket at
 // each start (admin.token, the admin-sock volume mounted read-only here);

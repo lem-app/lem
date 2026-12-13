@@ -150,7 +150,7 @@ func source(c *console) io.Reader {
 	return c.in
 }
 
-// SECURE: an installer question (linger, downgrade, a format change) asked
+// an installer question (linger, downgrade, a format change) asked
 // on the terminal discards what was typed before it: a "y" typed
 // ahead (a second yes at the consent, a key pressed during the download)
 // does not answer it unread.
@@ -178,7 +178,7 @@ func TestQuestionsDiscardTypeAhead(t *testing.T) {
 		}()
 		yes, err := p.Confirm("Enable linger?")
 		if err != nil || yes != (typed == "y") {
-			t.Fatalf("SECURE: typed ahead y, then %q at the question: answered %v (%v)", typed, yes, err)
+			t.Fatalf("typed ahead y, then %q at the question: answered %v (%v)", typed, yes, err)
 		}
 	}
 	// The same for a question whose default is yes (linger): an "n" typed
@@ -209,7 +209,7 @@ func TestQuestionsDiscardTypeAhead(t *testing.T) {
 		}()
 		yes, err := p.ConfirmDefaultYes("Keep Lem running?")
 		if err != nil || yes != c.want {
-			t.Fatalf("SECURE: typed ahead %q, then %q at the question: answered %v (%v)", c.ahead, c.typed, yes, err)
+			t.Fatalf("typed ahead %q, then %q at the question: answered %v (%v)", c.ahead, c.typed, yes, err)
 		}
 	}
 }
@@ -265,11 +265,11 @@ func TestConfirmDefaultYes(t *testing.T) {
 			t.Errorf("%q: re-asked without saying why:\n%s", c.input, out.String())
 		}
 	}
-	// SECURE: without a terminal the default is not taken: no.
+	// without a terminal the default is not taken: no.
 	var out strings.Builder
 	p := &termPrompter{in: bufio.NewReader(strings.NewReader("\n")), out: &out, interactive: false}
 	if yes, err := p.ConfirmDefaultYes("Keep Lem running?"); yes || err != nil || out.Len() != 0 {
-		t.Fatalf("SECURE: non-interactive answered %v (%v), printed %q", yes, err, out.String())
+		t.Fatalf("non-interactive answered %v (%v), printed %q", yes, err, out.String())
 	}
 	// Confirm keeps its default of no.
 	p = &termPrompter{in: bufio.NewReader(strings.NewReader("\n")), out: &out, interactive: true}
@@ -429,7 +429,7 @@ func lemEnrollOn(t *testing.T, stdin io.Reader, openTTY func() (*os.File, error)
 	return code, out.String(), errb.String()
 }
 
-// SECURE: under `curl … | sh` (or `printf yes | lem enroll`) the consent
+// under `curl … | sh` (or `printf yes | lem enroll`) the consent
 // is answered on the controlling terminal only: "yes" piped into stdin
 // never confirms the approver; the person at the terminal does.
 func TestConsentIsNeverReadFromPipedStdin(t *testing.T) {
@@ -440,10 +440,10 @@ func TestConsentIsNeverReadFromPipedStdin(t *testing.T) {
 	code, out, stderr := lemEnrollOn(t, strings.NewReader("yes\nyes\nyes\n"), func() (*os.File, error) { return tty, nil }, "--cp", cp.srv.URL)
 	dec, _ := cp.got()
 	if code != 1 || len(dec) != 1 || dec[0] != protocol.DecisionReject {
-		t.Fatalf("SECURE: piped yes answered the consent: exit %d, decisions %v\n%s\n%s", code, dec, out, stderr)
+		t.Fatalf("piped yes answered the consent: exit %d, decisions %v\n%s\n%s", code, dec, out, stderr)
 	}
 	if _, err := os.Stat(filepath.Join(path, "enrollment.json")); err == nil {
-		t.Fatal("SECURE: enrolled though the person typed no")
+		t.Fatal("enrolled though the person typed no")
 	}
 
 	// The same flow, the person types yes on the terminal: enrolled, and
@@ -469,7 +469,7 @@ func TestConsentIsNeverReadFromPipedStdin(t *testing.T) {
 	}
 }
 
-// SECURE: no terminal at all (CI, ssh without -t, setsid): whatever stdin
+// no terminal at all (CI, ssh without -t, setsid): whatever stdin
 // holds, enrollment does not start without --expect-issuer and
 // --expect-account: no key, no request to the control plane.
 func TestConsentNeedsATerminalOrTheExpectFlags(t *testing.T) {
@@ -477,10 +477,10 @@ func TestConsentNeedsATerminalOrTheExpectFlags(t *testing.T) {
 	cp := newFakeEnrollCP(t)
 	code, _, stderr := lemEnrollOn(t, strings.NewReader("yes\n"), func() (*os.File, error) { return nil, errors.New("ENXIO") }, "--cp", cp.srv.URL)
 	if _, started := cp.got(); code != 2 || started != 0 || !strings.Contains(stderr, "--expect-issuer and --expect-account") {
-		t.Fatalf("SECURE: enrollment started without a terminal: exit %d, %d starts, %q", code, started, stderr)
+		t.Fatalf("enrollment started without a terminal: exit %d, %d starts, %q", code, started, stderr)
 	}
 	if _, err := os.Stat(filepath.Join(path, devstate.KeyFile)); err == nil {
-		t.Fatal("SECURE: a key was made without a terminal")
+		t.Fatal("a key was made without a terminal")
 	}
 	// A "terminal" that is a regular file: the same.
 	f, err := os.CreateTemp(t.TempDir(), "tty")
@@ -491,7 +491,7 @@ func TestConsentNeedsATerminalOrTheExpectFlags(t *testing.T) {
 		t.Fatal(err)
 	}
 	if code, _, _ := lemEnrollOn(t, strings.NewReader("yes\n"), func() (*os.File, error) { return f, nil }, "--cp", cp.srv.URL); code != 2 {
-		t.Fatalf("SECURE: a file as /dev/tty answered: exit %d", code)
+		t.Fatalf("a file as /dev/tty answered: exit %d", code)
 	}
 }
 

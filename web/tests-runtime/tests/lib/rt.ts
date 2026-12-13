@@ -60,7 +60,6 @@ export interface CpState {
   signaling_in: { type: string; cid: string | null }[];
   hosts: string[];
   build: string;
-  mutations: string[];
   workspace_puts: { user: string; revision: number; stored: boolean; tabs: number }[];
   /** Connection requests refused as user_mismatch: the session's user,
    * and the user the page named. */
@@ -427,7 +426,7 @@ export async function plant(f: Frame, tag: string): Promise<void> {
   }, tag);
 }
 
-/** Every page in the context, mutation runs and all, logs its console here. */
+/** Every page in the context logs its console here. */
 export function since<T extends { at: number }>(list: T[], t: number): T[] {
   return list.filter((x) => x.at >= t);
 }

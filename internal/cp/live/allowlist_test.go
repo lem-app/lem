@@ -34,10 +34,10 @@ func TestDisallowEndsConnections(t *testing.T) {
 	cr := establish(t, w, sig)
 	w.h.MustAdmin("disallow", "idp", w.h.IdP.Issuer(), cptest.Alice.Subject)
 	if st, _, _ := w.b.Me(); st != http.StatusUnauthorized {
-		t.Fatalf("SECURE: a disallowed user: /v1/me %d", st)
+		t.Fatalf("a disallowed user: /v1/me %d", st)
 	}
 	revokes(t, w.ctl, jti(t, cr.Permit))
 	if c := cptest.Expect[wire.ConnectionClosed](t, sig, wait); c.Reason != "revoked" {
-		t.Fatalf("SECURE: closed %+v", c)
+		t.Fatalf("closed %+v", c)
 	}
 }

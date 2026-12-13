@@ -136,7 +136,7 @@ func TestSubmitStores(t *testing.T) {
 	}
 }
 
-// SECURE: one reporting user files at most PerReporter reports an hour,
+// one reporting user files at most PerReporter reports an hour,
 // whatever networks they come from; the next hour they may again.
 func TestReporterLimit(t *testing.T) {
 	ctx := context.Background()
@@ -149,10 +149,10 @@ func TestReporterLimit(t *testing.T) {
 	}
 	_, err := in.Submit(ctx, reports.Submission{ReporterUserID: "u_A", Network: net(99), SubjectGrantID: "shr_x", Reason: "spam"})
 	if !errors.Is(err, reports.ErrLimited) {
-		t.Fatalf("SECURE: report %d by one user: %v", reports.PerReporter+1, err)
+		t.Fatalf("report %d by one user: %v", reports.PerReporter+1, err)
 	}
 	if n := stored(t, db); n != reports.PerReporter {
-		t.Fatalf("SECURE: %d stored", n)
+		t.Fatalf("%d stored", n)
 	}
 	c.add(time.Hour + time.Second)
 	if _, err := in.Submit(ctx, reports.Submission{ReporterUserID: "u_A", Network: net(99), SubjectGrantID: "shr_x", Reason: "spam"}); err != nil {
@@ -160,7 +160,7 @@ func TestReporterLimit(t *testing.T) {
 	}
 }
 
-// SECURE: one source network files at most PerNetwork reports an hour,
+// one source network files at most PerNetwork reports an hour,
 // anonymous or signed in; another network is not charged.
 func TestNetworkLimit(t *testing.T) {
 	ctx := context.Background()
@@ -176,18 +176,18 @@ func TestNetworkLimit(t *testing.T) {
 		{ReporterUserID: "u_A", Network: "2001:db8:1::/48", SubjectGrantID: "shr_x", Reason: "phishing"},
 	} {
 		if _, err := in.Submit(ctx, s); !errors.Is(err, reports.ErrLimited) {
-			t.Fatalf("SECURE: over the network's limit: %v", err)
+			t.Fatalf("over the network's limit: %v", err)
 		}
 	}
 	if _, err := in.Submit(ctx, reports.Submission{Network: "2001:db8:2::/48", SubjectGrantID: "shr_x", Reason: "phishing"}); err != nil {
 		t.Fatalf("another network: %v", err)
 	}
 	if n := stored(t, db); n != reports.PerNetwork+1 {
-		t.Fatalf("SECURE: %d stored", n)
+		t.Fatalf("%d stored", n)
 	}
 }
 
-// SECURE: one user, and one grant, are named by at most PerSubject reports
+// one user, and one grant, are named by at most PerSubject reports
 // a day, from however many reporters and networks.
 func TestSubjectLimit(t *testing.T) {
 	ctx := context.Background()
@@ -206,11 +206,11 @@ func TestSubjectLimit(t *testing.T) {
 		{Network: net(502), SubjectUserID: "u_C", SubjectGrantID: "shr_1", Reason: "malware"}, // one subject over
 	} {
 		if _, err := in.Submit(ctx, s); !errors.Is(err, reports.ErrLimited) {
-			t.Fatalf("SECURE: %+v over a subject's limit: %v", s, err)
+			t.Fatalf("%+v over a subject's limit: %v", s, err)
 		}
 	}
 	if n := stored(t, db); n != 2*reports.PerSubject {
-		t.Fatalf("SECURE: %d stored", n)
+		t.Fatalf("%d stored", n)
 	}
 	// A refusal on one subject charged the other nothing.
 	if _, err := in.Submit(ctx, reports.Submission{Network: net(503), SubjectUserID: "u_C", Reason: "spam"}); err != nil {
@@ -222,7 +222,7 @@ func TestSubjectLimit(t *testing.T) {
 	}
 }
 
-// SECURE: the deployment stores at most DailyCap reports a day; the cap's
+// the deployment stores at most DailyCap reports a day; the cap's
 // alert is written once, however many are refused.
 func TestDailyCap(t *testing.T) {
 	ctx := context.Background()
@@ -237,18 +237,18 @@ func TestDailyCap(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		if _, err := in.Submit(ctx, reports.Submission{Network: net(1000 + i), SubjectGrantID: "shr_new",
 			Reason: "other"}); !errors.Is(err, reports.ErrLimited) {
-			t.Fatalf("SECURE: past the daily cap: %v", err)
+			t.Fatalf("past the daily cap: %v", err)
 		}
 	}
 	if n := stored(t, db); n != reports.DailyCap {
-		t.Fatalf("SECURE: %d stored", n)
+		t.Fatalf("%d stored", n)
 	}
 	if n := strings.Count(out.String(), "daily cap"); n != 1 {
 		t.Fatalf("%d cap alerts:\n%s", n, out)
 	}
 }
 
-// SECURE: no limit that other reporters can fill refuses a csam report:
+// no limit that other reporters can fill refuses a csam report:
 // not the shared daily cap, not a subject's limit, and not the csam
 // ceiling, past which a csam report is still stored, its text cut to
 // CSAMOverflowText bytes. Only its own network's and its own reporter's
@@ -282,7 +282,7 @@ func TestCSAMNeverRefusedByAGlobalCap(t *testing.T) {
 		}
 	}
 	if flood != 5*reports.CSAMPerNetwork {
-		t.Fatalf("SECURE: five networks filed %d csam reports", flood)
+		t.Fatalf("five networks filed %d csam reports", flood)
 	}
 	// One reporter, from new networks each time: three a day.
 	for i := 0; i < reports.CSAMPerReporter+1; i++ {
@@ -292,7 +292,7 @@ func TestCSAMNeverRefusedByAGlobalCap(t *testing.T) {
 			t.Fatalf("reporter's csam report %d: %v", i, err)
 		}
 		if i == reports.CSAMPerReporter && !errors.Is(err, reports.ErrLimited) {
-			t.Fatalf("SECURE: a reporter's fourth csam report today: %v", err)
+			t.Fatalf("a reporter's fourth csam report today: %v", err)
 		}
 	}
 	// Up to the ceiling, whole; past it, still stored, cut.
@@ -300,14 +300,14 @@ func TestCSAMNeverRefusedByAGlobalCap(t *testing.T) {
 	for i := flood + reports.CSAMPerReporter; i < reports.CSAMCeiling; i++ {
 		if _, err := in.Submit(ctx, reports.Submission{Network: net(3000 + i), SubjectGrantID: "shr_victim",
 			Reason: store.ReasonCSAM, Text: "x"}); err != nil {
-			t.Fatalf("SECURE: csam report %d refused once the shared cap and the subject's limit were full: %v", i, err)
+			t.Fatalf("csam report %d refused once the shared cap and the subject's limit were full: %v", i, err)
 		}
 	}
 	for i := 0; i < 3; i++ {
 		id, err := in.Submit(ctx, reports.Submission{Network: net(5000 + i), SubjectGrantID: "shr_victim",
 			Reason: store.ReasonCSAM, Text: long})
 		if err != nil {
-			t.Fatalf("SECURE: a csam report past the ceiling was refused: %v", err)
+			t.Fatalf("a csam report past the ceiling was refused: %v", err)
 		}
 		rs, _ := db.Reports(ctx)
 		for _, r := range rs {
@@ -324,7 +324,7 @@ func TestCSAMNeverRefusedByAGlobalCap(t *testing.T) {
 	}
 }
 
-// SECURE: the network limiter holds at most MaxNetworks networks, and never
+// the network limiter holds at most MaxNetworks networks, and never
 // evicts a live one to make room: a network at its limit stays at it however
 // many others report. While the table is full, anonymous reports from new
 // networks share NetworkOverflow an hour (reporting degrades, it does not
@@ -345,19 +345,19 @@ func TestNetworkTableBounded(t *testing.T) {
 		}
 	}
 	if _, err := in.Submit(ctx, reports.Submission{Network: mine, SubjectGrantID: "shr_ok", Reason: "spam"}); !errors.Is(err, reports.ErrLimited) {
-		t.Fatalf("SECURE: a network at its limit, with the table full: %v", err)
+		t.Fatalf("a network at its limit, with the table full: %v", err)
 	}
 	for i := 0; i < reports.NetworkOverflow; i++ {
 		if _, err := in.Submit(ctx, reports.Submission{Network: fmt.Sprintf("198.51.%d.0/24", i), SubjectGrantID: fmt.Sprintf("shr_ok%d", i),
 			Reason: store.ReasonCSAM}); err != nil {
-			t.Fatalf("SECURE: a new network's report %d with the table full: %v", i, err)
+			t.Fatalf("a new network's report %d with the table full: %v", i, err)
 		}
 	}
 	if _, err := in.Submit(ctx, reports.Submission{Network: "203.0.113.0/24", SubjectGrantID: "shr_ok_more", Reason: "spam"}); !errors.Is(err, reports.ErrLimited) {
-		t.Fatalf("SECURE: past the overflow allowance: %v", err)
+		t.Fatalf("past the overflow allowance: %v", err)
 	}
 	if n := in.HeldNetworks(c.now()); n != reports.MaxNetworks {
-		t.Fatalf("SECURE: the limiter holds %d networks", n)
+		t.Fatalf("the limiter holds %d networks", n)
 	}
 	if _, err := in.Submit(ctx, reports.Submission{ReporterUserID: "u_A", Network: "203.0.113.0/24", SubjectUserID: "u_B",
 		Reason: "spam"}); err != nil {
@@ -372,7 +372,7 @@ func TestNetworkTableBounded(t *testing.T) {
 	}
 }
 
-// SECURE: every refusal names the abuse contact, so a
+// every refusal names the abuse contact, so a
 // reporter turned away by a limit learns where to write instead: a report
 // that is not one, a grant that does not exist, a limit. errors.Is still
 // sees the reason. With no contact configured, the refusal says so.
@@ -397,7 +397,7 @@ func TestRefusalsNameTheAbuseContact(t *testing.T) {
 		var r *reports.Refused
 		if !errors.Is(err, c.want) || !errors.As(err, &r) || r.Contact != abuseContact ||
 			!strings.Contains(err.Error(), "write to "+abuseContact) {
-			t.Fatalf("SECURE: %+v: %v", c.s, err)
+			t.Fatalf("%+v: %v", c.s, err)
 		}
 	}
 	db, err := store.Open(ctx, filepath.Join(t.TempDir(), "cp.db"))
@@ -412,21 +412,21 @@ func TestRefusalsNameTheAbuseContact(t *testing.T) {
 	}
 }
 
-// SECURE: a report naming a grant is stored only if the grant exists; with
+// a report naming a grant is stored only if the grant exists; with
 // no way to know (GrantExists nil) none is. A lookup's error passes
 // through. A refused report stores nothing.
 func TestGrantMustExist(t *testing.T) {
 	ctx := context.Background()
 	in, db, _ := setup(t, grants("shr_real"))
 	if _, err := in.Submit(ctx, reports.Submission{Network: net(1), SubjectGrantID: "shr_made_up", Reason: "spam"}); !errors.Is(err, reports.ErrNoSuchGrant) {
-		t.Fatalf("SECURE: a grant that does not exist: %v", err)
+		t.Fatalf("a grant that does not exist: %v", err)
 	}
 	if _, err := in.Submit(ctx, reports.Submission{Network: net(1), SubjectGrantID: "shr_real", Reason: "spam"}); err != nil {
 		t.Fatal(err)
 	}
 	none, db2, _ := setup(t, nil)
 	if _, err := none.Submit(ctx, reports.Submission{Network: net(1), SubjectGrantID: "shr_real", Reason: "spam"}); !errors.Is(err, reports.ErrNoSuchGrant) {
-		t.Fatalf("SECURE: no GrantExists: %v", err)
+		t.Fatalf("no GrantExists: %v", err)
 	}
 	if _, err := none.Submit(ctx, reports.Submission{Network: net(1), SubjectUserID: "u_B", Reason: "spam"}); err != nil {
 		t.Fatalf("a user report without GrantExists: %v", err)
@@ -437,11 +437,11 @@ func TestGrantMustExist(t *testing.T) {
 		t.Fatalf("a lookup error: %v", err)
 	}
 	if stored(t, db) != 1 || stored(t, db2) != 1 {
-		t.Fatal("SECURE: a refused report was stored")
+		t.Fatal("a refused report was stored")
 	}
 }
 
-// SECURE: the grant check is asked about the reporter and the link they
+// the grant check is asked about the reporter and the link they
 // presented, and a grant the reporter is not a party to is refused as one
 // that does not exist. The link reaches the check only: the stored report
 // does not hold it.
@@ -455,11 +455,11 @@ func TestGrantCheckNamesReporter(t *testing.T) {
 	})
 	if _, err := in.Submit(ctx, reports.Submission{ReporterUserID: "u_B", Network: net(1), SubjectGrantID: "shr_real",
 		Reason: "spam"}); !errors.Is(err, reports.ErrNoSuchGrant) {
-		t.Fatalf("SECURE: a grant the reporter is not a party to: %v", err)
+		t.Fatalf("a grant the reporter is not a party to: %v", err)
 	}
 	if _, err := in.Submit(ctx, reports.Submission{ReporterUserID: "u_C", Network: net(1), SubjectGrantID: "shr_real",
 		Reason: "spam", LinkTokenHash: []byte("another link's hash, 32 bytes...")}); !errors.Is(err, reports.ErrNoSuchGrant) {
-		t.Fatalf("SECURE: a link that proves nothing: %v", err)
+		t.Fatalf("a link that proves nothing: %v", err)
 	}
 	if _, err := in.Submit(ctx, reports.Submission{ReporterUserID: "u_A", Network: net(2), SubjectGrantID: "shr_real",
 		Reason: "spam"}); err != nil {
@@ -478,12 +478,12 @@ func TestGrantCheckNamesReporter(t *testing.T) {
 	}
 	for _, r := range rs {
 		if strings.Contains(fmt.Sprintf("%+v", r), string(link)) {
-			t.Fatalf("SECURE: the report holds the link: %+v", r)
+			t.Fatalf("the report holds the link: %+v", r)
 		}
 	}
 }
 
-// SECURE: the intake holds no address: a network that is not a masked
+// the intake holds no address: a network that is not a masked
 // IPv4 /24 or IPv6 /48 is refused, and every key its limiters hold is a
 // user, a /24 or /48, a subject or the cap's.
 func TestNoFullAddress(t *testing.T) {
@@ -493,7 +493,7 @@ func TestNoFullAddress(t *testing.T) {
 		"2001:db8::1", "2001:db8::/64", "2001:db8:0:1::/48", "::ffff:203.0.113.0/120", "nonsense"} {
 		if _, err := in.Submit(ctx, reports.Submission{ReporterUserID: "u_A", Network: n, SubjectUserID: "u_B",
 			Reason: "spam"}); !errors.Is(err, store.ErrBadReport) {
-			t.Fatalf("SECURE: network %q taken: %v", n, err)
+			t.Fatalf("network %q taken: %v", n, err)
 		}
 	}
 	for _, n := range []string{"203.0.113.0/24", "2001:db8:5::/48"} {
@@ -506,11 +506,11 @@ func TestNoFullAddress(t *testing.T) {
 		"grant:shr_1": true, "all": true}
 	keys := in.HeldKeys(t0)
 	if len(keys) != len(want) {
-		t.Fatalf("SECURE: keys %q", keys)
+		t.Fatalf("keys %q", keys)
 	}
 	for _, k := range keys {
 		if !want[k] {
-			t.Fatalf("SECURE: the intake holds %q", k)
+			t.Fatalf("the intake holds %q", k)
 		}
 	}
 }

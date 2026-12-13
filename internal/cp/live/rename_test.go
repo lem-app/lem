@@ -101,7 +101,7 @@ func TestMachineRename(t *testing.T) {
 	}
 }
 
-// SECURE: the machine notices name a machine as it was called when it
+// the machine notices name a machine as it was called when it
 // was added. A rename after the notice does not change what it says: the
 // alias stays the one at the confirmation, and the name now is added
 // beside it, in /v1/me and in /v1/sessions.
@@ -113,11 +113,11 @@ func TestRenameKeepsTheNoticeName(t *testing.T) {
 	}
 	me := cptest.Body[wire.MeResponse](t, w.b.Do(http.MethodGet, "/v1/me", nil), "me.response")
 	if len(me.Notices) != 1 || me.Notices[0].Alias != before || me.Notices[0].CurrentAlias != "innocent" {
-		t.Fatalf("SECURE: the notice after a rename: %+v", me.Notices)
+		t.Fatalf("the notice after a rename: %+v", me.Notices)
 	}
 	sl := cptest.Body[wire.SessionListResponse](t, w.b.Do(http.MethodGet, "/v1/sessions", nil), "session.list.response")
 	if len(sl.MachineChanges) != 1 || sl.MachineChanges[0].Alias != before || sl.MachineChanges[0].CurrentAlias != "innocent" {
-		t.Fatalf("SECURE: the machine change after a rename: %+v", sl.MachineChanges)
+		t.Fatalf("the machine change after a rename: %+v", sl.MachineChanges)
 	}
 	// Renamed back: the notice says only the name it had.
 	if r := rename(w.b, w.m.ID, before); r.Status != http.StatusNoContent {
@@ -141,7 +141,7 @@ func TestMachineRenameOffline(t *testing.T) {
 	}
 }
 
-// SECURE: another account renaming the owner's machine gets the same
+// another account renaming the owner's machine gets the same
 // not_found, byte for byte, as for a machine that does not exist, and the
 // alias, the audit and the engine's session are untouched.
 func TestMachineRenameByAnotherAccount(t *testing.T) {
@@ -152,13 +152,13 @@ func TestMachineRenameByAnotherAccount(t *testing.T) {
 	theirs := rename(bob, w.m.ID, "pwned")
 	none := rename(bob, "m_01J00000000000000000000000", "pwned")
 	if theirs.Status != http.StatusNotFound || theirs.Status != none.Status || !bytes.Equal(theirs.Body, none.Body) {
-		t.Fatalf("SECURE: another account: %d %s; nonexistent: %d %s", theirs.Status, theirs.Body, none.Status, none.Body)
+		t.Fatalf("another account: %d %s; nonexistent: %d %s", theirs.Status, theirs.Body, none.Status, none.Body)
 	}
 	if got := aliasOf(t, w, w.m.ID); got != before {
-		t.Fatalf("SECURE: another account renamed the machine to %q", got)
+		t.Fatalf("another account renamed the machine to %q", got)
 	}
 	if n := audits(t, w, audit.MachineRenamed); n != 0 {
-		t.Fatalf("SECURE: %d machine.renamed events", n)
+		t.Fatalf("%d machine.renamed events", n)
 	}
 	w.ctl.Quiet(200 * time.Millisecond)
 }
@@ -288,11 +288,11 @@ func TestMachineRenameChecks(t *testing.T) {
 	w := setup(t)
 	before := aliasOf(t, w, w.m.ID)
 	if r := w.b.DoHeader(http.MethodPost, renamePath(w.m.ID), map[string]string{"alias": "x"}, http.Header{}); r.Status != http.StatusForbidden || r.Error() != "forbidden_origin" {
-		t.Fatalf("SECURE: no Origin: %d %s", r.Status, r.Body)
+		t.Fatalf("no Origin: %d %s", r.Status, r.Body)
 	}
 	signedOut := w.h.NewBrowser()
 	if r := rename(signedOut, w.m.ID, "x"); r.Status != http.StatusUnauthorized || r.Error() != "unauthenticated" {
-		t.Fatalf("SECURE: no session: %d %s", r.Status, r.Body)
+		t.Fatalf("no session: %d %s", r.Status, r.Body)
 	}
 	for _, body := range []any{nil, map[string]string{}, map[string]string{"alias": ""}, map[string]string{"alias": "   "},
 		map[string]string{"alias": "a#b"}, map[string]string{"alias": strings.Repeat("a", 65)},
@@ -302,7 +302,7 @@ func TestMachineRenameChecks(t *testing.T) {
 		}
 	}
 	if got := aliasOf(t, w, w.m.ID); got != before {
-		t.Fatalf("SECURE: a refused request renamed the machine to %q", got)
+		t.Fatalf("a refused request renamed the machine to %q", got)
 	}
 	w.h.Clock.Advance(11 * time.Minute) // past the re-authentication window
 	if r := rename(w.b, w.m.ID, "later"); r.Status != http.StatusNoContent {
@@ -329,7 +329,7 @@ func permitAct(t *testing.T, permit string) string {
 
 // terminal.rename and app.rename are relayed like any operation, under a
 // permit whose act is the rename and whose resource is the one renamed.
-// SECURE: another account's rename of the owner's terminal is the
+// another account's rename of the owner's terminal is the
 // uniform not_found, and nothing reaches the engine.
 func TestResourceRenameRelay(t *testing.T) {
 	w := setup(t)
@@ -358,7 +358,7 @@ func TestResourceRenameRelay(t *testing.T) {
 	theirs := bob.Do(http.MethodPost, "/v1/operations", map[string]string{"machine_id": w.m.ID, "request": doc})
 	none := bob.Do(http.MethodPost, "/v1/operations", map[string]string{"machine_id": "m_01J00000000000000000000000", "request": doc})
 	if theirs.Status != http.StatusNotFound || !bytes.Equal(theirs.Body, none.Body) {
-		t.Fatalf("SECURE: another account's terminal.rename: %d %s", theirs.Status, theirs.Body)
+		t.Fatalf("another account's terminal.rename: %d %s", theirs.Status, theirs.Body)
 	}
 	w.ctl.Quiet(300 * time.Millisecond)
 }

@@ -46,7 +46,7 @@ func typed(t *testing.T, e *env, target, cmd, mark string) {
 	}
 }
 
-// SECURE: an attachment whose SYN said "copy":false starts no watch (no
+// an attachment whose SYN said "copy":false starts no watch (no
 // pipe on the session) and is handed no copy, even while
 // another attachment of the terminal takes them; with only it left, the
 // watch ends.
@@ -67,7 +67,7 @@ func TestTerminalProgramCopyDeclined(t *testing.T) {
 	}
 	time.Sleep(500 * time.Millisecond)
 	if n := e.srv.Pipes(t, "lem-"+a); n != 0 || e.m.CopyWatches() != 0 {
-		t.Fatalf("SECURE: an attachment that declined copies started a watch (%d pipes, %d watches)", n, e.m.CopyWatches())
+		t.Fatalf("an attachment that declined copies started a watch (%d pipes, %d watches)", n, e.m.CopyWatches())
 	}
 	if _, err := s.Write([]byte(printfSet("declined", "one"))); err != nil {
 		t.Fatal(err)
@@ -77,7 +77,7 @@ func TestTerminalProgramCopyDeclined(t *testing.T) {
 	}
 	time.Sleep(300 * time.Millisecond)
 	if out.has(osc("declined")) || copied(a) != 0 {
-		t.Fatal("SECURE: a copy reached an attachment that declined copies")
+		t.Fatal("a copy reached an attachment that declined copies")
 	}
 	s2, _ := e.attach(a)
 	out2 := collect(s2)
@@ -90,13 +90,13 @@ func TestTerminalProgramCopyDeclined(t *testing.T) {
 	}
 	time.Sleep(300 * time.Millisecond)
 	if out.has(osc("to the taker")) {
-		t.Fatal("SECURE: another attachment's watch handed a copy to one that declined")
+		t.Fatal("another attachment's watch handed a copy to one that declined")
 	}
 	_ = s2.Close()
 	waitWatch(t, e, a, 0)
 }
 
-// SECURE: a copy is handed on only from a pane the terminal's viewers see:
+// a copy is handed on only from a pane the terminal's viewers see:
 // one from a window not shown (status is off, so nothing says it is there)
 // reaches nothing; one from a split in the window shown does.
 func TestTerminalProgramCopyVisibleOnly(t *testing.T) {
@@ -126,11 +126,11 @@ func TestTerminalProgramCopyVisibleOnly(t *testing.T) {
 	}
 	time.Sleep(300 * time.Millisecond)
 	if out.has(osc("from a hidden window")) || copied(a) != 1 {
-		t.Fatalf("SECURE: a copy from a window not shown was handed on (%d copies)", copied(a))
+		t.Fatalf("a copy from a window not shown was handed on (%d copies)", copied(a))
 	}
 }
 
-// SECURE: a pane moved out of the terminal's session (join-pane into
+// a pane moved out of the terminal's session (join-pane into
 // another terminal's window) keeps the watch's pipe until the watch lists
 // the panes again (at the owner's next input), but a copy it prints
 // meanwhile reaches nothing: the engine hands on only a copy from a pane
@@ -160,7 +160,7 @@ func TestTerminalProgramCopySwitchedAway(t *testing.T) {
 	typed(t, e, moved, printfSet("from the moved pane", "mv"), "mv")
 	time.Sleep(500 * time.Millisecond)
 	if out.has(osc("from the moved pane")) || copied(a) != 0 {
-		t.Fatalf("SECURE: a copy from a pane moved to another terminal was handed on (%d copies)", copied(a))
+		t.Fatalf("a copy from a pane moved to another terminal was handed on (%d copies)", copied(a))
 	}
 	if _, err := s.Write([]byte("\r")); err != nil {
 		t.Fatal(err)
@@ -225,7 +225,7 @@ func TestTerminalProgramCopyAfterIdle(t *testing.T) {
 	// What the pane printed while paused is never handed on later: tmux
 	// continues a pane from now.
 	if out.has(osc("with no input")) || out.has(osc("after a reply")) {
-		t.Fatal("SECURE: a copy printed while the watch was paused was handed on once it read again")
+		t.Fatal("a copy printed while the watch was paused was handed on once it read again")
 	}
 }
 
@@ -296,7 +296,7 @@ func TestUserInput(t *testing.T) {
 	}
 }
 
-// SECURE: once the attachment's lease is revoked (its stream closed), no
+// once the attachment's lease is revoked (its stream closed), no
 // pipe remains on the session and a copy made afterwards reaches nothing.
 func TestTerminalProgramCopyRevoked(t *testing.T) {
 	e := newEnv(t)
@@ -310,12 +310,12 @@ func TestTerminalProgramCopyRevoked(t *testing.T) {
 	if !tmuxtest.Eventually(3*time.Second, func() bool {
 		return clients(e, a) == 0 && e.srv.Pipes(t, "lem-"+a) == 0 && e.m.CopyWatches() == 0
 	}) {
-		t.Fatalf("SECURE: after revocation %d attach clients, %d pipes, %d watches", clients(e, a), e.srv.Pipes(t, "lem-"+a), e.m.CopyWatches())
+		t.Fatalf("after revocation %d attach clients, %d pipes, %d watches", clients(e, a), e.srv.Pipes(t, "lem-"+a), e.m.CopyWatches())
 	}
 	typed(t, e, "=lem-"+a+":", printfSet("after revocation", "rev"), "rev")
 	time.Sleep(300 * time.Millisecond)
 	if copied(a) != 0 || out.has(osc("after revocation")) {
-		t.Fatal("SECURE: a copy made after revocation was handed on")
+		t.Fatal("a copy made after revocation was handed on")
 	}
 }
 
@@ -364,7 +364,7 @@ func waitWatch(t *testing.T, e *env, id string, n int) {
 	}
 }
 
-// SECURE: a program's plain OSC 52 set in a terminal reaches that
+// a program's plain OSC 52 set in a terminal reaches that
 // terminal's attachment, as an OSC 52 in its output, and no other
 // terminal's; a query is never forwarded and never answered; a copy made
 // while nobody is attached is gone, not kept for the next attachment; and
@@ -394,7 +394,7 @@ func TestTerminalProgramCopy(t *testing.T) {
 	}
 	time.Sleep(300 * time.Millisecond)
 	if outB.has(b64s("copied in a")) {
-		t.Fatal("SECURE: terminal A's copy reached terminal B's attachment")
+		t.Fatal("terminal A's copy reached terminal B's attachment")
 	}
 
 	// A query: nothing forwarded, nothing answered (raw, so a reply is read
@@ -417,10 +417,10 @@ func TestTerminalProgramCopy(t *testing.T) {
 		t.Fatal("the query never finished")
 	}
 	if reply != "" {
-		t.Fatalf("SECURE: the pane's OSC 52 query was answered: %q", reply)
+		t.Fatalf("the pane's OSC 52 query was answered: %q", reply)
 	}
 	if outA.has("\x1b]52;c;?") {
-		t.Fatal("SECURE: a query was forwarded to the attachment")
+		t.Fatal("a query was forwarded to the attachment")
 	}
 
 	// Nobody attached: the watch ends with the last attachment, and a copy
@@ -443,10 +443,10 @@ func TestTerminalProgramCopy(t *testing.T) {
 	// (The screen tmux redraws on attach shows the typed command, base64
 	// included, so the check is for the sequence itself.)
 	if outA2.has(osc("while nobody watched")) {
-		t.Fatal("SECURE: a copy made while nobody was attached reached a later attachment")
+		t.Fatal("a copy made while nobody was attached reached a later attachment")
 	}
 	if n := copied(a); n != before {
-		t.Fatalf("SECURE: a copy made while nobody was attached was handed on (%d copies, want %d)", n, before)
+		t.Fatalf("a copy made while nobody was attached was handed on (%d copies, want %d)", n, before)
 	}
 
 	// Engine restart: the old watches end with the old Manager, the new
@@ -513,7 +513,7 @@ func TestTerminalProgramCopyFanOutAndRate(t *testing.T) {
 	// The loop takes well under a second: at most the burst and what the
 	// rate refills meanwhile.
 	if n < 1 || n > CopyBurst+CopyRate || inOut != n {
-		t.Fatalf("SECURE: a burst of 40 copies handed on %d (in the output %d), want 1 to %d", n, inOut, CopyBurst+CopyRate)
+		t.Fatalf("a burst of 40 copies handed on %d (in the output %d), want 1 to %d", n, inOut, CopyBurst+CopyRate)
 	}
 }
 

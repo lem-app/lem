@@ -268,8 +268,7 @@ describe('the keeper, the pane header and the workspace dot', () => {
     const s = signalsOf(t.host as object, fakeClock());
     const r = render(<PaneProbe t={t} />);
     act(() => s.take({ v: 1, t: 'title', s: 'prod-db' }));
-    // Where the title sits in the real header: status-panes.spec.ts, and its
-    // mutation status-panes-title-last.
+    // Where the title sits in the real header: status-panes.spec.ts.
     expect(screen.getByTestId('pane-name').getAttribute('aria-description')).toBe('Program title: prod-db');
     expect(screen.getByTestId('pane-name').textContent).not.toContain('prod-db');
     r.rerender(<PaneProbe t={t} conn={{ ...OPEN, status: 'connecting' } as TabSnapshot} />);

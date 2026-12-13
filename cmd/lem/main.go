@@ -18,9 +18,9 @@
 //	lem enroll [--cp https://lem.example] [--expect-issuer URL --expect-account EMAIL [--expect-tenant ID]]
 //	lem engine run
 //	lem status
-//	lem install --from DIR [--cp ORIGIN ... | --no-enroll]   (ADR-0005 §6)
-//	lem update [--from DIR | --version vX.Y.Z] | --rollback   (ADR-0005 §8)
-//	lem uninstall [--purge-state]               (ADR-0005 §6.8)
+//	lem install --from DIR [--cp ORIGIN ... | --no-enroll]
+//	lem update [--from DIR | --version vX.Y.Z] | --rollback
+//	lem uninstall [--purge-state]
 //	lem version [--keys | --formats]
 //
 // Without --cp, an unenrolled machine is enrolled to the hosted service
@@ -40,7 +40,7 @@ import (
 )
 
 // version and commit are set at build time with
-// -ldflags "-X main.version=V -X main.commit=SHA" (ADR-0005 §4.3).
+// -ldflags "-X main.version=V -X main.commit=SHA".
 var (
 	version = "dev"
 	commit  = "unknown"

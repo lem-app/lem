@@ -352,7 +352,7 @@ lem_cosign() {
     { rm -f "$bin.part"; echo "could not download cosign $v"; return 1; }
   if ! echo "$sum  $bin.part" | sha256sum -c --status; then
     rm -f "$bin.part"
-    echo "SECURE: the downloaded cosign $v is not the pinned one (sha256 $sum); not installed"
+    echo "the downloaded cosign $v is not the pinned one (sha256 $sum); not installed"
     return 1
   fi
   chmod 0755 "$bin.part"
@@ -377,7 +377,7 @@ lem_verify_image() {
     --certificate-github-workflow-sha "$2" \
     --certificate-github-workflow-trigger push \
     --output json "$1" 2>&1 >/dev/null)"; then
-    echo "SECURE: $1 is not signed by $LEM_DEV_WORKFLOW on main for $2: $(tail -3 <<<"$out" | tr '\n' ' ')"
+    echo "$1 is not signed by $LEM_DEV_WORKFLOW on main for $2: $(tail -3 <<<"$out" | tr '\n' ' ')"
     return 1
   fi
 }
@@ -577,7 +577,7 @@ lem_deploy() {
   if [ "$LEM_DRY_RUN" != 1 ]; then
     docker pull -q "$ref" >/dev/null 2>&1 || { echo "could not pull $ref"; return 1; }
     rev="$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$ref" 2>/dev/null)"
-    [ "$rev" = "$sha" ] || { echo "SECURE: $ref is labelled revision ${rev:-none}, not $sha"; return 1; }
+    [ "$rev" = "$sha" ] || { echo "$ref is labelled revision ${rev:-none}, not $sha"; return 1; }
     new_s="$(lem_image_schema "$ref")" prev_s="$(lem_image_schema "$prev")"
     if [ "$new_s" = unknown ] || [ "$prev_s" = unknown ]; then
       migrates=maybe

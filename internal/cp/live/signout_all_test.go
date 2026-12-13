@@ -48,7 +48,7 @@ func TestSignOutEverywhere(t *testing.T) {
 	for {
 		v := w.ctl.Recv(deadline - time.Since(start))
 		if v == nil {
-			t.Fatal("SECURE: no policy.revoke for the connection within 5 s of sign out everywhere")
+			t.Fatal("no policy.revoke for the connection within 5 s of sign out everywhere")
 		}
 		if pr, ok := v.(*wire.PolicyRevoke); ok {
 			if len(pr.PermitIDs) != 1 || pr.PermitIDs[0] != jti {
@@ -58,18 +58,18 @@ func TestSignOutEverywhere(t *testing.T) {
 		}
 	}
 	if code := sig.CloseCode(deadline - time.Since(start)); code != wire.SignalingSessionEnded {
-		t.Fatalf("SECURE: the other browser's signaling closed with %d, want 4001", code)
+		t.Fatalf("the other browser's signaling closed with %d, want 4001", code)
 	}
 	for _, b := range []*cptest.Browser{w.b, elsewhere} {
 		if st, _, _ := b.Me(); st != http.StatusUnauthorized {
-			t.Fatalf("SECURE: a session of the user survived: %d", st)
+			t.Fatalf("a session of the user survived: %d", st)
 		}
 	}
 	// Bob's session and socket are untouched.
 	if st, _, _ := bob.Me(); st != http.StatusOK {
-		t.Fatalf("SECURE: another user's session ended: %d", st)
+		t.Fatalf("another user's session ended: %d", st)
 	}
 	if code := bobSig.CloseCode(200 * time.Millisecond); code != 0 {
-		t.Fatalf("SECURE: another user's signaling closed: %d", code)
+		t.Fatalf("another user's signaling closed: %d", code)
 	}
 }

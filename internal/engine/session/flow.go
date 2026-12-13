@@ -55,7 +55,7 @@ type streamState struct {
 	receiveQueuedFIN bool
 	sendFIN          bool
 
-	// budgets holds this stream's slot and its queued bytes (Lem); both
+	// budgets holds this stream's slot and its queued bytes; both
 	// are given back once, when the stream stops.
 	budgets budgets
 
@@ -114,7 +114,7 @@ func (st *streamState) enqueue(frame protocol.Frame) error {
 			message: fmt.Sprintf("stream %d receive queue is full", st.id),
 		}
 	}
-	// Lem: and the session's and the engine's queued-bytes budgets, so a
+	// And the session's and the engine's queued-bytes budgets, so a
 	// window per stream cannot multiply without limit.
 	if !st.budgets.takeBytes(bytes, st.queuedBytes) {
 		return &streamReceiveError{code: BusyCode, message: BusyMessage}

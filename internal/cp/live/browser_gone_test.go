@@ -24,7 +24,7 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// SECURE: a connection in its handshake whose signaling socket closes is
+// a connection in its handshake whose signaling socket closes is
 // forgotten, and its permit revoked on its engine: its answer may be sent
 // already, and the handshake may complete without signaling. Without the
 // revocation the engine would hold a connection, for up to its lease, that
@@ -54,7 +54,7 @@ func TestClosedSocketRevokesItsHandshakes(t *testing.T) {
 			sig.Close()
 			_, permits := revocations(w.ctl, time.Second)
 			if !slices.Contains(permits, jti) {
-				t.Fatalf("SECURE: the closed socket's handshake was not revoked on its engine: %v", permits)
+				t.Fatalf("the closed socket's handshake was not revoked on its engine: %v", permits)
 			}
 			if w.h.Core.Hub.HoldsConn(cid) {
 				t.Fatal("the closed socket's handshake is still held")

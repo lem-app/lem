@@ -64,7 +64,7 @@ func getWorkspace(t *testing.T, b wsClient) wire.WorkspaceResponse {
 	t.Helper()
 	got := cptest.Body[wire.WorkspaceResponse](t, b.Do(http.MethodGet, "/v1/workspace", nil), "workspace.response")
 	if got.UserID != b.user {
-		t.Fatalf("SECURE: the document of %s names user %q", b.user, got.UserID)
+		t.Fatalf("the document of %s names user %q", b.user, got.UserID)
 	}
 	return got
 }
@@ -116,10 +116,10 @@ func TestWorkspaceSignedOutRefused(t *testing.T) {
 	h := cptest.New(t)
 	anon := wsClient{h.NewBrowser(), "u_01JDX5Q0Z8K3M4N5P6R7S8T9U1"}
 	if r := anon.Do(http.MethodGet, "/v1/workspace", nil); r.Status != http.StatusUnauthorized || r.Error() != "unauthenticated" {
-		t.Fatalf("SECURE: signed-out GET: %d %s", r.Status, r.Body)
+		t.Fatalf("signed-out GET: %d %s", r.Status, r.Body)
 	}
 	if r := putWorkspace(anon, 0, split()); r.Status != http.StatusUnauthorized || r.Error() != "unauthenticated" {
-		t.Fatalf("SECURE: signed-out PUT: %d %s", r.Status, r.Body)
+		t.Fatalf("signed-out PUT: %d %s", r.Status, r.Body)
 	}
 }
 
@@ -131,17 +131,17 @@ func TestWorkspaceIsPerUser(t *testing.T) {
 	b := wsSignedIn(t, h, cptest.Bob.Subject)
 	mustPut(t, a, 0, split())
 	if got := getWorkspace(t, b); got.Revision != 0 || len(got.State.Tabs) != 0 {
-		t.Fatalf("SECURE: Bob read Alice's workspace: %+v", got)
+		t.Fatalf("Bob read Alice's workspace: %+v", got)
 	}
 	// Alice's revision is 1; Bob naming it writes Bob's first, or conflicts
 	// with Bob's own: never Alice's.
 	r := putWorkspace(b, 1, workspace.Empty())
 	if r.Status != http.StatusConflict || bytes.Contains(r.Body, []byte("tab_term0001")) {
-		t.Fatalf("SECURE: Bob's write naming Alice's revision: %d %s", r.Status, r.Body)
+		t.Fatalf("Bob's write naming Alice's revision: %d %s", r.Status, r.Body)
 	}
 	mustPut(t, b, 0, workspace.Empty())
 	if got := getWorkspace(t, a); got.Revision != 1 || !reflect.DeepEqual(got.State, split()) {
-		t.Fatalf("SECURE: Bob's write changed Alice's workspace: %+v", got)
+		t.Fatalf("Bob's write changed Alice's workspace: %+v", got)
 	}
 }
 
@@ -154,7 +154,7 @@ func TestWorkspaceStaleRevisionConflicts(t *testing.T) {
 	for _, rev := range []uint64{0, 1, 3, 1<<53 - 1} {
 		r := putWorkspace(a, rev, workspace.Empty())
 		if r.Status != http.StatusConflict || r.Header.Get("Content-Type") != "application/problem+json" {
-			t.Fatalf("SECURE: revision %d over 2: %d %s", rev, r.Status, r.Body)
+			t.Fatalf("revision %d over 2: %d %s", rev, r.Status, r.Body)
 		}
 		c := cptest.Body[wire.WorkspaceConflict](t, r, "workspace.conflict")
 		if c.Code != "conflict" || c.UserID != a.user || c.Revision != 2 || !reflect.DeepEqual(c.State, split()) {
@@ -162,7 +162,7 @@ func TestWorkspaceStaleRevisionConflicts(t *testing.T) {
 		}
 	}
 	if got := getWorkspace(t, a); got.Revision != 2 || !reflect.DeepEqual(got.State, split()) {
-		t.Fatalf("SECURE: a stale write was stored: %+v", got)
+		t.Fatalf("a stale write was stored: %+v", got)
 	}
 }
 
@@ -214,16 +214,16 @@ func TestWorkspaceRefusesBadBodies(t *testing.T) {
 		}
 		r := a.Do(http.MethodPut, "/v1/workspace", c.body)
 		if r.Status != c.status {
-			t.Errorf("SECURE: %s: %d %s", name, r.Status, r.Body)
+			t.Errorf("%s: %d %s", name, r.Status, r.Body)
 		}
 	}
 	// Not JSON by its type either.
 	if r := a.DoHeader(http.MethodPut, "/v1/workspace", []byte(`{`+u+`"revision":1,"state":{"v":1,"tabs":[],`+ok+`}}`),
 		http.Header{"Origin": {cptest.Origin}, "Content-Type": {"text/plain"}}); r.Status != http.StatusBadRequest {
-		t.Errorf("SECURE: text/plain: %d %s", r.Status, r.Body)
+		t.Errorf("text/plain: %d %s", r.Status, r.Body)
 	}
 	if got := getWorkspace(t, a); got.Revision != 1 || !reflect.DeepEqual(got.State, split()) {
-		t.Fatalf("SECURE: a refused body changed the workspace: %+v", got)
+		t.Fatalf("a refused body changed the workspace: %+v", got)
 	}
 }
 
@@ -240,15 +240,15 @@ func TestWorkspaceWriteNeedsTheOrigin(t *testing.T) {
 		"foreign site": {"Origin": {"https://evil.test"}},
 	} {
 		if r := a.DoHeader(http.MethodPut, "/v1/workspace", body, hdr); r.Status != http.StatusForbidden || r.Error() != "forbidden_origin" {
-			t.Fatalf("SECURE: %s: %d %s", name, r.Status, r.Body)
+			t.Fatalf("%s: %d %s", name, r.Status, r.Body)
 		}
 	}
 	// A cross-site read is refused too (Fetch Metadata).
 	if r := a.DoHeader(http.MethodGet, "/v1/workspace", nil, http.Header{"Sec-Fetch-Site": {"cross-site"}}); r.Status != http.StatusForbidden {
-		t.Fatalf("SECURE: cross-site GET: %d %s", r.Status, r.Body)
+		t.Fatalf("cross-site GET: %d %s", r.Status, r.Body)
 	}
 	if got := getWorkspace(t, a); got.Revision != 0 {
-		t.Fatalf("SECURE: a write without the Origin was stored: %+v", got)
+		t.Fatalf("a write without the Origin was stored: %+v", got)
 	}
 }
 
@@ -263,7 +263,7 @@ func TestWorkspaceWritesRateLimited(t *testing.T) {
 		rev = mustPut(t, a, rev, split())
 	}
 	if r := putWorkspace(a, rev, workspace.Empty()); r.Status != http.StatusTooManyRequests || r.Error() != "rate_limited" {
-		t.Fatalf("SECURE: write %d in a minute: %d %s", workspace.WritesPerMinute+1, r.Status, r.Body)
+		t.Fatalf("write %d in a minute: %d %s", workspace.WritesPerMinute+1, r.Status, r.Body)
 	}
 	if got := getWorkspace(t, a); got.Revision != rev || len(got.State.Tabs) != 3 {
 		t.Fatalf("the refused write was stored: %+v", got)
@@ -284,7 +284,7 @@ func TestWorkspaceRefusedWritesBounded(t *testing.T) {
 	stale := workspace.AttemptsPerMinute - workspace.WritesPerMinute + 1
 	for range stale {
 		if r := putWorkspace(a, rev+5, workspace.Empty()); r.Status != http.StatusConflict {
-			t.Fatalf("SECURE: stale writes used the stored-write budget: %d %s", r.Status, r.Body)
+			t.Fatalf("stale writes used the stored-write budget: %d %s", r.Status, r.Body)
 		}
 	}
 	// The conflicts used none of the 60: 58 more writes store (59 of 60).
@@ -297,10 +297,10 @@ func TestWorkspaceRefusedWritesBounded(t *testing.T) {
 	// Every attempt spent: the next is refused, though one stored write is
 	// left in the budget.
 	if r := putWorkspace(a, rev, workspace.Empty()); r.Status != http.StatusTooManyRequests || r.Error() != "rate_limited" {
-		t.Fatalf("SECURE: attempt %d in a minute: %d %s", workspace.AttemptsPerMinute+1, r.Status, r.Body)
+		t.Fatalf("attempt %d in a minute: %d %s", workspace.AttemptsPerMinute+1, r.Status, r.Body)
 	}
 	if got := getWorkspace(t, a); got.Revision != rev || len(got.State.Tabs) != 3 {
-		t.Fatalf("SECURE: the refused attempt was stored: %+v", got)
+		t.Fatalf("the refused attempt was stored: %+v", got)
 	}
 }
 
@@ -323,17 +323,17 @@ func TestWorkspaceWriteForAnotherUserRefused(t *testing.T) {
 	} {
 		r := c.as.Do(http.MethodPut, "/v1/workspace", map[string]any{"user_id": c.user, "revision": 1, "state": workspace.Empty()})
 		if r.Status != http.StatusForbidden || r.Error() != "user_mismatch" {
-			t.Fatalf("SECURE: %s: %d %s", name, r.Status, r.Body)
+			t.Fatalf("%s: %d %s", name, r.Status, r.Body)
 		}
 		if bytes.Contains(r.Body, []byte("tab_")) {
-			t.Fatalf("SECURE: %s: the refusal carries a document: %s", name, r.Body)
+			t.Fatalf("%s: the refusal carries a document: %s", name, r.Body)
 		}
 	}
 	if got := getWorkspace(t, a); got.Revision != 1 || !reflect.DeepEqual(got.State, split()) {
-		t.Fatalf("SECURE: a write for another user changed Alice's: %+v", got)
+		t.Fatalf("a write for another user changed Alice's: %+v", got)
 	}
 	if got := getWorkspace(t, b); got.Revision != 1 || len(got.State.Tabs) != 0 {
-		t.Fatalf("SECURE: a write for another user changed Bob's: %+v", got)
+		t.Fatalf("a write for another user changed Bob's: %+v", got)
 	}
 }
 
@@ -361,7 +361,7 @@ func TestWorkspaceForgedTabGainsNothing(t *testing.T) {
 	}
 	missing := b.Connections("m_01NOSUCHMACHINE0000000000", wsTerm, "auto")
 	if r := b.Connections(m.ID, wsTerm, "auto"); r.Status != http.StatusNotFound || !bytes.Equal(r.Body, missing.Body) {
-		t.Fatalf("SECURE: Bob opening the forged tab: %d %s", r.Status, r.Body)
+		t.Fatalf("Bob opening the forged tab: %d %s", r.Status, r.Body)
 	}
 	ctl.Quiet(300 * time.Millisecond) // nothing reached the host
 }
@@ -485,10 +485,10 @@ func TestWorkspaceVersion2ChecksRefuse(t *testing.T) {
 		}
 		refused++
 		if r.Status != http.StatusBadRequest || r.Error() != "bad_request" {
-			t.Errorf("SECURE: %s (rule %d): %d %s", c.ID, c.Rule, r.Status, r.Body)
+			t.Errorf("%s (rule %d): %d %s", c.ID, c.Rule, r.Status, r.Body)
 		}
 		if got := getWorkspace(t, a); got.Revision != rev {
-			t.Fatalf("SECURE: %s (rule %d) was stored: %+v", c.ID, c.Rule, got)
+			t.Fatalf("%s (rule %d) was stored: %+v", c.ID, c.Rule, got)
 		}
 	}
 	if refused == 0 {
@@ -508,19 +508,19 @@ func TestWorkspaceVersion2BodyCap(t *testing.T) {
 		t.Fatalf("the near-maximal document is %d bytes, not over 16 KiB", len(body))
 	}
 	if r := a.Do(http.MethodPut, "/v1/workspace", body); r.Status != http.StatusOK {
-		t.Fatalf("SECURE: the near-maximal document (%d bytes): %d %s", len(body), r.Status, r.Body)
+		t.Fatalf("the near-maximal document (%d bytes): %d %s", len(body), r.Status, r.Body)
 	}
 	if got := getWorkspace(t, a); got.Revision != 1 || !reflect.DeepEqual(got.State, v2State(t, maximal)) {
 		t.Fatalf("the near-maximal document read back: revision %d", got.Revision)
 	}
 	if r := a.Do(http.MethodPut, "/v1/workspace", pad(putRaw(a, 1, maximal.JSON), workspace.MaxBody)); r.Status != http.StatusOK {
-		t.Fatalf("SECURE: a body of exactly %d bytes: %d %s", workspace.MaxBody, r.Status, r.Body)
+		t.Fatalf("a body of exactly %d bytes: %d %s", workspace.MaxBody, r.Status, r.Body)
 	}
 	r := a.Do(http.MethodPut, "/v1/workspace", pad(putRaw(a, 2, maximal.JSON), workspace.MaxBody+1))
 	if r.Status != http.StatusRequestEntityTooLarge || r.Error() != "too_large" {
-		t.Fatalf("SECURE: a body of %d bytes: %d %s", workspace.MaxBody+1, r.Status, r.Body)
+		t.Fatalf("a body of %d bytes: %d %s", workspace.MaxBody+1, r.Status, r.Body)
 	}
 	if got := getWorkspace(t, a); got.Revision != 2 {
-		t.Fatalf("SECURE: the oversized body was stored: revision %d", got.Revision)
+		t.Fatalf("the oversized body was stored: revision %d", got.Revision)
 	}
 }

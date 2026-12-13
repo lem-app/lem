@@ -49,7 +49,7 @@ func (w *sworld) openRefused(cr wire.ConnectionCreateResponse) {
 	sig := w.bob.Signal()
 	sig.Send(&wire.ConnectionOpen{Envelope: cptest.Env(), CID: cr.CID})
 	if e := cptest.Expect[wire.BrowserConnectionError](w.t, sig, wait); e.CID != cr.CID || e.Code != "rejected" {
-		w.t.Fatalf("SECURE: the open %+v", e)
+		w.t.Fatalf("the open %+v", e)
 	}
 	for deadline := time.Now().Add(300 * time.Millisecond); ; {
 		v := w.ctl.Recv(time.Until(deadline))
@@ -57,12 +57,12 @@ func (w *sworld) openRefused(cr wire.ConnectionCreateResponse) {
 			return
 		}
 		if req, ok := v.(*wire.ConnectionRequest); ok {
-			w.t.Fatalf("SECURE: a guest permit minted for another engine session was sent: %+v", req)
+			w.t.Fatalf("a guest permit minted for another engine session was sent: %+v", req)
 		}
 	}
 }
 
-// SECURE: a guest permit is sent only to the engine session
+// a guest permit is sent only to the engine session
 // it was minted for. Bob mints an app connection while the machine's
 // session is at 4 and holds it unopened; the machine reconnects at 3 (a
 // downgrade); his open is rejected before the first snapshot and nothing
@@ -89,7 +89,7 @@ func TestGuestPermitOnlyToItsSession(t *testing.T) {
 	w.guest(sig, s)
 }
 
-// SECURE: when the machine reconnects below 4, every active
+// when the machine reconnects below 4, every active
 // app share's grant is revoked before anything is routed or extended: the
 // first message after hello_ack is policy.revoke naming it (and no
 // terminal's grant). The first snapshot then ends the share
@@ -103,7 +103,7 @@ func TestBelowV4RevokesAppGrantsFirst(t *testing.T) {
 	w.reconnect(wire.VersionDiscovery)
 	first := w.ctl.Recv(wait)
 	if pr, ok := first.(*wire.PolicyRevoke); !ok || !slices.Equal(pr.Grants, []string{s.ID}) {
-		t.Fatalf("SECURE: the first message after hello_ack is %T %+v, want policy.revoke of the app grant", first, first)
+		t.Fatalf("the first message after hello_ack is %T %+v, want policy.revoke of the app grant", first, first)
 	}
 	w.snap(item(s), item(ts))
 	if st := w.stored(s.ID); st.State != store.ShareEnded || st.EndReason != store.EndLostOnMachine {
@@ -121,7 +121,7 @@ func TestBelowV4RevokesAppGrantsFirst(t *testing.T) {
 	}
 }
 
-// SECURE: an app guest's opened connection is not kept
+// an app guest's opened connection is not kept
 // on a new session below 4: attach does not extend its lease, and it is
 // closed (revoked) before any snapshot. Without guestStillAllowed's app
 // branch the version-3 engine would be told to keep it.
@@ -135,7 +135,7 @@ func TestOpenedAppGuestEndsBelowV4(t *testing.T) {
 	ctl := w.m.Connect(t, w.h)
 	w.ctl = ctl
 	if cl := cptest.Expect[wire.ConnectionClosed](t, sig, wait); cl.CID != cr.CID || cl.Reason != "revoked" {
-		t.Fatalf("SECURE: Bob's app connection %+v", cl)
+		t.Fatalf("Bob's app connection %+v", cl)
 	}
 	for deadline := time.Now().Add(300 * time.Millisecond); ; {
 		v := ctl.Recv(time.Until(deadline))
@@ -143,7 +143,7 @@ func TestOpenedAppGuestEndsBelowV4(t *testing.T) {
 			break
 		}
 		if le, ok := v.(*wire.LeaseExtend); ok && le.CID == cr.CID {
-			t.Fatalf("SECURE: the app guest's lease extended on a session at 3")
+			t.Fatalf("the app guest's lease extended on a session at 3")
 		}
 	}
 }
@@ -163,7 +163,7 @@ func TestEmailInvitationGivesAnApp(t *testing.T) {
 	}
 }
 
-// SECURE: sendGrant itself encodes at the session's
+// sendGrant itself encodes at the session's
 // version, behind the routes' checks: with them skipped, an app's
 // share.grant for a session at 3 fails and nothing reaches the engine,
 // while a terminal's is sent. Without encodeGrant on the send path the
@@ -173,7 +173,7 @@ func TestSendGrantEncodesAtTheSession(t *testing.T) {
 	sv, tok := w.invite(app1, use, "")
 	w.accept(w.bob, tok)
 	if err := w.h.Core.Hub.SendGrantSkippingChecks(t.Context(), w.alice.Principal(), w.stored(sv.ID)); err == nil {
-		t.Fatalf("SECURE: an app share.grant sent to a session at 3")
+		t.Fatalf("an app share.grant sent to a session at 3")
 	}
 	w.ctl.Quiet(200 * time.Millisecond)
 	tv, ttok := w.invite(trm, "terminal.viewer", "")

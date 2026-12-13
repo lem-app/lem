@@ -19,7 +19,7 @@ package probe
 
 // The protocol-level end-to-end suite: the real control plane, engines,
 // coturn and test app of e2e/compose.yaml, driven through the wire
-// contract. Every security assertion's message starts with "SECURE:".
+// contract.
 // Run by scripts/e2e.sh in the probe container; the tests run in file
 // order, and the first ones (sign-in, enrollment) set up the rest.
 
@@ -187,7 +187,7 @@ func TestSignIn(t *testing.T) {
 	}
 	want := me.Sharing && site(strings.TrimPrefix(top.CP, "https://")) != site(top.Suffix)
 	if me.AppSharing != want {
-		t.Fatalf("SECURE: /v1/me app_sharing %v with sharing %v, dashboard %s, frames under %s: want %v",
+		t.Fatalf("/v1/me app_sharing %v with sharing %v, dashboard %s, frames under %s: want %v",
 			me.AppSharing, me.Sharing, top.CP, top.Suffix, want)
 	}
 }
@@ -367,7 +367,7 @@ func TestTerminalSurvivesEngineRestart(t *testing.T) {
 	// begins.
 	sameRe := regexp.MustCompile(`same-` + pid + `[^0-9]`)
 	if o, err := term2.Until("same-"+pid, 20*time.Second, sameRe.MatchString); err != nil {
-		t.Fatalf("SECURE: not the same shell after the engine restarted: %v\n%q", err, o)
+		t.Fatalf("not the same shell after the engine restarted: %v\n%q", err, o)
 	}
 }
 
@@ -402,7 +402,7 @@ func TestControlChannelBlipKeepsTheTerminal(t *testing.T) {
 	})
 	_ = term.Type("echo after-blip\r")
 	if o, err := term.Expect("after-blip", 20*time.Second); err != nil {
-		t.Fatalf("SECURE: the blip dropped the live terminal: %v\n%q", err, o)
+		t.Fatalf("the blip dropped the live terminal: %v\n%q", err, o)
 	}
 	select {
 	case <-c.HostClosed():
@@ -623,10 +623,10 @@ func TestForeignOriginIsRefusedByTheEngine(t *testing.T) {
 		}
 		_, _ = r.ReadAll()
 		if r.Status != http.StatusForbidden {
-			t.Fatalf("SECURE: a POST with Origin %q got %d", o, r.Status)
+			t.Fatalf("a POST with Origin %q got %d", o, r.Status)
 		}
 		if _, err := c.OpenWebSocket(app, "/ws", map[string]string{"origin": o}); err == nil {
-			t.Fatalf("SECURE: a WebSocket upgrade with Origin %q was accepted", o)
+			t.Fatalf("a WebSocket upgrade with Origin %q was accepted", o)
 		} else if re, ok := err.(*ResetError); !ok || re.Code != "permission_denied" {
 			t.Fatalf("websocket with Origin %q: %v", o, err)
 		}
@@ -647,12 +647,12 @@ func TestForeignOriginIsRefusedByTheEngine(t *testing.T) {
 		if s.Path == marker {
 			n++
 			if s.Origin != "http://127.0.0.1:8080" {
-				t.Fatalf("SECURE: the app saw Origin %q; the engine must rewrite its own origin to the upstream's", s.Origin)
+				t.Fatalf("the app saw Origin %q; the engine must rewrite its own origin to the upstream's", s.Origin)
 			}
 		}
 	}
 	if n != 1 {
-		t.Fatalf("SECURE: %d requests reached the app, want only the own-origin one", n)
+		t.Fatalf("%d requests reached the app, want only the own-origin one", n)
 	}
 }
 
@@ -696,18 +696,18 @@ func TestProxyTargetCannotBeChosen(t *testing.T) {
 		}
 		b, _ := r.ReadAll()
 		if bytes.Contains(b, []byte(`"port":"8081"`)) {
-			t.Errorf("SECURE: path %q reached the 8081 listener: %d %s", p, r.Status, b)
+			t.Errorf("path %q reached the 8081 listener: %d %s", p, r.Status, b)
 		}
 	}
 	for _, h := range append(targets, "evil.test") {
 		_, body, err := c.Get(app, "/whoami", map[string]string{"host": h, "x-forwarded-host": h, "x-forwarded-port": "8081", "forwarded": "host=" + h})
 		if err != nil || bytes.Contains(body, []byte(`"port":"8081"`)) || !bytes.Contains(body, []byte(`"host":"127.0.0.1:8080"`)) {
-			t.Errorf("SECURE: Host %s: the request reached another listener or the upstream saw another Host: %s %v", h, body, err)
+			t.Errorf("Host %s: the request reached another listener or the upstream saw another Host: %s %v", h, body, err)
 		}
 	}
 	st := c.Open(map[string]any{"type": "http", "resource": other, "method": "GET", "pathname": "/"}, true)
 	if _, err := st.Next(10 * time.Second); err == nil {
-		t.Fatal("SECURE: a SYN for another app was served under this permit")
+		t.Fatal("a SYN for another app was served under this permit")
 	} else if re, ok := err.(*ResetError); !ok || re.Code != "not_found" || re.Message != "not found" {
 		t.Fatalf("another app: %v", err)
 	}
@@ -746,13 +746,13 @@ func TestPeerConnectionReachesOnlyItsOwnApp(t *testing.T) {
 		_, err := st.Next(10 * time.Second)
 		re, ok := err.(*ResetError)
 		if !ok || re.Code != "not_found" || re.Message != "not found" {
-			t.Fatalf("SECURE: %s under an app permit: %v", syn, err)
+			t.Fatalf("%s under an app permit: %v", syn, err)
 		}
 		norm := fmt.Sprintf("%s|%s", re.Code, re.Message)
 		if first == "" {
 			first = norm
 		} else if norm != first {
-			t.Fatalf("SECURE: refusals differ: %s vs %s", norm, first)
+			t.Fatalf("refusals differ: %s vs %s", norm, first)
 		}
 	}
 }
@@ -765,7 +765,7 @@ func TestSecondAccountGetsUniformNotFound(t *testing.T) {
 	b := NewBrowser(t, top)
 	b.Login(bob)
 	if ms := b.Machines(); len(ms) != 0 {
-		t.Fatalf("SECURE: bob sees %+v", ms)
+		t.Fatalf("bob sees %+v", ms)
 	}
 	m := world.machines["a"]
 	ghost := "m_" + strings.Repeat("0", len(m)-2)
@@ -776,7 +776,7 @@ func TestSecondAccountGetsUniformNotFound(t *testing.T) {
 		sa, ba := a(m)
 		sg, bg := b(ghost)
 		if sa != http.StatusNotFound || sa != sg || !bytes.Equal(ba, bg) {
-			t.Fatalf("SECURE: %s: alice's machine %d %s, a nonexistent one %d %s", what, sa, ba, sg, bg)
+			t.Fatalf("%s: alice's machine %d %s, a nonexistent one %d %s", what, sa, ba, sg, bg)
 		}
 	}
 	res := func(id string) (int, []byte) {
@@ -818,7 +818,7 @@ func TestSecondAccountGetsUniformNotFound(t *testing.T) {
 	cmp("terminal.rename", renameOp, renameOp)
 	for _, x := range world.alice.Machines() {
 		if x.MachineID == m && (before == "" || x.Alias != before) {
-			t.Fatalf("SECURE: alice's machine after bob's rename: %+v, was %q", x, before)
+			t.Fatalf("alice's machine after bob's rename: %+v, was %q", x, before)
 		}
 	}
 
@@ -831,7 +831,7 @@ func TestSecondAccountGetsUniformNotFound(t *testing.T) {
 		st, raw := b.APIRaw(http.MethodPost, "/v1/connections", body)
 		if p, err := wire.Decode(wire.ChanHTTP, "problem", raw); st != http.StatusForbidden || err != nil ||
 			p.(*wire.Problem).Code != "user_mismatch" || bytes.Contains(raw, []byte("turn:")) {
-			t.Fatalf("SECURE: bob's session, a page built for alice, machine %s: %d %s", id, st, raw)
+			t.Fatalf("bob's session, a page built for alice, machine %s: %d %s", id, st, raw)
 		}
 	}
 	// Every other request of that page names alice too (Lem-User): refused
@@ -840,7 +840,7 @@ func TestSecondAccountGetsUniformNotFound(t *testing.T) {
 	resp, raw := b.Raw(http.MethodGet, top.CP+"/v1/machines", nil,
 		http.Header{"Sec-Fetch-Site": {"same-origin"}, UserHeader: {world.alice.UserID}})
 	if p, err := wire.Decode(wire.ChanHTTP, "problem", raw); resp.StatusCode != http.StatusForbidden || err != nil || p.(*wire.Problem).Code != "user_mismatch" {
-		t.Fatalf("SECURE: bob's machines read by a page built for alice: %d %s", resp.StatusCode, raw)
+		t.Fatalf("bob's machines read by a page built for alice: %d %s", resp.StatusCode, raw)
 	}
 	sig, sresp, err := b.DialSignalAs(world.alice.UserID, nil)
 	if err != nil {
@@ -849,10 +849,10 @@ func TestSecondAccountGetsUniformNotFound(t *testing.T) {
 	select {
 	case <-sig.Closed():
 		if code := sig.CloseCode(); code != wire.SignalingUserMismatch {
-			t.Fatalf("SECURE: signaling from a page built for alice closed with %d", code)
+			t.Fatalf("signaling from a page built for alice closed with %d", code)
 		}
 	case <-time.After(10 * time.Second):
-		t.Fatal("SECURE: signaling from a page built for alice, under bob's session, stayed open")
+		t.Fatal("signaling from a page built for alice, under bob's session, stayed open")
 	}
 }
 
@@ -880,7 +880,7 @@ func TestControlChannelCannotBeTakenOver(t *testing.T) {
 	u := "wss" + strings.TrimPrefix(top.CP, "https") + "/v1/engine/control"
 	if ws, resp, err := d.Dial(u, http.Header{"Origin": {top.CP}}); err == nil {
 		ws.Close()
-		t.Fatal("SECURE: a control socket with an Origin header was accepted")
+		t.Fatal("a control socket with an Origin header was accepted")
 	} else if resp == nil || resp.StatusCode != http.StatusForbidden {
 		t.Logf("control socket with Origin: %v", err)
 	}
@@ -914,7 +914,7 @@ func TestControlChannelCannotBeTakenOver(t *testing.T) {
 		}
 		ws.Close()
 		if code != wire.CloseAuthFailed {
-			t.Fatalf("SECURE: a forged auth.response ended with %d, want 4001", code)
+			t.Fatalf("a forged auth.response ended with %d, want 4001", code)
 		}
 	}
 	// A session superseded before the signature was checked shows here as a
@@ -922,17 +922,17 @@ func TestControlChannelCannotBeTakenOver(t *testing.T) {
 	time.Sleep(3 * time.Second)
 	for _, line := range strings.Split(top.Log("a-engine.log")[engineLog:], "\n") {
 		if strings.Contains(line, " control: ") {
-			t.Errorf("SECURE: machine a's control session ended during the forged logins: %s", line)
+			t.Errorf("machine a's control session ended during the forged logins: %s", line)
 		}
 	}
 	for _, x := range aliceFor(t).Machines() {
 		if x.MachineID == m && !x.Online {
-			t.Fatal("SECURE: machine a went offline")
+			t.Fatal("machine a went offline")
 		}
 	}
 	_ = term.Type("echo still-mine\r")
 	if o, err := term.Expect("still-mine", 15*time.Second); err != nil {
-		t.Fatalf("SECURE: the forged sessions disturbed machine a: %v %q", err, o)
+		t.Fatalf("the forged sessions disturbed machine a: %v %q", err, o)
 	}
 }
 
@@ -948,7 +948,7 @@ func TestTURNCredentials(t *testing.T) {
 	body, _ := wire.Encode(wire.ChanHTTP, &wire.ConnectionCreateRequest{UserID: "u_signed_out", MachineID: world.machines["a"], Resource: "trm_01J0000000000000000000000A",
 		FPB: protocol.Fingerprint{1}.X5tS256(), Transport: "auto"})
 	if st, raw := anon.APIRaw(http.MethodPost, "/v1/connections", body); st != http.StatusUnauthorized || bytes.Contains(raw, []byte("turn:")) {
-		t.Fatalf("SECURE: an unauthenticated connection request: %d %s", st, raw)
+		t.Fatalf("an unauthenticated connection request: %d %s", st, raw)
 	}
 	sig := aliceFor(t).Signal()
 	id := createTerminal(t, sig, world.machines["a"], "turn")
@@ -969,7 +969,7 @@ func TestTURNCredentials(t *testing.T) {
 				t.Fatalf("username %q", is.Username)
 			}
 			if life := time.Until(time.Unix(exp, 0)); life > 600*time.Second || life < 0 {
-				t.Fatalf("SECURE: a TURN credential lives %s", life)
+				t.Fatalf("a TURN credential lives %s", life)
 			}
 			users = append(users, is.Username)
 		}
@@ -981,15 +981,15 @@ func TestTURNCredentials(t *testing.T) {
 	for _, u := range users {
 		g := regexp.MustCompile(`^\d+:([a-z2-7]{16})$`).FindStringSubmatch(u)
 		if g == nil {
-			t.Fatalf("SECURE: username %q is not <expiry>:<relay handle>", u)
+			t.Fatalf("username %q is not <expiry>:<relay handle>", u)
 		}
 		if strings.Contains(strings.ToLower(world.aliceID), g[1]) || strings.Contains(g[1], strings.ToLower(world.aliceID[2:8])) {
-			t.Fatalf("SECURE: the handle %q shows the user ID %s", g[1], world.aliceID)
+			t.Fatalf("the handle %q shows the user ID %s", g[1], world.aliceID)
 		}
 		handles[g[1]] = true
 	}
 	if len(handles) != 1 {
-		t.Fatalf("SECURE: one user's connections carry %d relay handles (%q): coturn's user-quota would count each apart", len(handles), users)
+		t.Fatalf("one user's connections carry %d relay handles (%q): coturn's user-quota would count each apart", len(handles), users)
 	}
 	// The per-user connect limit (30 a minute): within a minute of the
 	// calls above the 31st is refused.
@@ -1000,7 +1000,7 @@ func TestTURNCredentials(t *testing.T) {
 		limited = st == http.StatusTooManyRequests && code == "rate_limited"
 	}
 	if !limited {
-		t.Fatal("SECURE: 40 connection requests in a minute were never rate limited")
+		t.Fatal("40 connection requests in a minute were never rate limited")
 	}
 	// Leave alice's connect budget clear: every request counted above is
 	// out of the window (a minute, sliding) before the next test connects
@@ -1032,7 +1032,7 @@ func TestSignOutClosesLiveTerminals(t *testing.T) {
 	select {
 	case <-c.Dead():
 	case <-time.After(10 * time.Second):
-		t.Fatal("SECURE: the live terminal outlived sign-out by 10 s")
+		t.Fatal("the live terminal outlived sign-out by 10 s")
 	}
 	t.Logf("closed %s after sign-out", time.Since(start).Round(10*time.Millisecond))
 	if err := term.Ended(5 * time.Second); err != nil {
@@ -1044,13 +1044,13 @@ func TestSignOutClosesLiveTerminals(t *testing.T) {
 			t.Fatalf("signaling closed with %d", code)
 		}
 	case <-time.After(10 * time.Second):
-		t.Fatal("SECURE: the signaling socket outlived sign-out")
+		t.Fatal("the signaling socket outlived sign-out")
 	}
 	if st, _ := b.Me(); st != http.StatusUnauthorized {
-		t.Fatalf("SECURE: the session still works: %d", st)
+		t.Fatalf("the session still works: %d", st)
 	}
 	if st, _, _ := b.CreateConnection(m, id, "auto", protocol.Fingerprint{2}); st != http.StatusUnauthorized {
-		t.Fatalf("SECURE: a signed-out session minted a permit: %d", st)
+		t.Fatalf("a signed-out session minted a permit: %d", st)
 	}
 }
 
@@ -1129,7 +1129,7 @@ func TestZZEgress(t *testing.T) {
 	for _, addr := range []string{"1.1.1.1:443", "8.8.8.8:53", "[2606:4700:4700::1111]:443"} {
 		if c, err := net.DialTimeout("tcp", addr, 3*time.Second); err == nil {
 			c.Close()
-			t.Fatalf("SECURE: %s is reachable from the topology", addr)
+			t.Fatalf("%s is reachable from the topology", addr)
 		}
 	}
 	// Labels under the lane's suffix only (lemhost.test, or u.lem.test on the
@@ -1147,7 +1147,7 @@ func TestZZEgress(t *testing.T) {
 		}
 		for _, m := range ms {
 			if !allowed.MatchString(m[1]) {
-				t.Errorf("SECURE: %s: a lookup of %q, outside the topology", log, m[1])
+				t.Errorf("%s: a lookup of %q, outside the topology", log, m[1])
 			}
 		}
 	}

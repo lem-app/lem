@@ -28,7 +28,7 @@ func TestRestartOnlyWhenTheLeaseGrants(t *testing.T) {
 	fx := newFixture(t)
 	l := fx.connect(t)
 	if err := l.BeginRestart(); err == nil {
-		t.Fatal("SECURE: a restart began before the connection was established")
+		t.Fatal("a restart began before the connection was established")
 	}
 	fx.establish(t, l)
 	if err := l.BeginRestart(); err != nil {
@@ -48,7 +48,7 @@ func TestRestartOnlyWhenTheLeaseGrants(t *testing.T) {
 			g, _ := l.Grant()
 			tc.apply(fx.h.policy, g.PermitID)
 			if err := l.BeginRestart(); err == nil {
-				t.Fatal("SECURE: a revoked lease began a restart")
+				t.Fatal("a revoked lease began a restart")
 			}
 			if !isClosed(l.Done()) {
 				t.Fatal("lease still open")
@@ -70,7 +70,7 @@ func TestRestartOnlyWhenTheLeaseGrants(t *testing.T) {
 			l := g.connectAs(t, g.claims())
 			tc.end(g)
 			if err := l.BeginRestart(); err == nil {
-				t.Fatal("SECURE: a guest lease whose share ended began a restart")
+				t.Fatal("a guest lease whose share ended began a restart")
 			}
 		})
 	}
@@ -83,7 +83,7 @@ func TestRestartAnswerMustBeCnf(t *testing.T) {
 	l := fx.connect(t)
 	fx.establish(t, l)
 	if err := l.AcceptRestartAnswer(fx.sdpB); err == nil {
-		t.Fatal("SECURE: a restart answer was taken with no restart begun")
+		t.Fatal("a restart answer was taken with no restart begun")
 	}
 	if !isClosed(l.Done()) {
 		t.Fatal("lease open after an unasked restart answer")
@@ -96,7 +96,7 @@ func TestRestartAnswerMustBeCnf(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := l.AcceptRestartAnswer(answerSDP(sha256.Sum256([]byte("attacker")))); err == nil {
-		t.Fatal("SECURE: a restart answer with another fingerprint was taken")
+		t.Fatal("a restart answer with another fingerprint was taken")
 	}
 	if !isClosed(l.Done()) {
 		t.Fatal("lease open after a restart answer with another fingerprint")
@@ -115,7 +115,7 @@ func TestRestartAnswerMustBeCnf(t *testing.T) {
 		t.Fatal("the restarted lease grants nothing")
 	}
 	if err := l.AcceptRestartAnswer(fx.sdpB); err == nil {
-		t.Fatal("SECURE: a second answer was taken in one restart round")
+		t.Fatal("a second answer was taken in one restart round")
 	}
 	if !isClosed(l.Done()) {
 		t.Fatal("lease open after a second restart answer")
@@ -131,7 +131,7 @@ func TestRestartCertificateMustBeCnf(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := l.CheckRestartCertificate([]byte("another certificate")); err == nil {
-		t.Fatal("SECURE: another certificate passed after a restart")
+		t.Fatal("another certificate passed after a restart")
 	}
 	if !isClosed(l.Done()) {
 		t.Fatal("lease open after a certificate mismatch")

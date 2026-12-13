@@ -193,7 +193,7 @@ func TestHistoryPages(t *testing.T) {
 		t.Fatalf("the pages are not the history: %d bytes", len(got))
 	}
 	if n := ts.calls.Load(); n != 1 {
-		t.Fatalf("SECURE: %d history reads for one open and its pages", n)
+		t.Fatalf("%d history reads for one open and its pages", n)
 	}
 }
 
@@ -243,7 +243,7 @@ func TestSGRState(t *testing.T) {
 	}
 }
 
-// SECURE: every answer fits one SWSP chunk, a line longer than that
+// every answer fits one SWSP chunk, a line longer than that
 // included (its start, cut cleanly); a snapshot keeps at most
 // historyMaxLines lines and says it was cut.
 func TestHistoryAnswerBounds(t *testing.T) {
@@ -253,12 +253,12 @@ func TestHistoryAnswerBounds(t *testing.T) {
 	ask(t, h, wire.HistoryRequest{Op: wire.HistoryOpen, Lines: 1000})
 	a := answers(t, s, 1, false)[0]
 	if a.Count != 1 || len(wire.EncodeHistoryAnswer(a)) > wire.MaxHistoryAnswer {
-		t.Fatalf("SECURE: open %+v (%d bytes)", a.Count, len(a.Text))
+		t.Fatalf("open %+v (%d bytes)", a.Count, len(a.Text))
 	}
 	ask(t, h, wire.HistoryRequest{Op: wire.HistoryPage, Snap: a.Snap, From: 1, Lines: 1000})
 	p := answers(t, s, 2, false)[1]
 	if p.Count != 1 || len(wire.EncodeHistoryAnswer(p)) > wire.MaxHistoryAnswer || !bytes.HasSuffix(p.Text, []byte("\x1b[0m…\n")) {
-		t.Fatalf("SECURE: the long line: count %d, %d bytes, ends %q", p.Count, len(p.Text), p.Text[max(0, len(p.Text)-12):])
+		t.Fatalf("the long line: count %d, %d bytes, ends %q", p.Count, len(p.Text), p.Text[max(0, len(p.Text)-12):])
 	}
 	body := bytes.TrimSuffix(p.Text, []byte("\x1b[0m…\n"))
 	if !utf8Valid(body) || bytes.Count(body, []byte{0x1b}) != len(sgrRE.FindAll(body, -1)) {
@@ -273,11 +273,11 @@ func TestHistoryAnswerBounds(t *testing.T) {
 	ask(t, h2, wire.HistoryRequest{Op: wire.HistoryOpen, Lines: 10})
 	b := answers(t, s2, 1, false)[0]
 	if b.Total != 100 || b.Flags != wire.HistoryCut || !bytes.HasSuffix(b.Text, []byte("line 250\n")) {
-		t.Fatalf("SECURE: over historyMaxLines: %+v", b)
+		t.Fatalf("over historyMaxLines: %+v", b)
 	}
 }
 
-// SECURE: the engine reads at most one history each historyEngineGap,
+// the engine reads at most one history each historyEngineGap,
 // however many streams ask at once.
 func TestHistoryEngineRate(t *testing.T) {
 	old := historyEngineGap
@@ -311,12 +311,12 @@ func TestHistoryEngineRate(t *testing.T) {
 	slices.SortFunc(at, func(a, b time.Time) int { return a.Compare(b) })
 	for i := 1; i < len(at); i++ {
 		if d := at[i].Sub(at[i-1]); d < historyEngineGap-5*time.Millisecond {
-			t.Fatalf("SECURE: engine-wide reads %v apart, under %v", d, historyEngineGap)
+			t.Fatalf("engine-wide reads %v apart, under %v", d, historyEngineGap)
 		}
 	}
 }
 
-// SECURE: once tag 6 ends on a stream (its close, the lease's revocation,
+// once tag 6 ends on a stream (its close, the lease's revocation,
 // the stream's end), nothing more is answered on it: a read in progress and
 // the requests queued behind it go unanswered.
 func TestHistoryNoAnswerAfterClose(t *testing.T) {
@@ -334,7 +334,7 @@ func TestHistoryNoAnswerAfterClose(t *testing.T) {
 	ask(t, h, wire.HistoryRequest{Op: wire.HistoryOpen, Lines: 5})
 	time.Sleep(300 * time.Millisecond)
 	if got := answers(t, s, 0, true); len(got) != 0 {
-		t.Fatalf("SECURE: %d answers after tag 6 ended: %+v", len(got), got)
+		t.Fatalf("%d answers after tag 6 ended: %+v", len(got), got)
 	}
 }
 
@@ -403,7 +403,7 @@ func TestCutLine(t *testing.T) {
 
 func utf8Valid(b []byte) bool { return strings.ToValidUTF8(string(b), "�") == string(b) }
 
-// SECURE: a frame cannot make the engine read the history in a loop: opens
+// a frame cannot make the engine read the history in a loop: opens
 // are read one at a time per stream and at least historyGap apart, the
 // engine reads at most historySlots at once, and a flood of requests is
 // dropped past historyQueue waiting (an open dropped is answered
@@ -429,12 +429,12 @@ func TestHistoryRate(t *testing.T) {
 	// One read at once, historyQueue waiting, one taken off the queue as
 	// the flood still arrives: the rest are dropped.
 	if n := ts.calls.Load(); n > int64(historyQueue)+2 || read > historyQueue+2 || read == 0 {
-		t.Fatalf("SECURE: 50 opens at once read the history %d times (%d answers with text)", n, read)
+		t.Fatalf("50 opens at once read the history %d times (%d answers with text)", n, read)
 	}
 	ts.hmu.Lock()
 	for i := 1; i < len(ts.at); i++ {
 		if d := ts.at[i].Sub(ts.at[i-1]); d < historyGap-5*time.Millisecond {
-			t.Fatalf("SECURE: reads %v apart, under historyGap", d)
+			t.Fatalf("reads %v apart, under historyGap", d)
 		}
 	}
 	ts.hmu.Unlock()
@@ -458,7 +458,7 @@ func TestHistoryRate(t *testing.T) {
 	}
 	close(hold)
 	if busy > int64(cap(historySlots)) {
-		t.Fatalf("SECURE: %d history reads at once, over %d", busy, cap(historySlots))
+		t.Fatalf("%d history reads at once, over %d", busy, cap(historySlots))
 	}
 	if busy == 0 {
 		t.Fatal("no read started")
@@ -512,10 +512,10 @@ func TestHistoryStates(t *testing.T) {
 	time.Sleep(3 * historyIdle)
 	ask(t, h, page(2))
 	if a := answers(t, s, n+1, false)[n]; a.Flags != wire.HistoryGone {
-		t.Fatalf("SECURE: a snapshot outlived historyIdle: %+v", a)
+		t.Fatalf("a snapshot outlived historyIdle: %+v", a)
 	}
 	if n := historyHeld.Load(); n != 0 {
-		t.Fatalf("SECURE: %d bytes held after the snapshot went", n)
+		t.Fatalf("%d bytes held after the snapshot went", n)
 	}
 
 	alt := newHistoryTerminal("")
@@ -534,7 +534,7 @@ func TestHistoryStates(t *testing.T) {
 	}
 }
 
-// SECURE: snapshots past the engine-wide budget are refused, and a stream
+// snapshots past the engine-wide budget are refused, and a stream
 // that ends frees its snapshot.
 func TestHistoryBudget(t *testing.T) {
 	deadline := time.Now().Add(2 * time.Second)
@@ -556,7 +556,7 @@ func TestHistoryBudget(t *testing.T) {
 	h2, s2 := histConn(t, ts2)
 	ask(t, h2, wire.HistoryRequest{Op: wire.HistoryOpen, Lines: 1})
 	if a := answers(t, s2, 1, false)[0]; a.Flags != wire.HistoryUnavailable {
-		t.Fatalf("SECURE: over the budget: %+v", a)
+		t.Fatalf("over the budget: %+v", a)
 	}
 	_ = h.OnFIN(s, nil)
 	deadline = time.Now().Add(2 * time.Second)
@@ -564,11 +564,11 @@ func TestHistoryBudget(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	if n := historyHeld.Load(); n != 0 {
-		t.Fatalf("SECURE: %d bytes held after the stream ended", n)
+		t.Fatalf("%d bytes held after the stream ended", n)
 	}
 }
 
-// SECURE: tag 6 is answered only on a stream whose terminal has history
+// tag 6 is answered only on a stream whose terminal has history
 // (and whose SYN reply said so), and only for a request inside the rules.
 func TestHistoryRefused(t *testing.T) {
 	nh := &noHistory{newHistoryTerminal(numbered(5))}
@@ -590,7 +590,7 @@ func TestHistoryRefused(t *testing.T) {
 	answers(t, s, 0, true)
 	answers(t, s2, 0, true)
 	if nh.calls.Load() != 0 || ts.calls.Load() != 0 {
-		t.Fatal("SECURE: a refused request read the history")
+		t.Fatal("a refused request read the history")
 	}
 }
 
@@ -630,7 +630,7 @@ func TestGuestHistoryOwnPool(t *testing.T) {
 	h, s := histConn(t, own)
 	ask(t, h, wire.HistoryRequest{Op: wire.HistoryOpen, Lines: 1})
 	if a := answers(t, s, 1, false); a[0].Flags&wire.HistoryUnavailable != 0 {
-		t.Fatalf("SECURE: the owner's history behind hung guests: %+v", a[0])
+		t.Fatalf("the owner's history behind hung guests: %+v", a[0])
 	}
 	// Past two guest turns, still one guest read: the others wait for the
 	// guests' one slot.
@@ -640,7 +640,7 @@ func TestGuestHistoryOwnPool(t *testing.T) {
 		reads += g.calls.Load()
 	}
 	if reads != 1 {
-		t.Fatalf("SECURE: %d guest reads at once, over the guests' one slot", reads)
+		t.Fatalf("%d guest reads at once, over the guests' one slot", reads)
 	}
 	if guestHistoryHeld.Load() != 0 || historyHeld.Load() == 0 {
 		t.Fatalf("held: guests %d, owner %d", guestHistoryHeld.Load(), historyHeld.Load())

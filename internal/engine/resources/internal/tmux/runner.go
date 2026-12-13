@@ -26,11 +26,9 @@ import (
 	"time"
 )
 
-// Runner executes one tmux client command against Lem's server. It is the
-// fork's share.Runner pattern (internal/engine/share/tmux.go), rewritten
-// rather than copied: every command carries -N, the context bounds it, and
-// stdout and stderr both come back so that a reachable server can be told
-// from an unreachable one.
+// Runner executes one tmux client command against Lem's server: every
+// command carries -N, the context bounds it, and stdout and stderr both come
+// back so that a reachable server can be told from an unreachable one.
 type Runner interface {
 	// Run executes tmux with ClientArgs(sock) followed by args. stdout is
 	// returned even when the command fails.
@@ -49,7 +47,7 @@ type Runner interface {
 //     started by the engine's own command, read ~/.tmux.conf and live in
 //     the engine's cgroup.
 //   - -u: the client assumes UTF-8, so format output is not sanitised by
-//     the locale (the fork's tab bug, docs/fork/UPSTREAM.md).
+//     the locale (see the output formats in parse.go).
 //   - -S: Lem's private socket, never the user's default server.
 func ClientArgs(sock string) []string { return []string{"-N", "-u", "-S", sock} }
 

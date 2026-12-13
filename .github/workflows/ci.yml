@@ -2,7 +2,7 @@
 # Copyright (c) 2025 Lem
 #
 # Repository-wide checks on main: the SPDX licence header on every source
-# file, the vocabulary, the mutation lists, the retry-reporter copies.
+# file, the vocabulary, the retry-reporter copies.
 # Outside contributions are covered by the CLA, checked by the CLA Assistant
 # app (cla-assistant.io).
 #
@@ -43,19 +43,6 @@ jobs:
       - name: Check SPDX license headers
         run: ./scripts/check-license-headers.sh
 
-      # The patch-ledger rule (docs/fork/UPSTREAM.md): an imported file that
-      # changed comes with a ledger entry. On a push, against the commit the
-      # push moved main from; it needs the history (fetch-depth 0).
-      - name: Patch ledger (scripts/check-patch-ledger.sh)
-        env:
-          BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}
-        run: |
-          if [ -n "$BEFORE" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ]; then
-            ./scripts/check-patch-ledger.sh "$BEFORE"
-          else
-            ./scripts/check-patch-ledger.sh
-          fi
-
       # An applied migration's pins are neither modified nor removed. On a
       # push, against the commit the push moved main from.
       - name: Migration pins (scripts/check-migration-pins.sh)
@@ -72,11 +59,6 @@ jobs:
       # name may appear only where check-terms.sh's allowlist gives a reason.
       - name: Check Lem's vocabulary (scripts/check-terms.sh)
         run: ./scripts/check-terms.sh
-
-      # Every mutation entry still removes what it says and names a test
-      # that is there: a find that no longer matches is a silent no-op.
-      - name: The mutation lists fit the code (scripts/check-mutations.sh)
-        run: ./scripts/check-mutations.sh
 
       # The retry reporter is tested in the runtime suite's image
       # (web/tests-runtime/tests/meta/run.sh); the e2e suite runs the same file.

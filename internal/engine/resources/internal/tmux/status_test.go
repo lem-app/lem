@@ -123,7 +123,7 @@ func TestStatusTitleAndBellReachTheClient(t *testing.T) {
 	}
 }
 
-// SECURE: a pane title is a value in set-titles-string's format, never
+// a pane title is a value in set-titles-string's format, never
 // format text itself: a hostile title with tmux's own format, command and
 // strftime syntax reaches the client literally, and runs nothing (no file
 // appears). On every tmux the Go workflow covers (3.2a, 3.3a, 3.8).
@@ -171,7 +171,7 @@ func TestStatusHostileTitleIsLiteral(t *testing.T) {
 		}
 	}
 	if !found {
-		t.Errorf("SECURE: the hostile title did not arrive literally: %q, want %q", titles(), hostile)
+		t.Errorf("the hostile title did not arrive literally: %q, want %q", titles(), hostile)
 	}
 	// A job tmux ran would write its file on its own time: a second for
 	// one to appear, then none may exist.
@@ -186,12 +186,12 @@ func TestStatusHostileTitleIsLiteral(t *testing.T) {
 	}
 	tmuxtest.Eventually(time.Second, func() bool { return len(ran()) > 0 })
 	for _, f := range ran() {
-		t.Errorf("SECURE: the pane title ran a command: %s/%s exists", dir, f)
+		t.Errorf("the pane title ran a command: %s/%s exists", dir, f)
 	}
 }
 
-// units/tmux.conf is v0.1.3's, byte for byte (an update asks for no
-// terminal server restart: the installer's legacy cases). The status options
+// units/tmux.conf does not set the status options (a changed tmux.conf
+// asks for a terminal server restart at the next update). The status options
 // are set on the running server by every attachment instead, on every
 // supported tmux (3.2a to 3.8), the OSC 7501 feature included, which tmux
 // before 3.9 does not know; set again, nothing grows. The test server here

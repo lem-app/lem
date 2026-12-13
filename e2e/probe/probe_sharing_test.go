@@ -31,10 +31,8 @@ package probe
 //
 // The unit S-tests (internal/cp/live/sharing_test.go,
 // internal/engine/host/sharing_test.go) plant each attack against fakes;
-// these check that the real pieces, together, hold. Every security
-// assertion starts with SECURE:, and each was seen to fail with its
-// control removed (the mutation table in the pull request that added this
-// file).
+// these check that the real pieces, together, hold. Each security
+// assertion was seen to fail with its control removed.
 
 import (
 	"bytes"
@@ -310,7 +308,7 @@ func uniform(t *testing.T, what string, call func(id string) (int, []byte), real
 	sr, br := call(real)
 	sg, bg := call(ghost)
 	if sr != http.StatusNotFound || sr != sg || !bytes.Equal(br, bg) {
-		t.Errorf("SECURE: %s: %d %s, while for one that does not exist: %d %s", what, sr, br, sg, bg)
+		t.Errorf("%s: %d %s, while for one that does not exist: %d %s", what, sr, br, sg, bg)
 	}
 }
 
@@ -326,7 +324,7 @@ func guestCall(t *testing.T, b *Browser, machine, resource, share string) (int, 
 func refused(t *testing.T, c *Conn, what string, syn any) {
 	t.Helper()
 	if err := notFound(c, syn); err != nil {
-		t.Errorf("SECURE: %s under bob's guest connection: %v, want the uniform not_found", what, err)
+		t.Errorf("%s under bob's guest connection: %v, want the uniform not_found", what, err)
 	}
 }
 
@@ -390,7 +388,7 @@ func (w *shareWorld) strangers(t *testing.T) {
 	for _, x := range []try{{w.dave, "lookup"}, {w.dave, "accept"}, {w.dave, "decline"}, {w.erin, "lookup"}, {w.erin, "accept"}} {
 		st, code, _ := as(t, x.b).Invitation(x.what, wire.InvitationRequest{Token: tok})
 		if st != http.StatusForbidden || code != "invitation_mismatch" {
-			t.Errorf("SECURE: %s's %s of an invitation bound to bob@lem.test, with its link: %d %s", x.b.Sub, x.what, st, code)
+			t.Errorf("%s's %s of an invitation bound to bob@lem.test, with its link: %d %s", x.b.Sub, x.what, st, code)
 		}
 		if x.b == w.erin {
 			w.erinRefusals++
@@ -407,7 +405,7 @@ func (w *shareWorld) strangers(t *testing.T) {
 		}
 	}
 	if got, _ := Find(as(t, w.owner).Shares(), s.ID); got.State != "invited" || got.GranteeID != "" {
-		t.Errorf("SECURE: after the strangers' attempts the invitation is %+v", got)
+		t.Errorf("after the strangers' attempts the invitation is %+v", got)
 	}
 	if st, code := as(t, w.owner).EndShare(s.ID, "revoke"); st != http.StatusNoContent {
 		t.Fatalf("cancel: %d %s", st, code)
@@ -425,11 +423,11 @@ func (w *shareWorld) acceptConfirm(t *testing.T) {
 		look.Resource != w.t1 || look.MachineAlias == "" || look.Email != "" || look.Addressed {
 		t.Fatalf("bob's lookup: %d %s %+v", st, code, look)
 	}
-	// SECURE: a link never gives access by itself; the
+	// a link never gives access by itself; the
 	// acceptance waits for the owner.
 	accept(t, w.bob, wire.InvitationRequest{Token: tok})
 	if st, code, _ := as(t, w.dave).Invitation("accept", wire.InvitationRequest{Token: tok}); st != http.StatusNotFound {
-		t.Errorf("SECURE: dave with the link bob already used: %d %s", st, code)
+		t.Errorf("dave with the link bob already used: %d %s", st, code)
 	}
 	// Accepted grants nothing: bob's connection is what one under
 	// no share gets.
@@ -461,7 +459,7 @@ func (w *shareWorld) acceptConfirm(t *testing.T) {
 		"another lifetime": {GranteeID: seen.GranteeID, Role: seen.Role, Lifetime: seen.Lifetime + 3600},
 	} {
 		if st, code, _ := as(t, w.owner).Confirm(s.ID, terms); st != http.StatusConflict || code != "conflict" {
-			t.Errorf("SECURE: a confirm naming %s than the share's: %d %s, want 409 conflict", what, st, code)
+			t.Errorf("a confirm naming %s than the share's: %d %s, want 409 conflict", what, st, code)
 		}
 	}
 	if now, _ := Find(as(t, w.owner).Shares(), s.ID); now.State != "accepted" {
@@ -503,14 +501,14 @@ func (w *shareWorld) acceptConfirm(t *testing.T) {
 				act = v.(*wire.ShareResponse).Share
 			} else if p, err := wire.Decode(wire.ChanHTTP, "problem", a.body); a.st != http.StatusConflict || err != nil ||
 				p.(*wire.Problem).Code != "conflict" {
-				t.Errorf("SECURE: the second of two confirms at once: %d %s, want 409 conflict", a.st, a.body)
+				t.Errorf("the second of two confirms at once: %d %s, want 409 conflict", a.st, a.body)
 			}
 		case <-time.After(30 * time.Second):
 			t.Fatalf("two confirms at once: no answer in 30 s (%v so far)", sts)
 		}
 	}
 	if oks != 1 {
-		t.Errorf("SECURE: two confirms at once: %v, want one 200 and one 409 conflict", sts)
+		t.Errorf("two confirms at once: %v, want one 200 and one 409 conflict", sts)
 	}
 	if act.State != "active" || act.NotAfter == nil {
 		t.Fatalf("two confirms at once: none made the share active: %v %+v", sts, act)
@@ -521,7 +519,7 @@ func (w *shareWorld) acceptConfirm(t *testing.T) {
 	w.view = act
 	Eventually(t, 10*time.Second, "the engine's share.grant for T1", func() bool { return grants() >= 1 })
 	if n := grants(); n != 1 {
-		t.Errorf("SECURE: the engine granted T1 %d times for one share confirmed once (the refused confirms, or both of two at once, reached it)", n)
+		t.Errorf("the engine granted T1 %d times for one share confirmed once (the refused confirms, or both of two at once, reached it)", n)
 	}
 	if now, _ := Find(as(t, w.owner).Shares(), s.ID); now.State != "active" || now.GranteeID != w.bob.UserID || now.Role != RoleViewer {
 		t.Errorf("after the confirms: %+v", now)
@@ -546,11 +544,11 @@ func (w *shareWorld) emailAccess(t *testing.T) {
 		t.Fatalf("bob's lookup: %d %s %+v", st, code, look)
 	}
 	if st, code, _ := as(t, w.erin).Invitation("accept", wire.InvitationRequest{Token: tok}); st != http.StatusForbidden || code != "invitation_mismatch" {
-		t.Errorf("SECURE: erin (bob's address, unverified) accepting an invitation to bob's email: %d %s", st, code)
+		t.Errorf("erin (bob's address, unverified) accepting an invitation to bob's email: %d %s", st, code)
 	}
 	w.erinRefusals++
 	if got, _ := Find(as(t, w.owner).Shares(), s.ID); got.State != "invited" || got.GranteeID != "" {
-		t.Errorf("SECURE: after erin's acceptance the invitation is %+v", got)
+		t.Errorf("after erin's acceptance the invitation is %+v", got)
 	}
 
 	// Two acceptances at once (the link and Shared with me, two tabs): one
@@ -592,7 +590,7 @@ func (w *shareWorld) emailAccess(t *testing.T) {
 		}
 	}
 	if len(sts) != 2 || sts[0]+sts[1] != http.StatusOK+http.StatusNotFound {
-		t.Errorf("SECURE: two acceptances at once: %v, want one 200 and one 404", sts)
+		t.Errorf("two acceptances at once: %v, want one 200 and one 404", sts)
 	}
 	if act.State != "active" || act.NotAfter == nil {
 		t.Fatalf("the acceptance gave no access: %v %+v", sts, act)
@@ -610,7 +608,7 @@ func (w *shareWorld) emailAccess(t *testing.T) {
 		t.Errorf("the owner's view of the share given on acceptance: %+v", got)
 	}
 	if st, code := as(t, w.bob).EndShare(s.ID, "dismiss"); st != http.StatusNotFound {
-		t.Errorf("SECURE: the grantee dismissed the owner's notice: %d %s", st, code)
+		t.Errorf("the grantee dismissed the owner's notice: %d %s", st, code)
 	}
 	if st, code := as(t, w.owner).EndShare(s.ID, "dismiss"); st != http.StatusNoContent {
 		t.Errorf("the owner's dismiss: %d %s", st, code)
@@ -623,7 +621,7 @@ func (w *shareWorld) emailAccess(t *testing.T) {
 		t.Fatalf("bob's view of TM: %v", err)
 	}
 	if n := grants(); n != 1 {
-		t.Errorf("SECURE: the engine granted TM %d times for one invitation accepted twice at once", n)
+		t.Errorf("the engine granted TM %d times for one invitation accepted twice at once", n)
 	}
 
 	begin := time.Now()
@@ -634,7 +632,7 @@ func (w *shareWorld) emailAccess(t *testing.T) {
 	case <-c.Dead():
 		t.Logf("MEASURE: bob's connection closed %s after Stop sharing", time.Since(begin).Round(10*time.Millisecond))
 	case <-time.After(revokedWithin):
-		t.Errorf("SECURE: bob's connection under a share given on acceptance outlived Stop sharing by %s", revokedWithin)
+		t.Errorf("bob's connection under a share given on acceptance outlived Stop sharing by %s", revokedWithin)
 	}
 	uniform(t, "bob's connection after Stop sharing", func(id string) (int, []byte) { return guestCall(t, w.bob, w.a, w.tm, id) }, s.ID, ghost)
 }
@@ -683,7 +681,7 @@ func (w *shareWorld) viewOnly(t *testing.T) {
 	// It opens at the window's size, never the SYN's (status off: no line
 	// added), and takes no scroll and no program copies.
 	if w.bT.SYN.Cols != 80 || w.bT.SYN.Rows != 24 {
-		t.Errorf("SECURE: the view opened at %dx%d, not at the owner's window (80x24)", w.bT.SYN.Cols, w.bT.SYN.Rows)
+		t.Errorf("the view opened at %dx%d, not at the owner's window (80x24)", w.bT.SYN.Cols, w.bT.SYN.Rows)
 	}
 	if w.bT.SYN.Scroll || !w.bT.SYN.History {
 		t.Errorf("the view's SYN reply: %+v (want history, no scroll)", w.bT.SYN)
@@ -712,7 +710,7 @@ func (w *shareWorld) viewOnly(t *testing.T) {
 			break
 		}
 		if time.Since(attached) > presenceWithin {
-			t.Errorf("SECURE: %s after bob attached, the owner's presence does not list him: %+v", presenceWithin, p)
+			t.Errorf("%s after bob attached, the owner's presence does not list him: %+v", presenceWithin, p)
 			break
 		}
 		time.Sleep(100 * time.Millisecond)
@@ -726,7 +724,7 @@ func (w *shareWorld) viewOnly(t *testing.T) {
 	} else {
 		for _, x := range bp.AttachedBy {
 			if x.Resource != w.t1 {
-				t.Errorf("SECURE: bob's presence shows another terminal: %+v", x)
+				t.Errorf("bob's presence shows another terminal: %+v", x)
 			}
 		}
 	}
@@ -735,7 +733,7 @@ func (w *shareWorld) viewOnly(t *testing.T) {
 	if out, err := w.aT1.Until(`"\"Bob\" joined (viewing)"`, 10*time.Second, func(s string) bool {
 		return strings.Contains(Plain(s), "Lem: ") && strings.Contains(Plain(s), `"Bob" joined (viewing)`)
 	}); err != nil {
-		t.Errorf("SECURE: the owner's terminal never showed bob joining: %v\n%q", err, Plain(out)[max(0, len(Plain(out))-400):])
+		t.Errorf("the owner's terminal never showed bob joining: %v\n%q", err, Plain(out)[max(0, len(Plain(out))-400):])
 	}
 
 	// Live: the owner's output reaches the viewer.
@@ -794,30 +792,30 @@ func (w *shareWorld) viewOnly(t *testing.T) {
 	read := func(s string) []string { return got.FindStringSubmatch(Plain(s[from:])) }
 	if out, err := w.aT1.Until(`"got-[...]"`, 20*time.Second, func(s string) bool { return read(s) != nil }); err != nil {
 		// Her read was interrupted (bob's ^C, ^D) or never got her line.
-		t.Errorf("SECURE: the owner's read never printed her line (bob's input under Can view reached her shell?): %v %q",
+		t.Errorf("the owner's read never printed her line (bob's input under Can view reached her shell?): %v %q",
 			err, Plain(out[from:]))
 	} else if r := read(out); r[1] != "mine" {
-		t.Errorf("SECURE: bob's input under Can view reached the owner's shell: it read %q, not her line", r[1])
+		t.Errorf("bob's input under Can view reached the owner's shell: it read %q, not her line", r[1])
 	}
 	if h, err := w.aT1.History(1000, 15*time.Second); err != nil {
 		t.Fatal(err)
 	} else if bytes.Contains(h.Text, []byte(inject)) {
-		t.Errorf("SECURE: the owner's pane shows bob's input: %q", h.Text)
+		t.Errorf("the owner's pane shows bob's input: %q", h.Text)
 	}
 	_ = w.aT1.Type("stty size; ls /tmp/" + inject + " 2>&1 | grep -c 'No such'; echo sz-" + m + "\r")
 	if out, err := w.aT1.Until("sz-"+m, 20*time.Second, func(s string) bool { return strings.Contains(Plain(s), "\nsz-"+m) }); err != nil {
 		t.Fatal(err)
 	} else if p := Plain(out); !regexp.MustCompile(`\n24 80\r*\n1\r*\nsz-`).MatchString(p[strings.LastIndex(p, "stty size"):]) {
-		t.Errorf("SECURE: after bob's frames the owner's window or files changed (want 24 80, and no /tmp/%s): %q", inject, p[strings.LastIndex(p, "stty size"):])
+		t.Errorf("after bob's frames the owner's window or files changed (want 24 80, and no /tmp/%s): %q", inject, p[strings.LastIndex(p, "stty size"):])
 	}
 	// Still on T1: the owner's next line reaches bob, and nothing of T2
 	// ever did (no session switch).
 	_ = w.aT1.Type("echo after-" + m + "\r")
 	if _, err := w.bT.Expect("after-"+m, 20*time.Second); err != nil {
-		t.Errorf("SECURE: bob's view left T1 after his keys: %v", err)
+		t.Errorf("bob's view left T1 after his keys: %v", err)
 	}
 	if strings.Contains(w.bT.Output(), w.secret) {
-		t.Errorf("SECURE: bob's view of T1 showed T2's screen")
+		t.Errorf("bob's view of T1 showed T2's screen")
 	}
 
 	// Program copies (OSC 52): the owner's attachment carries them, the
@@ -831,7 +829,7 @@ func (w *shareWorld) viewOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	if strings.Contains(w.bT.Output(), "\x1b]52;") {
-		t.Errorf("SECURE: a program copy reached bob's view")
+		t.Errorf("a program copy reached bob's view")
 	}
 	// The scrollback is the viewer's to read, T1's only.
 	if h, err := w.bT.History(1000, 15*time.Second); err != nil {
@@ -874,7 +872,7 @@ func (w *shareWorld) viewerAlone(t *testing.T) {
 	}
 	for _, x := range sz.FindAllStringSubmatch(Plain(out), -1) {
 		if i, _ := strconv.Atoi(x[1]); i > from && x[2] != "24 80" {
-			t.Errorf("SECURE: with bob's view the only attachment the window became %s (the owner's: 24 80)", x[2])
+			t.Errorf("with bob's view the only attachment the window became %s (the owner's: 24 80)", x[2])
 			break
 		}
 	}
@@ -1023,7 +1021,7 @@ func (w *shareWorld) typist(t *testing.T) {
 	if out, err := aTT.Until(`"\"Bob\" joined (can type)"`, 10*time.Second, func(s string) bool {
 		return strings.Contains(Plain(s), "Lem: ") && strings.Contains(Plain(s), `"Bob" joined (can type)`)
 	}); err != nil {
-		t.Errorf("SECURE: the owner's terminal never showed bob joining to type: %v %q", err, Plain(out))
+		t.Errorf("the owner's terminal never showed bob joining to type: %v %q", err, Plain(out))
 	}
 	m := mark()
 	_ = bTT.Type("echo typed-$((6*7))-" + m + "\r")
@@ -1041,7 +1039,7 @@ func (w *shareWorld) typist(t *testing.T) {
 	case <-c.Dead():
 		t.Logf("MEASURE: bob's connection closed %s after he left", time.Since(start).Round(10*time.Millisecond))
 	case <-time.After(revokedWithin):
-		t.Errorf("SECURE: bob's Can type connection outlived his leaving by %s", revokedWithin)
+		t.Errorf("bob's Can type connection outlived his leaving by %s", revokedWithin)
 	}
 	uniform(t, "bob's connection after leaving", func(id string) (int, []byte) { return guestCall(t, w.bob, w.a, w.tt, id) }, s.ID, ghost)
 	if got, _ := Find(as(t, w.bob).Shared(), s.ID); got.State != "left" {
@@ -1097,12 +1095,12 @@ func (w *shareWorld) capsRevoke(t *testing.T) {
 	}()
 	views(bc, "bob", 2)
 	if _, err := view(bc); !isReset(err, "unavailable") {
-		t.Errorf("SECURE: a grantee's third attachment to one terminal, on one connection: %v, want unavailable", err)
+		t.Errorf("a grantee's third attachment to one terminal, on one connection: %v, want unavailable", err)
 	}
 	views(dc1, "dave", 1)
 	views(dc2, "dave", 1)
 	if _, err := view(dc2); !isReset(err, "unavailable") {
-		t.Errorf("SECURE: a grantee's third attachment to one terminal, over two connections: %v, want unavailable", err)
+		t.Errorf("a grantee's third attachment to one terminal, over two connections: %v, want unavailable", err)
 	}
 	// Six guest attachments now, and the owner's place is kept. (A seventh
 	// guest attachment would need a fourth grantee: each of the three is at
@@ -1115,11 +1113,11 @@ func (w *shareWorld) capsRevoke(t *testing.T) {
 	defer oc.Close()
 	aTC, err := oc.OpenTerminal(w.tc, 80, 24)
 	if err != nil {
-		t.Errorf("SECURE: with guests holding six attachments the owner cannot attach: %v", err)
+		t.Errorf("with guests holding six attachments the owner cannot attach: %v", err)
 	}
 	// dave holds two guest connections to TC: a third is his limit.
 	if _, err := w.daveSig.Mint(w.a, w.tc, ConnOpts{ShareID: sd.ID}); !isLimit(err, "guest_connections_per_person") {
-		t.Errorf("SECURE: a grantee's third guest connection to one terminal: %v, want 429 limit_reached guest_connections_per_person", err)
+		t.Errorf("a grantee's third guest connection to one terminal: %v, want 429 limit_reached guest_connections_per_person", err)
 	}
 	// Four open; bob's permit, unopened, holds the fifth place (for 10 s);
 	// erin's second connection would be the sixth.
@@ -1130,7 +1128,7 @@ func (w *shareWorld) capsRevoke(t *testing.T) {
 	var ce *CreateError
 	if _, err := w.erinSig.Mint(w.a, w.tc, ConnOpts{ShareID: se.ID}); !errors.As(err, &ce) || ce.Status != http.StatusTooManyRequests ||
 		ce.Code != "limit_reached" || ce.Limit == "guest_connections_per_person" {
-		t.Errorf("SECURE: a sixth guest connection to one terminal (the plan's 5): %v, want 429 limit_reached", err)
+		t.Errorf("a sixth guest connection to one terminal (the plan's 5): %v, want 429 limit_reached", err)
 	}
 
 	start := time.Now()
@@ -1141,11 +1139,11 @@ func (w *shareWorld) capsRevoke(t *testing.T) {
 	case <-bc.Dead():
 		t.Logf("MEASURE: bob's connection closed %s after Stop sharing", time.Since(start).Round(10*time.Millisecond))
 	case <-time.After(time.Until(start.Add(revokedWithin))):
-		t.Errorf("SECURE: bob's guest connection outlived Stop sharing by %s", revokedWithin)
+		t.Errorf("bob's guest connection outlived Stop sharing by %s", revokedWithin)
 	}
 	if c, err := w.bobSig.OpenMinted(w.a, minted, ConnOpts{ShareID: s.ID}); err == nil {
 		if _, err := view(c); err == nil {
-			t.Errorf("SECURE: a permit minted before Stop sharing opened a view after it")
+			t.Errorf("a permit minted before Stop sharing opened a view after it")
 		}
 		c.Close()
 	}
@@ -1177,7 +1175,7 @@ func (w *shareWorld) capsRevoke(t *testing.T) {
 		if _, err := aTC.Until("bob's leave line", 10*time.Second, func(s string) bool {
 			return regexp.MustCompile(`Lem: [^\r\n]*"Bob" left`).MatchString(Plain(s))
 		}); err != nil {
-			t.Errorf("SECURE: the owner's terminal never showed bob leaving TC: %q", regexp.MustCompile(`Lem: [^\r\n]*`).FindAllString(Plain(aTC.Output()), -1))
+			t.Errorf("the owner's terminal never showed bob leaving TC: %q", regexp.MustCompile(`Lem: [^\r\n]*`).FindAllString(Plain(aTC.Output()), -1))
 		}
 	}
 }
@@ -1265,7 +1263,7 @@ func (w *shareWorld) offlineRevoke(t *testing.T) {
 			continue
 		}
 		if _, err := c.OpenTerminalMode(w.tb, "view", 80, 24); err == nil {
-			t.Fatal("SECURE: after a revocation made while the machine was offline, bob viewed its terminal")
+			t.Fatal("after a revocation made while the machine was offline, bob viewed its terminal")
 		}
 		c.Close()
 		refusals++
@@ -1286,7 +1284,7 @@ func (w *shareWorld) link(t *testing.T) {
 	}
 	accept(t, w.dave, wire.InvitationRequest{Token: tok})
 	if st, code, _ := as(t, w.bob).Invitation("accept", wire.InvitationRequest{Token: tok}); st != http.StatusNotFound {
-		t.Errorf("SECURE: bob with the link dave used: %d %s", st, code)
+		t.Errorf("bob with the link dave used: %d %s", st, code)
 	}
 	uniform(t, "dave's connection under the link share he accepted, unconfirmed", func(id string) (int, []byte) {
 		return guestCall(t, w.dave, w.a, w.t1, id)
@@ -1307,7 +1305,7 @@ func (w *shareWorld) link(t *testing.T) {
 		http.Header{"Origin": {top.CP}, "Sec-Fetch-Site": {"same-origin"}, "Content-Type": {"application/json"}, UserHeader: {w.dave.UserID}})
 	if p, err := wire.Decode(wire.ChanHTTP, "problem", body); resp.StatusCode != http.StatusForbidden || err != nil ||
 		p.(*wire.Problem).Code != "user_mismatch" {
-		t.Errorf("SECURE: confirm from a page built for dave: %d %s", resp.StatusCode, body)
+		t.Errorf("confirm from a page built for dave: %d %s", resp.StatusCode, body)
 	}
 	if st, code := as(t, w.owner).EndShare(s.ID, "revoke"); st != http.StatusNoContent {
 		t.Fatalf("decline: %d %s", st, code)
@@ -1332,7 +1330,7 @@ func (w *shareWorld) guessing(t *testing.T) {
 		w.erinRefusals++
 	}
 	if st, code, _ := as(t, w.erin).Invitation("accept", wire.InvitationRequest{Token: tok}); st != http.StatusTooManyRequests || code != "rate_limited" {
-		t.Errorf("SECURE: after ten refusals a valid link was taken: %d %s", st, code)
+		t.Errorf("after ten refusals a valid link was taken: %d %s", st, code)
 	}
 	accept(t, w.bob, wire.InvitationRequest{Token: tok})
 }
@@ -1367,10 +1365,10 @@ func (w *shareWorld) expiryEnd(t *testing.T) {
 		early, late := w.exp.notAfter.Sub(d), d.Sub(w.exp.notAfter)
 		t.Logf("MEASURE: bob's view ended %+.1f s from not_after, the control plane stopped", d.Sub(w.exp.notAfter).Seconds())
 		if early > 1500*time.Millisecond || late > 5*time.Second {
-			t.Errorf("SECURE: bob's view ended %+.1f s from its grant's not_after (the control plane down)", d.Sub(w.exp.notAfter).Seconds())
+			t.Errorf("bob's view ended %+.1f s from its grant's not_after (the control plane down)", d.Sub(w.exp.notAfter).Seconds())
 		}
 	case <-time.After(time.Until(w.exp.notAfter.Add(20 * time.Second))):
-		t.Errorf("SECURE: bob's view of TE outlived its grant's not_after by 20 s with the control plane down")
+		t.Errorf("bob's view of TE outlived its grant's not_after by 20 s with the control plane down")
 	}
 }
 
@@ -1383,13 +1381,13 @@ func (w *shareWorld) reauth(t *testing.T) {
 		time.Sleep(d) // the e2e control plane's re-authentication window is 1 minute
 	}
 	if st, code, _ := as(t, w.owner).Confirm(w.guess.ID, Terms(w.shown(t, w.guess.ID))); st != http.StatusUnauthorized || code != "reauth_required" {
-		t.Errorf("SECURE: confirm without a fresh step-up: %d %s", st, code)
+		t.Errorf("confirm without a fresh step-up: %d %s", st, code)
 	}
 	if st, code, _ := as(t, w.owner).Invite(wire.ShareCreateRequest{MachineID: w.a, Resource: w.t1, Role: RoleTypist}); st != http.StatusUnauthorized || code != "reauth_required" {
-		t.Errorf("SECURE: a Can type invitation without a fresh step-up: %d %s", st, code)
+		t.Errorf("a Can type invitation without a fresh step-up: %d %s", st, code)
 	}
 	if st, code, _ := as(t, w.owner).Invite(wire.ShareCreateRequest{MachineID: w.a, Resource: w.t1, Role: RoleViewer, Email: "carol@example.test"}); st != http.StatusUnauthorized || code != "reauth_required" {
-		t.Errorf("SECURE: a Can view invitation by email without a fresh step-up: %d %s", st, code)
+		t.Errorf("a Can view invitation by email without a fresh step-up: %d %s", st, code)
 	}
 	if got, _ := Find(as(t, w.owner).Shares(), w.guess.ID); got.State != "accepted" {
 		t.Errorf("after the refused confirm: %+v", got)

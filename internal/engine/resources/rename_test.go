@@ -365,7 +365,7 @@ func TestConcurrentRenameAndCreate(t *testing.T) {
 	}
 }
 
-// SECURE: a rename needs a grant for exactly that action on exactly that
+// a rename needs a grant for exactly that action on exactly that
 // resource. A grant for terminal.stop (or attach, or app.rename) on the
 // terminal, or for terminal.rename on another terminal, is not_found, and
 // renames nothing.
@@ -381,20 +381,20 @@ func TestRenameNeedsItsOwnGrant(t *testing.T) {
 	} {
 		o := e.apply(g, randomID(), resource.OpTerminalRename, trm(id), renameArgs("x"))
 		if o.State != resource.OpFailed || o.Error.Code != resource.ErrNotFound {
-			t.Fatalf("SECURE: rename under a grant for %v on %v: %+v", g.Scopes[0].Actions, g.Scopes[0].Resource, o)
+			t.Fatalf("rename under a grant for %v on %v: %+v", g.Scopes[0].Actions, g.Scopes[0].Resource, o)
 		}
 	}
 	g := e.grant(trm(id), protocol.ActTerminalRename)
 	g.Principal.Subject = "someone-else"
 	if o := e.apply(g, randomID(), resource.OpTerminalRename, trm(id), renameArgs("x")); o.State != resource.OpFailed || o.Error.Code != resource.ErrNotFound {
-		t.Fatalf("SECURE: rename for another principal: %+v", o)
+		t.Fatalf("rename for another principal: %+v", o)
 	}
 	if e.row(id).Label != "shell" {
-		t.Fatalf("SECURE: renamed to %q", e.row(id).Label)
+		t.Fatalf("renamed to %q", e.row(id).Label)
 	}
 }
 
-// SECURE: through the verifier, an operation permit binds the document's
+// through the verifier, an operation permit binds the document's
 // kind, target and bytes. A rename document under a permit for
 // terminal.stop is refused, as is a stop document under a rename permit,
 // and a rename permit's hash does not cover another label (app.rename
@@ -424,11 +424,11 @@ func TestRenameThroughTheVerifier(t *testing.T) {
 	} {
 		p := ve.permit(t, randomID(), "K", c.act, id, c.permit, 0)
 		if _, err := ve.v.VerifyOperationRequest(p, c.request); err == nil {
-			t.Fatalf("SECURE: %s was accepted", c.name)
+			t.Fatalf("%s was accepted", c.name)
 		}
 	}
 	if e.row(id).Label != "shell" {
-		t.Fatalf("SECURE: renamed to %q", e.row(id).Label)
+		t.Fatalf("renamed to %q", e.row(id).Label)
 	}
 
 	if o := e.op(randomID(), resource.OpTerminalStop, trm(id), `{}`); o.State != resource.OpSucceeded {

@@ -23,7 +23,7 @@ COPY --from=go-build /out/fakehost /usr/local/bin/fakehost
 USER 10001:10001
 CMD ["fakehost"]
 
-# --- the dashboard, built unminified so mutations can name its code ---------
+# --- the dashboard ----------------------------------------------------------
 FROM node:26-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS dash-build
 RUN npm install -g --silent pnpm@10.34.9
 WORKDIR /src/web/dashboard
@@ -34,7 +34,7 @@ COPY internal/control/web ./internal/control/web
 COPY internal/protocol/wire/schema.json ./internal/protocol/wire/schema.json
 COPY web/dashboard ./web/dashboard
 WORKDIR /src/web/dashboard
-RUN LEM_DASHBOARD_MINIFY=0 pnpm exec vite build
+RUN pnpm exec vite build
 
 # --- the fake control plane: no npm packages --------------------------------
 FROM node:26-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS fakecp

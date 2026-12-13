@@ -55,7 +55,7 @@ func (a *appSession) open(t *testing.T, from uint32, n int) int {
 	got := int(a.admitted.Load() - before)
 	for _, r := range a.resets()[resetsBefore:] {
 		if r.Code != BusyCode || r.Message != BusyMessage {
-			t.Fatalf("SECURE: a refused stream says more than busy: %+v", r)
+			t.Fatalf("a refused stream says more than busy: %+v", r)
 		}
 	}
 	return got
@@ -76,16 +76,16 @@ func TestGuestStreamsLeaveTheOwnerHisReserve(t *testing.T) {
 		t.Fatalf("a guest's first 40 streams: %d admitted", n)
 	}
 	if n := a2.open(t, 1, 40); n != GuestPersonMaxStreams-40 {
-		t.Fatalf("SECURE: one guest holds %d streams of one app over two connections, want %d", 40+n, GuestPersonMaxStreams)
+		t.Fatalf("one guest holds %d streams of one app over two connections, want %d", 40+n, GuestPersonMaxStreams)
 	}
 	bob := NewGuestPersonBudget()
 	b1 := openAppSession(t, engine, app, guests, gApp, bob)
 	if n := b1.open(t, 1, 40); n != GuestAppMaxStreams-GuestPersonMaxStreams {
-		t.Fatalf("SECURE: guests hold %d streams of one app, want %d", GuestPersonMaxStreams+n, GuestAppMaxStreams)
+		t.Fatalf("guests hold %d streams of one app, want %d", GuestPersonMaxStreams+n, GuestAppMaxStreams)
 	}
 	owner := openAppSession(t, engine, app)
 	if n := owner.open(t, 1, ResourceMaxStreams-GuestAppMaxStreams); n != ResourceMaxStreams-GuestAppMaxStreams {
-		t.Fatalf("SECURE: with guests at their limit the owner got %d of his %d streams", n, ResourceMaxStreams-GuestAppMaxStreams)
+		t.Fatalf("with guests at their limit the owner got %d of his %d streams", n, ResourceMaxStreams-GuestAppMaxStreams)
 	}
 }
 
@@ -108,11 +108,11 @@ func TestGuestStreamsAcrossAppsLeaveTheOwnerHisReserve(t *testing.T) {
 	}
 	late := openAppSession(t, engine, NewResourceBudget(), guests, NewGuestAppBudget(), NewGuestPersonBudget())
 	if n := late.open(t, 1, 1); n != 0 {
-		t.Fatalf("SECURE: a guest stream past the guests' %d on the engine was admitted", GuestEngineMaxStreams)
+		t.Fatalf("a guest stream past the guests' %d on the engine was admitted", GuestEngineMaxStreams)
 	}
 	owner := openAppSession(t, engine, NewResourceBudget())
 	if n := owner.open(t, 1, 32); n != 32 {
-		t.Fatalf("SECURE: with guests at their engine limit the owner got %d of 32 streams", n)
+		t.Fatalf("with guests at their engine limit the owner got %d of 32 streams", n)
 	}
 	if n, _ := guests.Held(); n != GuestEngineMaxStreams {
 		t.Fatalf("guests hold %d streams", n)
@@ -154,15 +154,15 @@ func TestGuestBytesStopNewGuestStreamsOnly(t *testing.T) {
 		waitFor(t, func() bool { return floor.h.syns.Load() == floor.admitted.Load() })
 	}
 	if _, b := guests.Held(); b > GuestEngineMaxQueuedBytes+GuestEngineMaxStreams*StreamFloorBytes {
-		t.Fatalf("SECURE: guests hold %d bytes", b)
+		t.Fatalf("guests hold %d bytes", b)
 	}
 	late := openAppSession(t, engine, NewResourceBudget(), guests, NewGuestAppBudget(), NewGuestPersonBudget())
 	if n := late.open(t, 1, 1); n != 0 {
-		t.Fatal("SECURE: a new guest stream was admitted with guests holding their bytes")
+		t.Fatal("a new guest stream was admitted with guests holding their bytes")
 	}
 	owner := openAppSession(t, engine, NewResourceBudget())
 	if n := owner.open(t, 1, 4); n != 4 {
-		t.Fatalf("SECURE: guests' bytes refused the owner's new streams: %d of 4", n)
+		t.Fatalf("guests' bytes refused the owner's new streams: %d of 4", n)
 	}
 	_ = held
 }
@@ -178,7 +178,7 @@ func TestGuestBytesOnOneAppLeaveTheOwnersFrames(t *testing.T) {
 	fill(g.s, ids2(1, 16)) // 16 windows, over the app's 16 MiB
 	owner := openAppSession(t, engine, app)
 	if n := owner.open(t, 1, 2); n != 2 {
-		t.Fatalf("SECURE: guests' bytes refused the owner's streams: %d of 2", n)
+		t.Fatalf("guests' bytes refused the owner's streams: %d of 2", n)
 	}
 	fill(owner.s, []uint32{1, 3})
 	waitFor(t, func() bool {
@@ -186,7 +186,7 @@ func TestGuestBytesOnOneAppLeaveTheOwnersFrames(t *testing.T) {
 		return b >= 2*(protocol.InitialStreamWindow-protocol.MaxChunkSize) || len(owner.resets()) > 0
 	})
 	if r := owner.resets(); len(r) != 0 {
-		t.Fatalf("SECURE: the owner's frames were refused with guests filling the app: %+v", r)
+		t.Fatalf("the owner's frames were refused with guests filling the app: %+v", r)
 	}
 	if _, b := app.Held(); b > ResourceMaxQueuedBytes {
 		t.Fatalf("the app holds %d bytes", b)
@@ -202,7 +202,7 @@ func TestGuestLimitsLeaveAReserve(t *testing.T) {
 	if !(GuestAppMaxStreams < ResourceMaxStreams && GuestPersonMaxStreams <= GuestAppMaxStreams &&
 		GuestEngineMaxStreams < EngineMaxStreams && GuestAppMaxQueuedBytes < ResourceMaxQueuedBytes &&
 		GuestEngineMaxQueuedBytes+GuestEngineMaxStreams*StreamFloorBytes < EngineMaxQueuedBytes) {
-		t.Fatal("SECURE: a guest limit leaves the owner no reserve")
+		t.Fatal("a guest limit leaves the owner no reserve")
 	}
 }
 

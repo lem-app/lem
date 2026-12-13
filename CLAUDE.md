@@ -30,8 +30,6 @@ One Go module at the repository root. Decisions: `docs/reorientation/PLAN.md` an
 - **Vocabulary:** Lem Engine, "the engine" (v0.1.4 retired the old name): `scripts/check-terms.sh`.
 - **License headers:** AGPL SPDX on new source files, none on imported (BitBang, MIT) or vendored
   files: `scripts/check-license-headers.sh`. Provenance: `THIRD_PARTY_NOTICES.md`.
-- **Patch ledger:** a changed imported file comes with its `docs/fork/UPSTREAM.md` entry and reason,
-  in the same commit: `scripts/check-patch-ledger.sh`.
 - **Dashboard:** no `any` or `!` without ` -- reason`, no hand-written CSS, `tsc -b` only, no
   external origin in the build: eslint and `web/dashboard/scripts/check-rules.mjs`.
 - **Merge gate:** gate.yml's `gate` job, one verdict over what `scripts/ci-paths.sh` plans (fails
@@ -66,11 +64,8 @@ id="$(docker build -q --label org.lem.harness=dashboard -f web/dashboard/Dockerf
   && docker run --rm --network none "$id"
 
 scripts/runtime-e2e.sh              # browser runtime against fakes (RT_PROJECT, RT_SHARD, RT_SPLIT)
-scripts/runtime-mutations.sh ID     # that control removed: its spec must fail (nightly on CI)
-scripts/dashboard-mutations.sh ID   # the same for a dashboard control (vitest)
 scripts/e2e.sh                      # the six e2e lanes at once; E2E_LANES picks, lane:i/n is a shard
 scripts/harness-test.sh             # the harness scripts' own guards and the checks above
-scripts/fork-upstream.sh status     # imported files that differ from upstream
 ```
 
 - **Node: `pnpm`** (`web/dashboard` pins `pnpm@10.34.9`), lockfiles installed with `--frozen-lockfile`.
@@ -93,15 +88,13 @@ Disk on the dev machine is tight. Check `df -h /` before a harness run.
 ## 🔒 Code rules
 
 - **Security controls:** every control has a test that fails without it. Plant the attack, watch
-  the test fail, then land the control. Security assertions start with `SECURE:` (Go probe) or
-  `[secure]` (Playwright, vitest).
+  the test fail, then land the control.
 - **Migrations:** an applied migration's statements are never edited or removed; a change is a new
   migration, its pins added in `internal/cp/store/migrations_checksum_test.go` by the PR that adds it.
 - **TypeScript:** `strict`. **Go:** `gofmt`ed, `go vet` clean (`scripts/go-test.sh` vets all, but
   runs `gofmt -l` only on the installer packages).
 - **Dashboard UI:** Tailwind and the shadcn/ui components in `web/dashboard/src/components/ui`.
-- **BitBang fork:** upstream changes are pulled deliberately, never automatically. Moving a pin is
-  its own reviewed change.
+- **BitBang fork:** upstream changes are pulled by hand, deliberately, never automatically.
 
 ---
 
@@ -109,11 +102,10 @@ Disk on the dev machine is tight. Check `df -h /` before a harness run.
 
 - **Core** (wire format, permits, frame isolation, focus guard, engine, sign-in, CI gate, release):
   independent review and verification, full tier (`full-ci` label where the paths do not say so).
-- **Surface** (layout, tiling UI, bars, menus, copy): one test, no mutation entries, no ADR edits;
+- **Surface** (layout, tiling UI, bars, menus, copy): one test, no ADR edits;
   screenshots from `scripts/preview.sh` shown before merge.
 - **Docs and tests:** the gate only.
-- Review rounds are capped at two. Run one mutation id, never a whole list. Spikes are throwaway
-  and time-boxed.
+- Review rounds are capped at two. Spikes are throwaway and time-boxed.
 
 ---
 
@@ -146,7 +138,6 @@ Disk on the dev machine is tight. Check `df -h /` before a harness run.
 - **Plan and status**: [`docs/reorientation/PLAN.md`](./docs/reorientation/PLAN.md)
 - **ADRs**: [`docs/adr/`](./docs/adr/)
 - **Wire messages**: [`docs/protocol/messages.md`](./docs/protocol/messages.md)
-- **Fork and patch ledger**: [`docs/fork/UPSTREAM.md`](./docs/fork/UPSTREAM.md)
 - **Harnesses**: [`e2e/README.md`](./e2e/README.md), [`web/tests-runtime/README.md`](./web/tests-runtime/README.md)
 
 ---

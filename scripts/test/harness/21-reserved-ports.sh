@@ -24,13 +24,13 @@
 # relay port as its ephemeral port, which the host firewall lets the relay
 # reach), and an operator's own reservations stay.
 rpm() { (. deploy/bin/lem-common.sh && lem_reserved_ports_merge "$@"); }
-check "SECURE: reserved ports: none yet, the relay range" test "$(rpm "" 49160-49999)" = 49160-49999
-check "SECURE: reserved ports: an operator's own kept, the relay range added" \
+check "reserved ports: none yet, the relay range" test "$(rpm "" 49160-49999)" = 49160-49999
+check "reserved ports: an operator's own kept, the relay range added" \
   test "$(rpm "8080,9000-9100" 49160-49999)" = "8080,9000-9100,49160-49999"
 check "reserved ports: already covered (the kernel merges adjacent spans), unchanged" \
   test "$(rpm "8080,49000-49999" 49160-49999)" = "8080,49000-49999"
-check "SECURE: reserved ports: a partial overlap is not cover, the relay range added" \
+check "reserved ports: a partial overlap is not cover, the relay range added" \
   test "$(rpm "49000-49500" 49160-49999)" = "49000-49500,49160-49999"
-check "SECURE: reserved ports: a single port inside the range is not cover" \
+check "reserved ports: a single port inside the range is not cover" \
   test "$(rpm "49200" 49160-49999)" = "49200,49160-49999"
 check "reserved ports: a malformed relay range refused" bash -c '! (. deploy/bin/lem-common.sh && lem_reserved_ports_merge "" 49160) >/dev/null'

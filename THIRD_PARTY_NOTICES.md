@@ -5,96 +5,17 @@ Lem is licensed under the GNU Affero General Public License v3.0 or later
 software under other licences. This file records where each part came from,
 at which commit, and under which licence.
 
-## 1. BitBang (forked source)
+## 1. BitBang
 
-The Go engine, the Go control plane and the browser runtime started as a fork
-of BitBang. Every file imported from BitBang **keeps its MIT
-licence**. Upstream files carry no per-file licence headers, and Lem does not
-add any to them; their origin is established by this file, the path mapping
-in §1.2 and the per-file mapping printed by `scripts/fork-upstream.sh map`.
-Later Lem changes to those files are recorded in
-[`docs/fork/UPSTREAM.md`](docs/fork/UPSTREAM.md).
-
-| Upstream repository | Commit | Licence | Copyright |
-|---|---|---|---|
-| [richlegrand/bitbang-cli](https://github.com/richlegrand/bitbang-cli) | `4d1610a5d68041298fe20431e04834974aaa0b84` (tag `0.5.4` + 2 commits) | MIT | Copyright (c) 2026 Rich LeGrand |
-| [richlegrand/bitbang-server](https://github.com/richlegrand/bitbang-server) | `dbad2a72e5f661e756140c8d33cc77516e17b0e5` | MIT | Copyright (c) 2026 Rich LeGrand |
-
-The licence texts are kept verbatim as
-`third_party/bitbang/LICENSE.bitbang-cli` and
-`third_party/bitbang/LICENSE.bitbang-server`, and reproduced in §1.3.
-
-### 1.1 What was imported
-
-266 files: 214 from bitbang-cli, 52 from bitbang-server. All Go source and
-tests, the assets the Go code embeds or serves (including the browser runtime
-in `internal/control/web/`), the CLI's Playwright end-to-end suite, and the
-two LICENSE files.
-
-Not imported: repository meta and docs (`README.md`, `SECURITY.md`, `CLI.md`,
-`FAQ.md`, `implementation_notes.md`, `RESUME.md`, `go_port.md`,
-`server_instructions.md`, `.github/`, `.gitignore`), release and install
-tooling (`install.sh`, `run_tests.*`, `version.sh`), README images
-(`assets/`), the server's `deploy/` (bitba.ng branding, deploy scripts) and
-`spikes/`. The two upstream `go.mod`/`go.sum` pairs were merged into the
-root `go.mod`/`go.sum` rather than copied.
-
-### 1.2 Path mapping
-
-| Upstream repository | Upstream path | Lem path |
-|---|---|---|
-| bitbang-cli | `cmd/bitbang/` | `cmd/lem/` |
-| bitbang-cli | `cmd/bitbangbench/` | `cmd/bitbangbench/` |
-| bitbang-cli | `internal/` | `internal/engine/` (`internal/agent/` until the rename of 2026-12-03, see UPSTREAM.md) |
-| bitbang-cli | `tests/` | `tests/` |
-| bitbang-cli | `LICENSE` | `third_party/bitbang/LICENSE.bitbang-cli` |
-| bitbang-server | `bitbang-server/cmd/signaling/` | `cmd/lem-control/` |
-| bitbang-server | `bitbang-server/cmd/plugingen/` | `cmd/plugingen/` |
-| bitbang-server | `bitbang-server/cmd/bitbang-metrics-dump/` | `cmd/bitbang-metrics-dump/` (since removed, see UPSTREAM.md) |
-| bitbang-server | `bitbang-server/internal/` | `internal/control/` |
-| bitbang-server | `bitbang-server/web/` | `internal/control/web/` |
-| bitbang-server | `LICENSE` | `third_party/bitbang/LICENSE.bitbang-server` |
-
-Go import paths moved with the files: `github.com/richlegrand/bitbang-cli/internal/…`
-became `github.com/lem-app/lem/internal/agent/…`, now `…/internal/engine/…`, and
-`bitbang-server-go/internal/…` became `github.com/lem-app/lem/internal/control/…`.
-
-`internal/control/web/favicon.png`, BitBang's logo (a trademark matter, not
-a licence one), was removed with the rest of the upstream control-plane
-surface (`docs/fork/UPSTREAM.md`, `fork: retire the upstream control-plane
-surface`); so were most of the server's imported files. The files still
-imported from bitbang-server are the browser runtime in
-`internal/control/web/`.
-
-### 1.3 Licence texts
-
-#### bitbang-cli (`third_party/bitbang/LICENSE.bitbang-cli`)
-
-```text
-MIT License
-
-Copyright (c) 2026 Rich LeGrand
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
-
-#### bitbang-server (`third_party/bitbang/LICENSE.bitbang-server`)
+Lem is a fork of BitBang, taken from
+[richlegrand/bitbang-cli](https://github.com/richlegrand/bitbang-cli) at commit
+`4d1610a5d68041298fe20431e04834974aaa0b84` and
+[richlegrand/bitbang-server](https://github.com/richlegrand/bitbang-server) at
+commit `dbad2a72e5f661e756140c8d33cc77516e17b0e5`, both under the MIT
+licence below (kept verbatim as `third_party/bitbang/LICENSE.bitbang-cli` and
+`third_party/bitbang/LICENSE.bitbang-server`). Files derived from BitBang
+(listed in `scripts/check-license-headers.sh`) carry this notice and stay
+under this licence.
 
 ```text
 MIT License
@@ -197,12 +118,10 @@ list for each release target when binaries are published.
 
 ## 3. Vendored browser libraries (redistributed)
 
-*Integration (`integration/alpha-slice`): `internal/agent/shellweb`, and
-with it the copy described in this section, was removed as unreachable
-(docs/fork/UPSTREAM.md, "fork: prune the agent packages the host agent no
-longer reaches"). The record of what was vendored, and how it was
-checked, is kept below; the browser runtime's own copy of the same files
-is listed separately.*
+*`internal/agent/shellweb`, and with it the copy described in this section,
+was removed. The record of what was vendored, and how it was checked, is
+kept below; the browser runtime's own copy of the same files is listed
+separately.*
 
 The terminal page (`internal/agent/shellweb/static/index.html`) loads
 xterm.js from the engine itself, not from a CDN. The

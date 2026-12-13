@@ -54,9 +54,9 @@
 # test that connects times out, baseline's included), and any spec named in
 # BOX_REFUSED below. Neither is the merge gate; CI runs runtime-e2e.sh.
 #
-# RT_MUTATE (fakecp/mutations.json) and RT_TERM_RENDERER reach the boxes as
-# they reach runtime-e2e.sh's fakes. Named specs run on WebKit
-# too (RT_ALL_ENGINES=1); with none named, the project's default set.
+# RT_TERM_RENDERER reaches the boxes as it reaches runtime-e2e.sh's fakes.
+# Named specs run on WebKit too (RT_ALL_ENGINES=1); with none named, the
+# project's default set.
 # Output: web/tests-runtime/box-out/<pid>/ (box-<i>/ each box's results and
 # fakes' logs, box-<i>.log its output), or $RT_BOX_OUT; a later run removes
 # the directories of runs that have ended.
@@ -71,9 +71,8 @@ cd "$REPO_ROOT"
 
 # Specs a box cannot run on Chromium and WebKit, as "<file>=<why>". None
 # today: every Chromium spec, and the own-tab-shell specs on WebKit, passed
-# in boxes, and the network-path mutations (relay-only, sw-external-location)
-# are killed in one as on lem-rt. In a box the browser, the fakes and TURN
-# share one address, so a spec that asserts on the path's addresses goes here.
+# in boxes. In a box the browser, the fakes and TURN share one address, so a
+# spec that asserts on the path's addresses goes here.
 BOX_REFUSED=()
 # The default number of boxes: the knee measured on a 128-core host (this
 # script's PR). No test ran slower at 2 x 16 boxes than alone; past 8, a
@@ -175,7 +174,7 @@ rm -f "$IIDFILE"
 lem_after_build
 say "image $IMAGE $IMAGE_ID ($((SECONDS - started)) s)"
 
-envs=(-e "CI=${CI:-}" -e "RT_MUTATE=${RT_MUTATE:-}" -e "RT_DEBUG=${RT_DEBUG:-}" -e "RT_ALL_ENGINES=$all_engines"
+envs=(-e "CI=${CI:-}" -e "RT_DEBUG=${RT_DEBUG:-}" -e "RT_ALL_ENGINES=$all_engines"
   -e "RT_TERM_RENDERER=${RT_TERM_RENDERER:-}")
 pw=(--project="$project" "${grep_args[@]}" "${extra[@]}" "${filters[@]}")
 

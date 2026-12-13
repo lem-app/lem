@@ -256,8 +256,7 @@ test.describe('keyboard paste and copy', () => {
     await page.waitForTimeout(500);
     // The frame has the focus (it was just typed into), so a refusal is its
     // policy's (its allow is clipboard-write alone), not a lack of focus:
-    // with clipboard-read allowed (mutation term-no-clipboard-read) this
-    // very read returns 'before'.
+    // with clipboard-read allowed this very read returns 'before'.
     const read = await f.evaluate(async () => {
       const focused = document.hasFocus();
       try {
