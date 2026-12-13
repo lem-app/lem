@@ -76,7 +76,7 @@ func TestDarwinHostExe(t *testing.T) {
 	t.Logf("procargs2: self %s; a child via a symlink resolved to /bin/sleep; PID 1 refused", got)
 }
 
-// Ancestry (ADR-0008 §6.1, P2.3), live: this process's parent first, and
+// Ancestry, live: this process's parent first, and
 // Detached true only for a process that called setsid and has no pipe on
 // fds 0-2 (children of this test binary, in three shapes).
 func TestDarwinHostAncestry(t *testing.T) {
@@ -105,7 +105,7 @@ func TestDarwinHostAncestry(t *testing.T) {
 		setsid, pipe, want bool
 	}{
 		{true, false, true},   // the re-run: setsid, /dev/null in, a file out
-		{true, true, false},   // setsid, but its stdout a pipe (N1): not outside
+		{true, true, false},   // setsid, but its stdout a pipe: not outside
 		{false, false, false}, // a plain child
 	} {
 		res := filepath.Join(t.TempDir(), "result")

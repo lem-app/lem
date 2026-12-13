@@ -22,7 +22,7 @@ import (
 	"strconv"
 )
 
-// Version is a release version, X.Y.Z or X.Y.Z-rc.N (ADR-0005 §4.2). Its
+// Version is a release version, X.Y.Z or X.Y.Z-rc.N. Its
 // String is also the name of the version directory ~/.local/lib/lem/V/.
 type Version struct {
 	Major, Minor, Patch uint32

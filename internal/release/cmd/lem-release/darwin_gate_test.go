@@ -45,7 +45,7 @@ func darwinTarball(marker string) []byte {
 // change whose behaviour already has tests. TestDarwinGateCLI ties the
 // commands as main runs them to the constant.
 
-// TestDarwinGateCLI (review macos-phase3-1, S1): `lem-release verify` and
+// TestDarwinGateCLI: `lem-release verify` and
 // `lem-release manifest`, as main runs them, use DarwinReleased and nothing
 // else. A release with the darwin tarball (and install.sh saying yes)
 // verifies exactly when the constant says released; one without it (and
@@ -119,7 +119,7 @@ func withFile(t *testing.T, k *releasetest.Key, d, name string, body []byte) {
 	write(t, d, release.SignatureName, k.Sign(b, release.ManifestComment(v)))
 }
 
-// N1 (review macos-phase3-1): verify refuses a manifest listing any file
+// Verify refuses a manifest listing any file
 // outside a release's closed set, in both gate states, though it is signed
 // and hashed; the control-plane tarball is the one optional member.
 func TestVerifyClosedSet(t *testing.T) {
@@ -151,8 +151,7 @@ func TestVerifyClosedSet(t *testing.T) {
 	}
 }
 
-// The compiled half of the darwin gate, closed (review macos-installer-1,
-// N1): lem-release manifest lists a darwin tarball only from a test-key
+// The compiled half of the darwin gate, closed: lem-release manifest lists a darwin tarball only from a test-key
 // build (its lem pins test key A), and lem-release verify, the gate before
 // publication, refuses any manifest that lists one, though correctly signed
 // and hashed.
@@ -196,7 +195,7 @@ func TestDarwinGate(t *testing.T) {
 	}
 }
 
-// The gate open (ADR-0008 phase 3's flip, tested before it): a release
+// The gate open (macOS releases on, tested before they are): a release
 // verifies with the darwin tarball and an install.sh that says yes; it is
 // refused without the tarball (every Mac would be left behind), with a
 // darwin lem that does not pin the key, and with an install.sh that still
@@ -235,8 +234,7 @@ func TestDarwinGateOpen(t *testing.T) {
 	}
 }
 
-// V2 (review macos-installer-1), S1 and N7 (review macos-phase2-1): the
-// install.sh half of the gate has a compiled owner. lem-release verify
+// The install.sh half of the gate has a compiled owner. lem-release verify
 // refuses a release whose install.sh mentions macos_builds anywhere but on
 // the one assignment the gate's state wants and the one guard line, in any
 // form, though it is correctly signed and pins the right key.
@@ -271,11 +269,11 @@ func TestDarwinGateInstallScript(t *testing.T) {
 			"no guard line":         strings.Replace(good, darwinGuardLine+"\n", "", 1),
 			"the guard twice":       strings.Replace(good, darwinGuardLine+"\n", darwinGuardLine+"\n"+darwinGuardLine+"\n", 1),
 			"another guard":         strings.Replace(good, darwinGuardLine, strings.Replace(darwinGuardLine, "= yes ]", "= "+other+" ] && true", 1), 1),
-			// S1 (review macos-phase2-1): the line, then another assignment.
+			// The line, then another assignment.
 			"then " + other:  after("\tmacos_builds=" + other),
 			"then a ${=}":    after("\t: ${macos_builds=" + other + "}"),
 			"the line twice": after(strings.TrimSuffix(set, "\n")),
-			// N7 (review macos-phase2-1): assignments without "macos_builds=".
+			// Assignments without "macos_builds=".
 			"then +=":     after("\tunset macos_builds; macos_builds+=" + other),
 			"then for":    after("\tfor macos_builds in " + other + "; do :; done"),
 			"then read":   after("\tread -r macos_builds <<EOF"),
@@ -291,7 +289,7 @@ func TestDarwinGateInstallScript(t *testing.T) {
 	}
 }
 
-// V3 (review macos-installer-1): the gate's three owners agree, so that
+// The gate's three owners agree, so that
 // phase 3 flips all of them in one reviewed change and none alone:
 // package.sh's DARWIN_IN_RELEASE, the compiled DarwinReleased, and
 // the tree's install.sh, whose one macos_builds line is what verify wants
@@ -302,8 +300,7 @@ func TestDarwinGateOwnersAgree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Every assignment, indented, exported or readonly too (review
-	// macos-phase2-1, N5), not only the one in column 0.
+	// Every assignment, indented, exported or readonly too, not only the one in column 0.
 	assign := regexp.MustCompile(`^\s*((export|readonly|local|declare)\s+)?DARWIN_IN_RELEASE=`)
 	var got []string
 	for _, l := range strings.Split(string(b), "\n") {

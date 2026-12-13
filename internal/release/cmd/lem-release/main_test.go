@@ -102,7 +102,7 @@ func pubFile(t *testing.T, k *releasetest.Key) string {
 	return p
 }
 
-// The verification gate (ADR-0005 §5.4): release-publish.sh and the
+// The verification gate: release-publish.sh and the
 // release workflows publish nothing this refuses.
 func TestVerifyRefusesWhatMustNotBePublished(t *testing.T) {
 	// The Linux release, with the darwin gate closed whatever its compiled
@@ -160,7 +160,7 @@ func TestVerifyRefusesWhatMustNotBePublished(t *testing.T) {
 			t.Errorf("install.sh pinning %s was accepted", name)
 		}
 	}
-	// S-6: what the shipped binaries pin, every architecture, statically.
+	// What the shipped binaries pin, every architecture, statically.
 	for name, pins := range map[string][2]string{
 		"the arm64 lem pins another key":       {k.Public(), other.Public()},
 		"the amd64 lem pins no key":            {"", k.Public()},
@@ -209,7 +209,8 @@ func TestTestKeyALiteral(t *testing.T) {
 	}
 }
 
-// R-13 and the installer's archive check run before anything is signed.
+// The units/ template check and the installer's archive check run before
+// anything is signed.
 func TestManifestChecksTheTarballs(t *testing.T) {
 	units := t.TempDir()
 	tmpl := releasetest.DefaultTemplates()

@@ -26,7 +26,7 @@ import (
 	"fmt"
 )
 
-// The sealed answer of app.discover (ADR-0004 §4.4). Operations travel
+// The sealed answer of app.discover. Operations travel
 // through the control plane, which relays operation.result; the list of a
 // machine's listening ports, their owners and process names is the
 // owner's and must not be readable there. So the dashboard makes a P-256
@@ -55,7 +55,7 @@ import (
 // involved; it serves the dashboard's code, so it could swap the key; and
 // the seal authenticates nothing about the sender, so knowing reply_key
 // (it is in the clear request) it can seal a forged list to the page.
-// That is ADR-0002's "compromised CP: full owner authority" (a CP that
+// A compromised CP has full owner authority anyway (a CP that
 // can mint terminal.create can already run ss -ltnp).
 //
 // A residual: the answer is not padded, so the CP sees its size (roughly

@@ -17,7 +17,7 @@
 
 package release
 
-// pinnedKeys is the production key set {K} (ADR-0005 §5.1): the one key of
+// pinnedKeys is the production key set {K}: the one key of
 // the signing-key ceremony of 2026-11-29, as `minisign -P` prints it.
 // install.sh pins the same key, and lem-release.pub at the repository root
 // is its public file.

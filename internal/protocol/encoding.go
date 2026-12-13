@@ -24,7 +24,7 @@ import (
 	"strings"
 )
 
-// ADR-0002 §5 primitives:
+// Signed-layout primitives:
 //
 //	D(s)     = ASCII(s) || 0x00
 //	str16(s) = u16be(len) || ASCII(s), s matching ^[\x21-\x7e]{1,255}$
@@ -87,7 +87,7 @@ var strictB64 = base64.RawURLEncoding.Strict()
 // ErrBase64 is returned for any input that is not strict unpadded base64url.
 var ErrBase64 = errors.New("protocol: not strict unpadded base64url")
 
-// DecodeBase64URL decodes s as base64url without padding (ADR-0002 §5).
+// DecodeBase64URL decodes s as base64url without padding.
 // It refuses padding, any character outside A-Z a-z 0-9 - _, an impossible
 // length and non-zero trailing bits.
 //
@@ -136,9 +136,9 @@ var originRE = regexp.MustCompile(
 		`[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*` +
 		`(?::(?:[1-9][0-9]{0,4}))?$`)
 
-// ValidateOrigin checks that s is a control-plane origin as ADR-0002 §5
-// requires it in signed messages: the ASCII origin serialization with no
-// trailing slash. Only https is accepted (§7.1 requires TLS to the CP), the
+// ValidateOrigin checks that s is a control-plane origin as signed
+// messages require it: the ASCII origin serialization with no
+// trailing slash. Only https is accepted (the CP is reached over TLS only), the
 // scheme and host must already be lower case, and an explicit :443 is
 // refused because the serialization omits the default port.
 func ValidateOrigin(s string) error {

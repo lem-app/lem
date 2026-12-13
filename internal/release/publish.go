@@ -29,7 +29,7 @@ import (
 // file naming, the install.sh signature and the key install.sh pins. The
 // installer never calls these.
 
-// InstallScriptName is the bootstrap's asset name (ADR-0005 §4.1).
+// InstallScriptName is the bootstrap's asset name.
 const InstallScriptName = "install.sh"
 
 // InstallScriptSignatureName is its signature, for `minisign -Vm install.sh`.
@@ -43,7 +43,7 @@ const installScriptCommentFmt = "lem install.sh v1 %s"
 func InstallScriptComment(v Version) string { return fmt.Sprintf(installScriptCommentFmt, v) }
 
 // ManifestComment is the trusted comment lem-release.txt.minisig must
-// carry (§5.2); the signing ceremony passes it to minisign -t.
+// carry; the signing ceremony passes it to minisign -t.
 func ManifestComment(v Version) string { return fmt.Sprintf(trustedCommentFmt, v) }
 
 // VerifyDetached checks a minisign signature over msg against ks, as the
@@ -76,7 +76,7 @@ func (ks KeySet) Literals() []string {
 	return out
 }
 
-// Encode writes m in the v2 grammar (§5.2), the format lines and the file
+// Encode writes m in the v2 grammar, the format lines and the file
 // lines in the order given. The result is parsed back with ParseManifest
 // and must give m again, so the pipeline can only write what every
 // installer reads.
@@ -118,12 +118,11 @@ var ErrLicenseName = errors.New("release: no allowlisted licence file name for t
 var licenseUnsafe = regexp.MustCompile(`[^a-z0-9._-]`)
 
 // LicenseName is the file name, under licenses/ in every engine tarball, of
-// the licence of the Go module at path (ADR-0005 §6.5; review
-// installer-core-1, A5). FROZEN at v0.1.0, like the allowlist pattern
-// licenses/[a-z0-9][a-z0-9._-]{0,127} it must satisfy: the path is
-// lower-cased, every "/" becomes "_", and any other character outside
-// [a-z0-9._-] becomes "-". "go" is the Go toolchain's own licence (the
-// standard library and runtime linked into every binary). A name that
+// the licence of the Go module at path. FROZEN at v0.1.0, like the
+// allowlist pattern licenses/[a-z0-9][a-z0-9._-]{0,127} it must satisfy:
+// the path is lower-cased, every "/" becomes "_", and any other character
+// outside [a-z0-9._-] becomes "-". "go" is the Go toolchain's own licence
+// (the standard library and runtime linked into every binary). A name that
 // would not match the pattern is refused, never shortened.
 func LicenseName(module string) (string, error) {
 	if module == "" || strings.ContainsAny(module, "\x00\n") {

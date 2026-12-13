@@ -13,14 +13,14 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Command vectorgen writes the ADR-0002 golden vectors:
+// Command vectorgen writes the golden vectors:
 //
-//	protocol/identity-v1-vectors.json  §5 encodings, M_* layouts, strict
+//	protocol/identity-v1-vectors.json  encodings, M_* layouts, strict
 //	                                   Ed25519, SDP grammar, fingerprints,
 //	                                   the browser's offer check
-//	protocol/permit-v1-vectors.json    §8 permits, accept and reject
+//	protocol/permit-v1-vectors.json    permits, accept and reject
 //	protocol/app-discover-v1-vectors.json
-//	                                   ADR-0004 §4.4 app.discover sealed answers
+//	                                   app.discover sealed answers
 //
 // It uses fixed test keys only, so its output is byte-for-byte
 // reproducible; main_test.go fails if the committed files differ from it.
@@ -174,7 +174,7 @@ func b64(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
 func hx(b []byte) string { return hex.EncodeToString(b) }
 
 // ---------------------------------------------------------------------------
-// §5 primitives, written out independently of internal/protocol.
+// Signed-layout primitives, written out independently of internal/protocol.
 
 func dTag(s string) []byte { return append([]byte(s), 0) }
 
@@ -880,7 +880,7 @@ func offerVectors(f *identityFile, permit string) {
 		mk("offer-permit-not-compact", false, "", func(c *caseOffer) { c.Permit = "not a permit" }),
 		mk("offer-bad-origin", false, "trailing slash", func(c *caseOffer) { c.CPOrigin = cpOrigin + "/" }),
 	}
-	// S1 (review 1, T1): a lookalike line carrying an attacker's fingerprint
+	// A lookalike line carrying an attacker's fingerprint
 	// rides along with a genuine HP. Every one must reject.
 	evil := sdpFP(fpOther, true)
 	for _, l := range []struct{ id, line string }{

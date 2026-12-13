@@ -39,10 +39,10 @@ type InstallOptions struct {
 	Force              bool   // --force: replace user-edited units (after a yes)
 }
 
-// Install is `lem install` (ADR-0005 §6.4). Re-running it verifies every
+// Install is `lem install`. Re-running it verifies every
 // recorded file, repairs missing ones, reports changed ones and restarts
 // nothing unchanged; a run that stopped at enrollment resumes there; over
-// an older installed version it is an update (§8).
+// an older installed version it is an update.
 func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
 	if in.Layout.darwin() && opt.EnableLinger {
 		return refuse(ErrNotOnMacOS, "--enable-linger: macOS has no linger. "+noGUILogin,
@@ -103,17 +103,17 @@ func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
 	}
 	engineUnitChanged := false
 	// macOS: whether this run places gg.lem.tmux.plist where there was none,
-	// so that a failed bootstrap takes back only a plist this run placed
-	// (review macos-installer-1, V1), also on a repair or an update.
+	// so that a failed bootstrap takes back only a plist this run placed,
+	// also on a repair or an update.
 	tmuxPlistFresh := false
 	if in.Layout.darwin() {
 		_, err := os.Lstat(filepath.Join(in.Layout.UnitDir(), plistTmux))
 		tmuxPlistFresh = errors.Is(err, os.ErrNotExist)
 	}
 	if cur != "" && cur != v {
-		// Over another installed version this is an update (§8), and then
+		// Over another installed version this is an update, and then
 		// the rest of the install: a run that stopped at enrollment is
-		// resumed with whatever release is newest by then (§6.4, §7).
+		// resumed with whatever release is newest by then.
 		if err := s.update(rel, opt.From, f, updateFlags{
 			allowDowngrade: opt.AllowDowngrade, acceptFormat: opt.AcceptFormatChange, ca: ca, force: force,
 		}); err != nil {
@@ -135,7 +135,7 @@ func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
 			// The socket's directory, made and checked before anything is
 			// placed: on macOS a plist in ~/Library/LaunchAgents is loaded at
 			// the next login whether this run bootstraps it or not, so a
-			// refusal here must leave none (review macos-installer-1, S1).
+			// refusal here must leave none.
 			// launchd creates no directory (RuntimeDirectory= on Linux), and
 			// tmux does not create the parent of -S.
 			err = s.makeRunDir()
@@ -175,14 +175,13 @@ func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
 	}
 	if in.Layout.darwin() && cur == "" {
 		// macOS 26 titles the notification "App Background Activity",
-		// macOS 15 "Background Items Added" (ADR-0008 §6.11; owner's
-		// checks 2026-12-01, F2): the text names both.
+		// macOS 15 "Background Items Added": the text names both.
 		in.say("macOS may now notify you that Lem can run in the background (\"App Background Activity\", or \"Background Items Added\" before macOS 26): Lem's LaunchAgents appear in System Settings > General > Login Items & Extensions as \"tmux\" and, once the machine is enrolled, \"lem\". Turning them off there stops Lem; lem update and lem install leave \"lem\" off.")
 	}
 	if err := in.Systemd.EnableNow(ctx, in.Layout.tmuxUnit()); err != nil {
 		if tmuxPlistFresh {
 			// A placed plist loads at the next login: a run that placed it
-			// and could not start it takes it back (S1, V1). One that was
+			// and could not start it takes it back. One that was
 			// there before this run is left: it is not this run's to remove.
 			s.unplace(plistTmux)
 		}
@@ -269,7 +268,7 @@ func (s *session) putCA(ca []byte) error {
 	return err
 }
 
-// enrollStep is §6.4 step 6: already enrolled, show it and go on (an
+// enrollStep: already enrolled, show it and go on (an
 // existing enrollment always wins over the default; a different --cp was
 // refused by the preflight); --no-enroll stops here; else run the enroll
 // flow to --cp, or to the default control plane (said first, on one line),
@@ -384,15 +383,15 @@ func defaultCPHint(def string) string {
 	return def
 }
 
-// startEngine is §6.4 step 7: enable and start the engine (or restart it if
+// startEngine: enable and start the engine (or restart it if
 // its unit changed), then the health check. A running, unchanged engine on
 // this version is left alone. On macOS this is also where the engine's
-// plist is placed (an enabled LaunchAgent, S2); a fresh install whose
+// plist is placed (an enabled LaunchAgent); a fresh install whose
 // engine does not start or become healthy boots it out and takes the plist
 // back, so that nothing respawns from the next login. "Fresh" is a plist
 // this run placed where there was none: also the enrolled run after a
 // --no-enroll one. An engine whose plist was there and whose job is not
-// loaded is off in Login Items (engineOff, F7): its plist is brought up to
+// loaded is off in Login Items (engineOff): its plist is brought up to
 // date and it is left off, which off reports.
 func (s *session) startEngine(v, tmux string, unitChanged bool) (off bool, err error) {
 	if !s.in.Layout.darwin() {
@@ -469,8 +468,8 @@ func (s *session) startEngineUnit(v string, unitChanged bool) error {
 // over SSH; without a terminal the answer is still no.
 const LingerQuestion = "Keep Lem running when you're not logged in? Recommended for servers (runs loginctl enable-linger)"
 
-// lingerStep is §6.4 step 8: linger only with consent. macOS has no
-// linger: the step says what that means instead (ADR-0008 §6.3), and asks
+// lingerStep: linger only with consent. macOS has no
+// linger: the step says what that means instead, and asks
 // nothing.
 func (s *session) lingerStep(flag bool) error {
 	in := s.in
@@ -506,7 +505,7 @@ func (s *session) lingerStep(flag bool) error {
 }
 
 // adoptBootstrapDirs records as the installer's the directories install.sh
-// made before handing over (ADR-0005 §6.2): ~/.local, ~/.local/lib and
+// made before handing over: ~/.local, ~/.local/lib and
 // the library itself, listed one per line in the marker of its staging
 // directory. Only when from is a marked staging directory directly in the
 // library, and only those exact paths: a line naming anything else is
@@ -564,7 +563,7 @@ func (s *session) removeFromDir(from string) {
 	}
 }
 
-// resume finishes an interrupted update or rollback (§6.7): an update that
+// resume finishes an interrupted update or rollback: an update that
 // had switched current runs the pending health check (restarting the engine
 // on the new version first); one that had not is dropped.
 func (s *session) resume(f *facts) error {

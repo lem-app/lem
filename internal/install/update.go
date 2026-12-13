@@ -42,14 +42,14 @@ type updateFlags struct {
 	ca                                                    []byte
 }
 
-// Update is `lem update` (ADR-0005 §8), entirely in the installed (old)
+// Update is `lem update`, entirely in the installed (old)
 // binary under its lock: verify with its pinned keys, the downgrade rule,
 // the format-change consent, stage V/, render and verify V's units, switch
 // current, place the units, restart the engine, health-check, and roll
 // back automatically on failure.
 //
-// On macOS the sequence is the same through the launchd Systemd (ADR-0008
-// §6.7): the engine's plist is re-rendered (it names V/lem) and placed, and
+// On macOS the sequence is the same through the launchd Systemd: the
+// engine's plist is re-rendered (it names V/lem) and placed, and
 // the engine's "restart" is a bootout, waited for, then a bootstrap; the
 // tmux job is never restarted without --restart-terminals.
 func (in *Installer) Update(ctx context.Context, opt UpdateOptions) error {
@@ -73,8 +73,8 @@ func (in *Installer) Update(ctx context.Context, opt UpdateOptions) error {
 		return in.reRun(ctx, "Restarting the terminal server ends every terminal, this one included.", args)
 	}
 	if fetched {
-		// Preflight and the lock first, then the fetch inside the session
-		// (review installer-release-2, F-1): no download for a machine
+		// Preflight and the lock first, then the fetch inside the session:
+		// no download for a machine
 		// preflight refuses, and no other run's cleanStaging can remove
 		// this run's staging directory while it downloads.
 		f, err := in.preflight(ctx, "")
@@ -183,12 +183,13 @@ func orNone(s string) string {
 }
 
 // formatChanges lists the persisted engine files whose schema differs
-// between the installed release and the new one (§8.3), counting a file
+// between the installed release and the new one, counting a file
 // as present when it exists, cannot be read, or the machine is enrolled:
 // an enrolled engine writes every file it owns on its first start, inside
 // the health window, so a state.json absent now is written in the new
-// schema before the rollback's floor reads it (review installer-core-2,
-// F-1). A machine never enrolled has none of them, so a first install (or
+// schema before the rollback's floor reads it. A machine never enrolled has
+// none of
+// them, so a first install (or
 // one resumed with a newer release) needs no consent. install.json is not
 // among them: the old binary, which runs the whole update and its
 // rollback, writes it itself.
@@ -209,7 +210,7 @@ func (in *Installer) formatChanges(old, new *release.Manifest) []string {
 	return out
 }
 
-// update moves the installation from current to rel (§8.4's sequence).
+// update moves the installation from current to rel.
 func (s *session) update(rel *release.Release, from string, f *facts, fl updateFlags) error {
 	in := s.in
 	cur, err := s.versionLink(currentLink)
@@ -357,7 +358,7 @@ func (s *session) update(rel *release.Release, from string, f *facts, fl updateF
 }
 
 // finishUpdate places the new units, restarts the engine and checks health;
-// on failure it rolls back (§8.4). It also finishes an interrupted update.
+// on failure it rolls back. It also finishes an interrupted update.
 func (s *session) finishUpdate(f *facts, restartTerminals, force bool) error {
 	in := s.in
 	p := s.rec.Pending
@@ -396,17 +397,17 @@ func (s *session) finishUpdate(f *facts, restartTerminals, force bool) error {
 	enabled := u.UnitFileState == "enabled" || u.ActiveState == "active" || u.ActiveState == "failed" || u.ActiveState == "activating" || legacyOn
 	if in.Layout.darwin() {
 		// On macOS a placed engine plist is the enabled engine (it is placed
-		// only once the machine is enrolled, S2), and placeUnits has just
+		// only once the machine is enrolled), and placeUnits has just
 		// re-rendered it to name p.To's lem. launchd's "restart" is a
 		// bootout, waited for, then a bootstrap that reads it. An engine
 		// turned off in Login Items (p.EngineOff, read before this run
-		// touched the job) is left off, with the plist updated (F7).
+		// touched the job) is left off, with the plist updated.
 		enabled = s.enginePlistPlaced()
 	}
 	off := enabled && p.EngineOff
 	if enabled && !off {
 		// Start limits apply to manual starts too: an old engine that hit
-		// its limit would make the restart onto the fix fail (S-2).
+		// its limit would make the restart onto the fix fail.
 		_ = in.Systemd.ResetFailed(s.ctx, engineUnit)
 		s.engineStarting()
 		start := in.Systemd.Restart
@@ -452,7 +453,7 @@ func (s *session) finishUpdate(f *facts, restartTerminals, force bool) error {
 	}
 	in.say("updated from %s to %s", p.From, p.To)
 	if off {
-		// Off in Login Items (F7): the user's choice stands. The plist
+		// Off in Login Items: the user's choice stands. The plist
 		// names p.To's lem, which is what runs once it is turned on.
 		s.darwinEngineOff(p.To)
 	}
@@ -517,18 +518,18 @@ func reasonOf(err error) string {
 	return err.Error()
 }
 
-// rollback is §8.4's rollback sequence, in this (old) binary: stop the
+// rollback is the rollback sequence, in this (old) binary: stop the
 // engine, so nothing migrates a file after the next step; check the floor
 // on the files now on disk; mark the failed version and switch back;
 // re-render the previous version's own templates over the files the update
 // wrote; reset-failed, start and health-check the rollback too.
 //
-// On macOS (ADR-0008 §6.7) the same five steps: (1) bootout gg.lem.engine,
+// On macOS the same five steps: (1) bootout gg.lem.engine,
 // waited for; (2) the floor; (3) mark V failed, switch current back; (4)
 // re-render the previous version's plist, which names its own lem; (5)
 // bootstrap and health-check. With no engine plist placed (never enrolled)
 // there is no engine to start, as there was none to restart; nor with the
-// engine off in Login Items when the operation began (pending.EngineOff, F7).
+// engine off in Login Items when the operation began (pending.EngineOff).
 // Only a --rollback can be both off and here: a failed update rolls back
 // only an engine it started.
 func (s *session) rollback(f *facts, reason string, manual bool) error {
@@ -659,8 +660,8 @@ func (s *session) rollback(f *facts, reason string, manual bool) error {
 	return refuse(ErrUnhealthy, s.rec.Result, fmt.Sprintf("version %s is kept in %s for diagnosis", failed, s.lib.join(failed)))
 }
 
-// floor is the rollback floor, read from disk after the engine is stopped
-// (§8.3): a target whose manifest does not read the schema of a persisted
+// floor is the rollback floor, read from disk after the engine is stopped:
+// a target whose manifest does not read the schema of a persisted
 // file now on disk is refused, and so is a persisted file that exists but
 // cannot be read (fail closed). Unknown kinds are not this binary's
 // business.
@@ -680,7 +681,7 @@ func (s *session) floor(target string) error {
 // is its `format <kind>` line or, if larger, its `format <kind>reads` line
 // (release.Manifest.Reads): an engine that shares writes state.json
 // schema 2 while its manifest declares `format state 1` and `format
-// statereads 2` (ADR-0010 §16 item 10), so a rollback onto it, or from one
+// statereads 2`, so a rollback onto it, or from one
 // sharing release to another, reads a shared state; one onto a release
 // from before sharing (v0.1.6 and older: no statereads line) does not.
 func (s *session) readsDisk(kind error, m *release.Manifest, what string) error {
@@ -705,7 +706,7 @@ func (s *session) readsDisk(kind error, m *release.Manifest, what string) error 
 
 // rollbackCmd is `lem update --rollback`: previous, after re-checking its
 // stored files against their recorded hashes (not the signature: its key
-// may no longer be trusted, §8.1).
+// may no longer be trusted).
 func (in *Installer) rollbackCmd(ctx context.Context) error {
 	f, err := in.preflight(ctx, "")
 	if err != nil {

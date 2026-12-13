@@ -26,8 +26,8 @@ import (
 	"github.com/lem-app/lem/internal/release/releasetest"
 )
 
-// The licence naming function is frozen with the allowlist (review
-// installer-core-1, A5): these names are what every v0.1.0 updater
+// The licence naming function is frozen with the allowlist: these
+// names are what every v0.1.0 updater
 // accepts, so a change here is a change of the frozen contract.
 func TestLicenseNameIsFrozen(t *testing.T) {
 	long := "github.com/x/" + strings.Repeat("y", 100)
@@ -146,10 +146,9 @@ func TestInstallScriptKey(t *testing.T) {
 	}
 }
 
-// install.sh pins exactly the production key set (ADR-0005 §5.1: "K is
-// pinned in internal/release/keys.go and install.sh"): since the key
-// ceremony of 2026-11-29, the same single key. The release build checks the
-// same on the binary it ships.
+// install.sh pins exactly the production key set, as keys.go does: since
+// the key ceremony of 2026-11-29, the same single key. The release build
+// checks the same on the binary it ships.
 func TestInstallScriptPinsTheProductionKey(t *testing.T) {
 	script, err := os.ReadFile("../../install.sh")
 	if err != nil {

@@ -229,7 +229,7 @@ func TestDNS(t *testing.T) {
 	}
 }
 
-// The frames on another domain (ADR-0013 §7.1): a static zone whose
+// The frames on another domain: a static zone whose
 // _acme-challenge is a CNAME into the API's zone. A TXT query of the alias
 // gets the CNAME and the TXT record the API wrote at its target, as a
 // resolver answers (pebble's validation); a CNAME query gets the CNAME alone

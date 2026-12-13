@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# Generates internal/release/testdata/minisign/ with the real minisign
-# (ADR-0005 §11.2): two TEST keys and signatures over manifest.txt. Nothing
+# Generates internal/release/testdata/minisign/ with the real minisign:
+# two TEST keys and signatures over manifest.txt. Nothing
 # here is a production key. Regenerate deliberately, never to make a red
 # test green. To re-sign with the committed keys (v0.1.4 did, for the
 # grammar v2 manifest), copy test-{a,b}.{key,pub} beside gen.sh first and

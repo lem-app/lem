@@ -22,13 +22,13 @@ import (
 
 // RelayFallbackAfter is how long an end of a relay-only connection waits
 // for a relay candidate over UDP before it gathers over TCP and TLS
-// instead (ADR-0015 §7.7). A UDP allocation takes two round trips to the
+// instead. A UDP allocation takes two round trips to the
 // relay; this leaves room for a few retransmissions. The browser's
 // resource frame waits as long (lem-frame.js RELAY_FALLBACK_MS).
 const RelayFallbackAfter = 2 * time.Second
 
 // RelayTiers splits a relay-only connection's ICE servers in the order an
-// end gathers on them (ADR-0015 §7.7): first the turn: URLs over UDP, then,
+// end gathers on them: first the turn: URLs over UDP, then,
 // only if they gave no relay candidate within RelayFallbackAfter, the
 // turn:?transport=tcp and turns: ones. coturn's user-quota counts every
 // allocation, and an end allocates once per TURN URL it is given, so

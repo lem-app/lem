@@ -24,7 +24,7 @@ import (
 )
 
 // AppDiscovery is app.discover's answer (schema type app_discovery), the
-// plaintext the engine seals into operation.result sealed (ADR-0004 §4.4).
+// plaintext the engine seals into operation.result sealed.
 type AppDiscovery struct {
 	V         int                  `json:"v"`
 	Listeners []DiscoveredListener `json:"listeners"`

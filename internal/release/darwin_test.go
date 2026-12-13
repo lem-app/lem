@@ -26,7 +26,7 @@ import (
 	. "github.com/lem-app/lem/internal/release/releasetest"
 )
 
-// ADR-0008 §4.4: the darwin tarball's name, darwin/arm64 only.
+// The darwin tarball's name, darwin/arm64 only.
 func TestTarballNameFor(t *testing.T) {
 	v, _ := release.ParseVersion("0.2.0")
 	for _, c := range []struct{ goos, arch, want string }{
@@ -95,7 +95,7 @@ func openDarwin(t *testing.T, tgz []byte) (*release.Archive, error) {
 	return release.OpenArchiveFor(f, "darwin", "arm64")
 }
 
-// The darwin allowlist (ADR-0008 §4.4): the two plists in place of the
+// The darwin allowlist: the two plists in place of the
 // two systemd units, a Mach-O arm64 executable in place of an ELF one; the
 // Linux set is untouched by it, both ways.
 func TestDarwinArchive(t *testing.T) {

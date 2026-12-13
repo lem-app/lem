@@ -44,7 +44,7 @@ var goldenValues = plistValues{
 	EngineLog: "/Users/u & co/.local/state/lem/engine.log",
 }
 
-// ADR-0008 §6.2, R-13's darwin case: the real templates render to the
+// The real templates render to the
 // golden files (testdata/plist), byte for byte, and what they render
 // decodes with the engine's three variables and the versioned binary.
 func TestPlistGolden(t *testing.T) {
@@ -77,7 +77,7 @@ func TestPlistGolden(t *testing.T) {
 		t.Fatalf("tmux ProgramArguments %q", args)
 	}
 	// The engine reads LEM_TMUX_BIN, LEM_TMUX_SOCK and LEM_LOG_FILE and nothing
-	// else of launchd's (the runtime half, ADR-0008 §15): all three present.
+	// else of launchd's (the runtime half): all three present.
 	a := string(readTemplate(t, plistEngine))
 	for _, k := range []string{"<key>LEM_TMUX_BIN</key><string>@TMUX_BIN@</string>", "<key>LEM_TMUX_SOCK</key><string>@TMUX_SOCK@</string>",
 		"<key>LEM_LOG_FILE</key><string>@ENGINE_LOG@</string>", "<string>@LEM_BIN@</string><string>engine</string><string>run</string>"} {
@@ -188,7 +188,7 @@ func TestCheckPlist(t *testing.T) {
 }
 
 func TestProcargs2(t *testing.T) {
-	// argc 4, the exec path, padding NULs, then argv (ADR-0008 §6.1, S1).
+	// argc 4, the exec path, padding NULs, then argv.
 	b := append([]byte{4, 0, 0, 0}, []byte("/Users/runner/.local/lib/lem/0.2.0/lem\x00\x00\x00\x00/Users/runner/.local/lib/lem/0.2.0/lem\x00engine\x00run\x00")...)
 	if p, err := parseProcargs2(b); err != nil || p != "/Users/runner/.local/lib/lem/0.2.0/lem" {
 		t.Fatalf("%q %v", p, err)

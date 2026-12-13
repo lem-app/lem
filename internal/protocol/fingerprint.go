@@ -37,7 +37,7 @@ func (f Fingerprint) X5tS256() string { return EncodeBase64URL(f[:]) }
 // Equal compares in constant time.
 func (f Fingerprint) Equal(g Fingerprint) bool { return subtle.ConstantTimeCompare(f[:], g[:]) == 1 }
 
-// ErrSDPFingerprint is returned for every SDP the §5 grammar rejects.
+// ErrSDPFingerprint is returned for every SDP the fingerprint grammar rejects.
 var ErrSDPFingerprint = errors.New("protocol: SDP fingerprint rejected")
 
 const (
@@ -46,7 +46,7 @@ const (
 	sdpFPHexLen = 32*3 - 1 // HH(:HH){31}
 )
 
-// ParseSDPFingerprint applies the ADR-0002 §5 grammar to a whole SDP:
+// ParseSDPFingerprint applies the fingerprint grammar to a whole SDP:
 //
 //  1. split on LF and strip one trailing CR from each line; any other CR
 //     rejects the SDP;
@@ -116,8 +116,7 @@ func fingerprintLike(line string) bool {
 }
 
 // parseFingerprintValue parses "<hash> <hex>". The hex digits must be all
-// upper case or all lower case: ADR-0002 §5 says "in either case", and a
-// mixed-case value is in neither (see the implementation notes).
+// upper case or all lower case: a mixed-case value is in neither case.
 func parseFingerprintValue(s string) (Fingerprint, bool) {
 	var fp Fingerprint
 	if len(s) != len(sdpFPHash)+1+sdpFPHexLen {
@@ -181,7 +180,7 @@ func asciiLower(c byte) byte {
 
 var humanB32 = base32.StdEncoding.WithPadding(base32.NoPadding)
 
-// HumanFingerprint is the key fingerprint shown to people (§5): the first
+// HumanFingerprint is the key fingerprint shown to people: the first
 // 20 characters of the unpadded upper-case RFC 4648 base32 of
 // SHA-256(raw public key), as XXXX-XXXX-XXXX-XXXX-XXXX.
 func HumanFingerprint(pub []byte) (string, error) {

@@ -28,7 +28,7 @@ import (
 
 // dir is an open directory. Every operation on a name inside it is
 // relative to the descriptor and never follows a symlink in that last
-// component (ADR-0005 §6.6, §6.8): a symlink planted where the installer
+// component: a symlink planted where the installer
 // expects its own file is refused, not followed.
 type dir struct {
 	f    *os.File
@@ -126,7 +126,7 @@ func notRegular(path string, err error) error {
 // following a symlink, exclusively, after any leftover is unlinked;
 // fchmod), fsync, rename over name, fsync
 // the directory. The temporary name is fixed so that an interrupted run's
-// leftover is a computable path (§6.7, §6.8).
+// leftover is a computable path.
 func (d *dir) writeAtomic(name string, data []byte, mode os.FileMode) error {
 	tmp := tmpName(name)
 	// A leftover under the temporary name is unlinked, never opened: if it

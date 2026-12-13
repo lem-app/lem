@@ -20,7 +20,7 @@ import (
 	"strings"
 )
 
-// UserCodeAlphabet is RFC 8628 §6.1's consonants (ADR-0002 §6).
+// UserCodeAlphabet is RFC 8628 §6.1's consonants.
 const UserCodeAlphabet = "BCDFGHJKLMNPQRSTVWXZ"
 
 // ErrUserCode is returned for input that is not a user code.

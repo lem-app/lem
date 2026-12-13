@@ -15,7 +15,7 @@
 
 package release
 
-// The pinned key set (ADR-0005 §5.1, R-11). Which keys a binary trusts is
+// The pinned key set. Which keys a binary trusts is
 // decided when it is compiled, by the build tag lem_testkeys alone:
 //
 //   - without it (every release build): pinnedKeys in keys_production.go;

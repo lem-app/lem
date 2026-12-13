@@ -49,7 +49,7 @@ func plant(t *testing.T, path, content string) {
 	}
 }
 
-// I-04: uninstall deletes only the computed set ∩ install.json ∩ ours.
+// Uninstall deletes only the computed set ∩ install.json ∩ ours.
 // Canaries in and around the installer's directories, a modified unit, a
 // foreign ~/.local/bin/lem, and an install.json edited to list
 // ~/.ssh/authorized_keys with its true hash all survive; the state
@@ -116,7 +116,7 @@ func TestUninstallDeletesOnlyWhatItComputes(t *testing.T) {
 	}
 }
 
-// I-04: with nothing planted, everything the installer made goes, and the
+// With nothing planted, everything the installer made goes, and the
 // directories it made (only those) are removed.
 func TestUninstallRemovesItsOwn(t *testing.T) {
 	m := installtest.NewMachine(t)
@@ -144,7 +144,7 @@ func TestUninstallRemovesItsOwn(t *testing.T) {
 }
 
 // install.sh makes ~/.local, ~/.local/lib and the library before it hands
-// over, and lists them in its staging marker (§6.2). lem install records
+// over, and lists them in its staging marker. lem install records
 // exactly those as the installer's, so uninstall removes them once empty;
 // a marker line naming another directory (here an empty ~/.config the user
 // had, which uninstall leaves empty) is ignored and the directory kept.
@@ -201,7 +201,7 @@ func TestUninstallRemovesTheDirectoriesInstallShMade(t *testing.T) {
 	}
 }
 
-// I-04: a foreign ~/.local/bin/lem (the Lem editor's, say) survives, and a
+// A foreign ~/.local/bin/lem (the Lem editor's, say) survives, and a
 // symlink there into somewhere other than the library does too.
 func TestUninstallKeepsAForeignLem(t *testing.T) {
 	for name, mk := range map[string]func(p string) error{
@@ -228,7 +228,7 @@ func TestUninstallKeepsAForeignLem(t *testing.T) {
 	}
 }
 
-// I-04: ~/.local/lib/lem replaced by a symlink refuses, and nothing is
+// ~/.local/lib/lem replaced by a symlink refuses, and nothing is
 // deleted where it points.
 func TestUninstallRefusesASymlinkedLibrary(t *testing.T) {
 	m := installed(t, "0.1.0")
@@ -299,7 +299,7 @@ func TestPurgeStateRenames(t *testing.T) {
 	}
 }
 
-// I-05: linger only with consent; a refusal prints the sudo command;
+// Linger only with consent; a refusal prints the sudo command;
 // uninstall disables only what this installer enabled.
 func TestLingerConsent(t *testing.T) {
 	m := installtest.NewMachine(t)
@@ -330,7 +330,7 @@ func TestLingerConsent(t *testing.T) {
 	}
 
 	// The question's default is yes: Enter on a terminal enables linger;
-	// without a terminal nothing is assumed (I-05).
+	// without a terminal nothing is assumed.
 	m5 := installtest.NewMachine(t)
 	m5.Prompt.Tty = true
 	if err := m5.Installer().Install(ctx, install.InstallOptions{From: m5.Release(spec("0.1.0")), CP: cp}); err != nil {
@@ -378,7 +378,7 @@ func TestLingerConsent(t *testing.T) {
 	}
 }
 
-// I-13: typed inside a Lem terminal, uninstall and update
+// Typed inside a Lem terminal, uninstall and update
 // --restart-terminals ask here, then continue in a transient unit; this
 // process removes nothing.
 func TestInsideLemReRunsInATransientUnit(t *testing.T) {
@@ -425,7 +425,7 @@ func caPEM(t *testing.T) []byte {
 	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
 }
 
-// S-6, I-14's installer half: --ca-file is copied to
+// --ca-file is copied to
 // $XDG_CONFIG_HOME/lem/ca.pem (0600); a file that is not PEM is refused
 // before anything changes; a ca.pem the installer did not write is refused,
 // not replaced; uninstall removes only the one it wrote.
@@ -476,7 +476,7 @@ func TestCAFile(t *testing.T) {
 	}
 }
 
-// S-7: a recorded directory inside the library is reached without
+// A recorded directory inside the library is reached without
 // following symlinks. A hostile install.json naming Lib/x/y/z, with Lib/x a
 // symlink to a directory outside (opening the parent Lib/x/y by path
 // would follow it), removes nothing there, not even an empty
