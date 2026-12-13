@@ -80,7 +80,7 @@ describe('encode and decode', () => {
       expect(encode(decode(v.state)), v.id).toEqual(v.state);
   });
 
-  it('[secure] decode is total: any state the schema takes decodes, whatever rule it breaks', () => {
+  it('decode is total: any state the schema takes decodes, whatever rule it breaks', () => {
     for (const v of vectors()) expect(() => decode(v.state), v.id).not.toThrow();
     let n = 0;
     for (let seed = 1; seed <= 500; seed++) {

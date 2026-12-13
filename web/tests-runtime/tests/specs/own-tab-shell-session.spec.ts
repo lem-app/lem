@@ -24,7 +24,7 @@
 // no Web Locks, another resource's me).
 
 import { expect, test, type Frame, type Page, type Request } from '@playwright/test';
-import { D, RES, SECURE, U1, cpState, originOf, plant, setGlobalHooks, signIn, type Res } from '../lib/rt.ts';
+import { D, RES, U1, cpState, originOf, plant, setGlobalHooks, signIn, type Res } from '../lib/rt.ts';
 import { confirm, hostOf, live, shellAt, tabRt as rt, tabState, watchRequests } from '../lib/tab-shell.ts';
 
 test.beforeEach(async () => {
@@ -61,9 +61,9 @@ test('a code that lands where no open started is burnt at once, and opens nothin
   await expect(p.getByTestId('tab-used')).toBeVisible();
   expect(new URL(p.url()).hash).toBe('');
   const st = await tabState();
-  expect(st.exchanges, `${SECURE} the code was not burnt`).toEqual([expect.objectContaining({ proof: false, ok: false, why: 'no_record' })]);
-  expect(st.rows, `${SECURE} a tab session was made`).toEqual([]);
-  expect(labelRequests(reqs), `${SECURE} a frame was loaded`).toEqual([]);
+  expect(st.exchanges, 'the code was not burnt').toEqual([expect.objectContaining({ proof: false, ok: false, why: 'no_record' })]);
+  expect(st.rows, 'a tab session was made').toEqual([]);
+  expect(labelRequests(reqs), 'a frame was loaded').toEqual([]);
   // Open again starts a fresh open of the user's own.
   await p.getByRole('button', { name: 'Open again' }).click();
   await confirm(p);
@@ -89,14 +89,14 @@ test("a code bound to another open, under this window's open ID, is refused; a d
   await p.goto(`https://${host}/__lem/tab/land#i=${i}&c=${code}`);
   await expect(p.getByTestId('tab-used')).toBeVisible();
   let st = await tabState();
-  expect(st.exchanges.at(-1), `${SECURE} a code bound to another open was taken`).toEqual(expect.objectContaining({ proof: true, ok: false, why: 'binding' }));
-  expect(st.rows, `${SECURE} a tab session was made from another open's code`).toEqual([]);
+  expect(st.exchanges.at(-1), 'a code bound to another open was taken').toEqual(expect.objectContaining({ proof: true, ok: false, why: 'binding' }));
+  expect(st.rows, "a tab session was made from another open's code").toEqual([]);
   // A doubled member: the fragment is not the CP's, the code is burnt.
   const second = (await (await rt('mint', { host, binding: b64(32), open_id: b64(16) })).json()) as { code: string };
   await p.goto(`https://${host}/__lem/tab/land#i=${b64(16)}&i=${b64(16)}&c=${second.code}`);
   await expect(p.getByTestId('tab-used')).toBeVisible();
   st = await tabState();
-  expect(st.exchanges.at(-1), `${SECURE} a malformed landing was not burnt`).toEqual(expect.objectContaining({ proof: false, why: 'no_record' }));
+  expect(st.exchanges.at(-1), 'a malformed landing was not burnt').toEqual(expect.objectContaining({ proof: false, why: 'no_record' }));
 });
 
 test("the shell takes no message from another window, and a frame reaches none of the shell's state", async ({ page, context }) => {
@@ -124,9 +124,9 @@ test("the shell takes no message from another window, and a frame reaches none o
     out.push(names.includes('lem-tab') ? 'lem-tab seen' : 'no lem-tab');
     return out;
   }, cid);
-  expect(got, `${SECURE} the app reached the shell's document, storage or key store`).toEqual(['document refused', 'storage refused', 'no lem-tab']);
+  expect(got, "the app reached the shell's document, storage or key store").toEqual(['document refused', 'storage refused', 'no lem-tab']);
   await p.waitForTimeout(1000);
-  await expect(p.getByTestId('tab-status'), `${SECURE} the shell took a state message from another window`).toHaveAttribute('data-status', 'open');
+  await expect(p.getByTestId('tab-status'), 'the shell took a state message from another window').toHaveAttribute('data-status', 'open');
 });
 
 test('an open in another window re-keys the tab session; a superseded key opens again and never clears', async ({ page, context }) => {
@@ -169,8 +169,8 @@ test('an open in another window re-keys the tab session; a superseded key opens 
   await confirm(p1);
   await live(p1);
   expect((await tabState()).rows[0]?.keys).toBe(3);
-  expect(clearsOf(reqs), `${SECURE} a re-key cleared the app`).toEqual([]);
-  expect(await canaries(await appContent(p1, RES.a1)), `${SECURE} a re-key lost the app's data`).toContain('canary-ts07');
+  expect(clearsOf(reqs), 'a re-key cleared the app').toEqual([]);
+  expect(await canaries(await appContent(p1, RES.a1)), "a re-key lost the app's data").toContain('canary-ts07');
 });
 
 test('signed out, the tab clears the app before it says so; expired keeps it', async ({ page, context }) => {
@@ -183,21 +183,21 @@ test('signed out, the tab clears the app before it says so; expired keeps it', a
   await rt('end', { state: 'expired' });
   await expect(p.getByTestId('tab-ended')).toHaveAttribute('data-end', 'expired');
   await expect(p.getByTestId('tab-ended')).toHaveText('Your Lem session ended');
-  expect(clearsOf(reqs), `${SECURE} an expiry cleared the app`).toEqual([]);
+  expect(clearsOf(reqs), 'an expiry cleared the app').toEqual([]);
   await p.getByRole('button', { name: 'Sign in' }).click();
   await confirm(p);
   await live(p);
-  expect(await canaries(await appContent(p, RES.a1)), `${SECURE} an expiry lost the app's data`).toContain('canary-ts08');
+  expect(await canaries(await appContent(p, RES.a1)), "an expiry lost the app's data").toContain('canary-ts08');
   // Signed out: cleared, then said.
   expect((await page.request.post(`${D}/auth/logout`, { headers: { Origin: D } })).status()).toBe(204);
   await expect(p.getByTestId('tab-ended')).toHaveAttribute('data-end', 'signed_out', { timeout: 20_000 });
   await expect(p.getByTestId('tab-ended')).toHaveText('Signed out of Lem');
-  expect(clearsOf(reqs).length, `${SECURE} a sign-out did not clear the app`).toBeGreaterThan(0);
+  expect(clearsOf(reqs).length, 'a sign-out did not clear the app').toBeGreaterThan(0);
   await signIn(page);
   await p.getByRole('button', { name: 'Sign in' }).click();
   await confirm(p);
   await live(p);
-  expect(await canaries(await appContent(p, RES.a1)), `${SECURE} the app kept its data past a sign-out`).toEqual([]);
+  expect(await canaries(await appContent(p, RES.a1)), 'the app kept its data past a sign-out').toEqual([]);
 });
 
 test('a key no tab session holds clears, and the tab opens again', async ({ page, context }) => {
@@ -208,11 +208,11 @@ test('a key no tab session holds clears, and the tab opens again', async ({ page
   await plant(await appContent(p, RES.a1), 'ts09');
   await rt('forget');
   await expect(p.getByTestId('tab-ended')).toHaveAttribute('data-end', 'unknown', { timeout: 20_000 });
-  expect(clearsOf(reqs).length, `${SECURE} an unknown key did not clear the app`).toBeGreaterThan(0);
+  expect(clearsOf(reqs).length, 'an unknown key did not clear the app').toBeGreaterThan(0);
   await p.getByRole('button', { name: 'Open again' }).click();
   await confirm(p);
   await live(p);
-  expect(await canaries(await appContent(p, RES.a1)), `${SECURE} the app kept its data past an unknown key`).toEqual([]);
+  expect(await canaries(await appContent(p, RES.a1)), 'the app kept its data past an unknown key').toEqual([]);
 });
 
 test('a browser without Web Locks is refused plainly, and asks nothing', async ({ page, context }) => {
@@ -221,9 +221,9 @@ test('a browser without Web Locks is refused plainly, and asks nothing', async (
     if (location.hostname.startsWith('t')) Object.defineProperty(Navigator.prototype, 'locks', { get: () => undefined, configurable: true });
   });
   const p = await shellAt(context, RES.a1, '/__lem/tab/start', U1, false);
-  await expect(p.getByTestId('tab-refused'), `${SECURE} the shell ran without Web Locks`).toContainText("can't open Lem in its own tab");
+  await expect(p.getByTestId('tab-refused'), 'the shell ran without Web Locks').toContainText("can't open Lem in its own tab");
   expect(new URL(p.url()).pathname).toBe('/');
-  expect((await tabState()).requests, `${SECURE} the refused shell asked the tab API`).toEqual([]);
+  expect((await tabState()).requests, 'the refused shell asked the tab API').toEqual([]);
 });
 
 test("a tab session that names another resource is refused: the frame is only ever this host's own", async ({ page, context }) => {
@@ -233,12 +233,12 @@ test("a tab session that names another resource is refused: the frame is only ev
   // user and machine: another core than this host's.
   await rt('me-lie', { machine: RES.a2.machine, resource: RES.a2.id });
   const p = await shellAt(context, RES.a1);
-  await expect(p.getByTestId('tab-failed'), `${SECURE} the shell took another resource's me`).toHaveText(
+  await expect(p.getByTestId('tab-failed'), "the shell took another resource's me").toHaveText(
     "This tab doesn't match what it was opened for. Open it again from Workspaces.",
     { timeout: 30_000 },
   );
   await p.waitForTimeout(1000);
-  expect(labelRequests(reqs), `${SECURE} a frame was loaded for another resource`).toEqual([]);
+  expect(labelRequests(reqs), 'a frame was loaded for another resource').toEqual([]);
   await expect(p.locator('iframe')).toHaveCount(0);
 });
 
@@ -255,13 +255,13 @@ test('own tabs switched off and on again: a 404 clears nothing, the tab says so 
   // never make for a 404).
   const failed = p.getByTestId('tab-failed');
   await expect.poll(async () => clearsOf(reqs).length > 0 || (await failed.isVisible()), { timeout: 30_000 }).toBe(true);
-  expect(clearsOf(reqs), `${SECURE} a 404 from the tab API cleared the app`).toEqual([]);
+  expect(clearsOf(reqs), 'a 404 from the tab API cleared the app').toEqual([]);
   await expect(failed).toHaveText("This tab isn't available right now. It tries again by itself.");
   // On again: it asks again by itself, with the key it kept.
   await rt('off', { off: false });
   await live(p);
-  expect(clearsOf(reqs), `${SECURE} a 404 from the tab API cleared the app`).toEqual([]);
-  expect(await canaries(await appContent(p, RES.a1)), `${SECURE} switching own tabs off lost the app's data`).toContain('canary-ts17');
+  expect(clearsOf(reqs), 'a 404 from the tab API cleared the app').toEqual([]);
+  expect(await canaries(await appContent(p, RES.a1)), "switching own tabs off lost the app's data").toContain('canary-ts17');
 });
 
 // The dashboard and a t host both send COOP same-origin, so each bounce
@@ -292,6 +292,6 @@ test('a bounce the browser never finishes is asked for again, to the dashboard a
   expect(asked.dashboard, 'the bounce to /tab/<label> was not asked for again').toBeGreaterThanOrEqual(2);
   expect(asked.land, 'the bounce to the land page was not asked for again').toBeGreaterThanOrEqual(2);
   const st = await tabState();
-  expect(st.requests.filter((r) => r.route === '/session' && r.method === 'POST'), `${SECURE} asking again made a second exchange`).toHaveLength(1);
-  expect(st.exchanges.map((e) => ({ ok: e.ok, why: e.why })), `${SECURE} asking again burnt or spent the code`).toEqual([{ ok: true, why: '' }]);
+  expect(st.requests.filter((r) => r.route === '/session' && r.method === 'POST'), 'asking again made a second exchange').toHaveLength(1);
+  expect(st.exchanges.map((e) => ({ ok: e.ok, why: e.why })), 'asking again burnt or spent the code').toEqual([{ ok: true, why: '' }]);
 });

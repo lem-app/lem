@@ -84,7 +84,7 @@ describe("FrameHost: a view frame's view_size and stream_end", () => {
     expect(f.got.map((m) => m.t)).toEqual(['view_size', 'stream_end', 'stream_end']);
   });
 
-  it('[secure] refuses them from another window or another origin', () => {
+  it('refuses them from another window or another origin', () => {
     const f = frame();
     const other = frame();
     const ok = { v: 1, t: 'view_size', cid: CID, cols: 80, rows: 24 };
@@ -98,7 +98,7 @@ describe("FrameHost: a view frame's view_size and stream_end", () => {
     expect(other.got).toEqual([ok]);
   });
 
-  it('[secure] refuses them outside the schema: unknown members, bad numbers, other reasons, bad cid', () => {
+  it('refuses them outside the schema: unknown members, bad numbers, other reasons, bad cid', () => {
     const f = frame();
     const bad: unknown[] = [
       { v: 1, t: 'view_size', cid: CID, cols: 80, rows: 24, title: '<img src=x onerror=alert(1)>' },
@@ -120,14 +120,14 @@ describe("FrameHost: a view frame's view_size and stream_end", () => {
     expect(f.got).toEqual([]);
   });
 
-  it('[secure] a D→frame message posted back by the frame is not taken', () => {
+  it('a D→frame message posted back by the frame is not taken', () => {
     const f = frame();
     f.deliver({ v: 1, t: 'close', cid: CID, reason: 'user' });
     f.deliver({ v: 1, t: 'prepare' });
     expect(f.got).toEqual([]);
   });
 
-  it('[secure] taking them posts nothing to the frame', () => {
+  it('taking them posts nothing to the frame', () => {
     const f = frame();
     const w = f.host.el.contentWindow;
     if (w === null) throw new Error('no frame window');
@@ -140,13 +140,13 @@ describe("FrameHost: a view frame's view_size and stream_end", () => {
 });
 
 describe('FrameHost and the keys (runtime/focus-guard.ts)', () => {
-  it('[secure] a frame is out of the Tab order: Tab never moves the keys from one frame into the next', () => {
+  it('a frame is out of the Tab order: Tab never moves the keys from one frame into the next', () => {
     const f = frame();
     expect(f.host.el.tabIndex).toBe(-1);
     expect(f.host.el.getAttribute('tabindex')).toBe('-1');
   });
 
-  it('[secure] focus() focuses the frame’s window and asks the frame to take the keys; never the frame element', () => {
+  it('focus() focuses the frame’s window and asks the frame to take the keys; never the frame element', () => {
     const f = inited();
     const w = f.host.el.contentWindow;
     if (w === null) throw new Error('no frame window');
@@ -154,16 +154,16 @@ describe('FrameHost and the keys (runtime/focus-guard.ts)', () => {
     const focus = vi.spyOn(f.host.el, 'focus');
     const wfocus = vi.spyOn(w, 'focus');
     f.host.focus();
-    expect(post, '[secure] the frame was not asked to take the keys').toHaveBeenCalledWith(
+    expect(post, 'the frame was not asked to take the keys').toHaveBeenCalledWith(
       { v: 1, t: 'focus' },
       ORIGIN,
     );
     // Chromium lets a frame focus itself late after the user's press only so
     // (measured).
-    expect(wfocus, '[secure] the frame’s window was not focused').toHaveBeenCalled();
+    expect(wfocus, 'the frame’s window was not focused').toHaveBeenCalled();
     // D's own iframe.focus() leaves the keys where a sibling can take them
     // unseen (Chromium, WebKit: measured).
-    expect(focus, '[secure] D focused the frame element').not.toHaveBeenCalled();
+    expect(focus, 'D focused the frame element').not.toHaveBeenCalled();
   });
 
   it('a terminal’s keys message goes to onKeys, not onMessage; rearm() sends focus alone, and nothing before init', () => {
@@ -198,16 +198,16 @@ describe('FrameHost and the keys (runtime/focus-guard.ts)', () => {
     expect(f.got).toEqual([]);
   });
 
-  it('[secure] an app frame’s focus_out is dropped whatever it says: its realm is app script’s', () => {
+  it('an app frame’s focus_out is dropped whatever it says: its realm is app script’s', () => {
     const f = frame('app');
     let n = 0;
     f.host.onFocusOut = () => n++;
     f.deliver({ v: 1, t: 'focus_out' });
-    expect(n, '[secure] an app frame entered pane mode').toBe(0);
+    expect(n, 'an app frame entered pane mode').toBe(0);
     expect(f.got).toEqual([]);
   });
 
-  it('[secure] a focus_out that names anything, is malformed, oversized or not from its own frame is dropped', () => {
+  it('a focus_out that names anything, is malformed, oversized or not from its own frame is dropped', () => {
     const f = frame();
     let n = 0;
     f.host.onFocusOut = () => n++;
@@ -221,7 +221,7 @@ describe('FrameHost and the keys (runtime/focus-guard.ts)', () => {
     f.deliver({ v: 1, t: 'focus_out' }, { origin: 'https://h-other.u.lem.test' });
     f.deliver({ v: 1, t: 'focus_out' }, { source: other.host.el.contentWindow });
     f.deliver({ v: 1, t: 'focus_out' }, { source: window });
-    expect(n, '[secure] a malformed or foreign focus_out was taken').toBe(0);
+    expect(n, 'a malformed or foreign focus_out was taken').toBe(0);
     f.deliver({ v: 1, t: 'focus_out' });
     expect(n).toBe(1);
   });
@@ -281,7 +281,7 @@ describe('FrameHost and the keys (runtime/focus-guard.ts)', () => {
     }
   });
 
-  it('[secure] a waiting give is dropped once the user goes to a field of the dashboard’s', () => {
+  it('a waiting give is dropped once the user goes to a field of the dashboard’s', () => {
     const a = frame();
     const aw = a.host.el.contentWindow;
     if (aw === null) throw new Error('no frame window');
@@ -291,11 +291,11 @@ describe('FrameHost and the keys (runtime/focus-guard.ts)', () => {
     a.host.post(INIT);
     expect(
       apost.mock.calls.map((c) => (c[0] as { t: string }).t),
-      '[secure] the frame up late took the keys from the field',
+      'the frame up late took the keys from the field',
     ).toEqual(['init']);
   });
 
-  it('[secure] a waiting give ends at any later give: the frame up late does not take the keys from the pane the user chose since', () => {
+  it('a waiting give ends at any later give: the frame up late does not take the keys from the pane the user chose since', () => {
     const a = frame();
     const b = inited();
     const aw = a.host.el.contentWindow;
@@ -306,13 +306,13 @@ describe('FrameHost and the keys (runtime/focus-guard.ts)', () => {
     a.host.post(INIT);
     expect(
       apost.mock.calls.map((c) => (c[0] as { t: string }).t),
-      '[secure] the frame up late took the keys',
+      'the frame up late took the keys',
     ).toEqual(['init']);
   });
 });
 
 describe('FrameHost: reload', () => {
-  it("[secure] the frame comes back in a new element: the outgoing document's messages (a forged ready) are not taken, the new one's are", () => {
+  it("the frame comes back in a new element: the outgoing document's messages (a forged ready) are not taken, the new one's are", () => {
     const f = frame();
     const before = f.host.el;
     const old = before.contentWindow;

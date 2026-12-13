@@ -36,7 +36,7 @@ import { validateFrameMessage } from '../lem-wire.js';
 
 const key = (keyCode, mods = {}) => ({ keyCode, ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, ...mods });
 
-test('[secure] cleanCopy: line ends as LF; no C0 but TAB and LF, no DEL, C1, bidi controls or zero-width space', () => {
+test('cleanCopy: line ends as LF; no C0 but TAB and LF, no DEL, C1, bidi controls or zero-width space', () => {
     assert.equal(cleanCopy('a\r\nb\rc\nd\te'), 'a\nb\nc\nd\te');
     assert.equal(cleanCopy('x\x00\x07\x08\x0b\x0c\x1b[2J\x7f\x80\x9b\x9fy'), 'x[2Jy');
     for (const c of ['\u202a', '\u202b', '\u202c', '\u202d', '\u202e', '\u2066', '\u2067', '\u2068', '\u2069',
@@ -49,7 +49,7 @@ test('[secure] cleanCopy: line ends as LF; no C0 but TAB and LF, no DEL, C1, bid
     assert.equal(cleanCopy('héllo 中文 \u00a0 \u2060'), 'héllo 中文 \u00a0 \u2060');
 });
 
-test('[secure] cleanPaste removes ESC and every C1 control, and nothing else', () => {
+test('cleanPaste removes ESC and every C1 control, and nothing else', () => {
     assert.equal(cleanPaste('a\x1b[201~b\x9bc\r\n\x07'), 'a[201~bc\r\n\x07');
     let c1 = '';
     for (let c = 0x80; c <= 0x9f; c++) c1 += String.fromCharCode(c);
@@ -154,7 +154,7 @@ test('a long press on a blank cell is the system\'s menu where the platform took
     assert.equal(blankPress({ layer: false, cancelled: true, focused: true }), 'bar');
 });
 
-test('[secure] a paste field\'s insert goes as a paste when it is more than one character or has a control', () => {
+test('a paste field\'s insert goes as a paste when it is more than one character or has a control', () => {
     // A key's character, an emoji (two UTF-16 units, one character): typed.
     for (const t of ['a', 'é', '1', ' ', '😀']) assert.equal(insertAsPaste(t), false, JSON.stringify(t));
     // AutoFill, Scan Text, a suggestion; ESC, a line end, DEL, C1 CSI: a paste.
@@ -375,7 +375,7 @@ test('program copy: the clipboard and the default selection, as programs send th
     assert.deepEqual(programCopy(b64('x')), { kind: 'invalid' });
 });
 
-test('[secure] program copy: the SYN declines copies when the machine is Off, and only then by default', () => {
+test('program copy: the SYN declines copies when the machine is Off, and only then by default', () => {
     // Off: copy:false, whatever else; the engine starts no watch for it.
     assert.deepEqual(synCopyMember(false, true), { copy: false });
     assert.deepEqual(synCopyMember(true, true), { copy: false });
@@ -398,12 +398,12 @@ test('program copy: the SYN reply says whether the engine carries copies', () =>
     assert.equal(synCopy(text('null')), false);
 });
 
-test('[secure] program copy: a query is a query, never text to write', () => {
+test('program copy: a query is a query, never text to write', () => {
     assert.deepEqual(programCopy('c;?'), { kind: 'query' });
     assert.deepEqual(programCopy(';?'), { kind: 'query' });
 });
 
-test('[secure] program copy: strict base64 and UTF-8 only, ESC removed, at most 100 KB', () => {
+test('program copy: strict base64 and UTF-8 only, ESC removed, at most 100 KB', () => {
     assert.equal(PROGRAM_COPY.maxBytes, 100 * 1024);
     for (const pd of ['', 'aGVsbG8', 'aGVs bG8=', 'aGVsbG8=\n', 'aGV-bG8=', 'a===', '====', '!!!!']) {
         assert.deepEqual(programCopy(`c;${pd}`), { kind: 'invalid' }, JSON.stringify(pd));
@@ -426,7 +426,7 @@ test('program copy: the window covers a release and a relayed round trip, not la
 
 // Under a tab shell, a copy message only lowers the mode, or
 // raises it to allowed as the answer to the frame's own question.
-test('[secure] tabCopy: from the tab shell, copy only lowers, or answers the frame\'s own question; Off is never lifted', () => {
+test('tabCopy: from the tab shell, copy only lowers, or answers the frame\'s own question; Off is never lifted', () => {
     const allowed = { allow: true, off: false };
     const ask = { allow: false, off: false };
     const off = { allow: false, off: true };
@@ -450,7 +450,7 @@ test('[secure] tabCopy: from the tab shell, copy only lowers, or answers the fra
 // A tab's Program copy switch pauses the mode the frame holds
 // and gives back exactly that mode, never more. The frame's steps for each
 // copy message from the shell: the mode by tabCopy, then pausedCopy.
-test('[secure] pausedCopy: a tab\'s switch off writes nothing; on gives back the mode held, never more', () => {
+test('pausedCopy: a tab\'s switch off writes nothing; on gives back the mode held, never more', () => {
     const step = (held, m, asked = false) => {
         const mode = tabCopy(held, m, asked);
         return { mode, now: pausedCopy(mode, m.paused) };
@@ -490,7 +490,7 @@ test('[secure] pausedCopy: a tab\'s switch off writes nothing; on gives back the
 
 // The clipboard stays write-only in the
 // frames a tab shell holds, as in the Workspace: no runtime file reads it.
-test('[secure] no resource-frame file reads the clipboard: no read or readText, no execCommand paste', () => {
+test('no resource-frame file reads the clipboard: no read or readText, no execCommand paste', () => {
     const files = ['term.js', 'keybar.js', 'lem-frame.js', 'app-frame.js', 'connection.js', 'clear.js', 'ws-shim.js',
         'device-shim.js', 'label-sw.js', 'runtime-common.js', 'lem-label.js', 'lem-wire.js', 'lem-protocol.js'];
     for (const f of files) {
@@ -506,7 +506,7 @@ test('[secure] no resource-frame file reads the clipboard: no read or readText, 
 
 // The question's answer window: a copy message from the tab
 // shell answers this frame's copy_ask only within PROGRAM_COPY.offerFor.
-test('[secure] askAnswered: an allow answers the ask only within offerFor; later it is no answer, and stays Ask first', () => {
+test('askAnswered: an allow answers the ask only within offerFor; later it is no answer, and stays Ask first', () => {
     const at = 1000;
     assert.equal(askAnswered(null, at), false);
     assert.equal(askAnswered(at, at), true);
@@ -662,7 +662,7 @@ test('output credit: output is granted back as xterm parses it, the rest as it i
     assert.deepEqual(outputCredit(new Uint8Array(0)), { bytes: 0, onParse: false });
 });
 
-test('[secure] the pane-mode chord: a trusted Ctrl+Shift+Space keydown only; Ctrl+Space and Shift+Space stay the program\'s, a script\'s event is no chord', () => {
+test('the pane-mode chord: a trusted Ctrl+Shift+Space keydown only; Ctrl+Space and Shift+Space stay the program\'s, a script\'s event is no chord', () => {
     const k = (mods) => ({ type: 'keydown', isTrusted: true, isComposing: false, key: ' ', code: 'Space', keyCode: 32, ctrlKey: true, altKey: false, metaKey: false, shiftKey: true, ...mods });
     assert.equal(paneChord(k({})), true);
     assert.equal(paneChord(k({ key: 'Unidentified' })), true, 'by its code, whatever the layout says');
@@ -715,7 +715,7 @@ test('find\'s count: the current match of how many, or none, or past the limit',
     assert.ok(Object.isFrozen(FIND) && Object.isFrozen(FIND.decorations));
 });
 
-test('[secure] the bell: at most one flash a BELL.every, none while hidden, so a program cannot strobe the pane', () => {
+test('the bell: at most one flash a BELL.every, none while hidden, so a program cannot strobe the pane', () => {
     assert.ok(BELL.every >= 1000, 'more often than once a second');
     assert.ok(BELL.flash > 0 && BELL.flash <= 250);
     assert.equal(bellDue(-Infinity, 0, true), true);
@@ -766,7 +766,7 @@ test('widths: the graphemes addon\'s Unicode 15 with clusters, the invisible for
     assert.equal(p.charProperties(0x61, wide), base.charProperties(0x61, wide));
 });
 
-test('[secure] safeLink: no user name or password before the host (a name that is not where the link goes)', () => {
+test('safeLink: no user name or password before the host (a name that is not where the link goes)', () => {
     assert.equal(safeLink('https://accounts.example.com@evil.example/'), null);
     assert.equal(safeLink('https://user:pass@evil.example/'), null);
     assert.equal(safeLink('http://:x@evil.example/'), null);
@@ -774,7 +774,7 @@ test('[secure] safeLink: no user name or password before the host (a name that i
     assert.equal(safeLink('https://docs.example.com/x?u=a@b.c'), 'https://docs.example.com/x?u=a@b.c');
 });
 
-test('[secure] links: with a mouse only Ctrl+click (Cmd+click on a Mac) acts; a tap, or a click in a view, asks first', () => {
+test('links: with a mouse only Ctrl+click (Cmd+click on a Mac) acts; a tap, or a click in a view, asks first', () => {
     const click = (m = {}) => ({ ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, ...m });
     assert.equal(linkAction(click(), { mac: false, touch: false, view: false }), null);
     assert.equal(linkAction(click({ shiftKey: true }), { mac: false, touch: false, view: false }), null);
@@ -819,7 +819,7 @@ const gateAt = () => {
     return { env, gate };
 };
 
-test('[secure] KeyGate: a push (the window takes the keys, no give, no press) arms nothing, and asks the dashboard', () => {
+test('KeyGate: a push (the window takes the keys, no give, no press) arms nothing, and asks the dashboard', () => {
     const { env, gate } = gateAt();
     env.focus = true;
     gate.focus();
@@ -829,7 +829,7 @@ test('[secure] KeyGate: a push (the window takes the keys, no give, no press) ar
     assert.equal(gate.live, true, 'the dashboard\'s give');
 });
 
-test('[secure] KeyGate: a give whose keys never came arms nothing later', () => {
+test('KeyGate: a give whose keys never came arms nothing later', () => {
     const { env, gate } = gateAt();
     // The give, the frame's window not (yet) focused: the keys follow it.
     gate.give();
@@ -844,10 +844,10 @@ test('[secure] KeyGate: a give whose keys never came arms nothing later', () => 
     env.t += ARM_MS;
     env.focus = true;
     gate.focus();
-    assert.equal(gate.live, false, '[secure] a push long after a give was armed by it');
+    assert.equal(gate.live, false, 'a push long after a give was armed by it');
 });
 
-test('[secure] KeyGate: the window losing the keys disarms it, and says so', () => {
+test('KeyGate: the window losing the keys disarms it, and says so', () => {
     const { env, gate } = gateAt();
     env.focus = true;
     gate.give();
@@ -861,7 +861,7 @@ test('[secure] KeyGate: the window losing the keys disarms it, and says so', () 
     assert.equal(gate.live, false, 'a push back after a blur was armed');
 });
 
-test('[secure] KeyGate: a press arms only if trusted; one before the keys arrive arms for ARM_MS', () => {
+test('KeyGate: a press arms only if trusted; one before the keys arrive arms for ARM_MS', () => {
     const { env, gate } = gateAt();
     env.focus = true;
     gate.press(false);
@@ -888,10 +888,10 @@ test('[secure] KeyGate: a press arms only if trusted; one before the keys arrive
     assert.equal(gate.live, false, 'an old press kept the frame live');
     env.focus = true;
     gate.focus();
-    assert.equal(gate.live, false, '[secure] a push long after a press was armed by it');
+    assert.equal(gate.live, false, 'a push long after a press was armed by it');
 });
 
-test('[secure] KeyGate: a new connection keeps the frame armed only while it has the keys', () => {
+test('KeyGate: a new connection keeps the frame armed only while it has the keys', () => {
     const { env, gate } = gateAt();
     env.focus = true;
     gate.give();
@@ -945,32 +945,32 @@ test('gridFocuser: refused, it asks again until the grid has the keys, for GRID_
     assert.equal(g.env.calls, 1 + GRID_RETRY.for / GRID_RETRY.every);
 });
 
-test('[secure] gridFocuser: no retry once the frame lost the keys (a dashboard button\'s)', () => {
+test('gridFocuser: no retry once the frame lost the keys (a dashboard button\'s)', () => {
     const { env, focusGrid, tick } = gridAt();
     focusGrid();
     env.focus = false;
     tick();
-    assert.equal(env.calls, 1, '[secure] a retry took the keys back from the dashboard');
+    assert.equal(env.calls, 1, 'a retry took the keys back from the dashboard');
 });
 
-test('[secure] gridFocuser: no retry once find has the keys, or is open', () => {
+test('gridFocuser: no retry once find has the keys, or is open', () => {
     const a = gridAt();
     a.focusGrid();
     // The user opened find: its field has the keys.
     a.env.find = true;
     a.env.active = 'find';
     a.tick();
-    assert.equal(a.env.calls, 1, '[secure] a retry took the keys from find\'s field: its typing went to the shell');
+    assert.equal(a.env.calls, 1, 'a retry took the keys from find\'s field: its typing went to the shell');
     const b = gridAt();
     b.focusGrid();
     // Find open, its field not (yet) focused.
     b.env.find = true;
     b.tick();
-    assert.equal(b.env.calls, 1, '[secure] a retry took the keys to the grid while find was open');
+    assert.equal(b.env.calls, 1, 'a retry took the keys to the grid while find was open');
 });
 
 // Status (header comment): a program's title, as the tab may show it.
-test('[secure] titleText: no controls, bidi or invisible characters, one line, at most 120 bytes', () => {
+test('titleText: no controls, bidi or invisible characters, one line, at most 120 bytes', () => {
     assert.equal(titleText('vim main.go'), 'vim main.go');
     assert.equal(titleText('  a\tb\r\nc  '), 'a b c');
     assert.equal(titleText('red\x1b[31m\x07\x9bx'), 'red[31mx');
@@ -990,7 +990,7 @@ test('[secure] titleText: no controls, bidi or invisible characters, one line, a
     }
 });
 
-test('[secure] programStatus: the root record\'s state only; a query, a child record, an unknown state or a report past a cap changes nothing', () => {
+test('programStatus: the root record\'s state only; a query, a child record, an unknown state or a report past a cap changes nothing', () => {
     for (const s of PROGRAM_STATES) assert.equal(programStatus(`state=${s}`), s);
     assert.equal(programStatus('state=clear'), 'none');
     assert.equal(programStatus('state=blocked:kind=permission:msg=QWxsb3cgcm0/'), 'blocked');
@@ -1078,7 +1078,7 @@ test('latestSender: at most one send an interval, the last value made meanwhile,
     assert.ok(SIGNALS.bellEvery >= 1000);
 });
 
-test('[secure] the frame never answers OSC 7501 or reports a title: its handler only posts, and windowOptions stay off', () => {
+test('the frame never answers OSC 7501 or reports a title: its handler only posts, and windowOptions stay off', () => {
     const src = readFileSync(new URL('../term.js', import.meta.url), 'utf8');
     const at = src.indexOf('registerOscHandler(7501');
     const handler = src.slice(at, src.indexOf('});', at));

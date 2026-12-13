@@ -94,7 +94,7 @@ test('resize messages: a divider dragged live against applied on release', async
     const r2 = await resizesSince(t2);
     out.push({ mode: 'keyboard, applied once after the last press', messages: r2.length, perTerminal: count(r2) });
   }
-  record('M-6 resize messages', out);
+  record('resize messages', out);
 });
 
 function count(r: Record<string, unknown>[]): Record<string, number> {
@@ -156,5 +156,5 @@ test('the chord and Ctrl+Space in the terminal frame and in D', async ({ browser
     out.push({ platform, navigatorPlatformInFrame: seenPlatform, inTerminal: results, inD: dEvents });
     await context.close();
   }
-  record('M-7 keys', out);
+  record('keys', out);
 });

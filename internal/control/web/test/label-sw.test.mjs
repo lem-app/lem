@@ -132,7 +132,7 @@ test('an unattributed navigation keeps none of the Set-Cookie it gets; an attrib
     await (await foreign.responded).text();
     await settle();
     assert.equal(asked[0].attributed, false);
-    assert.equal(w.get('JSON.stringify(cookieJar.get(JAR_KEY) ?? [])'), '[]', '[secure] an unattributed response planted a cookie');
+    assert.equal(w.get('JSON.stringify(cookieJar.get(JAR_KEY) ?? [])'), '[]', 'an unattributed response planted a cookie');
     page(w, '/');
     const own = fetchEvent({ path: '/set-mine', clientId: 'page-/' });
     w.listeners.fetch(own);
@@ -181,13 +181,13 @@ test('a document served with CSP sandbox (no allow-same-origin) is never a refer
     const served = await serve.responded;
     await served.text();
     // It submits no form: Firefox trims its referrer to the bare origin.
-    assert.match(served.headers.get('content-security-policy'), /^sandbox allow-scripts allow-forms\b.*, form-action 'none'$/, '[secure]');
+    assert.match(served.headers.get('content-security-policy'), /^sandbox allow-scripts allow-forms\b.*, form-action 'none'$/);
     await settle();
     // Even with a window at that URL (an engine that counted it), its referrer is refused.
     page(w, '/upload/x');
     const post = fetchEvent({ path: '/api', method: 'POST', referrer: `${ORIGIN}/upload/x` });
     w.listeners.fetch(post);
-    assert.equal((await post.responded).status, 403, '[secure] the sandboxed document was attributed');
+    assert.equal((await post.responded).status, 403, 'the sandboxed document was attributed');
 });
 
 test('wipe drops the jar and the worker stops answering', async () => {
@@ -198,7 +198,7 @@ test('wipe drops the jar and the worker stops answering', async () => {
     assert.equal(w.get('cookieJar.size'), 0);
     const e = fetchEvent({ path: '/x', mode: 'cors', destination: '' });
     w.listeners.fetch(e);
-    assert.equal((await e.responded).status, 503, '[secure] a wiped worker answered');
+    assert.equal((await e.responded).status, 503, 'a wiped worker answered');
 });
 
 test('activation at any scope but / unregisters; claim claims', async () => {
@@ -268,13 +268,13 @@ const builtCsp = (w) => [
     w.get(`newTabPage('https://evil.test/').headers.get('Content-Security-Policy')`),
 ];
 
-test("[secure] own tabs off: the worker's documents name the dashboard alone, as before", () => {
+test("own tabs off: the worker's documents name the dashboard alone, as before", () => {
     for (const w of [load(), load({ ownTab: '' })]) {
         assert.deepEqual(builtCsp(w), ["frame-ancestors 'self' https://app.lem.test", "default-src 'none'; frame-ancestors 'self' https://app.lem.test"]);
     }
 });
 
-test("[secure] own tabs on: the worker's documents add exactly t<own core>", () => {
+test("own tabs on: the worker's documents add exactly t<own core>", () => {
     assert.deepEqual(builtCsp(load({ ownTab: 'on' })), [`frame-ancestors 'self' https://app.lem.test ${TAB}`,
         `default-src 'none'; frame-ancestors 'self' https://app.lem.test ${TAB}`]);
     // With a port, the shell's is the worker's own.

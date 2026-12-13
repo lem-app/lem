@@ -112,7 +112,7 @@ test('echo with others streaming, 8 shown', async ({ page }) => {
   for (const t of terms) frames.push(await termFrame(page, t));
   const renderers: string[] = [];
   for (const f of frames) renderers.push((await termStats(f)).renderer);
-  record('F-1 renderers', { renderers, mem: summary(procs()) });
+  record('renderers', { renderers, mem: summary(procs()) });
   const focused = frames[0];
   if (focused === undefined) throw new Error('no frame');
   const out: Record<string, unknown>[] = [];
@@ -129,7 +129,7 @@ test('echo with others streaming, 8 shown', async ({ page }) => {
     out.push({ shown: 8, streaming, drawn: stats(e.drawn), next: stats(e.next), missed: e.missed, cpuCores: cpuBetween(a, b, (Date.now() - t0) / 1000), mem: summary(b) });
     await sleep(1500);
   }
-  record('F-1 echo latency', out);
+  record('echo latency, 8 shown', out);
 });
 
 test('a flood: what xterm holds, memory, and Ctrl+C', async ({ page }) => {
@@ -213,7 +213,7 @@ test('a flood: what xterm holds, memory, and Ctrl+C', async ({ page }) => {
     });
     await sleep(3000);
   }
-  record('F-2 flood and Ctrl+C', trials);
+  record('flood and Ctrl+C', trials);
 });
 
 test('the glyph atlas: a flood of new glyphs, memory over time', async ({ page }) => {
@@ -241,5 +241,5 @@ test('the glyph atlas: a flood of new glyphs, memory over time', async ({ page }
   await sleep(5000);
   const st = await termStats(f);
   samples.push({ s: 'after ^C', renderer: st.renderer, gpu: await gpu(), parsedMiB: +((st.parsed - s0.parsed) / 2 ** 20).toFixed(1), mem: summary(procs()) });
-  record('F-3 glyph atlas', samples);
+  record('glyph atlas', samples);
 });

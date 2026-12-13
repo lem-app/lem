@@ -174,7 +174,7 @@ describe('Open in its own tab, an item of the pane’s More', () => {
     );
   });
 
-  it('[secure] with own tabs off: no button and no item, for the owner or a guest, and nothing written', async () => {
+  it('with own tabs off: no button and no item, for the owner or a guest, and nothing written', async () => {
     const open = vi.spyOn(tabNav, 'open').mockImplementation(() => {});
     head(tab(TRM), false);
     await act(async () => {});
@@ -387,7 +387,7 @@ describe('lowering program copy reaches open tabs', () => {
     return { lowerTabCopy, copy: r.workspace.copy };
   }
 
-  it('[secure] lowering sends the lower mode; Allowed is never sent', () => {
+  it('lowering sends the lower mode; Allowed is never sent', () => {
     const { lowerTabCopy, copy } = sync(true);
     copy.set('m_a', 'allow');
     copy.set('m_a', 'allow');
@@ -401,7 +401,7 @@ describe('lowering program copy reaches open tabs', () => {
     expect(lowerTabCopy).toHaveBeenCalledTimes(2);
   });
 
-  it('[secure] every Ask first and Off is sent again, even one that seems no lower: the page cannot always know a tab’s mode', () => {
+  it('every Ask first and Off is sent again, even one that seems no lower: the page cannot always know a tab’s mode', () => {
     const { lowerTabCopy, copy } = sync(true);
     // Ask first over Ask first (the default), Off over Off, Ask first over
     // Off: each sent (the control plane never raises a tab's mode).
@@ -418,7 +418,7 @@ describe('lowering program copy reaches open tabs', () => {
     ]);
   });
 
-  it('[secure] where this browser keeps no storage, Ask first after Allowed in another page is still sent', () => {
+  it('where this browser keeps no storage, Ask first after Allowed in another page is still sent', () => {
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
       throw new DOMException('refused', 'SecurityError');
     });

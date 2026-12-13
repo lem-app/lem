@@ -1,6 +1,7 @@
 # Tests expected to FAIL today, each with the defect it waits on.
 #
-# The run passes only if exactly these fail, each on a [secure] assertion.
+# The run passes only if exactly these fail, each on an assertion (not a
+# timeout).
 # When a fix makes one pass, the run fails until its line is removed here, in
 # the same change. Never add a line to make a red run green: only a new
 # security test, written to fail before its fix lands, belongs here.

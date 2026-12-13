@@ -95,14 +95,14 @@ async function opened(w: ReturnType<typeof world>, path: string | null = null) {
 }
 
 describe('keys and signed strings', () => {
-  it('[secure] refuses a field that holds LF, which would make two strings sign alike', () => {
+  it('refuses a field that holds LF, which would make two strings sign alike', () => {
     expect(() => signedString('token', ORIGIN, ['a\nb'])).toThrow();
     expect(signedString('connect', ORIGIN, ['n', 'fp', 'auto'])).toBe(
       `lem-tab/1 connect\n${ORIGIN}\nn\nfp\nauto`,
     );
   });
 
-  it('[secure] makes a key whose private half cannot be exported, and P1363 signatures', async () => {
+  it('makes a key whose private half cannot be exported, and P1363 signatures', async () => {
     const k = await newKey();
     expect(k.privateKey.extractable).toBe(false);
     await expect(crypto.subtle.exportKey('jwk', k.privateKey)).rejects.toThrow();
@@ -140,7 +140,7 @@ describe('the pending opens', () => {
 });
 
 describe('an open', () => {
-  it('[secure] bounces with exactly i, b and w, and keeps o and the key at home', async () => {
+  it('bounces with exactly i, b and w, and keeps o and the key at home', async () => {
     const w = world();
     const url = await startOpen(w.store, {
       cpOrigin: CP,
@@ -198,7 +198,7 @@ describe('an open', () => {
     expect(w.store.pending.size).toBe(0);
   });
 
-  it('[secure] burns a code that lands with no record, before anything else', async () => {
+  it('burns a code that lands with no record, before anything else', async () => {
     const w = world();
     const code = w.cp.mint('x');
     const r = await land({ origin: ORIGIN, ...w, now: Date.now() }, 'AAAAAAAAAAAAAAAAAAAAAA', code);
@@ -208,7 +208,7 @@ describe('an open', () => {
     expect(await w.store.current()).toBe(null);
   });
 
-  it("[secure] burns a code for another open's record, and that record is not used", async () => {
+  it("burns a code for another open's record, and that record is not used", async () => {
     const w = world();
     await startOpen(w.store, { cpOrigin: CP, label: cfg.label, path: null, w: null, now: Date.now() });
     const mine = [...w.store.pending.keys()][0] ?? '';
@@ -225,7 +225,7 @@ describe('an open', () => {
     expect(await w.store.current()).toBe(null);
   });
 
-  it('[secure] burns a code the fragment carried with no open ID', async () => {
+  it('burns a code the fragment carried with no open ID', async () => {
     const w = world();
     const code = w.cp.mint('x');
     expect((await land({ origin: ORIGIN, ...w, now: Date.now() }, null, code)).state).toBe('no_record');
@@ -257,7 +257,7 @@ describe('the tab session', () => {
     expect(await s.refresh()).toEqual({ state: 'live' });
   });
 
-  it('[secure] rekeyed asks again with the current key, and with the same key ends rekeyed', async () => {
+  it('rekeyed asks again with the current key, and with the same key ends rekeyed', async () => {
     const w = world();
     await opened(w);
     // Another window's open re-keys the row; this page's current record
@@ -278,7 +278,7 @@ describe('the tab session', () => {
     expect(w.cp.calls.filter((c) => c.route === 'token').length - before).toBe(1);
   });
 
-  it('[secure] a key no tab session held is unknown; no current record is none', async () => {
+  it('a key no tab session held is unknown; no current record is none', async () => {
     const w = world();
     const s = new TabSession({ origin: ORIGIN, api: w.cp, store: w.store, locks: w.locks });
     expect(await s.refresh()).toEqual({ state: 'none' });
@@ -289,7 +289,7 @@ describe('the tab session', () => {
     expect(await s2.refresh()).toEqual({ state: 'unknown' });
   });
 
-  it('[secure] connect and revoke carry a fresh signature, never the read token', async () => {
+  it('connect and revoke carry a fresh signature, never the read token', async () => {
     const w = world();
     await opened(w);
     const s = new TabSession({ origin: ORIGIN, api: w.cp, store: w.store, locks: w.locks });
@@ -338,14 +338,14 @@ describe('the end of a tab session', () => {
     return { shell, clear, go, storage, w };
   }
 
-  it('[secure] signed_out clears the app before it says so, and the mark goes once cleared', async () => {
+  it('signed_out clears the app before it says so, and the mark goes once cleared', async () => {
     const { shell, clear, storage } = await ended('signed_out');
     expect(clear).toHaveBeenCalledWith({ user_id: '', core: cfg.core }, cfg.suffix, cfg.port);
     expect(shell.screen).toEqual({ s: 'ended', end: { state: 'signed_out' } });
     expect(storage.getItem(CLEAR_MARK)).toBe(null);
   });
 
-  it('[secure] a clear that did not finish stays owed, and runs first at the next load', async () => {
+  it('a clear that did not finish stays owed, and runs first at the next load', async () => {
     const w = world();
     await opened(w);
     const cur = await w.store.current();
@@ -390,7 +390,7 @@ describe('the end of a tab session', () => {
     expect(order[0]).toBe('clear');
   });
 
-  it('[secure] expired, gone and replaced keep the app data', async () => {
+  it('expired, gone and replaced keep the app data', async () => {
     for (const st of ['expired', 'gone', 'replaced'] as const) {
       const { shell, clear, storage } = await ended(st);
       expect(clear).not.toHaveBeenCalled();
@@ -399,19 +399,19 @@ describe('the end of a tab session', () => {
     }
   });
 
-  it('[secure] share_ended clears; a terminal has nothing to clear', async () => {
+  it('share_ended clears; a terminal has nothing to clear', async () => {
     expect((await ended('share_ended')).clear).toHaveBeenCalled();
     expect((await ended('share_ended', 'terminal')).clear).not.toHaveBeenCalled();
   });
 
-  it('[secure] an unknown key clears, is forgotten, and the tab opens again', async () => {
+  it('an unknown key clears, is forgotten, and the tab opens again', async () => {
     const { clear, go, w } = await ended('unknown');
     expect(clear).toHaveBeenCalled();
     expect(await w.store.current()).toBe(null);
     expect(go).toHaveBeenCalledTimes(1);
   });
 
-  it('[secure] rekeyed never clears: it opens again', async () => {
+  it('rekeyed never clears: it opens again', async () => {
     const w = world();
     await opened(w);
     const first = await w.store.current();
@@ -522,7 +522,7 @@ describe("the frame's origin", () => {
     }),
   });
 
-  it("[secure] is this host's own resource only: its core and its kind", async () => {
+  it("is this host's own resource only: its core and its kind", async () => {
     const c = await cfgFor(base);
     expect(await frameOriginFor(c, base)).toBe(`https://a${c.core}.u.lem.test`);
     // Another resource's tab session (a core this host is not).
@@ -534,7 +534,7 @@ describe("the frame's origin", () => {
     expect(await frameOriginFor(c, { ...base, resource: 'nope' })).toBe(null);
   });
 
-  it('[secure] holds a path to the init contract before the interstitial shows it', () => {
+  it('holds a path to the init contract before the interstitial shows it', () => {
     const m = {
       ...base,
       owner_id: base.user_id,
@@ -570,13 +570,13 @@ describe("Stop sharing in the owner's tab", () => {
     grantee_id: 'u_01JDX5Q0Z8K3M4N5P6R7S8T9U3',
   };
 
-  it("[secure] takes shares in the owner's own tab only, never in a guest's, whatever the answer holds", () => {
+  it("takes shares in the owner's own tab only, never in a guest's, whatever the answer holds", () => {
     expect(sharesFor({}, { shares: [BOB, CAROL] })).toEqual([BOB, CAROL]);
     expect(sharesFor({}, {})).toEqual([]);
     expect(sharesFor({ share_id: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9S1' }, { shares: [BOB] })).toEqual([]);
   });
 
-  it('[secure] revokes the one share it is given, signed, and refuses one its presence did not name', async () => {
+  it('revokes the one share it is given, signed, and refuses one its presence did not name', async () => {
     const w = world();
     await opened(w);
     const shell = new TabShell({
@@ -592,7 +592,7 @@ describe("Stop sharing in the owner's tab", () => {
     await expect(shell.stopSharing('shr_01JDX5Q0Z8K3M4N5P6R7S8T9S9')).rejects.toThrow();
     expect(
       w.cp.calls.filter((c) => c.route === 'revoke'),
-      '[secure] a share the tab was not given was revoked',
+      'a share the tab was not given was revoked',
     ).toEqual([]);
     await shell.stopSharing(CAROL.id);
     expect(w.cp.calls.filter((c) => c.route === 'revoke')).toEqual([

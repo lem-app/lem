@@ -30,7 +30,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { HOST_API, RES, SECURE, hostLog, reconnect, resourceFrame, tab, workspace } from '../lib/rt.ts';
+import { HOST_API, RES, hostLog, reconnect, resourceFrame, tab, workspace } from '../lib/rt.ts';
 import { Finger, blankAfterPrompt, grid, type Pt } from '../lib/touch.ts';
 import { clickText } from '../lib/term-hook.ts';
 import { openAsViewer, type Viewer } from '../lib/viewer.ts';
@@ -48,7 +48,7 @@ async function viewerWith(page: Page, { output = true } = {}): Promise<{ f: Fram
   const syns = async () => (await hostLog('syn')).filter((l) => l.at >= t0 && l.resource === T.id);
   await expect.poll(async () => (await syns()).length, { message: 'no terminal SYN' }).toBeGreaterThan(0);
   const s = await syns();
-  expect(s.map((l) => [l.mode, l.copy]), `${SECURE} the frame opened something other than a view stream, or took copies`)
+  expect(s.map((l) => [l.mode, l.copy]), 'the frame opened something other than a view stream, or took copies')
     .toEqual(s.map(() => ['view', false]));
   const f = await resourceFrame(page, T);
   if (output) await expect(f.locator('.lem-test-rows')).toContainText('lem-rt view');
@@ -89,7 +89,7 @@ async function box(f: Frame) {
   });
 }
 
-test('[secure] a view frame sends no input: keys, paste, clicks, drags, the wheel; and shows no keyboard', async ({ page, browserName }) => {
+test('a view frame sends no input: keys, paste, clicks, drags, the wheel; and shows no keyboard', async ({ page, browserName }) => {
   const t0 = Date.now();
   const f = await viewer(page);
   const grid = f.locator('.xterm-screen');
@@ -122,11 +122,11 @@ test('[secure] a view frame sends no input: keys, paste, clicks, drags, the whee
   });
   // (Its value is not checked: xterm puts the selection there on a right
   // click, for the browser's own Copy.)
-  expect(field, `${SECURE} the view's textarea takes text, or brings up a keyboard`).toEqual({ readOnly: true, inputmode: 'none' });
-  expect(await sentSince(t0), `${SECURE} the view frame sent input`).toEqual([]);
+  expect(field, "the view's textarea takes text, or brings up a keyboard").toEqual({ readOnly: true, inputmode: 'none' });
+  expect(await sentSince(t0), 'the view frame sent input').toEqual([]);
 });
 
-test('[secure] a view frame sends no answers to a program: device attributes, cursor report, focus and mouse reports', async ({ page }) => {
+test('a view frame sends no answers to a program: device attributes, cursor report, focus and mouse reports', async ({ page }) => {
   const t0 = Date.now();
   const f = await viewer(page);
   const grid = f.locator('.xterm-screen');
@@ -142,10 +142,10 @@ test('[secure] a view frame sends no answers to a program: device attributes, cu
   await f.evaluate(() => (document.querySelector('.xterm-helper-textarea') as HTMLElement | null)?.blur());
   await grid.click();
   await page.keyboard.type('x');
-  expect(await sentSince(t0), `${SECURE} the view frame answered the program`).toEqual([]);
+  expect(await sentSince(t0), 'the view frame answered the program').toEqual([]);
 });
 
-test('[secure] a view frame sends no resize: the engine\'s size, whole and centred, follows tag 7', async ({ page }) => {
+test('a view frame sends no resize: the engine\'s size, whole and centred, follows tag 7', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const t0 = Date.now();
   const f = await viewer(page);
@@ -162,10 +162,10 @@ test('[secure] a view frame sends no resize: the engine\'s size, whole and centr
   await owner('do=burst');
   await expect(f.locator('.lem-test-rows')).toContainText('window 90x28');
   await expect.poll(() => box(f), { message: 'the view at 90x28' }).toEqual({ rows: 28, inside: true, centred: true, hatched: true });
-  expect(await sentSince(t0), `${SECURE} the view frame sent a resize (or anything else)`).toEqual([]);
+  expect(await sentSince(t0), 'the view frame sent a resize (or anything else)').toEqual([]);
 });
 
-test('[secure] a view frame opens a view stream, declines copies, and takes no program copy', async ({ page }) => {
+test('a view frame opens a view stream, declines copies, and takes no program copy', async ({ page }) => {
   await page.addInitScript(() => {
     if (window !== window.top) return;
     const w = window as unknown as { __posts: string[] };
@@ -183,9 +183,9 @@ test('[secure] a view frame opens a view stream, declines copies, and takes no p
   await owner('do=probe');
   await expect(f.locator('.lem-test-rows')).toContainText('probe done');
   await page.waitForTimeout(800);
-  await expect(page.getByTestId('copy-ask'), `${SECURE} a program's copy reached the viewer's dashboard`).toHaveCount(0);
+  await expect(page.getByTestId('copy-ask'), "a program's copy reached the viewer's dashboard").toHaveCount(0);
   const posts = await page.evaluate(() => (window as unknown as { __posts: string[] }).__posts);
-  expect(posts.filter((t) => t === 'copy_ask' || t === 'copy_supported'), `${SECURE} the view frame asked for, or offered, program copy`).toEqual([]);
+  expect(posts.filter((t) => t === 'copy_ask' || t === 'copy_supported'), 'the view frame asked for, or offered, program copy').toEqual([]);
 });
 
 test('a view keeps its own selection and copy, and the history view', async ({ page }) => {
@@ -250,24 +250,24 @@ function checkShapes(posts: Post[]): { sizes: [number, number][]; ends: string[]
   const ends: string[] = [];
   for (const { data: m } of posts) {
     if (m.t === 'view_size') {
-      expect(Object.keys(m).sort(), `${SECURE} view_size carries more than its members`).toEqual(['cid', 'cols', 'rows', 't', 'v']);
-      expect(ID16.test(String(m.cid)) && cells(m.cols) && cells(m.rows), `${SECURE} view_size out of its rules: ${JSON.stringify(m)}`).toBe(true);
+      expect(Object.keys(m).sort(), 'view_size carries more than its members').toEqual(['cid', 'cols', 'rows', 't', 'v']);
+      expect(ID16.test(String(m.cid)) && cells(m.cols) && cells(m.rows), `view_size out of its rules: ${JSON.stringify(m)}`).toBe(true);
       sizes.push([m.cols as number, m.rows as number]);
     } else if (m.t === 'stream_end') {
-      expect(Object.keys(m).sort(), `${SECURE} stream_end carries more than its members`).toEqual(['cid', 'reason', 't', 'v']);
-      expect(ID16.test(String(m.cid)) && (m.reason === 'refused' || m.reason === 'ended'), `${SECURE} stream_end out of its rules: ${JSON.stringify(m)}`).toBe(true);
+      expect(Object.keys(m).sort(), 'stream_end carries more than its members').toEqual(['cid', 'reason', 't', 'v']);
+      expect(ID16.test(String(m.cid)) && (m.reason === 'refused' || m.reason === 'ended'), `stream_end out of its rules: ${JSON.stringify(m)}`).toBe(true);
       ends.push(m.reason as string);
     } else if (m.t === 'keys') {
       // Whether the frame's window has the keys: a boolean, nothing of the
       // engine's, the pane's or the user's.
-      expect(Object.keys(m).sort(), `${SECURE} keys carries more than its members`).toEqual(['has', 't', 'v']);
-      expect(m.v === 1 && typeof m.has === 'boolean', `${SECURE} keys out of its rules: ${JSON.stringify(m)}`).toBe(true);
+      expect(Object.keys(m).sort(), 'keys carries more than its members').toEqual(['has', 't', 'v']);
+      expect(m.v === 1 && typeof m.has === 'boolean', `keys out of its rules: ${JSON.stringify(m)}`).toBe(true);
     }
   }
   return { sizes, ends };
 }
 
-test('[secure] view_size and stream_end carry numbers and an enum only, whatever the engine and the pane send', async ({ page }) => {
+test('view_size and stream_end carry numbers and an enum only, whatever the engine and the pane send', async ({ page }) => {
   const posts = await watchPosts(page);
   const f = await viewer(page);
   await expect.poll(async () => checkShapes(await posts()).sizes, { message: 'the SYN reply\'s size' }).toEqual([[100, 30]]);
@@ -277,10 +277,10 @@ test('[secure] view_size and stream_end carry numbers and an enum only, whatever
   await owner('do=badsize');
   await expect(f.locator('.lem-test-rows')).toContainText('bad sizes sent');
   await page.waitForTimeout(300); // past VIEW_SIZE_GAP: nothing waiting is replaced
-  expect(checkShapes(await posts()).sizes, `${SECURE} a tag 7 outside the rules made a view_size`).toEqual([[100, 30], [120, 40]]);
+  expect(checkShapes(await posts()).sizes, 'a tag 7 outside the rules made a view_size').toEqual([[100, 30], [120, 40]]);
   await owner('do=size&cols=90&rows=28');
   await expect(f.locator('.lem-test-rows')).toContainText('window 90x28');
-  await expect.poll(async () => checkShapes(await posts()).sizes, { message: `${SECURE} a tag 7 outside the rules made a view_size` })
+  await expect.poll(async () => checkShapes(await posts()).sizes, { message: 'a tag 7 outside the rules made a view_size' })
     .toEqual([[100, 30], [120, 40], [90, 28]]);
   // The engine's words, then the end: stream_end says ended, and nothing more.
   // (A view's status and bell are its program's, for the guest's tab: the
@@ -297,11 +297,11 @@ test('[secure] view_size and stream_end carry numbers and an enum only, whatever
   // bell and status (terminal-status.md) are the dashboard's own words; a
   // view never sends a title.
   expect(types.filter((t) => !['answer', 'bell', 'fp', 'ice', 'keys', 'ready', 'state', 'status', 'stream_end', 'view_size'].includes(t)),
-    `${SECURE} the view frame posted a message it has no reason to`).toEqual([]);
-  expect(JSON.stringify(all), `${SECURE} the engine's words reached the dashboard`).not.toMatch(/onerror|viewing ended|owned/);
+    'the view frame posted a message it has no reason to').toEqual([]);
+  expect(JSON.stringify(all), "the engine's words reached the dashboard").not.toMatch(/onerror|viewing ended|owned/);
 });
 
-test('[secure] a refused view says refused, and none of the engine\'s words', async ({ page }) => {
+test('a refused view says refused, and none of the engine\'s words', async ({ page }) => {
   const posts = await watchPosts(page);
   await owner('do=refuse-next');
   const f = await viewer(page, { output: false });
@@ -309,10 +309,10 @@ test('[secure] a refused view says refused, and none of the engine\'s words', as
   await expect.poll(async () => checkShapes(await posts()).ends, { message: 'stream_end' }).toEqual(['refused']);
   const all = await posts();
   expect(checkShapes(all).sizes, 'a refused view has no size').toEqual([]);
-  expect(JSON.stringify(all), `${SECURE} the engine's words reached the dashboard`).not.toMatch(/onerror|viewing ended|owned/);
+  expect(JSON.stringify(all), "the engine's words reached the dashboard").not.toMatch(/onerror|viewing ended|owned/);
 });
 
-test('[secure] a flood of sizes costs a few resizes, not one each, and the view ends at the last', async ({ page }) => {
+test('a flood of sizes costs a few resizes, not one each, and the view ends at the last', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const posts = await watchPosts(page);
   const f = await viewer(page);
@@ -320,11 +320,11 @@ test('[secure] a flood of sizes costs a few resizes, not one each, and the view 
   // 3000 tag 7s, 1000 x 1000 and 2 x 2 in turn, then 90 x 28.
   const t0 = Date.now();
   await owner('do=storm');
-  await expect(f.locator('.lem-test-rows'), `${SECURE} the view never drew the size after a flood`).toContainText('window 90x28', { timeout: 15_000 });
+  await expect(f.locator('.lem-test-rows'), 'the view never drew the size after a flood').toContainText('window 90x28', { timeout: 15_000 });
   await expect.poll(() => box(f), { message: 'the view at 90x28' }).toEqual({ rows: 28, inside: true, centred: true, hatched: true });
   const { sizes } = checkShapes(await posts());
   expect(sizes.at(-1), 'the last size wins').toEqual([90, 28]);
-  expect(sizes.length, `${SECURE} each tag 7 of a flood was drawn (and told) on its own`).toBeLessThan(40);
+  expect(sizes.length, 'each tag 7 of a flood was drawn (and told) on its own').toBeLessThan(40);
   // The tab still answers at once.
   const t1 = Date.now();
   await f.evaluate(() => 1);
@@ -332,7 +332,7 @@ test('[secure] a flood of sizes costs a few resizes, not one each, and the view 
   expect(Date.now() - t0, 'the flood was drawn in time').toBeLessThan(15_000);
 });
 
-test('[secure] a size parsed after its stream ended is not applied', async ({ page }) => {
+test('a size parsed after its stream ended is not applied', async ({ page }) => {
   const posts = await watchPosts(page);
   const f = await viewer(page);
   await expect.poll(async () => checkShapes(await posts()).sizes).toEqual([[100, 30]]);
@@ -341,11 +341,11 @@ test('[secure] a size parsed after its stream ended is not applied', async ({ pa
   await expect(f.locator('.lem-test-rows')).toContainText('[session ended]', { timeout: 20_000 });
   await expect.poll(async () => checkShapes(await posts()).ends).toEqual(['ended']);
   await page.waitForTimeout(500);
-  expect(checkShapes(await posts()).sizes, `${SECURE} a size from an ended stream was applied`).toEqual([[100, 30]]);
-  expect(await f.evaluate(() => document.querySelectorAll('.lem-test-rows > div').length), `${SECURE} the grid took an ended stream's size`).toBe(30);
+  expect(checkShapes(await posts()).sizes, 'a size from an ended stream was applied').toEqual([[100, 30]]);
+  expect(await f.evaluate(() => document.querySelectorAll('.lem-test-rows > div').length), "the grid took an ended stream's size").toBe(30);
 });
 
-test('[secure] a link in a view shows its target and opens only when asked', async ({ page, context }) => {
+test('a link in a view shows its target and opens only when asked', async ({ page, context }) => {
   const f = await viewer(page);
   await owner('do=link');
   await expect(f.locator('.lem-test-rows')).toContainText('link shown');
@@ -354,7 +354,7 @@ test('[secure] a link in a view shows its target and opens only when asked', asy
   await expect(f.locator('#terminal'), 'the target on hover').toHaveAttribute('title', 'https://evil.test/landing\nCtrl+click to open');
   const opened = context.waitForEvent('page', { timeout: 1500 }).then(() => true, () => false);
   await link.click();
-  expect(await opened, `${SECURE} a click on a link in a view opened it without asking`).toBe(false);
+  expect(await opened, 'a click on a link in a view opened it without asking').toBe(false);
   const ask = f.getByRole('dialog', { name: 'Open link' });
   await expect(ask, 'the question shows the target').toContainText('https://evil.test/landing');
   await ask.getByRole('button', { name: 'Cancel' }).click();
@@ -370,7 +370,7 @@ test('[secure] a link in a view shows its target and opens only when asked', asy
   const p = await popup;
   await p.waitForLoadState();
   expect(p.url()).toBe('https://evil.test/landing');
-  expect(await p.evaluate(() => window.opener), SECURE).toBeNull();
+  expect(await p.evaluate(() => window.opener)).toBeNull();
 });
 
 test('a frame offered control after a view takes its usual font again, not the one the view was fitted in', async ({ page }) => {
@@ -422,11 +422,11 @@ test.describe('a view on a touch screen', () => {
       };
     }, p);
 
-  test('[secure] a view has no paste field over the grid: a long press on a blank cell offers no Paste, and a paste sends nothing; control brings the field back', async ({ page, browserName }) => {
+  test('a view has no paste field over the grid: a long press on a blank cell offers no Paste, and a paste sends nothing; control brings the field back', async ({ page, browserName }) => {
     const t0 = Date.now();
     const { f, v } = await viewerWith(page);
     const at = await blankAfterPrompt(f, 4);
-    expect(await layerAt(f, at), `${SECURE} the paste field is over a view's grid`).toEqual({ shown: false, under: false, covers: false });
+    expect(await layerAt(f, at), "the paste field is over a view's grid").toEqual({ shown: false, under: false, covers: false });
 
     const finger = await Finger.on(page, f, browserName);
     await finger.press(at);
@@ -435,7 +435,7 @@ test.describe('a view on a touch screen', () => {
       const bar = document.querySelector('.lem-selbar') as HTMLElement | null;
       return { field: a instanceof HTMLTextAreaElement && !a.readOnly, bar: bar !== null && !bar.hidden };
     });
-    expect(after, `${SECURE} a long press in a view focused a field that takes a paste, or opened the bar`).toEqual({ field: false, bar: false });
+    expect(after, 'a long press in a view focused a field that takes a paste, or opened the bar').toEqual({ field: false, bar: false });
 
     // The system's Paste, had one been offered: at the field, and at the bar's.
     if (browserName !== 'firefox') {
@@ -456,7 +456,7 @@ test.describe('a view on a touch screen', () => {
         }
       }
     });
-    expect(await sentSince(t0), `${SECURE} the view frame sent input`).toEqual([]);
+    expect(await sentSince(t0), 'the view frame sent input').toEqual([]);
 
     // Control on the same frame (not a reload): the field is back, over the
     // whole grid, now drawn at its own size and unscaled again.
@@ -497,15 +497,15 @@ test("the guest's tab: someone else's terminal, View only and the owner's window
   await expect(page.getByTestId('copy-ask')).toHaveCount(0);
 });
 
-test('[secure] the view ended: the dashboard says so in its own words, and reconnects nothing by itself', async ({ page }) => {
+test('the view ended: the dashboard says so in its own words, and reconnects nothing by itself', async ({ page }) => {
   const { v } = await viewerWith(page);
   await owner('do=end');
   const end = workspace(page).getByTestId('view-end');
   await expect(end).toHaveAttribute('data-reason', 'ended');
   await expect(end).toHaveText('The view ended.Try again');
-  expect(await workspace(page).innerText(), `${SECURE} the engine's words reached the dashboard`).not.toMatch(ENGINE_WORDS);
+  expect(await workspace(page).innerText(), "the engine's words reached the dashboard").not.toMatch(ENGINE_WORDS);
   await page.waitForTimeout(4000);
-  expect(v.permits(), `${SECURE} the view's end made a permit request (a reconnect)`).toBe(1);
+  expect(v.permits(), "the view's end made a permit request (a reconnect)").toBe(1);
   await expect(end).toBeVisible();
   // Try again is the user's: one permit, a view again.
   await end.getByRole('button', { name: 'Try again' }).click();
@@ -514,15 +514,15 @@ test('[secure] the view ended: the dashboard says so in its own words, and recon
   await expect(end).toHaveCount(0);
 });
 
-test('[secure] a refused view: the engine is too old to view, said plainly; nothing is tried again by itself', async ({ page }) => {
+test('a refused view: the engine is too old to view, said plainly; nothing is tried again by itself', async ({ page }) => {
   await owner('do=refuse-next');
   const { v } = await viewerWith(page, { output: false });
   const end = workspace(page).getByTestId('view-end');
   await expect(end).toHaveAttribute('data-reason', 'refused', { timeout: 30_000 });
   await expect(end).toHaveText("This terminal can't be viewed yet.Its machine needs a newer Lem Engine.Try again");
-  expect(await workspace(page).innerText(), `${SECURE} the engine's words reached the dashboard`).not.toMatch(ENGINE_WORDS);
+  expect(await workspace(page).innerText(), "the engine's words reached the dashboard").not.toMatch(ENGINE_WORDS);
   await page.waitForTimeout(4000);
-  expect(v.permits(), `${SECURE} a refused view made a permit request (a reconnect)`).toBe(1);
+  expect(v.permits(), 'a refused view made a permit request (a reconnect)').toBe(1);
 });
 
 test('the view ended and Shared with me says the owner stopped sharing: the reason, and no Try again', async ({ page }) => {

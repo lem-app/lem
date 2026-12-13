@@ -47,7 +47,7 @@ async function failure(p: Promise<unknown>): Promise<unknown> {
 }
 
 describe('admin api client', () => {
-  it('[secure] sends Lem-Admin: <token> on a GET without credentials, the token never in the URL', async () => {
+  it('sends Lem-Admin: <token> on a GET without credentials, the token never in the URL', async () => {
     const seen: Seen = [];
     await createClient(fake(200, '{"now_ms":1,"items":[],"total":0,"offset":0,"limit":50}', seen)).users({
       q: 'u_0',
@@ -105,7 +105,7 @@ describe('admin api client', () => {
     expect(await failure(createClient(aborted).system())).toMatchObject({ name: 'AbortError' });
   });
 
-  it('[secure] sends nothing without a token', async () => {
+  it('sends nothing without a token', async () => {
     const seen: Seen = [];
     const e = await failure(createClient(fake(200, '{}', seen), held(null)).overview('24h'));
     expect(e).toMatchObject({ kind: 'token', status: 401 });

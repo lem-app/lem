@@ -88,8 +88,7 @@ Disk on the dev machine is tight. Check `df -h /` before a harness run.
 ## 🔒 Code rules
 
 - **Security controls:** every control has a test that fails without it. Plant the attack, watch
-  the test fail, then land the control. Security assertions in Playwright and vitest start with
-  `[secure]`.
+  the test fail, then land the control.
 - **Migrations:** an applied migration's statements are never edited or removed; a change is a new
   migration, its pins added in `internal/cp/store/migrations_checksum_test.go` by the PR that adds it.
 - **TypeScript:** `strict`. **Go:** `gofmt`ed, `go vet` clean (`scripts/go-test.sh` vets all, but

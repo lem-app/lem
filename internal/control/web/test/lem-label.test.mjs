@@ -104,7 +104,7 @@ test('prefix follows the resource kind', () => {
 });
 
 // A frame's tab shell, t<own core>, from its own host only.
-test('[secure] tabOrigin: the own host with the prefix swapped to t, its port, https only; never for a t or foreign host', () => {
+test('tabOrigin: the own host with the prefix swapped to t, its port, https only; never for a t or foreign host', () => {
     const loc = (hostname, port = '', protocol = 'https:') => ({ hostname, port, protocol });
     const app = 'asm3vct53mexzblbhcgon.u.lem.test';
     const term = `r${app.slice(1)}`;
@@ -121,7 +121,7 @@ test('[secure] tabOrigin: the own host with the prefix swapped to t, its port, h
     }
 });
 
-test('[secure] frameParents: D alone unless ownTab is exactly "on"', () => {
+test('frameParents: D alone unless ownTab is exactly "on"', () => {
     const l = { hostname: 'asm3vct53mexzblbhcgon.u.lem.test', port: '', protocol: 'https:' };
     const c = { cpOrigin: 'https://app.lem.test', suffix: 'u.lem.test', port: '' };
     for (const ownTab of [undefined, '', '__LEM_OWN_TAB__', 'On', 'true', true, 1]) {
@@ -131,7 +131,7 @@ test('[secure] frameParents: D alone unless ownTab is exactly "on"', () => {
     assert.deepEqual(frameParents({ ...l, hostname: 'evil.test' }, { ...c, ownTab: 'on' }), ['https://app.lem.test']);
 });
 
-test('[secure] labelOrigin: the one builder of label origins; kind a, r or t only, a 20-character base32 core', async () => {
+test('labelOrigin: the one builder of label origins; kind a, r or t only, a 20-character base32 core', async () => {
     const core = 'sm3vct53mexzblbhcgon';
     assert.equal(labelOrigin('a', core, 'u.lem.test', ''), `https://a${core}.u.lem.test`);
     assert.equal(labelOrigin('r', core, 'u.lem.test', '8443'), `https://r${core}.u.lem.test:8443`);

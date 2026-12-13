@@ -22,7 +22,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, SECURE, activateFrame, hostLog, open, resourceFrame, signIn } from '../lib/rt.ts';
+import { RES, activateFrame, hostLog, open, resourceFrame, signIn } from '../lib/rt.ts';
 import { selected } from '../lib/term-hook.ts';
 import { openAsViewer } from '../lib/viewer.ts';
 
@@ -77,7 +77,7 @@ test('find: Ctrl+Shift+F opens the bar over the terminal; matches counted, stepp
   // What was typed in the bar went nowhere: not to the shell, and the key
   // that opened it was no ^F.
   await page.waitForTimeout(500);
-  expect(JSON.stringify(await typedSince(t0)), `${SECURE} the find field's keys reached the shell`).toBe('""');
+  expect(JSON.stringify(await typedSince(t0)), "the find field's keys reached the shell").toBe('""');
   await page.keyboard.press('Escape');
   await expect(bar(f)).toBeHidden();
   expect(await focusIs(f), 'Escape gave the keys back to the terminal').toBe('xterm');
@@ -98,7 +98,7 @@ test('find in tmux\'s screen (the alternate screen): it says it searches what is
   await page.keyboard.press('Escape');
 });
 
-test('[secure] find in a view: it opens, finds and selects, and sends nothing upstream', async ({ page }) => {
+test('find in a view: it opens, finds and selects, and sends nothing upstream', async ({ page }) => {
   const t0 = Date.now();
   await openAsViewer(page);
   const f = await resourceFrame(page, RES.termA);
@@ -115,8 +115,8 @@ test('[secure] find in a view: it opens, finds and selects, and sends nothing up
   await expect(bar(f)).toBeHidden();
   await page.waitForTimeout(800);
   const sent = (await hostLog('view-in')).filter((l) => l.at >= t0 && l.terminal === RES.termA.id && l.tag !== 6);
-  expect(sent, `${SECURE} a view sent something other than history requests`).toEqual([]);
-  expect(await typedSince(t0), `${SECURE} a view typed`).toBe('');
+  expect(sent, 'a view sent something other than history requests').toEqual([]);
+  expect(await typedSince(t0), 'a view typed').toBe('');
 });
 
 /** A paste of text at whatever has the frame's focus, as a menu's or Ctrl+V's would come. */
@@ -127,7 +127,7 @@ const pasteHere = (f: Frame, text: string) =>
     (document.activeElement ?? document.body).dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
   }, text);
 
-test('[secure] the history view opened under find (a wheel at tmux\'s prompt) closes find, and what was being typed into it reaches nothing: keys, Enter, a paste', async ({ page }) => {
+test('the history view opened under find (a wheel at tmux\'s prompt) closes find, and what was being typed into it reaches nothing: keys, Enter, a paste', async ({ page }) => {
   const f = await terminal(page);
   await page.keyboard.type('alt\r');
   await expect(f.locator('.lem-test-rows')).toContainText('alt screen');
@@ -140,21 +140,21 @@ test('[secure] the history view opened under find (a wheel at tmux\'s prompt) cl
   await page.mouse.move(s.x + s.width / 2, s.y + s.height / 2);
   await page.mouse.wheel(0, -120);
   await expect(f.locator('.lem-history')).toBeVisible();
-  await expect(bar(f), `${SECURE} find stayed up over the history view (its field's keys would go to the view's listeners, and on to the shell)`).toBeHidden();
+  await expect(bar(f), "find stayed up over the history view (its field's keys would go to the view's listeners, and on to the shell)").toBeHidden();
   // The user goes on typing the search, ends it with Enter, pastes.
   await page.keyboard.type('ory-12');
   await page.keyboard.press('Enter');
   await pasteHere(f, 'pasted-into-find');
   await page.keyboard.press('Backspace');
   await page.waitForTimeout(800);
-  expect(JSON.stringify(await typedSince(t0)), `${SECURE} keys meant for find reached the shell`).toBe('""');
+  expect(JSON.stringify(await typedSince(t0)), 'keys meant for find reached the shell').toBe('""');
   // Clicked, the view has the keys again (typing goes live, as before).
   await page.mouse.click(s.x + s.width / 2, s.y + s.height / 2);
   await page.keyboard.press('z');
   await expect.poll(() => typedSince(t0)).toBe('z');
 });
 
-test('[secure] a wheel under find that opens no history view (a full-screen program: the engine says alt) leaves find as it was: its query, the keys in its field, nothing sent', async ({ page }) => {
+test('a wheel under find that opens no history view (a full-screen program: the engine says alt) leaves find as it was: its query, the keys in its field, nothing sent', async ({ page }) => {
   const f = await terminal(page);
   await page.keyboard.type('alt\r');
   await expect(f.locator('.lem-test-rows')).toContainText('alt screen');
@@ -180,10 +180,10 @@ test('[secure] a wheel under find that opens no history view (a full-screen prog
   await pasteHere(f, '-pasted');
   await expect(field(f)).toHaveValue('history');
   await page.waitForTimeout(500);
-  expect(JSON.stringify(await typedSince(t0)), `${SECURE} keys meant for find reached the shell`).toBe('""');
+  expect(JSON.stringify(await typedSince(t0)), 'keys meant for find reached the shell').toBe('""');
 });
 
-test('[secure] the history view opened under find, then wheeled back down: find comes back with its query and the keys, and nothing typed reaches the shell', async ({ page }) => {
+test('the history view opened under find, then wheeled back down: find comes back with its query and the keys, and nothing typed reaches the shell', async ({ page }) => {
   const f = await terminal(page);
   await page.keyboard.type('alt\r');
   await expect(f.locator('.lem-test-rows')).toContainText('alt screen');
@@ -196,7 +196,7 @@ test('[secure] the history view opened under find, then wheeled back down: find 
   await page.mouse.move(s.x + s.width / 2, s.y + s.height / 2);
   await page.mouse.wheel(0, -120);
   await expect(f.locator('.lem-history')).toBeVisible();
-  await expect(bar(f), `${SECURE} find stayed up over the history view`).toBeHidden();
+  await expect(bar(f), 'find stayed up over the history view').toBeHidden();
   // Back down past the bottom: live again, and find with it.
   await f.evaluate(() => {
     const hv = document.querySelector('.lem-history') as HTMLElement;
@@ -211,10 +211,10 @@ test('[secure] the history view opened under find, then wheeled back down: find 
   await page.keyboard.press('Enter');
   await expect(field(f)).toHaveValue('X');
   await page.waitForTimeout(500);
-  expect(JSON.stringify(await typedSince(t0)), `${SECURE} keys meant for find reached the shell`).toBe('""');
+  expect(JSON.stringify(await typedSince(t0)), 'keys meant for find reached the shell').toBe('""');
 });
 
-test('[secure] find\'s field keeps its copy (the field\'s own text, not the terminal\'s selection), and a reconnect leaves the focus in it', async ({ page }) => {
+test('find\'s field keeps its copy (the field\'s own text, not the terminal\'s selection), and a reconnect leaves the focus in it', async ({ page }) => {
   await page.context().addInitScript(() => {
     const w = window as unknown as { __copies: string[] };
     w.__copies = [];
@@ -246,7 +246,7 @@ test('[secure] find\'s field keeps its copy (the field\'s own text, not the term
   await field(f).selectText();
   await page.keyboard.press('Control+C');
   await page.waitForTimeout(300);
-  expect(await f.evaluate(() => (window as unknown as { __copies: string[] }).__copies), `${SECURE} a copy in find's field took the terminal's selection`).toEqual([]);
+  expect(await f.evaluate(() => (window as unknown as { __copies: string[] }).__copies), "a copy in find's field took the terminal's selection").toEqual([]);
   // A reconnect while find is open: the focus stays in its field.
   // The host ends the connection (its peer connection closed, as a dropped
   // network does) and the dashboard reconnects on its own: the keys stay in
@@ -259,5 +259,5 @@ test('[secure] find\'s field keeps its copy (the field\'s own text, not the term
   await expect(f.locator('.lem-test-rows')).toContainText('$');
   await page.waitForTimeout(300);
   await expect(bar(f)).toBeVisible();
-  expect(await focusIs(f), `${SECURE} a reconnect took the focus from find's field (the next keys would go to the shell)`).toBe('find');
+  expect(await focusIs(f), "a reconnect took the focus from find's field (the next keys would go to the shell)").toBe('find');
 });

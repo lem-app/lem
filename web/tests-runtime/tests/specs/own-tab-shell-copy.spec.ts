@@ -23,7 +23,7 @@
 // the clipboard the shell never reads.
 
 import { expect, test } from '@playwright/test';
-import { RES, SECURE, setGlobalHooks, signIn } from '../lib/rt.ts';
+import { RES, setGlobalHooks, signIn } from '../lib/rt.ts';
 import { live, shellAt, tabRt as rt, watchFrames } from '../lib/tab-shell.ts';
 
 test.beforeEach(async () => {
@@ -35,7 +35,7 @@ test.afterEach(async () => {
   await setGlobalHooks([]);
 });
 
-test('TS-10: program copy pushed to a terminal tab only ever goes down', async ({ page, context }) => {
+test('program copy pushed to a terminal tab only ever goes down', async ({ page, context }) => {
   const toFrame = await watchFrames(context);
   await signIn(page);
   const p = await shellAt(context, RES.termA);
@@ -48,11 +48,11 @@ test('TS-10: program copy pushed to a terminal tab only ever goes down', async (
   // A push that would raise it (the CP never sends one) changes nothing.
   await rt('copy', { copy: 'ask', raise: true });
   await p.waitForTimeout(1000);
-  expect(toFrame.filter((m) => m.data.t === 'copy').length, `${SECURE} a push raised program copy`).toBe(1);
+  expect(toFrame.filter((m) => m.data.t === 'copy').length, 'a push raised program copy').toBe(1);
   await expect(p.getByTestId('tab-program-copy')).toHaveCount(0);
 });
 
-test("TS-10b: the bar's Program copy switch pauses the terminal's copy and gives it back", async ({ page, context }) => {
+test("the bar's Program copy switch pauses the terminal's copy and gives it back", async ({ page, context }) => {
   const toFrame = await watchFrames(context);
   await signIn(page);
   const p = await shellAt(context, RES.termA);
@@ -75,7 +75,7 @@ test("TS-10b: the bar's Program copy switch pauses the terminal's copy and gives
   await rt('copy', { copy: 'off' });
   await expect(p.getByTestId('tab-program-copy')).toHaveCount(0);
   await expect.poll(() => copies().at(-1)).toEqual({ v: 1, t: 'copy', allow: false, off: true, paused: true });
-  expect(copies().some((m) => m.allow === true), `${SECURE} the Program copy switch said allow`).toBe(false);
+  expect(copies().some((m) => m.allow === true), 'the Program copy switch said allow').toBe(false);
 });
 
 test('the shell never reads the clipboard: none of its code names a read, and its frame may only write', async ({ page, context }) => {
@@ -86,8 +86,8 @@ test('the shell never reads the clipboard: none of its code names a read, and it
   expect(scripts.length).toBeGreaterThan(0);
   for (const src of scripts) {
     const text = await (await p.request.get(src, { headers: { 'Sec-Fetch-Dest': 'script' } })).text();
-    expect(/clipboard\s*\.\s*read|\breadText\b|execCommand\s*\(\s*["'`]paste/.test(text), `${SECURE} ${src} reads the clipboard`).toBe(false);
+    expect(/clipboard\s*\.\s*read|\breadText\b|execCommand\s*\(\s*["'`]paste/.test(text), `${src} reads the clipboard`).toBe(false);
   }
   const allow = await p.locator('iframe').first().getAttribute('allow');
-  expect(allow ?? '', `${SECURE} the terminal frame may read the clipboard`).not.toContain('clipboard-read');
+  expect(allow ?? '', 'the terminal frame may read the clipboard').not.toContain('clipboard-read');
 });

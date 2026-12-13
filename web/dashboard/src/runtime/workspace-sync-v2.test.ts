@@ -366,7 +366,7 @@ describe('the refused write', () => {
     expect(api.putWorkspace).toHaveBeenCalledTimes(3);
   });
 
-  it('[secure] a document that fails the dashboard’s own check is never sent: the banner says so', async () => {
+  it('a document that fails the dashboard’s own check is never sent: the banner says so', async () => {
     const start = normalise(layoutOf(L(1))).layout;
     const { api, puts } = cp({ revision: 1, state: encode(start) });
     const ws = new FakeLayout();
@@ -419,7 +419,7 @@ describe('the refused write', () => {
 });
 
 describe('a stored document is untrusted', () => {
-  it('[secure] every shared vector read: normalised before it is shown, written back only as the control plane takes it', async () => {
+  it('every shared vector read: normalised before it is shown, written back only as the control plane takes it', async () => {
     for (const v of vectors()) {
       const { api, puts, s } = cp({ revision: 1, state: v.state });
       const ws = new FakeLayout();
@@ -435,7 +435,7 @@ describe('a stored document is untrusted', () => {
     }
   });
 
-  it('[secure] any state the schema takes: never throws, never writes what the control plane would refuse', async () => {
+  it('any state the schema takes: never throws, never writes what the control plane would refuse', async () => {
     let n = 0;
     for (let seed = 1; seed <= 120; seed++) {
       const st = randomState(rng(seed));
@@ -453,7 +453,7 @@ describe('a stored document is untrusted', () => {
     expect(n).toBeGreaterThan(90);
   });
 
-  it('[secure] a stored document the wire would not even give (a later contract’s, a hostile one) is not a crash', async () => {
+  it('a stored document the wire would not even give (a later contract’s, a hostile one) is not a crash', async () => {
     for (const junk of [
       { v: 2 },
       { v: 2, workspaces: [], panes: [], cells: [] },

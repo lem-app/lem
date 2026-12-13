@@ -36,7 +36,7 @@
 
 import type { CDPSession, Frame, Locator, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, SECURE, contentFrame, open, resourceFrame, signIn, workspace } from '../lib/rt.ts';
+import { RES, contentFrame, open, resourceFrame, signIn, workspace } from '../lib/rt.ts';
 
 const DEVICES = [
   ['phone', { width: 390, height: 664 }],
@@ -287,7 +287,7 @@ for (const [device, viewport] of DEVICES) {
       await expect.poll(() => keysIn(f)).toBe('xterm:true');
     });
 
-    test('[secure] a touch begun on one pane and lifted on another gives neither', async ({ page, browserName }) => {
+    test('a touch begun on one pane and lifted on another gives neither', async ({ page, browserName }) => {
       test.skip(device !== 'tablet', 'two panes side by side');
       // Made on a wide screen (Split right in the header).
       await page.setViewportSize({ width: 1280, height: 800 });
@@ -312,7 +312,7 @@ for (const [device, viewport] of DEVICES) {
       await touch(page, browserName, 'end', b.x, b.y);
       await page.waitForTimeout(500);
       for (const r of [RES.termA, RES.a1]) {
-        await expect(page.getByTestId(`slot-${r.id}`), `${SECURE} a touch across two panes gave ${r.label} the keys`).not.toHaveAttribute('data-keys', 'true');
+        await expect(page.getByTestId(`slot-${r.id}`), `a touch across two panes gave ${r.label} the keys`).not.toHaveAttribute('data-keys', 'true');
       }
       await expect(coverA).toHaveCount(1);
       await expect(coverB).toHaveCount(1);

@@ -32,7 +32,7 @@
 // credentials and allocations, which the relay specs' accounting elsewhere
 // must not see.
 
-import { test, expect, SECURE } from '../lib/fixtures.ts';
+import { test, expect } from '../lib/fixtures.ts';
 import {
   LOGS,
   MACHINES,
@@ -232,10 +232,10 @@ for (const relay of [false, true]) {
         const fromPage = round.filter((s) => s.dir === 'out');
         expect(fromEngine.length, "precondition: the engine's restart sent candidates").toBeGreaterThan(0);
         for (const s of round) {
-          expect(s.candidate, `${SECURE} a relay-only restart's candidate (${s.dir}) is not a relay candidate`).toMatch(/ typ relay( |$)/);
+          expect(s.candidate, `a relay-only restart's candidate (${s.dir}) is not a relay candidate`).toMatch(/ typ relay( |$)/);
         }
         console.log(`MEASURE cut (relay only): the restart's candidates, ${fromEngine.length} from the engine and ${fromPage.length} from the page, all relay`);
-        expect(engine, `${SECURE} the restarted pair is not relayed on the engine`).toMatch(
+        expect(engine, 'the restarted pair is not relayed on the engine').toMatch(
           new RegExp(`connection ${cid}: restart done: pair relay/relay`),
         );
       }
@@ -269,18 +269,18 @@ test('the session ends during a cut: the connection ends on the engine, no resta
     await keys(page, f, `echo ${lost}-$CUT\r`);
     expect(await page.evaluate(async () => (await fetch('/auth/logout', { method: 'POST' })).status)).toBe(204);
     await expect
-      .poll(() => engineSince(at), { timeout: 20_000, message: `${SECURE} the engine kept the connection after the session ended` })
+      .poll(() => engineSince(at), { timeout: 20_000, message: 'the engine kept the connection after the session ended' })
       .toContain(`connection ${cid}: ended (revoked)`);
-    await expect(tab(page, t), `${SECURE} the terminal outlived the session`).not.toHaveAttribute('data-status', 'open', { timeout: 20_000 });
+    await expect(tab(page, t), 'the terminal outlived the session').not.toHaveAttribute('data-status', 'open', { timeout: 20_000 });
     // Past when the engine's ICE would have gone disconnected and a restart
     // been asked and done.
     await page.waitForTimeout(15_000);
     expect(
       after(sig, from, cid).filter((s) => s.dir === 'in' && (s.type === 'connection.restarting' || s.type === 'connection.established')),
-      `${SECURE} a restart was taken after the session ended`,
+      'a restart was taken after the session ended',
     ).toEqual([]);
-    expect(engineSince(at), `${SECURE} the engine restarted a connection whose session ended`).not.toContain(`connection ${cid}: restart begun`);
-    expect(permits, `${SECURE} a permit was asked for after the session ended`).toEqual([]);
+    expect(engineSince(at), 'the engine restarted a connection whose session ended').not.toContain(`connection ${cid}: restart begun`);
+    expect(permits, 'a permit was asked for after the session ended').toEqual([]);
   } finally {
     await ask('uncut c');
   }
@@ -293,7 +293,7 @@ test('the session ends during a cut: the connection ends on the engine, no resta
   // The positive control: the screen reattached holds what was there before
   // the cut, so the absence below is read where the keys would show.
   expect(await rows(g), 'the reattached screen shows the output from before the cut').toContain(`pid-${mark}-${pid}`);
-  expect(await rows(g), `${SECURE} keys typed during the cut reached the shell after the session ended`).not.toContain('lost-in-the-cut');
+  expect(await rows(g), 'keys typed during the cut reached the shell after the session ended').not.toContain('lost-in-the-cut');
 });
 
 // An outage longer than a restart can bridge (established again within
@@ -510,7 +510,7 @@ test('coturn restarts under a relay-only terminal: the same connection comes bac
   const round = after(sig, taken, cid).filter((s) => s.type === 'connection.ice' && s.candidate !== undefined && s.candidate !== '');
   expect(round.filter((s) => s.dir === 'in').length, "precondition: the engine's restart sent candidates").toBeGreaterThan(0);
   for (const s of round) {
-    expect(s.candidate, `${SECURE} a relay-only restart's candidate (${s.dir}) is not a relay candidate`).toMatch(/ typ relay( |$)/);
+    expect(s.candidate, `a relay-only restart's candidate (${s.dir}) is not a relay candidate`).toMatch(/ typ relay( |$)/);
   }
-  expect(engineSince(at), `${SECURE} the restarted pair is not relayed on the engine`).toMatch(new RegExp(`connection ${cid}: restart done: pair relay/relay`));
+  expect(engineSince(at), 'the restarted pair is not relayed on the engine').toMatch(new RegExp(`connection ${cid}: restart done: pair relay/relay`));
 });

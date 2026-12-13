@@ -24,7 +24,7 @@ const at = (href: string) => {
 };
 
 describe('the tab address', () => {
-  it('[secure] is / before anything else, whatever it was loaded at', () => {
+  it('is / before anything else, whatever it was loaded at', () => {
     for (const href of [
       '/grafana/d/1?x=1#frag',
       `/__lem/tab/land#i=${I}&c=${C}`,
@@ -75,7 +75,7 @@ describe('the tab address', () => {
     expect(readAddress(at(`/__lem/tab/land#c=${C}&i=${I}`))).toEqual({ kind: 'land', i: I, c: C });
   });
 
-  it('[secure] takes no malformed, doubled or extra fragment member', () => {
+  it('takes no malformed, doubled or extra fragment member', () => {
     for (const h of [`#w=${I}&w=${I}`, `#w=${I}&x=1`, '#w=short', `#w=${I}=`, `#W=${I}`, `#w=${I}&`])
       expect(readAddress(at(`/__lem/tab/start${h}`))).toEqual({ kind: 'start', w: null });
     for (const h of [
@@ -88,7 +88,7 @@ describe('the tab address', () => {
       expect(readAddress(at(`/__lem/tab/land${h}`))).toMatchObject({ kind: 'land', i: null });
   });
 
-  it('[secure] still finds a lone well-formed code in a fragment it refuses, to burn it', () => {
+  it('still finds a lone well-formed code in a fragment it refuses, to burn it', () => {
     expect(readAddress(at(`/__lem/tab/land#i=short&c=${C}`))).toEqual({ kind: 'land', i: null, c: C });
     expect(readAddress(at(`/__lem/tab/land#c=${C}`))).toEqual({ kind: 'land', i: null, c: C });
     expect(readAddress(at(`/__lem/tab/land#c=${C}&c=${C}`))).toEqual({ kind: 'land', i: null, c: null });

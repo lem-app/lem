@@ -20,7 +20,7 @@
 // are the protocol suite's too (e2e/probe/probe_sharing_test.go).
 
 import type { Locator, Page } from '@playwright/test';
-import { test, expect, SECURE } from '../lib/people.ts';
+import { test, expect } from '../lib/people.ts';
 import {
   D,
   activateFrame,
@@ -54,7 +54,7 @@ test('three people sign in at once, each with sharing\'s lists, and the machine 
   expect(((await mine.json()) as { online: boolean }).online).toBe(true);
   for (const p of [grantee, stranger]) {
     const theirs = await p.request.get(`${D}/v1/machines/${a}/presence`, { headers: await asPage(p) });
-    expect(theirs.status(), "another person's GET of the owner's machine presence (the probe's SECURE check is the control's)").toBe(404);
+    expect(theirs.status(), "another person's GET of the owner's machine presence (the probe checks the control itself)").toBe(404);
   }
 });
 
@@ -128,7 +128,7 @@ test("a terminal shared Can view: the grantee watches it live, read only, at the
 
   // The stranger has nothing of it.
   const theirs = await stranger.request.get(`${D}/v1/shared`, { headers: await asPage(stranger) });
-  expect(JSON.stringify(await theirs.json()), `${SECURE} the stranger's Shared with me lists the share`).not.toContain(r.id);
+  expect(JSON.stringify(await theirs.json()), "the stranger's Shared with me lists the share").not.toContain(r.id);
 
   // The grantee opens it from Shared with me: a view tab, someone else's.
   const permits = permitRequests(grantee);
@@ -157,10 +157,10 @@ test("a terminal shared Can view: the grantee watches it live, read only, at the
   const title = paneHead(owner, r).getByTestId('term-title');
   await expect(title).toHaveText(new RegExp(`^${mark} 0+$`), { timeout: 20_000 });
   const shown = (await title.textContent()) ?? '';
-  expect(Buffer.byteLength(shown), `${SECURE} the title past 120 bytes`).toBeLessThanOrEqual(120);
-  expect(shown, SECURE).not.toMatch(/[‮ㅤ\u{1f7e2}]/u);
+  expect(Buffer.byteLength(shown), 'the title past 120 bytes').toBeLessThanOrEqual(120);
+  expect(shown).not.toMatch(/[‮ㅤ\u{1f7e2}]/u);
   await sleep(2000);
-  await expect(workspace(grantee).getByTestId('term-title'), `${SECURE} the owner's title in the guest's chrome`).toHaveCount(0);
+  await expect(workspace(grantee).getByTestId('term-title'), "the owner's title in the guest's chrome").toHaveCount(0);
 
   await expect.poll(() => viewSize(grantee), { message: 'the size line' }).toMatch(/^\d+x\d+$/);
   const first = await viewSize(grantee);
@@ -174,7 +174,7 @@ test("a terminal shared Can view: the grantee watches it live, read only, at the
   const after = uniq('after');
   await typeIn(owner, mine, `echo ${after}\r`, after);
   await expect(theirsFrame.locator('.lem-test-rows')).toContainText(after, { timeout: 20_000 });
-  expect(await mine.locator('.lem-test-rows').innerText(), `${SECURE} the viewer's keys reached the owner's terminal`).not.toContain(typed);
+  expect(await mine.locator('.lem-test-rows').innerText(), "the viewer's keys reached the owner's terminal").not.toContain(typed);
 
   // The owner's window gets smaller: the grantee's size line follows.
   await owner.setViewportSize({ width: 860, height: 520 });
@@ -195,7 +195,7 @@ test("a terminal shared Can view: the grantee watches it live, read only, at the
   await expect(end).toHaveText(/^The view ended\.(Your access to this terminal ended\.|"Alice[^"]*" stopped sharing\.)$/, { timeout: 15_000 });
   await expect(end.getByRole('button', { name: 'Try again' })).toHaveCount(0);
   await sleep(5000);
-  expect(permits.length, `${SECURE} the grantee's tab reconnected after the owner stopped sharing`).toBe(before);
+  expect(permits.length, "the grantee's tab reconnected after the owner stopped sharing").toBe(before);
   await expect(end).toBeVisible();
 });
 
@@ -224,7 +224,7 @@ test('a link invitation still waits for the owner: accept, then Review and Give 
   await expect(grantee.getByRole('heading', { name: /^You accepted\. .+ needs to confirm it's you\.$/ })).toBeVisible({ timeout: 30_000 });
   const pending = await grantee.request.get(`${D}/v1/shared`, { headers: await asPage(grantee) });
   const mine = ((await pending.json()) as { shares: { resource: string; state: string }[] }).shares.find((s) => s.resource === r.id);
-  expect(mine?.state, `${SECURE} a link invitation gave access on its acceptance`).toBe('accepted');
+  expect(mine?.state, 'a link invitation gave access on its acceptance').toBe('accepted');
 
   // The owner: Home's notice, Review, Give access; a sign-in if the CP asks
   // for one, which brings the confirmation back; then Give access again.

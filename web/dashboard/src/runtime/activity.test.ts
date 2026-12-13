@@ -212,7 +212,7 @@ describe('ActivityStore', () => {
     expect(got).toEqual([`share-invited:${shareN(2).id}`]);
   });
 
-  it('[secure] a shared terminal never makes an item; its own does, resolved when looked at or reset', () => {
+  it('a shared terminal never makes an item; its own does, resolved when looked at or reset', () => {
     const a = activityFor('u-act');
     const h = hide();
     const guest = new SignalStore(fakeClock());
@@ -237,7 +237,7 @@ describe('ActivityStore', () => {
     h2.restore();
   });
 
-  it("[secure] the notifications come from the activity: a terminal's in its fixed words, never for a shared one", () => {
+  it("the notifications come from the activity: a terminal's in its fixed words, never for a shared one", () => {
     const shown: string[] = [];
     const n = notifierFor('u-act-n');
     Object.assign(n, { api: fakeApi('granted', shown) });

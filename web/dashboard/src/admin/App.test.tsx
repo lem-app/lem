@@ -80,7 +80,7 @@ describe('the access token', () => {
     history.replaceState(null, '', '/');
   });
 
-  it('[secure] asks for a token before any request, and sends none without one', () => {
+  it('asks for a token before any request, and sends none without one', () => {
     const { sent } = setup();
     expect(screen.getByRole('heading', { name: 'Paste the access token' })).toBeTruthy();
     expect(
@@ -102,7 +102,7 @@ describe('the access token', () => {
     expect(sessionStorage.getItem(TOKEN_KEY)).toBeNull();
   });
 
-  it('[secure] keeps an accepted token in the tab only, sends it, and returns to the page asked for', async () => {
+  it('keeps an accepted token in the tab only, sends it, and returns to the page asked for', async () => {
     const { sent } = setup();
     await paste(GOOD);
     expect(await screen.findByRole('heading', { name: 'Page not found' })).toBeTruthy();

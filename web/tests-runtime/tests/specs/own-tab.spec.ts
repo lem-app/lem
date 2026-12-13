@@ -24,7 +24,7 @@
 
 import type { BrowserContext, Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, SECURE, U1, contentFrame, coreOf, hostLog, open, originOf, plant, probe, setGlobalHooks, signIn, storageOf, type Res } from '../lib/rt.ts';
+import { RES, U1, contentFrame, coreOf, hostLog, open, originOf, plant, probe, setGlobalHooks, signIn, storageOf, type Res } from '../lib/rt.ts';
 import { Finger, cellOf } from '../lib/touch.ts';
 
 interface Seen {
@@ -113,7 +113,7 @@ test('own tabs off, a frame under its tab shell is refused: by frame-ancestors, 
     const src = await entryOf(r);
     const p = await shellWith(context, await tabOf(r), src, kindOf(r));
     await p.waitForTimeout(2500);
-    expect(await rendered(p, src, kindOf(r) === 'app' ? 'app-frame.js' : 'term.js'), `${SECURE} ${src} rendered under its tab shell with own tabs off`).toBe(false);
+    expect(await rendered(p, src, kindOf(r) === 'app' ? 'app-frame.js' : 'term.js'), `${src} rendered under its tab shell with own tabs off`).toBe(false);
     await p.close();
   }
   // The frame's own check, frame-ancestors dropped: no ready, init ignored.
@@ -121,7 +121,7 @@ test('own tabs off, a frame under its tab shell is refused: by frame-ancestors, 
   const p = await shellWith(context, await tabOf(RES.a1), await entryOf(RES.a1), 'app');
   await p.waitForTimeout(2500);
   const got = await initAndPrepare(p, await originOf(RES.a1), initOf(RES.a1));
-  expect(got, `${SECURE} the frame spoke to its tab shell with own tabs off`).toEqual([]);
+  expect(got, 'the frame spoke to its tab shell with own tabs off').toEqual([]);
 });
 
 test('own tabs on, a parent on another core, another label kind or another site is not admitted', async ({ page, context }) => {
@@ -134,7 +134,7 @@ test('own tabs on, a parent on another core, another label kind or another site 
     const p = await shellWith(context, parent, await entryOf(RES.a1), 'app');
     await p.waitForTimeout(2500);
     const got = await initAndPrepare(p, a1, initOf(RES.a1));
-    expect(got, `${SECURE} the frame spoke to ${parent}`).toEqual([]);
+    expect(got, `the frame spoke to ${parent}`).toEqual([]);
     await p.close();
   }
 });
@@ -154,13 +154,13 @@ test('own tabs on, frame-ancestors name exactly t<own core>: start, term and cle
     for (const parent of [await tabOf(r === RES.termA ? RES.a1 : RES.a2), `https://x${await coreOf(r)}.u.lem.test`]) {
       const p = await shellWith(context, parent, src, kindOf(r));
       await p.waitForTimeout(2500);
-      expect(await rendered(p, src, marker), `${SECURE} ${src} rendered under ${parent}`).toBe(false);
+      expect(await rendered(p, src, marker), `${src} rendered under ${parent}`).toBe(false);
       await p.close();
     }
   }
 });
 
-test('OT-21b: the documents the worker builds name t<own core> too, and no other', async ({ page, context }) => {
+test('the documents the worker builds name t<own core> too, and no other', async ({ page, context }) => {
   await signIn(page);
   await setGlobalHooks(['own-tab']);
   const a1 = await originOf(RES.a1);
@@ -200,18 +200,18 @@ test('OT-21b: the documents the worker builds name t<own core> too, and no other
       })
       .toBe(true);
     await own.waitForTimeout(1500);
-    expect(await rendered(own, src, 'Landed'), `${SECURE} an app document rendered under ${parent}`).toBe(false);
+    expect(await rendered(own, src, 'Landed'), `an app document rendered under ${parent}`).toBe(false);
   }
 });
 
-test('OT-21d: own tabs off, the documents the worker builds do not render under the tab shell', async ({ page, context }) => {
+test('own tabs off, the documents the worker builds do not render under the tab shell', async ({ page, context }) => {
   await signIn(page);
   await open(page, RES.a1);
   await contentFrame(page, RES.a1);
   const src = `${await originOf(RES.a1)}/landed?ot21d`;
   const p = await shellWith(context, await tabOf(RES.a1), src, 'app');
   await p.waitForTimeout(3000);
-  expect(await rendered(p, src, 'Landed'), `${SECURE} an app document rendered under its tab shell with own tabs off`).toBe(false);
+  expect(await rendered(p, src, 'Landed'), 'an app document rendered under its tab shell with own tabs off').toBe(false);
 });
 
 test('the clear page answers only the origin its clear came from, and only an admitted one', async ({ page, context }) => {
@@ -226,8 +226,8 @@ test('the clear page answers only the origin its clear came from, and only an ad
   await expect.poll(() => rendered(x, src, 'clear.js')).toBe(true);
   await x.evaluate((o) => window.__rt.post({ v: 1, t: 'clear' }, o), a1);
   await x.waitForTimeout(3000);
-  expect(await types(x), `${SECURE} the clear page answered a parent it does not admit`).toEqual([]);
-  expect((await storageOf(await probe(context, RES.a1))).local, `${SECURE} a parent it does not admit cleared the origin`).toContain('canary-ot21c');
+  expect(await types(x), 'the clear page answered a parent it does not admit').toEqual([]);
+  expect((await storageOf(await probe(context, RES.a1))).local, 'a parent it does not admit cleared the origin').toContain('canary-ot21c');
   await x.close();
   // t<own core>: cleared, the answer to it.
   const t = await shellWith(context, await tabOf(RES.a1), src, 'app');
@@ -247,10 +247,10 @@ test('a reserved, fragment, dotted or foreign init.path from the tab shell opens
     const p = await shellWith(context, await tabOf(RES.a1), await entryOf(RES.a1), 'app');
     await expect.poll(() => types(p), { timeout: 15_000 }).toContain('ready');
     const got = await initAndPrepare(p, a1, initOf(RES.a1, { path }), 1500);
-    expect(got, `${SECURE} the frame took init.path ${JSON.stringify(path)}`).toEqual(['ready']);
+    expect(got, `the frame took init.path ${JSON.stringify(path)}`).toEqual(['ready']);
     await p.close();
   }
-  expect((await hostLog('upstream')).filter((l) => l.at >= t0 && l.app === RES.a1.id), `${SECURE} a refused path reached the app`).toEqual([]);
+  expect((await hostLog('upstream')).filter((l) => l.at >= t0 && l.app === RES.a1.id), 'a refused path reached the app').toEqual([]);
 });
 
 test('init.path is the tab shell\'s alone: from the dashboard it is refused', async ({ page }) => {
@@ -278,7 +278,7 @@ test('init.path is the tab shell\'s alone: from the dashboard it is refused', as
     },
     { origin: a1, init: initOf(RES.a1, { path: '/whoami?ot12b' }) },
   );
-  expect(got, `${SECURE} the frame took init.path from the dashboard`).toEqual(['ready']);
+  expect(got, 'the frame took init.path from the dashboard').toEqual(['ready']);
 });
 
 test('own tabs on, an app or terminal URL opened top-level still gets the refusal page', async ({ page, context }) => {
@@ -290,11 +290,11 @@ test('own tabs on, an app or terminal URL opened top-level still gets the refusa
   for (const u of [`${await originOf(RES.a1)}/whoami?ot08`, `${await originOf(RES.a1)}/__bb/start`, `${await originOf(RES.termA)}/__bb/term`]) {
     const top = await context.newPage();
     await top.goto(u);
-    await expect(top.locator('body'), `${SECURE} ${u} served top-level`).toContainText('only works inside the Lem dashboard');
+    await expect(top.locator('body'), `${u} served top-level`).toContainText('only works inside the Lem dashboard');
     await top.close();
   }
   await page.waitForTimeout(1000);
-  expect((await hostLog('upstream')).filter((l) => l.at >= t0 && String(l.path).includes('ot08')), `${SECURE} the app served a top-level load`).toEqual([]);
+  expect((await hostLog('upstream')).filter((l) => l.at >= t0 && String(l.path).includes('ot08')), 'the app served a top-level load').toEqual([]);
 });
 
 /** termA under its tab shell, connected, its grid focused. The URL's own
@@ -324,7 +324,7 @@ test('under the tab shell, nothing in the terminal\'s URL becomes input', async 
   const t0 = Date.now();
   const { p } = await terminalUnderTab(context, '?cmd=echo%20ot09a%0d#echo%20ot09a%0d');
   await p.waitForTimeout(2000);
-  expect(await typedSince(t0), `${SECURE} the terminal's URL became input`).toBe('');
+  expect(await typedSince(t0), "the terminal's URL became input").toBe('');
 });
 
 test('under the tab shell, copy only lowers or answers the frame\'s ask; a query is never answered', async ({ page, context }) => {
@@ -339,13 +339,13 @@ test('under the tab shell, copy only lowers or answers the frame\'s ask; a query
   await p.keyboard.type('copy\r');
   await expect(f.locator('.lem-test-rows')).toContainText('copy done');
   // Still Ask first: the frame asks rather than writes.
-  await expect.poll(() => types(p), { timeout: 5000, message: `${SECURE} an unasked raise from the tab shell let a program copy` }).toContain('copy_ask');
+  await expect.poll(() => types(p), { timeout: 5000, message: 'an unasked raise from the tab shell let a program copy' }).toContain('copy_ask');
   // A query (a read) is never answered.
   const t1 = Date.now();
   await p.keyboard.type('copyquery\r');
   await expect(f.locator('.lem-test-rows')).toContainText('query done');
   await p.waitForTimeout(500);
-  expect(await typedSince(t1), `${SECURE} the frame answered an OSC 52 query`).toBe('copyquery\r');
+  expect(await typedSince(t1), 'the frame answered an OSC 52 query').toBe('copyquery\r');
   expect(await typedSince(t0)).toContain('copy\r');
 });
 
@@ -367,7 +367,7 @@ test('under the tab shell, an allow long after the frame asked is no answer: Ask
   await p.waitForTimeout(300);
   await f.locator('.xterm').click();
   await p.keyboard.type('copy\r');
-  await expect.poll(() => asks(p), { timeout: 5000, message: `${SECURE} a late allow from the tab shell raised the mode` }).toBe(2);
+  await expect.poll(() => asks(p), { timeout: 5000, message: 'a late allow from the tab shell raised the mode' }).toBe(2);
 });
 
 /** Counts, in every frame from its first script, each clipboard write. */
@@ -399,8 +399,8 @@ test("under the tab shell, the Program copy switch off writes and asks nothing; 
   await p.keyboard.type('copy\r');
   await expect(f.locator('.lem-test-rows')).toContainText('copy done');
   await p.waitForTimeout(1000);
-  expect(await writes(f), `${SECURE} a program copied with the tab's Program copy off`).toEqual([]);
-  expect(await asks(p), `${SECURE} the frame asked with the tab's Program copy off`).toBe(0);
+  expect(await writes(f), "a program copied with the tab's Program copy off").toEqual([]);
+  expect(await asks(p), "the frame asked with the tab's Program copy off").toBe(0);
   // On again: Allowed, as at open.
   await p.evaluate((o) => window.__rt.post({ v: 1, t: 'copy', allow: true }, o), to);
   await p.waitForTimeout(300);
@@ -432,7 +432,7 @@ test("under the tab shell, the Program copy switch off writes and asks nothing; 
   await p.keyboard.type('copy2\r');
   await expect(f.locator('.lem-test-rows')).toContainText('copy2 done');
   await p.waitForTimeout(1000);
-  expect(await writes(f), `${SECURE} a write held before Off went out after On`).toEqual(['copied by a program', 'first copy']);
+  expect(await writes(f), 'a write held before Off went out after On').toEqual(['copied by a program', 'first copy']);
   await p.close();
   // Off at open, and Ask first at open: the switch on (allow said, paused
   // gone) is no raise.
@@ -445,7 +445,7 @@ test("under the tab shell, the Program copy switch off writes and asks nothing; 
     await t.p.keyboard.type('copy\r');
     await expect(t.f.locator('.lem-test-rows')).toContainText('copy done');
     await expect.poll(() => asks(t.p), { timeout: 5000 }).toBe(1);
-    expect(await writes(t.f), `${SECURE} the Program copy switch granted copy to a tab opened ${JSON.stringify(extra)}`).toEqual([]);
+    expect(await writes(t.f), `the Program copy switch granted copy to a tab opened ${JSON.stringify(extra)}`).toEqual([]);
     await t.p.close();
   }
 });
@@ -488,9 +488,9 @@ test.describe('Program copy off on a phone', () => {
     await p.keyboard.type('copy\r');
     await expect(f.locator('.lem-test-rows')).toContainText('copy done');
     await p.waitForTimeout(1000);
-    expect(await writes(f), `${SECURE} a program copied with the tab's Program copy off`).toEqual([]);
-    await expect(f.locator('.lem-copy-offer:not(.lem-link-offer)'), `${SECURE} a program's copy was offered with Program copy off`).toBeHidden();
-    expect(await asks(p), `${SECURE} the frame asked with the tab's Program copy off`).toBe(0);
+    expect(await writes(f), "a program copied with the tab's Program copy off").toEqual([]);
+    await expect(f.locator('.lem-copy-offer:not(.lem-link-offer)'), "a program's copy was offered with Program copy off").toBeHidden();
+    expect(await asks(p), "the frame asked with the tab's Program copy off").toBe(0);
     // Said instead: the switch is seen working, and no "Copied" is shown.
     await expect(f.locator('.lem-note')).toHaveText('A program tried to copy: Program copy is off.');
     // The user's own copy: a long press on text, moved along it, and the
@@ -528,7 +528,7 @@ test('under the tab shell, Off is never lifted, even as the answer to the frame\
   await p.waitForTimeout(1200);
   await f.locator('.xterm').click();
   await p.keyboard.type('copy\r');
-  await expect.poll(() => asks(p), { timeout: 5000, message: `${SECURE} the tab shell lifted Off` }).toBe(2);
+  await expect.poll(() => asks(p), { timeout: 5000, message: 'the tab shell lifted Off' }).toBe(2);
 });
 
 // Safari's line over an app's pane, on a phone. Chromium with

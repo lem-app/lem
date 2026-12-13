@@ -49,7 +49,7 @@ describe('the machine banner', () => {
     );
   }
 
-  it('[secure] names the machine as it was called when added; a rename since is said beside it, never instead', () => {
+  it('names the machine as it was called when added; a rename since is said beside it, never instead', () => {
     const renamed: MachineNotice = { ...ADDED, current_alias: 'innocent' };
     expect(noticeText(renamed)).toMatch(/^Machine laptop \(now innocent\) approved .*\.$/);
     // The machines list the page read is newer than the notice.

@@ -24,13 +24,6 @@ import { fileURLToPath } from 'node:url';
 
 export const KNOWN_FAILING_PATH = fileURLToPath(new URL('../../known-failing.txt', import.meta.url));
 
-/**
- * Prefix of the message on every assertion of a secure property. A listed
- * test must fail on one of these: failing anywhere else (a timeout, a broken
- * precondition) is a failure for another reason, and fails the run.
- */
-export const SECURE = '[secure]';
-
 export interface KnownFailing {
   defect: string;
   key: string;

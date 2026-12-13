@@ -317,7 +317,7 @@ describe('ResourceConnection: a terminal shared with the user (guest)', () => {
     s.conn.close();
   });
 
-  it('[secure] a view permit opens a view: the frame\'s offer says mode "view", and the tab is view only', async () => {
+  it('a view permit opens a view: the frame\'s offer says mode "view", and the tab is view only', async () => {
     const s = await connected(base, { guest: SHARE, mode: 'view' });
     expect(s.sent).toEqual([{ type: 'connection.open', cid: base.cid }]);
     s.signal(base.cid, { type: 'connection.offer', cid: base.cid, sdp: base.offer_sdp, hp: base.proof });
@@ -329,7 +329,7 @@ describe('ResourceConnection: a terminal shared with the user (guest)', () => {
     s.conn.close();
   });
 
-  it("[secure] a view permit's reconnect is a view too: no offer of a view permit ever lacks the mode", async () => {
+  it("a view permit's reconnect is a view too: no offer of a view permit ever lacks the mode", async () => {
     // Without it the frame would open a control stream, which the engine
     // refuses for a view permit ("session ended"); the dashboard never
     // relies on that.
@@ -345,14 +345,14 @@ describe('ResourceConnection: a terminal shared with the user (guest)', () => {
     s.conn.close();
   });
 
-  it('[secure] a guest permit that does not say its mode is not used', async () => {
+  it('a guest permit that does not say its mode is not used', async () => {
     const s = await connected(base, { guest: SHARE });
     expect(s.sent).toEqual([]);
     expect(s.conn.snapshot.detail).toBe(GUEST_TEXT.mode);
     s.conn.close();
   });
 
-  it("[secure] the stream mode the frame is told, by one function: view exactly for a guest's view permit", () => {
+  it("the stream mode the frame is told, by one function: view exactly for a guest's view permit", () => {
     // The owner's own connections control, whatever a permit says.
     expect(offerMode(false, undefined)).toEqual({});
     expect(offerMode(false, 'view')).toEqual({});
@@ -365,7 +365,7 @@ describe('ResourceConnection: a terminal shared with the user (guest)', () => {
     expect(offerMode(true, undefined, 'terminal')).toBeNull();
   });
 
-  it("[secure] a guest's app permit has no mode (Can use); one that names a mode is not used", () => {
+  it("a guest's app permit has no mode (Can use); one that names a mode is not used", () => {
     expect(offerMode(true, undefined, 'app')).toEqual({});
     expect(offerMode(true, 'view', 'app')).toBeNull();
     expect(offerMode(true, 'control', 'app')).toBeNull();
@@ -387,7 +387,7 @@ describe('ResourceConnection: a terminal shared with the user (guest)', () => {
     );
   });
 
-  it('[secure] an owner connection never offers a mode, whatever its permit says', async () => {
+  it('an owner connection never offers a mode, whatever its permit says', async () => {
     const s = await connected(base, { mode: 'view' });
     s.signal(base.cid, { type: 'connection.offer', cid: base.cid, sdp: base.offer_sdp, hp: base.proof });
     await flush();
@@ -550,7 +550,7 @@ describe("ResourceConnection: a guest's view (view_size, stream_end: display onl
     s.conn.close();
   });
 
-  it("[secure] view_size and stream_end are ignored on a connection that is not a view (the owner's, a control permit's)", async () => {
+  it("view_size and stream_end are ignored on a connection that is not a view (the owner's, a control permit's)", async () => {
     for (const opts of [{}, { guest: SHARE, mode: 'control' as const }]) {
       const s = await connected(base, opts);
       s.signal(base.cid, { type: 'connection.offer', cid: base.cid, sdp: base.offer_sdp, hp: base.proof });
@@ -565,7 +565,7 @@ describe("ResourceConnection: a guest's view (view_size, stream_end: display onl
     }
   });
 
-  it("[secure] stream_end for another cid is not this tab's", async () => {
+  it("stream_end for another cid is not this tab's", async () => {
     const s = await viewing();
     s.frame({ v: 1, t: 'stream_end', cid: encodeBase64Url(new Uint8Array(16).fill(9)), reason: 'ended' });
     expect(s.conn.snapshot.viewEnd).toBeUndefined();
@@ -573,7 +573,7 @@ describe("ResourceConnection: a guest's view (view_size, stream_end: display onl
     s.conn.close();
   });
 
-  it("[secure] neither message sends anything but the end's one local close: no request, no signaling, no reconnect", async () => {
+  it("neither message sends anything but the end's one local close: no request, no signaling, no reconnect", async () => {
     vi.useFakeTimers();
     const s = await viewing({ relay: true });
     const w = watch(s);
@@ -597,7 +597,7 @@ describe("ResourceConnection: a guest's view (view_size, stream_end: display onl
     }
   });
 
-  it('[secure] after a view ends, a host close and a signaling loss reconnect nothing either', async () => {
+  it('after a view ends, a host close and a signaling loss reconnect nothing either', async () => {
     vi.useFakeTimers();
     const s = await viewing();
     const w = watch(s);
@@ -623,7 +623,7 @@ describe("ResourceConnection: a guest's view (view_size, stream_end: display onl
     }
   });
 
-  it('[secure] the end ends the attempt here: one close to the frame, the cid let go, the card kept', async () => {
+  it('the end ends the attempt here: one close to the frame, the cid let go, the card kept', async () => {
     const s = await viewing();
     const w = watch(s);
     try {
@@ -645,7 +645,7 @@ describe("ResourceConnection: a guest's view (view_size, stream_end: display onl
     }
   });
 
-  it('[secure] signaling lost, then the view ends: signaling back reconnects nothing', async () => {
+  it('signaling lost, then the view ends: signaling back reconnects nothing', async () => {
     vi.useFakeTimers();
     const s = await viewing();
     const w = watch(s);
@@ -665,7 +665,7 @@ describe("ResourceConnection: a guest's view (view_size, stream_end: display onl
     }
   });
 
-  it('[secure] a relay-only Try again whose view ends, then refused by its host: not tried again by itself (10)', async () => {
+  it('a relay-only Try again whose view ends, then refused by its host: not tried again by itself (10)', async () => {
     const s = await viewing();
     vi.useFakeTimers();
     try {
@@ -686,7 +686,7 @@ describe("ResourceConnection: a guest's view (view_size, stream_end: display onl
     }
   });
 
-  it('[secure] a frame state after the end does not bring the tab back to open', async () => {
+  it('a frame state after the end does not bring the tab back to open', async () => {
     const s = await viewing();
     s.frame({ v: 1, t: 'stream_end', cid: base.cid, reason: 'refused' });
     s.frame({ v: 1, t: 'state', cid: base.cid, s: 'open', path: 'relay' });
@@ -790,7 +790,7 @@ describe('ResourceConnection', () => {
     s.frame({ v: 1, t: 'ready', build: BUILD });
     await flush();
     expect(s.posted.find((m) => m.t === 'init')).toMatchObject({ kind: 'terminal', copy: false });
-    // [secure] a frame's copy_ask grants nothing: it shows the question.
+    // A frame's copy_ask grants nothing: it shows the question.
     s.frame({ v: 1, t: 'copy_ask' });
     expect(copy.asking(s.conn)).toBe(true);
     expect(copy.allowed(base.machine_id)).toBe(false);
@@ -860,7 +860,7 @@ describe('ResourceConnection', () => {
     copy.close();
   });
 
-  it("[secure] program copy Off: init says copy_off; the frame's copy_supported only shows the setting", async () => {
+  it("program copy Off: init says copy_off; the frame's copy_supported only shows the setting", async () => {
     localStorage.clear();
     const copy = new ProgramCopy(localStorage, 'u_1');
     const s = setup(base, { copy });
@@ -1050,7 +1050,7 @@ describe('ResourceConnection', () => {
     expect(iceOut(), 'before the answer').toBe(0);
     for (let i = 0; i < 150; i++) s.frame({ v: 1, t: 'ice', cid: base.cid, candidate: '' });
     await flush();
-    expect(iceOut(), '[secure] the ICE cap toward signaling').toBe(100);
+    expect(iceOut(), 'the ICE cap toward signaling').toBe(100);
   });
 
   it('an answer before the offer was sent is ignored', async () => {
@@ -1152,7 +1152,7 @@ describe('ResourceConnection: a relay-only reconnect its host refuses (10)', () 
     expect(auto.conn.snapshot.status).toBe('failed');
   });
 
-  it('[secure] a frame state of failed never causes the retry', async () => {
+  it('a frame state of failed never causes the retry', async () => {
     const s = await connected(base);
     vi.useFakeTimers();
     void s.conn.reconnect('relay');
@@ -1296,7 +1296,7 @@ describe("ResourceConnection: an 'auto' attempt not established falls back to th
     expect(s.creates.map((c) => c.transport)).toEqual(['auto']);
   });
 
-  it('[secure] a frame state never hastens or causes it', async () => {
+  it('a frame state never hastens or causes it', async () => {
     vi.useFakeTimers();
     const s = await connected(base, { relay: true });
     s.frame({ v: 1, t: 'state', cid: lastOpen(s), s: 'failed' });
@@ -1409,7 +1409,7 @@ describe('ResourceConnection: no network path (16)', () => {
     }
   });
 
-  it('[secure] a refusal before any offer reads as it always did: only what this page saw decides', async () => {
+  it('a refusal before any offer reads as it always did: only what this page saw decides', async () => {
     // A permit the host refuses is refused before it offers, so no candidate
     // exists on either side; the words never depend on the CP or the host.
     const s = await connected(base);
@@ -1557,7 +1557,7 @@ describe('ResourceConnection: signaling lost', () => {
     expect(s.creates.length).toBe(2);
   });
 
-  it('[secure] 4001 (signed out) ends the connection at once and never reconnects', async () => {
+  it('4001 (signed out) ends the connection at once and never reconnects', async () => {
     const s = await live();
     s.signalingClosed(4001, false);
     await flush();
@@ -1579,7 +1579,7 @@ describe('ResourceConnection: signaling lost', () => {
     expect(s.creates.length).toBe(1);
   });
 
-  it('[secure] signed out while signaling was lost: ends at the first check that reaches the CP', async () => {
+  it('signed out while signaling was lost: ends at the first check that reaches the CP', async () => {
     const s = await live();
     s.machine.refuse = new Error('network');
     s.signalingClosed(4000, true);
@@ -1599,7 +1599,7 @@ describe('ResourceConnection: signaling lost', () => {
     expect(s.creates.length).toBe(1);
   });
 
-  it('[secure] the machine removed while signaling was lost: ends, no reconnect', async () => {
+  it('the machine removed while signaling was lost: ends, no reconnect', async () => {
     const s = await live();
     s.machine.status = 'revoked';
     s.signalingClosed(4000, true);
@@ -1677,7 +1677,7 @@ describe('ResourceConnection: signaling lost, over the cap and refused', () => {
     new ProblemError({ type: 'about:blank', title: 'x', status: 401, code: 'unauthenticated' });
 
   for (const gone of ['signed out', 'machine removed'] as const) {
-    it(`[secure] over the reconnect cap the kept connection is still watched: ${gone} ends it at the next check`, async () => {
+    it(`over the reconnect cap the kept connection is still watched: ${gone} ends it at the next check`, async () => {
       const s = await live();
       for (let i = 0; i < 3; i++) s.limiter.take(terminal.ref.id);
       s.signalingClosed(4000, true);
@@ -1695,7 +1695,7 @@ describe('ResourceConnection: signaling lost, over the cap and refused', () => {
     });
   }
 
-  it('[secure] a machine-list request that never answers does not stop the checks', async () => {
+  it('a machine-list request that never answers does not stop the checks', async () => {
     const s = await live();
     s.machine.hang = true;
     s.signalingClosed(1006, true);
@@ -1708,7 +1708,7 @@ describe('ResourceConnection: signaling lost, over the cap and refused', () => {
     expect(closesPosted(s)).toEqual([{ v: 1, t: 'close', cid: base.cid, reason: 'revoked' }]);
   });
 
-  it('[secure] the lease bound is its own timer: it ends the wait on time, whatever the checks do', async () => {
+  it('the lease bound is its own timer: it ends the wait on time, whatever the checks do', async () => {
     const s = await live();
     s.machine.hang = true;
     s.signalingClosed(4000, true);
@@ -1826,21 +1826,21 @@ describe('ResourceConnection: the user the page was built for (3)', () => {
     document.dispatchEvent(new Event('visibilitychange'));
     await vi.advanceTimersByTimeAsync(LOST_MAX_MS + 10 * RECHECK_MS);
     await flush();
-    expect(s.creates.length, '[secure] a permit was asked for again').toBe(creates);
+    expect(s.creates.length, 'a permit was asked for again').toBe(creates);
     expect(s.listed(), 'the machine was checked again').toBe(checks);
   };
 
-  it("[secure] every permit request names the page's user, bound when the page was built, never read when sent", async () => {
+  it("every permit request names the page's user, bound when the page was built, never read when sent", async () => {
     const s = await connected(base);
     // The browser's session is another user's by now (me() would say
     // u_2): the reconnect still names the user the page was built for.
     await s.conn.reconnect('relay');
     await flush();
     expect(s.creates.map((c) => c.user_id)).toEqual(['u_1', 'u_1']);
-    expect(s.meCalls(), '[secure] the user was read when the request was sent').toBe(0);
+    expect(s.meCalls(), 'the user was read when the request was sent').toBe(0);
   });
 
-  it('[secure] the first permit refused as for another user (user_mismatch) ends the connection, with no retry', async () => {
+  it('the first permit refused as for another user (user_mismatch) ends the connection, with no retry', async () => {
     const s = setup(base);
     s.refuseCreate.push(mismatch());
     void s.conn.start(document.createElement('div'));
@@ -1855,7 +1855,7 @@ describe('ResourceConnection: the user the page was built for (3)', () => {
     await endedHere(s, 1);
   });
 
-  it('[secure] a host-close reconnect refused as for another user ends the connection, with no retry', async () => {
+  it('a host-close reconnect refused as for another user ends the connection, with no retry', async () => {
     const s = await live();
     s.refuseCreate.push(mismatch());
     s.signal(base.cid, { type: 'connection.closed', cid: base.cid, reason: 'peer' });
@@ -1867,7 +1867,7 @@ describe('ResourceConnection: the user the page was built for (3)', () => {
   // Under another user's session the machine list is that user's, which
   // lacks this page's machine: the control plane refuses the check itself
   // (Lem-User), and the connection must not read the refusal as revoked.
-  it('[secure] signaling lost, then the machine check refused as for another user: ended, never "revoked", no permit asked', async () => {
+  it('signaling lost, then the machine check refused as for another user: ended, never "revoked", no permit asked', async () => {
     const s = await live();
     const details: (string | undefined)[] = [];
     s.conn.subscribe(() => details.push(s.conn.snapshot.detail));
@@ -1877,11 +1877,11 @@ describe('ResourceConnection: the user the page was built for (3)', () => {
     await vi.advanceTimersByTimeAsync(OPEN_JITTER_MS);
     await flush();
     expect(s.listed()).toBeGreaterThan(0);
-    expect(details, '[secure] the user was told access was revoked').not.toContain('Access was revoked.');
+    expect(details, 'the user was told access was revoked').not.toContain('Access was revoked.');
     await endedHere(s, 1);
   });
 
-  it('[secure] signaling closed 4003 (the upgrade named another user): ended, never reconnected', async () => {
+  it('signaling closed 4003 (the upgrade named another user): ended, never reconnected', async () => {
     const s = await live();
     s.signalingClosed(4003, false);
     await flush();
@@ -1913,7 +1913,7 @@ describe("ResourceConnection: an app frame's content word (display only) and Rel
     expect(s.conn.snapshot.content).toBe('loaded');
   });
 
-  it('[secure] a forged or flapping content word only shows or hides the hint: no reload, request, signaling, close or reconnect spent', async () => {
+  it('a forged or flapping content word only shows or hides the hint: no reload, request, signaling, close or reconnect spent', async () => {
     const s = await openApp();
     const posted = s.posted.length;
     const sent = s.sent.length;
@@ -1933,7 +1933,7 @@ describe("ResourceConnection: an app frame's content word (display only) and Rel
     expect(s.conn.snapshot.status).toBe('open');
   });
 
-  it("[secure] a terminal's frame has no content word", async () => {
+  it("a terminal's frame has no content word", async () => {
     const s = await connected(base);
     s.frame({ v: 1, t: 'content', s: 'failed' });
     expect(s.conn.snapshot.content).toBeUndefined();
@@ -2092,7 +2092,7 @@ describe('ResourceConnection: an ICE restart (17)', () => {
     }
   });
 
-  it('[secure] a restart offer with another fp_H, even with a genuine HP, is refused: a fresh connection instead', async () => {
+  it('a restart offer with another fp_H, even with a genuine HP, is refused: a fresh connection instead', async () => {
     for (const forged of [true, false]) {
       vi.useFakeTimers();
       const s = await established();
@@ -2126,7 +2126,7 @@ describe('ResourceConnection: an ICE restart (17)', () => {
     }
   });
 
-  it('[secure] a restart answer with another certificate is never sent: a fresh connection instead', async () => {
+  it('a restart answer with another certificate is never sent: a fresh connection instead', async () => {
     const s = await established();
     s.signal(base.cid, { type: 'connection.disconnected', cid: base.cid });
     s.signal(base.cid, { type: 'connection.restarting', cid: base.cid, ice_servers: FRESH });
@@ -2251,7 +2251,7 @@ describe('ResourceConnection: an ICE restart (17)', () => {
     }
   });
 
-  it('[secure] a frame never asks: its disconnected shows reconnecting and sends a heartbeat, at most one in 5 s', async () => {
+  it('a frame never asks: its disconnected shows reconnecting and sends a heartbeat, at most one in 5 s', async () => {
     const s = await established();
     for (let i = 0; i < 5; i++) s.frame({ v: 1, t: 'state', cid: base.cid, s: 'disconnected' });
     await flush();
@@ -2319,7 +2319,7 @@ describe('ResourceConnection: an ICE restart (17)', () => {
     }
   });
 
-  it("[secure] a frame cannot move the start bound: its disconnected and open leave D's first sign alone", async () => {
+  it("a frame cannot move the start bound: its disconnected and open leave D's first sign alone", async () => {
     vi.useFakeTimers();
     const s = await established();
     try {
@@ -2347,7 +2347,7 @@ describe('ResourceConnection: an ICE restart (17)', () => {
     }
   });
 
-  it('[secure] a frame holds "Reconnecting" HINT_MAX_MS at most', async () => {
+  it('a frame holds "Reconnecting" HINT_MAX_MS at most', async () => {
     vi.useFakeTimers();
     const s = await established();
     try {
@@ -2398,7 +2398,7 @@ describe('ResourceConnection: an ICE restart (17)', () => {
     }
   });
 
-  it('[secure] a connection not yet established, or a view that ended, is never asked about', async () => {
+  it('a connection not yet established, or a view that ended, is never asked about', async () => {
     const s = await connected(base);
     s.signal(base.cid, { type: 'connection.offer', cid: base.cid, sdp: base.offer_sdp, hp: base.proof });
     await settle();

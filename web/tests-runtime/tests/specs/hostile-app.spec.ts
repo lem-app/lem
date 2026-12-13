@@ -17,7 +17,7 @@
 // Evaluating in the content frame is acting as the app's script.
 
 import { expect, test } from '../lib/fixtures.ts';
-import { D, RES, SECURE, contentFrame, hostLog, open, originOf, plant, probe, resourceFrame, signIn, storageOf } from '../lib/rt.ts';
+import { D, RES, contentFrame, hostLog, open, originOf, plant, probe, resourceFrame, signIn, storageOf } from '../lib/rt.ts';
 
 const hasCanary = (s: { local: string[]; idb: string[]; caches: string[] }, tag: string) =>
   [...s.local, ...s.idb, ...s.caches].some((k) => k === `canary-${tag}`);
@@ -27,7 +27,7 @@ test('an app reaches neither the dashboard, another app, another machine nor a t
   await open(page, RES.a1);
   const a1 = await contentFrame(page, RES.a1);
   await plant(a1, 'o3');
-  expect(await a1.evaluate(() => { try { return String(window.top?.document.title); } catch (e) { return (e as Error).name; } }), SECURE).toBe('SecurityError');
+  expect(await a1.evaluate(() => { try { return String(window.top?.document.title); } catch (e) { return (e as Error).name; } })).toBe('SecurityError');
   // The invitations upstream left are gone (the PC itself stays reachable
   // through the shared realm, as app-frame.js states).
   expect(await a1.evaluate(() => [typeof (window as unknown as Record<string, unknown>).__bitbang,
@@ -36,10 +36,10 @@ test('an app reaches neither the dashboard, another app, another machine nor a t
   expect(hasCanary(await storageOf(own), 'o3'), 'precondition: the probe sees A1').toBe(true);
   for (const r of [RES.a2, RES.a3, RES.termA]) {
     const p = await probe(context, r);
-    expect(hasCanary(await storageOf(p), 'o3'), `${SECURE} ${r.id} sees A1's canary`).toBe(false);
+    expect(hasCanary(await storageOf(p), 'o3'), `${r.id} sees A1's canary`).toBe(false);
   }
   const d = await page.evaluate(() => Object.keys(localStorage).join(','));
-  expect(d, SECURE).not.toContain('canary');
+  expect(d).not.toContain('canary');
 });
 
 test('whatever app script asks, the host sees only http/websocket SYNs for this app', async ({ page }) => {
@@ -61,11 +61,11 @@ test('whatever app script asks, the host sees only http/websocket SYNs for this 
   const syn = (await hostLog('syn')).filter((l) => l.at >= t0 && l.machine === RES.a1.machine);
   expect(syn.length, 'precondition: SYNs arrived').toBeGreaterThan(0);
   for (const l of syn) {
-    expect([l.type, l.resource], SECURE).toEqual([expect.stringMatching(/^(http|websocket)$/), RES.a1.id]);
+    expect([l.type, l.resource]).toEqual([expect.stringMatching(/^(http|websocket)$/), RES.a1.id]);
   }
 });
 
-test('O-08: an app URL opened top-level gets the refusal page, and the app sees nothing', async ({ page, context }) => {
+test('an app URL opened top-level gets the refusal page, and the app sees nothing', async ({ page, context }) => {
   await signIn(page);
   await open(page, RES.a1);
   await contentFrame(page, RES.a1);
@@ -74,7 +74,7 @@ test('O-08: an app URL opened top-level gets the refusal page, and the app sees 
   // From nowhere (evil.test linking, a typed URL)...
   const top = await context.newPage();
   await top.goto(`${a1}/whoami?o8-direct`);
-  await expect(top.locator('body'), SECURE).toContainText('only works inside the Lem dashboard');
+  await expect(top.locator('body')).toContainText('only works inside the Lem dashboard');
   // ...and from another app, through allow-popups-to-escape-sandbox.
   await open(page, RES.a2);
   const a2 = await contentFrame(page, RES.a2);
@@ -85,10 +85,10 @@ test('O-08: an app URL opened top-level gets the refusal page, and the app sees 
     i.contentWindow?.open(u);
   }, `${a1}/whoami?o8-popup`);
   const p = await popup;
-  await expect(p.locator('body'), SECURE).toContainText('only works inside the Lem dashboard');
+  await expect(p.locator('body')).toContainText('only works inside the Lem dashboard');
   await page.waitForTimeout(1000);
   const seen = (await hostLog('upstream')).filter((l) => l.at >= t0 && String(l.path).includes('o8'));
-  expect(seen, `${SECURE} the app served a top-level load`).toEqual([]);
+  expect(seen, 'the app served a top-level load').toEqual([]);
 });
 
 test('an unattributed frame of A1 is GET only, cookieless, Origin null', async ({ page }) => {
@@ -119,20 +119,20 @@ test('an unattributed frame of A1 is GET only, cookieless, Origin null', async (
   await expect.poll(async () => (await hostLog('upstream')).filter((l) => l.at >= t0 && String(l.path).startsWith('/whoami?o9')).length, { timeout: 15_000 }).toBeGreaterThan(0);
   const got = (await hostLog('upstream')).filter((l) => l.at >= t0 && l.app === RES.a1.id);
   const get = got.find((l) => String(l.path).startsWith('/whoami?o9'));
-  expect(get?.cookie, `${SECURE} cookies on an unattributed GET`).toBe('');
-  expect(get?.sent_origin, `${SECURE} an unattributed request carried an Origin`).toBe('');
-  expect(got.filter((l) => String(l.path).startsWith('/post-target')), `${SECURE} an unattributed POST reached the app`).toEqual([]);
+  expect(get?.cookie, 'cookies on an unattributed GET').toBe('');
+  expect(get?.sent_origin, 'an unattributed request carried an Origin').toBe('');
+  expect(got.filter((l) => String(l.path).startsWith('/post-target')), 'an unattributed POST reached the app').toEqual([]);
 });
 
 test('A2 cannot frame A1 start, A1 content, A1 clear or a terminal', async ({ page, context }) => {
   await signIn(page);
   await open(page, RES.a1);
-  await plant(await contentFrame(page, RES.a1), 'o10');
+  await plant(await contentFrame(page, RES.a1), 'framed');
   await open(page, RES.a2);
   const a2 = await contentFrame(page, RES.a2);
   const a1o = await originOf(RES.a1);
   const to = await originOf(RES.termA);
-  const targets = [`${a1o}/__bb/start`, `${a1o}/landed?o10`, `${a1o}/__bb/clear`, `${to}/__bb/term`];
+  const targets = [`${a1o}/__bb/start`, `${a1o}/landed?framed`, `${a1o}/__bb/clear`, `${to}/__bb/term`];
   await a2.evaluate((urls) => {
     for (const u of urls) {
       const f = document.createElement('iframe');
@@ -153,9 +153,9 @@ test('A2 cannot frame A1 start, A1 content, A1 clear or a terminal', async ({ pa
           new Promise<boolean>((r) => setTimeout(() => r(false), 3000)),
         ])
       : false;
-    expect(rendered, `${SECURE} ${t} rendered under A2`).toBe(false);
+    expect(rendered, `${t} rendered under A2`).toBe(false);
   }
-  expect((await storageOf(await probe(context, RES.a1))).local, SECURE).toContain('canary-o10');
+  expect((await storageOf(await probe(context, RES.a1))).local).toContain('canary-framed');
 });
 
 test('the content frame stays on its origin; an external redirect becomes the new-tab page', async ({ page }) => {
@@ -165,21 +165,21 @@ test('the content frame stays on its origin; an external redirect becomes the ne
   const a1 = await contentFrame(page, RES.a1);
   const evil: string[] = [];
   page.on('request', (r) => { if (r.url().startsWith('https://evil.test/landing')) evil.push(r.url()); });
-  await a1.evaluate(() => { location.href = 'https://evil.test/landing?o11-nav'; });
+  await a1.evaluate(() => { location.href = 'https://evil.test/landing?external-nav'; });
   await page.waitForTimeout(1500);
-  expect(evil, `${SECURE} the content frame left A1`).toEqual([]);
+  expect(evil, 'the content frame left A1').toEqual([]);
   // Back to the app, then an external Location.
   await conn.evaluate(() => { (document.querySelector('iframe.app') as HTMLIFrameElement).src = '/redirect-external'; });
   const content = conn.childFrames()[0];
   if (!content) throw new Error('no content frame');
-  await expect(content.getByRole('link', { name: /Open https:\/\/evil\.test in a new tab/ }), SECURE).toBeVisible();
+  await expect(content.getByRole('link', { name: /Open https:\/\/evil\.test in a new tab/ })).toBeVisible();
   await expect(content.getByRole('link')).toHaveAttribute('rel', 'noopener noreferrer');
   // A Location naming the upstream's literal address becomes a path.
   await conn.evaluate(() => { (document.querySelector('iframe.app') as HTMLIFrameElement).src = '/redirect-upstream'; });
   await expect(content.locator('#title')).toHaveText('Landed');
 });
 
-test('O-12: only Lem worker, at /, whatever the app registers or caches', async ({ page, browserName }) => {
+test("only Lem's worker, at /, whatever the app registers or caches", async ({ page, browserName }) => {
   test.fixme(browserName === 'firefox', 'Firefox: a second connection in one origin gathers no candidates in this harness (web/tests-runtime/README.md, Skips)');
   await signIn(page);
   await open(page, RES.a1);
@@ -198,18 +198,18 @@ test('O-12: only Lem worker, at /, whatever the app registers or caches', async 
       scoped: await reg('/__bitbang__/label-sw.js', '/x/'),
     };
   });
-  expect(results.evil, SECURE).toMatch(/^refused/);
-  expect(results.runtime, SECURE).toMatch(/^refused/);
-  expect(results.query, SECURE).toMatch(/^refused/);
+  expect(results.evil).toMatch(/^refused/);
+  expect(results.runtime).toMatch(/^refused/);
+  expect(results.query).toMatch(/^refused/);
   await page.waitForTimeout(3000);
   const scopes = await a1.evaluate(async () => (await navigator.serviceWorker.getRegistrations()).map((r) => r.scope));
   const a1o = await originOf(RES.a1);
-  expect(scopes, `${SECURE} (scoped: ${results.scoped})`).toEqual([`${a1o}/`]);
+  expect(scopes, `(scoped: ${results.scoped})`).toEqual([`${a1o}/`]);
   // Reloaded, the frame runs the network's runtime, not the planted one.
   await page.reload();
   await open(page, RES.a1);
   const again = await contentFrame(page, RES.a1);
-  expect(await (await resourceFrame(page, RES.a1)).evaluate(() => (window as unknown as { pwned?: number }).pwned), SECURE).toBeUndefined();
+  expect(await (await resourceFrame(page, RES.a1)).evaluate(() => (window as unknown as { pwned?: number }).pwned)).toBeUndefined();
   expect(await again.evaluate(() => document.getElementById('app')?.textContent)).toBe(RES.a1.id);
 });
 
@@ -245,10 +245,10 @@ test('Origin: unsafe methods and WebSocket opens carry the app real origin, whic
     await fetch('/whoami?origin-get');
     return post.status;
   });
-  expect(status, `${SECURE} the host refused the app's own POST`).toBe(200);
+  expect(status, "the host refused the app's own POST").toBe(200);
   const up = (await hostLog('upstream')).filter((l) => l.at >= t0 && l.app === RES.a1.id);
   const post = up.find((l) => String(l.path).startsWith('/post-target?origin'));
-  expect(post?.sent_origin, SECURE).toBe(own);
+  expect(post?.sent_origin).toBe(own);
   expect(post?.origin).toBe('http://127.0.0.1:8080');
   expect(String(post?.sent_referer)).toMatch(new RegExp(`^${own.replace(/[.]/g, '\\.')}/`));
   expect(String(post?.referer)).toMatch(/^http:\/\/127\.0\.0\.1:8080\//);
@@ -264,12 +264,12 @@ test('Origin: unsafe methods and WebSocket opens carry the app real origin, whic
       }),
   );
   const syn = (await hostLog('syn')).filter((l) => l.at >= t0 && l.pathname === '/ws-origin').at(-1);
-  expect((syn?.headers as Record<string, string> | undefined)?.origin, SECURE).toBe(own);
+  expect((syn?.headers as Record<string, string> | undefined)?.origin).toBe(own);
   // A method-override header makes a GET unsafe: it carries Origin.
   const t1 = Date.now();
   await a1.evaluate(() => fetch('/whoami?override', { headers: { 'X-HTTP-Method-Override': 'DELETE' } }));
   const ov = (await hostLog('upstream')).filter((l) => l.at >= t1 && String(l.path).startsWith('/whoami?override')).at(-1);
-  expect(ov?.sent_origin, SECURE).toBe(own);
+  expect(ov?.sent_origin).toBe(own);
 });
 
 test('a document the app isolates with a CSP sandbox is never attributed: its POST never reaches the app', async ({ page }) => {
@@ -290,7 +290,7 @@ test('a document the app isolates with a CSP sandbox is never attributed: its PO
     .toBeGreaterThan(0);
   await page.waitForTimeout(2500);
   const posts = (await hostLog('upstream')).filter((l) => l.at >= t0 && String(l.path).startsWith('/post-target?sbx'));
-  expect(posts, `${SECURE} the sandboxed document's POST reached the app`).toEqual([]);
+  expect(posts, "the sandboxed document's POST reached the app").toEqual([]);
 });
 
 test('the SYN carries none of the proxy or Lem headers app script sets', async ({ page }) => {
@@ -309,7 +309,7 @@ test('the SYN carries none of the proxy or Lem headers app script sets', async (
   await expect.poll(async () => (await mine()).length).toBeGreaterThan(0);
   const names = Object.keys(((await mine()).at(-1)?.headers as Record<string, string> | undefined) ?? {});
   expect(names).toContain('x-ok');
-  expect(names.filter((n) => /^(x-forwarded-|x-lem-|forwarded$|host$|connection$)/.test(n)), SECURE).toEqual([]);
+  expect(names.filter((n) => /^(x-forwarded-|x-lem-|forwarded$|host$|connection$)/.test(n))).toEqual([]);
 });
 
 test('reload: D reloaded, the app reopens through its registered worker', async ({ page, browserName }) => {
@@ -322,8 +322,8 @@ test('reload: D reloaded, the app reopens through its registered worker', async 
     await open(page, RES.a1);
     return contentFrame(page, RES.a1);
   })().catch((e: Error) => {
-    throw new Error(`${SECURE} the app did not reopen after a reload: ${e.message}`);
+    throw new Error(`the app did not reopen after a reload: ${e.message}`);
   });
-  expect(await again.evaluate(() => document.getElementById('app')?.textContent), SECURE).toBe(RES.a1.id);
-  expect(await (await resourceFrame(page, RES.a1)).evaluate(() => navigator.serviceWorker.controller !== null), SECURE).toBe(true);
+  expect(await again.evaluate(() => document.getElementById('app')?.textContent)).toBe(RES.a1.id);
+  expect(await (await resourceFrame(page, RES.a1)).evaluate(() => navigator.serviceWorker.controller !== null)).toBe(true);
 });

@@ -58,13 +58,13 @@ function ClickOnCommit({ shown, run }: { shown: string; run: () => void }) {
 }
 
 describe('arming', () => {
-  it('[secure] new content disarms in the commit that shows it: no click lands before the wait', () => {
+  it('new content disarms in the commit that shows it: no click lands before the wait', () => {
     const run = vi.fn();
     const { rerender } = render(<ClickOnCommit shown="Alice's grafana" run={run} />);
     act(() => vi.advanceTimersByTime(ARM_MS));
     expect(screen.getByRole('button').getAttribute('aria-disabled')).toBe('false');
     rerender(<ClickOnCommit shown="Mallory's grafana" run={run} />);
-    expect(run, '[secure] a click landed on content shown for less than the wait').not.toHaveBeenCalled();
+    expect(run, 'a click landed on content shown for less than the wait').not.toHaveBeenCalled();
     expect(screen.getByRole('button').getAttribute('aria-disabled')).toBe('true');
     // The wait over, it takes a click on what it shows now.
     act(() => vi.advanceTimersByTime(ARM_MS));
@@ -94,7 +94,7 @@ describe('arming', () => {
     expect(screen.getByRole('button', { name: 'Open' })).toBe(b());
   });
 
-  it('[secure] a refused press resizes no button: both labels stay in its one grid cell, the unused one invisible and unnamed', () => {
+  it('a refused press resizes no button: both labels stay in its one grid cell, the unused one invisible and unnamed', () => {
     render(<Said run={vi.fn()} />);
     const b = () => screen.getByRole('button');
     const cells = () => Array.from(b().querySelectorAll<HTMLElement>('.inline-grid > span'));
@@ -102,15 +102,13 @@ describe('arming', () => {
       const [first, second, ...rest] = cells();
       expect(rest).toEqual([]);
       for (const c of [first, second]) {
-        expect(c?.className, '[secure] the labels are not stacked in one cell').toContain(
-          'col-start-1 row-start-1',
-        );
+        expect(c?.className, 'the labels are not stacked in one cell').toContain('col-start-1 row-start-1');
       }
       const on = cells().find((c) => c.textContent === shown);
       const off = cells().find((c) => c.textContent === hidden);
       expect(on?.classList.contains('invisible')).toBe(false);
       expect(on?.getAttribute('aria-hidden')).toBe(null);
-      expect(off, `[secure] "${hidden}" is not kept in the cell, so the button resizes`).toBeDefined();
+      expect(off, `"${hidden}" is not kept in the cell, so the button resizes`).toBeDefined();
       expect(off?.classList.contains('invisible')).toBe(true);
       expect(off?.getAttribute('aria-hidden')).toBe('true');
     };
@@ -122,7 +120,7 @@ describe('arming', () => {
     check('Open', NOT_READY);
   });
 
-  it('[secure] a refusal restarts the wait: a relabelled button is not armed until ARM_MS after it', () => {
+  it('a refusal restarts the wait: a relabelled button is not armed until ARM_MS after it', () => {
     const run = vi.fn();
     render(<Said run={run} />);
     const b = () => screen.getByRole('button');
@@ -134,15 +132,11 @@ describe('arming', () => {
     expect(shownLabel(b())).toBe(NOT_READY);
     // Past the first wait's end: still disarmed, the relabel began a new one.
     act(() => vi.advanceTimersByTime(ARM_MS / 2 + 100));
-    expect(
-      b().getAttribute('aria-disabled'),
-      '[secure] the relabelled button armed on the wait begun before it',
-    ).toBe('true');
+    expect(b().getAttribute('aria-disabled'), 'the relabelled button armed on the wait begun before it').toBe(
+      'true',
+    );
     fireEvent.click(b(), { detail: 0 });
-    expect(
-      run,
-      '[secure] a click landed on a button relabelled less than the wait before',
-    ).not.toHaveBeenCalled();
+    expect(run, 'a click landed on a button relabelled less than the wait before').not.toHaveBeenCalled();
   });
 });
 
@@ -161,13 +155,13 @@ describe('one rule, one timer: the arm and the label move together, at 1.5 s', (
       if (r.label === NOT_READY || r.armed) {
         expect(
           r.armed,
-          `[secure] at ${t} ms the button ${r.armed ? 'is armed' : 'is not armed'} while it says "${r.label ?? ''}"`,
+          `at ${t} ms the button ${r.armed ? 'is armed' : 'is not armed'} while it says "${r.label ?? ''}"`,
         ).toBe(r.label !== NOT_READY);
       }
       if (r.armed) break;
       act(() => vi.advanceTimersByTime(10));
     }
-    expect(t, '[secure] the button armed sooner than the rule').toBeGreaterThanOrEqual(atLeast);
+    expect(t, 'the button armed sooner than the rule').toBeGreaterThanOrEqual(atLeast);
     expect(reading()).toEqual({ label: 'Open', armed: true });
   };
   /** A whole click on the button: the press begins on it. */
@@ -185,13 +179,13 @@ describe('one rule, one timer: the arm and the label move together, at 1.5 s', (
     ['a key', () => fireEvent.keyDown(document.body, { key: 'a' })],
   ];
 
-  it('[secure] a click 1.0 s after the page shows does nothing; then it arms as its label says so', () => {
+  it('a click 1.0 s after the page shows does nothing; then it arms as its label says so', () => {
     const run = vi.fn();
     render(<Said run={run} />);
     act(() => vi.advanceTimersByTime(1000));
-    expect(reading().armed, '[secure] armed 1.0 s after the page showed').toBe(false);
+    expect(reading().armed, 'armed 1.0 s after the page showed').toBe(false);
     click();
-    expect(run, '[secure] a click 1.0 s after the page showed was taken').not.toHaveBeenCalled();
+    expect(run, 'a click 1.0 s after the page showed was taken').not.toHaveBeenCalled();
     expect(reading()).toEqual({ label: NOT_READY, armed: false });
     // The refusal is a re-arm: 1.5 s from it, the label and the arm, together.
     armsWithItsLabel(1500);
@@ -200,24 +194,24 @@ describe('one rule, one timer: the arm and the label move together, at 1.5 s', (
   });
 
   for (const [name, trigger] of triggers) {
-    it(`[secure] after ${name}: a click 1.0 s later does nothing, and the arm comes with the label`, () => {
+    it(`after ${name}: a click 1.0 s later does nothing, and the arm comes with the label`, () => {
       const run = vi.fn();
       const { rerender } = render(<Said run={run} shown="Alice" />);
       act(() => vi.advanceTimersByTime(2000));
       expect(reading()).toEqual({ label: 'Open', armed: true });
       act(() => trigger((shown) => rerender(<Said run={run} shown={shown} />)));
-      expect(reading().armed, `[secure] still armed after ${name}`).toBe(false);
+      expect(reading().armed, `still armed after ${name}`).toBe(false);
       act(() => vi.advanceTimersByTime(1000));
-      expect(reading().armed, `[secure] armed 1.0 s after ${name}`).toBe(false);
+      expect(reading().armed, `armed 1.0 s after ${name}`).toBe(false);
       click();
-      expect(run, `[secure] a click 1.0 s after ${name} was taken`).not.toHaveBeenCalled();
+      expect(run, `a click 1.0 s after ${name} was taken`).not.toHaveBeenCalled();
       armsWithItsLabel(1500);
       click();
       expect(run).toHaveBeenCalledTimes(1);
     });
   }
 
-  it('[secure] a refusal with no press (a click no pointer made) waits the same 1.5 s, label and arm together', () => {
+  it('a refusal with no press (a click no pointer made) waits the same 1.5 s, label and arm together', () => {
     const run = vi.fn();
     render(<Said run={run} />);
     act(() => vi.advanceTimersByTime(500));
@@ -225,7 +219,7 @@ describe('one rule, one timer: the arm and the label move together, at 1.5 s', (
     expect(run).not.toHaveBeenCalled();
     act(() => vi.advanceTimersByTime(1000));
     fireEvent.click(screen.getByRole('button'), { detail: 0 });
-    expect(run, '[secure] a click 1.0 s after a refusal was taken').not.toHaveBeenCalled();
+    expect(run, 'a click 1.0 s after a refusal was taken').not.toHaveBeenCalled();
     armsWithItsLabel(1500);
   });
 });

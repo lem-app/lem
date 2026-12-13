@@ -65,7 +65,7 @@ describe('the sealed answer (protocol/app-discover-v1-vectors.json)', () => {
     }
   });
 
-  it('[secure] opens no reject: a changed byte, another key, another recipient', async () => {
+  it('opens no reject: a changed byte, another key, another recipient', async () => {
     expect(vectors.rejects.length).toBeGreaterThanOrEqual(5);
     for (const r of vectors.rejects) {
       const pub = decodeBase64Url(r.recipient_pub);
@@ -74,7 +74,7 @@ describe('the sealed answer (protocol/app-discover-v1-vectors.json)', () => {
     }
   });
 
-  it('[secure] a key pair is made per request and its private key cannot be exported', async () => {
+  it('a key pair is made per request and its private key cannot be exported', async () => {
     const a = await discoverKeyPair();
     const b = await discoverKeyPair();
     expect(a.privateKey.extractable).toBe(false);
@@ -83,7 +83,7 @@ describe('the sealed answer (protocol/app-discover-v1-vectors.json)', () => {
     await expect(crypto.subtle.exportKey('jwk', a.privateKey)).rejects.toThrow();
   });
 
-  it('[secure] refuses an opened answer the contract refuses: markup is text, a bidi control is not', () => {
+  it('refuses an opened answer the contract refuses: markup is text, a bidi control is not', () => {
     const one = (l: object) =>
       new TextEncoder().encode(
         JSON.stringify({

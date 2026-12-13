@@ -125,7 +125,7 @@ async function act(page: Page, actor: Name, msg: Record<string, unknown>): Promi
   return { did: rest, keysTo, dSaw };
 }
 
-test('M-4 moves: what D sees when the keys move by clicks, and pointer events over frames', async ({ context }) => {
+test('moves: what D sees when the keys move by clicks, and pointer events over frames', async ({ context }) => {
   const page = await load(context, FRAMES());
   const steps: [string, () => Promise<void>][] = [
     ['D input', () => clickD(page, 'dInput')],
@@ -144,11 +144,11 @@ test('M-4 moves: what D sees when the keys move by clicks, and pointer events ov
     const keysTo = await typeProbe(page, 'k');
     moves.push({ move: name, dSaw: focusEvents(await fxLog(page), t).filter((e) => e.ev.startsWith('d-')), frames: focusEvents(await fxLog(page), t).filter((e) => !e.ev.startsWith('d-') && e.ev !== 'f-keydown').map((e) => `${String((e as Record<string, unknown>)['from'])}:${e.ev}`), keysTo });
   }
-  record('M-4 moves by click', moves);
+  record('moves by click', moves);
   await page.close();
 });
 
-test('M-4 pointer: what D sees on the iframe elements as the pointer crosses frames', async ({ context }) => {
+test('pointer: what D sees on the iframe elements as the pointer crosses frames', async ({ context }) => {
   const legs: [string, { x: number; y: number }][] = [
     ['D bar', { x: GEOM.dButton.x + 10, y: GEOM.dButton.y + 10 }],
     ['D bar to term', at(0, 'centre')],
@@ -162,7 +162,7 @@ test('M-4 pointer: what D sees on the iframe elements as the pointer crosses fra
     const page = await load(context, FRAMES());
     const xm = input === 'x' ? await xMouse(page) : null;
     if (input === 'x' && xm === null) {
-      record('M-4 pointer events on iframe elements in D (real X input)', { skipped: 'no display or no calibration' });
+      record('pointer events on iframe elements in D (real X input)', { skipped: 'no display or no calibration' });
       await page.close();
       continue;
     }
@@ -181,12 +181,12 @@ test('M-4 pointer: what D sees on the iframe elements as the pointer crosses fra
       });
     }
     const counts = await page.evaluate(() => (window as unknown as { fx: { ptr: unknown } }).fx.ptr);
-    record(input === 'x' ? 'M-4 pointer events on iframe elements in D (real X input)' : 'M-4 pointer events on iframe elements in D', { offset: xm?.offset, phases, totals: counts });
+    record(input === 'x' ? 'pointer events on iframe elements in D (real X input)' : 'pointer events on iframe elements in D', { offset: xm?.offset, phases, totals: counts });
     await page.close();
   }
 });
 
-test('M-4 self-focus: a pane takes the keys for itself while the user types in another', async ({ context }) => {
+test('self-focus: a pane takes the keys for itself while the user types in another', async ({ context }) => {
   const out: Record<string, unknown>[] = [];
   for (const activation of ['none', 'transient', 'sticky'] as const) {
     for (const method of ['selffocus', 'winfocus'] as const) {
@@ -217,10 +217,10 @@ test('M-4 self-focus: a pane takes the keys for itself while the user types in a
     out.push({ activation, method: 'selffocus', policy: "focus-without-user-activation 'none'", keysStart: 'term', ...(await act(page, 'host', { do: 'selffocus' })) });
     await page.close();
   }
-  record('M-4 self-focus', out);
+  record('self-focus', out);
 });
 
-test('M-4 sibling focus: a pane calls focus() on another frame', async ({ context }) => {
+test('sibling focus: a pane calls focus() on another frame', async ({ context }) => {
   const out: Record<string, unknown>[] = [];
   for (const activation of ['none', 'transient', 'sticky'] as const) {
     for (const keys of ['D', 'other'] as const) {
@@ -244,10 +244,10 @@ test('M-4 sibling focus: a pane calls focus() on another frame', async ({ contex
     out.push({ activation: 'none', actor: 'hidden other', target: 'term (shown)', keysStart: 'D', ...(await act(page, 'other', { do: 'sibling', i: IDX.term })) });
     await page.close();
   }
-  record('M-4 sibling focus', out);
+  record('sibling focus', out);
 });
 
-test('M-4 a hidden frame with the keys: D takes them back', async ({ context }) => {
+test('a hidden frame with the keys: D takes them back', async ({ context }) => {
   const out: Record<string, unknown>[] = [];
   const c = (): DConfig => ({ ...FRAMES({ other: { hidden: true } }), reclaim: true });
   {
@@ -262,10 +262,10 @@ test('M-4 a hidden frame with the keys: D takes them back', async ({ context }) 
     out.push({ how: 'host calls focus() on hidden other', keysStart: 'D', ...(await act(page, 'host', { do: 'sibling', i: IDX.other })) });
     await page.close();
   }
-  record('M-4 hidden frame, D takes the keys back', out);
+  record('hidden frame, D takes the keys back', out);
 });
 
-test('M-4 top.focus() and parent.focus() from a pane', async ({ context }) => {
+test('top.focus() and parent.focus() from a pane', async ({ context }) => {
   const out: Record<string, unknown>[] = [];
   for (const method of ['top', 'parent'] as const) {
     for (const activation of ['none', 'transient'] as const) {
@@ -275,5 +275,5 @@ test('M-4 top.focus() and parent.focus() from a pane', async ({ context }) => {
       await page.close();
     }
   }
-  record('M-4 top and parent focus', out);
+  record('top and parent focus', out);
 });

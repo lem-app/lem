@@ -14,22 +14,18 @@
 // Public License for more details.
 
 // An app's first visit to its origin, over the relay, in a fresh context
-// (where an iPhone once said "Connected · relayed" over a blank pane for good). The start page loaded before any worker existed,
-// so only a claim makes it controlled: a claim that comes late still makes
-// the content frame, and an app whose document has committed carries no hint
-// though an image of it never finishes (mutations
-// frame-controller-deadline and frame-loaded-on-commit); a worker that never
-// comes up is said at once, with the pane's hint and its Reload
-// (frame-worker-failed-said). The frame's `content` word is display only:
-// forged from the app's realm, it shows or hides the hint and does nothing
-// else (dash-content-acts), and a terminal's frame has none
-// (dash-content-app-only). Chromium and WebKit. The first two guard no
-// security control: their mutations' runs must fail on a REGRESSION
-// assertion (the entries' "marker").
+// (where an iPhone once said "Connected · relayed" over a blank pane for
+// good). The start page loaded before any worker existed, so only a claim
+// makes it controlled: a claim that comes late still makes the content
+// frame, and an app whose document has committed carries no hint though an
+// image of it never finishes; a worker that never comes up is said at once,
+// with the pane's hint and its Reload. The frame's `content` word is display
+// only: forged from the app's realm, it shows or hides the hint and does
+// nothing else, and a terminal's frame has none. Chromium and WebKit.
 
 import type { Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, HOST_API, RES, SECURE, cpState, open, resourceFrame, setGlobalHooks, signIn, tab, workspace } from '../lib/rt.ts';
+import { D, HOST_API, RES, cpState, open, resourceFrame, setGlobalHooks, signIn, tab, workspace } from '../lib/rt.ts';
 
 /** Every permit asked for relay only, as the guest in the field had. */
 async function relayOnly(page: Page): Promise<void> {
@@ -50,7 +46,6 @@ async function appShown(page: Page): Promise<string> {
 }
 
 const hint = (page: Page) => workspace(page).getByTestId('still-loading');
-const REGRESSION = '[regression]';
 
 test.afterEach(async () => {
   await setGlobalHooks([]);
@@ -60,7 +55,7 @@ test.afterEach(async () => {
 // The pane's hint waits this long after open (StillLoading.tsx), plus a margin.
 const PAST_HINT_MS = 8_000 + 1_000;
 
-test('FL-01: a first visit whose worker claims late, to an app with an image that never finishes: the app shows, and no hint over it', async ({ page }) => {
+test('a first visit whose worker claims late, to an app with an image that never finishes: the app shows, and no hint over it', async ({ page }) => {
   test.setTimeout(60_000);
   await setGlobalHooks(['sw-late-claim']);
   await fetch(`${HOST_API}/app?never-image=1`);
@@ -73,7 +68,7 @@ test('FL-01: a first visit whose worker claims late, to an app with an image tha
   // session opened (sw-late-claim).
   expect(await appShown(page), 'precondition: no app before the claim').toBe('');
   // The content frame is made then, not given up on.
-  await expect.poll(() => appShown(page), { timeout: 20_000, message: `${REGRESSION} the app, once the late claim lands` }).toBe(RES.a1.id);
+  await expect.poll(() => appShown(page), { timeout: 20_000, message: 'the app, once the late claim lands' }).toBe(RES.a1.id);
   // The claim landed after the 3 s the frame used to wait past open, or this
   // test proves nothing: fail it rather than pass it meaningless.
   const took = Date.now() - opened;
@@ -84,7 +79,7 @@ test('FL-01: a first visit whose worker claims late, to an app with an image tha
   expect(await kid?.evaluate(() => (document.getElementById('never') as HTMLImageElement | null)?.complete), 'precondition: the image is still loading').toBe(false);
   const left = opened + PAST_HINT_MS - Date.now();
   if (left > 0) await page.waitForTimeout(left);
-  await expect(hint(page), `${REGRESSION} no hint over an app whose document has committed`).toBeHidden();
+  await expect(hint(page), 'no hint over an app whose document has committed').toBeHidden();
   await expect(tab(page, RES.a1)).toHaveAttribute('data-status', 'open');
 });
 
@@ -93,7 +88,7 @@ test('a label worker that does not come up: the pane says so at once, and Reload
   await signIn(page);
   await open(page, RES.a1);
   // At once, not after the hint's wait.
-  await expect(hint(page), `${REGRESSION} a worker that did not come up is said`).toBeVisible({ timeout: 4_000 });
+  await expect(hint(page), 'a worker that did not come up is said').toBeVisible({ timeout: 4_000 });
   const before = (await cpState()).connections.filter((c) => c.resource === RES.a1.id).length;
   const old = await resourceFrame(page, RES.a1);
   await old.evaluate(() => {
@@ -111,7 +106,7 @@ test('a label worker that does not come up: the pane says so at once, and Reload
   expect(await conn.evaluate(() => (window as unknown as { __fl02?: number }).__fl02 ?? null)).toBeNull();
 });
 
-test(`${SECURE} a content word forged from the app's realm only shows or hides the hint: no reload, no reconnect, no permit`, async ({ page }) => {
+test("a content word forged from the app's realm only shows or hides the hint: no reload, no reconnect, no permit", async ({ page }) => {
   await signIn(page);
   await open(page, RES.a1);
   await expect.poll(() => appShown(page), { timeout: 20_000 }).toBe(RES.a1.id);
@@ -131,9 +126,9 @@ test(`${SECURE} a content word forged from the app's realm only shows or hides t
   // would leave open, and the hint with it)...
   await page.waitForTimeout(3_000);
   const marker = await conn.evaluate(() => (window as unknown as { __fl03?: number }).__fl03 ?? null).catch(() => null);
-  expect(marker, `${SECURE} the frame was not reloaded`).toBe(1);
-  expect((await cpState()).connections.length, `${SECURE} no permit was asked for`).toBe(before);
-  await expect(tab(page, RES.a1), `${SECURE} still the same connection`).toHaveAttribute('data-status', 'open');
+  expect(marker, 'the frame was not reloaded').toBe(1);
+  expect((await cpState()).connections.length, 'no permit was asked for').toBe(before);
+  await expect(tab(page, RES.a1), 'still the same connection').toHaveAttribute('data-status', 'open');
   expect(await appShown(page)).toBe(RES.a1.id);
   // ...but the hint: shown on the forged failed, hidden on a forged loaded.
   await expect(hint(page), 'the forged failed shows the hint').toBeVisible();
@@ -141,12 +136,12 @@ test(`${SECURE} a content word forged from the app's realm only shows or hides t
   await expect(hint(page)).toBeHidden();
 });
 
-test(`${SECURE} a terminal's frame has no content word: one posted from it shows nothing`, async ({ page }) => {
+test("a terminal's frame has no content word: one posted from it shows nothing", async ({ page }) => {
   await signIn(page);
   await open(page, RES.termA);
   const conn = await resourceFrame(page, RES.termA);
   await conn.evaluate((d) => window.parent.postMessage({ v: 1, t: 'content', s: 'failed' }, d), D);
   await page.waitForTimeout(1_000);
-  await expect(hint(page), `${SECURE} a hint over a terminal, from its frame's content word`).toHaveCount(0);
+  await expect(hint(page), "a hint over a terminal, from its frame's content word").toHaveCount(0);
   await expect(tab(page, RES.termA)).toHaveAttribute('data-status', 'open');
 });

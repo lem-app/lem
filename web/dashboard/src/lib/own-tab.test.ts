@@ -70,7 +70,7 @@ describe('the /tab/ fragment', () => {
     expect(parseTabFragment(`#w=${W}&b=${B}&i=${I}`)).toEqual({ kind: 'open', i: I, b: B, w: W });
   });
 
-  it('[secure] refuses, whole, a forged fragment: bad shapes, extra or repeated members, markup, encodings', () => {
+  it('refuses, whole, a forged fragment: bad shapes, extra or repeated members, markup, encodings', () => {
     const bad = [
       `#i=${I}`, // b missing
       `#b=${B}`, // i missing
@@ -101,7 +101,7 @@ describe('the /tab/ fragment', () => {
     expect(parseTabFragment(`#w=<b>&i=${I}`)).toEqual({ kind: 'bad', w: null });
   });
 
-  it('[secure] is read and removed from the address bar, with the query, before anything else; kept in memory only', () => {
+  it('is read and removed from the address bar, with the query, before anything else; kept in memory only', () => {
     const replaceState = vi.fn();
     const frag = captureTabOpen(
       { pathname: `/tab/${LABEL}`, hash: `#i=${I}&b=${B}`, search: '?x=1' },
@@ -138,7 +138,7 @@ describe('the /tab/ path and the sign-in’s return', () => {
       expect(tabPathLabel(p), p).toBeNull();
   });
 
-  it('[secure] a sign-in on a /tab/ page returns to that page only, never to a path an attacker built', () => {
+  it('a sign-in on a /tab/ page returns to that page only, never to a path an attacker built', () => {
     expect(signInReturn(`/tab/${LABEL}`)).toBe(`/tab/${LABEL}`);
     for (const p of [
       '/tab//evil.test',
@@ -160,11 +160,11 @@ describe('the Workspace’s intent', () => {
     if (w === null) return;
     expect(localStorage.getItem(INTENT_PREFIX + w)).not.toBeNull();
     expect(takeIntent(localStorage, w, LABEL, 'u_1', now + 1000)).toBe(true);
-    // [secure] replayed: gone.
+    // Replayed: gone.
     expect(takeIntent(localStorage, w, LABEL, 'u_1', now + 1000)).toBe(false);
   });
 
-  it('[secure] a stale, wrong-label, wrong-user or future intent skips nothing, and is removed anyway', () => {
+  it('a stale, wrong-label, wrong-user or future intent skips nothing, and is removed anyway', () => {
     const now = 1_000_000;
     const cases: [string, string, number][] = [
       [LABEL, 'u_1', now + 60_001], // stale
@@ -180,7 +180,7 @@ describe('the Workspace’s intent', () => {
     }
   });
 
-  it('[secure] a w of any other syntax names no key; a value written by anything else is not an intent', () => {
+  it('a w of any other syntax names no key; a value written by anything else is not an intent', () => {
     localStorage.setItem(`${INTENT_PREFIX}x`, JSON.stringify({ label: LABEL, user: 'u_1', at: 1 }));
     expect(takeIntent(localStorage, 'x', LABEL, 'u_1', 1)).toBe(false);
     expect(localStorage.getItem(`${INTENT_PREFIX}x`)).not.toBeNull();
@@ -285,7 +285,7 @@ describe('the Workspace’s intent', () => {
     expect(open).toHaveBeenCalledWith(`https://${LABEL}.lemhost.test/__lem/tab/start`);
   });
 
-  it('[secure] the window is opened with noopener and noreferrer', () => {
+  it('the window is opened with noopener and noreferrer', () => {
     const win = vi.spyOn(window, 'open').mockImplementation(() => null);
     tabNav.open(startUrl(LABEL, CFG));
     expect(win).toHaveBeenCalledWith(
@@ -297,7 +297,7 @@ describe('the Workspace’s intent', () => {
 });
 
 describe('the land URL', () => {
-  it('[secure] is navigated to only when it is exactly this label’s land page with this open’s i', () => {
+  it('is navigated to only when it is exactly this label’s land page with this open’s i', () => {
     const ok = `https://${LABEL}.lemhost.test/__lem/tab/land#i=${I}&c=${CODE}`;
     expect(landUrlOk(ok, LABEL, CFG, I)).toBe(true);
     const bad = [

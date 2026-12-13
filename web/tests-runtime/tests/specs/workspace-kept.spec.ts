@@ -32,7 +32,6 @@ import {
   signOut,
   D,
   RES,
-  SECURE,
   U1,
   U2,
   contentFrame,
@@ -324,7 +323,7 @@ test('the control plane out of reach: the workspace works, says "Not saved", and
   await expect(entries(page).filter({ hasText: RES.termA.label })).toHaveCount(1);
 });
 
-test('[secure] sign-out leaves nothing of the workspace in the browser; signing in again brings it back from the control plane', async ({ page }) => {
+test('sign-out leaves nothing of the workspace in the browser; signing in again brings it back from the control plane', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await signIn(page);
   await open(page, RES.termA);
@@ -336,13 +335,13 @@ test('[secure] sign-out leaves nothing of the workspace in the browser; signing 
   await expect.poll(() => arranged(page)).toEqual([[RES.termA.id, RES.a1.id]]);
   await signOut(page);
   await expect(page.getByRole('link', { name: 'Sign in' })).toBeVisible({ timeout: 10_000 });
-  expect(await localKeys(page), `${SECURE} sign-out left workspace state in this browser`).toEqual([]);
+  expect(await localKeys(page), 'sign-out left workspace state in this browser').toEqual([]);
   await signIn(page, 'u1', '/workspaces');
   await expect(workspace(page).getByTestId('pane-head')).toHaveCount(2);
   expect(await shown(page)).toEqual([RES.termA.id, RES.a1.id]);
 });
 
-test('[secure] another user signing in never sees the first user workspace, and it is removed', async ({ context }) => {
+test('another user signing in never sees the first user workspace, and it is removed', async ({ context }) => {
   const p1 = await context.newPage();
   await signIn(p1);
   await open(p1, RES.termA);
@@ -352,15 +351,15 @@ test('[secure] another user signing in never sees the first user workspace, and 
   await p1.close(); // no sign-out
   const p2 = await context.newPage();
   await signIn(p2, 'u2', '/workspaces');
-  await expect(workspace(p2).getByTestId('empty-pane'), `${SECURE} another user's workspace was shown`).toBeVisible();
+  await expect(workspace(p2).getByTestId('empty-pane'), "another user's workspace was shown").toBeVisible();
   await expect(filled(p2)).toHaveCount(0);
   await expect(p2.getByTestId(`tab-${RES.termA.id}`)).toHaveCount(0);
-  expect((await localKeys(p2)).filter((k) => k.includes(U1)), `${SECURE} the first user's workspace state stayed in this browser`).toEqual([]);
+  expect((await localKeys(p2)).filter((k) => k.includes(U1)), "the first user's workspace state stayed in this browser").toEqual([]);
   // The first user's document is theirs, untouched.
   expect(await storedRefs(p2)).toEqual([RES.termA.id]);
 });
 
-test('[secure] the session becoming another user while a page is open: that page ends, and adopts and writes nothing of theirs', async ({ context }) => {
+test('the session becoming another user while a page is open: that page ends, and adopts and writes nothing of theirs', async ({ context }) => {
   const p1 = await context.newPage();
   await signIn(p1);
   await open(p1, RES.termA);
@@ -376,19 +375,19 @@ test('[secure] the session becoming another user while a page is open: that page
   // it was built for: refused. It ends here, and says why.
   await untilShown(p1, async () => (await p1.getByRole('link', { name: 'Sign in' }).count()) > 0);
   await expect(p1.getByText('Someone signed in to Lem in another tab or window')).toBeVisible();
-  await expect(p1.getByTestId('tab-app_01JDX5Q0Z8K3M4N5P6R7S8T9A4'), `${SECURE} another user's tab shown`).toHaveCount(0);
+  await expect(p1.getByTestId('tab-app_01JDX5Q0Z8K3M4N5P6R7S8T9A4'), "another user's tab shown").toHaveCount(0);
   // Its frames are gone.
   const origin = await originOf(RES.termA);
   await expect.poll(() => p1.frames().filter((f) => f.url().startsWith(origin)).length).toBe(0);
   // Nothing written: their document as they left it, and the first user's too.
   await p1.waitForTimeout(2500);
-  expect(await stored(p2, 'u2'), `${SECURE} the other user's document was written by this page`).toEqual(before);
+  expect(await stored(p2, 'u2'), "the other user's document was written by this page").toEqual(before);
   expect(await storedRefs(p1)).toEqual([RES.termA.id]);
   const puts = (await cpState()).workspace_puts.filter((p) => p.user === 'u2');
-  expect(puts, `${SECURE} a write reached the other user's document`).toHaveLength(1);
+  expect(puts, "a write reached the other user's document").toHaveLength(1);
 });
 
-test('[secure] the session becoming another user while a page is open: a connection it asks for is refused, and the page ends', async ({ context }) => {
+test('the session becoming another user while a page is open: a connection it asks for is refused, and the page ends', async ({ context }) => {
   const p1 = await context.newPage();
   await signIn(p1);
   await open(p1, RES.termA);
@@ -403,22 +402,22 @@ test('[secure] the session becoming another user while a page is open: a connect
   // The first page reconnects its terminal: the request names the user it
   // was built for (Lem-User), under the other user's cookie.
   await reconnect(p1, RES.termA);
-  await expect(p1.getByText('Someone signed in to Lem in another tab or window'), `${SECURE} the page did not end`).toBeVisible();
+  await expect(p1.getByText('Someone signed in to Lem in another tab or window'), 'the page did not end').toBeVisible();
   await expect(p1.getByRole('link', { name: 'Sign in' }).first()).toBeVisible();
   const origin = await originOf(RES.termA);
-  await expect.poll(() => p1.frames().filter((f) => f.url().startsWith(origin)).length, `${SECURE} the frames outlived the page`).toBe(0);
+  await expect.poll(() => p1.frames().filter((f) => f.url().startsWith(origin)).length, 'the frames outlived the page').toBe(0);
   // Refused once, as for the first user, before the route ran; no permit
   // for the second; and nothing asked again.
   await p1.waitForTimeout(2500);
   const after = await cpState();
-  expect(after.user_refusals.slice(before.user_refusals.length), `${SECURE} the refusal`).toEqual([
+  expect(after.user_refusals.slice(before.user_refusals.length), 'the refusal').toEqual([
     expect.objectContaining({ user: 'u2', named: U1, path: '/v1/connections' }),
   ]);
   expect(after.connection_refusals.length, 'refused by the header, before the route').toBe(before.connection_refusals.length);
-  expect(after.connections.length, `${SECURE} a permit was made under the other user's session`).toBe(before.connections.length);
+  expect(after.connections.length, "a permit was made under the other user's session").toBe(before.connections.length);
 });
 
-test('[secure] the session becoming another user, then signaling drops: the page ends, saying why, and never says access was revoked', async ({ context }) => {
+test('the session becoming another user, then signaling drops: the page ends, saying why, and never says access was revoked', async ({ context }) => {
   const p1 = await context.newPage();
   await signIn(p1);
   await open(p1, RES.termA);
@@ -440,20 +439,20 @@ test('[secure] the session becoming another user, then signaling drops: the page
   // first user, closes; it is opened again under the second user's cookie,
   // naming the first user (?user=), and its terminal checks its machine.
   await dropSignaling();
-  await expect(p1.getByText('Someone signed in to Lem in another tab or window'), `${SECURE} the page did not end`).toBeVisible();
+  await expect(p1.getByText('Someone signed in to Lem in another tab or window'), 'the page did not end').toBeVisible();
   await expect(p1.getByRole('link', { name: 'Sign in' }).first()).toBeVisible();
   const origin = await originOf(RES.termA);
-  await expect.poll(() => p1.frames().filter((f) => f.url().startsWith(origin)).length, `${SECURE} the frames outlived the page`).toBe(0);
+  await expect.poll(() => p1.frames().filter((f) => f.url().startsWith(origin)).length, 'the frames outlived the page').toBe(0);
   const said = await p1.evaluate(() => (window as unknown as { __said: string[] }).__said.join('\n'));
-  expect(said, `${SECURE} the page said access was revoked`).not.toContain('Access was revoked.');
+  expect(said, 'the page said access was revoked').not.toContain('Access was revoked.');
   // Refused as for the first user (the socket, or the machine check); no
   // permit under the second user's session.
   await p1.waitForTimeout(2500);
   const after = await cpState();
   const refused = after.user_refusals.slice(before.user_refusals.length);
-  expect(refused.length, `${SECURE} nothing was refused`).toBeGreaterThan(0);
-  for (const r of refused) expect(r, `${SECURE} the refusal`).toMatchObject({ user: 'u2', named: U1 });
-  expect(after.connections.length, `${SECURE} a permit was made under the other user's session`).toBe(before.connections.length);
+  expect(refused.length, 'nothing was refused').toBeGreaterThan(0);
+  for (const r of refused) expect(r, 'the refusal').toMatchObject({ user: 'u2', named: U1 });
+  expect(after.connections.length, "a permit was made under the other user's session").toBe(before.connections.length);
 });
 
 test('a stored workspace whose terminal has ended comes back without that tab, quietly', async ({ page }) => {

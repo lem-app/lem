@@ -20,7 +20,7 @@
 # fake host, in Docker, driven by Playwright.
 #
 #   scripts/runtime-e2e.sh                          # every spec, every engine
-#   scripts/runtime-e2e.sh --project=chromium -g secure
+#   scripts/runtime-e2e.sh --project=chromium hostile-app
 #
 # For CI's matrix (and anyone): RT_PROJECT=<engine> adds --project=<engine>;
 # RT_SHARD=<i>/<n> runs Playwright's shard i of n (by spec file), so n

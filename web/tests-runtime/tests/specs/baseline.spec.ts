@@ -89,7 +89,7 @@ test('relay only: the path is the relay, and only relay candidates leave the bro
   expect(conn?.transport).toBe('relay');
   const cands = (await hostLog('browser-candidates')).filter((l) => l.cid === conn?.cid);
   expect(cands.length).toBeGreaterThan(0);
-  for (const c of cands) expect(String(c.candidate), '[secure] relay-only').toMatch(/ typ relay/);
+  for (const c of cands) expect(String(c.candidate), 'relay-only').toMatch(/ typ relay/);
 });
 
 test('sign out: the session is revoked and the frames are gone', async ({ page }) => {

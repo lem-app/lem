@@ -194,7 +194,7 @@ afterEach(() => {
 });
 
 describe("a 404 that is not the token route's unknown_key ends nothing", () => {
-  it('[secure] a 404 from the nonce route clears nothing, keeps the key, and recovers by itself', async () => {
+  it('a 404 from the nonce route clears nothing, keeps the key, and recovers by itself', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const w = await world();
     await opened(w);
@@ -205,11 +205,9 @@ describe("a 404 that is not the token route's unknown_key ends nothing", () => {
     const { shell, clear, storage } = shellOf(w);
     await shell.run();
     expect(shell.screen).toEqual({ s: 'failed', text: FAILED_TEXT.unavailable });
-    expect(clear, '[secure] a 404 from the nonce route cleared the app').not.toHaveBeenCalled();
-    expect(storage.getItem(CLEAR_MARK), '[secure] a 404 from the nonce route marked a clear').toBe(null);
-    expect((await w.store.current())?.jkt, '[secure] a 404 from the nonce route dropped the key').toBe(
-      cur?.jkt,
-    );
+    expect(clear, 'a 404 from the nonce route cleared the app').not.toHaveBeenCalled();
+    expect(storage.getItem(CLEAR_MARK), 'a 404 from the nonce route marked a clear').toBe(null);
+    expect((await w.store.current())?.jkt, 'a 404 from the nonce route dropped the key').toBe(cur?.jkt);
     expect(shell.session.ended).toBe(null);
     // Switched on again: the tab asks again by itself, and lives.
     off.mockRestore();
@@ -222,19 +220,19 @@ describe("a 404 that is not the token route's unknown_key ends nothing", () => {
     expect(clear).not.toHaveBeenCalled();
   });
 
-  it('[secure] a not_found from the token route (a signature it no longer takes) ends nothing', async () => {
+  it('a not_found from the token route (a signature it no longer takes) ends nothing', async () => {
     const w = await world();
     await opened(w);
     vi.spyOn(w.cp, 'token').mockRejectedValue(notFound());
     const { shell, clear, storage } = shellOf(w);
     await shell.run();
     expect(shell.screen).toEqual({ s: 'failed', text: FAILED_TEXT.unavailable });
-    expect(clear, '[secure] a token not_found cleared').not.toHaveBeenCalled();
+    expect(clear, 'a token not_found cleared').not.toHaveBeenCalled();
     expect(storage.getItem(CLEAR_MARK)).toBe(null);
-    expect(await w.store.current(), '[secure] a token not_found dropped the key').not.toBe(null);
+    expect(await w.store.current(), 'a token not_found dropped the key').not.toBe(null);
   });
 
-  it('[secure] switched off while live, then on: the tab and its app data survive', async () => {
+  it('switched off while live, then on: the tab and its app data survive', async () => {
     const w = await world();
     await opened(w);
     const { shell, clear, storage } = shellOf(w);
@@ -244,8 +242,8 @@ describe("a 404 that is not the token route's unknown_key ends nothing", () => {
     vi.spyOn(w.cp, 'me').mockRejectedValue(notFound());
     // The token's renewal, while off.
     await expect(shell.session.refresh()).rejects.toBeInstanceOf(ProblemError);
-    expect(shell.session.ended, '[secure] own tabs off ended the tab session').toBe(null);
-    expect(clear, '[secure] own tabs off cleared the app').not.toHaveBeenCalled();
+    expect(shell.session.ended, 'own tabs off ended the tab session').toBe(null);
+    expect(clear, 'own tabs off cleared the app').not.toHaveBeenCalled();
     expect(storage.getItem(CLEAR_MARK)).toBe(null);
     expect(shell.screen.s).toBe('live');
     nonce.mockRestore();
@@ -324,7 +322,7 @@ describe("a 404 that is not the token route's unknown_key ends nothing", () => {
     expect(bounce).toHaveBeenCalledTimes(1);
   });
 
-  it("[secure] the token route's unknown_key alone ends as unknown, and clears", async () => {
+  it("the token route's unknown_key alone ends as unknown, and clears", async () => {
     const w = await world();
     await opened(w);
     const cur = await w.store.current();
@@ -338,7 +336,7 @@ describe("a 404 that is not the token route's unknown_key ends nothing", () => {
 });
 
 describe('no unbounded wait under the lock', () => {
-  it('[secure] a request that never answers is cut at TAB_FETCH_MS', async () => {
+  it('a request that never answers is cut at TAB_FETCH_MS', async () => {
     vi.useFakeTimers();
     let signal: AbortSignal | null | undefined;
     const api = new TabApi((_, init) => {
@@ -347,11 +345,11 @@ describe('no unbounded wait under the lock', () => {
     });
     const p = api.nonce().catch((e: unknown) => e);
     await vi.advanceTimersByTimeAsync(TAB_FETCH_MS);
-    expect(await p, '[secure] a hung request was waited on past TAB_FETCH_MS').toBeInstanceOf(Error);
+    expect(await p, 'a hung request was waited on past TAB_FETCH_MS').toBeInstanceOf(Error);
     expect(signal?.aborted).toBe(true);
   });
 
-  it('[secure] the lock is let go at LOCK_HOLD_MS whatever its holder still waits for', async () => {
+  it('the lock is let go at LOCK_HOLD_MS whatever its holder still waits for', async () => {
     vi.useFakeTimers();
     const locks = new FakeLocks();
     const hung = locked(locks as unknown as Locks, 'shared', () => new Promise<never>(() => {})).catch(
@@ -360,12 +358,12 @@ describe('no unbounded wait under the lock', () => {
     const next = vi.fn(async () => 'ran');
     const after = locked(locks as unknown as Locks, 'exclusive', next);
     await vi.advanceTimersByTimeAsync(LOCK_HOLD_MS);
-    expect(await hung, '[secure] the lock was held past LOCK_HOLD_MS').toBeInstanceOf(LockHeldTooLong);
+    expect(await hung, 'the lock was held past LOCK_HOLD_MS').toBeInstanceOf(LockHeldTooLong);
     expect(await after).toBe('ran');
     expect(locks.held).toEqual([]);
   });
 
-  it('[secure] an exchange let go at LOCK_HOLD_MS does not make its key current', async () => {
+  it('an exchange let go at LOCK_HOLD_MS does not make its key current', async () => {
     const w = await world();
     await opened(w);
     const before = await w.store.current();
@@ -414,7 +412,7 @@ describe('no unbounded wait under the lock', () => {
     answer();
     // The exchange's answer and whatever the let-go holder still does.
     await new Promise((r) => setTimeout(r, 20));
-    expect((await w.store.current())?.jkt, '[secure] a holder let go of the lock made its key current').toBe(
+    expect((await w.store.current())?.jkt, 'a holder let go of the lock made its key current').toBe(
       before?.jkt,
     );
     expect(take).not.toHaveBeenCalled();
@@ -422,7 +420,7 @@ describe('no unbounded wait under the lock', () => {
 });
 
 describe('its terminal and the keys', () => {
-  it('[secure] taking the keys, the frame is armed again only while the page names it and no cover is up', async () => {
+  it('taking the keys, the frame is armed again only while the page names it and no cover is up', async () => {
     const w = await world();
     await opened(w);
     const { shell, frameHost } = shellOf(w);
@@ -435,7 +433,7 @@ describe('its terminal and the keys', () => {
     doc.activeElement = null;
     // The page names another element: the frame's word alone arms nothing.
     host.onKeys?.(true);
-    expect(rearm, '[secure] armed while the page named another element').not.toHaveBeenCalled();
+    expect(rearm, 'armed while the page named another element').not.toHaveBeenCalled();
     // Back from another window, the frame named: armed again.
     doc.activeElement = host.el;
     host.onKeys?.(true);
@@ -445,7 +443,7 @@ describe('its terminal and the keys', () => {
     // A restore's cover is up while its check runs.
     const check = shell.shown();
     host.onKeys?.(true);
-    expect(rearm, '[secure] armed under the cover of a restore').toHaveBeenCalledTimes(1);
+    expect(rearm, 'armed under the cover of a restore').toHaveBeenCalledTimes(1);
     await check;
     host.onKeys?.(true);
     expect(rearm).toHaveBeenCalledTimes(3);
@@ -470,15 +468,12 @@ describe('its terminal and the keys', () => {
     // The page naming another element: the check arms nothing.
     doc.activeElement = null;
     await shell.shown();
-    expect(
-      rearm,
-      '[secure] armed after a restore while the page named another element',
-    ).toHaveBeenCalledTimes(1);
+    expect(rearm, 'armed after a restore while the page named another element').toHaveBeenCalledTimes(1);
   });
 });
 
 describe('a page the bfcache gives back', () => {
-  it('[secure] asks again with its frame and connection kept: no second connection, no init again', async () => {
+  it('asks again with its frame and connection kept: no second connection, no init again', async () => {
     const w = await world();
     await opened(w);
     const { shell, frameHost, screens } = shellOf(w);
@@ -491,7 +486,7 @@ describe('a page the bfcache gives back', () => {
     expect(w.cp.calls.filter((c) => c.route === 'token').length, 'it asked again').toBe(tokens + 1);
     expect(
       screens.map((s) => s.s),
-      '[secure] a restore left the live page (which remounts the frame and connects again)',
+      'a restore left the live page (which remounts the frame and connects again)',
     ).toEqual(['live', 'live']);
     expect(screens[0]).toEqual({ s: 'live', checking: true });
     expect(shell.screen).toEqual({ s: 'live' });
@@ -509,7 +504,7 @@ describe('a page the bfcache gives back', () => {
     expect(shell.screen, 'the cover stayed up with no check pending').toEqual({ s: 'live' });
   });
 
-  it('[secure] a pageshow from the bfcache asks again; an ordinary load does not', () => {
+  it('a pageshow from the bfcache asks again; an ordinary load does not', () => {
     let fn: ((e: PageTransitionEvent) => void) | null = null;
     const target = {
       addEventListener: (type: string, f: (e: PageTransitionEvent) => void) => {
@@ -523,36 +518,36 @@ describe('a page the bfcache gives back', () => {
     fire(false);
     expect(shown).not.toHaveBeenCalled();
     fire(true);
-    expect(shown, '[secure] a page the bfcache gave back did not ask again').toHaveBeenCalledTimes(1);
+    expect(shown, 'a page the bfcache gave back did not ask again').toHaveBeenCalledTimes(1);
   });
 });
 
 describe("an end's clear needs the kind", () => {
-  it('[secure] an end before the kind is known clears nothing and leaves no mark', async () => {
+  it('an end before the kind is known clears nothing and leaves no mark', async () => {
     const w = await world();
     await opened(w);
     w.cp.end('signed_out');
     const { shell, clear, storage } = shellOf(w);
     await shell.run();
     await vi.waitFor(() => expect(shell.screen.s).toBe('ended'));
-    expect(clear, '[secure] a clear was framed for a kind never known').not.toHaveBeenCalled();
-    expect(storage.getItem(CLEAR_MARK), '[secure] a clear that can never finish was marked').toBe(null);
+    expect(clear, 'a clear was framed for a kind never known').not.toHaveBeenCalled();
+    expect(storage.getItem(CLEAR_MARK), 'a clear that can never finish was marked').toBe(null);
   });
 
-  it('[secure] a kind read under an earlier key holds for the next, so its end still clears', async () => {
+  it('a kind read under an earlier key holds for the next, so its end still clears', async () => {
     const w = await world();
     await opened(w);
     const first = await w.store.current();
     if (first !== null) await w.store.setKind(first.jkt, 'app');
     await opened(w); // a new open: a new key, the same host and resource
-    expect((await w.store.current())?.kind, '[secure] a new key lost the kind').toBe('app');
+    expect((await w.store.current())?.kind, 'a new key lost the kind').toBe('app');
     w.cp.end('signed_out');
     const { shell, clear } = shellOf(w);
     await shell.run();
     await vi.waitFor(() => expect(clear).toHaveBeenCalled());
   });
 
-  it('[secure] a kind that disagrees with the host is not stored', async () => {
+  it('a kind that disagrees with the host is not stored', async () => {
     const w = await world();
     await opened(w);
     // An app's host whose answer names a terminal: refused as a mismatch.
@@ -560,12 +555,12 @@ describe("an end's clear needs the kind", () => {
     const { shell } = shellOf(w);
     await shell.run();
     expect(shell.screen).toEqual({ s: 'failed', text: FAILED_TEXT.mismatch });
-    expect((await w.store.current())?.kind, '[secure] a mismatched answer stored its kind').toBe(undefined);
+    expect((await w.store.current())?.kind, 'a mismatched answer stored its kind').toBe(undefined);
   });
 });
 
 describe('no frame once the session ended', () => {
-  it('[secure] an end while the resource is read mounts no frame', async () => {
+  it('an end while the resource is read mounts no frame', async () => {
     const w = await world();
     await opened(w);
     let release: () => void = () => {};
@@ -586,7 +581,7 @@ describe('no frame once the session ended', () => {
     release();
     await running;
     await vi.waitFor(() => expect(shell.screen.s).toBe('ended'));
-    expect(frameHost, '[secure] a frame was mounted after the session ended').not.toHaveBeenCalled();
+    expect(frameHost, 'a frame was mounted after the session ended').not.toHaveBeenCalled();
     expect(shell.conn).toBe(null);
   });
 });

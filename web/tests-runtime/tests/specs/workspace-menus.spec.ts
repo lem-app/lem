@@ -23,7 +23,7 @@
 //     as it is: a Playwright click scrolls an overflow-hidden ancestor to
 //     bring an item into view, which is how a click on a clipped item
 //     passed.
-//   - [secure] A menu over a hostile app's pane: choosing an item, or an
+//   - A menu over a hostile app's pane: choosing an item, or an
 //     outside press that closes the menu, reaches no frame;
 //     the menu gives no frame the keys.
 //   - Closing: Escape, an outside press, a change of the panes' rectangles.
@@ -34,7 +34,6 @@ import {
   accountItem, accountMenu,
   D,
   RES,
-  SECURE,
   U1,
   activate,
   contentFrame,
@@ -300,15 +299,15 @@ test.describe('a menu over a hostile app', () => {
    * the settle that follows a menu's closing. */
   async function untouched(page: Page, app: Frame, conn: Frame, what: string) {
     await page.waitForTimeout(150);
-    expect(await seen(app), `${SECURE} ${what} reached the app`).toEqual([]);
-    expect(await seen(conn), `${SECURE} ${what} reached the app's frame`).toEqual([]);
-    expect(await page.evaluate(() => document.activeElement?.tagName), `${SECURE} ${what} gave a frame the keys`).not.toBe(
+    expect(await seen(app), `${what} reached the app`).toEqual([]);
+    expect(await seen(conn), `${what} reached the app's frame`).toEqual([]);
+    expect(await page.evaluate(() => document.activeElement?.tagName), `${what} gave a frame the keys`).not.toBe(
       'IFRAME',
     );
   }
 
   for (const layer of ['top', 'portal'] as const) {
-    test(`[secure] choosing an item, or pressing outside to close the menu, reaches no frame; the menu gives no frame the keys (${layer})`, async ({ page }) => {
+    test(`choosing an item, or pressing outside to close the menu, reaches no frame; the menu gives no frame the keys (${layer})`, async ({ page }) => {
       if (layer === 'portal') await noPopover(page);
       const { app, conn } = await setup(page);
       const trigger = more(page, RES.a1);
@@ -328,7 +327,7 @@ test.describe('a menu over a hostile app', () => {
         expect(await unseen(menu)).toEqual([]);
         const ib = await boxOf(menu.getByRole('menuitem', { name: 'Even sizes' }));
         expect(over(ib), 'the item lies over the app').toBe(true);
-        expect(await page.evaluate(() => document.activeElement?.tagName), `${SECURE} the open menu gave a frame the keys`).not.toBe(
+        expect(await page.evaluate(() => document.activeElement?.tagName), 'the open menu gave a frame the keys').not.toBe(
           'IFRAME',
         );
         return { x: ib.x + ib.width / 2, y: ib.y + ib.height / 2 };
@@ -372,7 +371,7 @@ test.describe('a menu over a hostile app', () => {
     });
   }
 
-  test('[secure] a press on a header’s handle right after a menu closed gives its pane no keys; its buttons still work', async ({ page }) => {
+  test('a press on a header’s handle right after a menu closed gives its pane no keys; its buttons still work', async ({ page }) => {
     await setup(page);
     const menu = page.getByRole('menu');
     // Another pane's More: one press closes this menu and opens that one.
@@ -386,7 +385,7 @@ test.describe('a menu over a hostile app', () => {
     await page.mouse.click(n.x + n.width / 2, n.y + n.height / 2);
     await expect(menu).toHaveCount(0);
     await page.waitForTimeout(SETTLE_MS + 100);
-    await expect(slot(page, RES.termA), `${SECURE} a press on a header within the menu's settle gave its pane the keys`).not.toHaveAttribute(
+    await expect(slot(page, RES.termA), "a press on a header within the menu's settle gave its pane the keys").not.toHaveAttribute(
       'data-keys',
       'true',
     );
@@ -435,7 +434,7 @@ test.describe('a menu over a hostile app', () => {
 });
 
 test.describe('Menus at /workspace, the old path', () => {
-  test('[secure] pressing outside to close the menu over a hostile app, and the press right after, reach no frame', async ({ page }) => {
+  test('pressing outside to close the menu over a hostile app, and the press right after, reach no frame', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await signIn(page, 'u1', '/workspace');
     await open(page, RES.a1);
@@ -456,11 +455,11 @@ test.describe('Menus at /workspace, the old path', () => {
     await expect(menu).toHaveCount(0);
     await page.mouse.click(p.x, p.y);
     await page.waitForTimeout(150);
-    expect(await seen(app), `${SECURE} the press that closed the menu, or the next, reached the app`).toEqual([]);
-    expect(await seen(conn), `${SECURE} the press that closed the menu, or the next, reached the app's frame`).toEqual([]);
+    expect(await seen(app), 'the press that closed the menu, or the next, reached the app').toEqual([]);
+    expect(await seen(conn), "the press that closed the menu, or the next, reached the app's frame").toEqual([]);
     expect(
       await page.evaluate(() => document.activeElement?.tagName),
-      `${SECURE} the press that closed the menu, or the next, gave a frame the keys`,
+      'the press that closed the menu, or the next, gave a frame the keys',
     ).not.toBe('IFRAME');
     // Not vacuous: after the settle that same point is the app's.
     await page.waitForTimeout(SETTLE_MS + 200);
@@ -580,7 +579,7 @@ test.describe('menus in a modal dialog and in full screen', () => {
 test.describe('controls under a menu take no press within its settle', () => {
   const keysInFrame = (page: Page) => page.evaluate(() => document.activeElement?.tagName === 'IFRAME');
 
-  test('[secure] the phone bar’s pane chips: a tap that closes its menu, or right after, shows no pane and gives no frame the keys', async ({ page }) => {
+  test('the phone bar’s pane chips: a tap that closes its menu, or right after, shows no pane and gives no frame the keys', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await signIn(page, 'u1', '/workspaces');
     await open(page, RES.termA);
@@ -610,8 +609,8 @@ test.describe('controls under a menu take no press within its settle', () => {
       await page.keyboard.press('Escape');
       await page.mouse.click(tap.x, tap.y);
       await page.waitForTimeout(200);
-      await expect(chip, `${SECURE} a tap on a chip within a menu's settle showed its pane`).toHaveAttribute('aria-pressed', 'false');
-      expect(await keysInFrame(page), `${SECURE} a tap on a chip within a menu's settle gave a frame the keys`).toBe(false);
+      await expect(chip, "a tap on a chip within a menu's settle showed its pane").toHaveAttribute('aria-pressed', 'false');
+      expect(await keysInFrame(page), "a tap on a chip within a menu's settle gave a frame the keys").toBe(false);
     }
     // After the settle the same tap is the user's: the pane is shown.
     await page.waitForTimeout(SETTLE_MS + 100);
@@ -619,7 +618,7 @@ test.describe('controls under a menu take no press within its settle', () => {
     await expect(chip).toHaveAttribute('aria-pressed', 'true');
   });
 
-  test('[secure] the empty pane’s list: a press that closes its More, or right after, opens nothing and gives no frame the keys', async ({ page }) => {
+  test('the empty pane’s list: a press that closes its More, or right after, opens nothing and gives no frame the keys', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await signIn(page, 'u1', '/workspaces');
     await open(page, RES.termA);
@@ -635,8 +634,8 @@ test.describe('controls under a menu take no press within its settle', () => {
     await page.waitForTimeout(SETTLE_MS + 100);
     const nothingOpened = async (what: string) => {
       await page.waitForTimeout(400);
-      await expect(slot(page, RES.a1), `${SECURE} ${what} opened the resource`).toHaveCount(0);
-      expect(await keysInFrame(page), `${SECURE} ${what} gave a frame the keys`).toBe(false);
+      await expect(slot(page, RES.a1), `${what} opened the resource`).toHaveCount(0);
+      expect(await keysInFrame(page), `${what} gave a frame the keys`).toBe(false);
     };
     // While the menu is open: the press only closes it.
     await trigger.click();

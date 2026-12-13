@@ -109,7 +109,7 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('Share dialog: an app', () => {
-  it('[secure] the app share notice (not its other-user line, which needs the pin in the inventory): Can use alone, and what it hands over always above Invite', async () => {
+  it('the app share notice (not its other-user line, which needs the pin in the inventory): Can use alone, and what it hands over always above Invite', async () => {
     await render(<OpenDialog request={shareDialog()} />, fakeApi());
     const d = await screen.findByRole('dialog', { name: 'Share "grafana"' });
     expect(d.textContent).toContain('App on laptop');
@@ -161,7 +161,7 @@ describe('Share dialog: an app', () => {
     });
   });
 
-  it('[secure] a hostile app or machine name is text, never markup', async () => {
+  it('a hostile app or machine name is text, never markup', async () => {
     const api = fakeApi({
       machines: async () => ({ machines: [machine('m_1', HOSTILE.markup)] }),
       resources: async (id: string) => list(id, [app(APP, HOSTILE.markup, 3000)]),
@@ -552,7 +552,7 @@ describe('The guest: an app shared with the user', () => {
       ...over,
     }) as unknown as Tab;
 
-  it("[secure] the pane says Shared with you, whose, and Can use; it offers nothing of the owner's", async () => {
+  it("the pane says Shared with you, whose, and Can use; it offers nothing of the owner's", async () => {
     await render(<TestPaneHeader tab={guestTab()} />, fakeApi({ mine: [active] }));
     const line = await screen.findByTestId('shared-line');
     expect(within(line).getByTestId('guest-marker').textContent).toBe('Shared with you');
@@ -565,7 +565,7 @@ describe('The guest: an app shared with the user', () => {
     for (const owners of ['Rename…', 'Details', 'Share…', 'Stop sharing', 'Open grafana in another tab'])
       expect(
         items.some((t) => t.startsWith(owners)),
-        `[secure] ${owners} on a guest's pane`,
+        `${owners} on a guest's pane`,
       ).toBe(false);
   });
 

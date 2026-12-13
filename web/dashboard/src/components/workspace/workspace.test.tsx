@@ -721,7 +721,7 @@ describe('Typing on a phone', () => {
     expect(region().getAttribute('data-full')).toBe('page');
   });
 
-  it("[secure] a guest's terminal: the line saying whose it is stays over the pane", async () => {
+  it("a guest's terminal: the line saying whose it is stays over the pane", async () => {
     const { ws, keyboard } = await shell();
     let id = '';
     await act(async () => {
@@ -833,16 +833,14 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
   const cover = (t: Tab) => screen.getByTestId(`cover-${t.ref.id}`);
   const region = () => screen.getByRole('region', { name: 'Workspace' });
 
-  it('[secure] only the frame the dashboard gave the keys is uncovered; a press on a cover gives them', async () => {
+  it('only the frame the dashboard gave the keys is uncovered; a press on a cover gives them', async () => {
     const { shell, web } = await typing();
     expect(document.activeElement).toBe(el(shell));
-    expect(slotOf(shell).getAttribute('data-keys'), '[secure] the ring is not where the keys are').toBe(
-      'true',
-    );
+    expect(slotOf(shell).getAttribute('data-keys'), 'the ring is not where the keys are').toBe('true');
     expect(screen.queryByTestId(`cover-${shell.ref.id}`), 'the frame with the keys is covered').toBeNull();
-    // [secure] every other frame is under a cover, and takes no pointer.
+    // Every other frame is under a cover, and takes no pointer.
     expect(cover(web)).toBeTruthy();
-    expect(classes(el(web).parentElement as Element), '[secure] a covered frame takes the pointer').toContain(
+    expect(classes(el(web).parentElement as Element), 'a covered frame takes the pointer').toContain(
       'pointer-events-none',
     );
     expect(classes(el(shell).parentElement as Element)).not.toContain('pointer-events-none');
@@ -854,12 +852,12 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
     expect(screen.queryByTestId('toast')).toBeNull();
   });
 
-  it('[secure] a covered frame is out of the accessibility tree until given the keys; its Type in is the way in', async () => {
+  it('a covered frame is out of the accessibility tree until given the keys; its Type in is the way in', async () => {
     const { shell, web } = await typing();
     const hidden = (t: Tab) => (el(t).parentElement as Element).getAttribute('aria-hidden');
     // A screen reader's activation inside a covered frame would be the frame
     // taking the keys: a strike, the third closing the app.
-    expect(hidden(web), '[secure] a covered frame is in the accessibility tree').toBe('true');
+    expect(hidden(web), 'a covered frame is in the accessibility tree').toBe('true');
     expect(hidden(shell), 'the frame with the keys is out of the accessibility tree').toBeNull();
     act(() =>
       within(slotOf(web))
@@ -869,15 +867,15 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
     await wait(POLL_MS * 3);
     expect(document.activeElement).toBe(el(web));
     expect(hidden(web), 'the frame given the keys stayed out of the accessibility tree').toBeNull();
-    expect(hidden(shell), '[secure] a covered frame is in the accessibility tree').toBe('true');
+    expect(hidden(shell), 'a covered frame is in the accessibility tree').toBe('true');
   });
 
-  it('[secure] the cover stays for the rest of a press: its mousedown cannot give the Workspace the keys', async () => {
+  it('the cover stays for the rest of a press: its mousedown cannot give the Workspace the keys', async () => {
     const { shell, web } = await typing();
     down(cover(web));
     await wait(POLL_MS * 3);
     expect(document.activeElement).toBe(el(web));
-    expect(screen.queryByTestId(`cover-${web.ref.id}`), '[secure] the cover went mid-press').not.toBeNull();
+    expect(screen.queryByTestId(`cover-${web.ref.id}`), 'the cover went mid-press').not.toBeNull();
     up(screen.getByTestId(`cover-${web.ref.id}`));
     await wait(POLL_MS);
     expect(screen.queryByTestId(`cover-${web.ref.id}`)).toBeNull();
@@ -938,7 +936,7 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
     expect(screen.queryByTestId(`cover-${web.ref.id}`)).toBeNull();
   });
 
-  it('[secure] a touch gives only the pane it began and ended on, as a tap: not across, off, by a second finger, cancelled or dragged', async () => {
+  it('a touch gives only the pane it began and ended on, as a tap: not across, off, by a second finger, cancelled or dragged', async () => {
     const { shell, web } = await typing();
     // The keys home: both panes covered.
     act(() => region().focus());
@@ -946,7 +944,7 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
     placeCovers(web, shell);
     const none = async (what: string) => {
       await wait(POLL_MS * 3);
-      expect(document.activeElement, `[secure] ${what} gave a pane the keys`).toBe(region());
+      expect(document.activeElement, `${what} gave a pane the keys`).toBe(region());
     };
     // Begun on web's cover, lifted on shell's (a real touch's lift goes to
     // the element it began on; its point is over shell).
@@ -983,12 +981,12 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
     expect(screen.queryByTestId('toast')).toBeNull();
   });
 
-  it('[secure] a shown app that takes the keys loses them to the Workspace, and is named in a note that stays', async () => {
+  it('a shown app that takes the keys loses them to the Workspace, and is named in a note that stays', async () => {
     const { shell, web, toasts } = await typing();
     act(() => el(web).focus());
     await wait(POLL_MS * 3);
-    expect(document.activeElement, '[secure] the keys stayed in the app').toBe(region());
-    expect(toasts.getSnapshot()[0]?.sticky, '[secure] the note goes before the user has read it').toBe(true);
+    expect(document.activeElement, 'the keys stayed in the app').toBe(region());
+    expect(toasts.getSnapshot()[0]?.sticky, 'the note goes before the user has read it').toBe(true);
     // The ring is where the keys are: on no pane; every pane covered.
     expect(slotOf(shell).getAttribute('data-keys')).toBeNull();
     expect(cover(shell)).toBeTruthy();
@@ -1006,16 +1004,16 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
     expect(screen.getByTestId(`tab-${shell.ref.id}`)).toBeTruthy();
   });
 
-  it('[secure] a pane not shown that takes the keys loses them at once', async () => {
+  it('a pane not shown that takes the keys loses them at once', async () => {
     const { build } = await typing();
     // Past a late landing's time from its hide (LAND_MS).
     await wait(LAND_MS);
     act(() => el(build).focus());
     await wait(POLL_MS * 3);
-    expect(document.activeElement, '[secure] the hidden terminal kept the keys').toBe(region());
+    expect(document.activeElement, 'the hidden terminal kept the keys').toBe(region());
   });
 
-  it('[secure] a terminal the keys are pushed into is not blamed, closed or paused', async () => {
+  it('a terminal the keys are pushed into is not blamed, closed or paused', async () => {
     const { ws, shell, web } = await typing();
     press(cover(web));
     await wait(POLL_MS * 3);
@@ -1028,14 +1026,14 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
     }
     expect(
       ws.snapshot.tabs.some((t) => t.id === shell.id),
-      '[secure] the terminal was closed',
+      'the terminal was closed',
     ).toBe(true);
     expect(screen.getAllByTestId('toast').map((t) => t.querySelector('p')?.textContent)).toEqual([
       'The keyboard was moved to your terminal "shell" on "alpha" without a click from you. Lem took it back. Click "web" to type there again.',
     ]);
   });
 
-  it('[secure] an app’s third time in 10 minutes closes its tab, with a note that says it received the keys', async () => {
+  it('an app’s third time in 10 minutes closes its tab, with a note that says it received the keys', async () => {
     const { ws, web } = await typing();
     for (let i = 0; i < 3; i++) {
       act(() => el(web).focus());
@@ -1044,27 +1042,27 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
     }
     expect(
       ws.snapshot.tabs.some((t) => t.id === web.id),
-      '[secure] the app that kept receiving the keys is still open',
+      'the app that kept receiving the keys is still open',
     ).toBe(false);
     expect(screen.getAllByTestId('toast').map((t) => t.querySelector('p')?.textContent)).toEqual([
       'Lem closed your app "web" on "alpha": it kept receiving the keyboard without a click from you.',
     ]);
   });
 
-  it('[secure] the user’s own give ends the one an open was waiting to make', async () => {
+  it('the user’s own give ends the one an open was waiting to make', async () => {
     const { ws, shell, web } = await typing();
     const gave = vi.spyOn(ws, 'gaveKeys');
     press(cover(web));
-    expect(gave, '[secure] a press left an open’s give waiting').toHaveBeenCalled();
+    expect(gave, 'a press left an open’s give waiting').toHaveBeenCalled();
     await wait(POLL_MS * 3);
     gave.mockClear();
     press(cover(shell));
     await wait(POLL_MS * 3);
     fireEvent.click(screen.getByRole('button', { name: 'Type in web on alpha' }));
-    expect(gave, '[secure] Type in left an open’s give waiting').toHaveBeenCalled();
+    expect(gave, 'Type in left an open’s give waiting').toHaveBeenCalled();
   });
 
-  it('[secure] a new tab’s frame up late does not pull the keys out of a field of the dashboard’s the user went to meanwhile', async () => {
+  it('a new tab’s frame up late does not pull the keys out of a field of the dashboard’s the user went to meanwhile', async () => {
     const { ws } = await typing();
     const dropped = vi.spyOn(ws, 'dropKeys');
     held = [];
@@ -1074,12 +1072,12 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
     const field = document.createElement('input');
     document.body.append(field);
     act(() => field.focus());
-    expect(dropped, '[secure] the open’s give still waits for the tab to be drawn').toHaveBeenCalled();
+    expect(dropped, 'the open’s give still waits for the tab to be drawn').toHaveBeenCalled();
     const up = held;
     held = null;
     for (const go of up) act(go);
     await wait(POLL_MS * 3);
-    expect(document.activeElement, '[secure] the frame up late took the keys from the field').toBe(field);
+    expect(document.activeElement, 'the frame up late took the keys from the field').toBe(field);
     expect(el(next)).not.toBe(document.activeElement);
   });
 
@@ -1098,15 +1096,15 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
     expect(document.activeElement).toBe(el(next));
   });
 
-  it('[secure] an app pane reloaded by its "Still loading" Reload: the Reload is outside its cover and neither gives nor strikes; a press on the cover then gives the new frame the keys, and it keeps them', async () => {
+  it('an app pane reloaded by its "Still loading" Reload: the Reload is outside its cover and neither gives nor strikes; a press on the cover then gives the new frame the keys, and it keeps them', async () => {
     const { web, toasts } = await typing();
     const before = el(web);
     // The app has shown nothing: the hint, with its Reload, over the pane.
     act(() => fake(web).set({ content: 'failed' }));
     const hint = screen.getByTestId('still-loading');
     const reload = within(hint).getByRole('button', { name: 'Reload' });
-    expect(cover(web).contains(reload), '[secure] Reload under the cover').toBe(false);
-    expect(slotOf(web).contains(reload), '[secure] Reload in the covered slot').toBe(false);
+    expect(cover(web).contains(reload), 'Reload under the cover').toBe(false);
+    expect(slotOf(web).contains(reload), 'Reload in the covered slot').toBe(false);
     expect(reload.closest('.pointer-events-auto'), 'Reload takes no press').not.toBeNull();
     // Past its arming (StillLoading ARM_MS).
     await wait(STILL_ARM_MS + 50);
@@ -1123,14 +1121,12 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
     act(() => fake(web).set({ content: 'loaded' }));
     press(cover(web));
     await wait(POLL_MS * 6);
-    expect(document.activeElement, '[secure] the reloaded frame lost the keys the user gave it').toBe(
-      el(web),
-    );
+    expect(document.activeElement, 'the reloaded frame lost the keys the user gave it').toBe(el(web));
     expect(screen.queryByTestId(`cover-${web.ref.id}`)).toBeNull();
     expect(toasts.getSnapshot(), 'the frame given the keys was struck').toEqual([]);
   });
 
-  it('[secure] a terminal reloaded in a new element (a build mismatch at its open): a press on its cover gives it the keys, and it keeps them', async () => {
+  it('a terminal reloaded in a new element (a build mismatch at its open): a press on its cover gives it the keys, and it keeps them', async () => {
     const { shell, web, toasts } = await typing();
     press(cover(web));
     await wait(POLL_MS * 3);
@@ -1149,14 +1145,12 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
     );
     press(cover(shell));
     await wait(POLL_MS * 6);
-    expect(document.activeElement, '[secure] the reloaded terminal lost the keys the user gave it').toBe(
-      el(shell),
-    );
+    expect(document.activeElement, 'the reloaded terminal lost the keys the user gave it').toBe(el(shell));
     expect(screen.queryByTestId(`cover-${shell.ref.id}`)).toBeNull();
     expect(toasts.getSnapshot()).toEqual([]);
   });
 
-  it('[secure] the Connection dialog opened from the pane with the keys gives them back as it closes; not from the keyboard, nor out of a field the user is in', async () => {
+  it('the Connection dialog opened from the pane with the keys gives them back as it closes; not from the keyboard, nor out of a field the user is in', async () => {
     const { shell } = await typing();
     const chip = () => screen.getByRole('button', { name: 'Connection: shell' });
     const closeDialog = () => {
@@ -1208,7 +1202,7 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
     field.remove();
   });
 
-  it('[secure] the Connection dialog gives the keys back only to a frame that had them by the dashboard’s give: one merely holding them at the press gets nothing', async () => {
+  it('the Connection dialog gives the keys back only to a frame that had them by the dashboard’s give: one merely holding them at the press gets nothing', async () => {
     const { web } = await typing();
     const chip = screen.getByRole('button', { name: 'Connection: web' });
     // The app takes the keys itself, and the press on its status lands
@@ -1225,13 +1219,11 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
       fireEvent.click(within(d).getByRole('button', { name: 'Close' }));
     });
     await wait(POLL_MS * 3);
-    expect(document.activeElement, '[secure] a frame that took the keys itself was given them').not.toBe(
-      el(web),
-    );
+    expect(document.activeElement, 'a frame that took the keys itself was given them').not.toBe(el(web));
     expect(cover(web)).toBeTruthy();
   });
 
-  it('[secure] a frame struck while its Connection dialog is open gets nothing back when it closes', async () => {
+  it('a frame struck while its Connection dialog is open gets nothing back when it closes', async () => {
     const { web } = await typing();
     press(cover(web));
     await wait(POLL_MS * 3);
@@ -1256,18 +1248,17 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
       fireEvent.click(within(d).getByRole('button', { name: 'Close' }));
     });
     await wait(POLL_MS * 3);
-    expect(
-      document.activeElement,
-      '[secure] a frame struck since the dialog opened was given the keys',
-    ).not.toBe(el(web));
+    expect(document.activeElement, 'a frame struck since the dialog opened was given the keys').not.toBe(
+      el(web),
+    );
     expect(cover(web)).toBeTruthy();
   });
 
-  it('[secure] a pane’s Type in gives its frame the keys', async () => {
+  it('a pane’s Type in gives its frame the keys', async () => {
     const { web } = await typing();
     fireEvent.click(screen.getByRole('button', { name: 'Type in web on alpha' }));
     await wait(POLL_MS * 3);
-    expect(document.activeElement, '[secure] Type in gave nothing').toBe(el(web));
+    expect(document.activeElement, 'Type in gave nothing').toBe(el(web));
     expect(screen.queryByTestId('toast')).toBeNull();
   });
 
@@ -1324,7 +1315,7 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
       };
     };
 
-    it('[secure] another device’s document takes the pane with the keys away: the keys to the Workspace, the keys line says so, and Enter presses nothing for HUSH_MS', async () => {
+    it('another device’s document takes the pane with the keys away: the keys to the Workspace, the keys line says so, and Enter presses nothing for HUSH_MS', async () => {
       const { ws, shell, web, build, toasts } = await panesOn();
       expect(document.activeElement).toBe(el(shell));
       const frames = ws.snapshot.tabs.map((t) => t.host?.el);
@@ -1341,13 +1332,11 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
         }),
       );
       await wait(POLL_MS * 3);
-      expect(document.activeElement, '[secure] the hidden terminal kept the keys').toBe(region());
+      expect(document.activeElement, 'the hidden terminal kept the keys').toBe(region());
       expect(line().textContent).toBe('Keys: Workspace. "shell" on "alpha" is no longer shown.');
       expect(toasts.getSnapshot(), 'no strike: nothing the frame did').toEqual([]);
       // Tab, Enter: the Enter typed for the terminal reaches no button.
-      expect(enterOn('Type in web on alpha').defaultPrevented, '[secure] Enter pressed a D button').toBe(
-        true,
-      );
+      expect(enterOn('Type in web on alpha').defaultPrevented, 'Enter pressed a D button').toBe(true);
       await wait(POLL_MS * 3);
       expect(document.activeElement).not.toBe(el(web));
       await wait(HUSH_MS);
@@ -1358,7 +1347,7 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
       expect(ws.currentWorkspace, 'another device switched the workspace').toBe(l.workspaces[0]?.id);
     });
 
-    it('[secure] a pane not shown (another workspace) is under the cover too', async () => {
+    it('a pane not shown (another workspace) is under the cover too', async () => {
       const { build } = await panesOn();
       expect(slotOf(build).classList.contains('hidden') || slotOf(build).hidden).toBe(true);
       expect(cover(build)).toBeTruthy();
@@ -1392,7 +1381,7 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
         expect(el(t).parentElement?.parentElement).toBe(screen.getByTestId(`slot-${t.ref.id}`));
     });
 
-    it('[secure] a share ending with the keys in its pane: the keys to the Workspace, said, and Enter held back', async () => {
+    it('a share ending with the keys in its pane: the keys to the Workspace, said, and Enter held back', async () => {
       const { ws, toasts } = await panesOn();
       let id = '';
       await act(async () => {
@@ -1418,11 +1407,9 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
       // The owner stops sharing: the frame's stream ends.
       act(() => fake(g).set({ viewEnd: 'ended' }));
       await wait(POLL_MS * 3);
-      expect(document.activeElement, '[secure] the ended view kept the keys').toBe(region());
+      expect(document.activeElement, 'the ended view kept the keys').toBe(region());
       expect(line().textContent).toContain('Keys: Workspace. "theirs"');
-      expect(enterOn('Type in shell on alpha').defaultPrevented, '[secure] Enter pressed a D button').toBe(
-        true,
-      );
+      expect(enterOn('Type in shell on alpha').defaultPrevented, 'Enter pressed a D button').toBe(true);
       expect(toasts.getSnapshot()).toEqual([]);
     });
 
@@ -1528,7 +1515,7 @@ describe("A guest's pane beside the user's own", () => {
     return items;
   };
 
-  it("[secure] a guest's pane's More offers nothing of the owner's: no another one beside, rename, details or share", async () => {
+  it("a guest's pane's More offers nothing of the owner's: no another one beside, rename, details or share", async () => {
     const { own, guest } = await both();
     const mine = more(own, 'shell');
     expect(mine).toEqual(expect.arrayContaining(['New terminal on alpha', 'Rename…', 'Details']));
@@ -1537,11 +1524,11 @@ describe("A guest's pane beside the user's own", () => {
     for (const owners of ['New terminal on', 'Rename…', 'Details', 'Share…', 'Stop sharing'])
       expect(
         theirs.some((t) => t.startsWith(owners)),
-        `[secure] ${owners} on a guest's pane`,
+        `${owners} on a guest's pane`,
       ).toBe(false);
   });
 
-  it("[secure] a guest's pane is marked by Lem (the mark, the tint, read out as someone else's); the user's own is not", async () => {
+  it("a guest's pane is marked by Lem (the mark, the tint, read out as someone else's); the user's own is not", async () => {
     const { own, guest } = await both();
     expect(guest.getAttribute('data-tone')).not.toBe('active');
     expect(within(guest).getByTestId('guest-marker').textContent).toBe('Shared with you');

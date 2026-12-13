@@ -24,7 +24,7 @@
 
 import type { Page, Route } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, SECURE, U1, signIn } from '../lib/rt.ts';
+import { D, U1, signIn } from '../lib/rt.ts';
 
 interface Spy {
   notes: string[];
@@ -103,7 +103,7 @@ test('a sign-in made while the dashboard is hidden is notified without the page 
   await expect.poll(() => notes(page)).toEqual(['Lem|New sign-in to your account']);
 });
 
-test('[secure] signed out while hidden: the first 401 stops the slow reads', async ({ page }) => {
+test('signed out while hidden: the first 401 stops the slow reads', async ({ page }) => {
   await hiddenPage(page);
   let out = false;
   let reads = 0;
@@ -127,5 +127,5 @@ test('[secure] signed out while hidden: the first 401 stops the slow reads', asy
   await expect.poll(() => reads).toBe(before + 1);
   for (let i = 0; i < 5; i++) await page.clock.fastForward(70_000);
   await page.waitForTimeout(500);
-  expect(reads, `${SECURE} reads after a 401 while hidden`).toBe(before + 1);
+  expect(reads, 'reads after a 401 while hidden').toBe(before + 1);
 });

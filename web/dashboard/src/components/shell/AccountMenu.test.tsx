@@ -66,7 +66,7 @@ describe('the account menu', () => {
     expect(screen.getByRole('menu')).toBe(menu);
   });
 
-  it('[secure] Sign out calls the session’s own sign-out, once, and closes the menu', () => {
+  it('Sign out calls the session’s own sign-out, once, and closes the menu', () => {
     const signOut = vi.fn();
     renderSignedIn(<AccountMenu />, { api: {}, lem: { signOut } });
     const menu = open();

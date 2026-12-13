@@ -17,7 +17,7 @@
 // CP's hooks), and the reconnect cap.
 
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, SECURE, cpState, open, resourceFrame, setHooks, signIn, tab } from '../lib/rt.ts';
+import { RES, cpState, open, resourceFrame, setHooks, signIn, tab } from '../lib/rt.ts';
 
 test.beforeEach(async ({ context }) => {
   // Counts setRemoteDescription in every frame, before any frame script.
@@ -37,9 +37,9 @@ test('signaling substitutes fp_H: refused before setRemoteDescription, client_er
   await signIn(page);
   await setHooks(page, ['swap-fp-h']);
   await open(page, RES.termA, { expectOpen: false });
-  await expect(tab(page, RES.termA), SECURE).toHaveAttribute('data-status', 'identity_failed');
+  await expect(tab(page, RES.termA)).toHaveAttribute('data-status', 'identity_failed');
   const f = await resourceFrame(page, RES.termA);
-  expect(await f.evaluate(() => (window as unknown as { __srd: number }).__srd), `${SECURE} setRemoteDescription ran`).toBe(0);
+  expect(await f.evaluate(() => (window as unknown as { __srd: number }).__srd), 'setRemoteDescription ran').toBe(0);
   const cid = (await cpState()).connections.filter((c) => c.resource === RES.termA.id).at(-1)?.cid;
   expect((await cpState()).client_errors).toContainEqual(expect.objectContaining({ cid, code: 'host_identity_check_failed' }));
 });
@@ -53,11 +53,11 @@ test('host closes arriving again and again reconnect at most 3 times', async ({ 
   await expect.poll(made, { timeout: 30_000 }).toBeGreaterThanOrEqual(4);
   // The cap's own word: set at the refused attempt, which then returns
   // (connection.ts). Without a cap the storm goes on and it never comes.
-  await expect(tab(page, RES.termB), `${SECURE} the reconnect cap never held`).toHaveAttribute('data-status', 'limited', { timeout: 20_000 });
+  await expect(tab(page, RES.termB), 'the reconnect cap never held').toHaveAttribute('data-status', 'limited', { timeout: 20_000 });
   // Then a few more storm cycles (one is under a second here), were anything
   // still reconnecting.
   await page.waitForTimeout(3000);
-  expect(await made(), `${SECURE} connections made`).toBe(4);
+  expect(await made(), 'connections made').toBe(4);
   await expect(tab(page, RES.termB)).toHaveAttribute('data-status', 'limited');
 });
 
@@ -74,5 +74,5 @@ test('a frame that closes its own connection causes no reconnect', async ({ page
   }, cid);
   await expect(tab(page, RES.termA)).toHaveAttribute('data-status', 'failed');
   await page.waitForTimeout(3000);
-  expect((await cpState()).connections.length, `${SECURE} a frame message caused a permit request`).toBe(before);
+  expect((await cpState()).connections.length, 'a frame message caused a permit request').toBe(before);
 });

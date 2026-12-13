@@ -52,7 +52,7 @@ const change = (seq: number, over: Partial<MachineNotice> = {}): MachineNotice =
 
 let users = 0;
 
-const SECURE_NOTE = '[secure] an invitation answered without its own dialog';
+const ANSWERED_WITHOUT_DIALOG = 'an invitation answered without its own dialog';
 
 function setup({
   notices = [],
@@ -204,7 +204,7 @@ describe('the Activity dialog', () => {
     expect(trigger().getAttribute('aria-label')).toBe('Account menu, Ada');
   });
 
-  it('[secure] opening it acknowledges no machine notice; Got it does, through the same endpoint, here and on the banner', async () => {
+  it('opening it acknowledges no machine notice; Got it does, through the same endpoint, here and on the banner', async () => {
     const { api } = setup({
       notices: [change(9), change(8)],
       sessions: async () => ({ provider: 'GitHub', sessions: [], machine_changes: [change(9), change(8)] }),
@@ -236,7 +236,7 @@ describe('the Activity dialog', () => {
     expect(within(section(d, 'Recent')).getAllByRole('listitem')).toHaveLength(2);
   });
 
-  it('[secure] an invitation is never answered here: every control of it opens the invitation itself', async () => {
+  it('an invitation is never answered here: every control of it opens the invitation itself', async () => {
     const invite = shareN(1, { state: 'invited', owner_name: 'Bob', created_at: NOW - 60_000 });
     const accept = vi.fn(async () => ({ ...invite, state: 'active' as const }));
     const decline = vi.fn(async () => {});
@@ -260,7 +260,7 @@ describe('the Activity dialog', () => {
       .map((b) => b.textContent ?? '');
     expect(
       named.filter((t) => /accept|decline|join/i.test(t)),
-      SECURE_NOTE,
+      ANSWERED_WITHOUT_DIALOG,
     ).toEqual([]);
     const count = within(first.row).getAllByRole('button').length;
     expect(within(first.row).getByRole('button', { name: 'Review' })).toBeTruthy();
@@ -274,8 +274,8 @@ describe('the Activity dialog', () => {
       await act(async () => {
         await Promise.resolve();
       });
-      expect(accept, SECURE_NOTE).not.toHaveBeenCalled();
-      expect(decline, SECURE_NOTE).not.toHaveBeenCalled();
+      expect(accept, ANSWERED_WITHOUT_DIALOG).not.toHaveBeenCalled();
+      expect(decline, ANSWERED_WITHOUT_DIALOG).not.toHaveBeenCalled();
       const invitation = await screen.findByRole('dialog', {
         name: /Bob wants to share a terminal with you/,
       });
@@ -286,7 +286,7 @@ describe('the Activity dialog', () => {
 });
 
 describe('Browser notifications', () => {
-  it('[secure] asks the browser only when switched on, never on render or open; on, it is checked and kept', async () => {
+  it('asks the browser only when switched on, never on render or open; on, it is checked and kept', async () => {
     const api = fakeApi('default', []);
     Object.assign(window, { Notification: api });
     const { userId } = setup();
