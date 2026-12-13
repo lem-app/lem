@@ -11,9 +11,9 @@
 # gate.yml calls this workflow when its plan says `runtime_full` (the
 # full-ci label, or paths where the engines differ, the engine, the suite
 # itself; scripts/ci-paths.sh), and its result is part of the gate's
-# verdict. Under CI a failed test is retried once; a [secure] failure is
-# never forgiven, and a test that passed only on retry is listed in the job
-# summary (web/tests-runtime/tests/lib/retry-reporter.ts). The mutation
+# verdict. Under CI a failed test is retried once, and a test that passed
+# only on retry is listed in the job summary
+# (web/tests-runtime/tests/lib/retry-reporter.ts). The mutation
 # evidence runs nightly (runtime-mutations.yml).
 
 name: Runtime E2E
@@ -80,8 +80,8 @@ jobs:
           RT_SPLIT: "2"
         run: ./scripts/runtime-e2e.sh
 
-      # Tests that passed only on their retry (or a [secure] failure that was
-      # retried), from the suite's results/retried.txt.
+      # Tests that passed only on their retry, from the suite's
+      # results/retried.txt.
       - name: Retried tests to the job summary
         if: always()
         env:

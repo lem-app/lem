@@ -54,7 +54,7 @@ describe("the shell's place", () => {
     });
   });
 
-  it('[secure] runs on a t host of the configured suffix and port only, over https', () => {
+  it('runs on a t host of the configured suffix and port only, over https', () => {
     for (const href of [
       `https://a${CORE}.u.lem.test/`, // an app's host
       `https://r${CORE}.u.lem.test/`, // a terminal's
@@ -65,10 +65,10 @@ describe("the shell's place", () => {
       `https://tabc.u.lem.test/`, // not a core
       'https://app.lem.test/', // the dashboard
     ])
-      expect(() => readTabConfig(doc(SPLICED), at(href)), `[secure] ran at ${href}`).toThrow();
+      expect(() => readTabConfig(doc(SPLICED), at(href)), `ran at ${href}`).toThrow();
   });
 
-  it('[secure] takes the control plane only as an https origin, and nothing unspliced', () => {
+  it('takes the control plane only as an https origin, and nothing unspliced', () => {
     const t = at(`https://t${CORE}.u.lem.test/`);
     for (const bad of [
       { 'lem-cp-origin': 'http://app.lem.test' },

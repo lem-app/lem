@@ -100,7 +100,7 @@ describe('Machines page', () => {
     expect(location.href).not.toContain('example');
   });
 
-  it('[secure] shows a name made of markup as text, never as markup', async () => {
+  it('shows a name made of markup as text, never as markup', async () => {
     history.replaceState(null, '', '/admin/machines');
     const { container } = render(
       <ApiContext.Provider value={createClient(fake([]), held())}>

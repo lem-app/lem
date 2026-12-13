@@ -18,7 +18,7 @@
 
 import type { Locator, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, SECURE, accountItem, contentFrame, go, open, openConnection, resourceFrame, signIn, watchCsp, workspace } from '../lib/rt.ts';
+import { RES, accountItem, contentFrame, go, open, openConnection, resourceFrame, signIn, watchCsp, workspace } from '../lib/rt.ts';
 
 test('no CSP violation, no external request; injected inline script does not run', async ({ page, context }) => {
   const violations = await watchCsp(context);
@@ -42,15 +42,15 @@ test('no CSP violation, no external request; injected inline script does not run
   await open(page, RES.a1);
   await contentFrame(page, RES.a1);
   await page.waitForTimeout(1500);
-  expect(violations, `${SECURE} CSP violations`).toEqual([]);
-  expect(refused, `${SECURE} CSP refusals in the console`).toEqual([]);
-  expect(off, `${SECURE} requests off the topology`).toEqual([]);
+  expect(violations, 'CSP violations').toEqual([]);
+  expect(refused, 'CSP refusals in the console').toEqual([]);
+  expect(off, 'requests off the topology').toEqual([]);
   // A hook injects markup with an inline handler into the dashboard.
   await page.evaluate(() => {
     document.body.insertAdjacentHTML('beforeend', '<img src="/nope.png" onerror="window.__inlineRan = 1">');
   });
   await page.waitForTimeout(1000);
-  expect(await page.evaluate(() => (window as unknown as { __inlineRan?: number }).__inlineRan), `${SECURE} inline script ran`).toBeUndefined();
+  expect(await page.evaluate(() => (window as unknown as { __inlineRan?: number }).__inlineRan), 'inline script ran').toBeUndefined();
   // The collector sees what the policy refused: it would have seen a violation above.
   expect(violations.some((v) => v.directive === 'script-src-attr' || v.directive === 'script-src')).toBe(true);
 });
@@ -82,8 +82,8 @@ test('every dialog opens with no CSP violation and no style element in the dashb
     const d = page.getByRole(role, { name, exact: true });
     await expect(d).toBeVisible();
     await page.waitForTimeout(300);
-    expect(await styleElements(page), `${SECURE} a style element in the dashboard with ${role} "${name}" open`).toEqual([]);
-    expect(violations, `${SECURE} CSP violations with ${role} "${name}" open`).toEqual([]);
+    expect(await styleElements(page), `a style element in the dashboard with ${role} "${name}" open`).toEqual([]);
+    expect(violations, `CSP violations with ${role} "${name}" open`).toEqual([]);
     seen.push(name);
     return d;
   }
@@ -111,21 +111,21 @@ test('every dialog opens with no CSP violation and no style element in the dashb
   const more = workspace(page).getByRole('button', { name: `More: ${RES.termA.label}`, exact: true });
   await more.click();
   await expect(page.getByRole('menu', { name: `More: ${RES.termA.label}` })).toBeVisible();
-  expect(await styleElements(page), `${SECURE} a style element with the pane's menu open`).toEqual([]);
+  expect(await styleElements(page), "a style element with the pane's menu open").toEqual([]);
   await escape(await check('Rename terminal', () => page.getByRole('menuitem', { name: 'Rename…' }).click()));
   await more.click();
   const resource = await check(RES.termA.label, () => page.getByRole('menuitem', { name: 'Details' }).click());
   // Its confirm step, cancelled: nothing is stopped.
   await resource.getByRole('button', { name: 'Stop terminal' }).click();
   await expect(resource.getByRole('alertdialog', { name: `Stop ${RES.termA.label}` })).toBeVisible();
-  expect(await styleElements(page), `${SECURE} a style element with the stop question open`).toEqual([]);
+  expect(await styleElements(page), 'a style element with the stop question open').toEqual([]);
   await resource.getByRole('button', { name: 'Cancel' }).click();
   await escape(resource);
   await go(page, '/machines');
   const search = await check('Search', () => header.getByRole('button', { name: 'Search' }).click());
   await search.getByRole('combobox', { name: 'Search' }).fill('app');
   await expect(search.getByRole('option').first()).toBeVisible();
-  expect(await styleElements(page), `${SECURE} a style element with search results shown`).toEqual([]);
+  expect(await styleElements(page), 'a style element with search results shown').toEqual([]);
   await escape(search);
   await escape(await check('Activity', async () => (await accountItem(page, 'Activity')).click()));
   await go(page, `/machines/${RES.termA.machine}`);
@@ -133,5 +133,5 @@ test('every dialog opens with no CSP violation and no style element in the dashb
   await escape(await check('Rename machine', () => page.getByRole('button', { name: 'Rename', exact: true }).click()));
   expect(seen).toHaveLength(10);
   await page.waitForTimeout(500);
-  expect(violations, `${SECURE} CSP violations`).toEqual([]);
+  expect(violations, 'CSP violations').toEqual([]);
 });

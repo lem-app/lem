@@ -175,13 +175,13 @@ async function one(context: BrowserContext, variant: CoverVariant, input: Input)
 test('the drag cover: mouse', async ({ context }) => {
   const out: Record<string, unknown>[] = [];
   for (const v of ['full', 'early', 'capture', 'cover', 'pe', 'none'] as const) out.push(await one(context, v, 'mouse'));
-  record('M-5 cover, mouse', out);
+  record('cover, mouse', out);
 });
 
 test('the drag cover: mouse, real X input', async ({ context }) => {
   const out: Record<string, unknown>[] = [];
   for (const v of ['full', 'early', 'capture', 'cover', 'pe', 'none'] as const) out.push(await one(context, v, 'xmouse'));
-  record('M-5 cover, mouse (real X input)', out);
+  record('cover, mouse (real X input)', out);
 });
 
 test('the drag cover: touch and pen (Chromium)', async ({ browser }, info) => {
@@ -193,5 +193,5 @@ test('the drag cover: touch and pen (Chromium)', async ({ browser }, info) => {
   const pen = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
   for (const v of ['full', 'early', 'none'] as const) out.push(await one(pen, v, 'pen'));
   await pen.close();
-  record('M-5 cover, touch and pen', out);
+  record('cover, touch and pen', out);
 });

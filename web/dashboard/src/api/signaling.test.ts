@@ -89,7 +89,7 @@ describe('SignalingSocket: reopening while an operation waits', () => {
     const got: OperationResult[] = [];
     s.onOperation('opkey-1', (m) => got.push(m));
     await opened(s);
-    expect(ws(0).url, '[secure] the user the page was built for, on every upgrade').toBe(
+    expect(ws(0).url, 'the user the page was built for, on every upgrade').toBe(
       'wss://app.lem.test/v1/signaling?user=u_1',
     );
     expect(opens).toHaveBeenCalledTimes(1);
@@ -146,7 +146,7 @@ describe('SignalingSocket: reopening while an operation waits', () => {
     off();
   });
 
-  it("[secure] 4003, the session another user's: the page ends before the connections hear, and nothing reopens", async () => {
+  it("4003, the session another user's: the page ends before the connections hear, and nothing reopens", async () => {
     const order: string[] = [];
     const s = new SignalingSocket('https://app.lem.test', 'u_1', () => order.push('ended'));
     s.onOperation('opkey-1', () => {});
@@ -316,27 +316,27 @@ describe("SignalingSocket: a tab's socket", () => {
     return { s, onCopy };
   }
 
-  it('[secure] takes the challenge first, once: anything else first closes it, unanswered', async () => {
+  it('takes the challenge first, once: anything else first closes it, unanswered', async () => {
     const auth = vi.fn(async () => SIG);
     const { s, onCopy } = tabSocket(auth);
     void s.ready().catch(() => {});
     ws(0).accept();
     ws(0).deliver(COPY_OFF);
-    expect(ws(0).readyState, '[secure] a socket whose first frame was not the challenge stayed open').toBe(3);
-    expect(auth, '[secure] signed for a socket that was not challenged first').not.toHaveBeenCalled();
-    expect(onCopy, '[secure] took tab.copy before the auth').not.toHaveBeenCalled();
+    expect(ws(0).readyState, 'a socket whose first frame was not the challenge stayed open').toBe(3);
+    expect(auth, 'signed for a socket that was not challenged first').not.toHaveBeenCalled();
+    expect(onCopy, 'took tab.copy before the auth').not.toHaveBeenCalled();
 
     void s.ready().catch(() => {});
     const second = ws(FakeWS.all.length - 1);
     second.accept();
     second.deliver(CHALLENGE);
     second.deliver(CHALLENGE);
-    expect(second.readyState, '[secure] a second challenge before the auth was taken').toBe(3);
+    expect(second.readyState, 'a second challenge before the auth was taken').toBe(3);
     expect(auth).toHaveBeenCalledTimes(1);
     s.close();
   });
 
-  it('[secure] takes tab.copy once authed, on a tab socket; the dashboard socket takes none', async () => {
+  it('takes tab.copy once authed, on a tab socket; the dashboard socket takes none', async () => {
     const { s, onCopy } = tabSocket(async () => SIG);
     const r = s.ready();
     ws(0).accept();
@@ -344,7 +344,7 @@ describe("SignalingSocket: a tab's socket", () => {
     await r;
     expect(JSON.parse(ws(0).sent[0] ?? '{}')).toMatchObject({ type: 'tab.auth', ...SIG });
     ws(0).deliver(COPY_OFF);
-    expect(onCopy, '[secure] the owner lowering copy did not reach the tab').toHaveBeenCalledWith('off');
+    expect(onCopy, 'the owner lowering copy did not reach the tab').toHaveBeenCalledWith('off');
     s.close();
 
     const d = new SignalingSocket('https://app.lem.test', 'u_1', () => {});
@@ -352,12 +352,12 @@ describe("SignalingSocket: a tab's socket", () => {
     const last = ws(FakeWS.all.length - 1);
     last.deliver(CHALLENGE);
     last.deliver(COPY_OFF);
-    expect(last.sent, '[secure] the dashboard socket answered a challenge').toHaveLength(0);
+    expect(last.sent, 'the dashboard socket answered a challenge').toHaveLength(0);
     expect(last.readyState).toBe(1);
     d.close();
   });
 
-  it('[secure] after a refused auth or 4002 it opens again, bounded, and says so each time', async () => {
+  it('after a refused auth or 4002 it opens again, bounded, and says so each time', async () => {
     let refuse = false;
     const auth = vi.fn(async () => {
       if (refuse) throw new Error('no key');
@@ -374,7 +374,7 @@ describe("SignalingSocket: a tab's socket", () => {
     // The CP refused it (its 5 s for tab.auth ran out while the lock was
     // held elsewhere): it is opened again, and the bar says reconnecting.
     ws(0).drop(4002);
-    expect(closes.at(-1), '[secure] 4002 on a tab socket was final').toEqual([4002, true]);
+    expect(closes.at(-1), '4002 on a tab socket was final').toEqual([4002, true]);
     await vi.advanceTimersByTimeAsync(REOPEN_MS);
     expect(FakeWS.all).toHaveLength(2);
     // Refused again and again (the shell cannot sign): at most
@@ -388,10 +388,10 @@ describe("SignalingSocket: a tab's socket", () => {
       }
       await vi.advanceTimersByTimeAsync(100);
     }
-    expect(FakeWS.all.length, '[secure] a refused auth was opened again without bound').toBeLessThanOrEqual(
+    expect(FakeWS.all.length, 'a refused auth was opened again without bound').toBeLessThanOrEqual(
       2 + TAB_AUTH_TRIES,
     );
-    expect(FakeWS.all.length, '[secure] a refused auth was not opened again').toBeGreaterThan(2);
+    expect(FakeWS.all.length, 'a refused auth was not opened again').toBeGreaterThan(2);
     expect(closes.at(-1)?.[1], 'the last close says it is not reopened: Reconnect').toBe(false);
     s.close();
   });

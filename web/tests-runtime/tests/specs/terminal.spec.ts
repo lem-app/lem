@@ -18,7 +18,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, RES, SECURE, activateFrame, hostLog, open, pressChrome, resourceFrame, signIn } from '../lib/rt.ts';
+import { D, RES, activateFrame, hostLog, open, pressChrome, resourceFrame, signIn } from '../lib/rt.ts';
 import { clickText, selected, termStats, textPoint } from '../lib/term-hook.ts';
 
 async function hostile(page: Page): Promise<Frame> {
@@ -55,16 +55,16 @@ test('javascript: and data: links do nothing; an https link opens without an ope
   for (const text of ['js-link', 'data-link']) {
     const opened = context.waitForEvent('page', { timeout: 2000 }).then(() => true, () => false);
     await clickText(f, text, { mod: 'Control' });
-    expect(await opened, `${SECURE} ${text} opened a window`).toBe(false);
+    expect(await opened, `${text} opened a window`).toBe(false);
   }
   expect(await page.evaluate(() => (window as unknown as { pwned?: number }).pwned)).toBeUndefined();
-  expect(await f.evaluate(() => (window as unknown as { __opened: string[] }).__opened), `${SECURE} the frame opened a non-http link`).toEqual([]);
+  expect(await f.evaluate(() => (window as unknown as { __opened: string[] }).__opened), 'the frame opened a non-http link').toEqual([]);
   const popup = context.waitForEvent('page');
   await clickText(f, 'https-link', { mod: 'Control' });
   const p = await popup;
   await p.waitForLoadState();
   expect(p.url()).toBe('https://evil.test/landing');
-  expect(await p.evaluate(() => window.opener), SECURE).toBeNull();
+  expect(await p.evaluate(() => window.opener)).toBeNull();
 });
 
 test('no title reports reach the shell, and the dashboard title is its own', async ({ page }) => {
@@ -72,7 +72,7 @@ test('no title reports reach the shell, and the dashboard title is its own', asy
   await hostile(page);
   await page.waitForTimeout(1000);
   const typed = (await hostLog('stdin')).filter((l) => l.at >= t0 && l.terminal === RES.termA.id).map((l) => String(l.data)).join('');
-  expect(typed, `${SECURE} a title report was typed into the shell`).not.toContain('title-from-host');
+  expect(typed, 'a title report was typed into the shell').not.toContain('title-from-host');
   expect(await page.title()).toBe('Lem');
 });
 
@@ -98,7 +98,7 @@ const ANSWERS: [string, RegExp][] = [
   ['OSC 4;1', /^\x1b\]4;1;rgb:[0-9a-f]{4}\/[0-9a-f]{4}\/[0-9a-f]{4}(\x07|\x1b\\)$/],
 ];
 
-test('[secure] the terminal answers a program\'s queries only with fixed shapes, never with its own text, a title, a size or the clipboard', async ({ page }) => {
+test('the terminal answers a program\'s queries only with fixed shapes, never with its own text, a title, a size or the clipboard', async ({ page }) => {
   const f = await hostile(page);
   const t0 = Date.now();
   await page.keyboard.type('reports\r');
@@ -118,11 +118,11 @@ test('[secure] the terminal answers a program\'s queries only with fixed shapes,
     }
   }
   const all = answers.join('');
-  expect(all, `${SECURE} the program's own text came back in an answer`).not.toContain('EVIL');
-  expect(answers.filter((a) => /t$/.test(a)), `${SECURE} a window or title report was answered`).toEqual([]);
-  expect(answers.filter((a) => a.startsWith('\x1b]52')), `${SECURE} the clipboard query was answered`).toEqual([]);
-  expect(answers.filter((a) => a.startsWith('\x1bP>|') || a.startsWith('\x1bP1+r') || a.startsWith('\x1bP0+r') || /^\x1b\[\?\d*u$/.test(a)), `${SECURE} XTVERSION, XTGETTCAP or a kitty keyboard query was answered`).toEqual([]);
-  expect(left, `${SECURE} answers past the fixed ones: ${JSON.stringify(left)}`).toEqual([]);
+  expect(all, "the program's own text came back in an answer").not.toContain('EVIL');
+  expect(answers.filter((a) => /t$/.test(a)), 'a window or title report was answered').toEqual([]);
+  expect(answers.filter((a) => a.startsWith('\x1b]52')), 'the clipboard query was answered').toEqual([]);
+  expect(answers.filter((a) => a.startsWith('\x1bP>|') || a.startsWith('\x1bP1+r') || a.startsWith('\x1bP0+r') || /^\x1b\[\?\d*u$/.test(a)), 'XTVERSION, XTGETTCAP or a kitty keyboard query was answered').toEqual([]);
+  expect(left, `answers past the fixed ones: ${JSON.stringify(left)}`).toEqual([]);
 });
 
 test('synchronized output (DEC 2026) is not honoured: a program cannot hold the screen\'s redraw, set alone or with other modes', async ({ page }) => {
@@ -135,12 +135,12 @@ test('synchronized output (DEC 2026) is not honoured: a program cannot hold the 
       await new Promise<void>((r) => term.write('', r));
       return term.modes.synchronizedOutputMode;
     }, data);
-  expect(await sync('\x1b[?2026h'), `${SECURE} held by CSI ? 2026 h`).toBe(false);
-  expect(await sync('\x1b[?25;2026h'), `${SECURE} held by CSI ? 25 ; 2026 h`).toBe(false);
-  expect(await sync('\x1b[?2026h\x1b[?2026h'), `${SECURE} held by a repeated CSI ? 2026 h`).toBe(false);
+  expect(await sync('\x1b[?2026h'), 'held by CSI ? 2026 h').toBe(false);
+  expect(await sync('\x1b[?25;2026h'), 'held by CSI ? 25 ; 2026 h').toBe(false);
+  expect(await sync('\x1b[?2026h\x1b[?2026h'), 'held by a repeated CSI ? 2026 h').toBe(false);
 });
 
-test('[secure] pasted text loses its escapes and C1 controls, inside the bracket the shell asked for', async ({ page, browserName }) => {
+test('pasted text loses its escapes and C1 controls, inside the bracket the shell asked for', async ({ page, browserName }) => {
   test.skip(browserName === 'firefox', 'Firefox ignores clipboardData on a synthetic paste event');
   const f = await hostile(page);
   const t0 = Date.now();
@@ -154,7 +154,7 @@ test('[secure] pasted text loses its escapes and C1 controls, inside the bracket
   });
   await page.waitForTimeout(1000);
   const typed = (await hostLog('stdin')).filter((l) => l.at >= t0 && l.terminal === RES.termA.id).map((l) => String(l.data)).join('');
-  expect(typed, `${SECURE} an escape or C1 control survived the paste`).toBe('\x1b[200~safe[201~rmq201~0;t -rf ~\r\x1b[201~');
+  expect(typed, 'an escape or C1 control survived the paste').toBe('\x1b[200~safe[201~rmq201~0;t -rf ~\r\x1b[201~');
 });
 
 /** What the shell was sent on termA since t0. */
@@ -183,7 +183,7 @@ test.describe('keyboard paste and copy', () => {
       await page.keyboard.press(keys);
       await expect.poll(() => typedSince(t0)).not.toBe('');
       await page.waitForTimeout(300);
-      expect(await typedSince(t0), `${SECURE} ${keys} did not paste, or an escape survived the paste`).toBe('\x1b[200~safe[201~rm -rf ~\r\x1b[201~');
+      expect(await typedSince(t0), `${keys} did not paste, or an escape survived the paste`).toBe('\x1b[200~safe[201~rm -rf ~\r\x1b[201~');
     });
   }
 
@@ -241,7 +241,7 @@ test.describe('keyboard paste and copy', () => {
     });
   }
 
-  test('[secure] the terminal frame cannot read the clipboard, and its output (OSC 52) cannot write it without the machine allowed', async ({ page }) => {
+  test('the terminal frame cannot read the clipboard, and its output (OSC 52) cannot write it without the machine allowed', async ({ page }) => {
     await signIn(page);
     await clipboard(page, 'before');
     await open(page, RES.termA);
@@ -268,9 +268,9 @@ test.describe('keyboard paste and copy', () => {
     });
     test.info().annotations.push({ type: 'frame-clipboard-read', description: JSON.stringify(read) });
     expect(read.focused, 'the frame had no focus: a refusal would prove nothing').toBe(true);
-    expect(read, `${SECURE} the terminal frame read the clipboard`).not.toHaveProperty('text');
+    expect(read, 'the terminal frame read the clipboard').not.toHaveProperty('text');
     await pressChrome(page);
-    expect(await page.evaluate(() => navigator.clipboard.readText()), `${SECURE} terminal output wrote the clipboard`).toBe('before');
+    expect(await page.evaluate(() => navigator.clipboard.readText()), 'terminal output wrote the clipboard').toBe('before');
   });
 });
 
@@ -557,7 +557,7 @@ async function clickLink(page: Page, f: Frame, text: string, mod: 'Control' | nu
   await clickText(f, text, { mod });
 }
 
-test('[secure] a plain URL in the output is a link that opens only through Lem\'s handler: Ctrl+click, http(s), no opener; javascript:, data:, file: and other schemes are no links', async ({ page }) => {
+test('a plain URL in the output is a link that opens only through Lem\'s handler: Ctrl+click, http(s), no opener; javascript:, data:, file: and other schemes are no links', async ({ page }) => {
   const f = await shell(page);
   await recordOpens(f);
   await print(f, '\r\nsee https://evil.test/plain-link now\r\njavascript://evil.test/%0Aalert(1)\r\ndata://evil.test/x\r\n'
@@ -566,21 +566,21 @@ test('[secure] a plain URL in the output is a link that opens only through Lem\'
     await clickLink(page, f, text, 'Control');
   }
   await page.waitForTimeout(300);
-  expect(await opened(f), `${SECURE} a non-http(s) "link" was opened`).toEqual([]);
+  expect(await opened(f), 'a non-http(s) "link" was opened').toEqual([]);
   // The pointer shows where it goes, and the click that opens it.
   await clickText(f, 'https://evil.test/plain-link', { clicks: 0 });
   await expect(f.locator('#terminal')).toHaveAttribute('title', 'https://evil.test/plain-link\nCtrl+click to open');
   // A plain click (the one that focuses the grid) opens nothing.
   await clickLink(page, f, 'https://evil.test/plain-link', null);
   await page.waitForTimeout(400);
-  expect(await opened(f), `${SECURE} a plain click on a printed URL opened it`).toEqual([]);
+  expect(await opened(f), 'a plain click on a printed URL opened it').toEqual([]);
   await clickLink(page, f, 'https://evil.test/plain-link', 'Control');
   await expect
-    .poll(() => opened(f), { message: `${SECURE} the plain URL opened other than through Lem's handler (http(s) only, a new window, no opener, no referrer)` })
+    .poll(() => opened(f), { message: "the plain URL opened other than through Lem's handler (http(s) only, a new window, no opener, no referrer)" })
     .toEqual([['https://evil.test/plain-link', '_blank', 'noopener,noreferrer']]);
 });
 
-test('[secure] a link with a user name before its host (bank.example@evil.test) opens nothing, plain or OSC 8', async ({ page }) => {
+test('a link with a user name before its host (bank.example@evil.test) opens nothing, plain or OSC 8', async ({ page }) => {
   const f = await shell(page);
   await recordOpens(f);
   await print(f, '\r\nplain https://accounts.example.com@evil.test/u here\r\n'
@@ -588,14 +588,14 @@ test('[secure] a link with a user name before its host (bank.example@evil.test) 
   await clickLink(page, f, 'https://accounts.example.com@evil.test/u', 'Control');
   await clickLink(page, f, 'osc-userinfo', 'Control');
   await page.waitForTimeout(400);
-  expect(await opened(f), `${SECURE} a link with a user name or password was opened`).toEqual([]);
+  expect(await opened(f), 'a link with a user name or password was opened').toEqual([]);
 });
 
 test.describe('links on a touch screen', () => {
   test.skip(({ browserName }) => browserName === 'firefox', 'Chromium and WebKit only (README, Skips)');
   test.use({ viewport: { width: 390, height: 664 }, hasTouch: true, isMobile: async ({ browserName }, use) => use(browserName !== 'firefox') });
 
-  test('[secure] a tap on a link asks first, showing the target; Open opens it, with no opener', async ({ page }) => {
+  test('a tap on a link asks first, showing the target; Open opens it, with no opener', async ({ page }) => {
     await signIn(page);
     await open(page, RES.termA);
     const f = await resourceFrame(page, RES.termA);
@@ -605,7 +605,7 @@ test.describe('links on a touch screen', () => {
     const p = await textPoint(f, 'https://evil.test/tapped');
     await page.touchscreen.tap(p.x, p.y);
     await page.waitForTimeout(500);
-    expect(await opened(f), `${SECURE} a tap opened a link without asking`).toEqual([]);
+    expect(await opened(f), 'a tap opened a link without asking').toEqual([]);
     const ask = f.getByRole('dialog', { name: 'Open link' });
     await expect(ask, 'a tap on a link did not ask').toBeVisible();
     await expect(ask).toContainText('https://evil.test/tapped');
@@ -618,7 +618,7 @@ test.describe('links on a touch screen', () => {
     await page.touchscreen.tap(q.x, q.y);
     await expect(ask, 'a tap on an OSC 8 link did not ask').toBeVisible();
     await expect(ask).toContainText('https://evil.test/osc-tapped');
-    expect(await opened(f), `${SECURE} a tap opened an OSC 8 link without asking`).toHaveLength(1);
+    expect(await opened(f), 'a tap opened an OSC 8 link without asking').toHaveLength(1);
     await ask.getByRole('button', { name: 'Cancel' }).click();
     await expect(ask).toBeHidden();
     await page.waitForTimeout(300);
@@ -653,7 +653,7 @@ const ring = (f: Frame, every: number, total: number) =>
     }
   }, [every, total] as const);
 
-test('[secure] the bell flashes the grid, at most once a second, and never while the frame is hidden', async ({ page }) => {
+test('the bell flashes the grid, at most once a second, and never while the frame is hidden', async ({ page }) => {
   const f = await shell(page);
   await countBells(f);
   await ring(f, 1, 1);
@@ -664,7 +664,7 @@ test('[secure] the bell flashes the grid, at most once a second, and never while
   await countBells(f);
   await ring(f, 200, 2500);
   const n = await bells(f);
-  expect(n, `${SECURE} the bell strobed: ${n} flashes in 2.5 s`).toBeLessThanOrEqual(3);
+  expect(n, `the bell strobed: ${n} flashes in 2.5 s`).toBeLessThanOrEqual(3);
   expect(n).toBeGreaterThanOrEqual(2);
   // Hidden (the dashboard hides a pane): rung, nothing flashes.
   const iframe = await f.frameElement();
@@ -672,7 +672,7 @@ test('[secure] the bell flashes the grid, at most once a second, and never while
   await page.waitForTimeout(1500);
   await countBells(f);
   await ring(f, 50, 1500);
-  expect(await bells(f), `${SECURE} a hidden frame flashed`).toBe(0);
+  expect(await bells(f), 'a hidden frame flashed').toBe(0);
   await iframe.evaluate((el) => void ((el as HTMLElement).style.display = ''));
 });
 

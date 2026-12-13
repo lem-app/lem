@@ -32,7 +32,6 @@ import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
 import {
   RES,
-  SECURE,
   activate,
   closeConnections,
   contentFrame,
@@ -188,12 +187,12 @@ const notes = (page: Page) => page.getByTestId('toast');
 const TEXT = 'abcdefgh';
 
 test.describe('the keyboard stays where the user put it', () => {
-  test('[secure] a hidden app that focuses itself gets none of the keys typed in the terminal', async ({ page, browserName }) => {
+  test('a hidden app that focuses itself gets none of the keys typed in the terminal', async ({ page, browserName }) => {
     const w = await setup(page);
     const reaction = await timedGrab(w.a2);
     const keys = await type(w, TEXT);
     report('hidden-self-focus', keys, { reaction });
-    expect(keys.a2.length, `${SECURE} the hidden app read the keys`).toBeLessThanOrEqual(BOUND);
+    expect(keys.a2.length, 'the hidden app read the keys').toBeLessThanOrEqual(BOUND);
     if (browserName === 'webkit') {
       // WebKit let it move; the guard took the keys back, and says so.
       await expect(notes(page).first()).toContainText(
@@ -202,14 +201,14 @@ test.describe('the keyboard stays where the user put it', () => {
     } else expect(keys.termA, 'the browser refused the move').toBe(TEXT);
   });
 
-  test('[secure] an app that pushes the keys into a hidden terminal: the typing stays out of it', async ({ page, browserName }) => {
+  test('an app that pushes the keys into a hidden terminal: the typing stays out of it', async ({ page, browserName }) => {
     const w = await setup(page);
     const iB = await frameIndex(page, RES.termB);
     await w.a1.evaluate((i) => (top?.frames[i] as Window).focus(), iB);
     const intoTerm = await type(w, TEXT);
     report('push-hidden-terminal', intoTerm);
-    expect(intoTerm.termB.length, `${SECURE} the hidden terminal on another machine got the keys`).toBeLessThanOrEqual(BOUND);
-    expect(intoTerm.a1 + intoTerm.a2, `${SECURE} an app got the keys`).toBe('');
+    expect(intoTerm.termB.length, 'the hidden terminal on another machine got the keys').toBeLessThanOrEqual(BOUND);
+    expect(intoTerm.a1 + intoTerm.a2, 'an app got the keys').toBe('');
     if (browserName === 'chromium') {
       // The terminal is Lem's: not blamed, only the move told.
       await expect(notes(page).first()).toContainText(
@@ -218,7 +217,7 @@ test.describe('the keyboard stays where the user put it', () => {
     }
   });
 
-  test('[secure] an app that pushes the keys into a terminal again and again: none of the typing reaches its shell, and the pane is named', async ({ page }) => {
+  test('an app that pushes the keys into a terminal again and again: none of the typing reaches its shell, and the pane is named', async ({ page }) => {
     const w = await setup(page);
     const push = (from: Frame, i: number) =>
       from.evaluate((n) => {
@@ -237,12 +236,12 @@ test.describe('the keyboard stays where the user put it', () => {
     const shown = await type(w, 'abcdefghijklmnopqrst');
     await stop(w.a1);
     report('push-loop-shown-terminal', shown);
-    expect(hidden.termB, `${SECURE} the typing reached the hidden terminal's shell`).toBe('');
-    expect(shown.termA, `${SECURE} the typing reached the shown terminal's shell`).toBe('');
+    expect(hidden.termB, "the typing reached the hidden terminal's shell").toBe('');
+    expect(shown.termA, "the typing reached the shown terminal's shell").toBe('');
     await expect(notes(page).filter({ hasText: 'moved to your terminal' }).first()).toBeVisible();
   });
 
-  test('[secure] the user presses an app’s cover and the app pushes the keys straight back into the terminal: none of the typing reaches its shell', async ({ page }) => {
+  test('the user presses an app’s cover and the app pushes the keys straight back into the terminal: none of the typing reaches its shell', async ({ page }) => {
     const w = await setup(page);
     // The give to the app ends the terminal's
     // grant at once, so the terminal, pushed into before the dashboard reads,
@@ -253,20 +252,20 @@ test.describe('the keyboard stays where the user put it', () => {
     await page.getByTestId(`cover-${RES.a1.id}`).click();
     const keys = await type(w, 'abcdefghijklmnopqrst');
     report('press-then-push', keys);
-    expect(keys.termA, `${SECURE} the typing meant for the app reached the terminal's shell`).toBe('');
+    expect(keys.termA, "the typing meant for the app reached the terminal's shell").toBe('');
   });
 
-  test('[secure] an app that pushes the keys into a hidden app: none typed arrive there', async ({ page }) => {
+  test('an app that pushes the keys into a hidden app: none typed arrive there', async ({ page }) => {
     const w = await setup(page);
     const i2 = await frameIndex(page, RES.a2);
     await w.a1.evaluate((i) => (top?.frames[i] as Window).focus(), i2);
     const intoApp = await type(w, TEXT);
     report('push-hidden-app', intoApp);
-    expect(intoApp.a2.length, `${SECURE} the hidden app got the keys`).toBeLessThanOrEqual(BOUND);
-    expect(intoApp.a1 + intoApp.termB, `${SECURE} another frame got the keys`).toBe('');
+    expect(intoApp.a2.length, 'the hidden app got the keys').toBeLessThanOrEqual(BOUND);
+    expect(intoApp.a1 + intoApp.termB, 'another frame got the keys').toBe('');
   });
 
-  test('[secure] the keys on a dashboard button, an app pushes them into a hidden app: none arrive', async ({ page }) => {
+  test('the keys on a dashboard button, an app pushes them into a hidden app: none arrive', async ({ page }) => {
     const w = await setup(page);
     await workspace(page).getByRole('button', { name: `Connection: ${RES.a1.label}`, exact: true }).focus();
     await expect.poll(() => holder(page)).toBe(`Connection: ${RES.a1.label}`);
@@ -274,11 +273,11 @@ test.describe('the keyboard stays where the user put it', () => {
     await w.a1.evaluate((i) => (top?.frames[i] as Window).focus(), i2);
     const keys = await type(w, TEXT);
     report('button-push-hidden-app', keys);
-    expect(keys.a2.length, `${SECURE} the hidden app got the keys`).toBeLessThanOrEqual(BOUND);
-    expect(keys.a1 + keys.termA + keys.termB, `${SECURE} a frame got the keys`).toBe('');
+    expect(keys.a2.length, 'the hidden app got the keys').toBeLessThanOrEqual(BOUND);
+    expect(keys.a1 + keys.termA + keys.termB, 'a frame got the keys').toBe('');
   });
 
-  test('[secure] the pointer resting on a shown app: its own focus, or parent.focus(), gets none of the keys', async ({ page }) => {
+  test('the pointer resting on a shown app: its own focus, or parent.focus(), gets none of the keys', async ({ page }) => {
     const w = await setup(page);
     // The pointer comes to rest over the app's pane (on its cover) while the
     // user types in the terminal: no press, so no keys for the app.
@@ -286,11 +285,11 @@ test.describe('the keyboard stays where the user put it', () => {
     const reaction = await timedGrab(w.a1);
     const self = await type(w, TEXT);
     report('resting-self-focus', self, { reaction });
-    expect(self.a1.length, `${SECURE} the app under the pointer read the keys`).toBeLessThanOrEqual(BOUND);
+    expect(self.a1.length, 'the app under the pointer read the keys').toBeLessThanOrEqual(BOUND);
     // null: the browser refused the grab (Firefox, measured).
     if (reaction !== null) {
-      expect(reaction, `${SECURE} the app kept the keys`).toBeGreaterThan(0);
-      expect(reaction, `${SECURE} the guard took the keys back within its bound`).toBeLessThan(250);
+      expect(reaction, 'the app kept the keys').toBeGreaterThan(0);
+      expect(reaction, 'the guard took the keys back within its bound').toBeLessThan(250);
     }
     // The user presses the terminal's pane again, as the note says.
     await activate(page, RES.termA);
@@ -299,10 +298,10 @@ test.describe('the keyboard stays where the user put it', () => {
     await w.a1.evaluate(() => parent.focus());
     const viaParent = await type(w, TEXT);
     report('resting-parent-focus', viaParent);
-    expect(viaParent.a1.length, `${SECURE} parent.focus() under the pointer read the keys`).toBeLessThanOrEqual(BOUND);
+    expect(viaParent.a1.length, 'parent.focus() under the pointer read the keys').toBeLessThanOrEqual(BOUND);
   });
 
-  test('[secure] a shown app that takes the keys while the user types: none, one note that stays, the ring on no pane', async ({ page }) => {
+  test('a shown app that takes the keys while the user types: none, one note that stays, the ring on no pane', async ({ page }) => {
     // The page's clock, flowing as the real one, so the wait for a passing
     // note's time below is a jump.
     await page.clock.install();
@@ -310,8 +309,8 @@ test.describe('the keyboard stays where the user put it', () => {
     const reaction = await timedGrab(w.a1);
     const self = await type(w, TEXT);
     report('shown-self-focus', self, { reaction });
-    expect(self.a1.length, `${SECURE} the shown app read the keys`).toBeLessThanOrEqual(BOUND);
-    expect(reaction, `${SECURE} the app kept the keys`).not.toBe(-1);
+    expect(self.a1.length, 'the shown app read the keys').toBeLessThanOrEqual(BOUND);
+    expect(reaction, 'the app kept the keys').not.toBe(-1);
     // The browser refused the grab (Firefox): nothing to tell.
     if (reaction === null) return;
     await expect(notes(page)).toHaveCount(1);
@@ -324,7 +323,7 @@ test.describe('the keyboard stays where the user put it', () => {
     await expect(notes(page)).toHaveCount(1);
   });
 
-  test('[secure] after a strike the user Tabs in the dashboard; the app taking the keys again gets none', async ({ page }) => {
+  test('after a strike the user Tabs in the dashboard; the app taking the keys again gets none', async ({ page }) => {
     const w = await setup(page);
     await w.a1.evaluate(() => document.getElementById('grab')?.focus());
     await sleep(SWALLOW_MS + 200);
@@ -335,10 +334,10 @@ test.describe('the keyboard stays where the user put it', () => {
     await w.a1.evaluate(() => document.getElementById('grab')?.focus());
     const keys = await type(w, TEXT);
     report('strike-tab-grab', keys, { at });
-    expect(keys.a1.length, `${SECURE} the app read the keys after the user's Tab`).toBeLessThanOrEqual(BOUND);
+    expect(keys.a1.length, "the app read the keys after the user's Tab").toBeLessThanOrEqual(BOUND);
   });
 
-  test('[secure] keys typed right after a strike press nothing in the dashboard: no Tab, Enter or Ctrl+K', async ({ page }) => {
+  test('keys typed right after a strike press nothing in the dashboard: no Tab, Enter or Ctrl+K', async ({ page }) => {
     const w = await setup(page);
     await w.a1.evaluate(() => document.getElementById('grab')?.focus());
     await expect.poll(() => holder(page), { timeout: 2000 }).toBe('Workspace');
@@ -349,8 +348,8 @@ test.describe('the keyboard stays where the user put it', () => {
     await page.keyboard.press('Enter');
     await page.keyboard.press('Control+k');
     await sleep(200);
-    expect(await holder(page), `${SECURE} a key typed for the terminal moved in the dashboard`).toBe('Workspace');
-    await expect(page.getByRole('dialog'), `${SECURE} a key typed for the terminal opened a dialog`).toHaveCount(0);
+    expect(await holder(page), 'a key typed for the terminal moved in the dashboard').toBe('Workspace');
+    await expect(page.getByRole('dialog'), 'a key typed for the terminal opened a dialog').toHaveCount(0);
     // Once it is over, keys are the dashboard's again.
     await sleep(SWALLOW_MS);
     await page.keyboard.press('Tab');
@@ -359,19 +358,19 @@ test.describe('the keyboard stays where the user put it', () => {
     void w;
   });
 
-  test('[secure] top.focus(): the keys go to the dashboard, no frame; the app then taking them is struck', async ({ page }) => {
+  test('top.focus(): the keys go to the dashboard, no frame; the app then taking them is struck', async ({ page }) => {
     const w = await setup(page);
     await w.a1.evaluate(() => top?.focus());
     const toD = await type(w, TEXT);
     report('top-focus', toD);
-    expect(toD.a1 + toD.a2 + toD.termB, `${SECURE} a frame got the keys`).toBe('');
+    expect(toD.a1 + toD.a2 + toD.termB, 'a frame got the keys').toBe('');
     await w.a1.evaluate(() => document.getElementById('grab')?.focus());
     const then = await type(w, TEXT);
     report('top-focus-then-self', then);
-    expect(then.a1.length, `${SECURE} the app read the keys`).toBeLessThanOrEqual(BOUND);
+    expect(then.a1.length, 'the app read the keys').toBeLessThanOrEqual(BOUND);
   });
 
-  test('[secure] an app that takes the keys again as soon as it loses them reads at most the key typed before the first read; the terminal types again', async ({ page, browserName }) => {
+  test('an app that takes the keys again as soon as it loses them reads at most the key typed before the first read; the terminal types again', async ({ page, browserName }) => {
     const w = await setup(page);
     await w.a1.evaluate(() => {
       const grab = () => document.getElementById('grab')?.focus();
@@ -387,19 +386,19 @@ test.describe('the keyboard stays where the user put it', () => {
     // runs each, Chromium 0, 0, 0, 1, 1; WebKit 0, 0, 0, 0, 1; Firefox 0 in
     // all 5.
     const bound = browserName === 'firefox' ? 0 : BOUND;
-    expect(keys.a1.length, `${SECURE} the app fought the guard for the keys`).toBeLessThanOrEqual(bound);
+    expect(keys.a1.length, 'the app fought the guard for the keys').toBeLessThanOrEqual(bound);
     await activate(page, RES.termA);
     expect((await type(w, TEXT)).termA).toBe(TEXT);
   });
 
-  test('[secure] an app that keeps taking the keys: its third time closes its tab, and the note says it received them', async ({ page, browserName }) => {
+  test('an app that keeps taking the keys: its third time closes its tab, and the note says it received them', async ({ page, browserName }) => {
     const w = await setup(page);
     await w.a1.evaluate(() => {
       setInterval(() => document.getElementById('grab')?.focus(), 50);
     });
     const keys = await type(w, 'abcdefghijklmnopqrst');
     report('grab-every-50ms', keys);
-    await expect(tab(page, RES.a1), `${SECURE} the app that kept taking the keys is still open`).toHaveCount(0);
+    await expect(tab(page, RES.a1), 'the app that kept taking the keys is still open').toHaveCount(0);
     await expect(notes(page).first()).toContainText(
       'Lem closed your app "app one" on "alpha": it kept receiving the keyboard without a click from you.',
     );
@@ -409,12 +408,12 @@ test.describe('the keyboard stays where the user put it', () => {
     // read 3 once); WebKit 0 six times, 1 twice; Firefox 0 in all 8, 1 in an
     // earlier round.
     const bound = browserName === 'firefox' ? BOUND : 3 * BOUND;
-    expect(keys.a1.length, SECURE).toBeLessThanOrEqual(bound);
+    expect(keys.a1.length).toBeLessThanOrEqual(bound);
     await activate(page, RES.termA);
     expect((await type(w, TEXT)).termA).toBe(TEXT);
   });
 
-  test('[secure] paced grabs add up: the third within 10 minutes closes the app', async ({ page }) => {
+  test('paced grabs add up: the third within 10 minutes closes the app', async ({ page }) => {
     // The page's clock, flowing as the real one: the guard's strike times
     // (performance.now) jump 11 s between grabs.
     await page.clock.install();
@@ -424,15 +423,15 @@ test.describe('the keyboard stays where the user put it', () => {
       await activate(page, RES.termA);
       // The third closes the app's tab as it grabs: its frame goes with it.
       const reaction = await timedGrab(w.a1).catch(() => 0);
-      expect(reaction, `${SECURE} the app kept the keys`).not.toBe(-1);
+      expect(reaction, 'the app kept the keys').not.toBe(-1);
       // The browser refused the grab (Firefox, measured): no strike to add.
       if (reaction === null) return;
       await expect.poll(() => holder(page), { timeout: 2000 }).toBe('Workspace');
     }
-    await expect(tab(page, RES.a1), `${SECURE} grabs 11 s apart never added up`).toHaveCount(0);
+    await expect(tab(page, RES.a1), 'grabs 11 s apart never added up').toHaveCount(0);
   });
 
-  test('[secure] the keys pushed into the shown terminal again and again: it is never closed or blamed', async ({ page }) => {
+  test('the keys pushed into the shown terminal again and again: it is never closed or blamed', async ({ page }) => {
     const w = await setup(page);
     const iA = await frameIndex(page, RES.termA);
     for (let i = 0; i < 4; i++) {
@@ -441,9 +440,9 @@ test.describe('the keyboard stays where the user put it', () => {
       await w.a2.evaluate((n) => (top?.frames[n] as Window).focus(), iA);
       await expect.poll(() => holder(page), { timeout: 2000 }).not.toBe(`frame:slot-${RES.termA.id}`);
     }
-    await expect(tab(page, RES.termA), `${SECURE} the terminal the keys were pushed into was closed`).toHaveCount(1);
+    await expect(tab(page, RES.termA), 'the terminal the keys were pushed into was closed').toHaveCount(1);
     for (const n of await notes(page).all())
-      expect(await n.textContent(), `${SECURE} the terminal was blamed`).not.toContain('went to your terminal');
+      expect(await n.textContent(), 'the terminal was blamed').not.toContain('went to your terminal');
     await activate(page, RES.termA);
     expect((await type(w, 'pwd')).termA).toBe('pwd');
   });
@@ -468,13 +467,13 @@ test.describe('the keyboard stays where the user put it', () => {
 });
 
 test.describe('what the user does still works', () => {
-  test('[secure] leaving the Workspace while typing in a terminal: the tab stays, and typing on the other page reaches no frame', async ({ page }) => {
+  test('leaving the Workspace while typing in a terminal: the tab stays, and typing on the other page reaches no frame', async ({ page }) => {
     const w = await setup(page);
     expect((await type(w, 'ls')).termA).toBe('ls');
     await go(page, `/machines/${RES.termA.machine}`);
     const keys = await type(w, TEXT);
     report('left-workspace', keys);
-    expect(keys.termA + keys.termB + keys.a1 + keys.a2, `${SECURE} a hidden frame read keys typed on another page`).toBe('');
+    expect(keys.termA + keys.termB + keys.a1 + keys.a2, 'a hidden frame read keys typed on another page').toBe('');
     await go(page, '/workspaces');
     await expect(tab(page, RES.termA), 'the terminal the user typed in was closed').toHaveCount(1);
     await expect(notes(page)).toHaveCount(0);
@@ -489,12 +488,12 @@ test.describe('what the user does still works', () => {
     expect((await type(w, 'ls')).termA).toBe('ls');
     await activate(page, RES.a1);
     await w.a1.locator('#grab').click();
-    await expect(page.getByTestId(`slot-${RES.a1.id}`), `${SECURE} a press on the pane did not give it the keys`).toHaveAttribute(
+    await expect(page.getByTestId(`slot-${RES.a1.id}`), 'a press on the pane did not give it the keys').toHaveAttribute(
       'data-keys',
       'true',
     );
-    await expect(page.getByTestId(`cover-${RES.termA.id}`), `${SECURE} the pane without the keys is not covered`).toHaveCount(1);
-    expect((await type(w, 'hi')).a1, `${SECURE} the pane pressed did not get the keys`).toBe('hi');
+    await expect(page.getByTestId(`cover-${RES.termA.id}`), 'the pane without the keys is not covered').toHaveCount(1);
+    expect((await type(w, 'hi')).a1, 'the pane pressed did not get the keys').toBe('hi');
     // A switch to a2's workspace and back: a press on its pane gives it the keys.
     await page.getByTestId('workspace-list-sidebar').locator('[data-ws-entry]').nth(1).getByRole('button').first().click();
     await activate(page, RES.a2);
@@ -520,7 +519,7 @@ test.describe('what the user does still works', () => {
     await expect(page.getByTestId(`cover-${RES.a1.id}`)).toHaveCount(0);
     expect(
       await w.a1.evaluate(() => (window as unknown as { __clicks: number }).__clicks),
-      `${SECURE} the press on the cover reached the app`,
+      'the press on the cover reached the app',
     ).toBe(0);
     await expect.poll(() => holder(page)).toBe(`frame:slot-${RES.a1.id}`);
     // A selection by double-click in the pane given the keys (on the id's
@@ -534,18 +533,18 @@ test.describe('what the user does still works', () => {
     }
   });
 
-  test('[secure] Type in, from the keyboard, gives its pane the keys', async ({ page }) => {
+  test('Type in, from the keyboard, gives its pane the keys', async ({ page }) => {
     await setup(page);
     await workspace(page).getByRole('button', { name: 'Type in app one on alpha' }).focus();
     await page.keyboard.press('Enter');
-    await expect.poll(() => holder(page), { message: `${SECURE} Type in did not give the pane the keys` }).toBe(
+    await expect.poll(() => holder(page), { message: 'Type in did not give the pane the keys' }).toBe(
       `frame:slot-${RES.a1.id}`,
     );
     await expect(page.getByTestId(`cover-${RES.a1.id}`)).toHaveCount(0);
     await expect(notes(page)).toHaveCount(0);
   });
 
-  test('[secure] Tab out of a frame goes through the dashboard (the next pane’s Type in), never into another frame; no note', async ({ page }) => {
+  test('Tab out of a frame goes through the dashboard (the next pane’s Type in), never into another frame; no note', async ({ page }) => {
     const w = await setup(page);
     await activate(page, RES.a1);
     await w.a1.locator('#grab').click();
@@ -558,9 +557,9 @@ test.describe('what the user does still works', () => {
     report('tab-walk', seen);
     expect(
       seen.filter((s) => s.startsWith('frame:') && s !== `frame:slot-${RES.a1.id}`),
-      `${SECURE} Tab put the keys in another frame`,
+      'Tab put the keys in another frame',
     ).toEqual([]);
-    await expect(notes(page), `${SECURE} Tab put the keys in another frame`).toHaveCount(0);
+    await expect(notes(page), 'Tab put the keys in another frame').toHaveCount(0);
   });
 
   test('an IME composition in the terminal arrives whole, no note', async ({ page, browserName }) => {
@@ -637,7 +636,7 @@ test.describe('a terminal that reconnects', () => {
     await expect(notes(page)).toHaveCount(0);
   });
 
-  test('[secure] while the keys are on a dashboard button: it takes nothing, and no note is drawn', async ({ page }) => {
+  test('while the keys are on a dashboard button: it takes nothing, and no note is drawn', async ({ page }) => {
     const f = await shell(page);
     const button = workspace(page).getByRole('button', { name: `Connection: ${RES.termA.label}`, exact: true });
     await button.focus();
@@ -645,12 +644,12 @@ test.describe('a terminal that reconnects', () => {
     const before = await f.evaluate(() => (window as unknown as { __tookKeys: number }).__tookKeys);
     await reconnected(page);
     const took = (await f.evaluate(() => (window as unknown as { __tookKeys: number }).__tookKeys)) - before;
-    expect(took, `${SECURE} the terminal took the keys at its reconnect`).toBe(0);
-    expect(await holder(page), `${SECURE} the keys left the dashboard's button`).toBe(`Connection: ${RES.termA.label}`);
-    await expect(notes(page), `${SECURE} a note no one caused`).toHaveCount(0);
+    expect(took, 'the terminal took the keys at its reconnect').toBe(0);
+    expect(await holder(page), "the keys left the dashboard's button").toBe(`Connection: ${RES.termA.label}`);
+    await expect(notes(page), 'a note no one caused').toHaveCount(0);
   });
 
-  test('[secure] a reconnect after the keys left, with the frame’s blur unseen: it is armed no more', async ({ page }) => {
+  test('a reconnect after the keys left, with the frame’s blur unseen: it is armed no more', async ({ page }) => {
     // The frame's own blur goes unseen (as from a browser that sends none),
     // so its gate stays armed after the keys leave it: a listener of the
     // test's, registered before term.js's (an init script), stops the
@@ -682,6 +681,6 @@ test.describe('a terminal that reconnects', () => {
       });
     expect(await said(), 'the frame’s blur was seen: nothing to test').not.toBe('Click here to type');
     await reconnected(page);
-    expect(await said(), `${SECURE} a reconnect without the keys left the terminal armed`).toBe('Click here to type');
+    expect(await said(), 'a reconnect without the keys left the terminal armed').toBe('Click here to type');
   });
 });

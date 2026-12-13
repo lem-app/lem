@@ -222,7 +222,7 @@ describe('panes: open, duplicate, split, close, move, swap, resize', () => {
 });
 
 describe('random edit sequences', () => {
-  it('[secure] always give a document the control plane takes, already normal', () => {
+  it('always give a document the control plane takes, already normal', () => {
     for (let seed = 1; seed <= 200; seed++) {
       const r = rng(seed);
       let l = randomLayout(r);

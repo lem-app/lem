@@ -25,7 +25,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, RES, SECURE, activateFrame, hostLog, open, pressChrome, resourceFrame, setHooks, signIn, type HostLine } from '../lib/rt.ts';
+import { D, RES, activateFrame, hostLog, open, pressChrome, resourceFrame, setHooks, signIn, type HostLine } from '../lib/rt.ts';
 import { Finger, cellOf, grid } from '../lib/touch.ts';
 import { selected } from '../lib/term-hook.ts';
 
@@ -302,7 +302,7 @@ test.describe('touch selection', () => {
     await expect(bar).toBeVisible();
     await expect(f.locator('.lem-handle').first()).toBeVisible();
     await expect.poll(() => selected(f), 'no selection drawn').toBe(true);
-    expect(await copies(f), '[secure] a long press copied without the Copy tap').toEqual([]);
+    expect(await copies(f), 'a long press copied without the Copy tap').toEqual([]);
     await bar.getByRole('button', { name: 'Copy' }).click();
     await expect(f.locator('.lem-note')).toHaveText('Copied');
     await expect.poll(() => copies(f)).toEqual(['alpha-beta']);
@@ -331,7 +331,7 @@ test.describe('touch selection', () => {
     expect(JSON.stringify(await typedSince(t)), 'selecting or copying typed into the shell').toBe('""');
   });
 
-  test('[secure] Copy after the program drew other text into the selected cells copies nothing, and says so', async ({ page, browserName }) => {
+  test('Copy after the program drew other text into the selected cells copies nothing, and says so', async ({ page, browserName }) => {
     const { f, finger } = await phoneShell(page, browserName);
     await run(page, f, 'redraw', 'pick alpha-beta gamma');
     const word = await cellOf(f, 'alpha-beta', 3);
@@ -344,7 +344,7 @@ test.describe('touch selection', () => {
     await expect(f.locator('.lem-test-rows')).toContainText('pick SECRET-XY gamma');
     await bar.getByRole('button', { name: 'Copy' }).click();
     await page.waitForTimeout(300);
-    expect(await copies(f), `${SECURE} Copy wrote text the user did not select`).toEqual([]);
+    expect(await copies(f), 'Copy wrote text the user did not select').toEqual([]);
     await expect(f.locator('.lem-note')).toHaveText('The text there changed: select it again');
     await expect(bar).toBeHidden();
   });
@@ -506,7 +506,7 @@ test('a fast drag against an engine that answers at once: at most one scroll an 
 // out/playwright/screens/ as screens.spec.ts does.
 // The history view (tag 6) on a phone: a drag at tmux's shell prompt opens
 // it with the text under the finger where the finger is, and the view then
-// scrolls in the page. The desktop's side, rendering and the [secure]
+// scrolls in the page. The desktop's side, rendering and the security
 // checks are in history.spec.ts.
 
 /** From now on, the frame's touch events' timeStamps; the function returned reads the span, first to last (-1: fewer than two). */

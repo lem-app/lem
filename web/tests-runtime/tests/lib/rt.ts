@@ -24,7 +24,6 @@ export const D = 'https://app.lem.test';
 // than the dashboard's only in the panes measurements.
 export const SUFFIX = process.env.RT_LABEL_SUFFIX || 'u.lem.test';
 export const HOST_API = process.env.HOST_API ?? 'http://172.30.232.20:8091';
-export const SECURE = '[secure]';
 
 export const U1 = 'u_01JDX5Q0Z8K3M4N5P6R7S8T9U1';
 export const U2 = 'u_01JDX5Q0Z8K3M4N5P6R7S8T9U2';

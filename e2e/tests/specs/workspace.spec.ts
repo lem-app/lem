@@ -21,7 +21,7 @@
 // internal/cp/workspace and internal/cp/server.
 
 import path from 'node:path';
-import { test, expect, SECURE } from '../lib/fixtures.ts';
+import { test, expect } from '../lib/fixtures.ts';
 import {
   D,
   MACHINES,
@@ -77,7 +77,7 @@ test('a workspace made in one browser is there in a fresh one of the same user; 
   await one.context().close();
 });
 
-test('[secure] another user never sees the workspace', async ({ browser }) => {
+test('another user never sees the workspace', async ({ browser }) => {
   const one = await (await browser.newContext()).newPage();
   await signIn(one);
   const t = await createTerminal(one, await machineId(one, 'a'));
@@ -85,8 +85,8 @@ test('[secure] another user never sees the workspace', async ({ browser }) => {
   const two = await (await browser.newContext()).newPage();
   await signIn(two, 'bob', '/workspace');
   await expect(workspace(two).getByRole('button', { name: 'Empty pane', exact: true })).toBeVisible();
-  await expect(tab(two, t), `${SECURE} bob was shown alice's workspace`).toHaveCount(0);
-  expect(docRefs((await workspaceDoc(two)).state), `${SECURE} bob's document has alice's pane`).not.toContain(t.id);
+  await expect(tab(two, t), "bob was shown alice's workspace").toHaveCount(0);
+  expect(docRefs((await workspaceDoc(two)).state), "bob's document has alice's pane").not.toContain(t.id);
   // Bob's page wrote nothing over alice's.
   expect(docRefs((await workspaceDoc(one)).state)).toEqual([t.id]);
   await one.context().close();

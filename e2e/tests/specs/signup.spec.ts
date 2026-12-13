@@ -20,7 +20,7 @@
 // entry; bob-gh's address is unverified at the fake GitHub, so the entry
 // for it admits nobody.
 
-import { test, expect, SECURE } from '../lib/fixtures.ts';
+import { test, expect } from '../lib/fixtures.ts';
 import { D, PROVIDERS, me, sessionCookie, signIn, signInAttempt, type ProviderName } from '../lib/lem.ts';
 
 const notAllowed: [string, ProviderName][] = [
@@ -33,11 +33,11 @@ test('an identity not on the allowlist gets the no-access page and no session, a
     const context = await browser.newContext();
     const page = await context.newPage();
     await signInAttempt(page, who, provider);
-    await expect(page.getByRole('heading', { name: 'No access yet' }), `${SECURE} ${who} at ${provider} was not refused`).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'No access yet' }), `${who} at ${provider} was not refused`).toBeVisible();
     await expect(page.getByText('only admits accounts its operator has allowed')).toBeVisible();
     await expect(page.getByText(/invite/i)).toHaveCount(0);
-    expect(await sessionCookie(context), `${SECURE} ${who} at ${provider} got a session cookie`).toBe('');
-    expect((await page.request.get(`${D}/v1/me`)).status(), `${SECURE} ${who} at ${provider} is signed in`).toBe(401);
+    expect(await sessionCookie(context), `${who} at ${provider} got a session cookie`).toBe('');
+    expect((await page.request.get(`${D}/v1/me`)).status(), `${who} at ${provider} is signed in`).toBe(401);
     // The page links back to the sign-in page, which still offers every provider.
     await page.getByRole('link', { name: 'Back to the sign-in page' }).click();
     await expect(page.getByRole('link', { name: PROVIDERS.idp })).toBeVisible();
@@ -60,5 +60,5 @@ test('a refused sign-in leaves the session the browser already holds as it was',
   const bob = (await me(page)).user.id;
   await signInAttempt(page, 'carol', 'idp');
   await expect(page.getByRole('heading', { name: 'No access yet' })).toBeVisible();
-  expect((await me(page)).user.id, `${SECURE} a refused sign-in changed the browser's session`).toBe(bob);
+  expect((await me(page)).user.id, "a refused sign-in changed the browser's session").toBe(bob);
 });

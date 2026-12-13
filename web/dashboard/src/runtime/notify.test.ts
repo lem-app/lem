@@ -33,7 +33,7 @@ afterEach(() => {
 });
 
 describe('Notifier', () => {
-  it('[secure] shows nothing without the opt-in, even where the browser already granted the permission', () => {
+  it('shows nothing without the opt-in, even where the browser already granted the permission', () => {
     const shown: string[] = [];
     const api = fakeApi('granted', shown);
     const n = new Notifier('u1', localStorage, api, () => 0);
@@ -44,7 +44,7 @@ describe('Notifier', () => {
     expect(api.requestPermission).not.toHaveBeenCalled();
   });
 
-  it('[secure] asks the browser only in turnOn (the click), never to show or to read the state', async () => {
+  it('asks the browser only in turnOn (the click), never to show or to read the state', async () => {
     const shown: string[] = [];
     const api = fakeApi('default', shown);
     const n = new Notifier('u1', localStorage, api, () => 0);
@@ -72,7 +72,7 @@ describe('Notifier', () => {
     expect(n.show(ABOUT, 'bell')).toBe(false);
   });
 
-  it('[secure] none while the page is visible and its window has the focus, and none past the rate', async () => {
+  it('none while the page is visible and its window has the focus, and none past the rate', async () => {
     const shown: string[] = [];
     let now = 0;
     const n = new Notifier('u1', localStorage, fakeApi('granted', shown), () => now);
@@ -126,7 +126,7 @@ describe('Notifier', () => {
     expect(opened).toBeGreaterThan(0);
   });
 
-  it("[secure] an account notification carries none of anyone's text, whatever the item holds", async () => {
+  it("an account notification carries none of anyone's text, whatever the item holds", async () => {
     const shown: string[] = [];
     const n = new Notifier('u1', localStorage, fakeApi('granted', shown), () => 0);
     await n.turnOn();
@@ -139,7 +139,7 @@ describe('Notifier', () => {
       expect(JSON.stringify(accountText(kind))).not.toMatch(/evil|\$\(|<|>/);
   });
 
-  it("[secure] the words are the dashboard's: Lem, the tab's own label and machine, a fixed word", () => {
+  it("the words are the dashboard's: Lem, the tab's own label and machine, a fixed word", () => {
     for (const why of ['bell', 'blocked', 'done', 'error'] as const) {
       expect(notificationText(ABOUT, why)).toEqual({
         title: 'Lem',
@@ -171,7 +171,7 @@ describe('Notifier', () => {
     expect(n.show(ABOUT, 'bell')).toBe(false);
   });
 
-  it("[secure] a click on a notification leaves the keys in the dashboard, on the named tab's button, never in a terminal", () => {
+  it("a click on a notification leaves the keys in the dashboard, on the named tab's button, never in a terminal", () => {
     // A terminal had the keys (another one than the notification names).
     const other = document.createElement('iframe');
     document.body.appendChild(other);

@@ -82,7 +82,7 @@ describe('the sign-in page and own tabs', () => {
     );
   });
 
-  it('[secure] on /tab/<label>, signing in returns there; on any other /tab/ path, home', () => {
+  it('on /tab/<label>, signing in returns there; on any other /tab/ path, home', () => {
     history.replaceState(null, '', '/tab/tabcdefghijklmnopqrst');
     renderWith(null);
     expect(screen.getByRole('link').getAttribute('href')).toBe(

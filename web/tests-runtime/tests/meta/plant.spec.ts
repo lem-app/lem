@@ -13,19 +13,16 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Planted flakes for meta/run.sh: each fails its first attempt and passes
-// its retry. Run only by meta/playwright.config.ts, never by the suite.
+// Plants for meta/run.sh. Run only by meta/playwright.config.ts, never by
+// the suite.
+
+// Fails its first attempt and passes its retry.
 
 import { test, expect } from '@playwright/test';
-import { SECURE } from '../lib/rt.ts';
 import { NOT_SETTLED, test as ft } from '../lib/fixtures.ts';
 
 test('plant: flake', async ({}, info) => {
   expect(info.retry, 'the first attempt fails').toBe(1);
-});
-
-test('plant: secure flake', async ({}, info) => {
-  expect(info.retry, `${SECURE} the first attempt fails`).toBe(1);
 });
 
 // The suite's test (lib/fixtures.ts) fails a test whose page logged

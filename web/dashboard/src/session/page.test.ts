@@ -99,16 +99,16 @@ describe("PageSignIn: the session became another user's", () => {
   /** Ended for good: told once; the frames, the sync and the socket (and
    * its heartbeat) stopped; nothing sent or opened again. */
   const endedForGood = async (p: Awaited<ReturnType<typeof built>>) => {
-    expect(p.told(), '[secure] the page was not told').toBe(1);
+    expect(p.told(), 'the page was not told').toBe(1);
     expect(p.page.ended).toBe(true);
-    expect(p.page.workspace.signal.aborted, '[secure] the frames were left open').toBe(true);
+    expect(p.page.workspace.signal.aborted, 'the frames were left open').toBe(true);
     const ws = FakeWS.all[0];
-    expect(ws?.readyState, '[secure] the signaling socket was left open').toBe(3);
+    expect(ws?.readyState, 'the signaling socket was left open').toBe(3);
     const before = p.sent.length;
     await expect(p.page.api.machines()).rejects.toThrow();
-    await expect(p.page.signaling.ready(), '[secure] signaling opened again').rejects.toThrow();
+    await expect(p.page.signaling.ready(), 'signaling opened again').rejects.toThrow();
     await vi.advanceTimersByTimeAsync(120_000);
-    expect(ws?.sent, '[secure] the heartbeat outlived the sign-in').toEqual([]);
+    expect(ws?.sent, 'the heartbeat outlived the sign-in').toEqual([]);
     expect(FakeWS.all).toHaveLength(1);
     expect(p.sent).toHaveLength(before);
     p.page.end(() => {
@@ -117,14 +117,14 @@ describe("PageSignIn: the session became another user's", () => {
     expect(p.told()).toBe(1);
   };
 
-  it('[secure] a user_mismatch from any request (the inventory re-read) ends the sign-in', async () => {
+  it('a user_mismatch from any request (the inventory re-read) ends the sign-in', async () => {
     const p = await built();
     expect(FakeWS.all[0]?.url).toBe('wss://app.lem.test/v1/signaling?user=u_1');
     await expect(p.page.api.resources('m_1')).rejects.toThrow('Not this user');
     await endedForGood(p);
   });
 
-  it('[secure] the signaling socket closed with 4003 ends the sign-in', async () => {
+  it('the signaling socket closed with 4003 ends the sign-in', async () => {
     const p = await built();
     FakeWS.all[0]?.drop(4003);
     await endedForGood(p);
@@ -162,16 +162,16 @@ describe("PageSignIn: the session became another user's", () => {
     expect(closed).toEqual(['workspace']);
     expect(p.page.ended).toBe(true);
     const ws = FakeWS.all[0];
-    expect(ws?.readyState, '[secure] the signaling socket outlived the sign-out').toBe(3);
+    expect(ws?.readyState, 'the signaling socket outlived the sign-out').toBe(3);
     const before = p.sent.length;
     await expect(p.page.api.machines()).rejects.toThrow();
-    expect(p.sent, '[secure] the API sent a request after the sign-out').toHaveLength(before);
+    expect(p.sent, 'the API sent a request after the sign-out').toHaveLength(before);
     await vi.advanceTimersByTimeAsync(120_000);
-    expect(ws?.sent, '[secure] the heartbeat outlived the sign-out').toEqual([]);
+    expect(ws?.sent, 'the heartbeat outlived the sign-out').toEqual([]);
     expect(p.told()).toBe(0);
   };
 
-  it("[secure] this tab's own sign-out ends the sign-in: signaling closed, the API sends nothing", async () => {
+  it("this tab's own sign-out ends the sign-in: signaling closed, the API sends nothing", async () => {
     localStorage.clear();
     const p = await built();
     const closed: string[] = [];
@@ -180,7 +180,7 @@ describe("PageSignIn: the session became another user's", () => {
     localStorage.clear();
   });
 
-  it('[secure] a resumed sign-out (the marker found on return) ends the sign-in the same way', async () => {
+  it('a resumed sign-out (the marker found on return) ends the sign-in the same way', async () => {
     localStorage.clear();
     const p = await built();
     localStorage.setItem(LOGOUT_KEY, JSON.stringify({ at: Date.now(), session: 's1', attempts: 0 }));

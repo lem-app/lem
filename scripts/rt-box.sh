@@ -45,8 +45,8 @@
 #
 # Fails if any box fails, if any box runs no test, or if the boxes ran
 # fewer tests than Playwright lists for the run. With CI set, a failed test
-# is retried once and a [secure] assertion that passed only on retry fails
-# its box (lib/retry-reporter.ts), as in scripts/runtime-e2e.sh.
+# is retried once (lib/retry-reporter.ts lists it), as in
+# scripts/runtime-e2e.sh.
 #
 # What a box cannot run is refused, pointing at the lem-rt topology
 # (scripts/runtime-e2e.sh): Firefox, which makes no WebRTC connection when

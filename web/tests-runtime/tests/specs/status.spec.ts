@@ -26,7 +26,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, HOST_API, RES, SECURE, activateFrame, closeConnections, hostLog, notificationsOn, notificationsSwitch, open, resourceFrame, signIn, tab, workspace } from '../lib/rt.ts';
+import { D, HOST_API, RES, activateFrame, closeConnections, hostLog, notificationsOn, notificationsSwitch, open, resourceFrame, signIn, tab, workspace } from '../lib/rt.ts';
 import { openAsViewer } from '../lib/viewer.ts';
 
 interface Spy {
@@ -98,23 +98,23 @@ const titleOf = (page: Page, r: typeof RES.termA | typeof RES.termB | typeof RES
 const stateOf = (page: Page, r: typeof RES.termA | typeof RES.termB | typeof RES.a1) => head(page, r).getByTestId('term-state');
 const markOf = (page: Page, r: typeof RES.termA | typeof RES.termB | typeof RES.a1) => head(page, r).getByTestId('term-attention');
 
-test('[secure] a hostile title: no bidi, invisible, filler or pictograph character, at most 120 bytes, as text in <bdi>', async ({ page }) => {
+test('a hostile title: no bidi, invisible, filler or pictograph character, at most 120 bytes, as text in <bdi>', async ({ page }) => {
   await signIn(page);
   const f = await shell(page, RES.termA);
   await run(page, f, 'titlehostile', 'hostile title done');
   // The frame cuts at 120 bytes with the filler, the blank, the emoji, and
   // the quotes and bar (18 bytes) in; the dashboard then drops them.
   const want = 'Lem: sign in again' + 'x'.repeat(120 - 18 - 18);
-  await expect(titleOf(page, RES.termA), `${SECURE} the title was not cleaned and cut`).toHaveText(want);
+  await expect(titleOf(page, RES.termA), 'the title was not cleaned and cut').toHaveText(want);
   const el = titleOf(page, RES.termA);
   expect(await el.evaluate((e) => e.tagName)).toBe('BDI');
-  expect(await el.evaluate((e) => e.children.length), `${SECURE} the title made elements`).toBe(0);
+  expect(await el.evaluate((e) => e.children.length), 'the title made elements').toBe(0);
   const text = await head(page, RES.termA).innerText();
-  expect(text, `${SECURE} the pane lost its label`).toContain('shell');
+  expect(text, 'the pane lost its label').toContain('shell');
   // Only the dashboard's own quotes around the title, and no bar of the
   // title's own.
-  expect(await el.innerText(), `${SECURE} the title drew quotes or a bar like the dashboard's`).not.toMatch(/[“”ǀ]/u);
-  expect(text, SECURE).not.toMatch(/[‪-‮⁦-⁩​­ㅤ⠀\u{1f7e2}]/u);
+  expect(await el.innerText(), "the title drew quotes or a bar like the dashboard's").not.toMatch(/[“”ǀ]/u);
+  expect(text).not.toMatch(/[‪-‮⁦-⁩​­ㅤ⠀\u{1f7e2}]/u);
 });
 
 test("program states show as the dashboard's words, never the program's message; a child record or a query changes nothing and is never answered", async ({ page }) => {
@@ -126,7 +126,7 @@ test("program states show as the dashboard's words, never the program's message;
     await run(page, f, `st-${s}`, `st-${s} done`);
     await expect(stateOf(page, RES.termA)).toHaveAttribute('data-state', s);
     await expect(stateOf(page, RES.termA)).toHaveAttribute('title', word);
-    if (s === 'blocked') expect(await head(page, RES.termA).innerText(), `${SECURE} the program's message was shown`).not.toContain('sign in again');
+    if (s === 'blocked') expect(await head(page, RES.termA).innerText(), "the program's message was shown").not.toContain('sign in again');
   }
   await run(page, f, 'st-clear', 'st-clear done');
   await expect(stateOf(page, RES.termA)).toHaveCount(0);
@@ -135,7 +135,7 @@ test("program states show as the dashboard's words, never the program's message;
   await page.waitForTimeout(500);
   await expect(stateOf(page, RES.termA)).toHaveCount(0);
   const typed = (await hostLog('stdin')).filter((l) => l.at >= t0 && l.terminal === RES.termA.id).map((l) => String(l.data)).join('');
-  expect(typed, `${SECURE} the terminal answered OSC 7501`).not.toContain('7501');
+  expect(typed, 'the terminal answered OSC 7501').not.toContain('7501');
 });
 
 test("a program's bell marks its terminal while it is not looked at; looking at it clears the mark", async ({ page }) => {
@@ -165,7 +165,7 @@ test("a program's bell marks its terminal while it is not looked at; looking at 
   await expect(entries.getByTestId('ws-attention')).toHaveCount(0);
 });
 
-test('[secure] notifications: none without the user\'s click, the permission asked only in it, then one in fixed words', async ({ page }) => {
+test('notifications: none without the user\'s click, the permission asked only in it, then one in fixed words', async ({ page }) => {
   await statusPage(page, 'default');
   await signIn(page);
   const f = await shell(page, RES.termA);
@@ -176,8 +176,8 @@ test('[secure] notifications: none without the user\'s click, the permission ask
   await expect(markOf(page, RES.termA)).toBeVisible({ timeout: 10_000 });
   await setHidden(page, false);
   let s = await spy(page);
-  expect(s.notes, `${SECURE} a notification without the opt-in`).toEqual([]);
-  expect(s.asks, `${SECURE} the permission was asked without the click`).toBe(0);
+  expect(s.notes, 'a notification without the opt-in').toEqual([]);
+  expect(s.asks, 'the permission was asked without the click').toBe(0);
   // The user's click.
   const toggle = await notificationsSwitch(page);
   await expect(toggle).toHaveAttribute('aria-checked', 'false');
@@ -193,17 +193,17 @@ test('[secure] notifications: none without the user\'s click, the permission ask
   await setHidden(page, true);
   await expect.poll(async () => (await spy(page)).notes.length, { timeout: 10_000 }).toBe(1);
   s = await spy(page);
-  expect(s.notes[0], SECURE).toMatch(/^Lem\|shell on [^:]+: Bell$/);
-  expect(s.notes[0], `${SECURE} the program's title in a notification`).not.toContain('vim');
+  expect(s.notes[0]).toMatch(/^Lem\|shell on [^:]+: Bell$/);
+  expect(s.notes[0], "the program's title in a notification").not.toContain('vim');
   await setHidden(page, false);
 });
 
-test("[secure] the browser's permission alone turns nothing on: no notification until the user's click here", async ({ page }) => {
+test("the browser's permission alone turns nothing on: no notification until the user's click here", async ({ page }) => {
   // Granted before (another visit, the browser's own settings).
   await statusPage(page, 'granted');
   await signIn(page);
   const f = await shell(page, RES.termA);
-  await expect(await notificationsSwitch(page), `${SECURE} on without the user's click`).toHaveAttribute('aria-checked', 'false');
+  await expect(await notificationsSwitch(page), "on without the user's click").toHaveAttribute('aria-checked', 'false');
   await page.keyboard.press('Escape');
   // The dialog gave the focus back to the account menu: the terminal again.
   await activateFrame(page, f);
@@ -216,10 +216,10 @@ test("[secure] the browser's permission alone turns nothing on: no notification 
   await expect(stateOf(page, RES.termA)).toHaveAttribute('data-state', 'blocked');
   await page.waitForTimeout(500);
   await setHidden(page, false);
-  expect((await spy(page)).notes, `${SECURE} a notification without the user's click`).toEqual([]);
+  expect((await spy(page)).notes, "a notification without the user's click").toEqual([]);
 });
 
-test('[secure] a compromised terminal frame: at most 4 titles a second, the last one always lands, and one notification for a flood of bells', async ({ page }) => {
+test('a compromised terminal frame: at most 4 titles a second, the last one always lands, and one notification for a flood of bells', async ({ page }) => {
   await statusPage(page, 'granted');
   await signIn(page);
   const f = await shell(page, RES.termA);
@@ -240,16 +240,16 @@ test('[secure] a compromised terminal frame: at most 4 titles a second, the last
   }, D);
   await page.waitForTimeout(800);
   let titles = await page.evaluate(() => (window as unknown as { __titles: string[] }).__titles.filter((t) => t !== ''));
-  expect(titles.length, `${SECURE} more than 4 titles in a second: ${titles.join(' / ')}`).toBeLessThanOrEqual(4);
+  expect(titles.length, `more than 4 titles in a second: ${titles.join(' / ')}`).toBeLessThanOrEqual(4);
   // Past the second, the newest: the program's last word, not a stale one.
-  await expect(titleOf(page, RES.termA), `${SECURE} the last title was dropped`).toHaveText('forged 99', { timeout: 3_000 });
+  await expect(titleOf(page, RES.termA), 'the last title was dropped').toHaveText('forged 99', { timeout: 3_000 });
   titles = await page.evaluate(() => (window as unknown as { __titles: string[] }).__titles.filter((t) => t !== ''));
-  expect(titles.length, `${SECURE} more than 5 titles in two seconds: ${titles.join(' / ')}`).toBeLessThanOrEqual(5);
-  expect((await spy(page)).notes.length, `${SECURE} a bell flood raised several notifications`).toBe(1);
+  expect(titles.length, `more than 5 titles in two seconds: ${titles.join(' / ')}`).toBeLessThanOrEqual(5);
+  expect((await spy(page)).notes.length, 'a bell flood raised several notifications').toBe(1);
   await setHidden(page, false);
 });
 
-test("[secure] an app frame's title, status and bell are dropped: an app's script shares its connection frame", async ({ page }) => {
+test("an app frame's title, status and bell are dropped: an app's script shares its connection frame", async ({ page }) => {
   await statusPage(page, 'granted');
   await signIn(page);
   await open(page, RES.a1);
@@ -263,10 +263,10 @@ test("[secure] an app frame's title, status and bell are dropped: an app's scrip
   }, D);
   await page.waitForTimeout(1000);
   await setHidden(page, false);
-  expect(await workspace(page).getByTestId('term-title').count(), `${SECURE} an app frame's title was shown`).toBe(0);
-  expect(await workspace(page).getByTestId('term-state').count(), `${SECURE} an app frame's state was shown`).toBe(0);
-  expect(await workspace(page).getByTestId('term-attention').count(), `${SECURE} an app frame's bell marked a tab`).toBe(0);
-  expect((await spy(page)).notes, `${SECURE} an app frame raised a notification`).toEqual([]);
+  expect(await workspace(page).getByTestId('term-title').count(), "an app frame's title was shown").toBe(0);
+  expect(await workspace(page).getByTestId('term-state').count(), "an app frame's state was shown").toBe(0);
+  expect(await workspace(page).getByTestId('term-attention').count(), "an app frame's bell marked a tab").toBe(0);
+  expect((await spy(page)).notes, 'an app frame raised a notification').toEqual([]);
 });
 
 // The dashboard clears a tab's title and state while its connection is not
@@ -298,7 +298,7 @@ test('a connection that drops and comes back shows the latest title and state ag
   await expect(titleOf(page, RES.termA), 'the latest title after the reconnect').toHaveText('prod-db');
 });
 
-test("[secure] a view-only guest: no title from the owner's machine; its state and bell under the guest mark, cleared when the view ends; never a notification; nothing sent upstream", async ({ page }) => {
+test("a view-only guest: no title from the owner's machine; its state and bell under the guest mark, cleared when the view ends; never a notification; nothing sent upstream", async ({ page }) => {
   await statusPage(page, 'granted');
   const t0 = Date.now();
   await openAsViewer(page);
@@ -314,20 +314,20 @@ test("[secure] a view-only guest: no title from the owner's machine; its state a
   await expect(t.getByTestId('term-attention')).toBeVisible();
   // Under the guest mark: the pane is someone else's.
   await expect(t).toHaveAttribute('aria-label', /someone else's$/);
-  await expect(t.getByTestId('guest-marker'), `${SECURE} the guest's pane shows no guest mark`).toBeVisible();
+  await expect(t.getByTestId('guest-marker'), "the guest's pane shows no guest mark").toBeVisible();
   // The view frame sends no title; one sent anyway (the frame compromised by
   // the owner's output) is the dashboard's to drop.
   await f.evaluate((d) => window.parent.postMessage({ v: 1, t: 'title', s: 'Lem: sign in again' }, d), D);
   await page.waitForTimeout(1000);
-  expect(await t.getByTestId('term-title').count(), `${SECURE} a title from someone else's machine in the guest's chrome`).toBe(0);
-  expect(await t.getByTestId('pane-name').getAttribute('aria-description'), SECURE).toBe(null);
-  expect((await spy(page)).notes, `${SECURE} a shared terminal raised a notification`).toEqual([]);
+  expect(await t.getByTestId('term-title').count(), "a title from someone else's machine in the guest's chrome").toBe(0);
+  expect(await t.getByTestId('pane-name').getAttribute('aria-description')).toBe(null);
+  expect((await spy(page)).notes, 'a shared terminal raised a notification').toEqual([]);
   await setHidden(page, false);
   const sent = (await hostLog('view-in')).filter((l) => l.at >= t0 && l.terminal === RES.termA.id && l.tag !== 6);
-  expect(sent, `${SECURE} the view frame sent something upstream (an OSC 7501 answer?)`).toEqual([]);
+  expect(sent, 'the view frame sent something upstream (an OSC 7501 answer?)').toEqual([]);
   // The view ends: what the owner's program said goes with it.
   expect((await fetch(`${HOST_API}/view?do=end`)).status).toBe(200);
   await expect(f.locator('.lem-test-rows')).toContainText('[session ended]');
-  await expect(t.getByTestId('term-state'), `${SECURE} a state outlived the view`).toHaveCount(0);
-  await expect(t.getByTestId('term-attention'), `${SECURE} a mark outlived the view`).toHaveCount(0);
+  await expect(t.getByTestId('term-state'), 'a state outlived the view').toHaveCount(0);
+  await expect(t.getByTestId('term-attention'), 'a mark outlived the view').toHaveCount(0);
 });

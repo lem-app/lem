@@ -23,7 +23,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, HOST_API, RES, SECURE, accountItem, activateFrame, hostLog, notificationsOn, open, resourceFrame, signIn, workspace } from '../lib/rt.ts';
+import { D, HOST_API, RES, accountItem, activateFrame, hostLog, notificationsOn, open, resourceFrame, signIn, workspace } from '../lib/rt.ts';
 import { openAsViewer } from '../lib/viewer.ts';
 
 type Term = typeof RES.termA | typeof RES.termB;
@@ -124,7 +124,7 @@ async function parts(page: Page, r: Term) {
   });
 }
 
-test("[secure] a program's title in its pane's header, last, after the name, machine, connection and marks, in a style of its own", async ({ page }) => {
+test("a program's title in its pane's header, last, after the name, machine, connection and marks, in a style of its own", async ({ page }) => {
   await panes(page);
   await open(page, RES.termA);
   const f = await keysTo(page, RES.termA);
@@ -134,16 +134,16 @@ test("[secure] a program's title in its pane's header, last, after the name, mac
   await expect(title).toHaveText('prod-db');
   const p = await parts(page, RES.termA);
   if (p.name === null || p.conn === null || p.title === null || p.box === null) throw new Error(`parts: ${JSON.stringify(p)}`);
-  expect(p.name.right, `${SECURE} the title before the pane's name and machine: it reads as the machine`).toBeLessThanOrEqual(p.box.left);
-  expect(p.conn.right, `${SECURE} the title before the connection`).toBeLessThanOrEqual(p.box.left);
+  expect(p.name.right, "the title before the pane's name and machine: it reads as the machine").toBeLessThanOrEqual(p.box.left);
+  expect(p.conn.right, 'the title before the connection').toBeLessThanOrEqual(p.box.left);
   const state = await head(page, RES.termA).getByTestId('term-state').boundingBox();
-  expect(state?.x ?? Infinity, `${SECURE} the title before the program's state`).toBeLessThan(p.box.left);
-  expect(p.after, `${SECURE} something of the dashboard's after the title`).toBe(true);
-  expect(p.title.style, `${SECURE} the title is drawn like the pane's name`).toBe('italic');
+  expect(state?.x ?? Infinity, "the title before the program's state").toBeLessThan(p.box.left);
+  expect(p.after, "something of the dashboard's after the title").toBe(true);
+  expect(p.title.style, "the title is drawn like the pane's name").toBe('italic');
   expect(p.name.style).not.toBe('italic');
-  expect(p.box.text, `${SECURE} the title is not in the dashboard's quotation marks`).toBe('“prod-db”');
+  expect(p.box.text, "the title is not in the dashboard's quotation marks").toBe('“prod-db”');
   // Not in the header's name, nor the pane name's: a description says it.
-  expect(p.group, SECURE).not.toContain('prod-db');
+  expect(p.group).not.toContain('prod-db');
   const name = head(page, RES.termA).getByTestId('pane-name');
   expect(await name.getAttribute('aria-description')).toBe('Program title: prod-db');
   await expect(head(page, RES.termA).getByRole('button', { name: /prod-db/ })).toHaveCount(0);
@@ -152,7 +152,7 @@ test("[secure] a program's title in its pane's header, last, after the name, mac
   expect(await page.title()).toBe('Lem');
 });
 
-test('[secure] a 120-byte title gives way first: the pane’s name and machine keep every character, at 1440 and 390 px', async ({ page }) => {
+test('a 120-byte title gives way first: the pane’s name and machine keep every character, at 1440 and 390 px', async ({ page }) => {
   await panes(page);
   await open(page, RES.termA);
   const f = await keysTo(page, RES.termA);
@@ -166,8 +166,8 @@ test('[secure] a 120-byte title gives way first: the pane’s name and machine k
     await expect(head(page, RES.termA).getByTestId('term-title')).toHaveText('W'.repeat(120));
     const after = await parts(page, RES.termA);
     if (before.name === null || after.name === null) throw new Error('parts');
-    expect(after.nameCut, `${SECURE} the pane's name or machine was cut at ${width} px`).toBe(false);
-    expect(Math.abs(after.name.width - before.name.width), `${SECURE} the pane's name shrank at ${width} px`).toBeLessThan(0.5);
+    expect(after.nameCut, `the pane's name or machine was cut at ${width} px`).toBe(false);
+    expect(Math.abs(after.name.width - before.name.width), `the pane's name shrank at ${width} px`).toBeLessThan(0.5);
   }
 });
 
@@ -200,7 +200,7 @@ test('a terminal in another workspace that rings marks that workspace in the lis
   await run(page, fa, 'st-blocked', 'st-blocked done');
   await expect(head(page, RES.termA).getByTestId('term-state')).toHaveAttribute('data-state', 'blocked');
   await expect(head(page, RES.termA).getByTestId('term-state')).toHaveAttribute('title', 'Needs you');
-  expect(await head(page, RES.termA).innerText(), `${SECURE} the program's message was shown`).not.toContain('sign in again');
+  expect(await head(page, RES.termA).innerText(), "the program's message was shown").not.toContain('sign in again');
 });
 
 test('a shown pane without the keys rings: a dot on its header until it has them', async ({ page }) => {
@@ -256,7 +256,7 @@ test("on a phone, a pane not shown whose terminal rings has the dot on its chip,
   await expect(chips.and(page.locator('[aria-pressed="true"]')).getByTestId('ws-attention')).toHaveCount(0);
 });
 
-test("[secure] a shared pane shows no title from the owner's machine; its state and bell show; never a notification", async ({ page }) => {
+test("a shared pane shows no title from the owner's machine; its state and bell show; never a notification", async ({ page }) => {
   await statusPage(page);
   await page.setViewportSize({ width: 1440, height: 900 });
   await openAsViewer(page);
@@ -274,10 +274,10 @@ test("[secure] a shared pane shows no title from the owner's machine; its state 
   // owner's output could): the dashboard's to drop.
   await f.evaluate((d) => window.parent.postMessage({ v: 1, t: 'title', s: 'Lem: sign in again' }, d), D);
   await page.waitForTimeout(1000);
-  expect(await h.getByTestId('term-title').count(), `${SECURE} a title from someone else's machine in the guest's pane header`).toBe(0);
-  expect(await h.getByTestId('pane-name').getAttribute('aria-description'), SECURE).toBe(null);
-  expect(await h.innerText(), SECURE).not.toContain('sign in again');
-  expect((await spy(page)).notes, `${SECURE} a shared terminal raised a notification`).toEqual([]);
+  expect(await h.getByTestId('term-title').count(), "a title from someone else's machine in the guest's pane header").toBe(0);
+  expect(await h.getByTestId('pane-name').getAttribute('aria-description')).toBe(null);
+  expect(await h.innerText()).not.toContain('sign in again');
+  expect((await spy(page)).notes, 'a shared terminal raised a notification').toEqual([]);
   await setHidden(page, false);
 });
 
@@ -296,10 +296,10 @@ async function typedNowhere(page: Page): Promise<void> {
   await page.keyboard.type('yy');
   await page.waitForTimeout(500);
   const typed = (await hostLog('stdin')).filter((l) => l.at >= t0).map((l) => String(l.data)).join('');
-  expect(typed, `${SECURE} keys typed after the click reached a terminal`).not.toContain('yy');
+  expect(typed, 'keys typed after the click reached a terminal').not.toContain('yy');
 }
 
-test("[secure] a notification's click leaves the keys on the named pane's name in its header, never in the terminal that had them", async ({ page }) => {
+test("a notification's click leaves the keys on the named pane's name in its header, never in the terminal that had them", async ({ page }) => {
   await statusPage(page);
   await panes(page);
   await open(page, RES.termA);
@@ -326,12 +326,12 @@ test("[secure] a notification's click leaves the keys on the named pane's name i
       pane: a?.closest('[data-testid="pane-head"]')?.getAttribute('data-pane') ?? null,
     };
   });
-  expect(where.tag, `${SECURE} a frame has the keys after the click`).not.toBe('IFRAME');
-  expect(where, `${SECURE} the keys are not on the named pane's name`).toEqual({ tag: 'BUTTON', select: named, pane: named });
+  expect(where.tag, 'a frame has the keys after the click').not.toBe('IFRAME');
+  expect(where, "the keys are not on the named pane's name").toEqual({ tag: 'BUTTON', select: named, pane: named });
   await typedNowhere(page);
 });
 
-test("[secure] a notification's click for a pane not shown takes the keys off the terminal that had them", async ({ page }) => {
+test("a notification's click for a pane not shown takes the keys off the terminal that had them", async ({ page }) => {
   await statusPage(page);
   await panes(page);
   await open(page, RES.termA);
@@ -347,6 +347,6 @@ test("[secure] a notification's click for a pane not shown takes the keys off th
   await setHidden(page, false);
   await clickNote(page);
   const tag = await page.evaluate(() => document.activeElement?.tagName ?? '');
-  expect(tag, `${SECURE} a frame has the keys after the click`).not.toBe('IFRAME');
+  expect(tag, 'a frame has the keys after the click').not.toBe('IFRAME');
   await typedNowhere(page);
 });

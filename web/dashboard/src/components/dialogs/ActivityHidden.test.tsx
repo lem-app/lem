@@ -288,8 +288,8 @@ describe('how often, and when not', () => {
   });
 });
 
-describe('[secure] a signed-out or disabled user', () => {
-  it('[secure] the first 401 while hidden stops every read until the page is shown', async () => {
+describe('a signed-out or disabled user', () => {
+  it('the first 401 while hidden stops every read until the page is shown', async () => {
     let out = false;
     const s = setup({
       sessions: async () => {
@@ -303,11 +303,11 @@ describe('[secure] a signed-out or disabled user', () => {
     const before = s.calls();
     await advance(TICK);
     const after = s.calls();
-    expect(after.sessions, '[secure] the 401 read').toBe(before.sessions + 1);
+    expect(after.sessions, 'the 401 read').toBe(before.sessions + 1);
     // Not the reads after it in that round, and none in the next hour.
-    expect(after.shares, '[secure] a read after the 401').toBe(before.shares);
+    expect(after.shares, 'a read after the 401').toBe(before.shares);
     await advance(60 * 60_000);
-    expect(s.calls(), '[secure] reads after a 401 while hidden').toEqual(after);
+    expect(s.calls(), 'reads after a 401 while hidden').toEqual(after);
     // Shown again: the page's own reads, as before.
     out = false;
     await show();
@@ -317,7 +317,7 @@ describe('[secure] a signed-out or disabled user', () => {
     s.close();
   });
 
-  it('[secure] GET /v1/me finding the user signed out stops every read while hidden', async () => {
+  it('GET /v1/me finding the user signed out stops every read while hidden', async () => {
     let out = false;
     const s = setup({
       me: async () => (out ? null : ({ notices: [], notices_more: false } as unknown as MeResponse)),
@@ -329,13 +329,13 @@ describe('[secure] a signed-out or disabled user', () => {
     await advance(TICK);
     const after = s.calls();
     expect(after.me).toBe(before.me + 1);
-    expect(after.sessions, '[secure] a read after signed out').toBe(before.sessions);
+    expect(after.sessions, 'a read after signed out').toBe(before.sessions);
     await advance(60 * 60_000);
-    expect(s.calls(), '[secure] reads after signed out while hidden').toEqual(after);
+    expect(s.calls(), 'reads after signed out while hidden').toEqual(after);
     s.close();
   });
 
-  it('[secure] a 403 stops them too', async () => {
+  it('a 403 stops them too', async () => {
     const s = setup();
     await flush();
     await hide();
@@ -350,18 +350,18 @@ describe('[secure] a signed-out or disabled user', () => {
     await advance(TICK);
     const after = s.calls();
     await advance(60 * 60_000);
-    expect(s.calls(), '[secure] reads after a 403 while hidden').toEqual(after);
+    expect(s.calls(), 'reads after a 403 while hidden').toEqual(after);
     s.close();
   });
 
-  it('[secure] hidden for HIDDEN_MAX_MS: no more reads of any source until shown (the idle clock)', async () => {
+  it('hidden for HIDDEN_MAX_MS: no more reads of any source until shown (the idle clock)', async () => {
     const s = setup();
     await flush();
     await hide();
     await advance(HIDDEN_MAX_MS + TICK);
     const after = s.calls();
     await advance(6 * 60 * 60_000);
-    expect(s.calls(), '[secure] reads after a day hidden').toEqual(after);
+    expect(s.calls(), 'reads after a day hidden').toEqual(after);
     // Shown and hidden again: the count starts over.
     await show();
     await hide();

@@ -30,11 +30,11 @@ test.afterAll(async () => {
   await srv.close();
 });
 
-function record(id: string, data: unknown): void {
+function record(name: string, data: unknown): void {
   const engine = test.info().project.name;
   mkdirSync('results/measure', { recursive: true });
-  appendFileSync(`results/measure/${engine}.jsonl`, JSON.stringify({ engine, id, data }) + '\n');
-  console.log(`MEASURE ${engine} ${id} ${JSON.stringify(data)}`);
+  appendFileSync(`results/measure/${engine}.jsonl`, JSON.stringify({ engine, name, data }) + '\n');
+  console.log(`MEASURE ${engine} ${name} ${JSON.stringify(data)}`);
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -236,7 +236,7 @@ const STORES = ['local', 'idb', 'cache', 'cookie'] as const;
 
 // ---- the app's storage (and the worker in the normal mode) -------------------------
 
-test("M-1: the app's storage under the shell is its own, not the Workspace's, and survives a restart", async ({ browserName }) => {
+test("the app's storage under the shell is its own, not the Workspace's, and survives a restart", async ({ browserName }) => {
   const dir = mkdtempSync('/tmp/lem-m1-');
   try {
     let ctx = await persistent(browserName, dir);
@@ -297,7 +297,7 @@ test("M-1: the app's storage under the shell is its own, not the Workspace's, an
         workspaceControlsAfterRestart: wsRestart.controlled && wsRestart.ping.endsWith('sw'),
       },
     };
-    record('M-1', { verdict, tabFresh, tabWrote, wsFirst, wsWrote, tabAgain, topFirst, tabRestart, wsRestart, topRestart });
+    record('storage', { verdict, tabFresh, tabWrote, wsFirst, wsWrote, tabAgain, topFirst, tabRestart, wsRestart, topRestart });
 
     // The layout's assumptions. The motive: the app's own stores survive a
     // restart under the shell, and they are not the Workspace's.
@@ -319,7 +319,7 @@ test("M-1: the app's storage under the shell is its own, not the Workspace's, an
 // (Lem's shim keeps an app's cookies in the worker's jar, in CacheStorage;
 // these are the browser's own cookies, which app script can still set.)
 
-test('M-1 (cookies): native cookies the app frame sets under the shell, the Workspace and top level, across a restart', async ({ browserName }) => {
+test('native cookies the app frame sets under the shell, the Workspace and top level, across a restart', async ({ browserName }) => {
   const dir = mkdtempSync('/tmp/lem-m1c-');
   const variants: Record<string, string> = {
     hostNone: 'SameSite=None',
@@ -367,7 +367,7 @@ test('M-1 (cookies): native cookies the app frame sets under the shell, the Work
     out['underWorkspaceAfterRestart'] = await read(await appFrame(ws2));
     await ctx.close();
   } finally {
-    record('M-1 cookies', out);
+    record('cookies', out);
     rmSync(dir, { recursive: true, force: true });
   }
 });
@@ -424,7 +424,7 @@ test('the worker, the stores and the key under the shell in private and strict m
     } finally {
       await b?.close();
     }
-    record(`M-2 ${mode.name}`, out);
+    record(`private and strict modes: ${mode.name}`, out);
   }
 });
 
@@ -553,7 +553,7 @@ test('a frame cannot navigate the tab: top, history, or a popup with an opener',
     }
   } finally {
     await b.close();
-    record('M-3 M-4', results);
+    record('navigating the tab', results);
   }
   for (const r of results.filter((x) => !x.attempt.startsWith('nocoop'))) {
     expect.soft(r.tabNavigated, `${r.attempt}: the tab was navigated (${r.tabUrlAfter}; ${r.result})`).toBe(false);
@@ -639,7 +639,7 @@ test("a non-extractable P-256 key in the shell's IndexedDB survives a restart", 
     await p.goto(`${T}/`);
     const after = await p.evaluate(useKey);
     await ctx.close();
-    record('M-5', { made: { exportRefused: made.exportRefused, error: made.error }, before, after });
+    record('non-extractable key', { made: { exportRefused: made.exportRefused, error: made.error }, before, after });
     expect.soft(made.exportRefused, 'the private key cannot be exported').toBe(true);
     expect.soft(after.found && after.verified, 'the key survives a restart and signs').toBe(true);
     expect.soft(after.extractable, 'still non-extractable after the restart').toBe(false);
@@ -743,7 +743,7 @@ test('the address becomes / before any request, and reload, back, forward and re
     for (const u of restoredUrls) if (u.startsWith(T)) expect.soft(u, 'a restored tab is at /').toBe(`${T}/`);
     await ctx.close();
   } finally {
-    record('M-7 M-8', out);
+    record('address and reload', out);
     rmSync(dir, { recursive: true, force: true });
   }
 });
@@ -797,7 +797,7 @@ test('Origin-Agent-Cluster and process separation of the shell and its frames (i
       await c.close();
     }
   }
-  record('M-9', out);
+  record('process separation', out);
 });
 
 // ---- cookie tossing at a t host (informational) ------------------------------------
@@ -838,7 +838,7 @@ test('cookies a hostile app on another label sets for the whole site, as seen by
   } finally {
     await b.close();
   }
-  record('M-10', out);
+  record('site-wide cookies', out);
 });
 
 // ---- Fetch Metadata and Web Locks --------------------------------------------------

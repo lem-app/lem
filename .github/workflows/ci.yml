@@ -66,7 +66,7 @@ jobs:
       - name: The mutation lists fit the code (scripts/check-mutations.sh)
         run: ./scripts/check-mutations.sh
 
-      # The retry guard is tested in the runtime suite's image
+      # The retry reporter is tested in the runtime suite's image
       # (web/tests-runtime/tests/meta/run.sh); the e2e suite runs the same file.
       - name: The two retry-reporter.ts copies are identical
         run: cmp e2e/tests/lib/retry-reporter.ts web/tests-runtime/tests/lib/retry-reporter.ts

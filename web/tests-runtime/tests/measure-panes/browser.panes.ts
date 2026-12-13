@@ -80,7 +80,7 @@ test('dialogs from a cross-site frame', async ({ context }) => {
       }
     }
   }
-  record('M-12 dialogs', out);
+  record('dialogs', out);
 });
 
 test('full screen from a cross-site frame', async ({ context }) => {
@@ -111,7 +111,7 @@ test('full screen from a cross-site frame', async ({ context }) => {
       await page.close();
     }
   }
-  record('M-12 full screen', out);
+  record('full screen', out);
 });
 
 const frameOf = (page: Page, name: string): Frame => {
@@ -170,7 +170,7 @@ test('peer connections per document and per process', async ({ context }) => {
   await fxCmd(fresh, 'o', { do: 'pc', n: 520, offer: true });
   const offered = strip(await fxDid(fresh, 'o', 'pc', t, 300_000));
   await fxCmd(fresh, 'o', { do: 'pcclose' });
-  record('M-2 peer connections', { pids, heldInOrder: steps, tenMoreAfterClosingAll: afterClose, withOffers: offered });
+  record('peer connections', { pids, heldInOrder: steps, tenMoreAfterClosingAll: afterClose, withOffers: offered });
   await fresh.close();
 });
 
@@ -192,6 +192,6 @@ test('WebGL contexts (note only)', async ({ context }) => {
   const t = await fxNow(page);
   await fxCmd(page, 'a', { do: 'webgl', n: 0 });
   out.push({ frame: 'a, after b', ...strip(await fxDid(page, 'a', 'webgl', t)) });
-  record('M-8 WebGL contexts', out);
+  record('WebGL contexts', out);
   await page.close();
 });

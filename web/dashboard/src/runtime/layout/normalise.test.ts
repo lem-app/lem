@@ -58,7 +58,7 @@ function passes(l: Layout): boolean {
 }
 
 describe('normalise: the shared vectors (protocol/vectors/wire/workspace-v2.json)', () => {
-  it('[secure] a refused case comes out passing; an accepted one comes out unchanged', () => {
+  it('a refused case comes out passing; an accepted one comes out unchanged', () => {
     for (const v of vectors()) {
       const d = decode(v.state);
       const out = normalise(d, null).layout;
@@ -72,7 +72,7 @@ describe('normalise: the shared vectors (protocol/vectors/wire/workspace-v2.json
     }
   });
 
-  it('[secure] closes nothing for want of room in any refused vector', () => {
+  it('closes nothing for want of room in any refused vector', () => {
     for (const v of vectors().filter((x) => x.rule !== 0)) {
       const out = normalise(decode(v.state), null);
       expect(out.closed, v.id).toBe(0);
@@ -83,7 +83,7 @@ describe('normalise: the shared vectors (protocol/vectors/wire/workspace-v2.json
 // 1500 states a test: seconds on a loaded runner, so each has its own limit
 // (the default 5 s was passed on CI).
 describe('normalise: any state the schema takes (property)', () => {
-  it('[secure] passes the checks, is idempotent, and a second pass changes nothing; never throws', () => {
+  it('passes the checks, is idempotent, and a second pass changes nothing; never throws', () => {
     let n = 0;
     for (let seed = 1; seed <= 1500; seed++) {
       const st = randomState(rng(seed));
@@ -104,7 +104,7 @@ describe('normalise: any state the schema takes (property)', () => {
     expect(n).toBeGreaterThan(1200);
   }, 60_000);
 
-  it('[secure] the same over deep and wide trees built from late cells', () => {
+  it('the same over deep and wide trees built from late cells', () => {
     let n = 0;
     let deep = 0;
     let wide = 0;

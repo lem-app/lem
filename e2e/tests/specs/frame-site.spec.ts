@@ -21,27 +21,27 @@
 // the self-host minimum, where the same checks show what that layout keeps
 // and what it gives up.
 //
-//   B-4  the app's worker registers and controls its frames, cross-site;
-//   B-6  the app's cookie jar, IndexedDB and localStorage survive a reload
-//        and a restart of the browser (a persistent profile, closed and
-//        opened again);
-//   B-8  where a browser can be put in that mode here: Chromium with
-//        third-party cookies blocked, Firefox's strict tracking protection.
-//        Every Chromium and WebKit context of this suite is already an
-//        off-the-record one (no profile on disk). iOS, Safari's and
-//        Firefox's private windows and Brave stay by hand (e2e/README.md).
+//   - the app's worker registers and controls its frames, cross-site;
+//   - the app's cookie jar, IndexedDB and localStorage survive a reload
+//     and a restart of the browser (a persistent profile, closed and
+//     opened again);
+//   - both hold in the stricter modes a browser can be put in here:
+//     Chromium with third-party cookies blocked, Firefox's strict tracking
+//     protection. Every Chromium and WebKit context of this suite is already
+//     an off-the-record one (no profile on disk). iOS, Safari's and
+//     Firefox's private windows and Brave stay by hand (e2e/README.md).
 //
 // And what the move is for: the dashboard's session cookie never reaches a
 // frame host, app script's request to the dashboard carries no session
 // cookie, and a frame cannot set a cookie the dashboard's host receives.
 // On the same-site layout the last two are known residuals (the dashboard
 // host does receive both): the samesite lane asserts
-// them as residuals, which is also what each [secure] check here would see
+// them as residuals, which is also what each security check here would see
 // without the move.
 
 import { mkdtempSync, rmSync } from 'node:fs';
 import { chromium, firefox, webkit, type Browser, type BrowserContext, type Frame, type Page, type Request } from '@playwright/test';
-import { test, expect, SECURE } from '../lib/fixtures.ts';
+import { test, expect } from '../lib/fixtures.ts';
 import {
   accountMenu,
   CROSS_SITE, D, SUFFIX, connectApp, contentFrame, createTerminal, machineId, open, originOf, sessionCookie, signIn, siteOf, typeIn,
@@ -60,7 +60,7 @@ async function workerControls(f: Frame, origin: string): Promise<void> {
     script: navigator.serviceWorker.controller?.scriptURL ?? '',
     scope: (await navigator.serviceWorker.getRegistration())?.scope ?? '',
   }));
-  expect(w, `B-4 (${LAYOUT}): Lem's worker controls the app's frame`).toEqual({
+  expect(w, `${LAYOUT}: Lem's worker controls the app's frame`).toEqual({
     controlled: true,
     script: `${origin}/__bitbang__/label-sw.js`,
     scope: `${origin}/`,
@@ -129,11 +129,11 @@ test(`the layout: the frames' suffix is ${SUFFIX}, and me.response's app_sharing
   // Sharing is on in both control configurations; app sharing only where
   // the frames are on another registrable domain.
   expect(me.sharing).toBe(true);
-  expect(me.app_sharing, `${SECURE} app_sharing on a ${LAYOUT} deployment`).toBe(CROSS_SITE ? true : undefined);
+  expect(me.app_sharing, `app_sharing on a ${LAYOUT} deployment`).toBe(CROSS_SITE ? true : undefined);
   await expect(page.locator('meta[name="lem-origin-suffix"]')).toHaveAttribute('content', SUFFIX);
 });
 
-test(`B-4 (${LAYOUT}): a terminal works, and the app's worker registers and controls its frames`, async ({ page }) => {
+test(`a terminal works, and the app's worker registers and controls its frames (${LAYOUT})`, async ({ page }) => {
   test.setTimeout(180_000);
   await signIn(page);
   const a = await machineId(page, 'a');
@@ -151,7 +151,7 @@ test(`B-4 (${LAYOUT}): a terminal works, and the app's worker registers and cont
   expect((await readState(f)).auth).toBe(true);
 });
 
-test(`B-6 (${LAYOUT}): the app's cookie jar, IndexedDB and localStorage survive a reload`, async ({ page }) => {
+test(`the app's cookie jar, IndexedDB and localStorage survive a reload (${LAYOUT})`, async ({ page }) => {
   test.setTimeout(180_000);
   await signIn(page);
   const app = await connectApp(page, await machineId(page, 'a'));
@@ -161,7 +161,7 @@ test(`B-6 (${LAYOUT}): the app's cookie jar, IndexedDB and localStorage survive 
   await open(page, app);
   const f = await contentFrame(page, app);
   await workerControls(f, await originOf(page, app));
-  expect(await readState(f), `B-6 (${LAYOUT}): after a reload`).toEqual({ auth: true, local: tag, idb: tag });
+  expect(await readState(f), `${LAYOUT}: after a reload`).toEqual({ auth: true, local: tag, idb: tag });
 });
 
 /** A browser of this lane's engine with the project's own launch options
@@ -182,7 +182,7 @@ async function firstPage(ctx: BrowserContext): Promise<Page> {
   return ctx.pages()[0] ?? (await ctx.newPage());
 }
 
-test(`B-6 (${LAYOUT}): the app's cookie jar and IndexedDB survive a browser restart, and localStorage except on WebKit cross-site`, async ({ browserName }) => {
+test(`the app's cookie jar and IndexedDB survive a browser restart, and localStorage except on WebKit cross-site (${LAYOUT})`, async ({ browserName }) => {
   test.setTimeout(240_000);
   const dir = mkdtempSync('/tmp/lem-b6-');
   try {
@@ -218,8 +218,8 @@ test(`B-6 (${LAYOUT}): the app's cookie jar and IndexedDB survive a browser rest
     // (docs/operations/frame-domain.md). This expectation fails, and says
     // so, the day WebKit keeps it.
     const local = CROSS_SITE && browserName === 'webkit' ? null : tag;
-    if (local === null) test.info().annotations.push({ type: 'B-6', description: "WebKit: a cross-site frame's localStorage does not survive a restart" });
-    expect(await readState(f), `B-6 (${LAYOUT}): after the browser restarted`).toEqual({ auth: true, local, idb: tag });
+    if (local === null) test.info().annotations.push({ type: 'storage', description: "WebKit: a cross-site frame's localStorage does not survive a restart" });
+    expect(await readState(f), `${LAYOUT}: after the browser restarted`).toEqual({ auth: true, local, idb: tag });
     await ctx.close();
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -234,7 +234,7 @@ test(`B-6 (${LAYOUT}): the app's cookie jar and IndexedDB survive a browser rest
 // frame host whatever Lem does, so the test only documents the layout, and
 // is not a security check there.
 const PLANTED = 'lem_e2e_frame_site';
-test(`${CROSS_SITE ? '' : '[secure] '}(${LAYOUT}): the dashboard's session cookie never reaches a frame host`, async ({ page, context }) => {
+test(`the dashboard's session cookie never reaches a frame host (${LAYOUT})`, async ({ page, context }) => {
   test.setTimeout(180_000);
   const reqs = recordRequests(context);
   if (!CROSS_SITE) {
@@ -262,11 +262,11 @@ test(`${CROSS_SITE ? '' : '[secure] '}(${LAYOUT}): the dashboard's session cooki
     expect(frameCookies.some((c) => c.includes(`${PLANTED}=1`)), "precondition: a frame host's request shows a cookie of the frames' site").toBe(true);
   }
   frameReqs.forEach((r, i) => {
-    expect(frameCookies[i], `${CROSS_SITE ? '' : `${SECURE} `}${r.url()} carried the dashboard's session`).not.toContain(`${SESSION}=`);
+    expect(frameCookies[i], `${CROSS_SITE ? '' : ''}${r.url()} carried the dashboard's session`).not.toContain(`${SESSION}=`);
   });
 });
 
-test(`[secure] (${LAYOUT}): app script's request to the dashboard ${CROSS_SITE ? 'carries no' : 'carries the'} session cookie`, async ({ page, context }) => {
+test(`app script's request to the dashboard ${CROSS_SITE ? 'carries no' : 'carries the'} session cookie (${LAYOUT})`, async ({ page, context }) => {
   test.setTimeout(180_000);
   await signIn(page);
   expect(await sessionCookie(context), 'precondition: a session').not.toBe('');
@@ -283,7 +283,7 @@ test(`[secure] (${LAYOUT}): app script's request to the dashboard ${CROSS_SITE ?
   // origin's requests to the browser).
   const got = await seen(f);
   if (CROSS_SITE) {
-    expect(got, `${SECURE} app script's request to the dashboard carried the session`).toBe('no');
+    expect(got, "app script's request to the dashboard carried the session").toBe('no');
   } else {
     // The same-site residual: the Lax cookie goes with a
     // same-site request, and the control plane's Sec-Fetch-Site rule is what
@@ -292,7 +292,7 @@ test(`[secure] (${LAYOUT}): app script's request to the dashboard ${CROSS_SITE ?
   }
 });
 
-test(`[secure] (${LAYOUT}): a frame ${CROSS_SITE ? 'cannot set' : 'can set'} a cookie the dashboard's host receives`, async ({ page, context }) => {
+test(`a frame ${CROSS_SITE ? 'cannot set' : 'can set'} a cookie the dashboard's host receives (${LAYOUT})`, async ({ page, context }) => {
   test.setTimeout(180_000);
   const reqs = recordRequests(context);
   await signIn(page);
@@ -320,8 +320,8 @@ test(`[secure] (${LAYOUT}): a frame ${CROSS_SITE ? 'cannot set' : 'can set'} a c
   const held = (await context.cookies(D)).map((c) => c.name);
   try {
     if (CROSS_SITE) {
-      expect(sent, `${SECURE} a frame's cookie reached the dashboard's host`).not.toContain(name);
-      expect(held.filter((n) => n.startsWith(name)), `${SECURE} the browser holds a frame's cookie for the dashboard`).toEqual([]);
+      expect(sent, "a frame's cookie reached the dashboard's host").not.toContain(name);
+      expect(held.filter((n) => n.startsWith(name)), "the browser holds a frame's cookie for the dashboard").toEqual([]);
     } else {
       // Cookie flooding: in the same-site layout a frame's
       // Domain=lem.test cookie goes to the dashboard (which reads only its
@@ -333,10 +333,10 @@ test(`[secure] (${LAYOUT}): a frame ${CROSS_SITE ? 'cannot set' : 'can set'} a c
   }
 });
 
-// ---- B-8: the modes a browser can be put in here -----------------------------------
+// ---- the stricter modes a browser can be put in here ------------------------------
 
-/** Signs in, opens an app and checks what B-4 and B-6 (reload) check, in a
- * browser launched for one mode. */
+/** Signs in, opens an app and checks that its worker controls its frames and
+ * its storage survives a reload, in a browser launched for one mode. */
 async function appWorksIn(b: Browser | BrowserContext, precondition: (f: Frame) => Promise<void>): Promise<void> {
   const ctx = 'newContext' in b ? await b.newContext(contextOptions()) : b;
   const page = await ctx.newPage();
@@ -346,12 +346,12 @@ async function appWorksIn(b: Browser | BrowserContext, precondition: (f: Frame) 
   await precondition(f);
   const origin = await originOf(page, app);
   await workerControls(f, origin);
-  const tag = `b8-${Date.now()}`;
+  const tag = `strict-${Date.now()}`;
   await plantState(f, tag);
   await page.reload();
   await open(page, app);
   f = await contentFrame(page, app);
-  expect(await readState(f), `B-8 (${LAYOUT}): after a reload`).toEqual({ auth: true, local: tag, idb: tag });
+  expect(await readState(f), `${LAYOUT}: after a reload`).toEqual({ auth: true, local: tag, idb: tag });
 }
 
 function contextOptions() {
@@ -364,12 +364,12 @@ function contextOptions() {
 async function thirdPartyCookieRefused(f: Frame): Promise<boolean> {
   return f.evaluate(() => {
     const d = Object.getOwnPropertyDescriptor(Document.prototype, 'cookie');
-    d?.set?.call(document, 'b8probe=1; Path=/; Secure; SameSite=None; Max-Age=60');
-    return !String(d?.get?.call(document) ?? '').includes('b8probe=1');
+    d?.set?.call(document, 'thirdpartyprobe=1; Path=/; Secure; SameSite=None; Max-Age=60');
+    return !String(d?.get?.call(document) ?? '').includes('thirdpartyprobe=1');
   });
 }
 
-test(`B-8 (${LAYOUT}): Chromium with third-party cookies blocked`, async ({ browserName }) => {
+test(`the app works and keeps its storage in Chromium with third-party cookies blocked (${LAYOUT})`, async ({ browserName }) => {
   test.skip(browserName !== 'chromium', 'a Chromium setting');
   test.setTimeout(180_000);
   // Chromium with third-party cookies blocked, as Chrome's third-party
@@ -386,7 +386,7 @@ test(`B-8 (${LAYOUT}): Chromium with third-party cookies blocked`, async ({ brow
   }
 });
 
-test(`B-8 (${LAYOUT}): Firefox with strict tracking protection`, async ({ browserName }) => {
+test(`the app works and keeps its storage in Firefox with strict tracking protection (${LAYOUT})`, async ({ browserName }) => {
   test.skip(browserName !== 'firefox', 'a Firefox setting');
   test.setTimeout(180_000);
   const launch = test.info().project.use.launchOptions ?? {};

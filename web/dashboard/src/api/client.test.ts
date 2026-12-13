@@ -107,12 +107,12 @@ const header = (init: RequestInit | undefined): string | undefined =>
   (init?.headers as Record<string, string> | undefined)?.[USER_HEADER];
 
 describe('HttpApi: the user the page was built for', () => {
-  it("[secure] every request but GET /v1/me names the page's user (Lem-User)", async () => {
+  it("every request but GET /v1/me names the page's user (Lem-User)", async () => {
     for (const [name, send] of Object.entries(EVERY)) {
       const seen: { url: string; init: RequestInit | undefined }[] = [];
       await send(bound(fake(500, 'down', seen))).catch(() => {});
       expect(seen, `${name} was not sent`).toHaveLength(1);
-      expect(header(seen[0]?.init), `[secure] ${name} did not name the page's user`).toBe('u_1');
+      expect(header(seen[0]?.init), `${name} did not name the page's user`).toBe('u_1');
     }
     const seen: { url: string; init: RequestInit | undefined }[] = [];
     await bound(fake(401, problem(401, 'unauthenticated'), seen)).me();
@@ -120,11 +120,11 @@ describe('HttpApi: the user the page was built for', () => {
     expect(header(seen[0]?.init), 'GET /v1/me is how the page learns its user').toBeUndefined();
   });
 
-  it('[secure] unbound, it reads GET /v1/me only: nothing else is sent', async () => {
+  it('unbound, it reads GET /v1/me only: nothing else is sent', async () => {
     for (const [name, send] of Object.entries(EVERY)) {
       const seen: { url: string; init: RequestInit | undefined }[] = [];
       await expect(send(new HttpApi(fake(200, '{}', seen))), name).rejects.toThrow();
-      expect(seen, `[secure] ${name} was sent naming no user`).toHaveLength(0);
+      expect(seen, `${name} was sent naming no user`).toHaveLength(0);
     }
   });
 
@@ -134,27 +134,27 @@ describe('HttpApi: the user the page was built for', () => {
     expect(() => new HttpApi(fake(200, '')).forUser('', () => {})).toThrow();
   });
 
-  it('[secure] a user_mismatch from any request (the inventory re-read) ends the page, once; nothing is sent after', async () => {
+  it('a user_mismatch from any request (the inventory re-read) ends the page, once; nothing is sent after', async () => {
     for (const [name, send] of Object.entries(EVERY)) {
       let ended = 0;
       const seen: { url: string; init: RequestInit | undefined }[] = [];
       const api = bound(fake(403, problem(403, 'user_mismatch', 'Not this user'), seen), () => ended++);
       const err = await send(api).catch((e: unknown) => e);
       expect((err as ProblemError).problem.code, name).toBe('user_mismatch');
-      expect(ended, `[secure] ${name}: a user_mismatch did not end the page`).toBe(1);
+      expect(ended, `${name}: a user_mismatch did not end the page`).toBe(1);
       for (const again of Object.values(EVERY)) await expect(again(api)).rejects.toThrow();
-      expect(seen, `[secure] ${name}: a request was sent after the page ended`).toHaveLength(1);
+      expect(seen, `${name}: a request was sent after the page ended`).toHaveLength(1);
       expect(ended, 'the page is ended once').toBe(1);
     }
   });
 
-  it("[secure] GET /v1/me answering for another user (the notices' re-read) ends the page; the unbound one reads it", async () => {
+  it("GET /v1/me answering for another user (the notices' re-read) ends the page; the unbound one reads it", async () => {
     const other =
       '{"user":{"id":"u_2","issuer":"https://id.example","name":"Bob"},"tenant":{"id":"t_2","name":"Bob"},"step_up_fresh":true,"cp_origin":"https://app.lem.test"}';
     let ended = 0;
     const api = bound(fake(200, other), () => ended++);
     await expect(api.me()).rejects.toThrow('someone else');
-    expect(ended, "[secure] another user's notices would be shown as the page user's").toBe(1);
+    expect(ended, "another user's notices would be shown as the page user's").toBe(1);
     expect((await new HttpApi(fake(200, other)).me())?.user.id).toBe('u_2');
     const mine = other.replace('"u_2"', '"u_1"');
     expect((await bound(fake(200, mine), () => ended++).me())?.user.id).toBe('u_1');
@@ -367,7 +367,7 @@ describe('HttpApi: own tabs', () => {
     expect(JSON.parse(String(seen[0]?.init?.body))).toEqual({ ...REQ, copy: 'ask' });
   });
 
-  it('[secure] refuses, before sending, a mint naming a URL or with a binding or open ID of another shape', async () => {
+  it('refuses, before sending, a mint naming a URL or with a binding or open ID of another shape', async () => {
     for (const bad of [
       { ...REQ, url: 'https://evil.test' },
       { ...REQ, binding: '<img src=x>' },
@@ -382,7 +382,7 @@ describe('HttpApi: own tabs', () => {
     }
   });
 
-  it('[secure] the downgrade call never raises: allow is refused before it is sent', async () => {
+  it('the downgrade call never raises: allow is refused before it is sent', async () => {
     const seen: { url: string; init: RequestInit | undefined }[] = [];
     await bound(fake(204, '', seen)).lowerTabCopy('m_1', 'ask');
     expect(seen[0]?.url).toBe('/v1/tabs/copy');

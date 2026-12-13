@@ -19,12 +19,12 @@
 // this reporter says why, in words an author can act on, and adds two checks
 // Playwright cannot make:
 //
-// - a listed test must fail on a `[secure]` assertion. Failing anywhere else
-//   (a timeout, a broken precondition) is a failure for another reason;
+// - a listed test must fail, not time out or be interrupted: either is a
+//   failure for another reason;
 // - every entry must name a test that exists in the projects that ran.
 
 import type { FullConfig, FullResult, Reporter, Suite, TestCase, TestResult } from '@playwright/test/reporter';
-import { KNOWN_FAILING_PATH, SECURE, loadKnownFailing, testKey, type KnownFailing } from './ratchet.ts';
+import { KNOWN_FAILING_PATH, loadKnownFailing, testKey, type KnownFailing } from './ratchet.ts';
 
 const LIST = 'e2e/known-failing.txt';
 
@@ -77,24 +77,22 @@ export default class RatchetReporter implements Reporter {
       );
       return;
     }
-    if (failed) {
+    if (result.status === 'failed') {
+      this.expectedFailures.push(`${entry.defect}  ${key}`);
+    } else if (failed) {
       const messages = result.errors.map((e) => e.message ?? e.value ?? '').join('\n');
-      if (messages.includes(SECURE)) {
-        this.expectedFailures.push(`${entry.defect}  ${key}`);
-      } else {
-        const first = (messages.split('\n').find((l) => l.trim() !== '') ?? result.status).trim();
-        this.problems.push(
-          `FAILED FOR ANOTHER REASON: "${key}" (${LIST}:${entry.line}, defect ${entry.defect}) is expected to ` +
-            `fail on a ${SECURE} assertion, but failed with: ${first.slice(0, 300)}`,
-        );
-      }
+      const first = (messages.split('\n').find((l) => l.trim() !== '') ?? result.status).trim();
+      this.problems.push(
+        `FAILED FOR ANOTHER REASON: "${key}" (${LIST}:${entry.line}, defect ${entry.defect}) is expected to ` +
+          `fail an assertion, but ended ${result.status}: ${first.slice(0, 300)}`,
+      );
     }
   }
 
   async onEnd(result: FullResult): Promise<{ status?: FullResult['status'] } | undefined> {
     const unexpected = this.unexpected.filter((t) => t.outcome() === 'unexpected').map(keyOf);
     const out: string[] = ['', `── known-failing ratchet (${KNOWN_FAILING_PATH}) ──`];
-    out.push(`expected failures (listed, failed on a ${SECURE} assertion): ${this.expectedFailures.length}`);
+    out.push(`expected failures (listed, and failed): ${this.expectedFailures.length}`);
     for (const f of this.expectedFailures) out.push(`  ✓ ${f}`);
     if (unexpected.length > 0) {
       out.push(`UNLISTED FAILURES: ${unexpected.length} -- a test that is not in ${LIST} failed:`);

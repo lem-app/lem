@@ -23,7 +23,7 @@
 // what closes it, where the keys go after, and Stop sharing.
 
 import { expect, test, type Frame, type Page } from '@playwright/test';
-import { RES, SECURE, U1, U2, hostLog, setGlobalHooks, signIn } from '../lib/rt.ts';
+import { RES, U1, U2, hostLog, setGlobalHooks, signIn } from '../lib/rt.ts';
 import { guestOf, live, refusalOver, shellAt, tabRt as rt, tabState } from '../lib/tab-shell.ts';
 import { hookContext } from '../lib/term-hook.ts';
 
@@ -64,7 +64,7 @@ async function termHasKeys(p: Page, f: Frame): Promise<boolean> {
 }
 
 for (const opener of ['More', 'the whose mark'] as const) {
-  test(`TS-10e: ${opener} over a terminal: the press that closes it does nothing in the terminal, and the keys go back to it`, async ({ page, context }) => {
+  test(`${opener} over a terminal: the press that closes it does nothing in the terminal, and the keys go back to it`, async ({ page, context }) => {
     // The screen's rows as text (lib/term-hook.ts).
     await hookContext(context);
     const mark = opener === 'the whose mark';
@@ -143,17 +143,17 @@ test("the owner's tab stops only the share of the line pressed, once armed", asy
   await expect(line('Bob')).not.toContainText('owner');
   // Only the line whose user is a share's grantee; never someone with no
   // share of this resource.
-  await expect(line('Carol').getByTestId('tab-stop-sharing'), `${SECURE} a line with no share offers Stop sharing`).toHaveCount(0);
+  await expect(line('Carol').getByTestId('tab-stop-sharing'), 'a line with no share offers Stop sharing').toHaveCount(0);
   const stop = line('Bob').getByRole('button', { name: 'Stop sharing with Bob' });
   // The panel just opened: pressed at once, nothing (forced past aria-disabled).
   await stop.click({ force: true });
   await p.waitForTimeout(300);
-  expect((await tabState()).revokes, `${SECURE} Stop sharing took a click before it was armed`).toEqual([]);
+  expect((await tabState()).revokes, 'Stop sharing took a click before it was armed').toEqual([]);
   await refusalOver(stop);
   await stop.click();
   await expect.poll(async () => (await tabState()).revokes).toEqual([SHARE_TERM]);
   await p.waitForTimeout(500);
-  expect((await tabState()).revokes, `${SECURE} another share than the line's was stopped`).toEqual([SHARE_TERM]);
+  expect((await tabState()).revokes, "another share than the line's was stopped").toEqual([SHARE_TERM]);
 });
 
 test("a guest's tab marks the owner, and never offers Stop sharing, even when an answer lists shares", async ({ page, context }) => {
@@ -171,6 +171,6 @@ test("a guest's tab marks the owner, and never offers Stop sharing, even when an
   await expect(line('Ada')).toContainText('owner');
   await expect(line('Carol')).not.toContainText('owner');
   await p.waitForTimeout(1500);
-  await expect(p.getByTestId('tab-stop-sharing'), `${SECURE} a guest's tab offers Stop sharing`).toHaveCount(0);
+  await expect(p.getByTestId('tab-stop-sharing'), "a guest's tab offers Stop sharing").toHaveCount(0);
   expect((await tabState()).revokes).toEqual([]);
 });

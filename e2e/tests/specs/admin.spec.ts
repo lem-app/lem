@@ -18,7 +18,7 @@
 // with this container as the bundle shares it with the host's SSH user, and
 // a TCP forward on 127.0.0.1 stands in for `ssh -L`. Every page loads with
 // the data the earlier phases made, within its CSP and from its own origin
-// only, and is screenshot at desktop and laptop widths. The [secure] tests
+// only, and is screenshot at desktop and laptop widths. The security tests
 // are the ones a browser can make: the public listener has no admin path,
 // a rebound name and another local origin are refused, the API wants the
 // access token (and the token never shows anywhere), and the public
@@ -34,7 +34,7 @@ import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
 import { chromium, type Page } from '@playwright/test';
-import { test, expect, SECURE } from '../lib/fixtures.ts';
+import { test, expect } from '../lib/fixtures.ts';
 import { D } from '../lib/lem.ts';
 
 const SOCKET = '/run/lem-admin/admin.sock';
@@ -125,8 +125,8 @@ async function noSideways(page: Page, what: string, width: number) {
 }
 
 function expectCsp(csp: string, url: string) {
-  expect(csp, `${SECURE} ${url}: CSP`).toContain("frame-ancestors 'none'");
-  expect(csp, `${SECURE} ${url}: CSP`).toContain("script-src 'self'");
+  expect(csp, `${url}: CSP`).toContain("frame-ancestors 'none'");
+  expect(csp, `${url}: CSP`).toContain("script-src 'self'");
 }
 
 const PROMPT = 'Paste the access token';
@@ -215,7 +215,7 @@ test('every admin page loads, within its CSP, and is screenshot at desktop and l
   await email.fill('alice@lem.test');
   await expect(page.locator('table tbody tr').first()).toContainText('alice@lem.test');
   await expect(page.locator('table tbody tr').filter({ hasNotText: 'alice@lem.test' })).toHaveCount(0);
-  expect(page.url(), `${SECURE} an email searched for is in the URL`).not.toContain('alice');
+  expect(page.url(), 'an email searched for is in the URL').not.toContain('alice');
   expect(page.url()).not.toContain('%40');
   await page.screenshot({ path: path.join(SCREENS, 'desktop-users-email-search.png'), fullPage: true });
 
@@ -252,7 +252,7 @@ test('every admin page loads, within its CSP, and is screenshot at desktop and l
   await expect(page.locator('table tbody tr').first()).toContainText(m0.owner_email);
   await expect(page.locator('table tbody tr')).toHaveCount(found.items.length);
   await expect(page.locator('table tbody tr').filter({ hasNotText: m0.owner_email })).toHaveCount(0);
-  expect(page.url(), `${SECURE} an email searched for is in the URL`).not.toContain(m0.owner_email.split('@')[0]!);
+  expect(page.url(), 'an email searched for is in the URL').not.toContain(m0.owner_email.split('@')[0]!);
   expect(page.url()).not.toContain('%40');
   await page.screenshot({ path: path.join(SCREENS, 'desktop-machines-search.png'), fullPage: true });
 });
@@ -260,11 +260,11 @@ test('every admin page loads, within its CSP, and is screenshot at desktop and l
 test('the public listener serves no admin path', async ({ page }) => {
   for (const p of ['/admin', '/admin/', '/admin/users', '/admin/api/v1/overview', '/admin/api/v1/users']) {
     const r = await page.request.get(`${D}${p}`, { headers: H(), maxRedirects: 0 });
-    expect(r.status(), `${SECURE} ${D}${p} answered`).toBe(404);
-    expect(await r.text(), `${SECURE} ${D}${p} carries admin content`).not.toMatch(/Lem admin|"items"|now_ms/);
+    expect(r.status(), `${D}${p} answered`).toBe(404);
+    expect(await r.text(), `${D}${p} carries admin content`).not.toMatch(/Lem admin|"items"|now_ms/);
   }
   const nav = await page.goto(`${D}/admin/users`);
-  expect(nav?.status(), `${SECURE} a browser navigating to ${D}/admin/users`).toBe(404);
+  expect(nav?.status(), `a browser navigating to ${D}/admin/users`).toBe(404);
 });
 
 test('the public dashboard bundle carries no admin code', async ({ page }) => {
@@ -293,7 +293,7 @@ test('the public dashboard bundle carries no admin code', async ({ page }) => {
   expect(admin, 'the admin bundle has its marker (the check below is not vacuous)').toContain('Lem-Admin');
   const pub = await scripts(D, '/');
   for (const marker of ['Lem-Admin', '/admin/api', 'admin.viewed']) {
-    expect(pub.includes(marker), `${SECURE} the public bundle carries ${marker}`).toBe(false);
+    expect(pub.includes(marker), `the public bundle carries ${marker}`).toBe(false);
   }
 });
 
@@ -303,14 +303,14 @@ test('a rebound name and another local origin are refused', async ({ page }) => 
   try {
     const p = await browser.newPage();
     const nav = await p.goto(`http://rebind.test:${PORT}/admin/`);
-    expect(nav?.status(), `${SECURE} the admin page under a rebound name`).toBe(421);
+    expect(nav?.status(), 'the admin page under a rebound name').toBe(421);
     // Even with the right token.
     const got = await p.evaluate(async (t) => {
       const r = await fetch('/admin/api/v1/users', { headers: { 'Lem-Admin': t } });
       return { status: r.status, body: await r.text() };
     }, token());
-    expect(got.status, `${SECURE} the API under a rebound name`).toBe(421);
-    expect(got.body, `${SECURE} data under a rebound name`).not.toContain('"items"');
+    expect(got.status, 'the API under a rebound name').toBe(421);
+    expect(got.body, 'data under a rebound name').not.toContain('"items"');
   } finally {
     await browser.close();
   }
@@ -344,17 +344,17 @@ test('a rebound name and another local origin are refused', async ({ page }) => 
       });
       return res;
     }, A);
-    expect(out[0], `${SECURE} ${origin} read the admin API`).toBe('cors:blocked');
+    expect(out[0], `${origin} read the admin API`).toBe('cors:blocked');
     // Opaque, or refused outright (the door's 403 carries
     // Cross-Origin-Resource-Policy: same-origin): never readable.
-    expect(['no-cors:opaque', 'no-cors:blocked'], `${SECURE} ${origin}: a no-cors read is readable`).toContain(out[1]);
+    expect(['no-cors:opaque', 'no-cors:blocked'], `${origin}: a no-cors read is readable`).toContain(out[1]);
     const framed = page.frames().find((f) => f.url().startsWith(A));
     if (framed) {
-      expect(await framed.locator('h1').count().catch(() => 0), `${SECURE} ${origin} framed the admin`).toBe(0);
+      expect(await framed.locator('h1').count().catch(() => 0), `${origin} framed the admin`).toBe(0);
     }
     // What the socket answered them: refusals only, never data.
     expect(statuses.length, `the requests from ${origin} reached the door`).toBeGreaterThan(0);
-    expect(statuses.filter((s) => s === 200), `${SECURE} the door served ${origin}: ${statuses.join(',')}`).toEqual([]);
+    expect(statuses.filter((s) => s === 200), `the door served ${origin}: ${statuses.join(',')}`).toEqual([]);
   }
 });
 
@@ -370,9 +370,9 @@ test('the API wants the access token, and the token shows nowhere', async ({ pag
       ['a wrong token', { 'Lem-Admin': wrong }],
     ] as const) {
       const r = await page.request.get(`${A}/admin/api/v1/${p}`, { headers });
-      expect(r.status(), `${SECURE} ${p} with ${label}`).toBe(401);
+      expect(r.status(), `${p} with ${label}`).toBe(401);
       const body = await r.text();
-      expect(body, `${SECURE} ${p} with ${label}: data`).not.toMatch(/"items"|now_ms|public_origin/);
+      expect(body, `${p} with ${label}: data`).not.toMatch(/"items"|now_ms|public_origin/);
     }
   }
 
@@ -387,7 +387,7 @@ test('the API wants the access token, and the token shows nowhere', async ({ pag
   await page.goto(`${A}/admin/`);
   await expect(page.getByRole('heading', { name: 'Paste the access token' })).toBeVisible();
   await page.getByLabel('Access token').fill(t);
-  expect(await page.content(), `${SECURE} the typed token is in the prompt's HTML`).not.toContain(t);
+  expect(await page.content(), "the typed token is in the prompt's HTML").not.toContain(t);
   await page.getByRole('button', { name: 'Open' }).click();
   await expect(page.getByRole('heading', { name: 'Paste the access token' })).toHaveCount(0);
   const users = await api<Paged>(page, 'users?limit=1');
@@ -410,13 +410,13 @@ test('the API wants the access token, and the token shows nowhere', async ({ pag
   for (const url of urls) {
     await page.goto(`${A}${url}`);
     await loaded(page);
-    expect(await page.content(), `${SECURE} ${url}: the token in the page's HTML`).not.toContain(t);
-    expect(await page.title(), `${SECURE} ${url}: the token in the title`).not.toContain(t);
-    expect(page.url(), `${SECURE} ${url}: the token in the address`).not.toContain(t);
+    expect(await page.content(), `${url}: the token in the page's HTML`).not.toContain(t);
+    expect(await page.title(), `${url}: the token in the title`).not.toContain(t);
+    expect(page.url(), `${url}: the token in the address`).not.toContain(t);
   }
   const seen = await Promise.all(bodies);
   expect(seen.filter((b) => b.url.includes('/admin/api/')).length, 'API answers were read').toBeGreaterThan(0);
-  for (const b of seen) expect(b.text.includes(t), `${SECURE} the token in the answer to ${b.url}`).toBe(false);
+  for (const b of seen) expect(b.text.includes(t), `the token in the answer to ${b.url}`).toBe(false);
   // Forget token: the prompt is back, nothing held.
   await page.getByRole('button', { name: 'Forget token' }).click();
   await expect(page.getByRole('heading', { name: 'Paste the access token' })).toBeVisible();

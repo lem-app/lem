@@ -105,7 +105,7 @@ describe('sign-out', () => {
     expect(localStorage.getItem(ORIGINS_KEY)).toBeNull();
   });
 
-  it('[secure] the workspace state of every user (the rail) is removed at sign-out, before anything is awaited', async () => {
+  it('the workspace state of every user (the rail) is removed at sign-out, before anything is awaited', async () => {
     localStorage.setItem(railKey('u1'), 'hidden');
     localStorage.setItem(railKey('u2'), 'hidden');
     localStorage.setItem('lem.other', 'kept');
@@ -119,7 +119,7 @@ describe('sign-out', () => {
     expect(localStorage.getItem('lem.other')).toBe('kept');
   });
 
-  it('[secure] a sign-out finished on a later load removes the workspace state', async () => {
+  it('a sign-out finished on a later load removes the workspace state', async () => {
     await signOut(deps([], { status: null }), 's1');
     localStorage.setItem(railKey('u1'), 'hidden');
     expect((await resumeSignOut(deps([], { status: 204 }))).signedOut).toBe(true);
@@ -134,7 +134,7 @@ describe('sign-out', () => {
 
   it('a failed logout keeps its marker, and the next load retries it for the same session', async () => {
     expect(await signOut(deps([], { status: 503 }), 's1')).toEqual({ kind: 'pending', status: 503 });
-    expect(hasPendingLogout(localStorage), '[secure] a failed logout was forgotten').toBe(true);
+    expect(hasPendingLogout(localStorage), 'a failed logout was forgotten').toBe(true);
     const again: string[] = [];
     expect(await resumeSignOut(deps(again, { status: null }))).toEqual({
       signedOut: true,
@@ -150,7 +150,7 @@ describe('sign-out', () => {
     await signOut(deps([], { status: 503 }), 's1');
     const log: string[] = [];
     const r = await resumeSignOut(deps(log, { session: { kind: 'session', id: 's2' } }));
-    expect(logouts(log), '[secure] the logout was sent with the newer session').toBe(0);
+    expect(logouts(log), 'the logout was sent with the newer session').toBe(0);
     expect(r).toEqual({ signedOut: false, outcome: { kind: 'other-session' } });
     expect(hasPendingLogout(localStorage)).toBe(false);
   });
@@ -161,7 +161,7 @@ describe('sign-out', () => {
     const log: string[] = [];
     // /v1/me could not answer, so the retry goes ahead, bound to s1.
     const r = await resumeSignOut(deps(log, { status: 409, session: { kind: 'unknown' } }));
-    expect(sessions, '[secure] a logout left unbound').toEqual(['s1', 's1']);
+    expect(sessions, 'a logout left unbound').toEqual(['s1', 's1']);
     expect(r).toEqual({ signedOut: false, outcome: { kind: 'other-session' } });
     expect(hasPendingLogout(localStorage)).toBe(false);
   });
@@ -212,7 +212,7 @@ describe('sign-out', () => {
     await resumeSignOut(deps(log));
     expect(
       log.filter((l) => l.startsWith('clear')),
-      '[secure] a load waited on a clear',
+      'a load waited on a clear',
     ).toEqual([]);
   });
 
@@ -225,7 +225,7 @@ describe('sign-out', () => {
     const log: string[] = [];
     clock.t += 31_000;
     await clearPending(deps(log, { clock }));
-    expect(log, '[secure] a pending clear logged the new session out').toEqual(['clear:b']);
+    expect(log, 'a pending clear logged the new session out').toEqual(['clear:b']);
     expect(localStorage.getItem(CLEAR_KEY)).toBeNull();
     expect(localStorage.getItem(BACKOFF_KEY)).toBeNull();
   });
@@ -306,7 +306,7 @@ describe('sign-out', () => {
       expect(localStorage.getItem(BACKOFF_KEY)).toBeNull();
       await vi.advanceTimersByTimeAsync(120_000);
       expect(tries(), 'nothing left: it stops').toBe(8);
-      expect(logouts(log), '[secure] retrying a clear logged someone out').toBe(0);
+      expect(logouts(log), 'retrying a clear logged someone out').toBe(0);
       stop();
     } finally {
       vi.useRealTimers();
@@ -332,7 +332,7 @@ describe('sign-out', () => {
     }
   });
 
-  it('[secure] an origin its user opened again during a pass is not cleared', async () => {
+  it('an origin its user opened again during a pass is not cleared', async () => {
     for (const core of [A, B, C]) recordOrigin(localStorage, { user_id: 'u1', core });
     await signOut(deps([], { clearable: () => false }), 's1');
     expect(pendingClears(localStorage).length).toBe(3);
@@ -346,11 +346,11 @@ describe('sign-out', () => {
       return true;
     };
     await clearPending(d, { force: true, backoff: false });
-    expect(log.sort(), '[secure] a reopened origin was wiped').toEqual(['clear:a', 'clear:b']);
+    expect(log.sort(), 'a reopened origin was wiped').toEqual(['clear:a', 'clear:b']);
     expect(pendingClears(localStorage)).toEqual([]);
   });
 
-  it('[secure] the loop skips a pass while any tab holds frames', async () => {
+  it('the loop skips a pass while any tab holds frames', async () => {
     vi.useFakeTimers();
     try {
       recordOrigin(localStorage, { user_id: 'u1', core: A });
@@ -368,7 +368,7 @@ describe('sign-out', () => {
       };
       const { stop } = keepClearing(d, (n) => seen.push(n));
       await vi.advanceTimersByTimeAsync(1000 + 2000 + 4000);
-      expect(log, '[secure] a pass ran while another tab had frames').toEqual([]);
+      expect(log, 'a pass ran while another tab had frames').toEqual([]);
       expect(seen, 'still pending, and said so').toEqual([1, 1, 1]);
       frames = false;
       await vi.advanceTimersByTimeAsync(8000);
@@ -436,7 +436,7 @@ describe('sign-out', () => {
     }
   });
 
-  it('[secure] sign-out clears a batch only while no tab holds frames; a skipped one stays pending', async () => {
+  it('sign-out clears a batch only while no tab holds frames; a skipped one stays pending', async () => {
     for (const core of [A, B, C]) recordOrigin(localStorage, { user_id: 'u1', core });
     const log: string[] = [];
     const gated: string[][] = [];
@@ -456,13 +456,13 @@ describe('sign-out', () => {
       'one batch of CLEAR_PARALLEL, under the gate',
     ).toEqual(['clear:a', 'clear:b']);
     expect(calls, 'the gate is taken per batch, not for the whole pass').toBe(2);
-    expect(pendingClears(localStorage), '[secure] a skipped origin was dropped').toEqual([
+    expect(pendingClears(localStorage), 'a skipped origin was dropped').toEqual([
       { user_id: 'u1', core: C },
     ]);
     expect(localStorage.getItem(BACKOFF_KEY), 'a skipped batch was not tried, so no backoff').toBeNull();
   });
 
-  it("[secure] a load clears another user's entries whatever the frames, its own user's only without frames", async () => {
+  it("a load clears another user's entries whatever the frames, its own user's only without frames", async () => {
     recordOrigin(localStorage, { user_id: 'u1', core: A });
     recordOrigin(localStorage, { user_id: 'u2', core: B });
     await signOut(deps([], { clearable: () => false }), 's1');

@@ -78,7 +78,7 @@ afterEach(() => {
 });
 
 describe('TabSignals', () => {
-  it("[secure] the title: last, after the label and machine, as text in <bdi>, in its own style, out of the button's name", () => {
+  it("the title: last, after the label and machine, as text in <bdi>, in its own style, out of the button's name", () => {
     const t = tab();
     signalsOf(t.host as object, fakeClock());
     render(<Probe t={t} />);
@@ -109,7 +109,7 @@ describe('TabSignals', () => {
     expect(b.getAttribute('aria-description')).toBe('Program title: <img src=x onerror=alert(1)> Lem');
   });
 
-  it("[secure] no title on a terminal shared with the user; its state and bell still show, in the dashboard's words", () => {
+  it("no title on a terminal shared with the user; its state and bell still show, in the dashboard's words", () => {
     const t = tab({ id: 'tab-g', host: {}, guest: { role: 'terminal.viewer', owner: 'Ada' } });
     const s = signalsOf(t.host as object, fakeClock());
     render(<Probe t={t} />);
@@ -124,7 +124,7 @@ describe('TabSignals', () => {
     expect(screen.getByTestId('term-attention')).toBeTruthy();
   });
 
-  it('[secure] nothing while the connection is not open, and what was said is gone when it is again', () => {
+  it('nothing while the connection is not open, and what was said is gone when it is again', () => {
     const t = tab({ id: 'tab-c', host: {} });
     const s = signalsOf(t.host as object, fakeClock());
     const r = render(<Probe t={t} />);
@@ -243,7 +243,7 @@ function liveConn(status: TabSnapshot['status']) {
 }
 
 describe('the keeper, the pane header and the workspace dot', () => {
-  it("[secure] a pane's header shows no title on a terminal shared with the user, its state and bell still", () => {
+  it("a pane's header shows no title on a terminal shared with the user, its state and bell still", () => {
     const t = connected({ id: 'tab-pg', host: {}, guest: { role: 'terminal.viewer', owner: 'Ada' } });
     const s = signalsOf(t.host as object, fakeClock());
     render(
@@ -263,7 +263,7 @@ describe('the keeper, the pane header and the workspace dot', () => {
     expect(screen.getByTestId('term-attention')).toBeTruthy();
   });
 
-  it("[secure] a pane header's signals: the title out of the name (a description), and nothing while the connection is not open", () => {
+  it("a pane header's signals: the title out of the name (a description), and nothing while the connection is not open", () => {
     const t = connected({ id: 'tab-po', host: {} });
     const s = signalsOf(t.host as object, fakeClock());
     const r = render(<PaneProbe t={t} />);

@@ -45,8 +45,7 @@ export default defineConfig({
   workers: 1,
   // One retry in CI, none locally nor in a mutation run (RT_MUTATE: the
   // mutated spec is meant to fail, and a retry would only double its time).
-  // lib/retry-reporter.ts fails the run when any attempt fails on a
-  // `[secure]` assertion, and lists every test that passed only on retry.
+  // lib/retry-reporter.ts lists every test that passed only on retry.
   retries: process.env.CI && !process.env.RT_MUTATE ? 1 : 0,
   timeout: 90_000,
   expect: { timeout: 15_000 },

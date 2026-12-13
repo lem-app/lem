@@ -17,14 +17,14 @@
 // shares the test app "Can use" through the dashboard's own pages, the guest
 // opens it in his workspace, on a frame origin of his own, and the owner
 // stops it. A hostile shared app, as the guest, gets nothing of his
-// dashboard (SA-10, SA-11); the program pin and Continue sharing (SA-07) and
-// Give access with the app stopped, as the owner sees them (Chromium). Where
-// the frames are same-site with the dashboard (the samesite lane) apps are
-// never shareable (SA-01). The protocol's flows and refusals are the probe's
+// dashboard; the program pin and Continue sharing and Give access with the
+// app stopped, as the owner sees them (Chromium). Where the frames are
+// same-site with the dashboard (the samesite lane) apps are never shareable.
+// The protocol's flows and refusals are the probe's
 // (e2e/probe/probe_sharing_apps_test.go).
 
 import type { BrowserContext, Frame, Locator, Page } from '@playwright/test';
-import { test, expect, SECURE } from '../lib/people.ts';
+import { test, expect } from '../lib/people.ts';
 import {
   signOut,
   CROSS_SITE,
@@ -168,7 +168,7 @@ async function holds(context: BrowserContext, who: Page, r: Res, tag: string): P
 /** A forged fp the hostile app posts as the dashboard's frame would. */
 const FORGED = 'Zm9yZ2VkZm9yZ2VkZm9yZ2VkZm9yZ2VkZm9yZ2VkZmA';
 
-test("[secure] SA-10, SA-11, SA-12: an app shared Can use by email: the guest uses it on his own label, as a hostile app it gets nothing of his dashboard, the owner sees him using it, his sign-out clears its origin, and Stop sharing ends it", async ({ people }) => {
+test("an app shared Can use by email: the guest uses it on his own label, as a hostile app it gets nothing of his dashboard, the owner sees him using it, his sign-out clears its origin, and Stop sharing ends it", async ({ people }) => {
   test.skip(!CROSS_SITE, SHARED_ONLY);
   test.setTimeout(360_000);
   const { owner, grantee } = people;
@@ -179,7 +179,7 @@ test("[secure] SA-10, SA-11, SA-12: an app shared Can use by email: the guest us
   const share = await shareOf(owner, r, 'shares');
   expect(share?.state, "the owner's share once bob accepted").toBe('active');
 
-  // SA-10: the guest's frame is on his own label from the moment it is
+  // The guest's frame is on his own label from the moment it is
   // made, before it connects (the engine refuses him the owner's).
   const mineOrigin = await originOf(owner, r);
   const theirOrigin = await originOf(grantee, r);
@@ -187,7 +187,7 @@ test("[secure] SA-10, SA-11, SA-12: an app shared Can use by email: the guest us
   const hosts = () => [...new Set(grantee.frames().map((f) => f.url()).filter(onSuffix).map((u) => new URL(u).origin))];
   const onHisLabel = async () => {
     await expect.poll(() => hosts().length, { message: "the guest's frames" }).toBeGreaterThan(0);
-    expect(hosts(), `${SECURE} the guest's frames are not on his own label (the owner's is ${mineOrigin})`).toEqual([theirOrigin]);
+    expect(hosts(), `the guest's frames are not on his own label (the owner's is ${mineOrigin})`).toEqual([theirOrigin]);
   };
   await openSharedTab(grantee, r, onHisLabel);
   await onHisLabel();
@@ -202,19 +202,19 @@ test("[secure] SA-10, SA-11, SA-12: an app shared Can use by email: the guest us
   const top = await probeTopLevel(grantee.context(), theirOrigin);
   await top.page().close();
 
-  // SA-12: the owner sees him using it (the probe bounds it at 2 s).
+  // The owner sees him using it (the probe bounds it at 2 s).
   await expect(workspace(owner).getByTestId('shared-line')).toContainText('(using)', { timeout: 20_000 });
 
-  // SA-11: the app, hostile, as the guest. Each check is soft: one control
+  // The app, hostile, as the guest. Each check is soft: one control
   // removed fails its own line, and the rest still run. The dashboard's
   // page: out of reach.
-  expect.soft(await f.evaluate(() => { try { return String(window.top?.document.title); } catch (e) { return (e as Error).name; } }), SECURE).toBe('SecurityError');
+  expect.soft(await f.evaluate(() => { try { return String(window.top?.document.title); } catch (e) { return (e as Error).name; } })).toBe('SecurityError');
   // No session cookie on its requests to the dashboard (the edge's witness,
   // e2e/config/nginx.conf.template).
   const witness = (p: Page | Frame) =>
     p.evaluate(async (u) => (await fetch(u, { credentials: 'include', cache: 'no-store' })).text(), `${D}/__e2e/session-seen`);
   expect(await witness(grantee), "precondition: the witness sees the guest's dashboard request's cookie").toBe('yes');
-  expect.soft(await witness(f), `${SECURE} the shared app's request to the dashboard carried the guest's session`).toBe('no');
+  expect.soft(await witness(f), "the shared app's request to the dashboard carried the guest's session").toBe('no');
   // No cookie it sets reaches the dashboard's host.
   const name = `lemguest${Date.now()}`;
   const dSite = new URL(D).hostname.split('.').slice(-2).join('.');
@@ -226,7 +226,7 @@ test("[secure] SA-10, SA-11, SA-12: an app shared Can use by email: the guest us
     { n: name, site: dSite },
   );
   try {
-    expect.soft((await grantee.context().cookies(D)).map((c) => c.name), `${SECURE} the browser holds the shared app's cookie for the dashboard`).not.toContain(name);
+    expect.soft((await grantee.context().cookies(D)).map((c) => c.name), "the browser holds the shared app's cookie for the dashboard").not.toContain(name);
   } finally {
     await grantee.context().clearCookies({ name });
   }
@@ -257,7 +257,7 @@ test("[secure] SA-10, SA-11, SA-12: an app shared Can use by email: the guest us
           new Promise<boolean>((res) => setTimeout(() => res(false), 3000)),
         ])
       : false;
-    expect.soft(rendered, `${SECURE} ${t} rendered under the shared app`).toBe(false);
+    expect.soft(rendered, `${t} rendered under the shared app`).toBe(false);
   }
   // Forged dashboard messages while the guest's tab reconnects: the
   // reconnect asks for its permit with its own fp, never the forged one.
@@ -277,7 +277,7 @@ test("[secure] SA-10, SA-11, SA-12: an app shared Can use by email: the guest us
   await grantee.waitForTimeout(6000);
   const fps = permits.slice(asked).map((p) => p.fp);
   expect(fps.every((x) => /^[A-Za-z0-9_-]{43}$/.test(x)), `precondition: the permit requests carry an fp_b: ${fps.join(' ')}`).toBe(true);
-  expect.soft(permits.filter((p) => p.raw.includes(FORGED)).length, `${SECURE} a permit was requested for a forged fp`).toBe(0);
+  expect.soft(permits.filter((p) => p.raw.includes(FORGED)).length, 'a permit was requested for a forged fp').toBe(0);
   await expect(tab(grantee, r)).toHaveAttribute('data-status', 'open');
 
   // His sign-out clears his origin of the shared app with his own.
@@ -292,7 +292,7 @@ test("[secure] SA-10, SA-11, SA-12: an app shared Can use by email: the guest us
   // Signed out, /v1/me answers 401: the origin was computed before.
   const after = await probeOrigin(grantee.context(), theirOrigin);
   await expect
-    .poll(() => storageOf(after).then((s) => hasCanary(s, signedOut)), { timeout: 5000, message: `${SECURE} the shared app's origin kept the guest's data after sign-out` })
+    .poll(() => storageOf(after).then((s) => hasCanary(s, signedOut)), { timeout: 5000, message: "the shared app's origin kept the guest's data after sign-out" })
     .toBe(false);
   await after.page().close();
 
@@ -314,8 +314,8 @@ test("[secure] SA-10, SA-11, SA-12: an app shared Can use by email: the guest us
   // The host's close is when a reconnect would be asked for (step 8 of
   // runtime/connection.ts); the frame's request after it is the window.
   await expect(tab(grantee, r)).toHaveAttribute('data-status', 'closed', { timeout: 30_000 });
-  expect(await theirs.evaluate(async () => fetch('/whoami').then((x) => x.status, () => 0)), `${SECURE} the guest's frame still reaches the app`).not.toBe(200);
-  expect(permits.length, `${SECURE} the guest's tab reconnected after the owner stopped sharing`).toBe(before);
+  expect(await theirs.evaluate(async () => fetch('/whoami').then((x) => x.status, () => 0)), "the guest's frame still reaches the app").not.toBe(200);
+  expect(permits.length, "the guest's tab reconnected after the owner stopped sharing").toBe(before);
   await expect(tab(grantee, r)).toHaveAttribute('data-status', 'closed');
 
   // Closed, his origin of the app is cleared (tidiness: the guest's browser
@@ -368,7 +368,7 @@ test('a guest\'s first load of a shared app, relay only, on a fresh origin: the 
   await expect(workspace(grantee).getByTestId('still-loading')).toHaveCount(0);
 });
 
-test('SA-07: a link share waits for Give access; a changed program pauses the guest until Continue sharing; with the app stopped, Give access says so', async ({ people, browserName }) => {
+test('a link share waits for Give access; a changed program pauses the guest until Continue sharing; with the app stopped, Give access says so', async ({ people, browserName }) => {
   test.skip(!CROSS_SITE, SHARED_ONLY);
   test.skip(browserName !== 'chromium', 'the owner-side pages, once (the probe covers the protocol on every lane)');
   test.setTimeout(360_000);
@@ -401,7 +401,7 @@ test('SA-07: a link share waits for Give access; a changed program pauses the gu
     await expect(grantee.getByText(/checks it's you\s+before you get access/)).toBeVisible();
     await grantee.getByRole('button', { name: 'Accept', exact: true }).click();
     await expect(grantee.getByRole('heading', { name: /^You accepted\. .+ needs to confirm it's you\.$/ })).toBeVisible({ timeout: 30_000 });
-    expect((await shareOf(grantee, r, 'shared'))?.state, `${SECURE} a link invitation to an app gave access on its acceptance`).toBe('accepted');
+    expect((await shareOf(grantee, r, 'shared'))?.state, 'a link invitation to an app gave access on its acceptance').toBe('accepted');
     await giveAccess(owner, r, 'Access given');
     const f = await openShared(grantee, r);
 
@@ -412,7 +412,7 @@ test('SA-07: a link share waits for Give access; a changed program pauses the gu
     await expect
       .poll(() => f.evaluate(async () => { const x = await fetch('/whoami', { cache: 'no-store' }); return `${x.status} ${await x.text()}`; }).catch((e: Error) => e.message), {
         timeout: 15_000,
-        message: `${SECURE} the guest was served the changed program`,
+        message: 'the guest was served the changed program',
       })
       .toBe('502 app changed');
     await go(owner, '/workspace');
@@ -490,18 +490,18 @@ async function giveAccess(owner: Page, r: Res, given: string | null): Promise<vo
   }
 }
 
-test('[secure] SA-01: where the frames are same-site with the dashboard, an app has no Share, and the API refuses its share', async ({ people }) => {
+test('where the frames are same-site with the dashboard, an app has no Share, and the API refuses its share', async ({ people }) => {
   test.skip(CROSS_SITE, 'the same-site layout only (the samesite lane)');
   const { owner } = people;
   const m = (await (await owner.request.get(`${D}/v1/me`)).json()) as { sharing?: boolean; app_sharing?: boolean };
   expect(m.sharing, 'precondition: sharing is on').toBe(true);
-  expect(m.app_sharing, `${SECURE} me.app_sharing on a same-site deployment`).toBeUndefined();
+  expect(m.app_sharing, 'me.app_sharing on a same-site deployment').toBeUndefined();
   const a = await machineId(owner, 'a');
   const t = await createTerminal(owner, a, uniq('gate'));
   const r = await connectApp(owner, a, uniq('gate'));
   await workspace(owner).getByRole('button', { name: `More: ${r.label}`, exact: true }).click();
   await expect(owner.getByRole('menuitem', { name: 'Rename…' })).toBeVisible();
-  await expect(owner.getByRole('menuitem', { name: 'Share…' }), `${SECURE} an app's Share… on a same-site deployment`).toHaveCount(0);
+  await expect(owner.getByRole('menuitem', { name: 'Share…' }), "an app's Share… on a same-site deployment").toHaveCount(0);
   await owner.keyboard.press('Escape');
   await showPane(owner, t);
   await workspace(owner).getByRole('button', { name: `More: ${t.label}`, exact: true }).click();
@@ -510,5 +510,5 @@ test('[secure] SA-01: where the frames are same-site with the dashboard, an app 
   const post = async (resource: string, role: string) =>
     (await owner.request.post(`${D}/v1/shares`, { headers: { ...(await asPage(owner)), Origin: D }, data: { machine_id: a, resource, role } })).status();
   expect(await post(t.id, 'terminal.viewer'), "precondition: the same request for the terminal").toBe(201);
-  expect(await post(r.id, 'app.user'), `${SECURE} POST /v1/shares for an app on a same-site deployment`).toBe(404);
+  expect(await post(r.id, 'app.user'), 'POST /v1/shares for an app on a same-site deployment').toBe(404);
 });

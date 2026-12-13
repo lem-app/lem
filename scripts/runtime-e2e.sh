@@ -20,8 +20,8 @@
 # fake host, in Docker, driven by Playwright.
 #
 #   scripts/runtime-e2e.sh                          # every spec, every engine
-#   scripts/runtime-e2e.sh --project=chromium -g secure
-#   RT_MUTATE=sw-toplevel-network scripts/runtime-e2e.sh --project=chromium -g secure
+#   scripts/runtime-e2e.sh --project=chromium hostile-app
+#   RT_MUTATE=sw-toplevel-network scripts/runtime-e2e.sh --project=chromium hostile-app
 #
 # RT_MUTATE names entries of web/tests-runtime/fakecp/mutations.json: the
 # fake CP serves the runtime (or the dashboard) with that control removed, so

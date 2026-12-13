@@ -503,7 +503,7 @@ run_lanes() {
   done
   for i in "${!pids[@]}"; do
     if wait "${pids[$i]}"; then say "lane ${names[$i]}: ok"; else say "lane ${names[$i]}: FAILED"; rc=1; fi
-    grep -E -- '^==> (phase .*: exit|wall clock)|--- FAIL|✘|[0-9]+ (passed|failed|flaky|skipped)|^(RETRIED|SECURE FLAKE):' "$OUT/${names[$i]}.log" | sed "s/^/  [${names[$i]}] /" || true
+    grep -E -- '^==> (phase .*: exit|wall clock)|--- FAIL|✘|[0-9]+ (passed|failed|flaky|skipped)|^RETRIED:' "$OUT/${names[$i]}.log" | sed "s/^/  [${names[$i]}] /" || true
   done
   say "wall clock: $((SECONDS - started)) s"
   lem_checkout_footprint
@@ -575,7 +575,7 @@ phase() {
   code="$(docker inspect --format '{{.State.ExitCode}}' "$RUNNER")"
   docker logs "$RUNNER" >"$OUT/$name.log" 2>&1
   docker cp "$RUNNER:/e2e/tests/results" "$OUT/playwright-$name" >/dev/null 2>&1 || true
-  grep -E -- '--- (PASS|FAIL|SKIP)|^(PASS|FAIL)$|✘|[0-9]+ (passed|failed|flaky|skipped)|^(RETRIED|SECURE FLAKE):' "$OUT/$name.log" | tail -80 || true
+  grep -E -- '--- (PASS|FAIL|SKIP)|^(PASS|FAIL)$|✘|[0-9]+ (passed|failed|flaky|skipped)|^RETRIED:' "$OUT/$name.log" | tail -80 || true
   say "phase $name: exit $code"
   [ "$code" = "0" ] || rc=1
 }

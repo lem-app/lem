@@ -61,7 +61,7 @@ describe('paneKey, the full set (entered in the dashboard)', () => {
     expect(paneKey(k('0'), 'd', 3)).toEqual({ kind: 'leave' });
   });
 
-  it('[secure] Escape, Tab and every key with no binding leave pane mode (the keys back, the key dropped)', () => {
+  it('Escape, Tab and every key with no binding leave pane mode (the keys back, the key dropped)', () => {
     for (const key of ['Escape', 'Tab', 'a', 's', 'q', ' ', 'Backspace', 'Z', 'X', 'F1', 'Delete', '/'])
       expect(paneKey(k(key), 'd', 9), key).toEqual({ kind: 'leave' });
     for (const mods of [{ ctrlKey: true }, { altKey: true }, { metaKey: true }])
@@ -81,7 +81,7 @@ describe('paneKey, limited (entered by a terminal’s focus_out, which it can fo
     expect(paneKey(chord, 'frame', 9)).toEqual({ kind: 'unlock' });
   });
 
-  it('[secure] nothing that changes the layout or the workspace: digits, x, %, ", z, Shift+arrows and h j k l leave', () => {
+  it('nothing that changes the layout or the workspace: digits, x, %, ", z, Shift+arrows and h j k l leave', () => {
     for (const key of ['1', '2', '9', 'x', '%', '"', 'z', 'h', 'j', 'k', 'l', 'Escape', 'Tab', 'a', ' '])
       expect(paneKey(k(key, { shiftKey: key === '%' || key === '"' }), 'frame', 9), key).toEqual({
         kind: 'leave',
@@ -108,7 +108,7 @@ describe('paneKey, limited (entered by a terminal’s focus_out, which it can fo
 });
 
 describe('enterAllowed (limited: Enter only to the origin or a pane selected a while)', () => {
-  it('[secure] a new selection followed at once by Enter does not move the keys; after the dwell it does', () => {
+  it('a new selection followed at once by Enter does not move the keys; after the dwell it does', () => {
     const base = { entry: 'frame' as const, selected: 'b', origin: 'a', selectedAt: 1000 };
     expect(enterAllowed({ ...base, now: 1000 + ENTER_DWELL_MS - 1 })).toBe(false);
     expect(enterAllowed({ ...base, now: 1050 })).toBe(false);
@@ -127,7 +127,7 @@ describe('isChord, in the dashboard’s own document', () => {
     isTrusted: true,
     ...mods,
   });
-  it('[secure] a trusted Ctrl+Shift+Space keydown only', () => {
+  it('a trusted Ctrl+Shift+Space keydown only', () => {
     expect(isChord(e())).toBe(true);
     expect(isChord(e({ isTrusted: false }))).toBe(false);
     expect(isChord(e({ type: 'keyup' }))).toBe(false);
@@ -141,7 +141,7 @@ describe('isChord, in the dashboard’s own document', () => {
 });
 
 describe('FocusOutRate (at most 4 a second per frame)', () => {
-  it('[secure] the fifth within a second is dropped; every one received counts; per frame; room again after a second', () => {
+  it('the fifth within a second is dropped; every one received counts; per frame; room again after a second', () => {
     let t = 0;
     const r = new FocusOutRate(() => t);
     for (let i = 0; i < FOCUS_OUT_MAX; i++) {
@@ -149,7 +149,7 @@ describe('FocusOutRate (at most 4 a second per frame)', () => {
       expect(r.take('a'), `#${i + 1}`).toBe(true);
     }
     t += 100;
-    expect(r.take('a'), '[secure] the fifth in a second was taken').toBe(false);
+    expect(r.take('a'), 'the fifth in a second was taken').toBe(false);
     t += 50;
     expect(r.take('a')).toBe(false);
     expect(r.take('b')).toBe(true);
@@ -188,7 +188,7 @@ describe('focusOutTaken: only from the terminal holding the keys by the dashboar
     ).toBe(true);
   });
 
-  it('[secure] not from an app, a frame without the keys, one not given them, nor while the window is away, hidden or already in pane mode', () => {
+  it('not from an app, a frame without the keys, one not given them, nor while the window is away, hidden or already in pane mode', () => {
     const el = iframe();
     const other = iframe();
     const base = {

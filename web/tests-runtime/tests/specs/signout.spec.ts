@@ -19,7 +19,7 @@
 // without signing the next session out.
 
 import { expect, test } from '../lib/fixtures.ts';
-import { accountMenu, signOut, D, RES, SECURE, U1, U2, contentFrame, cpState, open, openFromMachine, originOf, plant, probe, setGlobalHooks, setHooks, signIn, storageOf } from '../lib/rt.ts';
+import { accountMenu, signOut, D, RES, U1, U2, contentFrame, cpState, open, openFromMachine, originOf, plant, probe, setGlobalHooks, setHooks, signIn, storageOf } from '../lib/rt.ts';
 
 const KEYS = ['lem.origins.v1', 'lem.logout-pending.v1', 'lem.clear-pending.v1'];
 
@@ -29,12 +29,12 @@ const empty = { local: [], idb: [], caches: [], workers: [] };
 const keptWorkspaces = (p: import('@playwright/test').Page) =>
   p.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('lem.workspace.')));
 
-test('O-15: sign out in T1 tears T2 down first, then A1 holds nothing', async ({ context, browserName }) => {
+test('sign out in one tab tears the other down first, then A1 holds nothing', async ({ context, browserName }) => {
   test.fixme(browserName === 'firefox', 'Firefox: a second connection in one origin gathers no candidates in this harness (web/tests-runtime/README.md, Skips)');
   const t1 = await context.newPage();
   await signIn(t1);
   await open(t1, RES.a1);
-  await plant(await contentFrame(t1, RES.a1), 'o15');
+  await plant(await contentFrame(t1, RES.a1), 'two-tabs');
   const t2 = await context.newPage();
   await t2.goto(D);
   await open(t2, RES.a1);
@@ -50,20 +50,20 @@ test('O-15: sign out in T1 tears T2 down first, then A1 holds nothing', async ({
     }, 50);
   });
   await signOut(t1);
-  await expect(t2.getByRole('link', { name: 'Sign in' }), `${SECURE} T2 was not torn down`).toBeVisible({ timeout: 5000 });
-  expect(t2.frames().filter((f) => f.url().includes('.u.lem.test')), `${SECURE} T2 kept its frames`).toEqual([]);
+  await expect(t2.getByRole('link', { name: 'Sign in' }), 'the second tab was not torn down').toBeVisible({ timeout: 5000 });
+  expect(t2.frames().filter((f) => f.url().includes('.u.lem.test')), 'the second tab kept its frames').toEqual([]);
   await expect(t1.getByRole('link', { name: 'Sign in' })).toBeVisible({ timeout: 10_000 });
   const p = await probe(context, RES.a1);
-  await expect.poll(() => storageOf(p), { timeout: 5000, message: `${SECURE} A1 still holds data` }).toEqual(empty);
+  await expect.poll(() => storageOf(p), { timeout: 5000, message: 'A1 still holds data' }).toEqual(empty);
   expect(await t1.evaluate((k) => k.map((x) => localStorage.getItem(x)), KEYS)).toEqual([null, null, null]);
-  expect(await keptWorkspaces(t1), `${SECURE} the workspace was left`).toEqual([]);
+  expect(await keptWorkspaces(t1), 'the workspace was left').toEqual([]);
 });
 
 test('the tab closed 100 ms after Sign out: the session is revoked, and the next load finishes', async ({ context }) => {
   const t1 = await context.newPage();
   await signIn(t1);
   await open(t1, RES.a1);
-  await plant(await contentFrame(t1, RES.a1), 'o15b');
+  await plant(await contentFrame(t1, RES.a1), 'closed-tab');
   // What the tab sends, in order: the logout must come before any clearing.
   const order: string[] = [];
   t1.on('request', (r) => {
@@ -73,16 +73,16 @@ test('the tab closed 100 ms after Sign out: the session is revoked, and the next
   });
   await signOut(t1, { noWaitAfter: true });
   await t1.waitForTimeout(100);
-  expect(order[0], `${SECURE} the first request after Sign out (${order.join(',')})`).toBe('logout');
+  expect(order[0], `the first request after Sign out (${order.join(',')})`).toBe('logout');
   await t1.close();
   // The old cookie is refused: the logout went first, with keepalive.
-  await expect.poll(async () => (await context.request.get(`${D}/v1/machines`)).status(), { message: SECURE }).toBe(401);
+  await expect.poll(async () => (await context.request.get(`${D}/v1/machines`)).status()).toBe(401);
   // The next dashboard load finds the marker and finishes clearing.
   const t2 = await context.newPage();
   await t2.goto(D);
   await expect(t2.getByRole('link', { name: 'Sign in' })).toBeVisible();
   await expect.poll(() => t2.evaluate((k) => k.map((x) => localStorage.getItem(x)), KEYS), { timeout: 10_000 }).toEqual([null, null, null]);
-  expect(await keptWorkspaces(t2), `${SECURE} the workspace was left`).toEqual([]);
+  expect(await keptWorkspaces(t2), 'the workspace was left').toEqual([]);
   expect(await storageOf(await probe(context, RES.a1))).toEqual(empty);
 });
 
@@ -90,12 +90,12 @@ test('a different user on the same profile: the first user apps are cleared befo
   const p1 = await context.newPage();
   await signIn(p1);
   await open(p1, RES.a1);
-  await plant(await contentFrame(p1, RES.a1), 'o16');
+  await plant(await contentFrame(p1, RES.a1), 'other-user');
   await p1.close(); // no sign-out
   const p2 = await context.newPage();
   await signIn(p2, 'u2');
   await expect(p2.getByRole('list', { name: 'Machines' })).toContainText('gamma');
-  expect((await storageOf(await probe(context, RES.a1))).local, SECURE).not.toContain('canary-o16');
+  expect((await storageOf(await probe(context, RES.a1))).local).not.toContain('canary-other-user');
   const left = await p2.evaluate(() => JSON.parse(localStorage.getItem('lem.origins.v1') ?? '[]') as { user_id: string }[]);
   expect(left.every((e) => e.user_id === U2)).toBe(true);
 });
@@ -106,7 +106,7 @@ test('a failed logout POST keeps its marker, is retried, and the old session end
   await setHooks(page, ['logout-503']);
   await signOut(page);
   await expect(page.getByRole('link', { name: 'Sign in' })).toBeVisible({ timeout: 10_000 });
-  expect(await page.evaluate(() => localStorage.getItem('lem.logout-pending.v1')), `${SECURE} a failed logout was forgotten`).not.toBeNull();
+  expect(await page.evaluate(() => localStorage.getItem('lem.logout-pending.v1')), 'a failed logout was forgotten').not.toBeNull();
   await expect(page.getByText('Signing out has not reached Lem yet')).toBeVisible();
   // The control plane recovers; the next load sends the logout again.
   await setHooks(page, []);
@@ -115,7 +115,7 @@ test('a failed logout POST keeps its marker, is retried, and the old session end
   await expect(page.getByRole('link', { name: 'Sign in' })).toBeVisible();
   await expect.poll(async () => (await cpState()).logouts.length).toBeGreaterThan(before);
   await expect.poll(() => page.evaluate(() => localStorage.getItem('lem.logout-pending.v1'))).toBeNull();
-  expect((await context.request.get(`${D}/v1/machines`)).status(), `${SECURE} the old session is still live`).toBe(401);
+  expect((await context.request.get(`${D}/v1/machines`)).status(), 'the old session is still live').toBe(401);
 });
 
 test('a failed clear stays pending; signing in again stays signed in, and the clear is retried', async ({ page, context }) => {
@@ -134,14 +134,14 @@ test('a failed clear stays pending; signing in again stays signed in, and the cl
   // As if the first retry's 30 s wait had passed.
   await page.evaluate(() => localStorage.removeItem('lem.clear-backoff.v1'));
   await page.goto(`${D}/auth/login?as=u1&return_to=%2F`);
-  await expect(accountMenu(page), `${SECURE} the new session was signed out`).toBeVisible();
+  await expect(accountMenu(page), 'the new session was signed out').toBeVisible();
   await expect.poll(() => page.evaluate(() => localStorage.getItem('lem.clear-pending.v1')), { timeout: 15_000 }).toBeNull();
   await page.waitForTimeout(1000);
-  await expect(accountMenu(page), `${SECURE} the new session was signed out`).toBeVisible();
-  expect((await cpState()).logouts.length, `${SECURE} a pending clear sent a logout`).toBe(logouts);
+  await expect(accountMenu(page), 'the new session was signed out').toBeVisible();
+  expect((await cpState()).logouts.length, 'a pending clear sent a logout').toBe(logouts);
   expect((await context.request.get(`${D}/v1/machines`, { headers: { 'Lem-User': U1 } })).status()).toBe(200);
   const p = await probe(context, RES.a1);
-  expect((await storageOf(p)).local, SECURE).not.toContain('canary-b2');
+  expect((await storageOf(p)).local).not.toContain('canary-b2');
 });
 
 test('the clear frame obeys only D: another app cannot make it clear', async ({ page, context }) => {
@@ -166,7 +166,7 @@ test('the clear frame obeys only D: another app cannot make it clear', async ({ 
   }, a1o);
   await page.waitForTimeout(1500);
   const p = await probe(context, RES.a1);
-  expect((await storageOf(p)).local, `${SECURE} another app made A1 clear`).toContain('canary-clr');
+  expect((await storageOf(p)).local, 'another app made A1 clear').toContain('canary-clr');
   // The same message from D does clear: the frame was listening.
   await page.evaluate((o) => (window as Window & { rtclear?: Window }).rtclear?.postMessage({ v: 1, t: 'clear' }, o), a1o);
   await expect.poll(async () => (await storageOf(p)).local, { timeout: 10_000 }).not.toContain('canary-clr');
@@ -179,9 +179,9 @@ test('a bookmarked sign-in while a logout is pending keeps the new session', asy
   await expect(page.getByText('Signing out has not reached Lem yet')).toBeVisible({ timeout: 10_000 });
   // Not through the Sign in button: straight to /auth/login, a new session.
   await page.goto(`${D}/auth/login?as=u1&return_to=%2F`);
-  await expect(accountMenu(page), `${SECURE} the pending logout ended the new session`).toBeVisible();
+  await expect(accountMenu(page), 'the pending logout ended the new session').toBeVisible();
   await page.waitForTimeout(500);
-  expect((await context.request.get(`${D}/v1/machines`, { headers: { 'Lem-User': U1 } })).status(), `${SECURE} the new session was revoked`).toBe(200);
+  expect((await context.request.get(`${D}/v1/machines`, { headers: { 'Lem-User': U1 } })).status(), 'the new session was revoked').toBe(200);
   expect(await page.evaluate(() => localStorage.getItem('lem.logout-pending.v1'))).toBeNull();
 });
 
@@ -191,11 +191,11 @@ test('a logout refused with a final 4xx is given up with a message, not a perman
   await signOut(page);
   await expect(page.getByRole('link', { name: 'Sign in' })).toBeVisible({ timeout: 10_000 });
   await expect
-    .poll(() => page.evaluate(() => localStorage.getItem('lem.logout-pending.v1')), { message: `${SECURE} the marker stays for good` })
+    .poll(() => page.evaluate(() => localStorage.getItem('lem.logout-pending.v1')), { message: 'the marker stays for good' })
     .toBeNull();
   await expect(page.getByText('Lem did not confirm the sign-out (HTTP 404')).toBeVisible();
   await page.reload();
-  await expect(accountMenu(page), `${SECURE} the dashboard stays signed out`).toBeVisible();
+  await expect(accountMenu(page), 'the dashboard stays signed out').toBeVisible();
 });
 
 test('an origin that cannot clear does not hold up the dashboard', async ({ page }) => {
@@ -208,7 +208,7 @@ test('an origin that cannot clear does not hold up the dashboard', async ({ page
     // Due again now, and still failing.
     await page.evaluate(() => localStorage.removeItem('lem.clear-backoff.v1'));
     await page.goto(`${D}/auth/login?as=u1&return_to=%2F`);
-    await expect(accountMenu(page), `${SECURE} the dashboard waited on a clear`).toBeVisible({ timeout: 2500 });
+    await expect(accountMenu(page), 'the dashboard waited on a clear').toBeVisible({ timeout: 2500 });
   } finally {
     await setGlobalHooks([]);
   }
@@ -238,15 +238,15 @@ test('a clear that could not delete everything reports failure, and stays pendin
   await expect(page.getByRole('link', { name: 'Sign in' })).toBeVisible({ timeout: 15_000 });
   await page.waitForTimeout(1000);
   expect((await storageOf(p)).idb, 'the deletion was blocked').toContain('canary-held');
-  expect(await page.evaluate(() => localStorage.getItem('lem.clear-pending.v1')), `${SECURE} an origin not cleared was reported cleared`).not.toBeNull();
+  expect(await page.evaluate(() => localStorage.getItem('lem.clear-pending.v1')), 'an origin not cleared was reported cleared').not.toBeNull();
   const told = page.getByText('is still in this browser');
-  await expect(told, `${SECURE} data was left behind and the user was not told`).toBeVisible();
+  await expect(told, 'data was left behind and the user was not told').toBeVisible();
   // Released, the signed-out page finishes it while it stays open: no reload.
   await p.evaluate(() => (window as unknown as { held: IDBDatabase }).held.close());
   await expect
     .poll(() => page.evaluate(() => localStorage.getItem('lem.clear-pending.v1')), {
       timeout: 15_000,
-      message: `${SECURE} the signed-out page did not finish clearing`,
+      message: 'the signed-out page did not finish clearing',
     })
     .toBeNull();
   expect((await storageOf(p)).idb).not.toContain('canary-held');
@@ -279,7 +279,7 @@ test('a signed-out page does not clear while another tab has frames open', async
     if (new URL(r.url()).pathname === '/__bb/clear') clears.push(r.url());
   });
   await page.waitForTimeout(25_000);
-  expect(clears, `${SECURE} a signed-out tab cleared while another tab had frames`).toEqual([]);
+  expect(clears, 'a signed-out tab cleared while another tab had frames').toEqual([]);
   expect(await page.evaluate(() => localStorage.getItem('lem.clear-pending.v1'))).not.toBeNull();
   await t3.close();
   await expect
@@ -308,14 +308,14 @@ test('a signed-out page picks up what another tab left pending, and clears it', 
     await expect.poll(() => t3.evaluate(() => localStorage.getItem('lem.clear-pending.v1')), { timeout: 15_000 }).not.toBeNull();
     await expect(t3.getByRole('link', { name: 'Sign in' })).toBeVisible({ timeout: 15_000 });
     await t3.close();
-    await expect(told, `${SECURE} data was left behind and this page did not say so`).toBeVisible();
+    await expect(told, 'data was left behind and this page did not say so').toBeVisible();
   } finally {
     await setGlobalHooks([]);
   }
   await expect
     .poll(() => page.evaluate(() => localStorage.getItem('lem.clear-pending.v1')), {
       timeout: 30_000,
-      message: `${SECURE} this signed-out page said it keeps removing the data, and did not`,
+      message: 'this signed-out page said it keeps removing the data, and did not',
     })
     .toBeNull();
   expect((await storageOf(await probe(context, RES.a1))).local).not.toContain('canary-kick');
@@ -364,11 +364,11 @@ test('sign-out while an app open waits for lem-frames: the open gives up, the da
         { timeout: 15_000, message: 'lem-frames never settled' },
       )
       .toBe(0);
-    expect((await keys())[0], `${SECURE} an origin was recorded after sign-out moved them to pending`).toBeNull();
+    expect((await keys())[0], 'an origin was recorded after sign-out moved them to pending').toBeNull();
     const held = await storageOf(await probe(context, RES.a2));
     expect(held.local, 'precondition: the refused clear left A2 data').toContain('canary-race');
-    expect((await keys())[2], `${SECURE} A2 holds data and nothing is pending`).not.toBeNull();
-    await expect(page.getByText('is still in this browser'), `${SECURE} A2 holds data and the user was not told`).toBeVisible();
+    expect((await keys())[2], 'A2 holds data and nothing is pending').not.toBeNull();
+    await expect(page.getByText('is still in this browser'), 'A2 holds data and the user was not told').toBeVisible();
   } finally {
     await setGlobalHooks([]);
   }
@@ -396,9 +396,9 @@ test('sign-out waits for a busy tab to tear down, then the app origin holds noth
   // the sign-out's own clear did it.
   expect(
     await t1.evaluate((k) => k.map((x) => localStorage.getItem(x)), KEYS_ALL),
-    `${SECURE} the sign-out's own clear left the app origin pending`,
+    "the sign-out's own clear left the app origin pending",
   ).toEqual([null, null, null]);
   const p = await probe(context, RES.a1);
-  await expect.poll(() => storageOf(p), { timeout: 5000, message: `${SECURE} A1 still holds data` }).toEqual(empty);
-  await expect(t2.getByRole('link', { name: 'Sign in' }), `${SECURE} T2 was not torn down`).toBeVisible();
+  await expect.poll(() => storageOf(p), { timeout: 5000, message: 'A1 still holds data' }).toEqual(empty);
+  await expect(t2.getByRole('link', { name: 'Sign in' }), 'the second tab was not torn down').toBeVisible();
 });

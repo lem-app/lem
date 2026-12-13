@@ -89,7 +89,7 @@ describe('StillLoading', () => {
     expect(screen.queryByTestId('still-loading')).not.toBeNull();
   });
 
-  it('[secure] Reload only on a click: the hint flapping presses nothing', () => {
+  it('Reload only on a click: the hint flapping presses nothing', () => {
     const f = fakeConn({ content: 'failed' });
     render(<StillLoading conn={f.conn} label="grafana" />);
     for (let i = 0; i < 20; i++) {
@@ -102,7 +102,7 @@ describe('StillLoading', () => {
     expect(f.reloadFrame).toHaveBeenCalledTimes(1);
   });
 
-  it("[secure] a press within ARM_MS of the hint appearing does nothing: a forged failed cannot put Reload under the user's click", () => {
+  it("a press within ARM_MS of the hint appearing does nothing: a forged failed cannot put Reload under the user's click", () => {
     const f = fakeConn({ content: 'loaded' });
     render(<StillLoading conn={f.conn} label="grafana" />);
     // Forged at the moment the user clicks inside the app.

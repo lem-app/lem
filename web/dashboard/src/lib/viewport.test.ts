@@ -405,7 +405,7 @@ describe('watchPress: what another device may not change under a pointer', () =>
     expect(seen, 'the hold ended between the lift and its click').toEqual([true]);
   };
 
-  it('[secure] nothing is let through between a lift and its click, however late the click; the task after it, it is', () => {
+  it('nothing is let through between a lift and its click, however late the click; the task after it, it is', () => {
     lifted();
     tick(RELEASE_CLICK_MS - 1);
     expect(seen).toEqual([true]);
@@ -439,7 +439,7 @@ describe('watchPress: what another device may not change under a pointer', () =>
     expect(seen).toEqual([true, false, true, false]);
   });
 
-  it("[secure] a pen's hover between its lift and its click ends nothing", () => {
+  it("a pen's hover between its lift and its click ends nothing", () => {
     lifted();
     ev('pointermove');
     tick(0);
@@ -449,7 +449,7 @@ describe('watchPress: what another device may not change under a pointer', () =>
     expect(seen).toEqual([true, false]);
   });
 
-  it("[secure] a give at the lift (tapGive: the keys into a frame, the window's blur) ends nothing before the click", () => {
+  it("a give at the lift (tapGive: the keys into a frame, the window's blur) ends nothing before the click", () => {
     ev('pointerdown', 1);
     ev('pointerup');
     // giveTab's host.focus() in the pointerup's task: the top window blurs.
@@ -465,7 +465,7 @@ describe('watchPress: what another device may not change under a pointer', () =>
     expect(seen).toEqual([true, false, true, false]);
   });
 
-  it('[secure] two fingers: the first lift waits for nothing while the second is down; its bound ends nothing', () => {
+  it('two fingers: the first lift waits for nothing while the second is down; its bound ends nothing', () => {
     ev('pointerdown', 1, 1);
     ev('pointerdown', 1, 2);
     ev('pointerup', 0, 1);

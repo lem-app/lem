@@ -35,7 +35,7 @@ describe('track', () => {
     return g;
   };
 
-  it('[secure] follows its own pointer only: another pointer’s moves and release change nothing', () => {
+  it('follows its own pointer only: another pointer’s moves and release change nothing', () => {
     const g = start(1);
     window.dispatchEvent(ptr('pointermove', 2));
     window.dispatchEvent(ptr('pointerup', 2));
@@ -49,7 +49,7 @@ describe('track', () => {
     expect(g.end.mock.calls[0]?.[0]).toBe(true);
   });
 
-  it('[secure] the handle losing the pointer (unmounted mid-press) gives the gesture up: nothing applied, once', () => {
+  it('the handle losing the pointer (unmounted mid-press) gives the gesture up: nothing applied, once', () => {
     const g = start(1);
     window.dispatchEvent(ptr('lostpointercapture', 2));
     expect(g.end).not.toHaveBeenCalled();
@@ -76,7 +76,7 @@ describe('track', () => {
 });
 
 describe('one gesture at a time', () => {
-  it('[secure] a second gesture gives up the first before its own press: the phase and the hold stay its own', () => {
+  it('a second gesture gives up the first before its own press: the phase and the hold stay its own', () => {
     let holds = 0;
     const hold = (on: boolean) => {
       holds += on ? 1 : -1;
@@ -106,7 +106,7 @@ describe('startsGesture', () => {
 
 describe('mayGiveBack', () => {
   const ok = { had: 't1', shown: ['t1', 't2'], ended: false, markThen: 3, markNow: 3 };
-  it('[secure] the keys go back only to a frame still shown, with access, and no change of no act of the user’s meanwhile', () => {
+  it('the keys go back only to a frame still shown, with access, and no change of no act of the user’s meanwhile', () => {
     expect(mayGiveBack(ok)).toBe(true);
     expect(mayGiveBack({ ...ok, had: null })).toBe(false);
     expect(mayGiveBack({ ...ok, shown: ['t2'] })).toBe(false);

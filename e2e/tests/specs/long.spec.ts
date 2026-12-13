@@ -13,12 +13,11 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// O-18 and O-19 through the real engine's HTTP handler:
-// long-lived and large responses on one connection, and a tab closed in
-// the middle of one. O-18 is a Chromium and Firefox row; its durations are
-// the row's own (10 minutes, 2 GB), over the direct path (the relay's
-// max-bps would make 2 GB take half an hour; the relay's transfers are the
-// baseline's).
+// Through the real engine's HTTP handler: long-lived and large responses on
+// one connection, and a tab closed in the middle of one. The first runs on
+// Chromium and Firefox, 10 minutes and 2 GB over the direct path (the
+// relay's max-bps would make 2 GB take half an hour; the relay's transfers
+// are the baseline's).
 //
 // The 10 minutes run with E2E_FULL=1 (pushes to the trunk). Otherwise the
 // stream runs 90 s: past the 60 s idle timeouts of the paths it crosses, and
@@ -31,10 +30,10 @@ import { FULL, contentFrame, download, machineId, open, connectApp, pressChrome,
 const SEED = 0x0181;
 const TICKS = FULL ? 600 : 90;
 
-test('O-18: a long SSE stream (10 minutes with E2E_FULL=1) and a 2 GB download, at once, through the real engine', async ({ page, browserName }) => {
-  test.skip(browserName === 'webkit', 'O-18 is a Chromium and Firefox row');
+test('a long SSE stream (10 minutes with E2E_FULL=1) and a 2 GB download, at once, through the real engine', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', 'Chromium and Firefox only');
   test.setTimeout(20 * 60_000);
-  test.info().annotations.push({ type: 'O-18 stream', description: `${TICKS} s${FULL ? '' : ' (short run: E2E_FULL=1 for 600 s)'}` });
+  test.info().annotations.push({ type: 'stream', description: `${TICKS} s${FULL ? '' : ' (short run: E2E_FULL=1 for 600 s)'}` });
   await signIn(page);
   const app = await connectApp(page, await machineId(page, 'b'));
   await open(page, app);
@@ -45,7 +44,7 @@ test('O-18: a long SSE stream (10 minutes with E2E_FULL=1) and a 2 GB download, 
     sseUntil(f, TICKS),
     (async () => {
       const r = await download(f, 2048, SEED);
-      console.log(`O-18: 2 GB in ${Math.round((Date.now() - t0) / 1000)} s`);
+      console.log(`2 GB in ${Math.round((Date.now() - t0) / 1000)} s`);
       return r;
     })(),
   ]);
@@ -54,10 +53,10 @@ test('O-18: a long SSE stream (10 minutes with E2E_FULL=1) and a 2 GB download, 
   expect(sse).toBe(`tick ${TICKS}`);
   // The connection is still the one it was, and still serves.
   await expect(tab(page, app)).toHaveAttribute('data-status', 'open');
-  expect(await f.evaluate(async () => (await fetch('/whoami?after-o18')).status)).toBe(200);
+  expect(await f.evaluate(async () => (await fetch('/whoami?after-stream')).status)).toBe(200);
 });
 
-test('O-19: two tabs on one app; one closed mid-download, the other carries on', async ({ context }) => {
+test('two tabs on one app; one closed mid-download, the other carries on', async ({ context }) => {
   test.setTimeout(10 * 60_000);
   const t1 = await context.newPage();
   await signIn(t1);
@@ -90,7 +89,7 @@ test('O-19: two tabs on one app; one closed mid-download, the other carries on',
   expect(r1.bytes, 'tab 1 lost its download when tab 2 closed').toBe(300 * 1024 * 1024);
   expect(r1.firstBad).toBe(-1);
   await expect(tab(t1, app)).toHaveAttribute('data-status', 'open');
-  expect(await f1.evaluate(async () => (await fetch('/whoami?after-o19')).status)).toBe(200);
+  expect(await f1.evaluate(async () => (await fetch('/whoami?after-close')).status)).toBe(200);
   // And it can do it again: nothing of tab 2's streams holds the engine's side.
   expect((await download(f1, 50, SEED + 3)).firstBad).toBe(-1);
 });

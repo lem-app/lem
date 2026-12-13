@@ -320,7 +320,7 @@
     {
       "host": "rsm3vct53mexzblbhcgon.u.lem.test.evil.test",
       "ok": false,
-      "note": "the suffix must end the host (O-20)"
+      "note": "the suffix must end the host"
     },
     {
       "host": "x.rsm3vct53mexzblbhcgon.u.lem.test",

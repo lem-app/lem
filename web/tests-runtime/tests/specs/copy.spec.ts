@@ -25,7 +25,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, RES, SECURE, activateFrame, go, hostLog, open, pressChrome, resourceFrame, signIn } from '../lib/rt.ts';
+import { D, RES, activateFrame, go, hostLog, open, pressChrome, resourceFrame, signIn } from '../lib/rt.ts';
 
 interface Spy {
   writes: { text: string; ok: boolean | null }[];
@@ -133,7 +133,7 @@ async function landed(f: Frame, text: string, browserName: string): Promise<void
   const ok = (await spied(f)).writes.find((w) => w.text === text)?.ok;
   test.info().annotations.push({ type: `program-copy-${browserName}`, description: ok ? 'written' : 'refused by the browser: offered' });
   if (ok) {
-    await expect(note(f), `${SECURE} a program wrote the clipboard without a word`).toHaveText(COPIED);
+    await expect(note(f), 'a program wrote the clipboard without a word').toHaveText(COPIED);
     return;
   }
   const offer = f.locator('.lem-copy-offer');
@@ -150,13 +150,13 @@ test.beforeEach(({ page, browserName, context }) =>
   ]),
 );
 
-test('[secure] without the machine allowed a program writes nothing, and the dashboard asks; Not now drops it and asks no more', async ({ page, browserName }) => {
+test('without the machine allowed a program writes nothing, and the dashboard asks; Not now drops it and asks no more', async ({ page, browserName }) => {
   await signIn(page);
   const f = await shell(page);
   await run(page, f, 'copy', 'copy done');
-  await expect(ask(page), `${SECURE} the dashboard did not ask (the machine allowed itself)`).toContainText('A program in this terminal wants to copy to your clipboard.');
+  await expect(ask(page), 'the dashboard did not ask (the machine allowed itself)').toContainText('A program in this terminal wants to copy to your clipboard.');
   if (browserName === 'chromium') await ask(page).screenshot({ path: './results/screens/program-copy-ask.png' });
-  expect((await spied(f)).writes, `${SECURE} a program wrote without the machine allowed`).toEqual([]);
+  expect((await spied(f)).writes, 'a program wrote without the machine allowed').toEqual([]);
   await ask(page).getByRole('button', { name: 'Not now' }).click();
   await expect(ask(page)).toBeHidden();
   await activateFrame(page, f);
@@ -190,13 +190,13 @@ async function lastSyn(t0: number): Promise<Record<string, unknown> | undefined>
   return (await hostLog('syn')).filter((l) => l.at >= t0 && l.type === 'terminal' && l.resource === RES.termA.id).at(-1);
 }
 
-test('[secure] program copy Off: the terminal SYN declines copies, so the engine watches nothing for this browser; Ask first takes them again', async ({ page }) => {
+test('program copy Off: the terminal SYN declines copies, so the engine watches nothing for this browser; Ask first takes them again', async ({ page }) => {
   await signIn(page);
   let t0 = Date.now();
   await shell(page);
   const first = await lastSyn(t0);
   expect(first, 'no terminal SYN').toBeDefined();
-  expect(first, `${SECURE} Ask first declined copies: the first copy could never ask`).not.toHaveProperty('copy');
+  expect(first, 'Ask first declined copies: the first copy could never ask').not.toHaveProperty('copy');
   await go(page, `/machines/${RES.termA.machine}`);
   const setting = page.getByRole('region', { name: 'Program copy' });
   await setting.getByRole('button', { name: 'Off', exact: true }).click();
@@ -206,13 +206,13 @@ test('[secure] program copy Off: the terminal SYN declines copies, so the engine
   await open(page, RES.termA);
   const f = await resourceFrame(page, RES.termA);
   await expect(f.locator('.lem-test-rows')).toContainText('$');
-  await expect.poll(async () => (await lastSyn(t0))?.copy, { message: `${SECURE} the SYN after Off did not decline copies` }).toBe(false);
+  await expect.poll(async () => (await lastSyn(t0))?.copy, { message: 'the SYN after Off did not decline copies' }).toBe(false);
   // An engine that ignored it (v0.1.4) and sent a copy anyway: no question, no write.
   await activateFrame(page, f);
   await f.locator('.xterm').click();
   await run(page, f, 'copy', 'copy done');
-  await expect(ask(page), `${SECURE} Off still asked`).toBeHidden();
-  expect((await spied(f)).writes, `${SECURE} Off still wrote`).toEqual([]);
+  await expect(ask(page), 'Off still asked').toBeHidden();
+  expect((await spied(f)).writes, 'Off still wrote').toEqual([]);
   await go(page, `/machines/${RES.termA.machine}`);
   await page.getByRole('region', { name: 'Program copy' }).getByRole('button', { name: 'Ask first' }).click();
   t0 = Date.now();
@@ -248,20 +248,20 @@ test('Allow for this machine writes the copy that asked; later copies write at o
   await expect(ask(page)).toBeHidden();
 });
 
-test('[secure] the note shows for every write a program makes', async ({ page, browserName }) => {
+test('the note shows for every write a program makes', async ({ page, browserName }) => {
   test.skip(browserName !== 'chromium', 'the writes land without a tap on Chromium only');
   const f = await allowed(page);
   for (let i = 0; i < 2; i++) {
     await run(page, f, 'copy', 'copy done');
     await expect.poll(async () => (await spied(f)).writes.length).toBe(i + 1);
-    await expect(note(f), `${SECURE} write ${i + 1} said nothing`).toHaveText(COPIED);
+    await expect(note(f), `write ${i + 1} said nothing`).toHaveText(COPIED);
     await f.evaluate(() => {
       (document.querySelector('.lem-note') as HTMLElement).hidden = true;
     });
   }
 });
 
-test('[secure] allowed, but long after the user\'s last input there: a later write is dropped, whatever scripts dispatch', async ({ page }) => {
+test('allowed, but long after the user\'s last input there: a later write is dropped, whatever scripts dispatch', async ({ page }) => {
   const f = await allowed(page);
   await run(page, f, 'copylater', '$');
   // Script-made input (isTrusted false) is not the user's: it opens no window.
@@ -279,11 +279,11 @@ test('[secure] allowed, but long after the user\'s last input there: a later wri
     clearInterval(fake);
   }
   await page.waitForTimeout(300);
-  expect((await spied(f)).writes, `${SECURE} a write long after the user's input went through`).toEqual([]);
+  expect((await spied(f)).writes, "a write long after the user's input went through").toEqual([]);
   await expect(note(f)).toBeHidden();
 });
 
-test('[secure] allowed, but the frame no longer focused: dropped', async ({ page }) => {
+test('allowed, but the frame no longer focused: dropped', async ({ page }) => {
   const f = await allowed(page);
   await page.keyboard.type('copysoon\r');
   // The keys go elsewhere (the dashboard) before the program's write comes.
@@ -291,35 +291,35 @@ test('[secure] allowed, but the frame no longer focused: dropped', async ({ page
   await expect(f.locator('.lem-test-rows')).toContainText('soon done', { timeout: 5000 });
   await page.waitForTimeout(300);
   expect(await f.evaluate(() => document.hasFocus())).toBe(false);
-  expect((await spied(f)).writes, `${SECURE} a write reached the clipboard from an unfocused frame`).toEqual([]);
+  expect((await spied(f)).writes, 'a write reached the clipboard from an unfocused frame').toEqual([]);
 });
 
-test('[secure] a query (a read) is never answered, and the frame reads nothing', async ({ page }) => {
+test('a query (a read) is never answered, and the frame reads nothing', async ({ page }) => {
   const f = await allowed(page);
   const t0 = Date.now();
   await run(page, f, 'copyquery', 'query done');
   await page.waitForTimeout(500);
-  expect(await typedSince(t0), `${SECURE} the frame answered an OSC 52 query`).toBe('copyquery\r');
-  expect((await spied(f)).reads, `${SECURE} the frame read the clipboard`).toBe(0);
+  expect(await typedSince(t0), 'the frame answered an OSC 52 query').toBe('copyquery\r');
+  expect((await spied(f)).reads, 'the frame read the clipboard').toBe(0);
   expect((await spied(f)).writes).toEqual([]);
 });
 
-test('[secure] malformed and oversize writes are dropped (oversize with a word); escapes are removed', async ({ page, browserName }) => {
+test('malformed and oversize writes are dropped (oversize with a word); escapes are removed', async ({ page, browserName }) => {
   const f = await allowed(page);
   await run(page, f, 'copybad', 'bad done');
   await run(page, f, 'copybig', 'big done');
-  await expect(note(f), `${SECURE} an oversize write was not refused with a word`).toHaveText('A program tried to copy more than 100 KB: nothing was copied.');
-  expect((await spied(f)).writes, `${SECURE} a malformed or oversize write went through`).toEqual([]);
+  await expect(note(f), 'an oversize write was not refused with a word').toHaveText('A program tried to copy more than 100 KB: nothing was copied.');
+  expect((await spied(f)).writes, 'a malformed or oversize write went through').toEqual([]);
   await run(page, f, 'copyesc', 'esc done');
   // ESC, BEL, the 8-bit CSI and a bidi override gone; CR as LF.
   const clean = 'echo hi[201~; rm -rf ~\n';
   await expect
-    .poll(async () => (await spied(f)).writes.map((w) => w.text), { message: `${SECURE} a write kept a control or a bidi override` })
+    .poll(async () => (await spied(f)).writes.map((w) => w.text), { message: 'a write kept a control or a bidi override' })
     .toEqual([clean]);
   if (browserName === 'chromium') await landed(f, clean, browserName);
 });
 
-test('[secure] allowed, but the frame hidden (focused still): dropped', async ({ page }) => {
+test('allowed, but the frame hidden (focused still): dropped', async ({ page }) => {
   const f = await allowed(page);
   // As a backgrounded tab reads, while the focus stays (what a script cannot
   // otherwise arrange): the check on its own.
@@ -328,10 +328,10 @@ test('[secure] allowed, but the frame hidden (focused still): dropped', async ({
   await expect(f.locator('.lem-test-rows')).toContainText('soon done', { timeout: 5000 });
   await page.waitForTimeout(300);
   expect(await f.evaluate(() => document.hasFocus())).toBe(true);
-  expect((await spied(f)).writes, `${SECURE} a write reached the clipboard from a hidden frame`).toEqual([]);
+  expect((await spied(f)).writes, 'a write reached the clipboard from a hidden frame').toEqual([]);
 });
 
-test('[secure] the question cannot be clicked by timing: its buttons take nothing for a moment after it appears', async ({ page }) => {
+test('the question cannot be clicked by timing: its buttons take nothing for a moment after it appears', async ({ page }) => {
   await signIn(page);
   const f = await shell(page);
   await page.keyboard.type('copy\r');
@@ -343,9 +343,9 @@ test('[secure] the question cannot be clicked by timing: its buttons take nothin
   await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
   await page.mouse.dblclick(b.x + b.width / 2, b.y + b.height / 2);
   await page.waitForTimeout(200);
-  await expect(ask(page), `${SECURE} a click on the question as it appeared answered it`).toBeVisible();
-  expect(await allows(page), `${SECURE} a timed click allowed the machine`).toEqual([]);
-  expect((await spied(f)).writes, `${SECURE} a timed click let the copy through`).toEqual([]);
+  await expect(ask(page), 'a click on the question as it appeared answered it').toBeVisible();
+  expect(await allows(page), 'a timed click allowed the machine').toEqual([]);
+  expect((await spied(f)).writes, 'a timed click let the copy through').toEqual([]);
   // "Keep clicking here": clicks on Allow's place every 300 ms, past the
   // arm's wait from the bar appearing; each starts the wait again.
   for (let i = 0; i < 8; i++) {
@@ -353,9 +353,9 @@ test('[secure] the question cannot be clicked by timing: its buttons take nothin
     await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
   }
   await page.waitForTimeout(200);
-  await expect(ask(page), `${SECURE} a click in a run of clicks answered the question`).toBeVisible();
-  expect(await allows(page), `${SECURE} a click in a run of clicks allowed the machine`).toEqual([]);
-  expect((await spied(f)).writes, `${SECURE} a click in a run of clicks let the copy through`).toEqual([]);
+  await expect(ask(page), 'a click in a run of clicks answered the question').toBeVisible();
+  expect(await allows(page), 'a click in a run of clicks allowed the machine').toEqual([]);
+  expect((await spied(f)).writes, 'a click in a run of clicks let the copy through').toEqual([]);
   // Then, a deliberate click: the answer.
   await page.waitForTimeout(900);
   await allow.click();
@@ -363,7 +363,7 @@ test('[secure] the question cannot be clicked by timing: its buttons take nothin
   await expect.poll(async () => (await spied(f)).writes.map((w) => w.text)).toEqual(['copied by a program']);
 });
 
-test('[secure] Ask first while a copy waits out the 250 ms between writes: it is not written', async ({ page, browserName }) => {
+test('Ask first while a copy waits out the 250 ms between writes: it is not written', async ({ page, browserName }) => {
   test.skip(browserName === 'firefox', 'the dashboard message is made in the frame; Firefox\'s MessageEvent takes no cross-origin parent as its source');
   const f = await allowed(page);
   const origin = new URL(page.url()).origin;
@@ -385,10 +385,10 @@ test('[secure] Ask first while a copy waits out the 250 ms between writes: it is
   await run(page, f, 'copy2', 'copy2 done');
   await expect.poll(async () => (await spied(f)).writes.slice(n).map((w) => w.text)).toEqual(['first copy']);
   await page.waitForTimeout(600);
-  expect((await spied(f)).writes.slice(n).map((w) => w.text), `${SECURE} a held copy was written after Ask first`).toEqual(['first copy']);
+  expect((await spied(f)).writes.slice(n).map((w) => w.text), 'a held copy was written after Ask first').toEqual(['first copy']);
 });
 
-test('[secure] Allow writes the copy that asked, never one that came while asking', async ({ page }) => {
+test('Allow writes the copy that asked, never one that came while asking', async ({ page }) => {
   await signIn(page);
   const f = await shell(page);
   await run(page, f, 'copy2', 'copy2 done');
@@ -397,10 +397,10 @@ test('[secure] Allow writes the copy that asked, never one that came while askin
   await ask(page).getByRole('button', { name: 'Allow for this machine' }).click();
   await expect(ask(page)).toBeHidden();
   await page.waitForTimeout(600);
-  expect((await spied(f)).writes, `${SECURE} Allow wrote a copy other than the one that asked`).toEqual([]);
+  expect((await spied(f)).writes, 'Allow wrote a copy other than the one that asked').toEqual([]);
 });
 
-test('[secure] Allow long after the ask writes nothing: the held copy has lapsed', async ({ page }) => {
+test('Allow long after the ask writes nothing: the held copy has lapsed', async ({ page }) => {
   test.setTimeout(60_000);
   await signIn(page);
   const f = await shell(page);
@@ -410,18 +410,18 @@ test('[secure] Allow long after the ask writes nothing: the held copy has lapsed
   await ask(page).getByRole('button', { name: 'Allow for this machine' }).click();
   await expect(ask(page)).toBeHidden();
   await page.waitForTimeout(600);
-  expect((await spied(f)).writes, `${SECURE} Allow wrote a copy held past its time`).toEqual([]);
+  expect((await spied(f)).writes, 'Allow wrote a copy held past its time').toEqual([]);
 });
 
-test('[secure] a burst of copies: at most one write every 250 ms, the last one wins', async ({ page }) => {
+test('a burst of copies: at most one write every 250 ms, the last one wins', async ({ page }) => {
   const f = await allowed(page);
   await page.waitForTimeout(300);
   await run(page, f, 'copyburst', 'burst done');
   await page.waitForTimeout(800);
-  expect((await spied(f)).writes.map((w) => w.text), `${SECURE} every copy of a burst was written`).toEqual(['burst-1', 'burst-5']);
+  expect((await spied(f)).writes.map((w) => w.text), 'every copy of a burst was written').toEqual(['burst-1', 'burst-5']);
 });
 
-test('[secure] the frame cannot allow itself: a copy message from anything but the dashboard is ignored', async ({ page }) => {
+test('the frame cannot allow itself: a copy message from anything but the dashboard is ignored', async ({ page }) => {
   await signIn(page);
   const f = await shell(page);
   // From the frame's own window (as a hostile page in it would), with the
@@ -431,8 +431,8 @@ test('[secure] the frame cannot allow itself: a copy message from anything but t
   await activateFrame(page, f);
   await f.locator('.xterm').click();
   await run(page, f, 'copy', 'copy done');
-  await expect(ask(page), `${SECURE} the frame was not asking: it had allowed itself`).toBeVisible();
-  expect((await spied(f)).writes, `${SECURE} the frame allowed itself`).toEqual([]);
+  await expect(ask(page), 'the frame was not asking: it had allowed itself').toBeVisible();
+  expect((await spied(f)).writes, 'the frame allowed itself').toEqual([]);
 });
 
 test('the machine page reviews and revokes: Ask first, and the next copy asks again', async ({ page, browserName }) => {

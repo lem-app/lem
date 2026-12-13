@@ -64,9 +64,8 @@ export default defineConfig({
   fullyParallel: false,
   workers: 1,
   // One retry in CI, so a single flake does not cost a 25-minute rerun; none
-  // locally. A retry never turns a flaky security assertion into a pass:
-  // lib/retry-reporter.ts fails the run when any attempt fails on a
-  // `[secure]` assertion, and lists every test that passed only on retry.
+  // locally. lib/retry-reporter.ts lists every test that passed only on
+  // retry.
   retries: process.env.CI ? 1 : 0,
   timeout: 120_000,
   expect: { timeout: 15_000 },

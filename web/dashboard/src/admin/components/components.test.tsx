@@ -112,7 +112,7 @@ describe('copyable commands', () => {
     expect(screen.getByRole('button')).toBeTruthy();
   });
 
-  it('[secure] shows the reason, and nothing to copy, when the control plane sent no command', () => {
+  it('shows the reason, and nothing to copy, when the control plane sent no command', () => {
     const { unmount } = render(<AdminCommand command="" />);
     expect(screen.getByText(NO_COMMAND)).toBeTruthy();
     expect(screen.queryByRole('button')).toBeNull();

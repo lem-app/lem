@@ -116,7 +116,7 @@ const hosts = [
     { host: `a${core}a.${SUFFIX}`, ok: false, note: '21 characters' },
     { host: `a${core.slice(0, 19)}1.${SUFFIX}`, ok: false, note: '1 is not in the alphabet' },
     { host: `a${core.slice(0, 19)}8.${SUFFIX}`, ok: false, note: '8 is not in the alphabet' },
-    { host: `r${core}.${SUFFIX}.evil.test`, ok: false, note: 'the suffix must end the host (O-20)' },
+    { host: `r${core}.${SUFFIX}.evil.test`, ok: false, note: 'the suffix must end the host' },
     { host: `x.r${core}.${SUFFIX}`, ok: false, note: 'labels are single-level' },
     { host: `r${core}.${SUFFIX}.`, ok: false, note: 'a trailing dot' },
     { host: `r${core}xu.lem.test`, ok: false, note: 'the suffix dot is literal' },

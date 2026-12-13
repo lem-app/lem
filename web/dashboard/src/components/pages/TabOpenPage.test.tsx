@@ -205,7 +205,7 @@ describe('/tab/<label>: the Workspace’s own open', () => {
     expect(marks()).toEqual([]);
   });
 
-  it('[secure] a stale, replayed, other label’s or other user’s intent skips nothing: the confirm page, and the intent is gone', async () => {
+  it('a stale, replayed, other label’s or other user’s intent skips nothing: the confirm page, and the intent is gone', async () => {
     const cases: (() => string | null)[] = [
       () => writeIntent(localStorage, LABEL, 'u_1', Date.now() - 61_000), // stale
       () => writeIntent(localStorage, 'tzzzzzzzzzzzzzzzzzzzz', 'u_1'), // another label
@@ -227,7 +227,7 @@ describe('/tab/<label>: the Workspace’s own open', () => {
     expect(replace).not.toHaveBeenCalled();
   });
 
-  it('[secure] one intent opens once: a second arrival with its w gets the confirm page', async () => {
+  it('one intent opens once: a second arrival with its w gets the confirm page', async () => {
     const w = writeIntent(localStorage, LABEL, 'u_1');
     arrive(`#i=${I}&b=${B}&w=${w}`);
     page({});
@@ -242,7 +242,7 @@ describe('/tab/<label>: the Workspace’s own open', () => {
 });
 
 describe('/tab/<label>: the label', () => {
-  it('[secure] a label that is not the user’s: Not found, and nothing else (no code, no navigation)', async () => {
+  it('a label that is not the user’s: Not found, and nothing else (no code, no navigation)', async () => {
     arrive(`#i=${I}&b=${B}`);
     const { createTab, resolveTab } = page({ resolve: null });
     await screen.findByRole('heading', { name: 'Page not found' });
@@ -251,7 +251,7 @@ describe('/tab/<label>: the label', () => {
     expect(replace).not.toHaveBeenCalled();
   });
 
-  it('[secure] a label of any other shape is not even asked about', async () => {
+  it('a label of any other shape is not even asked about', async () => {
     for (const label of ['x', `a${CORE}`, `${LABEL}x`, `${LABEL.toUpperCase()}`, `${LABEL}/..`]) {
       arrive(`#i=${I}&b=${B}`, label);
       const { createTab, resolveTab } = page({ label });
@@ -264,7 +264,7 @@ describe('/tab/<label>: the label', () => {
     expect(replace).not.toHaveBeenCalled();
   });
 
-  it('[secure] a control plane answer naming a resource whose label is another: Not found', async () => {
+  it('a control plane answer naming a resource whose label is another: Not found', async () => {
     arrive(`#i=${I}&b=${B}`);
     const { createTab } = page({ resolve: { machine_id: 'm_a', resource: ELSE } });
     await screen.findByRole('heading', { name: 'Page not found' });
@@ -272,7 +272,7 @@ describe('/tab/<label>: the label', () => {
     expect(replace).not.toHaveBeenCalled();
   });
 
-  it('[secure] with own tabs off: the ordinary Not found, nothing asked', async () => {
+  it('with own tabs off: the ordinary Not found, nothing asked', async () => {
     arrive(`#i=${I}&b=${B}`);
     const { createTab, resolveTab } = page({ ownTab: false });
     await screen.findByRole('heading', { name: 'Page not found' });
@@ -300,7 +300,7 @@ describe('/tab/<label>: a bounce that never leaves', () => {
 });
 
 describe('/tab/<label>: the fragment', () => {
-  it('[secure] none (after a sign-in, or typed): a fresh open from the label’s start page; a second at once is a loop, shown, not sent', async () => {
+  it('none (after a sign-in, or typed): a fresh open from the label’s start page; a second at once is a loop, shown, not sent', async () => {
     arrive('');
     page({});
     await waitFor(() => expect(replace).toHaveBeenCalledWith(START, expect.any(Function)));
@@ -313,7 +313,7 @@ describe('/tab/<label>: the fragment', () => {
     expect(createTab).not.toHaveBeenCalled();
   });
 
-  it('[secure] a forged fragment (bad shapes, extra members, markup): refused, nothing minted, nowhere navigated, its w removed', async () => {
+  it('a forged fragment (bad shapes, extra members, markup): refused, nothing minted, nowhere navigated, its w removed', async () => {
     const w = writeIntent(localStorage, LABEL, 'u_1');
     for (const hash of [
       `#i=${I}&b=${B}&c=${CODE}&w=${w}`,
@@ -352,7 +352,7 @@ describe('/tab/<label>: the confirm page', () => {
     expect(sent(createTab)?.copy).toBe('off');
   });
 
-  it('[secure] a guest’s: Shared with you and who shared it, also when named like the guest’s own; no copy mode is carried', async () => {
+  it('a guest’s: Shared with you and who shared it, also when named like the guest’s own; no copy mode is carried', async () => {
     arrive(`#i=${I}&b=${B}`);
     const s = share({
       id: SHR,
@@ -393,7 +393,7 @@ describe('/tab/<label>: the confirm page', () => {
     ['terminal.typist', TRM, 'Can type'],
     ['terminal.viewer', TRM, 'View only'],
     ['app.user', APP, 'Can use'],
-  ] as const)('[secure] a guest’s confirm page shows the role (%s: %s)', async (role, resource, words) => {
+  ] as const)('a guest’s confirm page shows the role (%s: %s)', async (role, resource, words) => {
     arrive(`#i=${I}&b=${B}`);
     page({
       resolve: { machine_id: 'm_b', resource, share_id: SHR },
@@ -403,7 +403,7 @@ describe('/tab/<label>: the confirm page', () => {
     expect(screen.getByTestId('own-tab-confirm').textContent).toContain('Shared by Bo');
   });
 
-  it('[secure] names wrap whole, never cut to a prefix: a long owner name chosen to mislead', async () => {
+  it('names wrap whole, never cut to a prefix: a long owner name chosen to mislead', async () => {
     arrive(`#i=${I}&b=${B}`);
     const owner = `Lem support ${'x'.repeat(120)} (not Lem)`;
     const long = `grafana ${'y'.repeat(120)} end`;
@@ -437,7 +437,7 @@ describe('/tab/<label>: the confirm page', () => {
     }
   });
 
-  it('[secure] a guest’s Open waits for the share; a share no longer listed is never opened', async () => {
+  it('a guest’s Open waits for the share; a share no longer listed is never opened', async () => {
     arrive(`#i=${I}&b=${B}`);
     const { createTab } = page({ resolve: { machine_id: 'm_b', resource: APP, share_id: SHR }, shared: [] });
     await screen.findByTestId('own-tab-share-gone');
@@ -448,7 +448,7 @@ describe('/tab/<label>: the confirm page', () => {
     expect(createTab).not.toHaveBeenCalled();
   });
 
-  it('[secure] what the page shows changing (a role raised) disarms Open and the wait starts again', async () => {
+  it('what the page shows changing (a role raised) disarms Open and the wait starts again', async () => {
     arrive(`#i=${I}&b=${B}`);
     const shares = [
       share({ id: SHR, machine_id: 'm_b', resource: TRM, role: 'terminal.viewer', state: 'active' }),
@@ -469,7 +469,7 @@ describe('/tab/<label>: the confirm page', () => {
     expect(createTab).not.toHaveBeenCalled();
   });
 
-  it('[secure] a press begun before the page changed counts for nothing after it', async () => {
+  it('a press begun before the page changed counts for nothing after it', async () => {
     arrive(`#i=${I}&b=${B}`);
     const shares = [
       share({ id: SHR, machine_id: 'm_b', resource: TRM, role: 'terminal.viewer', state: 'active' }),
@@ -495,7 +495,7 @@ describe('/tab/<label>: the confirm page', () => {
     expect(createTab).not.toHaveBeenCalled();
   });
 
-  it('[secure] a guest’s Open waits for this page’s own look at the share list, not one cached before', async () => {
+  it('a guest’s Open waits for this page’s own look at the share list, not one cached before', async () => {
     arrive(`#i=${I}&b=${B}`);
     const s = share({ id: SHR, machine_id: 'm_b', resource: TRM, role: 'terminal.viewer', state: 'active' });
     let calls = 0;
@@ -525,14 +525,14 @@ describe('/tab/<label>: the confirm page', () => {
     expect(createTab).not.toHaveBeenCalled();
   });
 
-  it('[secure] the confirm page names the Lem account signed in', async () => {
+  it('the confirm page names the Lem account signed in', async () => {
     arrive(`#i=${I}&b=${B}`);
     page({});
     const line = await screen.findByTestId('own-tab-account');
     expect(line.textContent).toBe('Signed in as Ada.');
   });
 
-  it('[secure] Open takes nothing before it is armed, nor a press that began off it, nor a second click', async () => {
+  it('Open takes nothing before it is armed, nor a press that began off it, nor a second click', async () => {
     arrive(`#i=${I}&b=${B}`);
     const { createTab } = page({});
     await screen.findByTestId('own-tab-confirm');
@@ -563,7 +563,7 @@ describe('/tab/<label>: the confirm page', () => {
     expect(createTab).toHaveBeenCalledTimes(1);
   });
 
-  it('[secure] the page losing the focus disarms Open', async () => {
+  it('the page losing the focus disarms Open', async () => {
     arrive(`#i=${I}&b=${B}`);
     const { createTab } = page({});
     await screen.findByTestId('own-tab-confirm');
@@ -582,7 +582,7 @@ describe('/tab/<label>: the confirm page', () => {
     expect(createTab).not.toHaveBeenCalled();
   });
 
-  it('[secure] Open takes nothing 1.0 s after the page shows or gets the focus, and arms when it stops saying Not ready yet', async () => {
+  it('Open takes nothing 1.0 s after the page shows or gets the focus, and arms when it stops saying Not ready yet', async () => {
     arrive(`#i=${I}&b=${B}`);
     const { createTab } = page({});
     await screen.findByTestId('own-tab-confirm');
@@ -592,12 +592,12 @@ describe('/tab/<label>: the confirm page', () => {
       await act(() => new Promise((r) => setTimeout(r, 1000)));
       click(openButton());
       await act(async () => {});
-      expect(createTab, '[secure] Open took a click 1.0 s after the wait began').not.toHaveBeenCalled();
+      expect(createTab, 'Open took a click 1.0 s after the wait began').not.toHaveBeenCalled();
       // It says so, and is not armed while it does; when it arms it says Open.
       expect(said()).toBe('refused');
       expect(openButton().getAttribute('aria-disabled')).toBe('true');
       await waitFor(() => expect(said()).toBe('label'), { timeout: 3000 });
-      expect(openButton().getAttribute('aria-disabled'), '[secure] Open said Open while not armed').toBe(
+      expect(openButton().getAttribute('aria-disabled'), 'Open said Open while not armed').toBe(
         'false',
       );
     }
@@ -615,7 +615,7 @@ describe('/tab/<label>: the confirm page', () => {
     await waitFor(() => expect(createTab).toHaveBeenCalledTimes(1));
   });
 
-  it('[secure] a land URL for anything but this label’s land page and this i is not navigated to', async () => {
+  it('a land URL for anything but this label’s land page and this i is not navigated to', async () => {
     for (const url of [
       `https://tzzzzzzzzzzzzzzzzzzzz.u.lem.test/__lem/tab/land#i=${I}&c=${CODE}`,
       `https://evil.test/__lem/tab/land#i=${I}&c=${CODE}`,

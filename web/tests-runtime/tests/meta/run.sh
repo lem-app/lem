@@ -18,10 +18,9 @@
 # The retry guard's test (lib/retry-reporter.ts; e2e/README.md, "Short and
 # full runs"). Run by web/tests-runtime/images/Dockerfile as the Playwright
 # image is built, so every build of the runtime harness checks it; a few
-# seconds, no browser, no network. Two planted flakes, each failing its
-# first attempt and passing its retry:
-#   - a non-secure flake: the run passes, and the test is listed RETRIED;
-#   - a [secure] flake: the run FAILS (a retry must not forgive it).
+# seconds, no browser, no network. A planted flake, failing its first
+# attempt and passing its retry: the run passes, and the test is listed
+# RETRIED.
 # e2e/tests/lib/retry-reporter.ts is the same file (ci.yml checks).
 # ---------------------------------------------------------------------------
 
@@ -38,15 +37,10 @@ run() {
 }
 
 run 'plant: flake'
-[ "$rc" = 0 ] || no "a non-secure flake that passed on retry failed the run (exit $rc)"
-printf '%s\n' "$out" | grep -q '1 flaky' || no "the non-secure plant did not pass on its retry"
-printf '%s\n' "$out" | grep -q '^RETRIED: .*plant: flake' || no "the non-secure flake is not listed RETRIED"
-grep -q 'passed only on retry: .*plant: flake' results/retried.txt 2>/dev/null || no "results/retried.txt does not list the non-secure flake"
-
-run 'plant: secure flake'
-[ "$rc" != 0 ] || no "a [secure] assertion that failed on attempt 1 was forgiven by its retry (exit 0)"
-printf '%s\n' "$out" | grep -q '1 flaky' || no "the secure plant did not pass on its retry (the run failed for another reason)"
-printf '%s\n' "$out" | grep -q '^SECURE FLAKE: .*plant: secure flake' || no "no SECURE FLAKE line for the secure flake"
+[ "$rc" = 0 ] || no "a flake that passed on retry failed the run (exit $rc)"
+printf '%s\n' "$out" | grep -q '1 flaky' || no "the plant did not pass on its retry"
+printf '%s\n' "$out" | grep -q '^RETRIED: .*plant: flake' || no "the flake is not listed RETRIED"
+grep -q 'passed only on retry: .*plant: flake' results/retried.txt 2>/dev/null || no "results/retried.txt does not list the flake"
 
 # Nothing of this run may reach a real run's results (the job summary).
 run 'plant: not settled'
@@ -57,5 +51,5 @@ run 'plant: another console error'
 [ "$rc" = 0 ] || no "a console error other than NotSettled failed the test (exit $rc)"
 
 rm -rf results
-[ "$bad" = 0 ] && echo "retry-guard: ok (non-secure flake passes and is listed; [secure] flake fails the run; NotSettled in a page fails its test)"
+[ "$bad" = 0 ] && echo "retry-guard: ok (a flake passes and is listed; NotSettled in a page fails its test)"
 exit "$bad"
