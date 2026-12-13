@@ -149,7 +149,7 @@ var copyPathRe = regexp.MustCompile(`^/[A-Za-z0-9/._-]+$`)
 // command's: macOS's /bin/sh (bash 3.2) running `exec cat 3<>F >F 3<&-`
 // keeps a copy of fd 3 open in cat (fd 12, to restore it after the
 // "builtin"), so cat was its own reader and never ended (the macOS
-// runner, TestSECURECopyCommandNeverWaits).
+// runner, TestCopyCommandNeverWaits).
 func copyCommand(fifo string) string {
 	return "[ -p " + fifo + " ] && exec 3<>" + fifo + " >" + fifo + " && exec 3<&- && exec cat"
 }

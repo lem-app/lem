@@ -93,7 +93,7 @@ func TestAppDiscoverRelay(t *testing.T) {
 	}
 }
 
-// SECURE: sealed is relayed on app.discover's result only: an engine that
+// sealed is relayed on app.discover's result only: an engine that
 // puts one on another operation's result has it dropped.
 func TestSealedOnlyOnAppDiscover(t *testing.T) {
 	w := discoverWorld(t, []int{wire.Version, wire.VersionSharing, wire.VersionDiscovery})
@@ -106,26 +106,26 @@ func TestSealedOnlyOnAppDiscover(t *testing.T) {
 	sealed := protocol.EncodeBase64URL(append([]byte{4}, bytes.Repeat([]byte{7}, 200)...))
 	w.ctl.Send(&wire.OperationResult{Envelope: cptest.Env(), RequestID: req.ID, Key: "op-1", State: "running", Sealed: sealed})
 	if r := cptest.Expect[wire.BrowserOperationResult](t, sig, wait); r.Key != "op-1" || r.Sealed != "" {
-		t.Fatalf("SECURE: sealed relayed on terminal.create: %+v", r)
+		t.Fatalf("sealed relayed on terminal.create: %+v", r)
 	}
 }
 
-// SECURE: an engine whose session is below version 3 (an older engine, or
+// an engine whose session is below version 3 (an older engine, or
 // sharing off, which holds the session at 1) is never sent app.discover:
 // engine_outdated, nothing reaches it. Another user is not_found exactly
 // as for an unknown machine, and a target other than the machine is
 // refused before anything is sent.
-func TestSECUREAppDiscoverRefusals(t *testing.T) {
+func TestAppDiscoverRefusals(t *testing.T) {
 	for name, proto := range map[string][]int{"v2 engine": {wire.Version, wire.VersionSharing}, "v1 engine": nil} {
 		w := discoverWorld(t, proto)
 		if r := postOp(w.b, w.m.ID, discoverDoc(t, "dk-1", w.m.ID)); r.Status != http.StatusConflict || r.Error() != "engine_outdated" {
-			t.Errorf("SECURE: %s: %d %s", name, r.Status, r.Body)
+			t.Errorf("%s: %d %s", name, r.Status, r.Body)
 		}
 		w.ctl.Quiet(200 * time.Millisecond)
 	}
 	off := setup(t) // sharing off: the session stays at 1 whatever the engine speaks
 	if r := postOp(off.b, off.m.ID, discoverDoc(t, "dk-1", off.m.ID)); r.Status != http.StatusConflict || r.Error() != "engine_outdated" {
-		t.Errorf("SECURE: sharing off: %d %s", r.Status, r.Body)
+		t.Errorf("sharing off: %d %s", r.Status, r.Body)
 	}
 
 	w := discoverWorld(t, []int{wire.Version, wire.VersionSharing, wire.VersionDiscovery})
@@ -134,24 +134,24 @@ func TestSECUREAppDiscoverRefusals(t *testing.T) {
 	theirs := postOp(bob, w.m.ID, discoverDoc(t, "dk-2", w.m.ID))
 	missing := postOp(bob, noMachine, discoverDoc(t, "dk-3", noMachine))
 	if theirs.Status != http.StatusNotFound || !bytes.Equal(theirs.Body, missing.Body) {
-		t.Errorf("SECURE: another user's app.discover: %d %s", theirs.Status, theirs.Body)
+		t.Errorf("another user's app.discover: %d %s", theirs.Status, theirs.Body)
 	}
 	other := discoverDoc(t, "dk-4", "m_01NOSUCHMACHINE0000000001")
 	if r := postOp(w.b, w.m.ID, other); r.Status < 400 {
-		t.Errorf("SECURE: app.discover for another machine's id sent: %d", r.Status)
+		t.Errorf("app.discover for another machine's id sent: %d", r.Status)
 	}
 	trmDoc := bytes.Replace(discoverDoc(t, "dk-5", w.m.ID), []byte(`{"kind":"machine","id":"`+w.m.ID+`"}`), []byte(`{"kind":"terminal","id":"`+trm+`"}`), 1)
 	if r := postOp(w.b, w.m.ID, trmDoc); r.Status < 400 {
-		t.Errorf("SECURE: app.discover on a terminal sent: %d", r.Status)
+		t.Errorf("app.discover on a terminal sent: %d", r.Status)
 	}
 	w.ctl.Quiet(300 * time.Millisecond)
 }
 
-// SECURE: a guest holding an active share on the machine (the strongest
+// a guest holding an active share on the machine (the strongest
 // role, terminal.typist) is refused app.discover with the uniform
 // not_found, as for a machine that does not exist, and nothing reaches the
-// engine. The engine refuses it too (resources.TestSECUREAppDiscoverRefused).
-func TestSECUREAppDiscoverGuestWithShare(t *testing.T) {
+// engine. The engine refuses it too (resources.TestAppDiscoverRefused).
+func TestAppDiscoverGuestWithShare(t *testing.T) {
 	h := cptest.New(t, cptest.WithFastTiming, cptest.WithSharing)
 	w := &sworld{t: t, h: h, alice: h.NewBrowser(), bob: h.NewBrowser()}
 	w.alice.Login("idp", cptest.Alice.Subject)
@@ -168,7 +168,7 @@ func TestSECUREAppDiscoverGuestWithShare(t *testing.T) {
 	theirs := postOp(w.bob, w.m.ID, discoverDoc(t, "dk-g1", w.m.ID))
 	missing := postOp(w.bob, noMachine, discoverDoc(t, "dk-g2", noMachine))
 	if theirs.Status != http.StatusNotFound || !bytes.Equal(theirs.Body, missing.Body) {
-		t.Errorf("SECURE: a guest with share %s: app.discover %d %s", s.ID, theirs.Status, theirs.Body)
+		t.Errorf("a guest with share %s: app.discover %d %s", s.ID, theirs.Status, theirs.Body)
 	}
 	w.ctl.Quiet(300 * time.Millisecond) // nothing reached the engine
 	// The control: the owner's reaches it.

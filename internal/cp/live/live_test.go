@@ -491,7 +491,7 @@ func TestSTUNOnlyReachesBothEnds(t *testing.T) {
 	}
 }
 
-// SECURE (the uniform refusal toward the browser): whatever reason the
+// The uniform refusal toward the browser: whatever reason the
 // engine gives for refusing a connection, the browser gets the same
 // connection.error, {code: "rejected"} and its cid, and the reason goes to
 // the audit only. The dashboard's "no network path" words are made from
@@ -522,7 +522,7 @@ func TestEngineRefusalIsUniformToTheBrowser(t *testing.T) {
 	}
 }
 
-// SECURE: through POST /v1/connections, every
+// through POST /v1/connections, every
 // connection of one user, on any of the user's machines, carries the same
 // relay handle, so coturn's user-quota counts the user; another user's
 // connections carry another handle, so one user's full quota leaves the
@@ -561,15 +561,15 @@ func TestTURNHandlePerUser(t *testing.T) {
 	a1, a2, a3 := handle(w.b, w.m.ID), handle(w.b, w.m.ID), handle(w.b, m2.ID)
 	b1 := handle(bob, bm.ID)
 	if a1 != a2 || a1 != a3 {
-		t.Fatalf("SECURE: alice's connections carry the handles %q, %q, %q: coturn would count each apart", a1, a2, a3)
+		t.Fatalf("alice's connections carry the handles %q, %q, %q: coturn would count each apart", a1, a2, a3)
 	}
 	if a1 == b1 {
-		t.Fatalf("SECURE: alice and bob share the handle %q: one could use up the other's relay", a1)
+		t.Fatalf("alice and bob share the handle %q: one could use up the other's relay", a1)
 	}
 	for _, h := range []string{a1, b1} {
 		if len(h) != turn.HandleLen || strings.Contains(strings.ToLower(aliceID+bobID), h) || strings.Contains(h, strings.ToLower(aliceID[2:8])) ||
 			strings.Contains(h, strings.ToLower(bobID[2:8])) {
-			t.Fatalf("SECURE: handle %q reveals a user ID (%s, %s)", h, aliceID, bobID)
+			t.Fatalf("handle %q reveals a user ID (%s, %s)", h, aliceID, bobID)
 		}
 	}
 }

@@ -140,7 +140,7 @@ if [ -n "$TMUX_RELEASE" ]; then
       echo "==> go test -race ./internal/engine/resources/internal/tmux/..."
       go test -race -count=1 "$@" ./internal/engine/resources/internal/tmux/...
       echo "==> go test -race ./internal/engine/resources/ (terminals, views, sharing)"
-      go test -race -count=1 -run "Terminal|View|S06|Guest|Typist|Share|Presence|Scroll|Follow|Copies|ProgramCopy" "$@" ./internal/engine/resources/' \
+      go test -race -count=1 -run "Terminal|View|Guest|Typist|Share|Presence|Scroll|Follow|Copies|ProgramCopy" "$@" ./internal/engine/resources/' \
     go-test "$@"
   exit 0
 fi

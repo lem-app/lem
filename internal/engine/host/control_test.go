@@ -279,7 +279,7 @@ func TestInventorySnapshots(t *testing.T) {
 	h.res.changed <- struct{}{}
 	next := h.expect(func(v any) bool { _, ok := v.(*wire.InventorySnapshot); return ok }, "second snapshot").(*wire.InventorySnapshot)
 	if d := time.Since(signalled); d > 500*time.Millisecond {
-		t.Errorf("SECURE: a change, already debounced, reached the control plane %s after it was signalled (presence)", d)
+		t.Errorf("a change, already debounced, reached the control plane %s after it was signalled (presence)", d)
 	}
 	if next.Seq != 7 || len(next.Resources) != 1 {
 		t.Fatalf("%+v", next)
@@ -327,7 +327,7 @@ func TestRefusedOriginConfigurationCloses4002(t *testing.T) {
 	select {
 	case <-s.closed:
 	case <-time.After(waitLong):
-		t.Fatal("SECURE: the session stayed open with a refused origin configuration")
+		t.Fatal("the session stayed open with a refused origin configuration")
 	}
 	if code := s.code.Load(); code != wire.CloseProtocol {
 		t.Fatalf("close code %d", code)

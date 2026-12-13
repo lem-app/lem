@@ -45,7 +45,7 @@ func meOf(t *testing.T, b *cptest.Browser) wire.MeResponse {
 func reauthRequired(t *testing.T, what string, resp *cptest.Response) {
 	t.Helper()
 	if resp.Status != http.StatusUnauthorized || resp.Error() != "reauth_required" {
-		t.Fatalf("SECURE: %s: %d %s, want 401 reauth_required", what, resp.Status, resp.Body)
+		t.Fatalf("%s: %d %s, want 401 reauth_required", what, resp.Status, resp.Body)
 	}
 }
 
@@ -73,7 +73,7 @@ func TestFreshnessWindow(t *testing.T) {
 		extra := map[string]string{"replaces_machine_id": c.MachineID, "enrollment_id": noLookup["enrollment_id"]}
 		reauthRequired(t, "replace", b.Approve("BCDFGHJK", tenant, extra))
 		if me := meOf(t, b); me.StepUpFresh {
-			t.Fatal("SECURE: me.response says fresh past the window")
+			t.Fatal("me.response says fresh past the window")
 		}
 		// A step-up makes the same session fresh again.
 		b.StepUp(cptest.Alice.Subject)
@@ -105,7 +105,7 @@ func TestFreshnessWindow(t *testing.T) {
 		}
 		reauthRequired(t, "approve with a last callback 5 minutes ahead", b.Approve("BCDFGHJK", tenant, noLookup))
 		if meOf(t, b).StepUpFresh {
-			t.Fatal("SECURE: me.response says fresh for a last callback in the future")
+			t.Fatal("me.response says fresh for a last callback in the future")
 		}
 	})
 	t.Run("a configured shorter window", func(t *testing.T) {
@@ -132,10 +132,10 @@ func TestSameIdentitySameSession(t *testing.T) {
 		h.Clock.Advance(auth.StepUpMaxAge + time.Second)
 		before := b.Jar[auth.SessionCookie]
 		if resp := b.Callback(b.Authorize(b.StartStepUp(), cptest.Bob.Subject)); resp.Status != http.StatusBadRequest {
-			t.Fatalf("SECURE: step-up as Bob: %d %s", resp.Status, resp.Body)
+			t.Fatalf("step-up as Bob: %d %s", resp.Status, resp.Body)
 		}
 		if b.Jar[auth.SessionCookie] != before {
-			t.Fatal("SECURE: a refused step-up changed the cookie")
+			t.Fatal("a refused step-up changed the cookie")
 		}
 		reauthRequired(t, "after a step-up as another subject", b.Approve("BCDFGHJK", tenant, noLookup))
 		evs, _ := h.Core.DB.AuditEvents(context.Background(), audit.StepUpFailed)
@@ -154,7 +154,7 @@ func TestSameIdentitySameSession(t *testing.T) {
 		// No further clock step: the attempt is live, so only the binding
 		// to b's session can refuse it.
 		if resp := other.Callback(other.Authorize(authURL, cptest.Alice.Subject)); resp.Status != http.StatusBadRequest {
-			t.Fatalf("SECURE: step-up delivered to another session: %d", resp.Status)
+			t.Fatalf("step-up delivered to another session: %d", resp.Status)
 		}
 		evs, _ := h.Core.DB.AuditEvents(context.Background(), audit.StepUpFailed)
 		if len(evs) != 1 || evs[0].Reason != "session" {
@@ -190,7 +190,7 @@ func TestCallbackTimeIsFreshness(t *testing.T) {
 			before := b.Jar[auth.SessionCookie]
 			b.StepUp(cptest.Alice.Subject)
 			if after := b.Jar[auth.SessionCookie]; after == before || after == "" {
-				t.Fatal("SECURE: the step-up did not rotate the cookie")
+				t.Fatal("the step-up did not rotate the cookie")
 			}
 			if got := b.Principal().Session.SID; got != sid {
 				t.Fatalf("the step-up changed the sid: %q → %q", sid, got)
@@ -198,7 +198,7 @@ func TestCallbackTimeIsFreshness(t *testing.T) {
 			old := h.NewBrowser()
 			old.Jar[auth.SessionCookie] = before
 			if st, _, _ := old.Me(); st != http.StatusUnauthorized {
-				t.Fatalf("SECURE: the pre-step-up cookie still works: %d", st)
+				t.Fatalf("the pre-step-up cookie still works: %d", st)
 			}
 			s := h.NewEngine("192.0.2.70").Start()
 			if resp := b.Approve(s.UserCode, tenant, nil); resp.Status != http.StatusNoContent {

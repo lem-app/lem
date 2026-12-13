@@ -224,7 +224,7 @@ func TestProgramDigestTellsProgramsApart(t *testing.T) {
 	a2 := startProgram(t, "django", a.port)
 	d2, k2, err := digestOf(t, a2.port)
 	if err != nil || d2 != da {
-		t.Fatalf("SECURE: the same program, restarted, is another: %v", err)
+		t.Fatalf("the same program, restarted, is another: %v", err)
 	}
 	if k2 == ka {
 		t.Fatal("a restart kept the listening socket's key: a cache would not resolve again")
@@ -236,7 +236,7 @@ func TestProgramDigestTellsProgramsApart(t *testing.T) {
 		t.Fatalf("resolve: %v", err)
 	}
 	if db == da {
-		t.Fatal("SECURE: another program on the shared port has the pinned program's digest")
+		t.Fatal("another program on the shared port has the pinned program's digest")
 	}
 }
 
@@ -261,7 +261,7 @@ func TestProgramDigestSeesTheWorkingDirectory(t *testing.T) {
 		t.Fatalf("resolve: %v", err)
 	}
 	if da == db {
-		t.Fatal("SECURE: the same command in another directory has the pinned program's digest")
+		t.Fatal("the same command in another directory has the pinned program's digest")
 	}
 	if da != dc {
 		t.Fatal("the same command in the same directory is another program")
@@ -281,7 +281,7 @@ func TestProgramDigestReusePort(t *testing.T) {
 	}
 	b := startProgramWith(t, "other", a.port, helperOpts{mode: "reuseport"})
 	if _, _, err := digestOf(t, a.port); !errors.Is(err, ErrNoProgram) {
-		t.Fatalf("SECURE: another program listening beside the pinned one: %v", err)
+		t.Fatalf("another program listening beside the pinned one: %v", err)
 	}
 	b.stop()
 	if d, _, err := digestOf(t, a.port); err != nil || d != da {
@@ -299,7 +299,7 @@ func TestProgramDigestReusePort(t *testing.T) {
 	}
 	dm, km, err := digestOf(t, m.port)
 	if err != nil {
-		t.Fatalf("SECURE (availability): a prefork master holding every socket: %v", err)
+		t.Fatalf("availability: a prefork master holding every socket: %v", err)
 	}
 	// The worker accepts every connection: the program is still the
 	// master's (darwin: so_last_pid is not moved by an accept).
@@ -338,11 +338,11 @@ func TestSocketKeyDarwinHandle(t *testing.T) {
 	}
 	reused := []Socket{{Handle: 0xabc, Gen: 8, PID: 100, EPID: 100, UID: me, Port: 1}}
 	if SocketKey(tb, a) == SocketKey(tb, reused) {
-		t.Fatal("SECURE: a socket handle reused by a new socket kept the old socket's key")
+		t.Fatal("a socket handle reused by a new socket kept the old socket's key")
 	}
 	none := []Socket{{PID: 100, EPID: 100, UID: me, Port: 1}}
 	if SocketKey(tb, none) == SocketKey(tb, none) {
-		t.Fatal("SECURE: a darwin row without a socket handle matched itself")
+		t.Fatal("a darwin row without a socket handle matched itself")
 	}
 }
 
@@ -369,12 +369,12 @@ func TestProgramDigestSocketHandle(t *testing.T) {
 	gen := []Socket{rows[0]}
 	gen[0].Gen++
 	if _, err := ProgramDigest(tb, "/proc", me, gen); !errors.Is(err, ErrNoProgram) {
-		t.Fatalf("SECURE: a socket of another generation was the row's: %v", err)
+		t.Fatalf("a socket of another generation was the row's: %v", err)
 	}
 	other := []Socket{rows[0]}
 	other[0].Handle ^= 0x10
 	if _, err := ProgramDigest(tb, "/proc", me, other); !errors.Is(err, ErrNoProgram) {
-		t.Fatalf("SECURE: another socket handle resolved: %v", err)
+		t.Fatalf("another socket handle resolved: %v", err)
 	}
 }
 
@@ -402,7 +402,7 @@ func TestProgramDigestMappedListener(t *testing.T) {
 	}
 	d, _, err := digestOf(t, uint16(sa.(*unix.SockaddrInet6).Port))
 	if err != nil {
-		t.Fatalf("SECURE (availability): a v4-mapped AF_INET6 listener: %v", err)
+		t.Fatalf("availability: a v4-mapped AF_INET6 listener: %v", err)
 	}
 	if d != programDigest(selfIdentity(t)) {
 		t.Fatal("a v4-mapped AF_INET6 listener resolved to another program than its holder")
@@ -483,12 +483,12 @@ func TestProgramDigestFailsClosed(t *testing.T) {
 	}
 	_, rows := ListenerRows(tb, netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), port(l)))
 	if _, err := ProgramDigest(tb, "/proc", me+1, rows); !errors.Is(err, ErrNoProgram) {
-		t.Fatalf("SECURE: another user's resolve: %v", err)
+		t.Fatalf("another user's resolve: %v", err)
 	}
 	if !tb.Darwin {
 		gone := []Socket{{UID: me, Inode: 1 << 62}}
 		if _, err := ProgramDigest(tb, "/proc", me, gone); !errors.Is(err, ErrNoProgram) {
-			t.Fatalf("SECURE: a socket no process holds resolved: %v", err)
+			t.Fatalf("a socket no process holds resolved: %v", err)
 		}
 	}
 }
@@ -511,7 +511,7 @@ func TestParseProcargs2(t *testing.T) {
 	// to 8 bytes, then argv[0] "" and argv[1] "a".
 	_, args, err = ParseProcargs2(build(2, "/x", 5, "\x00a\x00HOME=/x\x00SECRET=y\x00"))
 	if strings.Contains(string(args), "=") {
-		t.Fatalf("SECURE: the environment was read as arguments: %q", args)
+		t.Fatalf("the environment was read as arguments: %q", args)
 	}
 	if err != nil || string(args) != "\x00a\x00" {
 		t.Fatalf("an empty argv[0]: %q %v", args, err)
@@ -544,7 +544,7 @@ func TestGuardProgramCheck(t *testing.T) {
 	}}
 	err := dial(g, ap.String())
 	if reason(err) != ReasonProgram {
-		t.Fatalf("SECURE: a dial the program check refused: %s", reason(err))
+		t.Fatalf("a dial the program check refused: %s", reason(err))
 	}
 	if !resource.IsAppChanged(AsResourceError(err)) {
 		t.Fatalf("a program refusal maps to %v", AsResourceError(err))
@@ -572,11 +572,11 @@ func TestRefusedMethods(t *testing.T) {
 	for _, m := range []string{"CONNECT", "connect", "TRACE", "Trace", "TRACK", "track"} {
 		req, _ := http.NewRequest(m, "http://ignored.example/", nil)
 		if _, err := u.RoundTrip(req); resource.CodeOf(err) != resource.ErrInvalidArgument {
-			t.Fatalf("SECURE: %s: %v", m, err)
+			t.Fatalf("%s: %v", m, err)
 		}
 	}
 	if n := hits.Load(); n != 0 {
-		t.Fatalf("SECURE: %d refused requests reached the app", n)
+		t.Fatalf("%d refused requests reached the app", n)
 	}
 	if RefusedMethod("GET") || RefusedMethod("POST") || RefusedMethod("OPTIONS") {
 		t.Fatal("an ordinary method refused")
@@ -601,11 +601,11 @@ func TestRefusedMethodOverrides(t *testing.T) {
 		req, _ := http.NewRequest("POST", "http://ignored.example/", nil)
 		req.Header[h[0]] = []string{h[1]}
 		if _, err := u.RoundTrip(req); resource.CodeOf(err) != resource.ErrInvalidArgument {
-			t.Fatalf("SECURE: %s: %s: %v", h[0], h[1], err)
+			t.Fatalf("%s: %s: %v", h[0], h[1], err)
 		}
 	}
 	if n := hits.Load(); n != 0 {
-		t.Fatalf("SECURE: %d refused overrides reached the app", n)
+		t.Fatalf("%d refused overrides reached the app", n)
 	}
 	req, _ := http.NewRequest("POST", "http://ignored.example/", nil)
 	req.Header.Set("X-HTTP-Method-Override", "DELETE")
@@ -636,7 +636,7 @@ func TestLemHeadersStripped(t *testing.T) {
 	out := FilterRequestHeaders(in, netip.MustParseAddr("203.0.113.7"))
 	for k := range out {
 		if lemHeader(k) {
-			t.Fatalf("SECURE: %s reached the app", k)
+			t.Fatalf("%s reached the app", k)
 		}
 	}
 	if out.Get("X-App") != "v" {
@@ -647,7 +647,7 @@ func TestLemHeadersStripped(t *testing.T) {
 	get(t, u, "/", in)
 	for k := range <-got {
 		if lemHeader(k) {
-			t.Fatalf("SECURE: %s reached the app end to end", k)
+			t.Fatalf("%s reached the app end to end", k)
 		}
 	}
 }

@@ -94,8 +94,7 @@ that most often matter:
   `scripts/fork-upstream.sh map` prints) is listed, with its reason, in
   [`docs/fork/UPSTREAM.md`](./docs/fork/UPSTREAM.md) in the same commit.
 - **Security controls.** Every control has a test that fails without it: plant the attack, watch
-  the test fail, then add the control. Security assertions start with `SECURE:` (Go probe) or
-  `[secure]` (Playwright).
+  the test fail, then add the control. Security assertions in Playwright start with `[secure]`.
 - **Go:** `gofmt`, `go vet` clean.
 - **TypeScript:** `strict`, no `any` without a comment saying why, no `!` non-null assertion
   without a reason. `pnpm`, never npm or yarn. Type-check with `tsc -b`, not a bare

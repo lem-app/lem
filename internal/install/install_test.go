@@ -541,7 +541,7 @@ func TestTemplateRefusalsChangeNothing(t *testing.T) {
 // rendered by the old binary), restarts only the engine (the terminal
 // server is left alone even though tmux.conf changed), and deletes the
 // old previous only once the new version is healthy.
-func TestUpdate(t *testing.T) {
+func TestUpdateRestartsOnlyTheEngine(t *testing.T) {
 	m := installed(t, "0.1.0")
 	tmuxPID := m.Sys.PID("lem-tmux.service")
 	next := releasetest.DefaultTemplates()
@@ -858,10 +858,10 @@ func TestRollbackFloorReadsASharedState(t *testing.T) {
 	m.StateSchema(2) // 0.2.0 now holds a share
 	err := m.Installer().Update(ctx, install.UpdateOptions{Rollback: true})
 	if !errors.Is(err, install.ErrRollbackFloor) || !strings.Contains(err.Error(), "schema 2, which version 0.1.0 does not read") {
-		t.Fatalf("SECURE: a rollback across a written share to a release that cannot read it was not refused by the floor: %v", err)
+		t.Fatalf("a rollback across a written share to a release that cannot read it was not refused by the floor: %v", err)
 	}
 	if link(t, lib(m, "current")) != "0.2.0" {
-		t.Fatal("SECURE: rolled back across a written share")
+		t.Fatal("rolled back across a written share")
 	}
 	// One sharing release to another: no consent, and the rollback reads
 	// the shared state.
@@ -923,10 +923,10 @@ func TestCrashRollbackReadsASharedState(t *testing.T) {
 	}
 	err = m2.Installer().Update(ctx, install.UpdateOptions{From: m2.Release(sharing("0.2.0"))})
 	if !errors.Is(err, install.ErrRollbackFloor) {
-		t.Fatalf("SECURE: a crash rollback onto a release that cannot read the shared state: %v", err)
+		t.Fatalf("a crash rollback onto a release that cannot read the shared state: %v", err)
 	}
 	if link(t, lib(m2, "current")) != "0.2.0" {
-		t.Fatal("SECURE: rolled back onto a release that cannot read the shared state")
+		t.Fatal("rolled back onto a release that cannot read the shared state")
 	}
 	// With no share written, the same crash rolls back as before.
 	m3 := installed(t, "0.1.0")

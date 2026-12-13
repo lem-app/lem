@@ -134,10 +134,10 @@ func TestAppDiscoverOwner(t *testing.T) {
 	other, _ := ecdh.P256().GenerateKey(rand.Reader)
 	b, _ := protocol.DecodeBase64URL(o.Sealed)
 	if _, err := protocol.OpenDiscovery(other, "dk1", b); err == nil {
-		t.Fatal("SECURE: another key opened the answer")
+		t.Fatal("another key opened the answer")
 	}
 	if _, err := protocol.OpenDiscovery(k, "dk2", b); err == nil {
-		t.Fatal("SECURE: the answer opened for another operation key")
+		t.Fatal("the answer opened for another operation key")
 	}
 	// Nothing kept: no operation record, and the same key scans again.
 	if o.OpID != "" {
@@ -158,14 +158,14 @@ func TestAppDiscoverOwner(t *testing.T) {
 	}
 }
 
-// SECURE: app.discover is the owner's alone. A guest's
+// app.discover is the owner's alone. A guest's
 // grant, even one holding a share and the action, a grant for app.create
 // only, a grant for another machine and a target other than this machine
 // are all refused before anything is read; a bad reply_key is refused
 // before anything is read or dialled. The scan (e.discover) is the only
 // thing that reads a table or dials a title server: a refusal never
 // reaches it.
-func TestSECUREAppDiscoverRefused(t *testing.T) {
+func TestAppDiscoverRefused(t *testing.T) {
 	e := newEnv(t)
 	var scans atomic.Int32
 	scan := ownScan(t)
@@ -180,7 +180,7 @@ func TestSECUREAppDiscoverRefused(t *testing.T) {
 	refused := func(name string, o Outcome) {
 		t.Helper()
 		if o.State == resource.OpSucceeded || o.Sealed != "" || o.Error == nil {
-			t.Errorf("SECURE: %s: %+v %v", name, o, o.Error)
+			t.Errorf("%s: %+v %v", name, o, o.Error)
 		}
 	}
 	refused("guest", e.apply(g, "g1", resource.OpAppDiscover, machine, args))
@@ -192,11 +192,11 @@ func TestSECUREAppDiscoverRefused(t *testing.T) {
 	refused("terminal target", e.apply(e.grant(trm(tid), protocol.ActAppDiscover), "g4", resource.OpAppDiscover, trm(tid), args))
 	for i, bad := range []string{`{"reply_key":"AAAA"}`, `{}`, fmt.Sprintf(`{"reply_key":%q}`, protocol.EncodeBase64URL(append([]byte{4}, make([]byte, 64)...)))} {
 		if o := e.op(fmt.Sprintf("g5-%d", i), resource.OpAppDiscover, machine, bad); o.State == resource.OpSucceeded || o.Sealed != "" {
-			t.Errorf("SECURE: reply_key %s accepted: %+v", bad, o)
+			t.Errorf("reply_key %s accepted: %+v", bad, o)
 		}
 	}
 	if n := scans.Load(); n != 0 {
-		t.Errorf("SECURE: a refused grant or reply_key scanned %d times, want none", n)
+		t.Errorf("a refused grant or reply_key scanned %d times, want none", n)
 	}
 	// The control: a good key scans once.
 	if o := e.op("g7", resource.OpAppDiscover, machine, args); o.State != resource.OpSucceeded || scans.Load() != 1 {

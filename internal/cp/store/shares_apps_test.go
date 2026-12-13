@@ -183,7 +183,7 @@ func TestMigration16KeepsEveryShare(t *testing.T) {
 	}
 	_, after := dump(t, db.SQL(), `SELECT `+shareColsV15+` FROM shares ORDER BY id`)
 	if !reflect.DeepEqual(before, after) {
-		t.Fatalf("SECURE: migration 16 changed shares:\nbefore %v\nafter  %v", before, after)
+		t.Fatalf("migration 16 changed shares:\nbefore %v\nafter  %v", before, after)
 	}
 	if _, held := dump(t, db.SQL(), `SELECT id FROM shares WHERE held IS NOT NULL`); len(held) != 0 {
 		t.Fatalf("held after the migration: %v", held)
@@ -208,7 +208,7 @@ func TestMigration16KeepsEveryShare(t *testing.T) {
 	refused := func(name, q string, args ...any) {
 		t.Helper()
 		if _, err := db.SQL().Exec(q, args...); err == nil {
-			t.Errorf("SECURE: the table took %s", name)
+			t.Errorf("the table took %s", name)
 		}
 	}
 	active := "shr_01JDX5Q0Z8K3M4N5P6R7S80005"
@@ -269,7 +269,7 @@ func TestAppInvitationRules(t *testing.T) {
 	for name, s := range bad {
 		if _, err := w.db.CreateInvitation(ctx, s, token.HashString(token.Secret()), store.NoInvitationLimits,
 			store.From{}); !errors.Is(err, store.ErrBadShare) {
-			t.Errorf("SECURE: %s: %v", name, err)
+			t.Errorf("%s: %v", name, err)
 		}
 	}
 }
@@ -324,7 +324,7 @@ func TestShareHeld(t *testing.T) {
 	}
 	// The owner's repin: not the grantee's, not on a terminal share.
 	if _, err := w.db.Repinned(ctx, a.ID, bob, w.now, store.From{}, true); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("SECURE: the grantee repins: %v", err)
+		t.Fatalf("the grantee repins: %v", err)
 	}
 	if _, err := w.db.Repinned(ctx, term.ID, owner, w.now, store.From{}, true); !errors.Is(err, store.ErrConflict) {
 		t.Fatalf("a terminal share repinned: %v", err)
@@ -332,7 +332,7 @@ func TestShareHeld(t *testing.T) {
 	// Held again since the repin was sent: recorded, held kept.
 	if kept, err := w.db.Repinned(ctx, a.ID, owner, w.now, store.From{}, false); err != nil ||
 		kept.Held != store.HeldListenerChanged {
-		t.Fatalf("SECURE: a repin cleared a hold the engine reported after it: %+v %v", kept, err)
+		t.Fatalf("a repin cleared a hold the engine reported after it: %+v %v", kept, err)
 	}
 	rp, err := w.db.Repinned(ctx, a.ID, owner, w.now, store.From{SessionSID: "sid-1"}, true)
 	if err != nil || rp.Held != "" || rp.State != store.ShareActive {

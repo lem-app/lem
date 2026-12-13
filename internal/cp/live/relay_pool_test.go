@@ -21,8 +21,8 @@ package live_test
 // from the connection's authorisation. A hostile shared app holds the
 // credentials of its guest's connections (they reach its frame), so what
 // it can take with them, the quota of their handle and the allowance it is
-// metered to, must be the shared pool's only. Each SECURE test fails
-// without its control (the pull request that added this file lists them).
+// metered to, must be the shared pool's only. Each security test
+// fails without its control.
 
 import (
 	"context"
@@ -114,14 +114,14 @@ func poolSetup(t *testing.T, opts ...func(*cptest.Setup)) *poolWorld {
 		}
 		sort.Strings(want)
 		if !reflect.DeepEqual(a.Over, want) {
-			t.Fatalf("SECURE: the meter is told over=%v, want %v", a.Over, want)
+			t.Fatalf("the meter is told over=%v, want %v", a.Over, want)
 		}
 	}
 	w.usageOfBob = func() relayUse { return usage(t, w.bob) }
 	return w
 }
 
-// SECURE (the attack planted): Bob opens Alice's shared app
+// The attack planted: Bob opens Alice's shared app
 // once. Its frame holds the credential of his guest connection, sends it
 // out, and an outside client spends it: here, relayed bytes the meter
 // reports on its handle, up to and past the allowance (the 16 allocations
@@ -138,10 +138,10 @@ func TestRelayHarvestedSharedCredentialSparesOwn(t *testing.T) {
 		t.Fatalf("Bob's guest connection: %+v", harvested)
 	}
 	if harvested.handle == w.own {
-		t.Fatalf("SECURE: Bob's guest connection carries his own handle %s: a shared app holds his own relay quota", w.own)
+		t.Fatalf("Bob's guest connection carries his own handle %s: a shared app holds his own relay quota", w.own)
 	}
 	if harvested.handle != w.shared {
-		t.Fatalf("SECURE: Bob's guest connection carries %s, want his shared handle %s", harvested.handle, w.shared)
+		t.Fatalf("Bob's guest connection carries %s, want his shared handle %s", harvested.handle, w.shared)
 	}
 	// The outside client relays on it until the allowance is spent.
 	w.meter.tick(relay.Interval)
@@ -149,30 +149,30 @@ func TestRelayHarvestedSharedCredentialSparesOwn(t *testing.T) {
 	w.overIs(w.meter.tick(relay.Interval, relay.Use{Handle: harvested.handle, Bytes: 1}), w.shared)
 	// Bob's own machine is unaffected.
 	if m := w.bobOwnMachine("auto"); m.handle != w.own || m.note != "" || m.problem != "" {
-		t.Fatalf("SECURE: with the shared pool spent, Bob's own auto connection: %+v", m)
+		t.Fatalf("with the shared pool spent, Bob's own auto connection: %+v", m)
 	}
 	if m := w.bobOwnMachine("relay"); m.handle != w.own || m.problem != "" {
-		t.Fatalf("SECURE: with the shared pool spent, Bob's own relay-only connection: %+v", m)
+		t.Fatalf("with the shared pool spent, Bob's own relay-only connection: %+v", m)
 	}
 	u := w.usageOfBob()
 	if !u.Own || u.Used != 0 || u.Allowance != allowance || u.Shared == nil || u.Shared.Used != allowance ||
 		u.Shared.Allowance != allowance {
-		t.Fatalf("SECURE: Bob's usage %+v (shared %+v): the harvested bytes are not his shared pool's alone", u, u.Shared)
+		t.Fatalf("Bob's usage %+v (shared %+v): the harvested bytes are not his shared pool's alone", u, u.Shared)
 	}
 	// What is shared with him is direct only, through any share.
 	if m := w.bobShared(w.s2, "auto"); m.handle != "" || m.note != "exhausted" || m.problem != "" {
-		t.Fatalf("SECURE: with the shared pool spent, a guest auto connection: %+v", m)
+		t.Fatalf("with the shared pool spent, a guest auto connection: %+v", m)
 	}
 	if m := w.bobShared(w.s1, "relay"); m.problem != "relay_exhausted" {
-		t.Fatalf("SECURE: with the shared pool spent, a guest relay-only connection: %+v", m)
+		t.Fatalf("with the shared pool spent, a guest relay-only connection: %+v", m)
 	}
 	// Alice, the owner, is charged nothing for her guest's relay.
 	if a := usage(t, w.alice); a.Used != 0 || a.Shared == nil || a.Shared.Used != 0 {
-		t.Fatalf("SECURE: Alice was charged for Bob's relay: %+v %+v", a, a.Shared)
+		t.Fatalf("Alice was charged for Bob's relay: %+v %+v", a, a.Shared)
 	}
 }
 
-// SECURE: the reverse. Bob's own pool spent (by his own connections) leaves
+// the reverse. Bob's own pool spent (by his own connections) leaves
 // what is shared with him relaying, and the meter ends his own handle
 // only. Each pool's override is its own: relay_shared changes nothing of
 // the own pool, relay nothing of the shared.
@@ -187,13 +187,13 @@ func TestRelayOwnSpentSharedRelays(t *testing.T) {
 	w.meter.tick(relay.Interval)
 	w.overIs(w.meter.tick(relay.Interval, relay.Use{Handle: w.own, Bytes: allowance}, relay.Use{Handle: w.shared, Bytes: 10}), w.own)
 	if m := w.bobOwnMachine("auto"); m.handle != "" || m.note != "exhausted" {
-		t.Fatalf("SECURE: with the own pool spent, Bob's own auto connection: %+v", m)
+		t.Fatalf("with the own pool spent, Bob's own auto connection: %+v", m)
 	}
 	if m := w.bobOwnMachine("relay"); m.problem != "relay_exhausted" {
-		t.Fatalf("SECURE: with the own pool spent, Bob's own relay-only connection: %+v", m)
+		t.Fatalf("with the own pool spent, Bob's own relay-only connection: %+v", m)
 	}
 	if m := w.bobShared(w.s2, "relay"); m.handle != w.shared || m.problem != "" {
-		t.Fatalf("SECURE: with the own pool spent, Bob's guest relay-only connection: %+v", m)
+		t.Fatalf("with the own pool spent, Bob's guest relay-only connection: %+v", m)
 	}
 	// Overrides: a shared allowance below what he used ends the shared
 	// handle too; an own one above it lets his own machine relay again.
@@ -204,14 +204,14 @@ func TestRelayOwnSpentSharedRelays(t *testing.T) {
 		t.Fatalf("own pool over its override: %+v", m)
 	}
 	if m := w.bobShared(w.s2, "auto"); m.note != "exhausted" {
-		t.Fatalf("SECURE: shared pool at its override: %+v", m)
+		t.Fatalf("shared pool at its override: %+v", m)
 	}
 	if u := w.usageOfBob(); u.Allowance != 100_000_000 || u.Shared == nil || u.Shared.Allowance != 5 {
 		t.Fatalf("usage after the overrides: %+v %+v", u, u.Shared)
 	}
 }
 
-// SECURE: the client cannot choose its pool. The pool is the CP's, from the
+// the client cannot choose its pool. The pool is the CP's, from the
 // connection's authorisation: no request field names it (an unknown member
 // is refused), an own connection never carries the shared handle, a guest
 // connection never the own one, on the dashboard's path and a tab's alike,
@@ -220,20 +220,20 @@ func TestRelayOwnSpentSharedRelays(t *testing.T) {
 func TestRelayPoolIsTheCPs(t *testing.T) {
 	w := poolSetup(t, withOwnTabs)
 	if m := w.bobOwnMachine("auto"); m.handle != w.own {
-		t.Fatalf("SECURE: Bob's own connection carries %q, want his own handle", m.handle)
+		t.Fatalf("Bob's own connection carries %q, want his own handle", m.handle)
 	}
 	if m := mintedOf(t, w.alice.Connections(w.m.ID, app1, "auto")); m.handle != w.aliceOwn {
-		t.Fatalf("SECURE: Alice's connection to her own app carries %q, want her own handle", m.handle)
+		t.Fatalf("Alice's connection to her own app carries %q, want her own handle", m.handle)
 	}
 	if m := w.bobShared(w.s1, "auto"); m.handle != w.shared {
-		t.Fatalf("SECURE: Bob's guest connection carries %q, want his shared handle", m.handle)
+		t.Fatalf("Bob's guest connection carries %q, want his shared handle", m.handle)
 	}
 	// No field chooses the pool.
 	for _, k := range []string{"pool", "relay_pool", "bucket"} {
 		r := w.bob.Do(http.MethodPost, "/v1/connections", map[string]string{"user_id": w.bobID, "machine_id": w.bm.ID,
 			"resource": trm, "fp_b": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "transport": "auto", k: "shared"})
 		if r.Error() != "bad_request" {
-			t.Fatalf("SECURE: a connection request naming %s: %d %s", k, r.Status, r.Body)
+			t.Fatalf("a connection request naming %s: %d %s", k, r.Status, r.Body)
 		}
 	}
 	// A share_id that does not make the caller its grantee: nothing minted.
@@ -244,31 +244,31 @@ func TestRelayPoolIsTheCPs(t *testing.T) {
 		"Bob, no such share":              w.bob.GuestConnection(noShare, w.m.ID, app1, "auto"),
 	} {
 		if r.Status != http.StatusNotFound {
-			t.Errorf("SECURE: %s: %d %s", name, r.Status, r.Body)
+			t.Errorf("%s: %d %s", name, r.Status, r.Body)
 		}
 	}
 	if after := handles(t, w); !reflect.DeepEqual(before, after) {
-		t.Fatalf("SECURE: refused requests recorded handles: %v, then %v", before, after)
+		t.Fatalf("refused requests recorded handles: %v, then %v", before, after)
 	}
 	if _, ok := before[turn.SharedHandle(turnSecret, w.aliceID)]; ok {
-		t.Fatal("SECURE: Alice, who is no one's guest, has a shared handle")
+		t.Fatal("Alice, who is no one's guest, has a shared handle")
 	}
 	// A tab's connection: the tab session's share decides, as on the
 	// dashboard's path.
 	guest := land(t, w.h, mint(t, w.bob, w.bobID, w.m.ID, app1, w.s1.ID, ""))
 	if m := mintedOf(t, guest.connectReq("auto")); m.handle != w.shared {
-		t.Fatalf("SECURE: Bob's guest tab connection carries %q, want his shared handle", m.handle)
+		t.Fatalf("Bob's guest tab connection carries %q, want his shared handle", m.handle)
 	}
 	ownTab := land(t, w.h, mint(t, w.bob, w.bobID, w.bm.ID, trm, "", ""))
 	if m := mintedOf(t, ownTab.connectReq("auto")); m.handle != w.own {
-		t.Fatalf("SECURE: Bob's own tab connection carries %q, want his own handle", m.handle)
+		t.Fatalf("Bob's own tab connection carries %q, want his own handle", m.handle)
 	}
 	// Each handle recorded once, under its pool.
 	got := handles(t, w)
 	want := map[string]string{w.own: "own", w.shared: "shared", w.aliceOwn: "own"}
 	for h, pool := range want {
 		if got[h] != pool {
-			t.Fatalf("SECURE: handle %s recorded as %q, want %q (all: %v)", h, got[h], pool, got)
+			t.Fatalf("handle %s recorded as %q, want %q (all: %v)", h, got[h], pool, got)
 		}
 	}
 }

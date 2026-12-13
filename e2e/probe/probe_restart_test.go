@@ -93,7 +93,7 @@ func TestICERestartKeepsTheTerminal(t *testing.T) {
 			t.Logf("restarted in %s", time.Since(start).Round(10*time.Millisecond))
 			if transport == "relay" {
 				if p, err := c.Path(); err != nil || p != "relay" {
-					t.Fatalf("SECURE: a relay-only connection restarted on %q (%v)", p, err)
+					t.Fatalf("a relay-only connection restarted on %q (%v)", p, err)
 				}
 			}
 			_ = term.Type("echo again-$MARK\r")
@@ -104,7 +104,7 @@ func TestICERestartKeepsTheTerminal(t *testing.T) {
 	}
 }
 
-// SECURE: another user, and another sign-in session of the same user,
+// another user, and another sign-in session of the same user,
 // get the uniform refusal for a connection whose page's socket closed;
 // the connection's own session then takes it back.
 func TestICERestartOnlyForTheSameSession(t *testing.T) {
@@ -116,12 +116,12 @@ func TestICERestartOnlyForTheSameSession(t *testing.T) {
 	other.Login(bob)
 	var refused *RestartRefused
 	if err := c.Restart(other.Signal()); !errors.As(err, &refused) || refused.Code != "rejected" {
-		t.Fatalf("SECURE: another user's restart: %v", err)
+		t.Fatalf("another user's restart: %v", err)
 	}
 	again := NewBrowser(t, top)
 	again.Login(alice)
 	if err := c.Restart(again.Signal()); !errors.As(err, &refused) || refused.Code != "rejected" {
-		t.Fatalf("SECURE: another session's restart: %v", err)
+		t.Fatalf("another session's restart: %v", err)
 	}
 	if err := c.Restart(b.Signal()); err != nil {
 		t.Fatalf("the own session's restart: %v", err)
@@ -132,7 +132,7 @@ func TestICERestartOnlyForTheSameSession(t *testing.T) {
 	}
 }
 
-// SECURE: a connection whose page's socket closed still ends when its
+// a connection whose page's socket closed still ends when its
 // session signs out; no restart outlives the authority it came from.
 func TestICERestartOrphanEndsAtSignOut(t *testing.T) {
 	setup(t)
@@ -144,7 +144,7 @@ func TestICERestartOrphanEndsAtSignOut(t *testing.T) {
 	select {
 	case <-c.Dead():
 	case <-time.After(10 * time.Second):
-		t.Fatal("SECURE: the orphaned connection outlived sign-out by 10 s")
+		t.Fatal("the orphaned connection outlived sign-out by 10 s")
 	}
 }
 
@@ -175,7 +175,7 @@ func TestICERestartTakesOverAHalfOpenSocket(t *testing.T) {
 	}
 }
 
-// SECURE: a second live socket of the same sign-in session (a duplicated
+// a second live socket of the same sign-in session (a duplicated
 // tab, say) asking for a connection whose page still answers is refused
 // uniformly, and the page keeps its connection and its socket.
 func TestICERestartLeavesALivePageAlone(t *testing.T) {
@@ -183,13 +183,13 @@ func TestICERestartLeavesALivePageAlone(t *testing.T) {
 	b, sig, c, term, mark := restartable(t, "auto")
 	var refused *RestartRefused
 	if err := c.Restart(b.Signal()); !errors.As(err, &refused) || refused.Code != "rejected" {
-		t.Fatalf("SECURE: a twin's restart while the page answers: %v", err)
+		t.Fatalf("a twin's restart while the page answers: %v", err)
 	}
 	select {
 	case <-sig.Closed():
-		t.Fatalf("SECURE: the live page's socket was closed (%d)", sig.CloseCode())
+		t.Fatalf("the live page's socket was closed (%d)", sig.CloseCode())
 	case <-c.Dead():
-		t.Fatal("SECURE: the live page's connection ended")
+		t.Fatal("the live page's connection ended")
 	case <-time.After(time.Second):
 	}
 	_ = term.Type("echo still-$MARK\r")
@@ -198,18 +198,18 @@ func TestICERestartLeavesALivePageAlone(t *testing.T) {
 	}
 }
 
-// SECURE: a peer that never answers the restart's session.ping gets
+// a peer that never answers the restart's session.ping gets
 // no connection.established: ICE alone never reports a restart done.
 func TestICERestartNeedsThePong(t *testing.T) {
 	setup(t)
 	b, sig, c, _, _ := restartable(t, "auto")
 	orphan(sig)
 	if err := c.RestartWith(b.Signal(), RestartOpts{NoPong: true, Quiet: 5 * time.Second}); err != nil {
-		t.Fatalf("SECURE: %v", err)
+		t.Fatalf("%v", err)
 	}
 }
 
-// SECURE: a restart's answer carrying another certificate's
+// a restart's answer carrying another certificate's
 // fingerprint ends the connection on the host.
 func TestICERestartAnswerMustCarryTheCertificate(t *testing.T) {
 	setup(t)
@@ -226,13 +226,13 @@ func TestICERestartAnswerMustCarryTheCertificate(t *testing.T) {
 			t.Fatalf("closed %q", r)
 		}
 	case <-time.After(15 * time.Second):
-		t.Fatal("SECURE: a restart answer with another fingerprint did not end the connection")
+		t.Fatal("a restart answer with another fingerprint did not end the connection")
 	}
 }
 
 var fpLine = regexp.MustCompile(`a=fingerprint:sha-256 [0-9A-Fa-f:]+`)
 
-// SECURE: a guest's connection whose socket is gone ends when the
+// a guest's connection whose socket is gone ends when the
 // owner revokes the share, and no restart takes it back.
 func TestICERestartOrphanEndsWithItsShare(t *testing.T) {
 	setup(t)
@@ -268,12 +268,12 @@ func TestICERestartOrphanEndsWithItsShare(t *testing.T) {
 	select {
 	case <-gc.Dead():
 	case <-time.After(15 * time.Second):
-		t.Fatal("SECURE: the orphaned guest connection outlived the share's revocation")
+		t.Fatal("the orphaned guest connection outlived the share's revocation")
 	}
 	var refused *RestartRefused
 	if err := gc.Restart(guest.Signal()); err != nil && !errors.As(err, &refused) && !strings.Contains(err.Error(), "ended") {
 		t.Fatalf("restart after the revocation: %v", err)
 	} else if err == nil {
-		t.Fatal("SECURE: a revoked share's connection was restarted")
+		t.Fatal("a revoked share's connection was restarted")
 	}
 }

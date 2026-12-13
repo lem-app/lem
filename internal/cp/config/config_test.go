@@ -155,7 +155,7 @@ func TestGitHubEndpointOverrides(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := withFile(nil, c.file); err == nil || !strings.Contains(err.Error(), c.want) {
-				t.Fatalf("SECURE: got %v, want an error containing %q", err, c.want)
+				t.Fatalf("got %v, want an error containing %q", err, c.want)
 			}
 		})
 	}
@@ -165,17 +165,17 @@ func TestGitHubEndpointOverrides(t *testing.T) {
 		"https://www.github.com", "https://github.com.", "https://api.github.com", "https://GITHUB.COM:443/",
 		"https://github.com/login"} {
 		if _, err := withFile(nil, gh(variant, all)); err == nil {
-			t.Errorf("SECURE: a github issuer %q with endpoints elsewhere was accepted", variant)
+			t.Errorf("a github issuer %q with endpoints elsewhere was accepted", variant)
 		}
 	}
 	for _, variant := range []string{"https://www.github.com", "https://api.github.com", "https://github.com/login"} {
 		if _, err := withFile(nil, gh(variant, "")); err == nil {
-			t.Errorf("SECURE: a github issuer %q was accepted", variant)
+			t.Errorf("a github issuer %q was accepted", variant)
 		}
 	}
 	oidcAtGitHub := strings.Replace(goodFile, `"https://idp.example.org"`, `"https://github.com"`, 1)
 	if _, err := withFile(nil, oidcAtGitHub); err == nil || !strings.Contains(err.Error(), "must be exactly") {
-		t.Errorf("SECURE: an OIDC issuer at github.com: %v", err)
+		t.Errorf("an OIDC issuer at github.com: %v", err)
 	}
 	// The spellings of github.com itself, with no overrides, are github.com,
 	// stored as one exact string.
@@ -185,7 +185,7 @@ func TestGitHubEndpointOverrides(t *testing.T) {
 			t.Fatalf("%s: %v", variant, err)
 		}
 		if c.Issuers[1].URL != config.GitHubIssuer {
-			t.Errorf("SECURE: %q is stored as %q", variant, c.Issuers[1].URL)
+			t.Errorf("%q is stored as %q", variant, c.Issuers[1].URL)
 		}
 	}
 	// Validate refuses a non-canonical URL however the Config was built.
@@ -195,7 +195,7 @@ func TestGitHubEndpointOverrides(t *testing.T) {
 	}
 	c.Issuers[1].URL = "https://GitHub.com"
 	if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "not canonical") {
-		t.Errorf("SECURE: a non-canonical issuer URL validated: %v", err)
+		t.Errorf("a non-canonical issuer URL validated: %v", err)
 	}
 
 	// Accepted: github.com with no overrides, and another issuer with all three.
@@ -220,7 +220,7 @@ func TestSignUpIsRequired(t *testing.T) {
 		t.Fatal("fixture lacks signup")
 	}
 	if _, err := withFile(nil, without); err == nil || !strings.Contains(err.Error(), "signup is required") {
-		t.Fatalf("SECURE: a configuration without signup loaded: %v", err)
+		t.Fatalf("a configuration without signup loaded: %v", err)
 	}
 	for mode, want := range map[string]string{"allowlist": config.SignUpAllowlist, "open": config.SignUpOpen} {
 		c, err := withFile(nil, strings.Replace(goodFile, `"allowlist"`, `"`+mode+`"`, 1))
@@ -231,7 +231,7 @@ func TestSignUpIsRequired(t *testing.T) {
 	c, _ := withFile(nil, goodFile)
 	c.SignUp = ""
 	if err := c.Validate(); err == nil {
-		t.Fatal("SECURE: Validate accepted a configuration without signup")
+		t.Fatal("Validate accepted a configuration without signup")
 	}
 }
 
@@ -255,7 +255,7 @@ func TestDisabledWithoutSettings(t *testing.T) {
 	}
 }
 
-func TestRefused(t *testing.T) {
+func TestInvalidConfigRefused(t *testing.T) {
 	edit := func(old, new string) string {
 		if !strings.Contains(goodFile, old) {
 			t.Fatalf("fixture lacks %q", old)
@@ -308,12 +308,12 @@ func TestRefused(t *testing.T) {
 		"value negative":      {file: edit(`"signup"`, `"plans": {"free": {"shares": -1}}, "signup"`), want: "whole number"},
 		"value a boolean":     {file: edit(`"signup"`, `"plans": {"free": {"warning_page": true}}, "signup"`), want: "whole number"},
 		"value an exponent":   {file: edit(`"signup"`, `"plans": {"free": {"shares": 1e3}}, "signup"`), want: "whole number"},
-		// SECURE: a limit or a plan written twice is refused, not applied as
+		// a limit or a plan written twice is refused, not applied as
 		// whichever came last.
 		"a limit twice":       {file: edit(`"signup"`, `"plans": {"free": {"shares": 25, "shares": 1000}}, "signup"`), want: `"shares" twice`},
 		"a limit twice, case": {file: edit(`"signup"`, `"plans": {"free": {"shares": 25, "Shares": 1000}}, "signup"`), want: `"Shares" twice`},
 		"a plan twice":        {file: edit(`"signup"`, `"plans": {"free": {"shares": 1}, "free": {"shares": 2}}, "signup"`), want: `"free" twice`},
-		// SECURE: a second plans block, or one whose key differs only in
+		// a second plans block, or one whose key differs only in
 		// case, is refused, not applied as whichever came last; so is any
 		// other key written twice, at any depth.
 		"plans twice": {file: edit(`"signup"`, `"plans": {"free": {"shares": 25}}, "plans": {"free": {"shares": 1000}}, "signup"`),
@@ -429,11 +429,11 @@ func TestAdminSection(t *testing.T) {
 }
 
 // Sharing is off unless sharing.enabled or LEM_SHARING_ENABLED
-// turns it on. SECURE: it refuses to start without a plans block (with
+// turns it on. it refuses to start without a plans block (with
 // none, every user's sharing would be unlimited), naming
 // the bundle's two choices, and without an abuse mailbox for refused
 // reports to name.
-func TestSharing(t *testing.T) {
+func TestSharingNeedsPlansAndAbuseContact(t *testing.T) {
 	plans := `"plans": {"free": {"shares": 25}}, "abuse_contact": "abuse@example.test", "signup"`
 	withPlans := strings.Replace(goodFile, `"signup"`, plans, 1)
 	noContact := strings.Replace(goodFile, `"signup"`, `"plans": {"free": {"shares": 25}}, "signup"`, 1)
@@ -479,7 +479,7 @@ func TestSharing(t *testing.T) {
 func TestOwnTabsSwitch(t *testing.T) {
 	c, err := withFile(nil, goodFile)
 	if err != nil || c.OwnTabsEnabled {
-		t.Fatalf("SECURE: own tabs on by default: %+v %v", c, err)
+		t.Fatalf("own tabs on by default: %+v %v", c, err)
 	}
 	for name, tc := range map[string]struct {
 		env  map[string]string

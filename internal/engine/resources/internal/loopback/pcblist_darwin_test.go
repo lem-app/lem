@@ -540,12 +540,12 @@ func lookupUID(t *testing.T, user string) uint32 {
 	return uint32(n)
 }
 
-// SECURE (darwin): another local user
+// Darwin: another local user
 // listens on the app's port, in each shape a listener can take. The
 // kernel's table names that user, the dial is refused foreign_listener
 // before connect (the listener sees no connection), the probe reports
 // foreign_listener, and app.create refuses to pin it.
-func TestSECUREDarwinForeignListener(t *testing.T) {
+func TestDarwinForeignListener(t *testing.T) {
 	user := os.Getenv("LEM_TEST_FOREIGN_USER")
 	if user == "" {
 		requireLive(t, "LEM_TEST_FOREIGN_USER is not set")
@@ -572,26 +572,26 @@ func TestSECUREDarwinForeignListener(t *testing.T) {
 		ap := netip.AddrPortFrom(netip.MustParseAddr(x.dial), f.port)
 		tb, err := ReadTables("/proc")
 		if err != nil {
-			t.Fatalf("SECURE: no listener table, so no decision: %v", err)
+			t.Fatalf("no listener table, so no decision: %v", err)
 		}
 		if l := FindListener(tb, ap); !l.Found || l.UID != uid {
-			t.Fatalf("SECURE: %s listener of %s (uid %d), dialled as %v: table says %+v", x.host, user, uid, ap, l)
+			t.Fatalf("%s listener of %s (uid %d), dialled as %v: table says %+v", x.host, user, uid, ap, l)
 		}
 		g := Guard{Target: ap, Pin: resource.ListenerPin{UID: me}}
 		if r := reason(dial(g, ap.String())); r != ReasonForeign {
-			t.Fatalf("SECURE: dial to %v held by uid %d with pin uid %d: %s, want %s", ap, uid, me, r, ReasonForeign)
+			t.Fatalf("dial to %v held by uid %d with pin uid %d: %s, want %s", ap, uid, me, r, ReasonForeign)
 		}
 		if p := g.Probe(context.Background()); p != resource.AppForeignListener {
-			t.Fatalf("SECURE: probe of %v: %v", ap, p)
+			t.Fatalf("probe of %v: %v", ap, p)
 		}
 		none := Guard{Target: ap, Pin: resource.ListenerPin{None: true}}
 		if r := reason(dial(none, ap.String())); r != ReasonForeign {
-			t.Fatalf("SECURE: none pin, dial to %v held by uid %d: %s", ap, uid, r)
+			t.Fatalf("none pin, dial to %v held by uid %d: %s", ap, uid, r)
 		}
 		// Every guarded dial was refused before connect.
 		select {
 		case <-f.accepts:
-			t.Fatalf("SECURE: the foreign listener on %v accepted a guarded connection", ap)
+			t.Fatalf("the foreign listener on %v accepted a guarded connection", ap)
 		case <-time.After(200 * time.Millisecond):
 		}
 		// app.create's own reachability connect is unguarded by design (no
@@ -600,9 +600,9 @@ func TestSECUREDarwinForeignListener(t *testing.T) {
 		_, _, err = Choose(context.Background(), CreateRequest{Port: f.port, Addr: &addr}, me, "")
 		var re *resource.Error
 		if !errors.As(err, &re) || re.Code != resource.ErrForeignListener || re.Listener == nil || re.Listener.UID != uid {
-			t.Fatalf("SECURE: app.create on %v held by uid %d: %v", ap, uid, err)
+			t.Fatalf("app.create on %v held by uid %d: %v", ap, uid, err)
 		}
-		t.Logf("SECURE: %s listener of %s (uid %d) on port %d: pcblist_n names uid %d; guarded dial to %v refused %s with 0 accepts; probe %s; app.create refused %s (listener uid %d, user %q)",
+		t.Logf("%s listener of %s (uid %d) on port %d: pcblist_n names uid %d; guarded dial to %v refused %s with 0 accepts; probe %s; app.create refused %s (listener uid %d, user %q)",
 			x.host, user, uid, f.port, uid, ap, ReasonForeign, resource.AppForeignListener, re.Code, re.Listener.UID, re.Listener.User)
 	}
 }
@@ -637,12 +637,12 @@ func TestDarwinLiveTableIsUnprivileged(t *testing.T) {
 	}
 }
 
-// SECURE: on darwin, unlike Linux, another
+// on darwin, unlike Linux, another
 // user may join a wildcard listener that set SO_REUSEPORT (XNU's
 // in_pcbbind allows it for two wildcard binds), and the kernel then hands
 // connections to either. The table must list both PCBs, so the lookup is
 // ambiguous and the dial is refused before connect.
-func TestSECUREDarwinReusePortJoin(t *testing.T) {
+func TestDarwinReusePortJoin(t *testing.T) {
 	user := os.Getenv("LEM_TEST_FOREIGN_USER")
 	if user == "" {
 		requireLive(t, "LEM_TEST_FOREIGN_USER is not set")
@@ -674,7 +674,7 @@ func TestSECUREDarwinReusePortJoin(t *testing.T) {
 		if f == nil {
 			_ = own.Close()
 			if strings.Contains(bindErr, "address already in use") {
-				t.Logf("SECURE: the kernel refused uid %d joining uid %d's SO_REUSEPORT %s:%d: %s", uid, me, x.host, port, bindErr)
+				t.Logf("the kernel refused uid %d joining uid %d's SO_REUSEPORT %s:%d: %s", uid, me, x.host, port, bindErr)
 				continue
 			}
 			t.Fatalf("foreign SO_REUSEPORT join of %s:%d: %s", x.host, port, bindErr)
@@ -692,22 +692,22 @@ func TestSECUREDarwinReusePortJoin(t *testing.T) {
 		}
 		l := FindListener(tb, ap)
 		if !l.Found || !l.Ambiguous {
-			t.Fatalf("SECURE: %s:%d shared by uid %d and %d (rows %v), dialled as %v: %+v, want ambiguous", x.host, port, me, uid, owners, ap, l)
+			t.Fatalf("%s:%d shared by uid %d and %d (rows %v), dialled as %v: %+v, want ambiguous", x.host, port, me, uid, owners, ap, l)
 		}
 		g := Guard{Target: ap, Pin: resource.ListenerPin{UID: me}}
 		if r := reason(dial(g, ap.String())); r != ReasonForeign {
-			t.Fatalf("SECURE: dial to %v shared with uid %d: %s, want %s", ap, uid, r, ReasonForeign)
+			t.Fatalf("dial to %v shared with uid %d: %s, want %s", ap, uid, r, ReasonForeign)
 		}
 		select {
 		case <-f.accepts:
-			t.Fatalf("SECURE: the foreign listener on %v accepted a guarded connection", ap)
+			t.Fatalf("the foreign listener on %v accepted a guarded connection", ap)
 		case <-time.After(200 * time.Millisecond):
 		}
 		_ = own.Close()
 		if n := ownAccepts.Load(); n != 0 {
-			t.Fatalf("SECURE: a refused dial reached the own listener (%d accepts)", n)
+			t.Fatalf("a refused dial reached the own listener (%d accepts)", n)
 		}
-		t.Logf("SECURE: uid %d joined uid %d's SO_REUSEPORT %s:%d; pcblist_n LISTEN rows on the port: uids %v; lookup %+v; guarded dial to %v refused %s with 0 accepts",
+		t.Logf("uid %d joined uid %d's SO_REUSEPORT %s:%d; pcblist_n LISTEN rows on the port: uids %v; lookup %+v; guarded dial to %v refused %s with 0 accepts",
 			uid, me, x.host, port, owners, l, ap, ReasonForeign)
 	}
 }
@@ -776,10 +776,10 @@ func TestDarwinForeignV6OnlyBesideOwnIPv4(t *testing.T) {
 	l := FindListener(tb, ap)
 	g := Guard{Target: ap, Pin: resource.ListenerPin{UID: me}}
 	if r := reason(g.checkListener(l, ap.String())); r != ReasonForeign {
-		t.Fatalf("SECURE: %v with uid %d's [::] read as v6-only beside: %+v, %s, want %s", ap, uid, l, r, ReasonForeign)
+		t.Fatalf("%v with uid %d's [::] read as v6-only beside: %+v, %s, want %s", ap, uid, l, r, ReasonForeign)
 	}
 	if r := reason(dial(g, ap.String())); r != ReasonForeign {
-		t.Fatalf("SECURE: guarded dial to %v: %s, want %s", ap, r, ReasonForeign)
+		t.Fatalf("guarded dial to %v: %s, want %s", ap, r, ReasonForeign)
 	}
 	old := singleReading(tb, ap)
 	c, err := net.DialTimeout("tcp4", ap.String(), 2*time.Second)
@@ -800,7 +800,7 @@ func TestDarwinForeignV6OnlyBesideOwnIPv4(t *testing.T) {
 	}
 }
 
-// SECURE, live:
+// Live:
 // lemforeign joins this user's SO_REUSEPORT dual-stack [::]:P with its own
 // [::]:P and loops bind() on it (bindLoop), so that its row reads as
 // v6-only (0x2, out of a 127.0.0.1 dial's first reading) or as a tcp
@@ -812,7 +812,7 @@ func TestDarwinForeignV6OnlyBesideOwnIPv4(t *testing.T) {
 // seen, and the single reading (singleReading, the rule without the
 // second reading) must allow the dial on at least one captured table; in mode
 // "poisoned" the trust of IPV6_V6ONLY (v6OnlyTrusted) must too.
-func TestSECUREDarwinForeignVflagFlip(t *testing.T) {
+func TestDarwinForeignVflagFlip(t *testing.T) {
 	user := os.Getenv("LEM_TEST_FOREIGN_USER")
 	if user == "" {
 		requireLive(t, "LEM_TEST_FOREIGN_USER is not set: no second user, so nothing to prove")
@@ -833,7 +833,7 @@ func TestSECUREDarwinForeignVflagFlip(t *testing.T) {
 	}
 }
 
-// flipOnce is one shape of TestSECUREDarwinForeignVflagFlip: mode is
+// flipOnce is one shape of TestDarwinForeignVflagFlip: mode is
 // the helper's ("v6", "v4" or "poisoned", which loops as "v6"), addr the
 // address dialled.
 func flipOnce(t *testing.T, bin, user string, uid uint32, mode, addr string) {
@@ -865,7 +865,7 @@ func flipOnce(t *testing.T, bin, user string, uid uint32, mode, addr string) {
 	f, status := startForeign(t, bin, user, "::", port, true, env...)
 	if f == nil {
 		if poisoned && strings.HasPrefix(status, "nopoison ") {
-			t.Skipf("NOT PROVEN LIVE: the poisoned socket was not built on this Mac (%s): %s. The planted tables of TestSECUREPcblistForeignVflagFlip stand alone for it.",
+			t.Skipf("NOT PROVEN LIVE: the poisoned socket was not built on this Mac (%s): %s. The planted tables of TestPcblistForeignVflagFlip stand alone for it.",
 				kernelVersion(), strings.TrimPrefix(status, "nopoison "))
 		}
 		t.Fatalf("uid %d joining uid %d's SO_REUSEPORT [::]:%d with a bind loop: %s (XNU allows the join, so the harness is broken)", uid, me, port, status)
@@ -951,10 +951,10 @@ func flipOnce(t *testing.T, bin, user string, uid uint32, mode, addr string) {
 		}
 		plainReached = drain()
 	}
-	t.Logf("SECURE: uid %d's [::]:%d joined by uid %d's, mode %q, %s: of %d table reads, %d caught the foreign row flipped, %d at rest (0x3), %d showed IPV6_V6ONLY on it; dial to %v allowed by the rule on %d reads, by the single reading on %d, by the trust of IPV6_V6ONLY on %d; %d of %d guarded dials refused %s; accepts: own %d (and %d before, from the helper's self-check), foreign %d; plain IPv4 connects reaching the foreign socket after the own listener closed: %d of %d (-1: not tried)",
+	t.Logf("uid %d's [::]:%d joined by uid %d's, mode %q, %s: of %d table reads, %d caught the foreign row flipped, %d at rest (0x3), %d showed IPV6_V6ONLY on it; dial to %v allowed by the rule on %d reads, by the single reading on %d, by the trust of IPV6_V6ONLY on %d; %d of %d guarded dials refused %s; accepts: own %d (and %d before, from the helper's self-check), foreign %d; plain IPv4 connects reaching the foreign socket after the own listener closed: %d of %d (-1: not tried)",
 		me, port, uid, mode, kernelVersion(), reads, flipped, atRest, v6onlyBit, ap, ruleAllowed, oldAllowed, trustAllowed, refused, dials, ReasonForeign, ownGuarded, ownBefore, foreignAccepts, plainReached, plain)
 	if ruleAllowed != 0 || refused != dials || foreignAccepts != 0 || ownGuarded != 0 {
-		t.Fatalf("SECURE: a flipped foreign row let a dial to %v through: %d reads allowed, %d of %d dials refused, foreign accepts %d, own accepts %d",
+		t.Fatalf("a flipped foreign row let a dial to %v through: %d reads allowed, %d of %d dials refused, foreign accepts %d, own accepts %d",
 			ap, ruleAllowed, refused, dials, foreignAccepts, ownGuarded)
 	}
 	if flipped == 0 {

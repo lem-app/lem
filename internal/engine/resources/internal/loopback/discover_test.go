@@ -355,30 +355,30 @@ func TestDiscoverTitle(t *testing.T) {
 	}
 	want := fmt.Sprintf("GET / HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nUser-Agent: lem-engine-discovery\r\nAccept: text/html\r\nConnection: close\r\n\r\n", s.port())
 	if s.reqs[0] != want {
-		t.Errorf("SECURE: the title request is not the fixed one:\n%q\nwant\n%q", s.reqs[0], want)
+		t.Errorf("the title request is not the fixed one:\n%q\nwant\n%q", s.reqs[0], want)
 	}
 }
 
-// SECURE: another user's listener is never connected to before the owner
+// another user's listener is never connected to before the owner
 // approves it: listed without a title, and it sees no connection. Two
 // controls hold this end to end (the scan's Foreign skip and the guard's
-// pin); TestSECUREDiscoverTitleSkipsForeignRows tests the skip alone.
-func TestSECUREDiscoverNeverDialsAForeignListener(t *testing.T) {
+// pin); TestDiscoverTitleSkipsForeignRows tests the skip alone.
+func TestDiscoverNeverDialsAForeignListener(t *testing.T) {
 	s := serve(t, answer("200 OK", "<title>secret</title>"))
 	root := t.TempDir()
 	writeTables(t, root, []procRow{{fmt.Sprintf("127.0.0.1:%d", s.port()), stListen, other, 1}}, nil)
 	d, _ := discoverTitles(t, DiscoverRequest{ProcRoot: root}, s.port())
 	time.Sleep(100 * time.Millisecond)
 	if !d.Foreign || d.Title != "" || s.accepts.Load() != 0 {
-		t.Fatalf("SECURE: another user's listener: %+v, %d accepts", d, s.accepts.Load())
+		t.Fatalf("another user's listener: %+v, %d accepts", d, s.accepts.Load())
 	}
 }
 
-// SECURE: the title fetch dials through the dial guard, which re-reads the
+// the title fetch dials through the dial guard, which re-reads the
 // tables at dial time: a listener that is the engine user's when scanned
 // and another user's when dialled (the guard's tables say so) sees no
 // connection. A second dialer, or a guard not consulted, fails this.
-func TestSECUREDiscoverTitleDialsThroughTheGuard(t *testing.T) {
+func TestDiscoverTitleDialsThroughTheGuard(t *testing.T) {
 	needProc(t)
 	s := serve(t, answer("200 OK", "<title>secret</title>"))
 	guardRoot := t.TempDir()
@@ -386,7 +386,7 @@ func TestSECUREDiscoverTitleDialsThroughTheGuard(t *testing.T) {
 	d, _ := discoverTitles(t, DiscoverRequest{ProcRoot: loopbacktest.OwnProc(t), GuardProcRoot: guardRoot}, s.port())
 	time.Sleep(100 * time.Millisecond)
 	if d.Foreign || d.Title != "" || s.accepts.Load() != 0 {
-		t.Fatalf("SECURE: the guard was not consulted: %+v, %d accepts", d, s.accepts.Load())
+		t.Fatalf("the guard was not consulted: %+v, %d accepts", d, s.accepts.Load())
 	}
 }
 
@@ -561,10 +561,10 @@ func TestDiscoverTitleSkipList(t *testing.T) {
 	}
 }
 
-// SECURE: the Foreign skip on its own, without the guard behind it: a
+// the Foreign skip on its own, without the guard behind it: a
 // dialer that would connect anything is never asked for another user's
 // row.
-func TestSECUREDiscoverTitleSkipsForeignRows(t *testing.T) {
+func TestDiscoverTitleSkipsForeignRows(t *testing.T) {
 	f := newTitleFetch(me, "/proc")
 	var dialled func() []uint16
 	f.dial, dialled = recordDials()
@@ -572,7 +572,7 @@ func TestSECUREDiscoverTitleSkipsForeignRows(t *testing.T) {
 	ds := []Discovered{{Port: 3000, Addr: loop4}, {Port: 3001, Addr: loop4, Foreign: true, UID: &u}, {Port: 3002, Addr: loop4, Foreign: true}}
 	f.titles(context.Background(), ds, make([][]Socket, len(ds)))
 	if got := dialled(); fmt.Sprint(got) != "[3000]" {
-		t.Fatalf("SECURE: dialled %v, want only the own row [3000]", got)
+		t.Fatalf("dialled %v, want only the own row [3000]", got)
 	}
 }
 

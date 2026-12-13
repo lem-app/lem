@@ -45,7 +45,7 @@ func TestOwnTabs(t *testing.T) {
 	b.Login(alice)
 	_, me := b.Me()
 	if me.OwnTab != on {
-		t.Fatalf("SECURE: /v1/me own_tab %v where the lane's control plane has own tabs on=%v", me.OwnTab, on)
+		t.Fatalf("/v1/me own_tab %v where the lane's control plane has own tabs on=%v", me.OwnTab, on)
 	}
 	// Any resource of alice's: what a t host answers depends on its name
 	// only, never on whether the resource exists.
@@ -69,7 +69,7 @@ func TestOwnTabs(t *testing.T) {
 	}
 	for _, r := range []*http.Response{tDoc, nonce} {
 		if c := r.Header.Values("Set-Cookie"); len(c) > 0 {
-			t.Fatalf("SECURE: a t host set a cookie: %q", c)
+			t.Fatalf("a t host set a cookie: %q", c)
 		}
 	}
 
@@ -81,7 +81,7 @@ func TestOwnTabs(t *testing.T) {
 			t.Fatalf("own tabs on: the t host's nonce route: %d %s", nonce.StatusCode, nonceBody)
 		}
 		if ancestors != "frame-ancestors "+top.CP+" "+tOrigin {
-			t.Fatalf("SECURE: own tabs on: a terminal frame's ancestors are %q, want the dashboard and its own t host only", ancestors)
+			t.Fatalf("own tabs on: a terminal frame's ancestors are %q, want the dashboard and its own t host only", ancestors)
 		}
 		return
 	}
@@ -94,12 +94,12 @@ func TestOwnTabs(t *testing.T) {
 		t.Fatalf("precondition: a terminal's page at top level is not the refusal page: %d %.200s", q.StatusCode, qBody)
 	}
 	if tDoc.StatusCode != q.StatusCode || !bytes.Equal(tDocBody, qBody) || bytes.Contains(tDocBody, []byte("/__lem/tab/")) {
-		t.Fatalf("SECURE: own tabs off: a t host's document %d %.200s, the refusal page %d %.200s", tDoc.StatusCode, tDocBody, q.StatusCode, qBody)
+		t.Fatalf("own tabs off: a t host's document %d %.200s, the refusal page %d %.200s", tDoc.StatusCode, tDocBody, q.StatusCode, qBody)
 	}
 	for _, p := range []string{"/__lem/tab/start", "/__lem/tab/land", "/some/path"} {
 		r, body := b.Raw(http.MethodGet, tOrigin+p, nil, doc)
 		if r.StatusCode != q.StatusCode || !bytes.Equal(body, qBody) {
-			t.Fatalf("SECURE: own tabs off: a t host's %s: %d %.200s", p, r.StatusCode, body)
+			t.Fatalf("own tabs off: a t host's %s: %d %.200s", p, r.StatusCode, body)
 		}
 	}
 	// The dashboard's uniform not_found: an API route that never existed.
@@ -108,12 +108,12 @@ func TestOwnTabs(t *testing.T) {
 		t.Fatalf("precondition: a route that never existed: %d %s", ghostSt, ghost)
 	}
 	if nonce.StatusCode != ghostSt || !bytes.Equal(nonceBody, ghost) {
-		t.Fatalf("SECURE: own tabs off: a t host's nonce route %d %s, the uniform not_found is %d %s", nonce.StatusCode, nonceBody, ghostSt, ghost)
+		t.Fatalf("own tabs off: a t host's nonce route %d %s, the uniform not_found is %d %s", nonce.StatusCode, nonceBody, ghostSt, ghost)
 	}
 	for _, p := range []string{"/__lem/tab/session", "/__lem/tab/token", "/__lem/tab/connections"} {
 		r, body := b.Raw(http.MethodPost, tOrigin+p, []byte("{}"), api)
 		if r.StatusCode != ghostSt || !bytes.Equal(body, ghost) {
-			t.Fatalf("SECURE: own tabs off: a t host's %s: %d %s", p, r.StatusCode, body)
+			t.Fatalf("own tabs off: a t host's %s: %d %s", p, r.StatusCode, body)
 		}
 	}
 	label := "t" + core
@@ -124,7 +124,7 @@ func TestOwnTabs(t *testing.T) {
 	} {
 		st, body := b.APIRaw(c.method, c.path, []byte(`{"machine_id":"`+machine+`","resource":"`+resource+`"}`))
 		if st != ghostSt || !bytes.Equal(body, ghost) {
-			t.Fatalf("SECURE: own tabs off: %s %s: %d %s", c.method, c.path, st, body)
+			t.Fatalf("own tabs off: %s %s: %d %s", c.method, c.path, st, body)
 		}
 	}
 	// The dashboard's /tab/<label>: its page for any address it has no
@@ -136,6 +136,6 @@ func TestOwnTabs(t *testing.T) {
 	}
 	// A frame admits the dashboard alone.
 	if ancestors != "frame-ancestors "+top.CP {
-		t.Fatalf("SECURE: own tabs off: a terminal frame's ancestors are %q, want the dashboard alone", ancestors)
+		t.Fatalf("own tabs off: a terminal frame's ancestors are %q, want the dashboard alone", ancestors)
 	}
 }

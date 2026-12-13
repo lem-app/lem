@@ -344,7 +344,7 @@ func TestLingerConsent(t *testing.T) {
 		t.Fatal(err)
 	}
 	if m6.Sys.LingerOn {
-		t.Fatal("SECURE: linger enabled without a terminal or --enable-linger")
+		t.Fatal("linger enabled without a terminal or --enable-linger")
 	}
 
 	m2 := installtest.NewMachine(t)

@@ -57,7 +57,7 @@ func (z *sizes) last() [2]uint16 {
 	return l[len(l)-1]
 }
 
-// SECURE (real tmux): a view attachment follows the
+// Real tmux: a view attachment follows the
 // owner's window. The owner resizes; the viewer's PTY and its tmux client
 // take the new size, the frame told first; the viewer's own resize and
 // input (a hostile frame answering the size) change nothing; a burst of
@@ -137,7 +137,7 @@ func TestViewerFollowsOwnerSize(t *testing.T) {
 				return c == 120 && r == 40 && viewerSize() == "120x40" && told.last() == [2]uint16{120, 40}
 			}) {
 				c, r := v.Size()
-				t.Fatalf("SECURE: the viewer did not follow: PTY %dx%d, client %q, told %v", c, r, viewerSize(), told.list())
+				t.Fatalf("the viewer did not follow: PTY %dx%d, client %q, told %v", c, r, viewerSize(), told.list())
 			}
 
 			// A hostile frame answering the size: its resize and input are
@@ -146,7 +146,7 @@ func TestViewerFollowsOwnerSize(t *testing.T) {
 			_, _ = v.Write([]byte("x\r"))
 			time.Sleep(600 * time.Millisecond)
 			if got := winSize(); got != "120x40" {
-				t.Fatalf("SECURE: a viewer's resize changed the window to %s", got)
+				t.Fatalf("a viewer's resize changed the window to %s", got)
 			}
 
 			// A burst: 60 sizes as fast as the owner's PTY takes them.
@@ -163,7 +163,7 @@ func TestViewerFollowsOwnerSize(t *testing.T) {
 			time.Sleep(time.Second)
 			// One size a poll at most, and the last one last.
 			if n, most := len(told.list())-before, int((burst+2*time.Second)/viewFollowEvery)+1; n > most {
-				t.Fatalf("SECURE: %d sizes for a burst of 61 (at most %d)", n, most)
+				t.Fatalf("%d sizes for a burst of 61 (at most %d)", n, most)
 			}
 			if c, r := v.Size(); c != 101 || r != 33 || told.last() != [2]uint16{101, 33} {
 				t.Fatalf("after the burst: PTY %dx%d, last told %v", c, r, told.last())
@@ -176,7 +176,7 @@ func TestViewerFollowsOwnerSize(t *testing.T) {
 			}
 			time.Sleep(time.Second)
 			if got := winSize(); got != "101x33" {
-				t.Fatalf("SECURE: a viewer alone sized the window to %s, the owner left it at 101x33", got)
+				t.Fatalf("a viewer alone sized the window to %s, the owner left it at 101x33", got)
 			}
 		})
 	}

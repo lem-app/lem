@@ -25,7 +25,7 @@ import (
 	"github.com/lem-app/lem/internal/cp/cptest"
 )
 
-// SECURE: SessionPrincipal is a user's own live session and
+// SessionPrincipal is a user's own live session and
 // nothing else: another user's session ID, an unknown one, an empty one,
 // and a session signed out are ErrUnauthenticated; the user's live session
 // is the principal Authenticate makes for its cookie.
@@ -48,18 +48,18 @@ func TestSessionPrincipal(t *testing.T) {
 		"no user":                {pa.Session.SID, ""},
 	} {
 		if _, err := h.Core.Auth.SessionPrincipal(ctx, c[0], c[1]); !errors.Is(err, auth.ErrUnauthenticated) {
-			t.Errorf("SECURE: %s: %v", name, err)
+			t.Errorf("%s: %v", name, err)
 		}
 	}
 	if r := alice.Do(http.MethodPost, "/auth/logout-all", nil); r.Status != http.StatusNoContent {
 		t.Fatalf("logout-all: %d %s", r.Status, r.Body)
 	}
 	if _, err := h.Core.Auth.SessionPrincipal(ctx, pa.Session.SID, pa.User.ID); !errors.Is(err, auth.ErrUnauthenticated) {
-		t.Fatalf("SECURE: a signed-out session: %v", err)
+		t.Fatalf("a signed-out session: %v", err)
 	}
 }
 
-// SECURE: SessionPrincipal's own checks, each alone:
+// SessionPrincipal's own checks, each alone:
 // a user disabled with the session left live (status only, so that the
 // session lookup cannot be what refuses), and a session past its idle
 // expiry, and one in use past its absolute expiry, are ErrUnauthenticated.
@@ -75,7 +75,7 @@ func TestSessionPrincipalRefusals(t *testing.T) {
 			t.Fatal(err)
 		}
 		if _, err := h.Core.Auth.SessionPrincipal(t.Context(), p.Session.SID, p.User.ID); !errors.Is(err, auth.ErrUnauthenticated) {
-			t.Fatalf("SECURE: a disabled user's live session: %v", err)
+			t.Fatalf("a disabled user's live session: %v", err)
 		}
 	})
 	t.Run("idle", func(t *testing.T) {
@@ -85,7 +85,7 @@ func TestSessionPrincipalRefusals(t *testing.T) {
 		p := b.Principal()
 		h.Clock.Advance(2*time.Hour + time.Minute)
 		if _, err := h.Core.Auth.SessionPrincipal(t.Context(), p.Session.SID, p.User.ID); !errors.Is(err, auth.ErrUnauthenticated) {
-			t.Fatalf("SECURE: a session past its idle expiry: %v", err)
+			t.Fatalf("a session past its idle expiry: %v", err)
 		}
 	})
 	t.Run("absolute", func(t *testing.T) {
@@ -106,7 +106,7 @@ func TestSessionPrincipalRefusals(t *testing.T) {
 		}
 		h.Clock.Advance(time.Hour + time.Minute)
 		if _, err := h.Core.Auth.SessionPrincipal(t.Context(), p.Session.SID, p.User.ID); !errors.Is(err, auth.ErrUnauthenticated) {
-			t.Fatalf("SECURE: a session past its absolute expiry: %v", err)
+			t.Fatalf("a session past its absolute expiry: %v", err)
 		}
 	})
 }

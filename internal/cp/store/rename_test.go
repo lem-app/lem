@@ -196,7 +196,7 @@ func TestRenameMachineStore(t *testing.T) {
 		}
 		found = true
 		if n.Alias != "studio" || n.CurrentAlias != "workstation" {
-			t.Fatalf("SECURE: the notice after a rename: %+v", n)
+			t.Fatalf("the notice after a rename: %+v", n)
 		}
 	}
 	if !found {

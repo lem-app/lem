@@ -42,7 +42,7 @@ v0.1.4 renamed the engine's job `gg.lem.agent` to `gg.lem.engine` (and its log, 
 - **`run/` is checked, not only created**: a real directory (O_NOFOLLOW), owned by the user, mode
   exactly 0700; one that was there already and is not is refused, never repaired (PR #123's review:
   the engine will refuse a socket whose parent is group- or other-writable or foreign-owned).
-  `TestSECUREMacRun` fails without the check.
+  `TestMacRun` fails without the check.
 - **A loaded but not running engine job is restarted** by `lem install` (bootout and bootstrap), not
   left to launchd's `ThrottleInterval`: `EnableNow` does nothing for a loaded job, and the job keeps
   the plist it was bootstrapped with. `Show` maps a row without a PID and last status 0 to
@@ -55,7 +55,7 @@ v0.1.4 renamed the engine's job `gg.lem.agent` to `gg.lem.engine` (and its log, 
 
 - **S1:** `run/` is created and checked right after the units verify, before `current` and before
   any plist is placed. A refusal leaves no plist, no `current` and no `~/.local/bin/lem`, which
-  `TestSECUREMacRun` asserts. A fresh install whose `EnableNow(gg.lem.tmux)` fails takes the tmux
+  `TestMacRun` asserts. A fresh install whose `EnableNow(gg.lem.tmux)` fails takes the tmux
   plist back. On macOS a plist in `~/Library/LaunchAgents` is loaded at the next login whether this
   run bootstraps it or not.
 - **S2:** `gg.lem.engine.plist` is placed only in `startEngine`, once the machine is enrolled, as Linux
@@ -428,7 +428,7 @@ found F7 to F10. F7 (the Login Items toggle undone by `lem update`) is fixed abo
   - `attach.Stream.Close` closes the stream to its user **first**, then signals the client. Before,
     any `Write` during the handler's grace (up to 3 s) still reached the terminal. Now a `Write`
     or `Resize` that *starts* after `Close` has started is refused
-    (`TestSECURENoInputOnceCloseHasStarted`). One that passed the check just before may still
+    (`TestNoInputOnceCloseHasStarted`). One that passed the check just before may still
     complete, even late if it was blocked on a full PTY input queue. From the network only a frame
     already in dispatch can do that: revocation closes the lease and the SWSP session (which stops
     all dispatch) before the engine shuts down. Every shutdown (revocation, SIGTERM from

@@ -54,7 +54,7 @@ func TestParseIDIsStrict(t *testing.T) {
 
 // Labels of 65 bytes, with control characters, or with '#' are
 // invalid_argument.
-func TestLabels(t *testing.T) {
+func TestInvalidLabelsRefused(t *testing.T) {
 	for _, bad := range []string{"", strings.Repeat("a", 65), "a\x00b", "tab\there", "new\nline", "\x7f", "\u0085",
 		"has#hash", "#", "bidi" + string(rune(0x202e)), "zw" + string(rune(0x200b)) + "sp", string(rune(0xfeff)) + "bom", "\xff\xfe"} {
 		if err := ValidateLabel(bad); CodeOf(err) != ErrInvalidArgument {

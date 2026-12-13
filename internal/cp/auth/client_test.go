@@ -34,7 +34,7 @@ func TestProviderCallsAreBounded(t *testing.T) {
 	within := func(t *testing.T, what string, start time.Time) {
 		t.Helper()
 		if took := time.Since(start); took > 2*time.Second {
-			t.Fatalf("SECURE: %s held the callback %s", what, took)
+			t.Fatalf("%s held the callback %s", what, took)
 		}
 	}
 	t.Run("a stalled GitHub token endpoint", func(t *testing.T) {
@@ -70,7 +70,7 @@ func TestProviderCallsAreBounded(t *testing.T) {
 		h.IdP.Set(func(s *oidctest.Settings) { s.DiscoveryPad = auth.MaxProviderBody + 1 })
 		resp := h.NewBrowser().DoHeader(http.MethodGet, "/auth/login?issuer=idp", nil, http.Header{"Sec-Fetch-Site": {"none"}})
 		if resp.Status != http.StatusServiceUnavailable {
-			t.Fatalf("SECURE: a discovery document over the cap was read: %d %s", resp.Status, resp.Body)
+			t.Fatalf("a discovery document over the cap was read: %d %s", resp.Status, resp.Body)
 		}
 	})
 	t.Run("control: a normal sign-in under the same deadline", func(t *testing.T) {

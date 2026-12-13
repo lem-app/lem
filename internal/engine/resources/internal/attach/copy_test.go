@@ -86,7 +86,7 @@ func TestVTGround(t *testing.T) {
 	}
 }
 
-// SECURE: vt's table is xterm.js's: VT500_TRANSITION_TABLE is read from the
+// vt's table is xterm.js's: VT500_TRANSITION_TABLE is read from the
 // vendored xterm.js the frame runs and replayed here, state by state, so a
 // copy goes in only where the frame's own parser is in its ground state.
 func TestVTMatchesXterm(t *testing.T) {
@@ -189,7 +189,7 @@ func TestVTMatchesXterm(t *testing.T) {
 	for s := range vtStates {
 		for c := 0; c <= vtNonASCII; c++ {
 			if vtNext[s][c] != want[s][c] {
-				t.Errorf("SECURE: state %d code %#x: vt goes to %d, xterm.js to %d", s, c, vtNext[s][c], want[s][c])
+				t.Errorf("state %d code %#x: vt goes to %d, xterm.js to %d", s, c, vtNext[s][c], want[s][c])
 			}
 		}
 	}
@@ -235,7 +235,7 @@ func TestCopyAtGround(t *testing.T) {
 	}
 }
 
-// SECURE: nothing is kept for later: a copy held longer than CopyHold is
+// nothing is kept for later: a copy held longer than CopyHold is
 // dropped, a closed attachment takes none, and closing drops a held one.
 func TestCopyNotKept(t *testing.T) {
 	m := newMemStream()
@@ -243,19 +243,19 @@ func TestCopyNotKept(t *testing.T) {
 	m.copy([]byte(set), time.Now().Add(-2*CopyHold))
 	_ = m.WriteDAT([]byte("\x01m"))
 	if got := readAll(m); bytes.Contains(got, []byte("]52;")) {
-		t.Fatalf("SECURE: a copy held past CopyHold went in: %q", got)
+		t.Fatalf("a copy held past CopyHold went in: %q", got)
 	}
 	_ = m.WriteDAT([]byte("\x01\x1b["))
 	m.copy([]byte(set), time.Now())
 	m.close()
 	if m.copy([]byte(set), time.Now()) {
-		t.Fatal("SECURE: a closed attachment took a copy")
+		t.Fatal("a closed attachment took a copy")
 	}
 	m.mu.Lock()
 	held := m.held
 	m.mu.Unlock()
 	if held != nil {
-		t.Fatal("SECURE: closing kept a held copy")
+		t.Fatal("closing kept a held copy")
 	}
 }
 

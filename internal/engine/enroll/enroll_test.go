@@ -704,7 +704,7 @@ func TestFirstStartAfterEnrollment(t *testing.T) {
 			t.Fatalf("a kept state reported %+v", op)
 		}
 	})
-	// SECURE: once enrolled, deleting state.json is state loss, not a
+	// once enrolled, deleting state.json is state loss, not a
 	// first run, however soon after enrollment.
 	t.Run("deleted after enrollment", func(t *testing.T) {
 		d, _ := enrolled(t, "", nil)
@@ -712,7 +712,7 @@ func TestFirstStartAfterEnrollment(t *testing.T) {
 			t.Fatal(err)
 		}
 		if _, op, err := state.Open(d.Path(), true, time.Now()); err != nil || !op.Lost {
-			t.Fatalf("SECURE: state.json deleted after enrollment was not reported as state loss: %+v %v", op, err)
+			t.Fatalf("state.json deleted after enrollment was not reported as state loss: %+v %v", op, err)
 		}
 	})
 }

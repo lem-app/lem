@@ -66,7 +66,7 @@ func (w *sworld) login(issuer, sub string) (*cptest.Browser, string) {
 	return b, id
 }
 
-// SECURE: the confirm names what the owner's screen showed (grantee,
+// the confirm names what the owner's screen showed (grantee,
 // role, lifetime): a share whose grantee or role changed after the owner
 // looked, or a body naming another lifetime, is conflict, and nothing
 // reaches the engine; and a change that lands after the engine granted,
@@ -91,7 +91,7 @@ func TestConfirmBindsWhatTheOwnerSaw(t *testing.T) {
 	} {
 		w.exec(c.set, sv.ID)
 		if r, _ := w.confirmWith(w.alice, sv.ID, seen(view), nil); r.Status != http.StatusConflict || r.Error() != "conflict" {
-			t.Fatalf("SECURE: confirm when %s: %d %s", c.name, r.Status, r.Body)
+			t.Fatalf("confirm when %s: %d %s", c.name, r.Status, r.Body)
 		}
 		w.ctl.Quiet(150 * time.Millisecond) // nothing minted, nothing sent
 		w.exec(c.back, sv.ID)
@@ -99,7 +99,7 @@ func TestConfirmBindsWhatTheOwnerSaw(t *testing.T) {
 	other := seen(view)
 	other["lifetime"] = 3600
 	if r, _ := w.confirmWith(w.alice, sv.ID, other, nil); r.Status != http.StatusConflict {
-		t.Fatalf("SECURE: a body naming another lifetime: %d %s", r.Status, r.Body)
+		t.Fatalf("a body naming another lifetime: %d %s", r.Status, r.Body)
 	}
 	w.ctl.Quiet(150 * time.Millisecond)
 	if s := w.stored(sv.ID); s.State != store.ShareAccepted {
@@ -114,16 +114,16 @@ func TestConfirmBindsWhatTheOwnerSaw(t *testing.T) {
 	r, doc := w.confirmWith(w.alice, sv.ID, seen(view), succeeded)
 	w.h.Core.Hub.BeforeActivate(func(ctx context.Context, _ string) context.Context { return ctx })
 	if doc.Args.Grantee.Sub != w.bobID {
-		t.Fatalf("SECURE: share.grant names %+v, the owner saw Bob", doc.Args.Grantee)
+		t.Fatalf("share.grant names %+v, the owner saw Bob", doc.Args.Grantee)
 	}
 	if r.Status != http.StatusConflict {
-		t.Fatalf("SECURE: activated after its grantee changed: %d %s", r.Status, r.Body)
+		t.Fatalf("activated after its grantee changed: %d %s", r.Status, r.Body)
 	}
 	if g, _ := revocations(w.ctl, 300*time.Millisecond); !slices.Contains(g, sv.ID) {
-		t.Fatalf("SECURE: the engine's grant for Bob is not revoked: %v", g)
+		t.Fatalf("the engine's grant for Bob is not revoked: %v", g)
 	}
 	if s := w.stored(sv.ID); s.State != store.ShareAccepted || s.GrantedAt != nil {
-		t.Fatalf("SECURE: %+v", s)
+		t.Fatalf("%+v", s)
 	}
 
 	// What the owner saw, still so: granted.
@@ -133,7 +133,7 @@ func TestConfirmBindsWhatTheOwnerSaw(t *testing.T) {
 	}
 }
 
-// SECURE: two confirms of one share at once send one share.grant: the
+// two confirms of one share at once send one share.grant: the
 // second is conflict while the first is in flight, the first activates
 // the share, and the engine's grant is never revoked. A retry after a
 // timeout is still a confirm of its own (TestShareConfirmEngineAnswers).
@@ -171,20 +171,20 @@ func TestConcurrentConfirms(t *testing.T) {
 		r2 = <-second
 	}
 	if len(reqs) != 1 {
-		t.Errorf("SECURE: %d share.grant sent for one share", len(reqs))
+		t.Errorf("%d share.grant sent for one share", len(reqs))
 	}
 	if r1.Status != http.StatusOK || r2.Status != http.StatusConflict || r2.Error() != "conflict" {
-		t.Errorf("SECURE: the confirms: %d %s; %d %s", r1.Status, r1.Body, r2.Status, r2.Body)
+		t.Errorf("the confirms: %d %s; %d %s", r1.Status, r1.Body, r2.Status, r2.Body)
 	}
 	if g, _ := revocations(w.ctl, 300*time.Millisecond); slices.Contains(g, sv.ID) {
-		t.Errorf("SECURE: the share's grant was revoked: %v", g)
+		t.Errorf("the share's grant was revoked: %v", g)
 	}
 	if s := w.stored(sv.ID); s.State != store.ShareActive {
-		t.Fatalf("SECURE: the share %+v", s)
+		t.Fatalf("the share %+v", s)
 	}
 }
 
-// SECURE: of two confirms at once, the one that read the share (accepted)
+// of two confirms at once, the one that read the share (accepted)
 // before the other activated it, and was marked in flight only after the
 // other ended, sends no share.grant: it is conflict, as for a share
 // already active. Without the re-read under the mark it sent a second
@@ -237,14 +237,14 @@ func TestConfirmAfterAnotherConfirmEnded(t *testing.T) {
 		}
 	}
 	if grants != 0 {
-		t.Errorf("SECURE: the late confirm sent %d share.grant for a share another confirm activated", grants)
+		t.Errorf("the late confirm sent %d share.grant for a share another confirm activated", grants)
 	}
 	if r.Status != http.StatusConflict || r.Error() != "conflict" {
-		t.Errorf("SECURE: the late confirm: %d %s, want 409 conflict", r.Status, r.Body)
+		t.Errorf("the late confirm: %d %s, want 409 conflict", r.Status, r.Body)
 	}
 	g, _ := revocations(w.ctl, 300*time.Millisecond)
 	if g = append(revoked, g...); slices.Contains(g, sv.ID) {
-		t.Errorf("SECURE: the share's grant was revoked: %v", g)
+		t.Errorf("the share's grant was revoked: %v", g)
 	}
 	if s := w.stored(sv.ID); s.State != store.ShareActive {
 		t.Fatalf("the share %+v", s)
@@ -267,7 +267,7 @@ func stall(t *testing.T) (hook func(string), reached chan struct{}, release func
 	}, reached, release
 }
 
-// SECURE: the owner declines an accepted share in one tab while she
+// the owner declines an accepted share in one tab while she
 // confirms it in another, and the confirm lands first (between the
 // decline's read of the share and its end of it): the share is revoked,
 // its grant revoked on the engine, not left active behind a 204. Before,
@@ -301,14 +301,14 @@ func TestStopSharingWhileAConfirmLands(t *testing.T) {
 		t.Fatalf("the decline: %d %s", r.Status, r.Body)
 	}
 	if s := w.stored(sv.ID); s.State != store.ShareRevoked {
-		t.Errorf("SECURE: after the owner ended it the share is %s", s.State)
+		t.Errorf("after the owner ended it the share is %s", s.State)
 	}
 	if g, _ := revocations(w.ctl, 500*time.Millisecond); !slices.Contains(g, sv.ID) {
-		t.Errorf("SECURE: the engine's grant was not revoked: %v", g)
+		t.Errorf("the engine's grant was not revoked: %v", g)
 	}
 }
 
-// SECURE: the owner's active-shares limit holds for two shares confirmed
+// the owner's active-shares limit holds for two shares confirmed
 // at once: both pass the count at the start of the confirm (none active),
 // and the one activated second is refused by the count in its activation's
 // transaction, limit_reached, its grant revoked at once. Before, the
@@ -349,20 +349,20 @@ func TestActiveSharesLimitAtActivation(t *testing.T) {
 		t.Fatal("the confirm of B never answered")
 	}
 	if r.Status != http.StatusTooManyRequests || r.Error() != "limit_reached" || limitOf(t, r) != "shares" {
-		t.Errorf("SECURE: the confirm of B past the limit: %d %s", r.Status, r.Body)
+		t.Errorf("the confirm of B past the limit: %d %s", r.Status, r.Body)
 	}
 	if s := w.stored(sb.ID); s.State == store.ShareActive {
-		t.Errorf("SECURE: B is active past the limit of one")
+		t.Errorf("B is active past the limit of one")
 	}
 	if g, _ := revocations(w.ctl, 500*time.Millisecond); !slices.Contains(g, sb.ID) {
-		t.Errorf("SECURE: B's grant on the engine was not revoked: %v", g)
+		t.Errorf("B's grant on the engine was not revoked: %v", g)
 	}
 	if s := w.stored(sa.ID); s.State != store.ShareActive {
 		t.Errorf("A: %s", s.State)
 	}
 }
 
-// SECURE: a confirm whose activation is refused because the share was
+// a confirm whose activation is refused because the share was
 // activated meanwhile, on the same terms (another control plane's
 // confirm), keeps the engine's grant: it reads the share again and
 // revokes only a grant the share does not hold.
@@ -385,7 +385,7 @@ func TestConfirmActivatedMeanwhileKeepsTheGrant(t *testing.T) {
 		t.Fatalf("confirm: %d %s", r.Status, r.Body)
 	}
 	if g, _ := revocations(w.ctl, 300*time.Millisecond); slices.Contains(g, sv.ID) {
-		t.Fatalf("SECURE: an active share's grant was revoked: %v", g)
+		t.Fatalf("an active share's grant was revoked: %v", g)
 	}
 	if s := w.stored(sv.ID); s.State != store.ShareActive {
 		t.Fatalf("%+v", s)
@@ -405,7 +405,7 @@ func collect(s *cptest.Socket, d time.Duration) []any {
 	}
 }
 
-// SECURE: an email is shown to the other party only when a provider
+// an email is shown to the other party only when a provider
 // trusted for email verified it, the rule invitations are matched by: Bob
 // at a provider that asserts email_verified but is not trusted for email
 // is shown to Alice by name and provider, with no email; and the same for
@@ -416,11 +416,11 @@ func TestEmailShownOnlyWhenTrusted(t *testing.T) {
 	sv, tok := w.invite(trm, "terminal.viewer", "")
 	acc := w.accept(bobOther, tok)
 	if acc.GranteeEmail != "" {
-		t.Fatalf("SECURE: Bob's own view names an untrusted email %q", acc.GranteeEmail)
+		t.Fatalf("Bob's own view names an untrusted email %q", acc.GranteeEmail)
 	}
 	v := w.ownerView(sv.ID)
 	if v.GranteeName != "Bob" || v.GranteeProvider != "Other" || v.GranteeEmail != "" {
-		t.Fatalf("SECURE: Alice sees an untrusted email: %+v", v)
+		t.Fatalf("Alice sees an untrusted email: %+v", v)
 	}
 	// A trusted one is shown.
 	_, tok2 := w.invite(trm2, "terminal.viewer", "")
@@ -432,11 +432,11 @@ func TestEmailShownOnlyWhenTrusted(t *testing.T) {
 	_, tok3 := w.invite(trm3, "terminal.viewer", "")
 	look := invitation(w.bob, "lookup", tok3, "")
 	if lv := cptest.Body[wire.ShareResponse](t, look, "share.response").Share; lv.OwnerEmail != "" || lv.OwnerProvider != "Other" {
-		t.Fatalf("SECURE: the invitee sees an untrusted owner email: %+v", lv)
+		t.Fatalf("the invitee sees an untrusted owner email: %+v", lv)
 	}
 }
 
-// SECURE: once a share is final neither party sees the other's email,
+// once a share is final neither party sees the other's email,
 // and 30 days after it ended the owner sees only the grantee's ID: not
 // what the account is now called, for someone who held the share or who
 // merely declined a link.
@@ -456,26 +456,26 @@ func TestEndedSharesForgetThePerson(t *testing.T) {
 	}
 	left := w.ownerView(s.ID)
 	if left.GranteeName != "Bob" || left.GranteeEmail != "" || left.GranteeID != w.bobID {
-		t.Fatalf("SECURE: a left share shows the ex-grantee's email: %+v", left)
+		t.Fatalf("a left share shows the ex-grantee's email: %+v", left)
 	}
 	if d := w.ownerView(dv.ID); d.GranteeName != "Carol" || d.GranteeID == "" {
 		t.Fatalf("a declined link shows the decliner's name: %+v", d)
 	}
 	shared := cptest.Body[wire.SharedListResponse](t, w.bob.Do(http.MethodGet, "/v1/shared", nil), "shared.list.response")
 	if len(shared.Shares) != 1 || shared.Shares[0].OwnerEmail != "" || shared.Shares[0].OwnerName != "Alice" {
-		t.Fatalf("SECURE: Bob's ended share shows the owner's email: %+v", shared.Shares)
+		t.Fatalf("Bob's ended share shows the owner's email: %+v", shared.Shares)
 	}
 	w.h.Clock.Advance(store.PersonShownAfterEnd + time.Minute)
 	w.alice.Login("idp", cptest.Alice.Subject)
 	for _, id := range []string{s.ID, dv.ID} {
 		v := w.ownerView(id)
 		if v.GranteeID == "" || v.GranteeName != "" || v.GranteeEmail != "" || v.GranteeProvider != "" || v.GranteeSince != nil {
-			t.Fatalf("SECURE: 30 days on, the owner still sees the person: %+v", v)
+			t.Fatalf("30 days on, the owner still sees the person: %+v", v)
 		}
 	}
 }
 
-// SECURE: presence names only the owner and the grantees of active
+// presence names only the owner and the grantees of active
 // shares of that terminal: a snapshot that claims Carol (no share), Bob
 // on a terminal not shared with him, or an unknown subject is attached
 // gets unnamed entries, with no user ID, for the owner and the grantee
@@ -501,7 +501,7 @@ func TestPresenceNamesOnlyParties(t *testing.T) {
 			if n == "" && x.UserID == "" {
 				n = "?"
 			} else if n == "" || x.UserID == "" {
-				t.Fatalf("SECURE: a half-named entry %+v", x)
+				t.Fatalf("a half-named entry %+v", x)
 			}
 			out = append(out, x.Resource[len(x.Resource)-2:]+":"+n)
 		}
@@ -510,11 +510,11 @@ func TestPresenceNamesOnlyParties(t *testing.T) {
 	own := cptest.Body[wire.PresenceResponse](t, w.alice.Do(http.MethodGet, "/v1/machines/"+w.m.ID+"/presence", nil), "presence.response")
 	end := trm[len(trm)-2:]
 	if got, want := names(own), end+":Alice "+end+":Bob "+end+":? "+trm2[len(trm2)-2:]+":? "+end+":?"; got != want {
-		t.Fatalf("SECURE: Alice's presence %q, want %q", got, want)
+		t.Fatalf("Alice's presence %q, want %q", got, want)
 	}
 	theirs := cptest.Body[wire.PresenceResponse](t, w.bob.Do(http.MethodGet, "/v1/shared/"+s.ID+"/presence", nil), "presence.response")
 	if got, want := names(theirs), end+":Alice "+end+":Bob "+end+":? "+end+":?"; got != want {
-		t.Fatalf("SECURE: Bob's presence %q, want %q", got, want)
+		t.Fatalf("Bob's presence %q, want %q", got, want)
 	}
 	// Carol holds a share of the terminal too.
 	cv, ctok := w.invite(trm, "terminal.viewer", "")
@@ -528,7 +528,7 @@ func TestPresenceNamesOnlyParties(t *testing.T) {
 	}
 }
 
-// SECURE: a share revoked after a guest connection's decision and
+// a share revoked after a guest connection's decision and
 // before it is recorded (where Stop sharing finds no connection to close)
 // is seen by the read after the record: not_found, no connection kept,
 // the permit revoked on the engine.
@@ -545,17 +545,17 @@ func TestGuestConnectionRevokedWhileMinted(t *testing.T) {
 	r := w.bob.GuestConnection(s.ID, w.m.ID, trm, "auto")
 	hub.GuestMinted(func() {})
 	if r.Status != http.StatusNotFound {
-		t.Fatalf("SECURE: a guest connection under a share revoked meanwhile: %d %s", r.Status, r.Body)
+		t.Fatalf("a guest connection under a share revoked meanwhile: %d %s", r.Status, r.Body)
 	}
 	if hub.Conns() != before {
-		t.Fatalf("SECURE: the connection was kept")
+		t.Fatalf("the connection was kept")
 	}
 	if _, permits := revocations(w.ctl, 300*time.Millisecond); len(permits) == 0 {
-		t.Fatalf("SECURE: the minted permit is not revoked")
+		t.Fatalf("the minted permit is not revoked")
 	}
 }
 
-// SECURE: guest connections created and never opened stop counting
+// guest connections created and never opened stop counting
 // toward the owner's limit after a short grace, so a grantee cannot hold
 // the terminal's places with connections that do nothing; and the limit
 // holds again at connection.open, so those created after the grace cannot
@@ -569,12 +569,12 @@ func TestGuestLimitCountsOpenedConnections(t *testing.T) {
 		t.Fatalf("the first: %d %s", r1.Status, r1.Body)
 	}
 	if r := conn(); r.Status != http.StatusTooManyRequests || r.Error() != "limit_reached" {
-		t.Fatalf("SECURE: within the grace: %d %s", r.Status, r.Body)
+		t.Fatalf("within the grace: %d %s", r.Status, r.Body)
 	}
 	time.Sleep(cptest.FastTiming.GuestOpenGrace + 100*time.Millisecond)
 	r3 := conn()
 	if r3.Status != http.StatusCreated {
-		t.Fatalf("SECURE: an unopened connection holds the limit past the grace: %d %s", r3.Status, r3.Body)
+		t.Fatalf("an unopened connection holds the limit past the grace: %d %s", r3.Status, r3.Body)
 	}
 	c1 := cptest.Body[wire.ConnectionCreateResponse](t, r1, "connection.create.response")
 	c3 := cptest.Body[wire.ConnectionCreateResponse](t, r3, "connection.create.response")
@@ -585,14 +585,14 @@ func TestGuestLimitCountsOpenedConnections(t *testing.T) {
 	}
 	sig.Send(&wire.ConnectionOpen{Envelope: cptest.Env(), CID: c1.CID})
 	if e := cptest.Expect[wire.BrowserConnectionError](t, sig, wait); e.CID != c1.CID {
-		t.Fatalf("SECURE: a second connection opened past the limit: %+v", e)
+		t.Fatalf("a second connection opened past the limit: %+v", e)
 	}
 	if _, permits := revocations(w.ctl, 300*time.Millisecond); !slices.Contains(permits, jti(t, c1.Permit)) {
-		t.Fatalf("SECURE: the refused connection's permit is not revoked: %v", permits)
+		t.Fatalf("the refused connection's permit is not revoked: %v", permits)
 	}
 }
 
-// SECURE: refused invitation attempts are audited, bounded: one
+// refused invitation attempts are audited, bounded: one
 // share.invitation_refused for the first refusal in the user's window and
 // one for the refusal that reaches the limit (after it nothing counts),
 // whatever the number of attempts.
@@ -618,11 +618,11 @@ func TestInvitationRefusalsAudited(t *testing.T) {
 		got = append(got, e.Reason)
 	}
 	if strings.Join(got, " ") != "invitation_mismatch=1 not_found=10" {
-		t.Fatalf("SECURE: share.invitation_refused %q", got)
+		t.Fatalf("share.invitation_refused %q", got)
 	}
 }
 
-// SECURE: one owner cannot crowd Bob's invitations: at most three of
+// one owner cannot crowd Bob's invitations: at most three of
 // the shown ones are any one owner's (the newest), and the total counts
 // them all.
 func TestInvitationsNotCrowdedByOneOwner(t *testing.T) {
@@ -650,11 +650,11 @@ func TestInvitationsNotCrowdedByOneOwner(t *testing.T) {
 	}
 	want := []string{carols, alices[4], alices[3], alices[2]}
 	if !slices.Equal(ids, want) || shared.InvitationsTotal != 6 {
-		t.Fatalf("SECURE: Bob's invitations %v (total %d), want %v of 6", ids, shared.InvitationsTotal, want)
+		t.Fatalf("Bob's invitations %v (total %d), want %v of 6", ids, shared.InvitationsTotal, want)
 	}
 }
 
-// SECURE: two colluding parties to
+// two colluding parties to
 // shares who report each other as much as every limit lets them, hour
 // after hour (Bob's reports naming Alice, the subject of the honest
 // report too), leave a third party's csam report about Alice, from
@@ -696,7 +696,7 @@ func TestCSAMReportsNotCrowdedOut(t *testing.T) {
 		}
 	}
 	if r := report(carol, "203.0.113.9", cs.ID); r.Status != http.StatusCreated {
-		t.Fatalf("SECURE: an honest party's csam report after two colluders: %d %s", r.Status, r.Body)
+		t.Fatalf("an honest party's csam report after two colluders: %d %s", r.Status, r.Body)
 	}
 	rs, err := w.h.Core.DB.Reports(t.Context())
 	if err != nil {
@@ -709,7 +709,7 @@ func TestCSAMReportsNotCrowdedOut(t *testing.T) {
 		}
 	}
 	if !stored {
-		t.Fatalf("SECURE: the honest party's csam report is not stored whole")
+		t.Fatalf("the honest party's csam report is not stored whole")
 	}
 	for _, c := range colluders {
 		if c.n != 3 {
@@ -728,7 +728,7 @@ func limitOf(t *testing.T, r *cptest.Response) string {
 	return v.(*wire.Problem).Limit
 }
 
-// SECURE: a request abandoned right after the engine granted still
+// a request abandoned right after the engine granted still
 // records the grant: the activation runs without the request's context,
 // so the share ends active and the engine's grant is not revoked.
 func TestConfirmSurvivesCancelAfterGrant(t *testing.T) {
@@ -743,14 +743,14 @@ func TestConfirmSurvivesCancelAfterGrant(t *testing.T) {
 	r, _ := w.confirm(w.alice, sv.ID, succeeded)
 	w.h.Core.Hub.BeforeActivate(func(ctx context.Context, _ string) context.Context { return ctx })
 	if g, _ := revocations(w.ctl, 300*time.Millisecond); slices.Contains(g, sv.ID) {
-		t.Fatalf("SECURE: the grant was revoked (tombstoned) for an abandoned request: %v", g)
+		t.Fatalf("the grant was revoked (tombstoned) for an abandoned request: %v", g)
 	}
 	if s := w.stored(sv.ID); s.State != store.ShareActive || r.Status != http.StatusOK {
-		t.Fatalf("SECURE: an abandoned confirm left %+v (%d %s)", s, r.Status, r.Body)
+		t.Fatalf("an abandoned confirm left %+v (%d %s)", s, r.Status, r.Body)
 	}
 }
 
-// SECURE: an activation that fails for no refusal (a database error)
+// an activation that fails for no refusal (a database error)
 // leaves the engine's grant alone and answers unavailable; the owner's
 // retry then activates the share. A grant the control plane never
 // activates is revoked by the share sweep once the hold ends, without
@@ -785,10 +785,10 @@ func TestConfirmActivationErrorKeepsTheGrant(t *testing.T) {
 	}
 	trigger(false)
 	if g, _ := revocations(w.ctl, 300*time.Millisecond); slices.Contains(g, sv.ID) {
-		t.Fatalf("SECURE: a database error revoked (tombstoned) the grant: %v", g)
+		t.Fatalf("a database error revoked (tombstoned) the grant: %v", g)
 	}
 	if r, _ := w.confirm(w.alice, sv.ID, succeeded); r.Status != http.StatusOK {
-		t.Fatalf("SECURE: the retry: %d %s", r.Status, r.Body)
+		t.Fatalf("the retry: %d %s", r.Status, r.Body)
 	}
 	if s := w.stored(sv.ID); s.State != store.ShareActive {
 		t.Fatalf("after the retry %+v", s)
@@ -807,19 +807,19 @@ func TestConfirmActivationErrorKeepsTheGrant(t *testing.T) {
 	held := wire.ShareItem{ID: sv2.ID, Resource: trm2, Grantee: wire.ShareGrantee{Kind: "user", Sub: acc.GranteeID},
 		Role: "terminal.viewer", NotAfter: doc.Args.NotAfter}
 	if g := w.snap(item(active), held); slices.Contains(g, sv2.ID) {
-		t.Fatalf("SECURE: a held grant was revoked during the hold: %v", g)
+		t.Fatalf("a held grant was revoked during the hold: %v", g)
 	}
 	// The share sweep revokes it when the hold ends, without waiting for
 	// the engine's next snapshot.
 	if g, _ := revocations(w.ctl, cptest.FastTiming.ConfirmHold+500*time.Millisecond); !slices.Contains(g, sv2.ID) {
-		t.Fatalf("SECURE: a grant the control plane never activated is not revoked when the hold ends: %v", g)
+		t.Fatalf("a grant the control plane never activated is not revoked when the hold ends: %v", g)
 	}
 	if s := w.stored(sv2.ID); s.State != store.ShareAccepted {
 		t.Fatalf("after the hold %+v", s)
 	}
 }
 
-// SECURE: a confirm abandoned while it waits for the engine revokes
+// a confirm abandoned while it waits for the engine revokes
 // its operation permit (as the timeout does) and keeps the hold, so the
 // owner's retry activates the share.
 func TestConfirmCancelledWhileWaiting(t *testing.T) {
@@ -834,14 +834,14 @@ func TestConfirmCancelledWhileWaiting(t *testing.T) {
 	cancel()
 	<-done
 	if _, permits := revocations(w.ctl, 500*time.Millisecond); !slices.Contains(permits, jti(t, req.Permit)) {
-		t.Fatalf("SECURE: the abandoned confirm's operation permit is not revoked: %v", permits)
+		t.Fatalf("the abandoned confirm's operation permit is not revoked: %v", permits)
 	}
 	if r, _ := w.confirm(w.alice, sv.ID, succeeded); r.Status != http.StatusOK {
 		t.Fatalf("the retry: %d %s", r.Status, r.Body)
 	}
 }
 
-// SECURE: one grantee holds at most two guest connections to a
+// one grantee holds at most two guest connections to a
 // terminal (the engine's two attachments per person), counted as the
 // terminal's limit is (open, or created within the grace), and checked
 // again at connection.open: one grantee cannot use up the terminal's
@@ -865,10 +865,10 @@ func TestGuestConnectionsPerPerson(t *testing.T) {
 	}
 	r3 := conn()
 	if r3.Status != http.StatusTooManyRequests || limitOf(t, r3) != "guest_connections_per_person" {
-		t.Fatalf("SECURE: Bob's third: %d %s", r3.Status, r3.Body)
+		t.Fatalf("Bob's third: %d %s", r3.Status, r3.Body)
 	}
 	if r := carol.GuestConnection(cv.ID, w.m.ID, trm, "auto"); r.Status != http.StatusCreated {
-		t.Fatalf("SECURE: Carol is crowded out: %d %s", r.Status, r.Body)
+		t.Fatalf("Carol is crowded out: %d %s", r.Status, r.Body)
 	}
 	time.Sleep(cptest.FastTiming.GuestOpenGrace + 100*time.Millisecond)
 	r4 := conn()
@@ -886,7 +886,7 @@ func TestGuestConnectionsPerPerson(t *testing.T) {
 	c4 := cptest.Body[wire.ConnectionCreateResponse](t, r4, "connection.create.response")
 	sig.Send(&wire.ConnectionOpen{Envelope: cptest.Env(), CID: c4.CID})
 	if e := cptest.Expect[wire.BrowserConnectionError](t, sig, wait); e.CID != c4.CID {
-		t.Fatalf("SECURE: Bob's third connection opened: %+v", e)
+		t.Fatalf("Bob's third connection opened: %+v", e)
 	}
 }
 
@@ -938,7 +938,7 @@ func (w *sworld) storedReports() []store.Report {
 }
 
 // A link invitation is what a scam sends, and the person who opened one
-// is no party to it until they accept or decline. SECURE: signed in and
+// is no party to it until they accept or decline. signed in and
 // holding the link, they report it with its token (without it, not_found
 // as before): the report names them, the owner and the share, and
 // nothing of the token; reporting does not spend the link, which still
@@ -951,11 +951,11 @@ func TestReportLinkInvitationWithToken(t *testing.T) {
 		t.Fatalf("lookup: %d %s", r.Status, r.Body)
 	}
 	if r := reportShare(carol, link.ID, "", "phishing"); r.Status != http.StatusNotFound {
-		t.Fatalf("SECURE: without the link Carol is no party: %d %s", r.Status, r.Body)
+		t.Fatalf("without the link Carol is no party: %d %s", r.Status, r.Body)
 	}
 	r := reportShare(carol, link.ID, tok, "phishing")
 	if r.Status != http.StatusCreated {
-		t.Fatalf("SECURE: the link's holder reports it: %d %s", r.Status, r.Body)
+		t.Fatalf("the link's holder reports it: %d %s", r.Status, r.Body)
 	}
 	id := cptest.Body[wire.ReportCreateResponse](t, r, "report.create.response").ID
 	rs := w.storedReports()
@@ -969,11 +969,11 @@ func TestReportLinkInvitationWithToken(t *testing.T) {
 	}
 	for _, v := range []string{rs[0].ID, rs[0].ReporterUserID, rs[0].SubjectUserID, rs[0].SubjectGrantID, rs[0].Reason, rs[0].Text} {
 		if strings.Contains(v, tok) || strings.Contains(v, protocol.EncodeBase64URL(token.Hash(raw))) {
-			t.Fatalf("SECURE: the report holds the token: %+v", rs[0])
+			t.Fatalf("the report holds the token: %+v", rs[0])
 		}
 	}
 	if s := w.stored(link.ID); s.State != store.ShareInvited {
-		t.Fatalf("SECURE: the report spent the invitation: %+v", s)
+		t.Fatalf("the report spent the invitation: %+v", s)
 	}
 	if r := invitation(carol, "decline", tok, ""); r.Status != http.StatusNoContent {
 		t.Fatalf("decline after the report: %d %s", r.Status, r.Body)
@@ -983,7 +983,7 @@ func TestReportLinkInvitationWithToken(t *testing.T) {
 	}
 }
 
-// SECURE: a token proves nothing it does not hold: a wrong token, another
+// a token proves nothing it does not hold: a wrong token, another
 // invitation's, a spent link (accepted), a cancelled one, one bound to
 // another address, an expired one, or a token naming no share, each
 // refused exactly as a share that does not exist, and nothing stored or
@@ -1013,16 +1013,16 @@ func TestReportTokenRefusedUniformly(t *testing.T) {
 		"bound to another address": {bound.ID, tokB}, "no such share": {noShare, tok},
 	} {
 		if r := reportShare(carol, c[0], c[1], "spam"); !same(r, base) {
-			t.Errorf("SECURE: %s: %d %s", name, r.Status, r.Body)
+			t.Errorf("%s: %d %s", name, r.Status, r.Body)
 		}
 	}
 	anon := w.h.NewBrowser()
 	if a, b := reportShare(anon, link.ID, tok, "spam"), reportShare(anon, link.ID, guess, "spam"); !same(a, b) ||
 		a.Status == http.StatusCreated {
-		t.Errorf("SECURE: signed out: %d %s, %d %s", a.Status, a.Body, b.Status, b.Body)
+		t.Errorf("signed out: %d %s, %d %s", a.Status, a.Body, b.Status, b.Body)
 	}
 	if rs := w.storedReports(); len(rs) != 0 {
-		t.Fatalf("SECURE: a refused report was stored: %+v", rs)
+		t.Fatalf("a refused report was stored: %+v", rs)
 	}
 	if s := w.stored(link.ID); s.State != store.ShareInvited {
 		t.Fatalf("a refusal changed the invitation: %+v", s)
@@ -1032,14 +1032,14 @@ func TestReportTokenRefusedUniformly(t *testing.T) {
 	carol.Me()
 	w.h.Clock.Advance(3*24*time.Hour + time.Minute)
 	if r := reportShare(carol, old.ID, tokOld, "spam"); !same(r, base) {
-		t.Errorf("SECURE: an expired link: %d %s", r.Status, r.Body)
+		t.Errorf("an expired link: %d %s", r.Status, r.Body)
 	}
 	if rs := w.storedReports(); len(rs) != 0 {
-		t.Fatalf("SECURE: a refused report was stored: %+v", rs)
+		t.Fatalf("a refused report was stored: %+v", rs)
 	}
 }
 
-// On the report route. SECURE: a report whose token proves nothing
+// On the report route. a report whose token proves nothing
 // counts toward the user's invitation failures, so reports cannot probe
 // links faster than lookup can: nine such reports and one failed lookup
 // refuse the valid link to lookup, and a report with it is rate_limited
@@ -1057,7 +1057,7 @@ func TestReportTokenMissesCount(t *testing.T) {
 		t.Fatalf("a guessed link: %d %s", r.Status, r.Body)
 	}
 	if r := invitation(carol, "lookup", tok, ""); r.Status != http.StatusTooManyRequests || r.Error() != "rate_limited" {
-		t.Fatalf("SECURE: the reports' misses did not count: lookup with the valid link: %d %s", r.Status, r.Body)
+		t.Fatalf("the reports' misses did not count: lookup with the valid link: %d %s", r.Status, r.Body)
 	}
 	r := reportShare(carol, link.ID, tok, "spam")
 	v, err := wire.Decode(wire.ChanHTTP, "problem", r.Body)
@@ -1065,17 +1065,17 @@ func TestReportTokenMissesCount(t *testing.T) {
 		t.Fatalf("%v %s", err, r.Body)
 	}
 	if p := v.(*wire.Problem); r.Status != http.StatusTooManyRequests || p.Code != "rate_limited" || p.Contact != "abuse@lem.test" {
-		t.Fatalf("SECURE: a report with the link past the limit: %d %s", r.Status, r.Body)
+		t.Fatalf("a report with the link past the limit: %d %s", r.Status, r.Body)
 	}
 	if rs := w.storedReports(); len(rs) != 0 {
-		t.Fatalf("SECURE: stored past the limit: %+v", rs)
+		t.Fatalf("stored past the limit: %+v", rs)
 	}
 	if r := reportShare(w.bob, link.ID, tok, "spam"); r.Status != http.StatusCreated {
 		t.Fatalf("Bob is not limited by Carol's failures: %d %s", r.Status, r.Body)
 	}
 }
 
-// SECURE: the owner holding their own link reports as themself, naming
+// the owner holding their own link reports as themself, naming
 // no one (there is no grantee yet), never as the invitee or about
 // themself. A csam report with the link keeps the csam rules: refused
 // as any other without standing (charging none of the csam limits),
@@ -1088,21 +1088,21 @@ func TestReportTokenOwnerAndCSAM(t *testing.T) {
 	}
 	rs := w.storedReports()
 	if len(rs) != 1 || rs[0].ReporterUserID != w.aliceID || rs[0].SubjectUserID != "" {
-		t.Fatalf("SECURE: the owner's report with the link: %+v", rs)
+		t.Fatalf("the owner's report with the link: %+v", rs)
 	}
 	carol, carolID := w.login("idp", cptest.Carol.Subject)
 	for range 3 {
 		if r := reportShare(carol, link.ID, protocol.EncodeBase64URL(token.Random(32)), "csam"); r.Status != http.StatusNotFound {
-			t.Fatalf("SECURE: csam with a guessed token: %d %s", r.Status, r.Body)
+			t.Fatalf("csam with a guessed token: %d %s", r.Status, r.Body)
 		}
 	}
 	for i := range 4 {
 		r := reportShare(carol, link.ID, tok, "csam")
 		if i < 3 && r.Status != http.StatusCreated {
-			t.Fatalf("SECURE: csam report %d with the link: %d %s", i, r.Status, r.Body)
+			t.Fatalf("csam report %d with the link: %d %s", i, r.Status, r.Body)
 		}
 		if i == 3 && (r.Status != http.StatusTooManyRequests || r.Error() != "rate_limited") {
-			t.Fatalf("SECURE: the fourth csam report in a day: %d %s", r.Status, r.Body)
+			t.Fatalf("the fourth csam report in a day: %d %s", r.Status, r.Body)
 		}
 	}
 	n := 0
@@ -1112,6 +1112,6 @@ func TestReportTokenOwnerAndCSAM(t *testing.T) {
 		}
 	}
 	if n != 3 {
-		t.Fatalf("SECURE: %d of Carol's csam reports stored whole, want 3", n)
+		t.Fatalf("%d of Carol's csam reports stored whole, want 3", n)
 	}
 }

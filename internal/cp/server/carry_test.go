@@ -71,7 +71,7 @@ func TestApproverWithoutEmail(t *testing.T) {
 
 // GET /v1/me answers with its contract body; GET /v1/session is gone
 // (me.response is the one "who is signed in").
-func TestMe(t *testing.T) {
+func TestMeAnswersAndSessionRouteIsGone(t *testing.T) {
 	h := cptest.New(t)
 	b, tenant, user := signedIn(t, h, "idp", cptest.Alice.Subject)
 	me := cptest.Body[wire.MeResponse](t, b.Do(http.MethodGet, "/v1/me", nil), "me.response")
