@@ -2,7 +2,7 @@
 
 ## Reporting a vulnerability
 
-Email **blake@lem.gg**. Do not open a public issue, pull request or Discord thread for a
+Email **security@lem.gg**. Do not open a public issue, pull request or Discord thread for a
 vulnerability.
 
 Include:

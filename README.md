@@ -192,5 +192,5 @@ Check a download with `minisign -Vm install.sh -P RWSBJILnz6UDcj8ZqiBUzX1JgDFI59
 
 ## Security
 
-Report vulnerabilities by email to **blake@lem.gg**, not in public issues. Only the latest
+Report vulnerabilities by email to **security@lem.gg**, not in public issues. Only the latest
 release gets security fixes. See [SECURITY.md](./SECURITY.md) for what to include.
