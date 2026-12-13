@@ -153,6 +153,8 @@ jobs:
         run: ./scripts/check-migration-pins.sh
       - name: Check Lem's vocabulary (scripts/check-terms.sh)
         run: ./scripts/check-terms.sh
+      - name: No pointers into a decision log (scripts/check-citations.sh)
+        run: ./scripts/check-citations.sh
       - name: The two retry-reporter.ts copies are identical
         run: cmp e2e/tests/lib/retry-reporter.ts web/tests-runtime/tests/lib/retry-reporter.ts
 

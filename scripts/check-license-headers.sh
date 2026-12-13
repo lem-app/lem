@@ -15,8 +15,7 @@
 # Public License for more details.
 #
 # ---------------------------------------------------------------------------
-# Verify every tracked source file carries the SPDX license header that
-# CLAUDE.md mandates ("License Headers (Required for All New Files)").
+# Verify every tracked source file carries the AGPL SPDX license header.
 #
 # Usage:
 #   ./scripts/check-license-headers.sh
@@ -38,7 +37,7 @@ readonly SPDX_TAG='SPDX-License-Identifier: AGPL-3.0-or-later'
 # coding declaration, or a short banner comment above the SPDX line.
 readonly HEADER_SCAN_LINES=20
 
-# Source extensions that require a header, per CLAUDE.md.
+# Source extensions that require a header.
 readonly -a SOURCE_GLOBS=('*.py' '*.ts' '*.tsx' '*.js' '*.jsx' '*.go')
 
 # --- Exclusions: generated / vendored trees --------------------------------
@@ -55,8 +54,7 @@ readonly -a EXCLUDE_DIRS=(
 )
 
 # --- Exclusions: build/tooling configuration -------------------------------
-# CLAUDE.md, "Configuration Files": config files generally do NOT need license
-# headers. These are tool configuration, not product source.
+# Config files do not need license headers. These are tool configuration, not product source.
 # This is a category exemption, not an allowlist of mistakes.
 readonly -a EXCLUDE_FILE_GLOBS=(
   '*.config.js'
@@ -262,9 +260,9 @@ main() {
     done
     cat <<EOF
 
-Every source file needs the SPDX header from CLAUDE.md. Copy the block for
-your language ("License Headers" section) to the top of each file above; for
-scripts with a shebang, the shebang stays on line 1 and the header follows.
+Every source file needs the AGPL SPDX header. Copy the block from a file of the
+same language (cmd/lem/main.go, scripts/gate.sh) to the top of each file above;
+for scripts with a shebang, the shebang stays on line 1 and the header follows.
 
 If a file genuinely does not need one, add it to EXCLUDE_FILE_GLOBS or
 ALLOWLIST in scripts/check-license-headers.sh with a comment explaining why.

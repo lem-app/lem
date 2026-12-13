@@ -82,7 +82,7 @@ test('O-03: an app reaches neither the dashboard, another app, another machine n
   expect(await page.evaluate(() => Object.keys(localStorage).join(',')), SECURE).not.toContain('canary');
 });
 
-test('ADR-0001 #5: app script cannot poison routing so that apps share an origin; each app has its own', async ({ page }) => {
+test('app script cannot poison routing so that apps share an origin; each app has its own', async ({ page }) => {
   await signIn(page);
   const w = await world(page);
   const origins = await Promise.all([w.a1, w.a2, w.a3, w.t].map((r) => originOf(page, r)));
@@ -99,7 +99,7 @@ test('ADR-0001 #5: app script cannot poison routing so that apps share an origin
   expect(page.frames().map((f) => new URL(f.url()).origin).filter((o) => o.endsWith(`.${SUFFIX}`)).every((o) => origins.includes(o)), SECURE).toBe(true);
 });
 
-test('ADR-0001 #5, O-04: dashboard messages forged by app content or another app change nothing', async ({ page }) => {
+test('dashboard messages forged by app content or another app change nothing', async ({ page }) => {
   const forged = watchForged(page);
   await signIn(page);
   const w = await world(page);
@@ -148,7 +148,7 @@ test('O-05: neither another app nor a foreign popup opens a stream through the c
   expect((await seen(a1, t0)).filter((s) => s.path === '/evil-ws'), `${SECURE} a stream opened through A1 from outside`).toEqual([]);
 });
 
-test('ADR-0001 #6, O-07: whatever app script asks, the host admits only http/websocket for this app', async ({ page }) => {
+test('whatever app script asks, the host admits only http/websocket for this app', async ({ page }) => {
   await signIn(page);
   const w = await world(page);
   await open(page, w.a1);

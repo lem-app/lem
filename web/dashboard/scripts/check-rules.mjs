@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// CLAUDE.md's dashboard rules, as a check. From web/dashboard:
+// The dashboard rules, as a check. From web/dashboard:
 //
 //   node scripts/check-rules.mjs --self-test   each check fails on a planted tree
 //   node scripts/check-rules.mjs               this tree; after `vite build`, also dist

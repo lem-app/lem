@@ -397,7 +397,7 @@ they build, so the disk they use plateaus:
   dangling, and the script removes dangling images with the harness label,
   and only those. `go-test.sh` runs its image by the ID it just built, and
   so do the dashboard checks of `gate.sh` and `dev.sh` (tag `lem-dashboard:local-<id>`, labelled like
-  the rest; the command in `CLAUDE.md` still tags `lem-dashboard:local`).
+  the rest).
   The runtime harness's project, network and addresses are fixed
   (`lem-rt`, `172.30.232.0/24`), so its runs take turns: through a lock file
   (`/tmp/lem-rt-<uid>.lock`, `RT_LOCK`, waited for at most `RT_WAIT`

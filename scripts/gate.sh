@@ -63,7 +63,7 @@
 # Each check's output goes to a log under GATE_LOGS (default a fresh
 # directory /tmp/lem-gate-<checkout id>.XXXXXX, printed first); the summary
 # names each check and its log. Exits non-zero if any check failed. Check
-# `df -h /` first (CLAUDE.md, Disk).
+# `df -h /` first: the suites' images need room.
 # ---------------------------------------------------------------------------
 
 set -uo pipefail
@@ -262,9 +262,10 @@ echo "==> gate: checkout $REPO_ROOT (id $LEM_CHECKOUT_ID); logs in $LOGS"
 started=$SECONDS
 
 rc=0
-echo "==> always: licence headers, vocabulary, migration pins, retry-reporter copies"
+echo "==> always: licence headers, vocabulary, citations, migration pins, retry-reporter copies"
 scripts/check-license-headers.sh >"$LOGS/always.log" 2>&1 &&
   scripts/check-terms.sh >>"$LOGS/always.log" 2>&1 &&
+  scripts/check-citations.sh >>"$LOGS/always.log" 2>&1 &&
   scripts/check-migration-pins.sh >>"$LOGS/always.log" 2>&1 &&
   cmp e2e/tests/lib/retry-reporter.ts web/tests-runtime/tests/lib/retry-reporter.ts >>"$LOGS/always.log" 2>&1 ||
   { echo "    FAILED (log: $LOGS/always.log)"; rc=1; }
