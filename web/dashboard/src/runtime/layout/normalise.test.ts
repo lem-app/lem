@@ -173,8 +173,7 @@ describe('normalise: the steps', () => {
       apane(3, 8),
       apane(4, 8),
     ];
-    // The control plane takes it (rule 7 there is by share); the dashboard does not.
-    expect(checkRule(encode(l))).toBe(0);
+    expect(checkRule(encode(l))).toBe(7);
     const out = normalise(l).layout;
     expect(out.panes.map((p) => p.id)).toEqual([pid(1), pid(3), pid(4)]);
     expect(passes(out)).toBe(true);

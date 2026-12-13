@@ -17,9 +17,8 @@
  * normalise(layout, stored): one total, deterministic
  * function run after every edit, every migration and every merge, before
  * anything is shown or written. Its output passes the control plane's checks
- * (checkRule) and the dashboard's stricter rule 7 (distinctPanes) for
- * any layout, decoded from any state the schema accepts; a layout that
- * already passes both comes back unchanged. `stored` is the last document
+ * (checkRule) for any layout, decoded from any state the schema accepts; a
+ * layout that already passes them comes back unchanged. `stored` is the last document
  * read from the control plane (in a merge, the remote one): it only breaks
  * ties.
  *

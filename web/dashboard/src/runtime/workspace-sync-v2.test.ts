@@ -385,8 +385,7 @@ describe('the refused write', () => {
     sync.start();
     await tick();
     // What the control plane refuses: 9 leaves; weights off; one terminal in
-    // two panes; one shared app under two shares (rule 7 by resource, stricter
-    // than the control plane's); past the 32 KiB cap.
+    // two panes; one shared app under two shares; past the 32 KiB cap.
     const nine = layoutOf(
       split(
         'row',
