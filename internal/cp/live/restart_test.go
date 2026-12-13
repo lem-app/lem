@@ -28,6 +28,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lem-app/lem/internal/cp/audit"
 	"github.com/lem-app/lem/internal/cp/cptest"
 	"github.com/lem-app/lem/internal/cp/live"
 	"github.com/lem-app/lem/internal/cp/relay"
@@ -939,6 +940,160 @@ func TestRestartRelayOnlyHostGetsTheRelay(t *testing.T) {
 	if n, creds := turnEntries(rq.ICEServers); n == 0 || !creds {
 		t.Fatalf("the relay-only host got %+v", rq.ICEServers)
 	}
+}
+
+// A connection that lost its holder (an orphan) belongs to no socket
+// until a restart takes it back, even while the old socket is still open:
+// a restart's probe marks a silent holder's connections orphans before
+// its close runs. Nothing the engine or the control plane sends about the
+// connection reaches the old socket, and nothing the old socket sends
+// about it reaches the engine or the audit. What the engine's word does to
+// the connection itself still happens: its error or close forgets it, and
+// its error is audited.
+func TestNothingRelayedToAConnectionThatLostItsHolder(t *testing.T) {
+	const cand = "candidate:1 1 udp 1 192.0.2.1 9 typ host"
+	type orphan struct {
+		w   *sworld
+		sig *cptest.Socket // the old holder, still open
+		cid string
+		s   wire.ShareView // a guest's share; zero for the owner's
+	}
+	forgotten := func(t *testing.T, o orphan) {
+		t.Helper()
+		eventually(t, "the orphan forgotten", func() bool { return !o.w.h.Core.Hub.HoldsConn(o.cid) })
+	}
+	toBrowser := []struct {
+		name  string
+		send  func(o orphan)
+		after func(t *testing.T, o orphan) // what must still happen
+	}{
+		{"connection.offer", func(o orphan) {
+			o.w.ctl.Send(&wire.ConnectionOffer{Envelope: cptest.Env(), CID: o.cid, SDP: "v=0\r\n", HP: offerHP})
+		}, nil},
+		{"connection.ice", func(o orphan) {
+			o.w.ctl.Send(&wire.ConnectionICE{Envelope: cptest.Env(), CID: o.cid, Candidate: cand})
+		}, nil},
+		{"connection.established", func(o orphan) {
+			o.w.ctl.Send(&wire.ConnectionEstablished{Envelope: cptest.Env(), CID: o.cid})
+		}, nil},
+		{"connection.error", func(o orphan) {
+			o.w.ctl.Send(&wire.EngineConnectionError{Envelope: cptest.Env(), CID: o.cid, Code: "rejected", Reason: "lease"})
+		}, func(t *testing.T, o orphan) {
+			forgotten(t, o)
+			evs, err := o.w.h.Core.DB.AuditEvents(t.Context(), audit.PermitRejectedByHost)
+			if err != nil || len(evs) != 1 || evs[0].Reason != "lease" {
+				t.Fatalf("the host's refusal of the orphan audited as %+v %v, want one event with reason lease", evs, err)
+			}
+		}},
+		{"connection.closed", func(o orphan) {
+			o.w.ctl.Send(&wire.ConnectionClosed{Envelope: cptest.Env(), CID: o.cid, Reason: "peer"})
+		}, forgotten},
+		{"connection.disconnected", func(o orphan) {
+			o.w.ctl.Send(&wire.ConnectionDisconnected{Envelope: cptest.Env(), CID: o.cid})
+		}, nil},
+		{"connection.closed on Stop sharing", func(o orphan) {
+			if r := o.w.alice.Do(http.MethodPost, "/v1/shares/"+o.s.ID+"/revoke", nil); r.Status != http.StatusNoContent {
+				o.w.t.Fatalf("stop sharing: %d %s", r.Status, r.Body)
+			}
+		}, nil},
+		{"connection.closed on the machine's removal", func(o orphan) {
+			if r := o.w.alice.Do(http.MethodPost, "/v1/machines/"+o.w.m.ID+"/revoke", nil); r.Status != http.StatusNoContent {
+				o.w.t.Fatalf("remove the machine: %d %s", r.Status, r.Body)
+			}
+		}, nil},
+	}
+	toEngine := []struct {
+		name string
+		send func(o orphan)
+	}{
+		{"connection.answer", func(o orphan) {
+			o.sig.Send(&wire.ConnectionAnswer{Envelope: cptest.Env(), CID: o.cid, SDP: "v=0\r\n"})
+		}},
+		{"connection.ice", func(o orphan) {
+			o.sig.Send(&wire.ConnectionICE{Envelope: cptest.Env(), CID: o.cid, Candidate: cand})
+		}},
+		{"connection.client_error", func(o orphan) {
+			o.sig.Send(&wire.ConnectionClientError{Envelope: cptest.Env(), CID: o.cid, Code: "host_identity_check_failed"})
+		}},
+	}
+	setup := func(t *testing.T, guest bool) orphan {
+		t.Helper()
+		w := restartSetup(t, noLeaseRounds)
+		o := orphan{w: w}
+		if guest {
+			o.s = w.share(trm, "terminal.viewer")
+			o.sig = w.bob.Signal()
+			o.cid = w.guest(o.sig, o.s).CID
+		} else {
+			o.sig = w.alice.Signal()
+			o.cid, _ = w.own(o.sig, "auto")
+		}
+		w.h.Core.Hub.AsOrphanOnly(o.cid)
+		return o
+	}
+	for _, who := range []string{"owner", "guest"} {
+		for _, tc := range toBrowser {
+			if tc.name == "connection.closed on Stop sharing" && who == "owner" {
+				continue
+			}
+			t.Run(who+", engine to browser, "+tc.name, func(t *testing.T) {
+				t.Parallel()
+				o := setup(t, who == "guest")
+				tc.send(o)
+				if v := o.sig.Recv(500 * time.Millisecond); v != nil {
+					t.Fatalf("the old holder's socket got %T %+v, want nothing", v, v)
+				}
+				if tc.after != nil {
+					tc.after(t, o)
+				}
+			})
+		}
+		for _, tc := range toEngine {
+			t.Run(who+", browser to engine, "+tc.name, func(t *testing.T) {
+				t.Parallel()
+				o := setup(t, who == "guest")
+				before, err := o.w.h.Core.DB.AuditEvents(t.Context(), audit.ConnectionClientErr)
+				if err != nil {
+					t.Fatal(err)
+				}
+				tc.send(o)
+				for deadline := time.Now().Add(500 * time.Millisecond); time.Now().Before(deadline); {
+					switch m := o.w.ctl.Recv(time.Until(deadline)).(type) {
+					case nil:
+						deadline = time.Now()
+					case *wire.ConnectionAnswer, *wire.ConnectionICE:
+						t.Fatalf("the engine got %T %+v from the old holder, want nothing", m, m)
+					}
+				}
+				after, err := o.w.h.Core.DB.AuditEvents(t.Context(), audit.ConnectionClientErr)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(after) != len(before) {
+					t.Fatalf("the old holder's connection.client_error was audited (%d events, want %d)", len(after), len(before))
+				}
+			})
+		}
+	}
+}
+
+// The engine's established for a restart whose asking socket went away
+// still completes that restart, though nothing is relayed to the orphan:
+// it is no longer in flight, so the page's next socket takes it back as
+// soon as the restart pacing allows, rather than after RestartInFlight.
+func TestRestartCompletesForAnOrphan(t *testing.T) {
+	w := restartSetup(t, noLeaseRounds)
+	sig := w.alice.Signal()
+	cid, _ := w.own(sig, "auto")
+	askRestart(sig, cid)
+	w.restarted(sig, cid)
+	w.orphaned(sig, cid)
+	w.ctl.Send(&wire.ConnectionEstablished{Envelope: cptest.Env(), CID: cid})
+	eventually(t, "the restart completed", func() bool { return !w.h.Core.Hub.Restarting(cid) })
+	w.h.Core.Hub.RestartedAgo(cid, live.RestartEvery+time.Second)
+	sig2 := w.alice.Signal()
+	askRestart(sig2, cid)
+	w.restarted(sig2, cid)
 }
 
 // turnHandle is the relay handle the TURN credentials in ice are for, ""
