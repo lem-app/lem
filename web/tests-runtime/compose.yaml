@@ -66,7 +66,6 @@ services:
     build: { <<: *image, target: fakecp }
     image: lem-rt-fakecp:${RT_TAG:?}
     environment:
-      RT_MUTATE: ${RT_MUTATE:-}
       RT_DEBUG: ${RT_DEBUG:-}
       TURN_URL: turn:172.30.232.20:3478?transport=udp
       HOST_API: http://172.30.232.20:8091
@@ -99,7 +98,6 @@ services:
     cpus: ${RT_CPUS:-0}
     environment:
       CI: ${CI:-}
-      RT_MUTATE: ${RT_MUTATE:-}
       RT_ALL_ENGINES: ${RT_ALL_ENGINES:-}
       RT_SCREENS: ${RT_SCREENS:-}
       RT_TERM_RENDERER: ${RT_TERM_RENDERER:-}
@@ -130,7 +128,6 @@ services:
     pull_policy: never
     profiles: ["shard2"]
     environment:
-      RT_MUTATE: ${RT_MUTATE:-}
       RT_DEBUG: ${RT_DEBUG:-}
       TURN_URL: turn:172.30.232.21:3478?transport=udp
       HOST_API: http://172.30.232.21:8091
@@ -166,7 +163,6 @@ services:
     cpus: ${RT_CPUS:-0}
     environment:
       CI: ${CI:-}
-      RT_MUTATE: ${RT_MUTATE:-}
       RT_ALL_ENGINES: ${RT_ALL_ENGINES:-}
       RT_SCREENS: ${RT_SCREENS:-}
       RT_TERM_RENDERER: ${RT_TERM_RENDERER:-}

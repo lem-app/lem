@@ -22,9 +22,9 @@ export default async function globalSetup(): Promise<void> {
   while (Date.now() < deadline) {
     try {
       const r = await fetch('https://app.lem.test/__rt/state');
-      const s = (await r.json()) as { hosts: string[]; host_keys: string[]; mutations: string[] };
+      const s = (await r.json()) as { hosts: string[]; host_keys: string[] };
       if (s.hosts.includes('m_01JDX5Q0Z8K3M4N5P6R7S8T9MA') && s.hosts.includes('m_01JDX5Q0Z8K3M4N5P6R7S8T9MB') && s.host_keys.length >= 2) {
-        console.log(`runtime harness ready; mutations: ${s.mutations.join(', ') || 'none'}`);
+        console.log('runtime harness ready');
         return;
       }
       last = JSON.stringify(s.hosts);
