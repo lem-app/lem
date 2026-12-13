@@ -20,7 +20,7 @@
 # .., a symlink to HOME, an unmarked directory), --stale's evidence that a
 # checkout is gone, and every Docker listing failing closed, with a fake
 # `docker`; and the checks built as scripts: the host guard hook
-# (scripts/hooks/host-guard.sh), check-terms.sh, check-patch-ledger.sh,
+# (scripts/hooks/host-guard.sh), check-terms.sh, check-license-headers.sh,
 # check-migration-pins.sh.
 # No network, no Docker socket, no bind mount, an unprivileged
 # user. Nothing here touches the host's Docker objects except this

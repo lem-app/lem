@@ -1,5 +1,5 @@
 /**
- * BitBang label worker -- in Lem, the app origin's worker (ADR-0003 §6)
+ * The label worker: the app origin's service worker
  *
  * The service worker of one app origin, https://a<core>.<suffix>/. It serves
  * exactly one app -- whichever this origin is -- so there is no session to
@@ -7,26 +7,22 @@
  * origin (app-frame.js, at /__bb/start), which carries it over the data
  * channel. Paths are the app's own, unprefixed.
  *
- * Rules (ADR-0003 §6, each tested in web/tests-runtime):
- *   - §6.1 a navigation whose destination is document always goes to the
+ * Rules (each tested in web/tests-runtime):
+ *   - a navigation whose destination is document always goes to the
  *     network, which answers with the refusal page;
- *   - App. B: /__bb/* and /__bitbang__/* are reserved: answered from the
+ *   - /__bb/* and /__bitbang__/* are reserved: answered from the
  *     network, never proxied to the app, never from Cache;
- *   - §6.2 (as amended) an unattributed frame navigation is GET only, with
+ *   - an unattributed frame navigation is GET only, with
  *     no cookies and no Origin, and its Set-Cookie is not kept; an
  *     attributed unsafe request carries the page's real origin (set by the
  *     connection frame), which the engine rewrites to the upstream's;
- *   - §6.3 the keepalive is carried;
- *   - §6.4 a cross-origin Location becomes an "open in a new tab" page, and a
+ *   - the keepalive is carried;
+ *   - a cross-origin Location becomes an "open in a new tab" page, and a
  *     Location naming the upstream's literal address becomes a path;
- *   - §6.5 on activation the worker unregisters itself unless its scope is
+ *   - on activation the worker unregisters itself unless its scope is
  *     the origin's root; it serves no runtime code from Cache;
- *   - §9.4 wipe: on sign-out the jar is dropped and the worker stops
+ *   - wipe: on sign-out the jar is dropped and the worker stops
  *     answering.
- *
- * Lem deleted from upstream: the device's UI files cached per firmware build
- * (deviceUIFile), and config/debug taken from any client. See
- * docs/fork/UPSTREAM.md.
  */
 
 // BUILD is spliced in by the server as this file is served (see
@@ -42,11 +38,11 @@ console.log('[label-sw] booted', BUILD);
 importScripts('/__bitbang__/runtime-common.js');
 
 // The dashboard origin, spliced in by the control plane as it serves this
-// file (ADR-0003 §8.4), as it stamps BUILD. The only origin that may frame
+// file, as it stamps BUILD. The only origin that may frame
 // anything here, with this one between. Never derived from the first dot.
 const CP_ORIGIN = '__LEM_PUBLIC_ORIGIN__';
 
-// Lem (ADR-0014 §3.2): where the control plane serves resources in their own
+// Where the control plane serves resources in their own
 // tab (OWN_TAB "on", spliced as the rest), this app's own tab shell,
 // https://t<own core>.<suffix>[:port], may frame it too: this worker's host
 // with the prefix swapped to t, and only for an a<core> host under the
@@ -64,7 +60,7 @@ const TAB_ORIGIN = (() => {
 const FRAME_ANCESTORS = `frame-ancestors 'self' ${CP_ORIGIN}${TAB_ORIGIN ? ` ${TAB_ORIGIN}` : ''}`;
 
 self.addEventListener('install', () => self.skipWaiting());
-// §6.5: a worker registered at any scope but the origin's root (an app
+// A worker registered at any scope but the origin's root (an app
 // registering /__bitbang__/label-sw.js at /x/) removes itself.
 self.addEventListener('activate', (event) => event.waitUntil((async () => {
     if (self.registration.scope !== self.location.origin + '/') {
@@ -77,7 +73,7 @@ self.addEventListener('activate', (event) => event.waitUntil((async () => {
 // The connection frame's document. Never an app path.
 const START_PATH = '/__bb/start';
 
-// Reserved for Lem (ADR-0003 App. B): answered from the network, never
+// Reserved for Lem: answered from the network, never
 // proxied to the app. Without it, the dashboard's framed /__bb/clear would
 // be an unattributed GET the app could answer with a forged "cleared".
 // Apps that use these paths are shadowed.
@@ -85,7 +81,7 @@ function isReserved(pathname) {
     return pathname === '/__bb' || pathname.startsWith('/__bb/') || pathname.startsWith('/__bitbang__/');
 }
 
-// Set by wipe (sign-out, ADR-0003 §9.4): the jar is gone and nothing more
+// Set by wipe (sign-out): the jar is gone and nothing more
 // is answered from the app.
 let wiped = false;
 
@@ -180,8 +176,8 @@ function persistedMap(cacheName, key, { revive = (v) => v, forSave = (v) => v } 
 // under Chrome's 5-minute cap on any single event.
 const KEEPALIVE_HOLD_MS = 25000;
 
-// Lem: upstream took { debug, noCookieJar } from any client (a config
-// message); a page of this origin could turn the jar off. Fixed here.
+// Fixed, never taken from a client: a page of this origin must not be able
+// to turn the jar off.
 const config = { debug: false, noCookieJar: false };
 
 // The cookie jar's one partition. The jar used to be keyed by uid:target,
@@ -210,7 +206,7 @@ self.addEventListener('message', async (event) => {
         return;
     }
     if (type === 'wipe') {
-        // ADR-0003 §9.4 step 3. Any page of this origin can send it, which
+        // Any page of this origin can send it, which
         // only signs this app out of itself.
         wiped = true;
         cookieJar.clear();
@@ -228,7 +224,7 @@ self.addEventListener('message', async (event) => {
         return;
     }
     if (type === 'started') {
-        // Only after the connection frame accepted an init (ADR-0003 App. B),
+        // Only after the connection frame accepted an init,
         // never on the navigation to /__bb/start.
         const id = event.source?.id;
         if (typeof id === 'string') keepAlive(event, sweepSessionCookies(id));
@@ -419,9 +415,8 @@ function parseCookie(setCookieStr) {
         //
         // Left alone on purpose: correcting it NARROWS cookie scope, which
         // can only break apps that work today, and there is no coverage
-        // against real apps to catch that. Reviewed 2026-07-30 -- no
-        // observed misbehaviour, so it stays until an actual bug points
-        // here. If you do fix it, thread the request path in from
+        // against real apps to catch that. No observed misbehaviour, so it
+        // stays until an actual bug points here. If you do fix it, thread the request path in from
         // storeCookies' caller and expect to retest every proxied app.
         path: '/',
         expires: null,
@@ -587,12 +582,12 @@ self.addEventListener('fetch', (event) => {
     const url = new URL(req.url);
     if (url.origin !== self.location.origin) return;
 
-    // §6.1. Top level: a link opened in a new tab, a page busting out of its
+    // Top level: a link opened in a new tab, a page busting out of its
     // frame, another site or another app opening this origin. This origin is
     // only ever framed: the network answers with the refusal page, whatever
     // the path, and never with the app rendered with this jar's cookies.
-    // Lem: left to the browser's own network fetch rather than answered with
-    // fetch(req), as upstream did. Chromium sends a worker's re-fetch of a
+    // Left to the browser's own network fetch rather than answered with
+    // fetch(req): Chromium sends a worker's re-fetch of a
     // navigation with Sec-Fetch-Dest: empty (measured in web/tests-runtime),
     // so the control plane could not tell it from a frame navigation and
     // answered with the start page instead of the refusal page.
@@ -602,9 +597,8 @@ self.addEventListener('fetch', (event) => {
     // Not answered at all, navigations included: the browser's own fetch
     // carries Sec-Fetch-Dest: iframe, which the control plane requires of an
     // entry page; a worker's fetch(req) would carry `empty` and be refused
-    // (internal/cp/serve page()). Upstream answered navigations because
-    // Firefox leaves a page this worker declined uncontrolled; the start page
-    // asks for a claim instead (the `claim` message).
+    // (internal/cp/serve page()). Firefox leaves a page this worker declined
+    // uncontrolled; the start page asks for a claim (the `claim` message).
     if (isReserved(url.pathname)) return;
 
     if (wiped) {
@@ -615,7 +609,7 @@ self.addEventListener('fetch', (event) => {
     if (req.mode === 'navigate' && FRAME_DESTINATIONS.has(req.destination)) {
         event.respondWith(attributable(event).then((ok) => {
             if (ok) return proxyToDevice(event, true);
-            // §6.2: unattributed is GET only, with no cookies and no Origin.
+            // Unattributed is GET only, with no cookies and no Origin.
             if (req.method === 'GET') return proxyToDevice(event, false);
             console.warn('[label-sw] refused a navigation from outside this origin:', url.pathname);
             return new Response('Lem: this page can only be opened from its own app.',
@@ -645,26 +639,24 @@ self.addEventListener('fetch', (event) => {
 //     same-origin, and so do device pages (proxyToDevice sets it), so this
 //     origin's own navigations name it. Another site's carry that site, or
 //     nothing.
-//   - Lem: a clientId the browser gave that is not a client of this worker
+//   - a clientId the browser gave that is not a client of this worker
 //     (another origin, or an opaque-origin document: CSP sandbox) means
 //     the initiator is known and foreign: the referrer is not consulted.
-//   - Lem: a referrer is evidence only if it names a window this worker
+//   - a referrer is evidence only if it names a window this worker
 //     controls right now, and never a document this worker served with a
 //     CSP `sandbox` lacking allow-same-origin (an app's isolated untrusted
 //     HTML: its origin is opaque, its Origin would be null, and on Firefox,
 //     with no clientId, it could otherwise set an unsafe-url referrer and be
 //     attributed, cookies and all). RESIDUAL: such a document that trims its
 //     referrer to the origin while a page of the app at `/` is open is still
-//     attributed on Firefox, which trims it so (measured, O-21): such a
-//     document gets `form-action 'none'` added, so that is a GET only;
-//     navigation tokens (LATER) close it.
+//     attributed on Firefox, which trims it so (measured): such a
+//     document gets `form-action 'none'` added, so that is a GET only.
 //   - neither: a navigation that suppressed its referrer (rel=noreferrer,
-//     a no-referrer policy) and has no client. Lem (ADR-0003 §6.2): not
-//     attributed. The caller then allows it only as a GET, with no cookies
-//     and no Origin, and keeps none of its Set-Cookie. (Upstream sent the
-//     jar's cookies on it.) Firefox gives navigations an empty clientId, so
-//     an app that suppresses same-origin referrers appears logged out there
-//     (ADR-0003 §10, B-12).
+//     a no-referrer policy) and has no client: not attributed. The caller
+//     then allows it only as a GET, with no cookies and no Origin, and keeps
+//     none of its Set-Cookie. Firefox gives navigations an empty clientId,
+//     so an app that suppresses same-origin referrers appears logged out
+//     there.
 async function attributable(event) {
     const req = event.request;
     if (event.clientId) {
@@ -806,10 +798,10 @@ function askState(client) {
 // "not framed by anyone but me" (X-Frame-Options: SAMEORIGIN, frame-ancestors
 // 'self'). Here the page is framed by the connection frame and the
 // dashboard, so they would blank it. They are replaced by this origin's own
-// rule, listing each ancestor (ADR-0003 §9.2): the connection frame ('self')
-// and the dashboard (Lem: or the tab shell, ADR-0014: FRAME_ANCESTORS). The rest of the app's CSP stands, so its own XSS
-// defences do (stripping it is a rejected alternative, §13); the shim is
-// admitted into it by admitShim.
+// rule, listing each ancestor: the connection frame ('self') and the
+// dashboard or the tab shell (FRAME_ANCESTORS). The rest of the app's CSP
+// stands, so its own XSS defences do; the shim is admitted into it by
+// admitShim.
 function reframe(headers, admit) {
     for (const k of Object.keys(headers)) {
         const kl = k.toLowerCase();
@@ -827,7 +819,7 @@ function reframe(headers, admit) {
     return [FRAME_ANCESTORS];
 }
 
-// The shim's way into an app's CSP (ADR-0003 §9.2: through the app's nonce,
+// The shim's way into an app's CSP (through the app's nonce,
 // else through a hash). `admit` is { nonce, hash, urls }: nonce is the one
 // the preamble's tags carry (the app's own, if its policy has one), hash the
 // preamble's inline script, urls the two shim scripts. In each policy that
@@ -836,7 +828,7 @@ function reframe(headers, admit) {
 // already allows inline script without hashes or nonces (adding one would
 // switch 'unsafe-inline' off), and the two exact shim URLs. Nothing of the
 // app's own is widened. A 'strict-dynamic' policy without a nonce ignores
-// host sources: the shim then does not load (ADR-0003 §10, B-12).
+// host sources: the shim then does not load.
 function admitShim(directives, admit) {
     const idx = ['script-src-elem', 'script-src', 'default-src']
         .map((name) => directives.findIndex((d) => d.toLowerCase().split(/\s+/)[0] === name))
@@ -868,7 +860,7 @@ function appNonce(headers) {
     return null;
 }
 
-// ADR-0003 §6.4: where a response's Location goes. A Location naming the
+// Where a response's Location goes. A Location naming the
 // upstream's literal address (the app redirecting to its own LAN URL) is
 // rewritten to a path in this origin. One naming any other origin is
 // returned as `external`, and a navigation then gets the "open in a new
@@ -998,12 +990,12 @@ async function proxyToDevice(event, attributed) {
             } else if (type === 'proxy_headers') {
                 clearTimeout(timeout);
                 resolved = true;
-                // Kept only from an attributed response (ADR-0003 §6.2): an
+                // Kept only from an attributed response: an
                 // unattributed one must not plant cookies in this app's jar.
                 if (!config.noCookieJar && attributed) keepSetCookies(event, headers);
                 else dropSetCookies(headers);
 
-                // §6.4. A navigation sent elsewhere gets the new-tab page; a
+                // A navigation sent elsewhere gets the new-tab page; a
                 // Location naming the upstream's literal address becomes a
                 // path. Relative locations resolve against this origin.
                 const { external } = locationRule(headers, upstream);
@@ -1035,7 +1027,7 @@ async function proxyToDevice(event, attributed) {
                     urls: SHIM_SCRIPTS.map((p) => self.location.origin + p),
                 } : null;
                 if (html && hasHeader(headers, 'cross-origin-embedder-policy')) {
-                    // Unsupported (ADR-0003 §10). The frame channel has no
+                    // Unsupported. The frame channel has no
                     // message to tell the dashboard; logged only.
                     console.warn('[label-sw] app wants cross-origin isolation, which Lem does not support');
                 }
@@ -1047,12 +1039,12 @@ async function proxyToDevice(event, attributed) {
                     ? prepend(body.stream(null).pipeThrough(new DecompressionStream(encoding)), preamble)
                     : body.stream(preamble);
                 const outHeaders = deviceResponseHeaders(headers, isNav, admit);
-                // Lem (review 1): a document the app sandboxes without
+                // A document the app sandboxes without
                 // allow-same-origin submits no form. Without Lem its POST
                 // would carry Origin: null and no SameSite cookies; here it
                 // would be refused as unattributed -- unless it trimmed its
-                // referrer to the bare origin (Firefox does, measured in
-                // O-21) while a page of the app sits at /, which the
+                // referrer to the bare origin (Firefox does, measured)
+                // while a page of the app sits at /, which the
                 // referrer rule cannot tell apart. An added policy only
                 // restricts, so the app's own policy stands.
                 if (sealed) outHeaders.append('Content-Security-Policy', "form-action 'none'");
@@ -1093,7 +1085,7 @@ async function readUnstreamableBody(request) {
 
 // The request's headers as the app gets them. The browser's Cookie header
 // (if any) is never this app's; the jar's cookies go instead, and only on an
-// attributed request (ADR-0003 §6.2). Origin is the connection frame's to set.
+// attributed request. Origin is the connection frame's to set.
 async function deviceRequestHeaders(request, devicePath, attributed) {
     const headers = Object.fromEntries(request.headers);
     delete headers['cookie'];
@@ -1270,7 +1262,7 @@ function keepSetCookies(event, headers) {
 // shims, which replace XMLHttpRequest, popups and window.WebSocket and so
 // must precede the page's own script. The tags carry the app's nonce when
 // it has one; otherwise admitShim adds the inline script's hash and the two
-// URLs to its CSP (ADR-0003 §9.2). An unattributed document mirrors no
+// URLs to its CSP. An unattributed document mirrors no
 // cookies.
 const SHIM_SCRIPTS = ['/__bitbang__/device-shim.js', '/__bitbang__/ws-shim.js'];
 
@@ -1291,7 +1283,8 @@ function pagePreamble(nonce, script) {
 // Content-Length (the length of the compressed bytes), since this worker hands
 // the page the decompressed body. A Response built here is never decoded by
 // the browser: Content-Encoding on it is only a label, and the page would get
-// the gzip bytes (measured 2026-11-23, Chromium, Firefox, WebKit). Firmware sends its UI files gzipped (before_r1.md, item 7).
+// the gzip bytes (measured on Chromium, Firefox and WebKit). Device firmware
+// often sends its UI files gzipped.
 // null for an encoding there is no DecompressionStream for; such a response
 // passes as before.
 function takeContentEncoding(headers) {
@@ -1407,7 +1400,7 @@ class PulledBody {
         this.answerPull();
     }
 
-    // Lem: the response is replaced (the new-tab page) before any stream was
+    // The response is replaced (the new-tab page) before any stream was
     // handed out; the rest of it is not wanted.
     cancelQuietly() {
         this.pending.length = 0;

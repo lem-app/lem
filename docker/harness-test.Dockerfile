@@ -13,7 +13,7 @@
 
 # debian:bookworm-slim, the digest e2e/images/Dockerfile pins: bash,
 # coreutils (realpath, sha256sum), util-linux (flock), awk, grep, sed; and
-# git, for scripts/check-patch-ledger.sh's and scripts/ci-paths.sh's
+# git, for scripts/check-license-headers.sh's and scripts/ci-paths.sh's
 # scratch repositories (everything else gets the fake git first on PATH);
 # jq, for the deploy scripts' tests (scripts/test/staging-test.sh).
 FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e

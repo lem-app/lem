@@ -18,7 +18,7 @@
 # The pull-request gate, locally: what gate.yml runs itself for the paths
 # this checkout changes against origin/main (scripts/ci-paths.sh: committed,
 # staged, unstaged and untracked), each in containers, at once:
-#   always     licence headers, vocabulary, the patch ledger, the mutation lists
+#   always     licence headers, vocabulary, the mutation lists
 #              (scripts/check-mutations.sh: with the host's jq, or in the harness
 #              tests' image when the host has none; never skipped), the
 #              retry-reporter copies
@@ -274,10 +274,9 @@ mutation_lists() {
     scripts/harness-test.sh --mutation-lists
   fi
 }
-echo "==> always: licence headers, vocabulary, patch ledger, migration pins, mutation lists, retry-reporter copies"
+echo "==> always: licence headers, vocabulary, migration pins, mutation lists, retry-reporter copies"
 scripts/check-license-headers.sh >"$LOGS/always.log" 2>&1 &&
   scripts/check-terms.sh >>"$LOGS/always.log" 2>&1 &&
-  scripts/check-patch-ledger.sh >>"$LOGS/always.log" 2>&1 &&
   scripts/check-migration-pins.sh >>"$LOGS/always.log" 2>&1 &&
   mutation_lists >>"$LOGS/always.log" 2>&1 &&
   cmp e2e/tests/lib/retry-reporter.ts web/tests-runtime/tests/lib/retry-reporter.ts >>"$LOGS/always.log" 2>&1 ||

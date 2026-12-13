@@ -22,8 +22,8 @@ import (
 )
 
 // Output formats. tmux turns a tab into '_' when its client has no UTF-8
-// locale, which is how the fork's share code came to see live shares as gone
-// (docs/fork/UPSTREAM.md). Lem's formats therefore:
+// locale, so a parser that splits on tabs sees live sessions as gone. Lem's
+// formats therefore:
 //
 //   - separate fields with '|', which tmux prints as is in any locale;
 //   - start every line with a fixed tag, so a line that is not ours fails
