@@ -54,10 +54,10 @@ func TestViewStreamDropsInput(t *testing.T) {
 		if view {
 			time.Sleep(time.Second)
 			if _, err := os.Stat(mark); err == nil {
-				t.Error("SECURE: a view stream's input ran")
+				t.Error("a view stream's input ran")
 			}
 			if scrolls.Load() != 0 {
-				t.Error("SECURE: a view stream scrolled")
+				t.Error("a view stream scrolled")
 			}
 		} else {
 			deadline := time.Now().Add(3 * time.Second)

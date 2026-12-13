@@ -25,7 +25,7 @@ import (
 	"github.com/lem-app/lem/internal/cp/cptest"
 )
 
-// SECURE: the runtime's own-tab switch is the
+// the runtime's own-tab switch is the
 // control plane's one switch, cfg.OwnTabs(): off by default, and off where
 // the frames are same-site with the dashboard even when turned on. Only
 // when it is on does a frame's entry page name its tab shell as an
@@ -68,7 +68,7 @@ func TestRuntimeOwnTabFollowsConfig(t *testing.T) {
 					t.Fatalf("%s %s: %d, CSP %q: not the entry page", p.prefix, p.path, resp.Status, csp)
 				}
 				if got := strings.Contains(csp, shell); got != c.want {
-					t.Errorf("SECURE: %s %s names its tab shell %v, want %v: %q", p.prefix, p.path, got, c.want, csp)
+					t.Errorf("%s %s names its tab shell %v, want %v: %q", p.prefix, p.path, got, c.want, csp)
 				}
 			}
 			resp := h.Do(cptest.Request{Method: http.MethodGet, Path: "/__bitbang__/lem-config.js", Host: "a" + core + "." + c.suffix,
@@ -78,7 +78,7 @@ func TestRuntimeOwnTabFollowsConfig(t *testing.T) {
 				want = "export const OWN_TAB='on';"
 			}
 			if got := string(resp.Body); got != want {
-				t.Errorf("SECURE: lem-config.js %d %q, want %q", resp.Status, got, want)
+				t.Errorf("lem-config.js %d %q, want %q", resp.Status, got, want)
 			}
 		})
 	}

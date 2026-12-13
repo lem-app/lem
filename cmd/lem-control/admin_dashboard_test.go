@@ -120,7 +120,7 @@ func adminDir(t *testing.T) string {
 	return dir
 }
 
-// SECURE: lem-control writes a new access token beside the socket at each
+// lem-control writes a new access token beside the socket at each
 // start (0640, 43 base64url characters), never logs it; the API admits
 // that token only; each view records the uid at the socket's other end.
 func TestAdminTokenAndPeer(t *testing.T) {
@@ -139,10 +139,10 @@ func TestAdminTokenAndPeer(t *testing.T) {
 	}
 	token := strings.TrimSpace(string(b))
 	if !regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`).MatchString(token) {
-		t.Fatalf("SECURE: token %q", token)
+		t.Fatalf("token %q", token)
 	}
 	if st, _ := os.Stat(filepath.Join(dir, "admin.token")); st.Mode().Perm() != 0o640 {
-		t.Errorf("SECURE: token file mode %v", st.Mode())
+		t.Errorf("token file mode %v", st.Mode())
 	}
 	c := http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", sock)
@@ -162,7 +162,7 @@ func TestAdminTokenAndPeer(t *testing.T) {
 	}
 	for _, bad := range []string{"", "1", "an-earlier-start-token", token[:42] + "x"} {
 		if code, _ := get(bad); code != http.StatusUnauthorized {
-			t.Errorf("SECURE: token %q: %d", bad, code)
+			t.Errorf("token %q: %d", bad, code)
 		}
 	}
 	code, body := get(token)
@@ -171,7 +171,7 @@ func TestAdminTokenAndPeer(t *testing.T) {
 	}
 	stop()
 	if strings.Contains(logs(), token) {
-		t.Error("SECURE: the token is in lem-control's log")
+		t.Error("the token is in lem-control's log")
 	}
 	if !strings.Contains(logs(), "admin dashboard listening") {
 		t.Errorf("no start line in the log:\n%s", logs())
@@ -193,12 +193,12 @@ func TestAdminTokenAndPeer(t *testing.T) {
 	}
 	rows.Close()
 	if want := "overview.uid" + strconv.Itoa(os.Getuid()); len(reasons) != 1 || reasons[0] != want {
-		t.Errorf("SECURE: views %q, want one %q (refused requests unrecorded)", reasons, want)
+		t.Errorf("views %q, want one %q (refused requests unrecorded)", reasons, want)
 	}
 	var leak int
 	_ = db.QueryRow(`SELECT count(*) FROM audit_events WHERE instr(coalesce(reason,''), ?) > 0`, token).Scan(&leak)
 	if leak != 0 {
-		t.Error("SECURE: the token is in the audit table")
+		t.Error("the token is in the audit table")
 	}
 }
 

@@ -68,7 +68,7 @@ func mintIn(t *testing.T, m *turn.Minter, user, machine string, pool turn.Pool) 
 	return 0, ""
 }
 
-// SECURE: coturn's user-quota keys on the
+// coturn's user-quota keys on the
 // username minus its timestamp, so the part after the colon must name the
 // user: the same for every one of a user's connections, on any machine
 // and at any time, and different for another user. Per-connection names
@@ -83,13 +83,13 @@ func TestHandleIsPerUser(t *testing.T) {
 	e2, a2 := mint(t, m, alice, "m_two")
 	_, b1 := mint(t, m, bob, "m_one")
 	if a1 != a2 {
-		t.Fatalf("SECURE: one user's connections have handles %q and %q", a1, a2)
+		t.Fatalf("one user's connections have handles %q and %q", a1, a2)
 	}
 	if e2-e1 != 7*60 {
 		t.Fatalf("expiries %d, %d: want each mint's own", e1, e2)
 	}
 	if a1 == b1 {
-		t.Fatalf("SECURE: alice and bob share the handle %q", a1)
+		t.Fatalf("alice and bob share the handle %q", a1)
 	}
 	if a1 != turn.Handle(secret, alice) || b1 != turn.Handle(secret, bob) {
 		t.Fatal("the minted handle is not Handle(secret, user)")
@@ -101,13 +101,13 @@ func TestHandleIsPerUser(t *testing.T) {
 		u := "u_01J" + strings.Repeat("0", 17) + strconv.FormatInt(int64(100000+i), 10)[:6]
 		h := turn.Handle(secret, u)
 		if o, ok := seen[h]; ok {
-			t.Fatalf("SECURE: %s and %s share the handle %s", o, u, h)
+			t.Fatalf("%s and %s share the handle %s", o, u, h)
 		}
 		seen[h] = u
 	}
 }
 
-// SECURE: the handle does not reveal the user ID. It is keyed (another
+// the handle does not reveal the user ID. It is keyed (another
 // secret gives another handle, so it cannot be recomputed from the ID
 // alone), it holds no encoding of the ID (no run of the ID's characters,
 // and it is not any base32 of it), and it is exactly the fixed derivation
@@ -118,18 +118,18 @@ func TestHandleHidesTheUserID(t *testing.T) {
 		t.Fatalf("handle %q", h)
 	}
 	if turn.Handle("another-secret-0123456789abcdef0123", alice) == h {
-		t.Fatal("SECURE: the handle does not depend on the secret, so anyone can compute it from the ID")
+		t.Fatal("the handle does not depend on the secret, so anyone can compute it from the ID")
 	}
 	lower := strings.ToLower(alice)
 	for i := 0; i+4 <= len(lower); i++ {
 		if strings.Contains(h, lower[i:i+4]) {
-			t.Fatalf("SECURE: handle %q contains %q of the user ID", h, lower[i:i+4])
+			t.Fatalf("handle %q contains %q of the user ID", h, lower[i:i+4])
 		}
 	}
 	for _, enc := range []*base32.Encoding{base32.StdEncoding, base32.HexEncoding} {
 		plain := strings.ToLower(enc.WithPadding(base32.NoPadding).EncodeToString([]byte(alice)))
 		if strings.HasPrefix(plain, h) || strings.Contains(plain, h[:8]) {
-			t.Fatalf("SECURE: handle %q is a base32 encoding of the user ID", h)
+			t.Fatalf("handle %q is a base32 encoding of the user ID", h)
 		}
 	}
 	// The derivation itself, computed independently.
@@ -159,7 +159,7 @@ func TestNoSecretNoHandle(t *testing.T) {
 	}
 }
 
-// SECURE: the credentials of a connection through a
+// the credentials of a connection through a
 // share carry the user's second handle, so coturn's user-quota counts them
 // apart from the user's own connections: a hostile shared app that holds
 // every credential it is given fills that pool only. The shared handle is
@@ -180,10 +180,10 @@ func TestSharedHandle(t *testing.T) {
 	_, bobOwn := mintIn(t, m, bob, "m_one", turn.Own)
 	_, bobShared := mintIn(t, m, bob, "m_one", turn.Shared)
 	if own == sh1 {
-		t.Fatalf("SECURE: alice's own and shared connections share the handle %q: one user-quota for both", own)
+		t.Fatalf("alice's own and shared connections share the handle %q: one user-quota for both", own)
 	}
 	if sh1 != sh2 {
-		t.Fatalf("SECURE: alice's shared connections have handles %q and %q: a quota per share", sh1, sh2)
+		t.Fatalf("alice's shared connections have handles %q and %q: a quota per share", sh1, sh2)
 	}
 	if own != turn.Handle(secret, alice) || sh1 != turn.SharedHandle(secret, alice) {
 		t.Fatal("the minted handles are not Handle and SharedHandle")
@@ -193,10 +193,10 @@ func TestSharedHandle(t *testing.T) {
 	}
 	all := map[string]bool{own: true, sh1: true, bobOwn: true, bobShared: true}
 	if len(all) != 4 {
-		t.Fatalf("SECURE: two of alice's and bob's handles coincide: %q %q %q %q", own, sh1, bobOwn, bobShared)
+		t.Fatalf("two of alice's and bob's handles coincide: %q %q %q %q", own, sh1, bobOwn, bobShared)
 	}
 	if turn.SharedHandle("another-secret-0123456789abcdef0123", alice) == sh1 {
-		t.Fatal("SECURE: the shared handle does not depend on the secret")
+		t.Fatal("the shared handle does not depend on the secret")
 	}
 	// Many users: no handle of one pool is any user's handle of the other.
 	owns := map[string]bool{}
@@ -205,7 +205,7 @@ func TestSharedHandle(t *testing.T) {
 	}
 	for i := 0; i < 5000; i++ {
 		if owns[turn.SharedHandle(secret, "u_01J"+strings.Repeat("0", 17)+strconv.Itoa(100000+i))] {
-			t.Fatal("SECURE: a shared handle is some user's own handle")
+			t.Fatal("a shared handle is some user's own handle")
 		}
 	}
 	// The derivation, independently: its own key, from its own label.
@@ -223,7 +223,7 @@ func TestSharedHandle(t *testing.T) {
 	}
 }
 
-// SECURE: the per-user mint limit is per pool. A
+// the per-user mint limit is per pool. A
 // shared app that makes its guest's runtime mint on cue (a frame that
 // reports failed, so auto falls back to relay) spends the guest's shared
 // mints only: with them all spent, the guest's own connections still get
@@ -238,10 +238,10 @@ func TestMintLimitPerPool(t *testing.T) {
 			}
 		}
 		if _, err := m.ICEServers(alice, "m_9", c.spent); err != turn.ErrLimited {
-			t.Fatalf("SECURE: over the %s pool's mint limit: %v", c.spent, err)
+			t.Fatalf("over the %s pool's mint limit: %v", c.spent, err)
 		}
 		if _, err := m.ICEServers(alice, "m_9", c.other); err != nil {
-			t.Fatalf("SECURE: with alice's %s mints spent, her %s pool's mint: %v", c.spent, c.other, err)
+			t.Fatalf("with alice's %s mints spent, her %s pool's mint: %v", c.spent, c.other, err)
 		}
 		if _, err := m.ICEServers(bob, "m_9", c.spent); err != nil {
 			t.Fatalf("another user: %v", err)

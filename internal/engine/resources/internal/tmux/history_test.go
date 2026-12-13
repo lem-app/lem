@@ -52,7 +52,7 @@ func escapes(b []byte) map[string]int {
 // History is the pane's history and screen, colours kept, wrapped lines
 // joined, and nothing a program wrote but its characters; reading it
 // leaves the pane as it was.
-func TestHistory(t *testing.T) {
+func TestHistoryKeepsColoursAndLeavesThePane(t *testing.T) {
 	s := tmuxtest.Start(t)
 	p := newProv(t, s)
 	id := newID()
@@ -110,18 +110,18 @@ func TestHistory(t *testing.T) {
 		case strings.HasPrefix(k, `"\\`):
 			st += n
 		default:
-			t.Fatalf("SECURE: the history carries an escape the program wrote: %s", k)
+			t.Fatalf("the history carries an escape the program wrote: %s", k)
 		}
 	}
 	if st > osc8 {
-		t.Fatalf("SECURE: %d ST, %d OSC 8", st, osc8)
+		t.Fatalf("%d ST, %d OSC 8", st, osc8)
 	}
 	// (The command line itself, echoed by the shell, names them as text.)
 	if strings.Contains(text, "\x1b]52") || strings.Contains(text, "\x1b]0;") {
-		t.Fatal("SECURE: the history carries the program's OSC 52 or title")
+		t.Fatal("the history carries the program's OSC 52 or title")
 	}
 	if st := paneState(t, s, id); st != "0 " {
-		t.Fatalf("SECURE: reading the history changed the pane (another viewer's view): %q", st)
+		t.Fatalf("reading the history changed the pane (another viewer's view): %q", st)
 	}
 
 	// The argv: fixed, the exact target, no shell.

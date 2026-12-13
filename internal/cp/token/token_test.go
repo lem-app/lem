@@ -43,7 +43,7 @@ func TestNewID(t *testing.T) {
 	}
 }
 
-func TestWindow(t *testing.T) {
+func TestRateLimitWindow(t *testing.T) {
 	w := ratelimit.New(3, time.Minute)
 	t0 := time.Unix(1000, 0)
 	for i := 0; i < 3; i++ {

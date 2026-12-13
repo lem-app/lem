@@ -36,13 +36,13 @@ func TestParseMasterPasswd(t *testing.T) {
 	// id prints gecos (the Full Name) raw, and a Full Name may hold ':':
 	// home and shell are the last two fields.
 	for _, line := range []string{
-		"blake:********:501:20::0:0:Blake: work:/Users/blake:/bin/zsh\n",
-		"blake:********:501:20::0:0:Dr. X: Lab: B:/Users/blake:/bin/zsh\n",
-		"blake:********:501:20::0:0::/Users/blake:/bin/zsh\n",
-		"blake:********:501:20::0:0:::/Users/blake:/bin/zsh\n",
+		"alice:********:501:20::0:0:Alice: work:/Users/alice:/bin/zsh\n",
+		"alice:********:501:20::0:0:Dr. X: Lab: B:/Users/alice:/bin/zsh\n",
+		"alice:********:501:20::0:0::/Users/alice:/bin/zsh\n",
+		"alice:********:501:20::0:0:::/Users/alice:/bin/zsh\n",
 	} {
 		a, err := parseMasterPasswd([]byte(line), 501)
-		if err != nil || a != (Account{UID: 501, Home: "/Users/blake", Shell: "/bin/zsh"}) {
+		if err != nil || a != (Account{UID: 501, Home: "/Users/alice", Shell: "/bin/zsh"}) {
 			t.Errorf("%q: %+v %v", line, a, err)
 		}
 	}

@@ -169,7 +169,7 @@ func TestUpstreamFailureTextIsFixed(t *testing.T) {
 		s.wait(t)
 		status, _, body := s.response(t)
 		if status != c.status || body != c.body {
-			t.Fatalf("SECURE: %v answered %d %q, want %d %q", c.err, status, body, c.status, c.body)
+			t.Fatalf("%v answered %d %q, want %d %q", c.err, status, body, c.status, c.body)
 		}
 	}
 }
@@ -192,7 +192,7 @@ func TestHTTPResetCancelsTheUpstreamRequest(t *testing.T) {
 	select {
 	case <-cancelled:
 	case <-time.After(5 * time.Second):
-		t.Fatal("SECURE: the upstream request outlived its stream's reset")
+		t.Fatal("the upstream request outlived its stream's reset")
 	}
 	if up.closed.Load() == 0 {
 		t.Fatal("the upstream was not closed")
@@ -241,7 +241,7 @@ func TestResponseHopByHopHeadersAreDropped(t *testing.T) {
 	}
 	for _, k := range hop {
 		if _, ok := got[k]; ok {
-			t.Errorf("SECURE: hop-by-hop %s relayed", k)
+			t.Errorf("hop-by-hop %s relayed", k)
 		}
 	}
 	if c, ok := got["Set-Cookie"].([]any); !ok || len(c) != 2 {
@@ -318,7 +318,7 @@ func TestWebSocketFirstPieceTypeByte(t *testing.T) {
 	for _, p := range [][]byte{{2, 'x'}, {0xff}, {}} {
 		var r *session.Refusal
 		if err := h.OnFragment(s, p, false); !errors.As(err, &r) || r.Code != "invalid_argument" {
-			t.Fatalf("SECURE: first piece %v: %v", p, err)
+			t.Fatalf("first piece %v: %v", p, err)
 		}
 	}
 	if err := h.OnFragment(s, []byte{0, 'h', 'i'}, false); err != nil {
@@ -405,7 +405,7 @@ func TestTerminalResizeIsClamped(t *testing.T) {
 	}
 	for i := range want {
 		if ts.got[i] != want[i] {
-			t.Fatalf("SECURE: resize %d reached the PTY as %v, want %v", i, ts.got[i], want[i])
+			t.Fatalf("resize %d reached the PTY as %v, want %v", i, ts.got[i], want[i])
 		}
 	}
 }
@@ -450,7 +450,7 @@ type copyTerminal struct{ scrollTerminal }
 
 func (*copyTerminal) CarriesCopies() bool { return true }
 
-// SECURE: a SYN's "copy":false reaches the resource side as an attachment
+// a SYN's "copy":false reaches the resource side as an attachment
 // that declines copies (no watch for it); absent or true takes them, as
 // before the member; anything else is refused. The reply says "copy":true
 // where the engine carries copies, whatever the attachment asked.
@@ -474,7 +474,7 @@ func TestTerminalSYNCopy(t *testing.T) {
 		err := h.OnSYN(s, []byte(`{"type":"terminal","resource":"trm_x","mode":"control","cols":80,"rows":24`+tc.member+`}`), false)
 		if tc.refuse {
 			if err == nil || len(r.copies) != 0 {
-				t.Fatalf("SECURE: SYN with %s: err %v, opens %v; want a refusal", tc.member, err, r.copies)
+				t.Fatalf("SYN with %s: err %v, opens %v; want a refusal", tc.member, err, r.copies)
 			}
 			continue
 		}
@@ -484,7 +484,7 @@ func TestTerminalSYNCopy(t *testing.T) {
 		_ = term.Close()
 		s.wait(t)
 		if len(r.copies) != 1 || r.copies[0] != tc.want {
-			t.Fatalf("SECURE: SYN with %q: copies %v, want %v", tc.member, r.copies, tc.want)
+			t.Fatalf("SYN with %q: copies %v, want %v", tc.member, r.copies, tc.want)
 		}
 		s.mu.Lock()
 		syns := s.syns

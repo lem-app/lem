@@ -123,7 +123,7 @@ func TestStatusTitleAndBellReachTheClient(t *testing.T) {
 	}
 }
 
-// SECURE: a pane title is a value in set-titles-string's format, never
+// a pane title is a value in set-titles-string's format, never
 // format text itself: a hostile title with tmux's own format, command and
 // strftime syntax reaches the client literally, and runs nothing (no file
 // appears). On every tmux the Go workflow covers (3.2a, 3.3a, 3.8).
@@ -171,7 +171,7 @@ func TestStatusHostileTitleIsLiteral(t *testing.T) {
 		}
 	}
 	if !found {
-		t.Errorf("SECURE: the hostile title did not arrive literally: %q, want %q", titles(), hostile)
+		t.Errorf("the hostile title did not arrive literally: %q, want %q", titles(), hostile)
 	}
 	// A job tmux ran would write its file on its own time: a second for
 	// one to appear, then none may exist.
@@ -186,7 +186,7 @@ func TestStatusHostileTitleIsLiteral(t *testing.T) {
 	}
 	tmuxtest.Eventually(time.Second, func() bool { return len(ran()) > 0 })
 	for _, f := range ran() {
-		t.Errorf("SECURE: the pane title ran a command: %s/%s exists", dir, f)
+		t.Errorf("the pane title ran a command: %s/%s exists", dir, f)
 	}
 }
 

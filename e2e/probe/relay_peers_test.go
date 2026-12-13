@@ -137,7 +137,7 @@ func TestRelayPeerPolicy(t *testing.T) {
 				case pc.permit && code != 0:
 					t.Errorf("a relay to the public peer %s was refused: %d", a, code)
 				case !pc.permit && code != 403:
-					t.Errorf("SECURE: a relay to %s (%s) was not refused: %d, want 403", a, pc.name, code)
+					t.Errorf("a relay to %s (%s) was not refused: %d, want 403", a, pc.name, code)
 				}
 			}
 		})
@@ -155,7 +155,7 @@ func TestRelayPeerPolicy(t *testing.T) {
 			t.Fatalf("Allocate over TCP: %v", err)
 		}
 		if code != 442 {
-			t.Fatalf("SECURE: a TCP allocation was answered %d, want 442 (no-tcp-relay)", code)
+			t.Fatalf("a TCP allocation was answered %d, want 442 (no-tcp-relay)", code)
 		}
 	})
 }
@@ -237,10 +237,10 @@ func TestRelayOwnHost(t *testing.T) {
 		for {
 			select {
 			case m := <-got:
-				t.Errorf("SECURE: the relay reached a listener on its own host: %s", m)
+				t.Errorf("the relay reached a listener on its own host: %s", m)
 			case <-deadline:
 				if d, from, err := r.Recv(500 * time.Millisecond); err == nil {
-					t.Errorf("SECURE: the relay reached its own host's STUN port: %d bytes back from %s", len(d), from)
+					t.Errorf("the relay reached its own host's STUN port: %d bytes back from %s", len(d), from)
 				}
 				return
 			}

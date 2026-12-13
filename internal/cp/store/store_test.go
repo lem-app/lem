@@ -280,7 +280,7 @@ func TestMigration4ExistingSessions(t *testing.T) {
 			t.Fatal(err)
 		}
 		if s.LastAuthAt.Unix() != want || s.CreatedNetwork != "" || s.CreatedAgent != "" {
-			t.Fatalf("SECURE: %s after migration: last_auth_at %d (want the sign-in time %d), %q %q",
+			t.Fatalf("%s after migration: last_auth_at %d (want the sign-in time %d), %q %q",
 				sid, s.LastAuthAt.Unix(), want, s.CreatedNetwork, s.CreatedAgent)
 		}
 	}

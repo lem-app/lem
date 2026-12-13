@@ -421,7 +421,7 @@
       "name": "share.grant",
       "json": "{\"key\":\"k\",\"kind\":\"share.grant\",\"target\":{\"kind\":\"app\",\"id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"},\"args\":{\"grant_id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9AP\",\"grantee\":{\"kind\":\"user\",\"sub\":\"u\"},\"role\":\"app.user\",\"not_after\":1}}",
       "ok": false,
-      "note": "SECURE: an app grant only on a version 4 session: engines at 2 and 3 share an app without its controls",
+      "note": "an app grant only on a version 4 session: engines at 2 and 3 share an app without its controls",
       "version": 3
     },
     {
@@ -429,7 +429,7 @@
       "name": "share.grant",
       "json": "{\"key\":\"k\",\"kind\":\"share.grant\",\"target\":{\"kind\":\"app\",\"id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"},\"args\":{\"grant_id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9AP\",\"grantee\":{\"kind\":\"user\",\"sub\":\"u\"},\"role\":\"app.user\",\"not_after\":1}}",
       "ok": false,
-      "note": "SECURE: as at 3",
+      "note": "as at 3",
       "version": 2
     },
     {

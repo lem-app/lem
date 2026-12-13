@@ -110,7 +110,7 @@ func TestCrossSite(t *testing.T) {
 		{"https://app.lem.gg", "", false},
 	} {
 		if got := config.CrossSite(c.origin, c.suffix); got != c.want {
-			t.Errorf("SECURE: CrossSite(%q, %q) = %v, want %v", c.origin, c.suffix, got, c.want)
+			t.Errorf("CrossSite(%q, %q) = %v, want %v", c.origin, c.suffix, got, c.want)
 		}
 	}
 }
@@ -130,13 +130,13 @@ func TestAppSharing(t *testing.T) {
 	} {
 		cfg := &config.Config{PublicOrigin: "https://app.lem.gg", OriginSuffix: c.suffix, Sharing: config.Sharing{Enabled: c.sharing}}
 		if got := cfg.AppSharing(); got != c.want {
-			t.Errorf("SECURE: sharing %v, suffix %q: AppSharing() = %v, want %v", c.sharing, c.suffix, got, c.want)
+			t.Errorf("sharing %v, suffix %q: AppSharing() = %v, want %v", c.sharing, c.suffix, got, c.want)
 		}
 	}
 	// The hub reads it through a config that may be nil (tests, a hub
 	// built without one): off, never a panic.
 	if (*config.Config)(nil).AppSharing() {
-		t.Error("SECURE: a nil config shares apps")
+		t.Error("a nil config shares apps")
 	}
 }
 
@@ -157,11 +157,11 @@ func TestOwnTabsSiteCheck(t *testing.T) {
 	} {
 		cfg := &config.Config{PublicOrigin: "https://app.lem.gg", OriginSuffix: c.suffix, OwnTabsEnabled: c.on}
 		if got := cfg.OwnTabs(); got != c.want {
-			t.Errorf("SECURE: switch %v, suffix %q: OwnTabs() = %v, want %v", c.on, c.suffix, got, c.want)
+			t.Errorf("switch %v, suffix %q: OwnTabs() = %v, want %v", c.on, c.suffix, got, c.want)
 		}
 	}
 	if (*config.Config)(nil).OwnTabs() {
-		t.Error("SECURE: a nil config has own tabs")
+		t.Error("a nil config has own tabs")
 	}
 }
 
@@ -181,7 +181,7 @@ func TestListedSuffix(t *testing.T) {
 	}
 	for _, e := range privateEntries {
 		if _, err := with(file, e, nil); err == nil || !strings.Contains(err.Error(), "origin_suffix_owned") {
-			t.Fatalf("SECURE: suffix %s (a platform's entry) accepted without origin_suffix_owned: %v", e, err)
+			t.Fatalf("suffix %s (a platform's entry) accepted without origin_suffix_owned: %v", e, err)
 		}
 		for name, c := range map[string]struct {
 			file string
@@ -192,13 +192,13 @@ func TestListedSuffix(t *testing.T) {
 				t.Fatalf("suffix %s, owned (%s): %v", e, name, err)
 			}
 			if !cfg.AppSharing() {
-				t.Fatalf("SECURE: suffix %s, owned (%s): a listed suffix turned app sharing off", e, name)
+				t.Fatalf("suffix %s, owned (%s): a listed suffix turned app sharing off", e, name)
 			}
 		}
 	}
 	for _, e := range []string{"co.uk", "com.au"} {
 		if _, err := with(owned, e, nil); err == nil || !strings.Contains(err.Error(), "public suffix") {
-			t.Fatalf("SECURE: suffix %s (ICANN section) accepted with origin_suffix_owned: %v", e, err)
+			t.Fatalf("suffix %s (ICANN section) accepted with origin_suffix_owned: %v", e, err)
 		}
 	}
 	// The flag changes nothing for a suffix that is not on the list.
