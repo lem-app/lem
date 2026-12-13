@@ -176,7 +176,7 @@ func TestVerifyRefusesWhatMustNotBePublished(t *testing.T) {
 	if err := verifyGate(released, []string{"-pub", pubFile(t, other), good}, &out); !errors.Is(err, release.ErrUnknownKey) {
 		t.Errorf("wrong key: %v", err)
 	}
-	// The production set (the key of the ceremony of 2026-11-29): a release
+	// The production set (the key in lem-release.pub): a release
 	// signed by any other key, a throwaway one here, is refused, and so is
 	// one with no signature at all.
 	if !release.TestKeysBuild() {
@@ -248,7 +248,7 @@ func TestManifestChecksTheTarballs(t *testing.T) {
 	if m, err := release.ParseManifest(b); err != nil || len(m.Files) != 2 || m.Files[0].Name != "lem_0.1.0_linux_amd64.tar.gz" || len(m.Formats) != 3 {
 		t.Fatalf("manifest %v:\n%s", err, b)
 	}
-	if _, err := build(tmpl.Engine+"# changed\n", nil); err == nil || !strings.Contains(err.Error(), "R-13") {
+	if _, err := build(tmpl.Engine+"# changed\n", nil); err == nil || !strings.Contains(err.Error(), "differs from the source tree's template") {
 		t.Errorf("a unit differing from the template: %v", err)
 	}
 	if _, err := build(tmpl.Engine, releasetest.ELF("amd64", "lem")); !errors.Is(err, release.ErrArchive) {

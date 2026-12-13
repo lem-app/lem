@@ -30,8 +30,6 @@ One Go module at the repository root. Decisions: `docs/reorientation/PLAN.md` an
 - **Vocabulary:** Lem Engine, "the engine" (v0.1.4 retired the old name): `scripts/check-terms.sh`.
 - **License headers:** AGPL SPDX on new source files, none on imported (BitBang, MIT) or vendored
   files: `scripts/check-license-headers.sh`. Provenance: `THIRD_PARTY_NOTICES.md`.
-- **Patch ledger:** a changed imported file comes with its `docs/fork/UPSTREAM.md` entry and reason,
-  in the same commit: `scripts/check-patch-ledger.sh`.
 - **Dashboard:** no `any` or `!` without ` -- reason`, no hand-written CSS, `tsc -b` only, no
   external origin in the build: eslint and `web/dashboard/scripts/check-rules.mjs`.
 - **Merge gate:** gate.yml's `gate` job, one verdict over what `scripts/ci-paths.sh` plans (fails
@@ -68,7 +66,6 @@ id="$(docker build -q --label org.lem.harness=dashboard -f web/dashboard/Dockerf
 scripts/runtime-e2e.sh              # browser runtime against fakes (RT_PROJECT, RT_SHARD, RT_SPLIT)
 scripts/e2e.sh                      # the six e2e lanes at once; E2E_LANES picks, lane:i/n is a shard
 scripts/harness-test.sh             # the harness scripts' own guards and the checks above
-scripts/fork-upstream.sh status     # imported files that differ from upstream
 ```
 
 - **Node: `pnpm`** (`web/dashboard` pins `pnpm@10.34.9`), lockfiles installed with `--frozen-lockfile`.
@@ -98,8 +95,7 @@ Disk on the dev machine is tight. Check `df -h /` before a harness run.
 - **TypeScript:** `strict`. **Go:** `gofmt`ed, `go vet` clean (`scripts/go-test.sh` vets all, but
   runs `gofmt -l` only on the installer packages).
 - **Dashboard UI:** Tailwind and the shadcn/ui components in `web/dashboard/src/components/ui`.
-- **BitBang fork:** upstream changes are pulled deliberately, never automatically. Moving a pin is
-  its own reviewed change.
+- **BitBang fork:** upstream changes are pulled by hand, deliberately, never automatically.
 
 ---
 
@@ -143,7 +139,6 @@ Disk on the dev machine is tight. Check `df -h /` before a harness run.
 - **Plan and status**: [`docs/reorientation/PLAN.md`](./docs/reorientation/PLAN.md)
 - **ADRs**: [`docs/adr/`](./docs/adr/)
 - **Wire messages**: [`docs/protocol/messages.md`](./docs/protocol/messages.md)
-- **Fork and patch ledger**: [`docs/fork/UPSTREAM.md`](./docs/fork/UPSTREAM.md)
 - **Harnesses**: [`e2e/README.md`](./e2e/README.md), [`web/tests-runtime/README.md`](./web/tests-runtime/README.md)
 
 ---

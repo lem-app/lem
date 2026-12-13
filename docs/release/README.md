@@ -121,7 +121,7 @@ Assume version `X.Y.Z` at commit `SHA` (the full 40-hex ID, noted before tagging
    published. Every engine asset must match CI's build. The
    control-plane tarball (it carries the dashboard, not yet proven reproducible) is
    only reported if it differs, and then the manifests are compared without their `lem-control`
-   line. On a mismatch: stop, do not sign. The result is recorded in `dist/vX.Y.Z/R-08-COMPARED`;
+   line. On a mismatch: stop, do not sign. The result is recorded in `dist/vX.Y.Z/CI-COMPARED`;
    `release-publish.sh` refuses without it.
 
    What the comparison proves: your machine and a fresh CI runner, from the same commit and the
@@ -153,7 +153,7 @@ Assume version `X.Y.Z` at commit `SHA` (the full 40-hex ID, noted before tagging
    scripts/release-publish.sh vX.Y.Z SHA            # --not-latest for a patch of an older line
    ```
 
-   Before uploading anything it checks the tag on `origin` again, the `R-08-COMPARED` record, and that
+   Before uploading anything it checks the tag on `origin` again, the `CI-COMPARED` record, and that
    no release of the tag exists (an earlier run's draft is named, with `gh release delete vX.Y.Z
    --yes` to remove it). It copies the files once into a private directory, each with the hash
    `SHA256SUMS` lists, and runs the publication gate on that copy: `lem-release verify -pinned` in

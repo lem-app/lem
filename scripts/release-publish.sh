@@ -31,7 +31,7 @@
 #     install.sh pinning that key. An unsigned or wrongly signed release,
 #     or any release from a tree that pins no key, is refused.
 #   - release-build.sh recorded the comparison with CI's build
-#     (R-08-COMPARED, matching SHA256SUMS), and every file to upload has the
+#     (CI-COMPARED, matching SHA256SUMS), and every file to upload has the
 #     hash SHA256SUMS lists;
 #   - no release of the tag exists yet (a draft left by an earlier run is
 #     named, with the command that removes it).
@@ -114,7 +114,7 @@ KEYID="$(printf '%16s' "$KEYID" | tr ' ' 0)" # as lem-release key-id prints it
 # shellcheck source=release/compare.sh
 . "$REPO_ROOT/scripts/release/compare.sh"
 release_recorded "$DIR" ||
-  die "$DIR has no R-08-COMPARED record matching its SHA256SUMS: build it with scripts/release-build.sh $TAG $SHA --ci-hashes DIR (the comparison with CI's build is required)"
+  die "$DIR has no CI-COMPARED record matching its SHA256SUMS: build it with scripts/release-build.sh $TAG $SHA --ci-hashes DIR (the comparison with CI's build is required)"
 
 # ---- no release of this tag yet (a failed run leaves none) -----------------------
 command -v gh >/dev/null 2>&1 || die "gh (the GitHub CLI) is required"

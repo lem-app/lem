@@ -43,19 +43,6 @@ jobs:
       - name: Check SPDX license headers
         run: ./scripts/check-license-headers.sh
 
-      # The patch-ledger rule (docs/fork/UPSTREAM.md): an imported file that
-      # changed comes with a ledger entry. On a push, against the commit the
-      # push moved main from; it needs the history (fetch-depth 0).
-      - name: Patch ledger (scripts/check-patch-ledger.sh)
-        env:
-          BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}
-        run: |
-          if [ -n "$BEFORE" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ]; then
-            ./scripts/check-patch-ledger.sh "$BEFORE"
-          else
-            ./scripts/check-patch-ledger.sh
-          fi
-
       # An applied migration's pins are neither modified nor removed. On a
       # push, against the commit the push moved main from.
       - name: Migration pins (scripts/check-migration-pins.sh)

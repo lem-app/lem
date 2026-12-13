@@ -1,14 +1,14 @@
 /**
- * BitBang device shim -- in Lem, the app shim
+ * The app shim
  *
  * Injected ahead of every app document in an app origin, by the label worker
  * (label-sw.js), before the page's own scripts.
  *
- * What is left:
+ * What it does:
  *   1. The document.cookie mirror of the worker's cookie jar.
  *   2. Sync XHR forced to async (a sync XHR bypasses the service worker, so it
  *      could never reach the app).
- *   3. Links and window.open (Lem, ADR-0003 §6.4): a same-origin link or
+ *   3. Links and window.open: a same-origin link or
  *      popup meant for a new tab opens in this frame instead, because an app
  *      URL opened top-level gets the refusal page; a cross-origin link is
  *      retargeted to _blank with noopener, since the connection frame's
@@ -16,9 +16,8 @@
  *   4. The label worker kept in place: a page's own worker registration is a
  *      no-op, and unregistering ours is refused.
  *
- * Deleted in Lem: bb-open (asking the top page to open a URL) and bb-location
- * (the address bar following the frame). No frame message may open a URL,
- * and the dashboard shows no frame-supplied location (ADR-0003 §5).
+ * No frame message may open a URL, and the dashboard shows no frame-supplied
+ * location.
  *
  * None of this is a security boundary. App script can undo any of it, and
  * nothing it gains by doing so reaches past its own origin.
@@ -255,7 +254,7 @@
         };
     }
 
-    // -- Links and popups (Lem) -----------------------------------------------
+    // -- Links and popups -----------------------------------------------------
 
     function samePath(href) {
         try {

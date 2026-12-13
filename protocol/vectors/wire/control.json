@@ -589,7 +589,7 @@
       "name": "inventory.snapshot",
       "json": "{\"v\":3,\"type\":\"inventory.snapshot\",\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"state_id\":\"c7lIiPWeHgV7prh2OFlMWw\",\"seq\":11,\"resources\":[{\"ref\":{\"kind\":\"app\",\"id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"},\"label\":\"vite dev ☃\",\"created_at\":1795799950000,\"updated_at\":1795800010000,\"upstream\":{\"kind\":\"loopback\",\"port\":5173,\"family\":\"v4\"},\"published\":true,\"reachability\":\"reachable\"}],\"grants\":[{\"id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9AP\",\"resource\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"grantee\":{\"kind\":\"user\",\"sub\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9GB\"},\"role\":\"app.user\",\"not_after\":1796404810000}]}",
       "ok": true,
-      "note": "an app grant reported at version 3 (an engine of ADR-0013 §3 F1): the contract still accepts the report, and the CP's reconciliation revokes the grant"
+      "note": "an app grant reported at version 3 (an engine from before app sharing): the contract still accepts the report, and the CP's reconciliation revokes the grant"
     },
     {
       "id": "inventory.snapshot-apps-v4",
@@ -1960,14 +1960,14 @@
       "name": "connection.restart",
       "json": "{\"type\":\"connection.restart\",\"v\":4,\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"ice_servers\":[]}",
       "ok": false,
-      "note": "connection.restart is version 5 (ADR-0017)"
+      "note": "connection.restart is version 5"
     },
     {
       "id": "disconnected-at-v4",
       "name": "connection.disconnected",
       "json": "{\"type\":\"connection.disconnected\",\"v\":4,\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\"}",
       "ok": false,
-      "note": "connection.disconnected is version 5 (ADR-0017)"
+      "note": "connection.disconnected is version 5"
     },
     {
       "id": "restart-nine-servers",

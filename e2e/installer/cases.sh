@@ -684,7 +684,7 @@ else
   dump 40
 fi
 check "legacy: ... says lem-agent.service is retired" said "called the agent before v0.1.4"
-check "legacy: ... and no terminal server restart is pending (the tmux unit and tmux.conf are v0.1.3's, byte for byte)" bash -c "! grep -qF 'terminal server restart pending' $OUT"
+check "legacy: ... and says once that a terminal server restart is pending (its tmux unit or tmux.conf changed)" test "$(grep -cF 'terminal server restart pending' "$OUT")" = 1
 check "legacy: lem-agent.service is gone: not loaded, no unit file" bash -c \
   "test \"\$(su -l $U -c 'systemctl --user show lem-agent.service -p LoadState --value' </dev/null)\" = not-found && test ! -e $UNITS/lem-agent.service"
 check "legacy: lem-engine.service active on 0.1.0, current 0.1.0, previous 0.0.3" bash -c \
@@ -692,6 +692,9 @@ check "legacy: lem-engine.service active on 0.1.0, current 0.1.0, previous 0.0.3
 check "legacy: exactly one engine process" test "$(pgrep -c -u "$UIDN" -f ' (agent|engine) run$')" = 1
 check "legacy: the enrollment and the device key are unchanged" test "$(cd "$sd" && sha256sum enrollment.json identity.key 2>&1)" = "$keys0"
 check "legacy: the shell and the terminal server survived" lalive
+if as_user "$H/.local/bin/lem" install --from "$REL/v0.1.0"; then ok "legacy: lem install of the same release again"; else bad "legacy: lem install of the same release again"; dump 20; fi
+check "legacy: ... says no terminal server restart is pending this time" bash -c "! grep -qF 'terminal server restart pending' $OUT"
+check "legacy: ... and the shell and the terminal server still run" lalive
 check "legacy: install.json no longer names $UNITS/lem-agent.service (0.0.3's own template stays with it)" bash -c "! grep -qF '\"$UNITS/lem-agent.service\"' $LIB/install.json"
 check "legacy: the old marker name is not left" test ! -e "$LIB/agent-stopped-itself"
 

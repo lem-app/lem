@@ -190,8 +190,8 @@ func TestStatusHostileTitleIsLiteral(t *testing.T) {
 	}
 }
 
-// units/tmux.conf is v0.1.3's, byte for byte (an update asks for no
-// terminal server restart: the installer's legacy cases). The status options
+// units/tmux.conf does not set the status options (a changed tmux.conf
+// asks for a terminal server restart at the next update). The status options
 // are set on the running server by every attachment instead, on every
 // supported tmux (3.2a to 3.8), the OSC 7501 feature included, which tmux
 // before 3.9 does not know; set again, nothing grows. The test server here

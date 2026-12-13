@@ -18,8 +18,8 @@
 # The pull-request gate, locally: what gate.yml runs itself for the paths
 # this checkout changes against origin/main (scripts/ci-paths.sh: committed,
 # staged, unstaged and untracked), each in containers, at once:
-#   always     licence headers, vocabulary, the patch ledger, the
-#              retry-reporter copies
+#   always     licence headers, vocabulary, migration pins, the retry-reporter
+#              copies
 #   dashboard  the dashboard image's check (tsc -b, eslint, prettier, vitest,
 #              build, the dashboard rules), with no network
 #   go         scripts/go-test.sh without the race pass (LEM_GO_TEST_RACE=0),
@@ -262,10 +262,9 @@ echo "==> gate: checkout $REPO_ROOT (id $LEM_CHECKOUT_ID); logs in $LOGS"
 started=$SECONDS
 
 rc=0
-echo "==> always: licence headers, vocabulary, patch ledger, migration pins, retry-reporter copies"
+echo "==> always: licence headers, vocabulary, migration pins, retry-reporter copies"
 scripts/check-license-headers.sh >"$LOGS/always.log" 2>&1 &&
   scripts/check-terms.sh >>"$LOGS/always.log" 2>&1 &&
-  scripts/check-patch-ledger.sh >>"$LOGS/always.log" 2>&1 &&
   scripts/check-migration-pins.sh >>"$LOGS/always.log" 2>&1 &&
   cmp e2e/tests/lib/retry-reporter.ts web/tests-runtime/tests/lib/retry-reporter.ts >>"$LOGS/always.log" 2>&1 ||
   { echo "    FAILED (log: $LOGS/always.log)"; rc=1; }

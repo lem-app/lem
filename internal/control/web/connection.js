@@ -1,9 +1,6 @@
 /**
- * BitBang connection frame -- in Lem, the resource frame's transport library
- *
- * Upstream this file was the whole connection frame of a device origin. In
- * Lem (ADR-0003) it is an ES module of the pieces both resource frames use,
- * imported by the entry modules, which are Lem's own:
+ * The resource frame's transport library: an ES module of the pieces both
+ * resource frames use, imported by the entry modules:
  *
  *   app-frame.js  https://a<core>.<suffix>/__bb/start, an app's connection
  *                 frame: the PC, the label worker and the content frame
@@ -11,23 +8,19 @@
  *                 and xterm, no worker, no storage
  *
  * and lem-frame.js, which runs the dashboard <-> frame protocol and the
- * peer connection for both. What is kept from upstream, edited where marked:
+ * peer connection for both. It holds:
  *
- *   StreamCredit, SwspChannel   SWSP v4 framing and credit, verbatim
+ *   StreamCredit, SwspChannel   SWSP v4 framing and credit
  *   ProxyRequests               the worker's HTTP requests as http streams;
  *                               the SYN is built from this frame's state
  *   SocketBridge                the app's WebSockets as websocket streams;
- *                               the magic /__bitbang/ path is gone
+ *                               of this frame's app only
  *   ContentFrame                the app's documents, same origin; no title,
  *                               icon or location goes to the dashboard
- *   registerLabelWorker, waitForController (Lem: no deadline)
+ *   registerLabelWorker, waitForController
  *
- * Deleted with the protocol ADR-0002 replaces: the RSA proof and PIN, the
- * signaling socket (the dashboard holds it), routing by LAN target, the
- * frame's own reconnect loop and TURN renewal (reconnects are the
- * dashboard's decision, ADR-0003 §5), video streams, the benchmark, icons,
- * banners, the tab title, and the __bitbang / __bitbangConnection globals.
- * See docs/fork/UPSTREAM.md.
+ * The signaling socket is the dashboard's, and so is the decision to
+ * reconnect: a frame never reconnects on its own.
  */
 
 // SWSP (Simple WebRTC Streaming Protocol) constants
@@ -78,7 +71,7 @@ function registerLabelWorker() {
     // The label worker: this origin's, serving this one app. Its script is
     // the one thing in this origin page script cannot alter -- the browser
     // fetches it from the network, and only the control plane serves it
-    // here, at exactly this path with no query (ADR-0003 §6.5).
+    // here, at exactly this path with no query.
     return navigator.serviceWorker.register('/__bitbang__/label-sw.js', {
         scope: '/',
         updateViaCache: 'none',
@@ -111,8 +104,8 @@ async function reregisterLabelWorker() {
     }
 }
 
-// The label worker, registered and active. (Upstream's registerServiceWorker,
-// without the stale-build banner: the dashboard compares builds on `ready`.)
+// The label worker, registered and active. There is no stale-build banner:
+// the dashboard compares builds on `ready`.
 export async function startLabelWorker() {
     if (!('serviceWorker' in navigator)) throw new Error('Service Worker not supported');
     let reg;
@@ -139,15 +132,13 @@ export async function startLabelWorker() {
 //
 // clients.claim() in label-sw.js's activate handler does claim us, but it can
 // land after the frame has already navigated, so waiting for it is the fix.
-// (Lem: upstream reloaded itself once if the claim never came; a reload here
-// would lose the dashboard's init.)
+// A reload instead would lose the dashboard's init.
 //
-// Lem: the wait has no deadline. On a first visit to an app's origin the start
+// The wait has no deadline. On a first visit to an app's origin the start
 // page loaded before any worker existed, so only a claim makes it controlled;
-// this used to give up after 3 s, and the content frame was then never made:
-// the dashboard said connected over a blank pane for good, even when the
-// claim came a moment later (the field report of 2026-12-08: an iPhone on its
-// first visit to a new frames domain). So `claim` (the caller's: it asks the
+// a deadline would leave the content frame never made, a connected dashboard
+// over a blank pane, even when the claim came a moment later (seen on an
+// iPhone's first visit to a new frames domain). So `claim` (the caller's: it asks the
 // worker to claim again) is called at once and every CLAIM_AGAIN_MS, and the
 // controller is polled as well as listened for, since a controllerchange can
 // be missed. Resolves once this page is controlled.
@@ -174,22 +165,22 @@ export function waitForController(claim = () => {}) {
     });
 }
 
-// Lem: what a SYN path may be (ADR-0003 §5): starts with '/', no CR, LF or
+// What a SYN path may be: starts with '/', no CR, LF or
 // whitespace, bounded.
 export function isSynPath(p) {
     return typeof p === 'string' && p.length >= 1 && p.length <= 8192 && p[0] === '/' && !/[\s\x00-\x1f\x7f]/.test(p);
 }
 
-// Lem: an HTTP method token.
+// An HTTP method token.
 function isMethod(m) {
     return typeof m === 'string' && /^[A-Z]{1,16}$/.test(m);
 }
 
-// Lem: the request headers an http SYN carries. The worker has already
+// The request headers an http SYN carries. The worker has already
 // replaced Cookie with the jar's (or removed it for an unattributed
 // request); Origin is set by ProxyRequests from the worker's attribution.
-// Hop-by-hop and forwarding headers are the engine's to strip (ADR-0004
-// §4.2); these are refused here too, so nothing the page names reaches the
+// Hop-by-hop and forwarding headers are the engine's to strip; these are
+// refused here too, so nothing the page names reaches the
 // SYN unless it is a plain header with a plain value.
 const DROPPED_HEADERS = new Set(['origin', 'host', 'connection', 'upgrade', 'forwarded', 'te', 'trailer',
     'transfer-encoding', 'keep-alive', 'proxy-connection', 'proxy-authorization']);
@@ -205,7 +196,7 @@ function filterRequestHeaders(headers) {
     return out;
 }
 
-// Lem: ws-shim.js's vocabulary, checked. Returns a clean copy or null.
+// ws-shim.js's vocabulary, checked. Returns a clean copy or null.
 const TOKEN_RE = /^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,64}$/;
 function shimMessage(m) {
     if (m === null || typeof m !== 'object') return null;
@@ -238,7 +229,7 @@ function shimMessage(m) {
     }
 }
 
-// --- Upstream pieces, kept ----------------------------------------------------
+// --- SWSP channel -------------------------------------------------------------
 
 // One stream's SWSP v4 credit, both directions. Cumulative counts, as on the
 // wire: a window_update names the total the peer may send, so a duplicate or
@@ -495,12 +486,12 @@ export class SwspChannel {
 // on a stream of its own: the request out, with its body if it has one, and
 // the response back to the worker's port as it arrives.
 //
-// hooks (Lem):
+// hooks:
 //   resource()        this frame's own app ID, the only one a SYN names
-//   upstreamOrigin()  'http://<literal upstream authority>' (ADR-0003 §6.2)
+//   upstreamOrigin()  'http://<literal upstream authority>'
 // The SYN is built here from this frame's state; nothing in it comes from
-// the page but the method, path and filtered headers (ADR-0003 §5). There
-// is no recovery hook: a frame never reconnects on its own (ADR-0003 §5).
+// the page but the method, path and filtered headers. There is no recovery
+// hook: a frame never reconnects on its own.
 export class ProxyRequests {
     constructor(swsp, hooks, debug) {
         this.swsp = swsp;
@@ -523,7 +514,7 @@ export class ProxyRequests {
     // over a MessagePort, and the browser does not count port traffic as the
     // worker doing anything. Firefox stopped one inside 45s of quiet, and the
     // response did not fail -- it ended short, as if complete. Chromium kept
-    // it alive through 330s (measured 2026-10-18), but nothing promises that.
+    // it alive through 330s (measured), but nothing promises that.
     // A posted message is an event, which is the one thing that counts.
     //
     // Called on every arriving frame rather than only from a timer, because a
@@ -554,7 +545,7 @@ export class ProxyRequests {
 
         // The path as the app sees it: this origin is the one app's, so
         // nothing is added or stripped. A path must start with '/' and carry
-        // no CR, LF or whitespace (ADR-0003 §5); URL serialization already
+        // no CR, LF or whitespace; URL serialization already
         // percent-encodes those, and this is the check that says so.
         const parsed = new URL(url);
         const fullPath = parsed.pathname + parsed.search;
@@ -596,8 +587,8 @@ export class ProxyRequests {
             isUpload: hasBody
         });
 
-        // The SYN (ADR-0004 §6.3): type and resource are this frame's own.
-        // Origin is the page's real one (ADR-0003 §6.2 as amended): the worker
+        // The SYN: type and resource are this frame's own.
+        // Origin is the page's real one: the worker
         // never sees the browser's Origin header, but an attributed request
         // came from a page of this origin, so an attributed unsafe method
         // carries location.origin, which the engine rewrites to the upstream's
@@ -605,7 +596,7 @@ export class ProxyRequests {
         // GET carries none, as a browser's would; an unattributed request
         // (GET only, no cookies) carries none either, since its true origin
         // is unknown and nothing is synthesised.
-        // Unsafe as the engine's rule counts it (ADR-0003 §6.2): any method but
+        // Unsafe as the engine's rule counts it: any method but
         // GET, HEAD and OPTIONS, or any request with a method-override header.
         const synHeaders = filterRequestHeaders(headers);
         const unsafe = !['GET', 'HEAD', 'OPTIONS'].includes(method)
@@ -741,7 +732,7 @@ export class ProxyRequests {
 
             // upstream: the worker turns a Location naming the upstream's
             // literal address into a path, and any other origin into the
-            // "open in a new tab" page (ADR-0003 §6.4).
+            // "open in a new tab" page.
             req.responsePort.postMessage({
                 type: 'proxy_headers',
                 status: status,
@@ -816,7 +807,7 @@ export class ProxyRequests {
     // settings poll sent as Wi-Fi's Apply took the device off the network
     // held the panel's polling that long, since the panel waits for its
     // outstanding poll before sending another: the page had reconnected, and
-    // still showed the device busy for 14 s more (2026-10-10). Ended here,
+    // still showed the device busy for 14 s more. Ended here,
     // the caller hears at once and its next request goes out on the new
     // channel.
     failAll(message) {
@@ -836,13 +827,12 @@ export class ProxyRequests {
 // One kind of stream, websocket: the app's own WebSocket. Each message
 // carries a type byte (0 text, 1 binary) and is split at SWSP_CHUNK_SIZE,
 // with FLAG_MORE on every piece but the last; the FIN carries the close code
-// and reason. (Lem: upstream's magic /__bitbang/<type> path, which let page
-// script open a stream of any type, is deleted, ADR-0003 §5.)
+// and reason. Page script cannot open a stream of any other type.
 //
-// hooks (Lem): resource() and upstreamOrigin() as ProxyRequests', and
+// hooks: resource() and upstreamOrigin() as ProxyRequests', and
 // cookies(path), the worker jar's Cookie header for a path. The SYN's
 // cookie and origin come from those, never from the page; only the path
-// and the requested subprotocols are the page's (ADR-0003 App. B).
+// and the requested subprotocols are the page's.
 export class SocketBridge {
     constructor(swsp, hooks, debug) {
         this.swsp = swsp;
@@ -891,7 +881,7 @@ export class SocketBridge {
         if (!this.swsp.open) return refuse(1006, '');
 
         if (this.debug) console.log(`[Connection] ws_open ${msg.pathname}, streamId=${streamId}`);
-        // ADR-0004 §6.3 as amended: cookie from the jar, origin the page's
+        // Cookie from the jar, origin the page's
         // real one (this origin: only this frame's content can reach this
         // listener), which the engine rewrites to the upstream's, and the
         // page's subprotocols.
@@ -962,7 +952,7 @@ export class SocketBridge {
         if (frame.flags & FLAG_SYN) {
             // The host accepted the open. Its payload, if any, is
             // {protocol}: the subprotocol the upstream selected, which must
-            // be one the page asked for (ADR-0004 §6.3 as amended).
+            // be one the page asked for.
             let protocol = '';
             if (frame.payload && frame.payload.byteLength > 0) {
                 try {
@@ -1031,7 +1021,7 @@ export class SocketBridge {
     // handler runs and the page can open it again. Left alone, a socket
     // stayed OPEN with nothing ever arriving on it -- the console panel sat at
     // "connected" and silent after a soft reconnect, and only a reload
-    // brought it back (2026-10-01).
+    // brought it back.
     closeAll() {
         for (const [streamId, s] of this.streams) {
             SocketBridge.post(s.page, { type: 'ws_closed', streamId, code: 1006, reason: '' });
@@ -1043,31 +1033,30 @@ export class SocketBridge {
 // The app's documents: an iframe of this origin inside the connection frame,
 // served by the label worker over the data channel.
 //
-// Lem: nothing about the frame goes to the dashboard -- no title, icon or
-// location (ADR-0003 §5, "What D displays") -- so upstream's IconWatcher,
-// retitle, report and navigateTo are gone, and with them every message a
-// content page could use to steer the top page.
+// Nothing about the frame goes to the dashboard -- no title, icon or
+// location -- so there is no message a content page could use to steer the
+// top page.
 export class ContentFrame {
     constructor() {
         this.el = null;
     }
 
     // Whether a message came from the page in the frame. Together with an
-    // origin check (app-frame.js), this is the defect-5 fix: upstream's
-    // listener checked the source only.
+    // origin check (app-frame.js), a frame message is trusted only from the
+    // frame's own page at its own origin, not by source alone.
     isFrom(source) { return !!this.el && source === this.el.contentWindow; }
 
     create(path = '/') {
         if (this.el) return;
         const iframe = this.el = document.createElement('iframe');
         iframe.id = 'app-frame';
-        // ADR-0003 §4: the connection frame's own sandbox, which a nested
+        // The connection frame's own sandbox, which a nested
         // frame inherits anyway; no top navigation. Popups escape the
         // sandbox so an app's external link opens as an ordinary page.
         iframe.sandbox = 'allow-scripts allow-same-origin allow-forms allow-popups ' +
             'allow-popups-to-escape-sandbox allow-downloads allow-modals';
         // Only what the dashboard granted this frame: camera, microphone and
-        // clipboard-read are dropped from upstream (ADR-0003 §4).
+        // clipboard-read are not granted.
         iframe.allow = 'clipboard-write; fullscreen';
         iframe.className = 'app';
         iframe.src = path;

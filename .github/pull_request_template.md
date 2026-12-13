@@ -51,8 +51,6 @@ them locally first saves you a round trip.
 
 - [ ] **License headers** — every new `.go` / `.ts` / `.tsx` / `.js` / `.jsx`
       file starts with the SPDX header (`./scripts/check-license-headers.sh`)
-- [ ] **Patch ledger** — every change to an imported BitBang file is listed in
-      `docs/fork/UPSTREAM.md`, in the same commit
 - [ ] **Tests** — new code has tests; every security control has a test that
       fails without it
 - [ ] **Gates** — the commands below pass (all of them run in containers)

@@ -117,41 +117,44 @@ has_header() {
   head -n "$HEADER_SCAN_LINES" -- "$1" 2>/dev/null | grep -qF -- "$SPDX_TAG"
 }
 
-# --- Exemption: files imported from upstream (MIT) ---------------------------
-# Files brought in from the BitBang fork keep upstream's MIT licence and must
-# NOT gain an AGPL header (see THIRD_PARTY_NOTICES.md, docs/fork/UPSTREAM.md).
-# The list is the import mapping itself, so it cannot drift: a NEW file is not
-# in the mapping and still needs the header.
-declare -A IMPORTED=()
-# Imported paths whose file docs/fork/UPSTREAM.md records as rewritten as Lem
-# code, no upstream line left: they carry the AGPL header.
-declare -A REWRITTEN=(
-  ['cmd/lem/main.go']=1
-  ['cmd/lem-control/main.go']=1
+# --- Exemption: files derived from BitBang (MIT) ----------------------------
+# Lem is a fork of BitBang. These files are derived from it, keep its MIT
+# licence (THIRD_PARTY_NOTICES.md) and must NOT gain an AGPL header. A file
+# not listed here is Lem's and needs the header.
+readonly -a BITBANG_DERIVED=(
+  'internal/control/web/connection.js'
+  'internal/control/web/device-shim.js'
+  'internal/control/web/label-sw.js'
+  'internal/control/web/runtime-common.js'
+  'internal/control/web/ws-shim.js'
+  'internal/engine/auth/pin.go'
+  'internal/engine/auth/pin_test.go'
+  'internal/engine/bytestream/bytestream.go'
+  'internal/engine/bytestream/bytestream_test.go'
+  'internal/engine/protocol/swsp.go'
+  'internal/engine/protocol/swsp_test.go'
+  'internal/engine/session/access_test.go'
+  'internal/engine/session/control.go'
+  'internal/engine/session/flow.go'
+  'internal/engine/session/flow_test.go'
+  'internal/engine/session/session.go'
+  'internal/engine/session/session_test.go'
+  'internal/engine/session/video.go'
+  'internal/engine/streamtype/shell.go'
+  'internal/engine/streamtype/shell_lifecycle_test.go'
+  'internal/engine/streamtype/shell_mirror_test.go'
+  'internal/engine/streamtype/shell_platform_other.go'
+  'internal/engine/streamtype/shell_platform_unix.go'
+  'internal/engine/streamtype/shell_platform_windows.go'
+  'internal/engine/streamtype/shell_pty_drain_unix_test.go'
+  'internal/engine/streamtype/shell_restricted_test.go'
+  'internal/engine/streamtype/shell_windows_test.go'
+  'internal/engine/streamtype/streamtype.go'
 )
+declare -A IMPORTED=()
 load_imported() {
-  # The list is committed (third_party/bitbang/imported-paths.txt) so the gate
-  # works without the upstream checkouts, e.g. on a CI runner. When the
-  # checkouts ARE present, the list is compared with the import mapping and
-  # any drift fails the gate, so the committed list cannot rot unnoticed.
-  local root list map_script lem_path
-  root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-  list="$root/third_party/bitbang/imported-paths.txt"
-  [[ -f "$list" ]] || { echo "missing $list" >&2; exit 1; }
-  while IFS= read -r lem_path; do
-    [[ -n "$lem_path" ]] && IMPORTED["$lem_path"]=1
-  done < "$list"
-
-  map_script="$root/scripts/fork-upstream.sh"
-  if [[ -x "$map_script" ]] && "$map_script" map >/dev/null 2>&1; then
-    local expected
-    expected="$("$map_script" map | cut -f4 | while IFS= read -r lem_path; do
-      [[ -e "$root/$lem_path" ]] && printf '%s\n' "$lem_path"; done | sort)"
-    if [[ "$expected" != "$(sort "$list")" ]]; then
-      echo "third_party/bitbang/imported-paths.txt is out of date; regenerate it from scripts/fork-upstream.sh map" >&2
-      exit 1
-    fi
-  fi
+  local path
+  for path in "${BITBANG_DERIVED[@]}"; do IMPORTED["$path"]=1; done
 }
 
 # --- Exemption: vendored third-party files ---------------------------------
@@ -219,9 +222,8 @@ main() {
 
     if [[ -n "${IMPORTED[$file]:-}" || -n "${VENDORED[$file]:-}" ]]; then
       skipped=$((skipped + 1))
-      # They keep their own licence: an AGPL header there is a mistake,
-      # unless the ledger records the file as rewritten (REWRITTEN).
-      has_header "$file" && [[ -z "${REWRITTEN[$file]:-}" ]] && relicensed+=("$file")
+      # They keep their own licence: an AGPL header there is a mistake.
+      has_header "$file" && relicensed+=("$file")
       continue
     fi
 
