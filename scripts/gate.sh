@@ -59,7 +59,7 @@
 #
 # The full tier (WebKit and Firefox, their e2e lanes, go -race, bundle,
 # installers, macOS) is CI's: gate.yml calls it in the merge queue when the
-# group's paths need it (and on a pull request with the full-ci label).
+# paths need it (and on a pull request with the full-ci label).
 # Run a piece of it by hand only when working on that piece.
 #
 # Each check runs in a process group of its own (setsid). Ctrl-C (or TERM)

@@ -39,7 +39,8 @@
 # Two tiers. The fast tier is a pull request's (scripts/gate.sh locally):
 # the gate-tier checks below, never a full-tier suite, and for CI itself or
 # a path no suite claims every gate-tier check. The queue tier is the merge
-# queue's, on the group's whole diff, the commit that becomes main: the
+# queue's, on all an entry would bring to main (its head, the commit that
+# becomes main, against its merge base with main): the
 # gate-tier checks and the full-tier suites the paths reach, everything for
 # CI itself or a path no suite claims. The default is the queue's, the
 # larger: a caller that names no tier gets more, never less.

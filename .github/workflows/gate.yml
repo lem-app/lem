@@ -8,9 +8,12 @@
 #   - a pull request runs the fast tier, on its merge commit against its
 #     base: the gate-tier checks below, no full-tier suite; with the full-ci
 #     label, everything (a full run before queueing, when asked for);
-#   - the merge queue runs the queue tier on the group's whole diff (its
-#     base to its head, the very commit that becomes main): the gate-tier
-#     checks and the full-tier suites the paths reach.
+#   - the merge queue runs the queue tier on each entry's head, the very
+#     commit that becomes main, against where it leaves main (the merge
+#     base of the head with main): every pull request of the group up to
+#     that entry, so the entry that is merged last holds every suite an
+#     earlier one needed. The gate-tier checks and the full-tier suites
+#     the paths reach.
 # Then, all at once:
 #   - always: licence headers, vocabulary, the retry-reporter copies;
 #   - the dashboard check (tsc -b, eslint, prettier, vitest, build, the
@@ -102,8 +105,8 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # A pull request: the merge commit and its first parent, the base
-          # it merges into. The queue: the group's head and, somewhere down
-          # its history, the group's base.
+          # it merges into. The queue: every branch's whole history, so the
+          # base branch is there to find the head's merge base with.
           fetch-depth: ${{ github.event_name == 'merge_group' && 0 || 2 }}
           persist-credentials: false
 
@@ -113,19 +116,22 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           FULL_LABEL: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'full-ci') }}
-          QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
+          QUEUE_BASE_REF: ${{ github.event.merge_group.base_ref }}
           QUEUE_HEAD: ${{ github.event.merge_group.head_sha }}
         run: |
           set -euo pipefail
           if [ "$EVENT" = pull_request ] && [ "$FULL_LABEL" != true ]; then
             CI_TIER=fast scripts/ci-paths.sh HEAD^1 HEAD | tee -a "$GITHUB_OUTPUT"
           elif [ "$EVENT" = merge_group ]; then
-            # The group's whole diff, on the commit checked out: every pull
-            # request in the group, not only the last.
-            [[ "$QUEUE_BASE" =~ ^[0-9a-f]{40}$ && "$QUEUE_HEAD" =~ ^[0-9a-f]{40}$ ]]
+            # From the head's merge base with the base branch, not the
+            # event's base_sha (the previous entry's head): everything this
+            # entry would bring to main, every earlier entry included.
+            [[ "$QUEUE_HEAD" =~ ^[0-9a-f]{40}$ && "$QUEUE_BASE_REF" =~ ^refs/heads/[A-Za-z0-9._/-]+$ ]]
             [ "$(git rev-parse HEAD)" = "$QUEUE_HEAD" ]
-            git merge-base --is-ancestor "$QUEUE_BASE" "$QUEUE_HEAD"
-            CI_TIER=queue scripts/ci-paths.sh "$QUEUE_BASE" "$QUEUE_HEAD" | tee -a "$GITHUB_OUTPUT"
+            base="$(git merge-base HEAD "refs/remotes/origin/${QUEUE_BASE_REF#refs/heads/}")"
+            [[ "$base" =~ ^[0-9a-f]{40}$ ]]
+            git merge-base --is-ancestor "$base" "$QUEUE_HEAD"
+            CI_TIER=queue scripts/ci-paths.sh "$base" "$QUEUE_HEAD" | tee -a "$GITHUB_OUTPUT"
           else
             CI_FULL=1 scripts/ci-paths.sh | tee -a "$GITHUB_OUTPUT"
           fi

@@ -37,8 +37,9 @@
 #   2. That push changes nothing under .github/ or scripts/: the diff from
 #      `before` to <sha>, every pull request of the group, not only the
 #      last one's merge. CI's own changes get a full run on main.
-#   3. The newest run of gate.yml on <sha> itself decides (a later red run
-#      beats an earlier green one; one still going proves nothing yet): its
+#   3. The newest run of gate.yml on <sha> itself, of any event, decides (a
+#      later red run beats an earlier green one, a later run by hand beats
+#      the queue's; one still going proves nothing yet): its
 #      event merge_group, its head a queue branch of main in this
 #      repository, and GitHub's record binding every workflow it ran
 #      (referenced_workflows) to that branch at <sha>. The queue fast-
@@ -114,17 +115,19 @@ mapfile -t pushes < <(jq -r --arg sha "$SHA" '.[]? | select(.after == $sha) | [.
 read -r kind pref before <<<"${pushes[0]:-}"
 [ "$kind" = merge_queue_merge ] || no "$SHA came to main by ${kind:-nothing}, not the merge queue"  # check:queue-push
 [ "$pref" = refs/heads/main ] || no "the push of $SHA was to ${pref:-no ref}, not main"  # check:main
-hex40 "$before" || no "the queue's push of $SHA has no commit before it"
+hex40 "$before" || no "the queue's push of $SHA has no commit before it"  # check:before
 
 # 2. Everything that push brought to main.
 d="$(api "repos/$REPO/compare/$before...$SHA")" || no "no diff for $before...$SHA: $(apierr)"
 [ "$(jq -r '.status' <<<"$d" 2>/dev/null)" = ahead ] || no "$SHA is not ahead of $before, main before the queue's push"  # check:ahead
 mapfile -t files < <(jq -r '.files[]?.filename' <<<"$d" 2>/dev/null)
-[ "${#files[@]}" -gt 0 ] && [ "${#files[@]}" -lt 300 ] || no "the push's diff lists ${#files[@]} files (none, or perhaps cut short)"
+[ "${#files[@]}" -gt 0 ] && [ "${#files[@]}" -lt 300 ] || no "the push's diff lists ${#files[@]} files (none, or perhaps cut short)"  # check:file-count
 ! printf '%s\n' "${files[@]}" | grep -qE '^(\.github|scripts)/' || no "the push changes CI itself (.github/ or scripts/): main runs everything"  # check:not-ci
 
 # 3. The newest gate.yml run on this very commit.
-r="$(api --paginate "repos/$REPO/actions/workflows/gate.yml/runs?head_sha=$SHA&event=merge_group&per_page=100")" ||
+# Every event's runs: a newer run of any kind on this commit (a re-run by
+# hand that failed, say) beats the queue's.
+r="$(api --paginate "repos/$REPO/actions/workflows/gate.yml/runs?head_sha=$SHA&per_page=100")" ||
   no "no gate.yml runs on $SHA: $(apierr)"
 newest="$(jq -s -c --arg sha "$SHA" \
   '[.[].workflow_runs[] | select(.path == ".github/workflows/gate.yml" and .head_sha == $sha)] | sort_by(.created_at) | last // empty' <<<"$r" 2>/dev/null)" ||

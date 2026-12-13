@@ -67,6 +67,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Build, vet and test in Docker (scripts/go-test.sh)
         run: ./scripts/go-test.sh
@@ -96,6 +98,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: tmux provider and sharing tests on tmux 3.8a (scripts/go-test.sh)
         run: LEM_GO_TEST_TMUX=3.8a ./scripts/go-test.sh
@@ -110,6 +114,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: tmux provider and sharing tests on tmux 3.2a (scripts/go-test.sh)
         run: LEM_GO_TEST_TMUX=3.2a ./scripts/go-test.sh

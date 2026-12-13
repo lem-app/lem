@@ -53,8 +53,8 @@ CR_ACT="repos/$CR_REPO/activity?ref=refs/heads/main&activity_type=merge_queue_me
 fxp() { printf '%s' "$1" | tr '/?&=' '____'; }
 fx() { printf '%s\n' "$2" >"$CRF/$(fxp "$1")"; }
 fxdrop() { rm -f -- "/tmp/cr/fix/$(fxp "$1")"; } # that API path an error from now on
-cr_push() { # [activity type] [ref] [after]: one activity entry
-  printf '{"before":"%s","after":"%s","ref":"%s","activity_type":"%s"}' "$CR_B" "${3:-$CR_SHA}" "${2:-refs/heads/main}" "${1:-merge_queue_merge}"
+cr_push() { # [activity type] [ref] [after] [before]: one activity entry
+  printf '{"before":"%s","after":"%s","ref":"%s","activity_type":"%s"}' "${4-$CR_B}" "${3:-$CR_SHA}" "${2:-refs/heads/main}" "${1:-merge_queue_merge}"
 }
 cr_activity() { fx "$CR_ACT" "[$(IFS=,; echo "$*")]"; }
 cr_files() { # status, then files: the diff of everything the push brought (B...S)
@@ -66,7 +66,7 @@ cr_run() { # id [event] [head branch] [head repo] [status] [head sha] [path]
   printf '{"id":%s,"path":"%s","event":"%s","head_sha":"%s","head_branch":"%s","head_repository":{"full_name":"%s"},"status":"%s","created_at":"2026-12-09T00:0%s:00Z"}' \
     "$1" "${7:-.github/workflows/gate.yml}" "${2:-merge_group}" "${6:-$CR_SHA}" "${3:-$CR_BRANCH}" "${4:-$CR_REPO}" "${5:-completed}" "$(($1 % 10))"
 }
-cr_runs() { fx "repos/$CR_REPO/actions/workflows/gate.yml/runs?head_sha=$CR_SHA&event=merge_group&per_page=100" "{\"workflow_runs\":[$(IFS=,; echo "$*")]}"; }
+cr_runs() { fx "repos/$CR_REPO/actions/workflows/gate.yml/runs?head_sha=$CR_SHA&per_page=100" "{\"workflow_runs\":[$(IFS=,; echo "$*")]}"; }
 cr_refs() { # id conclusion, then "ref sha" pairs: the run object with its referenced_workflows
   local id="$1" c="$2" w=() e
   shift 2
@@ -145,6 +145,11 @@ other_branch() { cr_activity "$(cr_push merge_queue_merge refs/heads/release)"; 
 secure "a queue push to another branch" main other_branch
 not_ahead() { cr_files diverged internal/cp/x.go; }
 secure "the commit not ahead of main before the push" ahead not_ahead
+no_before() { # the push on record with no commit before it; a diff from nothing, clean
+  cr_activity "$(cr_push merge_queue_merge refs/heads/main "$CR_SHA" '')"
+  fx "repos/$CR_REPO/compare/...$CR_SHA" '{"status":"ahead","files":[{"filename":"internal/cp/x.go"}]}'
+}
+secure "the queue's push on record with no commit before it" before no_before
 cr_base
 cr_activity "$(cr_push merge_queue_merge refs/heads/main "$CR_OTHER")"
 check "ci-reuse: no queue push of the commit (merged before the queue, or pushed): runs" unproven go
@@ -167,6 +172,10 @@ check "ci-reuse: CI changed by an earlier pull request of the group, not the las
 cr_base
 cr_files ahead
 check "ci-reuse: a push whose diff lists no files: runs" unproven go
+# The compare API lists 300 files at most: a CI path past the cut would be
+# unseen, so a full list proves nothing.
+cut_short() { cr_files ahead $(seq -f 'internal/cp/f%g.go' 1 300); }
+secure "a push whose diff is cut at 300 files" file-count cut_short
 
 # The run: the queue's, on this very commit, bound by GitHub's record.
 pr_run() { cr_runs "$(cr_run 101 pull_request)"; }
@@ -174,6 +183,14 @@ secure "the newest run on the commit is a pull request's, not the queue's" merge
 cr_base
 cr_runs "$(cr_run 101 push main)"
 check "ci-reuse: the newest run on the commit is a push's: runs" unproven go
+cr_base
+cr_runs "$(cr_run 102 workflow_dispatch main)" "$(cr_run 101)"
+cr_refs 102 failure "refs/heads/main $CR_SHA"
+check "ci-reuse: a later run by hand on the commit (red), after the queue's green one: runs" unproven go
+cr_refs 102 success "refs/heads/main $CR_SHA"
+cr_tree 102 "$CR_TREE"
+cr_jobs 102 "$CR_FULL"
+check "ci-reuse: ... and green: still runs (only the queue's run proves)" unproven go
 not_queue_branch() { cr_runs "$(cr_run 101 merge_group fix/x)"; cr_refs 101 success "refs/heads/fix/x $CR_SHA"; }
 secure "a run on a branch that is not a queue branch" queue-branch not_queue_branch
 other_queue() { cr_runs "$(cr_run 101 merge_group "gh-readonly-queue/release/pr-7-$CR_B")"; cr_refs 101 success "refs/heads/gh-readonly-queue/release/pr-7-$CR_B $CR_SHA"; }
