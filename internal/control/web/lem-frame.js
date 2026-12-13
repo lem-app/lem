@@ -14,20 +14,20 @@
 // Public License for more details.
 
 /**
- * The resource frame's half of the dashboard <-> frame protocol (ADR-0003 §5,
- * the wire contract's frame channel) and of the connection (ADR-0002 §9),
+ * The resource frame's half of the dashboard <-> frame protocol (the
+ * wire contract's frame channel) and of the connection,
  * shared by the app connection frame (app-frame.js) and the terminal frame
  * (term.js).
  *
  *   D -> F  init     once; recompute the host from the IDs, else inert for good
  *           prepare  new certificate, report its fingerprint
  *           offer    the host's offer, already checked by D (HP, fp_H); a
- *                    terminal's may say mode:"view" (ADR-0010 §7.2): the
+ *                    terminal's may say mode:"view": the
  *                    connection's permit only views, and the session says so
  *                    (session.mode). An app frame given a mode connects not.
  *           ice      remote candidates, single m-line, <= 100 per cid (and
  *                    per restart round)
- *           restart  an ICE restart of the open connection (ADR-0017): the
+ *           restart  an ICE restart of the open connection: the
  *                    host's new offer, checked by D (HP, fp_H unchanged),
  *                    and the fresh ICE servers. Taken only for this cid,
  *                    with the session open and no restart in flight, and
@@ -50,7 +50,7 @@
  *           view_size  a view (term.js): the size it draws at, display only
  *           stream_end a view: its stream was refused or ended, display only
  *           focus_out  a terminal (term.js): the user pressed the pane-mode
- *                    chord there; it carries nothing (ADR-0015 §6.4)
+ *                    chord there; it carries nothing
  *           title, status, bell  a terminal (term.js, Status): its
  *                    program's title (cleaned text), OSC 7501 state (an
  *                    enum) and bell, for its tab; display only
@@ -64,7 +64,7 @@
  * URL: no such message exists. The frame never reconnects on its own
  * (reconnects are D's decision), and it never holds the permit or host key.
  *
- * Parents (ADR-0014 §3.2). D is the parent, as ever. Where the control plane
+ * Parents. D is the parent, as ever. Where the control plane
  * serves resources in their own tab (config.ownTab "on"), the frame also
  * admits its tab shell, https://t<own core>.<suffix>[:port]: its own host
  * with the prefix swapped to t (lem-label.js tabOrigin), never a value from a
@@ -78,12 +78,12 @@
  * refused, as the schema refused it before.
  *
  * Stream 0, after the data channel opens (Lem's handshake, which the host
- * engine must speak; docs/adr/0003-implementation-notes.md):
+ * engine must speak):
  *   host -> browser  {type:"session.hello", cid}   the first frame, or close
  *   browser -> host  {type:"connect", version:4}
  *   host -> browser  {type:"ready", negotiated_version}
- * then SWSP v4 window_update / stream_reset. After a restart's answer
- * (ADR-0017), once per round:
+ * then SWSP v4 window_update / stream_reset. After a restart's answer,
+ * once per round:
  *   host -> browser  {type:"session.ping", n}
  *   browser -> host  {type:"session.pong", n}   n as received
  */
@@ -97,7 +97,7 @@ export const MAX_ICE_PER_CID = 100;
 
 /**
  * How long a relay-only connection waits for a relay candidate over UDP
- * before it gathers over TCP and TLS instead (ADR-0015 §7.7); the engine
+ * before it gathers over TCP and TLS instead; the engine
  * waits as long (wire.RelayFallbackAfter).
  */
 export const RELAY_FALLBACK_MS = 2000;
@@ -112,7 +112,7 @@ export const RELAY_FALLBACK_MS = 2000;
 export const RETIRE_GRACE_MS = 10000;
 
 /**
- * An ICE server URL's tier (ADR-0015 §7.7): 0 for stun: and stuns:, 1 for
+ * An ICE server URL's tier: 0 for stun: and stuns:, 1 for
  * turn: over UDP (transport=udp, or none, which is UDP), 2 for turn: over
  * TCP and for turns:. As wire.RelayURLTier.
  */
@@ -133,8 +133,8 @@ export function relayUrlTier(url) {
 }
 
 /**
- * A relay-only connection's ICE servers in the order it gathers on them
- * (ADR-0015 §7.7): [first, fallback], the turn: URLs over UDP first and the
+ * A relay-only connection's ICE servers in the order it gathers on them:
+ * [first, fallback], the turn: URLs over UDP first and the
  * TCP and TLS ones only if UDP gave no relay candidate within
  * RELAY_FALLBACK_MS. coturn's user-quota counts every allocation, and a
  * browser allocates once per TURN URL (Chromium twice for turns:), so all at
@@ -162,7 +162,7 @@ export function relayTiers(servers) {
 }
 
 /**
- * The ICE servers one gather uses (ADR-0015 §7.7), for the start and for an
+ * The ICE servers one gather uses, for the start and for an
  * ICE restart alike: every one unless relay, or unless the servers have both
  * tiers; then tier 1 (UDP) or tier 2 (TCP and TLS). Returns
  * { servers, tier }, tier 0 when there are no tiers.
@@ -198,7 +198,7 @@ const D_TO_F = new Set(['init', 'prepare', 'offer', 'restart', 'ice', 'close', '
  *   onStreamReset(id, why)  the host reset a stream
  *   onSessionEnd()          the session's channel is gone
  *   onCopy(msg)             a terminal: D's program-copy decision
- *   onFocus()               D gives this frame the keys (ADR-0015 §6)
+ *   onFocus()               D gives this frame the keys
  */
 export class ResourceFrame {
     constructor({ kind, win, rtc, config, hooks = {}, relayFallbackMs = RELAY_FALLBACK_MS, retireGraceMs = RETIRE_GRACE_MS }) {
@@ -243,8 +243,7 @@ export class ResourceFrame {
     start() {
         const w = this.win;
         // A frame does nothing at top level, nor below anything but the
-        // top-level page itself: the dashboard tab, or its own tab shell
-        // (ADR-0003 §5, ADR-0014 §3.2).
+        // top-level page itself: the dashboard tab, or its own tab shell.
         if (w.parent === w || w.parent !== w.top) {
             this.state = 'inert';
             return false;
@@ -256,19 +255,19 @@ export class ResourceFrame {
         // their relay allocations back at once: Chromium does not when a
         // page closes with an RTCPeerConnection open, and coturn then counts
         // them against the user's quota for 2-10 min; the host would learn
-        // of it only when ICE consent lapses, 20-30 s later (ADR-0006 H2).
+        // of it only when ICE consent lapses, 20-30 s later.
         // Not on a bfcache hide (persisted): the page may come back, as
         // BitBang's connection.js reasons too.
         w.addEventListener('pagehide', (event) => {
             if (event && event.persisted) return;
             this.teardown('closed');
         });
-        // To each admitted parent origin, each exactly (ADR-0014 §3.2).
+        // To each admitted parent origin, each exactly.
         for (const o of this.parents) w.parent.postMessage({ v: 1, t: 'ready', build: this.config.build }, o);
         return true;
     }
 
-    /** Whether the accepted init came from the tab shell (ADR-0014). */
+    /** Whether the accepted init came from the tab shell. */
     get viaTab() {
         return this.parentOrigin !== null && this.parents.length > 1 && this.parentOrigin === this.parents[1];
     }
@@ -295,7 +294,7 @@ export class ResourceFrame {
         }
         if (!D_TO_F.has(t)) return null;
         const msg = event.data;
-        // init.path only from the tab shell (ADR-0014 §3.2): from anyone
+        // init.path only from the tab shell: from anyone
         // else such an init fails here as the schema failed it before own
         // tabs, and the frame waits on.
         if (t === 'init' && msg.path !== undefined && !(this.parents.length > 1 && origin === this.parents[1])) return null;
@@ -322,10 +321,10 @@ export class ResourceFrame {
     }
 
     // init: once. The frame recomputes its own host from the IDs and acts only
-    // if it is exactly this document's host and port (ADR-0003 §5, App. B).
+    // if it is exactly this document's host and port.
     // kind is checked against the resource_id prefix by the schema, and
-    // against this page's kind here. A path only from the tab shell
-    // (ADR-0014 §3.2). The origin it came from is then the only one.
+    // against this page's kind here. A path only from the tab shell.
+    // The origin it came from is then the only one.
     async onInit(msg, origin) {
         if (this.init !== null || this.state !== 'waiting') return;
         this.init = msg;                // taken: a second init is ignored
@@ -353,7 +352,7 @@ export class ResourceFrame {
 
     get resourceId() { return this.init?.resource_id ?? null; }
 
-    // The upstream's literal authority, as an origin (ADR-0003 §6.2).
+    // The upstream's literal authority, as an origin.
     get upstreamOrigin() {
         const u = this.init?.upstream;
         if (!u) return null;
@@ -361,8 +360,8 @@ export class ResourceFrame {
             : `http://127.0.0.1${u.port === 80 ? '' : `:${u.port}`}`;
     }
 
-    // prepare: a fresh certificate per connection (ADR-0002 App. B), never
-    // stored, and its fingerprint from a throwaway offer (§9; B-3). Ends any
+    // prepare: a fresh certificate per connection, never
+    // stored, and its fingerprint from a throwaway offer. Ends any
     // connection this frame still has.
     async onPrepare() {
         this.teardown('closed');
@@ -406,7 +405,7 @@ export class ResourceFrame {
         }
         const relay = msg.transport === 'relay';
         // Relay only: over UDP first, over TCP and TLS only if UDP gives no
-        // relay candidate (ADR-0015 §7.7). The answer waits for the choice,
+        // relay candidate. The answer waits for the choice,
         // so the host only ever sees the one PeerConnection's.
         const all = msg.ice_servers.map((s) => ({ ...s, urls: [...s.urls] }));
         this.cid = msg.cid;
@@ -445,7 +444,7 @@ export class ResourceFrame {
         }
     }
 
-    // restart (ADR-0017 R1, R8): the host's new offer on the open connection.
+    // restart: the host's new offer on the open connection.
     // Only for this cid, with the session open and no round of its own in
     // flight; the offer's fp_H by the strict grammar, and it must be the one
     // the connection was opened with (D checked it and HP; a frame that
@@ -476,7 +475,7 @@ export class ResourceFrame {
         this.remoteQueue = [];
         this.remoteSeen = [];
         this.localQueue = [];
-        // Relay only: the tier it gathers on (ADR-0015 §7.7), one tier's
+        // Relay only: the tier it gathers on, one tier's
         // TURN URLs only, so a restart takes one allocation as the first
         // round does. The PeerConnection stays (no re-gather on another),
         // so the tier is the one it was left on.
@@ -517,8 +516,8 @@ export class ResourceFrame {
         }
     }
 
-    // The open connection's ICE, for display only (ADR-0017 §2: a hint D
-    // never restarts on): disconnected once when it goes, open with the path
+    // The open connection's ICE, for display only (a hint D never
+    // restarts on): disconnected once when it goes, open with the path
     // once it is back.
     onIceState(pc) {
         if (pc !== this.pc || this.session === null) return;
@@ -619,7 +618,7 @@ export class ResourceFrame {
         if (++this.iceIn > MAX_ICE_PER_CID) return;
         if (msg.candidate === '') return;           // end of candidates
         // Relay only: a relay candidate of the host's, or none (the host
-        // sends no other; ADR-0017 R8, in every round).
+        // sends no other, in every round).
         if (this.relay && !/ typ relay( |$)/.test(msg.candidate)) return;
         this.remoteSeen.push(msg.candidate);
         // A restart's candidates wait for its offer: the description the
@@ -634,7 +633,7 @@ export class ResourceFrame {
     }
 
     // The data channel the host opened. Its first stream-0 frame must be
-    // session.hello for this cid (ADR-0002 §9, host step 6); anything else
+    // session.hello for this cid; anything else
     // closes the connection.
     onDataChannel(pc, dc) {
         if (pc !== this.pc || this.swsp.dc !== null) {
@@ -675,7 +674,7 @@ export class ResourceFrame {
                 return;
             }
             if (msg.type === 'session.ping') {
-                // ADR-0017 R11: the restart's round trip, once per round,
+                // The restart's round trip, once per round,
                 // and only after this frame answered the restart's offer.
                 if (this.restart !== 'answered' || typeof msg.n !== 'string' || !PING_N.test(msg.n)) return undefined;
                 this.restart = null;
@@ -709,7 +708,7 @@ export class ResourceFrame {
         this.pc = null;
         this.cid = null;
         this.mode = 'control';
-        this.cert = null;              // never reused (ADR-0002 App. B)
+        this.cert = null;              // never reused
         this.fpB = null;
         this.fpH = null;
         this.restart = null;

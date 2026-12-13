@@ -17,7 +17,7 @@
 
 package probe
 
-// The relay allowance end to end (ADR-0006 Appendix C, R-8): the real
+// The relay allowance end to end: the real
 // meter beside the pinned coturn, reading its log, reporting through the
 // edge, ending sessions over coturn's CLI. These run in scripts/e2e.sh's
 // allowance lane, whose control plane sets a 50 MB allowance
@@ -165,7 +165,7 @@ func TestRelayAllowanceCut(t *testing.T) {
 	if stalled.IsZero() {
 		t.Fatalf("SECURE: 30 s after alice went over, her relayed download still moved (%d bytes)", moved.Load())
 	}
-	t.Logf("MEASURE H9: the relayed download's last byte arrived %s after the CP showed alice over (%d of %d bytes)",
+	t.Logf("MEASURE: the relayed download's last byte arrived %s after the CP showed alice over (%d of %d bytes)",
 		stalled.Sub(over).Round(100*time.Millisecond), moved.Load(), 60<<20)
 	if d := stalled.Sub(over); d > 15*time.Second {
 		t.Fatalf("SECURE: alice's relayed download moved for %s after the CP counted her over, over 15 s", d.Round(time.Second))

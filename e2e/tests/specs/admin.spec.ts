@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The operator's admin dashboard (ADR-0012, docs/design/admin.md) against
+// The operator's admin dashboard against
 // the real control plane: lem-control serves it on a Unix socket, shared
 // with this container as the bundle shares it with the host's SSH user, and
 // a TCP forward on 127.0.0.1 stands in for `ssh -L`. Every page loads with

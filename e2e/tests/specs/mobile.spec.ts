@@ -14,7 +14,7 @@
 // Public License for more details.
 
 // A terminal on a phone, through the real engine and its tmux (term.js,
-// "Touch scroll" and "History"; ADR-0004 §4.1.3, tags 5 and 6): 80 columns
+// "Touch scroll" and "History"; tags 5 and 6): 80 columns
 // reach the shell; a one-finger drag at a shell prompt opens the history
 // view (tmux's history, captured by the engine, paged to the frame), with
 // the line under the finger staying under it, and typing returns to the

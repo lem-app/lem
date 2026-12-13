@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// A connection survives a network change (ADR-0017, ICE restart), end to
+// A connection survives a network change (ICE restart), end to
 // end: the real control plane, engine, coturn and Chromium. Machine c is
 // behind its router (config/nat.sh), out of the browser's reach, so its
 // terminal is always relayed: on 'auto' between its server-reflexive
@@ -26,7 +26,7 @@
 // connection carries on over a new path: the same connection, no permit,
 // the keys typed during the cut arriving in order. `outage c` lets nothing
 // through, so no restart can bring the path back, and the page falls back
-// to a new connection as before ADR-0017.
+// to a new connection as before ICE restarts.
 //
 // A lane of its own (scripts/e2e.sh, lane cut): restarts mint relay
 // credentials and allocations, which the relay specs' accounting elsewhere
@@ -225,7 +225,7 @@ for (const relay of [false, true]) {
       expect(await reconnectsLeft(page, t), 'no reconnect spent').toBe(left);
 
       if (relay) {
-        // R8 end to end: after the restart, relay candidates only, both ways
+        // End to end: after the restart, relay candidates only, both ways
         // (an empty candidate is the end of candidates).
         const round = after(sig, taken, cid).filter((s) => s.type === 'connection.ice' && s.candidate !== undefined && s.candidate !== '');
         const fromEngine = round.filter((s) => s.dir === 'in');
@@ -296,8 +296,8 @@ test('the session ends during a cut: the connection ends on the engine, no resta
   expect(await rows(g), `${SECURE} keys typed during the cut reached the shell after the session ended`).not.toContain('lost-in-the-cut');
 });
 
-// An outage longer than a restart can bridge (ADR-0017 §2: established
-// again within 10 s of the restart's acceptance): the restart fails, and
+// An outage longer than a restart can bridge (established again within
+// 10 s of the restart's acceptance): the restart fails, and
 // the page falls back to a new connection to the same shell, as before the
 // ICE restart, once a path exists again.
 test('an outage no restart can bridge: the page falls back to a new connection to the same shell', async ({ page }) => {
@@ -359,8 +359,8 @@ async function blip(page: Page, tap: { drop(): void; release(): void }): Promise
   tap.release();
 }
 
-// The fallback against an engine below the restart's version (ADR-0017
-// §5): machine b on lem-proto3 (this checkout's engine offering control
+// The fallback against an engine below the restart's version: machine b
+// on lem-proto3 (this checkout's engine offering control
 // versions 1 to 3, e2e/README.md "Machines"). The page's signaling socket
 // drops and comes back, so the page asks for a restart of its terminal on
 // b (trigger a). The control, first: on b's own engine (version 5) the same
@@ -450,7 +450,7 @@ async function bridged(page: Page, sig: Signal[], f: Frame, mark: string, pid: s
   return { from, taken };
 }
 
-// A direct path (ADR-0017 §5's direct-path cut): machine c's router lets a
+// A direct path cut: machine c's router lets a
 // path through to the browser (`direct c`, as a home router that allows
 // peer-to-peer), so an 'auto' terminal runs on a direct pair, no relay.
 // The cut drops that flow both ways; the restart brings the same
@@ -487,7 +487,7 @@ test("a direct path to a machine is cut ('auto'): the same connection comes back
   }
 });
 
-// coturn restarted (ADR-0017 §5): every allocation of both ends is gone
+// coturn restarted: every allocation of both ends is gone
 // with it. A relay-only terminal loses its path; the engine's ICE goes
 // disconnected, the page asks, and the restart's fresh credentials make new
 // allocations on the coturn that is back: the same connection, relay only

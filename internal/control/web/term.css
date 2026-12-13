@@ -243,7 +243,7 @@ body.lem-keybar-on .lem-live { bottom: calc(12px + var(--lem-keybar-space, 0px))
     #terminal.lem-bell::after { background: none; box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.35); }
 }
 
-/* View mode (term.js, ADR-0010 §7.2): the owner's window, whole, at the size
+/* View mode (term.js): the owner's window, whole, at the size
    the engine gives, centred in the pane; the pane around it is hatched, so
    the unused area reads as not part of the terminal. The grid scrolls only
    by xterm's own wheel handling (programmatic), with no scrollbar over the

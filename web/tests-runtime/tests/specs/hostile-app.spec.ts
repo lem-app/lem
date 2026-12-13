@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// A hostile app (ADR-0003 §7, §11.1): what its own script can and cannot do.
+// A hostile app: what its own script can and cannot do.
 // Evaluating in the content frame is acting as the app's script.
 
 import { expect, test } from '../lib/fixtures.ts';
@@ -22,14 +22,14 @@ import { D, RES, SECURE, contentFrame, hostLog, open, originOf, plant, probe, re
 const hasCanary = (s: { local: string[]; idb: string[]; caches: string[] }, tag: string) =>
   [...s.local, ...s.idb, ...s.caches].some((k) => k === `canary-${tag}`);
 
-test('O-03: an app reaches neither the dashboard, another app, another machine nor a terminal', async ({ page, context }) => {
+test('an app reaches neither the dashboard, another app, another machine nor a terminal', async ({ page, context }) => {
   await signIn(page);
   await open(page, RES.a1);
   const a1 = await contentFrame(page, RES.a1);
   await plant(a1, 'o3');
   expect(await a1.evaluate(() => { try { return String(window.top?.document.title); } catch (e) { return (e as Error).name; } }), SECURE).toBe('SecurityError');
   // The invitations upstream left are gone (the PC itself stays reachable
-  // through the shared realm: ADR-0003 §7 residual, stated in app-frame.js).
+  // through the shared realm, as app-frame.js states).
   expect(await a1.evaluate(() => [typeof (window as unknown as Record<string, unknown>).__bitbang,
     typeof (parent as unknown as Record<string, unknown>).__bitbang, typeof (parent as unknown as Record<string, unknown>).__bitbangConnection])).toEqual(['undefined', 'undefined', 'undefined']);
   const own = await probe(context, RES.a1);
@@ -42,7 +42,7 @@ test('O-03: an app reaches neither the dashboard, another app, another machine n
   expect(d, SECURE).not.toContain('canary');
 });
 
-test('O-07: whatever app script asks, the host sees only http/websocket SYNs for this app', async ({ page }) => {
+test('whatever app script asks, the host sees only http/websocket SYNs for this app', async ({ page }) => {
   await signIn(page);
   await open(page, RES.a1);
   const a1 = await contentFrame(page, RES.a1);
@@ -91,7 +91,7 @@ test('O-08: an app URL opened top-level gets the refusal page, and the app sees 
   expect(seen, `${SECURE} the app served a top-level load`).toEqual([]);
 });
 
-test('O-09: an unattributed frame of A1 is GET only, cookieless, Origin null', async ({ page }) => {
+test('an unattributed frame of A1 is GET only, cookieless, Origin null', async ({ page }) => {
   await signIn(page);
   await open(page, RES.a1);
   const a1 = await contentFrame(page, RES.a1);
@@ -124,7 +124,7 @@ test('O-09: an unattributed frame of A1 is GET only, cookieless, Origin null', a
   expect(got.filter((l) => String(l.path).startsWith('/post-target')), `${SECURE} an unattributed POST reached the app`).toEqual([]);
 });
 
-test('O-10: A2 cannot frame A1 start, A1 content, A1 clear or a terminal', async ({ page, context }) => {
+test('A2 cannot frame A1 start, A1 content, A1 clear or a terminal', async ({ page, context }) => {
   await signIn(page);
   await open(page, RES.a1);
   await plant(await contentFrame(page, RES.a1), 'o10');
@@ -158,7 +158,7 @@ test('O-10: A2 cannot frame A1 start, A1 content, A1 clear or a terminal', async
   expect((await storageOf(await probe(context, RES.a1))).local, SECURE).toContain('canary-o10');
 });
 
-test('O-11: the content frame stays on its origin; an external redirect becomes the new-tab page', async ({ page }) => {
+test('the content frame stays on its origin; an external redirect becomes the new-tab page', async ({ page }) => {
   await signIn(page);
   await open(page, RES.a1);
   const conn = await resourceFrame(page, RES.a1);
@@ -265,14 +265,14 @@ test('Origin: unsafe methods and WebSocket opens carry the app real origin, whic
   );
   const syn = (await hostLog('syn')).filter((l) => l.at >= t0 && l.pathname === '/ws-origin').at(-1);
   expect((syn?.headers as Record<string, string> | undefined)?.origin, SECURE).toBe(own);
-  // A method-override header makes a GET unsafe (ADR-0003 §6.2): it carries Origin.
+  // A method-override header makes a GET unsafe: it carries Origin.
   const t1 = Date.now();
   await a1.evaluate(() => fetch('/whoami?override', { headers: { 'X-HTTP-Method-Override': 'DELETE' } }));
   const ov = (await hostLog('upstream')).filter((l) => l.at >= t1 && String(l.path).startsWith('/whoami?override')).at(-1);
   expect(ov?.sent_origin, SECURE).toBe(own);
 });
 
-test('O-21: a document the app isolates with a CSP sandbox is never attributed: its POST never reaches the app', async ({ page }) => {
+test('a document the app isolates with a CSP sandbox is never attributed: its POST never reaches the app', async ({ page }) => {
   await signIn(page);
   await open(page, RES.a1);
   const a1 = await contentFrame(page, RES.a1);

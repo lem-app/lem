@@ -15,8 +15,8 @@
 
 /**
  * An app's connection frame: https://a<core>.<suffix>/__bb/start, framed by
- * the dashboard (ADR-0003 §4) or, where own tabs are on, by its tab shell,
- * which alone may name the content frame's first path (ADR-0014 §3.2). It holds this connection's certificate and
+ * the dashboard or, where own tabs are on, by its tab shell,
+ * which alone may name the content frame's first path. It holds this connection's certificate and
  * RTCPeerConnection, registers the label worker, carries the worker's HTTP
  * requests and the app's WebSockets over SWSP, and frames the app's
  * documents (the content frame) in this same origin. It tells the dashboard,
@@ -24,8 +24,7 @@
  * (`content`: loading, loaded, failed); the dashboard never acts on it but to
  * show a hint, since app script can forge it (see RESIDUAL).
  *
- * RESIDUAL (ADR-0003 §7, ADR-0001 defect 6, narrowed as far as the alpha
- * allows and no further). The app's script runs in the content frame, which
+ * RESIDUAL (narrowed as far as the alpha allows and no further). The app's script runs in the content frame, which
  * is this origin: it shares this realm's prototypes and can reach this
  * frame's objects -- for example by patching RTCDataChannel.prototype.send
  * from parent before the next send, or by reading frames[0].parent's DOM.
@@ -40,7 +39,7 @@
  * (same-origin policy), other stream types or resources (SYNs built from
  * this frame's own state, and the host's per-SYN admission), a permit or a
  * label (no such message), its own worker (the control plane serves no app
- * script here). The LATER runtime/content split (ADR-0003 §12) closes the
+ * script here). The LATER runtime/content split closes the
  * realm sharing.
  */
 
@@ -220,7 +219,7 @@ function main() {
                     }
                 });
                 // ws-shim.js in the content frame. Exactly that window, from
-                // exactly this origin (ADR-0003 §5; the defect-5 fix).
+                // exactly this origin.
                 window.addEventListener('message', (event) => {
                     if (!content.isFrom(event.source) || event.origin !== location.origin) return;
                     if (event.ports && event.ports.length !== 0) return;
@@ -243,14 +242,14 @@ function main() {
                 // Firefox then leaves the page uncontrolled: ask for a claim.
                 if (reg !== null && !navigator.serviceWorker.controller) reg.active?.postMessage({ type: 'claim' });
                 // Only now, after a valid init, may the worker sweep session
-                // cookies (ADR-0003 App. B): a navigation to another app's
+                // cookies: a navigation to another app's
                 // start page must not drop that app's sessions.
                 reg?.active?.postMessage({ type: 'started' });
                 setInterval(() => {
                     navigator.serviceWorker.ready.then((r) => r.active?.postMessage({ type: 'alive' })).catch(() => {});
                 }, ALIVE_EVERY_MS);
             },
-            // D gives this frame the keys (ADR-0015 §6): to the app's page,
+            // D gives this frame the keys: to the app's page,
             // by this frame's own focus. D's own iframe.focus() leaves them
             // where a sibling frame can take them with no change D can read
             // (Chromium, WebKit: measured); this frame's focus of its own

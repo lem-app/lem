@@ -13,8 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// A control-plane restart with a terminal open (ADR-0006 D-1, ADR-0002
-// notes L32): the data path is peer to peer, so the terminal keeps working
+// A control-plane restart with a terminal open: the data path is peer to peer, so the terminal keeps working
 // while the control plane is down; once it is back, and the machine with
 // it, the dashboard reconnects on its own, spending one reconnect, to the
 // same tmux session. No click anywhere.

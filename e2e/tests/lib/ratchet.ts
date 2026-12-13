@@ -14,7 +14,7 @@
 // Public License for more details.
 
 // The known-failing ratchet: e2e/known-failing.txt names the tests expected
-// to fail today, each with the ADR-0001 defect it waits on. See e2e/README.md.
+// to fail today, each with the defect it waits on. See e2e/README.md.
 //
 // A line is `<defect> <key>`, the key being `<project> › <describe> › <title>`.
 // Blank lines and lines starting with '#' are ignored.

@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// ADR-0014 step 0 (docs/adr/0014-measurements.md): browser measurements for
+// Browser measurements for
 // the own-tab layout, on Chromium, Firefox and WebKit. Runs only inside the
 // runtime harness's Playwright image, under measure/entry.sh (no network,
 // its own certificate and names): scripts/own-tab-measure.sh. Not part of

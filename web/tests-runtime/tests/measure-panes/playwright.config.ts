@@ -13,8 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// ADR-0015 step 0 (docs/adr/0015-measurements.md): workspaces-and-panes
-// measurements on Chromium, Firefox and WebKit. Runs only inside its own
+// Workspaces-and-panes measurements on Chromium, Firefox and WebKit. Runs only inside its own
 // container, under measure-panes/entry.sh (the fake CP and fake host in
 // the same container, no network out): scripts/panes-measure.sh. Not
 // part of the merge gate. Headed under Xvfb unless PANES_HEADLESS=1.

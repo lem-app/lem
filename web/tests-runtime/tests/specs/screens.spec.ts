@@ -95,7 +95,7 @@ async function securityAnswers(page: Page): Promise<void> {
   );
 }
 
-/** The machine notices on /v1/me (ADR-0007 §3.4). */
+/** The machine notices on /v1/me. */
 async function withNotices(page: Page): Promise<void> {
   await page.route(`${D}/v1/me`, async (r) => {
     const res = await r.fetch();

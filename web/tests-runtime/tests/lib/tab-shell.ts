@@ -162,7 +162,7 @@ export async function refusalOver(button: ReturnType<Page['locator']>): Promise<
 }
 
 /** The account's floor on a phone: its cap, less half a pixel for the
- * engines' rounding (ADR-0014 §7.1). */
+ * engines' rounding. */
 export const ACCOUNT_FLOOR = 63.5;
 
 /** The bar's row: its height, whether anything wraps below it or leaves

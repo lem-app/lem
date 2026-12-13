@@ -13,11 +13,11 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// M-5 (ADR-0015 §5.2): the drag cover. A drag starts on a pane's header
+// The drag cover. A drag starts on a pane's header
 // (D's, touch-action: none), crosses two other panes' frames and is
 // released over the last; each frame counts every pointer, mouse and touch
 // event it gets. Variants of what D does on the drag's first move: `full`
-// is §5.2 (pointer capture on the header, a transparent cover over the
+// is the whole cover rule (pointer capture on the header, a transparent cover over the
 // container, every slot pointer-events: none, restored 300 ms after the
 // release); `capture`, `cover` and `pe` are each part alone; `none` is a
 // header with no handling, the control. Then a click at the release point
@@ -172,19 +172,19 @@ async function one(context: BrowserContext, variant: CoverVariant, input: Input)
   };
 }
 
-test('M-5 the drag cover: mouse', async ({ context }) => {
+test('the drag cover: mouse', async ({ context }) => {
   const out: Record<string, unknown>[] = [];
   for (const v of ['full', 'early', 'capture', 'cover', 'pe', 'none'] as const) out.push(await one(context, v, 'mouse'));
   record('M-5 cover, mouse', out);
 });
 
-test('M-5 the drag cover: mouse, real X input', async ({ context }) => {
+test('the drag cover: mouse, real X input', async ({ context }) => {
   const out: Record<string, unknown>[] = [];
   for (const v of ['full', 'early', 'capture', 'cover', 'pe', 'none'] as const) out.push(await one(context, v, 'xmouse'));
   record('M-5 cover, mouse (real X input)', out);
 });
 
-test('M-5 the drag cover: touch and pen (Chromium)', async ({ browser }, info) => {
+test('the drag cover: touch and pen (Chromium)', async ({ browser }, info) => {
   test.skip(info.project.name !== 'chromium', 'CDP touch and pen input: Chromium only');
   const out: Record<string, unknown>[] = [];
   const touch = await browser.newContext({ hasTouch: true, viewport: { width: 1920, height: 1080 } });

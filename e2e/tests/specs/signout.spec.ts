@@ -13,8 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Sign-out against the real control plane and engines (ADR-0002 §10,
-// ADR-0003 §9.4): the live terminal is closed by the host within seconds,
+// Sign-out against the real control plane and engines: the live terminal is closed by the host within seconds,
 // O-15 (two tabs), O-15b (tab closed at 100 ms), O-16 (another user on the
 // same profile), and the clear frame obeying only D.
 
@@ -47,7 +46,7 @@ test('sign-out: the live terminal is closed by its host within seconds, and the 
   expect((await page.request.get(`${D}/v1/machines`)).status(), SECURE).toBe(401);
 });
 
-// D-1: a signaling blip keeps the terminal (the host keeps it until its
+// A signaling blip keeps the terminal (the host keeps it until its
 // lease lapses). The session then ends elsewhere, not by this page's own
 // Sign out (which closes every frame at once, above): the CP has forgotten
 // the connection with its socket, so neither it nor the host is told, and
@@ -150,7 +149,7 @@ test('O-15: sign out in T1 tears T2 down first, then the app origin holds nothin
 // On Firefox (Playwright's build, measured), a frame removed while its
 // indexedDB.open is in flight leaves a connection that blocks deleting that
 // database until the frame's tab is closed; a reload does not free it, and
-// the clear page cannot (ADR-0003 §9.4). There, and only there, the origin
+// the clear page cannot. There, and only there, the origin
 // may stay pending: the user must be told, and once T2 is closed the
 // signed-out page must finish without a reload. Chromium and WebKit: strict.
 test('O-15c: an app with IndexedDB opens in flight at sign-out', async ({ context, browserName }) => {

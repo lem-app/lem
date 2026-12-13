@@ -172,7 +172,7 @@ func (s *session) wsData(id uint32, st *stream, flags uint16, payload []byte) {
 	}
 }
 
-// The fake shell: echo, on "hostile" the O-13 payload, on "mouse" mouse
+// The fake shell: echo, on "hostile" hostile output, on "mouse" mouse
 // tracking on (X10 presses and releases, SGR-encoded), as a TUI such as herdr
 // turns it on, on "lines" 200 numbered lines (scrollback to scroll), on
 // "ruler" a 120-column ruler and an 80-column box (screenshots), and on
@@ -516,7 +516,7 @@ func main() {
 	log.Fatal(http.ListenAndServe(":8091", mux))
 }
 
-// The engine's Origin rule (the coordinator's ruling on ADR-0003 §6.2): the
+// The engine's Origin rule: the
 // resource's own origin, computed from the permit's user and the machine,
 // is rewritten to the upstream's; an unsafe request or WebSocket open whose
 // Origin is present and anything else ("null" included) is refused. A

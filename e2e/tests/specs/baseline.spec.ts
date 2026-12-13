@@ -83,7 +83,7 @@ for (const transport of ['direct', 'relay'] as const) {
 // page's signaling socket is reconnecting goes nowhere. The socket here is
 // closed from the page's side in place of delivering the final result; the
 // dashboard opens a new one, resends the same document under the same key,
-// and the engine answers from its operation log (ADR-0004 §3.4).
+// and the engine answers from its operation log.
 test('a final operation result lost to a signaling reconnect: the page resends and gets it', async ({ page }) => {
   let sockets = 0;
   let dropped = 0;
@@ -170,7 +170,7 @@ for (const transport of ['direct', 'relay'] as const) {
   });
 }
 
-// App discovery (ADR-0004 §4.4): machine b's engine lists the test app's
+// App discovery: machine b's engine lists the test app's
 // port 8082, which no spec types, with the page title its GET / gave;
 // picking it connects it, the app answers, and once deleted it is listed
 // again. Its engine, at control version 3, seals the list to the page.

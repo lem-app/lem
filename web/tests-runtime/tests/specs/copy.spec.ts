@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Program copy (OSC 52; term.js, runtime/program-copy.ts, ADR-0003 §9.1):
+// Program copy (OSC 52; term.js, runtime/program-copy.ts):
 // herdr's copy on select, neovim's "+y. A write reaches the clipboard only
 // with the machine allowed in the dashboard's own chrome, right after the
 // user's own input in that terminal, with the frame focused; each one says

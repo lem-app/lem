@@ -29,7 +29,7 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// The ICE restart (ADR-0017) against the real control plane and engine:
+// The ICE restart against the real control plane and engine:
 // the page's signaling socket closes and a new one takes the connection
 // back, with the same shell, its streams and its certificate; and only
 // the same user's same sign-in session can take it.
@@ -198,7 +198,7 @@ func TestICERestartLeavesALivePageAlone(t *testing.T) {
 	}
 }
 
-// SECURE (R11): a peer that never answers the restart's session.ping gets
+// SECURE: a peer that never answers the restart's session.ping gets
 // no connection.established: ICE alone never reports a restart done.
 func TestICERestartNeedsThePong(t *testing.T) {
 	setup(t)
@@ -209,7 +209,7 @@ func TestICERestartNeedsThePong(t *testing.T) {
 	}
 }
 
-// SECURE (R3): a restart's answer carrying another certificate's
+// SECURE: a restart's answer carrying another certificate's
 // fingerprint ends the connection on the host.
 func TestICERestartAnswerMustCarryTheCertificate(t *testing.T) {
 	setup(t)
@@ -232,7 +232,7 @@ func TestICERestartAnswerMustCarryTheCertificate(t *testing.T) {
 
 var fpLine = regexp.MustCompile(`a=fingerprint:sha-256 [0-9A-Fa-f:]+`)
 
-// SECURE (R5, R10): a guest's connection whose socket is gone ends when the
+// SECURE: a guest's connection whose socket is gone ends when the
 // owner revokes the share, and no restart takes it back.
 func TestICERestartOrphanEndsWithItsShare(t *testing.T) {
 	setup(t)

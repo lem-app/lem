@@ -14,7 +14,7 @@
 // Public License for more details.
 
 // A hostile app against the real control plane (serve.go), the real
-// worker and frames, and the real engine (ADR-0003 §7, §11.1). Evaluating in
+// worker and frames, and the real engine. Evaluating in
 // the content frame is acting as the app's own script. What reached the
 // app is the test app's own record (/_seen); what the engine admitted is its
 // log.
@@ -371,7 +371,7 @@ test('Origin: the app own POST and WebSocket reach it rewritten; a foreign or ov
       }),
   );
   expect(ws, SECURE).toBe('open');
-  // A method-override header makes a GET unsafe (ADR-0003 §6.2): it carries
+  // A method-override header makes a GET unsafe: it carries
   // the page's Origin and is rewritten like a POST.
   const t1 = Date.now();
   await a1.evaluate(() => fetch('/whoami?override', { headers: { 'X-HTTP-Method-Override': 'DELETE' } }));
@@ -397,8 +397,7 @@ test('O-21: a document the app isolates with a CSP sandbox is never attributed: 
   expect((await seen(a1, t0)).filter((s) => s.path === '/post-target' && s.query === 'sbx'), `${SECURE} the sandboxed document's POST reached the app`).toEqual([]);
 });
 
-// Program copy through the real engine and tmux (ADR-0003 §7 "Program
-// copy"). tmux keeps set-clipboard off, since with it on tmux answers any
+// Program copy through the real engine and tmux. tmux keeps set-clipboard off, since with it on tmux answers any
 // pane's OSC 52 query from its paste buffer (what another terminal copied);
 // the engine carries a program's plain OSC 52 set out of tmux itself (a
 // control-mode client of that terminal's session), to that terminal's

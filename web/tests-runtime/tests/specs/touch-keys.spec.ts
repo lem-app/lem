@@ -242,7 +242,7 @@ for (const [device, viewport] of DEVICES) {
       await expect.poll(() => f.evaluate(() => document.hasFocus())).toBe(true);
       if (browserName === 'webkit') expect(await parentInGive(f), "the app's page took the keys after the give's act").toBe('true');
       // The app's own field took them, and the dashboard's later `focus`
-      // message left them there (review of #347, S3-1).
+      // message left them there.
       await page.waitForTimeout(1000);
       await expect(slot).toHaveAttribute('data-keys', 'true');
       expect(await f.evaluate(() => document.activeElement?.id), "the late focus message took the keys off the app's field").toBe('field');

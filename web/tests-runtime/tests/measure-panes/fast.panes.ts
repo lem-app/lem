@@ -14,21 +14,21 @@
 // Public License for more details.
 
 // The terminal's speed, before and after a renderer or flow-control change
-// (terminal stage 1a: xterm.js 6, WebGL, credit granted as xterm parses),
+// (xterm.js 6, WebGL, credit granted as xterm parses),
 // against the real dashboard and terminal frame with the fake host:
-//   F-1 keystroke-to-echo in the focused terminal, 8 shown, with 0, 1, 4
-//       and 7 others streaming a build log (200 lines a second each), and
-//       CPU meanwhile; which renderer each frame drew with;
-//   F-2 a flood (the fake host's "flood": output as fast as the frame's
-//       credit allows): how much xterm held unparsed at most, how fast it
-//       went, the processes' memory, and the time from Ctrl+C (the key's
-//       own timestamp) until "flood stopped" was parsed and drawn;
-//   F-3 the WebGL glyph atlas (the security review's S3-3): the fake host's
-//       "glyphs" (a line every 20 ms of random CJK cells in random
-//       truecolor, nearly every cell a glyph not drawn before) for 90 s,
-//       the processes' memory every 10 s. Under WebGL (the software GL
-//       passed off as a GPU, termRenderer 'webgl') unless RT_TERM_RENDERER
-//       says otherwise (dom: the same flood without an atlas).
+//   - keystroke-to-echo in the focused terminal, 8 shown, with 0, 1, 4
+//     and 7 others streaming a build log (200 lines a second each), and
+//     CPU meanwhile; which renderer each frame drew with;
+//   - a flood (the fake host's "flood": output as fast as the frame's
+//     credit allows): how much xterm held unparsed at most, how fast it
+//     went, the processes' memory, and the time from Ctrl+C (the key's
+//     own timestamp) until "flood stopped" was parsed and drawn;
+//   - the WebGL glyph atlas: the fake host's
+//     "glyphs" (a line every 20 ms of random CJK cells in random
+//     truecolor, nearly every cell a glyph not drawn before) for 90 s,
+//     the processes' memory every 10 s. Under WebGL (the software GL
+//     passed off as a GPU, termRenderer 'webgl') unless RT_TERM_RENDERER
+//     says otherwise (dom: the same flood without an atlas).
 // Renderer-agnostic: the terminal hook (lib/term-hook.ts) gives the
 // frame's xterm, so the echo is read from xterm's own render event and
 // buffer, not from the DOM renderer's rows. RT_TERM_RENDERER=dom takes
@@ -97,7 +97,7 @@ async function echo(page: Page, f: Frame, n: number): Promise<{ drawn: number[];
   return { ...got, missed };
 }
 
-test('F-1 echo with others streaming, 8 shown', async ({ page }) => {
+test('echo with others streaming, 8 shown', async ({ page }) => {
   await page.setViewportSize({ width: 1920, height: 1080 });
   await hookContext(page.context());
   record('host', hostInfo());
@@ -132,7 +132,7 @@ test('F-1 echo with others streaming, 8 shown', async ({ page }) => {
   record('F-1 echo latency', out);
 });
 
-test('F-2 a flood: what xterm holds, memory, and Ctrl+C', async ({ page }) => {
+test('a flood: what xterm holds, memory, and Ctrl+C', async ({ page }) => {
   await page.setViewportSize({ width: 1920, height: 1080 });
   await hookContext(page.context());
   const terms = await addTerminals(1);
@@ -216,7 +216,7 @@ test('F-2 a flood: what xterm holds, memory, and Ctrl+C', async ({ page }) => {
   record('F-2 flood and Ctrl+C', trials);
 });
 
-test('F-3 the glyph atlas: a flood of new glyphs, memory over time', async ({ page }) => {
+test('the glyph atlas: a flood of new glyphs, memory over time', async ({ page }) => {
   await page.setViewportSize({ width: 1920, height: 1080 });
   await hookContext(page.context(), RENDERER === 'auto' ? 'webgl' : RENDERER);
   const terms = await addTerminals(1);

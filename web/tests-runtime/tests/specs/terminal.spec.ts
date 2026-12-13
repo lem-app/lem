@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// ADR-0003 O-13: hostile terminal output, and pasted escapes; the keys that
+// Hostile terminal output, and pasted escapes; the keys that
 // paste and copy; the terminal's size in the dashboard's real layout.
 
 import type { Frame, Page } from '@playwright/test';
@@ -39,7 +39,7 @@ async function hostile(page: Page): Promise<Frame> {
   return f;
 }
 
-test('O-13: javascript: and data: links do nothing; an https link opens without an opener', async ({ page, context }) => {
+test('javascript: and data: links do nothing; an https link opens without an opener', async ({ page, context }) => {
   const f = await hostile(page);
   // Records what the frame asks to open: the browser would also refuse a
   // javascript: or data: window, so the frame's own filter is checked here.
@@ -67,7 +67,7 @@ test('O-13: javascript: and data: links do nothing; an https link opens without 
   expect(await p.evaluate(() => window.opener), SECURE).toBeNull();
 });
 
-test('O-13: no title reports reach the shell, and the dashboard title is its own', async ({ page }) => {
+test('no title reports reach the shell, and the dashboard title is its own', async ({ page }) => {
   const t0 = Date.now() - 10_000;
   await hostile(page);
   await page.waitForTimeout(1000);
@@ -478,8 +478,8 @@ for (const notices of [false, true]) {
   test(`the terminal fills the workspace exactly, and a resize refits it and reaches the shell${notices ? ', under the notices banner' : ''}`, async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     if (notices) {
-      // The banner shows on every page for 14 days after a machine is added
-      // (ADR-0007 §3.4): every new account has it.
+      // The banner shows on every page for 14 days after a machine is added:
+      // every new account has it.
       await page.route(`${D}/v1/me`, async (r) => {
         const res = await r.fetch();
         const me = (await res.json()) as Record<string, unknown>;
@@ -520,7 +520,7 @@ for (const notices of [false, true]) {
   });
 }
 
-// ---- terminal stage 1b: plain URLs as links, the bell, widths --------------
+// ---- plain URLs as links, the bell, widths ---------------------------------
 
 async function shell(page: Page): Promise<Frame> {
   await signIn(page);
@@ -718,13 +718,13 @@ test('wide characters and emoji sequences take the cells tmux 3.8 gives them', a
   expect(got).toEqual(Object.fromEntries(WIDTHS.map(([n, , w]) => [n, w])));
 });
 
-// The security review of #262 (S3-5): xterm sets no direction or
+// xterm sets no direction or
 // unicode-bidi, and its DOM renderer puts a row's cells in spans of text,
 // so a bidi control joined to a cell (zero width, as tmux has it) might
 // reorder what follows it on screen while the buffer, a copy and a link
 // keep the logical order. Settled here, on the DOM renderer.
-// What a program's bidi controls do to a row in the DOM renderer (#262
-// review, S3-5). Embeddings, isolates and marks leave letters in cell
+// What a program's bidi controls do to a row in the DOM renderer.
+// Embeddings, isolates and marks leave letters in cell
 // order; an override (RLO) does not: the browser draws the rest of that row
 // (one block, so never past it) reversed, while xterm's buffer, and so a
 // copy, keeps cell order. Known and reported, not fixed

@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The history view on the desktop (term.js; tag 6, ADR-0004 §4.1.3): a
+// The history view on the desktop (term.js; tag 6): a
 // wheel at a shell prompt in tmux's screen opens it; it scrolls natively,
 // loads pages ahead, shows the start; mouse selection and the copy keys
 // copy from it across pages; typing, a paste, the wheel past the bottom and

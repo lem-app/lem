@@ -13,11 +13,11 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Lem's tab shell (ADR-0014 build step 4): the dashboard build's
+// Lem's tab shell: the dashboard build's
 // dist/__lem/tab, served on t<core> hosts by the fake CP's own-tab module
 // (fakecp/tabs.mjs) with the tab API, while the global hooks "own-tab" and
-// "lem-shell" are on. The dashboard's /tab/<label> is its own page (step 5,
-// TabOpenPage): with no Workspace intent it asks, and its Open is armed.
+// "lem-shell" are on. The dashboard's /tab/<label> is its own page
+// (TabOpenPage): with no Workspace intent it asks, and its Open is armed.
 //
 // The interstitial a link's path waits behind, and its armed clicks.
 
@@ -34,7 +34,7 @@ test.afterEach(async () => {
   await setGlobalHooks([]);
 });
 
-test('TS-03: a link to an app path waits for an armed click; nothing reaches the app before it', async ({ page, context }) => {
+test('a link to an app path waits for an armed click; nothing reaches the app before it', async ({ page, context }) => {
   const reqs = watchRequests(context);
   // The arm is a wait (lib/arming.ts: 1.5 s after the page shows, and
   // after every press), so presses meant to land before it must not depend
@@ -66,7 +66,7 @@ test('TS-03: a link to an app path waits for an armed click; nothing reaches the
     await context.clock.resume();
   }
   // The land page commits. A bounce WebKit never finishes is asked for again
-  // on the dashboard's clock (lib/replace.ts, ADR-0014 §4.2): run it there,
+  // on the dashboard's clock (lib/replace.ts): run it there,
   // while the shell has not loaded, past each ask (6, 18 and 42 s).
   for (let i = 0; i < 4; i++) {
     try {
@@ -115,7 +115,7 @@ test('TS-03: a link to an app path waits for an armed click; nothing reaches the
   await expect.poll(async () => (await hostLog('upstream')).filter((l) => l.at >= t0 && l.app === RES.a1.id).map((l) => l.path), { timeout: 20_000 }).toContain('/whoami?ts03=1');
 });
 
-// The interstitial's bar is the live bar's marks (§7.1), the role's icon
+// The interstitial's bar is the live bar's marks, the role's icon
 // with them: on a phone it keeps the live bar's rules, so a guest with long
 // names still sees whose it is and who they are, and both buttons.
 test("TS-10f: a guest's interstitial on a phone, long names: the whose mark whole, the account and both buttons on the screen", async ({ page, context }) => {

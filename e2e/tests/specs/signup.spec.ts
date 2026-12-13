@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The sign-up allowlist (ADR-0006 §7.2, R-2; ADR-0007 §3.1). The control
+// The sign-up allowlist. The control
 // plane runs signup "allowlist", and scripts/e2e.sh allowed, with
 // `lem-control admin allow`: alice@ and bob@lem.test at the OIDC fake,
 // alice@ and bob@lem.test at the fake GitHub. carol at the OIDC fake has no

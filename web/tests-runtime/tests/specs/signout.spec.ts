@@ -13,8 +13,8 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// ADR-0003 §9.4 sign-out: O-15 (two tabs), O-15b (tab closed at 100 ms),
-// O-16 (another user on the same profile); review 1 B2: a failed logout is
+// Sign-out: two tabs, a tab closed at 100 ms, another user on the same
+// profile; a failed logout is
 // retried and the old session ends revoked; a failed clear is retried
 // without signing the next session out.
 
@@ -59,7 +59,7 @@ test('O-15: sign out in T1 tears T2 down first, then A1 holds nothing', async ({
   expect(await keptWorkspaces(t1), `${SECURE} the workspace was left`).toEqual([]);
 });
 
-test('O-15b: the tab closed 100 ms after Sign out: the session is revoked, and the next load finishes', async ({ context }) => {
+test('the tab closed 100 ms after Sign out: the session is revoked, and the next load finishes', async ({ context }) => {
   const t1 = await context.newPage();
   await signIn(t1);
   await open(t1, RES.a1);
@@ -86,7 +86,7 @@ test('O-15b: the tab closed 100 ms after Sign out: the session is revoked, and t
   expect(await storageOf(await probe(context, RES.a1))).toEqual(empty);
 });
 
-test('O-16: a different user on the same profile: the first user apps are cleared before the inventory renders', async ({ context }) => {
+test('a different user on the same profile: the first user apps are cleared before the inventory renders', async ({ context }) => {
   const p1 = await context.newPage();
   await signIn(p1);
   await open(p1, RES.a1);
@@ -253,7 +253,7 @@ test('a clear that could not delete everything reports failure, and stays pendin
   await expect(told).toBeHidden();
 });
 
-// Review signout-clear-1, S1: a signed-out tab's retries never run while any
+// A signed-out tab's retries never run while any
 // tab of the profile has frames (the same user may be using an origin again).
 test('a signed-out page does not clear while another tab has frames open', async ({ page, context }) => {
   await signIn(page);
@@ -291,7 +291,7 @@ test('a signed-out page does not clear while another tab has frames open', async
   expect((await storageOf(await probe(context, RES.a1))).local).not.toContain('canary-gate');
 });
 
-// Review signout-clear-1, S4: another tab's sign-out leaves an origin pending
+// Another tab's sign-out leaves an origin pending
 // after this signed-out page's own loop had stopped; it starts again.
 test('a signed-out page picks up what another tab left pending, and clears it', async ({ page, context }) => {
   await page.goto(D);
@@ -324,8 +324,7 @@ test('a signed-out page picks up what another tab left pending, and clears it', 
 
 const KEYS_ALL = ['lem.origins.v1', 'lem.logout-pending.v1', 'lem.clear-pending.v1'];
 
-// Review signout-clear-2, M1 (the reviewer's spec, made deterministic by the
-// waiting state): an app open waiting for lem-frames when this tab signs out
+// Made deterministic by the waiting state: an app open waiting for lem-frames when this tab signs out
 // must give up. Recording, un-pending or framing it after sign-out moved the
 // recorded origins to pending would leave its data behind, untold.
 test('sign-out while an app open waits for lem-frames: the open gives up, the data stays pending and told', async ({ page, context }) => {
@@ -375,7 +374,7 @@ test('sign-out while an app open waits for lem-frames: the open gives up, the da
   }
 });
 
-// Review signout-clear-2, S1: the sign-out waits for every tab to drop its
+// The sign-out waits for every tab to drop its
 // frames. T2's main thread is busy for 2 s as T1 signs out, so T2 tears down
 // late; a sign-out that did not wait would find T2 still framing A1.
 test('sign-out waits for a busy tab to tear down, then the app origin holds nothing', async ({ context, browserName }) => {

@@ -14,7 +14,7 @@
 # or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 # Public License for more details.
 #
-# Entry point of the ADR-0014 measurement container (scripts/own-tab-measure.sh),
+# Entry point of the own-tab measurement container (scripts/own-tab-measure.sh),
 # which runs on an internal network with no route out: a throwaway CA and one leaf for the
 # fixture's names, those names pointed at 127.0.0.1 (the fixture server in
 # the test process, measure/fixture.ts), then the runtime harness's own

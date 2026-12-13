@@ -14,8 +14,8 @@
 // Public License for more details.
 
 /**
- * https://a<core>.<suffix>/__bb/clear: sign-out cleanup of one app origin
- * (ADR-0003 §9.4). The dashboard frames this page hidden, after every tab has
+ * https://a<core>.<suffix>/__bb/clear: sign-out cleanup of one app origin.
+ * The dashboard frames this page hidden, after every tab has
  * torn its frames down, and posts `clear`. The page acts only when it is a
  * direct child of the top window, the message comes from that window, from
  * an admitted parent origin, with no ports and in the schema. Opened
@@ -23,7 +23,7 @@
  * admitted parents), it does nothing. The label worker reserves /__bb/*, so
  * the app cannot answer here.
  *
- * Parents (ADR-0014 §3.2, §8): the dashboard, and, where own tabs are on,
+ * Parents: the dashboard, and, where own tabs are on,
  * this app's own tab shell (https://t<own core>…, computed from this host),
  * which clears its tab's storage after a sign-out. The answer goes only to
  * the origin the clear came from.
@@ -57,7 +57,7 @@ async function wipe() {
         const regs = await settle(navigator.serviceWorker.getRegistrations(), 1000) ?? [];
         await Promise.all(regs.map((r) => settle(r.unregister(), 1000)));
     } catch (e) { /* none */ }
-    // 3. Cache and IndexedDB (indexedDB.databases(), B-7).
+    // 3. Cache and IndexedDB (indexedDB.databases()).
     // Bounded as a whole: an app can create caches without end.
     let complete = await within((async () => {
         const names = await caches.keys();
@@ -83,7 +83,7 @@ async function wipe() {
             if (name) document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/`;
         }
     } catch (e) { /* blocked */ }
-    // 5. Cleared means read back empty (review 2): otherwise D keeps the
+    // 5. Cleared means read back empty: otherwise D keeps the
     // origin pending and tries again on a later load.
     if (!complete) return false;
     const left = await settle((async () => {

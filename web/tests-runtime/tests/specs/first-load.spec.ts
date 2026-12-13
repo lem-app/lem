@@ -14,17 +14,16 @@
 // Public License for more details.
 
 // An app's first visit to its origin, over the relay, in a fresh context
-// (the field report of 2026-12-08: an iPhone said "Connected · relayed" over
-// a blank pane for good). The start page loaded before any worker existed,
+// (where an iPhone once said "Connected · relayed" over a blank pane for good). The start page loaded before any worker existed,
 // so only a claim makes it controlled: a claim that comes late still makes
 // the content frame, and an app whose document has committed carries no hint
-// though an image of it never finishes (FL-01, mutations
+// though an image of it never finishes (mutations
 // frame-controller-deadline and frame-loaded-on-commit); a worker that never
-// comes up is said at once, with the pane's hint and its Reload (FL-02,
-// frame-worker-failed-said). The frame's `content` word is display only:
+// comes up is said at once, with the pane's hint and its Reload
+// (frame-worker-failed-said). The frame's `content` word is display only:
 // forged from the app's realm, it shows or hides the hint and does nothing
-// else (FL-03, dash-content-acts), and a terminal's frame has none (FL-04,
-// dash-content-app-only). Chromium and WebKit. FL-01 and FL-02 guard no
+// else (dash-content-acts), and a terminal's frame has none
+// (dash-content-app-only). Chromium and WebKit. The first two guard no
 // security control: their mutations' runs must fail on a REGRESSION
 // assertion (the entries' "marker").
 
@@ -89,7 +88,7 @@ test('FL-01: a first visit whose worker claims late, to an app with an image tha
   await expect(tab(page, RES.a1)).toHaveAttribute('data-status', 'open');
 });
 
-test('FL-02: a label worker that does not come up: the pane says so at once, and Reload loads the frame again', async ({ page }) => {
+test('a label worker that does not come up: the pane says so at once, and Reload loads the frame again', async ({ page }) => {
   await setGlobalHooks(['sw-missing']);
   await signIn(page);
   await open(page, RES.a1);
@@ -112,7 +111,7 @@ test('FL-02: a label worker that does not come up: the pane says so at once, and
   expect(await conn.evaluate(() => (window as unknown as { __fl02?: number }).__fl02 ?? null)).toBeNull();
 });
 
-test(`${SECURE} FL-03: a content word forged from the app's realm only shows or hides the hint: no reload, no reconnect, no permit`, async ({ page }) => {
+test(`${SECURE} a content word forged from the app's realm only shows or hides the hint: no reload, no reconnect, no permit`, async ({ page }) => {
   await signIn(page);
   await open(page, RES.a1);
   await expect.poll(() => appShown(page), { timeout: 20_000 }).toBe(RES.a1.id);
@@ -121,7 +120,7 @@ test(`${SECURE} FL-03: a content word forged from the app's realm only shows or 
     (window as unknown as { __fl03: number }).__fl03 = 1;
   });
   const before = (await cpState()).connections.length;
-  // App script shares the connection frame's realm (ADR-0003 §7): it can
+  // App script shares the connection frame's realm: it can
   // post as that frame. Flapping, then failed.
   await conn.evaluate((d) => {
     for (let i = 0; i < 40; i++) {
@@ -142,7 +141,7 @@ test(`${SECURE} FL-03: a content word forged from the app's realm only shows or 
   await expect(hint(page)).toBeHidden();
 });
 
-test(`${SECURE} FL-04: a terminal's frame has no content word: one posted from it shows nothing`, async ({ page }) => {
+test(`${SECURE} a terminal's frame has no content word: one posted from it shows nothing`, async ({ page }) => {
   await signIn(page);
   await open(page, RES.termA);
   const conn = await resourceFrame(page, RES.termA);

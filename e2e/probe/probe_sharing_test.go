@@ -17,7 +17,7 @@
 
 package probe
 
-// Sharing between Lem users (ADR-0010 phase 1) through the real stack:
+// Sharing between Lem users through the real stack:
 // the control plane's shares, invitations and guest connections, the
 // engine's grants and view attachments, real tmux, real WebRTC. Three
 // accounts (and a fourth): alice owns the machines, bob is the grantee,
@@ -60,10 +60,10 @@ const (
 	// expiryLifetime is the shortest lifetime a share may have (the
 	// schema's minimum).
 	expiryLifetime = 300
-	// presenceWithin is S-18's bound: the owner sees a viewer this soon
+	// presenceWithin bounds presence: the owner sees a viewer this soon
 	// after the attachment.
 	presenceWithin = 2 * time.Second
-	// revokedWithin is S-07's: a revoked guest's streams close this soon.
+	// revokedWithin: a revoked guest's streams close this soon.
 	revokedWithin = 5 * time.Second
 )
 
@@ -208,7 +208,7 @@ func accept(t *testing.T, b *Browser, req wire.InvitationRequest) wire.ShareView
 }
 
 // acceptGiven is b's acceptance of an invitation to b's email, which must
-// give access at once (ADR-0010 §18).
+// give access at once.
 func acceptGiven(t *testing.T, b *Browser, req wire.InvitationRequest) wire.ShareView {
 	t.Helper()
 	s := acceptAs(t, b, req, "active")
@@ -366,7 +366,7 @@ func (w *shareWorld) expiryStart(t *testing.T) {
 // strangers: an invitation bound to bob's address is refused to dave
 // (verified, another address) and to erin (bob's address, unverified) at
 // every step, and none of it changes the invitation: an invitation by email
-// gives access when accepted (ADR-0010 §18), only ever to its address.
+// gives access when accepted, only ever to its address.
 // (accept-confirm then checks that the engine was sent no grant of T1.)
 func (w *shareWorld) strangers(t *testing.T) {
 	w.stepUp(t) // an invitation by email needs a fresh sign-in
@@ -425,13 +425,13 @@ func (w *shareWorld) acceptConfirm(t *testing.T) {
 		look.Resource != w.t1 || look.MachineAlias == "" || look.Email != "" || look.Addressed {
 		t.Fatalf("bob's lookup: %d %s %+v", st, code, look)
 	}
-	// SECURE (ADR-0010 §18): a link never gives access by itself; the
+	// SECURE: a link never gives access by itself; the
 	// acceptance waits for the owner.
 	accept(t, w.bob, wire.InvitationRequest{Token: tok})
 	if st, code, _ := as(t, w.dave).Invitation("accept", wire.InvitationRequest{Token: tok}); st != http.StatusNotFound {
 		t.Errorf("SECURE: dave with the link bob already used: %d %s", st, code)
 	}
-	// Accepted grants nothing (S-01): bob's connection is what one under
+	// Accepted grants nothing: bob's connection is what one under
 	// no share gets.
 	uniform(t, "bob's connection under an accepted, unconfirmed share", func(id string) (int, []byte) {
 		return guestCall(t, w.bob, w.a, w.t1, id)
@@ -450,7 +450,7 @@ func (w *shareWorld) acceptConfirm(t *testing.T) {
 		t.Fatalf("precondition: the engine granted T1 %d times before any confirm", n)
 	}
 
-	// The confirm names what the owner saw (ADR-0010 §5.2): a share that
+	// The confirm names what the owner saw: a share that
 	// is not that is conflict, and the engine is sent nothing (counted
 	// below, after the one grant).
 	w.stepUp(t)
@@ -528,7 +528,7 @@ func (w *shareWorld) acceptConfirm(t *testing.T) {
 	}
 }
 
-// email-access (ADR-0010 §18): an invitation to bob's email gives access
+// email-access: an invitation to bob's email gives access
 // when he accepts it, with no confirm: one grant on the engine for two
 // acceptances at once, the owner told who it was, bob connected at once;
 // erin, with bob's address unverified, is refused and gives no access; and
@@ -694,7 +694,7 @@ func (w *shareWorld) viewOnly(t *testing.T) {
 		t.Errorf("the view's SYN reply says copy true for a guest, whose attachment never carries them")
 	}
 
-	// Presence: the owner sees bob viewing (S-18), and bob sees who is on
+	// Presence: the owner sees bob viewing, and bob sees who is on
 	// the terminal he holds, and only that terminal.
 	seen := func(p wire.PresenceResponse, user, mode, name, resource string) bool {
 		for _, x := range p.AttachedBy {
@@ -833,7 +833,7 @@ func (w *shareWorld) viewOnly(t *testing.T) {
 	if strings.Contains(w.bT.Output(), "\x1b]52;") {
 		t.Errorf("SECURE: a program copy reached bob's view")
 	}
-	// The scrollback is the viewer's to read (ADR-0010 §7.1), T1's only.
+	// The scrollback is the viewer's to read, T1's only.
 	if h, err := w.bT.History(1000, 15*time.Second); err != nil {
 		t.Fatal(err)
 	} else if !bytes.Contains(h.Text, []byte("live-"+m)) || bytes.Contains(h.Text, []byte(w.secret)) {
@@ -842,7 +842,7 @@ func (w *shareWorld) viewOnly(t *testing.T) {
 }
 
 // viewer-alone: with the owner detached, the viewer alone never sizes the
-// owner's window (ADR-0010 §16 item 12): a loop in the pane prints the
+// owner's window: a loop in the pane prints the
 // window's size while bob is its only ordinary-looking client and sends a
 // resize.
 func (w *shareWorld) viewerAlone(t *testing.T) {
@@ -929,7 +929,7 @@ func (w *shareWorld) reach(t *testing.T) {
 		}
 	}
 	// The control plane: no machine action, no other resource, no
-	// re-sharing (S-02, S-05), each the uniform not_found.
+	// re-sharing, each the uniform not_found.
 	if ms := as(t, w.bob).Machines(); len(ms) != 0 {
 		t.Errorf("bob's machine list (his own tenant's: TestSecondAccountGetsUniformNotFound): %+v", ms)
 	}
@@ -994,7 +994,7 @@ func (w *shareWorld) reach(t *testing.T) {
 }
 
 // typist: "Can type" needs the owner's step-up to invite; by email, bob's
-// acceptance gives access (ADR-0010 §18), and his input arrives; then he
+// acceptance gives access, and his input arrives; then he
 // leaves, and his attachment ends.
 func (w *shareWorld) typist(t *testing.T) {
 	w.stepUp(t)
@@ -1224,7 +1224,7 @@ func (w *shareWorld) online(t *testing.T, machine string, want bool) {
 
 // offline-revoke: the owner stops sharing while machine b's engine is
 // offline; when it comes back, no guest connection is ever admitted, the
-// revocation having reached the engine before any could be routed (S-13).
+// revocation having reached the engine before any could be routed.
 func (w *shareWorld) offlineRevoke(t *testing.T) {
 	s := w.share(t, w.b, w.tb, RoleViewer, 0)
 	c := w.guest(t, s)
@@ -1296,7 +1296,7 @@ func (w *shareWorld) link(t *testing.T) {
 		t.Errorf("the owner's view of the link share: %+v", got)
 	}
 	// A page built for another user (dave, signed in since in another tab)
-	// cannot confirm with the owner's cookie, step-up fresh (S-10).
+	// cannot confirm with the owner's cookie, step-up fresh.
 	w.stepUp(t)
 	shown := Terms(got)
 	terms, err := wire.Encode(wire.ChanHTTP, &shown)
@@ -1318,7 +1318,7 @@ func (w *shareWorld) link(t *testing.T) {
 }
 
 // guessing: ten refused invitation attempts in ten minutes, and the next
-// is refused even with a valid link (S-09).
+// is refused even with a valid link.
 func (w *shareWorld) guessing(t *testing.T) {
 	s, tok := w.invite(t, w.a, w.t1, RoleViewer, "", 0)
 	w.guess = s
@@ -1375,7 +1375,7 @@ func (w *shareWorld) expiryEnd(t *testing.T) {
 }
 
 // reauth: confirm needs a step-up every time, and so does a "Can type"
-// invitation (S-10) and any invitation by email (ADR-0010 §18); the owner's
+// invitation and any invitation by email; the owner's
 // last one is minutes old here.
 func (w *shareWorld) reauth(t *testing.T) {
 	w.needs(t, "guessing")

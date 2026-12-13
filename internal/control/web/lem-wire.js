@@ -25,7 +25,7 @@
  *  - validate / validateText: a value or a text against a channel of a
  *    contract. The dashboard passes the full schema.json (bundled at build
  *    time); frames use FRAME_CONTRACT, generated from it.
- *  - validateFrameMessage: the ADR-0003 §5 schema allowlist for one
+ *  - validateFrameMessage: the schema allowlist for one
  *    postMessage value. Listeners still check event.source, event.origin
  *    and event.ports themselves.
  *
@@ -226,7 +226,7 @@ export function sanitizeText(s, maxBytes) {
     return out;
 }
 
-// init.path's rule (ADR-0014 §3.2, §6) is the frame contract's own: the app
+// init.path's rule is the frame contract's own: the app
 // variant's pattern and length, which Go's validator holds to as well.
 const APP_PATH = FRAME_CONTRACT.channels.frame.messages.init.variants
     .find((x) => x.fields.kind.const === 'app').fields.path;
@@ -243,7 +243,7 @@ export function appPathError(s) {
 }
 
 /**
- * The content frame's first document (ADR-0014 §3.2, §6): init's path, which
+ * The content frame's first document: init's path, which
  * only the tab shell sends (lem-frame.js) and the contract's pattern already
  * held (appPathError), checked once more as a browser will resolve it against origin
  * (the frame's own): that origin, no fragment, exactly the path and query
@@ -496,7 +496,7 @@ export function validateText(contract, channel, name, text, version) {
 }
 
 /**
- * The ADR-0003 §5 allowlist for one postMessage value: the frame contract,
+ * The allowlist for one postMessage value: the frame contract,
  * then the message cap measured on its JSON form. Validation follows only
  * the schema's own shapes, so a hostile, deeply nested value is refused at
  * its first unexpected member without being walked. Returns the message
@@ -509,7 +509,7 @@ export function validateFrameMessage(value) {
 }
 
 /**
- * The whole ADR-0003 §5 check for a message event, so no listener can
+ * The whole check for a message event, so no listener can
  * forget a part: the sender is exactly the expected window, from exactly
  * the expected origin, with no transferred ports (no frame message carries
  * any), and the value passes validateFrameMessage. Both expectations come

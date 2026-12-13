@@ -20,7 +20,7 @@
 //	    as the throwaway user: write a valid enrollment (a fresh device key,
 //	    enrollment.json naming an unreachable control plane) into
 //	    $XDG_STATE_HOME/lem, as `lem enroll` would leave it, so that
-//	    `lem install` starts the engine (ADR-0005 §6.4 step 7). The engine
+//	    `lem install` starts the engine. The engine
 //	    then retries the control plane forever and stays active, which is
 //	    what the health check of a machine that was not connected needs.
 //	lem-installer-fixture serve -root DIR -addr ADDR -cert F -key F -log F
@@ -148,7 +148,7 @@ func serve(args []string) error {
 		switch {
 		case strings.HasPrefix(r.URL.Path, "/endless/"):
 			// A body of unannounced size that never ends: no Content-Length,
-			// chunked (S-1: a download must be bounded while it runs).
+			// chunked (a download must be bounded while it runs).
 			// It stops at 256 MiB and logs how much the client took, so
 			// a test sees whether the download was bounded while it ran.
 			w.Header().Set("Content-Type", "application/octet-stream")
@@ -173,7 +173,7 @@ func serve(args []string) error {
 			// the control plane is down.
 			w.WriteHeader(http.StatusServiceUnavailable)
 		case strings.HasPrefix(r.URL.Path, "/redirect-http/") && *plain != "":
-			// An https→http redirect (S-2), to the same file over plain HTTP.
+			// An https→http redirect, to the same file over plain HTTP.
 			http.Redirect(w, r, "http://"+*plain+strings.TrimPrefix(r.URL.Path, "/redirect-http"), http.StatusFound)
 		default:
 			files.ServeHTTP(w, r)
@@ -193,7 +193,7 @@ func serve(args []string) error {
 // certificate names localhost).
 const harnessCP = "https://localhost:8443"
 
-// enrollCP answers the engine's enrollment requests (ADR-0002 §6) as a
+// enrollCP answers the engine's enrollment requests as a
 // control plane would once a person approved the code: start, the
 // exchange (approved at once), and the confirm, whose decision it logs.
 func enrollCP(w http.ResponseWriter, r *http.Request, l *log.Logger) {

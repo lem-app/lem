@@ -13,8 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The frames' site (ADR-0003 §8.2, ADR-0006 §5.3, ADR-0013 §7.1 and §14
-// PR 1). The harness runs the resource frames on lemhost.test, another
+// The frames' site. The harness runs the resource frames on lemhost.test, another
 // registrable domain than the dashboard's app.lem.test, as the hosted
 // service runs them on lemhosted.app beside app.lem.gg: on every browser lane
 // (chromium, firefox, webkit). The samesite lane runs this file against a
@@ -35,8 +34,8 @@
 // And what the move is for: the dashboard's session cookie never reaches a
 // frame host, app script's request to the dashboard carries no session
 // cookie, and a frame cannot set a cookie the dashboard's host receives.
-// On the same-site layout the last two are the residuals ADR-0003 §8.1
-// names (the dashboard host does receive both): the samesite lane asserts
+// On the same-site layout the last two are known residuals (the dashboard
+// host does receive both): the samesite lane asserts
 // them as residuals, which is also what each [secure] check here would see
 // without the move.
 
@@ -128,7 +127,7 @@ test(`the layout: the frames' suffix is ${SUFFIX}, and me.response's app_sharing
   expect(CROSS_SITE).toBe(siteOf(SUFFIX) !== 'lem.test');
   const me = (await (await page.request.get(`${D}/v1/me`)).json()) as { sharing?: boolean; app_sharing?: boolean };
   // Sharing is on in both control configurations; app sharing only where
-  // the frames are on another registrable domain (ADR-0013 §7.1).
+  // the frames are on another registrable domain.
   expect(me.sharing).toBe(true);
   expect(me.app_sharing, `${SECURE} app_sharing on a ${LAYOUT} deployment`).toBe(CROSS_SITE ? true : undefined);
   await expect(page.locator('meta[name="lem-origin-suffix"]')).toHaveAttribute('content', SUFFIX);
@@ -286,7 +285,7 @@ test(`[secure] (${LAYOUT}): app script's request to the dashboard ${CROSS_SITE ?
   if (CROSS_SITE) {
     expect(got, `${SECURE} app script's request to the dashboard carried the session`).toBe('no');
   } else {
-    // ADR-0003 §8.1's same-site residual: the Lax cookie goes with a
+    // The same-site residual: the Lax cookie goes with a
     // same-site request, and the control plane's Sec-Fetch-Site rule is what
     // refuses it (internal/cp/server, browserChecks).
     expect(got, 'same-site: the Lax session cookie goes with the request').toBe('yes');
@@ -324,7 +323,7 @@ test(`[secure] (${LAYOUT}): a frame ${CROSS_SITE ? 'cannot set' : 'can set'} a c
       expect(sent, `${SECURE} a frame's cookie reached the dashboard's host`).not.toContain(name);
       expect(held.filter((n) => n.startsWith(name)), `${SECURE} the browser holds a frame's cookie for the dashboard`).toEqual([]);
     } else {
-      // ADR-0003 §8.1's cookie flooding: in the same-site layout a frame's
+      // Cookie flooding: in the same-site layout a frame's
       // Domain=lem.test cookie goes to the dashboard (which reads only its
       // own cookie and accepts 1 MB of headers).
       expect(sent, 'same-site: a frame sets a cookie the dashboard receives').toContain(`${name}0=1`);

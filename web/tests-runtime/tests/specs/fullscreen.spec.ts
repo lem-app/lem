@@ -13,8 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Full screen for terminals and apps (docs/adr/0003-implementation-notes.md
-// §G): the pane fills the viewport with no dashboard chrome, the terminal
+// Full screen for terminals and apps: the pane fills the viewport with no dashboard chrome, the terminal
 // refits and the shell is told; where the browser offers element fullscreen
 // the workspace goes fullscreen too, with Escape locked to the page where
 // the browser can (Chromium). Screenshots land in results/screens/.
@@ -233,7 +232,7 @@ test('an app goes full screen in its own frame, isolation unchanged; leaving the
   await expect(paneHead(page, RES.a1)).toBeVisible();
 });
 
-// No frame message starts or ends full screen (§G): a frame that posts
+// No frame message starts or ends full screen: a frame that posts
 // what such a message might look like changes nothing.
 test('a frame cannot put the dashboard in or out of full screen', async ({ page }) => {
   await page.setViewportSize(SIZES.desktop);
@@ -253,8 +252,8 @@ test('a frame cannot put the dashboard in or out of full screen', async ({ page 
   await page.waitForTimeout(500);
   await expect(workspace(page)).not.toHaveAttribute('data-full', /./);
   await expect(paneHead(page, RES.a1)).toBeVisible();
-  // An app may go fullscreen itself (allow="fullscreen", ADR-0003 §4 and
-  // §7): that is its own frame's, and is not the dashboard's full screen.
+  // An app may go fullscreen itself (allow="fullscreen"): that is its own
+  // frame's, and is not the dashboard's full screen.
   // (Playwright's evaluate counts as a user gesture, so it succeeds.)
   const own = await app.evaluate(() => document.documentElement.requestFullscreen().then(() => true, () => false));
   await page.waitForTimeout(300);

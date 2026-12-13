@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Renaming (docs/design/dashboard-workspace.md §3, rename): a terminal from
+// Renaming: a terminal from
 // its pane's More menu, an app from its card, a machine from its page. Every
 // place that names it follows without a reload, and nothing reconnects: a
 // frame's origin is its resource's ID, never its name.

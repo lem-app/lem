@@ -15,7 +15,7 @@
 
 // node --test internal/control/web/test/term.test.mjs
 //
-// term.js's pure parts: the paste filter (ADR-0003 §9.1), which keys are
+// term.js's pure parts: the paste filter, which keys are
 // left to the browser's clipboard, and the touch screen's font size and
 // scroll arithmetic. The browser behaviour itself is
 // web/tests-runtime/tests/specs/terminal.spec.ts.
@@ -424,7 +424,7 @@ test('program copy: the window covers a release and a relayed round trip, not la
     assert.ok(PROGRAM_COPY.window >= 1000 && PROGRAM_COPY.window <= 5000);
 });
 
-// ADR-0014 §9: under a tab shell, a copy message only lowers the mode, or
+// Under a tab shell, a copy message only lowers the mode, or
 // raises it to allowed as the answer to the frame's own question.
 test('[secure] tabCopy: from the tab shell, copy only lowers, or answers the frame\'s own question; Off is never lifted', () => {
     const allowed = { allow: true, off: false };
@@ -447,7 +447,7 @@ test('[secure] tabCopy: from the tab shell, copy only lowers, or answers the fra
     assert.deepEqual(tabCopy(allowed, { allow: true, off: true }, true), off);
 });
 
-// ADR-0014 §9: a tab's Program copy switch pauses the mode the frame holds
+// A tab's Program copy switch pauses the mode the frame holds
 // and gives back exactly that mode, never more. The frame's steps for each
 // copy message from the shell: the mode by tabCopy, then pausedCopy.
 test('[secure] pausedCopy: a tab\'s switch off writes nothing; on gives back the mode held, never more', () => {
@@ -488,7 +488,7 @@ test('[secure] pausedCopy: a tab\'s switch off writes nothing; on gives back the
     assert.deepEqual(pausedCopy(off, false), off);
 });
 
-// ADR-0014 §9 (and ADR-0003 §9.1): the clipboard stays write-only in the
+// The clipboard stays write-only in the
 // frames a tab shell holds, as in the Workspace: no runtime file reads it.
 test('[secure] no resource-frame file reads the clipboard: no read or readText, no execCommand paste', () => {
     const files = ['term.js', 'keybar.js', 'lem-frame.js', 'app-frame.js', 'connection.js', 'clear.js', 'ws-shim.js',
@@ -504,7 +504,7 @@ test('[secure] no resource-frame file reads the clipboard: no read or readText, 
     }
 });
 
-// The question's answer window (ADR-0014 §9): a copy message from the tab
+// The question's answer window: a copy message from the tab
 // shell answers this frame's copy_ask only within PROGRAM_COPY.offerFor.
 test('[secure] askAnswered: an allow answers the ask only within offerFor; later it is no answer, and stays Ask first', () => {
     const at = 1000;
@@ -811,7 +811,7 @@ test('an optional addon: its script missing, or the addon failing, leaves the te
     assert.deepEqual(selectionButtons({ find: false }), { copy: true, find: false });
 });
 
-// ADR-0015 §6.6: what is typed in a terminal reaches its shell only once the
+// What is typed in a terminal reaches its shell only once the
 // frame is armed.
 const gateAt = () => {
     const env = { t: 0, focus: false, asked: [] };

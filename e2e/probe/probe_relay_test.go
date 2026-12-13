@@ -17,8 +17,8 @@
 
 package probe
 
-// The relay's per-user limits (ADR-0006 §3.6, stage 1) on the pinned coturn,
-// and the measurements H1, H2 and H6 of that section. This file sorts before
+// The relay's per-user limits on the pinned coturn, and their
+// measurements. This file sorts before
 // probe_test.go, so these tests run first, on a coturn no earlier test has
 // left allocations on, and before the other tests spend alice's connection
 // and mint limits.
@@ -58,10 +58,10 @@ const (
 	refreshLifetime     = 600 * time.Second
 )
 
-// ADR-0015 §7.7 (M-3): a relay-only connection holds one allocation per
+// A relay-only connection holds one allocation per
 // end, over UDP when UDP reaches the relay (TCP and TLS only when it does
-// not), so one user holds userQuota / 2 relay-only connections; M-3's stop
-// rule asks for at least relayPanes. Before the fix: 4 with pion at both
+// not), so one user holds userQuota / 2 relay-only connections, and that must
+// be at least relayPanes. Before the fix: 4 with pion at both
 // ends (2 ends x turn: and turns:), 5 with Chromium.
 const (
 	relayPerConnection = 2
@@ -225,7 +225,7 @@ func echo(t *testing.T, term *Terminal, mark string) {
 	}
 }
 
-// H1, and the stage-1 control: one user's relay-only connections take
+// One user's relay-only connections take
 // allocations from one quota, keyed on the user's relay handle; once it is
 // used up the next relay-only connection fails cleanly, a freshly minted
 // credential of the same user is refused with 486, and another user still
@@ -260,7 +260,7 @@ func TestRelayQuotaPerUser(t *testing.T) {
 	open := func(transport string) (relayed, error) { return openWith(transport, false) }
 	cred := mintCred(t, b, m, tempTerminal(t, sig, m, "quota-mint"))
 	// Polls use credentials of alice's handle minted here: under the relay
-	// allowance the CP's TTL is 1 minute (ADR-0006 Appendix C.1), shorter
+	// allowance the CP's TTL is 1 minute, shorter
 	// than the polls.
 	poll := func() relayCred { return selfMinted(t, cred.Server, handleOf(t, cred.User), 10*time.Minute) }
 	// Precondition: alice holds nothing (an earlier run's leftovers expire).
@@ -280,12 +280,12 @@ func TestRelayQuotaPerUser(t *testing.T) {
 			}
 		}
 	}
-	t.Logf("MEASURE H1: a relay-only connection holds %d allocations (%d relay URLs, turn: and turns: as in production; each end allocates over UDP first, ADR-0015 §7.7)", per, urls)
+	t.Logf("MEASURE: a relay-only connection holds %d allocations (%d relay URLs, turn: and turns: as in production; each end allocates over UDP first)", per, urls)
 	if per < 1 || per > userQuota/2 {
 		t.Fatalf("a relay-only connection holds %d allocations, want 1 to %d", per, userQuota/2)
 	}
 	if per > relayPerConnection {
-		// M-3 (ADR-0015 §7.7): an error, not a stop, so that the rest still measures.
+		// An error, not a stop, so that the rest still measures.
 		t.Errorf("a relay-only connection holds %d allocations, want at most %d: one per end, over UDP when UDP reaches the relay", per, relayPerConnection)
 	}
 
@@ -297,7 +297,7 @@ func TestRelayQuotaPerUser(t *testing.T) {
 	echo(t, auto.term, "auto")
 	time.Sleep(5 * time.Second)
 	held := userQuota - per - free(t, poll())
-	t.Logf("MEASURE H1: an auto connection on the %s path holds %d allocations (the browser end's; the host gets STUN only)", path, held)
+	t.Logf("MEASURE: an auto connection on the %s path holds %d allocations (the browser end's; the host gets STUN only)", path, held)
 	if held != urls {
 		t.Fatalf("an auto connection holds %d allocations, want the browser end's %d: the host allocated relays it does not need", held, urls)
 	}
@@ -306,7 +306,7 @@ func TestRelayQuotaPerUser(t *testing.T) {
 	Eventually(t, refreshLifetime+time.Minute, "the closed connection's allocations to be given back", func() bool {
 		return free(t, poll()) == userQuota-per
 	})
-	t.Logf("MEASURE H2: an auto connection closed by its browser end gave back its %d allocations within %s (each poll takes ~2 s)",
+	t.Logf("MEASURE: an auto connection closed by its browser end gave back its %d allocations within %s (each poll takes ~2 s)",
 		held, time.Since(start).Round(time.Second))
 
 	// A host with no relay of its own is still reached through the
@@ -337,7 +337,7 @@ func TestRelayQuotaPerUser(t *testing.T) {
 		r, err := open("relay")
 		if err != nil {
 			refused = err
-			t.Logf("MEASURE H1: relay-only connection %d failed after %s: %v", len(conns)+1, time.Since(start).Round(time.Second), err)
+			t.Logf("MEASURE: relay-only connection %d failed after %s: %v", len(conns)+1, time.Since(start).Round(time.Second), err)
 			break
 		}
 		conns = append(conns, r)
@@ -347,7 +347,7 @@ func TestRelayQuotaPerUser(t *testing.T) {
 			r.c.Close()
 		}
 	})
-	t.Logf("MEASURE H1: one user's relay-only connections at once: %d (user-quota %d, %d allocations each)", len(conns), userQuota, per)
+	t.Logf("MEASURE: one user's relay-only connections at once: %d (user-quota %d, %d allocations each)", len(conns), userQuota, per)
 	if refused == nil {
 		t.Fatalf("SECURE: %d relay-only connections of one user were all relayed under user-quota %d", len(conns), userQuota)
 	}
@@ -355,7 +355,7 @@ func TestRelayQuotaPerUser(t *testing.T) {
 		t.Fatalf("%d relay-only connections fitted, want user-quota / %d = %d", len(conns), per, userQuota/per)
 	}
 	if len(conns) < relayPanes {
-		t.Errorf("M-3: one user held %d relay-only connections at once under user-quota %d, want at least %d", len(conns), userQuota, relayPanes)
+		t.Errorf("one user held %d relay-only connections at once under user-quota %d, want at least %d", len(conns), userQuota, relayPanes)
 	}
 	// SECURE: the quota is the user's, not the credential's: a credential
 	// minted now (another expiry, another username) is refused too.
@@ -399,7 +399,7 @@ func TestRelayQuotaPerUser(t *testing.T) {
 	conns = nil
 	start = time.Now()
 	Eventually(t, refreshLifetime+time.Minute, "alice's allocations to be given back", func() bool { return free(t, poll()) == userQuota })
-	t.Logf("MEASURE H2: closed relay-only connections gave back their allocations within %s", time.Since(start).Round(time.Second))
+	t.Logf("MEASURE: closed relay-only connections gave back their allocations within %s", time.Since(start).Round(time.Second))
 	// ... and the relay works for her again.
 	again, err := open("relay")
 	if err != nil {
@@ -409,7 +409,7 @@ func TestRelayQuotaPerUser(t *testing.T) {
 	again.c.Close()
 }
 
-// SECURE (ADR-0015 §8.4, O-11): one user's two relay handles are two
+// SECURE: one user's two relay handles are two
 // user-quotas on the pinned coturn. With every allocation of alice's shared
 // handle taken, which is what a hostile shared app can do with the
 // credentials it harvests from her guest connections, her own handle, the
@@ -455,7 +455,7 @@ func TestRelayPoolsApart(t *testing.T) {
 	}
 }
 
-// H6: the most one user's harvested credentials can move. One user's 16
+// The most one user's harvested credentials can move. One user's 16
 // allocations are driven both ways at twice max-bps (client to peer, and
 // peer to client); coturn limits each socket and direction to max-bps, so
 // an allocation sends at most 2 x max-bps out (to the peer and to the
@@ -570,7 +570,7 @@ func TestRelayEgressPerUser(t *testing.T) {
 	secs := window.Seconds()
 	outPeer, outClients := float64(toPeer.Load())/secs, float64(toClients.Load())/secs
 	offered := float64(userQuota * 2 * perSec * size)
-	t.Logf("MEASURE H6: one user's %d allocations, offered %.1f MB/s in (each socket at 2 x max-bps): coturn sent %.2f MB/s to the peer and %.2f MB/s to the clients, %.2f MB/s out in all (%.2f MB/s per allocation; max-bps %d B/s)",
+	t.Logf("MEASURE: one user's %d allocations, offered %.1f MB/s in (each socket at 2 x max-bps): coturn sent %.2f MB/s to the peer and %.2f MB/s to the clients, %.2f MB/s out in all (%.2f MB/s per allocation; max-bps %d B/s)",
 		userQuota, offered/1e6, outPeer/1e6, outClients/1e6, (outPeer+outClients)/1e6, (outPeer+outClients)/userQuota/1e6, maxBPS)
 	if limit := float64(userQuota * 2 * maxBPS); outPeer+outClients > 1.2*limit {
 		t.Fatalf("SECURE: one user's allocations sent %.2f MB/s out, over %d x 2 x max-bps = %.1f MB/s", (outPeer+outClients)/1e6, userQuota, limit/1e6)
@@ -580,9 +580,9 @@ func TestRelayEgressPerUser(t *testing.T) {
 	}
 }
 
-// H2 (a measurement, LEM_E2E_TURN_ABANDON=1): how long an allocation that
+// A measurement (LEM_E2E_TURN_ABANDON=1): how long an allocation that
 // no one deallocates holds its user's quota: one abandoned before its
-// first Refresh, and one abandoned after Refreshes. Also H1's CP restart:
+// first Refresh, and one abandoned after Refreshes. Also the quota across a CP restart:
 // two relayed connections across a restart of the control plane, and the
 // handle a mint after it carries.
 func TestRelayAbandoned(t *testing.T) {
@@ -641,7 +641,7 @@ func TestRelayAbandoned(t *testing.T) {
 		}
 	})
 	again := mintCred(t, b, m, tempTerminal(t, sig2, m, "abandon-mint-2"))
-	t.Logf("MEASURE H1: across a CP restart, 2 relayed connections kept working; free allocations %d before, %d after; the handle after the restart is %s (before: %s)",
+	t.Logf("MEASURE: across a CP restart, 2 relayed connections kept working; free allocations %d before, %d after; the handle after the restart is %s (before: %s)",
 		before, after, handleOf(t, again.User), handleOf(t, minted.User))
 
 	// Three allocations, each under its own username (another expiry, the
@@ -692,7 +692,7 @@ func TestRelayAbandoned(t *testing.T) {
 			case !c.at.IsZero() && c.closed.IsZero():
 				if l := lines(c.cred.User, "closed (2nd stage)"); len(l) > 0 {
 					c.closed = stamp(l[0])
-					t.Logf("MEASURE H2: an allocation abandoned %s was closed by coturn (%s) %s after", c.what,
+					t.Logf("MEASURE: an allocation abandoned %s was closed by coturn (%s) %s after", c.what,
 						l[0][strings.Index(l[0], "reason:"):], c.closed.Sub(c.at).Round(time.Second))
 				}
 			}
@@ -705,21 +705,20 @@ func TestRelayAbandoned(t *testing.T) {
 	}
 	for _, c := range cases {
 		if c.closed.IsZero() {
-			t.Logf("MEASURE H2: the allocation abandoned %s was not closed within the measurement", c.what)
+			t.Logf("MEASURE: the allocation abandoned %s was not closed within the measurement", c.what)
 		}
 		for _, l := range lines(c.cred.User, "allocation ") {
 			t.Logf("coturn: %s", l)
 		}
 	}
 	if f := free(t, cred()); f != base+len(cases) {
-		t.Logf("MEASURE H2: free allocations %d after the closes, %d before them", f, base)
+		t.Logf("MEASURE: free allocations %d after the closes, %d before them", f, base)
 	}
 }
 
 // The pinned coturn is what runs, and it took every line of the template:
 // coturn only warns about an option it does not know, so an option renamed
-// or removed by a coturn bump would otherwise be silently dropped (ADR-0006
-// §3.7).
+// or removed by a coturn bump would otherwise be silently dropped.
 func TestCoturn(t *testing.T) {
 	image := os.Getenv("LEM_E2E_COTURN_IMAGE")
 	g := regexp.MustCompile(`^[a-z0-9./-]+:([0-9][0-9.]*)@sha256:[0-9a-f]{64}$`).FindStringSubmatch(image)

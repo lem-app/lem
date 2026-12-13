@@ -8,7 +8,7 @@
 # apt/apk and npm downloads); the topology runs on an internal network with
 # no route out.
 
-# The coturn image, from the pin file deploy/pins.env (ADR-0006 §3.7), which
+# The coturn image, from the pin file deploy/pins.env, which
 # the deployment bundle reads too; e2e/compose.yaml passes it to every build.
 ARG COTURN_IMAGE
 
@@ -31,8 +31,8 @@ RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build \
  && go build -trimpath -o /out/lem-e2e-userd ./e2e/userd \
  && go test -c -tags e2e -trimpath -o /out/probe.test ./e2e/probe
 # An engine that offers control versions 1 to 3 only, as v0.1.8 does: this
-# checkout's engine with hello.proto cut below sharing apps (ADR-0013
-# §10.1) and the ICE restart (ADR-0017), by a build overlay (the tree is
+# checkout's engine with hello.proto cut below sharing apps
+# and the ICE restart, by a build overlay (the tree is
 # not changed). The protocol suite runs a machine on it (config/machine-engine.sh) to check what the control
 # plane does with an engine session below 4. The sed must change exactly
 # the one line, or the build fails.
@@ -70,7 +70,7 @@ FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad
 COPY --from=go-build /out/lem-control /usr/local/bin/lem-control
 COPY internal/control/web /usr/share/lem-control/runtime
 COPY --from=dashboard /src/web/dashboard/dist /usr/share/lem-control/dashboard
-# The admin dashboard's own build (ADR-0012 §4), served only on its socket.
+# The admin dashboard's own build, served only on its socket.
 COPY --from=dashboard /src/web/dashboard/dist-admin /usr/share/lem-control/admin
 COPY e2e/config/control.json e2e/config/control-ttl1m.json e2e/config/control-allowance.json e2e/config/control-samesite.json /etc/lem-control/
 RUN install -d -o 10001 -g 10001 -m 0700 /var/lib/lem-control

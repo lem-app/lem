@@ -22,9 +22,9 @@
 //     divider or frame over it, no ancestor clipping it). Read from the page
 //     as it is: a Playwright click scrolls an overflow-hidden ancestor to
 //     bring an item into view, which is how a click on a clipped item
-//     passed (the field report: the More menu could not be seen).
+//     passed.
 //   - [secure] A menu over a hostile app's pane: choosing an item, or an
-//     outside press that closes the menu, reaches no frame (ADR-0015 §5.2);
+//     outside press that closes the menu, reaches no frame;
 //     the menu gives no frame the keys.
 //   - Closing: Escape, an outside press, a change of the panes' rectangles.
 
@@ -278,7 +278,7 @@ async function watchPointer(f: Frame): Promise<void> {
 }
 const seen = (f: Frame) => f.evaluate(() => (window as unknown as { __ptr: string[] }).__ptr.slice());
 
-test.describe('a menu over a hostile app (ADR-0015 §5.2)', () => {
+test.describe('a menu over a hostile app', () => {
   /** termA on the left, the hostile app a1 on the right, given the keys (no
    * cover of the focus guard's over it). */
   async function setup(page: Page) {
@@ -577,7 +577,7 @@ test.describe('menus in a modal dialog and in full screen', () => {
 // phone bar's pane chips (under its menus) and the empty pane's list (under
 // its More). A press while a menu is open only closes it; one within the
 // menu's settle (a double click's second, a press right after) does nothing.
-test.describe('controls under a menu take no press within its settle (§5.2)', () => {
+test.describe('controls under a menu take no press within its settle', () => {
   const keysInFrame = (page: Page) => page.evaluate(() => document.activeElement?.tagName === 'IFRAME');
 
   test('[secure] the phone bar’s pane chips: a tap that closes its menu, or right after, shows no pane and gives no frame the keys', async ({ page }) => {

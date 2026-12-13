@@ -17,7 +17,7 @@
 
 package probe
 
-// Sharing apps between Lem users (ADR-0013) through the real stack: the
+// Sharing apps between Lem users through the real stack: the
 // control plane's app shares and guest connections, the engine's grants,
 // pools, caps, header filter, method refusals and program pin, the real
 // test app behind it, real WebRTC. alice owns the machines; bob is the
@@ -31,9 +31,8 @@ package probe
 // frames are same-site with the dashboard (the samesite lane) app sharing
 // is off: the test checks only that (appSharingOff).
 //
-// The SA-ids are ADR-0013 §13's. Every security assertion starts with
-// SECURE:, and each was seen to fail with its control removed (the table in
-// the pull request that added this file).
+// Every security assertion starts with SECURE:, and each was seen to fail
+// with its control removed.
 
 import (
 	"bytes"
@@ -61,7 +60,7 @@ const (
 	// test apps the owner starts in her own terminal on machine a.
 	pinPort = 18090
 	// guestPersonStreams and guestAppStreams are the engine's guest caps
-	// (ADR-0013 §8, internal/engine/session/limits.go): 64 streams per
+	// (internal/engine/session/limits.go): 64 streams per
 	// guest and app, 96 for all guests of an app, of its 128.
 	guestPersonStreams = 64
 	guestAppStreams    = 96
@@ -141,7 +140,7 @@ func TestSharingApps(t *testing.T) {
 	if !me.Sharing {
 		t.Skip("sharing is off on this control plane")
 	}
-	// The mode is the lane's layout (ADR-0013 §7.1), never /v1/me's own
+	// The mode is the lane's layout, never /v1/me's own
 	// word: app sharing is off only where the frames are same-site with the
 	// dashboard (the harness's names are under unlisted TLDs, so a site is
 	// a name's last two labels).
@@ -177,7 +176,7 @@ func TestSharingApps(t *testing.T) {
 	w.run(t, "old-engine", w.oldEngine)
 }
 
-// appSharingOff (SA-01, the site gate): where the frames are same-site with
+// appSharingOff (the site gate): where the frames are same-site with
 // the dashboard, an app's share is what a share of an app that does not
 // exist gets, while terminal sharing works. (No app share can be made
 // there, so the confirm and guest-connection routes have nothing of one to
@@ -296,7 +295,7 @@ func guestOf(t *testing.T, sig *Signal, s wire.ShareView, o ConnOpts) *Conn {
 }
 
 // labelOrigin is the resource origin a browser computes for user's frame
-// of an app (ADR-0003 §3): the guest's label, never the owner's.
+// of an app: the guest's label, never the owner's.
 func labelOrigin(t *testing.T, user, machine, app string) string {
 	t.Helper()
 	host, err := protocol.OriginHost(top.CP, user, machine, app, top.Suffix)
@@ -393,7 +392,7 @@ func presenceHas(p wire.PresenceResponse, user, resource, mode string) bool {
 
 // ---- the steps ------------------------------------------------------------------
 
-// email (SA-01, ADR-0010 §18): an app shared "Can use" by email gives
+// email: an app shared "Can use" by email gives
 // access when bob accepts, if the app runs: the share is active at once,
 // for the default seven days, the engine holds one grant, and both sides
 // see the app's port.
@@ -443,7 +442,7 @@ func (w *appWorld) others(t *testing.T) {
 	w.dx = w.shareWith(t, w.dave, w.a, w.x, 0)
 }
 
-// use (SA-10 at the protocol level, SA-12): bob reaches X's real content
+// use (at the protocol level): bob reaches X's real content
 // through the engine, under his own label, which is not the owner's; the
 // owner sees him using it within 2 s.
 func (w *appWorld) use(t *testing.T) {
@@ -465,7 +464,7 @@ func (w *appWorld) use(t *testing.T) {
 		t.Fatalf("bob's GET / of X: %v %+v %q", err, r, body)
 	}
 	w.bc = c
-	// Presence (SA-12): the owner sees bob using X; bob sees X only.
+	// Presence: the owner sees bob using X; bob sees X only.
 	var p wire.PresenceResponse
 	for {
 		_, p = as(t, w.owner).Presence(w.a, "")
@@ -531,7 +530,7 @@ func (w *appWorld) use(t *testing.T) {
 	_ = ws.Close()
 }
 
-// pools (SA-05): a guest's request never rides an upstream connection the
+// pools: a guest's request never rides an upstream connection the
 // owner's requests opened: the app sees them from different TCP peers.
 func (w *appWorld) pools(t *testing.T) {
 	w.needs(t, "use")
@@ -557,7 +556,7 @@ func (w *appWorld) pools(t *testing.T) {
 	}
 }
 
-// headers (SA-04, ADR-0013 §7.2): no Lem-*, X-Lem-*, forwarding or
+// headers: no Lem-*, X-Lem-*, forwarding or
 // identity header a guest sends reaches the app, in any letter case or
 // with underscores; the engine adds none; and the app gets exactly the
 // headers it gets from the owner for the same request.
@@ -597,7 +596,7 @@ func (w *appWorld) headers(t *testing.T) {
 	}
 }
 
-// methods (SA-04): CONNECT, TRACE and TRACK, in any letter case, and an
+// methods: CONNECT, TRACE and TRACK, in any letter case, and an
 // override header naming one, never reach the app, the guest's or the
 // owner's; an override naming another method passes. Each is refused where
 // it is checked first: the method in the host's SYN check (the
@@ -667,7 +666,7 @@ func (w *appWorld) methods(t *testing.T) {
 	}
 }
 
-// reach (SA-09, SA-01): under his app share bob reaches X and nothing
+// reach: under his app share bob reaches X and nothing
 // else: not the owner's other app or port, not her terminal, on the
 // machine or through the control plane; a terminal share never opens an
 // app, nor an app share a terminal; dave (a guest of X under his own
@@ -769,7 +768,7 @@ func (w *appWorld) reach(t *testing.T) {
 	}
 }
 
-// limits (SA-14, SA-06): a third guest connection of one person is
+// limits: a third guest connection of one person is
 // limit_reached, and so is one past the owner's plan's guest connections
 // to the app (5 in e2e/config/control.json); one guest holds at most 64
 // streams on the app, all guests 96, and the owner still opens the rest of
@@ -827,7 +826,7 @@ func (w *appWorld) limits(t *testing.T) {
 	}
 }
 
-// pools is a user's relayed bytes this month, per pool (ADR-0015 §8.4).
+// pools is a user's relayed bytes this month, per pool.
 type pools struct{ own, shared int64 }
 
 // usageOf is GET /v1/relay/usage's used bytes of each pool, and its
@@ -846,7 +845,7 @@ func usageOf(t *testing.T, b *Browser) (pools, int) {
 	return p, st
 }
 
-// relay (ADR-0013 §8; ADR-0015 §8.4): a guest's relayed traffic is metered
+// relay: a guest's relayed traffic is metered
 // to the guest's shared pool, never the guest's own pool (what the guest's
 // own machines need) and never the owner's.
 func (w *appWorld) relay(t *testing.T) {
@@ -887,7 +886,7 @@ func (w *appWorld) relay(t *testing.T) {
 	if p, _ := c.Path(); p != "relay" {
 		t.Fatalf("precondition: bob's relay-only connection's path %q", p)
 	}
-	// SECURE (ADR-0015 §8.4): the credentials a guest connection hands the
+	// SECURE: the credentials a guest connection hands the
 	// shared app's frame carry the guest's shared handle, never his own, so
 	// the app that harvests them fills his shared pool's quota only.
 	_, bobMe := as(t, w.bob).Me()
@@ -923,7 +922,7 @@ func (w *appWorld) relay(t *testing.T) {
 	}
 }
 
-// expiry-start (SA-08): X2 is shared with bob for the shortest lifetime;
+// expiry-start: X2 is shared with bob for the shortest lifetime;
 // he holds a WebSocket and an event stream on it. expiry-end checks that
 // the engine ends them at not_after, the control plane down.
 func (w *appWorld) expiryStart(t *testing.T) {
@@ -939,7 +938,7 @@ func (w *appWorld) expiryStart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// SA-09: his connection under the X2 share reaches X2 (above) and not
+	// His connection under the X2 share reaches X2 (above) and not
 	// X, which he holds a share of too (sx, active).
 	refused(t, c, "X under the X2 share's connection", map[string]any{"type": "http", "resource": w.x, "method": "GET", "pathname": "/"})
 	w.exp.ended = make(chan ended, 3)
@@ -1016,7 +1015,7 @@ func (s *shell) stop(v string) {
 	s.run(fmt.Sprintf("kill $%s; wait $%s 2>/dev/null", v, v))
 }
 
-// pin (SA-07, SA-08 for a deleted app): the program serving a shared port
+// pin: the program serving a shared port
 // is pinned for guests. Another program beside it, the same program from
 // another directory or with other arguments: the guest gets 502 "app
 // changed", his open WebSocket is closed, the owner is served and sees the
@@ -1057,7 +1056,7 @@ func (w *appWorld) pin(t *testing.T) {
 	defer opc.Close()
 	origin := labelOrigin(t, w.bob.UserID, w.a, p)
 	// The engine checks the program at a guest's stream at most once a
-	// second per app and share (ADR-0013 5.1): the first request a second
+	// second per app and share: the first request a second
 	// after the last one is checked.
 	var lastGuest time.Time
 	guestGet := func() (int, string, error) {
@@ -1211,7 +1210,7 @@ func (w *appWorld) pin(t *testing.T) {
 	uniform(t, "bob's connection to the deleted app", func(id string) (int, []byte) { return guestCall(t, w.bob, w.a, p, id) }, s.ID, ghost)
 	// The end reason on machine a, whose engine is usually on its first run
 	// after enrollment (no state.json yet): a new machine's first run is not
-	// state loss (#234), so the share ends resource_gone there too. old-engine
+	// state loss, so the share ends resource_gone there too. old-engine
 	// checks the same on machine b, past its first run.
 	t.Run("end reason on a first run", func(t *testing.T) {
 		t.Logf("machine a's engine start %d", strings.Count(top.Log("a-engine.log"), "machine-engine.sh: "))
@@ -1221,7 +1220,7 @@ func (w *appWorld) pin(t *testing.T) {
 	})
 }
 
-// ending (SA-08): Stop sharing closes the guest's open WebSocket, event
+// ending: Stop sharing closes the guest's open WebSocket, event
 // stream and upload within seconds, and the next connection is refused.
 func (w *appWorld) ending(t *testing.T) {
 	w.needs(t, "use")
@@ -1368,7 +1367,7 @@ func (w *appWorld) restartEngineB(t *testing.T, old bool) {
 	})
 }
 
-// old-engine (SA-03 end to end, ADR-0013 §10.1): machine b's engine
+// old-engine (end to end): machine b's engine
 // reconnects offering control versions 1 to 3 only. Its active app share
 // ends lost_on_machine and its guest is refused; Give access to another is
 // engine_outdated and waits accepted. Back on version 4, Give access works,
@@ -1439,8 +1438,7 @@ func (w *appWorld) oldEngine(t *testing.T) {
 		t.Errorf("dave's GET of machine b's app back on version 4: %d %v", st, err)
 	}
 
-	// SA-08: deleting the app ends its share resource_gone (ADR-0013
-	// §5.1), on an engine past its first run (see pin). The control plane
+	// Deleting the app ends its share resource_gone, on an engine past its first run (see pin). The control plane
 	// leaves a share granted within its reconcile grace (10 s) alone, so
 	// the app is deleted after it.
 	time.Sleep(time.Until(given.Add(11 * time.Second)))
@@ -1474,7 +1472,7 @@ func (w *appWorld) oldEngine(t *testing.T) {
 	}
 }
 
-// expiry-end (SA-08): with the control plane stopped, the engine ends
+// expiry-end: with the control plane stopped, the engine ends
 // bob's streams on X2 and his connection at the grant's not_after.
 func (w *appWorld) expiryEnd(t *testing.T) {
 	w.needs(t, "expiry-start")

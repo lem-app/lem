@@ -100,7 +100,7 @@ test('sparse arrays are refused (structured clone can carry holes)', () => {
     assert.throws(() => validateFrameMessage({ ...offer, ice_servers: [{ urls: [, ] }] }), WireError);
 });
 
-test('the frame cap applies to postMessage values (review W11)', () => {
+test('the frame cap applies to postMessage values', () => {
     const offer = frameOK('offer');
     // Within the 64 KiB SDP cap, but CR LF take two bytes each in JSON.
     const sdp = 'v=0\r\n' + '\r\n'.repeat(30000);
@@ -108,7 +108,7 @@ test('the frame cap applies to postMessage values (review W11)', () => {
     assert.throws(() => validateFrameMessage({ ...offer, sdp }), WireError);
 });
 
-test('negative zero is refused where zero is allowed (review W14)', () => {
+test('negative zero is refused where zero is allowed', () => {
     assert.throws(() => validate(schema, 'control', null, { type: 'heartbeat', v: 1, id: '01JDX5Q0Z8K3M4N5P6R7S8T9AA', ts: -0 }), WireError);
     assert.equal(validate(schema, 'control', null, { type: 'heartbeat', v: 1, id: '01JDX5Q0Z8K3M4N5P6R7S8T9AA', ts: 0 }), 'heartbeat');
 });
@@ -161,7 +161,7 @@ test('validateType: app.discover\'s opened answer (app_discovery) as the Go side
 });
 
 
-// ADR-0014 §3.2, §6: the content frame's first document. The second check,
+// The content frame's first document. The second check,
 // after the contract's pattern, is the URL parser's: a path it would rewrite is not opened.
 test('[secure] appFirstPath: a path the URL parser rewrites opens the front page, though the contract pattern takes it', () => {
     const O = 'https://asm3vct53mexzblbhcgon.u.lem.test';

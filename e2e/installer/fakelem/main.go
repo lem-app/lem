@@ -16,17 +16,16 @@
 // Command fakelem is a broken "new release" for the installer harness
 // (docker/installer-test.Dockerfile): it is packed as `lem` into signed
 // TEST releases that an installed, real lem updates to, and it runs only as
-// the restarted lem-engine.service (ADR-0005 §8.1: the old binary does the
-// whole update). Its mode is set at build time (-ldflags -X main.mode=...):
+// the restarted lem-engine.service (the old binary does the whole update). Its mode is set at build time (-ldflags -X main.mode=...):
 //
-//	crash   `lem engine run` exits 1 at once (I-11: the update rolls back)
+//	crash   `lem engine run` exits 1 at once (the update rolls back)
 //	format  `lem engine run` rewrites state.json in schema `schema` (set
 //	        at build time too: the format its manifest declares), as a
-//	        migrating release would, then exits 1 (I-10: the rollback floor
+//	        migrating release would, then exits 1 (the rollback floor
 //	        refuses)
 //	shared  `lem engine run` sets state.json's schema to `schema`,
 //	        keeping the rest, as a share confirmed before a crash would,
-//	        then exits 1 (H1: the rollback onto a release that reads it
+//	        then exits 1 (the rollback onto a release that reads it
 //	        goes through)
 //
 // It is never part of a real release: the harness builds it into test

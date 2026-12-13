@@ -40,9 +40,9 @@ export function onSuffix(url: string): boolean {
  * its last two labels, as browsers and the public suffix list's default
  * rule take it. */
 export const siteOf = (host: string): string => host.split('.').slice(-2).join('.');
-/** The frames are on another site than D (ADR-0013 §7.1). */
+/** The frames are on another site than D. */
 export const CROSS_SITE = siteOf(new URL(D).hostname) !== siteOf(SUFFIX);
-/** Own tabs are on in this lane's control plane (ADR-0014): its switch on
+/** Own tabs are on in this lane's control plane: its switch on
  * and the frames cross-site (scripts/e2e.sh sets LEM_E2E_OWN_TABS from the
  * lane's control*.json; the samesite lane turns the switch on and the site
  * check keeps them off). */
@@ -56,7 +56,7 @@ export const ENROLL_SESSION = '/logs/alice-enroll-session.json';
 export type MachineName = keyof typeof MACHINES;
 
 /** The full run (E2E_FULL=1: pushes to the trunk and workflow_dispatch in
- * e2e.yml): O-18's 10-minute stream and 100 MB through the relay. Otherwise
+ * e2e.yml): the long spec's 10-minute stream and 100 MB through the relay. Otherwise
  * (pull requests, scripts/e2e.sh by default) the same assertions over a
  * shorter stream and 10 MB relayed. Only durations and sizes depend on it,
  * never which assertions run (e2e/README.md, "Short and full runs"). */
@@ -114,7 +114,7 @@ export async function relayHandle(page: Page): Promise<string> {
 
 /** The relay allocations coturn holds now for the user with this handle,
  * by its log (coturn.log in the logs volume): each `allocation new` until
- * its `closed (2nd stage)` (ADR-0006 §3.6). Other identities of the lane
+ * its `closed (2nd stage)`. Other identities of the lane
  * (the sign-in specs) are not counted. */
 export function relayHeld(handle: string): number {
   return relaySessions(handle).held.size;
@@ -192,7 +192,7 @@ export async function bothOnline(page: Page, timeout = 120_000): Promise<void> {
 /** A network blip as one page sees it, with the control plane up. Installed
  * before the page loads, it passes the page's signaling sockets through.
  * drop() closes the open ones (4000 to the page; the CP sees its socket
- * close, ADR-0002 §10) and holds every new one CONNECTING until release(),
+ * close) and holds every new one CONNECTING until release(),
  * which hands them to the CP as usual. */
 export async function holdSignaling(page: Page): Promise<{ drop(): void; release(): void }> {
   const live = new Set<{ page: WebSocketRoute; server: WebSocketRoute }>();
@@ -377,7 +377,7 @@ interface DocPane {
 }
 
 /** The signed-in user's workspace document (GET /v1/workspace): version 1
- * until a dashboard reads it, which moves it to version 2 (ADR-0015 §4.5). */
+ * until a dashboard reads it, which moves it to version 2. */
 export async function workspaceDoc(page: Page): Promise<{
   user_id: string;
   revision: number;
@@ -870,7 +870,7 @@ export async function typeIn(page: Page, f: Frame, text: string, expectText: str
   // the frame's and the dashboard's side (its cover gone).
   // A click whose keys the dashboard took back is recorded, with D's focus
   // log around it (focusLogStart), the first time in this typeIn: the cause
-  // is not known yet (PR #343).
+  // is not known yet.
   const slot = await (await f.frameElement()).evaluate((e) => (e as Element).closest('[data-tab]')?.getAttribute('data-testid') ?? '');
   const cover = page.getByTestId(slot.replace(/^slot-/, 'cover-'));
   const focused = () => f.evaluate(() => document.hasFocus() && document.activeElement?.classList.contains('xterm-helper-textarea') === true);

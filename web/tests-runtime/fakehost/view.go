@@ -26,7 +26,7 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// View streams (ADR-0010 §7.2, §16 item 18), as the engine serves them: a
+// View streams, as the engine serves them: a
 // terminal SYN with mode "view" is answered with the window's size
 // (viewCols x viewRows) and history (tag 6), and no scroll; from the frame
 // it takes tag 6 alone. Every DAT that reaches the fake from a view stream

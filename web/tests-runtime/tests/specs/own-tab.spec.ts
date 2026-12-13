@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Own tabs, the runtime's part (ADR-0014 §3.2, §9; build step 3): where the
+// Own tabs, the runtime's part: where the
 // control plane's switch is on, a resource frame admits as its parent the
 // dashboard or its own tab shell, https://t<own core>.<suffix>, and nothing
 // else; the shell alone may name an app's first path. The shell here is a
@@ -90,7 +90,7 @@ async function initAndPrepare(p: Page, target: string, init: Record<string, unkn
   return types(p);
 }
 
-test('OT-20a: own tabs on, the frame admits its own tab shell: ready to it, then init, fp, a connection', async ({ page, context }) => {
+test('own tabs on, the frame admits its own tab shell: ready to it, then init, fp, a connection', async ({ page, context }) => {
   await signIn(page);
   await setGlobalHooks(['own-tab']);
   const tab = await tabOf(RES.a1);
@@ -106,7 +106,7 @@ test('OT-20a: own tabs on, the frame admits its own tab shell: ready to it, then
   await expect.poll(async () => (await hostLog('upstream')).filter((l) => l.at >= t0 && l.app === RES.a1.id).map((l) => l.path), { timeout: 20_000 }).toContain('/whoami?ot20a=1');
 });
 
-test('OT-20b: own tabs off, a frame under its tab shell is refused: by frame-ancestors, and by the frame itself', async ({ page, context }) => {
+test('own tabs off, a frame under its tab shell is refused: by frame-ancestors, and by the frame itself', async ({ page, context }) => {
   await signIn(page);
   // frame-ancestors: no entry page renders under t<own core>.
   for (const r of [RES.a1, RES.termA]) {
@@ -124,7 +124,7 @@ test('OT-20b: own tabs off, a frame under its tab shell is refused: by frame-anc
   expect(got, `${SECURE} the frame spoke to its tab shell with own tabs off`).toEqual([]);
 });
 
-test('OT-20c: own tabs on, a parent on another core, another label kind or another site is not admitted', async ({ page, context }) => {
+test('own tabs on, a parent on another core, another label kind or another site is not admitted', async ({ page, context }) => {
   await signIn(page);
   await setGlobalHooks(['own-tab', 'no-ancestors']);
   const a1 = await originOf(RES.a1);
@@ -139,7 +139,7 @@ test('OT-20c: own tabs on, a parent on another core, another label kind or anoth
   }
 });
 
-test('OT-21a: own tabs on, frame-ancestors name exactly t<own core>: start, term and clear render under it only', async ({ page, context }) => {
+test('own tabs on, frame-ancestors name exactly t<own core>: start, term and clear render under it only', async ({ page, context }) => {
   await signIn(page);
   await setGlobalHooks(['own-tab']);
   const pages: [Res, string, string][] = [
@@ -214,7 +214,7 @@ test('OT-21d: own tabs off, the documents the worker builds do not render under 
   expect(await rendered(p, src, 'Landed'), `${SECURE} an app document rendered under its tab shell with own tabs off`).toBe(false);
 });
 
-test('OT-21c: the clear page answers only the origin its clear came from, and only an admitted one', async ({ page, context }) => {
+test('the clear page answers only the origin its clear came from, and only an admitted one', async ({ page, context }) => {
   await signIn(page);
   await open(page, RES.a1);
   await plant(await contentFrame(page, RES.a1), 'ot21c');
@@ -237,7 +237,7 @@ test('OT-21c: the clear page answers only the origin its clear came from, and on
   expect((await seen(t))[0]?.origin).toBe(a1);
 });
 
-test('OT-12a: a reserved, fragment, dotted or foreign init.path from the tab shell opens nothing', async ({ page, context }) => {
+test('a reserved, fragment, dotted or foreign init.path from the tab shell opens nothing', async ({ page, context }) => {
   await signIn(page);
   await setGlobalHooks(['own-tab']);
   const a1 = await originOf(RES.a1);
@@ -253,7 +253,7 @@ test('OT-12a: a reserved, fragment, dotted or foreign init.path from the tab she
   expect((await hostLog('upstream')).filter((l) => l.at >= t0 && l.app === RES.a1.id), `${SECURE} a refused path reached the app`).toEqual([]);
 });
 
-test('OT-12b: init.path is the tab shell\'s alone: from the dashboard it is refused', async ({ page }) => {
+test('init.path is the tab shell\'s alone: from the dashboard it is refused', async ({ page }) => {
   await signIn(page);
   await setGlobalHooks(['own-tab']);
   const a1 = await originOf(RES.a1);
@@ -281,7 +281,7 @@ test('OT-12b: init.path is the tab shell\'s alone: from the dashboard it is refu
   expect(got, `${SECURE} the frame took init.path from the dashboard`).toEqual(['ready']);
 });
 
-test('OT-08: own tabs on, an app or terminal URL opened top-level still gets the refusal page', async ({ page, context }) => {
+test('own tabs on, an app or terminal URL opened top-level still gets the refusal page', async ({ page, context }) => {
   await signIn(page);
   await setGlobalHooks(['own-tab']);
   await open(page, RES.a1);
@@ -318,7 +318,7 @@ async function typedSince(t0: number): Promise<string> {
   return (await hostLog('stdin')).filter((l) => l.at >= t0 && l.terminal === RES.termA.id).map((l) => String(l.data)).join('');
 }
 
-test('OT-09a: under the tab shell, nothing in the terminal\'s URL becomes input', async ({ page, context }) => {
+test('under the tab shell, nothing in the terminal\'s URL becomes input', async ({ page, context }) => {
   await signIn(page);
   await setGlobalHooks(['own-tab']);
   const t0 = Date.now();
@@ -327,7 +327,7 @@ test('OT-09a: under the tab shell, nothing in the terminal\'s URL becomes input'
   expect(await typedSince(t0), `${SECURE} the terminal's URL became input`).toBe('');
 });
 
-test('OT-09b: under the tab shell, copy only lowers or answers the frame\'s ask; a query is never answered', async ({ page, context }) => {
+test('under the tab shell, copy only lowers or answers the frame\'s ask; a query is never answered', async ({ page, context }) => {
   await signIn(page);
   await setGlobalHooks(['own-tab']);
   const to = await originOf(RES.termA);
@@ -352,7 +352,7 @@ test('OT-09b: under the tab shell, copy only lowers or answers the frame\'s ask;
 // PROGRAM_COPY.offerFor (term.js): how long the frame's question stays open.
 const OFFER_FOR = 15_000;
 
-test('OT-09c: under the tab shell, an allow long after the frame asked is no answer: Ask first stays', async ({ page, context }) => {
+test('under the tab shell, an allow long after the frame asked is no answer: Ask first stays', async ({ page, context }) => {
   test.setTimeout(90_000);
   await signIn(page);
   await setGlobalHooks(['own-tab']);
@@ -387,7 +387,7 @@ async function countWrites(context: BrowserContext): Promise<void> {
 
 const writes = (f: Frame) => f.evaluate(() => (window as unknown as { __writes: string[] }).__writes);
 
-test("OT-09e: under the tab shell, the Program copy switch off writes and asks nothing; on gives back Allowed, and never more than the tab had", async ({ page, context }) => {
+test("under the tab shell, the Program copy switch off writes and asks nothing; on gives back Allowed, and never more than the tab had", async ({ page, context }) => {
   await countWrites(context);
   await signIn(page);
   await setGlobalHooks(['own-tab']);
@@ -450,9 +450,8 @@ test("OT-09e: under the tab shell, the Program copy switch off writes and asks n
   }
 });
 
-// The field report of 2026-12-09: an iPhone, a terminal's own tab, a
-// program that tracks the mouse; "even when off I can still select, drag
-// and copy". On a phone, with the Program copy switch off: a program's copy
+// An iPhone, a terminal's own tab, a program that tracks the mouse. On a
+// phone, with the Program copy switch off: a program's copy
 // (OSC 52, as the fake host writes it and as the engine hands a watched
 // pane's copy on: one sink in the frame) writes nothing and shows nothing;
 // a long press, a drag and the selection bar's Copy are the user's own
@@ -465,7 +464,7 @@ test.describe('Program copy off on a phone', () => {
     isMobile: async ({ browserName }, use) => use(browserName !== 'firefox'),
   });
 
-  test("OT-09f: with the switch off a program's copy writes and shows nothing; the user's own selection Copy still copies", async ({ page, context, browserName }) => {
+  test("with the switch off a program's copy writes and shows nothing; the user's own selection Copy still copies", async ({ page, context, browserName }) => {
     await countWrites(context);
     // The user's Copy goes through a copy event first (setData).
     await context.addInitScript(() => {
@@ -516,7 +515,7 @@ test.describe('Program copy off on a phone', () => {
   });
 });
 
-test('OT-09d: under the tab shell, Off is never lifted, even as the answer to the frame\'s own ask', async ({ page, context }) => {
+test('under the tab shell, Off is never lifted, even as the answer to the frame\'s own ask', async ({ page, context }) => {
   await signIn(page);
   await setGlobalHooks(['own-tab']);
   const to = await originOf(RES.termA);
@@ -532,7 +531,7 @@ test('OT-09d: under the tab shell, Off is never lifted, even as the answer to th
   await expect.poll(() => asks(p), { timeout: 5000, message: `${SECURE} the tab shell lifted Off` }).toBe(2);
 });
 
-// ADR-0014 §13: Safari's line over an app's pane, on a phone. Chromium with
+// Safari's line over an app's pane, on a phone. Chromium with
 // Safari's user agent (the line's detection is display only): the sentence
 // keeps a row of its own, the buttons wrap under it, nothing is cut and
 // nothing scrolls sideways, from 320 px up.
@@ -544,7 +543,7 @@ test.describe("Safari's line on a phone", () => {
       'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
   });
 
-  test('OT-S1: Safari\'s line holds at 320 and 390 px: its sentence whole on one row, the buttons beside or under it', async ({ page }) => {
+  test('Safari\'s line holds at 320 and 390 px: its sentence whole on one row, the buttons beside or under it', async ({ page }) => {
     // Before the sign-in: the session's own_tab is read then.
     await setGlobalHooks(['own-tab']);
     await signIn(page);

@@ -14,7 +14,7 @@
 // Public License for more details.
 
 /**
- * Own tabs in the fake control plane (ADR-0014 §4, §5; docs/protocol/
+ * Own tabs in the fake control plane (docs/protocol/
  * messages.md "Own tabs"; internal/cp/live/tabs.go): what Lem's real tab
  * shell (the dashboard build's dist/__lem/tab) needs, and no more.
  *
@@ -116,7 +116,7 @@ export function ownTabs(x) {
             if (!t) return problem(res, 404, 'not_found', 'Not found');
             const host = `t${t.core}.${SUFFIX}`;
             const code = b64(32);
-            // A share's copy is always off (ADR-0014 §9).
+            // A share's copy is always off.
             const target = { ...t, copy: t.share ? 'off' : (body.copy ?? 'ask') };
             codes.set(code, { host, s, target, b: body.binding, i: body.open_id, exp: now() + CODE_MS, spent: false });
             tlog.secrets.push(code);
@@ -167,7 +167,7 @@ export function ownTabs(x) {
         const m = MACHINES[t.machine];
         const r = m.resources.find((y) => y.ref.id === t.resource);
         const user = USERS[t.user];
-        // owner_id: the resource's owner, in a guest's tab too (PR #255).
+        // owner_id: the resource's owner, in a guest's tab too.
         const body = { user_id: user.user_id, owner_id: USERS[m.owner].user_id, machine_id: t.machine, resource: t.resource, kind: t.kind,
             account_name: user.display_name, copy: row.copy };
         if (t.kind === 'app') body.upstream = { port: r.upstream.port, family: r.upstream.family };
@@ -231,7 +231,7 @@ export function ownTabs(x) {
                     row = { host, s: c.s, target: c.target, copy: c.target.copy, keys: new Map(), current: '', state: 'live', sockets: new Set() };
                     rows.push(row);
                 } else {
-                    // Re-keyed: the earlier key's sockets close 4000 and its connections are revoked (§4.1).
+                    // Re-keyed: the earlier key's sockets close 4000 and its connections are revoked.
                     const ids = [...conns.values()].filter((y) => y.tab === row && y.jkt !== jkt).map((y) => y.jti);
                     if (ids.length > 0) toHost(row.target.machine, { type: 'policy.revoke', epoch: 0, permit_ids: ids });
                     for (const ws of [...row.sockets]) if (ws.jkt !== jkt) ws.close(4000, 're-keyed');
@@ -249,7 +249,7 @@ export function ownTabs(x) {
                 if (!spendNonce(host, body.nonce)) return problem(res, 409, 'conflict', 'Conflict');
                 const row = rowByKey(host, body.jkt);
                 // A key no row holds: the token route's own code (live/tabs.go
-                // signedKey, ADR-0014 §8); a held key's bad signature: not_found.
+                // signedKey); a held key's bad signature: not_found.
                 if (!row) return problem(res, 404, 'unknown_key', 'Unknown key');
                 if (!(await verify(row.keys.get(body.jkt), 'token', origin, [body.nonce], body.sig))) return problem(res, 404, 'not_found', 'Not found');
                 if (row.state !== 'live') return json(res, 200, 'tab.token.response', { state: row.state });
@@ -442,7 +442,7 @@ export function ownTabs(x) {
         if (req.method !== 'POST') return null;
         const body = JSON.parse((await readBody(req)) || '{}');
         if (p === '/__rt/tab/end') {
-            // Every live row (or the host's) ends with state, as §5.3's events do.
+            // Every live row (or the host's) ends with state, as the CP's events do.
             for (const r of rows) if (body.host === undefined || r.host === body.host) endRow(r, body.state);
             return send(res, 204, '');
         }

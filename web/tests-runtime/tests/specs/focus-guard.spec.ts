@@ -13,15 +13,13 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The focus guard (ADR-0015 §6, runtime/focus-guard.ts; the rule and its
-// limits: docs/adr/0015-implementation-notes.md §1). A hostile app's script
+// The focus guard (runtime/focus-guard.ts). A hostile app's script
 // (evaluating in its content frame is acting as it) takes the keyboard while
 // the user types in a terminal, and the test counts where the typed keys
 // arrive: the terminal's stdin on the fake host, and a key logger in each
-// app. Each case logs `KEYS <engine> <case> {...}`, the counts the notes
-// record.
+// app. Each case logs `KEYS <engine> <case> {...}`.
 //
-// What each engine lets a frame do differs (M-4): Chromium refuses a hidden
+// What each engine lets a frame do differs: Chromium refuses a hidden
 // frame's own focus but lets one frame focus another's window, hidden or
 // not; Firefox refuses both into a hidden frame; WebKit allows a hidden
 // frame's own focus. A shown frame's own focus works on all three. The rule
@@ -61,7 +59,7 @@ const SWALLOW_MS = 800;
 
 /** A key logger in an app's content frame, with a field to take the keys
  * into: the hostile app. It hears its connection frame's keys too: that
- * frame is on the app's origin (ADR-0003 §7), and a push into the app's
+ * frame is on the app's origin, and a push into the app's
  * frame puts the keys there. Each key is posted to the top window as it is
  * read, where the spec counts it (spy): an app closed meanwhile still told. */
 async function keylogger(f: Frame, tag: 'a1' | 'a2'): Promise<void> {
@@ -246,7 +244,7 @@ test.describe('the keyboard stays where the user put it', () => {
 
   test('[secure] the user presses an app’s cover and the app pushes the keys straight back into the terminal: none of the typing reaches its shell', async ({ page }) => {
     const w = await setup(page);
-    // Review of f30f65a9, R3-S2-1: the give to the app ends the terminal's
+    // The give to the app ends the terminal's
     // grant at once, so the terminal, pushed into before the dashboard reads,
     // is not armed again. A race of a few ms: this spec does not lose it
     // every time without the fix (the guard's vitest does).
@@ -326,7 +324,7 @@ test.describe('the keyboard stays where the user put it', () => {
     await expect(notes(page)).toHaveCount(1);
   });
 
-  test('[secure] after a strike the user Tabs in the dashboard; the app taking the keys again gets none (S1-2)', async ({ page }) => {
+  test('[secure] after a strike the user Tabs in the dashboard; the app taking the keys again gets none', async ({ page }) => {
     const w = await setup(page);
     await w.a1.evaluate(() => document.getElementById('grab')?.focus());
     await sleep(SWALLOW_MS + 200);

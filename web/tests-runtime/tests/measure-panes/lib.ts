@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// ADR-0015 step 0: what every measurement shares. Results go, one JSON
+// What every measurement shares. Results go, one JSON
 // line per measurement, to results/panes-measure/<engine>.jsonl, which
 // scripts/panes-measure.sh copies out. The browser's processes are read
 // from /proc: the test process runs in the same container as the browser.

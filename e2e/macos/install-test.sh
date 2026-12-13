@@ -15,7 +15,7 @@
 # Public License for more details.
 #
 # ---------------------------------------------------------------------------
-# ADR-0008 P1.9's install step and phase 2's lifecycle, on a GitHub-hosted
+# The install step and the lifecycle, on a GitHub-hosted
 # macOS VM ONLY (.github/workflows/macos-installer.yml): install.sh and lem
 # install for real, as the runner user, into the runner's gui/<uid> domain,
 # with TEST releases (test key A) served over HTTPS on 127.0.0.1; an update
@@ -24,7 +24,7 @@
 # back, the update again, lem status, lem update --rollback and
 # --restart-terminals; lem uninstall.
 # It runs installers and changes launchd state, so it refuses anywhere but a
-# disposable GitHub VM (the simplest form of ADR-0008 §9.2's guard): the
+# disposable GitHub VM (the simplest form of the installer guard): the
 # runner is GitHub-hosted, the job's first step wrote a root-owned marker
 # naming this boot (kern.bootsessionuuid) and this run, and this is macOS.
 # Never run it on a developer's Mac.
@@ -32,7 +32,7 @@
 #   install-test.sh RELEASES_DIR
 #
 # The runner user, not a throwaway user: only the logged-in console user has
-# a gui/<uid> domain (ADR-0008 §9.2, §12 Q6). For the same reason HOME is
+# a gui/<uid> domain. For the same reason HOME is
 # the runner's own: launchd gives LaunchAgents the account's home, and
 # preflight refuses a shell HOME that differs. Each case checks that what it
 # did not mean to change did not change.
@@ -92,7 +92,7 @@ install_sh() { # VERSION LOGNAME [env...] -- [args...]
   [ $# -gt 0 ] && shift
   # minisign is the macOS verifier (the system openssl is LibreSSL), and the
   # runner's PATH may put a Homebrew OpenSSL 3 first: force it, so that the
-  # darwin minisign path is what runs (review macos-installer-1, N3). A case
+  # darwin minisign path is what runs. A case
   # may override it in its own environment.
   env LEM_VERIFIER=minisign ${envs[@]+"${envs[@]}"} LEM_DOWNLOAD_URL="$URL/${DIRNAME:-v$v}" \
     /bin/sh "$REL/v$v/install.sh" "$@" </dev/null >"$log" 2>&1
@@ -108,7 +108,7 @@ before="$(snapshot)"
 # ---- install.sh's refusals on macOS (nothing is written) ---------------------------------
 echo "==> install.sh refuses what it must"
 # The tree's own install.sh, as every release ships it while the darwin gate
-# is closed (macos_builds=no): one line, before any brew question (N2). Once
+# is closed (macos_builds=no): one line, before any brew question. Once
 # the gate is open the tree's line says yes, and the run would install the
 # latest release from GitHub, so it is not run then.
 if grep -qx "$(printf '\tmacos_builds=no')" install.sh; then
@@ -182,7 +182,7 @@ echo "==> install.sh again: a repair, nothing restarted"
 rc="$(install_sh 0.1.0 install-2 -- --no-enroll)"
 check "a second install.sh --no-enroll: exit 3 again" test "$rc" = 3
 check "the tmux server was left alone (same PID: EnableNow on a loaded job does nothing)" test "$(row gg.lem.tmux | cut -d' ' -f1)" = "$tpid"
-echo "==> install.sh of 0.2.0 over 0.1.0, not enrolled: an update (ADR-0008 phase 2)"
+echo "==> install.sh of 0.2.0 over 0.1.0, not enrolled: an update"
 rc="$(install_sh 0.2.0 install-v2 -- --no-enroll)"
 sed 's/^/    | /' "$OUTD/install-v2.log"
 check "install.sh of another version: updated, enrollment still pending (exit 3)" \
@@ -193,7 +193,7 @@ check "the tmux server was not restarted by the update (same PID)" test "$(row g
 
 # ---- uninstall typed in a Lem terminal: it continues detached --------------------------------------
 # TMUX unset in the pane: "inside Lem" is the process ancestry reaching the
-# gg.lem.tmux job's PID (review macos-installer-1, N5). The pane's lem
+# gg.lem.tmux job's PID. The pane's lem
 # re-runs the uninstall in its own session (setsid), which outlives the
 # bootout of gg.lem.tmux that ends the pane, and finishes the job.
 echo "==> lem uninstall --yes typed in a Lem terminal (TMUX unset): the detached re-run"
@@ -212,8 +212,7 @@ check "the detached re-run finished the uninstall after its own terminal ended" 
 check "both jobs are gone (bootout waited for: print exits 113)" \
   bash -c '[ "$1" = 113 ] && [ "$2" = 113 ]' _ "$(print_rc gg.lem.tmux)" "$(print_rc gg.lem.engine)"
 check "no tmux server process left" bash -c '! kill -0 "$1" 2>/dev/null' _ "$tpid"
-# The engine's state directory is the engine's, and uninstall keeps it (ADR-0005
-# §6.8); while it exists, the directories above it stay too.
+# The engine's state directory is the engine's, and uninstall keeps it; while it exists, the directories above it stay too.
 kept='^exists \.local/state/lem$'
 [ -e "$HOME/.local/state/lem" ] && kept='^exists \.local(/state/lem)?$'
 check "HOME is as before Lem (but the state directory, which uninstall keeps)" \
@@ -231,12 +230,12 @@ check "and lem uninstall --yes again: exit 0, gone" bash -c '[ "$1" = 0 ] && [ "
 # ---- enrolled: lem install places and starts the engine, both jobs loaded ------------------------
 # The installer harness's enrollment fixture writes a valid enrollment
 # naming an unreachable control plane, as lem enroll leaves one; lem install
-# then places gg.lem.engine.plist and bootstraps it (ADR-0005 §6.4 step 7).
-# With the engine runtime half (PR #123) in the tree the engine retries the
+# then places gg.lem.engine.plist and bootstraps it.
+# With the engine runtime half in the tree the engine retries the
 # control plane and stays up, and the health check passes. Without it,
 # lem engine run on darwin exits at start (no account lookup), the health
 # check fails after 60 s, and the installer boots the job out and takes the
-# plist back (review macos-installer-1, S2), which is asserted instead.
+# plist back, which is asserted instead.
 echo "==> enrolled (the fixture's enrollment), then install.sh: the engine job"
 [ -x "${LEM_FIXTURE:-}" ] || refuse "LEM_FIXTURE is not the installer fixture"
 check "the enrollment fixture wrote an enrollment" "$LEM_FIXTURE" enroll
@@ -255,7 +254,7 @@ for _ in $(seq 1 90); do
   sleep 1
 done
 check "both LaunchAgents loaded by lem install itself (gg.lem.engine row: [${arow:-}])" test "$both" = yes
-check "the engine plist lints and runs the versioned binary V/lem, not current/lem (ADR-0008 §6.2)" bash -c '
+check "the engine plist lints and runs the versioned binary V/lem, not current/lem" bash -c '
   plutil -lint "$1" >/dev/null && test "$(plutil -extract ProgramArguments.0 raw "$1")" = "$2"' _ "$LA/gg.lem.engine.plist" "$LIB/0.1.0/lem"
 check "the engine plist sets LEM_TMUX_SOCK, LEM_TMUX_BIN, LEM_LOG_FILE" bash -c '
   test "$(plutil -extract EnvironmentVariables.LEM_TMUX_SOCK raw "$1")" = "$2" &&
@@ -271,14 +270,14 @@ if [ "$runtime" = yes ]; then
   check "the engine wrote its own log, LEM_LOG_FILE" test -s "$HOME/.local/state/lem/engine.log"
   check "and lem install said the macOS lifetime text in place of the linger question" grep -q "macOS has no linger" "$OUTD/install-enrolled.log"
 else
-  echo "note: the engine runtime half (PR #123) is not in this tree: lem engine run on darwin exits at start, so the health check fails; asserting the cleanup instead"
+  echo "note: the engine runtime half is not in this tree: lem engine run on darwin exits at start, so the health check fails; asserting the cleanup instead"
   check "without the runtime half: install.sh fails on the health check (exit 1)" \
     bash -c '[ "$1" = 1 ] && grep -q "is not healthy" "$2"' _ "$rc" "$OUTD/install-enrolled.log"
-  check "and the engine's LaunchAgent is taken back: no plist, no job, nothing for the next login (S2)" \
+  check "and the engine's LaunchAgent is taken back: no plist, no job, nothing for the next login" \
     bash -c '[ ! -e "$1" ] && [ "$2" = 113 ] && [ "$3" = 0 ]' _ "$LA/gg.lem.engine.plist" "$(print_rc gg.lem.engine)" "$(print_rc gg.lem.tmux)"
 fi
 
-# ---- lem update, rollback, status (ADR-0008 phase 2) ------------------------------------------
+# ---- lem update, rollback, status ------------------------------------------
 # On the enrolled machine with both jobs running: an update whose engine
 # never stays up is rolled back by the health check; the update again,
 # healthy; lem status; lem update --rollback; --restart-terminals. The
@@ -331,7 +330,7 @@ if [ "$runtime" = yes ] && [ "$(print_rc gg.lem.engine)" = 0 ]; then
     "$rc" "$OUTD/rollback.log" "$LIB" "$(plist_prog)" "$(engine_exe)" "$LIB/0.1.0/lem"
   check "the tmux server was not restarted by the rollback (same PID)" test "$(row gg.lem.tmux | cut -d' ' -f1)" = "$tpid"
 
-  # F7 (owner's checks 2026-12-01): "lem" turned off in Login Items is the
+  # "lem" turned off in Login Items is the
   # job unloaded with its plist in place; the runner has no GUI to toggle,
   # so the job is booted out by hand. lem update and --rollback switch the
   # version and re-render the plist, but leave the engine off and say so.

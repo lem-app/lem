@@ -26,14 +26,14 @@
 #
 # OUT/<name>/ for:
 #   v0.1.0, v0.2.0          ordinary releases
-#   v0.3.0                  its lem-engine.service template differs (I-09)
-#   v0.4.0-crash            lem exits 1 at once (I-11)
+#   v0.3.0                  its lem-engine.service template differs
+#   v0.4.0-crash            lem exits 1 at once
 #   v0.4.1-shared           lem sets state.json's schema to the newest the
-#                           tree reads (a share on disk) and exits 1 (H1)
+#                           tree reads (a share on disk) and exits 1
 #   v0.5.0-format           declares `format state N+1`, N being the newest
 #                           state schema the tree's own releases read (their
 #                           `format statereads`, else `format state`); lem
-#                           writes state.json in schema N+1 and exits 1 (I-10)
+#                           writes state.json in schema N+1 and exits 1
 #   h-tampered              v0.1.0 with one byte of the tarball changed
 #   h-wrong-key             v0.1.0's manifest signed by test key B
 #   h-truncated             v0.1.0's manifest cut short (signature intact)
@@ -74,7 +74,7 @@ release() { # VERSION NAME [source patch command]
     "$(printf '%040x' "$(printf '%s' "$v" | cksum | cut -d' ' -f1)")" "$DATE" "$EPOCH" >"$W/$name.log" 2>&1 ||
     { cat "$W/$name.log" >&2; exit 1; }
   # unreleased/: the darwin tarball a closed darwin gate keeps out of the
-  # release (it is for R-08's comparison only).
+  # release (it is for the reproducibility comparison only).
   rm -rf "$OUT/$name/SHA256SUMS" "$OUT/$name/lem-$v-src.tar.gz" "$OUT/$name/unreleased"
   sign "$OUT/$name" "$v"
 }
@@ -82,7 +82,7 @@ echo "==> test releases (lem_testkeys, signed by test key A)"
 release 0.1.0 v0.1.0
 release 0.2.0 v0.2.0
 release 0.3.0 v0.3.0 \
-  'printf "%s\n" "# Installer harness: this release changed its engine unit (I-09)." >>internal/engine/resources/internal/tmux/units/lem-engine.service'
+  'printf "%s\n" "# Installer harness: this release changed its engine unit." >>internal/engine/resources/internal/tmux/units/lem-engine.service'
 
 # variant NAME VERSION MODE FORMAT-STATE FORMATS: a release whose lem is
 # fakelem (mode MODE, writing state.json in schema FORMAT-STATE), packed
@@ -112,8 +112,7 @@ variant() {
 (cd "$SRC" && go build -mod=vendor -trimpath -o "$W/lem-release" ./internal/release/cmd/lem-release)
 # The crash variant keeps the tree's format lines, so that updating to it
 # is no format change; the format variant declares the state schema after
-# the newest the tree's releases read (`format statereads`, ADR-0010 §16
-# item 10), so that the floor refuses a rollback from it.
+# the newest the tree's releases read (`format statereads`), so that the floor refuses a rollback from it.
 tree_formats="$(grep '^format ' "$OUT/v0.2.0/lem-release.txt")"
 state_format="$(sed -n 's/^format state \([0-9]*\)$/\1/p' <<<"$tree_formats")"
 [ -n "$state_format" ] || { echo "v0.2.0's manifest declares no state format" >&2; exit 1; }

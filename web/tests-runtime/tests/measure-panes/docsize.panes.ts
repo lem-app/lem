@@ -13,10 +13,10 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// M-10 (ADR-0015 §4.2): the largest version-2 workspace document. Built,
+// The largest version-2 workspace document. Built,
 // not estimated: 20 workspaces, 50 panes and every workspace's one empty
 // pane (70 leaves), each tree a chain of alternating splits (L - 1 splits
-// for L leaves, the most §4.3 allows), so 2 x 70 - 20 = 120 cells; every
+// for L leaves, the most the format allows), so 2 x 70 - 20 = 120 cells; every
 // ID at its longest; names of 32 bytes of the character JSON escapes most
 // (a 32-byte name of `"` is 64 bytes in JSON; control characters are
 // refused by the text format). Measured as the dashboard sends it
@@ -83,14 +83,14 @@ function maximal(userId: string, nameChar: string): unknown {
     leaves.push(null);
     cells.push(...chain(w, leaves));
   }
-  // chain() numbers parents within the workspace's own cells, as §4.2 says.
+  // chain() numbers parents within the workspace's own cells, as the format says.
   return { user_id: userId, revision: 9007199254740991, state: { v: 2, workspaces, panes, cells } };
 }
 
 /** What Go's encoding/json writes for the same value (HTML escaping on). */
 const goLen = (s: string) => Buffer.byteLength(s.replace(/[<>&]/g, (c) => `\\u00${c.charCodeAt(0).toString(16)}`));
 
-test('M-10 the largest version-2 document', async ({}, info) => {
+test('the largest version-2 document', async ({}, info) => {
   test.skip(info.project.name !== 'chromium', 'arithmetic: once');
   const minted = 'u_01JDX5Q0Z8K3M4N5P6R7S8T9U1';
   const rows: Record<string, unknown>[] = [];
