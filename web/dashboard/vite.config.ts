@@ -85,6 +85,10 @@ export default defineConfig({
   },
   test: {
     environment: 'jsdom',
+    // The icon package's index loads thousands of modules, which every test
+    // file that draws an icon would load one by one, seconds a file: bundled
+    // once for the run, they load as one.
+    deps: { optimizer: { web: { enabled: true, include: ['@phosphor-icons/react'] } } },
     globals: true,
     include: ['src/**/*.test.{ts,tsx}'],
     // Node 25 and later define their own globalThis.localStorage (undefined
