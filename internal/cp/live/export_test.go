@@ -167,6 +167,15 @@ func (h *Hub) Orphan(cid string) bool {
 	return c != nil && c.orphan
 }
 
+// Restarting reports whether connection cid has a restart in flight:
+// accepted, its connection.established not yet come.
+func (h *Hub) Restarting(cid string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	c := h.conns[cid]
+	return c != nil && c.restarting
+}
+
 // RestartedAgo moves connection cid's last restart back by d, as if it
 // were accepted that long before (RestartEvery, RestartInFlight).
 func (h *Hub) RestartedAgo(cid string, d time.Duration) {

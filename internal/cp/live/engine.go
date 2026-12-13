@@ -532,7 +532,7 @@ func (h *Hub) engineMessage(ctx context.Context, a *engineSession, v any) bool {
 			}
 		}
 	case *wire.ConnectionEstablished:
-		if c, b := h.ownConn(a, m.CID); b != nil {
+		if c, b := h.ownConn(a, m.CID); c != nil {
 			h.mu.Lock()
 			restarted := c.established && c.restarting
 			c.established = true
@@ -543,7 +543,9 @@ func (h *Hub) engineMessage(ctx context.Context, a *engineSession, v any) bool {
 			if restarted {
 				logRestart(m.CID, "established", "")
 			}
-			b.p.send(&wire.ConnectionEstablished{Envelope: env(), CID: m.CID})
+			if b != nil {
+				b.p.send(&wire.ConnectionEstablished{Envelope: env(), CID: m.CID})
+			}
 		}
 	case *wire.ConnectionClosed:
 		if c, b := h.ownConn(a, m.CID); c != nil {
