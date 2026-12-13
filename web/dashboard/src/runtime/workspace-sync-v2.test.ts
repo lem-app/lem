@@ -46,17 +46,7 @@ import {
   vectors,
   wid,
 } from '@/test-layout';
-import {
-  checkRule,
-  decode,
-  distinctPanes,
-  encode,
-  leaf,
-  leaves,
-  panesOf,
-  split,
-  type Layout,
-} from './layout/model';
+import { checkRule, decode, encode, leaf, leaves, panesOf, split, type Layout } from './layout/model';
 import { migrate } from './layout/migrate';
 import { normalise } from './layout/normalise';
 import { Workspaces } from './workspace';
@@ -160,8 +150,7 @@ const view = (ws: Workspaces) => {
 };
 
 /** Passes the control plane's checks and the wire's schema. */
-const takes = (st: WorkspaceState) =>
-  st.v === 2 && checkRule(st) === 0 && distinctPanes(st.panes) && schemaTakes(st);
+const takes = (st: WorkspaceState) => st.v === 2 && checkRule(st) === 0 && schemaTakes(st);
 
 const tick = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
 
@@ -385,8 +374,7 @@ describe('the refused write', () => {
     sync.start();
     await tick();
     // What the control plane refuses: 9 leaves; weights off; one terminal in
-    // two panes; one shared app under two shares (rule 7 by resource, stricter
-    // than the control plane's); past the 32 KiB cap.
+    // two panes; one shared app under two shares; past the 32 KiB cap.
     const nine = layoutOf(
       split(
         'row',

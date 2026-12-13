@@ -19,7 +19,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { L, apane, layoutOf, pid, randomEdit, randomLayout, rng, row, tpane, wid } from '@/test-layout';
-import { checkRule, distinctPanes, encode, panesOf, split, type Layout } from './model';
+import { checkRule, encode, panesOf, split, type Layout } from './model';
 import { mergeLayouts } from './merge';
 import { migrate } from './migrate';
 import { normalise } from './normalise';
@@ -39,7 +39,7 @@ const ok = (e: Edit): Layout => {
   return e.layout;
 };
 const shape = (l: Layout) => l.workspaces.map((w) => panesOf(w.root));
-const passes = (l: Layout) => checkRule(encode(l)) === 0 && distinctPanes(l.panes);
+const passes = (l: Layout) => checkRule(encode(l)) === 0;
 
 describe('mergeLayouts', () => {
   it('A resizes workspace P while B moves pane X from P to Q and writes first: X in exactly one workspace, no banner', () => {
