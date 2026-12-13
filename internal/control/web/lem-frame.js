@@ -351,8 +351,9 @@ export class ResourceFrame {
         // above, not for its hook. The app frame's hook starts the label
         // worker, which can take WORKER_READY_MS and then a registration
         // again; a prepare held that long outlived the dashboard's wait for
-        // its fp, and the open failed though the connection needs no worker
-        // (the content frame waits for one on its own).
+        // its fp, and the open failed though the connection needs no worker.
+        // What does need the hook waits for it itself (app-frame.js: the
+        // content frame, behind the worker's session-cookie sweep).
         if (this.hooks.onInit) {
             Promise.resolve(this.hooks.onInit(msg)).catch((e) => console.error('[lem-frame] init hook failed:', e));
         }
