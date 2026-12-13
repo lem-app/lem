@@ -1,10 +1,17 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# The pull-request gate: one verdict, the `gate` job, the one check to
-# require. The plan (scripts/ci-paths.sh, on the pull request's merge commit
-# against its base) says what the change needs; it fails closed (a path no
-# suite claims, or CI itself, runs everything). Then, all at once:
+# The gate: one verdict, the `gate` job, the one check to require, on a
+# pull request and in the merge queue. The plan (scripts/ci-paths.sh) says
+# what the change needs; it fails closed (a path no suite claims, or CI
+# itself, runs everything of the tier):
+#   - a pull request runs the fast tier, on its merge commit against its
+#     base: the gate-tier checks below, no full-tier suite; with the full-ci
+#     label, everything (a full run before queueing, when asked for);
+#   - the merge queue runs the queue tier on the group's whole diff (its
+#     base to its head, the very commit that becomes main): the gate-tier
+#     checks and the full-tier suites the paths reach.
+# Then, all at once:
 #   - always: licence headers, vocabulary, the retry-reporter copies;
 #   - the dashboard check (tsc -b, eslint, prettier, vitest, build, the
 #     dashboard rules of scripts/check-rules.mjs);
@@ -20,31 +27,32 @@
 #     egress check), or, for a control-plane change, e2e.yml's control-plane
 #     set: every e2e spec on Chromium and the protocol suite, both sharded,
 #     the allowance and samesite lanes;
-#   - the full tier, called here when the plan says so (the full-ci label,
-#     paths where the engines differ or the engine changes, a suite's own
-#     paths): runtime-e2e.yml (WebKit, Firefox), e2e.yml with Firefox and
-#     WebKit, go.yml (-race, tmux), bundle.yml, installer.yml, macos.yml,
-#     macos-installer.yml.
+#   - the full tier, called here when the plan says so (in the queue: paths
+#     where the engines differ or the engine changes, a suite's own paths;
+#     on a pull request only with the full-ci label): runtime-e2e.yml
+#     (WebKit, Firefox), e2e.yml with Firefox and WebKit, go.yml (-race,
+#     tmux), bundle.yml, installer.yml, macos.yml, macos-installer.yml.
 # `gate` checks each job against the plan: one the plan asked for must
 # have passed, one it did not must have been skipped, and a missing or
 # malformed plan fails it.
 #
 # The plan job records the tree the run tests (artifact
-# gate-tested-tree-<tree>). When this pull request is merged and main's
-# commit has that very tree, main's push run skips each full-tier suite
-# this run passed (reuse.yml, scripts/ci-reuse.sh; release-check.yml checks
-# the same proof). The proof rests on GitHub's record of the run (its
-# referenced_workflows at this pull request's merge ref, a merge of this
-# head onto main), the artifact only cross-checks it. Not reused: the e2e
-# suite (main runs its full form), and any merge that changes .github/ or
-# scripts/.
+# gate-tested-tree-<tree>). The queue fast-forwards main to the very commit
+# its run tested, so main's push run of that commit skips each full-tier
+# suite the queue's run passed (reuse.yml, scripts/ci-reuse.sh;
+# release-check.yml checks the same proof). The proof rests on GitHub's
+# record of the run (event merge_group, head_sha the commit, its
+# referenced_workflows at it) and of the push (the queue's), the artifact
+# only cross-checks it. Not reused: the e2e suite (main runs its full
+# form), and any push that changes .github/ or scripts/.
 #
 # Every pull_request event this workflow takes runs the whole gate, the
 # verdict job named `gate` every time: an edit or a label too. A newer run
 # on the head may be the one GitHub reads, so no run may test less. One
 # concurrency group per pull request: a newer event's run cancels the older
 # one, whose `gate` sees its cancelled jobs and is red (green only if every
-# job it asked for had already passed).
+# job it asked for had already passed). Each queue run has a group of its
+# own: none cancels another, nor a pull request's.
 # scripts/gate.sh runs this gate locally.
 #
 # No `continue-on-error`: a red gate must be red.
@@ -54,10 +62,11 @@ name: Gate
 on:
   pull_request:
     types: [opened, synchronize, reopened, edited, labeled, unlabeled, ready_for_review]
+  merge_group:
   workflow_dispatch:
 
 concurrency:
-  group: gate-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.event_name == 'merge_group' && format('gate-queue-{0}', github.run_id) || format('gate-{0}', github.event.pull_request.number || github.ref) }}
   cancel-in-progress: true
 
 permissions:
@@ -91,8 +100,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # The merge commit and its first parent, the base it merges into.
-          fetch-depth: 2
+          # A pull request: the merge commit and its first parent, the base
+          # it merges into. The queue: the group's head and, somewhere down
+          # its history, the group's base.
+          fetch-depth: ${{ github.event_name == 'merge_group' && 0 || 2 }}
           persist-credentials: false
 
       - name: What this change needs (scripts/ci-paths.sh)
@@ -101,21 +112,32 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           FULL_LABEL: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+          QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
+          QUEUE_HEAD: ${{ github.event.merge_group.head_sha }}
         run: |
+          set -euo pipefail
           if [ "$EVENT" = pull_request ] && [ "$FULL_LABEL" != true ]; then
-            scripts/ci-paths.sh HEAD^1 HEAD | tee -a "$GITHUB_OUTPUT"
+            CI_TIER=fast scripts/ci-paths.sh HEAD^1 HEAD | tee -a "$GITHUB_OUTPUT"
+          elif [ "$EVENT" = merge_group ]; then
+            # The group's whole diff, on the commit checked out: every pull
+            # request in the group, not only the last.
+            [[ "$QUEUE_BASE" =~ ^[0-9a-f]{40}$ && "$QUEUE_HEAD" =~ ^[0-9a-f]{40}$ ]]
+            [ "$(git rev-parse HEAD)" = "$QUEUE_HEAD" ]
+            git merge-base --is-ancestor "$QUEUE_BASE" "$QUEUE_HEAD"
+            CI_TIER=queue scripts/ci-paths.sh "$QUEUE_BASE" "$QUEUE_HEAD" | tee -a "$GITHUB_OUTPUT"
           else
             CI_FULL=1 scripts/ci-paths.sh | tee -a "$GITHUB_OUTPUT"
           fi
 
-      # The tree this run tests: every job checks out the same merge commit
-      # (refs/pull/N/merge as it was when the run started). Recorded as an
-      # artifact's name, which the API lists: main's push run of a merge
-      # whose tree is this one reuses this run's full-tier suites
-      # (reuse.yml, scripts/ci-reuse.sh), and release-check.yml checks it.
+      # The tree this run tests: every job checks out the same commit (a
+      # pull request's refs/pull/N/merge as it was when the run started, the
+      # queue's group head). Recorded as an artifact's name, which the API
+      # lists: main's push run of the queue's commit reuses this run's
+      # full-tier suites (reuse.yml, scripts/ci-reuse.sh), and
+      # release-check.yml checks it.
       - name: The tree under test
         id: tree
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         shell: bash
         run: |
           t="$(git rev-parse 'HEAD^{tree}')"
@@ -123,9 +145,9 @@ jobs:
           echo "tree=$t" >>"$GITHUB_OUTPUT"
           mkdir -p "$RUNNER_TEMP/tested-tree"
           printf 'tree %s\ncommit %s\n' "$t" "$(git rev-parse HEAD)" | tee "$RUNNER_TEMP/tested-tree/tested-tree.txt"
-          { echo "### Tested tree"; echo; echo "\`$t\` (merge commit \`$(git rev-parse HEAD)\`)"; } >>"$GITHUB_STEP_SUMMARY"
+          { echo "### Tested tree"; echo; echo "\`$t\` (commit \`$(git rev-parse HEAD)\`)"; } >>"$GITHUB_STEP_SUMMARY"
       - name: Record the tree under test
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: gate-tested-tree-${{ steps.tree.outputs.tree }}
@@ -363,7 +385,6 @@ jobs:
     permissions:
       contents: read
       actions: read
-      pull-requests: read
     uses: ./.github/workflows/runtime-e2e.yml
 
   go-full:
@@ -372,7 +393,6 @@ jobs:
     permissions:
       contents: read
       actions: read
-      pull-requests: read
     uses: ./.github/workflows/go.yml
 
   bundle:
@@ -381,7 +401,6 @@ jobs:
     permissions:
       contents: read
       actions: read
-      pull-requests: read
     uses: ./.github/workflows/bundle.yml
 
   installer:
@@ -390,7 +409,6 @@ jobs:
     permissions:
       contents: read
       actions: read
-      pull-requests: read
     uses: ./.github/workflows/installer.yml
 
   macos:
@@ -399,7 +417,6 @@ jobs:
     permissions:
       contents: read
       actions: read
-      pull-requests: read
     uses: ./.github/workflows/macos.yml
 
   macos-installer:
@@ -408,7 +425,6 @@ jobs:
     permissions:
       contents: read
       actions: read
-      pull-requests: read
     uses: ./.github/workflows/macos-installer.yml
 
   # The one check to require. It always runs and always reports, under the

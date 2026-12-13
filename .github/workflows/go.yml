@@ -11,10 +11,11 @@
 # container on an `--internal` Docker network, so nothing under test can
 # reach the internet. Go is deliberately not installed on the runner itself.
 #
-# The full tier: every push to main, the schedule, and a pull request that
-# carries the `full-ci` label or whose paths need it (scripts/ci-paths.sh,
-# output `go_full`: the engine, its wire, Go's dependencies): gate.yml calls
-# it then, and its result is part of the gate's verdict.
+# The full tier: every push to main the queue's run did not prove, the
+# schedule, the merge queue when its paths need it (scripts/ci-paths.sh,
+# output `go_full`: the engine, its wire, Go's dependencies), and a pull
+# request with the full-ci label: gate.yml calls it then, and its result is
+# part of the gate's verdict.
 # A pull request's Go gate is gate.yml's: the same script without the race
 # pass (LEM_GO_TEST_RACE=0).
 #
@@ -28,8 +29,8 @@ on:
   schedule:
     - cron: "11 3 * * *"
   workflow_dispatch:
-  # gate.yml, on a pull request whose plan needs this suite: inside the
-  # gate's verdict, under the gate's concurrency group.
+  # gate.yml, in the queue or on a pull request whose plan needs this
+  # suite: inside the gate's verdict, under the gate's concurrency group.
   workflow_call:
 
 # No concurrency group: every push to main gets its own run (none is
@@ -39,17 +40,16 @@ permissions:
   contents: read
 
 jobs:
-  # On a push to main, first: did this suite pass on these very files, on
-  # the pull request this commit merges (reuse.yml, scripts/ci-reuse.sh)?
-  # Its jobs run unless that is proven (a failed or skipped check runs
-  # them); a pull request's call, the schedule and workflow_dispatch skip
-  # the check and run them.
+  # On a push to main, first: did this suite pass on this very commit, in
+  # the merge queue's run that put it on main (reuse.yml,
+  # scripts/ci-reuse.sh)? Its jobs run unless that is proven (a failed or
+  # skipped check runs them); gate.yml's call, the schedule and
+  # workflow_dispatch skip the check and run them.
   reuse:
     if: github.event_name == 'push'
     permissions:
       contents: read
       actions: read
-      pull-requests: read
     uses: ./.github/workflows/reuse.yml
     with:
       suite: go

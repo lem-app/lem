@@ -123,8 +123,9 @@ E2E_LANES=chromium scripts/e2e.sh   # one lane of the end-to-end gate
 - The engine, the runtime or the control plane: also one e2e lane, as above.
 
 **The end-to-end harness is the merge gate.** Green unit suites are not evidence that the system
-works. CI runs every lane of `scripts/e2e.sh` (Chromium, Firefox, WebKit and the Go probe,
-among others) on your pull request, so you do not need to run them all locally. See
+works. CI runs the lanes your change reaches on your pull request, and every lane of
+`scripts/e2e.sh` it needs (Chromium, Firefox, WebKit and the Go probe, among others) in the merge
+queue before it lands on main, so you do not need to run them all locally. See
 [`e2e/README.md`](./e2e/README.md) for what it proves.
 
 The harnesses use a lot of disk. Check `df -h /` first. Afterwards, `scripts/e2e-clean.sh --mine`

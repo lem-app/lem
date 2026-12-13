@@ -112,3 +112,39 @@ check "ci-paths: a rename to an unknown path runs everything" bash -c '[ "$1" = 
 # A broken diff (an unknown base) fails the plan: no plan_ok.
 check "ci-paths: an unknown base fails, with no plan" bash -c '! (cd "$1" && PATH=/usr/bin:/bin bash /work/repo/scripts/ci-paths.sh no-such-base HEAD 2>/dev/null | grep -q plan_ok)' _ "$G"
 
+
+# ---- the fast tier (a pull request's): the same paths, no full-tier suite ----
+fplan() {
+  printf '%s\n' "$@" >"$CP/files"
+  CI_TIER=fast bash scripts/ci-paths.sh --files "$CP/files" | sed -n 's/=true$//p' | sort | tr '\n' ' '
+}
+FAST_ALL="$(CI_FULL=1 CI_TIER=fast bash scripts/ci-paths.sh | sed -n 's/=true$//p' | sort | tr '\n' ' ')"
+fis_all() { [ "$(fplan "$@")" = "$FAST_ALL" ]; }
+fhas() { local k="$1"; shift; [[ " $(fplan "$@") " == *" $k "* ]]; }
+flacks() { ! fhas "$@"; }
+FULL_TIER="runtime_full e2e_full go_full bundle installer macos macos_installer"
+no_full_tier() { local k p; p=" $1 "; for k in $FULL_TIER; do [[ "$p" != *" $k "* ]] || return 1; done; }
+check "ci-paths fast: everything is the gate tier whole, with no full-tier suite" bash -c '[ "$1" = "dashboard e2e_cp full go go_race_cp plan_ok risky runtime " ]' _ "$FAST_ALL"
+check "ci-paths fast: the full-ci label's everything is still the full tier" bash -c '[[ " $1 " == *" go_full "* && " $1 " == *" macos_installer "* ]]' _ "$EVERYTHING"
+for f in .github/workflows/gate.yml scripts/ci-paths.sh scripts/lib/build.sh newdir/file.txt pkg/new/thing.go; do
+  check "ci-paths fast: $f runs the whole fast tier" fis_all "$f"
+done
+for f in cmd/lem/main.go internal/control/web/term.js web/dashboard/package.json e2e/tests/smoke.spec.ts web/tests-runtime/x.ts \
+  deploy/bin/lem-green install.sh internal/engine/x_darwin.go e2e/macos/x.sh docker/go.Dockerfile; do
+  check "ci-paths fast: $f asks for no full-tier suite" no_full_tier "$(fplan "$f")"
+done
+check "ci-paths fast: the engine still runs go" fhas go cmd/lem/main.go
+# What a full-tier suite folded in comes back: the control plane's race pass
+# (go_full's in the queue), the smoke lane (inside e2e_full's set).
+check "ci-paths queue: the engine and the control plane: the race pass is go_full's" bash -c '[[ " $1 " == *" go_full "* && " $1 " != *" go_race_cp "* ]]' _ "$(plan cmd/lem/main.go internal/cp/auth/auth.go)"
+check "ci-paths fast: the engine and the control plane: the control plane's race pass comes back" fhas go_race_cp cmd/lem/main.go internal/cp/auth/auth.go
+check "ci-paths queue: the frame runtime: e2e_full, no smoke lane" bash -c '[[ " $1 " == *" e2e_full "* && " $1 " != *" e2e "* ]]' _ "$(plan web/dashboard/src/runtime/x.ts)"
+check "ci-paths fast: the frame runtime: the smoke lane comes back" bash -c '[[ " $1 " == *" e2e "* && " $1 " != *" e2e_cp "* ]]' _ "$(fplan web/dashboard/src/runtime/x.ts)"
+check "ci-paths fast: the control plane keeps its e2e set and race pass" bash -c '[[ " $1 " == *" e2e_cp "* && " $1 " == *" go_race_cp "* ]]' _ "$(fplan internal/cp/auth/auth.go)"
+check "ci-paths fast: a check script runs the harness tests alone" bash -c '[ "$1" = "harness plan_ok " ]' _ "$(fplan scripts/check-terms.sh)"
+check "ci-paths fast: a dashboard page is the same as the queue's" bash -c '[ "$1" = "$2" ]' _ "$(fplan web/dashboard/src/components/MachineView.tsx)" "$(plan web/dashboard/src/components/MachineView.tsx)"
+check "ci-paths fast: a doc-only change runs nothing" bash -c '[ "$1" = "plan_ok " ]' _ "$(fplan docs/operations/deploy.md)"
+check "ci-paths: no tier named is the queue's (the larger)" bash -c '[ "$1" = "$2" ]' _ "$(plan cmd/lem/main.go)" \
+  "$(printf 'cmd/lem/main.go\n' >"$CP/files"; CI_TIER=queue bash scripts/ci-paths.sh --files "$CP/files" | sed -n 's/=true$//p' | sort | tr '\n' ' ')"
+bad_tier() { ! CI_TIER=slow bash scripts/ci-paths.sh --files "$CP/files" 2>/dev/null | grep -q plan_ok; }
+check "ci-paths: an unknown tier fails, with no plan" bad_tier

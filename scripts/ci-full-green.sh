@@ -25,11 +25,12 @@
 # For each of main's workflows, its newest successful run on the commit
 # from main's own triggers (a push, the schedule, workflow_dispatch; never a
 # pull request's) must hold every job listed, green. A suite main skipped
-# (reuse.yml: the pull request that merged the commit ran it green on the
-# same tree) counts only when, in that run, the jobs it lacks are skipped,
+# (reuse.yml: the merge queue's run that put the commit on main ran it
+# green on that very commit) counts only when, in that run, the jobs it lacks are skipped,
 # no attempt of any of them ran and failed (a re-run cannot turn a red into
 # a skip), the workflow is one that may be reused, its reuse job
-# `reuse / tested on its pull request? (<suite>)` succeeded, and
+# `reuse / tested on its pull request? (<suite>)` succeeded (the job's
+# name is older than the queue, and mirrored on the hosts), and
 # scripts/ci-reuse.sh, run here, proves it again. A matrix skipped whole is
 # never expanded: GitHub lists one job under its unexpanded name. Only the
 # workflow's own matrix job name (--unexpanded; the harness tests check it
@@ -179,15 +180,15 @@ while IFS='|' read -r wf suite jobs; do
     awk -F'\t' -v j="$j" '$1 == j && $2 != "success" && $2 != "skipped" {f = 1} END {exit !f}' <<<"$all" && red="$j"
   done
   [ -z "$red" ] || { refuse "an attempt of \"$red\" ran on main and did not pass: a re-run's skip does not undo it"; continue; }
-  # Not run on main: green only if the pull request's run proves it for
-  # this very tree, checked here, not taken from main's run.
+  # Not run on main: green only if the queue's run proves it for this very
+  # commit, checked here, not taken from main's run.
   proof="$(REPO="$REPO" GH="$GH" bash "$REUSE" "$suite" "$SHA")" || proof="proven=false"
   printf '%s: %s\n' "$wf" "$proof" | tr '\n' ' '
   echo
   if grep -qx 'proven=true' <<<"$proof"; then
-    echo "full-green: $wf: not run on main, proven on its pull request for this tree ($(sed -n 's/^reason=//p' <<<"$proof"))"
+    echo "full-green: $wf: not run on main, proven in the merge queue for this commit ($(sed -n 's/^reason=//p' <<<"$proof"))"
     continue
   fi
-  refuse "skipped, and not proven on its pull request"
+  refuse "skipped, and not proven in the merge queue"
 done < <(want)
 exit "$missing"

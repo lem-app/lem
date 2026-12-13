@@ -15,42 +15,40 @@
 # Public License for more details.
 #
 # ---------------------------------------------------------------------------
-# Whether a full-tier suite's result on a pull request stands for main's run
-# of the commit that merged it: the same files, already tested green.
+# Whether a full-tier suite's result in the merge queue stands for main's
+# run of the commit the queue put on main: the very commit, already tested
+# green.
 #
 #   scripts/ci-reuse.sh <suite> <sha>     # REPO=<owner/name>, GH_TOKEN for gh
 #
 # <suite> is one of: runtime go bundle installer macos macos_installer.
 # Prints proven=true|false and reason=<why> ($GITHUB_OUTPUT's format); with
-# proven=true also pr=, run= and tree=. A verdict exits 0, a usage error 2.
+# proven=true also run=, tree= and before=. A verdict exits 0, a usage
+# error 2.
 #
 # It fails closed: whatever it cannot prove, an API error included (its
 # message kept in reason=), is proven=false, and main runs the suite. The
 # evidence is what GitHub records, not what a run says of itself; every
 # part is needed:
-#   1. <sha> is the merge commit (merge_commit_sha) of exactly one merged
-#      pull request into main, whose head is a branch of this repository
-#      (a fork's is never reused), and no other pull request, in any state
-#      or base, was ever opened from that branch: a sibling cannot have run
-#      a gate.yml of its own on the same head.
-#   2. The merge changes nothing under .github/ or scripts/: CI's own
-#      changes get a full run on main.
-#   3. The runs of gate.yml on that head (event pull_request, the pull
-#      request's head branch and repository), newest first. A run speaks
-#      for this commit when GitHub's record binds it: every entry of its
-#      referenced_workflows is at refs/pull/<pr>/merge with one sha, M; M's
-#      tree is <sha>'s tree, its second parent the head and its first
-#      parent on main. Then the run executed main's own gate.yml on main's
-#      own files. Runs that are not bound (another base, an older merge)
-#      are passed over; a run still going, bound or not, proves nothing yet.
-#   4. The newest bound run decides (a later red run beats an earlier
-#      green one): conclusion success, its `gate` job green, every
-#      job of the suite green, and exactly one gate-tested-tree-<tree>
-#      artifact (the plan job's record, a cross-check), naming this tree.
-# Equal trees are equal files, so however the pull request was merged,
-# nothing main holds went untested; main having moved since the run makes
-# the trees differ. release-check.yml's full-green (scripts/ci-full-green.sh)
-# runs this same check itself.
+#   1. GitHub's activity record of main holds exactly one push of <sha> by
+#      the merge queue (merge_queue_merge), from `before`; <sha> is ahead of
+#      it. A push of main by any other means (a merge outside the queue, a
+#      direct push) is never reused.
+#   2. That push changes nothing under .github/ or scripts/: the diff from
+#      `before` to <sha>, every pull request of the group, not only the
+#      last one's merge. CI's own changes get a full run on main.
+#   3. The newest run of gate.yml on <sha> itself decides (a later red run
+#      beats an earlier green one; one still going proves nothing yet): its
+#      event merge_group, its head a queue branch of main in this
+#      repository, and GitHub's record binding every workflow it ran
+#      (referenced_workflows) to that branch at <sha>. The queue fast-
+#      forwards main to the very commit it tested, so the sha, not only the
+#      tree, is the one main holds.
+#   4. That run completed with success, its `gate` job green, every job of
+#      the suite green, and exactly one gate-tested-tree-<tree> artifact
+#      (the plan job's record, a cross-check), naming <sha>'s tree.
+# release-check.yml's full-green (scripts/ci-full-green.sh) runs this same
+# check itself.
 #
 # Each check is one line ending in `# check:<name>`: the harness tests
 # (scripts/test/harness/16-ci-reuse.sh) take each out in turn and show
@@ -64,7 +62,7 @@ SHA="${2:-}"
 REPO="${REPO:-${GITHUB_REPOSITORY:-}}"
 GH="${GH:-gh}"
 
-# The suite's jobs in a gate.yml run on a pull request (gate.yml's jobs, and
+# The suite's jobs in a gate.yml run in the queue (gate.yml's jobs, and
 # the called workflows' as `<caller> / <job>`), one a line.
 jobs_of() {
   case "$1" in
@@ -106,73 +104,58 @@ hex40() { [[ "$1" =~ ^[0-9a-f]{40}$ ]]; }
 
 c="$(api "repos/$REPO/git/commits/$SHA")" || no "no commit $SHA: $(apierr)"
 tree="$(jq -r '.tree.sha // empty' <<<"$c" 2>/dev/null)"
-parent="$(jq -r '.parents[0].sha // empty' <<<"$c" 2>/dev/null)"
-hex40 "$tree" && hex40 "$parent" || no "no tree or first parent for $SHA"
+hex40 "$tree" || no "no tree for $SHA"
 
-p="$(api "repos/$REPO/commits/$SHA/pulls")" || no "no pull request list for $SHA: $(apierr)"
-pulls="$(jq -c --arg sha "$SHA" '[.[] | select(.merged_at != null and .merge_commit_sha == $sha and .base.ref == "main")]' <<<"$p" 2>/dev/null)" ||
-  no "an unreadable pull request list for $SHA"
-[ "$(jq length <<<"$pulls")" = 1 ] || no "$SHA is the merge of $(jq length <<<"$pulls") pull requests into main, not one"
-pr="$(jq -r '.[0].number' <<<"$pulls")"
-head="$(jq -r '.[0].head.sha' <<<"$pulls")"
-ref="$(jq -r '.[0].head.ref' <<<"$pulls")"
-from="$(jq -r '.[0].head.repo.full_name // empty' <<<"$pulls")"
-[[ "$pr" =~ ^[0-9]+$ ]] && hex40 "$head" && [ -n "$ref" ] || no "pull request #$pr has no head"
-[ "$from" = "$REPO" ] || no "pull request #$pr is from ${from:-a deleted repository}, not a branch of $REPO"  # check:same-repo
+# 1. The queue's push of this commit to main.
+a="$(api --paginate "repos/$REPO/activity?ref=refs/heads/main&activity_type=merge_queue_merge&per_page=100")" ||
+  no "no activity list for main: $(apierr)"
+mapfile -t pushes < <(jq -r --arg sha "$SHA" '.[]? | select(.after == $sha) | [.activity_type, .ref, .before] | join(" ")' <<<"$a" 2>/dev/null)
+[ "${#pushes[@]}" = 1 ] || no "$SHA came to main in ${#pushes[@]} merge queue pushes, not one (merged outside the queue?)"  # check:one-push
+read -r kind pref before <<<"${pushes[0]:-}"
+[ "$kind" = merge_queue_merge ] || no "$SHA came to main by ${kind:-nothing}, not the merge queue"  # check:queue-push
+[ "$pref" = refs/heads/main ] || no "the push of $SHA was to ${pref:-no ref}, not main"  # check:main
+hex40 "$before" || no "the queue's push of $SHA has no commit before it"
 
-s="$(api --paginate "repos/$REPO/pulls?head=${REPO%%/*}:$ref&state=all&per_page=100")" || no "no pull requests from $ref: $(apierr)"
-mapfile -t siblings < <(jq -r '.[].number' <<<"$s" 2>/dev/null)
-[ "${#siblings[@]}" = 1 ] && [ "${siblings[0]}" = "$pr" ] || no "$ref is the head of pull requests ${siblings[*]:-none}, not #$pr alone"  # check:one-pr-from-head
-
-d="$(api "repos/$REPO/compare/$parent...$SHA")" || no "no diff for $SHA: $(apierr)"
+# 2. Everything that push brought to main.
+d="$(api "repos/$REPO/compare/$before...$SHA")" || no "no diff for $before...$SHA: $(apierr)"
+[ "$(jq -r '.status' <<<"$d" 2>/dev/null)" = ahead ] || no "$SHA is not ahead of $before, main before the queue's push"  # check:ahead
 mapfile -t files < <(jq -r '.files[]?.filename' <<<"$d" 2>/dev/null)
-[ "${#files[@]}" -gt 0 ] && [ "${#files[@]}" -lt 300 ] || no "the merge's diff lists ${#files[@]} files (none, or perhaps cut short)"
-! printf '%s\n' "${files[@]}" | grep -qE '^(\.github|scripts)/' || no "the merge changes CI itself (.github/ or scripts/): main runs everything"  # check:not-ci
+[ "${#files[@]}" -gt 0 ] && [ "${#files[@]}" -lt 300 ] || no "the push's diff lists ${#files[@]} files (none, or perhaps cut short)"
+! printf '%s\n' "${files[@]}" | grep -qE '^(\.github|scripts)/' || no "the push changes CI itself (.github/ or scripts/): main runs everything"  # check:not-ci
 
-r="$(api --paginate "repos/$REPO/actions/workflows/gate.yml/runs?head_sha=$head&event=pull_request&per_page=100")" ||
-  no "no gate.yml runs for #$pr: $(apierr)"
-runs="$(jq -s -r --arg head "$head" --arg ref "$ref" --arg repo "$REPO" \
-  '[.[].workflow_runs[]] | sort_by(.created_at) | reverse | .[]
-   | select(.path == ".github/workflows/gate.yml" and .event == "pull_request" and .head_sha == $head
-            and .head_branch == $ref and .head_repository.full_name == $repo)
-   | [(.id | tostring), .status] | join(":")' <<<"$r" 2>/dev/null)" || no "an unreadable run list for #$pr"
+# 3. The newest gate.yml run on this very commit.
+r="$(api --paginate "repos/$REPO/actions/workflows/gate.yml/runs?head_sha=$SHA&event=merge_group&per_page=100")" ||
+  no "no gate.yml runs on $SHA: $(apierr)"
+newest="$(jq -s -c --arg sha "$SHA" \
+  '[.[].workflow_runs[] | select(.path == ".github/workflows/gate.yml" and .head_sha == $sha)] | sort_by(.created_at) | last // empty' <<<"$r" 2>/dev/null)" ||
+  no "an unreadable run list for $SHA"
+[ -n "$newest" ] || no "no gate.yml run on $SHA"
+run="$(jq -r '.id' <<<"$newest")"
+branch="$(jq -r '.head_branch // empty' <<<"$newest")"
+[[ "$run" =~ ^[0-9]+$ ]] || no "a gate.yml run on $SHA with no id"
+[ "$(jq -r '.event' <<<"$newest")" = merge_group ] || no "gate.yml run $run, the newest on $SHA, is a $(jq -r '.event' <<<"$newest") run, not the queue's"  # check:merge-group
+[[ "$branch" == gh-readonly-queue/main/* ]] || no "gate.yml run $run is on ${branch:-no branch}, not a queue branch of main"  # check:queue-branch
+[ "$(jq -r '.head_repository.full_name // empty' <<<"$newest")" = "$REPO" ] || no "gate.yml run $run is not on a branch of $REPO"  # check:same-repo
+[ "$(jq -r '.status' <<<"$newest")" = completed ] || no "gate.yml run $run on $SHA is $(jq -r '.status' <<<"$newest")"  # check:running
+o="$(api "repos/$REPO/actions/runs/$run")" || no "no run $run: $(apierr)"
+mapfile -t refs < <(jq -r '.referenced_workflows[]? | .ref + " " + .sha' <<<"$o" 2>/dev/null | sort -u)
+[ "${#refs[@]}" = 1 ] || no "run $run's workflows come from ${#refs[@]} refs or commits, not one"  # check:one-commit
+[ "${refs[0]#* }" = "$SHA" ] || no "run $run's workflows are at ${refs[0]#* }, not $SHA"  # check:workflows-at-sha
+[ "${refs[0]%% *}" = "refs/heads/$branch" ] || no "run $run's workflows are from ${refs[0]%% *}, not its queue branch"  # check:workflows-ref
 
+# 4. Its verdict, the suite's jobs, its record of the tree.
+[ "$(jq -r '.conclusion' <<<"$o")" = success ] || no "gate.yml run $run, the newest on $SHA, ended $(jq -r '.conclusion' <<<"$o")"  # check:success
+j="$(api --paginate "repos/$REPO/actions/runs/$run/jobs?filter=latest&per_page=100")" || no "no job list for run $run: $(apierr)"
+got="$(jq -r '.jobs[] | [.name, (.conclusion // "-")] | @tsv' <<<"$j" 2>/dev/null)" || no "an unreadable job list for run $run"
+green() { awk -F'\t' -v j="$1" '$1 == j && $2 == "success" {f = 1} END {exit !f}' <<<"$got"; }
+green gate || no "run $run: its gate job is not green"  # check:gate
 mapfile -t want < <(jobs_of "$SUITE")
-for rs in $runs; do
-  run="${rs%%:*}"
-  [[ "$run" =~ ^[0-9]+$ ]] || continue
-  # A newer run on this head still going (its record perhaps not yet
-  # written) may yet say otherwise: nothing is proven until it ends.
-  [ "${rs#*:}" = completed ] || no "gate.yml run $run on #$pr's head is ${rs#*:}"  # check:running
-  # Bound by GitHub's record to main's merge of this head (3.)?
-  o="$(api "repos/$REPO/actions/runs/$run")" || no "no run $run: $(apierr)"
-  mapfile -t refs < <(jq -r '.referenced_workflows[]? | .ref + " " + .sha' <<<"$o" 2>/dev/null | sort -u)
-  [ "${#refs[@]}" = 1 ] || continue  # check:one-merge-commit
-  m="${refs[0]#* }"
-  [ "${refs[0]%% *}" = "refs/pull/$pr/merge" ] || continue  # check:this-pr
-  hex40 "$m" || continue
-  mc="$(api "repos/$REPO/git/commits/$m")" || no "no commit $m: $(apierr)"
-  [ "$(jq -r '.tree.sha' <<<"$mc")" = "$tree" ] || continue  # check:merge-tree
-  [ "$(jq -r '.parents | length' <<<"$mc")" = 2 ] && [ "$(jq -r '.parents[1].sha' <<<"$mc")" = "$head" ] || continue  # check:merge-head
-  base="$(jq -r '.parents[0].sha' <<<"$mc")"
-  hex40 "$base" || continue
-  st="$(api "repos/$REPO/compare/$base...main")" || no "no comparison of $base with main: $(apierr)"
-  case "$(jq -r '.status' <<<"$st")" in ahead | identical) ;; *) continue ;; esac  # check:base-on-main
-  j="$(api --paginate "repos/$REPO/actions/runs/$run/jobs?filter=latest&per_page=100")" || no "no job list for run $run: $(apierr)"
-  got="$(jq -r '.jobs[] | [.name, (.conclusion // "-")] | @tsv' <<<"$j" 2>/dev/null)" || no "an unreadable job list for run $run"
-  # The newest bound run decides (4.).
-  [ "$(jq -r '.conclusion' <<<"$o")" = success ] || no "gate.yml run $run, the newest on this tree, ended $(jq -r '.conclusion' <<<"$o")"
-  green() { awk -F'\t' -v j="$1" '$1 == j && $2 == "success" {f = 1} END {exit !f}' <<<"$got"; }
-  green gate || no "run $run: its gate job is not green"
-  for w in "${want[@]}"; do green "$w" || no "run $run: \"$w\" is not green (the plan did not ask for $SUITE, or it failed)"; done
-  a="$(api --paginate "repos/$REPO/actions/runs/$run/artifacts?per_page=100")" || no "no artifact list for run $run: $(apierr)"
-  mapfile -t trees < <(jq -r '.artifacts[].name' <<<"$a" 2>/dev/null | grep '^gate-tested-tree-')
-  [ "${#trees[@]}" = 1 ] && [ "${trees[0]}" = "gate-tested-tree-$tree" ] || no "run $run recorded ${trees[*]:-no tested tree}, not gate-tested-tree-$tree alone"  # check:artifact
-  echo "proven=true"
-  echo "reason=gate.yml run $run on #$pr tested merge $m, tree $tree; $SUITE green"
-  echo "pr=$pr"
-  echo "run=$run"
-  echo "tree=$tree"
-  exit 0
-done
-no "no completed gate.yml run on #$pr's head tested $SHA's tree $tree on main"
+for w in "${want[@]}"; do green "$w" || no "run $run: \"$w\" is not green (the plan did not ask for $SUITE, or it failed)"; done  # check:suite
+t="$(api --paginate "repos/$REPO/actions/runs/$run/artifacts?per_page=100")" || no "no artifact list for run $run: $(apierr)"
+mapfile -t trees < <(jq -r '.artifacts[].name' <<<"$t" 2>/dev/null | grep '^gate-tested-tree-')
+[ "${#trees[@]}" = 1 ] && [ "${trees[0]}" = "gate-tested-tree-$tree" ] || no "run $run recorded ${trees[*]:-no tested tree}, not gate-tested-tree-$tree alone"  # check:artifact
+echo "proven=true"
+echo "reason=the merge queue's gate.yml run $run tested $SHA itself, tree $tree; $SUITE green"
+echo "run=$run"
+echo "tree=$tree"
+echo "before=$before"

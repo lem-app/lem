@@ -15,9 +15,10 @@
 # Public License for more details.
 #
 # ---------------------------------------------------------------------------
-# The pull-request gate, locally: what gate.yml runs itself for the paths
-# this checkout changes against origin/main (scripts/ci-paths.sh: committed,
-# staged, unstaged and untracked), each in containers, at once:
+# The pull-request gate, locally: what gate.yml runs on a pull request (the
+# fast tier) for the paths this checkout changes against origin/main
+# (CI_TIER=fast scripts/ci-paths.sh: committed, staged, unstaged and
+# untracked), each in containers, at once:
 #   always     licence headers, vocabulary, migration pins, the retry-reporter
 #              copies
 #   dashboard  the dashboard image's check (tsc -b, eslint, prettier, vitest,
@@ -34,9 +35,12 @@
 #              set, every e2e spec on Chromium and the protocol suite in
 #              shards, the allowance, samesite and cut lanes, each topology at once
 #
-#   scripts/gate.sh              # what the change needs
+#   scripts/gate.sh              # what the change needs on a pull request
 #   scripts/gate.sh --all        # every check above, whatever changed (not
 #                                # the full tier: that is CI's)
+#   scripts/gate.sh --full       # plan as the merge queue does (the queue
+#                                # tier): run its checks above, name the
+#                                # full-tier suites the queue would add
 #   scripts/gate.sh --dry-run    # say what would run, run nothing
 #   GATE_ONLY="go runtime" scripts/gate.sh   # just those (of what is needed)
 #   scripts/gate.sh --quick      # the inner loop, not the gate (below)
@@ -53,9 +57,9 @@
 # a line (as scripts/ci-paths.sh's).
 #
 # The full tier (WebKit and Firefox, their e2e lanes, go -race, bundle,
-# installers, macOS) is CI's: gate.yml calls it on a pull request whose plan
-# needs it, and it runs on every push to main. Run a piece of it by hand only
-# when working on that piece.
+# installers, macOS) is CI's: gate.yml calls it in the merge queue when the
+# group's paths need it (and on a pull request with the full-ci label).
+# Run a piece of it by hand only when working on that piece.
 #
 # Each check runs in a process group of its own (setsid). Ctrl-C (or TERM)
 # stops every check's whole group, so each harness's own teardown runs
@@ -231,16 +235,18 @@ if [ "${1:-}" = --quick ]; then
   [ "$dry" = 1 ] && exit 0
   RACE=0
 else
-  all=0 dry=0
+  all=0 dry=0 tier=fast
   for a in "$@"; do
     case "$a" in
       --all) all=1 ;;
+      --full) tier=queue ;;
       --dry-run) dry=1 ;;
-      *) echo "gate: unknown argument $a (--all, --dry-run, --quick)" >&2; exit 2 ;;
+      *) echo "gate: unknown argument $a (--all, --full, --dry-run, --quick)" >&2; exit 2 ;;
     esac
   done
+  [ "$all$tier" != 1queue ] || { echo "gate: --all or --full, not both" >&2; exit 2; }
 
-  if [ "$all" = 1 ]; then plan="$(CI_FULL=1 scripts/ci-paths.sh)"; else plan="$(scripts/ci-paths.sh)"; fi || exit 1
+  if [ "$all" = 1 ]; then plan="$(CI_FULL=1 CI_TIER=fast scripts/ci-paths.sh)"; else plan="$(CI_TIER="$tier" scripts/ci-paths.sh)"; fi || exit 1
   grep -qx 'plan_ok=true' <<<"$plan" || { echo "gate: scripts/ci-paths.sh gave no plan" >&2; exit 1; }
   need() { grep -qx "$1=true" <<<"$plan" && { [ -z "${GATE_ONLY:-}" ] || grep -qw -- "$1" <<<"$GATE_ONLY"; }; }
 
@@ -248,9 +254,9 @@ else
   for c in dashboard go harness runtime e2e e2e_cp; do need "$c" && checks+=("$c"); done
   RACE=0
   grep -qx 'go_race_cp=true' <<<"$plan" && RACE=cp
-  echo "==> gate: always${checks[*]:+, ${checks[*]}}$([ "$RACE" = cp ] && echo ' (go with -race over the control plane)')"
-  grep -E '^(risky|runtime_full|e2e_full|go_full|bundle|installer|macos|macos_installer)=true$' <<<"$plan" |
-    sed 's/=true$//; s/^/==> also on CI, in the gate: /'
+  echo "==> gate ($tier tier): always${checks[*]:+, ${checks[*]}}$([ "$RACE" = cp ] && echo ' (go with -race over the control plane)')"
+  grep -E '^(runtime_full|e2e_full|go_full|bundle|installer|macos|macos_installer)=true$' <<<"$plan" |
+    sed 's/=true$//; s/^/==> also in the merge queue, in the gate: /'
   [ "$dry" = 1 ] && exit 0
 fi
 
