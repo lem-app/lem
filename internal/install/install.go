@@ -46,7 +46,7 @@ type InstallOptions struct {
 func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
 	if in.Layout.darwin() && opt.EnableLinger {
 		return refuse(ErrNotOnMacOS, "--enable-linger: macOS has no linger. "+noGUILogin,
-			"run lem install without --enable-linger; for a Mac that must come back after a reboot, turn on automatic login")
+			"run lem install without --enable-linger; for a Mac that must come back after a reboot, turn on automatic login (it needs FileVault off)")
 	}
 	f, err := in.preflight(ctx, opt.CP)
 	if err != nil {

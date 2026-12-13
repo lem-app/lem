@@ -80,7 +80,7 @@ WebSockets held) sees no 429 or 503; slow
 headers cut after 10 s; the static paths' rate limit; the Route 53 key's policy (each condition,
 the source address, no zone listing); the CAA values `lem-acme-account` prints name the registered
 accounts with the right method, one change batch per zone; the frames' domain moved back to
-`u.lem.test` (same-site) and to `lemhost.test` again as the runbook does it, `lem-up` refusing a
+`u.lem.test` (same-site) and to `lemhost.test` again as `docs/operations/frame-domain.md` does it, `lem-up` refusing a
 certificate that does not name the new suffix and each new certificate naming exactly the
 configured names (plant: lego renewing for the union of old and new); the self-check's warnings (`/healthz` 503 on the CP, the warning
 listener closed on the TURN host), the relay's STUN not answering from the CP (a name that does not

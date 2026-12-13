@@ -72,7 +72,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 20
     steps:
-      - name: The job runs in the console user's gui/<uid> session (ADR-0008 §9.2)
+      - name: The job runs in the console user's gui/<uid> session
         run: |
           set -eu
           fail() { echo "::error::$*"; exit 1; }
