@@ -649,6 +649,7 @@ const (
 	wsMachine2 = "m_01JDX5Q0Z8K3M4N5P6R7S8T9MD"
 	wsTerm2    = "trm_01JDX5Q0Z8K3M4N5P6R7S8T9VY"
 	wsApp2     = "app_01JDX5Q0Z8K3M4N5P6R7S8T9VZ"
+	wsAppShare = "shr_01JDX5Q0Z8K3M4N5P6R7S8T9AQ" // a second share of wsApp2
 )
 
 // wc is one cell; parent -1 is none (the root).
@@ -922,6 +923,12 @@ func workspaceVectors() ([]byte, error) {
 		{"share-twice", 7, "", wsEdit(func(d *wire.WorkspaceStateV2) { d.Panes[4].ShareID = shareID })},
 		{"shared-app-twice", 7, "a shared app duplicated: one share in two panes", wsEdit(func(d *wire.WorkspaceStateV2) {
 			d.Panes[2].MachineID, d.Panes[2].Ref, d.Panes[2].ShareID = wsMachine2, wsApp2, appShare
+		})},
+		{"shared-app-two-shares", 7, "a shared app through two shares in two panes", wsEdit(func(d *wire.WorkspaceStateV2) {
+			d.Panes[2].MachineID, d.Panes[2].Ref, d.Panes[2].ShareID = wsMachine2, wsApp2, wsAppShare
+		})},
+		{"shared-app-other-machine", 0, "the same app ID on two machines, each shared, is two apps", wsEdit(func(d *wire.WorkspaceStateV2) {
+			d.Panes[2].Ref, d.Panes[2].ShareID = wsApp2, wsAppShare
 		})},
 	}
 	out := make([]wsCase, 0, len(cases))

@@ -45,7 +45,7 @@ const AUTH_MS = 5_000;
 
 export function ownTabs(x) {
     const { CP, SUFFIX, DASH, USERS, MACHINES, SHARES, sessions, conns, hostKeys, TURN, log, send, problem, json, readBody,
-        refuse, splice, mutate, toBrowser, toHost, validate, validateText, parseStrictJSON, WireError, originCore,
+        refuse, splice, toBrowser, toHost, validate, validateText, parseStrictJSON, WireError, originCore,
         encodeBase64Url, decodeBase64Url, TYPES, on } = x;
     const b64 = (n) => encodeBase64Url(randomBytes(n));
     const sha = (b) => createHash('sha256').update(b).digest();
@@ -335,9 +335,7 @@ export function ownTabs(x) {
             || ['.html', '.htm', '.svg', '.xml'].includes(extname(clean).toLowerCase())) return refuse(res);
         const path = join(DASH, '__lem/tab', clean);
         try { if (!statSync(path).isFile()) return refuse(res); } catch { return refuse(res); }
-        const text = ['.js', '.css'].includes(extname(clean));
-        const body = text ? mutate(`dashboard:__lem/tab/${clean}`, readFileSync(path, 'utf8')) : readFileSync(path);
-        return send(res, 200, body, { 'Content-Type': TYPES[extname(clean)] ?? 'application/octet-stream',
+        return send(res, 200, readFileSync(path), { 'Content-Type': TYPES[extname(clean)] ?? 'application/octet-stream',
             'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'", 'Cross-Origin-Resource-Policy': 'same-origin',
             'Referrer-Policy': 'no-referrer', 'Cache-Control': 'no-cache' });
     }
@@ -349,7 +347,7 @@ export function ownTabs(x) {
         const body = splice(readFileSync(join(DASH, '__lem/tab/tab.html'), 'utf8'));
         return send(res, 200, req.method === 'HEAD' ? '' : body, {
             'Content-Type': TYPES['.html'],
-            'Content-Security-Policy': x.mutateCsp('shell', `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' wss://${host}; frame-src ${frame}; worker-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`),
+            'Content-Security-Policy': `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' wss://${host}; frame-src ${frame}; worker-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
             'Cross-Origin-Opener-Policy': 'same-origin',
             'Cross-Origin-Resource-Policy': 'same-origin',
             'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), usb=(), serial=(), hid=(), payment=(), clipboard-read=()',

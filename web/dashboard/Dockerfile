@@ -36,9 +36,7 @@ WORKDIR /src/web/dashboard
 # runtime test harness (web/tests-runtime) and the release images
 # (--target build). Not built for the check: the check builds both itself.
 FROM src AS build
-ARG LEM_DASHBOARD_MINIFY=1
-RUN LEM_DASHBOARD_MINIFY=$LEM_DASHBOARD_MINIFY pnpm exec vite build \
- && LEM_DASHBOARD_MINIFY=$LEM_DASHBOARD_MINIFY pnpm exec vite build --config vite.admin.config.ts
+RUN pnpm exec vite build && pnpm exec vite build --config vite.admin.config.ts
 
 # The check, the last stage, so a plain `docker build` (no --target) makes
 # this image and skips the build stage above. scripts/check.sh: tsc -b,
