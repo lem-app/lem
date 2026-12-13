@@ -207,9 +207,7 @@ describe("a 404 that is not the token route's unknown_key ends nothing", () => {
     expect(shell.screen).toEqual({ s: 'failed', text: FAILED_TEXT.unavailable });
     expect(clear, 'a 404 from the nonce route cleared the app').not.toHaveBeenCalled();
     expect(storage.getItem(CLEAR_MARK), 'a 404 from the nonce route marked a clear').toBe(null);
-    expect((await w.store.current())?.jkt, 'a 404 from the nonce route dropped the key').toBe(
-      cur?.jkt,
-    );
+    expect((await w.store.current())?.jkt, 'a 404 from the nonce route dropped the key').toBe(cur?.jkt);
     expect(shell.session.ended).toBe(null);
     // Switched on again: the tab asks again by itself, and lives.
     off.mockRestore();
@@ -470,10 +468,7 @@ describe('its terminal and the keys', () => {
     // The page naming another element: the check arms nothing.
     doc.activeElement = null;
     await shell.shown();
-    expect(
-      rearm,
-      'armed after a restore while the page named another element',
-    ).toHaveBeenCalledTimes(1);
+    expect(rearm, 'armed after a restore while the page named another element').toHaveBeenCalledTimes(1);
   });
 });
 

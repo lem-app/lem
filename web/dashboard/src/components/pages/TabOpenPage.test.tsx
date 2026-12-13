@@ -597,9 +597,7 @@ describe('/tab/<label>: the confirm page', () => {
       expect(said()).toBe('refused');
       expect(openButton().getAttribute('aria-disabled')).toBe('true');
       await waitFor(() => expect(said()).toBe('label'), { timeout: 3000 });
-      expect(openButton().getAttribute('aria-disabled'), 'Open said Open while not armed').toBe(
-        'false',
-      );
+      expect(openButton().getAttribute('aria-disabled'), 'Open said Open while not armed').toBe('false');
     }
   }, 15_000);
 

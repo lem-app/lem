@@ -674,9 +674,7 @@ describe("another person's words in the bar", () => {
     const line = screen.getByTestId('tab-presence-line');
     const [who, role] = [...line.children];
     expect(who?.className, "a person's name in the panel does not truncate").toContain('truncate');
-    expect(role?.className, "Lem's role word in the panel can be pushed aside").toContain(
-      'shrink-0',
-    );
+    expect(role?.className, "Lem's role word in the panel can be pushed aside").toContain('shrink-0');
     cleanup();
     render(<Interstitial me={me({ resource_label: LONG })} path="/x" choose={vi.fn()} />);
     expect(screen.getByTestId('tab-interstitial-name').className).toContain('truncate');
@@ -699,15 +697,13 @@ describe("the interstitial shows the bar's marks", () => {
     );
     const bar = screen.getByTestId('tab-interstitial-bar');
     expect(bar.querySelector('svg, img'), 'the logo').not.toBe(null);
-    expect(
-      screen.getByTestId('guest-marker').textContent,
-      "a share's interstitial was not marked",
-    ).toBe('Shared with you');
+    expect(screen.getByTestId('guest-marker').textContent, "a share's interstitial was not marked").toBe(
+      'Shared with you',
+    );
     expect(screen.getByTestId('tab-owner').textContent).toBe('by Ann');
-    expect(
-      screen.getByTestId('tab-account').textContent,
-      'the interstitial does not name the account',
-    ).toBe('Bo');
+    expect(screen.getByTestId('tab-account').textContent, 'the interstitial does not name the account').toBe(
+      'Bo',
+    );
     // The live bar's phone rules: the narrower gap, the account cut
     // at 48 px, so the role's icon never pushes it off the screen.
     expect(bar.className).toContain('gap-1');
@@ -747,10 +743,9 @@ describe('a page the bfcache gives back', () => {
     expect(document.activeElement).toBe(had);
     show({ s: 'live', checking: true });
     expect(screen.getByTestId('tab-checking')).toBeTruthy();
-    expect(
-      document.activeElement,
-      'the page under the cover kept the focus (keys typed reach it)',
-    ).toBe(screen.getByTestId('tab-checking'));
+    expect(document.activeElement, 'the page under the cover kept the focus (keys typed reach it)').toBe(
+      screen.getByTestId('tab-checking'),
+    );
     expect(screen.getByTestId('tab-frame'), 'the frame stays mounted under the cover').toBeTruthy();
     expect(
       screen.getByTestId('tab-frame').closest('[inert]'),
@@ -1016,9 +1011,7 @@ describe("the bar's More (one row on a phone)", () => {
         <TabApp shell={liveShell(me({ share_id: SHARE_BOB.id, owner_name: 'Ann', role }))} workspace={WS} />,
       );
       const mark = screen.getByRole('button', { name: `Shared with you · ${word} · by Ann` });
-      expect(mark.getAttribute('data-testid'), "a share's mark is not Lem's").toBe(
-        'tab-shared-mark',
-      );
+      expect(mark.getAttribute('data-testid'), "a share's mark is not Lem's").toBe('tab-shared-mark');
       // Never hidden, at any width; no words in the row.
       expect(mark.className).not.toMatch(/(^| )([a-z-]+:)?hidden/);
       expect(mark.textContent).toBe('');

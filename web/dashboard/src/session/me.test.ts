@@ -27,8 +27,6 @@ const me = (cp_origin: string): MeResponse => ({
 describe('/v1/me origin check', () => {
   it('starts only when the CP names this origin', () => {
     expect(() => assertOwnOrigin(me('https://app.lem.test'), 'https://app.lem.test')).not.toThrow();
-    expect(() => assertOwnOrigin(me('https://app.lem.gg'), 'https://app.lem.test')).toThrow(
-      /wrong origin/,
-    );
+    expect(() => assertOwnOrigin(me('https://app.lem.gg'), 'https://app.lem.test')).toThrow(/wrong origin/);
   });
 });

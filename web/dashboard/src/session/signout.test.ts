@@ -456,9 +456,7 @@ describe('sign-out', () => {
       'one batch of CLEAR_PARALLEL, under the gate',
     ).toEqual(['clear:a', 'clear:b']);
     expect(calls, 'the gate is taken per batch, not for the whole pass').toBe(2);
-    expect(pendingClears(localStorage), 'a skipped origin was dropped').toEqual([
-      { user_id: 'u1', core: C },
-    ]);
+    expect(pendingClears(localStorage), 'a skipped origin was dropped').toEqual([{ user_id: 'u1', core: C }]);
     expect(localStorage.getItem(BACKOFF_KEY), 'a skipped batch was not tried, so no backoff').toBeNull();
   });
 

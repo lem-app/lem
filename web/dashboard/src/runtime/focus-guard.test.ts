@@ -206,9 +206,7 @@ describe('the rule: a frame has the keys only by D’s call', () => {
     markGiven(w.app, Date.now());
     give(w.term);
     grab(w.app);
-    expect(document.activeElement, 'the app took the keys on a call the user had moved past').toBe(
-      w.home,
-    );
+    expect(document.activeElement, 'the app took the keys on a call the user had moved past').toBe(w.home);
     expect(w.strikes.map((s) => s.frame)).toEqual(['app']);
   });
 
@@ -268,9 +266,7 @@ describe('the rule: a frame has the keys only by D’s call', () => {
     expect(w.strikes, 'Chromium’s late landing was struck').toEqual([]);
     // A second time, still within LAND_MS of the hide: the frame's own.
     grab(w.app);
-    expect(document.activeElement, 'the hidden app kept the keys at its second landing').not.toBe(
-      w.app,
-    );
+    expect(document.activeElement, 'the hidden app kept the keys at its second landing').not.toBe(w.app);
     expect(
       w.strikes.map((s) => s.frame),
       'a second landing within LAND_MS of one hide was not struck',
@@ -1145,9 +1141,7 @@ describe('the keys after a change of no act of the user’s', () => {
     expect(w.moves).toEqual([['term', true]]);
     expect(w.strikes).toEqual([]);
     const p = pressAfter(w);
-    expect(p.enter.defaultPrevented, 'an Enter typed for the terminal pressed a D button').toBe(
-      true,
-    );
+    expect(p.enter.defaultPrevented, 'an Enter typed for the terminal pressed a D button').toBe(true);
     expect(p.space.defaultPrevented, 'a Space typed for the terminal pressed a D button').toBe(true);
     expect(p.seen).toEqual([]);
     // Typing in a field is the user's own: never held back.

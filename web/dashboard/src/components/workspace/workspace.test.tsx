@@ -836,9 +836,7 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
   it('only the frame the dashboard gave the keys is uncovered; a press on a cover gives them', async () => {
     const { shell, web } = await typing();
     expect(document.activeElement).toBe(el(shell));
-    expect(slotOf(shell).getAttribute('data-keys'), 'the ring is not where the keys are').toBe(
-      'true',
-    );
+    expect(slotOf(shell).getAttribute('data-keys'), 'the ring is not where the keys are').toBe('true');
     expect(screen.queryByTestId(`cover-${shell.ref.id}`), 'the frame with the keys is covered').toBeNull();
     // Every other frame is under a cover, and takes no pointer.
     expect(cover(web)).toBeTruthy();
@@ -1123,9 +1121,7 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
     act(() => fake(web).set({ content: 'loaded' }));
     press(cover(web));
     await wait(POLL_MS * 6);
-    expect(document.activeElement, 'the reloaded frame lost the keys the user gave it').toBe(
-      el(web),
-    );
+    expect(document.activeElement, 'the reloaded frame lost the keys the user gave it').toBe(el(web));
     expect(screen.queryByTestId(`cover-${web.ref.id}`)).toBeNull();
     expect(toasts.getSnapshot(), 'the frame given the keys was struck').toEqual([]);
   });
@@ -1149,9 +1145,7 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
     );
     press(cover(shell));
     await wait(POLL_MS * 6);
-    expect(document.activeElement, 'the reloaded terminal lost the keys the user gave it').toBe(
-      el(shell),
-    );
+    expect(document.activeElement, 'the reloaded terminal lost the keys the user gave it').toBe(el(shell));
     expect(screen.queryByTestId(`cover-${shell.ref.id}`)).toBeNull();
     expect(toasts.getSnapshot()).toEqual([]);
   });
@@ -1225,9 +1219,7 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
       fireEvent.click(within(d).getByRole('button', { name: 'Close' }));
     });
     await wait(POLL_MS * 3);
-    expect(document.activeElement, 'a frame that took the keys itself was given them').not.toBe(
-      el(web),
-    );
+    expect(document.activeElement, 'a frame that took the keys itself was given them').not.toBe(el(web));
     expect(cover(web)).toBeTruthy();
   });
 
@@ -1256,10 +1248,9 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
       fireEvent.click(within(d).getByRole('button', { name: 'Close' }));
     });
     await wait(POLL_MS * 3);
-    expect(
-      document.activeElement,
-      'a frame struck since the dialog opened was given the keys',
-    ).not.toBe(el(web));
+    expect(document.activeElement, 'a frame struck since the dialog opened was given the keys').not.toBe(
+      el(web),
+    );
     expect(cover(web)).toBeTruthy();
   });
 
@@ -1345,9 +1336,7 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
       expect(line().textContent).toBe('Keys: Workspace. "shell" on "alpha" is no longer shown.');
       expect(toasts.getSnapshot(), 'no strike: nothing the frame did').toEqual([]);
       // Tab, Enter: the Enter typed for the terminal reaches no button.
-      expect(enterOn('Type in web on alpha').defaultPrevented, 'Enter pressed a D button').toBe(
-        true,
-      );
+      expect(enterOn('Type in web on alpha').defaultPrevented, 'Enter pressed a D button').toBe(true);
       await wait(POLL_MS * 3);
       expect(document.activeElement).not.toBe(el(web));
       await wait(HUSH_MS);
@@ -1420,9 +1409,7 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
       await wait(POLL_MS * 3);
       expect(document.activeElement, 'the ended view kept the keys').toBe(region());
       expect(line().textContent).toContain('Keys: Workspace. "theirs"');
-      expect(enterOn('Type in shell on alpha').defaultPrevented, 'Enter pressed a D button').toBe(
-        true,
-      );
+      expect(enterOn('Type in shell on alpha').defaultPrevented, 'Enter pressed a D button').toBe(true);
       expect(toasts.getSnapshot()).toEqual([]);
     });
 

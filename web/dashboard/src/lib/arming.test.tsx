@@ -102,9 +102,7 @@ describe('arming', () => {
       const [first, second, ...rest] = cells();
       expect(rest).toEqual([]);
       for (const c of [first, second]) {
-        expect(c?.className, 'the labels are not stacked in one cell').toContain(
-          'col-start-1 row-start-1',
-        );
+        expect(c?.className, 'the labels are not stacked in one cell').toContain('col-start-1 row-start-1');
       }
       const on = cells().find((c) => c.textContent === shown);
       const off = cells().find((c) => c.textContent === hidden);
@@ -134,15 +132,11 @@ describe('arming', () => {
     expect(shownLabel(b())).toBe(NOT_READY);
     // Past the first wait's end: still disarmed, the relabel began a new one.
     act(() => vi.advanceTimersByTime(ARM_MS / 2 + 100));
-    expect(
-      b().getAttribute('aria-disabled'),
-      'the relabelled button armed on the wait begun before it',
-    ).toBe('true');
+    expect(b().getAttribute('aria-disabled'), 'the relabelled button armed on the wait begun before it').toBe(
+      'true',
+    );
     fireEvent.click(b(), { detail: 0 });
-    expect(
-      run,
-      'a click landed on a button relabelled less than the wait before',
-    ).not.toHaveBeenCalled();
+    expect(run, 'a click landed on a button relabelled less than the wait before').not.toHaveBeenCalled();
   });
 });
 
