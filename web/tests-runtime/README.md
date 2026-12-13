@@ -8,9 +8,7 @@ Playwright on Chromium, Firefox and WebKit. It covers the frame-isolation checks
 ```bash
 scripts/runtime-e2e.sh                                   # every spec; Firefox runs baseline, WebKit baseline, touch-paste, keybar and layout
 RT_ALL_ENGINES=1 scripts/runtime-e2e.sh                  # every spec on every engine
-scripts/runtime-mutations.sh                             # each control removed: its spec must fail
 scripts/runtime-e2e.sh --project=chromium -g O-08
-RT_MUTATE=sw-toplevel-network scripts/runtime-e2e.sh --project=chromium -g O-08   # must fail
 RT_SCREENS=1 scripts/runtime-e2e.sh --project=chromium screens   # screenshots of every page and dialog: out/playwright/screens/
 RT_TERM_RENDERER=dom scripts/runtime-e2e.sh --project=chromium     # WebGL taken away: xterm's DOM renderer throughout
 RT_TERM_RENDERER=webgl scripts/runtime-e2e.sh --project=chromium   # the software GL passed off as a GPU: WebGL throughout
@@ -38,13 +36,12 @@ lock file and a check on the Docker daemon (`e2e/README.md`, Disk, says what eac
 set hooks that hold for the whole fake (`/__rt/global-hooks`, the workspace reset at each sign-in,
 the fake host's test API), so no two tests can share a pair; sharding gives each runner its own
 pair. `RT_SHARD=i/n` is Playwright's `--shard` (by spec file), one per CI matrix job, each on
-its own machine. `RT_SPLIT=2` (the default under `CI` when neither `RT_SHARD` nor `RT_MUTATE` is
-set) runs a second pair beside the first and splits this run's specs between two runners, each
+its own machine. `RT_SPLIT=2` (the default under `CI` when `RT_SHARD` is not set)
+runs a second pair beside the first and splits this run's specs between two runners, each
 serial against its own pair. The second runner's output lines start `[2] `; its results are in
 `out/playwright-2/`, and its retried tests are added to `out/playwright/retried.txt`. A runner
 with no test fails: with one runner Playwright's own rule does it, and with two, where either half
-may be empty, the run sums the tests both ran and fails on zero. A mutation run is one runner: its
-`compose.log` is the one fake CP's.
+may be empty, the run sums the tests both ran and fails on zero.
 
 **Boxes** (`scripts/rt-box.sh`, the inner loop; CI and the gate keep `runtime-e2e.sh`). A box is
 this topology in one container (the Dockerfile's target `box`, `config/box-entry.sh`): resolver,
@@ -55,8 +52,7 @@ the tests between them by test (`--fully-parallel --shard`), each box serial aga
 fakes; it fails if a box fails, runs no test, or the boxes run fewer tests than Playwright lists.
 Containers and networks are named per checkout and per run and removed on exit. In a box the
 browser, the fakes and TURN share one address. On Chromium and WebKit every spec runs there (the
-full Chromium set passed, and the network-path mutations `relay-only` and `sw-external-location`
-are killed there too); a spec that asserts on the path's addresses would go in the script's
+full Chromium set passed); a spec that asserts on the path's addresses would go in the script's
 `BOX_REFUSED`. Firefox makes no WebRTC connection that way, so `--project firefox` is refused:
 its specs run on `runtime-e2e.sh`. `scripts/gate.sh --quick` runs `scripts/dev.sh` and a box run on the specs
 a change reaches.
@@ -65,18 +61,7 @@ The fakes are not the control plane or the engine. The fake CP signs nothing (pe
 JWS-shaped, unsigned) and signs in with one redirect; the fake host does not verify permits. The
 fake CP is an executable reference for the headers and host rules.
 
-**Mutations.** `fakecp/mutations.json` lists controls, each as text edits the fake CP applies to
-what it serves (runtime files, the unminified dashboard bundle, or a CSP). Every edit of every
-entry must match what is served exactly `count` times (default 1), or the fake CP stops at startup,
-on every run: an edit that matches nothing, or fewer sites than it did (code put between its lines
-at one of them), would leave the control partly in place and a mutation run passing for the wrong
-reason. Each entry names the spec that must fail with it, on a `[secure]` assertion; an entry for a
-control that is not a security one names its own `marker` (`[regression]`: an app's first load,
-`specs/first-load.spec.ts`), and its spec's assertion starts with that. Review rule: an entry for a
-security control never names a marker. `scripts/runtime-mutations.sh` ends by listing the entries
-that do.
-
-**Retries.** With `CI` set, and no `RT_MUTATE`, a failed test is retried once; locally, never. Any
+**Retries.** With `CI` set, a failed test is retried once; locally, never. Any
 attempt that fails on a `[secure]` assertion fails the run whatever its retry does, and a test that
 passed only on retry is listed (`RETRIED:` lines, `out/playwright/retried.txt`, the job summary):
 `tests/lib/retry-reporter.ts`, as in `e2e/README.md`, "Short and full runs". The guard is tested on every build
@@ -114,8 +99,7 @@ off,reset}` play the CP's side (`me-lie` makes `me` name another resource; `pres
 attached, and `leak_shares` plants the shares given in a guest's answer, which the real CP never
 does; `off` answers not_found to every tab API route, as own tabs switched off do, the document
 left served). `me` carries `owner_id`, the owner's presence its active `shares`, the token route
-`unknown_key` for a key no row holds (a forgotten one), and the state the shares revoked. Mutations of the shell's
-code target `dashboard` (the fake CP serves `/__lem/tab/` files through the same rewrite).
+`unknown_key` for a key no row holds (a forgotten one), and the state the shares revoked.
 `specs/own-tab-shell-*.spec.ts` (one feature a file, on `tests/lib/tab-shell.ts`); CI runs them on all
 three engines.
 
@@ -163,8 +147,7 @@ fake CP has no sharing, so `specs/view.spec.ts` opens termA the way a "Can view"
 from Shared with me, with the control plane's sharing answers given in the page
 (`tests/lib/viewer.ts`, Playwright's `page.route`): sharing on, a Can view share of termA, and
 the guest's permit request, which names the share, passed to the fake CP without it and answered
-`mode: "view"`. The dashboard puts `mode: "view"` on the frame's `offer` itself (mutation
-`dash-view-offer` takes it out), and its tab shows the frame's `view_size` and `stream_end`.
+`mode: "view"`. The dashboard puts `mode: "view"` on the frame's `offer` itself, and its tab shows the frame's `view_size` and `stream_end`.
 
 **The terminal hook** (`tests/lib/term-hook.ts`, the same file as e2e's): every context gets a
 test-only init script that, in a terminal frame, mirrors xterm's screen as text

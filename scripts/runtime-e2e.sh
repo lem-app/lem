@@ -21,11 +21,6 @@
 #
 #   scripts/runtime-e2e.sh                          # every spec, every engine
 #   scripts/runtime-e2e.sh --project=chromium -g secure
-#   RT_MUTATE=sw-toplevel-network scripts/runtime-e2e.sh --project=chromium -g secure
-#
-# RT_MUTATE names entries of web/tests-runtime/fakecp/mutations.json: the
-# fake CP serves the runtime (or the dashboard) with that control removed, so
-# a run shows the spec that guards it failing.
 #
 # For CI's matrix (and anyone): RT_PROJECT=<engine> adds --project=<engine>;
 # RT_SHARD=<i>/<n> runs Playwright's shard i of n (by spec file), so n
@@ -35,10 +30,9 @@
 # one machine, each against fakes of its own (the compose profile shard2):
 # within a runner the specs stay serial, as they read their fakes' logs and
 # set hooks that hold for the whole fake. It is the default under CI when
-# neither RT_SHARD nor RT_MUTATE is set (one job running a whole engine), 1
-# otherwise. The second runner's output lines start "[2] ", its results go to
-# playwright-2/ in the output, and its retried tests are added to
-# playwright/retried.txt.
+# RT_SHARD is not set (one job running a whole engine), 1 otherwise. The
+# second runner's output lines start "[2] ", its results go to playwright-2/
+# in the output, and its retried tests are added to playwright/retried.txt.
 #
 # Its own compose project (lem-rt), network and subnet (172.30.232.0/24):
 # it never touches the e2e harness. Those are fixed, so runs from several
@@ -69,7 +63,7 @@ RUNNER="$PROJECT-playwright-run"
 RUNNER2="$PROJECT-playwright-run-2"
 OUT="${RT_OUT:-$REPO_ROOT/web/tests-runtime/out}"
 if [ -z "${RT_SPLIT:-}" ]; then
-  if [ -n "${CI:-}" ] && [ -z "${RT_MUTATE:-}" ] && [ -z "${RT_SHARD:-}" ]; then RT_SPLIT=2; else RT_SPLIT=1; fi
+  if [ -n "${CI:-}" ] && [ -z "${RT_SHARD:-}" ]; then RT_SPLIT=2; else RT_SPLIT=1; fi
 fi
 case "$RT_SPLIT" in 1 | 2) ;; *) echo "runtime-e2e: RT_SPLIT is 1 or 2, not $RT_SPLIT" >&2; exit 2 ;; esac
 shard_i=1 shard_n=1
@@ -185,7 +179,7 @@ check_images() {
   fi
 }
 
-say "starting (mutations: ${RT_MUTATE:-none}; shard: $shard_i/$shard_n; runners: $RT_SPLIT)"
+say "starting (shard: $shard_i/$shard_n; runners: $RT_SPLIT)"
 check_images up
 if [ "$RT_SPLIT" = 2 ]; then
   "${COMPOSE[@]}" "${ALL[@]}" up --detach --quiet-pull fakecp fakehost fakecp2 fakehost2

@@ -15,9 +15,8 @@
 # Public License for more details.
 #
 # ---------------------------------------------------------------------------
-# Removes what the Lem harnesses (scripts/e2e.sh, runtime-e2e.sh,
-# runtime-mutations.sh, go-test.sh, installer-test.sh, release-test.sh) keep
-# on this machine, and nothing else.
+# Removes what the Lem harnesses (scripts/e2e.sh, runtime-e2e.sh, go-test.sh,
+# installer-test.sh, release-test.sh) keep on this machine, and nothing else.
 #
 # By default, everything, from every checkout:
 #   - every compose project named lem-e2e-* or lem-rt: containers, volumes,

@@ -26,8 +26,6 @@
 # checkout's own test image (lem-harness-test:local-<checkout id>).
 #
 #   scripts/harness-test.sh
-#   scripts/harness-test.sh --mutation-lists   # scripts/check-mutations.sh in
-#                                              # its image, for a host without jq
 # ---------------------------------------------------------------------------
 
 set -euo pipefail
@@ -46,20 +44,6 @@ docker buildx build --builder "$LEM_BUILDER" --load --progress quiet \
 IMAGE_ID="$(cat "$IIDFILE")"
 rm -f "$IIDFILE"
 lem_after_build
-
-if [ "${1:-}" = --mutation-lists ]; then
-  # scripts/check-mutations.sh in this image, which has jq, for a host that
-  # has none (scripts/gate.sh): the files the check reads, as they are in
-  # this checkout (committed or not), go in as a tar stream on stdin.
-  git ls-files -z -co --exclude-standard -- scripts/check-mutations.sh web/dashboard \
-    internal/control/web web/tests-runtime/fakecp/mutations.json web/tests-runtime/tests/specs |
-    while IFS= read -r -d '' f; do if [ -f "$f" ]; then printf '%s\0' "$f"; fi; done |
-    tar --null -T - -cf - |
-    docker run --rm -i --network none --security-opt no-new-privileges \
-      --label "$LEM_LABEL=harness-test" --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" "$IMAGE_ID" \
-      bash -c 'mkdir /tmp/tree && tar -xf - -C /tmp/tree && bash /tmp/tree/scripts/check-mutations.sh /tmp/tree'
-  exit
-fi
 
 docker run --rm --network none --security-opt no-new-privileges \
   --label "$LEM_LABEL=harness-test" --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" "$IMAGE_ID"

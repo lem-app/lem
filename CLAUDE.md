@@ -66,8 +66,6 @@ id="$(docker build -q --label org.lem.harness=dashboard -f web/dashboard/Dockerf
   && docker run --rm --network none "$id"
 
 scripts/runtime-e2e.sh              # browser runtime against fakes (RT_PROJECT, RT_SHARD, RT_SPLIT)
-scripts/runtime-mutations.sh ID     # that control removed: its spec must fail (nightly on CI)
-scripts/dashboard-mutations.sh ID   # the same for a dashboard control (vitest)
 scripts/e2e.sh                      # the six e2e lanes at once; E2E_LANES picks, lane:i/n is a shard
 scripts/harness-test.sh             # the harness scripts' own guards and the checks above
 scripts/fork-upstream.sh status     # imported files that differ from upstream
@@ -109,11 +107,10 @@ Disk on the dev machine is tight. Check `df -h /` before a harness run.
 
 - **Core** (wire format, permits, frame isolation, focus guard, engine, sign-in, CI gate, release):
   independent review and verification, full tier (`full-ci` label where the paths do not say so).
-- **Surface** (layout, tiling UI, bars, menus, copy): one test, no mutation entries, no ADR edits;
+- **Surface** (layout, tiling UI, bars, menus, copy): one test, no ADR edits;
   screenshots from `scripts/preview.sh` shown before merge.
 - **Docs and tests:** the gate only.
-- Review rounds are capped at two. Run one mutation id, never a whole list. Spikes are throwaway
-  and time-boxed.
+- Review rounds are capped at two. Spikes are throwaway and time-boxed.
 
 ---
 

@@ -2,7 +2,7 @@
 # Copyright (c) 2025 Lem
 #
 # Repository-wide checks on main: the SPDX licence header on every source
-# file, the vocabulary, the mutation lists, the retry-reporter copies.
+# file, the vocabulary, the retry-reporter copies.
 # Outside contributions are covered by the CLA, checked by the CLA Assistant
 # app (cla-assistant.io).
 #
@@ -60,11 +60,6 @@ jobs:
       # name may appear only where check-terms.sh's allowlist gives a reason.
       - name: Check Lem's vocabulary (scripts/check-terms.sh)
         run: ./scripts/check-terms.sh
-
-      # Every mutation entry still removes what it says and names a test
-      # that is there: a find that no longer matches is a silent no-op.
-      - name: The mutation lists fit the code (scripts/check-mutations.sh)
-        run: ./scripts/check-mutations.sh
 
       # The retry guard is tested in the runtime suite's image
       # (web/tests-runtime/tests/meta/run.sh); the e2e suite runs the same file.

@@ -380,8 +380,8 @@ The protocol suite has no list: every test must pass.
 
 ## Disk
 
-The harnesses (`scripts/e2e.sh`, `runtime-e2e.sh`, `runtime-mutations.sh`,
-`go-test.sh`) reuse what they build, so the disk they use plateaus:
+The harnesses (`scripts/e2e.sh`, `runtime-e2e.sh`, `go-test.sh`) reuse what
+they build, so the disk they use plateaus:
 
 - **Images** have per-checkout tags, built once per run and shared by every
   lane and run of that checkout, by no other: `lem-e2e/<name>:dev-<id>` (or
@@ -397,8 +397,7 @@ The harnesses (`scripts/e2e.sh`, `runtime-e2e.sh`, `runtime-mutations.sh`,
   `org.lem.checkout=<checkout path>`; a rebuild leaves its predecessor
   dangling, and the script removes dangling images with the harness label,
   and only those. `go-test.sh` runs its image by the ID it just built, and
-  so do the dashboard checks of `gate.sh`, `dev.sh` and
-  `dashboard-mutations.sh` (tag `lem-dashboard:local-<id>`, labelled like
+  so do the dashboard checks of `gate.sh` and `dev.sh` (tag `lem-dashboard:local-<id>`, labelled like
   the rest; the command in `CLAUDE.md` still tags `lem-dashboard:local`).
   The runtime harness's project, network and addresses are fixed
   (`lem-rt`, `172.30.232.0/24`), so its runs take turns: through a lock file
