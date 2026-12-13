@@ -53,6 +53,7 @@ import (
 
 	"github.com/gorilla/websocket"
 	"github.com/lem-app/lem/internal/protocol"
+	"github.com/pion/ice/v4"
 	"github.com/pion/webrtc/v4"
 )
 
@@ -272,6 +273,7 @@ func (c *control) request(msg map[string]any) {
 	}
 	se := webrtc.SettingEngine{}
 	se.SetNet(n)
+	se.SetICEMulticastDNSMode(ice.MulticastDNSModeDisabled) // as the engine
 	pc, err := webrtc.NewAPI(webrtc.WithSettingEngine(se)).NewPeerConnection(cfg)
 	if err != nil {
 		reject("lease")
