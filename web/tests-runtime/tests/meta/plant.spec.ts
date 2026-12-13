@@ -16,13 +16,17 @@
 // Plants for meta/run.sh. Run only by meta/playwright.config.ts, never by
 // the suite.
 
-// Fails its first attempt and passes its retry.
-
 import { test, expect } from '@playwright/test';
 import { NOT_SETTLED, test as ft } from '../lib/fixtures.ts';
 
+// Fails its first attempt and passes its retry.
 test('plant: flake', async ({}, info) => {
   expect(info.retry, 'the first attempt fails').toBe(1);
+});
+
+// Passes its first attempt.
+test('plant: steady', async () => {
+  expect(1).toBe(1);
 });
 
 // The suite's test (lib/fixtures.ts) fails a test whose page logged

@@ -294,8 +294,8 @@ jobs:
         run: |
           f="$RT_OUT/playwright/retried.txt"
           if [ -s "$f" ]; then
-            { echo "### Runtime E2E ($WHAT): retried tests"; echo; sed 's/^/- /' "$f"; } >>"$GITHUB_STEP_SUMMARY"
-            while IFS= read -r l; do echo "::warning title=retried test ($WHAT)::$l"; done <"$f"
+            { echo "### Runtime E2E ($WHAT): passed only on retry, the run fails"; echo; sed 's/^/- /' "$f"; } >>"$GITHUB_STEP_SUMMARY"
+            while IFS= read -r l; do echo "::error title=passed only on retry ($WHAT)::$l"; done <"$f"
           else
             echo "no test needed a retry"
           fi
@@ -335,7 +335,7 @@ jobs:
             [ "$found" = 1 ] || { echo "### E2E smoke: retried tests"; echo; } >>"$GITHUB_STEP_SUMMARY"
             found=1
             sed "s/^/- /" "$f" >>"$GITHUB_STEP_SUMMARY"
-            while IFS= read -r l; do echo "::warning title=retried test (smoke)::$l"; done <"$f"
+            while IFS= read -r l; do echo "::error title=passed only on retry (smoke)::$l"; done <"$f"
           done
           [ "$found" = 1 ] || echo "no test needed a retry"
       - name: Upload logs

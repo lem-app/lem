@@ -89,8 +89,8 @@ jobs:
         run: |
           f="$RT_OUT/playwright/retried.txt"
           if [ -s "$f" ]; then
-            { echo "### Runtime E2E ($WHAT): retried tests"; echo; sed 's/^/- /' "$f"; } >>"$GITHUB_STEP_SUMMARY"
-            while IFS= read -r l; do echo "::warning title=retried test ($WHAT)::$l"; done <"$f"
+            { echo "### Runtime E2E ($WHAT): passed only on retry, the run fails"; echo; sed 's/^/- /' "$f"; } >>"$GITHUB_STEP_SUMMARY"
+            while IFS= read -r l; do echo "::error title=passed only on retry ($WHAT)::$l"; done <"$f"
           else
             echo "no test needed a retry"
           fi

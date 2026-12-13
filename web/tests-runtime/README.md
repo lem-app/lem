@@ -62,10 +62,10 @@ JWS-shaped, unsigned) and signs in with one redirect; the fake host does not ver
 fake CP is an executable reference for the headers and host rules.
 
 **Retries.** With `CI` set, a failed test is retried once; locally, never. A test that passed only
-on retry is listed (`RETRIED:` lines, `out/playwright/retried.txt`, the job summary):
-`tests/lib/retry-reporter.ts`, as in `e2e/README.md`, "Short and full runs". The reporter is tested
-on every build of the Playwright image (`tests/meta/run.sh`: a planted flake must pass and be
-listed); `ci.yml` checks that e2e's copy is the same file.
+on retry fails the run, named (`PASSED ONLY ON RETRY:` lines, `out/playwright/retried.txt`, the job
+summary): `tests/lib/retry-reporter.ts`, as in `e2e/README.md`, "Short and full runs". The reporter
+is tested on every build of the Playwright image (`tests/meta/run.sh`: a planted flake must fail the
+run); `ci.yml` checks that e2e's copy is the same file.
 
 **Hooks.** `POST /__rt/hooks {hooks:[…]}` (per session) makes the fake CP a signaling-only
 attacker: `swap-fp-h` replaces the offer's fingerprint; `closed-storm` relays a host close after

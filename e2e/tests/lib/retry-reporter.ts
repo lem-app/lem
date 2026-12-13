@@ -13,15 +13,17 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Keeps CI's one retry (playwright.config.ts: retries 1 when CI is set)
-// visible: a test that passed only on its retry is listed at the end of the
-// output (lines starting `RETRIED:`), and in results/retried.txt, which the
-// workflows put in the job summary. Kept identical in e2e/tests/lib and
+// CI retries a failed test once (playwright.config.ts: retries 1 when CI is
+// set), so the output tells a flake from a steady failure. A retry never
+// turns a failure into a pass: a test that passed only on its retry fails
+// the run. Each one is named at the end of the output (lines starting
+// `PASSED ONLY ON RETRY:`) and in results/retried.txt, which the workflows
+// put in the job summary. Kept identical in e2e/tests/lib and
 // web/tests-runtime/tests/lib.
 
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import type { Reporter, TestCase, TestResult } from '@playwright/test/reporter';
+import type { FullResult, Reporter, TestCase, TestResult } from '@playwright/test/reporter';
 
 const OUT = fileURLToPath(new URL('../results/retried.txt', import.meta.url));
 
@@ -55,21 +57,16 @@ export default class RetryReporter implements Reporter {
     if (!this.firstFailure.has(test.id)) this.firstFailure.set(test.id, firstLine(result));
   }
 
-  onEnd(): void {
-    const out: string[] = [];
-    if (this.retried.length > 0) {
-      out.push('', `── passed only on retry: ${this.retried.length} (flaky; look at it) ──`);
-      for (const r of this.retried) out.push(`RETRIED: ${r}`);
+  onEnd(): { status?: FullResult['status'] } | undefined {
+    if (this.retried.length === 0) return undefined;
+    const lines = this.retried.map((r) => `PASSED ONLY ON RETRY: ${r}`);
+    process.stdout.write(['', `── ${lines.length} test(s) passed only on retry: the run fails ──`, ...lines].join('\n') + '\n');
+    try {
+      mkdirSync(fileURLToPath(new URL('../results', import.meta.url)), { recursive: true });
+      writeFileSync(OUT, lines.join('\n') + '\n');
+    } catch (e) {
+      process.stdout.write(`retry-reporter: cannot write ${OUT}: ${String(e)}\n`);
     }
-    if (out.length > 0) process.stdout.write(out.join('\n') + '\n');
-    const lines = this.retried.map((r) => `passed only on retry: ${r}`);
-    if (lines.length > 0) {
-      try {
-        mkdirSync(fileURLToPath(new URL('../results', import.meta.url)), { recursive: true });
-        writeFileSync(OUT, lines.join('\n') + '\n');
-      } catch (e) {
-        process.stdout.write(`retry-reporter: cannot write ${OUT}: ${String(e)}\n`);
-      }
-    }
+    return { status: 'failed' };
   }
 }

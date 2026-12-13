@@ -19,8 +19,8 @@
 # full runs"). Run by web/tests-runtime/images/Dockerfile as the Playwright
 # image is built, so every build of the runtime harness checks it; a few
 # seconds, no browser, no network. A planted flake, failing its first
-# attempt and passing its retry: the run passes, and the test is listed
-# RETRIED.
+# attempt and passing its retry, fails the run and is named; a test that
+# passes on its first attempt passes and is not named.
 # e2e/tests/lib/retry-reporter.ts is the same file (ci.yml checks).
 # ---------------------------------------------------------------------------
 
@@ -37,10 +37,15 @@ run() {
 }
 
 run 'plant: flake'
-[ "$rc" = 0 ] || no "a flake that passed on retry failed the run (exit $rc)"
-printf '%s\n' "$out" | grep -q '1 flaky' || no "the plant did not pass on its retry"
-printf '%s\n' "$out" | grep -q '^RETRIED: .*plant: flake' || no "the flake is not listed RETRIED"
-grep -q 'passed only on retry: .*plant: flake' results/retried.txt 2>/dev/null || no "results/retried.txt does not list the flake"
+[ "$rc" != 0 ] || no "a test that passed only on its retry passed the run (exit 0)"
+printf '%s\n' "$out" | grep -q '1 flaky' || no "the plant did not pass on its retry (the run failed for another reason)"
+printf '%s\n' "$out" | grep -q '^PASSED ONLY ON RETRY: .*plant: flake' || no "the flake is not named PASSED ONLY ON RETRY"
+grep -q '^PASSED ONLY ON RETRY: .*plant: flake' results/retried.txt 2>/dev/null || no "results/retried.txt does not name the flake"
+
+run 'plant: steady'
+[ "$rc" = 0 ] || no "a test that passed on its first attempt failed the run (exit $rc)"
+printf '%s\n' "$out" | grep -q '^PASSED ONLY ON RETRY:' && no "a test that passed on its first attempt is named PASSED ONLY ON RETRY"
+[ ! -e results/retried.txt ] || no "results/retried.txt written for a run with no retry"
 
 # Nothing of this run may reach a real run's results (the job summary).
 run 'plant: not settled'
@@ -51,5 +56,5 @@ run 'plant: another console error'
 [ "$rc" = 0 ] || no "a console error other than NotSettled failed the test (exit $rc)"
 
 rm -rf results
-[ "$bad" = 0 ] && echo "retry-guard: ok (a flake passes and is listed; NotSettled in a page fails its test)"
+[ "$bad" = 0 ] && echo "retry-guard: ok (a pass only on retry fails the run and is named; a steady pass passes; NotSettled in a page fails its test)"
 exit "$bad"

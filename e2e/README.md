@@ -124,10 +124,10 @@ regression only the soak finds is caught on the trunk, before a release.
 **Retries.** With `CI` set (GitHub Actions sets it), the Playwright suites,
 this one and `web/tests-runtime`, retry a failed test once, so one flake does
 not cost a 25-minute rerun; locally there are no retries. A test that
-passed only on its retry
-([`tests/lib/retry-reporter.ts`](tests/lib/retry-reporter.ts)) is listed at the end of the phase's output (`RETRIED:`
-lines, also in each lane's summary), in `results/retried.txt`, and in the
-job summary with a warning annotation: a flake to look at, not to ignore.
+passed only on its retry fails the run, named at the end of the phase's output
+(`PASSED ONLY ON RETRY:` lines, also in each lane's summary), in
+`results/retried.txt` and in the job summary
+([`tests/lib/retry-reporter.ts`](tests/lib/retry-reporter.ts)).
 
 ## Topology
 

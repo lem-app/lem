@@ -106,11 +106,11 @@ jobs:
           found=0
           for f in "$E2E_OUT"/*/playwright-*/retried.txt; do
             [ -s "$f" ] || continue
-            [ "$found" = 1 ] || { echo "### E2E: retried tests"; echo; } >>"$GITHUB_STEP_SUMMARY"
+            [ "$found" = 1 ] || { echo "### E2E: passed only on retry, the run fails"; echo; } >>"$GITHUB_STEP_SUMMARY"
             found=1
             lane="$(basename "$(dirname "$(dirname "$f")")")"
             sed "s/^/- [$lane] /" "$f" >>"$GITHUB_STEP_SUMMARY"
-            while IFS= read -r l; do echo "::warning title=retried test ($lane)::$l"; done <"$f"
+            while IFS= read -r l; do echo "::error title=passed only on retry ($lane)::$l"; done <"$f"
           done
           [ "$found" = 1 ] || echo "no test needed a retry"
           # A click into a terminal whose keys the dashboard took back
