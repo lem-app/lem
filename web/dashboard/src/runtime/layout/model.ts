@@ -260,28 +260,14 @@ export function checkRule(st: WorkspaceStateV2): number {
     if (r !== 0) return r;
   }
   for (const p of st.panes) if (named.get(p.id) !== 1) return 6;
-  const terminals = new Set<string>();
-  const shares = new Set<string>();
-  for (const p of st.panes) {
-    if (p.kind === 'terminal') {
-      const k = `${p.machine_id}\n${p.ref}`;
-      if (terminals.has(k)) return 7;
-      terminals.add(k);
-    }
-    if (p.share_id !== undefined) {
-      if (shares.has(p.share_id)) return 7;
-      shares.add(p.share_id);
-    }
-  }
-  return 0;
+  return distinctPanes(st.panes) ? 0 : 7;
 }
 
 /**
  * The keys a pane may not share with another pane (rule 7): one
- * terminal shows in one pane; one share in one pane; and, beyond the control
- * plane's rule 7, one shared app in one pane however many shares of it the
- * user holds (by resource, not by share). The
- * user's own apps may be duplicated.
+ * terminal shows in one pane; one share in one pane; one shared app in one
+ * pane however many shares of it the user holds. The user's own apps may be
+ * duplicated.
  */
 export function paneKeys(p: PaneDoc): string[] {
   const keys: string[] = [];
@@ -293,7 +279,7 @@ export function paneKeys(p: PaneDoc): string[] {
   return keys;
 }
 
-/** Whether no two panes share a key (paneKeys): the dashboard's rule 7. */
+/** Whether no two panes share a key (paneKeys): rule 7. */
 export function distinctPanes(panes: readonly PaneDoc[]): boolean {
   const seen = new Set<string>();
   for (const p of panes) {

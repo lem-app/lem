@@ -162,6 +162,21 @@ func TestLegacyAgentRunIsEngineRun(t *testing.T) {
 	}
 }
 
+// `lem engine run` as root exits non-zero before it creates or reads
+// anything in the state directory.
+func TestEngineRefusesToRunAsRoot(t *testing.T) {
+	path := stateHome(t)
+	geteuid = func() int { return 0 }
+	t.Cleanup(func() { geteuid = os.Geteuid })
+	code, _, stderr := lem(t, "engine", "run")
+	if code != 1 || !strings.Contains(stderr, "refusing to run as root") {
+		t.Fatalf("engine run as root: want exit 1 refusing root, got %d %q", code, stderr)
+	}
+	if _, err := os.Lstat(path); !os.IsNotExist(err) {
+		t.Fatalf("engine run as root touched the state directory %s: %v", path, err)
+	}
+}
+
 // identity.key 0644 makes `lem engine run` refuse to start.
 func TestEngineRefusesALooseKey(t *testing.T) {
 	path := stateHome(t)

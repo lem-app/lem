@@ -556,6 +556,7 @@ type fakeCP struct {
 	closeCodes     []int
 	sessions       chan *cpSession
 	mintClock      func() time.Time
+	beforeHelloAck func(*cpSession) // runs after hello is read, before hello_ack is sent
 }
 
 func newFakeCP(t *testing.T, device ed25519.PublicKey) *fakeCP {
@@ -703,8 +704,11 @@ func (cp *fakeCP) handshake(s *cpSession) bool {
 	}
 	cp.mu.Lock()
 	cp.hello = hello
-	proto, skew, epoch := cp.helloAckProto, cp.serverSkew, cp.epoch
+	proto, skew, epoch, beforeAck := cp.helloAckProto, cp.serverSkew, cp.epoch, cp.beforeHelloAck
 	cp.mu.Unlock()
+	if beforeAck != nil {
+		beforeAck(s)
+	}
 	if proto == 0 {
 		proto = 1
 	}

@@ -278,6 +278,30 @@ func TestHeadersPerRole(t *testing.T) {
 	}
 }
 
+// The dashboard's Permissions-Policy is exactly this list. A feature it
+// turns off cannot be given to any frame the dashboard holds, whatever the
+// frame's allow attribute says, so dropping one of these lets every
+// resource frame ask for it.
+func TestDashboardPermissionsPolicyIsExact(t *testing.T) {
+	h := serving(t)
+	want := []string{"camera=()", "microphone=()", "geolocation=()", "usb=()", "serial=()", "hid=()", "payment=()"}
+	for _, path := range []string{"/", "/enroll", "/assets/app-1a2b3c.js"} {
+		got := map[string]bool{}
+		for _, d := range strings.Split(get(t, h, cptest.Host, path, document).h.Get("Permissions-Policy"), ",") {
+			got[strings.TrimSpace(d)] = true
+		}
+		for _, d := range want {
+			if !got[d] {
+				t.Errorf("%s: Permissions-Policy lacks %q", path, d)
+			}
+			delete(got, d)
+		}
+		for d := range got {
+			t.Errorf("%s: Permissions-Policy has %q, want only %q", path, d, want)
+		}
+	}
+}
+
 // Host and label confusion.
 func TestLabelHostRules(t *testing.T) {
 	h := serving(t)
