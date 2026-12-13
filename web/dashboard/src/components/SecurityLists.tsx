@@ -14,8 +14,8 @@
 // Public License for more details.
 
 /**
- * The rows Settings & security and the Security activity dialog both show
- * (ADR-0007 §3.4): sign-ins by their public ID, and machines added or
+ * The rows Settings & security and the Security activity dialog both show:
+ * sign-ins by their public ID, and machines added or
  * re-keyed. Neither has a per-row action: the list shows what is there,
  * and Sign out everywhere or Remove machine is the containment.
  */

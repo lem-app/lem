@@ -14,8 +14,7 @@
 // Public License for more details.
 
 /**
- * An invitation, as the person invited sees it (docs/design/sharing.md
- * §3.4): who shares what with which role, until when, and what accepting
+ * An invitation, as the person invited sees it: who shares what with which role, until when, and what accepting
  * shows the owner; Accept or Decline; Report. Two ways in: the link
  * (/i#<token>: InvitationPage, the token taken from the address before
  * anything else, main.tsx) and an invitation addressed to the user's
@@ -185,7 +184,7 @@ export function InvitationView({
             <Text value={owner} /> and anyone else {app ? 'using this app' : 'on this terminal'} see your name
             and when you&apos;re connected.
             {app && (
-              // The grant needs the app running (ADR-0013 §5.2): one that is
+              // The grant needs the app running: one that is
               // not is given by the owner once it is, never by itself.
               <span className="mt-1 block" data-testid="invite-app-access">
                 You get access straight away if the app is running. Otherwise <Text value={owner} /> gives it

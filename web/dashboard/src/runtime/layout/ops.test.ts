@@ -13,10 +13,10 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The model's edits (ADR-0015 §3.5, §4.7, §4.8) for step 3's controls: each
+// The model's edits for the tiling controls: each
 // does what it says, refuses what the caps refuse, and leaves a document the
 // control plane takes; random sequences of them never reach the refused-write
-// banner (WB-09, WB-12).
+// banner.
 
 import { describe, expect, it } from 'vitest';
 import {
@@ -221,7 +221,7 @@ describe('panes: open, duplicate, split, close, move, swap, resize', () => {
   });
 });
 
-describe('random edit sequences (WB-09)', () => {
+describe('random edit sequences', () => {
   it('[secure] always give a document the control plane takes, already normal', () => {
     for (let seed = 1; seed <= 200; seed++) {
       const r = rng(seed);
@@ -236,7 +236,7 @@ describe('random edit sequences (WB-09)', () => {
   });
 });
 
-describe('step 3: edge drops, swaps by key, even sizes, inserts', () => {
+describe('edge drops, swaps by key, even sizes, inserts', () => {
   it('a pane dropped on an outer edge spans it, 30 % of it, from any workspace', () => {
     const l = normal(row(L(1), L(2)), L(3));
     const left = ok(moveToEdge(l, pid(3), wid(0), 'left'));

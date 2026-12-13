@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The one table (docs/design/admin.md §4.3): headers that sort are buttons
+// The one table: headers that sort are buttons
 // with aria-sort, one sort at a time; wide tables scroll inside their card;
 // numbers right-aligned in tabular figures. Sorting and paging are the
 // server's: the table shows the state and asks for the next one.

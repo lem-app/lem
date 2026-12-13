@@ -14,7 +14,7 @@
 // Public License for more details.
 
 /**
- * /tab/<label> (ADR-0014 §4.2 step 4): the dashboard decides whether a
+ * /tab/<label>: the dashboard decides whether a
  * resource opens in its own tab. A GET with no side effect until Open. The
  * fragment was read and removed before anything ran (main.tsx,
  * lib/own-tab.ts captureTabOpen); signed out, the sign-in page came first
@@ -109,7 +109,7 @@ async function mint(
   if (rec.used || frag.kind !== 'open') return { s: 'used' };
   rec.used = true;
   // Program copy goes only with the owner's own terminal: this browser's
-  // mode for the machine (ADR-0014 §9). A guest's is never sent.
+  // mode for the machine. A guest's is never sent.
   const copy =
     target.shareId === undefined && target.resource.startsWith('trm_')
       ? lem.workspace.copy.mode(target.machineId)
@@ -139,7 +139,7 @@ async function mint(
     return { s: 'failed', message: 'Lem answered an unexpected address.' };
   markOpened(pageStorage());
   // The Workspace's own click from a pane: the pane moves here at this
-  // mint, before the tab connects (watchMoved; ADR-0014 §13).
+  // mint, before the tab connects (watchMoved).
   if (rec.intent === true && rec.move && frag.w !== null) markMoved(pageStorage(), frag.w);
   // Asked again while this page stays (lib/replace.ts); stuck, if never left.
   tabNav.replace(url, stuck);
@@ -433,7 +433,7 @@ function Confirm({ target, onOpen }: { target: Target; onOpen: () => void }) {
   );
 }
 
-/** A guest's role, in the words the guest's bar uses (ADR-0014 §7.1). */
+/** A guest's role, in the words the guest's bar uses. */
 function RoleBadge({ role }: { role: ShareRole }) {
   switch (role) {
     case 'app.user':

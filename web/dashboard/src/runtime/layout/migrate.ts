@@ -14,7 +14,7 @@
 // Public License for more details.
 
 /**
- * Migration of a version-1 document to version 2 (ADR-0015 §4.5): a pure
+ * Migration of a version-1 document to version 2: a pure
  * function of the document, so two devices that migrate one revision write
  * the same version 2, and a device that migrates it again gets it again.
  *

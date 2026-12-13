@@ -17,7 +17,7 @@
  * What the focus guard (runtime/focus-guard.ts) says when it takes the keys
  * back: which pane they went to and whose it is, in names already cleaned
  * and quoted (toastName). It says where the keys went, not who moved them:
- * one frame can push them into another (M-4), and the dashboard cannot tell
+ * one frame can push them into another, and the dashboard cannot tell
  * which did.
  */
 
@@ -66,10 +66,9 @@ function back(had: Named | undefined): string {
   return had === undefined ? '' : ` Click ${toastName(had.label)} to type there again.`;
 }
 
-// The keys line (ADR-0015 §6.2): one line under the tab strip, for a few
+// The keys line: one line under the tab strip, for a few
 // seconds, whenever the keys moved without the user's own act, saying where
-// they are now. Until step 3's workspace strip, the Workspace region holds
-// them (the focus guard's home).
+// they are now. The Workspace region holds them (the focus guard's home).
 
 /** The pane, short: ""shell" on "nas"". */
 const short = (t: Named | undefined): string =>
@@ -80,12 +79,12 @@ export type KeysAt = 'workspace' | 'field';
 
 const AT: Record<KeysAt, string> = { workspace: 'Keys: Workspace.', field: 'Keys: where you were typing.' };
 
-/** The pane with the keys stopped being shown (§6.3 rule 3). */
+/** The pane with the keys stopped being shown. */
 export function keysMovedLine(t: Named | undefined): string {
   return `${AT.workspace} ${short(t)} is no longer shown.`;
 }
 
-/** Pane mode's status (§6.4), in the selected pane's own header, beside its
+/** Pane mode's status, in the selected pane's own header, beside its
  * name (and a share's mark): what Enter does there. null: the empty pane;
  * `framed` false: a pane with nothing to type in yet. */
 export function paneStatus(t: Named | null | undefined, framed: boolean): string {
@@ -101,7 +100,7 @@ export function paneName(t: Named | null | undefined): string {
   return t.guest !== undefined ? pane(t).name : short(t);
 }
 
-/** A frame found with the keys, taken back (§6.2): an app tried; a terminal
+/** A frame found with the keys, taken back: an app tried; a terminal
  * had them moved into it (by another frame: Lem's terminal never takes them). */
 export function keysTriedLine(t: Named | undefined, at: KeysAt): string {
   return t !== undefined && t.ref.kind === 'terminal'

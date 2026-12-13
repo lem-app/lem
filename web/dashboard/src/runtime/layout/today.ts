@@ -15,12 +15,11 @@
 
 /**
  * Today's Workspace view (a tab strip, one pane or two) on the version-2
- * model, until step 3's tiling replaces it (ADR-0015 §13 step 2: no new
- * controls). The model is what is stored and merged; the view is what today's
+ * model. The model is what is stored and merged; the view is what today's
  * controls show and change:
  *
  *   - project: the view of a model. The tabs are every pane, in the
- *     document's order, a share's too (ADR-0015 §8: shared panes are synced;
+ *     document's order, a share's too (shared panes are synced;
  *     `shares` says which pane is through which share, which version 1's tab
  *     cannot). The panes and the layout are this device's current workspace:
  *     one leaf is single, a row split, a column stack, showing its first two
@@ -36,8 +35,8 @@
  *     longer shown get a workspace each after the current one. A tab opened
  *     and not shown gets a workspace too. Then normalise.
  *
- * So a version-1 layout is expressed in version 2 as the migration does it
- * (§4.5): what the two panes show is the first workspace, every other tab
+ * So a version-1 layout is expressed in version 2 as the migration does it:
+ * what the two panes show is the first workspace, every other tab
  * in workspaces of their own.
  */
 
@@ -77,7 +76,7 @@ const sameArrangement = (a: Arrangement, b: Arrangement): boolean =>
   a.layout === b.layout && a.slots[0] === b.slots[0] && (a.layout === 'single' || a.slots[1] === b.slots[1]);
 
 /** The current workspace: `current` by ID, else the one now at `at` (it was
- * closed elsewhere, ADR-0015 §6.3 rule 4), else the first. */
+ * closed elsewhere), else the first. */
 export function currentOf(l: Layout, current: string, at: number): { item: Item; index: number } {
   let index = l.workspaces.findIndex((w) => w.id === current);
   if (index < 0) index = Math.min(Math.max(0, at), l.workspaces.length - 1);

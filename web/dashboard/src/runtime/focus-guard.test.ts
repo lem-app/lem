@@ -13,9 +13,9 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The focus guard (ADR-0015 §6, docs/adr/0015-implementation-notes.md §1).
+// The focus guard.
 // In jsdom a frame's focus() fires no event the guard reads (no window blur
-// for a frame), as a move from frame to frame does in a browser (M-4): what
+// for a frame), as a move from frame to frame does in a browser: what
 // it sees, it sees by its reads every POLL_MS.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -345,7 +345,7 @@ describe('the rule: a frame has the keys only by D’s call', () => {
     ).toEqual(['other']);
   });
 
-  it('[secure] after a strike, Tab to a D element, then a grab: struck again (S1-2)', () => {
+  it('[secure] after a strike, Tab to a D element, then a grab: struck again', () => {
     const w = setup();
     give(w.term);
     grab(w.app);
@@ -397,7 +397,7 @@ describe('the rule: a frame has the keys only by D’s call', () => {
     expect(w.strikes, 'the user’s own leaving is no strike').toEqual([]);
   });
 
-  it('[secure] a frame D does not hold taking the keys is taken back (S3-3)', () => {
+  it('[secure] a frame D does not hold taking the keys is taken back', () => {
     const w = setup();
     const stray = frame('not a tab');
     give(w.term);
@@ -484,7 +484,7 @@ describe('where the keys go back', () => {
     expect(document.activeElement, '[secure] the keys went back to a button').toBe(w.home);
   });
 
-  it('[secure] a field no longer there or not drawn: to the Workspace (S3-1)', () => {
+  it('[secure] a field no longer there or not drawn: to the Workspace', () => {
     const w = setup();
     w.field.focus();
     vi.advanceTimersByTime(POLL_MS);
@@ -598,7 +598,7 @@ describe('strikes', () => {
   });
 });
 
-describe("a terminal's keys message (ADR-0015 §6.6)", () => {
+describe("a terminal's keys message", () => {
   it('[secure] took the keys: armed again only as the frame D gave them to, shown, still named', () => {
     const w = setup();
     give(w.term);
@@ -634,7 +634,7 @@ describe("a terminal's keys message (ADR-0015 §6.6)", () => {
   });
 });
 
-describe('a give to another frame ends the grant (review of f30f65a9, R3-S2-1)', () => {
+describe('a give to another frame ends the grant', () => {
   it('[secure] the user presses the app’s cover, and the app pushes the keys straight back into the terminal before D reads: the terminal is not armed again, and the keys come back to D', () => {
     const w = setup();
     give(w.term);
@@ -651,7 +651,7 @@ describe('a give to another frame ends the grant (review of f30f65a9, R3-S2-1)',
     expect(w.strikes).toEqual([]);
     expect(document.activeElement).toBe(w.term);
     // ...then, read nowhere else since, the keys come back to D: as D sees
-    // it, a give that never landed (R4-S3-2), so the terminal is not named.
+    // it, a give that never landed, so the terminal is not named.
     vi.advanceTimersByTime(LEAVE_MS + POLL_MS);
     expect(document.activeElement, '[secure] the terminal left kept the keys past the give').toBe(w.home);
     expect(w.strikes).toEqual([]);
@@ -676,7 +676,7 @@ describe('a give to another frame ends the grant (review of f30f65a9, R3-S2-1)',
     expect(w.rearms).toEqual([]);
   });
 
-  it('[secure] an app that keeps the keys through the user’s press on another cover loses them at LEAVE_MS, so it has none to hand on at 500 ms; taking them again is struck (reviews of c7cac03d, R4-S2-1, and 48c7f94b, V5-S3-2)', () => {
+  it('[secure] an app that keeps the keys through the user’s press on another cover loses them at LEAVE_MS, so it has none to hand on at 500 ms; taking them again is struck', () => {
     const w = setup();
     give(w.app);
     // Past its own give's late answer (answered).
@@ -710,7 +710,7 @@ describe('a give to another frame ends the grant (review of f30f65a9, R3-S2-1)',
     expect(w.guard.granted).toBe('term');
   });
 
-  it('[secure] an app the keys were taken back from at LEAVE_MS, right after its own give, is not excused by that give’s late answer: taking them again is struck (V5-S3-2)', () => {
+  it('[secure] an app the keys were taken back from at LEAVE_MS, right after its own give, is not excused by that give’s late answer: taking them again is struck', () => {
     const w = setup();
     give(w.app);
     markGiven(w.term, Date.now());
@@ -724,7 +724,7 @@ describe('a give to another frame ends the grant (review of f30f65a9, R3-S2-1)',
     ).toEqual(['app']);
   });
 
-  it('[secure] the keys reaching the frame given them, if only between two reads, end the grace: the frame left that takes them back is struck at once (R4-S2-1)', () => {
+  it('[secure] the keys reaching the frame given them, if only between two reads, end the grace: the frame left that takes them back is struck at once', () => {
     const w = setup();
     give(w.app);
     // Past its own give's late answer (answered).
@@ -742,7 +742,7 @@ describe('a give to another frame ends the grant (review of f30f65a9, R3-S2-1)',
     ).toEqual(['app']);
   });
 
-  it('[secure] the grace is the give’s that ended the grant: a later give to another frame gives the frame left none (R4-S3-1)', () => {
+  it('[secure] the grace is the give’s that ended the grant: a later give to another frame gives the frame left none', () => {
     const w = setup();
     give(w.app);
     // Past its own give's late answer (answered).
@@ -757,7 +757,7 @@ describe('a give to another frame ends the grant (review of f30f65a9, R3-S2-1)',
     expect(document.activeElement, '[secure] a give the app had no part in excused it').toBe(w.home);
   });
 
-  it('[secure] the keys read anywhere else end the grace: in D’s body, then back in the app left within LEAVE_MS, struck (R4-S3-1)', () => {
+  it('[secure] the keys read anywhere else end the grace: in D’s body, then back in the app left within LEAVE_MS, struck', () => {
     const w = setup();
     give(w.app);
     // Past its own give's late answer (answered).
@@ -776,7 +776,7 @@ describe('a give to another frame ends the grant (review of f30f65a9, R3-S2-1)',
     ).toEqual(['app']);
   });
 
-  it('a give that does not land within LEAVE_MS (a slow device) takes the keys back from the frame left, terminal or app, with no strike or note; the give landing later is granted (R4-S3-2, V5-S3-2)', () => {
+  it('a give that does not land within LEAVE_MS (a slow device) takes the keys back from the frame left, terminal or app, with no strike or note; the give landing later is granted', () => {
     const w = setup();
     give(w.term);
     markGiven(w.app, Date.now());
@@ -793,7 +793,7 @@ describe('a give to another frame ends the grant (review of f30f65a9, R3-S2-1)',
     expect(document.activeElement).toBe(w.home);
     expect(w.strikes, 'an app that never let go was struck').toEqual([]);
     // The user's give, still live, made again: the keys go to the pane
-    // pressed, not the Workspace (review of 5164667a, V6-S3-1).
+    // pressed, not the Workspace.
     expect(w.gives).toEqual(['app', 'term']);
     w.term.focus();
     vi.advanceTimersByTime(POLL_MS);
@@ -801,7 +801,7 @@ describe('a give to another frame ends the grant (review of f30f65a9, R3-S2-1)',
     expect(w.strikes).toEqual([]);
   });
 
-  it('the take-back that gives the pressed pane the keys again makes no re-take of the Workspace after it: on Chromium one would undo that give, landing late (V7-S3-1)', () => {
+  it('the take-back that gives the pressed pane the keys again makes no re-take of the Workspace after it: on Chromium one would undo that give, landing late', () => {
     const w = setup();
     give(w.app);
     markGiven(w.term, Date.now());
@@ -830,7 +830,7 @@ describe('a give to another frame ends the grant (review of f30f65a9, R3-S2-1)',
   });
 });
 
-describe('the user going to a field of D’s (review of f30f65a9, R3-S2-2)', () => {
+describe('the user going to a field of D’s', () => {
   it('[secure] the keys moved into a field, or a key typed in one, is told (a held give is dropped); a menu handing the keys back to its button is not', () => {
     const w = setup();
     // A menu's item chosen: the menu hands the keys back to its trigger.
@@ -993,7 +993,7 @@ describe('the reads', () => {
     expect(w.strikes.map((s) => s.frame)).toEqual(['hidden']);
   });
 
-  it('[secure] S3-5: with the window unfocused, no reads unless a frame has the keys, and those slower', () => {
+  it('[secure] with the window unfocused, no reads unless a frame has the keys, and those slower', () => {
     const w = setup();
     w.field.focus();
     focused = false;
@@ -1014,7 +1014,7 @@ describe('the reads', () => {
     expect(document.activeElement, '[secure] a frame took the keys while the window was away').toBe(w.home);
   });
 
-  it('[secure] S3-2: no timer of the guard’s runs after the stop', () => {
+  it('[secure] no timer of the guard’s runs after the stop', () => {
     const w = setup();
     give(w.term);
     const before = vi.getTimerCount();
@@ -1046,7 +1046,7 @@ describe('the reads', () => {
   });
 });
 
-describe('a frame reloaded in a new element (FrameHost reload, #273)', () => {
+describe('a frame reloaded in a new element (FrameHost reload)', () => {
   /** The app's frame replaced by a new element in its place, as FrameHost
    * reload does, and the guard told (swap). */
   function reload(w: World): HTMLIFrameElement {
@@ -1095,7 +1095,7 @@ describe('a frame reloaded in a new element (FrameHost reload, #273)', () => {
   });
 });
 
-describe('the keys back after a modal dialog of D’s (keysBack, #272)', () => {
+describe('the keys back after a modal dialog of D’s (keysBack)', () => {
   it('[secure] gives once the dialog has handed the focus back, to a frame still in the page; not if the user is in a field, nor to a frame gone', () => {
     const w = setup();
     const give = vi.fn();
@@ -1116,7 +1116,7 @@ describe('the keys back after a modal dialog of D’s (keysBack, #272)', () => {
   });
 });
 
-describe('the keys after a change of no act of the user’s (ADR-0015 §6.3 rule 3)', () => {
+describe('the keys after a change of no act of the user’s', () => {
   /** Tab to a D button, then Enter and Space on it: what got through. */
   function pressAfter(w: World): { enter: KeyboardEvent; space: KeyboardEvent; seen: string[] } {
     const seen: string[] = [];
@@ -1184,7 +1184,7 @@ describe('the keys after a change of no act of the user’s (ADR-0015 §6.3 rule
     expect(p.seen).toEqual(['down Enter', 'up Enter', 'down Space', 'up Space']);
   });
 
-  it('[secure] a key held across the change: its repeats press nothing past HUSH_MS until it is released (review of #302, S3-3)', () => {
+  it('[secure] a key held across the change: its repeats press nothing past HUSH_MS until it is released', () => {
     const w = setup();
     give(w.term);
     w.guard.setFrames(
@@ -1207,7 +1207,7 @@ describe('the keys after a change of no act of the user’s (ADR-0015 §6.3 rule
     expect(key('keydown', { key: ' ', code: 'Space', repeat: true }).defaultPrevented).toBe(false);
   });
 
-  it('[secure] a release in the hush still ends a strike’s swallow: the dashboard does not eat keys for seconds (review of #302, S3-1)', () => {
+  it('[secure] a release in the hush still ends a strike’s swallow: the dashboard does not eat keys for seconds', () => {
     const w = setup();
     give(w.other);
     grab(w.app);

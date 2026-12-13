@@ -14,7 +14,7 @@
 // Public License for more details.
 
 /**
- * Pane mode (ADR-0015 §6.4, §6.7): the panes controlled from the keyboard.
+ * Pane mode: the panes controlled from the keyboard.
  * The pure half: which key does what, and when a terminal's `focus_out` is
  * taken. The view (components/workspace/tiling/pane-mode.ts) does the rest.
  *
@@ -30,8 +30,7 @@
 import type { Side } from './layout/ops';
 
 /**
- * How pane mode was entered, and so which keys it binds (§6.4 as amended
- * 2026-12-12, review of #335, S2-1):
+ * How pane mode was entered, and so which keys it binds:
  *
  *   - 'frame', limited: by a terminal's focus_out. A compromised terminal
  *     can forge it at a moment it picks (it sees what is typed), so the
@@ -162,7 +161,7 @@ export function paneKey(e: KeyLike, entry: Entry, workspaces: number): PaneKey {
 }
 
 /**
- * Whether Enter gives the keys now (§6.4 as amended): always in the full
+ * Whether Enter gives the keys now: always in the full
  * set; in limited pane mode to the pane it was entered from, or to one
  * selected at least ENTER_DWELL_MS ago. Else Enter does nothing and pane
  * mode stays.
@@ -180,12 +179,12 @@ export function enterAllowed(c: {
   return c.now - c.selectedAt >= ENTER_DWELL_MS;
 }
 
-/** At most this many focus_out a second from one frame (§6.7). */
+/** At most this many focus_out a second from one frame. */
 export const FOCUS_OUT_MAX = 4;
 export const FOCUS_OUT_WINDOW_MS = 1000;
 
 /**
- * §6.7's rate: at most FOCUS_OUT_MAX focus_out a second per frame. Every
+ * At most FOCUS_OUT_MAX focus_out a second per frame. Every
  * message received counts, taken or not, so a frame cannot spend refusals
  * to make room for a later one.
  */
@@ -228,7 +227,7 @@ export interface FocusOutCheck {
 }
 
 /**
- * Whether a terminal's focus_out is taken (§6.7): only from the frame whose
+ * Whether a terminal's focus_out is taken: only from the frame whose
  * iframe is the dashboard's activeElement while its document has the focus,
  * and that holds the keys by the dashboard's own give, shown, with pane mode
  * free to enter. So a frame gives away only its own keys, and only keys the

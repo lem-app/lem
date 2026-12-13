@@ -14,8 +14,8 @@
 // Public License for more details.
 
 /**
- * A workspace tab's connection (spec §3), in ConnectionDetails, shared with
- * an own tab's bar (ADR-0014 §7). The dialog closes when its tab does.
+ * A workspace tab's connection, in ConnectionDetails, shared with
+ * an own tab's bar. The dialog closes when its tab does.
  */
 
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
@@ -34,8 +34,8 @@ export function ConnectionDialog({ request, close }: DialogProps<'connection'>) 
     if (tab === undefined) close();
   }, [tab, close]);
   // Opened from a pane whose frame had the keys by D's give: they go back to
-  // it, by D's give, once the dialog has closed (ADR-0015 §6), unless it was
-  // struck meanwhile (an app grabbing while the dialog was open: V5-S3-1).
+  // it, by D's give, once the dialog has closed, unless it was
+  // struck meanwhile (an app grabbing while the dialog was open).
   const mark = request.keys?.struck ?? null;
   const id = request.tabId;
   const done = useCallback(() => {

@@ -14,7 +14,7 @@
 // Public License for more details.
 
 /**
- * Where each pane goes, from its workspace's tree (ADR-0015 §5.1): every
+ * Where each pane goes, from its workspace's tree: every
  * frame slot stays a child of one flat container, in the order its pane was
  * made, and is only placed. Nothing here moves an element: a moved iframe
  * reloads, and drops its connection.

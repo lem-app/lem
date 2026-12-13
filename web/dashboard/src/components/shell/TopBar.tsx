@@ -14,7 +14,7 @@
 // Public License for more details.
 
 /**
- * The top bar, the page's only <header> (spec §2 "Shell"): the breadcrumb,
+ * The top bar, the page's only <header>: the breadcrumb,
  * Search (⌘K / Ctrl+K) and Create. Below md it also carries the logo and
  * the account menu (the sidebar is not shown there; Activity is in it), and the main navigation as a strip that scrolls sideways. A staging
  * deployment says "Staging" after the breadcrumb.

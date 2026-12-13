@@ -14,7 +14,7 @@
 // Public License for more details.
 
 /**
- * The tiling (ADR-0015 §5): the current workspace's panes, placed from its
+ * The tiling: the current workspace's panes, placed from its
  * tree (runtime/layout/tile.ts) in one container.
  *
  * One container holds, in this order: the headers (tree order), every tab's
@@ -23,7 +23,7 @@
  * cards and the empty pane, the dividers, and while a drag is under way the
  * cover and the outline of where the pane lands.
  *
- * Pointer (§5.2). Every drag (a header, a divider, the empty pane's list, the
+ * Pointer. Every drag (a header, a divider, the empty pane's list, the
  * workspace list) has all three parts of the cover: pointer capture on its
  * handle (tiling/drag.ts capture), the cover over everything from its first
  * move (coverUp), and no slot taking the pointer from the press on
@@ -32,7 +32,7 @@
  * SETTLE_MS have passed. The document from another device waits for the drag
  * (hold 'drag').
  *
- * Dividers resize live (§5.2 as amended at step 3): the panes follow the
+ * Dividers resize live: the panes follow the
  * pointer, while each terminal's frame keeps the size it had (held) until
  * the pointer rests REST_MS or is released, so its engine is told once per
  * rest, not at every step.
@@ -96,11 +96,11 @@ import { useViewPrefs } from './tiling/view-prefs';
 import { paneName, paneStatus } from './keys';
 import { workspaceLabel } from './WorkspaceList';
 
-/** How long after the last change and the last press no slot takes the pointer (§5.2). */
+/** How long after the last change and the last press no slot takes the pointer. */
 export const SETTLE_MS = 300;
 /** How long the pointer rests on a moving divider before the terminals follow. */
 export const REST_MS = 250;
-/** How long after the last arrow key on a divider its sizes are kept (§5.2). */
+/** How long after the last arrow key on a divider its sizes are kept. */
 export const KEY_COMMIT_MS = 300;
 
 const px = (r: Rect): CSSProperties => ({ left: r.x, top: r.y, width: r.w, height: r.h });
@@ -245,7 +245,7 @@ export function Tiling({
   const focusStyle = prefs.focus && !narrow;
   const compact = prefs.style === 'compact' || focusStyle;
   const gap = narrow ? 0 : compact ? 4 : 8;
-  // §5.2: the divider takes the pointer 8 px wide on a fine pointer, 24 on a
+  // The divider takes the pointer 8 px wide on a fine pointer, 24 on a
   // coarse one, whatever its visible gap.
   const hit = coarse ? 24 : 8;
   const headDefault = compact ? 24 : 32;
@@ -279,7 +279,7 @@ export function Tiling({
           ? { tiles: [soloTile(tiles.selected, all)], dividers: [] as Divider[] }
           : tile(root, all, gap, hit, FIT);
   const shownTiles = visible ? laid.tiles : [];
-  // Pane mode (§6.4): the keys are the dashboard's; the selected pane is
+  // Pane mode: the keys are the dashboard's; the selected pane is
   // the one Enter gives them to.
   const paneMode = usePaneMode({
     workspace,
@@ -304,7 +304,7 @@ export function Tiling({
       level: paneMode.entry === 'd' ? ('full' as const) : ('limited' as const),
     };
   })();
-  // The ring follows the keys' holder (§6.2), never the selection: in pane
+  // The ring follows the keys' holder, never the selection: in pane
   // mode the keys are the dashboard's, so no pane has it. The pane with the
   // keys is told apart only among others shown; alone (a phone, one pane)
   // it is drawn as any pane. The selection has its own, quieter mark.
@@ -335,7 +335,7 @@ export function Tiling({
   const latest = useRef({ shownTiles, frameRect, all, model, slots, keys, gap, one });
   latest.current = { shownTiles, frameRect, all, model, slots, keys, gap, one };
 
-  // The settle (§5.2): any change of a shown slot's rectangle, whatever its
+  // The settle: any change of a shown slot's rectangle, whatever its
   // cause, takes the pointer from every slot until no press is down and
   // SETTLE_MS have passed.
   const sig = shownTiles
@@ -392,13 +392,13 @@ export function Tiling({
     closeMenus();
   }, [headsAt, tiles.current.id]);
 
-  // The cover's parts that are the view's (§5.2): the cover, from a drag's
+  // The cover's parts that are the view's: the cover, from a drag's
   // first move; no slot taking the pointer, from its press and through the settle.
   const coverUp = dragNow === 'move';
   const slotsOff = dragNow !== null || settling;
   // And the headers through the settle: a press on a header gives its pane
   // the keys, and one that a change moved under the pointer is not the one
-  // the user meant (review of #305, S2-1).
+  // the user meant.
   const headOff = settling;
 
   // The gesture under way from this view: given up if the view goes.
@@ -420,7 +420,7 @@ export function Tiling({
 
   /** A drag's first move: the cover goes up, and the keys come to the
    * Workspace, so Escape (which ends a drag) is the dashboard's and never
-   * reaches a frame (the implementer's reading of §5.2). Returns the tab
+   * reaches a frame. Returns the tab
    * that had them, given them back by dragEnds. */
   const dragStarts = (): Had => {
     const had = { tab: latest.current.keys, mark: workspace.autoMark };
@@ -497,8 +497,7 @@ export function Tiling({
     const now = stepping ? slide.weights : d.weights;
     const weights = keyWeights({ index: d.index, weights: now, sizes: d.sizes, mins: d.mins }, k);
     // The terminals keep their size while the keys step, and take the new
-    // one when it is committed: one engine resize, not one a press (review
-    // of #305, S3-4).
+    // one when it is committed: one engine resize, not one a press.
     if (!stepping) setHeld(sizesNow());
     setSlide({ div: d, weights });
     window.clearTimeout(keyTimer.current);
@@ -623,7 +622,7 @@ export function Tiling({
       canSplit: canSplitTo,
       // Split and Zoom take no press within a menu's settle: a double
       // click's second on an item lying over this header (no layout action
-      // is bound to a double click, §5.2).
+      // is bound to a double click).
       split: (side) => {
         if (tab !== null && menusSettled() && canSplitTo(side)) workspace.splitPane(tab.id, side);
       },
@@ -797,7 +796,7 @@ export function Tiling({
                 style={px(bodyRect(t))}
                 compact={compact}
                 onDrag={(e, machine, item) => {
-                  // A press within a menu's settle or the layout's (§5.2): a
+                  // A press within a menu's settle or the layout's: a
                   // double click's second on a menu item over this list, or
                   // an entry a change just moved here. It would open the
                   // resource and give it the keys.
@@ -868,7 +867,7 @@ export function Tiling({
         )}
         {coverUp && (
           // The cover: from the first move to the end of any drag the pointer
-          // is the dashboard's, over every frame (§5.2).
+          // is the dashboard's, over every frame.
           <div
             className={cn(
               'fixed inset-0 z-50',

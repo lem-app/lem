@@ -16,8 +16,8 @@
 /**
  * Test fixtures for the workspaces model (runtime/layout): IDs of the forms
  * the wire takes, and seeded generators for the property tests: valid
- * layouts, random edits, and states the schema accepts but §4.3 need not
- * (what a hostile or buggy writer could store).
+ * layouts, random edits, and states the schema accepts but the control
+ * plane's checks need not (what a hostile or buggy writer could store).
  */
 
 import { readFileSync } from 'node:fs';
@@ -181,11 +181,12 @@ export function randomLayout(r: R, start = 0): Layout {
 }
 
 /**
- * A state the schema takes, built to break §4.3 every way: cells on any
- * workspace in any order, parents anywhere, splits with panes, leaves of
- * no pane, panes twice, IDs repeated, weights anywhere in range.
+ * A state the schema takes, built to break the control plane's checks
+ * every way: cells on any workspace in any order, parents anywhere, splits
+ * with panes, leaves of no pane, panes twice, IDs repeated, weights anywhere
+ * in range.
  *
- * deep (review of #298, S3-7): trees as deep and as wide as the schema lets
+ * deep: trees as deep and as wide as the schema lets
  * a workspace's 15 cell positions make them. Each workspace's cells in a
  * run, mostly in pre-order; a cell's parent most often the latest split
  * (chains), else any earlier split, now and then any earlier cell or none.
@@ -258,7 +259,7 @@ function deepCells(r: R, np: number): WorkspaceCellDoc[] {
   return cells;
 }
 
-/** A random edit of `l`, as step 3's controls could make it; ids from `n`. */
+/** A random edit of `l`, as the tiling's controls could make it; ids from `n`. */
 export function randomEdit(r: R, l: Layout, n: { next: number }): Layout {
   const ws = r.pick(l.workspaces);
   const panes = l.panes.map((p) => p.id);

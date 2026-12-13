@@ -14,8 +14,8 @@
 // Public License for more details.
 
 /**
- * ADR-0013 §7.1: when an app shared with the user ends, the dashboard
- * clears that one origin as sign-out does (ADR-0003 §9.4), once no tab
+ * When an app shared with the user ends, the dashboard
+ * clears that one origin as sign-out does, once no tab
  * frames it. Tidiness, not a control: the guest's browser is his.
  *
  * The guest's frame of a shared app is on his own label (core over the

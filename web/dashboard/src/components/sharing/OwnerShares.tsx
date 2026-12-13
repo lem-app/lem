@@ -16,7 +16,7 @@
 /**
  * The owner's side of a share: one share as a row (who, role, state, and
  * what can be done with it), and the confirmation that gives an account
- * that accepted access (sharing-api.md §4.3).
+ * that accepted access.
  *
  * Confirming always needs a recent sign-in: the control plane answers
  * reauth_required, and the panel then goes to the step-up at once, its
@@ -92,7 +92,7 @@ export function appsOutdatedText(alias: string, engineVersion: string | undefine
 }
 
 /**
- * Continue sharing (ADR-0013 §5.2, §11): the owner lets the guests of a
+ * Continue sharing: the owner lets the guests of a
  * held app use the program that serves its port now. It widens access, so
  * it needs a recent sign-in: on reauth_required the page goes to the
  * step-up at once, its return path naming the share (?repin=), and coming
@@ -721,7 +721,7 @@ function ConfirmFailure({
       );
     case 'offline':
       // An app is given only while it runs: the engine pins the program
-      // that serves its port then (ADR-0013 §5.2).
+      // that serves its port then.
       return app ? (
         <Alert variant="warning" data-testid="confirm-unavailable">
           Couldn&apos;t finish. <Text value={alias} /> is offline, or the app isn&apos;t running. Start the
@@ -746,7 +746,7 @@ function ConfirmFailure({
 
 /** "alpha runs an older Lem Engine that can't share terminals. Update it on
  * alpha, then …:" with the command to copy. For an app, with the versions
- * when the engine's is known (ADR-0013 §10.1): "alpha runs Lem Engine
+ * when the engine's is known: "alpha runs Lem Engine
  * v0.1.8. Sharing apps needs v0.1.9 or later." */
 export function EngineOutdated({
   alias,

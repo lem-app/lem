@@ -57,8 +57,8 @@ function ClickOnCommit({ shown, run }: { shown: string; run: () => void }) {
   return <Armed shown={shown} run={run} />;
 }
 
-describe('arming (ADR-0003 §7, ADR-0014 §6)', () => {
-  it('[secure] new content disarms in the commit that shows it: no click lands before the wait (S3-1)', () => {
+describe('arming', () => {
+  it('[secure] new content disarms in the commit that shows it: no click lands before the wait', () => {
     const run = vi.fn();
     const { rerender } = render(<ClickOnCommit shown="Alice's grafana" run={run} />);
     act(() => vi.advanceTimersByTime(ARM_MS));
@@ -94,7 +94,7 @@ describe('arming (ADR-0003 §7, ADR-0014 §6)', () => {
     expect(screen.getByRole('button', { name: 'Open' })).toBe(b());
   });
 
-  it('[secure] a refused press resizes no button: both labels stay in its one grid cell, the unused one invisible and unnamed (S2-A)', () => {
+  it('[secure] a refused press resizes no button: both labels stay in its one grid cell, the unused one invisible and unnamed', () => {
     render(<Said run={vi.fn()} />);
     const b = () => screen.getByRole('button');
     const cells = () => Array.from(b().querySelectorAll<HTMLElement>('.inline-grid > span'));
@@ -122,7 +122,7 @@ describe('arming (ADR-0003 §7, ADR-0014 §6)', () => {
     check('Open', NOT_READY);
   });
 
-  it('[secure] a refusal restarts the wait: a relabelled button is not armed until ARM_MS after it (S2-A)', () => {
+  it('[secure] a refusal restarts the wait: a relabelled button is not armed until ARM_MS after it', () => {
     const run = vi.fn();
     render(<Said run={run} />);
     const b = () => screen.getByRole('button');

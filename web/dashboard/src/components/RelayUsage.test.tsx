@@ -40,7 +40,7 @@ function renderWith(relayUsage: () => Promise<RelayUsageResponse | null>) {
 
 afterEach(cleanup);
 
-describe('the relay allowance lines (ADR-0006 Appendix C, ADR-0015 §8.4)', () => {
+describe('the relay allowance lines', () => {
   it('says what was used of each pool, by name', () => {
     expect(relayUsageText('own', { used: 3_250_000_000, allowance: 20_000_000_000 }, DEC1)).toEqual({
       text: 'Your machines: 3.2 of 20 GB',

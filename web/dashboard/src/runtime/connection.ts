@@ -14,8 +14,8 @@
 // Public License for more details.
 
 /**
- * One resource's connection, driven by the dashboard (ADR-0002 §9,
- * ADR-0003 §5). The dashboard decides; the frame only executes:
+ * One resource's connection, driven by the dashboard. The dashboard
+ * decides; the frame only executes:
  *
  *   1. frame ready (build checked; reloaded once on a mismatch), then init
  *   2. prepare; the frame's fp is accepted only while awaited, and one
@@ -38,7 +38,7 @@
  *      revoked. A frame's own state message never causes a reconnect.
  *   9. signaling lost (a CP restart, a network blip): the frame stays up,
  *      since the data channel is peer to peer and the host keeps it until
- *      its lease lapses (ADR-0002 §10, notes L32, N.12). No CP, restarted or
+ *      its lease lapses. No CP, restarted or
  *      not, extends it again: its lease is tied to the socket that opened
  *      it, and a new socket cannot adopt it. So the machine list is checked
  *      until signaling is open again and the machine online; then the
@@ -51,7 +51,7 @@
  *  10. a relay-only reconnect (8, 9, or the user's) refused with
  *      connection.error is tried once more after RELAY_RETRY_MS, spending
  *      nothing: the relay's quota can still count the old connection's
- *      allocations for a second (ADR-0006 §3.6). connection.error comes
+ *      allocations for a second. connection.error comes
  *      from the host, or from the CP itself when the machine is not
  *      connected (`rejected`); a refusal that is permanent is tried once
  *      too, and fails about RELAY_RETRY_MS later. Never a frame's message.
@@ -60,20 +60,20 @@
  *  11. an 'auto' attempt its host has not reported established within
  *      AUTO_FALLBACK_MS is replaced, once, by a relay-only one, when the
  *      CP handed out a relay: on 'auto' the host has no relay of its own
- *      (ADR-0006 §3.6), so a host whose UDP does not reach the relay is
+ *      so a host whose UDP does not reach the relay is
  *      reached only that way (the v0.1.0 field report: a VM behind NAT).
  *      It spends no reconnect. Later automatic reconnects (8, 9) of the
  *      connection go relay-only at once; the user's own reconnect tries
  *      'auto' again. Only the dashboard's timer and the CP's
  *      connection.established decide; a frame's state never does.
- *  12. the relay allowance (ADR-0006 Appendix C.7): when the CP hands out
+ *  12. the relay allowance: when the CP hands out
  *      no relay because the user's monthly allowance is used up, or the
  *      relay meter is not reporting, the permit says so (relay) and the
  *      connection is direct only, which its detail says (RELAY_NOTE); a
  *      relay-only one is refused (relay_exhausted, or unavailable, which
  *      waits as in 9). Without a relay, 11 does not fall back.
  *  13. a guest's view (a "Can view" permit: offerMode puts mode "view" on
- *      the frame's offer, ADR-0010 §16 item 19). The frame's view_size and
+ *      the frame's offer). The frame's view_size and
  *      stream_end are taken for this attempt's cid alone: the size is two
  *      numbers for the tab's header, and sends nothing; the end is the tab's
  *      end state, in the dashboard's own words, and ends the attempt
@@ -86,7 +86,7 @@
  *      next permit request (replaces): the CP stops counting it before it
  *      counts that request, so a guest's own two connections are not used
  *      up by one the page gave up, which its host would otherwise hold
- *      until its handshake timed out (the field report of 2026-12-08).
+ *      until its handshake timed out.
  *  15. an app's frame says whether its content frame has shown a document
  *      (content: loading, loaded, failed). Display only: the pane's hint
  *      and its Reload, which is the user's (reloadFrame: the frame loaded
@@ -101,7 +101,7 @@
  *      connection.error stays one uniform code, and a refusal before an
  *      offer reads as it always did. Display only (app script can forge
  *      the frame's candidates): nothing is retried or sent for it.
- *  17. an ICE restart (ADR-0017): an established connection whose path may
+ *  17. an ICE restart: an established connection whose path may
  *      be gone is taken back on the same peer connection (the same DTLS
  *      and SCTP associations, so the terminal's bytes in flight either way
  *      are carried once a path is back), instead of a new connection. D
@@ -109,8 +109,8 @@
  *      engine's word, never on the frame's: (a) its signaling socket
  *      reopened after a close, (b) `online` fired, (c) the host said the
  *      connection's ICE went disconnected (connection.disconnected). (b)
- *      asks on the socket the page has, which is the connection's own (R4
- *      takes it without a probe); a refusal, or no answer within
+ *      asks on the socket the page has, which is the connection's own (the
+ *      CP takes it without a probe); a refusal, or no answer within
  *      RESTART_ACCEPT_MS, changes nothing: no reconnect, nothing counted,
  *      so against an engine that cannot restart (v0.1.10) `online` is what
  *      it was. The page cannot tell an engine's versions; the CP's refusal
@@ -124,8 +124,8 @@
  *      RESTART_TIMEOUT_MS of connection.restarting. One in flight, one per
  *      RESTART_EVERY_MS, at most RESTARTS_MAX in RESTARTS_WINDOW_MS. The
  *      host's new offer passes 5 again (HP over this permit) and its fp_H
- *      must be the first offer's (R1); the frame's answer must carry fp_b
- *      (R2); ICE is counted again from each restart. Anything else, a
+ *      must be the first offer's; the frame's answer must carry fp_b;
+ *      ICE is counted again from each restart. Anything else, a
  *      refusal (connection.error, the same for an engine below the
  *      restart's version) or a deadline missed ends the attempt and falls
  *      back to the full reconnect of 8/9, within the cap, naming the cid in
@@ -167,7 +167,7 @@ export const MAX_ICE = 100;
 const FP_TIMEOUT_MS = 10_000;
 const READY_TIMEOUT_MS = 15_000;
 /** Signaling lost: how long a connection waits for it and its machine (the
- * lease, ADR-0002 §10: its host has ended it by then), and the checks of
+ * lease: its host has ended it by then), and the checks of
  * the machine list meanwhile: 1 s doubling to 8 s, ±20 %, and at once when
  * a socket opens. */
 export const LOST_MAX_MS = 300_000;
@@ -183,14 +183,14 @@ export const OPEN_JITTER_MS = 2_000;
 const SHARE_MS = 1_000;
 /** The signaling close that ends the session (wire catalogue). */
 const SESSION_ENDED = 4001;
-/** 17. The restart's deadlines (ADR-0017 §2): 12 + 4 + 10 s is inside the
+/** 17. The restart's deadlines: 12 + 4 + 10 s is inside the
  * host's ICE failure (about 30 s), at which it ends the connection, and
  * Firefox's DTLS close (about 25 s). */
 export const RESTART_START_MS = 12_000;
 export const RESTART_ACCEPT_MS = 4_000;
 export const RESTART_TIMEOUT_MS = 10_000;
 /** 17. At most one restart a connection in this long, and RESTARTS_MAX in
- * RESTARTS_WINDOW_MS (the CP's budget, ADR-0017 R9). */
+ * RESTARTS_WINDOW_MS (the CP's budget). */
 export const RESTART_EVERY_MS = 5_000;
 export const RESTARTS_MAX = 6;
 export const RESTARTS_WINDOW_MS = 300_000;
@@ -215,7 +215,7 @@ export interface ConnSnapshot {
   reconnectsLeft: number;
   detail: string;
   /** Refused until the user signs in again (a guest's Can type needs a
-   * sign-in within 12 hours, sharing-api.md §5): the tab offers it. */
+   * sign-in within 12 hours): the tab offers it. */
   reauth?: true;
   /** The stream watches only (a guest's Can view): no input reaches the
    * terminal, and the tab says so. Absent: it takes input. */
@@ -242,12 +242,12 @@ export interface ConnSnapshot {
 
 /**
  * What the frame is told of a connection's stream mode, on its offer (the
- * message that opens the connection, after the permit; ADR-0010 §16 item
- * 19): {mode: 'view'} for a guest's view permit, nothing for one that
- * controls (the frame's default), and null for a permit not to be used: a
- * guest's that does not say. The owner's own connections always control,
- * whatever a permit says. An app has no mode, a guest's included (Can use,
- * ADR-0013 §10.1): a guest's app permit that names one is not used.
+ * message that opens the connection, after the permit): {mode: 'view'}
+ * for a guest's view permit, nothing for one that controls (the frame's
+ * default), and null for a permit not to be used: a guest's that does not
+ * say. The owner's own connections always control, whatever a permit says.
+ * An app has no mode, a guest's included (Can use): a guest's app permit
+ * that names one is not used.
  */
 export function offerMode(
   guest: boolean,
@@ -269,7 +269,7 @@ const isCells = (n: unknown): n is number =>
 /** What a connection asks of the control plane: a permit (3), and, while
  * signaling is lost (9), the machine list or a guest's share presence. The
  * dashboard's API on cp_origin; in a tab shell, its tab session's
- * (tab/session.ts, ADR-0014 §5.2). */
+ * (tab/session.ts). */
 export type ConnectionApi = Pick<Api, 'createConnection' | 'machines' | 'sharedPresence'>;
 
 export interface ConnectionDeps {
@@ -294,10 +294,10 @@ export interface ConnectionDeps {
    * names the share (a guest permit), program copy is Off, and while
    * signaling is lost the share's presence, not the machine list, says
    * whether to wait. An app's init names this page's user, as every frame
-   * does: the guest's own label (ADR-0013 §7.1). */
+   * does: the guest's own label. */
   guest?: { shareId: string };
   /** An app's first path and query, which only a tab shell gives, after
-   * its interstitial's click (init.path, ADR-0014 §3.2, §6): the first
+   * its interstitial's click (init.path): the first
    * connection's init only. Absent: the front page. */
   path?: string;
 }
@@ -307,7 +307,7 @@ export interface ConnectionDeps {
 export const VIEW_TEXT = {
   refused: "This terminal can't be viewed yet.",
   /** Why: an engine from before sharing, or a session from before it
-   * (ADR-0010 §16 item 19), as lib/engine-features.ts says it elsewhere. */
+   * as lib/engine-features.ts says it elsewhere. */
   refusedWhy: 'Its machine needs a newer Lem Engine.',
   ended: 'The view ended.',
 } as const;
@@ -324,7 +324,7 @@ export const GUEST_TEXT = {
 
 type GuestWords = Record<keyof typeof GUEST_TEXT, string>;
 
-/** The same, for an app shared with the user (ADR-0013). No sign-in is
+/** The same, for an app shared with the user. No sign-in is
  * asked of an app's guest; a permit that names a mode is not used. Its
  * not_found is uniform: no longer shared, or the owner's engine session
  * below version 4, or app sharing off; so "may". */
@@ -433,8 +433,7 @@ function noPath(a: Attempt): boolean {
  * tried once more, spending nothing: coturn counts a closed allocation off
  * about a second after its zero-lifetime Refresh, so the reconnect after a
  * CP restart can be refused (486) while the old connection's allocations
- * are still counted, and then the host's ICE finds no relay pair
- * (ADR-0006 §3.6, H2). */
+ * are still counted, and then the host's ICE finds no relay pair. */
 export const RELAY_RETRY_MS = 2_000;
 
 /** 11. How long an 'auto' attempt has to be established before the relay
@@ -445,7 +444,7 @@ export const RELAY_RETRY_MS = 2_000;
 export const AUTO_FALLBACK_MS = 15_000;
 
 /** 12. What a connection says when the CP handed out no relay. The
- * allowance used up is the connection's pool's (ADR-0015 §8.4): a guest
+ * allowance used up is the connection's pool's: a guest
  * connection's is the shared one, the user's own the other. */
 export const RELAY_NOTE = {
   exhausted: 'Direct only: relay allowance for your machines used up.',
@@ -476,7 +475,7 @@ export class ResourceConnection {
   private prepared: Promise<string> | null = null;
   private initPosted = false;
   /** A tab shell's path (ConnectionDeps.path), taken by the first init
-   * only: no later init, however it comes, carries it (PR #252 S3-3). */
+   * only: no later init, however it comes, carries it. */
   private path: string | undefined;
   private attempt: Attempt | null = null;
   private generation = 0;
@@ -638,7 +637,7 @@ export class ResourceConnection {
       this.d.host.mount(parent);
       build = await first;
       if (build !== this.d.build && !this.reloaded) {
-        // On a build mismatch the frame is reloaded once (ADR-0003 §5).
+        // On a build mismatch the frame is reloaded once.
         this.reloaded = true;
         this.ready = false;
         const second = this.waitReady();
@@ -817,7 +816,7 @@ export class ResourceConnection {
       }
       const l = this.lost;
       if (recovery && l !== null && e instanceof ProblemError && WAIT_AGAIN.has(e.problem.code)) {
-        // S1: a burst of reconnects after a restart, or an engine not yet
+        // A burst of reconnects after a restart, or an engine not yet
         // routable: the reconnect is not spent, and the wait goes on.
         this.d.limiter.refund(id);
         l.busy = false;
@@ -1057,7 +1056,7 @@ export class ResourceConnection {
       }
       case 'connection.offer': {
         if (r.phase !== 'restarting' || r.offerSent) return true;
-        // R1: HP again, over this permit, and the first offer's fp_H.
+        // HP again, over this permit, and the first offer's fp_H.
         let same = false;
         try {
           await verifyOffer(this.offerCheck(a, m.hp, m.sdp));
@@ -1110,7 +1109,7 @@ export class ResourceConnection {
     }
   }
 
-  /** 5 and R1: what an offer of attempt a is checked against. */
+  /** 5 and 17: what an offer of attempt a is checked against. */
   private offerCheck(a: Attempt, proof: string, offerSdp: string) {
     return {
       cpOrigin: this.d.cpOrigin,
@@ -1124,7 +1123,7 @@ export class ResourceConnection {
     };
   }
 
-  /** R2: the frame's answer to the restart's offer, once, and only with the
+  /** The frame's answer to the restart's offer, once, and only with the
    * certificate the permit names (fp_b), as on the first round (6). */
   private restartAnswer(a: Attempt, r: Restart, sdp: string): void {
     if (r.phase !== 'restarting' || !r.offerSent || r.answered) return;
@@ -1316,7 +1315,7 @@ export class ResourceConnection {
       return;
     }
     if (this.d.limiter.left(this.d.resource.ref.id) === 0) {
-      // M1: over the cap there is no reconnect, but the checks go on: the
+      // Over the cap there is no reconnect, but the checks go on: the
       // connection still ends at the first one that finds the session or
       // the machine gone, and with the lease at the latest.
       this.set({ detail: 'Signaling lost; over the reconnect limit, this connection ends with its lease.' });
@@ -1360,7 +1359,7 @@ export class ResourceConnection {
         this.readyWaiter = null;
         return;
       case 'fp':
-        // Only while awaited, after D's own decision (ADR-0003 §5).
+        // Only while awaited, after D's own decision.
         this.fpWaiter?.(m.fp_b);
         return;
       case 'answer': {
@@ -1460,7 +1459,7 @@ export class ResourceConnection {
         return;
       }
       case 'view_size': {
-        // Display only (ADR-0010 §16 item 19): two numbers for the tab's
+        // Display only: two numbers for the tab's
         // header, from this attempt's view frame. Nothing is sent, asked or
         // reconnected for it.
         const a = this.attempt;
@@ -1532,7 +1531,7 @@ export class ResourceConnection {
    * message calls this. The frame comes back in a new element (FrameHost
    * reload), so the `ready` awaited is the new document's: the outgoing one's
    * fails the source check. An app's own tab comes back at its root: the
-   * first path goes with the first init only (ADR-0014 §3.2).
+   * first path goes with the first init only.
    */
   async reloadFrame(): Promise<void> {
     // Not before init, nor while a prepare is awaited (2): its fp belongs to

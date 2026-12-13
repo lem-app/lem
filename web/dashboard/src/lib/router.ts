@@ -20,8 +20,8 @@ export type Route =
   | { name: 'home' }
   | { name: 'apps' }
   | { name: 'terminals' }
-  /** The workspace; `plural`: at /workspaces, the view's path (ADR-0015
-   * §3.5), where /workspace redirects. */
+  /** The workspace; `plural`: at /workspaces, the view's path,
+   * where /workspace redirects. */
   | { name: 'workspace'; plural?: true }
   | { name: 'machines' }
   | { name: 'machine'; machineId: string }
@@ -31,8 +31,8 @@ export type Route =
   | { name: 'shared' }
   /** An invitation's link (/i#<token>; the token never reaches a server). */
   | { name: 'invitation' }
-  /** A resource opened in its own tab: the shell's bounce (ADR-0014 §4.2
-   * step 4). The label is checked by the page, not here. */
+  /** A resource opened in its own tab: the shell's bounce. The
+   * label is checked by the page, not here. */
   | { name: 'tab'; label: string }
   | { name: 'not-found' };
 
@@ -66,7 +66,7 @@ export function parseRoute(path: string): Route {
   return { name: 'not-found' };
 }
 
-/** The Workspaces view's path (ADR-0015 §3.5), where /workspace redirects. */
+/** The Workspaces view's path, where /workspace redirects. */
 export const WORKSPACES_PATH = '/workspaces';
 
 /** Puts the address bar on the view's path, in place (no history entry):

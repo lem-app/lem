@@ -14,7 +14,7 @@
 // Public License for more details.
 
 /**
- * A terminal or an app as a card (docs/design/dashboard-workspace.md §2):
+ * A terminal or an app as a card:
  * icon, name, "<machine> · Web app" or "· Terminal", its state, and the
  * open action, a button named "Open <label>" (app) or "Resume <label>"
  * (terminal) whose hit area covers the card. "More: <label>" opens the

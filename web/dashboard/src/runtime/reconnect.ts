@@ -14,7 +14,7 @@
 // Public License for more details.
 
 /**
- * The reconnect cap (ADR-0002 N-30, ADR-0003 §5): at most 3 reconnects per
+ * The reconnect cap: at most 3 reconnects per
  * resource per 5 minutes, enforced here, in the dashboard, which is the only
  * party that decides to connect. The first connection is not a reconnect.
  */

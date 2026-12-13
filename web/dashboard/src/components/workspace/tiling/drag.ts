@@ -14,7 +14,7 @@
 // Public License for more details.
 
 /**
- * The pointer's part of a drag (ADR-0015 §5.2), shared by every handle: the
+ * The pointer's part of a drag, shared by every handle: the
  * panes' headers and dividers, the empty pane's list, the workspace list.
  *
  *   - capture: pointer capture on the handle, the first of the cover's three
@@ -27,7 +27,7 @@
 
 import { useSyncExternalStore } from 'react';
 
-/** Pointer capture on a drag's handle (§5.2, M-5). Marks the handle while
+/** Pointer capture on a drag's handle. Marks the handle while
  * it holds the capture (data-captured), for the cover's tests. */
 export function capture(el: Element, pointerId: number): void {
   try {
@@ -98,7 +98,7 @@ export interface Gesture {
 }
 
 /** Whether a press may start a gesture: the primary pointer's main button.
- * A second finger starts nothing (review of #305, S3-3). */
+ * A second finger starts nothing. */
 export function startsGesture(handlePress: { button: number; isPrimary: boolean }): boolean {
   return handlePress.button === 0 && handlePress.isPrimary;
 }
@@ -108,11 +108,11 @@ let live: (() => void) | null = null;
 
 /** Begins the gesture of pointer `pointerId` at its press: the drag phase
  * 'press' (no slot takes the pointer) and its hold; and follows it on the
- * window until it ends (§5.2: release, pointercancel, Escape, the window
- * losing focus; and the handle losing the pointer, review of #305, S3-2),
+ * window until it ends (release, pointercancel, Escape, the window
+ * losing focus, or the handle losing the pointer),
  * when both are cleared before `end`. Only that pointer's events count. A
  * gesture already under way is given up first, before this one's phase and
- * hold, so its end clears nothing of this one's (V-S3-2). Returns a stop that
+ * hold, so its end clears nothing of this one's. Returns a stop that
  * gives this one up (a component's unmount). */
 export function track(pointerId: number, g: Gesture): () => void {
   live?.();
@@ -168,9 +168,9 @@ export function track(pointerId: number, g: Gesture): () => void {
 }
 
 /** Whether the keys go back, at a drag's end, to the frame that had them at
- * its start (reading 35): only if its pane is still shown, its access has not
+ * its start: only if its pane is still shown, its access has not
  * ended, and no change of no act of the user's came meanwhile (the guard's
- * autoMark); else they stay on the Workspace (review of #305, S3-1). */
+ * autoMark); else they stay on the Workspace. */
 export function mayGiveBack(o: {
   had: string | null;
   shown: readonly string[];

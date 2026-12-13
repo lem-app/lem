@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-// The tab shell's build (ADR-0014 §3.3): its own entry (tab.html), served
+// The tab shell's build: its own entry (tab.html), served
 // on t hosts under /__lem/tab/ from dist/__lem/tab, which the dashboard's
 // build runs when it is done (vite.config.ts tabShell). Plugins, aliases and
 // the CSP-driven build settings are vite.config.ts's, merged.
@@ -15,9 +15,8 @@ import base from './vite.config.ts';
 const here = (p: string): string => fileURLToPath(new URL(p, import.meta.url));
 
 /**
- * OT-14, checked at build: the shell never asks to read the clipboard
- * (ADR-0014 §3.3; clipboard-read=() in its Permissions-Policy says the same
- * at run time). A bundle that names a clipboard read, or a paste command,
+ * Checked at build: the shell never asks to read the clipboard
+ * (clipboard-read=() in its Permissions-Policy says the same at run time). A bundle that names a clipboard read, or a paste command,
  * fails the build.
  */
 export const CLIPBOARD_READ = /clipboard\s*\.\s*read|\breadText\b|execCommand\s*\(\s*["'`]paste/;
@@ -29,7 +28,7 @@ function noClipboardRead(): Plugin {
     generateBundle(_, bundle) {
       for (const f of Object.values(bundle))
         if (f.type === 'chunk' && CLIPBOARD_READ.test(f.code))
-          this.error(`${f.fileName} reads the clipboard: the tab shell never does (ADR-0014 §3.3)`);
+          this.error(`${f.fileName} reads the clipboard: the tab shell never does`);
     },
   };
 }

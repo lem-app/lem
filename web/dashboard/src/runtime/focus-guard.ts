@@ -14,10 +14,8 @@
 // Public License for more details.
 
 /**
- * The focus guard (ADR-0015 §6, its first slice; the rule and its limits:
- * docs/adr/0015-implementation-notes.md §1). Every resource is a
- * cross-origin frame, and a frame can take the keys with no act of the
- * user's (ADR-0015 measurements, M-4): a frame focusing its own element,
+ * The focus guard. Every resource is a cross-origin frame, and a frame can
+ * take the keys with no act of the user's (measured): a frame focusing its own element,
  * shown or hidden, `parent.focus()`, or one frame calling focus() on
  * another's window. The dashboard (D) is told of none of it when the keys go
  * from frame to frame, so it reads where they are (document.activeElement)
@@ -51,8 +49,8 @@
  */
 
 /** How often D reads where the keys are while its window is focused and a
- * frame or the body has them (M-4: every move was seen within one 20 ms read
- * on every engine). Not while the document is hidden. */
+ * frame or the body has them (measured: every move was seen within one 20 ms
+ * read on every engine). Not while the document is hidden. */
 export const POLL_MS = 20;
 /** The same while the browser window is not focused and a frame has the
  * keys: no key can be typed then, but no event tells D when the window is
@@ -84,7 +82,7 @@ export const LAND_MS = 200;
  * late (Chromium, WebKit: RETAKE_AT's last, 160 ms, and LAND_MS's 200 ms,
  * measured), not its act. Past it the keys are taken back to D, uncounted;
  * once they were elsewhere, the frame found with them took them back on its
- * own, and is struck (reviews of c7cac03d, R4-S2-1, and 48c7f94b, V5-S3-2). */
+ * own, and is struck. */
 export const LEAVE_MS = 250;
 /** An app found with the keys is hidden this long (ms): past the last
  * re-take (RETAKE_AT). */
@@ -94,15 +92,15 @@ export const STRIKES = 3;
 export const STRIKE_MS = 10 * 60_000;
 /** After a strike, keys in D are swallowed this long, and until every key
  * held then is released: typing meant for the frame must not press a
- * button, move by Tab or open a dialog (ADR §6.3 rule 3). */
+ * button, move by Tab or open a dialog. */
 export const SWALLOW_MS = 800;
 /** A key whose release D never sees (let go in another window) holds the
  * swallow no longer than this past SWALLOW_MS. */
 export const SWALLOW_MAX_MS = 5000;
 /** After the frame with the keys stops being shown by no act of the user's
  * on this device (another device's document, an inventory read, a share's
- * end), Enter and Space do nothing in D's chrome this long (ADR-0015 §6.3
- * rule 3, as CopyAsk arms its buttons): `rm -rf bu`, Tab, Enter typed into a
+ * end), Enter and Space do nothing in D's chrome this long (as CopyAsk arms
+ * its buttons): `rm -rf bu`, Tab, Enter typed into a
  * terminal whose share ends after `bu` cannot press the next button, a
  * pane's Type in, and so hand the keys to another frame. */
 export const HUSH_MS = 800;
@@ -144,7 +142,7 @@ export function keysBack(el: () => HTMLIFrameElement | null, give: () => void): 
 let active: FocusGuard | null = null;
 
 /** The Workspace's guard reading, for a press on a pane's connection status
- * (V5-S3-1): whether the tab's frame has the keys by D's give (granted),
+ * whether the tab's frame has the keys by D's give (granted),
  * and if so its strikes so far; null: it has not. */
 export function grantMark(id: string): number | null {
   return active !== null && active.granted === id ? active.struckTimes(id) : null;
@@ -193,12 +191,12 @@ export interface GuardHooks {
   /** The user put the keys in a field of D's, or typed in one: a give D
    * still holds for later (a tab's frame not yet drawn, or not yet up) is
    * dropped, so it cannot pull the rest of the line out of the field into
-   * that frame (review of f30f65a9, R3-S2-2). Not a menu handing the keys
+   * that frame. Not a menu handing the keys
    * back to its button: a button is no field. */
   userField(): void;
   /** The frame that had the keys by D's give stopped being shown (closed,
    * moved away, hidden, its share ended), and D took the keys back to its
-   * own home (ADR-0015 §6.3 rule 3). auto: by no act of the user's on this
+   * own home. auto: by no act of the user's on this
    * device, so Enter and Space are held back (HUSH_MS). For the keys line. */
   moved?(id: string, auto: boolean): void;
 }
@@ -322,7 +320,7 @@ export class FocusGuard {
       this.setGranted(null);
       // Its frame left the page with the keys (closed, taken to its own tab,
       // its tab adopted away): they are nowhere, so to D's home, and, by no
-      // act of the user's, hushed (§6.3 rule 3).
+      // act of the user's, hushed.
       const a = this.doc.activeElement;
       if (change.auto === true && (a === null || a === this.doc.body)) this.moved(gone, true);
     }
@@ -330,7 +328,7 @@ export class FocusGuard {
   }
 
   /** The keys taken back to D's home from the frame `id` had them by D's
-   * give, as it stopped being shown (§6.3 rule 3): said, and hushed if auto. */
+   * give, as it stopped being shown: said, and hushed if auto. */
   private moved(id: string, auto: boolean): void {
     if (auto) {
       this.hushUntil = this.now() + HUSH_MS;
@@ -366,7 +364,7 @@ export class FocusGuard {
   }
 
   /**
-   * A terminal's keys message (ADR-0015 §6.6): its window took the keys
+   * A terminal's keys message: its window took the keys
    * (has) or lost them. Either way read now, not at the next poll: a push
    * into it is taken back within a message's time. Took them: armed again
    * (hooks.rearm) only if, read now, it is the frame D gave the keys to
@@ -467,12 +465,12 @@ export class FocusGuard {
         this.hushReleased?.add(key);
       // A key held across the change (pressed for the frame, or in the
       // hush): its repeats stay held back until it is released, at most
-      // SWALLOW_MAX_MS past the hush (review of #302, S3-3).
+      // SWALLOW_MAX_MS past the hush.
       const heldOver =
         e.type !== 'keyup' && e.repeat && this.hushReleased !== null && !this.hushReleased.has(key);
       if (this.now() < this.hushUntil || heldOver) {
         // The take-back's record of held keys still sees the release: a
-        // strike's swallow ends with it (review of #302, S3-1).
+        // strike's swallow ends with it.
         if (e.type === 'keyup') this.swallow?.held.delete(key);
         e.preventDefault();
         e.stopImmediatePropagation();
@@ -531,7 +529,7 @@ export class FocusGuard {
         // The pane it was given in stopped being shown (the user went to
         // another page; another device's layout, a share's end): the keys
         // come back to D, and nothing is struck. Said in the keys line, and,
-        // by no act of the user's here, Enter and Space held back (§6.3).
+        // by no act of the user's here, Enter and Space held back.
         this.reclaim(f.el, null);
         this.moved(f.id, this.autoHidden.has(f.id));
         return;
@@ -540,7 +538,7 @@ export class FocusGuard {
       // this frame's grant ended with that act, whether or not the keys
       // have left it yet. A frame given them that pushes them straight back
       // finds this one not granted, so not armed again by its keys message
-      // (keys) (review of f30f65a9, R3-S2-1).
+      // (keys).
       this.setGranted(null);
       this.leaving = { el: f.el, at: given?.at ?? this.now() };
     }
@@ -553,16 +551,14 @@ export class FocusGuard {
       // Past it, the keys read nowhere else since the give: as D sees it,
       // the give did not land in time (a slow device, a busy main thread),
       // and the frame did nothing D can tell from that, terminal or app. The
-      // keys come back to D at once, with no strike or note (reviews of
-      // c7cac03d, R4-S3-2, and of 48c7f94b, V5-S3-2): an app that kept them
-      // reads nothing typed after (R4-S2-1). Its own give's late answer no
+      // keys come back to D at once, with no strike or note: an app that
+      // kept them reads nothing typed after. Its own give's late answer no
       // longer excuses it: taking them again is struck (answered).
       if (this.answered?.el === f.el) this.answered = null;
       // The give the user made, still live, again (D's own, as LAND_MS's):
-      // the keys go to the pane the user pressed, not the Workspace
-      // (review of 5164667a, V6-S3-1). Then no re-takes of the Workspace
-      // (RETAKE_AT): on Chromium D's document names it while that give
-      // lands, and a re-take would undo the give (V7-S3-1).
+      // the keys go to the pane the user pressed, not the Workspace. Then no
+      // re-takes of the Workspace (RETAKE_AT): on Chromium D's document names
+      // it while that give lands, and a re-take would undo the give.
       const g = given;
       const pane = g === null ? undefined : this.frames.find((x) => x.el === g.el && x.shown);
       const again = g !== null && pane !== undefined && this.now() - g.at < GIVE_MS;
@@ -596,7 +592,7 @@ export class FocusGuard {
       // A frame D has just hidden (a tab switched away, the page left),
       // found with the keys: Chromium's late landing (LAND_MS), no strike.
       // The keys go back to the frame given them (D's own give again: the
-      // window alone left a terminal's grid without them, CI's SA-07),
+      // window alone left a terminal's grid without them on CI),
       // else where the user had them. Once per hide: a second time is the
       // frame's own. Not on Firefox or WebKit, which land nothing late
       // (WebKit lets a hidden frame focus itself: its grab is struck).
@@ -645,7 +641,7 @@ export class FocusGuard {
   /** Takes the keys from `el` into D's own document: to `back` (the field
    * the user was typing in), else to the Workspace (where a key does
    * nothing; never a button, which the next Enter typed for a terminal would
-   * press, ADR §6.3 rule 3), else D's body: off the Workspace's page it is
+   * press), else D's body: off the Workspace's page it is
    * not drawn, and WebKit leaves the keys in a frame whose element is
    * blurred (measured, CI's WebKit lanes). retakes: RETAKE_AT's on the
    * Workspace, unless D gives a frame the keys right after. */

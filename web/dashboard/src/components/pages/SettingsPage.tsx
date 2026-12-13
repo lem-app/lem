@@ -14,10 +14,10 @@
 // Public License for more details.
 
 /**
- * Settings & security (/settings; spec §2): the account, its sign-ins, the
+ * Settings & security (/settings): the account, its sign-ins, the
  * machines added or re-keyed, and the relay allowance.
  *
- * Sign-ins (ADR-0007 §3.4): every live session of this account, by its
+ * Sign-ins: every live session of this account, by its
  * public ID, with when, from which network and in what it signed in, "this
  * session" marked. There is no per-session sign-out: the list shows what is
  * there, and signing out everywhere ends all of it, this tab included.

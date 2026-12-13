@@ -14,7 +14,7 @@
 // Public License for more details.
 
 /**
- * Operations (ADR-0004 §3.4, §9; ADR-0002 §8.2): the dashboard builds one
+ * Operations: the dashboard builds one
  * JSON document, sends its exact bytes base64url-encoded in
  * POST /v1/operations, and hears the engine's results as signaling
  * operation.result for the document's key (the socket is opened first).
@@ -26,11 +26,11 @@
  * signaling socket reopens and after `resendMs` without one (then twice
  * that, and no longer), never two requests within `minGapMs`: a
  * transport-level resend, which the CP signs with a fresh permit and the
- * engine answers from its operation log (ADR-0004 §3.4).
+ * engine answers from its operation log.
  *
  * A retry is not a resend: the listener-owner approval re-submits
  * app.create as a new document with a new key and listener_uid set to the
- * UID the engine reported (ADR-0004 §4.2).
+ * UID the engine reported.
  */
 
 import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
@@ -203,7 +203,7 @@ export async function runOperation(
  * engine writes that state ahead of tmux and the final one after it, and a
  * snapshot its debounce timer sends in between lists the row half-done.
  * The list the caller then shows would keep that state, as nothing reads
- * it again (the e2e createTerminal stall, PR #131's chromium lane).
+ * it again (the e2e createTerminal stall on chromium).
  */
 export async function awaitInventory(
   api: Pick<Api, 'resources'>,
@@ -250,7 +250,7 @@ export function terminalStop(terminalId: string): OperationDoc {
 
 /** app.create; listenerUid is set only when the owner approved another UID;
  * addr only when the owner picked a port app.discover listed (the address
- * it reported), else the engine chooses (ADR-0004 §3.3). */
+ * it reported), else the engine chooses. */
 export function appCreate(
   machineId: string,
   label: string,
@@ -271,7 +271,7 @@ export function appDelete(appId: string): OperationDoc {
   return { kind: 'app.delete', key: opKey(), target: { kind: 'app', id: appId }, args: {} };
 }
 
-/** terminal.rename or app.rename (ADR-0004 implementation notes, R): only
+/** terminal.rename or app.rename: only
  * the label changes. */
 export function resourceRename(ref: { kind: 'terminal' | 'app'; id: string }, label: string): OperationDoc {
   return ref.kind === 'terminal'

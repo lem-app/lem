@@ -30,7 +30,7 @@ import type { Idle, Tab } from '@/runtime/workspace';
  * connected yet": it connects when shown) or 'offline' (its machine is
  * offline, as lib/resource-status.ts says it: it connects when shown once
  * the machine is back); 'elsewhere' for a tab open in its own tab, which
- * holds no connection until Use here (ADR-0014 §13). It is the tab's
+ * holds no connection until Use here. It is the tab's
  * data-status.
  */
 export type TabStatus = ConnStatus | 'idle' | 'offline' | 'elsewhere';
@@ -103,8 +103,8 @@ export const STATUS_TEXT: Record<TabStatus, string> = {
   elsewhere: 'in its own tab',
 };
 
-/** An open connection whose path is being brought back (an ICE restart,
- * ADR-0017): its frame and terminal stay, so it is still 'open'. */
+/** An open connection whose path is being brought back (an ICE restart):
+ * its frame and terminal stay, so it is still 'open'. */
 export const reconnecting = (s: TabSnapshot): boolean => s.status === 'open' && s.reconnecting === true;
 
 export function tone(s: TabSnapshot): Tone {
@@ -216,7 +216,7 @@ export const chipTone: Record<Tone, string> = {
  * A press on a pane's connection status opens its Connection dialog. The
  * pane's frame had the keys by the dashboard's give just before (the
  * guard's grant, read at pointerdown, before the press moves them to the
- * button; not merely holding them: review of 48c7f94b, V5-S3-1): the dialog
+ * button; not merely holding them): the dialog
  * gives them back as it closes, so typing goes on without a click, unless
  * the frame was struck meanwhile (ConnectionDialog). From the keyboard (a
  * click with no detail) the frame had none.

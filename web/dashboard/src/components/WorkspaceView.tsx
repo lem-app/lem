@@ -14,14 +14,14 @@
 // Public License for more details.
 
 /**
- * The Workspaces view (ADR-0015): the current workspace's panes, tiled
+ * The Workspaces view: the current workspace's panes, tiled
  * (workspace/Tiling.tsx). Every frame stays in one container in creation
  * order and is only placed, shown or hidden, never moved: moving an iframe
  * in the DOM reloads it, which would drop its connection
  * (workspace/Panes.tsx). The chrome (names, state, path) is drawn by the
  * dashboard; nothing comes from a frame.
  *
- * Full screen (docs/adr/0003-implementation-notes.md §G): one tab fills the
+ * Full screen: one tab fills the
  * viewport, with no dashboard chrome but a small exit button, and where the
  * browser offers element fullscreen the workspace element goes fullscreen
  * too. Only the dashboard starts or ends it: no frame message can.
@@ -166,7 +166,7 @@ function useSyncStatus(): SyncStatus {
 
 /**
  * A write the control plane refused, or one the dashboard's own check kept
- * back (ADR-0015 §4.6; version 2 only): said until a write succeeds or the
+ * back (version 2 only): said until a write succeeds or the
  * user chooses the stored layout or another try.
  */
 function RefusedWrite() {
@@ -188,7 +188,6 @@ function RefusedWrite() {
   );
 }
 
-/** How long the keys line stays (ADR-0015 §6.2). */
 export const KEYS_LINE_MS = 5000;
 
 /** What the keys line says, and the pane that tried to take the keys (its
@@ -202,7 +201,7 @@ interface KeysLine {
  * own act. A live region, so a screen reader is told the same. Drawn over
  * the top of the panes, under the tab strip, taking no pointer: in the flow
  * it would resize every frame as it came and went, and a terminal's resize
- * reaches its engine and every viewer (ADR-0015 §5.2). */
+ * reaches its engine and every viewer. */
 function KeysLineView({ line }: { line: KeysLine | null }) {
   return (
     <p
@@ -328,7 +327,7 @@ export function WorkspaceView({
     workspace.reconcileShares(shared);
   }, [shared, workspace]);
   // A press in the dashboard holds another device's document back until its
-  // release, base and all (ADR-0015 §4.6, §5.2); step 3's drags hold too.
+  // release, base and all; drags hold too.
   useEffect(() => watchPress((p) => workspace.hold(p, 'press')), [workspace]);
 
   // The panes the tiling shows (runtime/workspace.ts shownPanes).
@@ -342,7 +341,7 @@ export function WorkspaceView({
   const known = useRef(new Map<string, Tab>());
   for (const t of view.tabs) known.current.set(t.id, t);
 
-  // The keys line (ADR-0015 §6.2): where the keys are, for KEYS_LINE_MS,
+  // The keys line: where the keys are, for KEYS_LINE_MS,
   // after they moved without the user's own act; the pane that tried to take
   // them is marked meanwhile.
   const [line, setLine] = useState<KeysLine | null>(null);
@@ -388,7 +387,7 @@ export function WorkspaceView({
         dropWaitingGive();
       },
       // The frame with the keys stopped being shown by no act of the user's
-      // here (§6.3 rule 3): the guard put them on the Workspace; the line
+      // here: the guard put them on the Workspace; the line
       // says so. The user's own switch says nothing: they moved them.
       moved: (id, auto) => {
         if (visible && auto) setLine({ text: keysMovedLine(known.current.get(id)), tried: null });
@@ -426,13 +425,13 @@ export function WorkspaceView({
         });
       },
     };
-    // A terminal's word that its window took or lost the keys (ADR-0015
-    // §6.6): the guard reads at once and arms it again only if it gave it
+    // A terminal's word that its window took or lost the keys: the
+    // guard reads at once and arms it again only if it gave it
     // them.
     for (const t of slots) if (t.idle === null) t.host.onKeys = (has) => guard.keys(t.id, has);
   });
   // A share's pane whose access ended is a card, not the resource: not shown
-  // for the keys (§6.3 rule 3).
+  // for the keys.
   const guarded: GuardFrame[] = slots.flatMap((t) =>
     t.idle === null
       ? [
@@ -447,9 +446,9 @@ export function WorkspaceView({
   );
   // Whether this render follows a change of no act of the user's on this
   // device (another device's document, an inventory read, a share's end):
-  // the frame with the keys that it hid is hushed (§6.3 rule 3). Before the
+  // the frame with the keys that it hid is hushed. Before the
   // browser paints the change, as the slot is hidden: a key pressed between
-  // the paint and a passive effect would not be (review of #302, S3-2).
+  // the paint and a passive effect would not be.
   const autoSeen = useRef(workspace.autoMark);
   useLayoutEffect(() => {
     const mark = workspace.autoMark;
@@ -500,7 +499,7 @@ export function WorkspaceView({
       )}
       style={full && kb !== null ? { top: kb.top, height: kb.height, bottom: 'auto' } : undefined}
       aria-label="Workspace"
-      // Pane mode's chord (ADR-0015 §6.4), for assistive technology.
+      // Pane mode's chord, for assistive technology.
       aria-keyshortcuts="Control+Shift+Space"
       data-full={full ? (browserFull ? 'browser' : 'page') : undefined}
       data-panes="tiling"
@@ -539,8 +538,8 @@ export function WorkspaceView({
       {/* Every terminal's signals kept told whether it is looked at: a
             pane's header is drawn only while its pane is (TabSignals.tsx).
             Looked at: this view on
-            the page, the pane shown, and its frame with the keys (ADR-0015
-            §10: a bell is a dot on the header until the pane has the keys). */}
+            the page, the pane shown, and its frame with the keys (a bell is
+            a dot on the header until the pane has the keys). */}
       {slots.map((t) => (
         <TabSignalKeeper key={`signals-${t.id}`} tab={t} active={visible && isShown(t.id) && keys === t.id} />
       ))}

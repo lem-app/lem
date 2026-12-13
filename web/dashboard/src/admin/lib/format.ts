@@ -13,9 +13,8 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// How the admin pages write numbers, sizes, times and ids
-// (docs/design/admin.md §4.2, §4.3). Times are UTC, always: the operator
-// compares them with logs, which are UTC.
+// How the admin pages write numbers, sizes, times and ids. Times are UTC,
+// always: the operator compares them with logs, which are UTC.
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -91,7 +90,7 @@ export function monthLabel(month: string, short = false): string {
   return short ? long.slice(0, 3) : `${long} ${y}`;
 }
 
-/** Bytes in powers of ten, as Lightsail and ADR-0006 count transfer:
+/** Bytes in powers of ten, as Lightsail counts transfer:
  * "0 B", "999 B", "1.2 kB", "182 GB". One decimal under 10. */
 export function bytes(n: number): string {
   const units = ['B', 'kB', 'MB', 'GB', 'TB', 'PB'];

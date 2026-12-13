@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Sharing an app (ADR-0013 §11) against a mocked API: the owner's Share
+// Sharing an app against a mocked API: the owner's Share
 // dialog, its gate and engine checks, giving access, a held app and
 // Continue sharing; the guest's Shared with me and Workspace tab; names a
 // hostile party picks.
@@ -109,7 +109,7 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('Share dialog: an app', () => {
-  it('[secure] SA-16 (the notice; not its other-user line, which needs the pin in the inventory): Can use alone, and what it hands over always above Invite', async () => {
+  it('[secure] the app share notice (not its other-user line, which needs the pin in the inventory): Can use alone, and what it hands over always above Invite', async () => {
     await render(<OpenDialog request={shareDialog()} />, fakeApi());
     const d = await screen.findByRole('dialog', { name: 'Share "grafana"' });
     expect(d.textContent).toContain('App on laptop');
@@ -417,7 +417,7 @@ describe('A held app: Continue sharing', () => {
   });
 });
 
-describe('An engine that has app sharing, refused for its session (S3-6)', () => {
+describe('An engine that has app sharing, refused for its session', () => {
   const V9 = async () => ({ machines: [machine('m_1', 'laptop', { engine_version: 'v0.1.9' })] });
 
   it('give access: reconnect, and Give access stays to try again', async () => {
@@ -457,7 +457,7 @@ describe('An engine that has app sharing, refused for its session (S3-6)', () =>
   });
 });
 
-describe('The invitation to an app (S2-1)', () => {
+describe('The invitation to an app', () => {
   it('by email: access straight away only if the app is running; otherwise the owner gives it', async () => {
     const invited = appShare({
       state: 'invited',

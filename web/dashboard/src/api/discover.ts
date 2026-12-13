@@ -14,7 +14,7 @@
 // Public License for more details.
 
 /**
- * app.discover (ADR-0004 §4.4): which loopback ports a machine could
+ * app.discover: which loopback ports a machine could
  * serve as an app now, asked only when the owner opens Connect an app or
  * presses refresh. The answer travels through the control plane, which
  * must not read it: each request carries a fresh P-256 public key

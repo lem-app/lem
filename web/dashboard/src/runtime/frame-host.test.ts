@@ -13,11 +13,10 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The dashboard's listener for a frame (ADR-0003 §4): a message is taken
+// The dashboard's listener for a frame: a message is taken
 // only from exactly that frame's window and origin, in the wire schema
 // (lem-wire.js acceptFrameEvent over the generated frame contract), and only
-// a frame→D type. Here for a view frame's two messages (ADR-0010 §16 item
-// 19): view_size and stream_end.
+// a frame→D type. Here for a view frame's two messages: view_size and stream_end.
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { FrameIn } from '@/api/types';
@@ -147,7 +146,7 @@ describe('FrameHost and the keys (runtime/focus-guard.ts)', () => {
     expect(f.host.el.getAttribute('tabindex')).toBe('-1');
   });
 
-  it('[secure] focus() focuses the frame’s window and asks the frame to take the keys; never the frame element (ADR-0015 §6)', () => {
+  it('[secure] focus() focuses the frame’s window and asks the frame to take the keys; never the frame element', () => {
     const f = inited();
     const w = f.host.el.contentWindow;
     if (w === null) throw new Error('no frame window');
@@ -167,7 +166,7 @@ describe('FrameHost and the keys (runtime/focus-guard.ts)', () => {
     expect(focus, '[secure] D focused the frame element').not.toHaveBeenCalled();
   });
 
-  it('a terminal’s keys message goes to onKeys, not onMessage; rearm() sends focus alone, and nothing before init (ADR-0015 §6.6)', () => {
+  it('a terminal’s keys message goes to onKeys, not onMessage; rearm() sends focus alone, and nothing before init', () => {
     const f = frame();
     const keys: boolean[] = [];
     f.host.onKeys = (has) => keys.push(has);
@@ -190,7 +189,7 @@ describe('FrameHost and the keys (runtime/focus-guard.ts)', () => {
     expect(wfocus).not.toHaveBeenCalled();
   });
 
-  it('a terminal’s focus_out goes to onFocusOut, never onMessage (ADR-0015 §6.4)', () => {
+  it('a terminal’s focus_out goes to onFocusOut, never onMessage', () => {
     const f = frame();
     let n = 0;
     f.host.onFocusOut = () => n++;
@@ -199,7 +198,7 @@ describe('FrameHost and the keys (runtime/focus-guard.ts)', () => {
     expect(f.got).toEqual([]);
   });
 
-  it('[secure] an app frame’s focus_out is dropped whatever it says: its realm is app script’s (ADR-0015 §6.7, WB-02)', () => {
+  it('[secure] an app frame’s focus_out is dropped whatever it says: its realm is app script’s', () => {
     const f = frame('app');
     let n = 0;
     f.host.onFocusOut = () => n++;
@@ -282,7 +281,7 @@ describe('FrameHost and the keys (runtime/focus-guard.ts)', () => {
     }
   });
 
-  it('[secure] a waiting give is dropped once the user goes to a field of the dashboard’s (review of f30f65a9, R3-S2-2)', () => {
+  it('[secure] a waiting give is dropped once the user goes to a field of the dashboard’s', () => {
     const a = frame();
     const aw = a.host.el.contentWindow;
     if (aw === null) throw new Error('no frame window');

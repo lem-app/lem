@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// A terminal tab's signals (ADR-0015 §10, accepted 2026-12-10): the program's title
+// A terminal tab's signals: the program's title
 // last, in its own style, on the user's own machines only and only while
 // the connection is open; the dashboard's word for its state; the attention
 // dot. (The Notifications switch: shell/ActivityPanel.test.tsx.)

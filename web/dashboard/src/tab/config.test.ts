@@ -41,7 +41,7 @@ const at = (href: string) => {
   return { protocol: u.protocol, hostname: u.hostname, port: u.port, origin: u.origin };
 };
 
-describe("the shell's place (ADR-0014 §3.2, §3.3)", () => {
+describe("the shell's place", () => {
   it('reads the spliced values on its own t host', () => {
     expect(readTabConfig(doc(SPLICED), at(`https://t${CORE}.u.lem.test/`))).toEqual({
       cpOrigin: 'https://app.lem.test',

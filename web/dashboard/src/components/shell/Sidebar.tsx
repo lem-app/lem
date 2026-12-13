@@ -14,7 +14,7 @@
 // Public License for more details.
 
 /**
- * The sidebar (md and up; spec §2 "Shell"): the logo and Hide sidebar, the
+ * The sidebar (md and up): the logo and Hide sidebar, the
  * main navigation, and, pinned to the bottom, relay usage and the account
  * menu (Activity, Settings & security; with the Workspaces view on, the
  * pane style and Focus; Sign out). Hidden, the rail (SidebarRail) takes
@@ -146,9 +146,9 @@ export function SidebarRail({
   );
 }
 
-/** Relay usage, a bar per pool (your machines, shared with you: ADR-0015
- * §8.4); nothing when the deployment sets no allowance or it cannot be
- * read (ADR-0006 Appendix C). A pool used up: a warning, and until when
+/** Relay usage, a bar per pool (your machines, shared with you);
+ * nothing when the deployment sets no allowance or it cannot be read. A
+ * pool used up: a warning, and until when
  * its connections are direct only. */
 function RelayMeter() {
   const u = useRelayUsage();
@@ -200,7 +200,7 @@ export function Sidebar({
   const machines = route.name === 'machines' || route.name === 'machine' || route.name === 'enroll';
   const snap = useSharing();
   const sharing = snap.state === 'on';
-  // The view is Workspaces, and its list is here (ADR-0015 §3.5).
+  // The view is Workspaces, and its list is here.
   const list = LIST_MOUNT === 'sidebar';
   return (
     <aside

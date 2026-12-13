@@ -14,7 +14,7 @@
 // Public License for more details.
 
 /**
- * The signaling WebSocket (ADR-0002 §9): one per dashboard tab, on cp_origin,
+ * The signaling WebSocket: one per dashboard tab, on cp_origin,
  * cookie-authenticated. Messages are validated against the signaling channel
  * both ways; connection messages are routed by cid to the connection that
  * opened it, operation results by key. A socket that closes while an
@@ -22,7 +22,7 @@
  * open and close is announced: the control plane keeps no result, so the
  * operation resends its document over the new socket (api/operations.ts);
  * it keeps no connection either, so a connection reconnects once signaling
- * and its machine are back (runtime/connection.ts, ADR-0002 notes L32).
+ * and its machine are back (runtime/connection.ts).
  */
 
 import { ulid } from '@/lib/ids';
@@ -52,7 +52,7 @@ export interface Signaling {
 
 export const SIGNALING_PATH = '/v1/signaling';
 
-/** A tab shell's socket (ADR-0014 §5.2), on its own t host. */
+/** A tab shell's socket, on its own t host. */
 export interface TabSocketOptions {
   /** wss://<the t host>/__lem/tab/signaling */
   url: string;
@@ -80,8 +80,8 @@ const REOPEN_AFTER = new Set([1001, 1006, 4000]);
  * late or did not verify, say because the Web Lock was held up; or the
  * shell's own close when it could not answer the challenge) is opened
  * again too, at the same backoff, this many times in a row at most: then
- * the connection says signaling closed and the bar offers Reconnect
- * (PR #252 review, S3-6). A socket that stays open STABLE_MS starts the
+ * the connection says signaling closed and the bar offers Reconnect.
+ * A socket that stays open STABLE_MS starts the
  * count over. */
 export const TAB_AUTH_TRIES = 3;
 /** The CP's close of a socket that broke the contract or failed its auth. */
@@ -111,7 +111,7 @@ export class SignalingSocket implements Signaling {
    * named in ?user= on every upgrade (a browser cannot set a WebSocket's
    * headers); the control plane closes one naming another user than the
    * session's with USER_MISMATCH, which ends the page (onForeign) and is
-   * never reopened. Or a tab shell's socket (ADR-0014 §5.2): no cookie and
+   * never reopened. Or a tab shell's socket: no cookie and
    * no user; a socket is its tab session's only once it answered the
    * control plane's tab.challenge with tab.auth, and nothing is sent or
    * taken before. */
@@ -136,7 +136,7 @@ export class SignalingSocket implements Signaling {
     // Each socket's handlers act only on what that socket set up: an old
     // socket that finishes closing after a new one was started leaves the
     // new one's attempt, heartbeat and reopen alone, and says nothing to
-    // the connections (review operation-result 1, N4).
+    // the connections.
     let mine: Promise<WebSocket> | null = null;
     mine = new Promise<WebSocket>((resolve, reject) => {
       const ws = new WebSocket(this.url);
@@ -195,7 +195,7 @@ export class SignalingSocket implements Signaling {
         }
         const reopens = !this.shut && this.reopensAfter(e.code, !authed);
         // The connections are not ended here: the host keeps each until its
-        // lease lapses (ADR-0002 §10, notes L32), and each connection
+        // lease lapses, and each connection
         // decides what a close means for it.
         for (const fn of [...this.closes]) fn(e.code, reopens);
         this.reopen(reopens);

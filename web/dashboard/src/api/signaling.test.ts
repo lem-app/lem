@@ -217,7 +217,7 @@ describe('SignalingSocket: reopening while an operation waits', () => {
   });
 });
 
-describe('SignalingSocket: a close does not end the connections (D-1)', () => {
+describe('SignalingSocket: a close does not end the connections', () => {
   beforeEach(() => {
     FakeWS.all = [];
     vi.useFakeTimers();
@@ -270,7 +270,7 @@ describe('SignalingSocket: a close does not end the connections (D-1)', () => {
     expect(FakeWS.all, 'nothing registered: no reopen').toHaveLength(3);
   });
 
-  it('an old socket that finishes closing after a new one opened leaves the new one alone (N4)', async () => {
+  it('an old socket that finishes closing after a new one opened leaves the new one alone', async () => {
     const s = new SignalingSocket('https://app.lem.test', 'u_1', () => {});
     s.onCid('AAAAAAAAAAAAAAAAAAAAAA', () => {});
     const closes = vi.fn();
@@ -292,7 +292,7 @@ describe('SignalingSocket: a close does not end the connections (D-1)', () => {
   });
 });
 
-describe("SignalingSocket: a tab's socket (ADR-0014 §5.2)", () => {
+describe("SignalingSocket: a tab's socket", () => {
   const CHALLENGE =
     '{"v":1,"type":"tab.challenge","id":"01JDX5Q0Z8K3M4N5P6R7S8T9AA","nonce":"TpKC1a6jwIqBS1W1hykpgypFibKD7-N1BuxKrfum4BusST_4mSrfhRX52xaY-aF_zlfsUWJpx1Q"}';
   const COPY_OFF = '{"v":1,"type":"tab.copy","id":"01JDX5Q0Z8K3M4N5P6R7S8T9AA","copy":"off"}';

@@ -14,19 +14,19 @@
 // Public License for more details.
 
 /**
- * normalise(layout, stored) of ADR-0015 §4.4: one total, deterministic
+ * normalise(layout, stored): one total, deterministic
  * function run after every edit, every migration and every merge, before
  * anything is shown or written. Its output passes the control plane's checks
- * (§4.3, checkRule) and the dashboard's stricter rule 7 (distinctPanes) for
+ * (checkRule) and the dashboard's stricter rule 7 (distinctPanes) for
  * any layout, decoded from any state the schema accepts; a layout that
  * already passes both comes back unchanged. `stored` is the last document
  * read from the control plane (in a merge, the remote one): it only breaks
  * ties.
  *
- * The steps, in §4.4's order. A second pass changes nothing (the order
+ * The steps, in order. A second pass changes nothing (the order
  * makes it so); that is checked at every call, and loud if not (NotSettled):
  *
- *   0. IDs (rule 1, which §4.4's steps do not name): a pane repeating an
+ *   0. IDs (rule 1): a pane repeating an
  *      earlier pane's ID is dropped (the leaves naming the ID name the first);
  *      a workspace repeating an earlier workspace's ID, or a pane's, gets a
  *      derived one (freshId of its old ID and position).
@@ -87,8 +87,7 @@ export interface Normalised {
  * changes the layout throws, so a test meets it. */
 const STRICT = import.meta.env.DEV;
 
-/** A second pass of normalise changed what the first returned (review of
- * #298, S3-1): a bug of this build's, said, never passed over quietly. */
+/** A second pass of normalise changed what the first returned: a bug of this build's, said, never passed over quietly. */
 export class NotSettled extends Error {
   constructor() {
     super('normalise: a second pass changed the layout');
@@ -100,12 +99,12 @@ export class NotSettled extends Error {
 const MAX_PASSES = 4;
 
 /**
- * One pass, and a second that must change nothing (§4.4: the order of the
+ * One pass, and a second that must change nothing (the order of the
  * steps makes it so). If it does, that is loud: thrown where this is not a
  * release (STRICT); in a release, logged, and more passes are made until one
  * changes nothing. One that still does is returned as it is, and the
  * dashboard's own check before any write keeps it from the control plane
- * and shows the refused-write banner (§4.6).
+ * and shows the refused-write banner.
  */
 export function normalise(input: Layout, stored: Layout | null = null): Normalised {
   const first = pass(input, stored);
@@ -128,7 +127,7 @@ export function normalise(input: Layout, stored: Layout | null = null): Normalis
   return { layout: l, closed };
 }
 
-/** One pass of §4.4's steps (exported for the tests' fixed-point check). */
+/** One pass of the steps (exported for the tests' fixed-point check). */
 export function pass(input: Layout, stored: Layout | null): Normalised {
   let closed = 0;
   // 0. IDs.

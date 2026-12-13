@@ -13,8 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// A terminal's title, status and bell on the dashboard's side (ADR-0015
-// §6.7, §10): taken from terminal frames only, through the listener's
+// A terminal's title, status and bell on the dashboard's side: taken from terminal frames only, through the listener's
 // checks and the schema, held to SIGNAL_RATE with the newest value kept, a
 // title cleaned again for the chrome, cleared with its stream, attention
 // only while the tab is not looked at, and a notification never for a
@@ -137,7 +136,7 @@ describe("FrameHost: a terminal's title, status and bell", () => {
 });
 
 describe('chromeTitle: the title as the tab shows it', () => {
-  // Each class the review of #303 named (S2-1), and what stays.
+  // Each class to be cleaned, and what stays.
   const cases: [string, string, string][] = [
     ['Hangul fillers', 'aㅤᅟᅠﾠb', 'ab'],
     ['the Braille blank', 'a⠀⠀⠀b', 'ab'],
@@ -165,7 +164,7 @@ describe('chromeTitle: the title as the tab shows it', () => {
     ],
     ['printable ASCII but the bar', '~/src $ a+b=c x^y `z` <i> "q"', '~/src $ a+b=c x^y `z` <i> "q"'],
     // The dashboard draws “ ” and a rule around the title: none of it, or
-    // anything like it, from the program (the verification of d63838e8, 6).
+    // anything like it, from the program.
     [
       "the dashboard's quotation marks and every other quote",
       'foo” “prod-db” «x» ‹y› ‘z’ „w‟ 〝v〞 ＂u',

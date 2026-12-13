@@ -14,7 +14,7 @@
 // Public License for more details.
 
 /**
- * The tab shell's page (ADR-0014 §6, §7, §8, §13): the Lem bar over the one
+ * The tab shell's page: the Lem bar over the one
  * frame, the interstitial, the end screens and the refusals. Every name is
  * the control plane's (tab.me), set as text, never markup and never a
  * frame's.
@@ -54,7 +54,7 @@ import type { ProgramCopy } from '@/runtime/program-copy';
 import type { End } from './session';
 import { accountName, machineAlias, resourceName, type Screen, type TabShell } from './shell';
 
-/** The bar's role words (§7.1). */
+/** The bar's role words. */
 export const ROLE_WORD: Record<ShareRole, string> = {
   'terminal.viewer': 'View only',
   'terminal.typist': 'Can type',
@@ -73,7 +73,7 @@ export const REFUSED_TEXT = {
   config: "This address isn't set up for Lem.",
 } as const;
 
-/** What each end says (§8; ADR-0013 §11's words where it has them). */
+/** What each end says. */
 export function endWords(
   e: End,
   kind: 'terminal' | 'app' | null,
@@ -127,7 +127,7 @@ function Centered({ children }: { children: ReactNode }) {
   );
 }
 
-/** The page where the shell cannot run at all (§1: Web Locks, WebCrypto,
+/** The page where the shell cannot run at all (Web Locks, WebCrypto,
  * IndexedDB), or is not on a tab host. */
 export function Refusal({ text, workspace }: { text: string; workspace: string | null }) {
   return (
@@ -138,7 +138,7 @@ export function Refusal({ text, workspace }: { text: string; workspace: string |
   );
 }
 
-/** The bar's way back (ADR-0015 §9): Workspaces, showing this resource's
+/** The bar's way back: Workspaces, showing this resource's
  * pane. Only shows: the dashboard opens nothing from it. */
 export function workspacesHref(base: string, me: Pick<TabMeResponse, 'machine_id' | 'resource'>): string {
   const q = new URLSearchParams({ m: me.machine_id, r: me.resource });
@@ -160,10 +160,10 @@ export function TabApp({ shell, workspace }: { shell: TabShell; workspace: strin
   const screen: Screen = useSyncExternalStore(shell.subscribe, shell.getScreen);
   // A page the bfcache gave back, asking whether its session lives: what
   // it shows stays mounted in its place (its frame, its connection),
-  // covered and taking nothing until the answer (§8, S3-3).
+  // covered and taking nothing until the answer.
   const checking = (screen.s === 'live' || screen.s === 'interstitial') && screen.checking === true;
   // The page under the cover takes nothing: no focus, keys or clicks (a
-  // focused Open the cover hides, or keys typed into the terminal, N3).
+  // focused Open the cover hides, or keys typed into the terminal).
   // Always this one wrapper, so the cover's coming and going never
   // remounts the page; `contents` gives it no box of its own.
   return (
@@ -179,7 +179,7 @@ export function TabApp({ shell, workspace }: { shell: TabShell; workspace: strin
 /**
  * The cover over a page the bfcache gave back. It takes the focus as it
  * shows: inert alone left a focused frame (the terminal) taking keys in
- * Chromium (e2e OT-E01, N3), the frame keeping the focus its inert owner
+ * Chromium, the frame keeping the focus its inert owner
  * no longer could. Taken in a layout effect, in the commit that shows it.
  * As it goes, the focus goes back where it was, if that is still there and
  * no longer inert (after the commit, which drops the page's inert).
@@ -286,7 +286,7 @@ function TryAgain({ at, run }: { at: number; run: () => void }) {
   );
 }
 
-/** §6: an app path from a link, before anything connects. */
+/** An app path from a link, before anything connects. */
 export function Interstitial({
   me,
   path,
@@ -306,7 +306,7 @@ export function Interstitial({
   };
   return (
     <div className="flex h-dvh flex-col">
-      {/* The bar's own marks (§7.1, S3-4): Lem's, whose it is, and the
+      {/* The bar's own marks: Lem's, whose it is, and the
           account, before anything of the resource shows. */}
       <header
         className="flex h-8 shrink-0 items-center gap-1 border-b border-border bg-background px-2 pt-[env(safe-area-inset-top)] text-xs sm:gap-2"
@@ -356,9 +356,9 @@ export function Interstitial({
 }
 
 /**
- * The bar's left-hand marks (§7.1): Lem's logo, and for a share the whose
+ * The bar's left-hand marks: Lem's logo, and for a share the whose
  * mark (shrink-0), then each name another person chose in its own box
- * that truncates, so none can push a mark of Lem's aside (S2-1). live: the
+ * that truncates, so none can push a mark of Lem's aside. live: the
  * live bar's, where the whose mark is the icon mark (SharedMark), its words
  * a hover or a tap away; else (the interstitial, where the user decides)
  * Lem's fixed words "Shared with you", and the owner's name from sm up.
@@ -366,7 +366,7 @@ export function Interstitial({
 function Marks({ me, live }: { me: TabMeResponse; live?: Pick<TabShell, 'frame' | 'giveKeys'> }) {
   const guest = me.share_id !== undefined;
   const owner = plain(me.owner_name ?? '');
-  // A guest's role, as an icon in the whose mark (§7.1).
+  // A guest's role, as an icon in the whose mark.
   const role = guest ? knownRole(me.role) : undefined;
   return (
     <>
@@ -429,7 +429,7 @@ const SHARED_MARK =
   'relative inline-flex h-5 shrink-0 items-center gap-1 rounded-full border border-sky-300 bg-sky-50 px-1.5 text-sky-950 transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring before:absolute before:inset-x-0 before:-inset-y-[7px] before:content-[""]';
 
 /**
- * A guest's whose mark in the live bar (§7.1), at every width: a tinted
+ * A guest's whose mark in the live bar, at every width: a tinted
  * pill of icons, the people and the role's, a button named by the words
  * in full ("Shared with you by Ann · View only"). Hover or keyboard focus
  * shows the words; a press (a phone has no hover) opens a panel with them
@@ -450,7 +450,7 @@ function SharedMark({
   const words = sharedWords(owner, role);
   const RoleIcon = role === undefined ? undefined : ROLE_ICON[role];
   // The tooltip, one line: Lem's words and the role never cut; the
-  // owner's name in its own box, cut to what is left (S2-1).
+  // owner's name in its own box, cut to what is left.
   const lemPart = (
     <span key="lem" className="shrink-0">
       Shared with you
@@ -544,7 +544,7 @@ function RoleMark({ role }: { role: ShareRole }) {
 }
 
 /** The account's width on a phone, the same in the live bar and the
- * interstitial, a guest's or not (§7.1): 64 px. */
+ * interstitial, a guest's or not: 64 px. */
 const ACCOUNT_CAP = 'max-sm:max-w-16';
 
 /** The signed-in account, in its own box. */
@@ -573,7 +573,7 @@ function Live({
   const kb = useKeyboardViewport();
   useEffect(() => {
     // Once per connection, whatever mounts this again: a second start
-    // would post init (an app's path with it) and connect again (S3-3).
+    // would post init (an app's path with it) and connect again.
     if (area.current === null || started.has(conn)) return;
     started.add(conn);
     void conn.start(area.current);
@@ -629,11 +629,11 @@ function Bar({
   // Whether the frame had the keys at the press that opened the dialog
   // (read at pointerdown, before the press moves them to the button): they
   // go back to it as the dialog closes, so typing goes on without a click
-  // (ADR-0015 §6; focus-guard.ts keysBack). Never while it is open.
+  // (focus-guard.ts keysBack). Never while it is open.
   const had = useRef(false);
   const keys = useRef(false);
-  // A page the bfcache gave back asks first whether its session lives
-  // (§8): the dialog goes as the cover comes, so the cover is what shows,
+  // A page the bfcache gave back asks first whether its session lives:
+  // the dialog goes as the cover comes, so the cover is what shows,
   // and it does not come back after.
   const checking = useSyncExternalStore(shell.subscribe, () => {
     const s = shell.getScreen();
@@ -662,9 +662,9 @@ function Bar({
     >
       <Marks me={me} live={shell} />
       {/* Another person's words (their name), quoted and cut, in their own
-          box outside Lem's right-hand group (S2-1). */}
+          box outside Lem's right-hand group. */}
       <PresenceNote source={source} resource={me.resource} />
-      {/* One row at every width (§7.1). Below sm: the chip says the path
+      {/* One row at every width. Below sm: the chip says the path
           alone (a guest's, its dot), the account is cut shorter (never
           hidden), and Workspaces and the people here move into More. The
           group shrinks no further than its parts (the chip to its dot), so
@@ -673,7 +673,7 @@ function Bar({
       <span className="ml-auto flex items-center gap-1 sm:shrink-0 sm:gap-2" data-testid="tab-bar-right">
         <PresenceIndicator me={me} shell={shell} />
         {/* The connection's state, as the Workspace's chip: a button that
-            opens the same Connection dialog (ADR-0014 §7). */}
+            opens the same Connection dialog. */}
         <button
           type="button"
           aria-haspopup="dialog"
@@ -804,7 +804,7 @@ function Bar({
 
 const noSubscription = () => () => {};
 
-/** More's Workspaces link opens the dashboard with no opener (§7.1). */
+/** More's Workspaces link opens the dashboard with no opener. */
 const MORE_REL = 'noopener noreferrer';
 
 /**
@@ -862,7 +862,7 @@ function More({
  * A bar button that opens a panel under it (More, the shared mark): its
  * open state, and its press. If the frame had the keys at the pointer
  * press that opened it, they go back to it as the panel closes, as after
- * the Connection dialog (ADR-0015 §6), unless the user went to a field;
+ * the Connection dialog, unless the user went to a field;
  * never after a press from the keyboard.
  */
 function useBarPanel(keys: Pick<TabShell, 'frame' | 'giveKeys'>) {
@@ -975,7 +975,7 @@ function Down({ conn, me }: { conn: ResourceConnection; me: TabMeResponse }) {
 }
 
 /**
- * The owner's Stop sharing on a person's line (§7.3), armed as §6 says,
+ * The owner's Stop sharing on a person's line, armed first,
  * through the tab API's signed revoke. On a line only where the owner's
  * tab's presence names that person's share (`shares`).
  */
@@ -1007,7 +1007,7 @@ export function StopSharing({ who, stop }: { who: string; stop: () => Promise<vo
   );
 }
 
-/** Program copy for this tab (§9): on while programs here may copy (Allowed
+/** Program copy for this tab: on while programs here may copy (Allowed
  * or Ask first), off once paused here. None while the machine is Off in this
  * page (at open, or lowered since): there is nothing to give back. */
 function ProgramCopySwitch({
@@ -1035,7 +1035,7 @@ function ProgramCopySwitch({
   );
 }
 
-/** §7.3: the people besides the user, a dot while anyone is in, and the
+/** The people besides the user, a dot while anyone is in, and the
  * panel with each by name and mode. A join or a leave shows a short note. */
 /** A share's grantee as the CP names them; unnamed, as the dashboard's
  * granteeName says of an empty name. */
@@ -1083,7 +1083,7 @@ function PresenceIndicator({
 }
 
 /** Each person by name and mode, with the owner's Stop sharing on a
- * guest's line (§7.3): the bar's presence panel, and More on a phone. */
+ * guest's line: the bar's presence panel, and More on a phone. */
 function PresenceLines({
   me,
   shell,
@@ -1124,7 +1124,7 @@ function presenceSource(me: TabMeResponse) {
     : { kind: 'machine' as const, machineId: me.machine_id };
 }
 
-/** A person as a note names them (S2-1): their own words quoted and cut to
+/** A person as a note names them: their own words quoted and cut to
  * 48 characters (toastName, as the Workspace's notes), so the note's other
  * words stay Lem's; Lem's "Someone" for no name. */
 export function noteName(e: PresenceEntry): string {

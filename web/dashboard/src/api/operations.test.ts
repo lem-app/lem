@@ -123,7 +123,7 @@ const tick = (ms = 0) => new Promise((res) => setTimeout(res, ms));
 
 describe('runOperation', () => {
   it('does not send the request until the signaling socket is open', async () => {
-    // First CI run, 2026-11-28: the engine answered before the socket had
+    // Seen on CI: the engine answered before the socket had
     // opened, the result went nowhere, and the page waited on "Publishing…".
     const h = harness(() => ['succeeded'], undefined, { holdSocket: true });
     const out = runOperation(h.api, h.signaling, 'm_1', terminalCreate('m_1', 'shell'));
@@ -193,7 +193,7 @@ describe('runOperation', () => {
 // The control plane keeps no result: one routed while the signaling socket
 // was reconnecting, or produced while the engine's control session was down,
 // is lost. The page resends the same bytes under the same key and is
-// answered from the engine's operation log (ADR-0004 §3.4).
+// answered from the engine's operation log.
 describe('runOperation: a lost result', () => {
   it('the socket reopens before the final result: the same bytes go again, and their answer is the outcome', async () => {
     const h = harness((_doc, n) => (n === 0 ? ['running'] : ['succeeded']));
@@ -373,7 +373,7 @@ describe('awaitInventory', () => {
 
   // The engine writes a new terminal as "starting" before tmux and as
   // "running" after; a snapshot sent in between (its debounce timer fired
-  // then) lists the row half-done. Seen in PR #131's chromium lane: the CP
+  // then) lists the row half-done. Seen in a chromium e2e lane: the CP
   // served the row as "starting", the list stopped being read, and the row
   // never said "running". Likewise "stopping" before "stopped".
   it('a terminal listed mid-operation ("starting", "stopping"): waits for its final state', async () => {

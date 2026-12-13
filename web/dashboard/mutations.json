@@ -1,6 +1,6 @@
 {
   "workspace-later-version": {
-    "control": "ADR-0015 §4.5: a stored document of a later version is never adopted, merged into or written over",
+    "control": "a stored document of a later version is never adopted, merged into or written over",
     "file": "src/runtime/workspace-format.ts",
     "tests": ["src/runtime/workspace-sync.test.ts"],
     "edits": [
@@ -11,7 +11,7 @@
     ]
   },
   "workspace-v2-own-check": {
-    "control": "ADR-0015 §4.4, §4.6: a version-2 document the control plane would refuse is never sent",
+    "control": "a version-2 document the control plane would refuse is never sent",
     "file": "src/runtime/workspace-format.ts",
     "tests": ["src/runtime/workspace-sync-v2.test.ts"],
     "edits": [
@@ -22,7 +22,7 @@
     ]
   },
   "workspace-v2-normalise-read": {
-    "control": "ADR-0015 §4.4: a stored version-2 document is untrusted, normalised before it is shown, merged or written",
+    "control": "a stored version-2 document is untrusted, normalised before it is shown, merged or written",
     "file": "src/runtime/workspace-format.ts",
     "tests": ["src/runtime/workspace-sync-v2.test.ts"],
     "edits": [
@@ -33,7 +33,7 @@
     ]
   },
   "fragment-extra-members": {
-    "control": "ADR-0014 §4.2: the fragment holds only i, b and w, each once",
+    "control": "the fragment holds only i, b and w, each once",
     "file": "src/lib/own-tab.ts",
     "tests": ["src/lib/own-tab.test.ts", "src/components/pages/TabOpenPage.test.tsx"],
     "edits": [
@@ -44,7 +44,7 @@
     ]
   },
   "fragment-value-format": {
-    "control": "ADR-0014 §4.2: each fragment member in its exact base64url form",
+    "control": "each fragment member in its exact base64url form",
     "file": "src/lib/own-tab.ts",
     "tests": ["src/lib/own-tab.test.ts", "src/components/pages/TabOpenPage.test.tsx"],
     "edits": [
@@ -55,7 +55,7 @@
     ]
   },
   "intent-label": {
-    "control": "ADR-0014 §4.2: an intent counts only for its own label",
+    "control": "an intent counts only for its own label",
     "file": "src/lib/own-tab.ts",
     "tests": ["src/lib/own-tab.test.ts", "src/components/pages/TabOpenPage.test.tsx"],
     "edits": [
@@ -66,7 +66,7 @@
     ]
   },
   "intent-user": {
-    "control": "ADR-0014 §4.2: an intent counts only for the user who wrote it",
+    "control": "an intent counts only for the user who wrote it",
     "file": "src/lib/own-tab.ts",
     "tests": ["src/lib/own-tab.test.ts", "src/components/pages/TabOpenPage.test.tsx"],
     "edits": [
@@ -77,7 +77,7 @@
     ]
   },
   "intent-fresh": {
-    "control": "ADR-0014 §4.2: an intent counts only within 60 s",
+    "control": "an intent counts only within 60 s",
     "file": "src/lib/own-tab.ts",
     "tests": ["src/lib/own-tab.test.ts", "src/components/pages/TabOpenPage.test.tsx"],
     "edits": [
@@ -88,7 +88,7 @@
     ]
   },
   "intent-single-use": {
-    "control": "ADR-0014 §4.2: an intent is removed when read: single use",
+    "control": "an intent is removed when read: single use",
     "file": "src/lib/own-tab.ts",
     "tests": ["src/lib/own-tab.test.ts", "src/components/pages/TabOpenPage.test.tsx"],
     "edits": [
@@ -99,7 +99,7 @@
     ]
   },
   "land-url-check": {
-    "control": "ADR-0014 §4.2 step 6: only this label's land page, with this i, is navigated to",
+    "control": "only this label's land page, with this i, is navigated to",
     "file": "src/components/pages/TabOpenPage.tsx",
     "tests": ["src/components/pages/TabOpenPage.test.tsx"],
     "edits": [
@@ -110,7 +110,7 @@
     ]
   },
   "arming-guard": {
-    "control": "ADR-0003 §7 / ADR-0014 §6: Open takes no click unless armed",
+    "control": "Open takes no click unless armed",
     "file": "src/lib/arming.ts",
     "tests": ["src/components/pages/TabOpenPage.test.tsx"],
     "edits": [
@@ -121,7 +121,7 @@
     ]
   },
   "arming-press-on-button": {
-    "control": "ADR-0003 §7: a click counts only when its press began on the button while armed",
+    "control": "a click counts only when its press began on the button while armed",
     "file": "src/lib/arming.ts",
     "tests": ["src/components/pages/TabOpenPage.test.tsx"],
     "edits": [
@@ -132,7 +132,7 @@
     ]
   },
   "arming-press-resets": {
-    "control": "ADR-0003 §7: every press disarms and restarts the wait",
+    "control": "every press disarms and restarts the wait",
     "file": "src/lib/arming.ts",
     "tests": ["src/components/pages/TabOpenPage.test.tsx"],
     "edits": [
@@ -143,7 +143,7 @@
     ]
   },
   "arming-focus": {
-    "control": "ADR-0003 §7: the wait starts only while the page is visible and focused",
+    "control": "the wait starts only while the page is visible and focused",
     "file": "src/lib/arming.ts",
     "tests": ["src/components/pages/TabOpenPage.test.tsx"],
     "edits": [
@@ -154,7 +154,7 @@
     ]
   },
   "arming-content-reset": {
-    "control": "ADR-0014 §6: what the page shows changing disarms Open and restarts the wait",
+    "control": "what the page shows changing disarms Open and restarts the wait",
     "file": "src/lib/arming.ts",
     "tests": ["src/components/pages/TabOpenPage.test.tsx"],
     "edits": [
@@ -165,7 +165,7 @@
     ]
   },
   "arming-refusal-rewaits": {
-    "control": "PR #260 review S2-A: a refusal with no press (a click no pointer or key made) disarms and restarts the wait (a press already did, in the capture listener)",
+    "control": "a refusal with no press (a click no pointer or key made) disarms and restarts the wait (a press already did, in the capture listener)",
     "file": "src/lib/arming.ts",
     "tests": ["src/lib/arming.test.tsx"],
     "edits": [
@@ -176,7 +176,7 @@
     ]
   },
   "arming-said-stacked": {
-    "control": "PR #260 review S2-A: a refused press resizes no button (both labels stacked in one grid cell)",
+    "control": "a refused press resizes no button (both labels stacked in one grid cell)",
     "file": "src/lib/arming.ts",
     "tests": ["src/lib/arming.test.tsx"],
     "edits": [
@@ -187,7 +187,7 @@
     ]
   },
   "arming-content-clears-press": {
-    "control": "PR #249 verification V-2: a press begun before what the page shows changed counts for nothing after it",
+    "control": "a press begun before what the page shows changed counts for nothing after it",
     "file": "src/lib/arming.ts",
     "tests": ["src/components/pages/TabOpenPage.test.tsx"],
     "edits": [
@@ -198,7 +198,7 @@
     ]
   },
   "resolve-first": {
-    "control": "ADR-0014 §4.2 step 3: a label the control plane does not resolve is Not found",
+    "control": "a label the control plane does not resolve is Not found",
     "file": "src/components/pages/TabOpenPage.tsx",
     "tests": ["src/components/pages/TabOpenPage.test.tsx"],
     "edits": [
@@ -209,7 +209,7 @@
     ]
   },
   "label-recheck": {
-    "control": "ADR-0014 §4.2 step 3: the dashboard recomputes the label from the resolved resource",
+    "control": "the dashboard recomputes the label from the resolved resource",
     "file": "src/components/pages/TabOpenPage.tsx",
     "tests": ["src/components/pages/TabOpenPage.test.tsx"],
     "edits": [
@@ -220,7 +220,7 @@
     ]
   },
   "label-syntax": {
-    "control": "ADR-0014 §4.2: only a t label is asked about",
+    "control": "only a t label is asked about",
     "file": "src/components/pages/TabOpenPage.tsx",
     "tests": ["src/components/pages/TabOpenPage.test.tsx"],
     "edits": [
@@ -231,7 +231,7 @@
     ]
   },
   "bad-fragment": {
-    "control": "ADR-0014 §4.2 step 4: a fragment that is not exactly the shell's is refused",
+    "control": "a fragment that is not exactly the shell's is refused",
     "file": "src/components/pages/TabOpenPage.tsx",
     "tests": ["src/components/pages/TabOpenPage.test.tsx"],
     "edits": [
@@ -242,7 +242,7 @@
     ]
   },
   "guest-no-copy": {
-    "control": "ADR-0014 §9: a copy mode goes only with the owner's own terminal",
+    "control": "a copy mode goes only with the owner's own terminal",
     "file": "src/components/pages/TabOpenPage.tsx",
     "tests": ["src/components/pages/TabOpenPage.test.tsx"],
     "edits": [
@@ -253,7 +253,7 @@
     ]
   },
   "guest-role-shown": {
-    "control": "ADR-0014 §7.1 / OT-16: a guest's confirm page shows the role",
+    "control": "a guest's confirm page shows the role",
     "file": "src/components/pages/TabOpenPage.tsx",
     "tests": ["src/components/pages/TabOpenPage.test.tsx"],
     "edits": [
@@ -264,7 +264,7 @@
     ]
   },
   "owner-name-wraps": {
-    "control": "ADR-0014 §7.1: the owner's name on the confirm page is never cut to a prefix",
+    "control": "the owner's name on the confirm page is never cut to a prefix",
     "file": "src/components/pages/TabOpenPage.tsx",
     "tests": ["src/components/pages/TabOpenPage.test.tsx"],
     "edits": [
@@ -275,7 +275,7 @@
     ]
   },
   "names-wrap": {
-    "control": "ADR-0014 §7.1: the resource's name on the confirm page is never cut to a prefix",
+    "control": "the resource's name on the confirm page is never cut to a prefix",
     "file": "src/components/pages/TabOpenPage.tsx",
     "tests": ["src/components/pages/TabOpenPage.test.tsx"],
     "edits": [
@@ -286,7 +286,7 @@
     ]
   },
   "guest-share-ready": {
-    "control": "ADR-0014 §7.1: a guest's Open waits for the share (its role) to be known",
+    "control": "a guest's Open waits for the share (its role) to be known",
     "file": "src/components/pages/TabOpenPage.tsx",
     "tests": ["src/components/pages/TabOpenPage.test.tsx"],
     "edits": [
@@ -297,7 +297,7 @@
     ]
   },
   "guest-share-looked": {
-    "control": "PR #249 verification V-1: a guest's Open waits for this page's own look at the share list, not one cached before",
+    "control": "a guest's Open waits for this page's own look at the share list, not one cached before",
     "file": "src/components/pages/TabOpenPage.tsx",
     "tests": ["src/components/pages/TabOpenPage.test.tsx"],
     "edits": [
@@ -308,7 +308,7 @@
     ]
   },
   "account-shown": {
-    "control": "PR #249 review: the confirm page names the Lem account signed in",
+    "control": "the confirm page names the Lem account signed in",
     "file": "src/components/pages/TabOpenPage.tsx",
     "tests": ["src/components/pages/TabOpenPage.test.tsx"],
     "edits": [
@@ -319,7 +319,7 @@
     ]
   },
   "own-tab-off-route": {
-    "control": "ADR-0014 §17: own_tab false: /tab/<label> is the ordinary Not found",
+    "control": "own_tab false: /tab/<label> is the ordinary Not found",
     "file": "src/components/shell/AppShell.tsx",
     "tests": ["src/components/pages/TabOpenPage.test.tsx"],
     "edits": [
@@ -330,7 +330,7 @@
     ]
   },
   "own-tab-off-item": {
-    "control": "ADR-0014 §17: own_tab false: no pane-head item",
+    "control": "own_tab false: no pane-head item",
     "file": "src/components/workspace/Panes.tsx",
     "tests": ["src/components/own-tab/own-tab.test.tsx"],
     "edits": [
@@ -341,7 +341,7 @@
     ]
   },
   "downgrade-sends-every-lowering": {
-    "control": "ADR-0014 §9: every Ask first and Off is sent, even one that seems no lower (this page cannot always know a tab's mode)",
+    "control": "every Ask first and Off is sent, even one that seems no lower (this page cannot always know a tab's mode)",
     "file": "src/components/own-tab/OwnTab.tsx",
     "tests": ["src/components/own-tab/own-tab.test.tsx"],
     "edits": [
@@ -352,7 +352,7 @@
     ]
   },
   "downgrade-never-allow": {
-    "control": "ADR-0014 §9: the downgrade call never sends Allowed",
+    "control": "the downgrade call never sends Allowed",
     "file": "src/components/own-tab/OwnTab.tsx",
     "tests": ["src/components/own-tab/own-tab.test.tsx"],
     "edits": [
@@ -363,7 +363,7 @@
     ]
   },
   "signin-return": {
-    "control": "ADR-0014 §4.2: sign-in returns only to exactly /tab/<label>, else home",
+    "control": "sign-in returns only to exactly /tab/<label>, else home",
     "file": "src/lib/own-tab.ts",
     "tests": ["src/lib/own-tab.test.ts", "src/SignedOut.test.tsx"],
     "edits": [
@@ -374,7 +374,7 @@
     ]
   },
   "capture-strips": {
-    "control": "ADR-0014 §4.2: the fragment is removed from the address before anything runs",
+    "control": "the fragment is removed from the address before anything runs",
     "file": "src/lib/own-tab.ts",
     "tests": ["src/lib/own-tab.test.ts"],
     "edits": [
@@ -385,7 +385,7 @@
     ]
   },
   "noopener": {
-    "control": "ADR-0014 §4.2: the start page opens with noopener",
+    "control": "the start page opens with noopener",
     "file": "src/lib/own-tab.ts",
     "tests": ["src/lib/own-tab.test.ts"],
     "edits": [
@@ -396,7 +396,7 @@
     ]
   },
   "restart-loop": {
-    "control": "ADR-0014 §4.2 step 4: a shell bouncing back with no fragment is not restarted again",
+    "control": "a shell bouncing back with no fragment is not restarted again",
     "file": "src/components/pages/TabOpenPage.tsx",
     "tests": ["src/components/pages/TabOpenPage.test.tsx"],
     "edits": [
@@ -407,7 +407,7 @@
     ]
   },
   "tab-unknown-only-from-token": {
-    "control": "ADR-0014 §8 / PR #252 S2-2: only the token route's unknown_key ends a tab as unknown (and clears); a not_found, the nonce route's or own tabs switched off, ends nothing",
+    "control": "only the token route's unknown_key ends a tab as unknown (and clears); a not_found, the nonce route's or own tabs switched off, ends nothing",
     "file": "src/tab/session.ts",
     "tests": ["src/tab/shell.test.ts"],
     "edits": [
@@ -418,7 +418,7 @@
     ]
   },
   "tab-fetch-timeout": {
-    "control": "PR #252 S3-2: every tab API request is cut at TAB_FETCH_MS",
+    "control": "every tab API request is cut at TAB_FETCH_MS",
     "file": "src/tab/api.ts",
     "tests": ["src/tab/shell.test.ts"],
     "edits": [
@@ -429,7 +429,7 @@
     ]
   },
   "tab-lock-hold": {
-    "control": "PR #252 S3-2: lem-tab-exchange is never held past LOCK_HOLD_MS",
+    "control": "lem-tab-exchange is never held past LOCK_HOLD_MS",
     "file": "src/tab/session.ts",
     "tests": ["src/tab/shell.test.ts"],
     "edits": [
@@ -440,7 +440,7 @@
     ]
   },
   "tab-bfcache-keeps-frame": {
-    "control": "PR #252 S3-3: a bfcache restore asks again with the live page kept (no remount: no second connection, no init with the path again)",
+    "control": "a bfcache restore asks again with the live page kept (no remount: no second connection, no init with the path again)",
     "file": "src/tab/shell.ts",
     "tests": ["src/tab/shell.test.ts"],
     "edits": [
@@ -451,7 +451,7 @@
     ]
   },
   "tab-pageshow-recheck": {
-    "control": "ADR-0014 §8 / PR #252 S3-8: a page the bfcache gives back asks whether its session lives",
+    "control": "a page the bfcache gives back asks whether its session lives",
     "file": "src/tab/shell.ts",
     "tests": ["src/tab/shell.test.ts"],
     "edits": [
@@ -462,7 +462,7 @@
     ]
   },
   "tab-kind-unknown-no-clear": {
-    "control": "PR #252 S3-7: an end before the kind is known marks and frames no clear that could never finish",
+    "control": "an end before the kind is known marks and frames no clear that could never finish",
     "file": "src/tab/shell.ts",
     "tests": ["src/tab/shell.test.ts"],
     "edits": [
@@ -473,7 +473,7 @@
     ]
   },
   "tab-kind-carried": {
-    "control": "PR #252 S3-7: a new key keeps the kind an earlier key of the host read, so its end still clears an app",
+    "control": "a new key keeps the kind an earlier key of the host read, so its end still clears an app",
     "file": "src/tab/store.ts",
     "tests": ["src/tab/shell.test.ts"],
     "edits": [
@@ -484,7 +484,7 @@
     ]
   },
   "tab-no-frame-after-end": {
-    "control": "ADR-0014 §8 / PR #252 S3-8: no frame mounts once the tab session ended",
+    "control": "no frame mounts once the tab session ended",
     "file": "src/tab/shell.ts",
     "tests": ["src/tab/shell.test.ts"],
     "edits": [
@@ -495,7 +495,7 @@
     ]
   },
   "tab-stop-sharing-list": {
-    "control": "ADR-0014 §7.3 / PR #252 S3-8: the shell revokes only a share its own presence named",
+    "control": "the shell revokes only a share its own presence named",
     "file": "src/tab/shell.ts",
     "tests": ["src/tab/session.test.ts"],
     "edits": [
@@ -506,7 +506,7 @@
     ]
   },
   "tab-socket-challenge-first": {
-    "control": "ADR-0014 §5.2 / PR #252 S3-8: a tab's socket takes the challenge first, once; anything else first closes it",
+    "control": "a tab's socket takes the challenge first, once; anything else first closes it",
     "file": "src/api/signaling.ts",
     "tests": ["src/api/signaling.test.ts"],
     "edits": [
@@ -517,7 +517,7 @@
     ]
   },
   "tab-socket-copy": {
-    "control": "ADR-0014 §9 / PR #252 S3-8: tab.copy is taken on a tab's socket once authed",
+    "control": "tab.copy is taken on a tab's socket once authed",
     "file": "src/api/signaling.ts",
     "tests": ["src/api/signaling.test.ts"],
     "edits": [
@@ -528,7 +528,7 @@
     ]
   },
   "tab-socket-reopen-after-auth": {
-    "control": "PR #252 S3-6: a tab's socket refused at its auth (4002, or a challenge it could not answer) is opened again",
+    "control": "a tab's socket refused at its auth (4002, or a challenge it could not answer) is opened again",
     "file": "src/api/signaling.ts",
     "tests": ["src/api/signaling.test.ts"],
     "edits": [
@@ -539,7 +539,7 @@
     ]
   },
   "tab-socket-reopen-bounded": {
-    "control": "PR #252 S3-6: a tab's socket refused at its auth is opened again TAB_AUTH_TRIES times in a row at most (no storm)",
+    "control": "a tab's socket refused at its auth is opened again TAB_AUTH_TRIES times in a row at most (no storm)",
     "file": "src/api/signaling.ts",
     "tests": ["src/api/signaling.test.ts"],
     "edits": [
@@ -550,7 +550,7 @@
     ]
   },
   "tab-config-host": {
-    "control": "ADR-0014 §3.2 / PR #252 S3-8: the shell runs on a t host of the configured suffix and port only, over https",
+    "control": "the shell runs on a t host of the configured suffix and port only, over https",
     "file": "src/tab/config.ts",
     "tests": ["src/tab/config.test.ts"],
     "edits": [
@@ -565,7 +565,7 @@
     ]
   },
   "tab-note-quoted": {
-    "control": "ADR-0014 §7.1 / PR #252 S2-1: a person's name in the bar's join note is quoted and cut (toastName)",
+    "control": "a person's name in the bar's join note is quoted and cut (toastName)",
     "file": "src/tab/TabApp.tsx",
     "tests": ["src/tab/TabApp.test.tsx"],
     "edits": [
@@ -576,7 +576,7 @@
     ]
   },
   "tab-note-outside-marks": {
-    "control": "ADR-0014 §7.1 / PR #252 S2-1: the join note sits outside Lem's right-hand group",
+    "control": "the join note sits outside Lem's right-hand group",
     "file": "src/tab/TabApp.tsx",
     "tests": ["src/tab/TabApp.test.tsx"],
     "edits": [
@@ -591,7 +591,7 @@
     ]
   },
   "tab-interstitial-marks": {
-    "control": "ADR-0014 §7.1 / PR #252 S3-4: the interstitial shows the bar's marks: Shared with you, by its owner, the account",
+    "control": "the interstitial shows the bar's marks: Shared with you, by its owner, the account",
     "file": "src/tab/TabApp.tsx",
     "tests": ["src/tab/TabApp.test.tsx"],
     "edits": [
@@ -602,7 +602,7 @@
     ]
   },
   "tab-account-phone": {
-    "control": "ADR-0014 §7.1: the bar shows the signed-in account at every width; on a phone it is cut shorter, never hidden or moved into More",
+    "control": "the bar shows the signed-in account at every width; on a phone it is cut shorter, never hidden or moved into More",
     "file": "src/tab/TabApp.tsx",
     "tests": ["src/tab/TabApp.test.tsx"],
     "edits": [
@@ -613,7 +613,7 @@
     ]
   },
   "tab-role-mark": {
-    "control": "ADR-0014 §7.1: a guest's own tab shows the role: an icon in the whose mark (the live bar's at every width, the interstitial's on a phone)",
+    "control": "a guest's own tab shows the role: an icon in the whose mark (the live bar's at every width, the interstitial's on a phone)",
     "file": "src/tab/TabApp.tsx",
     "tests": ["src/tab/TabApp.test.tsx"],
     "edits": [
@@ -624,7 +624,7 @@
     ]
   },
   "tab-shared-mark": {
-    "control": "ADR-0014 §7.1: a guest's live bar carries the whose mark, Lem's icon mark, at every width",
+    "control": "a guest's live bar carries the whose mark, Lem's icon mark, at every width",
     "file": "src/tab/TabApp.tsx",
     "tests": ["src/tab/TabApp.test.tsx"],
     "edits": [
@@ -635,7 +635,7 @@
     ]
   },
   "tab-shared-mark-owner": {
-    "control": "ADR-0014 §7.1: the user's own tab never carries the whose mark",
+    "control": "the user's own tab never carries the whose mark",
     "file": "src/tab/TabApp.tsx",
     "tests": ["src/tab/TabApp.test.tsx"],
     "edits": [
@@ -646,7 +646,7 @@
     ]
   },
   "tab-shared-mark-name": {
-    "control": "ADR-0014 §7.1: the whose mark is named by its words in full (Shared with you, by whom, the role)",
+    "control": "the whose mark is named by its words in full (Shared with you, by whom, the role)",
     "file": "src/tab/TabApp.tsx",
     "tests": ["src/tab/TabApp.test.tsx"],
     "edits": [
@@ -657,7 +657,7 @@
     ]
   },
   "tab-shared-mark-phone": {
-    "control": "ADR-0014 §7.1: the whose mark is never hidden on a phone",
+    "control": "the whose mark is never hidden on a phone",
     "file": "src/tab/TabApp.tsx",
     "tests": ["src/tab/TabApp.test.tsx"],
     "edits": [
@@ -668,7 +668,7 @@
     ]
   },
   "tab-shared-mark-wide": {
-    "control": "ADR-0014 §7.1: the whose mark is never hidden from sm up",
+    "control": "the whose mark is never hidden from sm up",
     "file": "src/tab/TabApp.tsx",
     "tests": ["src/tab/TabApp.test.tsx"],
     "edits": [
@@ -679,7 +679,7 @@
     ]
   },
   "tab-chip-keys-keyboard": {
-    "control": "ADR-0015 §6: the tab's Connection dialog opened from the keyboard gives no keys to the frame as it closes",
+    "control": "the tab's Connection dialog opened from the keyboard gives no keys to the frame as it closes",
     "file": "src/tab/TabApp.tsx",
     "tests": ["src/tab/TabApp.test.tsx"],
     "edits": [
@@ -690,7 +690,7 @@
     ]
   },
   "tab-more-keys-keyboard": {
-    "control": "ADR-0015 §6: the tab bar's More opened from the keyboard gives no keys to the frame as it closes",
+    "control": "the tab bar's More opened from the keyboard gives no keys to the frame as it closes",
     "file": "src/tab/TabApp.tsx",
     "tests": ["src/tab/TabApp.test.tsx"],
     "edits": [
@@ -701,7 +701,7 @@
     ]
   },
   "ws-chip-keys-keyboard": {
-    "control": "ADR-0015 §6: the Workspace's Connection dialog opened from the keyboard gives no keys to the pane as it closes",
+    "control": "the Workspace's Connection dialog opened from the keyboard gives no keys to the pane as it closes",
     "file": "src/components/workspace/conn.ts",
     "tests": ["src/components/workspace/workspace.test.tsx"],
     "edits": [
@@ -712,7 +712,7 @@
     ]
   },
   "arming-layout": {
-    "control": "PR #252 S3-1: new content disarms in the commit that shows it (a layout effect): no click lands in the gap before a passive effect",
+    "control": "new content disarms in the commit that shows it (a layout effect): no click lands in the gap before a passive effect",
     "file": "src/lib/arming.ts",
     "tests": ["src/lib/arming.test.tsx"],
     "edits": [
@@ -727,7 +727,7 @@
     ]
   },
   "tab-lock-held-checked": {
-    "control": "PR #252 verification N1: a land let go of the lock at LOCK_HOLD_MS does not make its key current",
+    "control": "a land let go of the lock at LOCK_HOLD_MS does not make its key current",
     "file": "src/tab/open.ts",
     "tests": ["src/tab/shell.test.ts"],
     "edits": [
@@ -738,7 +738,7 @@
     ]
   },
   "tab-cover-inert": {
-    "control": "PR #252 verification N3: the page under the bfcache cover is inert (no keys, clicks or focus)",
+    "control": "the page under the bfcache cover is inert (no keys, clicks or focus)",
     "file": "src/tab/TabApp.tsx",
     "tests": ["src/tab/TabApp.test.tsx"],
     "edits": [
@@ -749,7 +749,7 @@
     ]
   },
   "tab-cover-takes-focus": {
-    "control": "PR #260 e2e N3: the bfcache cover takes the focus, so a focused terminal frame under it takes no keys (inert alone did not, in Chromium)",
+    "control": "the bfcache cover takes the focus, so a focused terminal frame under it takes no keys (inert alone did not, in Chromium)",
     "file": "src/tab/TabApp.tsx",
     "tests": ["src/tab/TabApp.test.tsx"],
     "edits": [
@@ -760,7 +760,7 @@
     ]
   },
   "tab-kind-after-origin": {
-    "control": "PR #252 verification N4: the kind is stored only after frameOriginFor's check passes",
+    "control": "the kind is stored only after frameOriginFor's check passes",
     "file": "src/tab/shell.ts",
     "tests": ["src/tab/shell.test.ts"],
     "edits": [
@@ -771,7 +771,7 @@
     ]
   },
   "focus-to-workspace": {
-    "control": "ADR-0015 §6.3 rule 3: keys taken back go to the field the user typed in, never a D button (the next Enter would press it)",
+    "control": "keys taken back go to the field the user typed in, never a D button (the next Enter would press it)",
     "file": "src/runtime/focus-guard.ts",
     "tests": ["src/runtime/focus-guard.test.ts"],
     "edits": [
@@ -782,7 +782,7 @@
     ]
   },
   "focus-into-d": {
-    "control": "ADR-0015 §6.2, §6.3 rule 1: keys taken back go into D, never into a frame (D's focus() of a frame can be overtaken by the thief's on Chromium and WebKit)",
+    "control": "keys taken back go into D, never into a frame (D's focus() of a frame can be overtaken by the thief's on Chromium and WebKit)",
     "file": "src/runtime/focus-guard.ts",
     "tests": ["src/runtime/focus-guard.test.ts"],
     "edits": [
@@ -793,7 +793,7 @@
     ]
   },
   "focus-after-blur": {
-    "control": "ADR-0015 §6.2: D reads where the keys went after its window's blur, not inside it (a focus() of D's there is undone by the move under way: Chromium, WebKit)",
+    "control": "D reads where the keys went after its window's blur, not inside it (a focus() of D's there is undone by the move under way: Chromium, WebKit)",
     "file": "src/runtime/focus-guard.ts",
     "tests": ["src/runtime/focus-guard.test.ts"],
     "edits": [
@@ -804,7 +804,7 @@
     ]
   },
   "focus-retake": {
-    "control": "ADR-0015 §6.2: after taking the keys back, D takes them off the Workspace and on again while it still names it (Chromium: a frame's move can land after D's focus(), unseen)",
+    "control": "after taking the keys back, D takes them off the Workspace and on again while it still names it (Chromium: a frame's move can land after D's focus(), unseen)",
     "file": "src/runtime/focus-guard.ts",
     "tests": ["src/runtime/focus-guard.test.ts"],
     "edits": [
@@ -815,7 +815,7 @@
     ]
   },
   "focus-to-body": {
-    "control": "ADR-0015 §6.2: with no Workspace drawn, the keys go to D's body through an element of D's own (a frame element's blur() leaves them in the frame on WebKit)",
+    "control": "with no Workspace drawn, the keys go to D's body through an element of D's own (a frame element's blur() leaves them in the frame on WebKit)",
     "file": "src/runtime/focus-guard.ts",
     "tests": ["src/runtime/focus-guard.test.ts"],
     "edits": [
@@ -826,7 +826,7 @@
     ]
   },
   "focus-hidden": {
-    "control": "ADR-0015 §6 (M-4 contradiction 3): a frame not shown never has the keys, even by D's call",
+    "control": "a frame not shown never has the keys, even by D's call",
     "file": "src/runtime/focus-guard.ts",
     "tests": ["src/runtime/focus-guard.test.ts"],
     "edits": [
@@ -837,7 +837,7 @@
     ]
   },
   "focus-poll": {
-    "control": "ADR-0015 §6.1: D reads where the keys are every POLL_MS (a move from frame to frame fires nothing in D)",
+    "control": "D reads where the keys are every POLL_MS (a move from frame to frame fires nothing in D)",
     "file": "src/runtime/focus-guard.ts",
     "tests": ["src/runtime/focus-guard.test.ts"],
     "edits": [
@@ -848,7 +848,7 @@
     ]
   },
   "focus-strikes": {
-    "control": "ADR-0015 §6: an app's third strike within STRIKE_MS is its last (paused)",
+    "control": "an app's third strike within STRIKE_MS is its last (paused)",
     "file": "src/runtime/focus-guard.ts",
     "tests": ["src/runtime/focus-guard.test.ts"],
     "edits": [
@@ -859,7 +859,7 @@
     ]
   },
   "focus-notice": {
-    "control": "ADR-0015 §6.2: the user is told, naming the pane and whose it is, in a note that stays until dismissed",
+    "control": "the user is told, naming the pane and whose it is, in a note that stays until dismissed",
     "file": "src/components/WorkspaceView.tsx",
     "tests": ["src/components/workspace/workspace.test.tsx"],
     "edits": [
@@ -870,7 +870,7 @@
     ]
   },
   "focus-ring": {
-    "control": "ADR-0015 §6.2: the ring follows where the keys are, not the pane tabs open in",
+    "control": "the ring follows where the keys are, not the pane tabs open in",
     "file": "src/components/workspace/Tiling.tsx",
     "tests": ["src/components/workspace/workspace.test.tsx"],
     "edits": [
@@ -881,7 +881,7 @@
     ]
   },
   "frame-tabindex": {
-    "control": "ADR-0015 §5.4: frames are out of the Tab order",
+    "control": "frames are out of the Tab order",
     "file": "src/runtime/frame-host.ts",
     "tests": ["src/runtime/frame-host.test.ts"],
     "edits": [
@@ -892,7 +892,7 @@
     ]
   },
   "focus-grant": {
-    "control": "ADR-0015 §6: a frame has the keys only by D's own focus call (markGiven); any other arrival is a strike, wherever the pointer is",
+    "control": "a frame has the keys only by D's own focus call (markGiven); any other arrival is a strike, wherever the pointer is",
     "file": "src/runtime/focus-guard.ts",
     "tests": ["src/runtime/focus-guard.test.ts"],
     "edits": [
@@ -903,7 +903,7 @@
     ]
   },
   "focus-grant-once": {
-    "control": "ADR-0015 §6: D's focus call gives the keys once: a frame leaving and taking them back is struck",
+    "control": "D's focus call gives the keys once: a frame leaving and taking them back is struck",
     "file": "src/runtime/focus-guard.ts",
     "tests": ["src/runtime/focus-guard.test.ts"],
     "edits": [
@@ -914,7 +914,7 @@
     ]
   },
   "focus-grant-ends": {
-    "control": "ADR-0015 §6: the grant ends when the keys leave the frame (it is covered again)",
+    "control": "the grant ends when the keys leave the frame (it is covered again)",
     "file": "src/runtime/focus-guard.ts",
     "tests": ["src/runtime/focus-guard.test.ts"],
     "edits": [
@@ -925,7 +925,7 @@
     ]
   },
   "focus-give-one": {
-    "control": "ADR-0015 §6: one give at a time: one the frame never answered ends at the next",
+    "control": "one give at a time: one the frame never answered ends at the next",
     "file": "src/runtime/focus-guard.ts",
     "tests": ["src/runtime/focus-guard.test.ts"],
     "edits": [
@@ -944,7 +944,7 @@
     ]
   },
   "focus-field-gone": {
-    "control": "S3-1: keys taken back go to the field only while it is there and drawn, else to the Workspace",
+    "control": "keys taken back go to the field only while it is there and drawn, else to the Workspace",
     "file": "src/runtime/focus-guard.ts",
     "tests": ["src/runtime/focus-guard.test.ts"],
     "edits": [
@@ -955,7 +955,7 @@
     ]
   },
   "focus-hidden-granted": {
-    "control": "ADR-0015 §6: the frame given the keys, hidden by no act of the user's, loses them to the Workspace",
+    "control": "the frame given the keys, hidden by no act of the user's, loses them to the Workspace",
     "file": "src/runtime/focus-guard.ts",
     "tests": ["src/runtime/focus-guard.test.ts"],
     "edits": [
@@ -966,7 +966,7 @@
     ]
   },
   "focus-unknown": {
-    "control": "S3-3: an iframe D does not hold, found with the keys, loses them",
+    "control": "an iframe D does not hold, found with the keys, loses them",
     "file": "src/runtime/focus-guard.ts",
     "tests": ["src/runtime/focus-guard.test.ts"],
     "edits": [
@@ -977,7 +977,7 @@
     ]
   },
   "focus-away-poll": {
-    "control": "S3-5: with the window unfocused and a frame holding the keys, D still reads (no event tells it of the window's focus then)",
+    "control": "with the window unfocused and a frame holding the keys, D still reads (no event tells it of the window's focus then)",
     "file": "src/runtime/focus-guard.ts",
     "tests": ["src/runtime/focus-guard.test.ts"],
     "edits": [
@@ -988,7 +988,7 @@
     ]
   },
   "focus-stop-timers": {
-    "control": "S3-2: no timer of the guard's runs after its stop",
+    "control": "no timer of the guard's runs after its stop",
     "file": "src/runtime/focus-guard.ts",
     "tests": ["src/runtime/focus-guard.test.ts"],
     "edits": [
@@ -1003,7 +1003,7 @@
     ]
   },
   "focus-strike-window": {
-    "control": "S2-2: strikes count over 10 minutes, so paced grabs still add up",
+    "control": "strikes count over 10 minutes, so paced grabs still add up",
     "file": "src/runtime/focus-guard.ts",
     "tests": ["src/runtime/focus-guard.test.ts"],
     "edits": [
@@ -1014,7 +1014,7 @@
     ]
   },
   "focus-answer-once": {
-    "control": "ADR-0015 §6: a used give's late answer is taken back with no strike once only: removed, the frame grabs again and again unstruck",
+    "control": "a used give's late answer is taken back with no strike once only: removed, the frame grabs again and again unstruck",
     "file": "src/runtime/focus-guard.ts",
     "tests": ["src/runtime/focus-guard.test.ts"],
     "edits": [
@@ -1025,7 +1025,7 @@
     ]
   },
   "focus-answer-window": {
-    "control": "ADR-0015 §6: a late answer counts only within GIVE_MS of the call: removed, a grab any time after is unstruck",
+    "control": "a late answer counts only within GIVE_MS of the call: removed, a grab any time after is unstruck",
     "file": "src/runtime/focus-guard.ts",
     "tests": ["src/runtime/focus-guard.test.ts"],
     "edits": [
@@ -1036,7 +1036,7 @@
     ]
   },
   "focus-answer-frame": {
-    "control": "ADR-0015 §6: a late answer is the called frame's only: removed, another frame's grab then is unstruck",
+    "control": "a late answer is the called frame's only: removed, another frame's grab then is unstruck",
     "file": "src/runtime/focus-guard.ts",
     "tests": ["src/runtime/focus-guard.test.ts"],
     "edits": [
@@ -1047,7 +1047,7 @@
     ]
   },
   "focus-land-window": {
-    "control": "ADR-0015 §6: a frame D has just hidden goes unstruck only within LAND_MS of the hide: removed, its grabs while hidden go unstruck for good",
+    "control": "a frame D has just hidden goes unstruck only within LAND_MS of the hide: removed, its grabs while hidden go unstruck for good",
     "file": "src/runtime/focus-guard.ts",
     "tests": ["src/runtime/focus-guard.test.ts"],
     "edits": [
@@ -1058,7 +1058,7 @@
     ]
   },
   "focus-land-from-shown": {
-    "control": "ADR-0015 §6: only a frame D hid (shown, then not) is taken for a late landing: removed, a frame hidden all along grabs unstruck",
+    "control": "only a frame D hid (shown, then not) is taken for a late landing: removed, a frame hidden all along grabs unstruck",
     "file": "src/runtime/focus-guard.ts",
     "tests": ["src/runtime/focus-guard.test.ts"],
     "edits": [
@@ -1069,7 +1069,7 @@
     ]
   },
   "focus-land-regive": {
-    "control": "ADR-0015 §6: after a late landing the keys go back to the tab the user was given: removed, they stay off the frame the user is typing in",
+    "control": "after a late landing the keys go back to the tab the user was given: removed, they stay off the frame the user is typing in",
     "file": "src/runtime/focus-guard.ts",
     "tests": ["src/runtime/focus-guard.test.ts"],
     "edits": [
@@ -1080,7 +1080,7 @@
     ]
   },
   "focus-terminal": {
-    "control": "S2-1: a terminal (Lem's code) is never counted nor paused",
+    "control": "a terminal (Lem's code) is never counted nor paused",
     "file": "src/runtime/focus-guard.ts",
     "tests": ["src/runtime/focus-guard.test.ts"],
     "edits": [
@@ -1091,7 +1091,7 @@
     ]
   },
   "focus-hide": {
-    "control": "ADR-0015 §6: an app found with the keys is out of the page while D takes them back (on Chromium its grab right after lands unseen)",
+    "control": "an app found with the keys is out of the page while D takes them back (on Chromium its grab right after lands unseen)",
     "file": "src/runtime/focus-guard.ts",
     "tests": ["src/runtime/focus-guard.test.ts"],
     "edits": [
@@ -1102,7 +1102,7 @@
     ]
   },
   "focus-hide-stop": {
-    "control": "ADR-0015 §6: the guard's stop draws a hidden app again",
+    "control": "the guard's stop draws a hidden app again",
     "file": "src/runtime/focus-guard.ts",
     "tests": ["src/runtime/focus-guard.test.ts"],
     "edits": [
@@ -1113,7 +1113,7 @@
     ]
   },
   "focus-swallow": {
-    "control": "S2-4: keys in D right after a strike are swallowed (no Tab, Enter or shortcut lands)",
+    "control": "keys in D right after a strike are swallowed (no Tab, Enter or shortcut lands)",
     "file": "src/runtime/focus-guard.ts",
     "tests": ["src/runtime/focus-guard.test.ts"],
     "edits": [
@@ -1124,7 +1124,7 @@
     ]
   },
   "focus-swallow-held": {
-    "control": "S2-4: a key held from the strike is swallowed until released",
+    "control": "a key held from the strike is swallowed until released",
     "file": "src/runtime/focus-guard.ts",
     "tests": ["src/runtime/focus-guard.test.ts"],
     "edits": [
@@ -1135,7 +1135,7 @@
     ]
   },
   "focus-swallow-modifier": {
-    "control": "S2-4: a modifier held from the strike (Ctrl, then K) is swallowed until released",
+    "control": "a modifier held from the strike (Ctrl, then K) is swallowed until released",
     "file": "src/runtime/focus-guard.ts",
     "tests": ["src/runtime/focus-guard.test.ts"],
     "edits": [
@@ -1146,7 +1146,7 @@
     ]
   },
   "focus-cover": {
-    "control": "ADR-0015 §6, §5.2: every frame without the keys by D's call is under D's cover",
+    "control": "every frame without the keys by D's call is under D's cover",
     "file": "src/components/workspace/Tiling.tsx",
     "tests": ["src/components/workspace/workspace.test.tsx"],
     "edits": [
@@ -1157,7 +1157,7 @@
     ]
   },
   "focus-cover-hidden": {
-    "control": "ADR-0015 §6, §5.2: a frame not shown is under D's cover too (a hidden slot's)",
+    "control": "a frame not shown is under D's cover too (a hidden slot's)",
     "file": "src/components/workspace/Tiling.tsx",
     "tests": ["src/components/workspace/workspace.test.tsx"],
     "edits": [
@@ -1168,7 +1168,7 @@
     ]
   },
   "focus-cover-a11y": {
-    "control": "S2 (review of d8ed92b9): a covered frame is out of the accessibility tree until given the keys: removed, a screen reader's activation in it is a strike",
+    "control": "a covered frame is out of the accessibility tree until given the keys: removed, a screen reader's activation in it is a strike",
     "file": "src/components/workspace/Panes.tsx",
     "tests": ["src/components/workspace/workspace.test.tsx"],
     "edits": [
@@ -1179,7 +1179,7 @@
     ]
   },
   "focus-land-once": {
-    "control": "S3-1: a late landing goes unstruck once per hide: removed, a hidden frame grabs unstruck again and again within LAND_MS",
+    "control": "a late landing goes unstruck once per hide: removed, a hidden frame grabs unstruck again and again within LAND_MS",
     "file": "src/runtime/focus-guard.ts",
     "tests": ["src/runtime/focus-guard.test.ts"],
     "edits": [
@@ -1190,7 +1190,7 @@
     ]
   },
   "focus-land-chromium": {
-    "control": "S3-1: only Chromium lands late: removed, on WebKit a hidden frame's own grab right after its hide goes unstruck",
+    "control": "only Chromium lands late: removed, on WebKit a hidden frame's own grab right after its hide goes unstruck",
     "file": "src/runtime/focus-guard.ts",
     "tests": ["src/runtime/focus-guard.test.ts"],
     "edits": [
@@ -1201,7 +1201,7 @@
     ]
   },
   "focus-keys-granted": {
-    "control": "ADR-0015 §6.6: a terminal that took the keys is armed again only if D gave it them: removed, a terminal pushed into is armed and its shell gets the keys",
+    "control": "a terminal that took the keys is armed again only if D gave it them: removed, a terminal pushed into is armed and its shell gets the keys",
     "file": "src/runtime/focus-guard.ts",
     "tests": ["src/runtime/focus-guard.test.ts"],
     "edits": [
@@ -1212,7 +1212,7 @@
     ]
   },
   "focus-keys-read": {
-    "control": "ADR-0015 §6.6: a terminal's keys message is read at once: removed, a move out of it waits for the next poll",
+    "control": "a terminal's keys message is read at once: removed, a move out of it waits for the next poll",
     "file": "src/runtime/focus-guard.ts",
     "tests": ["src/runtime/focus-guard.test.ts"],
     "edits": [
@@ -1223,7 +1223,7 @@
     ]
   },
   "focus-tab-rearm-named": {
-    "control": "ADR-0015 §6.6: the tab shell arms its terminal again only while the page names it: removed, the frame's own word arms it",
+    "control": "the tab shell arms its terminal again only while the page names it: removed, the frame's own word arms it",
     "file": "src/tab/shell.ts",
     "tests": ["src/tab/shell.test.ts"],
     "edits": [
@@ -1234,7 +1234,7 @@
     ]
   },
   "focus-tab-rearm-cover": {
-    "control": "ADR-0015 §6.6, ADR-0014 §8: no arming under a restore's cover: removed, keys typed under it reach the shell",
+    "control": "no arming under a restore's cover: removed, keys typed under it reach the shell",
     "file": "src/tab/shell.ts",
     "tests": ["src/tab/shell.test.ts"],
     "edits": [
@@ -1245,7 +1245,7 @@
     ]
   },
   "focus-term-told": {
-    "control": "Review of d8ed92b9 (S1): a push into a terminal names its pane, from wherever the keys were; only a give's late answer is silent: removed, a push burst from nowhere is never told",
+    "control": "a push into a terminal names its pane, from wherever the keys were; only a give's late answer is silent: removed, a push burst from nowhere is never told",
     "file": "src/runtime/focus-guard.ts",
     "tests": ["src/runtime/focus-guard.test.ts"],
     "edits": [
@@ -1256,7 +1256,7 @@
     ]
   },
   "focus-cover-pointer": {
-    "control": "ADR-0015 §5.2 (M-5): a covered frame takes no pointer (a cover alone does not stop one on Chromium)",
+    "control": "a covered frame takes no pointer (a cover alone does not stop one on Chromium)",
     "file": "src/components/workspace/Panes.tsx",
     "tests": ["src/components/workspace/workspace.test.tsx"],
     "edits": [
@@ -1267,7 +1267,7 @@
     ]
   },
   "focus-cover-press": {
-    "control": "ADR-0015 §6: a press on a pane's cover gives its frame the keys",
+    "control": "a press on a pane's cover gives its frame the keys",
     "file": "src/components/workspace/Panes.tsx",
     "tests": ["src/components/workspace/workspace.test.tsx"],
     "edits": [
@@ -1278,7 +1278,7 @@
     ]
   },
   "focus-cover-held": {
-    "control": "ADR-0015 §6: the cover stays for the rest of the press (its mousedown would give the Workspace the keys back)",
+    "control": "the cover stays for the rest of the press (its mousedown would give the Workspace the keys back)",
     "file": "src/components/workspace/Panes.tsx",
     "tests": ["src/components/workspace/workspace.test.tsx"],
     "edits": [
@@ -1289,7 +1289,7 @@
     ]
   },
   "focus-cover-blur": {
-    "control": "ADR-0015 §6: the press ends at the window's blur, not at an element's (the frame taking the keys blurs the one that had them)",
+    "control": "the press ends at the window's blur, not at an element's (the frame taking the keys blurs the one that had them)",
     "file": "src/components/workspace/Panes.tsx",
     "tests": ["src/components/workspace/workspace.test.tsx"],
     "edits": [
@@ -1300,7 +1300,7 @@
     ]
   },
   "focus-give-message": {
-    "control": "ADR-0015 §6: D gives a frame the keys by asking it (focus), not by its own iframe.focus(), after which a sibling can take them unseen on Chromium and WebKit",
+    "control": "D gives a frame the keys by asking it (focus), not by its own iframe.focus(), after which a sibling can take them unseen on Chromium and WebKit",
     "file": "src/runtime/frame-host.ts",
     "tests": ["src/runtime/frame-host.test.ts"],
     "edits": [
@@ -1311,7 +1311,7 @@
     ]
   },
   "focus-give-window": {
-    "control": "ADR-0015 §6: D focuses the frame's window in the user's act (on Chromium a frame's own focus late after the user's last press in its pane does nothing)",
+    "control": "D focuses the frame's window in the user's act (on Chromium a frame's own focus late after the user's last press in its pane does nothing)",
     "file": "src/runtime/frame-host.ts",
     "tests": ["src/runtime/frame-host.test.ts"],
     "edits": [
@@ -1322,7 +1322,7 @@
     ]
   },
   "focus-give-wait-ends": {
-    "control": "ADR-0015 §6: a give waiting for its frame's init ends at any later give (the frame up late does not take the keys from the pane the user chose since)",
+    "control": "a give waiting for its frame's init ends at any later give (the frame up late does not take the keys from the pane the user chose since)",
     "file": "src/runtime/frame-host.ts",
     "tests": ["src/runtime/frame-host.test.ts"],
     "edits": [
@@ -1333,7 +1333,7 @@
     ]
   },
   "focus-type-in": {
-    "control": "ADR-0015 §6: a pane's Type in gives its frame the keys",
+    "control": "a pane's Type in gives its frame the keys",
     "file": "src/components/workspace/Panes.tsx",
     "tests": ["src/components/workspace/workspace.test.tsx"],
     "edits": [
@@ -1344,7 +1344,7 @@
     ]
   },
   "focus-open": {
-    "control": "ADR-0015 §6: the tab the user opens or picks on this device gets the keys",
+    "control": "the tab the user opens or picks on this device gets the keys",
     "file": "src/components/WorkspaceView.tsx",
     "tests": ["src/components/workspace/workspace.test.tsx"],
     "edits": [
@@ -1355,7 +1355,7 @@
     ]
   },
   "focus-give-user": {
-    "control": "ADR-0015 §6: the user's own give ends the one an open was waiting to make",
+    "control": "the user's own give ends the one an open was waiting to make",
     "file": "src/components/WorkspaceView.tsx",
     "tests": ["src/components/workspace/workspace.test.tsx"],
     "edits": [
@@ -1366,7 +1366,7 @@
     ]
   },
   "focus-notice-terminal": {
-    "control": "S2-1: a terminal is not blamed: the note says the keys were moved to it",
+    "control": "a terminal is not blamed: the note says the keys were moved to it",
     "file": "src/components/WorkspaceView.tsx",
     "tests": ["src/components/workspace/workspace.test.tsx"],
     "edits": [
@@ -1377,7 +1377,7 @@
     ]
   },
   "focus-close": {
-    "control": "S2-1: an app's last strike closes its tab (inert does not stop a frame's focus on Chromium and WebKit: measured)",
+    "control": "an app's last strike closes its tab (inert does not stop a frame's focus on Chromium and WebKit: measured)",
     "file": "src/components/WorkspaceView.tsx",
     "tests": ["src/components/workspace/workspace.test.tsx"],
     "edits": [
@@ -1388,7 +1388,7 @@
     ]
   },
   "focus-close-note": {
-    "control": "S2-1: the closing note takes the place of the pane's strike note (one note per pane)",
+    "control": "the closing note takes the place of the pane's strike note (one note per pane)",
     "file": "src/lib/toasts.ts",
     "tests": ["src/lib/toasts.test.ts", "src/components/workspace/workspace.test.tsx"],
     "edits": [
@@ -1399,7 +1399,7 @@
     ]
   },
   "focus-give-supersedes": {
-    "control": "Review of f30f65a9, R3-S2-1: a give to another frame ends the grant of the frame that had the keys: removed, an app given the keys pushes them straight back into the terminal, which is armed again and gets the typing meant for the app",
+    "control": "a give to another frame ends the grant of the frame that had the keys: removed, an app given the keys pushes them straight back into the terminal, which is armed again and gets the typing meant for the app",
     "file": "src/runtime/focus-guard.ts",
     "tests": ["src/runtime/focus-guard.test.ts"],
     "edits": [
@@ -1410,7 +1410,7 @@
     ]
   },
   "focus-leave-bound": {
-    "control": "Review of c7cac03d, R4-S2-1: the frame a give leaves is excused only for LEAVE_MS (the measured late landing): removed (GIVE_MS), an app keeps the keys through the user's press on another cover, reads up to a second of typing, and hands them on unstruck",
+    "control": "the frame a give leaves is excused only for LEAVE_MS (the measured late landing): removed (GIVE_MS), an app keeps the keys through the user's press on another cover, reads up to a second of typing, and hands them on unstruck",
     "file": "src/runtime/focus-guard.ts",
     "tests": ["src/runtime/focus-guard.test.ts"],
     "edits": [
@@ -1421,7 +1421,7 @@
     ]
   },
   "focus-leave-reached": {
-    "control": "Review of c7cac03d, R4-S2-1: the keys reaching another element end the grace of the frame left, even between two reads: removed, an app takes them back from the frame given them before D reads, unstruck",
+    "control": "the keys reaching another element end the grace of the frame left, even between two reads: removed, an app takes them back from the frame given them before D reads, unstruck",
     "file": "src/runtime/focus-guard.ts",
     "tests": ["src/runtime/focus-guard.test.ts"],
     "edits": [
@@ -1432,7 +1432,7 @@
     ]
   },
   "focus-leave-seen": {
-    "control": "Review of c7cac03d, R4-S3-1: the keys read anywhere else (D's body) end the grace of the frame left: removed, an app takes them back from D within LEAVE_MS, unstruck",
+    "control": "the keys read anywhere else (D's body) end the grace of the frame left: removed, an app takes them back from D within LEAVE_MS, unstruck",
     "file": "src/runtime/focus-guard.ts",
     "tests": ["src/runtime/focus-guard.test.ts"],
     "edits": [
@@ -1443,7 +1443,7 @@
     ]
   },
   "focus-leave-give": {
-    "control": "Review of c7cac03d, R4-S3-1: the grace of the frame left is the give's that ended its grant: removed, a later give to another frame excuses the app left again",
+    "control": "the grace of the frame left is the give's that ended its grant: removed, a later give to another frame excuses the app left again",
     "file": "src/runtime/focus-guard.ts",
     "tests": ["src/runtime/focus-guard.test.ts"],
     "edits": [
@@ -1454,7 +1454,7 @@
     ]
   },
   "focus-leave-reclaim": {
-    "control": "Review of 48c7f94b, V5-S3-2: the frame a give leaves, still holding the keys past LEAVE_MS, loses them at once (uncounted): removed, an app keeps reading what the user types for the frame the user pressed",
+    "control": "the frame a give leaves, still holding the keys past LEAVE_MS, loses them at once (uncounted): removed, an app keeps reading what the user types for the frame the user pressed",
     "file": "src/runtime/focus-guard.ts",
     "tests": ["src/runtime/focus-guard.test.ts"],
     "edits": [
@@ -1465,7 +1465,7 @@
     ]
   },
   "focus-leave-answered": {
-    "control": "Review of 48c7f94b, V5-S3-2: an app the keys were taken back from at LEAVE_MS is not excused by its own give's late answer: removed, right after its own give it takes the keys again unstruck",
+    "control": "an app the keys were taken back from at LEAVE_MS is not excused by its own give's late answer: removed, right after its own give it takes the keys again unstruck",
     "file": "src/runtime/focus-guard.ts",
     "tests": ["src/runtime/focus-guard.test.ts"],
     "edits": [
@@ -1476,7 +1476,7 @@
     ]
   },
   "focus-reload-follow": {
-    "control": "Merge of #273: the guard follows a frame reloaded in a new element (FrameHost onElement): removed, a press on a reloaded pane's cover gives the keys to an element the guard does not know, and they are taken back",
+    "control": "the guard follows a frame reloaded in a new element (FrameHost onElement): removed, a press on a reloaded pane's cover gives the keys to an element the guard does not know, and they are taken back",
     "file": "src/components/WorkspaceView.tsx",
     "tests": ["src/components/workspace/workspace.test.tsx"],
     "edits": [
@@ -1487,7 +1487,7 @@
     ]
   },
   "focus-keys-back-field": {
-    "control": "Merge of #272: the keys go back to a frame after its Connection dialog only if the user is in no field of the dashboard's: removed, the rest of a line typed in a field goes into the terminal",
+    "control": "the keys go back to a frame after its Connection dialog only if the user is in no field of the dashboard's: removed, the rest of a line typed in a field goes into the terminal",
     "file": "src/runtime/focus-guard.ts",
     "tests": [
       "src/runtime/focus-guard.test.ts",
@@ -1502,7 +1502,7 @@
     ]
   },
   "focus-keys-back-grant": {
-    "control": "Review of 48c7f94b, V5-S3-1: the Connection dialog gives the keys back only to a frame granted them at the press: removed (holding them is enough), a frame that took the keys itself is given them",
+    "control": "the Connection dialog gives the keys back only to a frame granted them at the press: removed (holding them is enough), a frame that took the keys itself is given them",
     "file": "src/components/workspace/conn.ts",
     "tests": ["src/components/workspace/workspace.test.tsx"],
     "edits": [
@@ -1513,7 +1513,7 @@
     ]
   },
   "focus-keys-back-struck": {
-    "control": "Review of 48c7f94b, V5-S3-1: a frame struck while its Connection dialog is open gets nothing back: removed, an app that grabbed while the dialog was open is given the keys as it closes",
+    "control": "a frame struck while its Connection dialog is open gets nothing back: removed, an app that grabbed while the dialog was open is given the keys as it closes",
     "file": "src/components/dialogs/ConnectionDialog.tsx",
     "tests": ["src/components/workspace/workspace.test.tsx"],
     "edits": [
@@ -1524,7 +1524,7 @@
     ]
   },
   "focus-field-focusin": {
-    "control": "Review of f30f65a9, R3-S2-2: the user going to a field of the dashboard's drops a held give: removed, a new tab's frame up late pulls the keys out of the field",
+    "control": "the user going to a field of the dashboard's drops a held give: removed, a new tab's frame up late pulls the keys out of the field",
     "file": "src/runtime/focus-guard.ts",
     "tests": ["src/runtime/focus-guard.test.ts"],
     "edits": [
@@ -1535,7 +1535,7 @@
     ]
   },
   "focus-field-key": {
-    "control": "Review of f30f65a9, R3-S2-2: typing in a field of the dashboard's drops a held give: removed, a new tab's frame up late pulls the rest of the line out of the field",
+    "control": "typing in a field of the dashboard's drops a held give: removed, a new tab's frame up late pulls the rest of the line out of the field",
     "file": "src/runtime/focus-guard.ts",
     "tests": ["src/runtime/focus-guard.test.ts"],
     "edits": [
@@ -1546,7 +1546,7 @@
     ]
   },
   "focus-field-wait": {
-    "control": "Review of f30f65a9, R3-S2-2: the Workspace drops the give waiting for a frame's init when the user goes to a field: removed, the new terminal, up late, takes the keys from the field, armed",
+    "control": "the Workspace drops the give waiting for a frame's init when the user goes to a field: removed, the new terminal, up late, takes the keys from the field, armed",
     "file": "src/components/WorkspaceView.tsx",
     "tests": ["src/components/workspace/workspace.test.tsx"],
     "edits": [
@@ -1557,7 +1557,7 @@
     ]
   },
   "focus-field-shown": {
-    "control": "Review of f30f65a9, R3-S2-2: the Workspace drops the give a shown tab waits to make once drawn when the user goes to a field: removed, its frame drawn late takes the keys from the field",
+    "control": "the Workspace drops the give a shown tab waits to make once drawn when the user goes to a field: removed, its frame drawn late takes the keys from the field",
     "file": "src/components/WorkspaceView.tsx",
     "tests": ["src/components/workspace/workspace.test.tsx"],
     "edits": [
@@ -1568,7 +1568,7 @@
     ]
   },
   "keys-hush": {
-    "control": "ADR-0015 §6.3 rule 3: after the frame with the keys stops being shown by no act of the user's, Enter and Space press nothing in the dashboard for HUSH_MS (800 ms): removed, an Enter typed for the terminal presses the next button",
+    "control": "after the frame with the keys stops being shown by no act of the user's, Enter and Space press nothing in the dashboard for HUSH_MS (800 ms): removed, an Enter typed for the terminal presses the next button",
     "file": "src/runtime/focus-guard.ts",
     "tests": ["src/runtime/focus-guard.test.ts", "src/components/workspace/workspace.test.tsx"],
     "edits": [
@@ -1579,7 +1579,7 @@
     ]
   },
   "keys-hush-hidden": {
-    "control": "ADR-0015 §6.3 rule 3: a frame with the keys that another device's document (an inventory read, a share's end) stops showing is known as such: removed, its keys come back unhushed",
+    "control": "a frame with the keys that another device's document (an inventory read, a share's end) stops showing is known as such: removed, its keys come back unhushed",
     "file": "src/runtime/focus-guard.ts",
     "tests": ["src/runtime/focus-guard.test.ts", "src/components/workspace/workspace.test.tsx"],
     "edits": [
@@ -1590,7 +1590,7 @@
     ]
   },
   "keys-hush-gone": {
-    "control": "ADR-0015 §6.3 rule 3: a frame with the keys removed by such a change (its pane closed elsewhere): the keys to the Workspace, hushed; removed, they are left on the body and Enter is not held back",
+    "control": "a frame with the keys removed by such a change (its pane closed elsewhere): the keys to the Workspace, hushed; removed, they are left on the body and Enter is not held back",
     "file": "src/runtime/focus-guard.ts",
     "tests": ["src/runtime/focus-guard.test.ts"],
     "edits": [
@@ -1601,7 +1601,7 @@
     ]
   },
   "keys-share-end": {
-    "control": "ADR-0015 §6.3 rule 3: a share's pane whose access ended is not shown for the keys: removed, the ended view keeps them",
+    "control": "a share's pane whose access ended is not shown for the keys: removed, the ended view keeps them",
     "file": "src/components/WorkspaceView.tsx",
     "tests": ["src/components/workspace/workspace.test.tsx"],
     "edits": [
@@ -1612,7 +1612,7 @@
     ]
   },
   "keys-share-end-auto": {
-    "control": "ADR-0015 §6.3 rule 3: a share's end is a change of no act of the user's: removed, the keys come back from its pane unhushed",
+    "control": "a share's end is a change of no act of the user's: removed, the keys come back from its pane unhushed",
     "file": "src/runtime/workspace.ts",
     "tests": ["src/components/workspace/workspace.test.tsx"],
     "edits": [
@@ -1623,7 +1623,7 @@
     ]
   },
   "share-pane-fits": {
-    "control": "ADR-0015 §8: a share's pane from the document connects only through an active share of that very machine, resource and kind (Shared with me): removed, a forged or stale share_id opens it",
+    "control": "a share's pane from the document connects only through an active share of that very machine, resource and kind (Shared with me): removed, a forged or stale share_id opens it",
     "file": "src/runtime/workspace.ts",
     "tests": ["src/runtime/workspace-panes.test.ts"],
     "edits": [
@@ -1634,7 +1634,7 @@
     ]
   },
   "share-pane-new-share": {
-    "control": "ADR-0015 §8: another device's document naming another share for a pane makes it a new pane, checked again: removed, it keeps the old share's connection",
+    "control": "another device's document naming another share for a pane makes it a new pane, checked again: removed, it keeps the old share's connection",
     "file": "src/runtime/workspace.ts",
     "tests": ["src/runtime/workspace-panes.test.ts"],
     "edits": [
@@ -1645,7 +1645,7 @@
     ]
   },
   "share-pane-one-terminal": {
-    "control": "Review of #302, S2-1: Open on a second share of a terminal already in a pane shows that pane (the document keeps one pane per terminal): removed, a second pane opens that the document drops and the next document taken closes, with its connection",
+    "control": "Open on a second share of a terminal already in a pane shows that pane (the document keeps one pane per terminal): removed, a second pane opens that the document drops and the next document taken closes, with its connection",
     "file": "src/runtime/workspace.ts",
     "tests": ["src/runtime/workspace-panes.test.ts"],
     "edits": [
@@ -1656,7 +1656,7 @@
     ]
   },
   "share-pane-ended-replaced": {
-    "control": "Review of #302, S2-2: a pane whose access ended is never what Open on a share shows: it is closed and the new share's pane opens: removed, Open on a new share brings back the 'Access ended' pane",
+    "control": "a pane whose access ended is never what Open on a share shows: it is closed and the new share's pane opens: removed, Open on a new share brings back the 'Access ended' pane",
     "file": "src/runtime/workspace.ts",
     "tests": ["src/runtime/workspace-panes.test.ts"],
     "edits": [
@@ -1667,7 +1667,7 @@
     ]
   },
   "keys-hush-held": {
-    "control": "Review of #302, S3-3: a key held across the change has its repeats held back past HUSH_MS until it is released: removed, the repeats of an Enter held for the terminal press a dashboard button once the 800 ms are over",
+    "control": "a key held across the change has its repeats held back past HUSH_MS until it is released: removed, the repeats of an Enter held for the terminal press a dashboard button once the 800 ms are over",
     "file": "src/runtime/focus-guard.ts",
     "tests": ["src/runtime/focus-guard.test.ts"],
     "edits": [
@@ -1678,7 +1678,7 @@
     ]
   },
   "keys-hush-release": {
-    "control": "Review of #302, S3-1: a release held back by the hush still reaches a strike's swallow's record of held keys: removed, the swallow never sees the key released and eats every key for about 5 s",
+    "control": "a release held back by the hush still reaches a strike's swallow's record of held keys: removed, the swallow never sees the key released and eats every key for about 5 s",
     "file": "src/runtime/focus-guard.ts",
     "tests": ["src/runtime/focus-guard.test.ts"],
     "edits": [
@@ -1689,7 +1689,7 @@
     ]
   },
   "drag-give-back-checks": {
-    "control": "Review of #305, S3-1: at a drag's end the keys go back to the frame that had them only if its pane is still shown, its access has not ended and no change of no act of the user's came meanwhile: removed, a frame hidden or ended during the drag is given the keys",
+    "control": "at a drag's end the keys go back to the frame that had them only if its pane is still shown, its access has not ended and no change of no act of the user's came meanwhile: removed, a frame hidden or ended during the drag is given the keys",
     "file": "src/components/workspace/tiling/drag.ts",
     "tests": ["src/components/workspace/tiling/drag.test.ts"],
     "edits": [
@@ -1700,7 +1700,7 @@
     ]
   },
   "drag-lost-capture": {
-    "control": "Review of #305, S3-2: a gesture whose handle loses the pointer (unmounted mid-press) is given up: removed, it stays open with the drag hold and the slots off, and the next release anywhere applies it",
+    "control": "a gesture whose handle loses the pointer (unmounted mid-press) is given up: removed, it stays open with the drag hold and the slots off, and the next release anywhere applies it",
     "file": "src/components/workspace/tiling/drag.ts",
     "tests": ["src/components/workspace/tiling/drag.test.ts"],
     "edits": [
@@ -1711,7 +1711,7 @@
     ]
   },
   "drag-own-pointer": {
-    "control": "Review of #305, S3-3: a gesture follows its own pointer only: removed, a second finger's release ends the first finger's drag (the hold and the slots' cover lapse while it goes on)",
+    "control": "a gesture follows its own pointer only: removed, a second finger's release ends the first finger's drag (the hold and the slots' cover lapse while it goes on)",
     "file": "src/components/workspace/tiling/drag.ts",
     "tests": ["src/components/workspace/tiling/drag.test.ts"],
     "edits": [
@@ -1722,7 +1722,7 @@
     ]
   },
   "drag-handoff": {
-    "control": "Review of #305, V-S3-2: a new gesture gives up the one under way before it sets its own drag phase and hold: removed, the old gesture's end clears the new one's, and its slots take the pointer and other devices' documents are not held",
+    "control": "a new gesture gives up the one under way before it sets its own drag phase and hold: removed, the old gesture's end clears the new one's, and its slots take the pointer and other devices' documents are not held",
     "file": "src/components/workspace/tiling/drag.ts",
     "tests": ["src/components/workspace/tiling/drag.test.ts"],
     "edits": [
@@ -1733,7 +1733,7 @@
     ]
   },
   "signal-terminal-only": {
-    "control": "ADR-0015 §6.7: a title, status or bell is taken from a terminal frame only, never an app's",
+    "control": "a title, status or bell is taken from a terminal frame only, never an app's",
     "file": "src/runtime/frame-host.ts",
     "tests": ["src/runtime/terminal-signals.test.ts"],
     "edits": [
@@ -1744,7 +1744,7 @@
     ]
   },
   "signal-rate": {
-    "control": "ADR-0015 §6.7: at most 4 titles, states and bells a second per frame",
+    "control": "at most 4 titles, states and bells a second per frame",
     "file": "src/runtime/terminal-signals.ts",
     "tests": ["src/runtime/terminal-signals.test.ts"],
     "edits": [
@@ -1755,7 +1755,7 @@
     ]
   },
   "signal-title-clean": {
-    "control": "ADR-0015 §10: a title is cleaned again for the chrome before it is shown (chromeTitle)",
+    "control": "a title is cleaned again for the chrome before it is shown (chromeTitle)",
     "file": "src/runtime/terminal-signals.ts",
     "tests": ["src/runtime/terminal-signals.test.ts"],
     "edits": [
@@ -1766,7 +1766,7 @@
     ]
   },
   "notify-guest": {
-    "control": "ADR-0015 §10: a shared terminal never raises a notification",
+    "control": "a shared terminal never raises a notification",
     "file": "src/runtime/terminal-signals.ts",
     "tests": ["src/runtime/terminal-signals.test.ts"],
     "edits": [
@@ -1777,7 +1777,7 @@
     ]
   },
   "notify-opt-in": {
-    "control": "ADR-0015 §10: no notification without the user's own Notifications on, whatever the browser's permission",
+    "control": "no notification without the user's own Notifications on, whatever the browser's permission",
     "file": "src/runtime/notify.ts",
     "tests": ["src/runtime/notify.test.ts"],
     "edits": [
@@ -1788,7 +1788,7 @@
     ]
   },
   "notify-hidden": {
-    "control": "ADR-0015 §10: a notification only while the user is away (the page hidden, or its window without the focus)",
+    "control": "a notification only while the user is away (the page hidden, or its window without the focus)",
     "file": "src/runtime/notify.ts",
     "tests": ["src/runtime/notify.test.ts"],
     "edits": [
@@ -1799,7 +1799,7 @@
     ]
   },
   "notify-rate": {
-    "control": "ADR-0015 §10: at most one notification per tab every 30 s",
+    "control": "at most one notification per tab every 30 s",
     "file": "src/runtime/notify.ts",
     "tests": ["src/runtime/notify.test.ts", "src/runtime/terminal-signals.test.ts"],
     "edits": [
@@ -1810,7 +1810,7 @@
     ]
   },
   "signal-latest": {
-    "control": "Review of #303 S2-3: past the rate a title or state waits, and the newest one lands",
+    "control": "past the rate a title or state waits, and the newest one lands",
     "file": "src/runtime/terminal-signals.ts",
     "tests": ["src/runtime/terminal-signals.test.ts"],
     "edits": [
@@ -1821,7 +1821,7 @@
     ]
   },
   "signal-title-invisible": {
-    "control": "Review of #303 S2-1: the chrome's title drops invisible and format characters (fillers, joiners, selectors, tags, bidi)",
+    "control": "the chrome's title drops invisible and format characters (fillers, joiners, selectors, tags, bidi)",
     "file": "src/runtime/terminal-signals.ts",
     "tests": ["src/runtime/terminal-signals.test.ts"],
     "edits": [
@@ -1832,7 +1832,7 @@
     ]
   },
   "signal-title-symbols": {
-    "control": "Review of #303 S2-1: the chrome's title keeps letters, marks, digits, punctuation and printable ASCII only (no emoji or pictograph like the dashboard's marks)",
+    "control": "the chrome's title keeps letters, marks, digits, punctuation and printable ASCII only (no emoji or pictograph like the dashboard's marks)",
     "file": "src/runtime/terminal-signals.ts",
     "tests": ["src/runtime/terminal-signals.test.ts"],
     "edits": [
@@ -1843,7 +1843,7 @@
     ]
   },
   "signal-title-marks": {
-    "control": "Review of #303 S2-1: at most MARKS_MAX combining marks on a letter or digit, none on anything else",
+    "control": "at most MARKS_MAX combining marks on a letter or digit, none on anything else",
     "file": "src/runtime/terminal-signals.ts",
     "tests": ["src/runtime/terminal-signals.test.ts"],
     "edits": [
@@ -1854,7 +1854,7 @@
     ]
   },
   "notify-click-strip": {
-    "control": "Verification of d63838e8, 2: a notification's click gives the keys to the tab strip's button only, never to the pane slot's (which types into the terminal)",
+    "control": "a notification's click gives the keys to the tab strip's button only, never to the pane slot's (which types into the terminal)",
     "file": "src/runtime/notify.ts",
     "tests": ["src/runtime/notify.test.ts"],
     "edits": [
@@ -1869,7 +1869,7 @@
     ]
   },
   "signal-title-frame": {
-    "control": "Verification of d63838e8, 6: a title holds nothing like the dashboard's own quotation marks or rule (quotes, vertical bars and look-alikes, enclosing marks)",
+    "control": "a title holds nothing like the dashboard's own quotation marks or rule (quotes, vertical bars and look-alikes, enclosing marks)",
     "file": "src/runtime/terminal-signals.ts",
     "tests": ["src/runtime/terminal-signals.test.ts"],
     "edits": [
@@ -1880,7 +1880,7 @@
     ]
   },
   "signal-no-lookbehind": {
-    "control": "Verification of d63838e8, 1: no regex lookbehind in the title filter (Safari before 16.4 cannot parse one, and the dashboard would not load)",
+    "control": "no regex lookbehind in the title filter (Safari before 16.4 cannot parse one, and the dashboard would not load)",
     "file": "src/runtime/terminal-signals.ts",
     "tests": ["src/runtime/terminal-signals.test.ts"],
     "edits": [
@@ -1891,7 +1891,7 @@
     ]
   },
   "signal-reset-reload": {
-    "control": "Review of #303 S2-4: a frame's reload clears its title and state",
+    "control": "a frame's reload clears its title and state",
     "file": "src/runtime/frame-host.ts",
     "tests": ["src/runtime/terminal-signals.test.ts"],
     "edits": [
@@ -1902,7 +1902,7 @@
     ]
   },
   "signal-reset-live": {
-    "control": "Review of #303 S2-4: nothing shows while the connection is not open, and what was said is gone after",
+    "control": "nothing shows while the connection is not open, and what was said is gone after",
     "file": "src/components/workspace/TabSignals.tsx",
     "tests": ["src/components/workspace/TabSignals.test.tsx"],
     "edits": [
@@ -1917,7 +1917,7 @@
     ]
   },
   "signal-guest-title": {
-    "control": "Review of #303 S1-3: no title on a terminal shared with the user (own machines only)",
+    "control": "no title on a terminal shared with the user (own machines only)",
     "file": "src/components/workspace/TabSignals.tsx",
     "tests": ["src/components/workspace/TabSignals.test.tsx"],
     "edits": [
@@ -1928,7 +1928,7 @@
     ]
   },
   "notify-click-keys": {
-    "control": "Review of #303 S2-2: a notification's click leaves the keys in the dashboard, never in a terminal",
+    "control": "a notification's click leaves the keys in the dashboard, never in a terminal",
     "file": "src/runtime/notify.ts",
     "tests": ["src/runtime/notify.test.ts"],
     "edits": [

@@ -14,7 +14,7 @@
 // Public License for more details.
 
 /**
- * The merge of ADR-0015 §4.6: this device's change since `base` made again on
+ * The merge: this device's change since `base` made again on
  * what another device stored (`remote`), then normalise(merged, remote).
  *
  *   1. Panes: what is stored, less the panes this device closed since the

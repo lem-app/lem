@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The admin pages' routes (docs/design/admin.md §2), all under /admin/, and
+// The admin pages' routes, all under /admin/, and
 // the query string, where a page keeps its filters so that a view can be
 // reloaded and pasted into an incident note. An email is never put in it.
 

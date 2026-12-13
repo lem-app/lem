@@ -272,7 +272,7 @@ describe('HttpApi', () => {
   });
 });
 
-describe('a report from an invitation link (P3)', () => {
+describe('a report from an invitation link', () => {
   it('sends the link only once the contract names a field for it; until then, the report as before', async () => {
     const seen: { url: string; init: RequestInit | undefined }[] = [];
     const api = bound(fake(201, '{"id":"rpt01JDX5Q0Z8K3M4N5P6R7S8T9VW"}', seen));
@@ -340,7 +340,7 @@ describe('HttpApi: Continue sharing (repin)', () => {
   });
 });
 
-describe('HttpApi: own tabs (ADR-0014)', () => {
+describe('HttpApi: own tabs', () => {
   const LABEL = `t${'a'.repeat(20)}`;
   const B = 'B'.repeat(42) + 'A';
   const I = 'C'.repeat(21) + 'A';

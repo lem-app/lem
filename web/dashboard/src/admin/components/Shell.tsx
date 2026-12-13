@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The admin shell (docs/design/admin.md §2 "Shell"): the read-only banner
+// The admin shell: the read-only banner
 // across the top, a sidebar from md up (the logo and "Admin", eight links,
 // the control plane's origin and version, the read-only line), a top bar
 // and a scrolling strip below md. No sign-out: there is no session; closing
@@ -46,7 +46,7 @@ interface Item {
 }
 
 // The navigation. A user's plan and limits are on the user's page; abuse
-// reports have their own (feat/cp-entitlements).
+// reports have their own.
 export const NAV: readonly Item[] = [
   { path: `${BASE}/`, label: 'Overview', icon: GaugeIcon, current: (r) => r.name === 'overview' },
   {

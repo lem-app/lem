@@ -40,7 +40,7 @@ function phosphorWeights(keep: readonly string[]): Plugin {
 }
 
 /**
- * The tab shell (ADR-0014 §3.3) is a second build of this source, its own
+ * The tab shell is a second build of this source, its own
  * entry (tab.html) with base /__lem/tab/ into dist/__lem/tab: the control
  * plane serves a t host that directory and nothing else of the dashboard.
  * The dashboard's own build (base /) runs it once it is written, so every
@@ -79,7 +79,7 @@ export default defineConfig({
   server: { fs: { allow: [here('../..')] } },
   build: {
     // No inline scripts or styles, so the dashboard runs under
-    // script-src 'self'; style-src 'self' (ADR-0003 §9.2).
+    // script-src 'self'; style-src 'self'.
     assetsInlineLimit: 0,
     modulePreload: { polyfill: false },
     minify: process.env.LEM_DASHBOARD_MINIFY !== '0',

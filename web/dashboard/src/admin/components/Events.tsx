@@ -14,7 +14,7 @@
 // Public License for more details.
 
 // Audit events as a table: the audit log, and a user's or machine's recent
-// events (docs/design/admin.md §3.3, §3.5, §3.9).
+// events.
 
 import type { ReactNode } from 'react';
 import type { AuditEvent } from '../api/types';

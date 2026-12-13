@@ -130,7 +130,7 @@ describe('program copy', () => {
   });
 
   it("a tab's switch: paused asks nothing, and on gives back the mode exactly, Not now included", () => {
-    // A tab shell's copy: nothing stored (ADR-0014 §9).
+    // A tab shell's copy: nothing stored.
     const c = new ProgramCopy(null, 'u_1');
     const told: (string | null)[] = [];
     c.onDecision((m) => told.push(m));

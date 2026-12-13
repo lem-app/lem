@@ -65,7 +65,7 @@ describe('useRoute', () => {
   });
 });
 
-describe('canonicalWorkspace (ADR-0015 §3.5)', () => {
+describe('canonicalWorkspace', () => {
   it('puts the view at /workspaces, in place', () => {
     history.replaceState(null, '', '/workspace?x=1');
     const before = history.length;

@@ -15,7 +15,7 @@
 
 /**
  * The banner on every page of every session after a machine is added to the
- * account or re-keyed (ADR-0007 §3.4): the after-the-fact defence against
+ * account or re-keyed: the after-the-fact defence against
  * someone holding the account who approves their own machine or replaces
  * one of the owner's. There is no email channel, so this is where the owner
  * learns of it.
@@ -28,7 +28,7 @@
  * dismissing covers them too (Settings & security lists them).
  *
  * A notice names the machine as it was called when it was added: a rename
- * since must not make it read as another (ADR-0002 implementation notes).
+ * since must not make it read as another.
  * When it is called something else now, that is said beside it, from the
  * machines list when the page has read it, else from the notice's
  * current_alias.

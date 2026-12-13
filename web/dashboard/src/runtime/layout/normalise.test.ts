@@ -13,9 +13,9 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// normalise (ADR-0015 §4.4): whatever decodes comes out passing the control
+// normalise: whatever decodes comes out passing the control
 // plane's checks; what passes comes out unchanged; one pass reaches the
-// fixed point; and each step as §4.4 states it.
+// fixed point; and each step as it is stated.
 
 import { describe, expect, it } from 'vitest';
 import {
@@ -104,7 +104,7 @@ describe('normalise: any state the schema takes (property)', () => {
     expect(n).toBeGreaterThan(1200);
   }, 60_000);
 
-  it('[secure] the same over deep and wide trees built from late cells (review of #298, S3-7)', () => {
+  it('[secure] the same over deep and wide trees built from late cells', () => {
     let n = 0;
     let deep = 0;
     let wide = 0;

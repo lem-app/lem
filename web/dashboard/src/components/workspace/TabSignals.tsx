@@ -14,8 +14,8 @@
 // Public License for more details.
 
 /**
- * A terminal tab's signals (ADR-0015 §10, accepted 2026-12-10;
- * runtime/terminal-signals.ts): the program's state as the dashboard's own
+ * A terminal tab's signals
+ * (runtime/terminal-signals.ts): the program's state as the dashboard's own
  * icon and word, a dot while it needs the user (a bell, or blocked, done or
  * failed, while the tab was not being looked at), and the program's title.
  * They are on the pane's header (PaneHeader.tsx), and a workspace holding a
@@ -57,7 +57,7 @@ import {
 import type { Tab } from '@/runtime/workspace';
 import { useConn, type TabSnapshot } from './conn';
 
-/** The dashboard's word for each state (ADR-0015 §10). */
+/** The dashboard's word for each state. */
 export const STATE_WORD: Record<ProgramState, string> = {
   idle: 'Idle',
   working: 'Working',

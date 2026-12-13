@@ -94,7 +94,7 @@ async function opened(w: ReturnType<typeof world>, path: string | null = null) {
   return { url, f, code, r };
 }
 
-describe('keys and signed strings (ADR-0014 §5.2)', () => {
+describe('keys and signed strings', () => {
   it('[secure] refuses a field that holds LF, which would make two strings sign alike', () => {
     expect(() => signedString('token', ORIGIN, ['a\nb'])).toThrow();
     expect(signedString('connect', ORIGIN, ['n', 'fp', 'auto'])).toBe(
@@ -128,7 +128,7 @@ describe('keys and signed strings (ADR-0014 §5.2)', () => {
   });
 });
 
-describe('the pending opens (§4.2 step 2)', () => {
+describe('the pending opens', () => {
   it('keeps at most 16, each for 300 s', () => {
     const p = (i: number, time: number) => ({ i: String(i), time }) as unknown as PendingOpen;
     const list = Array.from({ length: 20 }, (_, i) => p(i, 1000 + i));
@@ -139,7 +139,7 @@ describe('the pending opens (§4.2 step 2)', () => {
   });
 });
 
-describe('an open (§4.2)', () => {
+describe('an open', () => {
   it('[secure] bounces with exactly i, b and w, and keeps o and the key at home', async () => {
     const w = world();
     const url = await startOpen(w.store, {
@@ -160,7 +160,7 @@ describe('an open (§4.2)', () => {
   });
 
   it("bounces in the form the dashboard's /tab/<label> takes", async () => {
-    // The dashboard's parser (lib/own-tab.ts, ADR-0014 step 5): i, b and w
+    // The dashboard's parser (lib/own-tab.ts): i, b and w
     // only, in that order, no encoding, the fragment at most 160 chars.
     const ID16 = /^[A-Za-z0-9_-]{21}[AQgw]$/;
     const B32 = /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/;
@@ -233,7 +233,7 @@ describe('an open (§4.2)', () => {
   });
 });
 
-describe('the tab session (§5.2, §8)', () => {
+describe('the tab session', () => {
   it('signs a token request over a fresh nonce and keeps the token in memory only', async () => {
     const w = world();
     await opened(w);
@@ -308,7 +308,7 @@ describe('the tab session (§5.2, §8)', () => {
   });
 });
 
-describe('the end of a tab session (§8)', () => {
+describe('the end of a tab session', () => {
   async function ended(
     state: 'signed_out' | 'expired' | 'share_ended' | 'gone' | 'replaced' | 'unknown',
     kind: 'terminal' | 'app' = 'app',
@@ -457,7 +457,7 @@ describe('the end of a tab session (§8)', () => {
   });
 });
 
-describe('a limit (§5.2)', () => {
+describe('a limit', () => {
   const answer = (body: string) => () =>
     Promise.resolve(new Response(body, { status: 429, headers: { 'Retry-After': '30' } }));
   const limited = {
@@ -503,7 +503,7 @@ describe('a limit (§5.2)', () => {
   });
 });
 
-describe("the frame's origin (§3.2)", () => {
+describe("the frame's origin", () => {
   const base = {
     user_id: 'u_01JDX5Q0Z8K3M4N5P6R7S8T9U1',
     machine_id: 'm_alpha',
@@ -556,7 +556,7 @@ describe("the frame's origin (§3.2)", () => {
   });
 });
 
-describe("Stop sharing in the owner's tab (§7.3)", () => {
+describe("Stop sharing in the owner's tab", () => {
   const BOB: TabShare = {
     id: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9S1',
     grantee_id: 'u_01JDX5Q0Z8K3M4N5P6R7S8T9U2',

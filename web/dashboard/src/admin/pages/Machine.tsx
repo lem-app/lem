@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// A machine (docs/design/admin.md §3.5): its name, its owner with their
+// A machine: its name, its owner with their
 // email. Resources are counts only: never a name, a port or anything else
 // from the inventory.
 

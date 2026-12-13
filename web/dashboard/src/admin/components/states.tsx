@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Loading, empty, error and not-found (docs/design/admin.md §4.1): the
+// Loading, empty, error and not-found: the
 // frame renders at once with skeletons; an empty list says what would be
 // there; a failure says what failed and what to try.
 

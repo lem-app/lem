@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// An app shared with the user, opened in the Workspace (ADR-0013 §7.1):
+// An app shared with the user, opened in the Workspace:
 // its frame is on the guest's own label, recorded for sign-out to clear.
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -84,7 +84,7 @@ describe('Workspace: an app shared with the user', () => {
     const ws = new Workspaces(CFG, {} as never, {} as never, 'u_guest', undefined, { panes: false });
     const id = await ws.openShared(SHARE, names);
     const t = ws.snapshot.tabs.find((x) => x.id === id);
-    // ADR-0013 §7.1: core over (cp_origin, the guest's user ID, machine, app).
+    // The core is over (cp_origin, the guest's user ID, machine, app).
     const want = {
       cpOrigin: 'https://app.lem.test',
       userId: 'u_guest',
@@ -99,7 +99,7 @@ describe('Workspace: an app shared with the user', () => {
     expect(d.userId).toBe('u_guest');
     expect(d.machineId).toBe('m_owner');
     expect(d.guest).toEqual({ shareId: SHARE.id });
-    // ADR-0003 §9.4: sign-out clears what this profile framed.
+    // Sign-out clears what this profile framed.
     expect(readOrigins(localStorage)).toEqual([{ user_id: 'u_guest', core: 'g'.repeat(20) }]);
     expect(localStorage.getItem(ORIGINS_KEY)).not.toContain('u_owner');
     // The app as the share names it: its port, no inventory of the owner's.

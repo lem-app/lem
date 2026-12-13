@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Add to Home Screen (ADR-0014 §13): the dashboard's document and the tab
+// Add to Home Screen: the dashboard's document and the tab
 // shell's both give Lem's icon, from the page's own origin, and the name
 // "Lem" (the shell's until it knows the resource); neither makes a
 // home-screen launch a standalone app, whose missing address bar would hide

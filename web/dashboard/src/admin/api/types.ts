@@ -13,14 +13,14 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The admin API's responses (docs/design/admin.md §6, ADR-0012). The Go
+// The admin API's responses. The Go
 // side is internal/cp/adminweb (api.go); the two are kept field for field.
 // Times are Unix milliseconds UTC; sizes are bytes; null means unknown or
 // never. Every response carries now_ms, the server's clock, which relative
 // times are computed from.
 //
 // Beside every user id is that user's email, and beside every machine id
-// that machine's name (the operator's decisions of 2026-12-06), in a field
+// that machine's name, in a field
 // named for the id: owner_email beside owner_user_id, machine_name beside
 // machine_id. "" when the user or machine is gone, or the id is "".
 
@@ -95,7 +95,7 @@ export interface Overview {
   relay: {
     enabled: boolean;
     /** The plan's allowances (-1 unlimited): own machines, and what is
-     * shared with users (ADR-0015 §8.4). */
+     * shared with users. */
     allowance_bytes: number;
     shared_allowance_bytes: number;
     budget_bytes: number | null;
@@ -219,7 +219,7 @@ export interface UserDetail {
   events: AuditEvent[];
 }
 
-/** One limit as it applies to a user (feat/cp-entitlements). */
+/** One limit as it applies to a user. */
 export interface Limit {
   key: string;
   /** What the limit is, in a sentence. */
@@ -387,7 +387,7 @@ export interface Relay {
   live: { connections: number; relay_only: number };
 }
 
-/** An abuse report (feat/cp-entitlements). Its own words are read one at a
+/** An abuse report. Its own words are read one at a
  * time through reports/{id}/text, never listed. */
 export interface ReportRow {
   id: string;
@@ -433,7 +433,7 @@ export interface System {
     turn_urls: string[];
     turn_ttl_s: number;
     turn_allowance_bytes: number;
-    /** What is shared with users (ADR-0015 §8.4); unset, the own one. */
+    /** What is shared with users; unset, the own one. */
     turn_shared_allowance_bytes: number;
     relay_budget_bytes: number | null;
     providers: Provider[];

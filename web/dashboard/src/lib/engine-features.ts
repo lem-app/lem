@@ -15,7 +15,7 @@
 
 /**
  * Dashboard features that need a newer engine, by the engine release that
- * first has each (ADR-0005 implementation notes, T). By version number, so
+ * first has each. By version number, so
  * an entry is right once that release is out; an engine whose version does
  * not parse (lem-dev, unknown) is "cannot tell", and gets no hint.
  */
@@ -24,23 +24,23 @@ import { compareVersions, parseVersion } from '@/lib/engine-version';
 
 export const ENGINE_FEATURES = {
   /** Scrolling back with touch at the shell prompt: the terminal stream's
-   * tag 5, which scrolls the pane's tmux history (engine, PR #161). */
+   * tag 5, which scrolls the pane's tmux history. */
   touchScrollback: 'v0.1.4',
   /** Renaming a terminal or an app: operations terminal.rename and
-   * app.rename (ADR-0004 implementation notes, R). An older engine refuses
+   * app.rename. An older engine refuses
    * them as not_found. */
   rename: 'v0.1.4',
   /** Sharing a terminal with another user: control version 2, the guest
-   * permit and the engine's share list (ADR-0010 §6; Sharing 2B, after
-   * v0.1.6). An older engine refuses share.grant: the CP answers
+   * permit and the engine's share list. An older
+   * engine refuses share.grant: the CP answers
    * engine_outdated when the owner gives access. */
   sharing: 'v0.1.7',
   /** Connect an app's list of the ports the machine could serve: operation
-   * app.discover, on control version 3 (ADR-0004 §4.4). An older engine,
+   * app.discover, on control version 3. An older engine,
    * or a session without version 3, is refused by the CP as
    * engine_outdated, and the dialog shows the port field alone. */
   appDiscovery: 'v0.1.8',
-  /** Sharing an app with another user: control version 4 (ADR-0013 §10.1),
+  /** Sharing an app with another user: control version 4,
    * the first release after v0.1.8. An older engine's session stays below
    * 4: the CP answers engine_outdated when the share is given, and the
    * share waits. */
@@ -69,7 +69,7 @@ export function engineHas(feature: EngineFeature, engineVersion: string | undefi
 
 /** The first engine release whose `lem update` updates it to a newer one.
  * An older engine's lem update refuses every release from v0.1.4 on (their
- * manifest's newer format, ADR-0005 §6.9): it is updated by running the
+ * manifest's newer format): it is updated by running the
  * installer again. */
 export const LEM_UPDATE_SINCE = 'v0.1.4';
 

@@ -14,7 +14,7 @@
 // Public License for more details.
 
 /**
- * Enrollment approval (ADR-0002 §6, §11): enter the code the machine shows,
+ * Enrollment approval: enter the code the machine shows,
  * see what it is (hints, the key fingerprint, the network it started from)
  * and what approving grants, then approve with a recent sign-in (step-up:
  * the CP says whether the sign-in is fresh enough, else /auth/step-up). The replaced machine,
@@ -186,7 +186,7 @@ export function EnrollPage() {
         enrollment_id: phase.found.enrollment_id,
         tenant_id: session.tenant.id,
         // A new machine is named here; a replacement keeps the name of the
-        // machine it replaces (ADR-0002 §11), and the contract takes one or
+        // machine it replaces, and the contract takes one or
         // the other, never both.
         ...(replaces === '' ? { alias: alias.trim() } : { replaces_machine_id: replaces }),
       });

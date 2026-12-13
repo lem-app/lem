@@ -14,7 +14,7 @@
 // Public License for more details.
 
 /**
- * The dialog controller (docs/design/dashboard-workspace.md §3): one dialog
+ * The dialog controller: one dialog
  * open at a time, asked for by what it is. DialogsProvider (DialogHost.tsx)
  * holds it and renders the open one; each kind's dialog lives in its own
  * file.

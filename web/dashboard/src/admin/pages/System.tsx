@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// System (docs/design/admin.md §3.10): the build, the configuration that
+// System: the build, the configuration that
 // is safe to show (secrets are named as redacted, never shown), the
 // database, the signing keys, and what is live now.
 

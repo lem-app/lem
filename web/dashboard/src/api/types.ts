@@ -98,7 +98,7 @@ export interface MeResponse {
   session_id?: string;
   /**
    * Machines added or re-keyed in the last 14 days and since the user last
-   * dismissed the banner, newest first (ADR-0007 §3.4).
+   * dismissed the banner, newest first.
    */
   notices?: MachineNotice[];
   /** There were more notices than given (the newest are). */
@@ -106,19 +106,19 @@ export interface MeResponse {
   /** The release this control plane is (vX.Y.Z), whose engine is out;
    * absent for any other build. */
   latest_engine_version?: string;
-  /** Sharing between users is on (ADR-0010); absent when off. */
+  /** Sharing between users is on; absent when off. */
   sharing?: boolean;
   /** Apps can be shared too: sharing is on and the frames are on another
-   * registrable domain than the dashboard (ADR-0013 §7.1); absent
+   * registrable domain than the dashboard; absent
    * otherwise, and then nothing about sharing apps shows. */
   app_sharing?: boolean;
-  /** Resources can be opened in their own tab (ADR-0014): the deployment
+  /** Resources can be opened in their own tab: the deployment
    * has own tabs on and its frames are cross-site with the dashboard;
    * absent otherwise, and then nothing about own tabs shows. */
   own_tab?: boolean;
 }
 
-/** The limits a sharing route's limit_reached names (sharing-api.md §8). */
+/** The limits a sharing route's limit_reached names. */
 export type SharingLimit =
   | 'invitations_per_day'
   | 'invitations_pending'
@@ -191,7 +191,7 @@ export interface ConnectionCreateRequest {
   fp_b: string;
   transport: Transport;
   /** Present exactly when connecting to a terminal or app another user
-   * shares with this one (a guest connection, ADR-0010 §6.2, ADR-0013). */
+   * shares with this one (a guest connection). */
   share_id?: string;
   /** The cid of this page's attempt it gave up before it connected (the
    * relay fallback, a reconnect): the CP stops counting it, if it is this
@@ -199,7 +199,7 @@ export interface ConnectionCreateRequest {
   replaces?: string;
 }
 
-/** POST /v1/tabs (ADR-0014 §4.2 step 5): mint a code for one resource's own
+/** POST /v1/tabs: mint a code for one resource's own
  * tab, bound to the shell's pending open. */
 export interface TabCreateRequest {
   user_id: string;
@@ -233,7 +233,7 @@ export interface ConnectionCreateResponse {
   permit: string;
   host_key: { pub: string; key_version: number };
   ice_servers: IceServer[];
-  /** Why ice_servers holds no relay (ADR-0006 Appendix C.7): the user's
+  /** Why ice_servers holds no relay: the user's
    * monthly allowance is used up, or the relay meter is not reporting. */
   relay?: 'exhausted' | 'unavailable';
   /** A guest terminal connection's stream mode (present exactly when
@@ -242,14 +242,14 @@ export interface ConnectionCreateResponse {
   mode?: 'control' | 'view';
 }
 
-/** GET /v1/relay/usage: this UTC month's relayed bytes (ADR-0006 App. C). */
+/** GET /v1/relay/usage: this UTC month's relayed bytes. */
 /** One relay pool's month: bytes relayed and its allowance. */
 export interface RelayPoolUsage {
   used: number;
   allowance: number;
 }
 
-/** The user's two relay pools (ADR-0015 §8.4): own, connections to their
+/** The user's two relay pools: own, connections to their
  * own machines; shared, connections to what others shared with them. A
  * pool with an unlimited allowance is absent. */
 export interface RelayUsageResponse {
@@ -320,18 +320,18 @@ export interface Problem {
   /** The deployment's abuse mailbox, on a report a limit turned away
    * (POST /v1/reports, rate_limited) only. Untrusted display text. */
   contact?: string;
-  /** Which limit a limit_reached refusal hit (sharing-api.md §8). Absent
+  /** Which limit a limit_reached refusal hit. Absent
    * from a control plane that does not say: the dashboard then infers it. */
   limit?: SharingLimit;
   /** On rate_limited from a t host's API only: the limit hit is the client's
-   * wider network's, which others there share (ADR-0014 §5.2). */
+   * wider network's, which others there share. */
   scope?: 'network';
 }
 
-// ---- sharing (ADR-0010; docs/design/sharing-api.md) ----
+// ---- sharing ----
 
 /** terminal.viewer is Can view, terminal.typist Can type; app.user is an
- * app's Can use (ADR-0013). */
+ * app's Can use. */
 export type ShareRole = 'terminal.viewer' | 'terminal.typist' | 'app.user';
 
 export type ShareState =
@@ -380,8 +380,7 @@ export interface ShareItem {
   email?: string;
   /** The invitation was bound to an address under a session the control
    * plane kept (either side): accepting it gives access, with no confirm
-   * by the owner, unless another account holds the address too (ADR-0010
-   * §18). */
+   * by the owner, unless another account holds the address too. */
   addressed?: boolean;
   /** The owner's notice that this active share was given on its
    * acceptance, until dismissed (the owner's view only). */
@@ -399,7 +398,7 @@ export interface ShareItem {
   /** When access ends, once active. */
   not_after?: number;
   /** An active app share whose guests are paused: another program serves
-   * the app's port (ADR-0013 §5.2), until the owner continues sharing or
+   * the app's port, until the owner continues sharing or
    * the pinned program is back. To both parties. */
   held?: 'listener_changed';
   ended_at?: number;
@@ -439,7 +438,7 @@ export interface ShareListResponse {
 }
 
 /** Shared with me. invitations_total counts every invitation addressed to
- * the user, the list holding the newest 20 of them (sharing-api.md §4). */
+ * the user, the list holding the newest 20 of them. */
 export interface SharedListResponse extends ShareListResponse {
   invitations_total: number;
 }
@@ -451,9 +450,9 @@ export type InvitationRef = { token: string } | { share_id: string };
 export interface PresenceEntry {
   resource: string;
   /** Absent, with name, for an attachment the control plane does not name
-   * (anyone but the owner and the resource's active grantees, §6). */
+   * (anyone but the owner and the resource's active grantees). */
   user_id?: string;
-  /** A terminal's: control or view; an app's: use (ADR-0013 §9.1). */
+  /** A terminal's: control or view; an app's: use. */
   mode: 'control' | 'view' | 'use';
   /** As the control plane knows the user: untrusted display text. */
   name?: string;
@@ -463,7 +462,7 @@ export interface PresenceResponse {
   online: boolean;
   attached_by: PresenceEntry[];
   /** GET /__lem/tab/presence in the owner's own tab only: the resource's
-   * active shares (ADR-0014 §7.3). */
+   * active shares. */
   shares?: TabShare[];
 }
 
@@ -512,7 +511,7 @@ export type WorkspacePaneDoc =
   | { id: string; machine_id: string; kind: 'terminal'; ref: string; share_id?: string }
   | { id: string; machine_id: string; kind: 'app'; ref: string; share_id?: string };
 
-/** One node of a workspace's split tree, in pre-order (ADR-0015 §4.2). */
+/** One node of a workspace's split tree, in pre-order. */
 export interface WorkspaceCellDoc {
   workspace: number;
   parent?: number;
@@ -521,7 +520,7 @@ export interface WorkspaceCellDoc {
   pane?: string;
 }
 
-/** The workspace document of version 2 (ADR-0015 §4.2): what this build
+/** The workspace document of version 2: what this build
  * keeps where the deployment turns it on (me.response panes); otherwise it
  * never adopts or writes over one (runtime/workspace-format.ts). */
 export interface WorkspaceStateV2 {
@@ -557,7 +556,7 @@ export interface WorkspaceConflict {
 }
 
 /** The http messages api/client.ts decodes, by schema name. */
-// ---- own tabs (ADR-0014): the t host's tab API, which only the tab shell calls ----
+// ---- own tabs: the t host's tab API, which only the tab shell calls ----
 
 export interface TabNonceResponse {
   nonce: string;
@@ -664,11 +663,11 @@ export type SignalingIn = Envelope &
     | { type: 'connection.error'; cid: string; code: 'rejected' }
     | { type: 'connection.established'; cid: string }
     | { type: 'connection.closed'; cid: string; reason: 'lease' | 'revoked' | 'peer' | 'failed' }
-    /** The CP took connection.restart (ADR-0017): the fresh ICE servers;
+    /** The CP took connection.restart: the fresh ICE servers;
      * the host's new offer follows. */
     | { type: 'connection.restarting'; cid: string; ice_servers: IceServer[] }
-    /** The host said the connection's ICE went disconnected (ADR-0017 §2,
-     * trigger c): a reason to ask for a restart, nothing more. */
+    /** The host said the connection's ICE went disconnected: a
+     * reason to ask for a restart, nothing more. */
     | { type: 'connection.disconnected'; cid: string }
     | {
         type: 'operation.result';
@@ -682,10 +681,10 @@ export type SignalingIn = Envelope &
         sealed?: string;
       }
     | { type: 'heartbeat'; ts: number }
-    /** A tab's socket only (ADR-0014 §5.2): its first frame, a nonce for
+    /** A tab's socket only: its first frame, a nonce for
      * this socket. */
     | { type: 'tab.challenge'; nonce: string }
-    /** A tab's socket only: the owner lowered program copy (ADR-0014 §9). */
+    /** A tab's socket only: the owner lowered program copy. */
     | { type: 'tab.copy'; copy: 'off' | 'ask' }
   );
 
@@ -693,8 +692,7 @@ export type SignalingOut =
   /** A tab's socket only: the answer to tab.challenge. */
   | { type: 'tab.auth'; jkt: string; sig: string }
   | { type: 'connection.open'; cid: string }
-  /** An ICE restart of an established connection this page opened
-   * (ADR-0017). */
+  /** An ICE restart of an established connection this page opened. */
   | { type: 'connection.restart'; cid: string }
   | { type: 'connection.answer'; cid: string; sdp: string }
   | { type: 'connection.ice'; cid: string; candidate: string }
@@ -712,7 +710,7 @@ export type FrameIn =
   | { v: 1; t: 'fp'; fp_b: string }
   | { v: 1; t: 'answer'; cid: string; sdp: string }
   | { v: 1; t: 'ice'; cid: string; candidate: string }
-  /** Display only; disconnected is a hint (ADR-0017 §2), never a restart. */
+  /** Display only; disconnected is a hint, never a restart. */
   | {
       v: 1;
       t: 'state';
@@ -722,12 +720,12 @@ export type FrameIn =
     }
   | { v: 1; t: 'copy_ask' }
   | { v: 1; t: 'copy_supported' }
-  /** A terminal's window took the keys or lost them (ADR-0015 §6.6). */
+  /** A terminal's window took the keys or lost them. */
   | { v: 1; t: 'keys'; has: boolean }
-  /** A terminal's pane-mode chord (ADR-0015 §6.4): it carries nothing. */
+  /** A terminal's pane-mode chord: it carries nothing. */
   | { v: 1; t: 'focus_out' }
-  /** A view frame's size: the owner's window, in cells, each 2..1000
-   * (ADR-0010 §16 item 19). Display only. */
+  /** A view frame's size: the owner's window, in cells, each 2..1000.
+   * Display only. */
   | { v: 1; t: 'view_size'; cid: string; cols: number; rows: number }
   /** A view frame's stream ended: refused before the engine's SYN reply,
    * or ended after it. Display only. */
@@ -748,10 +746,10 @@ export type FrameInit =
       machine_id: string;
       resource_id: string;
       /** Whether the machine's engine takes touch scroll, by its version;
-       * absent when the version cannot tell (ADR-0004 §4.1.3). */
+       * absent when the version cannot tell. */
       scroll?: boolean;
       /** Whether this browser lets programs on the machine copy to its
-       * clipboard (OSC 52; ADR-0003 §9.1). */
+       * clipboard (OSC 52). */
       copy?: boolean;
       /** Program copy is Off for the machine in this browser: the frame's
        * terminal SYN declines copies, so the engine watches nothing for it. */
@@ -766,7 +764,7 @@ export type FrameInit =
       resource_id: string;
       upstream: { port: number; family: Family };
       /** The content frame's first path and query, which only the tab
-       * shell sends, after its interstitial's click (ADR-0014 §3.2, §6). */
+       * shell sends, after its interstitial's click. */
       path?: string;
     };
 
@@ -784,12 +782,12 @@ export type FrameOut =
        * frame's terminal stream watches only. Absent: control. */
       mode?: 'view';
     }
-  /** An ICE restart of the open connection (ADR-0017): the host's new
+  /** An ICE restart of the open connection: the host's new
    * offer, after D's checks, and the fresh servers. */
   | { v: 1; t: 'restart'; cid: string; sdp: string; ice_servers: IceServer[] }
   | { v: 1; t: 'ice'; cid: string; candidate: string }
   | { v: 1; t: 'close'; cid: string; reason: 'user' | 'host' | 'revoked' | 'signout' | 'error' }
-  /** paused: a tab's Program copy switch is off (ADR-0014 §9); allow and
+  /** paused: a tab's Program copy switch is off; allow and
    * off are the mode underneath. */
   | { v: 1; t: 'copy'; allow: boolean; off?: boolean; paused?: boolean }
   | { v: 1; t: 'clear' }

@@ -14,7 +14,7 @@
 // Public License for more details.
 
 /**
- * Notifications for terminals that need the user (ADR-0015 §10): off
+ * Notifications for terminals that need the user: off
  * unless the user turned them on with the Notifications control, in this
  * browser (per user, in localStorage under lem.workspace, so removed at
  * sign-out). The browser's permission is asked only in that click
@@ -45,7 +45,7 @@ export const notifyKey = (userId: string): string => NOTIFY_KEY + userId;
 
 export type Attention = 'bell' | 'blocked' | 'done' | 'error';
 
-/** The fixed word for why (ADR-0015 §10's chip words, and the bell). */
+/** The fixed word for why (the chip words, and the bell). */
 export const ATTENTION_WORD: Record<Attention, string> = {
   bell: 'Bell',
   blocked: 'Needs you',

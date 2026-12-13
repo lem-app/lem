@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The workspaces model (ADR-0015 §4.1-§4.3): the tree and the flat cells of
+// The workspaces model: the tree and the flat cells of
 // version 2, both ways; the dashboard's own copy of the control plane's
 // check, rule for rule against the shared vectors; the derived IDs.
 
@@ -39,7 +39,7 @@ describe('sha256', () => {
     }
   });
 
-  it('w(x) is the first 22 characters of base64url(SHA-256("lem-workspace/1" LF x)) (§4.5)', async () => {
+  it('w(x) is the first 22 characters of base64url(SHA-256("lem-workspace/1" LF x))', async () => {
     const x = 'tab_aaaaaaaa';
     const web = new Uint8Array(
       await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`lem-workspace/1\n${x}`)),
@@ -53,7 +53,7 @@ describe('sha256', () => {
   });
 });
 
-describe('encode and decode (§4.2)', () => {
+describe('encode and decode', () => {
   it('a tree is cells by workspace, then pre-order, parents within the workspace', () => {
     const l = layoutOf(row(L(1, 4000), col(L(2), L(3)), L(null, 1000)), L(4));
     const st = encode(l);
@@ -93,7 +93,7 @@ describe('encode and decode (§4.2)', () => {
   });
 });
 
-describe('checkRule: the control plane’s check, rule for rule (§4.3)', () => {
+describe('checkRule: the control plane’s check, rule for rule', () => {
   it('matches every shared vector’s rule number', () => {
     const all = vectors();
     expect(all.length).toBeGreaterThan(40);

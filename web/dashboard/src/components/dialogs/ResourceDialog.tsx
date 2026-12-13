@@ -14,7 +14,7 @@
 // Public License for more details.
 
 /**
- * One terminal or app (docs/design/dashboard-workspace.md §3): what it is,
+ * One terminal or app: what it is,
  * its state and machine, Open, Rename (the rename dialog, RenameDialog.tsx,
  * takes this one's place), and Stop terminal / Delete app. Stopping or
  * deleting asks first, inside the dialog: an alertdialog named "Stop
@@ -359,7 +359,7 @@ export function ResourceDialog({ request, close }: DialogProps<'resource'>) {
       </DialogBody>
       {ready && !asking && (
         // Wraps: with own tabs on, five buttons are wider than the dialog,
-        // and its overflow clipped Delete app (found by e2e, build step 6).
+        // and its overflow clipped Delete app.
         <DialogFooter className="sm:flex-wrap">
           <Button
             ref={askButton}

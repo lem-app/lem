@@ -19,7 +19,7 @@
  * has (outer spaces and case aside), when made or renamed; the same name on
  * two machines is fine, as the machine is always shown beside it. The
  * engine is the authority: it refuses a taken name with the operation
- * error name_taken (ADR-0004 implementation notes, H and R). A machine
+ * error name_taken. A machine
  * takes no name another of the user's machines has (the control plane
  * answers alias_taken). The checks here (the dialogs and a pane's `+`)
  * are a courtesy that saves the round trip; they read the inventory, which

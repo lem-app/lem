@@ -14,7 +14,7 @@
 // Public License for more details.
 
 /**
- * The tab API on the shell's own t host (ADR-0014 §5.2,
+ * The tab API on the shell's own t host (see
  * docs/protocol/messages.md "Own tabs"): same-origin requests only, no
  * cookie (none is sent or read), every body checked against the wire
  * contract both ways, as the dashboard's API does. A read token goes in
@@ -41,8 +41,7 @@ import { decodeHttp, encodeHttp } from '@/api/wire';
 export const TAB_API = '/__lem/tab';
 /** Every request, its answer's body included, is cut after this long: a
  * hung one (a half-open connection on a phone) would otherwise hold the
- * Web Lock it is sent under, and every window of this host behind it
- * (PR #252 review, S3-2). */
+ * Web Lock it is sent under, and every window of this host behind it. */
 export const TAB_FETCH_MS = 10_000;
 const MAX_BODY = 64 * 1024;
 /** The longest wait a Retry-After is taken for: past it, an hour. */
@@ -59,7 +58,7 @@ export class TabLimited extends ProblemError {
   }
 }
 
-/** Retry-After as delta-seconds or an HTTP date (RFC 9110 §10.2.3); null for
+/** Retry-After as delta-seconds or an HTTP date (RFC 9110); null for
  * anything else. */
 export function retryAfter(h: Pick<Headers, 'get'>, now = Date.now()): number | null {
   const v = h.get('Retry-After')?.trim() ?? '';

@@ -377,7 +377,7 @@ describe('WorkspaceSync', () => {
     expect(sync.status).toBe('saved');
   });
 
-  // ADR-0015 §4.5: this build's contract accepts a version-2 document, but
+  // This build's contract accepts a version-2 document, but
   // this build keeps version 1. Given one (a later build wrote it), the
   // page checks the version first (WorkspaceSync's `later`): it adopts and
   // merges nothing, writes nothing, and says "not saved" until a read finds

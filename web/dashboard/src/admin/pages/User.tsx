@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// A user (docs/design/admin.md §3.3): the one page with an email and a
+// A user: the one page with an email and a
 // name, for answering a support request. Each read is audited on the
 // server. Commands are shown for copying, never run.
 
@@ -163,7 +163,7 @@ function RelayPoolLine({ name, used, limit }: { name: string; used: number; limi
 }
 
 /** The user's relay: two pools, their own machines and what is shared with
- * them, each with its allowance (ADR-0015 §8.4). */
+ * them, each with its allowance. */
 function RelaySection({ d }: { d: UserDetail }) {
   const r = d.relay;
   const latest = r.months[r.months.length - 1];

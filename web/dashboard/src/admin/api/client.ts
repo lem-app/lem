@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The admin API's client (ADR-0012 §2.3, docs/design/admin.md §6): GET
+// The admin API's client: GET
 // only, relative to this origin, and every request carries the access
 // token as `Lem-Admin: <token>` (lib/token.ts), which the front door
 // requires of the API; a 401 `token` answer forgets it and brings back the
@@ -42,7 +42,7 @@ export const API_BASE = '/admin/api/v1';
 
 export type ErrorKind = 'network' | 'refused' | 'not_found' | 'token' | 'http';
 
-/** A failed read, with what the page says about it (design §4.1). */
+/** A failed read, with what the page says about it. */
 export class AdminError extends Error {
   readonly kind: ErrorKind;
   readonly status: number;

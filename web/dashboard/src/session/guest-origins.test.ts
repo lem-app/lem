@@ -49,7 +49,7 @@ beforeEach(() => {
   recordOrigin(localStorage, ENTRY);
 });
 
-describe("an app share that ended: its origin in the guest's browser (ADR-0013 ยง7.1)", () => {
+describe("an app share that ended: its origin in the guest's browser", () => {
   it("is cleared as sign-out does, by the guest's own label; the guest's other origins stay", async () => {
     const d = deps();
     await tidyEndedAppShares(d, [ended]);
@@ -100,7 +100,7 @@ describe("an app share that ended: its origin in the guest's browser (ADR-0013 ย
   });
 });
 
-describe('the tidy and another tab (S3-8): never the origin of a share open now', () => {
+describe('the tidy and another tab: never the origin of a share open now', () => {
   const again: ShareItem = { ...ended, id: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9ZZ', state: 'active' };
   const kept = () => {
     expect(readOrigins(localStorage)).toEqual([OWN, ENTRY]);

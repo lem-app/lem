@@ -14,7 +14,7 @@
 // Public License for more details.
 
 /** Home (/): what to pick up (terminals on online machines only), the apps,
- * the machines (spec §2 "Home"). */
+ * the machines. */
 
 import { PlusIcon } from '@phosphor-icons/react';
 import type { TerminalItem } from '@/api/types';

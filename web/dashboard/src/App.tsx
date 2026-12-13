@@ -14,7 +14,7 @@
 // Public License for more details.
 
 /**
- * The dashboard (D in ADR-0003): it holds the session cookie (HttpOnly, never
+ * The dashboard: it holds the session cookie (HttpOnly, never
  * seen by script), the signaling socket and, per connection, the permit and
  * host key. It never holds a PeerConnection and never renders host content:
  * every terminal and app is a frame on its own origin.
@@ -93,11 +93,11 @@ function gaveUpNotice(o: LogoutOutcome): string | undefined {
 }
 
 // Signing in again first finishes a logout that never reached the control
-// plane, with the old cookie, so the old session ends revoked (review 1, B2);
-// the retry is bound to that session (review 2).
+// plane, with the old cookie, so the old session ends revoked;
+// the retry is bound to that session.
 // App data that is still pending clearing is retried while this page is open,
-// and the user is told it is there (ADR-0003 §9.4). One button per configured
-// provider (ADR-0007 §3.1); each account is that provider's (iss, sub), never
+// and the user is told it is there. One button per configured
+// provider; each account is that provider's (iss, sub), never
 // linked to another by email. On the hosted service (site, spliced by the
 // control plane) the logo links to the landing site and the page names its
 // Terms and Privacy Policy; a self-hosted control plane shows neither. A
@@ -121,12 +121,12 @@ export function SignedOut({
   const [left, setLeft] = useState(() => pendingClears(localStorage).length);
   const [busy, setBusy] = useState(false);
   // This browser opened resources in their own tab: their data stays here
-  // after sign-out until each is opened again (ADR-0014 §8, §20 D4).
+  // after sign-out until each is opened again.
   const [opened] = useState(() => hasOpened(localStorageOrNull()));
   useEffect(() => {
     const loop = retryClears(setLeft);
     // Another tab may finish or add clears: its writes arrive as storage
-    // events. Added ones restart the loop if it had stopped (review S4).
+    // events. Added ones restart the loop if it had stopped.
     const onStorage = (e: StorageEvent) => {
       if (e.key !== CLEAR_KEY && e.key !== null) return;
       const n = pendingClears(localStorage).length;
@@ -359,7 +359,7 @@ export function App({
     // Signed out, however: what this tab kept for sharing goes (the share
     // being made, open markers, an invitation's link).
     const forgetSharing = () => forgetOnSignOut(tabStorage(), false);
-    // Another tab signed out: this tab's frames go first (ADR-0003 §9.4).
+    // Another tab signed out: this tab's frames go first.
     channel.onmessage = (e: MessageEvent) => {
       if (e.data !== 'signout') return;
       forgetSharing();
@@ -371,7 +371,7 @@ export function App({
       if (live) setBoot({ state: 'signed-out' });
     };
     // Pending clears run once D is interactive, never ahead of it: an
-    // origin that cannot clear costs seconds (review 2).
+    // origin that cannot clear costs seconds.
     // This user's (or, signed out, everyone's) only while no tab holds
     // frames, a batch at a time under lem-frames (clearOnLoad).
     const clearInBackground = (userId: string | null = null) => {
@@ -403,7 +403,7 @@ export function App({
       // The labels and every signature use this origin; the CP must agree.
       assertOwnOrigin(session, cfg.cpOrigin);
       // Another user's app origins in this profile are cleared before this
-      // user's inventory renders (O-16).
+      // user's inventory renders.
       if (readOrigins(localStorage).some((o) => o.user_id !== session.user.id)) {
         await clearRecorded(deps(channel), (o) => o.user_id !== session.user.id);
       }
@@ -546,7 +546,7 @@ export function App({
         signOut: () => signOutRef.current(),
         signOutTo: (path) => signOutRef.current(path),
         // The CP revokes every session first; this tab then runs its own
-        // sign-out teardown (ADR-0003 §9.4), whose logout finds it revoked.
+        // sign-out teardown, whose logout finds it revoked.
         signOutEverywhere: async () => {
           await boot.api.logoutAll();
           signOutRef.current();

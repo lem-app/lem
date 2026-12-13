@@ -15,7 +15,7 @@
 
 // The small parts every admin page uses: ids (shortened, linked, copied),
 // times (relative and UTC), status badges, key-value lists, sections and
-// the page header with Refresh (docs/design/admin.md §4).
+// the page header with Refresh.
 
 import { ArrowClockwiseIcon, CheckIcon, CopyIcon } from '@phosphor-icons/react';
 import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
@@ -119,8 +119,8 @@ function Beside({ text }: { text: string }) {
   );
 }
 
-/** A user's id, linked to their page, and their email beside it (the
- * operator's decision of 2026-12-06); the id alone when the user has no
+/** A user's id, linked to their page, and their email beside it; the
+ * id alone when the user has no
  * email or is gone, "–" for none. */
 export function UserRef({ id, email, full = false }: { id: string; email: string; full?: boolean }) {
   if (id === '') return <Id id="" />;

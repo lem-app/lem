@@ -169,7 +169,7 @@ describe('enrollment approval', () => {
     ).toBeTruthy();
   });
 
-  it('a replacement sends replaces_machine_id and no alias, and keeps the old name (review sign-in-1, S4)', async () => {
+  it('a replacement sends replaces_machine_id and no alias, and keeps the old name', async () => {
     const approved: EnrollmentApproveRequest[] = [];
     renderWith(
       {

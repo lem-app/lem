@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The audit log (docs/design/admin.md §3.9): newest first, 50 a page, by
+// The audit log: newest first, 50 a page, by
 // event id. Admin views are hidden unless their group is chosen, so reading
 // the log does not fill it with its own reads. Filters live in the URL
 // (ids, types, times: never an email); times are typed and shown in UTC.

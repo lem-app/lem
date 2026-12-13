@@ -13,8 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Today's view on the version-2 model (step 2's acceptance bar: no visible
-// change): a migrated document shows as the version-1 one did, and a change
+// Today's view on the version-2 model: a migrated document shows as the version-1 one did, and a change
 // made in the view lands in the model without disturbing other workspaces.
 
 import { describe, expect, it } from 'vitest';
@@ -141,7 +140,7 @@ describe('fold: a change in today’s view, in the model', () => {
     const l = normal(L(2), L(1));
     l.panes = l.panes.map((p) => (p.id === pid(2) ? { ...p, share_id: shareId(1) } : p));
     const out = fold(l, wid(0), tabsOf(l), { layout: 'stack', slots: [pid(2), null] }, newId);
-    // Not moved to the end (review of #298, S3-2): written back as it was read.
+    // Not moved to the end: written back as it was read.
     expect(out.panes).toEqual(l.panes);
     expect(shape(out)).toEqual([[pid(2)], [pid(1)]]);
     const closed = fold(

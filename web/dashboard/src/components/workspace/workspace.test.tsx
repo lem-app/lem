@@ -1064,7 +1064,7 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
     expect(gave, '[secure] Type in left an open’s give waiting').toHaveBeenCalled();
   });
 
-  it('[secure] a new tab’s frame up late does not pull the keys out of a field of the dashboard’s the user went to meanwhile (review of f30f65a9, R3-S2-2)', async () => {
+  it('[secure] a new tab’s frame up late does not pull the keys out of a field of the dashboard’s the user went to meanwhile', async () => {
     const { ws } = await typing();
     const dropped = vi.spyOn(ws, 'dropKeys');
     held = [];
@@ -1208,7 +1208,7 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
     field.remove();
   });
 
-  it('[secure] the Connection dialog gives the keys back only to a frame that had them by the dashboard’s give: one merely holding them at the press gets nothing (review of 48c7f94b, V5-S3-1)', async () => {
+  it('[secure] the Connection dialog gives the keys back only to a frame that had them by the dashboard’s give: one merely holding them at the press gets nothing', async () => {
     const { web } = await typing();
     const chip = screen.getByRole('button', { name: 'Connection: web' });
     // The app takes the keys itself, and the press on its status lands
@@ -1231,7 +1231,7 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
     expect(cover(web)).toBeTruthy();
   });
 
-  it('[secure] a frame struck while its Connection dialog is open gets nothing back when it closes (V5-S3-1)', async () => {
+  it('[secure] a frame struck while its Connection dialog is open gets nothing back when it closes', async () => {
     const { web } = await typing();
     press(cover(web));
     await wait(POLL_MS * 3);
@@ -1271,7 +1271,7 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
     expect(screen.queryByTestId('toast')).toBeNull();
   });
 
-  describe('The tiling (ADR-0015 §5.1, §6.2, §6.3)', () => {
+  describe('The tiling', () => {
     /** typing, and past any swallow of its own (a give's
      * late answer taken back as typing sets up): what follows is the test's. */
     const panesOn = async () => {
@@ -1458,12 +1458,12 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
           ),
         }),
       );
-      // The divider between them says where it is, in percent (§5.4).
+      // The divider between them says where it is, in percent.
       expect(screen.getByRole('separator', { name: 'Resize panes' }).getAttribute('aria-valuenow')).toBe(
         '30',
       );
-      // Each keyboard step is said at once, before it is committed (review of
-      // #305, S3-5): the value follows the live weights.
+      // Each keyboard step is said at once, before it is committed: the
+      // value follows the live weights.
       const sep = screen.getByRole('separator', { name: 'Resize panes' });
       fireEvent.keyDown(sep, { key: 'ArrowRight' });
       expect(sep.getAttribute('aria-valuenow')).toBe('35');

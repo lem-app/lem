@@ -15,7 +15,7 @@
 
 /** How an engine is updated: lem update from v0.1.4 on, the installer
  * before it (a v0.1.3 lem update refuses v0.1.4's manifest) and when the
- * version cannot tell (review of the rename, S4). */
+ * version cannot tell. */
 
 import { describe, expect, it } from 'vitest';
 import { engineUpdateSentence, engineUpdateWay, LEM_UPDATE_SINCE } from '@/lib/engine-features';

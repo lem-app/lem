@@ -14,7 +14,7 @@
 // Public License for more details.
 
 /**
- * "Open in its own tab" in the dashboard's chrome (ADR-0014 §13): the
+ * "Open in its own tab" in the dashboard's chrome: the
  * Workspace pane's head (the owner's and a guest's), the resource's Details,
  * and Safari's line over an app's pane. Each writes the intent and opens
  * the shell's start page in the click (lib/own-tab.ts). Where the resource
@@ -24,7 +24,7 @@
  * (me.response own_tab); nowhere else.
  *
  * Also here: lowering program copy for a machine tells its open tabs
- * (POST /v1/tabs/copy, ADR-0014 §9), and the Yours mark.
+ * (POST /v1/tabs/copy), and the Yours mark.
  */
 
 import { ArrowSquareOutIcon, XIcon } from '@phosphor-icons/react';
@@ -127,11 +127,11 @@ export function OwnTabButton({
   );
 }
 
-/** Safari's line, in its words (ADR-0014 §13). */
+/** Safari's line, in its words. */
 export const SAFARI_LINE = 'Safari signs you out of apps in the Workspace.';
 
 /**
- * Safari's line over an app's pane (ADR-0014 §13), once per app: WebKit
+ * Safari's line over an app's pane, once per app: WebKit
  * keeps a cross-site frame's storage for one session only, so the app's
  * sign-in goes at every restart; at top level it stays. Display only.
  * The sentence keeps its own width and the buttons wrap under it where the
@@ -185,7 +185,7 @@ export function SafariLine({
 
 /**
  * Setting a machine's program copy to Ask first or Off in this page sets it
- * in this session's open tabs of that machine too (ADR-0014 §9, §20 D6).
+ * in this session's open tabs of that machine too.
  * Every Ask first and Off is sent, even one that seems no lower: this page
  * cannot always know the mode a tab was opened with (another page, storage
  * refused), and the control plane never raises a tab's mode. Allowed is

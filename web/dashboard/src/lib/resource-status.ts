@@ -15,9 +15,8 @@
 
 /**
  * A terminal's or an app's status: the one rule every view uses (cards, the
- * workspace rail, search, the resource dialog; docs/design/dashboard-workspace.md
- * §2 "Resource card"). It depends on the machine as well as the item: the
- * control plane answers an offline machine's last reported list, so what an
+ * workspace rail, search, the resource dialog). It depends on the machine
+ * as well as the item: the control plane answers an offline machine's last reported list, so what an
  * item says is current only while its machine is active and online.
  * Otherwise its status is "machine offline" (grey, still), and what it last
  * reported is the secondary text: "was running · last seen 2 d ago".

@@ -318,8 +318,7 @@ describe('useStillWhilePressed', () => {
     expect(result.current).toBe(false);
   });
 
-  // Review of 43d6a444, V7-S3-2: a press the dashboard never sees end
-  // keeps nothing still for long.
+  // A press the dashboard never sees end keeps nothing still for long.
   const held = () => {
     vi.useFakeTimers();
     const hook = renderHook(({ v }) => useStillWhilePressed(v), { initialProps: { v: true } });
@@ -379,7 +378,7 @@ describe('useStillWhilePressed', () => {
   });
 });
 
-describe('watchPress: what another device may not change under a pointer (ADR-0015 §4.6, §5.2)', () => {
+describe('watchPress: what another device may not change under a pointer', () => {
   let seen: boolean[] = [];
   let stop: () => void = () => {};
   beforeEach(() => {

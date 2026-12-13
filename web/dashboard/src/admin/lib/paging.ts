@@ -13,8 +13,8 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// A list page's state, read from its query string: sort, order, offset
-// (design §4.3). Anything malformed falls back to the default rather than
+// A list page's state, read from its query string: sort, order, offset.
+// Anything malformed falls back to the default rather than
 // reaching the API.
 
 import type { Order, Sort } from '../components/DataTable';

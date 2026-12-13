@@ -14,7 +14,7 @@
 // Public License for more details.
 
 /**
- * The shell's first act (ADR-0014 §6): main.tsx imports this module before
+ * The shell's first act: main.tsx imports this module before
  * any other, so the address is / before anything else of the shell runs or
  * asks anything of the network. What it was is kept here, in memory only.
  */

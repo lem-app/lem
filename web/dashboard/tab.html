@@ -16,12 +16,12 @@
   Public License for more details.
 -->
 <!--
-  The tab shell's document (ADR-0014 §3.3): the control plane serves it from
+  The tab shell's document: the control plane serves it from
   the dashboard's build (dist/__lem/tab/tab.html, vite.tab.config.ts) to a
   top-level navigation of a t host only, with the files beside it under
   /__lem/tab/. It holds one terminal or app in a frame under the Lem bar
   (src/tab/). No web app manifest: a standalone web app would have storage
-  of its own on iOS (§13).
+  of its own on iOS.
 -->
 <html lang="en" class="h-full overflow-hidden overscroll-none">
   <head>
@@ -48,7 +48,7 @@
     <link rel="icon" type="image/png" sizes="32x32" href="/src/assets/brand/favicon-32x32.png" />
     <link rel="icon" type="image/png" sizes="16x16" href="/src/assets/brand/favicon-16x16.png" />
     <!--
-      Add to Home Screen (§13): Lem's icon, served by this t host among the
+      Add to Home Screen: Lem's icon, served by this t host among the
       shell's own files (/__lem/tab/assets/), the same to anyone on any t
       host. Its name is "Lem" until the shell knows the resource, then the
       resource's (src/tab/shell.ts). Never apple-mobile-web-app-capable or
