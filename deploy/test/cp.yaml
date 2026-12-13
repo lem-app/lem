@@ -10,7 +10,7 @@
 #     internal network; nothing is published (no route out, no host port);
 #   - host paths: each bind mount becomes a volume at the same target,
 #     filled by the test from the bundle's own files and the test's secrets
-#     (no bind mount; CLAUDE.md); the restore gate is the `enabled`
+#     (no bind mount: tests reach no host path); the restore gate is the `enabled`
 #     subdirectory of the gate volume, mounted by subpath, so that its
 #     absence keeps the container from starting, as the bind mount without
 #     create_host_path does on the host (the test mirrors the gate into it

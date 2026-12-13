@@ -20,7 +20,7 @@
 # dashboard files this checkout changes, in seconds: tsc -b over the whole
 # dashboard, eslint and prettier on those files, and the vitest files that
 # import them (vitest related), at once (web/dashboard/scripts/check.sh
-# --quick). Not the dashboard check: run that before a PR (CLAUDE.md).
+# --quick). Not the dashboard check: scripts/gate.sh runs that before a PR.
 #
 #   scripts/dev.sh                                  # what this checkout changes against origin/main
 #   scripts/dev.sh web/dashboard/src/tab/TabApp.tsx # these files

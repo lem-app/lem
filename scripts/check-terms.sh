@@ -46,7 +46,6 @@ ALLOWLIST="$(
 internal/cp/auth/useragent.go	(User-Agent|AgentSummary)	the browser's User-Agent, summarised for the session list
 internal/engine/resources/internal/loopback/title.go	User-Agent	the HTTP header of app discovery's title request
 internal/engine/resources/internal/loopback/discover_test.go	User-Agent	the HTTP header of app discovery's title request, checked byte for byte
-docs/adr/0004-engine-resources-execution-and-local-api.md	User-Agent	the HTTP header of app discovery's title request
 internal/cp/auth/auth.go	CreatedAgent: +AgentSummary\(r\.UserAgent\(\)\)	the sign-in's browser (User-Agent)
 internal/cp/auth/sessions.go	Agent: +sess\.CreatedAgent	the sign-in's browser in session.list
 internal/cp/cptest/cptest.go	a user agent	a browser, as HTTP calls it
@@ -93,28 +92,15 @@ internal/install/legacy_test.go	(lem-agent\.service|gg\.lem\.agent(\.plist)?|age
 internal/install/record.go	json:"agent_off,omitempty"	install.json's key under RecordSchema 1: renaming it is a schema change
 e2e/installer/cases.sh	(lem-agent\.service|agent-stopped-itself|agent run|\(agent\||called the agent)	the legacy cases: a machine installed by v0.1.3 (delete after v0.2)
 e2e/installer/make-releases.sh	lem-agent\.service	the legacy release: v0.1.3 built from its source (delete after v0.2)
-docs/adr/0007-step-up-authentication.md	(created_agent|AgentSummary|User-Agent|`agent`)	the sign-in's browser in session.list
 docs/protocol/messages.md	agent\?: string	session.list's member: the sign-in's browser (generated)
-docs/adr/0008-macos-engine.md	(hosted-compute-agent|legacy agent \(0x10008\)|launchd agents|Launch Daemons and Agents|agents run)	Apple's and GitHub's own words
-docs/adr/0004-engine-resources-execution-and-local-api.md	(p2claw-agent|crates/agent/)	the upstream repository's own paths
-docs/adr/0010-sharing-between-users.md	(open-policy-agent|openpolicyagent|Open Policy Agent)	the Open Policy Agent project's own URLs
-CLAUDE.md	(Several agents|agents at once)	coding agents working on this repository, not the engine
+AGENTS.md	(coding agents|Several agents)	coding agents working on this repository, not the engine
+*	AGENTS\.md	the agent instructions file's conventional name
 e2e/README.md	(Several agents|agents at once|Each agent|worktrees/agent-\*|the agent or|next agent)	coding agents working on this repository, and their worktrees' names
 scripts/test/harness/22-worktrees.sh	(Several agents|worktrees/agent-[*ab])	coding agents' worktrees, as the harness tests plant them
 # History, kept as written.
 THIRD_PARTY_NOTICES.md	internal/agent/	provenance: a removed vendored copy's paths as they were
-docs/adr/0002-implementation-notes.md	(agent_version|agent-transport)	dated notes: migration 2's column, a review's name
-docs/adr/0003-browser-origins-domains-and-runtime-isolation.md	internal/agent/shellweb	a dated code reference
-docs/adr/0003-implementation-notes.md	(agent-transport|feat/agent-)	past workstream and branch names
-docs/adr/0004-implementation-notes.md	(agent-resources|internal/agent/)	past branch, review and path names
-docs/adr/0005-implementation-notes.md	(`agent_version`|`lem-agent enroll`)	dated notes: migration 10's column, a finding
-docs/adr/0008-macos-engine.md	(macos-agent|lem-\{agent|gg\.lem\.agent|lem agent run)	the brief's and branch's names, findings and measurements of their day, the old label
-docs/adr/0008-implementation-notes.md	(gg\.lem\.agent|agent_off)	the old label in the rename note; install.json's kept key
-docs/reorientation/PLAN.md	"the agent"	the glossary's note on the earlier name
 # The rename itself: what v0.1.4 changes from.
 docs/operations/upgrade.md	(hint_agent_version|agent_version|agent_rejected|/v1/agent/control|lem-agent\.service|gg\.lem\.agent|agent\.log|lem agent run)	Upgrading to v0.1.4 names what it renames
-docs/adr/0002-identity-enrollment-and-connection-permits.md	(agent_rejected|lem-agent-auth-v1|/v1/agent/control|the agent became)	the rename's note: the old audit reason and M_auth tag
-docs/adr/0005-engine-install-release-update.md	(called the agent|lem-agent\.service|gg\.lem\.agent(\.plist)?|agent-stopped-itself|/v1/agent/control|agent_off)	what the installer migrates; install.json's kept key
 cmd/lem/legacy.go	(lem-agent\.service|= "agent"|called the agent)	the hidden alias for the pre-v0.1.4 unit's command (delete after v0.2)
 cmd/lem/main_test.go	(\{"agent"(, "[a-z]+")*\}|LegacyAgentRun|"agent", "run"|agent run|"agent"\))	the hidden alias's tests (delete after v0.2)
 internal/install/preflight.go	lem-agent\.service	inside Lem on a machine not yet moved from before v0.1.4 (delete after v0.2)

@@ -1,6 +1,5 @@
 <!--
 Thanks for contributing to Lem! Fill in what applies and delete what doesn't.
-Everything below mirrors the pre-commit checklist in CLAUDE.md.
 -->
 
 ## Summary
@@ -46,8 +45,7 @@ welcome for UI changes.
 
 ## Pre-commit checklist
 
-From [CLAUDE.md](../blob/main/CLAUDE.md). CI enforces all of these, so running
-them locally first saves you a round trip.
+CI enforces all of these, so running them locally first saves you a round trip.
 
 - [ ] **License headers** — every new `.go` / `.ts` / `.tsx` / `.js` / `.jsx`
       file starts with the SPDX header (`./scripts/check-license-headers.sh`)

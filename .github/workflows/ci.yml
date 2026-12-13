@@ -27,7 +27,7 @@ permissions:
 
 jobs:
   # --------------------------------------------------------------------------
-  # Every tracked source file must carry the SPDX header CLAUDE.md mandates.
+  # Every tracked source file must carry the AGPL SPDX header.
   # --------------------------------------------------------------------------
   license-headers:
     name: license-headers
@@ -59,6 +59,8 @@ jobs:
       # name may appear only where check-terms.sh's allowlist gives a reason.
       - name: Check Lem's vocabulary (scripts/check-terms.sh)
         run: ./scripts/check-terms.sh
+      - name: No pointers into a decision log (scripts/check-citations.sh)
+        run: ./scripts/check-citations.sh
 
       # The retry reporter is tested in the runtime suite's image
       # (web/tests-runtime/tests/meta/run.sh); the e2e suite runs the same file.

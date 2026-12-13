@@ -15,8 +15,8 @@
 # Public License for more details.
 #
 # ---------------------------------------------------------------------------
-# Planted-defect runs for the installer's lifecycle phase (CLAUDE.md: every
-# control has a test that fails without it). The lifecycle
+# Planted-defect runs for the installer's lifecycle phase: every
+# control has a test that fails without it. The lifecycle
 # phase boots only where systemd can run as PID 1 in a container (GitHub's
 # runners), so this is a manual tool: it plants ONE defect in this
 # checkout's source, runs scripts/installer-test.sh on one distribution

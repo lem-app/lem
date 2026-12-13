@@ -79,7 +79,7 @@ for name in $names; do
   [ "$rc" = 0 ] || bad=1
 done
 # After both builds, on dist: the user dashboard's dist carries none of the
-# admin bundle; CLAUDE.md's dashboard rules hold (each check first shown to
+# admin bundle; the dashboard rules (scripts/check-rules.mjs) hold (each check first shown to
 # fail on a planted tree), no external origin in dist included.
 if [ "$bad" = 0 ] && [ "$mode" = full ]; then
   echo "==> check-admin-bundle"

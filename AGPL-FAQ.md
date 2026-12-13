@@ -104,7 +104,7 @@ Running Lem's cloud services (signaling/relay) for your own use does **not** tri
 | Modified and run as public network service | ✅ Yes |
 | Modified and distributed to others | ✅ Yes |
 
-Two questions, and both have to be yes: **have you modified Lem?** and **are you putting it in front of other people**, over a network or as a copy? If you have not modified Lem, §13 never fires, no matter who you serve.
+Two questions, and both have to be yes: **have you modified Lem?** and **are you putting it in front of other people**, over a network or as a copy? If you have not modified Lem, AGPL §13 never fires, no matter who you serve.
 
 ### What counts as "offering as a network service"?
 
@@ -197,7 +197,7 @@ But you **must** still provide the source code to your customers.
 
 **Yes.** If you run Lem's cloud services (signaling/relay) **unmodified**, you owe nothing beyond keeping the copyright and license notices intact. You may charge for it.
 
-If you **modify** them and offer the modified version over a network, §13 applies:
+If you **modify** them and offer the modified version over a network, AGPL §13 applies:
 1. You must offer your users an opportunity to receive the Corresponding Source of your version, from a network server, at no charge
 2. Your modifications are licensed under AGPL-3.0-or-later
 3. You cannot keep proprietary features in the relay/signaling servers to yourself — adding them is a modification
@@ -355,7 +355,7 @@ For official licensing inquiries, contact: blake@lem.gg
 
 \* Applies only if you modified Lem. You must offer your version's source to the people using your instance — not to the world. If you have not modified Lem, nothing is owed; see the "Run Lem unmodified" row.
 
-† Distributing a copy — modified or not — carries the source-availability obligations in §4–§6. Those are separate from §13 and are not conditioned on modification, which is why an unmodified Lem inside a product you ship is not "share nothing back", while an unmodified Lem you host is.
+† Distributing a copy — modified or not — carries the source-availability obligations in AGPL §4–§6. Those are separate from §13 and are not conditioned on modification, which is why an unmodified Lem inside a product you ship is not "share nothing back", while an unmodified Lem you host is.
 
 ---
 

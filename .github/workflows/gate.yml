@@ -153,6 +153,8 @@ jobs:
         run: ./scripts/check-migration-pins.sh
       - name: Check Lem's vocabulary (scripts/check-terms.sh)
         run: ./scripts/check-terms.sh
+      - name: No pointers into a decision log (scripts/check-citations.sh)
+        run: ./scripts/check-citations.sh
       - name: The two retry-reporter.ts copies are identical
         run: cmp e2e/tests/lib/retry-reporter.ts web/tests-runtime/tests/lib/retry-reporter.ts
 
@@ -197,7 +199,7 @@ jobs:
       - name: Build
         if: '!cancelled()'
         run: pnpm run build
-      # CLAUDE.md's dashboard rules (scripts/check-rules.mjs): no hand-written
+      # The dashboard rules (scripts/check-rules.mjs): no hand-written
       # CSS, a reason on any disabled `any` or `!` rule, tsc -b only, and no
       # external origin in dist (the allowed strings load nothing), each
       # first shown to fail on a planted tree. dist must exist

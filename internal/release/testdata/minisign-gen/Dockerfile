@@ -12,7 +12,7 @@
 #     --output type=local,dest=internal/release/testdata/minisign \
 #     internal/release/testdata/minisign-gen
 #
-# The network is used only while this builds (apk), as CLAUDE.md requires.
+# The network is used only while this builds (apk): the generator runs with none.
 FROM alpine:3.21@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab AS gen
 RUN apk add --no-cache minisign
 COPY . /gen/

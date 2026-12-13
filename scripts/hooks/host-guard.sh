@@ -15,7 +15,7 @@
 # Public License for more details.
 #
 # ---------------------------------------------------------------------------
-# CLAUDE.md's host rules as a Claude Code PreToolUse hook on Bash
+# The host rules (AGENTS.md, "Run things in containers") as a Claude Code PreToolUse hook on Bash
 # (.claude/settings.json). It refuses a command line that would, on the host:
 #   - build, test or run Go or Node: go build|test|vet|run|install|generate,
 #     gofmt, node, nodejs, npm, npx, pnpm, pnpx, yarn, tsc, playwright;
@@ -216,10 +216,10 @@ refuse() { # reason, the command it is in
   exit 2
 }
 
-GO_HINT='Go builds, tests and formats only in containers (CLAUDE.md, "Containers only"): scripts/go-test.sh [go test arguments].'
-NODE_HINT='Node runs only in containers (CLAUDE.md, "Containers only"): the dashboard check image (web/dashboard/Dockerfile), scripts/runtime-e2e.sh, scripts/e2e.sh.'
-PRUNE_HINT='a global prune removes what is not Lem'"'"'s (CLAUDE.md, "Disk hygiene"): scripts/e2e-clean.sh --mine|--stale prunes only what carries the org.lem.harness label and the lem builder.'
-MOUNT_HINT='no bind mount of $HOME or ~/.lem (CLAUDE.md, "Containers only"): get files into a container through the build context or a tar stream.'
+GO_HINT='Go builds, tests and formats only in containers (AGENTS.md, "Run things in containers"): scripts/go-test.sh [go test arguments].'
+NODE_HINT='Node runs only in containers (AGENTS.md, "Run things in containers"): the dashboard check image (web/dashboard/Dockerfile), scripts/runtime-e2e.sh, scripts/e2e.sh.'
+PRUNE_HINT='a global prune removes what is not Lem'"'"'s (AGENTS.md, "Run things in containers"): scripts/e2e-clean.sh --mine|--stale prunes only what carries the org.lem.harness label and the lem builder.'
+MOUNT_HINT='no bind mount of $HOME or ~/.lem (AGENTS.md, "Run things in containers"): get files into a container through the build context or a tar stream.'
 
 # norm PATH: absolute, without . and .. and repeated or trailing slashes.
 norm() {

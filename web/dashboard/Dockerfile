@@ -42,7 +42,7 @@ RUN pnpm exec vite build && pnpm exec vite build --config vite.admin.config.ts
 # this image and skips the build stage above. scripts/check.sh: tsc -b,
 # eslint, prettier, vitest and both builds at once, then the admin-bundle
 # check (the admin dashboard is its own bundle, dist-admin:
-# the user dashboard's dist carries none of it) and check-rules (CLAUDE.md's
+# the user dashboard's dist carries none of it) and check-rules (the
 # dashboard rules: no hand-written CSS, a reason on any disabled `any` or `!`
 # rule, tsc -b only, no external origin in dist; each first shown to fail on
 # a planted tree). `--quick FILE...` is scripts/dev.sh's inner loop.

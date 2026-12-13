@@ -58,11 +58,11 @@ pinning both keys. A rotation needs those scripts changed first.
 
    `TestInstallScriptPinsTheProductionKey` fails unless `install.sh` and the binary pin the same
    single key; `scripts/release/package.sh` refuses to build if they differ.
-4. In the homepage repository (lem.gg, §4 below), commit the same `lem-release.pub` as a separate,
+4. In the homepage repository (lem.gg, [below](#4-lemgg)), commit the same `lem-release.pub` as a separate,
    separately reviewed change.
 5. **Prove the pair before the first tag** signed by it. A `v*` tag can be neither moved
    nor deleted and a published release is immutable, so a committed public key that is not the half
-   of the secret key would burn the version at step 4 of §2. In a signing session, from the
+   of the secret key would burn the version at step 4 of [A release](#2-a-release). In a signing session, from the
    checkout root:
 
    ```sh
@@ -141,7 +141,7 @@ Assume version `X.Y.Z` at commit `SHA` (the full 40-hex ID, noted before tagging
 
 3. **Sign, in a separate session** (a new terminal with nothing else running; the key is decrypted
    only here). These are the exact commands; the trusted comments are checked by the installer and
-   the gate, so they must be exactly these strings (for a new key, §1 step 5 has proved the key
+   the gate, so they must be exactly these strings (for a new key, step 5 of [The release key](#1-the-release-key) has proved the key
    pair before step 1):
 
    ```sh
@@ -180,7 +180,7 @@ Assume version `X.Y.Z` at commit `SHA` (the full 40-hex ID, noted before tagging
    image (`scripts/installer-test.sh --shipped`). Its `macos` job installs the macOS tarball on a
    fresh macOS 15 runner with `curl -fsSL …/install.sh | sh`, checks the
    installed binary (key, no quarantine, ad-hoc signature), `lem status`, `lem update` against
-   GitHub and `lem uninstall` (`e2e/macos/shipped-test.sh`). Then update lem.gg (§4).
+   GitHub and `lem uninstall` (`e2e/macos/shipped-test.sh`). Then update [lem.gg](#4-lemgg).
 
 Installed machines update with `lem update`, which fetches the latest release (or `--version
 vX.Y.Z`) from GitHub, or from the `https://` mirror in `LEM_DOWNLOAD_URL`, and verifies it with the
@@ -247,7 +247,7 @@ account that publishes releases (below).
 |---|---|---|
 | `https://lem.gg/install.sh` | the latest release's `install.sh`, byte for byte | the GitHub release asset, verified |
 | `https://lem.gg/install.sh.minisig` | its signature | the GitHub release asset |
-| `https://lem.gg/lem-release.pub` | the release public key | **the homepage repository's own committed copy** (§1 step 4), never the release |
+| `https://lem.gg/lem-release.pub` | the release public key | **the homepage repository's own committed copy** ([The release key](#1-the-release-key), step 4), never the release |
 
 The homepage deploy, for a release `vX.Y.Z` named in a reviewed commit of the homepage repository
 (a one-line file such as `lem-release-version`), does exactly this and fails closed:

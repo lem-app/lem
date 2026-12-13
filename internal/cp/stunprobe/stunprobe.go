@@ -90,8 +90,8 @@ type Lookup func(ctx context.Context, host string) ([]netip.Addr, error)
 // Probe resolves hostport's host and sends a binding request to its
 // addresses (at most maxAddrs, IPv4 ones kept first), all at once, until
 // one answers, all have failed, or ctx ends: a silent address does not use
-// up the others' time. Each address gets the request three times (RFC 8489
-// §6.2.1's 500 ms, doubling: 3.5 s in all, inside Timeout).
+// up the others' time. Each address gets the request three times
+// (RFC 8489 §6.2.1's 500 ms, doubling: 3.5 s in all, inside Timeout).
 func Probe(ctx context.Context, hostport string, lookup Lookup) (Result, error) {
 	host, port, err := splitHostPort(hostport)
 	if err != nil {

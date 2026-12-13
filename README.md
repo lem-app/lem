@@ -159,7 +159,7 @@ not, and its disk use.
 
 See [CONTRIBUTING.md](./CONTRIBUTING.md). Contributors sign the [CLA](./CLA.md) once, through
 the CLA Assistant link on their first pull request, so Lem can keep offering commercial licences. New source
-files need the SPDX header ([CLAUDE.md](./CLAUDE.md)).
+files need the SPDX header ([CONTRIBUTING.md](./CONTRIBUTING.md#rules-for-changes)).
 
 ## License
 
