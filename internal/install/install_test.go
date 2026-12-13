@@ -98,7 +98,7 @@ func (r rec) has(path string) bool {
 	return false
 }
 
-// A fresh install (§6.4): the version directory from the archive, the
+// A fresh install: the version directory from the archive, the
 // links, the units rendered with absolute paths, lem-tmux then (only once
 // enrolled) the engine, healthy.
 func TestFreshInstall(t *testing.T) {
@@ -131,7 +131,7 @@ func TestFreshInstall(t *testing.T) {
 	if len(m.Sys.Verified) != 2 || !strings.Contains(string(m.Sys.Verified[1]), lib(m, "0.1.0/lem")) {
 		t.Fatalf("verified %q", m.Sys.Verified)
 	}
-	// Linger stays off without consent (I-05), and staging is gone.
+	// Linger stays off without consent, and staging is gone.
 	if m.Sys.LingerOn || !strings.Contains(m.Lines(), "Linger left off") {
 		t.Fatalf("linger: %v\n%s", m.Sys.LingerOn, m.Lines())
 	}
@@ -146,7 +146,7 @@ func TestFreshInstall(t *testing.T) {
 	}
 }
 
-// I-03: a re-install of the same version rewrites nothing and restarts
+// A re-install of the same version rewrites nothing and restarts
 // nothing; a user-edited unit is reported, with a diff, and kept.
 func TestReinstallIsIdempotent(t *testing.T) {
 	m := installed(t, "0.1.0")
@@ -187,7 +187,7 @@ func inodes(t *testing.T, m *installtest.Machine) map[string]string {
 	return out
 }
 
-// I-06: unattended without consent, the install stops at enrollment: no
+// Unattended without consent, the install stops at enrollment: no
 // machine, the engine never started, the resume command printed; lem install
 // again resumes. Enrolled to another control plane: refused, nothing
 // written.
@@ -333,7 +333,7 @@ func TestEnrollmentOutcomes(t *testing.T) {
 	}
 }
 
-// N1: the printed command names install.sh's staging directory; when a
+// The printed command names install.sh's staging directory; when a
 // later run removed it, the way on is the install line again.
 func TestResumeWithTheStagingDirectoryGone(t *testing.T) {
 	m := installtest.NewMachine(t)
@@ -345,7 +345,7 @@ func TestResumeWithTheStagingDirectoryGone(t *testing.T) {
 	}
 }
 
-// I-07 and §6.3: each preflight refusal is typed and changes nothing.
+// Each preflight refusal is typed and changes nothing.
 func TestPreflightRefusals(t *testing.T) {
 	for name, c := range map[string]struct {
 		setup func(m *installtest.Machine, in *install.Installer)
@@ -407,7 +407,7 @@ func TestPreflightRefusals(t *testing.T) {
 	}
 }
 
-// I-07: another lem earlier on PATH is warned about, not refused.
+// Another lem earlier on PATH is warned about, not refused.
 func TestNameCheckWarns(t *testing.T) {
 	m := installtest.NewMachine(t)
 	other := t.TempDir()
@@ -425,7 +425,7 @@ func TestNameCheckWarns(t *testing.T) {
 	}
 }
 
-// R-01, R-02, R-05 at the installer: a tampered tarball, a foreign
+// A tampered tarball, a foreign
 // signature or no tarball for this architecture is refused before
 // extraction; an existing installation is byte-identical afterwards.
 func TestReleaseRefusalsChangeNothing(t *testing.T) {
@@ -459,7 +459,7 @@ func TestReleaseRefusalsChangeNothing(t *testing.T) {
 	if !maps.Equal(before, m.Snapshot()) {
 		t.Fatal("a refused update changed the installation")
 	}
-	// R-04 through the installer: a signed archive with a symlink.
+	// A signed archive with a symlink.
 	evil := m.Release(releasetest.Spec{Version: "0.2.0", Extra: []releasetest.TarEntry{{Name: "SOURCE", Type: '2', Linkname: "/etc/passwd"}}})
 	if err := m.Installer().Update(ctx, install.UpdateOptions{From: evil}); !errors.Is(err, release.ErrArchive) {
 		t.Fatalf("symlink entry: %v", err)
@@ -469,7 +469,7 @@ func TestReleaseRefusalsChangeNothing(t *testing.T) {
 	}
 }
 
-// R-06: the tarball in --from DIR swapped after it was hashed has no
+// The tarball in --from DIR swapped after it was hashed has no
 // effect: only the staged copy is extracted.
 func TestSwapAfterHashUsesTheStagedCopy(t *testing.T) {
 	m := installtest.NewMachine(t)
@@ -496,7 +496,7 @@ func TestSwapAfterHashUsesTheStagedCopy(t *testing.T) {
 	}
 }
 
-// R-13: the embedded templates (what the tarball ships) render under the
+// The embedded templates (what the tarball ships) render under the
 // frozen rules; a release whose templates break them, or that systemd
 // refuses, changes nothing.
 func TestTemplateRefusalsChangeNothing(t *testing.T) {
@@ -537,7 +537,7 @@ func TestTemplateRefusalsChangeNothing(t *testing.T) {
 	}
 }
 
-// I-09, I-12: an update places the new release's templates (signed data,
+// An update places the new release's templates (signed data,
 // rendered by the old binary), restarts only the engine (the terminal
 // server is left alone even though tmux.conf changed), and deletes the
 // old previous only once the new version is healthy.
@@ -580,7 +580,7 @@ func TestUpdate(t *testing.T) {
 	}
 }
 
-// I-08: an older signed release, or the installed version with other
+// An older signed release, or the installed version with other
 // hashes, is refused; --allow-downgrade needs an interactive yes.
 func TestDowngradeRefused(t *testing.T) {
 	m := installed(t, "0.2.0")
@@ -611,7 +611,7 @@ func TestDowngradeRefused(t *testing.T) {
 	}
 }
 
-// I-10, consent: a release whose format lines change needs --accept-format-
+// Consent: a release whose format lines change needs --accept-format-
 // change or an interactive yes; otherwise nothing changes.
 func TestFormatChangeConsent(t *testing.T) {
 	m := installed(t, "0.1.0")
@@ -643,7 +643,7 @@ func TestFormatChangeConsent(t *testing.T) {
 
 func behave(fn func(v string) installtest.Engine) func(string) installtest.Engine { return fn }
 
-// I-11: a release that never stays up is rolled back after reset-failed;
+// A release that never stays up is rolled back after reset-failed;
 // the old version comes up healthy under its own re-rendered units, even
 // when the new unit file is one it cannot run under.
 // A failed engine unit (no restart coming: its start limit reached, or an
@@ -717,7 +717,7 @@ func lastIndex(s []string, v string) int {
 	return -1
 }
 
-// I-11 and §8.4: if the old engine was connected, the new one must reach
+// If the old engine was connected, the new one must reach
 // connected, judged by status.json's pid = MainPID and since; a stale
 // "connected" left by the old engine killed with SIGKILL does not count.
 // With the control plane down before the update there is no rollback.
@@ -747,7 +747,7 @@ func TestHealthNeedsConnectedByPID(t *testing.T) {
 		t.Fatalf("a stale connected counted: %v", err)
 	}
 
-	// S-4: the wall clock stepping (a board without an RTC syncing NTP
+	// The wall clock stepping (a board without an RTC syncing NTP
 	// right after boot) between the unit's start and the engine's write
 	// does not make a genuine connected look stale: the pid decides.
 	for _, step := range []time.Duration{-10 * time.Minute, 10 * time.Minute} {
@@ -778,7 +778,7 @@ func TestHealthNeedsConnectedByPID(t *testing.T) {
 }
 
 // Revocation during the update (exit status 3) is reported, not rolled
-// back (§8.4).
+// back.
 func TestRevokedDuringUpdate(t *testing.T) {
 	m := installed(t, "0.1.0")
 	m.Sys.Behave = behave(func(v string) installtest.Engine {
@@ -795,7 +795,7 @@ func TestRevokedDuringUpdate(t *testing.T) {
 	}
 }
 
-// I-10, the floor: a new version that migrated state.json (here while its
+// The floor: a new version that migrated state.json (here while its
 // last restart was in flight, so only after the stop) is not rolled back
 // across the format change; it stays current, is reset-failed and started
 // again, and lem status says why. The floor is read after the stop.
@@ -834,7 +834,7 @@ func TestRollbackFloor(t *testing.T) {
 	}
 }
 
-// sharing is a release that shares (ADR-0010 §16 item 10): its manifest
+// sharing is a release that shares: its manifest
 // keeps `format state 1`, what every engine writes and the consent
 // compares, and declares `format statereads 2`, what the rollback floor
 // reads; it writes state.json schema 2 once it holds a share. A release
@@ -845,7 +845,7 @@ func sharing(v string) releasetest.Spec {
 	}}
 }
 
-// ADR-0010 §16 item 10: the update to a sharing release asks no consent;
+// The update to a sharing release asks no consent;
 // once a share is written (state.json schema 2), a rollback to a release
 // from before sharing is refused by the floor, which reads the schema on
 // disk, and one to another sharing release goes through.
@@ -886,7 +886,7 @@ func TestRollbackFloorReadsASharedState(t *testing.T) {
 	}
 }
 
-// ADR-0010 §16 item 10, I-11: the automatic rollback of an update that
+// The automatic rollback of an update that
 // never stays up follows the same floor. From one sharing release to
 // another that crash-loops, with a share written, it rolls back (the
 // machine is not left on a crash-looping engine); onto a release from
@@ -938,7 +938,7 @@ func TestCrashRollbackReadsASharedState(t *testing.T) {
 	}
 }
 
-// ADR-0010 §16 item 10: an explicit downgrade to a release that cannot
+// An explicit downgrade to a release that cannot
 // read the state on disk (a share written, a release from before sharing)
 // is refused before anything changes; to one that can, it goes through.
 func TestDowngradeReadsTheDisk(t *testing.T) {
@@ -962,7 +962,7 @@ func TestDowngradeReadsTheDisk(t *testing.T) {
 		t.Fatalf("a downgrade to a sharing release: %v", err)
 	}
 
-	// R1 (second review of #190): a share confirmed between the prompt and
+	// A share confirmed between the prompt and
 	// the switch, written by the engine as it stops, is read too.
 	m2 := installed(t, "0.1.0")
 	m2.StateSchema(1)
@@ -1016,7 +1016,7 @@ func TestManualRollback(t *testing.T) {
 	}
 }
 
-// F6 (owner's checks 2026-12-01): a rollback interrupted and finished by
+// A rollback interrupted and finished by
 // the next run is named in the direction it was going. A failed update's
 // rollback once read "an earlier rollback from 0.1.0 to 0.2.0".
 func TestResumedRollbackNamesItsDirection(t *testing.T) {
@@ -1073,7 +1073,7 @@ func TestResumedRollbackNamesItsDirection(t *testing.T) {
 	}
 }
 
-// F5 (owner's checks 2026-12-01): the health check says it has started,
+// The health check says it has started,
 // how long it may take and not to interrupt it, before it waits.
 func TestUpdateSaysTheHealthCheckStarted(t *testing.T) {
 	m := installed(t, "0.1.0")
@@ -1090,7 +1090,7 @@ func TestUpdateSaysTheHealthCheckStarted(t *testing.T) {
 	}
 }
 
-// I-02: the installer killed after any step converges on the next run,
+// The installer killed after any step converges on the next run,
 // current always names a complete version, and no unrecorded file is left.
 func TestInterruptedRunsConverge(t *testing.T) {
 	type scenario struct {
@@ -1248,7 +1248,7 @@ func TestConcurrentRunsRefused(t *testing.T) {
 }
 
 // A newer install.json is not this binary's: install, update and
-// uninstall change nothing (§6.5, §8.6).
+// uninstall change nothing.
 func TestNewerRecordChangesNothing(t *testing.T) {
 	m := installed(t, "0.1.0")
 	if err := os.WriteFile(lib(m, "install.json"), []byte(`{"schema":2,"from_the_future":true}`), 0o600); err != nil {
@@ -1333,7 +1333,7 @@ func TestVerifyRuntimeLeftoverIsRemoved(t *testing.T) {
 	}
 }
 
-// §6.7: leftover staging directories are removed file by file only if
+// Leftover staging directories are removed file by file only if
 // marked or recorded; anything else named like one is left alone.
 func TestStagingLeftovers(t *testing.T) {
 	m := installed(t, "0.1.0")
@@ -1370,7 +1370,7 @@ func TestStagingLeftovers(t *testing.T) {
 	}
 }
 
-// I-10 and the coordinator's rule: a machine with no persisted engine state
+// A machine with no persisted engine state
 // (installed, never enrolled or started) needs no format-change consent:
 // nothing on disk can make the update impossible to roll back.
 func TestNoConsentWithoutPersistedState(t *testing.T) {
@@ -1387,7 +1387,7 @@ func TestNoConsentWithoutPersistedState(t *testing.T) {
 	}
 }
 
-// M-1: lem install over an older installed version is an update and then
+// lem install over an older installed version is an update and then
 // the rest of the install: a non-interactive first install stopped at
 // enrollment, resumed with a newer release, ends enrolled and running,
 // with the link and linger the flags ask for.
@@ -1414,7 +1414,7 @@ func TestInstallOverAnOlderVersionContinues(t *testing.T) {
 	}
 }
 
-// S-1: the installer takes absolute release directories only (cmd/lem
+// The installer takes absolute release directories only (cmd/lem
 // makes them absolute); a relative one is refused before anything changes.
 func TestRelativeReleaseDirRefused(t *testing.T) {
 	m := installtest.NewMachine(t)
@@ -1430,7 +1430,7 @@ func TestRelativeReleaseDirRefused(t *testing.T) {
 	}
 }
 
-// S-2: the old engine crash-looped into its start limit; the update to the
+// The old engine crash-looped into its start limit; the update to the
 // fix runs reset-failed before it restarts the engine, so the fix is not
 // refused by systemd and rolled back to the broken version.
 func TestUpdateResetsAFailedEngine(t *testing.T) {
@@ -1453,7 +1453,7 @@ func TestUpdateResetsAFailedEngine(t *testing.T) {
 	}
 }
 
-// S-5: the rollback floor fails closed: a persisted file that exists but
+// The rollback floor fails closed: a persisted file that exists but
 // cannot be read for its schema refuses the rollback.
 func TestRollbackFloorRefusesAnUnreadableFile(t *testing.T) {
 	for name, content := range map[string]string{"not JSON": "{\"schema\":", "no schema": "{\"state_id\":\"s\"}"} {
@@ -1474,7 +1474,7 @@ func TestRollbackFloorRefusesAnUnreadableFile(t *testing.T) {
 	}
 }
 
-// S-8: a planted hard link under a temporary name (install.json.lem-tmp)
+// A planted hard link under a temporary name (install.json.lem-tmp)
 // is unlinked, never opened: its other name's content is untouched.
 func TestTemporaryNameIsNeverOpened(t *testing.T) {
 	m := installtest.NewMachine(t)
@@ -1498,7 +1498,7 @@ func TestTemporaryNameIsNeverOpened(t *testing.T) {
 	}
 }
 
-// F-1 (review installer-core-2): an enrolled machine with no state.json
+// An enrolled machine with no state.json
 // yet still needs consent for a state schema change, because the new
 // engine writes state.json in the new schema on its first start; without
 // the consent a crash-looping new engine would end in "cannot roll back

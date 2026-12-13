@@ -133,7 +133,7 @@ func (g *guestFixture) discoverPermit(t *testing.T, sub string, act Action, doc 
 	return []byte(tok)
 }
 
-// SECURE (ADR-0004 §4.4): app.discover is the owner's alone, needs its own
+// SECURE: app.discover is the owner's alone, needs its own
 // action (an app.create permit does not admit it), and a session that did
 // not negotiate control version 3 refuses it.
 func TestSECUREAppDiscoverAdmission(t *testing.T) {

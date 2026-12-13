@@ -171,7 +171,7 @@ func contains(fs []Field, name string) bool {
 	return false
 }
 
-// S5: plain encoding/json into any message type fails; only Decode fills
+// Plain encoding/json into any message type fails; only Decode fills
 // them.
 func TestPlainUnmarshalRefused(t *testing.T) {
 	for k, typ := range registry {
@@ -264,7 +264,7 @@ func checkStruct(t *testing.T, where string, typ reflect.Type, fields []Field, o
 // TestWorkspaceStateMatchesSchema: workspace_state and workspace_pane are
 // one_of, which TestTypesMatchSchema does not descend into, so each
 // alternative is checked here: version 1 against WorkspaceState's own
-// members, version 2 against v and WorkspaceStateV2's (ADR-0015 §4.2),
+// members, version 2 against v and WorkspaceStateV2's,
 // and both pane kinds against WorkspacePane.
 func TestWorkspaceStateMatchesSchema(t *testing.T) {
 	sp := Contract().Resolve(&Spec{Ref: "workspace_state"})

@@ -26,7 +26,7 @@ import (
 	"strings"
 )
 
-// LaunchAgent plist rendering (ADR-0008 §6.2), the plist analogue of the
+// LaunchAgent plist rendering, the plist analogue of the
 // systemd rules in render.go, frozen at the first release that lists a
 // darwin tarball. The templates are data from the signed tarball; any
 // binary renders any release's plists with exactly five placeholders in
@@ -301,8 +301,8 @@ func parsePlist(b []byte) (*plistDict, error) {
 	return p, nil
 }
 
-// checkPlist is the Go half of the darwin verify (ADR-0008 §6.2, R-13's
-// darwin case), after plutil -lint: the rendered plist decodes, its Label
+// checkPlist is the Go half of the darwin verify, after
+// plutil -lint: the rendered plist decodes, its Label
 // is the one its file name says, ProgramArguments[0] is an absolute path
 // to an existing executable, and no placeholder is left.
 func checkPlist(name string, b []byte) error {

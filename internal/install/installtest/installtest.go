@@ -17,7 +17,7 @@
 // HOME and XDG layout, a fake user manager that "runs" whatever
 // current/lem points at, a fake /proc, clock, prompter, tmux and enroller.
 // Nothing in it executes a command or touches a path outside the test's
-// temporary directories (ADR-0005 §11.1), and its init panics outside a
+// temporary directories, and its init panics outside a
 // test binary.
 package installtest
 
@@ -54,7 +54,7 @@ type Engine struct {
 	CrashLoop  bool // never stays up
 	ExitStatus int  // exits at once with this status (3: revoked)
 	// BootsOut (Launchd only, with ExitStatus): the engine boots its own
-	// job out as it exits, as a revoked engine does (F9): no row is left.
+	// job out as it exits, as a revoked engine does: no row is left.
 	BootsOut bool
 	// OnStart runs when it starts, with the state directory and its pid
 	// (to migrate files, or plant a status).
@@ -105,7 +105,7 @@ type Systemd struct {
 	Verified  [][]byte // the unit files given to Verify
 	// VerifyRuntimeDirs are the runtime directories Verify was given.
 	VerifyRuntimeDirs []string
-	// Launchd gives the fake launchd's semantics (ADR-0008 §6.1, P2.5),
+	// Launchd gives the fake launchd's semantics,
 	// for a darwin layout: "enabled" is loaded (bootstrapped); a bootstrap
 	// needs the plist in place and runs the program the plist names, not
 	// current/lem; Stop and Restart boot the job out (Restart bootstraps it

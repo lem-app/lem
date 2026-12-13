@@ -22,9 +22,9 @@ import (
 )
 
 // Terminal stream DAT tag 6: the pane's history, a page at a time, for the
-// frame's history view (ADR-0004 §4.1.3, implementation notes S). These
-// are binary DAT payloads on a terminal stream, not JSON messages: the
-// data plane, which the control plane never sees.
+// frame's history view. These are binary DAT payloads on a terminal
+// stream, not JSON messages: the data plane, which the control plane never
+// sees.
 //
 // A request (frame→engine) is exactly HistoryRequestLen bytes:
 //

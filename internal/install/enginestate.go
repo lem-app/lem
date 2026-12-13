@@ -21,11 +21,11 @@ import (
 	"os"
 )
 
-// The engine's state directory, read only (§6.5: the installer never writes
-// there). Every read is lenient: a file the engine wrote in a newer format
+// The engine's state directory, read only: the installer never writes
+// there. Every read is lenient: a file the engine wrote in a newer format
 // is peeked at, not decoded strictly, and never rewritten.
 
-// The persisted files under the format rule this binary knows (§8.3), and
+// The persisted files under the format rule this binary knows, and
 // where they are. install.json is the record itself.
 var stateKinds = []struct{ kind, file string }{
 	{"enrollment", "enrollment.json"},
@@ -83,7 +83,7 @@ func (in *Installer) enrolledTo() (string, error) {
 // diskSchema is the schema of a persisted file on disk; present is false
 // if the file does not exist. A file that exists but cannot be read, does
 // not parse or has no integer schema is an error: the floor then refuses
-// (it fails closed, S-5).
+// (it fails closed).
 func (in *Installer) diskSchema(file string) (n int, present bool, err error) {
 	var p struct {
 		Schema *int `json:"schema"`
@@ -98,7 +98,7 @@ func (in *Installer) diskSchema(file string) (n int, present bool, err error) {
 	return *p.Schema, true, nil
 }
 
-// status reads status.json. Unknown members are ignored (§8.3: lenient).
+// status reads status.json. Unknown members are ignored.
 func (in *Installer) status() (engineStatus, bool) {
 	var st engineStatus
 	ok, err := in.readState("status.json", &st)
@@ -122,7 +122,7 @@ func (in *Installer) revokedOnDisk() bool {
 
 // connected reports whether status.json says the engine running as this
 // unit's MainPID is connected. The pid decides: a killed engine's stale
-// "connected" names its own pid, never the new MainPID (§8.4). status.json's
+// "connected" names its own pid, never the new MainPID. status.json's
 // since is not compared with the unit's start: both are wall-clock times,
 // and a clock step (a board without an RTC syncing NTP after boot) would
 // make a genuine connected look stale and roll back a healthy update.

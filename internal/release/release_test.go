@@ -62,7 +62,7 @@ func keySet(t *testing.T, names ...string) release.KeySet {
 }
 
 // Signatures made by the real minisign 0.11 (testdata/minisign-gen) get the
-// verdicts §11.2 names; the Go verifier and the real tool agree.
+// expected verdicts; the Go verifier and the real tool agree.
 func TestRealMinisignVectors(t *testing.T) {
 	manifest := read(t, "manifest.txt")
 	a := keySet(t, "test-a.pub")
@@ -130,7 +130,7 @@ func TestGoSignerEqualsRealMinisign(t *testing.T) {
 	}
 }
 
-// R-01: any one byte changed in the manifest or its signature is refused,
+// Any one byte changed in the manifest or its signature is refused,
 // except in the untrusted comment's text, which minisign does not sign.
 func TestOneByteChangedIsRefused(t *testing.T) {
 	manifest, sig := read(t, "manifest.txt"), read(t, "ok.minisig")
@@ -155,7 +155,7 @@ func TestOneByteChangedIsRefused(t *testing.T) {
 	}
 }
 
-// R-02: a forged key ID (key B's signature relabelled as A's), a
+// A forged key ID (key B's signature relabelled as A's), a
 // non-canonical S, and signature-file format tampering are refused.
 func TestForgedSignaturesAreRefused(t *testing.T) {
 	manifest := read(t, "manifest.txt")
@@ -207,7 +207,7 @@ func reverse(b []byte) []byte {
 const goodManifest = "lem-release v2\nversion 0.1.0\ncommit 0123456789abcdef0123456789abcdef01234567\ndate 2026-11-28\nformat enrollment 1\nformat state 1\nfile " +
 	"0000000000000000000000000000000000000000000000000000000000000000 1 lem_0.1.0_linux_amd64.tar.gz\n"
 
-// R-03: the grammar vectors, each validly signed, are refused by the
+// The grammar vectors, each validly signed, are refused by the
 // parser; a later manifest version has its own error.
 func TestManifestGrammar(t *testing.T) {
 	k := releasetest.NewKey()
@@ -258,14 +258,13 @@ func TestManifestGrammar(t *testing.T) {
 	if err := sign(strings.Replace(goodManifest, "lem-release v2", "lem-release v3", 1)); !errors.Is(err, release.ErrManifestVersion) {
 		t.Errorf("v3: %v", err)
 	}
-	// An open set of format kinds: an unknown one passes (I-15's "one more
-	// format kind").
+	// An open set of format kinds: an unknown one passes.
 	if err := sign(strings.Replace(goodManifest, "format state 1\n", "format state 1\nformat zebra 7\n", 1)); err != nil {
 		t.Errorf("an unknown kind: %v", err)
 	}
 }
 
-// ADR-0010 §16 item 10: `format statereads 2` is a format line of its own
+// `format statereads 2` is a format line of its own
 // kind. ParseManifest is unchanged since v0.1.4 (it is v0.1.4's to v0.1.6's
 // parser), so those updaters accept it as an unknown kind and compare only
 // `format state` (Schema); Reads takes the larger of the two.
@@ -298,7 +297,7 @@ func TestManifestReads(t *testing.T) {
 	}
 }
 
-// R-03: nothing is parsed before the signature passes. A malformed
+// Nothing is parsed before the signature passes. A malformed
 // manifest under a bad signature reports the signature, not the grammar.
 func TestSignatureBeforeParse(t *testing.T) {
 	k, other := releasetest.NewKey(), releasetest.NewKey()
@@ -313,7 +312,7 @@ func TestSignatureBeforeParse(t *testing.T) {
 	}
 }
 
-// R-02: a valid signature whose trusted comment names another version.
+// A valid signature whose trusted comment names another version.
 func TestTrustedCommentNamesTheVersion(t *testing.T) {
 	k := releasetest.NewKey()
 	for _, tc := range []string{"lem-release v2 0.1.1", "lem-release v2 0.1.0 ", "lem-release v1 0.1.0", "timestamp:1\tfile:lem-release.txt"} {
@@ -324,7 +323,7 @@ func TestTrustedCommentNamesTheVersion(t *testing.T) {
 	}
 }
 
-// R-12: a binary pinning {K1} accepts a K1-signed release (the one that
+// A binary pinning {K1} accepts a K1-signed release (the one that
 // ships a binary pinning {K3}); the updated binary, pinning {K3}, refuses
 // a later K1-signed release.
 func TestRotation(t *testing.T) {
@@ -354,7 +353,7 @@ func TestKeySet(t *testing.T) {
 	}
 }
 
-// R-11's structural half: the pinned set is an array of literals, so
+// The pinned set is an array of literals, so
 // -ldflags -X (string variables only) cannot replace it.
 func TestPinnedKeysAreNotAString(t *testing.T) {
 	if k := reflect.TypeOf(release.PinnedKeyText()).Kind(); k != reflect.Array {
@@ -392,7 +391,7 @@ func TestVersions(t *testing.T) {
 	}
 }
 
-// R-05: no tarball for this architecture, or an unsupported one.
+// No tarball for this architecture, or an unsupported one.
 func TestTarballSelection(t *testing.T) {
 	k := releasetest.NewKey()
 	r, err := release.Verify(releasetest.KeySet(k), []byte(goodManifest), k.Sign([]byte(goodManifest), "lem-release v2 0.1.0"))

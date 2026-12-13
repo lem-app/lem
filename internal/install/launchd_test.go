@@ -93,7 +93,7 @@ func TestLaunchdIsSystemRunning(t *testing.T) {
 	if st, err := l.IsSystemRunning(ctx); err != nil || st != "running" {
 		t.Fatalf("logged in: %q %v", st, err)
 	}
-	// ADR-0008 §4.2: 125 for a user with no GUI login; the output is never read.
+	// 125 for a user with no GUI login; the output is never read.
 	l, r, _ = newLC()
 	r.on(lc+" print gui/501", lcResult{errOut: "Could not print domain: 125: Domain does not support specified action", code: 125})
 	if st, err := l.IsSystemRunning(ctx); err != nil || st == "running" {
@@ -140,7 +140,7 @@ func TestLaunchdEnvironment(t *testing.T) {
 	}
 }
 
-// ADR-0008 §6.1: EnableNow bootstraps only a job that is not loaded. On a
+// EnableNow bootstraps only a job that is not loaded. On a
 // loaded gg.lem.tmux it does nothing: a second bootstrap fails (exit 5),
 // and a restart would end every terminal.
 func TestLaunchdEnableNow(t *testing.T) {
@@ -181,7 +181,7 @@ func TestLaunchdEnableNow(t *testing.T) {
 	}
 }
 
-// ADR-0008 §6.1, §14.2 (d): bootout is asynchronous, so Stop polls print
+// Bootout is asynchronous, so Stop polls print
 // until it exits 113, and Restart bootstraps only after that. Without the
 // poll the bootstrap would come while the job is still loaded (exit 5).
 func TestLaunchdStopWaitsForTheJobToGo(t *testing.T) {
@@ -271,7 +271,7 @@ const listOut = "PID\tStatus\tLabel\n" +
 	"-\t3\tgg.lem.engine\n" +
 	"412\t-9\tcom.apple.other\n"
 
-// ADR-0008 §6.1, §14.2 (n): the table form of launchctl list, read
+// The table form of launchctl list, read
 // narrowly; a changed format fails closed.
 func TestParseLaunchctlList(t *testing.T) {
 	for _, c := range []struct {
@@ -351,7 +351,7 @@ func TestLaunchdRest(t *testing.T) {
 	}
 }
 
-// N4 (review macos-phase2-1): a bootstrap refused because the job is
+// A bootstrap refused because the job is
 // turned off for this user (Login Items) says so; print-disabled is read
 // only then, and an unknown answer adds nothing.
 func TestLaunchdBootstrapSaysDisabled(t *testing.T) {

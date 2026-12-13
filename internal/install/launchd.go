@@ -26,7 +26,7 @@ import (
 	"time"
 )
 
-// NewLaunchd is the Systemd interface over launchctl (ADR-0008 §6.1), for
+// NewLaunchd is the Systemd interface over launchctl, for
 // macOS: the two LaunchAgents in the gui/<uid> domain, their plists in
 // unitDir (~/Library/LaunchAgents), every command run by r. Unit names are
 // the plists' file names; a job's label is the name without ".plist".
@@ -34,7 +34,7 @@ import (
 // output; launchctl itself runs only on the macOS CI job.
 //
 // The exit statuses are part of the mapping, and anything else fails
-// closed (ADR-0008 §14.2 (n), measured on macOS 15 and 26):
+// closed (measured on macOS 15 and 26):
 //
 //	print gui/<uid>          0 a GUI login domain; 125 none (no GUI login)
 //	print gui/<uid>/<label>  0 loaded; 113 not loaded
@@ -56,7 +56,7 @@ type launchd struct {
 	clock   Clock
 }
 
-// The measured exit statuses of launchctl (ADR-0008 §6.1).
+// The measured exit statuses of launchctl.
 const (
 	lcNotRunning   = 3   // bootout: no such process (not loaded)
 	lcIOError      = 5   // bootstrap: input/output error (already loaded)
@@ -200,7 +200,7 @@ func (l *launchd) bootstrap(ctx context.Context, label, unit string) error {
 }
 
 // disabled reports whether `launchctl print-disabled gui/<uid>` lists the
-// label as disabled (review macos-phase2-1, N4): an engine turned off in
+// label as disabled: an engine turned off in
 // Login Items is not bootstrapped, and the failure should say why. Read
 // only, and only to word an error: an unreadable or unknown answer is "not
 // disabled". The output is not API; the lines read are
@@ -405,7 +405,7 @@ func (l *launchd) Verify(ctx context.Context, _ string, paths []string) error {
 	return nil
 }
 
-// Linger is false: macOS has no per-user linger (ADR-0008 §6.3).
+// Linger is false: macOS has no per-user linger.
 func (l *launchd) Linger(context.Context) (bool, error) { return false, nil }
 
 func (l *launchd) SetLinger(context.Context, bool) error {
@@ -414,7 +414,7 @@ func (l *launchd) SetLinger(context.Context, bool) error {
 
 // errNoTransient: launchd has no transient job. The re-run outside the
 // terminal server is a process of its own session (setsid) with its output
-// in a log file (ADR-0008 §6.1), which cmd/lem's darwin supervisor starts:
+// in a log file, which cmd/lem's darwin supervisor starts:
 // nothing below main executes a command.
 var errNoTransient = errors.New("launchd: no transient jobs; the detached re-run is cmd/lem's")
 

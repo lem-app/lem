@@ -17,10 +17,10 @@ package protocol
 
 import "crypto/sha256"
 
-// The three signed layouts of ADR-0002 §5. Each has exactly one encoder.
-// There are no decoders: every verifier rebuilds the message from values it
-// already holds (the CP from its rows, the browser from its own request)
-// and checks the signature over that, so no party ever parses one.
+// The three signed layouts. Each has exactly one encoder. There are no
+// decoders: every verifier rebuilds the message from values it already holds
+// (the CP from its rows, the browser from its own request) and checks the
+// signature over that, so no party ever parses one.
 
 // Domain tags, fed to D().
 const (
@@ -35,7 +35,8 @@ const (
 	DecisionReject = "reject"
 )
 
-// EnrollConfirm holds the fields of M_confirm (§6, step "confirm").
+// EnrollConfirm holds the fields of M_confirm, signed at enrollment's confirm
+// step.
 type EnrollConfirm struct {
 	CPOrigin        string
 	EnrollmentID    string
@@ -80,9 +81,9 @@ func (m EnrollConfirm) Encode() ([]byte, error) {
 	return b, nil
 }
 
-// EngineAuth holds the fields of M_auth (§7.1). ContinuityToken is the raw
-// token bytes (after base64url decoding); an engine without one passes nil,
-// and the layout then carries SHA-256 of the empty string.
+// EngineAuth holds the fields of M_auth. ContinuityToken is the raw token bytes
+// (after base64url decoding); an engine without one passes nil, and the layout
+// then carries SHA-256 of the empty string.
 type EngineAuth struct {
 	CPOrigin        string
 	MachineID       string
@@ -116,8 +117,8 @@ func (m EngineAuth) Encode() ([]byte, error) {
 	return append(b, h[:]...), nil
 }
 
-// HostProof holds the fields of M_host (§5, §9): what the host signs with
-// its device key, and what the browser rebuilds from its own values.
+// HostProof holds the fields of M_host: what the host signs with its device
+// key, and what the browser rebuilds from its own values.
 type HostProof struct {
 	CPOrigin        string
 	CID             string
@@ -154,7 +155,7 @@ func (m HostProof) Encode() ([]byte, error) {
 	return appendFP(b, m.HostFingerprint), nil
 }
 
-// PermitHash is SHA-256 over the compact JWS exactly as received (§5).
+// PermitHash is SHA-256 over the compact JWS exactly as received.
 func PermitHash(compact []byte) [32]byte { return sha256.Sum256(compact) }
 
 // DomainOpRequest tags the operation request hash.
@@ -165,8 +166,8 @@ const DomainOpRequest = "lem-op-request-v1"
 // 64 bytes, a path), so 16 KiB is generous.
 const MaxOperationRequestBytes = 16 << 10
 
-// RequestHash is rqh (ADR-0002 §8.2, ADR-0004 §9): the operation request is
-// one JSON document, treated as opaque bytes by the CP, and
+// RequestHash is rqh: the operation request is one JSON document, treated as
+// opaque bytes by the CP, and
 //
 //	rqh = SHA-256(D("lem-op-request-v1") ‖ raw request bytes)
 //

@@ -35,7 +35,7 @@ type UnitStatus struct {
 // Systemd is the user manager and logind, as the installer uses them
 // (`systemctl --user`, `systemd-analyze --user verify`, `loginctl`,
 // `systemd-run --user`). Production is NewSystemd over a Runner; tests
-// use a fake. Go tests never execute systemctl or loginctl (§11.1).
+// use a fake. Go tests never execute systemctl or loginctl.
 type Systemd interface {
 	// IsSystemRunning is the state `systemctl --user is-system-running`
 	// prints ("running", "degraded", ...), whatever its exit status.
@@ -63,7 +63,7 @@ type Systemd interface {
 	SetLinger(ctx context.Context, on bool) error
 	// RunTransient re-runs argv in a transient unit (`systemd-run --user
 	// --collect --unit NAME`), so that a command typed in a Lem terminal
-	// survives stopping lem-tmux.service (§6.7).
+	// survives stopping lem-tmux.service.
 	RunTransient(ctx context.Context, unit string, argv []string) error
 }
 
@@ -84,7 +84,7 @@ type Host interface {
 }
 
 // Prompter asks the user. In a non-interactive run every question is
-// answered "no" (§6.4: a missing flag means no).
+// answered "no": a missing flag means no.
 type Prompter interface {
 	Interactive() bool
 	Confirm(question string) (bool, error)
@@ -100,7 +100,7 @@ type Clock interface {
 	Sleep(ctx context.Context, d time.Duration) error
 }
 
-// Enroller runs the `lem enroll` flow unchanged (ADR-0002 §6, ADR-0005 §7).
+// Enroller runs the `lem enroll` flow unchanged.
 // It returns ErrEnrollmentNeedsConsent when it cannot run unattended
 // (no terminal, and not both --expect-issuer and --expect-account).
 type Enroller interface {

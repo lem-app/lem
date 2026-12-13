@@ -44,7 +44,7 @@ type originVectors struct {
 		Host string `json:"host"`
 		OK   bool   `json:"ok"`
 	} `json:"hosts"`
-	// TabHosts are ADR-0014's t hosts: CP is what the control plane's
+	// TabHosts are resources' own tab (t) hosts: CP is what the control plane's
 	// regex (IsOriginHost) must say.
 	TabHosts []struct {
 		Host string `json:"host"`
@@ -52,7 +52,7 @@ type originVectors struct {
 	} `json:"tab_hosts"`
 }
 
-// TestOriginVectors: ADR-0003 O-01, the Go side (lem-label.test.mjs is the
+// TestOriginVectors: the Go side (lem-label.test.mjs is the
 // browser side, gen-origin-vectors.mjs the independent generator).
 func TestOriginVectors(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join(vectorDir, "vectors", "origin-v1.json"))
@@ -103,7 +103,7 @@ func TestOriginVectors(t *testing.T) {
 	}
 	for _, h := range v.TabHosts {
 		if got := IsOriginHost(h.Host, v.Suffix); got != h.CP {
-			t.Errorf("IsOriginHost(%q) = %v, want %v (ADR-0014 OT-22)", h.Host, got, h.CP)
+			t.Errorf("IsOriginHost(%q) = %v, want %v", h.Host, got, h.CP)
 		}
 	}
 	if IsOriginHost(v.Labels[0].Host, "") {

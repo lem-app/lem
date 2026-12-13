@@ -29,7 +29,7 @@ import (
 	"testing"
 )
 
-// §6.1, §11.1: nothing below main reads the environment, resolves HOME or
+// Nothing below main reads the environment, resolves HOME or
 // executes a command. The installer packages' non-test sources must not
 // import os/exec or os/user, nor use the environment through os, syscall
 // or golang.org/x/sys/unix under any import name (Getenv, LookupEnv,
@@ -106,7 +106,7 @@ func TestLayoutFrom(t *testing.T) {
 	}
 }
 
-// R-13: the frozen placeholder contexts. Every rule refuses a template
+// The frozen placeholder contexts. Every rule refuses a template
 // that breaks it, before anything is switched.
 func TestRender(t *testing.T) {
 	v := renderValues{LemBin: "/home/u/.local/lib/lem/current/lem", TmuxBin: "/opt/my tmux/100%/$x/tmux"}

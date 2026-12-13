@@ -34,7 +34,7 @@ import (
 )
 
 // Installer is `lem install`, `lem update` and `lem uninstall` as logic
-// over injected paths and interfaces (ADR-0005 §6.1): main builds it from
+// over injected paths and interfaces: main builds it from
 // the environment and the real system; tests from a temporary HOME and
 // fakes.
 type Installer struct {
@@ -66,7 +66,7 @@ type Installer struct {
 	Download string
 
 	// hook, if set (tests only), is called after each named step; an error
-	// stops the run there, as a crash would (I-02).
+	// stops the run there, as a crash would.
 	hook func(step string) error
 }
 
@@ -437,7 +437,7 @@ func (s *session) versionLink(name string) (string, error) {
 
 // storedRelease reads a version directory's manifest, as it was verified
 // when that version was installed. Its hash must be recorded (its key may
-// no longer be trusted, so the signature is not checked again, §8.1).
+// no longer be trusted, so the signature is not checked again).
 func (s *session) storedRelease(v string) (*release.Manifest, []byte, error) {
 	vd, err := s.lib.sub(v)
 	if err != nil {
@@ -462,7 +462,7 @@ func (s *session) storedRelease(v string) (*release.Manifest, []byte, error) {
 }
 
 // staging is a .staging-<random> directory: the marker, the verified
-// manifest and signature and the hashed copy of the tarball (§6.2, §6.5).
+// manifest and signature and the hashed copy of the tarball.
 type staging struct {
 	s       *session
 	name    string
@@ -491,7 +491,7 @@ func (s *session) newStaging() (*staging, error) {
 
 // stage verifies-by-copy the release's tarball for this architecture
 // from dir and checks the staged copy's archive. Only the copy is read
-// from here on (R-06).
+// from here on.
 func (s *session) stage(rel *release.Release, from string) (*staging, error) {
 	f, err := rel.TarballFor(s.in.Layout.goos(), s.in.Arch)
 	if err != nil {
@@ -625,8 +625,8 @@ func (s *session) cleanStaging(from string) error {
 
 // buildVersion builds ~/.local/lib/lem/V/ from the staged archive's
 // allowlisted entries plus the manifest and signature (never by renaming
-// the staging directory, §6.4 step 2). An existing V with another manifest
-// is the installed version with different hashes, refused (§8.2).
+// the staging directory). An existing V with another manifest
+// is the installed version with different hashes, refused.
 func (s *session) buildVersion(rel *release.Release, st *staging) error {
 	v := rel.Manifest.Version.String()
 	if _, ok, err := s.lib.lstat(v); err != nil {
@@ -703,7 +703,7 @@ var versionFiles = []string{"lem", "LICENSE", "THIRD_PARTY_NOTICES.md", "SOURCE"
 
 // removeVersion deletes a version directory: only allowlisted names,
 // the manifest and signature, each only if ours, opened relative to the
-// directory's descriptor without following symlinks (§6.8).
+// directory's descriptor without following symlinks.
 func (s *session) removeVersion(v string) error {
 	if !release.IsVersionDir(v) {
 		return nil

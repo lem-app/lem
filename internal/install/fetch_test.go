@@ -198,8 +198,8 @@ func TestFetchRefusals(t *testing.T) {
 	}
 }
 
-// Preflight and the lock come before the fetch (review installer-release-2,
-// F-1): a machine preflight refuses downloads nothing, and while another
+// Preflight and the lock come before the fetch: a machine preflight refuses
+// downloads nothing, and while another
 // install or update holds the lock nothing is downloaded either (that run's
 // cleanStaging would remove this run's staging directory).
 func TestFetchAfterPreflightAndTheLock(t *testing.T) {
@@ -238,7 +238,7 @@ func TestFetchAfterPreflightAndTheLock(t *testing.T) {
 	}
 }
 
-// --version is parsed before it is put into a URL (F-2).
+// --version is parsed before it is put into a URL.
 func TestFetchVersionIsParsed(t *testing.T) {
 	m := installed(t, "0.1.0")
 	rs := newReleaseServer(t, m.Release(spec("0.2.0")))

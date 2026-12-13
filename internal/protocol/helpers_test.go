@@ -108,7 +108,7 @@ func (c *fakeClock) Advance(d time.Duration) {
 	}
 }
 
-// fakePolicy is the persisted ADR-0004 §6.2 state.
+// fakePolicy is the engine's persisted policy state.
 type fakePolicy struct {
 	mu      sync.Mutex
 	max     uint64

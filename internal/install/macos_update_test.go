@@ -32,9 +32,9 @@ import (
 	"github.com/lem-app/lem/internal/release/releasetest"
 )
 
-// ADR-0008 phase 2 over the launchd fake (installtest Launchd): update,
-// its health check and rollback (P2.1, P2.2), the detached re-run and
-// "inside Lem" by ancestry (P2.3), lem status's macOS lines (P2.4).
+// macOS updates over the launchd fake (installtest Launchd): update,
+// its health check and rollback, the detached re-run and
+// "inside Lem" by ancestry, lem status's macOS lines.
 
 const (
 	enginePlist = "gg.lem.engine.plist"
@@ -75,7 +75,7 @@ func tmuxUntouched(t *testing.T, m *installtest.Machine, pid int) {
 	}
 }
 
-// P2.2: lem update on macOS. The engine's plist is re-rendered to name the
+// lem update on macOS. The engine's plist is re-rendered to name the
 // new V/lem and the engine job booted out and bootstrapped (launchd runs
 // the plist's program, not current/lem, so an update that left the old
 // plist would keep running the old version and fail its health check).
@@ -127,7 +127,7 @@ func TestMacUpdate(t *testing.T) {
 	}
 }
 
-// P2.1, P2.2, the control: an update whose engine never becomes healthy
+// The control: an update whose engine never becomes healthy
 // (launchd's crash loop: a row without a PID, respawned) is rolled back
 // within the health check's 60 s: the engine booted out (waited for), the
 // version marked failed, current switched back, the previous version's
@@ -175,7 +175,7 @@ func TestMacUpdateRollsBack(t *testing.T) {
 	}
 }
 
-// P2.1: a revoked engine exits 3 and launchd respawns it, so the row reads
+// A revoked engine exits 3 and launchd respawns it, so the row reads
 // "- 3". With the engine's own record (the state directory's revoked file)
 // that is reported and not rolled back; status 3 without it is a crash
 // loop like any other and is rolled back.
@@ -210,7 +210,7 @@ func TestMacRevokedDuringUpdate(t *testing.T) {
 		t.Fatalf("status 3 without the engine's record was taken as revoked: %v", err)
 	}
 
-	// F9: the revoked engine boots its own job out, so the check may find no
+	// The revoked engine boots its own job out, so the check may find no
 	// row at all. With the engine's record that is revoked too, at once.
 	m3, in3 := macInstalled(t, "0.2.0")
 	m3.Sys.Behave = behave(func(v string) installtest.Engine {
@@ -235,7 +235,7 @@ func TestMacRevokedDuringUpdate(t *testing.T) {
 	}
 }
 
-// P2.1 (review macos-phase2-1, S2): launchd has no restart counter, so a
+// launchd has no restart counter, so a
 // respawn shows only as a new PID. An engine that holds a PID but is
 // respawned every 10 s (each run connected) never holds one for 20 s, and
 // the update is rolled back.
@@ -253,7 +253,7 @@ func TestMacHealthNeedsAStablePID(t *testing.T) {
 	}
 }
 
-// P2.1 (review macos-phase2-1, S2): the job's process must be the new
+// The job's process must be the new
 // version's V/lem (kern.procargs2). launchd runs what the plist names,
 // so an engine that comes up healthy but is another version's binary
 // (a stale plist, a link moved) fails the check and is rolled back.
@@ -289,7 +289,7 @@ func TestMacRollbackCmd(t *testing.T) {
 }
 
 // An update of a Mac that was never enrolled places no engine plist (it
-// would be an enabled engine, S2) and starts nothing; tmux is left alone.
+// would be an enabled engine) and starts nothing; tmux is left alone.
 func TestMacUpdateNotEnrolled(t *testing.T) {
 	m, in := macMachine(t)
 	if err := in.Install(ctx, install.InstallOptions{From: macRelease(m, "0.2.0"), NoEnroll: true}); !errors.Is(err, install.ErrEnrollPending) {
@@ -315,7 +315,7 @@ func TestMacUpdateNotEnrolled(t *testing.T) {
 	}
 }
 
-// V1 (review macos-installer-1): a run whose bootstrap of gg.lem.tmux fails
+// A run whose bootstrap of gg.lem.tmux fails
 // takes the tmux plist back when this run placed it, also on a repair (the
 // first run's take-back left current and V/ in place); a plist that was
 // there before this run is left: it is not this run's to remove.
@@ -362,10 +362,10 @@ func TestMacTmuxTakeBack(t *testing.T) {
 	})
 }
 
-// The engine's take-back (S2) likewise: a plist that was there before this
+// The engine's take-back likewise: a plist that was there before this
 // run (an enrolled machine's) is not removed when the engine is unhealthy.
 // The job stays loaded, exiting 1 between KeepAlive's respawns: booted out
-// with its plist in place it would be off in Login Items (F7), not started.
+// with its plist in place it would be off in Login Items, not started.
 func TestMacEngineTakeBack(t *testing.T) {
 	m, in := macInstalled(t, "0.2.0")
 	m.Sys.Behave = behave(func(string) installtest.Engine { return installtest.Engine{ExitStatus: 1} })
@@ -380,11 +380,11 @@ func TestMacEngineTakeBack(t *testing.T) {
 	}
 }
 
-// P2.3: typed in a Lem terminal, uninstall and update --restart-terminals
+// Typed in a Lem terminal, uninstall and update --restart-terminals
 // continue detached (RunTransient, a setsid re-run in cmd/lem) and this
 // process changes nothing. "In a Lem terminal" is TMUX naming the Lem
 // socket, or, with TMUX unset or rewritten, an ancestor that is the
-// gg.lem.tmux or gg.lem.engine job's PID (review macos-installer-1, N5).
+// gg.lem.tmux or gg.lem.engine job's PID.
 func TestMacInsideLemReRunsDetached(t *testing.T) {
 	sock := func(m *installtest.Machine) string { return filepath.Join(m.L.Lib(), "run", "tmux.sock") + ",4242,0" }
 	for name, inside := range map[string]func(m *installtest.Machine, in *install.Installer){
@@ -394,8 +394,7 @@ func TestMacInsideLemReRunsDetached(t *testing.T) {
 		},
 		"engine": func(m *installtest.Machine, _ *install.Installer) { m.Host.Parents = []int{m.Sys.PID(enginePlist), 50} },
 		"unread": func(m *installtest.Machine, _ *install.Installer) { m.Host.ParentsErr = errors.New("kern.proc: EPERM") },
-		// launchctl list unreadable (its format changed): inside, fail safe
-		// (review macos-phase2-1, S2).
+		// launchctl list unreadable (its format changed): inside, fail safe.
 		"list": func(m *installtest.Machine, _ *install.Installer) {
 			m.Sys.ShowErr = map[string]error{tmuxPlist: errors.New("launchctl list printed something other than its table")}
 		},
@@ -446,7 +445,7 @@ func TestMacInsideLemReRunsDetached(t *testing.T) {
 	}
 }
 
-// P2.3, the control that ends the re-run: the detached process itself
+// The control that ends the re-run: the detached process itself
 // (setsid, no terminal) is outside, though TMUX was inherited and its
 // parent, the pane's lem, may not have exited yet. It uninstalls; without
 // the check it would re-run itself forever.
@@ -469,7 +468,7 @@ func TestMacDetachedReRunProceeds(t *testing.T) {
 	}
 }
 
-// P2.4: lem status on macOS: both jobs' launchctl list rows, the lifetime
+// lem status on macOS: both jobs' launchctl list rows, the lifetime
 // line, the engine's log; and the interrupted-update check through
 // Host.Exe (kern.procargs2).
 func TestMacStatus(t *testing.T) {
@@ -513,8 +512,8 @@ func TestMacStatus(t *testing.T) {
 }
 
 // loginItemsOff turns "lem" off in Login Items, as macOS does it: the job
-// is booted out, the plist stays, and nothing shows in print-disabled
-// (owner's checks 2026-12-01, F7). The calls so far are forgotten.
+// is booted out, the plist stays, and nothing shows in print-disabled.
+// The calls so far are forgotten.
 func loginItemsOff(t *testing.T, m *installtest.Machine) {
 	t.Helper()
 	if err := m.Sys.Stop(ctx, enginePlist); err != nil {
@@ -547,7 +546,7 @@ func engineLeftOff(t *testing.T, m *installtest.Machine, what string) {
 	}
 }
 
-// F7 (owner's checks 2026-12-01; ADR-0008 §6.11, N4): with "lem" turned off
+// With "lem" turned off
 // in Login Items (its plist in place, its job not loaded), lem update,
 // --rollback, and lem install over another version or the installed one
 // install and switch the version, re-render the plist to name it, and leave
@@ -617,7 +616,7 @@ func TestMacLoginItemsOff(t *testing.T) {
 	}
 }
 
-// F7's false positives. "Off" is read when the operation begins and kept in
+// False positives of "off". "Off" is read when the operation begins and kept in
 // the pending record: an update killed after this run booted the engine out
 // (the first half of launchd's restart) finishes by starting it, and so does
 // a --rollback killed after its bootout; an off update killed midway stays
@@ -702,7 +701,7 @@ func TestMacLoginItemsOffFalsePositives(t *testing.T) {
 	})
 }
 
-// F7 with F9: a job the revoked engine booted out itself has the same
+// A job the revoked engine booted out itself has the same
 // launchd state as one turned off in Login Items (plist placed, not
 // loaded), plus its marker. That is not off: update, --rollback and
 // install start the job (clearing the marker only after "off" was read)
@@ -749,7 +748,7 @@ func TestMacStoppedItselfIsNotOff(t *testing.T) {
 
 func itoa(n int) string { return strconv.Itoa(n) }
 
-// F9/F7: the "Lem stopped itself" marker. The installer clears it before it
+// The "Lem stopped itself" marker. The installer clears it before it
 // starts the engine's job (update, and rollback), a revoked engine that
 // boots out again writes it again, and uninstall removes it with Lib.
 func TestMacStoppedItselfMarker(t *testing.T) {

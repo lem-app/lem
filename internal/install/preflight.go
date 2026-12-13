@@ -33,7 +33,7 @@ type facts struct {
 	tmux string // absolute path, version >= 3.2, rendered into both units
 }
 
-// preflight checks the machine and changes nothing (ADR-0005 §6.3). cp is
+// preflight checks the machine and changes nothing. cp is
 // the control plane the caller will enrol to ("" when not enrolling).
 func (in *Installer) preflight(ctx context.Context, cp string) (*facts, error) {
 	if in.EUID == 0 {
@@ -91,11 +91,11 @@ func (in *Installer) checkControlPlane(cp string) error {
 	return nil
 }
 
-// noGUILogin is ADR-0008 §6.3's rule, said where it refuses.
+// noGUILogin is the macOS rule, said where it refuses.
 const noGUILogin = "Lem on macOS runs as LaunchAgents in your GUI login session (gui/<uid>), and this user has none: " +
 	"it runs while you are logged in to this Mac (a locked screen is fine), and not after a logout or a reboot until you log in again"
 
-// preflightDarwin is preflight on macOS (ADR-0008 §6.7 step 1): the
+// preflightDarwin is preflight on macOS: the
 // gui/<uid> domain exists (the user is logged in to the GUI, whatever
 // session this shell is); launchd's HOME and XDG view agrees with this
 // shell's; local file systems (getfsstat); tmux 3.2 or later; the socket
@@ -155,7 +155,7 @@ func isSocket(p string) bool {
 
 // compareEnv stops on any difference between the shell's and the
 // manager's HOME and XDG directories: enroll and the unit must open the
-// same state directory (§6.3).
+// same state directory.
 func compareEnv(shell, manager Layout) error {
 	var diffs []string
 	for _, c := range []struct{ name, a, b string }{
@@ -178,11 +178,11 @@ func compareEnv(shell, manager Layout) error {
 }
 
 // networkFS are file-system types (from /proc/self/mountinfo) on which a
-// home may be shared between hosts (§6.3, Q11).
+// home may be shared between hosts.
 var networkFS = regexp.MustCompile(`^(nfs[0-9]*|cifs|smb3?|smbfs|afs|ceph|glusterfs|lustre|gpfs|beegfs|ocfs2|gfs2|9p|fuse\.(sshfs|rclone|s3fs|gcsfuse|glusterfs|cephfs|davfs2?|smbnetfs|curlftpfs))$`)
 
 // checkLocalFS refuses a network file system under HOME or any directory
-// the installer writes or the engine keeps state in (S-9).
+// the installer writes or the engine keeps state in.
 func (in *Installer) checkLocalFS() error {
 	mi, err := in.Host.Mountinfo()
 	if err != nil {
@@ -284,7 +284,7 @@ func lookPath(name, path string) string {
 var tmuxVersionRE = regexp.MustCompile(`([0-9]+)\.([0-9]+)`)
 
 // findTmux resolves tmux once to an absolute path and checks >= 3.2 by
-// running that path (§6.3, ADR-0004 §11).
+// running that path.
 func (in *Installer) findTmux(ctx context.Context) (string, error) {
 	hint := in.packageHint("tmux")
 	p := lookPath("tmux", in.Env["PATH"])
@@ -339,7 +339,7 @@ func (in *Installer) packageHint(pkg string) string {
 
 // nameCheck warns when another lem is on the shell's or the manager's PATH
 // (the Lem editor ships one): units use absolute paths, but a user typing
-// lem gets whichever comes first (§6.3, Q12).
+// lem gets whichever comes first.
 func (in *Installer) nameCheck(managerPath string) {
 	ours := in.Layout.BinDir()
 	manager := "the user manager"
@@ -371,7 +371,7 @@ func (in *Installer) pathNote() {
 }
 
 // insideLem reports whether this process runs in lem-tmux.service or
-// lem-engine.service (a command typed in a Lem terminal), §6.7, or in
+// lem-engine.service (a command typed in a Lem terminal), or in
 // lem-agent.service, the engine on a machine not yet moved from before
 // v0.1.4 (legacy.go; delete after v0.2); on macOS
 // insideLemDarwin (macos.go).

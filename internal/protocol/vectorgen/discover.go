@@ -25,7 +25,7 @@ import (
 	"fmt"
 )
 
-// The app.discover sealed answer (ADR-0004 §4.4), built here from the
+// The app.discover sealed answer, built here from the
 // standard library alone, independently of internal/protocol's
 // SealDiscovery, which must reproduce each sealed value with the same
 // ephemeral key; the dashboard must open each with the recipient key, and

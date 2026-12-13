@@ -28,7 +28,7 @@ import (
 	"regexp"
 )
 
-// Archive limits (ADR-0005 §6.5).
+// Archive limits.
 const (
 	// MaxArchive bounds the sum of the entries' sizes: 128 MiB.
 	MaxArchive = 128 << 20
@@ -40,11 +40,11 @@ const (
 	maxStream = MaxArchive + maxEntries*3*512
 )
 
-// ErrArchive wraps every archive refusal (R-04, R-05).
+// ErrArchive wraps every archive refusal.
 var ErrArchive = errors.New("release: the release archive is not acceptable")
 
-// The archive allowlist, frozen at v0.1.4 as patterns (§6.5, §8.1; frozen at
-// v0.1.0 until v0.1.4 renamed the engine unit, with the manifest's header,
+// The archive allowlist, frozen at v0.1.4 as patterns (frozen at v0.1.0
+// until v0.1.4 renamed the engine unit, with the manifest's header,
 // lem-release v2, which an older updater refuses): fixed
 // names, plus one licence file per name at depth 1 under licenses/, so a new
 // Go module's licence passes an old updater. Only regular files; the two
@@ -66,7 +66,7 @@ var (
 	requiredFiles = []string{"lem", "units/lem-engine.service", "units/lem-tmux.service", "units/tmux.conf"}
 )
 
-// The darwin tarball's allowlist (ADR-0008 §4.4): the two LaunchAgent
+// The darwin tarball's allowlist: the two LaunchAgent
 // templates in place of the two systemd units; the rest, the licence
 // pattern and the tolerated directories are the Linux rules. It is frozen
 // at v0.1.4, as the Linux set is.
@@ -134,7 +134,7 @@ func OpenArchive(f *os.File, arch string) (*Archive, error) {
 
 // OpenArchiveFor is OpenArchive for a GOOS: linux is OpenArchive; darwin
 // checks the darwin allowlist and requires lem to be a 64-bit Mach-O
-// executable for arm64 (ADR-0008 §4.4).
+// executable for arm64.
 func OpenArchiveFor(f *os.File, goos, arch string) (*Archive, error) {
 	if goos != "linux" && goos != "darwin" {
 		return nil, archiveErr("no allowlist for %s", goos)
@@ -287,7 +287,7 @@ func checkHeader(goos string, h *tar.Header) error {
 }
 
 // checkELF reads the ELF header of lem: a 64-bit little-endian executable
-// for arch (R-05: an amd64 tarball for arm64 is refused).
+// for arch: an amd64 tarball for arm64 is refused.
 func checkELF(r io.Reader, arch string) error {
 	var hdr [20]byte
 	if _, err := io.ReadFull(r, hdr[:]); err != nil {

@@ -34,7 +34,7 @@ var ErrPublicKey = errors.New("protocol: Ed25519 public key rejected")
 // ValidatePublicKey is the check for admitting a key: a device key at
 // enrollment, a permit anchor in NewAnchorSet. It accepts a 32-byte Ed25519
 // public key only if it canonically encodes a curve point of prime order L.
-// ADR-0002 §5 requires small-order keys to be refused: with one, a fixed
+// Small-order keys must be refused: with one, a fixed
 // (R, S) verifies for every message under crypto/ed25519. Requiring prime
 // order also refuses mixed-order keys (a prime-order point plus a torsion
 // component), on which cofactored and cofactorless verifiers, such as a
@@ -64,7 +64,7 @@ var scalarMinusOne = func() *edwards25519.Scalar {
 	return edwards25519.NewScalar().Subtract(edwards25519.NewScalar(), s)
 }()
 
-// VerifyEd25519 is the strict verification ADR-0002 §5 asks for. Beyond
+// VerifyEd25519 is strict Ed25519 verification. Beyond
 // RFC 8032 cofactorless verification (crypto/ed25519.Verify) it refuses:
 //
 //   - a public key A or a signature point R that is not canonically encoded

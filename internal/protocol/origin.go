@@ -22,7 +22,7 @@ import (
 	"strings"
 )
 
-// ADR-0003 §3 resource origins, the Go counterpart of
+// Resource origins, the Go counterpart of
 // internal/control/web/lem-label.js; both are checked against
 // protocol/vectors/origin-v1.json. The control plane needs IsOriginHost to
 // route label hosts, and OriginHost to know which resource a host names.
@@ -84,7 +84,7 @@ func OriginHost(cpOrigin, userID, machineID, resourceID, suffix string) (string,
 	return p + core + "." + suffix, nil
 }
 
-// TabPrefix is the label kind of a resource's own tab (ADR-0014 §3): the
+// TabPrefix is the label kind of a resource's own tab: the
 // tab's shell runs at the top of t<core>, the resource's own core, and
 // frames its a or r origin. Only the control plane knows it: no frame runs
 // on a t host, and lem-label.js keeps [ar].
@@ -103,7 +103,7 @@ func TabHost(cpOrigin, userID, machineID, resourceID, suffix string) (string, er
 // IsOriginHost reports whether a Host header value names a label host the
 // control plane serves under suffix: lower-cased, port stripped, then
 // ^[art][a-z2-7]{20}\.<suffix>$ exactly (a resource origin, a or r, or a
-// resource's own tab, t: ADR-0014 §12). Nothing is derived from the first
+// resource's own tab, t). Nothing is derived from the first
 // dot.
 func IsOriginHost(host, suffix string) bool {
 	if suffix == "" {

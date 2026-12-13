@@ -22,7 +22,7 @@ import (
 	"time"
 )
 
-// PolicyState is the engine's persisted ADR-0004 §6.2 state, read live.
+// PolicyState is the engine's persisted policy state, read live.
 // The engine persists policy.revoke and hello_ack epochs first and then
 // calls PermitVerifier.PolicyChanged.
 //
@@ -34,19 +34,17 @@ type PolicyState interface {
 	Revoked(permitID string) bool
 }
 
-// ResourceExists reports whether ref names an existing, active resource of
-// that kind on this machine (§8.3 item 8). It must not call back into the
-// verifier.
+// ResourceExists reports whether ref names an existing, active resource of that
+// kind on this machine. It must not call back into the verifier.
 type ResourceExists func(ref Ref) bool
 
-// OperationReplay reports whether an operation permit is an exact replay
-// of an operation the engine has already finished: the same principal, the
-// same operation key, the same RequestHash and the same target (ADR-0004
-// §3.4: a resend returns the existing operation). It is consulted only for
-// an operation permit whose resource ResourceExists denies, such as the
-// resend of a terminal.stop or app.delete that already succeeded, so for
-// anything other than such a replay the item-8 refusal is unchanged. It
-// must not call back into the verifier.
+// OperationReplay reports whether an operation permit is an exact replay of an
+// operation the engine has already finished: the same principal, the same
+// operation key, the same RequestHash and the same target (a resend returns the
+// existing operation). It is consulted only for an operation permit whose
+// resource ResourceExists denies, such as the resend of a terminal.stop or
+// app.delete that already succeeded, so for anything other than such a replay
+// the existence refusal is unchanged. It must not call back into the verifier.
 type OperationReplay func(p Principal, opKey string, reqHash [32]byte, res Ref) bool
 
 // VerifierConfig is what enrollment pinned plus the engine's live state.
@@ -57,18 +55,16 @@ type VerifierConfig struct {
 	Owner      Principal // {cp_origin, user_id, tenant_id}, pinned at enrollment
 	Policy     PolicyState
 	Resources  ResourceExists
-	// Named is item 8 for the two rename actions: ref names a resource of
-	// that kind on this machine in any state, one that holds a name (a
-	// stopped terminal can be renamed, though it can no longer be
-	// attached or stopped). Optional: nil means Resources, so a rename
-	// then needs an active resource. It must not call back into the
-	// verifier.
+	// Named is the existence check for the two rename actions: ref names a
+	// resource of that kind on this machine in any state, one that holds a name
+	// (a stopped terminal can be renamed, though it can no longer be attached
+	// or stopped). Optional: nil means Resources, so a rename then needs an
+	// active resource. It must not call back into the verifier.
 	Named  ResourceExists
 	Replay OperationReplay // optional; nil means no replay is recognised
-	// Shares is the engine's share list (ADR-0010 §6.1): a connection
-	// permit for anyone but the owner is admitted only through a share
-	// found here (§6.3 item 9). Optional: nil admits the owner alone, as
-	// before sharing.
+	// Shares is the engine's share list: a connection permit for anyone but the
+	// owner is admitted only through a share found here. Optional: nil admits
+	// the owner alone, as before sharing.
 	Shares ShareStore
 	Clock  Clock
 }
@@ -78,26 +74,26 @@ type VerifierConfig struct {
 type Session struct {
 	Anchors *AnchorSet
 	CPTime  CPTime
-	// Sharing is whether the session negotiated sharing's control version
-	// (ADR-0010 §6.2). Without it the engine admits no guest permit (grt),
-	// no share.grant and no lease under a share: sharing stays dark on
-	// the engine too, whatever a permit says.
+	// Sharing is whether the session negotiated sharing's control version.
+	// Without it the engine admits no guest permit (grt), no share.grant and no
+	// lease under a share: sharing stays dark on the engine too, whatever a
+	// permit says.
 	Sharing bool
 	// Discovery is whether the session negotiated app discovery's control
-	// version (ADR-0004 §4.4): without it app.discover is refused, since
-	// operation.result could not carry its sealed answer.
+	// version: without it app.discover is refused, since operation.result could
+	// not carry its sealed answer.
 	Discovery bool
 	// AppSharing is whether the session negotiated sharing apps' control
-	// version, 4 (ADR-0013 §10.1). Without it the engine admits no
-	// share.grant on an app and no guest permit for an app, and the app
-	// guest leases end: an engine at 2 or 3 would share an app without the
-	// controls version 4 brings (§3 F1), so neither end does it below 4.
+	// version, 4. Without it the engine admits no share.grant on an app and no
+	// guest permit for an app, and the app guest leases end: an engine at 2 or
+	// 3 would share an app without the controls version 4 brings, so neither
+	// end does it below 4.
 	AppSharing bool
 }
 
-// PermitVerifier verifies permits on the host (§8.3) and holds the
-// in-memory state that goes with it: the current session, the used-permit
-// cache and the live connection leases. It implements Verifier.
+// PermitVerifier verifies permits on the host and holds the in-memory state
+// that goes with it: the current session, the used-permit cache and the live
+// connection leases. It implements Verifier.
 type PermitVerifier struct {
 	cfg VerifierConfig
 
@@ -108,16 +104,16 @@ type PermitVerifier struct {
 	pruneMark time.Time                   // the largest exp + 30 s of any pruned entry
 }
 
-// usedEntry is a replay-cache entry, kept until its monotonic deadline:
-// the moment exp + 30 s (§8.3.7) fell in CP time as estimated at insertion.
+// usedEntry is a replay-cache entry, kept until its monotonic deadline: the
+// moment exp + 30 s fell in CP time as estimated at insertion.
 //
-// That estimate can be wrong, and CP time re-anchors in either direction
-// (§7.3), so an entry may be pruned while its permit is still acceptable
-// under a later session's CP time. Pruning therefore raises pruneMark to
-// the entry's horizon, and a permit whose exp + 30 s is at or below
-// pruneMark is refused as a replay. pruneMark comes from the claims, not
-// from a clock, so no clock reading can lower it: a used permit is refused
-// whether its entry is still cached or was pruned.
+// That estimate can be wrong, and CP time re-anchors in either direction, so an
+// entry may be pruned while its permit is still acceptable under a later
+// session's CP time. Pruning therefore raises pruneMark to the entry's horizon,
+// and a permit whose exp + 30 s is at or below pruneMark is refused as a
+// replay. pruneMark comes from the claims, not from a clock, so no clock
+// reading can lower it: a used permit is refused whether its entry is still
+// cached or was pruned.
 type usedEntry struct {
 	monoAt  time.Duration // monotonic reading at which exp + 30 s was estimated to fall
 	horizon time.Time     // exp + 30 s, from the claims
@@ -147,18 +143,18 @@ func NewPermitVerifier(cfg VerifierConfig) (*PermitVerifier, error) {
 	}, nil
 }
 
-// SetSession installs a new control session's anchors and CP time. Only
-// kids from the latest session are accepted (§11). CP time re-anchors on
-// every session, forwards or backwards (§7.3); replay protection does not
-// depend on it (see usedEntry).
+// SetSession installs a new control session's anchors and CP time. Only kids
+// from the latest session are accepted. CP time re-anchors on every session,
+// forwards or backwards; replay protection does not depend on it (see
+// usedEntry).
 //
 // A backward re-anchor by more than ClockTolerance is a CP clock regression
 // (the CP's clock was ahead, or it went back). The prune watermark may then
 // sit in the corrected future and refuse every fresh permit as a replay, so
 // it is lowered to the new CP time; not-yet-pruned cache entries are kept.
 // SetSession returns the regression, or 0; the engine logs it and reports it
-// to the CP (wire engine.notice, code cp_clock_regression). What this trades
-// is stated in ADR-0002 §7.3: a permit used and pruned before the
+// to the CP (wire engine.notice, code cp_clock_regression). What this trades:
+// a permit used and pruned before the
 // regression can be accepted again until its exp + 30 s in corrected time,
 // which needs it delivered again over the control channel.
 func (v *PermitVerifier) SetSession(s Session) (regression time.Duration) {
@@ -173,7 +169,7 @@ func (v *PermitVerifier) SetSession(s Session) (regression time.Duration) {
 			// would raise the mark again at the next check. So prune first,
 			// then lower the mark, then project every kept entry's horizon
 			// onto the corrected clock, so that pruning it later raises the
-			// mark no further than corrected time (wire review 2).
+			// mark no further than corrected time.
 			v.usedLocked(mono, time.Time{}, nil)
 			if v.pruneMark.After(next) {
 				v.pruneMark = next
@@ -213,7 +209,7 @@ func (v *PermitVerifier) AppSharing() bool {
 func (v *PermitVerifier) Owner() Principal { return v.cfg.Owner }
 
 // CPNow returns current CP time, or false before the first session. The
-// engine prunes its persisted revoked list on this clock (§7.3).
+// engine prunes its persisted revoked list on this clock.
 func (v *PermitVerifier) CPNow() (time.Time, bool) {
 	v.mu.Lock()
 	s := v.session
@@ -236,7 +232,7 @@ func (v *PermitVerifier) ForConnection(evidence []byte, b ConnBinding) (Lease, e
 	return l, nil
 }
 
-// VerifyConnection runs every §8.3 check on a connection permit when the
+// VerifyConnection runs every check on a connection permit when the
 // connection.request arrives, before any PeerConnection exists, and on
 // success returns a pending lease. Errors are *RejectError.
 func (v *PermitVerifier) VerifyConnection(evidence []byte, b ConnBinding) (*ConnectionLease, error) {
@@ -289,7 +285,7 @@ func (v *PermitVerifier) verifyConnection(evidence []byte, b ConnBinding) (*Conn
 	if !v.cfg.Resources(scope.Resource) {
 		return nil, reject(ReasonResource, "no such resource")
 	}
-	if rerr := v.checkConnPrincipal(c, scope, now, sess); rerr != nil { // 9, as ADR-0010 §6.3 and ADR-0013 §10.1 amend it
+	if rerr := v.checkConnPrincipal(c, scope, now, sess); rerr != nil { // 9
 		return nil, rerr
 	}
 	cnf, _ := decodeBase64URLN(c.Confirmation.X5tS256, 32)
@@ -314,7 +310,7 @@ func (v *PermitVerifier) verifyConnection(evidence []byte, b ConnBinding) (*Conn
 	copy(l.cnf[:], cnf)
 
 	v.mu.Lock()
-	if v.session != sess { // anchors replaced mid-verification (§11)
+	if v.session != sess { // anchors replaced mid-verification
 		v.mu.Unlock()
 		return nil, reject(ReasonHeader, "control session changed during verification")
 	}
@@ -347,13 +343,13 @@ func (v *PermitVerifier) verifyConnection(evidence []byte, b ConnBinding) (*Conn
 	return l, nil
 }
 
-// ForOperation implements Verifier: §8.3 for an operation permit, then the
-// §8.2 binding to exactly this operation key and RequestHash (ADR-0004
-// T25). Errors are *RejectError.
+// ForOperation implements Verifier: every check for an operation permit,
+// then its binding to exactly this operation key and RequestHash. Errors
+// are *RejectError.
 //
 // It does not re-read the revoked list after committing the jti, unlike
-// VerifyConnection: ADR-0004 AdmitOp step 1 re-reads PolicyState anyway,
-// immediately before the operation runs.
+// VerifyConnection: the engine's operation admission re-reads PolicyState
+// anyway, immediately before the operation runs.
 func (v *PermitVerifier) ForOperation(evidence []byte, opKey string, reqHash [32]byte) (Grant, error) {
 	g, opk, rerr := v.forOperation(evidence, reqHash)
 	if rerr != nil {
@@ -365,10 +361,9 @@ func (v *PermitVerifier) ForOperation(evidence []byte, opKey string, reqHash [32
 	return g, nil
 }
 
-// OperationRequest is the operation request document (ADR-0004 §9):
-// exactly the members key, kind, target and args. Args is left undecoded
-// for the kind's own strict decoder (internal/protocol/wire), and is always
-// a JSON object.
+// OperationRequest is the operation request document: exactly the members key,
+// kind, target and args. Args is left undecoded for the kind's own strict
+// decoder (internal/protocol/wire), and is always a JSON object.
 type OperationRequest struct {
 	Key    string
 	Kind   Action
@@ -376,16 +371,15 @@ type OperationRequest struct {
 	Args   json.RawMessage
 }
 
-// ForOperationRequest is the operation path ADR-0004 §9 describes, and the
-// one the engine should use: request is the operation request document
-// exactly as received. It is hashed with RequestHash, the permit is
-// verified against that hash, and only then is the document parsed:
-// strictly (one JSON object, no member duplicated even under ASCII case
-// folding, at most MaxOperationRequestBytes), with exactly the members key,
-// kind, target and args. The document must agree with the permit: key ==
-// opk, kind == act, and target == res, which is {machine, this machine}
-// for the two *.create kinds. The engine must act only on the returned
-// value, never on its own decoding of the bytes.
+// ForOperationRequest is the operation path, and the one the engine should use:
+// request is the operation request document exactly as received. It is hashed
+// with RequestHash, the permit is verified against that hash, and only then is
+// the document parsed: strictly (one JSON object, no member duplicated even
+// under ASCII case folding, at most MaxOperationRequestBytes), with exactly the
+// members key, kind, target and args. The document must agree with the permit:
+// key == opk, kind == act, and target == res, which is {machine, this machine}
+// for the two *.create kinds. The engine must act only on the returned value,
+// never on its own decoding of the bytes.
 func (v *PermitVerifier) ForOperationRequest(evidence, request []byte) (Grant, OperationRequest, error) {
 	if len(request) == 0 || len(request) > MaxOperationRequestBytes {
 		return Grant{}, OperationRequest{}, reject(ReasonSize, "operation request length out of range")
@@ -562,11 +556,11 @@ func (v *PermitVerifier) ExtendLease(cid string) bool {
 	return l != nil && l.Extend()
 }
 
-// PolicyChanged re-checks every lease against the persisted epoch, revoked
-// list and share list, and closes those they now refuse, pending
-// handshakes included (§10); a lease that stays live is re-armed, so that
-// a share's new not_after takes effect. Call it after persisting
-// policy.revoke, a raised hello_ack epoch, or a change to the shares.
+// PolicyChanged re-checks every lease against the persisted epoch, revoked list
+// and share list, and closes those they now refuse, pending handshakes
+// included; a lease that stays live is re-armed, so that a share's new
+// not_after takes effect. Call it after persisting policy.revoke, a raised
+// hello_ack epoch, or a change to the shares.
 func (v *PermitVerifier) PolicyChanged() {
 	v.mu.Lock()
 	ls := make([]*ConnectionLease, 0, len(v.leases))
@@ -592,7 +586,8 @@ func (v *PermitVerifier) currentSession() (*Session, *RejectError) {
 	return v.session, nil
 }
 
-// checkBindings is §8.3 item 5, less cid (connection permits only).
+// checkBindings checks iss, aud, ten and mkv; cid and trn are a connection
+// permit's, checked with the message.
 func (v *PermitVerifier) checkBindings(c PermitClaims) *RejectError {
 	switch {
 	case c.Issuer != v.cfg.CPOrigin:
@@ -607,7 +602,7 @@ func (v *PermitVerifier) checkBindings(c PermitClaims) *RejectError {
 	return nil
 }
 
-// checkTime is §8.3 item 6 in CP time: nbf - 30 <= t < exp + 30, plus the
+// checkTime is the time check in CP time: nbf - 30 <= t < exp + 30, plus the
 // structural lifetime bound.
 func checkTime(c PermitClaims, maxLifetime time.Duration, now time.Time) *RejectError {
 	if rerr := c.validateLifetime(maxLifetime); rerr != nil {
@@ -622,7 +617,7 @@ func checkTime(c PermitClaims, maxLifetime time.Duration, now time.Time) *Reject
 	return nil
 }
 
-// checkPolicy is the persisted half of §8.3 item 7.
+// checkPolicy is the persisted half of the epoch and revocation check.
 func (v *PermitVerifier) checkPolicy(jti string, pev uint64) *RejectError {
 	if pev < v.cfg.Policy.PolicyEpochMax() {
 		return reject(ReasonEpoch, "pev below policy_epoch_max")
@@ -633,8 +628,8 @@ func (v *PermitVerifier) checkPolicy(jti string, pev uint64) *RejectError {
 	return nil
 }
 
-// checkPrincipal is §8.3 item 9 for an operation permit: owner-only
-// admission. Every operation stays the owner's (ADR-0010 §6.3), share.grant
+// checkPrincipal is the principal check for an operation permit:
+// owner-only admission. Every operation stays the owner's, share.grant
 // included.
 func (v *PermitVerifier) checkPrincipal(c PermitClaims) *RejectError {
 	if (Principal{Issuer: c.Issuer, Subject: c.Subject, Tenant: c.Tenant}) != v.cfg.Owner {
@@ -643,15 +638,14 @@ func (v *PermitVerifier) checkPrincipal(c PermitClaims) *RejectError {
 	return nil
 }
 
-// checkConnPrincipal is §8.3 item 9 for a connection permit, as ADR-0010
-// §6.3 amends it. The owner's permit carries no grt and keeps pv 1.
-// Anyone else's must be pv 2 and name, in grt, a share in the engine's own
-// list (a revoked share is gone from it) whose grantee is the permit's
-// sub, whose resource is res, whose role includes act, and whose
-// not_after is after now in CP time. iss and ten were checked in item 5:
-// a guest's permit carries the owner's tenant and its own sub (ADR-0010
-// §5.4). A guest's permit for an app also needs a session at version 4
-// (ADR-0013 §10.1).
+// checkConnPrincipal is the principal check for a connection permit. The
+// owner's permit carries no grt and keeps pv 1. Anyone else's must be pv 2
+// and name, in grt, a share in the engine's own list (a revoked share is
+// gone from it) whose grantee is the permit's sub, whose resource is res,
+// whose role includes act, and whose not_after is after now in CP time. iss
+// and ten were checked in checkBindings: a guest's permit carries the
+// owner's tenant and its own sub. A guest's permit for an app also needs a
+// session at version 4.
 func (v *PermitVerifier) checkConnPrincipal(c ConnectionClaims, scope Scope, now time.Time, sess *Session) *RejectError {
 	owner := Principal{Issuer: c.Issuer, Subject: c.Subject, Tenant: c.Tenant} == v.cfg.Owner
 	switch {
@@ -680,10 +674,9 @@ func (v *PermitVerifier) checkConnPrincipal(c ConnectionClaims, scope Scope, now
 
 // shareLive reports whether a guest lease's share still admits it: it is
 // in the engine's list and admits the lease's subject, resource and action
-// at the current CP time (ADR-0010 §6.3: the engine ends a guest's
-// connection at not_after, and at a revocation, with no word from the CP).
-// An app guest's lease also needs the session at version 4 (ADR-0013
-// §10.1).
+// at the current CP time (the engine ends a guest's connection at
+// not_after, and at a revocation, with no word from the CP). An app
+// guest's lease also needs the session at version 4.
 func (v *PermitVerifier) shareLive(g Grant) bool {
 	if g.Via == "" || v.cfg.Shares == nil || len(g.Scopes) != 1 || len(g.Scopes[0].Actions) != 1 || !v.Sharing() {
 		return false
@@ -769,7 +762,7 @@ func grantFrom(c PermitClaims, s Scope) Grant {
 
 // ConnectionLease is a verified connection permit from connection.request
 // until the connection ends. It implements Lease and carries the
-// handshake steps of ADR-0002 §9 that need the permit.
+// handshake steps that need the permit.
 //
 // It moves pending -> answered (AcceptAnswer) -> established
 // (CheckPeerCertificate), and grants nothing before established. The lease
@@ -836,7 +829,7 @@ func (l *ConnectionLease) Done() <-chan struct{} {
 var closedChan = func() chan struct{} { c := make(chan struct{}); close(c); return c }()
 
 // Transport is the effective transport: relay when the permit's trn or the
-// request says relay (§8.1: the host then gathers only relay candidates).
+// request says relay (the host then gathers only relay candidates).
 func (l *ConnectionLease) Transport() Transport { return l.transport }
 
 // HostProof returns the M_host fields for this connection, built only from
@@ -852,10 +845,10 @@ func (l *ConnectionLease) HostProof() HostProof {
 	}
 }
 
-// AcceptAnswer is the host's step before SetRemoteDescription (§9, "Host,
-// on the answer", 1-3): within the handshake deadline, the answer's fp_B by
-// the strict grammar equals cnf, and the lease is still live (closing the
-// handshake-time revocation race). Any failure closes the lease.
+// AcceptAnswer is the host's step before SetRemoteDescription: within the
+// handshake deadline, the answer's fp_B by the strict grammar equals cnf, and
+// the lease is still live (closing the handshake-time revocation race). Any
+// failure closes the lease.
 func (l *ConnectionLease) AcceptAnswer(answerSDP string) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -875,10 +868,10 @@ func (l *ConnectionLease) AcceptAnswer(answerSDP string) error {
 	return nil
 }
 
-// CheckPeerCertificate is the mandatory post-handshake check (§9 step 5):
-// the DER certificate the peer actually presented hashes to cnf. It does
-// not rely on the DTLS stack's own fingerprint enforcement. Only after it
-// passes does the lease grant anything; a mismatch closes the lease.
+// CheckPeerCertificate is the mandatory post-handshake check: the DER
+// certificate the peer actually presented hashes to cnf. It does not rely on
+// the DTLS stack's own fingerprint enforcement. Only after it passes does the
+// lease grant anything; a mismatch closes the lease.
 func (l *ConnectionLease) CheckPeerCertificate(der []byte) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -894,10 +887,10 @@ func (l *ConnectionLease) CheckPeerCertificate(der []byte) error {
 	return nil
 }
 
-// BeginRestart starts an ICE restart round (ADR-0017 §4, R6): only a
-// lease that grants now (established, live, not revoked, its epoch and
-// share current) restarts, and it extends nothing. A round already
-// begun and not answered is replaced: the caller bounds how often.
+// BeginRestart starts an ICE restart round: only a lease that grants now
+// (established, live, not revoked, its epoch and share current) restarts, and
+// it extends nothing. A round already begun and not answered is replaced: the
+// caller bounds how often.
 func (l *ConnectionLease) BeginRestart() error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -908,11 +901,10 @@ func (l *ConnectionLease) BeginRestart() error {
 	return nil
 }
 
-// AcceptRestartAnswer is AcceptAnswer for a restart round (ADR-0017 §4,
-// R3): one answer per round, the lease still live and established, and
-// the answer's fp_B by the strict grammar equal to cnf, the identity the
-// DTLS association was made with. Anything else closes the lease, which
-// ends the connection.
+// AcceptRestartAnswer is AcceptAnswer for a restart round: one answer per
+// round, the lease still live and established, and the answer's fp_B by the
+// strict grammar equal to cnf, the identity the DTLS association was made with.
+// Anything else closes the lease, which ends the connection.
 func (l *ConnectionLease) AcceptRestartAnswer(answerSDP string) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -932,10 +924,10 @@ func (l *ConnectionLease) AcceptRestartAnswer(answerSDP string) error {
 	return nil
 }
 
-// CheckRestartCertificate is CheckPeerCertificate after a restart (R3):
-// the certificate the peer presents now still hashes to cnf. A restart
-// never renegotiates DTLS, so it is the one checked at establishment; this
-// holds that independently of the DTLS stack. A mismatch closes the lease.
+// CheckRestartCertificate is CheckPeerCertificate after a restart: the
+// certificate the peer presents now still hashes to cnf. A restart never
+// renegotiates DTLS, so it is the one checked at establishment; this holds that
+// independently of the DTLS stack. A mismatch closes the lease.
 func (l *ConnectionLease) CheckRestartCertificate(der []byte) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -1011,8 +1003,7 @@ func (l *ConnectionLease) armLocked() {
 		next = l.deadline
 	}
 	if l.grant.Via != "" {
-		// A guest's connection ends at its share's not_after (ADR-0010
-		// §6.3, §6.5).
+		// A guest's connection ends at its share's not_after.
 		if end, ok := l.v.shareEnd(l.grant, now); !ok {
 			next = now
 		} else if end < next {

@@ -32,7 +32,7 @@ import (
 	"github.com/lem-app/lem/internal/release"
 )
 
-// Fetching a release for `lem update` without --from (ADR-0005 §8.1). The
+// Fetching a release for `lem update` without --from. The
 // installed binary is every later release's updater, so this is the path
 // v0.1.0 updates by. It is install.sh's hand-over done in Go: the manifest
 // and its signature first, each bounded while it downloads, verified with
@@ -44,7 +44,7 @@ import (
 // it verifies again and copies while hashing. The directory is removed by
 // its fixed names afterwards, whatever the outcome.
 
-// ReleasesURL is where releases are published (ADR-0005 §4.4).
+// ReleasesURL is where releases are published.
 const ReleasesURL = "https://github.com/lem-app/lem/releases"
 
 const (
@@ -70,8 +70,8 @@ func httpsOnly(c *http.Client) *http.Client {
 // releaseBase is the directory URL the release's files are fetched from:
 // the mirror in Download, or GitHub's latest or named release.
 func (in *Installer) releaseBase(version string) (string, error) {
-	// The version is parsed before it goes into a URL (review
-	// installer-release-2, F-2): nothing but X.Y.Z[-rc.N] reaches a request.
+	// The version is parsed before it goes into a URL: nothing but X.Y.Z[-rc.N]
+	// reaches a request.
 	var want string
 	if v := strings.TrimPrefix(version, "v"); v != "" {
 		pv, err := release.ParseVersion(v)
@@ -191,7 +191,7 @@ func (in *Installer) fetch(ctx context.Context, version string, manifestOnly boo
 		return "", nop, err
 	}
 	// The marker first, so a leftover is recognisable (and removed by the
-	// next run, §6.7).
+	// next run).
 	if err := d.writeAtomic(stagingMark, nil, 0o600); err != nil {
 		return fail(err)
 	}

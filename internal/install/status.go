@@ -28,7 +28,7 @@ import (
 
 // Report is the installation as `lem status` shows it: read only, without
 // the lock and without running anything. Every command other than
-// install and update only reports an interrupted update (§6.7); enginePID is
+// install and update only reports an interrupted update; enginePID is
 // status.json's pid (0 if unknown), compared with current through
 // /proc/<pid>/exe.
 func Report(l Layout, h Host, enginePID int) []string {
@@ -66,7 +66,7 @@ func Report(l Layout, h Host, enginePID int) []string {
 	return lines
 }
 
-// DarwinReport is what lem status adds on macOS (ADR-0008 §6.8): the two
+// DarwinReport is what lem status adds on macOS: the two
 // jobs' rows of launchctl list (read only: loaded or not, PID, last exit
 // status), the lifetime line in place of linger, and the engine's log.
 // Report's interrupted-update check already goes through Host.Exe
@@ -97,7 +97,7 @@ func DarwinReport(ctx context.Context, sys Systemd, l Layout) []string {
 }
 
 // plistPlaced: u's plist is in ~/Library/LaunchAgents. Placed and not
-// loaded is a job turned off in Login Items (ADR-0008 §6.11, F7).
+// loaded is a job turned off in Login Items.
 func plistPlaced(l Layout, u string) bool {
 	_, err := os.Lstat(filepath.Join(l.UnitDir(), u))
 	return err == nil
