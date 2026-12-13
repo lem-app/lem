@@ -197,13 +197,12 @@ func (h *Hub) browserGone(b *browserSession) {
 	}
 }
 
-// mine returns the connection cid if this socket holds it: it opened it,
-// or a restart took it back on it.
+// mine returns the connection cid if this socket holds it (conn.holder).
 func (h *Hub) mine(b *browserSession, cid string) *conn {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	c := h.conns[cid]
-	if c == nil || c.browser != b {
+	if c == nil || c.holder() != b {
 		return nil
 	}
 	return c

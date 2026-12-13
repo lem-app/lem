@@ -203,7 +203,7 @@ func (h *Hub) restartGate(b *browserSession, cid string, probed bool) (*conn, *b
 	if !ok {
 		return nil, nil, nil, false
 	}
-	if holder := c.browser; holder != b && !c.orphan && !holder.p.closed() {
+	if holder := c.holder(); holder != nil && holder != b && !holder.p.closed() {
 		if probed || now.Sub(holder.answered) < RestartProbeCooldown {
 			return nil, nil, nil, false
 		}
@@ -345,7 +345,7 @@ func (h *Hub) disconnected(a *engineSession, cid string) {
 	now := time.Now()
 	h.mu.Lock()
 	c := h.conns[cid]
-	ok := c != nil && c.machineID == a.machineID && c.browser != nil && !c.orphan && c.established &&
+	ok := c != nil && c.machineID == a.machineID && c.holder() != nil && c.established &&
 		!(c.restarting && now.Sub(c.restartAt) < RestartInFlight) && now.Sub(c.disconnected) >= DisconnectedEvery
 	var b *browserSession
 	if ok {
