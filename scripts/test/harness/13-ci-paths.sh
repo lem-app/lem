@@ -69,6 +69,11 @@ for k in go_full e2e_full installer macos bundle; do
   check "ci-paths: the engine runs $k" has "$k" cmd/lem/main.go
 done
 check "ci-paths: an engine change is not 'full'" lacks full cmd/lem/main.go
+check "ci-paths: an engine change: go_full's job, not the gate's go job too" lacks go cmd/lem/main.go
+check "ci-paths: tmux code (go_full's own): no gate go job" lacks go internal/engine/resources/internal/tmux/tmux.go
+check "ci-paths: an engine change runs no harness job of its own (go_full's job has them)" lacks harness cmd/lem/main.go scripts/check-terms.sh
+check "ci-paths: everything runs go_full, not the gate's go job" bash -c '[[ " $1 " == *" go_full "* && " $1 " != *" go "* ]]' _ "$EVERYTHING"
+check "ci-paths: the control plane alone still gets the gate's go job" has go internal/cp/store/store.go
 for f in .claude/settings.json scripts/hooks/host-guard.sh scripts/check-license-headers.sh scripts/check-migration-pins.sh \
   scripts/check-terms.sh; do
   check "ci-paths: $f runs the harness tests alone" bash -c '[ "$1" = "harness plan_ok " ]' _ "$(plan "$f")"

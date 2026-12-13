@@ -15,8 +15,10 @@
 # carries the `full-ci` label or whose paths need it (scripts/ci-paths.sh,
 # output `go_full`: the engine, its wire, Go's dependencies): gate.yml calls
 # it then, and its result is part of the gate's verdict.
-# A pull request's Go gate is gate.yml's: the same script without the race
-# pass (LEM_GO_TEST_RACE=0).
+# A pull request's Go gate is otherwise gate.yml's: the same script without
+# the race pass (LEM_GO_TEST_RACE=0). Where this workflow runs, gate.yml
+# skips that job, so the go job here keeps every step it has (the harness
+# tests included).
 #
 # No `continue-on-error`: a red gate must be red.
 
