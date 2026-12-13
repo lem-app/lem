@@ -13,10 +13,10 @@ exactly that image with exactly that template.
   `POST /v1/connections` only, after the connection's permit. The browser gets them; the machine
   gets the same ones for a relay-only connection, and the STUN entries alone otherwise (an `auto`
   connection's browser relay reaches the machine, as TURN permissions are per IP):
-  - username: `<expiry unix time>:<h>`, where `h` is one of the user's two **relay handles**
-    (ADR-0015 §8.4): for a connection to the user's own machine, the first 16 characters of
+  - username: `<expiry unix time>:<h>`, where `h` is one of the user's two **relay handles**:
+    for a connection to the user's own machine, the first 16 characters of
     lower-case base32 of HMAC-SHA256(K, user ID), with K = HMAC-SHA256(secret,
-    `"lem relay handle v1"`) (ADR-0006 §3.6); for a connection through a share, to what another
+    `"lem relay handle v1"`); for a connection through a share, to what another
     user shared with them, the same with K = HMAC-SHA256(secret, `"lem relay shared handle v1"`).
     The control plane picks it from the connection's authorisation (a share ID it checked),
     never from anything the client says. Each is the same for all of one user's connections of
@@ -52,13 +52,13 @@ others go direct or fail.
 
 ## What one user's credentials can do
 
-Credentials reach the resource frame, and an app's own script shares that origin (ADR-0003 §7). So
+Credentials reach the resource frame, and an app's own script shares that origin. So
 assume any credential can be taken and used by someone else until it expires, together with every
 other credential of the same user. The template bounds what they can do together:
 
 | Setting | Template | Why |
 |---|---|---|
-| `user-quota` | 16 | Allocations per user (per relay handle), relayed connections or not. An end allocates once per `turn:`/`turns:` URL it gathers on. Relay only, each end gathers on the `turn:` URLs over UDP first, and on the `turns:` (and `turn:?transport=tcp`) ones only if UDP gives no relay candidate within 2 s (ADR-0015 §7.7): with the two URLs above a relay-only connection holds **2**, one per end (measured; before 2026-12-12 it held 4 with pion at both ends and 5 with Chromium, which opens two `turns:` allocations; an engine released before the fix still allocates on both, so 3). An end on a network that blocks UDP costs 1 (pion) or 2 (Chromium) over `turns:`, plus, for at most 10 s, an allocation over UDP the relay granted after the 2 s (the PeerConnection given up on stays open that long so that it is released, not left for 600 s). An `auto` one holds the browser's only, on both URLs at once, as the machine gets STUN only (pion 2, Firefox 2 where it trusts the certificate, Chromium up to 3: in the harness it logged none, so its real cost is unmeasured). So 8 relay-only tabs, or 5-8 `auto` ones, at once. An `auto` tab whose machine the browser's relay cannot reach (its UDP blocked) falls back to relay only after 15 s and then costs what a relay-only one does. A hostile app holds at most one handle's 16: its owner's own, or, shared, its guest's shared one, so it can deny relay to that user's own machines or to what is shared with them, never both. |
+| `user-quota` | 16 | Allocations per user (per relay handle), relayed connections or not. An end allocates once per `turn:`/`turns:` URL it gathers on. Relay only, each end gathers on the `turn:` URLs over UDP first, and on the `turns:` (and `turn:?transport=tcp`) ones only if UDP gives no relay candidate within 2 s: with the two URLs above a relay-only connection holds **2**, one per end (measured; an engine released before 2026-12-12 still allocates on both URLs, so 3). An end on a network that blocks UDP costs 1 (pion) or 2 (Chromium) over `turns:`, plus, for at most 10 s, an allocation over UDP the relay granted after the 2 s (the PeerConnection given up on stays open that long so that it is released, not left for 600 s). An `auto` one holds the browser's only, on both URLs at once, as the machine gets STUN only (pion 2, Firefox 2 where it trusts the certificate, Chromium up to 3: in the harness it logged none, so its real cost is unmeasured). So 8 relay-only tabs, or 5-8 `auto` ones, at once. An `auto` tab whose machine the browser's relay cannot reach (its UDP blocked) falls back to relay only after 15 s and then costs what a relay-only one does. A hostile app holds at most one handle's 16: its owner's own, or, shared, its guest's shared one, so it can deny relay to that user's own machines or to what is shared with them, never both. |
 | `total-quota` | 160 | `user-quota` × the handles active at once (10 here). A person holds at most 2 × `user-quota` (32), on their two handles, so keep it at least 6 × `user-quota` (96), so no single person can deny the rest, and under the relay port range (840). The bundle's entrypoint refuses below 48 or above 840 and, so that a configuration from before still starts, only logs a warning at every start between 48 and 95 (`docker logs lem-turn-coturn-1`). |
 | `max-bps` | 625 000 B/s | Per socket and per direction (5 Mbit/s). An allocation sends at most 2 × `max-bps` out, one to the peer and one to the client; one user's 16 at most 20 MB/s out (measured below). A relayed connection crosses two allocations, so it moves at most `max-bps` each way: 100 MiB took about 200 s each way (measured below). |
 | no `bps-capacity` | unset | coturn reserves `max-bps` of it per allocation and refuses past it (`486 Allocation Bandwidth Quota Reached`): a second admission limit hidden behind `total-quota`. `total-quota` and `max-bps` already bound the server's rate. |
@@ -66,7 +66,7 @@ other credential of the same user. The template bounds what they can do together
 | `denied-peer-ip` | loopback, RFC 1918, CGNAT 100.64/10, link-local (cloud metadata 169.254.169.254), documentation, benchmarking, multicast and reserved ranges; IPv6 loopback, IPv4-compatible (`::1-::ffff:ffff`), mapped, translated (`::ffff:0:0:0/96`), NAT64, documentation (`2001:db8::/32`, `3fff::/20`), SRv6 SIDs (`5f00::/16`), ULA, link-local, multicast | A relay must never reach inward. Without these, a harvested credential is an SSRF pivot into your networks. **Add your own networks.** In a range of your own, use neither `::` nor `0.0.0.0` as either end, and never mix families: coturn reads an all-zero end as no bound on that side, and it sorts every IPv4 address below every IPv6 one, so `::-<IPv6>` matches every IPv4 peer and `10.0.0.0-::1` every address from 10.0.0.0 up (in an `allowed-peer-ip`, it allows them all). The bundle's entrypoint refuses such ranges, a first address above the last, an IPv4-mapped or IPv4-compatible end (`::ffff:a.b.c.d`, `::a.b.c.d`, compared as IPv6: on an IPv4 relay it matches nothing; write it as IPv4), and `0.0.0.0` as its own address. The server's own address is allowed whatever this list says (below). |
 | `no-multicast-peers`, `no-tcp-relay` | on | No multicast; no TCP relaying (RFC 6062) to arbitrary TCP services. WebRTC needs neither. |
 | `min-port`, `max-port` | 49160–49999 | A bounded relay range. Open exactly this range in the firewall. |
-| no `cli`, no `web-admin` | unset | No management listener: in 4.19.2 the telnet CLI is off unless `cli` is set (the old `no-cli` is deprecated and only logs an error). There are no static users, so no `userdb`. With a relay allowance the bundle's entrypoint adds `cli` and a `cli-password` (127.0.0.1:5766), `verbose` and a `log-file` for the relay meter alone, which shares coturn's network namespace ([`deploy.md`](deploy.md), "The relay allowance"; ADR-0006 Appendix C). The CLI can stop coturn and change its quotas: keep its password as you keep the TURN secret. |
+| no `cli`, no `web-admin` | unset | No management listener: in 4.19.2 the telnet CLI is off unless `cli` is set (the old `no-cli` is deprecated and only logs an error). There are no static users, so no `userdb`. With a relay allowance the bundle's entrypoint adds `cli` and a `cli-password` (127.0.0.1:5766), `verbose` and a `log-file` for the relay meter alone, which shares coturn's network namespace ([`deploy.md`](deploy.md), "The relay allowance"). The CLI can stop coturn and change its quotas: keep its password as you keep the TURN secret. |
 
 When a user's quota is used up, coturn refuses the next allocation with `486 Allocation Quota
 Reached`: that end gathers no relay candidate. A connection that can go direct still does; a
@@ -126,7 +126,7 @@ the provider's firewall lets in (UDP 3478: TURN inside TURN). The hosted relay h
 address; a host with more should deny the others with `LEM_TURN_DENIED_PEERS`, each as a one-address
 range (`198.51.100.7-198.51.100.7`).
 
-## Measured on coturn 4.19.2 (ADR-0006 H1-H6)
+## Measured on coturn 4.19.2
 
 In the end-to-end harness (`e2e/probe/probe_relay_test.go`, `e2e/tests/specs/relay.spec.ts`,
 `TestTURNExpiry`), with the template's values and production's two URLs (`turn:` on UDP 3478,
@@ -134,11 +134,11 @@ In the end-to-end harness (`e2e/probe/probe_relay_test.go`, `e2e/tests/specs/rel
 
 | | Result |
 |---|---|
-| H1 | A relay-only connection holds **2** allocations, one per end, with pion at both ends and with Chromium (2026-12-12, UDP first; before it 4 with pion at both ends, 2 ends × 2 URLs, and 5 with Chromium). An `auto` connection holds the browser end's only: pion 2, Firefox 1 (on UDP: the harness CA is not trusted for `turns:`), Chromium none logged for tabs that went direct; the machine none. A browser on relay only reaches a machine that has STUN only. One user's relay-only connections at once: **8** (before the fix 4); the next failed cleanly after about 32 s (`connection.error`), the others kept working. With the user at quota, a credential freshly minted for the same user was refused with **486**, while another user was granted all 16 of his. |
-| H2 | A connection closed by either end gives its allocations back within one poll (≤ 4 s). A page closed with a relay-only tab gives every allocation back within about 1.5 s: the frame closes its connection on `pagehide`. Without that, Chromium, which deallocates on `close()` but not when a page goes away, kept its allocations for 2-10 min, and the machine its own until ICE gave up (20-30 s). An allocation abandoned without a word (`TestRelayAbandoned`) was closed by coturn 1 min 58 s later if it had had no Refresh, 2 min later if its last Refresh was granted 120 s, and **10 min** later if it was granted 600 s; pion's Refreshes alternate between the two. After a control-plane restart with two relay-only tabs, both reconnected over the relay in all three browsers; Chromium peaked at 14 of 16 while old and new overlapped. |
-| H3 | A relayed session outlives its credential: see *Sessions longer than the credential*. |
-| H4 | One relay-only connection (`TestApp`, probe to engine): 100 MiB up in 203 s and down in 199 s, **0.52 MB/s** each way (83 % of `max-bps`; direct: 46-51 MB/s). |
-| H6 | One user's 16 allocations, offered 40 MB/s in (each socket at 2 × `max-bps`): coturn sent **9.80 MB/s** to the peer and **9.96 MB/s** to the clients, **19.77 MB/s out** in all, 1.24 MB/s per allocation: 16 × 2 × `max-bps`. |
+| Allocations | A relay-only connection holds **2** allocations, one per end, with pion at both ends and with Chromium (UDP first). An `auto` connection holds the browser end's only: pion 2, Firefox 1 (on UDP: the harness CA is not trusted for `turns:`), Chromium none logged for tabs that went direct; the machine none. A browser on relay only reaches a machine that has STUN only. One user's relay-only connections at once: **8**; the next failed cleanly after about 32 s (`connection.error`), the others kept working. With the user at quota, a credential freshly minted for the same user was refused with **486**, while another user was granted all 16 of his. |
+| Release | A connection closed by either end gives its allocations back within one poll (≤ 4 s). A page closed with a relay-only tab gives every allocation back within about 1.5 s: the frame closes its connection on `pagehide`. Without that, Chromium, which deallocates on `close()` but not when a page goes away, kept its allocations for 2-10 min, and the machine its own until ICE gave up (20-30 s). An allocation abandoned without a word (`TestRelayAbandoned`) was closed by coturn 1 min 58 s later if it had had no Refresh, 2 min later if its last Refresh was granted 120 s, and **10 min** later if it was granted 600 s; pion's Refreshes alternate between the two. After a control-plane restart with two relay-only tabs, both reconnected over the relay in all three browsers; Chromium peaked at 14 of 16 while old and new overlapped. |
+| Expiry | A relayed session outlives its credential: see *Sessions longer than the credential*. |
+| Throughput | One relay-only connection (`TestApp`, probe to engine): 100 MiB up in 203 s and down in 199 s, **0.52 MB/s** each way (83 % of `max-bps`; direct: 46-51 MB/s). |
+| One user's ceiling | One user's 16 allocations, offered 40 MB/s in (each socket at 2 × `max-bps`): coturn sent **9.80 MB/s** to the peer and **9.96 MB/s** to the clients, **19.77 MB/s out** in all, 1.24 MB/s per allocation: 16 × 2 × `max-bps`. |
 
 coturn logs one line per allocation (`allocation new`, `allocation refreshed`, `allocation delete`,
 `closed (2nd stage)`) and per refusal (`error 486: Allocation Quota Reached`), with the username, so
@@ -161,7 +161,7 @@ lifetime before `max-allocate-lifetime` caps it.
   enables neither. (The `no-tlsv1`, `no-tlsv1_1` and `no-dtls` options of older templates no longer
   exist: coturn only warns `Bad configuration format` about them. The harness's `TestCoturn` fails
   on that warning, on a deprecated option, and on a version other than the pinned one.)
-- TLS 1.2 stays on beside 1.3 (ADR-0006 §4.4, amended 2026-12-03); 1.0 and 1.1 are refused (coturn's
+- TLS 1.2 stays on beside 1.3; 1.0 and 1.1 are refused (coturn's
   default, and OpenSSL 3.5's security level: even `tlsv1` does not open them without a lower
   `cipher-list` level; measured). What browsers' TURN-over-TLS clients negotiate is not measured, and
   `turns:` is the only relay path on a network that blocks UDP, so `no-tlsv1_2` waits for that
@@ -177,7 +177,7 @@ lifetime before `max-allocate-lifetime` caps it.
 
 coturn checks a REST credential's expiry once per session, at the first authenticated request: it
 looks the key up only while the session has none, and keeps it for the Refreshes,
-CreatePermissions and ChannelBinds that follow. Measured (H3, `TestTURNExpiry` with 1-minute
+CreatePermissions and ChannelBinds that follow. Measured (`TestTURNExpiry` with 1-minute
 credentials): on coturn 4.6.2 and again on 4.19.2, a relayed terminal kept working long past its
 credential's expiry; on 4.19.2 it still answered after 13 minutes, across the allocation and
 permission Refreshes and a stale nonce (438, at 10 minutes). So no

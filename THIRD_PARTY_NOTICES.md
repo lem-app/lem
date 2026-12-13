@@ -8,7 +8,7 @@ at which commit, and under which licence.
 ## 1. BitBang (forked source)
 
 The Go engine, the Go control plane and the browser runtime started as a fork
-of BitBang (ADR-0001). Every file imported from BitBang **keeps its MIT
+of BitBang. Every file imported from BitBang **keeps its MIT
 licence**. Upstream files carry no per-file licence headers, and Lem does not
 add any to them; their origin is established by this file, the path mapping
 in §1.2 and the per-file mapping printed by `scripts/fork-upstream.sh map`.
@@ -131,7 +131,7 @@ AGPL v3; its NOTICE requirement is met in §2.1.
 
 | Module | Version | Licence |
 |---|---|---|
-| filippo.io/edwards25519 | v1.2.0 | BSD-3-Clause (added for `internal/protocol`: Ed25519 point decoding for the small-order and canonical-encoding checks ADR-0002 §5 requires) |
+| filippo.io/edwards25519 | v1.2.0 | BSD-3-Clause (added for `internal/protocol`: Ed25519 point decoding for the small-order and canonical-encoding checks on public keys) |
 | github.com/aymanbagabas/go-pty | v0.2.3 | MIT |
 | github.com/coreos/go-oidc/v3 | v3.21.0 | Apache-2.0 (added for `internal/cp/auth`: OIDC discovery, provider keys, id_token signature and standard claim checks; NOTICE in §2.1) |
 | github.com/creack/pty | v1.1.24 | MIT |
@@ -189,8 +189,7 @@ This product includes software developed at CoreOS, Inc.
 
 `github.com/go-jose/go-jose/v4` v4.1.4 ships no NOTICE file.
 
-Compared with the P1-A spike's per-repo lists, the only change is that the
-server code now links the CLI's versions of `gorilla/websocket` and
+The server code links the CLI's versions of `gorilla/websocket` and
 `golang.org/x/sys` (one module, higher version wins). Modules that are
 required but not linked on linux/amd64 (for example `mattn/go-isatty`,
 `ncruces/go-strftime`, test-only modules) are not listed; regenerate the
@@ -206,7 +205,7 @@ checked, is kept below; the browser runtime's own copy of the same files
 is listed separately.*
 
 The terminal page (`internal/agent/shellweb/static/index.html`) loads
-xterm.js from the engine itself, not from a CDN (ADR-0001 defect 7). The
+xterm.js from the engine itself, not from a CDN. The
 files are copied byte for byte from the npm packages, at the versions the
 upstream page referenced on jsDelivr, into
 `internal/agent/shellweb/static/vendor/<package>-<version>/` at their
@@ -237,8 +236,8 @@ licence-header gate holds the files to them.
 
 ### The terminal page's copy (`internal/control/web/vendor/`)
 
-The resource-origin terminal page (`internal/control/web/term.html`,
-ADR-0003 §9.1), which the control plane serves on each terminal origin,
+The resource-origin terminal page (`internal/control/web/term.html`),
+which the control plane serves on each terminal origin,
 loads its own copy from `internal/control/web/vendor/<package>-<version>/`.
 It had the same five 5.5.0 and 0.10.0 files, byte for byte, until terminal
 stage 1a moved it to xterm.js 6 and added the WebGL renderer: the latest

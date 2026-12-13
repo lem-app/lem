@@ -1,4 +1,4 @@
-# Upgrades and rollback (ADR-0006 §3.7, §9.2)
+# Upgrades and rollback
 
 Two kinds of change reach an instance: a new **lem-control** (a release), and new **pinned images**
 (nginx, coturn, lego: `deploy/pins.env`). Both happen in the maintenance window (Sunday 03:00
@@ -13,13 +13,13 @@ scripts/go-test.sh && scripts/e2e.sh && scripts/bundle-test.sh
 ```
 
 `scripts/bundle-test.sh` runs the same compose files, scripts, images and configuration templates
-the instances will run. A coturn bump also re-runs the credential-expiry measurement (H3,
-`E2E_CONTROL_CONFIG=control-ttl1m.json LEM_E2E_TURN_MEASURE=12 E2E_LANES=probe scripts/e2e.sh`,
+the instances will run. A coturn bump also re-runs the credential-expiry measurement
+(`E2E_CONTROL_CONFIG=control-ttl1m.json LEM_E2E_TURN_MEASURE=12 E2E_LANES=probe scripts/e2e.sh`,
 [`coturn.md`](coturn.md)).
 
 ## Getting an image onto the instance
 
-ADR-0005 ships no image (its Q7): a release carries the signed, reproducible control-plane tarball
+Releases ship no image: a release carries the signed, reproducible control-plane tarball
 `lem-control_V_linux_amd64.tar.gz` (the binary, the dashboard build, the frame runtime). The image
 is made from that tarball on the workstation, after the whole release has verified against the key
 set the release's own commit pins, and carried over as a tar:
@@ -42,9 +42,8 @@ rm /tmp/lem-control-v0.1.0.tar.gz
 ```
 
 **Which identity to compare.** Not the image id: Docker's classic image store and its containerd
-image store (Docker 29's default on a fresh install) give the same image different ids (first
-deployment, 2026-11-29: built as `sha256:d5b0647e…` on the workstation, loaded as
-`sha256:1580f97e…` on the instance, where the workstation's id does not exist). The operator checks
+image store (Docker 29's default on a fresh install) give the same image different ids (built as `sha256:d5b0…` on the workstation, loaded as
+`sha256:1580…` on the instance, where the workstation's id does not exist). The operator checks
 the tar's SHA-256, which `lem-build-image` printed, on the instance before `docker load`, and pins
 the id `docker load` prints there; the label check ties that id to the release (the manifest hash
 the verification checked). Whether `lem-build-image` could print an id that is the same in both
@@ -57,8 +56,7 @@ every file with its signed size and hash, every engine tarball pinning that key)
 own `lem-control` and `share/` copied into the image, unchanged; the image's labels and
 `/usr/share/doc/lem-control/RELEASE` record the version, commit and manifest hash. An unsigned,
 wrongly signed or altered release fails the build and nothing is written; so does a release not
-signed by the release key (`7203A5CFE7822481`, the key ceremony of 2026-11-29,
-`docs/release/README.md` §1), and a checkout that is
+signed by the release key (`7203A5CFE7822481`, [`docs/release/README.md`](../release/README.md)), and a checkout that is
 not the release's commit, or whose tag `vX.Y.Z` (fetched: `git fetch --tags`) names another commit.
 Both modes build for `linux/amd64` (the instances'), whatever the workstation is: an arm64 laptop
 needs no emulation, since nothing runs inside the target image while it is built.
@@ -67,12 +65,10 @@ needs no emulation, since nothing runs inside the target image while it is built
 <commit>, not from the signed release"), the tar's SHA-256, and the id `docker load` printed on the
 instance: the `LEM_CONTROL_IMAGE` in force.
 
-**The fallback**, when no signed release exists yet (before v0.1.0 is published) or for a test build:
+**The fallback**, for a test build:
 `deploy/bin/lem-build-image /tmp/lem-control-<commit>.tar.gz` (no `--release`) builds lem-control
-from source (`deploy/control/Dockerfile`). It wants a tagged checkout, and before v0.1.0
-no release tag exists, so the first deployment built an untagged, clean commit with
-`LEM_ALLOW_UNTAGGED=1 deploy/bin/lem-build-image /tmp/lem-control-<commit>.tar.gz` (first
-deployment, 2026-11-29). That image is **not the signed artifact**: another, unsigned build of the
+from source (`deploy/control/Dockerfile`). It wants a tagged checkout; an untagged, clean commit
+needs `LEM_ALLOW_UNTAGGED=1`. That image is **not the signed artifact**: another, unsigned build of the
 binary and the dashboard, labelled `org.lem.release.signed="no: built from source"`. When it is
 deployed, the release notes say "lem-control image built from source at <commit>, not from the
 signed release". It is carried over and loaded the same way: the tar's SHA-256, then the id
@@ -93,7 +89,7 @@ id), so a wrong `LEM_CONTROL_IMAGE` fails at `lem-up`, never silently.
 2. A snapshot, named for the release with hyphens (`lem-cp-pre-v0-1-3` for v0.1.3, as every
    upgrade so far):
    `aws lightsail create-instance-snapshot --instance-name lem-cp --instance-snapshot-name lem-cp-pre-v0-1-3 --tags key=project,value=lem`;
-   wait until `get-instance-snapshot` says `available` (about a minute and a half on 2026-12-01).
+   wait until `get-instance-snapshot` says `available` (about a minute and a half).
 3. On the CP instance, keep a copy of the variables file (`sudo cp -p /etc/lem/lem.env
    /etc/lem/lem.env.pre-v0.1.3`), bring the bundle to the same tag if it changed (`git archive … |
    tar`, as in [`deploy.md`](deploy.md) "Provisioning"; keep `/etc/lem` as it is; check `git diff
@@ -104,7 +100,7 @@ id), so a wrong `LEM_CONTROL_IMAGE` fails at `lem-up`, never silently.
    Compose recreates `control`, and `nginx` when its configuration changed (v0.1.3 did both;
    `lem-up` then restarts `control` once more, to read the rendered `control.json`). Its
    `stop_grace_period` (30 s) lets `Hub.Close` send 4000 to every socket and the HTTP server
-   drain (ADR-0006 §9.2). Every open tab reconnects once, without a click; terminals keep working
+   drain. Every open tab reconnects once, without a click; terminals keep working
    meanwhile.
 4. Check: `curl https://app.lem.gg/healthz`, `docker logs --since 5m lem-cp-control-1` (no error;
    the `control core ready` line shows the same `kid` as before: an upgrade never changes the key),
@@ -119,9 +115,9 @@ id), so a wrong `LEM_CONTROL_IMAGE` fails at `lem-up`, never silently.
    for a few seconds, far under the 60 s after which it fails closed. Check as deploy.md "The relay
    allowance" step 3 does. Do both hosts in one window.
 
-The CP upgrades first; engines may lag one release (ADR-0005 §4.2), except across v0.1.4 (below).
+The CP upgrades first; engines may lag one release, except across v0.1.4 (below).
 
-**Workspaces move to version 2** (ADR-0015 §4.5; `LEM_PANES` is retired, and may be removed from
+**Workspaces move to version 2** (`LEM_PANES` is retired, and may be removed from
 `lem.env`): a user's version-1 workspace is moved to version 2 when they next open it, and the move
 is saved over it. A tab version 2 cannot hold is dropped then,
 without a notice: a second tab of the same terminal, and any tab on a machine whose ID is not of the
@@ -138,7 +134,7 @@ SQLite client on `/var/lib/lem/control/control.db`:
   still loaded: `docker image ls -a --no-trunc` (a loaded image has no tag, so a plain `docker
   image ls` leaves it out), or `docker image inspect <id>`. Every release's image stays loaded
   (about 190 MB each) until removed by hand (`docker image rm <id>`, never a prune).
-- **After a new migration ran**: an older binary refuses a newer database (ADR-0002 L22), by
+- **After a new migration ran**: an older binary refuses a newer database, by
   design. Roll back by restoring the pre-upgrade snapshot from step 2, exactly as
   [`backup-restore.md`](backup-restore.md) restores (the restore flag, `lem-restore` naming the
   removals made since the upgrade, then the static IP). Everything since the snapshot is lost, so
@@ -148,7 +144,7 @@ SQLite client on `/var/lib/lem/control/control.db`:
   gives up an earlier attempt names it in `replaces`. A control plane from before then answers
   that request 400 (an unknown member). The page cannot connect again (a relay fallback or a
   Reconnect) until it is reloaded; the reload serves the older dashboard.
-- **Workspace documents of version 2** (ADR-0015 §4.2, no migration: the same `workspaces.state`
+- **Workspace documents of version 2** (no migration: the same `workspaces.state`
   column). A control plane from before version 2 cannot read such a row: that user's
   `GET /v1/workspace` fails until the row goes. Rolling back past it, first delete those rows,
   with `lem-control` stopped and the database copied, in any SQLite client on
@@ -264,9 +260,8 @@ of an upgrade, say): that works, and the engine's log says to run the installer 
 ## Machines that ran v0.1.5 or v0.1.6: tmux control clients
 
 v0.1.5 and v0.1.6 read program copies through a tmux control-mode client, one per watched
-terminal. Later engines attach no tmux client at all (they read through `pipe-pane`, ADR-0003 §7),
-because control clients crash tmux 3.2 to 3.6, and every terminal with it
-([implementation notes](../adr/0003-implementation-notes.md), "Program copy without control mode").
+terminal. Later engines attach no tmux client at all (they read through `pipe-pane`),
+because control clients crash tmux 3.2 to 3.6, and every terminal with it.
 
 - **The upgrade ends the old clients.** The engine's restart stops `lem-engine.service`, and
   systemd ends every process in its cgroup (no `KillMode=` is set, so `control-group`), the
@@ -288,7 +283,7 @@ because control clients crash tmux 3.2 to 3.6, and every terminal with it
 
 ## Migration 13: entitlements and abuse reports
 
-The first release with ADR-0011 §20 step 1 runs **migration 13** when `lem-control` starts. It adds
+The first release with entitlements and abuse reports runs **migration 13** when `lem-control` starts. It adds
 `users.plan` (every existing user gets `free`), the `entitlement_overrides` table and the `reports`
 table; it changes no existing row. Take the snapshot of step 2 ("Upgrading lem-control") before
 deploying it: **a control plane from before migration 13 refuses the migrated database**
@@ -299,7 +294,7 @@ change in `lem.env`, `control.json` or nginx; users see no change (the relay all
 
 ## Migration 14: shares and the report hold
 
-The first release with sharing's control-plane store (ADR-0010 phase 1) runs **migration 14** when
+The first release with sharing's control-plane store runs **migration 14** when
 `lem-control` starts. It adds the `shares` table, the audit table's `grant_id`, `grantee_user_id`
 and `resource_id` columns, and `reports.held` (every existing report gets `0`, not held); it
 changes no existing row. As with migration 13, take the snapshot of step 2 first: **a control plane
@@ -365,7 +360,7 @@ as before, and never without the rules after that.
 
 ## The plans block (LEM_PLANS)
 
-The release with ADR-0011 §20 step 2's groundwork reads `LEM_PLANS` from `lem.env`. It has no
+From the release that introduced it, the bundle reads `LEM_PLANS` from `lem.env`. It has no
 default. Leave it unset and `control.json` keeps no `plans` block, as before: nothing is limited,
 and `lem-control` logs a warning at every start. The hosted deployment adds `LEM_PLANS=free`
 before `lem-up`; a self-hosted one may add `free` or `unlimited`. Any other value makes `lem-up`

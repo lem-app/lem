@@ -3,9 +3,7 @@
 Read-only pages about what the control plane holds, for the person who runs it: who signed up,
 who is stuck, who relays how much, which engine versions are out, what happened to a user or a
 machine. They change nothing; every change stays a `lem-control admin` command on the host
-([`deploy.md`](deploy.md), "Everyday operations"). The pages and their behaviour are in
-[`docs/design/admin.md`](../design/admin.md); where it runs, how it is reached and what keeps it
-safe in [ADR-0012](../adr/0012-admin-dashboard.md).
+([`deploy.md`](deploy.md), "Everyday operations").
 
 There is no public address, no sign-in and no port. lem-control serves the pages on a Unix
 socket on the control-plane host, `/var/lib/lem/admin/admin.sock`, which only the members of the
@@ -36,7 +34,7 @@ owner 10001, group `lem-admin`: lem-control's socket (0660) and token file (0640
 group. Provisioning creates the directory, and `lem-up` creates it on a host upgraded in place.
 It is on the disk, not in `/run`, so that after a reboot Docker can restart lem-control before
 `lem-up` runs. While the group has no members `lem-up` says so, with the `usermod` line. A changed
-`control.json` restarts lem-control, so every open tab reconnects once (ADR-0006 §9.2), as for any
+`control.json` restarts lem-control, so every open tab reconnects once, as for any
 other change to `lem.env`.
 
 If the dashboard cannot start (the directory's mode or owner is wrong, or something other than a
@@ -77,8 +75,7 @@ Enrollments, Sign-ups (with sign-up open, the newest users and the disabled ones
 allowlist, its entries, refused sign-ups and users no entry admits), Relay (this month's usage, per
 user, against `LEM_ADMIN_RELAY_BUDGET`, in bytes, never money), the Audit log and System (versions,
 the configuration that is not secret, the permit-signing keys' ids and states, the database). Every
-list and page shows a user's email beside their id, and a machine's name beside its id (the
-operator's decisions of 2026-12-06): Users, Machines (name and owner's email), Enrollments
+list and page shows a user's email beside their id, and a machine's name beside its id: Users, Machines (name and owner's email), Enrollments
 (approver, the machine it became or replaces), Sign-ups (the newest and disabled users, the user an
 entry is bound to, users no entry admits), Relay, Reports (reporter, subject) and the Audit log
 (user, machine). The Users list's search matches a part of an email, and the Machines list's a part
@@ -89,8 +86,7 @@ user's own page.
 Never shown: session cookies, enrollment codes and challenges, continuity tokens, permits, the
 TURN secret and relay credentials, the meter's key, OIDC client secrets, the permit-signing private
 key, anything a terminal or app shows, a machine's resource names or ports, the Workspace's tabs.
-The control plane does not hold provider tokens. The full list is
-[`docs/design/admin.md`](../design/admin.md) §8.
+The control plane does not hold provider tokens.
 
 ## The audit of views
 
@@ -113,7 +109,7 @@ choose its group, so reading the log does not feed itself.
 | `open failed: administratively prohibited` | the host's sshd forbids forwarding to sockets (`AllowStreamLocalForwarding no` or `DisableForwarding yes`); allow it for your login |
 | the page answers 421 | the browser asked for another name: open `http://127.0.0.1:8445/admin/` (`localhost` and `[::1]` work too), not a hosts-file alias or the server's name |
 | the API answers 401 to `curl` | the request lacks the current token in `Lem-Admin` |
-| `https://app.lem.gg/admin/` answers 404 | as designed: the public name never serves the admin pages (ADR-0012 §2.4) |
+| `https://app.lem.gg/admin/` answers 404 | as designed: the public name never serves the admin pages |
 | "the UI is not installed" | the lem-control image predates the admin pages (a release without `share/admin`): the API still answers; upgrade ([`upgrade.md`](upgrade.md)) |
 
 ## Self-hosting
@@ -129,8 +125,7 @@ apart.
 
 While the tunnel is open, any process on your laptop that can reach `127.0.0.1:8445` can reach
 the pages, another OS user's included, but reads nothing without the access token, which lives
-only on the host and in your tab. Browsers' requests from other sites are refused (ADR-0012
-§2.3). A process that can read your browser's memory or your terminal can still take the token: do
+only on the host and in your tab. Browsers' requests from other sites are refused. A process that can read your browser's memory or your terminal can still take the token: do
 not forward the admin socket from a shared machine, and close the tunnel when you are done.
 
 ## Turning it off

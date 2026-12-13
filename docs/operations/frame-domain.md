@@ -1,18 +1,18 @@
 # The frames' domain: moving the resource frames to their own domain
 
 The dashboard frames every terminal and app on a label host under `LEM_ORIGIN_SUFFIX`
-(`a<core>.<suffix>`, ADR-0003 §3). Where that suffix sits decides what the browser lets one do to
+(`a<core>.<suffix>`). Where that suffix sits decides what the browser lets one do to
 the other:
 
 - **Same-site** (`app.example.org` and `*.u.example.org`): one registrable domain. Terminals and
   your own apps work. A frame can set a `Domain=example.org` cookie that the dashboard's host then
   receives, and app script's requests to the dashboard carry its session cookie, which the control
-  plane refuses by `Sec-Fetch-Site` (ADR-0003 §8.1). Fine for apps you run yourself; not for
+  plane refuses by `Sec-Fetch-Site`. Fine for apps you run yourself; not for
   someone else's.
 - **Cross-site** (`app.lem.gg` and `*.lemhosted.app`): two registrable domains. Neither residual
-  exists. **Sharing apps with other people (ADR-0013) needs this**, and the control plane turns it
+  exists. **Sharing apps with other people needs this**, and the control plane turns it
   on only then: `/v1/me` says `app_sharing: true` only when sharing is on *and* the dashboard's
-  registrable domain differs from a frame host's (ADR-0013 §7.1), both by the whole Public Suffix
+  registrable domain differs from a frame host's, both by the whole Public Suffix
   List and by its ICANN section alone: two names split only by a private-section entry (two
   customers of one dynamic-DNS provider, say) count as one site, because a browser with an older
   list sees them so. An IP address, `localhost` or a single-label name is never cross-site.
@@ -23,7 +23,7 @@ sharing is on. Nothing else changes. The rest of this page is for moving the fra
 their own, on the hosted service or yours.
 
 The hosted service has moved twice: `u.lem.gg` → `lemhost.app` on 2026-12-07, then `lemhost.app` →
-`lemhosted.app` on 2026-12-09. Its frames and own tabs (ADR-0014) are on `*.lemhosted.app`;
+`lemhosted.app` on 2026-12-09. Its frames and own tabs are on `*.lemhosted.app`;
 `lemhost.app` is retired and stays registered. The worked example below is the first move, as it
 was run; [the second move](#the-second-move-lemhostapp--lemhostedapp-2026-12-09) says what
 differed when the suffix left behind was itself a domain of its own.
@@ -47,7 +47,7 @@ differed when the suffix left behind was itself a domain of its own.
 - **A dashboard tab open across the switch** still has the old suffix and the old
   `frame-src`: its frames stop loading until it is reloaded.
 - **Sign-out cannot clear what the old origins kept.** Signing out clears every frame origin the
-  dashboard has used (ADR-0003 §9.4) by loading its `/__bb/clear`, which needs the origin served.
+  dashboard has used by loading its `/__bb/clear`, which needs the origin served.
   After the move the old hosts are not, so an app's session that was in a `a<core>.u.lem.gg` jar
   before the move stays in that browser, unreachable: nothing serves it, and it comes back to life
   only if those hosts are served again (a rollback). On a shared computer, clearing the browser's
@@ -61,7 +61,7 @@ differed when the suffix left behind was itself a domain of its own.
 
 The domain must be a registrable domain of its own (`lemhost.app`), not a public suffix of the
 list's ICANN section (`lem-control` refuses `co.uk`), and not used for anything else: every name
-under it is a frame. Listing it in the list's private section (ADR-0013 Q4) is fine, before or
+under it is a frame. Listing it in the list's private section is fine, before or
 after the move, with `LEM_ORIGIN_SUFFIX_OWNED=yes` in `lem.env` (control.json's
 `origin_suffix_owned`) set when you apply, before any release can carry the listing: without it
 `lem-control` refuses a suffix listed there, since on a platform's entry (`github.io`) anyone may
@@ -225,21 +225,20 @@ of its own is retired as [below](#afterwards-retiring-a-frames-domain).
 its own zone with the CAA batch, the wildcard A and `_acme-challenge.lemhosted.app` as a CNAME to
 a new `LEM_ORIGIN_ACME_CNAME`, `lemhosted-app.acme.lem.gg`, kept for that alone; the key's policy,
 `lem.env`, `lem-renew --move` and `lem-up` as in the switch; the same checks with `lemhosted.app`
-in place of `lemhost.app`. `lemhosted.app` was free for this because publishing (ADR-0011) was withdrawn on
-2026-12-08.
+in place of `lemhost.app`.
 
 What differed:
 
 - **The suffix left behind was a domain of its own**, not a name in the dashboard's zone. Its
   records (the wildcard A, the `_acme-challenge` CNAME and the CAA) are in the `lemhost.app` zone,
   and the rollback needs all three until the move has held.
-- **Own tabs** (ADR-0014) move with the frames: a resource's own tab is on `t<core>.lemhosted.app`.
+- **Own tabs** move with the frames: a resource's own tab is on `t<core>.lemhosted.app`.
   One open across the switch, or bookmarked on a `lemhost.app` host, is on a host no longer
   served: open it again from the dashboard.
 - **The residual is on `*.lemhost.app`.** Whatever browsers kept for `*.lemhost.app` origins (app
   jars, IndexedDB, `localStorage`, workers, own tabs' storage) is unreachable: nothing serves
-  those hosts, so sign-out cannot clear it (ADR-0003 §9.4 needs the origin served to load
-  `/__bb/clear`). Clearing the browser's data for `lemhost.app` removes it. Unlike `u.lem.gg`,
+  those hosts, so sign-out cannot clear it (loading `/__bb/clear` needs the origin
+  served). Clearing the browser's data for `lemhost.app` removes it. Unlike `u.lem.gg`,
   whose `lem.gg` the service keeps anyway, `lemhost.app` is held for this reason alone: **it stays
   registered**, so that nobody else can ever serve those origins and read what browsers kept for
   them.

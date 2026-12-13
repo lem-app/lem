@@ -1,7 +1,6 @@
 # Releasing Lem
 
-The maintainer's runbook for ADR-0005 §5.4: the one-time key ceremony, the per-release ceremony,
-and how `install.sh` and the release key reach `https://lem.gg`. Nothing here runs in CI with a
+The maintainer's runbook: the one-time key ceremony, the per-release ceremony, and how `install.sh` and the release key reach `https://lem.gg`. Nothing here runs in CI with a
 write token: CI rebuilds and compares (`release-check.yml`) and checks what was published
 (`release-verify.yml`); signing and publishing happen on the maintainer's machine.
 
@@ -10,22 +9,20 @@ Docker, `git`, `gh` and `minisign`, and runs no code of the repository.
 
 ## 1. The key ceremony (once, before v0.1.0)
 
-**Done on 2026-11-29.** The release key `K` has the key ID **`7203A5CFE7822481`**. Its public half
+**Done.** The release key `K` has the key ID **`7203A5CFE7822481`**. Its public half
 is `lem-release.pub` at the repository root, the one entry of `pinnedKeys` in
 `internal/release/keys_production.go`, the `release_key` line of `install.sh`, and the "Release
-key" section of `README.md` (commit d69a056, branch `release/key-ceremony`); `lem version --keys`
-of a production build prints `7203A5CFE7822481`. The secret half is the password-encrypted
-`~/.minisign/lem-release.key` on the maintainer's machine and its offline backup; it is in no
-repository and no container. Step 4 (lem.gg, §4) is its own change in the homepage repository.
+key" section of `README.md`; `lem version --keys` of a production build prints
+`7203A5CFE7822481`. The secret half is the password-encrypted `~/.minisign/lem-release.key` on the
+maintainer's machine and its offline backup; it is in no repository and no container.
 
-The steps below are kept as the record of what was done, and as the reference for a rotation
-(ADR-0005 §5.5), which repeats them for `K'` with the change in step 3 that a release signed by `K`
-ships a binary pinning `{K'}`.
+The steps below are the reference for a rotation, which repeats them for `K'` with one change in
+step 3: a release signed by `K` ships a binary pinning `{K'}`, so engines that have not updated
+still accept `K`. If `K` is lost, restore the backup and rotate; if the backup is lost too, users
+reinstall with a new `install.sh` verified out of band.
 
-Before the ceremony, `internal/release/keys_production.go` pinned no key and `install.sh` pinned
-none: production binaries verified no release, `install.sh` refused to run,
-`scripts/release-build.sh` refused to build a release and the publication gate refused everything.
-A tree in that state (a fork without its own key) still does.
+A tree that pins no key (a fork without its own) verifies no release: `install.sh` refuses to
+run, `scripts/release-build.sh` refuses to build and the publication gate refuses everything.
 
 Tests never use `K`: the release and bundle tests replace it with a throwaway key generated in
 their container (`scripts/release/pin-key.sh tree`), and test releases are `lem_testkeys` builds
@@ -41,7 +38,7 @@ pinning test key A (`pin-key.sh install-sh`, honoured by `package.sh` only for s
    ```
 
 2. Copy `~/.minisign/lem-release.key` (it is encrypted with the password) to the offline backup,
-   kept in a separate place from the machine (ADR-0005 Q1). Keep the password apart from both.
+   kept in a separate place from the machine. Keep the password apart from both.
 3. In a branch, commit the public half, and only it, in four places in one change:
    - `lem-release.pub` at the repository root (the file `minisign -G` wrote);
    - `internal/release/keys_production.go`: the key's base64 line (line 2 of `lem-release.pub`) as
@@ -108,7 +105,7 @@ Assume version `X.Y.Z` at commit `SHA` (the full 40-hex ID, noted before tagging
    gh run download --repo lem-app/lem --name release-hashes-vX.Y.Z --dir /tmp/lem-ci-vX.Y.Z
    ```
 
-2. **Build from your own checkout and compare** (R-08, R-09, R-11):
+2. **Build from your own checkout and compare:**
 
    ```sh
    git checkout SHA
@@ -118,11 +115,11 @@ Assume version `X.Y.Z` at commit `SHA` (the full 40-hex ID, noted before tagging
    It refuses unless the checkout is clean, `HEAD` is `SHA` and the tag on `origin` names `SHA`,
    and if any build tag is set; `--ci-hashes` is required. It writes `dist/vX.Y.Z/` (gitignored):
    both engine tarballs, the source tarball, the control-plane tarball, `install.sh`, the
-   **unsigned** `lem-release.txt` and `SHA256SUMS`. While the darwin gate is closed (ADR-0008;
-   `DARWIN_IN_RELEASE=0`) the macOS tarball is built too, into `unreleased/`: it is in
+   **unsigned** `lem-release.txt` and `SHA256SUMS`. While the darwin gate is closed
+   (`DARWIN_IN_RELEASE=0`) the macOS tarball is built too, into `unreleased/`: it is in
    `SHA256SUMS`, so it is compared with CI's like the others, and in no manifest, so it is never
    published. Every engine asset must match CI's build. The
-   control-plane tarball (it carries the dashboard, not yet proven reproducible, ADR-0005 §13) is
+   control-plane tarball (it carries the dashboard, not yet proven reproducible) is
    only reported if it differs, and then the manifests are compared without their `lem-control`
    line. On a mismatch: stop, do not sign. The result is recorded in `dist/vX.Y.Z/R-08-COMPARED`;
    `release-publish.sh` refuses without it.
@@ -156,8 +153,8 @@ Assume version `X.Y.Z` at commit `SHA` (the full 40-hex ID, noted before tagging
    scripts/release-publish.sh vX.Y.Z SHA            # --not-latest for a patch of an older line
    ```
 
-   Before uploading anything it checks the tag on `origin` again, the R-08 record, and that no
-   release of the tag exists (an earlier run's draft is named, with `gh release delete vX.Y.Z
+   Before uploading anything it checks the tag on `origin` again, the `R-08-COMPARED` record, and that
+   no release of the tag exists (an earlier run's draft is named, with `gh release delete vX.Y.Z
    --yes` to remove it). It copies the files once into a private directory, each with the hash
    `SHA256SUMS` lists, and runs the publication gate on that copy: `lem-release verify -pinned` in
    `docker/release-verify.Dockerfile`, built from `SHA`, which refuses unless the manifest and
@@ -169,7 +166,7 @@ Assume version `X.Y.Z` at commit `SHA` (the full 40-hex ID, noted before tagging
    the release immutable and attested. If anything fails after the draft exists, the draft is
    removed again.
 
-5. **After publication**, `release-verify.yml` (R-10) checks the release as shipped on a fresh
+5. **After publication**, `release-verify.yml` checks the release as shipped on a fresh
    runner: `minisign -V` with the committed `lem-release.pub`, the gate with the pinned key,
    `gh release verify-asset` on every asset, that the shipped binary's `lem version --keys` is
    exactly the key's ID, and the shipped `install.sh` over the downloaded assets in the installer
@@ -184,7 +181,7 @@ vX.Y.Z`) from GitHub, or from the `https://` mirror in `LEM_DOWNLOAD_URL`, and v
 keys the installed binary pins before it fetches the tarball; running `install.sh` again does the
 same.
 
-Advisories (ADR-0005 Q10): GitHub Security Advisories on `lem-app/lem` and the release notes; a
+Advisories: GitHub Security Advisories on `lem-app/lem` and the release notes; a
 fix release names the advisory.
 
 ## 3. What users run
@@ -208,22 +205,21 @@ later with `loginctl enable-linger`), anything else asks once more and is then n
 discards what was typed before it. Without a terminal
 (CI, `ssh host cmd` without `-t`) the enrollment needs `--expect-issuer` and `--expect-account`;
 without them Lem is installed, the run says one step is left and prints the one command that
-finishes it, verbatim (`…/current/lem install --from …/.staging-…`), and exits with status 3
-(ADR-0005 §6.2). A declined approver ("nothing was enrolled … if you did not approve the code
+finishes it, verbatim (`…/current/lem install --from …/.staging-…`), and exits with status 3. A declined approver ("nothing was enrolled … if you did not approve the code
 yourself, someone else saw it") and any other enrollment error exit 1 with the reason. `--no-enroll` installs without enrolling. If `~/.local/bin` is not on the shell's
 `PATH` yet, the last line says so and gives the `export PATH=…` line.
 
 On a Mac (Apple silicon, macOS 15 or later) the same command installs Lem after
-`brew install tmux minisign`; it runs as two LaunchAgents while the user is logged in (ADR-0008,
-the README's "macOS" section). Every release carries `lem_X.Y.Z_darwin_arm64.tar.gz`, and the
+`brew install tmux minisign`; it runs as two LaunchAgents while the user is logged in (the README's "macOS"
+section). Every release carries `lem_X.Y.Z_darwin_arm64.tar.gz`, and the
 publication gate refuses one without it.
 
-The cautious path, which is what actually protects a first install (ADR-0005 §3): fetch
+The cautious path, which is what actually protects a first install: fetch
 `install.sh` and `install.sh.minisig` (from either place), compare the key published at
 `https://lem.gg/lem-release.pub` with the one in the GitHub README, check
 `minisign -Vm install.sh -P <that key>`, read the script, then run `sh install.sh`.
 
-Without OpenSSL 3 (Q9), `install.sh` verifies with `minisign` when it is installed
+Without OpenSSL 3, `install.sh` verifies with `minisign` when it is installed
 (`LEM_VERIFIER=minisign`). By hand, with no script at all: download `lem-release.txt`, its
 `.minisig` and `lem_X.Y.Z_linux_<arch>.tar.gz` into one directory,
 `minisign -Vm lem-release.txt -P <key>`, compare the tarball's `sha256sum` with its `file` line,
@@ -237,10 +233,9 @@ tarball downloaded in a browser is quarantined and its `lem` is blocked: after t
 The release adds three files to it, and the homepage repository owns how they get there. Nothing in
 this repository holds AWS credentials or touches AWS.
 
-**Open owner decision, not settled:** whether the homepage's deploy (its AWS credentials) and its
-copy of the key can be changed from the GitHub account that publishes releases. Only if they cannot
-is lem.gg a second, independent channel for the key; until the decision is made and recorded in
-ADR-0005 §15 (Q3), nothing user-facing calls it one.
+**Not settled:** whether the homepage's deploy (its AWS credentials) and its copy of the key can be
+changed from the GitHub account that publishes releases. Only if they cannot is lem.gg a second,
+independent channel for the key; until that is settled, nothing user-facing calls it one.
 
 | URL | What | Comes from |
 |---|---|---|
@@ -265,7 +260,7 @@ aws cloudfront create-invalidation --distribution-id <id> --paths /install.sh /i
 Rules for that deploy:
 
 - **Content, never a redirect.** lem.gg serves the bytes itself. A redirect to GitHub adds a party
-  that can substitute the script and checks nothing (ADR-0005 Q3).
+  that can substitute the script and checks nothing.
 - **Verify with the homepage's own key copy**, and refuse an `install.sh` that pins another key.
   A compromised GitHub account cannot then get a new `install.sh` onto lem.gg without `K`: lem.gg
   keeps serving the last good one.
@@ -278,4 +273,6 @@ Rules for that deploy:
 - **Keep GitHub as the other channel**: `install.sh` and its `.minisig` stay release assets, the
   key stays in this repository and its README, so the two can be compared.
 
-What this does and does not protect is in ADR-0005 §15, Q3.
+Serving from lem.gg does not make a first `curl … | sh` safer: that fetch is protected only by TLS,
+and it adds parties that could substitute the script (the AWS account, lem.gg's DNS and registrar,
+the homepage's deploy). What it adds is a second place to read the key.

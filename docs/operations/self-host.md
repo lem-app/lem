@@ -1,6 +1,6 @@
 # Self-hosting Lem with the same bundle
 
-A self-hoster runs exactly what the hosted service runs (ADR-0006 §8.1): the bundle in
+A self-hoster runs exactly what the hosted service runs: the bundle in
 [`deploy/`](../../deploy), the same images, the same scripts. Only `/etc/lem/lem.env`, the secrets
 and your DNS differ. Everything in [`deploy.md`](deploy.md) applies; this page says what changes.
 The read-only admin pages work the same way, with your own SSH user: [`admin-dashboard.md`](admin-dashboard.md).
@@ -14,8 +14,8 @@ The read-only admin pages work the same way, with your own SSH user: [`admin-das
   units in `deploy/host/systemd/`, the directories of [`deploy.md`](deploy.md) "What runs where").
   Open inbound: CP TCP 80, 443; relay TCP 80, 443, UDP 3478, UDP 49160-49999 (and 9201 if you use
   an external TCP check). Running the relay on the control plane's host is not what this bundle
-  does: coturn and nginx both want 443, and ADR-0006 §3.3 explains why a TURN compromise there
-  becomes a control-plane compromise.
+  does: coturn and nginx both want 443, and a TURN compromise there would become a control-plane
+  compromise.
 - **A domain** with three names: the dashboard (`app.example.org`), a dedicated suffix whose
   wildcard one level down holds the apps (`*.u.example.org`; never on the Public Suffix List), and
   the relay (`turn.example.org`). The dashboard's name is permanent once a machine enrolls.
@@ -42,23 +42,22 @@ Start from [`deploy/lem.env.example`](../../deploy/lem.env.example); the lines m
 | `LEM_OIDC_SLUG`, `LEM_OIDC_ISSUER`, `LEM_OIDC_CLIENT_ID`, `LEM_OIDC_DISPLAY_NAME`, `LEM_OIDC_EMAIL_TRUSTED` | for `oidc`: the issuer URL exactly as its `iss`; trusted only if its `email_verified` is the provider's own check (never a single-tenant Entra issuer) |
 | `LEM_ACME_DNS` | your DNS provider's lego code (`cloudflare`, `hetzner`, `ovh`, ...); `route53` with `LEM_AWS_HOSTED_ZONE_ID` if you use Route 53 |
 | `LEM_TURN_PUBLIC_IP`, `LEM_TURN_PRIVATE_IP` | the relay's addresses, unless the host has AWS-style instance metadata (the same address twice when there is no NAT) |
-| `LEM_TURN_TOTAL_QUOTA` | 16 × the relay handles you expect active at once, at least 96 (a person has two handles, their own machines' and what is shared with them, so up to 32 allocations; ADR-0015 §8.4: below 96 coturn starts with a warning, below 48 it is refused) and at most 840 |
+| `LEM_TURN_TOTAL_QUOTA` | 16 × the relay handles you expect active at once, at least 96 (a person has two handles, their own machines' and what is shared with them, so up to 32 allocations; below 96 coturn starts with a warning, below 48 it is refused) and at most 840 |
 | `LEM_TURN_DENIED_PEERS` | your own networks that the template's private ranges do not already cover |
 | `LEM_PRIVATE_DROP` | your provider's private network, whose traffic between your hosts its firewall does not filter, or empty. **Never** your LAN, your router's range or Tailscale's 100.64.0.0/10: the host drops new connections from these ranges on its external interface, so LAN clients, NAT loopback through the router and Tailscale peers would lose the dashboard |
 | `LEM_BYTE_STOP_GB` | your relay's monthly transfer allowance, or a cost you accept; the self-check stops coturn there |
 | `LEM_ADMIN_DASHBOARD` | `on` for the read-only admin pages on a Unix socket, reached by `ssh -L` ([`admin-dashboard.md`](admin-dashboard.md)); `off` (the default) for none |
 | `LEM_ADMIN_RELAY_BUDGET` | display only: your relay's `LEM_BYTE_STOP_GB` as `900GB`, the admin pages' relay budget line, or empty |
-| `LEM_SHARING` | `on` to let users share a terminal with another Lem user (ADR-0010); `off` (the default). On needs `LEM_PLANS` `free` or `unlimited` and `LEM_ABUSE_CONTACT` set |
-| `LEM_OWN_TABS` | `on` to let a terminal or app open in a browser tab of its own (ADR-0014); `off` (the default). It takes effect only with the frames on a domain of their own ([`frame-domain.md`](frame-domain.md)): under the dashboard's domain they stay off and `lem-render` warns. A guest's tab needs `LEM_SHARING=on` too |
-| `LEM_PANES` | Retired: workspaces and panes are the only Workspace view (ADR-0015). Any value is accepted and ignored; remove it from `lem.env` when convenient |
+| `LEM_SHARING` | `on` to let users share a terminal with another Lem user; `off` (the default). On needs `LEM_PLANS` `free` or `unlimited` and `LEM_ABUSE_CONTACT` set |
+| `LEM_OWN_TABS` | `on` to let a terminal or app open in a browser tab of its own; `off` (the default). It takes effect only with the frames on a domain of their own ([`frame-domain.md`](frame-domain.md)): under the dashboard's domain they stay off and `lem-render` warns. A guest's tab needs `LEM_SHARING=on` too |
+| `LEM_PANES` | Retired: workspaces and panes are the only Workspace view. Any value is accepted and ignored; remove it from `lem.env` when convenient |
 | `LEM_PLANS` | no default: `free` for the hosted service's sharing limits, `unlimited` for none, or empty for no `plans` block (below) |
 | `LEM_ABUSE_CONTACT` | your abuse mailbox, an email address that every refused abuse report names, or empty |
 | `LEM_TURN_ALLOWANCE` | each user's relayed bytes per month (the hosted service's `7GB`), on both instances, or empty for no per-user limit. Set, the relay host also runs the relay meter and needs `LEM_CONTROL_IMAGE` and a CLI password, and the CP needs `LEM_TURN_REPORT_FROM` ([`deploy.md`](deploy.md), "The relay allowance") |
-| `LEM_TURN_SHARED_ALLOWANCE` | each user's relayed bytes per month to what others shared with them, metered apart from their own machines' (ADR-0015 §8.4); empty for the same as `LEM_TURN_ALLOWANCE`. CP only, and only with `LEM_TURN_ALLOWANCE` set. To cut one user's relay, set both `relay=` and `relay_shared=` for them (`lem-admin entitle`) |
+| `LEM_TURN_SHARED_ALLOWANCE` | each user's relayed bytes per month to what others shared with them, metered apart from their own machines'; empty for the same as `LEM_TURN_ALLOWANCE`. CP only, and only with `LEM_TURN_ALLOWANCE` set. To cut one user's relay, set both `relay=` and `relay_shared=` for them (`lem-admin entitle`) |
 
-Sharing limits are `LEM_PLANS`, which has no default (publishing, ADR-0011, was withdrawn on
-2026-12-08; its keys stay in the block and limit nothing). `free` gives every user the
-hosted service's free plan (ADR-0011 §10.1) through `control.json`'s `plans` block; the hosted
+Sharing limits are `LEM_PLANS`, which has no default (the block's publishing keys limit nothing). `free` gives every user the
+hosted service's free plan through `control.json`'s `plans` block; the hosted
 deployment sets it. `unlimited` writes a block that limits nothing. Empty writes no block: nothing
 is limited and `lem-control` logs a warning at every start. Any other value is refused. Relay is
 `LEM_TURN_ALLOWANCE`'s either way. A deployment that turns sharing on (`LEM_SHARING=on`) must choose `free` or
@@ -113,14 +112,17 @@ that credential to the two `_acme-challenge` TXT records if your provider can.
 
 ## TLS: the terminator's OpenSSL, and P-384 certificates
 
-ADR-0006 §4.2-§4.4 (amended 2026-12-03) has the why; what it asks of your setup:
+What the bundle's TLS settings ask of your setup:
 
 - **The terminator.** The bundle's nginx image (`deploy/pins.env`) has OpenSSL 3.5.9, which the
   template's `ssl_ecdh_curve X25519MLKEM768/secp384r1/X25519:prime256v1` needs: OpenSSL 3.5 or later,
   for the post-quantum hybrid and for the `/` tuples. An older OpenSSL refuses the line and nginx does
   not start (measured with OpenSSL 3.0). LibreSSL and BoringSSL builds name and order groups their own
   way. If you run another nginx build or your own terminator, run `nginx -t` (or its equivalent)
-  first, and keep the rest of §4.3's requirements. Fallbacks, and what each gives up:
+  first, and keep what the template's nginx does: pass the full `Host` (port included), overwrite
+  `X-Real-IP`, pass `Origin`, `Referer`, `Sec-Fetch-*`, `Service-Worker` and `Cookie` unchanged,
+  upgrade WebSockets with a read timeout over 90 s, accept 1 MB of request headers, strip `Cookie`
+  on label hosts, add only HSTS to responses, and log no query strings. Fallbacks, and what each gives up:
   - `ssl_ecdh_curve X25519MLKEM768:secp384r1:X25519:prime256v1` (one colon list; OpenSSL 3.5 or
     later still, for the hybrid's name): the hybrid stays for clients that send its key share (every
     current browser and the engine), but P-384 is then a preference in name only: a classical client
@@ -151,8 +153,8 @@ account, or pick other uids in both compose files and `lem-common.sh`); Ubuntu's
 `deploy/host/daemon.json` (merge `live-restore`, `log-driver`, `log-opts` and `no-new-privileges`
 into yours, or `LEM_FORCE_DAEMON_JSON=1` to replace it). On the relay host (`LEM_ROLE=turn`) it
 sets two sysctls (`/etc/sysctl.d/60-lem-turn.conf`). `net.ipv4.ip_unprivileged_port_start = 443`:
-any user of that host may then bind 443-1023, which is why the relay host should run nothing else
-(ADR-0006 R1.3); `lem-up` refuses to start coturn if the value is above 443, and the self-check warns.
+any user of that host may then bind 443-1023, which is why the relay host should run nothing else;
+`lem-up` refuses to start coturn if the value is above 443, and the self-check warns.
 `net.ipv4.ip_local_reserved_ports` with the relay ports added to the host's own reservations: no
 other socket is then given one. Do not
 enable Ubuntu's own `nftables.service`: its `/etc/nftables.conf` flushes the whole ruleset, Docker's
@@ -191,8 +193,9 @@ own control plane changes the one constant `DefaultCPOrigin` in
 
 ## What is not covered
 
-- A port other than 443 for the dashboard (ADR-0006 R-7, the `selfhost` lane: not built).
+- A port other than 443 for the dashboard (not built).
 - A LAN-only install with your own CA: lego needs a public ACME server. Put your own certificate
   and key in `/var/lib/lem/lego/certificates/cp.crt`, `cp.key` (0600, owner 64101) and `turn.crt`,
   `turn.key` (0600, owner 64534), skip `lem-renew`, and give the engines `LEM_CA_FILE`.
-- "Upstream domains blocked" (P7's gate, ADR-0006 §8.2): the lab instance's measurement.
+- A deployment with every upstream name (`lem.gg`, `bitba.ng`, `cdn.jsdelivr.net`, `github.com`,
+  `ghcr.io`) blocked at run time: not yet measured.

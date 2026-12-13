@@ -1,28 +1,26 @@
 # The hosted service on AWS Lightsail: every resource, and how to create it
 
-The exact AWS resources of the hosted Lem service (ADR-0006 §3, §4, §9.3; owner decisions of
-2026-11-28/29), in the order to create them, with the AWS CLI commands. Nothing here has been run:
-this is the plan the owner executes. The bundle that runs on the two instances is `deploy/` (see
+The exact AWS resources of the hosted Lem service, in the order to create them, with the AWS CLI
+commands. The bundle that runs on the two instances is `deploy/` (see
 [`deploy.md`](deploy.md)); this page is only the AWS side of it.
 
-Conventions: run the commands from a workstation with AWS CLI v2, signed in as the owner's
+Conventions: run the commands from a workstation with AWS CLI v2, signed in as your
 daily-use identity (MFA, not root). Values you must supply are shell variables set in step 0.
 Each command is marked **re-runnable** (safe to run again) or **once** (a second run fails or makes
 a duplicate; check with the `get`/`list` command given before running it again).
 
-## The account: shared, for now (owner decision, 2026-11-29)
+## The account: shared, for now
 
-Lem lives in the owner's existing AWS account, beside unrelated resources that must never be
+Lem lives in an existing AWS account, beside unrelated resources that must never be
 touched. Everything here is named `lem-*` and tagged `project=lem` where the service takes tags,
 and nothing here lists, changes or deletes anything else. What sharing the account means, plainly:
 
-- **Cost.** Three signals, of which two are guards (review deploy-bundle-2 M2):
+- **Cost.** Three signals, of which two are guards:
   - **the guard: a Lightsail budget** (`lem-lightsail`, step 1), filtered by *service*, not by tag.
     It sees every Lightsail charge, the transfer overage included, whatever the tags say, and so
-    also the account's other Lightsail use. **Owner decision, 2026-11-29:** the account's other
+    also the account's other Lightsail use. The account's other
     project runs one Lightsail instance in us-west-2, so `lem-lightsail` is $45 and counts both
-    (Lem's $14 of instances, $12 before the TURN instance moved to `micro_3_0` on 2026-12-01,
-    plus that one and some overage); the tag budget stays $30. Step 1's check still runs, and anything beyond that one known instance stops it;
+    (Lem's $14 of instances, plus that one and some overage); the tag budget stays $30. Step 1's check still runs, and anything beyond that one known instance stops it;
   - **the guard: Cost Anomaly Detection** on the account's AWS-services monitor, mailing a daily
     summary (free). It catches spend that escapes both budgets, after its 10 days of history, up to
     24 hours after the usage. It does not analyse Route 53;
@@ -51,19 +49,19 @@ and nothing here lists, changes or deletes anything else. What sharing the accou
 
 | # | Resource | Name | Region | Settings | $/month |
 |---|---|---|---|---|---|
-| 1 | Budget (guard) | `lem-lightsail` | global | COST, $45/month, filtered to the service Amazon Lightsail (Lem's and the other project's one us-west-2 instance, owner decision 2026-11-29); email at 100 % actual and 100 % forecast | 0 |
+| 1 | Budget (guard) | `lem-lightsail` | global | COST, $45/month, filtered to the service Amazon Lightsail (Lem's and the other project's one us-west-2 instance); email at 100 % actual and 100 % forecast | 0 |
 | 1a | Cost Anomaly Detection subscription (guard) | `lem-anomalies` | global | on the account's AWS-services monitor (created if there is none); daily email, anomalies ≥ $10 | 0 |
 | 1b | Budget (report) | `lem-monthly` | global | COST, $30/month, filtered to tag `project=lem`; made after the tag is active (step 2b) | 0 |
 | 2 | SNS topic + email subscription | `lem-alerts` | us-east-1 | receives the Route 53 health-check alarms; tagged | 0 |
 | 3 | Lightsail contact method | email | us-west-2 | one per region, shared with any other Lightsail use there | 0 |
-| 4 | Lightsail key pair | `lem-owner` | us-west-2 | the owner's RSA public key, imported; tagged | 0 |
+| 4 | Lightsail key pair | `lem-owner` | us-west-2 | your RSA public key, imported; tagged | 0 |
 | 5 | Lightsail instance (CP) | `lem-cp` | us-west-2a | bundle `micro_3_0`: 1 GB RAM, 2 vCPU, 40 GB SSD, 2 TB transfer; blueprint `ubuntu_24_04`; IPv4 only; tagged | 7.00 |
 | 6 | Lightsail instance (TURN) | `lem-turn-2` | us-west-2a | bundle `micro_3_0`: 1 GB RAM, 2 vCPU, 40 GB SSD, 2 TB transfer; IPv4 only; tagged (see below: why not `nano_3_0`, and why the `-2`) | 7.00 |
 | 7 | Static IPv4 | `lem-cp-ip` → `lem-cp` | us-west-2 | attached (static IPs take no tags) | 0 (attached) |
 | 8 | Static IPv4 | `lem-turn-ip` → `lem-turn-2` | us-west-2 | attached | 0 (attached) |
 | 9 | Lightsail metric alarm | `lem-cp-network-out` | us-west-2 | `NetworkOut` ≥ 1 GB per 5 min, 2 of 3 periods → email | 0 |
 | 10 | Lightsail metric alarm | `lem-turn-2-network-out` | us-west-2 | `NetworkOut` ≥ 3 GB per 5 min, 2 of 3 periods → email | 0 |
-| 11 | Instance firewall (IPv4) | `lem-cp` | — | TCP 22 from the owner's /32 and `lightsail-connect`; TCP 80, TCP 443 from anywhere | 0 |
+| 11 | Instance firewall (IPv4) | `lem-cp` | — | TCP 22 from your /32 and `lightsail-connect`; TCP 80, TCP 443 from anywhere | 0 |
 | 12 | Instance firewall (IPv4) | `lem-turn-2` | — | TCP 22 as above; TCP 80, TCP 443, UDP 3478, UDP 49160-49999, TCP 9201 from anywhere | 0 |
 | 13 | Instance metadata options | both | — | IMDSv2 required, hop limit 1 (containers cannot reach it) | 0 |
 | 14 | Automatic snapshots | `lem-cp` | — | daily at 09:00 UTC, the 7 newest kept (Lightsail's rule); deleted with the instance | 1-2 |
@@ -78,16 +76,13 @@ and nothing here lists, changes or deletes anything else. What sharing the accou
 | — | The 1800 GB transfer stop | on `lem-turn-2` | — | not an AWS resource: the TURN host's self-check (`LEM_BYTE_STOP_GB=1800` in its `lem.env`: `micro_3_0` includes 2 TB a month; `lem.env.example`'s 900 is for a 1 TB instance; `deploy/bin/lem-selfcheck`) | 0 |
 | | **Total** | | | plus the zone's own $0.50, which already exists | **≈ 18.50-21.30** |
 
-**The TURN instance is `lem-turn-2`, a `micro_3_0`** (owner decision, 2026-12-01). The first TURN
-instance, `lem-turn` on `nano_3_0` (512 MB, of which 412 MB usable, no swap), ran out of memory
-during apt jobs (alarms 2026-11-30 and 2026-12-01), so it was rebuilt on the 1 GB bundle as
+**The TURN instance is `lem-turn-2`, a `micro_3_0`** (1 GB). A `nano_3_0` (512 MB, no swap) runs
+out of memory during apt jobs, so the first TURN instance, `lem-turn`, was rebuilt on the 1 GB bundle as
 [`backup-restore.md`](backup-restore.md) "Rebuilding the TURN instance" does it: a new instance
 under a new name, `lem-turn-ip` moved to it, the old one and its `lem-turn-network-out` alarm
 deleted. The `-2` is only that new name; the static IP, the DNS name `turn.lem.gg`, the compose
 project `lem-turn` and its containers (`lem-turn-coturn-1`, ...) and the health checks
-`lem-turn-tls` and `lem-turn-warning` kept theirs. It costs $2 more than ADR-0006 §3's $5 plan
-(the "$7 plan if 512 MB is short" that row foresaw), and its 2 TB of transfer doubles the byte
-stop to 1800 GB. A fresh deployment can create it as `lem-turn-2` directly (step 2), or as any
+`lem-turn-tls` and `lem-turn-warning` kept theirs. Its 2 TB of transfer allows a byte stop of 1800 GB. A fresh deployment can create it as `lem-turn-2` directly (step 2), or as any
 other name, if every command below that names it is changed with it.
 
 HTTPS is a Route 53 "optional feature" (+$1.00 for an AWS endpoint, +$2.00 otherwise, on the
@@ -95,14 +90,13 @@ $0.50/$0.75 base: https://aws.amazon.com/route53/pricing/). Whether a Lightsail 
 an AWS endpoint is not settled by that page, hence the ranges.
 
 Not created: a second domain's records (the frames' own domain comes later, by
-[`frame-domain.md`](frame-domain.md); the hosted service's frames are on `lemhosted.app` since
-2026-12-09, and `lemhost.app`, their domain from 2026-12-07, is retired and kept registered),
-anything at the `lem.gg` apex, MX or SPF, a load balancer, any IPv6 address, an off-host audit log
-(Q11), a second region.
+[`frame-domain.md`](frame-domain.md); the hosted service's frames are on `lemhosted.app`, and `lemhost.app`, their previous domain, is
+retired and kept registered),
+anything at the `lem.gg` apex, MX or SPF, a load balancer, any IPv6 address, an off-host audit log, a second region.
 
 Why these numbers: `NetworkOut` is Lightsail's 5-minute sum in bytes. 1 GB per 5 minutes is 3.3 MB/s
 sustained, far above the dashboard's own traffic; 3 GB per 5 minutes on the TURN instance is 10
-MB/s, half of what one hostile user's 16 allocations can send (20 MB/s, ADR-0006 §3.6). Two of
+MB/s, half of what one hostile user's 16 allocations can send (20 MB/s). Two of
 three periods: an alarm within 10-15 minutes, not on a single burst. The health checks fail after
 3 × 30 s, the alarms after 2 more minutes: an outage mails within about 4 minutes.
 
@@ -171,11 +165,11 @@ aws ce get-dimension-values --dimension SERVICE --search-string Lightsail \
 #   the service's exact name, if the account has ever used it: "Amazon Lightsail" is what the filters use
 ```
 
-**The known case** (owner decision, 2026-11-29): the account's other project runs one Lightsail
+**The known case**: the account's other project runs one Lightsail
 instance in us-west-2. The budget below therefore counts it too and is set to $45: Lem's two
 instances ($14), that instance, and room for overage. **Anything else** (another instance, another
 region, a database, a bucket, spend the known instance does not explain): stop and report it to the
-owner. Do not guess whose it is or create the budget; the owner decides. On a macOS workstation,
+account's owner. Do not guess whose it is or create the budget. On a macOS workstation,
 `date -d` is GNU's: use `gdate` or type the two dates.
 
 The Lightsail budget, the guard (**once**: check with `aws budgets describe-budgets --account-id "$ACCOUNT_ID"`):
@@ -319,7 +313,7 @@ alarm lem-turn-2 3000000000
 
 The transfer alarms go up as soon as the instances exist: traffic, and cost, can start before DNS.
 The instances were created IPv4 only, so the IPv6 firewall, whose default opens SSH to everyone,
-does not exist. Keep it so: no AAAA records (ADR-0006 §4.1).
+does not exist. Keep it so: no AAAA records.
 
 ## 4. The instance firewalls (re-runnable)
 
@@ -364,7 +358,7 @@ holding one of the containers' uids, an existing `daemon.json` that differs, or 
 ## 6. The IAM user and its scoped Route 53 policy (CP instance only)
 
 The CP's lego writes TXT records at the two `_acme-challenge` names and nothing else, and only from
-the CP's static IP (ADR-0006 §4.2; review deploy-bundle-1 S1). Render the policy on the CP instance
+the CP's static IP. Render the policy on the CP instance
 (the zone id, the two names and the address come from `lem.env`) and bring it back:
 
 ```sh
@@ -429,8 +423,8 @@ cat caa-cp.txt caa-turn.txt     # "account <uri>" per account, then "CAA <name>.
 ```
 
 **Copy both instances' ACME accounts off the host now**, encrypted to your own key: a rebuilt TURN
-instance needs its accounts back before it asks for a certificate, or its CAA records refuse it
-(review deploy-bundle-1 M2). `age` is in Ubuntu's archive; the key is yours, on your workstation
+instance needs its accounts back before it asks for a certificate, or its CAA records refuse it.
+`age` is in Ubuntu's archive; the key is yours, on your workstation
 (and in your password manager), never on an instance:
 
 ```sh
@@ -526,7 +520,7 @@ hc lem-turn-warning '{"Type":"TCP","IPAddress":"'"$TURN_IP"'","Port":9201,"Reque
 ```
 
 A second `hc` of the same name makes a second check (`delete-health-check` the extra). Route 53
-does not validate certificates (ADR-0006 §9.3), so certificate expiry is the self-check's: within
+does not validate certificates, so certificate expiry is the self-check's: within
 14 days it turns `lem-app-https` (503) or `lem-turn-warning` (closed) red, and so does a self-check
 that cannot run at all (its `OnFailure=` unit).
 
@@ -541,7 +535,7 @@ aws lightsail get-auto-snapshots --resource-name lem-cp
 09:00 UTC is 01:00 or 02:00 in Oregon, before the Sunday 03:00 maintenance window. Lightsail keeps
 the 7 newest automatic snapshots and **deletes all of them with the instance**: the weekly copy to
 a manual snapshot ([`backup-restore.md`](backup-restore.md) "The weekly copy") is what survives a
-deleted `lem-cp`. The TURN instance has no snapshots: it is rebuilt (ADR-0006 §9.1), with its ACME
+deleted `lem-cp`. The TURN instance has no snapshots: it is rebuilt, with its ACME
 accounts restored from step 8's encrypted copy.
 
 ## 12. Check that everything exists

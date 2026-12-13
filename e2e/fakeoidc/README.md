@@ -11,8 +11,8 @@ run in process (`internal/cp/oidctest`); the binary is
 **Never point a real deployment at it**: anyone who can reach it signs in as
 any configured user.
 
-With `FAKE_KIND=github` the same binary is a fake GitHub for a GitHub App
-(ADR-0007): `/login/oauth/authorize` (by `login`, or a chooser with
+With `FAKE_KIND=github` the same binary is a fake GitHub for a GitHub App:
+`/login/oauth/authorize` (by `login`, or a chooser with
 `button[data-sub=<login>]`; PKCE S256 required), `/login/oauth/access_token`
 (client secret, redirect URI, single-use codes, the PKCE verifier), and under
 `/api` the calls the control plane makes: `GET /user`, `GET /user/emails` and

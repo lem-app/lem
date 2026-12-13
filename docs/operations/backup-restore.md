@@ -1,7 +1,7 @@
-# Backups, the restore and the drill (ADR-0006 §9.1)
+# Backups, the restore and the drill
 
-Availability as the owner accepted it (Q7): an RPO of 24 hours and an RTO of about 30 minutes, one
-CP instance, no off-host audit record (Q11). Commands assume [`lightsail.md`](lightsail.md) step
+The targets: an RPO of 24 hours and an RTO of about 30 minutes, one CP instance, no off-host audit
+record. Commands assume [`lightsail.md`](lightsail.md) step
 0's variables.
 
 ## What is copied, where, for how long
@@ -23,7 +23,7 @@ account"), anyone with Lightsail rights there can read them, by creating an inst
 snapshot, or delete them.
 
 **`lem-backup`'s tar** holds no permit key (a restore makes a fresh one; the key is never copied off
-the host, ADR-0006 §6) and no secret, but it does hold every user's email, the allowlist, audit
+the host) and no secret, but it does hold every user's email, the allowlist, audit
 events with client addresses, session and token hashes and enrollment rows. Off the host, encrypt it
 to your own `age` key, which lives on your workstation and in your password manager, never on an
 instance. Every line below runs **on the workstation**; `HOST` is the CP's address:
@@ -41,7 +41,7 @@ ssh ubuntu@"$HOST" sudo shred -u "/root/lem-$d.tar"
 **What a restore loses.** Everything after the snapshot: sign-ins (everyone signs in again anyway,
 step 3), machines enrolled since (they get 4001 and enroll again), and **removals and key
 replacements made since**: the restored database still trusts those machines' keys. Nothing records
-them off the host (Q11), so the owner re-applies the ones he knows of (step 5) and, after every
+them off the host, so the operator re-applies the ones they know of (step 5) and, after every
 restore, asks each alpha user to re-check their machine list.
 
 ## The weekly copy (every Sunday, after the maintenance window)
@@ -188,7 +188,7 @@ gone). About 30 minutes.
 
    The Route 53 key's policy allows `lem-cp-ip` only, and it moved with the instance, so
    `lem-renew` keeps working. Then `curl https://app.lem.gg/healthz`, sign in, open a terminal on a
-   machine. Every machine raises an expected `machine.clone_or_rollback` (ADR-0002 §7.2). Ask every
+   machine. Every machine raises an expected `machine.clone_or_rollback`. Ask every
    user to re-check their machine list. **Set `CP_INSTANCE="$NEW"` in the weekly-copy calendar entry
    today.** The old instance: stop it, and delete it (and its `$CP_INSTANCE-network-out` alarm) only
    after a weekly copy of the new one's automatic snapshot exists (above).
@@ -200,10 +200,9 @@ decrypting it (`age -d -i ~/.age/lem.key lem-<date>.tar.age | ssh … 'sudo tee 
 
 ## Rebuilding the TURN instance
 
-The TURN instance holds no user data, so it is rebuilt, not restored (ADR-0006 §9.1). The new
+The TURN instance holds no user data, so it is rebuilt, not restored. The new
 instance takes a **new name** (Lightsail names are unique, and the old instance should run until
-the new one does): the first rebuild, 2026-12-01, replaced `lem-turn` with `lem-turn-2`; a next one
-would be `lem-turn-3`. Below, `OLD` and `NEW` are the two names. What keeps its name: the static IP
+the new one does): the current one is `lem-turn-2`, so the next is `lem-turn-3`. Below, `OLD` and `NEW` are the two names. What keeps its name: the static IP
 `lem-turn-ip` (and so `TURN_IP`, the A record `turn.lem.gg`, the `lem-turn-warning` health check's
 address and the CP's `LEM_TURN_REPORT_FROM`), the health checks, the compose project `lem-turn`.
 
@@ -316,7 +315,7 @@ real boot ordering: the drill does.
 
 ## The relay allowance after a restore
 
-With a relay allowance (ADR-0006 Appendix C) the CP's database holds each user's relayed bytes
+With a relay allowance the CP's database holds each user's relayed bytes
 this month and the meter's last counted report. A restore from a snapshot loses what was counted
 after it: the meter's later reports count again from the restored position, so users are
 under-charged for that span, never over-charged. Nothing to do; the next month starts at zero.

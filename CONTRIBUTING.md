@@ -23,8 +23,8 @@ Security vulnerabilities do not go in issues: see [SECURITY.md](./SECURITY.md).
 ## Feature requests
 
 Search the existing issues first, then open one with the feature template. Describe the problem
-you are trying to solve before the solution you have in mind. Check what Lem deliberately does
-not do yet in the README and [`docs/reorientation/PLAN.md`](./docs/reorientation/PLAN.md).
+you are trying to solve before the solution you have in mind. Check what Lem does not do yet in the
+README.
 
 ## Your first contribution
 
@@ -79,8 +79,7 @@ git checkout -b fix/short-description
 scripts/go-test.sh        # proves the setup works: Go build, vet and tests in Docker
 ```
 
-Start reading with the [plan](./docs/reorientation/PLAN.md) and the
-[architecture decisions](./docs/adr/). The layout is in the [README](./README.md#layout).
+The layout is in the [README](./README.md#layout).
 
 ## Rules for changes
 
