@@ -16,10 +16,14 @@
 package live_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -28,6 +32,7 @@ import (
 	"github.com/lem-app/lem/internal/cp/cptest"
 	"github.com/lem-app/lem/internal/cp/live"
 	"github.com/lem-app/lem/internal/cp/relay"
+	"github.com/lem-app/lem/internal/cp/turn"
 	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
@@ -1089,6 +1094,127 @@ func TestRestartCompletesForAnOrphan(t *testing.T) {
 	sig2 := w.alice.Signal()
 	askRestart(sig2, cid)
 	w.restarted(sig2, cid)
+}
+
+// turnHandle is the relay handle the TURN credentials in ice are for, ""
+// with none.
+func turnHandle(ice []wire.ICEServer) string {
+	for _, s := range ice {
+		if _, h, ok := strings.Cut(s.Username, ":"); ok {
+			return h
+		}
+	}
+	return ""
+}
+
+// A guest's restart is charged to the guest's shared pool, as the
+// connection itself was: its fresh relay credentials are under Bob's
+// shared handle, never his own; with the shared pool spent, an auto one
+// restarts on STUN alone and a relay-only one is refused.
+func TestGuestRestartFollowsTheSharedPool(t *testing.T) {
+	w := restartSetup(t, withAllowance, noLeaseRounds, cptest.WithPlans(plan(map[string]string{"guest_connections": "8"})))
+	s1, s2 := w.share(trm, "terminal.viewer"), w.share(trm2, "terminal.viewer")
+	sig := w.bob.Signal()
+	first, second := w.guest(sig, s1).CID, w.guest(sig, s2).CID
+	cr, _ := w.opened(sig, w.bob.GuestConnection(s1.ID, w.m.ID, s1.Resource, "relay"), true)
+	relayOnly := cr.CID
+	shared := turn.SharedHandle(turnSecret, w.bobID)
+	m := &alive{t: t, h: w.h}
+	m.tick(relay.Interval)
+	askRestart(sig, first)
+	if rs, _ := w.restarted(sig, first); turnHandle(rs.ICEServers) != shared {
+		t.Fatalf("Bob's guest restart got relay handle %q, want his shared handle %q (his own is %q)",
+			turnHandle(rs.ICEServers), shared, turn.Handle(turnSecret, w.bobID))
+	}
+	m.tick(relay.Interval, relay.Use{Handle: shared, Bytes: allowance})
+	askRestart(sig, second)
+	if rs, _ := w.restarted(sig, second); turnHandle(rs.ICEServers) != "" {
+		t.Fatalf("the shared pool spent: a guest auto restart got relay handle %q, want STUN only", turnHandle(rs.ICEServers))
+	}
+	askRestart(sig, relayOnly)
+	w.refusedRestart(sig, relayOnly, "the shared pool spent: a guest relay-only restart")
+}
+
+// A relay-only restart needs a relay the meter vouches for: with the
+// meter silent past relay.StaleAfter it is refused, as a new relay-only
+// connection is.
+func TestRelayOnlyRestartRefusedWithTheMeterSilent(t *testing.T) {
+	w := restartSetup(t, withAllowance, noLeaseRounds)
+	sig := w.alice.Signal()
+	(&alive{t: t, h: w.h}).tick(0)
+	cr, _ := w.opened(sig, w.alice.Connections(w.m.ID, trm, "relay"), true)
+	w.h.Clock.Advance(relay.StaleAfter + time.Second)
+	askRestart(sig, cr.CID)
+	w.refusedRestart(sig, cr.CID, "a relay-only restart with the meter silent")
+}
+
+// lockedLog is a log destination the hub's goroutines may write while the
+// test reads it.
+type lockedLog struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedLog) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
+// A restart's log line holds the connection's ID, the outcome and, for a
+// refusal, one fixed code: no user, session, address or other text.
+func TestRestartLogHoldsOnlyTheCIDAndAFixedCode(t *testing.T) {
+	var logs lockedLog
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	w := restartSetup(t, noLeaseRounds)
+	sig := w.alice.Signal()
+	cid, _ := w.own(sig, "auto")
+	bobs := w.bob.Signal()
+	askRestart(bobs, cid)
+	w.refusedRestart(bobs, cid, "Bob asks for Alice's connection")
+	askRestart(sig, cid)
+	w.restarted(sig, cid)
+
+	codes := map[string]bool{"gate": true, "holder_live": true, "engine_version": true, "not_allowed": true,
+		"budget": true, "relay": true, "ended": true}
+	outcomes := map[string]int{}
+	for _, line := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
+		var rec map[string]any
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			t.Fatalf("log line %q: %v", line, err)
+		}
+		if rec["msg"] != "cp: restart" {
+			continue
+		}
+		outcome, _ := rec["outcome"].(string)
+		outcomes[outcome]++
+		for k, v := range rec {
+			switch k {
+			case "time", "level", "msg", "outcome":
+			case "cid":
+				if v != cid {
+					t.Errorf("a restart line names cid %v, want %s", v, cid)
+				}
+			case "reason":
+				if s, _ := v.(string); outcome != "refused" || !codes[s] {
+					t.Errorf("a restart line (%s) has reason %v, want one of the fixed codes on a refusal only", outcome, v)
+				}
+			default:
+				t.Errorf("a restart line has %q = %v, want only cid, outcome and reason", k, v)
+			}
+		}
+	}
+	if outcomes["refused"] != 1 || outcomes["accepted"] != 1 {
+		t.Fatalf("restart lines by outcome %v, want one refused and one accepted", outcomes)
+	}
 }
 
 // A guest's orphan holds no place under the guest limits, as before

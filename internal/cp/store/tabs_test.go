@@ -194,6 +194,35 @@ func TestTabEndsWithParent(t *testing.T) {
 	}
 }
 
+// An ended tab session is kept 30 days, so that a tab loaded later still
+// learns why it ended, and is gone after: the control plane prunes what
+// ended more than TabRetention ago.
+func TestEndedTabKeptThirtyDays(t *testing.T) {
+	w := tabSetup(t)
+	ctx := context.Background()
+	w.session(t, "sid_1")
+	if _, _, _, err := w.open(t, "tab_1", "sid_1", "t1.h", "k"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.db.EndTabs(ctx, []string{"tab_1"}, store.TabGone, w.now); err != nil {
+		t.Fatal(err)
+	}
+	prune := func(now time.Time) {
+		t.Helper()
+		if _, err := w.db.PruneTabs(ctx, now.Add(-store.TabRetention)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	prune(w.now.Add(30*24*time.Hour - time.Second))
+	if st, err := w.db.TabByID(ctx, "tab_1"); err != nil || st.EndReason != store.TabGone {
+		t.Fatalf("a second short of 30 days after its end: %q %v, want the row kept, ended %q", st.EndReason, err, store.TabGone)
+	}
+	prune(w.now.Add(30*24*time.Hour + time.Second))
+	if _, err := w.db.TabByID(ctx, "tab_1"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("30 days after its end: %v, want the row pruned", err)
+	}
+}
+
 // Copy only lowers; a guest's row is always off (the schema refuses
 // anything else); shares and machines end their rows.
 func TestTabCopyAndEndings(t *testing.T) {

@@ -24,6 +24,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -31,6 +32,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -769,4 +771,65 @@ func (h *Harness) MachineCount() int {
 		h.T.Fatal(err)
 	}
 	return n
+}
+
+// StoredWhere names every table and column whose value holds text, in any
+// row, as "table.column". Text inside a stored JSON document counts.
+func (h *Harness) StoredWhere(text string) []string {
+	h.T.Helper()
+	db := h.Core.DB.SQL()
+	rows, err := db.Query(`SELECT name FROM sqlite_master WHERE type = 'table'`)
+	if err != nil {
+		h.T.Fatal(err)
+	}
+	var tables []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			h.T.Fatal(err)
+		}
+		tables = append(tables, name)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		h.T.Fatal(err)
+	}
+	var found []string
+	for _, table := range tables {
+		rows, err := db.Query(`SELECT * FROM "` + table + `"`)
+		if err != nil {
+			h.T.Fatal(err)
+		}
+		cols, err := rows.Columns()
+		if err != nil {
+			h.T.Fatal(err)
+		}
+		hit := make([]bool, len(cols))
+		for rows.Next() {
+			vals := make([]any, len(cols))
+			ptrs := make([]any, len(cols))
+			for i := range vals {
+				ptrs[i] = &vals[i]
+			}
+			if err := rows.Scan(ptrs...); err != nil {
+				h.T.Fatal(err)
+			}
+			for i, v := range vals {
+				switch v := v.(type) {
+				case string:
+					hit[i] = hit[i] || strings.Contains(v, text)
+				case []byte:
+					hit[i] = hit[i] || bytes.Contains(v, []byte(text))
+				}
+			}
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			h.T.Fatal(err)
+		}
+		for i, c := range cols {
+			if hit[i] {
+				found = append(found, table+"."+c)
+			}
+		}
+	}
+	return found
 }
