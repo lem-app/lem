@@ -1260,6 +1260,8 @@ type browserOpts struct {
 	browserICE   []webrtc.ICEServer    // the browser's own
 	noAnswer     bool                  // never answer
 	relayOnly    bool                  // the browser gathers relay only
+	// mangleCandidate rewrites each candidate the browser trickles.
+	mangleCandidate func(string) string
 }
 
 type browser struct {
@@ -1315,6 +1317,9 @@ func (h *harness) newBrowser(o browserOpts) *browser {
 		cand := ""
 		if c != nil {
 			cand = c.ToJSON().Candidate
+			if o.mangleCandidate != nil {
+				cand = o.mangleCandidate(cand)
+			}
 		}
 		h.session().send(&wire.ConnectionICE{Envelope: env(), CID: b.cid, Candidate: cand})
 	})

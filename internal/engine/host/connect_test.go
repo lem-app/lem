@@ -18,12 +18,15 @@ package host
 import (
 	"bytes"
 	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -540,6 +543,128 @@ func itoa(i int) string {
 	return string(b)
 }
 
+// A browser hides its host addresses behind mDNS names, which the engine
+// does not resolve. The pair is found the other way round: the browser
+// checks the engine's host candidates, and the engine learns the
+// browser's address as peer-reflexive. The connection is direct.
+func TestBrowserMDNSHostCandidatesConnectDirectly(t *testing.T) {
+	h := newHarness(t, harnessOpts{})
+	var hidden atomic.Int32
+	hide := func(c string) string {
+		f := strings.Fields(c)
+		if len(f) < 8 || f[7] != "host" {
+			return c
+		}
+		name := make([]byte, 16)
+		_, _ = rand.Read(name)
+		f[4] = hex.EncodeToString(name) + ".local"
+		hidden.Add(1)
+		return strings.Join(f, " ")
+	}
+	// Candidates in the answer itself are hidden too, so the real address
+	// never reaches the engine whatever pion puts in the answer.
+	hideInSDP := func(sdp string) string {
+		lines := strings.Split(sdp, "\r\n")
+		for i, l := range lines {
+			if c, ok := strings.CutPrefix(l, "a="); ok && strings.HasPrefix(c, "candidate:") {
+				lines[i] = "a=" + hide(c)
+			}
+		}
+		return strings.Join(lines, "\r\n")
+	}
+	b := h.establish(browserOpts{res: trmA, mangleCandidate: hide, mangleAnswer: hideInSDP})
+	if hidden.Load() == 0 {
+		t.Fatal("the browser sent no host candidate to hide")
+	}
+	if _, reset := b.open(1, terminalSYN(trmA)); reset != nil {
+		t.Fatalf("terminal over a connection found through mDNS candidates: %+v", reset)
+	}
+	h.mu.Lock()
+	hc := h.engine.conn(b.cid)
+	h.mu.Unlock()
+	hc.mu.Lock()
+	pc := hc.pc
+	hc.mu.Unlock()
+	pair, err := pc.SCTP().Transport().ICETransport().GetSelectedCandidatePair()
+	if err != nil || pair == nil {
+		t.Fatalf("no selected pair: %v", err)
+	}
+	if pair.Local.Typ != webrtc.ICECandidateTypeHost || pair.Remote.Typ != webrtc.ICECandidateTypePrflx {
+		t.Fatalf("want the engine's host candidate paired with the browser's peer-reflexive address, got %s with %s", pair.Local, pair.Remote)
+	}
+}
+
+// The engine opens no mDNS or other multicast socket: nothing on the
+// local network can reach it by a well-known port, and it answers no
+// multicast query. A PeerConnection on pion's defaults first shows that
+// such a socket can be opened here and is seen; then the engine's
+// connection, with no browser behind it, opens sockets and none of them.
+func TestEngineOpensNoMDNSSocket(t *testing.T) {
+	if _, err := os.Stat("/proc/self/net/udp"); err != nil {
+		t.Skip("reads the process's sockets from /proc")
+	}
+	h := newHarness(t, harnessOpts{})
+	if !defaultPeerConnectionOpensMDNS(t) {
+		t.Skip("a PeerConnection on pion's defaults opened no socket on port 5353 here (taken in this network namespace?): nothing to compare the engine with")
+	}
+	before := procSockets(t)
+	_, der, _ := newCertificateDER()
+	permit, cid, _ := h.cp.connPermit(t, protocol.CertificateFingerprint(der), trmA, nil)
+	h.request(cid, permit, "", nil)
+	h.expect(func(v any) bool { m, ok := v.(*wire.ConnectionOffer); return ok && m.CID == cid }, "offer")
+	opened := 0
+	for inode, s := range procSockets(t) {
+		if _, ok := before[inode]; ok || !s.udp() {
+			continue
+		}
+		opened++
+		if s.port == 5353 || s.multicast {
+			t.Errorf("want no mDNS or multicast socket, the engine opened %s", s)
+		}
+	}
+	if opened == 0 {
+		t.Fatal("the engine's connection opened no UDP socket that this test could see: the check saw nothing")
+	}
+}
+
+// defaultPeerConnectionOpensMDNS reports whether a PeerConnection on
+// pion's default settings opens a socket on port 5353 that procSockets
+// sees. It is closed again, and its socket gone, before it returns.
+func defaultPeerConnectionOpensMDNS(t *testing.T) bool {
+	t.Helper()
+	mdns := func() bool {
+		for _, s := range procSockets(t) {
+			if s.udp() && s.port == 5353 {
+				return true
+			}
+		}
+		return false
+	}
+	if mdns() {
+		t.Fatal("a socket on port 5353 was open before the control PeerConnection")
+	}
+	pc, err := webrtc.NewPeerConnection(webrtc.Configuration{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pc.CreateDataChannel("control", nil); err != nil {
+		t.Fatal(err)
+	}
+	offer, err := pc.CreateOffer(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gathered := webrtc.GatheringCompletePromise(pc)
+	if err := pc.SetLocalDescription(offer); err != nil {
+		t.Fatal(err)
+	}
+	<-gathered
+	seen := mdns()
+	_ = pc.Close()
+	waitUntil(t, "the control PeerConnection's port 5353 closed", func() bool { return !mdns() })
+	return seen
+}
+
 // The engine opens no TCP listener: it is reached only through the
 // control plane it dials and the connections it offers, never by a port
 // open on the machine. Its PeerConnection here is the only one in the
@@ -564,15 +689,19 @@ func TestEngineOpensNoTCPListener(t *testing.T) {
 	}
 }
 
-// procSocket is one of this process's TCP sockets, from /proc/self/net.
+// procSocket is one of this process's sockets, from /proc/self/net.
 type procSocket struct {
-	table  string // tcp or tcp6
-	local  string // as the table has it
-	listen bool   // in LISTEN
+	table     string // tcp, tcp6, udp or udp6
+	local     string // as the table has it
+	port      int
+	listen    bool // a TCP socket in LISTEN
+	multicast bool // bound to a multicast address
 }
 
+func (s procSocket) udp() bool { return strings.HasPrefix(s.table, "udp") }
+
 func (s procSocket) String() string {
-	return fmt.Sprintf("%s %s (listen %v)", s.table, s.local, s.listen)
+	return fmt.Sprintf("%s %s (port %d, listen %v, multicast %v)", s.table, s.local, s.port, s.listen, s.multicast)
 }
 
 // procSockets returns the sockets this process holds, by inode.
@@ -590,7 +719,7 @@ func procSockets(t *testing.T) map[string]procSocket {
 		}
 	}
 	out := map[string]procSocket{}
-	for _, table := range []string{"tcp", "tcp6"} {
+	for _, table := range []string{"tcp", "tcp6", "udp", "udp6"} {
 		b, err := os.ReadFile("/proc/self/net/" + table)
 		if err != nil {
 			t.Fatal(err)
@@ -600,7 +729,17 @@ func procSockets(t *testing.T) map[string]procSocket {
 			if len(f) < 10 || !own[f[9]] {
 				continue
 			}
-			out[f[9]] = procSocket{table: table, local: f[1], listen: f[3] == "0A"}
+			addr, portHex, _ := strings.Cut(f[1], ":")
+			port, _ := strconv.ParseUint(portHex, 16, 16)
+			// The address's first byte is the last of its first
+			// little-endian word.
+			first, _ := strconv.ParseUint(addr[6:8], 16, 8)
+			mc := first >= 224 && first <= 239
+			if len(addr) == 32 {
+				mc = first == 0xff
+			}
+			out[f[9]] = procSocket{table: table, local: f[1], port: int(port),
+				listen: strings.HasPrefix(table, "tcp") && f[3] == "0A", multicast: mc}
 		}
 	}
 	return out
