@@ -34,18 +34,19 @@ import (
 // MaxNoteBytes bounds an override's --note.
 const MaxNoteBytes = 200
 
-// entitle shows a user's limits, or changes one (ADR-0011 §10.3):
+// entitle shows a user's limits, or changes one:
 //
 //	entitle <user-id>
 //	entitle <user-id> <key>=<value> --note <why>
 //	entitle <user-id> <key>=default
 //	entitle <user-id> plan=<plan>
 //
-// Every change is audited as entitlement.set, in the transaction that
-// makes it, with what was set ("relay=20GB", "relay.cleared",
-// "plan=free"); the note stays in the override's row. A running control plane reads a user's entitlements at each
-// decision, so a change applies from the user's next connection (and, for
-// relay, at the meter's next report for relayed sessions open now).
+// Every change is audited as entitlement.set, in the transaction that makes
+// it, with what was set ("relay=20GB", "relay.cleared", "plan=free"); the
+// note stays in the override's row. A running control plane reads a user's
+// entitlements at each decision, so a change applies from the user's next
+// connection (and, for relay, at the meter's next report for relayed sessions
+// open now).
 func (c *run) entitle(ctx context.Context, args []string) error {
 	uid := args[0]
 	if !userIDRE.MatchString(uid) {
@@ -139,7 +140,7 @@ func (c *run) enforcedNote(k entitlements.Key) {
 			"relayed sessions open now at the meter's next report")
 	default:
 		fmt.Fprintf(c.out, "nothing in this release enforces %s yet: it is kept for sharing and "+
-			"publishing (ADR-0011 §20)\n", k.Name)
+			"publishing\n", k.Name)
 	}
 }
 
@@ -253,7 +254,7 @@ func (c *run) reportsArgs(args []string) (since time.Time, limit int, err error)
 	return since, limit, nil
 }
 
-// reports lists abuse reports (ADR-0010 §9): the newest --limit (default
+// reports lists abuse reports: the newest --limit (default
 // DefaultReportsListed) made since --since (default: all), printed oldest
 // first, so the newest are never the ones cut and the list reads in time
 // order. A report's text comes from anyone, an anonymous visitor included:
@@ -300,8 +301,8 @@ func (c *run) reports(ctx context.Context, args []string) error {
 
 var reportIDRE = regexp.MustCompile(store.ReportIDPattern)
 
-// holdReport places or lifts the operator's legal hold on a report
-// (ADR-0011 §12.5): `hold-report <report-id> on|off`. A held report is
+// holdReport places or lifts the operator's legal hold on a report:
+// `hold-report <report-id> on|off`. A held report is
 // never pruned; `reports` marks it held.
 func (c *run) holdReport(ctx context.Context, args []string) error {
 	id, v := args[0], args[1]

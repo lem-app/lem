@@ -30,7 +30,7 @@ import (
 	"github.com/lem-app/lem/internal/protocol"
 )
 
-// Sharing apps in the store (ADR-0013 §10.3, migration 16).
+// Sharing apps in the store (migration 16).
 
 const (
 	app1 = "app_01JDX5Q0Z8K3M4N5P6R7S8T9A1"
@@ -73,7 +73,7 @@ func dump(t *testing.T, db *sql.DB, query string) ([]string, [][]any) {
 	return cols, out
 }
 
-// SA-15. Migration 16 on a version-15 database holding terminal shares in
+// Migration 16 on a version-15 database holding terminal shares in
 // every state, with every optional column used: every row keeps every
 // value, byte for byte, with no held; the table keeps its indexes (the ten
 // named ones and the two of its keys) exactly; no foreign key breaks; and
@@ -236,7 +236,7 @@ func (w *shareWorld) appShare(app string, role protocol.Role) store.Share {
 }
 
 // An app is shared with Can use only, and Can use goes on an app only;
-// the kind is the ID's (SA-01 in the store); Can use lives 7 days by
+// the kind is the ID's; Can use lives 7 days by
 // default and at most 90.
 func TestAppInvitationRules(t *testing.T) {
 	ctx := context.Background()

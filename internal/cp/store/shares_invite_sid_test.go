@@ -29,8 +29,7 @@ import (
 	"github.com/lem-app/lem/internal/protocol"
 )
 
-// An email invitation keeps the owner's session it was made in (ADR-0010
-// §18): stored with the address, refused without one (a link invitation
+// An email invitation keeps the owner's session it was made in: stored with the address, refused without one (a link invitation
 // has nobody's session to give under), refused by the table itself
 // without an address, and forgotten with the address.
 func TestShareInviteSID(t *testing.T) {
@@ -98,11 +97,11 @@ func TestMigration15OnVersion14(t *testing.T) {
 	}
 }
 
-// ADR-0010 §18 in the store. A share given on its acceptance
+// A share given on its acceptance
 // (ActivateOnAccept): only for the one active holder of the address (a
 // second holder makes it ErrConflict, the share still accepted); the
 // grant audited as "<role>.on_accept"; the inviting session cleared once
-// the share is active (N5); and the owner's notice raised, kept across
+// the share is active; and the owner's notice raised, kept across
 // reads until DismissShareNotice, which only the owner can do and which
 // stays done. A share the owner confirmed (Activate) has no notice, and
 // its session is cleared too, as for one that ended before activation.

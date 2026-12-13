@@ -159,7 +159,7 @@ func (h *Hub) HoldsConn(cid string) bool {
 }
 
 // Orphan reports whether the hub holds connection cid as an orphan: its
-// socket gone, kept for a restart (ADR-0017).
+// socket gone, kept for a restart.
 func (h *Hub) Orphan(cid string) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()

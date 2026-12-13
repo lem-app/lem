@@ -29,7 +29,7 @@ import (
 
 // A connection request's replaces (connection.ts, 14; schema.json): the
 // attempt a page gave up before it connected stops counting at once. The
-// field report of 2026-12-08: a guest whose path needs the relay-only
+// case: a guest whose path needs the relay-only
 // fallback had the app open in the Workspace; his own tab's request was
 // refused guest_connections_per_person, because the Workspace's own
 // fallback had left its abandoned 'auto' attempt counted until its host's
@@ -155,7 +155,7 @@ func TestReplacesEndsTheAttemptGivenUp(t *testing.T) {
 	}
 }
 
-// The same from a tab (ADR-0014 §5.2), beside the guest's Workspace. SECURE:
+// The same from a tab, beside the guest's Workspace. SECURE:
 // replaces is signed: added to a body signed without it, or dropped from
 // one signed with it, the request is the uniform not_found and nothing is
 // replaced.

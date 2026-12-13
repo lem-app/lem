@@ -50,7 +50,7 @@ func sessionsOf(t *testing.T, b *cptest.Browser) (wire.SessionListResponse, []by
 	return cptest.Body[wire.SessionListResponse](t, resp, "session.list.response"), resp.Body
 }
 
-// The list of recent sign-ins (ADR-0007 §3.4): the user's live sessions
+// The list of recent sign-ins: the user's live sessions
 // only, by the public sd_ discriminator (never the sid permits carry), with
 // "this session" marked, the sign-in's network and a browser summary.
 func TestSessionList(t *testing.T) {
@@ -99,10 +99,10 @@ func TestSessionList(t *testing.T) {
 	}
 }
 
-// S-01 (the HTTP side; internal/cp/live has the connections): logout-all
+// The HTTP side of logout-all (internal/cp/live has the connections): it
 // revokes every session of the user, needs the exact Origin and an empty
 // body, sends no Set-Cookie, and leaves another user's sessions alone.
-func TestS01LogoutAllChecks(t *testing.T) {
+func TestLogoutAllChecks(t *testing.T) {
 	h := cptest.New(t)
 	a1, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
 	a2, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
@@ -148,10 +148,10 @@ func TestS01LogoutAllChecks(t *testing.T) {
 	}
 }
 
-// B-01: an approval and a replacement each raise the banner on another live
+// An approval and a replacement each raise the banner on another live
 // session of the owner (me.response's notices), with the network the
 // approval came from; another tenant sees nothing; after 14 days it is gone.
-func TestB01MachineNotices(t *testing.T) {
+func TestMachineNotices(t *testing.T) {
 	h := cptest.New(t)
 	approver, tenant, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
 	other, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
@@ -222,14 +222,14 @@ func noticeIDs(n []wire.MachineNotice) []string {
 	return out
 }
 
-// B-02 (ADR-0007 §3.4): dismissing the banner is per user, on the server:
+// Dismissing the banner is per user, on the server:
 // it holds on every session of the user, a new one included, and needs a
 // live session, the exact Origin and a well-formed body. It acknowledges up
 // to the seq of the newest notice shown: a machine confirmed after it shows
 // again, in the same second too; a seq beyond the tenant's newest
 // confirmation covers no more than that; another user's acknowledgement
 // hides nothing of Alice's. The sign-ins page keeps the whole history.
-func TestB02NoticeAck(t *testing.T) {
+func TestNoticeAck(t *testing.T) {
 	h := cptest.New(t)
 	approver, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
 	other, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)

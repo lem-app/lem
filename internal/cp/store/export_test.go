@@ -21,7 +21,8 @@ import (
 )
 
 // UnconditionalConsume replaces the atomic consume with an update that
-// matches the row whatever its state, for N-09's "index alone" run, and
+// matches the row whatever its state, for TestConcurrentConfirm's "index
+// alone" run, and
 // returns a function that restores it. Test only.
 func UnconditionalConsume() (restore func()) {
 	saved := consumeEnrollmentSQL

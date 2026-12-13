@@ -35,9 +35,6 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// The sharing review's findings (PR #191, "Review fixes"), each with the
-// test that failed without its fix.
-
 // ownerView is the share as Alice's sharing list shows it.
 func (w *sworld) ownerView(id string) wire.ShareView {
 	w.t.Helper()
@@ -69,7 +66,7 @@ func (w *sworld) login(issuer, sub string) (*cptest.Browser, string) {
 	return b, id
 }
 
-// M1. SECURE: the confirm names what the owner's screen showed (grantee,
+// SECURE: the confirm names what the owner's screen showed (grantee,
 // role, lifetime): a share whose grantee or role changed after the owner
 // looked, or a body naming another lifetime, is conflict, and nothing
 // reaches the engine; and a change that lands after the engine granted,
@@ -136,7 +133,7 @@ func TestConfirmBindsWhatTheOwnerSaw(t *testing.T) {
 	}
 }
 
-// M3. SECURE: two confirms of one share at once send one share.grant: the
+// SECURE: two confirms of one share at once send one share.grant: the
 // second is conflict while the first is in flight, the first activates
 // the share, and the engine's grant is never revoked. A retry after a
 // timeout is still a confirm of its own (TestShareConfirmEngineAnswers).
@@ -365,7 +362,7 @@ func TestActiveSharesLimitAtActivation(t *testing.T) {
 	}
 }
 
-// M3. SECURE: a confirm whose activation is refused because the share was
+// SECURE: a confirm whose activation is refused because the share was
 // activated meanwhile, on the same terms (another control plane's
 // confirm), keeps the engine's grant: it reads the share again and
 // revokes only a grant the share does not hold.
@@ -408,7 +405,7 @@ func collect(s *cptest.Socket, d time.Duration) []any {
 	}
 }
 
-// M2. SECURE: an email is shown to the other party only when a provider
+// SECURE: an email is shown to the other party only when a provider
 // trusted for email verified it, the rule invitations are matched by: Bob
 // at a provider that asserts email_verified but is not trusted for email
 // is shown to Alice by name and provider, with no email; and the same for
@@ -439,7 +436,7 @@ func TestEmailShownOnlyWhenTrusted(t *testing.T) {
 	}
 }
 
-// L1. SECURE: once a share is final neither party sees the other's email,
+// SECURE: once a share is final neither party sees the other's email,
 // and 30 days after it ended the owner sees only the grantee's ID: not
 // what the account is now called, for someone who held the share or who
 // merely declined a link.
@@ -478,7 +475,7 @@ func TestEndedSharesForgetThePerson(t *testing.T) {
 	}
 }
 
-// L2. SECURE: presence names only the owner and the grantees of active
+// SECURE: presence names only the owner and the grantees of active
 // shares of that terminal: a snapshot that claims Carol (no share), Bob
 // on a terminal not shared with him, or an unknown subject is attached
 // gets unnamed entries, with no user ID, for the owner and the grantee
@@ -531,7 +528,7 @@ func TestPresenceNamesOnlyParties(t *testing.T) {
 	}
 }
 
-// L3. SECURE: a share revoked after a guest connection's decision and
+// SECURE: a share revoked after a guest connection's decision and
 // before it is recorded (where Stop sharing finds no connection to close)
 // is seen by the read after the record: not_found, no connection kept,
 // the permit revoked on the engine.
@@ -558,7 +555,7 @@ func TestGuestConnectionRevokedWhileMinted(t *testing.T) {
 	}
 }
 
-// L7. SECURE: guest connections created and never opened stop counting
+// SECURE: guest connections created and never opened stop counting
 // toward the owner's limit after a short grace, so a grantee cannot hold
 // the terminal's places with connections that do nothing; and the limit
 // holds again at connection.open, so those created after the grace cannot
@@ -595,7 +592,7 @@ func TestGuestLimitCountsOpenedConnections(t *testing.T) {
 	}
 }
 
-// L5. SECURE: refused invitation attempts are audited, bounded: one
+// SECURE: refused invitation attempts are audited, bounded: one
 // share.invitation_refused for the first refusal in the user's window and
 // one for the refusal that reaches the limit (after it nothing counts),
 // whatever the number of attempts.
@@ -625,7 +622,7 @@ func TestInvitationRefusalsAudited(t *testing.T) {
 	}
 }
 
-// L6. SECURE: one owner cannot crowd Bob's invitations: at most three of
+// SECURE: one owner cannot crowd Bob's invitations: at most three of
 // the shown ones are any one owner's (the newest), and the total counts
 // them all.
 func TestInvitationsNotCrowdedByOneOwner(t *testing.T) {
@@ -657,7 +654,7 @@ func TestInvitationsNotCrowdedByOneOwner(t *testing.T) {
 	}
 }
 
-// csam (ADR-0011 §12.3, carried). SECURE: two colluding parties to
+// SECURE: two colluding parties to
 // shares who report each other as much as every limit lets them, hour
 // after hour (Bob's reports naming Alice, the subject of the honest
 // report too), leave a third party's csam report about Alice, from
@@ -731,7 +728,7 @@ func limitOf(t *testing.T, r *cptest.Response) string {
 	return v.(*wire.Problem).Limit
 }
 
-// N1. SECURE: a request abandoned right after the engine granted still
+// SECURE: a request abandoned right after the engine granted still
 // records the grant: the activation runs without the request's context,
 // so the share ends active and the engine's grant is not revoked.
 func TestConfirmSurvivesCancelAfterGrant(t *testing.T) {
@@ -753,7 +750,7 @@ func TestConfirmSurvivesCancelAfterGrant(t *testing.T) {
 	}
 }
 
-// N1. SECURE: an activation that fails for no refusal (a database error)
+// SECURE: an activation that fails for no refusal (a database error)
 // leaves the engine's grant alone and answers unavailable; the owner's
 // retry then activates the share. A grant the control plane never
 // activates is revoked by the share sweep once the hold ends, without
@@ -822,7 +819,7 @@ func TestConfirmActivationErrorKeepsTheGrant(t *testing.T) {
 	}
 }
 
-// N1. SECURE: a confirm abandoned while it waits for the engine revokes
+// SECURE: a confirm abandoned while it waits for the engine revokes
 // its operation permit (as the timeout does) and keeps the hold, so the
 // owner's retry activates the share.
 func TestConfirmCancelledWhileWaiting(t *testing.T) {
@@ -844,7 +841,7 @@ func TestConfirmCancelledWhileWaiting(t *testing.T) {
 	}
 }
 
-// N2. SECURE: one grantee holds at most two guest connections to a
+// SECURE: one grantee holds at most two guest connections to a
 // terminal (the engine's two attachments per person), counted as the
 // terminal's limit is (open, or created within the grace), and checked
 // again at connection.open: one grantee cannot use up the terminal's
@@ -1042,7 +1039,7 @@ func TestReportTokenRefusedUniformly(t *testing.T) {
 	}
 }
 
-// S-09 on the report route. SECURE: a report whose token proves nothing
+// On the report route. SECURE: a report whose token proves nothing
 // counts toward the user's invitation failures, so reports cannot probe
 // links faster than lookup can: nine such reports and one failed lookup
 // refuse the valid link to lookup, and a report with it is rate_limited

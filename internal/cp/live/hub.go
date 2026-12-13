@@ -13,10 +13,9 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Package live is the control plane's live side: the engine control channel
-// (ADR-0002 §7, ADR-0004 §9), the browser signaling channel and the HTTP
-// calls that feed them (ADR-0002 §9), lease extension and revocation
-// (§10). Every message is a wire-contract message (internal/protocol/wire),
+// Package live is the control plane's live side: the engine control channel,
+// the browser signaling channel and the HTTP calls that feed them, lease
+// extension and revocation. Every message is a wire-contract message (internal/protocol/wire),
 // decoded strictly and encoded through wire.Encode.
 //
 // The hub holds only in-memory routing state: which machine's engine is
@@ -50,21 +49,21 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// Timing is every duration the live side uses. DefaultTiming has the ADRs'
+// Timing is every duration the live side uses. DefaultTiming has the protocol's
 // numbers; tests shorten them.
 type Timing struct {
-	Challenge     time.Duration // an auth.challenge is valid this long (§7.1: 30 s)
-	AckDeadline   time.Duration // continuity.ack must arrive within (§7.1: 10 s)
+	Challenge     time.Duration // an auth.challenge is valid this long
+	AckDeadline   time.Duration // continuity.ack must arrive within
 	Hello         time.Duration // hello must follow the ack within
 	AuthTotal     time.Duration // the whole handshake, challenge to hello_ack, whatever pings arrive
 	Handshake     time.Duration // an unopened cid's life (connection.request to answer: 30 s)
 	Idle          time.Duration // a routable socket silent this long (no message, no ping) is closed
-	SessionMax    time.Duration // control sessions end with 4000 after (§7.1: 24 h)
-	DuplicatePing time.Duration // the superseded session must answer a ping within (§7.2: 5 s)
-	LeaseExtend   time.Duration // lease.extend period (§10: 120 s)
-	Lease         time.Duration // a connection not extended this long has ended on its host (§10: 300 s)
+	SessionMax    time.Duration // control sessions end with 4000 after
+	DuplicatePing time.Duration // the superseded session must answer a ping within
+	LeaseExtend   time.Duration // lease.extend period
+	Lease         time.Duration // a connection not extended this long has ended on its host
 	// ShareGrant is how long a confirm waits for the engine's result of
-	// share.grant (ADR-0010 §5.2); 0 means 15 s.
+	// share.grant; 0 means 15 s.
 	ShareGrant time.Duration
 	// ShareSweep is the sharing sweep's period (expiry, disabled
 	// accounts, removed machines); 0 means 5 s.
@@ -78,12 +77,12 @@ type Timing struct {
 	// reconciliation, so that the owner's retry (a renewal of the same
 	// grant on the engine) can still activate it; 0 means 2 minutes.
 	ConfirmHold time.Duration
-	// RestartProbe is how long a socket probed by a restart has to answer
-	// (ADR-0017 §2); 0 means RestartProbe.
+	// RestartProbe is how long a socket probed by a restart has to answer;
+	// 0 means RestartProbe.
 	RestartProbe time.Duration
 }
 
-// DefaultTiming is the ADRs' timing.
+// DefaultTiming is the protocol's timing.
 var DefaultTiming = Timing{
 	Challenge:      30 * time.Second,
 	AckDeadline:    10 * time.Second,
@@ -101,41 +100,40 @@ var DefaultTiming = Timing{
 	ConfirmHold:    2 * time.Minute,
 }
 
-// Limits (this implementation's numbers; the ADRs name only the ICE cap
-// and the reconnect cap).
+// Limits (this implementation's numbers; the protocol fixes only the ICE
+// cap and the reconnect cap).
 const (
-	MaxICEPerCID = 100 // ADR-0003 §5, catalogue; counted again from each restart
+	MaxICEPerCID = 100 // counted again from each restart
 	// MaxSDPPerCID: one offer (the host's) and one answer (the browser's)
-	// per connection, and per ICE restart round (ADR-0017).
+	// per connection, and per ICE restart round.
 	MaxSDPPerCID = 1
 	// RestartEvery is the least time between two restarts of a connection,
 	// and RestartInFlight how long one counts as in flight without its
-	// connection.established (ADR-0017 §4, R9): no second one meanwhile.
+	// connection.established: no second one meanwhile.
 	RestartEvery    = 5 * time.Second
 	RestartInFlight = 10 * time.Second
 	// RestartsPerConn bounds one connection's restarts per
 	// ReconnectWindow: each mints servers, and a restart passes none of
-	// the limits a new connection does (ADR-0017 §4, R9).
+	// the limits a new connection does.
 	RestartsPerConn = 6
 	// RestartProbe is how long a socket that still holds a connection a
-	// restart asks for has to answer a ping (ADR-0017 §2, R4); Timing's
+	// restart asks for has to answer a ping; Timing's
 	// RestartProbe overrides it.
 	RestartProbe = 2 * time.Second
 	// RestartProbeCooldown: a socket that answered a restart's probe is
 	// not probed again for this long; restarts that would probe it are
-	// refused at once (ADR-0017 §2). Repeated probes would keep its
+	// refused at once. Repeated probes would keep its
 	// connections' extension suspended, and fish for a late pong.
 	RestartProbeCooldown = 10 * time.Second
 	// DisconnectedEvery: at most one connection.disconnected relayed per
-	// connection in this long (R9).
+	// connection in this long.
 	DisconnectedEvery = 5 * time.Second
 	// ConnectsPerResource is the control plane's ceiling on permits per
-	// user and resource per ReconnectWindow. The reconnect cap of N-30 (3
+	// user and resource per ReconnectWindow. The reconnect cap (3
 	// automatic reconnects per resource per 5 min) is the dashboard's, which
 	// alone can tell an automatic reconnect from a reload or a click; this
 	// ceiling only stops a script looping on POST /v1/connections, and
-	// leaves room for a user who reloads the page a few times
-	// (review control-live 1, L31).
+	// leaves room for a user who reloads the page a few times.
 	ConnectsPerResource   = 12
 	ReconnectWindow       = 5 * time.Minute
 	connectsPerUserPerMin = 30
@@ -147,11 +145,11 @@ const (
 	MessagesPerMinute     = 1200
 	SocketsPerSession     = 8
 	// OpsPerSession caps the operation routes one session holds. A route
-	// lasts until its final result (N3), and some never get one: a result
+	// lasts until its final result, and some never get one: a result
 	// the engine produced with no control session up, or a resend answered
 	// "running" while the first request still runs. Past the cap a route
 	// goes (capOps); a page that still waits on it resends and is
-	// answered from the engine's operation log (ADR-0004 §3.4).
+	// answered from the engine's operation log.
 	OpsPerSession = 32
 )
 
@@ -172,12 +170,12 @@ type Options struct {
 	Relay  *relay.Ledger    // the relay allowance; nil = unlimited
 	Now    func() time.Time // wall clock for the database; nil = time.Now
 	Timing *Timing          // nil = DefaultTiming
-	// Sharing's inputs (ADR-0010), used only with config sharing.enabled:
+	// Sharing's inputs, used only with config sharing.enabled:
 	// the owners' limits, the report intake, the re-authentication rule
 	// (auth.Service.StepUpFresh; nil refuses every step-up), and the
 	// principal of an owner's live session, under which an email
-	// invitation's acceptance gives access (auth.Service.SessionPrincipal,
-	// ADR-0010 §18; nil: the owner always confirms).
+	// invitation's acceptance gives access (auth.Service.SessionPrincipal;
+	// nil: the owner always confirms).
 	Entitlements     *entitlements.Lookup
 	Reports          *reports.Intake
 	StepUpFresh      func(store.Session) bool
@@ -194,7 +192,7 @@ type Hub struct {
 	relay  *relay.Ledger
 	now    func() time.Time
 	t      Timing
-	// Sharing (ADR-0010; shares.go).
+	// Sharing (shares.go).
 	ents        *entitlements.Lookup
 	reports     *reports.Intake
 	stepUpFresh func(store.Session) bool
@@ -204,7 +202,7 @@ type Hub struct {
 	connectsUser     *ratelimit.Window
 	connectsMachine  *ratelimit.Window
 	connectsResource *ratelimit.Window
-	restartsConn     *ratelimit.Window // per cid (ADR-0017 R9)
+	restartsConn     *ratelimit.Window // per cid
 	opsUser          *ratelimit.Window
 	authsNet         *ratelimit.Window
 	authsWide        *ratelimit.Window
@@ -222,7 +220,7 @@ type Hub struct {
 	closing  bool                 // Close has run: no new socket is served
 	// confirming holds the shares whose share.grant is in flight, until
 	// the time given: reconciliation neither revokes their grant nor marks
-	// them lost meanwhile (ADR-0010 §6.4). The share sweep ends a hold
+	// them lost meanwhile. The share sweep ends a hold
 	// past its time (endedHolds).
 	confirming map[string]confirmHold
 	// granting is the shares a confirm is in flight for (beginConfirm).
@@ -285,17 +283,17 @@ type Hub struct {
 	restartChecked atomic.Pointer[func()]
 	frameQueried   atomic.Pointer[func()]
 	serving        sync.WaitGroup // the handlers of live, and what they started
-	// Own tabs (ADR-0014; tabs.go): codes, nonces and read tokens, and the
+	// Own tabs (tabs.go): codes, nonces and read tokens, and the
 	// t hosts' API (nil with own tabs off).
 	tabs   *tabs
 	tabMux *http.ServeMux
 }
 
-// conn is one connection's routing record (ADR-0002 §9). It outlives the
+// conn is one connection's routing record. It outlives the
 // engine's control session: the host keeps its connections across control
 // reconnects, so the record stays until the connection ends or its lease
-// lapses (review control-live 1, S1). An established one also outlives its
-// socket, as an orphan, which a restart may take back (ADR-0017); one in
+// lapses. An established one also outlives its
+// socket, as an orphan, which a restart may take back; one in
 // its handshake goes with its socket.
 //
 // browser, orphan, ice, the counts and the restart's fields change under
@@ -303,7 +301,7 @@ type Hub struct {
 type conn struct {
 	cid, jti, machineID, userID, sid string
 	permit                           string
-	// A guest connection's share and the share's owner (ADR-0010 §6.4), ""
+	// A guest connection's share and the share's owner, ""
 	// on the owner's own connections; the resource it connects to, on
 	// every connection (a replaces names one: api.go, replace).
 	shareID, ownerID, resource string
@@ -313,7 +311,7 @@ type conn struct {
 	// guestLimit is the owner's GuestConnections limit at mint (open
 	// checks it again).
 	guestLimit int64
-	// A tab's connection (ADR-0014 §5.2): its tab session and the key that
+	// A tab's connection: its tab session and the key that
 	// made it; "" for the dashboard's. Only that tab session's sockets
 	// under that key open it, and a re-key or the tab session's end ends it.
 	tabID, jkt            string
@@ -327,10 +325,10 @@ type conn struct {
 	offers, answers       int
 	// orphan: its socket closed (browserGone). It is not extended and
 	// nothing is relayed to it; every revocation still finds it, and a
-	// restart may take it back (ADR-0017 §2, R10).
+	// restart may take it back.
 	orphan bool
 	// restarting: a restart was accepted at restartAt and its
-	// connection.established has not come yet (R9). restartAt stays: it
+	// connection.established has not come yet. restartAt stays: it
 	// spaces restarts. replaceUntil is the end of the window in which
 	// replaces may end it although it is established (api.go, replace):
 	// opened by an accepted restart, closed when the restart completes or
@@ -353,7 +351,7 @@ type op struct {
 	requestID, machineID, key, jti, sid string
 	seq                                 uint64
 	// sealed: the request was an app.discover, whose final result may
-	// carry a sealed answer to relay (ADR-0004 §4.4); any other op's
+	// carry a sealed answer to relay; any other op's
 	// result is relayed without one.
 	sealed bool
 	// wait, when set, takes the op's final result instead of the
@@ -421,18 +419,18 @@ func (h *Hub) Mount(r Router) {
 	r.HandleCookie("GET /v1/machines/{machine_id}/resources", h.listResources)
 	r.HandleCookie("POST /v1/machines/{machine_id}/revoke", h.revokeMachine)
 	r.HandleCookie("POST /v1/machines/{machine_id}/rename", h.renameMachine)
-	// The relay allowance (ADR-0006 Appendix C): the meter's reports, and
+	// The relay allowance: the meter's reports, and
 	// the user's usage. Without an allowance neither exists (not_found).
 	if h.relay.Enabled() {
 		r.HandleEngine("POST /v1/relay/report", h.relay.Report)
 		r.HandleCookie("GET /v1/relay/usage", h.relay.Usage)
 	}
-	// Sharing (ADR-0010): with it off none of its routes exists, so each
+	// Sharing: with it off none of its routes exists, so each
 	// answers as any unknown /v1/ path does (the uniform not_found).
 	if h.sharing() {
 		h.mountSharing(r)
 	}
-	// Own tabs (ADR-0014 §11): off, or on a deployment whose frames are
+	// Own tabs: off, or on a deployment whose frames are
 	// same-site with the dashboard, none of their routes exists.
 	if h.ownTabs() {
 		h.mountTabs(r)
@@ -444,7 +442,7 @@ func (h *Hub) Mount(r Router) {
 func (h *Hub) sharing() bool { return h.cfg != nil && h.cfg.Sharing.Enabled }
 
 // appSharing reports whether apps can be shared on this deployment
-// (ADR-0013 §7.1; config.Config.AppSharing, the site check's seam). It
+// (config.Config.AppSharing, the site check's seam). It
 // gates the routes, never the control version.
 func (h *Hub) appSharing() bool { return h.cfg.AppSharing() }
 
@@ -574,7 +572,7 @@ func (h *Hub) sweep() {
 			h.pending[m] = kept
 		}
 	}
-	// A restart budget outlives no connection (ADR-0017 R9).
+	// A restart budget outlives no connection.
 	h.restartsConn.Retain(func(cid string) bool { return h.conns[cid] != nil })
 	h.mu.Unlock()
 	h.tabs.prune(h.now())
@@ -590,7 +588,7 @@ func (h *Hub) sweep() {
 // extendLeases sends lease.extend for every opened connection (of one
 // machine, or of all with "") whose own user is still active and owns the
 // machine, whose own session is live, and whose opening signaling socket
-// is still connected (ADR-0002 §10). Anything else is revoked. A machine
+// is still connected. Anything else is revoked. A machine
 // without a routable session gets nothing now; its connections are
 // extended as soon as it has one again (attach).
 func (h *Hub) extendLeases(ctx context.Context, machineID string) {
@@ -616,10 +614,10 @@ func (h *Hub) extendLeases(ctx context.Context, machineID string) {
 		a := h.engine(c.machineID)
 		if x.gone {
 			// The socket that held it is gone: no extension, so the host
-			// ends the connection at its lease end (N-28) unless a restart
-			// takes it back first (ADR-0017), which checks it again. It is
+			// ends the connection at its lease end unless a restart
+			// takes it back first, which checks it again. It is
 			// still checked here, and revoked as soon as it may no longer
-			// run, as every revocation finds it (R10).
+			// run, as every revocation finds it.
 			if !h.stillAllowed(ctx, c, a) {
 				h.revokeConns(ctx, []*conn{c}, "revoked")
 			}
@@ -635,7 +633,7 @@ func (h *Hub) extendLeases(ctx context.Context, machineID string) {
 		// Decided again, and queued, under the lock browserGone and a probe
 		// make an orphan under: a socket that closed or came under a probe
 		// since the snapshot above (the checks read the database, unlocked)
-		// has left an orphan, which is never extended (ADR-0017 R10), and
+		// has left an orphan, which is never extended, and
 		// nothing ended meanwhile is either. enqueue, not send: closing a
 		// slow engine writes to its socket, never under h.mu.
 		var slow bool
@@ -653,9 +651,9 @@ func (h *Hub) extendLeases(ctx context.Context, machineID string) {
 	}
 }
 
-// stillAllowed is ADR-0002 §10's lease condition: the connection's own
+// stillAllowed is the lease condition: the connection's own
 // session is live, its user active, its machine active and owned. For a
-// guest connection (ADR-0010 §6.4) the machine's owner is the share's,
+// guest connection the machine's owner is the share's,
 // and the share must still be active and unexpired, the owner active,
 // sharing on, and a, the machine's engine session the extension would go
 // to (if any), at version 2.
@@ -736,8 +734,8 @@ func (h *Hub) revokeConns(_ context.Context, cs []*conn, reason string) {
 
 // revokePermits sends policy.revoke with the machine's current epoch. If
 // the machine has no routable session (its engine is reconnecting), the IDs
-// wait for the next one, which gets them right after hello_ack
-// (review control-live 1, S5); a lease is the backstop.
+// wait for the next one, which gets them right after hello_ack;
+// a lease is the backstop.
 func (h *Hub) revokePermits(machineID string, ids []string) {
 	if len(ids) == 0 {
 		return
@@ -776,7 +774,7 @@ func (h *Hub) queueRevoked(machineID string, ids []string) {
 // SessionRevoked is auth's revocation listener (sign-out, expiry, a
 // disabled user): the session's connections and operations are revoked on
 // their hosts, and its signaling sockets are closed. It never blocks on a
-// socket (review 2, I6).
+// socket.
 func (h *Hub) SessionRevoked(ctx context.Context, s store.Session) {
 	h.mu.Lock()
 	var cs []*conn
@@ -799,8 +797,8 @@ func (h *Hub) SessionRevoked(ctx context.Context, s store.Session) {
 		}
 	}
 	h.mu.Unlock()
-	// The session's tab sessions ended in the same transaction (ADR-0014
-	// §5.3): their connections and sockets are among the session's own;
+	// The session's tab sessions ended in the same transaction:
+	// their connections and sockets are among the session's own;
 	// their read tokens go too.
 	h.dropSessionTokens(s.SID)
 	h.revokeConns(ctx, cs, "revoked")
@@ -838,7 +836,7 @@ func (h *Hub) MachineChanged(ctx context.Context, machineID string) {
 		}
 	}
 	if m.Status != "active" {
-		// A removed machine's tab sessions end, gone (ADR-0014 §5.3).
+		// A removed machine's tab sessions end, gone.
 		h.endTabs(h.db.EndTabsOfMachine(ctx, machineID, h.now()))
 	}
 	if a == nil {
@@ -858,7 +856,7 @@ func (h *Hub) MachineChanged(ctx context.Context, machineID string) {
 // Online reports whether a machine's engine has a routable session.
 func (h *Hub) Online(machineID string) bool { return h.engine(machineID) != nil }
 
-// Counts is the live side in numbers, for the admin dashboard (ADR-0012):
+// Counts is the live side in numbers, for the admin dashboard:
 // what is connected now. It reads under the hub's lock and changes nothing.
 type Counts struct {
 	Engines     int // machines with a routable control session

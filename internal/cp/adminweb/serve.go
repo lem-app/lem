@@ -31,7 +31,7 @@ import (
 )
 
 // SocketMode is the socket's mode: its owner (the server) and its group
-// (the operators the bundle admits, ADR-0012 §2.1), no one else.
+// (the operators the bundle admits), no one else.
 const SocketMode = 0o660
 
 // Listen creates the Unix socket at path, replacing a stale socket left by

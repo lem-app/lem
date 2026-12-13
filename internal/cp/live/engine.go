@@ -36,26 +36,26 @@ import (
 )
 
 // SupportedProto is the control-channel versions this control plane speaks
-// with sharing off; SharingProto with it on (ADR-0010 §6.2: sharing is a
+// with sharing off; SharingProto with it on (sharing is a
 // control version, not a hello capability, so with it off no engine ever
 // negotiates it and nothing of it is sent).
 //
-// App discovery's version (wire.VersionDiscovery, ADR-0004 §4.4) is
+// App discovery's version (wire.VersionDiscovery) is
 // offered with sharing's: versions are cumulative, so a session at 3 has
 // sharing's members too, and with sharing off no engine may negotiate
 // those. With sharing off, app.discover is answered engine_outdated and
 // the dashboard shows Connect an app without the list.
 //
-// Sharing apps' version (wire.VersionAppSharing, ADR-0013 §10.1) is
+// Sharing apps' version (wire.VersionAppSharing) is
 // offered with sharing's too, whether or not the deployment can share apps
 // (config.Config.AppSharing): the version is what an engine can do, the
 // deployment's gate decides the routes. Only a session at 4 is ever sent
 // an app's share.grant or a guest permit for an app.
 //
-// The ICE restart's version (wire.VersionRestart, ADR-0017) is offered
+// The ICE restart's version (wire.VersionRestart) is offered
 // with sharing's too, and only then: versions are cumulative, and
-// offering it without sharing would admit sharing's messages with it
-// (ADR-0017 §8). With sharing off a restart is refused and the dashboard
+// offering it without sharing would admit sharing's messages with it.
+// With sharing off a restart is refused and the dashboard
 // reconnects as before.
 var (
 	SupportedProto = []int{wire.Version}
@@ -90,8 +90,8 @@ type engineSession struct {
 	keyVersion uint32
 	msgs       *ratelimit.Window
 	// seq orders the hub's sessions by handshake: it is taken as hello_ack
-	// is queued, and of two sessions of a machine the higher is the newer
-	// (§7.2). Set before attach publishes the session, never changed.
+	// is queued, and of two sessions of a machine the higher is the newer.
+	// Set before attach publishes the session, never changed.
 	seq uint64
 
 	// proto is the version the session negotiated (set before attach,
@@ -107,7 +107,7 @@ type engineSession struct {
 	isRouted bool // hello_ack sent: the CP may route to it (engine notes M.1)
 	epochV   uint64
 	// reconciled: the session's first inventory snapshot was reconciled
-	// with the CP's shares (ADR-0010 §6.4). Until then no guest connection
+	// with the CP's shares. Until then no guest connection
 	// is routed to the machine.
 	reconciled bool
 }
@@ -119,11 +119,11 @@ func (a *engineSession) sharing() bool { return a.proto >= wire.VersionSharing }
 // version: operation.result may carry sealed.
 func (a *engineSession) discovery() bool { return a.proto >= wire.VersionDiscovery }
 
-// appSharing reports whether the session negotiated sharing apps' version
-// (ADR-0013 §10.1): the only sessions sent an app's share.grant (or its
+// appSharing reports whether the session negotiated sharing apps' version:
+// the only sessions sent an app's share.grant (or its
 // repin) and whose engines are asked to admit a guest permit for an app.
 // Engines at 2 and 3 accept both without the controls sharing an app
-// needs (§3 F1).
+// needs.
 func (a *engineSession) appSharing() bool { return a.proto >= wire.VersionAppSharing }
 
 func (a *engineSession) setReconciled() {
@@ -171,10 +171,9 @@ var engineUpgrader = websocket.Upgrader{
 	CheckOrigin: func(r *http.Request) bool { return r.Header.Get("Origin") == "" },
 }
 
-// engineControl is GET /v1/engine/control: ADR-0002 §7.1, ADR-0004 §9.
+// engineControl is GET /v1/engine/control.
 // Handshakes are limited per address (/64), per wider network (/24, /48)
-// and in all, so that sockets which never authenticate cannot pile up
-// (review control-live 1, S2).
+// and in all, so that sockets which never authenticate cannot pile up.
 func (h *Hub) engineControl(w http.ResponseWriter, r *http.Request) {
 	ip, netKey := httpx.ClientAddr(r, h.cfg.TrustProxyHeaders)
 	now := time.Now()
@@ -233,13 +232,13 @@ func fail(p *peer, err error, authCode int) error {
 	return err
 }
 
-// authenticate runs §7.1 steps 2-6 and the hello exchange. Each wait has
+// authenticate runs the machine's authentication and the hello exchange. Each wait has
 // its own absolute deadline that pings do not extend, and the whole
 // handshake has one more (AuthTotal). On success the session is attached:
 // registered, superseding any older one of the machine, and routable; or,
 // if a newer one is attached already, superseded itself (attach). Nothing
 // before hello_ack registers it, so a session that never acks cannot
-// evict the live one (review control-live 1, S3).
+// evict the live one.
 func (h *Hub) authenticate(ctx context.Context, p *peer, ip string) (*engineSession, error) {
 	total := time.AfterFunc(h.t.AuthTotal, func() { p.close(wire.CloseAuthFailed, "handshake took too long") })
 	defer total.Stop()
@@ -291,7 +290,7 @@ func (h *Hub) authenticate(ctx context.Context, p *peer, ip string) (*engineSess
 	if m.Status != "active" {
 		return nil, fail(p, &closeErr{wire.CloseRevoked, "machine revoked"}, 0)
 	}
-	// 4. Continuity (§7.2): a mismatch is accepted and alerted, never
+	// 4. Continuity: a mismatch is accepted and alerted, never
 	//    suspended. The next token is persisted before it is sent.
 	next := token.Random(32)
 	outcome, err := h.db.RotateContinuity(ctx, m.ID, token.Hash(tok), token.Hash(next))
@@ -310,8 +309,8 @@ func (h *Hub) authenticate(ctx context.Context, p *peer, ip string) (*engineSess
 	}
 	p.send(&wire.AuthOK{Envelope: env(), ContinuityNext: protocol.EncodeBase64URL(next), PermitAnchors: anchors})
 
-	// 5-6. Until continuity.ack, every other engine message is dropped
-	//      (App. B R2-7); a session that does not ack in time is closed.
+	// 5-6. Until continuity.ack, every other engine message is dropped;
+	//      a session that does not ack in time is closed.
 	deadline := time.Now().Add(h.t.AckDeadline)
 	for {
 		left := time.Until(deadline)
@@ -351,8 +350,8 @@ func (h *Hub) authenticate(ctx context.Context, p *peer, ip string) (*engineSess
 		return nil, errRefused // AuthTotal ran out
 	}
 	// The resource-origin configuration rides here, on the authenticated
-	// channel: the engine needs it for the Origin rule (ADR-0003 §6.2), and
-	// enrollment does not carry it (ADR-0002 implementation notes, N1).
+	// channel: the engine needs it for the Origin rule, and
+	// enrollment does not carry it.
 	// The session's place in the order is taken here, with its hello_ack,
 	// so that the newer of two sessions is the one whose handshake
 	// completed later, however long each then takes to reach attach.
@@ -367,7 +366,7 @@ func (h *Hub) authenticate(ctx context.Context, p *peer, ip string) (*engineSess
 		(*f)()
 	}
 	// The shares revoked while the machine was away go first, ahead of
-	// anything attach routes or extends (ADR-0010 §6.4, S-13): the session
+	// anything attach routes or extends: the session
 	// is not routable yet, so nothing else can be queued on it before them.
 	h.sendPendingGrantRevocations(ctx, a)
 	// The engine's version, display text only (the dashboard shows it).
@@ -384,8 +383,8 @@ func (h *Hub) authenticate(ctx context.Context, p *peer, ip string) (*engineSess
 
 // attach makes a the machine's routable session, right after its
 // hello_ack: the revocations queued while the machine had none are sent
-// first (S5), then its connections' leases are extended at once, since
-// the gap may have used most of a lease (S1). Of two sessions of the
+// first, then its connections' leases are extended at once, since
+// the gap may have used most of a lease. Of two sessions of the
 // machine, the newer is the one whose hello_ack came later (seq), not
 // the one that reaches attach later: if a newer session is already
 // attached, a is the superseded one and never becomes routable. The
@@ -416,7 +415,7 @@ func (h *Hub) attach(ctx context.Context, a *engineSession) bool {
 // supersede pings the older of a machine's two sessions and closes it with
 // 4009. An answer within the window means two live engines share the key
 // (machine.duplicate_session); a dead half-open socket answers nothing and
-// raises nothing (§7.2). It is called from a handler, which holds a
+// raises nothing. It is called from a handler, which holds a
 // serving count itself.
 func (h *Hub) supersede(ctx context.Context, older *engineSession) {
 	if older == nil || older.p.closed() {
@@ -435,7 +434,7 @@ func (h *Hub) supersede(ctx context.Context, older *engineSession) {
 
 // detach forgets a closed session. The machine's connections stay: the
 // host keeps them across control sessions, and the next session extends
-// them (S1). Only those still in their handshake end, since the handshake
+// them. Only those still in their handshake end, since the handshake
 // needs the signaling path that just closed: their browsers get
 // connection.error and their permits are revoked when the machine is back.
 func (h *Hub) detach(a *engineSession) {
@@ -489,9 +488,9 @@ func (h *Hub) serveEngine(ctx context.Context, a *engineSession) {
 	}
 }
 
-// ownConn returns the connection cid if it was assigned to a's machine
-// (ADR-0002 §9, N-24), and the socket that holds it, read under the lock
-// a restart re-homes it under (ADR-0017); anything else is dropped by the
+// ownConn returns the connection cid if it was assigned to a's machine,
+// and the socket that holds it, read under the lock
+// a restart re-homes it under; anything else is dropped by the
 // caller. An orphan's socket is gone: what is sent to it goes nowhere.
 func (h *Hub) ownConn(a *engineSession, cid string) (*conn, *browserSession) {
 	h.mu.Lock()
@@ -536,7 +535,7 @@ func (h *Hub) engineMessage(ctx context.Context, a *engineSession, v any) bool {
 			h.mu.Lock()
 			restarted := c.established && c.restarting
 			c.established = true
-			// A restart's round trip is done (ADR-0017): replaces no longer
+			// A restart's round trip is done: replaces no longer
 			// ends it.
 			c.restarting, c.replaceUntil = false, time.Time{}
 			h.mu.Unlock()

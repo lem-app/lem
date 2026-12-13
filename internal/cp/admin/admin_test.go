@@ -38,7 +38,7 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// The sign-up allowlist (ADR-0006 §7.2, R-2; ADR-0007 §3.1, A-01), driven
+// The sign-up allowlist, driven
 // through the real `lem-control admin` command against a running core.
 
 func count(t *testing.T, h *cptest.Harness, query string, args ...any) int {
@@ -102,10 +102,10 @@ func userOf(t *testing.T, b *cptest.Browser) string {
 	return id
 }
 
-// R-2 (ADR-0006 §7.2): with signup "allowlist", an identity no entry
+// With signup "allowlist", an identity no entry
 // admits is refused at every provider, and nothing is written for it: no
 // user, tenant, membership or session, only the bounded refusal event.
-func TestR2RefusedSignUpWritesNothing(t *testing.T) {
+func TestRefusedSignUpWritesNothing(t *testing.T) {
 	h := cptest.New(t, cptest.WithAllowlist)
 	refused(t, h, "idp", cptest.Alice.Subject)
 	refused(t, h, "gh", cptest.AliceGH.Login)
@@ -136,9 +136,9 @@ func TestR2RefusedSignUpWritesNothing(t *testing.T) {
 	}
 }
 
-// R-2: an allowed identity signs in, by an email entry (normalised, bound
+// An allowed identity signs in, by an email entry (normalised, bound
 // at its first match) or an (iss, sub) entry copied from a refusal.
-func TestR2AllowAdmits(t *testing.T) {
+func TestAllowAdmits(t *testing.T) {
 	h := cptest.New(t, cptest.WithAllowlist)
 	if out := h.MustAdmin("allow", "idp", "Alice@Example.TEST"); !strings.Contains(out, "allowed: idp alice@example.test") {
 		t.Fatalf("allow: %s", out)
@@ -187,10 +187,10 @@ func TestR2AllowAdmits(t *testing.T) {
 	}
 }
 
-// A-01 (ADR-0007 §4.1): entries are per provider and email entries only at
+// Entries are per provider and email entries only at
 // trusted issuers, for verified addresses; an email entry is bound to the
 // (iss, sub) of its first match by a conditional update.
-func TestA01AllowlistBinding(t *testing.T) {
+func TestAllowlistEntriesBindPerProvider(t *testing.T) {
 	t.Run("an email entry is for its provider only", func(t *testing.T) {
 		h := cptest.New(t, cptest.WithAllowlist)
 		h.MustAdmin("allow", "gh", cptest.Alice.Email)
@@ -293,11 +293,11 @@ func TestA01AllowlistBinding(t *testing.T) {
 	})
 }
 
-// R-2: `disallow` disables the account and removes its entries: the next
+// `disallow` disables the account and removes its entries: the next
 // request is unauthenticated, the server's sweep revokes the sessions and
 // tells the live side, sign-out still works, a new sign-in is refused, and
 // a fresh `allow` admits the same account again.
-func TestR2Disallow(t *testing.T) {
+func TestDisallow(t *testing.T) {
 	var heard []string
 	var mu sync.Mutex
 	h := cptest.New(t, cptest.WithAllowlist, func(su *cptest.Setup) {
@@ -334,8 +334,8 @@ func TestR2Disallow(t *testing.T) {
 		t.Fatalf("user.disabled events: %d", n)
 	}
 
-	// An email entry never brings a disallowed account back (review
-	// signup-allowlist-1, M1): it does not bind to a disabled user.
+	// An email entry never brings a disallowed account back: it does not
+	// bind to a disabled user.
 	h.MustAdmin("allow", "idp", cptest.Alice.Email)
 	refused(t, h, "idp", cptest.Alice.Subject)
 	// Only its (iss, sub) does, in the operator's command.
@@ -356,11 +356,11 @@ func TestR2Disallow(t *testing.T) {
 	}
 }
 
-// Review signup-allowlist-1, M1: `disallow` sticks. Sign-in never changes
+// `disallow` sticks. Sign-in never changes
 // a user's status, and an email entry never binds to a disabled user, so
 // no entry left over (or added later) undoes a disallow; only `allow
 // <provider> <issuer> <subject>` brings the account back.
-func TestM1DisallowSticks(t *testing.T) {
+func TestDisallowSticks(t *testing.T) {
 	for _, order := range []string{"email entry first", "(iss, sub) entry first"} {
 		t.Run("allowed both ways, disallowed by (iss, sub): "+order, func(t *testing.T) {
 			h := cptest.New(t, cptest.WithAllowlist)
@@ -424,7 +424,7 @@ func TestM1DisallowSticks(t *testing.T) {
 	})
 }
 
-// Review signup-allowlist-1, S3: an enrollment approved before `disallow`
+// An enrollment approved before `disallow`
 // cannot be confirmed after it: the approver is no longer active, so the
 // confirm is refused and no machine joins the tenant.
 func TestApprovalOfADisallowedUserCannotBeConfirmed(t *testing.T) {
@@ -448,7 +448,7 @@ func TestApprovalOfADisallowedUserCannotBeConfirmed(t *testing.T) {
 	}
 }
 
-// Review signup-allowlist-1, S2: an email entry is compared with ASCII
+// An email entry is compared with ASCII
 // letters lower-cased and nothing else folded: the Kelvin sign (U+212A),
 // which Unicode lower-cases to "k", does not match an entry for "k".
 func TestEmailNormalisationIsASCIIOnly(t *testing.T) {
@@ -516,7 +516,7 @@ func TestSignUpRefusalsAreBounded(t *testing.T) {
 	}
 }
 
-// The restore steps of ADR-0006 §9.1.
+// The restore steps.
 func TestRestoreCommands(t *testing.T) {
 	h := cptest.New(t)
 	b := h.NewBrowser()
@@ -566,7 +566,7 @@ func TestRestoreCommands(t *testing.T) {
 	}
 }
 
-// The owner's other bootstrap (ADR-0006 §15, R2.9): allow before the
+// The owner's other bootstrap: allow before the
 // server has ever run. The command creates and migrates the database, and
 // the server then opens it as its own.
 func TestAllowBeforeTheServerRuns(t *testing.T) {
@@ -634,11 +634,11 @@ func TestAdminBesideARunningServer(t *testing.T) {
 	}
 }
 
-// ADR-0006 §9.1 step 2: a restore installs a fresh permit-signing key, so
+// A restore installs a fresh permit-signing key, so
 // that whatever key the snapshot held (one withdrawn later as suspect
 // included) never signs again. new-permit-key replaces the file with a whole
 // Ed25519 key, mode 0600, keeps no copy of the old one, and the next start
-// withdraws the old key and raises every machine's epoch by 1 (L21).
+// withdraws the old key and raises every machine's epoch by 1.
 func TestNewPermitKey(t *testing.T) {
 	h := cptest.New(t)
 	b := h.NewBrowser()
@@ -693,7 +693,7 @@ func TestNewPermitKey(t *testing.T) {
 	}
 }
 
-// The drill's integrity check (ADR-0006 §9.1): ok on the server's
+// The drill's integrity check: ok on the server's
 // database; refused, and nothing created, for a database that is not there
 // (opening would make an empty one, which would pass).
 func TestCheck(t *testing.T) {

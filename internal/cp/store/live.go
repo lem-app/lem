@@ -27,7 +27,7 @@ import (
 )
 
 // Continuity is how an engine's presented continuity token compared with
-// the machine's (ADR-0002 §7.2).
+// the machine's.
 type Continuity int
 
 const (
@@ -47,7 +47,7 @@ func equalHash(a, b []byte) bool {
 
 // RotateContinuity compares the presented token's hash with the machine's
 // cur and pending, then stores nextHash as the new pending, persisted
-// before the caller sends it (ADR-0002 App. B). On a pending match, cur
+// before the caller sends it. On a pending match, cur
 // moves to the old pending first.
 func (d *DB) RotateContinuity(ctx context.Context, machineID string, presentedHash, nextHash []byte) (Continuity, error) {
 	var out Continuity
@@ -87,7 +87,7 @@ func (d *DB) AckContinuity(ctx context.Context, machineID string, pendingHash []
 // RecordHello records the machine's hello: its engine was connected at now
 // and runs engineVersion (the hello's engine_version, which the wire contract
 // checked: printable ASCII, 1 to 64 bytes). The version is display text for
-// the dashboard, never acted on (ADR-0005 implementation notes, T).
+// the dashboard, never acted on.
 func (d *DB) RecordHello(ctx context.Context, machineID, engineVersion string, now time.Time) error {
 	_, err := d.db.ExecContext(ctx, `UPDATE machines SET last_seen_at = ?, engine_version = ? WHERE id = ?`,
 		unix(now), engineVersion, machineID)
@@ -105,8 +105,8 @@ func (d *DB) RecordAt(ctx context.Context, at time.Time, e audit.Event) error {
 	return insertAudit(ctx, d.db, at, e)
 }
 
-// Inventory is the control plane's cached view of one machine (ADR-0004
-// §8). Resources and Unknown are JSON arrays, already admitted by the wire
+// Inventory is the control plane's cached view of one machine. Resources
+// and Unknown are JSON arrays, already admitted by the wire
 // contract (inventory_item and resource_ref).
 type Inventory struct {
 	MachineID string

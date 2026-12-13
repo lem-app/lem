@@ -39,7 +39,7 @@ type ConnectionRequest struct {
 
 // OperationRequest is what a browser may choose about an operation permit:
 // the resource, the action, the idempotency key and the exact request bytes
-// the engine will receive (ADR-0002 §8.2).
+// the engine will receive.
 type OperationRequest struct {
 	Resource string
 	Action   protocol.Action // terminal.create, terminal.stop, terminal.rename, app.create, app.delete, app.rename, app.discover
@@ -63,14 +63,14 @@ var (
 	opActions   = map[protocol.Action]bool{
 		protocol.ActTerminalCreate: true, protocol.ActTerminalStop: true, protocol.ActTerminalRename: true,
 		protocol.ActAppCreate: true, protocol.ActAppDelete: true, protocol.ActAppRename: true,
-		// The owner's app discovery (ADR-0004 §4.4): it grants nothing,
+		// The owner's app discovery: it grants nothing,
 		// and is minted under the same decision as app.create
 		// (MachineOperate).
 		protocol.ActAppDiscover: true,
-		// The owner's confirmation of a share (ADR-0010 §6.2): minted by
+		// The owner's confirmation of a share: minted by
 		// the control plane itself after a fresh re-authentication (the
 		// confirm's, or the email invitation's whose acceptance gives
-		// access under the session that made it, §18), never from a
+		// access under the session that made it), never from a
 		// document a page sent (live.grantShare).
 		protocol.ActShareGrant: true,
 	}
@@ -128,8 +128,8 @@ func (s *FileSigner) IssueConnection(ctx context.Context, p auth.Principal, t au
 		ExpiresAt: now.Add(protocol.ConnPermitLifetime)}, nil
 }
 
-// IssueGuestConnection implements Service: a guest permit (ADR-0010
-// §6.2), pv 2, for a ShareConnect decision. sub and sid are the grantee's,
+// IssueGuestConnection implements Service: a guest permit, pv 2, for a
+// ShareConnect decision. sub and sid are the grantee's,
 // ten is the machine's tenant (the owner's), grt the share, and act one of
 // the share's role's actions on exactly the share's resource. Every other
 // claim follows the owner's permit.
@@ -147,7 +147,7 @@ func (s *FileSigner) IssueGuestConnection(ctx context.Context, p auth.Principal,
 		return Issued{}, ErrNotAllowed
 	case req.Action != protocol.ActTerminalView && req.Action != protocol.ActTerminalAttach &&
 		req.Action != protocol.ActAppOpen:
-		// app.open is Can use's (ADR-0013): RoleAllows ties it to
+		// app.open is Can use's: RoleAllows ties it to
 		// app.user, which the store keeps to app shares.
 		return Issued{}, ErrNotAllowed
 	}
@@ -191,7 +191,7 @@ func (s *FileSigner) IssueOperation(ctx context.Context, p auth.Principal, t aut
 	if !opActions[req.Action] || len(req.Request) == 0 || len(req.Request) > protocol.MaxOperationRequestBytes {
 		return Issued{}, ErrNotAllowed
 	}
-	// *.create and app.discover target this machine (§8.2); protocol
+	// *.create and app.discover target this machine; protocol
 	// checks the rest of the grammar.
 	if (req.Action == protocol.ActTerminalCreate || req.Action == protocol.ActAppCreate ||
 		req.Action == protocol.ActAppDiscover) && req.Resource != t.Machine.ID {

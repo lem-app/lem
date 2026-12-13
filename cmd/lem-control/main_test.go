@@ -42,7 +42,7 @@ func TestRefusesToStartWithoutConfiguration(t *testing.T) {
 	}
 }
 
-// R-2 (ADR-0006 §7.2): a configuration without signup refuses startup.
+// A configuration without signup refuses startup.
 func TestRefusesToStartWithoutSignUp(t *testing.T) {
 	dir := t.TempDir()
 	cfg := filepath.Join(dir, "cp.json")
@@ -60,9 +60,8 @@ func TestRefusesToStartWithoutSignUp(t *testing.T) {
 }
 
 // With a configuration it serves the core, and nothing of the retired
-// upstream surface (ADR-0001 defect 2: no unauthenticated device
-// registration; no /status, /install, /setup, /firmware, pairing, plugins
-// or single-page app).
+// upstream surface (no unauthenticated device registration; no /status,
+// /install, /setup, /firmware, pairing, plugins or single-page app).
 func TestServesTheCoreOnly(t *testing.T) {
 	dir := t.TempDir()
 	cfg := filepath.Join(dir, "cp.json")

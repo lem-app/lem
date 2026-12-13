@@ -24,7 +24,7 @@ import (
 	"github.com/lem-app/lem/internal/cp/audit"
 )
 
-// The sign-up allowlist (ADR-0006 §7.2, R-2; ADR-0007 §3.1) and the other
+// The sign-up allowlist and the other
 // writes of `lem-control admin`. The commands run beside the server, in
 // another process, against the same file: every write here is one
 // immediate transaction, so they queue behind the server's (busy_timeout).
@@ -55,9 +55,8 @@ func NormalEmail(s string) string {
 }
 
 // bindEmailSQL binds an email entry to the first identity it matches. The
-// condition on subject makes two concurrent first sign-ins bind it once
-// (ADR-0007 §3.1, A-01). A variable so that A-01's planted defect can drop
-// it in a test build.
+// condition on subject makes two concurrent first sign-ins bind it
+// once. A variable so that a planted defect can drop it in a test build.
 var bindEmailSQL = `UPDATE allowlist SET subject = ?, bound_at = ?
 	WHERE issuer = ? AND email = ? AND subject IS NULL RETURNING id`
 
@@ -79,7 +78,7 @@ func admit(ctx context.Context, tx *sql.Tx, id Identity, adm Admission, now time
 		return "", false, nil
 	}
 	// Never to a disabled user: a disallowed account comes back only by its
-	// (iss, sub), in `admin allow` (review signup-allowlist-1, M1). Otherwise
+	// (iss, sub), in `admin allow`. Otherwise
 	// an entry left over, or one meant for someone else whose address the
 	// account takes, would undo the disallow and hand it the entry.
 	var disabled bool
@@ -138,8 +137,8 @@ func scanAllow(row rowScanner) (AllowEntry, error) {
 // same (issuer, subject) (an email entry bound to it included), nothing
 // changes and that entry is returned with added false. An (issuer,
 // subject) entry also re-enables that identity's user if `disallow`
-// disabled it (enabled): the only way a disallowed account comes back
-// (review signup-allowlist-1, M1). An email entry never re-enables.
+// disabled it (enabled): the only way a disallowed account comes back.
+// An email entry never re-enables.
 func (d *DB) AddAllowEntry(ctx context.Context, e AllowEntry, now time.Time) (got AllowEntry, added, enabled bool, err error) {
 	if (e.Email == "") == (e.Subject == "") || e.Issuer == "" || e.ID == "" {
 		return AllowEntry{}, false, false, errors.New("store: an entry has an issuer and either an email or a subject")
@@ -197,7 +196,7 @@ type Disallowed struct {
 }
 
 // RemoveAllow removes the entries for an identity and disables its user,
-// in one transaction (`admin disallow`, ADR-0006 §7.2). The identity is
+// in one transaction (`admin disallow`). The identity is
 // (issuer, subject), or the identity the email entry (issuer, email) was
 // bound to; an email entry not yet bound only goes. A user with no entry
 // (signed up while sign-up was open) is disabled all the same. The
@@ -335,7 +334,7 @@ var trimRefusalsSQL = `DELETE FROM audit_events WHERE type = 'signup.refused' AN
 // RecordSignUpRefused records a refused sign-up (e's type must be
 // audit.SignUpRefused) and deletes all but the newest keep of them, in one
 // transaction: any account at a provider can cause one, so they cannot grow
-// the table without bound (ADR-0006 §7.2).
+// the table without bound.
 func (d *DB) RecordSignUpRefused(ctx context.Context, e audit.Event, keep int) error {
 	if e.Type != audit.SignUpRefused || keep < 1 {
 		return errors.New("store: RecordSignUpRefused records signup.refused events, keeping at least one")
@@ -351,7 +350,7 @@ func (d *DB) RecordSignUpRefused(ctx context.Context, e audit.Event, keep int) e
 
 // RevokeAllSessions revokes every unrevoked session, each with its audit
 // event e, in one transaction, and returns how many (`admin revoke-sessions
-// --all`, a restore step, ADR-0006 §9.1).
+// --all`, a restore step).
 func (d *DB) RevokeAllSessions(ctx context.Context, now time.Time, e audit.Event) (int, error) {
 	n := 0
 	err := d.tx(ctx, func(tx *sql.Tx) error {
@@ -390,7 +389,7 @@ func (d *DB) RevokeAllSessions(ctx context.Context, now time.Time, e audit.Event
 
 // RaiseEpochs raises every machine's policy epoch by by, one audit event
 // each, in one transaction, and returns how many machines (`admin
-// raise-epochs`, a restore step: ADR-0006 §9.1).
+// raise-epochs`, a restore step).
 func (d *DB) RaiseEpochs(ctx context.Context, by int64, now time.Time) (int, error) {
 	if by < 1 {
 		return 0, errors.New("store: epochs rise by at least 1")

@@ -165,7 +165,7 @@ func (e *env) views(t *testing.T) int {
 	return n
 }
 
-// SECURE: the loopback door (ADR-0012 §2.3), each rule alone: a request
+// SECURE: the loopback door, each rule alone: a request
 // that is right in every way but one is refused, before anything is read
 // or audited.
 func TestDoor(t *testing.T) {
@@ -376,17 +376,15 @@ func (e *env) crawl(t *testing.T) map[string]string {
 	return out
 }
 
-// SECURE: no response carries a secret, in any encoding (docs/design/
-// admin.md §8): session, enrollment and continuity hashes, codes,
-// challenges, keys, the PKCE verifier, relay handles, the TURN and client
-// secrets, workspace tabs, resource names. No response carries a person's
-// address. A user's email appears beside that user's id (the operator's
-// decisions of 2026-12-06: the Users list, then every list and page that
-// shows a user id), in the field named for it, and in one revealed allowlist
-// row; an invited person's address only in its revealed row. A machine's
-// name appears beside that machine's id, likewise; its names at an event
-// only on the User and Machine pages. Names appear on the User page of
-// their own user only.
+// SECURE: no response carries a secret, in any encoding: session, enrollment
+// and continuity hashes, codes, challenges, keys, the PKCE verifier, relay
+// handles, the TURN and client secrets, workspace tabs, resource names. No
+// response carries a person's address. A user's email appears beside that
+// user's id (the Users list, then every list and page that shows a user id),
+// in the field named for it, and in one revealed allowlist row; an invited
+// person's address only in its revealed row. A machine's name appears beside
+// that machine's id, likewise; its names at an event only on the User and
+// Machine pages. Names appear on the User page of their own user only.
 func TestNoSecretsOrPersonalData(t *testing.T) {
 	e := newEnv(t, nil, "")
 	bodies := e.crawl(t)
@@ -570,8 +568,8 @@ func leaks(e *env, bodies map[string]string) []string {
 	return out
 }
 
-// The Users list shows each user's email beside the id (the operator's
-// decision of 2026-12-06), and its email search matches a part of an
+// The Users list shows each user's email beside the id, and its email
+// search matches a part of an
 // address, case-insensitively.
 func TestUsersListShowsEmails(t *testing.T) {
 	e := newEnv(t, nil, "")
@@ -687,8 +685,8 @@ func TestPersonalDataCheckCatchesAPlant(t *testing.T) {
 }
 
 // Wherever a list or page shows a user's or a machine's id, the user's
-// email or the machine's name is beside it (the operator's decisions of
-// 2026-12-06). The Machines list's search matches a part of a machine's
+// email or the machine's name is beside it. The Machines list's search
+// matches a part of a machine's
 // name or of its owner's email, case-insensitively, and is audited as its
 // own view, without what was searched for.
 func TestEmailsAndNamesBesideIDs(t *testing.T) {
@@ -931,7 +929,7 @@ func TestNamesShownPrintable(t *testing.T) {
 }
 
 // SECURE: every read of account data is audited as admin.viewed, with its
-// subject and without an actor or address (ADR-0012 §6); the same view of
+// subject and without an actor or address; the same view of
 // the same subject once per ViewWindow; the audit log hides these by
 // default, so reading it does not fill it.
 func TestViewsAudited(t *testing.T) {
@@ -984,7 +982,7 @@ func TestViewsAudited(t *testing.T) {
 		}
 	}
 	// Each report revealed is its own record, even of the same user's
-	// reports within the window (review L1).
+	// reports within the window.
 	if _, err := e.db.SQL().Exec(`INSERT INTO reports (id, created_at, subject_user_id, reason, text) VALUES
 		('02SEEDREPORT00000000000000', 1, ?, 'other', 'seed-report-second')`, e.seed.Users[0]); err != nil {
 		t.Fatal(err)
@@ -1072,7 +1070,7 @@ func TestHostileIdentifiersGiveNoCommand(t *testing.T) {
 }
 
 // SECURE: the handler serves GET and HEAD only, whatever the door lets
-// through: it is read-only by its routes too (ADR-0012 §3).
+// through: it is read-only by its routes too.
 func TestHandlerIsReadOnly(t *testing.T) {
 	e := newEnv(t, nil, "")
 	before := e.views(t)
@@ -1094,7 +1092,7 @@ func TestHandlerIsReadOnly(t *testing.T) {
 	}
 }
 
-// Every list is bounded (ADR-0012 §5) and every parameter checked.
+// Every list is bounded and every parameter checked.
 func TestBoundsAndParameters(t *testing.T) {
 	e := newEnv(t, nil, "")
 	u := e.get(t, "/admin/api/v1/users?limit=100000&offset=999999999")
@@ -1263,7 +1261,7 @@ func TestUI(t *testing.T) {
 }
 
 // SECURE: the socket is the listener (no TCP), mode 0660: its owner and
-// group only (ADR-0012 §2.1). A stale socket is replaced; anything else
+// group only. A stale socket is replaced; anything else
 // at the path is an error, never removed.
 func TestListen(t *testing.T) {
 	dir, err := os.MkdirTemp("", "lemadm")

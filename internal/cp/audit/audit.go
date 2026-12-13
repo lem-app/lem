@@ -38,35 +38,34 @@ import (
 // Type is an audit event type.
 type Type string
 
-// The events ADR-0002 and ADR-0003 call for. Types the next task emits
-// (control channel, connections) are listed so the set stays closed.
+// Every event type, listed so the set stays closed.
 const (
 	UserCreated          Type = "user.created"
 	SignInSucceeded      Type = "session.created"
 	SignInFailed         Type = "session.sign_in_failed"
 	StepUpSucceeded      Type = "session.step_up"
 	StepUpFailed         Type = "session.step_up_failed"
-	SessionRevoked       Type = "session.revoked" // sign-out (ADR-0002 §10)
+	SessionRevoked       Type = "session.revoked" // sign-out
 	EnrollmentStarted    Type = "enrollment.started"
 	EnrollmentApproved   Type = "enrollment.approved"
-	EnrollmentDenied     Type = "enrollment.denied" // the engine's reject: notifies the approver (§6)
+	EnrollmentDenied     Type = "enrollment.denied" // the engine's reject: notifies the approver
 	EnrollmentCodeLocked Type = "enrollment.user_code_locked"
 	EnrollmentCodeFlood  Type = "enrollment.user_code_flood" // global wrong-code limit passed: alert, slowdown
 	EnrollmentStartFlood Type = "enrollment.start_flood"     // global start limit passed: alert, slowdown
 	EnrollmentBadConfirm Type = "enrollment.confirm_refused"
 	MachineEnrolled      Type = "machine.enrolled"
-	MachineKeyReplaced   Type = "machine.key_replaced" // "authorised by NAME, not by the old key" (§11)
+	MachineKeyReplaced   Type = "machine.key_replaced" // "authorised by NAME, not by the old key"
 	MachineRevoked       Type = "machine.revoked"
 	MachineRenamed       Type = "machine.renamed"           // Alias the new name, PreviousAlias the old
-	MachineCloneAlert    Type = "machine.clone_or_rollback" // §7.2
-	MachineDuplicate     Type = "machine.duplicate_session" // §7.2
-	MachineAuthFailed    Type = "machine.auth_failed"       // §7.1
+	MachineCloneAlert    Type = "machine.clone_or_rollback" // an alert only: the machine is never suspended
+	MachineDuplicate     Type = "machine.duplicate_session"
+	MachineAuthFailed    Type = "machine.auth_failed"
 	SigningKeyActivated  Type = "signing_key.activated"
-	SigningKeyWithdrawn  Type = "signing_key.withdrawn"   // §11: epoch raised on every machine
-	PermitRejectedByHost Type = "permit.rejected_by_host" // §8.3 reason codes
-	ConnectionClientErr  Type = "connection.client_error" // §9
+	SigningKeyWithdrawn  Type = "signing_key.withdrawn"   // epoch raised on every machine
+	PermitRejectedByHost Type = "permit.rejected_by_host" // Reason: the host's reason code
+	ConnectionClientErr  Type = "connection.client_error"
 
-	// The sign-up allowlist and the operator's commands (ADR-0006 §7.2, R-2).
+	// The sign-up allowlist and the operator's commands.
 	// Entries are named by Entry; an email never reaches the audit table.
 	AllowlistAdded   Type = "allowlist.added"      // `admin allow`; Reason "email" or "subject"
 	AllowlistRemoved Type = "allowlist.removed"    // `admin disallow`
@@ -76,36 +75,35 @@ const (
 	UserEnabled      Type = "user.enabled"         // a disabled user matched by an entry again
 	EpochRaised      Type = "machine.epoch_raised" // `admin raise-epochs`, one per machine
 
-	NoticesAcknowledged Type = "user.notices_acknowledged" // the machine-notices banner dismissed (ADR-0007 §3.4)
+	NoticesAcknowledged Type = "user.notices_acknowledged" // the machine-notices banner dismissed
 
-	// ADR-0010 §8.5's vocabulary, the part ADR-0011 §20 step 1 records.
 	// The user whose limits changed is ActorID, as for user.disabled; the
 	// Reason is what was set, as code formatted it: "<key>=<value>" for an
 	// override ("relay=20GB"), "<key>.cleared" when one is removed,
 	// "plan=<plan>" for a plan. The operator's note stays in the row.
-	EntitlementSet Type = "entitlement.set" // `admin entitle` (ADR-0011 §10.3)
+	EntitlementSet Type = "entitlement.set" // `admin entitle`
 	// A report stored: its reporter, if a user, is ActorID; its category
 	// the Reason. Its text never reaches the audit table.
-	ReportReceived Type = "report.received" // ADR-0010 §9, ADR-0011 §12.3
+	ReportReceived Type = "report.received"
 	// The operator placed or lifted a legal hold on a report (`admin
-	// hold-report`, ADR-0011 §12.5), in the transaction that changes it:
+	// hold-report`), in the transaction that changes it:
 	// Reason "on=<report id>" or "off=<report id>". No actor: the operator
 	// is not a Lem user.
 	ReportHeld Type = "report.held"
-	// The operator read account data on the admin dashboard (ADR-0012,
-	// docs/design/admin.md §7): Reason is the view, the subject is in its
+	// The operator read account data on the admin dashboard: Reason is
+	// the view, the subject is in its
 	// usual column (a user's tenant, a machine, an enrollment, an entry).
 	// No actor: the operator is not a Lem user.
 	AdminViewed Type = "admin.viewed"
 
-	// ADR-0010 §8.5: a share's lifecycle, one event per state change, in
+	// A share's lifecycle, one event per state change, in
 	// the transaction that makes it (internal/cp/store). Each names the
 	// grant (GrantID), its resource (ResourceID), its machine and the
 	// owner's tenant, and the grantee (GranteeID) once there is one. The
 	// actor is whoever acted (the owner, the grantee or invitee), none for
 	// what the control plane did on its own (expiry, a machine removed).
 	// Reason is the role for invited and granted ("<role>.on_accept" for a
-	// grant given on an email invitation's acceptance, ADR-0010 §18, with
+	// grant given on an email invitation's acceptance, with
 	// the owner as actor and the inviting session), the end reason for
 	// ended (resource_gone, machine_removed, lost_on_machine, ...), the
 	// state reached for expired (invite_expired, expired), and why for a
@@ -119,9 +117,9 @@ const (
 	ShareLeft      Type = "share.left"
 	ShareExpired   Type = "share.expired"
 	ShareEnded     Type = "share.ended"
-	// An active share changed without changing who may use what (ADR-0013
-	// §9.3): Reason "repin", the owner's Continue sharing of a held app
-	// share, with the owner as actor.
+	// An active share changed without changing who may use what: Reason
+	// "repin", the owner's Continue sharing of a held app share, with the
+	// owner as actor.
 	ShareUpdated Type = "share.updated"
 	// A grantee's connection under a share: the grantee is the actor.
 	ShareConnected Type = "share.connected"
@@ -132,7 +130,7 @@ const (
 	// the count in the window so far, "not_found=1",
 	// "invitation_mismatch=10".
 	ShareInvitationRefused Type = "share.invitation_refused"
-	// A resource opened in its own tab (ADR-0014 §14): one per successful
+	// A resource opened in its own tab: one per successful
 	// exchange, with the user as actor, the parent session, machine,
 	// resource, the share (GrantID) for a guest, and the network.
 	TabOpened Type = "tab.opened"
@@ -143,7 +141,7 @@ const (
 )
 
 // MaxSignUpRefusals is how many signup.refused events the store keeps: any
-// account at a provider can cause one, so the oldest go (ADR-0006 §7.2).
+// account at a provider can cause one, so the oldest go.
 const MaxSignUpRefusals = 1000
 
 var known = map[Type]bool{

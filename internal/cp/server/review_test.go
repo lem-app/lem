@@ -48,9 +48,8 @@ func auditCount(t *testing.T, h *cptest.Harness, typ audit.Type) int {
 	return len(evs)
 }
 
-// R1, the reviewer's demonstration: one user rotating sessions cannot lock
-// approval for everyone.
-func TestR1GlobalCodeLockoutBySessionRotation(t *testing.T) {
+// One user rotating sessions cannot lock approval for everyone.
+func TestGlobalCodeLockoutBySessionRotation(t *testing.T) {
 	h := cptest.New(t)
 	victim, vt, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
 	s := h.NewEngine("192.0.2.40").Start()
@@ -65,8 +64,8 @@ func TestR1GlobalCodeLockoutBySessionRotation(t *testing.T) {
 	}
 }
 
-// R1: the wrong-code count is per user, so a new session does not reset it.
-func TestR1CodeFailuresArePerUser(t *testing.T) {
+// The wrong-code count is per user, so a new session does not reset it.
+func TestCodeFailuresArePerUser(t *testing.T) {
 	h := cptest.New(t)
 	b, _, _ := signedIn(t, h, "idp", cptest.Bob.Subject)
 	for i := 0; i < enroll.CodeFailuresPerUser; i++ {
@@ -79,9 +78,9 @@ func TestR1CodeFailuresArePerUser(t *testing.T) {
 	}
 }
 
-// R1: past the global wrong-code count, the CP alerts once and slows
+// Past the global wrong-code count, the CP alerts once and slows
 // lookups down, and a correct code still works.
-func TestR1GlobalCodeLimitAlertsAndSlows(t *testing.T) {
+func TestGlobalCodeLimitAlertsAndSlows(t *testing.T) {
 	var slowed atomic.Int64
 	l := enroll.DefaultLimits
 	l.CodeFailuresGlobal = 20
@@ -111,8 +110,8 @@ func TestR1GlobalCodeLimitAlertsAndSlows(t *testing.T) {
 	}
 }
 
-// R2, the reviewer's demonstration: many /64s cannot refuse an honest start.
-func TestR2GlobalStartLockoutFromManyNets(t *testing.T) {
+// Many /64s cannot refuse an honest start.
+func TestGlobalStartLockoutFromManyNets(t *testing.T) {
 	h := cptest.New(t)
 	for n := 0; n < enroll.StartsGlobalPerHour/enroll.StartsPerNetPerHour; n++ {
 		for i := 0; i < enroll.StartsPerNetPerHour; i++ {
@@ -131,9 +130,9 @@ func TestR2GlobalStartLockoutFromManyNets(t *testing.T) {
 	}
 }
 
-// R2: the global start count takes well-formed starts only, alerts once
+// The global start count takes well-formed starts only, alerts once
 // and slows, never refuses.
-func TestR2GlobalStartLimitAlertsAndSlows(t *testing.T) {
+func TestGlobalStartLimitAlertsAndSlows(t *testing.T) {
 	var slowed atomic.Int64
 	l := enroll.DefaultLimits
 	l.StartsGlobal = 5
@@ -157,9 +156,9 @@ func TestR2GlobalStartLimitAlertsAndSlows(t *testing.T) {
 	}
 }
 
-// R4: a WebSocket upgrade on a cookie route needs the exact Origin, even as
+// A WebSocket upgrade on a cookie route needs the exact Origin, even as
 // a GET and without Fetch Metadata.
-func TestR4UpgradeNeedsOrigin(t *testing.T) {
+func TestUpgradeNeedsOrigin(t *testing.T) {
 	h := cptest.New(t)
 	b, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
 	upgrade := http.Header{"Upgrade": {"websocket"}, "Connection": {"Upgrade"}}
@@ -182,7 +181,7 @@ func TestR4UpgradeNeedsOrigin(t *testing.T) {
 	}
 }
 
-// R6: X-Real-IP is ignored unless the operator trusts the proxy.
+// X-Real-IP is ignored unless the operator trusts the proxy.
 func TestProxyHeaderIgnoredByDefault(t *testing.T) {
 	h := cptest.New(t, func(s *cptest.Setup) { s.Config.TrustProxyHeaders = false })
 	for i := 0; i < enroll.StartsPerNetPerHour; i++ {
@@ -193,7 +192,7 @@ func TestProxyHeaderIgnoredByDefault(t *testing.T) {
 	}
 }
 
-// R6: the hint grammar at start (the wire contract's hints).
+// The hint grammar at start (the wire contract's hints).
 func TestHintGrammar(t *testing.T) {
 	h := cptest.New(t)
 	for i, hints := range []map[string]string{
@@ -209,7 +208,7 @@ func TestHintGrammar(t *testing.T) {
 	}
 }
 
-// R6: aliases a user types are validated strictly (the contract's label).
+// Aliases a user types are validated strictly (the contract's label).
 func TestAliasRule(t *testing.T) {
 	h := cptest.New(t)
 	b, tenant, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
@@ -224,7 +223,7 @@ func TestAliasRule(t *testing.T) {
 	}
 }
 
-// R6: confirm re-checks that the machine being replaced is still active in
+// Confirm re-checks that the machine being replaced is still active in
 // the tenant; and the engine is shown the alias the machine keeps.
 func TestReplacementRecheckedAtConfirm(t *testing.T) {
 	h := cptest.New(t)

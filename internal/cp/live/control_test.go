@@ -46,7 +46,7 @@ func challenge(t *testing.T, w *world) (*cptest.Socket, *wire.AuthChallenge) {
 	return s, cptest.Expect[wire.AuthChallenge](t, s, wait)
 }
 
-// N-14: a replayed or stale challenge, an unknown machine, another key and
+// A replayed or stale challenge, an unknown machine, another key and
 // a wrong key version are each 4001; a revoked machine with a valid
 // signature is 4010.
 func TestAuthenticationFailures(t *testing.T) {
@@ -126,7 +126,7 @@ func TestAuthenticationFailures(t *testing.T) {
 	})
 }
 
-// §7.2 continuity: a mismatch is accepted and alerted; an engine that
+// Continuity: a mismatch is accepted and alerted; an engine that
 // persisted the token but whose ack was lost reconnects with it and raises
 // nothing (the misfire test); a session that never acks is closed and was
 // never routable.
@@ -166,7 +166,7 @@ func TestContinuity(t *testing.T) {
 	}
 }
 
-// §7.2: two live engines with one key, both answering pings, raise
+// Two live engines with one key, both answering pings, raise
 // machine.duplicate_session and the older is closed 4009; a half-open old
 // socket raises nothing.
 func TestDuplicateSessions(t *testing.T) {
@@ -207,7 +207,7 @@ func TestDuplicateSessions(t *testing.T) {
 	})
 }
 
-// §7.2: which session is the newer is the order of the handshakes, not
+// Which session is the newer is the order of the handshakes, not
 // the order in which they reach attach. The earlier session is held
 // between its hello_ack and its attach (as a slow database write would
 // hold it) while a later one completes; the later one must be kept, the
@@ -281,7 +281,7 @@ func engineVersion(t *testing.T, w *world) string {
 }
 
 // Oversized, unknown, wrong-version and out-of-place messages close the
-// session with 4002 (ADR-0004 §9).
+// session with 4002.
 func TestProtocolViolations(t *testing.T) {
 	cases := map[string]func(w *world, s *cptest.Socket){
 		"oversized": func(w *world, s *cptest.Socket) {
@@ -327,9 +327,8 @@ func TestProtocolViolations(t *testing.T) {
 	})
 }
 
-// ADR-0001 defect 2 and review 1's "ten unanswered offers lock a listener
-// out": unauthenticated sockets cannot evict, block or impersonate an
-// enrolled machine's session.
+// Unauthenticated sockets cannot evict, block or impersonate an enrolled
+// machine's session.
 func TestUnauthenticatedSocketsCannotEvict(t *testing.T) {
 	w := enrolled(t)
 	ctl := w.m.Connect(t, w.h)

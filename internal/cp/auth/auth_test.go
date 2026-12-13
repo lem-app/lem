@@ -105,9 +105,9 @@ func TestSessionCookieAttributes(t *testing.T) {
 	}
 }
 
-// N-01: with the OIDC library replaced by a stub that accepts any token,
+// With the OIDC library replaced by a stub that accepts any token,
 // Lem's own claim checks refuse each defect on their own.
-func TestN01LemClaimChecksWithPermissiveVerifier(t *testing.T) {
+func TestLemClaimChecksWithPermissiveVerifier(t *testing.T) {
 	cases := map[string]func(h, c map[string]any){
 		"no exp":                func(_, c map[string]any) { delete(c, "exp") },
 		"exp as string":         func(_, c map[string]any) { c["exp"] = "1900000000" },
@@ -170,9 +170,9 @@ func TestLibraryRefusesBadSignature(t *testing.T) {
 	}
 }
 
-// N-02: state is bound to the preauth cookie and single use; the RFC 9207
+// State is bound to the preauth cookie and single use; the RFC 9207
 // iss parameter must match, and is required when advertised.
-func TestN02StateBindingAndIssParameter(t *testing.T) {
+func TestStateBindingAndIssParameter(t *testing.T) {
 	t.Run("reused state", func(t *testing.T) {
 		h := cptest.New(t)
 		b := h.NewBrowser()
@@ -247,9 +247,9 @@ func TestN02StateBindingAndIssParameter(t *testing.T) {
 	})
 }
 
-// N-03: a sign-in always issues a new session cookie, and the session it
+// A sign-in always issues a new session cookie, and the session it
 // replaces stops working.
-func TestN03FreshSessionOnLogin(t *testing.T) {
+func TestFreshSessionOnLogin(t *testing.T) {
 	h := cptest.New(t)
 	b := h.NewBrowser()
 	planted := "attacker-chosen-value"
@@ -264,7 +264,7 @@ func TestN03FreshSessionOnLogin(t *testing.T) {
 	if second == first {
 		t.Fatal("session cookie after the second login equals the one before")
 	}
-	// The same user's earlier session is not revoked (R5: a sign-in any
+	// The same user's earlier session is not revoked (a sign-in any
 	// site can trigger must not end the user's connections)...
 	old := h.NewBrowser()
 	old.Jar[auth.SessionCookie] = first
@@ -284,7 +284,7 @@ func TestN03FreshSessionOnLogin(t *testing.T) {
 	}
 }
 
-// R5: a sign-in or step-up starts only from this origin's own navigation.
+// A sign-in or step-up starts only from this origin's own navigation.
 func TestSignInStartsOnlyFromThisOrigin(t *testing.T) {
 	h := cptest.New(t)
 	b := h.NewBrowser()
@@ -329,8 +329,8 @@ func TestSignInStartsOnlyFromThisOrigin(t *testing.T) {
 	}
 }
 
-// N-31: return_to accepts only a local path.
-func TestN31ReturnTo(t *testing.T) {
+// return_to accepts only a local path.
+func TestReturnToIsLocalOnly(t *testing.T) {
 	for _, v := range []string{
 		"//evil", "/\\evil", "https://evil", "%2F%2Fevil", "/%2F/evil", "/%5Cevil",
 		"%2f%2fevil", "https:%2F%2Fevil", "/\t/evil", "evil", "", "/ /evil", "///evil",

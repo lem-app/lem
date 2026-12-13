@@ -25,7 +25,7 @@ import (
 
 // hello_ack.server_time is stamped when hello_ack is sent, not when the
 // socket opened or authentication finished: the engine anchors CP time on
-// it (ADR-0002 §7.3), and the 30 s handshake deadline bounds the trip.
+// it, and the 30 s handshake deadline bounds the trip.
 func TestServerTimeAtHelloAck(t *testing.T) {
 	w := enrolled(t)
 	s, ch := challenge(t, w)

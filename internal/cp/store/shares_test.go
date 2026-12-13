@@ -158,7 +158,7 @@ func TestShareLifecycle(t *testing.T) {
 	if _, err := w.db.Activate(ctx, s.ID, owner, a.Terms(), w.now, w.now, store.Unlimited, store.From{}); !errors.Is(err, store.ErrBadShare) {
 		t.Fatalf("not_after at the grant: %v", err)
 	}
-	// SECURE: the terms the owner saw must be the share's (M1): another
+	// SECURE: the terms the owner saw must be the share's: another
 	// grantee, role or lifetime is a conflict, and nothing changes.
 	for name, terms := range map[string]store.ShareTerms{
 		"another grantee":  {GranteeUserID: carol, Role: a.Role, Lifetime: a.Lifetime},
@@ -767,7 +767,7 @@ func TestShareLists(t *testing.T) {
 		return m
 	}
 	// One owner's invitations take at most MaxInvitationsPerOwner of the
-	// slots (L6), the newest; the total counts them all.
+	// slots, the newest; the total counts them all.
 	got, total, err := w.db.ListGranteeShares(ctx, bob, "Bob@example.com", w.now)
 	if err != nil || len(got) != 2+store.MaxInvitationsPerOwner || total != int64(len(invs)) {
 		t.Fatalf("shared with bob: %d of %d %v", len(got), total, err)

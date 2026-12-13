@@ -13,20 +13,19 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Package auth is sign-in and sessions (ADR-0002 §4, ADR-0003 §9.4):
+// Package auth is sign-in and sessions:
 // OIDC Authorization Code with PKCE, state and nonce, the CP as a
 // confidential client; a server-side session behind a __Host- cookie;
 // idle and absolute lifetimes; step-up re-authentication, whose freshness
-// is the time of Lem's own last callback for the session (ADR-0007 §3.3);
+// is the time of Lem's own last callback for the session;
 // sign-out that revokes the session server-side before anything else.
 //
 // Libraries: golang.org/x/oauth2 (BSD-3-Clause) for the authorization
 // request, PKCE and the code exchange, and github.com/coreos/go-oidc/v3
 // (Apache-2.0) for discovery, the provider's keys and id_token signature,
-// issuer, audience and expiry checks. Both are the ADR's choice, widely
-// used and maintained; Apache-2.0 is permissive and compatible with the
-// AGPL. Lem runs its own claim checks on top (idtoken.go), so a library
-// default never decides alone.
+// issuer, audience and expiry checks. Both are widely used and maintained;
+// Apache-2.0 is permissive and compatible with the AGPL. Lem runs its own
+// claim checks on top (idtoken.go), so a library default never decides alone.
 package auth
 
 import (
@@ -55,7 +54,7 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// Cookie names (ADR-0002 §4). The __Host- prefix makes the browser refuse
+// Cookie names. The __Host- prefix makes the browser refuse
 // them unless Secure, Path=/ and host-only.
 const (
 	SessionCookie = "__Host-lem_session"
@@ -66,13 +65,13 @@ const (
 const (
 	// StepUpMaxAge is the default re-authentication window: how recent the
 	// session's last successful callback (its sign-in or a later step-up)
-	// must be to approve or replace a machine (ADR-0007 §3.3, Q3). The
+	// must be to approve or replace a machine. The
 	// configuration may shorten it (config.ReauthWindow).
 	StepUpMaxAge = config.DefaultReauthWindow
-	// LoginAttemptLifetime is the preauth row's lifetime (§4).
+	// LoginAttemptLifetime is the preauth row's lifetime.
 	LoginAttemptLifetime = 10 * time.Minute
 	// MaxLoginAttemptsPerNet caps live preauth rows per IPv4 address or
-	// IPv6 /64 (§4 "capped per IP"; the number is this implementation's).
+	// IPv6 /64.
 	MaxLoginAttemptsPerNet = 20
 	// touchEvery throttles the idle-expiry write.
 	touchEvery = time.Minute
@@ -84,7 +83,7 @@ const (
 // Only Authenticate makes a Principal that is Authenticated: the proof
 // field is unexported and records the user, tenant and sid it was made
 // for, so a Principal built from request input, or one whose fields were
-// changed afterwards, authorises nothing (control-core review 2, I2).
+// changed afterwards, authorises nothing.
 type Principal struct {
 	User    store.User
 	Tenant  store.Tenant
@@ -112,7 +111,7 @@ type SessionAuthenticator interface {
 }
 
 // RevocationListener hears about revoked sessions, to send
-// policy.revoke{permit_ids} for that session's connections (ADR-0002 §10).
+// policy.revoke{permit_ids} for that session's connections.
 // It is called after the revocation is committed.
 type RevocationListener func(ctx context.Context, s store.Session)
 
@@ -148,7 +147,7 @@ type Service struct {
 	providers map[string]*provider
 
 	// libVerify is the OIDC library's id_token check (signature, iss, aud,
-	// exp). A variable so that N-01 can swap in a permissive stub and show
+	// exp). A variable so that a test can swap in a permissive stub and show
 	// that Lem's own checks refuse each bad token by themselves.
 	libVerify func(ctx context.Context, p *provider, raw string) error
 }
@@ -310,7 +309,7 @@ func (s *Service) Authenticate(r *http.Request) (Principal, error) {
 // authenticated by it: it is for the control plane carrying out what
 // that session asked for earlier and recorded, and only that. Its one
 // caller is an email invitation's acceptance, which gives access under
-// the owner's session that made the invitation (ADR-0010 §18). It never
+// the owner's session that made the invitation. It never
 // touches the session (a later request of the owner's does).
 func (s *Service) SessionPrincipal(ctx context.Context, sid, user string) (Principal, error) {
 	if sid == "" || user == "" {
@@ -341,7 +340,7 @@ func (s *Service) SessionPrincipal(ctx context.Context, sid, user string) (Princ
 }
 
 // StepUpFresh reports whether the session's last successful callback, its
-// sign-in or a later step-up, was within StepUpMaxAge (ADR-0007 §3.3). The
+// sign-in or a later step-up, was within StepUpMaxAge. The
 // provider's auth_time plays no part: a stale or absent one neither blocks
 // nor grants, since the round trip proves the same thing whatever it says
 // (that this browser can complete a sign-in at that issuer for that
@@ -421,7 +420,7 @@ func (s *Service) startAuthorization(w http.ResponseWriter, r *http.Request, slu
 		return
 	}
 	// PKCE S256 for every issuer. A nonce and max_age=0 are OIDC's; GitHub
-	// has neither (its round trip is a plain one, ADR-0007 §3.3).
+	// has neither (its round trip is a plain one).
 	opts := []oauth2.AuthCodeOption{oauth2.S256ChallengeOption(verifier)}
 	if !p.github() {
 		opts = append(opts, oidc.Nonce(nonce))
@@ -526,7 +525,7 @@ func (s *Service) Callback(w http.ResponseWriter, r *http.Request) {
 // provider said (C0, C1, bidi and invisible characters stripped, length
 // capped): provider text is sanitised, never refused. An email that this
 // changes is no longer the address the provider verified, so it is not
-// verified (review sign-in-1, S5).
+// verified.
 func sanitiseClaims(c idClaims) idClaims {
 	email := wire.SanitizeText(c.Email, 254)
 	if email != c.Email {
@@ -566,7 +565,7 @@ func (s *Service) finishLogin(w http.ResponseWriter, r *http.Request, a store.Lo
 	fail func(audit.Type, string, string, string)) {
 	ctx, now := r.Context(), s.now()
 	iss, _ := s.cfg.Issuer(a.IssuerSlug) // the callback path's issuer, checked in Callback
-	// The sign-up gate (ADR-0006 §7.2): checked on every sign-in, inside
+	// The sign-up gate: checked on every sign-in, inside
 	// the transaction that would create the user, so a refusal writes no
 	// user, tenant or binding. A refusal changes no cookie either: a session
 	// the browser holds stays as it was.
@@ -581,7 +580,7 @@ func (s *Service) finishLogin(w http.ResponseWriter, r *http.Request, a store.Lo
 			slog.Error("cp: audit", "err", err)
 		}
 		// The (iss, sub) is what the operator copies into `admin allow`
-		// (ADR-0006 §7.2: also how the owner bootstraps). No email: an
+		// (also how the owner bootstraps). No email: an
 		// email entry is the operator's own knowledge.
 		slog.Info("cp: sign-up refused, no allowlist entry; to admit it: lem-control admin allow PROVIDER ISSUER SUBJECT",
 			"provider", iss.Slug, "issuer", c.Issuer, "subject", c.Subject, "email_verified", c.EmailVerified)
@@ -599,10 +598,10 @@ func (s *Service) finishLogin(w http.ResponseWriter, r *http.Request, a store.Lo
 		noAccess(w, iss.DisplayName, true)
 		return
 	}
-	// A sign-in always gets a new session cookie (N-03). A live session
+	// A sign-in always gets a new session cookie. A live session
 	// the browser still presents is revoked only if it belongs to someone
 	// else: revoking the same user's would let any site that can send the
-	// browser through the provider end that user's connections (R5).
+	// browser through the provider end that user's connections.
 	if old, ok := cookieValue(r, SessionCookie); ok {
 		prev, err := s.db.LiveSession(ctx, token.HashString(old), now)
 		switch {
@@ -664,8 +663,8 @@ func (s *Service) finishStepUp(w http.ResponseWriter, r *http.Request, a store.L
 	fail func(audit.Type, string, string, string)) {
 	ctx, now := r.Context(), s.now()
 	// The step-up must come back to the session that asked for it, for the
-	// same (iss, sub) (R-02). Its freshness is this callback's time; the
-	// provider's auth_time is recorded for display and audit only (R-03).
+	// same (iss, sub). Its freshness is this callback's time; the
+	// provider's auth_time is recorded for display and audit only.
 	p, err := s.Authenticate(r)
 	if err != nil || p.Session.SID != a.StepUpSID {
 		fail(audit.StepUpFailed, "session", "", a.StepUpSID)
@@ -686,7 +685,7 @@ func (s *Service) finishStepUp(w http.ResponseWriter, r *http.Request, a store.L
 		reason = "auth_time.stale"
 	}
 	// The session keeps its sid (leases are tied to it) but gets a new
-	// cookie value: a privilege change rotates the bearer (note L8).
+	// cookie value: a privilege change rotates the bearer.
 	value := token.Secret()
 	if err := s.db.StepUpSession(ctx, a.StepUpSID, token.HashString(value), c.AuthTime, now, audit.Event{
 		Type: audit.StepUpSucceeded, ActorID: p.User.ID, SessionSID: a.StepUpSID, ClientIP: ip, Reason: reason,
@@ -700,14 +699,14 @@ func (s *Service) finishStepUp(w http.ResponseWriter, r *http.Request, a store.L
 
 // Logout handles POST /auth/logout (the caller has checked Origin). It
 // revokes the session server-side first, then clears the cookie; it is
-// idempotent, so a re-sent logout (ADR-0003 §9.4's marker) succeeds.
+// idempotent, so a re-sent logout succeeds.
 //
-// ?session= names the session the logout is for (me.response's
-// session_id): when the cookie's live session is another one, a sign-in
-// happened since the logout was decided, and nothing is revoked (409
-// conflict). A bound logout never sends the clearing Set-Cookie. The cookie a request carries is the one in the
-// jar when it leaves, so without this a delayed or retried logout could
-// end the newer session (ADR-0003 §9.4).
+// ?session= names the session the logout is for (me.response's session_id):
+// when the cookie's live session is another one, a sign-in happened since the
+// logout was decided, and nothing is revoked (409 conflict). A bound logout
+// never sends the clearing Set-Cookie. The cookie a request carries is the
+// one in the jar when it leaves, so without this a delayed or retried logout
+// could end the newer session.
 func (s *Service) Logout(w http.ResponseWriter, r *http.Request) {
 	ipAddr, _ := httpx.ClientAddr(r, s.cfg.TrustProxyHeaders)
 	q := r.URL.Query()
@@ -761,8 +760,8 @@ func (s *Service) revoke(ctx context.Context, tokenHash []byte, now time.Time, i
 }
 
 // SweepSessions ends the sessions that have expired or whose user is
-// disabled, and tells the revocation listener of each (ADR-0002 §10's
-// "session expiry" and "user disabled" rows). It returns how many ended.
+// disabled, and tells the revocation listener of each. It returns how
+// many ended.
 func (s *Service) SweepSessions(ctx context.Context) (int, error) {
 	ended, err := s.db.EndStaleSessions(ctx, s.now())
 	if err != nil {
@@ -796,29 +795,29 @@ func (s *Service) Me(w http.ResponseWriter, r *http.Request, p Principal) {
 		Notices:     notices,
 		NoticesMore: more,
 		// The release this control plane is: display only. Updating stays
-		// the owner's lem update on the machine (ADR-0005 §8.5).
+		// the owner's lem update on the machine.
 		LatestEngineVersion: s.latest,
-		// Whether the sharing routes exist (ADR-0010), so the dashboard
+		// Whether the sharing routes exist, so the dashboard
 		// need not probe them; absent with sharing off.
 		Sharing: s.cfg.Sharing.Enabled,
 		// Whether sharing apps may be on: sharing on, and the frames on
-		// another registrable domain than the dashboard (ADR-0013 §7.1).
+		// another registrable domain than the dashboard.
 		// Absent on a same-site deployment, which shares terminals only.
 		AppSharing: s.cfg.AppSharing(),
-		// Whether resources open in their own tab (ADR-0014 §11): on, and
+		// Whether resources open in their own tab: on, and
 		// the frames cross-site with the dashboard.
 		OwnTab: s.cfg.OwnTabs(),
-		// Always true: workspaces and panes are the only Workspace view
-		// (ADR-0015), and LEM_PANES is retired. Kept for a dashboard loaded
-		// before that, which keeps version 1 without it and would then
-		// refuse a stored version 2.
+		// Always true: workspaces and panes are the only Workspace view, and
+		// LEM_PANES is retired. Kept for a dashboard loaded before that,
+		// which keeps version 1 without it and would then refuse a stored
+		// version 2.
 		Panes: true,
 	})
 }
 
 // SessionDiscriminator is me.response's session_id: what tells one sign-in
 // session of a user from another (the dashboard binds a pending logout to
-// it, ADR-0003 §9.4). It is sd_ and a truncated hash of the session's SID
+// it). It is sd_ and a truncated hash of the session's SID
 // under a domain tag: stable for the session (a step-up keeps the SID) and
 // different across sessions. The SID is what the session's permits carry,
 // so anyone holding one can compute it: it is not a secret. It is never

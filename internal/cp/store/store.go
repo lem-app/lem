@@ -241,7 +241,7 @@ func (d *DB) AuditEvents(ctx context.Context, typ audit.Type) ([]AuditRecord, er
 
 // ---- users and tenants -----------------------------------------------------
 
-// User is one person, identified by (Issuer, Subject) (ADR-0002 §4). The
+// User is one person, identified by (Issuer, Subject). The
 // email and name are display only and never link accounts.
 type User struct {
 	ID            string
@@ -331,8 +331,7 @@ func (d *DB) SignInUser(ctx context.Context, id Identity, adm Admission, newUser
 				return err
 			}
 			// The status is never changed here: only `admin disallow` disables
-			// and only `admin allow <provider> <issuer> <subject>` re-enables
-			// (review signup-allowlist-1, M1).
+			// and only `admin allow <provider> <issuer> <subject>` re-enables.
 		}
 		if bound {
 			if err := insertAudit(ctx, tx, now, audit.Event{Type: audit.AllowlistBound, ActorID: uid, Entry: entry}); err != nil {
@@ -412,7 +411,7 @@ func (d *DB) Role(ctx context.Context, tenantID, userID string) (string, error) 
 // ---- sign-in attempts ------------------------------------------------------
 
 // LoginAttempt is the server side of one authorization request: the
-// preauth row of ADR-0002 §4.
+// preauth row.
 type LoginAttempt struct {
 	CookieHash   []byte
 	StateHash    []byte
@@ -477,23 +476,23 @@ func (d *DB) ConsumeLoginAttempt(ctx context.Context, cookieHash []byte, now tim
 // ---- sessions --------------------------------------------------------------
 
 // Session is a sign-in session. The cookie value itself is never stored;
-// SID is the independent random id that permits carry (ADR-0002 §4).
+// SID is the independent random id that permits carry.
 type Session struct {
 	SID    string
 	UserID string
 	// AuthTime is the provider's auth_time from the last callback, nil when
-	// it sent none: display and audit only (ADR-0007 §3.3).
+	// it sent none: display and audit only.
 	AuthTime *time.Time
 	// LastAuthAt is the time of the session's last successful callback, its
 	// sign-in or a later step-up: what re-authentication freshness counts
-	// from (ADR-0007 §3.3).
+	// from.
 	LastAuthAt       time.Time
 	CreatedAt        time.Time
 	LastSeenAt       time.Time
 	IdleExpiresAt    time.Time
 	AbsoluteExpireAt time.Time
 	// CreatedNetwork is the sign-in's IPv4 /24 or IPv6 /48, and CreatedAgent
-	// a browser and OS summary; both "" when unknown (ADR-0007 §3.4).
+	// a browser and OS summary; both "" when unknown.
 	CreatedNetwork string
 	CreatedAgent   string
 }
@@ -648,7 +647,7 @@ func (d *DB) RevokeSession(ctx context.Context, tokenHash []byte, now time.Time,
 }
 
 // LiveSessionsOfUser lists the user's live sessions, newest first, at most
-// limit (ADR-0007 §3.4's recent sign-ins).
+// limit (the recent sign-ins).
 func (d *DB) LiveSessionsOfUser(ctx context.Context, userID string, now time.Time, limit int) ([]Session, error) {
 	rows, err := d.db.QueryContext(ctx, `SELECT `+sessionCols+` FROM sessions
 		WHERE user_id = ? AND revoked_at IS NULL AND idle_expires_at > ? AND absolute_expires_at > ?
@@ -669,7 +668,7 @@ func (d *DB) LiveSessionsOfUser(ctx context.Context, userID string, now time.Tim
 }
 
 // RevokeUserSessions revokes every unrevoked session of the user (sign out
-// everywhere, ADR-0007 §3.4), each with its audit event e, in one
+// everywhere), each with its audit event e, in one
 // transaction, and returns them.
 func (d *DB) RevokeUserSessions(ctx context.Context, userID string, now time.Time, e audit.Event) ([]Session, error) {
 	var out []Session
@@ -706,7 +705,7 @@ func (d *DB) RevokeUserSessions(ctx context.Context, userID string, now time.Tim
 
 // ---- machines --------------------------------------------------------------
 
-// Machine is an enrolled machine (ADR-0002 §3). Continuity tokens are kept
+// Machine is an enrolled machine. Continuity tokens are kept
 // as hashes.
 type Machine struct {
 	ID                    string
@@ -750,8 +749,8 @@ func scanMachine(row rowScanner) (Machine, error) {
 	return m, nil
 }
 
-// MachineDirectory looks machines up; the next task's control channel
-// authenticates an engine through it (ADR-0002 §7.1: by machine_id, then
+// MachineDirectory looks machines up; the control channel
+// authenticates an engine through it (by machine_id, then
 // the signature with the current key).
 type MachineDirectory interface {
 	MachineByID(ctx context.Context, id string) (Machine, error)
@@ -793,7 +792,7 @@ func (d *DB) MachinesByTenant(ctx context.Context, tenantID string) ([]Machine, 
 	return out, rows.Err()
 }
 
-// RevokeMachine removes a machine for good (ADR-0002 §10, §11): status
+// RevokeMachine removes a machine for good: status
 // revoked, its policy epoch raised (every grant on it is void), its
 // continuity tokens cleared, and the audit event, in one transaction. Its
 // keys stay recorded, so they are refused at authentication (4010 with a
@@ -903,7 +902,7 @@ func (d *DB) RenameMachine(ctx context.Context, id, tenantID, alias string, now 
 }
 
 // MachineNotice is a machine added to a tenant, or re-keyed (a
-// replacement), as the audit recorded its confirmation (ADR-0007 §3.4).
+// replacement), as the audit recorded its confirmation.
 type MachineNotice struct {
 	Seq          int64 // the confirmation's audit event id: the acknowledgement cursor
 	MachineID    string
@@ -1008,7 +1007,7 @@ const (
 	EnrollDenied    = "denied"
 )
 
-// Enrollment is one device-code enrollment (ADR-0002 §6).
+// Enrollment is one device-code enrollment.
 type Enrollment struct {
 	ID                string
 	DeviceCodeHash    []byte
@@ -1115,7 +1114,7 @@ func (d *DB) EnrollmentByDeviceCode(ctx context.Context, deviceCodeHash []byte) 
 }
 
 // EnrollmentRetention is how long an expired enrollment is kept before the
-// sweep deletes it (review 2, N5): long enough to read it back in an
+// sweep deletes it: long enough to read it back in an
 // investigation, short enough that a start flood cannot grow the table, or
 // the user-code collision check, without bound.
 const EnrollmentRetention = 24 * time.Hour
@@ -1195,8 +1194,8 @@ func (d *DB) DenyEnrollment(ctx context.Context, id string, now time.Time, ev au
 	})
 }
 
-// consumeEnrollmentSQL is ADR-0002 §6's atomic consume. A variable only so
-// that the N-09 test can replace it with an unconditional update and show
+// consumeEnrollmentSQL is the atomic consume. A variable only so
+// that TestConcurrentConfirm can replace it with an unconditional update and show
 // that the unique key alone still yields one machine.
 var consumeEnrollmentSQL = `UPDATE enrollments SET consumed_at = ?, status = 'confirmed'
 	WHERE id = ? AND status = 'approved' AND consumed_at IS NULL AND expires_at > ?`
@@ -1209,9 +1208,9 @@ type Confirmation struct {
 	Now            time.Time
 }
 
-// ConfirmEnrollment is the only step that creates a machine (§6). In one
+// ConfirmEnrollment is the only step that creates a machine. In one
 // transaction it consumes the approved enrollment (exactly one row must
-// change) and either inserts the machine or, for a replacement (§11),
+// change) and either inserts the machine or, for a replacement,
 // records the new key at key_version+1, marks the old key replaced, resets
 // the continuity tokens to the new one and raises the machine's epoch.
 func (d *DB) ConfirmEnrollment(ctx context.Context, c Confirmation, evs ...audit.Event) (Machine, error) {
@@ -1230,8 +1229,7 @@ func (d *DB) ConfirmEnrollment(ctx context.Context, c Confirmation, evs ...audit
 			return err
 		}
 		// An approval stands only while its approver may act: one made before
-		// `admin disallow` is not confirmed after it (review
-		// signup-allowlist-1, S3). Checked here, in the consuming transaction.
+		// `admin disallow` is not confirmed after it. Checked here, in the consuming transaction.
 		var active bool
 		if err := tx.QueryRowContext(ctx, `SELECT status = 'active' FROM users WHERE id = ?`,
 			e.ApproverUserID).Scan(&active); err != nil || !active {
@@ -1335,8 +1333,8 @@ func (d *DB) SigningKeys(ctx context.Context) ([]SigningKey, error) {
 
 // ActivateSigningKey makes kid the one active permit-signing key. A kid
 // recorded as withdrawn is refused (ErrKeyWithdrawn). Any other key still
-// active is withdrawn, and then every machine's epoch is raised (§11:
-// withdrawing a key raises the epoch everywhere), in the same transaction.
+// active is withdrawn, and then every machine's epoch is raised, in the
+// same transaction.
 // It returns the kids it withdrew.
 func (d *DB) ActivateSigningKey(ctx context.Context, kid string, pub []byte, now time.Time) ([]string, error) {
 	var withdrawn []string

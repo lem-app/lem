@@ -35,11 +35,11 @@ import (
 // handle, every month's bytes the own pool's, nothing else changes (the
 // meter's stream and seen_at survive, so a restart keeps its liveness),
 // and the shared pool starts empty. Each relay override the operator set
-// is copied to relay_shared (SECURE, PR #250 review S2-1): a user cut to
+// is copied to relay_shared (SECURE): a user cut to
 // relay=0 before the step relays nothing through shares after it, and a
 // raised one keeps it there too. A relay_shared row already there (an
 // operator's, set by an admin command that knew the key) is kept, and
-// the step does not fail on it (review N-2). Afterwards a report charges each pool of
+// the step does not fail on it. Afterwards a report charges each pool of
 // a user apart, through the handle's pool, and the clamp applies per
 // pool.
 func TestMigration18RelayPools(t *testing.T) {
@@ -132,12 +132,12 @@ func TestMigration18RelayPools(t *testing.T) {
 		{"u_1", "relay_shared", 0, 1500, "migration 18, from relay: abuse report r_1"},
 		{"u_2", "guest_connections", 3, 1700, "other key"},
 		{"u_2", "relay", 100000000000, 1600, "conference demo"},
-		{"u_2", "relay_shared", 5, 1650, "set before the step"}, // an existing row wins (review N-2)
+		{"u_2", "relay_shared", 5, 1650, "set before the step"}, // an existing row wins
 		{"u_3", "relay", -1, 1800, "trusted"},
 		{"u_3", "relay_shared", -1, 1800, "migration 18, from relay: trusted"},
 	}
 	if !reflect.DeepEqual(ovs, wantOv) {
-		t.Fatalf("SECURE: S2-1: overrides after migration 18:\n%+v\nwant\n%+v", ovs, wantOv)
+		t.Fatalf("SECURE: overrides after migration 18:\n%+v\nwant\n%+v", ovs, wantOv)
 	}
 	// So the user cut to relay=0 has no shared relay either.
 	cfg := &config.Config{TURN: config.TURN{Allowance: 7_000_000_000}}
@@ -155,7 +155,7 @@ func TestMigration18RelayPools(t *testing.T) {
 		want relay.State
 	}{{"u_1", relay.Exhausted}, {"u_2", relay.OK}, {"u_3", relay.OK}} { // u_2: 5 bytes allowed, none used
 		if s, err := ledger.Decide(ctx, c.user, turn.Shared); err != nil || s != c.want {
-			t.Fatalf("SECURE: S2-1: %s's shared pool after migration 18: %v %v, want %v", c.user, s, err, c.want)
+			t.Fatalf("SECURE: %s's shared pool after migration 18: %v %v, want %v", c.user, s, err, c.want)
 		}
 	}
 	// The table's checks hold: no third pool.

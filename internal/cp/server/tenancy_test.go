@@ -27,7 +27,7 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// Cross-tenant access (N-16/N-25 at the CP): another tenant's machine and
+// Cross-tenant access at the CP: another tenant's machine and
 // a nonexistent one get the identical response; another tenant cannot be
 // approved into; a list shows only one's own machines.
 func TestCrossTenantAccess(t *testing.T) {
@@ -76,7 +76,7 @@ func TestDisabledUser(t *testing.T) {
 		t.Fatalf("disabled user's session: %d", st)
 	}
 	b2 := h.NewBrowser()
-	// The "No access" page (ADR-0006 §15, R2.4), and no session.
+	// The "No access" page, and no session.
 	if resp := b2.Callback(b2.Authorize(b2.StartLogin("idp", ""), cptest.Alice.Subject)); resp.Status != http.StatusForbidden ||
 		b2.Jar[auth.SessionCookie] != "" {
 		t.Fatalf("disabled user signed in: %d", resp.Status)

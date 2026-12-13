@@ -32,8 +32,8 @@ import (
 	"github.com/lem-app/lem/internal/protocol"
 )
 
-// Shares (ADR-0010 §5.2, phase 1, migration 14): one terminal shared with
-// one Lem user; from migration 16 also one app (ADR-0013, role app.user).
+// Shares (migration 14): one terminal shared with one Lem user; from
+// migration 16 also one app (role app.user).
 // A share starts as an invitation (invited), is bound to the signed-in
 // user who accepts it (accepted), and is access only once the
 // owner confirms that user and the engine acknowledges share.grant
@@ -48,7 +48,7 @@ import (
 //	   └─End───────────────► ended ◄─End─────────────────────────┘
 //
 // Every transition is a compare-and-set on the state it starts from, and
-// writes its audit event (ADR-0010 §8.5) in the same transaction. Two
+// writes its audit event in the same transaction. Two
 // errors tell its refusals apart for the caller:
 //
 //   - ErrNotFound: no such share, or one the actor is not a party to
@@ -59,7 +59,7 @@ import (
 //     cancelled, an invitation past its expiry that Sweep has not reached
 //     yet, ...).
 //
-// The engine's own grant list is the authority (ADR-0010 §6.1). The CP
+// The engine's own grant list is the authority. The CP
 // never grants from this table alone: Activate records what the engine
 // acknowledged, and when an active share ends here its grant is marked
 // revoke_pending until the engine's inventory no longer lists it, so that
@@ -105,8 +105,7 @@ var endReasons = map[string]bool{
 	EndOwnerDisabled: true, EndGranteeDisabled: true, EndSharingOff: true,
 }
 
-// Share limits and retention that are fixed rules, not plan limits
-// (ADR-0010 §8.2, §9; ADR-0011 §10.1).
+// Share limits and retention that are fixed rules, not plan limits.
 const (
 	// InvitationLifetime is how long an invitation lives, invited or
 	// accepted: the owner confirms within it or it expires.
@@ -133,8 +132,8 @@ const (
 	Unlimited int64 = -1
 )
 
-// ShareMaxLifetime is each role's longest grant (ADR-0010 §8.2, ADR-0013
-// §4): Can type 30 days, Can view and Can use 90. The engine enforces the
+// ShareMaxLifetime is each role's longest grant: Can type 30 days, Can
+// view and Can use 90. The engine enforces the
 // same maxima.
 var ShareMaxLifetime = map[protocol.Role]time.Duration{
 	protocol.RoleTerminalViewer: protocol.MaxShareLifetime,
@@ -142,15 +141,15 @@ var ShareMaxLifetime = map[protocol.Role]time.Duration{
 	protocol.RoleAppUser:        protocol.MaxShareLifetime,
 }
 
-// DefaultShareLifetime is each role's default grant (ADR-0010 §8.2, ADR-0013
-// §4): Can type 24 hours, Can view and Can use 7 days.
+// DefaultShareLifetime is each role's default grant: Can type 24 hours,
+// Can view and Can use 7 days.
 var DefaultShareLifetime = map[protocol.Role]time.Duration{
 	protocol.RoleTerminalViewer: 7 * 24 * time.Hour,
 	protocol.RoleTerminalTypist: 24 * time.Hour,
 	protocol.RoleAppUser:        7 * 24 * time.Hour,
 }
 
-// The resource kinds a share names (ADR-0013 §10.3).
+// The resource kinds a share names.
 const (
 	KindTerminal = "terminal"
 	KindApp      = "app"
@@ -169,8 +168,7 @@ var shareKinds = map[string]shareKind{
 }
 
 // HeldListenerChanged is an active app share's Held while its engine
-// reports that another program serves the app's port (ADR-0013 §5.2; the
-// wire's held).
+// reports that another program serves the app's port (the wire's held).
 const HeldListenerChanged = "listener_changed"
 
 // Share refusals besides ErrNotFound and ErrConflict.
@@ -186,8 +184,8 @@ var (
 	ErrLimitReached = errors.New("store: limit reached")
 )
 
-// The limits a LimitError names: the entitlements' keys (ADR-0011
-// §10.1; internal/cp/entitlements.Keys), as limit_reached names them.
+// The limits a LimitError names: the entitlements' keys
+// (internal/cp/entitlements.Keys), as limit_reached names them.
 const (
 	LimitInvitationsPerDay  = "invitations_per_day"
 	LimitInvitationsPending = "invitations_pending"
@@ -221,12 +219,12 @@ type Share struct {
 	InviteEmail string
 	// InviteSID is, for an email-bound invitation, the owner's session it
 	// was made in (signed in again just before): its acceptance is given
-	// under that session while it is live (ADR-0010 §18). "" for a
+	// under that session while it is live. "" for a
 	// link-only invitation, once the share left accepted (it is read only
 	// right after the acceptance), and once scrubbed with the address.
 	InviteSID string
 	// OwnerNoticeAt is when the share was given on its acceptance, while
-	// the owner has not dismissed the notice of it (ADR-0010 §18); nil for
+	// the owner has not dismissed the notice of it; nil for
 	// a share the owner confirmed, and once dismissed.
 	OwnerNoticeAt *time.Time
 	// GranteeUserID is the user who accepted (or declined) it; "" before.
@@ -242,7 +240,7 @@ type Share struct {
 	// the engine has not yet reported it gone.
 	RevokePending bool
 	// Held is HeldListenerChanged while the share is an active app share
-	// whose engine reports its grant held (ADR-0013 §5.2); "" otherwise.
+	// whose engine reports its grant held; "" otherwise.
 	// Every change of state clears it.
 	Held string
 }
@@ -255,7 +253,7 @@ type From struct {
 }
 
 // InvitationLimits are the owner's limits CreateInvitation applies in its
-// own transaction (ADR-0011 §10.1), as entitlements.For reads them:
+// own transaction, as entitlements.For reads them:
 // Unlimited (-1) does not limit, and 0 refuses every invitation.
 type InvitationLimits struct {
 	PerDay            int64 // invitations created in the last 24 hours
@@ -345,8 +343,8 @@ func (d *DB) ShareByTokenHash(ctx context.Context, tokenHash []byte, now time.Ti
 }
 
 // NormalizeEmail is how an invitation address is stored and compared:
-// lower-cased (Unicode simple lower case, no provider-specific folding,
-// ADR-0010 §5.3). It returns "" for anything that is not 3 to 254 bytes of
+// lower-cased (Unicode simple lower case, no provider-specific folding).
+// It returns "" for anything that is not 3 to 254 bytes of
 // UTF-8 with one or more @ and no space or control character.
 func NormalizeEmail(email string) string {
 	e := strings.ToLower(email)
@@ -395,8 +393,8 @@ func validInvitation(s Share, tokenHash []byte) error {
 // ID, owner, tenant, machine, resource (KindTerminal with a terminal role,
 // or KindApp with app.user), role, lifetime, creation time and, for an
 // email-bound invitation, the address
-// (stored lower-cased) and the owner's session it is made in (InviteSID,
-// ADR-0010 §18; optional); every other field is set here: state invited,
+// (stored lower-cased) and the owner's session it is made in (InviteSID;
+// optional); every other field is set here: state invited,
 // InviteExpiresAt CreatedAt + InvitationLifetime. tokenHash is the SHA-256
 // of the link token (32 random bytes): the token itself is never stored.
 //
@@ -645,7 +643,7 @@ func (d *DB) inviteeTransition(ctx context.Context, id string, tokenHash []byte,
 	return out, nil
 }
 
-// Accept binds the invitation to user (ADR-0010 §5.2): accepted, the
+// Accept binds the invitation to user: accepted, the
 // grantee set, the link spent, accepted_at now, share.accepted recorded.
 // Nothing is granted: the owner confirms (Activate). tokenHash is the
 // link token's hash when the user came with the link, nil when they
@@ -662,7 +660,7 @@ func (d *DB) Accept(ctx context.Context, id string, tokenHash []byte, user, veri
 		change{to: ShareAccepted, event: audit.ShareAccepted, acceptedAt: now})
 }
 
-// DeclineInvitation is the invitee's Decline (ADR-0010 §8.1): declined,
+// DeclineInvitation is the invitee's Decline: declined,
 // the link spent, the decliner recorded as the grantee (so that the
 // share is theirs to report and shows in their history). The same proof
 // and refusals as Accept.
@@ -729,7 +727,7 @@ func (d *DB) Cancel(ctx context.Context, id, owner string, now time.Time, from F
 	})
 }
 
-// ShareTerms is what the owner confirms (ADR-0010 §5.2): the account that
+// ShareTerms is what the owner confirms: the account that
 // accepted, the role and the grant's lifetime, as the confirm screen
 // showed them.
 type ShareTerms struct {
@@ -744,7 +742,7 @@ func (s Share) Terms() ShareTerms {
 }
 
 // Activate records the owner's confirmation once the engine acknowledged
-// share.grant (ADR-0010 §5.2): an accepted share becomes active, granted
+// share.grant: an accepted share becomes active, granted
 // at grantedAt until notAfter (CP time), share.granted recorded with the
 // role. The share must still have the terms the engine was sent (terms:
 // grantee, role, lifetime), read in this transaction (ErrConflict
@@ -764,7 +762,7 @@ func (d *DB) Activate(ctx context.Context, id, owner string, terms ShareTerms, g
 }
 
 // OnAccept is what an activation given on an email invitation's
-// acceptance (ADR-0010 §18) checks besides Activate's rules, in the same
+// acceptance checks besides Activate's rules, in the same
 // transaction: Holds reports whether a user holds the invitation's address
 // as the binding compares it (a verified email at a provider trusted for
 // email); the activation is refused (ErrConflict) unless the grantee is
@@ -816,8 +814,8 @@ func (d *DB) ActivateOnAccept(ctx context.Context, id, owner string, terms Share
 	})
 }
 
-// EmailHolders is the active users that hold email as holds compares it
-// (ADR-0010 §18), by ID.
+// EmailHolders is the active users that hold email as holds compares it,
+// by ID.
 func (d *DB) EmailHolders(ctx context.Context, email string, holds func(User) bool) ([]string, error) {
 	return emailHolders(ctx, d.db, email, holds)
 }
@@ -851,7 +849,7 @@ func emailHolders(ctx context.Context, q rowsQueryer, email string, holds func(U
 }
 
 // DismissShareNotice clears the owner's notice that share id was given on
-// its acceptance (ADR-0010 §18). ErrNotFound for anyone but its owner,
+// its acceptance. ErrNotFound for anyone but its owner,
 // and for a share that has none.
 func (d *DB) DismissShareNotice(ctx context.Context, id, owner string) error {
 	res, err := d.db.ExecContext(ctx, `UPDATE shares SET owner_notice_at = NULL
@@ -881,7 +879,7 @@ func revokeChange(s Share, actor, reason string) (change, error) {
 	return change{}, ErrConflict
 }
 
-// Revoke is the owner's Stop sharing (ADR-0010 §8.1): an active share is
+// Revoke is the owner's Stop sharing: an active share is
 // revoked (share.revoked) and its grant marked revoke_pending, so that the
 // hub sends policy.revoke now or when the machine reconnects; an invited
 // or accepted one is cancelled (share.cancelled). ErrNotFound for anyone
@@ -896,7 +894,7 @@ func (d *DB) Revoke(ctx context.Context, id, owner string, now time.Time, from F
 	})
 }
 
-// Leave is the grantee's Leave (ADR-0010 §8.1): an active share becomes
+// Leave is the grantee's Leave: an active share becomes
 // left (share.left) with its grant pending revocation; an accepted one
 // declined (share.declined). ErrNotFound for anyone but the grantee;
 // ErrConflict from any other state.
@@ -928,8 +926,8 @@ func endChange(s Share, reason string) (change, error) {
 }
 
 // End ends one share, pending or active, for reason (one of the End…
-// reasons): its resource is gone, sharing was turned off, ... (ADR-0010
-// §8.4). ErrBadShare for an unknown reason; ErrConflict once final.
+// reasons): its resource is gone, sharing was turned off, ... ErrBadShare
+// for an unknown reason; ErrConflict once final.
 func (d *DB) End(ctx context.Context, id, reason string, now time.Time, from From) (Share, error) {
 	if !endReasons[reason] {
 		return Share{}, fmt.Errorf("%w: end reason %q", ErrBadShare, reason)
@@ -985,8 +983,8 @@ func (d *DB) Sweep(ctx context.Context, now time.Time) ([]Share, error) {
 }
 
 // ScrubInviteEmails forgets the address of every invitation that ended
-// InviteEmailRetention or longer before now (ADR-0010 §9: delete the
-// address 30 days after an invitation ends), and the session it was made
+// InviteEmailRetention or longer before now (30 days after the
+// invitation ended), and the session it was made
 // in with it, and returns how many. A pending or active share keeps both.
 func (d *DB) ScrubInviteEmails(ctx context.Context, now time.Time) (int64, error) {
 	res, err := d.db.ExecContext(ctx, `UPDATE shares SET invite_email = NULL, invite_sid = NULL
@@ -1012,9 +1010,8 @@ func (d *DB) EndSharesForMachine(ctx context.Context, machineID, reason string, 
 		machineID)
 }
 
-// RevokeSharesOfGrantee ends the shares a disabled user holds or accepted
-// (ADR-0010 §8.4: "its grants revoked"): active ones are revoked with
-// their grants pending revocation, accepted ones cancelled, each with the
+// RevokeSharesOfGrantee ends the shares a disabled user holds or accepted:
+// active ones are revoked with their grants pending revocation, accepted ones cancelled, each with the
 // reason grantee_disabled and no actor. Invitations addressed to the
 // user's email are not theirs until accepted, and stay. It returns the
 // shares it changed.
@@ -1026,7 +1023,7 @@ func (d *DB) RevokeSharesOfGrantee(ctx context.Context, userID string, now time.
 }
 
 // ActiveSharesOfOwner returns the owner's active shares: what the hub
-// suspends while the owner is disabled (ADR-0010 §8.4; no state change:
+// suspends while the owner is disabled (no state change:
 // it refuses their permits and revokes their grants on the engines).
 func (d *DB) ActiveSharesOfOwner(ctx context.Context, owner string) ([]Share, error) {
 	return queryShares(ctx, d.db, `SELECT `+shareCols+` FROM shares WHERE owner_user_id = ? AND state = 'active'
@@ -1034,8 +1031,7 @@ func (d *DB) ActiveSharesOfOwner(ctx context.Context, owner string) ([]Share, er
 }
 
 // ActiveSharesForMachine returns the machine's active shares: what
-// reconciliation on hello compares with the engine's grants (ADR-0010
-// §6.4).
+// reconciliation on hello compares with the engine's grants.
 func (d *DB) ActiveSharesForMachine(ctx context.Context, machineID string) ([]Share, error) {
 	return queryShares(ctx, d.db, `SELECT `+shareCols+` FROM shares WHERE machine_id = ? AND state = 'active'
 		ORDER BY id`, machineID)
@@ -1084,7 +1080,7 @@ func (d *DB) ClearRevokePending(ctx context.Context, machineID string, ids []str
 
 // MarkLostOnMachine ends the named active shares of the machine as
 // lost_on_machine: the CP holds them active, its engine does not (a
-// replaced machine, lost state, a restored database; ADR-0010 §6.4).
+// replaced machine, lost state, a restored database).
 // Nothing is pending revocation: the engine has no such grant. Shares of
 // another machine, or not active, are left alone. It returns those it
 // ended.
@@ -1094,7 +1090,7 @@ func (d *DB) MarkLostOnMachine(ctx context.Context, machineID string, ids []stri
 
 // EndActiveOnMachine is MarkLostOnMachine for reason: lost_on_machine, or
 // resource_gone when the engine's inventory no longer lists the share's
-// resource (an app deleted, ADR-0013 §5.1). The engine holds no such grant
+// resource (an app deleted). The engine holds no such grant
 // either way; for resource_gone the grant is still marked revoke_pending,
 // so that its ID is sent once more and tombstoned on the engine.
 func (d *DB) EndActiveOnMachine(ctx context.Context, machineID string, ids []string, reason string, now time.Time) ([]Share, error) {
@@ -1116,7 +1112,7 @@ func (d *DB) EndActiveOnMachine(ctx context.Context, machineID string, ids []str
 }
 
 // SetShareHeld records what the machine's engine reports of an active app
-// share's grant (ADR-0013 §5.2): held is HeldListenerChanged, or "" when
+// share's grant: held is HeldListenerChanged, or "" when
 // the grant is not held. Only an active app share of that machine is
 // changed, and only when the value differs; it reports whether it was.
 // No audit event: held is the engine's report, not anyone's act.
@@ -1134,8 +1130,8 @@ func (d *DB) SetShareHeld(ctx context.Context, machineID, id, held string) (bool
 }
 
 // Repinned records the owner's Continue sharing of an active app share
-// once its engine pinned the program that serves the port now (ADR-0013
-// §5.2, share.grant with repin): with clearHeld, held is cleared at once,
+// once its engine pinned the program that serves the port now
+// (share.grant with repin): with clearHeld, held is cleared at once,
 // without waiting for the engine's next snapshot (the caller passes false
 // when a snapshot reported it held since the repin was sent, and the
 // engine's word stands); share.updated is recorded with the reason
@@ -1177,13 +1173,13 @@ func (d *DB) ListOwnerShares(ctx context.Context, owner string) ([]Share, error)
 		ORDER BY created_at DESC, id DESC LIMIT ?`, owner, MaxSharesListed)
 }
 
-// ListGranteeShares is Shared with me (ADR-0010 §6.4, §8.3), newest
+// ListGranteeShares is Shared with me, newest
 // first: the shares user accepted or holds, those of theirs that ended
 // in the last SharedEndedShown (at most MaxSharesListed in all), and the
 // newest MaxInvitationsShown invitations addressed to verifiedEmail,
 // still invited and unexpired at now and not the user's own, at most
 // MaxInvitationsPerOwner of them from any one owner, so that one owner
-// cannot crowd out the others (ADR-0010 §9). invitations is how many such
+// cannot crowd out the others. invitations is how many such
 // invitations there are in all, shown or not. verifiedEmail is the user's
 // email only if an email-trusted provider verified it; "" lists no
 // invitations.
@@ -1243,7 +1239,7 @@ func countPeople(ctx context.Context, q queryer, machineID, resourceID string) (
 }
 
 // CountInvitationsSince is how many invitations owner created at or
-// after since (ADR-0011 §10.1: invitations created, a day).
+// after since (the plans' invitations-a-day limit).
 func (d *DB) CountInvitationsSince(ctx context.Context, owner string, since time.Time) (int64, error) {
 	return countInvitationsSince(ctx, d.db, owner, since)
 }
@@ -1291,8 +1287,8 @@ func (d *DB) ShareCountsForUser(ctx context.Context, user string) (ShareCounts, 
 	return c, err
 }
 
-// ShareReportable reports whether user may report the share grantID
-// (ADR-0010 §9: a report on an invitation or a share): it exists and the
+// ShareReportable reports whether user may report the share grantID: it
+// exists and the
 // user is its owner, its grantee (who accepted or declined it), or, while
 // it is invited, its invitee: the one it is addressed to (verifiedEmail,
 // as for Accept; "" for none), or, while it is also unexpired at now, one

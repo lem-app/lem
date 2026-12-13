@@ -26,7 +26,7 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// Sharing apps across the machine's engine sessions (ADR-0013 §3 F1): a
+// Sharing apps across the machine's engine sessions: a
 // machine that reconnects below sharing apps' version, the permits and
 // grants minted for the session before it, and the order of the
 // reconciliation's work.
@@ -62,7 +62,7 @@ func (w *sworld) openRefused(cr wire.ConnectionCreateResponse) {
 	}
 }
 
-// SECURE (review S2-1): a guest permit is sent only to the engine session
+// SECURE: a guest permit is sent only to the engine session
 // it was minted for. Bob mints an app connection while the machine's
 // session is at 4 and holds it unopened; the machine reconnects at 3 (a
 // downgrade); his open is rejected before the first snapshot and nothing
@@ -89,7 +89,7 @@ func TestGuestPermitOnlyToItsSession(t *testing.T) {
 	w.guest(sig, s)
 }
 
-// SECURE (review S2-2): when the machine reconnects below 4, every active
+// SECURE: when the machine reconnects below 4, every active
 // app share's grant is revoked before anything is routed or extended: the
 // first message after hello_ack is policy.revoke naming it (and no
 // terminal's grant). The first snapshot then ends the share
@@ -121,7 +121,7 @@ func TestBelowV4RevokesAppGrantsFirst(t *testing.T) {
 	}
 }
 
-// SECURE (review point 9): an app guest's opened connection is not kept
+// SECURE: an app guest's opened connection is not kept
 // on a new session below 4: attach does not extend its lease, and it is
 // closed (revoked) before any snapshot. Without guestStillAllowed's app
 // branch the version-3 engine would be told to keep it.
@@ -163,7 +163,7 @@ func TestEmailInvitationGivesAnApp(t *testing.T) {
 	}
 }
 
-// SECURE (review point 9): sendGrant itself encodes at the session's
+// SECURE: sendGrant itself encodes at the session's
 // version, behind the routes' checks: with them skipped, an app's
 // share.grant for a session at 3 fails and nothing reaches the engine,
 // while a terminal's is sent. Without encodeGrant on the send path the
@@ -187,7 +187,7 @@ func TestSendGrantEncodesAtTheSession(t *testing.T) {
 	<-done // unanswered: it times out
 }
 
-// Review S3-4: a snapshot that reports the grant held after the repin was
+// A snapshot that reports the grant held after the repin was
 // sent has the last word: the repin is recorded, held is kept (the guests
 // stay refused, and the owner may continue sharing again). Without it the
 // CP would say not held while the engine holds.
@@ -219,7 +219,7 @@ func TestRepinKeepsALaterHold(t *testing.T) {
 	}
 }
 
-// Review S3-5: an engine whose state was lost reports no apps; its app
+// An engine whose state was lost reports no apps; its app
 // shares end lost_on_machine, not resource_gone: nothing says the app
 // was deleted.
 func TestDegradedEngineLosesAppShares(t *testing.T) {

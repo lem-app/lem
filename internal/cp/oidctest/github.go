@@ -30,9 +30,9 @@ import (
 	"time"
 )
 
-// GitHub is a fake of GitHub's sign-in for a GitHub App, for tests only
-// (ADR-0007 §3.1): the web flow's authorize page, which signs in a
-// configured account without a password, and token endpoint (client
+// GitHub is a fake of GitHub's sign-in for a GitHub App, for tests only:
+// the web flow's authorize page, which signs in a configured account
+// without a password, and token endpoint (client
 // secret, redirect URI, single-use codes, PKCE S256), and the three REST
 // calls the control plane makes: GET /api/user, GET /api/user/emails and
 // DELETE /api/applications/{client_id}/token. Its endpoints are

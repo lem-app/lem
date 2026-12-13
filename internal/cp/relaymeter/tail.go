@@ -141,7 +141,7 @@ func (t *tailer) next(fn func(line string, ino uint64, end int64) bool) error {
 		// At the end: rotated away? coturn may still have written its last
 		// lines to the old file between our read and the stat, so the old
 		// file is read to its end once more after the new one is seen, and
-		// only then left (review relay-allowance-1 S-4).
+		// only then left.
 		if t.onEOF != nil {
 			t.onEOF()
 		}

@@ -30,7 +30,7 @@ import (
 
 // A result that arrives while the requesting session has no socket open
 // is not kept. The page recovers it by resending the same document under
-// the same key (ADR-0004 §3.4, §9): these tests pin what that needs from
+// the same key: these tests pin what that needs from
 // the control plane.
 
 const opTarget = `,"target":{"kind":"terminal","id":"` + trm + `"},"args":{}}`
@@ -220,7 +220,7 @@ func TestRouteCapKeepsTheFirstRoute(t *testing.T) {
 	}
 }
 
-// M1 (review 1): with every slot busy the engine refuses a resend before it
+// With every slot busy the engine refuses a resend before it
 // reads the key. That refusal speaks for the resend only: it is not
 // relayed, and the first request's route still carries the outcome.
 func TestKeylessRefusalOfAResendIsNotTheOutcome(t *testing.T) {

@@ -41,11 +41,8 @@ type migration struct {
 // step stops the control plane on every existing database. A change is a NEW
 // migration. TestMigrationChecksumsPinned holds each shipped step's checksum.
 //
-// What the schema holds is ADR-0002 §3's list for the CP, less what the next
-// task adds (connections), plus the groundwork ADR-0011 §20 step 1 names
-// (entitlements and abuse reports) and sharing's shares (ADR-0010 phase
-// 1), and nothing else: no resource payloads, no provider tokens, no
-// device private keys. Secrets the CP only compares (session cookie,
+// The schema holds no resource payloads, no provider tokens and no device
+// private keys. Secrets the CP only compares (session cookie,
 // device code, user code, preauth cookie and state, nonce, continuity
 // tokens, a share's link token) are stored as SHA-256 hashes. The PKCE
 // verifier is the exception: it must be sent to the token endpoint, so it is

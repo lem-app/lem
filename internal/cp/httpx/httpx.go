@@ -73,7 +73,7 @@ func Problem(w http.ResponseWriter, code string) {
 
 // ProblemContact is Problem naming the deployment's abuse mailbox
 // (contact "": none, and the body is Problem's): a report a limit turned
-// away tells the reporter where to write instead (ADR-0011 §12.3).
+// away tells the reporter where to write instead.
 func ProblemContact(w http.ResponseWriter, code, contact string) {
 	p, err := wire.NewProblem(code)
 	if err != nil {
@@ -195,7 +195,7 @@ func Network(ip string, v4Bits, v6Bits int) string {
 }
 
 // ClientAddr returns the request's client address and its rate-limit key:
-// the IPv4 address, or the IPv6 /64 (ADR-0002 §6). With trustProxy, the
+// the IPv4 address, or the IPv6 /64. With trustProxy, the
 // X-Real-IP header (as upstream's handler.clientIP) wins; enable it only
 // behind a proxy that overwrites the header (nginx:
 // `proxy_set_header X-Real-IP $remote_addr`; Caddy's reverse_proxy passes a

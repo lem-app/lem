@@ -25,8 +25,7 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// mergeInventory applies a snapshot to the stored view (ADR-0004 §8, the
-// control-plane contract T37):
+// mergeInventory applies a snapshot to the stored view:
 //
 //   - a snapshot never deletes anything: it replaces the view;
 //   - on a changed state_id, resources of the previous view absent from the
@@ -92,9 +91,8 @@ func mergeInventory(prev *store.Inventory, snap *wire.InventorySnapshot) (items 
 }
 
 // intake stores a snapshot, reconciles a version-2 engine's grants with
-// the control plane's shares (ADR-0010 §6.4), and acknowledges its seq.
-// The ack carries seq and nothing else (ADR-0004 §6.3: inventory flows
-// one way).
+// the control plane's shares, and acknowledges its seq.
+// The ack carries seq and nothing else: inventory flows one way.
 func (h *Hub) intake(ctx context.Context, a *engineSession, snap *wire.InventorySnapshot) {
 	var prev *store.Inventory
 	inv, err := h.db.InventoryOf(ctx, a.machineID)
@@ -128,8 +126,8 @@ func (h *Hub) intake(ctx context.Context, a *engineSession, snap *wire.Inventory
 }
 
 // resourceKind returns the inventory kind of a resource on a machine, or
-// "" if the stored view does not list it (review 2, I3: the CP checks the
-// resource is on that machine before it mints a permit for it). A view
+// "" if the stored view does not list it: the CP checks the resource is
+// on that machine before it mints a permit for it. A view
 // that cannot be read is an error, not an absence: the dashboard takes a
 // not_found for a resent stop or delete as a sign the resource is gone.
 func (h *Hub) resourceKind(ctx context.Context, machineID, resourceID string) (string, error) {
