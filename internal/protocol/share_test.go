@@ -262,6 +262,23 @@ func TestGuestLeaseEndsWithItsShare(t *testing.T) {
 	}
 }
 
+// A guest's lease ends 300 s after its last extension like the owner's,
+// however long its share still runs: a control plane cut off from the
+// engine cannot revoke the share, and the lease bounds that time.
+func TestGuestLeaseEndsAt300sWithoutExtension(t *testing.T) {
+	g := newGuestFixture(t)
+	g.setShare(RoleTerminalViewer, time.Hour)
+	l := g.connectAs(t, g.claims())
+	g.h.clock.Advance(LeaseDuration - time.Second)
+	if _, live := l.Grant(); !live {
+		t.Fatalf("a guest lease ended before %v", LeaseDuration)
+	}
+	g.h.clock.Advance(time.Second)
+	if !isClosed(l.Done()) {
+		t.Fatalf("a guest lease with no extension outlived %v (its share runs an hour)", LeaseDuration)
+	}
+}
+
 // A "Can type" share admits both its actions and nothing else.
 func TestTypistShareAdmitsViewAndAttach(t *testing.T) {
 	g := newGuestFixture(t)

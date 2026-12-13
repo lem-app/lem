@@ -185,6 +185,33 @@ func TestLeaseExpiryAndExtension(t *testing.T) {
 	}
 }
 
+// A lease runs on the engine's monotonic clock alone: a new session whose
+// server_time is an hour ahead or behind neither ends it early nor
+// lengthens it.
+func TestLeaseIgnoresServerTime(t *testing.T) {
+	for _, skew := range []time.Duration{time.Hour, -time.Hour} {
+		fx := newFixture(t)
+		l := fx.connect(t)
+		fx.establish(t, l)
+		fx.h.clock.Advance(100 * time.Second)
+		sess := *fx.h.v.session
+		sess.CPTime = NewCPTime(time.Unix(fx.f.Context.CPNow, 0).Add(100*time.Second+skew), fx.h.clock.Now())
+		fx.h.v.SetSession(sess)
+		fx.h.v.PolicyChanged()
+		if _, ok := l.Grant(); !ok {
+			t.Fatalf("server_time %v off: the lease ended 100 s after the request, want it live until %v", skew, LeaseDuration)
+		}
+		fx.h.clock.Advance(LeaseDuration - 100*time.Second - time.Second)
+		if _, ok := l.Grant(); !ok {
+			t.Fatalf("server_time %v off: the lease ended 1 s before %v on the engine's clock", skew, LeaseDuration)
+		}
+		fx.h.clock.Advance(time.Second)
+		if !isClosed(l.Done()) {
+			t.Fatalf("server_time %v off: the lease outlived %v on the engine's clock", skew, LeaseDuration)
+		}
+	}
+}
+
 // An answer after the 30 s handshake deadline is rejected, and the
 // pending lease closes on its own at the deadline.
 func TestHandshakeDeadline(t *testing.T) {

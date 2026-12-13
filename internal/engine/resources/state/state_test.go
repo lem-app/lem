@@ -330,6 +330,28 @@ func TestPolicyPersisted(t *testing.T) {
 	}
 }
 
+// A revoked permit ID is kept 180 s of CP time from receipt, longer than
+// any connection permit lives, and is dropped only after that.
+func TestRevokedPermitIDKept180Seconds(t *testing.T) {
+	s, _ := open(t, dir(t), true)
+	cp := time.Unix(1_800_000_000, 0)
+	if err := s.Revoke(0, []string{"P"}, cp); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Revoke(0, nil, cp.Add(179*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if !s.Revoked("P") {
+		t.Fatal("a revoked permit ID was dropped 179 s after receipt, want it kept 180 s")
+	}
+	if err := s.Revoke(0, nil, cp.Add(180*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if s.Revoked("P") {
+		t.Fatal("a revoked permit ID was still kept 180 s after receipt, want it dropped then")
+	}
+}
+
 func TestCheckDir(t *testing.T) {
 	// Root, and a directory owned by another UID, are refused.
 	if err := CheckDir(t.TempDir(), 0); err == nil {

@@ -261,6 +261,26 @@ func TestShareRemovedEndsGuest(t *testing.T) {
 	}
 }
 
+// The engine keeps the share and ends an open view at its not_after on
+// its own clock, with the control plane silent and the lease still live.
+func TestShareExpiryEndsAnOpenView(t *testing.T) {
+	h := newHarness(t, harnessOpts{fakeClock: true, cp: sharingCP})
+	h.barrier() // CP time is anchored: the share's not_after is on the engine's clock
+	h.share(protocol.RoleTerminalViewer, 100*time.Second)
+	g := h.establish(browserOpts{res: trmA, permitMut: guestPermit(protocol.ActTerminalView)})
+	if _, reset := g.open(1, viewSYN(trmA)); reset != nil {
+		t.Fatalf("view: %+v", reset)
+	}
+	h.clock.Advance(99 * time.Second)
+	if _, reset := g.open(3, viewSYN(trmA)); reset != nil {
+		t.Fatalf("a view 1 s before the share's not_after was refused: %+v", reset)
+	}
+	h.clock.Advance(time.Second)
+	if got := h.waitClosed(g.cid); !strings.HasPrefix(got, "closed:") {
+		t.Fatalf("at the share's not_after: want the guest's connection closed, got %s", got)
+	}
+}
+
 // Control version 2: the engine offers [1, 2, 3, 4, 5] (3: app
 // discovery; 4: sharing apps; 5: the ICE restart); a session
 // at 2 carries the snapshot's grants and attached_by; a session at 1 never
