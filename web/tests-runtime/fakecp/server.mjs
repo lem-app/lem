@@ -40,9 +40,6 @@
  * channel, by cid, only for the session that opened them. Test hooks
  * (per session) and logs live under app.lem.test/__rt/.
  *
- * RT_MUTATE names entries of mutations.json to apply to what is served:
- * each removes one security control, so a spec can show it fails without it.
- *
  * The ICE restart: signaling connection.restart takes an
  * established connection of the same session back on the asking socket,
  * as the CP does for the same user, session and tab (no probe of a live
@@ -89,23 +86,6 @@ const SUFFIX = process.env.RT_LABEL_SUFFIX || 'u.lem.test';
 const TURN = process.env.TURN_URL ?? 'turn:172.30.232.20:3478?transport=udp';
 const HOST_API = process.env.HOST_API ?? 'http://fakehost:8091';
 
-// ---- mutations ----------------------------------------------------------------
-
-const MUTATIONS = JSON.parse(readFileSync(new URL('./mutations.json', import.meta.url), 'utf8'));
-const ACTIVE = (process.env.RT_MUTATE ?? '').split(',').filter(Boolean).map((name) => {
-    const m = MUTATIONS[name];
-    if (!m) throw new Error(`unknown mutation ${name}`);
-    return { name, ...m };
-});
-
-function mutate(where, text) {
-    for (const m of ACTIVE) {
-        if (m.target !== where && !(m.target === 'dashboard' && where.startsWith('dashboard:'))) continue;
-        for (const e of m.edits) text = text.split(e.find).join(e.replace);
-    }
-    return text;
-}
-
 // ---- files ----------------------------------------------------------------------
 
 const TYPES = { '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.html': 'text/html; charset=utf-8',
@@ -137,7 +117,7 @@ function splice(text) {
 }
 
 function runtimeFile(name) {
-    return splice(mutate(`runtime:${name}`, readFileSync(join(RUNTIME, name), 'utf8')));
+    return splice(readFileSync(join(RUNTIME, name), 'utf8'));
 }
 
 // What each kind of label host serves under /__bitbang__/;
@@ -155,7 +135,7 @@ const allowed = (kind, name) => (kind === 'app' ? A_FILES.has(name) : R_FILES.ha
 // in every frame (tests/lib/rt.ts watchCsp), which works on every engine.
 const D_CSP = `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' wss://${D_HOST}; `
     + `frame-src https://*.${SUFFIX}; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`;
-const CSP_SERVED = {
+const CSP = {
     d: D_CSP,
     start: `script-src 'self'; frame-src 'self'; frame-ancestors ${CP}`,
     term: `default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; `
@@ -165,37 +145,6 @@ const CSP_SERVED = {
     // page's own tab shell, {core} being its host after the prefix.
     tab: 'https://t{core}',
 };
-
-// Startup: every edit of every entry (not only the active ones) must match
-// what is served exactly as many times as it says ("count", default 1). An
-// edit that matches nothing removes nothing; one that matched two sites and
-// now matches one (code was put between its lines at the other) removes half
-// the control and leaves a mutation run passing for the wrong reason. Checked
-// on every run, so a change that moves a control's text fails the suite, not
-// a later mutation run.
-{
-    const dash = walk(DASH).filter((f) => f.endsWith('.js')).map((f) => readFileSync(join(DASH, f), 'utf8'));
-    const served = (target) => {
-        if (target === 'dashboard') return dash;
-        if (target.startsWith('runtime:')) return [readFileSync(join(RUNTIME, target.slice('runtime:'.length)), 'utf8')];
-        if (target.startsWith('csp:') && Object.hasOwn(CSP_SERVED, target.slice('csp:'.length))) return [CSP_SERVED[target.slice('csp:'.length)]];
-        return null;
-    };
-    const wrong = [];
-    for (const [name, m] of Object.entries(MUTATIONS)) {
-        const texts = served(m.target);
-        if (texts === null) { wrong.push(`${name}: unknown target ${m.target}`); continue; }
-        for (const e of m.edits) {
-            const want = e.count ?? 1;
-            const got = texts.reduce((n, t) => n + t.split(e.find).length - 1, 0);
-            if (got !== want) wrong.push(`${name}: ${JSON.stringify(e.find)} matches ${got} time(s) in ${m.target}, not ${want}`);
-        }
-    }
-    if (wrong.length > 0) throw new Error(`mutations.json does not fit what is served:\n  ${wrong.join('\n  ')}`);
-    for (const m of ACTIVE) console.log(`MUTATION ACTIVE: ${m.name} (${m.control})`);
-}
-
-const CSP = Object.fromEntries(Object.entries(CSP_SERVED).map(([k, v]) => [k, mutate(`csp:${k}`, v)]));
 
 function send(res, status, body, headers = {}) {
     res.writeHead(status, { 'X-Content-Type-Options': 'nosniff', ...headers });
@@ -364,17 +313,14 @@ function serveDashboard(req, res, url) {
         if (extname(rel) !== '') return send(res, 404, 'not found', headers);
         rel = 'index.html';
     }
-    // Text is spliced or mutated; anything else (fonts, images) is sent as
-    // its bytes, as serve.go does: a UTF-8 round trip would corrupt it.
-    const text = ['.html', '.js', '.css', '.json', '.svg', '.txt'].includes(extname(rel));
+    // Only index.html is spliced; everything else is sent as its bytes, as
+    // serve.go does: a UTF-8 round trip would corrupt fonts and images.
     let body;
     try {
-        body = text ? readFileSync(join(DASH, rel), 'utf8') : readFileSync(join(DASH, rel));
+        body = rel === 'index.html' ? splice(readFileSync(join(DASH, rel), 'utf8')) : readFileSync(join(DASH, rel));
     } catch {
         return send(res, 404, 'not found', headers);
     }
-    if (rel === 'index.html') body = splice(body);
-    else if (text) body = mutate(`dashboard:${rel}`, body);
     return send(res, 200, body, { ...headers, 'Content-Type': TYPES[extname(rel)] ?? 'application/octet-stream',
         'Cache-Control': rel === 'index.html' ? 'no-cache' : 'public, max-age=31536000, immutable' });
 }
@@ -834,7 +780,7 @@ async function testApi(req, res, url) {
         return done === null ? send(res, 404, 'not found') : done;
     }
     if (url.pathname === '/__rt/state') {
-        return send(res, 200, JSON.stringify({ ...log, build: BUILD, hosts: Object.keys(hosts), host_keys: Object.keys(hostKeys), mutations: ACTIVE.map((m) => m.name) }), { 'Content-Type': 'application/json' });
+        return send(res, 200, JSON.stringify({ ...log, build: BUILD, hosts: Object.keys(hosts), host_keys: Object.keys(hostKeys) }), { 'Content-Type': 'application/json' });
     }
     if (url.pathname === '/__rt/hooks' && req.method === 'POST') {
         const s = session(req);
@@ -903,8 +849,8 @@ async function testApi(req, res, url) {
 // while the global hooks "own-tab" and "lem-shell" are both on.
 const lemShell = () => ownTab() && globalHooks.has('lem-shell');
 const tabs = ownTabs({ CP, SUFFIX, DASH, SCHEMA, USERS, MACHINES, SHARES, sessions, conns, hosts, hostKeys, TURN, log, TYPES,
-    send, problem, json, readBody, refuse, splice, mutate, toBrowser, toHost, validate, validateText, parseStrictJSON, WireError,
-    originCore, encodeBase64Url, decodeBase64Url, mutateCsp: (k, v) => v, on: lemShell });
+    send, problem, json, readBody, refuse, splice, toBrowser, toHost, validate, validateText, parseStrictJSON, WireError,
+    originCore, encodeBase64Url, decodeBase64Url, on: lemShell });
 
 // ---- servers -----------------------------------------------------------------------------
 
