@@ -37,15 +37,13 @@ Each machine runs Lem Engine. You sign in to a control plane from a browser, and
 introduces your browser to the machine. Terminals and apps then flow over WebRTC: directly,
 peer to peer, where the network allows it, and through a TURN relay that sees only encrypted
 bytes where it does not. The data plane is a fork of
-[BitBang](https://github.com/richlegrand/bitbang-cli) (MIT, Go, Pion), hardened for Lem
-([ADR-0001](./docs/adr/0001-transport-fork-bitbang.md)).
+[BitBang](https://github.com/richlegrand/bitbang-cli) (MIT, Go, Pion), hardened for Lem.
 
 - **Persistent terminals** (tmux) that survive a closed tab and an engine restart.
 - **Your web apps**, each on its own browser origin, isolated from the dashboard and from each
-  other ([ADR-0003](./docs/adr/0003-browser-origins-domains-and-runtime-isolation.md)). Cookies,
+  other. Cookies,
   WebSocket, SSE and large transfers work, direct or relayed.
-- **Signed, short-lived permits** for every connection, checked by the engine
-  ([ADR-0002](./docs/adr/0002-identity-enrollment-and-connection-permits.md)), and per-connection
+- **Signed, short-lived permits** for every connection, checked by the engine, and per-connection
   TURN credentials. Each account sees only its own machines.
 - **Revoke a machine** from the dashboard at any time.
 - **Signed releases.** Every release and `install.sh` is signed with minisign (see
@@ -57,13 +55,12 @@ hostile-app tests: an app's script cannot reach the dashboard, other apps, termi
 machines.
 
 **Not yet:** several workspaces with tiled panes, Compose/OCI app installs, and a local API.
-Safari and iOS are untested, and the peer-binding protocol has had no external review. Open
-items are tracked in [`docs/reorientation/PLAN.md`](./docs/reorientation/PLAN.md).
+Safari and iOS are untested, and the peer-binding protocol has had no external review.
 
 ## macOS
 
 Lem runs on **Apple-silicon Macs with macOS 15 or later** (not Intel Macs, not under Rosetta),
-installed per user like on Linux ([ADR-0008](./docs/adr/0008-macos-engine.md)). Install the two
+installed per user like on Linux. Install the two
 prerequisites with [Homebrew](https://brew.sh), then the same command:
 
 ```sh
@@ -106,7 +103,7 @@ web/tests-runtime/  browser-runtime suite against fakes (Playwright)
 e2e/                end-to-end harness: the merge gate
 protocol/           test vectors shared by Go and JavaScript
 deploy/coturn/      TURN server template
-docs/               plan, ADRs, protocol, fork ledger, operations
+docs/               protocol, fork ledger, operations, releases
 ```
 
 ## Building and testing
@@ -129,9 +126,6 @@ not, and its disk use.
 
 ## Documentation
 
-- [Plan and status](./docs/reorientation/PLAN.md)
-- [Architecture decisions](./docs/adr/) (transport; identity, enrollment and permits; browser
-  origins; engine resources and execution)
 - [Wire messages](./docs/protocol/messages.md)
 - [The BitBang fork: upstream pins and patch ledger](./docs/fork/UPSTREAM.md)
 - [Self-hosting](./docs/operations/self-host.md) · [Operating coturn](./docs/operations/coturn.md)

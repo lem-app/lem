@@ -3,7 +3,7 @@
 The resource-frame runtime (`internal/control/web/`) and the dashboard (`web/dashboard/`), as
 built from this checkout, against **fakes**: a fake control plane (`fakecp/`, Node, no packages)
 and a fake host (`fakehost/`, Go and pion, with a TURN server and a hostile test app), driven by
-Playwright on Chromium, Firefox and WebKit. It covers the ADR-0003 rows that need no real engine.
+Playwright on Chromium, Firefox and WebKit. It covers the frame-isolation checks that need no real engine.
 
 ```bash
 scripts/runtime-e2e.sh                                   # every spec; Firefox runs baseline, WebKit baseline, touch-paste, keybar and layout
@@ -29,8 +29,8 @@ lock file and a check on the Docker daemon (`e2e/README.md`, Disk, says what eac
 
 | Service | What |
 |---|---|
-| `fakecp` (.10) | `app.lem.test` (dashboard, API, signaling), `a…`/`r…`.`u.lem.test` (label hosts with ADR-0003's headers), `t…`/`x…`.`u.lem.test` (a fixture playing a tab shell), `evil.test` and `evil.u.lem.test` (hostile pages); control channel for the host on :8090; logs and hooks under `/__rt/` |
-| `fakehost` (.20) | machines alpha (`m_01JDX5Q0Z8K3M4N5P6R7S8T9MA`) and beta (`…MB`), IDs in the form the CP mints (ADR-0015 §4.2): pion peers per ADR-0002 §9 (relay-only, `M_host`, `fp_B` against `cnf`, post-DTLS check, stream-0 handshake), the hostile test app, a fake shell, TURN on :3478; logs on :8091 |
+| `fakecp` (.10) | `app.lem.test` (dashboard, API, signaling), `a…`/`r…`.`u.lem.test` (label hosts with the control plane's headers), `t…`/`x…`.`u.lem.test` (a fixture playing a tab shell), `evil.test` and `evil.u.lem.test` (hostile pages); control channel for the host on :8090; logs and hooks under `/__rt/` |
+| `fakehost` (.20) | machines alpha (`m_01JDX5Q0Z8K3M4N5P6R7S8T9MA`) and beta (`…MB`), IDs in the form the CP mints: pion peers that prove the host as the engine does (relay-only, `M_host`, `fp_B` against `cnf`, post-DTLS check, stream-0 handshake), the hostile test app, a fake shell, TURN on :3478; logs on :8091 |
 | `playwright` (.30) | the specs (`tests/specs/`) |
 | `dns2` (.3), `fakecp2` (.11), `fakehost2` (.21), `playwright2` (.31) | the second pair (`RT_SPLIT=2`, profile `shard2`), the same images: its resolver sends every name to `fakecp2` |
 
@@ -62,9 +62,8 @@ its specs run on `runtime-e2e.sh`. `scripts/gate.sh --quick` runs `scripts/dev.s
 a change reaches.
 
 The fakes are not the control plane or the engine. The fake CP signs nothing (permits are
-JWS-shaped, unsigned) and signs in with one redirect; the fake host does not verify permits.
-`docs/adr/0003-implementation-notes.md` §D–§E says what the real ones must serve and do; the fake
-CP is an executable reference for the headers and host rules.
+JWS-shaped, unsigned) and signs in with one redirect; the fake host does not verify permits. The
+fake CP is an executable reference for the headers and host rules.
 
 **Mutations.** `fakecp/mutations.json` lists controls, each as text edits the fake CP applies to
 what it serves (runtime files, the unminified dashboard bundle, or a CSP). Every edit of every
@@ -89,7 +88,7 @@ attacker: `swap-fp-h` replaces the offer's fingerprint; `closed-storm` relays a 
 every established connection. `engine:<machine>:<version>` gives that machine an `engine_version`
 in the session's machine list (none otherwise): the terminal's touch scroll goes by it.
 `POST /__rt/global-hooks {hooks:[…]}` is for the whole fake: `clear-refuse` refuses
-`/__bb/clear`; `own-tab` turns on the control plane's own-tab switch (ADR-0014: the runtime spliced
+`/__bb/clear`; `own-tab` turns on the control plane's own-tab switch (the runtime spliced
 with `__LEM_OWN_TAB__` "on", and each label page's frame-ancestors naming its own `t<core>`, as
 `serve.go` does); `no-ancestors` drops frame-ancestors from the label pages, so a spec sees a
 frame's own parent check alone; `lem-shell` (with `own-tab`) serves Lem's own tab shell on `t<core>`
@@ -103,7 +102,7 @@ page, so its document never fires `load`.
 
 **Lem's tab shell.** Under `lem-shell` the fake CP (`fakecp/tabs.mjs`) serves the dashboard build's
 `dist/__lem/tab` on `t<core>` hosts, with the TabShell headers and frame-src `serve.go` sends, and
-plays the control plane's tab routes as ADR-0014 §4-§5 specify: `/v1/tabs/resolve/{label}` and
+plays the control plane's tab routes: `/v1/tabs/resolve/{label}` and
 `POST /v1/tabs` on D, and on the t host the nonce, session (exchange and burn), token, me,
 presence, connections and revoke routes and the `/__lem/tab/signaling` socket (challenge, auth,
 then this tab session's connections only). The dashboard's `/tab/<label>` is its own page
@@ -130,7 +129,7 @@ connect the frame as the dashboard does (`/__rt-tab/connections` and the `/__rt-
 socket on its own host, harness only, riding u1's newest session; the HP check is the dashboard's
 and is not played). `specs/own-tab.spec.ts`.
 
-**ICE restart** (ADR-0017, `specs/restart.spec.ts`). The fake host restarts ICE as the engine does
+**ICE restart** (`specs/restart.spec.ts`). The fake host restarts ICE as the engine does
 (`fakehost/restart.go`): a new offer with the same fp_H and a fresh HP, the answer's fp_B checked
 against cnf, then stream-0 `session.ping`, and `connection.established` only on its `session.pong`.
 Alpha's engine says it speaks control versions 1-5, beta's 1 only (an engine from before the
@@ -140,7 +139,7 @@ the uniform `connection.error` (no probe of a live holder: one page per session 
 `/__rt/state` lists `restarts` (taken or refused, and why) and each connection's `replaces`. Session
 hooks: `restart-refuse` refuses every restart; `swap-fp-h-restart` swaps fp_H in a restart's offer
 only. The fake host's `GET :8091/restart?do=disconnected` sends `connection.disconnected` for every
-established connection (the host's word, trigger c), `?pong=ignore` (`take` after) never takes a
+established connection (the host's word), `?pong=ignore` (`take` after) never takes a
 pong, so no restart is established, and `?offer=other-fp` (`same` after) gives a restart's offer
 another certificate's fp_H under a genuine HP, `?ice=late` (`now` after) sends a restart round's
 candidates 0.8 s after they were gathered, and `?do=cut` cuts the path (`fakehost/cut.go`): every
@@ -148,7 +147,7 @@ UDP socket its ICE holds goes silent both ways for good, so ICE goes disconnecte
 host says so (`connection.disconnected`, as the engine does), and only a restart, which gathers
 anew, brings a path back. Its log `restarts` has each round's phases.
 
-**View streams.** A terminal SYN with `mode: "view"` (ADR-0010 §7.2) is answered by the fake host
+**View streams.** A terminal SYN with `mode: "view"` is answered by the fake host
 as the engine answers one (`fakehost/view.go`): the window's size (100 x 30) and history, no
 scroll. Every DAT the frame sends on it is logged as `view-in` (its tag and length) and only a
 history request is acted on. A viewer types nothing, so the owner's side is the fake host's test
@@ -185,33 +184,30 @@ allows until ^C (`fakehost/flood.go`, `specs/flow.spec.ts`), `glyphs` a line of 
 every 20 ms (the WebGL atlas, `specs/renderer.spec.ts`); `reports` asks every query xterm might
 answer (`fakehost/reports.go`).
 
-**Measurements** (`tests/measure/`, not part of the suite or the gate): ADR-0014's step-0 browser
-measurements for the own-tab layout, against static fixture pages the test process serves itself,
-in this harness's Playwright image: `scripts/own-tab-measure.sh`. Results and what they cannot show:
-`docs/adr/0014-measurements.md`.
+**Measurements** (`tests/measure/`, not part of the suite or the gate): browser measurements for
+the own-tab layout, against static fixture pages the test process serves itself, in this harness's
+Playwright image: `scripts/own-tab-measure.sh`.
 
-ADR-0015's step-0 measurements for workspaces and panes (`tests/measure-panes/`, also outside the
+Measurements for workspaces and panes (`tests/measure-panes/`, also outside the
 suite and the gate) run in one container with the fake CP and fake host beside the test process,
 frames on cross-site `lemhost.test` labels (`RT_LABEL_SUFFIX`): `scripts/panes-measure.sh`. The fake
-host's `/stream` and the fake CP's `POST /__rt/terminals` exist for them. Results:
-`docs/adr/0015-measurements.md`. `fast.panes.ts` (terminal stage 1a) measures keystroke-to-echo with
+host's `/stream` and the fake CP's `POST /__rt/terminals` exist for them. `fast.panes.ts` measures keystroke-to-echo with
 others streaming and ^C during a flood with either renderer, reading xterm through the hook.
 
 ## Skips
 
-`RT_ALL_ENGINES=1 scripts/runtime-e2e.sh` on the alpha-slice integration tree: 126 tests, 121
-passed, 5 skipped, none failed. Each skip, and why it is not a failure:
+Each skip under `RT_ALL_ENGINES=1 scripts/runtime-e2e.sh`, and why it is not a failure:
 
 | Engine | Spec | Why |
 |---|---|---|
 | Firefox | `hostile-app` › O-12: only Lem worker, at /, whatever the app registers or caches | `fixme`: in this harness a second connection in one app origin (after a reload, or a second tab) gathers no ICE candidates on Firefox, a limit of the fake host's pion setup in this container. The row runs on Firefox against the real engine in `e2e/` (`hostile.spec.ts`, passes) |
 | Firefox | `hostile-app` › reload: D reloaded, the app reopens through its registered worker | the same `fixme`; runs and passes on Firefox in `e2e/` |
 | Firefox | `signout` › O-15: sign out in T1 tears T2 down first, then A1 holds nothing | the same `fixme` (T2 is a second connection); runs on Firefox in `e2e/` (`signout.spec.ts`) |
-| Firefox | `workspace-kept` › a reload brings the workspace back…; a pane's + opens a second tab onto the app… | the same `fixme` (each makes a second connection in one app origin: after a reload, or a second frame in one page); added after the count above |
+| Firefox | `workspace-kept` › a reload brings the workspace back…; a pane's + opens a second tab onto the app… | the same `fixme` (each makes a second connection in one app origin: after a reload, or a second frame in one page) |
 | Firefox | `terminal` › pasted text loses its escapes, inside the bracket the shell asked for | Firefox ignores `clipboardData` on a synthetic `paste` event, so the test cannot paste; the escape filtering is the same code on every engine and runs on Chromium and WebKit |
-| Firefox, WebKit | `terminal` › keyboard paste and copy (8 tests) | they read and write the real clipboard, and Playwright grants clipboard permissions only on Chromium; the key handling is the same code on every engine, the copy keys run on every engine in `copy keys` (what the copy writes, recorded in the frame), and the escape filtering runs on WebKit in the synthetic-paste test above (added after the count above) |
+| Firefox, WebKit | `terminal` › keyboard paste and copy (8 tests) | they read and write the real clipboard, and Playwright grants clipboard permissions only on Chromium; the key handling is the same code on every engine, the copy keys run on every engine in `copy keys` (what the copy writes, recorded in the frame), and the escape filtering runs on WebKit in the synthetic-paste test above |
 | WebKit | `signout` › a clear that could not delete everything reports failure, and stays pending | WebKit keeps a top-level page and a framed page of one origin in separate IndexedDB partitions (measured), so the test cannot hold the frame's database open from outside; `clear_failed` is exercised on Chromium and Firefox |
-| Firefox, WebKit | `fullscreen` › browser fullscreen with Escape locked to the page | Keyboard Lock is Chromium's alone; the page layer, the app pane and the frame-message checks run on every engine (added after the count above) |
-| Firefox, WebKit | `mobile` › screens: the terminal on a phone | screenshots only (`RT_SCREENS=1`), taken on Chromium. The other `mobile` specs run on every engine, but only Chromium's touches are real (CDP `Input.dispatchTouchEvent`); Firefox and WebKit get synthetic touch events in the frame (WebKit's a plain `Event` carrying the touch lists: Playwright's WebKit has no `Touch` constructor), which exercise term.js and xterm's wheel handling on that engine, not its own touch dispatch, page zoom or long press (added after the count above) |
-| Firefox | `touch-paste` (touch paste as an iPhone and an iPad) | Firefox has no `isMobile` and is no iOS or Android browser; the spec runs on Chromium and, by default, on WebKit. No engine here draws the system's own edit menu (iOS's callout, Android's toolbar) or an on-screen keyboard, and none focuses a field on a held touch as iOS's and Android's own long press does: the spec focuses the field under the finger where they would, a `paste` event at a field stands for the system's Paste, and the field's `inputmode` for the keyboard (added after the count above) |
-| Firefox | `keybar` (the key bar over the on-screen keyboard: its touch tests) | as `touch-paste`: no `isMobile`, no phone's browser; the spec runs on Chromium and, by default, on WebKit, and its desktop test (no bar with a fine pointer) on every engine. No engine here raises an on-screen keyboard: the page's viewport shrinking while the terminal has the focus stands for one (Android's Chrome shrinks it so; on iOS the dashboard's `lib/viewport.ts` does the same for the frame), and a stand-in `visualViewport` in the frame for iOS's. A held key is a CDP touch on Chromium and the mouse on WebKit (pointer events either way) (added after the count above) |
+| Firefox, WebKit | `fullscreen` › browser fullscreen with Escape locked to the page | Keyboard Lock is Chromium's alone; the page layer, the app pane and the frame-message checks run on every engine |
+| Firefox, WebKit | `mobile` › screens: the terminal on a phone | screenshots only (`RT_SCREENS=1`), taken on Chromium. The other `mobile` specs run on every engine, but only Chromium's touches are real (CDP `Input.dispatchTouchEvent`); Firefox and WebKit get synthetic touch events in the frame (WebKit's a plain `Event` carrying the touch lists: Playwright's WebKit has no `Touch` constructor), which exercise term.js and xterm's wheel handling on that engine, not its own touch dispatch, page zoom or long press |
+| Firefox | `touch-paste` (touch paste as an iPhone and an iPad) | Firefox has no `isMobile` and is no iOS or Android browser; the spec runs on Chromium and, by default, on WebKit. No engine here draws the system's own edit menu (iOS's callout, Android's toolbar) or an on-screen keyboard, and none focuses a field on a held touch as iOS's and Android's own long press does: the spec focuses the field under the finger where they would, a `paste` event at a field stands for the system's Paste, and the field's `inputmode` for the keyboard |
+| Firefox | `keybar` (the key bar over the on-screen keyboard: its touch tests) | as `touch-paste`: no `isMobile`, no phone's browser; the spec runs on Chromium and, by default, on WebKit, and its desktop test (no bar with a fine pointer) on every engine. No engine here raises an on-screen keyboard: the page's viewport shrinking while the terminal has the focus stands for one (Android's Chrome shrinks it so; on iOS the dashboard's `lib/viewport.ts` does the same for the frame), and a stand-in `visualViewport` in the frame for iOS's. A held key is a CDP touch on Chromium and the mouse on WebKit (pointer events either way) |

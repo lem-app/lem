@@ -2,7 +2,7 @@
 
 Lem Engine (`cmd/lem`, `internal/engine/`), the control plane (`cmd/lem-control`,
 `internal/control/`) and browser runtime (`internal/control/web/`) are a fork
-of BitBang (ADR-0001). This file says how to compare them with upstream, and
+of BitBang. This file says how to compare them with upstream, and
 records every change Lem makes to an imported file. Licences and the path
 mapping are in [`THIRD_PARTY_NOTICES.md`](../../THIRD_PARTY_NOTICES.md).
 
@@ -101,7 +101,7 @@ tests then fail on an upstream bug (see "Known upstream bugs").
 
 ### `fix(agent): verify every outbound TLS connection (ADR-0001 #1)`
 
-Reason: ADR-0001 defect 1. Every `InsecureSkipVerify` in the module is
+Reason: upstream disabled TLS verification of the signaling connection unconditionally. Every `InsecureSkipVerify` in the module is
 gone; the new Lem package `internal/agent/tlstrust` is the one trust
 decision (system store plus `LEM_CA_FILE`, see "Agent TLS trust").
 
@@ -118,8 +118,8 @@ decision (system store plus `LEM_CA_FILE`, see "Agent TLS trust").
 
 ### `fix(web): vendor xterm.js, drop eruda (ADR-0001 #7)`
 
-Reason: ADR-0001 defect 7 and ADR-0003 §9.1. No runtime or device page
-loads anything from a third party.
+Reason: upstream loaded xterm.js from a CDN without an integrity hash. No
+runtime or device page loads anything from a third party.
 
 | Files | Change |
 |---|---|
@@ -131,9 +131,9 @@ loads anything from a third party.
 
 ### `session: an admission hook and a stream-0 send for the host agent`
 
-Reason: ADR-0004 §6.3 admits every SYN against the connection's grant
-before any handler sees it, and ADR-0002 §9 has the host send
-`session.hello` as the first stream-0 frame. The SWSP v4 framing, flow
+Reason: every SYN is admitted against the connection's grant before any
+handler sees it, and the host sends `session.hello` as the first stream-0
+frame. The SWSP v4 framing, flow
 control and resets are unchanged, so the fork's browser framing still
 applies.
 
@@ -146,10 +146,10 @@ New Lem file beside them: `internal/agent/session/admit_test.go`.
 
 ### `agent: lem enroll, lem agent run, lem status; remove the retired protocol`
 
-Reason: ADR-0002 §9 makes `connection.request` with a permit the only
-connection entry and deletes the RSA identity and `encrypted_request`,
+Reason: `connection.request` with a permit is the only connection entry;
+Lem deletes the RSA identity and `encrypted_request`,
 `verify_nonce_hash`, the access code, link codes and the `links` table,
-pairing, and the unauthenticated device registration (ADR-0001 defect 2).
+pairing, and the unauthenticated device registration.
 The replacement is Lem code in new packages: `internal/agent/devstate`,
 `internal/agent/enroll`, `internal/agent/hostagent` and a new `cmd/lem`.
 Code that no longer compiles without the removed packages went with them.
@@ -164,11 +164,11 @@ Removed, every imported file in each directory (reproduce with
 | `internal/agent/signaling/` | 7 | The device registration and its relay protocol (`/ws/device/`, `request`, `pair_request`, `offer`/`answer`/`candidate` maps). Replaced by `hostagent/control.go` on the wire contract. |
 | `internal/agent/identity/` | 2 | The RSA identity, UID and access code. Replaced by the Ed25519 device key (`devstate`). |
 | `internal/agent/pairing/` | 4 | Pairing (SAS commit/reveal). |
-| `internal/agent/links/`, `internal/agent/grant/` | 4, 2 | Link codes, the link table and grant specs; permits replace them (ADR-0004 §12). |
-| `internal/agent/sdp/` | 2 | `ExtractFingerprint` took the first `sha-256` line; replaced by `protocol.ParseSDPFingerprint` (§5 grammar). |
+| `internal/agent/links/`, `internal/agent/grant/` | 4, 2 | Link codes, the link table and grant specs; permits replace them. |
+| `internal/agent/sdp/` | 2 | `ExtractFingerprint` took the first `sha-256` line; replaced by `protocol.ParseSDPFingerprint`. |
 | `internal/agent/icehelper/` | 2 | Conversions for the signaling maps above; the agent now uses `wire.ICEServer` and `wire.ConnectionICE`. |
 | `internal/agent/client/` | 18 | The Go connector (`lem connect`, `lem cp`): the browser-side RSA payload, nonce check and pairing. Its e2e harness is the model for `hostagent/harness_test.go`. This removes `TestSession_ShellCommand_Piping`, the recorded flake (see "Baseline test results"). |
-| `internal/agent/share/` | 11 | The tmux share worker; it served connections through `peer.HandleRequest` with the RSA identity and access codes. Sharing is post-alpha (PLAN decision 8). |
+| `internal/agent/share/` | 11 | The tmux share worker; it served connections through `peer.HandleRequest` with the RSA identity and access codes. |
 | `cmd/bitbangbench/` | 1 | Built on `identity`, `signaling` and `peer`. |
 
 | Files | Change |
@@ -183,8 +183,8 @@ old CLI used.
 
 Reason: the host agent's stream handlers (`internal/agent/hostagent/streams.go`)
 attach or dial on the stream's own goroutine, after admission, and a
-refusal there must reach the browser as a fixed reset (ADR-0004 §6.3: the
-uniform `not_found`, or a step-6 code with fixed text), never as
+refusal there must reach the browser as a fixed reset (the uniform
+`not_found`, or an admission code with fixed text), never as
 `handler_error` with the error's own text. Unchanged for handlers that
 return any other error.
 
@@ -198,8 +198,7 @@ in the Lem file `internal/agent/session/admit_test.go`.
 ### `session: stream and queued-byte limits`
 
 Reason: one connection could open streams without end, each admitted and
-each dialling its upstream, each queueing up to its 1 MiB window (review
-integration-go-1, S1). ADR-0004 §6.5 sets the limits.
+each dialling its upstream, each queueing up to its 1 MiB window.
 
 | Files | Change |
 |---|---|
@@ -214,11 +213,12 @@ New Lem files: `internal/agent/session/limits.go`, `limits_test.go`
 without `New`) are unlimited, as upstream.
 ### `feat(runtime): ADR-0003 resource frames on the browser side`
 
-Reason: ADR-0003 (one origin per resource, the hardened dashboard↔frame
-channel, the worker rules) and ADR-0002 §9 (the frame owns the certificate
-and PeerConnection; the dashboard holds the permit and checks the host
-proof). Closes ADR-0001 defect 5 and narrows defect 6 as far as the alpha
-allows (the residual is stated in `app-frame.js`). The new Lem files beside
+Reason: one origin per resource, a hardened dashboard↔frame channel and
+worker rules; the frame owns the certificate and PeerConnection, the
+dashboard holds the permit and checks the host proof. Upstream's frame
+listener checked the sender but not its origin; that is closed. App script
+can still drive its own origin's session; the residual is stated in
+`app-frame.js`. The new Lem files beside
 them are `lem-config.js`, `lem-label.js`, `lem-frame.js`, `app-frame.js`,
 `term.js`/`term.html`/`term.css`, `clear.js`/`clear.html` and `vendor/`
 (xterm 5.5.0, byte-identical to the agent's copy).
@@ -227,7 +227,7 @@ them are `lem-config.js`, `lem-label.js`, `lem-frame.js`, `app-frame.js`,
 |---|---|
 | `internal/control/web/connection.js` | Rewritten as an ES module library. Kept verbatim: `StreamCredit`, `SwspChannel` (now exported). Kept with edits: `ProxyRequests` (SYN built from the frame's own resource ID; `origin` = the page's real origin (`location.origin`) on attributed unsafe methods only, none otherwise; header filter; path check; upload progress BroadcastChannel and the reconnect hook removed), `SocketBridge` (magic `/__bitbang/<type>` path deleted; `websocket` SYN carries `resource` and `headers` {cookie from the jar, origin = the page's real origin, sec-websocket-protocol}; the selected subprotocol returned; page messages shape-checked), `ContentFrame` (Lem sandbox/allow; no title, icon or location reporting), worker registration and `waitForController` (no self-reload). Deleted: the RSA proof and PIN, `TOP_ORIGIN` from the first dot, `toTop`/`fromTop`, the signaling socket, routing by target, `Reconnector`, `RelayMonitor`, `PathReporter`, TURN renewal, `IconWatcher`, `TabTitle`, banners, video streams, the benchmark, the `__bitbang` and `__bitbangConnection` globals, and the bootstrap. `BUILD` moved to `lem-config.js`. |
 | `internal/control/web/label-sw.js` | `PARENT_HOST` (first dot) replaced by a spliced `CP_ORIGIN`; `/__bb/*` and `/__bitbang__/*` reserved (network only); top-level `document` navigations left to the browser's own network fetch instead of `respondWith(fetch(req))` (Chromium re-sends a worker's fetch of a navigation with `Sec-Fetch-Dest: empty`, so the server could not recognise it as top-level); activation unregisters a worker whose scope is not `/`; unattributed frame navigations are GET only, without cookies or `Origin`, and their `Set-Cookie` dropped (upstream sent the jar's cookies); a same-origin referrer is forwarded as `Referer`; session-cookie sweep on the frame's `started` (after a valid init) instead of on the `/__bb/start` navigation; `wipe` message; cross-origin `Location` → "open in a new tab" page, upstream-literal `Location` → path; CSP kept except `frame-ancestors`, which becomes `'self' <CP_ORIGIN>`, with the shim admitted by nonce or by hash plus exact URLs; `Origin-Agent-Cluster: ?1` on documents; `config` message, device UI file cache (`deviceUIFile`, `UI_FILE`, `RUNTIME`, `isOurs`) and the `ui` build in `connection_state` removed. |
-| `internal/control/web/ws-shim.js` | Listener checks `event.origin === location.origin` as well as the source (ADR-0003 App. B); cookies no longer fetched or sent by the shim; subprotocols forwarded and `protocol` reports the selected one; Blob sends supported, in order. |
+| `internal/control/web/ws-shim.js` | Listener checks `event.origin === location.origin` as well as the source; cookies no longer fetched or sent by the shim; subprotocols forwarded and `protocol` reports the selected one; Blob sends supported, in order. |
 | `internal/control/web/device-shim.js` | `bb-open` and `bb-location` deleted (no frame message opens a URL or reports a location); same-origin new-tab links and popups open in the frame; cross-origin links retargeted to `_blank` with `noopener noreferrer`. Cookie mirror, sync-XHR and worker-registration parts unchanged. |
 | `internal/control/web/runtime-common.js` | Fragment grammar (`parseFragment`, `parseUrlFlags`, `splitDeviceURL`, `targetPrefix`), `extractDTLSFingerprint` and `CandidateQueue` removed; only `UPLOAD_CREDIT` remains. |
 | `internal/control/web/label-start.html` | Bitba.ng's connection UI removed; loads `runtime-common.js` then the module `app-frame.js`. |
@@ -253,7 +253,7 @@ before the mux, so they never reach the core.
 Reason: the control plane's live side (agent control channel, browser
 signaling, connections, operations, TURN, serving; `internal/cp/live`,
 `internal/cp/serve`, `internal/cp/turn`) replaces BitBang's signaling
-server. The core is no longer optional (control-core review 2).
+server. The core is no longer optional.
 
 | Files | Change |
 |---|---|
@@ -262,10 +262,9 @@ server. The core is no longer optional (control-core review 2).
 
 ### `fork: retire the upstream control-plane surface`
 
-Reason: ADR-0001 defect 2 (unauthenticated device registration and
-listener eviction), defect 3 (24 h TURN credentials for any connector,
-the no-op rate limiter) and the review-1/2 notes on the upstream surface
-left on the control-plane origin. Nothing imports these after the new
+Reason: upstream's device registration was unauthenticated (knowing a
+device ID was enough to evict its listener), its TURN credentials lasted
+24 h for any connector, and its rate limiter was a no-op. Nothing imports these after the new
 `lem-control` main; they are deleted with their tests rather than
 disabled.
 
@@ -282,20 +281,18 @@ Reason: integration of the host agent with the resource side
 (`integration/alpha-slice`). `cmd/lem` reaches the fork only through
 `session` (SWSP, flow control), `protocol` (framing), `streamtype`'s
 `ShellHandler` (the terminal attach adapter), `bytestream`, `auth` (the
-empty PIN) and `tlstrust`. Agent-transport review 1 (N6) listed the
-packages left for integration; the app stream handlers of
-`hostagent/streams.go` replace the fork's proxy, which ADR-0004 §4.2
-deletes, so its handlers and their only dependencies went too. Nothing
+empty PIN) and `tlstrust`. The app stream handlers of
+`hostagent/streams.go` replace the fork's proxy, so its handlers and their only dependencies went too. Nothing
 is disabled: the files are deleted with their tests. Reproduce with
 `scripts/fork-upstream.sh status | grep ^absent`.
 
 | Files | Why |
 |---|---|
-| `internal/agent/capbar/`, `fileshare/`, `proxyweb/`, `shellweb/` (with its vendored xterm.js; `third_party/vendored.sha256` and `THIRD_PARTY_NOTICES.md` §3 updated), `videohelper/` | BitBang device pages and features outside the alpha slice (ADR-0003 §9.1: not carried); no importer since the old `cmd/lem` went. |
+| `internal/agent/capbar/`, `fileshare/`, `proxyweb/`, `shellweb/` (with its vendored xterm.js; `third_party/vendored.sha256` and `THIRD_PARTY_NOTICES.md` §3 updated), `videohelper/` | BitBang device pages and features that Lem does not carry; no importer since the old `cmd/lem` went. |
 | `internal/agent/bbhome/`, `framequeue/`, `turnlog/` | No importer. |
-| `internal/agent/peerset/` | No importer. Its `TestDeadlineDoneBeatsExpiry` armed a 1 ms timer and failed under load (ADR-0004 notes F13); it goes with the package. |
-| `internal/agent/streamtype/http.go`, `http_local.go`, `websocket.go`, `tcp.go`, `file.go` and their tests (`http_test.go`, `http_body_length_test.go`, `http_flow_test.go`, `https_target_test.go`, `redirect_pin_test.go`, `tls_verify_test.go`, `websocket_test.go`, `xff_test.go`, `tcp_test.go`, `tcp_allow_test.go`) | The fork's proxy, WebSocket bridge, TCP forward and file transfer: dynamic targets, probes and redirect following (ADR-0004 §4.2 deletes them; ADR-0001 defect 4). Replaced by `hostagent/streams.go` over `resources` (`loopback.Upstream`). `shell.go`, `streamtype.go` and the shell tests stay. |
-| `internal/agent/localdns/`, `tcpforward/`, `allowlist/` | Used only by those handlers. `localdns` was the mDNS resolver (ADR-0004 T23: none in the agent). |
+| `internal/agent/peerset/` | No importer. Its `TestDeadlineDoneBeatsExpiry` armed a 1 ms timer and failed under load; it goes with the package. |
+| `internal/agent/streamtype/http.go`, `http_local.go`, `websocket.go`, `tcp.go`, `file.go` and their tests (`http_test.go`, `http_body_length_test.go`, `http_flow_test.go`, `https_target_test.go`, `redirect_pin_test.go`, `tls_verify_test.go`, `websocket_test.go`, `xff_test.go`, `tcp_test.go`, `tcp_allow_test.go`) | The fork's proxy, WebSocket bridge, TCP forward and file transfer: dynamic targets, probes and redirect following; upstream's target resolver let a request path name a host outside the allowlist. Replaced by `hostagent/streams.go` over `resources` (`loopback.Upstream`). `shell.go`, `streamtype.go` and the shell tests stay. |
+| `internal/agent/localdns/`, `tcpforward/`, `allowlist/` | Used only by those handlers. `localdns` was the mDNS resolver; the engine has none. |
 | `tests/e2e/` (all) | Upstream's Python Playwright suite. It targeted the hosted `test.bitba.ng` and the retired device pages; the Lem harness (`e2e/`) replaces it. |
 
 Not an imported file, removed too: `tests/__init__.py`, a stray Lem
@@ -304,7 +301,7 @@ package marker beside the suite.
 ### `cp: the sign-up allowlist and lem-control admin (ADR-0006 R-2)`
 
 Reason: the operator's commands on the control-plane host (the sign-up
-allowlist, `disallow`, and the restore steps of ADR-0006 §9.1) run as
+allowlist, `disallow`, and the restore steps in `docs/operations/backup-restore.md`) run as
 `lem-control admin <command>`, from the same binary and configuration as
 the server, with no network admin API. The commands live in the Lem
 package `internal/cp/admin`.
@@ -315,7 +312,7 @@ package `internal/cp/admin`.
 
 ### `feat(installer): lem install, update and uninstall (ADR-0005 core)`
 
-Reason: ADR-0005 §6 to §8 and §12. `cmd/lem/main.go` is on the
+Reason: the engine installs, updates and uninstalls itself. `cmd/lem/main.go` is on the
 `scripts/fork-upstream.sh map` list (upstream `cmd/bitbang/main.go`),
 although no upstream line remains in it since `agent: lem enroll, lem
 agent run, lem status`.
@@ -333,8 +330,7 @@ same version.
 
 ### `feat(release): lem-control version, and the release pipeline (ADR-0005 §4.2)`
 
-Reason: ADR-0005 §4.2 and §12: the control-plane tarball ships (Q7, the
-owner's answer of 2026-11-28), and `lem-control version` prints the version
+Reason: the control-plane tarball ships with each release, and `lem-control version` prints the version
 and commit the release build sets with `-ldflags -X`. `cmd/lem-control/main.go`
 is on the `scripts/fork-upstream.sh map` list, although nothing of the
 upstream main remains in it (`cp: the live control plane`).
@@ -342,7 +338,7 @@ upstream main remains in it (`cp: the live control plane`).
 | Files | Change |
 |---|---|
 | `cmd/lem-control/main.go` | `main` first hands `os.Args[1:]` to `printVersion` (`lem-control version`) and returns if it printed; nothing else changes. |
-| `cmd/lem/main.go` | The usage text and doc comment name `lem update [--from DIR \| --version vX.Y.Z]`: without `--from`, `lem update` fetches the release itself (review installer-release-1; `internal/install/fetch.go`). |
+| `cmd/lem/main.go` | The usage text and doc comment name `lem update [--from DIR \| --version vX.Y.Z]`: without `--from`, `lem update` fetches the release itself (`internal/install/fetch.go`). |
 
 New Lem files: `cmd/lem-control/version.go` (the `version` and `commit`
 variables, `printVersion`) and its test, `install.sh`, `internal/release/
@@ -352,7 +348,7 @@ publish.go`, `internal/release/cmd/lem-release`, `scripts/release*`,
 
 ### `feat(install): the hosted service is the default control plane`
 
-Reason: owner decision before v0.1.0 (ADR-0005 Q6, revised): without `--cp`,
+Reason: without `--cp`,
 `lem enroll` and `lem install` enrol to `https://app.lem.gg`. This entry was
 missing from that change (merged in acc84c9) and is added with the
 one-command install that follows it.
@@ -366,10 +362,10 @@ changes none.
 
 ### `fix(agent): a revoked agent with an attached terminal exits (owner's checks F8, F9)`
 
-Reason: on the owner's Mac (2026-12-01, F8) a revoked agent with an attached terminal never
+Reason: on macOS a revoked agent with an attached terminal never
 exited: after `OnReset` cancelled the output pump nothing read the PTY master, macOS's exit of
 the `tmux attach` child waited for its terminal output to drain, and `waitAndFinish` closes the
-master only after that exit. F9: on revocation the agent boots its own launchd job out.
+master only after that exit. Also, on revocation the agent boots its own launchd job out.
 
 | Files | Change |
 |---|---|
@@ -378,8 +374,7 @@ master only after that exit. F9: on revocation the agent boots its own launchd j
 
 ### `feat(cp): each machine's agent version, and the release the control plane is`
 
-Reason: the dashboard shows each machine's agent version and whether a newer release exists
-(ADR-0005 implementation notes, T). The control plane's own release version is that newer
+Reason: the dashboard shows each machine's agent version and whether a newer release exists. The control plane's own release version is that newer
 release, so `main` hands its build version to the core. `cmd/lem-control/main.go` is on the
 `scripts/fork-upstream.sh map` list, although nothing of the upstream main remains in it.
 
@@ -391,8 +386,7 @@ No other imported file changes.
 
 ### `refactor: move internal/agent to internal/engine (Lem Engine rename, part A)`
 
-Reason: the software Lem runs on each machine is renamed Lem Engine (owner decision,
-2026-12-03; the glossary in `docs/reorientation/PLAN.md`). `scripts/fork-upstream.sh` now maps
+Reason: the software Lem runs on each machine is renamed Lem Engine. `scripts/fork-upstream.sh` now maps
 bitbang-cli's `internal/X` to `internal/engine/X`, and `third_party/bitbang/imported-paths.txt`
 is regenerated from it. **The entries above name paths as they were when written:** read
 `internal/agent/X` as `internal/engine/X`, and `internal/agent/hostagent` as
@@ -421,11 +415,11 @@ diff` shows each as an addition). No behaviour change.
 
 ### `CLI: lem engine run, lem-engine.service and gg.lem.engine (part B)`
 
-Reason: the same rename, on the names a machine carries (ADR-0005, ADR-0008, "Upgrading to
-v0.1.4" in `docs/operations/upgrade.md`). A clean break for people: the usage and the help name
+Reason: the same rename, on the names a machine carries ("Upgrading to v0.1.4" in
+`docs/operations/upgrade.md`). A clean break for people: the usage and the help name
 only `lem engine run`. The one exception is a hidden alias for the pre-v0.1.4 unit, which runs
 `current/lem` with the old command word and can start the new binary while a machine is being
-moved (review of the rename, S1; ADR-0005 §6.9).
+moved.
 
 | Files | Change |
 |---|---|
@@ -434,7 +428,7 @@ moved (review of the rename, S1; ADR-0005 §6.9).
 ### `cp: the read-only admin dashboard on its own socket (ADR-0012)`
 
 Reason: the operator's admin dashboard is served by lem-control on a Unix socket when
-`control.json` has `admin` (ADR-0012 §2.1). `cmd/lem-control/main.go` is on the map list, although
+`control.json` has `admin`. `cmd/lem-control/main.go` is on the map list, although
 nothing of the upstream main remains in it.
 
 | Files | Change |
@@ -445,7 +439,7 @@ No other imported file changes.
 
 ### `Lem Engine: an attachment's PTY starts raw, so an early ^C is input`
 
-Reason: the sharing harness (#193, bug 3) saw an attachment end in its first moments. The handler
+Reason: the sharing harness saw an attachment end in its first moments. The handler
 started `tmux attach-session` on a PTY in the default cooked mode, and tmux's client makes its
 terminal raw only once it runs. A ^C, ^Z, ^\ or ^D that arrived before then was the line
 discipline's SIGINT, SIGTSTP, SIGQUIT or end of file to the client (the engine logged
@@ -457,8 +451,7 @@ discipline's SIGINT, SIGTSTP, SIGQUIT or end of file to the client (the engine l
 
 ### `engine: sharing apps (ADR-0013), the engine's part`
 
-Reason: a guest of a shared app must never take the owner's whole app or engine stream budget
-(ADR-0013 §8, SA-06). A guest's app streams count in guest budgets besides the owner's ones.
+Reason: a guest of a shared app must never take the owner's whole app or engine stream budget. A guest's app streams count in guest budgets besides the owner's ones.
 
 | Files | Change |
 |---|---|
@@ -468,7 +461,7 @@ No other imported file changes.
 
 ### `Own tabs: runtime frame admission (off by default)`
 
-Reason: ADR-0014 §3.2. Where the control plane's own-tab switch is on, an app's tab shell,
+Reason: where the control plane's own-tab switch is on, an app's tab shell,
 `https://t<own core>.<suffix>[:port]`, frames the app's connection frame, so the documents the
 label worker builds must let it be their ancestor too, besides the dashboard. Off (the default),
 they are byte for byte as before.
@@ -481,7 +474,7 @@ No other imported file changes.
 
 ### `Apps: a late worker claim still shows the app, and a pane that shows nothing says so`
 
-Reason: the field report of 2026-12-08 (`docs/adr/0003-implementation-notes.md` I). On a first
+Reason: on a first
 visit to an app's origin the connection frame is controlled only by a claim; `waitForController`
 gave up 3 s after the session opened, the content frame was never made, and the dashboard said
 connected over a blank pane for good.
@@ -520,8 +513,7 @@ No other imported file changes.
 
 ## Prune candidates (kept for now)
 
-Product surface the BitBang report (§8) or ADR-0002/0004 says Lem does not
-carry, but which is wired into `cmd/lem` or `cmd/lem-control`, so removing
+Product surface Lem does not carry, but which is wired into `cmd/lem` or `cmd/lem-control`, so removing
 it needs logic changes. Remove each with the change that replaces it, and
 list the removal above.
 
@@ -556,7 +548,7 @@ plus, when set, `LEM_CA_FILE`: a PEM file of extra CA certificates, for a
 self-hosted control plane with a private CA or a home device with a
 self-signed certificate (`internal/engine/tlstrust`). When `LEM_CA_FILE` is
 unset, `$XDG_CONFIG_HOME/lem/ca.pem` (which `lem install --ca-file`
-places) is used if it exists (ADR-0005 §12). If the file in use is
+places) is used if it exists. If the file in use is
 unreadable or holds no certificate, connections fail with that error
 instead of falling back to the system store. The signaling dialers
 read it on every dial; the proxy's shared transport reads it once per
@@ -579,7 +571,7 @@ connector's second attempt without it.
   pass (checked 2026-11-28). `TestDiscoverAgainstRealTmux` passes either
   way only because it sets `TMUX=""`, which tmux takes as "inside tmux,
   assume UTF-8". The fix (pass `-u`, or a separator tmux leaves alone)
-  belongs with the code that replaces `share` (ADR-0004 §4.1). Lem's
+  belongs with the code that replaces `share`. Lem's
   terminal provider (`internal/engine/resources/internal/tmux`, a new Lem package)
   does both, and `TestObserveFormatSurvivesNoLocale` checks it.
   It imports `internal/engine/streamtype.ShellHandler` unmodified; no
@@ -593,7 +585,7 @@ connector's second attempt without it.
 `go vet` and `go test -count=1 ./...` with no route out of the container.
 At `fork: prune cmd/bitbang-metrics-dump`: **566 pass, 0 fail, 18 skip**
 (top-level tests; 32 packages with tests, 9 without). Before the prune it
-was 580 / 0 / 18, the same tests with the same outcomes as the P1-A spike's
+was 580 / 0 / 18, the same tests with the same outcomes as
 unmodified upstream runs (CLI 477 / 17, server 103 / 1). The 14 tests
 removed with metrics-dump account for the difference.
 
@@ -627,8 +619,8 @@ upstream test image. The cause is in unchanged code:
 `internal/agent/peer/connection.go` `HandleAnswer` calls
 `SetRemoteDescription` before it decrypts the answer and stores the nonce,
 so on a fast loopback DTLS can open the data channel first, and
-`handleRequestOnOpen` closes the connection fail-closed. ADR-0002 already
-reorders this path; until then a red `go` job on this test is this race,
+`handleRequestOnOpen` closes the connection fail-closed. Until that path
+was reordered (below), a red `go` job on this test is this race,
 not a regression.
 
 Confirmed 2026-11-28 by widening the window (an experiment, not

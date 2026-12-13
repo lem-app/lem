@@ -1,10 +1,9 @@
 # Terminal status: title, bell, program state
 
-**Status:** accepted 2026-12-10 (ADR-0015 §6.7 and §10, and ADR-0003 §5, record the same rules):
-a program's title on the user's own machines only, never on a terminal shared with them, and system
-notifications behind the user's own switch. Built as stage 1. The escape format is not Lem's: it is
-OSC 7501 as published (revision 0.4). What Lem takes from it, what it drops, the frame messages and
-how the dashboard shows them are Lem's.
+A program's title shows on the user's own machines only, never on a terminal shared with them,
+and system notifications are behind the user's own switch. The escape format is OSC 7501 as
+published (revision 0.4); what Lem takes from it, the frame messages and the dashboard's display
+are Lem's.
 
 ## What a program can send
 
@@ -61,7 +60,7 @@ marked already).
   program's text. Shown on shared terminals too, under the guest mark.
 - **Bell:** a dot on a pane that is not being looked at, cleared when it is. A pane is looked at
   only while the Workspaces view is on the
-  page, the pane is shown and it has the keys (ADR-0015 §10): a shown pane the user is not working
+  page, the pane is shown and it has the keys: a shown pane the user is not working
   in keeps the dot until it gets the keys, and a bell while the user is on another page of the
   dashboard marks its workspace. A `blocked`, `done` or `error` state marks it the same way. Shared
   terminals too.
@@ -119,7 +118,7 @@ tab, not to a place on the screen. Keys typed before that reach no terminal.
 The engine sets `set-titles on` with the pane's title (empty while it is the host name, tmux's
 default), and `xterm*:programstatus` in `terminal-features` (at its own index, so setting it again
 adds nothing), on the running Lem tmux server before every attachment, as it rebinds the viewers'
-keys (ADR-0010 §16 item 7). `units/tmux.conf` stays v0.1.3's, byte for byte: an update asks for no
+keys. `units/tmux.conf` stays v0.1.3's, byte for byte: an update asks for no
 terminal server restart and ends no terminal, and a server started from an older file gets the
 options at the next attachment. A client reads the features as it attaches. A pane's title is a value
 in that format, never format text: tmux's own `#{}`, `#()` and `%` syntax in a title runs nothing

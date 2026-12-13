@@ -53,7 +53,7 @@ mounting `/var/lib/lem/admin` (bind, never created for it) and nothing from the 
 (emptied at boot, when Docker restarts the containers without `lem-up`); every container is read-only,
 drops its capabilities, cannot gain privileges, runs as non-root, is limited and rotates its logs;
 no secret is in an image layer, a compose file, a rendered configuration or a container's settings;
-every secret file is 0600 and its reader's; the admin dashboard (ADR-0012) is a socket, never a
+every secret file is 0600 and its reader's; the admin dashboard is a socket, never a
 port: lem-control's only listening TCP socket is 8082, `lem-up` makes the socket directory 2750,
 the socket is 0660 and the access token 0640 in a setgid 2750 directory of lem-control's uid and
 the group's gid, a user outside the group cannot connect, one in it gets `/admin/api/v1/system` as
@@ -125,8 +125,8 @@ step's check runs (the permit key's from the CP's log, without the probe).
 ## What only a real instance can show
 
 The test has no systemd, no bind mount, no AWS and no real CA. So these are checked on an instance
-(ADR-0006 §10's steps 4-7, the drill in
-[`docs/operations/backup-restore.md`](../../docs/operations/backup-restore.md)), not here:
+(the drill in [`docs/operations/backup-restore.md`](../../docs/operations/backup-restore.md)),
+not here:
 
 - `deploy/host/provision.sh` itself: packages, Docker's repository and key, `daemon.json`, the
   uid, `docker.io` and `daemon.json` refusals, unattended upgrades;

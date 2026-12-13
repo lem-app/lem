@@ -1,8 +1,7 @@
-# macOS: the owner's checks on a real Mac
+# macOS: checks on a real Mac
 
-What the GitHub macOS runners cannot show (ADR-0008 §9.2, P1.10, and the items phase 2 left
-unverified), checked once on a real Apple-silicon Mac before the darwin release gate opens
-(branch `feat/macos-release-gate`), and again for each new macOS major version.
+What the GitHub macOS runners cannot show, checked on a real Apple-silicon Mac for each new macOS
+major version. F and D numbers refer to the last run, [`owner-checks-2026-12-01.md`](./owner-checks-2026-12-01.md).
 
 The runners have SIP off, pre-grant Full Disk Access, never show a dialog, and cannot log out,
 reboot or run FileVault. This list is exactly those gaps. Everything else (install, both
@@ -36,19 +35,19 @@ production releases, which this build refuses. Therefore:
 
 ## What each step settles
 
-| Step | Settles | ADR-0008 |
-|---|---|---|
-| 3, 4 | `curl \| sh` writes no quarantine; the ad-hoc binary runs with SIP on; the "App Background Activity" notice ("Background Items Added" before macOS 26); the Local Network question, its wording ("a.out" or "lem"); a real sign-in and enrollment | §3.3, §6.11, Q9 |
-| 5 | a quarantined (browser-downloaded) binary: what runs it from zsh and from Finder, and `xattr -d` as the way out | §3.3, P1.10 |
-| 6 | a terminal from another device; TCC (Files and Folders, Full Disk Access) for a pane reading `~/Documents` | §6.5, P1.10 |
-| 7 | an app from another device; no second Local Network question | §6.11, Q9, P1.10 |
-| 8 | update and rollback in a real login session; whether the Local Network question returns | §6.7, §6.11 |
-| 9 | Login Items: turning `lem` off there stops the engine, and `lem update` then leaves it off and says how to turn it on (F7); turning it on starts it; how the toggle shows (BTM's Disposition, not `launchctl print-disabled`) | §6.11, phase 2 N4 |
-| 10 | logout and login: both jobs come back, terminals do not | §6.3, P1.10 |
-| 11 | reboot, FileVault: down until someone logs in; `kern.bootsessionuuid` changes; the stale socket is replaced | §6.3, P1.10 |
-| 12 | a revoked engine with an attached terminal exits (F8) and boots its job out, no respawn (Q4, F9) | §6.7, Q4 |
-| 13 | `lem uninstall` typed in a Lem terminal (the detached re-run); what Login Items keeps after it | §6.7, phase 2 |
-| 13a | the published v0.1.3 (job `gg.lem.agent`) upgraded from a Lem terminal: the old job booted out, one engine, the terminal kept, the expected end before the control plane is on v0.1.4, the notification and Login Items for the new job (delete after v0.2) | ADR-0005 §6.9 |
+| Step | Settles |
+|---|---|
+| 3, 4 | `curl \| sh` writes no quarantine; the ad-hoc binary runs with SIP on; the "App Background Activity" notice ("Background Items Added" before macOS 26); the Local Network question, its wording ("a.out" or "lem"); a real sign-in and enrollment |
+| 5 | a quarantined (browser-downloaded) binary: what runs it from zsh and from Finder, and `xattr -d` as the way out |
+| 6 | a terminal from another device; TCC (Files and Folders, Full Disk Access) for a pane reading `~/Documents` |
+| 7 | an app from another device; no second Local Network question |
+| 8 | update and rollback in a real login session; whether the Local Network question returns |
+| 9 | Login Items: turning `lem` off there stops the engine, and `lem update` then leaves it off and says how to turn it on (F7); turning it on starts it; how the toggle shows (BTM's Disposition, not `launchctl print-disabled`) |
+| 10 | logout and login: both jobs come back, terminals do not |
+| 11 | reboot, FileVault: down until someone logs in; `kern.bootsessionuuid` changes; the stale socket is replaced |
+| 12 | a revoked engine with an attached terminal exits (F8) and boots its job out, no respawn (F9) |
+| 13 | `lem uninstall` typed in a Lem terminal (the detached re-run); what Login Items keeps after it |
+| 13a | the published v0.1.3 (job `gg.lem.agent`) upgraded from a Lem terminal: the old job booted out, one engine, the terminal kept, the expected end before the control plane is on v0.1.4, the notification and Login Items for the new job (delete after v0.2) |
 
 ## How to run it
 
@@ -289,7 +288,7 @@ xattr -w com.apple.quarantine "0083;$(printf %x "$(date +%s)");Safari;" lem
 open -R ~/lem-check/q/lem
 ```
 
-**Expect** (macOS 26.3.1, ADR-0008 implementation notes F1): run **from zsh**, the quarantined
+**Expect** (macOS 26.3.1, F1): run **from zsh**, the quarantined
 copy is **not** assessed: `lem 0.1.0 …`, `exit status 0`. On another macOS it may be refused
 instead (a dialog, `killed` or a non-zero status): note which. Then, in the Finder window that
 opened, **double-click `lem`**: it is **blocked**, "“lem” Not Opened. Apple could not verify “lem”
@@ -402,8 +401,8 @@ the one from step 3 (the terminal server was not restarted); `quarantine …: 0`
 the terminal of step 6 is still there with its lines, and the dashboard shows the Mac online.
 
 **Watch for**: a new "App Background Activity" notification (macOS 26.3 shows it again on every
-update and rollback: a known issue, ADR-0008 implementation notes F3), and the Local Network
-question again (the binary changed, so macOS may treat it as new, ADR-0008 §6.11). Note both.
+update and rollback: a known issue, F3), and the Local Network
+question again (the binary changed, so macOS may treat it as new). Note both.
 
 ```zsh
 setopt interactivecomments
@@ -444,7 +443,7 @@ L=~/.local/bin/lem
 } 2>&1 | tee ~/lem-check/report/09-off.txt
 ```
 
-The toggle shows in BTM, not in `print-disabled` (run of 2026-12-01). While `lem` is off, in
+The toggle shows in BTM, not in `print-disabled`. While `lem` is off, in
 **your own (admin) account**, record its entry:
 
 ```zsh
@@ -453,7 +452,7 @@ sudo sfltool dumpbtm | grep -B4 -A14 'gg\.lem\.engine' > ~/lem-check-09-btm-off.
 grep -i disposition ~/lem-check-09-btm-off.txt
 ```
 
-**Expect** (owner's checks 2026-12-01, F7): the toggle stopped the engine (no `gg.lem.engine` row in
+**Expect** (F7): the toggle stopped the engine (no `gg.lem.engine` row in
 `launchctl list`; `gg.lem.tmux` still running); `print-disabled` has no `gg.lem` line (the toggle
 shows only in BTM: from the admin account, `sudo sfltool dumpbtm | grep -A8 gg.lem.engine` says
 `disallowed`). `lem status` says `gg.lem.engine: not loaded: off in Login Items`. The update
@@ -502,7 +501,7 @@ L=~/.local/bin/lem
 ```
 
 **Expect:** both jobs running again with **new** PIDs, with nothing typed; the Mac online in the
-dashboard; the terminal of step 6 is **gone** (logout ends the terminal server, ADR-0008 §6.3).
+dashboard; the terminal of step 6 is **gone** (logout ends the terminal server).
 Note any notification at login, and whether Login Items still lists both entries.
 
 ## 11. [lemcheck] Reboot (and FileVault)
@@ -539,7 +538,7 @@ start, no error about the socket. In the browser, **Create terminal** works.
 ## 12. [lemcheck] A revoked engine under launchd
 
 On the other device, open this Mac, **New terminal**, **Create terminal**, and keep it open and attached (a revoked
-engine with an attached terminal is the case that hung on 2026-12-01, F8). Then, in the dashboard,
+engine with an attached terminal is the case that hung in F8). Then, in the dashboard,
 **Remove machine** (this revokes it). The terminal on the other device ends at once. Then on the
 Mac, for about two minutes:
 
@@ -556,7 +555,7 @@ L=~/.local/bin/lem
 ```
 
 **Expect:** within seconds of the removal the engine exits with status 3 and boots its own job out
-(ADR-0008 §12 Q4, F9): from the first `launchctl list` on, **no** `gg.lem.engine` row (no respawn
+(F9): from the first `launchctl list` on, **no** `gg.lem.engine` row (no respawn
 every 30 s), while `gg.lem.tmux` keeps running; the log ends with `this machine was removed by its
 owner` and `gg.lem.engine booted out`, with nothing after; `lem status` shows `gg.lem.engine: not
 loaded`, `engine: not running (pid N was the last run's)` and `REMOVED by its owner`; the state
@@ -601,7 +600,7 @@ dashboard (a new machine), with nothing else typed.
 
 The engine runs again, enrolled anew in step 12, and Lem's terminal server still runs. Open a pane of it from Terminal.app, and type the uninstall there yourself, as a user
 would in a browser terminal. The pane's output also goes to a file: the pane and the whole server
-are gone before anything could read them afterwards (on 2026-12-01 the pane was driven with
+are gone before anything could read them afterwards (the last run drove the pane with
 `tmux send-keys` and its text was lost, D10).
 
 ```zsh
@@ -633,13 +632,13 @@ setopt interactivecomments
 
 **Expect:** the log ends with `Lem is uninstalled`; no jobs, no plists, no `~/.local/lib/lem`, no
 `~/.local/bin/lem`; the state directory is still there. Screenshot the Login Items pane now. (Its
-entries after a later login are one of the open questions, ADR-0008 §6.7. Step 15 looks at what
+entries after a later login are an open question. Step 15 looks at what
 BTM keeps once the account is gone.)
 
 ## 13a. [lemcheck] A Mac on v0.1.3, upgraded from a Lem terminal
 
 Until v0.1.4 Lem Engine was called the agent, and a Mac installed by v0.1.3 runs it as the job
-`gg.lem.agent` (ADR-0005 §6.9, `docs/operations/upgrade.md`, "Upgrading to v0.1.4"). The
+`gg.lem.agent` ([`docs/operations/upgrade.md`](../operations/upgrade.md), "Upgrading to v0.1.4"). The
 `macos-installer.yml` job checks the move with a v0.1.3 built from source and test keys; this step
 checks it with the **real, published v0.1.3** (the production key, the hosted control plane), from
 a Lem terminal, as a Mac reachable only through Lem would be upgraded. Delete this step after v0.2.
@@ -771,7 +770,7 @@ Log `lemcheck` out. Everything else of it goes with the account in step 15.
    ls -d /Users/lemcheck
    ```
 
-   On 2026-12-01 `sysadminctl` said it removed the home folder and left most of it (D12). If `ls`
+   On the last run `sysadminctl` said it removed the home folder and left most of it (D12). If `ls`
    still lists `/Users/lemcheck`, root cannot enter its `Desktop`, `Documents` and `Library`
    without Full Disk Access: in **System Settings > Privacy & Security > Full Disk Access**, turn
    on **Terminal** (add it with **+** if it is not listed), quit and reopen Terminal, then:
@@ -817,7 +816,7 @@ Log `lemcheck` out. Everything else of it goes with the account in step 15.
 
    The `~` lines check that nothing of Lem reached **your** account. If the BTM count is not 0,
    macOS kept the deleted user's background items: note the count and send the `grep -B4 -A14`
-   lines; that is a finding for ADR-0008 §6.7, not something to fix by `sfltool resetbtm` (which
+   lines; that is a finding, not something to fix by `sfltool resetbtm` (which
    resets every app's items, for every user).
 
 6. In the dashboard, the removed machine stays listed as removed. **Remove machine** on the one
@@ -854,5 +853,4 @@ lines on:
 
 Then `rm ~/lem-check-report.tgz ~/lem-check-09-btm-off.txt`.
 
-The findings go into `docs/adr/0008-implementation-notes.md` ("Owner's checks on a real Mac"), and
-each [A] they settle in ADR-0008 becomes a verified mark. The gate opens only after that.
+Record the findings in a dated file next to this one, like the last run's.

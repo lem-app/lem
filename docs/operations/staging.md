@@ -38,8 +38,9 @@ build of main, not a release)", `org.opencontainers.image.description` "Unsuppor
 build of main. Not a release. Releases: github.com/lem-app/lem/releases", its version `main-<commit>`,
 its revision the commit, and `org.lem.release.signed="no: built from source"`.
 
-**What it is not.** Not a release. Releases are still made only as ADR-0005 says: a tag, the
-maintainer's minisign signature, `lem-build-image --release`, and [`upgrade.md`](upgrade.md).
+**What it is not.** Not a release. Releases are made only from a tag, with the
+maintainer's minisign signature, `lem-build-image --release`, and [`upgrade.md`](upgrade.md)
+([`docs/release/README.md`](../release/README.md)).
 Nothing outside this project's own staging and production should run a development image.
 
 **How it is signed.** With cosign, keyless: the workflow's GitHub OIDC token obtains a short-lived
@@ -60,9 +61,7 @@ cosign verify \
 
 The instances use the cosign that `deploy/pins.env` pins (`COSIGN_VERSION`, and the SHA-256 of
 its linux/amd64 binary); `deploy/bin/lem-deploy.sh` downloads it to `/usr/local/lib/lem/` the first
-time and keeps it only if that SHA-256 matches. GitHub's own artifact attestations were the other
-choice; `gh attestation verify` needs a GitHub token except with a bundle downloaded beforehand,
-while `cosign verify` needs nothing but the binary.
+time and keeps it only if that SHA-256 matches.
 
 ## How staging updates itself
 
@@ -92,8 +91,7 @@ run:
    decided by git from main's history (a clone of its commits only), never from the API: staging
    never goes back.
 
-   **A suite main skipped by reuse** (the lead's decision, 2026-12-09: a staging that finds no
-   deployable commit is of no use). Since `reuse.yml`, main's push run skips a suite whose pull
+   **A suite main skipped by reuse.** Since `reuse.yml`, main's push run skips a suite whose pull
    request ran it green on the same tree. A job the table lists may then be `skipped` and still
    count, only when all of these hold, and refused otherwise (an API error, an unknown conclusion,
    a missing job, an attempt that is not 1):

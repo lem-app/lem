@@ -2,9 +2,7 @@
 
 A run of [`manual-checks.md`](./manual-checks.md) on the owner's Mac, **complete**: steps 0 to 15
 (9 to 14 run with Claude Code inside `lemcheck`, see the end). This file holds the full results,
-the deviations from the checklist and the follow-ups. The summary is in
-`docs/adr/0008-implementation-notes.md` ("Owner's checks on a real Mac").
-The run predates v0.1.4: it quotes the engine under its earlier name (`gg.lem.agent`,
+the deviations from the checklist and the follow-ups. The run predates v0.1.4: it quotes the engine under its earlier name (`gg.lem.agent`,
 `agent.log`), as the Mac showed it then.
 
 ## The run
@@ -42,14 +40,14 @@ The run predates v0.1.4: it quotes the engine under its earlier name (`gg.lem.ag
 | 9 | **differs: F7.** Turning `lem` off stopped the engine (job unloaded, process gone; `tmux` untouched), but `print-disabled` has **no** `gg.lem` line; BTM says `[enabled, disallowed, not notified]`. `lem update` while off **succeeded** (0.1.0 → 0.2.0, exit 0), started the engine again and left Login Items showing `lem` off. Turned back on: no notification; `lem update --rollback` 0.2.0 → 0.1.0 in 22 s, exit 0 (D9). `lem status` printed a dead engine PID (F10) |
 | 10 | as expected: offline on the phone at once on logout; after login both jobs back with new PIDs, engine connected, clean log; the step 6 terminal's tmux session gone, shown as **"lost"** in the dashboard; no notification at login; Login Items lists both, on. Log noise: `lease.extend … no live lease` ×2 after the restart |
 | 11 | as expected (owner: offline until `lemcheck` logged in, then online): new `kern.bootsessionuuid`, new `run/tmux.sock`, both jobs running, engine connected, clean start; **Create terminal** works (`whoami` → `lemcheck`) |
-| 12 | **differs: F8.** Revocation recorded (`revoked` file, `control channel: revoked`, `REMOVED by its owner` in `lem status`), but the engine **did not exit**: it hung in shutdown with an attached terminal. After `kill -QUIT` (owner's OK; stack dump in the report) launchd showed `- 3 gg.lem.agent` and respawned it every 30 s, each run logging 2 lines and exiting 3 (Q4: see F9) |
+| 12 | **differs: F8.** Revocation recorded (`revoked` file, `control channel: revoked`, `REMOVED by its owner` in `lem status`), but the engine **did not exit**: it hung in shutdown with an attached terminal. After `kill -QUIT` (owner's OK; stack dump in the report) launchd showed `- 3 gg.lem.agent` and respawned it every 30 s, each run logging 2 lines and exiting 3 (see F9) |
 | 13 | as expected, with D10: `Lem is uninstalled.`; no jobs, plists, `~/.local/lib/lem`, `~/.local/bin/lem`; state kept; Lem's tmux server gone; Login Items no longer lists `lem` or `tmux`, at once (no new login) |
 | 14 | report packed: `/Users/Shared/lem-check-report.tgz` (652 KB) |
-| 15 | as expected, with D12: `id lemcheck` → no such user; no Lem files, LaunchAgents or logs in the owner's account; **BTM `gg.lem` count 0** (macOS did not keep the deleted user's background items, §6.7); `/etc/lem-installer-test` removed. `sysadminctl -deleteUser` left part of the home folder behind (D12). Full Disk Access had nothing of Lem's; the dashboard check was not reported |
+| 15 | as expected, with D12: `id lemcheck` → no such user; no Lem files, LaunchAgents or logs in the owner's account; **BTM `gg.lem` count 0** (macOS did not keep the deleted user's background items); `/etc/lem-installer-test` removed. `sysadminctl -deleteUser` left part of the home folder behind (D12). Full Disk Access had nothing of Lem's; the dashboard check was not reported |
 
-## Findings (for ADR-0008)
+## Findings
 
-- **F1 Gatekeeper (§3.3, P1.10).** On macOS 26.3.1 a quarantined, ad-hoc-signed `lem` executed from
+- **F1 Gatekeeper.** On macOS 26.3.1 a quarantined, ad-hoc-signed `lem` executed from
   zsh is **not** assessed: it runs, exit 0. Shown with the checklist's hand-written mark (`0083`),
   with a cdhash never run on the Mac (a copy re-signed `codesign -f -s - -i gg.lem.quarantine-test`),
   and with a **real Safari download** (`0081;…;Safari;<event UUID>`, fresh cdhash), all with Terminal
@@ -58,20 +56,20 @@ The run predates v0.1.4: it quotes the engine under its earlier name (`gg.lem.ag
   Mac or compromise your privacy." [Move to Trash] [Done]. So `xattr -d` matters for Finder launches
   only. Also: Terminal was **on** in Developer Tools in a freshly created standard account; with it
   on, nothing Terminal starts is assessed.
-- **F2 Notification wording (§6.11).** macOS 26 says **"App Background Activity — “lem” can run in
+- **F2 Notification wording.** macOS 26 says **"App Background Activity — “lem” can run in
   the background. You can manage background activity in Login Items & Extensions."**, not
   "Background Items Added"; the pane's section is "App Background Activity". At install there was
   one notification, for `lem`; none for `tmux`. The installer's text ("macOS may now say
   "Background Items Added" … Login Items") is out of date.
-- **F3 Re-notification on every update and rollback (§6.7, §6.11).** Each update and each rollback
+- **F3 Re-notification on every update and rollback.** Each update and each rollback
   shows "App Background Activity" again, presumably because the engine's executable path is
   versioned (`…/lem/<version>/lem`). A stable path (`…/lem/current/lem`) would likely avoid it.
   (Step 9 did not settle it: no notification was reported when `lem` was turned back on, but
   whether its update and rollback showed one was not recorded.)
-- **F4 Local Network (§6.11, Q9).** Asked when the engine first started during the install, not at
+- **F4 Local Network.** Asked when the engine first started during the install, not at
   the first app. nehelper: `Local network allowed by preference for lem (a.out), but received
   prompt`. The permission is keyed on the code-signing identifier **`a.out`** (the linker's default
-  for an ad-hoc binary) and shown as **"lem"**. Q9: users see "lem". It survived the 0.1.0 → 0.2.0 →
+  for an ad-hoc binary) and shown as **"lem"**: users see "lem", not "a.out". It survived the 0.1.0 → 0.2.0 →
   0.1.0 binary changes without asking again.
 - **F5 `lem update` is silent during the health check** (up to 60 s plus 20 s stable,
   `internal/install/health.go`). The first attempt printed nothing after `an update is available`,
@@ -81,10 +79,10 @@ The run predates v0.1.4: it quotes the engine under its earlier name (`gg.lem.ag
 - **F6 Resume message names the wrong direction.** After F5 the next run said `an earlier rollback
   from 0.1.0 to 0.2.0 was interrupted (restarted); finishing it first`: it was an update
   0.1.0 → 0.2.0 being rolled back (`internal/install/install.go`, `resume`).
-- **F7 Login Items "off" is invisible to launchctl, and `lem update` overrides it (§6.11, N4).** The
+- **F7 Login Items "off" is invisible to launchctl, and `lem update` overrides it.** The
   toggle unloads `gg.lem.agent` and marks its BTM entry `disallowed`, but writes nothing that
-  `launchctl print-disabled` shows. Phase 2's assumption (update fails its start, says the job is
-  turned off in Login Items, rolls back) does not hold: `lem update` bootstraps the plist again and
+  `launchctl print-disabled` shows. The assumed behaviour (update fails its start, says the job
+  is turned off in Login Items, rolls back) does not hold: `lem update` bootstraps the plist again and
   the engine runs while System Settings shows it off. The user's choice is silently undone by the
   next update. Detecting it means reading BTM, or treating "plist present, job not loaded" as off.
 - **F8 A revoked engine with an attached terminal never exits (blocker for "revoked → exit 3").**
@@ -98,7 +96,7 @@ The run predates v0.1.4: it quotes the engine under its earlier name (`gg.lem.ag
   shutdown before waiting, or bound the wait and kill the child. Stack dump:
   `report/12-sigquit-stacks.txt`. Not checked: whether the same hang happens on any engine
   shutdown with an attached terminal (e.g. an update), not only on revocation.
-- **F9 Revoked-engine respawn noise (§12 Q4).** Every 30 s, 2 log lines (`tls: system pool…`,
+- **F9 Revoked-engine respawn noise.** Every 30 s, 2 log lines (`tls: system pool…`,
   `this machine was removed…`) and exit 3: about 5,800 lines a day in `agent.log`, with no bound.
   No notification or crash dialog. Acceptable short term; consider `RestartPreventExitStatus`-like
   behaviour (launchd has none) by having the revoked engine `launchctl bootout` itself, or rate-limit
@@ -153,8 +151,8 @@ The run predates v0.1.4: it quotes the engine under its earlier name (`gg.lem.ag
 
 ## Follow-ups
 
-- Turn F7 and F8 into issues: F8 blocks the revoked-engine behaviour ADR-0008 relies on; F7 decides
-  how the Login Items toggle is handled (N4). F1 to F6, F9 and F10 are smaller.
+- Turn F7 and F8 into issues: F8 blocks the "revoked → exit 3" behaviour; F7 decides how the
+  Login Items toggle is handled. F1 to F6, F9 and F10 are smaller.
 - Fix `manual-checks.md` with D1 to D12.
 - Not covered by this run: LAN-direct connections (the phone was on mobile data), the "Don't
   Allow" path of the Files and Folders dialogs (answered Allow), and whether F8 also hangs an
