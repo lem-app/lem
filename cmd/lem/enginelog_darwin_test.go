@@ -74,7 +74,7 @@ func TestDarwinEngineLogTakesStdio(t *testing.T) {
 	t.Logf("LEM_LOG_FILE: stdout, stderr and a panic landed in the file (%d bytes); nothing on the original fds", len(got))
 }
 
-// SECURE (review macos-runtime-1 N4): a log file of another user, even one
+// SECURE: a log file of another user, even one
 // this user may write, is refused and left as it was. The macOS job's
 // second user owns it (sudo chown).
 func TestSECUREDarwinEngineLogRefusesAnotherUsersFile(t *testing.T) {

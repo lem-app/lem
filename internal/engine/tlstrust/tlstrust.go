@@ -13,8 +13,8 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Package tlstrust is the engine's one TLS trust decision (ADR-0001 defect
-// 1). Every outbound TLS connection the engine makes, to the signaling
+// Package tlstrust is the engine's one TLS trust decision.
+// Every outbound TLS connection the engine makes, to the signaling
 // server or to a proxied HTTPS/WSS target, verifies the peer's chain and
 // host name against the system trust store plus, when LEM_CA_FILE is set,
 // the CA certificates in that file, or else, when it exists, the ca.pem
@@ -41,7 +41,7 @@ const CAFileEnv = "LEM_CA_FILE"
 //
 // It sets no CurvePreferences and no version bounds: Go's defaults, TLS
 // 1.2-1.3 with the post-quantum hybrid X25519MLKEM768 offered first
-// (TestClientConfigOffersHybrid; ADR-0006 §4.3, amended 2026-12-03).
+// (TestClientConfigOffersHybrid).
 //
 // It fails if LEM_CA_FILE is set but cannot be used. Callers then refuse
 // to connect rather than fall back to the system store alone: a configured
@@ -54,10 +54,10 @@ func ClientConfig() (*tls.Config, error) {
 	return &tls.Config{RootCAs: roots}, nil
 }
 
-// ConfigCAFile is the CA file `lem install --ca-file` places
-// (ADR-0005 §6.4, §12): $XDG_CONFIG_HOME/lem/ca.pem, default
+// ConfigCAFile is the CA file `lem install --ca-file` places:
+// $XDG_CONFIG_HOME/lem/ca.pem, default
 // ~/.config/lem/ca.pem. When it exists the engine and lem enroll trust it on
-// top of the system store; LEM_CA_FILE, when set, wins over it (I-14).
+// top of the system store; LEM_CA_FILE, when set, wins over it.
 func ConfigCAFile() string {
 	if x := os.Getenv("XDG_CONFIG_HOME"); x != "" && filepath.IsAbs(x) {
 		return filepath.Join(x, "lem", "ca.pem")
@@ -105,8 +105,8 @@ var systemCertDirs = []string{"/etc/ssl/certs", "/etc/pki/tls/certs"}
 
 // ExportToSystemPool puts the engine's extra CA (LEM_CA_FILE, or the ca.pem
 // `lem install --ca-file` placed) into this process's system pool, for the
-// TLS clients that take no tls.Config from Lem: pion's turns: client
-// (ADR-0006 §3.6), which verifies coturn against the system pool alone. It
+// TLS clients that take no tls.Config from Lem: pion's turns: client,
+// which verifies coturn against the system pool alone. It
 // sets SSL_CERT_FILE to that file, so Go reads it instead of the
 // distribution's bundle file while still scanning the certificate
 // directories, where the public roots are. It does nothing, and says why,

@@ -35,8 +35,7 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// app.discover's page titles (ADR-0004 §4.4, the owner's decision of
-// 2026-12-06): so the owner can tell the entries apart, the engine asks
+// app.discover's page titles: so the owner can tell the entries apart, the engine asks
 // each of its own user's listeners for its page title, once per request.
 // This is not read-only: each request sends one HTTP GET to each such
 // listener, and a listener that serves one client only (nc -l, a debugger
@@ -50,7 +49,7 @@ import (
 //     engine's UID and re-checked at dial time: no second dialer.
 //   - One plain-HTTP GET / per port with a fixed header set (requestFor):
 //     no cookie, credential, body, other method or path. No TLS: the app
-//     upstream is plain HTTP only (§4.2), so a TLS port gives no title.
+//     upstream is plain HTTP only, so a TLS port gives no title.
 //   - No redirect is followed: only a 2xx answer gives a title.
 //   - Bounds: TitleTimeout per port, connect and answer together; at most
 //     TitleReadMax bytes read; TitleConcurrency ports at once; and the

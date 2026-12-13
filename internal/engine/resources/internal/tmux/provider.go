@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Package tmux is the ADR-0004 §4.1 terminal provider: persistent
+// Package tmux is the terminal provider: persistent
 // terminals are tmux sessions on a Lem-only server, run by
 // lem-tmux.service on a private socket with a Lem-only config (see
 // units/). The engine never starts a tmux server: every command carries -N
@@ -48,7 +48,7 @@ const SessionPrefix = "lem-"
 func SessionName(id string) string { return SessionPrefix + id }
 
 // exact is the exact-match session target: without '=' tmux prefix-matches,
-// and kill-session -t lem-trm_ab killed lem-trm_abc (§4.1.2, T8).
+// and kill-session -t lem-trm_ab killed lem-trm_abc.
 func exact(id string) string { return "=" + SessionName(id) }
 
 // Config is what main supplies.
@@ -59,9 +59,8 @@ type Config struct {
 	User   Account // the engine user's passwd entry
 	// Supervisor reports whether a supported supervisor runs the tmux
 	// server: a systemd --user manager (SystemdUserRunning) on Linux,
-	// launchd on darwin (ADR-0008 §4.1); nil means the platform's check.
-	// Without one, terminals are unsupported: there is no setsid fallback
-	// (§4.1.1, T35).
+	// launchd on darwin; nil means the platform's check.
+	// Without one, terminals are unsupported: there is no setsid fallback.
 	Supervisor func() error
 	// BootID reads the kernel boot ID; nil means ReadBootID (/proc on
 	// Linux, kern.bootsessionuuid on darwin).
@@ -159,7 +158,7 @@ func (p *Provider) Capabilities(ctx context.Context) provider.Capabilities {
 		c.Reason = "systemd --user not running"
 		return c
 	}
-	// The version is read once per process (review 1 N4); a failure is
+	// The version is read once per process; a failure is
 	// not cached, so a tmux installed later is found.
 	p.mu.Lock()
 	v := p.version
@@ -203,7 +202,7 @@ func unavailable(err error) error {
 	return resource.Errorf(resource.ErrUnavailable, "terminal service is unavailable", err.Error())
 }
 
-// Create implements TerminalProvider (§4.1.2 Create).
+// Create implements TerminalProvider.
 func (p *Provider) Create(ctx context.Context, id string, spec resource.TerminalSpec) (resource.TerminalStatus, error) {
 	if !resource.ParseID(resource.PrefixTerminal, id) {
 		return resource.TerminalStatus{}, resource.Errorf(resource.ErrInvalidArgument, "bad terminal id", id)
@@ -276,7 +275,7 @@ type Action struct {
 	KillSession string // terminal id
 }
 
-// Classify applies the §4.1.2 state rules to one observation. It is pure:
+// Classify applies the state rules below to one observation. It is pure:
 // Observe runs the actions it returns.
 //
 //   - boot ID differs from the one recorded: lost;
@@ -414,14 +413,14 @@ func (p *Provider) Stop(ctx context.Context, id string) error {
 	return resource.Errorf(resource.ErrInternal, "terminal could not be stopped", err.Error())
 }
 
-// Attach implements TerminalProvider: the forced attach argv (§4.1.3) and
-// its explicit environment (§4.1.1).
+// Attach implements TerminalProvider: the forced attach argv and
+// its explicit environment.
 //
-// A view attachment (ADR-0010 §7.2 layer 2) is attach-session -f
+// A view attachment (layer 2 of three) is attach-session -f
 // read-only,ignore-size: tmux then runs a key binding for it only if every
 // command in it is marked CMD_READONLY (detach-client, list-clients,
 // switch-client; from 3.3a, attach-session; from 3.7, copy-mode and
-// send-keys; ADR-0010 §16 has the table), and its size never sizes the
+// send-keys), and its size never sizes the
 // window. Before each one, the server's bindings are hardened (viewerKeys,
 // viewerCopyKeys) and checked (viewerUnsafe): no binding in any key table
 // may run one of those commands in a form that moves the client, clears
@@ -545,7 +544,7 @@ func parseViewSize(out string) (uint16, uint16, bool) {
 // still run, those whose command is switch-client ((, ) and L in the
 // prefix table: previous, next and last session), through if-shell, which
 // a read-only client may not run. For everyone else they do what they did
-// (PLAN decision 9 keeps tmux's default bindings). The rebind is on the
+// (Lem keeps tmux's default bindings). The rebind is on the
 // whole Lem tmux server, the owner's clients included. units/tmux.conf is
 // left as it was, so that an update asks for no terminal server restart:
 // the rebind is applied here, before every view attachment.
@@ -557,8 +556,8 @@ var viewerKeys = []string{
 	"bind-key", "-N", "Switch to the last client", "-T", "prefix", "L", "if-shell", "-F", "1", "switch-client -l",
 }
 
-// statusOptions are terminal status's options (ADR-0015 §10,
-// docs/protocol/terminal-status.md): a title a program sets (OSC 0 or 2)
+// statusOptions are terminal status's options
+// (docs/protocol/terminal-status.md): a title a program sets (OSC 0 or 2)
 // goes to every attach client as its window title, and the terminal frame
 // shows it on the terminal's tab; only a program's, since tmux names a pane
 // after the host until a program sets one, and that is sent as no title.
@@ -902,7 +901,7 @@ func (p *Provider) checkViewers(ctx context.Context, ro map[string]bool) error {
 // wrong one. So a line is also refused if one of those commands appears
 // anywhere in it as a bare word, outside quotes and { } (bareWords), or
 // detach-client followed by a bare word other than \;, and if its quotes
-// or braces do not close (review of #190, low (b)).
+// or braces do not close.
 func viewerUnsafe(listKeys string, ro map[string]bool) string {
 	for _, line := range strings.Split(listKeys, "\n") {
 		f := strings.Fields(line)
@@ -1116,8 +1115,7 @@ var ErrNoNotify = errors.New("tmux: no join line: display-message -c is not avai
 // (#[...] styles); without # and % none applies, in any tmux version, and
 // no doubling rule has to hold. Control characters, bidi overrides and
 // other format characters (Unicode Cf), line and paragraph separators go
-// too, so the line cannot reorder or hide the text around it (review
-// finding 7, #190).
+// too, so the line cannot reorder or hide the text around it.
 func notifyText(text string) string {
 	var b strings.Builder
 	for _, r := range text {
@@ -1151,7 +1149,7 @@ const MaxScroll = 1000
 //   - a pane in its alternate screen and in no mode gets Up or Down keys,
 //     what xterm sends for a wheel there.
 //
-// The target is the exact session (§4.1.2); lines is clamped to MaxScroll.
+// The target is the exact session; lines is clamped to MaxScroll.
 //
 // From tmux 3.7, send-keys run from outside tmux with no -c acts for the
 // client used last, and refuses keys (not -X) for a read-only one ("client
@@ -1296,7 +1294,7 @@ func trimLines(b []byte) []byte {
 	return out
 }
 
-// AttachEnv is the attach client's ForcedEnv (§4.1.1): TERM=xterm-256color
+// AttachEnv is the attach client's ForcedEnv: TERM=xterm-256color
 // plus HOME, PATH, LANG and LC_* from the engine's (the user manager's)
 // environment. Nothing else, so no TMUX or TMUX_PANE either.
 func AttachEnv(base []string) []string {

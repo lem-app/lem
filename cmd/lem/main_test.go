@@ -71,7 +71,7 @@ func TestOnlyTheAlphaCommands(t *testing.T) {
 	}
 }
 
-// N-07 at the command line: not a terminal and no --expect-* flags means
+// At the command line: not a terminal and no --expect-* flags means
 // enrollment refuses to start.
 func TestEnrollRefusesUnattendedWithoutBothFlags(t *testing.T) {
 	path := stateHome(t)
@@ -133,7 +133,7 @@ func TestStatusAndEngineBeforeEnrollment(t *testing.T) {
 	}
 }
 
-// S1 (review of the rename): the pre-v0.1.4 unit runs `lem agent run`
+// The pre-v0.1.4 unit runs `lem agent run`
 // with current/lem, so between the update's switch of current and the
 // retirement of that unit (and after a kill or a reboot there), it starts
 // this binary. The hidden alias runs the engine, says once why and what
@@ -162,7 +162,7 @@ func TestLegacyAgentRunIsEngineRun(t *testing.T) {
 	}
 }
 
-// N-14: identity.key 0644 makes `lem engine run` refuse to start.
+// identity.key 0644 makes `lem engine run` refuse to start.
 func TestEngineRefusesALooseKey(t *testing.T) {
 	path := stateHome(t)
 	d, err := devstate.Open(path)
@@ -211,7 +211,7 @@ func TestStatusShowsEnrollmentAndControlState(t *testing.T) {
 	if _, out, _ := lem(t, "status"); !strings.Contains(out, "not running") {
 		t.Fatalf("a dead pid shown as connected: %q", out)
 	}
-	// F10: a dead PID is not shown as the engine's, stopped or revoked too.
+	// A dead PID is not shown as the engine's, stopped or revoked too.
 	for _, c := range []string{devstate.ControlConnected, devstate.ControlStopped, devstate.ControlRevoked} {
 		_ = d.SaveStatus(devstate.Status{PID: 1 << 30, Control: c})
 		_, out, _ := lem(t, "status")
@@ -221,7 +221,7 @@ func TestStatusShowsEnrollmentAndControlState(t *testing.T) {
 	}
 }
 
-// S2, the reviewer's reproduction: a member name carrying escape
+// A member name carrying escape
 // sequences in an enrollment response becomes part of the decode error;
 // lem enroll must not print it raw.
 func TestEnrollPrintsNoRawControlPlaneText(t *testing.T) {
@@ -259,7 +259,7 @@ func TestEnrollPrintsNoRawControlPlaneText(t *testing.T) {
 	}
 }
 
-// S2: a hostile last_error in status.json is printed sanitised; N1: a
+// A hostile last_error in status.json is printed sanitised; a
 // revoked machine is shown as removed, and lem engine run refuses to start
 // with exit status 3 and the re-enrol instruction.
 func TestStatusAndEngineRunForAHostileOrRevokedState(t *testing.T) {

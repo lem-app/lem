@@ -27,7 +27,7 @@ import (
 
 // console is where lem enroll and lem install ask their questions: the
 // enrollment consent (the approver's identity, then "type yes"), and the
-// installer's yes/no questions (ADR-0005 §6.2, as amended).
+// installer's yes/no questions.
 type console struct {
 	in          io.Reader // answers are read here, and only here
 	out         io.Writer // the questions, and what they are about, are written here
@@ -115,7 +115,7 @@ func (c *console) flush() {
 // answers no) to get out. The terminal's modes were never changed, so
 // there is nothing to restore; the line is ended so that the shell's
 // prompt starts on its own. Anything the run left half done is what an
-// interrupted install resumes (ADR-0005 §6.7).
+// interrupted install resumes.
 func (c *console) interruptOn(ctx context.Context) {
 	if !c.interactive {
 		return

@@ -26,7 +26,7 @@ import (
 	"github.com/lem-app/lem/internal/engine/resources/provider"
 )
 
-// Program copy (ADR-0003 §7, the engine's part). While a terminal has at
+// Program copy, the engine's part. While a terminal has at
 // least one admitted attachment that takes copies (its SYN did not say
 // "copy":false), the provider watches its panes for OSC 52 sets
 // (provider.TerminalCopies: tmux's pipe-pane); each set from a pane in
@@ -67,9 +67,7 @@ const (
 // start. A typist who comes back within it keeps the pause. It only
 // decides when startWatchLocked runs again, whatever the watch reads with
 // (tmux pipe-pane pipes today), and that start opens no input window: the
-// watch reads from the next input of an attachment that takes copies
-// (ADR-0003 §7). The pause itself, and that it is no boundary once the
-// typist has left, are ADR-0010 §7.3's.
+// watch reads from the next input of an attachment that takes copies.
 var copyResumeDelay = 3 * time.Second
 
 // copyWatch is one terminal's watch and the attachments it hands to.
@@ -295,8 +293,7 @@ func (m *Manager) removeCopySink(id string, s *attach.Stream) {
 }
 
 // pauseCopies counts a guest attachment that can type in terminal id and
-// ends its watch while there is one (ADR-0010 §7.3, G1 of the second
-// review of #190): the typist's input is not the owner's, and the watch
+// ends its watch while there is one: the typist's input is not the owner's, and the watch
 // reads the panes around every input of the owner's, so with someone else
 // typing, a copy the owner's keystroke let through could be the typist's
 // program's. It reports whether this is the first typist. resumeCopies

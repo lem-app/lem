@@ -25,7 +25,7 @@ import (
 	"github.com/lem-app/lem/internal/protocol"
 )
 
-// An app share (ADR-0013) is schema 3 and always carries its program pin;
+// An app share is schema 3 and always carries its program pin;
 // a terminal share never does. A file that breaks either rule, or an app
 // share's pin in a schema-2 file, loses that share on load: an app share
 // is never served unpinned.

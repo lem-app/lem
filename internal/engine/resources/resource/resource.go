@@ -13,9 +13,9 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Package resource is the ADR-0004 §3 resource model of the engine:
+// Package resource is the resource model of the engine:
 // kinds, references, terminal and app specs and states, operations, and
-// the §7 error taxonomy. Kind and Ref are aliases of internal/protocol's,
+// the error taxonomy. Kind and Ref are aliases of internal/protocol's,
 // so the type the permit verifier returns is the type the engine routes on.
 package resource
 
@@ -41,15 +41,14 @@ const (
 	KindOperation Kind = "operation"
 )
 
-// MaxResources is the inventory snapshot cap (ADR-0004 §9); creating one
+// MaxResources is the inventory snapshot cap; creating one
 // more fails too_large, so a snapshot always fits.
 const MaxResources = 1000
 
-// Retention is how long finished operations and ended terminals are kept
-// (PLAN decision 9).
+// Retention is how long finished operations and ended terminals are kept.
 const Retention = 30 * 24 * time.Hour
 
-// Operation-log caps, beside Retention (review 1 S4). The log in
+// Operation-log caps, beside Retention. The log in
 // state.json exists for idempotency and restart reconciliation; the
 // 30-day history is the journal's. A resend arrives within the operation
 // permit's lifetime (60 s) and the control plane's retries, so a few
@@ -70,19 +69,19 @@ type Meta struct {
 	Label     string    `json:"label"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
-	Recovered bool      `json:"recovered,omitempty"` // adopted after state loss (§8)
+	Recovered bool      `json:"recovered,omitempty"` // adopted after state loss
 }
 
 // TerminalSpec is what terminal.create asks for. There is no argv and no
 // environment: the shell is the login shell from the passwd database, run
-// as [shell, "-l"] (§3.2).
+// as [shell, "-l"].
 type TerminalSpec struct {
 	Cwd  string `json:"cwd,omitempty"` // the resolved path; local only
 	Cols uint16 `json:"cols"`
 	Rows uint16 `json:"rows"`
 }
 
-// TerminalState is a terminal's lifecycle state (§3.2, §5).
+// TerminalState is a terminal's lifecycle state.
 type TerminalState string
 
 const (
@@ -119,7 +118,7 @@ type TerminalStatus struct {
 
 // TerminalLocal is what the engine records about a terminal's tmux session
 // and never sends: the session name, initial pane, server identity and
-// boot ID that the positive-evidence rules (§4.1.2) compare against.
+// boot ID that the positive-evidence rules compare against.
 type TerminalLocal struct {
 	Session     string `json:"session"`
 	InitialPane string `json:"initial_pane"`
@@ -146,7 +145,7 @@ type AppSpec struct {
 	Upstream Upstream `json:"upstream"`
 }
 
-// AppReachability is the last probe result (§3.3).
+// AppReachability is the last probe result.
 type AppReachability string
 
 const (
@@ -155,7 +154,7 @@ const (
 	AppForeignListener AppReachability = "foreign_listener"
 )
 
-// ListenerPin is the listener UID pinned at app.create (§4.2): a UID, or
+// ListenerPin is the listener UID pinned at app.create: a UID, or
 // None, which requires that no listener row matches.
 type ListenerPin struct {
 	None bool   `json:"none,omitempty"`
@@ -172,17 +171,17 @@ const (
 	OpAppDelete      OpKind = "app.delete"
 	OpTerminalRename OpKind = "terminal.rename"
 	OpAppRename      OpKind = "app.rename"
-	// OpShareGrant adds or renews a share (ADR-0010 §6.2): the owner's
+	// OpShareGrant adds or renews a share: the owner's
 	// alone, the only operation that adds or widens access.
 	OpShareGrant OpKind = "share.grant"
 	// OpAppDiscover lists the loopback ports the engine could serve as an
-	// app (ADR-0004 §4.4): the owner's, never recorded as an operation;
+	// app: the owner's, never recorded as an operation;
 	// it grants nothing. Not read-only: its titles send one GET / to each
 	// of the owner's own listeners.
 	OpAppDiscover OpKind = "app.discover"
 )
 
-// Action is the permit action an operation kind needs (§6.3 step 4).
+// Action is the permit action an operation kind needs.
 func (k OpKind) Action() protocol.Action { return protocol.Action(k) }
 
 // Creates reports whether the kind targets the machine and makes a new ID.
@@ -192,7 +191,7 @@ func (k OpKind) Creates() bool { return k == OpTerminalCreate || k == OpAppCreat
 // else.
 func (k OpKind) Renames() bool { return k == OpTerminalRename || k == OpAppRename }
 
-// OpState is an operation's state (§3.4).
+// OpState is an operation's state.
 type OpState string
 
 const (
@@ -205,7 +204,7 @@ const (
 // Finished reports whether the operation has an outcome.
 func (s OpState) Finished() bool { return s == OpSucceeded || s == OpFailed }
 
-// Operation is one mutation (§3.4). RequestHash is the engine's own
+// Operation is one mutation. RequestHash is the engine's own
 // RequestHash of the request bytes; it is persisted but never sent.
 type Operation struct {
 	ID          string     `json:"id"`

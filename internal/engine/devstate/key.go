@@ -26,10 +26,10 @@ import (
 )
 
 // KeyFile holds the device key: PKCS#8 in a PEM "PRIVATE KEY" block,
-// mode 0600, checked on every load (ADR-0002 §3, N-14).
+// mode 0600, checked on every load.
 const KeyFile = "identity.key"
 
-// DeviceKey is the machine's Ed25519 credential (ADR-0002 §7). There is no
+// DeviceKey is the machine's Ed25519 credential. There is no
 // bearer secret beside it and it never expires.
 type DeviceKey struct {
 	priv ed25519.PrivateKey
@@ -37,7 +37,7 @@ type DeviceKey struct {
 }
 
 // GenerateKey makes a new device key. The public key is checked as the CP
-// will check it at enrollment: canonical and of prime order (ADR-0002 §5).
+// will check it at enrollment: canonical and of prime order.
 // A key derived from a clamped scalar always is; the check is the same one
 // every party applies, so a broken generator fails here first.
 func GenerateKey() (*DeviceKey, error) {
@@ -64,10 +64,10 @@ func newDeviceKey(priv ed25519.PrivateKey) (*DeviceKey, error) {
 // Public is the raw 32-byte public key.
 func (k *DeviceKey) Public() [32]byte { return k.pub }
 
-// Sign is Ed25519 over msg, one of the ADR-0002 §5 layouts.
+// Sign is Ed25519 over msg, one of the protocol's signed layouts.
 func (k *DeviceKey) Sign(msg []byte) []byte { return ed25519.Sign(k.priv, msg) }
 
-// Fingerprint is the human fingerprint shown at enrollment (§5).
+// Fingerprint is the human fingerprint shown at enrollment.
 func (k *DeviceKey) Fingerprint() string {
 	fp, _ := protocol.HumanFingerprint(k.pub[:]) // 32 bytes, cannot fail
 	return fp

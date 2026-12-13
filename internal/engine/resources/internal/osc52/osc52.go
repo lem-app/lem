@@ -13,11 +13,10 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Package osc52 finds a program's copy, an OSC 52 set, in a pane's raw
-// output (ADR-0003 §7 "Program copy", the engine's part). It is a bounded
-// streaming scanner: it keeps a few bytes of state per pane and, while it
-// is inside a set, the set's base64 up to MaxPayload; sequences split
-// across reads are joined, and anything else the pane writes passes
+// Package osc52 finds a program's copy, an OSC 52 set, in a pane's raw output.
+// It is a bounded streaming scanner: it keeps a few bytes of state per pane
+// and, while it is inside a set, the set's base64 up to MaxPayload; sequences
+// split across reads are joined, and anything else the pane writes passes
 // through it untouched and unkept.
 //
 // What it takes, and nothing else:

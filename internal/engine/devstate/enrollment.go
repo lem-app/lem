@@ -24,7 +24,7 @@ import (
 	"github.com/lem-app/lem/internal/protocol"
 )
 
-// EnrollmentFile is the enrollment record (ADR-0002 §3): machine_id,
+// EnrollmentFile is the enrollment record: machine_id,
 // cp_origin, the owner principal, key_version, the permit anchors last
 // received and the continuity token.
 const EnrollmentFile = "enrollment.json"
@@ -32,11 +32,11 @@ const EnrollmentFile = "enrollment.json"
 const enrollmentSchema = 1
 
 // EnrollmentSchema is the enrollment.json schema this engine reads and
-// writes (ADR-0005 §8.3: the release manifest's `format enrollment N`).
+// writes (the release manifest's `format enrollment N`).
 const EnrollmentSchema = enrollmentSchema
 
 // ErrNewerSchema is returned for a persisted file a newer engine wrote:
-// this binary does not read it and never rewrites it (ADR-0005 §8.3).
+// this binary does not read it and never rewrites it.
 // `lem engine run` exits with status 4 on it, which the unit does not
 // restart.
 var ErrNewerSchema = errors.New("devstate: written by a newer engine: run lem update")
@@ -48,7 +48,7 @@ type Anchor struct {
 }
 
 // Owner is the principal pinned at enrollment, {cp_origin, user_id,
-// tenant_id} (ADR-0002 §6, ADR-0004 Verifier.Owner).
+// tenant_id}.
 type Owner struct {
 	Iss string `json:"iss"`
 	Sub string `json:"sub"`
@@ -152,7 +152,7 @@ func (d *Dir) LoadEnrollment() (*Enrollment, error) {
 
 // SaveEnrollment writes enrollment.json durably (directory fsync
 // included). The continuity rule depends on it: the engine acknowledges a
-// new continuity token only after this returns nil (ADR-0002 §7.1 step 6).
+// new continuity token only after this returns nil.
 func (d *Dir) SaveEnrollment(e *Enrollment) error {
 	e.Schema = enrollmentSchema
 	if err := e.Validate(); err != nil {
@@ -189,7 +189,7 @@ func (d *Dir) Revoked() (bool, error) {
 	return true, nil
 }
 
-// str16 is the ADR-0002 §5 ID alphabet: 1-255 printable ASCII.
+// str16 is the wire ID alphabet: 1-255 printable ASCII.
 func str16(s string) bool {
 	if len(s) < 1 || len(s) > 255 {
 		return false

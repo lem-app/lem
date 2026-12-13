@@ -36,23 +36,23 @@ import (
 
 const (
 	controlPath      = "/v1/engine/control"
-	maxControlBytes  = protocol.MaxEnvelopeBytes // 256 KiB (ADR-0004 §9)
+	maxControlBytes  = protocol.MaxEnvelopeBytes // 256 KiB
 	handshakeTimeout = 30 * time.Second
 	writeTimeout     = 10 * time.Second
 )
 
 // supportedProto is hello.proto: the control versions this engine speaks.
-// 2 is sharing between Lem users (ADR-0010 §6.2): a control plane that
+// 2 is sharing between Lem users: a control plane that
 // chooses 1 sends no share.grant, no policy.revoke grants and no guest
 // permit, and this engine then holds and admits no one but the owner
 // (the verifier refuses pv 2 without a share in the engine's own list).
-// 3 is app discovery (ADR-0004 §4.4): app.discover, whose answer goes back
+// 3 is app discovery: app.discover, whose answer goes back
 // sealed in operation.result; on a session below it the verifier refuses
 // app.discover.
-// 4 is sharing apps (ADR-0013): app grants, held and repin, presence on
+// 4 is sharing apps: app grants, held and repin, presence on
 // apps; on a session below it no guest reaches an app and the snapshot
 // carries neither held nor an app's attached_by entries.
-// 5 is the ICE restart (ADR-0017): connection.restart and
+// 5 is the ICE restart: connection.restart and
 // connection.disconnected; on a session below it neither is sent, and a
 // browser whose path dies reconnects as before.
 var supportedProto = []int{wire.Version, wire.VersionSharing, wire.VersionDiscovery, wire.VersionAppSharing, wire.VersionRestart}
@@ -112,7 +112,7 @@ func (a *Engine) runSession(ctx context.Context) (res sessionResult, err error) 
 		return res, err
 	}
 	dialer := websocket.Dialer{
-		TLSClientConfig:  tc, // full verification: system roots plus LEM_CA_FILE (§7.1)
+		TLSClientConfig:  tc, // full verification: system roots plus LEM_CA_FILE
 		HandshakeTimeout: 10 * time.Second,
 		Proxy:            http.ProxyFromEnvironment,
 	}
@@ -168,7 +168,7 @@ func (a *Engine) runSession(ctx context.Context) (res sessionResult, err error) 
 	return res, err
 }
 
-// handshake is ADR-0002 §7.1 steps 2-6 and the ADR-0004 §9 hello.
+// handshake authenticates the engine and exchanges hello and hello_ack.
 func (c *ctrl) handshake() error {
 	a := c.a
 	v, err := c.read(handshakeTimeout)
@@ -223,7 +223,7 @@ func (c *ctrl) handshake() error {
 		return violation("permit anchors refused")
 	}
 
-	// Continuity (§7.1 step 6): the new token is on disk, file and
+	// Continuity: the new token is on disk, file and
 	// directory fsynced, before the ack leaves. If the write fails there
 	// is no ack, and the CP closes the session at 10 s.
 	next := enr
@@ -262,7 +262,7 @@ func (c *ctrl) handshake() error {
 	if v, err = c.read(handshakeTimeout); err != nil {
 		return err
 	}
-	mono := a.cfg.Clock.Now() // mono_at_receipt (§7.3)
+	mono := a.cfg.Clock.Now() // mono_at_receipt
 	ack, isAck := v.(*wire.HelloAck)
 	if !isAck {
 		return violation("expected hello_ack")
@@ -281,9 +281,9 @@ func (c *ctrl) handshake() error {
 		return violation("hello_ack origin configuration refused")
 	}
 	a.applyEpoch(ack.PolicyEpoch)
-	// Each session re-anchors CP time, in either direction (§7.3).
-	// Sharing is admitted only on a session that negotiated its version
-	// (ADR-0010 §6.2): on any other, no guest permit, share.grant or view
+	// Each session re-anchors CP time, in either direction.
+	// Sharing is admitted only on a session that negotiated its version:
+	// on any other, no guest permit, share.grant or view
 	// SYN, and the guest leases end (Session.Sharing). The verifier takes
 	// the session when it serves (serve).
 	c.session = protocol.Session{
@@ -298,8 +298,8 @@ func (c *ctrl) handshake() error {
 	return nil
 }
 
-// serve is the authenticated session: the routed messages of ADR-0002 §9,
-// §10 and ADR-0004 §9.
+// serve is the authenticated session: the messages the CP routes to
+// the engine.
 func (c *ctrl) serve() error {
 	a := c.a
 	if a.cfg.hooks.beforeServe != nil {
@@ -320,9 +320,9 @@ func (c *ctrl) serve() error {
 	// The verifier takes the session, and its leases are re-checked and
 	// re-armed at once: the anchor moved CP time, and a session without
 	// sharing ends every guest lease (a guest's expiry timer is set from
-	// CP time, ADR-0010 §6.3). Together, with nothing between them, so
+	// CP time). Together, with nothing between them, so
 	// that a guest's open connection is never usable under a session that
-	// no longer admits it (review of #198, L2: the cp_clock_regression
+	// no longer admits it (the cp_clock_regression
 	// send, up to writeTimeout, was between them). Only once a.ctrl is
 	// this session: a connection that ends is reported on it (Engine.send;
 	// at hello_ack there was no session to send on).
@@ -356,7 +356,7 @@ func (c *ctrl) dispatch(v any) error {
 	a := c.a
 	switch m := v.(type) {
 	case *wire.InventoryAck:
-		// One-way inventory: an ack changes nothing (ADR-0004 §6.3).
+		// One-way inventory: an ack changes nothing.
 	case *wire.PolicyRevoke:
 		a.onRevoke(m)
 	case *wire.LeaseExtend:
@@ -372,7 +372,7 @@ func (c *ctrl) dispatch(v any) error {
 	case *wire.ConnectionRestart:
 		a.onRestart(m)
 	case *wire.OperationRequestMsg:
-		// At most maxOperations run at once (ADR-0004 allows one active
+		// At most maxOperations run at once (the protocol allows one active
 		// operation per resource; a resource side refuses a second with
 		// busy). Beyond that the request is refused busy, retryably.
 		select {
@@ -498,7 +498,7 @@ func (c *ctrl) keepalive() {
 // inventory sends a snapshot after each change. Changed is already
 // debounced (the resources manager's 1 s): a second delay here held every
 // attach and detach back another second, past the owner's presence bound
-// (ADR-0010 S-18, 2 s).
+// (2 s).
 func (c *ctrl) inventory() {
 	changed := c.a.cfg.Resources.Changed()
 	for {
@@ -514,7 +514,7 @@ func (c *ctrl) inventory() {
 func (c *ctrl) sendSnapshot() {
 	inv, ok := c.a.cfg.Resources.Snapshot()
 	if !ok {
-		return // degraded: the CP keeps its last view (ADR-0004 §8)
+		return // degraded: the CP keeps its last view
 	}
 	items := inv.Items
 	if items == nil {
@@ -564,7 +564,7 @@ func belowAppSharing(grants []wire.ShareItem, att []wire.Attachment) ([]wire.Sha
 }
 
 // onRevoke persists policy.revoke and then applies it to live leases,
-// pending handshakes included (ADR-0002 §10). Each ID is kept for 180 s of
+// pending handshakes included. Each ID is kept for 180 s of
 // CP time from receipt.
 func (a *Engine) onRevoke(m *wire.PolicyRevoke) {
 	now, ok := a.verifier.CPNow()
@@ -582,7 +582,7 @@ func (a *Engine) onRevoke(m *wire.PolicyRevoke) {
 	}
 	if len(m.Grants) > 0 {
 		// v2 (the session's version was checked on read): delete the
-		// shares and tombstone their IDs (ADR-0010 §6.2). A failure fails
+		// shares and tombstone their IDs. A failure fails
 		// closed as above.
 		sh, ok := a.cfg.Resources.(Sharer)
 		if ok {

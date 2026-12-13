@@ -25,18 +25,17 @@ import (
 )
 
 // The parsers behind platform_darwin.go, built on every platform so the
-// Linux lanes test them (ADR-0008 §9.1).
+// Linux lanes test them.
 
 // parseMasterPasswd parses `id -P <uid>`: one master.passwd(5) line,
 // name:passwd:uid:gid:class:change:expire:gecos:home:shell, e.g.
-// "runner:********:501:20::0:0:Anka:/Users/runner:/bin/bash" (ADR-0008
-// §4.1, run S1). id prints gecos raw, and on macOS it is the account's
-// Full Name, which may hold ':' (review macos-runtime-1 S1). So the line is
-// read from both ends: name, passwd, uid, gid, class, change and expire
-// from the left, home and shell from the right, and whatever is between
-// is gecos. gid, change and expire must be numbers, the uid must be the
-// one asked for (`id -P 501` first looks up a user *named* 501), and home
-// and shell must be absolute; anything else is an error, never a guess.
+// "runner:********:501:20::0:0:Anka:/Users/runner:/bin/bash". id prints gecos
+// raw, and on macOS it is the account's Full Name, which may hold ':'. So the
+// line is read from both ends: name, passwd, uid, gid, class, change and
+// expire from the left, home and shell from the right, and whatever is between
+// is gecos. gid, change and expire must be numbers, the uid must be the one
+// asked for (`id -P 501` first looks up a user *named* 501), and home and
+// shell must be absolute; anything else is an error, never a guess.
 func parseMasterPasswd(out []byte, uid uint32) (Account, error) {
 	s, ok := strings.CutSuffix(string(out), "\n")
 	if !ok || strings.ContainsAny(s, "\n\r\x00") {
@@ -108,8 +107,8 @@ func lookupAccountBSD(ctx context.Context, uid uint32,
 }
 
 // parseBootSessionUUID checks kern.bootsessionuuid: a UUID in its
-// 8-4-4-4-12 hexadecimal form, e.g. "0D2444FC-8BAB-4C97-B82E-60A3CDC37283"
-// (run S1). It is a new value at every boot, like Linux's boot_id.
+// 8-4-4-4-12 hexadecimal form, e.g. "0D2444FC-8BAB-4C97-B82E-60A3CDC37283".
+// It is a new value at every boot, like Linux's boot_id.
 func parseBootSessionUUID(s string) (string, error) {
 	if len(s) != 36 {
 		return "", fmt.Errorf("kern.bootsessionuuid: %q is not a UUID", s)

@@ -33,13 +33,13 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// The ICE restart (ADR-0017): the host restarts an established
+// The ICE restart: the host restarts an established
 // connection's ICE with fresh servers when the control plane says so; the
 // DTLS and SCTP associations, the data channel and the session stay.
 const (
 	// restartEvery is the least time between two restarts of a connection,
 	// restartInFlight how long one counts as in flight without its round
-	// trip (R9). The control plane paces restarts (5 s and 10 s, from its
+	// trip. The control plane paces restarts (5 s and 10 s, from its
 	// acceptance); the host's bounds are a second shorter, so that a
 	// restart the control plane accepted is never refused here, which
 	// would end the connection, because the two arrived closer together
@@ -47,7 +47,7 @@ const (
 	restartEvery    = 4 * time.Second
 	restartInFlight = 9 * time.Second
 	// disconnectedEvery: at most one connection.disconnected per
-	// connection in this long (R9).
+	// connection in this long.
 	disconnectedEvery = 5 * time.Second
 )
 
@@ -75,7 +75,7 @@ func (a *Engine) onRestart(m *wire.ConnectionRestart) {
 	}
 }
 
-// restart is the host's half of a restart (R3, R6, R8, R9): only an
+// restart is the host's half of a restart: only an
 // established connection with a session, no restart in flight and none in
 // the last restartEvery, whose lease grants now; the lease is not
 // extended. The fresh servers replace the old ones; the certificate and
@@ -105,7 +105,7 @@ func (hc *hostConn) restart(servers []wire.ICEServer) (string, error) {
 	if err := hc.lease.BeginRestart(); err != nil {
 		return "lease", err
 	}
-	// Relay only in tiers (ADR-0015 §7.7): a restart chooses its tier
+	// Relay only in tiers: a restart chooses its tier
 	// again by the start's rule, UDP first, TCP and TLS only if UDP gives
 	// no relay candidate within wire.RelayFallbackAfter (a restart often
 	// follows a move to another network, which may drop UDP). Both tries
@@ -290,7 +290,7 @@ func pongOf(data []byte) (string, bool) {
 	return m.N, true
 }
 
-// onPong takes the restart's session.pong (R11): only one that echoes the
+// onPong takes the restart's session.pong: only one that echoes the
 // ping of the restart in flight; any other is dropped. Then the checks of
 // establishment run again, off pion's callback.
 func (hc *hostConn) onPong(n string) {
@@ -314,7 +314,7 @@ func (hc *hostConn) sameRound(round time.Time) bool {
 	return hc.restarting && !hc.closed && hc.restartAt.Equal(round)
 }
 
-// restarted ends a restart whose round trip came back (R3, R8): the peer's
+// restarted ends a restart whose round trip came back: the peer's
 // certificate is still cnf, a relay-only connection's pair is still
 // relayed, and the lease still grants. Only then does the control plane
 // hear connection.established. round is when the restart whose pong this
@@ -331,7 +331,7 @@ func (hc *hostConn) restarted(round time.Time) {
 	}
 	words := ""
 	if hc.relay || hc.a.cfg.hooks.requireRelayPair || hc.a.cfg.hooks.restartRequireRelayPair {
-		// R8. A restart clears pion's selected pair, and pion (the
+		// A restart clears pion's selected pair, and pion (the
 		// controlling side) nominates the new one a round trip after it is valid,
 		// while data already flows over the best valid pair: the round trip
 		// can come back first. So the check waits, bounded, for a pair, and
@@ -377,10 +377,10 @@ func (hc *hostConn) restarted(round time.Time) {
 	}
 }
 
-// restartPairWait bounds R8's wait for a selected pair after a restart's
+// restartPairWait bounds the wait for a selected pair after a restart's
 // round trip: a few nominations' round trips, and well inside the
 // restart's completion deadline (the dashboard's 10 s from the control
-// plane's acceptance, ADR-0017 §2), of which the round trip itself
+// plane's acceptance), of which the round trip itself
 // usually takes 1-3 s. restartPairPoll is how often it looks.
 const (
 	restartPairWait = 3 * time.Second

@@ -40,7 +40,7 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// Sharing apps (ADR-0013), the resource side: the program pin and the
+// Sharing apps, the resource side: the program pin and the
 // hold, repin, the pools per principal, presence, and the engine's own end
 // of a revoked or expired share.
 
@@ -206,7 +206,7 @@ func (e *env) held(shareID string) string {
 	return "no grant"
 }
 
-// SA-07: an app share pins, for its guests, the program serving the port
+// An app share pins, for its guests, the program serving the port
 // when it was granted. Another program on the port refuses the guest
 // "app changed" and holds the grant (inventory_seq bumped, held reported);
 // the owner is untouched. The pinned program back clears the hold; so
@@ -399,7 +399,7 @@ func TestAppSharePinFailsClosed(t *testing.T) {
 	}
 }
 
-// ADR-0013 review S3-3: a guest's requests do not drive a read of the
+// A guest's requests do not drive a read of the
 // system's TCP tables each: at a stream open, at most once per second per
 // app; every new upstream connection is still checked at its dial, and a
 // held grant is still refused within the second. Without the limit (the
@@ -449,7 +449,7 @@ func TestAppProgramCheckRate(t *testing.T) {
 	}
 }
 
-// SA-05 (ADR-0013 §6.2): a guest's requests never ride a connection the
+// A guest's requests never ride a connection the
 // owner's opened, and the guest's own are reused; with one pool per app
 // (the control removed) they do.
 func TestAppPoolsPerPrincipal(t *testing.T) {
@@ -496,7 +496,7 @@ func TestAppPoolsPerPrincipal(t *testing.T) {
 
 func fieldsOf(s string) []string { return strings.Fields(s) }
 
-// SA-08 (ADR-0013 §9.2): revocation and expiry end the guest's open
+// Revocation and expiry end the guest's open
 // response, WebSocket and upload on the engine's side, whatever the lease
 // says, and leave the owner's; without that control, they stay open.
 func TestAppShareEndClosesGuestStreams(t *testing.T) {
@@ -651,7 +651,7 @@ func TestHeldClosesGuestWebSockets(t *testing.T) {
 	}
 }
 
-// SA-03: an app's guest is admitted only while the control session is at
+// An app's guest is admitted only while the control session is at
 // version 4; below it, as if the app did not exist. The owner is not
 // affected. share.grant on an app below 4 is invalid_argument.
 func TestAppGuestOnlyAtVersionFour(t *testing.T) {
@@ -682,7 +682,7 @@ func TestAppGuestOnlyAtVersionFour(t *testing.T) {
 	}
 }
 
-// Review round 2, N2: the stream-open check's limit is per app and share,
+// The stream-open check's limit is per app and share,
 // so one guest's requests never stand in for another's check. Two held
 // guests of one app, the pinned program back: the first guest's request
 // checks and is served, and the second's, right after, is checked on its
@@ -730,7 +730,7 @@ func TestAppProgramCheckRatePerShare(t *testing.T) {
 	}
 }
 
-// Presence on an app (ADR-0013 §9.1): one attached_by entry, mode use, per
+// Presence on an app: one attached_by entry, mode use, per
 // connection with a stream admitted, the owner's included, until its
 // lease ends; each change bumps inventory_seq.
 func TestAppPresence(t *testing.T) {
@@ -773,12 +773,12 @@ func TestAppPresence(t *testing.T) {
 	}
 }
 
-// SA-09, the resource side (ADR-0013 §6; ADR-0004 §6.3 steps 2-4): an app
+// An app
 // guest's stream needs a share, read again here, that admits this user,
 // this target and this action (guestAdmitted); and the lease's own scope
 // must name the target (inScope), whatever the share admits. Each refusal
 // has a positive of the same shape beside it.
-func TestSA09AppGuestStreamNeedsItsShare(t *testing.T) {
+func TestAppGuestStreamNeedsItsShare(t *testing.T) {
 	const shrC = "shr_01JDX5Q0Z8K3M4N5P6R7S8T9SC"
 	e := newEnv(t)
 	x, y := e.createApp(newPortApp(t).port), e.createApp(newPortApp(t).port)

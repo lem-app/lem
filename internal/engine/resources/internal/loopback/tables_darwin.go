@@ -50,7 +50,7 @@ const (
 
 // systemTables reads the listener tables from the net.inet.tcp.pcblist_n
 // sysctl, which an unprivileged process may read in full, every user's
-// sockets included (ADR-0008 §6.6.1), and parses them (ParsePcblist). ok
+// sockets included, and parses them (ParsePcblist). ok
 // is always true on darwin: there is no /proc to fall back to.
 func systemTables() (t Tables, ok bool, err error) {
 	buf, err := readPcblist(0)
@@ -64,7 +64,7 @@ func systemTables() (t Tables, ok bool, err error) {
 // readPcblist reads the sysctl into a buffer of the kernel's estimate (or
 // of initial bytes, for tests), doubling it on ENOMEM, which means sockets
 // were opened since the estimate: a local user opening sockets cannot make
-// the read fail by outpacing a fixed headroom (review macos-runtime-1 N3).
+// the read fail by outpacing a fixed headroom.
 // Past pcblistMax, or on any other error, it fails, and the guard refuses.
 func readPcblist(initial int) ([]byte, error) {
 	mib, err := nameToMIB(pcblistName)

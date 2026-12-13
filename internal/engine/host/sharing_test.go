@@ -30,9 +30,9 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// Sharing between Lem users (ADR-0010 §6), the engine's transport side:
+// Sharing between Lem users, the engine's transport side:
 // the verifier's share check, the stream admission of a guest, the view
-// stream's own filter (layer 3 of §7.2), and control version 2.
+// stream's own filter (layer 3 of three), and control version 2.
 
 const (
 	guestSub = "u_guest"
@@ -70,9 +70,9 @@ func (b *browser) quiet(stream uint32, d time.Duration) *swsp.Frame {
 	}
 }
 
-// S-03: a guest permit the CP signed, for a share the engine does not
+// A guest permit the CP signed, for a share the engine does not
 // hold, admits nothing: the engine is the authority for its shares.
-func TestS03GuestPermitWithoutShareRefused(t *testing.T) {
+func TestGuestPermitWithoutShareRefused(t *testing.T) {
 	h := newHarness(t, harnessOpts{cp: sharingCP})
 	b := h.newBrowser(browserOpts{res: trmA, permitMut: guestPermit(protocol.ActTerminalView)})
 	h.expectConnError(b.cid)
@@ -89,11 +89,11 @@ func TestS03GuestPermitWithoutShareRefused(t *testing.T) {
 	}
 }
 
-// S-04 at the stream: a "Can view" guest's SYN must be mode view; control
+// At the stream, a "Can view" guest's SYN must be mode view; control
 // is refused as if the terminal did not exist, and so is any other
 // terminal. A guest is never admitted to an operation (ops_test covers the
 // owner-only operation path).
-func TestS04GuestStreamAdmission(t *testing.T) {
+func TestGuestStreamAdmission(t *testing.T) {
 	h := newHarness(t, harnessOpts{cp: sharingCP})
 	h.share(protocol.RoleTerminalViewer, time.Hour)
 	g := h.establish(browserOpts{res: trmA, permitMut: guestPermit(protocol.ActTerminalView)})
@@ -127,11 +127,11 @@ func TestS04GuestStreamAdmission(t *testing.T) {
 	}
 }
 
-// S-06 layer 3 alone: the fake terminal echoes whatever reaches it and
+// Layer 3 alone: the fake terminal echoes whatever reaches it and
 // has neither of the resource side's layers, so a view stream's input,
 // resize or scroll that got past the host's handler would show. The owner
 // asking for view gets the same.
-func TestS06ViewStreamFilterAlone(t *testing.T) {
+func TestViewStreamFilterAlone(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		filter    bool
@@ -165,7 +165,7 @@ func TestS06ViewStreamFilterAlone(t *testing.T) {
 	}
 }
 
-// ADR-0010 §16 item 18: a view stream's SYN reply carries the size the
+// A view stream's SYN reply carries the size the
 // attachment opened at, and each size the resource side follows after it
 // comes as tag 7, after the reply. A frame that answers with its own tag
 // 7, a resize, input or a scroll reaches nothing: the view filter passes
@@ -214,10 +214,10 @@ func TestViewStreamSizeMessages(t *testing.T) {
 	}
 }
 
-// S-07 (engine part): policy.revoke's grants, on a version-2 session,
+// policy.revoke's grants, on a version-2 session,
 // delete the share and close the guest's connection at once; the owner's
 // stays.
-func TestS07RevokeGrantsClosesGuest(t *testing.T) {
+func TestRevokeGrantsClosesGuest(t *testing.T) {
 	h := newHarness(t, harnessOpts{cp: sharingCP})
 	h.share(protocol.RoleTerminalViewer, time.Hour)
 	owner := h.establish(browserOpts{res: trmA})
@@ -261,8 +261,8 @@ func TestShareRemovedEndsGuest(t *testing.T) {
 	}
 }
 
-// Control version 2 (ADR-0010 §6.2): the engine offers [1, 2, 3, 4, 5] (3: app
-// discovery, ADR-0004 §4.4; 4: sharing apps, ADR-0013; 5: the ICE restart, ADR-0017); a session
+// Control version 2: the engine offers [1, 2, 3, 4, 5] (3: app
+// discovery; 4: sharing apps; 5: the ICE restart); a session
 // at 2 carries the snapshot's grants and attached_by; a session at 1 never
 // does, and a version-2 member on it is a protocol violation.
 func TestControlVersionTwo(t *testing.T) {
@@ -314,7 +314,7 @@ func TestControlVersionTwo(t *testing.T) {
 // version.
 func sharingCP(cp *fakeCP) { cp.helloAckProto = wire.VersionSharing }
 
-// Review finding 5 (#190): on a session at version 1 sharing is dark on
+// On a session at version 1 sharing is dark on
 // the engine too: a guest permit for a share the engine holds is refused,
 // and so is the owner's view SYN; a session that drops to version 1 ends
 // the guest's connection and not the owner's.
@@ -336,7 +336,7 @@ func TestSharingDarkOnVersionOneSession(t *testing.T) {
 	//
 	// And there is no moment at which the new session is in force (its
 	// version ends every guest lease) while the guest's connection is
-	// still open (review of #198, L2): the session was installed at
+	// still open: the session was installed at
 	// hello_ack, its leases re-checked only once it served, with the
 	// optional cp_clock_regression send (up to 10 s) in between.
 	var hold atomic.Bool
@@ -381,7 +381,7 @@ func TestSharingDarkOnVersionOneSession(t *testing.T) {
 	}
 }
 
-// Review finding 6 (#190): a new session re-anchors CP time; a guest's
+// A new session re-anchors CP time; a guest's
 // expiry timer follows it. The CP's clock moves an hour less two seconds
 // ahead across a reconnect: the hour-long share now ends in two seconds.
 func TestGuestExpiryFollowsReanchor(t *testing.T) {
@@ -401,7 +401,7 @@ func TestGuestExpiryFollowsReanchor(t *testing.T) {
 	}
 }
 
-// Review of #198, L2: a connection that ends while no control session
+// A connection that ends while no control session
 // serves is reported on the next one. Its lease ends between sessions
 // (beforeServe holds the new one after its handshake, and the clock
 // passes the lease's end there); connection.closed used to be dropped,

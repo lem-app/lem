@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Package loopback is the ADR-0004 §4.2 app upstream: one fixed loopback
+// Package loopback is the app upstream: one fixed loopback
 // address and port per route, a dial-time guard that re-checks the address,
 // the port and the listener's UID at every dial, and an HTTP round-tripper
 // and WebSocket dialer that can reach nothing else.
@@ -142,8 +142,7 @@ func forbiddenOrigin(o string) error {
 	return resource.Errorf(resource.ErrPermissionDenied, "origin not allowed", o)
 }
 
-// applyOrigin is the architect's Origin rule (ADR-0003 §6, ADR-0004
-// §6.3), applied to headers already filtered:
+// applyOrigin is the Origin rule, applied to headers already filtered:
 //
 //   - Origin exactly the app's own origin: rewritten to the upstream's own
 //     origin, so an upstream that compares Origin with Host accepts it;
@@ -202,7 +201,7 @@ func (u *Upstream) merged(parent context.Context) (context.Context, func()) {
 
 // RoundTrip sends one request to the fixed upstream. Only req's method,
 // path, query, headers and body are used: the scheme is http, the host
-// and the Host header are the route's literal address (ADR-0004 §6.3), and
+// and the Host header are the route's literal address, and
 // headers are filtered by FilterRequestHeaders and then by the Origin rule
 // (applyOrigin). The response, redirects included, is returned as is:
 // nothing is followed. Errors are *resource.Error: foreign_listener means
@@ -241,7 +240,7 @@ func (u *Upstream) RoundTrip(req *http.Request) (*http.Response, error) {
 }
 
 // RefusedMethod reports CONNECT, TRACE and TRACK, in any letter case,
-// which no app request may use, the owner's included (ADR-0013 §6.3):
+// which no app request may use, the owner's included:
 // browsers cannot send them (Fetch's forbidden methods), so nothing
 // legitimate breaks, and CONNECT would make an app that is a forward proxy
 // a tunnel to anywhere. Any case, as some servers fold the method.
@@ -291,7 +290,7 @@ func (b *doneBody) Close() error {
 }
 
 // DialWebSocket opens a WebSocket to the fixed upstream at path and query
-// with the headers ADR-0004 §6.3 lists: cookie and origin from h, and the
+// with these headers only: cookie and origin from h, and the
 // subprotocols of sec-websocket-protocol. Everything else in h is
 // dropped. The Origin rule applies as to an unsafe method: the app's own
 // origin is rewritten to the upstream's, and any other Origin refuses the
@@ -361,13 +360,13 @@ func headerValues(h http.Header, name string) []string {
 	return out
 }
 
-// hopByHop are the RFC 9110 §7.6.1 connection-specific headers.
+// hopByHop are the RFC 9110 connection-specific headers.
 var hopByHop = []string{"connection", "proxy-connection", "keep-alive", "proxy-authenticate",
 	"proxy-authorization", "te", "trailer", "transfer-encoding", "upgrade"}
 
 // methodOverride reports whether h carries a method-override header,
 // which Express, Rails or Laravel would turn into another method: such a
-// request is unsafe for the Origin rule whatever its method (review 2).
+// request is unsafe for the Origin rule whatever its method.
 // Names are matched like every drop rule (normHeader).
 func methodOverride(h http.Header) bool {
 	for k := range h {
@@ -382,12 +381,12 @@ func methodOverride(h http.Header) bool {
 // normHeader folds a header name the way CGI, WSGI and Rack servers do
 // when they map it to HTTP_*: case-insensitively, with '_' equal to '-'.
 // Every drop rule matches on this form, so X_Forwarded_For and
-// x_lem_token are stripped like their dashed spellings (review 1 S6).
+// x_lem_token are stripped like their dashed spellings.
 // Such headers are stripped, not refused, like the dashed ones.
 func normHeader(k string) string { return strings.ReplaceAll(strings.ToLower(k), "_", "-") }
 
-// FilterRequestHeaders returns the headers an upstream may receive
-// (ADR-0004 §4.2): no Lem-*, X-Lem-*, Forwarded, X-Forwarded-* or X-Real-IP, no
+// FilterRequestHeaders returns the headers an upstream may receive:
+// no Lem-*, X-Lem-*, Forwarded, X-Forwarded-* or X-Real-IP, no
 // hop-by-hop header or header nominated in Connection, no Host. Nothing is
 // added except X-Forwarded-For from clientIP; no engine, dashboard or
 // control-plane credential ever is.
@@ -409,7 +408,7 @@ func FilterRequestHeaders(in http.Header, clientIP netip.Addr) http.Header {
 	out := http.Header{}
 	for k, vs := range in {
 		lk := normHeader(k)
-		// Lem-* (ADR-0013 §6.3, F4): no request names a Lem user, whoever
+		// Lem-*: no request names a Lem user, whoever
 		// sends it; publishing adds its own headers after this strip.
 		if drop[lk] || lk == "forwarded" || lk == "x-real-ip" || strings.HasPrefix(lk, "lem-") ||
 			strings.HasPrefix(lk, "x-lem-") || strings.HasPrefix(lk, "x-forwarded-") {

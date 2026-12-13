@@ -208,9 +208,8 @@ func digestOf(t *testing.T, port uint16) ([32]byte, string, error) {
 	return d, SocketKey(tb, rows), err
 }
 
-// SA-07: the program that serves a port is told apart from another one on
-// the same port, and the same program, restarted, is the same (ADR-0013
-// §5.2); a restart is a new listening socket (SocketKey), so a cache keyed
+// The program that serves a port is told apart from another one on
+// the same port, and the same program, restarted, is the same; a restart is a new listening socket (SocketKey), so a cache keyed
 // by it resolves again.
 func TestProgramDigestTellsProgramsApart(t *testing.T) {
 	a := startProgram(t, "django", 0)
@@ -241,7 +240,7 @@ func TestProgramDigestTellsProgramsApart(t *testing.T) {
 	}
 }
 
-// Review S2-1: the working directory is part of the program. The same
+// The working directory is part of the program. The same
 // command started in two projects (`npm run dev`, `python manage.py
 // runserver 8000`) is two programs; in the same directory, one.
 func TestProgramDigestSeesTheWorkingDirectory(t *testing.T) {
@@ -269,7 +268,7 @@ func TestProgramDigestSeesTheWorkingDirectory(t *testing.T) {
 	}
 }
 
-// Review S2-2: with SO_REUSEPORT the kernel spreads connections over every
+// With SO_REUSEPORT the kernel spreads connections over every
 // listening socket on the port, so a second program bound beside the
 // pinned one makes the port's program one that cannot be told; the same
 // program alone, and a prefork master holding every socket (its worker,
@@ -324,7 +323,7 @@ func TestProgramDigestReusePort(t *testing.T) {
 	}
 }
 
-// Review round 2, N3: a darwin key is the listening socket's own handle
+// A darwin key is the listening socket's own handle
 // (xso_so) and generation (inp_gencnt). The processes that wait on the
 // socket (so_last_pid, which a prefork server's workers move) do not make
 // it another key; a handle the kernel hands to a new socket (another
@@ -347,7 +346,7 @@ func TestSocketKeyDarwinHandle(t *testing.T) {
 	}
 }
 
-// Review round 2, N3: darwin tells a row's socket by its handle and
+// Darwin tells a row's socket by its handle and
 // generation, so rows naming a live socket's handle with another
 // generation (a handle the kernel reused) or another handle are not that
 // socket, and the resolve fails.
@@ -379,7 +378,7 @@ func TestProgramDigestSocketHandle(t *testing.T) {
 	}
 }
 
-// Review round 2, N4: an AF_INET6 socket bound to ::ffff:127.0.0.1 serves
+// An AF_INET6 socket bound to ::ffff:127.0.0.1 serves
 // 127.0.0.1 (darwin lists it in its IPv4 table, Linux in tcp6); its
 // program is told like any other's, here this test's own.
 func TestProgramDigestMappedListener(t *testing.T) {
@@ -410,7 +409,7 @@ func TestProgramDigestMappedListener(t *testing.T) {
 	}
 }
 
-// Review round 2: a program whose working directory was removed (a
+// A program whose working directory was removed (a
 // project directory deleted while its server runs) is the same program on
 // Linux, which trims the " (deleted)" its cwd link gains, as for exe. On
 // darwin the vnode keeps its path or has none, and none fails closed:
@@ -507,7 +506,7 @@ func TestParseProcargs2(t *testing.T) {
 	if err != nil || exe != "/usr/bin/python3" || string(args) != "python3\x00-m\x00" {
 		t.Fatalf("got %q %q %v", exe, args, err)
 	}
-	// Review S3-8: an empty argv[0] is an argument, not padding, and the
+	// An empty argv[0] is an argument, not padding, and the
 	// environment after argc arguments is never read: "/x" and its NUL pad
 	// to 8 bytes, then argv[0] "" and argv[1] "a".
 	_, args, err = ParseProcargs2(build(2, "/x", 5, "\x00a\x00HOME=/x\x00SECRET=y\x00"))
@@ -565,7 +564,7 @@ func TestGuardProgramCheck(t *testing.T) {
 	}
 }
 
-// ADR-0013 §6.3: CONNECT, TRACE and TRACK are refused for everyone, in any
+// CONNECT, TRACE and TRACK are refused for everyone, in any
 // letter case, before anything is dialled.
 func TestRefusedMethods(t *testing.T) {
 	var hits atomic.Int32
@@ -584,7 +583,7 @@ func TestRefusedMethods(t *testing.T) {
 	}
 }
 
-// Review S3-13: a method-override header (any spelling of its name) that
+// A method-override header (any spelling of its name) that
 // names CONNECT, TRACE or TRACK (any case) is refused before anything is
 // dialled, as the method itself is; any other override value passes
 // untouched.
@@ -626,7 +625,7 @@ func lemHeader(k string) bool {
 	return strings.HasPrefix(strings.ReplaceAll(strings.ToLower(k), "_", "-"), "lem-")
 }
 
-// ADR-0013 §6.3: no request header starting Lem- (any case) reaches the
+// No request header starting Lem- (any case) reaches the
 // app, so nothing a browser sends can pass for an engine's word on who the
 // user is; and the engine adds none naming the guest.
 func TestLemHeadersStripped(t *testing.T) {

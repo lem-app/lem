@@ -118,7 +118,7 @@ func TestScrollHistory(t *testing.T) {
 	}
 }
 
-// Scroll targets only the exact session (§4.1.2) and refuses a bad ID.
+// Scroll targets only the exact session and refuses a bad ID.
 func TestScrollTarget(t *testing.T) {
 	s := tmuxtest.Start(t)
 	p := newProv(t, s)
@@ -157,7 +157,7 @@ func TestScrollArgsClamp(t *testing.T) {
 // last and refuses keys for a read-only one: with a viewer attached after
 // the owner, the owner's scroll in a full-screen program still sends its
 // keys (Scroll retries with -c, the owner's client), and with only the
-// viewer left it sends none (review of #199, L3). Real tmux; the retry
+// viewer left it sends none. Real tmux; the retry
 // matters on 3.7 and later.
 func TestScrollWithViewerLast(t *testing.T) {
 	s := tmuxtest.Start(t)

@@ -594,7 +594,7 @@ func TestHistoryRefused(t *testing.T) {
 	}
 }
 
-// Review finding 8 (#190): guests' history comes from its own pool. Guests
+// Guests' history comes from its own pool. Guests
 // whose reads hang hold the one guest slot; the owner's history still
 // answers at once, and a second guest waits.
 func TestGuestHistoryOwnPool(t *testing.T) {

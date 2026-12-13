@@ -32,18 +32,18 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// Sharing apps (ADR-0013): what the engine adds to terminal sharing for an
+// Sharing apps: what the engine adds to terminal sharing for an
 // app, whose guests reach a port the owner's own programs serve.
 //
-//   - The program pin (§5.2): an app share pins, for its guests only, the
+//   - The program pin: an app share pins, for its guests only, the
 //     program that serves the app's port (loopback.ProgramDigest). Every
 //     guest stream open and every guest dial checks it; another program,
 //     or one that cannot be told, holds the grant: the guest's requests are
 //     refused "app changed" and the inventory reports the grant held, until
 //     the pinned program serves the port again or the owner repins.
-//   - Presence (§9.1): every connection that has had a stream to an app
+//   - Presence: every connection that has had a stream to an app
 //     admitted, the owner's included, until its lease ends.
-//   - Revocation (§9.2): a share that ends (revoked, expired, its app
+//   - Revocation: a share that ends (revoked, expired, its app
 //     deleted) closes its guests' open streams here too, besides the
 //     verifier ending their leases.
 //
@@ -385,7 +385,7 @@ func (m *Manager) closeGuestStreams(stream func(*liveStream) bool, pool func(tra
 	wg.Wait()
 }
 
-// endRevokedGuests is the engine's own end of a share (§9.2), at every
+// endRevokedGuests is the engine's own end of a share, at every
 // change of the shares: a guest stream whose share is gone (revoked, its
 // resource ended) or past its not_after in CP time is closed, and its pool
 // dropped, whatever the lease says. The verifier ends the lease too; this
@@ -421,7 +421,7 @@ func (m *Manager) endRevokedGuests() {
 }
 
 // appPresent records that the connection of lease l, of user sub, has had
-// a stream to app id admitted (presence, §9.1): one entry per connection,
+// a stream to app id admitted (presence): one entry per connection,
 // whatever its requests, until its lease ends.
 func (m *Manager) appPresent(id string, l lease, sub string) {
 	m.attMu.Lock()

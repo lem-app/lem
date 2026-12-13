@@ -29,7 +29,7 @@ import (
 	"time"
 )
 
-// app.discover (ADR-0004 §4.4): which ports could the owner connect as an
+// app.discover: which ports could the owner connect as an
 // app now. It reads the same listener tables as the dial guard
 // (ReadTables: /proc/net/tcp and tcp6, or darwin's pcblist_n) and applies
 // the same row-matching rule (FindListener), so a port is listed exactly
@@ -40,7 +40,7 @@ import (
 // listeners not on title.go's skip list, never to another user's, each
 // time the owner asks, and a listener that serves one client only can be
 // used up by it (title.go). Listing grants nothing: connecting one is
-// app.create, with every check of §4.2.
+// app.create, with every check of the dial guard.
 
 // Discovery limits.
 const (
@@ -60,7 +60,7 @@ const (
 // Discovered is one port app.discover lists.
 type Discovered struct {
 	Port uint16
-	// Addr is the address app.create would pin: by §3.3's precedence (the
+	// Addr is the address app.create would pin: by its precedence (the
 	// first of 127.0.0.1 and ::1 whose listener is the engine's UID, else
 	// the first with a listener), with a listener row standing in for
 	// "answers a connect": the address is chosen before any title fetch.
@@ -184,7 +184,7 @@ var (
 	loop6 = netip.MustParseAddr("::1")
 )
 
-// choosePort applies app.create's address precedence (§3.3) to port p
+// choosePort applies app.create's address precedence to port p
 // without connecting: false when neither loopback address has a listener
 // row, so the engine could not serve the port (bound only to another
 // address, or not listening).

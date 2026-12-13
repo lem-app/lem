@@ -18,7 +18,7 @@
 // or stored to be printed later (status.json): enrollment details, error
 // texts that may echo member names or close reasons, permit refusal
 // details, resource IDs from a SYN. Nothing raw from outside reaches a
-// terminal or a log line (ADR-0002 App. B, R2-2).
+// terminal or a log line.
 package display
 
 import (

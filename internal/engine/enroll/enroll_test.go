@@ -314,9 +314,9 @@ func TestSlowDownAddsFiveSeconds(t *testing.T) {
 	}
 }
 
-// N-06: the expectation check, issuer and email. Each case must leave no
+// The expectation check, issuer and email. Each case must leave no
 // machine (no enrollment.json), send a signed reject, and fail.
-func TestN06ExpectationMismatchRejects(t *testing.T) {
+func TestExpectationMismatchRejects(t *testing.T) {
 	cases := map[string]func(f *fakeCP, c *Config){
 		"other account":          func(f *fakeCP, c *Config) { f.approver.Email = "bob@example.com" },
 		"same email, other iss":  func(f *fakeCP, c *Config) { f.approver.Issuer = "https://idp.evil.example" },
@@ -345,8 +345,8 @@ func TestN06ExpectationMismatchRejects(t *testing.T) {
 	}
 }
 
-// N-07: interactive confirmation needs exactly "yes".
-func TestN07InteractiveNeedsExactlyYes(t *testing.T) {
+// Interactive confirmation needs exactly "yes".
+func TestInteractiveNeedsExactlyYes(t *testing.T) {
 	for _, answer := range []string{"y\n", "\n", "no\n", "YES\n", "yes please\n", " yes\n", ""} {
 		f := newFakeCP(t)
 		d := testDir(t)
@@ -372,9 +372,9 @@ func TestN07InteractiveNeedsExactlyYes(t *testing.T) {
 	}
 }
 
-// N-07: non-interactive enrollment without both flags refuses to start,
+// Non-interactive enrollment without both flags refuses to start,
 // before any key is made or anything is sent.
-func TestN07UnattendedNeedsBothFlags(t *testing.T) {
+func TestUnattendedNeedsBothFlags(t *testing.T) {
 	for _, set := range []func(c *Config){
 		func(c *Config) {},
 		func(c *Config) { c.ExpectIssuer = "https://accounts.google.com" },
@@ -399,11 +399,11 @@ func TestN07UnattendedNeedsBothFlags(t *testing.T) {
 	}
 }
 
-// N-07: hostile display text. The wire contract refuses control and bidi
+// Hostile display text. The wire contract refuses control and bidi
 // characters in the exchange response, so such a response fails the
 // enrollment closed, and Sanitize strips what a looser decoder would let
 // through.
-func TestN07HostileApproverTextFailsClosed(t *testing.T) {
+func TestHostileApproverTextFailsClosed(t *testing.T) {
 	f := newFakeCP(t)
 	f.rawExch = []byte(`{"enrollment_id":"enr_1","approver":{"name":"\u001b[2J\u001b]0;pwn\u0007Mallory\u202e","email":"m@example.com","email_verified":true,"issuer":"https://accounts.google.com"},"tenant":{"id":"t_alice","name":"T"},"owner_user_id":"u_alice"}`)
 	d := testDir(t)
@@ -418,7 +418,7 @@ func TestN07HostileApproverTextFailsClosed(t *testing.T) {
 	}
 }
 
-// R2-2: issuer and email are shown before the display name.
+// Issuer and email are shown before the display name.
 func TestShowOrder(t *testing.T) {
 	var out bytes.Buffer
 	c := Config{Out: &out}
@@ -436,7 +436,7 @@ func TestShowOrder(t *testing.T) {
 	}
 }
 
-// App. B: the owner pinned is the one displayed and signed.
+// The owner pinned is the one displayed and signed.
 func TestConfirmNamingAnotherOwnerIsRefused(t *testing.T) {
 	f := newFakeCP(t)
 	f.ownerReply = &wire.Principal{Iss: f.origin, Sub: "u_mallory", Ten: "t_alice"}
@@ -452,7 +452,7 @@ func TestConfirmNamingAnotherOwnerIsRefused(t *testing.T) {
 	}
 }
 
-// N-14 (engine half): a CP with an untrusted certificate is refused.
+// A CP with an untrusted certificate is refused.
 func TestUntrustedCPRefused(t *testing.T) {
 	f := newFakeCP(t)
 	t.Setenv(tlstrust.CAFileEnv, "")
@@ -520,7 +520,7 @@ func unattended(f *fakeCP, d *devstate.Dir, out *bytes.Buffer) Config {
 	return c
 }
 
-// S3 (A2): an exchange naming another enrollment than the one started is
+// An exchange naming another enrollment than the one started is
 // refused, and nothing is confirmed.
 func TestExchangeForAnotherEnrollmentIsRefused(t *testing.T) {
 	f := newFakeCP(t)
@@ -535,7 +535,7 @@ func TestExchangeForAnotherEnrollmentIsRefused(t *testing.T) {
 	}
 }
 
-// S3 (A3): polling stops when the code expires.
+// Polling stops when the code expires.
 func TestPollingStopsAtExpiry(t *testing.T) {
 	f := newFakeCP(t)
 	f.expiresIn, f.pending = 1, 1<<30
@@ -550,7 +550,7 @@ func TestPollingStopsAtExpiry(t *testing.T) {
 	}
 }
 
-// S3 (A4): access_denied ends polling at once.
+// access_denied ends polling at once.
 func TestAccessDeniedEndsPolling(t *testing.T) {
 	f := newFakeCP(t)
 	f.pending, f.denyAt = 1<<30, 2
@@ -566,7 +566,7 @@ func TestAccessDeniedEndsPolling(t *testing.T) {
 	}
 }
 
-// N3: typed-ahead input is flushed before the prompt reads.
+// Typed-ahead input is flushed before the prompt reads.
 func TestTypedAheadInputIsFlushedBeforeThePrompt(t *testing.T) {
 	f := newFakeCP(t)
 	d := testDir(t)
@@ -599,7 +599,7 @@ func (r *typedAhead) Read(p []byte) (int, error) {
 	return n, nil
 }
 
-// N4: a verification link that carries the code is refused (no pre-fill).
+// A verification link that carries the code is refused (no pre-fill).
 func TestVerificationLinkWithTheCodeIsRefused(t *testing.T) {
 	for _, q := range []string{"/enroll?code=BCDFGHJK", "/enroll/bcdf-ghjk"} {
 		f := newFakeCP(t)
@@ -615,8 +615,8 @@ func TestVerificationLinkWithTheCodeIsRefused(t *testing.T) {
 	}
 }
 
-// N4: key_version is 1 for a new machine; a replacement keeps the replaced
-// machine's ID with key_version 2 or more (ADR-0002 §11).
+// key_version is 1 for a new machine; a replacement keeps the replaced
+// machine's ID with key_version 2 or more.
 func TestConfirmKeyVersion(t *testing.T) {
 	cases := []struct {
 		name              string
@@ -651,10 +651,10 @@ func TestConfirmKeyVersion(t *testing.T) {
 }
 
 // A new machine's first engine start reports no state loss: enrollment
-// wrote its state (ADR-0013 §5.1: otherwise its first run ends a deleted
+// wrote its state (otherwise its first run ends a deleted
 // app's shares lost_on_machine, not resource_gone). A replacement's first
 // start does: the replaced machine's grants are gone (lost_on_machine),
-// and its surviving terminals are adopted (ADR-0004 §8). A state.json in
+// and its surviving terminals are adopted. A state.json in
 // the directory before enrollment is kept as it was.
 func TestFirstStartAfterEnrollment(t *testing.T) {
 	enrolled := func(t *testing.T, replaces string, before []byte) (*devstate.Dir, state.Opened) {

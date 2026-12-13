@@ -33,9 +33,9 @@ import (
 
 const testAppOrigin = "https://aabcdefghijklmnopqrst.u.lem.test"
 
-// S6: names that CGI/WSGI/Rack-style servers fold to the dashed forms
+// Names that CGI/WSGI/Rack-style servers fold to the dashed forms
 // (HTTP_X_FORWARDED_FOR) are stripped too, in any case.
-func TestT21UnderscoreSpellings(t *testing.T) {
+func TestUnderscoreSpellings(t *testing.T) {
 	in := http.Header{}
 	for _, k := range []string{"X_Forwarded_For", "x_forwarded_host", "X_Lem_Token", "X-Lem_Other", "X_Real_Ip",
 		"FORWARDED", "Proxy_Authorization", "Keep_Alive", "Transfer_Encoding", "X_Nominated"} {
@@ -49,9 +49,9 @@ func TestT21UnderscoreSpellings(t *testing.T) {
 	}
 }
 
-// S7: listener_uid can pin only a UID observed on the listener now; the
+// listener_uid can pin only a UID observed on the listener now; the
 // none pin needs a connect that succeeded with no row.
-func TestS7ApprovalMustMatchObservation(t *testing.T) {
+func TestApprovalMustMatchObservation(t *testing.T) {
 	ctx := context.Background()
 	l := listen(t, "tcp4", "127.0.0.1:0")
 	p := port(l)
@@ -69,7 +69,7 @@ func TestS7ApprovalMustMatchObservation(t *testing.T) {
 	}
 }
 
-// X18: a request path must be absolute.
+// A request path must be absolute.
 func TestRoundTripPathMustBeAbsolute(t *testing.T) {
 	u, _ := newUpstream(t, func(http.ResponseWriter, *http.Request) { t.Error("reached the upstream") })
 	req, _ := http.NewRequest("GET", "http://x/", nil)
@@ -82,7 +82,7 @@ func TestRoundTripPathMustBeAbsolute(t *testing.T) {
 	}
 }
 
-// X27: /proc/net rows are strict: too few fields, or a row without its
+// /proc/net rows are strict: too few fields, or a row without its
 // "N:" slot, fail the table.
 func TestProcNetRowStrictness(t *testing.T) {
 	for _, bad := range []string{
@@ -151,7 +151,7 @@ func TestOriginRule(t *testing.T) {
 }
 
 // A safe method carrying a method-override header is unsafe for the
-// Origin rule (review 2): with a foreign Origin it is refused; with the
+// Origin rule: with a foreign Origin it is refused; with the
 // app's own origin it is rewritten and forwarded.
 func TestOriginRuleMethodOverride(t *testing.T) {
 	hits := make(chan string, 4)

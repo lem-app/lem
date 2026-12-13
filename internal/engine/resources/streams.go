@@ -30,8 +30,8 @@ import (
 )
 
 // lease is what the stream paths read from a lease. The public methods
-// take *protocol.ConnectionLease, which only the verifier can make live
-// (review 1 S9); the tests in this package drive these paths directly.
+// take *protocol.ConnectionLease, which only the verifier can make live;
+// the tests in this package drive these paths directly.
 type lease interface {
 	Grant() (protocol.Grant, bool)
 	Done() <-chan struct{}
@@ -43,7 +43,7 @@ func (m *Manager) logAdmission(g protocol.Grant, act protocol.Action, ref resour
 		outcome = string(resource.CodeOf(err))
 	}
 	// Every refusal is journalled; an admitted app open, which is one per
-	// HTTP request, only once per permit and resource (review 1 S5).
+	// HTTP request, only once per permit and resource.
 	if err == nil && act == protocol.ActAppOpen {
 		key := g.PermitID + "|" + ref.ID
 		m.jMu.Lock()
@@ -71,7 +71,7 @@ const historyTimeout = 3 * time.Second
 const scrollTimeout = 2 * time.Second
 
 // OpenTerminalStream admits a "terminal" SYN and attaches to the
-// terminal: ADR-0004 §6.3 steps 1-6, then §4.1.3. l must be the
+// terminal: admission steps 1-6, then the attach. l must be the
 // verifier's lease for this connection. cols and rows are the SYN's
 // (2..1000). The stream is closed by the engine when the lease ends or is
 // revoked and when the terminal is stopped; the caller closes it on FIN or
@@ -90,7 +90,7 @@ func (m *Manager) openTerminal(ctx context.Context, l lease, ref protocol.Ref, m
 
 func (m *Manager) openTerminalCopies(ctx context.Context, l lease, ref protocol.Ref, mode provider.AttachMode, cols, rows uint16, copies bool) (*attach.Stream, error) {
 	g, live := l.Grant()
-	// The action the mode needs (ADR-0010 §6.3): control needs
+	// The action the mode needs: control needs
 	// terminal.attach; view is admitted by terminal.view or
 	// terminal.attach. Any other mode is refused here.
 	act := protocol.ActTerminalAttach
@@ -117,8 +117,8 @@ func (m *Manager) openTerminalCopies(ctx context.Context, l lease, ref protocol.
 	guest := g.Principal != m.cfg.Owner
 	if guest {
 		// A guest never takes the owner's program copies in phase 1
-		// (ADR-0010 §7.3: off until the grantee allows them, which needs
-		// the dashboard's per-owner prompt; until then, off).
+		// (off until the grantee allows them, which needs the dashboard's
+		// per-owner prompt).
 		copies = false
 	}
 	who := presence{sub: g.Principal.Subject, mode: string(mode), guest: guest}
@@ -146,7 +146,7 @@ func (m *Manager) openTerminalCopies(ctx context.Context, l lease, ref protocol.
 	}
 	open := attach.Open
 	if mode == provider.AttachView && !m.hooks.noViewStream {
-		// Layer 1 of three (ADR-0010 §7.2): the stream drops input,
+		// Layer 1 of three: the stream drops input,
 		// signals, resizes and scrolls. tmux's read-only client (Attach)
 		// and the host's stream handler are the other two.
 		open = attach.OpenView
@@ -181,7 +181,7 @@ func (m *Manager) openTerminalCopies(ctx context.Context, l lease, ref protocol.
 	if tc, ok := m.terminals.(provider.TerminalCopies); ok {
 		// A guest's attachment never carries the copies (above), so its
 		// SYN reply says "copy":false: a frame that trusted true would
-		// offer a feature that never works (#193's harness).
+		// offer a feature that never works.
 		s.SetCopies(!guest && tc.CopiesSupported(ctx), copies)
 		if s.WantsCopies() {
 			// The watch reads the panes around this attachment's input.
@@ -221,9 +221,8 @@ func (m *Manager) openTerminalCopies(ctx context.Context, l lease, ref protocol.
 // MaxGuestStreams is the attachments one guest, a person whatever their
 // connections, may hold on one terminal at once, and OwnerReserve the
 // attachments of each terminal no guest may take, so that guests, however
-// many, never lock the owner out of the MaxAttachments cap (review finding
-// 2, #190; per person since the second review, as one guest's three
-// connections took all six guest slots).
+// many, never lock the owner out of the MaxAttachments cap (per person, as
+// one guest's three connections could take all six guest slots).
 const (
 	MaxGuestStreams = 2
 	OwnerReserve    = 2
@@ -261,16 +260,15 @@ func (m *Manager) cappedLocked(id string, who presence) bool {
 	return guests >= m.cfg.MaxAttachments-OwnerReserve || mine >= MaxGuestStreams
 }
 
-// acquire is the attachment cap (§4.1.3, capped). Each change is
-// reflected in the inventory, with who attached and how (presence,
-// ADR-0010 §7.3); Close waits for every release. A guest's attach and
+// acquire is the attachment cap. Each change is
+// reflected in the inventory, with who attached and how (presence);
+// Close waits for every release. A guest's attach and
 // release are also shown in the session itself, as a tmux message line
 // (announceLocked, per person, coalesced).
 func (m *Manager) acquire(id string, who presence) func() (func(), string) {
 	return func() (func(), string) {
 		// The closed check and attWG.Add share the lock under which Close
-		// sets closed before it waits, so no Add can race Close's Wait
-		// (review 2 R1).
+		// sets closed before it waits, so no Add can race Close's Wait.
 		m.strMu.Lock()
 		if m.closed {
 			m.strMu.Unlock()
@@ -354,8 +352,8 @@ func (m *Manager) Attached(id string) int {
 }
 
 // OpenAppStream admits an "http" or "websocket" SYN (a SYN without a type
-// is http) and binds it to the app's fixed upstream: ADR-0004 §6.3 steps
-// 1-6, then §4.2. l must be the verifier's lease for this connection.
+// is http) and binds it to the app's fixed upstream: admission steps
+// 1-6, then the upstream's rules. l must be the verifier's lease for this connection.
 // clientIP, when valid, becomes X-Forwarded-For. The app's own origin for
 // the Origin rule is computed here, from the configuration, the lease's
 // principal and its single resource; nothing in the stream open feeds it.
@@ -387,7 +385,7 @@ func (m *Manager) openApp(ctx context.Context, l lease, ref protocol.Ref, client
 	guard := loopback.Guard{Target: t.Addr, Pin: r.App.Pin, ProcRoot: m.cfg.ProcRoot}
 	// A guest (admitted through a share, Via) is served only by the program
 	// the share pinned, checked now and at each dial of his own pool; the
-	// owner's requests are never checked against it (ADR-0013 §5.2).
+	// owner's requests are never checked against it.
 	guest := g.Principal != m.cfg.Owner
 	if guest {
 		if guard, err = m.guestGuard(g, ref.ID, guard); err != nil {

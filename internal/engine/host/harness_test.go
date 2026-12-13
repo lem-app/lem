@@ -20,7 +20,7 @@ package host
 // dialer verifies it), a fake monotonic clock, a fake resource side, and
 // an in-process pion peer standing in for the browser's runtime frame. It
 // follows the shape of the fork's connector harness (upstream
-// internal/engine/client/e2e_harness_test.go), with the ADR-0002 messages.
+// internal/engine/client/e2e_harness_test.go).
 
 import (
 	"bytes"
@@ -653,7 +653,7 @@ func (cp *fakeCP) handshake(s *cpSession) bool {
 		s.close(code)
 		return false
 	}
-	// ADR-0002 §7.2: cur and an optional pending.
+	// cur and an optional pending.
 	switch {
 	case bytes.Equal(tok, cp.cur):
 	case cp.pending != nil && bytes.Equal(tok, cp.pending):
@@ -1079,7 +1079,7 @@ func (h *harness) pump(s *cpSession) {
 			if b != nil {
 				switch m := v.(type) {
 				case *wire.ConnectionOffer:
-					// A restart's offer (ADR-0017): the candidates that
+					// A restart's offer: the candidates that
 					// follow it wait for it, as the first offer's do.
 					b.mu.Lock()
 					b.remoteSet = false
@@ -1278,7 +1278,7 @@ type browser struct {
 	verifyErr chan error
 	answered  chan struct{}
 	// answers counts the answers sent; the first closes answered. A
-	// restart (ADR-0017) answers again.
+	// restart answers again.
 	answers int
 }
 
@@ -1355,7 +1355,7 @@ func mustCert(t *testing.T) (webrtc.Certificate, []byte) {
 	return cert, der
 }
 
-// onOffer is "Browser, on the offer" (§9): HP verified over M_host built
+// onOffer handles the offer in the browser: HP verified over M_host built
 // from the browser's own values before setRemoteDescription.
 func (b *browser) onOffer(m *wire.ConnectionOffer) {
 	h := b.h

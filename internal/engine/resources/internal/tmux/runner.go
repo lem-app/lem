@@ -47,7 +47,7 @@ type Runner interface {
 //
 //   - -N: never start a server. Without it an absent server would be
 //     started by the engine's own command, read ~/.tmux.conf and live in
-//     the engine's cgroup (ADR-0004 §4.1.1, T9).
+//     the engine's cgroup.
 //   - -u: the client assumes UTF-8, so format output is not sanitised by
 //     the locale (the fork's tab bug, docs/fork/UPSTREAM.md).
 //   - -S: Lem's private socket, never the user's default server.
@@ -81,7 +81,7 @@ func (e *CmdError) Error() string {
 // Unreachable reports whether err means the server could not be reached:
 // no socket (ENOENT), a stale socket (ECONNREFUSED), a timeout, EAGAIN, or
 // tmux not runnable at all. Every such error is transient: it never ends a
-// terminal (§4.1.2, T6).
+// terminal.
 func Unreachable(err error) bool {
 	var ce *CmdError
 	if !errors.As(err, &ce) {

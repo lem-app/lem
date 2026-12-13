@@ -35,19 +35,19 @@ import (
 	"github.com/lem-app/lem/internal/install"
 )
 
-// runEngine is `lem engine run`. The start-up order is fixed (ADR-0004 §8,
-// §11; the resources package doc): the state directory is checked (T36),
+// runEngine is `lem engine run`. The start-up order is fixed (the resources package
+// doc): the state directory is checked,
 // the identity is loaded, state.json is opened, the resource side is built
 // (restart reconciliation runs here), and only then is the permit
 // verifier made, over state.json as its policy state, the resource side's
 // ResourceExists and its Replay hook, and the control channel run.
 func runEngine(stderr io.Writer) int {
-	// On darwin, the engine's own log file first (ADR-0008 §6.2); elsewhere
+	// On darwin, the engine's own log file first; elsewhere
 	// nothing.
 	defer startEngineLog(stderr)()
 	logger := log.New(stderr, "lem: ", log.LstdFlags)
 	// pion's turns: client trusts the system pool only: the private CA
-	// joins it before anything loads it (ADR-0006 §3.6).
+	// joins it before anything loads it.
 	what, err := tlstrust.ExportToSystemPool()
 	if err != nil {
 		say(logger, "%s: %v", tlstrust.CAFileEnv, err)
@@ -59,7 +59,7 @@ func runEngine(stderr io.Writer) int {
 		say(logger, "%v", err)
 		return 1
 	}
-	// T36: refuse root and a directory that is not ours, and fix its mode,
+	// Refuse root and a directory that is not ours, and fix its mode,
 	// before anything in it is read.
 	if err := state.CheckDir(path, os.Geteuid()); err != nil {
 		say(logger, "%v", err)
@@ -90,7 +90,7 @@ func runEngine(stderr io.Writer) int {
 		return 1
 	}
 	if errors.Is(err, devstate.ErrNewerSchema) {
-		// ADR-0005 §8.3: nothing was written; status 4 is in the unit's
+		// Nothing was written; status 4 is in the unit's
 		// RestartPreventExitStatus, so this does not crash-loop.
 		say(logger, "%v", err)
 		return exitNewerState
@@ -100,7 +100,7 @@ func runEngine(stderr io.Writer) int {
 		return 1
 	}
 	// Enrolled, so key material is present: a missing or corrupt
-	// state.json is state loss (ADR-0004 §8).
+	// state.json is state loss.
 	store, opened, err := state.Open(path, true, time.Now())
 	if err != nil {
 		say(logger, "state: %v", err)
@@ -169,8 +169,8 @@ func runEngine(stderr io.Writer) int {
 // its owner, so a supervisor can be told not to restart it.
 const exitRevoked = 3
 
-// stopRevokedJob runs after lem engine run decided on exit status 3
-// (owner's checks 2026-12-01, F9; ADR-0008 §12 Q4). launchd has no
+// stopRevokedJob runs after lem engine run decided on exit status 3.
+// launchd has no
 // RestartPreventExitStatus: KeepAlive respawned a revoked engine every 30 s,
 // each run logging, without end. Started by launchd as gg.lem.engine (its
 // XPC_SERVICE_NAME), the engine boots its own job out (selfBootout), after
@@ -209,7 +209,7 @@ func stopRevokedJob(stderr io.Writer) {
 }
 
 // exitNewerState is lem engine run's status when a newer engine wrote
-// enrollment.json (ADR-0005 §8.3); the unit does not restart it.
+// enrollment.json; the unit does not restart it.
 const exitNewerState = 4
 
 func runStatus(stdout, stderr io.Writer) int {
@@ -218,7 +218,7 @@ func runStatus(stdout, stderr io.Writer) int {
 		sayTo(stderr, "%v\n", err)
 		return 1
 	}
-	// The installation, read only (ADR-0005 §6.7: status only reports an
+	// The installation, read only (status only reports an
 	// interrupted update, it never runs the pending health check).
 	pid := 0
 	if st, err := dir.LoadStatus(); err == nil {
@@ -269,7 +269,7 @@ func runStatus(stdout, stderr io.Writer) int {
 		control = "not running (last state " + st.Control + ")"
 	}
 	// status.json keeps the last engine's PID after it is gone (unloaded,
-	// stopped, revoked): say so rather than show it as the engine (F10).
+	// stopped, revoked): say so rather than show it as the engine.
 	engineLine := fmt.Sprintf("pid %d", st.PID)
 	if !running {
 		engineLine = fmt.Sprintf("not running (pid %d was the last run's)", st.PID)

@@ -88,13 +88,13 @@ type args struct {
 // (PermitVerifier.VerifyOperationRequest): op binds the grant, the exact
 // request bytes (whose RequestHash keys idempotency) and the document. The
 // engine acts only on that document. A VerifiedOperation the verifier did
-// not make is refused as not_found (review 1 S9).
+// not make is refused as not_found.
 //
-// Order: the §6.3 grant checks (steps 1-4); idempotency on (principal,
+// Order: the admission checks of the grant (steps 1-4); idempotency on (principal,
 // key): the same key and hash return the existing operation in whatever
 // state, a different hash is idempotency_mismatch, and this comes before
 // step 5 so that a resend of a stop or delete that succeeded returns that
-// operation (§3.4, review 1 S2); step 5; args validation; one active
+// operation; step 5; args validation; one active
 // operation per resource (busy); the write-ahead persist, in which a
 // create is refused name_taken if its name is held (names.go); the step;
 // the final persist. accepted, if not nil, is called once the operation runs.
@@ -164,7 +164,7 @@ func (m *Manager) applyOperation(ctx context.Context, g protocol.Grant, request 
 		_, err = m.admitResource(req.Target, targetKind)
 	}
 	if err != nil && kind == resource.OpAppDelete && m.quarantined(req.Target) {
-		err = nil // §5: a quarantined app can still be deleted
+		err = nil // a quarantined app can still be deleted
 	}
 	m.logAdmission(g, kind.Action(), req.Target, err)
 	if err != nil {
@@ -172,7 +172,7 @@ func (m *Manager) applyOperation(ctx context.Context, g protocol.Grant, request 
 		return fail(resource.AsError(err))
 	}
 	// Restart reconciliation must be complete for the kind's resources: app
-	// operations need no tmux (review 1 N1).
+	// operations need no tmux.
 	if ready := m.appsReady && (m.termsReady || targetKind == resource.KindApp || kind == resource.OpAppCreate); !ready {
 		m.opMu.Unlock()
 		return fail(resource.Errorf(resource.ErrUnavailable, "engine is reconciling", ""))
@@ -230,7 +230,7 @@ func (m *Manager) applyOperation(ctx context.Context, g protocol.Grant, request 
 
 	// Write-ahead: the operation as running, and for terminal.create the
 	// new row as starting (so its tmux name is fixed), in one atomic write,
-	// before tmux or the network is touched (§3.4). A create's name is
+	// before tmux or the network is touched. A create's name is
 	// checked in the same write (names.go): under opMu, which orders every
 	// create, and under the store's lock, which orders every other write
 	// (adoption names its rows in its own), so of two creates of one name

@@ -90,10 +90,10 @@ func (e *env) createApp(port int) string {
 	return o.Target.ID
 }
 
-// S1: streams opened while app.delete runs never survive it, and no
-// transport is left for a deleted app (the reviewer's race: 40 cycles, 6
-// openers during each delete).
-func TestS1DeleteRacesStreamOpen(t *testing.T) {
+// Streams opened while app.delete runs never survive it, and no
+// transport is left for a deleted app (40 cycles, 6 openers during each
+// delete).
+func TestDeleteRacesStreamOpen(t *testing.T) {
 	e := newEnv(t)
 	web := newWebApp(t)
 	for cycle := 0; cycle < 40; cycle++ {
@@ -143,9 +143,9 @@ func TestS1DeleteRacesStreamOpen(t *testing.T) {
 	}
 }
 
-// S1, deterministically: a stream admitted before app.delete and
+// Deterministically: a stream admitted before app.delete and
 // registered after it is refused, and creates no transport.
-func TestS1AdmittedBeforeDeleteRegisteredAfter(t *testing.T) {
+func TestAdmittedBeforeDeleteRegisteredAfter(t *testing.T) {
 	e := newEnv(t)
 	web := newWebApp(t)
 	id := e.createApp(web.port)
@@ -173,11 +173,11 @@ func TestS1AdmittedBeforeDeleteRegisteredAfter(t *testing.T) {
 	}
 }
 
-// S2: a resend (same key, same bytes) of a stop or delete that succeeded
+// A resend (same key, same bytes) of a stop or delete that succeeded
 // returns that operation, in the façade and end to end through the
 // verifier's Replay hook. A different request under the key, or a stop
 // for the gone resource under a new key, is still not_found.
-func TestS2ResendAfterSuccess(t *testing.T) {
+func TestResendAfterSuccess(t *testing.T) {
 	e := newEnv(t)
 	web := newWebApp(t)
 	tid, aid := e.createTerminal("t"), e.createApp(web.port)
@@ -220,8 +220,8 @@ func TestS2ResendAfterSuccess(t *testing.T) {
 	}
 }
 
-// S4: 1,500 refused creates leave state.json bounded and write time flat.
-func TestS4RefusedOperationsAreBounded(t *testing.T) {
+// 1,500 refused creates leave state.json bounded and write time flat.
+func TestRefusedOperationsAreBounded(t *testing.T) {
 	e := newEnv(t)
 	writeTime := func(n int) time.Duration {
 		start := time.Now()
@@ -262,9 +262,9 @@ func TestS4RefusedOperationsAreBounded(t *testing.T) {
 	}
 }
 
-// S5: one admitted app open per request does not write one journal line
+// One admitted app open per request does not write one journal line
 // per request; refusals are always journalled.
-func TestS5AppOpenJournalledOncePerLease(t *testing.T) {
+func TestAppOpenJournalledOncePerLease(t *testing.T) {
 	e := newEnv(t)
 	web := newWebApp(t)
 	id := e.createApp(web.port)
@@ -289,9 +289,9 @@ func TestS5AppOpenJournalledOncePerLease(t *testing.T) {
 	}
 }
 
-// S8: a degraded engine reports the stored state_id, the same on every
+// A degraded engine reports the stored state_id, the same on every
 // hello.
-func TestS8DegradedHelloIsStable(t *testing.T) {
+func TestDegradedHelloIsStable(t *testing.T) {
 	e := newEnv(t)
 	stored := e.m.cfg.Store.Snapshot().StateID
 	_ = os.WriteFile(filepath.Join(e.dir, state.FileName), []byte(fmt.Sprintf(`{"schema":4,"state_id":%q,"resources":{}}`, stored)), 0o600)
@@ -308,8 +308,8 @@ func TestS8DegradedHelloIsStable(t *testing.T) {
 	}
 }
 
-// S9: the public entry points accept only the verifier's values.
-func TestS9OnlyVerifierValues(t *testing.T) {
+// The public entry points accept only the verifier's values.
+func TestOnlyVerifierValues(t *testing.T) {
 	e := newEnv(t)
 	web := newWebApp(t)
 	tid, aid := e.createTerminal("t"), e.createApp(web.port)
@@ -334,7 +334,7 @@ func TestS9OnlyVerifierValues(t *testing.T) {
 	_ = u.Close()
 }
 
-// connect makes a real, established connection lease (ADR-0002 §9): the
+// connect makes a real, established connection lease: the
 // permit, the answer carrying cnf, then the certificate cnf names.
 func (ve *verifierEnv) connect(t *testing.T, res resource.Ref, act protocol.Action) *protocol.ConnectionLease {
 	t.Helper()
@@ -368,9 +368,9 @@ func (ve *verifierEnv) connect(t *testing.T, res resource.Ref, act protocol.Acti
 	return l
 }
 
-// T32 for apps (X7): revocation and lease end close app streams and their
+// Revocation and lease end close app streams and their
 // WebSockets, with the verifier's real lease.
-func TestT32AppStreamsCloseOnRevocationAndLeaseEnd(t *testing.T) {
+func TestAppStreamsCloseOnRevocationAndLeaseEnd(t *testing.T) {
 	e := newEnv(t)
 	web := newWebApp(t)
 	id := e.createApp(web.port)
@@ -470,7 +470,7 @@ func TestOriginComputedFromLeaseResource(t *testing.T) {
 	_ = c.Close()
 }
 
-// X1: a grant for another machine is not_found.
+// A grant for another machine is not_found.
 func TestGrantForAnotherMachine(t *testing.T) {
 	e := newEnv(t)
 	id := e.createTerminal("t")
@@ -486,7 +486,7 @@ func TestGrantForAnotherMachine(t *testing.T) {
 	}
 }
 
-// X4 and N1: while a pending terminal operation cannot be reconciled
+// While a pending terminal operation cannot be reconciled
 // (tmux down at start), terminal operations are refused as reconciling;
 // app operations, which need no tmux, run.
 func TestReadyGate(t *testing.T) {
@@ -516,7 +516,7 @@ func TestReadyGate(t *testing.T) {
 	}
 }
 
-// X5: idempotency is scoped to the principal: the same key from another
+// Idempotency is scoped to the principal: the same key from another
 // principal is another operation.
 func TestIdempotencyIsPerPrincipal(t *testing.T) {
 	st := state.Fresh()
@@ -535,7 +535,7 @@ func TestIdempotencyIsPerPrincipal(t *testing.T) {
 	}
 }
 
-// Y1 (review 2): OperationReplay matches the request hash, the target, the
+// OperationReplay matches the request hash, the target, the
 // key and the finished state, not just the key.
 func TestOperationReplayClauses(t *testing.T) {
 	e := newEnv(t)
@@ -561,7 +561,7 @@ func TestOperationReplayClauses(t *testing.T) {
 	}
 }
 
-// R1 (review 2): attachments opened while Close runs neither race its
+// Attachments opened while Close runs neither race its
 // WaitGroup nor outlive it.
 func TestCloseVsAttach(t *testing.T) {
 	e := newEnv(t)
@@ -593,7 +593,7 @@ func TestCloseVsAttach(t *testing.T) {
 	}
 }
 
-// X26: the resource cap refuses a create with too_large.
+// The resource cap refuses a create with too_large.
 func TestMaxResources(t *testing.T) {
 	e := newEnv(t)
 	e.maxRes = 2
@@ -605,7 +605,7 @@ func TestMaxResources(t *testing.T) {
 	}
 }
 
-// S3: Close waits for the attachments' releases, and nothing is written
+// Close waits for the attachments' releases, and nothing is written
 // after it.
 func TestCloseWaitsForReleases(t *testing.T) {
 	e := newEnv(t)
@@ -633,7 +633,7 @@ func TestCloseWaitsForReleases(t *testing.T) {
 	}
 }
 
-// F8 (owner's checks 2026-12-01): Close's wait for the releases is
+// Close's wait for the releases is
 // bounded. An attach client that is never reaped (on macOS one hung in its
 // exit) must not keep a revoked engine from exiting.
 func TestCloseDoesNotWaitForeverForARelease(t *testing.T) {

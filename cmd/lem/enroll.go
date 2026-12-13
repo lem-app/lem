@@ -93,8 +93,8 @@ var startEngineJob = func(l install.Layout) error {
 
 // afterEnroll is what lem enroll does and says once enrolled. On macOS a
 // job the revoked engine booted out itself (install.StoppedItself) is
-// started again, as KeepAlive's respawn picked up a new enrollment before
-// F9; a job the user turned off in Login Items (plist placed, not loaded,
+// started again, as KeepAlive's respawn picked up a new enrollment before the
+// engine booted itself out; a job the user turned off in Login Items (plist placed, not loaded,
 // no marker) is left alone. Otherwise it prints what to run next.
 func afterEnroll(l install.Layout) string {
 	plist := filepath.Join(l.UnitDir(), install.EngineLabel+".plist")
@@ -126,7 +126,7 @@ func afterEnrollHint(l install.Layout) string {
 // it with a pseudo-terminal or a failure.
 var ttyOpener = openControllingTTY
 
-// enrollConfig is one enrollment asked on this console (ADR-0005 §6.2):
+// enrollConfig is one enrollment asked on this console:
 // interactive only with a person at a terminal, answers read only from it,
 // typed-ahead input on it discarded before the question.
 func (c *console) enrollConfig(origin string, dir *devstate.Dir, issuer, account, tenant string) enroll.Config {

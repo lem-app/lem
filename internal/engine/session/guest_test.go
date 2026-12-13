@@ -61,7 +61,7 @@ func (a *appSession) open(t *testing.T, from uint32, n int) int {
 	return got
 }
 
-// The guest limits keep the owner's reserve (ADR-0013 §8, SA-06): every
+// The guest limits keep the owner's reserve: every
 // guest of an app together holds at most 96 of its 128 streams, so the
 // owner opens his 32 with guests at their limit; one guest holds at most
 // 64 on one app, over all his connections, so a second guest still gets
@@ -90,7 +90,7 @@ func TestGuestStreamsLeaveTheOwnerHisReserve(t *testing.T) {
 }
 
 // Every guest of the engine together holds at most 256 of its 512 app
-// streams (SA-06): with guests of five apps at that limit, a guest of a
+// streams: with guests of five apps at that limit, a guest of a
 // sixth is refused and the owner still opens his.
 func TestGuestStreamsAcrossAppsLeaveTheOwnerHisReserve(t *testing.T) {
 	engine, guests := NewEngineBudget(), NewGuestEngineBudget()
@@ -120,7 +120,7 @@ func TestGuestStreamsAcrossAppsLeaveTheOwnerHisReserve(t *testing.T) {
 }
 
 // While guests hold GuestEngineMaxQueuedBytes received and not yet taken,
-// no new guest stream is admitted, and the owner's still are (SA-06): a
+// no new guest stream is admitted, and the owner's still are: a
 // guest whose app never reads cannot close the owner's apps.
 func TestGuestBytesStopNewGuestStreamsOnly(t *testing.T) {
 	engine, guests := NewEngineBudget(), NewGuestEngineBudget()
@@ -168,7 +168,7 @@ func TestGuestBytesStopNewGuestStreamsOnly(t *testing.T) {
 }
 
 // One app's guests hold at most three quarters of its queued bytes, so the
-// owner's frames to it are still taken (SA-06).
+// owner's frames to it are still taken.
 func TestGuestBytesOnOneAppLeaveTheOwnersFrames(t *testing.T) {
 	engine, app := NewEngineBudget(), NewResourceBudget()
 	g := openAppSession(t, engine, app, NewGuestEngineBudget(), NewGuestAppBudget(), NewGuestPersonBudget())

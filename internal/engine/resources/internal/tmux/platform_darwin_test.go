@@ -58,7 +58,7 @@ func TestDarwinLookupAccount(t *testing.T) {
 	}
 	t.Logf("LookupAccount(%d) from id -P: home %s, shell %s (dscl and os/user agree)", uid, a.Home, a.Shell)
 
-	// S1: the macOS job gives the second user a Full Name with a colon,
+	// The macOS job gives the second user a Full Name with a colon,
 	// which id -P prints raw.
 	other := os.Getenv("LEM_TEST_FOREIGN_USER")
 	if other == "" {
@@ -107,7 +107,7 @@ func TestDarwinDefaultSocket(t *testing.T) {
 		t.Fatal(err)
 	}
 	sock := filepath.Join(run, "tmux.sock")
-	// The path is used resolved (N-V3): t.TempDir is under /var, a symlink
+	// The path is used resolved: t.TempDir is under /var, a symlink
 	// to /private/var.
 	real, err := filepath.EvalSymlinks(run)
 	if err != nil {
@@ -127,7 +127,7 @@ func TestDarwinDefaultSocket(t *testing.T) {
 		t.Fatalf("through a symlink: %q, want the resolved %q", s, want)
 	}
 	t.Logf("LEM_TMUX_SOCK %s used as %s", filepath.Join(link, "tmux.sock"), want)
-	// SECURE (N5): a shared directory is refused: /tmp is a symlink to
+	// SECURE: a shared directory is refused: /tmp is a symlink to
 	// /private/tmp, which is world-writable.
 	for _, p := range []string{"/tmp/tmux.sock", "/private/tmp/tmux.sock", "/Users/Shared/tmux.sock"} {
 		t.Setenv("LEM_TMUX_SOCK", p)

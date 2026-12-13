@@ -30,55 +30,55 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// Resources is what the transport needs from the resource side (ADR-0004
-// §4, §6.3, §8, §9): terminals, app routes, durable state and operations
+// Resources is what the transport needs from the resource side:
+// terminals, app routes, durable state and operations
 // live behind it. In the engine it is the resources.Manager (FromManager);
 // this package's tests use a fake.
 //
 // The transport authenticates, verifies permits and runs its own first
 // admission pass against the lease; the resource side admits again
-// (ADR-0004 §6.3 steps 1-6) with the verifier's own values, and its
-// refusals are resource.Error values: resource.NotFound() for steps 1-5,
+// with the verifier's own values, and its refusals are resource.Error
+// values: resource.NotFound() for every check before the provider's,
 // whose code and message alone build the stream reset.
 type Resources interface {
 	// Hello is what hello reports about local state.
 	Hello(ctx context.Context) HelloInfo
-	// Snapshot is the current inventory, already reduced to the ADR-0004
-	// §9 allowlist. ok is false while degraded: no snapshot is sent.
+	// Snapshot is the current inventory, already reduced to the inventory
+	// allowlist. ok is false while degraded: no snapshot is sent.
 	Snapshot() (inv Inventory, ok bool)
 	// Changed is signalled (already debounced) when the inventory changed.
 	Changed() <-chan struct{}
 
 	// Exists reports whether ref names an existing, active resource of
-	// that kind (ADR-0002 §8.3 item 8). It runs with verifier locks held,
+	// that kind. It runs with verifier locks held,
 	// so it must answer from memory and not block.
 	Exists(ref protocol.Ref) bool
 	// Named reports whether ref names a resource of that kind in any
-	// state, one that holds a name: item 8 for terminal.rename and
+	// state, one that holds a name: the check for terminal.rename and
 	// app.rename (VerifierConfig.Named). The same rules as Exists.
 	Named(ref protocol.Ref) bool
-	// Replay is VerifierConfig.Replay (ADR-0002 §8.3 item 8's exception):
+	// Replay is VerifierConfig.Replay (the exception to Exists):
 	// an exact resend of a finished operation on a resource now gone.
 	Replay(p protocol.Principal, opKey string, reqHash [32]byte, res protocol.Ref) bool
 
 	// SetOrigins takes hello_ack's origin_suffix and origin_port (the
-	// Origin rule's input, ADR-0003 §6.2).
+	// Origin rule's input).
 	SetOrigins(suffix string, port int) error
 	// HelloAck persists hello_ack.policy_epoch; it only ever raises it.
 	HelloAck(epoch uint64) error
-	// PolicyRevoke persists policy.revoke (ADR-0002 §10): the epoch, and
+	// PolicyRevoke persists policy.revoke: the epoch, and
 	// each permit ID for 180 s of CP time from cpNow.
 	PolicyRevoke(epoch uint64, permitIDs []string, cpNow time.Time) error
 
 	// OpenTerminalStream attaches to a terminal for one admitted
-	// "terminal" stream (ADR-0004 §4.1.3), in the SYN's mode (control, or
-	// view: read-only, ADR-0010 §7.2). It may block briefly (tmux).
+	// "terminal" stream, in the SYN's mode (control, or
+	// view: read-only). It may block briefly (tmux).
 	OpenTerminalStream(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref, mode AttachMode, cols, rows uint16, copies bool) (TerminalStream, error)
 	// OpenAppStream binds one admitted "http" or "websocket" stream to the
-	// app's fixed upstream (ADR-0004 §4.2).
+	// app's fixed upstream.
 	OpenAppStream(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref) (AppUpstream, error)
 
-	// ApplyOperation runs one verified operation (ADR-0004 §3.4) and
+	// ApplyOperation runs one verified operation and
 	// returns its operation.result for the request whose envelope id is
 	// requestID; accepted, if called, carries the running result first.
 	// version is the control version of the session that carried it: the
@@ -108,7 +108,7 @@ type AppUpstream interface {
 	Close() error
 }
 
-// HelloInfo is the local-state part of hello (ADR-0004 §8, §9).
+// HelloInfo is the local-state part of hello.
 type HelloInfo struct {
 	StateID      string // 16 random bytes, base64url
 	InventorySeq uint64
@@ -126,7 +126,7 @@ type Inventory struct {
 	AttachedBy []wire.Attachment
 }
 
-// Sharer is the resource side's share list (ADR-0010 §6), when it has
+// Sharer is the resource side's share list, when it has
 // one: the verifier reads it (protocol.ShareStore), policy.revoke's grants
 // delete from it, and its changes re-check every lease.
 type Sharer interface {
@@ -136,7 +136,7 @@ type Sharer interface {
 }
 
 // AttachMode is the terminal SYN's mode: control, or view (read-only, a
-// "Can view" guest's and anyone's who asks for it; ADR-0010 §6.3).
+// "Can view" guest's and anyone's who asks for it).
 type AttachMode string
 
 const (
@@ -202,7 +202,7 @@ func (r managerResources) OpenTerminalStream(ctx context.Context, l *protocol.Co
 
 func (r managerResources) OpenAppStream(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref) (AppUpstream, error) {
 	// No client address is passed, so the upstream never sees an
-	// X-Forwarded-For (ADR-0004 implementation notes C4).
+	// X-Forwarded-For.
 	u, err := r.m.OpenAppStream(ctx, l, ref, netip.Addr{})
 	if err != nil {
 		return nil, err

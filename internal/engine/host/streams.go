@@ -15,8 +15,8 @@
 
 package host
 
-// The SWSP v4 framing of the three stream types onto the resource side
-// (ADR-0004 §4.1.3, §4.2, §6.3), as the browser runtime speaks it
+// The SWSP v4 framing of the three stream types onto the resource side,
+// as the browser runtime speaks it
 // (internal/control/web/term.js and connection.js):
 //
 //	terminal   SYN  {type:"terminal", resource, mode:"control"|"view", cols, rows[, copy]}
@@ -71,14 +71,14 @@ const (
 	maxTermCells = 1000
 )
 
-// Terminal DAT tags (the fork's shell framing, ADR-0004 §4.1.3).
+// Terminal DAT tags (the fork's shell framing).
 const (
 	tagStdin  byte = 0
 	tagStdout byte = 1
 	tagResize byte = 4
 	// tagScroll is Lem's own: [5][lines i16 LE], a touch screen's drag at
 	// a shell prompt (term.js). lines > 0 goes back into the terminal's
-	// history, < 0 forward, 0 back to the live screen (§4.1.3). An engine
+	// history, < 0 forward, 0 back to the live screen. An engine
 	// without it ignores the tag.
 	tagScroll byte = 5
 )
@@ -88,7 +88,7 @@ const (
 // replies with an empty SYN, and the page says so instead of sending drags
 // into nothing); history, tag 6 (wire.TagHistory, the history view: a
 // page not told so scrolls with tag 5, as on v0.1.4); copy, the engine
-// carries the terminal's program copies (ADR-0003 §7), whether or not this
+// carries the terminal's program copies, whether or not this
 // attachment asked for them (the dashboard then offers the machine's
 // setting). Nothing set: an empty reply.
 type synReply struct {
@@ -108,7 +108,7 @@ type terminalSizer interface {
 }
 
 // terminalFollower is a view TerminalStream whose PTY follows the window's
-// size (resources.TerminalStream, ADR-0010 §16 item 18): WatchSize sets
+// size (resources.TerminalStream): WatchSize sets
 // what it tells of each new size, before the PTY takes it, and returns the
 // size it has now.
 type terminalFollower interface {
@@ -206,7 +206,7 @@ func (h *terminalHandler) OnSYN(s streamtype.Stream, payload []byte, final bool)
 		reply.Scroll = true
 	}
 	// History (tag 6) only reads (capture-pane): a viewer may read the
-	// scrollback too (ADR-0010 §7.1, "including its scrollback").
+	// scrollback too.
 	if _, ok := ts.(terminalScroller); ok {
 		if hi, ok := ts.(terminalHistorian); ok && hi.HasHistory() {
 			reply.History = true
@@ -296,7 +296,7 @@ func (h *terminalHandler) OnDAT(_ streamtype.Stream, p []byte) error {
 		return nil
 	}
 	if h.mode == AttachView && !h.hc.a.cfg.hooks.noViewFilter {
-		// Layer 3 of three (ADR-0010 §7.2): on a view stream only history,
+		// Layer 3 of three: on a view stream only history,
 		// which reads, passes; input, signals, resize, scroll and any tag
 		// added later are dropped here, whatever the layers below do.
 		if p[0] != wire.TagHistory {
@@ -336,8 +336,8 @@ func clampCells(n uint16) uint16 {
 	return min(max(n, minTermCells), maxTermCells)
 }
 
-// OnFIN: a FIN from the browser ends the attachment (FIN → reset, ADR-0004
-// implementation notes M17): the attach client gets SIGHUP; the shell and
+// OnFIN: a FIN from the browser ends the attachment (FIN → reset):
+// the attach client gets SIGHUP; the shell and
 // its tmux session stay.
 func (h *terminalHandler) OnFIN(streamtype.Stream, []byte) error {
 	h.closeHistory()
@@ -416,7 +416,7 @@ func (h *httpHandler) OnSYN(s streamtype.Stream, payload []byte, final bool) err
 		syn.Method = http.MethodGet
 	}
 	target, ok := requestTarget(syn.Pathname)
-	// CONNECT, TRACE and TRACK are refused for everyone (ADR-0013 §6.3).
+	// CONNECT, TRACE and TRACK are refused for everyone.
 	if !ok || !validMethod(syn.Method) || resources.RefusedMethod(syn.Method) {
 		return errBadRequest
 	}
@@ -425,7 +425,7 @@ func (h *httpHandler) OnSYN(s streamtype.Stream, payload []byte, final bool) err
 	ocancel()
 	if resource.IsAppChanged(err) {
 		// A guest whose grant is held gets a fixed page, not a reset, so
-		// the frame shows it (ADR-0013 §5.2).
+		// the frame shows it.
 		appChanged(s)
 		return nil
 	}
@@ -470,7 +470,7 @@ func (h *httpHandler) OnSYN(s streamtype.Stream, payload []byte, final bool) err
 	return nil
 }
 
-// hopByHop are the RFC 9110 §7.6.1 connection-specific response headers,
+// hopByHop are the RFC 9110 connection-specific response headers,
 // which belong to the engine's own HTTP connection to the upstream.
 var hopByHop = map[string]bool{"Connection": true, "Proxy-Connection": true, "Keep-Alive": true,
 	"Proxy-Authenticate": true, "Te": true, "Trailer": true, "Transfer-Encoding": true, "Upgrade": true}

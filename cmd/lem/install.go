@@ -42,7 +42,7 @@ import (
 )
 
 // installDeps is everything `lem install|update|uninstall` takes from the
-// process and the system (ADR-0005 §6.1). productionDeps builds it from
+// process and the system. productionDeps builds it from
 // the real environment; tests build it from a temporary HOME and fakes.
 type installDeps struct {
 	env      map[string]string
@@ -62,12 +62,12 @@ type installDeps struct {
 }
 
 // errTestBinary: the real system is never driven from a test binary.
-var errTestBinary = errors.New("refusing to drive the real system from a test binary (ADR-0005 §11.1): tests inject a temporary HOME and fakes")
+var errTestBinary = errors.New("refusing to drive the real system from a test binary: tests inject a temporary HOME and fakes")
 
 // envKeys are the variables the installer is given; nothing below main
 // reads the environment.
 var envKeys = []string{"HOME", "USER", "PATH", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR",
-	"TMUX"} // TMUX: on macOS, whether this runs in a Lem terminal (ADR-0008 §6.1)
+	"TMUX"} // TMUX: on macOS, whether this runs in a Lem terminal
 
 // layoutFrom is the installer's layout on this platform.
 func layoutFrom(env map[string]string) install.Layout {
@@ -98,8 +98,8 @@ func productionDeps(stdin io.Reader, stdout io.Writer, cmd string) (*installDeps
 	}
 	r := execRunner{}
 	// The console lives as long as the process. lem install asks on the
-	// controlling terminal when stdin is not one (curl | sh, ADR-0005
-	// §6.2); lem update and lem uninstall keep the old rule, so that a
+	// controlling terminal when stdin is not one (curl | sh); lem update
+	// and lem uninstall keep the old rule, so that a
 	// script's </dev/null still means no.
 	con := openConsole(stdin, stdout, ttyOpenerFor(cmd))
 	env := environment()
@@ -139,7 +139,7 @@ func releaseClient() *http.Client {
 }
 
 // execRunner runs real commands. It refuses inside a test binary: Go tests
-// never execute systemctl, loginctl or systemd-run (§11.1).
+// never execute systemctl, loginctl or systemd-run.
 type execRunner struct{}
 
 func (execRunner) Run(ctx context.Context, argv []string) ([]byte, []byte, int, error) {
@@ -217,7 +217,7 @@ func (p *termPrompter) ask(q string) (string, bool, error) {
 	}
 	// Nothing typed before the question answers it: not what was typed
 	// while the release downloaded, nor a second "yes" at the consent
-	// (ADR-0002 App. B, as for the consent itself).
+	// (as for the consent itself).
 	if p.flush != nil {
 		p.flush()
 	}
@@ -231,7 +231,7 @@ func (p *termPrompter) ask(q string) (string, bool, error) {
 	return strings.TrimSpace(line), eof, err
 }
 
-// cliEnroller is the `lem enroll` flow, unchanged (ADR-0005 §7), asked on
+// cliEnroller is the `lem enroll` flow, unchanged, asked on
 // the install's console.
 type cliEnroller struct {
 	con                     *console
@@ -274,7 +274,7 @@ func (d *installDeps) installer(stdout io.Writer, issuer, account, tenant string
 }
 
 // ttyOpenerFor is how a command may reach the controlling terminal:
-// lem install may (curl | sh hands it /dev/null as stdin, ADR-0005 §6.2);
+// lem install may (curl | sh hands it /dev/null as stdin);
 // lem update and lem uninstall may not, so that a script's </dev/null
 // still answers their questions no.
 func ttyOpenerFor(cmd string) func() (*os.File, error) {
@@ -394,7 +394,7 @@ func printRefusal(w io.Writer, prefix string, err error) {
 }
 
 // exitEnrollPending is lem install's status when Lem is installed and the
-// machine is not enrolled yet (ADR-0005 §6.2): what it printed is the one
+// machine is not enrolled yet: what it printed is the one
 // command that finishes it. Any other non-zero status is a failure.
 const exitEnrollPending = 3
 
@@ -424,7 +424,7 @@ func checkInstallFlags(o *install.InstallOptions, issuer, account, tenant string
 }
 
 // absDir makes a --from or --release-dir path absolute, so the installer
-// recognises install.sh's staging directory as this run's (ADR-0005 §6.2
+// recognises install.sh's staging directory as this run's (install.sh
 // runs `.staging-…/lem install --release-dir .staging-…`).
 func absDir(p string) (string, error) {
 	if p == "" {
@@ -434,8 +434,8 @@ func absDir(p string) (string, error) {
 }
 
 // runVersion is `lem version [--keys | --formats]`: --keys prints the
-// pinned release key IDs, one per line (R-10, R-11); --formats prints the
-// manifest format lines this binary's persisted files have (§5.2), for the
+// pinned release key IDs, one per line; --formats prints the
+// manifest format lines this binary's persisted files have, for the
 // release build.
 func runVersion(args []string, stdout, stderr io.Writer) int {
 	ks := release.Pinned()
@@ -466,12 +466,11 @@ func runVersion(args []string, stdout, stderr io.Writer) int {
 }
 
 // formats are the persisted files under the format rule and the schema
-// this binary writes for each (ADR-0005 §8.3), as the release's manifest
+// this binary writes for each, as the release's manifest
 // states them; state.json's is the one every engine writes
 // (state.ReleaseSchema), and statereads the newest it reads
 // (state.SchemaVersion: schema 2 once it holds a share, 3 an app's), which the
-// rollback floor compares with the schema on disk (release.Manifest.Reads,
-// ADR-0010 §16 item 10).
+// rollback floor compares with the schema on disk (release.Manifest.Reads).
 func formats() []release.Format {
 	return []release.Format{
 		{Kind: "enrollment", Schema: devstate.EnrollmentSchema},
