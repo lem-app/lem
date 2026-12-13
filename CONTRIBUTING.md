@@ -41,9 +41,9 @@ Before we can merge your first pull request, you sign the [Lem CLA](./CLA.md), o
 ([blake@lem.gg](mailto:blake@lem.gg)). That is only possible if the maintainer can license the
 whole codebase, your contributions included.
 
-**What it grants.** You keep the copyright in your work. You give Blake Martz, Lem's maintainer,
-and people who receive Lem from him a permanent licence to use, change, sublicense and distribute
-your contribution, and a licence to any of your patents it needs. Sublicensing is what lets your
+**What it grants.** You keep the copyright in your work. You give the project maintainer,
+and people who receive Lem from the maintainer, a permanent licence to use, change, sublicense and
+distribute your contribution, and a licence to any of your patents it needs. Sublicensing is what lets your
 code ship under the AGPL and under a commercial licence. You also confirm the work is yours to
 contribute. The agreement is adapted from the Apache Software Foundation's Individual CLA, which
 many projects use.
