@@ -57,7 +57,7 @@ func (z *sizes) last() [2]uint16 {
 	return l[len(l)-1]
 }
 
-// SECURE (ADR-0010 §16 item 18, real tmux): a view attachment follows the
+// SECURE (real tmux): a view attachment follows the
 // owner's window. The owner resizes; the viewer's PTY and its tmux client
 // take the new size, the frame told first; the viewer's own resize and
 // input (a hostile frame answering the size) change nothing; a burst of
@@ -65,7 +65,7 @@ func (z *sizes) last() [2]uint16 {
 // the owner leaves, the viewer alone keeps the window at the owner's last
 // size. Planted (noViewFollow, the control removed): the viewer keeps the
 // size it opened at, and alone sizes the owner's window back to it.
-func TestS06ViewerFollowsOwnerSize(t *testing.T) {
+func TestViewerFollowsOwnerSize(t *testing.T) {
 	for _, follow := range []bool{true, false} {
 		name := "follows"
 		if !follow {
@@ -264,8 +264,7 @@ func (b *blockedSizer) state() (int, int) {
 	return b.calls, b.active
 }
 
-// Close stops the size followers and waits for them (the security review's
-// I3): a follower's tmux call in flight is cancelled and returns before
+// Close stops the size followers and waits for them: a follower's tmux call in flight is cancelled and returns before
 // Close does, none runs after, and none starts once Close began.
 func TestCloseStopsViewFollowers(t *testing.T) {
 	e := newEnv(t)

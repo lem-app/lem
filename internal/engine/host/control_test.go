@@ -43,7 +43,7 @@ func waitUntil(t *testing.T, what string, cond func() bool) {
 	}
 }
 
-// §7.1 step 6 and App. B: when the ack reaches the CP, the new continuity
+// When the ack reaches the CP, the new continuity
 // token is already on disk.
 func TestContinuityTokenIsDurableBeforeTheAck(t *testing.T) {
 	checked := make(chan bool, 8)
@@ -91,7 +91,7 @@ func TestNoAckWithoutADurableWrite(t *testing.T) {
 	}
 }
 
-// N-11 (the misfire test, engine half): the engine persisted the token, its
+// The misfire test, engine half: the engine persisted the token, its
 // ack was lost, it reconnects with the pending token: no alert.
 func TestAckLostReconnectRaisesNoAlert(t *testing.T) {
 	h := newHarness(t, harnessOpts{cp: func(cp *fakeCP) { cp.dropAck = true }})
@@ -105,7 +105,7 @@ func TestAckLostReconnectRaisesNoAlert(t *testing.T) {
 	}
 }
 
-// N-11 (clone half): a copy of the state directory authenticates and acks
+// Clone half: a copy of the state directory authenticates and acks
 // while the original is offline; the original then returns with the
 // superseded token and the CP raises its alert. The engine's part is that
 // each rotation is persisted and the latest token is what it presents.
@@ -144,7 +144,7 @@ func TestCloneThenOriginalReturnRaisesAnAlert(t *testing.T) {
 	}
 }
 
-// ADR-0004 §9: a hello_ack naming a version the engine did not offer is
+// A hello_ack naming a version the engine did not offer is
 // answered with 4003, and a 4003 session never resets the backoff.
 func TestVersionMismatchCloses4003AndNeverResetsBackoff(t *testing.T) {
 	h := newHarness(t, harnessOpts{noSession: true, backoffMin: 20 * time.Millisecond, backoffMax: 320 * time.Millisecond,
@@ -166,7 +166,7 @@ func TestVersionMismatchCloses4003AndNeverResetsBackoff(t *testing.T) {
 	}
 }
 
-// ADR-0004 §9 and the contract: anything refused (oversize, malformed,
+// Anything refused (oversize, malformed,
 // unknown type or member, another v, binary, a message the CP never
 // sends) closes the session with disconnect{4002} and close 4002, and the
 // engine reconnects.
@@ -221,7 +221,7 @@ func mustEncode(t *testing.T, msg any) []byte {
 	return b
 }
 
-// N-14: a revoked machine (4010) stops retrying; Run returns ErrRevoked
+// A revoked machine (4010) stops retrying; Run returns ErrRevoked
 // and status.json says so.
 func TestRevoked4010StopsRetrying(t *testing.T) {
 	h := newHarness(t, harnessOpts{noSession: true, cp: func(cp *fakeCP) { cp.authClose = wire.CloseRevoked }})
@@ -245,7 +245,7 @@ func TestAuthFailure4001IsRetried(t *testing.T) {
 	waitUntil(t, "three dials", func() bool { return h.cp.dials.Load() >= 3 })
 }
 
-// N-14: a control plane whose certificate is not trusted is never
+// A control plane whose certificate is not trusted is never
 // authenticated to.
 func TestUntrustedControlPlaneIsRefused(t *testing.T) {
 	h := newHarness(t, harnessOpts{noSession: true, cp: func(cp *fakeCP) { cp.t.Setenv(tlstrust.CAFileEnv, "") }})
@@ -262,7 +262,7 @@ func TestUntrustedControlPlaneIsRefused(t *testing.T) {
 // One-way inventory: a snapshot follows hello, and another follows a
 // change at once: Changed is already debounced (the resources manager's
 // 1 s), and a second debounce here put an attach 2 s from the owner's
-// presence (S-18's bound).
+// presence bound.
 func TestInventorySnapshots(t *testing.T) {
 	h := newHarness(t, harnessOpts{})
 	first := h.expect(func(v any) bool { _, ok := v.(*wire.InventorySnapshot); return ok }, "snapshot").(*wire.InventorySnapshot)
@@ -279,7 +279,7 @@ func TestInventorySnapshots(t *testing.T) {
 	h.res.changed <- struct{}{}
 	next := h.expect(func(v any) bool { _, ok := v.(*wire.InventorySnapshot); return ok }, "second snapshot").(*wire.InventorySnapshot)
 	if d := time.Since(signalled); d > 500*time.Millisecond {
-		t.Errorf("SECURE: a change, already debounced, reached the control plane %s after it was signalled (presence, S-18)", d)
+		t.Errorf("SECURE: a change, already debounced, reached the control plane %s after it was signalled (presence)", d)
 	}
 	if next.Seq != 7 || len(next.Resources) != 1 {
 		t.Fatalf("%+v", next)
@@ -288,7 +288,7 @@ func TestInventorySnapshots(t *testing.T) {
 	h.barrier()
 }
 
-// §11: only kids from the current session's anchors are accepted. A
+// Only kids from the current session's anchors are accepted. A
 // permit signed under the previous session's anchor is refused.
 func TestKidFromPreviousSessionIsRefused(t *testing.T) {
 	h := newHarness(t, harnessOpts{cp: func(cp *fakeCP) { cp.rotateAnchors = true }})
@@ -318,7 +318,7 @@ func TestRunStopsOnCancel(t *testing.T) {
 	}
 }
 
-// I19: hello_ack's origin configuration, refused by the resource side
+// hello_ack's origin configuration, refused by the resource side
 // (port 443, an upper-case suffix, ...), closes the session with 4002: no
 // app stream may run with an origin rule it could not set.
 func TestRefusedOriginConfigurationCloses4002(t *testing.T) {

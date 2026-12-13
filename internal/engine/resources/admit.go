@@ -21,7 +21,7 @@ import (
 	"github.com/lem-app/lem/internal/protocol"
 )
 
-// admit runs ADR-0004 §6.3 steps 1-5 in order, for a stream (live is
+// admit runs the admission steps 1-5 in order, for a stream (live is
 // Lease.Grant's bool) or an operation (live is checked here against CP
 // time). Every failure is NotFound(), indistinguishable from a missing
 // resource. A degraded state answers state_unavailable once the grant
@@ -43,7 +43,7 @@ func (m *Manager) admitGrant(g protocol.Grant, live bool, act protocol.Action, t
 	if !live || (!degraded && (g.PolicyEpoch < m.cfg.Store.PolicyEpochMax() || m.cfg.Store.Revoked(g.PermitID))) {
 		return resource.NotFound()
 	}
-	// 2. The principal is the enrolled owner, or (ADR-0010 §6.3) a Lem
+	// 2. The principal is the enrolled owner, or a Lem
 	// user whose connection the verifier admitted through a share that,
 	// read again here, still admits this target and action.
 	if g.Principal != m.cfg.Owner && (degraded || !m.guestAdmitted(g, act, target)) {

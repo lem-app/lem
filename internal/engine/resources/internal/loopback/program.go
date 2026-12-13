@@ -31,7 +31,7 @@ import (
 	"sync/atomic"
 )
 
-// The program that serves a port (ADR-0013 §5.2): what a share of an app
+// The program that serves a port: what a share of an app
 // pins for its guests, so that a different program on the shared port
 // (the owner's `python3 -m http.server 8000` after a shared Django on 8000,
 // or another project's `npm run dev` on the same port) is never served to

@@ -80,7 +80,7 @@ type hostConn struct {
 
 	mu          sync.Mutex
 	offerSent   bool
-	offerGoing  bool     // the offer's send began: an answer may come (review S2-4)
+	offerGoing  bool     // the offer's send began: an answer may come
 	localICE    []string // candidates gathered before the offer left
 	remoteSet   bool
 	pendingICE  []string
@@ -96,7 +96,7 @@ type hostConn struct {
 	closed      bool
 	early       bool // the peer sent before session.hello: closing
 
-	// An ICE restart (ADR-0017; restart.go): restarting from restartAt
+	// An ICE restart (restart.go): restarting from restartAt
 	// until its round trip; pingN, once the restart's answer was taken,
 	// is the session.ping its session.pong must echo. disconnectedAt is
 	// when connection.disconnected was last sent.
@@ -116,7 +116,7 @@ type hostConn struct {
 	// asGuest makes a test's connection, which has no lease, a guest's.
 	asGuest bool
 
-	// Relay only, in tiers (ADR-0015 §7.7): tier is the tier of the
+	// Relay only, in tiers: tier is the tier of the
 	// servers the PeerConnection gathers on (0: all at once, 1: UDP, 2:
 	// TCP and TLS after UDP gave no relay candidate); a restart chooses
 	// again by the same rule. relayWait hears whether the current gather
@@ -138,8 +138,8 @@ func (hc *hostConn) guest() bool {
 	return hc.asGuest || g.Via != ""
 }
 
-// onConnectionRequest is ADR-0002 §9 on the host, up to the offer. The
-// permit is verified (§8.3) before any PeerConnection exists, so a refused
+// onConnectionRequest handles a connection request on the host, up to the offer. The
+// permit is verified before any PeerConnection exists, so a refused
 // permit gathers no candidate and sends nothing but connection.error.
 func (a *Engine) onConnectionRequest(m *wire.ConnectionRequest) {
 	cert, fp, err := newCertificate()
@@ -182,7 +182,7 @@ func (a *Engine) onConnectionRequest(m *wire.ConnectionRequest) {
 	a.conns[m.CID] = hc
 	a.mu.Unlock()
 
-	// Off the control channel's read loop (ADR-0015 §7.7 review S1):
+	// Off the control channel's read loop:
 	// relay only, start waits up to wire.RelayFallbackAfter for a relay
 	// candidate, and nothing (a revoke, a lease.extend, another
 	// connection's answer) may wait behind it. watch runs from the start,
@@ -208,7 +208,7 @@ func (hc *hostConn) fail() {
 
 // start builds the PeerConnection and sends the offer with HP. Relay
 // only, it gathers over UDP first and over TCP and TLS only when UDP gives
-// no relay candidate within wire.RelayFallbackAfter (ADR-0015 §7.7): each
+// no relay candidate within wire.RelayFallbackAfter: each
 // TURN URL an end is given costs one of the user's relay allocations, so
 // all at once cost two an end. The offer leaves only once the tier is
 // chosen, so the browser only ever sees the one PeerConnection's.
@@ -372,7 +372,7 @@ func (hc *hostConn) newPeerConnection(cert webrtc.Certificate, servers []wire.IC
 		conf.ICEServers = append(conf.ICEServers, webrtc.ICEServer{URLs: s.URLs, Username: s.Username, Credential: s.Credential})
 	}
 	if hc.relay {
-		// The signed transport (§8.1): only relay candidates are gathered,
+		// The signed transport: only relay candidates are gathered,
 		// whatever the unsigned request said.
 		conf.ICETransportPolicy = webrtc.ICETransportPolicyRelay
 	}
@@ -443,7 +443,7 @@ func (hc *hostConn) watchStates(pc *webrtc.PeerConnection) {
 	})
 	pc.OnICEConnectionStateChange(func(s webrtc.ICEConnectionState) {
 		// An established connection's ICE changes are rare and say why a
-		// restart came or did not (ADR-0017): the state alone in the log.
+		// restart came or did not: the state alone in the log.
 		hc.mu.Lock()
 		est := hc.established && !hc.closed
 		hc.mu.Unlock()
@@ -488,13 +488,13 @@ func (hc *hostConn) sendOffer(sdp string) error {
 		h()
 	}
 	if err := hc.ended(); err != nil {
-		return err // no offer for a lease that ended (review S2)
+		return err // no offer for a lease that ended
 	}
 	proof, err := hc.lease.HostProof().Encode()
 	if err != nil {
 		return err
 	}
-	// Marked before the write (review S2-4): the answer is read on the
+	// Marked before the write: the answer is read on the
 	// control loop, and may come back before this goroutine runs again.
 	hc.mu.Lock()
 	hc.offerGoing = true
@@ -521,7 +521,7 @@ func (hc *hostConn) sendOffer(sdp string) error {
 
 // watch closes the connection when its lease ends: expiry (no
 // lease.extend), the 30 s handshake deadline, revocation or an epoch
-// raise (§10).
+// raise.
 func (hc *hostConn) watch() {
 	<-hc.lease.Done()
 	if h := hc.a.cfg.hooks.watchWoke; h != nil {
@@ -541,7 +541,7 @@ func (hc *hostConn) watch() {
 	}
 }
 
-// onAnswer is "Host, on the answer" (§9): the lease checks (deadline,
+// onAnswer handles the answer: the lease checks (deadline,
 // fp_B by the strict grammar equal to P.cnf, revocation) run first, and
 // only then SetRemoteDescription.
 func (a *Engine) onAnswer(m *wire.ConnectionAnswer) {
@@ -562,7 +562,7 @@ func (a *Engine) onAnswer(m *wire.ConnectionAnswer) {
 	}
 	accept := hc.lease.AcceptAnswer
 	if restart {
-		// The restart's answer (ADR-0017 R3): fp_B is still cnf.
+		// The restart's answer: fp_B is still cnf.
 		accept = hc.lease.AcceptRestartAnswer
 	}
 	if err := accept(m.SDP); err != nil {
@@ -678,7 +678,7 @@ func (hc *hostConn) onLocalCandidate(pc *webrtc.PeerConnection, c *webrtc.ICECan
 	hc.a.send(&wire.ConnectionICE{Envelope: env(), CID: hc.cid, Candidate: cand})
 }
 
-// checkCertificate is §9 host step 5: after DTLS, the certificate the
+// checkCertificate runs after DTLS: the certificate the
 // peer actually presented must hash to P.cnf, independently of pion's own
 // fingerprint check. Only then does the lease grant anything and the
 // session start. With trn=relay the selected pair must be a relay pair.
@@ -731,7 +731,7 @@ func (hc *hostConn) onDCOpen() {
 // attach starts the SWSP session once the certificate check passed and
 // the data channel is open. Its first stream-0 frame is session.hello.
 // Frames that arrive before are dropped: nothing is admitted before the
-// check (§9 host step 5).
+// certificate check.
 func (hc *hostConn) attach() {
 	hc.mu.Lock()
 	if !hc.established || !hc.dcOpen || hc.sess != nil || hc.closed || hc.early {
@@ -751,7 +751,7 @@ func (hc *hostConn) attach() {
 }
 
 // newSession is the SWSP session of an established connection, with its
-// limits (ADR-0004 §6.5): its resource's budget, shared by every connection
+// limits: its resource's budget, shared by every connection
 // to that resource, and for an app the engine-wide app budget. A terminal
 // connection is outside the engine-wide budget, so app traffic can never
 // refuse a terminal's stream or its input.
@@ -766,7 +766,7 @@ func (hc *hostConn) newSession() *session.Session {
 			s.Engine = hc.a.streams
 			if hc.grant.Via != "" || hc.asGuest {
 				// A guest's streams also count against the guests' own
-				// budgets (ADR-0013 §6.4), so guests never take the owner's
+				// budgets, so guests never take the owner's
 				// whole app or engine budget. (hc.grant, not the lease's
 				// Grant: hc.mu is held.)
 				var keys []string
@@ -798,7 +798,7 @@ func (hc *hostConn) onDCMessage(data []byte) {
 	hc.mu.Unlock()
 	if s != nil {
 		if n, ok := pongOf(data); ok {
-			hc.onPong(n) // the host's own, never the session's (ADR-0017)
+			hc.onPong(n) // the host's own, never the session's
 			return
 		}
 		s.HandleMessage(data)
@@ -960,7 +960,7 @@ func (a *Engine) closeAll(r closeReason) {
 
 // newCertificate makes the host's DTLS certificate for one connection
 // (ECDSA P-256, self-signed) and its fingerprint fp_H, before any
-// PeerConnection exists: fp_H is part of the permit binding (§8.1).
+// PeerConnection exists: fp_H is part of the permit binding.
 func newCertificate() (webrtc.Certificate, protocol.Fingerprint, error) {
 	cert, der, err := newCertificateDER()
 	if err != nil {

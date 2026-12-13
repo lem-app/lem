@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Package provider holds the ADR-0004 §4 provider interfaces: one small
+// Package provider holds the provider interfaces: one small
 // interface per kind, with explicit capabilities. A capability a provider
 // lacks is reported, never emulated. There is no registry and no
 // universal provider; main wires each concrete provider to its kind.
@@ -35,7 +35,7 @@ type Capability string
 const (
 	CapTermPersistent            Capability = "terminal.persistent"
 	CapTermSurvivesEngineRestart Capability = "terminal.survives_engine_restart"
-	CapTermViewOnly              Capability = "terminal.view_only" // false in the alpha (§6.4)
+	CapTermViewOnly              Capability = "terminal.view_only" // false in the alpha
 	CapAppLoopback               Capability = "app.upstream.loopback"
 )
 
@@ -65,7 +65,7 @@ type AttachMode string
 
 const (
 	AttachControl AttachMode = "control"
-	// AttachView is a read-only attachment (ADR-0010 §7.2): tmux attaches
+	// AttachView is a read-only attachment: tmux attaches
 	// it read-only and ignoring its size, and the stream drops its input.
 	AttachView AttachMode = "view"
 )
@@ -93,10 +93,10 @@ type AttachCommand struct {
 	HoldInput bool
 }
 
-// TerminalProvider is §4.1. One deliberate difference from the ADR text:
-// Observe takes what the engine recorded about each terminal, keyed by ID,
+// TerminalProvider is the terminal kind's provider. Observe takes
+// what the engine recorded about each terminal, keyed by ID,
 // because the positive-evidence rules (boot ID, server PID and start time)
-// compare against it (implementation notes).
+// compare against it.
 type TerminalProvider interface {
 	Capabilities(ctx context.Context) Capabilities
 	// Create is idempotent on id: if lem-<id> already exists on the current
@@ -110,14 +110,14 @@ type TerminalProvider interface {
 	Stop(ctx context.Context, id string) error
 	Attach(ctx context.Context, id string, mode AttachMode) (AttachCommand, error)
 	// Adopt records a surviving session's local facts: after state loss
-	// (§8, the session is adopted as recovered) and when a terminal.create
-	// was interrupted after new-session (§3.4 restart rule).
+	// (the session is adopted as recovered) and when a terminal.create
+	// was interrupted after new-session.
 	Adopt(ctx context.Context, id string) (resource.TerminalStatus, error)
 }
 
 // TerminalNotifier is an optional TerminalProvider extension: it shows a
-// one-line message to every client attached to a terminal (ADR-0010 §7.3:
-// a guest joined or left), so that a person at the machine sees it too.
+// one-line message to every client attached to a terminal (a guest
+// joined or left), so that a person at the machine sees it too.
 // text is plain text; the provider escapes whatever its multiplexer would
 // interpret.
 type TerminalNotifier interface {
@@ -126,9 +126,9 @@ type TerminalNotifier interface {
 
 // ViewerGuard is an optional TerminalProvider extension: it checks again,
 // while view attachments are open, what Attach checked before the first
-// one (ADR-0010 §7.2 layer 2): that the multiplexer still gives a
+// one: that the multiplexer still gives a
 // read-only client nothing beyond detaching itself, as a binding added
-// since may (ADR-0010 §16 item 17). An error means it does not, or that
+// since may. An error means it does not, or that
 // it could not tell; the engine then ends every view attachment.
 type ViewerGuard interface {
 	CheckViewers(ctx context.Context) error
@@ -137,14 +137,14 @@ type ViewerGuard interface {
 // ViewSizer is an optional TerminalProvider extension: the size a view
 // attachment of a terminal opens at now (AttachCommand's Cols and Rows),
 // read again while view attachments are open so that they follow the
-// window as its owner resizes it (ADR-0010 §16 item 18). It only reads.
+// window as its owner resizes it. It only reads.
 type ViewSizer interface {
 	ViewSize(ctx context.Context, id string) (cols, rows uint16, err error)
 }
 
 // TerminalScroller is an optional TerminalProvider extension: it scrolls
 // what a terminal's active pane shows, for a touch screen's drag (term.js,
-// terminal stream tag 5, ADR-0004 §4.1.3). lines > 0 goes back into the
+// terminal stream tag 5). lines > 0 goes back into the
 // pane's history, lines < 0 forward, and 0 returns to the live screen. A
 // pane in its alternate screen (a full-screen program that does not track
 // the mouse) gets cursor keys instead, as a wheel gets from xterm there.
@@ -154,15 +154,15 @@ type TerminalScroller interface {
 
 // TerminalHistory is an optional TerminalProvider extension: a snapshot of
 // what a terminal's active pane holds, its history and its screen, for the
-// frame's history view (terminal stream tag 6, ADR-0004 §4.1.3). It only
+// frame's history view (terminal stream tag 6). It only
 // reads: the pane, its mode and other viewers are untouched.
 type TerminalHistory interface {
 	History(ctx context.Context, id string) (History, error)
 }
 
 // TerminalCopies is an optional TerminalProvider extension: it watches a
-// terminal's panes for a program's copy, an OSC 52 set (ADR-0003 §7
-// "Program copy"), which the provider's own multiplexer does not pass on.
+// terminal's panes for a program's copy, an OSC 52 set, which the
+// provider's own multiplexer does not pass on.
 // WatchCopies runs until ctx ends or the watch fails, calling emit with
 // the pane that wrote each set and its base64 (strict, at most
 // osc52.MaxPayload; the slice is valid only during the call). A query is
@@ -214,7 +214,7 @@ type Target struct {
 	Addr netip.AddrPort
 }
 
-// UpstreamResolver is §4.2.
+// UpstreamResolver is the provider of an app's upstream.
 type UpstreamResolver interface {
 	Kind() resource.UpstreamKind
 	Capabilities(ctx context.Context) Capabilities

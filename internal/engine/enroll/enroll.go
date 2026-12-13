@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Package enroll is the engine's half of ADR-0002 §6: an RFC 8628-style
+// Package enroll is the engine's half of enrollment: an RFC 8628-style
 // device-code enrollment with the device key bound at start, the approver
 // shown and confirmed locally, and a confirm signed over M_confirm.
 //
@@ -81,7 +81,7 @@ type Config struct {
 	Sleep func(ctx context.Context, d time.Duration) error // nil: a timer
 }
 
-// MatchFunc is the non-interactive enrollment rule (ADR-0002 §6): whether
+// MatchFunc is the non-interactive enrollment rule: whether
 // the approver satisfies --expect-issuer and --expect-account. The rule
 // is expect.Matches, shared with the control plane; the field is a seam
 // for tests.
@@ -134,7 +134,7 @@ func Run(ctx context.Context, c Config) (*devstate.Enrollment, error) {
 	}
 
 	// A fresh key for every attempt: a key the CP has ever recorded is
-	// refused at start (§6), and an aborted attempt may have recorded it.
+	// refused at start, and an aborted attempt may have recorded it.
 	key, err := devstate.GenerateKey()
 	if err != nil {
 		return nil, err
@@ -154,14 +154,14 @@ func Run(ctx context.Context, c Config) (*devstate.Enrollment, error) {
 	if err != nil || len(challenge) != 32 {
 		return nil, fmt.Errorf("enroll: bad enroll_challenge")
 	}
-	// No pre-filled verification link (§6): a URI that carries the code
+	// No pre-filled verification link: a URI that carries the code
 	// would make approving one click for whoever is sent it.
 	if u := strings.ToUpper(start.VerificationURI); strings.Contains(u, start.UserCode) ||
 		strings.Contains(u, wire.FormatUserCode(start.UserCode)) {
 		return nil, fmt.Errorf("enroll: the control plane offered a verification link that contains the code; refusing")
 	}
 
-	// No pre-filled link (§6): the code is shown, never put in the URL.
+	// No pre-filled link: the code is shown, never put in the URL.
 	fmt.Fprintf(c.Out, "\nTo enroll this machine, sign in at\n\n    %s\n\nand type this code:\n\n    %s\n\n",
 		start.VerificationURI, wire.FormatUserCode(start.UserCode))
 	fmt.Fprintf(c.Out, "This machine's key fingerprint: %s\n", key.Fingerprint())
@@ -223,12 +223,12 @@ func Run(ctx context.Context, c Config) (*devstate.Enrollment, error) {
 	if err := c.post(ctx, "/v1/enrollments/confirm", confirm, http.StatusOK, "enrollment.confirm.response", &res); err != nil {
 		return nil, err
 	}
-	// Pin only the owner that was displayed and signed (App. B).
+	// Pin only the owner that was displayed and signed.
 	want := wire.Principal{Iss: c.CPOrigin, Sub: ex.OwnerUserID, Ten: ex.Tenant.ID}
 	if res.Owner != want {
 		return nil, fmt.Errorf("enroll: the confirm response names an owner that was not approved")
 	}
-	// A new machine starts at key_version 1. A replacement (§11) keeps the
+	// A new machine starts at key_version 1. A replacement keeps the
 	// replaced machine's ID and records the new key as key_version + 1, so
 	// it is at least 2. Anything else is not what was approved.
 	switch {
@@ -250,11 +250,11 @@ func Run(ctx context.Context, c Config) (*devstate.Enrollment, error) {
 	// A new machine's engine starts from an empty state, written here,
 	// before enrollment.json: its first start then finds it and reports no
 	// state loss, which would end its app shares lost_on_machine rather
-	// than resource_gone for that whole run (ADR-0013 §5.1). A missing
+	// than resource_gone for that whole run. A missing
 	// state.json stays state loss for the engine. A replacement writes
 	// none: its first start has lost the replaced machine's state (the
-	// grants it held are gone; ADR-0013 §5.1 ends them lost_on_machine),
-	// and adopts the surviving terminals (ADR-0004 §8). A state.json
+	// grants it held are gone and end lost_on_machine),
+	// and adopts the surviving terminals. A state.json
 	// already in the directory is kept, as before.
 	if ex.ReplacesMachineID == "" {
 		if _, err := state.Create(c.Dir.Path()); err != nil {
@@ -301,7 +301,7 @@ func (c *Config) unattendedAccept(ex wire.EnrollmentExchangeResponse) bool {
 }
 
 // show prints who approved: issuer and email before the display name, all
-// of it sanitised (ADR-0002 App. B).
+// of it sanitised.
 func (c *Config) show(ex wire.EnrollmentExchangeResponse) {
 	verified := "unverified"
 	if ex.Approver.EmailVerified {
@@ -322,7 +322,7 @@ func (c *Config) show(ex wire.EnrollmentExchangeResponse) {
 	}
 }
 
-// readYes reads one line and accepts exactly "yes" (N-07: "y", "", "no"
+// readYes reads one line and accepts exactly "yes" ("y", "", "no"
 // and anything else deny).
 func readYes(in io.Reader) bool {
 	if in == nil {

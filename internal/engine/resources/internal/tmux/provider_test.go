@@ -147,9 +147,9 @@ func TestCreateIsIdempotentAndUsesExactTargets(t *testing.T) {
 	}
 }
 
-// T8: with only lem-<id>X present, Stop(<id>) returns nil and the other
+// With only lem-<id>X present, Stop(<id>) returns nil and the other
 // session keeps running. Without '=' tmux prefix-matches and kills it.
-func TestT8StopUsesExactTarget(t *testing.T) {
+func TestStopUsesExactTarget(t *testing.T) {
 	s := tmuxtest.Start(t)
 	p := newProv(t, s)
 	id := newID()
@@ -166,9 +166,9 @@ func TestT8StopUsesExactTarget(t *testing.T) {
 	}
 }
 
-// T7: the live-pane rule, remain-on-exit on the initial pane only, and the
+// The live-pane rule, remain-on-exit on the initial pane only, and the
 // absent-with-same-PID rule.
-func TestT7LivePaneAndAbsentRules(t *testing.T) {
+func TestLivePaneAndAbsentRules(t *testing.T) {
 	s := tmuxtest.Start(t)
 	p := newProv(t, s)
 	id := newID()
@@ -271,9 +271,9 @@ func TestClassifyWaitsForReap(t *testing.T) {
 	}
 }
 
-// T5 (provider part): a new boot ID, or a new server without the session,
+// The provider part: a new boot ID, or a new server without the session,
 // is lost.
-func TestT5PositiveEvidenceForLost(t *testing.T) {
+func TestPositiveEvidenceForLost(t *testing.T) {
 	s := tmuxtest.Start(t)
 	p := newProv(t, s)
 	id := newID()
@@ -291,10 +291,10 @@ func TestT5PositiveEvidenceForLost(t *testing.T) {
 	}
 }
 
-// T9: with the server down and a canary ~/.tmux.conf, create is
+// With the server down and a canary ~/.tmux.conf, create is
 // unavailable, starts no server and touches no canary. Without -N the
 // engine's own new-session would start a server that reads ~/.tmux.conf.
-func TestT9NeverStartsAServer(t *testing.T) {
+func TestNeverStartsAServer(t *testing.T) {
 	s := tmuxtest.New(t) // not started
 	canary := filepath.Join(s.Dir, "canary")
 	if err := os.WriteFile(filepath.Join(s.Home, ".tmux.conf"), []byte("run-shell 'touch "+canary+"'\n"), 0o600); err != nil {
@@ -343,10 +343,10 @@ func unitExecStart(t *testing.T, name string) []string {
 	return nil
 }
 
-// T10: lem-tmux.service's own ExecStart, with a canary ~/.tmux.conf
+// lem-tmux.service's own ExecStart, with a canary ~/.tmux.conf
 // planted before the server starts: the Lem config is used and the canary
 // is never touched.
-func TestT10UnitUsesLemConfig(t *testing.T) {
+func TestUnitUsesLemConfig(t *testing.T) {
 	s := tmuxtest.New(t)
 	runtime := filepath.Join(s.Dir, "run")
 	config := filepath.Join(s.Dir, "config")
@@ -383,8 +383,8 @@ func TestT10UnitUsesLemConfig(t *testing.T) {
 	}
 }
 
-// The unit files: no PartOf/BindsTo between the engine and lem-tmux (T4's
-// control), separate RuntimeDirectory, -D in the foreground.
+// The unit files: no PartOf/BindsTo between the engine and lem-tmux,
+// separate RuntimeDirectory, -D in the foreground.
 func TestUnits(t *testing.T) {
 	engine, _ := Units.ReadFile("units/lem-engine.service")
 	tm, _ := Units.ReadFile("units/lem-tmux.service")
@@ -395,8 +395,7 @@ func TestUnits(t *testing.T) {
 	}
 	// RestartPreventExitStatus=3 4: lem engine run's status for a removed
 	// machine (cmd/lem exitRevoked) and for a newer enrollment.json
-	// (exitNewerState, ADR-0005 §8.3), which a restart would only repeat;
-	// the start limit and the tmux binary are ADR-0005 §12's.
+	// (exitNewerState), which a restart would only repeat.
 	for _, want := range []string{"Wants=lem-tmux.service", "After=lem-tmux.service", "RuntimeDirectory=lem\n", "RuntimeDirectoryMode=0700",
 		"RestartPreventExitStatus=3 4\n", "StartLimitIntervalSec=60\n", "StartLimitBurst=5\n", "Environment=LEM_TMUX_BIN=@TMUX_BIN@\n"} {
 		if !strings.Contains(string(engine), want) {
@@ -429,9 +428,9 @@ func TestUnits(t *testing.T) {
 	}
 }
 
-// T11: cwd validation, the resolved path passed to tmux, and the passwd
+// Cwd validation, the resolved path passed to tmux, and the passwd
 // shell.
-func TestT11Cwd(t *testing.T) {
+func TestCwd(t *testing.T) {
 	s := tmuxtest.Start(t)
 	p := newProv(t, s)
 	base := t.TempDir()
@@ -481,9 +480,9 @@ func TestT11Cwd(t *testing.T) {
 	}
 }
 
-// T11 (shell source): with $SHELL=/bin/false the session runs the passwd
+// The shell's source: with $SHELL=/bin/false the session runs the passwd
 // shell.
-func TestT11ShellFromPasswd(t *testing.T) {
+func TestShellFromPasswd(t *testing.T) {
 	s := tmuxtest.Start(t)
 	t.Setenv("SHELL", "/bin/false")
 	acct, err := LookupAccount(context.Background(), uint32(os.Getuid()))
@@ -507,9 +506,9 @@ func TestT11ShellFromPasswd(t *testing.T) {
 	}
 }
 
-// T35 (provider part): no systemd --user, or no tmux: unsupported with a
+// The provider part: no systemd --user, or no tmux: unsupported with a
 // reason, and nothing is spawned.
-func TestT35NoEmulation(t *testing.T) {
+func TestNoEmulation(t *testing.T) {
 	s := tmuxtest.Start(t)
 	p := newProv(t, s)
 	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
@@ -583,8 +582,8 @@ func TestAttachCommand(t *testing.T) {
 	}
 }
 
-// Adoption parses names strictly (T38): only lem-trm_<ULID> is an orphan.
-func TestT38OrphansAreStrict(t *testing.T) {
+// Adoption parses names strictly: only lem-trm_<ULID> is an orphan.
+func TestOrphansAreStrict(t *testing.T) {
 	s := tmuxtest.Start(t)
 	p := newProv(t, s)
 	good := newID()

@@ -55,10 +55,10 @@ func DefaultDir() (string, error) {
 	return filepath.Join(home, ".local", "state", "lem"), nil
 }
 
-// CheckDir is the start-up check (§8, §11): the engine refuses euid 0, and
+// CheckDir is the start-up check: the engine refuses euid 0, and
 // a state directory that is not a real directory owned by euid. A missing
 // directory is created 0700; an owned one is set to 0700. The caller exits
-// non-zero on error (T36).
+// non-zero on error.
 func CheckDir(dir string, euid int) error {
 	if euid == 0 {
 		return fmt.Errorf("state: refusing to run as root")
@@ -115,7 +115,7 @@ type Store struct {
 // not_after (State.PruneExpired).
 func (s *Store) SetCPClock(now func() (time.Time, bool)) { s.cpNow.Store(&now) }
 
-// Open reads dir/state.json (§8). dir must have passed CheckDir.
+// Open reads dir/state.json. dir must have passed CheckDir.
 // keyMaterial says whether enrollment key material exists: a missing or
 // corrupt state with key material is state loss.
 func Open(dir string, keyMaterial bool, now time.Time) (*Store, Opened, error) {
@@ -162,7 +162,7 @@ func Open(dir string, keyMaterial bool, now time.Time) (*Store, Opened, error) {
 //
 // Enrollment of a new machine calls it before it writes enrollment.json,
 // so that the engine's first start finds a state and does not report
-// state_lost for that run (ADR-0004 §8, ADR-0013 §5.1). Open is unchanged:
+// state_lost for that run. Open is unchanged:
 // once enrolled, a missing state.json is state loss, whoever removed it.
 // A first run is never inferred from the file's absence.
 func Create(dir string) (bool, error) {
@@ -228,7 +228,7 @@ func (s *Store) Update(fn func(*State) error) error {
 	return nil
 }
 
-// write is the §8 sequence: open the temp file O_NOFOLLOW, fchmod 0600
+// write is the durable sequence: open the temp file O_NOFOLLOW, fchmod 0600
 // (it may have existed with another mode), write, fsync, rename, fsync
 // the directory.
 func (s *Store) write(st *State) error {
@@ -301,7 +301,7 @@ func (s *Store) Revoked(permitID string) bool {
 var _ protocol.PolicyState = (*Store)(nil)
 
 // RaiseEpoch persists hello_ack.policy_epoch: it only ever raises
-// policy_epoch_max (§6.2, T31).
+// policy_epoch_max.
 func (s *Store) RaiseEpoch(epoch uint64) error {
 	if epoch <= s.PolicyEpochMax() {
 		return nil
@@ -328,7 +328,7 @@ func (s *Store) Share(id string) (protocol.Share, bool) {
 	return protocol.Share{}, false
 }
 
-// RevokeShares persists policy.revoke's grants (ADR-0010 §6.2): each named
+// RevokeShares persists policy.revoke's grants: each named
 // share is deleted and its ID kept as a tombstone for
 // protocol.ShareTombstoneRetention of CP time from receipt, so that no
 // share.grant can add it again; an ID the engine does not hold is
@@ -383,8 +383,8 @@ next:
 }
 
 // Revoke persists policy.revoke: it raises the epoch and keeps each permit
-// ID for protocol.RevocationRetention of CP time from receipt (ADR-0002
-// implementation note B14), pruning entries whose not_after has passed.
+// ID for protocol.RevocationRetention of CP time from receipt,
+// pruning entries whose not_after has passed.
 func (s *Store) Revoke(epoch uint64, permitIDs []string, cpNow time.Time) error {
 	return s.Update(func(st *State) error {
 		if epoch > st.PolicyEpochMax {

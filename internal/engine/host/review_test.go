@@ -15,9 +15,8 @@
 
 package host
 
-// Tests added for engine-transport review 1: the backoff rule (S1), no raw
-// control-plane text in logs or status (S2), controls that had no test
-// (S3), and the nits that changed behaviour.
+// Tests of the backoff rule, of no raw control-plane text in logs or
+// status, and of transport controls tested nowhere else.
 
 import (
 	"bytes"
@@ -94,7 +93,7 @@ func sameDelays(got, want []time.Duration) bool {
 	return true
 }
 
-// S1: a control plane that closes right after hello_ack is backed off
+// A control plane that closes right after hello_ack is backed off
 // from, not redialled at the minimum forever.
 func TestBackoffIsNotResetByShortSessions(t *testing.T) {
 	got := backoffDelays(t, 5, func(_ *harness, s *cpSession) { s.close(wire.CloseReauth) })
@@ -105,7 +104,7 @@ func TestBackoffIsNotResetByShortSessions(t *testing.T) {
 	}
 }
 
-// S1: a session that stayed up for healthySession resets the backoff.
+// A session that stayed up for healthySession resets the backoff.
 func TestBackoffIsResetByAHealthySession(t *testing.T) {
 	got := backoffDelays(t, 5, func(h *harness, s *cpSession) {
 		h.clock.Advance(healthySession + time.Second)
@@ -121,7 +120,7 @@ func TestBackoffIsResetByAHealthySession(t *testing.T) {
 	}
 }
 
-// S1: 4009 (a clone and its original superseding each other) and 4002
+// 4009 (a clone and its original superseding each other) and 4002
 // never reset it, however long the session lived.
 func TestBackoffIsNotResetBySupersedeOrProtocolCloses(t *testing.T) {
 	for _, code := range []int{wire.CloseSuperseded, wire.CloseProtocol} {
@@ -135,7 +134,7 @@ func TestBackoffIsNotResetBySupersedeOrProtocolCloses(t *testing.T) {
 	}
 }
 
-// S2: a close reason with escape sequences reaches neither the log nor
+// A close reason with escape sequences reaches neither the log nor
 // status.json raw.
 func TestCloseReasonIsSanitisedInStatusAndLog(t *testing.T) {
 	var logs syncBuffer
@@ -153,7 +152,7 @@ func TestCloseReasonIsSanitisedInStatusAndLog(t *testing.T) {
 	noControl(t, "the engine log", logs.String())
 }
 
-// S2: a permit header member name (read before the signature check) and a
+// A permit header member name (read before the signature check) and a
 // SYN's resource ID (from the peer) are logged sanitised.
 func TestPermitAndSYNTextIsSanitisedInLogs(t *testing.T) {
 	var logs syncBuffer
@@ -173,8 +172,8 @@ func TestPermitAndSYNTextIsSanitisedInLogs(t *testing.T) {
 	noControl(t, "the engine log", logs.String())
 }
 
-// S3 (A14): disconnect{4010} followed by an ordinary close is still a
-// revocation, and (N1) it is durable: the engine will not start again.
+// disconnect{4010} followed by an ordinary close is still a
+// revocation, and it is durable: the engine will not start again.
 func TestDisconnect4010ThenPlainCloseIsARevocation(t *testing.T) {
 	h := newHarness(t, harnessOpts{noSession: true, cp: func(cp *fakeCP) {
 		cp.authClose, cp.authDisconnect = 1000, wire.CloseRevoked
@@ -193,7 +192,7 @@ func TestDisconnect4010ThenPlainCloseIsARevocation(t *testing.T) {
 	}
 }
 
-// S3 (A17): a revoke that cannot be persisted closes every connection.
+// A revoke that cannot be persisted closes every connection.
 func TestUnpersistableRevokeClosesEverything(t *testing.T) {
 	h := newHarness(t, harnessOpts{})
 	b1 := h.establish(browserOpts{res: trmA})
@@ -210,8 +209,8 @@ func TestUnpersistableRevokeClosesEverything(t *testing.T) {
 	}
 }
 
-// S3 (A12): a revocation persisted after verification still stops the
-// operation. The re-read itself is the resource side's (AdmitOp step 1;
+// A revocation persisted after verification still stops the
+// operation. The re-read itself is the resource side's (AdmitOp;
 // internal/engine/resources); here the transport must hand the operation
 // over only after verification and relay the refusal, with no running
 // state and no key-less success.
@@ -230,7 +229,7 @@ func TestOperationRereadsPolicyBeforeRunning(t *testing.T) {
 	}
 }
 
-// S3 (A16): the offer is the first message for a cid, even when candidates
+// The offer is the first message for a cid, even when candidates
 // are gathered before it leaves.
 func TestOfferIsTheFirstMessageForItsCID(t *testing.T) {
 	h := newHarness(t, harnessOpts{hooks: hooks{beforeOffer: func() { time.Sleep(300 * time.Millisecond) }}})
@@ -240,7 +239,7 @@ func TestOfferIsTheFirstMessageForItsCID(t *testing.T) {
 	}
 }
 
-// S3 (A1): the selected pair is checked; a connection that must be relayed
+// The selected pair is checked; a connection that must be relayed
 // but is not closes before it is established.
 func TestSelectedPairMustBeRelayedWhenRequired(t *testing.T) {
 	h := newHarness(t, harnessOpts{hooks: hooks{requireRelayPair: true}})
@@ -253,7 +252,6 @@ func TestSelectedPairMustBeRelayedWhenRequired(t *testing.T) {
 	}
 }
 
-// S3 (A5): the connection cap.
 func TestConnectionCap(t *testing.T) {
 	h := newHarness(t, harnessOpts{hooks: hooks{maxConns: 2}})
 	var bs []*browser
@@ -268,7 +266,7 @@ func TestConnectionCap(t *testing.T) {
 	}
 }
 
-// S3 (A6): an offer that does not carry the certificate the permit was
+// An offer that does not carry the certificate the permit was
 // bound to is never sent.
 func TestOfferMustCarryTheBoundCertificate(t *testing.T) {
 	h := newHarness(t, harnessOpts{hooks: hooks{bindOtherFingerprint: true}})
@@ -283,7 +281,7 @@ func TestOfferMustCarryTheBoundCertificate(t *testing.T) {
 	}
 }
 
-// N5: operations in flight are bounded; one over the bound is refused
+// Operations in flight are bounded; one over the bound is refused
 // busy, retryably.
 func TestOperationsAreBounded(t *testing.T) {
 	h := newHarness(t, harnessOpts{hooks: hooks{maxOperations: 1}})

@@ -13,8 +13,8 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Package devstate is the engine's identity half of the state directory
-// (ADR-0002 §3, ADR-0004 §8): the directory itself, the durable write
+// Package devstate is the engine's identity half of the state directory:
+// the directory itself, the durable write
 // sequence, the Ed25519 device key (identity.key), the enrollment record
 // (enrollment.json), the persisted policy state and the status file that
 // `lem status` reads.
@@ -33,7 +33,7 @@ import (
 	"syscall"
 )
 
-// ErrRoot is returned when the engine is run as root (ADR-0004 §8).
+// ErrRoot is returned when the engine is run as root.
 var ErrRoot = errors.New("devstate: the engine refuses to run as root")
 
 // DefaultPath returns $XDG_STATE_HOME/lem, or ~/.local/state/lem when
@@ -106,7 +106,7 @@ func checkOwner(path string, fi os.FileInfo) error {
 	return nil
 }
 
-// WriteFile replaces name with data by the ADR-0004 §8 sequence:
+// WriteFile replaces name with data by a durable sequence:
 // open name.tmp with O_CREAT|O_TRUNC|O_WRONLY|O_NOFOLLOW and mode 0600,
 // fchmod 0600 (the temporary file may have existed with another mode),
 // write, fsync, rename over name, then fsync the directory. Only when it

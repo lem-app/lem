@@ -26,7 +26,7 @@ import (
 	"unicode/utf8"
 )
 
-// ID prefixes (§3.1).
+// ID prefixes.
 const (
 	PrefixTerminal  = "trm"
 	PrefixApp       = "app"
@@ -57,7 +57,7 @@ func NewID(prefix string, now time.Time) string {
 
 // ParseID reports whether s is exactly "<prefix>_<ULID>" with a canonical
 // upper-case Crockford ULID whose first character is 0-7. Nothing else is
-// an ID: adoption after state loss relies on this being strict (T38).
+// an ID: adoption after state loss relies on this being strict.
 func ParseID(prefix, s string) bool {
 	ulid, ok := strings.CutPrefix(s, prefix+"_")
 	if !ok || len(ulid) != 26 || ulid[0] < '0' || ulid[0] > '7' {
@@ -83,10 +83,10 @@ func ValidRef(ref Ref) bool {
 	return false
 }
 
-// MaxLabelBytes is the label cap (§3.1).
+// MaxLabelBytes is the label cap.
 const MaxLabelBytes = 64
 
-// ValidateLabel enforces §3.1 and the wire label format: 1..64 bytes of
+// ValidateLabel enforces the wire label format: 1..64 bytes of
 // UTF-8, no control or bidi/invisible characters, no '#'. Labels are
 // display-only and never reach tmux or a shell.
 func ValidateLabel(s string) error {
@@ -142,7 +142,7 @@ var (
 // another 127/8 address, not ::ffff:127.0.0.1, not a zoned ::1.
 func IsLoopbackLiteral(a netip.Addr) bool { return a == loopback4 || a == loopback6 }
 
-// ValidateUpstream is the loopback resolver's Validate (§4.2), applied on
+// ValidateUpstream is the loopback resolver's Validate, applied on
 // create and on load.
 func ValidateUpstream(u Upstream) error {
 	if u.Kind != UpstreamLoopback {

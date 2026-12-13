@@ -36,7 +36,7 @@ import (
 	"github.com/lem-app/lem/internal/release/releasetest"
 )
 
-// ADR-0005 §11.1: no test can drive the real system through the production
+// No test can drive the real system through the production
 // wiring. In a test binary productionDeps and the command runner refuse,
 // so `lem uninstall --yes` changes nothing even with a HOME that holds an
 // installation.
@@ -178,7 +178,7 @@ type declinedEnroller struct{}
 
 func (declinedEnroller) Enroll(context.Context, string) error { return install.ErrEnrollmentDeclined }
 
-// S2: a declined approver is a failure (exit 1) that says what it means,
+// A declined approver is a failure (exit 1) that says what it means,
 // not "one step is left" (exit 3); lem enroll's decline maps to it.
 func TestInstallDeclinedEnrollment(t *testing.T) {
 	m := installtest.NewMachine(t)
@@ -200,7 +200,7 @@ func TestInstallDeclinedEnrollment(t *testing.T) {
 	}
 }
 
-// ADR-0005 §8.3: given a newer enrollment.json, lem engine run exits 4
+// Given a newer enrollment.json, lem engine run exits 4
 // (in the unit's RestartPreventExitStatus) and rewrites nothing; lem status
 // says to update.
 func TestEngineRunExits4OnANewerEnrollment(t *testing.T) {
@@ -232,8 +232,8 @@ func TestEngineRunExits4OnANewerEnrollment(t *testing.T) {
 	}
 }
 
-// lem version prints the key IDs (R-10, R-11) and the format lines the
-// release manifest states (§5.2).
+// lem version prints the key IDs and the format lines the
+// release manifest states.
 func TestVersion(t *testing.T) {
 	stateHome(t)
 	code, out, _ := lem(t, "version")
@@ -246,8 +246,7 @@ func TestVersion(t *testing.T) {
 	}
 	_, formats, _ := lem(t, "version", "--formats")
 	// state stays 1, what every engine writes and the consent compares;
-	// statereads is 3 (an app share, ADR-0013), what the rollback floor reads
-	// (ADR-0010 §16 item 10).
+	// statereads is 3 (an app share), what the rollback floor reads.
 	if formats != "format enrollment 1\nformat install 1\nformat state 1\nformat statereads 3\n" {
 		t.Fatalf("--formats %q", formats)
 	}
@@ -267,7 +266,7 @@ func TestVersion(t *testing.T) {
 	}
 }
 
-// ADR-0005 §7: lem enroll's closing hint names the installed paths, not a
+// lem enroll's closing hint names the installed paths, not a
 // foreground lem engine run.
 func TestEnrollHint(t *testing.T) {
 	b, err := os.ReadFile("enroll.go")
@@ -279,7 +278,7 @@ func TestEnrollHint(t *testing.T) {
 	}
 }
 
-// S-1: install.sh runs `.staging-…/lem install --release-dir .staging-…`
+// install.sh runs `.staging-…/lem install --release-dir .staging-…`
 // from the library directory. The relative path is made absolute, so the
 // installer recognises its own staging directory: it is not cleaned away
 // before the tarball is copied, and is removed only after the install.
@@ -304,7 +303,7 @@ func TestRelativeReleaseDir(t *testing.T) {
 	}
 }
 
-// S-9: the test helpers that sign releases and fake the system are never
+// The test helpers that sign releases and fake the system are never
 // part of the shipped binary (their init panics at run time too; this
 // catches it at build time).
 func TestTestHelpersAreNotInTheBinary(t *testing.T) {

@@ -75,10 +75,10 @@ func TestFreshAndReopen(t *testing.T) {
 	}
 }
 
-// T28 (state part): a corrupt state.json, and a missing one with key
+// A corrupt state.json, and a missing one with key
 // material present, start a new state_id and report state loss; the
 // corrupt file is moved aside, not deleted.
-func TestT28StateLossLineage(t *testing.T) {
+func TestStateLossLineage(t *testing.T) {
 	d := dir(t)
 	s, _ := open(t, d, true)
 	old := s.Snapshot().StateID
@@ -161,7 +161,7 @@ func TestCreateKeepsAnExistingState(t *testing.T) {
 // shed the grants it holds), or before its first start, is state loss
 // with key material present: a new state_id and state_lost, never a
 // first run. The control plane relies on it to end the shares the engine
-// can no longer enforce (ADR-0010 §6.4, ADR-0013 §5.1).
+// can no longer enforce.
 func TestStateDeletedAfterEnrollmentIsStateLoss(t *testing.T) {
 	d := dir(t)
 	if _, err := Create(d); err != nil {
@@ -204,9 +204,9 @@ func TestStateDeletedAfterEnrollmentIsStateLoss(t *testing.T) {
 	}
 }
 
-// T29: a schema-4 file (newer than this engine) whose resources member is not even an array stays
+// A schema-4 file (newer than this engine) whose resources member is not even an array stays
 // byte-identical; the store is degraded and refuses every write.
-func TestT29NewerSchemaNeverRewritten(t *testing.T) {
+func TestNewerSchemaNeverRewritten(t *testing.T) {
 	d := dir(t)
 	newer := []byte(`{"schema": 4, "state_id": "x", "resources": {"incompatible": true}, "future": [1,2,3]}`)
 	path := filepath.Join(d, FileName)
@@ -236,9 +236,9 @@ func TestT29NewerSchemaNeverRewritten(t *testing.T) {
 	}
 }
 
-// T30: a pre-existing 0644 state.json.tmp ends up 0600; a symlinked .tmp
+// A pre-existing 0644 state.json.tmp ends up 0600; a symlinked .tmp
 // is refused; a failed rename leaves the in-memory state unchanged.
-func TestT30AtomicWrite(t *testing.T) {
+func TestAtomicWrite(t *testing.T) {
 	d := dir(t)
 	s, _ := open(t, d, false)
 	tmp := filepath.Join(d, tmpName)
@@ -306,9 +306,9 @@ func TestQuarantineKeepsRow(t *testing.T) {
 	}
 }
 
-// T31 (store part): revocations and the epoch persist; the epoch only
+// Revocations and the epoch persist; the epoch only
 // rises; revoked IDs are pruned after their retention.
-func TestT31PolicyPersisted(t *testing.T) {
+func TestPolicyPersisted(t *testing.T) {
 	d := dir(t)
 	s, _ := open(t, d, true)
 	cp := time.Unix(1_800_000_000, 0)
@@ -331,7 +331,7 @@ func TestT31PolicyPersisted(t *testing.T) {
 }
 
 func TestCheckDir(t *testing.T) {
-	// T36: root, and a directory owned by another UID, are refused.
+	// Root, and a directory owned by another UID, are refused.
 	if err := CheckDir(t.TempDir(), 0); err == nil {
 		t.Fatal("euid 0 accepted")
 	}

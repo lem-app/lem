@@ -26,10 +26,10 @@ import (
 	"github.com/lem-app/lem/internal/engine/resources/provider"
 )
 
-// S-06 layer 1 alone: a view stream over a plain shell (no tmux, no host
+// Layer 1 alone: a view stream over a plain shell (no tmux, no host
 // filter) types nothing and scrolls nothing; the same input through a
 // control stream runs.
-func TestS06ViewStreamDropsInput(t *testing.T) {
+func TestViewStreamDropsInput(t *testing.T) {
 	dir := t.TempDir()
 	for _, view := range []bool{false, true} {
 		var n atomic.Int32

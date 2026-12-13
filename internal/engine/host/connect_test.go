@@ -77,7 +77,7 @@ func TestConnectTerminalEndToEnd(t *testing.T) {
 	}
 }
 
-// ADR-0002 §9 host step 5, N-29 and the data-plane rule (S4): nothing a
+// Nothing a
 // peer sends before session.hello reaches a session; the peer gets one
 // stream-0 error saying why and the connection ends, rather than hanging.
 // Sent here after the host's data channel opened but while its
@@ -145,10 +145,10 @@ func TestHandshakeOrderingSurvivesAStallAfterSetRemote(t *testing.T) {
 	}
 }
 
-// N-15: a connection.request with an invalid permit creates no
+// A connection.request with an invalid permit creates no
 // PeerConnection and gathers no candidate; only connection.error leaves,
 // with the reason for the CP's audit.
-func TestN15InvalidPermitCreatesNoPeerConnection(t *testing.T) {
+func TestInvalidPermitCreatesNoPeerConnection(t *testing.T) {
 	h := newHarness(t, harnessOpts{})
 	_, der, _ := newCertificateDER()
 	fp := protocol.CertificateFingerprint(der)
@@ -213,7 +213,7 @@ func TestN15InvalidPermitCreatesNoPeerConnection(t *testing.T) {
 }
 
 // A replayed permit, whether resent for its own cid or after a
-// connection used it, is refused (§8.3 item 7, the jti/cid cache).
+// connection used it, is refused (the jti/cid cache).
 func TestReplayedPermitIsRefused(t *testing.T) {
 	h := newHarness(t, harnessOpts{})
 	b := h.establish(browserOpts{res: trmA})
@@ -226,9 +226,9 @@ func TestReplayedPermitIsRefused(t *testing.T) {
 	}
 }
 
-// N-20 and "permit for another certificate": the answer's fingerprint
+// The answer's fingerprint
 // must be the permit's cnf, checked before SetRemoteDescription.
-func TestN20AnswerFingerprintNotThePermitsIsRefusedBeforeSetRemote(t *testing.T) {
+func TestAnswerFingerprintNotThePermitsIsRefusedBeforeSetRemote(t *testing.T) {
 	_, otherDER, _ := newCertificateDER()
 	other := protocol.CertificateFingerprint(otherDER)
 	cases := map[string]browserOpts{
@@ -255,10 +255,10 @@ func TestN20AnswerFingerprintNotThePermitsIsRefusedBeforeSetRemote(t *testing.T)
 	}
 }
 
-// N-22: the answer advertises P.cnf but DTLS presents another certificate;
+// The answer advertises P.cnf but DTLS presents another certificate;
 // with pion's own fingerprint check disabled by the test hook, only the
 // post-DTLS check stands, and it must close the connection.
-func TestN22PeerCertificateMismatchAfterDTLSCloses(t *testing.T) {
+func TestPeerCertificateMismatchAfterDTLSCloses(t *testing.T) {
 	_, permitDER, _ := newCertificateDER()
 	cnf := protocol.CertificateFingerprint(permitDER)
 	h := newHarness(t, harnessOpts{hooks: hooks{disablePionFingerprintCheck: true}})
@@ -277,10 +277,10 @@ func TestN22PeerCertificateMismatchAfterDTLSCloses(t *testing.T) {
 	}
 }
 
-// The browser half of N-19 through the same Go check the frame's
+// The browser's fingerprint check, through the same Go check the frame's
 // lem-protocol.js mirrors: signaling replacing fp_H in the offer makes the
 // browser abort before answering.
-func TestN19SubstitutedHostFingerprintAbortsTheBrowser(t *testing.T) {
+func TestSubstitutedHostFingerprintAbortsTheBrowser(t *testing.T) {
 	_, der, _ := newCertificateDER()
 	other := protocol.CertificateFingerprint(der)
 	h := newHarness(t, harnessOpts{})
@@ -295,10 +295,10 @@ func TestN19SubstitutedHostFingerprintAbortsTheBrowser(t *testing.T) {
 	}
 }
 
-// N-18: every SYN is admitted against the connection's one resource and
+// Every SYN is admitted against the connection's one resource and
 // action; anything else gets the same not_found reset bytes. view mode is
 // unsupported in the alpha, and a provider's step-6 code passes through.
-func TestN18StreamAdmission(t *testing.T) {
+func TestStreamAdmission(t *testing.T) {
 	h := newHarness(t, harnessOpts{cp: sharingCP}) // view mode needs version 2 (TestSharingDarkOnVersionOneSession)
 	b := h.establish(browserOpts{res: trmA})
 	refused := []string{
@@ -330,7 +330,7 @@ func TestN18StreamAdmission(t *testing.T) {
 			t.Fatalf("refusals differ: %s vs %s", norm, first)
 		}
 	}
-	// view is admitted by the owner's terminal.attach (ADR-0010 §6.3), and
+	// view is admitted by the owner's terminal.attach, and
 	// reaches the resource side as view; any other mode is not_found.
 	if _, reset := b.open(40, `{"type":"terminal","resource":"`+trmA+`","mode":"view"}`); reset != nil {
 		t.Fatalf("view mode: %+v", reset)
@@ -351,7 +351,7 @@ func TestN18StreamAdmission(t *testing.T) {
 		strings.Contains(string(f.Payload), "detail") || strings.Contains(string(f.Payload), "running") {
 		t.Fatalf("provider code: %+v %s", reset, f.Payload)
 	}
-	// The resource side's own step 1-5 refusal is the same uniform reset.
+	// The resource side's own not_found refusal is the same uniform reset.
 	h.res.mu.Lock()
 	h.res.openErr = resource.NotFound()
 	h.res.mu.Unlock()
@@ -468,9 +468,9 @@ func TestICECandidateCap(t *testing.T) {
 	}
 }
 
-// N-26: trn=relay in the permit while the request says auto: pion gathers
+// trn=relay in the permit while the request says auto: pion gathers
 // relay candidates only, and no host or srflx candidate leaves the host.
-func TestN26SignedRelayTransportGathersRelayOnly(t *testing.T) {
+func TestSignedRelayTransportGathersRelayOnly(t *testing.T) {
 	var gathered []string
 	var gmu sync.Mutex
 	var count atomic.Int32
@@ -504,7 +504,7 @@ func TestN26SignedRelayTransportGathersRelayOnly(t *testing.T) {
 	}
 }
 
-// The filter on its own (the other N-26 control, tested alone): a non-relay
+// The filter on its own (tested alone): a non-relay
 // candidate under trn=relay never leaves, even if pion produced one.
 func TestRelayFilterDropsNonRelayCandidates(t *testing.T) {
 	h := newHarness(t, harnessOpts{})

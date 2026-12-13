@@ -117,7 +117,7 @@ func readUntil(t *testing.T, s *Stream, want string) {
 	}
 }
 
-// F8 (owner's checks 2026-12-01): an attach client that still has output
+// An attach client that still has output
 // for its terminal when it is told to go must be able to finish, although
 // nobody reads the attachment any more. On macOS a revoked engine with an
 // attached terminal hung for good: the kernel drains a session leader's
@@ -145,7 +145,7 @@ func TestCloseLetsAClientWithPendingOutputExit(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	if n.Load() != 0 {
-		t.Fatalf("the attach client was not reaped %v after Close: shutdown would hang (F8)", time.Since(start))
+		t.Fatalf("the attach client was not reaped %v after Close: shutdown would hang", time.Since(start))
 	}
 	if d := time.Since(start); d > 1500*time.Millisecond {
 		t.Errorf("the client was reaped %v after Close, after the kill: its output was not drained", d)
@@ -165,7 +165,7 @@ func TestCloseLetsAClientWithPendingOutputExit(t *testing.T) {
 	}
 }
 
-// F8, the security half: from the moment Close starts (revocation, a
+// The security half: from the moment Close starts (revocation, a
 // lease end, terminal.stop), the attachment's user can no longer type into
 // the terminal, although the attach client may take the handler's whole
 // grace period (2 s, then a kill) to go. The client here ignores SIGHUP

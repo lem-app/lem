@@ -24,8 +24,8 @@ import (
 	"github.com/lem-app/lem/internal/engine/resources/provider"
 )
 
-// The view guard (ADR-0010 §16 item 17). Attach checks the multiplexer's
-// key bindings before each view attachment (§7.2 layer 2), but a binding
+// The view guard. Attach checks the multiplexer's
+// key bindings before each view attachment (layer 2), but a binding
 // can be added while one is open: the owner sources a tmux.conf whose
 // plugin binds switch-client at the top level, say. While any view
 // attachment is open, the bindings are checked again every
@@ -100,7 +100,7 @@ func (m *Manager) removeView(id string, s *attach.Stream) {
 	m.viewMu.Unlock()
 }
 
-// The size follower (ADR-0010 §16 item 18). A view attachment opens at the
+// The size follower. A view attachment opens at the
 // window's size, and the window changes size as its owner's browser does
 // (tmux's window-size latest). While a terminal has view attachments, its
 // window's size is read every viewFollowEvery (one tmux call per terminal,

@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Package attach is the ADR-0004 §4.1.3 terminal stream adapter over the
+// Package attach is the terminal stream adapter over the
 // fork's streamtype.ShellHandler, presented as a byte stream.
 //
 // One ShellHandler is built per attachment, pinned to the provider's
@@ -34,7 +34,7 @@
 // attach client; in the fork a FIN alone leaves it running) and Close
 // (terminate, then kill after a grace period). From OnReset on, the
 // handler drains the PTY master itself, so the attach client can finish
-// exiting while nobody reads it (owner's checks 2026-12-01, F8).
+// exiting while nobody reads it.
 package attach
 
 import (
@@ -116,11 +116,11 @@ func Open(cmd provider.AttachCommand, cols, rows uint16, acquire func() (release
 	return open(cmd, cols, rows, acquire, false)
 }
 
-// OpenView is Open for a view attachment (ADR-0010 §7.2, layer 1 of
-// three): the shell handler runs ViewOnly, so stdin, signals and stdin EOF
-// never reach the attach client, and the Stream itself drops Write,
-// Resize and Scroll. tmux's read-only client (layer 2) and the host's
-// stream handler (layer 3) are the others; each holds alone.
+// OpenView is Open for a view attachment (layer 1 of three): the shell handler
+// runs ViewOnly, so stdin, signals and stdin EOF never reach the attach
+// client, and the Stream itself drops Write, Resize and Scroll. tmux's
+// read-only client (layer 2) and the host's stream handler (layer 3) are the
+// others; each holds alone.
 func OpenView(cmd provider.AttachCommand, cols, rows uint16, acquire func() (release func(), errMsg string)) (*Stream, error) {
 	return open(cmd, cols, rows, acquire, true)
 }
@@ -217,7 +217,7 @@ func (st *Stream) WatchSize(f func(cols, rows uint16)) (cols, rows uint16) {
 }
 
 // Follow sizes a view attachment's PTY to cols x rows, the window it
-// views (ADR-0010 §16 item 18): the engine's own resize, never the
+// views: the engine's own resize, never the
 // frame's (Resize drops those). Sizes outside 2..1000, and any call on a
 // control attachment, are ignored. It does not block: one goroutine per
 // attachment applies the latest size asked, so sizes asked faster than
@@ -353,7 +353,7 @@ func (st *Stream) resize(cols, rows uint16) {
 // OnReset (SIGHUP to the attach client) and the handler's Close, which can
 // take its grace period (up to 3 s). Closing the stream first is what keeps
 // a revoked or ended attachment from being typed into during that grace
-// period (F8): a Write or Resize that starts after Close has started is
+// period: a Write or Resize that starts after Close has started is
 // refused. One that had passed the check before may still complete, also
 // late: a write blocked on a full PTY input queue goes through if the
 // client reads its input before it exits. Safe to call more than once and concurrently; a second
@@ -380,7 +380,7 @@ func (st *Stream) End(last string) error {
 // started (the client may still be exiting then).
 func (st *Stream) Done() <-chan struct{} { return st.s.done }
 
-// Copy limits (ADR-0003 §7 "Program copy"). A copy is put into the output
+// Copy limits for a program's copy. A copy is put into the output
 // at the next point where the frame's parser is in its ground state (vt):
 // at once when it is there already, else when tmux's output gets back to
 // it, provided that happens within CopyHold; one copy waits at most, the

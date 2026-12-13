@@ -30,8 +30,8 @@ import (
 
 // unsafeForTmux reports whether s may not be handed to tmux as an
 // argument: tmux format-expands -c (and -s), so "#(…)" executes, and an
-// argument ending in ';' is a command separator (ADR-0004 §3.2, verified
-// on tmux 3.4). Control characters are refused as well.
+// argument ending in ';' is a command separator (verified on tmux
+// 3.4). Control characters are refused as well.
 func unsafeForTmux(s string) bool {
 	if strings.ContainsAny(s, "#;") {
 		return true
@@ -44,7 +44,7 @@ func unsafeForTmux(s string) bool {
 	return false
 }
 
-// ResolveCwd applies §3.2 to a requested working directory: absolute,
+// ResolveCwd checks a requested working directory: absolute,
 // resolved with EvalSymlinks, a directory owned by uid, and neither the
 // input nor the resolved path unsafe for tmux. An empty input means home,
 // which passes the same checks. tmux receives the returned string, never
@@ -78,7 +78,7 @@ func ResolveCwd(in string, uid uint32, home string) (string, error) {
 }
 
 // Account is the engine user's passwd entry: the login shell and home come
-// from here, never from $SHELL or $HOME (§3.2, T11).
+// from here, never from $SHELL or $HOME.
 type Account struct {
 	UID   uint32
 	Home  string

@@ -15,8 +15,8 @@
 
 package host
 
-// The stream handlers' own controls, each without WebRTC (review
-// integration-go-1, S2, S3, N1, N2): a handler driven directly with a
+// The stream handlers' own controls, each without WebRTC:
+// a handler driven directly with a
 // recording stream and a scripted upstream.
 
 import (
@@ -147,7 +147,7 @@ func getSYN(t *testing.T) []byte {
 	return []byte(`{"type":"http","resource":"app_x","method":"GET","pathname":"/x"}`)
 }
 
-// I6: what the browser gets for an upstream failure is fixed text, whatever
+// What the browser gets for an upstream failure is fixed text, whatever
 // the error says (addresses, listener detail).
 func TestUpstreamFailureTextIsFixed(t *testing.T) {
 	secret := "dial tcp 127.0.0.1:8080: secret-detail"
@@ -174,7 +174,7 @@ func TestUpstreamFailureTextIsFixed(t *testing.T) {
 	}
 }
 
-// I11: a reset of an HTTP stream cancels its upstream request and closes
+// A reset of an HTTP stream cancels its upstream request and closes
 // the upstream.
 func TestHTTPResetCancelsTheUpstreamRequest(t *testing.T) {
 	cancelled := make(chan struct{})
@@ -205,7 +205,7 @@ func answer(status int, hdr http.Header, body string) func(*http.Request) (*http
 	}
 }
 
-// I5: response headers that do not fit one frame are a fixed 502, not a
+// Response headers that do not fit one frame are a fixed 502, not a
 // frame the browser cannot take.
 func TestResponseHeadersTooLargeAre502(t *testing.T) {
 	up := &scriptedUpstream{roundTrip: answer(200, http.Header{"X-Big": {strings.Repeat("a", 40000)}}, "ok")}
@@ -220,7 +220,7 @@ func TestResponseHeadersTooLargeAre502(t *testing.T) {
 	}
 }
 
-// I4: none of the RFC 9110 §7.6.1 connection-specific headers is relayed
+// None of the RFC 9110 connection-specific headers is relayed
 // (Go's transport removes only some itself), and Set-Cookie stays a list.
 func TestResponseHopByHopHeadersAreDropped(t *testing.T) {
 	hop := []string{"Connection", "Proxy-Connection", "Keep-Alive", "Proxy-Authenticate", "Te", "Trailer", "Transfer-Encoding", "Upgrade"}
@@ -310,7 +310,7 @@ func openWS(t *testing.T, w *wsServer, offer string) (*wsHandler, *unitStream, *
 	return h, s, up
 }
 
-// I8: a message's first piece names its type, 0 text or 1 binary; any
+// A message's first piece names its type, 0 text or 1 binary; any
 // other first byte, or none, is refused.
 func TestWebSocketFirstPieceTypeByte(t *testing.T) {
 	w := newWSServer(t, "")
@@ -339,7 +339,7 @@ func TestWebSocketFirstPieceTypeByte(t *testing.T) {
 	}
 }
 
-// N1: the subprotocol echoed to the browser is one it offered, never one the
+// The subprotocol echoed to the browser is one it offered, never one the
 // upstream chose on its own.
 func TestWebSocketSubprotocolEchoedOnlyIfOffered(t *testing.T) {
 	for _, c := range []struct{ server, offer, want string }{
@@ -359,7 +359,7 @@ func TestWebSocketSubprotocolEchoedOnlyIfOffered(t *testing.T) {
 	}
 }
 
-// N2: a reset closes the upstream WebSocket itself, whatever the
+// A reset closes the upstream WebSocket itself, whatever the
 // upstream's Close does.
 func TestWebSocketResetClosesTheSocket(t *testing.T) {
 	w := newWSServer(t, "")
@@ -388,7 +388,7 @@ func (r *resizeTerminal) Resize(c, w uint16) {
 	r.mu.Unlock()
 }
 
-// S3: a resize sent as data is held to the SYN's bounds, 2 to 1000 cells.
+// A resize sent as data is held to the SYN's bounds, 2 to 1000 cells.
 func TestTerminalResizeIsClamped(t *testing.T) {
 	ts := &resizeTerminal{}
 	h := &terminalHandler{ts: ts}

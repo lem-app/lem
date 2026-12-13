@@ -53,7 +53,7 @@ func (d *Dir) SaveStatus(s Status) error {
 }
 
 // LoadStatus reads status.json; ErrNotExist when the engine never ran. It
-// is lenient (ADR-0005 §8.3): status.json has no schema and is a report,
+// is lenient: status.json has no schema and is a report,
 // so members another engine version writes are ignored, not refused.
 func (d *Dir) LoadStatus() (*Status, error) {
 	b, err := d.ReadFile(StatusFile, 16<<10)

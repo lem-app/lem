@@ -193,10 +193,10 @@ func TestTerminalCopyQueryUnanswered(t *testing.T) {
 	}
 }
 
-// T13: FIN (the stream's Close) drops the tmux client within 1 s;
+// FIN (the stream's Close) drops the tmux client within 1 s;
 // revocation (the lease's Done) and terminal.stop end the attach process
-// too (T32: within 2 s); a 9th attachment is refused.
-func TestT13CloseRevokeStopAndCap(t *testing.T) {
+// too (within 2 s); a 9th attachment is refused.
+func TestCloseRevokeStopAndCap(t *testing.T) {
 	e := newEnv(t)
 	id := e.createTerminal("t")
 
@@ -250,9 +250,9 @@ func TestT13CloseRevokeStopAndCap(t *testing.T) {
 	}
 }
 
-// T14 and T15: typed terminal bytes, the cwd and tmux names reach no
+// Typed terminal bytes, the cwd and tmux names reach no
 // control message and not the journal; the label does reach the inventory.
-func TestT14T15NothingLeaks(t *testing.T) {
+func TestNothingLeaks(t *testing.T) {
 	e := newEnv(t)
 	cwd := filepath.Join(t.TempDir(), "cwdcanary")
 	if err := os.Mkdir(cwd, 0o700); err != nil {

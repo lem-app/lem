@@ -23,11 +23,9 @@ import (
 	"github.com/lem-app/lem/internal/protocol"
 )
 
-// Origins is the engine's configuration of resource origins (ADR-0003 §3,
-// §8): the origin suffix and the explicit port the resource origins are
-// served on. The control plane delivers both in hello_ack (ADR-0002
-// implementation notes N1); nothing in a stream open or a permit changes
-// them. Resource origins are always https (ADR-0003 §8.4).
+// Origins is the engine's configuration of resource origins: the origin suffix and the explicit port the resource origins are
+// served on. The control plane delivers both in hello_ack; nothing in a stream open or a permit changes
+// them. Resource origins are always https.
 type Origins struct {
 	Suffix string // e.g. "u.lem.gg"; "" until hello_ack (every Origin is then foreign)
 	Port   int    // 0 for 443
@@ -43,8 +41,7 @@ func (o Origins) validate() error {
 	return nil
 }
 
-// AppOrigin is an app resource's own origin for the viewing user (ADR-0003
-// §3): exactly the browser's location.origin in that app's frames
+// AppOrigin is an app resource's own origin for the viewing user: exactly the browser's location.origin in that app's frames
 // (lem-label.js resourceOrigin). Both sides are checked against
 // protocol/vectors/origin-v1.json:
 //

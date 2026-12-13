@@ -33,7 +33,7 @@ func (m *Manager) Snapshot() (wire.InventorySnapshot, bool) {
 		Grants: m.shareItems(st), AttachedBy: m.attachedBy()}, true
 }
 
-// items is the §9 InventoryItem allowlist, built field by field: nothing
+// items is the InventoryItem allowlist, built field by field: nothing
 // outside it (cwd, tmux names, PIDs, pins, addresses beyond the port and
 // family, error detail) can leave the engine. Quarantined rows are not
 // served.

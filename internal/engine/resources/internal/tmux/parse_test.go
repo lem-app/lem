@@ -68,7 +68,7 @@ func TestParseObserve(t *testing.T) {
 		"lem|S|42|1\nlem|P|%0|0|||x",                  // the format before pane_pipe
 		"lem|S|42|1\nlem_P_%0_0___0__x",               // tabs or separators mangled
 		"lem|S|42|1\nlem|P|%0|0|||0||",                // empty session name
-		"lem|S|42|1\nlem\tP\t%0\t0\t\t\t0\t\tlem-trm", // the ADR's tab format is not ours
+		"lem|S|42|1\nlem\tP\t%0\t0\t\t\t0\t\tlem-trm", // a tab format is not ours
 	} {
 		if _, _, err := ParseObserve(bad); err == nil {
 			t.Errorf("accepted %q", bad)
@@ -82,7 +82,7 @@ func TestParseCreate(t *testing.T) {
 		t.Fatalf("%q %+v %v", pane, srv, err)
 	}
 	if _, _, err := ParseCreate("%3 42"); err == nil {
-		t.Fatal("accepted the ADR's space format")
+		t.Fatal("accepted a space-separated format")
 	}
 }
 

@@ -131,10 +131,10 @@ func TestShareGrantLifecycle(t *testing.T) {
 	}
 }
 
-// S-05: share.grant is the owner's alone, for an existing terminal or app
+// share.grant is the owner's alone, for an existing terminal or app
 // of the right kind, to a Lem user who is not the owner, for a bounded
 // time, under an ID never revoked or held with other values.
-func TestS05ShareGrantRefusals(t *testing.T) {
+func TestShareGrantRefusals(t *testing.T) {
 	e := newEnv(t)
 	id := e.createTerminal("t")
 	// A guest's grant (even one carrying a share) cannot grant.
@@ -215,10 +215,9 @@ func TestS05ShareGrantRefusals(t *testing.T) {
 	}
 }
 
-// S-03 and S-04 at the resource side (ADR-0004 §6.3 step 2 as ADR-0010
-// §6.3 amends it): a non-owner's stream needs a share, read again here,
+// At the resource side (admission step 2): a non-owner's stream needs a share, read again here,
 // that admits this user, terminal and action now.
-func TestS03GuestStreamNeedsShare(t *testing.T) {
+func TestGuestStreamNeedsShare(t *testing.T) {
 	e := newEnv(t)
 	id := e.createTerminal("t")
 	other := e.createTerminal("u")
@@ -271,7 +270,7 @@ func TestS03GuestStreamNeedsShare(t *testing.T) {
 	}
 }
 
-// keys a viewer might try (ADR-0010 §10 S-06): typing, then tmux's prefix
+// keys a viewer might try: typing, then tmux's prefix
 // (C-b) with choose-tree (s), choose-client (D), the command prompt (:),
 // copy mode ([), the session switchers ((, ), L), kill-window (&) and
 // new-window (c).
@@ -301,10 +300,10 @@ func sessionOf(t *testing.T, s *tmuxtest.Server, readonly bool) []string {
 	return got
 }
 
-// S-06: a view attachment types nothing, resizes nothing, scrolls nothing
+// A view attachment types nothing, resizes nothing, scrolls nothing
 // and cannot leave its session, with every layer, and with tmux's
 // read-only client alone (layer 1 off; layer 3 is the host's, not here).
-func TestS06ViewAttachmentIsReadOnly(t *testing.T) {
+func TestViewAttachmentIsReadOnly(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		noStream bool
@@ -492,7 +491,7 @@ func (r *countingRunner) seen() []string {
 	return append([]string(nil), r.msgs...)
 }
 
-// Presence (ADR-0010 §7.3): who is attached, the owner included, is in the
+// Presence: who is attached, the owner included, is in the
 // snapshot's attached_by, each attach and detach bumps inventory_seq, and a
 // guest's join and leave are shown inside the terminal.
 func TestPresence(t *testing.T) {
@@ -559,13 +558,13 @@ func TestPresence(t *testing.T) {
 	_ = own.Close()
 }
 
-// S-06, review finding 1 (#190): a viewer alone (the owner detached)
+// A viewer alone (the owner detached)
 // never sizes the window.
 // tmux ignores an ignore-size client only while an ordinary one is
 // attached, so the view attachment opens at the window's own size,
 // whatever its SYN asked; its resize is dropped; a second viewer opens at
 // the same size.
-func TestS06ViewerAloneKeepsWindowSize(t *testing.T) {
+func TestViewerAloneKeepsWindowSize(t *testing.T) {
 	e := newEnv(t)
 	a := e.createTerminal("a")
 	sa := tmux.SessionName(a)
@@ -638,7 +637,7 @@ func (r *listKeysRunner) Run(ctx context.Context, args ...string) (string, error
 	return r.Runner.Run(ctx, args...)
 }
 
-// Review finding 2 (#190) and its second review: guests cannot lock the
+// Guests cannot lock the
 // owner out of the attachment cap. One guest, however many connections,
 // holds at most MaxGuestStreams attachments of a terminal; all guests
 // together at most MaxAttachments less OwnerReserve; the owner can still
@@ -717,7 +716,7 @@ func TestGuestsCannotLockOutOwner(t *testing.T) {
 	}
 }
 
-// Review finding 2 (#190): join and leave lines are coalesced, at most one
+// Join and leave lines are coalesced, at most one
 // per terminal every announceGap, so a guest who opens and closes streams
 // in a loop cannot flood the owner's screen.
 func TestJoinLinesCoalesced(t *testing.T) {
@@ -751,16 +750,15 @@ func TestJoinLinesCoalesced(t *testing.T) {
 		t.Fatalf("SECURE: %d join lines in %v (at most %d): %q", len(msgs), elapsed, limit, msgs)
 	}
 	// Coalesced: a line carries each event once, as it last happened, so
-	// the last line ends with her leaving (#193's harness: "…, N more"
-	// hid a departure).
+	// the last line ends with her leaving ("…, N more" would hide a
+	// departure).
 	if len(msgs) == 0 || !strings.HasSuffix(msgs[len(msgs)-1], `"Mallory" left`) {
 		t.Fatalf("the last line does not end with her leaving: %q", msgs)
 	}
 }
 
 // Every departure is shown, named or counted, however many events a line
-// carries (#193's harness: in the caps step the owner's terminal showed
-// three joins and "4 more", and never that bob left). Four guests join
+// carries. Four guests join
 // and all leave, within one or two lines' gaps: the lines show four
 // departures, each once.
 func TestJoinLinesShowEveryDeparture(t *testing.T) {
@@ -808,8 +806,8 @@ func TestJoinLinesShowEveryDeparture(t *testing.T) {
 }
 
 // The line's shape: every can-type join first (a hidden one is the
-// dangerous direction: verification of #198); then departures, at most
-// maxNamedDepartures named (review of #198, L1); notices; viewers while
+// dangerous direction); then departures, at most
+// maxNamedDepartures named; notices; viewers while
 // there is room; then the counts, departures first. Nothing is dropped.
 func TestNoteLine(t *testing.T) {
 	l := func(s string) noteItem { return noteItem{noteLeft, s + " left"} }
@@ -842,7 +840,7 @@ func TestNoteLine(t *testing.T) {
 	}
 }
 
-// Verification of #198: two grantees with 40-character names leave in
+// Two grantees with 40-character names leave in
 // the window in which a third joins to type. tmux cuts the line at the
 // client's width, and on an 80-column client the departures took ~107
 // columns and pushed the can-type join off it. It is within the first 80
@@ -862,7 +860,7 @@ func TestNoteLineCanTypeWithin80Columns(t *testing.T) {
 
 // What a line says of one guest, by what the owner was last told (prev),
 // what they can do now (cur), and whether they attached a can-type
-// attachment since (review of #198, M1).
+// attachment since.
 func TestPersonItems(t *testing.T) {
 	const (
 		joinedV = `"Bob" joined (viewing)`
@@ -904,7 +902,7 @@ func TestPersonItems(t *testing.T) {
 }
 
 // One guest with two attachments (MaxGuestStreams), opened and closed in
-// every order, of every pair of modes (review of #198, M1). With a line
+// every order, of every pair of modes. With a line
 // after each step, each line says exactly what changed for him; with all
 // the steps so far within one line, it says where he ends up, never that
 // he left while an attachment is open, and that he could type if he did.
@@ -1071,7 +1069,7 @@ func nextLine(t *testing.T, rec *countingRunner, n int) string {
 	return rec.seen()[n]
 }
 
-// Review of #198, M1 (a): the lines are per person. A typist who also
+// The lines are per person. A typist who also
 // opens and closes a view attachment still can type, and is never shown
 // leaving: the line said `"Bob" left` while his can-type attachment was
 // live (events were merged by name, one per attachment).
@@ -1098,7 +1096,7 @@ func TestJoinLinesTypistWithAView(t *testing.T) {
 	}
 }
 
-// Review of #198, M1 (b): two people who show the same name are two
+// Two people who show the same name are two
 // entries. One leaves as the other joins, within one line: both are
 // shown (a join erased the other's departure). Unnamed guests all show
 // as Someone.
@@ -1120,7 +1118,7 @@ func TestJoinLinesSameNameTwoPeople(t *testing.T) {
 	}
 }
 
-// Review finding 4 (#190): tombstones and shares past their not_after are
+// Tombstones and shares past their not_after are
 // pruned on the next write, and the engine writes once one is due, so
 // state.json returns to schema 1 when nothing is held; the tombstones are
 // bounded whatever policy.revoke sends.

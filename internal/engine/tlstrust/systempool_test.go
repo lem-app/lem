@@ -30,7 +30,7 @@ import (
 // pool is loaded only after ExportToSystemPool, as the engine's is.
 const childEnv = "LEM_TLSTRUST_CHILD_URL"
 
-// ADR-0006 §3.6: pion's turns: client verifies coturn against the system
+// pion's turns: client verifies coturn against the system
 // pool alone, so the engine puts its private CA there. A server whose
 // certificate only LEM_CA_FILE trusts is then reached by a client with no
 // tls.Config of Lem's, and the public roots stay in the pool.

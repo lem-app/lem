@@ -38,7 +38,7 @@ import (
 
 var _ provider.TerminalCopies = (*Provider)(nil)
 
-// Program copy (ADR-0003 §7, the engine's part). tmux keeps set-clipboard
+// Program copy, the engine's part. tmux keeps set-clipboard
 // off, so it drops a pane's OSC 52 (and must: with it on, tmux answers any
 // pane's query from what was copied). The engine reads the panes' raw
 // output itself and takes only OSC 52 sets from it (package osc52).
@@ -50,8 +50,7 @@ var _ provider.TerminalCopies = (*Provider)(nil)
 // identifying, control_stop), each taking every session with it. A pipe
 // is no client: opening and closing one sends no notification, and tmux
 // writes the pane's bytes to it as they are, with set-clipboard off
-// (measured on 3.2a, 3.3a, 3.4, 3.5a, 3.6a, 3.7a and 3.8: the
-// implementation notes).
+// (measured on 3.2a, 3.3a, 3.4, 3.5a, 3.6a, 3.7a and 3.8).
 //
 // Each pipe's command is fixed but for the path of a FIFO the engine made
 // in its own runtime directory (copyDir; copyCommand); tmux expands
@@ -144,7 +143,7 @@ var copyPathRe = regexp.MustCompile(`^/[A-Za-z0-9/._-]+$`)
 // between its open and the shell's, or the FIFO's reader ended), cat dies
 // at its next write (EPIPE), and tmux closes the pipe. A shell that
 // waited in its open read nothing, and tmux would hold the pane's output
-// for it without bound (measured: the implementation notes).
+// for it without bound (measured).
 //
 // The redirections are each a bare exec's, made for good, never one
 // command's: macOS's /bin/sh (bash 3.2) running `exec cat 3<>F >F 3<&-`

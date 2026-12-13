@@ -28,7 +28,7 @@ import (
 
 // engineLog is the engine's own log file where no journal keeps one: on
 // darwin the engine plist names it in LEM_LOG_FILE (enginelog_darwin.go),
-// because launchd never rotates a StandardErrorPath (ADR-0008 §6.2). The
+// because launchd never rotates a StandardErrorPath. The
 // file becomes fds 1 and 2 (redirect), so a Go panic lands there too. It
 // is renamed to <path>.1, replacing the previous one, once it is past max:
 // checked at start and hourly. This file is the platform-free part, which

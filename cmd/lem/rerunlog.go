@@ -29,8 +29,8 @@ import (
 // reRunLogRE is the name of a re-run's log (install.Layout.ReRunLog).
 var reRunLogRE = regexp.MustCompile(`^lem-[a-z]+-[0-9]+\.log$`)
 
-// reRunLogAge: re-run logs older than this are removed by the next re-run
-// (review macos-phase2-1, N3), so they do not pile up.
+// reRunLogAge: re-run logs older than this are removed by the next re-run,
+// so they do not pile up.
 const reRunLogAge = 30 * 24 * time.Hour
 
 // pruneReRunLogs removes, from dir, regular files named as re-run logs

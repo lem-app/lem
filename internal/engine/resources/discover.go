@@ -26,8 +26,8 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// appDiscover is app.discover (ADR-0004 §4.4), called once admitGrant
-// admitted g (§6.3 steps 1-4: live, the owner, the machine in scope with
+// appDiscover is app.discover, called once admitGrant
+// admitted g (admission steps 1-4: live, the owner, the machine in scope with
 // the app.discover action). It lists the loopback ports the engine could
 // serve as an app (loopback.Discover), leaving out the ports already apps
 // here and the engine's own sockets, and seals the list to the request's
@@ -41,7 +41,7 @@ import (
 // HTTP GET to each of the engine's user's own listeners not on the skip
 // list, on every request, never to another user's, and a listener that
 // serves one client only can be used up by it (loopback/title.go). It
-// grants nothing: connecting an entry is app.create, with all of §4.2.
+// grants nothing: connecting an entry is app.create, with all of its checks.
 func (m *Manager) appDiscover(ctx context.Context, g protocol.Grant, req protocol.OperationRequest, version int) Outcome {
 	fail := func(e *resource.Error) Outcome {
 		m.journalDiscover(g, req, e)

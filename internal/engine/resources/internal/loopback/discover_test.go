@@ -474,7 +474,7 @@ func TestCleanTitle(t *testing.T) {
 	}
 }
 
-// ---- review 1: the order of the cut, the skip list, the bounds, the
+// ---- the order of the cut, the skip list, the bounds, the
 // after-read check and the user-name budget ----
 
 // The owner's own listeners are never cut for another user's: 201 other

@@ -33,7 +33,7 @@ import (
 	"github.com/lem-app/lem/internal/install"
 )
 
-// The one seam between the platforms (ADR-0008 §4.2): on macOS the
+// The one seam between the platforms: on macOS the
 // installer drives launchd (LaunchAgents in gui/<uid>) and reads the host
 // through getfsstat and sysctl.
 
@@ -48,7 +48,7 @@ func newHost() install.Host { return install.DarwinHost{} }
 
 // detachedLaunchd is launchd plus what launchctl has no command for: the
 // re-run, outside the terminal server, of a command typed in a Lem
-// terminal (ADR-0008 §6.1, Linux's systemd-run --user). It lives here
+// terminal (Linux's systemd-run --user). It lives here
 // because nothing below main executes a command.
 type detachedLaunchd struct {
 	install.Systemd
@@ -106,7 +106,7 @@ func spawnDetached(argv []string, log string, env []string) error {
 	return cmd.Process.Release()
 }
 
-// platformStatus is lem status's macOS lines (ADR-0008 §6.8).
+// platformStatus is lem status's macOS lines.
 func platformStatus(l install.Layout) []string {
 	return install.DarwinReport(context.Background(), newSupervisor(execRunner{}, l), l)
 }
@@ -121,9 +121,8 @@ func darwinStartHint(l install.Layout) (string, bool) {
 	return fmt.Sprintf("Start Lem Engine: launchctl bootstrap gui/%d %s", os.Getuid(), p), true
 }
 
-// selfBootout is stopRevokedJob's bootout on macOS (owner's checks
-// 2026-12-01, F9; ADR-0008 §12 Q4): launchd has no
-// RestartPreventExitStatus, so a revoked engine boots its own job out.
+// selfBootout is stopRevokedJob's bootout on macOS: launchd has
+// no RestartPreventExitStatus, so a revoked engine boots its own job out.
 var selfBootout = bootOutJob
 
 // bootOutJob asks launchd to boot this process's own job out. bootout is

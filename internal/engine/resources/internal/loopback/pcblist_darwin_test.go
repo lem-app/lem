@@ -98,7 +98,7 @@ func TestDarwinLiveOwnListeners(t *testing.T) {
 // closes. With LEM_HELPER_BINDLOOP set it also loops bind() on its
 // listener in LEM_HELPER_BINDLOOPS threads (default 2; bindLoop), and
 // prints "bindfail" if a loop cannot start. With LEM_HELPER_POISON=1 its
-// listener on [::]:port is review S1-1's poisoned socket
+// listener on [::]:port is a poisoned socket
 // (poisonedListener), "info" lines say how it was built and how many plain
 // IPv4 connects it took before its bind loop started (selfCheck), and
 // "nopoison <why>" means it could not be built.
@@ -163,7 +163,7 @@ func TestDarwinForeignListenerHelper(t *testing.T) {
 // fails, but XNU's tcp6_usr_bind first sets l's inp_vflag to 0x2 (mode
 // "v6": [::1]:0) or 0x1 (mode "v4": [::ffff:127.0.0.1]:0), then waits for
 // the PCB table lock, which the pcblist_n sysctl holds for its whole read,
-// and only then restores it (review of PR #308, S2-pre).
+// and only then restores it.
 func bindLoop(l net.Listener, mode string) error {
 	sa := &unix.SockaddrInet6{Addr: netip.MustParseAddr("::1").As16()}
 	if mode == "v4" {
@@ -200,7 +200,7 @@ const (
 	poisonTime     = 90 * time.Second
 )
 
-// poisonedListener builds review of PR #309 S1-1's socket, as the user
+// poisonedListener builds a poisoned socket, as the user
 // running it: an AF_INET6 socket listening on [::]:port with SO_REUSEPORT
 // and IPV6_V6ONLY set, whose inp_vflag is 0x3, so XNU hands it IPv4. Per
 // attempt, on a fresh socket, while two threads loop the pcblist_n sysctl
@@ -540,7 +540,7 @@ func lookupUID(t *testing.T, user string) uint32 {
 	return uint32(n)
 }
 
-// SECURE (ADR-0004 §4.2 on darwin, ADR-0008 §6.6): another local user
+// SECURE (darwin): another local user
 // listens on the app's port, in each shape a listener can take. The
 // kernel's table names that user, the dial is refused foreign_listener
 // before connect (the listener sees no connection), the probe reports
@@ -624,7 +624,7 @@ func TestDarwinLiveTableIsUnprivileged(t *testing.T) {
 	}
 	t.Logf("pcblist_n read as uid %d: %d tcp and %d tcp6 rows, rows per owner uid %v", me, len(tb.TCP), len(tb.TCP6), owners)
 	// Other users' tcp6 listeners: the ports on which an IPv4 dial to this
-	// user's app is now refused (review of PR #309 S1-1's cost).
+	// user's app is now refused.
 	var others []string
 	for _, s := range tb.TCP6 {
 		if s.State == stListen && s.UID != me {
@@ -637,7 +637,7 @@ func TestDarwinLiveTableIsUnprivileged(t *testing.T) {
 	}
 }
 
-// SECURE (review macos-runtime-1 N2): on darwin, unlike Linux, another
+// SECURE: on darwin, unlike Linux, another
 // user may join a wildcard listener that set SO_REUSEPORT (XNU's
 // in_pcbbind allows it for two wildcard binds), and the kernel then hands
 // connections to either. The table must list both PCBs, so the lookup is
@@ -712,7 +712,7 @@ func TestSECUREDarwinReusePortJoin(t *testing.T) {
 	}
 }
 
-// N3: the reader grows its buffer on ENOMEM: started far too small, it
+// The reader grows its buffer on ENOMEM: started far too small, it
 // still returns the whole table.
 func TestDarwinPcblistBufferGrows(t *testing.T) {
 	small, err := readPcblist(64)
@@ -734,12 +734,12 @@ func TestDarwinPcblistBufferGrows(t *testing.T) {
 		len(small), len(st.TCP), len(st.TCP6), len(full))
 }
 
-// The cost of review of PR #309 S1-1's fix, live: another user binds a
+// The cost of not trusting a v6-only row, live: another user binds a
 // true v6-only [::]:P (Go's tcp6, IPV6_V6ONLY set before bind) beside this
 // user's 0.0.0.0:P (XNU allows it: in6_pcbbind skips the v4-mapped
 // conflict for IPV6_V6ONLY). The table reads the row as v6-only, and only
 // the first reading believes it: the guard refuses the dial
-// foreign_listener, because the row looks the same as S1-1's poisoned
+// foreign_listener, because the row looks the same as a poisoned
 // socket, which does take IPv4. A plain IPv4 connect shows what the
 // refusal costs: the kernel gives it to this user's listener.
 func TestDarwinForeignV6OnlyBesideOwnIPv4(t *testing.T) {
@@ -753,7 +753,7 @@ func TestDarwinForeignV6OnlyBesideOwnIPv4(t *testing.T) {
 	p := port(own)
 	f, bindErr := startForeign(t, bin, user, "v6only::", p, false)
 	if f == nil {
-		t.Fatalf("foreign v6-only [::]:%d beside uid %d's 0.0.0.0:%d: %s (XNU allows it, review V1: the harness is broken)", p, me, p, bindErr)
+		t.Fatalf("foreign v6-only [::]:%d beside uid %d's 0.0.0.0:%d: %s (XNU allows it: the harness is broken)", p, me, p, bindErr)
 	}
 	b, err := readPcblist(0)
 	if err != nil {
@@ -793,26 +793,25 @@ func TestDarwinForeignV6OnlyBesideOwnIPv4(t *testing.T) {
 		t.Fatal("the plain IPv4 dial reached the true v6-only listener")
 	case <-time.After(200 * time.Millisecond):
 	}
-	t.Logf("cost (review of PR #309 S1-1): uid %d's v6-only [::]:%d (V6Only %v, VflagFixed %v) beside uid %d's 0.0.0.0:%d: lookup %+v, guarded dial to %v refused %s (the single reading said %+v); a plain IPv4 dial reached the own listener (%d accepts), the foreign one none",
+	t.Logf("cost: uid %d's v6-only [::]:%d (V6Only %v, VflagFixed %v) beside uid %d's 0.0.0.0:%d: lookup %+v, guarded dial to %v refused %s (the single reading said %+v); a plain IPv4 dial reached the own listener (%d accepts), the foreign one none",
 		uid, p, row.V6Only, row.VflagFixed, me, p, l, ap, ReasonForeign, old, ownAccepts)
 	if ownAccepts != 1 {
 		t.Fatalf("the plain IPv4 dial to %v: %d accepts at the own listener, want 1", ap, ownAccepts)
 	}
 }
 
-// SECURE (review of PR #308, S2-pre, and review of PR #309, S1-1), live:
+// SECURE, live:
 // lemforeign joins this user's SO_REUSEPORT dual-stack [::]:P with its own
 // [::]:P and loops bind() on it (bindLoop), so that its row reads as
 // v6-only (0x2, out of a 127.0.0.1 dial's first reading) or as a tcp
 // 0.0.0.0 (0x1, out of a ::1 dial's). In mode "poisoned" its socket is
-// S1-1's (poisonedListener): IPV6_V6ONLY set, vflag 0x3 at rest, read as
+// poisoned (poisonedListener): IPV6_V6ONLY set, vflag 0x3 at rest, read as
 // 0x2 under the loop. Every captured table must leave the dial refused,
 // every guarded dial must be refused, and neither listener may see a
 // connection. The test proves itself in the same run: the flip must be
-// seen, and the single reading (singleReading, the rule before S2-pre's
-// fix) must allow the dial on at least one captured table; in mode
-// "poisoned" the trust of IPV6_V6ONLY (v6OnlyTrusted, PR #309's first
-// rule) must too.
+// seen, and the single reading (singleReading, the rule without the
+// second reading) must allow the dial on at least one captured table; in mode
+// "poisoned" the trust of IPV6_V6ONLY (v6OnlyTrusted) must too.
 func TestSECUREDarwinForeignVflagFlip(t *testing.T) {
 	user := os.Getenv("LEM_TEST_FOREIGN_USER")
 	if user == "" {
@@ -866,10 +865,10 @@ func flipOnce(t *testing.T, bin, user string, uid uint32, mode, addr string) {
 	f, status := startForeign(t, bin, user, "::", port, true, env...)
 	if f == nil {
 		if poisoned && strings.HasPrefix(status, "nopoison ") {
-			t.Skipf("NOT PROVEN LIVE: review of PR #309 S1-1's poisoned socket was not built on this Mac (%s): %s. The planted tables of TestSECUREPcblistForeignVflagFlip stand alone for it.",
+			t.Skipf("NOT PROVEN LIVE: the poisoned socket was not built on this Mac (%s): %s. The planted tables of TestSECUREPcblistForeignVflagFlip stand alone for it.",
 				kernelVersion(), strings.TrimPrefix(status, "nopoison "))
 		}
-		t.Fatalf("uid %d joining uid %d's SO_REUSEPORT [::]:%d with a bind loop: %s (ADR-0008 N2: XNU allows the join, so the harness is broken)", uid, me, port, status)
+		t.Fatalf("uid %d joining uid %d's SO_REUSEPORT [::]:%d with a bind loop: %s (XNU allows the join, so the harness is broken)", uid, me, port, status)
 	}
 	for _, line := range f.info {
 		t.Logf("helper (uid %d): %s", uid, line)
@@ -941,7 +940,7 @@ func flipOnce(t *testing.T, bin, user string, uid uint32, mode, addr string) {
 	ownGuarded := ownAccepts.Load() - ownBefore
 	// With the own listener closed, plain (unguarded) IPv4 connects show
 	// whether the kernel hands IPv4 to the foreign socket at all: for the
-	// poisoned socket, which has IPV6_V6ONLY, that is S1-1's premise.
+	// poisoned socket, which has IPV6_V6ONLY, that is the premise.
 	plainReached := -1
 	if poisoned {
 		_ = own.Close()
@@ -969,7 +968,7 @@ func flipOnce(t *testing.T, bin, user string, uid uint32, mode, addr string) {
 			t.Fatalf("the poisoned socket's row never showed IPV6_V6ONLY in %d reads", reads)
 		}
 		if trustAllowed == 0 {
-			t.Fatalf("the trust of IPV6_V6ONLY refused all %d captured tables too: no evidence of S1-1", reads)
+			t.Fatalf("the trust of IPV6_V6ONLY refused all %d captured tables too: no evidence of the poisoned socket", reads)
 		}
 	}
 }

@@ -87,7 +87,7 @@ func TestClientConfig(t *testing.T) {
 	}
 }
 
-// ADR-0005 §12, I-14 in Go: $XDG_CONFIG_HOME/lem/ca.pem is trusted when it
+// $XDG_CONFIG_HOME/lem/ca.pem is trusted when it
 // exists; LEM_CA_FILE, when set, wins over it; an unusable ca.pem is loud.
 func TestConfigCAFile(t *testing.T) {
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
@@ -139,7 +139,7 @@ func TestConfigCAFile(t *testing.T) {
 
 // The engine's TLS client, as ClientConfig builds it, offers the
 // post-quantum hybrid X25519MLKEM768 first and negotiates it with a server
-// that has it (Go's default; ADR-0006 §4.3, amended 2026-12-03): no
+// that has it (Go's default): no
 // CurvePreferences or MaxVersion may take it away.
 func TestClientConfigOffersHybrid(t *testing.T) {
 	var mu sync.Mutex
