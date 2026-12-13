@@ -19,27 +19,32 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
 )
 
-// migration is one forward-only schema step. Applied migrations are never
-// edited: Open compares each applied step's checksum with the code's, and
-// refuses a database whose history differs or that is newer than the code.
+// migration is one forward-only schema step. Open records each applied
+// step's checksum and refuses a database whose recorded checksum differs from
+// the code's, or that is newer than the code.
 type migration struct {
 	version int
 	name    string
 	sql     string
+	// shipped is the hex checksum every database holds for this step: the
+	// sha256 of its name and SQL as they first shipped. It is what a new
+	// database records and what Open compares, so the step's comments can be
+	// reworded without a database noticing. Empty means the computed one.
+	shipped string
 }
 
 // migrations is the schema history. Append only.
 //
-// A shipped step is immutable byte for byte: its name and its SQL, comments
-// and whitespace included, are hashed into the checksum every deployed
-// database holds, and Open refuses a database whose recorded checksum differs
-// (ErrSchemaHistory). A rename, a reworded comment or a reformat of a shipped
-// step stops the control plane on every existing database. A change is a NEW
-// migration. TestMigrationChecksumsPinned holds each shipped step's checksum.
+// A shipped step's statements are never edited or removed: a change is a NEW
+// migration. Its comments may be reworded, since its checksum is the shipped
+// value it carries. TestMigrationsPinned holds both, per step: the shipped
+// checksum, and a hash of the statements with comments and whitespace
+// removed.
 //
 // The schema holds no resource payloads, no provider tokens and no device
 // private keys. Secrets the CP only compares (session cookie,
@@ -180,11 +185,11 @@ CREATE TABLE signing_keys (
 	created_at   INTEGER NOT NULL,
 	withdrawn_at INTEGER
 ) STRICT;
-`},
+`, "3102034511630e43018994d8b13ed082d2b69ac6094c3d7c724026320a26676e"},
 	{2, "enrollment hints as the wire contract names them", `
 ALTER TABLE enrollments RENAME COLUMN hint_platform TO hint_os;
 ALTER TABLE enrollments ADD COLUMN hint_agent_version TEXT NOT NULL DEFAULT '';
-`},
+`, "b6d496e223634b44f3330fb8384ab15e936e4878b965900f04bada015396c095"},
 	{3, "live side: presence and the inventory cache", `
 ALTER TABLE machines ADD COLUMN last_seen_at INTEGER;
 
@@ -201,7 +206,7 @@ CREATE TABLE inventories (
 	unknown    TEXT NOT NULL,
 	updated_at INTEGER NOT NULL
 ) STRICT;
-`},
+`, "615df7baa3f68404e7ef0c7b4357b4407a10a75b1b075f73885a73b2c5beaa1d"},
 	{4, "sessions: the last callback's time, and where and in what the session was signed in", `
 -- ADR-0007 §3.3: re-authentication freshness is the time of the session's
 -- last successful callback (its sign-in or a later step-up), not the
@@ -216,13 +221,13 @@ UPDATE sessions SET last_auth_at = created_at;
 -- sessions made before this step.
 ALTER TABLE sessions ADD COLUMN created_network TEXT NOT NULL DEFAULT '';
 ALTER TABLE sessions ADD COLUMN created_agent TEXT NOT NULL DEFAULT '';
-`},
+`, "b839a0d500c41e35c5750e90ef4d06d43db14e6d92b070fa6723ad582c829647"},
 	{5, "audit: events of a tenant by type and time", `
 -- ADR-0007 §3.4's notices read a tenant's machine.enrolled events of the
 -- last 14 days on every /v1/me, and the approval and re-key events of
 -- each: by (tenant_id, type, at), so the read is bounded by the window.
 CREATE INDEX audit_events_tenant_type_at ON audit_events (tenant_id, type, at);
-`},
+`, "de06d0834eb8dc6a4b55b76502478b903a02c0c68842413cb4a83841c97f4e1b"},
 	{6, "the sign-up allowlist", `
 -- ADR-0006 §7.2 (R-2), amended by ADR-0007 §3.1: who may sign up. An entry
 -- names its provider by issuer URL, the iss of the identities it admits (a
@@ -247,7 +252,7 @@ ALTER TABLE audit_events ADD COLUMN allowlist_id TEXT;
 -- Refused sign-ups are kept to the newest audit.MaxSignUpRefusals, found
 -- by type.
 CREATE INDEX audit_events_type ON audit_events (type, id);
-`},
+`, "638229a47607d31a3fe2fe01526020e30dedb1b22b59ca23ca179bf01b96a3d9"},
 	{7, "the relay allowance: handles, monthly usage, meter reports", `
 -- ADR-0006 Appendix C (R-8). relay_handles maps a relay handle, the
 -- pseudonym in a TURN username, back to its user; written at every mint, so
@@ -272,7 +277,7 @@ CREATE TABLE relay_meter (
 	seq         INTEGER NOT NULL CHECK (seq >= 1),
 	seen_at     INTEGER NOT NULL
 ) STRICT;
-`},
+`, "4ea32f66b98135fff96862d82e70483ff0ddbd5f2aa409cdd473e9ddfa1ceaed"},
 	{8, "users: machine notices acknowledged", `
 -- ADR-0007 §3.4: the machine-notices banner shows the tenant's machines
 -- added or re-keyed after this cursor only: the id of the newest
@@ -280,7 +285,7 @@ CREATE TABLE relay_meter (
 -- ids only grow (AUTOINCREMENT), so two confirmations in one second are
 -- told apart, and every later one shows; 0 (never) shows every notice.
 ALTER TABLE users ADD COLUMN notices_seen_id INTEGER NOT NULL DEFAULT 0;
-`},
+`, "0ab3d1c34d6cc2467728514cbc5ccceb01f1f78102fc7fc6ba7b9af2e774bb30"},
 	{9, "workspaces: one document per user", `
 -- The dashboard's workspace (docs/design/dashboard-workspace.md §4), the
 -- same on every device: the tabs (each its own ID, a machine ID, a kind and
@@ -296,7 +301,7 @@ CREATE TABLE workspaces (
 	state      TEXT NOT NULL,
 	updated_at INTEGER NOT NULL
 ) STRICT;
-`},
+`, "4f5f5f2cfe22b8bc521641d634cb1250f01d76ffdfcdaad640a12ac43d5960b4"},
 	{10, "machines: the agent version of the last hello", `
 -- The agent_version of the machine's most recent hello (the wire contract's
 -- printable64, checked on intake): display text for the dashboard, kept so
@@ -305,7 +310,7 @@ CREATE TABLE workspaces (
 -- does. Shown, never acted on: updating stays the owner's lem update
 -- (ADR-0005 §8.5).
 ALTER TABLE machines ADD COLUMN agent_version TEXT NOT NULL DEFAULT '';
-`},
+`, "ac270d803d0ab3f1d6e668c6ba8cd91fdc0d9a82424655b0e0469b6a14d1b360"},
 	{11, "audit_events: the machine's alias at the event", `
 -- A machine's alias can be changed (POST /v1/machines/{id}/rename). Its
 -- confirmation (machine.enrolled, machine.key_replaced) records the alias
@@ -327,7 +332,7 @@ ALTER TABLE audit_events ADD COLUMN alias TEXT;
 ALTER TABLE audit_events ADD COLUMN previous_alias TEXT;
 UPDATE audit_events SET alias = (SELECT m.alias FROM machines m WHERE m.id = audit_events.machine_id)
 	WHERE type IN ('machine.enrolled', 'machine.key_replaced') AND machine_id IS NOT NULL;
-`},
+`, "bf7d16ebb393dd2c8b35bd2bc8103dc40c7871ecba84d575c03222d91059e182"},
 	{12, "the engine: columns and audit reason renamed from agent", `
 -- The software on a machine is Lem Engine (v0.1.4); "agent" was its earlier
 -- name. Steps 9 and 10 keep it, as every applied step stays byte for byte.
@@ -339,7 +344,7 @@ UPDATE audit_events SET alias = (SELECT m.alias FROM machines m WHERE m.id = aud
 ALTER TABLE machines RENAME COLUMN agent_version TO engine_version;
 ALTER TABLE enrollments RENAME COLUMN hint_agent_version TO hint_engine_version;
 UPDATE audit_events SET reason = 'engine_rejected' WHERE type = 'enrollment.denied' AND reason = 'agent_rejected';
-`},
+`, "625fbc8e54fb8ed74a0dff49a26fd2d7bf74f7355c4aae0d6e72c2c24b9ca6cf"},
 	{13, "entitlements and abuse reports: users.plan, entitlement_overrides, reports", `
 -- ADR-0011 §10.3, step 1 of its §20: entitlements without billing. Every
 -- user has a plan; 'free' is the only one the code knows, and a plan it
@@ -377,7 +382,7 @@ CREATE TABLE reports (
 	text             TEXT NOT NULL,
 	CHECK (subject_user_id IS NOT NULL OR subject_grant_id IS NOT NULL)
 ) STRICT;
-`},
+`, "53258596c19f0ba508791697ddb3dda9954a03567f86d7dd24ce1e8f73328ac7"},
 	{14, "sharing: shares, the audit's grant columns, a report's legal hold", `
 -- ADR-0010 §5.2, phase 1: one terminal shared with one Lem user. A row is
 -- an invitation and, once the owner confirms it and the engine holds the
@@ -444,7 +449,7 @@ CREATE INDEX audit_events_grant ON audit_events (grant_id, id) WHERE grant_id IS
 -- ADR-0011 §12.5: the operator's legal hold on a report. A held report is
 -- never pruned, whatever its age, until the hold is lifted.
 ALTER TABLE reports ADD COLUMN held INTEGER NOT NULL DEFAULT 0 CHECK (held IN (0, 1));
-`},
+`, "0e6404cffe215e06410750a4d77292e92b954a47905cc1df04e691c91cbf7519"},
 	{15, "shares: email invitations given on acceptance, and the owner's notice of it", `
 -- ADR-0010 §18 (2026-12-06): an invitation addressed to an email gives
 -- access when its invitee accepts it, under the owner's session that made
@@ -458,7 +463,7 @@ ALTER TABLE shares ADD COLUMN invite_sid TEXT
 -- active). NULL for a share the owner confirmed, and once dismissed.
 ALTER TABLE shares ADD COLUMN owner_notice_at INTEGER
 	CHECK (owner_notice_at IS NULL OR owner_notice_at > 0);
-`},
+`, "5cf2c97c623ba9aa27fecaeff03cee9f62c2501c1d3cd8ffb573debd13f8bfec"},
 	{16, "shares: apps (Can use) and a held grant", `
 -- ADR-0013 §10.3: an app can be shared, with the role app.user (Can use),
 -- and an active app share can be held: its engine reports that a program
@@ -530,7 +535,7 @@ CREATE INDEX shares_invites_due ON shares (invite_expires_at) WHERE state IN ('i
 CREATE INDEX shares_active_due ON shares (not_after) WHERE state = 'active';
 CREATE INDEX shares_revoke_pending ON shares (machine_id) WHERE revoke_pending = 1;
 CREATE INDEX shares_ended_email ON shares (ended_at) WHERE invite_email IS NOT NULL;
-`},
+`, "304bb956ebb71e8c9dd256cb0e1e2aa3041cca502bc9b3b2fafa50a8abd194fc"},
 	{17, "tab sessions: resources in their own tab", `
 -- ADR-0014 §5.1: a resource open in its own tab. One live row per parent
 -- session and t host; a later open under the same parent re-keys it. The
@@ -572,7 +577,7 @@ CREATE TABLE tab_session_keys (
 	PRIMARY KEY (host, jkt)
 ) STRICT;
 CREATE INDEX tab_session_keys_tab ON tab_session_keys (tab_session_id);
-`},
+`, "8088f9d0982198e5b76f42bfde2b48dc161d0f4ef184811dd2751362ff5a0e7a"},
 	{18, "relay: an own and a shared pool per user", `
 -- ADR-0015 §8.4 (O-11): each user relays from two pools, own (connections
 -- to the user's own machines) and shared (every connection through a
@@ -604,10 +609,25 @@ ALTER TABLE relay_usage_pooled RENAME TO relay_usage;
 INSERT OR IGNORE INTO entitlement_overrides (user_id, key, value, set_at, note)
 	SELECT user_id, 'relay_shared', value, set_at, 'migration 18, from relay: ' || note
 	FROM entitlement_overrides WHERE key = 'relay';
-`},
+`, "9b31ef892fc6f842227fcbf369e3faf55997df84ea8640f1776bef8f46c7ae9d"},
 }
 
+// checksum is the checksum a database records for m and is compared with:
+// the shipped one when m carries it, otherwise the one its text hashes to.
 func checksum(m migration) []byte {
+	if m.shipped == "" {
+		return textChecksum(m)
+	}
+	b, err := hex.DecodeString(m.shipped)
+	if err != nil || len(b) != sha256.Size {
+		panic(fmt.Sprintf("store: migration %d: shipped checksum %q is not a hex sha256", m.version, m.shipped))
+	}
+	return b
+}
+
+// textChecksum is the sha256 of m's name and SQL as they are now, comments
+// and whitespace included.
+func textChecksum(m migration) []byte {
 	h := sha256.Sum256([]byte(m.name + "\x00" + m.sql))
 	return h[:]
 }
