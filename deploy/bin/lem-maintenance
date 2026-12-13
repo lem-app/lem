@@ -17,13 +17,13 @@
 # ---------------------------------------------------------------------------
 # The weekly maintenance window (lem-maintenance.timer, at
 # LEM_MAINTENANCE_CALENDAR): reboots the instance if an unattended update
-# asked for it (/var/run/reboot-required), and only then (ADR-0006 §3.7,
-# Q7). Unattended upgrades never reboot by themselves. A CP reboot makes
-# every open tab reconnect once (§9.2); the stack comes back by its restart
+# asked for it (/var/run/reboot-required), and only then. Unattended
+# upgrades never reboot by themselves. A CP reboot makes
+# every open tab reconnect once; the stack comes back by its restart
 # policies and lem-stack.service.
 #
 # On a TURN instance with the relay meter it first rotates coturn's log
-# (ADR-0006 Appendix C.2): the previous week's file goes, the current one
+# the previous week's file goes, the current one
 # is renamed turn.log.1, and coturn, sent SIGHUP, opens a new turn.log. The
 # meter drains the renamed file before it moves to the new one.
 # ---------------------------------------------------------------------------

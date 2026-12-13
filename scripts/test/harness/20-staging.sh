@@ -47,8 +47,8 @@ e2e_lanes_listed() {
 }
 check "lem-green: every lane of e2e.yml's matrix is a job of the green table" e2e_lanes_listed
 # lem-green counts a skipped job of a reusable workflow, whatever skipped
-# it: so the only thing that may skip one is reuse.yml's verdict (review
-# pr-296 N1). In each workflow of lem-green's table, read job by job (the
+# it: so the only thing that may skip one is reuse.yml's verdict. In each
+# workflow of lem-green's table, read job by job (the
 # job-level `needs:`, `if:` and `uses:`): a reusable one (suite not -) has
 # its reuse job (push only, reuse.yml, its own suite) and every other job
 # exactly the reuse condition on `needs: reuse`, or, chained, exactly

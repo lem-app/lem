@@ -26,8 +26,8 @@
 #
 # It fails closed: whatever it cannot prove, an API error included (its
 # message kept in reason=), is proven=false, and main runs the suite. The
-# evidence is what GitHub records, not what a run says of itself (review
-# pr-289 S1.1); every part is needed:
+# evidence is what GitHub records, not what a run says of itself; every
+# part is needed:
 #   1. <sha> is the merge commit (merge_commit_sha) of exactly one merged
 #      pull request into main, whose head is a branch of this repository
 #      (a fork's is never reused), and no other pull request, in any state

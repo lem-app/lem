@@ -94,7 +94,7 @@ save="$LEM_DEPLOY_DIR/pre-current"
 say() { echo "lem-promote: $*"; }
 refuse() { lem_say "lem-promote: REFUSED: $*"; exit 1; }
 
-# keep_named C7: the kept lem.env and bundle in $save, copied to the names
+# keep_named: the kept lem.env and bundle in $save, copied to the names
 # upgrade.md uses (an existing copy must be the same file), and checked.
 keep_named() {
   local src dst

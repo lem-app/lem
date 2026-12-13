@@ -79,7 +79,7 @@ jobs:
   # 3.8, built from its pinned release tarball (docker/go.Dockerfile TMUX):
   # the image above has Debian's 3.3a, whose read-only clients cannot use
   # copy mode, so only here do the view guard's copy-mode rewraps and
-  # refusals (ADR-0010 §16 item 7) run against a real server that needs
+  # refusals run against a real server that needs
   # them.
   go-tmux:
     name: go (tmux 3.8)

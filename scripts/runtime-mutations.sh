@@ -22,7 +22,7 @@
 # such entry, an entry without a spec, or an empty list: never a pass over nothing).
 #
 #   scripts/runtime-mutations.sh                 # all
-#   scripts/runtime-mutations.sh O-08-name ...   # the named mutations only
+#   scripts/runtime-mutations.sh sw-toplevel-network ...   # the named mutations only
 # ---------------------------------------------------------------------------
 
 set -uo pipefail

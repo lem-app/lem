@@ -15,13 +15,12 @@
 # Public License for more details.
 #
 # ---------------------------------------------------------------------------
-# ADR-0014 step 0: the own-tab browser measurements
-# (web/tests-runtime/tests/measure/, results in docs/adr/0014-measurements.md),
+# The own-tab browser measurements (web/tests-runtime/tests/measure/),
 # on Chromium, Firefox and WebKit. Not part of the merge gate: they measure
 # browsers against static fixture pages, not Lem code.
 #
 #   scripts/own-tab-measure.sh                       # every measurement, every engine
-#   scripts/own-tab-measure.sh --project=webkit -g M-1
+#   scripts/own-tab-measure.sh --project=webkit
 #
 # One container from the runtime harness's Playwright image (its own tag,
 # lem-rt-measure:local-<checkout id>, run by the ID just built), on a fresh

@@ -18,7 +18,7 @@
 # Sourced by scripts/test/harness-test.sh; not run alone.
 # ---------------------------------------------------------------------------
 
-# ---- 15. scripts/e2e.sh's shards drop nothing (review pr-280 verification) -----
+# ---- 15. scripts/e2e.sh's shards drop nothing -----
 # deal, deal_check and spec_list, from the script itself.
 eval "$(sed -n '/^deal() {/,/^}/p; /^deal_check() {/,/^}/p; /^spec_list() {/,/^}/p' scripts/e2e.sh)"
 ITEMS="$(printf 'T%02d\n' $(seq 1 41))"

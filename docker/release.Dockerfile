@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# The pinned release builder (ADR-0005 §4.3, §5.4). scripts/release-build.sh
+# The pinned release builder. scripts/release-build.sh
 # builds it with a build context holding only repo.bundle (a `git bundle` of
 # the commit) and exports the assets with --output type=local; no image is
 # kept. Every base image is pinned by digest, so the maintainer's build and
@@ -22,7 +22,7 @@ ARG LEM_COMMIT
 ENV GOTOOLCHAIN=local GOFLAGS=-mod=mod LC_ALL=C TZ=UTC
 COPY repo.bundle /in/repo.bundle
 # git archive inside the pinned image: its output has changed between git
-# versions (ADR-0005 §4.3).
+# versions.
 RUN set -e; \
     case "$LEM_COMMIT" in [0-9a-f]*) ;; *) echo "LEM_COMMIT is required" >&2; exit 1 ;; esac; \
     git clone --quiet --no-checkout /in/repo.bundle /w/repo; \
@@ -35,9 +35,9 @@ RUN set -e; \
 WORKDIR /w/src
 RUN go mod download && go mod verify && go mod vendor
 
-# The dashboard and the admin pages (ADR-0012 §4), as web/dashboard/Dockerfile
-# builds them (their reproducibility is informational until proven, ADR-0005
-# §13): two builds, two directories.
+# The dashboard and the admin pages, as web/dashboard/Dockerfile
+# builds them (their reproducibility is informational until proven):
+# two builds, two directories.
 FROM node:26-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS dashboard
 RUN npm install -g --silent pnpm@10.34.9
 COPY --from=src /w/src /w/src

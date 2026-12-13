@@ -3,7 +3,7 @@
 #
 # Twice a day, at a random minute: lego renews only when about a third of
 # the lifetime is left (64-day certificates from 2027-02-10, 45-day ones
-# from 2028-02-16: ADR-0006 §4.2), so most runs change nothing.
+# from 2028-02-16), so most runs change nothing.
 [Unit]
 Description=Lem certificate renewal, twice a day
 

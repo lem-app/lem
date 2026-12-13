@@ -33,9 +33,9 @@
 #             (control-samesite.json, u.lem.test: production's layout until
 #             the frames' move, and the self-host minimum)
 # Every other lane's frames are under lemhost.test, another registrable
-# domain than the dashboard's app.lem.test (ADR-0013 §7.1).
+# domain than the dashboard's app.lem.test.
 #   cut:      enroll, the cut specs on Chromium (machine c's media path cut
-#             at its router, the ICE restart, ADR-0017), egress: a topology
+#             at its router, the ICE restart), egress: a topology
 #             of their own, apart from the relay specs' accounting
 #   smoke:    enroll, the smoke set of the browser suite on Chromium
 #             (E2E_SMOKE_SPECS, default baseline signin workspace), egress:
@@ -68,7 +68,7 @@
 # TURN credentials (the TURN expiry measurement). E2E_SUFFIX names the
 # frames' suffix the suites expect (lemhost.test by default; u.lem.test with
 # control-samesite.json).
-# E2E_FULL=1 is the full run (e2e.yml on pushes to the trunk): O-18's
+# E2E_FULL=1 is the full run (e2e.yml on pushes to the trunk): the long
 # 10-minute stream and 100 MB through the relay, where the default (pull
 # requests, local runs) streams 90 s and relays 10 MB. Same assertions either
 # way (e2e/README.md, "Short and full runs"). Under CI the browser suites
@@ -92,7 +92,7 @@ REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
 # shellcheck source=lib/build.sh
 . "$REPO_ROOT/scripts/lib/build.sh"
-# The image pins the deployment bundle uses too (ADR-0006 §3.7): coturn.
+# The image pins the deployment bundle uses too: coturn.
 set -a
 # shellcheck source=../deploy/pins.env
 . "$REPO_ROOT/deploy/pins.env"
@@ -215,7 +215,7 @@ if [ -z "${E2E_NET:-}" ]; then E2E_NET="$(pick_subnet)" || exit 1; fi
 # Machine c's network behind its router (compose.yaml, nat): another /24.
 if [ -z "${E2E_LAN:-}" ]; then E2E_LAN="$(pick_subnet "$E2E_NET")" || exit 1; fi
 export E2E_NET E2E_LAN
-# Own tabs (ADR-0014) are on where the control plane's configuration turns
+# Own tabs are on where the control plane's configuration turns
 # them on and its frames are on another site than the dashboard's
 # (app.lem.test): control.json. The samesite lane turns the switch on with
 # frames same-site, the allowance lane leaves it off: both off. The suites
@@ -484,7 +484,7 @@ run_lanes() {
     # The allowance lane: its own control configuration and probe tests.
     # The samesite lane: frames under u.lem.test, same-site with the
     # dashboard (the self-host minimum); every other lane's are under
-    # lemhost.test, another registrable domain (ADR-0013 §7.1).
+    # lemhost.test, another registrable domain.
     local cfg="${E2E_CONTROL_CONFIG:-}" run="" suffix="${E2E_SUFFIX:-}"
     # Its control plane leaves own tabs off on a cross-site layout: TestOwnTabs
     # checks the switch there (the samesite lane checks the site gate).
@@ -537,7 +537,7 @@ check_containment
 
 # The control plane runs signup "allowlist" (e2e/config/control.json): the
 # fake providers' users are allowed through the real admin command, beside
-# the running server, as an operator does (ADR-0006 §7.2). carol at the
+# the running server, as an operator does. carol at the
 # OIDC fake is left out, and bob-gh's address is unverified at the fake
 # GitHub, so that entry admits nobody: e2e/tests/specs/signup.spec.ts.
 # dave, a stranger to alice's shares, is allowed by his address; erin, whose

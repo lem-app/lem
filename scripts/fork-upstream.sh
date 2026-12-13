@@ -43,7 +43,7 @@ cd "$REPO_ROOT"
 
 UPSTREAM_DIR="${LEM_UPSTREAM_DIR:-$HOME/dev/lem-upstream}"
 
-# Pinned upstream commits (ADR-0001). Changing either is an upstream sync and
+# Pinned upstream commits. Changing either is an upstream sync and
 # must be recorded in docs/fork/UPSTREAM.md.
 readonly CLI_REPO="$UPSTREAM_DIR/bitbang-cli"
 readonly CLI_SHA='4d1610a5d68041298fe20431e04834974aaa0b84'

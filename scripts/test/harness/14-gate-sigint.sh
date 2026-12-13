@@ -18,7 +18,7 @@
 # Sourced by scripts/test/harness-test.sh; not run alone.
 # ---------------------------------------------------------------------------
 
-# ---- 14. scripts/gate.sh: Ctrl-C stops every check and its teardown runs (S2-5)
+# ---- 14. scripts/gate.sh: Ctrl-C stops every check and its teardown runs
 # A fake check (gate.sh's test seam): it starts a "harness" child that
 # ignores TERM, as compose would outlive a signal to its parent alone, and
 # on TERM tears it down (KILL) and records it.

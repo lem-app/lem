@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# Lem's host firewall (ADR-0006 §3.1), installed as /etc/lem/nftables.nft
+# Lem's host firewall, installed as /etc/lem/nftables.nft
 # by provision.sh, which fills in the interface of the default route
 # (@LEM_EXT_IF@), the ranges to drop (LEM_PRIVATE_DROP in lem.env: the
 # hosted value is the Lightsail VPC of us-west-2, 172.26.0.0/16; empty

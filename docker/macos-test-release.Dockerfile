@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# The macOS job's TEST releases (ADR-0008 P1.9), built by the real pipeline
+# The macOS job's TEST releases, built by the real pipeline
 # (scripts/release/package.sh) in the release builder's pinned Go image: a
 # lem_testkeys build, whose lem and install.sh pin TEST key A only, with
 # the darwin/arm64 tarball listed (LEM_TEST_DARWIN=1, refused for a release

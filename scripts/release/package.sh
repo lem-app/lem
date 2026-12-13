@@ -15,7 +15,7 @@
 # Public License for more details.
 #
 # ---------------------------------------------------------------------------
-# Builds every release asset of one commit (ADR-0005 §4), INSIDE the
+# Builds every release asset of one commit, INSIDE the
 # pinned release-builder image only (docker/release.Dockerfile, or a test
 # image that pins the same Go image): never on a host. No network: the
 # source tree carries vendor/ (go mod vendor), and GOPROXY=off.
@@ -29,24 +29,24 @@
 #   DATE       the commit's date, YYYY-MM-DD (UTC): the manifest's date
 #   EPOCH      the commit's time (SOURCE_DATE_EPOCH): every tar mtime
 #   DASHBOARD_DIST  the built dashboard (vite build): with it, the
-#              control-plane tarball is built too (ADR-0005 Q7)
+#              control-plane tarball is built too
 #   ADMIN_DIST the built admin pages (vite build --config
-#              vite.admin.config.ts, ADR-0012 §4): the tarball's
+#              vite.admin.config.ts): the tarball's
 #              share/admin; only with DASHBOARD_DIST
 #
 # LEM_BUILD_TAGS: empty for a release. Test releases (the installer
 # harness) set lem_testkeys, which pins test keys only; scripts/release-
-# build.sh refuses to build with any tag (R-11).
+# build.sh refuses to build with any tag.
 #
 # What it writes into OUT:
 #   lem-V-src.tar.gz            the source tree, which everything below is
 #                               then built from (extracted afresh)
 #   lem_V_linux_{amd64,arm64}.tar.gz
 #   lem_V_darwin_arm64.tar.gz   only when DARWIN_IN_RELEASE=1 (below; 0
-#                               until the owner's checks on a real Mac), or
+#                               until the manual checks on a real Mac), or
 #                               in a test-key build with LEM_TEST_DARWIN=1;
 #                               otherwise it is built into unreleased/,
-#                               listed in SHA256SUMS (R-08), not released
+#                               listed in SHA256SUMS, not released
 #   lem-control_V_linux_amd64.tar.gz   (with DASHBOARD_DIST)
 #   install.sh                  the tree's, pinning the key the binary pins
 #   lem-release.txt             the manifest, UNSIGNED (signing is the
@@ -54,7 +54,7 @@
 #   SHA256SUMS                  of all of the above (unreleased/ too), for
 #                               the CI comparison
 #
-# Reproducibility (ADR-0005 §4.3): CGO_ENABLED=0 GOTOOLCHAIN=local go build
+# Reproducibility: CGO_ENABLED=0 GOTOOLCHAIN=local go build
 # -mod=vendor -trimpath -buildvcs=false -ldflags "-s -w -X main.version=V
 # -X main.commit=SHA"; tarballs by GNU tar --format=gnu --mtime=@EPOCH
 # --owner=0 --group=0 --numeric-owner, files listed explicitly in byte
@@ -192,16 +192,16 @@ for arch in amd64 arm64; do
 done
 names=(install.sh "lem-$V-src.tar.gz" "lem_${V}_linux_amd64.tar.gz" "lem_${V}_linux_arm64.tar.gz")
 
-# ---- 5b. the darwin/arm64 tarball (ADR-0008 §4.4) ------------------------------------
+# ---- 5b. the darwin/arm64 tarball ------------------------------------
 # Built by every run, the same way (CGO_ENABLED=0 cross-build; the Go linker
 # signs darwin/arm64 ad hoc, reproducibly), so that it keeps building and
-# stays reproducible. THE GATE, open since the owner's checks on a real Mac
+# stays reproducible. THE GATE, open since the manual checks on a real Mac
 # (docs/macos/manual-checks.md): its allowlist and placeholders froze at the
 # first release that listed it, and every release lists it now. Three
 # owners flip together in one reviewed change (TestDarwinGateOwnersAgree):
 # DARWIN_IN_RELEASE here, lem-release's DarwinReleased, and install.sh's one
 # macos_builds line. 0 builds the tarball and keeps it out of the release:
-# it is written to OUT/unreleased/ and listed in SHA256SUMS, so that R-08
+# it is written to OUT/unreleased/ and listed in SHA256SUMS, so that the comparison
 # compares it with CI's build too, but not in the manifest, so that nothing
 # publishes it. 1 ships it. A test-key build (lem_testkeys) may list it with
 # LEM_TEST_DARWIN=1, for the macOS CI jobs; a release build never may.
@@ -249,10 +249,10 @@ if [ "$darwin_listed" = 1 ]; then
 else
   mkdir "$OUT/unreleased"
   tarball "$OUT/unreleased/$darwin_tgz" "$dd"
-  echo "==> $darwin_tgz built, not released (DARWIN_IN_RELEASE=0): in SHA256SUMS for R-08 as unreleased/$darwin_tgz, not in the manifest: $(sha256sum <"$OUT/unreleased/$darwin_tgz" | cut -c1-64)"
+  echo "==> $darwin_tgz built, not released (DARWIN_IN_RELEASE=0): in SHA256SUMS for the comparison as unreleased/$darwin_tgz, not in the manifest: $(sha256sum <"$OUT/unreleased/$darwin_tgz" | cut -c1-64)"
 fi
 
-# ---- 6. the control plane (ADR-0005 Q7: shipped, amd64) ---------------------------
+# ---- 6. the control plane (shipped, amd64) ---------------------------
 if [ -n "$DASH" ]; then
   echo "==> lem-control linux/amd64"
   [ -f "$DASH/index.html" ] || die "$DASH holds no built dashboard (index.html)"
@@ -276,7 +276,7 @@ fi
 "$TOOL" manifest -version "$V" -commit "$COMMIT" -date "$DATE" -formats "$W/formats" \
   -units internal/engine/resources/internal/tmux/units -dir "$OUT" -o "$OUT/lem-release.txt" "${names[@]}"
 # SHA256SUMS: every file in OUT (find, not a glob, so that unreleased/ is
-# listed by its files), for the R-08 comparison.
+# listed by its files), for the comparison with CI's build.
 (cd "$OUT" && find . -type f -printf '%P\n' | sort | xargs -d '\n' sha256sum -- | sort -k2 >"$W/sums" && mv "$W/sums" SHA256SUMS)
 echo "==> $OUT:"
 cat "$OUT/SHA256SUMS"

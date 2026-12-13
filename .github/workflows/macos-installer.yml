@@ -1,23 +1,23 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# The installer half of ADR-0008 phase 1's macOS job (P1.9's install step),
-# separate from macos.yml (the engine runtime's darwin tests):
+# The installer half of the macOS CI, separate from macos.yml (the engine
+# runtime's darwin tests):
 #
 # - release (ubuntu): the TEST releases v0.1.0 and v0.2.0 through the real
 #   pipeline (scripts/release/package.sh, docker/macos-test-release.
 #   Dockerfile): lem_testkeys builds listing the darwin/arm64 tarball,
 #   signed by test key A. A release build lists it too since the darwin gate opened (DARWIN_IN_RELEASE=1).
 # - macos (macos-15 arm64): checks the image property the lane rests on
-#   (the job's shell is in the console user's gui/<uid> session, ADR-0008
-#   §9.2), writes the guard's boot-bound marker, runs the installer's
+#   (the job's shell is in the console user's gui/<uid> session), writes
+#   the guard's boot-bound marker, runs the installer's
 #   darwin tests natively, serves the releases over HTTPS on 127.0.0.1 and
 #   runs e2e/macos/install-test.sh: install.sh's macOS refusals, install.sh
 #   -> lem install --no-enroll with gg.lem.tmux running and no engine plist,
 #   a repair run, an update of that machine (install.sh of v0.2.0), lem
 #   uninstall typed in a Lem terminal (the detached re-run), install and
 #   uninstall again at once; then, with the fixture's enrollment, lem
-#   install starting gg.lem.engine next to it, and ADR-0008 phase 2: a
+#   install starting gg.lem.engine next to it, then the updates: a
 #   forced-unhealthy lem update rolled back, the update again, lem status,
 #   lem update --rollback, --restart-terminals, lem uninstall; then
 #   e2e/macos/legacy-test.sh: a Mac installed by v0.1.3 (built from its
@@ -26,7 +26,8 @@
 #   (e2e/macos/shipped-test.sh) over the same test releases: install.sh
 #   piped from curl, no quarantine and the ad-hoc signature on what it
 #   installed, lem status, lem update fetching v0.2.0 over HTTPS, --rollback,
-#   lem uninstall. So R-10's macOS job has run before the darwin gate opens.
+#   lem uninstall. So release-verify's macOS job has run before the darwin
+#   gate opens.
 #
 # The VM is disposable: the job uses sudo (the marker) and drives launchd as
 # the runner user, which it may only do on a GitHub-hosted runner (checked
@@ -225,7 +226,7 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # release-verify.yml's macOS job (R-10 on macOS, ADR-0008 P3.4), run now
+  # release-verify.yml's macOS job, run now
   # against the test releases so that every step of it has run before the
   # darwin gate opens: a fresh VM, `curl … | sh` of install.sh, lem update
   # fetching the newer release over HTTPS (Go's TLS, so the test CA is put
@@ -291,7 +292,7 @@ jobs:
           done
           curl -fsS --cacert "$RUNNER_TEMP/tls/ca.crt" -o /dev/null https://127.0.0.1:8443/v0.1.0/lem-release.txt
           # lem update fetches with Go, which on darwin asks the system's
-          # trust store (SSL_CERT_FILE does nothing there, ADR-0008 §6.10).
+          # trust store (SSL_CERT_FILE does nothing there).
           sudo -n security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain "$RUNNER_TEMP/tls/ca.crt"
           security verify-cert -c "$RUNNER_TEMP/tls/server.crt" -p ssl -s 127.0.0.1
 
@@ -308,7 +309,7 @@ jobs:
 
       # release-verify's own path (no --update-mirror): lem update --check
       # and --version of the installed release, here against the mirror in
-      # place of GitHub (review macos-phase3-1, N5).
+      # place of GitHub.
       - name: curl | sh of v0.1.0, lem update --check and --version v0.1.0, uninstall (release-verify's path)
         env:
           CURL_CA_BUNDLE: ${{ runner.temp }}/tls/ca.crt

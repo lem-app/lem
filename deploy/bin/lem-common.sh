@@ -14,7 +14,7 @@
 # Public License for more details.
 #
 # ---------------------------------------------------------------------------
-# Sourced by every deploy/bin/ script (ADR-0006 R-1). It loads and checks
+# Sourced by every deploy/bin/ script. It loads and checks
 # /etc/lem/lem.env, and builds the one compose command line the instance
 # uses: its compose file, deploy/pins.env then lem.env as env files, its
 # project name. Everything the scripts do to containers goes through
@@ -115,12 +115,12 @@ lem_load() {
   case "$LEM_APP_HOST" in
     *".$LEM_ORIGIN_SUFFIX") lem_die "$LEM_ENV: LEM_APP_HOST must not be under LEM_ORIGIN_SUFFIX (it would be a label host)" ;;
   esac
-  # The relay allowance (ADR-0006 Appendix C): empty is unlimited.
+  # The relay allowance: empty is unlimited.
   LEM_TURN_ALLOWANCE="${LEM_TURN_ALLOWANCE:-}"
   [[ "$LEM_TURN_ALLOWANCE" =~ ^([1-9][0-9]{0,8}(MB|GB))?$ ]] ||
     lem_die "$LEM_ENV: LEM_TURN_ALLOWANCE must be empty or a whole number of MB or GB (20GB)"
   export LEM_TURN_ALLOWANCE
-  # The allowance for what is shared with a user (ADR-0015 §8.4), the CP's
+  # The allowance for what is shared with a user, the CP's
   # alone: empty is the same as LEM_TURN_ALLOWANCE.
   LEM_TURN_SHARED_ALLOWANCE="${LEM_TURN_SHARED_ALLOWANCE:-}"
   [[ "$LEM_TURN_SHARED_ALLOWANCE" =~ ^([1-9][0-9]{0,8}(MB|GB))?$ ]] ||
@@ -138,7 +138,7 @@ lem_load() {
     fi
     case "${LEM_SIGNUP:-}" in
       allowlist | open) ;;
-      *) lem_die "$LEM_ENV: LEM_SIGNUP must be allowlist or open (ADR-0006 §7.2: no default)" ;;
+      *) lem_die "$LEM_ENV: LEM_SIGNUP must be allowlist or open (no default)" ;;
     esac
     [ -n "${LEM_PROVIDERS:-}" ] || lem_die "$LEM_ENV: LEM_PROVIDERS must name at least one provider"
     local p
@@ -156,20 +156,20 @@ lem_load() {
         *) lem_die "$LEM_ENV: LEM_PROVIDERS: unknown provider $p (google, github, oidc)" ;;
       esac
     done
-    # The admin dashboard (ADR-0012): off unless on; its relay budget is
+    # The admin dashboard: off unless on; its relay budget is
     # display only (the TURN instance's LEM_BYTE_STOP_GB, as 900GB).
     LEM_ADMIN_DASHBOARD="${LEM_ADMIN_DASHBOARD:-off}"
     lem_need LEM_ADMIN_DASHBOARD '^(on|off)$' "on or off"
-    # The plans block (ADR-0011 §10.3, ruling of 2026-12-04): no silent
+    # The plans block: no silent
     # default. Unset or empty: no block (not limited, lem-control warns);
     # otherwise free or unlimited, said explicitly.
     LEM_PLANS="${LEM_PLANS:-}"
-    lem_need LEM_PLANS '^(free|unlimited)?$' "free (ADR-0011's free plan) or unlimited (sharing and publishing not limited), or unset for no plans block"
-    # The abuse mailbox every refused report names (ADR-0011 §12.3): an
+    lem_need LEM_PLANS '^(free|unlimited)?$' "free (the free plan) or unlimited (sharing and publishing not limited), or unset for no plans block"
+    # The abuse mailbox every refused report names: an
     # email address, or empty for none.
     LEM_ABUSE_CONTACT="${LEM_ABUSE_CONTACT:-}"
     lem_need LEM_ABUSE_CONTACT '^([A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+)?$' "an email address (abuse@example.org) or empty"
-    # Sharing between Lem users (ADR-0010): off unless on. On needs a plans
+    # Sharing between Lem users: off unless on. On needs a plans
     # block chosen on purpose (free or unlimited) and the abuse mailbox that
     # refused reports name; lem-control refuses sharing without either too.
     LEM_SHARING="${LEM_SHARING:-off}"
@@ -180,7 +180,7 @@ lem_load() {
     if [ "$LEM_SHARING" = on ] && [ -z "$LEM_ABUSE_CONTACT" ]; then
       lem_die "$LEM_ENV: LEM_SHARING=on needs LEM_ABUSE_CONTACT: set it to the mailbox that answers abuse reports (abuse@example.org)"
     fi
-    # Resources in their own tab (ADR-0014): off unless on. Rendered into
+    # Resources in their own tab: off unless on. Rendered into
     # control.json only (lem-control's own LEM_OWN_TABS is a boolean, and
     # never reaches it from here). They take effect only where the frames
     # are cross-site with the dashboard; lem-render warns when they look
@@ -188,7 +188,7 @@ lem_load() {
     LEM_OWN_TABS="${LEM_OWN_TABS:-off}"
     lem_need LEM_OWN_TABS '^(on|off)$' "on or off"
     # LEM_PANES is retired (workspaces and panes are the only Workspace
-    # view, ADR-0015): any value is accepted and ignored.
+    # view): any value is accepted and ignored.
     # A staging instance (docs/operations/staging.md): off unless on. On,
     # the dashboard says "Staging", and deploy/bin/lem-staging-pull may run
     # here; lem-promote, production's, refuses to. Production never sets it.
@@ -206,7 +206,7 @@ lem_load() {
       lem_need LEM_AWS_HOSTED_ZONE_ID "$LEM_RE_ZONE" "a Route 53 hosted zone id"
     fi
     # The frames on another registrable domain than the dashboard, whose DNS
-    # is another zone (ADR-0013 §7.1, docs/operations/frame-domain.md):
+    # is another zone (docs/operations/frame-domain.md):
     # _acme-challenge.LEM_ORIGIN_SUFFIX is a CNAME to this name, in the
     # zone LEM_AWS_HOSTED_ZONE_ID (route53) or the DNS provider's; lego
     # follows it and writes the challenge there. Empty: the suffix's own
@@ -279,8 +279,8 @@ LEM_UID_CONTROL=10001 LEM_UID_NGINX=64101 LEM_UID_TURN=64534
 # kept off this host's own addresses). coturn allows its own address as a
 # peer whatever its deny list says, so without them a TURN credential
 # reaches every listener on the host; a failed `nft -f` at boot or another
-# firewall's `flush ruleset` removes them without a word (review of #299,
-# S2-4). Three chains are compared: the one loaded (L), the one installed
+# firewall's `flush ruleset` removes them without a word. Three chains
+# are compared: the one loaded (L), the one installed
 # by the last provision.sh ($LEM_ETC/nftables.nft, which lem-nftables
 # loads: I) and the bundle's template (T). lem_turn_firewall_state says
 # which case holds; lem-up and lem-selfcheck act on it.
@@ -437,7 +437,7 @@ lem_turn_firewall_state() {
 # as sysctl prints it (comma-separated ports and first-last spans, maybe
 # empty). The value is one list for the whole host, so an operator's own
 # reservations are kept: RESERVED as it is when one span already covers
-# RANGE, else RESERVED with RANGE added (provision.sh, review of #304 S3-14).
+# RANGE, else RESERVED with RANGE added (provision.sh).
 lem_reserved_ports_merge() {
   local reserved="${1// /}" range="$2" s lo hi
   local -a spans=()
@@ -474,7 +474,7 @@ lem_running() {
 # lem_turn_addresses fills LEM_TURN_PUBLIC_IP and LEM_TURN_PRIVATE_IP from
 # the instance metadata (IMDSv2) when lem.env leaves them empty, and
 # exports them for compose. A rebuilt instance has a new private address,
-# so this runs at every start (ADR-0006 §3.1). The last good answer is kept
+# so this runs at every start. The last good answer is kept
 # (LEM_STATE_DIR/turn-addresses) for this boot: a metadata blip then costs
 # nothing, and a rebuilt instance never reuses an old one (new instance id).
 lem_turn_addresses() {
@@ -520,8 +520,8 @@ lem_render_template() {
   printf '%s\n' "$s"
 }
 
-# The admin dashboard's socket directory on the CP instance (ADR-0012
-# §2.1), bind-mounted into lem-control at /run/lem-admin. On: 2750, owner
+# The admin dashboard's socket directory on the CP instance,
+# bind-mounted into lem-control at /run/lem-admin. On: 2750, owner
 # lem-control's uid, group lem-admin (setgid: the socket lem-control makes
 # in it gets the group; lem-control sets it 0660), so the SSH logins in
 # lem-admin can connect and no other host user can. Off: 0700 root, and no
@@ -559,7 +559,7 @@ lem_admin_dir() {
   chmod 2750 "$LEM_ADMIN_DIR"
 }
 
-# The relay meter's directories on the TURN instance (ADR-0006 Appendix C):
+# The relay meter's directories on the TURN instance:
 # coturn's log file, which coturn writes and the meter reads, and the
 # meter's state and status (read by lem-selfcheck).
 LEM_COTURN_LOG_DIR="${LEM_COTURN_LOG_DIR:-/var/log/lem-coturn}"
@@ -570,10 +570,10 @@ lem_meter_on() { [ "$LEM_ROLE" = turn ] && [ -n "${LEM_TURN_ALLOWANCE:-}" ]; }
 
 # lem_rotate_coturn_log [MB]: renames coturn's log to turn.log.1 (the
 # previous one goes) and sends coturn SIGHUP, which opens a new turn.log;
-# the meter drains the renamed file first (ADR-0006 Appendix C.2). With MB,
+# the meter drains the renamed file first. With MB,
 # only if turn.log is larger: the self-check's size bound, as verbose
-# logging under a flood could otherwise fill the disk (review
-# relay-allowance-1 S-3). Prints what it did; nothing if nothing to do.
+# logging under a flood could otherwise fill the disk. Prints what it
+# did; nothing if nothing to do.
 LEM_COTURN_LOG_MAX_MB="${LEM_COTURN_LOG_MAX_MB:-200}"
 lem_rotate_coturn_log() {
   local f="$LEM_COTURN_LOG_DIR/turn.log" size
@@ -592,7 +592,7 @@ lem_rotate_coturn_log() {
 lem_cert_name() { if [ "$LEM_ROLE" = cp ]; then echo cp; else echo turn; fi; }
 
 # lem_check_acme_cname: LEM_ORIGIN_ACME_CNAME, when set, is a name kept for
-# the frames' DNS-01 challenge alone (review frame-domain-move-1 S3-2).
+# the frames' DNS-01 challenge alone.
 # lego's key may replace the whole TXT set at that name
 # (route53-acme-policy.json), so it is never a name that holds other TXT
 # records: a zone's apex (SPF, site verification), an underscore name (_dmarc,
@@ -628,7 +628,7 @@ lem_check_acme_cname() {
 # before either changed (the frames moved to another domain,
 # docs/operations/frame-domain.md) fails until lem-renew has run. Succeeds on
 # the TURN instance. Without openssl on the host it fails: nothing to check
-# with is never "covered" (review frame-domain-move-1 S3-8).
+# with is never "covered".
 lem_cert_missing() {
   local h host="${2-$LEM_APP_HOST}" suffix="${3-$LEM_ORIGIN_SUFFIX}"
   [ "$LEM_ROLE" = cp ] || return 0

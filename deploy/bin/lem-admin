@@ -15,7 +15,7 @@
 # Public License for more details.
 #
 # ---------------------------------------------------------------------------
-# `lem-control admin` on the CP instance (ADR-0006 §15, R2.1), in a one-off
+# `lem-control admin` on the CP instance, in a one-off
 # container of the server's image, as its user (never root, which could
 # leave root-owned -wal/-shm files), with no network, beside the running
 # server or with it stopped:
@@ -24,8 +24,8 @@
 #   lem-admin allow github https://github.com 1234567
 #   lem-admin disallow google someone@example.org
 #   lem-admin list
-#   lem-admin entitle u_... relay=20GB --note "why"   (a user's limits, ADR-0011 §10.3)
-#   lem-admin reports                                  (abuse reports, ADR-0010 §9)
+#   lem-admin entitle u_... relay=20GB --note "why"   (a user's limits)
+#   lem-admin reports                                  (abuse reports)
 #   lem-admin check | new-permit-key | revoke-sessions --all |
 #             raise-epochs --by 1000 | revoke-machine m_...   (restore steps)
 # ---------------------------------------------------------------------------

@@ -79,7 +79,7 @@ RUN go mod download && go mod verify
 
 COPY --chown=lem:lem cmd ./cmd
 COPY --chown=lem:lem internal ./internal
-# The ADR golden vectors, read by the Go and the JavaScript tests.
+# The shared protocol test vectors, read by the Go and the JavaScript tests.
 COPY --chown=lem:lem protocol ./protocol
 # The wire catalogue, which a test checks against the contract.
 COPY --chown=lem:lem docs/protocol ./docs/protocol

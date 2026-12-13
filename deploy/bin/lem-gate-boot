@@ -16,8 +16,8 @@
 #
 # ---------------------------------------------------------------------------
 # The restore gate, closed at boot when this disk is on another instance
-# (lem-gate.service, ordered before docker.service; ADR-0006 §9.1, review
-# deploy-bundle-1 M3). An instance created from a snapshot has a new
+# (lem-gate.service, ordered before docker.service). An instance created
+# from a snapshot has a new
 # instance id, which cloud-init's local stage writes before the network is
 # up; the id the gate was last opened on is in /etc/lem/instance-id
 # (provision.sh, lem-restore). When the two differ the gate is removed, so

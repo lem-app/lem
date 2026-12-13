@@ -1,16 +1,16 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# Step 1 of the release ceremony (ADR-0005 §5.4, docs/release/README.md):
+# Step 1 of the release ceremony (docs/release/README.md):
 # a pushed tag vX.Y.Z is rebuilt here, read-only, in the same pinned
 # containers the maintainer uses (scripts/release-build.sh --ci,
 # docker/release.Dockerfile), and only the hashes are published, as a job
-# artifact. The maintainer's own build must match them (R-08,
-# scripts/release-build.sh --ci-hashes). CI is not in the trust path: it
+# artifact. The maintainer's own build must match them
+# (scripts/release-build.sh --ci-hashes). CI is not in the trust path: it
 # holds no write permission and no OIDC token, signs nothing and publishes
 # no release; it can only fail the comparison. The hashes cover the
 # darwin/arm64 tarball too: while the darwin gate is closed it is built
-# into unreleased/ and listed in SHA256SUMS only, so R-08 compares it
+# into unreleased/ and listed in SHA256SUMS only, so the comparison covers it
 # before any release ships it (scripts/release/package.sh).
 #
 # First, the tagged commit must be on main with the full tier green on it

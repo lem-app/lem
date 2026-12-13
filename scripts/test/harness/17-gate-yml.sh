@@ -18,9 +18,9 @@
 # Sourced by scripts/test/harness-test.sh; not run alone.
 # ---------------------------------------------------------------------------
 
-# ---- 17. gate.yml: every pull_request event runs the whole gate (review pr-293)
+# ---- 17. gate.yml: every pull_request event runs the whole gate
 # An edit or a label once ran a short path whose verdict was named apart,
-# and the newest run on the head then held no `gate` (#290). Now no event
+# and the newest run on the head then held no `gate`. Now no event
 # has a path of its own: the guard fails on a job condition that is not the
 # plan's, the event's action read anywhere, an `if:` on plan, a verdict
 # under another name or skippable, a short exit in it, an event type

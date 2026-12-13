@@ -37,7 +37,7 @@ case "${1:-}" in
       if [ -z "$issuers" ]; then issuers="$one"; else issuers="$issuers,
 $one"; fi
     done
-    # The admin dashboard (ADR-0012): its own line after runtime_dir when
+    # The admin dashboard: its own line after runtime_dir when
     # on; nothing at all when off, so an existing control.json renders
     # byte for byte as before (lem-up restarts lem-control only on a change).
     admin=""
@@ -47,7 +47,7 @@ $one"; fi
       admin="
   \"admin\": {\"socket\": \"/run/lem-admin/admin.sock\", \"ui_dir\": \"/usr/share/lem-control/admin\"$budget},"
     fi
-    # The plans block (ADR-0011 §10.1, §10.3): LEM_PLANS=free sets the
+    # The plans block: LEM_PLANS=free sets the
     # free plan's figures, the hosted service's; unlimited sets a block
     # that limits nothing (publication_days at the engine's longest grant,
     # 90); unset leaves the block out (not limited, and lem-control warns).
@@ -78,22 +78,22 @@ $one"; fi
   },'
         ;;
     esac
-    # The abuse mailbox (ADR-0011 §12.3), which every refused report names:
+    # The abuse mailbox, which every refused report names:
     # its own line when set, nothing when not.
     abuse=""
     [ -z "$LEM_ABUSE_CONTACT" ] || abuse="
   \"abuse_contact\": \"$LEM_ABUSE_CONTACT\","
-    # Sharing between Lem users (ADR-0010): its own line when on; nothing
+    # Sharing between Lem users: its own line when on; nothing
     # when off, so an existing control.json renders byte for byte as before.
     sharing=""
     if [ "$LEM_SHARING" = on ]; then
       sharing='
   "sharing": {"enabled": true},'
     fi
-    # Resources in their own tab (ADR-0014): its own line when on; nothing
+    # Resources in their own tab: its own line when on; nothing
     # when off, so an existing control.json renders byte for byte as before.
     # On while the frames look same-site with the dashboard, a warning: they
-    # stay off there (ADR-0014 §11), as sharing apps does (lem-control logs
+    # stay off there, as sharing apps does (lem-control logs
     # both at start).
     own_tabs=""
     if [ "$LEM_OWN_TABS" = on ]; then
@@ -108,7 +108,7 @@ $one"; fi
     owned=""
     [ "$LEM_ORIGIN_SUFFIX_OWNED" != yes ] || owned='
   "origin_suffix_owned": true,'
-    # The allowance for what is shared with users (ADR-0015 §8.4): its own
+    # The allowance for what is shared with users: its own
     # line when set; unset, the CP uses the allowance, and nothing renders
     # (byte for byte as before).
     shared_allowance=""
