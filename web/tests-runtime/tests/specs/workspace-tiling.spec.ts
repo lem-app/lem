@@ -32,6 +32,7 @@ import { expect, test } from '../lib/fixtures.ts';
 import {
   RES,
   activate,
+  activateFrame,
   contentFrame,
   hostLog,
   open,
@@ -96,7 +97,9 @@ async function setup(page: Page, size = { width: 1440, height: 900 }) {
   await expect(term.locator('.lem-test-rows')).toContainText('$');
   const app = await contentFrame(page, RES.a1);
   const conn = await resourceFrame(page, RES.a1);
-  await activate(page, RES.a1);
+  // Until the frame has the keys: a new tab's give comes once its frame is
+  // up, and one landing mid-drag blurs this window, which ends the drag.
+  await activateFrame(page, conn);
   await page.waitForTimeout(SETTLE_MS + 100);
   await watchPointer(app);
   await watchPointer(conn);
