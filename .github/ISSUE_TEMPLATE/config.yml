@@ -9,7 +9,7 @@ blank_issues_enabled: false
 contact_links:
   - name: Security vulnerability
     url: https://github.com/lem-app/lem/blob/main/SECURITY.md
-    about: Do not open a public issue. Email blake@lem.gg.
+    about: Do not open a public issue. Email security@lem.gg.
 
   - name: Questions and discussion
     url: https://discord.gg/xY4XXKJDZZ

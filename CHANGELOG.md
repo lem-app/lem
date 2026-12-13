@@ -1,0 +1,252 @@
+# Changelog
+
+All notable changes to Lem are listed here, newest first. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Lem is in alpha: versions are 0.x, and
+a minor or patch release may change behaviour.
+
+Every release is signed with the release key (see the [README](./README.md#release-key)). Update a
+machine with `lem update`, or by running the installer again. Self-hosters: read
+[upgrading](./docs/operations/upgrade.md) before moving the control plane.
+
+## [0.1.11] - 2026-12-13
+
+### Added
+
+- Workspaces with panes: split, resize, zoom one pane, and drag a pane to another place or onto
+  another workspace.
+- Reconnect on a network change: when Wi-Fi drops, a phone moves to the mobile network or a laptop
+  wakes, the connection is restarted in place. Needs Lem Engine 0.1.11.
+- Pane keyboard control: Ctrl+Shift+Space in a terminal hands the keys to the workspace.
+- Terminal status: a terminal's title on its tab (your own machines), the bell, and browser
+  notifications when a hidden terminal needs you.
+- An Activity dialog for what needs you and what happened, with a notifications switch.
+- An account menu in the sidebar; the sidebar collapses on every page.
+- Phones: the key strip is always shown, the bars hide while you type, and fields no longer zoom
+  on iOS.
+
+### Changed
+
+- Tiling is the only Workspace view. Self-hosters: `LEM_PANES` is retired; remove it from
+  `lem.env`.
+- The control plane's database moves forward and cannot be rolled back by swapping the image.
+  Back up with `lem-backup` first; a rollback is a restore.
+- The relay host's firewall rules and their check are now part of the deployment bundle.
+
+### Fixed
+
+- On iPhone and iPad, the first tap on a pane gives it the keyboard.
+- The first click on a new terminal gives it the keys.
+- A relay-only connection uses fewer relay allocations, so a relayed user can hold several panes.
+- Control-plane races around connection leases, one of which could keep a connection's permit
+  alive after its browser was gone.
+- The phone More menu no longer closes under the finger.
+- A machine with no network path, or a missing STUN server, is reported plainly.
+- Relay over IPv4.
+
+## [0.1.10] - 2026-12-10
+
+### Added
+
+- Open a terminal or app in its own browser tab, with a slim bar for its name, connection state
+  and account. Self-hosters turn it on with `LEM_OWN_TABS=on`; it needs the resource frames on a
+  domain of their own.
+- Terminal: GPU rendering, find, plain URLs as links, correct widths for emoji, and the bell.
+  Output from a flooding program no longer delays Ctrl+C.
+- Program copy is a switch in a tab's menu and on the machine page. Selecting and copying text
+  yourself is never blocked.
+- Relay usage for what is shared with you is counted apart from your own machines'.
+
+### Changed
+
+- The control plane's database moves forward and cannot be rolled back by swapping the image.
+  Back up with `lem-backup` first.
+- The admin dashboard lists recent sign-ups and disabled users when sign-up is open.
+- No engine change: upgrading machines is optional.
+
+### Fixed
+
+- An app or terminal can no longer take the keyboard by itself; an app that keeps grabbing it is
+  closed.
+- An app pane could stay blank after a slow first load. A pane with nothing to show now offers
+  **Reload**.
+- A connection that falls back to the relay replaces the direct attempt it gave up on.
+- Sign-in and admin pages no longer speak of invitations when sign-up is open.
+
+### Removed
+
+- Publishing an app at a public address, which never shipped, is withdrawn. Sharing with a person
+  is the way to give access.
+
+## [0.1.9] - 2026-12-07
+
+### Added
+
+- Share an app with another person, by email or link, as **Can use**. The guest reaches that one
+  app and nothing else on the machine; the engine enforces this. Needs Lem Engine 0.1.9 on the
+  machine that runs the app.
+- If a different program takes over a shared app's port, guests are paused until you confirm,
+  after a fresh sign-in.
+- Self-hosting: the resource frames can live on a domain of their own (`LEM_ORIGIN_SUFFIX`,
+  `lem-renew --move`). Sharing apps is offered only when that domain is a different site from the
+  dashboard's. See [the frames' domain](./docs/operations/frame-domain.md).
+- The admin dashboard lists show emails and machine names.
+
+### Changed
+
+- The control plane's database moves forward and cannot be rolled back by swapping the image.
+  Back up with `lem-backup` first.
+
+### Fixed
+
+- iPad and iPhone: the dashboard no longer moves in Safari, also after the keyboard was open.
+- The key bar's Hide keyboard button keeps the keyboard down.
+- A newly installed machine no longer reports lost state on its first run.
+- A guest's header on a phone no longer cuts off its controls.
+- macOS: uninstall no longer fails now and then while the engine is stopping.
+
+## [0.1.8] - 2026-12-06
+
+### Added
+
+- "Connect an app" lists what is already listening on the machine, with the page title, port and
+  program. Needs Lem Engine 0.1.8, and sharing enabled on a self-hosted control plane.
+- On a phone, a terminal gets the whole screen while the on-screen keyboard is up.
+- The admin dashboard's Users list shows emails and searches part of an address.
+
+### Fixed
+
+- The dashboard no longer drags up and down on iPad and iPhone, and the sidebar's last row is
+  shown in full.
+- Layout fixes in the "Give access?" dialog and on app cards.
+
+## [0.1.7] - 2026-12-06
+
+### Added
+
+- Share a terminal with another person, by email or link, as **Can view** or **Can type**. You see
+  who is connected and can stop sharing at any time. View-only is enforced by the engine. Needs
+  Lem Engine 0.1.7 on the machine that owns the terminal.
+- A key bar above the on-screen keyboard on phones and tablets: esc, tab, ctrl, alt, arrows and
+  common symbols.
+- Paste in one step on phones and tablets with a long press.
+
+### Fixed
+
+- Program copy no longer uses tmux control mode, which could end every terminal on a machine.
+  After upgrading a machine that ran 0.1.5 with program copy on, see
+  [upgrading](./docs/operations/upgrade.md) for the one-time check.
+- tmux 3.2a: the first keys after a reconnect were lost, and history lines carried trailing
+  spaces.
+- tmux 3.7 and later: a view-only guest could scroll and enter copy mode in the owner's pane.
+- Races when a share is confirmed twice at once, or stopped while being confirmed.
+
+## [0.1.6] - 2026-12-05
+
+### Fixed
+
+- 0.1.5 could end every terminal on a machine when a terminal closed while a program printed
+  heavily. Upgrade every 0.1.5 machine while its terminals are quiet; on 0.1.5, setting program
+  copy to Off avoids the fault.
+- Program copy no longer costs CPU while you only watch a terminal.
+- A program that queries the terminal no longer counts as you typing.
+- Paste on phones and tablets: long press, then Paste.
+
+## [0.1.5] - 2026-12-05
+
+### Added
+
+- Programs can copy to your clipboard (OSC 52). Lem asks first; each machine has the setting Ask
+  first, Allowed or Off, and every copy is shown. A program can never read your clipboard. Needs
+  tmux 3.2 or later.
+- Scrollback scrolls locally in the page at a shell prompt, with selection across screens.
+- Copy from the terminal with Cmd+C or Ctrl+Shift+C, and with a long press on phones.
+- Removed machines and stopped terminals fold away in the dashboard.
+
+### Security
+
+- The hosted service's TLS now negotiates post-quantum key exchange (X25519MLKEM768).
+
+## [0.1.4] - 2026-12-04
+
+### Added
+
+- The Workspace: terminals and apps open as tabs, and the layout is kept.
+- Rename terminals, apps and machines. Names are unique per machine.
+- Mobile terminal: touch scrolling, pinch to resize text, full screen.
+- Each machine shows its engine version, with a note when an update is available.
+
+### Changed
+
+- The software on a machine is now Lem Engine. Its command, services and wire names changed:
+  `lem engine run`, `lem-engine.service`, and `gg.lem.engine` on macOS. Re-run the installer on
+  each machine; `lem update` on 0.1.3 refuses. Enrollment, keys and running terminals are kept.
+- Self-hosters: upgrade machines you reach only through Lem before the control plane, the rest
+  after it. The database moves forward; back up first. API calls with a session cookie must send
+  the `Lem-User` header.
+
+### Fixed
+
+- Terminal: Shift+Enter, right-click, fit and paste.
+- Resources of an offline machine show as unavailable.
+- Security notices can be dismissed.
+
+### Security
+
+- A page signed in as one user can no longer act as another after the browser's session changes.
+
+## [0.1.3] - 2026-12-01
+
+### Added
+
+- Signed releases for Apple-silicon Macs (macOS 15 or later).
+- A monthly relay allowance per user on the hosted service; each delivered byte is counted once.
+
+### Fixed
+
+- macOS: a machine turned off in Login Items stays off, and a removed machine stops instead of
+  restarting.
+
+## [0.1.2] - 2026-11-30
+
+### Added
+
+- The dashboard asks before stopping a terminal or deleting an app.
+- macOS groundwork: update, rollback and status under launchd.
+
+### Fixed
+
+- Connection setup races in the dashboard and the control plane's signaling.
+- The install command shown in the dashboard comes from the control plane.
+
+## [0.1.1] - 2026-11-30
+
+### Changed
+
+- One-command install: run at a terminal, `install.sh` installs, enrols and starts the engine;
+  without a terminal it prints the one command that finishes.
+
+### Fixed
+
+- An `auto` connection falls back to the relay only when the machine cannot be reached directly.
+
+## [0.1.0] - 2026-11-30
+
+### Added
+
+- First public alpha: Lem Engine for Linux (amd64, arm64), the control plane and the dashboard.
+- Persistent terminals and your own web apps from any browser, over WebRTC, direct or relayed.
+- Signed, short-lived permits for every connection, checked by the engine.
+- Releases and `install.sh` signed with minisign.
+
+[0.1.11]: https://github.com/lem-app/lem/releases/tag/v0.1.11
+[0.1.10]: https://github.com/lem-app/lem/releases/tag/v0.1.10
+[0.1.9]: https://github.com/lem-app/lem/releases/tag/v0.1.9
+[0.1.8]: https://github.com/lem-app/lem/releases/tag/v0.1.8
+[0.1.7]: https://github.com/lem-app/lem/releases/tag/v0.1.7
+[0.1.6]: https://github.com/lem-app/lem/releases/tag/v0.1.6
+[0.1.5]: https://github.com/lem-app/lem/releases/tag/v0.1.5
+[0.1.4]: https://github.com/lem-app/lem/releases/tag/v0.1.4
+[0.1.3]: https://github.com/lem-app/lem/releases/tag/v0.1.3
+[0.1.2]: https://github.com/lem-app/lem/releases/tag/v0.1.2
+[0.1.1]: https://github.com/lem-app/lem/releases/tag/v0.1.1
+[0.1.0]: https://github.com/lem-app/lem/releases/tag/v0.1.0

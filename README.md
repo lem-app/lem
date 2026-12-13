@@ -28,8 +28,11 @@ The installer signs the machine in to your account at [app.lem.gg](https://app.l
 starts it. Then open the dashboard from any browser.
 
 Lem runs on Linux (amd64, arm64) and on Apple-silicon Macs with macOS 15 or later (see
-[macOS](#macos)). To use your own control plane instead of the hosted one, add
-`-s -- --cp https://your.host` and see [self-hosting](./docs/operations/self-host.md).
+[macOS](#macos)). On Linux it needs a `systemd --user` session, tmux 3.2 or later, and OpenSSL 3 or
+`minisign` for the installer's check; a home directory on a network file system is refused. Without
+linger (the installer asks), Lem and its shells stop when you log out. To use your own control plane
+instead of the hosted one, add `-s -- --cp https://your.host` and see
+[self-hosting](./docs/operations/self-host.md).
 
 ## How it works
 
@@ -54,8 +57,25 @@ against the real control plane, coturn and engines on an isolated Docker network
 hostile-app tests: an app's script cannot reach the dashboard, other apps, terminals or other
 machines.
 
-**Not yet:** several workspaces with tiled panes, Compose/OCI app installs, and a local API.
-Safari and iOS are untested, and the peer-binding protocol has had no external review.
+**Not yet:** Compose/OCI app installs and a local API. Safari and iOS are not in the automated tests
+(WebKit is), and the peer-binding protocol has had no external review.
+
+## Good to know
+
+- **Connections need the browser and the control plane.** A connection ends within about 5 minutes
+  when the tab is suspended (a phone in the background) or the control plane is unreachable. The
+  terminal itself keeps running, and the page reconnects when it can.
+- **Apps.** Most web apps work, including cookies, WebSocket, SSE, uploads and large downloads. Not
+  supported: an app's own service worker, cross-origin isolation (COOP and COEP), sign-in callbacks
+  to the app itself, camera, microphone, geolocation, WebAuthn and payments, and apps that build
+  absolute URLs from the `Host` header.
+- **Program copy** (a program in a terminal writing your clipboard, such as `"+y` in Neovim) is set
+  per machine and per browser: Ask first (the default), Allowed or Off.
+- **Sign-out** ends the session and clears what Lem kept in this browser: every app's cookies,
+  storage, caches and workers, the saved Workspace layout and the program-copy choices. Apps opened
+  in their own tab keep their data until you open them there again.
+- **The dashboard stopped loading** because of an app's cookies: open `/__lem/clear-cookies` on the
+  dashboard's address and confirm.
 
 ## macOS
 
@@ -74,8 +94,9 @@ What is different on a Mac:
   in your login session: a locked screen or fast user switching keeps them running, logging out
   stops them, and after a reboot they start when you log in. macOS has no linger. A Mac that must
   stay reachable after a reboot needs automatic login, which needs FileVault off.
-- **Background Items Added:** macOS lists the two LaunchAgents under System Settings > General > Login
-  Items as `tmux` and `lem`. Turning them off there stops Lem.
+- **Background Items Added** (on macOS 26, "App Background Activity"): macOS lists the two
+  LaunchAgents under System Settings > General > Login Items as `tmux` and `lem`. Turning them off
+  there stops Lem. The notice comes again after each `lem update` and each rollback.
 - **Local Network:** the first connection from a device on your LAN may make macOS ask whether
   Lem may use the local network; until you allow it, such connections go over the Internet
   instead. macOS may ask again after an update.
@@ -88,6 +109,8 @@ What is different on a Mac:
   checking the release's signature.
 - An app in an Apple `container` is published like any local app if its port is published on
   loopback: `container run -p 127.0.0.1:8080:80 …`.
+- **A self-hosted control plane with a private CA** needs a server certificate macOS accepts, and
+  the CA in your keychain ([self-hosting](./docs/operations/self-host.md#macs-and-a-private-ca)).
 
 ## Layout
 
@@ -128,7 +151,8 @@ not, and its disk use.
 
 - [Wire messages](./docs/protocol/messages.md)
 - [Self-hosting](./docs/operations/self-host.md) · [Operating coturn](./docs/operations/coturn.md)
-- [Releases: building, signing, verifying](./docs/release/README.md)
+- [Releases: building, signing, verifying](./docs/release/README.md) · [Changelog](./CHANGELOG.md)
+- [Security model](./SECURITY.md#security-model)
 - [End-to-end harness](./e2e/README.md) · [Browser runtime harness](./web/tests-runtime/README.md)
 
 ## Contributing
@@ -166,5 +190,5 @@ Check a download with `minisign -Vm install.sh -P RWSBJILnz6UDcj8ZqiBUzX1JgDFI59
 
 ## Security
 
-Report vulnerabilities by email to **blake@lem.gg**, not in public issues. Only the latest
+Report vulnerabilities by email to **security@lem.gg**, not in public issues. Only the latest
 release gets security fixes. See [SECURITY.md](./SECURITY.md) for what to include.

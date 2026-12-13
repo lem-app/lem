@@ -86,6 +86,11 @@ Without STUN neither end learns a public address. A connection then works only w
 reach each other at their own addresses: on the same network (LAN, VPN), or a machine with a public
 address and its UDP open. Anything else fails. Without the relay as well, nothing falls back.
 
+A browser on the same network as a machine reaches the engine's own address directly. If that
+machine's firewall drops unsolicited inbound UDP, such connections go through the relay instead,
+so a setup without a relay needs inbound UDP to the engine's machine allowed from the local
+network.
+
 **The bundle needs the relay host**, for STUN as much as for relay: `LEM_TURN_HOST` must resolve to
 it, coturn must run there, and UDP 3478 must be open to it. When it does not answer, `lem-up` on the
 control plane says so (`WARNING: STUN at …`), `lem-selfcheck` logs a notice (`NOTICE: STUN at …`,
@@ -119,10 +124,8 @@ What the bundle's TLS settings ask of your setup:
   for the post-quantum hybrid and for the `/` tuples. An older OpenSSL refuses the line and nginx does
   not start (measured with OpenSSL 3.0). LibreSSL and BoringSSL builds name and order groups their own
   way. If you run another nginx build or your own terminator, run `nginx -t` (or its equivalent)
-  first, and keep what the template's nginx does: pass the full `Host` (port included), overwrite
-  `X-Real-IP`, pass `Origin`, `Referer`, `Sec-Fetch-*`, `Service-Worker` and `Cookie` unchanged,
-  upgrade WebSockets with a read timeout over 90 s, accept 1 MB of request headers, strip `Cookie`
-  on label hosts, add only HSTS to responses, and log no query strings. Fallbacks, and what each gives up:
+  first, and keep what [your own front end](#your-own-front-end) lists. Fallbacks, and what each
+  gives up:
   - `ssl_ecdh_curve X25519MLKEM768:secp384r1:X25519:prime256v1` (one colon list; OpenSSL 3.5 or
     later still, for the hybrid's name): the hybrid stays for clients that send its key share (every
     current browser and the engine), but P-384 is then a preference in name only: a classical client
@@ -136,6 +139,47 @@ What the bundle's TLS settings ask of your setup:
   reloaded: set `EC256` in both compose files (a local change: keep it across bundle updates) and
   run `lem-renew` again. That gives up only the advisory's curve for the certificate key: certificate
   signatures stay classical either way, and the key exchange is unaffected.
+
+## Your own front end
+
+The bundle's nginx (`deploy/nginx/`) is the reference. A front end of your own, in place of it or
+in front of it, must:
+
+- pass the whole `Host` header, port included (`proxy_set_header Host $http_host;`): the control
+  plane matches all of it;
+- overwrite `X-Real-IP` with the peer's address and pass no `X-Forwarded-For`;
+- pass `Origin`, `Referer`, `Sec-Fetch-*`, `Service-Worker` and the dashboard's `Cookie` unchanged,
+  and add no `Origin`;
+- strip `Cookie` on the app hosts (`*.<suffix>`): `proxy_set_header Cookie "";`;
+- accept 1 MB of request headers, over HTTP/1.1 and HTTP/2: `large_client_header_buffers 2 1m;`
+  (an app can set large cookies on the shared domain; `lem-control` itself accepts 1 MB);
+- upgrade WebSockets (`/v1/signaling`, `/v1/engine/control`) with a read timeout well over 90 s;
+- add only HSTS to responses, and log no query strings.
+
+Anything that terminates TLS in front of the control plane can act as it: see the
+[security model](../../SECURITY.md#the-control-plane).
+
+## Macs and a private CA
+
+A Mac's engine checks the control plane's certificate with macOS's own trust rules. With a private
+CA, the server certificate must be valid for 825 days or fewer, carry the `serverAuth` extended key
+usage and name the host in a subject alternative name, or the engine does not connect. The relay's
+`turns:` connection trusts only the macOS keychain, not `--ca-file`, so on each Mac also run:
+
+```sh
+security add-trusted-cert -r trustRoot -k ~/Library/Keychains/login.keychain-db ca.pem
+```
+
+## Startup refusals
+
+`lem-control` refuses to start, and says why, rather than guess. The ones that catch people:
+
+- a setting given both in `control.json` and in the environment with different values;
+- a secret given more than once (a value and a file, say);
+- an issuer URL that is not `https` with a host and no query or fragment;
+- no `signup` mode;
+- a frames' suffix that is a public suffix (see `LEM_ORIGIN_SUFFIX_OWNED` above);
+- sharing on without `LEM_PLANS` and `LEM_ABUSE_CONTACT`.
 
 ## Backups
 

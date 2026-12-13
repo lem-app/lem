@@ -8,18 +8,18 @@ record. Commands assume [`lightsail.md`](lightsail.md) step
 
 | What | How | Where | Kept |
 |---|---|---|---|
-| The CP instance's whole disk: the database (`/var/lib/lem/control/control.db` and its WAL), the permit-signing key, `/etc/lem` (lem.env, control.json, every secret), lego's accounts and certificates, the bundle, the container logs | Lightsail automatic snapshot, daily at 09:00 UTC ([`lightsail.md`](lightsail.md) step 11) | the AWS account, us-west-2, **tied to the instance**: deleting `lem-cp` deletes every automatic snapshot of it | the 7 newest (Lightsail's rule) |
+| The CP instance's whole disk: the database (`/var/lib/lem/control/control.db` and its WAL), the permit-signing key, `/etc/lem` (lem.env, control.json, every secret), lego's accounts and certificates, the bundle, the container logs | Lightsail automatic snapshot, daily at 09:00 UTC ([`lightsail.md`](lightsail.md) step 11) | the AWS account, the instance's region, **tied to the instance**: deleting `lem-cp` deletes every automatic snapshot of it | the 7 newest (Lightsail's rule) |
 | The same, weekly | a copy of the newest automatic snapshot to a manual one (below) | the same account, **independent of the instance** | the 4 newest weekly copies |
 | The same, before every upgrade | a manual snapshot ([`upgrade.md`](upgrade.md)) | the same | until the upgrade has run a week |
-| The TURN instance | nothing but its ACME accounts: it is rebuilt from the bundle | `lego-accounts-<ip>.tar.age` on the owner's workstation ([`lightsail.md`](lightsail.md) step 8) | until the accounts change |
+| The TURN instance | nothing but its ACME accounts: it is rebuilt from the bundle | `lego-accounts-<ip>.tar.age` on the operator's workstation ([`lightsail.md`](lightsail.md) step 8) | until the accounts change |
 | Self-hosters: the CP's data directory without the permit key | `sudo /opt/lem/deploy/bin/lem-backup /root/lem-<date>.tar`, with lem-control frozen for a second | off the host, encrypted (below) | your choice |
 
 A snapshot is crash-consistent, which SQLite in WAL mode with `synchronous(FULL)` is built to
 survive; the drill checks it (`lem-admin check`).
 
 **Every snapshot holds every Lem secret** (the permit key, the Route 53 key, the OIDC and TURN
-secrets, the ACME account keys). In the shared AWS account ([`lightsail.md`](lightsail.md), "The
-account"), anyone with Lightsail rights there can read them, by creating an instance from a
+secrets, the ACME account keys). In an AWS account shared with other uses ([`lightsail.md`](lightsail.md),
+"The account"), anyone with Lightsail rights there can read them, by creating an instance from a
 snapshot, or delete them.
 
 **`lem-backup`'s tar** holds no permit key (a restore makes a fresh one; the key is never copied off
@@ -42,27 +42,27 @@ ssh ubuntu@"$HOST" sudo shred -u "/root/lem-$d.tar"
 step 3), machines enrolled since (they get 4001 and enroll again), and **removals and key
 replacements made since**: the restored database still trusts those machines' keys. Nothing records
 them off the host, so the operator re-applies the ones they know of (step 5) and, after every
-restore, asks each alpha user to re-check their machine list.
+restore, asks each user to re-check their machine list.
 
 ## The weekly copy (every Sunday, after the maintenance window)
 
 Automatic snapshots die with the instance; a manual copy does not. Copy the newest one every week
 and keep the four newest copies. There is no AWS key on the instances (by design), so this runs from
-the owner's workstation: a recurring calendar entry, "Lem: weekly snapshot copy", Sundays 10:00
-Pacific, with these lines in it.
+the operator's workstation: a recurring calendar entry, "Lem: weekly snapshot copy", after the
+Sunday maintenance window, with these lines in it.
 
-**`CP_INSTANCE` is the name of the instance that serves `app.lem.gg` now**: `lem-cp`, and after a
+**`CP_INSTANCE` is the name of the instance that serves `app.example.org` now**: `lem-cp`, and after a
 restore the restored instance's name (`lem-cp-restored`). The weekly copy, the restore and the
 transfer alarm all use it; after a restore, change it in this calendar entry the same day.
 
 ```sh
 CP_INSTANCE=lem-cp                                   # the serving CP instance: change it after a restore
-export AWS_REGION=us-west-2
+export AWS_REGION=us-west-2                          # the instance's region
 # 1. the add-on still runs: the newest automatic snapshot is today's or yesterday's (UTC)
 aws lightsail get-auto-snapshots --resource-name "$CP_INSTANCE" --query 'sort_by(autoSnapshots,&date)[-1].[date,status]' --output text
 # 2. the copy (once a week), tagged: Lightsail copies no tags
 w="lem-cp-weekly-$(date +%F)"
-aws lightsail copy-snapshot --source-region us-west-2 --source-resource-name "$CP_INSTANCE" \
+aws lightsail copy-snapshot --source-region "$AWS_REGION" --source-resource-name "$CP_INSTANCE" \
   --use-latest-restorable-auto-snapshot --target-snapshot-name "$w"
 aws lightsail tag-resource --resource-name "$w" --tags key=project,value=lem key=source,value="$CP_INSTANCE"
 # 3. the copies, newest first; delete all but the 4 newest (JMESPath's slice: no GNU-only head -n -4)
@@ -135,7 +135,7 @@ gone). About 30 minutes.
    CP_INSTANCE=lem-cp NEW=lem-cp-restored         # after a second restore: CP_INSTANCE=lem-cp-restored NEW=lem-cp-restored-2
    aws lightsail get-auto-snapshots --resource-name "$CP_INSTANCE" --query 'autoSnapshots[].[date,status]' --output table
    aws lightsail create-instances-from-snapshot --source-instance-name "$CP_INSTANCE" --use-latest-restorable-auto-snapshot \
-     --instance-names "$NEW" --availability-zone us-west-2a --bundle-id micro_3_0 \
+     --instance-names "$NEW" --availability-zone "${AWS_REGION}a" --bundle-id micro_3_0 \
      --key-pair-name lem-owner --ip-address-type ipv4 --tags key=project,value=lem \
      --user-data "$(cat deploy/host/restore-user-data.yaml)"
    #  an older day: --restore-date YYYY-MM-DD instead of --use-latest-restorable-auto-snapshot.
@@ -187,7 +187,7 @@ gone). About 30 minutes.
    ```
 
    The Route 53 key's policy allows `lem-cp-ip` only, and it moved with the instance, so
-   `lem-renew` keeps working. Then `curl https://app.lem.gg/healthz`, sign in, open a terminal on a
+   `lem-renew` keeps working. Then `curl https://app.example.org/healthz`, sign in, open a terminal on a
    machine. Every machine raises an expected `machine.clone_or_rollback`. Ask every
    user to re-check their machine list. **Set `CP_INSTANCE="$NEW"` in the weekly-copy calendar entry
    today.** The old instance: stop it, and delete it (and its `$CP_INSTANCE-network-out` alarm) only
@@ -202,8 +202,8 @@ decrypting it (`age -d -i ~/.age/lem.key lem-<date>.tar.age | ssh … 'sudo tee 
 
 The TURN instance holds no user data, so it is rebuilt, not restored. The new
 instance takes a **new name** (Lightsail names are unique, and the old instance should run until
-the new one does): the current one is `lem-turn-2`, so the next is `lem-turn-3`. Below, `OLD` and `NEW` are the two names. What keeps its name: the static IP
-`lem-turn-ip` (and so `TURN_IP`, the A record `turn.lem.gg`, the `lem-turn-warning` health check's
+the new one does): from `lem-turn`, say, to `lem-turn-2`. Below, `OLD` and `NEW` are the two names. What keeps its name: the static IP
+`lem-turn-ip` (and so `TURN_IP`, the A record `turn.example.org`, the `lem-turn-warning` health check's
 address and the CP's `LEM_TURN_REPORT_FROM`), the health checks, the compose project `lem-turn`.
 
 1. Create `NEW` and its alarm `NEW-network-out`, firewall and metadata options as in
@@ -228,9 +228,9 @@ address and the CP's `LEM_TURN_REPORT_FROM`), the health checks, the compose pro
      ssh ubuntu@"$NEW_IP" 'sudo tar -C /var/lib/lem/lego -xf - && sudo chown -R 64534:64534 /var/lib/lem/lego/accounts'
    ```
 
-   Without that copy, the rebuild has new accounts and Let's Encrypt refuses `turn.lem.gg` until
+   Without that copy, the rebuild has new accounts and Let's Encrypt refuses `turn.example.org` until
    CAA names them: run `lem-acme-account` (staging and production), then replace the CAA record set
-   at `turn.lem.gg` with the new values (`lem-acme-account --route53-batch`, with `UPSERT` in place
+   at `turn.example.org` with the new values (`lem-acme-account --route53-batch`, with `UPSERT` in place
    of `CREATE` for that one name: the record set is Lem's own).
 3. Move the address: on `OLD`, `sudo docker compose -p lem-turn --profile meter stop`; then
    `aws lightsail attach-static-ip --static-ip-name lem-turn-ip --instance-name NEW` (it detaches it
@@ -259,7 +259,7 @@ address and the CP's `LEM_TURN_REPORT_FROM`), the health checks, the compose pro
    ```sh
    CP_INSTANCE=lem-cp NEW=lem-cp-drill
    aws lightsail create-instances-from-snapshot --source-instance-name "$CP_INSTANCE" --use-latest-restorable-auto-snapshot \
-     --instance-names "$NEW" --availability-zone us-west-2a --bundle-id micro_3_0 \
+     --instance-names "$NEW" --availability-zone "${AWS_REGION}a" --bundle-id micro_3_0 \
      --key-pair-name lem-owner --ip-address-type ipv4 --tags key=project,value=lem
    # then step 1's metadata options, SSH-only firewall and alarm, all with --instance-name "$NEW"
    ```
@@ -274,7 +274,7 @@ address and the CP's `LEM_TURN_REPORT_FROM`), the health checks, the compose pro
    sudo /opt/lem/deploy/bin/lem-restore --yes
    ```
 2. On the drill instance: `sudo /opt/lem/deploy/bin/lem-admin check` (`integrity_check: ok`), and
-   `curl -sk --resolve app.lem.gg:443:127.0.0.1 https://app.lem.gg/healthz` (`ok`). Then see the
+   `curl -sk --resolve app.example.org:443:127.0.0.1 https://app.example.org/healthz` (`ok`). Then see the
    Route 53 key refused from the drill's address (`aws:SourceIp`), once, by forcing a renewal: a
    plain `lem-renew` asks Route 53 nothing while the certificate is not due.
 
@@ -284,19 +284,19 @@ address and the CP's `LEM_TURN_REPORT_FROM`), the health checks, the compose pro
    ```
 
    If it succeeds instead, `aws:SourceIp` is not enforced: stop, and fix the policy before anything
-   else (the drill then got a certificate for `app.lem.gg`, which is harmless, since CAA allows
+   else (the drill then got a certificate for `app.example.org`, which is harmless, since CAA allows
    that account, but costs one issuance). Run `lem-renew` nowhere else on the drill: its timers are
    off, and lego must never race production's renewals.
-3. A throwaway relay under its own name, `turn-drill.lem.gg` (production's `turn.lem.gg` keeps
+3. A throwaway relay under its own name, `turn-drill.example.org` (production's `turn.example.org` keeps
    pointing at production, so HTTP-01 for it cannot reach a drill instance): create
-   `lem-turn-drill`, `CREATE` an A record `turn-drill.lem.gg` → its address, provision it with
-   `LEM_TURN_HOST=turn-drill.lem.gg` and the staging ACME server, `lem-acme-account`, `CREATE` its CAA
+   `lem-turn-drill`, `CREATE` an A record `turn-drill.example.org` → its address, provision it with
+   `LEM_TURN_HOST=turn-drill.example.org` and the staging ACME server, `lem-acme-account`, `CREATE` its CAA
    record set (`lem-acme-account --route53-batch`), `lem-renew`, `lem-up`, then one allocation from
-   the workstation: `turnutils_uclient -u <user> -w <credential> -y turn-drill.lem.gg` with a
+   the workstation: `turnutils_uclient -u <user> -w <credential> -y turn-drill.example.org` with a
    credential made as [`coturn.md`](coturn.md) shows (the drill's TURN secret).
 4. Delete both drill instances (`aws lightsail delete-instance --instance-name lem-cp-drill`, and
    `lem-turn-drill`), their alarms (`aws lightsail delete-alarm --alarm-name lem-cp-drill-network-out`),
-   the `turn-drill.lem.gg` A and CAA records (`DELETE`, the same record sets), and check that they are
+   the `turn-drill.example.org` A and CAA records (`DELETE`, the same record sets), and check that they are
    gone. Record the date and how long each step took.
 
 ## What the bundle test proves of this

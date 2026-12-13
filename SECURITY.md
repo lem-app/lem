@@ -2,7 +2,7 @@
 
 ## Reporting a vulnerability
 
-Email **blake@lem.gg**. Do not open a public issue, pull request or Discord thread for a
+Email **security@lem.gg**. Do not open a public issue, pull request or Discord thread for a
 vulnerability.
 
 Include:
@@ -21,7 +21,7 @@ yourself ([self-hosting](./docs/operations/self-host.md)). Do not access other p
 disrupt the hosted service.
 
 We will reply, work on a fix, and agree a disclosure date with you before anything is
-published.
+published. Fixes are announced as GitHub Security Advisories and in the release notes.
 
 ## Supported versions
 
@@ -33,3 +33,83 @@ Update the engine with `lem update`; a self-hosted control plane is upgraded as 
 
 Every release and `install.sh` is signed with minisign. The key and how to check a download are
 in the [README](./README.md#release-key).
+
+## Security model
+
+Lem has three parts: **Lem Engine** on each of your machines, the **control plane** (app.lem.gg, or
+your own), and the **dashboard** in your browser. Terminal and app traffic goes directly between
+the browser and the engine over WebRTC, encrypted end to end; a TURN relay, when one is needed,
+sees only encrypted bytes.
+
+### The control plane
+
+The control plane signs you in (through Google, GitHub or another OpenID Connect provider),
+introduces your browser to your machines, and signs a short-lived **permit** for every connection
+and every operation. It never holds a machine's private key and never sees terminal or app
+content. It does see metadata: who connects to which machine and resource, when, and from which
+IP addresses. It stores the names you give your terminals and apps (the last inventory each
+machine reported), and never terminal titles or screen contents.
+
+The control plane is trusted with your authority. Anyone who controls it, or who can read and
+rewrite its traffic, can do whatever you can do on every enrolled machine: open terminals, run
+operations, keep connections alive, enrol machines, and hand your browser a false machine key to
+sit in the middle of a live connection. That includes **a TLS-terminating proxy or load balancer
+in front of it**: treat such a proxy as part of the control plane. What it cannot do: extract a
+machine's private key, or decrypt connections it recorded but did not tamper with. A stolen
+permit-signing key alone mints permits but cannot deliver them to a machine.
+
+### What the engine enforces by itself
+
+The engine opens no TCP listener and uses no fixed or well-known port; while a connection is open
+it holds ordinary ephemeral UDP sockets for that connection only. It connects out to the one
+control plane it enrolled with and checks every permit itself, whatever the control plane says: the signature against the keys it
+pinned at enrolment, that the permit names this machine, your account and the exact resource, its
+expiry (permits live 60 seconds, with 30 seconds of clock tolerance), and that it has not been
+revoked. Each connection is bound to the browser's own WebRTC certificate, so a permit is useless
+without the browser that asked for it. Only the owner's permits are admitted, except for what the
+owner shared; shares are kept on the engine. A connection holds a 5-minute lease that the control
+plane renews while your browser stays connected to it. The engine refuses to run as root.
+
+Anything running as your user on the machine has your authority there: it can attach to Lem's tmux
+and read the engine's key and state. That includes a container that mounts your home or runtime
+directory.
+
+### Browser isolation
+
+The dashboard holds your session cookie but no private key. Every terminal and every app runs in
+its own frame on its own browser origin (a host of its own under the frames' domain), so an app's
+script cannot read the dashboard, other apps, terminals or other machines. Frames get no camera,
+microphone, geolocation or clipboard reading; they may write the clipboard, and apps may go full
+screen. A frame never receives your session cookie or a permit.
+
+### Sessions and step-up
+
+A session ends after 7 days without use and after 30 days at most. Approving or replacing a
+machine needs a sign-in within the last 10 minutes; removing one needs only a live session. The
+sign-ins page lists your sessions and has **Sign out everywhere**. Your account is only as safe as
+your sign-in provider's: turn on two-factor authentication there.
+
+### A lost or copied machine key
+
+There is no key rotation. If a machine's key is lost, the machine is reinstalled, or you think its
+state was copied, remove the machine in the dashboard, or enrol it again and choose to replace the
+old machine when you approve the code. The control plane records an alert in its audit log when a
+copy and the original both connect; while the original is offline, a copy goes unnoticed.
+
+### Accepted risks
+
+- **An app's own script** can use its own connection as you would, read everything in its own
+  origin (cookies included), and relay that connection to someone else while its tab is open and
+  for up to 5 minutes after. It can draw fake prompts and fake browser chrome inside its frame, and
+  in full screen over the whole page. Lem never asks for a password inside a frame.
+- **After sign-out**, an app that opened a blank window of its own origin can write its storage
+  back. Apps opened in their own tab keep their data until they are opened there again.
+- **Program copy.** Once you allow it for a machine, anything printed in a terminal on that machine,
+  including hosts you connect to from it, can replace your clipboard while you use that terminal.
+  Each copy is shown. Lem never reads your clipboard.
+- **Paste.** A multi-line paste into a terminal is not confirmed, so text an app put on the
+  clipboard runs as typed.
+- **Whoever serves the dashboard's code** has your full authority in the browser. Self-hosting
+  moves that trust to you.
+- **First install.** `curl … | sh` is protected only by TLS. Check `install.sh` with minisign first
+  if that matters to you (see the [README](./README.md#release-key)).

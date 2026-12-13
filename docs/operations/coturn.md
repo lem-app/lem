@@ -202,9 +202,9 @@ E2E_CONTROL_CONFIG=control-ttl1m.json LEM_E2E_TURN_MEASURE=13 E2E_PHASES="probe"
   `A peer IP 1.1.1.1 denied` line. A template that refuses it relays only to what an
   `allowed-peer-ip` covers and to its own address.
 
-A relay set up from the template before 2026-12-09 refuses **every** IPv4 peer: its line
+A relay set up from the template of v0.1.10 or earlier refuses **every** IPv4 peer: its line
 `denied-peer-ip=::-::ffff:ffff` matches them all (above), so it relays only to what an
 `allowed-peer-ip` covers and to its own address (`external-ip`'s private part, allowed implicitly):
 at best another allocation on itself, so a relayed connection works only when both ends relay. Take the current template, or change that line to
 `denied-peer-ip=::1-::ffff:ffff`, and restart coturn
-([`upgrade.md`](upgrade.md), "The relay's peer list (2026-12-09)").
+([`upgrade.md`](upgrade.md), "The relay's peer list").
