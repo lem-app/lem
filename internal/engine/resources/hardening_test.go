@@ -664,3 +664,30 @@ func TestCloseDoesNotWaitForeverForARelease(t *testing.T) {
 		t.Fatal("the release hook was never entered: the bound was not exercised")
 	}
 }
+
+// Finished operations and ended terminals are kept 30 days, then pruned.
+func TestEndedTerminalsAndFinishedOperationsKept30Days(t *testing.T) {
+	now := time.Now().UTC()
+	day := 24 * time.Hour
+	at := func(d time.Duration) *time.Time { x := now.Add(-d); return &x }
+	terminal := func(id string, ended *time.Time) state.Resource {
+		return state.Resource{
+			Meta:     resource.Meta{Ref: resource.Ref{Kind: resource.KindTerminal, ID: id}},
+			Terminal: &state.TerminalRecord{Status: resource.TerminalStatus{State: resource.TermStopped}, EndedAt: ended},
+		}
+	}
+	st := &state.State{
+		Resources: []state.Resource{terminal("recent", at(30*day-time.Hour)), terminal("old", at(30*day+time.Hour))},
+		Operations: []resource.Operation{
+			{ID: "recent", State: resource.OpSucceeded, FinishedAt: at(30*day - time.Hour)},
+			{ID: "old", State: resource.OpSucceeded, FinishedAt: at(30*day + time.Hour)},
+		},
+	}
+	prune(st, now)
+	if len(st.Resources) != 1 || st.Resources[0].Ref.ID != "recent" {
+		t.Fatalf("want only the terminal ended under 30 days ago kept, got %+v", st.Resources)
+	}
+	if len(st.Operations) != 1 || st.Operations[0].ID != "recent" {
+		t.Fatalf("want only the operation finished under 30 days ago kept, got %+v", st.Operations)
+	}
+}

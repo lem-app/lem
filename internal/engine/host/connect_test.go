@@ -657,3 +657,69 @@ func ownUDPSockets(t *testing.T) map[string]udpSocket {
 	}
 	return out
 }
+
+// The engine opens no TCP listener: it is reached only through the
+// control plane it dials and the connections it offers, never by a port
+// open on the machine. Its PeerConnection here is the only one in the
+// process: the request comes with no browser behind it.
+func TestEngineOpensNoTCPListener(t *testing.T) {
+	if _, err := os.Stat("/proc/self/net/tcp"); err != nil {
+		t.Skip("reads the process's sockets from /proc")
+	}
+	h := newHarness(t, harnessOpts{})
+	before := procSockets(t)
+	_, der, _ := newCertificateDER()
+	permit, cid, _ := h.cp.connPermit(t, protocol.CertificateFingerprint(der), trmA, nil)
+	h.request(cid, permit, "", nil)
+	h.expect(func(v any) bool { m, ok := v.(*wire.ConnectionOffer); return ok && m.CID == cid }, "offer")
+	for inode, s := range procSockets(t) {
+		if _, ok := before[inode]; ok {
+			continue
+		}
+		if s.listen {
+			t.Errorf("want no TCP listener, the engine opened %s", s)
+		}
+	}
+}
+
+// procSocket is one of this process's TCP sockets, from /proc/self/net.
+type procSocket struct {
+	table  string // tcp or tcp6
+	local  string // as the table has it
+	listen bool   // in LISTEN
+}
+
+func (s procSocket) String() string {
+	return fmt.Sprintf("%s %s (listen %v)", s.table, s.local, s.listen)
+}
+
+// procSockets returns the sockets this process holds, by inode.
+func procSockets(t *testing.T) map[string]procSocket {
+	t.Helper()
+	own := map[string]bool{}
+	fds, err := os.ReadDir("/proc/self/fd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, fd := range fds {
+		l, err := os.Readlink(filepath.Join("/proc/self/fd", fd.Name()))
+		if err == nil && strings.HasPrefix(l, "socket:[") {
+			own[strings.TrimSuffix(strings.TrimPrefix(l, "socket:["), "]")] = true
+		}
+	}
+	out := map[string]procSocket{}
+	for _, table := range []string{"tcp", "tcp6"} {
+		b, err := os.ReadFile("/proc/self/net/" + table)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, line := range strings.Split(string(b), "\n")[1:] {
+			f := strings.Fields(line)
+			if len(f) < 10 || !own[f[9]] {
+				continue
+			}
+			out[f[9]] = procSocket{table: table, local: f[1], listen: f[3] == "0A"}
+		}
+	}
+	return out
+}

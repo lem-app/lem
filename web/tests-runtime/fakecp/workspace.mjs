@@ -85,13 +85,13 @@ function v2Rule(st) {
         if (r !== 0) return r;
     }
     for (const p of st.panes) if (named.get(p.id) !== 1) return 6;
-    const terms = new Set();
+    const resources = new Set();
     const shares = new Set();
     for (const p of st.panes) {
-        if (p.kind === 'terminal') {
-            const k = `${p.machine_id}\n${p.ref}`;
-            if (terms.has(k)) return 7;
-            terms.add(k);
+        if (p.kind === 'terminal' || p.share_id !== undefined) {
+            const k = `${p.kind}\n${p.machine_id}\n${p.ref}`;
+            if (resources.has(k)) return 7;
+            resources.add(k);
         }
         if (p.share_id !== undefined) {
             if (shares.has(p.share_id)) return 7;

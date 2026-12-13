@@ -237,10 +237,10 @@ func Check(st wire.WorkspaceState) error {
 	return ErrInvalid
 }
 
-// checkV2 checks the version-2 rules, each refusal a *CheckError
-// naming its rule. Every rule is a security control: the
-// dashboard's normalisation always produces a document that passes, so a
-// refusal here is a bug or a forged write, and nothing is stored.
+// checkV2 checks the version-2 rules, each refusal a *CheckError naming its
+// rule. They keep an honest client's document consistent; none grants or
+// withholds access, which is decided when a pane is opened. The dashboard's
+// normalisation always produces a document that passes.
 func checkV2(d wire.WorkspaceStateV2) error {
 	// 1. Workspace IDs are distinct; pane IDs are distinct; and no pane has
 	// a workspace's ID (stricter than needed: nothing in the dashboard can
@@ -300,17 +300,18 @@ func checkV2(d wire.WorkspaceStateV2) error {
 			return refuse(6, "pane %s is in %d leaves", p.ID, named[p.ID])
 		}
 	}
-	// 7. No two panes show the same terminal; no two panes have the same
-	// share_id. Different terminals are each in their own pane.
-	terms := make(map[[2]string]bool, len(d.Panes))
+	// 7. A resource is in at most one pane, whatever share (or none) it is
+	// reached through, except the user's own app, which may be duplicated;
+	// and no two panes have the same share_id.
+	resources := make(map[[3]string]bool, len(d.Panes))
 	shares := make(map[string]bool, len(d.Panes))
 	for _, p := range d.Panes {
-		if p.Kind == "terminal" {
-			k := [2]string{p.MachineID, p.Ref}
-			if terms[k] {
-				return refuse(7, "terminal %s on %s in two panes", p.Ref, p.MachineID)
+		if p.Kind == "terminal" || p.ShareID != "" {
+			k := [3]string{p.Kind, p.MachineID, p.Ref}
+			if resources[k] {
+				return refuse(7, "%s %s on %s in two panes", p.Kind, p.Ref, p.MachineID)
 			}
-			terms[k] = true
+			resources[k] = true
 		}
 		if p.ShareID != "" {
 			if shares[p.ShareID] {
