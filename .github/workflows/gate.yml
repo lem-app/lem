@@ -5,8 +5,8 @@
 # require. The plan (scripts/ci-paths.sh, on the pull request's merge commit
 # against its base) says what the change needs; it fails closed (a path no
 # suite claims, or CI itself, runs everything). Then, all at once:
-#   - always: licence headers, vocabulary, the patch ledger, the mutation
-#     lists (scripts/check-mutations.sh), the retry-reporter copies;
+#   - always: licence headers, vocabulary, the mutation lists
+#     (scripts/check-mutations.sh), the retry-reporter copies;
 #   - the dashboard check (tsc -b, eslint, prettier, vitest, build, the
 #     dashboard rules of scripts/check-rules.mjs);
 #   - Go: build, vet, darwin cross-checks, node --test, every package's
@@ -148,11 +148,6 @@ jobs:
           persist-credentials: false
       - name: Check SPDX license headers
         run: ./scripts/check-license-headers.sh
-      # The patch-ledger rule (docs/fork/UPSTREAM.md): an imported file that
-      # changed since the merge base with the PR's base comes with a ledger
-      # entry; it needs the history (fetch-depth 0).
-      - name: Patch ledger (scripts/check-patch-ledger.sh)
-        run: ./scripts/check-patch-ledger.sh
       - name: Check Lem's vocabulary (scripts/check-terms.sh)
         run: ./scripts/check-terms.sh
       # Every mutation entry still removes what it says and names a test

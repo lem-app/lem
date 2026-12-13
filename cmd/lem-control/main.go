@@ -16,8 +16,7 @@
 // Command lem-control is Lem's control plane: OIDC sign-in, tenants,
 // device enrollment, permit signing, the engine control channel, browser
 // signaling, TURN credentials, and the dashboard and resource-frame
-// runtime (internal/cp). It replaces BitBang's signaling server, whose
-// unauthenticated endpoints are gone.
+// runtime (internal/cp).
 //
 // It is configured by LEM_CONFIG (a JSON file) and LEM_* variables; see
 // internal/cp/config and its example.json. Every setting must be valid or
@@ -62,14 +61,14 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	// `lem-control admin …`: the operator's commands on this host, against
-	// the same configuration and database (internal/cp/admin, ADR-0006 R-2).
+	// the same configuration and database (internal/cp/admin).
 	if len(os.Args) > 1 && os.Args[1] == "admin" {
 		code := admin.Main(ctx, os.Args[2:], os.LookupEnv, os.ReadFile, os.Stdout, os.Stderr, nil)
 		stop()
 		os.Exit(code)
 	}
 	// `lem-control relay-meter …`: the relay meter, beside coturn on the
-	// TURN host (internal/cp/relaymeter, ADR-0006 Appendix C).
+	// TURN host (internal/cp/relaymeter).
 	if len(os.Args) > 1 && os.Args[1] == "relay-meter-key" {
 		stop()
 		os.Exit(relaymeter.KeyMain(os.Stdin, os.Stdout, os.Stderr))
@@ -138,7 +137,7 @@ func run(ctx context.Context, env config.Env, environ []string, ready func(http.
 		// WebSockets are long-lived, so no read or write timeout; idle
 		// keep-alive connections are bounded.
 		IdleTimeout: 120 * time.Second,
-		// ADR-0003 §8.1: accept 1 MB of headers, so a cookie flood on the
+		// Accept 1 MB of headers, so a cookie flood on the
 		// shared registrable domain cannot break the dashboard.
 		MaxHeaderBytes: 1 << 20,
 	}

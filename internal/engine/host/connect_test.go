@@ -131,12 +131,10 @@ func expectEarlyFrameRefusal(t *testing.T, h *harness, b *browser) {
 	}
 }
 
-// The recorded upstream flake (docs/fork/UPSTREAM.md): HandleAnswer called
-// SetRemoteDescription before the verification state existed, so a fast
-// DTLS opened the channel first and the host closed it. Here every check
-// runs before SetRemoteDescription, so even a 3 s stall right after it,
-// the experiment that made upstream fail 3 of 3, cannot fail the
-// connection.
+// A race: if HandleAnswer called SetRemoteDescription before the
+// verification state existed, a fast DTLS would open the channel first and
+// the host would close it. Every check runs before SetRemoteDescription, so
+// even a 3 s stall right after it cannot fail the connection.
 func TestHandshakeOrderingSurvivesAStallAfterSetRemote(t *testing.T) {
 	h := newHarness(t, harnessOpts{hooks: hooks{afterSetRemote: func() { time.Sleep(3 * time.Second) }}})
 	b := h.establish(browserOpts{res: trmA})

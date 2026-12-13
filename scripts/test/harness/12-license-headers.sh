@@ -18,22 +18,22 @@
 # Sourced by scripts/test/harness-test.sh; not run alone.
 # ---------------------------------------------------------------------------
 
-# ---- 12. licence headers: an imported file keeps its own ---------------------------------
+# ---- 12. licence headers: a BitBang-derived file keeps its own ---------------------------
 not() { ! "$@"; }
 H=/tmp/ht/headers
 rm -rf "$H"
-mkdir -p "$H/scripts" "$H/third_party/bitbang"
+up=internal/engine/auth/pin.go
+mkdir -p "$H/scripts" "$H/${up%/*}"
 cp scripts/check-license-headers.sh "$H/scripts/"
 hgit() { (cd "$H" && PATH=/usr/bin:/bin git "$@") >/dev/null 2>&1; }
 headers() { (cd "$H" && PATH=/usr/bin:/bin bash scripts/check-license-headers.sh) >/dev/null 2>&1; }
-echo up.go >"$H/third_party/bitbang/imported-paths.txt"
-printf '// Copyright (c) upstream, MIT\npackage up\n' >"$H/up.go"
+printf '// Copyright (c) upstream, MIT\npackage up\n' >"$H/$up"
 printf '// SPDX-License-Identifier: AGPL-3.0-or-later\npackage lem\n' >"$H/lem.go"
 hgit init -q && hgit add -A
-check "license headers: Lem's file with it, the imported one without, pass" headers
-printf '// SPDX-License-Identifier: AGPL-3.0-or-later\npackage up\n' >"$H/up.go"
-check "license headers: an AGPL header on an imported file fails" not headers
+check "license headers: Lem's file with it, the BitBang-derived one without, pass" headers
+printf '// SPDX-License-Identifier: AGPL-3.0-or-later\npackage up\n' >"$H/$up"
+check "license headers: an AGPL header on a BitBang-derived file fails" not headers
 printf 'package lem\n' >"$H/lem.go"
-printf '// Copyright (c) upstream, MIT\npackage up\n' >"$H/up.go"
+printf '// Copyright (c) upstream, MIT\npackage up\n' >"$H/$up"
 check "license headers: a Lem file without it fails" not headers
 

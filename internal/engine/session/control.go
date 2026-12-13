@@ -264,7 +264,7 @@ func (s *Session) sendReady() {
 func (s *Session) SendError(message string) { s.sendControlError(message) }
 
 // SendControl puts one stream-0 control message on the wire. Lem uses it
-// for the host's first frame, session.hello (ADR-0002 §9).
+// for the host's first frame, session.hello.
 func (s *Session) SendControl(payload []byte) error {
 	return s.sendFrame(0, protocol.FlagSYN|protocol.FlagFIN, payload)
 }

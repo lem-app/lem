@@ -140,9 +140,8 @@ func rawTmux(t *testing.T, s *tmuxtest.Server, env []string, args ...string) str
 	return strings.TrimRight(out.String(), "\n")
 }
 
-// TestTmuxTabsWithoutUTF8Locale documents the behaviour behind the fork's
-// share bug (docs/fork/UPSTREAM.md): without a UTF-8 locale and without
-// -u, this tmux prints a tab in format output as '_', so any parser that
+// TestTmuxTabsWithoutUTF8Locale documents why the formats avoid tabs:
+// without a UTF-8 locale and without -u, this tmux prints a tab in format output as '_', so any parser that
 // splits tmux output on tabs misreads it. It records the behaviour and
 // does not fail on a tmux that leaves tabs alone.
 func TestTmuxTabsWithoutUTF8Locale(t *testing.T) {

@@ -90,9 +90,6 @@ that most often matter:
   the AGPL SPDX header; copy it from `cmd/lem/main.go`. A shebang stays on line 1. Files imported
   from BitBang keep their MIT licence, and vendored files listed in `third_party/vendored.sha256`
   keep theirs: never add an AGPL header to them.
-- **Patch ledger.** Every change to a file imported from BitBang (any path
-  `scripts/fork-upstream.sh map` prints) is listed, with its reason, in
-  [`docs/fork/UPSTREAM.md`](./docs/fork/UPSTREAM.md) in the same commit.
 - **Security controls.** Every control has a test that fails without it: plant the attack, watch
   the test fail, then add the control. Security assertions start with `SECURE:` (Go probe) or
   `[secure]` (Playwright).
