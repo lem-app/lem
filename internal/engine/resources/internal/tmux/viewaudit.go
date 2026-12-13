@@ -59,6 +59,7 @@ var viewerAudit = []struct {
 	{"3.7b", []string{"attach-session", "copy-mode", "detach-client", "list-clients", "send-keys", "switch-client"}},
 	{"3.7c", []string{"attach-session", "copy-mode", "detach-client", "list-clients", "send-keys", "switch-client"}},
 	{"3.8", []string{"attach-session", "copy-mode", "detach-client", "list-clients", "send-keys", "switch-client"}},
+	{"3.8a", []string{"attach-session", "copy-mode", "detach-client", "list-clients", "send-keys", "switch-client"}},
 }
 
 // tmuxAliases maps each alias of a command in viewerAudit to the command
