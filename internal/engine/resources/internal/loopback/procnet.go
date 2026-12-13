@@ -201,7 +201,7 @@ func dualStack(s Socket) bool {
 	return !s.V6Only && (s.Addr == any6 || s.Addr == mapped127 || s.Addr == mapped0)
 }
 
-// FindListener applies the §4.2 row-matching rule for a dial to a. Only
+// FindListener applies the row-matching rule for a dial to a. Only
 // LISTEN rows on a's port count, and the first precedence level with a
 // match wins:
 //
@@ -220,8 +220,8 @@ func dualStack(s Socket) bool {
 // another UID, whichever level won. XNU's order among wildcard sockets is
 // not the table's (an AF_INET6 socket on ::ffff:0.0.0.0 is a tcp row at
 // level 2 but competes with [::]), and another user may join a wildcard
-// port with SO_REUSEPORT (review macos-runtime-1 N1). The first reading
-// ignores a [::] read as v6-only there (review V1); the second counts it,
+// port with SO_REUSEPORT. The first reading
+// ignores a [::] read as v6-only there; the second counts it,
 // because no darwin row shows that a socket truly is v6-only. On Linux
 // the check would be only a lever against the app: XNU's order is not
 // Linux's, and /proc/net/tcp6 cannot tell a v6-only [::] apart.
@@ -232,7 +232,7 @@ func dualStack(s Socket) bool {
 // for the whole read with a failing bind() (XNU's tcp6_usr_bind writes
 // vflag, then waits for the lock the sysctl holds), and can leave a
 // socket with IPV6_V6ONLY holding vflag 0x3, which takes IPv4, for good
-// (ADR-0008 §15). The result is the first reading's only when the widened
+// The result is the first reading's only when the widened
 // reading finds the same single UID; otherwise it is ambiguous, and a dial
 // is refused. So the second reading can refuse a dial, never allow one.
 // Its cost: another user's AF_INET6 listener on [::]:P, a true v6-only one

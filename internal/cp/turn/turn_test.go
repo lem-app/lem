@@ -36,7 +36,7 @@ const (
 	bob   = "u_01J00000000000000000000B0B"
 )
 
-// stage 2's grammar for the username (ADR-0006 Appendix C.3).
+// The relay meter's grammar for the username.
 var usernameRe = regexp.MustCompile(`^(\d+):([a-z2-7]{16})$`)
 
 func mint(t *testing.T, m *turn.Minter, user, machine string) (expiry int64, handle string) {
@@ -68,7 +68,7 @@ func mintIn(t *testing.T, m *turn.Minter, user, machine string, pool turn.Pool) 
 	return 0, ""
 }
 
-// SECURE (ADR-0006 §3.6, stage 1): coturn's user-quota keys on the
+// SECURE: coturn's user-quota keys on the
 // username minus its timestamp, so the part after the colon must name the
 // user: the same for every one of a user's connections, on any machine
 // and at any time, and different for another user. Per-connection names
@@ -110,8 +110,8 @@ func TestHandleIsPerUser(t *testing.T) {
 // SECURE: the handle does not reveal the user ID. It is keyed (another
 // secret gives another handle, so it cannot be recomputed from the ID
 // alone), it holds no encoding of the ID (no run of the ID's characters,
-// and it is not any base32 of it), and it is exactly the derivation ADR-0006
-// §3.6 fixes, which stage 2's table and meter depend on.
+// and it is not any base32 of it), and it is exactly the fixed derivation
+// the relay table and meter depend on.
 func TestHandleHidesTheUserID(t *testing.T) {
 	h := turn.Handle(secret, alice)
 	if len(h) != turn.HandleLen || !regexp.MustCompile(`^[a-z2-7]{16}$`).MatchString(h) {
@@ -139,7 +139,7 @@ func TestHandleHidesTheUserID(t *testing.T) {
 	mac.Write([]byte(alice))
 	want := strings.ToLower(base32.StdEncoding.EncodeToString(mac.Sum(nil)))[:16]
 	if h != want {
-		t.Fatalf("Handle = %q, want %q (ADR-0006 §3.6)", h, want)
+		t.Fatalf("Handle = %q, want %q", h, want)
 	}
 }
 
@@ -159,7 +159,7 @@ func TestNoSecretNoHandle(t *testing.T) {
 	}
 }
 
-// SECURE (ADR-0015 §8.4, O-11): the credentials of a connection through a
+// SECURE: the credentials of a connection through a
 // share carry the user's second handle, so coturn's user-quota counts them
 // apart from the user's own connections: a hostile shared app that holds
 // every credential it is given fills that pool only. The shared handle is
@@ -223,7 +223,7 @@ func TestSharedHandle(t *testing.T) {
 	}
 }
 
-// SECURE (PR #250 review S3-2): the per-user mint limit is per pool. A
+// SECURE: the per-user mint limit is per pool. A
 // shared app that makes its guest's runtime mint on cue (a frame that
 // reports failed, so auto falls back to relay) spends the guest's shared
 // mints only: with them all spent, the guest's own connections still get

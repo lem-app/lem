@@ -31,8 +31,7 @@ import (
 	"github.com/lem-app/lem/internal/engine/resources/resource"
 )
 
-// The fixtures are net.inet.tcp.pcblist_n buffers the ADR-0008 spike
-// recorded (run S3, branch spike/macos, scripts/spike/fixtures/), with
+// The fixtures are net.inet.tcp.pcblist_n buffers recorded on macOS, with
 // listeners on ports 47011-47016 of uid 502 (a second, non-admin user),
 // 0 (root) and 501 (the runner user):
 //
@@ -44,8 +43,7 @@ import (
 // listener on 127.0.0.1:8765 (uid 501), TIME_WAIT sockets on
 // 127.0.0.1:49201 (uid 501), and established connections. The 26.7.2
 // buffer also holds 13 items with xso_family 0 and uid 0, none LISTEN,
-// which the kernel appends from user-space flows. The SHA-256 values are
-// the ones ADR-0008 §6.6.1 records.
+// which the kernel appends from user-space flows.
 var pcblistFixtures = []struct {
 	name, sha256 string
 	items, tcp6  int
@@ -86,8 +84,7 @@ func itemAt(t *testing.T, b []byte, port uint16) int {
 }
 
 // XNU's inp_flags and its IN6P_IPV6_V6ONLY bit. The parser does not read
-// them: an AF_INET6 row is never trusted, bit or no bit (review of PR
-// #309, S1-1). The tests plant the bit to show it buys no trust, and the
+// them: an AF_INET6 row is never trusted, bit or no bit. The tests plant the bit to show it buys no trust, and the
 // live test reads it back from its own socket.
 const (
 	offInpFlags = 36
@@ -121,7 +118,7 @@ func rawItems(b []byte) []rawItem {
 	return out
 }
 
-// singleReading is the decision before review S2-pre's fix: one reading
+// singleReading is the decision without the second reading: one reading
 // of the table, every inp_vflag believed. Test-only, so that a test can
 // show the old rule allows a table the rule refuses.
 func singleReading(tb Tables, a netip.AddrPort) Listener {
@@ -129,10 +126,10 @@ func singleReading(tb Tables, a netip.AddrPort) Listener {
 	return l
 }
 
-// v6OnlyTrusted is the rule PR #309 first proposed: as FindListener, but a
+// v6OnlyTrusted is a rejected rule: as FindListener, but a
 // row of an AF_INET6 socket whose inp_flags have IN6P_IPV6_V6ONLY and
-// whose vflag reads 0x2 is trusted as v6-only and not widened. Review
-// S1-1 shows a foreign socket can carry the bit and still take IPv4.
+// whose vflag reads 0x2 is trusted as v6-only and not widened. A foreign
+// socket can carry the bit and still take IPv4.
 // Test-only; b is the buffer tb was parsed from.
 func v6OnlyTrusted(b []byte, tb Tables, a netip.AddrPort) Listener {
 	type key struct {
@@ -227,11 +224,11 @@ func TestPcblistFixtures(t *testing.T) {
 	}
 }
 
-// SECURE (ADR-0004 §4.2 on darwin, ADR-0008 §6.6): over the recorded
+// SECURE (darwin): over the recorded
 // tables, the guard's decision for the runner user (uid 501) refuses every
 // listener of another user or root, and admits only the runner's own.
 // Exact UIDs are asserted too, so an offset that reads another field (the
-// natural-alignment mistake of run S1 put so_last_pid where so_uid is)
+// natural-alignment mistake once put so_last_pid where so_uid is)
 // fails here, in both directions.
 func TestSECUREPcblistListenerOwner(t *testing.T) {
 	for _, f := range pcblistFixtures {
@@ -272,7 +269,7 @@ func TestSECUREPcblistListenerOwner(t *testing.T) {
 			t.Errorf("SECURE: %s: a TIME_WAIT of uid %d hid the wildcard listener of uid %d: %+v, %s", f.name, fixtureRunnerUID, fixtureForeignUID, l, r)
 		}
 
-		// N1: uid 502's 0.0.0.0:47013 (a tcp row, level 2) and another uid's
+		// Uid 502's 0.0.0.0:47013 (a tcp row, level 2) and another uid's
 		// dual-stack [::] on the same port (level 3): the item of [::]:47012
 		// is moved to 47013 and given uid 501. XNU may hand 127.0.0.1:47013
 		// to either, so the dial is refused for pin 502 as well as for 501.
@@ -291,7 +288,7 @@ func TestSECUREPcblistListenerOwner(t *testing.T) {
 			}
 		}
 
-		// S2-pre (review of PR #308): the same dual-stack item read as 0x2,
+		// The same dual-stack item read as 0x2,
 		// as XNU shows it while its owner's bind([::1]:0) waits for the
 		// table lock. It is still a socket without IPV6_V6ONLY, which takes
 		// IPv4 again once the bind fails, so the dial is still refused.
@@ -306,10 +303,9 @@ func TestSECUREPcblistListenerOwner(t *testing.T) {
 		}
 
 		// The item with IN6P_IPV6_V6ONLY set and read as 0x2: a true v6-only
-		// socket (review V1), or one a failed bind left holding vflag 0x3,
-		// which takes IPv4 (review of PR #309, S1-1). The table cannot tell
-		// the two apart, so the dial is refused: the cost ADR-0008 §15
-		// records.
+		// socket, or one a failed bind left holding vflag 0x3,
+		// which takes IPv4. The table cannot tell
+		// the two apart, so the dial is refused: the accepted cost.
 		le.PutUint32(m[ds+offInpFlags:], le.Uint32(m[ds+offInpFlags:])|in6pV6Only)
 		if mt, err = ParsePcblist(m); err != nil {
 			t.Fatalf("%s: %v", f.name, err)
@@ -377,14 +373,13 @@ func TestPcblistVflagFixed(t *testing.T) {
 	}
 }
 
-// SECURE (review of PR #308, S2-pre), over the recorded table: the
+// SECURE, over the recorded table: the
 // pinned user (uid 501) listens on a dual-stack [::]:47012 with
 // SO_REUSEPORT, joined by uid 502's dual-stack [::]:47012 (the fixture's
 // item), which its owner holds flipped for the read with a failing bind:
 // vflag 0x2 (bind([::1]:0)) or 0x1 (bind([::ffff:127.0.0.1]:0)). Every
 // dial is refused, and app.discover lists the port as foreign and sends
-// it no title request. The same holds for review of PR #309 S1-1's
-// poisoned socket: IN6P_IPV6_V6ONLY set, really vflag 0x3, read as 0x2,
+// it no title request. The same holds for a poisoned socket: IN6P_IPV6_V6ONLY set, really vflag 0x3, read as 0x2,
 // which the single reading and the trust of IPV6_V6ONLY both allow. Also
 // flipped: uid 502's 127.0.0.1:47011 made the AF_INET6 socket bound to
 // ::ffff:127.0.0.1 that it could be, read as 0x2, beside the pinned
@@ -412,7 +407,7 @@ func TestSECUREPcblistForeignVflagFlip(t *testing.T) {
 			{"0x3 (not flipped)", vflagIPv4 | vflagIPv6, false},
 			{"0x2 (bind([::1]:0))", vflagIPv6, false},
 			{"0x1 (bind([::ffff:127.0.0.1]:0))", vflagIPv4, false},
-			// Review of PR #309, S1-1: a socket with IPV6_V6ONLY that a
+			// A socket with IPV6_V6ONLY that a
 			// failed concurrent bind left holding vflag 0x3, so it takes
 			// IPv4, read as 0x2 during its owner's bind([::1]:0) loop.
 			{"0x2 with IPV6_V6ONLY (poisoned, really 0x3)", vflagIPv6, true},
@@ -481,7 +476,7 @@ func TestSECUREPcblistForeignVflagFlip(t *testing.T) {
 			}
 		}
 
-		// S1-1's wider shape: the poisoned [::]:47012 of uid 502 (IPV6_V6ONLY
+		// A wider shape: the poisoned [::]:47012 of uid 502 (IPV6_V6ONLY
 		// set, read as 0x2) beside uid 501's AF_INET6 socket on
 		// ::ffff:0.0.0.0:47012 (a tcp 0.0.0.0 row, vflag 0x1): if the
 		// owner's setsockopt won before the bind's IPv4 conflict check, XNU
@@ -527,7 +522,7 @@ func TestSECUREPcblistForeignVflagFlip(t *testing.T) {
 	}
 }
 
-// SECURE (ADR-0004 §4.2 on darwin): an item with inp_vflag 0 is a dead
+// SECURE (darwin): an item with inp_vflag 0 is a dead
 // PCB, one in_pcbdetach cleared and left for the garbage collector (a
 // macOS CI runner had one, and the whole table failed). XNU's lookups skip
 // it, so no connection reaches it. Between two good items it gives no

@@ -21,7 +21,8 @@ import (
 )
 
 // UnconditionalConsume replaces the atomic consume with an update that
-// matches the row whatever its state, for N-09's "index alone" run, and
+// matches the row whatever its state, for TestConcurrentConfirm's "index
+// alone" run, and
 // returns a function that restores it. Test only.
 func UnconditionalConsume() (restore func()) {
 	saved := consumeEnrollmentSQL
@@ -64,7 +65,7 @@ func MachineNoticesSQL() string { return machineNoticesSQL }
 func Migrate(ctx context.Context, db *sql.DB, steps []Migration) error {
 	m := make([]migration, len(steps))
 	for i, s := range steps {
-		m[i] = migration{version: s.Version, name: s.Name, sql: s.SQL}
+		m[i] = migration{version: s.Version, name: s.Name, sql: s.SQL, shipped: s.Shipped}
 	}
 	return migrate(ctx, db, m)
 }
@@ -74,13 +75,14 @@ type Migration struct {
 	Version int
 	Name    string
 	SQL     string
+	Shipped string
 }
 
 // Migrations returns the real history.
 func Migrations() []Migration {
 	out := make([]Migration, len(migrations))
 	for i, m := range migrations {
-		out[i] = Migration{Version: m.version, Name: m.name, SQL: m.sql}
+		out[i] = Migration{Version: m.version, Name: m.name, SQL: m.sql, Shipped: m.shipped}
 	}
 	return out
 }

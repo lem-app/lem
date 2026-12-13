@@ -47,7 +47,7 @@ func Random32() [32]byte {
 func Secret() string { return protocol.EncodeBase64URL(Random(32)) }
 
 // RandomID16 returns base64url of 16 random bytes, the 22-character grammar
-// of jti, cid and sid (ADR-0002 §8.1).
+// of jti, cid and sid.
 func RandomID16() string { return protocol.EncodeBase64URL(Random(16)) }
 
 // Hash is SHA-256 of s: what the store keeps for a secret it only compares.
@@ -65,8 +65,7 @@ const crockford = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 func ULID(now time.Time) string { return NewID("x", now)[2:] }
 
 // NewID returns prefix_ULID: 48 bits of milliseconds and 80 random bits in
-// canonical upper-case Crockford base32, the shape of ADR-0002's examples
-// (u_01J…, t_01J…, m_01J…).
+// canonical upper-case Crockford base32 (u_01J…, t_01J…, m_01J…).
 func NewID(prefix string, now time.Time) string {
 	var b [16]byte
 	binary.BigEndian.PutUint64(b[0:8], uint64(now.UnixMilli())<<16)

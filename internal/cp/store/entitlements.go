@@ -25,7 +25,7 @@ import (
 	"github.com/lem-app/lem/internal/cp/audit"
 )
 
-// The entitlements' tables (ADR-0011 §10.3, migration 13): users.plan and
+// The entitlements' tables (migration 13): users.plan and
 // entitlement_overrides. What a key means, and which values it takes, is
 // internal/cp/entitlements'; the store keeps rows.
 

@@ -175,7 +175,7 @@ func TestSignIn(t *testing.T) {
 	if st != http.StatusOK || me.User.Email != "alice@lem.test" || me.CPOrigin != top.CP {
 		t.Fatalf("/v1/me: %d %+v", st, me)
 	}
-	// ADR-0013 §7.1: app_sharing only with sharing on and the frames on
+	// app_sharing only with sharing on and the frames on
 	// another registrable domain than the dashboard (the harness's names
 	// are under unlisted TLDs, so a site is a name's last two labels). The
 	// samesite lane (sharing on, frames under u.lem.test) is where this
@@ -290,7 +290,7 @@ func TestTerminals(t *testing.T) {
 				// to tmux by the client process and is applied to the
 				// pane later, while what is typed goes straight to the
 				// server. A stty size typed at once may still print
-				// 24 80 (PR #216's runs): ask again, for up to 20 s.
+				// 24 80: ask again, for up to 20 s.
 				deadline := time.Now().Add(20 * time.Second)
 				for {
 					_ = term.Type("stty size\r")
@@ -560,10 +560,10 @@ func testBulk(t *testing.T, c *Conn, app, origin string) {
 		mb = 10
 	}
 	n := int64(mb << 20)
-	// ADR-0006 H4, recorded: one connection's throughput each way.
+	// Recorded: one connection's throughput each way.
 	rate := func(what string, start time.Time) {
 		d := time.Since(start)
-		t.Logf("MEASURE H4: %d MB %s over the %s path in %s (%.2f MB/s)", mb, what, path, d.Round(100*time.Millisecond), float64(n)/1e6/d.Seconds())
+		t.Logf("MEASURE: %d MB %s over the %s path in %s (%.2f MB/s)", mb, what, path, d.Round(100*time.Millisecond), float64(n)/1e6/d.Seconds())
 	}
 	start := time.Now()
 	ur, err := c.HTTP(app, "POST", "/upload?seed=7", map[string]string{"origin": origin, "content-type": "application/octet-stream"},
@@ -604,7 +604,7 @@ func mustJSON(v any) []byte { b, _ := json.Marshal(v); return b }
 
 // The app's own Origin is rewritten to the upstream's; a foreign Origin on
 // a POST or a WebSocket upgrade is refused by the engine before the app
-// sees it (ADR-0003 §6.2).
+// sees it.
 func TestForeignOriginIsRefusedByTheEngine(t *testing.T) {
 	setup(t)
 	sig := aliceFor(t).Signal()
@@ -656,7 +656,7 @@ func TestForeignOriginIsRefusedByTheEngine(t *testing.T) {
 	}
 }
 
-// ADR-0001 #4, re-expressed: a stream can reach only its route's fixed
+// A stream can reach only its route's fixed
 // upstream. Machine a's test app also listens on 127.0.0.1:8081 (another
 // loopback service a page must not choose), and the engines' resolver names
 // it upstream.test. Every way the old proxy took a target from the request
@@ -713,7 +713,7 @@ func TestProxyTargetCannotBeChosen(t *testing.T) {
 	}
 }
 
-// ADR-0001 #6 and ADR-0003 §7: app script holds its own connection (this
+// App script holds its own connection (this
 // probe acting as the frame's realm) and can use exactly that resource:
 // HTTP and WebSocket to its own app. It cannot open a terminal, another
 // app, another machine's resources or any fork stream type: each gets the
@@ -856,7 +856,7 @@ func TestSecondAccountGetsUniformNotFound(t *testing.T) {
 	}
 }
 
-// ADR-0001 #2, re-expressed: knowing a machine's ID is not enough to take
+// Knowing a machine's ID is not enough to take
 // its control channel. An unauthenticated client that answers the
 // challenge for machine a with a wrong signature is closed with 4001, and
 // machine a stays online with its connections. A control socket opened
@@ -936,9 +936,9 @@ func TestControlChannelCannotBeTakenOver(t *testing.T) {
 	}
 }
 
-// ADR-0001 #3, re-expressed: TURN credentials come only with an
+// TURN credentials come only with an
 // authorised connection and live at most the configured TTL (600 s here);
-// connection requests are rate limited. ADR-0006 §3.6, stage 1: the
+// connection requests are rate limited. The
 // username is <expiry>:<h>, with h the user's relay handle, the same for
 // every connection of the user (coturn's user-quota counts the user) and
 // not the user ID.
@@ -1054,8 +1054,8 @@ func TestSignOutClosesLiveTerminals(t *testing.T) {
 	}
 }
 
-// TestTURNExpiry is a measurement, not a gate (the open TURN question of
-// control-live review 2): with the control plane minting 1-minute
+// TestTURNExpiry is a measurement, not a gate (an open TURN question):
+// with the control plane minting 1-minute
 // credentials (E2E_CONTROL_CONFIG=control-ttl1m.json), does a relayed
 // terminal survive the credential's expiry on coturn? It types into the
 // terminal every 10 s for LEM_E2E_TURN_MEASURE minutes (long enough to
@@ -1134,7 +1134,7 @@ func TestZZEgress(t *testing.T) {
 	}
 	// Labels under the lane's suffix only (lemhost.test, or u.lem.test on the
 	// samesite lane): a and r frames, and for the browsers and the probe
-	// also t, own tabs' hosts (ADR-0014), which no engine ever looks up.
+	// also t, own tabs' hosts, which no engine ever looks up.
 	allow := func(kinds string) *regexp.Regexp {
 		return regexp.MustCompile(`^(app\.lem\.test|[` + kinds + `][a-z2-7]{20}\.` + regexp.QuoteMeta(top.Suffix) +
 			`|idp\.lem\.test|github\.lem\.test|turn\.test|evil\.test|upstream\.test)$`)

@@ -122,7 +122,7 @@ func blackholeUDP(t *testing.T) string {
 
 func relayPermit(c *protocol.ConnectionClaims) { c.Transport = protocol.TransportRelay }
 
-// ADR-0015 §7.7 (M-3): relay only, with a turn: URL over UDP and one over
+// Relay only, with a turn: URL over UDP and one over
 // TCP, the host allocates over UDP alone: one allocation, not one per URL,
 // so a relay-only user holds twice the panes under coturn's user-quota.
 func TestRelayOnlyAllocatesOverUDPAlone(t *testing.T) {
@@ -219,7 +219,7 @@ func TestAutoGathersOnEveryURL(t *testing.T) {
 	}
 }
 
-// SECURE (ADR-0015 §7.7 review S1, ADR-0011 P-06): the wait for a relay
+// SECURE: the wait for a relay
 // candidate over UDP never holds the engine's control channel. With UDP to
 // the relay dropped and several relay-only requests waiting out their 2 s,
 // a revoke still closes its connection at once, and another connection's
@@ -247,7 +247,7 @@ func TestRelayTierWaitDoesNotHoldTheControlChannel(t *testing.T) {
 	}
 }
 
-// Review S2: a revoke while the host waits for a relay candidate over UDP
+// A revoke while the host waits for a relay candidate over UDP
 // ends the connection there: no TCP or TLS allocation is made and no offer
 // leaves for the ended lease.
 func TestRelayTierWaitEndsWithTheLease(t *testing.T) {
@@ -352,12 +352,12 @@ func countingUDPTURN(t *testing.T) (addr string, allocs, ended *atomic.Int32) {
 	return udp.LocalAddr().String(), allocs, ended
 }
 
-// Review S2 (late allocations): the relay answers over UDP only after the
+// Late allocations: the relay answers over UDP only after the
 // wait, so the host falls back to TCP; the UDP allocation granted late on
 // the PeerConnection given up on is released (Refresh with lifetime 0), not
 // left to hold the user's quota until its lifetime ends. Both cases are
 // measured: the retired PeerConnection kept open for its grace, and closed
-// at once (before the review's fix).
+// at once.
 func TestRelayTierLateUDPAllocationIsReleased(t *testing.T) {
 	for _, c := range []struct {
 		name  string
@@ -388,7 +388,7 @@ func TestRelayTierLateUDPAllocationIsReleased(t *testing.T) {
 	}
 }
 
-// Review S2 (restart): a restart chooses its tier again. Started over UDP,
+// A restart chooses its tier again. Started over UDP,
 // the connection restarts after its network dropped UDP to the relay (no
 // answer to the STUN Binding over UDP); the restart gathers over TCP within
 // the one restart (one offer) and is established again, relayed.
@@ -435,7 +435,7 @@ func TestTurnHostPort(t *testing.T) {
 	}
 }
 
-// Review S2-4: the answer is read on the control loop while the offer is
+// The answer is read on the control loop while the offer is
 // sent from the connection's goroutine. An answer that comes back between
 // the offer's write and that goroutine running again is taken, at the
 // start and at a restart; an answer with no offer begun is still refused.

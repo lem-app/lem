@@ -130,7 +130,7 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatalf("permit claims %v", claims)
 	}
 	// TURN credentials: minted with this connection for its user's relay
-	// handle (ADR-0006 §3.6), coturn REST form, expiring at the configured
+	// handle, coturn REST form, expiring at the configured
 	// lifetime. This connection is auto: the host gets the STUN entries
 	// only (TestHostGetsRelayOnlyForRelayConnections).
 	var cred *wire.ICEServer
@@ -245,7 +245,7 @@ func TestOperationRelay(t *testing.T) {
 }
 
 // Cross-tenant connect and operate, and a resource not on the machine,
-// answer exactly like an unknown machine (N-16, N-25).
+// answer exactly like an unknown machine.
 func TestCrossTenantLive(t *testing.T) {
 	w := setup(t)
 	bob := w.h.NewBrowser()
@@ -266,7 +266,7 @@ func TestCrossTenantLive(t *testing.T) {
 	w.ctl.Quiet(300 * time.Millisecond) // nothing reached the host
 }
 
-// Routing (N-24): another session cannot open a cid; another machine
+// Routing: another session cannot open a cid; another machine
 // cannot answer for one.
 func TestRoutingIsPerSessionAndMachine(t *testing.T) {
 	w := setup(t)
@@ -296,8 +296,7 @@ func TestRoutingIsPerSessionAndMachine(t *testing.T) {
 	w.ctl.Quiet(200 * time.Millisecond)
 }
 
-// A browser socket closing ends its connections: no more lease.extend
-// (ADR-0002 §10, N-28).
+// A browser socket closing ends its connections: no more lease.extend.
 func TestSocketCloseEndsLeases(t *testing.T) {
 	w := setup(t)
 	sig := w.b.Signal()
@@ -313,7 +312,7 @@ func TestSocketCloseEndsLeases(t *testing.T) {
 	}
 }
 
-// Session expiry revokes like sign-out (ADR-0002 §10).
+// Session expiry revokes like sign-out.
 func TestSessionExpiryRevokes(t *testing.T) {
 	w := setup(t)
 	sig := w.b.Signal()
@@ -332,12 +331,12 @@ func TestSessionExpiryRevokes(t *testing.T) {
 }
 
 // The control plane's ceiling per resource (12 per 5 minutes): above the
-// dashboard's reconnect cap (N-30, 3 automatic reconnects), so that a few
+// dashboard's reconnect cap (3 automatic reconnects), so that a few
 // page reloads do not lock a user out of a terminal.
 func TestReconnectCap(t *testing.T) {
 	w := setup(t)
 	if live.ConnectsPerResource <= 1+3 {
-		t.Fatalf("the ceiling %d leaves no room above N-30's cap", live.ConnectsPerResource)
+		t.Fatalf("the ceiling %d leaves no room above the dashboard's reconnect cap", live.ConnectsPerResource)
 	}
 	for i := 0; i < live.ConnectsPerResource; i++ {
 		if r := w.b.Connections(w.m.ID, trm, "auto"); r.Status != http.StatusCreated {
@@ -432,7 +431,7 @@ func TestTURNOnlyInsideAuthorisedConnections(t *testing.T) {
 	}
 }
 
-// ADR-0006 §3.6: coturn's user-quota counts every allocation, so the host
+// Coturn's user-quota counts every allocation, so the host
 // gets TURN entries only for a relay-only connection. An auto connection
 // gives it the STUN entries alone (the browser's relay still reaches it);
 // a relay one, the browser's credential too.
@@ -523,7 +522,7 @@ func TestEngineRefusalIsUniformToTheBrowser(t *testing.T) {
 	}
 }
 
-// SECURE (ADR-0006 §3.6, stage 1), through POST /v1/connections: every
+// SECURE: through POST /v1/connections, every
 // connection of one user, on any of the user's machines, carries the same
 // relay handle, so coturn's user-quota counts the user; another user's
 // connections carry another handle, so one user's full quota leaves the
@@ -641,8 +640,8 @@ func TestEmptyFirstSnapshotIsStored(t *testing.T) {
 
 // Close must not return while a socket handler is still running: the
 // caller closes the database next, and a handler writes presence and audit
-// records on its way out. (First CI run, 2026-11-28: a handler wrote after
-// the database had closed and the test's directory could not be removed.)
+// records on its way out; a handler that wrote after the database had
+// closed left a directory the test could not remove.
 func TestCloseWaitsForEverySocketHandler(t *testing.T) {
 	w := setup(t)
 	w.b.Signal()                        // an authenticated browser socket

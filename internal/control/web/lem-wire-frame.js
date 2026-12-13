@@ -19,7 +19,6 @@
 export const FRAME_CONTRACT = Object.freeze({
   "channels": {
     "frame": {
-      "adr": "ADR-0003 §5, §9.4; ADR-0014 §3.2",
       "cap_note": "measured on the JSON text, where CR and LF take two bytes each: an SDP within its 64 KiB cap that is mostly line breaks can exceed the frame cap",
       "envelope": {
         "discriminator": "t",
@@ -33,7 +32,6 @@ export const FRAME_CONTRACT = Object.freeze({
       "max_bytes": 81920,
       "messages": {
         "answer": {
-          "adr": "ADR-0003 §5",
           "dir": "frame→D",
           "fields": {
             "cid": "id16",
@@ -42,31 +40,26 @@ export const FRAME_CONTRACT = Object.freeze({
           "when": "the frame's answer; D checks its fingerprint equals fp_b"
         },
         "bell": {
-          "adr": "ADR-0015 §6.7, §10",
           "dir": "frame→D",
           "fields": {},
           "when": "a terminal's: its program rang the bell (BEL), at most one a second. D takes it only from a terminal frame, at most 4 a second per frame: a mark on the terminal's tab while the terminal is not the one being looked at, and, with the user's own Notifications on and the page hidden, a notification in D's fixed words. It carries nothing and grants nothing"
         },
         "clear": {
-          "adr": "ADR-0003 §9.4",
           "dir": "D→clear page",
           "fields": {},
           "when": "sign-out cleanup; acted on only from window.parent === window.top with origin D"
         },
         "clear_failed": {
-          "adr": "ADR-0003 §9.4",
           "dir": "clear page→D",
           "fields": {},
           "when": "a deletion timed out or storage did not read back empty; D keeps the origin pending"
         },
         "cleared": {
-          "adr": "ADR-0003 §9.4",
           "dir": "clear page→D",
           "fields": {},
           "when": "the origin's storage was cleared: caches and IndexedDB read back empty"
         },
         "close": {
-          "adr": "ADR-0003 §5",
           "dir": "D→frame",
           "fields": {
             "cid": "id16",
@@ -84,7 +77,6 @@ export const FRAME_CONTRACT = Object.freeze({
           "when": "D ends the connection"
         },
         "content": {
-          "adr": "ADR-0003 §5; 0003-implementation-notes.md I",
           "dir": "frame→D",
           "fields": {
             "s": {
@@ -99,7 +91,6 @@ export const FRAME_CONTRACT = Object.freeze({
           "when": "an app's connection frame: whether its content frame has shown a document yet, sent when that changes. loading: the content frame is being made or its document is on its way; loaded: a document of the app has committed in it (parsed, not its load event, which waits for every image); failed: the label worker did not come up, or the content frame's navigation went past the worker twice. Display only, and carries nothing of the app's (no title, location or URL): D only shows a hint with a Reload the user may press, and never reloads, reconnects or counts anything on it, since app script shares the connection frame's realm and can forge it"
         },
         "copy": {
-          "adr": "ADR-0003 §9.1; ADR-0014 §9",
           "dir": "D→frame",
           "fields": {
             "allow": {
@@ -116,34 +107,29 @@ export const FRAME_CONTRACT = Object.freeze({
             "off",
             "paused"
           ],
-          "when": "a terminal's: this browser's decision for the machine changed (Allow in the dashboard's own chrome, or the machine's page); allow false also drops a write the frame holds. off true: program copy is Off for the machine, which the frame's next terminal SYN says (\"copy\":false); absent is not Off. The frame takes it only as it takes every D message (source window.parent, origin D). paused true: an own tab's Program copy switch is off (ADR-0014 §9): the frame writes and asks nothing, while allow and off still give the mode underneath, so the switch turned on again (paused absent) gives back exactly that mode and never more; absent is not paused"
+          "when": "a terminal's: this browser's decision for the machine changed (Allow in the dashboard's own chrome, or the machine's page); allow false also drops a write the frame holds. off true: program copy is Off for the machine, which the frame's next terminal SYN says (\"copy\":false); absent is not Off. The frame takes it only as it takes every D message (source window.parent, origin D). paused true: an own tab's Program copy switch is off: the frame writes and asks nothing, while allow and off still give the mode underneath, so the switch turned on again (paused absent) gives back exactly that mode and never more; absent is not paused"
         },
         "copy_ask": {
-          "adr": "ADR-0003 §9.1",
           "dir": "frame→D",
           "fields": {},
           "when": "a terminal's: a program tried to copy (OSC 52) right after the user's input there, and the machine is not allowed. It carries no text and grants nothing: D only shows its question in its own chrome"
         },
         "copy_supported": {
-          "adr": "ADR-0003 §7, §9.1",
           "dir": "frame→D",
           "fields": {},
           "when": "a terminal's: the engine said in its SYN reply that it carries program copies (\"copy\":true); D then shows the machine's program-copy setting. It carries nothing and grants nothing"
         },
         "focus": {
-          "adr": "ADR-0015 §6",
           "dir": "D→frame",
           "fields": {},
-          "when": "D gives the frame the keys (ADR-0015 §6: a press on the pane's cover, its Type in, a tab the user shows): the frame focuses itself (a terminal its grid, an app its content frame). It grants nothing and carries nothing; D marks the give before it sends, and a frame that takes the keys without one is struck. On Chromium and WebKit the keys D moves into a frame with its own iframe.focus() can be taken by a sibling frame with no change D can read (measured), so D does not move them itself"
+          "when": "D gives the frame the keys (a press on the pane's cover, its Type in, a tab the user shows): the frame focuses itself (a terminal its grid, an app its content frame). It grants nothing and carries nothing; D marks the give before it sends, and a frame that takes the keys without one is struck. On Chromium and WebKit the keys D moves into a frame with its own iframe.focus() can be taken by a sibling frame with no change D can read (measured), so D does not move them itself"
         },
         "focus_out": {
-          "adr": "ADR-0015 §6.4, §6.7",
           "dir": "frame→D",
           "fields": {},
           "when": "a terminal's: the user pressed the pane-mode chord (Ctrl+Shift+Space, a trusted keydown, taken before the view-mode branch and before xterm, so it reaches no program) while this frame had the keys and was armed; the frame cancels the key and sends this. It carries nothing. D takes it only from a terminal frame (an app frame's realm is app script's: dropped whatever it says), only while that frame's iframe is D's activeElement, document.hasFocus() is true and the frame holds the keys by D's own give, only in the Workspaces view with panes, at most 4 a second per frame (every one received counts); then D takes the keys into its own document and enters pane mode with that pane selected. A terminal frame can give away only its own keys, and no key typed in pane mode reaches any frame. It grants nothing"
         },
         "fp": {
-          "adr": "ADR-0003 §5",
           "dir": "frame→D",
           "fields": {
             "fp_b": "b64_32"
@@ -151,7 +137,6 @@ export const FRAME_CONTRACT = Object.freeze({
           "when": "answer to prepare; accepted only while D awaits it"
         },
         "ice": {
-          "adr": "ADR-0003 §5; ADR-0017 §2",
           "dir": "both",
           "fields": {
             "candidate": "candidate",
@@ -160,7 +145,6 @@ export const FRAME_CONTRACT = Object.freeze({
           "when": "trickled candidates; at most 100 per cid, counted again from each restart"
         },
         "init": {
-          "adr": "ADR-0003 §5, App. B; ADR-0014 §3.2",
           "dir": "D→frame",
           "fields": {
             "machine_id": "str16",
@@ -213,20 +197,18 @@ export const FRAME_CONTRACT = Object.freeze({
               ]
             }
           ],
-          "when": "once; the frame recomputes its host from these IDs and does nothing unless it matches. kind agrees with the resource_id prefix, and upstream is sent for an app only. scroll (a terminal's): whether the machine's engine takes touch scroll (terminal DAT tag 5) by its version, absent when the version cannot tell; it only chooses between sending scrolls and showing a note (ADR-0004 §4.1.3). copy (a terminal's): whether this browser allows programs on the machine to copy to its clipboard (OSC 52); absent is not allowed. copy_off (a terminal's): true when this browser has program copy Off for the machine, so the frame's terminal SYN says \"copy\":false and the engine starts no watch for it; absent is not Off (ADR-0003 §7, §9.1). path (an app's, ADR-0014 §3.2): the content frame's first path and query, sent by a tab's shell only after the user chose it; absent is /. It starts with / and not //, is printable ASCII without #, \\ or whitespace, at most 2048 bytes; a % is always %XX, never %2e, %2f or %5c; no . or .. segment; its first segment never begins __bb, __bi or __lem in any case, nor with a % that could spell one"
+          "when": "once; the frame recomputes its host from these IDs and does nothing unless it matches. kind agrees with the resource_id prefix, and upstream is sent for an app only. scroll (a terminal's): whether the machine's engine takes touch scroll (terminal DAT tag 5) by its version, absent when the version cannot tell; it only chooses between sending scrolls and showing a note. copy (a terminal's): whether this browser allows programs on the machine to copy to its clipboard (OSC 52); absent is not allowed. copy_off (a terminal's): true when this browser has program copy Off for the machine, so the frame's terminal SYN says \"copy\":false and the engine starts no watch for it; absent is not Off. path (an app's): the content frame's first path and query, sent by a tab's shell only after the user chose it; absent is /. It starts with / and not //, is printable ASCII without #, \\ or whitespace, at most 2048 bytes; a % is always %XX, never %2e, %2f or %5c; no . or .. segment; its first segment never begins __bb, __bi or __lem in any case, nor with a % that could spell one"
         },
         "keys": {
-          "adr": "ADR-0015 §6.6",
           "dir": "frame→D",
           "fields": {
             "has": {
               "type": "boolean"
             }
           },
-          "when": "a terminal's: its window took the keys (has true) or lost them (has false). On true D answers with focus only if this is the frame it gave the keys to, still shown and still holding them (a return to the browser window); a terminal sends nothing to its shell until a give or a press in it (ADR-0015 §6.6). On false D reads where the keys went at once. It grants nothing"
+          "when": "a terminal's: its window took the keys (has true) or lost them (has false). On true D answers with focus only if this is the frame it gave the keys to, still shown and still holding them (a return to the browser window); a terminal sends nothing to its shell until a give or a press in it. On false D reads where the keys went at once. It grants nothing"
         },
         "offer": {
-          "adr": "ADR-0003 §5; ADR-0010 §7.2",
           "dir": "D→frame",
           "fields": {
             "cid": "id16",
@@ -243,16 +225,14 @@ export const FRAME_CONTRACT = Object.freeze({
           "optional": [
             "mode"
           ],
-          "when": "only after D verified HP. mode (a terminal's): view when the connection's permit only views (connection.create.response's mode is view, a guest's Can view share, ADR-0010 §7.2); absent, the connection controls (the owner's, or a guest's control permit). With view the frame opens its terminal stream as a view stream for this connection: it draws at the size the engine gives (SYN reply, terminal tag 7), scaled to fit, and sends nothing but history requests (tag 6); no typing, paste, resize, scroll or program copy. Any other value is no offer; an app frame given mode makes no connection"
+          "when": "only after D verified HP. mode (a terminal's): view when the connection's permit only views (connection.create.response's mode is view, a guest's Can view share); absent, the connection controls (the owner's, or a guest's control permit). With view the frame opens its terminal stream as a view stream for this connection: it draws at the size the engine gives (SYN reply, terminal tag 7), scaled to fit, and sends nothing but history requests (tag 6); no typing, paste, resize, scroll or program copy. Any other value is no offer; an app frame given mode makes no connection"
         },
         "prepare": {
-          "adr": "ADR-0003 §5",
           "dir": "D→frame",
           "fields": {},
           "when": "D decided to connect; the frame makes a fresh certificate and reports fp"
         },
         "ready": {
-          "adr": "ADR-0003 §5",
           "dir": "frame→D",
           "fields": {
             "build": "build"
@@ -260,17 +240,15 @@ export const FRAME_CONTRACT = Object.freeze({
           "when": "the frame loaded; on a build mismatch D reloads it once"
         },
         "restart": {
-          "adr": "ADR-0017 §2, §4",
           "dir": "D→frame",
           "fields": {
             "cid": "id16",
             "ice_servers": "ice_servers",
             "sdp": "sdp"
           },
-          "when": "an ICE restart of the frame's open connection (ADR-0017): the host's new offer for cid, after D verified HP again and that its fp_H is the original offer's, with the fresh ice_servers of signaling connection.restarting. The frame takes it only for its own cid, with its session open and no restart of its own in flight, and only when the offer's fp_H (strict grammar) is the one of the offer it opened the connection with; anything else ends the connection. It keeps its certificate and its ICE transport policy (relay only stays relay only, and its candidate filter applies), takes the fresh servers, and answers with answer (fp_b unchanged) and ice, at most 100 candidates each way again. Then it answers the host's stream-0 session.ping once with session.pong"
+          "when": "an ICE restart of the frame's open connection: the host's new offer for cid, after D verified HP again and that its fp_H is the original offer's, with the fresh ice_servers of signaling connection.restarting. The frame takes it only for its own cid, with its session open and no restart of its own in flight, and only when the offer's fp_H (strict grammar) is the one of the offer it opened the connection with; anything else ends the connection. It keeps its certificate and its ICE transport policy (relay only stays relay only, and its candidate filter applies), takes the fresh servers, and answers with answer (fp_b unchanged) and ice, at most 100 candidates each way again. Then it answers the host's stream-0 session.ping once with session.pong"
         },
         "state": {
-          "adr": "ADR-0003 §5; path: 0003-implementation-notes.md; ADR-0017 §2",
           "dir": "frame→D",
           "fields": {
             "cid": "id16",
@@ -294,10 +272,9 @@ export const FRAME_CONTRACT = Object.freeze({
           "optional": [
             "path"
           ],
-          "when": "display only; never triggers a reconnect or a restart. path is the selected candidate pair's kind, sent with open (relay when either end of the pair is a relay candidate), and again with open when the connection's ICE is back after disconnected or a restart. disconnected: the open connection's ICE went disconnected; D shows that it is reconnecting and sends a signaling heartbeat, and asks for no restart on it (ADR-0017 §2: a hint only, which an app's script can forge)"
+          "when": "display only; never triggers a reconnect or a restart. path is the selected candidate pair's kind, sent with open (relay when either end of the pair is a relay candidate), and again with open when the connection's ICE is back after disconnected or a restart. disconnected: the open connection's ICE went disconnected; D shows that it is reconnecting and sends a signaling heartbeat, and asks for no restart on it (a hint only, which an app's script can forge)"
         },
         "status": {
-          "adr": "ADR-0015 §6.7, §10",
           "dir": "frame→D",
           "fields": {
             "s": {
@@ -315,7 +292,6 @@ export const FRAME_CONTRACT = Object.freeze({
           "when": "a terminal's: its program's state, from OSC 7501's root record (docs/protocol/terminal-status.md); none when there is none (cleared, or the terminal reset). Sent when it changes, at most 4 a second (the frame keeps the last). D takes it only from a terminal frame, at most 4 a second per frame, and shows its own fixed word for it on the terminal's tab; nothing of the program's text (msg, title, app) is carried. It grants nothing"
         },
         "stream_end": {
-          "adr": "ADR-0010 §16 item 19",
           "dir": "frame→D",
           "fields": {
             "cid": "id16",
@@ -330,7 +306,6 @@ export const FRAME_CONTRACT = Object.freeze({
           "when": "a terminal's view stream ended: refused, the engine reset it before its SYN reply (an engine from before sharing, a version-1 session, a permit that does not view); ended, the engine ended it after (a FIN or a reset: the view guard, the owner, the terminal gone). Sent once per stream. Display only, and carries none of the engine's words: what the engine printed is in the terminal"
         },
         "title": {
-          "adr": "ADR-0015 §6.7, §10",
           "dir": "frame→D",
           "fields": {
             "s": {
@@ -342,7 +317,6 @@ export const FRAME_CONTRACT = Object.freeze({
           "when": "a terminal's: the title its program set (OSC 0 or 2, as tmux passes it: its set-titles), for the terminal's tab, sent when it changes, at most 4 a second (the frame keeps the last). Display text from another machine: the frame drops every character the text format refuses and cuts it to 120 bytes; D takes it only from a terminal frame, at most 4 a second per frame (the newest kept), cleans it again for its chrome, and shows it on a tab (or, with panes, a pane's header) of the user's own machine only, never a shared one: last, after its own label, the machine's name and its marks, in a style of its own, giving way before either loses a character (docs/protocol/terminal-status.md, accepted 2026-12-10). Empty: no title. It grants nothing"
         },
         "view_size": {
-          "adr": "ADR-0010 §16 item 19",
           "dir": "frame→D",
           "fields": {
             "cid": "id16",
@@ -357,11 +331,11 @@ export const FRAME_CONTRACT = Object.freeze({
               "type": "integer"
             }
           },
-          "when": "a terminal's view stream (offer mode view): the size the frame draws the owner's window at, sent on the view SYN reply and on each terminal tag 7 (ADR-0010 §16 item 18). Display only: D may say the view is sized to the owner's window. Numbers only, each 2..1000; the frame sends none for a size outside them"
+          "when": "a terminal's view stream (offer mode view): the size the frame draws the owner's window at, sent on the view SYN reply and on each terminal tag 7. Display only: D may say the view is sized to the owner's window. Numbers only, each 2..1000; the frame sends none for a size outside them"
         }
       },
       "title": "Dashboard (D) ↔ resource frame postMessage",
-      "transport": "window.postMessage with an exact targetOrigin; the receiver checks event.source and event.origin, and refuses unexpected ports. A frame's parent is D or, where own tabs are on, its own tab shell: the frame's own label with its prefix swapped to t (t\u003cown core\u003e.\u003csuffix\u003e, on https, at the configured port), computed from its own host (ADR-0014 §3.2), and only the top window: before init the frame posts ready to each admitted origin with that exact targetOrigin; from the accepted init on it takes messages from, and posts only to, the origin init came from (the clear page: the origin its clear came from)"
+      "transport": "window.postMessage with an exact targetOrigin; the receiver checks event.source and event.origin, and refuses unexpected ports. A frame's parent is D or, where own tabs are on, its own tab shell: the frame's own label with its prefix swapped to t (t\u003cown core\u003e.\u003csuffix\u003e, on https, at the configured port), computed from its own host, and only the top window: before init the frame posts ready to each admitted origin with that exact targetOrigin; from the accepted init on it takes messages from, and posts only to, the origin init came from (the clear page: the origin its clear came from)"
     }
   },
   "max_depth": 4,
@@ -420,7 +394,7 @@ export const FRAME_CONTRACT = Object.freeze({
       "type": "object"
     },
     "ice_servers": {
-      "doc": "TURN credentials reach the resource frame, whose origin app script shares (ADR-0003 §7), so the CP mints them per connection and short-lived (ADR-0001)",
+      "doc": "TURN credentials reach the resource frame, whose origin app script shares, so the CP mints them per connection and short-lived",
       "items": "ice_server",
       "max_items": 8,
       "type": "array"
@@ -442,7 +416,7 @@ export const FRAME_CONTRACT = Object.freeze({
       "type": "string"
     },
     "str16": {
-      "doc": "1-255 printable ASCII, the ADR-0002 §5 str16 grammar (machine, user, tenant, enrollment IDs, kid, opk)",
+      "doc": "1-255 printable ASCII, the str16 grammar (machine, user, tenant, enrollment IDs, kid, opk)",
       "pattern": "^[\\x21-\\x7e]{1,255}$",
       "type": "string"
     },

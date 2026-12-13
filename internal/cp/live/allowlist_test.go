@@ -23,12 +23,12 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// R-2 (ADR-0006 §7.2): `lem-control admin disallow`, run beside the server
+// `lem-control admin disallow`, run beside the server
 // in another process (it cannot reach the hub), makes the user's next
 // request unauthenticated and ends their connections at the next lease
 // check (LeaseExtend: 120 s in production, shortened here), with a
 // policy.revoke to the host.
-func TestR2DisallowEndsConnections(t *testing.T) {
+func TestDisallowEndsConnections(t *testing.T) {
 	w := setup(t)
 	sig := w.b.Signal()
 	cr := establish(t, w, sig)

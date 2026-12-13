@@ -23,13 +23,13 @@ import (
 )
 
 // version and commit are set by the release build with
-// -ldflags "-X main.version=V -X main.commit=SHA" (ADR-0005 §4.3).
+// -ldflags "-X main.version=V -X main.commit=SHA".
 var (
 	version = "dev"
 	commit  = "unknown"
 )
 
-// printVersion handles `lem-control version` (ADR-0005 §4.2): it reports
+// printVersion handles `lem-control version`: it reports
 // whether args asked for it, and if so prints the version and commit.
 func printVersion(args []string, w io.Writer) bool {
 	if len(args) != 1 || args[0] != "version" {

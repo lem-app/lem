@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# The lem-control image BUILT FROM SOURCE: the documented fallback (ADR-0006
-# R-1). The production path is deploy/control/Dockerfile.release, the signed
+# The lem-control image BUILT FROM SOURCE: the documented fallback. The
+# production path is deploy/control/Dockerfile.release, the signed
 # release's own tarball, verified (`lem-build-image --release`); this one
 # is not the signed artifact. The same layout: the binary, the
-# dashboard build, the admin pages' build (ADR-0012) and the
+# dashboard build, the admin pages' build and the
 # resource-frame runtime, as an unprivileged user,
 # with no configuration, no key and no secret. The configuration, the
 # secrets and the data directory are mounted at run time
@@ -54,7 +54,7 @@ COPY internal/protocol/wire/schema.json ./internal/protocol/wire/schema.json
 COPY protocol ./protocol
 COPY web/dashboard ./web/dashboard
 WORKDIR /src/web/dashboard
-# The dashboard (dist/), then the admin pages (dist-admin/, ADR-0012 §4): two
+# The dashboard (dist/), then the admin pages (dist-admin/): two
 # builds, two directories; the public origin never serves the second.
 RUN pnpm exec vite build && pnpm exec vite build --config vite.admin.config.ts
 

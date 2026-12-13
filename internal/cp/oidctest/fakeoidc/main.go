@@ -14,7 +14,7 @@
 // Public License for more details.
 
 // Command fakeoidc runs the oidctest provider for the end-to-end harness
-// (e2e/fakeoidc), or with FAKE_KIND=github the fake GitHub (ADR-0007).
+// (e2e/fakeoidc), or with FAKE_KIND=github the fake GitHub.
 // Tests only: anyone who can reach it signs in as any configured user. It
 // speaks plain HTTP; the harness's TLS terminator fronts it at the issuer
 // URL.

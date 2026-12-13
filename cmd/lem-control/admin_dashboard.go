@@ -55,7 +55,7 @@ func (h hubLive) Relay() adminweb.RelayState {
 }
 
 // startAdmin serves the admin dashboard on its socket when the
-// configuration enables it (ADR-0012), and returns its shutdown. It never
+// configuration enables it, and returns its shutdown. It never
 // stops the server: a dashboard that cannot start (its directory's mode, a
 // file at the socket's path that is not a socket, an unreadable database)
 // is logged as an error and left off, and the public service runs on.
@@ -93,8 +93,7 @@ func openAdmin(ctx context.Context, core *server.Core, started time.Time) (func(
 		reader.Close()
 		return nil, err
 	}
-	// A new access token at each start, beside the socket (ADR-0012
-	// §2.3); never logged.
+	// A new access token at each start, beside the socket; never logged.
 	token, err := adminweb.WriteToken(filepath.Dir(cfg.Admin.Socket))
 	if err != nil {
 		reader.Close()

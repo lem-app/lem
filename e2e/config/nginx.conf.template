@@ -37,7 +37,7 @@ server {
     client_max_body_size 1m;
     large_client_header_buffers 8 64k;
 
-    # The relay meter's reports (ADR-0006 Appendix C.5): from the TURN
+    # The relay meter's reports: from the TURN
     # address only (the meter shares coturn's network namespace), as the
     # deployment's nginx allows them.
     location = /v1/relay/report {

@@ -30,7 +30,7 @@ import (
 
 // terminalHistorian is a TerminalStream that can read its terminal's
 // history (resources.TerminalStream does, through the tmux provider):
-// tag 6, the frame's history view (ADR-0004 §4.1.3, notes S).
+// tag 6, the frame's history view.
 type terminalHistorian interface {
 	HasHistory() bool
 	History(ctx context.Context) (text []byte, alt, cut bool, err error)
@@ -58,12 +58,12 @@ var (
 	// historyEngine is the engine's next capture turn.
 	historyEngine captureTurn
 
-	// Guests' streams (a lease through a share, ADR-0010 §7.1) have their
+	// Guests' streams (a lease through a share) have their
 	// own, smaller pool, apart from the owner's: one capture at a time
 	// across every guest, one each guestHistoryEngineGap, and
 	// guestHistoryBudget bytes held in all, so that guests can neither
-	// queue the owner's history nor take its memory (review finding 8,
-	// #190). Each guest stream keeps historyGap and historyMaxLines.
+	// queue the owner's history nor take its memory. Each guest stream keeps
+	// historyGap and historyMaxLines.
 	guestHistorySlots     = make(chan struct{}, 1)
 	guestHistoryBudget    = int64(16 << 20)
 	guestHistoryHeld      atomic.Int64

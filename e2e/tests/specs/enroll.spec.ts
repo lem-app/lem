@@ -78,6 +78,6 @@ test('the machines enrol: approved on the dashboard showing name and key fingerp
   for (const m of [MACHINES.a, MACHINES.b, MACHINES.c]) await expect(list.getByRole('listitem').filter({ hasText: m })).toContainText('online');
   appendFileSync('/logs/enrolled', `${Date.now()}\n`);
   // This session approves again in the revoke phase, by then past the
-  // 10-minute re-authentication window (ADR-0007 §3.3).
+  // 10-minute re-authentication window.
   await page.context().storageState({ path: ENROLL_SESSION });
 });

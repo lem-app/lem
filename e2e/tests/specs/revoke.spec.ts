@@ -13,13 +13,13 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Removing a machine (ADR-0002 §10, §11), the run's last phase: the owner
+// Removing a machine, the run's last phase: the owner
 // removes machine b from its page while a terminal on it is open. The
 // terminal closes within seconds, the engine stops with the re-enrol
 // message and exit status 3, which lem-engine.service does not restart, and
 // the same host enrols again only as a new machine. A second page's terminal
-// on the machine is in a signaling blip when the machine is removed (D-1:
-// the blip keeps it); it closes within seconds too, ended by its host.
+// on the machine is in a signaling blip when the machine is removed (the
+// blip keeps it); it closes within seconds too, ended by its host.
 
 import { test, expect, SECURE } from '../lib/fixtures.ts';
 import {
@@ -58,17 +58,17 @@ test('the owner removes a machine with a live terminal; the host stops, and enro
     await expect(confirm).toContainText(MACHINES.b);
     await confirm.getByRole('button', { name: `Remove ${MACHINES.b}` }).click();
   };
-  // A live session suffices (ADR-0007 §3.3): no re-authentication first.
+  // A live session suffices: no re-authentication first.
   const start = Date.now();
   await removeIt();
   await expect(mpage).toHaveURL(`${D}/machines`);
-  // ADR-0002 §10: healthy, seconds.
+  // Healthy, seconds.
   await expect(tab(page, t), `${SECURE} the terminal outlived the removal`).not.toHaveAttribute('data-status', 'open', { timeout: 10_000 });
   console.log(`terminal closed ${Date.now() - start} ms after the removal`);
   // The page in a blip hears nothing from the CP. The engine's exit (4010)
   // ends its connection first, about 300 ms after the removal, so this
   // guards the host, not the dashboard's own check of the machine list
-  // (which the vitest [secure] test guards; ADR-0002 notes N.12).
+  // (which the vitest [secure] test guards).
   await expect(tab(blip, t2), `${SECURE} the terminal in a signaling blip outlived the removal`).not.toHaveAttribute('data-status', 'open', {
     timeout: 20_000,
   });
@@ -86,7 +86,7 @@ test('the owner removes a machine with a live terminal; the host stops, and enro
   expect(log('b-engine.log').slice(engineLog).match(/starting \/usr\/local\/bin\/lem engine run/g) ?? [], `${SECURE} the engine was restarted`).toEqual([]);
   const listed = (await machines(page)).find((m) => m.machine_id === old);
   expect(listed?.status).toBe('revoked');
-  // B-02 (ADR-0007 §3.4): the machine banner, dismissed, stays dismissed
+  // The machine banner, dismissed, stays dismissed
   // across a reload (the CP holds it); the machine added below brings it
   // back.
   await mpage.goto(D);
@@ -109,7 +109,7 @@ test('the owner removes a machine with a live terminal; the host stops, and enro
   await expect.poll(() => CODE.exec(log('b-enroll.log'))?.[1] ?? before, { timeout: 60_000 }).not.toBe(before);
   const code = CODE.exec(log('b-enroll.log'))?.[1] ?? '';
 
-  // The approval, through the enroll phase's session (ADR-0007 §3.3): its
+  // The approval, through the enroll phase's session: its
   // last callback is older than the window by now (e2e/config/control.json
   // shortens it to 1 minute; polled, with a deadline),
   // so the CP refuses until a re-authentication round trip, which rotates
@@ -152,9 +152,9 @@ test('the owner removes a machine with a live terminal; the host stops, and enro
   const now = (await machines(page)).find((m) => m.alias === MACHINES.b && m.status === 'active');
   expect(now?.machine_id, 'a new machine, not the removed one').not.toBe(old);
 
-  // B-01 (ADR-0007 §3.4): another live session of the owner, this spec's
+  // Another live session of the owner, this spec's
   // own, shows the banner for the machine just added, with the network the
-  // approval came from (this lane's /24). B-02: though the banner was
+  // approval came from (this lane's /24). Though the banner was
   // dismissed above, the machine added since brings it back, alone.
   const notices = (await me(page)).notices ?? [];
   expect(notices.map((n) => n.machine_id), `${SECURE} the machine added after the banner was dismissed has no notice`).toEqual([now?.machine_id]);

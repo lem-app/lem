@@ -25,7 +25,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// DarwinHost is Host on macOS (ADR-0008 §6.1), read only: the mounts from
+// DarwinHost is Host on macOS, read only: the mounts from
 // getfsstat(2), a process's executable from the kern.procargs2 sysctl.
 // macOS has no cgroups and no os-release: SelfCgroup and OSRelease are
 // empty, and the installer asks neither on darwin.
@@ -59,7 +59,7 @@ var _ Ancestry = DarwinHost{}
 const maxAncestors = 64
 
 // Ancestors walks kern.proc.pid's e_ppid from this process up to launchd:
-// the parent first, PID 1 not included (Ancestry, ADR-0008 §6.1).
+// the parent first, PID 1 not included (Ancestry).
 func (DarwinHost) Ancestors() ([]int, error) {
 	var out []int
 	pid := os.Getpid()
@@ -89,8 +89,7 @@ const noDev = -1
 // shell leads its session, which has the pane's terminal. The descriptor
 // check keeps out a terminal-less session leader whose output is a pipe
 // into something the bootout ends (a tmux job's run-shell, say): it would
-// survive the signals and die of SIGPIPE at its next write (review
-// macos-phase2-1, N1).
+// survive the signals and die of SIGPIPE at its next write.
 func (DarwinHost) Detached() bool {
 	pid := os.Getpid()
 	sid, err := unix.Getsid(0)
@@ -113,7 +112,7 @@ func (DarwinHost) Detached() bool {
 // Exe is the path pid was executed as (kern.procargs2), with symlinks in
 // it resolved now, as /proc/<pid>/exe reads on Linux. launchd reports the
 // path it was given unresolved, so this is the version a job runs only
-// because the LaunchAgent names V/lem itself, never current/lem (§6.2): a
+// because the LaunchAgent names V/lem itself, never current/lem: a
 // link that moved since the exec would otherwise name the new version.
 // Another user's process gives EINVAL.
 func (DarwinHost) Exe(pid int) (string, error) {

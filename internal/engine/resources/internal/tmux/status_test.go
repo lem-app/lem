@@ -53,7 +53,7 @@ func (l *lockedBuffer) String() string {
 	return l.b.String()
 }
 
-// Terminal status (ADR-0015 §10; term.js, Status): units/tmux.conf's
+// Terminal status (term.js, Status): units/tmux.conf's
 // set-titles passes the title a program set (OSC 2) to every attach client
 // as its window title, control and view alike, and its set-titles-string
 // sends no title before one (tmux names a pane after the host, which is no
@@ -236,7 +236,7 @@ func TestStatusOptionsSetLive(t *testing.T) {
 	if !strings.Contains(features, "terminal-features[0]") {
 		t.Fatalf("terminal-features lost its own entries: %q", features)
 	}
-	// OSC 52 stays off whatever else changed (ADR-0003 §7).
+	// OSC 52 stays off whatever else changed.
 	if got := s.Must(t, "show-options", "-s", "-v", "set-clipboard"); got != "off" {
 		t.Fatalf("set-clipboard %q", got)
 	}

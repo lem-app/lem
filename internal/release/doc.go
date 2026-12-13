@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Package release verifies a Lem release (ADR-0005 §5): the minisign
+// Package release verifies a Lem release: the minisign
 // signature over the manifest lem-release.txt against a key set compiled
 // into the binary, the manifest's v2 grammar, and the engine tarball, which
 // is copied into a staging directory while it is hashed and read only from
@@ -32,7 +32,6 @@
 //     no links, devices, absolute paths or "..", modes within 0755, at most
 //     128 MiB in all, and a lem binary for this architecture.
 //
-// What is a cross-version contract (§8.1) is frozen here: the manifest
-// grammar v2 with its open set of format kinds, and the allowlist
-// patterns. Changing either is an ADR change.
+// What older binaries read is frozen here: the manifest grammar v2 with its
+// open set of format kinds, and the allowlist patterns.
 package release

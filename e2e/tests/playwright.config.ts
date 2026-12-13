@@ -25,8 +25,8 @@ import { defineConfig, devices } from '@playwright/test';
 // chromiumSwitches.ts, playwright#32230), which Chrome has enabled since
 // 115, so a cross-site frame's storage would not be partitioned at all and
 // the frames' cross-site layout (the Workspace's frames under the
-// dashboard, a tab's under its own t host) would not be what browsers do
-// (docs/adr/0014-measurements.md, "Elsewhere"). Chromium keeps the last
+// dashboard, a tab's under its own t host) would not be what browsers do.
+// Chromium keeps the last
 // --disable-features it is given, so this repeats Playwright 1.65's list
 // without that one feature, and enables it (as measure/playwright.config.ts
 // in web/tests-runtime). Plus: host candidates as addresses, not mDNS
@@ -89,7 +89,7 @@ export default defineConfig({
     {
       name: 'chromium',
       // mobile: touch is driven through CDP, so Chromium only. admin: the
-      // operator's dashboard (ADR-0012), one browser's look is enough.
+      // operator's dashboard, one browser's look is enough.
       testMatch: /(baseline|hostile|signout|signin|signup|long|restart|relay|nat|workspace|mobile|admin|sharing|sharing-apps|frame-site|own-tabs)\.spec\.ts$/,
       use: { ...devices['Desktop Chrome'], launchOptions: { args: chromiumArgs } },
     },
@@ -114,11 +114,11 @@ export default defineConfig({
     // still work, the residuals are as stated), and the storage and framing
     // (hostile) and sign-out clearing (signout) suites, whose storage paths
     // differ by layout; and sharing-apps, for its gate (no app is shared
-    // there, ADR-0013 §7.1).
+    // there).
     { name: 'samesite', testMatch: /(frame-site|hostile|signout|sharing-apps|own-tabs)\.spec\.ts$/, use: { ...devices['Desktop Chrome'], launchOptions: { args: chromiumArgs } } },
     { name: 'revoke', testMatch: /revoke\.spec\.ts$/, use: { ...devices['Desktop Chrome'], launchOptions: { args: chromiumArgs } } },
     // The cut lane (scripts/e2e.sh): machine c's media path cut at its
-    // router, and the ICE restart that brings it back (ADR-0017), on a
+    // router, and the ICE restart that brings it back, on a
     // topology of its own, so that its relay allocations never meet the
     // relay specs' accounting.
     { name: 'cut', testMatch: /(^|\/)cut\.spec\.ts$/, use: { ...devices['Desktop Chrome'], launchOptions: { args: chromiumArgs } } },

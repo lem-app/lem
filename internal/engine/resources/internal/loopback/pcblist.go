@@ -21,8 +21,7 @@ import (
 	"net/netip"
 )
 
-// The macOS listener table: the net.inet.tcp.pcblist_n sysctl (ADR-0008
-// §6.6.1). This file is the parser, built on every platform so the Linux
+// The macOS listener table: the net.inet.tcp.pcblist_n sysctl. This file is the parser, built on every platform so the Linux
 // lanes test it against buffers recorded on macOS 15.8.2 and 26.7.2
 // (testdata/); only the sysctl read is darwin-only (tables_darwin.go).
 //
@@ -116,7 +115,7 @@ func knownKind(k uint32) bool {
 // clears it only at detach. An AF_INET6 socket's vflag is not trusted,
 // with or without IPV6_V6ONLY: its owner can flip it for the length of the
 // read with a failing bind(), or leave it at odds with IPV6_V6ONLY for
-// good (ADR-0008 §15, "a foreign socket's inp_vflag"), so FindListener
+// good, so FindListener
 // reads every such row in both families.
 //
 // It fails, and the whole table with it, on: a header whose xig_len is not

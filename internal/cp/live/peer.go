@@ -43,7 +43,7 @@ var (
 
 // peer is one WebSocket speaking one wire channel. Sends are queued and
 // never block the caller: a peer whose queue is full is closed, so a slow
-// or stuck socket cannot stall the hub (review 2, I6).
+// or stuck socket cannot stall the hub.
 type peer struct {
 	ws      *websocket.Conn
 	channel string
@@ -57,8 +57,8 @@ type peer struct {
 	// echoes it counts.
 	nonce atomic.Pointer[string]
 	// keepalive lets the other end's pings push the read deadline back.
-	// It is off for the engine until hello_ack (review control-live 1, S2:
-	// pings must not hold an unauthenticated socket open). Only the
+	// It is off for the engine until hello_ack: pings must not
+	// hold an unauthenticated socket open. Only the
 	// reading goroutine touches it.
 	keepalive bool
 	// A close that came before attach, which attach carries out (wmu).

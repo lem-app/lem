@@ -30,7 +30,7 @@ import (
 	"github.com/lem-app/lem/internal/protocol"
 )
 
-// SECURE (ADR-0010 §16 item 5, with #189's input gate): a guest's input,
+// SECURE: a guest's input,
 // a typist's or a viewer's, never opens the terminal's program-copy watch,
 // and no guest attachment is handed a copy. The owner's attachment takes
 // copies, so the watch runs; after a quiet spell longer than its window,
@@ -73,7 +73,7 @@ func TestGuestInputOpensNoCopyGate(t *testing.T) {
 	}
 	// The SYN reply's "copy" (CarriesCopies): true for the owner, whose
 	// attachment the engine can carry copies to; false for a guest's, which
-	// never carries them (#193's harness).
+	// never carries them.
 	if !own.CarriesCopies() || typ.CarriesCopies() || view.CarriesCopies() {
 		t.Errorf("copy in the SYN reply: owner %v, typist %v, viewer %v; want true, false, false", own.CarriesCopies(), typ.CarriesCopies(), view.CarriesCopies())
 	}
@@ -107,7 +107,7 @@ func TestGuestInputOpensNoCopyGate(t *testing.T) {
 	if out.has(osc("after the viewer")) || vout.has(osc("after the viewer")) || copied(a) != 0 {
 		t.Fatalf("SECURE: a viewer's input opened the copy watch (%d copies)", copied(a))
 	}
-	// With the typist gone (G1: no copies while one is attached), the
+	// With the typist gone (no copies while one is attached), the
 	// owner's copy reaches the owner, and no guest.
 	_ = typ.Close()
 	waitRunning(t, e, a) // started again, it reads from the owner's next input
@@ -123,7 +123,7 @@ func TestGuestInputOpensNoCopyGate(t *testing.T) {
 	}
 }
 
-// SECURE (G1, second review of #190; ADR-0010 §7.3): while a guest who
+// SECURE: while a guest who
 // can type is attached, the terminal has no program-copy watch, so even a
 // copy made around the owner's own input reaches no one; the first typist
 // says so once in the join line; the watch comes back as the last typist
@@ -270,7 +270,7 @@ func TestTypistReturnKeepsCopyPause(t *testing.T) {
 	waitClients(t, e, a, 1, 3*time.Second)
 	waitRunning(t, e, a) // copyResumeDelay after the typist left
 	// Started again by the delay, not by an attachment's arrival: no pipe
-	// until the owner's next input (L3).
+	// until the owner's next input.
 	time.Sleep(300 * time.Millisecond)
 	if n := e.srv.Pipes(t, "lem-"+a); n != 0 {
 		t.Fatalf("SECURE: the watch started again after copyResumeDelay opened %d pipes with no input", n)
@@ -283,7 +283,7 @@ func TestTypistReturnKeepsCopyPause(t *testing.T) {
 	}
 }
 
-// Review of #190, low (c): a guest's display name cannot pass for the join
+// A guest's display name cannot pass for the join
 // line's own text. It is quoted, and loses any quote of its own, so a
 // name such as `Bob left, Carol joined (can type)` reads as one name.
 func TestJoinLineNameQuoted(t *testing.T) {
@@ -327,13 +327,13 @@ func TestJoinLineNameQuoted(t *testing.T) {
 	}
 }
 
-// The premise of TestS06ViewerAloneKeepsWindowSize, planted (the
+// The premise of TestViewerAloneKeepsWindowSize, planted (the
 // viewAtSYNSize hook removes its control): on this tmux, a viewer alone
 // (the owner gone) that
 // opens at its SYN's size does resize the window, ignore-size
 // notwithstanding. Without this, that test could pass on a tmux where the
 // control does nothing.
-func TestS06ViewAtSYNSizePlanted(t *testing.T) {
+func TestViewAtSYNSizePlanted(t *testing.T) {
 	e := newEnv(t)
 	e.m.hooks.viewAtSYNSize = true
 	a := e.createTerminal("a")
@@ -371,7 +371,7 @@ func TestS06ViewAtSYNSizePlanted(t *testing.T) {
 	}
 }
 
-// SECURE (ADR-0010 §16 item 17, real tmux): a binding a read-only client
+// SECURE (real tmux): a binding a read-only client
 // could run, added while a viewer is attached (the owner sourcing a
 // tmux.conf with a plugin's top-level switch-client), ends every view
 // attachment within the guard's period, the frame shown why; the owner's

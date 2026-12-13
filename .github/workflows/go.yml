@@ -76,12 +76,16 @@ jobs:
         run: ./scripts/harness-test.sh
 
   # The tmux provider and the engine's terminal and sharing tests on tmux
-  # 3.8, built from its pinned release tarball (docker/go.Dockerfile TMUX):
+  # 3.8a, built from its pinned release tarball (docker/go.Dockerfile TMUX):
   # the image above has Debian's 3.3a, whose read-only clients cannot use
   # copy mode, so only here do the view guard's copy-mode rewraps and
-  # refusals (ADR-0010 §16 item 7) run against a real server that needs
+  # refusals run against a real server that needs
   # them.
   go-tmux:
+    # The name stays "go (tmux 3.8)" for every 3.8 patch release: the
+    # full-tier rule finds the job by it (scripts/ci-full-green.sh,
+    # scripts/ci-reuse.sh and the staging host's deploy/bin/lem-green), so a
+    # new name would have to change all of them at once.
     name: go (tmux 3.8)
     needs: reuse
     if: ${{ !cancelled() && needs.reuse.outputs.proven != 'true' }}
@@ -91,8 +95,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: tmux provider and sharing tests on tmux 3.8 (scripts/go-test.sh)
-        run: LEM_GO_TEST_TMUX=3.8 ./scripts/go-test.sh
+      - name: tmux provider and sharing tests on tmux 3.8a (scripts/go-test.sh)
+        run: LEM_GO_TEST_TMUX=3.8a ./scripts/go-test.sh
 
   # The oldest tmux supported (Ubuntu 22.04's), beside the newest above.
   go-tmux-32a:

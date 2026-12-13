@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# The purpose-built image of ADR-0005 §11.1 and §11.5: a distribution of
+# The installer tests' purpose-built image: a distribution of
 # the floor (Debian 12, Ubuntu 22.04, AlmaLinux 9: BASE) with systemd as
 # PID 1, a real user manager and logind, in which `install.sh`, `lem
 # install`, `lem update` and `lem uninstall` run for real against TEST
@@ -70,7 +70,7 @@ RUN set -e; \
     # the distribution's: a real AlmaLinux 9 host runs it).
     systemctl unmask systemd-logind.service >/dev/null 2>&1 || true; \
     test ! -L /etc/systemd/system/systemd-logind.service; \
-    # The marker the entry point's guard requires (ADR-0005 §11.1), root-owned.
+    # The marker the entry point's guard requires, root-owned.
     printf 'Lem installer test image (%s). Installer runs only here.\n' "$BASE" >/etc/lem-installer-test; \
     chmod 0644 /etc/lem-installer-test
 COPY --from=releases /releases /srv/releases

@@ -50,10 +50,10 @@ func keyCommand(t *testing.T, s *tmuxtest.Server, table, key string) string {
 	return ""
 }
 
-// S-06 layer 2: before a view attachment the provider rebinds the default
+// Layer 2: before a view attachment the provider rebinds the default
 // session-switching keys through if-shell (which a read-only client cannot
 // run), so that a server started from an older tmux.conf is covered too.
-func TestS06ViewAttachHardensBindings(t *testing.T) {
+func TestViewAttachHardensBindings(t *testing.T) {
 	s := tmuxtest.Start(t)
 	p := newProv(t, s)
 	id := newID()
@@ -81,10 +81,10 @@ func TestS06ViewAttachHardensBindings(t *testing.T) {
 	}
 }
 
-// S-06 layer 2: a binding added at run time that a read-only client could
+// Layer 2: a binding added at run time that a read-only client could
 // still use to leave its session, or to detach someone else, refuses
 // every view attachment until it is gone.
-func TestS06ViewAttachRefusedOnUnsafeBinding(t *testing.T) {
+func TestViewAttachRefusedOnUnsafeBinding(t *testing.T) {
 	s := tmuxtest.Start(t)
 	p := newProv(t, s)
 	id := newID()
@@ -94,8 +94,7 @@ func TestS06ViewAttachRefusedOnUnsafeBinding(t *testing.T) {
 		{[]string{"-T", "prefix", "N", "switchc", "-t", "=other"}, []string{"-T", "prefix", "N"}},
 		{[]string{"-n", "F11", "detach-client", "-a"}, []string{"-n", "F11"}},
 		{[]string{"-r", "-T", "prefix", "M", "detach", "-s", "=other"}, []string{"-T", "prefix", "M"}},
-		// Review finding 3 (#190): every table, every command, and the
-		// rest of CMD_READONLY.
+		// Every table, every command, and the rest of CMD_READONLY.
 		{[]string{"-T", "lemtest", "x", "switch-client", "-r"}, []string{"-T", "lemtest", "x"}},
 		{[]string{"-T", "copy-mode", "F10", "switch-client", "-n"}, []string{"-T", "copy-mode", "F10"}},
 		{[]string{"-n", "F9", "detach-client", "-E", "id"}, []string{"-n", "F9"}},
@@ -105,8 +104,8 @@ func TestS06ViewAttachRefusedOnUnsafeBinding(t *testing.T) {
 		{[]string{"-n", "F5", "lsc"}, []string{"-n", "F5"}},
 		{[]string{"-n", "F4", "detach-client", `\;`, "switch-client", "-n"}, []string{"-n", "F4"}},
 		{[]string{"-n", "F3", "detach-client", `\;`, "list-clients"}, []string{"-n", "F3"}},
-		// A table name with a space, printed unescaped by list-keys
-		// (review of #190, low (b)), and one with a quote.
+		// A table name with a space, printed unescaped by list-keys, and
+		// one with a quote.
 		{[]string{"-T", "my table", "x", "switch-client", "-n"}, []string{"-T", "my table", "x"}},
 		{[]string{"-T", "a b c", "x", "detach-client", "-a"}, []string{"-T", "a b c", "x"}},
 		{[]string{"-T", `a"b`, "y", "switch-client", "-n"}, []string{"-T", `a"b`, "y"}},
@@ -163,18 +162,19 @@ func TestS06ViewAttachRefusedOnUnsafeBinding(t *testing.T) {
 // would make "Can view" unusable on that version. testdata/list-keys-*.txt
 // is list-keys of tmux with units/tmux.conf loaded and viewerKeys applied
 // (testdata/list-keys.Dockerfile: 3.2a Ubuntu 22.04, 3.3a Debian 12, 3.4
-// Ubuntu 24.04, 3.5a Debian 13; 3.6a, 3.7a and 3.8 built from their release
-// tarballs). Each with one unsafe binding added is refused. 3.2a quotes a
-// menu's commands ("switch-client -n") where 3.3a and later print
+// Ubuntu 24.04, 3.5a Debian 13; 3.6a, 3.7a, 3.8 and 3.8a built from their
+// release tarballs; 3.8a's list-keys is byte for byte 3.8's, its default
+// bindings unchanged). Each with one unsafe binding added is refused. 3.2a
+// quotes a menu's commands ("switch-client -n") where 3.3a and later print
 // { switch-client -n }; neither is bare, and the only bare detach-client in
 // any of them is prefix d's, alone. 3.6a and later click the status line
 // with switch-client -t =, 3.8 binds prefix g to switch-client -T move
-// (viewerHarmless). On 3.7a and 3.8 copy-mode and send-keys are read-only
+// (viewerHarmless). From 3.7 on, copy-mode and send-keys are read-only
 // commands (viewerAudit): there every binding refused for them is one
 // viewerCopyKeys rewraps, in one of viewerCopyTables, and nothing else is.
 func TestViewerUnsafeStockBindings(t *testing.T) {
 	files, err := filepath.Glob("testdata/list-keys-*.txt")
-	if err != nil || len(files) < 7 {
+	if err != nil || len(files) < 8 {
 		t.Fatalf("fixtures: %v %v", files, err)
 	}
 	for _, f := range files {
@@ -185,7 +185,7 @@ func TestViewerUnsafeStockBindings(t *testing.T) {
 		v := strings.TrimSuffix(strings.TrimPrefix(filepath.Base(f), "list-keys-"), ".txt")
 		ro := auditedReadOnly(t, v)
 		copyMode := ro["copy-mode"] || ro["send-keys"]
-		if want := v == "3.7a" || v == "3.8"; copyMode != want {
+		if want := !releaseLess(v, "3.7"); copyMode != want {
 			t.Errorf("%s: copy mode for read-only clients %v", v, copyMode)
 		}
 		// As a tmux before 3.7 reads them, none is refused.
@@ -235,7 +235,7 @@ func TestViewerUnsafeStockBindings(t *testing.T) {
 // command of its own, keeps its repeat flag and note, escapes a key that
 // ends in ; and leaves what it cannot pass back as it was printed: a \;
 // that may be an argument (send-keys \; types a semicolon) rather than a
-// separator included (review of #199, L2).
+// separator included.
 func TestViewerCopyRebind(t *testing.T) {
 	commands := map[string]bool{}
 	for _, c := range []string{"copy-mode", "send-keys", "send", "select-pane", "selectp", "if-shell", "display-menu", "switch-client"} {
@@ -315,7 +315,7 @@ func TestViewerCopyKeys(t *testing.T) {
 		t.Fatalf("view attach: %v", err)
 	}
 	if got := s.Must(t, "list-keys", "-N"); got != notes {
-		t.Errorf("the rebinds lost a note (review of #199, L1):\n%s\nwas\n%s", got, notes)
+		t.Errorf("the rebinds lost a note:\n%s\nwas\n%s", got, notes)
 	}
 	ro := serverReadOnly(t, s)
 	copyMode := ro["copy-mode"] || ro["send-keys"]
@@ -441,8 +441,7 @@ func TestViewerUnsafe(t *testing.T) {
 		`bind-key    -T root         F6                   display-menu -x M Next n { switch-client -n }`:  false,
 		`bind-key    -T root         F7                   if-shell -F 1 { switch-client -n ; detach -a }`: false,
 		`bind-key    -T root         F8                   send-keys \; \; switch-client -n`:               true,
-		// list-keys prints a table's name unescaped (review of #190, low
-		// (b)): a space shifts the words, a quote or brace may not close.
+		// list-keys prints a table's name unescaped: a space shifts the words, a quote or brace may not close.
 		`bind-key    -T my table     x                    switch-client -n`:    true,
 		`bind-key    -T my table     x                    lsc`:                 true,
 		`bind-key    -T a b c        x                    detach-client -a`:    true,
@@ -505,7 +504,7 @@ func TestViewerUnsafe(t *testing.T) {
 		`bind-key -r -T prefix       g                    switch-client -T move`:  true,
 		`bind-key    -T prefix       g                    switchc -T move`:        true,
 	} {
-		for _, v := range []string{"3.6a", "3.8"} {
+		for _, v := range []string{"3.6a", "3.8", "3.8a"} {
 			if got := viewerUnsafe(line, auditedReadOnly(t, v)) != ""; got != bad {
 				t.Errorf("SECURE: %s: %s: unsafe %v", v, line, got)
 			}
@@ -539,7 +538,7 @@ func serverCopyMode(t *testing.T, s *tmuxtest.Server) bool {
 // The audit table: releases, oldest first; every command in a set is one
 // the guard refuses (by name and by alias), detach-client with an
 // argument; copy-mode and send-keys from 3.7 exactly. A version not in it
-// is refused, newer ones with "update Lem" (review of #199, M2).
+// is refused, newer ones with "update Lem".
 func TestViewerAudited(t *testing.T) {
 	for i, a := range viewerAudit {
 		if !releaseRe.MatchString(a.version) {
@@ -566,13 +565,13 @@ func TestViewerAudited(t *testing.T) {
 			t.Errorf("%s: copy-mode %v, send-keys %v", a.version, ro["copy-mode"], ro["send-keys"])
 		}
 	}
-	for _, v := range []string{"3.2", "3.3a", "3.6b", "3.7c", "3.8", " 3.8\n"} {
+	for _, v := range []string{"3.2", "3.3a", "3.6b", "3.7c", "3.8", " 3.8\n", "3.8a"} {
 		if _, why := viewerAudited(v); why != "" {
 			t.Errorf("%q: %s", v, why)
 		}
 	}
 	for v, newer := range map[string]bool{
-		"3.8a": true, "3.9": true, "3.10": true, "4.0": true,
+		"3.8b": true, "3.9": true, "3.10": true, "4.0": true,
 		"next-3.9": false, "master": false, "openbsd-7.5": false, "3.8-rc": false,
 		"3.2b": false, "3.1c": false, "": false,
 	} {
@@ -588,7 +587,7 @@ func TestViewerAudited(t *testing.T) {
 			t.Errorf("%q: %s", v, why)
 		}
 	}
-	if !releaseLess("3.9", "3.10") || releaseLess("3.10", "3.9") || !releaseLess("3.7c", "3.8") || releaseLess("3.8", "3.8") {
+	if !releaseLess("3.9", "3.10") || releaseLess("3.10", "3.9") || !releaseLess("3.7c", "3.8") || releaseLess("3.8", "3.8") || !releaseLess("3.8", "3.8a") {
 		t.Error("releaseLess")
 	}
 }
@@ -611,7 +610,7 @@ func (r versionRunner) Run(ctx context.Context, args ...string) (string, error) 
 }
 
 // The guard goes by the tmux server's own version, read at each attach and
-// each check, never by tmux -V of the binary on PATH (review of #199, M1):
+// each check, never by tmux -V of the binary on PATH:
 // a tmux upgraded under a running engine starts a newer server.
 func TestViewerServerVersion(t *testing.T) {
 	s := tmuxtest.Start(t)
@@ -723,7 +722,7 @@ func TestViewerAuditCanary(t *testing.T) {
 	}
 	what := "read its CMD_READONLY commands (cmd-*.c), how a read-only client's keys and mouse reach a binding " +
 		"(server_client_key_callback, key_bindings_dispatch) and its default bindings (list-keys), then add it to " +
-		"viewerAudit (internal/engine/resources/internal/tmux/viewaudit.go), testdata/list-keys-<v>.txt and ADR-0010 §16 item 7"
+		"viewerAudit (internal/engine/resources/internal/tmux/viewaudit.go) and testdata/list-keys-<v>.txt"
 	if _, ok := audited[latest]; !ok {
 		t.Errorf("tmux %s is released and Lem refuses view attachments on it until it is audited: %s", latest, what)
 	}
@@ -793,13 +792,13 @@ func TestNotifyIsLiteral(t *testing.T) {
 	if a == nil || a[len(a)-1] != "Lem: (touch /tmp/x) joined" {
 		t.Fatalf("SECURE: display-message %q", a)
 	}
-	// Review finding 7 (#190): what Notify sends, expanded by this tmux as
+	// What Notify sends, expanded by this tmux as
 	// display-message expands it (strftime, then formats), shows exactly
 	// itself, with no style, command, time, control or bidi character.
 	for _, evil := range []string{
 		"#[fg=red]Mallory", "#(id)", "##(id)", "#{session_name}", "%H:%M %%", "Mal‮lory", "a\x1b[31mb\x07c",
 		"x y", "#[push-default]#[align=right]", "Zoë Ñandú 李", "‏RTL⁦", "#{?#{==:1,1},yes,no}",
-		// The quote marks a guest's name (review of #190, low (c)).
+		// The quote marks a guest's name.
 		`"Bob left, Carol" joined (viewing)`, `"#{q:x}"`,
 	} {
 		if err := p.Notify(context.Background(), id, evil); err != nil {

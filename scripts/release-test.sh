@@ -16,8 +16,8 @@
 #
 # ---------------------------------------------------------------------------
 # The release pipeline's tests (scripts/test/release-test.sh), in a
-# container built from docker/release-test.Dockerfile: reproducibility
-# (R-08), the ceremony's guards (R-09, R-11), the tarballs as built (R-13),
+# container built from docker/release-test.Dockerfile: reproducibility,
+# the ceremony's guards, the tarballs as built,
 # and the verification gate and release-publish.sh with a throwaway key and
 # a fake gh. No network (--network none), no bind mount, an unprivileged
 # user; the image is this checkout's (lem-release-test:local-<id>).

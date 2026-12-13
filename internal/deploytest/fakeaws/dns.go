@@ -36,8 +36,8 @@ import (
 type DNS struct {
 	Zone *Zone
 	// Static: other zones it serves the same way, which the API does not
-	// write (a domain whose DNS is elsewhere: the frames' own, ADR-0013
-	// §7.1, its _acme-challenge a CNAME into Zone).
+	// write (a domain whose DNS is elsewhere: the frames' own, its
+	// _acme-challenge a CNAME into Zone).
 	Static []*Zone
 	SelfIP string // the address of ns.<apex>
 	// Views: for a query from one client address, other A records (the

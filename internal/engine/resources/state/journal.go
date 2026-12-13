@@ -27,7 +27,7 @@ import (
 	"time"
 )
 
-// Entry is one journal.log line (§9 "Local journal"): operations with
+// Entry is one journal.log line: operations with
 // their args and principal, admission decisions (resource, action,
 // outcome, permit ID), quarantined rows and error detail. Terminal bytes
 // never reach it.
@@ -44,7 +44,7 @@ type Entry struct {
 	Detail    string          `json:"detail,omitempty"`
 }
 
-// Journal bounds (review 1 S5): journal.log is rotated to journal.log.1
+// Journal bounds: journal.log is rotated to journal.log.1
 // and journal.log.2 when it reaches JournalMaxBytes, so it never holds
 // more than JournalFiles x JournalMaxBytes (30 MiB), whatever the traffic;
 // age-based pruning (30 days) applies on top. An entry is a few hundred

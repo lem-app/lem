@@ -27,9 +27,9 @@ import (
 	"github.com/lem-app/lem/internal/cp/store"
 )
 
-// N-04: every cookie-authenticated non-GET request needs Origin equal to
+// Every cookie-authenticated non-GET request needs Origin equal to
 // the dashboard origin; engine endpoints are exempt.
-func TestN04OriginRule(t *testing.T) {
+func TestOriginRule(t *testing.T) {
 	h := cptest.New(t)
 	b := h.NewBrowser()
 	b.Login("idp", cptest.Alice.Subject)
@@ -68,8 +68,7 @@ func TestN04OriginRule(t *testing.T) {
 	if st, _, _ := b.Me(); st != http.StatusOK {
 		t.Fatalf("session after refused logouts: %d", st)
 	}
-	// Same-site and cross-site fetches are refused on the API even for GET
-	// (ADR-0003 §8.1).
+	// Same-site and cross-site fetches are refused on the API even for GET.
 	for _, site := range []string{"same-site", "cross-site"} {
 		resp := b.DoHeader(http.MethodGet, "/v1/me", nil, http.Header{"Sec-Fetch-Site": {site}})
 		if resp.Status != http.StatusForbidden {
@@ -104,7 +103,7 @@ func TestOnlyThePublicHost(t *testing.T) {
 	}
 }
 
-// Sign-out revokes the session server-side first (ADR-0003 §9.4): the old
+// Sign-out revokes the session server-side first: the old
 // cookie is refused even by a client that never processed the response,
 // the listener hears of it, and a repeated logout still succeeds.
 func TestSignOut(t *testing.T) {

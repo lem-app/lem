@@ -19,7 +19,7 @@
 #
 #   scripts/rt-box.sh own-tab-shell                    # the named specs, on Chromium
 #   scripts/rt-box.sh --shards 8 own-tab-shell keybar
-#   scripts/rt-box.sh --project webkit -g TS-10 own-tab-shell
+#   scripts/rt-box.sh --project webkit own-tab-shell
 #   scripts/rt-box.sh                                  # every spec a box can run
 #   scripts/rt-box.sh own-tab-shell -- --repeat-each 3 # after --, to Playwright
 #

@@ -40,7 +40,7 @@ func reencode(channel string, v any) ([]byte, error) {
 	return EncodeV(channel, ver, v)
 }
 
-// Control versions (ADR-0010 §6.2): the handshake messages are frozen at
+// Control versions: the handshake messages are frozen at
 // 1; every other message carries the session's version; a member marked
 // since 2 is refused at 1.
 func TestControlVersions(t *testing.T) {
@@ -109,8 +109,8 @@ func TestControlVersions(t *testing.T) {
 	}
 }
 
-// Sharing apps (v4, ADR-0013 §10.1): engines at 2 and 3 share an app
-// without its controls (§3 F1), so an app share.grant and its repin exist
+// Sharing apps (v4): engines at 2 and 3 share an app
+// without its controls, so an app share.grant and its repin exist
 // only in a document for a version 4 session, and the inventory's held and
 // app presence only in a version 4 message.
 func TestAppSharingVersion(t *testing.T) {
@@ -209,7 +209,7 @@ func TestAppSharingVersion(t *testing.T) {
 		}
 	}
 	// An app grant without held is still a version 2 and 3 report, as an
-	// engine of F1 sends it: unchanged, so the CP can see it and revoke it.
+	// engine from before app sharing sends it: unchanged, so the CP can see it and revoke it.
 	held.Grants[0].Held = ""
 	if _, err := EncodeV(ChanControl, VersionDiscovery, held); err != nil {
 		t.Errorf("an app grant reported at 3: %v", err)

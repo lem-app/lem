@@ -16,9 +16,9 @@
 // node --test internal/control/web/test/lem-frame.test.mjs
 //
 // The resource frame's message gate and connection steps (lem-frame.js),
-// against a fake window and a fake RTCPeerConnection: ADR-0003 O-02 (init
-// for another resource), O-05/O-06 (source, origin, ports, schema, caps),
-// and the offer/answer/handshake rules of ADR-0002 §9.
+// against a fake window and a fake RTCPeerConnection: init for another
+// resource, source, origin, ports, schema, caps, and the offer, answer and
+// handshake rules.
 
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -144,7 +144,7 @@ test('ready names the build and the exact dashboard origin', () => {
     assert.deepEqual(s.posted, [{ msg: { v: 1, t: 'ready', build: '0123456789ab' }, origin: CP }]);
 });
 
-test('O-05: init from the wrong origin, the wrong source, or with ports is ignored', async () => {
+test('init from the wrong origin, the wrong source, or with ports is ignored', async () => {
     const s = setup();
     s.send(initFor('terminal'), { origin: 'https://evil.test' });
     s.send(initFor('terminal'), { source: { postMessage() {} } });
@@ -156,7 +156,7 @@ test('O-05: init from the wrong origin, the wrong source, or with ports is ignor
     assert.equal(s.frame.state, 'ready');
 });
 
-test('O-06: unknown keys, own __proto__, wrong types and F->D types are dropped', async () => {
+test('unknown keys, own __proto__, wrong types and F->D types are dropped', async () => {
     const s = setup();
     s.send({ ...initFor('terminal'), extra: 1 });
     s.send(JSON.parse(`{"v":1,"t":"init","kind":"terminal","user_id":"u","machine_id":"m","resource_id":"${byId('terminal').resource_id}","__proto__":{}}`));
@@ -166,7 +166,7 @@ test('O-06: unknown keys, own __proto__, wrong types and F->D types are dropped'
     assert.equal(s.frame.state, 'waiting');
 });
 
-test('O-02: init for another resource leaves the frame inert for good', async () => {
+test('init for another resource leaves the frame inert for good', async () => {
     const s = setup();
     s.send(initFor('other-machine', 'app'));   // another resource's IDs
     await settle();
@@ -178,7 +178,7 @@ test('O-02: init for another resource leaves the frame inert for good', async ()
     assert.deepEqual(s.types(), ['ready']);
 });
 
-test('O-02: an app init at a terminal host, and a terminal init at an app host, are refused', async () => {
+test('an app init at a terminal host, and a terminal init at an app host, are refused', async () => {
     const a = setup({ kind: 'terminal', host: byId('base-app').host });
     a.send(initFor('base-app', 'app'));
     await settle();
@@ -243,7 +243,7 @@ test('prepare before init is dropped', async () => {
     assert.deepEqual(s.types(), ['ready']);
 });
 
-test('[secure] focus (ADR-0015 §6) is acted on only after init, and only from its origin', async () => {
+test('[secure] focus is acted on only after init, and only from its origin', async () => {
     for (const kind of ['terminal', 'app']) {
         let focused = 0;
         const s = setup({ kind, host: byId(kind === 'app' ? 'base-app' : 'terminal').host, hooks: { onFocus: () => { focused++; } } });
@@ -282,7 +282,7 @@ test('an offer whose fingerprint breaks the grammar never reaches setRemoteDescr
     assert.deepEqual(s.posted.at(-1).msg, { v: 1, t: 'state', cid: CID, s: 'failed' });
 });
 
-test('O-06: an SDP over the cap is dropped by the schema', async () => {
+test('an SDP over the cap is dropped by the schema', async () => {
     const s = await ready();
     s.send(offer({ sdp: 'a'.repeat(70000) }));
     await settle();
@@ -316,7 +316,7 @@ test('offer applied, answer posted, relay-only honoured', async () => {
     assert.match(ice[0].msg.candidate, /typ relay/);
 });
 
-// ADR-0015 §7.7 (M-3): relay only, the frame gathers over UDP first and
+// Relay only, the frame gathers over UDP first and
 // over TCP and TLS only when UDP gives no relay candidate, so a relay-only
 // tab holds one relay allocation, not one per TURN URL (Chromium: three).
 const PRODUCTION_ICE = [
@@ -438,7 +438,7 @@ test('an offer is applied once: a second one, for any cid, makes no second conne
     assert.equal(s.posted.filter((p) => p.msg.t === 'answer').length, 1);
 });
 
-test('O-06: a never-ending ICE stream stops at the cap, on the single m-line', async () => {
+test('a never-ending ICE stream stops at the cap, on the single m-line', async () => {
     const s = await ready();
     s.send(offer());
     await settle();
@@ -491,7 +491,7 @@ test('session.hello, connect, ready: then open with the path', async () => {
     assert.equal(s.frame.swsp.version, 4);
 });
 
-// ADR-0010 §7.2: the offer of a connection whose permit only views says
+// The offer of a connection whose permit only views says
 // mode "view"; the terminal's session carries it, and term.js opens a view
 // stream for that connection.
 async function sessionFor(over) {
@@ -545,7 +545,7 @@ test('close ends the connection; a new prepare makes a new certificate', async (
     assert.notEqual(s.frame.cert, first);
 });
 
-// ADR-0006 H2: Chromium gives a peer connection's relay allocations back on
+// Chromium gives a peer connection's relay allocations back on
 // close(), not when the page goes away; the frame closes it on pagehide.
 test('pagehide closes the connection; a bfcache hide (persisted) does not', async () => {
     const { s, pc } = await withChannel();
@@ -559,8 +559,8 @@ test('pagehide closes the connection; a bfcache hide (persisted) does not', asyn
     assert.ok(s.posted.some((p) => p.msg.t === 'state' && p.msg.cid === CID && p.msg.s === 'closed'));
 });
 
-// ADR-0014 §3.2: the tab shell, t<own core>, as a second admitted parent
-// where own tabs are on; exact targetOrigins both ways (OT-20).
+// The tab shell, t<own core>, as a second admitted parent
+// where own tabs are on; exact targetOrigins both ways.
 const TAB_CONFIG = { ...CONFIG, ownTab: 'on' };
 const tabOf = (id) => `https://t${byId(id).host.slice(1)}`;
 
@@ -673,7 +673,7 @@ test('[secure] init.path is taken only from the tab shell, never from D', async 
     assert.equal(plain.frame.state, 'ready');
 });
 
-test('[secure] OT-12: a reserved, dotted, fragment or foreign init.path leaves the frame waiting (the schema refuses it)', async () => {
+test('[secure] a reserved, dotted, fragment or foreign init.path leaves the frame waiting (the schema refuses it)', async () => {
     const tab = tabOf('base-app');
     for (const path of ['/__bb/start', '/__bb', '/__BB/clear', '/__bitbang__/label-sw.js', '/__lem/tab/land', '/x/../__bb/start',
         '/x/%2e%2E/__bb/start', '/x#y', '/#/admin', '//evil.test/x', '/\\evil.test', 'https://evil.test/', 'x', '', '/a b', '/a\nb',
@@ -703,7 +703,7 @@ test('selectedPath: relay when either end is relay', async () => {
     assert.equal(await selectedPath({ getStats: async () => new Map() }), null);
 });
 
-// ---- ICE restart (ADR-0017) ----------------------------------------------------
+// ---- ICE restart ----------------------------------------------------
 
 const FP_H = new Uint8Array(32).fill(0xaa);
 const FRESH = [{ urls: ['turn:192.0.2.9:3478'], username: 'u2', credential: 'c2' }];
@@ -755,7 +755,7 @@ test('restart: the same connection, certificate and policy, the fresh servers, a
     assert.equal(pc.srd.length, 3);
 });
 
-test('[secure] R1: a restart whose fp_H is not the first offer\'s ends the connection, unapplied', async () => {
+test('[secure] a restart whose fp_H is not the first offer\'s ends the connection, unapplied', async () => {
     for (const sdp of [sdpWith(new Uint8Array(32).fill(0xbb)), sdpWith(FP_H) + `a=fingerprint:sha-256 ${hex(new Uint8Array(32).fill(0xbb))}\r\n`]) {
         const { s, pc } = await openSession();
         s.send(restartMsg({ sdp }));
@@ -767,7 +767,7 @@ test('[secure] R1: a restart whose fp_H is not the first offer\'s ends the conne
     }
 });
 
-test('[secure] R2: a restart answer without fp_b is never posted, and the connection ends', async () => {
+test('[secure] a restart answer without fp_b is never posted, and the connection ends', async () => {
     const { s, pc } = await openSession();
     FakePC.answerFp = new Uint8Array(32).fill(0xee);
     s.send(restartMsg());
@@ -798,7 +798,7 @@ test('[secure] a restart for another cid, before the session is open, or during 
     assert.equal(c.pc.srd.length, 2);
 });
 
-test('[secure] R11: no pong before a restart was answered, and none for a malformed n', async () => {
+test('[secure] no pong before a restart was answered, and none for a malformed n', async () => {
     const { s, dc, sent } = await openSession();
     dc.onmessage({ data: frameBuf(0, FLAG_SYN, { type: 'session.ping', n: N }) });
     assert.equal(pongs(sent).length, 0, 'no restart: no pong');
@@ -840,7 +840,7 @@ test('state: disconnected once when ICE goes, open with the path when it is back
     assert.deepEqual(states(), ['open', 'disconnected', 'open']);
 });
 
-test('S2-1: a candidate that comes while the restart answer is being made is applied, in order', async () => {
+test('a candidate that comes while the restart answer is being made is applied, in order', async () => {
     const { s, pc } = await openSession();
     let open;
     FakePC.sldGate = new Promise((r) => { open = r; });
@@ -869,7 +869,7 @@ test('[secure] relay only: a host candidate the host sends is not applied, in an
     assert.deepEqual(pc.added.map((c) => / typ (\w+)/.exec(c.candidate)[1]), ['relay', 'relay']);
 });
 
-// ---- ICE restart, relay only in tiers (ADR-0017 with ADR-0015 §7.7) -----------
+// ---- ICE restart, relay only in tiers -----------
 
 /** A relay-only session opened on the UDP tier, with production's servers. */
 async function relaySession(readyOpts) {

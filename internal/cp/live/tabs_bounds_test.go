@@ -28,8 +28,7 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// The PR #247 verification's findings (N1 to N6), S2-6 and S3-1's
-// remainder: bounds that one party cannot hold for everyone.
+// Own-tab bounds that one party cannot hold for everyone.
 
 // scope is a problem body's scope member ("" when absent).
 func scope(t *testing.T, r *cptest.Response) string {
@@ -48,7 +47,7 @@ func postNonce(x *tabClient) *cptest.Response {
 	return x.do(http.MethodPost, "/__lem/tab/nonce", nil, http.Header{"Content-Type": {"application/json"}})
 }
 
-// N1, OT-25 (§5.2): the per-address table filled with addresses refuses no
+// The per-address table filled with addresses refuses no
 // new address: the network's limit alone decides for it, and still does.
 func TestTabFullAddressTableRefusesNoOne(t *testing.T) {
 	w := tabWorld(t)
@@ -56,23 +55,23 @@ func TestTabFullAddressTableRefusesNoOne(t *testing.T) {
 	w.h.Core.Hub.FillTabAddrs(live.TabRateKeys)
 	x := &tabClient{t: t, h: w.h, host: c.host, key: c.key, ip: "203.0.113.9"}
 	if st := x.state(); st != wire.TabLive {
-		t.Fatalf("SECURE: OT-25: a new address with the address table full: %q", st)
+		t.Fatalf("SECURE: a new address with the address table full: %q", st)
 	}
 	for i := 0; i <= live.TabRequestsPerWide; i++ {
 		r := postNonce(x)
 		if r.Status == http.StatusTooManyRequests {
 			if s := scope(t, r); s != wire.ScopeNetwork || i < live.TabRequestsPerAddr {
-				t.Fatalf("SECURE: OT-25: refused after %d with scope %q", i, s)
+				t.Fatalf("SECURE: refused after %d with scope %q", i, s)
 			}
 			return
 		}
 	}
-	t.Fatalf("SECURE: OT-25: with the address table full, the network's limit did not hold")
+	t.Fatalf("SECURE: with the address table full, the network's limit did not hold")
 }
 
-// N1, OT-25 (§5.2): the network is charged first, so addresses its limit
+// The network is charged first, so addresses its limit
 // refuses take no room in the address table; and a 429 by the network's
-// limit says so (N5), one by the address's does not.
+// limit says so, one by the address's does not.
 func TestTabNetworkChargedFirst(t *testing.T) {
 	w := tabWorld(t)
 	c := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
@@ -84,23 +83,23 @@ func TestTabNetworkChargedFirst(t *testing.T) {
 		sent++
 		if r.Status == http.StatusTooManyRequests {
 			if s := scope(t, r); s != wire.ScopeNetwork {
-				t.Fatalf("SECURE: OT-25: the network's refusal has scope %q", s)
+				t.Fatalf("SECURE: the network's refusal has scope %q", s)
 			}
 			break
 		}
 		if sent > live.TabRequestsPerWide {
-			t.Fatalf("SECURE: OT-25: one /48 not limited after %d /64s", sent)
+			t.Fatalf("SECURE: one /48 not limited after %d /64s", sent)
 		}
 	}
 	keys := w.h.Core.Hub.TabAddrKeys()
 	for j := 1; j <= 50; j++ {
 		x := &tabClient{t: t, h: w.h, host: c.host, ip: ip(i + j)}
 		if r := postNonce(x); r.Status != http.StatusTooManyRequests {
-			t.Fatalf("SECURE: OT-25: a /64 of a limited /48 answered %d", r.Status)
+			t.Fatalf("SECURE: a /64 of a limited /48 answered %d", r.Status)
 		}
 	}
 	if got := w.h.Core.Hub.TabAddrKeys(); got != keys {
-		t.Fatalf("SECURE: OT-25: refused /64s took room in the address table: %d → %d", keys, got)
+		t.Fatalf("SECURE: refused /64s took room in the address table: %d → %d", keys, got)
 	}
 	// The address's own limit: no scope, and it leaves its network's budget
 	// to the others.
@@ -116,15 +115,15 @@ func TestTabNetworkChargedFirst(t *testing.T) {
 		}
 	}
 	if limited != live.TabRequestsPerAddr {
-		t.Fatalf("SECURE: OT-25: the address's limit held at %d (want %d)", limited, live.TabRequestsPerAddr)
+		t.Fatalf("SECURE: the address's limit held at %d (want %d)", limited, live.TabRequestsPerAddr)
 	}
 	z := &tabClient{t: t, h: w.h, host: c.host, ip: "203.0.113.31"}
 	if r := postNonce(z); r.Status != http.StatusOK {
-		t.Fatalf("SECURE: OT-25: another address of the network after one was limited: %d", r.Status)
+		t.Fatalf("SECURE: another address of the network after one was limited: %d", r.Status)
 	}
 }
 
-// N7, OT-25 (§5.2): one address at its full rate is refused alone: what it
+// One address at its full rate is refused alone: what it
 // sends past its own limit charges nothing, so the rest of its network is
 // still served.
 func TestTabOneAddressCannotSpendItsNetwork(t *testing.T) {
@@ -137,16 +136,16 @@ func TestTabOneAddressCannotSpendItsNetwork(t *testing.T) {
 			t.Fatalf("request %d: %d", i, r.Status)
 		}
 		if r.Status != http.StatusOK && scope(t, r) != "" {
-			t.Fatalf("SECURE: OT-25: an address's own excess refused as its network's (request %d)", i)
+			t.Fatalf("SECURE: an address's own excess refused as its network's (request %d)", i)
 		}
 	}
 	y := &tabClient{t: t, h: w.h, host: c.host, key: c.key, ip: "203.0.113.71"}
 	if st := y.state(); st != wire.TabLive {
-		t.Fatalf("SECURE: OT-25: one address sent %d and its network's other address got %q", live.TabRequestsPerWide, st)
+		t.Fatalf("SECURE: one address sent %d and its network's other address got %q", live.TabRequestsPerWide, st)
 	}
 }
 
-// N1, OT-25 (§5.2): the network table filled with networks refuses no new
+// The network table filled with networks refuses no new
 // network either: those it does not hold share the overflow allowance.
 func TestTabFullNetworkTableRefusesNoOne(t *testing.T) {
 	w := tabWorld(t)
@@ -154,11 +153,11 @@ func TestTabFullNetworkTableRefusesNoOne(t *testing.T) {
 	w.h.Core.Hub.FillTabNetworks(live.TabRateKeys)
 	x := &tabClient{t: t, h: w.h, host: c.host, key: c.key, ip: "203.0.113.9"}
 	if st := x.state(); st != wire.TabLive {
-		t.Fatalf("SECURE: OT-25: a new network with the network table full: %q", st)
+		t.Fatalf("SECURE: a new network with the network table full: %q", st)
 	}
 }
 
-// N2, OT-25 (§5.2): sockets waiting for tab.auth are bounded per address,
+// Sockets waiting for tab.auth are bounded per address,
 // per wider network (429, scope network) and in all (503), so that a few
 // addresses cannot hold the whole.
 func TestTabPendingSocketsPerNetwork(t *testing.T) {
@@ -183,7 +182,7 @@ func TestTabPendingSocketsPerNetwork(t *testing.T) {
 		t.Helper()
 		s, resp := dial(ip)
 		if s != nil || resp == nil || resp.StatusCode != status {
-			t.Fatalf("SECURE: OT-25: %s: upgraded or %v", what, resp)
+			t.Fatalf("SECURE: %s: upgraded or %v", what, resp)
 		}
 		if status == http.StatusTooManyRequests {
 			var p struct {
@@ -232,7 +231,7 @@ func TestTabPendingSocketsPerNetwork(t *testing.T) {
 	eventually(t, "the count back to 0", func() bool { return w.h.Core.Hub.TabHandshakes() == 0 })
 }
 
-// N3, OT-25 (§5.2): resending a code, with no fetch headers (a non-browser
+// Resending a code, with no fetch headers (a non-browser
 // client), counts against the rate and is audited spent once.
 func TestTabExchangeResendBounded(t *testing.T) {
 	w := tabWorld(t)
@@ -252,7 +251,7 @@ func TestTabExchangeResendBounded(t *testing.T) {
 		}
 	}
 	if limited != live.TabRequestsPerAddr {
-		t.Fatalf("SECURE: OT-25: a resent code without fetch headers limited at %d (want %d)", limited, live.TabRequestsPerAddr)
+		t.Fatalf("SECURE: a resent code without fetch headers limited at %d (want %d)", limited, live.TabRequestsPerAddr)
 	}
 	spent := 0
 	for _, r := range refusals(t, w) {
@@ -261,29 +260,29 @@ func TestTabExchangeResendBounded(t *testing.T) {
 		}
 	}
 	if spent != 1 {
-		t.Fatalf("SECURE: OT-25: a code resent %d times audited spent %d times", limited, spent)
+		t.Fatalf("SECURE: a code resent %d times audited spent %d times", limited, spent)
 	}
 }
 
-// N4, OT-25 (§5.2): one network's share of the spent set full refuses that
+// One network's share of the spent set full refuses that
 // network's nonces only.
 func TestTabSpentSharePerNetwork(t *testing.T) {
 	w := tabWorld(t)
 	c := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
 	network := httpx.Network(c.ip, 24, 48)
 	if took := w.h.Core.Hub.SpendTabNonces(c.host, network, live.TabSpentPerNetwork+10); took != live.TabSpentPerNetwork {
-		t.Fatalf("SECURE: OT-25: one network holds %d of the spent set (want %d)", took, live.TabSpentPerNetwork)
+		t.Fatalf("SECURE: one network holds %d of the spent set (want %d)", took, live.TabSpentPerNetwork)
 	}
 	if r := c.tokenReq(); r.Error() != "conflict" {
-		t.Fatalf("SECURE: OT-25: a nonce past the network's share: %d", r.Status)
+		t.Fatalf("SECURE: a nonce past the network's share: %d", r.Status)
 	}
 	x := &tabClient{t: t, h: w.h, host: c.host, key: c.key, ip: "203.0.113.60"}
 	if st := x.state(); st != wire.TabLive {
-		t.Fatalf("SECURE: OT-25: another network after one filled its share: %q", st)
+		t.Fatalf("SECURE: another network after one filled its share: %q", st)
 	}
 }
 
-// N6 (§5.2): reads are limited per read token, so two windows of one tab
+// Reads are limited per read token, so two windows of one tab
 // session each read at the shell's rate.
 func TestTabReadsPerToken(t *testing.T) {
 	w := tabWorld(t)
@@ -305,7 +304,7 @@ func TestTabReadsPerToken(t *testing.T) {
 	}
 }
 
-// N8 (§5.2): a tab session reads TabReadsPerSession a minute in all,
+// A tab session reads TabReadsPerSession a minute in all,
 // however many tokens it mints.
 func TestTabReadsPerSession(t *testing.T) {
 	w := tabWorld(t)
@@ -334,7 +333,7 @@ func TestTabReadsPerSession(t *testing.T) {
 	}
 }
 
-// S2-6, OT-06 (§5.2): the socket's upgrade alone may come without
+// The socket's upgrade alone may come without
 // Sec-Fetch-Site; the exact Origin and tab.auth's signature still gate
 // it, and any other value is refused.
 func TestTabSocketWithoutFetchMetadata(t *testing.T) {
@@ -363,7 +362,7 @@ func TestTabSocketWithoutFetchMetadata(t *testing.T) {
 	// Present and not same-origin: refused before the upgrade.
 	for _, v := range []string{"same-site", "cross-site", "none", ""} {
 		if s, code := dial(http.Header{"Origin": {c.origin()}, "Sec-Fetch-Site": {v}, "X-Real-IP": {c.ip}}); s != nil || code != http.StatusForbidden {
-			t.Fatalf("SECURE: OT-06: an upgrade with Sec-Fetch-Site %q: %d", v, code)
+			t.Fatalf("SECURE: an upgrade with Sec-Fetch-Site %q: %d", v, code)
 		}
 	}
 	// Absent, with another Origin or none: refused before the upgrade.
@@ -373,7 +372,7 @@ func TestTabSocketWithoutFetchMetadata(t *testing.T) {
 			hdr["Origin"] = o
 		}
 		if s, code := dial(hdr); s != nil || code != http.StatusForbidden {
-			t.Fatalf("SECURE: OT-06: an upgrade without Sec-Fetch-Site from Origin %v: %d", o, code)
+			t.Fatalf("SECURE: an upgrade without Sec-Fetch-Site from Origin %v: %d", o, code)
 		}
 	}
 	// Absent, the exact Origin, and a tab.auth by another key: closed 4002.
@@ -385,20 +384,20 @@ func TestTabSocketWithoutFetchMetadata(t *testing.T) {
 	other := newTabKey(t)
 	s.Send(&wire.TabAuth{Envelope: cptest.Env(), JKT: c.key.jkt, Sig: other.sign(t, signed("socket", c.origin(), ch.Nonce))})
 	if code := s.CloseCode(wait); code != wire.SignalingProtocol {
-		t.Fatalf("SECURE: OT-06: a bad tab.auth without Sec-Fetch-Site: close %d", code)
+		t.Fatalf("SECURE: a bad tab.auth without Sec-Fetch-Site: close %d", code)
 	}
 	// A plain GET without it is still refused, and so is an upgrade of any
-	// other path (N11).
+	// other path.
 	if r := c.do(http.MethodGet, "/__lem/tab/me", nil, http.Header{"Sec-Fetch-Site": nil}); r.Error() != "forbidden_origin" {
-		t.Fatalf("SECURE: OT-06: me without Sec-Fetch-Site: %d", r.Status)
+		t.Fatalf("SECURE: me without Sec-Fetch-Site: %d", r.Status)
 	}
 	if r := c.do(http.MethodGet, "/__lem/tab/me", nil, http.Header{"Sec-Fetch-Site": nil, "Origin": {c.origin()},
 		"Upgrade": {"websocket"}, "Connection": {"Upgrade"}}); r.Error() != "forbidden_origin" {
-		t.Fatalf("SECURE: OT-06: me as an upgrade without Sec-Fetch-Site: %d %s", r.Status, r.Body)
+		t.Fatalf("SECURE: me as an upgrade without Sec-Fetch-Site: %d %s", r.Status, r.Body)
 	}
 }
 
-// S3-1 (§4.2 step 4): navigations to a t host query the database once per
+// Navigations to a t host query the database once per
 // cache period at most, a host with no tab session included, and the cache
 // never hides an open's frame.
 func TestTabFrameHostCached(t *testing.T) {

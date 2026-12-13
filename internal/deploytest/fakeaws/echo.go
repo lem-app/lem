@@ -27,7 +27,7 @@ import (
 )
 
 // Echo stands in for lem-control behind the production nginx (the bundle
-// test's terminator checks, ADR-0006 §4.3): it answers every request with
+// test's terminator checks): it answers every request with
 // what reached it, so a check can see what the terminator passed, changed,
 // added or dropped. A Cookie is reported by length and digest only. A
 // WebSocket upgrade is accepted and then left silent, echoing only what the

@@ -93,7 +93,7 @@ func (s *Server) Env() []string {
 	return []string{"HOME=" + s.Home, "PATH=" + os.Getenv("PATH"), "LC_ALL=C.UTF-8", "TERM=xterm-256color"}
 }
 
-// StartArgv starts the server with an explicit argv (T10 uses the unit's
+// StartArgv starts the server with an explicit argv (TestUnitUsesLemConfig uses the unit's
 // ExecStart) and waits until it answers.
 func (s *Server) StartArgv(t testing.TB, argv ...string) {
 	t.Helper()

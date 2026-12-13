@@ -13,8 +13,8 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The workspace kept by the control plane, the same on every device
-// (docs/design/dashboard-workspace.md §4; ADR-0015 §4): a reload brings the
+// The workspace kept by the control plane, the same on every device: a
+// reload brings the
 // workspaces and their panes back, and connects only the panes shown;
 // another browser of the same user sees them, and its changes, on focus; two
 // writes from two browsers both land; a control plane that cannot be reached
@@ -55,7 +55,7 @@ async function made(...rs: Res[]): Promise<number[]> {
   return rs.map((r) => all.filter((c) => c.resource === r.id).length);
 }
 
-/** The document as the dashboard writes it (version 2, ADR-0015 §4.5). */
+/** The document as the dashboard writes it (version 2). */
 interface Stored {
   revision: number;
   state: {

@@ -29,7 +29,7 @@ test('plant: secure flake', async ({}, info) => {
 });
 
 // The suite's test (lib/fixtures.ts) fails a test whose page logged
-// NotSettled, as the dashboard's release build does (review of #302, S3-7);
+// NotSettled, as the dashboard's release build does;
 // another console error fails nothing.
 ft('plant: not settled', async ({ page }) => {
   await page.evaluate((m) => console.error(`${m}: normalise's second pass changed the layout`), NOT_SETTLED);

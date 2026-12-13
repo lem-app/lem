@@ -33,7 +33,7 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// The ICE restart on the host (ADR-0017): a real restart between two pion
+// The ICE restart on the host: a real restart between two pion
 // peers keeps the session and its streams, and each of the host's
 // controls holds.
 
@@ -142,7 +142,7 @@ func TestRestartKeepsTheSession(t *testing.T) {
 	}
 }
 
-// SECURE (R11): ICE alone never reports a restart done: a pong with
+// SECURE: ICE alone never reports a restart done: a pong with
 // another n, or none, and the host stays silent; the restart's own n
 // ends it.
 func TestRestartNeedsTheRoundTrip(t *testing.T) {
@@ -164,7 +164,7 @@ func TestRestartNeedsTheRoundTrip(t *testing.T) {
 	}
 }
 
-// SECURE (R3): a restart's answer whose fingerprint is not cnf ends the
+// SECURE: a restart's answer whose fingerprint is not cnf ends the
 // connection before it is applied.
 func TestRestartAnswerWithAnotherFingerprintEnds(t *testing.T) {
 	h := newHarness(t, harnessOpts{cp: restartCP})
@@ -187,7 +187,7 @@ func TestRestartAnswerWithAnotherFingerprintEnds(t *testing.T) {
 	}
 }
 
-// SECURE (R6, R9): the host restarts only an established connection with
+// SECURE: the host restarts only an established connection with
 // no restart in flight and none in the last 5 s; any other restart ends
 // the connection, and no offer is made for it.
 func TestRestartRefusedEndsTheConnection(t *testing.T) {
@@ -284,7 +284,7 @@ func TestRestartAfterRevocationFindsNoConnection(t *testing.T) {
 	}
 }
 
-// SECURE (R8, the re-check after the round trip): a connection that must
+// SECURE (the re-check after the round trip): a connection that must
 // run relayed and whose restarted pair is not is ended, and the host never
 // reports it established again. The hook demands a relayed pair after a
 // restart only, so the connection is established direct first.
@@ -301,7 +301,7 @@ func TestRestartedPairMustBeRelayedWhenRequired(t *testing.T) {
 	}
 }
 
-// SECURE (R3, the re-check after the round trip): a peer certificate that
+// SECURE (the re-check after the round trip): a peer certificate that
 // is not cnf after a restart ends the connection before it is reported
 // established. DTLS is not renegotiated by a restart, so the hook stands
 // in for a stack that would.
@@ -319,7 +319,7 @@ func TestRestartedCertificateMustBeCnf(t *testing.T) {
 	}
 }
 
-// SECURE (R8): a relay-only connection restarts relay-only: with the fresh
+// SECURE: a relay-only connection restarts relay-only: with the fresh
 // relay servers it gathers relay candidates alone, sends no other, and its
 // restarted pair is relayed.
 func TestRestartKeepsRelayOnly(t *testing.T) {
@@ -452,7 +452,7 @@ func TestPairWordsNeverPrintAnAddress(t *testing.T) {
 	}
 }
 
-// lateRelayPair is R8's view of pion's selected pair after a restart: no
+// lateRelayPair is the relayed-pair wait's view of pion's selected pair after a restart: no
 // pair until after has passed since its first read, then pair (nil: none
 // ever). The connection under test is direct, so what the check judges is
 // only what the hook gives.
@@ -476,7 +476,7 @@ func pairOf(local, remote webrtc.ICECandidateType) *webrtc.ICECandidatePair {
 	return &webrtc.ICECandidatePair{Local: &webrtc.ICECandidate{Typ: local}, Remote: &webrtc.ICECandidate{Typ: remote}}
 }
 
-// R8 with a pair nominated after the round trip came back (pion nominates
+// The relayed-pair wait with a pair nominated after the round trip came back (pion nominates
 // about a round trip after the pair is valid, and data flows before): the
 // check waits for it, within restartPairWait, and a relayed one is
 // accepted.
@@ -496,7 +496,7 @@ func TestRestartedPairNominatedLateIsAccepted(t *testing.T) {
 	}
 }
 
-// SECURE (R8): the wait never makes a pair that is not relayed pass: one
+// SECURE: the wait never makes a pair that is not relayed pass: one
 // nominated late whose local candidate is not a relay one ends the
 // connection, which is never reported established again.
 func TestRestartedPairNominatedLateNotRelayedIsRefused(t *testing.T) {
@@ -515,7 +515,7 @@ func TestRestartedPairNominatedLateNotRelayedIsRefused(t *testing.T) {
 	}
 }
 
-// SECURE (R8): no selected pair by the end of the wait fails closed: the
+// SECURE: no selected pair by the end of the wait fails closed: the
 // connection ends, not before the wait is out, and is never reported
 // established again.
 func TestRestartedPairNoneByTheDeadlineIsRefused(t *testing.T) {
@@ -557,7 +557,7 @@ func (l *lockedBuf) String() string {
 	return l.b.String()
 }
 
-// A connection revoked during R8's wait for a pair ends as revoked, and
+// A connection revoked during the wait for a relayed pair ends as revoked, and
 // its log says the restart was abandoned because it ended, never that
 // its pair was not relayed.
 func TestRestartedPairWaitEndedByARevocation(t *testing.T) {
@@ -590,7 +590,7 @@ func TestRestartedPairWaitEndedByARevocation(t *testing.T) {
 	}
 }
 
-// R8's waiter judges its own round only: when another round began during
+// The relayed-pair waiter judges its own round only: when another round began during
 // its wait (made here by moving the round's start, as a second restart
 // would), it neither reports established nor ends the connection, and
 // leaves the restart in flight for the round that is.

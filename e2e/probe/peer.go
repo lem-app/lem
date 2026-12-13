@@ -241,7 +241,7 @@ func (s *Signal) dispatch(v any) {
 			c.events <- m
 		}
 	case *wire.ConnectionDisconnected:
-		// The host's word that ICE went disconnected (ADR-0017): a
+		// The host's word that ICE went disconnected: a
 		// trigger for the dashboard, nothing the probe waits on.
 	case *wire.BrowserOperationResult:
 		// A fast operation's results can arrive before the POST that
@@ -301,8 +301,8 @@ type ConnOpts struct {
 	Transport  string // "auto" (default) or "relay"
 	RelayOnly  bool   // the browser itself gathers relay candidates only
 	NoVerifyHP bool   // skip the host-proof check (an attacker would)
-	// ShareID makes it a guest connection under that share (ADR-0010
-	// §6.4): the grantee's, to the owner's terminal.
+	// ShareID makes it a guest connection under that share: the
+	// grantee's, to the owner's terminal.
 	ShareID string
 }
 
@@ -338,7 +338,7 @@ type Conn struct {
 	deadOnce   sync.Once
 }
 
-// newCert is the frame's fresh certificate (ADR-0002 App. B) and its DER.
+// newCert is the frame's fresh certificate and its DER.
 func newCert() (webrtc.Certificate, []byte, error) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -381,7 +381,7 @@ func (b *Browser) CreateGuestConnection(machineID, resource, transport, shareID 
 }
 
 // Connect opens a connection to one resource and runs it to an admitted
-// SWSP session: the host proof verified (ADR-0002 §9), the answer's
+// SWSP session: the host proof verified, the answer's
 // fingerprint ours, session.hello first, connect and ready.
 func (s *Signal) Connect(machineID, resource string, o ConnOpts) (*Conn, error) {
 	if o.Transport == "" {
@@ -445,7 +445,7 @@ func (s *Signal) OpenMinted(machineID string, m *Minted, o ConnOpts) (*Conn, err
 }
 
 func (s *Signal) open(machineID string, created wire.ConnectionCreateResponse, cert webrtc.Certificate, fp protocol.Fingerprint, o ConnOpts) (*Conn, error) {
-	// As the resource frame does (lem-frame.js, ADR-0015 §7.7): relay only,
+	// As the resource frame does (lem-frame.js): relay only,
 	// it gathers over UDP first and over TCP and TLS only if UDP gives no
 	// relay candidate within wire.RelayFallbackAfter; the answer and its
 	// candidates wait for the choice. tiers[0] is used at once.
@@ -629,7 +629,7 @@ func (s *Signal) open(machineID string, created wire.ConnectionCreateResponse, c
 			return nil, fmt.Errorf("not established (dc %v, established %v)", c.dc != nil, established)
 		}
 	}
-	// ADR-0002 §9 step 6: the host speaks first, with session.hello.
+	// The host speaks first, with session.hello.
 	f, err := c.control(15 * time.Second)
 	if err != nil {
 		return nil, err
@@ -680,7 +680,7 @@ func (c *Conn) signal() *Signal {
 	return c.s
 }
 
-// verifyOffer is the frame's check of an offer (ADR-0002 §9): HP over
+// verifyOffer is the frame's check of an offer: HP over
 // M_host rebuilt from the browser's own values; it returns fp_H.
 func (c *Conn) verifyOffer(offer *wire.ConnectionOffer) (protocol.Fingerprint, error) {
 	fpH, err := protocol.VerifyOffer(protocol.OfferCheck{
@@ -711,7 +711,7 @@ type RestartOpts struct {
 	Quiet  time.Duration
 }
 
-// Restart takes c back on s2 (ADR-0017), as the dashboard does once its
+// Restart takes c back on s2, as the dashboard does once its
 // signaling socket reopened: connection.restart, the fresh servers, the
 // host's new offer (its HP verified again, fp_H unchanged), the answer
 // under the same certificate, the stream-0 round trip, and

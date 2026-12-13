@@ -59,7 +59,7 @@ type Config struct {
 	CPNow func() (time.Time, bool)
 	// AppSharing is whether the control session negotiated sharing apps,
 	// version 4 (PermitVerifier.AppSharing): without it no guest is
-	// admitted to an app here either (ADR-0013 §10.1). Unset: never.
+	// admitted to an app here either. Unset: never.
 	AppSharing func() bool
 
 	Store   *state.Store
@@ -71,8 +71,7 @@ type Config struct {
 	TmuxSock  string // "" means tmux.DefaultSocket(): %t/lem-tmux/tmux.sock (lem-tmux.service), on darwin $LEM_TMUX_SOCK
 	ProcRoot  string // "/proc" when empty
 
-	// Origins is the engine's configuration of resource origins (ADR-0003
-	// §3), from which each app's own origin is computed for the Origin
+	// Origins is the engine's configuration of resource origins, from which each app's own origin is computed for the Origin
 	// rule.
 	Origins Origins
 
@@ -105,9 +104,9 @@ type Manager struct {
 	opMu       sync.Mutex
 	active     map[string]string // resource id -> active op id
 	creating   map[string]string // app id -> label, while its app.create runs (names.go)
-	appsReady  bool              // restart reconciliation of app operations done (§3.4)
+	appsReady  bool              // restart reconciliation of app operations done
 	termsReady bool              // ... and of terminal operations (needs tmux)
-	adopt      bool              // state was lost: adopt orphans (§8)
+	adopt      bool              // state was lost: adopt orphans
 
 	attMu    sync.Mutex
 	attached map[string]int // terminal id -> live attachments
@@ -151,7 +150,7 @@ type Manager struct {
 	shMu          sync.Mutex
 	sharesChanged func() // OnSharesChanged
 
-	// who is each terminal's live attachments (presence, ADR-0010 §7.3),
+	// who is each terminal's live attachments (presence),
 	// under attMu: terminal id -> attachment -> who and how.
 	who    map[string]map[uint64]presence
 	whoSeq uint64
@@ -200,7 +199,7 @@ type hooks struct {
 	afterAdmitApp    func()                // between admission and registration of an app stream
 	release          func()                // at the start of an attachment's release
 	copied           func(id string)       // after a program copy was handed to a terminal's attachments
-	noViewStream     bool                  // a view attachment without layer 1 (S-06: each layer alone)
+	noViewStream     bool                  // a view attachment without layer 1 (each layer alone)
 	viewAtSYNSize    bool                  // a view attachment opens at its SYN's size (the control removed)
 	noViewGuard      bool                  // no check of the bindings while a view attachment is open (the control removed)
 	noViewFollow     bool                  // a view attachment keeps the size it opened at (the control removed)
@@ -233,14 +232,13 @@ type liveStream struct {
 	via, sub string
 }
 
-// transKey is an app's upstream pool for one principal (ADR-0013 §6.2,
-// F2): a guest's request never rides a connection opened for the owner or
+// transKey is an app's upstream pool for one principal: a guest's request never rides a connection opened for the owner or
 // another guest, so an app that authenticates the TCP connection (NTLM,
 // Negotiate) cannot serve a guest on the owner's. via is a guest's share.
 type transKey struct{ app, sub, via string }
 
 // New builds the providers and the manager, and runs restart
-// reconciliation (§3.4) and, after state loss, adoption (§8), before it
+// reconciliation and, after state loss, adoption, before it
 // accepts any operation. If tmux is unreachable now, terminal operations
 // are refused as unavailable until Run's reconciler completes the pass;
 // app operations need no tmux.
@@ -426,7 +424,7 @@ func (m *Manager) isClosed() bool {
 
 // update wraps Store.Update: if the inventory the control plane would see
 // changed, inventory_seq is bumped in the same write and a snapshot is
-// scheduled (§8 reconciler). After Close nothing is written.
+// scheduled. After Close nothing is written.
 func (m *Manager) update(fn func(*state.State) error) error {
 	if m.isClosed() {
 		return errClosed
@@ -476,7 +474,7 @@ type Hello struct {
 
 // Hello returns hello's resource fields. While degraded by a newer schema
 // the state_id is the stored one, peeked without a full parse, so every
-// reconnect reports the same lineage (review 1 S8); if the stored one is
+// reconnect reports the same lineage; if the stored one is
 // not a well-formed id16, a sentinel derived from the machine ID is used,
 // equally stable.
 func (m *Manager) Hello(ctx context.Context) Hello {
@@ -509,9 +507,9 @@ func sentinelStateID(machineID string) string {
 	return base64.RawURLEncoding.EncodeToString(sum[:16])
 }
 
-// hostCapabilities reports linger (§11): without it the engine and every
+// hostCapabilities reports linger: without it the engine and every
 // shell stop at logout, and the dashboard says so. On darwin it is never
-// set, which is the truth: macOS has no per-user linger (ADR-0008 §6.3).
+// set, which is the truth: macOS has no per-user linger.
 func hostCapabilities() provider.Capabilities {
 	c := provider.Capabilities{Provider: "host", Available: true, Has: map[provider.Capability]bool{}}
 	if lingerEnabled() {
@@ -534,7 +532,7 @@ func (m *Manager) PolicyRevoke(epoch uint64, permitIDs []string, cpNow time.Time
 // ResourceExists is VerifierConfig.Resources: ref names an existing,
 // active resource of its kind. While degraded nothing can be known, so it
 // answers for any well-formed ID and the stream open then fails
-// state_unavailable (T29).
+// state_unavailable.
 func (m *Manager) ResourceExists(ref protocol.Ref) bool {
 	st := m.cfg.Store.Snapshot()
 	if st == nil {
@@ -557,11 +555,11 @@ func (m *Manager) ResourceNamed(ref protocol.Ref) bool {
 	return i >= 0 && st.Resources[i].Ref.Kind == ref.Kind
 }
 
-// OperationReplay is VerifierConfig.Replay (S2): true only when the
+// OperationReplay is VerifierConfig.Replay: true only when the
 // enrolled owner p resends exactly a finished operation it made, with
 // the same key, the same RequestHash and the same target, so that the
 // verifier lets the resend through to ApplyOperation, which returns the
-// existing operation. Anything else is still refused at §8.3 item 8.
+// existing operation. The verifier still refuses anything else.
 func (m *Manager) OperationReplay(p protocol.Principal, opKey string, reqHash [32]byte, res protocol.Ref) bool {
 	st := m.cfg.Store.Snapshot()
 	if st == nil || p != m.cfg.Owner {
@@ -593,7 +591,7 @@ func active(r state.Resource) bool {
 // resource that has been stopped or deleted, or a closed manager: the
 // caller then closes the new stream. This, with closeStreams marking the
 // resource gone under the same lock, closes the window in which a stream
-// admitted before app.delete was registered after it (review 1 S1).
+// admitted before app.delete was registered after it.
 func (m *Manager) register(id string, close func()) (unregister func(), ok bool) {
 	return m.registerGuest(id, "", "", close)
 }
@@ -689,7 +687,7 @@ func (m *Manager) hasTransport(id string) bool {
 }
 
 // Close ends every stream, waits until every attachment's release has run
-// (each writes state), and refuses every later write (review 1 S3).
+// (each writes state), and refuses every later write.
 func (m *Manager) Close() {
 	m.strMu.Lock()
 	if m.closed {
@@ -716,7 +714,7 @@ func (m *Manager) Close() {
 	wg.Wait()
 	m.stopViews()
 	m.closeCopies(m.closeWait)
-	// Bounded (owner's checks 2026-12-01, F8): an attach client that cannot
+	// Bounded: an attach client that cannot
 	// be reaped must not keep a revoked engine from exiting. Every stream is
 	// closed and every client killed by now, and update refuses a release's
 	// write once closed is set.

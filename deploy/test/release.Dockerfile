@@ -2,7 +2,7 @@
 # Copyright (c) 2025 Lem
 #
 # The bundle test's signed TEST release (scripts/bundle-test.sh, "the
-# release image"; review deploy-bundle-2 S8). The real pipeline,
+# release image"). The real pipeline,
 # scripts/release/package.sh, run on a ceremony tree: this tree with a
 # THROWAWAY key, generated here, pinned in place of the production release
 # key (internal/release/keys_production.go and install.sh, by

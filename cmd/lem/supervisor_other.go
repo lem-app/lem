@@ -24,7 +24,7 @@ import (
 	"github.com/lem-app/lem/internal/install"
 )
 
-// The one seam between the platforms (ADR-0008 §4.2): everywhere but
+// The one seam between the platforms: everywhere but
 // macOS, the installer drives systemd --user and reads /proc, as before.
 
 // installOS is the installer's Layout.OS: "" is Linux.

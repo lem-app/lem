@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# The publication gate (ADR-0005 §5.4): verifies a signed release directory
+# The publication gate: verifies a signed release directory
 # with the production key set this commit pins, before scripts/release-
 # publish.sh uploads anything, and exports the list of files to upload. A
 # failing verification fails the build, and the publish stops.

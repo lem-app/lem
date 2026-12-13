@@ -18,7 +18,7 @@ package session
 import "sync"
 
 // Lem: what one peer, one resource and an engine's app peers together may
-// hold at once (ADR-0004 §6.5). Without them one connection could open
+// hold at once. Without them one connection could open
 // streams without end, each admitted, each dialling its upstream and each
 // queueing up to a full receive window (1 MiB): hostile script in an app's
 // own origin shares that connection, and could exhaust the host. The
@@ -60,7 +60,7 @@ const (
 	StreamFloorBytes = 64 << 10
 )
 
-// Guest limits (ADR-0013 §8): a guest's app streams count in the limits
+// Guest limits: a guest's app streams count in the limits
 // above and, besides, in these, so that guests can refuse each other but
 // never the owner his reserve. Fixed, like the limits above.
 const (
@@ -235,7 +235,7 @@ func (b *Budget) guestBytes(n, held int) bool {
 
 // budgets is a stream's: its session's, its resource's and, for an app,
 // the engine's (nil ones are unlimited); for a guest's app stream also the
-// guest budgets (ADR-0013 §8). Session and resource limits refuse streams
+// guest budgets. Session and resource limits refuse streams
 // and frames; the engine's refuses new streams over its soft limits, and
 // frames only over its hard ceiling and past the stream floor. A guest
 // budget refuses new streams over its streams or bytes, and frames over its

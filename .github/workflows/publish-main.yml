@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# The development image of main (ADR-0005 §16, docs/operations/staging.md):
+# The development image of main (docs/operations/staging.md):
 # each push to main builds the control-plane image from that commit, as
 # `LEM_ALLOW_UNTAGGED=1 deploy/bin/lem-build-image` does (the script itself,
 # from source, deploy/control/Dockerfile), pushes it to
@@ -14,7 +14,7 @@
 # token, before they pull by digest.
 #
 # Not a release: unsupported, unsigned by the release key, labelled so.
-# Releases stay ADR-0005's (release-check.yml, the maintainer's ceremony).
+# Releases stay the signed ones (release-check.yml, the maintainer's ceremony).
 #
 # Never on a pull request or a tag. A commit whose image already exists is
 # not built again (a re-run changes nothing). This job alone gets the

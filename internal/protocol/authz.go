@@ -17,14 +17,12 @@ package protocol
 
 import "time"
 
-// The ADR-0004 §6.1 authorisation contract, which the engine's router
-// consumes. ADR-0004 places these in packages authz and resource; they
-// live here so that the type the Verifier returns and the type the router
-// takes are the same, and the engine's resource package aliases Kind and
-// Ref (type Ref = protocol.Ref) and adds its own kinds.
+// The authorisation contract the engine's router consumes. These types live
+// here so that the type the Verifier returns and the type the router takes are
+// the same, and the engine's resource package aliases Kind and Ref (type Ref =
+// protocol.Ref) and adds its own kinds.
 
-// Kind is a resource kind (ADR-0004 resource.Kind). Only the kinds a
-// permit can name are defined here.
+// Kind is a resource kind. Only the kinds a permit can name are defined here.
 type Kind string
 
 const (
@@ -33,7 +31,7 @@ const (
 	KindMachine  Kind = "machine" // operation permits only: *.create
 )
 
-// Ref names one resource (ADR-0004 resource.Ref).
+// Ref names one resource.
 type Ref struct {
 	Kind Kind   `json:"kind"`
 	ID   string `json:"id"`
@@ -42,7 +40,7 @@ type Ref struct {
 // Principal is who a grant acts for. For a permit: {iss, sub, ten}.
 type Principal struct{ Issuer, Subject, Tenant string }
 
-// Action is what a scope allows (ADR-0004 §6.1).
+// Action is what a scope allows.
 type Action string
 
 const (
@@ -54,18 +52,16 @@ const (
 	ActAppDelete      Action = "app.delete"
 	ActAppRename      Action = "app.rename"
 	ActAppOpen        Action = "app.open"
-	// ActAppDiscover is the owner's app.discover operation (ADR-0004
-	// §4.4): it lists the loopback ports the machine could serve, with
-	// page titles from one GET / to each own listener, and grants nothing. Target: machine. Only in an owner's
-	// operation permit, minted where app.create is.
+	// ActAppDiscover is the owner's app.discover operation: it lists the
+	// loopback ports the machine could serve, with page titles from one GET /
+	// to each own listener, and grants nothing. Target: machine. Only in an
+	// owner's operation permit, minted where app.create is.
 	ActAppDiscover Action = "app.discover"
-	// ActTerminalView is a guest's read-only attachment (ADR-0010 §6.2):
-	// only in a guest permit (pv 2), and it admits only a SYN of mode
-	// "view".
+	// ActTerminalView is a guest's read-only attachment: only in a guest permit
+	// (pv 2), and it admits only a SYN of mode "view".
 	ActTerminalView Action = "terminal.view"
-	// ActShareGrant is the owner's share.grant operation (ADR-0010 §6.2):
-	// the only operation that adds or widens access. Target: the shared
-	// resource.
+	// ActShareGrant is the owner's share.grant operation: the only operation
+	// that adds or widens access. Target: the shared resource.
 	ActShareGrant Action = "share.grant"
 )
 
@@ -75,7 +71,7 @@ type Scope struct {
 	Actions  []Action
 }
 
-// Grant is a verified permit mapped onto ADR-0004 (ADR-0002 §8.1).
+// Grant is a verified permit mapped onto the authorisation contract.
 // Since every permit names exactly one resource, Scopes always has exactly
 // one entry with exactly one action.
 //
@@ -85,9 +81,9 @@ type Scope struct {
 // Lease.Grant's bool, not by comparing NotAfter with time.Now.
 type Grant struct {
 	PermitID string
-	// Via is the share (grt) a guest permit was admitted through, "" for
-	// the owner's own permits (ADR-0010 §6.2). Every consumer that admits
-	// a non-owner re-checks it against the engine's share list.
+	// Via is the share (grt) a guest permit was admitted through, "" for the
+	// owner's own permits. Every consumer that admits a non-owner re-checks it
+	// against the engine's share list.
 	Via         string
 	Principal   Principal
 	Machine     string
@@ -103,21 +99,20 @@ type Lease interface {
 }
 
 // ConnBinding is what the host knows about a connection when the
-// connection.request arrives (ADR-0002 §9): the message's cid, the host's
-// own DTLS fingerprint (fp_H, from a certificate generated before any
-// PeerConnection exists) and the transport the unsigned request asked for
-// ("" when it named none).
+// connection.request arrives: the message's cid, the host's own DTLS
+// fingerprint (fp_H, from a certificate generated before any PeerConnection
+// exists) and the transport the unsigned request asked for ("" when it named
+// none).
 //
-// ADR-0002 §8.1 also lists the remote fingerprint here. fp_B is not known
-// until the answer arrives, so it is checked by ConnectionLease.AcceptAnswer
-// instead (implementation notes).
+// The remote fingerprint (fp_B) is not known until the answer arrives, so
+// it is checked by ConnectionLease.AcceptAnswer instead.
 type ConnBinding struct {
 	CID       string
 	LocalFP   Fingerprint
 	Transport Transport
 }
 
-// Verifier is ADR-0004's interface; *PermitVerifier implements it.
+// Verifier is the engine router's interface; *PermitVerifier implements it.
 type Verifier interface {
 	ForConnection(evidence []byte, binding ConnBinding) (Lease, error)
 	ForOperation(evidence []byte, opKey string, reqHash [32]byte) (Grant, error)

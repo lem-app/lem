@@ -23,15 +23,15 @@ import (
 	"syscall"
 )
 
-// EngineLabel is the engine's launchd label (ADR-0008 §6.2); its plist is
+// EngineLabel is the engine's launchd label; its plist is
 // EngineLabel + ".plist" in UnitDir. launchd gives a job its label in
 // XPC_SERVICE_NAME.
 const EngineLabel = "gg.lem.engine"
 
-// stoppedName is the "Lem stopped itself" marker in Lib (owner's checks
-// 2026-12-01, F9). On macOS a revoked engine boots its own job out, which
+// stoppedName is the "Lem stopped itself" marker in Lib. On macOS a revoked
+// engine boots its own job out, which
 // leaves the plist placed and the job not loaded: the same state as the
-// user turning Lem off in Login Items (F7). The marker tells the two apart.
+// user turning Lem off in Login Items. The marker tells the two apart.
 // It lives in Lib, not the state directory, because re-enrolment moves
 // the state directory aside; uninstall removes it with Lib.
 const stoppedName = "engine-stopped-itself"

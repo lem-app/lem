@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Package expect is the non-interactive enrollment rule of ADR-0002 §6:
+// Package expect is the non-interactive enrollment rule:
 // --expect-issuer and --expect-account against the approver the control
 // plane reports. It has no dependencies, so the engine can import it
 // without the control plane's.

@@ -33,8 +33,8 @@ COPY --from=node /usr/local/bin/node /usr/local/bin/node
 # permission tests skip under root.
 #
 # With TMUX=<release> (scripts/go-test.sh with LEM_GO_TEST_TMUX, the Go
-# workflow's tmux 3.8 and 3.2a jobs) tmux is built instead from that
-# release's tarball, checked against the sha256 below: 3.8, the newest
+# workflow's newest-tmux and 3.2a jobs) tmux is built instead from that
+# release's tarball, checked against the sha256 below: 3.8a, the newest
 # supported, so the view guard's copy-mode rewraps run against a tmux whose
 # read-only clients may use copy mode (3.7 and later; bookworm's 3.3a has
 # none); 3.2a, the oldest (Ubuntu 22.04's).
@@ -47,6 +47,7 @@ RUN set -e; apt-get update -qq; \
         3.2a) sum=551553a4f82beaa8dadc9256800bcc284d7c000081e47aa6ecbb6ff36eacd05f ;; \
         3.7a) sum=8ee44ce951182845fd57ad12dd6f27fb677b1afb900e2e84df4798112ed0dbf0 ;; \
         3.8) sum=e79c699c7e949dccd0a4a125e17b8d1261e311b16979dbc8eb34542f3966d82e ;; \
+        3.8a) sum=fabf29af2d69e2760f3d07aed912f281907290a25ec4459e31e4b8cff154d0c9 ;; \
         *) echo "no checksum for tmux $TMUX" >&2; exit 1 ;; \
       esac; \
       apt-get install -y -qq --no-install-recommends libevent-dev libncurses-dev bison pkg-config >/dev/null; \
@@ -79,7 +80,7 @@ RUN go mod download && go mod verify
 
 COPY --chown=lem:lem cmd ./cmd
 COPY --chown=lem:lem internal ./internal
-# The ADR golden vectors, read by the Go and the JavaScript tests.
+# The shared protocol test vectors, read by the Go and the JavaScript tests.
 COPY --chown=lem:lem protocol ./protocol
 # The wire catalogue, which a test checks against the contract.
 COPY --chown=lem:lem docs/protocol ./docs/protocol

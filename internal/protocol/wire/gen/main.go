@@ -18,7 +18,7 @@
 //	protocol/vectors/wire/<channel>.json      golden examples, accept and reject
 //	protocol/vectors/wire/terminal-history.json  terminal DAT tag 6, accept and reject
 //	protocol/vectors/wire/terminal-size.json     terminal DAT tag 7, accept and reject
-//	protocol/vectors/wire/workspace-v2.json      workspace_state v2, the CP's checks (ADR-0015 §4.3)
+//	protocol/vectors/wire/workspace-v2.json      workspace_state v2, the CP's checks
 //	docs/protocol/messages.md                the message catalogue
 //	internal/control/web/lem-wire-frame.js    the frame channel's contract, for frames
 //
@@ -626,7 +626,7 @@ var (
 		Role: "terminal.viewer", State: "ended", Lifetime: 604800, CreatedAt: now - 86400000, InviteExpiresAt: now + 6*86400000,
 		OwnerID: userID, OwnerName: "Ada", OwnerProvider: "Google", GranteeID: guestID, GranteeName: "Bob", GranteeProvider: "Google",
 		NotAfter: ptr(int64(now + 6*86400000)), EndedAt: ptr(int64(now)), EndReason: "resource_gone"}
-	// Sharing apps (ADR-0013): an app share, Can use, invited by link, and
+	// Sharing apps: an app share, Can use, invited by link, and
 	// the same active and held (another program serves its port).
 	invitedAppShare = wire.ShareView{ID: appShare, MachineID: machineID, MachineAlias: "build box", Resource: appID, ResourceLabel: "grafana",
 		Upstream: &wire.FrameUpstream{Port: 3000, Family: "v4"}, Role: "app.user", State: "invited", Lifetime: 604800, CreatedAt: now,
@@ -643,7 +643,7 @@ func workspaceConflict(rev uint64, st wire.WorkspaceState) wire.WorkspaceConflic
 }
 
 // ---------------------------------------------------------------------------
-// Workspace version 2 (ADR-0015 §4.2, §4.3)
+// Workspace version 2
 
 const (
 	wsMachine2 = "m_01JDX5Q0Z8K3M4N5P6R7S8T9MD"
@@ -737,7 +737,7 @@ func wsPanes(n int) ([]wire.WorkspacePane, []string) {
 }
 
 // maximalWorkspace is a near-maximal version-2 document, one the schema
-// allows that also passes ADR-0015 §4.3, as measured for M-10: 20 workspaces
+// allows that also passes the CP's version-2 checks: 20 workspaces
 // with 32-character IDs and names of 32 '<' (6 bytes each once the CP's
 // encoder escapes them); 50 panes with 32-character IDs and a share_id
 // each; every workspace's empty pane, so 70 leaves; each tree a chain of
@@ -781,7 +781,7 @@ func maximalWorkspace() *wire.WorkspaceStateV2 {
 var maximalUser = strings.Repeat("<", 255)
 
 // wsCase is one case of protocol/vectors/wire/workspace-v2.json: a
-// version-2 state the schema accepts, and the rule of ADR-0015 §4.3 that
+// version-2 state the schema accepts, and the number of the CP's check that
 // refuses it (0: none, accepted).
 type wsCase struct {
 	ID   string `json:"id"`
@@ -962,8 +962,7 @@ func reparent(cells []wire.WorkspaceCell, p int) []wire.WorkspaceCell {
 	return cells
 }
 
-// workspaceRejects are version-2 states the schema itself refuses (ADR-0015
-// §4.2; WB-08's schema half), and the 32 KiB body cap.
+// workspaceRejects are version-2 states the schema itself refuses, and the 32 KiB body cap.
 func workspaceRejects() ([]Case, error) {
 	put := func(state string) string { return `{"user_id":"` + userID + `","revision":0,"state":` + state + `}` }
 	pane := `{"id":"pn_term_01","machine_id":"` + machineID + `","kind":"terminal","ref":"` + termID + `"}`

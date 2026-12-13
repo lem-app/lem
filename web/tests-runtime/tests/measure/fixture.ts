@@ -13,11 +13,11 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// ADR-0014 step 0: the static pages the own-tab measurements load, served by
+// The static pages the own-tab measurements load, served by
 // the test process itself over TLS on 127.0.0.1:443 (measure/entry.sh points
 // the names at it and makes the certificate). No Lem code runs: the pages
-// stand in for the layout ADR-0014 §3 draws, with the headers, sandbox and
-// allow attributes §3.3 and ADR-0003 §4 give it.
+// stand in for the own-tab layout, with its headers, sandbox and
+// allow attributes.
 //
 //   T  https://t<core>.lemhost.test/   the tab shell (top level)
 //   A  https://a<core>.lemhost.test/   the app: /__bb/start (connection
@@ -70,9 +70,9 @@ const host = (u: string) => new URL(u).host;
 const DASH_PP = 'camera=(), microphone=(), geolocation=(), usb=(), serial=(), hid=(), payment=()';
 
 /** The shell's variants, chosen by the path it is loaded at (which the
- * shell then replaces with /): `app` and `term` are ADR-0014's; `nocoop`
+ * shell then replaces with /): `app` and `term` are the real layout's; `nocoop`
  * (no COOP) and `nooac` (no Origin-Agent-Cluster on the shell or the
- * frame) are controls for M-3 and M-9. */
+ * frame) are controls for the popup and process measurements. */
 export type Variant = 'app' | 'term' | 'nocoop' | 'nooac';
 function variantOf(path: string): Variant {
   if (path.startsWith('/__m/term')) return 'term';
@@ -81,7 +81,7 @@ function variantOf(path: string): Variant {
   return 'app';
 }
 
-/** ADR-0014 §3.3's shell headers, `frame` the one a or r origin it frames. */
+/** The shell's headers, `frame` the one a or r origin it frames. */
 function shellHeaders(own: string, frame: string, v: Variant): Headers {
   const h: Headers = {
     'Content-Security-Policy':
@@ -100,7 +100,7 @@ function shellHeaders(own: string, frame: string, v: Variant): Headers {
   return h;
 }
 
-/** The shell's script: the address becomes / before anything else (§6),
+/** The shell's script: the address becomes / before anything else,
  * then the one frame, as D mounts it. What it found stays in memory. */
 function shellScript(frameOrigin: string, v: Variant): string {
   const term = v === 'term';
@@ -220,7 +220,7 @@ function handle(req: IncomingMessage, res: ServerResponse, log: Logged[]): void 
       return;
     }
     // A terminal's shell (path /__m/term...) frames r, an app's frames a:
-    // the CSP names exactly that one origin, as §3.3 says.
+    // the CSP names exactly that one origin.
     const v = variantOf(path);
     send(
       res,
@@ -261,7 +261,7 @@ function handle(req: IncomingMessage, res: ServerResponse, log: Logged[]): void 
     }
     if (path.startsWith('/app/')) {
       // What the worker builds for an app document: frame-ancestors 'self',
-      // D and (ADR-0014 §3.2) the own t origin.
+      // D and the own t origin.
       send(res, 200, 'text/html; charset=utf-8', html('app', `<p>app ${path}</p>`), {
         'Content-Security-Policy': `frame-ancestors 'self' ${D} ${t}`,
         'Cache-Control': 'no-cache',

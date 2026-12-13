@@ -13,21 +13,20 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Package entitlements is the one lookup of a user's limits (ADR-0011
-// §10.3): every "Entitlement" row of ADR-0011 §10.1's limits table, for
-// shares and publications alike, and the user's own relay allowance
-// (ADR-0006 Appendix C) are read through For, so that an operator's
-// override or a future plan changes them without a release. The "Fixed"
-// rows of that table are safety rules no plan changes and are not here.
+// Package entitlements is the one lookup of a user's limits: every
+// per-user limit, for shares and publications alike, and the user's own
+// relay allowance are read through For, so that an operator's override or
+// a future plan changes them without a release. Fixed safety rules no plan
+// changes are not here.
 //
 // A user's limits are the plan's (users.plan; "free" is the only plan this
 // release knows, and a plan it does not know gets the free plan's limits),
 // then each override of entitlement_overrides, one limit for one user,
 // set with `lem-control admin entitle`.
 //
-// The free plan's values come from the deployment (ADR-0011 §20 step 2,
-// decided 2026-12-04): control.json's "plans" block names every limit of
-// plans.free (the hosted service sets ADR-0011 §10.1's figures, FreePlan);
+// The free plan's values come from the deployment: control.json's "plans"
+// block names every limit of plans.free (the hosted service sets FreePlan's
+// figures);
 // a deployment with no plans block enforces no sharing or publishing limit
 // (Unconfigured: "self-hosted means unlimited"). With a plans block, a
 // plan this release does not know gets the configured free plan's limits,
@@ -35,7 +34,7 @@
 // stay what the deployment configures (control.json turn.allowance,
 // LEM_TURN_ALLOWANCE in the bundle, for the user's own machines; and
 // turn.shared_allowance, LEM_TURN_SHARED_ALLOWANCE, for what is shared with
-// the user, by default the same, ADR-0015 §8.4): without turn.allowance,
+// the user, by default the same): without turn.allowance,
 // relay is unlimited and unmetered, as before.
 package entitlements
 
@@ -58,30 +57,29 @@ const Unlimited int64 = -1
 // Free is the only plan this release knows.
 const Free = "free"
 
-// MaxGrantDays is ADR-0011 §10.1's fixed "longest grant at the engine":
+// MaxGrantDays is the fixed "longest grant at the engine":
 // no plan or override lets a publication live longer.
 const MaxGrantDays = 90
 
 // maxBytes keeps a byte limit within the wire's u53.
 const maxBytes = int64(1) << 53
 
-// Entitlements are one user's limits: ADR-0011 §10.1's entitlement rows,
-// typed. A count or a byte limit is Unlimited or at least 0 (0 allows
-// none: an operator suspends a user's publishing by setting Publications
-// to 0, §12.2).
+// Entitlements are one user's limits, typed. A count or a byte limit is
+// Unlimited or at least 0 (0 allows none: an operator suspends a user's
+// publishing by setting Publications to 0).
 type Entitlements struct {
 	// Plan is the user's plan as stored; one this release does not know
 	// has the free plan's limits.
 	Plan string
 
-	// Shares (ADR-0010).
+	// Shares.
 	InvitationsPerDay  int64 // invitations created, per owner per day
 	PendingInvitations int64 // pending invitations sent, per owner
 	ActiveShares       int64 // per owner
 	PeoplePerResource  int64 // people per shared resource
 	GuestConnections   int64 // guest connections at once, per resource
 
-	// Publications (ADR-0011).
+	// Publications.
 	Publications             int64         // active publications
 	PublicationCreatesPerDay int64         // per user per day
 	PublicationMaxLifetime   time.Duration // the longest a publication may be set to live
@@ -90,13 +88,13 @@ type Entitlements struct {
 	VisitorRelayBytes        int64         // visitor relay per user per UTC month, its own pool
 	PeoplePerPublication     int64         // "specific people"
 	WarningPage              bool          // on for link and public publications
-	CustomHostnames          int64         // phase 2
-	APIAccess                bool          // phase 3: API and webhook access
+	CustomHostnames          int64         // not enforced yet
+	APIAccess                bool          // API and webhook access, not enforced yet
 
 	// Both.
-	RelayBytes int64 // the user's own relay per UTC month (ADR-0006 §3.6)
+	RelayBytes int64 // the user's own relay per UTC month
 	// SharedRelayBytes is the user's relay per UTC month for what is shared
-	// with them (ADR-0015 §8.4, O-11): its own pool, so that a shared app
+	// with them: its own pool, so that a shared app
 	// cannot spend what the user's own machines need.
 	SharedRelayBytes int64
 }
@@ -135,7 +133,7 @@ func key(name string, kind Kind, doc string, f func(*Entitlements) *int64) Key {
 	return Key{Name: name, Kind: kind, Doc: doc, get: g, set: s}
 }
 
-// Keys are every overridable limit, in the order of ADR-0011 §10.1.
+// Keys are every overridable limit.
 var Keys = []Key{
 	key("invitations_per_day", Count, "invitations created per day",
 		func(e *Entitlements) *int64 { return &e.InvitationsPerDay }),
@@ -275,7 +273,7 @@ func (k Key) Format(v int64) string {
 	return strconv.FormatInt(v, 10)
 }
 
-// FreePlan is ADR-0011 §10.1's Free column, the figures the hosted
+// FreePlan is the free plan's figures, the ones the hosted
 // deployment's plans block sets (internal/cp/config/example.json), with
 // the user's own relay at relay (Unlimited when the deployment sets no
 // allowance), and the relay for what is shared with the user the same
@@ -308,7 +306,7 @@ func FreePlan(relay int64) Entitlements {
 }
 
 // Unconfigured is the free plan of a deployment with no plans block
-// ("self-hosted means unlimited", ADR-0011 §10.3): every count and byte
+// ("self-hosted means unlimited"): every count and byte
 // limit of sharing and publishing Unlimited, a publication's lifetime the
 // engine's longest grant (MaxGrantDays, a fixed rule no plan lifts), and
 // the two switches as on the hosted plan (the warning page on, API access
@@ -360,8 +358,8 @@ func (e Entitlements) PlanValues() map[string]string {
 func KnownPlan(plan string) bool { return plan == Free }
 
 // relayKey and sharedRelayKey are the keys a plans block may not name: the
-// relay allowances stay turn.allowance and turn.shared_allowance (ADR-0006
-// Appendix C; ADR-0015 §8.4), with their own fail-closed meter.
+// relay allowances stay turn.allowance and turn.shared_allowance, with
+// their own fail-closed meter.
 const (
 	relayKey       = "relay"
 	sharedRelayKey = "relay_shared"

@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Terminal status (ADR-0015 §10; docs/protocol/
+// Terminal status (docs/protocol/
 // terminal-status.md): a terminal's signals are in its pane's header
 // (status.spec.ts has the rest): the program's title last, in its own style, giving way
 // first, on the user's own machines only; the state and the attention dot;
@@ -187,7 +187,7 @@ test('a terminal in another workspace that rings marks that workspace in the lis
   await expect(entries.nth(0).getByRole('button').first()).toHaveAccessibleName(/, needs you$/);
   await expect(entries.nth(1).getByTestId('ws-attention')).toHaveCount(0);
   // Its workspace shown, the pane without the keys: the dot stays on its
-  // header (ADR-0015 §10) and on the entry, until the pane has the keys.
+  // header and on the entry, until the pane has the keys.
   await entries.nth(0).getByRole('button').first().click();
   await expect(head(page, RES.termA)).toHaveCount(1);
   await expect(head(page, RES.termA).getByTestId('term-attention')).toBeVisible();

@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Package state is the engine's durable state (ADR-0004 §8): one atomic,
+// Package state is the engine's durable state: one atomic,
 // 0600 state.json in a 0700 directory, holding resources, operations, the
 // inventory sequence, the policy epoch and revocations, and a 0600
 // journal.log beside it.
@@ -39,19 +39,19 @@ import (
 )
 
 // SchemaVersion is the newest state.json schema this binary reads and
-// writes. Schema 2 adds shares and share tombstones (ADR-0010 §6.1); a
+// writes. Schema 2 adds shares and share tombstones; a
 // state holding neither is still written as schema 1, so an engine that
 // predates sharing reads it as before. One that holds shares stops such an
 // engine (it runs degraded, newer_schema, and rewrites nothing) instead of
 // letting it read a state whose shares it would not enforce or keep.
-// Schema 3 (ADR-0013 §5.2) adds an app share's program pin; it is written
+// Schema 3 adds an app share's program pin; it is written
 // only while the engine holds a share of an app, so that an engine at
 // schema 2 (v0.1.7 and v0.1.8, which would admit an app's guests without
 // the pin) never reads one.
 const SchemaVersion = SchemaAppShares
 
 // ReleaseSchema is the state schema a release's manifest declares (format
-// state, ADR-0005 §8.3): the one every engine writes, schema 1. Schema 2
+// state): the one every engine writes, schema 1. Schema 2
 // is written only once the engine holds a share, which needs a control
 // plane with sharing on and the owner's confirmation; the rollback floor
 // reads the schema on disk, so a rollback across a written share is
@@ -72,10 +72,10 @@ const MaxShares = 256
 // MaxShareTombstones bounds the revoked share IDs one engine keeps. A
 // tombstone lives protocol.ShareTombstoneRetention (minutes); past the
 // bound, those that expire first go first, so state.json stays small
-// whatever policy.revoke sends (review finding 4, #190).
+// whatever policy.revoke sends.
 const MaxShareTombstones = 4096
 
-// Share is one share the engine holds (ADR-0010 §6.1): the authority for
+// Share is one share the engine holds: the authority for
 // a non-owner's admission. NotAfter and CreatedAt are CP time.
 type Share struct {
 	ID        string        `json:"id"`
@@ -91,7 +91,7 @@ type Share struct {
 	Program *ProgramPin `json:"program,omitempty"`
 }
 
-// Program pin states (ADR-0013 §5.2). There is no pending pin: an app
+// Program pin states. There is no pending pin: an app
 // share is granted only with its program pinned (or the UID pin alone).
 const (
 	// PinUID: the app's listener is another user's, or the app is pinned
@@ -132,7 +132,7 @@ func (s Share) Protocol() protocol.Share {
 }
 
 // ShareTombstone keeps a revoked share's ID until NotAfter (CP time), so
-// that it is never added again (ADR-0010 §6.2).
+// that it is never added again.
 type ShareTombstone struct {
 	ID       string    `json:"id"`
 	NotAfter time.Time `json:"not_after"`
@@ -192,7 +192,7 @@ type State struct {
 	Operations     []resource.Operation // the journal of operations, 30 days
 	// Shares and ShareTombstones (schema 2): every write keeps only the
 	// shares whose resource is present and, for a terminal, not ended
-	// (ADR-0010 §8.4: an ended resource's shares end with it).
+	// (an ended resource's shares end with it).
 	Shares          []Share
 	ShareTombstones []ShareTombstone
 }
@@ -259,7 +259,7 @@ func (st *State) Marshal() ([]byte, error) {
 }
 
 // Clone deep-copies st field by field (no encoding round trip: every
-// write clones, so its cost matters; review 1 S4). Quarantined rows are
+// write clones, so its cost matters). Quarantined rows are
 // never modified in place and are shared.
 func (st *State) Clone() *State {
 	c := *st
@@ -316,7 +316,7 @@ func PeekSchema(b []byte) (int, error) {
 
 // peek decodes only "schema" and "state_id". The state_id of a newer
 // schema is reported only if it is a well-formed id16 string; it is as
-// safe to read as the schema number (review 1 S8).
+// safe to read as the schema number.
 func peek(b []byte) (int, string, error) {
 	var p struct {
 		Schema  *int            `json:"schema"`
@@ -411,7 +411,7 @@ func validStateID(s string) bool {
 	return err == nil && len(b) == 16
 }
 
-// Validate checks one row on load (§8): a well-formed ID of its kind, a
+// Validate checks one row on load: a well-formed ID of its kind, a
 // valid label, exactly the kind part its kind has, and, for an app, the
 // resolver's Validate.
 func Validate(r Resource) error {
@@ -450,7 +450,7 @@ func Validate(r Resource) error {
 }
 
 // QuarantinedRef best-effort reads the ref of a quarantined row, so that
-// app.delete can remove it (§5: quarantined -> app.delete).
+// app.delete can remove it (quarantined -> app.delete).
 func QuarantinedRef(raw json.RawMessage) (resource.Ref, bool) {
 	var r struct {
 		Ref resource.Ref `json:"ref"`
@@ -484,8 +484,7 @@ func (st *State) Tombstoned(id string) bool {
 
 // PruneExpired drops the shares and tombstones whose not_after has passed
 // at cpNow. Store.Update runs it on every write once CP time is known, so
-// state.json goes back to schema 1 when nothing is held any more (review
-// finding 4, #190).
+// state.json goes back to schema 1 when nothing is held any more.
 func (st *State) PruneExpired(cpNow time.Time) {
 	if len(st.ShareTombstones) > 0 {
 		kept := st.ShareTombstones[:0]
@@ -525,7 +524,7 @@ func (st *State) boundTombstones() {
 }
 
 // PruneShares keeps only the shares whose resource is present, of the
-// share's kind and, for a terminal, not ended (ADR-0010 §8.4). Store.Update
+// share's kind and, for a terminal, not ended. Store.Update
 // runs it on every write, so a share never outlives its resource in
 // state.json.
 func (st *State) PruneShares() {

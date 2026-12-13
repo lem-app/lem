@@ -58,7 +58,7 @@ type Ref struct {
 }
 
 // ICEServer is one STUN/TURN server. TURN credentials are minted by the
-// CP for one connection (ADR-0001).
+// CP for one connection.
 type ICEServer struct {
 	URLs       []string `json:"urls"`
 	Username   string   `json:"username,omitempty"`
@@ -78,8 +78,8 @@ type Principal struct {
 	Ten string `json:"ten"`
 }
 
-// OpError is ADR-0004 §7 Error as it may leave the engine: Detail never does.
-// Listener is set for foreign_listener only (ADR-0004 §4.2).
+// OpError is an operation's error as it may leave the engine: Detail never does.
+// Listener is set for foreign_listener only.
 type OpError struct {
 	Code      string      `json:"code"`
 	Message   string      `json:"message"`
@@ -129,7 +129,7 @@ type Upstream struct {
 	Family string `json:"family"`
 }
 
-// InventoryItem is the ADR-0004 §9 allowlist. The schema admits a terminal
+// InventoryItem is the allowlist of what an inventory reports per resource. The schema admits a terminal
 // item or an app item, never a mixture; the terminal-only and app-only
 // members are therefore optional here.
 type InventoryItem struct {
@@ -229,7 +229,7 @@ type InventorySnapshot struct {
 	Seq       uint64          `json:"seq"`
 	Resources []InventoryItem `json:"resources"`
 	// From v2 (VersionSharing): the engine's shares, and who is attached
-	// to each terminal (ADR-0010 §6.2, §7.3). Absent means none.
+	// to each terminal. Absent means none.
 	Grants     []ShareItem  `json:"grants,omitempty"`
 	AttachedBy []Attachment `json:"attached_by,omitempty"`
 }
@@ -278,7 +278,7 @@ type OperationRequestMsg struct {
 
 // OperationResult is the engine's result. RequestID echoes the
 // operation.request envelope id; Key is absent when the request was
-// refused before its key was known; Reason is the §8.3 audit code, which
+// refused before its key was known; Reason is the permit audit code, which
 // the CP never relays.
 type OperationResult struct {
 	Envelope
@@ -372,7 +372,7 @@ type ConnectionOpen struct {
 
 // BrowserConnectionError is what the browser sees: no reason.
 // ConnectionRestart is the CP's control message that restarts an
-// established connection's ICE with fresh servers (v5, ADR-0017).
+// established connection's ICE with fresh servers (v5).
 type ConnectionRestart struct {
 	Envelope
 	CID        string      `json:"cid"`
@@ -380,7 +380,7 @@ type ConnectionRestart struct {
 }
 
 // BrowserConnectionRestart is the dashboard's signaling request for an ICE
-// restart of a connection it opened (ADR-0017).
+// restart of a connection it opened.
 type BrowserConnectionRestart struct {
 	Envelope
 	CID string `json:"cid"`
@@ -511,7 +511,7 @@ type ConnectionCreateRequest struct {
 	Resource  string `json:"resource"`
 	FPB       string `json:"fp_b"`
 	Transport string `json:"transport"`
-	// ShareID names the share a guest connects under (ADR-0010 §6.4):
+	// ShareID names the share a guest connects under:
 	// present exactly for another user's terminal shared with the user.
 	ShareID string `json:"share_id,omitempty"`
 	// Replaces is the cid of an attempt this page gave up before it
@@ -538,7 +538,7 @@ type ConnectionCreateResponse struct {
 	Mode string `json:"mode,omitempty"`
 }
 
-// ---- sharing (ADR-0010) ----
+// ---- sharing ----
 
 // ShareView is one share as its owner or its grantee sees it (the
 // schema's share_item). Names and emails are as the CP knows them.
@@ -560,7 +560,7 @@ type ShareView struct {
 	// Email is the address an invitation is bound to: the owner's view only.
 	Email string `json:"email,omitempty"`
 	// Addressed: the invitation's acceptance will give access with no
-	// confirm (ADR-0010 §18): bound to an address, under a session the
+	// confirm: bound to an address, under a session the
 	// control plane kept. Either side.
 	Addressed bool `json:"addressed,omitempty"`
 	// JoinedNotice: the owner's notice that this active share was given on
@@ -621,7 +621,7 @@ type SharedListResponse struct {
 }
 
 // ShareConfirmRequest is POST /v1/shares/{id}/confirm: what the owner's
-// screen showed, which the share must still be (ADR-0010 §5.2): the
+// screen showed, which the share must still be: the
 // account that accepted, the role and the lifetime in seconds.
 type ShareConfirmRequest struct {
 	GranteeID string `json:"grantee_id"`
@@ -639,7 +639,7 @@ type ShareLeaveRequest struct{}
 type ShareDismissRequest struct{}
 
 // ShareRepinRequest is the empty body of POST /v1/shares/{id}/repin: the
-// owner's Continue sharing for a held app share (ADR-0013 §5.2).
+// owner's Continue sharing for a held app share.
 type ShareRepinRequest struct{}
 
 // InvitationRequest names an invitation by its link token or by its ID
@@ -665,7 +665,7 @@ type PresenceResponse struct {
 	Online     bool           `json:"online"`
 	AttachedBy []PresenceItem `json:"attached_by"`
 	// Shares is, on GET /__lem/tab/presence for the owner's own tab only,
-	// the active shares of the tab's one resource (ADR-0014 §7.3); absent
+	// the active shares of the tab's one resource; absent
 	// on every other answer, a guest's tab's included.
 	Shares []TabShare `json:"shares,omitempty"`
 }
@@ -697,7 +697,7 @@ type ReportCreateResponse struct {
 	ID string `json:"id"`
 }
 
-// ---- own tabs (ADR-0014) ----
+// ---- own tabs ----
 
 // TabCreateRequest is POST /v1/tabs: the dashboard mints a code for one
 // resource's own tab. Binding is the open's b, OpenID its i.
@@ -843,7 +843,7 @@ type TabCopy struct {
 	Copy string `json:"copy"`
 }
 
-// RelayUsageResponse is a user's relay this month, per pool (ADR-0015 §8.4):
+// RelayUsageResponse is a user's relay this month, per pool:
 // Own for their own machines, Shared for what is shared with them; a pool
 // whose allowance is unlimited is absent.
 type RelayUsageResponse struct {
@@ -895,7 +895,7 @@ type MeResponse struct {
 	CPOrigin    string `json:"cp_origin"`
 	SessionID   string `json:"session_id,omitempty"`
 	// Notices are the machines added or re-keyed in the last 14 days and
-	// after the user last acknowledged them (ADR-0007 §3.4), newest first.
+	// after the user last acknowledged them, newest first.
 	Notices []MachineNotice `json:"notices,omitempty"`
 	// NoticesMore says there were more than the notices returned (the
 	// newest); the banner shows a count with a plus.
@@ -904,18 +904,18 @@ type MeResponse struct {
 	// (vX.Y.Z), whose engine is therefore released: the dashboard compares
 	// machines' engine versions with it. Absent for any other build.
 	LatestEngineVersion string `json:"latest_engine_version,omitempty"`
-	// Sharing is true when sharing between users is on (ADR-0010):
+	// Sharing is true when sharing between users is on:
 	// the sharing routes exist. Absent when it is off.
 	Sharing bool `json:"sharing,omitempty"`
-	// AppSharing is true when apps can be shared too (ADR-0013 §7.1):
+	// AppSharing is true when apps can be shared too:
 	// sharing is on and the deployment's resource frames are cross-site
 	// with its dashboard. Absent otherwise; never without Sharing.
 	AppSharing bool `json:"app_sharing,omitempty"`
-	// OwnTab is true when resources can be opened in their own tab
-	// (ADR-0014 §11). Absent otherwise.
+	// OwnTab is true when resources can be opened in their own tab.
+	// Absent otherwise.
 	OwnTab bool `json:"own_tab,omitempty"`
 	// Panes is always true: the dashboard writes version-2 workspace
-	// documents (ADR-0015). Kept for a dashboard loaded before LEM_PANES
+	// documents. Kept for a dashboard loaded before LEM_PANES
 	// was retired, which would otherwise keep version 1.
 	Panes bool `json:"panes,omitempty"`
 }
@@ -940,8 +940,8 @@ type WorkspaceTab struct {
 
 // WorkspaceState is the user's workspace document, the same on every
 // device, in version V. Version 1: its tabs in order, the layout, the tab in
-// each pane ("" for none) and the pane tabs open in. Version 2 (ADR-0015
-// §4.2) is V2 alone, and the version-1 fields are then unset. No names: the
+// each pane ("" for none) and the pane tabs open in. Version 2
+// is V2 alone, and the version-1 fields are then unset. No names: the
 // dashboard takes them from the inventory.
 type WorkspaceState struct {
 	V      int            `json:"v"`
@@ -955,11 +955,11 @@ type WorkspaceState struct {
 	V2 *WorkspaceStateV2 `json:"-"`
 }
 
-// WorkspaceStateV2 is version 2 of the workspace document (ADR-0015 §4.2):
+// WorkspaceStateV2 is version 2 of the workspace document:
 // the user's workspaces in order, every pane (one resource view, a
 // version-1 tab's successor) and each workspace's split tree as flat cells,
 // grouped by workspace and in pre-order, which keeps the document four
-// levels deep. The CP's checks beyond the schema are ADR-0015 §4.3's.
+// levels deep. The CP checks the rules the schema cannot say.
 type WorkspaceStateV2 struct {
 	Workspaces []WorkspaceItem `json:"workspaces"`
 	Panes      []WorkspacePane `json:"panes"`
@@ -1101,8 +1101,7 @@ type MachineNotice struct {
 	Network      string `json:"network,omitempty"`
 }
 
-// SessionListResponse is GET /v1/sessions: the user's live sign-ins
-// (ADR-0007 §3.4).
+// SessionListResponse is GET /v1/sessions: the user's live sign-ins.
 type SessionListResponse struct {
 	Provider string        `json:"provider"`
 	Sessions []SessionInfo `json:"sessions"`
@@ -1187,8 +1186,8 @@ type FrameInit struct {
 	Scroll     *bool          `json:"scroll,omitempty"`
 	Copy       *bool          `json:"copy,omitempty"`
 	CopyOff    *bool          `json:"copy_off,omitempty"`
-	// Path is an app's first path and query in its own tab (ADR-0014
-	// §3.2); "" is /.
+	// Path is an app's first path and query in its own tab;
+	// "" is /.
 	Path string `json:"path,omitempty"`
 }
 
@@ -1197,20 +1196,20 @@ type FrameCopy struct {
 	FrameEnvelope
 	Allow bool  `json:"allow"`
 	Off   *bool `json:"off,omitempty"`
-	// Paused: an own tab's Program copy switch is off (ADR-0014 §9);
+	// Paused: an own tab's Program copy switch is off;
 	// Allow and Off are the mode underneath.
 	Paused *bool `json:"paused,omitempty"`
 }
 
 // FrameKeys is a terminal frame's word that its window took the keys or
-// lost them (ADR-0015 §6.6).
+// lost them.
 type FrameKeys struct {
 	FrameEnvelope
 	Has bool `json:"has"`
 }
 
 // FrameFocusOut is a terminal frame's word that the user pressed the
-// pane-mode chord there (ADR-0015 §6.4, §6.7). It carries nothing; D takes
+// pane-mode chord there. It carries nothing; D takes
 // it only from a terminal frame holding the keys by D's give.
 type FrameFocusOut struct{ FrameEnvelope }
 
@@ -1219,7 +1218,7 @@ type FrameFocusOut struct{ FrameEnvelope }
 type FrameCopySupported struct{ FrameEnvelope }
 
 // FrameViewSize is a view frame's word of the size it draws the owner's
-// window at (ADR-0010 §16 item 19): display only.
+// window at: display only.
 type FrameViewSize struct {
 	FrameEnvelope
 	CID  string `json:"cid"`
@@ -1244,20 +1243,20 @@ type FrameContent struct {
 }
 
 // FrameTitle is a terminal frame's word of the title its program set (OSC 0
-// or 2), cleaned to the text format and at most 120 bytes: display only
-// (ADR-0015 §10). Empty: no title.
+// or 2), cleaned to the text format and at most 120 bytes: display only.
+// Empty: no title.
 type FrameTitle struct {
 	FrameEnvelope
 	S string `json:"s"`
 }
 
 // FrameBell is a terminal frame's word that its program rang the bell:
-// display only (ADR-0015 §10).
+// display only.
 type FrameBell struct{ FrameEnvelope }
 
 // FrameStatus is a terminal frame's word of its program's state (OSC 7501's
 // root record, docs/protocol/terminal-status.md): "none", "idle",
-// "working", "blocked", "done" or "error". Display only (ADR-0015 §10).
+// "working", "blocked", "done" or "error". Display only.
 type FrameStatus struct {
 	FrameEnvelope
 	S string `json:"s"`
@@ -1277,8 +1276,7 @@ type FrameOffer struct {
 	Mode       string      `json:"mode,omitempty"`
 }
 
-// FrameRestart is D's ICE restart of the frame's open connection
-// (ADR-0017): the host's new offer, with the fresh servers.
+// FrameRestart is D's ICE restart of the frame's open connection: the host's new offer, with the fresh servers.
 type FrameRestart struct {
 	FrameEnvelope
 	CID        string      `json:"cid"`
@@ -1323,7 +1321,7 @@ type FrameState struct {
 
 type FrameClear struct{ FrameEnvelope }
 
-// FrameFocus is D giving the frame the keys (ADR-0015 §6).
+// FrameFocus is D giving the frame the keys.
 type FrameFocus struct{ FrameEnvelope }
 
 type FrameCleared struct{ FrameEnvelope }
@@ -1332,7 +1330,7 @@ type FrameClearFailed struct{ FrameEnvelope }
 
 // ---- operation documents ----
 
-// TerminalCreateArgs etc. are the args member per kind (ADR-0004 §9).
+// TerminalCreateArgs etc. are the args member per kind.
 type TerminalCreateArgs struct {
 	Label string `json:"label"`
 	Cols  int    `json:"cols"`
@@ -1355,7 +1353,7 @@ type RenameArgs struct {
 	Label string `json:"label"`
 }
 
-// ListenerUID is a UID, or "none": no listener row may exist (ADR-0004 §4.2).
+// ListenerUID is a UID, or "none": no listener row may exist.
 type ListenerUID struct {
 	None bool
 	UID  uint32
@@ -1423,7 +1421,7 @@ type AppRename struct {
 	Args   RenameArgs `json:"args"`
 }
 
-// AppDiscover is the app.discover operation document (ADR-0004 §4.4): the
+// AppDiscover is the app.discover operation document: the
 // owner asks which loopback ports the machine could serve now.
 type AppDiscover struct {
 	Key    string          `json:"key"`
@@ -1438,7 +1436,7 @@ type AppDiscoverArgs struct {
 	ReplyKey string `json:"reply_key"`
 }
 
-// ShareGrant is the share.grant operation document (ADR-0010 §6.2).
+// ShareGrant is the share.grant operation document.
 type ShareGrant struct {
 	Key    string         `json:"key"`
 	Kind   string         `json:"kind"`
@@ -1456,7 +1454,7 @@ type ShareGrantArgs struct {
 	Display  string       `json:"display,omitempty"`
 	// Repin (v4, an app grant only) is the owner's Continue sharing: pin
 	// the program that serves the app's port now for the guests of a share
-	// the engine holds with these same values (ADR-0013 §5.2).
+	// the engine holds with these same values.
 	Repin bool `json:"repin,omitempty"`
 }
 

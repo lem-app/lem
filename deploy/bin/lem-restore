@@ -15,7 +15,7 @@
 # Public License for more details.
 #
 # ---------------------------------------------------------------------------
-# ADR-0006 §9.1's restore, steps 2-6, on a CP instance whose data directory
+# The restore, steps 2-6, on a CP instance whose data directory
 # came from a snapshot (or, with --from, from lem-backup's tar), with
 # lem-control not running: the instance booted with the restore gate
 # removed (lem-gate-boot, on a new instance id; and the restore launch

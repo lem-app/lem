@@ -378,8 +378,8 @@ func pad(body []byte, n int) []byte {
 }
 
 // v2Case is a case of protocol/vectors/wire/workspace-v2.json: a
-// version-2 state the schema accepts and the rule of ADR-0015 §4.3 that
-// refuses it (0: none).
+// version-2 state the schema accepts and the workspace rule that refuses
+// it (0: none).
 type v2Case struct {
 	ID   string `json:"id"`
 	Rule int    `json:"rule"`
@@ -421,7 +421,7 @@ func v2State(t *testing.T, c v2Case) wire.WorkspaceState {
 	return v.(*wire.WorkspacePutRequest).State
 }
 
-// Version 2 (ADR-0015 §4.2) is accepted, stored and read back as written,
+// Version 2 is accepted, stored and read back as written,
 // on every device, in the 409 too; a version-1 write replaces it, and a
 // version-2 one the version 1 again.
 func TestWorkspaceVersion2RoundTrip(t *testing.T) {
@@ -465,7 +465,7 @@ func TestWorkspaceVersion2RoundTrip(t *testing.T) {
 	}
 }
 
-// Every rule of ADR-0015 §4.3 holds at the endpoint (WB-08): each case of
+// Every workspace rule holds at the endpoint: each case of
 // the shared vectors that breaks one is refused with 400, and nothing is
 // stored; each that breaks none is stored. Which rule refuses which case is
 // internal/cp/workspace's test; this one is that Put applies Check.
@@ -496,7 +496,7 @@ func TestWorkspaceVersion2ChecksRefuse(t *testing.T) {
 	}
 }
 
-// The body cap is 32 KiB (ADR-0015 M-10, required): the schema-maximal
+// The body cap is 32 KiB: the schema-maximal
 // version-2 document, over 16 KiB, is stored; the same padded to 32 KiB
 // exactly is stored; one byte more is 413, and nothing is stored.
 func TestWorkspaceVersion2BodyCap(t *testing.T) {

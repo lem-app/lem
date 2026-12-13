@@ -28,7 +28,7 @@ import (
 	"github.com/lem-app/lem/internal/engine/resources/resource"
 )
 
-// S8: a newer-schema file's own state_id is reported, peeked without a
+// A newer-schema file's own state_id is reported, peeked without a
 // full parse; a malformed one is not.
 func TestStoredStateIDWhenDegraded(t *testing.T) {
 	d := dir(t)
@@ -45,7 +45,7 @@ func TestStoredStateIDWhenDegraded(t *testing.T) {
 	}
 }
 
-// X15: a terminal row whose recorded session name is not lem-<its id> is
+// A terminal row whose recorded session name is not lem-<its id> is
 // quarantined on load.
 func TestSessionNameCheckedOnLoad(t *testing.T) {
 	now := time.Now().UTC()
@@ -88,7 +88,7 @@ func TestCloneIsDeep(t *testing.T) {
 	}
 }
 
-// S4: the operation log is capped by count, refused operations first.
+// The operation log is capped by count, refused operations first.
 func TestCapOperations(t *testing.T) {
 	st := Fresh()
 	now := time.Now()
@@ -118,7 +118,7 @@ func TestCapOperations(t *testing.T) {
 	}
 }
 
-// S5: the journal rotates at its size cap and never holds more than
+// The journal rotates at its size cap and never holds more than
 // JournalFiles files; Prune refuses an unreadable file instead of
 // truncating it.
 func TestJournalRotationAndPruneError(t *testing.T) {

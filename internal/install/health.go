@@ -21,7 +21,7 @@ import (
 	"time"
 )
 
-// Health-check timing (§8.4).
+// Health-check timing.
 const (
 	healthTimeout = 60 * time.Second
 	healthStable  = 20 * time.Second
@@ -35,7 +35,7 @@ const reasonNotConnected = "Lem Engine did not connect to the control plane, and
 // exitRevoked is lem engine run's status for a machine its owner removed.
 const exitRevoked = 3
 
-// health waits until lem-engine.service is healthy on version v (§8.4):
+// health waits until lem-engine.service is healthy on version v:
 // active, /proc/<MainPID>/exe inside V/, NRestarts and MainPID unchanged
 // for 20 s, and, if needConnected (the old engine was connected), connected
 // by a status.json whose pid is MainPID and whose since is not before the
@@ -44,7 +44,7 @@ const exitRevoked = 3
 func (s *session) health(v string, needConnected bool) error {
 	in := s.in
 	// Silence here read as a hang, and a Control-C then turned a good
-	// update into a rollback (owner's checks 2026-12-01, F5).
+	// update into a rollback.
 	in.say("checking that version %s is healthy (up to %d s); do not interrupt", v, int(healthTimeout/time.Second))
 	want := filepath.Join(s.lib.path, v)
 	if real, err := filepath.EvalSymlinks(want); err == nil {
@@ -64,13 +64,13 @@ func (s *session) health(v string, needConnected bool) error {
 		case err != nil:
 			reason = "systemctl --user show failed: " + err.Error()
 		case darwin && u.MainPID <= 0 && u.ExecMainCode == 1 && u.ExecMainStatus == exitRevoked && in.revokedOnDisk():
-			// launchd (ADR-0008 §6.7): a row without a PID and last status 3,
+			// launchd: a row without a PID and last status 3,
 			// which KeepAlive keeps respawning. Status 3 alone could be a
 			// crash-looping release; the engine's own record says revoked.
 			return refuse(ErrRevoked, "Lem Engine exited with status 3: the owner removed this machine in the dashboard",
 				"enroll it again with a fresh state directory (see lem status); this is not rolled back")
 		case darwin && u.LoadState != "loaded" && in.revokedOnDisk():
-			// The revoked engine booted its own job out (F9): the row is gone
+			// The revoked engine booted its own job out: the row is gone
 			// before the loop may have seen "- 3". The job was bootstrapped
 			// for this check, so only the engine removed it.
 			return refuse(ErrRevoked, "Lem Engine exited with status 3: the owner removed this machine in the dashboard",

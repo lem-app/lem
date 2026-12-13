@@ -94,7 +94,7 @@ func syn(s *Session, id uint32) {
 	s.HandleMessage(protocol.BuildFrame(id, protocol.FlagSYN, []byte(`{"type":"http","resource":"app_x","method":"POST","pathname":"/echo"}`)))
 }
 
-// The review's reproduction (integration-go-1, S1): one connection opens
+// One connection opens
 // 600 streams that never finish. Only MaxStreams are admitted (and so dial
 // an upstream); the rest are reset "busy" before admission, and the
 // goroutines stay bounded. A finished stream gives its slot back.
@@ -154,7 +154,7 @@ func TestEngineStreamBudgetSpansSessions(t *testing.T) {
 	syn(b, 5)
 	waitFor(t, func() bool { return nb.Load() == 2 })
 	if n := EngineMaxStreams; n != 8*MaxStreams {
-		t.Fatalf("EngineMaxStreams %d (ADR-0004 §6.5 says eight sessions' worth)", n)
+		t.Fatalf("EngineMaxStreams %d (want eight sessions' worth)", n)
 	}
 }
 
@@ -212,7 +212,7 @@ func ids(from, n uint32) []uint32 {
 	return out
 }
 
-// The review's fairness reproduction (integration-go-2, F1), as the engine
+// Fairness, as the engine
 // wires sessions (hostConn.newSession): an app open in four tabs whose
 // upstream never reads request bodies, each tab 16 stuck streams filled to
 // their windows; then four such apps. A terminal opened before keeps taking
@@ -309,8 +309,8 @@ func (h *finHandler) OnSYN(s streamtype.Stream, _ []byte, _ bool) error {
 func (h *finHandler) OnDAT(streamtype.Stream, []byte) error { return nil }
 func (h *finHandler) OnFIN(streamtype.Stream, []byte) error { return nil }
 
-// A resource's slots come back when its streams end (review
-// alpha-followups-1, K6): 300 streams, more than ResourceMaxStreams, opened
+// A resource's slots come back when its streams end:
+// 300 streams, more than ResourceMaxStreams, opened
 // and finished one after another on one resource all succeed.
 func TestResourceSlotsAreReleased(t *testing.T) {
 	h := &finHandler{}
@@ -328,7 +328,7 @@ func TestResourceSlotsAreReleased(t *testing.T) {
 	}
 }
 
-// The review's worst case (alpha-followups-1): 32 of the owner's apps, each
+// The worst case: 32 of the owner's apps, each
 // in one tab with an upstream that never reads, open all their 16 streams
 // first (under the soft 64 MiB), then fill them. The hard ceiling holds app
 // input at EngineHardQueuedBytes plus a floor per stream, the streams over it

@@ -15,7 +15,7 @@
 
 package main
 
-// The ICE restart (ADR-0017), as the engine does it
+// The ICE restart, as the engine does it
 // (internal/engine/host/restart.go): control connection.restart (v5) on an
 // established connection restarts its ICE with the fresh servers, the same
 // certificate and transport policy, a new offer with the same fp_H and a
@@ -27,7 +27,7 @@ package main
 //
 // Test API (:8091/restart):
 //   ?do=disconnected  every established connection says connection.disconnected
-//                     (ADR-0017 §2 trigger c), as the engine does on ICE disconnected
+//                     as the engine does on ICE disconnected
 //   ?do=cut           a path cut (cut.go): every UDP socket of the fake's ICE
 //                     open now goes silent both ways, for good; an
 //                     established connection's ICE goes disconnected and
@@ -41,7 +41,7 @@ package main
 //   ?pong=take        back to taking it
 //   ?offer=other-fp   a restart's offer names another certificate's fp_H,
 //                     with a genuine HP over it: the host's own key, another
-//                     identity (ADR-0017 R1: refused however well signed)
+//                     identity (refused however well signed)
 //   ?offer=same       back to the connection's own
 
 import (

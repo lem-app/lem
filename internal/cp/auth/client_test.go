@@ -25,7 +25,7 @@ import (
 	"github.com/lem-app/lem/internal/cp/oidctest"
 )
 
-// S3 (review sign-in-1): every provider call has a deadline and a body cap,
+// Every provider call has a deadline and a body cap,
 // so a stalled or flooding provider fails the sign-in instead of holding
 // the callback.
 func TestProviderCallsAreBounded(t *testing.T) {

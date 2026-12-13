@@ -40,7 +40,7 @@ type candidate struct {
 	answers bool
 }
 
-// Choose decides app.create's upstream and listener pin (§3.3, §4.2):
+// Choose decides app.create's upstream and listener pin:
 //
 //   - with no addr, the first of 127.0.0.1 and ::1 whose listener is the
 //     engine's UID, else the first that answers a TCP connect, else
@@ -100,7 +100,7 @@ func pick(cs []candidate, engineUID uint32) candidate {
 }
 
 func decidePin(c candidate, want *wire.ListenerUID, engineUID uint32) (resource.ListenerPin, error) {
-	// An approval pins only what was observed now (review 1 S7): "none"
+	// An approval pins only what was observed now: "none"
 	// needs a connect that succeeds with no matching row, and another UID
 	// needs a listener of exactly that UID. Naming the engine's own UID is
 	// the default and needs neither.

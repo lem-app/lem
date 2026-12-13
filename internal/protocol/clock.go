@@ -17,7 +17,7 @@ package protocol
 
 import "time"
 
-// Time rules of ADR-0002 §7.3 and §10, as constants and arithmetic.
+// Time rules for permits and leases, as constants and arithmetic.
 const (
 	// ClockTolerance is the ± allowance on permit nbf/exp in CP time.
 	ClockTolerance = 30 * time.Second
@@ -32,11 +32,11 @@ const (
 	// ConnPermitLifetime is exp - iat as the CP mints a connection permit.
 	ConnPermitLifetime = 60 * time.Second
 	// MaxConnPermitLifetime bounds exp - iat for a connection permit on the
-	// host (§8.3.6).
+	// host.
 	MaxConnPermitLifetime = 120 * time.Second
 	// OpPermitLifetime is exp - iat as the CP mints an operation permit.
 	OpPermitLifetime = 60 * time.Second
-	// MaxOpPermitLifetime bounds exp - iat for an operation permit (§8.2).
+	// MaxOpPermitLifetime bounds exp - iat for an operation permit.
 	MaxOpPermitLifetime = OpPermitLifetime
 	// RevocationRetention is how long, in CP time from receipt, a revoked
 	// permit ID must stay on the persisted list to outlive any permit that
@@ -70,7 +70,7 @@ func (c systemClock) AfterFunc(d time.Duration, f func()) func() bool {
 	return time.AfterFunc(d, f).Stop
 }
 
-// CPTime is control-plane time anchored to the monotonic clock (§7.3):
+// CPTime is control-plane time anchored to the monotonic clock:
 // cp_now = server_time + (mono_now - mono_at_receipt).
 type CPTime struct {
 	server time.Time

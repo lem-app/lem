@@ -25,7 +25,7 @@ import (
 // viewerAudit is, for every tmux release the view guard has been checked
 // against, the commands its source marks CMD_READONLY (cmd-*.c), oldest
 // first: the commands tmux runs for a read-only client, so the only ones a
-// viewer's key binding can run (ADR-0010 §16 item 7). The view guard
+// viewer's key binding can run. The view guard
 // refuses a binding that runs any of them, except detach-client alone
 // (viewerCommandUnsafe) and the lines of viewerHarmless, and it serves a
 // tmux server only if the server's version is in this table
@@ -39,8 +39,7 @@ import (
 // its CMD_READONLY commands, how a read-only client's keys and mouse reach
 // a binding (server_client_key_callback, key_bindings_dispatch), and its
 // default bindings (list-keys, testdata/list-keys-<v>.txt, which
-// TestViewerUnsafeStockBindings checks); then add the line here and in
-// ADR-0010 §16 item 7.
+// TestViewerUnsafeStockBindings checks); then add the line here.
 var viewerAudit = []struct {
 	version  string
 	readOnly []string
@@ -60,6 +59,7 @@ var viewerAudit = []struct {
 	{"3.7b", []string{"attach-session", "copy-mode", "detach-client", "list-clients", "send-keys", "switch-client"}},
 	{"3.7c", []string{"attach-session", "copy-mode", "detach-client", "list-clients", "send-keys", "switch-client"}},
 	{"3.8", []string{"attach-session", "copy-mode", "detach-client", "list-clients", "send-keys", "switch-client"}},
+	{"3.8a", []string{"attach-session", "copy-mode", "detach-client", "list-clients", "send-keys", "switch-client"}},
 }
 
 // tmuxAliases maps each alias of a command in viewerAudit to the command

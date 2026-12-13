@@ -30,7 +30,7 @@ import (
 	"github.com/lem-app/lem/internal/protocol"
 )
 
-// Reader is the admin dashboard's view of the database (ADR-0012 §3): a
+// Reader is the admin dashboard's view of the database: a
 // second handle on the same file, opened read-only by SQLite (mode=ro) with
 // query_only set on every connection, so that no statement through it can
 // write, whatever a caller passes. Its methods are queries; each is bounded
@@ -41,7 +41,7 @@ type Reader struct {
 	path string
 }
 
-// Bounds of the admin queries (ADR-0012 §5).
+// Bounds of the admin queries.
 const (
 	// MaxEventScan is the most audit rows one count reads: the newest.
 	MaxEventScan = 100_000
@@ -767,8 +767,7 @@ const relayAllowed = `(SELECT ru.user_id, ru.pool, ru.bytes,
 
 // relayOverNear counts, over relayAllowed's rows, the users with a pool
 // at or over its allowance, and the users with a pool over 80% of its
-// allowance but not at it: each user once per count, whichever pool (PR
-// #250 review S3-7).
+// allowance but not at it: each user once per count, whichever pool.
 const relayOverNear = `count(DISTINCT CASE WHEN allow >= 0 AND bytes >= allow THEN user_id END),
 		count(DISTINCT CASE WHEN allow > 0 AND bytes * 5 >= allow * 4 AND bytes < allow THEN user_id END)`
 

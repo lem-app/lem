@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Named states of the tiling (ADR-0015 steps 3 and 4), for
+// Named states of the tiling, for
 // design review. Not a test. Skipped unless RT_SCREENS=1:
 //
 //   scripts/preview.sh screens-tiling
@@ -171,7 +171,7 @@ test('the tiling, state by state', async ({ page }) => {
   await page.keyboard.press('Escape');
 });
 
-// The flip (desktop use, 2026-12-11): four panes, the root's divider dragged
+// The flip: four panes, the root's divider dragged
 // far right so one column takes most of the room, at 1280 px and at 1152 px
 // (a 1440 px window at 125 % browser zoom). The workspace stays tiled.
 for (const width of [1280, 1152]) {
@@ -228,7 +228,7 @@ test('offline panes beside the active one, and the sidebar on Home', async ({ pa
   await page.unroute(`${D}/v1/machines`);
 });
 
-// Pane mode (ADR-0015 §6.4, step 5): the chord in termA, then the pane to
+// Pane mode: the chord in termA, then the pane to
 // its right selected; the line names it. Compact, Comfortable and a phone.
 test('pane mode', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });

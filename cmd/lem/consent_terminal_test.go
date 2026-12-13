@@ -65,8 +65,7 @@ func pipeFiles(t *testing.T) (r, w *os.File) {
 	return r, w
 }
 
-// ADR-0005 §6.2 as amended: where the questions are asked and the answers
-// read. stdin is read only when stdin and stdout are a terminal; otherwise
+// Where the questions are asked and the answers read. stdin is read only when stdin and stdout are a terminal; otherwise
 // only the controlling terminal; without one, nothing.
 func TestConsoleSource(t *testing.T) {
 	_, slave := newPTY(t)
@@ -119,7 +118,7 @@ func TestConsoleSource(t *testing.T) {
 		t.Fatal("a terminal on stdin only counted as a console")
 	}
 
-	// 6. stdin one terminal, stdout another (N3): not that pair; the
+	// 6. stdin one terminal, stdout another: not that pair; the
 	// controlling terminal, or nothing.
 	_, other := newPTY(t)
 	opened = false
@@ -152,7 +151,7 @@ func source(c *console) io.Reader {
 }
 
 // SECURE: an installer question (linger, downgrade, a format change) asked
-// on the terminal discards what was typed before it (S1): a "y" typed
+// on the terminal discards what was typed before it: a "y" typed
 // ahead (a second yes at the consent, a key pressed during the download)
 // does not answer it unread.
 func TestQuestionsDiscardTypeAhead(t *testing.T) {
@@ -279,7 +278,7 @@ func TestConfirmDefaultYes(t *testing.T) {
 	}
 }
 
-// N5: Ctrl-C while a question waits on the terminal ends the process at
+// Ctrl-C while a question waits on the terminal ends the process at
 // once (status 130); a cancellation while nothing is asked does not.
 func TestInterruptAtAQuestion(t *testing.T) {
 	_, tty := newPTY(t)

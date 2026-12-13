@@ -23,7 +23,7 @@ import (
 )
 
 // TestRaceStress drives every verifier and lease entry point at once, with
-// timers firing, sessions replaced and policy changing (review 1, T8). It
+// timers firing, sessions replaced and policy changing. It
 // asserts nothing beyond termination; its value is under -race, which
 // scripts/go-test.sh runs for this package.
 func TestRaceStress(t *testing.T) {

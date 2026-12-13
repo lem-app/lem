@@ -7,7 +7,7 @@
 #
 # Format: <defect> <project> › <describe> › <title>
 #
-# Empty since the alpha-slice integration: the eight ADR-0001 entries this
-# list held (D2 listener eviction, D3 TURN lifetime, minting and rate limit,
-# D4 proxy target bypass, D5 frame messages and routing, D6 peer-connection
-# exposure) are re-expressed for the new flow and pass; see e2e/README.md.
+# Empty: the eight entries this list held (listener eviction, TURN lifetime,
+# minting and rate limit, proxy target bypass, frame messages and routing,
+# peer-connection exposure) are re-expressed for the new flow and pass; see
+# e2e/README.md.

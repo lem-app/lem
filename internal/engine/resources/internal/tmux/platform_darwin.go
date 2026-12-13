@@ -31,7 +31,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// The darwin side of the host (ADR-0008 §4.1): launchd runs the tmux
+// The darwin side of the host: launchd runs the tmux
 // server as the gg.lem.tmux LaunchAgent, the plist names the socket, and
 // the account comes from Directory Services. The parsers and rules are in
 // passwd_bsd.go and sockdir.go, where the Linux lanes test them.
@@ -48,8 +48,7 @@ func supervisorRunning() error { return nil }
 // variable is unset, or when the path fails checkSocketDir: its directory
 // is not this user's own, or is writable by others. The directory's
 // symlinks are resolved once, here, and the resolved path is the one
-// checked and used, so no symlink in an ancestor can be re-pointed later
-// (review macos-runtime-1 N-V3).
+// checked and used, so no symlink in an ancestor can be re-pointed later.
 func DefaultSocket() string {
 	s := os.Getenv("LEM_TMUX_SOCK")
 	if s == "" {

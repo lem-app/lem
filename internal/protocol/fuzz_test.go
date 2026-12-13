@@ -36,7 +36,7 @@ import (
 	"unicode/utf8"
 )
 
-// sdpOracle is an independent statement of the §5 grammar with regular
+// sdpOracle is an independent statement of the fingerprint grammar with regular
 // expressions, used to cross-check the hand-written parser.
 var (
 	sdpLineOracle = regexp.MustCompile(`^(?i:a=fingerprint:)(?i:sha-256) ((?:[0-9A-F]{2}:){31}[0-9A-F]{2}|(?:[0-9a-f]{2}:){31}[0-9a-f]{2})$`)

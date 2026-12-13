@@ -274,10 +274,11 @@ mutation_lists() {
     scripts/harness-test.sh --mutation-lists
   fi
 }
-echo "==> always: licence headers, vocabulary, patch ledger, mutation lists, retry-reporter copies"
+echo "==> always: licence headers, vocabulary, patch ledger, migration pins, mutation lists, retry-reporter copies"
 scripts/check-license-headers.sh >"$LOGS/always.log" 2>&1 &&
   scripts/check-terms.sh >>"$LOGS/always.log" 2>&1 &&
   scripts/check-patch-ledger.sh >>"$LOGS/always.log" 2>&1 &&
+  scripts/check-migration-pins.sh >>"$LOGS/always.log" 2>&1 &&
   mutation_lists >>"$LOGS/always.log" 2>&1 &&
   cmp e2e/tests/lib/retry-reporter.ts web/tests-runtime/tests/lib/retry-reporter.ts >>"$LOGS/always.log" 2>&1 ||
   { echo "    FAILED (log: $LOGS/always.log)"; rc=1; }

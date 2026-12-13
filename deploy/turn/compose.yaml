@@ -1,14 +1,14 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# The TURN instance (ADR-0006 §3.1, §3.3, R-1): coturn, the warning
+# The TURN instance: coturn, the warning
 # listener, and lego (HTTP-01, run by the lem-renew timer). This instance
 # holds no AWS key. Run it through deploy/bin/ (project lem-turn), which
 # passes deploy/pins.env and /etc/lem/lem.env and fills LEM_TURN_PUBLIC_IP
 # and LEM_TURN_PRIVATE_IP from the instance metadata when lem.env leaves
 # them empty.
 #
-# coturn is the one container with host networking, as the ADR requires:
+# coturn is the one container with host networking:
 # 840 relay ports and UDP 3478 behind a stable address. It runs as uid 64534
 # with the common hardening, no-new-privileges included, and NET_BIND_SERVICE
 # in its bounding set only so that its binary can be executed at all: the
@@ -17,14 +17,14 @@
 # /usr/bin/turnserver: operation not permitted"). Under no-new-privileges the
 # file capability never takes effect (CapEff 0), so coturn binds 443 for
 # turns: because the TURN host's provision.sh sets
-# net.ipv4.ip_unprivileged_port_start=443 (ADR-0006 R1.3: on the first
+# net.ipv4.ip_unprivileged_port_start=443 (on the first
 # deployment the host's 1024 applied on its network and 443 was refused;
-# lem-up refuses to start coturn on a floor above 443). NET_RAW, which
-# ADR-0006 §3.3 names, is dropped. It
+# lem-up refuses to start coturn on a floor above 443). NET_RAW is
+# dropped. It
 # mounts only its own secret, its own certificate and key, and its
 # configuration, read-only; never lego's account or the Docker socket.
 #
-# The relay meter (ADR-0006 Appendix C), when LEM_TURN_ALLOWANCE is set
+# The relay meter, when LEM_TURN_ALLOWANCE is set
 # (profile meter, started by deploy/bin/lem-up): `lem-control relay-meter`
 # from the CP's image, in the host's network namespace with coturn, the one
 # place coturn's CLI (127.0.0.1:5766) is reachable; only coturn and the
@@ -120,7 +120,7 @@ services:
       - ${LEM_TURN_HOST:?}
       # coturn's own relay addresses, as its entrypoint wrote them: a peer
       # there is another allocation here, whose bytes were charged on their
-      # way out (each delivered byte once, ADR-0006 §17 R8.20).
+      # way out (each delivered byte once).
       - -relay-ips-file
       - /var/log/coturn/relay-ips
       - -key-file
@@ -163,7 +163,7 @@ services:
     mem_limit: 32m
     pids_limit: 32
 
-  # The TURN certificate (ADR-0006 §4.2): HTTP-01, lego's own listener on
+  # The TURN certificate: HTTP-01, lego's own listener on
   # 8080 behind the published port 80, on a bridge network, so that only
   # coturn is in the host's network namespace. Run by deploy/bin/lem-renew.
   lego:
@@ -182,7 +182,7 @@ services:
       LEGO_ACCEPT_TOS: "true"
       LEGO_CERT_NAME: turn
       LEGO_DOMAINS: ${LEM_TURN_HOST:?}
-      # A P-384 key (ADR-0006 §4.2, amended 2026-12-03). lego reads it at
+      # A P-384 key. lego reads it at
       # each issuance; a key type change alone re-issues nothing until the
       # certificate is due, or `lem-renew --renew-force`.
       LEGO_KEY_TYPE: EC384

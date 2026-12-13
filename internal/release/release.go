@@ -38,7 +38,7 @@ const (
 // Errors for the tarball.
 var (
 	// ErrNoTarball: the manifest lists no engine tarball for this
-	// architecture (R-05).
+	// architecture.
 	ErrNoTarball = errors.New("release: this release has no engine tarball for this machine's architecture")
 	// ErrUnsupportedArch: Lem releases are for linux/amd64 and linux/arm64.
 	ErrUnsupportedArch = errors.New("release: Lem releases exist for Linux amd64 and arm64 only")
@@ -56,9 +56,8 @@ type Release struct {
 }
 
 // Verify checks sig over the exact manifest bytes against ks and only then
-// parses them (R-03: nothing is parsed before the signature passes), and
-// requires grammar v2 and the trusted comment "lem-release v2 <version>"
-// (R-02).
+// parses them, and requires grammar v2 and the trusted comment
+// "lem-release v2 <version>".
 func Verify(ks KeySet, manifest, sig []byte) (*Release, error) {
 	if len(manifest) > MaxManifest {
 		return nil, fmt.Errorf("%w: larger than %d bytes", ErrManifest, MaxManifest)
@@ -131,8 +130,7 @@ func TarballName(v Version, arch string) (string, error) {
 }
 
 // TarballNameFor is the engine tarball's name for version v, a GOOS and a
-// GOARCH. linux is TarballName; darwin is arm64 only (ADR-0008 §2, §12 Q2:
-// Apple silicon only).
+// GOARCH. linux is TarballName; darwin is arm64 only (Apple silicon).
 func TarballNameFor(v Version, goos, arch string) (string, error) {
 	switch goos {
 	case "linux":
@@ -153,7 +151,7 @@ func (r *Release) Tarball(arch string) (File, error) {
 
 // TarballFor selects the tarball for a GOOS and a GOARCH by its computed
 // name. A Linux updater never computes a darwin name, so a darwin line in a
-// manifest is invisible to it (ADR-0008 §4.4).
+// manifest is invisible to it.
 func (r *Release) TarballFor(goos, arch string) (File, error) {
 	name, err := TarballNameFor(r.Manifest.Version, goos, arch)
 	if err != nil {
@@ -169,9 +167,9 @@ func (r *Release) TarballFor(goos, arch string) (File, error) {
 // CopyVerified copies the file at src into the directory dst (an open
 // directory) under name, hashing while it copies, and refuses unless the
 // size and SHA-256 equal want's. The source is opened exactly once and
-// never again: from here on only the copy is used (R-06, copy, hash, use
-// only the copy). name is created exclusively and without following a
-// symlink; on a refusal the partial copy is removed.
+// never again: from here on only the copy is used. name is created
+// exclusively and without following a symlink; on a refusal the partial
+// copy is removed.
 func CopyVerified(src string, dst *os.File, name string, want File) (err error) {
 	in, err := os.OpenFile(src, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
 	if err != nil {

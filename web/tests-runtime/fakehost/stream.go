@@ -15,8 +15,7 @@
 
 package main
 
-// Busy terminals for ADR-0015's step-0 measurements
-// (docs/adr/0015-measurements.md, M-1): a program writing output without
+// Busy terminals for the panes measurements: a program writing output without
 // pause, such as a build log, in terminals the specs choose, without typing
 // into them (typing would move the keys).
 //

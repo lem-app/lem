@@ -29,10 +29,10 @@ import (
 	"github.com/lem-app/lem/internal/release/releasetest"
 )
 
-// The macOS flows of ADR-0008, over the fakes, in the Linux lane: the
+// The macOS flows, over the fakes, in the Linux lane: the
 // darwin layout and names, the plists rendered with V/lem, run/, the delete
-// set, linger's refusals; phase 2's flows are in macos_update_test.go. The
-// fake user manager has launchd's semantics (installtest Launchd, P2.5);
+// set, linger's refusals; update's flows are in macos_update_test.go. The
+// fake user manager has launchd's semantics (installtest Launchd);
 // launchd's own command mapping is TestLaunchd* (canned launchctl output);
 // launchd itself runs only on the macOS job.
 
@@ -65,7 +65,7 @@ func TestMacInstallNoEnroll(t *testing.T) {
 		t.Fatalf("%v\n%s", err, m.Lines())
 	}
 	la := filepath.Join(m.Home, "Library", "LaunchAgents")
-	// S2: no engine plist before enrollment. On macOS a placed plist is an
+	// No engine plist before enrollment. On macOS a placed plist is an
 	// enabled one: launchd would start (and respawn) the engine at the next
 	// login. Linux places the unit but enables it only once enrolled.
 	if _, err := os.Lstat(filepath.Join(la, "gg.lem.engine.plist")); err == nil {
@@ -98,7 +98,7 @@ func TestMacInstallNoEnroll(t *testing.T) {
 	if !m.Sys.Contains("verify") || len(m.Sys.VerifyRuntimeDirs) != 1 || m.Sys.VerifyRuntimeDirs[0] != "" {
 		t.Fatalf("verify: %v %v", m.Sys.Calls, m.Sys.VerifyRuntimeDirs)
 	}
-	// macOS 26's wording and macOS 15's, and the pane's name (F2).
+	// macOS 26's wording and macOS 15's, and the pane's name.
 	for _, want := range []string{"App Background Activity", "Background Items Added", "Login Items & Extensions"} {
 		if !strings.Contains(m.Lines(), want) {
 			t.Errorf("the background-activity note does not say %q:\n%s", want, m.Lines())
@@ -290,7 +290,7 @@ func mkfifo(t *testing.T, p string) {
 }
 
 // SECURE: run/ holds the tmux socket, which the engine trusts only in a
-// directory of the user's with mode 0700 (PR #123): a run/ that is group-
+// directory of the user's with mode 0700: a run/ that is group-
 // or other-writable, or a symlink, made by someone else beforehand, is
 // refused, not adopted, and nothing is bootstrapped.
 func TestSECUREMacRun(t *testing.T) {
@@ -331,7 +331,7 @@ func TestSECUREMacRun(t *testing.T) {
 			if m.Sys.Contains("enable --now") {
 				t.Fatalf("SECURE: bootstrapped over a planted run/: %v", m.Sys.Calls)
 			}
-			// S1: nothing placed either. A plist in ~/Library/LaunchAgents is
+			// Nothing placed either. A plist in ~/Library/LaunchAgents is
 			// loaded at the next login, bootstrapped now or not.
 			for _, p := range []string{"Library/LaunchAgents/gg.lem.tmux.plist", "Library/LaunchAgents/gg.lem.engine.plist", ".local/lib/lem/current", ".local/bin/lem"} {
 				if _, err := os.Lstat(filepath.Join(m.Home, p)); err == nil {
@@ -368,14 +368,14 @@ func TestMacInstallEnrolled(t *testing.T) {
 		}
 	}
 	if strings.Contains(engine, "current/lem") {
-		t.Error("the engine plist names current/lem, not V/lem (ADR-0008 §6.2)")
+		t.Error("the engine plist names current/lem, not V/lem")
 	}
 	if !record(t, m).has(filepath.Join(m.Home, "Library/LaunchAgents/gg.lem.engine.plist")) {
 		t.Error("the engine plist is not recorded")
 	}
 }
 
-// S2: an enrolled run (after a --no-enroll one, as a user who stops at the
+// An enrolled run (after a --no-enroll one, as a user who stops at the
 // consent does) whose engine never becomes healthy takes the engine plist
 // back and boots the job out, so that nothing respawns from the next login.
 func TestMacUnhealthyEngineLeavesNoPlist(t *testing.T) {
@@ -408,7 +408,7 @@ func TestMacUnhealthyEngineLeavesNoPlist(t *testing.T) {
 	}
 }
 
-// N6: the download step picks the tarball of this platform, so phase 2
+// The download step picks the tarball of this platform, so macOS
 // does not inherit a linux/arm64 fetch on a Mac.
 func TestMacFetchPicksTheDarwinTarball(t *testing.T) {
 	m, in := macMachine(t)
@@ -428,7 +428,7 @@ func TestMacFetchPicksTheDarwinTarball(t *testing.T) {
 	}
 }
 
-// N4, then phase 2: on macOS the "restart pending" note says the change
+// On macOS the "restart pending" note says the change
 // takes effect at the next login, or now with lem update
 // --restart-terminals; nothing is restarted.
 func TestMacTerminalsPendingNote(t *testing.T) {
@@ -489,7 +489,7 @@ func TestMacRefusals(t *testing.T) {
 	}
 }
 
-// Preflight on macOS (ADR-0008 §6.7 step 1).
+// Preflight on macOS.
 func TestMacPreflight(t *testing.T) {
 	try := func(t *testing.T, change func(m *installtest.Machine, in *install.Installer)) (error, *installtest.Machine) {
 		m, in := macMachine(t)

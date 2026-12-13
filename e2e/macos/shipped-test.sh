@@ -15,7 +15,7 @@
 # Public License for more details.
 #
 # ---------------------------------------------------------------------------
-# R-10 on macOS (ADR-0008 P3.4): a release installed the way a Mac user
+# On macOS: a release installed the way a Mac user
 # installs it, `curl -fsSL …/install.sh | sh`, on a fresh GitHub-hosted
 # macOS VM ONLY. Two callers run the same steps:
 #
@@ -44,7 +44,7 @@
 # rollback) or the checks; lem uninstall --yes, after which nothing of Lem's
 # but what uninstall keeps is left.
 #
-# The guard is install-test.sh's (ADR-0008 §9.2): a GitHub-hosted runner, a
+# The guard is install-test.sh's: a GitHub-hosted runner, a
 # root-owned marker naming this boot and this run, macOS, and a VM where Lem
 # was never installed. Never run it on a developer's Mac. Plain bash 3.2.
 # ---------------------------------------------------------------------------
@@ -123,7 +123,7 @@ if [ "$TEST_BUILD" = yes ]; then
 else
   check "it is no test build" bash -c '! "$1" version | grep -q "TEST BUILD"' _ "$bin"
 fi
-# ADR-0008 §3: curl writes no quarantine, tar copies none, so Gatekeeper
+# curl writes no quarantine, tar copies none, so Gatekeeper
 # never assesses the binary; the Go linker's ad-hoc signature is what lets
 # Apple silicon execute it.
 check "nothing under $LIB/$V carries com.apple.quarantine" no_quarantine "$LIB/$V"

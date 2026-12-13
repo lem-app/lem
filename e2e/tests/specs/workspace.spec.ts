@@ -93,8 +93,7 @@ test('[secure] another user never sees the workspace', async ({ browser }) => {
   await two.context().close();
 });
 
-// Renaming against the real engine and control plane (docs/design/
-// dashboard-workspace.md §3, rename): a terminal from its pane's More menu
+// Renaming against the real engine and control plane: a terminal from its pane's More menu
 // (terminal.rename, done by its engine) and its machine from its page (the
 // control plane's alias). The tab, the inventory and the frame follow; the
 // terminal's connection is the same one and still answers.

@@ -410,7 +410,7 @@ skip "$GO" "go (tmux 3.8)"
 awk -F'\t' -v OFS='\t' -v k="$GO" '$1 == k && $2 == "go (tmux 3.8)" {$3 = "neutral"} {print}' "$T/jobs.skip" >"$T/jobs.x" && mv "$T/jobs.x" "$T/jobs.skip"
 check "reused suite: a job of an unknown conclusion is not green" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
 # A matrix skipped whole is never expanded: GitHub lists one job under the
-# unexpanded name (main's 648a27ba, runtime-e2e.yml reused from #323).
+# unexpanded name (a main run whose runtime-e2e.yml was reused).
 # mskip KEY NAME CONCLUSION: that run's jobs, but its reuse job, replaced by
 # that one job.
 RT="$(key_of runtime-e2e.yml)"

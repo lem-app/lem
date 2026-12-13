@@ -14,11 +14,11 @@
 // Public License for more details.
 
 /**
- * A terminal frame: https://r<core>.<suffix>/__bb/term (ADR-0003 §4). It
+ * A terminal frame: https://r<core>.<suffix>/__bb/term. It
  * holds this connection's certificate and PeerConnection and the vendored
  * xterm.js, and nothing else: no worker, no host-supplied script, and in
  * storage only the font size a pinch chose (below), a number checked on read.
- * It parses hostile bytes (anything the shell prints), so (ADR-0003 §9.1):
+ * It parses hostile bytes (anything the shell prints), so:
  *
  *   - links (OSC 8, and plain URLs: Links below) open only http: and https:
  *     URLs with no user name or password, on Ctrl+click (Cmd+click on a
@@ -216,7 +216,7 @@
  * (v0.1.4 and older) the drag is tag 5 as above. Otherwise a mouse wheel
  * on the desktop is xterm's, as before.
  *
- * View mode (ADR-0010 §7.2, "Can view"). A connection whose offer says
+ * View mode. A connection whose offer says
  * mode "view" (the dashboard's, when the permit only views; lem-frame.js
  * session.mode) opens the stream as a view stream and makes this frame,
  * for that connection, a window onto someone else's terminal:
@@ -358,7 +358,7 @@
  * CSI ? 5 h and l, or full-screen colours, at the frame rate. That is
  * not limited here.)
  *
- * Status (ADR-0015 §10). The terminal's tab shows what the program says of
+ * Status. The terminal's tab shows what the program says of
  * itself, and this frame tells the dashboard, display only:
  *   - title {s}: the title the program set (OSC 0 or 2; tmux passes its
  *     pane's title on with set-titles, the engine's tmux.conf), cleaned by
@@ -412,7 +412,7 @@
  * answers it set, once, before the clearing write. A view answers nothing
  * (above).
  *
- * The terminal stream (ADR-0004 §6.3, §4.1.3), on SWSP:
+ * The terminal stream, on SWSP:
  *   SYN  {type:"terminal", resource:<own trm_ id>, mode:"control"|"view",
  *         cols, rows[, copy:false]}: copy:false declines program copies
  *         (synCopyMember; a view always declines)
@@ -502,12 +502,12 @@ export function optionalAddon(term, make) {
 /**
  * A give or a press made before this frame's window takes the keys arms it
  * if they arrive within this long (ms): the act that moves them (KeyGate,
- * ADR-0015 §6.6's 1 s).
+ * 1 s).
  */
 export const ARM_MS = 1000;
 
 /**
- * Whether what is typed in this frame may reach the shell (ADR-0015 §6.6).
+ * Whether what is typed in this frame may reach the shell.
  * Another frame can move the keys into a terminal with no act of the user's
  * (top.frames[i].focus(): on Chromium into a shown terminal, measured 8 to
  * 10 of 20 keys typed in the app reached its shell before this gate), and
@@ -574,8 +574,8 @@ export class KeyGate {
 }
 
 /**
- * The grid takes the keys this frame was given (the dashboard's focus,
- * ADR-0015 §6), or already has (a new connection). WebKit refuses the grid's
+ * The grid takes the keys this frame was given (the dashboard's focus),
+ * or already has (a new connection). WebKit refuses the grid's
  * focus() for a while after the frame's window takes them as a tab opens
  * (measured: up to about 600 ms, the window already focused): it is asked
  * again every GRID_RETRY.every ms for up to GRID_RETRY.for, and only while
@@ -603,7 +603,7 @@ export function gridFocuser(env) {
 }
 
 /**
- * The pane-mode chord (ADR-0015 §6.4, O-2): Ctrl+Shift+Space, a trusted
+ * The pane-mode chord: Ctrl+Shift+Space, a trusted
  * keydown, without Alt or Cmd, on every system (Ctrl, not Cmd, on a Mac too).
  * Ctrl+Space (NUL) and Shift+Space stay the program's. Untrusted events
  * (a script's dispatchEvent) never count: only the user's key.
@@ -924,7 +924,7 @@ export function synCopy(payload) {
 export const WATCH_WHEN_ASKING = true;
 
 /**
- * ADR-0014 §9: what a copy message from the tab shell leaves this frame
+ * What a copy message from the tab shell leaves this frame
  * with. A tab's program-copy mode comes from the dashboard's own chrome
  * through the control plane (init); afterwards the shell only lowers it (a
  * downgrade the control plane pushed), and raises it to allowed only as the
@@ -942,7 +942,7 @@ export function tabCopy(held, m, asked) {
 }
 
 /**
- * ADR-0014 §9: what a frame does with the mode it holds while a tab's
+ * What a frame does with the mode it holds while a tab's
  * Program copy switch is off (a copy message's paused). Paused: nothing is
  * written and nothing is asked. The SYN still says the mode (an Off one
  * declines copies), so that the switch turned on again works on the stream
@@ -957,7 +957,7 @@ export function pausedCopy(held, paused) {
  * Whether a copy message at now can be the answer to this frame's question
  * asked at askAt (null: none open): only within PROGRAM_COPY.offerFor of
  * it, the time a write it held is kept. Later, a raise from the tab shell
- * is no answer, so it does not raise (ADR-0014 §9).
+ * is no answer, so it does not raise.
  */
 export function askAnswered(askAt, now) {
     return askAt !== null && now >= askAt && now - askAt <= PROGRAM_COPY.offerFor;
@@ -986,8 +986,8 @@ export function synHistory(payload, view = false) {
     }
 }
 
-/** The stream mode a session's connection was offered (ADR-0010 §7.2,
- * lem-frame.js session.mode): 'view' or 'control'. The schema lets an offer
+/** The stream mode a session's connection was offered
+ * (lem-frame.js session.mode): 'view' or 'control'. The schema lets an offer
  * carry nothing else (lem-wire-frame.js: any other mode is no offer, and no
  * connection); absent is 'control'. */
 export function sessionMode(session) {
@@ -999,7 +999,7 @@ export function viewSends(tag) {
     return tag === TAG_HISTORY;
 }
 
-/** Whether cols x rows is a terminal size (2 to 1000 each, ADR-0004 §4.1.3). */
+/** Whether cols x rows is a terminal size (2 to 1000 each). */
 const cells = (n) => Number.isInteger(n) && n >= 2 && n <= 1000;
 
 /** A view stream's SYN reply: the size the engine opened it at, or null. */
@@ -1023,7 +1023,7 @@ export function sizeMessage(p) {
     return cells(cols) && cells(rows) ? { cols, rows } : null;
 }
 
-/** view_size for the dashboard (ADR-0010 §16 item 19): the frame's own cid
+/** view_size for the dashboard: the frame's own cid
  * and a size the frame draws at, each 2 to 1000; else null, and nothing is
  * sent. */
 export function viewSizeMessage(cid, size) {
@@ -1719,7 +1719,7 @@ export const SLOW_GPU = Object.freeze({
     // has added past its first (its add and remove events) is kept, and
     // once a window it is over atlasArea (4 Mpx: 16 MiB of RGBA, held once
     // in the page canvases and once as textures) the addon goes and a new
-    // one starts from one page (the security review's S3-3). Memory is
+    // one starts from one page. Memory is
     // bounded by that plus a second of drawing, however few bytes each new
     // glyph costs. Ordinary output, coloured logs and editors included,
     // fills a page or a few (a page holds some 450 narrow glyphs at 14 px
@@ -1808,7 +1808,7 @@ function main() {
     term.loadAddon(fit);
     const el = document.getElementById('terminal');
     term.open(el);
-    // ADR-0015 §6.6 (KeyGate): until this frame is armed, every key, paste
+    // KeyGate: until this frame is armed, every key, paste
     // and input method's text typed in it is dropped here, before xterm,
     // the paste fields, find, its hand-back to the grid, the history view or
     // the key bar see it (the first listeners on the window, in its capture
@@ -1832,7 +1832,7 @@ function main() {
         if (gate.live) return;
         if (e.cancelable) e.preventDefault();
         e.stopImmediatePropagation();
-        // What was typed went nowhere: the way in (ADR-0015 §6.6).
+        // What was typed went nowhere: the way in.
         if (e.type === 'keydown') say(CLICK_TO_TYPE);
         // An input method's text already in a field: gone with it.
         if ((e.type === 'input' || e.type === 'compositionend') && sinks().includes(e.target)) e.target.value = '';
@@ -1840,7 +1840,7 @@ function main() {
     for (const type of ['keydown', 'keypress', 'beforeinput', 'input', 'paste', 'drop', 'compositionstart', 'compositionupdate', 'compositionend']) {
         window.addEventListener(type, gated, true);
     }
-    // The pane-mode chord (ADR-0015 §6.4): a trusted Ctrl+Shift+Space, taken
+    // The pane-mode chord: a trusted Ctrl+Shift+Space, taken
     // here, right after the gate (an unarmed frame's is dropped with every
     // other key) and before everything else that sees keys: the view-mode
     // branch, xterm, find, the history view and the key bar. So a viewer can
@@ -2638,7 +2638,7 @@ function main() {
     // nothing here reads the clipboard (the frame's allow is clipboard-write
     // alone). Always handled (true), so xterm does nothing more with it.
     term.parser.registerOscHandler(52, (data) => {
-        // Copies are off for a viewer (ADR-0010 §7.3): dropped, and nothing
+        // Copies are off for a viewer: dropped, and nothing
         // is asked.
         if (viewMode) return true;
         const r = programCopy(data);
@@ -3735,7 +3735,7 @@ function main() {
         refit();
     });
     el.addEventListener('click', () => term.focus());
-    // The frame's window takes the keys (the dashboard's give, ADR-0015 §6;
+    // The frame's window takes the keys (the dashboard's give;
     // a pane going full screen or coming back): they go to the grid, not to
     // the body. While find is open the keys go to its field.
     window.addEventListener('focus', () => {
@@ -3769,7 +3769,7 @@ function main() {
     const postView = (m) => {
         if (viewMode && m !== null) frame.post(m);
     };
-    // The owner's size from tag 7 (the security review's L1, L2), applied
+    // The owner's size from tag 7, applied
     // as xterm reaches it in the output (term.write's callback), so the
     // redraw after it is drawn at it. A tag 7 with a later one already
     // received behind it is skipped (a flood arriving at once costs one
@@ -3906,7 +3906,7 @@ function main() {
             // came after it; Not now and Ask drop it.
             onCopy(m) {
                 // From the tab shell, only lower, or answer this frame's own
-                // question (ADR-0014 §9, tabCopy).
+                // question (tabCopy).
                 const d = frame.viaTab ? tabCopy({ allow: dCopyAllowed, off: dCopyOff }, m, askAnswered(askAt, performance.now()))
                     : { allow: m.allow === true, off: m.off === true };
                 askAt = null;
@@ -3928,7 +3928,7 @@ function main() {
                     programWrite(p.text);
                 }
             },
-            // D gives this frame the keys (ADR-0015 §6): the frame takes
+            // D gives this frame the keys: the frame takes
             // them itself. D's own iframe.focus() leaves them where a sibling
             // frame can take them with no change D can read (Chromium,
             // WebKit: measured).
@@ -3966,7 +3966,7 @@ function main() {
                 // A new attachment: the latest title and state once more.
                 resendStatus();
                 // Only where the keys already are: a frame gets them by D's
-                // give alone (ADR-0015 §6). A reconnect while the keys were on
+                // give alone. A reconnect while the keys were on
                 // a dashboard button took them from it, and the focus guard
                 // took them back with a note no one caused. Not from find's
                 // field while it is open (keysIn).

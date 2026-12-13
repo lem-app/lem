@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Package enroll is ADR-0002 §6's device-code enrollment over HTTP. Every
+// Package enroll is the device-code enrollment over HTTP. Every
 // body is the wire contract's (internal/protocol/wire): decoded with
 // wire.Decode, sent through httpx.Reply, errors as wire problems.
 //
@@ -53,8 +53,7 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// ADR-0002 §6 numbers, and this implementation's where the ADR names none
-// (the global limits).
+// Enrollment's numbers.
 const (
 	Lifetime            = 600 * time.Second
 	PollInterval        = 5 * time.Second
@@ -180,7 +179,7 @@ func (h *Handlers) Start(w http.ResponseWriter, r *http.Request) {
 		}, h.limits.MaxPendingPerNet, audit.Event{Type: audit.EnrollmentStarted, Enrollment: id, ClientIP: ip})
 		switch {
 		case err == nil:
-			// No verification_uri_complete (§6): the code is never in a link.
+			// No verification_uri_complete: the code is never in a link.
 			httpx.Reply(w, r, http.StatusCreated, bodyStartResp, wire.EnrollmentStartResponse{
 				EnrollmentID:    id,
 				DeviceCode:      deviceCode,
@@ -224,7 +223,7 @@ func newUserCode() string {
 // ---- exchange --------------------------------------------------------------
 
 // Exchange handles POST /v1/enrollments/exchange. Only the holder of the
-// device code learns who approved (§6).
+// device code learns who approved.
 func (h *Handlers) Exchange(w http.ResponseWriter, r *http.Request) {
 	v, ok := httpx.Decode(w, r, bodyExchangeReq)
 	if !ok {
@@ -297,7 +296,7 @@ func (h *Handlers) approvedView(r *http.Request, e store.Enrollment) (wire.Enrol
 		return wire.EnrollmentExchangeResponse{}, err
 	}
 	// email_verified is reported true only for an issuer the operator
-	// marked authoritative for email (§6); otherwise it never matches
+	// marked authoritative for email; otherwise it never matches
 	// --expect-account.
 	verified := false
 	for _, iss := range h.cfg.Issuers {
@@ -324,7 +323,7 @@ func (h *Handlers) approvedView(r *http.Request, e store.Enrollment) (wire.Enrol
 // ---- confirm ---------------------------------------------------------------
 
 // Confirm handles POST /v1/enrollments/confirm, the only step that creates
-// a machine (§6). The CP rebuilds M_confirm from its own rows; the request
+// a machine. The CP rebuilds M_confirm from its own rows; the request
 // names nothing the signature covers.
 func (h *Handlers) Confirm(w http.ResponseWriter, r *http.Request) {
 	v, ok := httpx.Decode(w, r, bodyConfirmReq)
@@ -368,7 +367,7 @@ func (h *Handlers) Confirm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Verified with the key bound at start, over the tenant and approver
-	// the CP recorded: another key, tenant or approver fails here (N-08).
+	// the CP recorded: another key, tenant or approver fails here.
 	if !protocol.VerifyEd25519(e.DevicePub, msg, sig) {
 		// Only the device-code holder gets here, and it cannot sign:
 		// end the enrollment rather than let it try again.
@@ -406,7 +405,7 @@ func (h *Handlers) Confirm(w http.ResponseWriter, r *http.Request) {
 		Enrollment: e.ID, ClientIP: ip,
 	}}
 	if e.ReplacesMachineID != "" {
-		// "authorised by NAME, not by the old key" (§11).
+		// "authorised by NAME, not by the old key".
 		events = append(events, audit.Event{
 			Type: audit.MachineKeyReplaced, ActorID: e.ApproverUserID, TenantID: e.TenantID,
 			Enrollment: e.ID, ClientIP: ip, Reason: "re_enrollment",
@@ -420,7 +419,7 @@ func (h *Handlers) Confirm(w http.ResponseWriter, r *http.Request) {
 	}, events...)
 	switch {
 	case errors.Is(err, store.ErrApproverInactive):
-		// Disallowed since the approval (ADR-0006 §15): nothing is created.
+		// Disallowed since the approval: nothing is created.
 		if err := h.db.Record(ctx, audit.Event{
 			Type: audit.EnrollmentBadConfirm, Enrollment: e.ID, TenantID: e.TenantID,
 			ActorID: e.ApproverUserID, ClientIP: ip, Reason: "approver_disabled",
@@ -455,7 +454,7 @@ func (h *Handlers) Confirm(w http.ResponseWriter, r *http.Request) {
 // ---- lookup and approve (browser) -------------------------------------------
 
 // lockedOut reports whether user_code lookups are locked for this user.
-// Only the per-user count locks (review R1: a per-session count is reset
+// Only the per-user count locks (a per-session count is reset
 // by signing in again, and a global lock let one user close approval for
 // everyone).
 func (h *Handlers) lockedOut(p auth.Principal, now time.Time) bool {
@@ -570,7 +569,7 @@ func (h *Handlers) Approve(w http.ResponseWriter, r *http.Request, p auth.Princi
 			httpx.Internal(w, r, err)
 			return
 		}
-		// A replacement keeps the machine's alias (§11).
+		// A replacement keeps the machine's alias.
 		alias = mt.Machine.Alias
 	}
 	ip, _ := httpx.ClientAddr(r, h.cfg.TrustProxyHeaders)

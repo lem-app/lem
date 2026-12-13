@@ -24,7 +24,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// N3 (review macos-phase2-1): the next re-run removes re-run logs older
+// The next re-run removes re-run logs older
 // than 30 days, and nothing else.
 func TestPruneReRunLogs(t *testing.T) {
 	dir := t.TempDir()
@@ -48,7 +48,7 @@ func TestPruneReRunLogs(t *testing.T) {
 	}
 	// A symlink with a log's name, to a file elsewhere: neither goes. The
 	// link itself is old too (Lutimes: Chtimes would follow it), so only
-	// the regular-file check keeps it (review macos-phase2-1, N8).
+	// the regular-file check keeps it.
 	target := filepath.Join(t.TempDir(), "keep")
 	if err := os.WriteFile(target, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)

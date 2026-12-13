@@ -22,7 +22,7 @@ import (
 	"strings"
 )
 
-// Unit rendering, frozen at v0.1.0 (ADR-0005 §8.1, §8.6, R-13). The
+// Unit rendering, frozen at v0.1.0. The
 // templates are data from the signed tarball; any binary renders any
 // release's templates with exactly two placeholders in exactly two
 // contexts:

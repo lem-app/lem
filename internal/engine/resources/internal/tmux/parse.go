@@ -21,9 +21,8 @@ import (
 	"strings"
 )
 
-// Output formats. ADR-0004 §4.1.2 writes the list-panes format with tabs;
-// tmux turns a tab into '_' when its client has no UTF-8 locale, which is
-// how the fork's share code came to see live shares as gone
+// Output formats. tmux turns a tab into '_' when its client has no UTF-8
+// locale, which is how the fork's share code came to see live shares as gone
 // (docs/fork/UPSTREAM.md). Lem's formats therefore:
 //
 //   - separate fields with '|', which tmux prints as is in any locale;

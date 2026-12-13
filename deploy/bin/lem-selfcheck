@@ -15,7 +15,7 @@
 # Public License for more details.
 #
 # ---------------------------------------------------------------------------
-# The host self-check (ADR-0006 §9.3, §3.6), every 5 minutes
+# The host self-check, every 5 minutes
 # (lem-selfcheck.timer).
 #
 # A warning: the certificate expires within LEM_CERT_WARN_DAYS, the root
@@ -24,8 +24,8 @@
 # floor above 443, or the host firewall's rules for coturn not loaded
 # (nft list chain inet lem_host output); with a relay
 # allowance, also the relay meter's own warning, or a status file older
-# than 2 minutes (the meter is down: the CP fails closed, ADR-0006
-# Appendix C.7). A warning is a signal, never an
+# than 2 minutes (the meter is down: the CP fails closed). A warning is
+# a signal, never an
 # outage:
 #   CP:   nginx answers 503 on /healthz (the Route 53 HTTPS check's alarm);
 #   TURN: the warning listener is stopped (the Route 53 TCP check's alarm).
@@ -202,8 +202,8 @@ warnings() {
   synced="${LEM_CLOCK_SYNCED:-$(timedatectl show --property NTPSynchronized --value 2>/dev/null || echo unknown)}"
   if [ "$synced" != yes ]; then w+=("clock not synchronised (NTPSynchronized=$synced)"); fi
   # TURN: Docker's restart policy starts coturn at boot without lem-up's
-  # check; above 443 it loops on the 443 bind (ADR-0006 R1.3, review
-  # first-deploy-2 F6). LEM_PORT_FLOOR_FILE: the bundle test's stand-in.
+  # check; above 443 it loops on the 443 bind. LEM_PORT_FLOOR_FILE: the
+  # bundle test's stand-in.
   if [ "$LEM_ROLE" = turn ]; then
     local floor
     floor="$(cat "${LEM_PORT_FLOOR_FILE:-/proc/sys/net/ipv4/ip_unprivileged_port_start}" 2>/dev/null || echo unknown)"

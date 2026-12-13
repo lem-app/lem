@@ -120,7 +120,7 @@ func labelHosts(t *testing.T) (app, term string) {
 	return app, term
 }
 
-// The sign-in choices are spliced into index.html (ADR-0007 §3.1), one per
+// The sign-in choices are spliced into index.html, one per
 // configured issuer, in order, with each display name escaped: a name is any
 // printable ASCII, and must not end the attribute.
 func TestProvidersSpliced(t *testing.T) {
@@ -217,7 +217,6 @@ func TestStagingSpliced(t *testing.T) {
 	}
 }
 
-// ADR-0003 §9.2: each role's headers.
 func TestHeadersPerRole(t *testing.T) {
 	h := serving(t)
 	app, term := labelHosts(t)
@@ -279,7 +278,7 @@ func TestHeadersPerRole(t *testing.T) {
 	}
 }
 
-// Host and label confusion (ADR-0003 §8.4, O-20; §6.1; §6.5).
+// Host and label confusion.
 func TestLabelHostRules(t *testing.T) {
 	h := serving(t)
 	app, term := labelHosts(t)
@@ -358,7 +357,7 @@ func TestLabelHostRules(t *testing.T) {
 	}
 }
 
-// The cookie-recovery page clears only on its own POST (ADR-0003 App. B).
+// The cookie-recovery page clears only on its own POST.
 func TestClearCookies(t *testing.T) {
 	h := serving(t)
 	if r := get(t, h, cptest.Host, "/__lem/clear-cookies", nil); r.status != 200 || r.h.Get("Clear-Site-Data") != "" {
@@ -374,7 +373,7 @@ func TestClearCookies(t *testing.T) {
 	}
 }
 
-// ADR-0014 §3.2: with own tabs on, the entry pages a frame lives in name
+// With own tabs on, the entry pages a frame lives in name
 // exactly one more ancestor, the frame's own tab shell (its host with the
 // prefix swapped to t, at the configured port), and the runtime is told
 // (__LEM_OWN_TAB__). Off, the headers are exactly as before own tabs.

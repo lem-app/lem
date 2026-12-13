@@ -27,8 +27,7 @@ import (
 	"github.com/lem-app/lem/internal/cp/store"
 )
 
-// The categories: ADR-0011 §12.2's and sharing's (ADR-0010 §9), each one
-// a report takes.
+// The categories a report takes.
 func TestReportReasons(t *testing.T) {
 	want := "phishing malware csam copyright spam impersonation harassment other"
 	if got := fmt.Sprint(store.ReportReasons); got != "["+want+"]" {
@@ -102,8 +101,7 @@ func TestReportsPageAndPrune(t *testing.T) {
 	}
 }
 
-// SECURE: a csam report is never pruned (ADR-0011 §12.4, §12.5: its year
-// runs from the report to NCMEC, and a legal hold may keep it longer); a
+// SECURE: a csam report is never pruned (its year runs from the report to NCMEC, and a legal hold may keep it longer); a
 // report of another category of the same age is.
 func TestPruneKeepsCSAM(t *testing.T) {
 	ctx := context.Background()
@@ -127,7 +125,7 @@ func TestPruneKeepsCSAM(t *testing.T) {
 	}
 }
 
-// SECURE: a held report (the operator's legal hold, ADR-0011 §12.5) is
+// SECURE: a held report (the operator's legal hold) is
 // never pruned, whatever its age and category; once the hold is lifted,
 // the next prune takes it. SetReportHold reports a change, and an unknown
 // report is ErrNotFound.

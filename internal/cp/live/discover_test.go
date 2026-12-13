@@ -29,7 +29,7 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// App discovery (ADR-0004 §4.4), the control plane's side: app.discover
+// App discovery, the control plane's side: app.discover
 // is an owner operation like any other, sent only on a session at control
 // version 3, and its sealed answer is relayed as bytes, on its own result
 // only.

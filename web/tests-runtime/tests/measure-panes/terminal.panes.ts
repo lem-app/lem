@@ -14,15 +14,15 @@
 // Public License for more details.
 
 // The real terminal frame (term.js, xterm 6) with the fake host:
-//   M-6  resize messages that reach the engine while a divider between two
-//        terminals is dragged and applied live, against applied once on
-//        release;
-//   M-7  what the frame, xterm and the engine get for Ctrl+Shift+Space and
-//        Ctrl+Space, and what D's own document gets; under navigator.platform
-//        as Linux reports it here, and as macOS and Windows report it (which
-//        changes xterm's and term.js's Mac branches, not the system's keys:
-//        a container has no macOS, Windows or ChromeOS keyboard, IME or
-//        system shortcut).
+//   - resize messages that reach the engine while a divider between two
+//     terminals is dragged and applied live, against applied once on
+//     release;
+//   - what the frame, xterm and the engine get for Ctrl+Shift+Space and
+//     Ctrl+Space, and what D's own document gets; under navigator.platform
+//     as Linux reports it here, and as macOS and Windows report it (which
+//     changes xterm's and term.js's Mac branches, not the system's keys:
+//     a container has no macOS, Windows or ChromeOS keyboard, IME or
+//     system shortcut).
 
 import { test, type Page } from '@playwright/test';
 import { hostLog, open, RES, signIn } from '../lib/rt.ts';
@@ -35,7 +35,7 @@ async function resizesSince(t: number): Promise<Record<string, unknown>[]> {
   return (await hostLog('resize')).filter((l) => l.at >= t).map((l) => ({ terminal: l['terminal'], cols: l['cols'], rows: l['rows'], at: l.at - t }));
 }
 
-test('M-6 resize messages: a divider dragged live against applied on release', async ({ page }) => {
+test('resize messages: a divider dragged live against applied on release', async ({ page }) => {
   await page.setViewportSize({ width: 1920, height: 1080 });
   // The frames' warnings and errors, for a connection that fails here.
   page.on('console', (m) => {
@@ -117,7 +117,7 @@ const KEY_PROBE = `(() => {
 
 const hex = (s: string) => [...s].map((c) => c.charCodeAt(0).toString(16).padStart(2, '0')).join(' ');
 
-test('M-7 the chord and Ctrl+Space in the terminal frame and in D', async ({ browser }) => {
+test('the chord and Ctrl+Space in the terminal frame and in D', async ({ browser }) => {
   const out: Record<string, unknown>[] = [];
   for (const platform of ['as is', 'MacIntel', 'Win32'] as const) {
     const context = await browser.newContext({ viewport: { width: 1920, height: 1080 }, ignoreHTTPSErrors: browser.browserType().name() === 'firefox' });

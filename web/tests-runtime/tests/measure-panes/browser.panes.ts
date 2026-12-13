@@ -13,15 +13,15 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// ADR-0015 step 0, browser limits against the fixture (fixture.ts):
-//   M-12  alert, confirm, prompt and a full-screen request from a cross-site
-//         frame with today's sandbox and allow strings, with and without
-//         the frame's transient activation, and the app sandbox without
-//         allow-modals as the control;
-//   M-2   RTCPeerConnections per document and per process before one is
-//         refused;
-//   M-8   WebGL contexts per frame and per process before one is lost (a
-//         note: no GPU renderer exists).
+// Browser limits against the fixture (fixture.ts):
+//   - alert, confirm, prompt and a full-screen request from a cross-site
+//     frame with today's sandbox and allow strings, with and without
+//     the frame's transient activation, and the app sandbox without
+//     allow-modals as the control;
+//   - RTCPeerConnections per document and per process before one is
+//     refused;
+//   - WebGL contexts per frame and per process before one is lost (a
+//     note: no GPU renderer exists).
 
 import { test, type BrowserContext, type Frame, type Page } from '@playwright/test';
 import { at, dUrl, startFixture, type DConfig } from './fixture.ts';
@@ -50,7 +50,7 @@ const strip = (d: Record<string, unknown>) => {
   return rest;
 };
 
-test('M-12 dialogs from a cross-site frame', async ({ context }) => {
+test('dialogs from a cross-site frame', async ({ context }) => {
   const c: DConfig = {
     frames: [
       { name: 'app', host: 'dlg-app', kind: 'app' },
@@ -83,7 +83,7 @@ test('M-12 dialogs from a cross-site frame', async ({ context }) => {
   record('M-12 dialogs', out);
 });
 
-test('M-12 full screen from a cross-site frame', async ({ context }) => {
+test('full screen from a cross-site frame', async ({ context }) => {
   const c: DConfig = {
     frames: [
       { name: 'app', host: 'fs-app', kind: 'app' },
@@ -120,7 +120,7 @@ const frameOf = (page: Page, name: string): Frame => {
   return f;
 };
 
-test('M-2 peer connections per document and per process', async ({ context }) => {
+test('peer connections per document and per process', async ({ context }) => {
   test.setTimeout(600_000);
   const c: DConfig = {
     frames: [
@@ -174,7 +174,7 @@ test('M-2 peer connections per document and per process', async ({ context }) =>
   await fresh.close();
 });
 
-test('M-8 WebGL contexts (note only)', async ({ context }) => {
+test('WebGL contexts (note only)', async ({ context }) => {
   const c: DConfig = {
     frames: [
       { name: 'a', host: 'gl-a', kind: 'app' },

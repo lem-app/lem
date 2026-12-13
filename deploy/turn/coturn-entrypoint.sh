@@ -17,7 +17,7 @@
 # coturn's entrypoint on the TURN instance (deploy/turn/compose.yaml): the
 # shipped template (deploy/coturn/turnserver.conf) with only its CHANGE
 # lines filled in, at every start, so that a rebuilt instance's new
-# addresses are used (ADR-0006 §3.1):
+# addresses are used:
 #   listening-ip, relay-ip   LEM_TURN_PRIVATE_IP (the address on the NIC)
 #   external-ip              LEM_TURN_PUBLIC_IP[/LEM_TURN_PRIVATE_IP] (1:1 NAT)
 #   realm                    LEM_TURN_REALM
@@ -28,7 +28,7 @@
 #   allowed-peer-ip          LEM_TURN_ALLOWED_PEERS (each refused at start
 #                            unless coturn reads it as written: range())
 # Every other line is the template's. With LEM_TURN_METER=1 (a relay
-# allowance, ADR-0006 Appendix C) it also sets what the relay meter needs:
+# allowance) it also sets what the relay meter needs:
 #   verbose                  the allocation and usage lines the meter reads
 #   log-file                 /var/log/coturn/turn.log instead of stdout
 #   cli, cli-password        coturn's telnet CLI on 127.0.0.1:5766, the
@@ -195,7 +195,7 @@ case "$total" in
 esac
 [ "$total" -ge 48 ] && [ "$total" -le 840 ] || fail "LEM_TURN_TOTAL_QUOTA must be 48-840 (3 x user-quota, the relay port range): $total"
 # A person has two relay handles (their own machines', and what is shared
-# with them: ADR-0015 §8.4), so holds up to 2 x user-quota = 32: below 96
+# with them), so holds up to 2 x user-quota = 32: below 96
 # one person can take a third of the relay or more. A configuration from
 # before still starts (refusing it would take relay away on an update);
 # it says so at every start.
@@ -273,7 +273,7 @@ for f in /etc/coturn/tls/turn.crt /etc/coturn/tls/turn.key; do
 done
 if [ "$meter" = 1 ]; then
   # The relay meter's list of this server's relay addresses: exactly the
-  # relay-ip and external-ip just written (ADR-0006 §17 R8.20).
+  # relay-ip and external-ip just written.
   printf '%s\n%s\n' "$LEM_TURN_PUBLIC_IP" "$LEM_TURN_PRIVATE_IP" >/var/log/coturn/relay-ips.new
   mv /var/log/coturn/relay-ips.new /var/log/coturn/relay-ips
 fi

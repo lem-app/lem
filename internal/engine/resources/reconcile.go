@@ -25,7 +25,7 @@ import (
 	"github.com/lem-app/lem/internal/engine/resources/state"
 )
 
-// Reconcile is one reconciler pass (§8): restart reconciliation of
+// Reconcile is one reconciler pass: restart reconciliation of
 // operations if it has not completed yet, then one Observe of the
 // terminals, one probe per app, adoption of orphans after state loss, and
 // retention. It never restarts a terminal and never kills a session with a
@@ -148,7 +148,7 @@ func prune(st *state.State, now time.Time) {
 	st.CapOperations(resource.MaxFinishedOps, resource.MaxRefusedOps)
 }
 
-// reconcileOps is the §3.4 restart rule, before any new operation is
+// reconcileOps is the restart rule for operations, before any new operation is
 // accepted: running operations whose target state was reached succeed,
 // others fail interrupted (a starting row becomes failed); queued ones
 // fail interrupted and are not re-run. App operations are settled without

@@ -72,7 +72,7 @@ func setup(t *testing.T) world {
 	return world{h: h, alice: a.Principal(), bob: b.Principal(), aliceMachine: am.MachineID, bobMachine: bm.MachineID}
 }
 
-// N-25's "same timing class": unknown and forbidden resources run the
+// Unknown and forbidden resources run the
 // same lookups as an allowed one, and give the same error.
 func TestUnknownAndForbiddenDoTheSameWork(t *testing.T) {
 	w := setup(t)
@@ -104,8 +104,7 @@ func TestUnknownAndForbiddenDoTheSameWork(t *testing.T) {
 }
 
 // Only Authorize makes a Target that allows anything, and only for the
-// principal it was made for; only authentication makes a principal
-// (control-core review 2, I2).
+// principal it was made for; only authentication makes a principal.
 func TestDecisionsAreBoundToTheirPrincipal(t *testing.T) {
 	w := setup(t)
 	ctx := context.Background()
@@ -120,7 +119,7 @@ func TestDecisionsAreBoundToTheirPrincipal(t *testing.T) {
 	if tg.For(w.bob) {
 		t.Fatal("Alice's decision is good for Bob")
 	}
-	// The reviewer's demonstration: a principal built from request input.
+	// A principal built from request input.
 	forged := auth.Principal{User: store.User{ID: w.alice.User.ID, Status: "active"}, Tenant: w.alice.Tenant}
 	if forged.Authenticated() {
 		t.Fatal("a hand-built principal is authenticated")

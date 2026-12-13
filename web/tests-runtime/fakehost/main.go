@@ -16,8 +16,8 @@
 // Command fakehost is a test double of the engine for the browser
 // runtime harness (web/tests-runtime). It is NOT the engine: it speaks the
 // wire contract's connection messages on a control socket to the fake
-// control plane, makes pion peer connections the way ADR-0002 §9 says the
-// host does (relay-only when the permit says so, M_host signed with a device
+// control plane, makes pion peer connections the way the engine
+// does (relay-only when the permit says so, M_host signed with a device
 // key, fp_B checked against the permit's cnf before SetRemoteDescription and
 // again after DTLS), speaks Lem's stream-0 handshake (session.hello, connect,
 // ready) and serves, per stream:
@@ -338,7 +338,7 @@ func (s *session) start() {
 	})
 	// As the engine (internal/engine/host): an established connection's ICE
 	// going disconnected is said to the control plane (v5 only, at most once
-	// in 5 s, never during a restart): ADR-0017 trigger c.
+	// in 5 s, never during a restart).
 	s.pc.OnICEConnectionStateChange(func(st webrtc.ICEConnectionState) {
 		if st == webrtc.ICEConnectionStateDisconnected {
 			s.disconnected()
@@ -355,7 +355,7 @@ func (s *session) start() {
 			if again {
 				return
 			}
-			// ADR-0002 §9 host step 5: the peer certificate is the one the
+			// After DTLS: the peer certificate is the one the
 			// permit names, independently of pion's own check.
 			der := s.pc.SCTP().Transport().GetRemoteCertificate()
 			sum := sha256.Sum256(der)
@@ -404,8 +404,7 @@ func (s *session) start() {
 	s.c.send(map[string]any{"type": "connection.offer", "cid": s.cid, "sdp": sdp, "hp": base64.RawURLEncoding.EncodeToString(sig)})
 }
 
-// The answer: fp_B must be the permit's cnf before SetRemoteDescription
-// (ADR-0002 §9 host step 2).
+// The answer: fp_B must be the permit's cnf before SetRemoteDescription.
 func (s *session) answer(sdp string) {
 	fp, err := protocol.ParseSDPFingerprint(sdp)
 	if err != nil || fp.X5tS256() != s.claims.Cnf.X5t {
@@ -575,7 +574,7 @@ func (s *session) frame(b []byte) {
 	}
 }
 
-// open admits a SYN against the permit (the fake's stand-in for ADR-0004
+// open admits a SYN against the permit (the fake's stand-in for the engine's
 // admission): the stream's resource must be the permit's, with the matching
 // kind and action. Every SYN is logged first, admitted or not.
 func (s *session) open(id uint32, st *stream, fin bool) {

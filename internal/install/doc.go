@@ -13,12 +13,12 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Package install is `lem install`, `lem update` and `lem uninstall`
-// (ADR-0005 §6 to §8) as logic over an injected Layout and injected
+// Package install is `lem install`, `lem update` and `lem uninstall` as
+// logic over an injected Layout and injected
 // interfaces: Systemd (systemctl --user, systemd-analyze, loginctl,
 // systemd-run), Runner (tmux -V), Host (/proc, /etc/os-release), Prompter,
 // Clock and Enroller. Nothing here reads the environment, resolves HOME or
-// executes a command itself (§6.1, §11.1); TestNoEnvironmentOrExecBelowMain
+// executes a command itself; TestNoEnvironmentOrExecBelowMain
 // keeps it so.
 //
 // The safety rules, each with a test that fails without it:

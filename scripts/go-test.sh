@@ -55,7 +55,7 @@
 # -race here.
 #
 # The engine, the installer and the release code are also built, vetted and
-# linked as test binaries for darwin/arm64 (ADR-0008 P1.7), so Linux-only
+# linked as test binaries for darwin/arm64, so Linux-only
 # code cannot creep back in; their darwin tests run natively on the macOS
 # job (.github/workflows/macos.yml).
 #
@@ -70,10 +70,10 @@
 #                                   # only the race pass over the control plane and protocol
 #                                   # packages (about 5 minutes on CI): the gate runs it for a
 #                                   # control-plane change, as a job beside the one above
-#   LEM_GO_TEST_TMUX=3.8 scripts/go-test.sh
+#   LEM_GO_TEST_TMUX=3.8a scripts/go-test.sh
 #                                   # the tmux provider's and the engine's terminal and
 #                                   # sharing tests only, on that tmux release built from its
-#                                   # pinned tarball (docker/go.Dockerfile TMUX): 3.8 the
+#                                   # pinned tarball (docker/go.Dockerfile TMUX): 3.8a the
 #                                   # newest supported (the view guard's copy-mode rewraps
 #                                   # need a 3.7+ server), 3.2a the oldest (Ubuntu 22.04's)
 # ---------------------------------------------------------------------------
@@ -92,7 +92,7 @@ RACE="${LEM_GO_TEST_RACE:-1}"
 case "$RACE" in 0 | 1 | cp) ;; *) echo "LEM_GO_TEST_RACE is 0, 1 or cp, not $RACE" >&2; exit 2 ;; esac
 case "$TMUX_RELEASE" in
   "") IMAGE="${LEM_GO_TEST_IMAGE:-lem-go-test:local-$LEM_CHECKOUT_ID}" ;;
-  3.2a|3.7a|3.8) IMAGE="${LEM_GO_TEST_IMAGE:-lem-go-test:local-$LEM_CHECKOUT_ID-tmux$TMUX_RELEASE}" ;;
+  3.2a|3.7a|3.8|3.8a) IMAGE="${LEM_GO_TEST_IMAGE:-lem-go-test:local-$LEM_CHECKOUT_ID-tmux$TMUX_RELEASE}" ;;
   *) echo "LEM_GO_TEST_TMUX: no pinned tarball for tmux $TMUX_RELEASE (docker/go.Dockerfile)" >&2; exit 2 ;;
 esac
 NETWORK="lem-go-test-$$"
@@ -127,7 +127,7 @@ docker network create --internal --label "$LEM_LABEL=go-test" \
 
 if [ -n "$TMUX_RELEASE" ]; then
   # The tmux provider whole, and the engine's terminal and sharing tests
-  # (view attachments, guests, typists, S-06), under the race detector.
+  # (view attachments, guests, typists), under the race detector.
   docker run --rm --name "$CONTAINER" --label "$LEM_LABEL=go-test" \
     --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" \
     --network "$NETWORK" \
@@ -176,7 +176,7 @@ docker run --rm --name "$CONTAINER" --label "$LEM_LABEL=go-test" \
     echo "==> go build ./..."; go build ./...
     echo "==> go vet ./...";   go vet ./...
     go vet -tags lem_testkeys ./internal/release/... ./cmd/lem/...
-    echo "==> darwin/arm64 (ADR-0008 P1.7): go build, go vet, go test -c"
+    echo "==> darwin/arm64: go build, go vet, go test -c"
     GOOS=darwin GOARCH=arm64 go build ./...
     darwin="./cmd/lem/... ./internal/engine/... ./internal/install/... ./internal/release/..."
     GOOS=darwin GOARCH=arm64 go vet $darwin
@@ -196,7 +196,7 @@ docker run --rm --name "$CONTAINER" --label "$LEM_LABEL=go-test" \
     else
       echo "==> go test -race: skipped (LEM_GO_TEST_RACE=0, the pull-request gate)"
     fi
-    echo "==> go test -tags lem_testkeys (the test-key build, R-11)"
+    echo "==> go test -tags lem_testkeys (the test-key build)"
     go test -count=1 -tags lem_testkeys ./internal/release/... ./cmd/lem/...
     echo "==> go test ./...";  go test -count=1 "$@" ./...' \
   go-test "$@"

@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Package turn mints short-lived TURN credentials (ADR-0001 defect 3) in
+// Package turn mints short-lived TURN credentials in
 // coturn's REST form: username "<expiry unix seconds>:<h>", credential
 // base64(HMAC-SHA1(shared secret, username)). coturn is configured with
 //
@@ -24,8 +24,8 @@
 // and refuses a username whose expiry has passed (at the allocation; see
 // docs/operations/coturn.md).
 //
-// h is one of the user's two relay handles (ADR-0006 §3.6, stage 1;
-// ADR-0015 §8.4, O-11), each the same for all of one user's connections of
+// h is one of the user's two relay handles, each the same for all of one
+// user's connections of
 // its pool while the secret is: Own for connections to the user's own
 // machines, Shared for every connection through a share (to anything shared
 // with the user). The CP picks the pool from the connection's
@@ -36,8 +36,8 @@
 // Shared pool only, never what the user's own machines need. Each handle is
 // an HMAC of the user ID, not an encoding of it, under its own key: it does
 // not reveal the ID, and one cannot be computed from the other, though each
-// is a stable pseudonym in cleartext on UDP. Stage 2 (ADR-0006 Appendix C)
-// maps h back to the user and pool from a table written at mint; the
+// is a stable pseudonym in cleartext on UDP. The relay meter's reports
+// map h back to the user and pool from a table written at mint; the
 // username's format does not change.
 //
 // Credentials are minted only inside an authorised connection: the one
@@ -46,7 +46,7 @@
 // and against the machine; past either limit the connection is refused.
 //
 // The credentials reach the resource frame, whose origin app script
-// shares (ADR-0003 §7), hence short-lived and quota'd per user.
+// shares, hence short-lived and quota'd per user.
 package turn
 
 import (
@@ -64,7 +64,7 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// Limits on mints (this implementation's numbers; the ADRs give none).
+// Limits on mints.
 const (
 	MintsPerUser    = 90 // per pool, per MintWindow; creating a resource opens it, so each creation costs one
 	MintsPerMachine = 120
@@ -83,7 +83,7 @@ type Config struct {
 }
 
 // Pool is which of a user's two relay handles, and allowances, a
-// connection's credentials are under (ADR-0015 §8.4): its value is the
+// connection's credentials are under: its value is the
 // store's relay_handles.pool and relay_usage.pool.
 type Pool string
 
@@ -138,7 +138,7 @@ func (m *Minter) RelayAvailable() bool {
 // ICEServers returns the servers for one of userID's connections: STUN
 // entries as they are, TURN entries with a credential for the user's relay
 // handle of pool that expires after the TTL. The per-user mint limit is
-// per user and pool (PR #250 review S3-2): a shared resource that makes its
+// per user and pool: a shared resource that makes its
 // guest's runtime mint on cue spends the guest's shared mints, never those
 // of their own machines; the per-machine limit is the machine's.
 func (m *Minter) ICEServers(userID, machineID string, pool Pool) ([]wire.ICEServer, error) {
@@ -169,7 +169,7 @@ func (m *Minter) ICEServers(userID, machineID string, pool Pool) ([]wire.ICEServ
 }
 
 // STUN returns the STUN entries alone: what a connection gets when its
-// user may not relay (ADR-0006 Appendix C.7), with no credential minted.
+// user may not relay, with no credential minted.
 func (m *Minter) STUN() []wire.ICEServer {
 	var stun []string
 	for _, u := range m.cfg.URLs {
@@ -184,7 +184,7 @@ func (m *Minter) STUN() []wire.ICEServer {
 }
 
 // The labels keep each key derived from the TURN secret apart from every
-// other use of it (ADR-0006 §3.6, Appendix C).
+// other use of it.
 const (
 	handleLabel       = "lem relay handle v1"
 	sharedHandleLabel = "lem relay shared handle v1"
@@ -197,8 +197,8 @@ func derive(secret, label string) []byte {
 	return k.Sum(nil)
 }
 
-// MeterKey is K_m, the key the relay meter signs its usage reports with
-// (ADR-0006 Appendix C.5): HMAC-SHA256(secret, "lem relay meter v1").
+// MeterKey is K_m, the key the relay meter signs its usage reports with:
+// HMAC-SHA256(secret, "lem relay meter v1").
 func MeterKey(secret string) []byte { return derive(secret, meterLabel) }
 
 // HandleLen is a relay handle's length: 16 base32 characters, 80 bits.
@@ -206,14 +206,13 @@ const HandleLen = 16
 
 var handleEncoding = base32.NewEncoding("abcdefghijklmnopqrstuvwxyz234567").WithPadding(base32.NoPadding)
 
-// Handle is userID's own relay handle under secret (ADR-0006 §3.6): the
+// Handle is userID's own relay handle under secret: the
 // first 16 characters of lower-case base32 of HMAC-SHA256(K, userID), with
 // K = HMAC-SHA256(secret, "lem relay handle v1").
 func Handle(secret, userID string) string { return handleOf(handleLabel, secret, userID) }
 
-// SharedHandle is userID's relay handle for what is shared with them
-// (ADR-0015 §8.4, O-11): as Handle, under its own key
-// K_s = HMAC-SHA256(secret, "lem relay shared handle v1"). Without the
+// SharedHandle is userID's relay handle for what is shared with them: as
+// Handle, under its own key K_s = HMAC-SHA256(secret, "lem relay shared handle v1"). Without the
 // secret neither handle gives the other.
 func SharedHandle(secret, userID string) string { return handleOf(sharedHandleLabel, secret, userID) }
 

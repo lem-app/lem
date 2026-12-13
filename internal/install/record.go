@@ -24,14 +24,14 @@ import (
 	"slices"
 )
 
-// RecordSchema is install.json's schema, under the format rule (ADR-0005
-// §8.3): a binary that finds a newer one changes nothing. Any change to the
+// RecordSchema is install.json's schema, under the format rule: a binary that
+// finds a newer one changes nothing. Any change to the
 // record's shape bumps it, and the release's `format install N` line says so.
 const RecordSchema = 1
 
 const maxRecord = 1 << 20
 
-// record is install.json, the write-ahead record (§6.5): before each write
+// record is install.json, the write-ahead record: before each write
 // the path and the hash about to be written are recorded (for a directory,
 // that this installer is creating it), so an interrupted run leaves
 // nothing unrecorded. A path is "ours" if its content equals a recorded
@@ -60,7 +60,7 @@ type versionRec struct {
 	Failed bool `json:"failed,omitempty"` // kept for diagnosis, never a rollback target
 }
 
-// pending is an update between "about to switch" and "healthy" (§6.7).
+// pending is an update between "about to switch" and "healthy".
 type pending struct {
 	Op           string `json:"op"` // "update" or "rollback"
 	From         string `json:"from"`
@@ -73,7 +73,7 @@ type pending struct {
 	// EngineOff (macOS): the engine was off in Login Items when the operation
 	// began (engineOff), so it is not started. Read then, before anything of
 	// this run's boots the job out, so that a resumed run decides as the
-	// first did (owner's checks 2026-12-01, F7). The JSON key keeps the
+	// first did. The JSON key keeps the
 	// engine's earlier name: install.json is under the format rule and read
 	// with unknown members refused, so renaming the key is a schema change
 	// (RecordSchema 2) that every older lem would refuse, for a key that
@@ -83,8 +83,7 @@ type pending struct {
 
 // what names the interrupted operation in the direction it was going. A
 // rollback keeps the update's From and To and goes back to From: "a
-// rollback from From to To" named the wrong direction (owner's checks
-// 2026-12-01, F6).
+// rollback from From to To" named the wrong direction.
 func (p *pending) what() string {
 	switch {
 	case p.Op != "rollback":

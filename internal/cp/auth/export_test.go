@@ -18,7 +18,7 @@ package auth
 import "context"
 
 // PermitAnyIDToken replaces the OIDC library's id_token check with a stub
-// that accepts everything (N-01's "permissive stub verifier"). Test only.
+// that accepts everything. Test only.
 func PermitAnyIDToken(s *Service) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -36,7 +36,7 @@ import (
 	"github.com/lem-app/lem/internal/cp/store"
 )
 
-// Sign-in with GitHub (ADR-0007 §3.1, §4), against the fake GitHub behind
+// Sign-in with GitHub, against the fake GitHub behind
 // the harness's github-kind issuer "gh".
 
 func ghUser(t *testing.T, h *cptest.Harness, b *cptest.Browser) store.User {
@@ -49,11 +49,11 @@ func ghUser(t *testing.T, h *cptest.Harness, b *cptest.Browser) store.User {
 	return u
 }
 
-// G-01: the flow is bound (state to the preauth cookie, single use; the
+// The flow is bound (state to the preauth cookie, single use; the
 // callback path to the issuer the attempt was for), PKCE S256 is sent on
 // the authorization request and its verifier in the code exchange, and an
 // account without a primary verified email is not email-verified.
-func TestG01GitHubFlowBinding(t *testing.T) {
+func TestGitHubFlowBinding(t *testing.T) {
 	t.Run("the authorization request and the code exchange", func(t *testing.T) {
 		h := cptest.New(t)
 		b := h.NewBrowser()
@@ -152,12 +152,12 @@ func TestG01GitHubFlowBinding(t *testing.T) {
 	})
 }
 
-// G-02: the subject is GitHub's numeric id, so a new login and a new
+// The subject is GitHub's numeric id, so a new login and a new
 // primary email are the same user; the token is revoked at GitHub and is
 // in neither the database nor the logs. (A github issuer at
 // https://github.com with endpoint overrides refuses startup:
 // config.TestGitHubEndpointOverrides.)
-func TestG02GitHubIdentityAndToken(t *testing.T) {
+func TestGitHubIdentityAndToken(t *testing.T) {
 	var logs bytes.Buffer
 	prev := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
@@ -212,7 +212,7 @@ func TestG02GitHubIdentityAndToken(t *testing.T) {
 	}
 }
 
-// R-02 and R-03 for the GitHub kind: a step-up must return the same
+// For the GitHub kind, a step-up must return the same
 // account to the same session; it refreshes the session whatever GitHub
 // says about authentication (it says nothing), and rotates the cookie.
 func TestGitHubStepUp(t *testing.T) {
@@ -258,9 +258,9 @@ func TestGitHubStepUp(t *testing.T) {
 	}
 }
 
-// A-02 (a regression guard; no control to remove): Google and GitHub
+// A regression guard, no control to remove: Google and GitHub
 // sign-ins with the same verified email are two users and two tenants.
-func TestA02NoLinkingByEmail(t *testing.T) {
+func TestNoLinkingByEmail(t *testing.T) {
 	h := cptest.New(t)
 	g := h.NewBrowser()
 	g.Login("idp", cptest.Alice.Subject)

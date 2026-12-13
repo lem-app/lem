@@ -38,7 +38,7 @@
 # the relay host's reserved ports (lem_reserved_ports_merge); 22 each git
 # worktree a checkout of its own (ids, --mine, --stale); 23 subnet
 # reservations (lem_pick_subnet); 24 the mutation lists fit the code
-# (check-mutations.sh).
+# (check-mutations.sh); 25 the migration-pins check.
 #
 #   scripts/test/harness-test.sh [PATTERN]   (inside the container)
 #

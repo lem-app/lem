@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# The deployment bundle's test (ADR-0006 R-1): scripts/bundle-test.sh, the
+# The deployment bundle's test: scripts/bundle-test.sh, the
 # same command contributors run locally. It builds the production
 # lem-control image and the test's fakes (the only step with network
 # access), brings up deploy/control/compose.yaml and deploy/turn/compose.yaml

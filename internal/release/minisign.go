@@ -29,8 +29,8 @@ import (
 )
 
 // The minisign format (https://jedisct1.github.io/minisign/), parsed by
-// Lem's own strict code (ADR-0005 §5.1); the curve arithmetic is
-// protocol.VerifyEd25519, the strict verification ADR-0002 §5 asks for.
+// Lem's own strict code; the curve arithmetic is protocol.VerifyEd25519's
+// strict verification.
 //
 //	public key:  base64("Ed" || key ID (8) || Ed25519 public key (32))
 //	signature:   untrusted comment: <text>\n
@@ -39,7 +39,7 @@ import (
 //	             base64(Ed25519(signature (64) || <trusted comment text>))\n
 //
 // "ED" is the prehashed algorithm, the only one accepted. The legacy
-// "Ed" (Ed25519 over the raw message) is refused (R-02).
+// "Ed" (Ed25519 over the raw message) is refused.
 
 // Verification errors. Every refusal wraps one of these.
 var (
@@ -182,8 +182,8 @@ func (ks KeySet) verifySignature(msg, sigFile []byte) (string, PublicKey, error)
 	return s.trustedComment, k, nil
 }
 
-// KeySet is the set of release keys a binary trusts (ADR-0005 §5.1). It is
-// a set so that a rotation release can pin {K'} (§5.5, R-12).
+// KeySet is the set of release keys a binary trusts. It is a set so that a
+// rotation release can pin {K'}.
 type KeySet struct {
 	keys []PublicKey
 }

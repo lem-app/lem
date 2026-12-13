@@ -41,7 +41,7 @@ func bootouts(t *testing.T, err error) *[]string {
 	return &calls
 }
 
-// F9 (owner's checks 2026-12-01), through lem engine run itself: the
+// Through lem engine run itself: the
 // revoked engine boots its own job out only on exit status 3, only when
 // launchd started it as the installer's engine label, and only with the
 // revoked record on disk; it records first that it stopped itself.
@@ -79,7 +79,7 @@ func TestRevokedEngineBootsItsJobOutOnlyUnderItsLabel(t *testing.T) {
 	}
 }
 
-// N4: a failed bootout leaves no marker (the job is still loaded), and
+// A failed bootout leaves no marker (the job is still loaded), and
 // without the revoked record there is no bootout at all: launchd's
 // respawning is what the health check reads then.
 func TestRevokedEngineKeepsRespawningWhenItCannotStopCleanly(t *testing.T) {
@@ -122,9 +122,9 @@ func TestRevokedEngineKeepsRespawningWhenItCannotStopCleanly(t *testing.T) {
 	}
 }
 
-// S2: after re-enrolment, lem enroll starts a job the revoked engine booted
+// After re-enrolment, lem enroll starts a job the revoked engine booted
 // out itself, and leaves alone one that is off without the marker (the
-// user turned Lem off in Login Items, F7).
+// user turned Lem off in Login Items).
 func TestAfterEnrollStartsOnlyAJobThatStoppedItself(t *testing.T) {
 	home := t.TempDir()
 	l := install.Layout{OS: "darwin", Home: home, ConfigHome: filepath.Join(home, ".config"), StateHome: filepath.Join(home, ".local", "state")}

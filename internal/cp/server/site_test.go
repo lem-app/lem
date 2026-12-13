@@ -23,7 +23,7 @@ import (
 	"github.com/lem-app/lem/internal/cp/cptest"
 )
 
-// me.response's app_sharing (ADR-0013 §7.1): present and true only when
+// me.response's app_sharing: present and true only when
 // sharing is on and the frames are on another registrable domain than the
 // dashboard. A same-site deployment (cptest's own layout, app.lem.test with
 // frames under u.lem.test, as every self-hosted minimum) never says it,
@@ -60,7 +60,7 @@ func TestMeAppSharingOnlyCrossSite(t *testing.T) {
 	}
 }
 
-// me.response's panes is always true (ADR-0015: workspaces and panes are
+// me.response's panes is always true (workspaces and panes are
 // the only Workspace view; LEM_PANES is retired), whatever the deployment
 // set: a dashboard loaded before keeps version 1 without it. Read from the
 // raw body, as above.

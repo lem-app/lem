@@ -15,8 +15,7 @@
 # Public License for more details.
 #
 # ---------------------------------------------------------------------------
-# lem-installer-test-entry: the ONLY way installer runs happen (ADR-0005
-# §11.1). It carries the guard, creates a throwaway user, and runs the
+# lem-installer-test-entry: the ONLY way installer runs happen. It carries the guard, creates a throwaway user, and runs the
 # cases (cases.sh) as that user, never as the invoking UID. It is started
 # by scripts/installer-test.sh with `docker exec` in the purpose-built
 # image (docker/installer-test.Dockerfile), never on a host.
@@ -33,13 +32,13 @@
 #      set (a --privileged container, or a host, has it);
 #   3. the home it will create, and every parent of it, is not a mount
 #      point (a bind mount or volume from outside: /proc/self/mountinfo).
-# The guard stops accidents, not a deliberate operator. G-1 (scripts/
-# installer-test.sh) runs it without the marker, with a mounted /home, as
+# The guard stops accidents, not a deliberate operator. scripts/
+# installer-test.sh runs it without the marker, with a mounted /home, as
 # a non-root user and with the wrong PID 1, and checks that it refuses and
 # creates no user.
 #
-# --bootstrap-only (review installer-release-1, M-2): install.sh's own
-# controls (R-01 to R-07, the preconditions, the wget and minisign paths)
+# --bootstrap-only: install.sh's own controls (the hostile downloads, the
+# preconditions, the wget and minisign paths)
 # need no user manager, only `systemctl --user is-system-running` to answer
 # before anything is downloaded. In this mode, after the guard, the entry
 # puts a stub systemctl that answers exactly that (and nothing else) first
@@ -57,7 +56,7 @@ mode=full
 section=bootstrap
 case "${1:-}" in
   --bootstrap-only | --shipped)
-    # --shipped (R-10): the bootstrap mode, with a downloaded release in
+    # --shipped: the bootstrap mode, with a downloaded release in
     # /srv/releases/shipped/ (scripts/installer-test.sh --shipped DIR).
     mode=bootstrap
     [ "$1" = --shipped ] && section=shipped

@@ -37,7 +37,7 @@ func (h *harness) barrier() {
 	}, "barrier")
 }
 
-// N-13 (lease half): the lease is 300 s on the monotonic clock, renewed by
+// The lease is 300 s on the monotonic clock, renewed by
 // lease.extend, and the connection closes when it ends.
 func TestLeaseEndsAt300sAndExtends(t *testing.T) {
 	h := newHarness(t, harnessOpts{fakeClock: true})
@@ -68,7 +68,7 @@ func TestLeaseEndsAt300sAndExtends(t *testing.T) {
 	}
 }
 
-// N-29 and C3: a connection not established within 30 s closes at the
+// A connection not established within 30 s closes at the
 // deadline, and an answer after that is never applied.
 func TestHandshakeDeadline(t *testing.T) {
 	h := newHarness(t, harnessOpts{fakeClock: true})
@@ -85,7 +85,7 @@ func TestHandshakeDeadline(t *testing.T) {
 	}
 }
 
-// N-27 (handshake half): a revoke between request and answer means the
+// A revoke between request and answer means the
 // connection is never established, and the answer never reaches
 // SetRemoteDescription.
 func TestRevocationMidHandshake(t *testing.T) {
@@ -103,7 +103,7 @@ func TestRevocationMidHandshake(t *testing.T) {
 	}
 }
 
-// N-27 and ADR-0004 T31: revocation closes a live connection within
+// Revocation closes a live connection within
 // seconds, and after an engine restart the same permit is still refused
 // (the revoked list is persisted; the replay cache is not).
 func TestRevocationMidSessionSurvivesRestart(t *testing.T) {
@@ -137,7 +137,7 @@ func TestEpochRaiseClosesEveryConnection(t *testing.T) {
 	}
 }
 
-// N-27 (CP outage half): a lost control channel does not end a connection;
+// A lost control channel does not end a connection;
 // with no lease.extend it ends at 300 s.
 func TestControlChannelCutConnectionRunsToLeaseEnd(t *testing.T) {
 	h := newHarness(t, harnessOpts{fakeClock: true})
@@ -159,10 +159,10 @@ func TestControlChannelCutConnectionRunsToLeaseEnd(t *testing.T) {
 	}
 }
 
-// N-13: permit times are CP time anchored at hello_ack on the monotonic
+// Permit times are CP time anchored at hello_ack on the monotonic
 // clock. A host wall clock 10 minutes off either way, or stepped by an
 // hour after authentication, changes nothing, and needs no new session.
-func TestN13HostClockDoesNotAffectPermits(t *testing.T) {
+func TestHostClockDoesNotAffectPermits(t *testing.T) {
 	for _, off := range []time.Duration{10 * time.Minute, -10 * time.Minute} {
 		h := newHarness(t, harnessOpts{wall: func() time.Time { return time.Now().Add(off) }})
 		h.establish(browserOpts{res: trmA})
@@ -182,7 +182,7 @@ func TestN13HostClockDoesNotAffectPermits(t *testing.T) {
 	}
 }
 
-// §7.3 regression: a re-anchor more than 30 s backwards is reported with
+// A re-anchor more than 30 s backwards is reported with
 // engine.notice{cp_clock_regression}, and fresh permits on the corrected
 // clock are accepted.
 func TestCPClockRegressionIsReportedAndFreshPermitsWork(t *testing.T) {

@@ -158,7 +158,7 @@ func TestAppDiscoverOwner(t *testing.T) {
 	}
 }
 
-// SECURE (ADR-0004 §4.4): app.discover is the owner's alone. A guest's
+// SECURE: app.discover is the owner's alone. A guest's
 // grant, even one holding a share and the action, a grant for app.create
 // only, a grant for another machine and a target other than this machine
 // are all refused before anything is read; a bad reply_key is refused

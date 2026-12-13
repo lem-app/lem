@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// ADR-0003 §5: forged and foreign-origin messages (O-02, O-04, O-05, O-06).
+// Forged and foreign-origin messages.
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
@@ -74,14 +74,14 @@ const initFor = (r: typeof RES.a1 | typeof RES.a2) => ({
   upstream: { port: 8080, family: 'v4' },
 });
 
-test('O-02: an init for another resource leaves the frame inert; the right one gets an fp', async ({ page }) => {
+test('an init for another resource leaves the frame inert; the right one gets an fp', async ({ page }) => {
   await signIn(page);
   const a1 = await originOf(RES.a1);
   expect(await hookFrame(page, a1, [initFor(RES.a2)]), `${SECURE} init for A2 at A1's host`).not.toContain('fp');
   expect(await hookFrame(page, a1, [initFor(RES.a1)]), 'precondition: the right init works').toContain('fp');
 });
 
-test('O-06: init with an unknown key, an own __proto__, or a transferred port is dropped', async ({ page }) => {
+test('init with an unknown key, an own __proto__, or a transferred port is dropped', async ({ page }) => {
   await signIn(page);
   const a1 = await originOf(RES.a1);
   const good = initFor(RES.a1);
@@ -93,7 +93,7 @@ test('O-06: init with an unknown key, an own __proto__, or a transferred port is
   expect(await hookFrame(page, a1, [good], true), `${SECURE} transferred port`).not.toContain('fp');
 });
 
-test('O-04: F->D messages from app content (right origin, wrong source) change nothing', async ({ page }) => {
+test('F->D messages from app content (right origin, wrong source) change nothing', async ({ page }) => {
   await signIn(page);
   await open(page, RES.a1);
   const content = await contentFrame(page, RES.a1);
@@ -107,7 +107,7 @@ test('O-04: F->D messages from app content (right origin, wrong source) change n
   expect(await forgedPermitRequests(), `${SECURE} no permit for a forged fp`).toBe(0);
 });
 
-test('O-04: F->D messages from a frame navigated to a foreign origin (right source, wrong origin) change nothing', async ({ page }) => {
+test('F->D messages from a frame navigated to a foreign origin (right source, wrong origin) change nothing', async ({ page }) => {
   await signIn(page);
   await open(page, RES.a1);
   const a1 = await originOf(RES.a1);
@@ -123,7 +123,7 @@ test('O-04: F->D messages from a frame navigated to a foreign origin (right sour
   expect(await forgedPermitRequests(), `${SECURE} no permit for a forged fp`).toBe(0);
 });
 
-test('O-04: F->D messages from a popup the content opened change nothing', async ({ page, context }) => {
+test('F->D messages from a popup the content opened change nothing', async ({ page, context }) => {
   await signIn(page);
   await open(page, RES.a1);
   const content = await contentFrame(page, RES.a1);
@@ -141,7 +141,7 @@ test('O-04: F->D messages from a popup the content opened change nothing', async
   expect(await forgedPermitRequests(), `${SECURE} no permit for a forged fp`).toBe(0);
 });
 
-test('O-05: a foreign popup holding opener cannot open a stream through the connection frame', async ({ page, context }) => {
+test('a foreign popup holding opener cannot open a stream through the connection frame', async ({ page, context }) => {
   await signIn(page);
   await open(page, RES.a1);
   const content = await contentFrame(page, RES.a1);
@@ -158,7 +158,7 @@ test('O-05: a foreign popup holding opener cannot open a stream through the conn
   expect(evil, `${SECURE} the ws_open was heard`).toEqual([]);
 });
 
-test('O-04: F->D messages from another app (wrong source, wrong origin) change nothing', async ({ page }) => {
+test('F->D messages from another app (wrong source, wrong origin) change nothing', async ({ page }) => {
   await signIn(page);
   await open(page, RES.a2);
   const a2 = await contentFrame(page, RES.a2);
@@ -173,7 +173,7 @@ test('O-04: F->D messages from another app (wrong source, wrong origin) change n
   expect(await forgedPermitRequests(), `${SECURE} no permit for a forged fp`).toBe(0);
 });
 
-test('O-05: another app cannot open a stream through A1 connection frame (defect 5)', async ({ page }) => {
+test('another app cannot open a stream through A1 connection frame', async ({ page }) => {
   await signIn(page);
   await open(page, RES.a1);
   await open(page, RES.a2);
@@ -192,7 +192,7 @@ test('O-05: another app cannot open a stream through A1 connection frame (defect
     }, 100);
   });
   await page.waitForTimeout(3000);
-  // A2's own connection frame does take its own content's ws_open (ADR-0003 §7):
+  // A2's own connection frame does take its own content's ws_open:
   // only a SYN on A1's connection would be the defect.
   const evil = (await hostLog('syn')).filter((l) => l.at >= t0 && l.pathname === '/evil-ws' && l.resource === RES.a1.id);
   expect(evil, `${SECURE} A1's connection frame heard A2's ws_open`).toEqual([]);

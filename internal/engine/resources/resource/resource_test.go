@@ -41,7 +41,7 @@ func TestNewIDMatchesWireGrammar(t *testing.T) {
 	}
 }
 
-// T38's parser: only "<prefix>_<26-char canonical ULID>".
+// ParseID accepts only "<prefix>_<26-char canonical ULID>".
 func TestParseIDIsStrict(t *testing.T) {
 	good := NewID(PrefixTerminal, time.Now())
 	for _, bad := range []string{"trm_bad", good[:len(good)-1], good + "0", strings.ToLower(good), "app" + good[3:],
@@ -52,9 +52,9 @@ func TestParseIDIsStrict(t *testing.T) {
 	}
 }
 
-// T12: labels of 65 bytes, with control characters, or with '#' are
+// Labels of 65 bytes, with control characters, or with '#' are
 // invalid_argument.
-func TestT12Labels(t *testing.T) {
+func TestLabels(t *testing.T) {
 	for _, bad := range []string{"", strings.Repeat("a", 65), "a\x00b", "tab\there", "new\nline", "\x7f", "\u0085",
 		"has#hash", "#", "bidi" + string(rune(0x202e)), "zw" + string(rune(0x200b)) + "sp", string(rune(0xfeff)) + "bom", "\xff\xfe"} {
 		if err := ValidateLabel(bad); CodeOf(err) != ErrInvalidArgument {
@@ -88,8 +88,8 @@ func TestValidateNewLabelRefusesBlank(t *testing.T) {
 	}
 }
 
-// T16 (Validate part): only exactly 127.0.0.1 or ::1, port 1..65535.
-func TestT16ValidateUpstream(t *testing.T) {
+// ValidateUpstream accepts only exactly 127.0.0.1 or ::1, port 1..65535.
+func TestValidateUpstream(t *testing.T) {
 	for _, s := range []string{"10.0.0.1:80", "169.254.169.254:80", "0.0.0.0:80", "[::]:80", "127.0.0.2:80",
 		"[::ffff:127.0.0.1]:80", "[::1%lo]:80", "127.0.0.1:0"} {
 		ap := netip.MustParseAddrPort(s)

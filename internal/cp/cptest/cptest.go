@@ -119,7 +119,7 @@ type Setup struct {
 	Server *server.Options
 }
 
-// WithAllowlist runs the core with signup "allowlist" (ADR-0006 §7.2): only
+// WithAllowlist runs the core with signup "allowlist": only
 // identities an entry admits sign in.
 func WithAllowlist(s *Setup) { s.Config.SignUp = config.SignUpAllowlist }
 
@@ -130,7 +130,7 @@ func WithPlans(free map[string]string) func(*Setup) {
 	return func(s *Setup) { s.Config.Plans = map[string]map[string]string{config.PlanFree: free} }
 }
 
-// WithSharing turns sharing between users on (ADR-0010), with a plans
+// WithSharing turns sharing between users on, with a plans
 // block whose every limit is unlimited unless WithPlans (applied before
 // it) set one, and an abuse contact.
 func WithSharing(s *Setup) {
@@ -149,10 +149,9 @@ func WithSharing(s *Setup) {
 const CrossSiteSuffix = "u.lemhost.test"
 
 // WithAppSharing is WithSharing on a deployment whose resource frames are
-// cross-site with its dashboard (OriginSuffix CrossSiteSuffix), so that
-// the site check lets apps be shared too (ADR-0013 §7.1,
-// config.AppSharing). WithSharing alone keeps the same-site Suffix:
-// terminals only.
+// cross-site with its dashboard (OriginSuffix CrossSiteSuffix), so that the
+// site check lets apps be shared too (config.AppSharing). WithSharing alone
+// keeps the same-site Suffix: terminals only.
 func WithAppSharing(s *Setup) {
 	WithSharing(s)
 	s.Config.OriginSuffix = CrossSiteSuffix

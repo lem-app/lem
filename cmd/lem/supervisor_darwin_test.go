@@ -27,7 +27,7 @@ import (
 	"time"
 )
 
-// The detached re-run (ADR-0008 §6.1), live on the macOS job: a process of
+// The detached re-run, live on the macOS job: a process of
 // its own session with no controlling terminal, TMUX removed, its output in
 // a new 0600 log file that is never a symlink's target.
 func TestDarwinSpawnDetached(t *testing.T) {
@@ -110,7 +110,7 @@ func TestDarwinBootOutHelper(t *testing.T) {
 	os.Exit(exitRevoked)
 }
 
-// F9 (owner's checks 2026-12-01), live on the macOS job: a KeepAlive job
+// Live on the macOS job: a KeepAlive job
 // that exits 3 after bootOutJob runs once and is not respawned, and
 // launchd gives it its label in XPC_SERVICE_NAME (what stopRevokedJob
 // checks). Without the bootout, launchd respawns it every ThrottleInterval.

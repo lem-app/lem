@@ -410,7 +410,7 @@ func killAfter(n int, seen *[]string) func(string) error {
 	}
 }
 
-// S2 (review of the rename): an update killed after it retired the old
+// An update killed after it retired the old
 // unit and before it started the new one, finished by the next lem
 // update. Nothing on disk says the old engine was on any more: the resume
 // derives it (the version it comes from is pre-v0.1.4, the machine is
@@ -435,7 +435,7 @@ func TestLegacyUpdateResumedAfterRetire(t *testing.T) {
 	oneEngine(t, m, "0.2.0", "lem update after a kill at \"legacy retired\"")
 }
 
-// S2: the migration killed after every step it has, by lem install or by
+// The migration killed after every step it has, by lem install or by
 // lem update, on Linux and on macOS, then run again (the same command, or
 // the installer, which upgrade.md gives as the recovery) ends with exactly
 // one enabled, running engine.
@@ -505,7 +505,7 @@ func TestLegacyKilledRuns(t *testing.T) {
 	}
 }
 
-// S2's guard: on macOS the old job off in Login Items (its plist placed,
+// The same guard on macOS: the old job off in Login Items (its plist placed,
 // not loaded) is off when the update began, and a resume after a kill at
 // "legacy retired" does not turn the new engine on (nothing recorded it
 // as on).
@@ -537,7 +537,7 @@ func TestMacLegacyOffStaysOff(t *testing.T) {
 	}
 }
 
-// S6 (review of the rename): drop-ins for the old unit are the user's
+// Drop-ins for the old unit are the user's
 // changes to the engine, which lem-engine.service would run without. The
 // install and the update are refused before anything changes, with where
 // to move them. launchd has no drop-ins (a changed plist is
@@ -576,7 +576,7 @@ func TestLegacyDropInsRefused(t *testing.T) {
 	oneEngine(t, m, "0.2.0", "drop-ins moved")
 }
 
-// N3 (review of the rename): on a machine not yet moved, a command typed
+// On a machine not yet moved, a command typed
 // in a Lem terminal runs under lem-tmux.service, and one the old engine
 // runs under lem-agent.service: both are inside Lem. lem install from the
 // old layout's terminal goes ahead (it never re-runs itself) and its
@@ -607,7 +607,7 @@ func TestLegacyInsideLem(t *testing.T) {
 	}
 }
 
-// N3 on macOS: an ancestor that is gg.lem.agent's PID is inside Lem.
+// On macOS, an ancestor that is gg.lem.agent's PID is inside Lem.
 func TestMacLegacyInsideLem(t *testing.T) {
 	m, in := macInstalled(t, "0.2.0")
 	legacify(t, m, "0.2.0")
@@ -621,7 +621,7 @@ func TestMacLegacyInsideLem(t *testing.T) {
 	}
 }
 
-// N2 (review of the rename): the machine upgraded before its control
+// The machine upgraded before its control
 // plane, as upgrade.md has every machine reachable only through Lem do.
 // The new engine runs but cannot connect (a v0.1.3 control plane does not
 // serve /v1/engine/control); there is no rollback across the rename. The

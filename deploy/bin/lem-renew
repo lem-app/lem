@@ -16,8 +16,8 @@
 #
 # ---------------------------------------------------------------------------
 # Issues or renews this instance's certificate with lego, and reloads the
-# one service that serves it, only if the certificate changed (ADR-0006
-# §4.2). Run twice a day by lem-renew.timer, and once by hand before the
+# one service that serves it, only if the certificate changed. Run twice
+# a day by lem-renew.timer, and once by hand before the
 # first lem-up.
 #
 #   lem-renew [--fresh] [--move] [lego run flags, e.g. --renew-force]
@@ -38,7 +38,7 @@
 # when the CA's renewal information (ARI) says so; otherwise it changes
 # nothing. lego never gets the Docker socket: this script, on the host,
 # signals the server. Does nothing while the restore gate is absent (a
-# drill must never race production's renewals, §9.1).
+# drill must never race production's renewals).
 # ---------------------------------------------------------------------------
 set -euo pipefail
 # shellcheck source=lem-common.sh
@@ -77,8 +77,8 @@ while :; do
   shift
 done
 
-# The names nginx serves against lem.env's, which lego issues for (review
-# frame-domain-move-1 S2-1). nginx keeps the names its container was created
+# The names nginx serves against lem.env's, which lego issues for. nginx
+# keeps the names its container was created
 # with, at every reload and restart, until lem-up recreates it. While they
 # differ (lem.env edited: the frames' move or its rollback, half done), a new
 # certificate would reach nginx at its next reload or restart (the timer's

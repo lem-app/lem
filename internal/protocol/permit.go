@@ -15,14 +15,13 @@
 
 package protocol
 
-// Permits (ADR-0002 §8) are compact JWS with EdDSA (RFC 8037), signed by
-// the CP and verified by the host.
+// Permits are compact JWS with EdDSA (RFC 8037), signed by the CP and verified
+// by the host.
 //
-// Why a minimal strict implementation and not a JWT library. ADR-0002
-// §8.3 item 3 suggests golang-jwt/jwt/v5 [A]. Checked against what the ADR
-// needs, the library would contribute only base64url and the Ed25519 call,
-// both standard library, while each of these would still need Lem code
-// around it or would have to be switched off:
+// Why a minimal strict implementation and not a JWT library such as
+// golang-jwt/jwt/v5: the library would contribute only base64url and the
+// Ed25519 call, both standard library, while each of these would still need Lem
+// code around it or would have to be switched off:
 //
 //   - duplicate members: encoding/json (which golang-jwt uses) keeps the
 //     last of duplicate header parameters or claims, so a second "aud" or
@@ -30,10 +29,10 @@ package protocol
 //   - claim types: its NumericDate decodes through json.Number, which also
 //     accepts a JSON string such as "exp":"1795800060", and fractions;
 //   - time: it validates against time.Now unless given WithTimeFunc, while
-//     §7.3 requires CP time on the monotonic clock;
+//     permits are checked in CP time on the monotonic clock;
 //   - the header allowlist, typ, the single-string aud, pv and the
-//     resource grammar are Lem's anyway (§8.3 item 4: "does not rely on
-//     library defaults").
+//     resource grammar are Lem's anyway, and nothing may rely on library
+//     defaults.
 //
 // So the token is parsed here: exactly three strict base64url segments, a
 // header that is exactly {alg, typ, kid} with alg pinned to "EdDSA", strict
@@ -50,7 +49,7 @@ import (
 	"time"
 )
 
-// Header typ values (§8.1, §8.2).
+// Header typ values.
 const (
 	TypConnection = "lem-conn+jwt"
 	TypOperation  = "lem-op+jwt"
@@ -58,18 +57,16 @@ const (
 	// AudiencePrefix precedes the machine ID in aud.
 	AudiencePrefix = "lem:machine:"
 	// PermitVersion is the pv of the owner's permits, connection and
-	// operation alike: they keep it (ADR-0010 §6.2).
+	// operation alike.
 	PermitVersion = 1
-	// PermitVersionGuest is the pv of a guest permit (ADR-0010 §6.2): the
-	// owner's connection permit plus grt, the share that admits a Lem user
-	// who is not the owner, and the action terminal.view. Sharing landed
-	// before ADR-0009, so it takes 2. An engine that predates it refuses
-	// pv 2 outright, so no guest permit can be read as an owner's.
+	// PermitVersionGuest is the pv of a guest permit: the owner's connection
+	// permit plus grt, the share that admits a Lem user who is not the owner,
+	// and the action terminal.view. An engine that predates it refuses pv 2
+	// outright, so no guest permit can be read as an owner's.
 	PermitVersionGuest = 2
 )
 
-// Message size limits of ADR-0002 §8.3 item 1 (ADR-0004 §9 for the
-// envelope). Enforcing them on whole messages is the transport's job;
+// Message size limits. Enforcing them on whole messages is the transport's job;
 // the verifier refuses evidence longer than MaxPermitBytes.
 const (
 	MaxConnectionRequestBytes = 16 << 10
@@ -86,25 +83,25 @@ const (
 )
 
 // Reason is the code a host reports to the CP for audit when it rejects a
-// permit (§8.3). The browser and the requester only ever see the uniform
-// "rejected" / not_found.
+// permit. The browser and the requester only ever see the uniform "rejected" /
+// not_found.
 type Reason string
 
 const (
-	ReasonSize      Reason = "size"      // §8.3.1
+	ReasonSize      Reason = "size"      // evidence too long
 	ReasonMalformed Reason = "malformed" // not three strict base64url segments
-	ReasonHeader    Reason = "header"    // §8.3.2
-	ReasonSignature Reason = "signature" // §8.3.3
-	ReasonClaims    Reason = "claims"    // §8.3.4
-	ReasonBinding   Reason = "binding"   // §8.3.5
-	ReasonTime      Reason = "time"      // §8.3.6
-	ReasonEpoch     Reason = "epoch"     // §8.3.7
-	ReasonRevoked   Reason = "revoked"   // §8.3.7
-	ReasonReplay    Reason = "replay"    // §8.3.7
-	ReasonScope     Reason = "scope"     // §8.3.8, grammar
-	ReasonResource  Reason = "resource"  // §8.3.8, existence
-	ReasonPrincipal Reason = "principal" // §8.3.9
-	ReasonOperation Reason = "operation" // §8.2, opk / rqh
+	ReasonHeader    Reason = "header"    // members, alg, typ or kid
+	ReasonSignature Reason = "signature" // Ed25519 over the received bytes
+	ReasonClaims    Reason = "claims"    // a claim missing, extra or mistyped
+	ReasonBinding   Reason = "binding"   // iss, aud, ten, mkv, cid or trn
+	ReasonTime      Reason = "time"      // nbf/exp in CP time
+	ReasonEpoch     Reason = "epoch"     // pev below the policy epoch
+	ReasonRevoked   Reason = "revoked"   // jti on the revoked list
+	ReasonReplay    Reason = "replay"    // jti already used
+	ReasonScope     Reason = "scope"     // res/act grammar
+	ReasonResource  Reason = "resource"  // no such resource
+	ReasonPrincipal Reason = "principal" // not admitted for this principal
+	ReasonOperation Reason = "operation" // opk / rqh
 	ReasonLease     Reason = "lease"     // a lease step: deadline, fp_B, certificate
 )
 
@@ -123,9 +120,8 @@ func reject(r Reason, detail string) *RejectError { return &RejectError{Reason: 
 func rejectErr(r Reason, err error) *RejectError { return &RejectError{Reason: r, Detail: err.Error()} }
 
 // PermitClaims are the claims both permit types carry. Res and Act are the
-// permit's single resource and single action: per the coordinator's
-// amendment to ADR-0002 a permit names exactly one resource, so the §8.1
-// scp list is replaced by these two strings (implementation notes).
+// permit's single resource and single action: a permit names exactly
+// one resource.
 type PermitClaims struct {
 	Issuer      string `json:"iss"`
 	Audience    string `json:"aud"`
@@ -147,9 +143,8 @@ type Confirmation struct {
 	X5tS256 string `json:"x5t#S256"`
 }
 
-// ConnectionClaims are a connection permit's claims (§8.1). Grant is grt
-// (ADR-0010 §6.2): required in a guest permit (pv 2), absent from the
-// owner's (pv 1).
+// ConnectionClaims are a connection permit's claims. Grant is grt: required in
+// a guest permit (pv 2), absent from the owner's (pv 1).
 type ConnectionClaims struct {
 	PermitClaims
 	SessionID    string       `json:"sid"`
@@ -159,7 +154,7 @@ type ConnectionClaims struct {
 	Grant        string       `json:"grt,omitempty"`
 }
 
-// OperationClaims are an operation permit's claims (§8.2). RequestHash is
+// OperationClaims are an operation permit's claims. RequestHash is
 // base64url of the 32-byte RequestHash.
 type OperationClaims struct {
 	PermitClaims
@@ -178,8 +173,8 @@ func (c PermitClaims) MachineID() string {
 
 // Validate checks everything about a connection permit that does not
 // depend on the host's state or the time: what the CP checks before
-// signing, and what the host checks after parsing (§8.3 items 4, 6 and 8,
-// less the clock and resource existence).
+// signing, and what the host checks after parsing (claims, lifetime and
+// scope, less the clock and resource existence).
 func (c ConnectionClaims) Validate() error {
 	if err := c.validateClaims(); err != nil {
 		return err
@@ -274,7 +269,7 @@ func (c PermitClaims) validateClaims() *RejectError {
 	return nil
 }
 
-// validateLifetime is the structural half of §8.3 item 6: iat <= nbf < exp
+// validateLifetime is the structural half of the time check: iat <= nbf < exp
 // and exp - iat within the permit type's bound.
 func (c PermitClaims) validateLifetime(max time.Duration) *RejectError {
 	if c.IssuedAt > c.NotBefore || c.NotBefore >= c.Expires {
@@ -288,11 +283,10 @@ func (c PermitClaims) validateLifetime(max time.Duration) *RejectError {
 	return nil
 }
 
-// scope applies the single-resource grammar (§8.1, §8.2 as amended). The
-// action decides the kind, and the resource must be an exact ID of that
-// kind: trm_ or app_ followed by an upper-case Crockford ULID, or, for the
-// two *.create operations and app.discover, exactly this permit's machine
-// ID.
+// scope applies the single-resource grammar. The action decides the kind, and
+// the resource must be an exact ID of that kind: trm_ or app_ followed by an
+// upper-case Crockford ULID, or, for the two *.create operations and
+// app.discover, exactly this permit's machine ID.
 func (c PermitClaims) scope(typ string) (Scope, *RejectError) {
 	var kind Kind
 	switch typ {
@@ -314,7 +308,7 @@ func (c PermitClaims) scope(typ string) (Scope, *RejectError) {
 		case ActAppDelete, ActAppRename:
 			kind = KindApp
 		case ActShareGrant:
-			// The shared resource: a terminal now, an app from phase 1b.
+			// The shared resource: a terminal or an app.
 			switch {
 			case strings.HasPrefix(c.Resource, "trm_"):
 				kind = KindTerminal
@@ -343,7 +337,7 @@ func (c PermitClaims) scope(typ string) (Scope, *RejectError) {
 }
 
 // validResourceID: "trm_" or "app_" and a 26-character ULID in canonical
-// upper-case Crockford base32, first character 0-7 (ADR-0004 §3.1, §8).
+// upper-case Crockford base32, first character 0-7.
 func validResourceID(kind Kind, id string) bool {
 	var prefix string
 	switch kind {
@@ -466,7 +460,7 @@ type verifiedJWS struct {
 	hash    [32]byte
 }
 
-// verifyJWS performs §8.3 items 1-3 for a token of the expected typ.
+// verifyJWS checks size, form and signature of a token of the expected typ.
 func verifyJWS(evidence []byte, typ string, anchors *AnchorSet) (verifiedJWS, *RejectError) {
 	if len(evidence) == 0 || len(evidence) > MaxPermitBytes {
 		return verifiedJWS{}, reject(ReasonSize, "permit length out of range")
@@ -482,7 +476,7 @@ func verifyJWS(evidence []byte, typ string, anchors *AnchorSet) (verifiedJWS, *R
 		return verifiedJWS{}, reject(ReasonMalformed, "segment is not strict base64url")
 	}
 
-	// §8.3.2: the header is exactly {alg, typ, kid}; nothing else (jku, jwk,
+	// The header is exactly {alg, typ, kid}; nothing else (jku, jwk,
 	// x5u, x5c, crit, ...) and no duplicates.
 	hm, err := strictObject(hdr)
 	if err != nil {
@@ -504,7 +498,7 @@ func verifyJWS(evidence []byte, typ string, anchors *AnchorSet) (verifiedJWS, *R
 		return verifiedJWS{}, reject(ReasonHeader, "kid is not in the current session's anchors")
 	}
 
-	// §8.3.3: over the exact received bytes of the first two segments.
+	// The signature is over the exact received bytes of the first two segments.
 	input := evidence[:len(parts[0])+1+len(parts[1])]
 	if !VerifyEd25519(pub, input, sig) {
 		return verifiedJWS{}, reject(ReasonSignature, "signature does not verify")
@@ -512,7 +506,7 @@ func verifyJWS(evidence []byte, typ string, anchors *AnchorSet) (verifiedJWS, *R
 	return verifiedJWS{payload: payload, hash: PermitHash(evidence)}, nil
 }
 
-// readCommon reads the shared claims by name and type (§8.3.4).
+// readCommon reads the shared claims by name and type.
 func readCommon(c *claimSet) PermitClaims {
 	return PermitClaims{
 		Issuer:      c.str("iss"),

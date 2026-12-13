@@ -29,7 +29,7 @@ import (
 )
 
 // The Linux side of the host: systemd --user, XDG_RUNTIME_DIR, /proc and
-// NSS. platform_darwin.go is the launchd counterpart (ADR-0008 §4.1).
+// NSS. platform_darwin.go is the launchd counterpart.
 
 // supervisorRunning is Config.Supervisor's default: a user manager.
 func supervisorRunning() error { return SystemdUserRunning() }

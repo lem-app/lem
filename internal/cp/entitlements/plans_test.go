@@ -29,7 +29,7 @@ import (
 	"github.com/lem-app/lem/internal/cp/entitlements"
 )
 
-// "Self-hosted means unlimited" (ADR-0011 §10.3, decided 2026-12-04): a
+// "Self-hosted means unlimited": a
 // deployment with no plans block limits no sharing or publishing; the relay
 // allowance is still turn.allowance, and a plan name the release does not
 // know changes nothing. With the block, the same row fails closed to the
@@ -147,8 +147,8 @@ func TestPlansRefused(t *testing.T) {
 	}
 }
 
-// The example configuration's plans block is ADR-0011 §10.1's free column,
-// the hosted figures, and loads through config.Load as an operator's would.
+// The example configuration's plans block is the free plan's hosted
+// figures, and loads through config.Load as an operator's would.
 func TestExamplePlansAreTheTable(t *testing.T) {
 	raw, err := os.ReadFile("../config/example.json")
 	if err != nil {
@@ -174,8 +174,8 @@ func TestExamplePlansAreTheTable(t *testing.T) {
 }
 
 // The deploy bundle's two plans blocks (deploy/bin/lem-render, LEM_PLANS
-// free and unlimited) are lem-control's own figures: free is ADR-0011
-// §10.1's column, unlimited every limit unlimited with the switches at
+// free and unlimited) are lem-control's own figures: free the hosted
+// figures, unlimited every limit unlimited with the switches at
 // their safety defaults (as with no block). Each passes CheckConfig, so a
 // deployment rendering either starts.
 func TestBundlePlans(t *testing.T) {

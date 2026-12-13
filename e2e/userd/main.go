@@ -31,7 +31,7 @@
 // that a user manager runs (tmux.SystemdUserRunning). The two containers
 // share %t (a volume) and their network and PID namespaces, as two units
 // of one user session do, so restarting the engine's container leaves the
-// shells running, which is what T4 needs.
+// shells running, which is what "restart the engine and reattach" needs.
 package main
 
 import (

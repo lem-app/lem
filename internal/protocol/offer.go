@@ -21,7 +21,7 @@ import "errors"
 var ErrHostProof = errors.New("protocol: host identity check failed")
 
 // OfferCheck is what the browser's top page holds when a connection.offer
-// arrives (§9, "Browser, on the offer"): its own request's values, the
+// arrives: its own request's values, the
 // permit and host_key from POST /v1/connections, and the offer itself.
 // HostKey and Proof are base64url as they arrive in JSON.
 //

@@ -132,7 +132,7 @@ func (g *guestFixture) connectAs(t *testing.T, c ConnectionClaims) *ConnectionLe
 	return l
 }
 
-// S-04: a non-owner is admitted only through a share the engine holds,
+// A non-owner is admitted only through a share the engine holds,
 // which admits exactly this subject, resource and action, now.
 func TestS04GuestPermitNeedsAShare(t *testing.T) {
 	g := newGuestFixture(t)
@@ -173,7 +173,7 @@ func TestS04GuestPermitNeedsAShare(t *testing.T) {
 	}
 }
 
-// S-04: the signer mints no pv-1 terminal.view, no grt in pv 1, no guest
+// The signer mints no pv-1 terminal.view, no grt in pv 1, no guest
 // permit without grt and no pv-2 operation permit; the parser refuses them
 // whoever signed them.
 func TestS04GuestClaimsValidated(t *testing.T) {
@@ -210,7 +210,7 @@ func TestS04GuestClaimsValidated(t *testing.T) {
 	}
 }
 
-// S-04: a guest's lease ends at the share's not_after, with no word from
+// A guest's lease ends at the share's not_after, with no word from
 // the control plane; at once when the share is removed; and at a shortened
 // not_after once the verifier is told the shares changed.
 func TestS04GuestLeaseEndsWithItsShare(t *testing.T) {
@@ -280,7 +280,7 @@ func TestTypistShareAdmitsViewAndAttach(t *testing.T) {
 	}
 }
 
-// Review finding 5 (#190): a session that did not negotiate sharing's
+// A session that did not negotiate sharing's
 // version admits no guest permit and no share.grant, and ends the guest
 // leases admitted before it; the owner's are unchanged.
 func TestSharingDarkOnVersionOne(t *testing.T) {
@@ -331,7 +331,7 @@ func TestSharingDarkOnVersionOne(t *testing.T) {
 	}
 }
 
-// SECURE (ADR-0013 §3 F1, §10.1): sharing an app needs a session at
+// SECURE: sharing an app needs a session at
 // control version 4. Below it the engine admits no guest permit for an app
 // and no share.grant on an app, and ends the app guest leases admitted
 // before; terminal sharing and the owner's own app connections are

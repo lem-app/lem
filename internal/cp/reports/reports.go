@@ -13,9 +13,8 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Package reports is the intake of abuse reports (ADR-0010 §9, ADR-0011
-// §12.3), with the limits ADR-0011 §20 step 2 puts before any report
-// button or form exists: every report goes through Intake.Submit, which
+// Package reports is the intake of abuse reports, with the limits that
+// come before any report button or form exists: every report goes through Intake.Submit, which
 // stores it in the one reports table only if
 //
 //   - it is a valid report (store.Report.Validate);
@@ -34,11 +33,11 @@
 //     table takes without keeping a real report out.
 //
 // Every refusal is a *Refused naming the deployment's abuse mailbox
-// (config abuse_contact, ADR-0011 §12.3), so that the route can tell a
+// (config abuse_contact), so that the route can tell a
 // reporter a limit turned away where to write instead.
 //
-// The limits are in memory, as the control plane's other rate limits
-// (ADR-0006 §9.3): a restart forgets them. Nothing here holds an address:
+// The limits are in memory, as the control plane's other rate limits: a
+// restart forgets them. Nothing here holds an address:
 // the caller passes the reporter's network, an IPv4 /24 or an IPv6 /48,
 // and a submission naming anything finer is refused. The network must be
 // derived from the client address the control plane's other limits use
@@ -176,8 +175,8 @@ type Submission struct {
 	Reason         string // one of store.ReportReasons
 	Text           string
 	// LinkTokenHash is the hash of an invitation's link token the reporter
-	// presented as their standing to report SubjectGrantID (ADR-0010
-	// §17): only the grant check sees it, and it is never stored.
+	// presented as their standing to report SubjectGrantID: only the grant
+	// check sees it, and it is never stored.
 	LinkTokenHash []byte
 }
 

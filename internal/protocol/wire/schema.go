@@ -76,7 +76,6 @@ type Message struct {
 	Name     string
 	Dir      string
 	When     string
-	ADR      string
 	Endpoint string
 	MaxBytes int
 	Empty    bool
@@ -104,7 +103,6 @@ type Channel struct {
 	Name          string
 	Title         string
 	Transport     string
-	ADR           string
 	MaxBytes      int
 	CapNote       string
 	Envelope      []Field // members other than the discriminator
@@ -368,7 +366,6 @@ func parseChannel(name string, raw json.RawMessage) (*Channel, error) {
 	var j struct {
 		Title     string          `json:"title"`
 		Transport string          `json:"transport"`
-		ADR       string          `json:"adr"`
 		MaxBytes  int             `json:"max_bytes"`
 		CapNote   string          `json:"cap_note"`
 		Messages  json.RawMessage `json:"messages"`
@@ -380,7 +377,7 @@ func parseChannel(name string, raw json.RawMessage) (*Channel, error) {
 	if err := json.Unmarshal(raw, &j); err != nil {
 		return nil, err
 	}
-	c := &Channel{Name: name, Title: j.Title, Transport: j.Transport, ADR: j.ADR, MaxBytes: j.MaxBytes, CapNote: j.CapNote, byName: map[string]*Message{}}
+	c := &Channel{Name: name, Title: j.Title, Transport: j.Transport, MaxBytes: j.MaxBytes, CapNote: j.CapNote, byName: map[string]*Message{}}
 	if j.Envelope != nil {
 		c.Discriminator = j.Envelope.Discriminator
 		ms, err := orderedMembers(j.Envelope.Members)
@@ -406,7 +403,6 @@ func parseChannel(name string, raw json.RawMessage) (*Channel, error) {
 		var mj struct {
 			Dir      string          `json:"dir"`
 			When     string          `json:"when"`
-			ADR      string          `json:"adr"`
 			Endpoint string          `json:"endpoint"`
 			MaxBytes int             `json:"max_bytes"`
 			Empty    bool            `json:"empty"`
@@ -426,7 +422,7 @@ func parseChannel(name string, raw json.RawMessage) (*Channel, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", kv.key, err)
 		}
-		m := &Message{Name: kv.key, Dir: mj.Dir, When: mj.When, ADR: mj.ADR, Endpoint: mj.Endpoint,
+		m := &Message{Name: kv.key, Dir: mj.Dir, When: mj.When, Endpoint: mj.Endpoint,
 			MaxBytes: mj.MaxBytes, Empty: mj.Empty, Frozen: mj.Frozen, Since: mj.Since, Fields: f, Optional: map[string]bool{}}
 		for _, o := range mj.Optional {
 			m.Optional[o] = true
@@ -784,14 +780,14 @@ func checkFormat(format, s string) error {
 // and the word joiner, invisible operators, the Mongolian vowel separator,
 // the BOM, tag characters) and noncharacters. Display text from the CP is
 // printed by the engine and shown by the dashboard, and approver names are
-// a spoofing surface; none of these belong in it (ADR-0002 R2-2). The cost:
+// a spoofing surface; none of these belong in it. The cost:
 // emoji sequences built with the zero-width joiner or tag characters are
 // refused.
 func forbiddenText(r rune) bool { return ForbiddenText(r) }
 
 // ForbiddenText reports whether r breaks the display-text rule above; the
 // admin dashboard uses it to show a reporter's words with each such
-// character replaced (ADR-0012).
+// character replaced.
 func ForbiddenText(r rune) bool {
 	switch {
 	case r < 0x20, r == 0x7f, r >= 0x80 && r <= 0x9f:

@@ -26,7 +26,7 @@ import (
 	"github.com/lem-app/lem/internal/cp/server"
 )
 
-// SECURE: the public listener serves no admin path (ADR-0012 §2.4): every
+// SECURE: the public listener serves no admin path: every
 // /admin path is not found, on the public host and any other, for every
 // method, even where the dashboard's fallback would answer with its page
 // and even with an admin build planted in the dashboard's directory. And

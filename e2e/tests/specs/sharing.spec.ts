@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Sharing between Lem users (ADR-0010), from browsers: three people signed
+// Sharing between Lem users, from browsers: three people signed
 // in at once (lib/people.ts), the owner's machine the owner's only, and a
 // terminal shared "Can view" through the dashboard's own pages, watched live
 // by the grantee and stopped by the owner. The protocol's flows and refusals
@@ -81,7 +81,7 @@ test("a terminal shared Can view: the grantee watches it live, read only, at the
   const r = await createTerminal(owner, a, uniq('view'));
 
   // The owner invites bob, Can view, by email (a sign-in first if the CP
-  // asks: an invitation by email gives access when accepted, ADR-0010 §18);
+  // asks: an invitation by email gives access when accepted);
   // the link is the owner's to send.
   const d = await shareDialog(owner, r);
   await d.getByRole('radio', { name: /Can view/ }).check({ force: true });
@@ -148,8 +148,7 @@ test("a terminal shared Can view: the grantee watches it live, read only, at the
   await typeIn(owner, mine, `echo ${live}\r`, live);
   await expect(theirsFrame.locator('.lem-test-rows')).toContainText(live, { timeout: 20_000 });
 
-  // A program's title, through the engine's real tmux (ADR-0015 §10,
-  // accepted 2026-12-10): a hostile one (a bidi override, a Hangul filler, an emoji,
+  // A program's title, through the engine's real tmux: a hostile one (a bidi override, a Hangul filler, an emoji,
   // 400 more characters) shows on the owner's tab cleaned and cut; never on
   // the guest's, whose machine it is not.
   const mark = uniq('ttl');

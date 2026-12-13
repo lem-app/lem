@@ -13,10 +13,10 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Package serve serves the browser's code (ADR-0003 §4, §8.4, §9): the
+// Package serve serves the browser's code: the
 // dashboard's static build at the control-plane origin (D), and the
 // resource-frame runtime on label hosts, a<core> for apps and r<core> for
-// terminals, under the configured suffix. Each role gets ADR-0003 §9.2's
+// terminals, under the configured suffix. Each role gets its own security
 // headers. A top-level navigation to a label host, an unknown label path
 // and a worker script anywhere but the one worker path get the refusal page.
 //
@@ -26,7 +26,7 @@
 // stamp and the configured values spliced in: the runtime never derives
 // them from location. The dashboard's index.html gets the same values (its
 // meta tags), so that D and the frames agree on the build,
-// __LEM_PROVIDERS__, the sign-in choices (ADR-0007 §3.1), and
+// __LEM_PROVIDERS__, the sign-in choices, and
 // __LEM_INSTALL__, the command that adds a machine (InstallCommand), and
 // __LEM_SITE__, the landing site on the hosted service only (Site), and
 // __LEM_STAGING__, what a staging deployment runs (StagingMeta), empty
@@ -55,7 +55,7 @@ import (
 )
 
 // Reserved path prefixes on label hosts: always answered here, never by
-// an app (ADR-0003 App. B).
+// an app.
 const (
 	PagePrefix    = "/__bb/"
 	RuntimePrefix = "/__bitbang__/"
@@ -70,9 +70,9 @@ type Options struct {
 	DashboardDir string // the dashboard build; "" = none
 	RuntimeDir   string // the runtime (internal/control/web); "" = none
 	// Providers are the sign-in choices, in order, spliced into the
-	// dashboard's index.html (ADR-0007 §3.1: no endpoint serves them).
+	// dashboard's index.html: no endpoint serves them.
 	Providers []Provider
-	// OwnTab is the own-tab deployment switch (ADR-0014): when set, a
+	// OwnTab is the own-tab deployment switch: when set, a
 	// resource frame also admits its own tab shell, t<own core>, as its
 	// parent (spliced as __LEM_OWN_TAB__ "on"), and frame-ancestors on
 	// /__bb/start, /__bb/clear and /__bb/term name it. Unset, what is served
@@ -290,7 +290,7 @@ func (s *Server) Label(w http.ResponseWriter, r *http.Request, prefix string) {
 	}
 	p := r.URL.Path
 	ancestors := s.frameAncestors(r.Host)
-	// Only Lem's worker, at exactly its path with no query (ADR-0003 §6.5).
+	// Only Lem's worker, at exactly its path with no query.
 	if r.Header.Get("Service-Worker") == "script" && (p != WorkerPath || r.URL.RawQuery != "" || prefix != "a") {
 		Refusal(w)
 		return
@@ -315,7 +315,7 @@ func (s *Server) Label(w http.ResponseWriter, r *http.Request, prefix string) {
 }
 
 // frameAncestors is what frame-ancestors names on a label host's entry
-// pages: the dashboard and, with own tabs on (ADR-0014 §3.2), exactly this
+// pages: the dashboard and, with own tabs on, exactly this
 // host's own tab shell, https://t<own core>.<suffix>[:port], its first
 // letter swapped to t. A host that is not an a or r label under the suffix
 // gets the dashboard alone.
@@ -328,7 +328,7 @@ func (s *Server) frameAncestors(host string) string {
 		name = name[:i]
 	}
 	// a or r only, said here too: a t host is never a frame origin, whatever
-	// the label grammar comes to accept (ADR-0014 §12).
+	// the label grammar comes to accept.
 	if !protocol.IsOriginHost(name, s.o.Suffix) || (name[0] != 'a' && name[0] != 'r') {
 		return s.frameD
 	}
@@ -340,7 +340,7 @@ func (s *Server) frameAncestors(host string) string {
 }
 
 // page serves an entry document. A top-level navigation (or a request with
-// no Fetch Metadata, failing closed) gets the refusal page (§6.1): the
+// no Fetch Metadata, failing closed) gets the refusal page: the
 // pages exist only inside the dashboard's frames.
 func (s *Server) page(w http.ResponseWriter, r *http.Request, file, csp string, start bool) {
 	if r.Header.Get("Sec-Fetch-Dest") != "iframe" {
@@ -364,8 +364,8 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request, file, csp string, 
 	_, _ = w.Write(b)
 }
 
-// The runtime files each role loads (ADR-0003 §8.4: an r host serves its
-// page and the terminal's assets only; review control-live 1, N1). Each
+// The runtime files each role loads (an r host serves its page and the
+// terminal's assets only). Each
 // list is the closure of its pages' scripts, styles and module imports;
 // a file on no list is never served, whatever is in the runtime directory.
 var (
@@ -418,11 +418,11 @@ func (s *Server) runtimeFile(w http.ResponseWriter, r *http.Request, prefix, nam
 	h.Set("Cross-Origin-Resource-Policy", "same-origin")
 	if name == "label-sw.js" {
 		// The worker lives under /__bitbang__/ but controls the whole
-		// label origin: its scope is / (ADR-0003 §6.5).
+		// label origin: its scope is /.
 		h.Set("Service-Worker-Allowed", "/")
 	}
 	h.Set("Cache-Control", "no-cache") // build-stamped content under fixed names
-	// The own-tab switch changes what is spliced (ADR-0014): its own
+	// The own-tab switch changes what is spliced: its own
 	// validator, so a browser never keeps the other setting's files.
 	etag := `"` + s.build + `"`
 	if s.o.OwnTab {
@@ -436,8 +436,8 @@ func (s *Server) runtimeFile(w http.ResponseWriter, r *http.Request, prefix, nam
 	_, _ = w.Write(b)
 }
 
-// TabDir is where the tab shell's build is in the dashboard's (ADR-0014
-// §3.3): its document, TabDocument, and the files it loads, served on t
+// TabDir is where the tab shell's build is in the dashboard's: its
+// document, TabDocument, and the files it loads, served on t
 // hosts only, under the same path. The control plane serves nothing else
 // of the dashboard there, and D never serves these (/__lem/ is the API's
 // on the public host).
@@ -446,7 +446,7 @@ const (
 	TabDocument = "tab.html"
 )
 
-// TabShell serves the tab shell's document (ADR-0014 §3.3) to a top-level
+// TabShell serves the tab shell's document to a top-level
 // navigation of a t host: origin is the host's own origin and frame the
 // one a or r origin it may frame ("" frames nothing, 'none'). The caller
 // checked Sec-Fetch-Dest document and Sec-Fetch-Mode navigate. It is
@@ -522,11 +522,11 @@ func (s *Server) TabFile(w http.ResponseWriter, r *http.Request, name string) {
 var tabDocumentExt = map[string]bool{".html": true, ".htm": true, ".xhtml": true, ".shtml": true, ".svg": true,
 	".svgz": true, ".xml": true, ".xsl": true, ".xslt": true, ".mht": true, ".mhtml": true, ".pdf": true}
 
-// dashPermissions is D's Permissions-Policy (ADR-0003 §9.2); the tab shell
-// adds clipboard-read=() (ADR-0014 §3.3).
+// dashPermissions is D's Permissions-Policy; the tab shell adds
+// clipboard-read=().
 const dashPermissions = "camera=(), microphone=(), geolocation=(), usb=(), serial=(), hid=(), payment=()"
 
-// DashboardHeaders sets ADR-0003 §9.2's headers for D.
+// DashboardHeaders sets D's security headers.
 func (s *Server) DashboardHeaders(h http.Header) {
 	h.Set("Content-Security-Policy", s.dashCSP)
 	h.Set("Cross-Origin-Opener-Policy", "same-origin")

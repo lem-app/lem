@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Sign-in with several providers (ADR-0007 §3.1): one button per issuer,
+// Sign-in with several providers: one button per issuer,
 // the OIDC fake and the fake GitHub; a GitHub account is its own Lem
 // account even with the same verified email (no linking); a GitHub
 // re-authentication rotates the session cookie and keeps the session.

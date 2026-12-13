@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# The production lem-control image from a SIGNED RELEASE (ADR-0005 §4,
-# §5; review deploy-bundle-2 S8): the release's own control-plane tarball,
+# The production lem-control image from a SIGNED RELEASE: the release's
+# own control-plane tarball,
 # lem-control_V_linux_amd64.tar.gz (the binary, share/dashboard,
 # share/runtime, share/admin from releases that carry the admin pages
-# (ADR-0012 §4; without it lem-control serves the admin API alone), the
+# (without it lem-control serves the admin API alone), the
 # licences), unpacked into the same layout as
 # deploy/control/Dockerfile's source build, after the whole release
 # directory has verified against the key set the release's commit pins.
@@ -26,7 +26,7 @@
 # listed file has its signed size and hash, install.sh pins the same key,
 # and the engine tarballs pin it and not the test key. A tree pinning no key
 # (one from before the key ceremony, or a fork) refuses every release
-# (docs/release/README.md §1). The image's labels record the version, the commit, the
+# (docs/release/README.md). The image's labels record the version, the commit, the
 # manifest's SHA-256 and the tarball's.
 
 #

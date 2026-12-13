@@ -20,27 +20,27 @@ import (
 	"time"
 )
 
-// Sharing between Lem users (ADR-0010 §5, §6). A share is a grant the
-// engine holds: one resource, one role, one grantee (a Lem user ID), until
-// not_after in CP time. It is added only by the owner's share.grant
-// operation; the control plane can remove it (policy.revoke grants) but
-// never add it. A guest permit names it in grt, and the verifier admits a
-// non-owner only through a share it finds in the engine's own list.
+// Sharing between Lem users. A share is a grant the engine holds: one resource,
+// one role, one grantee (a Lem user ID), until not_after in CP time. It is
+// added only by the owner's share.grant operation; the control plane can remove
+// it (policy.revoke grants) but never add it. A guest permit names it in grt,
+// and the verifier admits a non-owner only through a share it finds in the
+// engine's own list.
 //
-// "Share" is this package's name for ADR-0010's grant, so that it is never
-// confused with Grant, the verified permit of ADR-0004 §6.1.
+// "Share" is this package's name for that grant, so that it is never
+// confused with Grant, the verified permit.
 
-// Role is a share's role (ADR-0010 §2 item 2). Roles map to actions in
-// code (RoleActions); there are no custom roles.
+// Role is a share's role. Roles map to actions in code (RoleActions); there are
+// no custom roles.
 type Role string
 
 const (
 	RoleTerminalViewer Role = "terminal.viewer" // "Can view"
 	RoleTerminalTypist Role = "terminal.typist" // "Can type"
-	RoleAppUser        Role = "app.user"        // "Can use" (phase 1b)
+	RoleAppUser        Role = "app.user"        // "Can use"
 )
 
-// RoleActions is each role's connection actions (ADR-0010 §2 item 2).
+// RoleActions is each role's connection actions.
 var RoleActions = map[Role][]Action{
 	RoleTerminalViewer: {ActTerminalView},
 	RoleTerminalTypist: {ActTerminalView, ActTerminalAttach},
@@ -71,13 +71,13 @@ func RoleAllows(r Role, a Action) bool {
 // ShareIDPrefix precedes the ULID of a share's ID (shr_<ULID>).
 const ShareIDPrefix = "shr_"
 
-// MaxShareLifetime is ADR-0011 §10.1's fixed "longest grant at the engine":
-// not_after is at most this far after the operation that set it.
+// MaxShareLifetime is the longest grant the engine holds: not_after is at most
+// this far after the operation that set it.
 const MaxShareLifetime = 90 * 24 * time.Hour
 
 // ShareTombstoneRetention is how long, in CP time from receipt, the engine
-// keeps a revoked share's ID so that it can never be added again (ADR-0010
-// §6.2: as for permit_ids, ADR-0002 §10).
+// keeps a revoked share's ID so that it can never be added again, as for
+// revoked permit IDs.
 const ShareTombstoneRetention = RevocationRetention
 
 // ValidShareID reports whether id is shr_ and an upper-case Crockford ULID.
@@ -104,8 +104,8 @@ type Share struct {
 }
 
 // Admits reports whether s admits a connection permit for subject, res and
-// act at CP time now: ADR-0010 §6.3 item 9's steps 2-5 (step 1, that the
-// share exists and is not a tombstone, is the lookup that found it).
+// act at CP time now. That the share exists and is not a tombstone is the
+// lookup that found it.
 func (s Share) Admits(subject string, res Ref, act Action, now time.Time) bool {
 	kind, ok := RoleKind(s.Role)
 	return ok && s.Subject == subject && s.Resource == res && res.Kind == kind &&

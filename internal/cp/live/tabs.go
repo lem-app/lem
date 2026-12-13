@@ -15,7 +15,7 @@
 
 package live
 
-// Resources in their own tab (ADR-0014): a shell on t<core>, the resource's
+// Resources in their own tab: a shell on t<core>, the resource's
 // own core with the prefix t, framing its unchanged a or r origin. The
 // dashboard mints a single-use code bound to a per-open secret and key
 // that exist only in the browser that started the open (POST /v1/tabs);
@@ -60,11 +60,11 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// ADR-0014's numbers.
+// Own tabs' lifetimes and limits.
 const (
-	TabCodeTTL  = 60 * time.Second  // a code is good this long (§4.2 step 5)
-	TabNonceTTL = 60 * time.Second  // a nonce is good this long at its host (§5.2)
-	TabTokenTTL = 300 * time.Second // a read token (§5.2)
+	TabCodeTTL  = 60 * time.Second  // a code is good this long
+	TabNonceTTL = 60 * time.Second  // a nonce is good this long at its host
+	TabTokenTTL = 300 * time.Second // a read token
 	// TabCodesPerUser is how many codes one user may have remembered at
 	// once, live, spent or expired alike (a code is remembered until
 	// tabKeep after its expiry); past it, 429 for that user only. So no
@@ -138,7 +138,7 @@ const TabPathPrefix = "/__lem/tab/"
 var tabAPI = map[string]bool{"nonce": true, "session": true, "token": true, "me": true, "presence": true,
 	"connections": true, "signaling": true, "shares": true}
 
-// IsTabAPI reports a path of the tab API (ADR-0014 §5.2).
+// IsTabAPI reports a path of the tab API.
 func IsTabAPI(p string) bool {
 	rest, ok := strings.CutPrefix(p, TabPathPrefix)
 	if !ok {
@@ -305,7 +305,7 @@ const (
 
 // nonce is 16 random bytes, the issue time (8 bytes, big-endian unix ms)
 // and HMAC-SHA-256(k, domain ‖ host ‖ 0 ‖ time ‖ random): 56 bytes. The
-// control plane keeps nothing when it issues one (ADR-0014 §5.2).
+// control plane keeps nothing when it issues one.
 func (t *tabs) nonce(domain byte, host string, now time.Time) string {
 	b := make([]byte, 0, 56)
 	b = append(b, token.Random(16)...)
@@ -364,7 +364,7 @@ func (t *tabs) dropSpent(k string, x spentNonce) {
 
 // ---- keys and signatures ---------------------------------------------------
 
-// tabKey takes a public JWK only as ADR-0014 §5.2 allows: kty EC, crv
+// tabKey takes only a public JWK of this shape: kty EC, crv
 // P-256, a point on the curve, no private member. It returns the point
 // (0x04 ‖ X ‖ Y) and the RFC 7638 thumbprint computed here.
 func tabKey(j *wire.TabJWK) (pub []byte, jkt string, ok bool) {
@@ -517,7 +517,7 @@ func (h *Hub) tabNetwork(r *http.Request) string {
 func (h *Hub) ownTabs() bool { return h.cfg.OwnTabs() }
 
 // mountTabs registers the dashboard's own-tab routes; with own tabs off
-// none exists, so each is the uniform not_found (ADR-0014 §11).
+// none exists, so each is the uniform not_found.
 func (h *Hub) mountTabs(r Router) {
 	r.HandleCookie("POST /v1/tabs", h.createTab)
 	r.HandleCookie("POST /v1/tabs/copy", h.lowerTabCopy)
@@ -535,7 +535,7 @@ func (h *Hub) mountTabs(r Router) {
 	h.tabMux = m
 }
 
-// ServeTab serves the tab API (ADR-0014 §5.2) on a t host; the caller
+// ServeTab serves the tab API on a t host; the caller
 // matched the host and set the API headers, and no cookie reaches it.
 // Every route but the exchange (whose refusal spends its code) refuses a
 // Sec-Fetch-Site other than same-origin and, on a POST or the upgrade, an
@@ -555,7 +555,7 @@ func (h *Hub) ServeTab(w http.ResponseWriter, r *http.Request) {
 // ---- the dashboard's routes ------------------------------------------------
 
 // tabAccess is the decision POST /v1/tabs and the exchange make, as POST
-// /v1/connections authorises (ADR-0014 §4.2 step 5): the machine's owner,
+// /v1/connections authorises: the machine's owner,
 // for a terminal or app in its inventory; or the grantee of an active,
 // unexpired share of that resource (an app share only where apps can be
 // shared, and not to an engine online below sharing apps' version).
@@ -594,7 +594,7 @@ func (h *Hub) tabAccess(ctx context.Context, p auth.Principal, machineID, resour
 	return true, nil
 }
 
-// createTab is POST /v1/tabs (ADR-0014 §4.2 step 5): a cookie route (the
+// createTab is POST /v1/tabs: a cookie route (the
 // exact Origin, Sec-Fetch-Site, a live session and Lem-User apply). It
 // mints a code bound to the session, user, machine, resource, share, t
 // host and binding, and answers the t host's land URL, which the control
@@ -654,7 +654,7 @@ func (h *Hub) createTab(w http.ResponseWriter, r *http.Request, p auth.Principal
 	})
 }
 
-// lowerTabCopy is POST /v1/tabs/copy (ADR-0014 §9): the dashboard lowered
+// lowerTabCopy is POST /v1/tabs/copy: the dashboard lowered
 // a machine's program copy; this session's live owner tab sessions for the
 // machine whose mode is higher take the lower one, and their sockets are
 // told (tab.copy). It never raises: the schema refuses allow, and a mode
@@ -682,8 +682,8 @@ func (h *Hub) lowerTabCopy(w http.ResponseWriter, r *http.Request, p auth.Princi
 
 // resolveTab is GET /v1/tabs/resolve/{label}: the resource whose t label
 // this is for the signed-in user, among their own terminals and apps and
-// the active shares they hold, computed as for frames (ADR-0014 §4.2 step
-// 4). Anything else, a label of another user's included, is the uniform
+// the active shares they hold, computed as for frames.
+// Anything else, a label of another user's included, is the uniform
 // not_found, and the dashboard then navigates nowhere.
 func (h *Hub) resolveTab(w http.ResponseWriter, r *http.Request, p auth.Principal) {
 	label := r.PathValue("label")
@@ -808,8 +808,8 @@ const (
 	refusedNoRecord  = "no_record"
 )
 
-// tabSession is POST /__lem/tab/session, the exchange (ADR-0014 §4.2 steps
-// 6 and 7). The code is spent by any attempt that names it, and every
+// tabSession is POST /__lem/tab/session, the exchange.
+// The code is spent by any attempt that names it, and every
 // refusal is the uniform not_found, audited with its reason when the code
 // existed, and a code's refusal as spent once only: so a code adds two
 // audit rows at most however often it is sent. The fetch checks come after
@@ -878,7 +878,7 @@ func (h *Hub) tabSession(w http.ResponseWriter, r *http.Request) {
 		refuse(refusedExpired)
 		return
 	case req.O == "" && req.JWK == nil && req.Sig == "":
-		refuse(refusedNoRecord) // §4.2 step 7: a window that did not start this open burns it
+		refuse(refusedNoRecord) // a window that did not start this open burns it
 		return
 	case host != was.host || !h.tabFetchOK(r) || req.O == "" || req.JWK == nil || req.Sig == "":
 		refuse(refusedBinding)
@@ -982,7 +982,7 @@ func (h *Hub) replyToken(w http.ResponseWriter, r *http.Request, tabID, sid, hos
 
 // tabEnd is why a tab session can no longer be used, "" while it can: its
 // recorded end, else what its parent session, user, share and machine say
-// now (ADR-0014 §5.1: checked at the call, not only by the sweeps). A
+// now (checked at the call, not only by the sweeps). A
 // revoked parent is signed_out, never expired.
 func (h *Hub) tabEnd(ctx context.Context, st store.TabState) (string, error) {
 	now := h.now()
@@ -1041,7 +1041,7 @@ func (h *Hub) tabEnd(ctx context.Context, st store.TabState) (string, error) {
 // held) and the signature over msg checked under it (404). It returns the
 // row read with the key.
 //
-// unknown is unknown_key on the token route alone (ADR-0014 §8): the
+// unknown is unknown_key on the token route alone: the
 // shell clears its partition for that code only, so a 404 for anything
 // else (own tabs switched off, a signature that does not verify after the
 // origin line changed) never clears. Elsewhere it is the uniform
@@ -1207,7 +1207,7 @@ func (h *Hub) tabMe(w http.ResponseWriter, r *http.Request) {
 }
 
 // tabPresence is GET /__lem/tab/presence: presence.response for the tab
-// session's one resource, filtered here (ADR-0014 §7.3): the owner's rows
+// session's one resource, filtered here: the owner's rows
 // of the machine's presence for this resource only, with the resource's
 // active shares (what the owner's Stop sharing names); a guest's as GET
 // /v1/shared/{share_id}/presence, and never a share.
@@ -1273,7 +1273,7 @@ func (h *Hub) tabShares(ctx context.Context, st store.TabState) ([]wire.TabShare
 }
 
 // tabPower is what every route that creates access requires after its
-// signature (ADR-0014 §5.2): the key the tab session's current one, the
+// signature: the key the tab session's current one, the
 // tab session usable, and its parent's principal. 404 otherwise.
 func (h *Hub) tabPower(w http.ResponseWriter, r *http.Request, st store.TabState) (auth.Principal, bool) {
 	if !st.Current {
@@ -1330,7 +1330,7 @@ func (h *Hub) tabConnect(w http.ResponseWriter, r *http.Request) {
 }
 
 // tabRevokeShare is POST /__lem/tab/shares/{share_id}/revoke: the owner's
-// Stop sharing from a tab (ADR-0014 §7.3), as POST
+// Stop sharing from a tab, as POST
 // /v1/shares/{share_id}/revoke, for a share of the tab session's own
 // resource only; a guest's tab session, another resource's share or
 // anything else is the uniform not_found.
@@ -1413,7 +1413,7 @@ func (t *tabRef) key() string {
 	return t.jkt
 }
 
-// tabSignaling is GET /__lem/tab/signaling (ADR-0014 §5.2). The upgrade
+// tabSignaling is GET /__lem/tab/signaling. The upgrade
 // carries no credential: the control plane's first frame is tab.challenge
 // with a nonce of this socket's, and tab.auth must answer it, signed by the
 // tab session's current key, within TabSocketAuth, or the socket closes
@@ -1588,7 +1588,7 @@ func (h *Hub) tabSockets(match func(*tabSocket) bool) []*browserSession {
 	return out
 }
 
-// tabRekeyed is a re-key's teardown (ADR-0014 §4.1, §5.3): what an earlier
+// tabRekeyed is a re-key's teardown: what an earlier
 // key of the tab session opened, its sockets (4000: reconnect with the
 // current key), its connections (revoked on the engine) and its read
 // tokens, ends now.
@@ -1597,7 +1597,7 @@ func (h *Hub) tabRekeyed(tabID, jkt string) {
 	h.tabTeardown(old, wire.SignalingReconnect, "rekeyed")
 }
 
-// tabsEnded is an end's teardown (ADR-0014 §5.3), after the store recorded
+// tabsEnded is an end's teardown, after the store recorded
 // it: the tab sessions' read tokens are dropped, their connections revoked
 // on the engines and their sockets closed 4001, at once.
 func (h *Hub) tabsEnded(ts []store.TabSession) {
@@ -1651,8 +1651,8 @@ func (h *Hub) dropSessionTokens(sid string) {
 	}
 }
 
-// tabStillAllowed is a tab connection's part of the lease condition
-// (ADR-0014 §5.2): its tab session usable and still under the key that
+// tabStillAllowed is a tab connection's part of the lease condition:
+// its tab session usable and still under the key that
 // made it. The parent session, user and access are stillAllowed's.
 func (h *Hub) tabStillAllowed(ctx context.Context, tabID, jkt string) bool {
 	if tabID == "" {

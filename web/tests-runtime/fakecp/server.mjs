@@ -17,7 +17,7 @@
  * A fake control plane for the browser runtime harness (web/tests-runtime).
  * NOT the control plane: it has no OIDC (sign-in is one redirect), no
  * database and no signed permits. What it does do is serve, by Host, exactly
- * what ADR-0003 says the control plane serves, with the headers it says:
+ * what the control plane serves, with its headers:
  *
  *   app.lem.test     the dashboard (D), its API and signaling (the wire
  *                    contract's http and signaling channels, validated with
@@ -27,8 +27,8 @@
  *   r<core>.u.lem.test   /__bb/term and its files; no worker
  *   t<core>.u.lem.test, and x<core> (any label-shaped host whose first
  *                    letter is neither a nor r)   a harness fixture that
- *                    plays a tab shell (tab/shell.html; NOT Lem's shell,
- *                    ADR-0014 step 4), with a harness-only connection route
+ *                    plays a tab shell (tab/shell.html; NOT Lem's shell),
+ *                    with a harness-only connection route
  *                    and signaling socket for it under /__rt-tab/
  *
  * Label hosts and the dashboard's headers mirror the real control plane's
@@ -43,7 +43,7 @@
  * RT_MUTATE names entries of mutations.json to apply to what is served:
  * each removes one security control, so a spec can show it fails without it.
  *
- * The ICE restart (ADR-0017): signaling connection.restart takes an
+ * The ICE restart: signaling connection.restart takes an
  * established connection of the same session back on the asking socket,
  * as the CP does for the same user, session and tab (no probe of a live
  * holder here: the fake has one page per session), and only where the
@@ -51,7 +51,7 @@
  * the uniform connection.error. Session hooks: restart-refuse refuses every
  * restart; swap-fp-h-restart swaps fp_H in a restart's offer only.
  *
- * Own tabs (ADR-0014) are the control plane's deployment switch, off by
+ * Own tabs are the control plane's deployment switch, off by
  * default as there: the global hook "own-tab" turns it on, which splices
  * __LEM_OWN_TAB__ "on" into the runtime and names each label page's own tab
  * shell in its frame-ancestors, as serve.go does with Options.OwnTab.
@@ -83,7 +83,7 @@ const { decodeBase64Url, encodeBase64Url } = await import(`${RUNTIME}/lem-protoc
 const CP = 'https://app.lem.test';
 const D_HOST = 'app.lem.test';
 // The label hosts' suffix: same-site with the dashboard here by default;
-// ADR-0015's measurements (scripts/panes-measure.sh) serve them on another
+// the panes measurements (scripts/panes-measure.sh) serve them on another
 // site, as lemhosted.app is to app.lem.gg.
 const SUFFIX = process.env.RT_LABEL_SUFFIX || 'u.lem.test';
 const TURN = process.env.TURN_URL ?? 'turn:172.30.232.20:3478?transport=udp';
@@ -140,7 +140,7 @@ function runtimeFile(name) {
     return splice(mutate(`runtime:${name}`, readFileSync(join(RUNTIME, name), 'utf8')));
 }
 
-// What each kind of label host serves under /__bitbang__/ (ADR-0003 §8.4);
+// What each kind of label host serves under /__bitbang__/;
 // serve.go sharedFiles, roleFiles, rVendor.
 const COMMON = ['lem-frame.js', 'lem-label.js', 'lem-config.js', 'lem-protocol.js', 'lem-wire.js', 'lem-wire-frame.js', 'connection.js'];
 const A_FILES = new Set([...COMMON, 'label-sw.js', 'runtime-common.js', 'app-frame.js', 'device-shim.js', 'ws-shim.js', 'clear.js']);
@@ -149,9 +149,9 @@ const R_VENDOR = ['vendor/xterm-6.0.0/', 'vendor/addon-fit-0.11.0/', 'vendor/add
     'vendor/addon-search-0.16.0/', 'vendor/addon-web-links-0.12.0/', 'vendor/addon-unicode-graphemes-0.4.0/'];
 const allowed = (kind, name) => (kind === 'app' ? A_FILES.has(name) : R_FILES.has(name) || R_VENDOR.some((v) => name.startsWith(v)));
 
-// ---- headers (ADR-0003 §9.2) -------------------------------------------------------
+// ---- headers -----------------------------------------------------------------------
 
-// serve.go New (dashCSP) and Label. No report-uri: O-14 observes violations
+// serve.go New (dashCSP) and Label. No report-uri: csp.spec.ts observes violations
 // in every frame (tests/lib/rt.ts watchCsp), which works on every engine.
 const D_CSP = `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' wss://${D_HOST}; `
     + `frame-src https://*.${SUFFIX}; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`;
@@ -247,15 +247,15 @@ const sessions = new Map();   // cookie -> session
 const conns = new Map();      // cid -> connection
 // Hooks for the whole fake, not one session: what label hosts do.
 let globalHooks = new Set();
-// The own-tab deployment switch (ADR-0014): off unless the hook says on.
+// The own-tab deployment switch: off unless the hook says on.
 const ownTab = () => globalHooks.has('own-tab');
-// Harness only, what a first visit on a slow browser can meet (the field
-// report of 2026-12-08). `sw-late-claim` serves the label worker with no
+// Harness only, what a first visit on a slow browser can meet.
+// `sw-late-claim` serves the label worker with no
 // clients.claim() on activation, and none on the start page's `claim` until
 // it has `started` (its init accepted); the first `claim` after that (the one
 // the frame sends as its session opens) is answered LATE_CLAIM_MS later. So
 // the start page is controlled that long after the session opened: past the
-// 3 s the frame used to wait (FL-01), and no longer. `sw-missing` serves no
+// 3 s the frame used to wait, and no longer. `sw-missing` serves no
 // worker at all, so registering it fails. Each edit must match, or the fake
 // stops: drift fails the suite.
 const LATE_CLAIM_MS = 5000;
@@ -333,7 +333,7 @@ function session(req) {
     return s && !s.revoked ? s : null;
 }
 
-// ADR-0002 N-04 and ADR-0003 §8.1: cookie-authenticated non-GET requests
+// Cookie-authenticated non-GET requests
 // and WSS carry Origin equal to the dashboard; same-site and cross-site
 // fetches of the API are refused.
 function originOk(req) {
@@ -398,16 +398,16 @@ async function api(req, res, url) {
     const s = session(req);
     if (p === '/auth/logout' && req.method === 'POST') {
         log.logouts.push({ at: now(), had_session: s !== null, keepalive_tab: req.headers['sec-fetch-mode'] ?? '' });
-        // A control plane that fails the logout (B2): the session stays.
+        // A control plane that fails the logout: the session stays.
         if (s && s.hooks.has('logout-503')) return problem(res, 503, 'unavailable', 'Unavailable');
-        // A control plane with a broken logout route: a final 4xx (review 2).
+        // A control plane with a broken logout route: a final 4xx.
         if (s && s.hooks.has('logout-404')) return problem(res, 404, 'not_found', 'Not found');
         if (s) revoke(s);
         return send(res, 204, '');
     }
     if (s === null) return problem(res, 401, 'unauthenticated', 'Sign in');
     const user = USERS[s.user];
-    // The page's user, as the real CP checks it (ADR-0003 notes §H): every
+    // The page's user, as the real CP checks it: every
     // cookie route but GET /v1/me names it in Lem-User; none is 400,
     // another user's 403 user_mismatch, before the route runs.
     if (p !== '/v1/me') {
@@ -426,7 +426,7 @@ async function api(req, res, url) {
                 step_up_fresh: now() - s.auth_time <= 600_000, cp_origin: CP, session_id: sessionDiscriminator(s.sid),
                 // config.OwnTabs: the deployment's switch (the global hook).
                 ...(ownTab() ? { own_tab: true } : {}),
-                // Always true, as the control plane says it (ADR-0015).
+                // Always true, as the control plane says it.
                 panes: true });
         }
         if (p === '/v1/machines' && req.method === 'GET') {
@@ -594,7 +594,7 @@ function runOperation(s, machineId, m, doc) {
         return result('succeeded', { target: doc.target });
     }
     if (doc.kind === 'terminal.rename' || doc.kind === 'app.rename') {
-        // As the engine (ADR-0004 implementation notes, R): only the label
+        // As the engine: only the label
         // changes; another of the kind on the machine with the name is
         // name_taken, its own (or recased) is fine.
         const kind = doc.target.kind;
@@ -615,7 +615,7 @@ function runOperation(s, machineId, m, doc) {
 
 function revoke(s) {
     s.revoked = true;
-    // Its tab sessions end signed_out, in the same step (ADR-0014 §5.3).
+    // Its tab sessions end signed_out, in the same step.
     tabs.signedOut(s);
     const ids = [...conns.values()].filter((c) => c.session === s).map((c) => c.jti);
     for (const [machine, h] of Object.entries(hosts)) {
@@ -651,7 +651,7 @@ function signalingSocket(s, ws) {
         if (type === 'heartbeat') return;
         if (type === 'connection.restart') return restartConnection(s, ws, msg.cid);
         const c = conns.get(msg.cid);
-        // Routing (N-24): only this session's cids.
+        // Routing: only this session's cids.
         if (!c || c.session !== s || s.revoked) return;
         if (type === 'connection.open') {
             c.socket = ws;
@@ -666,7 +666,7 @@ function signalingSocket(s, ws) {
     };
 }
 
-// ADR-0017 R4, R9 (as far as a fake with one page per session goes): the
+// A restart is taken (as far as a fake with one page per session goes) on the
 // same session, established, no restart in the last 5 s, on an engine that
 // speaks version 5. Refusals are uniform, an unknown cid's included.
 function restartConnection(s, ws, cid) {
@@ -701,7 +701,7 @@ function hostSocket(machine, ws) {
             return;
         }
         const c = conns.get(msg.cid);
-        // Only cids assigned to this machine, only to the opening socket (N-24).
+        // Only cids assigned to this machine, only to the opening socket.
         if (!c || c.machine !== machine || c.socket === null) return;
         const hooks = c.session.hooks;
         if (type === 'connection.offer') {
@@ -737,10 +737,10 @@ function hostSocket(machine, ws) {
 function serveLabel(req, res, url, host) {
     const kind = host[0] === 'a' ? 'app' : 'terminal';
     const p = url.pathname;
-    // Label hosts ignore cookies (ADR-0003 §8.1): nothing here reads them.
+    // Label hosts ignore cookies: nothing here reads them.
     if (process.env.RT_DEBUG) console.log('label', host.slice(0, 6), req.method, url.pathname + url.search, 'dest=' + req.headers['sec-fetch-dest'], 'mode=' + req.headers['sec-fetch-mode'], 'site=' + req.headers['sec-fetch-site'], 'sw=' + req.headers['service-worker']);
     if (req.method !== 'GET' && req.method !== 'HEAD') return refuse(res);
-    // ADR-0003 §6.5: only Lem's worker, at exactly this path, no query.
+    // Only Lem's worker, at exactly this path, no query.
     if (req.headers['service-worker'] === 'script' && (p !== '/__bitbang__/label-sw.js' || url.search !== '' || kind !== 'app')) return refuse(res);
     if (p.startsWith('/__bitbang__/')) {
         const name = p.slice('/__bitbang__/'.length);
@@ -780,7 +780,7 @@ function serveLabel(req, res, url, host) {
 // ---- the tab shell fixture (t<core>, x<core>) -------------------------------------------
 
 // Any host of the label shape whose first letter is not a or r: the fixture
-// that plays a tab shell. A real t host serves Lem's shell (ADR-0014 §3.2);
+// that plays a tab shell. A real t host serves Lem's shell;
 // this one plays the parent the specs need, the right one or a wrong one.
 const SHELL_HOST = new RegExp(`^[b-qs-z][a-z2-7]{20}\\.${SUFFIX.replaceAll('.', '\\.')}$`);
 
@@ -877,7 +877,7 @@ async function testApi(req, res, url) {
         return send(res, 200, JSON.stringify(Object.fromEntries(workspaces)), { 'Content-Type': 'application/json' });
     }
     if (url.pathname === '/__rt/terminals' && req.method === 'POST') {
-        // More terminals on a machine (ADR-0015's measurements): labels
+        // More terminals on a machine (the panes measurements): labels
         // p01, p02, ... after the ones it has; their IDs back.
         const body = JSON.parse(await readBody(req));
         const m = MACHINES[body.machine];
@@ -919,7 +919,7 @@ async function handle(req, res) {
         if (isOriginHost(host, SUFFIX)) return serveLabel(req, res, url, host);
         if (lemShell() && tabs.isTabHost(host)) return await tabs.serveTabHost(req, res, url, host);
         if (SHELL_HOST.test(host)) return await serveShellFixture(req, res, url, host);
-        // evil.u.lem.test stands for ADR-0003 O-04's "frame navigated to a
+        // evil.u.lem.test stands for a "frame navigated to a
         // foreign origin": under the suffix (so D's frame-src admits it), but
         // not a label host. A real CP answers such hosts with 404.
         if (host === 'evil.test' || host === `evil.${SUFFIX}`) return serveEvil(req, res, url);

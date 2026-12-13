@@ -35,7 +35,7 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// createConnection is POST /v1/connections (ADR-0002 §9): authorise, check
+// createConnection is POST /v1/connections: authorise, check
 // the resource is on that machine, mint the one-resource permit bound to
 // the frame's certificate and the transport, mint TURN credentials for
 // this connection only, and keep the cid for the session's socket to open.
@@ -55,7 +55,7 @@ func (h *Hub) createConnection(w http.ResponseWriter, r *http.Request, p auth.Pr
 }
 
 // connect is createConnection's work after the body, for the dashboard's
-// connections (tab nil) and a tab's (ADR-0014 §5.2: POST
+// connections (tab nil) and a tab's (POST
 // /__lem/tab/connections, by the same code and checks), which is recorded
 // with its tab session and key and checked against them once recorded.
 func (h *Hub) connect(w http.ResponseWriter, r *http.Request, p auth.Principal, req *wire.ConnectionCreateRequest, tab *tabRef) {
@@ -66,10 +66,10 @@ func (h *Hub) connect(w http.ResponseWriter, r *http.Request, p auth.Principal, 
 	// The attempt this one replaces stops counting before anything is
 	// counted: a fallback to the relay (connection.ts, 11) or a reconnect
 	// would otherwise find the one it gave up still held, and a guest's
-	// two connections already used up (the field report of 2026-12-08).
+	// two connections already used up.
 	h.replace(p, req, tab)
 	if req.ShareID != "" {
-		// A guest's connection (ADR-0010 §6.4): only under the share it
+		// A guest's connection: only under the share it
 		// names, never the owner's decision.
 		h.createGuestConnection(w, r, p, req, tab)
 		return
@@ -99,13 +99,13 @@ func (h *Hub) connect(w http.ResponseWriter, r *http.Request, p auth.Principal, 
 		return
 	}
 	// Limits: per user, per machine, and the ceiling per resource (the
-	// dashboard enforces N-30's reconnect cap; see ConnectsPerResource).
+	// dashboard enforces its reconnect cap; see ConnectsPerResource).
 	if !h.connectsUser.Allow(p.User.ID, now) || !h.connectsMachine.Allow(req.MachineID, now) ||
 		!h.connectsResource.Allow(p.User.ID+"/"+req.Resource, now) {
 		httpx.Problem(w, "rate_limited")
 		return
 	}
-	// The owner's own machine: the own pool (ADR-0015 §8.4). A request with
+	// The owner's own machine: the own pool. A request with
 	// share_id never reaches here (createGuestConnection).
 	relayState, ok := h.relayFor(w, r, p.User.ID, turn.Own, req.Transport)
 	if !ok {
@@ -162,8 +162,7 @@ func (h *Hub) connect(w http.ResponseWriter, r *http.Request, p auth.Principal, 
 
 // replace ends the attempt req.Replaces names, when it is the caller's own
 // that never connected (connection.ts, 14), or the caller's own connection
-// that a restart may have failed to bring back (ADR-0017 §2, the
-// fallback): one whose socket is gone (an orphan), or one with a restart
+// that a restart may have failed to bring back: one whose socket is gone (an orphan), or one with a restart
 // accepted and neither completed nor refused, within RestartInFlight +
 // RestartEvery of its acceptance. The same user, session, tab session
 // and key (none, for the dashboard's), machine, resource and share. A
@@ -199,7 +198,7 @@ func (h *Hub) replace(p auth.Principal, req *wire.ConnectionCreateRequest, tab *
 }
 
 // relayFor is the relay allowance's decision for userID's new connection
-// from pool (ADR-0006 Appendix C.7; ADR-0015 §8.4): over that pool's
+// from pool: over that pool's
 // allowance, or while the meter fails closed, the connection gets STUN
 // only and says why; a relay-only one is refused, before any permit is
 // minted. The pool is the caller's, from the connection's authorisation:
@@ -219,7 +218,7 @@ func (h *Hub) relayFor(w http.ResponseWriter, r *http.Request, userID string, po
 }
 
 // relayDecision is relayFor's decision, also taken for a restart's fresh
-// servers (ADR-0017 §8): the allowance's state, and the problem a
+// servers: the allowance's state, and the problem a
 // relay-only connection gets instead ("" when it may go on).
 func (h *Hub) relayDecision(ctx context.Context, userID string, pool turn.Pool, transport string) (relay.State, string, error) {
 	relayState := relay.OK
@@ -242,9 +241,9 @@ func (h *Hub) relayDecision(ctx context.Context, userID string, pool turn.Pool, 
 
 // iceFor mints the connection's ICE servers once its permit exists: STUN
 // only, with the reason, under relayFor's refusal; else TURN credentials
-// under userID's handle of pool, charged to that pool (ADR-0006 §3.6: a
-// guest spends the guest's own quota; ADR-0015 §8.4: the guest's shared
-// pool, never the one their own machines use). false: it answered.
+// under userID's handle of pool, charged to that pool: a
+// guest spends the guest's own shared pool, never the one their own
+// machines use. false: it answered.
 func (h *Hub) iceFor(w http.ResponseWriter, r *http.Request, userID string, pool turn.Pool, machineID, transport string,
 	relayState relay.State) ([]wire.ICEServer, string, bool) {
 	ice, note, problem, err := h.mintICE(r.Context(), userID, pool, machineID, transport, relayState)
@@ -260,7 +259,7 @@ func (h *Hub) iceFor(w http.ResponseWriter, r *http.Request, userID string, pool
 }
 
 // mintICE is iceFor's work, also done for a restart's fresh servers, which
-// are charged as a new connection's (ADR-0017 §8): the servers, the note,
+// are charged as a new connection's: the servers, the note,
 // and the problem the caller gets instead ("" when none).
 func (h *Hub) mintICE(ctx context.Context, userID string, pool turn.Pool, machineID, transport string,
 	relayState relay.State) ([]wire.ICEServer, string, string, error) {
@@ -287,7 +286,7 @@ func (h *Hub) mintICE(ctx context.Context, userID string, pool turn.Pool, machin
 
 // opActions is the permit action of each operation kind: the document's
 // kind, so a permit minted for one kind never covers another's document
-// (the engine compares act with the document's kind, ADR-0002 §8.2).
+// (the engine compares act with the document's kind).
 var opActions = map[string]protocol.Action{
 	"terminal.create": protocol.ActTerminalCreate,
 	"terminal.stop":   protocol.ActTerminalStop,
@@ -373,7 +372,7 @@ func (h *Hub) createOperation(w http.ResponseWriter, r *http.Request, p auth.Pri
 		return
 	}
 	// app.discover's answer comes back sealed in operation.result, which
-	// only a session at the discovery version may carry (ADR-0004 §4.4).
+	// only a session at the discovery version may carry.
 	if kind == "app.discover" && !a.discovery() {
 		httpx.Problem(w, "engine_outdated")
 		return
@@ -412,7 +411,7 @@ func (h *Hub) createOperation(w http.ResponseWriter, r *http.Request, p auth.Pri
 	httpx.Reply(w, r, http.StatusAccepted, "operation.create.response", wire.OperationCreateResponse{Key: key})
 }
 
-// sessionLive closes the race with sign-out (review control-live 1, N5): a
+// sessionLive closes the race with sign-out: a
 // connection or operation stored after SessionRevoked scanned would
 // otherwise live until the next lease check. It runs after the record is
 // stored, so either the scan sees the record or this check sees the
@@ -497,7 +496,7 @@ func (h *Hub) capOps(o *op) {
 // Nothing is kept once relayed: a page that missed a result (its socket
 // was reconnecting, the engine's control session was down) resends the same
 // document under the same key, and the engine answers from its operation
-// log (ADR-0004 §3.4). A final result for a key therefore also ends the
+// log. A final result for a key therefore also ends the
 // session's other routes for that key on that machine, the resends. A
 // key-less final (a refusal before the engine read the key: every slot
 // busy, a permit refused) speaks only for its own request: it ends only
@@ -524,7 +523,7 @@ func (h *Hub) operationResult(ctx context.Context, a *engineSession, m *wire.Ope
 	var socks []*browserSession
 	if o != nil {
 		for b := range h.browsers {
-			// A tab's socket carries no operation.result (ADR-0014 §5.2).
+			// A tab's socket carries no operation.result.
 			if b.tab == nil && b.p0.Session.SID == o.sid {
 				socks = append(socks, b)
 			}
@@ -626,9 +625,8 @@ func (h *Hub) listResources(w http.ResponseWriter, r *http.Request, p auth.Princ
 	}{id, inv.StateID, inv.Seq, inv.Resources, inv.Unknown})
 }
 
-// revokeMachine is POST /v1/machines/{machine_id}/revoke (ADR-0002 §10,
-// §11): the owner removes a machine for good. The body is empty; a live
-// session suffices, with no step-up (ADR-0007 §3.3: containment stays one
+// revokeMachine is POST /v1/machines/{machine_id}/revoke: the owner removes a machine for good. The body is empty; a live
+// session suffices, with no step-up (containment stays one
 // click away); anyone but the owner gets the uniform not_found. Revoked, the machine's epoch is raised, its
 // connections end (the browsers get connection.closed revoked), its engine
 // is closed with 4010 and its key is refused from then on. A second

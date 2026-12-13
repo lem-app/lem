@@ -1,14 +1,14 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# The minimal macOS job of ADR-0008 phase 1 (§11, P1.9): the darwin unit
+# The minimal macOS job: the darwin unit
 # tests, run natively on a GitHub-hosted macos-15 arm64 VM, against the
 # live kernel. The Linux gate (go.yml) already cross-builds, vets and links
 # the darwin test binaries and runs the darwin parsers over recorded
 # buffers; what only a Mac can show is that the sysctls, `id -P` and the
 # ioctls behave as those parsers assume:
 #
-#   - the net.inet.tcp.pcblist_n listener table (ADR-0004 §4.2 on darwin):
+#   - the net.inet.tcp.pcblist_n listener table:
 #     the whole loopback package, guard and upstream included, runs over
 #     the live table, and the SECURE test has a second local user listen
 #     on the app's port, which must be refused foreign_listener;
@@ -16,8 +16,8 @@
 #     launchd supervisor default and LEM_TMUX_SOCK; host capabilities
 #     without host.linger; flushInput (TIOCFLUSH); the engine's log file.
 #
-# The first step checks the image property the macOS lane rests on
-# (ADR-0008 §9.2): the job's shell runs as the console user inside its
+# The first step checks the image property the macOS lane rests on:
+# the job's shell runs as the console user inside its
 # gui/<uid> (Aqua) login session. GitHub does not document it, so a change
 # must fail loudly here.
 #
@@ -25,7 +25,7 @@
 # it may only do on a GitHub-hosted runner (checked first). The tests run
 # with CGO_ENABLED=0, as the release binary is built.
 #
-# Darwin-relevant paths (ADR-0008 §12 Q7) are scripts/ci-paths.sh's MACOS.
+# Darwin-relevant paths are scripts/ci-paths.sh's MACOS.
 # No `continue-on-error`: a red gate must be red.
 
 name: macOS
@@ -105,10 +105,9 @@ jobs:
           cache: false
 
       # A second, standard (non-admin) local user, as the owner of the
-      # foreign listener in the SECURE tests (ADR-0008 §6.6, §9.2) and of a
+      # foreign listener in the SECURE tests and of a
       # log file the engine must refuse. It has no GUI login and needs none.
-      # Its Full Name holds a colon, which `id -P` prints raw (review
-      # macos-runtime-1 S1).
+      # Its Full Name holds a colon, which `id -P` prints raw.
       - name: Create the foreign listener's user
         run: |
           set -eu
@@ -130,7 +129,7 @@ jobs:
           go version
           # The listener table and the guard: the whole package.
           go test -count=1 -v ./internal/engine/resources/internal/loopback/
-          # A terminal attachment's shutdown (owner's checks F8): macOS drains a
+          # A terminal attachment's shutdown: macOS drains a
           # session leader's tty at its exit, which Linux does not.
           go test -count=1 -v ./internal/engine/resources/internal/attach/
           go test -count=1 -v -run 'PTY' ./internal/engine/streamtype/

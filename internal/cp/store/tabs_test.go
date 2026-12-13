@@ -66,7 +66,7 @@ func (w *tabWorld) open(t *testing.T, id, sid, host, jkt string) (store.TabSessi
 	}, w.now, audit.Event{Type: audit.TabOpened, ActorID: w.user, SessionSID: sid})
 }
 
-// ADR-0014 §5.1, §5.2: an open under the same parent re-keys the one live
+// An open under the same parent re-keys the one live
 // row at the host; the earlier key stays known, as not current; a key any
 // row at the host held is refused.
 func TestTabOpenRekeys(t *testing.T) {
@@ -108,7 +108,7 @@ func TestTabOpenRekeys(t *testing.T) {
 	}
 }
 
-// §5.1: past 64 live rows per parent the oldest ends, replaced.
+// Past 64 live rows per parent the oldest ends, replaced.
 func TestTabCapReplacesOldest(t *testing.T) {
 	w := tabSetup(t)
 	w.session(t, "sid_1")
@@ -128,7 +128,7 @@ func TestTabCapReplacesOldest(t *testing.T) {
 	}
 }
 
-// Review S3-4: ending the tab sessions of more shares than SQLite takes
+// Ending the tab sessions of more shares than SQLite takes
 // variables in one statement still works (the IDs go in chunks).
 func TestTabEndsOfManyShares(t *testing.T) {
 	w := tabSetup(t)
@@ -141,7 +141,7 @@ func TestTabEndsOfManyShares(t *testing.T) {
 	}
 }
 
-// §5.3: the end reason is written in the transaction that revokes the
+// The end reason is written in the transaction that revokes the
 // parent: sign-out and revoke-all are signed_out, an expiry expired.
 func TestTabEndsWithParent(t *testing.T) {
 	w := tabSetup(t)
@@ -194,7 +194,7 @@ func TestTabEndsWithParent(t *testing.T) {
 	}
 }
 
-// §9: copy only lowers; a guest's row is always off (the schema refuses
+// Copy only lowers; a guest's row is always off (the schema refuses
 // anything else); shares and machines end their rows.
 func TestTabCopyAndEndings(t *testing.T) {
 	w := tabSetup(t)

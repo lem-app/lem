@@ -52,7 +52,7 @@ func TestSignInAttemptCap(t *testing.T) {
 }
 
 // Names and emails from the provider are sanitised, not refused: C0, C1
-// and bidi controls are stripped before storage (ADR-0002 App. B R2-2).
+// and bidi controls are stripped before storage.
 func TestProviderDisplayTextSanitised(t *testing.T) {
 	h := cptest.New(t)
 	h.IdP.Set(func(s *oidctest.Settings) {
@@ -73,7 +73,7 @@ func TestProviderDisplayTextSanitised(t *testing.T) {
 	}
 }
 
-// S5 (review sign-in-1): an email that sanitising changes is not the
+// An email that sanitising changes is not the
 // address the provider verified, so it is stored unverified, for an OIDC
 // issuer and for GitHub; an untouched one stays verified.
 func TestSanitisedEmailIsUnverified(t *testing.T) {
@@ -126,7 +126,7 @@ func TestEmailVerifiedMustBeBoolean(t *testing.T) {
 }
 
 // Expiry and disablement end sessions through the sweep, which tells the
-// revocation listener (ADR-0002 §10).
+// revocation listener.
 func TestSweepEndsStaleSessions(t *testing.T) {
 	var heard []string
 	h := cptest.New(t, func(su *cptest.Setup) {

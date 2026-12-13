@@ -14,17 +14,17 @@
 // Public License for more details.
 
 /**
- * What ADR-0002 asks the browser to compute and verify, as a dependency-free
+ * What the connection protocol asks the browser to compute and verify, as a dependency-free
  * ES module. It is the counterpart of the Go package internal/protocol and is
  * tested against the same vector files (protocol/identity-v1-vectors.json,
  * protocol/permit-v1-vectors.json); internal/protocol's TestGoAndJSAgree runs
  * both over every vector and compares the results.
  *
- *  - parseSdpFingerprint: the §5 SDP grammar, for fp_B (throwaway offer and
+ *  - parseSdpFingerprint: the SDP fingerprint grammar, for fp_B (throwaway offer and
  *    the real answer) and fp_H (the host's offer).
- *  - verifyOffer: §9 "Browser, on the offer", steps 2-3: fp_H by the grammar,
+ *  - verifyOffer: the browser's checks on the offer: fp_H by the grammar,
  *    then HP verified with WebCrypto Ed25519 over M_host rebuilt from the
- *    page's own values. There is no JavaScript Ed25519 fallback (Q4).
+ *    page's own values. There is no JavaScript Ed25519 fallback.
  *  - permitHash, encodeHostProof, x5tS256, humanFingerprint, strict
  *    base64url: the encodings those steps and the approval page need.
  *
@@ -39,8 +39,7 @@
  *
  * WebCrypto features used: crypto.subtle.digest('SHA-256'), and
  * importKey('raw', ..., {name: 'Ed25519'}) with verify. Ed25519 in WebCrypto
- * is recent in browsers and its availability was not confirmed here (see
- * docs/adr/0002-implementation-notes.md; browser test B-1).
+ * is recent in browsers and its availability was not confirmed here.
  */
 
 /** Thrown for every input this module refuses. */
@@ -56,7 +55,7 @@ const fail = (what) => { throw new ProtocolError(what); };
 export const DOMAIN_CONNECT_HOST = 'lem-connect-host-v1';
 
 // ---------------------------------------------------------------------------
-// §5 primitives
+// Primitives
 
 function isStr16(s) {
     if (typeof s !== 'string' || s.length < 1 || s.length > 255) return false;
@@ -165,7 +164,7 @@ function decodeBase64UrlN(s, n) {
 }
 
 // ---------------------------------------------------------------------------
-// SDP fingerprint grammar (§5)
+// SDP fingerprint grammar
 
 const FP_PREFIX = 'a=fingerprint:';
 const FP_HASH = 'sha-256';
@@ -220,7 +219,7 @@ function fingerprintLike(line) {
 }
 
 /**
- * Applies the §5 grammar to a whole SDP and returns the 32-byte sha-256
+ * Applies the fingerprint grammar to a whole SDP and returns the 32-byte sha-256
  * fingerprint. Throws ProtocolError if any line holds a CR other than its
  * last character, or any fingerprint-like line (" a=fingerprint:",
  * "a =fingerprint:", "A=FINGERPRINT :" and the like) is not exactly
@@ -259,7 +258,7 @@ export function x5tS256(fp) {
 }
 
 // ---------------------------------------------------------------------------
-// M_host (§5, §9)
+// M_host
 
 function u32be(n) {
     if (!Number.isInteger(n) || n < 1 || n > 0xffffffff) fail('key_version: an integer from 1 to 2^32-1');
@@ -404,7 +403,7 @@ export async function verifyEd25519(pub, msg, sig) {
 }
 
 // ---------------------------------------------------------------------------
-// §9 "Browser, on the offer"
+// The browser, on the offer
 
 /**
  * Steps 2-3 of the browser's offer check. All inputs are the page's own
@@ -436,7 +435,7 @@ export async function verifyOffer({ cpOrigin, cid, machineId, keyVersion, permit
 }
 
 // ---------------------------------------------------------------------------
-// Human key fingerprint (§5)
+// Human key fingerprint
 
 const B32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 

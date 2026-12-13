@@ -16,7 +16,7 @@
 // Package wire is the message contract between the control plane, the host
 // engine, the dashboard and the resource frames: Go types with explicit
 // JSON encodings, strict decoders and size caps for every message that
-// crosses a boundary under ADR-0002, ADR-0003 and ADR-0004. The contract
+// crosses a boundary. The contract
 // itself is schema.json; docs/protocol/messages.md is generated from it.
 //
 // Decoding is strict everywhere: one JSON object, valid UTF-8, at most four
@@ -55,28 +55,28 @@ const Version = 1
 // after it both ends send only that version's types and members, with v
 // equal to it. auth.*, hello and hello_ack are frozen at 1.
 const (
-	// VersionSharing adds sharing between Lem users (ADR-0010 §6.2): the
+	// VersionSharing adds sharing between Lem users: the
 	// share.grant operation, policy.revoke grants, the inventory's grants
 	// and attached_by, and guest permits (pv 2, terminal.view).
 	VersionSharing = 2
-	// VersionDiscovery adds app discovery (ADR-0004 §4.4): the
+	// VersionDiscovery adds app discovery: the
 	// app.discover operation and operation.result sealed, its answer
 	// sealed to a key the dashboard made, which the CP relays without
 	// reading. Versions are cumulative: a session at 3 has sharing's too.
 	VersionDiscovery = 3
-	// VersionAppSharing adds sharing apps between Lem users (ADR-0013
-	// §10.1): share.grant on an app (app.user) and its repin, the
+	// VersionAppSharing adds sharing apps between Lem users:
+	// share.grant on an app (app.user) and its repin, the
 	// inventory's held grants and app presence (attached_by mode use), and
 	// app guest permits. Engines at 2 and 3 accept an app grant without the
-	// controls sharing an app needs (ADR-0013 §3 F1), so the CP sends app
+	// controls sharing an app needs, so the CP sends app
 	// grants and mints app guest permits only on a session at 4, and an
 	// engine refuses both on any other.
 	VersionAppSharing = 4
-	// VersionRestart adds the ICE restart (ADR-0017): connection.restart,
+	// VersionRestart adds the ICE restart: connection.restart,
 	// which restarts an established connection's ICE with fresh servers,
 	// and connection.disconnected, the host's word that its ICE went
 	// disconnected. Versions are cumulative, so the CP offers it only where
-	// it offers sharing's (ADR-0017 §8).
+	// it offers sharing's.
 	VersionRestart = 5
 	// MaxVersion is the newest control-channel version this code defines.
 	MaxVersion = VersionRestart
@@ -96,7 +96,7 @@ const (
 	AppChangedText = "app changed"
 )
 
-// Close codes of the control channel (ADR-0004 §9, ADR-0002 App. B). The
+// Close codes of the control channel. The
 // signaling channel has its own four (Signaling* below, and its table in
 // the catalogue): the same numbers with their own meanings, its 4003 in
 // particular being another user than the session's, not CloseVersion.
@@ -258,7 +258,7 @@ func DecodeOperationAt(raw []byte, version int) (any, error) {
 // EncodeOperationAt is Encode for an operation document that a session of
 // version will carry: a document that version does not define is refused,
 // so the CP cannot build an app share.grant for an engine below
-// VersionAppSharing (ADR-0013 §3 F1).
+// VersionAppSharing.
 func EncodeOperationAt(version int, doc any) ([]byte, error) {
 	b, err := Encode(ChanOperation, doc)
 	if err != nil {
@@ -573,7 +573,7 @@ func (d *AppDiscover) setEnvelope(string)    { d.Kind = "app.discover" }
 
 // NewProblem returns the problem body for a code. Title and status are
 // fixed by code, so an unknown resource and one the caller may not see get
-// identical bytes (ADR-0002 §4): there is no "forbidden" for resources.
+// identical bytes: there is no "forbidden" for resources.
 func NewProblem(code string) (Problem, error) {
 	p, ok := problems[code]
 	if !ok {
@@ -599,7 +599,7 @@ func init() {
 		{"rate_limited", "Too many requests", 429},
 		{"unavailable", "Unavailable", 503},                 // an outage: retry later
 		{"not_reported", "Not reported yet", 409},           // the machine has sent no inventory yet
-		{"relay_exhausted", "Relay allowance used up", 403}, // ADR-0006 Appendix C.7
+		{"relay_exhausted", "Relay allowance used up", 403}, // a relay-only connection, the month's allowance spent
 		{"internal", "Internal error", 500},                 // a bug: retrying will not help
 		{"authorization_pending", "Authorization pending", 400},
 		{"slow_down", "Slow down", 400},
@@ -607,13 +607,13 @@ func init() {
 		{"access_denied", "Denied", 400},
 		{"user_mismatch", "Not this user", 403}, // a dashboard request (Lem-User, or a body's user_id) for another user than the session's
 		{"alias_taken", "Name taken", 409},      // another of the tenant's active machines has that alias
-		// Sharing (ADR-0010): an invitation for another address, or the
-		// user's own; past one of the owner's limits (ADR-0011 §10.1); a
+		// Sharing: an invitation for another address, or the
+		// user's own; past one of the owner's limits; a
 		// machine whose engine does not speak sharing's control version.
 		{"invitation_mismatch", "Invitation for someone else", 403},
 		{"limit_reached", "Limit reached", 429},
 		{"engine_outdated", "Engine update needed", 409},
-		// Own tabs (ADR-0014 §8): a t host's token route, for a key no tab
+		// Own tabs: a t host's token route, for a key no tab
 		// session at that host holds, distinct from the uniform not_found
 		// (own tabs switched off, a signature that does not verify), so the
 		// shell clears its partition only for a key truly unknown.

@@ -13,8 +13,8 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Where the keys go after a change of no act of the user's (ADR-0015 §6.3
-// rule 3, WB-19): another device moves the pane the user is
+// Where the keys go after a change of no act of the user's: another device
+// moves the pane the user is
 // typing in to another workspace. The keys come to the Workspace, the keys
 // line says so, the current workspace stays, and a Tab, Enter typed for the
 // terminal right after presses nothing (HUSH_MS): it would have shown a tab
@@ -48,7 +48,7 @@ const shownAgain = (page: Page) =>
     }
   });
 
-test(`${SECURE} WB-19: another device moves the pane with the keys away: the keys to the Workspace, said, and Tab, Enter right after press nothing`, async ({ page }) => {
+test(`${SECURE} another device moves the pane with the keys away: the keys to the Workspace, said, and Tab, Enter right after press nothing`, async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await signIn(page, 'u1', '/workspace');
   // app one left, the terminal right, the keys in the terminal.

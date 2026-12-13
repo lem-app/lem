@@ -59,7 +59,7 @@ var errProcargs = errors.New("kern.procargs2 holds no executable path")
 
 // parseProcargs2 reads the executable path from a kern.procargs2 buffer:
 // a 32-bit argc, then the path exactly as it was given to execve (launchd
-// does not resolve a symlink in it), NUL-terminated (ADR-0008 §6.1).
+// does not resolve a symlink in it), NUL-terminated.
 func parseProcargs2(b []byte) (string, error) {
 	if len(b) < 5 {
 		return "", errProcargs
@@ -80,6 +80,6 @@ func parseProcargs2(b []byte) (string, error) {
 }
 
 // darwinNetworkFS are getfsstat's file-system types on which a home may be
-// shared between hosts (ADR-0008 §4.2; the names are XNU's and the FUSE
-// ports', not measured on a runner, which has no network mount).
+// shared between hosts (the names are XNU's and the FUSE ports', not
+// measured on a runner, which has no network mount).
 var darwinNetworkFS = regexp.MustCompile(`^(nfs|smbfs|afpfs|webdav|ftp|cifs|macfuse|osxfuse|fusefs|fuse.*)$`)

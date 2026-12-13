@@ -56,7 +56,7 @@ func openArchive(t *testing.T, tgz []byte, arch string) (*release.Archive, error
 	return release.OpenArchive(f, arch)
 }
 
-// R-04 and R-05: every hostile entry is refused before anything is
+// Every hostile entry is refused before anything is
 // extracted.
 func TestArchiveAllowlist(t *testing.T) {
 	good := append(base("amd64"),
@@ -112,7 +112,7 @@ func TestArchiveAllowlist(t *testing.T) {
 	}
 }
 
-// R-04: 128 MiB + 1 in all is refused; exactly 128 MiB passes.
+// 128 MiB + 1 in all is refused; exactly 128 MiB passes.
 func TestArchiveSizeLimit(t *testing.T) {
 	var used int64
 	for _, e := range base("amd64") {
@@ -195,7 +195,7 @@ func TestArchiveExtract(t *testing.T) {
 	}
 }
 
-// R-01 for the tarball and R-06: the copy is hashed while it is made; one
+// The copy is hashed while it is made; one
 // byte changed is refused and leaves nothing in staging; once copied, a
 // swapped source changes nothing, because only the copy is read again.
 func TestCopyVerified(t *testing.T) {
@@ -259,7 +259,7 @@ func TestCopyVerified(t *testing.T) {
 	}
 }
 
-// S-3: the decompressed stream is bounded too, not only the declared entry
+// The decompressed stream is bounded too, not only the declared entry
 // sizes: PAX extended headers (and GNU long names, which the allowlist's
 // name length keeps to one block) are header data outside the entries.
 // Here every entry is small and allowlisted, and the PAX records alone

@@ -25,8 +25,7 @@ import (
 	"time"
 )
 
-// The manifest lem-release.txt, grammar v2 (ADR-0005 §5.2), frozen at
-// v0.1.4 (§8.1):
+// The manifest lem-release.txt, grammar v2, frozen at v0.1.4:
 //
 //	lem-release v2
 //	version X.Y.Z
@@ -76,7 +75,7 @@ type File struct {
 }
 
 // Format is one format line: release V reads and writes schema N of the
-// persisted file of this kind (§8.3).
+// persisted file of this kind.
 type Format struct {
 	Kind   string
 	Schema int
@@ -211,8 +210,7 @@ func (m *Manifest) Schema(kind string) (int, bool) {
 }
 
 // ReadsSuffix makes a format kind that states what a release reads beyond
-// what it declares (ADR-0005 implementation notes, "What a release reads";
-// ADR-0010 §16 item 10): `format statereads 2` says this release also reads
+// what it declares: `format statereads 2` says this release also reads
 // state.json up to schema 2, while `format state 1` stays the schema it
 // writes on a machine that uses nothing newer, the one the format-change
 // consent compares. It is a format line with a kind of its own, so the

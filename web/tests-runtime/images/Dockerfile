@@ -96,7 +96,7 @@ COPY web/tests-runtime/fakecp /srv/fakecp
 COPY web/tests-runtime/config/box-entry.sh web/tests-runtime/config/preview-entry.sh /usr/local/bin/
 ENTRYPOINT []
 
-# --- ADR-0015's step-0 measurements (scripts/panes-measure.sh): the fakes,
+# --- The panes measurements (scripts/panes-measure.sh): the fakes,
 # the dashboard and the runner in one container, with a resolver, Xvfb and
 # xdotool (real X input, beside Playwright's injected input); not part of
 # the harness's topology or the merge gate ---------------------------------

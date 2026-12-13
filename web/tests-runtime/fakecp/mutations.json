@@ -1,7 +1,7 @@
 {
   "d-source-check": {
-    "control": "ADR-0003 §5 / O-04: the dashboard accepts a frame message only from that frame's window",
-    "spec": "O-04: F->D messages from app content",
+    "control": "the dashboard accepts a frame message only from that frame's window",
+    "spec": "F->D messages from app content",
     "target": "dashboard",
     "edits": [
       {
@@ -12,8 +12,8 @@
     ]
   },
   "d-origin-check": {
-    "control": "ADR-0003 §5 / O-04: the dashboard accepts a frame message only from that frame's origin",
-    "spec": "O-04: F->D messages from a frame navigated",
+    "control": "the dashboard accepts a frame message only from that frame's origin",
+    "spec": "F->D messages from a frame navigated",
     "target": "dashboard",
     "edits": [
       {
@@ -24,8 +24,8 @@
     ]
   },
   "content-listener-checks": {
-    "control": "ADR-0003 §5 / O-05 (defect 5): the connection frame's content listener checks source and origin",
-    "spec": "O-05: another app",
+    "control": "the connection frame's content listener checks source and origin",
+    "spec": "another app cannot open a",
     "target": "runtime:app-frame.js",
     "edits": [
       {
@@ -35,8 +35,8 @@
     ]
   },
   "init-host-check": {
-    "control": "ADR-0003 §5 / O-02: the frame recomputes its host from init's IDs",
-    "spec": "O-02",
+    "control": "the frame recomputes its host from init's IDs",
+    "spec": "an init for another resource",
     "target": "runtime:lem-frame.js",
     "edits": [
       {
@@ -46,7 +46,7 @@
     ]
   },
   "sw-toplevel-network": {
-    "control": "ADR-0003 §6.1 / O-08: top-level document navigations go to the network",
+    "control": "top-level document navigations go to the network",
     "spec": "O-08",
     "target": "runtime:label-sw.js",
     "edits": [
@@ -61,8 +61,8 @@
     ]
   },
   "sw-unattributed-cookieless": {
-    "control": "ADR-0003 §6.2 / O-09: an unattributed navigation carries no cookies (upstream's fallback restored)",
-    "spec": "O-09",
+    "control": "an unattributed navigation carries no cookies (upstream's fallback restored)",
+    "spec": "an unattributed frame of A1",
     "target": "runtime:label-sw.js",
     "edits": [
       {
@@ -72,8 +72,8 @@
     ]
   },
   "start-frame-src": {
-    "control": "ADR-0003 §6.4 / O-11: the connection frame's CSP frame-src 'self'",
-    "spec": "O-11",
+    "control": "the connection frame's CSP frame-src 'self'",
+    "spec": "the content frame stays on",
     "target": "csp:start",
     "edits": [
       {
@@ -83,8 +83,8 @@
     ]
   },
   "sw-external-location": {
-    "control": "ADR-0003 §6.4 / O-11: an external Location becomes the new-tab page",
-    "spec": "O-11",
+    "control": "an external Location becomes the new-tab page",
+    "spec": "the content frame stays on",
     "target": "runtime:label-sw.js",
     "edits": [
       {
@@ -94,8 +94,8 @@
     ]
   },
   "start-frame-ancestors": {
-    "control": "ADR-0003 §9.2 / O-10: /__bb/start's frame-ancestors lists the dashboard only",
-    "spec": "O-10",
+    "control": "/__bb/start's frame-ancestors lists the dashboard only",
+    "spec": "A2 cannot frame A1 start,",
     "target": "csp:start",
     "edits": [
       {
@@ -105,7 +105,7 @@
     ]
   },
   "sw-scope-check": {
-    "control": "ADR-0003 §6.5 / O-12: a worker at any scope but / unregisters itself",
+    "control": "a worker at any scope but / unregisters itself",
     "spec": "O-12",
     "target": "runtime:label-sw.js",
     "edits": [
@@ -116,8 +116,8 @@
     ]
   },
   "term-link-filter": {
-    "control": "ADR-0003 §9.1 / O-13: links open http(s) only (term.js's filter, and xterm's own refusal of non-http OSC 8 links, both removed)",
-    "spec": "O-13: javascript",
+    "control": "links open http(s) only (term.js's filter, and xterm's own refusal of non-http OSC 8 links, both removed)",
+    "spec": "javascript: and data: links",
     "target": "runtime:term.js",
     "edits": [
       {
@@ -131,7 +131,7 @@
     ]
   },
   "term-no-clipboard-read": {
-    "control": "ADR-0003 §9.1: the terminal frame may write the clipboard, never read it (its allow is clipboard-write alone)",
+    "control": "the terminal frame may write the clipboard, never read it (its allow is clipboard-write alone)",
     "spec": "the terminal frame cannot read the clipboard",
     "target": "dashboard",
     "edits": [
@@ -154,7 +154,7 @@
     ]
   },
   "term-no-osc52": {
-    "control": "ADR-0003 §7: terminal output (OSC 52) writes the clipboard only for a machine the user allowed in the dashboard (on arrival and again as a held write goes)",
+    "control": "terminal output (OSC 52) writes the clipboard only for a machine the user allowed in the dashboard (on arrival and again as a held write goes)",
     "spec": "the terminal frame cannot read the clipboard",
     "target": "runtime:term.js",
     "edits": [
@@ -169,7 +169,7 @@
     ]
   },
   "term-copy-ask-grants": {
-    "control": "ADR-0003 §7: a frame's copy_ask only asks; the grant is the user's, in the dashboard's own chrome",
+    "control": "a frame's copy_ask only asks; the grant is the user's, in the dashboard's own chrome",
     "spec": "without the machine allowed a program writes nothing",
     "target": "dashboard",
     "edits": [
@@ -181,7 +181,7 @@
     ]
   },
   "term-copy-syn-off": {
-    "control": "ADR-0003 §7: with program copy Off for the machine, the frame's terminal SYN declines copies (\"copy\":false), so the engine starts no watch for it",
+    "control": "with program copy Off for the machine, the frame's terminal SYN declines copies (\"copy\":false), so the engine starts no watch for it",
     "spec": "the terminal SYN declines copies",
     "target": "runtime:term.js",
     "edits": [
@@ -192,7 +192,7 @@
     ]
   },
   "term-copy-window": {
-    "control": "ADR-0003 §7: a program's copy is honoured only within PROGRAM_COPY.window of the user's own input in the frame",
+    "control": "a program's copy is honoured only within PROGRAM_COPY.window of the user's own input in the frame",
     "spec": "long after the user's last input there",
     "target": "runtime:term.js",
     "edits": [
@@ -203,7 +203,7 @@
     ]
   },
   "term-copy-focus": {
-    "control": "ADR-0003 §7: a program's copy is honoured only while the frame is focused and shown (on arrival and again as a held write goes)",
+    "control": "a program's copy is honoured only while the frame is focused and shown (on arrival and again as a held write goes)",
     "spec": "the frame no longer focused",
     "target": "runtime:term.js",
     "edits": [
@@ -218,7 +218,7 @@
     ]
   },
   "term-copy-query": {
-    "control": "ADR-0003 §7: an OSC 52 query (a read) is never answered",
+    "control": "an OSC 52 query (a read) is never answered",
     "spec": "is never answered, and the frame reads nothing",
     "target": "runtime:term.js",
     "edits": [
@@ -229,7 +229,7 @@
     ]
   },
   "term-copy-size": {
-    "control": "ADR-0003 §7: a program's copy over 100 KB is dropped",
+    "control": "a program's copy over 100 KB is dropped",
     "spec": "malformed and oversize writes are dropped",
     "target": "runtime:term.js",
     "edits": [
@@ -240,7 +240,7 @@
     ]
   },
   "term-copy-utf8": {
-    "control": "ADR-0003 §7: a program's copy that is not UTF-8 is dropped",
+    "control": "a program's copy that is not UTF-8 is dropped",
     "spec": "malformed and oversize writes are dropped",
     "target": "runtime:term.js",
     "edits": [
@@ -251,7 +251,7 @@
     ]
   },
   "term-copy-note": {
-    "control": "ADR-0003 §7: every program copy says so in the frame (role=status)",
+    "control": "every program copy says so in the frame (role=status)",
     "spec": "the note shows for every write a program makes",
     "target": "runtime:term.js",
     "edits": [
@@ -262,8 +262,8 @@
     ]
   },
   "term-copy-paused": {
-    "control": "ADR-0014 §9: with the tab's Program copy switch off, a program's copy is dropped and nothing is asked",
-    "spec": "OT-09e: under the tab shell",
+    "control": "with the tab's Program copy switch off, a program's copy is dropped and nothing is asked",
+    "spec": "under the tab shell, the Program",
     "target": "runtime:term.js",
     "edits": [
       {
@@ -273,7 +273,7 @@
     ]
   },
   "term-copy-self-grant": {
-    "control": "ADR-0003 §5, §7: the frame takes a copy decision only from its parent at the dashboard's origin",
+    "control": "the frame takes a copy decision only from its parent at the dashboard's origin",
     "spec": "the frame cannot allow itself",
     "target": "runtime:lem-frame.js",
     "edits": [
@@ -284,8 +284,8 @@
     ]
   },
   "logout-first": {
-    "control": "ADR-0003 §9.4 / O-15b: the logout is sent first, with keepalive",
-    "spec": "O-15b",
+    "control": "the logout is sent first, with keepalive",
+    "spec": "the tab closed 100 ms after",
     "target": "dashboard",
     "edits": [
       {
@@ -295,7 +295,7 @@
     ]
   },
   "cross-tab-teardown": {
-    "control": "ADR-0003 §9.4 / O-15: sign-out tears down every tab first (BroadcastChannel)",
+    "control": "sign-out tears down every tab first (BroadcastChannel)",
     "spec": "O-15:",
     "target": "dashboard",
     "edits": [
@@ -306,8 +306,8 @@
     ]
   },
   "reconnect-cap": {
-    "control": "ADR-0002 N-30 / O-17: at most 3 reconnects per resource per 5 minutes",
-    "spec": "O-17: host closes",
+    "control": "at most 3 reconnects per resource per 5 minutes",
+    "spec": "host closes",
     "target": "dashboard",
     "edits": [
       {
@@ -318,8 +318,8 @@
     ]
   },
   "d-offer-verify": {
-    "control": "ADR-0002 §9 / N-19: the host proof is verified before the frame sees the offer",
-    "spec": "N-19",
+    "control": "the host proof is verified before the frame sees the offer",
+    "spec": "signaling substitutes fp_H:",
     "target": "dashboard",
     "edits": [
       {
@@ -330,7 +330,7 @@
     ]
   },
   "relay-only": {
-    "control": "ADR-0002 §8.1 trn / B-9: relay-only is honoured by the frame",
+    "control": "relay-only is honoured by the frame",
     "spec": "relay only",
     "target": "runtime:lem-frame.js",
     "edits": [
@@ -345,8 +345,8 @@
     ]
   },
   "user-change-clear": {
-    "control": "ADR-0003 §9.4 / O-16: another user's app origins are cleared before the inventory renders",
-    "spec": "O-16",
+    "control": "another user's app origins are cleared before the inventory renders",
+    "spec": "a different user on the same",
     "target": "dashboard",
     "edits": [
       {
@@ -356,8 +356,8 @@
     ]
   },
   "d-csp-script": {
-    "control": "ADR-0003 §9.2 / O-14: the dashboard's script-src 'self'",
-    "spec": "O-14",
+    "control": "the dashboard's script-src 'self'",
+    "spec": "no CSP violation, no external|every dialog opens with no",
     "target": "csp:d",
     "edits": [
       {
@@ -367,7 +367,7 @@
     ]
   },
   "true-origin": {
-    "control": "ADR-0003 §6.2 as amended (coordinator ruling): an attributed unsafe request carries the page's real origin",
+    "control": "an attributed unsafe request carries the page's real origin",
     "spec": "Origin: unsafe methods",
     "target": "runtime:connection.js",
     "edits": [
@@ -378,7 +378,7 @@
     ]
   },
   "syn-header-filter": {
-    "control": "ADR-0003 §8 / A6: the frame drops proxy, hop-by-hop and Lem headers from the SYN",
+    "control": "the frame drops proxy, hop-by-hop and Lem headers from the SYN",
     "spec": "the SYN carries none",
     "target": "runtime:connection.js",
     "edits": [
@@ -389,7 +389,7 @@
     ]
   },
   "method-override-unsafe": {
-    "control": "ADR-0003 §6.2: a method-override header makes a request unsafe, so it carries Origin",
+    "control": "a method-override header makes a request unsafe, so it carries Origin",
     "spec": "Origin: unsafe methods",
     "target": "runtime:connection.js",
     "edits": [
@@ -400,7 +400,7 @@
     ]
   },
   "clear-source-check": {
-    "control": "ADR-0003 §9.4: the clear frame obeys only its parent, D, at the dashboard origin",
+    "control": "the clear frame obeys only its parent, D, at the dashboard origin",
     "spec": "the clear frame obeys only D",
     "target": "runtime:clear.js",
     "edits": [
@@ -411,7 +411,7 @@
     ]
   },
   "logout-marker": {
-    "control": "ADR-0003 §9.4 / review 1 B2: the logout marker goes only on 204 or 401",
+    "control": "the logout marker goes only on 204 or 401",
     "spec": "a failed logout POST",
     "target": "dashboard",
     "edits": [
@@ -422,7 +422,7 @@
     ]
   },
   "clear-pending-no-logout": {
-    "control": "ADR-0003 §9.4 / review 1 B2: a pending clear never signs the next session out",
+    "control": "a pending clear never signs the next session out",
     "spec": "a failed clear stays pending",
     "target": "dashboard",
     "edits": [
@@ -433,7 +433,7 @@
     ]
   },
   "term-paste-strip": {
-    "control": "ADR-0003 App. B: pasted text loses ESC and 8-bit CSI",
+    "control": "pasted text loses ESC and 8-bit CSI",
     "spec": "pasted text loses its escapes",
     "target": "runtime:term.js",
     "edits": [
@@ -445,7 +445,7 @@
     ]
   },
   "term-touch-paste-read": {
-    "control": "ADR-0003 §9.1: the touch bar's Paste reads no clipboard (no read API, no execCommand paste): the paste is the system's, a paste event",
+    "control": "the touch bar's Paste reads no clipboard (no read API, no execCommand paste): the paste is the system's, a paste event",
     "spec": "the touch paste reads no clipboard",
     "target": "runtime:term.js",
     "edits": [
@@ -456,7 +456,7 @@
     ]
   },
   "term-touch-paste-exec": {
-    "control": "ADR-0003 §9.1: the touch bar's Paste starts no paste of its own (execCommand('paste'), which asks WebKit for the clipboard)",
+    "control": "the touch bar's Paste starts no paste of its own (execCommand('paste'), which asks WebKit for the clipboard)",
     "spec": "the touch paste reads no clipboard",
     "target": "runtime:term.js",
     "edits": [
@@ -467,7 +467,7 @@
     ]
   },
   "term-touch-paste-layer-read": {
-    "control": "ADR-0003 §9.1: the one-step touch paste (a long press on the field over the grid) reads no clipboard: the paste is the system's menu's, a paste event",
+    "control": "the one-step touch paste (a long press on the field over the grid) reads no clipboard: the paste is the system's menu's, a paste event",
     "spec": "the touch paste reads no clipboard",
     "target": "runtime:term.js",
     "edits": [
@@ -478,7 +478,7 @@
     ]
   },
   "term-view-paste-layer": {
-    "control": "ADR-0010 §7.2: a view frame has no paste field over the grid on a touch screen, so a long press there opens no system menu with a Paste",
+    "control": "a view frame has no paste field over the grid on a touch screen, so a long press there opens no system menu with a Paste",
     "spec": "a view has no paste field over the grid",
     "target": "runtime:term.js",
     "edits": [
@@ -489,7 +489,7 @@
     ]
   },
   "term-touch-insert-paste": {
-    "control": "ADR-0003 §9.1: text a paste field takes as an insert of more than one character or of a control (AutoFill, Scan Text, Writing Tools) goes as a paste (ESC removed, bracketed), never typed",
+    "control": "text a paste field takes as an insert of more than one character or of a control (AutoFill, Scan Text, Writing Tools) goes as a paste (ESC removed, bracketed), never typed",
     "spec": "text the system inserts at once",
     "target": "runtime:term.js",
     "edits": [
@@ -500,7 +500,7 @@
     ]
   },
   "term-touch-paste-layer-exec": {
-    "control": "ADR-0003 §9.1: the one-step touch paste starts no paste of its own (execCommand('paste') in the field the platform focused)",
+    "control": "the one-step touch paste starts no paste of its own (execCommand('paste') in the field the platform focused)",
     "spec": "the touch paste reads no clipboard",
     "target": "runtime:term.js",
     "edits": [
@@ -511,8 +511,8 @@
     ]
   },
   "sw-sandbox-form-action": {
-    "control": "ADR-0003 §6.2 / O-21 (review 1): a document the app sandboxes without allow-same-origin submits no form (Firefox trims its referrer to the bare origin, which the referrer rule cannot refuse)",
-    "spec": "O-21",
+    "control": "a document the app sandboxes without allow-same-origin submits no form (Firefox trims its referrer to the bare origin, which the referrer rule cannot refuse)",
+    "spec": "a document the app isolates",
     "target": "runtime:label-sw.js",
     "project": "firefox",
     "edits": [
@@ -523,7 +523,7 @@
     ]
   },
   "logout-session-binding": {
-    "control": "ADR-0003 §9.4 / review 2: a pending logout is retried only for the session it was written for",
+    "control": "a pending logout is retried only for the session it was written for",
     "spec": "a bookmarked sign-in while a logout is pending",
     "target": "dashboard",
     "edits": [
@@ -534,7 +534,7 @@
     ]
   },
   "logout-retry-bound": {
-    "control": "ADR-0003 §9.4 / review 2: a final 4xx, or MAX_LOGOUT_ATTEMPTS failures, ends the retries",
+    "control": "a final 4xx, or MAX_LOGOUT_ATTEMPTS failures, ends the retries",
     "spec": "a logout refused with a final 4xx",
     "target": "dashboard",
     "edits": [
@@ -545,7 +545,7 @@
     ]
   },
   "clears-in-background": {
-    "control": "ADR-0003 §9.4 / review 2: pending clears never hold up the dashboard",
+    "control": "pending clears never hold up the dashboard",
     "spec": "an origin that cannot clear does not hold up",
     "target": "dashboard",
     "edits": [
@@ -556,7 +556,7 @@
     ]
   },
   "clear-reports-failure": {
-    "control": "ADR-0003 §9.4 / review 2: the clear page says cleared only when storage reads back empty",
+    "control": "the clear page says cleared only when storage reads back empty",
     "spec": "a clear that could not delete everything",
     "target": "runtime:clear.js",
     "edits": [
@@ -567,7 +567,7 @@
     ]
   },
   "signed-out-tells-what-is-left": {
-    "control": "ADR-0003 §9.4: a signed-out page says when app data is still in the browser",
+    "control": "a signed-out page says when app data is still in the browser",
     "spec": "a clear that could not delete everything",
     "target": "dashboard",
     "edits": [
@@ -578,7 +578,7 @@
     ]
   },
   "signed-out-keeps-clearing": {
-    "control": "ADR-0003 §9.4: a signed-out page keeps clearing what is pending while it is open",
+    "control": "a signed-out page keeps clearing what is pending while it is open",
     "spec": "a clear that could not delete everything",
     "target": "dashboard",
     "edits": [
@@ -589,7 +589,7 @@
     ]
   },
   "signed-out-waits-for-frames": {
-    "control": "ADR-0003 §9.4 / review signout-clear-1 S1: a signed-out page's retries skip while any tab holds frames",
+    "control": "a signed-out page's retries skip while any tab holds frames",
     "spec": "a signed-out page does not clear while another tab has frames open",
     "target": "dashboard",
     "edits": [
@@ -600,7 +600,7 @@
     ]
   },
   "open-gives-up-after-signout": {
-    "control": "ADR-0003 §9.4 / review signout-clear-2 M1: an app open that waited for lem-frames gives up if the workspace was closed meanwhile",
+    "control": "an app open that waited for lem-frames gives up if the workspace was closed meanwhile",
     "spec": "sign-out while an app open waits for lem-frames",
     "target": "dashboard",
     "edits": [
@@ -611,7 +611,7 @@
     ]
   },
   "signout-waits-for-tabs": {
-    "control": "ADR-0003 §9.4 / review signout-clear-2 S1: the sign-out waits for every tab to drop its frames before it clears",
+    "control": "the sign-out waits for every tab to drop its frames before it clears",
     "spec": "sign-out waits for a busy tab to tear down",
     "target": "dashboard",
     "edits": [
@@ -622,7 +622,7 @@
     ]
   },
   "signed-out-picks-up-new": {
-    "control": "ADR-0003 §9.4 / review signout-clear-1 S4: entries another tab leaves pending restart a stopped loop",
+    "control": "entries another tab leaves pending restart a stopped loop",
     "spec": "a signed-out page picks up what another tab left pending",
     "target": "dashboard",
     "edits": [
@@ -656,7 +656,7 @@
     ]
   },
   "user-mismatch-ends-page": {
-    "control": "ADR-0003 notes §H: a user_mismatch from any request (here a connection request) ends the page's sign-in, in the API's one handler",
+    "control": "a user_mismatch from any request (here a connection request) ends the page's sign-in, in the API's one handler",
     "spec": "a connection it asks for is refused, and the page ends",
     "target": "dashboard",
     "edits": [
@@ -668,7 +668,7 @@
     ]
   },
   "signaling-user-mismatch-ends-page": {
-    "control": "ADR-0003 notes §H: a signaling socket closed 4003 (its ?user= is not the session's user) ends the page's sign-in",
+    "control": "a signaling socket closed 4003 (its ?user= is not the session's user) ends the page's sign-in",
     "spec": "then signaling drops: the page ends",
     "target": "dashboard",
     "edits": [
@@ -680,7 +680,7 @@
     ]
   },
   "sw-reserved-network": {
-    "control": "ADR-0003 §6.1 / review 1 B1: the worker answers no reserved path, so entry pages reach the CP as Sec-Fetch-Dest: iframe",
+    "control": "the worker answers no reserved path, so entry pages reach the CP as Sec-Fetch-Dest: iframe",
     "spec": "reload:",
     "target": "runtime:label-sw.js",
     "edits": [
@@ -691,7 +691,7 @@
     ]
   },
   "term-copy-clean": {
-    "control": "ADR-0003 §7: a program's copy is cleaned as text to paste (cleanCopy: LF line ends, no C0 but TAB and LF, no DEL, C1, bidi controls or zero-width space)",
+    "control": "a program's copy is cleaned as text to paste (cleanCopy: LF line ends, no C0 but TAB and LF, no DEL, C1, bidi controls or zero-width space)",
     "spec": "malformed and oversize writes are dropped",
     "target": "runtime:term.js",
     "edits": [
@@ -702,7 +702,7 @@
     ]
   },
   "term-copy-trusted": {
-    "control": "ADR-0003 §7: only the user's own input (isTrusted) opens the window for a program's copy",
+    "control": "only the user's own input (isTrusted) opens the window for a program's copy",
     "spec": "long after the user's last input there",
     "target": "runtime:term.js",
     "edits": [
@@ -713,7 +713,7 @@
     ]
   },
   "term-copy-target": {
-    "control": "ADR-0003 §7: a program's copy to other targets only (primary, cut buffers) is dropped",
+    "control": "a program's copy to other targets only (primary, cut buffers) is dropped",
     "spec": "malformed and oversize writes are dropped",
     "target": "runtime:term.js",
     "edits": [
@@ -724,7 +724,7 @@
     ]
   },
   "term-copy-visible": {
-    "control": "ADR-0003 §7: a program's copy is honoured only while the frame is shown (the visibility check on its own) (on arrival and again as a held write goes)",
+    "control": "a program's copy is honoured only while the frame is shown (the visibility check on its own) (on arrival and again as a held write goes)",
     "spec": "but the frame hidden",
     "target": "runtime:term.js",
     "edits": [
@@ -739,7 +739,7 @@
     ]
   },
   "term-copy-pending-age": {
-    "control": "ADR-0003 §7: Allow writes the held copy only while it is recent (PROGRAM_COPY.offerFor)",
+    "control": "Allow writes the held copy only while it is recent (PROGRAM_COPY.offerFor)",
     "spec": "the held copy has lapsed",
     "target": "runtime:term.js",
     "edits": [
@@ -750,7 +750,7 @@
     ]
   },
   "term-copy-pending-stale": {
-    "control": "ADR-0003 §7: Allow writes the copy that asked, never one that came while asking",
+    "control": "Allow writes the copy that asked, never one that came while asking",
     "spec": "never one that came while asking",
     "target": "runtime:term.js",
     "edits": [
@@ -761,7 +761,7 @@
     ]
   },
   "term-copy-rate": {
-    "control": "ADR-0003 §7: at most one program write every PROGRAM_COPY.every ms, the last one waiting wins",
+    "control": "at most one program write every PROGRAM_COPY.every ms, the last one waiting wins",
     "spec": "a burst of copies",
     "target": "runtime:term.js",
     "edits": [
@@ -772,7 +772,7 @@
     ]
   },
   "copy-ask-armed": {
-    "control": "ADR-0003 §7: the copy question's buttons (lib/arming.ts, shared with the tab shell and the dashboard's tab page) take nothing until 1.5 s after the later of it appearing and the last press, and only a press begun on them while armed counts",
+    "control": "the copy question's buttons (lib/arming.ts, shared with the tab shell and the dashboard's tab page) take nothing until 1.5 s after the later of it appearing and the last press, and only a press begun on them while armed counts",
     "spec": "cannot be clicked by timing",
     "target": "dashboard",
     "edits": [
@@ -784,7 +784,7 @@
     ]
   },
   "copy-ask-rearm": {
-    "control": "ADR-0003 §7: every press starts the copy question's 1.5 s again (a 'keep clicking here' lure; lib/arming.ts)",
+    "control": "every press starts the copy question's 1.5 s again (a 'keep clicking here' lure; lib/arming.ts)",
     "spec": "cannot be clicked by timing",
     "target": "dashboard",
     "edits": [
@@ -796,7 +796,7 @@
     ]
   },
   "term-copy-held-recheck": {
-    "control": "ADR-0003 §7: a write held for the rate limit is checked again as it goes (the machine allowed, the frame focused and shown)",
+    "control": "a write held for the rate limit is checked again as it goes (the machine allowed, the frame focused and shown)",
     "spec": "Ask first while a copy waits out the 250 ms between writes",
     "target": "runtime:term.js",
     "edits": [
@@ -807,7 +807,7 @@
     ]
   },
   "term-history-strings": {
-    "control": "ADR-0004 §4.1.3: the history view keeps SGR only; OSC, DCS and other strings in a captured line are dropped, never shown or run",
+    "control": "the history view keeps SGR only; OSC, DCS and other strings in a captured line are dropped, never shown or run",
     "spec": "what the history holds is text",
     "target": "runtime:term.js",
     "edits": [
@@ -818,7 +818,7 @@
     ]
   },
   "term-history-text": {
-    "control": "ADR-0004 §4.1.3: the history view puts a captured line in the page as text (no markup)",
+    "control": "the history view puts a captured line in the page as text (no markup)",
     "spec": "what the history holds is text",
     "target": "runtime:term.js",
     "edits": [
@@ -829,7 +829,7 @@
     ]
   },
   "term-history-bidi": {
-    "control": "ADR-0004 §4.1.3: the history view drops the bidi controls and direction marks (UNSEEN) from a captured line",
+    "control": "the history view drops the bidi controls and direction marks (UNSEEN) from a captured line",
     "spec": "what the history holds is text",
     "target": "runtime:term.js",
     "edits": [
@@ -840,7 +840,7 @@
     ]
   },
   "term-history-bidi-css": {
-    "control": "ADR-0004 §4.1.3: the history view shows a line in cell order (.lem-hl: direction ltr, unicode-bidi isolate-override)",
+    "control": "the history view shows a line in cell order (.lem-hl: direction ltr, unicode-bidi isolate-override)",
     "spec": "what the history holds is text",
     "target": "runtime:term.css",
     "edits": [
@@ -851,7 +851,7 @@
     ]
   },
   "term-history-controls": {
-    "control": "ADR-0004 §4.1.3: the history view drops C0 and C1 control characters from a captured line",
+    "control": "the history view drops C0 and C1 control characters from a captured line",
     "spec": "what the history holds is text",
     "target": "runtime:term.js",
     "edits": [
@@ -862,7 +862,7 @@
     ]
   },
   "term-history-answer": {
-    "control": "ADR-0004 §4.1.3: the frame refuses a tag 6 answer outside the rules (historyAnswer)",
+    "control": "the frame refuses a tag 6 answer outside the rules (historyAnswer)",
     "spec": "an answer outside the rules is refused",
     "target": "runtime:term.js",
     "edits": [
@@ -873,7 +873,7 @@
     ]
   },
   "term-history-span-text": {
-    "control": "ADR-0004 §4.1.3: the history view puts a styled run in the page as text (textContent)",
+    "control": "the history view puts a styled run in the page as text (textContent)",
     "spec": "what the history holds is text",
     "target": "runtime:term.js",
     "edits": [
@@ -884,7 +884,7 @@
     ]
   },
   "term-history-typing": {
-    "control": "ADR-0004 §4.1.3: a key typed with the history view open closes it (the view never stands over the screen the keys go to)",
+    "control": "a key typed with the history view open closes it (the view never stands over the screen the keys go to)",
     "spec": "a key goes live, to the shell",
     "target": "runtime:term.js",
     "edits": [
@@ -903,7 +903,7 @@
     ]
   },
   "term-history-stale-key": {
-    "control": "ADR-0004 §4.1.3: after output while the history view was open, the first key only goes live and is not sent (a key that sends ESC, which the input sink lets by, included)",
+    "control": "after output while the history view was open, the first key only goes live and is not sent (a key that sends ESC, which the input sink lets by, included)",
     "spec": "the first key only goes live",
     "target": "runtime:term.js",
     "edits": [
@@ -914,7 +914,7 @@
     ]
   },
   "term-history-stale-close": {
-    "control": "ADR-0004 §4.1.3: new output with the history view at its bottom closes the view",
+    "control": "new output with the history view at its bottom closes the view",
     "spec": "new output goes live",
     "target": "runtime:term.js",
     "edits": [
@@ -925,7 +925,7 @@
     ]
   },
   "term-history-stale-sink": {
-    "control": "ADR-0004 §4.1.3: input xterm hands on while the history view is stale (an IME commit, a phone keyboard's text) is dropped at the sink, onData and onBinary",
+    "control": "input xterm hands on while the history view is stale (an IME commit, a phone keyboard's text) is dropped at the sink, onData and onBinary",
     "spec": "reach nothing",
     "target": "runtime:term.js",
     "edits": [
@@ -937,7 +937,7 @@
     ]
   },
   "term-history-stale-paste": {
-    "control": "ADR-0004 §4.1.3: a paste while the history view is stale goes live and no further, whatever it is aimed at",
+    "control": "a paste while the history view is stale goes live and no further, whatever it is aimed at",
     "spec": "reach nothing",
     "target": "runtime:term.js",
     "edits": [
@@ -949,7 +949,7 @@
     ]
   },
   "term-view-send": {
-    "control": "ADR-0010 §7.2: a view frame sends history requests (tag 6) and no other DAT, at the one gate every write passes (send): here the resize its own grid makes when it takes the engine's size",
+    "control": "a view frame sends history requests (tag 6) and no other DAT, at the one gate every write passes (send): here the resize its own grid makes when it takes the engine's size",
     "spec": "a view frame sends no resize",
     "target": "runtime:term.js",
     "edits": [
@@ -960,7 +960,7 @@
     ]
   },
   "term-view-input": {
-    "control": "ADR-0010 §7.2: a view frame's keys, paste and pointer type nothing: every layer at once (the send gate, xterm's disableStdin, the key handler, onData and onBinary, both paste sinks, the read-only textarea), so the spec sees what a viewer would send with none of them",
+    "control": "a view frame's keys, paste and pointer type nothing: every layer at once (the send gate, xterm's disableStdin, the key handler, onData and onBinary, both paste sinks, the read-only textarea), so the spec sees what a viewer would send with none of them",
     "spec": "a view frame sends no input",
     "target": "runtime:term.js",
     "edits": [
@@ -1011,7 +1011,7 @@
     ]
   },
   "term-view-keybar-input": {
-    "control": "ADR-0010 §7.2: a bar key in a view frame types nothing: the layers a bar key's bytes meet (the key handler, xterm's disableStdin, onData and onBinary, the send gate) removed together",
+    "control": "a bar key in a view frame types nothing: the layers a bar key's bytes meet (the key handler, xterm's disableStdin, onData and onBinary, the send gate) removed together",
     "spec": "a view sends nothing but tag 6 for the bar",
     "target": "runtime:term.js",
     "edits": [
@@ -1035,7 +1035,7 @@
     ]
   },
   "term-view-answers": {
-    "control": "ADR-0010 §7.2: a view frame makes no answer to a program (DA, a cursor report, focus and mouse reports): the send gate, disableStdin, and onData and onBinary removed together",
+    "control": "a view frame makes no answer to a program (DA, a cursor report, focus and mouse reports): the send gate, disableStdin, and onData and onBinary removed together",
     "spec": "a view frame sends no answers",
     "target": "runtime:term.js",
     "edits": [
@@ -1055,7 +1055,7 @@
     ]
   },
   "term-view-syn": {
-    "control": "ADR-0010 §7.2: a frame told it views opens its stream as a view stream (the SYN's mode), which the engine admits under a terminal.view permit and serves read-only",
+    "control": "a frame told it views opens its stream as a view stream (the SYN's mode), which the engine admits under a terminal.view permit and serves read-only",
     "spec": "a view frame opens a view stream",
     "target": "runtime:term.js",
     "edits": [
@@ -1066,7 +1066,7 @@
     ]
   },
   "term-view-copy": {
-    "control": "ADR-0010 §7.3: a viewer takes no program copy: OSC 52 in a view frame is dropped and nothing is asked of the dashboard",
+    "control": "a viewer takes no program copy: OSC 52 in a view frame is dropped and nothing is asked of the dashboard",
     "spec": "a view frame opens a view stream",
     "target": "runtime:term.js",
     "edits": [
@@ -1077,7 +1077,7 @@
     ]
   },
   "frame-view-offer": {
-    "control": "ADR-0010 §7.2: the offer's mode reaches the terminal's session (lem-frame.js session.mode), so a connection offered as a view opens a view stream",
+    "control": "the offer's mode reaches the terminal's session (lem-frame.js session.mode), so a connection offered as a view opens a view stream",
     "spec": "a view frame opens a view stream",
     "target": "runtime:lem-frame.js",
     "edits": [
@@ -1088,7 +1088,7 @@
     ]
   },
   "dash-view-offer": {
-    "control": "ADR-0010 §16 item 19: the dashboard puts mode \"view\" on the frame's offer for a guest's view permit (runtime/connection.ts offerMode); without it the frame opens a control stream",
+    "control": "the dashboard puts mode \"view\" on the frame's offer for a guest's view permit (runtime/connection.ts offerMode); without it the frame opens a control stream",
     "spec": "a view frame opens a view stream",
     "target": "dashboard",
     "edits": [
@@ -1100,7 +1100,7 @@
     ]
   },
   "term-view-size-bounds": {
-    "control": "ADR-0010 §16 item 19: view_size carries only sizes in 2..1000 (sizeMessage refuses a tag 7 outside the rules, and viewSizeMessage checks again): both checks removed",
+    "control": "view_size carries only sizes in 2..1000 (sizeMessage refuses a tag 7 outside the rules, and viewSizeMessage checks again): both checks removed",
     "spec": "view_size and stream_end carry numbers",
     "target": "runtime:term.js",
     "edits": [
@@ -1115,7 +1115,7 @@
     ]
   },
   "term-view-end-words": {
-    "control": "ADR-0010 §16 item 19: stream_end is an enum, and the engine's reset words go nowhere (planted: a frame that forwards them as the reason)",
+    "control": "stream_end is an enum, and the engine's reset words go nowhere (planted: a frame that forwards them as the reason)",
     "spec": "a refused view says refused",
     "target": "runtime:term.js",
     "edits": [
@@ -1126,7 +1126,7 @@
     ]
   },
   "term-view-size-flood": {
-    "control": "security review L2: a view skips a tag 7 with a later one behind it and holds a stream's frames behind a tag 7 that comes within VIEW_SIZE_GAP of the last: both removed, each tag 7 applied (and told) on its own",
+    "control": "a view skips a tag 7 with a later one behind it and holds a stream's frames behind a tag 7 that comes within VIEW_SIZE_GAP of the last: both removed, each tag 7 applied (and told) on its own",
     "spec": "a flood of sizes costs a few resizes",
     "target": "runtime:term.js",
     "edits": [
@@ -1141,7 +1141,7 @@
     ]
   },
   "term-view-size-stale": {
-    "control": "security review L1: a tag 7 is applied only to the stream it came on, while it is open: the stream checks removed",
+    "control": "a tag 7 is applied only to the stream it came on, while it is open: the stream checks removed",
     "spec": "a size parsed after its stream ended",
     "target": "runtime:term.js",
     "edits": [
@@ -1152,7 +1152,7 @@
     ]
   },
   "term-view-link-ask": {
-    "control": "security review L3: a link in a view opens only after its target is shown and Open is clicked: removed, a Ctrl+click opens it",
+    "control": "a link in a view opens only after its target is shown and Open is clicked: removed, a Ctrl+click opens it",
     "spec": "a link in a view shows its target",
     "target": "runtime:term.js",
     "edits": [
@@ -1163,8 +1163,8 @@
     ]
   },
   "tab-switch": {
-    "control": "ADR-0014 §3.2: with own tabs off, a frame admits the dashboard alone",
-    "spec": "OT-20b",
+    "control": "with own tabs off, a frame admits the dashboard alone",
+    "spec": "own tabs off, a frame under",
     "target": "runtime:lem-label.js",
     "edits": [
       {
@@ -1174,8 +1174,8 @@
     ]
   },
   "tab-own-core": {
-    "control": "ADR-0014 §3.2: the tab shell a frame admits is t<its own core>, not another core's, another kind's or another site's",
-    "spec": "OT-20c",
+    "control": "the tab shell a frame admits is t<its own core>, not another core's, another kind's or another site's",
+    "spec": "own tabs on, a parent on another",
     "target": "runtime:lem-frame.js",
     "edits": [
       {
@@ -1185,8 +1185,8 @@
     ]
   },
   "tab-ready-target": {
-    "control": "ADR-0014 §3.2: ready goes to each admitted parent origin exactly, never '*'",
-    "spec": "OT-20c",
+    "control": "ready goes to each admitted parent origin exactly, never '*'",
+    "spec": "own tabs on, a parent on another",
     "target": "runtime:lem-frame.js",
     "edits": [
       {
@@ -1196,8 +1196,8 @@
     ]
   },
   "tab-frame-ancestors": {
-    "control": "ADR-0014 §3.2: with own tabs on, start, term and clear add exactly t<own core> to frame-ancestors (serve.go frameAncestors)",
-    "spec": "OT-21a",
+    "control": "with own tabs on, start, term and clear add exactly t<own core> to frame-ancestors (serve.go frameAncestors)",
+    "spec": "own tabs on, frame-ancestors",
     "target": "csp:tab",
     "edits": [
       {
@@ -1207,7 +1207,7 @@
     ]
   },
   "sw-tab-ancestor-own": {
-    "control": "ADR-0014 §3.2: the documents the worker builds add exactly t<own core> to frame-ancestors",
+    "control": "the documents the worker builds add exactly t<own core> to frame-ancestors",
     "spec": "OT-21b",
     "target": "runtime:label-sw.js",
     "edits": [
@@ -1218,7 +1218,7 @@
     ]
   },
   "sw-tab-switch": {
-    "control": "ADR-0014 §3.2: with own tabs off, the documents the worker builds name the dashboard alone",
+    "control": "with own tabs off, the documents the worker builds name the dashboard alone",
     "spec": "OT-21d",
     "target": "runtime:label-sw.js",
     "edits": [
@@ -1229,8 +1229,8 @@
     ]
   },
   "clear-reply-origin": {
-    "control": "ADR-0014 §3.2: the clear page takes a clear only from an admitted parent, and answers only the origin it came from",
-    "spec": "OT-21c",
+    "control": "the clear page takes a clear only from an admitted parent, and answers only the origin it came from",
+    "spec": "the clear page answers only",
     "target": "runtime:clear.js",
     "edits": [
       {
@@ -1240,8 +1240,8 @@
     ]
   },
   "app-path-pattern": {
-    "control": "ADR-0014 §3.2: init.path holds to the frame contract's pattern at the gate (no fragment, backslash, //, dot segment or reserved prefix, plain or percent-encoded)",
-    "spec": "OT-12a",
+    "control": "init.path holds to the frame contract's pattern at the gate (no fragment, backslash, //, dot segment or reserved prefix, plain or percent-encoded)",
+    "spec": "a reserved, fragment, dotted",
     "target": "runtime:lem-wire.js",
     "edits": [
       {
@@ -1251,8 +1251,8 @@
     ]
   },
   "app-path-only-tab": {
-    "control": "ADR-0014 §3.2: init.path is taken only from the tab shell, never from the dashboard",
-    "spec": "OT-12b",
+    "control": "init.path is taken only from the tab shell, never from the dashboard",
+    "spec": "init.path is the tab shell's",
     "target": "runtime:lem-frame.js",
     "edits": [
       {
@@ -1262,8 +1262,8 @@
     ]
   },
   "tab-toplevel-network": {
-    "control": "ADR-0003 §6.1 / O-08 with own tabs on: top-level document navigations go to the network",
-    "spec": "OT-08",
+    "control": "with own tabs on, top-level document navigations go to the network",
+    "spec": "own tabs on, an app or terminal",
     "target": "runtime:label-sw.js",
     "edits": [
       {
@@ -1277,8 +1277,8 @@
     ]
   },
   "tab-term-url-input": {
-    "control": "ADR-0014 §9: nothing in a terminal's URL becomes input (planted: the URL typed once the stream opens)",
-    "spec": "OT-09a",
+    "control": "nothing in a terminal's URL becomes input (planted: the URL typed once the stream opens)",
+    "spec": "under the tab shell, nothing",
     "target": "runtime:term.js",
     "edits": [
       {
@@ -1288,8 +1288,8 @@
     ]
   },
   "tab-copy-raise": {
-    "control": "ADR-0014 §9: from the tab shell, copy only lowers, or raises as the answer to the frame's own copy_ask",
-    "spec": "OT-09b",
+    "control": "from the tab shell, copy only lowers, or raises as the answer to the frame's own copy_ask",
+    "spec": "under the tab shell, copy",
     "target": "runtime:term.js",
     "edits": [
       {
@@ -1299,8 +1299,8 @@
     ]
   },
   "tab-copy-query": {
-    "control": "ADR-0014 §9 / ADR-0003 §7: under the tab shell, an OSC 52 query is never answered",
-    "spec": "OT-09b",
+    "control": "under the tab shell, an OSC 52 query is never answered",
+    "spec": "under the tab shell, copy",
     "target": "runtime:term.js",
     "edits": [
       {
@@ -1310,8 +1310,8 @@
     ]
   },
   "tab-copy-ask-window": {
-    "control": "ADR-0014 §9: from the tab shell, a raise answers the frame's copy_ask only within PROGRAM_COPY.offerFor of it",
-    "spec": "OT-09c",
+    "control": "from the tab shell, a raise answers the frame's copy_ask only within PROGRAM_COPY.offerFor of it",
+    "spec": "under the tab shell, an allow",
     "target": "runtime:term.js",
     "edits": [
       {
@@ -1321,8 +1321,8 @@
     ]
   },
   "tab-copy-off-lift": {
-    "control": "ADR-0014 §9: Off is never lifted from a tab, not even as the answer to the frame's own copy_ask",
-    "spec": "OT-09d",
+    "control": "Off is never lifted from a tab, not even as the answer to the frame's own copy_ask",
+    "spec": "under the tab shell, Off is",
     "target": "runtime:term.js",
     "edits": [
       {
@@ -1332,8 +1332,8 @@
     ]
   },
   "shell-address": {
-    "control": "ADR-0014 §6: the tab shell's first act is to make its address /, whatever it was loaded at",
-    "spec": "TS-01",
+    "control": "the tab shell's first act is to make its address /, whatever it was loaded at",
+    "spec": "an owner opens an app in its",
     "target": "dashboard",
     "edits": [
       {
@@ -1343,8 +1343,8 @@
     ]
   },
   "shell-burn": {
-    "control": "ADR-0014 §4.2 step 7: a code that lands where no open started is burnt at once",
-    "spec": "TS-04",
+    "control": "a code that lands where no open started is burnt at once",
+    "spec": "a code that lands where no",
     "target": "dashboard",
     "edits": [
       {
@@ -1354,8 +1354,8 @@
     ]
   },
   "shell-interstitial": {
-    "control": "ADR-0014 §6: an app path from a link reaches the app only after the interstitial's click",
-    "spec": "TS-03",
+    "control": "an app path from a link reaches the app only after the interstitial's click",
+    "spec": "a link to an app path waits",
     "target": "dashboard",
     "edits": [
       {
@@ -1369,8 +1369,8 @@
     ]
   },
   "shell-interstitial-armed": {
-    "control": "ADR-0014 §6 / ADR-0003 §7: the interstitial's buttons take nothing until armed, and only a press begun on them while armed counts",
-    "spec": "TS-03",
+    "control": "the interstitial's buttons take nothing until armed, and only a press begun on them while armed counts",
+    "spec": "a link to an app path waits",
     "target": "dashboard",
     "edits": [
       {
@@ -1381,8 +1381,8 @@
     ]
   },
   "shell-source-check": {
-    "control": "ADR-0014 §3.2 / ADR-0003 §5: the tab shell accepts a frame message only from the window it frames",
-    "spec": "TS-06",
+    "control": "the tab shell accepts a frame message only from the window it frames",
+    "spec": "the shell takes no message",
     "target": "dashboard",
     "edits": [
       {
@@ -1393,8 +1393,8 @@
     ]
   },
   "shell-core-check": {
-    "control": "ADR-0014 §3.2: the tab shell frames only its own host's resource: the core of the tab session's IDs is this host's, and the kind is the ID's",
-    "spec": "TS-14",
+    "control": "the tab shell frames only its own host's resource: the core of the tab session's IDs is this host's, and the kind is the ID's",
+    "spec": "a tab session that names another",
     "target": "dashboard",
     "edits": [
       {
@@ -1404,8 +1404,8 @@
     ]
   },
   "shell-no-secret-to-frame": {
-    "control": "ADR-0014 §3.2 / OT-07: nothing the tab shell posts to its frame carries a tab secret (planted: the read token posted to the frame)",
-    "spec": "TS-01",
+    "control": "nothing the tab shell posts to its frame carries a tab secret (planted: the read token posted to the frame)",
+    "spec": "an owner opens an app in its",
     "target": "dashboard",
     "edits": [
       {
@@ -1415,8 +1415,8 @@
     ]
   },
   "shell-signed-out-clears": {
-    "control": "ADR-0014 §8: signed_out, share_ended and an unknown key clear the app's tab storage",
-    "spec": "TS-08",
+    "control": "signed_out, share_ended and an unknown key clear the app's tab storage",
+    "spec": "signed out, the tab clears",
     "target": "dashboard",
     "edits": [
       {
@@ -1426,8 +1426,8 @@
     ]
   },
   "shell-unknown-clears": {
-    "control": "ADR-0014 §8: a key no tab session held clears the app's tab storage",
-    "spec": "TS-09",
+    "control": "a key no tab session held clears the app's tab storage",
+    "spec": "a key no tab session holds",
     "target": "dashboard",
     "edits": [
       {
@@ -1437,8 +1437,8 @@
     ]
   },
   "shell-expired-keeps": {
-    "control": "ADR-0014 §8: expired keeps the app's data",
-    "spec": "TS-08",
+    "control": "expired keeps the app's data",
+    "spec": "signed out, the tab clears",
     "target": "dashboard",
     "edits": [
       {
@@ -1448,8 +1448,8 @@
     ]
   },
   "shell-rekeyed-keeps": {
-    "control": "ADR-0014 §8: rekeyed never clears",
-    "spec": "TS-07",
+    "control": "rekeyed never clears",
+    "spec": "an open in another window",
     "target": "dashboard",
     "edits": [
       {
@@ -1459,7 +1459,7 @@
     ]
   },
   "shell-copy-lower-only": {
-    "control": "ADR-0014 §9: a copy push only ever lowers a tab's program copy",
+    "control": "a copy push only ever lowers a tab's program copy",
     "spec": "TS-10",
     "target": "dashboard",
     "edits": [
@@ -1471,8 +1471,8 @@
     ]
   },
   "shell-guest-no-copy": {
-    "control": "ADR-0014 §9: a guest's tab has no program copy: no question, no setting",
-    "spec": "TS-11",
+    "control": "a guest's tab has no program copy: no question, no setting",
+    "spec": "a guest's tab says whose it",
     "target": "dashboard",
     "edits": [
       {
@@ -1486,8 +1486,8 @@
     ]
   },
   "shell-guest-mark": {
-    "control": "ADR-0014 §7.1: a guest's tab carries the whose mark (named Shared with you, by whom, the role), by share_id alone",
-    "spec": "TS-11",
+    "control": "a guest's tab carries the whose mark (named Shared with you, by whom, the role), by share_id alone",
+    "spec": "a guest's tab says whose it",
     "target": "dashboard",
     "edits": [
       {
@@ -1497,8 +1497,8 @@
     ]
   },
   "shell-guest-no-stop-sharing": {
-    "control": "ADR-0014 §7.3: a guest's tab never offers Stop sharing, even when an answer lists shares",
-    "spec": "TS-16",
+    "control": "a guest's tab never offers Stop sharing, even when an answer lists shares",
+    "spec": "a guest's tab marks the owner,",
     "target": "dashboard",
     "edits": [
       {
@@ -1512,8 +1512,8 @@
     ]
   },
   "shell-stop-sharing-tied": {
-    "control": "ADR-0014 §7.3: Stop sharing is on a line only for that person's own share",
-    "spec": "TS-15",
+    "control": "Stop sharing is on a line only for that person's own share",
+    "spec": "the owner's tab stops only",
     "target": "dashboard",
     "edits": [
       {
@@ -1523,8 +1523,8 @@
     ]
   },
   "shell-stop-sharing-armed": {
-    "control": "ADR-0014 §7.3 / §6: the tab's Stop sharing takes nothing until armed",
-    "spec": "TS-15",
+    "control": "the tab's Stop sharing takes nothing until armed",
+    "spec": "the owner's tab stops only",
     "target": "dashboard",
     "edits": [
       {
@@ -1534,8 +1534,8 @@
     ]
   },
   "shell-needs-locks": {
-    "control": "ADR-0014 §4.1: without Web Locks (or WebCrypto, IndexedDB) the shell refuses, with no fallback",
-    "spec": "TS-12",
+    "control": "without Web Locks (or WebCrypto, IndexedDB) the shell refuses, with no fallback",
+    "spec": "a browser without Web Locks",
     "target": "dashboard",
     "edits": [
       {
@@ -1545,8 +1545,8 @@
     ]
   },
   "shell-no-clipboard-read": {
-    "control": "ADR-0014 §9: the tab's frame may write the clipboard only",
-    "spec": "TS-13",
+    "control": "the tab's frame may write the clipboard only",
+    "spec": "the shell never reads the",
     "target": "dashboard",
     "edits": [
       {
@@ -1557,8 +1557,8 @@
     ]
   },
   "shell-workspace-noopener": {
-    "control": "ADR-0014 §7.1: the bar's Workspace link opens the dashboard in a new tab without an opener",
-    "spec": "TS-01",
+    "control": "the bar's Workspace link opens the dashboard in a new tab without an opener",
+    "spec": "an owner opens an app in its",
     "target": "dashboard",
     "edits": [
       {
@@ -1568,7 +1568,7 @@
     ]
   },
   "shell-more-workspace-noopener": {
-    "control": "ADR-0014 §7.1: More's Workspaces link (a phone's) opens the dashboard in a new tab without an opener",
+    "control": "More's Workspaces link (a phone's) opens the dashboard in a new tab without an opener",
     "spec": "TS-10c",
     "target": "dashboard",
     "edits": [
@@ -1579,7 +1579,7 @@
     ]
   },
   "shell-role-mark": {
-    "control": "ADR-0014 §7.1: a guest's own tab shows the role at every width, an icon in the whose mark, whole and named",
+    "control": "a guest's own tab shows the role at every width, an icon in the whose mark, whole and named",
     "spec": "TS-10d",
     "target": "dashboard",
     "edits": [
@@ -1590,7 +1590,7 @@
     ]
   },
   "shell-shared-mark-phone": {
-    "control": "ADR-0014 §7.1: the whose mark is never hidden on a phone",
+    "control": "the whose mark is never hidden on a phone",
     "spec": "TS-10d",
     "target": "dashboard",
     "edits": [
@@ -1601,7 +1601,7 @@
     ]
   },
   "shell-shared-mark-wide": {
-    "control": "ADR-0014 §7.1: the whose mark is never hidden from sm up",
+    "control": "the whose mark is never hidden from sm up",
     "spec": "TS-10d",
     "target": "dashboard",
     "edits": [
@@ -1612,7 +1612,7 @@
     ]
   },
   "shell-shared-mark-name": {
-    "control": "ADR-0014 §7.1: the whose mark is named by its words in full (Shared with you, by whom, the role)",
+    "control": "the whose mark is named by its words in full (Shared with you, by whom, the role)",
     "spec": "TS-10d",
     "target": "dashboard",
     "edits": [
@@ -1623,7 +1623,7 @@
     ]
   },
   "shell-owner-not-marked": {
-    "control": "ADR-0014 §7.1: the user's own tab never carries the whose mark",
+    "control": "the user's own tab never carries the whose mark",
     "spec": "TS-10c",
     "target": "dashboard",
     "edits": [
@@ -1634,7 +1634,7 @@
     ]
   },
   "shell-shared-tip-role-cut": {
-    "control": "ADR-0014 §7.1 / PR #283 S2-1: the whose mark's tooltip draws Lem's words and the role whole; the sharer's name comes last, in its own box, and is what is cut",
+    "control": "the whose mark's tooltip draws Lem's words and the role whole; the sharer's name comes last, in its own box, and is what is cut",
     "spec": "TS-10d",
     "target": "dashboard",
     "edits": [
@@ -1649,7 +1649,7 @@
     ]
   },
   "shell-tooltip-touch": {
-    "control": "ADR-0014 §7.1 / PR #283 S3-2: a touch never shows the whose mark's tooltip (a tap is its press)",
+    "control": "a touch never shows the whose mark's tooltip (a tap is its press)",
     "spec": "TS-10g",
     "target": "dashboard",
     "edits": [
@@ -1664,7 +1664,7 @@
     ]
   },
   "shell-interstitial-phone": {
-    "control": "ADR-0014 §7.1 / PR #282 S2-1: the interstitial's bar keeps the live bar's phone rules (the narrower gap, the account's cap), so a guest's account and whose mark stay on the screen",
+    "control": "the interstitial's bar keeps the live bar's phone rules (the narrower gap, the account's cap), so a guest's account and whose mark stay on the screen",
     "spec": "TS-10f",
     "target": "dashboard",
     "edits": [
@@ -1679,7 +1679,7 @@
     ]
   },
   "shell-account-cap": {
-    "control": "ADR-0014 §7.1 / PR #282 S3-1: the account on a phone, a guest's too, is cut at 64 px, never narrower",
+    "control": "the account on a phone, a guest's too, is cut at 64 px, never narrower",
     "spec": "TS-10d",
     "target": "dashboard",
     "edits": [
@@ -1690,8 +1690,8 @@
     ]
   },
   "shell-unknown-only-from-token": {
-    "control": "ADR-0014 §8 / PR #252 S2-2: only the token route's unknown_key ends a tab as unknown and clears; own tabs switched off (not_found everywhere) clears nothing",
-    "spec": "TS-17",
+    "control": "only the token route's unknown_key ends a tab as unknown and clears; own tabs switched off (not_found everywhere) clears nothing",
+    "spec": "own tabs switched off and",
     "target": "dashboard",
     "edits": [
       {
@@ -1701,8 +1701,8 @@
     ]
   },
   "shell-note-quoted": {
-    "control": "ADR-0014 §7.1 / PR #252 S2-1: a person's name in the bar's join note is quoted and cut",
-    "spec": "TS-18",
+    "control": "a person's name in the bar's join note is quoted and cut",
+    "spec": "a person's name in a join",
     "target": "dashboard",
     "edits": [
       {
@@ -1712,7 +1712,7 @@
     ]
   },
   "term-credit-on-parse": {
-    "control": "terminal stage 1a, flow control: output credit is granted back as xterm parses it (term.write's callback), so a flood holds at most a window in the tab: granted on arrival instead",
+    "control": "flow control: output credit is granted back as xterm parses it (term.write's callback), so a flood holds at most a window in the tab: granted on arrival instead",
     "spec": "a flood: xterm never holds more than the window unparsed",
     "target": "runtime:term.js",
     "edits": [
@@ -1723,7 +1723,7 @@
     ]
   },
   "term-reports-window": {
-    "control": "ADR-0003 §9.1, escape-sequence answers: windowOptions all false, so no window or title report is answered: a size report allowed",
+    "control": "escape-sequence answers: windowOptions all false, so no window or title report is answered: a size report allowed",
     "spec": "the terminal answers a program's queries only with fixed shapes",
     "target": "runtime:term.js",
     "edits": [
@@ -1734,7 +1734,7 @@
     ]
   },
   "term-webgl-loss-fallback": {
-    "control": "terminal stage 1a, renderer: a lost WebGL context falls back to the DOM at once (xterm's addon alone draws nothing for 3 s): the capture listener removed",
+    "control": "renderer: a lost WebGL context falls back to the DOM at once (xterm's addon alone draws nothing for 3 s): the capture listener removed",
     "spec": "a lost WebGL context falls back to the DOM at once",
     "target": "runtime:term.js",
     "edits": [
@@ -1745,7 +1745,7 @@
     ]
   },
   "term-webgl-hidden-release": {
-    "control": "terminal stage 1a, renderer: a frame hidden past GPU.releaseAfter gives its WebGL context back: kept instead",
+    "control": "renderer: a frame hidden past GPU.releaseAfter gives its WebGL context back: kept instead",
     "spec": "a hidden terminal gives its WebGL context back",
     "target": "runtime:term.js",
     "edits": [
@@ -1756,7 +1756,7 @@
     ]
   },
   "term-software-gl": {
-    "control": "terminal stage 1a/1b, renderer: a software GL (failIfMajorPerformanceCaveat refused, or a SOFTWARE_GL name, judged on the addon's own context) draws with the DOM: the name's verdict ignored",
+    "control": "renderer: a software GL (failIfMajorPerformanceCaveat refused, or a SOFTWARE_GL name, judged on the addon's own context) draws with the DOM: the name's verdict ignored",
     "spec": "draws with the DOM, for good, as no GPU does",
     "target": "runtime:term.js",
     "edits": [
@@ -1767,7 +1767,7 @@
     ]
   },
   "term-slow-gpu": {
-    "control": "terminal stage 1a, renderer: WebGL that falls behind (SlowGpu) gives way to the DOM for good: the verdict ignored",
+    "control": "renderer: WebGL that falls behind (SlowGpu) gives way to the DOM for good: the verdict ignored",
     "spec": "WebGL that falls behind a flood gives way to the DOM",
     "target": "runtime:term.js",
     "edits": [
@@ -1778,7 +1778,7 @@
     ]
   },
   "term-paste-c1": {
-    "control": "terminal stage 1a (review S3-1): pasted text loses every C1 control (U+0080 to U+009F), not only the 8-bit CSI: the old rule back",
+    "control": "pasted text loses every C1 control (U+0080 to U+009F), not only the 8-bit CSI: the old rule back",
     "spec": "pasted text loses its escapes and C1 controls",
     "target": "runtime:term.js",
     "edits": [
@@ -1789,7 +1789,7 @@
     ]
   },
   "term-sync-output": {
-    "control": "terminal stage 1a (review S3-2): synchronized output (DEC 2026) is not honoured, so a program cannot hold the redraw: honoured again",
+    "control": "synchronized output (DEC 2026) is not honoured, so a program cannot hold the redraw: honoured again",
     "spec": "is not honoured: a program cannot hold",
     "target": "runtime:term.js",
     "edits": [
@@ -1804,7 +1804,7 @@
     ]
   },
   "term-atlas-clear": {
-    "control": "terminal stage 1b (review S3-3, #262 S2-2): once the pages a WebGL glyph atlas added pass SLOW_GPU.atlasArea, the addon goes and a new one starts from one page (clearing kept every page): never renewed",
+    "control": "once the pages a WebGL glyph atlas added pass SLOW_GPU.atlasArea, the addon goes and a new one starts from one page (clearing kept every page): never renewed",
     "spec": "the WebGL glyph atlas starts again from one page once its pages pass",
     "target": "runtime:term.js",
     "edits": [
@@ -1815,7 +1815,7 @@
     ]
   },
   "term-weblink-handler": {
-    "control": "terminal stage 1b: a plain URL opens through Lem's openLink (http(s) only, noopener and noreferrer, a view's offer), never the web links addon's own handler: the addon's handler used",
+    "control": "a plain URL opens through Lem's openLink (http(s) only, noopener and noreferrer, a view's offer), never the web links addon's own handler: the addon's handler used",
     "spec": "a plain URL in the output is a link that opens only through",
     "target": "runtime:term.js",
     "edits": [
@@ -1826,7 +1826,7 @@
     ]
   },
   "term-weblink-scheme": {
-    "control": "terminal stage 1b: a plain \"link\" of another scheme (javascript:, data:, file:, ftp:) opens nothing: the addon matching any scheme and safeLink passing any",
+    "control": "a plain \"link\" of another scheme (javascript:, data:, file:, ftp:) opens nothing: the addon matching any scheme and safeLink passing any",
     "spec": "a plain URL in the output is a link that opens only through",
     "target": "runtime:term.js",
     "edits": [
@@ -1841,7 +1841,7 @@
     ]
   },
   "term-bell-rate": {
-    "control": "terminal stage 1b: the bell flashes at most once every BELL.every ms, so a program cannot strobe the pane: every BEL flashes",
+    "control": "the bell flashes at most once every BELL.every ms, so a program cannot strobe the pane: every BEL flashes",
     "spec": "the bell flashes the grid, at most once a second",
     "target": "runtime:term.js",
     "edits": [
@@ -1852,7 +1852,7 @@
     ]
   },
   "term-bell-hidden": {
-    "control": "terminal stage 1b: the bell never flashes while the frame is hidden: flashes hidden too",
+    "control": "the bell never flashes while the frame is hidden: flashes hidden too",
     "spec": "the bell flashes the grid, at most once a second",
     "target": "runtime:term.js",
     "edits": [
@@ -1863,7 +1863,7 @@
     ]
   },
   "term-find-history-keys": {
-    "control": "#262 S2-1: find and the history view are never up together, and find's field keeps its keys and paste: both removed (find stays up over the view, whose listeners send the field's keys to the shell)",
+    "control": "find and the history view are never up together, and find's field keeps its keys and paste: both removed (find stays up over the view, whose listeners send the field's keys to the shell)",
     "spec": "the history view opened under find",
     "target": "runtime:term.js",
     "edits": [
@@ -1882,7 +1882,7 @@
     ]
   },
   "term-find-history-nobody": {
-    "control": "#262 S2-1: with the history view open, a key or a paste at nobody (find closed under it, the view not clicked) goes nowhere: sent to the shell",
+    "control": "with the history view open, a key or a paste at nobody (find closed under it, the view not clicked) goes nowhere: sent to the shell",
     "spec": "the history view opened under find",
     "target": "runtime:term.js",
     "edits": [
@@ -1897,7 +1897,7 @@
     ]
   },
   "term-find-copy": {
-    "control": "#262 S3-1: a copy in find's field is the field's own: the terminal's selection (find's match) copied instead",
+    "control": "a copy in find's field is the field's own: the terminal's selection (find's match) copied instead",
     "spec": "find's field keeps its copy",
     "target": "runtime:term.js",
     "edits": [
@@ -1908,7 +1908,7 @@
     ]
   },
   "term-find-reconnect": {
-    "control": "#262 S3-1: a reconnect leaves the focus in find's open field: xterm takes it (the next keys go to the shell)",
+    "control": "a reconnect leaves the focus in find's open field: xterm takes it (the next keys go to the shell)",
     "spec": "find's field keeps its copy",
     "target": "runtime:term.js",
     "edits": [
@@ -1919,7 +1919,7 @@
     ]
   },
   "term-find-keybar": {
-    "control": "#262 S2-1: while find's field has the focus the key bar's keys do nothing: they reach the shell",
+    "control": "while find's field has the focus the key bar's keys do nothing: they reach the shell",
     "spec": "while its field has the focus the bar's keys send nothing",
     "target": "runtime:term.js",
     "edits": [
@@ -1930,7 +1930,7 @@
     ]
   },
   "term-link-userinfo": {
-    "control": "#262 S3-3: a link with a user name or password before its host opens nothing: opened",
+    "control": "a link with a user name or password before its host opens nothing: opened",
     "spec": "a link with a user name before its host",
     "target": "runtime:term.js",
     "edits": [
@@ -1941,7 +1941,7 @@
     ]
   },
   "term-link-modifier": {
-    "control": "#262 S3-4: with a mouse a link opens on Ctrl+click (Cmd+click on a Mac) only: a plain click opens it",
+    "control": "with a mouse a link opens on Ctrl+click (Cmd+click on a Mac) only: a plain click opens it",
     "spec": "a plain URL in the output is a link that opens only through",
     "target": "runtime:term.js",
     "edits": [
@@ -1952,7 +1952,7 @@
     ]
   },
   "term-link-touch-ask": {
-    "control": "#262 S3-4: on a touch screen a tap on a link asks first (offerLink, from tapLink): opened at once",
+    "control": "on a touch screen a tap on a link asks first (offerLink, from tapLink): opened at once",
     "spec": "a tap on a link asks first",
     "target": "runtime:term.js",
     "edits": [
@@ -1963,7 +1963,7 @@
     ]
   },
   "focus-grant": {
-    "control": "ADR-0015 §6: a frame has the keys only by D's own focus call: removed, an app under the resting pointer that focuses itself keeps the keys",
+    "control": "a frame has the keys only by D's own focus call: removed, an app under the resting pointer that focuses itself keeps the keys",
     "spec": "the pointer resting on a shown app",
     "target": "dashboard",
     "edits": [
@@ -1974,7 +1974,7 @@
     ]
   },
   "focus-give-message": {
-    "control": "ADR-0015 §6: D asks the frame to take the keys (focus) and does not move them itself: with D's own iframe.focus(), on Chromium and WebKit an app's grab after it is never seen",
+    "control": "D asks the frame to take the keys (focus) and does not move them itself: with D's own iframe.focus(), on Chromium and WebKit an app's grab after it is never seen",
     "spec": "a shown app that takes the keys",
     "target": "dashboard",
     "edits": [
@@ -1986,7 +1986,7 @@
     ]
   },
   "focus-term-gate": {
-    "control": "ADR-0015 §6.6: a terminal sends nothing typed in it to its shell until armed (the dashboard's give, a press in it): removed, an app pushing the keys into a terminal again and again types into its shell",
+    "control": "a terminal sends nothing typed in it to its shell until armed (the dashboard's give, a press in it): removed, an app pushing the keys into a terminal again and again types into its shell",
     "spec": "again and again",
     "target": "runtime:term.js",
     "edits": [
@@ -1997,7 +1997,7 @@
     ]
   },
   "focus-term-gate-blur": {
-    "control": "ADR-0015 §6.6: a terminal is disarmed when its window loses the keys: removed, one given the keys before stays armed, and a push back into it types into its shell",
+    "control": "a terminal is disarmed when its window loses the keys: removed, one given the keys before stays armed, and a push back into it types into its shell",
     "spec": "again and again",
     "target": "runtime:term.js",
     "edits": [
@@ -2008,7 +2008,7 @@
     ]
   },
   "focus-term-connect": {
-    "control": "ADR-0015 §6: a terminal focuses its grid as a connection opens only where the keys already are: removed, its reconnect takes the keys from a dashboard button (WebKit)",
+    "control": "a terminal focuses its grid as a connection opens only where the keys already are: removed, its reconnect takes the keys from a dashboard button (WebKit)",
     "spec": "while the keys are on a dashboard button",
     "project": "webkit",
     "target": "runtime:term.js",
@@ -2020,7 +2020,7 @@
     ]
   },
   "focus-retake": {
-    "control": "ADR-0015 §6.2: after taking the keys back, D takes them off the Workspace and on again while it still names it: removed, on Chromium the app's move lands after D's focus() and it keeps the keys, unseen",
+    "control": "after taking the keys back, D takes them off the Workspace and on again while it still names it: removed, on Chromium the app's move lands after D's focus() and it keeps the keys, unseen",
     "spec": "the app then taking them is struck",
     "target": "dashboard",
     "edits": [
@@ -2031,7 +2031,7 @@
     ]
   },
   "focus-strikes": {
-    "control": "ADR-0015 §6: an app's third strike is its last: removed, an app that takes the keys again on its blur is never paused",
+    "control": "an app's third strike is its last: removed, an app that takes the keys again on its blur is never paused",
     "spec": "an app that keeps taking the keys: its third time",
     "target": "dashboard",
     "project": "webkit",
@@ -2043,7 +2043,7 @@
     ]
   },
   "focus-strike-window": {
-    "control": "S2-2: strikes count over 10 minutes: at 10 s, grabs 11 s apart never add up",
+    "control": "strikes count over 10 minutes: at 10 s, grabs 11 s apart never add up",
     "spec": "paced grabs add up",
     "target": "dashboard",
     "edits": [
@@ -2054,7 +2054,7 @@
     ]
   },
   "focus-terminal": {
-    "control": "S2-1: a terminal (Lem's code) is never counted nor paused: removed, the terminal an app pushes the keys into is paused",
+    "control": "a terminal (Lem's code) is never counted nor paused: removed, the terminal an app pushes the keys into is paused",
     "spec": "pushed into the shown terminal",
     "target": "dashboard",
     "edits": [
@@ -2065,7 +2065,7 @@
     ]
   },
   "focus-swallow": {
-    "control": "S2-4: keys in D right after a strike are swallowed: removed, a Tab typed for the terminal moves in the dashboard",
+    "control": "keys in D right after a strike are swallowed: removed, a Tab typed for the terminal moves in the dashboard",
     "spec": "keys typed right after a strike",
     "target": "dashboard",
     "edits": [
@@ -2076,7 +2076,7 @@
     ]
   },
   "focus-type-in": {
-    "control": "ADR-0015 §6: a pane's Type in gives its frame the keys: removed, Enter on it gives nothing",
+    "control": "a pane's Type in gives its frame the keys: removed, Enter on it gives nothing",
     "spec": "Type in, from the keyboard",
     "target": "dashboard",
     "edits": [
@@ -2087,7 +2087,7 @@
     ]
   },
   "focus-close": {
-    "control": "S2-1: an app's last strike closes its tab: removed, an app that keeps taking the keys stays open",
+    "control": "an app's last strike closes its tab: removed, an app that keeps taking the keys stays open",
     "spec": "its third time closes its tab",
     "target": "dashboard",
     "edits": [
@@ -2098,7 +2098,7 @@
     ]
   },
   "focus-term-session": {
-    "control": "ADR-0015 §6.6: a terminal's reconnect keeps it armed only while its frame has the keys: removed, a terminal whose blur went unseen stays armed through a reconnect",
+    "control": "a terminal's reconnect keeps it armed only while its frame has the keys: removed, a terminal whose blur went unseen stays armed through a reconnect",
     "spec": "armed no more",
     "target": "runtime:term.js",
     "edits": [
@@ -2109,7 +2109,7 @@
     ]
   },
   "frame-controller-deadline": {
-    "control": "Field report 2026-12-08: the connection frame waits for its controller with no deadline, so a late claim still makes the content frame",
+    "control": "the connection frame waits for its controller with no deadline, so a late claim still makes the content frame",
     "spec": "FL-01",
     "target": "runtime:connection.js",
     "marker": "[regression]",
@@ -2121,8 +2121,8 @@
     ]
   },
   "frame-worker-failed-said": {
-    "control": "Field report 2026-12-08: a label worker that does not come up is said (content failed), not swallowed",
-    "spec": "FL-02",
+    "control": "a label worker that does not come up is said (content failed), not swallowed",
+    "spec": "a label worker that does not",
     "target": "runtime:app-frame.js",
     "marker": "[regression]",
     "edits": [
@@ -2133,8 +2133,8 @@
     ]
   },
   "dash-content-acts": {
-    "control": "Field report 2026-12-08: the dashboard never acts on an app frame's content word (forgeable by app script) but to show the hint",
-    "spec": "FL-03",
+    "control": "the dashboard never acts on an app frame's content word (forgeable by app script) but to show the hint",
+    "spec": "a content word forged from",
     "target": "dashboard",
     "edits": [
       {
@@ -2145,7 +2145,7 @@
     ]
   },
   "frame-loaded-on-commit": {
-    "control": "Review of #273 (S2-1): an app frame says loaded once a document of the app has committed, not on its load event, which waits for every image and nested frame",
+    "control": "an app frame says loaded once a document of the app has committed, not on its load event, which waits for every image and nested frame",
     "spec": "FL-01",
     "target": "runtime:app-frame.js",
     "marker": "[regression]",
@@ -2157,8 +2157,8 @@
     ]
   },
   "dash-content-app-only": {
-    "control": "Field report 2026-12-08: the content word is an app's: a terminal frame's is not kept, nor is the hint shown over a terminal (both places removed)",
-    "spec": "FL-04",
+    "control": "the content word is an app's: a terminal frame's is not kept, nor is the hint shown over a terminal (both places removed)",
+    "spec": "a terminal's frame has no",
     "target": "dashboard",
     "edits": [
       {
@@ -2173,8 +2173,8 @@
     ]
   },
   "keys-hush": {
-    "control": "ADR-0015 §6.3 rule 3 (WB-19): after another device's document hides the pane with the keys, Enter and Space press nothing in the dashboard for 800 ms: removed, a Tab, Enter typed for the terminal shows a tab and gives its frame the keys",
-    "spec": "WB-19",
+    "control": "after another device's document hides the pane with the keys, Enter and Space press nothing in the dashboard for 800 ms: removed, a Tab, Enter typed for the terminal shows a tab and gives its frame the keys",
+    "spec": "another device moves the pane",
     "target": "dashboard",
     "edits": [
       {
@@ -2184,7 +2184,7 @@
     ]
   },
   "tiling-capture": {
-    "control": "ADR-0015 §5.2 cover rule, part 1: the handle of a drag (a pane header, a divider, a workspace entry) holds the pointer (setPointerCapture): removed, the pointer's events go wherever it is",
+    "control": "cover rule, part 1: the handle of a drag (a pane header, a divider, a workspace entry) holds the pointer (setPointerCapture): removed, the pointer's events go wherever it is",
     "spec": "all three parts are there",
     "target": "dashboard",
     "edits": [
@@ -2195,7 +2195,7 @@
     ]
   },
   "tiling-cover": {
-    "control": "ADR-0015 §5.2 cover rule, part 2: a transparent cover over the whole page while a drag moves: removed, the point under the pointer is a frame's",
+    "control": "cover rule, part 2: a transparent cover over the whole page while a drag moves: removed, the point under the pointer is a frame's",
     "spec": "all three parts are there",
     "target": "dashboard",
     "edits": [
@@ -2206,7 +2206,7 @@
     ]
   },
   "tiling-slots-drag": {
-    "control": "ADR-0015 §5.2 cover rule, part 3: every slot pointer-events:none from the press on a handle to the end of the drag: removed, a frame takes the pointer mid-drag",
+    "control": "cover rule, part 3: every slot pointer-events:none from the press on a handle to the end of the drag: removed, a frame takes the pointer mid-drag",
     "spec": "all three parts are there|a press on a header, before it moves",
     "target": "dashboard",
     "edits": [
@@ -2217,7 +2217,7 @@
     ]
   },
   "tiling-slots-press": {
-    "control": "ADR-0015 §5.2 cover rule, part 3 at the press: the slots take no pointer from the press on a handle, before it moves: removed (only once it moves), a frame takes the pointer under a press",
+    "control": "cover rule, part 3 at the press: the slots take no pointer from the press on a handle, before it moves: removed (only once it moves), a frame takes the pointer under a press",
     "spec": "a press on a header, before it moves",
     "target": "dashboard",
     "edits": [
@@ -2228,7 +2228,7 @@
     ]
   },
   "tiling-settle": {
-    "control": "ADR-0015 §5.2 the settle: the slots take no pointer for 300 ms after any change of a shown slot's rectangle: removed, a click right after a drop or a resize lands in the frame moved under it",
+    "control": "the settle: the slots take no pointer for 300 ms after any change of a shown slot's rectangle: removed, a click right after a drop or a resize lands in the frame moved under it",
     "spec": "the settle",
     "target": "dashboard",
     "edits": [
@@ -2239,7 +2239,7 @@
     ]
   },
   "tiling-hit-pad": {
-    "control": "ADR-0015 §5.2: a divider's hit area is 8 px (24 coarse) whatever its gap, and the slots beside it are padded so it overlaps no frame: removed, the hit area lies over the frames' edges",
+    "control": "a divider's hit area is 8 px (24 coarse) whatever its gap, and the slots beside it are padded so it overlaps no frame: removed, the hit area lies over the frames' edges",
     "spec": "a divider takes the pointer over its whole hit area",
     "target": "dashboard",
     "edits": [
@@ -2250,7 +2250,7 @@
     ]
   },
   "tiling-held": {
-    "control": "ADR-0015 §5.2 as amended (live resize): a terminal's frame keeps its size while a divider moves and takes the new one once the pointer rests: removed, the terminal's engine is told its size at every step",
+    "control": "live resize: a terminal's frame keeps its size while a divider moves and takes the new one once the pointer rests: removed, the terminal's engine is told its size at every step",
     "spec": "a divider dragged live",
     "target": "dashboard",
     "marker": "[regression]",
@@ -2262,7 +2262,7 @@
     ]
   },
   "tiling-head-settle": {
-    "control": "Review of #305, S2-1: through the settle the pane headers take no pointer: removed, a click on a header a change just moved under the pointer gives that pane's frame the keys",
+    "control": "through the settle the pane headers take no pointer: removed, a click on a header a change just moved under the pointer gives that pane's frame the keys",
     "spec": "a header a change moved under the pointer",
     "target": "dashboard",
     "edits": [
@@ -2273,7 +2273,7 @@
     ]
   },
   "tiling-primary": {
-    "control": "Review of #305, S3-3: only the primary pointer starts a gesture: removed, a second finger on another handle takes over the drag and its release ends the first finger's press (the hold and the slots' cover lapse)",
+    "control": "only the primary pointer starts a gesture: removed, a second finger on another handle takes over the drag and its release ends the first finger's press (the hold and the slots' cover lapse)",
     "spec": "a second finger on another handle",
     "target": "dashboard",
     "edits": [
@@ -2284,7 +2284,7 @@
     ]
   },
   "tiling-hit-coarse": {
-    "control": "ADR-0015 §5.2: a divider's hit area is 24 px on a coarse pointer: removed, 8 px",
+    "control": "a divider's hit area is 24 px on a coarse pointer: removed, 8 px",
     "spec": "a coarse pointer: the divider takes 24 px",
     "target": "dashboard",
     "edits": [
@@ -2295,7 +2295,7 @@
     ]
   },
   "tiling-key-held": {
-    "control": "Review of #305, S3-4: the terminals keep their size while a divider is stepped from the keyboard and take the new one at the commit: removed, the terminal's engine is told its size at every press",
+    "control": "the terminals keep their size while a divider is stepped from the keyboard and take the new one at the commit: removed, the terminal's engine is told its size at every press",
     "spec": "a divider stepped from the keyboard: the terminal",
     "target": "dashboard",
     "marker": "[regression]",
@@ -2307,7 +2307,7 @@
     ]
   },
   "menu-slots": {
-    "control": "ADR-0015 §5.2: while a menu is open, in either view, no frame slot takes the pointer (FrameSlot, useMenuShield): removed, the press outside that only closes a menu is the pane's under it (its focus-guard cover gives the hostile frame the keys)",
+    "control": "while a menu is open, in either view, no frame slot takes the pointer (FrameSlot, useMenuShield): removed, the press outside that only closes a menu is the pane's under it (its focus-guard cover gives the hostile frame the keys)",
     "spec": "pressing outside to close the menu",
     "target": "dashboard",
     "edits": [
@@ -2318,7 +2318,7 @@
     ]
   },
   "menu-settle": {
-    "control": "ADR-0015 §5.2 the settle: after the last menu closes, no frame slot takes the pointer until no press is down and 300 ms have passed: removed, a double click's second press on an item, or a press right after the one that closed a menu, lands in the frame the menu lay over",
+    "control": "the settle: after the last menu closes, no frame slot takes the pointer until no press is down and 300 ms have passed: removed, a double click's second press on an item, or a press right after the one that closed a menu, lands in the frame the menu lay over",
     "spec": "choosing an item, or pressing outside to close the menu|pressing outside to close the menu over a hostile app",
     "target": "dashboard",
     "edits": [
@@ -2329,7 +2329,7 @@
     ]
   },
   "menu-head-settle": {
-    "control": "ADR-0015 §5.2: while a menu is open and through the settle after it, a press on a pane header's handle does nothing: removed, a press that closes a menu, or a double click's second where one lay, gives that header's pane the keys",
+    "control": "while a menu is open and through the settle after it, a press on a pane header's handle does nothing: removed, a press that closes a menu, or a double click's second where one lay, gives that header's pane the keys",
     "spec": "a press on a header’s handle right after a menu closed",
     "target": "dashboard",
     "edits": [
@@ -2352,7 +2352,7 @@
     ]
   },
   "menu-chips-settle": {
-    "control": "ADR-0015 §5.2: the phone bar's pane chips take no tap while a menu is open, through its settle, or through the layout's settle: removed, the tap that closes a menu over the chips, or a double tap's second on one of its items, shows a pane and gives its frame the keys",
+    "control": "the phone bar's pane chips take no tap while a menu is open, through its settle, or through the layout's settle: removed, the tap that closes a menu over the chips, or a double tap's second on one of its items, shows a pane and gives its frame the keys",
     "spec": "the phone bar’s pane chips",
     "target": "dashboard",
     "edits": [
@@ -2363,7 +2363,7 @@
     ]
   },
   "menu-list-settle": {
-    "control": "ADR-0015 §5.2: the empty pane's list takes no press while a menu is open, through its settle, or through the layout's settle: removed, the press that closes the empty pane's More, or a double click's second on one of its items, opens the resource under it and gives it the keys",
+    "control": "the empty pane's list takes no press while a menu is open, through its settle, or through the layout's settle: removed, the press that closes the empty pane's More, or a double click's second on one of its items, opens the resource under it and gives it the keys",
     "spec": "the empty pane’s list",
     "target": "dashboard",
     "edits": [
@@ -2374,7 +2374,7 @@
     ]
   },
   "term-keys-fields": {
-    "control": "ADR-0015 §6.6: a frame's keys message is a boolean only (has): removed, a view frame's keys message carries text of the pane's (its title) to the dashboard",
+    "control": "a frame's keys message is a boolean only (has): removed, a view frame's keys message carries text of the pane's (its title) to the dashboard",
     "spec": "view_size and stream_end carry numbers",
     "target": "runtime:term.js",
     "edits": [
@@ -2385,7 +2385,7 @@
     ]
   },
   "status-terminal-only": {
-    "control": "ADR-0015 §6.7: a title, status or bell is taken from a terminal frame only, never an app's (an app's script shares its connection frame); both layers removed: the listener's kind check and the tab's",
+    "control": "a title, status or bell is taken from a terminal frame only, never an app's (an app's script shares its connection frame); both layers removed: the listener's kind check and the tab's",
     "spec": "an app frame's title, status and bell are dropped",
     "target": "dashboard",
     "edits": [
@@ -2401,7 +2401,7 @@
     ]
   },
   "pane-focus-out-kind": {
-    "control": "ADR-0015 §6.7: focus_out is taken from a terminal frame only, never an app's (an app's script shares its connection frame's realm); both layers removed: the listener's kind check (in the dashboard's bundle and the own tab's, both of which hold frame-host.ts: count 2) and focusOutTaken's (found by its property, frameKind, which no other code has: no name the bundler may rename)",
+    "control": "focus_out is taken from a terminal frame only, never an app's (an app's script shares its connection frame's realm); both layers removed: the listener's kind check (in the dashboard's bundle and the own tab's, both of which hold frame-host.ts: count 2) and focusOutTaken's (found by its property, frameKind, which no other code has: no name the bundler may rename)",
     "spec": "an app frame's focus_out never enters pane mode",
     "target": "dashboard",
     "edits": [
@@ -2417,7 +2417,7 @@
     ]
   },
   "status-rate": {
-    "control": "ADR-0015 §6.7: at most 4 titles, states and bells a second per terminal frame",
+    "control": "at most 4 titles, states and bells a second per terminal frame",
     "spec": "a compromised terminal frame",
     "target": "dashboard",
     "edits": [
@@ -2429,7 +2429,7 @@
     ]
   },
   "status-title-clean": {
-    "control": "ADR-0015 §10: the frame cleans a program's title (no bidi, control or invisible character) and cuts it to 120 bytes",
+    "control": "the frame cleans a program's title (no bidi, control or invisible character) and cuts it to 120 bytes",
     "spec": "a hostile title: no bidi",
     "target": "runtime:term.js",
     "edits": [
@@ -2440,7 +2440,7 @@
     ]
   },
   "status-notify-opt-in": {
-    "control": "ADR-0015 §10: no notification without the user's own Notifications on, whatever the browser's permission",
+    "control": "no notification without the user's own Notifications on, whatever the browser's permission",
     "spec": "the browser's permission alone turns nothing on",
     "target": "dashboard",
     "edits": [
@@ -2452,7 +2452,7 @@
     ]
   },
   "status-notify-guest": {
-    "control": "ADR-0015 §10: a shared terminal, a view-only one included, never raises a notification",
+    "control": "a shared terminal, a view-only one included, never raises a notification",
     "spec": "a view-only guest: no title",
     "target": "dashboard",
     "edits": [
@@ -2464,7 +2464,7 @@
     ]
   },
   "status-guest-title": {
-    "control": "Review of #303 S1-3: no title on a terminal shared with the user (own machines only), in the dashboard",
+    "control": "no title on a terminal shared with the user (own machines only), in the dashboard",
     "spec": "a view-only guest: no title",
     "target": "dashboard",
     "edits": [
@@ -2475,7 +2475,7 @@
     ]
   },
   "status-reset-live": {
-    "control": "Review of #303 S2-4: nothing of the program's while the connection is not open (a view's end, a revoke), and what it said is gone after",
+    "control": "nothing of the program's while the connection is not open (a view's end, a revoke), and what it said is gone after",
     "spec": "a view-only guest: no title",
     "target": "dashboard",
     "edits": [
@@ -2490,7 +2490,7 @@
     ]
   },
   "status-latest": {
-    "control": "Review of #303 S2-3: past the rate the newest title or state waits and lands",
+    "control": "past the rate the newest title or state waits and lands",
     "spec": "a compromised terminal frame",
     "target": "dashboard",
     "edits": [
@@ -2502,7 +2502,7 @@
     ]
   },
   "status-title-invisible": {
-    "control": "Review of #303 S2-1: the chrome's title drops invisible and filler characters",
+    "control": "the chrome's title drops invisible and filler characters",
     "spec": "a hostile title: no bidi",
     "target": "dashboard",
     "edits": [
@@ -2514,7 +2514,7 @@
     ]
   },
   "status-title-symbols": {
-    "control": "Review of #303 S2-1: the chrome's title keeps no emoji, pictograph or Braille blank",
+    "control": "the chrome's title keeps no emoji, pictograph or Braille blank",
     "spec": "a hostile title: no bidi",
     "target": "dashboard",
     "edits": [
@@ -2538,7 +2538,7 @@
     ]
   },
   "status-title-style": {
-    "control": "Review of #303 S1-1: the title is drawn in a style no trusted part of the tab uses",
+    "control": "the title is drawn in a style no trusted part of the tab uses",
     "spec": "a program's title in its pane's header",
     "target": "dashboard",
     "edits": [
@@ -2549,7 +2549,7 @@
     ]
   },
   "status-panes-title-last": {
-    "control": "Review of #303 S1-1: the title comes last in the pane's header, after the name, the machine, the connection and every mark",
+    "control": "the title comes last in the pane's header, after the name, the machine, the connection and every mark",
     "spec": "a program's title in its pane's header",
     "target": "dashboard",
     "edits": [
@@ -2564,7 +2564,7 @@
     ]
   },
   "status-panes-title-gives-way": {
-    "control": "Review of #303 S1-2: the title takes only the room left; the pane's name and machine never shrink for it",
+    "control": "the title takes only the room left; the pane's name and machine never shrink for it",
     "spec": "a 120-byte title gives way first",
     "target": "dashboard",
     "edits": [
@@ -2575,7 +2575,7 @@
     ]
   },
   "status-panes-guest-title": {
-    "control": "Review of #303 S1-3: no title in the header of a pane shared with the user (own machines only)",
+    "control": "no title in the header of a pane shared with the user (own machines only)",
     "spec": "a shared pane shows no title",
     "target": "dashboard",
     "edits": [
@@ -2586,7 +2586,7 @@
     ]
   },
   "status-panes-click-keys": {
-    "control": "Review of #303 S2-2: a notification's click leaves the keys in the dashboard (the named pane's name, or off any frame), never in a terminal",
+    "control": "a notification's click leaves the keys in the dashboard (the named pane's name, or off any frame), never in a terminal",
     "spec": "a notification's click",
     "target": "dashboard",
     "edits": [
@@ -2598,8 +2598,8 @@
     ]
   },
   "restart-offer-fp": {
-    "control": "ADR-0017 R1: a restart's offer must name the fp_H of the offer the connection was opened with (runtime/connection.ts, step 17); a genuine HP over another certificate is refused before the frame sees it",
-    "spec": "R1: a restart offer naming another certificate",
+    "control": "a restart's offer must name the fp_H of the offer the connection was opened with (runtime/connection.ts, step 17); a genuine HP over another certificate is refused before the frame sees it",
+    "spec": "a restart offer naming another certificate",
     "target": "dashboard",
     "edits": [
       {
@@ -2610,8 +2610,8 @@
     ]
   },
   "restart-answer-fp": {
-    "control": "ADR-0017 R2: a restart's answer must carry fp_b, the certificate the permit names (runtime/connection.ts restartAnswer); another, from the frame's realm, is refused before it reaches the control plane",
-    "spec": "R2: a restart answer with another certificate",
+    "control": "a restart's answer must carry fp_b, the certificate the permit names (runtime/connection.ts restartAnswer); another, from the frame's realm, is refused before it reaches the control plane",
+    "spec": "a restart answer with another certificate",
     "target": "dashboard",
     "edits": [
       {
@@ -2622,8 +2622,8 @@
     ]
   },
   "restart-relay-policy": {
-    "control": "ADR-0017 R8: a relay-only connection's restart keeps the ICE transport policy relay (lem-frame.js onRestart setConfiguration)",
-    "spec": "R8: a relay-only restart asks the browser for relay only",
+    "control": "a relay-only connection's restart keeps the ICE transport policy relay (lem-frame.js onRestart setConfiguration)",
+    "spec": "a relay-only restart asks the browser for relay only",
     "target": "runtime:lem-frame.js",
     "edits": [
       {
@@ -2633,8 +2633,8 @@
     ]
   },
   "relay-only-filter": {
-    "control": "ADR-0002 §8.1 trn / ADR-0017 R8: the frame's own filter lets no non-relay candidate out of a relay-only connection, in any round, whatever the browser gathers",
-    "spec": "R8: a browser that gathers more on a relay-only restart",
+    "control": "the frame's own filter lets no non-relay candidate out of a relay-only connection, in any round, whatever the browser gathers",
+    "spec": "a browser that gathers more on a relay-only restart",
     "target": "runtime:lem-frame.js",
     "edits": [
       {

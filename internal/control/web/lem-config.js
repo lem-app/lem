@@ -14,7 +14,7 @@
 // Public License for more details.
 
 /**
- * The configuration a resource frame acts on (ADR-0003 §8.4). The control
+ * The configuration a resource frame acts on. The control
  * plane splices these values in as it serves this file, as it stamps BUILD
  * (each placeholder below appears exactly once in this file):
  *
@@ -23,7 +23,7 @@
  *   ORIGIN_SUFFIX  LEM_ORIGIN_SUFFIX, e.g. u.lem.gg
  *   ORIGIN_PORT    LEM_ORIGIN_PORT, or the empty string for the default port
  *   OWN_TAB        "on" where the control plane serves resources in their own
- *                  tab (ADR-0014, its deployment switch), else the empty
+ *                  tab, else the empty
  *                  string: a frame then admits its tab shell as a parent too
  *
  * Nothing is derived from location's first dot. A file served without the

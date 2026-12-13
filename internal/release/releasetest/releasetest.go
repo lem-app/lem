@@ -232,7 +232,7 @@ func DefaultTemplates() Templates {
 }
 
 // DarwinTemplates are minimal LaunchAgent templates in the frozen plist
-// context (ADR-0008 §6.2): each placeholder the whole text of a <string>.
+// context: each placeholder the whole text of a <string>.
 func DarwinTemplates() Templates {
 	const head = `<?xml version="1.0" encoding="UTF-8"?>` + "\n" +
 		`<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">` + "\n"
@@ -252,7 +252,7 @@ func DarwinTemplates() Templates {
 // Spec describes a test release.
 type Spec struct {
 	Version   string // X.Y.Z
-	OS        string // "" (linux) or darwin: a darwin/arm64 tarball with plists (ADR-0008)
+	OS        string // "" (linux) or darwin: a darwin/arm64 tarball with plists
 	Arch      string // default amd64 (arm64 for darwin)
 	Commit    string
 	Date      string

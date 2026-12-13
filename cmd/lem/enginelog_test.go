@@ -125,7 +125,7 @@ func TestEngineLogStartAndRotation(t *testing.T) {
 	}
 }
 
-// SECURE (review macos-runtime-1 N4): a log file that is not this user's
+// SECURE: a log file that is not this user's
 // is refused, and nothing is written to it. A real file of another user
 // needs root to make; here the required owner is moved instead, and the
 // macOS job does it with a real second user (enginelog_darwin_test.go).

@@ -202,8 +202,8 @@ func TestAdminTokenAndPeer(t *testing.T) {
 	}
 }
 
-// A dashboard that cannot start never takes the public service with it
-// (review M1): lem-control logs it loudly and serves without it.
+// A dashboard that cannot start never takes the public service with it:
+// lem-control logs it loudly and serves without it.
 func TestAdminFailureLeavesTheServiceUp(t *testing.T) {
 	cases := map[string]func(t *testing.T) string{
 		"a file at the socket's path": func(t *testing.T) string {

@@ -26,7 +26,7 @@ import (
 	"github.com/lem-app/lem/internal/release"
 )
 
-// R-11, production build: the build does not call itself a test build, it
+// Production build: the build does not call itself a test build, it
 // pins exactly the key of the ceremony of 2026-11-29 (lem-release.pub at the
 // repository root, its public file of record) and no test key, and so a
 // release signed by test key A is refused as signed by an unknown key.
@@ -56,7 +56,7 @@ func TestProductionBuildPinsNoTestKey(t *testing.T) {
 	if len(ids) != 1 || !file.Equal(pinned) {
 		t.Fatalf("the binary pins %v, lem-release.pub holds %v: they must be the same single key", ids, file.IDs())
 	}
-	// release-verify.yml (R-10) reads the key ID from the comment line, and
+	// release-verify.yml reads the key ID from the comment line, and
 	// users compare the key with the README's: both must name this key.
 	if want := "untrusted comment: minisign public key " + ids[0]; lines[0] != want {
 		t.Fatalf("lem-release.pub's comment line is %q, not %q", lines[0], want)

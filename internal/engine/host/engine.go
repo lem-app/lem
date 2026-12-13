@@ -15,10 +15,10 @@
 
 // Package host is the transport and identity side of the long-lived
 // engine (`lem engine run`): the authenticated control channel to the
-// control plane (ADR-0002 §7, ADR-0004 §9), connection handling with the
-// permit and peer-binding order of ADR-0002 §9, leases and revocation
-// (§10), and the stream router that admits every stream against the
-// connection's Grant (ADR-0004 §6.3) before the resource side sees it.
+// control plane, connection handling with the
+// permit and peer-binding checks in order, leases and revocation,
+// and the stream router that admits every stream against the
+// connection's Grant before the resource side sees it.
 //
 // The resource side is reached only through Resources.
 package host
@@ -48,7 +48,7 @@ var ErrRevoked = errors.New("this machine was removed by its owner; to use it ag
 
 // Config is everything the engine needs. Dir, Key, Enrollment, Policy and
 // Resources are required. Policy is the read side of the persisted policy
-// state (ADR-0004 §6.2: the resource side's state.json, which Resources
+// state (the resource side's state.json, which Resources
 // writes through HelloAck and PolicyRevoke).
 type Config struct {
 	Dir           *devstate.Dir
@@ -63,7 +63,7 @@ type Config struct {
 	Logger    *log.Logger      // nil = log.Default()
 
 	// BackoffMin and BackoffMax bound the reconnect delay: 1 s doubling to
-	// 60 s, each wait ±20 % (ADR-0002 §7.1). Zero means those defaults.
+	// 60 s, each wait ±20 %. Zero means those defaults.
 	BackoffMin, BackoffMax time.Duration
 
 	hooks hooks // test seams, set only by this package's tests
@@ -75,30 +75,30 @@ type pairRead func(*webrtc.ICECandidatePair, error) (*webrtc.ICECandidatePair, e
 
 // hooks are test seams. Production leaves every one zero.
 type hooks struct {
-	disablePionFingerprintCheck bool                       // N-22: only the post-DTLS check may catch the mismatch
+	disablePionFingerprintCheck bool                       // only the post-DTLS check may catch the mismatch
 	afterSetRemote              func()                     // widen the window after SetRemoteDescription
 	beforeCertCheck             func()                     // delay the post-DTLS check
 	pingInterval                time.Duration              // websocket keepalive
 	onDial                      func()                     // count control dials
-	onNewPeerConnection         func()                     // count PeerConnections (N-15)
-	onGathered                  func(*webrtc.ICECandidate) // every candidate pion gathered, before filtering (N-26)
+	onNewPeerConnection         func()                     // count PeerConnections
+	onGathered                  func(*webrtc.ICECandidate) // every candidate pion gathered, before filtering
 	maxOperations               int                        // overrides maxOperations
 	maxConns                    int                        // overrides maxConns
 	beforeOffer                 func()                     // stall between SetLocalDescription and the offer
 	bindOtherFingerprint        bool                       // bind the permit to a certificate the offer does not carry
 	requireRelayPair            bool                       // demand a relayed pair whatever the transport
-	restartRequireRelayPair     bool                       // demand a relayed pair after an ICE restart only (ADR-0017 R8)
-	restartRemoteCert           func([]byte) []byte        // the peer certificate an ICE restart's re-check reads (R3)
-	restartSelectedPair         pairRead                   // what R8's wait after a restart reads of pion's selected pair
+	restartRequireRelayPair     bool                       // demand a relayed pair after an ICE restart only
+	restartRemoteCert           func([]byte) []byte        // the peer certificate an ICE restart's re-check reads
+	restartSelectedPair         pairRead                   // what the wait for a relayed pair after a restart reads of pion's selected pair
 	engineStreams               *session.Budget            // overrides the engine-wide app budget
 	resourceBudget              func() *session.Budget     // overrides each resource's budget
 	beforeOpPolicyCheck         func(protocol.Grant)       // runs just before the operation's policy re-read
 	onBackoff                   func(time.Duration)        // the reconnect delay chosen, before jitter
-	noViewFilter                bool                       // a view stream without layer 3 (S-06: each layer alone)
+	noViewFilter                bool                       // a view stream without layer 3 (each layer alone)
 	beforeServe                 func()                     // between a session's handshake and its serving
 	relayFallbackAfter          time.Duration              // overrides wire.RelayFallbackAfter
 	retireGrace                 time.Duration              // overrides retireGrace
-	afterOfferWrite             func()                     // between the offer's write and offerSent (S2-4)
+	afterOfferWrite             func()                     // between the offer's write and offerSent
 	watchWoke                   func()                     // watch saw the lease end, before it closes
 
 	// guestBudget overrides a guest budget of kind "engine", "app" or
@@ -124,8 +124,8 @@ type Engine struct {
 	policyGen atomic.Uint64 // bumped on every persisted policy change
 	opsCtx    context.Context
 	opSlots   chan struct{}   // bounds operation goroutines
-	streams   *session.Budget // every app connection's streams together (ADR-0004 §6.5)
-	guests    *session.Budget // every guest app connection's streams together (ADR-0013 §6.4)
+	streams   *session.Budget // every app connection's streams together
+	guests    *session.Budget // every guest app connection's streams together
 
 	resMu     sync.Mutex
 	resources map[string]*resourceEntry // each connected resource's connections together
@@ -208,7 +208,7 @@ func New(cfg Config) (*Engine, error) {
 
 // Run keeps a control session up until ctx ends or the machine is revoked.
 // Established connections outlive a lost control session until their
-// leases end (ADR-0002 §10); everything is closed when Run returns.
+// leases end; everything is closed when Run returns.
 func (a *Engine) Run(ctx context.Context) error {
 	a.opsCtx = ctx
 	final, finalErr := devstate.ControlStopped, ""
@@ -243,8 +243,8 @@ func (a *Engine) Run(ctx context.Context) error {
 		// Only a healthy session resets the backoff (see healthySession):
 		// reaching hello_ack is not enough, so a control plane that closes
 		// right after it, or a clone and its original superseding each
-		// other, back off as any failure does. A 4003 never resets it
-		// (ADR-0004 §9), so a version mismatch settles at the maximum.
+		// other, back off as any failure does. A 4003 never resets it,
+		// so a version mismatch settles at the maximum.
 		if res.healthy {
 			delay = a.cfg.BackoffMin
 		}
@@ -261,7 +261,7 @@ func (a *Engine) Run(ctx context.Context) error {
 	}
 }
 
-// CPNow is control-plane time (ADR-0002 §7.3), anchored at the last
+// CPNow is control-plane time, anchored at the last
 // hello_ack; false before the first one. The resource side reads it for
 // operation grants.
 func (a *Engine) CPNow() (time.Time, bool) { return a.verifier.CPNow() }
@@ -314,7 +314,7 @@ const maxClosedKept = 256
 // report made while no session serves, or lost with a session that
 // ended, is kept, up to maxClosedKept, and sent once the next one serves
 // (serve). Without it the control plane kept the connection until its
-// lease lapsed (review of #198, L2). A report it no longer needs, for a
+// lease lapsed. A report it no longer needs, for a
 // connection it forgot, it ignores.
 func (a *Engine) sendClosed(m *wire.ConnectionClosed) {
 	a.mu.Lock()
@@ -366,7 +366,7 @@ func engineBudget(cfg Config) *session.Budget {
 	return session.NewEngineBudget()
 }
 
-// guestBudget is a new guest budget of kind (ADR-0013 §6.4): "engine" all
+// guestBudget is a new guest budget of kind: "engine" all
 // guests' app streams, "app" all guests' of one app, "person" one guest's
 // of one app; or the test's.
 func guestBudget(cfg Config, kind string) *session.Budget {
@@ -386,7 +386,7 @@ func guestBudget(cfg Config, kind string) *session.Budget {
 }
 
 // guestBudgets is what a guest's connection to app id, as sub, counts
-// against besides the owner's budgets (ADR-0013 §6.4): all guests, all
+// against besides the owner's budgets: all guests, all
 // guests of the app, and this guest on it; held, like resourceBudget's,
 // until releaseResourceBudget of each returned key. Every one is admitted
 // before a stream is (a busy reset otherwise), so the owner keeps the rest
@@ -406,8 +406,8 @@ type resourceEntry struct {
 	conns  int
 }
 
-// resourceBudget is the budget every connection to resource id shares
-// (ADR-0004 §6.5): a resource open in many tabs exhausts only itself. The
+// resourceBudget is the budget every connection to resource id shares:
+// a resource open in many tabs exhausts only itself. The
 // caller holds it until releaseResourceBudget; the entry goes with the
 // resource's last connection, so the map holds only resources connected
 // now.

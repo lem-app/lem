@@ -28,7 +28,7 @@ import (
 
 func revokePath(id string) string { return "/v1/machines/" + id + "/revoke" }
 
-// The owner removes a machine with a live connection (ADR-0002 §10, §11):
+// The owner removes a machine with a live connection:
 // the browser is told connection.closed revoked, the engine's session ends
 // with 4010, its key is refused at authentication and at enrollment, the
 // machine stays listed as revoked, nothing can be connected to it, the
@@ -98,8 +98,8 @@ func TestMachineRevokeByAnotherAccount(t *testing.T) {
 }
 
 // The request needs the exact Origin and an empty body, and a live
-// session only: no step-up (ADR-0007 §3.3, a change from ADR-0002 §11's
-// ruling), so a session past the re-authentication window removes it.
+// session only: no step-up, so a session past the re-authentication window
+// removes it.
 func TestMachineRevokeChecks(t *testing.T) {
 	w := setup(t)
 	if r := w.b.DoHeader(http.MethodPost, revokePath(w.m.ID), nil, http.Header{}); r.Status != http.StatusForbidden || r.Error() != "forbidden_origin" {

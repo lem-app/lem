@@ -46,7 +46,7 @@ func (h *harness) results(id string, n int) []*wire.OperationResult {
 	return out
 }
 
-// ADR-0002 §8.2, ADR-0004 §9: the request bytes are verified against the
+// The request bytes are verified against the
 // permit's rqh before parsing, the façade gets the verified document, and
 // each state change is relayed with request_id and key and no reason.
 func TestOperationIsVerifiedAndRelayed(t *testing.T) {
@@ -104,7 +104,7 @@ func TestOperationRefusals(t *testing.T) {
 		}
 	}
 	// Args the contract refuses (a label with #) are the resource side's
-	// to refuse, with the key (internal/engine/resources T12, T24).
+	// to refuse, with the key (tested in internal/engine/resources).
 	select {
 	case op := <-h.res.opsDone:
 		t.Fatalf("a refused operation reached the façade: %+v", op)

@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// A guest's pane on a phone (docs/design/sharing.md §3.7): with the
+// A guest's pane on a phone: with the
 // on-screen keyboard up, or in landscape, Lem's mark of someone else's
 // terminal and the owner's name stay on screen, above the frame (never over
 // what the terminal draws), on one line, and the terminal keeps a usable

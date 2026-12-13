@@ -30,7 +30,7 @@ import (
 	"github.com/lem-app/lem/internal/engine/resources/provider"
 )
 
-// An attachment's first moments (bug 3 of #193's harness). tmux's attach
+// An attachment's first moments. tmux's attach
 // client makes its terminal raw only once it runs. On a PTY still in the
 // default cooked mode, a ^C, ^Z, ^\ or ^D sent at once was the line
 // discipline's SIGINT, SIGTSTP, SIGQUIT or end of file to the client, and

@@ -20,9 +20,9 @@ import (
 	"path/filepath"
 )
 
-// Layout is where everything goes (ADR-0005 §6.5). It is computed by
+// Layout is where everything goes. It is computed by
 // LayoutFrom from environment values main passes in; nothing in this
-// package reads the environment or resolves HOME itself (§6.1, §11.1), so
+// package reads the environment or resolves HOME itself, so
 // a test's layout is a temporary directory and nothing else.
 type Layout struct {
 	Home       string // $HOME
@@ -32,13 +32,13 @@ type Layout struct {
 	CacheHome  string // effective $XDG_CACHE_HOME
 	RuntimeDir string // $XDG_RUNTIME_DIR, "" if unset
 
-	// OS is runtime.GOOS, set by main: "darwin" is macOS under launchd
-	// (ADR-0008 §6.4); anything else, "" included, is Linux under
+	// OS is runtime.GOOS, set by main: "darwin" is macOS under launchd;
+	// anything else, "" included, is Linux under
 	// systemd --user, exactly as before.
 	OS string
 }
 
-// darwin reports a macOS layout (ADR-0008).
+// darwin reports a macOS layout.
 func (l Layout) darwin() bool { return l.OS == "darwin" }
 
 // goos is the release platform of this layout.
@@ -52,7 +52,7 @@ func (l Layout) goos() string {
 // LayoutFrom computes the layout from environment values (HOME and the
 // XDG_* variables), with the XDG rules: an unset or relative value means
 // the default under HOME. It is used for the shell's environment and for
-// the user manager's alike, so the two can be compared (§6.3).
+// the user manager's alike, so the two can be compared.
 func LayoutFrom(env map[string]string) Layout {
 	home := env["HOME"]
 	xdg := func(name, def string) string {
@@ -74,7 +74,7 @@ func LayoutFrom(env map[string]string) Layout {
 	return l
 }
 
-// Fixed names (§6.5). They are the code's, and the uninstaller computes
+// Fixed names. They are the code's, and the uninstaller computes
 // its delete set from them, never from install.json alone.
 const (
 	unitEngine   = "lem-engine.service"
@@ -87,7 +87,7 @@ const (
 	previousLink = "previous"
 	stagingMark  = ".lem-staging"
 
-	// macOS (ADR-0008 §6.2, §6.4): the two LaunchAgents' files (their
+	// macOS: the two LaunchAgents' files (their
 	// labels are the names without .plist), the tmux socket's directory
 	// inside the library, and the socket. Frozen at the first darwin
 	// release, like the systemd unit names.
@@ -101,7 +101,7 @@ const (
 	copyFIFODir = "copy"
 	engineLog   = "engine.log"
 	// maxSockPath bounds the socket's path: sun_path is 104 bytes on
-	// macOS, and tmux needs its terminating NUL (ADR-0008 §6.4).
+	// macOS, and tmux needs its terminating NUL.
 	maxSockPath = 100
 )
 

@@ -20,7 +20,7 @@
 //
 // The fake CP has no sharing: GET /v1/me is told it is on, and every
 // sharing answer is replaced in the page with page.route, as the real
-// control plane gives it (docs/design/sharing-api.md). A terminal shared
+// control plane gives it. A terminal shared
 // with the user connects to the fake's own terminal (the request is sent
 // without its share_id, and the answer says control), so the guest's tab
 // is a live one.

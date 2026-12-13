@@ -32,9 +32,9 @@ import (
 	"github.com/lem-app/lem/internal/cp/config"
 )
 
-// Sign-in with GitHub (ADR-0007 §3.1), through a GitHub App's web flow:
-// OAuth 2.0, not OIDC, so there is no ID token, nonce or iss, and ADR-0002
-// §4's claim checks do not apply. The controls are the ones the callback
+// Sign-in with GitHub, through a GitHub App's web flow:
+// OAuth 2.0, not OIDC, so there is no ID token, nonce or iss, and the
+// id_token claim checks do not apply. The controls are the ones the callback
 // shares with OIDC issuers (state bound to the preauth cookie and single
 // use, the per-issuer callback path), PKCE S256 on the authorization
 // request and in the code exchange, and the exchange itself, which the CP
@@ -104,8 +104,8 @@ func (s *Service) gitHubIdentity(ctx context.Context, p *provider, code, verifie
 		return idClaims{}, refuse("github.emails")
 	}
 	out := idClaims{Issuer: p.iss.URL, Subject: user.ID.String()}
-	// The primary address, verified or not: verified only if GitHub says so
-	// (G-01). Without a primary there is no email.
+	// The primary address, verified or not: verified only if GitHub says so.
+	// Without a primary there is no email.
 	for _, e := range emails {
 		if e.Primary {
 			out.Email, out.EmailVerified = e.Email, e.Verified

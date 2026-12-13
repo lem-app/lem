@@ -35,7 +35,7 @@ const (
 	ReasonProcTable = "proc"             // the listener tables could not be read
 	// ReasonProgram is a guest's dial refused by Guard.Program: the port is
 	// served by a program other than the one pinned for guests, or the
-	// program could not be told (ADR-0013 §5.2).
+	// program could not be told.
 	ReasonProgram = "program_changed"
 )
 
@@ -48,7 +48,7 @@ type GuardError struct {
 
 func (e *GuardError) Error() string { return "loopback guard: " + e.Reason + ": " + e.Addr }
 
-// AsResourceError maps a dial error to the §7 taxonomy.
+// AsResourceError maps a dial error to a resource error.
 func AsResourceError(err error) *resource.Error {
 	var ge *GuardError
 	if errors.As(err, &ge) {
@@ -67,7 +67,7 @@ func AsResourceError(err error) *resource.Error {
 	return resource.Errorf(resource.ErrUnavailable, "app upstream is unreachable", err.Error())
 }
 
-// Guard is the §4.2 dial-time guard. Every upstream dial goes through a
+// Guard is the dial-time guard. Every upstream dial goes through a
 // net.Dialer whose Control is Guard.Control, which independently requires,
 // before connect:
 //
@@ -78,10 +78,10 @@ func AsResourceError(err error) *resource.Error {
 //  3. the listener UID from /proc/net/tcp*, or pcblist_n on darwin
 //     (ReadTables, FindListener), equals the pin; with the "none" pin, no
 //     listener row may match;
-//  4. for a guest's dial (ADR-0013 §5.2), Program, given the same tables
+//  4. for a guest's dial, Program, given the same tables
 //     and the listener's rows, accepts the program that serves them.
 //
-// The window between this check and connect is accepted (§4.2).
+// The microsecond window between this check and connect is accepted.
 type Guard struct {
 	Target   netip.AddrPort
 	Pin      resource.ListenerPin
@@ -146,7 +146,7 @@ func (g Guard) Dialer(timeout time.Duration) *net.Dialer {
 	return &net.Dialer{Timeout: timeout, Control: g.Control}
 }
 
-// Probe is the reachability probe (§3.3): one guarded TCP connect with a
+// Probe is the reachability probe: one guarded TCP connect with a
 // 1 s timeout, closed at once.
 func (g Guard) Probe(ctx context.Context) resource.AppReachability {
 	c, err := g.Dialer(time.Second).DialContext(ctx, "tcp", g.Target.String())

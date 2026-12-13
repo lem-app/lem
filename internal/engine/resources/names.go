@@ -23,7 +23,7 @@ import (
 	"github.com/lem-app/lem/internal/engine/resources/state"
 )
 
-// Names (ADR-0004 implementation notes, "Unique names"). On one machine no
+// Names. On one machine no
 // two terminals share a name and no two apps do; a terminal and an app
 // may. A resource's name is its label. Two labels are the same name when,
 // with leading and trailing white space (unicode.IsSpace) trimmed, they

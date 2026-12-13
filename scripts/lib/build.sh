@@ -326,7 +326,7 @@ lem_out_check() {
     return 1
   fi
   # The only check that stops a marked directory being emptied when it is
-  # the checkout, HOME, or holds either (harness-test.sh, B1 cases).
+  # the checkout, HOME, or holds either (harness-test.sh's cases).
   for root in "$checkout" "$home"; do
     if [ "$r" = "$root" ]; then
       echo "lem: refusing output directory $p ($r): it is $root" >&2

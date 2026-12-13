@@ -21,7 +21,7 @@ import (
 )
 
 // Terminal stream DAT tag 7: the window's new size, engine→frame, on a
-// view stream only (ADR-0010 §16 item 18). A view attachment opens at the
+// view stream only. A view attachment opens at the
 // window's size (the SYN reply's cols and rows); when the owner's window
 // changes size, the engine resizes the view's PTY itself and first sends
 //

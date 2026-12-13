@@ -37,7 +37,7 @@ type UninstallOptions struct {
 	DisableLinger bool // --disable-linger: only if this installer enabled it
 }
 
-// Uninstall is `lem uninstall` (ADR-0005 §6.8). It stops and disables both
+// Uninstall is `lem uninstall`. It stops and disables both
 // units, then deletes only paths in a set the code computes (the fixed
 // names, and inside version directories only allowlisted names),
 // intersected with install.json, and only those that are ours. It never
@@ -249,7 +249,7 @@ func (s *session) removeAll() (kept int, err error) {
 	}
 	s.removeLegacyMarker() // legacy.go: the pre-v0.1.4 marker, delete after v0.2
 	s.forgetLegacyOn()     // legacy.go: a move from before v0.1.4 cut short, delete after v0.2
-	// The engine's own marker (F9): it wrote it, so it has no recorded hash.
+	// The engine's own marker: it wrote it, so it has no recorded hash.
 	if st, ok, _ := s.lib.lstat(stoppedName); ok && st.Mode&unix.S_IFMT == unix.S_IFREG {
 		if err := s.lib.unlink(stoppedName); err != nil {
 			return kept, err
@@ -364,7 +364,7 @@ func (s *session) walk(rel string) *dir {
 }
 
 // purge renames the state directory to lem.purged-<UTC time> beside it and
-// prints the path; it deletes nothing (§6.8).
+// prints the path; it deletes nothing.
 func (in *Installer) purge(yes bool) error {
 	if !yes {
 		return nil
@@ -400,7 +400,7 @@ func (in *Installer) purge(yes bool) error {
 
 // reRun asks its question (if any) here, then re-runs the command in a
 // transient unit outside lem-tmux.service and lem-engine.service, so that
-// stopping them does not kill it half-way (§6.7).
+// stopping them does not kill it half-way.
 func (in *Installer) reRun(ctx context.Context, warning string, args []string) error {
 	if warning != "" {
 		in.say("%s", warning)
@@ -414,7 +414,7 @@ func (in *Installer) reRun(ctx context.Context, warning string, args []string) e
 	}
 	unit := fmt.Sprintf("lem-%s-%d", args[0], in.Clock.Now().Unix())
 	if in.Layout.darwin() {
-		// macOS (ADR-0008 §6.1): no transient unit; the command is re-run
+		// macOS: no transient unit; the command is re-run
 		// in its own session (setsid), its output to a log file. launchd
 		// kills only the stopped job's process group, so it survives.
 		log := in.Layout.ReRunLog(unit)

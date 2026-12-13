@@ -15,7 +15,7 @@
 
 package live_test
 
-// The relay's two pools per user (ADR-0015 §8.4, O-11): connections to the
+// The relay's two pools per user: connections to the
 // user's own machines relay under the own handle and allowance, every
 // connection through a share under the shared ones. The CP picks the pool
 // from the connection's authorisation. A hostile shared app holds the
@@ -121,7 +121,7 @@ func poolSetup(t *testing.T, opts ...func(*cptest.Setup)) *poolWorld {
 	return w
 }
 
-// SECURE (ADR-0015 §8.4, the attack planted): Bob opens Alice's shared app
+// SECURE (the attack planted): Bob opens Alice's shared app
 // once. Its frame holds the credential of his guest connection, sends it
 // out, and an outside client spends it: here, relayed bytes the meter
 // reports on its handle, up to and past the allowance (the 16 allocations

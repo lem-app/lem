@@ -25,7 +25,7 @@ import (
 	"github.com/lem-app/lem/internal/cp/cptest"
 )
 
-// SECURE: SessionPrincipal (ADR-0010 §18) is a user's own live session and
+// SECURE: SessionPrincipal is a user's own live session and
 // nothing else: another user's session ID, an unknown one, an empty one,
 // and a session signed out are ErrUnauthenticated; the user's live session
 // is the principal Authenticate makes for its cookie.
@@ -59,7 +59,7 @@ func TestSessionPrincipal(t *testing.T) {
 	}
 }
 
-// S1 (review of #215). SECURE: SessionPrincipal's own checks, each alone:
+// SECURE: SessionPrincipal's own checks, each alone:
 // a user disabled with the session left live (status only, so that the
 // session lookup cannot be what refuses), and a session past its idle
 // expiry, and one in use past its absolute expiry, are ErrUnauthenticated.

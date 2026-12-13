@@ -2,7 +2,7 @@
 // Copyright (c) 2025 Lem
 //
 // Installed as /etc/apt/apt.conf.d/52lem-unattended-upgrades by
-// provision.sh (ADR-0006 §3.7). Ubuntu's own file (50unattended-upgrades)
+// provision.sh. Ubuntu's own file (50unattended-upgrades)
 // already takes the security pocket; this adds Docker's repository, so a
 // docker-ce fix lands too (dockerd restarts with live-restore: true, and the
 // containers keep running), and says plainly that nothing reboots by

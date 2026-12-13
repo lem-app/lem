@@ -22,7 +22,7 @@ import (
 	"time"
 )
 
-// `id -P` as the spike recorded it (ADR-0008 §4.1, runs S1 and S2): the
+// `id -P` as recorded on macOS: the
 // runner user, and a second user with zsh.
 func TestParseMasterPasswd(t *testing.T) {
 	a, err := parseMasterPasswd([]byte("runner:********:501:20::0:0:Anka:/Users/runner:/bin/bash\n"), 501)
@@ -33,8 +33,8 @@ func TestParseMasterPasswd(t *testing.T) {
 	if err != nil || a.Home != "/Users/lemspike2" || a.Shell != "/bin/zsh" {
 		t.Fatalf("%+v %v", a, err)
 	}
-	// id prints gecos (the Full Name) raw, and a Full Name may hold ':'
-	// (review macos-runtime-1 S1): home and shell are the last two fields.
+	// id prints gecos (the Full Name) raw, and a Full Name may hold ':':
+	// home and shell are the last two fields.
 	for _, line := range []string{
 		"blake:********:501:20::0:0:Blake: work:/Users/blake:/bin/zsh\n",
 		"blake:********:501:20::0:0:Dr. X: Lab: B:/Users/blake:/bin/zsh\n",
@@ -126,7 +126,7 @@ func TestLookupAccountBSD(t *testing.T) {
 }
 
 func TestParseBootSessionUUID(t *testing.T) {
-	const s1 = "0D2444FC-8BAB-4C97-B82E-60A3CDC37283" // run S1
+	const s1 = "0D2444FC-8BAB-4C97-B82E-60A3CDC37283"
 	if got, err := parseBootSessionUUID(s1); err != nil || got != s1 {
 		t.Fatalf("%q %v", got, err)
 	}

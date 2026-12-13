@@ -26,7 +26,7 @@ import (
 )
 
 // templates reads version v's units/ as it was written (each file's hash
-// recorded), the signed data any binary renders (§8.1).
+// recorded), the signed data any binary renders.
 func (s *session) templates(v string) (map[string][]byte, error) {
 	vd, err := s.lib.sub(v)
 	if err != nil {
@@ -66,7 +66,7 @@ func renderAll(tmpls map[string][]byte, lemBin, tmux string) (map[string][]byte,
 }
 
 // renderUnits renders version v's templates for this machine: on Linux
-// with lem at lemBin; on macOS the plists (ADR-0008 §6.2), whose engine
+// with lem at lemBin; on macOS the plists, whose engine
 // always runs V/lem itself (launchd reports the path it was given, so the
 // health check needs the version in it), with the socket, tmux.conf and
 // the engine's log at their fixed places.
@@ -133,8 +133,8 @@ func (s *session) verifyPlists(st *staging, v, tmux string) error {
 }
 
 // verifyUnits renders version v's units into a scratch directory under
-// their real names and runs systemd-analyze --user verify on both together
-// (§8.6), before anything is switched; a refusal changes nothing. The
+// their real names and runs systemd-analyze --user verify on both together,
+// before anything is switched; a refusal changes nothing. The
 // scratch copy runs V/lem, which exists, where the placed copy runs
 // current/lem, which does not point at V yet: verify checks that the
 // executable exists.
@@ -223,7 +223,7 @@ func (p placed) any() bool {
 }
 
 // terminalsPending: a changed lem-tmux.service (gg.lem.tmux.plist) or
-// tmux.conf is placed but the running server is left alone (§8.5).
+// tmux.conf is placed but the running server is left alone.
 func (p placed) terminalsPending() bool { return p[unitTmux] || p[tmuxConf] || p[plistTmux] }
 
 // placeUnits renders version v's templates for this machine (current/lem,
@@ -270,12 +270,12 @@ func (s *session) placeUnits(v, tmux, otherVersion string, force bool) (placed, 
 	if s.in.Layout.darwin() {
 		// The engine's plist is placed by startEngine, once the machine is
 		// enrolled: on macOS a placed plist is an enabled one, which launchd
-		// starts at the next login (review macos-installer-1, S2), where on
+		// starts at the next login, where on
 		// Linux the engine unit is placed but enabled only then.
 		names = []string{plistTmux, tmuxConf}
 		if s.enginePlistPlaced() {
 			// Once placed it is re-rendered with the rest: it names V/lem,
-			// so an update or a rollback changes it (ADR-0008 §6.7).
+			// so an update or a rollback changes it.
 			names = []string{plistTmux, plistEngine, tmuxConf}
 		}
 	}

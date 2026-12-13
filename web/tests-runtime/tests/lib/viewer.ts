@@ -15,12 +15,12 @@
 
 // A "Can view" guest of termA, the way a guest opens it: Shared with me,
 // Open. The fake CP has no sharing, so the sharing answers are given in the
-// page (Playwright's page.route) as the control plane gives them
-// (docs/design/sharing-api.md): GET /v1/me says sharing is on, Shared with
+// page (Playwright's page.route) as the control plane gives them:
+// GET /v1/me says sharing is on, Shared with
 // me lists termA as a Can view share from Alice, and the guest's permit
 // request, which names the share, reaches the fake CP without it and is
 // answered with mode "view". The dashboard does the rest itself: it puts
-// mode "view" on the frame's offer (ADR-0010 §16 item 19).
+// mode "view" on the frame's offer.
 
 import { expect, type Page, type Route } from '@playwright/test';
 import { D, RES, go, signIn, tab } from './rt.ts';
@@ -106,7 +106,7 @@ export async function openAsViewer(page: Page, { expectOpen = true, typist = fal
   await signIn(page);
   await go(page, '/shared');
   await page.getByRole('list', { name: 'Shared with you' }).getByRole('button', { name: `Open ${T.label}` }).click();
-  // /workspaces, where /workspace redirects (ADR-0015 §3.5).
+  // /workspaces, where /workspace redirects.
   await expect(page).toHaveURL(new RegExp(`^${D}/workspaces?$`));
   if (expectOpen) await expect(tab(page, T)).toHaveAttribute('data-status', 'open', { timeout: 30_000 });
   return v;

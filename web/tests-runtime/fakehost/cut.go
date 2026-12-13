@@ -15,7 +15,7 @@
 
 package main
 
-// A path cut, as a network change on the machine's side (ADR-0017 §1):
+// A path cut, as a network change on the machine's side:
 // every UDP socket the fake host's ICE holds at the cut (host and server-
 // reflexive candidates, and relay allocations over UDP) goes silent both
 // ways, for good, so ICE truly goes disconnected at both ends. Sockets

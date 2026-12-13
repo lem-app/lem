@@ -15,7 +15,7 @@
 # Public License for more details.
 #
 # ---------------------------------------------------------------------------
-# The installer against a real systemd --user (ADR-0005 §11), on the
+# The installer against a real systemd --user, on the
 # distribution floor: Debian 12, Ubuntu 22.04, AlmaLinux 9 (RHEL 9
 # family). The host-side launcher: it never runs as root, only builds the
 # purpose-built image (docker/installer-test.Dockerfile) and starts its
@@ -24,20 +24,20 @@
 # lem-installer-test-entry, which carries the guard (e2e/installer/
 # entry.sh); the cases are e2e/installer/cases.sh.
 #
-# Two phases, each first running G-1 (the entry point without the marker,
+# Two phases, each first running the guard's test (the entry point without the marker,
 # with a forged marker, as a non-root user, with /home a mount, and in the
 # wrong mode for its PID 1 must refuse, and create no user):
 #   bootstrap   PID 1 is the image's lem-installer-test-init, not systemd:
-#               install.sh's own cases (R-01 to R-07 and the rest of
+#               install.sh's own cases (the rest of
 #               cases.sh's bootstrap section), with a stub systemctl that
 #               answers only `--user is-system-running`. Runs wherever
-#               Docker runs (review installer-release-1, M-2).
+#               Docker runs.
 #   lifecycle   systemd as PID 1: install, update, rollback, uninstall,
 #               and the upgrade from v0.1.3 (cases.sh legacy).
 #
 #   scripts/installer-test.sh [DISTRO...]                  # both phases
 #   scripts/installer-test.sh --bootstrap-only [DISTRO...] # the first only
-#   scripts/installer-test.sh --shipped DIR [DISTRO...]    # R-10: a downloaded
+#   scripts/installer-test.sh --shipped DIR [DISTRO...]    # a downloaded
 #       release, its own install.sh (pinning the production key), through
 #       install.sh's verification and hand-over, in bootstrap mode
 #
@@ -198,14 +198,14 @@ boot() {
 }
 users_of() { docker exec "$1" sh -c 'getent passwd | grep -c "^lemt" || true'; }
 
-# ---- G-1: the guard refuses, and creates no user -------------------------------------------
+# ---- the guard refuses, and creates no user -------------------------------------------
 g=0
 d0="${distros[0]}"
 g1fail() {
   g=1
-  echo "FAIL G-1 ($1): $2" >&2
+  echo "FAIL guard ($1): $2" >&2
 }
-# g1 PHASE: G-1 against the entry in that phase's mode.
+# g1 PHASE: the guard's test against the entry in that phase's mode.
 g1() {
   local phase="$1" c out bootf=boot_init
   local mode=(--bootstrap-only)
@@ -221,19 +221,19 @@ g1() {
   elif ! grep -q 'no root-owned marker' <<<"$out" || [ "$(users_of "$c")" != 0 ]; then
     g1fail "$phase" "no marker: [$out]"
   else
-    echo "ok   G-1 ($phase): without the marker the entry refuses, and creates no user"
+    echo "ok   guard ($phase): without the marker the entry refuses, and creates no user"
   fi
   docker exec "$c" sh -c 'echo forged >/etc/lem-installer-test; chmod 666 /etc/lem-installer-test'
   if out="$(docker exec "$c" lem-installer-test-entry "${mode[@]}" 2>&1)" || ! grep -q 'no root-owned marker' <<<"$out"; then
     g1fail "$phase" "a world-writable marker: [$out]"
   else
-    echo "ok   G-1 ($phase): a marker anyone could write does not count"
+    echo "ok   guard ($phase): a marker anyone could write does not count"
   fi
   docker exec "$c" sh -c 'echo x >/etc/lem-installer-test; chmod 644 /etc/lem-installer-test'
   if out="$(docker exec --user 1000:1000 "$c" lem-installer-test-entry "${mode[@]}" 2>&1)" || ! grep -q 'run as root' <<<"$out"; then
     g1fail "$phase" "as a non-root user: [$out]"
   else
-    echo "ok   G-1 ($phase): as a non-root user the entry refuses"
+    echo "ok   guard ($phase): as a non-root user the entry refuses"
   fi
   # The other mode's PID 1: the full entry refuses where PID 1 is not
   # systemd, the bootstrap entry where it is not lem-installer-test-init.
@@ -242,14 +242,14 @@ g1() {
       ! grep -q 'PID 1 is not lem-installer-test-init' <<<"$out" || [ "$(users_of "$c")" != 0 ]; then
       g1fail "$phase" "--bootstrap-only where PID 1 is systemd: [$out]"
     else
-      echo "ok   G-1 ($phase): --bootstrap-only refuses where PID 1 is systemd"
+      echo "ok   guard ($phase): --bootstrap-only refuses where PID 1 is systemd"
     fi
   else
     if out="$(docker exec "$c" lem-installer-test-entry 2>&1)" ||
       ! grep -q 'PID 1 is not systemd' <<<"$out" || [ "$(users_of "$c")" != 0 ]; then
       g1fail "$phase" "the full entry without systemd: [$out]"
     else
-      echo "ok   G-1 ($phase): the full entry refuses where PID 1 is not systemd"
+      echo "ok   guard ($phase): the full entry refuses where PID 1 is not systemd"
     fi
   fi
   docker rm -f "$c" >/dev/null
@@ -259,7 +259,7 @@ g1() {
     ! grep -q '/home is a mount point' <<<"$out" || [ "$(users_of "$c")" != 0 ]; then
     g1fail "$phase" "/home a mount: [$out]"
   else
-    echo "ok   G-1 ($phase): with /home mounted from outside the entry refuses, and creates no user"
+    echo "ok   guard ($phase): with /home mounted from outside the entry refuses, and creates no user"
   fi
   docker rm -f "$c" >/dev/null
 }

@@ -36,15 +36,15 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// Sharing between Lem users (ADR-0010 §6). The engine holds the shares
+// Sharing between Lem users. The engine holds the shares
 // (state.json, schema 2) and is the authority for them: the owner's
 // share.grant operation adds or renews one, policy.revoke's grants delete
 // them, and a share ends with its resource (state.PruneShares) and at its
 // not_after (the verifier's lease timer). A non-owner is admitted to a
-// stream only through a share found here, by the verifier (§6.3 item 9)
-// and again by admitGrant (ADR-0004 §6.3 step 2).
+// stream only through a share found here, by the verifier and again by
+// admitGrant (admission step 2).
 
-// Role maxima (ADR-0010 §8.2): fixed safety rules, enforced by the engine
+// Role maxima: fixed safety rules, enforced by the engine
 // as well as the CP. not_after is at most this far after the share.grant
 // that sets it, in CP time.
 var maxShareLife = map[protocol.Role]time.Duration{
@@ -104,8 +104,7 @@ func (m *Manager) shareItems(st *state.State) []wire.ShareItem {
 	return out
 }
 
-// guestAdmitted is ADR-0004 §6.3 step 2 for a non-owner, as ADR-0010 §6.3
-// amends it: the grant came through a share (Via, set only by the
+// guestAdmitted is admission step 2 for a non-owner: the grant came through a share (Via, set only by the
 // verifier on a guest connection lease), the principal is a user of the
 // owner's issuer and tenant other than the owner, and the share, read
 // again here, admits this subject, target and connection action now in CP
@@ -118,7 +117,7 @@ func (m *Manager) guestAdmitted(g protocol.Grant, act protocol.Action, target re
 	switch act {
 	case protocol.ActTerminalAttach, protocol.ActTerminalView:
 	case protocol.ActAppOpen:
-		// An app's guest only on a session at version 4 (ADR-0013 §10.1),
+		// An app's guest only on a session at version 4,
 		// as the verifier also requires: below it, the controls sharing an
 		// app needs are not the session's contract.
 		if !m.appSharing() {
@@ -132,7 +131,7 @@ func (m *Manager) guestAdmitted(g protocol.Grant, act protocol.Action, target re
 	return ok && nowOK && sh.Admits(g.Principal.Subject, target, act, now)
 }
 
-// shareGrant is share.grant (ADR-0010 §6.2, §6.3), called with opMu held
+// shareGrant is share.grant, called with opMu held
 // once the owner's grant, the idempotency key and the target (existing and
 // active) were admitted; it ends the section. One write checks the rest,
 // adds or renews the share and records the operation, so there is nothing
@@ -170,7 +169,7 @@ func (m *Manager) shareGrant(op resource.Operation, g protocol.Grant, a *wire.Sh
 		return invalid("repin is an app share's only")
 	}
 	// An app share pins, for its guests, the program serving the app's port
-	// now (ADR-0013 §5.2): taken for a new share and a repin, kept by a
+	// now: taken for a new share and a repin, kept by a
 	// renewal. An app that is not running, or whose program cannot be
 	// told, is not shared: unavailable, retryable and not recorded, so a
 	// resend once it runs is answered afresh. Nothing is drawn inside an
@@ -326,13 +325,13 @@ func (m *Manager) shareDisplay(id string) string {
 // announceTimeout bounds the one tmux call of a join or leave line.
 const announceTimeout = 2 * time.Second
 
-// Join lines (ADR-0010 §7.3: a person at the machine sees who is there
+// Join lines (a person at the machine sees who is there
 // too). Lines are about people, never attachments: one guest may hold
 // several attachments (MaxGuestStreams), a typist may also open view
 // ones, and two people may show the same name (every unnamed guest is
 // Someone; a grantee chooses their own). So what a line says of a guest
 // is derived from their live attachments in m.who, keyed by subject, and
-// compared with what the owner was last told (review of #198, M1):
+// compared with what the owner was last told:
 //
 //   - `"Bob" joined (viewing)`: present, after being gone;
 //   - `"Bob" joined (can type)`: holds a can-type attachment, after
@@ -377,7 +376,7 @@ func (m *Manager) levelLocked(id, sub string) level {
 // shownName is how a line names a guest. A display name is the guest's
 // own words: it is quoted, with no quote of its own, so that a name such
 // as `Bob left, Carol joined (can type)` cannot pass for the line's own
-// text (review of #190, low (c)). The provider keeps every letter and
+// text. The provider keeps every letter and
 // digit and may drop the rest (tmux's notifyText), so a name with neither
 // would show as "": it is Someone, as is no name.
 func shownName(display string) string {
@@ -442,8 +441,7 @@ func (m *Manager) queueLocked(id string) *noteQueue {
 	return q
 }
 
-// armLocked schedules q's line; noteMu held. Coalesced (review finding 2,
-// #190): at most one line per terminal every announceGap, carrying what
+// armLocked schedules q's line; noteMu held. Coalesced: at most one line per terminal every announceGap, carrying what
 // changed since, so a guest who opens and closes streams in a loop cannot
 // flood the owner's screen.
 func (m *Manager) armLocked(id string, n provider.TerminalNotifier, q *noteQueue) {
@@ -534,10 +532,8 @@ func personItems(name string, prev, cur level, sawType bool) []noteItem {
 // noteLine is the line for items. tmux cuts a line at the client's width,
 // so the order is what an owner must not miss. Every can-type join first:
 // a hidden one is the dangerous direction, and two departures with
-// 40-character names alone take more than 80 columns (verification of
-// #198). Then departures, at most maxNamedDepartures named (an owner
-// must never miss that someone left: #193's harness saw "…, 4 more" hide
-// it); the notices (the copy pause, about a can-type join); viewers while
+// 40-character names alone take more than 80 columns. Then departures, at most maxNamedDepartures named (an owner
+// must never miss that someone left, and "…, 4 more" can hide it); the notices (the copy pause, about a can-type join); viewers while
 // the line has room; and last the counts, of departures and viewers not
 // named. No entry is ever dropped: each is named or counted.
 func noteLine(items []noteItem) string {
