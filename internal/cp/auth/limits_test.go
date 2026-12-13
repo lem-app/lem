@@ -21,33 +21,49 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lem-app/lem/internal/cp/auth"
 	"github.com/lem-app/lem/internal/cp/cptest"
 	"github.com/lem-app/lem/internal/cp/oidctest"
 	"github.com/lem-app/lem/internal/cp/store"
 )
 
-// At most MaxLoginAttemptsPerNet live sign-in attempts per network.
-func TestSignInAttemptCap(t *testing.T) {
+// At most 20 live sign-in attempts per IPv4 address or IPv6 /64, each
+// live for 10 minutes.
+func TestSignInAttemptsCappedAtTwentyPerNetwork(t *testing.T) {
 	h := cptest.New(t)
 	start := func(ip string) int {
 		hdr := http.Header{"Sec-Fetch-Site": {"none"}, "X-Real-IP": {ip}}
 		return h.Do(cptest.Request{Method: http.MethodGet, Path: "/auth/login?issuer=idp", Header: hdr}).Status
 	}
-	for i := 0; i < auth.MaxLoginAttemptsPerNet; i++ {
-		if st := start("192.0.2.77"); st != http.StatusFound {
-			t.Fatalf("attempt %d: %d", i+1, st)
+	fill := func(ips ...string) {
+		t.Helper()
+		for i := 0; i < 20; i++ {
+			if st := start(ips[i%len(ips)]); st != http.StatusFound {
+				t.Fatalf("attempt %d from %v: %d, want %d", i+1, ips, st, http.StatusFound)
+			}
 		}
 	}
+	fill("192.0.2.77")
 	if st := start("192.0.2.77"); st != http.StatusTooManyRequests {
-		t.Fatalf("attempt over the cap: %d", st)
+		t.Fatalf("attempt 21 from one address: %d, want %d", st, http.StatusTooManyRequests)
 	}
 	if st := start("192.0.2.78"); st != http.StatusFound {
-		t.Fatalf("another network: %d", st)
+		t.Fatalf("another IPv4 address: %d, want %d", st, http.StatusFound)
 	}
-	h.Clock.Advance(auth.LoginAttemptLifetime + time.Second)
+	// Every address of an IPv6 /64 counts as one network.
+	fill("2001:db8:1:2::1", "2001:db8:1:2:ffff::9")
+	if st := start("2001:db8:1:2::77"); st != http.StatusTooManyRequests {
+		t.Fatalf("attempt 21 from one /64: %d, want %d", st, http.StatusTooManyRequests)
+	}
+	if st := start("2001:db8:1:3::1"); st != http.StatusFound {
+		t.Fatalf("another /64: %d, want %d", st, http.StatusFound)
+	}
+	h.Clock.Advance(10*time.Minute - time.Second)
+	if st := start("192.0.2.77"); st != http.StatusTooManyRequests {
+		t.Fatalf("a second before the attempts expire: %d, want %d", st, http.StatusTooManyRequests)
+	}
+	h.Clock.Advance(time.Second)
 	if st := start("192.0.2.77"); st != http.StatusFound {
-		t.Fatalf("after the attempts expired: %d", st)
+		t.Fatalf("10 minutes later, the attempts expired: %d, want %d", st, http.StatusFound)
 	}
 }
 
