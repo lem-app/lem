@@ -446,6 +446,30 @@ func TestOneOfferOneAnswer(t *testing.T) {
 	w.ctl.Quiet(200 * time.Millisecond)
 }
 
+// The inventory has no member for what a terminal shows: an engine that
+// sends a terminal's title or screen text with an item ends its session,
+// and the text is stored nowhere.
+func TestInventoryCarriesNoTerminalTitleOrText(t *testing.T) {
+	for _, member := range []string{"title", "text"} {
+		t.Run(member, func(t *testing.T) {
+			w := setup(t)
+			b, err := wire.Encode(wire.ChanControl, &wire.InventorySnapshot{Envelope: cptest.Env(), StateID: w.m.StateID, Seq: 2,
+				Resources: []wire.InventoryItem{cptest.Terminal(trm)}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			const marker = "lem-screen-marker"
+			w.ctl.SendRaw(bytes.Replace(b, []byte(`"label":"shell"`), []byte(`"label":"shell","`+member+`":"`+marker+`"`), 1))
+			if code := w.ctl.CloseCode(wait); code != wire.CloseProtocol {
+				t.Fatalf("an inventory item with a %s: close %d, want %d", member, code, wire.CloseProtocol)
+			}
+			if where := w.h.StoredWhere(marker); len(where) != 0 {
+				t.Fatalf("a terminal's %s is stored in %v, want nowhere", member, where)
+			}
+		})
+	}
+}
+
 // Text the engine supplies is format-checked on intake; a label or an
 // error message with a bidi or control character is a protocol error.
 func TestEngineTextIsChecked(t *testing.T) {

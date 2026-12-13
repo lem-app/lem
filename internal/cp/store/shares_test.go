@@ -505,6 +505,119 @@ func TestShareLeaveDeclineCancel(t *testing.T) {
 	}
 }
 
+// Every change of a share's state, and the owner's change of an active
+// share (a repin), writes exactly one audit event naming that share:
+// never none, never two.
+func TestEveryShareTransitionWritesOneAuditEvent(t *testing.T) {
+	ctx := context.Background()
+	w := newShareWorld(t)
+	f := store.From{}
+	events := func() []store.AuditRecord {
+		t.Helper()
+		all, err := w.db.AuditEvents(ctx, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return all
+	}
+	step := func(what string, want audit.Type, do func() (string, error)) {
+		t.Helper()
+		before := len(events())
+		id, err := do()
+		if err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		added := events()[before:]
+		if len(added) != 1 || added[0].Type != want || added[0].GrantID != id {
+			t.Errorf("%s: %d audit events (%s), want exactly one %s naming %s", what, len(added), types(added), want, id)
+		}
+	}
+	one := func(s store.Share, err error) (string, error) { return s.ID, err }
+	only := func(ss []store.Share, err error) (string, error) {
+		if err == nil && len(ss) != 1 {
+			err = fmt.Errorf("%d shares changed, want 1", len(ss))
+		}
+		if err != nil {
+			return "", err
+		}
+		return ss[0].ID, nil
+	}
+	invite := func(what string, role protocol.Role) store.Share {
+		t.Helper()
+		var s store.Share
+		step(what, audit.ShareInvited, func() (string, error) {
+			var err error
+			s, err = w.db.CreateInvitation(ctx, w.share("m_0", term1, role, bobMail), token.HashString(token.Secret()),
+				store.NoInvitationLimits, f)
+			return s.ID, err
+		})
+		return s
+	}
+	accept := func(what string, s store.Share) store.Share {
+		t.Helper()
+		var a store.Share
+		step(what, audit.ShareAccepted, func() (string, error) {
+			var err error
+			a, err = w.db.Accept(ctx, s.ID, nil, bob, bobMail, w.now, f)
+			return a.ID, err
+		})
+		return a
+	}
+	grant := func(what string, a store.Share) {
+		t.Helper()
+		step(what, audit.ShareGranted, func() (string, error) {
+			return one(w.db.Activate(ctx, a.ID, owner, a.Terms(), w.now, w.now.Add(a.Lifetime), store.Unlimited, f))
+		})
+	}
+
+	s := invite("invite", protocol.RoleTerminalViewer)
+	a := accept("accept", s)
+	grant("grant", a)
+	step("revoke", audit.ShareRevoked, func() (string, error) { return one(w.db.Revoke(ctx, s.ID, owner, w.now, f)) })
+
+	s = invite("invite to leave", protocol.RoleTerminalViewer)
+	grant("grant to leave", accept("accept to leave", s))
+	step("leave", audit.ShareLeft, func() (string, error) { return one(w.db.Leave(ctx, s.ID, bob, w.now, f)) })
+
+	s = invite("invite to decline", protocol.RoleTerminalViewer)
+	step("the invitee declines", audit.ShareDeclined, func() (string, error) {
+		return one(w.db.DeclineInvitation(ctx, s.ID, nil, bob, bobMail, w.now, f))
+	})
+	s = invite("invite to refuse", protocol.RoleTerminalViewer)
+	accept("accept to refuse", s)
+	step("the owner declines", audit.ShareDeclined, func() (string, error) {
+		return one(w.db.DeclineAcceptance(ctx, s.ID, owner, w.now, f))
+	})
+	s = invite("invite to cancel", protocol.RoleTerminalViewer)
+	step("cancel", audit.ShareCancelled, func() (string, error) { return one(w.db.Cancel(ctx, s.ID, owner, w.now, f)) })
+	s = invite("invite to stop", protocol.RoleTerminalViewer)
+	step("stop a pending share", audit.ShareCancelled, func() (string, error) { return one(w.db.Revoke(ctx, s.ID, owner, w.now, f)) })
+
+	s = invite("invite to end", protocol.RoleTerminalViewer)
+	grant("grant to end", accept("accept to end", s))
+	step("end", audit.ShareEnded, func() (string, error) { return one(w.db.End(ctx, s.ID, store.EndResourceGone, w.now, f)) })
+	s = invite("invite to lose", protocol.RoleTerminalViewer)
+	grant("grant to lose", accept("accept to lose", s))
+	step("lost on the machine", audit.ShareEnded, func() (string, error) {
+		return only(w.db.EndActiveOnMachine(ctx, "m_0", []string{s.ID}, store.EndLostOnMachine, w.now))
+	})
+
+	app := w.activeApp(t, app1)
+	step("repin", audit.ShareUpdated, func() (string, error) { return one(w.db.Repinned(ctx, app.ID, owner, w.now, f, true)) })
+	step("revoke the app", audit.ShareRevoked, func() (string, error) { return one(w.db.Revoke(ctx, app.ID, owner, w.now, f)) })
+
+	// Nothing else is pending or active now: each sweep changes one share.
+	s = invite("invite to lapse", protocol.RoleTerminalTypist)
+	grant("grant to lapse", accept("accept to lapse", s))
+	invite("invite to let expire", protocol.RoleTerminalViewer)
+	step("expire at not_after", audit.ShareExpired, func() (string, error) {
+		return only(w.db.Sweep(ctx, w.now.Add(store.DefaultShareLifetime[protocol.RoleTerminalTypist])))
+	})
+	step("expire an invitation", audit.ShareExpired, func() (string, error) {
+		return only(w.db.Sweep(ctx, w.now.Add(store.InvitationLifetime)))
+	})
+}
+
 // Sweep expires invitations (invited or accepted) at their expiry and
 // active shares at not_after, and returns them; ScrubInviteEmails forgets
 // an ended invitation's address 30 days after it ended, and only then.

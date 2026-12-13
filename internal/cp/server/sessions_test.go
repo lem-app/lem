@@ -99,6 +99,25 @@ func TestSessionList(t *testing.T) {
 	}
 }
 
+// A sign-in keeps only a summary of the browser's User-Agent ("Firefox on
+// Linux"): the string itself, which can single a browser out, is stored
+// nowhere.
+func TestSignInStoresOnlyABrowserSummary(t *testing.T) {
+	h := cptest.New(t)
+	const marker = "lem-ua-marker/7.3"
+	signInAs(t, h, "idp", cptest.Alice.Subject, firefoxLinux+" "+marker)
+	var browser string
+	if err := h.Core.DB.SQL().QueryRow(`SELECT created_agent FROM sessions`).Scan(&browser); err != nil {
+		t.Fatal(err)
+	}
+	if browser != "Firefox on Linux" {
+		t.Errorf("the session stores the browser as %q, want the summary %q", browser, "Firefox on Linux")
+	}
+	if where := h.StoredWhere(marker); len(where) != 0 {
+		t.Errorf("the raw User-Agent is stored in %v, want nowhere", where)
+	}
+}
+
 // The HTTP side of logout-all (internal/cp/live has the connections): it
 // revokes every session of the user, needs the exact Origin and an empty
 // body, sends no Set-Cookie, and leaves another user's sessions alone.

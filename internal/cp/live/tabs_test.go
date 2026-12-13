@@ -1091,6 +1091,51 @@ func TestTabEndsWithExpiry(t *testing.T) {
 	}
 }
 
+// Using a tab keeps its parent session no longer alive: a tab used every
+// day ends with its parent's idle expiry, counted from the parent's own
+// last use.
+func TestTabUseDoesNotExtendTheParentSession(t *testing.T) {
+	w := tabWorld(t)
+	c := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
+	idle := w.alice.Principal().Session.IdleExpiresAt
+	for w.h.Clock.Now().Add(24 * time.Hour).Before(idle) {
+		w.h.Clock.Advance(24 * time.Hour)
+		if st := c.state(); st != wire.TabLive {
+			t.Fatalf("the tab at %s, before its parent's idle expiry: %q, want %q", w.h.Clock.Now(), st, wire.TabLive)
+		}
+	}
+	w.h.Clock.Advance(idle.Sub(w.h.Clock.Now()) + time.Second)
+	if st := c.state(); st != wire.TabExpired {
+		t.Fatalf("the tab, used daily, past its parent's idle expiry: %q, want %q", st, wire.TabExpired)
+	}
+}
+
+// A guest's tab ends at the share's not_after, seen at the call, before
+// any sweep ends the share.
+func TestGuestTabEndsAtTheSharesExpiry(t *testing.T) {
+	w := tabWorld(t)
+	sv := w.give(w.bob, trm, "terminal.viewer")
+	w.snap(item(sv))
+	c := land(t, w.h, mint(t, w.bob, w.bobID, w.m.ID, trm, sv.ID, ""))
+	s, err := w.h.Core.DB.ShareByID(t.Context(), sv.ID)
+	if err != nil || s.NotAfter == nil {
+		t.Fatalf("the share %+v %v", s, err)
+	}
+	// Bob keeps his own session in use, so that only the share can end
+	// the tab.
+	w.h.Clock.Advance(s.NotAfter.Sub(w.h.Clock.Now()) - time.Hour)
+	if st, _, _ := w.bob.Me(); st != http.StatusOK {
+		t.Fatalf("Bob's session: %d", st)
+	}
+	if st := c.state(); st != wire.TabLive {
+		t.Fatalf("an hour before the share's expiry: %q, want %q", st, wire.TabLive)
+	}
+	w.h.Clock.Advance(time.Hour)
+	if st := c.state(); st != wire.TabShareEnded {
+		t.Fatalf("at the share's expiry: %q, want %q", st, wire.TabShareEnded)
+	}
+}
+
 // The token route answers unknown_key, the
 // one answer the shell clears its partition for, only for a key no tab
 // session at this host holds. A signature that does not verify under a

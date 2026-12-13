@@ -49,6 +49,30 @@ func reauthRequired(t *testing.T, what string, resp *cptest.Response) {
 	}
 }
 
+// By default the window is 10 minutes: a sign-in exactly 10 minutes old
+// still approves and replaces a machine, one a second older does neither.
+func TestApprovingAMachineNeedsASignInWithinTenMinutes(t *testing.T) {
+	t.Run("10 minutes", func(t *testing.T) {
+		h := cptest.New(t)
+		b, tenant, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
+		c := cptest.Enroll(t, b, h.NewEngine("192.0.2.64"), nil)
+		h.Clock.Advance(b.Principal().Session.LastAuthAt.Add(10 * time.Minute).Sub(h.Clock.Now()))
+		s := h.NewEngine("192.0.2.65").Start()
+		if resp := b.Approve(s.UserCode, tenant, map[string]string{"replaces_machine_id": c.MachineID}); resp.Status != http.StatusNoContent {
+			t.Fatalf("replace 10 minutes after the sign-in: %d %s, want 204", resp.Status, resp.Body)
+		}
+	})
+	t.Run("10 minutes and a second", func(t *testing.T) {
+		h := cptest.New(t)
+		b, tenant, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
+		c := cptest.Enroll(t, b, h.NewEngine("192.0.2.66"), nil)
+		h.Clock.Advance(b.Principal().Session.LastAuthAt.Add(10*time.Minute + time.Second).Sub(h.Clock.Now()))
+		reauthRequired(t, "approve 10 minutes and a second after the sign-in", b.Approve("BCDFGHJK", tenant, noLookup))
+		extra := map[string]string{"replaces_machine_id": c.MachineID, "enrollment_id": noLookup["enrollment_id"]}
+		reauthRequired(t, "replace 10 minutes and a second after the sign-in", b.Approve("BCDFGHJK", tenant, extra))
+	})
+}
+
 // Approve or replace with a last callback older than N →
 // reauth_required; inside N → allowed. A provider's auth_time, however
 // fresh it claims to be, extends nothing.

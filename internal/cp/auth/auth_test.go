@@ -355,6 +355,44 @@ func TestReturnToIsLocalOnly(t *testing.T) {
 	}
 }
 
+// By default a session ends 7 days after its last use, and 30 days after
+// its sign-in however often it is used.
+func TestSessionEndsAfterSevenDaysIdleOrThirtyDays(t *testing.T) {
+	const day = 24 * time.Hour
+	t.Run("seven days idle", func(t *testing.T) {
+		h := cptest.New(t)
+		b := h.NewBrowser()
+		b.Login("idp", cptest.Alice.Subject)
+		h.Clock.Advance(7*day - time.Second)
+		if st, _, _ := b.Me(); st != http.StatusOK {
+			t.Fatalf("a second short of 7 idle days: %d, want %d", st, http.StatusOK)
+		}
+		h.Clock.Advance(7*day + time.Second)
+		if st, _, _ := b.Me(); st != http.StatusUnauthorized {
+			t.Fatalf("7 days after its last use: %d, want %d", st, http.StatusUnauthorized)
+		}
+	})
+	t.Run("thirty days", func(t *testing.T) {
+		h := cptest.New(t)
+		b := h.NewBrowser()
+		b.Login("idp", cptest.Alice.Subject)
+		for i := 1; i < 30; i++ {
+			h.Clock.Advance(day)
+			if st, _, _ := b.Me(); st != http.StatusOK {
+				t.Fatalf("day %d of daily use: %d, want %d", i, st, http.StatusOK)
+			}
+		}
+		h.Clock.Advance(day - time.Second)
+		if st, _, _ := b.Me(); st != http.StatusOK {
+			t.Fatalf("a second short of 30 days: %d, want %d", st, http.StatusOK)
+		}
+		h.Clock.Advance(2 * time.Second)
+		if st, _, _ := b.Me(); st != http.StatusUnauthorized {
+			t.Fatalf("30 days after the sign-in, used daily: %d, want %d", st, http.StatusUnauthorized)
+		}
+	})
+}
+
 func TestSessionLifetimes(t *testing.T) {
 	t.Run("idle", func(t *testing.T) {
 		h := cptest.New(t)
