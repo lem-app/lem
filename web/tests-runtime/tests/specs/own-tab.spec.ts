@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Own tabs, the runtime's part (ADR-0014 §3.2, §9; build step 3): where the
+// Own tabs, the runtime's part: where the
 // control plane's switch is on, a resource frame admits as its parent the
 // dashboard or its own tab shell, https://t<own core>.<suffix>, and nothing
 // else; the shell alone may name an app's first path. The shell here is a
@@ -450,9 +450,8 @@ test("under the tab shell, the Program copy switch off writes and asks nothing; 
   }
 });
 
-// The field report of 2026-12-09: an iPhone, a terminal's own tab, a
-// program that tracks the mouse; "even when off I can still select, drag
-// and copy". On a phone, with the Program copy switch off: a program's copy
+// An iPhone, a terminal's own tab, a program that tracks the mouse. On a
+// phone, with the Program copy switch off: a program's copy
 // (OSC 52, as the fake host writes it and as the engine hands a watched
 // pane's copy on: one sink in the frame) writes nothing and shows nothing;
 // a long press, a drag and the selection bar's Copy are the user's own
@@ -532,7 +531,7 @@ test('under the tab shell, Off is never lifted, even as the answer to the frame\
   await expect.poll(() => asks(p), { timeout: 5000, message: `${SECURE} the tab shell lifted Off` }).toBe(2);
 });
 
-// ADR-0014 §13: Safari's line over an app's pane, on a phone. Chromium with
+// Safari's line over an app's pane, on a phone. Chromium with
 // Safari's user agent (the line's detection is display only): the sentence
 // keeps a row of its own, the buttons wrap under it, nothing is cut and
 // nothing scrolls sideways, from 320 px up.

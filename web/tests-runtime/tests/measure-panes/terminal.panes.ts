@@ -14,15 +14,15 @@
 // Public License for more details.
 
 // The real terminal frame (term.js, xterm 6) with the fake host:
-//   M-6  resize messages that reach the engine while a divider between two
-//        terminals is dragged and applied live, against applied once on
-//        release;
-//   M-7  what the frame, xterm and the engine get for Ctrl+Shift+Space and
-//        Ctrl+Space, and what D's own document gets; under navigator.platform
-//        as Linux reports it here, and as macOS and Windows report it (which
-//        changes xterm's and term.js's Mac branches, not the system's keys:
-//        a container has no macOS, Windows or ChromeOS keyboard, IME or
-//        system shortcut).
+//   - resize messages that reach the engine while a divider between two
+//     terminals is dragged and applied live, against applied once on
+//     release;
+//   - what the frame, xterm and the engine get for Ctrl+Shift+Space and
+//     Ctrl+Space, and what D's own document gets; under navigator.platform
+//     as Linux reports it here, and as macOS and Windows report it (which
+//     changes xterm's and term.js's Mac branches, not the system's keys:
+//     a container has no macOS, Windows or ChromeOS keyboard, IME or
+//     system shortcut).
 
 import { test, type Page } from '@playwright/test';
 import { hostLog, open, RES, signIn } from '../lib/rt.ts';

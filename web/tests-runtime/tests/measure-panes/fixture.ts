@@ -13,8 +13,8 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// ADR-0015 step 0 (docs/adr/0015-measurements.md): the static pages the
-// browser-only measurements (M-2, M-4, M-5, M-8, M-12) run against, served
+// The static pages the
+// browser-only measurements run against, served
 // by the test process on 127.0.0.2:8443 (measure-panes/entry.sh points the
 // names there and makes the certificate). A dashboard stand-in at
 // fxdash.test frames pages on <host>.fxlabel.test: other origins of one
@@ -33,7 +33,7 @@ export const FX_SITE = 'fxlabel.test';
 export const SANDBOX = {
   term: 'allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox',
   app: 'allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals',
-  // A control for M-12: the app sandbox without allow-modals.
+  // A control for the dialogs measurement: the app sandbox without allow-modals.
   'app-nomodals': 'allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads',
 };
 export const ALLOW = { term: 'clipboard-write', app: 'clipboard-write; fullscreen', 'app-nomodals': 'clipboard-write; fullscreen' };
@@ -46,21 +46,21 @@ export interface FrameSpec {
   host: string;
   kind: Kind;
   hidden?: boolean;
-  /** Appended to the allow attribute (Chromium's focus policy, M-4). */
+  /** Appended to the allow attribute (Chromium's focus policy). */
   allowExtra?: string;
 }
 
-// 'full' is §5.2 as written (capture at the press; the cover and the slots'
+// 'full' is the cover rule as written (capture at the press; the cover and the slots'
 // pointer-events: none from the first move; the settle); 'early' the same
 // with the slots' pointer-events: none from the press itself.
 export type CoverVariant = 'full' | 'early' | 'capture' | 'cover' | 'pe' | 'none';
 
 export interface DConfig {
   frames: FrameSpec[];
-  /** M-5: the drag handling D does on a header. */
+  /** The drag handling D does on a header. */
   cover?: CoverVariant;
   width?: number;
-  /** M-4: when D's poll finds the keys in a hidden frame, D's script puts
+  /** When D's poll finds the keys in a hidden frame, D's script puts
    * them on its own input (no activation of D's involved). */
   reclaim?: boolean;
 }
@@ -173,7 +173,7 @@ addEventListener('message', (e) => {
 document.addEventListener('fullscreenchange', () => L('d-fullscreenchange', { el: idOf(document.fullscreenElement) }));
 document.addEventListener('fullscreenerror', () => L('d-fullscreenerror'));
 
-// M-5: D's drag handling on a header, per variant.
+// D's drag handling on a header, per variant.
 const V = C.cover || null;
 const drag = { on: false, moves: 0, downs: 0, ups: 0, cancels: 0, lostCapture: 0 };
 let cover = null, settleTimer = 0;

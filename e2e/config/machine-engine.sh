@@ -52,7 +52,7 @@ if [ ! -e "$XDG_STATE_HOME/lem/enrollment.json" ]; then
       ;;
   esac
 fi
-# An engine session below control version 4 (ADR-0013 §10.1): while the
+# An engine session below control version 4: while the
 # protocol suite's flag file is there, the engine is lem-proto3 (this
 # checkout's engine offering versions 1 to 3, e2e/images/Dockerfile), as an
 # engine from before sharing apps (v0.1.8) would. The suite sets the flag

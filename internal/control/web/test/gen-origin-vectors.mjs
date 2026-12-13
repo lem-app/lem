@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Generates protocol/vectors/origin-v1.json, the ADR-0003 §3 label vectors.
+// Generates protocol/vectors/origin-v1.json, the origin label vectors.
 //
 // Built independently of lem-label.js and of Go's protocol.OriginCore: the
 // message bytes are concatenated by hand with node:crypto and Buffer, and
@@ -125,7 +125,7 @@ const hosts = [
     { host: `r${core}.lem.test`, ok: false, note: 'the parent of the suffix' },
 ];
 
-// ADR-0014 §12: t hosts (a resource's own tab) are the control plane's
+// t hosts (a resource's own tab) are the control plane's
 // only. Its Host regex takes them (cp); lem-label.js's does not (frame), since
 // no frame runs on a t host.
 const tabHosts = [
@@ -139,8 +139,8 @@ const tabHosts = [
 ];
 
 // Full origins, as the browser's location.origin has them in a resource's
-// frames and as the engine computes an app's own origin for the Origin rule
-// (ADR-0003 §6.2): https, the host, and origin_port when one is configured.
+// frames and as the engine computes an app's own origin for the Origin rule:
+// https, the host, and origin_port when one is configured.
 // The control plane refuses 443 and then sends no port in hello_ack.
 const origins = [];
 for (const id of ['base-app', 'other-app', 'terminal']) {

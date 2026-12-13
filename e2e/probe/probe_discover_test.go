@@ -39,7 +39,7 @@ func AppDiscover(t *testing.T, machineID string) (*wire.AppDiscover, *ecdh.Priva
 		Args: wire.AppDiscoverArgs{ReplyKey: protocol.EncodeBase64URL(k.PublicKey().Bytes())}}, k
 }
 
-// App discovery against a real engine (ADR-0004 §4.4): machine b lists
+// App discovery against a real engine: machine b lists
 // the test app's 8082 as its user's own, at 127.0.0.1, with the page
 // title its GET / answered; the answer opens only with the request's key.
 // Another account's request is the uniform not_found, and nothing of the

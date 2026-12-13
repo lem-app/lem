@@ -13,11 +13,11 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Lem's tab shell (ADR-0014 build step 4): the dashboard build's
+// Lem's tab shell: the dashboard build's
 // dist/__lem/tab, served on t<core> hosts by the fake CP's own-tab module
 // (fakecp/tabs.mjs) with the tab API, while the global hooks "own-tab" and
-// "lem-shell" are on. The dashboard's /tab/<label> is its own page (step 5,
-// TabOpenPage): with no Workspace intent it asks, and its Open is armed.
+// "lem-shell" are on. The dashboard's /tab/<label> is its own page
+// (TabOpenPage): with no Workspace intent it asks, and its Open is armed.
 //
 // The bar and its marks: whose and which, the account, the connection, on
 // a desktop and a phone, an owner's and a guest's.
@@ -81,7 +81,7 @@ test('an owner opens an app in its own tab: one way in, the bar, the frame, the 
   const st = await tabState();
   expect(st.exchanges).toEqual([expect.objectContaining({ proof: true, ok: true })]);
   expect(st.rows).toEqual([expect.objectContaining({ host: await hostOf(RES.a1), state: 'live', keys: 1 })]);
-  // OT-07: no secret leaves the t origin's own API, and no cookie or
+  // No secret leaves the t origin's own API, and no cookie or
   // referrer goes to it.
   const t = await hostOf(RES.a1);
   const sent = await Promise.all(reqs.map(async (r) => ({ r, h: await headersOf(r) })));
@@ -174,8 +174,8 @@ test("TS-10c: on a phone the bar is one row as tall as the desktop's; More holds
 // A guest's row has the most to hold: the whose mark, by whom, and long
 // names. At 1280, 390 and 320 px it is one row on the screen; the whose
 // mark, an icon mark, is there, whole and named in full, the resource keeps
-// a width that says which, and the account and More are on the screen
-// (ADR-0014 §7.1). Its words: a tooltip on hover, a panel on a press.
+// a width that says which, and the account and More are on the screen.
+// Its words: a tooltip on hover, a panel on a press.
 for (const role of ['terminal.typist', 'terminal.viewer'] as const) {
   test(`TS-10d: a guest's bar, long names, ${role}: one row; the whose mark there at every width, whole and named; the resource named, the account and More on the screen`, async ({ page, context }) => {
     await guestOf(context);
@@ -185,7 +185,7 @@ for (const role of ['terminal.typist', 'terminal.viewer'] as const) {
     const p = await shellAt(context, RES.termA, '/__lem/tab/start', U2);
     await live(p);
     const word = role === 'terminal.viewer' ? 'View only' : 'Can type';
-    // Lem's words and the role first, the sharer's name last (S2-1).
+    // Lem's words and the role first, the sharer's name last.
     const words = `Shared with you · ${word} · by ${OWNER_LONG}`;
     const short = role.split('.')[1];
     await p.setViewportSize({ width: 1280, height: 720 });
@@ -234,14 +234,14 @@ for (const role of ['terminal.typist', 'terminal.viewer'] as const) {
       // No words in the row: the owner's and the role's are the mark's.
       await expect(p.getByTestId('guest-marker')).toHaveCount(0);
       await expect(p.getByTestId('tab-owner')).toHaveCount(0);
-      // ADR-0014 §7.1: never below 48 px (half a pixel for the engines' rounding).
+      // Never below 48 px (half a pixel for the engines' rounding).
       expect(m.parts['tab-resource']?.width ?? 0, `${SECURE} the resource's name is cut below 48 px at ${width} px`).toBeGreaterThanOrEqual(47.5);
       await expect(p.getByTestId('tab-account'), `${SECURE} the account at ${width} px`).toBeVisible();
       // Cut, never narrower than its cap: its first letters say who is signed in.
       expect(m.parts['tab-account']?.width ?? 0, `${SECURE} the account is narrower than its cap at ${width} px`).toBeGreaterThanOrEqual(ACCOUNT_FLOOR);
       // A hover: the words, in the shell's own page, over the frame, on the
       // screen; the role's words drawn inside it however long the sharer's
-      // name (S2-1, S3-5).
+      // name.
       if (!phone && shots) await p.screenshot({ path: `./results/screens/shared-mark-${short}-${width}-closed.png`, clip: { x: 0, y: 0, width, height: 200 } });
       await mark.hover();
       const tip = p.getByTestId('tab-shared-tip');

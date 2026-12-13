@@ -14,7 +14,7 @@
 // Public License for more details.
 
 // The line under a pane's header (a share's line: Shared, Continue
-// sharing; ADR-0015 §8.1) is not part of the header's drag handle: a
+// sharing) is not part of the header's drag handle: a
 // pointer press on one of its buttons is that button's click, starts no
 // drag and gives the pane's frame no keys. The fake CP has no sharing: GET
 // /v1/me is told it is on, and the owner's shares are answered here. And

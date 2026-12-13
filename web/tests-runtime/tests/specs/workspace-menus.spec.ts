@@ -22,9 +22,9 @@
 //     divider or frame over it, no ancestor clipping it). Read from the page
 //     as it is: a Playwright click scrolls an overflow-hidden ancestor to
 //     bring an item into view, which is how a click on a clipped item
-//     passed (the field report: the More menu could not be seen).
+//     passed.
 //   - [secure] A menu over a hostile app's pane: choosing an item, or an
-//     outside press that closes the menu, reaches no frame (ADR-0015 §5.2);
+//     outside press that closes the menu, reaches no frame;
 //     the menu gives no frame the keys.
 //   - Closing: Escape, an outside press, a change of the panes' rectangles.
 

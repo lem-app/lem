@@ -21,7 +21,7 @@ import { expect, test, type BrowserContext, type Frame, type Locator, type Page 
 
 export const D = 'https://app.lem.test';
 // The fake CP's label suffix (RT_LABEL_SUFFIX there too): another site
-// than the dashboard's only in ADR-0015's measurements.
+// than the dashboard's only in the panes measurements.
 export const SUFFIX = process.env.RT_LABEL_SUFFIX || 'u.lem.test';
 export const HOST_API = process.env.HOST_API ?? 'http://172.30.232.20:8091';
 export const SECURE = '[secure]';
@@ -52,9 +52,9 @@ export function coreOf(r: Res, user = U1): Promise<string> {
 }
 
 export interface CpState {
-  /** replaces: the cid the request named (ADR-0002 notes, 14), or null. */
+  /** replaces: the cid the request named, or null. */
   connections: { at: number; cid: string; user: string; resource: string; fp_b: string; transport: string; replaces: string | null }[];
-  /** ICE restarts asked for (ADR-0017): taken (restarting) or refused, and why. */
+  /** ICE restarts asked for: taken (restarting) or refused, and why. */
   restarts: { at: number; cid: string; user: string; outcome: 'restarting' | 'refused'; why?: string }[];
   logouts: { at: number; had_session: boolean }[];
   client_errors: { cid: string; code: string }[];
@@ -235,7 +235,7 @@ export function workspace(page: Page) {
 /** Opens a resource from its machine page; resolves once the tab says connected. */
 export async function open(page: Page, r: Res, { expectOpen = true } = {}): Promise<void> {
   await openFromMachine(page, r);
-  // /workspaces, where /workspace redirects (ADR-0015 §3.5).
+  // /workspaces, where /workspace redirects.
   await expect(page).toHaveURL(new RegExp(`^${D}/workspaces?$`));
   if (!expectOpen) return;
   try {

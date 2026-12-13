@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// A view frame (term.js view mode, ADR-0010 §7.2, §16 items 18 and 19): a
+// A view frame (term.js view mode): a
 // "Can view" guest's window onto someone else's terminal, opened the way a
 // guest opens it: Shared with me, Open. The dashboard says mode "view" on
 // the frame's offer for a connection whose permit only views. The fake CP
@@ -291,9 +291,9 @@ test('[secure] view_size and stream_end carry numbers and an enum only, whatever
   const all = await posts();
   checkShapes(all);
   const types = [...new Set(all.map((p) => String(p.data.t)))].sort();
-  // keys (ADR-0015 §6.6): the frame's window took or lost the keys, a
+  // keys: the frame's window took or lost the keys, a
   // boolean (checkShapes). The dashboard takes them back from a view that
-  // ended (§6.3 rule 3), so this one says has: false after stream_end.
+  // ended, so this one says has: false after stream_end.
   // bell and status (terminal-status.md) are the dashboard's own words; a
   // view never sends a title.
   expect(types.filter((t) => !['answer', 'bell', 'fp', 'ice', 'keys', 'ready', 'state', 'status', 'stream_end', 'view_size'].includes(t)),

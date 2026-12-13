@@ -13,11 +13,11 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// M-5 (ADR-0015 §5.2): the drag cover. A drag starts on a pane's header
+// The drag cover. A drag starts on a pane's header
 // (D's, touch-action: none), crosses two other panes' frames and is
 // released over the last; each frame counts every pointer, mouse and touch
 // event it gets. Variants of what D does on the drag's first move: `full`
-// is §5.2 (pointer capture on the header, a transparent cover over the
+// is the whole cover rule (pointer capture on the header, a transparent cover over the
 // container, every slot pointer-events: none, restored 300 ms after the
 // release); `capture`, `cover` and `pe` are each part alone; `none` is a
 // header with no handling, the control. Then a click at the release point

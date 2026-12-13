@@ -14,7 +14,7 @@
 # or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 # Public License for more details.
 #
-# Entry point of the ADR-0015 measurement container (scripts/panes-measure.sh),
+# Entry point of the panes measurement container (scripts/panes-measure.sh),
 # on an internal network with no route out. Everything runs here: a
 # throwaway CA and one leaf; dnsmasq as the only resolver (app.lem.test and
 # every *.lemhost.test label to the fake CP on 127.0.0.1, the fixture's

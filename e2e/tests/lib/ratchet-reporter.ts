@@ -72,7 +72,7 @@ export default class RatchetReporter implements Reporter {
     }
     if (result.status === 'passed') {
       this.problems.push(
-        `NOW PASSES: "${key}" is listed in ${LIST}:${entry.line} (ADR-0001 ${entry.defect}) but passed. ` +
+        `NOW PASSES: "${key}" is listed in ${LIST}:${entry.line} (defect ${entry.defect}) but passed. ` +
           `If the defect is fixed, remove that line from ${LIST} in the same change.`,
       );
       return;
@@ -84,7 +84,7 @@ export default class RatchetReporter implements Reporter {
       } else {
         const first = (messages.split('\n').find((l) => l.trim() !== '') ?? result.status).trim();
         this.problems.push(
-          `FAILED FOR ANOTHER REASON: "${key}" (${LIST}:${entry.line}, ADR-0001 ${entry.defect}) is expected to ` +
+          `FAILED FOR ANOTHER REASON: "${key}" (${LIST}:${entry.line}, defect ${entry.defect}) is expected to ` +
             `fail on a ${SECURE} assertion, but failed with: ${first.slice(0, 300)}`,
         );
       }

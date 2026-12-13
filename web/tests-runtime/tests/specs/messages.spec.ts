@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// ADR-0003 §5: forged and foreign-origin messages (O-02, O-04, O-05, O-06).
+// Forged and foreign-origin messages.
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
@@ -192,7 +192,7 @@ test('another app cannot open a stream through A1 connection frame', async ({ pa
     }, 100);
   });
   await page.waitForTimeout(3000);
-  // A2's own connection frame does take its own content's ws_open (ADR-0003 §7):
+  // A2's own connection frame does take its own content's ws_open:
   // only a SYN on A1's connection would be the defect.
   const evil = (await hostLog('syn')).filter((l) => l.at >= t0 && l.pathname === '/evil-ws' && l.resource === RES.a1.id);
   expect(evil, `${SECURE} A1's connection frame heard A2's ws_open`).toEqual([]);

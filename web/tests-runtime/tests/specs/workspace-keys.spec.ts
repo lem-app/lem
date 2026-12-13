@@ -13,8 +13,8 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Where the keys go after a change of no act of the user's (ADR-0015 §6.3
-// rule 3, WB-19): another device moves the pane the user is
+// Where the keys go after a change of no act of the user's: another device
+// moves the pane the user is
 // typing in to another workspace. The keys come to the Workspace, the keys
 // line says so, the current workspace stays, and a Tab, Enter typed for the
 // terminal right after presses nothing (HUSH_MS): it would have shown a tab

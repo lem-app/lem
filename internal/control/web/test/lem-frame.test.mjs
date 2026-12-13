@@ -16,9 +16,9 @@
 // node --test internal/control/web/test/lem-frame.test.mjs
 //
 // The resource frame's message gate and connection steps (lem-frame.js),
-// against a fake window and a fake RTCPeerConnection: ADR-0003 O-02 (init
-// for another resource), O-05/O-06 (source, origin, ports, schema, caps),
-// and the offer/answer/handshake rules of ADR-0002 §9.
+// against a fake window and a fake RTCPeerConnection: init for another
+// resource, source, origin, ports, schema, caps, and the offer, answer and
+// handshake rules.
 
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -316,7 +316,7 @@ test('offer applied, answer posted, relay-only honoured', async () => {
     assert.match(ice[0].msg.candidate, /typ relay/);
 });
 
-// ADR-0015 §7.7 (M-3): relay only, the frame gathers over UDP first and
+// Relay only, the frame gathers over UDP first and
 // over TCP and TLS only when UDP gives no relay candidate, so a relay-only
 // tab holds one relay allocation, not one per TURN URL (Chromium: three).
 const PRODUCTION_ICE = [
@@ -491,7 +491,7 @@ test('session.hello, connect, ready: then open with the path', async () => {
     assert.equal(s.frame.swsp.version, 4);
 });
 
-// ADR-0010 §7.2: the offer of a connection whose permit only views says
+// The offer of a connection whose permit only views says
 // mode "view"; the terminal's session carries it, and term.js opens a view
 // stream for that connection.
 async function sessionFor(over) {
@@ -545,7 +545,7 @@ test('close ends the connection; a new prepare makes a new certificate', async (
     assert.notEqual(s.frame.cert, first);
 });
 
-// ADR-0006 H2: Chromium gives a peer connection's relay allocations back on
+// Chromium gives a peer connection's relay allocations back on
 // close(), not when the page goes away; the frame closes it on pagehide.
 test('pagehide closes the connection; a bfcache hide (persisted) does not', async () => {
     const { s, pc } = await withChannel();
@@ -559,8 +559,8 @@ test('pagehide closes the connection; a bfcache hide (persisted) does not', asyn
     assert.ok(s.posted.some((p) => p.msg.t === 'state' && p.msg.cid === CID && p.msg.s === 'closed'));
 });
 
-// ADR-0014 §3.2: the tab shell, t<own core>, as a second admitted parent
-// where own tabs are on; exact targetOrigins both ways (OT-20).
+// The tab shell, t<own core>, as a second admitted parent
+// where own tabs are on; exact targetOrigins both ways.
 const TAB_CONFIG = { ...CONFIG, ownTab: 'on' };
 const tabOf = (id) => `https://t${byId(id).host.slice(1)}`;
 
@@ -703,7 +703,7 @@ test('selectedPath: relay when either end is relay', async () => {
     assert.equal(await selectedPath({ getStats: async () => new Map() }), null);
 });
 
-// ---- ICE restart (ADR-0017) ----------------------------------------------------
+// ---- ICE restart ----------------------------------------------------
 
 const FP_H = new Uint8Array(32).fill(0xaa);
 const FRESH = [{ urls: ['turn:192.0.2.9:3478'], username: 'u2', credential: 'c2' }];
@@ -869,7 +869,7 @@ test('[secure] relay only: a host candidate the host sends is not applied, in an
     assert.deepEqual(pc.added.map((c) => / typ (\w+)/.exec(c.candidate)[1]), ['relay', 'relay']);
 });
 
-// ---- ICE restart, relay only in tiers (ADR-0017 with ADR-0015 §7.7) -----------
+// ---- ICE restart, relay only in tiers -----------
 
 /** A relay-only session opened on the UDP tier, with production's servers. */
 async function relaySession(readyOpts) {

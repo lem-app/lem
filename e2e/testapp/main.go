@@ -23,8 +23,8 @@
 // Standard library only: the image builds with no module download.
 //
 // REUSEPORT=1 binds with SO_REUSEPORT, so a second program can listen on
-// the same port beside it (the program pin of a shared app, ADR-0013
-// §5.2: a co-listener holds the grant). Its arguments are ignored, so a
+// the same port beside it (the program pin of a shared app: a
+// co-listener holds the grant). Its arguments are ignored, so a
 // test can start the same program with other arguments.
 package main
 
@@ -202,7 +202,7 @@ func newMux(port string) *http.ServeMux {
 	})
 	// headers is every request header the app received, as sent (names as
 	// the server read them), and the peer's address: what a shared app
-	// learns of its visitors (ADR-0013 §7.2).
+	// learns of its visitors.
 	mux.HandleFunc("/headers", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{"headers": r.Header, "remote": r.RemoteAddr, "host": r.Host, "port": port, "method": r.Method})
 	})

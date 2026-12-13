@@ -13,15 +13,14 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Own tabs (ADR-0014, build step 6) against the real control plane, the
+// Own tabs against the real control plane, the
 // real engines and real browsers: a resource opened from the Workspace in
 // a tab of its own, on its t<core> host under the frames' suffix
 // (lemhost.test, another site than the dashboard, as lemhosted.app is beside
 // app.lem.gg), framing the resource's unchanged a or r origin. Where own
 // tabs are off (the samesite lane: the switch on, the frames same-site, so
 // the site check keeps them off) the dashboard offers none and the routes
-// answer as they did before the feature. The protocol side (OT-19, the
-// switch off on a cross-site control plane) is the probe's TestOwnTabs.
+// answer as they did before the feature. The protocol side (the switch off on a cross-site control plane) is the probe's TestOwnTabs.
 
 import path from 'node:path';
 import type { BrowserContext, Frame, Locator, Page, Request } from '@playwright/test';
@@ -65,7 +64,7 @@ const OFF = 'own tabs are off on this lane (the samesite lane: frames same-site 
 
 /** Playwright's WebKit stops with "Assertion error" (no stack, the page
  * closed) when the window the Workspace opens goes from the dashboard's
- * browsing context group into the shell's (docs/adr/0014-measurements.md):
+ * browsing context group into the shell's:
  * in CI every attempt of OT-E01 to OT-E06 stopped at that click. A limit of
  * the harness's WebKit, not of the layout; own tabs are not proven on
  * WebKit here (Safari is the manual check's). */
@@ -73,7 +72,7 @@ const WEBKIT_SWAP =
   "Playwright's WebKit stops (\"Assertion error\") on the Workspace window's swap into the shell's browsing context group: own tabs are not proven on WebKit";
 
 /** r's tab origin for the signed-in user of page: its own a or r origin,
- * prefix t (ADR-0014 §3.1). */
+ * prefix t. */
 async function tabOriginOf(page: Page, r: Res): Promise<string> {
   return (await originOf(page, r)).replace(/^https:\/\/[ar]/, 'https://t');
 }
@@ -238,14 +237,14 @@ test.describe('own tabs on (cross-site lanes)', () => {
     const f = await termFrame(p, owner, r);
     const word = uniq('own');
     await typeIn(p, f, `echo ${word}-$((6*7))\r`, `${word}-42`);
-    // Its pane let go of its connection and kept its place (OT-E12 has the
-    // rest). The same shell as the Workspace's: used there again, what the
+    // Its pane let go of its connection and kept its place (the Open in its
+    // own tab test has the rest). The same shell as the Workspace's: used there again, what the
     // tab ran is in it.
     await expect(tab(owner, r)).toHaveAttribute('data-status', 'elsewhere', { timeout: 15_000 });
     await useHere(owner, r);
     const mine = await resourceFrame(owner, r);
     await expect(mine.locator('.lem-test-rows')).toContainText(`${word}-42`, { timeout: 20_000 });
-    // N3: while the cover of a bfcache restore's check is up, the page under
+    // While the cover of a bfcache restore's check is up, the page under
     // it is inert, so keys typed then (the terminal had the focus) never
     // reach the shell. The live tab holds a peer connection, which keeps it
     // out of the bfcache, so the restore is the pageshow the shell listens
@@ -270,7 +269,7 @@ test.describe('own tabs on (cross-site lanes)', () => {
     // A positive control on the same frame: keys typed now arrive.
     const later = uniq('later');
     await typeIn(p, f, `echo ${later}\r`, later);
-    expect(await f.locator('.lem-test-rows').innerText(), `${SECURE} keys typed under the cover reached the terminal (N3)`).not.toContain(under);
+    expect(await f.locator('.lem-test-rows').innerText(), `${SECURE} keys typed under the cover reached the terminal`).not.toContain(under);
   });
 
   test('OT-E02: the owner opens an app in its own tab: it works, keeps its sign-in across a reload, and opens a deep path after the interstitial', async ({ people: { owner } }) => {
@@ -696,8 +695,8 @@ test.describe('own tabs on (cross-site lanes)', () => {
     // from that pane, so the two open places stay open whether or not the
     // pane stays once its tab opens. The third page is another browser's:
     // the pane is the same in every page of his workspace, and a pane put
-    // in its own tab lets go of its frame in every page of the same browser
-    // (ADR-0014 §13), which would free the two places.
+    // in its own tab lets go of its frame in every page of the same browser,
+    // which would free the two places.
     const third = await (await browser.newContext()).newPage();
     await signIn(third, 'bob');
     await go(third, '/shared');
@@ -760,7 +759,7 @@ test.describe('own tabs on (cross-site lanes)', () => {
     await p.waitForTimeout(1000);
     await expect(f.locator('.lem-test-rows'), `${SECURE} keys typed into the dialog reached the terminal`).not.toContainText(kept);
     // The dialog gone, the keys are back in the terminal, which had them
-    // when it opened: typing goes on without a click (ADR-0015 §6).
+    // when it opened: typing goes on without a click.
     await expect.poll(() => f.evaluate(() => document.hasFocus()), { timeout: 5_000 }).toBe(true);
     await p.keyboard.type(`echo back-$((6*7))\r`);
     await expect(f.locator('.lem-test-rows'), 'typing after the dialog closed did not reach the terminal').toContainText('back-42');

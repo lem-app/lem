@@ -13,8 +13,8 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// ADR-0002 §9 browser half with a signaling-only attacker (the fake CP's
-// hooks), and ADR-0003 O-17.
+// The connection's browser half against a signaling-only attacker (the fake
+// CP's hooks), and the reconnect cap.
 
 import { expect, test } from '../lib/fixtures.ts';
 import { RES, SECURE, cpState, open, resourceFrame, setHooks, signIn, tab } from '../lib/rt.ts';

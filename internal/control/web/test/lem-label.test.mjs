@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// node --test internal/control/web/test/lem-label.test.mjs  (ADR-0003 O-01)
+// node --test internal/control/web/test/lem-label.test.mjs
 
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -59,7 +59,7 @@ test('pairs that differ in one input give distinct labels', () => {
     }
 });
 
-// O-01's mutation: drop any input and a pair collides. Proven here on the
+// The mutation: drop any input and a pair collides. Proven here on the
 // vectors rather than by editing the module.
 test('dropping any input makes some vector pair collide', async () => {
     const { createHash } = await import('node:crypto');
@@ -103,7 +103,7 @@ test('prefix follows the resource kind', () => {
     assert.throws(() => prefixFor('op_01JDX5Q0Z8K3M4N5P6R7S8T9VW'), ProtocolError);
 });
 
-// ADR-0014 §3.2: a frame's tab shell, t<own core>, from its own host only.
+// A frame's tab shell, t<own core>, from its own host only.
 test('[secure] tabOrigin: the own host with the prefix swapped to t, its port, https only; never for a t or foreign host', () => {
     const loc = (hostname, port = '', protocol = 'https:') => ({ hostname, port, protocol });
     const app = 'asm3vct53mexzblbhcgon.u.lem.test';

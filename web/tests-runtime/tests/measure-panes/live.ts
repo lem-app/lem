@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// ADR-0015 step 0 against the real dashboard and terminal frame, with the
+// Measurements against the real dashboard and terminal frame, with the
 // fake CP and fake host in the same container (measure-panes/entry.sh):
 // helpers to open many terminals, lay their slots out as a tiled
 // workspace would, and drive and read them.
@@ -34,7 +34,7 @@ export async function openAll(page: Page, list: Res[]): Promise<void> {
 }
 
 /** Lays the slots of `shown` out in a grid of `cols` columns, as a tiled
- * workspace places them (§5.1: a slot's rectangle by its style, frames
+ * workspace places them (a slot's rectangle by its style, frames
  * never moved); every other slot, and D's two pane headers and state
  * cards, are display: none (the frames of hidden slots stay live, as
  * today's hidden tabs do). */

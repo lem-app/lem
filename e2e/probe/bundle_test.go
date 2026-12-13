@@ -17,7 +17,7 @@
 
 package probe
 
-// The deployment bundle's checks (ADR-0006 R-1; scripts/bundle-test.sh,
+// The deployment bundle's checks (scripts/bundle-test.sh,
 // deploy/test/): the production compose files, nginx, coturn and
 // control.json, brought up in containers with a throwaway CA, Let's
 // Encrypt's test server and a fake Route 53. They run only when
@@ -102,8 +102,7 @@ func bundleTURN() string { return "turn." + strings.TrimPrefix(bundleHost(), "ap
 // dashboard and the label wildcard; a name it does not serve gets no
 // certificate at all; the key exchange and the certificate key of every
 // TLS endpoint in the bundle (nginx's two kinds of names, coturn's
-// turns:), and the protocol versions each accepts (ADR-0006 §4.2-§4.4,
-// amended 2026-12-03).
+// turns:), and the protocol versions each accepts.
 func TestBundleTLS(t *testing.T) {
 	bundleOnly(t)
 	addr := net.JoinHostPort(bundleHost(), "443")
@@ -215,7 +214,7 @@ func TestBundleTLS(t *testing.T) {
 	t.Run("key-type", func(t *testing.T) { keyType(t, app); keyType(t, label) })
 	t.Run("key-type-turn", func(t *testing.T) { keyType(t, turn) })
 	// (d) nginx: TLS 1.2 and 1.3, nothing older; 1.2 stays for Route 53's
-	// HTTPS check (ADR-0006 §4.3).
+	// HTTPS check.
 	t.Run("protocols", func(t *testing.T) {
 		if c, err := dial(bundleHost(), tls.VersionTLS10, tls.VersionTLS11); err == nil {
 			c.Close()
@@ -231,7 +230,7 @@ func TestBundleTLS(t *testing.T) {
 	})
 	// (d) coturn's turns:: TLS 1.2 and 1.3, nothing older (coturn's default
 	// minimum and OpenSSL's security level). 1.2 is a compatibility pin, not
-	// a control: browsers' TURN-over-TLS is not measured (ADR-0006 §4.4).
+	// a control: browsers' TURN-over-TLS is not measured.
 	t.Run("protocols-turn", func(t *testing.T) {
 		if c, err := dialTo(turn.host, turn.name, tls.VersionTLS10, tls.VersionTLS11); err == nil {
 			v := c.ConnectionState().Version
@@ -276,7 +275,7 @@ func TestBundleHeaders(t *testing.T) {
 			t.Errorf("SECURE: the dashboard's Content-Security-Policy did not come through")
 		}
 		if v := resp.Header.Get("X-Frame-Options"); v != "" {
-			t.Errorf("SECURE: the terminator added X-Frame-Options %q (ADR-0003 §9.3: frame-ancestors only)", v)
+			t.Errorf("SECURE: the terminator added X-Frame-Options %q (frame-ancestors only)", v)
 		}
 		if s := resp.Header.Get("Server"); strings.ContainsAny(s, "0123456789") {
 			t.Errorf("Server header %q shows a version (server_tokens)", s)
@@ -305,9 +304,8 @@ func TestBundleHeaders(t *testing.T) {
 		}
 	})
 	// The relay meter's report path, from anywhere but the TURN address
-	// (LEM_TURN_REPORT_FROM): nginx's own 403, before the CP sees a byte
-	// (ADR-0006 Appendix C.5; review relay-allowance-1 S-6). Without the
-	// restriction the CP answers (here, with no allowance, its not_found).
+	// (LEM_TURN_REPORT_FROM): nginx's own 403, before the CP sees a byte.
+	// Without the restriction the CP answers (here, with no allowance, its not_found).
 	t.Run("relay-report-turn-only", func(t *testing.T) {
 		req, _ := http.NewRequest(http.MethodPost, top.CP+"/v1/relay/report", strings.NewReader("{}"))
 		req.Header.Set("Content-Type", "application/json")
@@ -343,8 +341,8 @@ func TestBundleHealthz(t *testing.T) {
 }
 
 // TestBundleSignUp: signup "allowlist" with the production control.json:
-// an identity nobody allowed is refused and gets no session (ADR-0006
-// §7.2's manual check before DNS is published, automated).
+// an identity nobody allowed is refused and gets no session (the manual check before DNS is published,
+// automated).
 func TestBundleSignUp(t *testing.T) {
 	bundleOnly(t)
 	b := NewBrowser(t, top)
@@ -445,7 +443,7 @@ func myIP(t *testing.T) string {
 	return c.LocalAddr().(*net.UDPAddr).IP.String()
 }
 
-// TestBundleTerminator: ADR-0006 §4.3's table, request side, checked on
+// TestBundleTerminator: the terminator's header rules, request side, checked on
 // what reaches the backend.
 func TestBundleTerminator(t *testing.T) {
 	echoOnly(t)
@@ -468,7 +466,7 @@ func TestBundleTerminator(t *testing.T) {
 	t.Run("cookie-label-stripped", func(t *testing.T) {
 		_, r := echoGet(t, h1, "https://"+bundleLabel()+"/x", "", http.Header{"Cookie": {"__Host-lem_session=s; other=1"}})
 		if r.CookieLen != 0 {
-			t.Fatalf("SECURE: a label host passed a %d-byte Cookie to the CP (ADR-0003 §8.3)", r.CookieLen)
+			t.Fatalf("SECURE: a label host passed a %d-byte Cookie to the CP", r.CookieLen)
 		}
 	})
 	t.Run("cookie-app-passed", func(t *testing.T) {
@@ -489,12 +487,12 @@ func TestBundleTerminator(t *testing.T) {
 				t.Fatalf("spoke HTTP/%d", resp.ProtoMajor)
 			}
 			if resp.StatusCode != http.StatusOK || r.CookieLen != len(big) {
-				t.Fatalf("SECURE: a %d-byte Cookie (ADR-0003 §8.1, O-20) over HTTP/%d: %d, %d bytes reached the CP",
+				t.Fatalf("SECURE: a %d-byte Cookie over HTTP/%d: %d, %d bytes reached the CP",
 					len(big), resp.ProtoMajor, resp.StatusCode, r.CookieLen)
 			}
 		})
 		// Nearly the 1 MB lem-control accepts, on two lines: what
-		// large_client_header_buffers 2 1m must still pass (review deploy-bundle-3 N5).
+		// large_client_header_buffers 2 1m must still pass.
 		t.Run(strings.Replace(name, "cookie", "headers", 1), func(t *testing.T) {
 			pad := strings.Repeat("p", 300<<10)
 			resp, r := echoGet(t, bundleClient(t, h2), top.CP+"/v1/x", "", http.Header{"Cookie": {big}, "X-Lem-Pad": {pad}})
@@ -684,7 +682,7 @@ type pageFile struct {
 // first render, over HTTP/2 to the dashboard's address with each host as
 // :authority (h2Transport), each round all at
 // once, and eight signaling WebSockets (HTTP/1.1, the CP's most per session) held throughout. No
-// request may get 429 or 503 (review deploy-bundle-2 M1: limit_conn
+// request may get 429 or 503 (limit_conn
 // counts every HTTP/2 request). The numbers are logged.
 func TestBundlePageLoad(t *testing.T) {
 	bundleOnly(t)
@@ -712,7 +710,7 @@ func TestBundlePageLoad(t *testing.T) {
 			hdr.Set("Cookie", strings.Join(cookie, "; "))
 		}
 		if f.host == bundleHost() && strings.HasPrefix(f.path, "/v1/") && f.path != "/v1/me" {
-			hdr.Set(UserHeader, b.UserID) // as the dashboard names its user (ADR-0003 notes §H)
+			hdr.Set(UserHeader, b.UserID) // as the dashboard names its user
 		}
 		return h2Get(t, tr, f.host, f.path, hdr)
 	}
@@ -758,7 +756,7 @@ func TestBundlePageLoad(t *testing.T) {
 		}
 		return out
 	}
-	label := func(role byte, i int) string { // ADR-0003 §3: [ar][a-z2-7]{20}
+	label := func(role byte, i int) string { // [ar][a-z2-7]{20}
 		return string(role) + strings.Repeat(string(rune('b'+i)), 20) + "." + top.Suffix
 	}
 	files := closure(pageFile{host: bundleHost(), path: "/", dest: "document"})
@@ -889,7 +887,7 @@ func TestBundleRateLimit(t *testing.T) {
 	time.Sleep(25 * time.Second) // let the bucket refill for what follows
 }
 
-// ---- backup and restore (ADR-0006 §9.1) ----------------------------------------
+// ---- backup and restore ----------------------------------------
 
 type bundleWorld struct {
 	AliceID  string            `json:"alice_id"`
@@ -941,7 +939,7 @@ func TestBundleBeforeSnapshot(t *testing.T) {
 }
 
 // TestBundleRestored: after a restore from the snapshot (lem-restore),
-// each of §9.1's steps is seen to have taken, and the data came back.
+// each of the restore's steps is seen to have taken, and the data came back.
 func TestBundleRestored(t *testing.T) {
 	bundleOnly(t)
 	raw, err := os.ReadFile(bundleWorldFile())

@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// ADR-0003 O-14: the alpha flow makes no CSP violation and no request off the
+// The alpha flow makes no CSP violation and no request off the
 // topology; an injected inline script does not run in the dashboard.
 
 import type { Locator, Page } from '@playwright/test';
@@ -65,7 +65,7 @@ async function styleElements(page: Page): Promise<string[]> {
 
 // The dashboard's dialogs are native <dialog> elements: nothing they mount
 // may inject a <style> element or a style attribute through markup, which
-// D's style-src 'self' refuses (docs/design/dashboard-workspace.md §1).
+// D's style-src 'self' refuses.
 test('every dialog opens with no CSP violation and no style element in the dashboard', async ({ page, context }) => {
   const violations = await watchCsp(context);
   await signIn(page);

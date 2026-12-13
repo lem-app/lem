@@ -19,9 +19,9 @@
 // makes itself (browser.newContext) takes it with hookContext.
 //
 // Every test also fails if a page logged NotSettled: normalise's second
-// pass changed a layout (ADR-0015 §4.4). A development build throws it; the
+// pass changed a layout. A development build throws it; the
 // release build the harness serves only logs it, so the harness is where a
-// layout edit meets it in a browser (review of #302, S3-7).
+// layout edit meets it in a browser.
 
 import { test as base, expect, type BrowserContext } from '@playwright/test';
 import { RENDERER, hookContext, type Renderer } from './term-hook.ts';
@@ -53,7 +53,7 @@ export const test = base.extend<{ termRenderer: Renderer; settled: (c: BrowserCo
       } finally {
         browser.newContext = make;
       }
-      expect(seen, 'normalise did not settle in a page (NotSettled, ADR-0015 §4.4)').toEqual([]);
+      expect(seen, 'normalise did not settle in a page (NotSettled)').toEqual([]);
     },
     { auto: true },
   ],

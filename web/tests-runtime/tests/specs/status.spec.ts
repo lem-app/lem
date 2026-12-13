@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Terminal status (ADR-0015 §10; term.js, Status; the dashboard's
+// Terminal status (term.js, Status; the dashboard's
 // runtime/terminal-signals.ts and notify.ts): a program's title in its
 // terminal's pane header, its bell marking a pane the user is not looking
 // at, its OSC 7501 state as the dashboard's own word, and notifications only
@@ -273,7 +273,7 @@ test("[secure] an app frame's title, status and bell are dropped: an app's scrip
 // open (the guest test below plants that). The program is still where it
 // was, so the frame tells the latest of each once more on the new
 // attachment: a "Needs you" is not lost to a blip, and no earlier title
-// comes back (the verification of d63838e8, 3).
+// comes back.
 test('a connection that drops and comes back shows the latest title and state again', async ({ page }) => {
   await signIn(page);
   const f = await shell(page, RES.termA);

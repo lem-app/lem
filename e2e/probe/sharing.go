@@ -23,11 +23,10 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// The sharing API (docs/design/sharing-api.md), as the dashboard calls it:
+// The sharing API, as the dashboard calls it:
 // each call returns the status and, for an error, the problem code.
 
-// Share roles (ADR-0010 §2): "Can view" and "Can type"; an app's "Can use"
-// (ADR-0013 §4).
+// Share roles: "Can view" and "Can type"; an app's "Can use".
 const (
 	RoleViewer  = "terminal.viewer"
 	RoleTypist  = "terminal.typist"
@@ -35,7 +34,7 @@ const (
 )
 
 // Repin is POST /v1/shares/{id}/repin, the owner's Continue sharing of a
-// held app share (ADR-0013 §5.2).
+// held app share.
 func (b *Browser) Repin(id string) (int, string, wire.ShareView) {
 	b.T.Helper()
 	var out wire.ShareResponse

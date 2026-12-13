@@ -35,7 +35,7 @@ volumes:
   a-run: { driver_opts: { type: tmpfs, device: tmpfs, o: "uid=10001,gid=10001,mode=0700" } }
   b-run: { driver_opts: { type: tmpfs, device: tmpfs, o: "uid=10001,gid=10001,mode=0700" } }
   c-run: { driver_opts: { type: tmpfs, device: tmpfs, o: "uid=10001,gid=10001,mode=0700" } }
-  # The admin dashboard's socket directory (ADR-0012 §2.1), shared by the
+  # The admin dashboard's socket directory, shared by the
   # control plane and the Playwright container as the bundle shares
   # /run/lem-admin with the host's SSH user. No port: admin.spec.ts forwards
   # 127.0.0.1:8445 to the socket, as `ssh -L` does.
@@ -54,7 +54,7 @@ x-image: &image
 # (config/control*.json) and the probe's, which mints another user's
 # credential to show that one user's full quota leaves the next alone.
 x-turn-secret: &turn-secret e2e-turn-secret-not-a-real-one-0123456789
-# coturn's cli-password, which only the relay meter uses (ADR-0006 §6).
+# coturn's cli-password, which only the relay meter uses.
 x-cli-password: &cli-password e2e-coturn-cli-password-not-a-real-one
 
 x-common: &common
@@ -156,7 +156,7 @@ services:
     depends_on: { certs: { condition: service_completed_successfully } }
     networks: { e2e: { ipv4_address: "${E2E_NET}.12" } }
 
-  # The relay meter (ADR-0006 Appendix C): the control image's
+  # The relay meter: the control image's
   # `lem-control relay-meter`, in coturn's network namespace as on the TURN
   # host, reading coturn's log from the logs volume (read only), reporting
   # to the control plane through the edge, which passes the report path
@@ -186,7 +186,7 @@ services:
     depends_on: { coturn: { condition: service_started }, edge: { condition: service_started }, control: { condition: service_started } }
 
   # The users: alice owns the machines; bob is the grantee of her shares
-  # and dave a stranger to them (ADR-0010, probe_sharing_test.go); carol has
+  # and dave a stranger to them (probe_sharing_test.go); carol has
   # no allowlist entry (signup.spec.ts); erin is admitted by subject and
   # claims bob's address unverified, which no invitation bound to it may
   # accept.
@@ -206,7 +206,7 @@ services:
          {"sub":"erin","email":"bob@lem.test","email_verified":false,"name":"Erin"}]
     networks: { e2e: { ipv4_address: "${E2E_NET}.14" } }
 
-  # The fake GitHub (ADR-0007): the same binary in its github mode, at
+  # The fake GitHub: the same binary in its github mode, at
   # https://github.lem.test behind the edge. Its accounts are GitHub
   # accounts: a numeric id, a login, and addresses (alice-gh's primary one
   # is Alice's, verified, so the same person is two Lem accounts).
@@ -277,7 +277,7 @@ services:
     depends_on: { b-tmux: { condition: service_started } }
 
   # ---- machine c: behind a NAT, out of the browsers' reach --------------------
-  # A VM behind NAT (ADR-0006 §3.6): its router masquerades its network and
+  # A VM behind NAT: its router masquerades its network and
   # carries nothing between it and the browsers or the probe, so every
   # connection to it is relayed; `udp-block c` also stops its UDP (TCP out
   # only). Enrolled unattended, as b. The router and c-route are the only
@@ -342,7 +342,7 @@ services:
     shm_size: 1gb
     environment:
       CI: ${CI:-}
-      # 1: O-18's 10 minutes and 100 MB relayed; else shorter (e2e/README.md).
+      # 1: the long stream's 10 minutes and 100 MB relayed; else shorter (e2e/README.md).
       E2E_FULL: ${E2E_FULL:-}
       # The relay specs count their user's allocations by relay handle.
       LEM_E2E_TURN_SECRET: *turn-secret
@@ -378,8 +378,8 @@ services:
       # Minutes of the TURN credential-expiry measurement (TestTURNExpiry),
       # run with E2E_CONTROL_CONFIG=control-ttl1m.json; empty skips it.
       LEM_E2E_TURN_MEASURE: ${LEM_E2E_TURN_MEASURE:-}
-      # Minutes of the abandoned-allocation measurement (TestTURNAbandoned,
-      # ADR-0006 H2); empty skips it.
+      # Minutes of the abandoned-allocation measurement (TestTURNAbandoned);
+      # empty skips it.
       LEM_E2E_TURN_ABANDON: ${LEM_E2E_TURN_ABANDON:-}
       LEM_E2E_TURN_SECRET: *turn-secret
       # The coturn the topology runs, whose version its log must show.

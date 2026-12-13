@@ -18,7 +18,7 @@
 // contract (internal/protocol/wire) to the real control plane and, over
 // WebRTC, SWSP to the real engine. It signs in through the fake OIDC
 // provider, approves enrollments, runs operations, opens connections with
-// the host-proof check of ADR-0002 §9, and drives terminal, HTTP and
+// the host-proof check, and drives terminal, HTTP and
 // WebSocket streams the way internal/control/web's runtime frames them.
 //
 // It is what a hostile app script can do too (it holds the frame's own

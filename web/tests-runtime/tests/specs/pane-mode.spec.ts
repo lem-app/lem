@@ -13,22 +13,20 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Pane mode (ADR-0015 §6.4 as amended 2026-12-12, §6.7; step 5): the
-// panes from the keyboard.
+// Pane mode: the panes from the keyboard.
 //
-//   - WB-04: the chord (Ctrl+Shift+Space) in a terminal enters limited pane
+//   - The chord (Ctrl+Shift+Space) in a terminal enters limited pane
 //     mode with that pane selected; nothing reaches the engine; Ctrl+Space
 //     still sends NUL; a view-only guest's terminal enters it too.
-//   - WB-05: in pane mode no key reaches any frame; an unbound key returns
+//   - In pane mode no key reaches any frame; an unbound key returns
 //     the keys to the pane they came from; Enter gives them to the selected
 //     pane; entered by a terminal, h then Enter selects nothing.
-//   - Limited pane mode (a terminal can forge focus_out, review of #335
-//     S2-1): x, a digit, %, Shift+arrows, z only leave; Up then an
+//   - Limited pane mode (a terminal can forge focus_out): x, a digit, %, Shift+arrows, z only leave; Up then an
 //     immediate Enter moves no keys; the chord in the dashboard unlocks the
 //     full set.
 //   - The full set: split, zoom, close, move and workspaces.
-//   - WB-11: a shared pane's status carries its whose mark.
-//   - WB-02: an app frame's focus_out never enters pane mode, and what is
+//   - A shared pane's status carries its whose mark.
+//   - An app frame's focus_out never enters pane mode, and what is
 //     typed next reaches no terminal; a terminal not holding the keys cannot
 //     enter it either.
 
@@ -71,7 +69,7 @@ async function inPaneMode(page: Page, selected: Res | 'empty', level: 'limited' 
   await expect(status(page)).toHaveAttribute('data-level', level);
   // The keys are the dashboard's: no frame has them.
   expect(await page.evaluate(() => document.activeElement?.tagName), `${SECURE} a frame has the keys in pane mode`).not.toBe('IFRAME');
-  // The ring follows the keys (§6.2): no pane has it in pane mode.
+  // The ring follows the keys: no pane has it in pane mode.
   await expect(workspace(page).locator('[data-tone="active"]')).toHaveCount(0);
 }
 
@@ -358,7 +356,7 @@ test('the full set: 1-9 go to a workspace; Escape then gives the keys back only 
   await page.keyboard.press('2');
   await expect.poll(() => currentWs(page)).toBe(second);
   await inPaneMode(page, 'empty', 'full');
-  // termA is no longer shown: Escape leaves the keys on the Workspace (§6.3 rule 5).
+  // termA is no longer shown: Escape leaves the keys on the Workspace.
   await page.keyboard.press('Escape');
   await outOfPaneMode(page);
   await page.waitForTimeout(300);

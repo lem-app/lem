@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The upgrade from the untiled Workspace (ADR-0015 §4.5): an account's
+// The upgrade from the untiled Workspace: an account's
 // version-1 workspace, as a user who never had panes left it, is migrated
 // to version 2 by the first page that reads it, which shows its panes as
 // they were, tiled; a second browser of the same user sees the same

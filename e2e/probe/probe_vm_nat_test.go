@@ -25,7 +25,7 @@ import (
 
 // Machine c is a VM behind NAT that the browser cannot reach (e2e/README.md,
 // "Machine c"): the protocol level of the first field report of v0.1.0. On
-// 'auto' the machine gets STUN only (ADR-0006 §3.6, live/browser.go
+// 'auto' the machine gets STUN only (live/browser.go
 // hostICE), so the one relayed path is the browser's relay to the machine's
 // server-reflexive address: it works while the machine's UDP reaches the
 // relay, and cannot while it does not (TCP out only). relay only works in
@@ -78,13 +78,13 @@ func TestBehindNAT(t *testing.T) {
 			}
 			switch {
 			case udp == "open" && (auto.err != nil || auto.path != "relay"):
-				// ADR-0006 §3.6: the browser's relay reaches a machine behind
+				// The browser's relay reaches a machine behind
 				// NAT whose UDP reaches the relay.
 				t.Fatalf("auto to machine c behind NAT: %v over %q", auto.err, auto.path)
 			case udp == "blocked" && auto.err == nil:
 				// The machine has no relay of its own on auto: nothing can
 				// reach it. If this connects, the design changed; update
-				// ADR-0006 §3.6 and the dashboard's fallback.
+				// the dashboard's fallback.
 				t.Fatalf("auto to machine c with its UDP blocked connected over %q", auto.path)
 			}
 		})

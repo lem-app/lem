@@ -16,8 +16,8 @@
 // The CP's rules beyond the schema for the workspace document
 // (internal/cp/workspace Check), for a state the schema already accepted.
 // rule(state) is 0 when it passes, else the number of the rule that
-// refuses it: version 1's rules are 1; version 2's are ADR-0015 §4.3's, in
-// the CP's order, so the fake refuses exactly what the CP refuses. The
+// refuses it: version 1's rules are 1; version 2's are the CP's, in
+// its order, so the fake refuses exactly what the CP refuses. The
 // server checks this against protocol/vectors/wire/workspace-v2.json at
 // startup (selfCheck).
 

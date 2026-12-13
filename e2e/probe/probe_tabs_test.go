@@ -17,7 +17,7 @@
 
 package probe
 
-// Own tabs' switch (ADR-0014 §11, OT-19), from outside a browser: where
+// Own tabs' switch, from outside a browser: where
 // own tabs are on (control.json: the switch on, frames cross-site) the
 // dashboard offers them and a t host serves the shell; where they are off
 // (the allowance lane: the switch off on the same cross-site layout; the

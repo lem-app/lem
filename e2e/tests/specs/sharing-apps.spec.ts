@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Sharing apps between Lem users (ADR-0013), from browsers: the owner
+// Sharing apps between Lem users, from browsers: the owner
 // shares the test app "Can use" through the dashboard's own pages, the guest
 // opens it in his workspace, on a frame origin of his own, and the owner
 // stops it. A hostile shared app, as the guest, gets nothing of his
@@ -66,7 +66,7 @@ async function shareDialog(owner: Page, r: Res, shared = false): Promise<Locator
   await expect(d).toBeVisible();
   // Shared already, the dialog lists the people: Add people is the form.
   if (shared) await d.getByRole('button', { name: 'Add people' }).click();
-  // SA-16: what sharing an app hands over, and the pause, before Invite.
+  // What sharing an app hands over, and the pause, before Invite.
   await expect(d.getByTestId('app-share-notice')).toBeVisible();
   await expect(d.getByTestId('app-share-pause')).toContainText('their access pauses until you let it continue');
   return d;
@@ -318,8 +318,8 @@ test("[secure] SA-10, SA-11, SA-12: an app shared Can use by email: the guest us
   expect(permits.length, `${SECURE} the guest's tab reconnected after the owner stopped sharing`).toBe(before);
   await expect(tab(grantee, r)).toHaveAttribute('data-status', 'closed');
 
-  // Closed, his origin of the app is cleared (ADR-0013 §7.1: tidiness, the
-  // guest's browser is his).
+  // Closed, his origin of the app is cleared (tidiness: the guest's browser
+  // is his).
   const seer2 = await probe(grantee.context(), grantee, r);
   await expectProbeSees(seer2, guestTag);
   await seer2.page().close();

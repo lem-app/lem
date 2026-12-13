@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// A hostile app (ADR-0003 §7, §11.1): what its own script can and cannot do.
+// A hostile app: what its own script can and cannot do.
 // Evaluating in the content frame is acting as the app's script.
 
 import { expect, test } from '../lib/fixtures.ts';
@@ -29,7 +29,7 @@ test('an app reaches neither the dashboard, another app, another machine nor a t
   await plant(a1, 'o3');
   expect(await a1.evaluate(() => { try { return String(window.top?.document.title); } catch (e) { return (e as Error).name; } }), SECURE).toBe('SecurityError');
   // The invitations upstream left are gone (the PC itself stays reachable
-  // through the shared realm: ADR-0003 §7 residual, stated in app-frame.js).
+  // through the shared realm, as app-frame.js states).
   expect(await a1.evaluate(() => [typeof (window as unknown as Record<string, unknown>).__bitbang,
     typeof (parent as unknown as Record<string, unknown>).__bitbang, typeof (parent as unknown as Record<string, unknown>).__bitbangConnection])).toEqual(['undefined', 'undefined', 'undefined']);
   const own = await probe(context, RES.a1);
@@ -265,7 +265,7 @@ test('Origin: unsafe methods and WebSocket opens carry the app real origin, whic
   );
   const syn = (await hostLog('syn')).filter((l) => l.at >= t0 && l.pathname === '/ws-origin').at(-1);
   expect((syn?.headers as Record<string, string> | undefined)?.origin, SECURE).toBe(own);
-  // A method-override header makes a GET unsafe (ADR-0003 §6.2): it carries Origin.
+  // A method-override header makes a GET unsafe: it carries Origin.
   const t1 = Date.now();
   await a1.evaluate(() => fetch('/whoami?override', { headers: { 'X-HTTP-Method-Override': 'DELETE' } }));
   const ov = (await hostLog('upstream')).filter((l) => l.at >= t1 && String(l.path).startsWith('/whoami?override')).at(-1);

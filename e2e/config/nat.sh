@@ -31,7 +31,7 @@
 #   nat.sh udp open      UDP out again (the default).
 #   nat.sh cut on        the machine's media path cut both ways: every flow
 #                        between it and coturn or the browsers open now is
-#                        dropped, new ones pass (a network change, ADR-0017).
+#                        dropped, new ones pass (a network change).
 #   nat.sh cut all       nothing between it and coturn (an outage).
 #   nat.sh cut off       the cut undone.
 #   nat.sh direct on|off a direct path between the LAN and the browsers
@@ -83,7 +83,7 @@ case "${1:-}" in
     echo "nat: UDP from $LAN.0/24 $2"
     ;;
   cut)
-    # Machine c's media path, cut both ways at its router (ADR-0017). Its
+    # Machine c's media path, cut both ways at its router. Its
     # media are its flows to coturn ($NET.12): its turn: and turns:
     # allocations, and on 'auto' its server-reflexive path to the browser's
     # relay; and with `direct on`, its flows to the browsers ($NET.30). The

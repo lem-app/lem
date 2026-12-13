@@ -15,7 +15,7 @@
 
 // node --test internal/control/web/test/view.test.mjs
 //
-// term.js's view mode (ADR-0010 §7.2), its pure parts: the mode a
+// term.js's view mode, its pure parts: the mode a
 // connection's offer asks for, the one tag a view sends, the sizes the
 // engine gives (the SYN reply's, tag 7 against the shared vectors), and the
 // font a view is drawn in. The browser behaviour is web/tests-runtime/tests/specs/view.spec.ts.

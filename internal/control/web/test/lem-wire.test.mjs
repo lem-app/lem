@@ -161,7 +161,7 @@ test('validateType: app.discover\'s opened answer (app_discovery) as the Go side
 });
 
 
-// ADR-0014 §3.2, §6: the content frame's first document. The second check,
+// The content frame's first document. The second check,
 // after the contract's pattern, is the URL parser's: a path it would rewrite is not opened.
 test('[secure] appFirstPath: a path the URL parser rewrites opens the front page, though the contract pattern takes it', () => {
     const O = 'https://asm3vct53mexzblbhcgon.u.lem.test';

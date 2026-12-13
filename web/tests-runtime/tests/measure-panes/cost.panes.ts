@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// M-1, M-11 (ADR-0015 §7.1, §7.6), against the real dashboard and
+// The cost of live panes, against the real dashboard and
 // terminal frames, with the fake host as the engine:
 //  - memory of every browser process, and which documents share one, with
 //    1, 4, 8, 16 and 20 live terminal panes (up to 8 shown, the rest live
@@ -124,7 +124,7 @@ test('M-1 and M-11: live terminal panes, memory, echo, a frame process killed', 
   await sleep(3000);
   record('M-1 memory with 3 app panes added', { apps, before, after: summary(procs()) });
 
-  // M-11: kill the process of a shown terminal other than the focused one.
+  // Kill the process of a shown terminal other than the focused one.
   const victim = terms[2];
   if (victim === undefined) throw new Error('no victim');
   await tile(page, terms.slice(0, 8), 4);

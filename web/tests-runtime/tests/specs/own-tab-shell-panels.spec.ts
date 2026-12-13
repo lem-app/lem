@@ -13,11 +13,11 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Lem's tab shell (ADR-0014 build step 4): the dashboard build's
+// Lem's tab shell: the dashboard build's
 // dist/__lem/tab, served on t<core> hosts by the fake CP's own-tab module
 // (fakecp/tabs.mjs) with the tab API, while the global hooks "own-tab" and
-// "lem-shell" are on. The dashboard's /tab/<label> is its own page (step 5,
-// TabOpenPage): with no Workspace intent it asks, and its Open is armed.
+// "lem-shell" are on. The dashboard's /tab/<label> is its own page
+// (TabOpenPage): with no Workspace intent it asks, and its Open is armed.
 //
 // More, the whose mark's panel and the presence panel: what a press opens,
 // what closes it, where the keys go after, and Stop sharing.

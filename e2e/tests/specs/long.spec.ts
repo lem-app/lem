@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// O-18 and O-19 through the real engine's HTTP handler (ADR-0003 §11.1):
+// O-18 and O-19 through the real engine's HTTP handler:
 // long-lived and large responses on one connection, and a tab closed in
 // the middle of one. O-18 is a Chromium and Firefox row; its durations are
 // the row's own (10 minutes, 2 GB), over the direct path (the relay's
@@ -32,7 +32,7 @@ const SEED = 0x0181;
 const TICKS = FULL ? 600 : 90;
 
 test('O-18: a long SSE stream (10 minutes with E2E_FULL=1) and a 2 GB download, at once, through the real engine', async ({ page, browserName }) => {
-  test.skip(browserName === 'webkit', 'O-18 is a Chromium and Firefox row (ADR-0003 §11.1)');
+  test.skip(browserName === 'webkit', 'O-18 is a Chromium and Firefox row');
   test.setTimeout(20 * 60_000);
   test.info().annotations.push({ type: 'O-18 stream', description: `${TICKS} s${FULL ? '' : ' (short run: E2E_FULL=1 for 600 s)'}` });
   await signIn(page);

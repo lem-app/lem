@@ -18,8 +18,8 @@
 // "Relay only" connected at once. Machine c is that VM: behind its router,
 // which carries nothing between its network and the browser, so there is
 // no direct path and every connection must be relayed. With its UDP out
-// open, the browser's relay reaches it (ADR-0006 §3.6: on 'auto' the
-// machine gets STUN only), about 8.4 s after the click (the host's 8 s
+// open, the browser's relay reaches it (on 'auto' the machine gets STUN
+// only), about 8.4 s after the click (the host's 8 s
 // relay wait). With its UDP blocked (TCP out only, as some networks allow),
 // only a connection where the machine has a relay of its own works, over
 // turns: on 443: the 'auto' attempt failed after 30 s, as in the report,

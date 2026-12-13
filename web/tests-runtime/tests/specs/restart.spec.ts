@@ -13,8 +13,8 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The ICE restart, browser half (ADR-0017; runtime/connection.ts step 17,
-// lem-frame.js restart): a connection whose signaling socket closed is
+// The ICE restart, browser half (runtime/connection.ts, lem-frame.js
+// restart): a connection whose signaling socket closed is
 // taken back on the same peer connection, its terminal intact, and
 // anything that refuses or stalls falls back to today's new connection.
 // Most specs restart over a path that never died, which is still a full
@@ -180,7 +180,7 @@ test('a restart taken but never established: Reconnecting… while it may, then 
     await expect(chip).toContainText('Reconnecting…', { timeout: 10_000 });
     await expect.poll(() => phases(first.cid), { timeout: 20_000 }).toContain('pong-ignored');
     await expect.poll(async () => (await made(RES.termA)).length, { timeout: 30_000 }).toBe(2);
-    // Within the deadlines (ADR-0017 §2: 4 s + 10 s, and the socket's reopen).
+    // Within the deadlines (4 s + 10 s, and the socket's reopen).
     expect(Date.now() - t0).toBeLessThan(26_000);
     expect((await made(RES.termA))[1]?.replaces).toBe(first.cid);
     await expect(tab(page, RES.termA)).toHaveAttribute('data-status', 'open', { timeout: 30_000 });

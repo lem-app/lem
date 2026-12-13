@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// M-4 (ADR-0015 §6.1, §6.6): focus between cross-site frames. Three frames
+// Focus between cross-site frames. Three frames
 // in the fixture dashboard: `term` (the user's terminal: the terminal
 // sandbox), `host` (a hostile pane: the app sandbox) and `other` (an app,
 // shown or hidden). Every action of a frame is its own script's, started

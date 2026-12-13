@@ -267,7 +267,7 @@ test.describe('key bar, touch', () => {
     await expect(chips).toHaveCount(2);
     const panes = workspace(page).getByTestId('panes');
     const choose = async (i: number) => {
-      // A chip takes no tap within the layout's settle (§5.2).
+      // A chip takes no tap within the layout's settle.
       await expect(panes).not.toHaveAttribute('data-settling', 'true');
       await chips.nth(i).click();
       await expect(chips.nth(i)).toHaveAttribute('aria-pressed', 'true');

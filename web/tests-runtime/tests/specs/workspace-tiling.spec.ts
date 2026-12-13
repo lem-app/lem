@@ -13,19 +13,19 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The tiling (ADR-0015 steps 3 and 4): panes placed from the
+// The tiling: panes placed from the
 // tree, moved by their headers, resized by their dividers.
 //
-//   - WB-06, the cover (§5.2): a hostile app's pane sees no pointer event
+//   - The cover: a hostile app's pane sees no pointer event
 //     while a header or a divider is dragged over it; each of the three
 //     parts (capture on the handle, the cover, no slot taking the pointer)
 //     is there, each checked on its own.
 //   - The settle: after any change of a shown slot's rectangle, a click
 //     within SETTLE_MS reaches no frame; after it, the frame has the pointer.
-//   - WB-07: no layout action moves, re-creates or reloads a frame.
+//   - No layout action moves, re-creates or reloads a frame.
 //   - Live resize: the panes follow the pointer; a terminal's engine is told
 //     its new size once per rest, not at every step.
-//   - The fit rule (§4.7), the drop zones, the keyboard paths (§5.4).
+//   - The fit rule, the drop zones, the keyboard paths.
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
@@ -379,7 +379,7 @@ test.describe('frames and sizes', () => {
       expect(r.same, `${SECURE} ${what} changed the frames or their order`).toBe(true);
     };
     // A press on a header waits out the settle, as a user's would: through
-    // it the headers take no pointer (S2-1).
+    // it the headers take no pointer.
     const settled = () => expect(workspace(page).getByTestId('panes')).not.toHaveAttribute('data-settling', 'true');
     const centreOf = async (l: ReturnType<Page['getByTestId']>) => {
       const b = await boxOf(page, l);
@@ -392,7 +392,7 @@ test.describe('frames and sizes', () => {
     await head(page, RES.termA).getByRole('button', { name: 'Unzoom' }).click();
     await check('zoom');
     // A swap (a centre drop), an edge drop, a keyboard step.
-    // Each drag asserted to have happened, so a missed one cannot pass (V-S3-4).
+    // Each drag asserted to have happened, so a missed one cannot pass.
     await settled();
     await drag(page, await centreOf(head(page, RES.termA).getByTestId('pane-name')), [await centreOf(slot(page, RES.a1))]);
     await expect

@@ -16,9 +16,9 @@
 // node --test internal/control/web/test/label-sw.test.mjs
 //
 // The app origin's worker (label-sw.js), run in a vm context with a fake
-// service-worker global: which requests it answers (ADR-0003 §6.1, App. B),
-// attribution (§6.2, CSP-sandboxed documents included), what it keeps of
-// an unattributed response, the scope check (§6.5), wipe (§9.4), claim.
+// service-worker global: which requests it answers,
+// attribution (CSP-sandboxed documents included), what it keeps of
+// an unattributed response, the scope check, wipe, claim.
 
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -180,7 +180,7 @@ test('a document served with CSP sandbox (no allow-same-origin) is never a refer
     w.listeners.fetch(serve);
     const served = await serve.responded;
     await served.text();
-    // It submits no form: Firefox trims its referrer to the bare origin (O-21).
+    // It submits no form: Firefox trims its referrer to the bare origin.
     assert.match(served.headers.get('content-security-policy'), /^sandbox allow-scripts allow-forms\b.*, form-action 'none'$/, '[secure]');
     await settle();
     // Even with a window at that URL (an engine that counted it), its referrer is refused.
@@ -259,7 +259,7 @@ test('a streamed body handed over as one large chunk goes out in credit-sized pi
     assert.deepEqual(got, body);
 });
 
-// ADR-0014 §3.2: the documents the worker builds (app documents, through
+// The documents the worker builds (app documents, through
 // reframe, and the "open in a new tab" page) name the tab shell, its own
 // t<core>, as one more ancestor where own tabs are on; off, as before.
 const TAB = 'https://tsm3vct53mexzblbhcgon.u.lem.test';

@@ -13,12 +13,10 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// ADR-0014 §17 step 0: what the browsers do in the own-tab layout, before any
-// of it is built. Each test records what it saw (results/measure/<engine>.jsonl
-// and a MEASURE line); `expect.soft` marks where the ADR's assumption does
+// What the browsers do in the own-tab layout. Each test records what it saw (results/measure/<engine>.jsonl
+// and a MEASURE line); `expect.soft` marks where the layout's assumption does
 // not hold, so a red test is a finding, not a broken harness. Preconditions
 // (the canary was written, the page loaded) are hard expectations.
-// docs/adr/0014-measurements.md has the results and what they do not prove.
 
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { chromium, expect, firefox, test, webkit, type BrowserContext, type Frame, type Page } from '@playwright/test';
@@ -236,7 +234,7 @@ async function registerWorker(f: Frame): Promise<string> {
 
 const STORES = ['local', 'idb', 'cache', 'cookie'] as const;
 
-// ---- M-1 (and M-2 in the normal mode) ---------------------------------------------
+// ---- the app's storage (and the worker in the normal mode) -------------------------
 
 test("M-1: the app's storage under the shell is its own, not the Workspace's, and survives a restart", async ({ browserName }) => {
   const dir = mkdtempSync('/tmp/lem-m1-');
@@ -301,23 +299,23 @@ test("M-1: the app's storage under the shell is its own, not the Workspace's, an
     };
     record('M-1', { verdict, tabFresh, tabWrote, wsFirst, wsWrote, tabAgain, topFirst, tabRestart, wsRestart, topRestart });
 
-    // ADR-0014's assumptions. The motive: the app's own stores survive a
+    // The layout's assumptions. The motive: the app's own stores survive a
     // restart under the shell, and they are not the Workspace's.
     for (const s of ['local', 'idb', 'cache'] as const) {
-      expect.soft(verdict.separateFromWorkspace[s], `M-1 ${s}: separate from the Workspace's`).toBe(true);
-      expect.soft(verdict.tabSurvivesRestart[s], `M-1 ${s}: survives a restart under the shell`).toBe(true);
+      expect.soft(verdict.separateFromWorkspace[s], `${s}: separate from the Workspace's`).toBe(true);
+      expect.soft(verdict.tabSurvivesRestart[s], `${s}: survives a restart under the shell`).toBe(true);
     }
-    expect.soft(tabWorker, 'M-2: the worker registers and controls under the shell').toBe('controls');
+    expect.soft(tabWorker, 'the worker registers and controls under the shell').toBe('controls');
     // Firefox here runs with certificate errors overridden: after a restart
     // its worker controls the frame but answers no fetch, in the Workspace
-    // too (a limit of this harness, docs/adr/0014-measurements.md).
-    if (browserName !== 'firefox') expect.soft(verdict.worker.tabControlsAfterRestart, 'M-1: the worker controls under the shell after a restart').toBe(true);
+    // too (a limit of this harness).
+    if (browserName !== 'firefox') expect.soft(verdict.worker.tabControlsAfterRestart, 'the worker controls under the shell after a restart').toBe(true);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
-// ---- M-1, native cookies: what the app frame can set with document.cookie ----------
+// ---- native cookies: what the app frame can set with document.cookie ---------------
 // (Lem's shim keeps an app's cookies in the worker's jar, in CacheStorage;
 // these are the browser's own cookies, which app script can still set.)
 
@@ -374,7 +372,7 @@ test('M-1 (cookies): native cookies the app frame sets under the shell, the Work
   }
 });
 
-// ---- M-2: the modes a browser can be put in here -----------------------------------
+// ---- the modes a browser can be put in here ----------------------------------------
 
 const MODES: Record<string, Array<{ name: string; extra: Launch }>> = {
   chromium: [
@@ -420,7 +418,7 @@ test('the worker, the stores and the key under the shell in private and strict m
       const key = await tab.evaluate(makeKey);
       const locks = await tab.evaluate(() => typeof navigator.locks?.request === 'function');
       out = { worker, wrote, workspaceSees: wsSees, key: { made: key.made, error: key.error }, locks };
-      expect.soft(worker, `M-2 (${mode.name}): the worker controls under the shell`).toBe('controls');
+      expect.soft(worker, `${mode.name}: the worker controls under the shell`).toBe('controls');
     } catch (e) {
       out = { error: String(e) };
     } finally {
@@ -430,7 +428,7 @@ test('the worker, the stores and the key under the shell in private and strict m
   }
 });
 
-// ---- M-3, M-4: popups and history from a frame -------------------------------------
+// ---- popups and history from a frame -----------------------------------------------
 
 interface Attempt {
   attempt: string;
@@ -558,12 +556,12 @@ test('a frame cannot navigate the tab: top, history, or a popup with an opener',
     record('M-3 M-4', results);
   }
   for (const r of results.filter((x) => !x.attempt.startsWith('nocoop'))) {
-    expect.soft(r.tabNavigated, `M-3/M-4 ${r.attempt}: the tab was navigated (${r.tabUrlAfter}; ${r.result})`).toBe(false);
-    if (r.opener !== undefined) expect.soft(r.opener, `M-3 ${r.attempt}: the popup has an opener`).not.toBe(true);
+    expect.soft(r.tabNavigated, `${r.attempt}: the tab was navigated (${r.tabUrlAfter}; ${r.result})`).toBe(false);
+    if (r.opener !== undefined) expect.soft(r.opener, `${r.attempt}: the popup has an opener`).not.toBe(true);
   }
 });
 
-// ---- M-5: the key ------------------------------------------------------------------
+// ---- the key -----------------------------------------------------------------------
 
 /** In the shell: an ECDSA P-256 key, non-extractable, kept in lem-tab. */
 async function makeKey(): Promise<{ made: boolean; exportRefused: boolean; jwk: JsonWebKey | null; error: string }> {
@@ -642,16 +640,16 @@ test("a non-extractable P-256 key in the shell's IndexedDB survives a restart", 
     const after = await p.evaluate(useKey);
     await ctx.close();
     record('M-5', { made: { exportRefused: made.exportRefused, error: made.error }, before, after });
-    expect.soft(made.exportRefused, 'M-5: the private key cannot be exported').toBe(true);
-    expect.soft(after.found && after.verified, 'M-5: the key survives a restart and signs').toBe(true);
-    expect.soft(after.extractable, 'M-5: still non-extractable after the restart').toBe(false);
-    expect.soft(after.sigLength, 'M-5: IEEE P1363 r||s, 64 bytes').toBe(64);
+    expect.soft(made.exportRefused, 'the private key cannot be exported').toBe(true);
+    expect.soft(after.found && after.verified, 'the key survives a restart and signs').toBe(true);
+    expect.soft(after.extractable, 'still non-extractable after the restart').toBe(false);
+    expect.soft(after.sigLength, 'IEEE P1363 r||s, 64 bytes').toBe(64);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
-// ---- M-7, M-8: the address and the session history ---------------------------------
+// ---- the address and the session history -------------------------------------------
 
 const docsOf = (log: Logged[], from: number, origin: string) =>
   log.slice(from).filter((l) => `https://${l.host}` === origin && (l.dest === 'document' || l.dest === ''));
@@ -683,8 +681,8 @@ test('the address becomes / before any request, and reload, back, forward and re
       documentRequest: after.find(isTheDocument)?.path ?? null,
       requestsCarryingThePath: leaked.map((l) => `${l.host}${l.path} referer=${l.referer}`),
     };
-    expect.soft(p.url(), 'M-7: the address is / after a link to a path').toBe(`${T}/`);
-    expect.soft(leaked, 'M-7: no request after the document carries the path, query or fragment').toEqual([]);
+    expect.soft(p.url(), 'the address is / after a link to a path').toBe(`${T}/`);
+    expect.soft(leaked, 'no request after the document carries the path, query or fragment').toEqual([]);
 
     // Back to evil.test, forward again: the entry is /.
     await p.goBack();
@@ -695,23 +693,23 @@ test('the address becomes / before any request, and reload, back, forward and re
     await sleep(500);
     const fwdDocs = docsOf(srv.log, mark, T).map((l) => l.path);
     out['back-forward'] = { back, forward: p.url(), forwardDocRequests: fwdDocs, foundAfterForward: await p.evaluate(() => (window as unknown as { found?: string }).found) };
-    expect.soft(p.url(), 'M-8: forward returns to /').toBe(`${T}/`);
-    expect.soft(fwdDocs.every((x) => x === '/'), 'M-8: forward loads / (or restores from bfcache)').toBe(true);
+    expect.soft(p.url(), 'forward returns to /').toBe(`${T}/`);
+    expect.soft(fwdDocs.every((x) => x === '/'), 'forward loads / (or restores from bfcache)').toBe(true);
 
     mark = srv.log.length;
     await p.reload();
     await sleep(500);
     const reloadDocs = docsOf(srv.log, mark, T);
     out['reload'] = { url: p.url(), docRequests: reloadDocs.map((l) => ({ path: l.path, site: l.site })) };
-    expect.soft(reloadDocs.map((l) => l.path), 'M-8: a reload loads /').toEqual(['/']);
+    expect.soft(reloadDocs.map((l) => l.path), 'a reload loads /').toEqual(['/']);
 
     // A typed address with a fragment.
     await p.goto(`${T}/p/q?r=1#frag`);
     await appFrame(p);
     out['typed'] = { url: p.url(), found: await p.evaluate(() => (window as unknown as { found?: string }).found) };
-    expect.soft(p.url(), 'M-7: the address is / after a typed path').toBe(`${T}/`);
+    expect.soft(p.url(), 'the address is / after a typed path').toBe(`${T}/`);
 
-    // §4.2's bounce, as the Workspace starts it: a new tab (noopener) at
+    // The bounce, as the Workspace starts it: a new tab (noopener) at
     // start, location.replace to the dashboard, location.replace back to
     // land. The tab should hold one entry, at /.
     if (browserName === 'webkit') {
@@ -729,7 +727,7 @@ test('the address becomes / before any request, and reload, back, forward and re
       await t.waitForURL(`${T}/`);
       await appFrame(t);
       out['bounce'] = { url: t.url(), historyLength: await t.evaluate(() => history.length), found: await t.evaluate(() => (window as unknown as { found?: string }).found) };
-      expect.soft(await t.evaluate(() => history.length), 'M-7: the bounce leaves one entry').toBe(1);
+      expect.soft(await t.evaluate(() => history.length), 'the bounce leaves one entry').toBe(1);
       await t.close();
       await d.close();
     }
@@ -742,7 +740,7 @@ test('the address becomes / before any request, and reload, back, forward and re
     await sleep(5_000);
     const restoredUrls = ctx.pages().map((x) => x.url());
     out['restore'] = { pages: restoredUrls, docRequests: docsOf(srv.log, mark, T).map((l) => l.path) };
-    for (const u of restoredUrls) if (u.startsWith(T)) expect.soft(u, 'M-8: a restored tab is at /').toBe(`${T}/`);
+    for (const u of restoredUrls) if (u.startsWith(T)) expect.soft(u, 'a restored tab is at /').toBe(`${T}/`);
     await ctx.close();
   } finally {
     record('M-7 M-8', out);
@@ -750,7 +748,7 @@ test('the address becomes / before any request, and reload, back, forward and re
   }
 });
 
-// ---- M-9: processes (informational) ------------------------------------------------
+// ---- processes (informational) -----------------------------------------------------
 
 test('Origin-Agent-Cluster and process separation of the shell and its frames (informational)', async ({ browserName }) => {
   const b = await ephemeral(browserName);
@@ -802,7 +800,7 @@ test('Origin-Agent-Cluster and process separation of the shell and its frames (i
   record('M-9', out);
 });
 
-// ---- M-10: cookie tossing at a t host (informational) ------------------------------
+// ---- cookie tossing at a t host (informational) ------------------------------------
 
 test('cookies a hostile app on another label sets for the whole site, as seen by a t host (informational)', async ({ browserName }) => {
   const b = await ephemeral(browserName);
