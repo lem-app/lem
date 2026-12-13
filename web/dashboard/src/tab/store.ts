@@ -15,7 +15,7 @@
 
 /**
  * The shell's own IndexedDB, lem-tab, on its t origin, which no other
- * origin can read or write (ADR-0014 §4.1, §4.2):
+ * origin can read or write:
  *
  *   pending   one record per open in flight, under its open ID i: the
  *             open's key, its public JWK and jkt, the secret o, the path
@@ -29,7 +29,7 @@
  *             (an end's clear needs it, shell.ts).
  *
  * The key and the current record go together: losing the database loses
- * both, and the tab then simply opens again (§4.1).
+ * both, and the tab then simply opens again.
  */
 
 import type { TabJwk } from '@/api/types';

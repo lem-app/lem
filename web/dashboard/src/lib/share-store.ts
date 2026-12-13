@@ -17,15 +17,15 @@
  * The share lists of one signed-in shell, and whether sharing is on at all.
  *
  * Sharing is off by default on a control plane, and then every sharing
- * route is the uniform not_found an unknown path gets (sharing-api.md §1).
+ * route is the uniform not_found an unknown path gets.
  * GET /v1/me says which (`sharing`, the shell passes it as `on`): off, and
  * nothing about sharing shows and no sharing request is ever made. A
  * not_found while on (a control plane that turned sharing off since) turns
  * it off too.
  *
  * While anything polls a list (usePoll: the shell does, for its notices
- * and badges), that list is read every SHARE_POLL_MS (there is no push in
- * phase 1), not while the page is hidden (there the shell's Activity reads
+ * and badges), that list is read every SHARE_POLL_MS (there is no push),
+ * not while the page is hidden (there the shell's Activity reads
  * them slowly: readPolled, lib/hidden-poll.ts), and at once when it is shown
  * again; each list is also read on demand after a change (refresh). Each
  * answer after the first is compared with the one before, and what
@@ -45,7 +45,7 @@ export type ListKind = 'owned' | 'shared';
 
 export interface SharingSnapshot {
   state: SharingState;
-  /** Apps can be shared too (GET /v1/me app_sharing, ADR-0013 §7.1): off,
+  /** Apps can be shared too (GET /v1/me app_sharing): off,
    * nothing about sharing apps shows, and the lists hold no app share. */
   apps: boolean;
   /** The shares the user made (GET /v1/shares), newest first. */
@@ -61,8 +61,8 @@ export interface SharingSnapshot {
 /** What changed in a list, for the user. */
 export type SharingEvent =
   | { kind: 'accepted'; share: ShareItem }
-  /** The owner's invitation by email was accepted, which gave access
-   * (ADR-0010 §18): told, not asked. */
+  /** The owner's invitation by email was accepted, which gave access:
+   * told, not asked. */
   | { kind: 'joined'; share: ShareItem }
   | { kind: 'invited'; share: ShareItem }
   | { kind: 'given'; share: ShareItem };

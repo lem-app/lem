@@ -4,7 +4,7 @@
   "version": "0.0.0",
   "type": "module",
   "license": "AGPL-3.0-or-later",
-  "description": "Lem dashboard: the top page that holds the session and frames resource origins (ADR-0003).",
+  "description": "Lem dashboard: the top page that holds the session and frames resource origins.",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "build": "tsc -b && vite build",

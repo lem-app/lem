@@ -14,7 +14,7 @@
 // Public License for more details.
 
 /**
- * A pane's header in the tiling (ADR-0015 §8.1, §5.4), the empty pane, and
+ * A pane's header in the tiling, the empty pane, and
  * the chrome around the panes on a phone.
  *
  * The header is one line above the pane: the kind's icon, the name and the
@@ -104,14 +104,14 @@ export interface PaneStatus {
   text: string;
   /** The pane, for a screen reader. */
   name: string;
-  /** A share's pane: its whose mark goes with the status (WB-11). */
+  /** A share's pane: its whose mark goes with the status. */
   guest: boolean;
   level: 'limited' | 'full';
 }
 
 /** What a header does to its pane (Tiling.tsx gives them). */
 export interface PaneActions {
-  /** Split to `side` is allowed (8 leaves, one empty pane: §4.8; and the
+  /** Split to `side` is allowed (8 leaves, one empty pane; and the
    * box still fits the tree, the fit rule). */
   canSplit: (side: Side) => boolean;
   split: (side: Side) => void;
@@ -246,7 +246,7 @@ function Tiny({
   );
 }
 
-/** The pane's More: everything but Split and Zoom (§8.1's list). */
+/** The pane's More: everything but Split and Zoom. */
 function moreItems(tab: Tab | null, a: PaneActions, resource: MenuItem[], ownTab: MenuItem[]): MenuItem[] {
   const nudges: [Side, string, typeof XIcon][] = [
     ['left', 'Move left', ArrowLeftIcon],
@@ -367,7 +367,7 @@ export function PaneHeader({
   onHeight: (h: number) => void;
   /** Focus: the button that ends it, in the top-right pane's header. */
   exitFocus: (() => void) | null;
-  /** Takes no pointer (the settle, §5.2): neither the header nor its buttons. */
+  /** Takes no pointer (the settle): neither the header nor its buttons. */
   inert?: boolean;
   /** Pane mode, this pane selected: its status in place of the buttons. */
   paneStatus?: PaneStatus | null;
@@ -410,7 +410,7 @@ export function PaneHeader({
               : 'border-border'),
         // Among panes, the others' headers sit a tone down; compact's always do.
         tone === 'dim' || (compact && tone !== 'active' && tone !== 'selected') ? 'bg-subtle' : 'bg-surface',
-        // Selected in pane mode: a quieter mark than the keys' ring (§6.2), which
+        // Selected in pane mode: a quieter mark than the keys' ring, which
         // stays with the keys' holder.
         tone === 'selected' && 'outline-1 -outline-offset-1 outline-dashed outline-muted-foreground',
         tone === 'dim' ? 'text-muted-foreground' : 'text-foreground',
@@ -532,7 +532,7 @@ function useOpenHere(): (machine: MachineSummary, item: InventoryItem) => void {
 }
 
 /**
- * The empty pane (§3.3): a search field over one flat list of the user's
+ * The empty pane: a search field over one flat list of the user's
  * terminals and apps, then New terminal. A click opens one here; a drag
  * takes it onto another pane's edge (Tiling.tsx, onDrag).
  */
@@ -635,7 +635,7 @@ const NAV: { label: string; path: string; icon: typeof XIcon }[] = [
 ];
 
 /**
- * A phone (§4.7, §7.4): the navigation and the workspace as menus ("Workspace:
+ * A phone: the navigation and the workspace as menus ("Workspace:
  * label"), and under them a chip per pane of the current workspace, the one
  * shown marked, one not shown whose terminal needs the user with the
  * attention dot. One pane shows at a time; nothing here edits the tree.
@@ -647,7 +647,7 @@ export function PhoneBar({
 }: {
   tiles: Tiles;
   menus?: boolean;
-  /** The layout's settle (§5.2): the chips take no tap. */
+  /** The layout's settle: the chips take no tap. */
   settling?: boolean;
 }) {
   const lem = useLem();
@@ -724,7 +724,7 @@ export function PhoneBar({
                     : 'border-border text-muted-foreground',
                 )}
                 onClick={() => {
-                  // A tap within a menu's settle or the layout's (§5.2): a
+                  // A tap within a menu's settle or the layout's: a
                   // double tap's second on a menu item over the chips, or a
                   // chip a change just moved here. It would give a frame the keys.
                   const chipLive = !settling && menusSettled();

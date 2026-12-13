@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Notifications (ADR-0015 §10): only after the user's own click turned them
+// Notifications: only after the user's own click turned them
 // on, the permission asked in that click alone, only while the page is
 // hidden, in the dashboard's fixed words, and rate-limited.
 
@@ -177,7 +177,7 @@ describe('Notifier', () => {
     document.body.appendChild(other);
     // The pane's slot for the same tab comes first in the page, and carries
     // data-tab too: its button types into the terminal, and must not get
-    // the keys (the verification of d63838e8, 2).
+    // the keys.
     const slot = document.createElement('div');
     slot.setAttribute('data-tab', ABOUT.tabId);
     const typeIn = document.createElement('button');

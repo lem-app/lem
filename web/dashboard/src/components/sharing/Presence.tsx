@@ -14,8 +14,7 @@
 // Public License for more details.
 
 /**
- * Who is in a shared terminal, wherever its tab is (docs/design/sharing.md
- * §3.7; ADR-0010 §2.6, "at all times"): a line under the pane head, a pill
+ * Who is in a shared terminal, wherever its tab is, at all times: a line under the pane head, a pill
  * beside Exit full screen (a guest's full screen keeps the line instead),
  * a mark on the tab chip, and a note when someone joins or leaves. On the owner's side each name is a menu with Stop
  * sharing. Presence is read through lib/presence-store.ts: fast while the
@@ -562,7 +561,7 @@ export function FullPresence({ tab }: { tab: Tab | null }) {
 
 /** Lem's own mark of a terminal or app shared with the user: fixed words,
  * never the owner's (their name or the resource's can say anything).
- * children: Lem's own marks after the words (the own tab's role, §7.1). */
+ * children: Lem's own marks after the words (the own tab's role). */
 export function GuestMarker({ className, children }: { className?: string; children?: ReactNode }) {
   return (
     <span
@@ -588,7 +587,7 @@ function useGuestShare(tab: Pick<Tab, 'guest'>): ShareItem | undefined {
 }
 
 /**
- * A held app's line (ADR-0013 §5.2, §11). The owner: why it is paused for
+ * A held app's line. The owner: why it is paused for
  * their guests, and Continue sharing. A guest: who it waits for. Nothing
  * for an app that is not held, or a terminal.
  */

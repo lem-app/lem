@@ -14,8 +14,7 @@
 // Public License for more details.
 
 /**
- * Terminal status, the dashboard's side (ADR-0015 §6.7, §10, accepted
- * 2026-12-10; term.js, Status): what a terminal frame says of its program,
+ * Terminal status, the dashboard's side (term.js, Status): what a terminal frame says of its program,
  * for the terminal's tab. Display only: none of it moves the keys, switches
  * or reorders anything, or reaches the frame or the engine.
  *
@@ -57,7 +56,7 @@ export type SignalMessage =
 
 export const SIGNAL_TYPES: ReadonlySet<string> = new Set(['title', 'status', 'bell']);
 
-/** At most `max` of each kind in any `per` ms, per frame (ADR-0015 §6.7). */
+/** At most `max` of each kind in any `per` ms, per frame. */
 export const SIGNAL_RATE = Object.freeze({ max: 4, per: 1000 });
 
 /** A title's bytes of UTF-8 at most (the schema's cap). */
@@ -195,8 +194,7 @@ function capMarks(s: string): string {
 }
 
 /**
- * The title as the tab shows it, in the dashboard's chrome (S2-1 of the
- * review of #303): every kind of space or line break one space, invisible
+ * The title as the tab shows it, in the dashboard's chrome: every kind of space or line break one space, invisible
  * and format characters dropped, only letters, marks, digits, punctuation
  * and printable ASCII kept, nothing like the dashboard's own quotation marks
  * or rule, at most MARKS_MAX marks on a character, spaces collapsed, then
@@ -231,7 +229,7 @@ export class SignalStore {
    * shown and its frame given the keys (WorkspaceView's keeper). */
   private shown = false;
   /** Its connection open (the tab's keeper says, as it changes): a bell or a
-   * state that comes while it is not is dropped (review of 7d42b7e0, P-1). */
+   * state that comes while it is not is dropped. */
   private live = true;
   meta: SignalMeta | null = null;
 

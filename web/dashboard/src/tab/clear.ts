@@ -14,7 +14,7 @@
 // Public License for more details.
 
 /**
- * What a tab does with its session's end (ADR-0014 §8):
+ * What a tab does with its session's end:
  *
  *   signed_out    clears the app's tab storage: a<core>/__bb/clear framed
  *                 (same-site, so it reaches the tab's partition), cleared

@@ -13,12 +13,12 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The dashboard's half of ADR-0002 §9 / ADR-0003 §5, with a fake frame, API
+// The dashboard's half of a connection, with a fake frame, API
 // and signaling: the offer check (every identity-v1 offer vector) happens
 // before the frame sees the offer; the answer must carry fp_b; fp is taken
 // only while awaited; a frame state never reconnects; host closes reconnect
-// within the cap (O-17); a signaling loss keeps the frame and reconnects
-// once signaling and the machine are back (D-1).
+// within the cap; a signaling loss keeps the frame and reconnects
+// once signaling and the machine are back.
 
 import { createPrivateKey, sign } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -331,8 +331,8 @@ describe('ResourceConnection: a terminal shared with the user (guest)', () => {
 
   it("[secure] a view permit's reconnect is a view too: no offer of a view permit ever lacks the mode", async () => {
     // Without it the frame would open a control stream, which the engine
-    // refuses for a view permit (ADR-0010 §16 item 19's table: "[session
-    // ended]"); the dashboard never relies on that.
+    // refuses for a view permit ("session ended"); the dashboard never
+    // relies on that.
     const s = await connected(base, { guest: SHARE, mode: 'view', vectorOn: 2 });
     await s.conn.reconnect();
     await flush();
@@ -1039,7 +1039,7 @@ describe('ResourceConnection', () => {
     expect(s.limiter.left(terminal.ref.id), 'no reconnect spent').toBe(left);
   });
 
-  it('ICE from the frame goes out only after the answer, and is capped (O-06)', async () => {
+  it('ICE from the frame goes out only after the answer, and is capped', async () => {
     const s = await connected(base);
     const iceOut = () => s.sent.filter((m) => m.type === 'connection.ice').length;
     s.frame({ v: 1, t: 'ice', cid: base.cid, candidate: '' });
@@ -1060,7 +1060,7 @@ describe('ResourceConnection', () => {
     expect(s.sent.some((m) => m.type === 'connection.answer')).toBe(false);
   });
 
-  it('a frame state of closed never reconnects (O-17)', async () => {
+  it('a frame state of closed never reconnects', async () => {
     const s = await connected(base);
     s.frame({ v: 1, t: 'state', cid: base.cid, s: 'closed' });
     s.frame({ v: 1, t: 'state', cid: base.cid, s: 'failed' });
@@ -1069,7 +1069,7 @@ describe('ResourceConnection', () => {
     expect(s.conn.snapshot.status).toBe('failed');
   });
 
-  it('host closes reconnect at most 3 times per 5 minutes (O-17)', async () => {
+  it('host closes reconnect at most 3 times per 5 minutes', async () => {
     const s = await connected(base);
     for (let i = 0; i < 10; i++) {
       const cid = s.sent.filter((m) => m.type === 'connection.open').at(-1);
@@ -1152,7 +1152,7 @@ describe('ResourceConnection: a relay-only reconnect its host refuses (10)', () 
     expect(auto.conn.snapshot.status).toBe('failed');
   });
 
-  it('[secure] a frame state of failed never causes the retry (O-17)', async () => {
+  it('[secure] a frame state of failed never causes the retry', async () => {
     const s = await connected(base);
     vi.useFakeTimers();
     void s.conn.reconnect('relay');
@@ -1296,7 +1296,7 @@ describe("ResourceConnection: an 'auto' attempt not established falls back to th
     expect(s.creates.map((c) => c.transport)).toEqual(['auto']);
   });
 
-  it('[secure] a frame state never hastens or causes it (O-17)', async () => {
+  it('[secure] a frame state never hastens or causes it', async () => {
     vi.useFakeTimers();
     const s = await connected(base, { relay: true });
     s.frame({ v: 1, t: 'state', cid: lastOpen(s), s: 'failed' });
@@ -1475,7 +1475,7 @@ describe('ResourceConnection: the relay allowance (12)', () => {
     });
   });
 
-  it('a guest connection names the pool used up: what is shared with you (ADR-0015 §8.4)', async () => {
+  it('a guest connection names the pool used up: what is shared with you', async () => {
     const s = await connected(base, { note: 'exhausted', guest: SHARE, mode: 'control' });
     expect(s.conn.snapshot).toMatchObject({ status: 'connecting', detail: RELAY_NOTE.sharedExhausted });
     expect(RELAY_NOTE.sharedExhausted).not.toBe(RELAY_NOTE.exhausted);
@@ -1493,7 +1493,7 @@ describe('ResourceConnection: the relay allowance (12)', () => {
   });
 });
 
-describe('ResourceConnection: signaling lost (D-1)', () => {
+describe('ResourceConnection: signaling lost', () => {
   beforeEach(() => {
     vi.spyOn(Math, 'random').mockReturnValue(0.5);
   });
@@ -1653,7 +1653,7 @@ describe('ResourceConnection: signaling lost (D-1)', () => {
   });
 });
 
-describe('ResourceConnection: signaling lost, review 1 (M1, S1, S2)', () => {
+describe('ResourceConnection: signaling lost, over the cap and refused', () => {
   beforeEach(() => {
     vi.spyOn(Math, 'random').mockReturnValue(0.5);
   });
@@ -1992,7 +1992,7 @@ describe("ResourceConnection: an app frame's content word (display only) and Rel
   });
 });
 
-describe('ResourceConnection: an ICE restart (17, ADR-0017)', () => {
+describe('ResourceConnection: an ICE restart (17)', () => {
   const FRESH = [{ urls: ['turn:turn.example:3478'], username: '2:h', credential: 'c2' }];
   const types = (s: { sent: SignalingOut[] }) => s.sent.map((m) => m.type);
   const restarts = (s: { sent: SignalingOut[] }) => s.sent.filter((m) => m.type === 'connection.restart');
@@ -2092,7 +2092,7 @@ describe('ResourceConnection: an ICE restart (17, ADR-0017)', () => {
     }
   });
 
-  it('[secure] R1: a restart offer with another fp_H, even with a genuine HP, is refused: a fresh connection instead', async () => {
+  it('[secure] a restart offer with another fp_H, even with a genuine HP, is refused: a fresh connection instead', async () => {
     for (const forged of [true, false]) {
       vi.useFakeTimers();
       const s = await established();
@@ -2126,7 +2126,7 @@ describe('ResourceConnection: an ICE restart (17, ADR-0017)', () => {
     }
   });
 
-  it('[secure] R2: a restart answer with another certificate is never sent: a fresh connection instead', async () => {
+  it('[secure] a restart answer with another certificate is never sent: a fresh connection instead', async () => {
     const s = await established();
     s.signal(base.cid, { type: 'connection.disconnected', cid: base.cid });
     s.signal(base.cid, { type: 'connection.restarting', cid: base.cid, ice_servers: FRESH });
@@ -2277,7 +2277,7 @@ describe('ResourceConnection: an ICE restart (17, ADR-0017)', () => {
     s.conn.close();
   });
 
-  it('S2-2: online against an engine that cannot restart (v0.1.10) changes nothing: no reconnect, no cap spent', async () => {
+  it('online against an engine that cannot restart (v0.1.10) changes nothing: no reconnect, no cap spent', async () => {
     for (const answer of ['refused', 'none'] as const) {
       vi.useFakeTimers();
       const s = await established();

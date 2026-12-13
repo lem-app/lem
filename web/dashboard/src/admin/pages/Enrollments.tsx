@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Enrollments (docs/design/admin.md §3.6): what the control plane still
+// Enrollments: what the control plane still
 // keeps. The network, never the address; no hostname; no code. The
 // approver's email and the machine's name beside their ids.
 

@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The per-workspace merge (ADR-0015 §4.6, WB-09's named cases): what each
+// The per-workspace merge: what each
 // device did survives where the rule says, what clashes ends in one place,
 // and every merge of any edits gives a document the control plane takes.
 
@@ -41,7 +41,7 @@ const ok = (e: Edit): Layout => {
 const shape = (l: Layout) => l.workspaces.map((w) => panesOf(w.root));
 const passes = (l: Layout) => checkRule(encode(l)) === 0 && distinctPanes(l.panes);
 
-describe('mergeLayouts (§4.6)', () => {
+describe('mergeLayouts', () => {
   it('A resizes workspace P while B moves pane X from P to Q and writes first: X in exactly one workspace, no banner', () => {
     const base = normal(row(L(1), L(2), L(3)), L(4));
     const a = ok(resizeSplit(base, wid(0), [], [6000, 2000, 2000]));
@@ -143,7 +143,7 @@ describe('mergeLayouts (§4.6)', () => {
     expect(encode(m.layout)).toEqual(encode(one));
   });
 
-  it('[secure] merges of random edits of one base on two sides always pass the checks (WB-09)', () => {
+  it('[secure] merges of random edits of one base on two sides always pass the checks', () => {
     for (let seed = 1; seed <= 300; seed++) {
       const r = rng(seed);
       const base = randomLayout(r);

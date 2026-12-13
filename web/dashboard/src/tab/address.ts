@@ -14,13 +14,13 @@
 // Public License for more details.
 
 /**
- * The tab's address (ADR-0014 §6): always /. The shell's first act, before
+ * The tab's address: always /. The shell's first act, before
  * any request, is to read what it was loaded at and replace it with /, so
  * a reload, back and forward and a session restore all load /. What it
  * found is kept in memory only:
  *
- *   /__lem/tab/start#w=…      an open (§4.2 step 1); only w is read
- *   /__lem/tab/land#i=…&c=…   the landing of an open (step 6); only i and c
+ *   /__lem/tab/start#w=…      an open; only w is read
+ *   /__lem/tab/land#i=…&c=…   the landing of an open; only i and c
  *   / with no query (a fragment alone or none), and any other path under
  *   /__lem/, /__bb or /__bitbang__   the front page
  *   anything else             its path and query, for the interstitial;
@@ -90,12 +90,12 @@ export function readAddress(loc: Pick<Location, 'pathname' | 'search' | 'hash'>)
   if (p === LAND_PATH) {
     const m = members(loc.hash, { i: 'id16', c: 'b64_32' });
     // A fragment not exactly the CP's opens nothing; a code still found in
-    // it is burnt (§4.2 step 7), so it is dead at once wherever it came from.
+    // it is burnt, so it is dead at once wherever it came from.
     return { kind: 'land', i: m?.i ?? null, c: m?.c ?? loneCode(loc.hash) };
   }
   if (/^\/(?:__lem(?:\/|$)|__bb|__bitbang__(?:\/|$))/i.test(p)) return { kind: 'front' };
   // A fragment is never kept (it is the page's own business): / with one
-  // alone is the front page, no interstitial (S3-5).
+  // alone is the front page, no interstitial.
   if (p === '/' && loc.search === '') return { kind: 'front' };
   return { kind: 'deep', path: p + loc.search };
 }

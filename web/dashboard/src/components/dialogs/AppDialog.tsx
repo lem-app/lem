@@ -21,8 +21,7 @@
  *
  * When another user's program (or one the engine cannot identify) serves
  * the port, the engine refuses and names it; the owner is asked, here, in a
- * second step, and a yes sends a new document naming that listener
- * (ADR-0004 §4.2).
+ * second step, and a yes sends a new document naming that listener.
  *
  * Above the port field, an engine that does app.discover lists the ports it
  * could serve (FoundApps); picking one fills the field, and connecting it
@@ -130,7 +129,7 @@ export function AppDialog({ request, close }: DialogProps<'app'>) {
     if (approval === null) return;
     const { machine: m, label: name, port: p, addr, listener } = approval;
     setApproval(null);
-    // A new document with a new key (ADR-0004 §4.2).
+    // A new document with a new key.
     void connect(m, name, p, listener === 'none' ? 'none' : listener.uid, addr);
   };
 

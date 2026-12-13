@@ -52,7 +52,7 @@
 // MENU_SETTLE_MS ago (and no press is down since): every frame slot takes no
 // pointer then (Panes.tsx FrameSlot, both views), so neither a click on an
 // item, the press outside that closes a menu, nor a double click's second
-// after either reaches a frame the menu lay over (ADR-0015 §5.2, the settle).
+// after either reaches a frame the menu lay over.
 // menusSettled says the same outside React; closeMenus closes them all.
 
 import { CheckIcon } from '@phosphor-icons/react';
@@ -81,7 +81,7 @@ function itemsOf(menu: HTMLElement | null): HTMLElement[] {
   );
 }
 
-/** How long after the last menu closes, and the last press ends, the frames stay off (§5.2). */
+/** How long after the last menu closes, and the last press ends, the frames stay off. */
 export const MENU_SETTLE_MS = 300;
 
 // The open menus (each one's close), and the settle after the last closes.

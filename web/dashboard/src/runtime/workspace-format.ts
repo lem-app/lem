@@ -17,16 +17,16 @@
  * The two ways this build keeps the user's workspace document, which
  * runtime/workspace-sync.ts reads and writes with:
  *
- *   V1  version 1, as before ADR-0015: a stored version 2 is a later version,
+ *   V1  version 1: a stored version 2 is a later version,
  *       never adopted, merged into or written over (WorkspaceSync's later).
- *   V2  version 2 (ADR-0015 §4), what every page keeps (session/page.ts):
+ *   V2  version 2, what every page keeps (session/page.ts):
  *       a stored version 1 is migrated
- *       (§4.5) and the migration written; a stored version 2 is untrusted
- *       input, decoded and normalised (§4.4) before it is shown or merged.
+ *       and the migration written; a stored version 2 is untrusted
+ *       input, decoded and normalised before it is shown or merged.
  *       Nothing is written that fails the dashboard's own check (the control
  *       plane's rules, rule 7 by resource, and the wire contract with its
  *       32 KiB cap): such a write is a bug, never sent, and the page says so
- *       (the refused-write banner, §4.6).
+ *       (the refused-write banner).
  */
 
 import type { WorkspaceState } from '@/api/types';
@@ -44,7 +44,7 @@ export interface Stored<D> {
   /** What is stored is not `doc` as written: written over (the migration
    * of a version 1, a version 2 normalise changed). */
   rewrite: boolean;
-  /** The pane the migration selected on this device (§4.5). */
+  /** The pane the migration selected on this device. */
   selected?: string | null;
 }
 
@@ -59,7 +59,7 @@ export interface DocFormat<D> {
    * panes or tabs opened here that did not fit. */
   merge(base: D, local: D, remote: D): { doc: D; lost: number };
   wire(d: D): WorkspaceState;
-  /** Whether `d` may be written: false is this build's bug (§4.4). */
+  /** Whether `d` may be written: false is this build's bug. */
   writable(d: D, userId: string, revision: number): boolean;
 }
 

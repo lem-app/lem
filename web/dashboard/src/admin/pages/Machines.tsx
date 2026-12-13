@@ -13,9 +13,9 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Machines (docs/design/admin.md §3.4): the engine versions in the field,
+// Machines: the engine versions in the field,
 // then every machine by id, with its name (the owner's own words) and its
-// owner's email (the operator's decision of 2026-12-06). Search by id
+// owner's email. Search by id
 // prefix or owner id (in the URL), or by a part of the name or the owner's
 // email, which stays in this component's state and never reaches the
 // address bar.

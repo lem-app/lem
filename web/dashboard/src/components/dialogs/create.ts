@@ -20,8 +20,8 @@
  * (awaitInventory: the engine reports it a moment after the result), and the
  * shared inventory is refreshed with it.
  *
- * A port served by another user's program is not an error but a question
- * (ADR-0004 §4.2): the answer is 'approval', and the owner's yes is a new
+ * A port served by another user's program is not an error but a question:
+ * the answer is 'approval', and the owner's yes is a new
  * app.create document, with a new key and listener_uid set.
  */
 

@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The overview's "Needs attention" (docs/design/admin.md §3.1, §6.1): one
+// The overview's "Needs attention": one
 // row per condition, worst first, each with its icon and its level as a
 // word (never colour alone) and a link to the page that explains it.
 

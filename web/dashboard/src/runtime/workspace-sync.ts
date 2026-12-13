@@ -30,7 +30,7 @@
  *   - A change here is written about DEBOUNCE_MS later, over the revision
  *     last read or written; the page going away (hidden, pagehide) sends it
  *     at once. Every write goes with keepalive (a document is at most 32 KiB,
- *     about 24 KB in practice, ADR-0015 M-10; one write in flight at most,
+ *     about 24 KB in practice; one write in flight at most,
  *     so within the 64 KiB keepalive allowance; V2 checks the body's size
  *     before it is sent), so one under way outlives the page. A write is
  *     only ever sent over a
@@ -52,22 +52,22 @@
  *     user than this page's (the browser's session became someone else's,
  *     signed in in another tab) is never adopted, nothing is written after,
  *     and the page is told (onForeign): this sign-in has ended here.
- *   - V1: a document of a later version than this build's (version 2,
- *     ADR-0015 §4.5) is never adopted, merged into or written over: the page
+ *   - V1: a document of a later version than this build's (version 2) is
+ *     never adopted, merged into or written over: the page
  *     says "not saved" and writes nothing until a read finds version 1 again.
  *   - V2: a stored version 1 is migrated and the migration written over its
  *     revision (two devices migrating one revision write the same document;
  *     the second's write conflicts and finds it stored). What is stored is
  *     not "stored as this page keeps it" while it is version 1, or a
  *     version 2 that normalise changed (rewrite): that is written too.
- *   - V2, the deferred take (ADR-0015 §4.6): while the page holds
+ *   - V2, the deferred take: while the page holds
  *     (hold(true): a pointer down in the dashboard, a drag), a document that
  *     arrives (a read, a conflict) is kept aside: the base is not advanced
  *     and nothing is written until it is taken, at the release, merged with
  *     this page's document over the old base, as a conflict is.
  *   - Signed out (401): it stops. A write the control plane refuses as it
  *     stands (400, 413, 403) is not sent again until the workspace changes.
- *     V2 says so (refused, the banner of ADR-0015 §4.6) until a write
+ *     V2 says so (refused, the banner) until a write
  *     succeeds or the user chooses: useSaved (adopt the stored document,
  *     this page's unsaved changes dropped) or tryAgain. A write that fails
  *     the dashboard's own check is never sent and says so the same way.
@@ -351,7 +351,7 @@ export class WorkspaceSync<D = WorkspaceDoc> implements SyncHandle {
 
   /** What is stored, as this page keeps it; null, a later version: say so,
    * adopt and write nothing. The check every answer passes before it is
-   * used (ADR-0015 §4.5). */
+   * used. */
   private later(state: WorkspaceState, revision: number): Stored<D> | null {
     const stored = this.fmt.read(state, revision);
     if (stored !== null) {
@@ -421,7 +421,7 @@ export class WorkspaceSync<D = WorkspaceDoc> implements SyncHandle {
    * A stored document at `revision` (a read that found it moved on, or a
    * conflict): adopted, with this page's change since the base made again
    * on it. While the page holds, it waits, the base with it (the deferred
-   * take, ADR-0015 §4.6).
+   * take).
    */
   private arrive(revision: number, remote: Stored<D>, conflict: boolean): void {
     if (this.held) {

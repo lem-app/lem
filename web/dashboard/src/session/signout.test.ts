@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// ADR-0003 §9.4 with reviews 1 and 2: the logout goes first; its marker is
+// Sign-out: the logout goes first; its marker is
 // bound to its session and its retries are bounded; pending clears run in
 // the background, in parallel, backing off, without logging anyone out.
 
@@ -276,7 +276,7 @@ describe('sign-out', () => {
       recordOrigin(localStorage, { user_id: 'u1', core: A });
       recordOrigin(localStorage, { user_id: 'u1', core: B });
       const clock = { t: 1_000_000 };
-      // Something outside Lem holds A open (O-15 on Firefox): it fails until released.
+      // Something outside Lem holds A open (as Firefox can): it fails until released.
       let held = true;
       await signOut(deps([], { clearable: (e) => e.core === B, clock }), 's1');
       expect(pendingClears(localStorage)).toEqual([{ user_id: 'u1', core: A }]);
@@ -332,7 +332,7 @@ describe('sign-out', () => {
     }
   });
 
-  it('[secure] an origin its user opened again during a pass is not cleared (review S1)', async () => {
+  it('[secure] an origin its user opened again during a pass is not cleared', async () => {
     for (const core of [A, B, C]) recordOrigin(localStorage, { user_id: 'u1', core });
     await signOut(deps([], { clearable: () => false }), 's1');
     expect(pendingClears(localStorage).length).toBe(3);
@@ -350,7 +350,7 @@ describe('sign-out', () => {
     expect(pendingClears(localStorage)).toEqual([]);
   });
 
-  it('[secure] the loop skips a pass while any tab holds frames (review S1)', async () => {
+  it('[secure] the loop skips a pass while any tab holds frames', async () => {
     vi.useFakeTimers();
     try {
       recordOrigin(localStorage, { user_id: 'u1', core: A });
@@ -380,7 +380,7 @@ describe('sign-out', () => {
     }
   });
 
-  it('an entry added after the loop went idle starts it again (review S4)', async () => {
+  it('an entry added after the loop went idle starts it again', async () => {
     vi.useFakeTimers();
     try {
       const log: string[] = [];
@@ -462,7 +462,7 @@ describe('sign-out', () => {
     expect(localStorage.getItem(BACKOFF_KEY), 'a skipped batch was not tried, so no backoff').toBeNull();
   });
 
-  it("[secure] a load clears another user's entries whatever the frames, its own user's only without frames (review S2)", async () => {
+  it("[secure] a load clears another user's entries whatever the frames, its own user's only without frames", async () => {
     recordOrigin(localStorage, { user_id: 'u1', core: A });
     recordOrigin(localStorage, { user_id: 'u2', core: B });
     await signOut(deps([], { clearable: () => false }), 's1');
@@ -502,7 +502,7 @@ describe('sign-out', () => {
     expect(log).toEqual([]);
   });
 
-  it('another user: only their recorded origins are cleared (O-16)', async () => {
+  it('another user: only their recorded origins are cleared', async () => {
     recordOrigin(localStorage, { user_id: 'u1', core: A });
     recordOrigin(localStorage, { user_id: 'u2', core: B });
     const log: string[] = [];

@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// A tab open in its own tab (ADR-0014 §13): the pane keeps its place, its
+// A tab open in its own tab: the pane keeps its place, its
 // order and its stored entry, and holds no frame and no connection until
 // Use here; this browser keeps that across a reload, so a reload does not
 // connect a second copy.
@@ -133,7 +133,7 @@ describe('A pane open in its own tab', () => {
     expect(localStorage.getItem(elsewhereKey('u_1', a))).toBeNull();
   });
 
-  it('Use here asks the keys for its frame once drawn, as a tab shown does; the user going to a field drops that (ADR-0015 §6)', async () => {
+  it('Use here asks the keys for its frame once drawn, as a tab shown does; the user going to a field drops that', async () => {
     const { ws, a } = await two();
     ws.elsewhere(a);
     ws.gaveKeys();

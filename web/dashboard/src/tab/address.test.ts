@@ -23,7 +23,7 @@ const at = (href: string) => {
   return { pathname: u.pathname, search: u.search, hash: u.hash };
 };
 
-describe('the tab address (ADR-0014 §6)', () => {
+describe('the tab address', () => {
   it('[secure] is / before anything else, whatever it was loaded at', () => {
     for (const href of [
       '/grafana/d/1?x=1#frag',
@@ -49,7 +49,7 @@ describe('the tab address (ADR-0014 §6)', () => {
     expect(readAddress(at('/?x=1'))).toEqual({ kind: 'deep', path: '/?x=1' });
   });
 
-  it('opens / with a fragment alone as the front page, with no interstitial (S3-5)', () => {
+  it('opens / with a fragment alone as the front page, with no interstitial', () => {
     expect(readAddress(at('/#only-a-fragment'))).toEqual({ kind: 'front' });
     expect(readAddress(at('/#'))).toEqual({ kind: 'front' });
     expect(readAddress(at('/?#x'))).toEqual({ kind: 'front' });

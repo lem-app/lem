@@ -14,8 +14,7 @@
 // Public License for more details.
 
 /**
- * A connection's dialog (spec §3), the Workspace's and an own tab's alike
- * (ADR-0014 §7): its state, path, detail and reconnects left, live;
+ * A connection's dialog, the Workspace's and an own tab's alike: its state, path, detail and reconnects left, live;
  * `Reconnect (n)` and `Relay only` / `Allow direct`. Either action closes
  * the dialog, so the pane or the tab shows what follows. It reads the
  * connection's own snapshot and calls only its reconnect: nothing here

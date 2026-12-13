@@ -14,14 +14,12 @@
 // Public License for more details.
 
 /**
- * The edits of ADR-0015 (§3.5, §4.7, §4.8) as pure functions of the model,
- * for the tiling controls of step 3 and after: create, rename, close and
+ * The edits as pure functions of the model, for the tiling controls: create, rename, close and
  * reorder a workspace; open a resource; duplicate an own app; split, close,
- * move and swap a pane; resize a split by weight. Each refuses what §4.8
- * refuses (and says why), so no edit needs normalise's overflow branch, and
+ * move and swap a pane; resize a split by weight. Each refuses what the caps
+ * refuse (and says why), so no edit needs normalise's overflow branch, and
  * each ends in normalise, so what it gives always passes the control
- * plane's checks (§4.4: no sequence of edits reaches the refused-write
- * banner).
+ * plane's checks (no sequence of edits reaches the refused-write banner).
  *
  * A pane is named by its ID; the empty pane by its workspace (there is at
  * most one); a split by its path, the child indices from the root.
@@ -57,7 +55,7 @@ import { normalise, pruneLeaves, share } from './normalise';
  *   panes       50 panes already (today's notice)
  *   leaves      the workspace has 8 leaves (Split is disabled)
  *   empty       the workspace has its empty pane (Split is disabled)
- *   duplicate   only the user's own app may be in two panes (§3.3)
+ *   duplicate   only the user's own app may be in two panes
  *   name        not a name the wire takes (32 bytes of text at most)
  *   weights     not 2..8 weights of at least 1000 summing to 10000
  *   missing     no such workspace, pane or split
@@ -90,7 +88,7 @@ export function createWorkspace(l: Layout, id: string, after: string | null): Ed
   return done(l, { ...l, workspaces });
 }
 
-/** Rename: '' names it after its panes again (§3.5). At most 32 bytes of text. */
+/** Rename: '' names it after its panes again. At most 32 bytes of text. */
 export function renameWorkspace(l: Layout, id: string, name: string): Edit {
   const i = indexOf(l, id);
   const w = l.workspaces[i];
@@ -127,7 +125,7 @@ export function moveWorkspace(l: Layout, id: string, to: number): Edit {
   return done(l, { ...l, workspaces });
 }
 
-/** The pane already showing `p`'s resource, by §3.3's rule: a terminal, a
+/** The pane already showing `p`'s resource: a terminal, a
  * shared resource, or the same own app (an open shows it, Duplicate makes another). */
 export function paneFor(l: Layout, p: Omit<PaneDoc, 'id'>): PaneDoc | undefined {
   const probe = { ...p, id: '' } as PaneDoc;
@@ -143,7 +141,7 @@ export type Opened =
   { ok: true; layout: Layout; pane: string; workspace: string } | { ok: false; why: Refusal };
 
 /**
- * Opens a resource (§4.7, O-7): its pane if it has one; else a new pane that
+ * Opens a resource: its pane if it has one; else a new pane that
  * fills `into`'s empty pane if it has one, else a new workspace (named
  * `newWorkspace`) after `into`. Refused at 50 panes, or at 20 workspaces when
  * one is needed.
@@ -211,7 +209,7 @@ const before = (s: Side): boolean => s === 'left' || s === 'top';
 
 /**
  * Split: an empty pane beside `paneId` on `side`, halving its place. Refused
- * at 8 leaves and while the workspace has its empty pane (§4.8).
+ * at 8 leaves and while the workspace has its empty pane.
  */
 export function splitPane(l: Layout, paneId: string, side: Side): Edit {
   const i = workspaceOf(l, paneId);
@@ -224,7 +222,7 @@ export function splitPane(l: Layout, paneId: string, side: Side): Edit {
 }
 
 /** Close a pane: its leaf goes, and the split it was in closes up. A
- * workspace left with no leaf goes, unless it is the only one (§4.4 step 3). */
+ * workspace left with no leaf goes, unless it is the only one. */
 export function closePane(l: Layout, paneId: string): Edit {
   if (!l.panes.some((p) => p.id === paneId)) return no('missing');
   return done(l, {
@@ -291,7 +289,7 @@ export function swapPanes(l: Layout, a: string, b: string): Edit {
 }
 
 /** Resize: the split at `path` in `workspace` gets `weights` (the divider's
- * release, §5.2): 2 to 8 of them, one per child, each at least 1000, summing to 10000. */
+ * release): 2 to 8 of them, one per child, each at least 1000, summing to 10000. */
 export function resizeSplit(l: Layout, workspace: string, path: number[], weights: number[]): Edit {
   const i = indexOf(l, workspace);
   const w = l.workspaces[i];
@@ -331,19 +329,18 @@ function mapLeaves(n: TreeNode, f: (x: TreeNode & { kind: 'leaf' }) => TreeNode)
 
 /**
  * A leaf's key in a workspace: its pane's ID, or '' for the empty pane (at
- * most one per workspace, §4.4), as the tiling view names its leaves.
+ * most one per workspace), as the tiling view names its leaves.
  */
 export const keyOf = (x: { pane: string | null }): string => x.pane ?? '';
 
 /** The share of the whole edge a pane dropped on a workspace's outer edge
- * gets (step 3's edge drop: the implementer's reading, 30 %). */
+ * gets. */
 export const EDGE_WEIGHT = 3000;
 
 /**
  * Along a workspace's outer edge: `paneId` (from any workspace) spans its
  * full height (left, right) or width (top, bottom), EDGE_WEIGHT of it, and
- * the rest of the tree the remainder. Not in ADR-0015 §5.2 as first
- * written; added with step 3 (§5.2, amended). Refused when the workspace has
+ * the rest of the tree the remainder. Refused when the workspace has
  * 8 leaves and the pane is not one of them, or when it is the pane's only
  * leaf (nothing to span beside).
  */
@@ -384,7 +381,7 @@ export function moveBeside(l: Layout, paneId: string, workspace: string, key: st
 /**
  * `p` in the place of the pane `oldId`: its leaf, its position among the
  * panes; the old pane gone. A share's pane that gives way to another share of
- * the same resource (review of #302, V-S3-1): one pane per shared resource,
+ * the same resource: one pane per shared resource,
  * where the user had it.
  */
 export function replacePane(l: Layout, oldId: string, p: PaneDoc): Edit {
@@ -416,7 +413,7 @@ export function parentOf(root: TreeNode, key: string): { path: number[]; n: numb
 }
 
 /** Even sizes: the split holding `key` in `workspace` gets equal weights
- * (the pane menu's Even sizes; no double click anywhere, §5.2). */
+ * (the pane menu's Even sizes; no double click anywhere). */
 export function evenSizes(l: Layout, workspace: string, key: string): Edit {
   const w = l.workspaces[indexOf(l, workspace)];
   const p = w === undefined ? null : parentOf(w.root, key);
@@ -455,7 +452,7 @@ export function fillEmpty(l: Layout, paneId: string, workspace: string): Edit {
 }
 
 /**
- * A new pane placed where a drop put it (a resource dragged in, §4.7): beside
+ * A new pane placed where a drop put it (a resource dragged in): beside
  * the leaf `beside` ('' the empty pane) on `side`, or along `workspace`'s
  * outer `edge`. Refused at 50 panes or when the workspace has 8 leaves; the
  * caller then opens it as an open does.

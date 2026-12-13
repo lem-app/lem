@@ -323,8 +323,8 @@ export function useHeld(want: boolean, ms: number): boolean {
 // the page hidden or left, a new press, or RELEASE_CLICK_MS after it (a long
 // press, a click the page cancelled, one a browser sends none for) end the
 // press: not a pen's hover, nor the window's blur as a give at the lift
-// puts the keys in a frame (tapGive). Bounded (review of 43d6a444,
-// V7-S3-2): a press the dashboard never sees released (its pointerup over a
+// puts the keys in a frame (tapGive). Bounded: a
+// press the dashboard never sees released (its pointerup over a
 // frame) ends at a move with no button down or the window's blur, a capture
 // lost before the release or a cancel ends it, and none lasts past
 // PRESS_MAX_MS from its first pointerdown (which can cut the wait short).
@@ -454,7 +454,7 @@ function subscribePress(fn: () => void): () => void {
 /**
  * Told at once when a press in the dashboard begins (true) and ends (false),
  * as useStillWhilePressed reads it: what may not change under a pointer
- * (another device's layout, ADR-0015 §4.6, §5.2) waits for the release.
+ * (another device's layout) waits for the release.
  * Returns the stop.
  */
 export function watchPress(fn: (pressing: boolean) => void): () => void {

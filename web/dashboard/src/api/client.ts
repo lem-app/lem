@@ -17,7 +17,7 @@
  * The control plane's HTTP API, as the dashboard uses it. Cookie
  * authenticated (the HttpOnly session cookie is the only credential the
  * dashboard has, and it never sees it); every non-GET carries the browser's
- * Origin, which the CP checks (ADR-0002 N-04). Bodies are validated both ways
+ * Origin, which the CP checks. Bodies are validated both ways
  * against the wire schema (api/wire.ts).
  */
 
@@ -83,7 +83,7 @@ export interface Api {
   renameMachine(machineId: string, alias: string): Promise<void>;
   sessions(): Promise<SessionListResponse>;
   logoutAll(): Promise<void>;
-  /** Dismisses the machine notices up to `seq`, the newest one shown (ADR-0007 §3.4). */
+  /** Dismisses the machine notices up to `seq`, the newest one shown. */
   ackNotices(seq: number): Promise<void>;
   /** This month's relay usage; null when the deployment sets no allowance. */
   relayUsage(): Promise<RelayUsageResponse | null>;
@@ -91,7 +91,7 @@ export interface Api {
   workspace(): Promise<WorkspaceResponse>;
   /** Writes user `userId`'s workspace over `revision`, the one last read
    * or written; with keepalive, so a write under way outlives the page. The
-   * body is at most 32 KiB (about 24 KB in practice, ADR-0015 M-10), and
+   * body is at most 32 KiB (about 24 KB in practice), and
    * the 64 KiB keepalive allowance is shared by every keepalive request the
    * page has in flight: runtime/workspace-sync.ts keeps one write in flight
    * at most (busy), which keeps it within the allowance; with version 2 it
@@ -100,7 +100,7 @@ export interface Api {
    * where the deployment turns it on (me.response panes). */
   putWorkspace(userId: string, revision: number, state: WorkspaceState): Promise<WorkspacePut>;
 
-  // Sharing (docs/design/sharing-api.md). With sharing off every one of
+  // Sharing. With sharing off every one of
   // these is the uniform not_found an unknown path gets.
 
   /** GET /v1/shares: every share the user made, newest first. */
@@ -112,7 +112,7 @@ export interface Api {
    * longer matches it is refused (conflict). */
   confirmShare(shareId: string, shown: ShareConfirmRequest): Promise<ShareItem>;
   /** POST /v1/shares/{id}/repin: the owner's Continue sharing of a held
-   * app share (step-up; ADR-0013 §5.2): the share, held cleared. */
+   * app share (step-up): the share, held cleared. */
   repinShare(shareId: string): Promise<ShareItem>;
   /** POST /v1/shares/{id}/revoke: cancel, decline or Stop sharing. */
   revokeShare(shareId: string): Promise<void>;
@@ -134,7 +134,7 @@ export interface Api {
    * link's token goes along once the contract takes it (reportTokenField). */
   report(req: ReportCreateRequest, from?: { invitationToken?: string }): Promise<string>;
 
-  // Own tabs (ADR-0014). With own tabs off every one of these is the
+  // Own tabs. With own tabs off every one of these is the
   // uniform not_found an unknown path gets.
 
   /** GET /v1/tabs/resolve/{label}: the resource a t label names for the
@@ -150,7 +150,7 @@ export interface Api {
 const MAX_BODY = 256 * 1024;
 
 /** The header naming the user a page was built for, on every request of
- * it but GET /v1/me (ADR-0003 implementation notes §H). */
+ * it but GET /v1/me. */
 export const USER_HEADER = 'Lem-User';
 const ME_PATH = '/v1/me';
 
@@ -331,7 +331,7 @@ export class HttpApi implements Api {
     });
   }
 
-  /** Removes a machine for good (ADR-0002 §11): an empty body, 204. */
+  /** Removes a machine for good: an empty body, 204. */
   async revokeMachine(machineId: string): Promise<void> {
     await this.call('POST', `/v1/machines/${encodeURIComponent(machineId)}/revoke`, null, 204);
   }
@@ -344,12 +344,12 @@ export class HttpApi implements Api {
     });
   }
 
-  /** The user's recent sign-ins (ADR-0007 §3.4). */
+  /** The user's recent sign-ins. */
   async sessions(): Promise<SessionListResponse> {
     return must(await this.call('GET', '/v1/sessions', 'session.list.response', 200));
   }
 
-  /** Signs out every session of the user, this one included (ADR-0007 §3.4). */
+  /** Signs out every session of the user, this one included. */
   async logoutAll(): Promise<void> {
     await this.call('POST', '/auth/logout-all', null, 204);
   }
@@ -522,7 +522,7 @@ export class HttpApi implements Api {
     });
   }
 
-  /** The relay allowance (ADR-0006 Appendix C); not_found means none is set. */
+  /** The relay allowance; not_found means none is set. */
   async relayUsage(): Promise<RelayUsageResponse | null> {
     try {
       return await this.call('GET', '/v1/relay/usage', 'relay.usage.response', 200);
@@ -549,7 +549,7 @@ export function signInUrl(returnTo: string, issuer?: string): string {
   return `/auth/login?${at}return_to=${encodeURIComponent(localPath(returnTo))}`;
 }
 
-/** Re-authentication for approvals (ADR-0002 §4 step-up). */
+/** Re-authentication for approvals. */
 export function stepUpUrl(returnTo: string): string {
   return `/auth/step-up?return_to=${encodeURIComponent(localPath(returnTo))}`;
 }

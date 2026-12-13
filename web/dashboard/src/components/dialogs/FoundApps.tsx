@@ -14,12 +14,12 @@
 // Public License for more details.
 
 /**
- * Connect an app's "Found on this machine" (app.discover, ADR-0004 §4.4):
+ * Connect an app's "Found on this machine" (app.discover):
  * the loopback ports the machine could serve now, asked once when the
  * dialog opens on a machine and again only on Refresh: never polled, never
  * on a re-render or focus. Each ask is not read-only: the engine sends one
- * request to each of the owner's own local servers for its page title
- * (ADR-0004 §4.4), so asking is the owner's act alone. Picking one
+ * request to each of the owner's own local servers for its page title,
+ * so asking is the owner's act alone. Picking one
  * fills the port field; connecting it is app.create, with all its checks
  * (another user's program still asks first). An engine that does not do
  * app.discover shows nothing here: the dialog is as before.

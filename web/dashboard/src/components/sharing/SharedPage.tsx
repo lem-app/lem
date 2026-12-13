@@ -14,7 +14,7 @@
 // Public License for more details.
 
 /**
- * Shared with me (/shared; docs/design/sharing.md §3.6): what other people
+ * Shared with me (/shared): what other people
  * share with this user, apart from their own terminals: invitations
  * addressed to them, those waiting for the owner, the terminals they can
  * open, and what ended in the last 14 days. A shared terminal opens in a
@@ -84,7 +84,7 @@ export async function openShared(workspace: Pick<Workspaces, 'openShared'>, s: S
 }
 
 /**
- * ADR-0013 §7.1: an app shared with the user that ended leaves nothing of
+ * An app shared with the user that ended leaves nothing of
  * its origin behind, once no tab frames it (session/guest-origins.ts). Runs
  * whenever Shared with me is read again; renders nothing.
  */

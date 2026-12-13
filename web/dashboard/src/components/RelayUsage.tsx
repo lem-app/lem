@@ -31,7 +31,7 @@ export function resetDay(ms: number): string {
   return new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', timeZone: 'UTC' }).format(ms);
 }
 
-/** A relay pool (ADR-0015 §8.4): each has its own allowance, so what is
+/** A relay pool: each has its own allowance, so what is
  * shared with the user never spends what their own machines need. */
 export type RelayPool = 'own' | 'shared';
 
@@ -66,7 +66,7 @@ export function usedUp(p: RelayPoolUsage): boolean {
   return p.used >= p.allowance;
 }
 
-/** The line about one pool's relay allowance (ADR-0006 Appendix C). */
+/** The line about one pool's relay allowance. */
 export function relayUsageText(
   pool: RelayPool,
   p: RelayPoolUsage,

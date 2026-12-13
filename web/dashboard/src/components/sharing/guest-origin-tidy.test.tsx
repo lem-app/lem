@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// GuestOriginTidy as the app shell mounts it (ADR-0013 §7.1): the session
+// GuestOriginTidy as the app shell mounts it: the session
 // user's label, the deployment's origin suffix and port, the list read
 // again, and only where apps are shared.
 

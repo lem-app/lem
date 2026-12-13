@@ -14,7 +14,7 @@
 // Public License for more details.
 
 /**
- * The workspace list (ADR-0015 §3.5, "the workspace strip"): every
+ * The workspace list: every
  * workspace in order, its label and a small picture of its layout, the
  * current one marked, then New workspace. One component, mounted where
  * workspace-list-mount.ts says: in the sidebar (a column), as tabs above the
@@ -26,7 +26,7 @@
  * attention dot (TabSignals.tsx), and "needs you" in its name, so a pane not
  * shown is not missed.
  *
- * Reordering is a drag like every other (§5.2): pointer capture on the
+ * Reordering is a drag like every other: pointer capture on the
  * entry, every slot without the pointer from the press, the cover from the
  * first move (Tiling draws it), the document held back (hold 'drag').
  */
@@ -71,7 +71,7 @@ import {
 
 export type ListMount = 'sidebar' | 'toolbar' | 'strip';
 
-/** A workspace's label (§3.5): its name, else its first pane's name and
+/** A workspace's label: its name, else its first pane's name and
  * "+n" for the rest, else New workspace. */
 export function workspaceLabel(w: Item, tabs: readonly Tab[]): string {
   if (w.name !== undefined && w.name !== '') return w.name;

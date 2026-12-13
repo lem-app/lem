@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The tiling's geometry (ADR-0015 §5.1, §5.2, §5.4, §4.7): rectangles that
+// The tiling's geometry: rectangles that
 // cover the box with the gaps between them, dividers whose hit area the
 // bodies' padding keeps clear of every frame, drag and key weights that stay
 // within the rules, drop zones, the fit rule and neighbours.
@@ -79,7 +79,7 @@ describe('tile', () => {
     expect(tiles[3]?.inner).toEqual({ left: true, right: false, top: true, bottom: false });
   });
 
-  it('[secure] a divider’s hit area lands on the bodies’ padding, never on a frame (§5.2)', () => {
+  it('[secure] a divider’s hit area lands on the bodies’ padding, never on a frame', () => {
     for (const [gap, hit] of [
       [4, 8],
       [4, 24],

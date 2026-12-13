@@ -13,8 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The migration of a version-1 document (ADR-0015 §4.5, WB-09's golden
-// cases): deterministic, idempotent, no tab the user had lost but the ones
+// The migration of a version-1 document: deterministic, idempotent, no tab the user had lost but the ones
 // that could open nothing or repeat a terminal, and always writable.
 
 import { describe, expect, it } from 'vitest';
@@ -55,7 +54,7 @@ function writable(l: Layout): void {
   expect(normalise(l).layout).toBe(l);
 }
 
-describe('migrate (§4.5)', () => {
+describe('migrate', () => {
   it('empty: one workspace, w(""), holding the empty pane', () => {
     const m = migrate(EMPTY_DOC);
     expect(m.layout).toEqual({ workspaces: [{ id: derivedId(''), root: leaf(null) }], panes: [] });

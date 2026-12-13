@@ -14,28 +14,28 @@
 // Public License for more details.
 
 /**
- * The tab session, as the shell holds it (ADR-0014 §5): the current key in
+ * The tab session, as the shell holds it: the current key in
  * lem-tab, and a read token in this page's memory only.
  *
- * Rule (§5.2): whatever creates or extends access (a connection, the
+ * Rule: whatever creates or extends access (a connection, the
  * signaling socket, Stop sharing) carries a fresh signature by the current
  * key over a nonce the control plane issued once; a read token serves reads
  * only (me, presence). Every signature is made while holding the Web Lock
  * lem-tab-exchange shared, around reading the current record, signing and
  * sending, so an exchange (which holds it exclusively) never runs between
- * another tab's read and its request (§4.1).
+ * another tab's read and its request.
  *
  * Nothing here is ever posted to a frame: the frame gets init and the
  * connection messages the driver builds (runtime/connection.ts), none of
  * which carries the token, a key, a signature, a nonce or an open's secret.
  *
- * What a token request can answer (§8), each the page's end but live:
+ * What a token request can answer, each the page's end but live:
  *   none      no current record: never opened here, or lem-tab gone
  *   unknown   a key no tab session has held (its row long deleted): clears.
  *             Only the token route's own unknown_key says so; any other 404
  *             (own tabs switched off answers not_found to every route, the
  *             nonce route included; a signature that no longer verifies) is
- *             a failure that clears nothing (PR #252 review, S2-2)
+ *             a failure that clears nothing
  *   rekeyed   the current record names a key a later open superseded (the
  *             window that opened closed between its exchange and its
  *             write): never clears; a new open
@@ -63,7 +63,7 @@ export const RENEW_BEFORE_MS = 30_000;
 /** The longest the lock is ever held by one holder: past it, it is let go
  * and the holder fails, whatever it still waits for (a request is cut at
  * TAB_FETCH_MS, tab/api.ts). Every other window of this host queues behind
- * a holder, so none may hold it across an unbounded wait (S3-2). */
+ * a holder, so none may hold it across an unbounded wait. */
 export const LOCK_HOLD_MS = 15_000;
 
 export type Ended = Exclude<TabEnd, 'rekeyed'>;
@@ -87,7 +87,7 @@ export class LockHeldTooLong extends Error {
 /** fn while holding lem-tab-exchange in mode, at most LOCK_HOLD_MS; its
  * result (the lock manager resolves with the callback's, and lets the lock
  * go when that settles). fn is not stopped when the bound lets go, so it
- * asks held() before any write only the lock's holder may make (N1). */
+ * asks held() before any write only the lock's holder may make. */
 export function locked<T>(locks: Locks, mode: LockMode, fn: (held: () => boolean) => Promise<T>): Promise<T> {
   return locks.request(EXCHANGE_LOCK, { mode }, () => {
     let holding = true;
@@ -196,8 +196,8 @@ export class TabSession {
     }
   }
 
-  /** Asks for a read token (§5.2): live, or why this page's session ended
-   * (§8). Asked again at once with the current record's key when it names
+  /** Asks for a read token: live, or why this page's session ended.
+   * Asked again at once with the current record's key when it names
    * another than the one a rekeyed went out under. One at a time. */
   refresh(): Promise<Outcome> {
     if (this.over !== null) return Promise.resolve(this.over);
@@ -218,7 +218,7 @@ export class TabSession {
         );
       } catch (e) {
         if (e instanceof SessionOver) return this.end(e.end);
-        // A key no tab session has held (§8 "unknown"): the token route's
+        // A key no tab session has held ("unknown"): the token route's
         // own code, never a not_found (which clears nothing).
         if (e instanceof ProblemError && e.problem.code === 'unknown_key')
           return this.end({ state: 'unknown' });
@@ -271,7 +271,7 @@ export class TabSession {
     throw e;
   }
 
-  /** connection.create for the tab session's one resource (§5.2): the
+  /** connection.create for the tab session's one resource: the
    * user, machine, resource and share come from the tab session, not this
    * request. */
   async createConnection(req: ConnectionCreateRequest): Promise<ConnectionCreateResponse> {
@@ -299,7 +299,7 @@ export class TabSession {
     }
   }
 
-  /** The owner's Stop sharing (§7.3). */
+  /** The owner's Stop sharing. */
   async revoke(shareId: string): Promise<void> {
     try {
       await this.signed(
@@ -312,7 +312,7 @@ export class TabSession {
     }
   }
 
-  /** The signaling socket's answer to its challenge (§5.2). */
+  /** The signaling socket's answer to its challenge. */
   socketAuth(nonce: string): Promise<{ jkt: string; sig: string }> {
     return this.withCurrent(async (cur) => ({
       jkt: cur.jkt,

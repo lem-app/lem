@@ -13,10 +13,10 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// normalise's second pass must change nothing (§4.4). The property tests
+// normalise's second pass must change nothing. The property tests
 // show it does not on any generated state; here every comparison is made to
 // say "changed", so the path that is otherwise unreachable runs, and it is
-// loud (review of #298, S3-1): it throws, never returns unverified.
+// loud: it throws, never returns unverified.
 
 import { describe, expect, it, vi } from 'vitest';
 import { L, layoutOf, row } from '@/test-layout';

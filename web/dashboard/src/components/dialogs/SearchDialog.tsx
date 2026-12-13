@@ -14,7 +14,7 @@
 // Public License for more details.
 
 /**
- * Search (docs/design/dashboard-workspace.md §3; ⌘K / Ctrl+K): every
+ * Search (⌘K / Ctrl+K): every
  * terminal, app and machine in the inventory, and the pages, filtered as
  * you type. A combobox and its listbox: ArrowUp / ArrowDown move, Enter or
  * a click opens. A terminal or app opens in the workspace (one that cannot

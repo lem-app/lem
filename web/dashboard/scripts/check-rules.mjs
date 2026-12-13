@@ -27,8 +27,8 @@
 //   3. tsc: every tsc in package.json's scripts and the Dockerfile is
 //      `tsc -b` (the solution-style tsconfig.json makes a bare `tsc` check
 //      no file and pass).
-//   4. origins: no built asset (dist) references an external origin
-//      (ADR-0003 §9.1). The allowed strings load nothing: XML namespaces,
+//   4. origins: no built asset (dist) references an external origin.
+//      The allowed strings load nothing: XML namespaces,
 //      React's error-message links, Tailwind's licence comment, and the
 //      `https://a${core}` template that builds app origins.
 //

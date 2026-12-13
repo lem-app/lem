@@ -15,7 +15,7 @@
 
 /**
  * One resource frame as the dashboard holds it: the iframe on the
- * resource's own origin (ADR-0003 §4), and the dashboard's listener for it.
+ * resource's own origin, and the dashboard's listener for it.
  * The listener accepts a message only from exactly that iframe's window and
  * exactly that origin, with no ports, in the schema (acceptFrameEvent), and
  * only frame→D types. Sends name the exact target origin. The frame's title,
@@ -31,7 +31,7 @@ import { SIGNAL_TYPES, resetSignals, takeSignal, type SignalMessage } from './te
 
 export type FrameKind = 'terminal' | 'app';
 
-/** ADR-0003 §4: no allow-top-navigation for any frame. */
+/** No allow-top-navigation for any frame. */
 export const SANDBOX: Record<FrameKind, string> = {
   terminal: 'allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox',
   app: 'allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals',
@@ -87,11 +87,11 @@ export class FrameHost implements FrameHostLike {
   private frameEl: HTMLIFrameElement;
   private readonly elementWatchers = new Set<(el: HTMLIFrameElement, was: HTMLIFrameElement) => void>();
   onMessage: ((m: FrameIn) => void) | null = null;
-  /** A terminal's keys message (ADR-0015 §6.6): its window took the keys
+  /** A terminal's keys message: its window took the keys
    * (true) or lost them. The focus guard (the Workspace) or the tab shell
    * answers it; nothing else does. */
   onKeys: ((has: boolean) => void) | null = null;
-  /** A terminal's focus_out (ADR-0015 §6.4): the user pressed the pane-mode
+  /** A terminal's focus_out: the user pressed the pane-mode
    * chord in it. Only the Workspaces view answers it (pane-mode.ts). */
   onFocusOut: (() => void) | null = null;
   private readonly listener: (e: MessageEvent) => void;
@@ -121,7 +121,7 @@ export class FrameHost implements FrameHostLike {
         if (this.kind === 'terminal') this.onKeys?.((e.data as { has: boolean }).has);
         return;
       }
-      // The pane-mode chord pressed in a terminal (ADR-0015 §6.4, §6.7): from
+      // The pane-mode chord pressed in a terminal: from
       // terminal frames only. An app frame's realm is app script's, so its
       // focus_out is dropped whatever it says. The Workspace takes it only
       // from the frame holding the keys by its give (pane-mode.ts).
@@ -129,7 +129,7 @@ export class FrameHost implements FrameHostLike {
         if (this.kind === 'terminal') this.onFocusOut?.();
         return;
       }
-      // A terminal's title, status and bell, for its tab (ADR-0015 §6.7):
+      // A terminal's title, status and bell, for its tab:
       // from terminal frames only, display only (terminal-signals.ts).
       if (SIGNAL_TYPES.has(t)) {
         if (this.kind === 'terminal') takeSignal(this, e.data as SignalMessage);
@@ -149,7 +149,7 @@ export class FrameHost implements FrameHostLike {
     el.setAttribute('sandbox', SANDBOX[this.kind]);
     el.setAttribute('allow', ALLOW[this.kind]);
     el.setAttribute('title', title);
-    // Out of the sequential focus order (ADR-0015 §5.4): Tab never moves
+    // Out of the sequential focus order: Tab never moves
     // the keys from one frame into the next, which the dashboard could not
     // tell from a frame taking them (runtime/focus-guard.ts). A pane head's
     // "Type in" gives a frame the keys from the keyboard.
@@ -210,9 +210,9 @@ export class FrameHost implements FrameHostLike {
   }
 
   /**
-   * The dashboard's own act, which the focus guard takes as the user's
-   * (ADR-0015 §6): it marks the give, focuses the frame's window, and asks
-   * the frame to focus its own element (focus). Measured on all three
+   * The dashboard's own act, which the focus guard takes as the user's:
+   * it marks the give, focuses the frame's window, and asks the frame to
+   * focus its own element (focus). Measured on all three
    * engines:
    * - Not this.el.focus(): on Chromium and WebKit the keys it moves into a
    *   frame can then be taken by a sibling frame while the dashboard's

@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The gesture of a drag (review of #305, S3-1 to S3-3).
+// The gesture of a drag.
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { dragPhase, mayGiveBack, startsGesture, track } from './drag';
@@ -75,7 +75,7 @@ describe('track', () => {
   });
 });
 
-describe('one gesture at a time (review of #305, V-S3-2)', () => {
+describe('one gesture at a time', () => {
   it('[secure] a second gesture gives up the first before its own press: the phase and the hold stay its own', () => {
     let holds = 0;
     const hold = (on: boolean) => {

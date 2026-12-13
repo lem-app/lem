@@ -14,16 +14,15 @@
 // Public License for more details.
 
 /**
- * Armed buttons (ADR-0003 §7's rule for the copy question, which ADR-0014
- * §6 applies to the own-tab confirm page): a button takes nothing until
- * ARM_MS after the later of the page becoming visible and focused and the
- * last press anywhere (a pointer press or a key). A click counts only when
- * its press began on that button while armed; a key's click, only when the
- * Enter or Space that made it went down on that button while armed. So a
- * site that opens the page under a double-click, or under keys pressed
- * again and again, lands nothing on it.
+ * Armed buttons (the copy question, the own-tab confirm page): a button
+ * takes nothing until ARM_MS after the later of the page becoming visible
+ * and focused and the last press anywhere (a pointer press or a key). A
+ * click counts only when its press began on that button while armed; a
+ * key's click, only when the Enter or Space that made it went down on that
+ * button while armed. So a site that opens the page under a double-click,
+ * or under keys pressed again and again, lands nothing on it.
  *
- * Stated deviation from ADR-0003 §7: a click with no press at all (detail
+ * A click with no press at all (detail
  * 0, and no Enter or Space went down: assistive technology's activation,
  * which presses nothing) is taken once the button is armed. Such a click
  * cannot come from another site: the dashboard is never framed
@@ -35,8 +34,7 @@
  * starts again, so a click aimed at the page before cannot land on what it
  * became. It disarms in a layout effect, in the same commit as the new
  * content: a passive effect runs a frame or more later, and a press in
- * that gap would count on content shown for less than the wait (PR #252
- * review, S3-1).
+ * that gap would count on content shown for less than the wait.
  *
  * A press it does not take says so: the button's label reads NOT_READY
  * until the button arms, so a person whose press was too early sees why
@@ -47,7 +45,7 @@
  * nor its own label on a refused, unarmed one. (Two timers, one arming at
  * 800 ms and one ending the label at 1500 ms, let an armed button say
  * NOT_READY, then disarmed it again under its own label.) The relabel moves
- * nothing (PR #260 review, S2-A): say() stacks both labels in one grid
+ * nothing: say() stacks both labels in one grid
  * cell, the unused one invisible and aria-hidden, so the button keeps its
  * width in either and no button beside it slides under the pointer.
  *

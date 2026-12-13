@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The admin dashboard (ADR-0012 §4, docs/design/admin.md): a separate
+// The admin dashboard: a separate
 // bundle at /admin/, reached only through an SSH tunnel to the control
 // plane's loopback listener. Read-only: every request is a GET, and each
 // carries the access token; without one, the token prompt shows in place

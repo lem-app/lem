@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The admin dashboard's build (ADR-0012 §4): its own entry (admin.html),
+// The admin dashboard's build: its own entry (admin.html),
 // served at /admin/ from dist-admin, never part of the user dashboard's
 // dist. Plugins, aliases and the CSP-driven build settings (no inlined
 // assets, no preload polyfill) are vite.config.ts's, merged.

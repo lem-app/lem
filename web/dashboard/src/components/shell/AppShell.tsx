@@ -14,7 +14,7 @@
 // Public License for more details.
 
 /**
- * The signed-in dashboard (docs/design/dashboard-workspace.md §2): the
+ * The signed-in dashboard: the
  * shared inventory and the dialog controller, the sidebar, the top bar, the
  * machine notices and the page of the route. The workspace stays mounted on
  * every page (hidden off it), so its frames never reload.
@@ -98,7 +98,7 @@ function InvitationRoute() {
   return <InvitationPage />;
 }
 
-/** A resource's own tab (ADR-0014 §4.2), while own tabs are on; with them
+/** A resource's own tab, while own tabs are on; with them
  * off, the page is not one of Lem's. */
 export function TabRoute({ label }: { label: string }) {
   const { session } = useLem();
@@ -108,7 +108,7 @@ export function TabRoute({ label }: { label: string }) {
 
 function Layout() {
   const { workspace } = useLem();
-  // The view is Workspaces at /workspaces, where /workspace redirects (ADR-0015).
+  // The view is Workspaces at /workspaces, where /workspace redirects.
   const route = useRoute();
   const onRoute = route.name;
   useEffect(() => {
@@ -262,7 +262,7 @@ export function AppShell({ lem }: { lem: Lem }) {
   const store = useMemo(() => new InventoryStore(lem.api), [lem.api]);
   const userId = lem.session.user.id;
   const sharingOn = lem.session.sharing === true;
-  // Apps only where the frames are cross-site with the dashboard (ADR-0013 §7.1).
+  // Apps only where the frames are cross-site with the dashboard.
   const appsOn = sharingOn && lem.session.app_sharing === true;
   const sharing = useMemo(
     () =>
@@ -282,7 +282,7 @@ export function AppShell({ lem }: { lem: Lem }) {
     store.refresh(); // the first read, unless the page's already started it
     return store.refreshOnFocus();
   }, [store]);
-  // Whether sharing is on: asked once (sharing-api.md §1).
+  // Whether sharing is on: asked once.
   useEffect(() => {
     void sharing.refresh('owned');
     return () => sharing.close();

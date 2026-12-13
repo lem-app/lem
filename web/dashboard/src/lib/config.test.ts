@@ -33,7 +33,7 @@ function page(providers: string): Document {
   return doc;
 }
 
-describe('the spliced sign-in choices (ADR-0007 §3.1)', () => {
+describe('the spliced sign-in choices', () => {
   it('are read in order, one button each, with the issuer in the sign-in link', () => {
     const cfg = readConfig(
       page('[{"slug":"google","name":"Google"},{"slug":"github","name":"GitHub \\"fake\\" <x>"}]'),

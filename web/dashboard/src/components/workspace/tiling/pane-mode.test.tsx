@@ -13,8 +13,8 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// usePaneMode's way in (ADR-0015 §6.7): what a terminal's focus_out must
-// pass, each check on its own (review of #335, S2-3 and S3).
+// usePaneMode's way in: what a terminal's focus_out must pass, each check
+// on its own.
 
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { useRef } from 'react';

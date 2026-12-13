@@ -286,7 +286,7 @@ describe('across a sign-in', () => {
   });
 });
 
-describe('apps (ADR-0013)', () => {
+describe('apps', () => {
   const app = (over: Partial<ShareItem> = {}) =>
     share({ resource: APP, resource_label: 'grafana', role: 'app.user', ...over });
 
@@ -353,8 +353,8 @@ describe('apps (ADR-0013)', () => {
   });
 });
 
-describe('security review: what a tab keeps', () => {
-  it('[secure] L1: every sign-out forgets the share draft and open markers; the invitation only by the deliberate switch', () => {
+describe('what a tab keeps', () => {
+  it('[secure] every sign-out forgets the share draft and open markers; the invitation only by the deliberate switch', () => {
     const kept = () => {
       sessionStorage.clear();
       sessionStorage.setItem('lem-share-draft', '{}');
@@ -375,7 +375,7 @@ describe('security review: what a tab keeps', () => {
     sessionStorage.clear();
   });
 
-  it('[secure] P1: an open marker is for one share, and used once', () => {
+  it('[secure] an open marker is for one share, and used once', () => {
     sessionStorage.clear();
     markPendingOpen(sessionStorage, SHR);
     expect(takePendingOpen(sessionStorage, SHR)).toBe(true);
@@ -415,7 +415,7 @@ describe('security review: what a tab keeps', () => {
     expect(toastName('\u201CBob\u201D \u201E\u201F\uFF02x\u2033')).toBe('"Bob x"');
   });
 
-  it('[secure] L3: a name in a note: quoted, plain, at most 48 characters', () => {
+  it('[secure] a name in a note: quoted, plain, at most 48 characters', () => {
     expect(toastName('Bob')).toBe('"Bob"');
     expect(toastName(`${'a'.repeat(60)}`)).toBe(`"${'a'.repeat(47)}…"`);
     expect(toastName('Bob\u202Efdp.exe')).not.toContain('\u202E');

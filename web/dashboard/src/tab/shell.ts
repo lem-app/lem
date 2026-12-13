@@ -14,22 +14,22 @@
 // Public License for more details.
 
 /**
- * The tab shell's controller (ADR-0014): from what the page was loaded at
+ * The tab shell's controller: from what the page was loaded at
  * to the one frame it holds, and its end. No React here; TabApp draws
  * `screen` and calls back.
  *
  *   load       a clear owed from an earlier end runs first, before any
- *              open or frame (§8)
- *   start      a new open (§4.2 steps 1-3): bounce to the dashboard
+ *              open or frame
+ *   start      a new open: bounce to the dashboard
  *   land       the exchange (steps 6-7)
  *   / or deep  with a current key: a read token, then the tab session's
  *              resource; without one, or when the key was superseded, a
  *              new open that keeps the path
  *   live       me read; the frame's origin computed from it and held to
- *              this host's core; an app's path waits for the interstitial
- *              (§6); then the connection on the tab API and the tab's own
- *              signaling socket (§5.2)
- *   end        §8: signed_out and share_ended clear (marked first), and
+ *              this host's core; an app's path waits for the interstitial;
+ *              then the connection on the tab API and the tab's own
+ *              signaling socket
+ *   end        signed_out and share_ended clear (marked first), and
  *              unknown; expired, gone, replaced never; rekeyed opens again.
  *              A clear needs the kind (an app's partition; a terminal holds
  *              nothing): unknown, no frame was ever loaded here, so nothing
@@ -70,7 +70,7 @@ export type Screen =
   | { s: 'busy' }
   | { s: 'used' }
   /** checking: a page the bfcache gave back, asking whether its session
-   * lives (§8): what it shows stays mounted, covered, and takes nothing. */
+   * lives: what it shows stays mounted, covered, and takes nothing. */
   | { s: 'interstitial'; path: string; checking?: true }
   | { s: 'live'; checking?: true }
   | { s: 'ended'; end: End }
@@ -98,8 +98,8 @@ export interface ShellDeps {
 }
 
 /** How long the tab's copy question stays up: under a tab shell the frame
- * takes a raise only within PROGRAM_COPY.offerFor of its copy_ask (term.js,
- * ADR-0014 §9), so an Allow later would land on nothing. */
+ * takes a raise only within PROGRAM_COPY.offerFor of its copy_ask (term.js),
+ * so an Allow later would land on nothing. */
 export const TAB_COPY_ASK_MS = 15_000;
 
 export const FAILED_TEXT = {
@@ -122,7 +122,7 @@ export const RECOVER_MAX_MS = 60_000;
 export const UNAVAILABLE_ROUNDS = 3;
 
 /** A not_found other than the token route's unknown_key: own tabs switched
- * off, or a signature the CP no longer takes. Never an end (§8). */
+ * off, or a signature the CP no longer takes. Never an end. */
 export function unavailable(e: unknown): boolean {
   return e instanceof ProblemError && e.problem.code === 'not_found';
 }
@@ -176,7 +176,7 @@ export function itemOf(me: TabMeResponse): InventoryItem {
 }
 
 /**
- * The frame's origin (ADR-0014 §3.2), from the tab session's IDs as the
+ * The frame's origin, from the tab session's IDs as the
  * Workspace computes it: null unless it is this host's own resource, the
  * same core, and its kind's prefix (a for an app, r for a terminal) agrees
  * with both the resource ID and the kind me states.
@@ -204,7 +204,7 @@ export async function frameOriginFor(
 }
 
 /**
- * The shares whose Stop sharing this tab may show (§7.3): those its
+ * The shares whose Stop sharing this tab may show: those its
  * presence names, in the owner's own tab only. A guest's tab takes none,
  * whatever an answer holds.
  */
@@ -245,7 +245,7 @@ export class TabShell {
   copy: ProgramCopy | null = null;
   presence: PresenceStore | null = null;
   /**
-   * The owner's tab's active shares, from its presence reads (§7.3): what
+   * The owner's tab's active shares, from its presence reads: what
    * each person's Stop sharing names. A guest's tab never takes any.
    */
   shares: readonly TabShare[] = [];
@@ -255,13 +255,12 @@ export class TabShell {
   private readonly now: () => number;
   /** The path the page was loaded at, or the open's (in memory only). */
   private path: string | null = null;
-  /** Before the page was ever live: an end then opens again by itself
-   * where §4.2 step 1 says so. */
+  /** Before the page was ever live: an end then opens again by itself. */
   private starting = true;
   private kind: Kind | null = null;
   private interstitial: ((path: string | undefined) => void) | null = null;
-  /** Arms the terminal frame again if the page names it and no cover is up
-   * (ADR-0015 §6.6); null: no frame. */
+  /** Arms the terminal frame again if the page names it and no cover is up;
+   * null: no frame. */
   private rearm: (() => void) | null = null;
   /** The frame's host while live; null: none. */
   private host: FrameHost | null = null;
@@ -302,7 +301,7 @@ export class TabShell {
     for (const fn of [...this.shareListeners]) fn();
   }
 
-  /** The owner's Stop sharing for one share (§7.3): the signed revoke. Only
+  /** The owner's Stop sharing for one share: the signed revoke. Only
    * a share the tab's own presence named; the CP refuses any other. */
   async stopSharing(shareId: string): Promise<void> {
     if (!this.shares.some((s) => s.id === shareId)) throw new Error('not a share of this tab');
@@ -392,10 +391,10 @@ export class TabShell {
     }
   }
 
-  /** A new open (§4.2 steps 1-3): the record, then the bounce. Also the
+  /** A new open: the record, then the bounce. Also the
    * end screens' Sign in and Open again. */
   async open(path: string | null = null, w: string | null = null): Promise<void> {
-    // The page is leaving: no retry may ask again on it (PR #260 review, S3-B).
+    // The page is leaving: no retry may ask again on it.
     if (this.recoverTimer !== null) clearTimeout(this.recoverTimer);
     this.recoverTimer = null;
     this.set({ s: 'busy' });
@@ -425,15 +424,15 @@ export class TabShell {
     const origin = await frameOriginFor(this.d.cfg, me);
     if (origin === null) return this.set({ s: 'failed', text: FAILED_TEXT.mismatch });
     // The kind only once this host is me's: a kind that disagrees with the
-    // host would be carried to every later key (N4).
+    // host would be carried to every later key.
     const cur = await this.d.store.current();
     if (cur !== null) await this.d.store.setKind(cur.jkt, me.kind);
     this.kind = me.kind;
     this.me = me;
     document.title = `${resourceName(me)} · ${machineName(me)}`;
     homeScreenName(resourceName(me));
-    // §6: an app's path only after the interstitial's click; a terminal
-    // takes none (§9).
+    // An app's path only after the interstitial's click; a terminal
+    // takes none.
     let path: string | undefined;
     if (me.kind === 'app' && this.path !== null && pathFits(me, this.path)) {
       const chosen = new Promise<string | undefined>((resolve) => {
@@ -462,12 +461,12 @@ export class TabShell {
       auth: (nonce) => this.session.socketAuth(nonce),
       onCopy: (c) => this.copy?.lower(me.machine_id, c),
     });
-    // 4001: the tab session ended; the token route says why (§8).
+    // 4001: the tab session ended; the token route says why.
     this.socket.onClose((code) => {
       if (code === 4001) void this.session.refresh().catch(() => {});
     });
     if (!guest) {
-      // Program copy for this tab's page only (§9): the tab session's mode,
+      // Program copy for this tab's page only: the tab session's mode,
       // nothing stored on a label host.
       this.copy = new ProgramCopy(null, me.user_id, { askFor: TAB_COPY_ASK_MS });
       this.copy.set(me.machine_id, me.copy);
@@ -484,8 +483,8 @@ export class TabShell {
       origin,
       FrameHost.title(me.kind, resource.label),
     );
-    // A terminal arms itself by a press in it, or by this page's word
-    // (ADR-0015 §6.6). This page holds no other frame that could push the
+    // A terminal arms itself by a press in it, or by this page's word.
+    // This page holds no other frame that could push the
     // keys into it, so its window taking them is the user's (back from
     // another window, the cover of a restore gone): armed again while the
     // page names the frame and no cover is up.
@@ -533,31 +532,30 @@ export class TabShell {
     this.host?.focus();
   }
 
-  /** The bar's Program copy switch (§9): off pauses program copy in this
+  /** The bar's Program copy switch: off pauses program copy in this
    * tab's page, on gives back the mode it paused (never more). */
   programCopy(on: boolean): void {
     if (this.me !== null) this.copy?.pause(this.me.machine_id, !on);
   }
 
   /** The bfcache gave the page back (pageshow persisted): it asks again
-   * whether its session lives before showing anything (§8). */
+   * whether its session lives before showing anything. */
   async shown(): Promise<void> {
     const now = this.screen;
     if (now.s !== 'live' && now.s !== 'interstitial') return;
     // What a good answer puts back is the page uncovered, even when a
-    // second restore lands during the first one's check (N2).
+    // second restore lands during the first one's check.
     const before: Screen = now.s === 'live' ? { s: 'live' } : { s: 'interstitial', path: now.path };
     // Covered, not unmounted: the frame, its connection and an app's path
     // stay as they were (a remount would start a second connection and
-    // post init with the path again, unclicked: S3-3).
+    // post init with the path again, unclicked).
     this.set({ ...before, checking: true });
     try {
       const out = await this.session.refresh();
       if (out.state === 'live' && this.screen.s === before.s) {
         this.set(before);
         // The frame's word while the cover was up was refused, and it does
-        // not ask again: armed now, if the page still names it (review of
-        // f30f65a9, R3-S3-1).
+        // not ask again: armed now, if the page still names it.
         this.rearm?.();
       }
     } catch (e) {
@@ -582,7 +580,7 @@ export class TabShell {
     this.copy = null;
   }
 
-  /** §8: what an end does, then what it shows. */
+  /** What an end does, then what it shows. */
   private async ended(e: End): Promise<void> {
     this.teardown();
     try {
@@ -591,15 +589,15 @@ export class TabShell {
       if (e.state === 'unknown' && cur !== null) await this.d.store.dropCurrent(cur.jkt);
       // The kind is noted (on every key this origin held, store.ts) before
       // any frame mounts: unknown, nothing was ever framed here, and an
-      // app's clear framed for a terminal's host could never finish
-      // (S3-7). A terminal holds nothing to clear.
+      // app's clear framed for a terminal's host could never finish.
+      // A terminal holds nothing to clear.
       const kind = this.kind ?? cur?.kind;
       if (endClears(e) && kind !== undefined) {
         if (kind === 'terminal') clearPaid(this.d.storage);
         else
           await clearApp(this.d.storage, this.d.cfg.core, this.d.cfg.suffix, this.d.cfg.port, this.d.clear);
       }
-      // §4.2 step 1: a load with no live tab session starts an open; the
+      // A load with no live tab session starts an open; the
       // ends that need a click (Sign in) or say something stay.
       if (this.starting && (e.state === 'none' || e.state === 'rekeyed' || e.state === 'unknown'))
         return await this.open(this.path, null);
@@ -615,7 +613,7 @@ export class TabShell {
   }
 }
 
-/** The pageshow re-check (§8, §3.3): a page the bfcache gives back asks
+/** The pageshow re-check: a page the bfcache gives back asks
  * whether its session lives before it shows anything. */
 export function watchShown(target: Pick<Window, 'addEventListener'>, shell: Pick<TabShell, 'shown'>): void {
   target.addEventListener('pageshow', (e) => {

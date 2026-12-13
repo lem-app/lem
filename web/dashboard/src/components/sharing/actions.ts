@@ -17,7 +17,7 @@
  * Stop sharing from where the owner sees who is connected (the tab's menu,
  * a name in the presence line, the full-screen pill): one click, no
  * confirmation, and no undo, since an undo would give access again without
- * the owner checking who it is (ADR-0010 §2.6). A note says it is done.
+ * the owner checking who it is. A note says it is done.
  */
 
 import { useLem } from '@/app-context';

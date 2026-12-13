@@ -14,7 +14,7 @@
 // Public License for more details.
 
 /**
- * Resources in their own tab, the dashboard's side (ADR-0014 §4.2). The tab
+ * Resources in their own tab, the dashboard's side. The tab
  * shell on t<core> holds the open's key and secret; the dashboard never
  * does. It only:
  *
@@ -33,7 +33,7 @@
  *     before the shell exchanges the code and before the tab connects. A
  *     tab that fails after it shows its failure, with Open again where it
  *     can and Workspaces; the pane comes back in one click, from the
- *     machine page or, for a guest, Shared with you (ADR-0014 §13).
+ *     machine page or, for a guest, Shared with you.
  *
  * Nothing from a fragment is rendered or put in a URL but i (echoed by the
  * control plane in the land URL, which is checked to be exactly that) and
@@ -68,7 +68,7 @@ export function tabPathLabel(pathname: string): string | null {
 
 /** Where a sign-in on `pathname` returns: a /tab/ page only when it is
  * /tab/<label> exactly, else the home page; any other path as it is (the
- * control plane takes local paths only, ADR-0014 §4.2 step 4). */
+ * control plane takes local paths only). */
 export function signInReturn(pathname: string): string {
   if (!pathname.startsWith(TAB_PATH_PREFIX)) return pathname;
   return tabPathLabel(pathname) === null ? '/' : pathname;
@@ -320,7 +320,7 @@ export function markMoved(store: Storage | null, w: string, now = Date.now()): v
 /**
  * The Workspace, after its click opened a window for the moving intent w:
  * calls moved once if that tab's code is minted within MOVED_WATCH_MS
- * (before the tab connects: ADR-0014 §13), never if the window was
+ * (before the tab connects), never if the window was
  * blocked, the open refused or the tab never got that far. Only a mark
  * in store (this origin's localStorage) counts. Returns the stop.
  */
@@ -380,8 +380,8 @@ export function restartAnswered(store: Storage | null): void {
 
 // ---- origins and URLs --------------------------------------------------------
 
-/** The resource's t label for the signed-in user, computed as for frames
- * (ADR-0003 §3; ADR-0014 §3): the core with the prefix t. */
+/** The resource's t label for the signed-in user, computed as for frames:
+ * the core with the prefix t. */
 export async function tabLabelFor(ids: OriginIds): Promise<string> {
   return `t${await originCore(ids)}`;
 }
@@ -455,7 +455,7 @@ export function openOwnTab(
 // ---- what the sign-out page says ---------------------------------------------
 
 /** Set once this browser opened a resource in its own tab: the sign-out
- * page then says their data stays (ADR-0014 §8, §20 D4). Never removed:
+ * page then says their data stays. Never removed:
  * it stays true of this browser. */
 export const OPENED_KEY = 'lem.tab.opened.v1';
 
@@ -480,7 +480,7 @@ export const SIGN_OUT_LINE =
 
 // ---- Safari's line over an app's pane ------------------------------------------
 
-/** WebKit: Safari, and every browser on iOS. Display only (ADR-0014 §13). */
+/** WebKit: Safari, and every browser on iOS. Display only. */
 export function isWebKit(ua: string = typeof navigator === 'undefined' ? '' : navigator.userAgent): boolean {
   return /AppleWebKit\//.test(ua) && !/(?:Chrome|Chromium|HeadlessChrome|Edg|OPR)\//.test(ua);
 }

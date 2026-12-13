@@ -13,8 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Users (docs/design/admin.md §3.2): each user's id and email (the
-// operator's decision of 2026-12-06), never the name. Search by id prefix
+// Users: each user's id and email, never the name. Search by id prefix
 // (in the URL) or by a part of an email, which stays in this component's
 // state and never reaches the address bar.
 

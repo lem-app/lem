@@ -14,7 +14,7 @@
 // Public License for more details.
 
 /**
- * /tab/<label> (ADR-0014 §4.2 step 4): each attack planted against the
+ * /tab/<label>: each attack planted against the
  * page, which must mint nothing and navigate nowhere.
  */
 

@@ -125,7 +125,7 @@ export class FakeTabCp implements TabApiLike {
   async token(req: TabTokenRequest): Promise<TabTokenResponse> {
     this.calls.push({ route: 'token', body: req });
     this.spend(req.nonce);
-    // A key no row holds: the token route's own code (§8); a held key's
+    // A key no row holds: the token route's own code; a held key's
     // signature that does not verify: the uniform not_found.
     const row = this.row;
     if (row === null || !row.keys.has(req.jkt)) throw problem(404, 'unknown_key');
@@ -171,7 +171,7 @@ export class FakeTabCp implements TabApiLike {
       throw problem(404, 'not_found');
   }
 
-  /** The row ends (§5.3). */
+  /** The row ends. */
   end(state: Exclude<TabEnd, 'rekeyed'>): void {
     if (this.row !== null) this.row.state = state;
     this.tokens.clear();

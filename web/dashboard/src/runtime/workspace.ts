@@ -14,10 +14,9 @@
 // Public License for more details.
 
 /**
- * Workspaces (ADR-0015 §3.1; today's one Workspace until step 3's tiling):
- * the resources open in this tab, each in its own frame, as
+ * Workspaces: the resources open in this tab, each in its own frame, as
  * tabs in one pane or two (side by side or one above the other). While it
- * has frames, the tab holds the shared Web Lock lem-frames (ADR-0003 §9.4),
+ * has frames, the tab holds the shared Web Lock lem-frames,
  * which sign-out waits on.
  *
  * A tab is not its resource: two tabs can show one app, each with its own
@@ -36,14 +35,14 @@
  * (runtime/persist.ts).
  *
  * Version 2 (the default; opts.panes false is version 1): what is kept is the
- * workspaces model of ADR-0015 §4 (toLayout, adoptLayout; layout/). The
+ * workspaces model (toLayout, adoptLayout; layout/). The
  * view above is its current workspace on this device (kept in this
  * browser, persist.ts), and every change made in the view is folded into
  * the model (layout/today.ts). A guest's tab is a pane like any other, its
- * share named in it (§8: shared panes are synced): adopted on another
+ * share named in it (shared panes are synced): adopted on another
  * device, it waits for Shared with me (reconcileShares) as an own tab waits
  * for the inventory, connects only through an active share of that very
- * resource, and is never closed by a read (§8.2: "Access ended"). Version 1
+ * resource, and is never closed by a read ("Access ended"). Version 1
  * cannot say "through a share", so there a guest's tab stays this page's.
  * The current workspace can be switched (switchTo); another device's
  * document waits while the page holds (hold: a press, a drag).
@@ -148,7 +147,7 @@ interface TabBase {
   /** Set on a terminal or app another user shares with this one (Shared
    * with me): it connects as a guest, through the share. */
   guest?: GuestInfo;
-  /** Open in its own tab (ADR-0014 §13): the pane keeps its place with no
+  /** Open in its own tab: the pane keeps its place with no
    * frame and no connection until Use here. Kept in this browser
    * (persist.ts, elsewhereKey), so a reload does not connect it again. */
   elsewhere?: true;
@@ -233,7 +232,7 @@ export interface FramedTab extends TabBase {
  *   unknown    its machine's list could not be read
  *   ended      a share's pane (version 2) whose share Shared with me does
  *              not list as active for this very resource: it does not
- *              connect, and stays until the user removes it (§8.2); only
+ *              connect, and stays until the user removes it; only
  *              that share listed active again connects it
  *   pending    a share's pane (version 2) whose share is listed but not
  *              active yet (invited, or waiting for the owner): it does not
@@ -243,8 +242,7 @@ export type Idle = 'unchecked' | 'ready' | 'offline' | 'unknown' | 'ended' | 'pe
 
 /** A share's pane whose access ended: its share over before it connected
  * (ended), or its connection ended by the share's end (a guest's view
- * ended, a revoke). It counts as not shown for the keys (ADR-0015 §6.3
- * rule 3): the pane is a card, not the resource. */
+ * ended, a revoke). It counts as not shown for the keys: the pane is a card, not the resource. */
 export function accessEnded(t: Tab): boolean {
   if (t.guest === undefined) return false;
   if (t.idle === 'ended') return true;
@@ -306,8 +304,8 @@ export interface WorkspaceView {
   layout: Layout;
   /** The pane tabs open in ("tabs open here"); always 0 in 'single'. */
   focus: 0 | 1;
-  /** The tab shown full screen, alone and without the dashboard's chrome
-   * (docs/adr/0003-implementation-notes.md §G), or null. Not kept across
+  /** The tab shown full screen, alone and without the dashboard's chrome,
+   * or null. Not kept across
    * reloads. */
   full: string | null;
   /** The resources rail is shown (md and up). */
@@ -317,13 +315,12 @@ export interface WorkspaceView {
   /** Something the workspace refused or could not keep, said until
    * dismissed (an open past MAX_TABS); null when there is none. */
   notice: string | null;
-  /** Version 2: the workspaces and this device's view of them
-   * (ADR-0015 step 3's tiling); null in version 1. */
+  /** Version 2: the workspaces and this device's view of them; null in
+   * version 1. */
   tiles: Tiles | null;
 }
 
-/** The workspaces as this device shows them (ADR-0015 §3.1, §4.6: the
- * current workspace, the selection and zoom are per device, never synced). */
+/** The workspaces as this device shows them (the current workspace, the selection and zoom are per device, never synced). */
 export interface Tiles {
   /** Every workspace, in order: the stored model's. */
   workspaces: readonly Item[];
@@ -346,7 +343,7 @@ export type PanePlace =
   | { edge: Side }
   | { swap: string };
 
-/** Where a resource dragged onto the workspace opens (§4.7, §5.2): beside a
+/** Where a resource dragged onto the workspace opens: beside a
  * leaf of the current workspace ('' its empty pane), or along its edge. */
 export type OpenAt = { beside: string; side: Side } | { edge: Side };
 
@@ -357,7 +354,7 @@ type PlaceAt = OpenAt | { replace: string };
 /** How much a share lets its guest do: a better one's pane replaces a lesser one's. */
 const ROLE_RANK: Record<ShareRole, number> = { 'terminal.viewer': 0, 'terminal.typist': 1, 'app.user': 1 };
 
-/** What an edit refused says (ADR-0015 §3.5, §4.8). */
+/** What an edit refused says. */
 export const REFUSED: Record<Refusal, string> = {
   workspaces: `${MAX_WORKSPACES} workspaces is the most. Close one to make room.`,
   panes: `The workspaces hold at most ${MAX_TABS} panes. Close one to open another.`,
@@ -431,7 +428,7 @@ export class Workspaces {
   readonly signal: AbortSignal = this.ended.signal;
   /** Program copy: this browser's decision per machine (program-copy.ts). */
   readonly copy: ProgramCopy;
-  /** The document is version 2 (ADR-0015), the default: the model below is
+  /** The document is version 2, the default: the model below is
    * what is stored, and the view is today's view of it (layout/today.ts).
    * opts.panes false keeps version 1, the view the document itself: no page
    * builds that any more; its unit tests still run on it. */
@@ -444,8 +441,8 @@ export class Workspaces {
   private currentAt = 0;
   /** Counts the changes made by no act of the user's on this device (another
    * device's document, an inventory read, Shared with me, a share's end, a
-   * pane taken to its own tab from another page): the focus guard's reading
-   * of ADR-0015 §6.3 rule 3 (autoMark). */
+   * pane taken to its own tab from another page), for the focus guard
+   * (autoMark). */
   private autos = 0;
   private autoNext = false;
   /** Shared with me as last read, for share panes adopted later. */
@@ -460,7 +457,7 @@ export class Workspaces {
   private readonly selectedIn = new Map<string, string>();
   private readonly zoomIn = new Map<string, string>();
   /** Version 2: the current workspace cannot give every pane its least size
-   * here (the fit rule, §4.7): one pane is shown, as on a narrow screen. */
+   * here (the fit rule): one pane is shown, as on a narrow screen. */
   private cramped = false;
 
   constructor(
@@ -485,7 +482,7 @@ export class Workspaces {
     this.view = { ...this.view, rail: readRail(store, userId) };
     this.copy = new ProgramCopy(store, userId);
     // Another Workspace page of this user, in this browser, put a pane in
-    // its own tab: this page's pane of that tab lets go too (ADR-0014 §13).
+    // its own tab: this page's pane of that tab lets go too.
     // Use here there is that page's own: here the pane stays as it is, so
     // this path never makes a second connected pane.
     if (store !== null && typeof window !== 'undefined') {
@@ -496,7 +493,7 @@ export class Workspaces {
           if (e.storageArea !== store || e.key === null || !e.key.startsWith(mine) || e.newValue !== '1')
             return;
           // Not this page's act: the keys, if its frame had them, go to the
-          // Workspace with Enter and Space held back (ADR-0015 §6.3 rule 3).
+          // Workspace with Enter and Space held back.
           this.auto();
           this.elsewhere(e.key.slice(mine.length));
           this.autoDone();
@@ -556,7 +553,7 @@ export class Workspaces {
    * device so far: it moves with the snapshot that change made, and with no
    * other. A pane that stops being shown while it has the keys is then not
    * the user's doing: the keys go to the Workspace and Enter and Space are
-   * ignored a moment (ADR-0015 §6.3 rule 3; WorkspaceView, focus guard).
+   * ignored a moment (WorkspaceView, focus guard).
    */
   get autoMark(): number {
     return this.autos;
@@ -610,8 +607,7 @@ export class Workspaces {
   }
 
   /**
-   * The tree this device draws its panes from (ADR-0015 §5.1;
-   * layout/place.ts): the view's arrangement as a tree, one leaf or a split
+   * The tree this device draws its panes from (layout/place.ts): the view's arrangement as a tree, one leaf or a split
    * of two in the layout's direction (row: side by side; column: one above
    * the other), each leaf the tab in that pane. In version 2 a split takes
    * its weights from the current workspace's tree when that is the same
@@ -643,11 +639,11 @@ export class Workspaces {
 
   /**
    * Version 2: makes `id` this device's current workspace, the user's act
-   * (ADR-0015 §3.5, Switch; step 3's strip calls it). Its panes are shown,
+   * (Switch). Its panes are shown,
    * the others' hidden; no frame moves, and none is given the keys: the
    * frame that had them stops being shown, and the focus guard puts them on
-   * the Workspace (§6.3 rule 3, the user's own act). Never another device's
-   * doing: a remote document keeps the current one (rule 4). False if there
+   * the Workspace (the user's own act). Never another device's
+   * doing: a remote document keeps the current one. False if there
    * is no such workspace, or in version 1.
    */
   switchTo(id: string): boolean {
@@ -662,8 +658,8 @@ export class Workspaces {
 
   /**
    * Holds another device's document back while `on` for `who` (a press in
-   * the dashboard, step 3's drags): one that arrives meanwhile is taken at
-   * the last release, merged with this page's (ADR-0015 §4.6, §5.2). Each
+   * the dashboard, a drag): one that arrives meanwhile is taken at
+   * the last release, merged with this page's. Each
    * holder is its own: a drag's end does not end a press still down.
    */
   hold(on: boolean, who = 'press'): void {
@@ -680,10 +676,10 @@ export class Workspaces {
     if (this.holds.size > 0) fn?.(true);
   }
 
-  // ---- version 2: the tiling's edits (ADR-0015 §3.5, §4.7, §5) -------------
+  // ---- version 2: the tiling's edits ---------------------------------------
   //
   // Each is the user's own act on this device: an edit of the model
-  // (layout/ops.ts), which refuses what §4.8 refuses and ends in normalise,
+  // (layout/ops.ts), which refuses what the caps refuse and ends in normalise,
   // so what is written always passes the control plane's checks. A pane the
   // model no longer has is closed here (apply). Nothing here moves a frame:
   // the view places the slots from the model (components/workspace/Tiling.tsx).
@@ -730,7 +726,7 @@ export class Workspaces {
     this.update({});
   }
 
-  /** New workspace (§3.5): after the current one, holding the empty pane,
+  /** New workspace: after the current one, holding the empty pane,
    * and current. Refused at 20. */
   newWorkspace(): Refusal | null {
     const id = newTabId();
@@ -741,12 +737,12 @@ export class Workspaces {
     return null;
   }
 
-  /** Rename (§3.5): '' names it after its panes. Not said: the field says why. */
+  /** Rename: '' names it after its panes. Not said: the field says why. */
   renameWorkspace(id: string, name: string): Refusal | null {
     return this.apply(renameWorkspaceOp(this.model, id, name.trim()), false);
   }
 
-  /** Close workspace (§3.5): its panes close; the only one keeps the empty
+  /** Close workspace: its panes close; the only one keeps the empty
    * pane. The current one closed: the one now at its place is current. */
   closeWorkspace(id: string): Refusal | null {
     return this.apply(closeWorkspaceOp(this.model, id));
@@ -777,7 +773,7 @@ export class Workspaces {
     return null;
   }
 
-  /** Zoom (§5.3): the pane fills its workspace, the others hidden and live;
+  /** Zoom: the pane fills its workspace, the others hidden and live;
    * null unzooms. Per device. */
   zoom(paneId: string | null): void {
     if (!this.v2) return;
@@ -832,7 +828,7 @@ export class Workspaces {
     return null;
   }
 
-  /** Move left, right, up, down (§5.4): swaps with the neighbour there, or
+  /** Move left, right, up, down: swaps with the neighbour there, or
    * at the workspace's edge spans it. Null if it moved. */
   nudge(paneId: string, side: Side): Refusal | null {
     const root = currentOf(this.model, this.current, this.currentAt).item.root;
@@ -854,7 +850,7 @@ export class Workspaces {
     return this.model;
   }
 
-  /** The fit rule failed here (§4.7): one pane shown, its tree kept. */
+  /** The fit rule failed here: one pane shown, its tree kept. */
   setCramped(cramped: boolean): void {
     if (cramped === this.cramped) return;
     this.cramped = cramped;
@@ -930,8 +926,7 @@ export class Workspaces {
    * stored workspace has no way to say "through a share", so it is never
    * written there (toDoc), and a document adopted later keeps it (adopt).
    *
-   * An app's frame is on the guest's own label (ADR-0013 §7.1, ADR-0003
-   * §3): its origin is derived from this page's user, as for the user's own
+   * An app's frame is on the guest's own label: its origin is derived from this page's user, as for the user's own
    * apps (frame()), never from the owner's ID, so it differs from the
    * owner's frame of the same app, and sign-out clears it with the rest.
    * Its port comes from the share (upstream): without it, nothing opens.
@@ -939,10 +934,10 @@ export class Workspaces {
   openShared(share: ShareItem, names: { label: string; machine: string; owner: string }): Promise<string> {
     // Its tab. Version 1: by the share only, as before. Version 2: one pane
     // per shared resource, whichever share it is through, a terminal's as an
-    // app's (ADR-0015 §3.3; the document keeps one, rule 7 by resource, so a
+    // app's (the document keeps one, rule 7 by resource, so a
     // second would be shown but never saved, and closed by the next document
-    // taken: review of #302, S2-1). A pane whose access ended is never the
-    // answer: it gives way to this share's (S2-2).
+    // taken). A pane whose access ended is never the
+    // answer: it gives way to this share's.
     const same = this.view.tabs.find((t) => t.guest?.shareId === share.id);
     const existing = !this.v2
       ? same
@@ -952,8 +947,7 @@ export class Workspaces {
         ));
     // Version 2: the pane gives way to this share's, in its place, when its
     // access ended, or when it is through another share and is not connected
-    // or lets the user do less (a View only pane, and Open on Can type):
-    // review of #302, S2-2 and V-S3-1.
+    // or lets the user do less (a View only pane, and Open on Can type).
     const gives =
       this.v2 &&
       existing !== undefined &&
@@ -987,7 +981,7 @@ export class Workspaces {
   }
 
   /** No room for another tab: those there are and those being opened. In
-   * version 2, the model's panes count too (review of #298, S3-3: a pane
+   * version 2, the model's panes count too (a pane
    * the view does not have, past the cap, would be closed unsaid). */
   private full(): boolean {
     const have = this.v2 ? Math.max(this.view.tabs.length, this.model.panes.length) : this.view.tabs.length;
@@ -1080,7 +1074,7 @@ export class Workspaces {
     tabs.splice(at < 0 ? tabs.length : at + 1, 0, tab);
     if (this.v2) {
       // Placed in the model in the same update as the tab, so no tab is ever
-      // drawn without its pane (§4.7): where a drop put it, else beside the
+      // drawn without its pane: where a drop put it, else beside the
       // pane it was made from, else the current workspace's empty pane, else
       // a new workspace after it.
       const placed = this.place(
@@ -1152,8 +1146,7 @@ export class Workspaces {
     try {
       // The lem-frames lock first: a clear under way (it holds the lock
       // exclusively, one origin at a time) ends before this origin is taken
-      // off the pending list and framed, and none starts while it is held
-      // (review signout-clear-1, S1).
+      // off the pending list and framed, and none starts while it is held.
       this.update({ waiting: this.view.waiting + 1 });
       try {
         await this.holdLock();
@@ -1163,7 +1156,7 @@ export class Workspaces {
       // Signed out while it waited (here or in another tab): sign-out has
       // already moved the recorded origins to pending, so recording,
       // un-pending or framing this one now would leave its data behind,
-      // untold (review signout-clear-2, M1).
+      // untold.
       if (this.signal.aborted) {
         if (this.view.tabs.length === 0) this.dropLock();
         throw closed();
@@ -1195,7 +1188,7 @@ export class Workspaces {
         host,
         limiter: this.limiter,
         transport,
-        // A guest's terminal never gets program copies (sharing-api.md §5):
+        // A guest's terminal never gets program copies:
         // no decision of this browser's applies, and its frame says Off.
         ...(guest === undefined ? { copy: this.copy } : { guest: { shareId: guest.shareId } }),
       });
@@ -1320,7 +1313,7 @@ export class Workspaces {
   }
 
   /**
-   * The tab is open in its own tab (its open's mark came, ADR-0014 §13):
+   * The tab is open in its own tab (its open's mark came):
    * the pane keeps its place, order and stored entry, and lets go of its
    * frame and connection, so the resource has one connection, the tab's.
    * Kept in this browser until Use here or the tab's close.
@@ -1364,14 +1357,14 @@ export class Workspaces {
     delete here.elsewhere;
     this.update({ tabs: this.view.tabs.map((x) => (x.id === tabId ? here : x)) });
     // A share's pane is checked against Shared with me now, not at its next
-    // change: it was skipped while in its own tab (review of #302, S3-5).
+    // change: it was skipped while in its own tab.
     if (here.guest !== undefined && this.lastShared !== null) this.reconcileShares(this.lastShared, false);
   }
 
   close(tabId: string, reason: 'user' | 'signout' = 'user'): void {
     const tab = this.view.tabs.find((t) => t.id === tabId);
     if (!tab) return;
-    // A give it was waiting for has nothing to give to (review of #302, V-S3-3).
+    // A give it was waiting for has nothing to give to.
     if (this.keysTo?.id === tabId) this.keysTo = null;
     // Version 2: the pane's leaf goes from the model, and its split closes up.
     if (this.v2 && reason === 'user') {
@@ -1475,16 +1468,15 @@ export class Workspaces {
    * its port), becomes 'ready', named by the share; one listed for it but
    * not active yet, 'pending'; one whose share is listed but over, or for
    * another resource, or not listed at all, is 'ended': it does not
-   * connect, and is never closed here (ADR-0015 §8.2: the user removes it).
+   * connect, and is never closed here (the user removes it).
    * Only that very share listed active again makes it 'ready'. Until the
    * list is read, unchecked. A forged share_id in a document thus opens
-   * nothing (and the control plane would refuse it anyway, §4.2). `auto`:
+   * nothing (and the control plane would refuse it anyway). `auto`:
    * false when the user's own act on this device asks (useHere).
    */
   reconcileShares(shared: Loaded<ShareItem[]>, auto = true): void {
     this.lastShared = shared;
-    // Version 1 checks no guest tab against the list (as main: review of
-    // #302, V-S3-2): its connection asks, and the control plane answers.
+    // Version 1 checks no guest tab against the list: its connection asks, and the control plane answers.
     if (!this.v2 || shared.state !== 'ok' || this.signal.aborted) return;
     let changed = false;
     const tabs = this.view.tabs.map((t): Tab => {
@@ -1512,7 +1504,7 @@ export class Workspaces {
         // An app's share with no port: the app is not on its machine now.
         next = t.idle === 'offline' ? t : { ...t, idle: 'offline' };
       } else if (isPending(s)) {
-        // Invited, or waiting for the owner: not over (review of #302, S3-4).
+        // Invited, or waiting for the owner: not over.
         next = t.idle === 'pending' ? t : { ...t, idle: 'pending' };
       } else next = t.idle === 'ended' ? t : { ...t, idle: 'ended' };
       const same =
@@ -1632,7 +1624,7 @@ export class Workspaces {
   }
 
   /**
-   * Version 2: the model as stored (ADR-0015 §4), what to keep and merge;
+   * Version 2: the model as stored, what to keep and merge;
    * the view is today's view of it on this device (layout/today.ts).
    */
   toLayout(): Model {
@@ -1643,7 +1635,7 @@ export class Workspaces {
    * Version 2: takes the stored model, and shows this device's current
    * workspace of it as adopt shows a version-1 document. The focus is this
    * device's own (never synced), but for `selected`, the pane a migration
-   * selected here (§4.5).
+   * selected here.
    */
   adoptLayout(l: Model, selected?: string | null): void {
     if (this.signal.aborted) return;
@@ -1655,7 +1647,7 @@ export class Workspaces {
     }
     const p = project(l, this.current, this.currentAt, focus);
     // Never another workspace by this: the current one by ID, else the one
-    // now at its place (§6.3 rule 4).
+    // now at its place.
     this.setCurrent(p.current, p.index);
     this.auto();
     try {

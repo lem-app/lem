@@ -18,7 +18,7 @@
  * dashboard's public origin, the origin suffix, its port and the runtime
  * build into tab.html as it serves it (internal/cp/serve TabShell). Its own
  * host must then be t<core>.<suffix>[:port] over https: the core names the
- * one resource this tab can ever frame (ADR-0014 §3.2), checked again
+ * one resource this tab can ever frame, checked again
  * against what the tab session says.
  */
 

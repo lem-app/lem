@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Abuse reports (feat/cp-entitlements), newest first. A report's own words
+// Abuse reports, newest first. A report's own words
 // stay hidden until Show text: one audited read per report, shown inline
 // and never put in the URL. Acting on a report is a lem-control admin
 // command on the host.

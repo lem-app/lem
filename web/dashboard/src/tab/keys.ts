@@ -14,7 +14,7 @@
 // Public License for more details.
 
 /**
- * The tab's key and what it signs (ADR-0014 §4.1, §5.2): an ECDSA P-256
+ * The tab's key and what it signs: an ECDSA P-256
  * pair made for each open, its private half not extractable, so script on
  * the t origin can sign with it and nothing can export it. jkt is the
  * public key's RFC 7638 thumbprint (SHA-256, base64url). A signature is the

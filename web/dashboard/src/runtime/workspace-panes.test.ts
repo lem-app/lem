@@ -13,11 +13,11 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Workspaces (ADR-0015 step 2b): a share's pane kept in
-// the document and connected only through Shared with me (§8), the current
-// workspace switched by the user and kept against another device's document
-// (§3.5, §6.3 rule 4), the hold (§4.6), the tree drawn (§5.1) and the
-// changes of no act of the user's (§6.3 rule 3).
+// Workspaces: a share's pane kept in
+// the document and connected only through Shared with me, the current
+// workspace switched by the user and kept against another device's document,
+// the hold, the tree drawn and the
+// changes of no act of the user's.
 
 import { describe, expect, it, vi } from 'vitest';
 import type { ShareItem } from '@/api/types';
@@ -74,7 +74,7 @@ const withShare = (sid = shareId(1)): Layout => ({
 
 const tabOf = (ws: Workspaces, id: string) => ws.snapshot.tabs.find((t) => t.id === id);
 
-describe('a share’s pane in the document (§8)', () => {
+describe('a share’s pane in the document', () => {
   it('[secure] adopted from another device it waits, unconnected, for Shared with me; then connects only through an active share of that very resource', () => {
     const ws = workspaces();
     ws.adoptLayout(withShare());
@@ -103,7 +103,7 @@ describe('a share’s pane in the document (§8)', () => {
       ownerName: 'Owner',
       ownerId: 'u_2',
     });
-    // Its share over: the pane stays, ended, until the user closes it (§8.2).
+    // Its share over: the pane stays, ended, until the user closes it.
     ws.reconcileShares(listed(share({ state: 'revoked' })));
     expect(tabOf(ws, pid(2))?.idle).toBe('ended');
     expect(ws.snapshot.tabs.map((x) => x.id)).toEqual([pid(1), pid(2)]);
@@ -148,7 +148,7 @@ describe('a share’s pane in the document (§8)', () => {
   });
 });
 
-describe('a share listed but not active yet (review of #302, S3-4)', () => {
+describe('a share listed but not active yet', () => {
   it('is pending, not ended, and connects once the share is active', () => {
     const ws = workspaces();
     ws.adoptLayout(withShare());
@@ -159,7 +159,7 @@ describe('a share listed but not active yet (review of #302, S3-4)', () => {
   });
 });
 
-describe('a share’s pane put in its own tab, then Use here (review of #302, S3-5)', () => {
+describe('a share’s pane put in its own tab, then Use here', () => {
   it('is checked against Shared with me at once, by the user’s act (no hush)', () => {
     localStorage.clear();
     writeElsewhere(localStorage, 'u_1', pid(2), true);
@@ -184,7 +184,7 @@ describe('a share’s pane put in its own tab, then Use here (review of #302, S3
   });
 });
 
-describe('openShared: one pane per shared resource (review of #302, S2-1, S2-2)', () => {
+describe('openShared: one pane per shared resource', () => {
   const T = 'trm_01JDX5Q0Z8K3M4N5P6R7S8T9T5';
   const termShare = (n: number, over: Partial<ShareItem> = {}): ShareItem =>
     share({
@@ -216,7 +216,7 @@ describe('openShared: one pane per shared resource (review of #302, S2-1, S2-2)'
     expect(tabOf(ws, one)?.conn).toBe(conn);
   });
 
-  it('Open on Can type, the pane through View only shown: it moves to the share opened, in its place (review of #302, V-S3-1)', async () => {
+  it('Open on Can type, the pane through View only shown: it moves to the share opened, in its place', async () => {
     const ws = workspaces();
     const view = await ws.openShared(termShare(1), names);
     const conn = tabOf(ws, view)?.conn;
@@ -240,7 +240,7 @@ describe('openShared: one pane per shared resource (review of #302, S2-1, S2-2)'
     expect(panesOf(ws.toLayout().workspaces[0]?.root ?? leaf(null))).toContain(fresh);
   });
 
-  it('a give waiting for a pane closed goes with it (review of #302, V-S3-3)', async () => {
+  it('a give waiting for a pane closed goes with it', async () => {
     const ws = workspaces();
     const one = await ws.openShared(termShare(1), names);
     ws.show(one);
@@ -278,7 +278,7 @@ describe('openShared: one pane per shared resource (review of #302, S2-1, S2-2)'
     expect(await ws.openShared(share({ id: shareId(2) }), appNames)).toBe(one);
   });
 
-  it('Version 1: Shared with me never changes a guest tab (as main: review of #302, V-S3-2)', async () => {
+  it('Version 1: Shared with me never changes a guest tab', async () => {
     const ws = new Workspaces(CFG as unknown as DashboardConfig, {} as never, {} as never, 'u_1', null, {
       panes: false,
     });
@@ -304,7 +304,7 @@ describe('openShared: one pane per shared resource (review of #302, S2-1, S2-2)'
   });
 });
 
-describe('the current workspace (§3.5, §6.3 rule 4)', () => {
+describe('the current workspace', () => {
   it('switched by the user: its panes shown, every tab kept as it was (no frame moves), the document unchanged', () => {
     const ws = workspaces();
     const l = layoutOf(L(1), L(2));
@@ -341,7 +341,7 @@ describe('the current workspace (§3.5, §6.3 rule 4)', () => {
   });
 });
 
-describe('the hold (§4.6)', () => {
+describe('the hold', () => {
   it('held while any holder holds: a drag’s end does not end a press still down', () => {
     const ws = workspaces();
     const seen: boolean[] = [];
@@ -363,7 +363,7 @@ describe('the hold (§4.6)', () => {
   });
 });
 
-describe('the panes shown (§4.7, §5.3)', () => {
+describe('the panes shown', () => {
   const two = (): Layout => ({
     workspaces: [
       { id: wid(0), root: split('row', [L(1, 3000), L(2, 7000)]) },
@@ -391,7 +391,7 @@ describe('the panes shown (§4.7, §5.3)', () => {
     expect(ws.shownPanes()).toEqual([pid(3)]);
   });
 
-  it('[secure] no edit re-creates a tab: split, move, swap, edge, resize and switch keep every tab object (WB-07)', () => {
+  it('[secure] no edit re-creates a tab: split, move, swap, edge, resize and switch keep every tab object', () => {
     const ws = workspaces();
     ws.adoptLayout(two());
     const tabs = new Map(ws.snapshot.tabs.map((t) => [t.id, t]));
@@ -430,7 +430,7 @@ describe('the panes shown (§4.7, §5.3)', () => {
   });
 });
 
-describe('changes of no act of the user’s (§6.3 rule 3)', () => {
+describe('changes of no act of the user’s', () => {
   it('another device’s document and Shared with me move autoMark; the user’s own changes never', () => {
     const ws = workspaces();
     const m0 = ws.autoMark;

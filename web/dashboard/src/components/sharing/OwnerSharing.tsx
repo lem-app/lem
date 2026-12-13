@@ -15,8 +15,8 @@
 
 /**
  * The owner's sharing outside a terminal's own dialog: the notice on Home
- * of people who accepted and wait for the owner (sharing.md §3.5), the
- * Sharing section of Settings & security (§3.8), and the pick-up after a
+ * of people who accepted and wait for the owner, the
+ * Sharing section of Settings & security, and the pick-up after a
  * sign-in (ShareResume: ?share=resume reopens the form kept in this tab,
  * ?confirm=<share> reopens that share's confirmation; neither does
  * anything by itself), and the shell's sharing notes (SharingSignals).
@@ -125,7 +125,7 @@ export function SharingSignals() {
 
 /**
  * Home: accounts that accepted an invitation and wait for the owner, and
- * shares given on an email invitation's acceptance (ADR-0010 §18). The
+ * shares given on an email invitation's acceptance. The
  * owner is told of each of those until they dismiss it or stop sharing,
  * here and in the nav's count: the control plane keeps the notice, so it
  * is there after a reload, and on the next visit days later.

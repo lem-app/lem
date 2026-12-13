@@ -14,9 +14,9 @@
 // Public License for more details.
 
 /**
- * Report a share or an invitation to the people who run this Lem service
- * (ADR-0010 §9; sharing-api.md §7): why, and optionally what happened. The
- * report names the other party. When the intake turns it away
+ * Report a share or an invitation to the people who run this Lem service:
+ * why, and optionally what happened. The report names the other party.
+ * When the intake turns it away
  * (rate_limited), the deployment's abuse contact, if it gave one, is shown
  * as a mailto: link built from the encoded address.
  *

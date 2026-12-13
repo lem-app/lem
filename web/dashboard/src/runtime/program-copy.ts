@@ -14,7 +14,7 @@
 // Public License for more details.
 
 /**
- * Program copy (OSC 52), the dashboard's side (ADR-0003 §9.1): whether this
+ * Program copy (OSC 52), the dashboard's side: whether this
  * browser lets programs on a machine copy to its clipboard. The clipboard is
  * this device's, so the decision is this browser's, per user and machine, in
  * the dashboard's own localStorage (removed at sign-out with the rest of
@@ -65,7 +65,7 @@ export class ProgramCopy {
   /** A decision (or a frame to be told it again): the connections. */
   private readonly deciders = new Set<(machineId: string | null) => void>();
   /** A mode set in this page's chrome (set): open tabs of the machine are
-   * told of a lowered one (ADR-0014 §9). */
+   * told of a lowered one. */
   private readonly setters = new Set<(machineId: string, mode: CopyMode) => void>();
   /** Where the browser keeps no storage: this page's modes (a key: the
    * machine is known). */
@@ -81,7 +81,7 @@ export class ProgramCopy {
   /** Each expiring question's own mark, so an old timer ends only its own. */
   private readonly askTokens = new Map<CopyAsker, object>();
   /** Machines whose copies a tab's Program copy switch has paused, in this
-   * page only (ADR-0014 §9). The mode underneath is untouched, so turning
+   * page only. The mode underneath is untouched, so turning
    * the switch on again gives back exactly that mode, as lowered since. */
   private readonly pausedHere = new Set<string>();
 
@@ -208,7 +208,7 @@ export class ProgramCopy {
     return () => this.setters.delete(fn);
   }
 
-  /** A tab shell's push (tab.copy, ADR-0014 §9): the mode only ever goes
+  /** A tab shell's push (tab.copy): the mode only ever goes
    * down (Allowed, Ask first, Off); a push that would raise it changes
    * nothing. */
   lower(machineId: string, to: 'ask' | 'off'): void {
@@ -221,7 +221,7 @@ export class ProgramCopy {
     return this.pausedHere.has(machineId);
   }
 
-  /** A tab's Program copy switch (ADR-0014 §9): on pauses the machine's
+  /** A tab's Program copy switch: on pauses the machine's
    * program copies in this page (no write, no question; frames are told
    * paused), off gives back the mode underneath. It never changes the
    * mode, so it can restore only what the page holds: Off stays Off. */

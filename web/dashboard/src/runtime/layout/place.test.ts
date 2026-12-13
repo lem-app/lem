@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The panes placed from the tree (ADR-0015 §5.1): today's three layouts come
+// The panes placed from the tree: today's three layouts come
 // out as today's grids, and any tree's panes tile the grid without overlap.
 
 import { describe, expect, it } from 'vitest';

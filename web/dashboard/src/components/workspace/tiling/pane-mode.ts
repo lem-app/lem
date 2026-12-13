@@ -14,7 +14,7 @@
 // Public License for more details.
 
 /**
- * Pane mode in the tiling (ADR-0015 §6.4; the keys: runtime/pane-mode.ts).
+ * Pane mode in the tiling (the keys: runtime/pane-mode.ts).
  *
  * In: a terminal's focus_out, taken only from the frame that holds the keys
  * by the dashboard's give (focusOutTaken), at most 4 a second (FocusOutRate);
@@ -28,7 +28,7 @@
  *
  * Out: Enter gives the selected pane the keys; Escape, and any key with no
  * binding, give them back to where pane mode was entered from: the pane (if
- * still shown, §6.3 rule 5) or the dashboard's element; else they stay on
+ * still shown) or the dashboard's element; else they stay on
  * the Workspace. Either is the dashboard's own give (giveKeys: FrameHost
  * .focus), made at that key's release: until then the key and its repeats
  * stay the dashboard's, so a held Enter or letter cannot type into the pane
@@ -125,7 +125,7 @@ export function usePaneMode(env: PaneModeEnv): PaneMode | null {
     closeMenus();
     // The keys to the Workspace region, a D element. Pane mode only once
     // they are there: a frame still holding them (a move landing late) would
-    // get what is typed for pane mode (review of #335, S3-4).
+    // get what is typed for pane mode.
     takeKeys(e.box.current);
     if (!keysHome()) return;
     if ('pane' in origin) e.workspace.select(origin.pane);
@@ -152,7 +152,7 @@ export function usePaneMode(env: PaneModeEnv): PaneMode | null {
         return;
       }
       if ('pane' in to) {
-        // Only to a pane still shown (§6.3 rule 5); else the keys stay on
+        // Only to a pane still shown; else the keys stay on
         // the Workspace.
         if (!e.workspace.shownPanes().includes(to.pane)) return;
         const tab = e.slots.find((t) => t.id === to.pane);

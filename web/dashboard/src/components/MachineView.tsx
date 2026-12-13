@@ -14,7 +14,7 @@
 // Public License for more details.
 
 /**
- * A machine's page (/machines/:id; docs/design/dashboard-workspace.md §2):
+ * A machine's page (/machines/:id):
  * its alias (Rename, by the rename dialog) and state, its apps and
  * terminals as cards (each one's More
  * opens the resource dialog, where it is stopped or deleted), and, at the
@@ -63,8 +63,8 @@ const isTerminal = (r: InventoryItem): r is TerminalItem => r.ref.kind === 'term
 const isApp = (r: InventoryItem): r is AppItem => r.ref.kind === 'app';
 
 /**
- * Removing a machine is final (ADR-0002 §11): the question names it, and
- * says so. A live session suffices (ADR-0007 §3.3): containment stays one
+ * Removing a machine is final: the question names it, and
+ * says so. A live session suffices: containment stays one
  * click away.
  */
 function RemoveMachineDialog({
@@ -126,8 +126,7 @@ function RemoveMachineDialog({
  * The machine's engine is older than the latest release: how its owner
  * updates it (lib/engine-features.ts, engineUpdateWay: lem update, or for
  * an engine from before v0.1.4 the installer). Only an instruction: Lem
- * never updates an engine itself, and the control plane cannot ask one to
- * (ADR-0005 §8.5).
+ * never updates an engine itself, and the control plane cannot ask one to.
  */
 function EngineUpdate({
   alias,

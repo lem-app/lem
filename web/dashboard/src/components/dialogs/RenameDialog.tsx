@@ -14,8 +14,7 @@
 // Public License for more details.
 
 /**
- * Renaming a terminal, an app or a machine (docs/design/dashboard-workspace.md
- * §3): one field, prefilled with the name and selected, Save and Cancel.
+ * Renaming a terminal, an app or a machine: one field, prefilled with the name and selected, Save and Cancel.
  * Enter saves, Escape cancels; Save is disabled while the name is unchanged
  * or blank. A name another terminal (app) on the machine has, or another of
  * the user's machines, is refused here first, as a courtesy (lib/names.ts);

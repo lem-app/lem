@@ -20,7 +20,7 @@
  * apps: components/Collapsible.tsx), likewise; which machines'
  * programs may copy to this device's clipboard (program-copy.ts); and which
  * Workspace tabs are open in their own tab in this browser (elsewhere: the
- * pane keeps its place, unconnected, ADR-0014 §13); and which sign-ins this
+ * pane keeps its place, unconnected); and which sign-ins this
  * browser has listed (activity.ts).
  * Everything else about the workspace is the control plane's (GET and
  * PUT /v1/workspace, runtime/workspace-sync.ts), the same on every device.
@@ -124,7 +124,7 @@ export function pruneElsewhere(storage: Storage | null, userId: string, tabIds: 
 
 export const CURRENT_KEY = 'lem.workspace.current.v1.';
 
-/** This device's current workspace, per user (ADR-0015 §4.6: per device,
+/** This device's current workspace, per user (per device,
  * never synced): the workspace's ID. */
 export const currentKey = (userId: string): string => CURRENT_KEY + userId;
 
@@ -148,7 +148,7 @@ export function writeCurrent(storage: Storage | null, userId: string, id: string
 
 export const VIEW_KEY = 'lem.workspace.view.v1.';
 
-/** How this device draws the workspaces, per user (ADR-0015 step 3): the
+/** How this device draws the workspaces, per user: the
  * style and whether the sidebar is shown. Never synced. */
 export const viewKey = (userId: string): string => VIEW_KEY + userId;
 

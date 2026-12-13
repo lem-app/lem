@@ -15,7 +15,7 @@
 
 /**
  * SHA-256, synchronous (FIPS 180-4). WebCrypto's digest is asynchronous, and
- * normalise and the migration (ADR-0015 §4.4, §4.5) are pure, synchronous
+ * normalise and the migration are pure, synchronous
  * functions that derive workspace IDs with it. An ID only, never a secret.
  */
 

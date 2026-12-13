@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Sign-ups (docs/design/admin.md §3.7): the mode and the providers, then by
+// Sign-ups: the mode and the providers, then by
 // mode. Open: the newest users and the disabled ones, then refusals and
 // allowlist entries left from an allowlist, if any. Allowlist: the entries
 // (an email entry's address hidden until Show email, one audited read per

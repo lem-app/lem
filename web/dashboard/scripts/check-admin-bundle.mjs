@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The two bundles stay apart (ADR-0012 §4): the user dashboard (dist), which
+// The two bundles stay apart: the user dashboard (dist), which
 // every visitor loads, carries nothing of the admin dashboard, and the admin
 // bundle (dist-admin) exists and loads nothing from another origin. Run
 // after both builds, from web/dashboard:

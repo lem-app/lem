@@ -14,9 +14,9 @@
 // Public License for more details.
 
 /**
- * One way in, for every open (ADR-0014 §4.2), the shell's part:
+ * One way in, for every open, the shell's part:
  *
- *   start  a new key (§4.1), an open ID i (16 random bytes) and a secret o
+ *   start  a new key, an open ID i (16 random bytes) and a secret o
  *          (32), kept under i in lem-tab with the path the open started
  *          from; the binding b = base64url(SHA-256(o ‖ jkt)); then
  *          location.replace to the dashboard's /tab/<label>#i=…&b=…[&w=…].
@@ -26,7 +26,7 @@
  *          signature over the code's hash), then the key made current.
  *          No record for i: the code is burnt (sent alone) before anything
  *          else, so a code that reaches a window which did not start its
- *          open is dead at once (step 7).
+ *          open is dead at once.
  */
 
 import { ProblemError } from '@/api/client';
@@ -75,7 +75,7 @@ export async function land(
 ): Promise<Landed> {
   const rec = i === null ? null : await d.store.takePending(i, d.now);
   if (rec === null) {
-    // Step 7: burnt before anything is shown; the answer is not_found
+    // Burnt before anything is shown; the answer is not_found
     // whether or not the code existed.
     if (code !== null) await d.api.session({ code }).catch(() => {});
     return { state: 'no_record' };
@@ -87,7 +87,7 @@ export async function land(
       const r = await d.api.session({ code, o: rec.o, jwk: rec.jwk, sig });
       if (r.state !== 'live') return { state: 'refused' } as const;
       // Let go at LOCK_HOLD_MS: another window's later exchange may have
-      // made its key current since, which this one must not overwrite (N1).
+      // made its key current since, which this one must not overwrite.
       if (!held()) throw new LockHeldTooLong();
       // The exchange succeeded: this open's key is the origin's current one.
       await d.store.setCurrent({ key: rec.key, jkt: rec.jkt, since: d.now });

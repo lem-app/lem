@@ -14,8 +14,8 @@
 // Public License for more details.
 
 /**
- * Sign-out (ADR-0003 §9.4), with two durable markers that are never
- * confused (reviews 1 and 2):
+ * Sign-out, with two durable markers that are never
+ * confused:
  *
  *   logout pending  written first, bound to the session it was written for
  *                   (`session_id` from /v1/me, never the cookie). Removed on
@@ -276,7 +276,7 @@ export async function clearPending(
   );
   const one = async (e: OriginEntry) => {
     // Still pending right now? Its user may have opened it again since
-    // this pass began (review signout-clear-1, S1): it is theirs then.
+    // this pass began: it is theirs then.
     if (!pendingClears(deps.storage).some((p) => same(p, e))) return;
     let ok = false;
     try {
@@ -307,8 +307,7 @@ export async function clearPending(
 /** The background clear a load runs. Another user's entries are cleared
  * whatever the frames: every signed-in tab of this profile is this user's
  * (one cookie), so no tab can be framing them. This user's, and every entry
- * on a signed-out load, only while no tab holds frames (review
- * signout-clear-2, S2). */
+ * on a signed-out load, only while no tab holds frames. */
 export async function clearOnLoad(
   deps: Pick<SignOutDeps, 'storage' | 'clearOrigin' | 'now'>,
   userId: string | null,
@@ -348,7 +347,7 @@ export interface ClearingLoop {
  * build, an app frame removed while its
  * `indexedDB.open` was in flight left a connection that blocked deletion
  * until that tab was closed (a reload did not free it) or, at some point,
- * collected (ADR-0003 §9.4). `onPending` gets the number still pending after
+ * collected. `onPending` gets the number still pending after
  * each pass.
  */
 export function keepClearing(
@@ -402,7 +401,7 @@ export function keepClearing(
   };
 }
 
-/** Clears recorded origins that `which` selects (another user's, O-16), CLEAR_PARALLEL at a time. */
+/** Clears recorded origins that `which` selects (another user's), CLEAR_PARALLEL at a time. */
 export async function clearRecorded(
   deps: Pick<SignOutDeps, 'storage' | 'clearOrigin'>,
   which: (e: OriginEntry) => boolean,
@@ -452,7 +451,7 @@ export async function resumeSignOut(deps: SignOutDeps): Promise<Resumed> {
 
 /** The logout request: with keepalive, under the Origin check, bound to the
  * session it is for, so the CP ends nothing if the cookie it leaves with
- * names a newer one (ADR-0003 §9.4). */
+ * names a newer one. */
 export async function sendLogout(session: string | null): Promise<number | null> {
   try {
     const r = await fetch(

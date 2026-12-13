@@ -19,8 +19,8 @@
  * The bounce between the dashboard and a tab's t host (the shell to
  * /tab/<label>, the dashboard to the land or start page) switches
  * browsing context groups (COOP). WebKit sometimes never commits such a
- * navigation and reports nothing (WebKit bug 327297; ADR-0014's
- * implementation notes): the server answers, the old page stays with its
+ * navigation and reports nothing (WebKit bug
+ * 327297): the server answers, the old page stays with its
  * timers running, and it says "Opening in its own tab…" for good. A new
  * location.replace from that page loads. So the same address is asked for
  * again at REPLACE_AT_MS after the first, while this page is still where

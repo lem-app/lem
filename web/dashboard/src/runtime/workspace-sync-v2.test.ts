@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The workspace kept as version 2 (ADR-0015 §4.5, §4.6):
+// The workspace kept as version 2:
 // a stored version 1 migrated and written, today's view unchanged on the
 // model, two devices agreeing, the conflict path, the deferred take, the
 // refused write and its banner, and a stored document treated as untrusted:
@@ -265,7 +265,7 @@ describe('a stored version 1', () => {
   });
 });
 
-describe('the conflict path (§4.6)', () => {
+describe('the conflict path', () => {
   it('another device wrote since: its change and this page’s both stand, written over its revision', async () => {
     const { api, puts, s, elsewhere } = cp({ revision: 1, state: V1DOC });
     const { ws, sync } = device(api);
@@ -339,7 +339,7 @@ describe('the conflict path (§4.6)', () => {
   });
 });
 
-describe('the refused write (§4.6)', () => {
+describe('the refused write', () => {
   it('refused as it stands: the banner, not sent again; Try again sends it; Use the saved layout drops it', async () => {
     const start = normalise(layoutOf(L(1))).layout;
     const { api, puts, s } = cp({ revision: 1, state: encode(start) });
@@ -430,7 +430,7 @@ describe('the refused write (§4.6)', () => {
   });
 });
 
-describe('a stored document is untrusted (§4.4)', () => {
+describe('a stored document is untrusted', () => {
   it('[secure] every shared vector read: normalised before it is shown, written back only as the control plane takes it', async () => {
     for (const v of vectors()) {
       const { api, puts, s } = cp({ revision: 1, state: v.state });
@@ -516,7 +516,7 @@ describe('a stored document is untrusted (§4.4)', () => {
   });
 });
 
-describe('the tiling’s edits on the model (step 3)', () => {
+describe('the tiling’s edits on the model', () => {
   const app = (id: string): AppItem => ({
     ref: { kind: 'app', id },
     label: id,
@@ -533,7 +533,7 @@ describe('the tiling’s edits on the model (step 3)', () => {
     sync.start();
     await tick();
     const first = ws.currentWorkspace;
-    // No empty pane here: a new workspace after this one, made current (§4.7).
+    // No empty pane here: a new workspace after this one, made current.
     const opened = await ws.open(M, 'alpha', app('app_01JDX5Q0Z8K3M4N5P6R7S8T9VW'));
     await tick(DEBOUNCE_MS);
     expect(ws.currentWorkspace).not.toBe(first);

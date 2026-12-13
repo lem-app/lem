@@ -14,9 +14,9 @@
 // Public License for more details.
 
 /**
- * What the dashboard needs to know about the deployment (ADR-0003 §8.4):
+ * What the dashboard needs to know about the deployment:
  * cp_origin is this page's own origin; the origin suffix, its port, the
- * runtime build and the sign-in choices (ADR-0007 §3.1) are spliced into
+ * runtime build and the sign-in choices are spliced into
  * index.html by the control plane. Nothing is derived from a hostname's
  * first dot.
  */

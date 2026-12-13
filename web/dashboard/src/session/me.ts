@@ -16,7 +16,7 @@
 import type { MeResponse } from '@/api/types';
 
 /**
- * The labels (ADR-0003 §3) and the host proof (ADR-0002 §9) are computed
+ * The labels and the host proof are computed
  * over cp_origin, which the dashboard takes from its own location. The
  * control plane says which origin it is; a dashboard served from any other
  * origin refuses to start rather than compute labels the frames will refuse.

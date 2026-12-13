@@ -75,7 +75,7 @@ describe('StillLoading', () => {
     expect(screen.queryByTestId('still-loading')).toBeNull();
   });
 
-  // A frame that said failed, at once: web/tests-runtime's first-load.spec.ts (FL-02).
+  // A frame that said failed, at once: web/tests-runtime's first-load.spec.ts.
 
   it('not while connecting, and the wait starts again from open', () => {
     const f = fakeConn({ status: 'connecting' });

@@ -14,7 +14,7 @@
 // Public License for more details.
 
 /**
- * Who is connected to shared terminals (sharing-api.md §6), for every open
+ * Who is connected to shared terminals, for every open
  * workspace tab of one: the owner's (GET /v1/machines/{id}/presence, one
  * read for all of that machine's terminals) and a guest's
  * (GET /v1/shared/{id}/presence).

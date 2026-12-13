@@ -16,11 +16,10 @@
 // @vitest-environment node
 
 /**
- * The shell's course past its frame's mount (ADR-0014 §3.3, §8), and the
- * PR #252 review's findings on it: S2-2 (a 404 that is not unknown_key
- * ends nothing), S3-2 (no unbounded wait under the lock), S3-3 (a bfcache
- * restore keeps the frame), S3-7 (no clear for a kind never known), S3-8
- * (the pageshow re-check; no frame once ended).
+ * The shell's course past its frame's mount: a 404 that is not unknown_key
+ * ends nothing, no unbounded wait under the lock, a bfcache restore keeps
+ * the frame, no clear for a kind never known, the pageshow re-check and no
+ * frame once ended.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -167,7 +166,7 @@ beforeEach(() => {
   });
 });
 
-describe('Add to Home Screen (§13)', () => {
+describe('Add to Home Screen', () => {
   it('names the icon after the resource once the shell knows it, as the title starts', async () => {
     const meta = { content: 'Lem', setAttribute: vi.fn((_: string, v: string) => (meta.content = v)) };
     const doc = {
@@ -194,7 +193,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("a 404 that is not the token route's unknown_key ends nothing (§8, S2-2)", () => {
+describe("a 404 that is not the token route's unknown_key ends nothing", () => {
   it('[secure] a 404 from the nonce route clears nothing, keeps the key, and recovers by itself', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const w = await world();
@@ -278,7 +277,7 @@ describe("a 404 that is not the token route's unknown_key ends nothing (§8, S2-
     await vi.waitFor(() => expect(shell.screen.s).toBe('live'));
   });
 
-  it('Open again stops the retries: the leaving page asks nothing more (S3-B)', async () => {
+  it('Open again stops the retries: the leaving page asks nothing more', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const w = await world();
     await opened(w);
@@ -338,7 +337,7 @@ describe("a 404 that is not the token route's unknown_key ends nothing (§8, S2-
   });
 });
 
-describe('no unbounded wait under the lock (S3-2)', () => {
+describe('no unbounded wait under the lock', () => {
   it('[secure] a request that never answers is cut at TAB_FETCH_MS', async () => {
     vi.useFakeTimers();
     let signal: AbortSignal | null | undefined;
@@ -366,7 +365,7 @@ describe('no unbounded wait under the lock (S3-2)', () => {
     expect(locks.held).toEqual([]);
   });
 
-  it('[secure] an exchange let go at LOCK_HOLD_MS does not make its key current (N1)', async () => {
+  it('[secure] an exchange let go at LOCK_HOLD_MS does not make its key current', async () => {
     const w = await world();
     await opened(w);
     const before = await w.store.current();
@@ -422,7 +421,7 @@ describe('no unbounded wait under the lock (S3-2)', () => {
   });
 });
 
-describe('its terminal and the keys (ADR-0015 §6.6)', () => {
+describe('its terminal and the keys', () => {
   it('[secure] taking the keys, the frame is armed again only while the page names it and no cover is up', async () => {
     const w = await world();
     await opened(w);
@@ -452,7 +451,7 @@ describe('its terminal and the keys (ADR-0015 §6.6)', () => {
     expect(rearm).toHaveBeenCalledTimes(3);
   });
 
-  it('a page the bfcache gives back is armed again once its check is good, if it names the frame: the word refused under the cover is not sent again (review of f30f65a9, R3-S3-1)', async () => {
+  it('a page the bfcache gives back is armed again once its check is good, if it names the frame: the word refused under the cover is not sent again', async () => {
     const w = await world();
     await opened(w);
     const { shell, frameHost } = shellOf(w);
@@ -478,7 +477,7 @@ describe('its terminal and the keys (ADR-0015 §6.6)', () => {
   });
 });
 
-describe('a page the bfcache gives back (§8, S3-3, S3-8)', () => {
+describe('a page the bfcache gives back', () => {
   it('[secure] asks again with its frame and connection kept: no second connection, no init again', async () => {
     const w = await world();
     await opened(w);
@@ -500,7 +499,7 @@ describe('a page the bfcache gives back (§8, S3-3, S3-8)', () => {
     expect(frameHost).toHaveBeenCalledTimes(1);
   });
 
-  it('two restores within one check leave the page uncovered (N2)', async () => {
+  it('two restores within one check leave the page uncovered', async () => {
     const w = await world();
     await opened(w);
     const { shell } = shellOf(w);
@@ -528,7 +527,7 @@ describe('a page the bfcache gives back (§8, S3-3, S3-8)', () => {
   });
 });
 
-describe("an end's clear needs the kind (§8, S3-7)", () => {
+describe("an end's clear needs the kind", () => {
   it('[secure] an end before the kind is known clears nothing and leaves no mark', async () => {
     const w = await world();
     await opened(w);
@@ -553,7 +552,7 @@ describe("an end's clear needs the kind (§8, S3-7)", () => {
     await vi.waitFor(() => expect(clear).toHaveBeenCalled());
   });
 
-  it('[secure] a kind that disagrees with the host is not stored (N4)', async () => {
+  it('[secure] a kind that disagrees with the host is not stored', async () => {
     const w = await world();
     await opened(w);
     // An app's host whose answer names a terminal: refused as a mismatch.
@@ -565,7 +564,7 @@ describe("an end's clear needs the kind (§8, S3-7)", () => {
   });
 });
 
-describe('no frame once the session ended (§8, S3-8)', () => {
+describe('no frame once the session ended', () => {
   it('[secure] an end while the resource is read mounts no frame', async () => {
     const w = await world();
     await opened(w);

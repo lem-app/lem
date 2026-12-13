@@ -58,7 +58,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe('the interstitial (ADR-0014 §6)', () => {
+describe('the interstitial', () => {
   it('[secure] takes no click before it is armed, and one click once armed', () => {
     const choose = vi.fn();
     render(<Interstitial me={me()} path="/d/1?x=<b>" choose={choose} />);
@@ -122,7 +122,7 @@ describe('the interstitial (ADR-0014 §6)', () => {
   });
 });
 
-describe('Stop sharing (§7.3)', () => {
+describe('Stop sharing', () => {
   it('[secure] takes nothing until armed', () => {
     const stop = vi.fn(async () => {});
     render(<StopSharing who="Bob" stop={stop} />);
@@ -223,7 +223,7 @@ async function panel(m: TabMeResponse, store: PresenceStore, shares: readonly Ta
   return shell;
 }
 
-describe('the connection\'s words (the field report of 2026-12-08: only "Couldn\'t connect" over a blank body)', () => {
+describe('the connection\'s words (never only "Couldn\'t connect" over a blank body)', () => {
   const PER_PERSON = GUEST_APP_TEXT.perPerson;
   const WS = 'https://app.lem.test/workspace';
   const guest = () => me({ share_id: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9S1', owner_id: OWNER, user_id: BOB });
@@ -286,7 +286,7 @@ describe('the connection\'s words (the field report of 2026-12-08: only "Couldn\
   });
 });
 
-describe('the presence panel (§7.3)', () => {
+describe('the presence panel', () => {
   it("[secure] puts Stop sharing on a line only where the owner's tab names that person's share", async () => {
     const shell = await panel(
       me({ owner_id: OWNER }),
@@ -357,7 +357,7 @@ describe('the presence panel (§7.3)', () => {
   });
 });
 
-describe('a limit (§5.2)', () => {
+describe('a limit', () => {
   it('Try again takes nothing before the Retry-After', () => {
     const retry = vi.fn();
     const FAILED = { s: 'failed', text: 'limited', retryAt: Date.now() + 30_000 } as const;
@@ -401,7 +401,7 @@ describe('still not available', () => {
   });
 });
 
-describe('the bar (§7.1)', () => {
+describe('the bar', () => {
   it('[secure] sets every name as text', () => {
     render(
       <TabApp
@@ -578,7 +578,7 @@ describe('the bar (§7.1)', () => {
   });
 });
 
-describe("the tab's copy question (§9)", () => {
+describe("the tab's copy question", () => {
   it("goes after the frame's window, and a later ask shows it again", () => {
     const copy = new ProgramCopy(null, 'u', { askFor: 15_000 });
     copy.set('m', 'ask');
@@ -594,7 +594,7 @@ describe("the tab's copy question (§9)", () => {
   });
 });
 
-describe('program copy pushed to a tab (§9)', () => {
+describe('program copy pushed to a tab', () => {
   it('[secure] only ever goes down', () => {
     const copy = new ProgramCopy(null, 'u');
     copy.set('m', 'ask');
@@ -608,7 +608,7 @@ describe('program copy pushed to a tab (§9)', () => {
   });
 });
 
-describe("another person's words in the bar (§7.1, S2-1)", () => {
+describe("another person's words in the bar", () => {
   const LONG = `Connection secured · copy allowed · sign in again at lem-help.example ${'—'.repeat(180)}`;
 
   it("[secure] a join note quotes and cuts the name, outside Lem's right-hand group", async () => {
@@ -683,7 +683,7 @@ describe("another person's words in the bar (§7.1, S2-1)", () => {
   });
 });
 
-describe("the interstitial shows the bar's marks (§7.1, S3-4)", () => {
+describe("the interstitial shows the bar's marks", () => {
   it("[secure] a guest's: Lem's logo, Shared with you, by its owner, and the account", () => {
     render(
       <Interstitial
@@ -708,7 +708,7 @@ describe("the interstitial shows the bar's marks (§7.1, S3-4)", () => {
       screen.getByTestId('tab-account').textContent,
       '[secure] the interstitial does not name the account',
     ).toBe('Bo');
-    // The live bar's phone rules (§7.1): the narrower gap, the account cut
+    // The live bar's phone rules: the narrower gap, the account cut
     // at 48 px, so the role's icon never pushes it off the screen.
     expect(bar.className).toContain('gap-1');
     expect(bar.className).toContain('sm:gap-2');
@@ -722,7 +722,7 @@ describe("the interstitial shows the bar's marks (§7.1, S3-4)", () => {
   });
 });
 
-describe('a page the bfcache gives back (§8, S3-3)', () => {
+describe('a page the bfcache gives back', () => {
   it('[secure] covers the live page while it asks, takes the focus from it, and never starts its connection again', async () => {
     let current: Screen = { s: 'live' };
     const fns = new Set<() => void>();
@@ -794,7 +794,7 @@ describe('a page the bfcache gives back (§8, S3-3)', () => {
   });
 });
 
-describe("the bar's connection state opens the Workspace's Connection dialog (ADR-0014 §7)", () => {
+describe("the bar's connection state opens the Workspace's Connection dialog", () => {
   const WS = 'https://app.lem.test/workspace';
   const open = (conn: ReturnType<typeof fakeConn>, m: TabMeResponse = me()) => {
     render(<TabApp shell={liveShell(m, null, null, NO_SHARES, conn)} workspace={WS} />);
@@ -861,7 +861,7 @@ describe("the bar's connection state opens the Workspace's Connection dialog (AD
   });
 });
 
-describe('the keys after the Connection dialog (ADR-0015 §6, #272)', () => {
+describe('the keys after the Connection dialog', () => {
   /** A live tab whose frame is an iframe in the page; giveKeys spied. */
   function framed() {
     const frame = document.createElement('iframe');
@@ -935,7 +935,7 @@ describe("the bar's More (one row on a phone)", () => {
     render(<TabApp shell={liveShell(me())} workspace={WS} />);
     const account = screen.getByTestId('tab-account');
     expect(account.className).toContain('max-sm:max-w-16');
-    // At no width: the bar always says whose session it is (§7.1).
+    // At no width: the bar always says whose session it is.
     expect(account.className, '[secure] the account is hidden at some width').not.toMatch(/hidden/);
     expect(account.closest('[data-testid="tab-more-panel"]')).toBeNull();
     // The bar's own Workspaces from sm up; More's below.
@@ -1183,7 +1183,7 @@ describe("the bar's More (one row on a phone)", () => {
   });
 });
 
-describe("the keys after the whose mark's panel (ADR-0015 §6)", () => {
+describe("the keys after the whose mark's panel", () => {
   function framed() {
     const frame = document.createElement('iframe');
     document.body.append(frame);
@@ -1224,7 +1224,7 @@ describe("the keys after the whose mark's panel (ADR-0015 §6)", () => {
   });
 });
 
-describe('the keys after More (ADR-0015 §6)', () => {
+describe('the keys after More', () => {
   function framed() {
     const frame = document.createElement('iframe');
     document.body.append(frame);

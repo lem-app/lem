@@ -143,7 +143,7 @@ describe('Share dialog: inviting', () => {
     expect(life.selectedOptions[0]?.textContent).toBe('7 days');
     expect(d.textContent).toContain('If no one accepts, the invitation expires after 7 days.');
     // By email (the default): access starts at acceptance, and the sign-in
-    // comes before the invitation is sent (ADR-0010 §18).
+    // comes before the invitation is sent.
     expect(d.textContent).toContain('Starts when they accept.');
     expect(d.textContent).toContain("You'll confirm it's you before it's sent.");
     expect(d.textContent).not.toContain("You'll confirm it's you again");
@@ -346,7 +346,7 @@ describe('Share dialog: inviting', () => {
     expect(location.search).toBe('');
     expect(d.textContent).toContain('You signed in again.');
     // By email there is no later confirm: this warning is the last word
-    // before access (ADR-0010 §18).
+    // before access.
     expect(d.textContent).toContain("They'll be able to run any command as you on laptop");
     expect(d.textContent).toContain('They get access as soon as they accept, and it ends 8 hours later.');
     fireEvent.click(within(d).getByRole('button', { name: 'Create invitation' }));
@@ -724,7 +724,7 @@ describe('Confirm: giving access to the account that accepted', () => {
     const offline = fakeApi({ confirmShare: vi.fn(async () => Promise.reject(refused(503, 'unavailable'))) });
     d = await confirmDialog(offline);
     fireEvent.click(within(d).getByRole('button', { name: 'Give access' }));
-    // Safe to retry with the same body (sharing-api.md §3).
+    // Safe to retry with the same body.
     expect(await within(d).findByText("Couldn't finish. Try again.")).toBeTruthy();
     expect((within(d).getByRole('button', { name: 'Try again' }) as HTMLButtonElement).disabled).toBe(false);
     cleanup();
@@ -1646,7 +1646,7 @@ describe("a guest's sign-in step", () => {
   });
 });
 
-describe('security review: return paths never act by themselves (P1)', () => {
+describe('return paths never act by themselves', () => {
   const active = shareN(3, {
     state: 'active',
     owner_name: 'Alice',
@@ -1763,7 +1763,7 @@ describe('security review: return paths never act by themselves (P1)', () => {
   });
 });
 
-describe("security review: a guest's tab is marked by Lem, not by the owner's words (P2)", () => {
+describe("a guest's tab is marked by Lem, not by the owner's words", () => {
   const guestTab = {
     id: 'tab-1',
     seq: 1,
@@ -1910,8 +1910,8 @@ describe("security review: a guest's tab is marked by Lem, not by the owner's wo
   });
 });
 
-describe('security review: smaller fixes (L2, L3, P3)', () => {
-  it('[secure] L2: an account whose age is not given counts as risky for Can type', async () => {
+describe('account age, names in notes and reports of link invitations', () => {
+  it('[secure] an account whose age is not given counts as risky for Can type', async () => {
     const unknownAge = share({
       state: 'accepted',
       role: 'terminal.typist',
@@ -1931,7 +1931,7 @@ describe('security review: smaller fixes (L2, L3, P3)', () => {
     expect(within(d).getByRole('button', { name: 'Decline' }).className).toContain('bg-primary');
   });
 
-  it('[secure] L3: names in notes are quoted and cut to 48 characters', async () => {
+  it('[secure] names in notes are quoted and cut to 48 characters', async () => {
     const long = `${'M'.repeat(60)}`;
     const seen: PresenceResponse[] = [
       { online: true, attached_by: [] },
@@ -1971,7 +1971,7 @@ describe('security review: smaller fixes (L2, L3, P3)', () => {
     expect(region.textContent).not.toContain('M'.repeat(48));
   }, 10_000);
 
-  it('[secure] P3: a link invitation the API will not take a report for: said plainly, and still declined', async () => {
+  it('[secure] a link invitation the API will not take a report for: said plainly, and still declined', async () => {
     sessionStorage.setItem('lem-invitation', TOKEN);
     const invite = share({ owner_name: 'Alice Martin', role: 'terminal.typist' });
     const api = fakeApi({
@@ -1991,7 +1991,7 @@ describe('security review: smaller fixes (L2, L3, P3)', () => {
     ).toBeTruthy();
   });
 
-  it('P3: with the contact the API gave, as a link', async () => {
+  it('a report turned away gives the contact the API gave, as a link', async () => {
     sessionStorage.setItem('lem-invitation', TOKEN);
     const invite = share({ owner_name: 'Alice Martin' });
     const api = fakeApi({
@@ -2008,7 +2008,7 @@ describe('security review: smaller fixes (L2, L3, P3)', () => {
     expect(d.textContent).toContain("Couldn't file the report. Write to abuse@lem.example instead.");
   });
 
-  it('P3: the report from the invitation page carries its link', async () => {
+  it('the report from the invitation page carries its link', async () => {
     sessionStorage.setItem('lem-invitation', TOKEN);
     const api = fakeApi({ lookupInvitation: vi.fn(async () => share()) });
     await render(<InvitationPage />, api);

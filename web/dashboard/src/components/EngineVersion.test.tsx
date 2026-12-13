@@ -15,7 +15,7 @@
 
 /** A machine's engine version, "Update available", the instruction on the
  * machine's page and the touch-scrollback hint in a terminal's dialog
- * (ADR-0005 implementation notes, T). Display only. */
+ * Display only. */
 
 import { cleanup, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';

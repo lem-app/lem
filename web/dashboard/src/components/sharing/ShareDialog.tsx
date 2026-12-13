@@ -14,18 +14,17 @@
 // Public License for more details.
 
 /**
- * Share a terminal or an app (docs/design/sharing.md §3.1-§3.3; ADR-0013
- * §11). Once it has anyone, the people and invitations come first, and the
+ * Share a terminal or an app. Once it has anyone, the people and invitations come first, and the
  * form waits behind Add people. The form: invite by email (the default) or
  * create a link, each said plainly; for a terminal "Can view" or "Can
  * type", each in one line, for an app "Can use" alone, with what that hands
  * over always shown above Invite (AppShareNotice); how long access lasts.
  * An engine too old to share is said before anything is made. "Can type"
- * first says what it hands over (§3.2). "Can type", and any invitation by
+ * first says what it hands over. "Can type", and any invitation by
  * email, needs a recent sign-in: the form is kept in this tab (never the
  * URL) across it, and comes back filled in. The link is shown once, to copy
  * or share; the owner sends it. An invitation by email gives access as soon
- * as its invitee accepts it (ADR-0010 §18), so the sign-in to make it is
+ * as its invitee accepts it, so the sign-in to make it is
  * the owner's yes; one by link waits for the confirm step, which ends with
  * what was given.
  *
@@ -662,7 +661,7 @@ function ShareForm({
         </p>
       )}
       {app !== null ? (
-        // One role for an app (ADR-0013 §4): said, not offered.
+        // One role for an app: said, not offered.
         <div className="flex flex-col gap-2" role="group" aria-labelledby={`${ids}-access`}>
           <p
             id={`${ids}-access`}
@@ -732,7 +731,7 @@ function ShareForm({
 }
 
 /**
- * ADR-0013 §4, §11: what sharing an app hands over, always shown above
+ * What sharing an app hands over, always shown above
  * Invite, never behind a click. The app sees a guest's visits as the
  * owner's, from the machine itself; Lem bounds where they go, not what the
  * app does with them. The pause when what serves the port changes (the
@@ -740,9 +739,9 @@ function ShareForm({
  * restart with other flags pauses too) is said with its limit: the engine
  * pins the program only for an app of its own user, so another user's app,
  * or one in a container, has no such check. The inventory does not say
- * which an app is, so this one line stands for §11's three; ADR-0013's
- * "Served by the user root on nas, not by you." (SA-16's other-UID part)
- * is not shown, and not tested, until the inventory reports the pin.
+ * which an app is, so this one line stands for all three cases; the
+ * line naming another user's program ("Served by the user root on nas, not
+ * by you.") is not shown, and not tested, until the inventory reports the pin.
  */
 export function AppShareNotice({
   label,
@@ -789,7 +788,7 @@ export function AppShareNotice({
   );
 }
 
-/** §3.2: what "Can type" hands over, before the invitation exists. */
+/** What "Can type" hands over, before the invitation exists. */
 function TypeWarning({
   who,
   label,
@@ -843,7 +842,7 @@ function TypeWarning({
   );
 }
 
-/** §3.3: the link, once, to copy or hand to the phone's share sheet. */
+/** The link, once, to copy or hand to the phone's share sheet. */
 function Created({
   step,
   onAnother,

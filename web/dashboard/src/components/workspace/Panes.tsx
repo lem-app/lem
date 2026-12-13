@@ -110,7 +110,7 @@ export function usePaneMenu(tab: Tab): {
   // A terminal shared with the user is someone else's: nothing here renames,
   // inspects, shares or adds to it.
   const guest = tab.guest !== undefined;
-  // Stop sharing, one click from the tab (ADR-0010 §2.6): no confirmation,
+  // Stop sharing, one click from the tab: no confirmation,
   // no undo; a note says it is done.
   const stops: MenuItem[] = shares.map((sh) => ({
     label: shares.length === 1 ? 'Stop sharing' : `Stop sharing with ${granteeName(sh)}`,
@@ -122,7 +122,7 @@ export function usePaneMenu(tab: Tab): {
   const tooOld = newerEngineNeeded(app ? 'appSharing' : 'sharing', engine) !== null;
   // Apps only where the deployment shares them (me.app_sharing).
   const shareable = app ? appsOn : sharing && tab.ref.kind === 'terminal';
-  // In its own tab, for the owner and a guest alike (ADR-0014 §13), a
+  // In its own tab, for the owner and a guest alike, a
   // button of the head (not in More): once the tab is opened this pane
   // keeps its place and lets go of its connection (elsewhere), and stays
   // connected when it is not. Open in its own tab, it is Use here. Only
@@ -300,7 +300,7 @@ function Waiting({
   );
 }
 
-/** What brings a pane open in its own tab back (ADR-0014 §13). */
+/** What brings a pane open in its own tab back. */
 export const USE_HERE = 'Use here';
 
 /** A pane whose tab is open in its own tab: its state, and Use here. */
@@ -366,7 +366,7 @@ export function PaneState({ tab, place = '', area }: { tab: Tab; place?: string;
       <ViewEnded tab={tab} at={at} area={area} end={s.viewEnd} revoked={s.revoked === true} conn={tab.conn} />
     );
   // A share's pane whose share ended before it connected (synced from
-  // another device): Access ended, never removed by itself (ADR-0015 §8.2).
+  // another device): Access ended, never removed by itself.
   if (tab.guest !== undefined && (tab.ref.kind === 'app' || tab.idle === 'ended' || tab.idle === 'pending'))
     return <AppGuestState tab={tab} at={at} area={area} />;
   const signIn = s.reauth === true && tab.guest !== undefined;
@@ -437,7 +437,7 @@ export function PaneState({ tab, place = '', area }: { tab: Tab; place?: string;
 }
 
 /**
- * Over an app shared with the user that is not connected (ADR-0013 §11):
+ * Over an app shared with the user that is not connected:
  * the share over (why, from Shared with me, and Close tab, never Try
  * again), its machine offline (it connects once back), else what the
  * connection said (no longer shared, limit reached, …) and Try again.
@@ -571,7 +571,7 @@ export interface TiledSlot {
   style: CSSProperties;
   /** Compact: edge to edge, no border. */
   edge: boolean;
-  /** Someone else's (a share): the sky border (§8.1). */
+  /** Someone else's (a share): the sky border. */
   share: boolean;
   /** The pane with the keys, among others shown: the ink border. */
   active: boolean;
@@ -622,7 +622,7 @@ export function FrameSlot({
   const t = tiled;
   // A menu open, or just closed (ui/menu.tsx): it may lie or have lain over
   // this frame, so neither a click on an item, the press that closes it,
-  // nor a double click's second is the frame's (§5.2), in either view.
+  // nor a double click's second is the frame's, in either view.
   const menuShield = useMenuShield();
   return (
     <div
@@ -639,7 +639,7 @@ export function FrameSlot({
           !t.edge &&
           (t.active ? 'border-secondary-foreground' : t.share ? 'border-sky-500' : 'border-border'),
         // While anything is dragged and until the settle, no frame takes the
-        // pointer (§5.2, M-5): the third part of the cover.
+        // pointer: the third part of the cover.
         t?.off === true && 'pointer-events-none',
         menuShield && 'pointer-events-none',
         place,
@@ -654,8 +654,8 @@ export function FrameSlot({
       {/* Before the frame: Tab from one frame to the next passes through
           the dashboard here (the user's own act), never straight across. */}
       {tab.idle === null && <TypeIn tab={tab} onGive={onGive} />}
-      {/* Covered, the frame takes no pointer (ADR-0015 M-5: a cover alone
-          does not stop one on Chromium), and is out of the accessibility
+      {/* Covered, the frame takes no pointer (a cover alone does
+          not stop one on Chromium), and is out of the accessibility
           tree: a screen reader's activation in it would be the frame taking
           the keys, a strike. Its Type in (above) is the way in. */}
       <div

@@ -14,14 +14,14 @@
 // Public License for more details.
 
 /**
- * The tiling's geometry (ADR-0015 §5.1, §5.2), in CSS pixels: every pane's
+ * The tiling's geometry, in CSS pixels: every pane's
  * rectangle from its workspace's tree, the dividers between them, the weights
- * a divider's drag or keys give, where a drop lands, the fit rule (§4.7) and a
+ * a divider's drag or keys give, where a drop lands, the fit rule and a
  * pane's neighbours. Pure: the view (components/workspace/Tiling.tsx) places
  * D's own elements and the frames' slots from it, and never moves a slot in
  * the DOM.
  *
- * A divider has two widths: its visible gap, and its hit area (§5.2: 8 px on a
+ * A divider has two widths: its visible gap, and its hit area (8 px on a
  * fine pointer, 24 px on a coarse one). Where the hit area is wider than the
  * gap it reaches over the neighbouring panes' bodies, so each body keeps that
  * much padding of D's own on that side (pad): the frame inside starts past it,
@@ -237,7 +237,7 @@ export function dragWeights(d: Pair & Pick<Divider, 'total'>, delta: number): nu
   return trade(d, sa + sb, sa + delta, a);
 }
 
-/** A keyboard step (§5.4: 5 % per press; Home and End to the ends), kept at
+/** A keyboard step (5 % per press; Home and End to the ends), kept at
  * the least lengths as a drag is. */
 export function keyWeights(d: Pair, key: 'back' | 'forward' | 'home' | 'end'): number[] {
   const a = d.weights[d.index] ?? 0;
@@ -265,7 +265,7 @@ export function withWeights(n: TreeNode, path: readonly number[], weights: reado
 
 export type Zone = Side | 'centre';
 
-/** Where in a pane a drop at (x, y) lands (§5.2): the outer quarter of a
+/** Where in a pane a drop at (x, y) lands: the outer quarter of a
  * side splits it there, the rest swaps (or fills the empty pane). */
 export function zoneAt(r: Rect, x: number, y: number): Zone {
   const fx = r.w > 0 ? (x - r.x) / r.w : 0.5;
@@ -282,7 +282,7 @@ export function zoneAt(r: Rect, x: number, y: number): Zone {
 }
 
 /** The band (px) along a workspace's outer edges where a drop spans that
- * whole edge (§5.2, amended at step 3). */
+ * whole edge. */
 export const EDGE_BAND = 22;
 
 /** The workspace edge a drop at (x, y) in `box` is on, or null. */
@@ -330,7 +330,7 @@ export function edgeLanding(box: Rect, side: Side): Rect {
   }
 }
 
-/** The fit rule's least pane, header included (§4.7). */
+/** The fit rule's least pane, header included. */
 export const FIT = { w: 280, h: 160 } as const;
 
 /** Whether `box` can give every pane of `root` FIT at least (tile, given FIT,
@@ -364,7 +364,7 @@ export function placed(
 }
 
 /**
- * The leaf next to `key` on `side` (Move left, right, up, down; §5.4), in
+ * The leaf next to `key` on `side` (Move left, right, up, down), in
  * the unit square: of the leaves across that side's edge, the one sharing the
  * most of it. Null where `key` is on the workspace's own edge.
  */

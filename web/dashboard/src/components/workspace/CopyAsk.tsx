@@ -17,8 +17,8 @@
  * The program-copy question over a terminal pane (runtime/program-copy.ts):
  * the dashboard's own element, over the frame's top edge, so no frame can
  * draw, click or answer it. Allow hands the frame the keys first, so the
- * copy that asked can go on. A tab shell asks the same question in its bar
- * (ADR-0014 §9), with its own words: there Allow holds for that tab only.
+ * copy that asked can go on. A tab shell asks the same question in its bar,
+ * with its own words: there Allow holds for that tab only.
  *
  * A program can still time a lure: "double-click here", or "keep clicking
  * here", drawn where Allow will appear, a click (input) making it ask, a

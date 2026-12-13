@@ -14,7 +14,7 @@
 // Public License for more details.
 
 /**
- * ADR-0003 §9.4 bookkeeping: every app origin this profile framed, as
+ * Sign-out bookkeeping: every app origin this profile framed, as
  * {user_id, core}, in the dashboard's own localStorage. Sign-out clears each
  * one; a load for another user clears the other users' entries first.
  * Terminal origins store nothing and are not recorded.

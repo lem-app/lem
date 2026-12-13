@@ -377,7 +377,7 @@ describe('Safari’s line over an app’s pane', () => {
   });
 });
 
-describe('lowering program copy reaches open tabs (ADR-0014 §9)', () => {
+describe('lowering program copy reaches open tabs', () => {
   function sync(ownTab: boolean) {
     const lowerTabCopy = vi.fn<Api['lowerTabCopy']>(async () => {});
     const r = renderSignedIn(<OwnTabCopySync />, {

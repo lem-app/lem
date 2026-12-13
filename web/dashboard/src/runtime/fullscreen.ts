@@ -15,8 +15,7 @@
 
 /**
  * Browser fullscreen for the workspace, a layer over the workspace's own
- * full-screen pane (Workspace.maximize; docs/adr/0003-implementation-notes.md
- * §G). The dashboard puts its own workspace element in fullscreen, never a
+ * full-screen pane (Workspace.maximize). The dashboard puts its own workspace element in fullscreen, never a
  * frame: the frames need no `fullscreen` permission for it, and nothing a
  * frame sends can start or end it (there is no message for it).
  *

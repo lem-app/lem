@@ -14,7 +14,7 @@
 // Public License for more details.
 
 /**
- * The machine notices (ADR-0007 §3.4) as one store per signed-in shell, so
+ * The machine notices as one store per signed-in shell, so
  * the banner (MachineNotices) and the top bar's Security activity dot read
  * the same list: dismissing the banner clears the dot with it.
  *

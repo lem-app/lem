@@ -16,7 +16,7 @@
 import { describe, expect, it } from 'vitest';
 import { RECONNECT_WINDOW_MS, ReconnectLimiter } from './reconnect';
 
-describe('ReconnectLimiter (N-30)', () => {
+describe('ReconnectLimiter', () => {
   it('allows 3 per resource per 5 minutes', () => {
     let now = 1_000_000;
     const l = new ReconnectLimiter(() => now);

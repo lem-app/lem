@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The admin pages' one chart (docs/design/admin.md §5): a single-series
+// The admin pages' one chart: a single-series
 // bar chart in SVG, no library and nothing fetched. One colour (foreground
 // at 80%), the latest bar in brand orange as the one highlight, no legend
 // (the title names the series). Bars have 4-unit rounded tops on a

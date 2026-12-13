@@ -23,7 +23,7 @@ import { MachineNotices, noticeSummary, noticeText } from './MachineNotices';
 
 afterEach(cleanup);
 
-describe('the machine banner (ADR-0007 §3.4, B-01, B-02)', () => {
+describe('the machine banner', () => {
   const at = Date.UTC(2026, 10, 28, 12, 0);
   const REKEYED: MachineNotice = {
     seq: 42,

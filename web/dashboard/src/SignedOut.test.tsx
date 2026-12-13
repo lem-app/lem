@@ -65,7 +65,7 @@ describe('the sign-in page', () => {
   });
 });
 
-describe('the sign-in page and own tabs (ADR-0014)', () => {
+describe('the sign-in page and own tabs', () => {
   afterEach(() => {
     localStorage.clear();
     history.replaceState(null, '', '/');

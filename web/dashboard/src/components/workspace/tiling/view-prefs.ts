@@ -14,7 +14,7 @@
 // Public License for more details.
 
 /**
- * How this device draws the workspaces (ADR-0015 step 3): the style
+ * How this device draws the workspaces: the style
  * (Comfortable, Compact; Focus hides all chrome but compact headers) and
  * whether the sidebar is shown. Kept in this browser per user (persist.ts
  * viewKey, cleared at sign-out), never synced. With nothing kept, Compact on

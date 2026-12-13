@@ -13,7 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Overview (docs/design/admin.md §3.1): what needs attention first, then
+// Overview: what needs attention first, then
 // four tiles and two charts. The window applies to counted events, never to
 // the totals.
 

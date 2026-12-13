@@ -15,7 +15,7 @@
 
 /**
  * A page's sign-in: what the page builds for the user GET /v1/me named when
- * it loaded, and ends as one (ADR-0003 implementation notes §H).
+ * it loaded, and ends as one.
  *
  * The session cookie is the browser's, shared by every tab; the page is
  * built for one user. Its API names that user on every request (Lem-User)
@@ -43,7 +43,7 @@ export class PageSignIn {
 
   /** meApi: the unbound API the page read GET /v1/me with. onForeign: the
    * session is another user's; it runs once, after this sign-in ended.
-   * The workspace is kept as version 2 (ADR-0015): a stored version 1 is
+   * The workspace is kept as version 2: a stored version 1 is
    * moved to it when read (runtime/workspace-format.ts). */
   constructor(
     cfg: DashboardConfig,
@@ -62,7 +62,7 @@ export class PageSignIn {
       format: V2,
     });
     // A press or a drag here holds another device's document back until it
-    // ends (ADR-0015 §4.6): Workspaces.hold.
+    // ends: Workspaces.hold.
     this.workspace.setHold((on) => sync.hold(on));
     this.sync = sync;
   }

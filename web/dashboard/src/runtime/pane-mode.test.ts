@@ -38,7 +38,7 @@ const k = (key: string, mods: Partial<KeyLike> = {}): KeyLike => ({
 });
 const chord = k(' ', { code: 'Space', ctrlKey: true, shiftKey: true });
 
-describe('paneKey, the full set (entered in the dashboard; ADR-0015 §6.4)', () => {
+describe('paneKey, the full set (entered in the dashboard)', () => {
   it('arrows select; Shift+arrows move; z zooms; % and " split; x closes; Enter gives the keys', () => {
     expect(paneKey(k('ArrowLeft'), 'd', 1)).toEqual({ kind: 'select', side: 'left' });
     expect(paneKey(k('ArrowRight'), 'd', 1)).toEqual({ kind: 'select', side: 'right' });
@@ -73,7 +73,7 @@ describe('paneKey, the full set (entered in the dashboard; ADR-0015 §6.4)', () 
   });
 });
 
-describe('paneKey, limited (entered by a terminal’s focus_out, which it can forge; review of #335, S2-1)', () => {
+describe('paneKey, limited (entered by a terminal’s focus_out, which it can forge)', () => {
   it('arrows select, Enter gives, the chord unlocks', () => {
     expect(paneKey(k('ArrowLeft'), 'frame', 9)).toEqual({ kind: 'select', side: 'left' });
     expect(paneKey(k('ArrowUp'), 'frame', 9)).toEqual({ kind: 'select', side: 'top' });
@@ -140,7 +140,7 @@ describe('isChord, in the dashboard’s own document', () => {
   });
 });
 
-describe('FocusOutRate (§6.7: at most 4 a second per frame)', () => {
+describe('FocusOutRate (at most 4 a second per frame)', () => {
   it('[secure] the fifth within a second is dropped; every one received counts; per frame; room again after a second', () => {
     let t = 0;
     const r = new FocusOutRate(() => t);
@@ -158,7 +158,7 @@ describe('FocusOutRate (§6.7: at most 4 a second per frame)', () => {
   });
 });
 
-describe('focusOutTaken (§6.7): only from the terminal holding the keys by the dashboard’s give', () => {
+describe('focusOutTaken: only from the terminal holding the keys by the dashboard’s give', () => {
   const made: HTMLElement[] = [];
   afterEach(() => {
     for (const el of made) el.remove();

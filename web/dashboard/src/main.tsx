@@ -24,7 +24,7 @@ import './index.css';
 
 // An invitation's token leaves the address bar before anything else runs.
 const invitationCaptured = captureInvitation(location, history, tabStorage());
-// So does a resource's own-tab open (ADR-0014 §4.2 step 4): kept in memory.
+// So does a resource's own-tab open: kept in memory.
 captureTabOpen(location, history);
 
 // The page never moves (lib/root-lock.ts): Safari's keyboard and touches
