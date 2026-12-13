@@ -29,6 +29,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/pion/ice/v4"
 	"github.com/pion/webrtc/v4"
 
 	"github.com/lem-app/lem/internal/engine/auth"
@@ -364,6 +365,11 @@ func (hc *hostConn) newPeerConnection(cert webrtc.Certificate, servers []wire.IC
 		se.SetRelayAcceptanceMinWait(relayAcceptanceMinWait)
 	}
 	se.SetICEMaxBindingRequests(iceMaxBindingRequests)
+	// No mDNS socket: nothing on the local network reaches the engine by a
+	// well-known port. A browser's .local host candidates are then skipped,
+	// and the pair is found from the engine's own host candidates, the
+	// browser's address learnt as peer-reflexive.
+	se.SetICEMulticastDNSMode(ice.MulticastDNSModeDisabled)
 	if a.cfg.hooks.disablePionFingerprintCheck {
 		se.DisableCertificateFingerprintVerification(true)
 	}
