@@ -16,10 +16,11 @@
 #   - the dashboard check (tsc -b, eslint, prettier, vitest, build, the
 #     dashboard rules of scripts/check-rules.mjs);
 #   - Go: build, vet, darwin cross-checks, node --test, every package's
-#     tests once, the harness scripts' tests; for a control-plane change
-#     also go test -race over the control plane and protocol packages, a
-#     job of its own; the harness tests alone when only the checks and
-#     hooks they cover changed;
+#     tests once, the harness scripts' tests (go.yml's job instead when
+#     the full tier's Go runs: the same steps with -race added); for a
+#     control-plane change also go test -race over the control plane and
+#     protocol packages, a job of its own; the harness tests alone when
+#     only the checks and hooks they cover changed;
 #   - the browser runtime suite, every spec on Chromium, in four shards
 #     (scripts/runtime-e2e.sh, RT_SHARD), each split between two Playwright
 #     runners (RT_SPLIT), each with its own fakes;
@@ -233,6 +234,7 @@ jobs:
           node scripts/check-rules.mjs --self-test
           node scripts/check-rules.mjs
 
+  # Not where go-full runs: its go job is this one with the race pass.
   go:
     name: go (gate)
     needs: plan

@@ -33,8 +33,22 @@
 #   label, and only those). Layers are shared between checkouts (one image
 #   store, one builder cache), so another checkout's images cost only the
 #   layers that differ. No per-run tags.
+# - on a GitHub Actions runner, the daemon's own builder (the docker driver)
+#   instead, below.
 # ---------------------------------------------------------------------------
 
+# A runner keeps no build cache past its job, so Lem's builder would only
+# cost it: every image built in its container is exported and loaded into
+# the daemon (25-40 s a job), for a cache thrown away minutes later. The
+# daemon's own builder writes straight into its image store. Only where
+# LEM_BUILDER is not set, and not for a release's assets (LEM_BUILDER_OWN=1,
+# scripts/release-build.sh and release-publish.sh): those must come from the
+# same BuildKit on CI as on the maintainer's machine.
+LEM_BUILDER_DAEMON=0
+if [ -z "${LEM_BUILDER:-}" ] && [ "${GITHUB_ACTIONS:-}" = true ] && [ "${LEM_BUILDER_OWN:-}" != 1 ]; then
+  LEM_BUILDER=default
+  LEM_BUILDER_DAEMON=1
+fi
 LEM_BUILDER="${LEM_BUILDER:-lem}"
 LEM_BUILD_CACHE_MAX="${LEM_BUILD_CACHE_MAX:-12884901888}" # 12 GiB
 LEM_LABEL=org.lem.harness
@@ -412,6 +426,11 @@ lem_builder_is_ours() {
 # lem_builder creates Lem's builder if it does not exist yet, and refuses a
 # builder of that name that is not Lem's.
 lem_builder() {
+  if [ "$LEM_BUILDER_DAEMON" = 1 ]; then
+    [ "$(docker buildx inspect "$LEM_BUILDER" 2>/dev/null | awk '/^Driver:/ {print $2; exit}')" = docker ] && return 0
+    echo "lem: builder $LEM_BUILDER is not the daemon's own (driver docker); set LEM_BUILDER to build on another" >&2
+    return 1
+  fi
   if docker buildx inspect "$LEM_BUILDER" >/dev/null 2>&1; then
     lem_builder_is_ours && return 0
     echo "lem: builder $LEM_BUILDER exists and is not one these scripts created; set LEM_BUILDER to another name" >&2

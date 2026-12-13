@@ -162,6 +162,8 @@ if [ -n "${LEM_RELEASE_VERIFY:-}" ]; then
   fi
   list="$($LEM_RELEASE_VERIFY "$V")" || die "the release does not verify: nothing was published"
 else
+  # Lem's own builder on CI too (lib/build.sh): the same BuildKit as a local build.
+  LEM_BUILDER_OWN=1
   # shellcheck source=lib/build.sh
   . "$REPO_ROOT/scripts/lib/build.sh"
   git archive --format=tar "$SHA" | tar -x -C "$WORK/src"

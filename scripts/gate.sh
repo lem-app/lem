@@ -25,7 +25,8 @@
 #              build, the dashboard rules), with no network
 #   go         scripts/go-test.sh without the race pass (LEM_GO_TEST_RACE=0),
 #              for a control-plane change then the race pass over the control
-#              plane and protocol packages (=cp), then scripts/harness-test.sh
+#              plane and protocol packages (=cp), then scripts/harness-test.sh;
+#              also where CI runs go.yml's job in its place (go_full)
 #   harness    scripts/harness-test.sh alone, when only the checks and hooks
 #              it covers changed (where go runs, go runs it)
 #   runtime    the runtime suite, every spec on Chromium, split between two
@@ -248,6 +249,9 @@ else
 
   if [ "$all" = 1 ]; then plan="$(CI_FULL=1 CI_TIER=fast scripts/ci-paths.sh)"; else plan="$(CI_TIER="$tier" scripts/ci-paths.sh)"; fi || exit 1
   grep -qx 'plan_ok=true' <<<"$plan" || { echo "gate: scripts/ci-paths.sh gave no plan" >&2; exit 1; }
+  # Where the full tier's Go job stands in for the gate's on CI (go_full),
+  # the full tier is not run here: go runs instead.
+  grep -qx 'go_full=true' <<<"$plan" && plan+=$'\ngo=true'
   need() { grep -qx "$1=true" <<<"$plan" && { [ -z "${GATE_ONLY:-}" ] || grep -qw -- "$1" <<<"$GATE_ONLY"; }; }
 
   checks=()

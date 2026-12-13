@@ -46,7 +46,8 @@
 #
 # The gate-tier checks:
 #   go          build, vet, unit tests without -race, the harness tests
-#   harness     the harness tests alone, where go does not run
+#               (where go_full does not run them all with -race added)
+#   harness     the harness tests alone, where neither go nor go_full runs
 #   go_race_cp  go test -race over the control plane and protocol packages
 #               (where go_full does not run the whole race pass)
 #   dashboard   tsc -b, eslint, prettier, vitest, build
@@ -67,7 +68,8 @@
 #                its installer, Go's dependencies)
 #   runtime_full WebKit and Firefox runtime shards
 #   e2e_full     e2e_cp, and the Firefox and WebKit lanes
-#   go_full      go -race over every race-clean package, the tmux jobs
+#   go_full      go's job with -race over every race-clean package, the
+#                harness tests, the tmux jobs
 #   bundle, installer (with the release pipeline), macos, macos_installer
 #   full         everything of the tier (CI_FULL, CI's own paths, or a path
 #                no suite claims)
@@ -89,12 +91,12 @@ case "$TIER" in fast | queue) ;; *) echo "ci-paths: CI_TIER is '$TIER', not fast
 FULL_KEYS="runtime_full e2e_full go_full bundle installer macos macos_installer"
 
 # Everything of the tier: the smoke lane and the harness tests alone are
-# inside e2e_cp and go; the control plane's race pass inside go_full,
-# where the tier has it.
+# inside e2e_cp and go (or go_full); in the queue the gate's Go job and the
+# control plane's race pass are inside go_full too.
 everything() {
   local k
   for k in $KEYS; do
-    if [ "$k" = e2e ] || [ "$k" = harness ] || { [ "$TIER" = queue ] && [ "$k" = go_race_cp ]; } ||
+    if [ "$k" = e2e ] || [ "$k" = harness ] || { [ "$TIER" = queue ] && { [ "$k" = go ] || [ "$k" = go_race_cp ]; }; } ||
       { [ "$TIER" = fast ] && [[ " $FULL_KEYS " == *" $k "* ]]; }; then
       echo "$k=false"
     else
@@ -227,10 +229,14 @@ smoke=false
 if [ "$e2e_cp" = false ] && h E2E; then smoke=true; fi
 race_cp=false
 if [ "$go_full" = false ] && h CP_GO; then race_cp=true; fi
+# go_full's job runs every step of the gate's Go job (the harness tests
+# too) and adds -race: running both builds and tests the module twice.
+gate_go=false
+if [ "$go_full" = false ] && h GO; then gate_go=true; fi
 harness=false
 if ! h GO && h HARNESS; then harness=true; fi
 
-echo "go=$(tf h GO)"
+echo "go=$gate_go"
 echo "go_race_cp=$race_cp"
 echo "harness=$harness"
 echo "dashboard=$(tf h DASH)"
