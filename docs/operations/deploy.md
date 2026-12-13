@@ -1,6 +1,6 @@
 # Running Lem: the deployment bundle and its runbook
 
-The bundle in [`deploy/`](../../deploy) runs the hosted service on two small instances and is the same bundle a self-hoster runs ([`self-host.md`](self-host.md)). This page is the
+The bundle in [`deploy/`](../../deploy) runs Lem's control plane and relay on two small instances; the hosted service and self-hosters run the same bundle ([`self-host.md`](self-host.md)). This page is the
 operator's runbook: what is where, provisioning, the first start, everyday operations, and what to
 do when an alarm mails. Its companions:
 
@@ -37,7 +37,7 @@ a secret by accident.
 On the host: the bundle at `/opt/lem` (a `git archive` of the release tag), configuration in
 `/etc/lem` (root's), data in `/var/lib/lem`. Docker runs with `live-restore`; the host's nftables
 table `inet lem_host` drops new inbound connections from the provider's private network
-(`LEM_PRIVATE_DROP`, Lightsail us-west-2: 172.26.0.0/16) on the external interface, any
+(`LEM_PRIVATE_DROP`; on Lightsail, 172.26.0.0/16) on the external interface, any
 container's traffic to the instance metadata service, and coturn's (uid 64534, host networking).
 
 | Host path | Mode, owner | What |
@@ -110,14 +110,14 @@ unset s
    ssh -t ubuntu@HOST sudoedit /etc/lem/lem.env
    ```
 
-   `LEM_ROLE=cp` on the CP instance, `turn` on the TURN instance. The hosted values are the
-   example's, except three: `LEM_BYTE_STOP_GB=1800` on the TURN instance (`lem-turn-2` is a
-   `micro_3_0`, 2 TB of transfer a month; the example's 900 is for a 1 TB instance), and
+   `LEM_ROLE=cp` on the CP instance, `turn` on the TURN instance. On Lightsail the values are the
+   example's, except three: `LEM_BYTE_STOP_GB=1800` on the TURN instance (a `micro_3_0`, 2 TB of
+   transfer a month; the example's 900 is for a 1 TB instance), and
    `LEM_TURN_ALLOWANCE=7GB` (both) with `LEM_TURN_REPORT_FROM` (CP), set as "The relay allowance"
    below says, once the instances run. Fill in `LEM_ACME_EMAIL`, the two client ids,
    `LEM_AWS_HOSTED_ZONE_ID` and `LEM_CP_PUBLIC_IP` (CP), leave `LEM_CONTROL_IMAGE` for later and
    `LEM_TURN_PUBLIC_IP`/`LEM_TURN_PRIVATE_IP` empty (TURN: they come from the instance metadata).
-   `LEM_PRIVATE_DROP=172.26.0.0/16` is Lightsail us-west-2's private network.
+   `LEM_PRIVATE_DROP=172.26.0.0/16` is Lightsail's private network.
 
 2. `ssh ubuntu@HOST sudo /opt/lem/deploy/host/provision.sh`. It refuses, and changes nothing,
    if a host account holds uid 10001, 64101 or 64534, if Ubuntu's `docker.io` is installed, or if
@@ -187,30 +187,30 @@ containerd's sockets are paths, not abstract. Write down what the last command p
 anything new after an upgrade.
 
 From the workstation, still without the `app` and `*.u` A records, through `curl --resolve` and a
-hosts-file entry (`CP_IP app.lem.gg` and `CP_IP aaaaaaaaaaaaaaaaaaaaa.u.lem.gg`):
+hosts-file entry (`CP_IP app.example.org` and `CP_IP aaaaaaaaaaaaaaaaaaaaa.u.example.org`):
 
 ```sh
-r="--resolve app.lem.gg:443:$CP_IP --resolve aaaaaaaaaaaaaaaaaaaaa.u.lem.gg:443:$CP_IP"
-curl -sS $r https://app.lem.gg/healthz                                   # ok
-curl -sSI $r https://app.lem.gg/ | grep -i -e strict-transport -e content-security -e x-frame
+r="--resolve app.example.org:443:$CP_IP --resolve aaaaaaaaaaaaaaaaaaaaa.u.example.org:443:$CP_IP"
+curl -sS $r https://app.example.org/healthz                                   # ok
+curl -sSI $r https://app.example.org/ | grep -i -e strict-transport -e content-security -e x-frame
 #   Strict-Transport-Security: max-age=31536000, a Content-Security-Policy, no X-Frame-Options
-curl -sSI $r https://aaaaaaaaaaaaaaaaaaaaa.u.lem.gg/ | grep -i strict-transport
-curl -sS -o /dev/null -w '%{http_code}\n' $r -H 'Origin: https://evil.example' -X POST https://app.lem.gg/auth/logout   # 403
-curl -sS -o /dev/null -w '%{http_code}\n' $r --http2 -H "Cookie: x=$(head -c 700000 /dev/zero | tr '\0' a)" https://app.lem.gg/v1/me   # 401, not 400/494
-curl -sS -o /dev/null -w '%{http_code}\n' $r --http1.1 -H "Cookie: x=$(head -c 700000 /dev/zero | tr '\0' a)" https://app.lem.gg/v1/me # 401
-openssl s_client -connect "$CP_IP:443" -servername nothing.lem.gg </dev/null 2>&1 | grep -c 'BEGIN CERTIFICATE'   # 0
+curl -sSI $r https://aaaaaaaaaaaaaaaaaaaaa.u.example.org/ | grep -i strict-transport
+curl -sS -o /dev/null -w '%{http_code}\n' $r -H 'Origin: https://evil.example' -X POST https://app.example.org/auth/logout   # 403
+curl -sS -o /dev/null -w '%{http_code}\n' $r --http2 -H "Cookie: x=$(head -c 700000 /dev/zero | tr '\0' a)" https://app.example.org/v1/me   # 401, not 400/494
+curl -sS -o /dev/null -w '%{http_code}\n' $r --http1.1 -H "Cookie: x=$(head -c 700000 /dev/zero | tr '\0' a)" https://app.example.org/v1/me # 401
+openssl s_client -connect "$CP_IP:443" -servername nothing.example.org </dev/null 2>&1 | grep -c 'BEGIN CERTIFICATE'   # 0
 ```
 
 **The sign-up gate check** (with `LEM_SIGNUP=allowlist`; the hosted service now runs `open`, a public
 alpha, where any account is admitted and this check does not apply). In a browser with the hosts
-entry, sign in at `https://app.lem.gg` with an account that is *not* allowed (a second Google
+entry, sign in at `https://app.example.org` with an account that is *not* allowed (a second Google
 account). It must end on "No access yet", and on the CP instance `sudo
 /opt/lem/deploy/bin/lem-admin list` must show no new user (a refused sign-in writes no row; the
 "users no entry admits" section stays absent), while the log shows the refused `(iss, sub)`: `sudo
 docker logs lem-cp-control-1 2>&1 | grep -i refused`. Then sign in as the owner: admitted, and
 `lem-admin list` shows the entry bound to the owner's subject.
 
-Then the relay: run [`coturn.md`](coturn.md)'s checks against `turn.lem.gg`. When all of this
+Then the relay: run [`coturn.md`](coturn.md)'s checks against `turn.example.org`. When all of this
 holds, publish the `app` and `*.u` records ([`lightsail.md`](lightsail.md) step 9), then create the
 health checks and alarms (steps 10-11).
 
@@ -297,7 +297,7 @@ is off for everyone.
 **Turning it on** (both instances, back to back: from about 20 s after step 2's restart of
 `control` until step 3's meter reports, the CP fails closed, so new connections are direct only;
 coturn's restart in step 3 makes every relayed tab reconnect once). When it comes with a new
-release (the first time, v0.1.3 on 2026-12-01), upgrade the CP first as [`upgrade.md`](upgrade.md)
+release, upgrade the CP first as [`upgrade.md`](upgrade.md)
 says (the snapshot, the image, the bundle, `lem-up`, its checks) with `LEM_TURN_ALLOWANCE` still
 empty, load the same image on the TURN instance then too, and only then turn it on: a failure is
 then either the release's or the allowance's, never both. A `lem.env` made from an older
@@ -323,7 +323,7 @@ first, `sudo cp -p /etc/lem/lem.env /etc/lem/lem.env.pre-<version>`).
    restarts `control`, and recreates `nginx` with the report path). Check:
 
    ```sh
-   curl -sS -o /dev/null -w '%{http_code}\n' -X POST https://app.lem.gg/v1/relay/report   # 403: not from the TURN address
+   curl -sS -o /dev/null -w '%{http_code}\n' -X POST https://app.example.org/v1/relay/report   # 403: not from the TURN address
    sudo grep -E '"(ttl|allowance)"' /etc/lem/control/control.json                       # "1m", "7GB"
    sudo docker logs --since 2m lem-cp-control-1 2>&1 | grep 'relay: fail closed'         # expected until step 3
    ```
@@ -494,7 +494,7 @@ reports`:
 ```sh
 sudo /opt/lem/deploy/bin/lem-admin reports                          # the newest 100
 sudo /opt/lem/deploy/bin/lem-admin reports --since 7d               # made in the last 7 days (newest 100 of them)
-sudo /opt/lem/deploy/bin/lem-admin reports --since 2026-12-01T00:00:00Z --limit 1000
+sudo /opt/lem/deploy/bin/lem-admin reports --since 2026-01-01T00:00:00Z --limit 1000
 ```
 
 `--since` takes a number of days (`7d`) or an RFC 3339 time; `--limit` is 1 to 1000 (default 100).
@@ -522,7 +522,7 @@ holds no IP address, only the reporter's /24 or /48): **10 an hour** per reporti
 hour** per source network, **20 a day** naming one user or one grant, and **500 a day** for the
 deployment. A report over a limit is refused and not stored; so is one naming a grant that does not
 exist. Every refusal names the abuse mailbox, `LEM_ABUSE_CONTACT` in `lem.env` (`abuse_contact` in
-`control.json`; the hosted deployment's is `abuse@lem.gg`), so the reporter can write there
+`control.json`), so the reporter can write there
 instead.
 
 `csam` reports are limited apart, so that nobody can fill a limit to keep one out: the shared daily
@@ -589,10 +589,10 @@ coturn image's (OpenSSL 3.5.7), in a checkout: `. deploy/pins.env; ossl() { dock
 1. **Baseline**, from the workstation, kept for step 5:
 
    ```sh
-   for h in app.lem.gg aaaaaaaaaaaaaaaaaaaaa.u.lem.gg; do
-     echo | openssl s_client -connect app.lem.gg:443 -servername "$h" -showcerts 2>/dev/null | grep -E '^ *[0-9] s:|^ +i:|a:PKEY'
+   for h in app.example.org aaaaaaaaaaaaaaaaaaaaa.u.example.org; do
+     echo | openssl s_client -connect app.example.org:443 -servername "$h" -showcerts 2>/dev/null | grep -E '^ *[0-9] s:|^ +i:|a:PKEY'
    done | tee tls-before.txt      # the leaf: a:PKEY id-ecPublicKey, 256 (bit); i: Let's Encrypt, CN = E<n>
-   curl -sS https://app.lem.gg/healthz                                     # ok
+   curl -sS https://app.example.org/healthz                                     # ok
    ```
 
 2. **The image.** On the CP instance, the running nginx must be the pinned one (OpenSSL 3.5.9;
@@ -621,14 +621,14 @@ coturn image's (OpenSSL 3.5.7), in a checkout: `. deploy/pins.env; ossl() { dock
 
    ```sh
    sudo docker compose -p lem-cp restart nginx
-   curl -sS https://app.lem.gg/healthz                                                    # ok
-   echo | openssl s_client -connect app.lem.gg:443 -servername app.lem.gg 2>&1 | grep 'Negotiated TLS1.3 group'
+   curl -sS https://app.example.org/healthz                                                    # ok
+   echo | openssl s_client -connect app.example.org:443 -servername app.example.org 2>&1 | grep 'Negotiated TLS1.3 group'
    #   Negotiated TLS1.3 group: X25519MLKEM768
-   echo | openssl s_client -connect app.lem.gg:443 -servername app.lem.gg -groups X25519:secp384r1 2>&1 | grep 'Peer Temp Key'
+   echo | openssl s_client -connect app.example.org:443 -servername app.example.org -groups X25519:secp384r1 2>&1 | grep 'Peer Temp Key'
    #   Peer Temp Key: ECDH, secp384r1, 384 bits   (a classical client: P-384, by HelloRetryRequest)
    ```
 
-   And in a browser: open `https://app.lem.gg` in Chrome, DevTools, Security: the connection is
+   And in a browser: open `https://app.example.org` in Chrome, DevTools, Security: the connection is
    TLS 1.3 with X25519MLKEM768. (Browsers meet the new group order only now; the bundle test replays
    Go's handshakes, not a browser's.) **Rollback:** put the previous bundle's
    `deploy/nginx/templates/lem.conf.template` back and restart nginx.
@@ -646,8 +646,8 @@ coturn image's (OpenSSL 3.5.7), in a checkout: `. deploy/pins.env; ossl() { dock
    baseline again:
 
    ```sh
-   for h in app.lem.gg aaaaaaaaaaaaaaaaaaaaa.u.lem.gg; do
-     echo | openssl s_client -connect app.lem.gg:443 -servername "$h" -showcerts 2>/dev/null | grep -E '^ *[0-9] s:|^ +i:|a:PKEY'
+   for h in app.example.org aaaaaaaaaaaaaaaaaaaaa.u.example.org; do
+     echo | openssl s_client -connect app.example.org:443 -servername "$h" -showcerts 2>/dev/null | grep -E '^ *[0-9] s:|^ +i:|a:PKEY'
    done | tee tls-after.txt; diff tls-before.txt tls-after.txt
    #   the leaf's a:PKEY now 384 (bit), for both names; its issuer still Let's Encrypt's ECDSA
    #   intermediate (CN = E<n>); the chain above it unchanged in kind
@@ -674,7 +674,7 @@ coturn image's (OpenSSL 3.5.7), in a checkout: `. deploy/pins.env; ossl() { dock
    reconnects). From the workstation:
 
    ```sh
-   echo | openssl s_client -connect turn.lem.gg:443 -servername turn.lem.gg 2>&1 | grep 'Negotiated TLS1.3 group'
+   echo | openssl s_client -connect turn.example.org:443 -servername turn.example.org 2>&1 | grep 'Negotiated TLS1.3 group'
    #   Negotiated TLS1.3 group: X25519MLKEM768
    ```
 
@@ -682,13 +682,13 @@ coturn image's (OpenSSL 3.5.7), in a checkout: `. deploy/pins.env; ossl() { dock
 2. `sudo /opt/lem/deploy/bin/lem-renew --renew-force` (must end "a new certificate (...)" and
    "coturn reloaded its certificate"; SIGUSR2 keeps sessions), then the same checks: the leaf
    `a:PKEY` 384 (bit) and the issuer's kind unchanged (`-showcerts` before and after, on
-   `turn.lem.gg:443`), and the pair on the instance (`turn.crt`, `turn.key` under
+   `turn.example.org:443`), and the pair on the instance (`turn.crt`, `turn.key` under
    `/var/lib/lem/lego/certificates`). Rollback: `EC256` in `deploy/turn/compose.yaml`, forced renewal.
 
 ### The byte stop tripped
 
 The mail: the `lem-turn-tls` health check's alarm (coturn stopped, so TCP 443 refuses), often with
-`lem-turn-2-network-out` (the Lightsail alarm of the TURN instance, `lem-turn-2`). On the TURN
+`lem-turn-network-out` (the Lightsail alarm of the TURN instance, `lem-turn`). On the TURN
 instance:
 
 ```sh
@@ -722,8 +722,8 @@ TURN instance"), with `sudo /opt/lem/deploy/bin/lem-selfcheck seed <GB>`.
 
 | Mail | Means | Do |
 |---|---|---|
-| `lem-app-https` ALARM | `https://app.lem.gg/healthz` failed 3 checks: nginx or lem-control down, or a warning on the CP | `curl -sS https://app.lem.gg/healthz`: `warning` → `journalctl -t lem \| grep WARNING` (a certificate within 14 days: `lem-renew` and its log; the disk over 80 %: `df -h`, `docker system df`; the clock: `timedatectl`); no answer → `docker compose -p lem-cp ps`, `docker logs lem-cp-control-1` |
-| `lem-turn-tls` ALARM | TCP 443 on `turn.lem.gg` refuses: coturn is down, or **the byte stop**, or **the firewall stop** | `lem-selfcheck status` ("byte stop: holding", "firewall stop: holding" and the warning saying why); if neither, `docker compose -p lem-turn ps` and coturn's log |
+| `lem-app-https` ALARM | `https://app.example.org/healthz` failed 3 checks: nginx or lem-control down, or a warning on the CP | `curl -sS https://app.example.org/healthz`: `warning` → `journalctl -t lem \| grep WARNING` (a certificate within 14 days: `lem-renew` and its log; the disk over 80 %: `df -h`, `docker system df`; the clock: `timedatectl`); no answer → `docker compose -p lem-cp ps`, `docker logs lem-cp-control-1` |
+| `lem-turn-tls` ALARM | TCP 443 on `turn.example.org` refuses: coturn is down, or **the byte stop**, or **the firewall stop** | `lem-selfcheck status` ("byte stop: holding", "firewall stop: holding" and the warning saying why); if neither, `docker compose -p lem-turn ps` and coturn's log |
 | `lem-turn-warning` ALARM | the TURN self-check holds a warning (certificate, disk, clock), or could not run at all; coturn still runs | `journalctl -t lem \| grep WARNING` on the TURN instance; "the self-check failed" → `systemctl status lem-selfcheck` and `journalctl -u lem-selfcheck` (a broken lem.env, Docker down, the metadata) |
 | `lem-*-network-out` ALARM | more than 1 GB (CP) or 3 GB (TURN) left the instance in two of three 5-minute periods | CP: nginx's log by address (`docker logs lem-cp-nginx-1 \| jq -r .addr \| sort \| uniq -c \| sort -rn \| head`); TURN: the handle count above. The byte stop bounds TURN's cost; nothing but this alarm bounds the CP's |
 | Budgets: `lem-monthly` | actual or forecast spend over $30 this month | AWS Billing → Bills, by service; usually transfer: the two rows above |

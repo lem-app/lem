@@ -1,32 +1,42 @@
 # Releasing Lem
 
-The maintainer's runbook: the one-time key ceremony, the per-release ceremony, and how `install.sh` and the release key reach `https://lem.gg`. Nothing here runs in CI with a
+The maintainer's runbook: the release key, the per-release steps, and how `install.sh` and the release key reach `https://lem.gg`. Nothing here runs in CI with a
 write token: CI rebuilds and compares (`release-check.yml`) and checks what was published
 (`release-verify.yml`); signing and publishing happen on the maintainer's machine.
 
 Everything that builds runs in the pinned containers (`docker/release.Dockerfile`); the host needs
 Docker, `git`, `gh` and `minisign`, and runs no code of the repository.
 
-## 1. The key ceremony (once, before v0.1.0)
+## 1. The release key
 
-**Done.** The release key `K` has the key ID **`7203A5CFE7822481`**. Its public half
-is `lem-release.pub` at the repository root, the one entry of `pinnedKeys` in
-`internal/release/keys_production.go`, the `release_key` line of `install.sh`, and the "Release
-key" section of `README.md`; `lem version --keys` of a production build prints
-`7203A5CFE7822481`. The secret half is the password-encrypted `~/.minisign/lem-release.key` on the
-maintainer's machine and its offline backup; it is in no repository and no container.
-
-The steps below are the reference for a rotation, which repeats them for `K'` with one change in
-step 3: a release signed by `K` ships a binary pinning `{K'}`, so engines that have not updated
-still accept `K`. If `K` is lost, restore the backup and rotate; if the backup is lost too, users
-reinstall with a new `install.sh` verified out of band.
+The release key `K` has the key ID **`7203A5CFE7822481`**. Its public half is `lem-release.pub` at
+the repository root, the one entry of `pinnedKeys` in `internal/release/keys_production.go`, the
+`release_key` line of `install.sh`, and the "Release key" section of `README.md`;
+`lem version --keys` of a production build prints `7203A5CFE7822481`. The secret half is a
+password-encrypted file on the maintainer's machine and an offline backup; it is in no repository
+and no container.
 
 A tree that pins no key (a fork without its own) verifies no release: `install.sh` refuses to
-run, `scripts/release-build.sh` refuses to build and the publication gate refuses everything.
+run, `scripts/release-build.sh` refuses to build and the publication gate refuses everything. A
+fork that publishes releases makes its own key with the steps below.
 
 Tests never use `K`: the release and bundle tests replace it with a throwaway key generated in
 their container (`scripts/release/pin-key.sh tree`), and test releases are `lem_testkeys` builds
 pinning test key A (`pin-key.sh install-sh`, honoured by `package.sh` only for such a build).
+
+**Rotation.** A rotation repeats the steps below for a new key `K'`, with one change in step 3: the
+last release signed by `K` ships a binary pinning `{K'}`, so engines that update to it accept `K'`
+from then on, and engines that have not updated still accept `K`. If `K` is lost, restore the
+backup and rotate; if the backup is lost too, users reinstall with a new `install.sh` verified out
+of band.
+
+**The release scripts cannot publish a rotation yet.** They assume one key throughout:
+`scripts/release/package.sh` refuses unless `install.sh` and the binary pin the same single key,
+and the publication gate (`lem-release verify -pinned`) checks the manifest only against the keys
+the tagged tree pins. A release signed by `K` whose binary pins `{K'}` is refused, and so is a tree
+pinning both keys. A rotation needs those scripts changed first.
+
+**The key ceremony**, which makes a key:
 
 1. In a session with no other work open (no build, no browser), generate the key **with a
    password** (never `-W`):
@@ -43,15 +53,14 @@ pinning test key A (`pin-key.sh install-sh`, honoured by `package.sh` only for s
    - `lem-release.pub` at the repository root (the file `minisign -G` wrote);
    - `internal/release/keys_production.go`: the key's base64 line (line 2 of `lem-release.pub`) as
      the one entry of `pinnedKeys`, with its key ID in a comment;
-   - `install.sh`: the same base64 between the quotes of the one `release_key='...'` line (empty
-     before the first ceremony);
+   - `install.sh`: the same base64 between the quotes of the one `release_key='...'` line;
    - `README.md`: a "Release key" section with the key ID and the base64 line.
 
    `TestInstallScriptPinsTheProductionKey` fails unless `install.sh` and the binary pin the same
    single key; `scripts/release/package.sh` refuses to build if they differ.
 4. In the homepage repository (lem.gg, §4 below), commit the same `lem-release.pub` as a separate,
    separately reviewed change.
-5. **Prove the pair before the first tag** (and after any rotation). A `v*` tag can be neither moved
+5. **Prove the pair before the first tag** signed by it. A `v*` tag can be neither moved
    nor deleted and a published release is immutable, so a committed public key that is not the half
    of the secret key would burn the version at step 4 of §2. In a signing session, from the
    checkout root:
@@ -67,7 +76,7 @@ pinning test key A (`pin-key.sh install-sh`, honoured by `package.sh` only for s
    signature verified` and the trusted comment `probe`: the secret key then is the half of
    `lem-release.pub` (key ID `7203A5CFE7822481`, its first line), which the binary and `install.sh`
    pin. If it fails (minisign names a key ID mismatch or a bad signature), do not tag:
-   find the right secret key, or redo the ceremony.
+   find the right secret key, or make the key again.
 
 The public key is now published in two places. Anyone can compare
 `https://lem.gg/lem-release.pub` with `lem-release.pub` in this repository and the README.
@@ -115,10 +124,8 @@ Assume version `X.Y.Z` at commit `SHA` (the full 40-hex ID, noted before tagging
    It refuses unless the checkout is clean, `HEAD` is `SHA` and the tag on `origin` names `SHA`,
    and if any build tag is set; `--ci-hashes` is required. It writes `dist/vX.Y.Z/` (gitignored):
    both engine tarballs, the source tarball, the control-plane tarball, `install.sh`, the
-   **unsigned** `lem-release.txt` and `SHA256SUMS`. While the darwin gate is closed
-   (`DARWIN_IN_RELEASE=0`) the macOS tarball is built too, into `unreleased/`: it is in
-   `SHA256SUMS`, so it is compared with CI's like the others, and in no manifest, so it is never
-   published. Every engine asset must match CI's build. The
+   **unsigned** `lem-release.txt` and `SHA256SUMS`. The engine tarballs are Linux amd64, Linux
+   arm64 and macOS arm64. Every engine asset must match CI's build. The
    control-plane tarball (it carries the dashboard, not yet proven reproducible) is
    only reported if it differs, and then the manifests are compared without their `lem-control`
    line. On a mismatch: stop, do not sign. The result is recorded in `dist/vX.Y.Z/R-08-COMPARED`;
@@ -134,8 +141,8 @@ Assume version `X.Y.Z` at commit `SHA` (the full 40-hex ID, noted before tagging
 
 3. **Sign, in a separate session** (a new terminal with nothing else running; the key is decrypted
    only here). These are the exact commands; the trusted comments are checked by the installer and
-   the gate, so they must be exactly these strings (before the first release, and before step 1,
-   §1 step 5 has proved the key pair):
+   the gate, so they must be exactly these strings (for a new key, §1 step 5 has proved the key
+   pair before step 1):
 
    ```sh
    minisign -S -s ~/.minisign/lem-release.key -m dist/vX.Y.Z/lem-release.txt -t 'lem-release v2 X.Y.Z'
@@ -170,11 +177,10 @@ Assume version `X.Y.Z` at commit `SHA` (the full 40-hex ID, noted before tagging
    runner: `minisign -V` with the committed `lem-release.pub`, the gate with the pinned key,
    `gh release verify-asset` on every asset, that the shipped binary's `lem version --keys` is
    exactly the key's ID, and the shipped `install.sh` over the downloaded assets in the installer
-   image (`scripts/installer-test.sh --shipped`). Its `macos` job, once a release lists the macOS
-   tarball, installs it on a fresh macOS 15 runner with `curl -fsSL …/install.sh | sh`, checks the
+   image (`scripts/installer-test.sh --shipped`). Its `macos` job installs the macOS tarball on a
+   fresh macOS 15 runner with `curl -fsSL …/install.sh | sh`, checks the
    installed binary (key, no quarantine, ad-hoc signature), `lem status`, `lem update` against
-   GitHub and `lem uninstall` (`e2e/macos/shipped-test.sh`); before that it says there is no macOS
-   build and stops. Then update lem.gg (§4).
+   GitHub and `lem uninstall` (`e2e/macos/shipped-test.sh`). Then update lem.gg (§4).
 
 Installed machines update with `lem update`, which fetches the latest release (or `--version
 vX.Y.Z`) from GitHub, or from the `https://` mirror in `LEM_DOWNLOAD_URL`, and verifies it with the
@@ -212,7 +218,7 @@ yourself, someone else saw it") and any other enrollment error exit 1 with the r
 On a Mac (Apple silicon, macOS 15 or later) the same command installs Lem after
 `brew install tmux minisign`; it runs as two LaunchAgents while the user is logged in (the README's "macOS"
 section). Every release carries `lem_X.Y.Z_darwin_arm64.tar.gz`, and the
-publication gate refuses one without it.
+publication gate refuses a release without it.
 
 The cautious path, which is what actually protects a first install: fetch
 `install.sh` and `install.sh.minisig` (from either place), compare the key published at
@@ -233,9 +239,9 @@ tarball downloaded in a browser is quarantined and its `lem` is blocked: after t
 The release adds three files to it, and the homepage repository owns how they get there. Nothing in
 this repository holds AWS credentials or touches AWS.
 
-**Not settled:** whether the homepage's deploy (its AWS credentials) and its copy of the key can be
-changed from the GitHub account that publishes releases. Only if they cannot is lem.gg a second,
-independent channel for the key; until that is settled, nothing user-facing calls it one.
+lem.gg is not presented as a second, independent channel for the key: that would need the
+homepage's deploy (its AWS credentials) and its copy of the key to be out of reach of the GitHub
+account that publishes releases (below).
 
 | URL | What | Comes from |
 |---|---|---|

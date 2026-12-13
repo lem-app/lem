@@ -109,7 +109,7 @@ choose its group, so reading the log does not feed itself.
 | `open failed: administratively prohibited` | the host's sshd forbids forwarding to sockets (`AllowStreamLocalForwarding no` or `DisableForwarding yes`); allow it for your login |
 | the page answers 421 | the browser asked for another name: open `http://127.0.0.1:8445/admin/` (`localhost` and `[::1]` work too), not a hosts-file alias or the server's name |
 | the API answers 401 to `curl` | the request lacks the current token in `Lem-Admin` |
-| `https://app.lem.gg/admin/` answers 404 | as designed: the public name never serves the admin pages |
+| `https://app.example.org/admin/` answers 404 | as designed: the public name never serves the admin pages |
 | "the UI is not installed" | the lem-control image predates the admin pages (a release without `share/admin`): the API still answers; upgrade ([`upgrade.md`](upgrade.md)) |
 
 ## Self-hosting

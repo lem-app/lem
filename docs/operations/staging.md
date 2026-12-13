@@ -1,22 +1,22 @@
 # Staging, and promoting to production
 
-Staging is a second control-plane instance, `lem-staging`, that runs the newest commit of main
+Staging is a second control-plane instance that runs the newest commit of main
 whose tests all passed, by itself, a few minutes after it passes. Production changes only when a
 person runs `lem-promote` on it, and then takes exactly the image staging ran.
 
 | | Production | Staging |
 |---|---|---|
-| Dashboard | `app.lem.gg` | `staging.lem.gg` |
-| Frames | `*.lemhosted.app` | `*.staging.lemhosted.app` |
-| STUN and relay | `lem-turn-2` | a small coturn beside the control plane, outside the bundle |
+| Dashboard | `app.example.org` | `staging.example.org` |
+| Frames | `*.example-frames.net` | `*.staging.example-frames.net` |
+| STUN and relay | the relay host | a small coturn beside the control plane, outside the bundle |
 | Data | the service's | its own, empty at first, may be wiped |
 | Sign-in | the production OAuth client | its own client, in a Testing-mode project, by allowlist |
 | Updates | `lem-promote`, by a person | `lem-staging-pull`, every 5 minutes |
 
 Staging needs STUN and a relay at its `LEM_TURN_HOST` for any connection across networks: the
 relay host is also the only STUN server, so without it nothing connects from outside the machine's
-own network. Ours runs a small coturn beside the control plane, outside the bundle, until the bundle
-supports a one-host mode.
+own network. The bundle has no one-host mode, so run a small coturn beside the control plane,
+outside the bundle.
 
 Staging holds nothing of production's: no AWS key, DNS key, TURN secret, OAuth secret or SSH key
 of production's. Its `lem.env` says `LEM_STAGING=on`, which production's never does. With it on,
@@ -41,7 +41,7 @@ its revision the commit, and `org.lem.release.signed="no: built from source"`.
 **What it is not.** Not a release. Releases are made only from a tag, with the
 maintainer's minisign signature, `lem-build-image --release`, and [`upgrade.md`](upgrade.md)
 ([`docs/release/README.md`](../release/README.md)).
-Nothing outside this project's own staging and production should run a development image.
+Run a development image only on a staging instance, and in production only through `lem-promote`.
 
 **How it is signed.** With cosign, keyless: the workflow's GitHub OIDC token obtains a short-lived
 certificate from Sigstore that names the workflow file, `refs/heads/main`, the repository and the
@@ -140,7 +140,7 @@ run:
    `LEM_CONTROL_IMAGE=ghcr.io/lem-app/lem-control@sha256:…`, then runs `lem-up`.
 7. Checks `lem-control`'s own health: it runs the new image, has restarted 0 times, has logged
    `lem-control: listening`, its `/healthz` answers 200 when asked from nginx's container
-   (`http://control:8082`), and `https://staging.lem.gg/healthz` answers through nginx; still so
+   (`http://control:8082`), and `https://<LEM_APP_HOST>/healthz` answers through nginx; still so
    15 seconds later. It waits up to 2 minutes. A 503 `warning` there is the host self-check's flag
    (`lem-selfcheck status`: a certificate near expiry, the disk), not `lem-control`'s, and does
    not count against the commit.
@@ -197,14 +197,14 @@ remove `paused`.
 ## Setting up the staging host
 
 As [`lightsail.md`](lightsail.md) and [`deploy.md`](deploy.md) "Provisioning" describe, with these
-differences in `/etc/lem/lem.env`: `LEM_STAGING=on`, `LEM_APP_HOST=staging.lem.gg`,
-`LEM_ORIGIN_SUFFIX=staging.lemhosted.app`, `LEM_TURN_HOST` naming staging's own STUN and relay
+differences in `/etc/lem/lem.env`: `LEM_STAGING=on`, `LEM_APP_HOST=staging.example.org`,
+`LEM_ORIGIN_SUFFIX=staging.example-frames.net`, `LEM_TURN_HOST` naming staging's own STUN and relay
 server, staging's own OAuth client id and zone, and `LEM_CONTROL_IMAGE` set to a development image by digest (any
 recent one: the first run moves on from it). Then, on the staging host only, the second mark, by
 hand:
 
 ```sh
-echo staging.lem.gg | sudo tee /etc/lem/staging-instance >/dev/null   # its LEM_APP_HOST
+echo staging.example.org | sudo tee /etc/lem/staging-instance >/dev/null   # its LEM_APP_HOST
 sudo chmod 0644 /etc/lem/staging-instance
 ```
 
@@ -233,7 +233,8 @@ It refuses unless:
   running one is refused even then;
 - the full tier is green on it (the same rule as above);
 - `main-<commit>` names a digest signed by `publish-main.yml` on main for that commit;
-- staging (`LEM_STAGING_URL`, default `https://staging.lem.gg`) answers `/healthz` 200 (or 503
+- staging (`LEM_STAGING_URL`: set it to your staging dashboard's URL, such as
+  `https://staging.example.org`; the default is the hosted service's) answers `/healthz` 200 (or 503
   `warning`, staging's host self-check) and its page names that commit and that digest, started at
   least 30 minutes ago (`--soak MINUTES` to change it). `--force-untested` skips this check and
   says so in the log;
@@ -249,19 +250,19 @@ checks. Unhealthy, and the record proves no migration can have run: it reverts b
 through staging (`lem-promote --fix-forward`), or restore the backup
 ([`backup-restore.md`](backup-restore.md)) with the kept `lem.env` and bundle. A promotion cut short
 (a reboot) is finished or put back by the next `lem-promote`, which first copies its kept files to
-those names. A Lightsail snapshot before a promotion that migrates is still wise
+those names. A snapshot of the host before a promotion that migrates is still wise
 ([`upgrade.md`](upgrade.md) step 2).
 
 The relay meter on the TURN instance runs the lem-control image too. After a promotion, `lem-promote`
 prints what to do there: set its `LEM_CONTROL_IMAGE` to the same digest, bring its bundle to the
 commit, and run `lem-up` ([`upgrade.md`](upgrade.md) step 5).
 
-## Before the first image exists
+## Checking an image by hand
 
-`publish-main.yml` runs only on pushes to main, so nothing of it can run before it is merged.
-After the merge that adds it, make the `lem-control` package public (GitHub, the organization's
-Packages, `lem-control`, Package settings), then check its first image by hand, from any machine
-with Docker and cosign `v3.1.6`:
+The workflow and the bundle name `lem-app/lem` and `ghcr.io/lem-app/lem-control`: a fork that runs
+its own staging changes them to its own, and makes its `lem-control` package public (GitHub, the
+organization's Packages, `lem-control`, Package settings). To check an image by hand, from any
+machine with Docker and cosign `v3.1.6`:
 
 ```sh
 c=$(git ls-remote https://github.com/lem-app/lem.git refs/heads/main | cut -f1)   # or the merge commit
