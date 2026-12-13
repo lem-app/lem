@@ -35,6 +35,9 @@ import (
 	"github.com/lem-app/lem/internal/install"
 )
 
+// geteuid is os.Geteuid; a test replaces it to start the engine as root.
+var geteuid = os.Geteuid
+
 // runEngine is `lem engine run`. The start-up order is fixed (the resources package
 // doc): the state directory is checked,
 // the identity is loaded, state.json is opened, the resource side is built
@@ -61,7 +64,7 @@ func runEngine(stderr io.Writer) int {
 	}
 	// Refuse root and a directory that is not ours, and fix its mode,
 	// before anything in it is read.
-	if err := state.CheckDir(path, os.Geteuid()); err != nil {
+	if err := state.CheckDir(path, geteuid()); err != nil {
 		say(logger, "%v", err)
 		return 1
 	}
