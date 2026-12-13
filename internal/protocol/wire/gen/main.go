@@ -927,6 +927,9 @@ func workspaceVectors() ([]byte, error) {
 		{"shared-app-two-shares", 7, "a shared app through two shares in two panes", wsEdit(func(d *wire.WorkspaceStateV2) {
 			d.Panes[2].MachineID, d.Panes[2].Ref, d.Panes[2].ShareID = wsMachine2, wsApp2, wsAppShare
 		})},
+		{"shared-app-other-machine", 0, "the same app ID on two machines, each shared, is two apps", wsEdit(func(d *wire.WorkspaceStateV2) {
+			d.Panes[2].Ref, d.Panes[2].ShareID = wsApp2, wsAppShare
+		})},
 	}
 	out := make([]wsCase, 0, len(cases))
 	for _, k := range cases {

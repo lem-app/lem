@@ -32,7 +32,7 @@ import {
   tpane,
   wid,
 } from '@/test-layout';
-import { checkRule, distinctPanes, encode, leaf, leaves, panesOf, split, type Layout } from './model';
+import { checkRule, encode, leaf, leaves, panesOf, split, type Layout } from './model';
 import { normalise } from './normalise';
 import {
   canSplit,
@@ -65,7 +65,7 @@ const ok = (e: Edit): Layout => {
   if (!e.ok) throw new Error(`refused: ${e.why}`);
   return e.layout;
 };
-const passes = (l: Layout) => checkRule(encode(l)) === 0 && distinctPanes(l.panes);
+const passes = (l: Layout) => checkRule(encode(l)) === 0;
 const shape = (l: Layout) => l.workspaces.map((w) => panesOf(w.root));
 
 describe('workspaces: create, rename, close, reorder', () => {

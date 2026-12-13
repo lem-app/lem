@@ -237,10 +237,10 @@ func Check(st wire.WorkspaceState) error {
 	return ErrInvalid
 }
 
-// checkV2 checks the version-2 rules, each refusal a *CheckError
-// naming its rule. Every rule is a security control: the
-// dashboard's normalisation always produces a document that passes, so a
-// refusal here is a bug or a forged write, and nothing is stored.
+// checkV2 checks the version-2 rules, each refusal a *CheckError naming its
+// rule. They keep an honest client's document consistent; none grants or
+// withholds access, which is decided when a pane is opened. The dashboard's
+// normalisation always produces a document that passes.
 func checkV2(d wire.WorkspaceStateV2) error {
 	// 1. Workspace IDs are distinct; pane IDs are distinct; and no pane has
 	// a workspace's ID (stricter than needed: nothing in the dashboard can

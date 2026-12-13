@@ -166,7 +166,7 @@ export function pass(input: Layout, stored: Layout | null): Normalised {
     ...ids.filter((id) => storedIds.has(id)),
     ...ids.filter((id) => !storedIds.has(id)),
   ];
-  // Rule 7 (and by resource for shared apps).
+  // Rule 7.
   const keys = new Set<string>();
   const kept = new Set<string>();
   for (const id of storedFirst(order())) {
