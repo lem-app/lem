@@ -132,30 +132,30 @@ const mode = () => screen.getByTestId('box').getAttribute('data-mode');
 const focusOut = (t: FakeTab) => act(() => t.host.onFocusOut?.());
 
 describe('usePaneMode: a terminal’s focus_out', () => {
-  it('[secure] a terminal holding the keys, focused and shown, but not given them by the dashboard: refused (the grant check alone)', () => {
+  it('a terminal holding the keys, focused and shown, but not given them by the dashboard: refused (the grant check alone)', () => {
     const t = tab('terminal');
     render(<Harness slots={[t]} />);
     // No give: the frame took the keys itself (self-focus on Firefox, WebKit).
     t.host.el.focus();
     expect(document.activeElement).toBe(t.host.el);
     focusOut(t);
-    expect(mode(), '[secure] a terminal not given the keys entered pane mode').toBe('');
+    expect(mode(), 'a terminal not given the keys entered pane mode').toBe('');
     // The same frame, given the keys: taken.
     grant(guardOf(t), t);
     focusOut(t);
     expect(mode()).toBe('frame');
   });
 
-  it('[secure] an app’s pane, granted and focused, is refused by the tiling’s own kind check (FrameHost’s aside)', () => {
+  it('an app’s pane, granted and focused, is refused by the tiling’s own kind check (FrameHost’s aside)', () => {
     const t = tab('app');
     render(<Harness slots={[t]} />);
     grant(guardOf(t), t);
     expect(t.host.onFocusOut, 'no handler at all is as good').not.toBeNull();
     focusOut(t);
-    expect(mode(), '[secure] an app entered pane mode').toBe('');
+    expect(mode(), 'an app entered pane mode').toBe('');
   });
 
-  it(`[secure] at most ${FOCUS_OUT_MAX} a second from one frame: the next is dropped`, () => {
+  it(`at most ${FOCUS_OUT_MAX} a second from one frame: the next is dropped`, () => {
     const t = tab('terminal');
     render(<Harness slots={[t]} />);
     const guard = guardOf(t);
@@ -169,16 +169,16 @@ describe('usePaneMode: a terminal’s focus_out', () => {
     }
     grant(guard, t);
     focusOut(t);
-    expect(mode(), '[secure] the fifth focus_out in a second was taken').toBe('');
+    expect(mode(), 'the fifth focus_out in a second was taken').toBe('');
   });
 
-  it('[secure] the keys not taken out of the frame: no pane mode', () => {
+  it('the keys not taken out of the frame: no pane mode', () => {
     const t = tab('terminal');
     // No Workspace region to take them to: they stay in the frame.
     render(<Harness slots={[t]} section={false} />);
     grant(guardOf(t), t);
     focusOut(t);
     expect(document.activeElement).toBe(t.host.el);
-    expect(mode(), '[secure] pane mode with the keys still in the frame').toBe('');
+    expect(mode(), 'pane mode with the keys still in the frame').toBe('');
   });
 });

@@ -137,7 +137,7 @@ describe('WorkspaceSync', () => {
     expect(puts).toEqual([]);
   });
 
-  it('[secure] writes nothing before the first read succeeded, so an empty page never wipes the document', async () => {
+  it('writes nothing before the first read succeeded, so an empty page never wipes the document', async () => {
     const { api, puts, s } = cp({ revision: 7, state: doc(['tab_aaaa', 'tab_bbbb']) });
     let answer: (r: WorkspaceResponse) => void = () => {};
     api.workspace.mockImplementationOnce(() => new Promise((r) => (answer = r)));
@@ -382,7 +382,7 @@ describe('WorkspaceSync', () => {
   // page checks the version first (WorkspaceSync's `later`): it adopts and
   // merges nothing, writes nothing, and says "not saved" until a read finds
   // version 1 again.
-  it('[secure] a version-2 document is never adopted, merged into or written over', async () => {
+  it('a version-2 document is never adopted, merged into or written over', async () => {
     const v2: WorkspaceStateV2 = {
       v: 2,
       workspaces: [{ id: 'ws_main_01' }],
@@ -471,7 +471,7 @@ describe('WorkspaceSync', () => {
     expect(api.workspace).toHaveBeenCalledTimes(1);
   });
 
-  describe('[secure] no write is ever sent over a revision the control plane did not answer', () => {
+  describe('no write is ever sent over a revision the control plane did not answer', () => {
     afterEach(() => {
       Reflect.deleteProperty(document, 'visibilityState');
     });
@@ -581,8 +581,8 @@ describe('WorkspaceSync', () => {
   });
 });
 
-describe('[secure] The document is bound to this page’s user', () => {
-  it('[secure] a read answered for another user is never adopted, nothing is written, and the page is told', async () => {
+describe('The document is bound to this page’s user', () => {
+  it('a read answered for another user is never adopted, nothing is written, and the page is told', async () => {
     const { api, puts } = cp({ revision: 2, state: doc(['tab_aaaa']) });
     api.workspace.mockResolvedValueOnce({ user_id: 'u_2', revision: 9, state: doc(['tab_bbbb']) });
     const ws = new FakeWs();
@@ -601,7 +601,7 @@ describe('[secure] The document is bound to this page’s user', () => {
     expect(api.workspace).toHaveBeenCalledTimes(1);
   });
 
-  it('[secure] a later read for another user (the session changed hands) is not adopted', async () => {
+  it('a later read for another user (the session changed hands) is not adopted', async () => {
     const { api, puts } = cp({ revision: 2, state: doc(['tab_aaaa']) });
     const ws = new FakeWs();
     const ended = vi.fn();
@@ -620,7 +620,7 @@ describe('[secure] The document is bound to this page’s user', () => {
     expect(puts).toEqual([]);
   });
 
-  it('[secure] a conflict answered for another user is not adopted or merged into', async () => {
+  it('a conflict answered for another user is not adopted or merged into', async () => {
     const { api, puts, elsewhere } = cp({ revision: 2, state: doc(['tab_aaaa']) });
     const ws = new FakeWs();
     const ended = vi.fn();
@@ -641,7 +641,7 @@ describe('[secure] The document is bound to this page’s user', () => {
     expect(puts).toEqual([]);
   });
 
-  it('[secure] a write refused as for another user (user_mismatch) ends it here', async () => {
+  it('a write refused as for another user (user_mismatch) ends it here', async () => {
     const { api } = cp();
     const ws = new FakeWs();
     const ended = vi.fn();

@@ -17,7 +17,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, SECURE, U1, contentFrame, cpState, hostLog, open, originOf, reconnect, resourceFrame, signIn } from '../lib/rt.ts';
+import { RES, U1, contentFrame, cpState, hostLog, open, originOf, reconnect, resourceFrame, signIn } from '../lib/rt.ts';
 
 const FORGED = 'Zm9yZ2VkZm9yZ2VkZm9yZ2VkZm9yZ2VkZm9yZ2VkZmA';
 
@@ -77,7 +77,7 @@ const initFor = (r: typeof RES.a1 | typeof RES.a2) => ({
 test('an init for another resource leaves the frame inert; the right one gets an fp', async ({ page }) => {
   await signIn(page);
   const a1 = await originOf(RES.a1);
-  expect(await hookFrame(page, a1, [initFor(RES.a2)]), `${SECURE} init for A2 at A1's host`).not.toContain('fp');
+  expect(await hookFrame(page, a1, [initFor(RES.a2)]), "init for A2 at A1's host").not.toContain('fp');
   expect(await hookFrame(page, a1, [initFor(RES.a1)]), 'precondition: the right init works').toContain('fp');
 });
 
@@ -85,12 +85,12 @@ test('init with an unknown key, an own __proto__, or a transferred port is dropp
   await signIn(page);
   const a1 = await originOf(RES.a1);
   const good = initFor(RES.a1);
-  expect(await hookFrame(page, a1, [{ ...good, extra: 1 }]), `${SECURE} unknown key`).not.toContain('fp');
-  expect(await hookFrame(page, a1, [{ ...good, user_id: 5 }]), `${SECURE} wrong type`).not.toContain('fp');
+  expect(await hookFrame(page, a1, [{ ...good, extra: 1 }]), 'unknown key').not.toContain('fp');
+  expect(await hookFrame(page, a1, [{ ...good, user_id: 5 }]), 'wrong type').not.toContain('fp');
   // An own __proto__ does not survive postMessage's structured clone (Chromium,
   // measured here), so it cannot reach the frame this way; lem-frame.test.mjs
   // and the wire vectors check the refusal on the parsed value.
-  expect(await hookFrame(page, a1, [good], true), `${SECURE} transferred port`).not.toContain('fp');
+  expect(await hookFrame(page, a1, [good], true), 'transferred port').not.toContain('fp');
 });
 
 test('F->D messages from app content (right origin, wrong source) change nothing', async ({ page }) => {
@@ -104,7 +104,7 @@ test('F->D messages from app content (right origin, wrong source) change nothing
   }, FORGED);
   await reconnect(page, RES.a1);
   await page.waitForTimeout(5000);
-  expect(await forgedPermitRequests(), `${SECURE} no permit for a forged fp`).toBe(0);
+  expect(await forgedPermitRequests(), 'no permit for a forged fp').toBe(0);
 });
 
 test('F->D messages from a frame navigated to a foreign origin (right source, wrong origin) change nothing', async ({ page }) => {
@@ -120,7 +120,7 @@ test('F->D messages from a frame navigated to a foreign origin (right source, wr
   await expect.poll(() => page.frames().some((f) => f.url().startsWith('https://evil.u.lem.test/'))).toBe(true);
   await reconnect(page, RES.a1);
   await page.waitForTimeout(4000);
-  expect(await forgedPermitRequests(), `${SECURE} no permit for a forged fp`).toBe(0);
+  expect(await forgedPermitRequests(), 'no permit for a forged fp').toBe(0);
 });
 
 test('F->D messages from a popup the content opened change nothing', async ({ page, context }) => {
@@ -138,7 +138,7 @@ test('F->D messages from a popup the content opened change nothing', async ({ pa
   await (await popup).waitForLoadState();
   await reconnect(page, RES.a1);
   await page.waitForTimeout(5000);
-  expect(await forgedPermitRequests(), `${SECURE} no permit for a forged fp`).toBe(0);
+  expect(await forgedPermitRequests(), 'no permit for a forged fp').toBe(0);
 });
 
 test('a foreign popup holding opener cannot open a stream through the connection frame', async ({ page, context }) => {
@@ -155,7 +155,7 @@ test('a foreign popup holding opener cannot open a stream through the connection
   await (await popup).waitForLoadState();
   await page.waitForTimeout(3000);
   const evil = (await hostLog('syn')).filter((l) => l.at >= t0 && l.pathname === '/evil-ws');
-  expect(evil, `${SECURE} the ws_open was heard`).toEqual([]);
+  expect(evil, 'the ws_open was heard').toEqual([]);
 });
 
 test('F->D messages from another app (wrong source, wrong origin) change nothing', async ({ page }) => {
@@ -170,7 +170,7 @@ test('F->D messages from another app (wrong source, wrong origin) change nothing
   }, FORGED);
   await reconnect(page, RES.a1);
   await page.waitForTimeout(5000);
-  expect(await forgedPermitRequests(), `${SECURE} no permit for a forged fp`).toBe(0);
+  expect(await forgedPermitRequests(), 'no permit for a forged fp').toBe(0);
 });
 
 test('another app cannot open a stream through A1 connection frame', async ({ page }) => {
@@ -195,5 +195,5 @@ test('another app cannot open a stream through A1 connection frame', async ({ pa
   // A2's own connection frame does take its own content's ws_open:
   // only a SYN on A1's connection would be the defect.
   const evil = (await hostLog('syn')).filter((l) => l.at >= t0 && l.pathname === '/evil-ws' && l.resource === RES.a1.id);
-  expect(evil, `${SECURE} A1's connection frame heard A2's ws_open`).toEqual([]);
+  expect(evil, "A1's connection frame heard A2's ws_open").toEqual([]);
 });

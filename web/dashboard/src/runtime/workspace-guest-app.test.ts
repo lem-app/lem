@@ -80,7 +80,7 @@ beforeEach(() => {
 });
 
 describe('Workspace: an app shared with the user', () => {
-  it("[secure] its frame is on the guest's own label, never the owner's, and recorded for sign-out", async () => {
+  it("its frame is on the guest's own label, never the owner's, and recorded for sign-out", async () => {
     const ws = new Workspaces(CFG, {} as never, {} as never, 'u_guest', undefined, { panes: false });
     const id = await ws.openShared(SHARE, names);
     const t = ws.snapshot.tabs.find((x) => x.id === id);
@@ -112,7 +112,7 @@ describe('Workspace: an app shared with the user', () => {
     expect(t?.ref).toEqual({ kind: 'app', id: SHARE.resource });
   });
 
-  it('[secure] nothing opens without its port, or with a role that does not fit the resource', async () => {
+  it('nothing opens without its port, or with a role that does not fit the resource', async () => {
     const ws = new Workspaces(CFG, {} as never, {} as never, 'u_guest', undefined, { panes: false });
     await expect(ws.openShared({ ...SHARE, upstream: undefined }, names)).rejects.toThrow();
     await expect(

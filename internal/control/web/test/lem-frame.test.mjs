@@ -243,7 +243,7 @@ test('prepare before init is dropped', async () => {
     assert.deepEqual(s.types(), ['ready']);
 });
 
-test('[secure] focus is acted on only after init, and only from its origin', async () => {
+test('focus is acted on only after init, and only from its origin', async () => {
     for (const kind of ['terminal', 'app']) {
         let focused = 0;
         const s = setup({ kind, host: byId(kind === 'app' ? 'base-app' : 'terminal').host, hooks: { onFocus: () => { focused++; } } });
@@ -384,7 +384,7 @@ test('relay only, UDP blocked: after the wait a new PC gathers over TCP/TLS, and
     assert.match(ice[0].msg.candidate, /6001/);
 });
 
-test('[secure] relay only, on the fallback tier: no non-relay candidate leaves, and the PC gathers relay only', async () => {
+test('relay only, on the fallback tier: no non-relay candidate leaves, and the PC gathers relay only', async () => {
     const s = await ready({ relayFallbackMs: 20, retireGraceMs: 20 });
     s.send(offer({ transport: 'relay', ice_servers: PRODUCTION_ICE }));
     await settle();
@@ -508,7 +508,7 @@ async function sessionFor(over) {
     return { s, session: s.sessions[0] };
 }
 
-test('[secure] an offer with mode view gives a view session; none gives control; any other mode is no offer', async () => {
+test('an offer with mode view gives a view session; none gives control; any other mode is no offer', async () => {
     assert.equal((await sessionFor({ mode: 'view' })).session?.mode, 'view');
     assert.equal((await sessionFor({})).session?.mode, 'control');
     for (const mode of ['control', 'View', '', true, null]) {
@@ -521,7 +521,7 @@ test('[secure] an offer with mode view gives a view session; none gives control;
     assert.equal(offerMode(null), 'control');
 });
 
-test('[secure] an app frame offered mode view makes no connection', async () => {
+test('an app frame offered mode view makes no connection', async () => {
     const s = setup({ kind: 'app', host: byId('base-app').host });
     s.send(initFor('base-app', 'app'));
     await settle();
@@ -564,7 +564,7 @@ test('pagehide closes the connection; a bfcache hide (persisted) does not', asyn
 const TAB_CONFIG = { ...CONFIG, ownTab: 'on' };
 const tabOf = (id) => `https://t${byId(id).host.slice(1)}`;
 
-test('[secure] own tabs off: ready goes to D alone, and an init from the tab shell is not taken', async () => {
+test('own tabs off: ready goes to D alone, and an init from the tab shell is not taken', async () => {
     for (const ownTab of [undefined, '', '__LEM_OWN_TAB__', 'ON', true]) {
         const s = setup({ config: { ...CONFIG, ownTab } });
         assert.deepEqual(s.posted, [{ msg: { v: 1, t: 'ready', build: '0123456789ab' }, origin: CP }], String(ownTab));
@@ -576,7 +576,7 @@ test('[secure] own tabs off: ready goes to D alone, and an init from the tab she
     }
 });
 
-test('[secure] own tabs on: ready goes to D and to t<own core>, each with that exact targetOrigin', () => {
+test('own tabs on: ready goes to D and to t<own core>, each with that exact targetOrigin', () => {
     for (const id of ['terminal', 'base-app']) {
         const s = setup({ kind: id === 'terminal' ? 'terminal' : 'app', host: byId(id).host, config: TAB_CONFIG });
         const ready = { v: 1, t: 'ready', build: '0123456789ab' };
@@ -585,7 +585,7 @@ test('[secure] own tabs on: ready goes to D and to t<own core>, each with that e
     }
 });
 
-test('[secure] an init from t<own core> is taken; then everything goes to, and comes only from, that origin', async () => {
+test('an init from t<own core> is taken; then everything goes to, and comes only from, that origin', async () => {
     const s = setup({ config: TAB_CONFIG });
     const tab = tabOf('terminal');
     s.send(initFor('terminal'), { origin: tab });
@@ -603,7 +603,7 @@ test('[secure] an init from t<own core> is taken; then everything goes to, and c
     assert.ok(after.every((p) => p.origin === tab), JSON.stringify(after.map((p) => p.origin)));
 });
 
-test('[secure] an init from D with own tabs on: everything goes to D only, and the shell is not heard', async () => {
+test('an init from D with own tabs on: everything goes to D only, and the shell is not heard', async () => {
     const s = setup({ config: TAB_CONFIG });
     s.send(initFor('terminal'));
     await settle();
@@ -616,7 +616,7 @@ test('[secure] an init from D with own tabs on: everything goes to D only, and t
     assert.deepEqual(s.posted.slice(2).map((p) => [p.msg.t, p.origin]), [['fp', CP]]);
 });
 
-test('[secure] a parent on another core, another label kind, another site or a lookalike is not admitted', async () => {
+test('a parent on another core, another label kind, another site or a lookalike is not admitted', async () => {
     const core = byId('terminal').host.slice(1);
     for (const origin of [
         tabOf('base-app'),                       // t of another resource's core
@@ -634,7 +634,7 @@ test('[secure] a parent on another core, another label kind, another site or a l
     }
 });
 
-test('[secure] the tab origin is computed from the frame\'s own host, at its own port, on https only', () => {
+test('the tab origin is computed from the frame\'s own host, at its own port, on https only', () => {
     const at = (loc) => setup({ config: { ...TAB_CONFIG, port: loc.port ?? '' }, loc }).posted.map((p) => p.origin);
     assert.deepEqual(at({ port: '8443' }), [CP, `${tabOf('terminal')}:8443`]);
     // Not a label host, or not https: D alone.
@@ -645,7 +645,7 @@ test('[secure] the tab origin is computed from the frame\'s own host, at its own
 
 const appInit = (path) => ({ ...initFor('base-app', 'app'), ...(path === undefined ? {} : { path }) });
 
-test('[secure] init.path is taken only from the tab shell, never from D', async () => {
+test('init.path is taken only from the tab shell, never from D', async () => {
     const tab = tabOf('base-app');
     const fromTab = setup({ kind: 'app', host: byId('base-app').host, config: TAB_CONFIG });
     fromTab.send(appInit('/media/1?t=30'), { origin: tab });
@@ -673,7 +673,7 @@ test('[secure] init.path is taken only from the tab shell, never from D', async 
     assert.equal(plain.frame.state, 'ready');
 });
 
-test('[secure] a reserved, dotted, fragment or foreign init.path leaves the frame waiting (the schema refuses it)', async () => {
+test('a reserved, dotted, fragment or foreign init.path leaves the frame waiting (the schema refuses it)', async () => {
     const tab = tabOf('base-app');
     for (const path of ['/__bb/start', '/__bb', '/__BB/clear', '/__bitbang__/label-sw.js', '/__lem/tab/land', '/x/../__bb/start',
         '/x/%2e%2E/__bb/start', '/x#y', '/#/admin', '//evil.test/x', '/\\evil.test', 'https://evil.test/', 'x', '', '/a b', '/a\nb',
@@ -737,14 +737,14 @@ test('restart: the same connection, certificate and policy, the fresh servers, a
     assert.equal(pc.closed, false);
     assert.equal(pc.srd.length, 2, 'the restart offer applied to the same connection');
     assert.deepEqual(pc.configured.at(-1).iceServers, FRESH);
-    assert.equal(pc.configured.at(-1).iceTransportPolicy, 'relay', '[secure] relay only stays relay only');
+    assert.equal(pc.configured.at(-1).iceTransportPolicy, 'relay', 'relay only stays relay only');
     assert.equal(pc.cfg.certificates[0], s.frame.cert);
     assert.equal(answers().length, 2);
     assert.equal(s.sessions.length, 1, 'the session goes on: no new one');
     // Local candidates of the round: only relay ones, counted again.
     pc.onicecandidate({ candidate: { candidate: 'candidate:1 1 udp 1 10.0.0.1 5000 typ host' } });
     pc.onicecandidate({ candidate: { candidate: 'candidate:2 1 udp 1 192.0.2.9 6000 typ relay raddr 0.0.0.0 rport 0' } });
-    assert.equal(s.frame.iceOut, 1, '[secure] only relay candidates leave the frame');
+    assert.equal(s.frame.iceOut, 1, 'only relay candidates leave the frame');
     // The round trip: one pong, n as received; a second ping gets none.
     dc.onmessage({ data: frameBuf(0, FLAG_SYN | FLAG_FIN, { type: 'session.ping', n: N }) });
     dc.onmessage({ data: frameBuf(0, FLAG_SYN | FLAG_FIN, { type: 'session.ping', n: N }) });
@@ -755,7 +755,7 @@ test('restart: the same connection, certificate and policy, the fresh servers, a
     assert.equal(pc.srd.length, 3);
 });
 
-test('[secure] a restart whose fp_H is not the first offer\'s ends the connection, unapplied', async () => {
+test('a restart whose fp_H is not the first offer\'s ends the connection, unapplied', async () => {
     for (const sdp of [sdpWith(new Uint8Array(32).fill(0xbb)), sdpWith(FP_H) + `a=fingerprint:sha-256 ${hex(new Uint8Array(32).fill(0xbb))}\r\n`]) {
         const { s, pc } = await openSession();
         s.send(restartMsg({ sdp }));
@@ -767,7 +767,7 @@ test('[secure] a restart whose fp_H is not the first offer\'s ends the connectio
     }
 });
 
-test('[secure] a restart answer without fp_b is never posted, and the connection ends', async () => {
+test('a restart answer without fp_b is never posted, and the connection ends', async () => {
     const { s, pc } = await openSession();
     FakePC.answerFp = new Uint8Array(32).fill(0xee);
     s.send(restartMsg());
@@ -776,7 +776,7 @@ test('[secure] a restart answer without fp_b is never posted, and the connection
     assert.ok(pc.closed);
 });
 
-test('[secure] a restart for another cid, before the session is open, or during a round is not taken', async () => {
+test('a restart for another cid, before the session is open, or during a round is not taken', async () => {
     const a = await openSession();
     a.s.send(restartMsg({ cid: encodeBase64Url(new Uint8Array(16).fill(9)) }));
     await settle();
@@ -798,7 +798,7 @@ test('[secure] a restart for another cid, before the session is open, or during 
     assert.equal(c.pc.srd.length, 2);
 });
 
-test('[secure] no pong before a restart was answered, and none for a malformed n', async () => {
+test('no pong before a restart was answered, and none for a malformed n', async () => {
     const { s, dc, sent } = await openSession();
     dc.onmessage({ data: frameBuf(0, FLAG_SYN, { type: 'session.ping', n: N }) });
     assert.equal(pongs(sent).length, 0, 'no restart: no pong');
@@ -858,7 +858,7 @@ test('a candidate that comes while the restart answer is being made is applied, 
     assert.equal(s.posted.filter((p) => p.msg.t === 'answer').length, 2);
 });
 
-test('[secure] relay only: a host candidate the host sends is not applied, in any round', async () => {
+test('relay only: a host candidate the host sends is not applied, in any round', async () => {
     const { s, pc } = await openSession({ transport: 'relay', ice_servers: [{ urls: ['turn:192.0.2.1:3478'], username: 'u', credential: 'c' }] });
     s.send({ v: 1, t: 'ice', cid: CID, candidate: 'candidate:1 1 udp 1 10.0.0.3 3001 typ host' });
     s.send({ v: 1, t: 'ice', cid: CID, candidate: 'candidate:2 1 udp 1 192.0.2.1 6000 typ relay raddr 0.0.0.0 rport 0' });
@@ -889,21 +889,21 @@ async function relaySession(readyOpts) {
     return { s, pc, dc, sent };
 }
 
-test('[secure] a relay-only restart allocates on its tier\'s TURN URLs only, and only relay candidates leave', async () => {
+test('a relay-only restart allocates on its tier\'s TURN URLs only, and only relay candidates leave', async () => {
     const { s, pc } = await relaySession({ relayFallbackMs: 10_000 });
     const answers = () => s.posted.filter((p) => p.msg.t === 'answer').length;
     s.send(restartMsg({ ice_servers: PRODUCTION_ICE }));
     await settle();
     assert.equal(FakePC.instances.length, 2, 'the same PeerConnection');
-    assert.deepEqual(turnUrls(pc), ['turn:turn.lem.test:3478?transport=udp'], '[secure] one tier, one allocation');
-    assert.equal(pc.cfg.iceTransportPolicy, 'relay', '[secure] relay only');
+    assert.deepEqual(turnUrls(pc), ['turn:turn.lem.test:3478?transport=udp'], 'one tier, one allocation');
+    assert.equal(pc.cfg.iceTransportPolicy, 'relay', 'relay only');
     assert.equal(answers(), 1, 'the answer waits for a relay candidate on its tier');
     pc.onicecandidate({ candidate: { candidate: 'candidate:1 1 udp 1 10.0.0.1 5000 typ host' } });
     pc.onicecandidate({ candidate: { candidate: RELAY.replace('6000', '6100') } });
     await settle();
     assert.equal(answers(), 2);
     const ice = s.posted.filter((p) => p.msg.t === 'ice' && p.msg.candidate !== '').map((p) => p.msg.candidate);
-    assert.deepEqual(ice.slice(1), [RELAY.replace('6000', '6100')], '[secure] no host candidate of the restart leaves');
+    assert.deepEqual(ice.slice(1), [RELAY.replace('6000', '6100')], 'no host candidate of the restart leaves');
 });
 
 test('a relay-only restart that gathers no relay candidate answers anyway, and the next restart gathers on the other tier', async () => {
@@ -921,7 +921,7 @@ test('a relay-only restart that gathers no relay candidate answers anyway, and t
     assert.deepEqual(turnUrls(pc), ['turns:turn.lem.test:443?transport=tcp']);
 });
 
-test('[secure] a PeerConnection of a tier given up on never takes a restart', async () => {
+test('a PeerConnection of a tier given up on never takes a restart', async () => {
     const s = await ready({ relayFallbackMs: 20, retireGraceMs: 10_000 });
     s.send(offer({ transport: 'relay', ice_servers: PRODUCTION_ICE }));
     await settle();
@@ -935,8 +935,8 @@ test('[secure] a PeerConnection of a tier given up on never takes a restart', as
     await settle();
     s.send(restartMsg({ ice_servers: PRODUCTION_ICE }));
     await settle();
-    assert.equal(udp.srd.length, 1, '[secure] the retired PC took nothing');
-    assert.equal(udp.configured, undefined, '[secure] nor any servers');
+    assert.equal(udp.srd.length, 1, 'the retired PC took nothing');
+    assert.equal(udp.configured, undefined, 'nor any servers');
     assert.equal(tls.srd.length, 2);
     udp.iceConnectionState = 'disconnected';
     udp.oniceconnectionstatechange?.();

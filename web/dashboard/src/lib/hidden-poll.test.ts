@@ -79,7 +79,7 @@ describe('pollWhileHidden', () => {
     stop();
   });
 
-  it('[secure] the day hidden is the wall clock: a timer that fires late after a sleep reads nothing', async () => {
+  it('the day hidden is the wall clock: a timer that fires late after a sleep reads nothing', async () => {
     const doc = fakeDoc('visible');
     let wall = 1_000_000;
     const read = vi.fn(async () => 'ok' as const);
@@ -88,9 +88,9 @@ describe('pollWhileHidden', () => {
     // The machine asleep: one timer, firing a day and more later.
     wall += HIDDEN_MAX_MS + 1;
     await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);
-    expect(read, '[secure] a read after a day hidden').not.toHaveBeenCalled();
+    expect(read, 'a read after a day hidden').not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(60 * 60_000);
-    expect(read, '[secure] a read after a day hidden').not.toHaveBeenCalled();
+    expect(read, 'a read after a day hidden').not.toHaveBeenCalled();
     // Shown, then hidden again: reads again.
     doc.set('visible');
     doc.set('hidden');
@@ -99,9 +99,9 @@ describe('pollWhileHidden', () => {
     stop();
   });
 
-  it('[secure] 401 and 403 are refusals; other failures are not', () => {
-    expect(refused(problem(401)), '[secure] 401').toBe(true);
-    expect(refused(problem(403)), '[secure] 403').toBe(true);
+  it('401 and 403 are refusals; other failures are not', () => {
+    expect(refused(problem(401)), '401').toBe(true);
+    expect(refused(problem(403)), '403').toBe(true);
     expect(refused(problem(503))).toBe(false);
     expect(refused(new Error('offline'))).toBe(false);
   });

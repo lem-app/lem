@@ -29,7 +29,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, SECURE, activateFrame, open, resourceFrame, signIn } from '../lib/rt.ts';
+import { RES, activateFrame, open, resourceFrame, signIn } from '../lib/rt.ts';
 import { hookContext, termStats } from '../lib/term-hook.ts';
 
 async function terminal(page: Page): Promise<Frame> {
@@ -82,7 +82,7 @@ test.describe('as it is', () => {
     const f = await terminal(page);
     const why = await gpuWhy(f);
     test.info().annotations.push({ type: 'gpu', description: `${browserName}: ${why}` });
-    expect(await renderer(f), `${SECURE} WebGL on a software GL, slower than the DOM`).toBe('dom');
+    expect(await renderer(f), 'WebGL on a software GL, slower than the DOM').toBe('dom');
     // Chromium has WebGL here, in SwiftShader, and says so; WebKit names
     // it "Apple GPU" on Linux (a mask): both refused as software.
     if (browserName === 'firefox') expect(why, 'Firefox here has no WebGL').toBe('none');
@@ -142,7 +142,7 @@ test.describe('on a GPU (the software GL passed off as one)', () => {
     expect(await loseContext(f)).toBe(true);
     // xterm's addon alone waits 3 s for the context to come back, drawing
     // nothing; term.js falls back as the loss is reported.
-    await expect.poll(() => renderer(f), { message: `${SECURE} a lost context left WebGL drawing (a blank grid)`, timeout: 2000, intervals: [50] }).toBe('dom');
+    await expect.poll(() => renderer(f), { message: 'a lost context left WebGL drawing (a blank grid)', timeout: 2000, intervals: [50] }).toBe('dom');
     expect(Date.now() - t0, 'the fallback took as long as the addon\'s own wait').toBeLessThan(2500);
     // The DOM renderer has the screen as it was, and draws what comes next.
     await expect(f.locator('.xterm-rows')).toContainText('more-output-2');
@@ -165,7 +165,7 @@ test.describe('on a GPU (the software GL passed off as one)', () => {
     // it), then given back.
     await page.waitForTimeout(2000);
     expect(await renderer(f), 'released at once: a quick tab switch would lose it').toBe('webgl');
-    await expect.poll(() => renderer(f), { message: `${SECURE} a hidden frame kept its WebGL context`, timeout: 10_000, intervals: [250] }).toBe('dom');
+    await expect.poll(() => renderer(f), { message: 'a hidden frame kept its WebGL context', timeout: 10_000, intervals: [250] }).toBe('dom');
     expect(await hasContext(f), 'the context is given back, not only unused').toBe(false);
     await hide(false);
     await expect.poll(() => renderer(f), { timeout: 3000, intervals: [100] }).toBe('webgl');
@@ -241,7 +241,7 @@ test.describe('on a GPU (the software GL passed off as one)', () => {
     const a = await areas();
     test.info().annotations.push({ type: 'atlas', description: JSON.stringify(a) });
     expect(a[0]?.most ?? 0, 'the glyphs did not grow the atlas past the budget').toBeGreaterThan(budget);
-    expect(a.length, `${SECURE} the atlas grew past SLOW_GPU.atlasArea and was kept: no new addon`).toBe(2);
+    expect(a.length, 'the atlas grew past SLOW_GPU.atlasArea and was kept: no new addon').toBe(2);
     // Not before the budget: the first addon went only once past it, and
     // within about a second of drawing more.
     expect(a[0]?.most ?? 0).toBeLessThan(3 * budget);
@@ -299,7 +299,7 @@ test.describe('on a GPU (the software GL passed off as one)', () => {
       }
     });
     await page.keyboard.type('flood\r');
-    await expect.poll(() => renderer(f), { message: `${SECURE} WebGL that fell behind kept drawing`, timeout: 15_000, intervals: [250] }).toBe('dom');
+    await expect.poll(() => renderer(f), { message: 'WebGL that fell behind kept drawing', timeout: 15_000, intervals: [250] }).toBe('dom');
     expect(await gpuWhy(f)).toBe('slow');
     await page.keyboard.press('Control+C');
     await expect(f.locator('.lem-test-rows')).toContainText('flood stopped', { timeout: 5000 });

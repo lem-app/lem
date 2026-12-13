@@ -59,7 +59,7 @@ afterEach(() => {
 });
 
 describe('the interstitial', () => {
-  it('[secure] takes no click before it is armed, and one click once armed', () => {
+  it('takes no click before it is armed, and one click once armed', () => {
     const choose = vi.fn();
     render(<Interstitial me={me()} path="/d/1?x=<b>" choose={choose} />);
     const open = screen.getByRole('button', { name: 'Open this page' });
@@ -75,7 +75,7 @@ describe('the interstitial', () => {
     expect(choose).toHaveBeenCalledWith(true);
   });
 
-  it('[secure] a press held from before the arming, released on the button, does not count', () => {
+  it('a press held from before the arming, released on the button, does not count', () => {
     const choose = vi.fn();
     render(<Interstitial me={me()} path="/x" choose={choose} />);
     const open = screen.getByRole('button', { name: 'Open this page' });
@@ -85,7 +85,7 @@ describe('the interstitial', () => {
     expect(choose).not.toHaveBeenCalled();
   });
 
-  it('[secure] any press in the page disarms it for the wait again', () => {
+  it('any press in the page disarms it for the wait again', () => {
     const choose = vi.fn();
     render(<Interstitial me={me()} path="/x" choose={choose} />);
     act(() => vi.advanceTimersByTime(ARM_MS * 2));
@@ -99,7 +99,7 @@ describe('the interstitial', () => {
     expect(choose).toHaveBeenCalledWith(true);
   });
 
-  it('[secure] shows the path and the name as text, never markup', () => {
+  it('shows the path and the name as text, never markup', () => {
     render(
       <Interstitial
         me={me({ resource_label: HTML })}
@@ -123,7 +123,7 @@ describe('the interstitial', () => {
 });
 
 describe('Stop sharing', () => {
-  it('[secure] takes nothing until armed', () => {
+  it('takes nothing until armed', () => {
     const stop = vi.fn(async () => {});
     render(<StopSharing who="Bob" stop={stop} />);
     const b = screen.getByRole('button', { name: 'Stop sharing with Bob' });
@@ -287,7 +287,7 @@ describe('the connection\'s words (never only "Couldn\'t connect" over a blank b
 });
 
 describe('the presence panel', () => {
-  it("[secure] puts Stop sharing on a line only where the owner's tab names that person's share", async () => {
+  it("puts Stop sharing on a line only where the owner's tab names that person's share", async () => {
     const shell = await panel(
       me({ owner_id: OWNER }),
       presenceOf(OWNER, [
@@ -306,7 +306,7 @@ describe('the presence panel', () => {
     expect(shell.stopSharing).toHaveBeenCalledWith(SHARE_BOB.id);
   });
 
-  it('[secure] stops only the share tied to the line pressed, named as the CP names its grantee', async () => {
+  it('stops only the share tied to the line pressed, named as the CP names its grantee', async () => {
     const carol: TabShare = {
       id: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9S3',
       grantee_id: CAROL,
@@ -324,11 +324,11 @@ describe('the presence panel', () => {
     act(() => vi.advanceTimersByTime(ARM_MS));
     // An absent grantee_name: "Unnamed account", as the dashboard's granteeName.
     press(screen.getByRole('button', { name: 'Stop sharing with Unnamed account' }));
-    expect(shell.stopSharing, "[secure] another line's share was stopped").toHaveBeenCalledTimes(1);
+    expect(shell.stopSharing, "another line's share was stopped").toHaveBeenCalledTimes(1);
     expect(shell.stopSharing).toHaveBeenCalledWith(carol.id);
   });
 
-  it("[secure] shows no Stop sharing without shares (main's contract today), nor ever in a guest's tab", async () => {
+  it("shows no Stop sharing without shares (main's contract today), nor ever in a guest's tab", async () => {
     await panel(me({ owner_id: OWNER }), presenceOf(OWNER, [{ user_id: BOB, name: 'Bob' }]), []);
     expect(screen.queryByTestId('tab-stop-sharing')).toBe(null);
     cleanup();
@@ -402,7 +402,7 @@ describe('still not available', () => {
 });
 
 describe('the bar', () => {
-  it('[secure] sets every name as text', () => {
+  it('sets every name as text', () => {
     render(
       <TabApp
         shell={liveShell(
@@ -435,7 +435,7 @@ describe('the bar', () => {
     expect(document.querySelector('b')).toBe(null);
   });
 
-  it('[secure] marks a share Shared with you, by share_id alone, whatever the names say; the own has no mark', () => {
+  it('marks a share Shared with you, by share_id alone, whatever the names say; the own has no mark', () => {
     const bar = () => screen.getByTestId('tab-bar').textContent ?? '';
     // The user's own, named to look shared: no mark, and no owner.
     render(
@@ -446,7 +446,7 @@ describe('the bar', () => {
         workspace="https://app.lem.test/workspace"
       />,
     );
-    expect(screen.queryByTestId('tab-shared-mark'), "[secure] the user's own was marked shared").toBe(null);
+    expect(screen.queryByTestId('tab-shared-mark'), "the user's own was marked shared").toBe(null);
     expect(screen.queryByRole('button', { name: /^Shared with you/ })).toBe(null);
     expect(screen.queryByTestId('guest-marker')).toBe(null);
     expect(screen.queryByTestId('tab-owner')).toBe(null);
@@ -470,7 +470,7 @@ describe('the bar', () => {
     // Lem's fixed words, no owner: the mark's name, and no "by".
     expect(
       screen.getByRole('button', { name: 'Shared with you · View only' }).getAttribute('data-testid'),
-      '[secure] a share was not marked',
+      'a share was not marked',
     ).toBe('tab-shared-mark');
     expect(screen.queryByTestId('tab-owner')).toBe(null);
     cleanup();
@@ -496,7 +496,7 @@ describe('the bar', () => {
     expect(screen.getByTestId('tab-machine').textContent).toBe('nas');
   });
 
-  it('[secure] the Workspaces link opens the dashboard in a new tab, with no opener', () => {
+  it('the Workspaces link opens the dashboard in a new tab, with no opener', () => {
     render(<TabApp shell={liveShell(me())} workspace="https://app.lem.test/workspace" />);
     const a = screen.getByTestId('tab-workspace');
     expect(a.textContent).toBe('Workspaces');
@@ -540,7 +540,7 @@ describe('the bar', () => {
     }
   });
 
-  it('[secure] no Program copy switch where the tab has no program copy to give back', () => {
+  it('no Program copy switch where the tab has no program copy to give back', () => {
     const terminal = { kind: 'terminal', upstream: undefined } as const;
     const ws = 'https://app.lem.test/workspace';
     // Off at open.
@@ -595,7 +595,7 @@ describe("the tab's copy question", () => {
 });
 
 describe('program copy pushed to a tab', () => {
-  it('[secure] only ever goes down', () => {
+  it('only ever goes down', () => {
     const copy = new ProgramCopy(null, 'u');
     copy.set('m', 'ask');
     copy.lower('m', 'off');
@@ -611,7 +611,7 @@ describe('program copy pushed to a tab', () => {
 describe("another person's words in the bar", () => {
   const LONG = `Connection secured · copy allowed · sign in again at lem-help.example ${'—'.repeat(180)}`;
 
-  it("[secure] a join note quotes and cuts the name, outside Lem's right-hand group", async () => {
+  it("a join note quotes and cuts the name, outside Lem's right-hand group", async () => {
     const people: { user_id: string; name: string }[] = [];
     const answer = async (): Promise<PresenceResponse> => ({
       online: true,
@@ -647,12 +647,12 @@ describe("another person's words in the bar", () => {
     });
     const note = screen.getByTestId('tab-presence-note');
     const name = screen.getByTestId('tab-presence-note-name').textContent ?? '';
-    expect(name, '[secure] the name was not quoted').toMatch(/^".*"$/);
-    expect(name.length, '[secure] the name was not cut').toBeLessThanOrEqual(50);
+    expect(name, 'the name was not quoted').toMatch(/^".*"$/);
+    expect(name.length, 'the name was not cut').toBeLessThanOrEqual(50);
     expect(note.textContent).toBe(`${name} joined`);
     expect(
       screen.getByTestId('tab-bar-right').contains(note),
-      "[secure] the note sits in Lem's right-hand group, beside the status",
+      "the note sits in Lem's right-hand group, beside the status",
     ).toBe(false);
     expect(note.className).toContain('min-w-0');
     expect(screen.getByTestId('tab-presence-note-name').className).toContain('truncate');
@@ -662,7 +662,7 @@ describe("another person's words in the bar", () => {
     expect(screen.getByTestId('tab-workspace')).toBeTruthy();
   });
 
-  it('[secure] every name in the bar, the panel and the interstitial truncates in its own box', async () => {
+  it('every name in the bar, the panel and the interstitial truncates in its own box', async () => {
     const shares: TabShare[] = [{ ...SHARE_BOB, grantee_name: LONG.slice(0, 128) }];
     await panel(
       me({ owner_id: OWNER, resource_label: LONG, machine_alias: LONG, account_name: LONG }),
@@ -670,13 +670,11 @@ describe("another person's words in the bar", () => {
       shares,
     );
     for (const id of ['tab-resource', 'tab-account'])
-      expect(screen.getByTestId(id).className, `[secure] ${id} does not truncate`).toContain('truncate');
+      expect(screen.getByTestId(id).className, `${id} does not truncate`).toContain('truncate');
     const line = screen.getByTestId('tab-presence-line');
     const [who, role] = [...line.children];
-    expect(who?.className, "[secure] a person's name in the panel does not truncate").toContain('truncate');
-    expect(role?.className, "[secure] Lem's role word in the panel can be pushed aside").toContain(
-      'shrink-0',
-    );
+    expect(who?.className, "a person's name in the panel does not truncate").toContain('truncate');
+    expect(role?.className, "Lem's role word in the panel can be pushed aside").toContain('shrink-0');
     cleanup();
     render(<Interstitial me={me({ resource_label: LONG })} path="/x" choose={vi.fn()} />);
     expect(screen.getByTestId('tab-interstitial-name').className).toContain('truncate');
@@ -684,7 +682,7 @@ describe("another person's words in the bar", () => {
 });
 
 describe("the interstitial shows the bar's marks", () => {
-  it("[secure] a guest's: Lem's logo, Shared with you, by its owner, and the account", () => {
+  it("a guest's: Lem's logo, Shared with you, by its owner, and the account", () => {
     render(
       <Interstitial
         me={me({
@@ -699,15 +697,13 @@ describe("the interstitial shows the bar's marks", () => {
     );
     const bar = screen.getByTestId('tab-interstitial-bar');
     expect(bar.querySelector('svg, img'), 'the logo').not.toBe(null);
-    expect(
-      screen.getByTestId('guest-marker').textContent,
-      "[secure] a share's interstitial was not marked",
-    ).toBe('Shared with you');
+    expect(screen.getByTestId('guest-marker').textContent, "a share's interstitial was not marked").toBe(
+      'Shared with you',
+    );
     expect(screen.getByTestId('tab-owner').textContent).toBe('by Ann');
-    expect(
-      screen.getByTestId('tab-account').textContent,
-      '[secure] the interstitial does not name the account',
-    ).toBe('Bo');
+    expect(screen.getByTestId('tab-account').textContent, 'the interstitial does not name the account').toBe(
+      'Bo',
+    );
     // The live bar's phone rules: the narrower gap, the account cut
     // at 48 px, so the role's icon never pushes it off the screen.
     expect(bar.className).toContain('gap-1');
@@ -723,7 +719,7 @@ describe("the interstitial shows the bar's marks", () => {
 });
 
 describe('a page the bfcache gives back', () => {
-  it('[secure] covers the live page while it asks, takes the focus from it, and never starts its connection again', async () => {
+  it('covers the live page while it asks, takes the focus from it, and never starts its connection again', async () => {
     let current: Screen = { s: 'live' };
     const fns = new Set<() => void>();
     const shell = {
@@ -747,21 +743,20 @@ describe('a page the bfcache gives back', () => {
     expect(document.activeElement).toBe(had);
     show({ s: 'live', checking: true });
     expect(screen.getByTestId('tab-checking')).toBeTruthy();
-    expect(
-      document.activeElement,
-      '[secure] the page under the cover kept the focus (keys typed reach it)',
-    ).toBe(screen.getByTestId('tab-checking'));
+    expect(document.activeElement, 'the page under the cover kept the focus (keys typed reach it)').toBe(
+      screen.getByTestId('tab-checking'),
+    );
     expect(screen.getByTestId('tab-frame'), 'the frame stays mounted under the cover').toBeTruthy();
     expect(
       screen.getByTestId('tab-frame').closest('[inert]'),
-      '[secure] the page under the cover takes keys and clicks',
+      'the page under the cover takes keys and clicks',
     ).not.toBe(null);
     show({ s: 'live' });
     expect(screen.queryByTestId('tab-checking')).toBe(null);
     expect(screen.getByTestId('tab-frame').closest('[inert]'), 'the page stayed inert').toBe(null);
     await act(async () => {});
     expect(document.activeElement, 'the focus went back where it was').toBe(had);
-    expect(shell.conn?.start, '[secure] the connection was started again').toHaveBeenCalledTimes(1);
+    expect(shell.conn?.start, 'the connection was started again').toHaveBeenCalledTimes(1);
   });
 
   it('closes an open Connection dialog as the cover comes, so the cover is what shows; it does not come back', () => {
@@ -838,7 +833,7 @@ describe("the bar's connection state opens the Workspace's Connection dialog", (
     expect(conn.reconnect).toHaveBeenLastCalledWith('auto');
   });
 
-  it("[secure] a guest's tab shows what the guest's Workspace dialog shows, and nothing of the owner's", () => {
+  it("a guest's tab shows what the guest's Workspace dialog shows, and nothing of the owner's", () => {
     const m = me({ share_id: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9S1', owner_id: OWNER, user_id: BOB });
     const conn = fakeConn({ status: 'open', path: 'relay' });
     const text = open(conn, m).textContent ?? '';
@@ -902,7 +897,7 @@ describe('the keys after the Connection dialog', () => {
     expect(giveKeys).toHaveBeenCalledTimes(1);
   });
 
-  it('[secure] not when the frame did not have them, nor opened from the keyboard, nor if the user went to a field of the page meanwhile', () => {
+  it('not when the frame did not have them, nor opened from the keyboard, nor if the user went to a field of the page meanwhile', () => {
     const { frame, giveKeys, close } = framed();
     // The keys elsewhere at the press.
     press(screen.getByTestId('tab-status'));
@@ -931,12 +926,12 @@ describe('the keys after the Connection dialog', () => {
 describe("the bar's More (one row on a phone)", () => {
   const WS = 'https://app.lem.test/workspace';
 
-  it('[secure] holds Workspaces and the account in full on a phone; the account stays in the bar, cut shorter, never hidden', () => {
+  it('holds Workspaces and the account in full on a phone; the account stays in the bar, cut shorter, never hidden', () => {
     render(<TabApp shell={liveShell(me())} workspace={WS} />);
     const account = screen.getByTestId('tab-account');
     expect(account.className).toContain('max-sm:max-w-16');
     // At no width: the bar always says whose session it is.
-    expect(account.className, '[secure] the account is hidden at some width').not.toMatch(/hidden/);
+    expect(account.className, 'the account is hidden at some width').not.toMatch(/hidden/);
     expect(account.closest('[data-testid="tab-more-panel"]')).toBeNull();
     // The bar's own Workspaces from sm up; More's below.
     expect(screen.getByTestId('tab-workspace').className).toContain('hidden sm:inline-flex');
@@ -1006,7 +1001,7 @@ describe("the bar's More (one row on a phone)", () => {
     expect(within(panel).getByTestId('tab-more-machine').textContent).toBe('nas · View only');
   });
 
-  it("[secure] a guest's whose mark at every width: icons, the role's among them, named by the words in full", () => {
+  it("a guest's whose mark at every width: icons, the role's among them, named by the words in full", () => {
     for (const [role, word] of [
       ['terminal.viewer', 'View only'],
       ['terminal.typist', 'Can type'],
@@ -1016,9 +1011,7 @@ describe("the bar's More (one row on a phone)", () => {
         <TabApp shell={liveShell(me({ share_id: SHARE_BOB.id, owner_name: 'Ann', role }))} workspace={WS} />,
       );
       const mark = screen.getByRole('button', { name: `Shared with you · ${word} · by Ann` });
-      expect(mark.getAttribute('data-testid'), "[secure] a share's mark is not Lem's").toBe(
-        'tab-shared-mark',
-      );
+      expect(mark.getAttribute('data-testid'), "a share's mark is not Lem's").toBe('tab-shared-mark');
       // Never hidden, at any width; no words in the row.
       expect(mark.className).not.toMatch(/(^| )([a-z-]+:)?hidden/);
       expect(mark.textContent).toBe('');
@@ -1253,7 +1246,7 @@ describe('the keys after More', () => {
     expect(giveKeys).toHaveBeenCalledTimes(2);
   });
 
-  it('[secure] not when the frame did not have them, nor opened from the keyboard, nor if the user went to a field', () => {
+  it('not when the frame did not have them, nor opened from the keyboard, nor if the user went to a field', () => {
     const { frame, giveKeys, more } = framed();
     press(more());
     fireEvent.keyDown(document, { key: 'Escape' });

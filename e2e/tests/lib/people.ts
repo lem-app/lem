@@ -65,4 +65,3 @@ export const test = base.extend<{ people: People }>({
 });
 
 export { expect };
-export { SECURE } from './fixtures.ts';

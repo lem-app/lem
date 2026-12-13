@@ -29,7 +29,6 @@ import { expect, test } from '../lib/fixtures.ts';
 import {
   HOST_API,
   RES,
-  SECURE,
   activateFrame,
   cpState,
   dropSignaling,
@@ -190,7 +189,7 @@ test('a restart taken but never established: Reconnecting… while it may, then 
   }
 });
 
-test('[secure] a restart offer naming another certificate, even signed by the host key, never reaches the frame', async ({ page }) => {
+test('a restart offer naming another certificate, even signed by the host key, never reaches the frame', async ({ page }) => {
   const f = await shell(page);
   await hostApi('offer=other-fp');
   try {
@@ -198,10 +197,10 @@ test('[secure] a restart offer naming another certificate, even signed by the ho
     if (first === undefined) throw new Error('no connection');
     await dropSignaling();
     await expect.poll(async () => (await made(RES.termA)).length, { timeout: 20_000 }).toBe(2);
-    expect(await f.evaluate(() => (window as unknown as { __restarts: number }).__restarts), `${SECURE} the frame was posted the restart`).toBe(0);
-    expect(await phases(first.cid), `${SECURE} the restart was answered`).toEqual(['offer']);
+    expect(await f.evaluate(() => (window as unknown as { __restarts: number }).__restarts), 'the frame was posted the restart').toBe(0);
+    expect(await phases(first.cid), 'the restart was answered').toEqual(['offer']);
     const errors = (await cpState()).client_errors.filter((e) => e.cid === first.cid);
-    expect(errors, `${SECURE} no client_error`).toEqual([expect.objectContaining({ code: 'host_identity_check_failed' })]);
+    expect(errors, 'no client_error').toEqual([expect.objectContaining({ code: 'host_identity_check_failed' })]);
     // A fresh connection instead: a new certificate, a new permit.
     const [, second] = await made(RES.termA);
     expect(second?.replaces).toBe(first.cid);
@@ -212,7 +211,7 @@ test('[secure] a restart offer naming another certificate, even signed by the ho
   }
 });
 
-test('[secure] signaling swaps fp_H in a restart offer: refused, a fresh connection instead', async ({ page }) => {
+test('signaling swaps fp_H in a restart offer: refused, a fresh connection instead', async ({ page }) => {
   const f = await shell(page);
   await setHooks(page, ['swap-fp-h-restart']);
   try {
@@ -220,9 +219,9 @@ test('[secure] signaling swaps fp_H in a restart offer: refused, a fresh connect
     if (first === undefined) throw new Error('no connection');
     await dropSignaling();
     await expect.poll(async () => (await made(RES.termA)).length, { timeout: 20_000 }).toBe(2);
-    expect(await f.evaluate(() => (window as unknown as { __restarts: number }).__restarts), `${SECURE} the frame was posted the restart`).toBe(0);
+    expect(await f.evaluate(() => (window as unknown as { __restarts: number }).__restarts), 'the frame was posted the restart').toBe(0);
     const errors = (await cpState()).client_errors.filter((e) => e.cid === first.cid);
-    expect(errors, SECURE).toEqual([expect.objectContaining({ code: 'host_identity_check_failed' })]);
+    expect(errors).toEqual([expect.objectContaining({ code: 'host_identity_check_failed' })]);
   } finally {
     await setHooks(page, []);
   }
@@ -260,14 +259,14 @@ async function watchConfig(page: Page, plantAll: boolean): Promise<void> {
   }, plantAll);
 }
 
-test('[secure] a relay-only restart asks the browser for relay only', async ({ page }) => {
+test('a relay-only restart asks the browser for relay only', async ({ page }) => {
   await watchConfig(page, false);
   const { f, cid } = await relayShell(page);
   await dropSignaling();
   await expect.poll(() => phases(cid), { timeout: 20_000 }).toEqual(['offer', 'answer', 'established']);
   expect((await made(RES.termA)).length, 'no new connection').toBe(2);
   const policies = await f.evaluate(() => (window as unknown as { __policies: string[] }).__policies);
-  expect(policies, `${SECURE} the restart's configuration`).toEqual(['relay']);
+  expect(policies, "the restart's configuration").toEqual(['relay']);
   await expect(workspace(page).getByRole('button', { name: 'Connection: shell', exact: true })).toContainText('relay only');
   await activateFrame(page, f);
   await f.locator('.xterm').click();
@@ -275,7 +274,7 @@ test('[secure] a relay-only restart asks the browser for relay only', async ({ p
   await expect(f.locator('.lem-test-rows')).toContainText('marker-after');
 });
 
-test('[secure] a browser that gathers more on a relay-only restart: only relay candidates leave the frame', async ({ page }) => {
+test('a browser that gathers more on a relay-only restart: only relay candidates leave the frame', async ({ page }) => {
   await watchConfig(page, true);
   const { f, cid } = await relayShell(page);
   const t0 = Date.now();
@@ -289,7 +288,7 @@ test('[secure] a browser that gathers more on a relay-only restart: only relay c
     .toBeGreaterThan(0);
   await f.page().waitForTimeout(2000);
   const sent = (await hostLog('browser-candidates')).filter((l) => l.cid === cid && l.at >= t0);
-  for (const c of sent) expect(String(c.candidate), `${SECURE} a non-relay candidate left the frame`).toMatch(/ typ relay( |$)/);
+  for (const c of sent) expect(String(c.candidate), 'a non-relay candidate left the frame').toMatch(/ typ relay( |$)/);
 });
 
 test('the host\'s candidates that come while the frame makes its restart answer are all applied', async ({ page }) => {
@@ -359,7 +358,7 @@ test('a path that dies (the host\'s sockets cut both ways): a restart brings one
   await expect(rows).toContainText('marker-after');
 });
 
-test('[secure] a restart answer with another certificate, posted from the frame\'s realm, never reaches the host', async ({ page }) => {
+test('a restart answer with another certificate, posted from the frame\'s realm, never reaches the host', async ({ page }) => {
   // What app script can do in an app's connection frame: post its own
   // answer to D the moment D posts the restart.
   await page.context().addInitScript(() => {
@@ -378,10 +377,10 @@ test('[secure] a restart answer with another certificate, posted from the frame\
   await hostApi('do=disconnected');
   await expect.poll(async () => (await made(RES.termA)).length, { timeout: 20_000 }).toBe(2);
   const errors = (await cpState()).client_errors.filter((e) => e.cid === first.cid);
-  expect(errors, `${SECURE} no client_error`).toEqual([expect.objectContaining({ code: 'answer_fingerprint_mismatch' })]);
+  expect(errors, 'no client_error').toEqual([expect.objectContaining({ code: 'answer_fingerprint_mismatch' })]);
   const rejected = (await hostLog('rejections')).filter((l) => l.cid === first.cid);
-  expect(rejected, `${SECURE} the forged answer reached the host`).toEqual([]);
-  expect(await phases(first.cid), `${SECURE} the host took an answer`).toEqual(['offer']);
+  expect(rejected, 'the forged answer reached the host').toEqual([]);
+  expect(await phases(first.cid), 'the host took an answer').toEqual(['offer']);
   await expect(tab(page, RES.termA)).toHaveAttribute('data-status', 'open', { timeout: 30_000 });
   void f;
 });

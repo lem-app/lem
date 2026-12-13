@@ -13,11 +13,12 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Sign-out against the real control plane and engines: the live terminal is closed by the host within seconds,
-// O-15 (two tabs), O-15b (tab closed at 100 ms), O-16 (another user on the
-// same profile), and the clear frame obeying only D.
+// Sign-out against the real control plane and engines: the live terminal is
+// closed by the host within seconds, a second tab is torn down, a tab closed
+// 100 ms after Sign out, another user on the same profile, and the clear
+// frame obeying only D.
 
-import { test, expect, SECURE } from '../lib/fixtures.ts';
+import { test, expect } from '../lib/fixtures.ts';
 import {
   accountMenu, signOut,
   D, asPage, contentFrame, createTerminal, log, machineId, me, onSuffix, open, originOf, plant, probe, connectApp, resourceFrame, signIn,
@@ -38,12 +39,12 @@ test('sign-out: the live terminal is closed by its host within seconds, and the 
   await expect(page.getByRole('link', { name: 'Sign in with Test IdP' })).toBeVisible({ timeout: 10_000 });
   // The terminal's attachment on the host ended (the probe suite shows the
   // host closing on policy.revoke with no browser teardown at all).
-  await expect.poll(() => log('b-engine.log').slice(before), { timeout: 10_000, message: `${SECURE} the attachment outlived sign-out` }).toMatch(
+  await expect.poll(() => log('b-engine.log').slice(before), { timeout: 10_000, message: 'the attachment outlived sign-out' }).toMatch(
     /Shell exited/,
   );
-  expect(page.frames().filter((f) => onSuffix(f.url())), SECURE).toEqual([]);
+  expect(page.frames().filter((f) => onSuffix(f.url()))).toEqual([]);
   console.log(`host closed the connection within ${Date.now() - start} ms of sign-out`);
-  expect((await page.request.get(`${D}/v1/machines`)).status(), SECURE).toBe(401);
+  expect((await page.request.get(`${D}/v1/machines`)).status()).toBe(401);
 });
 
 // A signaling blip keeps the terminal (the host keeps it until its
@@ -66,14 +67,14 @@ test('a signaling blip, then the session ends elsewhere: the kept terminal ends 
   const before = log('a-engine.log').length;
   const start = Date.now();
   expect(await page.evaluate(async () => (await fetch('/auth/logout', { method: 'POST' })).status)).toBe(204);
-  await expect(tab(page, t), `${SECURE} the terminal outlived the session`).not.toHaveAttribute('data-status', 'open', { timeout: 20_000 });
-  await expect.poll(() => log('a-engine.log').slice(before), { timeout: 20_000, message: `${SECURE} the host kept the attachment` }).toMatch(
+  await expect(tab(page, t), 'the terminal outlived the session').not.toHaveAttribute('data-status', 'open', { timeout: 20_000 });
+  await expect.poll(() => log('a-engine.log').slice(before), { timeout: 20_000, message: 'the host kept the attachment' }).toMatch(
     /Shell exited/,
   );
   console.log(`the kept terminal ended ${Date.now() - start} ms after the session did`);
   sig.release();
-  expect(permits, `${SECURE} a permit was asked for after the session ended`).toEqual([]);
-  expect((await page.request.get(`${D}/v1/machines`)).status(), SECURE).toBe(401);
+  expect(permits, 'a permit was asked for after the session ended').toEqual([]);
+  expect((await page.request.get(`${D}/v1/machines`)).status()).toBe(401);
 });
 
 type Page = import('@playwright/test').Page;
@@ -102,8 +103,8 @@ async function twoTabs(context: import('@playwright/test').BrowserContext, tag: 
 
 async function signOutTearsDown(t1: Page, t2: Page): Promise<void> {
   await signOut(t1);
-  await expect(t2.getByRole('link', { name: 'Sign in with Test IdP' }), `${SECURE} T2 was not torn down`).toBeVisible({ timeout: 5000 });
-  expect(t2.frames().filter((f) => onSuffix(f.url())), `${SECURE} T2 kept its frames`).toEqual([]);
+  await expect(t2.getByRole('link', { name: 'Sign in with Test IdP' }), 'the second tab was not torn down').toBeVisible({ timeout: 5000 });
+  expect(t2.frames().filter((f) => onSuffix(f.url())), 'the second tab kept its frames').toEqual([]);
   await expect(t1.getByRole('link', { name: 'Sign in with Test IdP' })).toBeVisible({ timeout: 10_000 });
 }
 
@@ -111,14 +112,14 @@ async function signOutTearsDown(t1: Page, t2: Page): Promise<void> {
  * shows it is signed out, before any retry, which waits 1 s, nothing is
  * pending), and within 5 s, with T2 still open, the origin holds nothing. */
 async function expectClearedAtSignOut(t1: Page, t2: Page, p: Frame): Promise<void> {
-  expect(await keysOf(t1), `${SECURE} the sign-out's own clear left the app origin pending`).toEqual([null, null, null]);
-  expect(await keptWorkspaces(t1), `${SECURE} the sign-out left the workspace`).toEqual([]);
-  await expect.poll(() => storageOf(p), { timeout: 5000, message: `${SECURE} the app origin still holds data` }).toEqual(empty);
+  expect(await keysOf(t1), "the sign-out's own clear left the app origin pending").toEqual([null, null, null]);
+  expect(await keptWorkspaces(t1), 'the sign-out left the workspace').toEqual([]);
+  await expect.poll(() => storageOf(p), { timeout: 5000, message: 'the app origin still holds data' }).toEqual(empty);
   expect(t2.isClosed()).toBe(false);
 }
 
-test('O-15: sign out in T1 tears T2 down first, then the app origin holds nothing', async ({ context }) => {
-  const { t1, t2, app, c2 } = await twoTabs(context, 'o15');
+test('sign out in one tab tears the other down first, then the app origin holds nothing', async ({ context }) => {
+  const { t1, t2, app, c2 } = await twoTabs(context, 'two-tabs');
   // T2's app keeps writing to every store through what it opened before
   // sign-out: a held IndexedDB connection, a cache, localStorage. Nothing is
   // being opened at teardown, so tearing T2 down first must be enough, on
@@ -152,8 +153,8 @@ test('O-15: sign out in T1 tears T2 down first, then the app origin holds nothin
 // the clear page cannot. There, and only there, the origin
 // may stay pending: the user must be told, and once T2 is closed the
 // signed-out page must finish without a reload. Chromium and WebKit: strict.
-test('O-15c: an app with IndexedDB opens in flight at sign-out', async ({ context, browserName }) => {
-  const { t1, t2, app, c2 } = await twoTabs(context, 'o15c');
+test('an app with IndexedDB opens in flight at sign-out', async ({ context, browserName }) => {
+  const { t1, t2, app, c2 } = await twoTabs(context, 'idb-in-flight');
   await c2.evaluate(() => {
     const again = () => {
       const r = indexedDB.open('canary-loop', 1);
@@ -187,30 +188,30 @@ test('O-15c: an app with IndexedDB opens in flight at sign-out', async ({ contex
     if (isEmpty(s.held)) {
       if (s.keys[0] === null && s.keys[2] === null) break;
     } else {
-      expect(s.keys[2], `${SECURE} the app origin holds ${JSON.stringify(s.held)} and nothing is pending`).not.toBeNull();
+      expect(s.keys[2], `the app origin holds ${JSON.stringify(s.held)} and nothing is pending`).not.toBeNull();
       if (!(await told.isVisible())) {
         // Hidden because the clear has just finished? Then the data is gone now.
         const again = await sample();
         if (!isEmpty(again.held)) {
-          expect(again.keys[2], `${SECURE} the app origin holds ${JSON.stringify(again.held)} and nothing is pending`).not.toBeNull();
-          await expect(told, `${SECURE} data was left behind and the user was not told`).toBeVisible({ timeout: 2000 });
+          expect(again.keys[2], `the app origin holds ${JSON.stringify(again.held)} and nothing is pending`).not.toBeNull();
+          await expect(told, 'data was left behind and the user was not told').toBeVisible({ timeout: 2000 });
         }
       }
       if (closedAt === 0) {
-        console.log(`O-15c on Firefox: left at sign-out, the user told: ${JSON.stringify(s.held)}`);
+        console.log(`Firefox: left at sign-out, the user told: ${JSON.stringify(s.held)}`);
         await t2.close();
         closedAt = Date.now();
       }
     }
     // After the close: the next pass is at most 30 s away, a blocked one takes ~2.5 s.
     if (closedAt !== 0)
-      expect(Date.now() - closedAt, `${SECURE} the app origin still holds ${JSON.stringify(s.held)} after T2 closed`).toBeLessThan(45_000);
-    expect(Date.now() - started, `${SECURE} still pending: ${s.keys[2]}, holding ${JSON.stringify(s.held)}`).toBeLessThan(60_000);
+      expect(Date.now() - closedAt, `the app origin still holds ${JSON.stringify(s.held)} after the second tab closed`).toBeLessThan(45_000);
+    expect(Date.now() - started, `still pending: ${s.keys[2]}, holding ${JSON.stringify(s.held)}`).toBeLessThan(60_000);
     await t1.waitForTimeout(250);
   }
   await expect(told).toBeHidden();
   await expect.poll(() => keysOf(t1)).toEqual([null, null, null]);
-  if (closedAt === 0) console.log('O-15c on Firefox: cleared at sign-out');
+  if (closedAt === 0) console.log('Firefox: cleared at sign-out');
 });
 
 // After sign-out /v1/me answers 401, so each app's origin is computed
@@ -225,15 +226,15 @@ async function probeSignedOut(context: import('@playwright/test').BrowserContext
   return probeOrigin(context, o);
 }
 
-test('O-15b: the tab closed 100 ms after Sign out: the session is revoked, and the next load finishes', async ({ context }) => {
+test('the tab closed 100 ms after Sign out: the session is revoked, and the next load finishes', async ({ context }) => {
   const t1 = await context.newPage();
   await signIn(t1);
   const app = await connectApp(t1, await machineId(t1, 'a'));
   await remember(t1, app);
   await open(t1, app);
-  await plant(await contentFrame(t1, app), 'o15b');
+  await plant(await contentFrame(t1, app), 'closed-tab');
   const seer = await probe(context, t1, app);
-  await expectProbeSees(seer, 'o15b');
+  await expectProbeSees(seer, 'closed-tab');
   await seer.page().close();
   const order: string[] = [];
   t1.on('request', (r) => {
@@ -243,9 +244,9 @@ test('O-15b: the tab closed 100 ms after Sign out: the session is revoked, and t
   });
   await signOut(t1, { noWaitAfter: true });
   await t1.waitForTimeout(100);
-  expect(order[0], `${SECURE} the first request after Sign out (${order.join(',')})`).toBe('logout');
+  expect(order[0], `the first request after Sign out (${order.join(',')})`).toBe('logout');
   await t1.close();
-  await expect.poll(async () => (await context.request.get(`${D}/v1/machines`)).status(), { message: SECURE }).toBe(401);
+  await expect.poll(async () => (await context.request.get(`${D}/v1/machines`)).status()).toBe(401);
   const t2 = await context.newPage();
   await t2.goto(D);
   await expect(t2.getByRole('link', { name: 'Sign in with Test IdP' })).toBeVisible();
@@ -253,22 +254,22 @@ test('O-15b: the tab closed 100 ms after Sign out: the session is revoked, and t
   expect(await storageOf(await probeSignedOut(context, app))).toEqual(empty);
 });
 
-// O-16 without any sign-out: alice leaves an app origin with data in this
+// Another user without any sign-out: alice leaves an app origin with data in this
 // profile, and bob signs in from a fresh navigation (the CP revokes alice's
 // session, a different user's, on bob's sign-in). Only the dashboard's
 // user-change rule (App.tsx: other users' recorded origins are cleared
 // before this user's inventory renders) can clear it.
-test('O-16: another user on the same profile: the first user apps are cleared before the inventory renders', async ({ context }) => {
+test("another user on the same profile: the first user's apps are cleared before the inventory renders", async ({ context }) => {
   const p1 = await context.newPage();
   await signIn(p1);
   const app = await connectApp(p1, await machineId(p1, 'b'));
   await remember(p1, app);
   await open(p1, app);
-  await plant(await contentFrame(p1, app), 'o16');
+  await plant(await contentFrame(p1, app), 'other-user');
   await p1.close(); // no sign-out
   // Precondition: the probe sees alice's data, so an empty store cannot pass.
   const before = await probeSignedOut(context, app);
-  await expectProbeSees(before, 'o16');
+  await expectProbeSees(before, 'other-user');
   await before.page().close();
   const p2 = await context.newPage();
   await p2.goto(`${D}/auth/login?issuer=idp&return_to=%2F`);
@@ -277,7 +278,7 @@ test('O-16: another user on the same profile: the first user apps are cleared be
   // The machine list is bob's view: by now the rule has run, or never will.
   await expect(p2.getByRole('heading').first()).toBeVisible();
   const after = await storageOf(await probeSignedOut(context, app));
-  expect([...after.local, ...after.caches, ...after.idb], SECURE).not.toContain('canary-o16');
+  expect([...after.local, ...after.caches, ...after.idb]).not.toContain('canary-other-user');
 });
 
 test('the clear frame obeys only D: another app cannot make it clear', async ({ page, context }) => {
@@ -303,7 +304,7 @@ test('the clear frame obeys only D: another app cannot make it clear', async ({ 
   }, a1o);
   await page.waitForTimeout(1500);
   const p = await probe(context, page, a1);
-  expect((await storageOf(p)).local, `${SECURE} another app made A1 clear`).toContain('canary-clr');
+  expect((await storageOf(p)).local, 'another app made A1 clear').toContain('canary-clr');
   await page.evaluate((o) => (window as Window & { e2eclear?: Window }).e2eclear?.postMessage({ v: 1, t: 'clear' }, o), a1o);
   await expect.poll(async () => (await storageOf(p)).local, { timeout: 10_000 }).not.toContain('canary-clr');
 });
@@ -343,11 +344,11 @@ test('a logout held back while the same user signs in again ends the old session
   );
   await signOut(page);
   await expect.poll(() => sent.length, { timeout: 10_000 }).toBeGreaterThan(0);
-  expect(sent[0], `${SECURE} the logout names no session`).toBe(first);
+  expect(sent[0], 'the logout names no session').toBe(first);
   const fresh = await context.newPage();
   await fresh.goto(`${D}/auth/login?issuer=idp&return_to=%2F`);
   await fresh.locator('button[data-sub="alice"]').click();
-  await expect(accountMenu(fresh), `${SECURE} the pending logout ended the new session`).toBeVisible({ timeout: 20_000 });
+  await expect(accountMenu(fresh), 'the pending logout ended the new session').toBeVisible({ timeout: 20_000 });
   const second = (await me(fresh)).session_id;
   expect(second, 'a new session').not.toBe(first);
   const newCookie = (await context.cookies(D)).find((c) => c.name === '__Host-lem_session');
@@ -355,22 +356,22 @@ test('a logout held back while the same user signs in again ends the old session
   // The late cookie: a logout for the old session, sent now with the new
   // session's cookie, ends nothing.
   const late = await fresh.request.post(`${D}/auth/logout?session=${first}`, { headers: { Origin: D } });
-  expect(late.status(), `${SECURE} a logout for the old session was taken for the new one`).toBe(409);
-  expect((await fresh.request.get(`${D}/v1/machines`, { headers: await asPage(fresh) })).status(), `${SECURE} the new session was revoked`).toBe(200);
+  expect(late.status(), 'a logout for the old session was taken for the new one').toBe(409);
+  expect((await fresh.request.get(`${D}/v1/machines`, { headers: await asPage(fresh) })).status(), 'the new session was revoked').toBe(200);
   // The held request arrives with its own cookie: the old session ends.
   release();
   await expect.poll(() => answered, { timeout: 15_000 }).toBe(204);
   const old = await playwright.request.newContext({ ignoreHTTPSErrors: true, extraHTTPHeaders: { cookie: `${cookie.name}=${cookie.value}` } });
-  expect((await old.get(`${D}/v1/me`)).status(), `${SECURE} the old session outlived its logout`).toBe(401);
+  expect((await old.get(`${D}/v1/me`)).status(), 'the old session outlived its logout').toBe(401);
   await old.dispose();
   // The new session lives, and this browser is still signed in to it: a
   // bound logout sends no Set-Cookie, so the late 204 cleared nothing.
   const now = await playwright.request.newContext({ ignoreHTTPSErrors: true, extraHTTPHeaders: { cookie: `${cookie.name}=${newCookie.value}` } });
-  expect((await now.get(`${D}/v1/machines`, { headers: await asPage(fresh) })).status(), `${SECURE} the held logout ended the new session`).toBe(200);
+  expect((await now.get(`${D}/v1/machines`, { headers: await asPage(fresh) })).status(), 'the held logout ended the new session').toBe(200);
   await now.dispose();
-  expect((await context.cookies(D)).find((c) => c.name === '__Host-lem_session')?.value, `${SECURE} the late logout cleared the newer sign-in's cookie`).toBe(newCookie.value);
+  expect((await context.cookies(D)).find((c) => c.name === '__Host-lem_session')?.value, "the late logout cleared the newer sign-in's cookie").toBe(newCookie.value);
   await fresh.reload();
-  await expect(accountMenu(fresh), `${SECURE} this browser was signed out of the newer session`).toBeVisible({ timeout: 20_000 });
+  await expect(accountMenu(fresh), 'this browser was signed out of the newer session').toBeVisible({ timeout: 20_000 });
   expect((await me(fresh)).session_id).toBe(second);
   await page.close();
 });

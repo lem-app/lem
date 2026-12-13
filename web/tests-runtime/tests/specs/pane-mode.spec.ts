@@ -35,7 +35,6 @@ import { expect, test } from '../lib/fixtures.ts';
 import {
   D,
   RES,
-  SECURE,
   activate,
   contentFrame,
   hostLog,
@@ -68,7 +67,7 @@ async function inPaneMode(page: Page, selected: Res | 'empty', level: 'limited' 
   await expect(status(page)).toHaveCount(1);
   await expect(status(page)).toHaveAttribute('data-level', level);
   // The keys are the dashboard's: no frame has them.
-  expect(await page.evaluate(() => document.activeElement?.tagName), `${SECURE} a frame has the keys in pane mode`).not.toBe('IFRAME');
+  expect(await page.evaluate(() => document.activeElement?.tagName), 'a frame has the keys in pane mode').not.toBe('IFRAME');
   // The ring follows the keys: no pane has it in pane mode.
   await expect(workspace(page).locator('[data-tone="active"]')).toHaveCount(0);
 }
@@ -147,7 +146,7 @@ async function secondWorkspace(page: Page, a: Frame): Promise<{ first: string | 
   return { first, second };
 }
 
-test(`${SECURE} the chord in a terminal enters limited pane mode with that pane selected; it reaches no program; Ctrl+Space still sends NUL`, async ({ page }) => {
+test('the chord in a terminal enters limited pane mode with that pane selected; it reaches no program; Ctrl+Space still sends NUL', async ({ page }) => {
   const { a } = await twoTerminals(page);
   const t0 = Date.now() - 1000;
   await page.keyboard.type('ab');
@@ -160,7 +159,7 @@ test(`${SECURE} the chord in a terminal enters limited pane mode with that pane 
   await expect(box(page)).toHaveAttribute('data-pane-mode', 'frame');
   await hasKeys(a).toBe(false);
   await page.waitForTimeout(500);
-  expect(await typed(RES.termA, t1), `${SECURE} the chord reached the shell`).toBe('');
+  expect(await typed(RES.termA, t1), 'the chord reached the shell').toBe('');
   // Output of any bytes never enters pane mode: only a trusted key does.
   await page.keyboard.press('Escape');
   await outOfPaneMode(page);
@@ -173,7 +172,7 @@ test(`${SECURE} the chord in a terminal enters limited pane mode with that pane 
   await outOfPaneMode(page);
 });
 
-test(`${SECURE} in pane mode no key reaches any frame; an unbound key returns the keys to the pane they came from, and is dropped`, async ({ page }) => {
+test('in pane mode no key reaches any frame; an unbound key returns the keys to the pane they came from, and is dropped', async ({ page }) => {
   const { a, b } = await twoTerminals(page);
   await logKeys(a);
   await logKeys(b);
@@ -193,11 +192,11 @@ test(`${SECURE} in pane mode no key reaches any frame; an unbound key returns th
   await outOfPaneMode(page);
   await ready(a);
   await hasKeys(b).toBe(false);
-  expect(await keysSeen(b), `${SECURE} a key typed in pane mode reached termB's frame`).toEqual([]);
-  expect((await keysSeen(a)).slice(before.length).filter((k) => !k.startsWith('keyup:')), `${SECURE} a key typed in pane mode reached termA's frame`).toEqual([]);
+  expect(await keysSeen(b), "a key typed in pane mode reached termB's frame").toEqual([]);
+  expect((await keysSeen(a)).slice(before.length).filter((k) => !k.startsWith('keyup:')), "a key typed in pane mode reached termA's frame").toEqual([]);
   await page.waitForTimeout(300);
-  expect(await typed(RES.termA, t0), `${SECURE} a key typed in pane mode reached termA's shell`).toBe('');
-  expect(await typed(RES.termB, t0), `${SECURE} a key typed in pane mode reached termB's shell`).toBe('');
+  expect(await typed(RES.termA, t0), "a key typed in pane mode reached termA's shell").toBe('');
+  expect(await typed(RES.termB, t0), "a key typed in pane mode reached termB's shell").toBe('');
   await page.keyboard.type('ok');
   await expect.poll(() => typed(RES.termA, t0)).toBe('ok');
   for (const key of ['s', 'Tab']) {
@@ -208,12 +207,12 @@ test(`${SECURE} in pane mode no key reaches any frame; an unbound key returns th
     await outOfPaneMode(page);
     await ready(a);
     await page.waitForTimeout(300);
-    expect(await typed(RES.termA, t), `${SECURE} ${key} typed in pane mode reached the shell`).toBe('');
-    expect(await typed(RES.termB, t), SECURE).toBe('');
+    expect(await typed(RES.termA, t), `${key} typed in pane mode reached the shell`).toBe('');
+    expect(await typed(RES.termB, t)).toBe('');
   }
 });
 
-test(`${SECURE} Enter gives the selected pane the keys; entered by a terminal, h then Enter types nothing into the left pane`, async ({ page }) => {
+test('Enter gives the selected pane the keys; entered by a terminal, h then Enter types nothing into the left pane', async ({ page }) => {
   const { a, b } = await twoTerminals(page);
   const t0 = Date.now();
   await page.keyboard.press(CHORD);
@@ -236,8 +235,8 @@ test(`${SECURE} Enter gives the selected pane the keys; entered by a terminal, h
   await page.waitForTimeout(500);
   await page.keyboard.type('ls');
   await page.waitForTimeout(500);
-  expect(await typed(RES.termA, t1), `${SECURE} h, Enter after focus_out handed the left pane the keys`).toBe('');
-  expect(await a.evaluate(() => document.hasFocus()), `${SECURE} the left pane has the keys`).toBe(false);
+  expect(await typed(RES.termA, t1), 'h, Enter after focus_out handed the left pane the keys').toBe('');
+  expect(await a.evaluate(() => document.hasFocus()), 'the left pane has the keys').toBe(false);
   await outOfPaneMode(page);
   await ready(b);
   await expect.poll(() => typed(RES.termB, t1)).toMatch(/^\r?ls$/);
@@ -253,7 +252,7 @@ test(`${SECURE} Enter gives the selected pane the keys; entered by a terminal, h
 });
 
 for (const key of ['x', '2', '%', '"', 'Shift+ArrowRight', 'z']) {
-  test(`${SECURE} limited pane mode after a forged focus_out: ${key} only leaves`, async ({ page }) => {
+  test(`limited pane mode after a forged focus_out: ${key} only leaves`, async ({ page }) => {
     const { a } = await twoTerminals(page);
     const { first } = await secondWorkspace(page, a);
     const xa = await xOf(page, RES.termA);
@@ -263,19 +262,19 @@ for (const key of ['x', '2', '%', '"', 'Shift+ArrowRight', 'z']) {
     await inPaneMode(page, RES.termA);
     await page.keyboard.press(key);
     await page.waitForTimeout(300);
-    expect(await heads(page).count(), `${SECURE} ${key} after a forged focus_out closed, split or zoomed a pane`).toBe(2);
-    expect(await currentWs(page), `${SECURE} ${key} after a forged focus_out switched the workspace`).toBe(first);
-    await expect(slot(page, RES.termB), `${SECURE} ${key} after a forged focus_out zoomed`).toBeVisible();
-    expect(await xOf(page, RES.termA), `${SECURE} ${key} after a forged focus_out moved a pane`).toBe(xa);
-    expect(await xOf(page, RES.termB), `${SECURE} ${key} after a forged focus_out moved a pane`).toBe(xb);
-    expect(await typed(RES.termA, t), `${SECURE} ${key} reached the shell`).toBe('');
-    expect(await status(page).count(), `${SECURE} ${key} after a forged focus_out kept pane mode on`).toBe(0);
+    expect(await heads(page).count(), `${key} after a forged focus_out closed, split or zoomed a pane`).toBe(2);
+    expect(await currentWs(page), `${key} after a forged focus_out switched the workspace`).toBe(first);
+    await expect(slot(page, RES.termB), `${key} after a forged focus_out zoomed`).toBeVisible();
+    expect(await xOf(page, RES.termA), `${key} after a forged focus_out moved a pane`).toBe(xa);
+    expect(await xOf(page, RES.termB), `${key} after a forged focus_out moved a pane`).toBe(xb);
+    expect(await typed(RES.termA, t), `${key} reached the shell`).toBe('');
+    expect(await status(page).count(), `${key} after a forged focus_out kept pane mode on`).toBe(0);
     await outOfPaneMode(page);
     await ready(a);
   });
 }
 
-test(`${SECURE} limited pane mode: Up, then Enter at once moves no keys; after a pause it does`, async ({ page }) => {
+test('limited pane mode: Up, then Enter at once moves no keys; after a pause it does', async ({ page }) => {
   const { a, b } = await twoTerminals(page);
   await forge(a);
   await inPaneMode(page, RES.termA);
@@ -283,7 +282,7 @@ test(`${SECURE} limited pane mode: Up, then Enter at once moves no keys; after a
   await page.keyboard.press('ArrowRight');
   await page.keyboard.press('Enter');
   await page.waitForTimeout(300);
-  expect(await b.evaluate(() => document.hasFocus()), `${SECURE} an immediate Enter gave the selected pane the keys`).toBe(false);
+  expect(await b.evaluate(() => document.hasFocus()), 'an immediate Enter gave the selected pane the keys').toBe(false);
   await inPaneMode(page, RES.termB);
   await page.waitForTimeout(DWELL_MS);
   await page.keyboard.press('Enter');
@@ -291,7 +290,7 @@ test(`${SECURE} limited pane mode: Up, then Enter at once moves no keys; after a
   await ready(b);
 });
 
-test(`${SECURE} the chord pressed in the dashboard unlocks the full set; a script's chord does not`, async ({ page }) => {
+test("the chord pressed in the dashboard unlocks the full set; a script's chord does not", async ({ page }) => {
   const { a } = await twoTerminals(page);
   await forge(a);
   await inPaneMode(page, RES.termA);
@@ -303,7 +302,7 @@ test(`${SECURE} the chord pressed in the dashboard unlocks the full set; a scrip
     window.dispatchEvent(new KeyboardEvent('keyup', { key: ' ', code: 'Space', ctrlKey: true, shiftKey: true, bubbles: true })),
   );
   await page.waitForTimeout(300);
-  expect(await status(page).count(), `${SECURE} a script's chord unlocked the full set`).toBe(0);
+  expect(await status(page).count(), "a script's chord unlocked the full set").toBe(0);
   await outOfPaneMode(page);
   await ready(a);
   await forge(a);
@@ -370,7 +369,7 @@ test('the full set: 1-9 go to a workspace; Escape then gives the keys back only 
   await ready(a);
 });
 
-test(`${SECURE} a view-only guest's terminal enters pane mode, and the status carries the share's mark (it is named like the user's own "shell" on "alpha")`, async ({ page }) => {
+test(`a view-only guest's terminal enters pane mode, and the status carries the share's mark (it is named like the user's own "shell" on "alpha")`, async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const t0 = Date.now();
   await openAsViewer(page);
@@ -380,16 +379,16 @@ test(`${SECURE} a view-only guest's terminal enters pane mode, and the status ca
   await activate(page, RES.termA);
   await hasKeys(f).toBe(true);
   await page.keyboard.press(CHORD);
-  await expect.poll(() => status(page).count(), { message: `${SECURE} a view-only guest could not leave its terminal by the chord` }).toBe(1);
+  await expect.poll(() => status(page).count(), { message: 'a view-only guest could not leave its terminal by the chord' }).toBe(1);
   await inPaneMode(page, RES.termA);
-  await expect(status(page).getByTestId('guest-marker'), `${SECURE} a shared pane's status lacks its whose mark`).toBeVisible();
+  await expect(status(page).getByTestId('guest-marker'), "a shared pane's status lacks its whose mark").toBeVisible();
   await page.keyboard.press('Escape');
   await outOfPaneMode(page);
   await hasKeys(f).toBe(true);
-  expect(await typed(RES.termA, t0), `${SECURE} a viewer's keys reached the shell`).toBe('');
+  expect(await typed(RES.termA, t0), "a viewer's keys reached the shell").toBe('');
 });
 
-test(`${SECURE} an app frame's focus_out never enters pane mode, and what is typed next reaches no terminal`, async ({ page }) => {
+test("an app frame's focus_out never enters pane mode, and what is typed next reaches no terminal", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await signIn(page, 'u1', '/workspaces');
   await open(page, RES.termA);
@@ -424,15 +423,15 @@ test(`${SECURE} an app frame's focus_out never enters pane mode, and what is typ
   for (const key of ['l', 's', ' ', 'Enter', 'Tab', 'Enter']) await page.keyboard.press(key);
   await page.keyboard.type('ls\n');
   await page.waitForTimeout(800);
-  expect(await page.evaluate(() => (window as unknown as { __pm: number }).__pm), `${SECURE} the app's focus_out entered pane mode`).toBe(0);
+  expect(await page.evaluate(() => (window as unknown as { __pm: number }).__pm), "the app's focus_out entered pane mode").toBe(0);
   await outOfPaneMode(page);
-  expect(await typed(RES.termA, t0), `${SECURE} the app steered typing into the terminal`).toBe('');
-  expect(await xOf(page, RES.termA), `${SECURE} the layout moved`).toBe(xTerm);
-  expect(await xOf(page, RES.a1), `${SECURE} the layout moved`).toBe(xApp);
+  expect(await typed(RES.termA, t0), 'the app steered typing into the terminal').toBe('');
+  expect(await xOf(page, RES.termA), 'the layout moved').toBe(xTerm);
+  expect(await xOf(page, RES.a1), 'the layout moved').toBe(xApp);
   await expect(slot(page, RES.termA)).toBeVisible();
 });
 
-test(`${SECURE} a terminal without the keys cannot enter pane mode: its focus_out is dropped`, async ({ page }) => {
+test('a terminal without the keys cannot enter pane mode: its focus_out is dropped', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await signIn(page, 'u1', '/workspaces');
   await open(page, RES.termA);

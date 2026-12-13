@@ -115,5 +115,5 @@ test('the largest version-2 document', async ({}, info) => {
       under32KiB: Buffer.byteLength(js) <= 32768,
     });
   }
-  record('M-10 largest v2 document', rows);
+  record('largest v2 document', rows);
 });

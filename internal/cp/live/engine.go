@@ -488,10 +488,9 @@ func (h *Hub) serveEngine(ctx context.Context, a *engineSession) {
 	}
 }
 
-// ownConn returns the connection cid if it was assigned to a's machine,
-// and the socket that holds it, read under the lock
-// a restart re-homes it under; anything else is dropped by the
-// caller. An orphan's socket is gone: what is sent to it goes nowhere.
+// ownConn returns the connection cid if it was assigned to a's machine
+// and opened, and its holder (conn.holder), read under the lock a restart
+// re-homes it under: nil for an orphan, to which nothing is relayed.
 func (h *Hub) ownConn(a *engineSession, cid string) (*conn, *browserSession) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -499,7 +498,7 @@ func (h *Hub) ownConn(a *engineSession, cid string) (*conn, *browserSession) {
 	if c == nil || c.machineID != a.machineID || c.browser == nil {
 		return nil, nil
 	}
-	return c, c.browser
+	return c, c.holder()
 }
 
 // engineMessage handles one message; false closes the session (4002).
@@ -515,11 +514,11 @@ func (h *Hub) engineMessage(ctx context.Context, a *engineSession, v any) bool {
 	case *wire.OperationResult:
 		h.operationResult(ctx, a, m)
 	case *wire.ConnectionOffer:
-		if c, b := h.ownConn(a, m.CID); c != nil && h.take(&c.offers, MaxSDPPerCID) {
+		if c, b := h.ownConn(a, m.CID); b != nil && h.take(&c.offers, MaxSDPPerCID) {
 			b.p.send(&wire.ConnectionOffer{Envelope: env(), CID: m.CID, SDP: m.SDP, HP: m.HP})
 		}
 	case *wire.ConnectionICE:
-		if c, b := h.ownConn(a, m.CID); c != nil && h.take(&c.engineICE, MaxICEPerCID) {
+		if c, b := h.ownConn(a, m.CID); b != nil && h.take(&c.engineICE, MaxICEPerCID) {
 			b.p.send(&wire.ConnectionICE{Envelope: env(), CID: m.CID, Candidate: m.Candidate})
 		}
 	case *wire.EngineConnectionError:
@@ -528,7 +527,9 @@ func (h *Hub) engineMessage(ctx context.Context, a *engineSession, v any) bool {
 			// The reason stays in the audit; the browser gets the uniform code.
 			h.audit(ctx, audit.Event{Type: audit.PermitRejectedByHost, MachineID: a.machineID, ActorID: c.userID,
 				SessionSID: c.sid, Reason: m.Reason})
-			b.p.send(&wire.BrowserConnectionError{Envelope: env(), CID: m.CID, Code: "rejected"})
+			if b != nil {
+				b.p.send(&wire.BrowserConnectionError{Envelope: env(), CID: m.CID, Code: "rejected"})
+			}
 		}
 	case *wire.ConnectionEstablished:
 		if c, b := h.ownConn(a, m.CID); c != nil {
@@ -542,12 +543,16 @@ func (h *Hub) engineMessage(ctx context.Context, a *engineSession, v any) bool {
 			if restarted {
 				logRestart(m.CID, "established", "")
 			}
-			b.p.send(&wire.ConnectionEstablished{Envelope: env(), CID: m.CID})
+			if b != nil {
+				b.p.send(&wire.ConnectionEstablished{Envelope: env(), CID: m.CID})
+			}
 		}
 	case *wire.ConnectionClosed:
 		if c, b := h.ownConn(a, m.CID); c != nil {
 			h.forget(c.cid)
-			b.p.send(&wire.ConnectionClosed{Envelope: env(), CID: m.CID, Reason: m.Reason})
+			if b != nil {
+				b.p.send(&wire.ConnectionClosed{Envelope: env(), CID: m.CID, Reason: m.Reason})
+			}
 		}
 	case *wire.ConnectionDisconnected:
 		h.disconnected(a, m.CID)

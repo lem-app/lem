@@ -36,7 +36,7 @@ test.setTimeout(30 * 60_000);
 
 const stats = (xs: number[]) => ({ n: xs.length, p50: percentile(xs, 50), p95: percentile(xs, 95), max: percentile(xs, 100) });
 
-test('M-1 and M-11: live terminal panes, memory, echo, a frame process killed', async ({ page }) => {
+test('live terminal panes, memory, echo, a frame process killed', async ({ page }) => {
   await page.setViewportSize({ width: 1920, height: 1080 });
   // The terminal hook (live.ts echo reads through it), before any frame loads.
   await hookContext(page.context());
@@ -59,7 +59,7 @@ test('M-1 and M-11: live terminal panes, memory, echo, a frame process killed', 
     memory.push({ live: target, shown: shown.length, ...summary(procs()) });
   }
   const dPid = await pidOf((code) => page.evaluate(code));
-  record('M-1 memory by live terminal panes (idle)', { dPid, steps: memory });
+  record('memory by live terminal panes (idle)', { dPid, steps: memory });
 
   // Which process each terminal frame runs in (a marked allocation each).
   const frames = new Map<string, Frame>();
@@ -70,7 +70,7 @@ test('M-1 and M-11: live terminal panes, memory, echo, a frame process killed', 
     pidOfTerm[t.label] = f ? await pidOf((code) => f.evaluate(code)) : null;
   }
   const distinct = new Set(Object.values(pidOfTerm).filter((p) => p !== null));
-  record('M-1 processes of terminal frames', {
+  record('processes of terminal frames', {
     dPid,
     framePids: pidOfTerm,
     distinctFrameProcesses: distinct.size,
@@ -109,7 +109,7 @@ test('M-1 and M-11: live terminal panes, memory, echo, a frame process killed', 
     echoes.push({ live: 20, ...c, dom: stats(e.dom), next: stats(e.next), missed: e.missed, cpuCores: cpuBetween(a, b, (Date.now() - t0) / 1000), mem: summary(b) });
     await sleep(1500);
   }
-  record('M-1 echo latency', echoes);
+  record('echo latency', echoes);
 
   // Three app panes as well (each an app's connection frame, its worker
   // and its content frame).
@@ -122,7 +122,7 @@ test('M-1 and M-11: live terminal panes, memory, echo, a frame process killed', 
   }
   await tile(page, terms.slice(0, 8), 4);
   await sleep(3000);
-  record('M-1 memory with 3 app panes added', { apps, before, after: summary(procs()) });
+  record('memory with 3 app panes added', { apps, before, after: summary(procs()) });
 
   // Kill the process of a shown terminal other than the focused one.
   const victim = terms[2];
@@ -212,7 +212,7 @@ test('M-1 and M-11: live terminal panes, memory, echo, a frame process killed', 
   }
   // Keep only the seconds where something changed.
   const changes = timeline.filter((x, i) => i === 0 || JSON.stringify({ ...x, s: 0 }) !== JSON.stringify({ ...timeline[i - 1], s: 0 }));
-  record('M-11 a terminal frame process killed', {
+  record('a terminal frame process killed', {
     victim: victim.label,
     victimPid: vPid,
     dPid,

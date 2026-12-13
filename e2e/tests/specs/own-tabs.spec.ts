@@ -24,7 +24,7 @@
 
 import path from 'node:path';
 import type { BrowserContext, Frame, Locator, Page, Request } from '@playwright/test';
-import { test, expect, SECURE } from '../lib/people.ts';
+import { test, expect } from '../lib/people.ts';
 import {
   signOut,
   D,
@@ -64,10 +64,10 @@ const OFF = 'own tabs are off on this lane (the samesite lane: frames same-site 
 
 /** Playwright's WebKit stops with "Assertion error" (no stack, the page
  * closed) when the window the Workspace opens goes from the dashboard's
- * browsing context group into the shell's:
- * in CI every attempt of OT-E01 to OT-E06 stopped at that click. A limit of
- * the harness's WebKit, not of the layout; own tabs are not proven on
- * WebKit here (Safari is the manual check's). */
+ * browsing context group into the shell's: in CI every attempt of the tests
+ * below that open a tab stopped at that click. A limit of the harness's
+ * WebKit, not of the layout; own tabs are not proven on WebKit here (Safari
+ * is the manual check's). */
 const WEBKIT_SWAP =
   "Playwright's WebKit stops (\"Assertion error\") on the Workspace window's swap into the shell's browsing context group: own tabs are not proven on WebKit";
 
@@ -104,9 +104,9 @@ async function ownTab(page: Page, r: Res): Promise<Page> {
   const p = await opened;
   p.on('pageerror', (e) => console.log(`[tab pageerror] ${e.message}`));
   await live(p);
-  expect(new URL(p.url()).origin, `${SECURE} the tab is not on r's own t host`).toBe(await tabOriginOf(page, r));
+  expect(new URL(p.url()).origin, "the tab is not on r's own t host").toBe(await tabOriginOf(page, r));
   const u = new URL(p.url());
-  expect(u.pathname + u.search + u.hash, `${SECURE} the tab's address kept the code or the open`).toBe('/');
+  expect(u.pathname + u.search + u.hash, "the tab's address kept the code or the open").toBe('/');
   return p;
 }
 
@@ -224,13 +224,13 @@ test.describe('own tabs on (cross-site lanes)', () => {
   test.skip(!OWN_TABS, OFF);
   test.skip(({ browserName }) => browserName === 'webkit', WEBKIT_SWAP);
 
-  test('OT-E01: the owner opens a terminal in its own tab from the Workspace, types, and reads its output', async ({ people: { owner } }) => {
+  test('the owner opens a terminal in its own tab from the Workspace, types, and reads its output', async ({ people: { owner } }) => {
     const a = await machineId(owner, 'a');
     const r = await createTerminal(owner, a, uniq('ownt'));
     const p = await ownTab(owner, r);
-    await expect(p.getByTestId('tab-shared-mark'), `${SECURE} the owner's own terminal was marked shared`).toHaveCount(0);
-    await expect(p.getByTestId('guest-marker'), `${SECURE} the owner's own terminal was marked shared`).toHaveCount(0);
-    await expect(p.getByTestId('tab-bar'), `${SECURE} the owner's own terminal says it is shared`).not.toContainText('Shared with you');
+    await expect(p.getByTestId('tab-shared-mark'), "the owner's own terminal was marked shared").toHaveCount(0);
+    await expect(p.getByTestId('guest-marker'), "the owner's own terminal was marked shared").toHaveCount(0);
+    await expect(p.getByTestId('tab-bar'), "the owner's own terminal says it is shared").not.toContainText('Shared with you');
     await expect(p.getByTestId('tab-resource')).toHaveText(r.label);
     await expect(p.getByTestId('tab-machine')).toContainText('machine-a');
     await expect(p).toHaveTitle(`${r.label} · machine-a`);
@@ -269,17 +269,17 @@ test.describe('own tabs on (cross-site lanes)', () => {
     // A positive control on the same frame: keys typed now arrive.
     const later = uniq('later');
     await typeIn(p, f, `echo ${later}\r`, later);
-    expect(await f.locator('.lem-test-rows').innerText(), `${SECURE} keys typed under the cover reached the terminal`).not.toContain(under);
+    expect(await f.locator('.lem-test-rows').innerText(), 'keys typed under the cover reached the terminal').not.toContain(under);
   });
 
-  test('OT-E02: the owner opens an app in its own tab: it works, keeps its sign-in across a reload, and opens a deep path after the interstitial', async ({ people: { owner } }) => {
+  test('the owner opens an app in its own tab: it works, keeps its sign-in across a reload, and opens a deep path after the interstitial', async ({ people: { owner } }) => {
     test.setTimeout(240_000);
     const a = await machineId(owner, 'a');
     const r = await connectApp(owner, a, uniq('owna'));
     const p = await ownTab(owner, r);
-    await expect(p.getByTestId('tab-shared-mark'), `${SECURE} the owner's own app was marked shared`).toHaveCount(0);
-    await expect(p.getByTestId('guest-marker'), `${SECURE} the owner's own app was marked shared`).toHaveCount(0);
-    await expect(p.getByTestId('tab-bar'), `${SECURE} the owner's own app says it is shared`).not.toContainText('Shared with you');
+    await expect(p.getByTestId('tab-shared-mark'), "the owner's own app was marked shared").toHaveCount(0);
+    await expect(p.getByTestId('guest-marker'), "the owner's own app was marked shared").toHaveCount(0);
+    await expect(p.getByTestId('tab-bar'), "the owner's own app says it is shared").not.toContainText('Shared with you');
     const frame = p.locator(`iframe[title="App: ${r.label}"]`);
     await expect(frame).toHaveAttribute('src', `${await originOf(owner, r)}/__bb/start`);
     let app = await contentFrame(p, r);
@@ -306,9 +306,9 @@ test.describe('own tabs on (cross-site lanes)', () => {
     const deep = await p.context().newPage();
     await deep.goto(`${await tabOriginOf(owner, r)}/landed?ote02=1#frag`);
     const gate = deep.getByTestId('tab-interstitial');
-    await expect(gate, `${SECURE} a link's path went on without the interstitial`).toBeVisible({ timeout: 30_000 });
+    await expect(gate, "a link's path went on without the interstitial").toBeVisible({ timeout: 30_000 });
     await expect(deep.getByTestId('tab-path')).toHaveText('/landed?ote02=1');
-    expect((await seen(app, t0)).filter((s) => s.path === '/landed'), `${SECURE} the app saw the path before the click`).toEqual([]);
+    expect((await seen(app, t0)).filter((s) => s.path === '/landed'), 'the app saw the path before the click').toEqual([]);
     const go2 = deep.locator('[data-arm="tab-open"]');
     for (let i = 0; i < 3 && (await gate.isVisible()); i++) {
       await go2.click({ timeout: 15_000 });
@@ -323,7 +323,7 @@ test.describe('own tabs on (cross-site lanes)', () => {
     expect((await seen(landed, t0)).map((s) => `${s.path}?${s.query}`), 'the app got the path and query, never the fragment').toContain('/landed?ote02=1');
   });
 
-  test('OT-E03: a guest who can use an app opens it in his own tab, marked as shared by its owner; Stop sharing ends it and clears its data (OT-17)', async ({ people: { owner, grantee } }) => {
+  test('a guest who can use an app opens it in his own tab, marked as shared by its owner; Stop sharing ends it and clears its data', async ({ people: { owner, grantee } }) => {
     test.setTimeout(300_000);
     const a = await machineId(owner, 'a');
     const r = await connectApp(owner, a, uniq('shareda'));
@@ -331,14 +331,14 @@ test.describe('own tabs on (cross-site lanes)', () => {
     await openShared(grantee, r);
     const p = await ownTab(grantee, r);
     const reqs = watchRequests(p.context());
-    await expect(p.getByTestId('tab-shared-mark'), `${SECURE} a guest's tab is not marked shared`).toBeVisible();
-    await expect(p.getByTestId('tab-shared-mark'), `${SECURE} a guest's tab is not marked shared`).toHaveAccessibleName('Shared with you · Can use · by Alice');
+    await expect(p.getByTestId('tab-shared-mark'), "a guest's tab is not marked shared").toBeVisible();
+    await expect(p.getByTestId('tab-shared-mark'), "a guest's tab is not marked shared").toHaveAccessibleName('Shared with you · Can use · by Alice');
     await expect(p.getByTestId('tab-account')).toHaveText('Bob');
-    await expect(p.getByTestId('tab-stop-sharing'), `${SECURE} a guest's tab offers Stop sharing`).toHaveCount(0);
+    await expect(p.getByTestId('tab-stop-sharing'), "a guest's tab offers Stop sharing").toHaveCount(0);
     // On his own label, never the owner's.
     const mine = await originOf(owner, r);
     const his = await originOf(grantee, r);
-    expect(his, `${SECURE} the guest's app frame is on the owner's label`).not.toBe(mine);
+    expect(his, "the guest's app frame is on the owner's label").not.toBe(mine);
     const app = await contentFrame(p, r);
     await plant(app, 'ote03');
     const before = await probeUnderTab(p, his);
@@ -349,20 +349,20 @@ test.describe('own tabs on (cross-site lanes)', () => {
     const ended = p.getByTestId('tab-ended');
     await expect(ended).toHaveAttribute('data-end', 'share_ended', { timeout: 20_000 });
     await expect(ended).toHaveText('This app is no longer shared with you');
-    expect(reqs.some((q) => q.url() === `${his}/__bb/clear`), `${SECURE} a share's end did not frame the clear`).toBe(true);
-    await expect(p.locator(`iframe[src="${his}/__bb/start"]`), `${SECURE} the app's frame outlived the share`).toHaveCount(0);
+    expect(reqs.some((q) => q.url() === `${his}/__bb/clear`), "a share's end did not frame the clear").toBe(true);
+    await expect(p.locator(`iframe[src="${his}/__bb/start"]`), "the app's frame outlived the share").toHaveCount(0);
     const after = await storageOf(await probeUnderTab(p, his));
-    expect(hasCanary(after, 'ote03'), `${SECURE} the app's data outlived the share (${JSON.stringify(after)})`).toBe(false);
+    expect(hasCanary(after, 'ote03'), `the app's data outlived the share (${JSON.stringify(after)})`).toBe(false);
   });
 
-  test("OT-E04: a guest who may only view a terminal opens it in his own tab: what he types never reaches the owner's shell", async ({ people: { owner, grantee } }) => {
+  test("a guest who may only view a terminal opens it in his own tab: what he types never reaches the owner's shell", async ({ people: { owner, grantee } }) => {
     test.setTimeout(300_000);
     const a = await machineId(owner, 'a');
     const r = await createTerminal(owner, a, uniq('viewt'));
     await share(owner, grantee, r, /Can view/);
     await openShared(grantee, r);
     const p = await ownTab(grantee, r);
-    await expect(p.getByTestId('tab-shared-mark'), `${SECURE} a guest's tab is not marked shared`).toBeVisible();
+    await expect(p.getByTestId('tab-shared-mark'), "a guest's tab is not marked shared").toBeVisible();
     await expect(p.getByTestId('tab-shared-mark')).toHaveAccessibleName('Shared with you · View only · by Alice');
     const theirs = await termFrame(p, grantee, r);
     const mine = await resourceFrame(owner, r);
@@ -376,10 +376,10 @@ test.describe('own tabs on (cross-site lanes)', () => {
     const after = uniq('after');
     await typeIn(owner, mine, `echo ${after}\r`, after);
     await expect(theirs.locator('.lem-test-rows')).toContainText(after, { timeout: 20_000 });
-    expect(await mine.locator('.lem-test-rows').innerText(), `${SECURE} a viewer's keys from his own tab reached the owner's terminal`).not.toContain(typed);
+    expect(await mine.locator('.lem-test-rows').innerText(), "a viewer's keys from his own tab reached the owner's terminal").not.toContain(typed);
   });
 
-  test('OT-E05: signing out of the dashboard ends the tab (signed_out) and clears its app; the signed-out tab cannot be used (OT-17)', async ({ people: { owner } }) => {
+  test('signing out of the dashboard ends the tab (signed_out) and clears its app; the signed-out tab cannot be used', async ({ people: { owner } }) => {
     test.setTimeout(240_000);
     const a = await machineId(owner, 'a');
     const r = await connectApp(owner, a, uniq('signout'));
@@ -393,16 +393,16 @@ test.describe('own tabs on (cross-site lanes)', () => {
     const ended = p.getByTestId('tab-ended');
     await expect(ended).toHaveAttribute('data-end', 'signed_out', { timeout: 20_000 });
     await expect(ended).toHaveText('Signed out of Lem');
-    expect(reqs.some((q) => q.url() === `${origin}/__bb/clear`), `${SECURE} the sign-out did not frame the clear`).toBe(true);
-    await expect(p.locator(`iframe[src="${origin}/__bb/start"]`), `${SECURE} the app's frame outlived the sign-out`).toHaveCount(0);
+    expect(reqs.some((q) => q.url() === `${origin}/__bb/clear`), 'the sign-out did not frame the clear').toBe(true);
+    await expect(p.locator(`iframe[src="${origin}/__bb/start"]`), "the app's frame outlived the sign-out").toHaveCount(0);
     const after = await storageOf(await probeUnderTab(p, origin));
-    expect(hasCanary(after, 'ote05'), `${SECURE} the app's data outlived the sign-out (${JSON.stringify(after)})`).toBe(false);
+    expect(hasCanary(after, 'ote05'), `the app's data outlived the sign-out (${JSON.stringify(after)})`).toBe(false);
     // Reloaded, the signed-out tab is not a way in: no bar, no frame, no
     // request to the app's origin.
     const n = reqs.length;
     await p.reload();
     await sleep(8000);
-    await expect(p.getByTestId('tab-bar'), `${SECURE} a signed-out tab came back live`).toHaveCount(0);
+    await expect(p.getByTestId('tab-bar'), 'a signed-out tab came back live').toHaveCount(0);
     // The clear page and its own scripts may load again (a clear is owed
     // until done); the app's frame (/__bb/start) and the app may not.
     const reached = reqs.slice(n).filter((q) => {
@@ -410,10 +410,10 @@ test.describe('own tabs on (cross-site lanes)', () => {
       if (u.origin !== origin) return false;
       return u.pathname === '/__bb/start' || !(u.pathname.startsWith('/__bb/') || u.pathname.startsWith('/__bitbang__/'));
     });
-    expect(reached.map((q) => q.url()), `${SECURE} a signed-out tab reached the app or its frame`).toEqual([]);
+    expect(reached.map((q) => q.url()), 'a signed-out tab reached the app or its frame').toEqual([]);
   });
 
-  test("OT-E06: a tab's address copied into another browser profile gets nothing: no key, no session, no frame (OT-04)", async ({ people: { owner, stranger }, browser }) => {
+  test("a tab's address copied into another browser profile gets nothing: no key, no session, no frame", async ({ people: { owner, stranger }, browser }) => {
     test.setTimeout(240_000);
     const a = await machineId(owner, 'a');
     const r = await createTerminal(owner, a, uniq('copied'));
@@ -428,9 +428,9 @@ test.describe('own tabs on (cross-site lanes)', () => {
       await expect(q.getByRole('link', { name: 'Sign in with Test IdP' }), 'the dashboard asks to sign in').toBeVisible({ timeout: 30_000 });
       expect(new URL(q.url()).origin).toBe(D);
       await sleep(2000);
-      expect(reqs.filter((x) => labelHost(x.url())).map((x) => x.url()), `${SECURE} a copied tab address reached a resource origin`).toEqual([]);
-      expect(reqs.filter((x) => x.method() === 'POST' && x.url() === `${D}/v1/tabs`), `${SECURE} a profile signed in to nothing minted a code`).toEqual([]);
-      await expect(q.getByTestId('tab-bar'), `${SECURE} a copied tab address came up live`).toHaveCount(0);
+      expect(reqs.filter((x) => labelHost(x.url())).map((x) => x.url()), 'a copied tab address reached a resource origin').toEqual([]);
+      expect(reqs.filter((x) => x.method() === 'POST' && x.url() === `${D}/v1/tabs`), 'a profile signed in to nothing minted a code').toEqual([]);
+      await expect(q.getByTestId('tab-bar'), 'a copied tab address came up live').toHaveCount(0);
     } finally {
       await fresh.close();
     }
@@ -445,14 +445,14 @@ test.describe('own tabs on (cross-site lanes)', () => {
     await q.goto(url);
     await expect(q.getByRole('heading', { name: 'Page not found' })).toBeVisible({ timeout: 30_000 });
     await sleep(2000);
-    expect(mints.filter((s) => s < 300), `${SECURE} another user minted a code for the owner's tab`).toEqual([]);
-    expect(reqs.filter((x) => labelHost(x.url())).map((x) => x.url()), `${SECURE} another user's profile reached the owner's resource origin`).toEqual([]);
-    await expect(q.getByTestId('tab-bar'), `${SECURE} another user's profile came up live`).toHaveCount(0);
+    expect(mints.filter((s) => s < 300), "another user minted a code for the owner's tab").toEqual([]);
+    expect(reqs.filter((x) => labelHost(x.url())).map((x) => x.url()), "another user's profile reached the owner's resource origin").toEqual([]);
+    await expect(q.getByTestId('tab-bar'), "another user's profile came up live").toHaveCount(0);
     // The owner's tab is untouched.
     await expect(p.getByTestId('tab-status')).toHaveAttribute('data-status', 'open');
   });
 
-  test("OT-E07: over the relay, the owner's tab draws on his own pool and a guest's on his shared pool (OT-23)", async ({ people: { owner, grantee, ids } }) => {
+  test("over the relay, the owner's tab draws on his own pool and a guest's on his shared pool", async ({ people: { owner, grantee, ids } }) => {
     test.skip(test.info().project.name !== 'chromium', 'the relay path once, on Chromium');
     test.setTimeout(300_000);
     // Machine c is behind NAT: every connection to it is relayed.
@@ -501,7 +501,7 @@ test.describe('own tabs on (cross-site lanes)', () => {
     await expect
       .poll(() => relayHeldSince(hisShared, hisSeen), { timeout: 20_000, message: "the guest's tab's allocation, a new session on his shared handle" })
       .toBeGreaterThan(0);
-    expect(relayHeld(hisOwn), `${SECURE} a guest's tab of a shared terminal drew on his own pool`).toBe(0);
+    expect(relayHeld(hisOwn), "a guest's tab of a shared terminal drew on his own pool").toBe(0);
   });
 
   test("Open in its own tab: a blocked window leaves the pane connected; an opened tab leaves it in place holding no connection and no relay, across a reload, until Use here", async ({ people: { owner, ids } }) => {
@@ -651,7 +651,7 @@ test.describe('own tabs on (cross-site lanes)', () => {
         // Settled: whatever the fallback does next.
         await sleep(20_000);
         const end = await status.getAttribute('data-status');
-        console.log(`MEASURE ot-e09: ${who}'s own tab ended ${end}; its tab connection answers: ${JSON.stringify(answers)}`);
+        console.log(`MEASURE relay-only own tab: ${who}'s own tab ended ${end}; its tab connection answers: ${JSON.stringify(answers)}`);
         expect(end, `the ${who}'s own tab over the relay (answers: ${answers.join(' | ')})`).toBe('open');
         await contentFrame(p, r);
         await p.close();
@@ -757,7 +757,7 @@ test.describe('own tabs on (cross-site lanes)', () => {
     await p.keyboard.press('Escape');
     await expect(p.getByRole('dialog', { name: 'Connection' }), 'Escape left the dialog open').toBeHidden();
     await p.waitForTimeout(1000);
-    await expect(f.locator('.lem-test-rows'), `${SECURE} keys typed into the dialog reached the terminal`).not.toContainText(kept);
+    await expect(f.locator('.lem-test-rows'), 'keys typed into the dialog reached the terminal').not.toContainText(kept);
     // The dialog gone, the keys are back in the terminal, which had them
     // when it opened: typing goes on without a click.
     await expect.poll(() => f.evaluate(() => document.hasFocus()), { timeout: 5_000 }).toBe(true);
@@ -782,7 +782,7 @@ test.describe('own tabs on (cross-site lanes)', () => {
     await expect(d).toBeHidden();
     await expect(status).toHaveAttribute('data-status', 'open', { timeout: 45_000 });
     await typeIn(p, await termFrame(p, owner, r), `echo again-$((6*7))\r`, 'again-42');
-    expect(fromA, `${SECURE} the tab's dialog called the dashboard's cookie origin`).toEqual([]);
+    expect(fromA, "the tab's dialog called the dashboard's cookie origin").toEqual([]);
     await p.close();
     // Machine c, behind NAT: relayed.
     const c = await machineId(owner, 'c');
@@ -801,7 +801,7 @@ test.describe('own tabs on (cross-site lanes)', () => {
     await pc.keyboard.press('Escape');
     await expect(pc.getByTestId('tab-status')).toBeVisible();
     await pc.screenshot({ path: test.info().outputPath('tab-bar-390.png') });
-    expect(fromC, `${SECURE} the tab's dialog called the dashboard's cookie origin`).toEqual([]);
+    expect(fromC, "the tab's dialog called the dashboard's cookie origin").toEqual([]);
     await pc.close();
   });
 });
@@ -811,27 +811,27 @@ test.describe('own tabs on (cross-site lanes)', () => {
 test.describe('own tabs off (the samesite lane)', () => {
   test.skip(OWN_TABS, 'own tabs are on in this lane');
 
-  test('OT-E08: no way into a tab: no menu item, /tab/<label> is not a page, and a t host top-level is the refusal page (OT-19)', async ({ people: { owner } }) => {
+  test('no way into a tab: no menu item, /tab/<label> is not a page, and a t host top-level is the refusal page', async ({ people: { owner } }) => {
     const a = await machineId(owner, 'a');
     const r = await createTerminal(owner, a, uniq('offt'));
     const me = await owner.request.get(`${D}/v1/me`, { headers: await asPage(owner) });
-    expect(((await me.json()) as { own_tab?: boolean }).own_tab, `${SECURE} me.response offers own tabs where they are off`).not.toBe(true);
+    expect(((await me.json()) as { own_tab?: boolean }).own_tab, 'me.response offers own tabs where they are off').not.toBe(true);
     await showPane(owner, r);
     await workspace(owner).getByRole('button', { name: `More: ${r.label}`, exact: true }).click();
     await expect(owner.getByRole('menu')).toBeVisible();
-    await expect(owner.getByRole('menuitem', { name: /^Open in its own tab/ }), `${SECURE} the Workspace offers an own tab where they are off`).toHaveCount(0);
-    await expect(workspace(owner).getByRole('button', { name: /^Open in its own tab/ }), `${SECURE} the Workspace offers an own tab where they are off`).toHaveCount(0);
+    await expect(owner.getByRole('menuitem', { name: /^Open in its own tab/ }), 'the Workspace offers an own tab where they are off').toHaveCount(0);
+    await expect(workspace(owner).getByRole('button', { name: /^Open in its own tab/ }), 'the Workspace offers an own tab where they are off').toHaveCount(0);
     await owner.keyboard.press('Escape');
     const t = await tabOriginOf(owner, r);
     const label = new URL(t).hostname.split('.')[0] ?? '';
     await owner.goto(`${D}/tab/${label}`);
-    await expect(owner.getByRole('heading', { name: 'Page not found' }), `${SECURE} /tab/<label> is a page where own tabs are off`).toBeVisible({ timeout: 20_000 });
+    await expect(owner.getByRole('heading', { name: 'Page not found' }), '/tab/<label> is a page where own tabs are off').toBeVisible({ timeout: 20_000 });
     const top = await owner.context().newPage();
     const reqs = watchRequests(owner.context());
     await top.goto(`${t}/`);
-    await expect(top.locator('body'), `${SECURE} a t host served the shell where own tabs are off`).toContainText('only works inside the Lem dashboard');
+    await expect(top.locator('body'), 'a t host served the shell where own tabs are off').toContainText('only works inside the Lem dashboard');
     await sleep(1500);
-    expect(reqs.filter((q) => new URL(q.url()).pathname.startsWith('/__lem/tab/')).map((q) => q.url()), `${SECURE} the t host ran the shell where own tabs are off`).toEqual([]);
+    expect(reqs.filter((q) => new URL(q.url()).pathname.startsWith('/__lem/tab/')).map((q) => q.url()), 'the t host ran the shell where own tabs are off').toEqual([]);
     expect(SUFFIX).toBe('u.lem.test');
   });
 });

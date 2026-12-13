@@ -75,7 +75,7 @@ const withShare = (sid = shareId(1)): Layout => ({
 const tabOf = (ws: Workspaces, id: string) => ws.snapshot.tabs.find((t) => t.id === id);
 
 describe('a share’s pane in the document', () => {
-  it('[secure] adopted from another device it waits, unconnected, for Shared with me; then connects only through an active share of that very resource', () => {
+  it('adopted from another device it waits, unconnected, for Shared with me; then connects only through an active share of that very resource', () => {
     const ws = workspaces();
     ws.adoptLayout(withShare());
     const t = tabOf(ws, pid(2));
@@ -84,15 +84,15 @@ describe('a share’s pane in the document', () => {
     // The list says the share is for another resource: a forged or stale
     // share_id opens nothing.
     ws.reconcileShares(listed(share({ resource: app(3) })));
-    expect(tabOf(ws, pid(2))?.idle, '[secure] a share of another app opened this one').toBe('ended');
+    expect(tabOf(ws, pid(2))?.idle, 'a share of another app opened this one').toBe('ended');
     ws.reconcileShares(listed(share({ machine_id: machine(2) })));
-    expect(tabOf(ws, pid(2))?.idle, '[secure] a share on another machine opened this one').toBe('ended');
+    expect(tabOf(ws, pid(2))?.idle, 'a share on another machine opened this one').toBe('ended');
     ws.reconcileShares(
       listed(share({ resource: 'trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW', role: 'terminal.viewer' })),
     );
-    expect(tabOf(ws, pid(2))?.idle, '[secure] a terminal share opened an app').toBe('ended');
+    expect(tabOf(ws, pid(2))?.idle, 'a terminal share opened an app').toBe('ended');
     ws.reconcileShares(listed());
-    expect(tabOf(ws, pid(2))?.idle, '[secure] a share not listed opened it').toBe('ended');
+    expect(tabOf(ws, pid(2))?.idle, 'a share not listed opened it').toBe('ended');
     // The very share, active: ready, named by it.
     ws.reconcileShares(listed(share()));
     const ok = tabOf(ws, pid(2));
@@ -135,7 +135,7 @@ describe('a share’s pane in the document', () => {
     expect(ws.toLayout().panes.map((x) => x.id)).toEqual([pid(1)]);
   });
 
-  it('[secure] another device’s document naming another share for the pane: a new pane, checked again, never the old connection', () => {
+  it('another device’s document naming another share for the pane: a new pane, checked again, never the old connection', () => {
     const ws = workspaces();
     ws.adoptLayout(withShare());
     ws.reconcileShares(listed(share()));
@@ -144,7 +144,7 @@ describe('a share’s pane in the document', () => {
     const after = tabOf(ws, pid(2));
     expect(after).not.toBe(before);
     expect(after?.guest?.shareId).toBe(shareId(7));
-    expect(after?.idle, '[secure] the pane kept the other share’s access').toBe('ended');
+    expect(after?.idle, 'the pane kept the other share’s access').toBe('ended');
   });
 });
 
@@ -203,11 +203,11 @@ describe('openShared: one pane per shared resource', () => {
     c.snapshot = { ...c.snapshot, revoked: true };
   };
 
-  it('[secure] a second share of one terminal that lets the user do no more shows the pane there is: never a second pane the document drops and the next document closes', async () => {
+  it('a second share of one terminal that lets the user do no more shows the pane there is: never a second pane the document drops and the next document closes', async () => {
     const ws = workspaces();
     const one = await ws.openShared(termShare(2), names);
     const two = await ws.openShared(termShare(1), names);
-    expect(two, '[secure] a second pane of one terminal').toBe(one);
+    expect(two, 'a second pane of one terminal').toBe(one);
     expect(ws.snapshot.tabs.filter((t) => t.ref.id === T)).toHaveLength(1);
     expect(ws.toLayout().panes.map((p) => p.id)).toEqual([one]);
     // Another device's document as this one stands: the pane stays, connected.
@@ -249,19 +249,19 @@ describe('openShared: one pane per shared resource', () => {
     expect(ws.wantsKeys()).toBeNull();
   });
 
-  it('[secure] an app’s pane whose access ended is not the answer: the new share’s pane takes its place', async () => {
+  it('an app’s pane whose access ended is not the answer: the new share’s pane takes its place', async () => {
     const ws = workspaces();
     const old = await ws.openShared(share(), appNames);
     revoke(ws, old);
     const fresh = await ws.openShared(share({ id: shareId(2) }), appNames);
-    expect(fresh, '[secure] Open on the new share brought back the ended pane').not.toBe(old);
+    expect(fresh, 'Open on the new share brought back the ended pane').not.toBe(old);
     expect(tabOf(ws, old)).toBeUndefined();
     expect(tabOf(ws, fresh)?.guest?.shareId).toBe(shareId(2));
     expect(ws.snapshot.panes).toContain(fresh);
     expect(ws.toLayout().panes.map((p) => [p.id, p.share_id])).toEqual([[fresh, shareId(2)]]);
   });
 
-  it('[secure] the same for a pane ended before it connected (another device’s, its share over)', async () => {
+  it('the same for a pane ended before it connected (another device’s, its share over)', async () => {
     const ws = workspaces();
     ws.adoptLayout(withShare());
     ws.reconcileShares(listed(share({ state: 'revoked' }), share({ id: shareId(2) })));
@@ -391,7 +391,7 @@ describe('the panes shown', () => {
     expect(ws.shownPanes()).toEqual([pid(3)]);
   });
 
-  it('[secure] no edit re-creates a tab: split, move, swap, edge, resize and switch keep every tab object', () => {
+  it('no edit re-creates a tab: split, move, swap, edge, resize and switch keep every tab object', () => {
     const ws = workspaces();
     ws.adoptLayout(two());
     const tabs = new Map(ws.snapshot.tabs.map((t) => [t.id, t]));

@@ -44,8 +44,7 @@ export default defineConfig({
   fullyParallel: false,
   workers: 1,
   // One retry in CI, none locally.
-  // lib/retry-reporter.ts fails the run when any attempt fails on a
-  // `[secure]` assertion, and lists every test that passed only on retry.
+  // lib/retry-reporter.ts fails the run on any test that passed only on retry.
   retries: process.env.CI ? 1 : 0,
   timeout: 90_000,
   expect: { timeout: 15_000 },

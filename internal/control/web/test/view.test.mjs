@@ -41,7 +41,7 @@ test("sessionMode: view only when the connection's offer said so; absent is cont
     assert.equal(sessionMode(null), 'control');
 });
 
-test('[secure] viewSends: a view frame sends history requests (tag 6) and no other tag', () => {
+test('viewSends: a view frame sends history requests (tag 6) and no other tag', () => {
     for (let tag = 0; tag < 256; tag++) assert.equal(viewSends(tag), tag === 6, String(tag));
 });
 
@@ -93,7 +93,7 @@ test('fitFont: the largest half pixel that fits, or null when the floor does not
     assert.ok(asked.every((s) => s >= 4 && s <= 28 && Number.isInteger(s * 2)));
 });
 
-test('[secure] view_size: the frame\'s cid and a size in 2..1000, numbers only, valid on the frame channel; else nothing', () => {
+test('view_size: the frame\'s cid and a size in 2..1000, numbers only, valid on the frame channel; else nothing', () => {
     const cid = 'BwcHBwcHBwcHBwcHBwcHBw';
     const m = viewSizeMessage(cid, { cols: 120, rows: 40 });
     assert.deepEqual(m, { v: 1, t: 'view_size', cid, cols: 120, rows: 40 });
@@ -111,7 +111,7 @@ test('[secure] view_size: the frame\'s cid and a size in 2..1000, numbers only, 
     }
 });
 
-test('[secure] stream_end: refused before the SYN reply, ended after; an enum, never the engine\'s words', () => {
+test('stream_end: refused before the SYN reply, ended after; an enum, never the engine\'s words', () => {
     const cid = 'BwcHBwcHBwcHBwcHBwcHBw';
     assert.deepEqual(streamEndMessage(cid, false), { v: 1, t: 'stream_end', cid, reason: 'refused' });
     assert.deepEqual(streamEndMessage(cid, true), { v: 1, t: 'stream_end', cid, reason: 'ended' });
@@ -170,7 +170,7 @@ test('SizeHold: a tag 7 within the gap of the last holds the frames after it unt
     assert.deepEqual(c.out, [1, 2, 3, 4, 5, 6, 7]);
 });
 
-test('[secure] SizeHold: past VIEW_SIZE_HELD_MAX held frames they all go on at once, in order; a flood holds no more', () => {
+test('SizeHold: past VIEW_SIZE_HELD_MAX held frames they all go on at once, in order; a flood holds no more', () => {
     assert.ok(VIEW_SIZE_HELD_MAX >= 16 && VIEW_SIZE_HELD_MAX <= 4096);
     const c = heldClock();
     c.take(0, true);

@@ -8,7 +8,7 @@ Playwright on Chromium, Firefox and WebKit. It covers the frame-isolation checks
 ```bash
 scripts/runtime-e2e.sh                                   # every spec; Firefox runs baseline, WebKit baseline, touch-paste, keybar and layout
 RT_ALL_ENGINES=1 scripts/runtime-e2e.sh                  # every spec on every engine
-scripts/runtime-e2e.sh --project=chromium -g O-08
+scripts/runtime-e2e.sh --project=chromium -g 'an app URL opened top-level'
 RT_SCREENS=1 scripts/runtime-e2e.sh --project=chromium screens   # screenshots of every page and dialog: out/playwright/screens/
 RT_TERM_RENDERER=dom scripts/runtime-e2e.sh --project=chromium     # WebGL taken away: xterm's DOM renderer throughout
 RT_TERM_RENDERER=webgl scripts/runtime-e2e.sh --project=chromium   # the software GL passed off as a GPU: WebGL throughout
@@ -61,12 +61,11 @@ The fakes are not the control plane or the engine. The fake CP signs nothing (pe
 JWS-shaped, unsigned) and signs in with one redirect; the fake host does not verify permits. The
 fake CP is an executable reference for the headers and host rules.
 
-**Retries.** With `CI` set, a failed test is retried once; locally, never. Any
-attempt that fails on a `[secure]` assertion fails the run whatever its retry does, and a test that
-passed only on retry is listed (`RETRIED:` lines, `out/playwright/retried.txt`, the job summary):
-`tests/lib/retry-reporter.ts`, as in `e2e/README.md`, "Short and full runs". The guard is tested on every build
-of the Playwright image (`tests/meta/run.sh`: a planted `[secure]` flake must fail the run, a
-planted non-secure one pass and be listed); `ci.yml` checks that e2e's copy is the same file.
+**Retries.** With `CI` set, a failed test is retried once; locally, never. A test that passed only
+on retry fails the run, named (`PASSED ONLY ON RETRY:` lines, `out/playwright/retried.txt`, the job
+summary): `tests/lib/retry-reporter.ts`, as in `e2e/README.md`, "Short and full runs". The reporter
+is tested on every build of the Playwright image (`tests/meta/run.sh`: a planted flake must fail the
+run); `ci.yml` checks that e2e's copy is the same file.
 
 **Hooks.** `POST /__rt/hooks {hooks:[…]}` (per session) makes the fake CP a signaling-only
 attacker: `swap-fp-h` replaces the offer's fingerprint; `closed-storm` relays a host close after
@@ -183,9 +182,9 @@ Each skip under `RT_ALL_ENGINES=1 scripts/runtime-e2e.sh`, and why it is not a f
 
 | Engine | Spec | Why |
 |---|---|---|
-| Firefox | `hostile-app` › O-12: only Lem worker, at /, whatever the app registers or caches | `fixme`: in this harness a second connection in one app origin (after a reload, or a second tab) gathers no ICE candidates on Firefox, a limit of the fake host's pion setup in this container. The row runs on Firefox against the real engine in `e2e/` (`hostile.spec.ts`, passes) |
+| Firefox | `hostile-app` › only Lem's worker, at /, whatever the app registers or caches | `fixme`: in this harness a second connection in one app origin (after a reload, or a second tab) gathers no ICE candidates on Firefox, a limit of the fake host's pion setup in this container. The row runs on Firefox against the real engine in `e2e/` (`hostile.spec.ts`, passes) |
 | Firefox | `hostile-app` › reload: D reloaded, the app reopens through its registered worker | the same `fixme`; runs and passes on Firefox in `e2e/` |
-| Firefox | `signout` › O-15: sign out in T1 tears T2 down first, then A1 holds nothing | the same `fixme` (T2 is a second connection); runs on Firefox in `e2e/` (`signout.spec.ts`) |
+| Firefox | `signout` › sign out in one tab tears the other down first, then A1 holds nothing | the same `fixme` (the second tab is a second connection); runs on Firefox in `e2e/` (`signout.spec.ts`) |
 | Firefox | `workspace-kept` › a reload brings the workspace back…; a pane's + opens a second tab onto the app… | the same `fixme` (each makes a second connection in one app origin: after a reload, or a second frame in one page) |
 | Firefox | `terminal` › pasted text loses its escapes, inside the bracket the shell asked for | Firefox ignores `clipboardData` on a synthetic `paste` event, so the test cannot paste; the escape filtering is the same code on every engine and runs on Chromium and WebKit |
 | Firefox, WebKit | `terminal` › keyboard paste and copy (8 tests) | they read and write the real clipboard, and Playwright grants clipboard permissions only on Chromium; the key handling is the same code on every engine, the copy keys run on every engine in `copy keys` (what the copy writes, recorded in the frame), and the escape filtering runs on WebKit in the synthetic-paste test above |

@@ -24,7 +24,7 @@
 
 import type { Frame, Locator, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, SECURE, activateFrame, resourceFrame, workspace } from '../lib/rt.ts';
+import { RES, activateFrame, resourceFrame, workspace } from '../lib/rt.ts';
 import { openAsViewer } from '../lib/viewer.ts';
 
 const T = RES.termA;
@@ -111,14 +111,14 @@ async function markedAndTall(page: Page, line: Locator, what: string, tall = 44)
   const owner = line.getByTestId('share-owner');
   const badge = line.getByTestId(/^(view-only|can-type)$/);
   await expect(line).toHaveAttribute('data-compact', 'true');
-  await expect(marker, `${SECURE} ${what}: no mark of someone else's terminal`).toBeVisible();
+  await expect(marker, `${what}: no mark of someone else's terminal`).toBeVisible();
   await settled(page, marker);
   await expect(marker).toHaveText('Shared with you');
-  await expect(owner, `${SECURE} ${what}: the owner's name is not shown`).toBeVisible();
+  await expect(owner, `${what}: the owner's name is not shown`).toBeVisible();
   await expect(owner).toHaveText('Shared by Alice Martin');
-  await expect(owner.getByText('by', { exact: true }), `${SECURE} ${what}: the name is not introduced`).toBeVisible();
+  await expect(owner.getByText('by', { exact: true }), `${what}: the name is not introduced`).toBeVisible();
   await expect(owner.getByTitle('Alice Martin')).toBeVisible();
-  await expect(badge, `${SECURE} ${what}: no View only or Can type`).toBeVisible();
+  await expect(badge, `${what}: no View only or Can type`).toBeVisible();
   const vp = page.viewportSize();
   const m = await marker.boundingBox();
   const o = await owner.boundingBox();
@@ -129,11 +129,11 @@ async function markedAndTall(page: Page, line: Locator, what: string, tall = 44)
   const onScreen = (x: Box) => x.x >= 0 && x.y >= 0 && x.x + x.width <= vp.width + 0.5 && x.y + x.height <= vp.height + 0.5;
   const inLine = (x: Box) => x.x >= l.x - 0.5 && x.x + x.width <= l.x + l.width + 0.5;
   for (const [name, el, box] of [['mark', marker, m], ['badge', badge, b]] as const) {
-    expect(onScreen(box) && inLine(box), `${SECURE} ${what}: the ${name} runs off the screen or the line: ${JSON.stringify({ box, l, vp })}`).toBe(true);
-    expect(await hitAt(el), `${SECURE} ${what}: the ${name} is covered or cut at its centre`).toBe(true);
-    expect(box.y + box.height <= s.y + 0.5, `${SECURE} ${what}: the ${name} is not above the frame: ${JSON.stringify({ box, s })}`).toBe(true);
+    expect(onScreen(box) && inLine(box), `${what}: the ${name} runs off the screen or the line: ${JSON.stringify({ box, l, vp })}`).toBe(true);
+    expect(await hitAt(el), `${what}: the ${name} is covered or cut at its centre`).toBe(true);
+    expect(box.y + box.height <= s.y + 0.5, `${what}: the ${name} is not above the frame: ${JSON.stringify({ box, s })}`).toBe(true);
   }
-  expect(onScreen(o) && inLine(o) && o.width >= 40, `${SECURE} ${what}: the owner's name runs off the screen or is cut to nothing: ${JSON.stringify({ o, vp })}`).toBe(true);
+  expect(onScreen(o) && inLine(o) && o.width >= 40, `${what}: the owner's name runs off the screen or is cut to nothing: ${JSON.stringify({ o, vp })}`).toBe(true);
   expect(Math.abs(m.y + m.height / 2 - (o.y + o.height / 2)), `${what}: the name is not beside the mark`).toBeLessThanOrEqual(4);
   expect(l.height, `${what}: the line is ${l.height} px high`).toBeLessThanOrEqual(tall);
   expect(s.height, `${what}: the frame is ${s.height} px high`).toBeGreaterThanOrEqual(FLOOR);
@@ -171,7 +171,7 @@ async function exitReachable(page: Page, bar: Locator, what: string): Promise<vo
 test.describe('a guest on a phone', () => {
   test.skip(({ browserName }) => browserName === 'firefox', 'Chromium and WebKit only (no isMobile on Firefox)');
 
-  test('[secure] a Can view guest, the keyboard up or in landscape: the mark and the owner on one line over the pane, the frame usable', async ({ page, browserName }) => {
+  test('a Can view guest, the keyboard up or in landscape: the mark and the owner on one line over the pane, the frame usable', async ({ page, browserName }) => {
     await openAsViewer(page);
     const f = await resourceFrame(page, T);
     await expect(f.locator('.lem-test-rows')).toContainText('lem-rt view');
@@ -193,7 +193,7 @@ test.describe('a guest on a phone', () => {
     await markedAndTall(page, line, 'a viewer, in landscape');
   });
 
-  test('[secure] a Can type guest, the keyboard up: the mark and the owner on one line over the pane, and the terminal keeps its rows; full screen keeps only that line', async ({ page, browserName }) => {
+  test('a Can type guest, the keyboard up: the mark and the owner on one line over the pane, and the terminal keeps its rows; full screen keeps only that line', async ({ page, browserName }) => {
     await openAsViewer(page, { typist: true });
     const f = await resourceFrame(page, T);
     await expect(f.locator('.lem-test-rows')).toContainText('$');
@@ -249,7 +249,7 @@ test.describe('a guest on a phone', () => {
     await expect(bar).toHaveCount(0);
   });
 
-  test('[secure] a Can view guest in full screen on a 360 px phone: the mark, the owner, View only and Exit all whole and reachable', async ({ page, browserName }) => {
+  test('a Can view guest in full screen on a 360 px phone: the mark, the owner, View only and Exit all whole and reachable', async ({ page, browserName }) => {
     await page.setViewportSize(NARROW);
     await openAsViewer(page);
     const f = await resourceFrame(page, T);

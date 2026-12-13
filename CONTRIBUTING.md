@@ -91,7 +91,7 @@ that most often matter:
   from BitBang keep their MIT licence, and vendored files listed in `third_party/vendored.sha256`
   keep theirs: never add an AGPL header to them.
 - **Security controls.** Every control has a test that fails without it: plant the attack, watch
-  the test fail, then add the control. Security assertions in Playwright start with `[secure]`.
+  the test fail, then add the control.
 - **Go:** `gofmt`, `go vet` clean.
 - **TypeScript:** `strict`, no `any` without a comment saying why, no `!` non-null assertion
   without a reason. `pnpm`, never npm or yarn. Type-check with `tsc -b`, not a bare

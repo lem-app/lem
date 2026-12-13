@@ -18,7 +18,7 @@
 // account even with the same verified email (no linking); a GitHub
 // re-authentication rotates the session cookie and keeps the session.
 
-import { test, expect, SECURE } from '../lib/fixtures.ts';
+import { test, expect } from '../lib/fixtures.ts';
 import { D, PROVIDERS, machines, me, openSettings, sessionCookie, signIn } from '../lib/lem.ts';
 
 // The harness's control plane is self-hosted (app.lem.test, not the hosted
@@ -52,10 +52,10 @@ test('sign-in with GitHub is its own account, not linked to the same email at th
   const o = await oidc.newPage();
   await signIn(o, 'alice');
   const oMe = await me(o);
-  expect(oMe.user.id, `${SECURE} the same email at two providers became one user`).not.toBe(ghMe.user.id);
-  expect(oMe.tenant.id, `${SECURE} the same email at two providers shares a tenant`).not.toBe(ghMe.tenant.id);
+  expect(oMe.user.id, 'the same email at two providers became one user').not.toBe(ghMe.user.id);
+  expect(oMe.tenant.id, 'the same email at two providers shares a tenant').not.toBe(ghMe.tenant.id);
   // The GitHub account sees none of the OIDC account's machines.
-  expect(await machines(g), `${SECURE} the GitHub account sees another account's machines`).toEqual([]);
+  expect(await machines(g), "the GitHub account sees another account's machines").toEqual([]);
   await gh.close();
   await oidc.close();
 });
@@ -87,10 +87,10 @@ test('sign out everywhere: the recent sign-ins, then every session of the user e
   // This tab runs its own sign-out; the other browser's session is gone too.
   await expect(p1.getByRole('link', { name: PROVIDERS.idp })).toBeVisible({ timeout: 15_000 });
   await expect
-    .poll(async () => (await p2.request.get(`${D}/v1/me`)).status(), { timeout: 5_000, message: `${SECURE} bob's other session outlived sign out everywhere` })
+    .poll(async () => (await p2.request.get(`${D}/v1/me`)).status(), { timeout: 5_000, message: "bob's other session outlived sign out everywhere" })
     .toBe(401);
   console.log(`other session ended ${Date.now() - start} ms after sign out everywhere`);
-  expect((await pa.request.get(`${D}/v1/me`)).status(), `${SECURE} sign out everywhere ended another user's session`).toBe(200);
+  expect((await pa.request.get(`${D}/v1/me`)).status(), "sign out everywhere ended another user's session").toBe(200);
   for (const c of [one, two, alice]) await c.close();
 });
 
@@ -106,10 +106,10 @@ test('a GitHub re-authentication rotates the cookie and keeps the session', asyn
   await expect(page).toHaveURL(`${D}/enroll`);
   await expect(page.getByLabel('Code')).toBeVisible();
   const after = await sessionCookie(context);
-  expect(after, `${SECURE} the step-up did not rotate the session cookie`).not.toBe(before);
+  expect(after, 'the step-up did not rotate the session cookie').not.toBe(before);
   expect((await me(page)).session_id, 'the step-up kept the session').toBe(sid);
   // The cookie from before the step-up no longer works anywhere.
   const stale = await playwright.request.newContext({ ignoreHTTPSErrors: true, extraHTTPHeaders: { cookie: `__Host-lem_session=${before}` } });
-  expect((await stale.get(`${D}/v1/me`)).status(), `${SECURE} the pre-step-up cookie still works`).toBe(401);
+  expect((await stale.get(`${D}/v1/me`)).status(), 'the pre-step-up cookie still works').toBe(401);
   await stale.dispose();
 });

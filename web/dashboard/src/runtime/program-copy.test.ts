@@ -80,7 +80,7 @@ describe('program copy', () => {
     c.close();
   });
 
-  it('[secure] Off: kept per user and machine; a frame asking gets no question, only no', () => {
+  it('Off: kept per user and machine; a frame asking gets no question, only no', () => {
     const c = new ProgramCopy(localStorage, 'u_1');
     const told: (string | null)[] = [];
     c.onDecision((m) => told.push(m));
@@ -120,7 +120,7 @@ describe('program copy', () => {
     next.close();
   });
 
-  it('[secure] an ask grants nothing, however often', () => {
+  it('an ask grants nothing, however often', () => {
     const c = new ProgramCopy(localStorage, 'u_1');
     for (let i = 0; i < 5; i++) c.ask(pane('m_a'));
     expect(c.allowed('m_a')).toBe(false);
@@ -167,7 +167,7 @@ describe('program copy', () => {
     for (const x of [c, d, e]) x.close();
   });
 
-  it("[secure] a tab's switch never grants: it gives back Off as Off, and a lowering made while paused holds", () => {
+  it("a tab's switch never grants: it gives back Off as Off, and a lowering made while paused holds", () => {
     const c = new ProgramCopy(null, 'u_1');
     c.set('m_a', 'off');
     c.pause('m_a', true);

@@ -143,7 +143,7 @@ describe('mergeLayouts', () => {
     expect(encode(m.layout)).toEqual(encode(one));
   });
 
-  it('[secure] merges of random edits of one base on two sides always pass the checks', () => {
+  it('merges of random edits of one base on two sides always pass the checks', () => {
     for (let seed = 1; seed <= 300; seed++) {
       const r = rng(seed);
       const base = randomLayout(r);

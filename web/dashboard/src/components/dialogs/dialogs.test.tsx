@@ -492,7 +492,7 @@ describe('Connect an app: found on this machine (app.discover)', () => {
     await waitFor(() => expect(discovered).toHaveBeenCalledTimes(2));
   });
 
-  it('[secure] a title is shown as text: markup in it is never rendered', async () => {
+  it('a title is shown as text: markup in it is never rendered', async () => {
     const evil = '<img src=x onerror="window.pwned=1"><a href="https://evil.example">x</a>';
     listed([{ port: 4000, addr: '127.0.0.1', foreign: false, title: evil }]);
     setup({ kind: 'app', machineId: 'm_b' }, [BETA]);

@@ -33,7 +33,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import type { Frame, Locator, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, SECURE, activateFrame, fullScreen, go, hostLog, open, openButton, reconnect, resourceFrame, signIn, tab, workspace, type HostLine } from '../lib/rt.ts';
+import { RES, activateFrame, fullScreen, go, hostLog, open, openButton, reconnect, resourceFrame, signIn, tab, workspace, type HostLine } from '../lib/rt.ts';
 import { openAsViewer, type Viewer } from '../lib/viewer.ts';
 
 const termA = (l: HostLine[], t0: number) => l.filter((x) => x.at >= t0 && x.terminal === RES.termA.id);
@@ -825,15 +825,15 @@ test.describe('key bar, a view', () => {
     isMobile: async ({ browserName }, use) => use(browserName !== 'firefox'),
   });
 
-  test("[secure] a view shows no key bar: the grid tapped, the keyboard's room taken", async ({ page }) => {
+  test("a view shows no key bar: the grid tapped, the keyboard's room taken", async ({ page }) => {
     const { f } = await viewShell(page);
     await keyboardUp(page, PHONE);
     await page.waitForTimeout(600);
-    expect(await f.evaluate(() => document.body.classList.contains('lem-keybar-on')), `${SECURE} the key bar showed in a view`).toBe(false);
-    await expect(toolbar(f), `${SECURE} the key bar showed in a view`).toBeHidden();
+    expect(await f.evaluate(() => document.body.classList.contains('lem-keybar-on')), 'the key bar showed in a view').toBe(false);
+    await expect(toolbar(f), 'the key bar showed in a view').toBeHidden();
   });
 
-  test("[secure] a view sends nothing but tag 6 for the bar's keys: its buttons pressed, its keydowns synthesized", async ({ page }) => {
+  test("a view sends nothing but tag 6 for the bar's keys: its buttons pressed, its keydowns synthesized", async ({ page }) => {
     const { f } = await viewShell(page);
     await keyboardUp(page, PHONE);
     const t0 = Date.now();
@@ -877,7 +877,7 @@ test.describe('key bar, a view', () => {
         }
       }
     });
-    expect(await viewSentSince(t0), `${SECURE} a view sent a bar key upstream`).toEqual({ tags: [], stdin: '' });
+    expect(await viewSentSince(t0), 'a view sent a bar key upstream').toEqual({ tags: [], stdin: '' });
   });
 
   test('back from a view: the bar shows above the keyboard again, over a grid that fills the box above it (no letterbox, no scale)', async ({ page }) => {
@@ -981,7 +981,7 @@ test.describe('key bar, find', () => {
     isMobile: async ({ browserName }, use) => use(browserName !== 'firefox'),
   });
 
-  test("[secure] find on the bar opens the terminal's find bar; while its field has the focus the bar's keys send nothing to the shell", async ({ page }) => {
+  test("find on the bar opens the terminal's find bar; while its field has the focus the bar's keys send nothing to the shell", async ({ page }) => {
     const f = await shell(page);
     await keyboardUp(page, PHONE);
     await expect(toolbar(f)).toBeVisible();
@@ -993,7 +993,7 @@ test.describe('key bar, find', () => {
     // The bar is held: its keys go nowhere (forced: a held bar is
     // aria-disabled, which a tap would wait out), and it says so (dimmed).
     for (const name of ['Slash', 'Hyphen', 'Escape', 'Up', 'Tab', 'Page up']) await key(f, name).tap({ force: true });
-    await sent(t, '', `${SECURE} the bar's keys reached the shell while find's field had the focus`);
+    await sent(t, '', "the bar's keys reached the shell while find's field had the focus");
     await expect(field, 'the field kept the focus').toBeFocused();
     await expect(toolbar(f)).toHaveAttribute('aria-disabled', 'true');
     // Find closed: the bar's keys are the terminal's again.

@@ -76,7 +76,7 @@ test('SGR: attributes, the 16 colours, 256 and true colour, both spellings, and 
     assert.ok(Object.isFrozen(st));
 });
 
-test('[secure] a page is text and SGR only: every other escape and control character is dropped', () => {
+test('a page is text and SGR only: every other escape and control character is dropped', () => {
     const page = 'a\x1b]52;c;U0VDUkVU\x07b\x1b]0;TITLE\x1b\\c\x1b]8;;https://evil.example/\x07d\x1b]8;;\x07'
         + '\x1b[2J\x1b[Hx\x1bPq#0;1;1\x1b\\y\x1b7z\x07\x08\x0e\x9b2Jw\n'
         + 'cut \x1b]52;c;QUJD\nnext\x1b[\n';
@@ -86,7 +86,7 @@ test('[secure] a page is text and SGR only: every other escape and control chara
     for (const runs of lines) for (const r of runs) assert.deepEqual({ ...r.sgr }, {});
 });
 
-test('[secure] a page holds no bidi control or direction mark: it reads in the order xterm shows it', () => {
+test('a page holds no bidi control or direction mark: it reads in the order xterm shows it', () => {
     const lines = historyLines('cp invoice\u202efdp.exe x\n\u2066a\u2067b\u2068c\u2069\u202a\u202b\u202c\u202d\u200e\u200f\u061c\u200bd\n');
     assert.deepEqual(lines.map((runs) => runs.map((r) => r.text).join('')), ['cp invoicefdp.exe x', 'abcd']);
     // ZWNJ and ZWJ stay (an emoji sequence, a Persian word).

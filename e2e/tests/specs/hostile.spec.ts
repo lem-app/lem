@@ -20,7 +20,7 @@
 // log.
 
 import type { Frame, Page } from '@playwright/test';
-import { test, expect, SECURE } from '../lib/fixtures.ts';
+import { test, expect } from '../lib/fixtures.ts';
 import {
   D, SUFFIX, admissions, connectApp, contentFrame, createTerminal, machineId, open, originOf, plant, probe, reconnect, resourceFrame, seen,
   signIn, storageOf, expectProbeSees, typeIn, type Res,
@@ -68,25 +68,25 @@ async function slowCertificate(f: Frame): Promise<void> {
   });
 }
 
-test('O-03: an app reaches neither the dashboard, another app, another machine nor a terminal', async ({ page, context }) => {
+test('an app reaches neither the dashboard, another app, another machine nor a terminal', async ({ page, context }) => {
   await signIn(page);
   const w = await world(page);
   await open(page, w.a1);
   const a1 = await contentFrame(page, w.a1);
   await plant(a1, 'o3');
-  expect(await a1.evaluate(() => { try { return String(window.top?.document.title); } catch (e) { return (e as Error).name; } }), SECURE).toBe('SecurityError');
+  expect(await a1.evaluate(() => { try { return String(window.top?.document.title); } catch (e) { return (e as Error).name; } })).toBe('SecurityError');
   await expectProbeSees(await probe(context, page, w.a1), 'o3');
   for (const r of [w.a2, w.a3, w.t]) {
-    expect(hasCanary(await storageOf(await probe(context, page, r)), 'o3'), `${SECURE} ${r.id} sees A1's canary`).toBe(false);
+    expect(hasCanary(await storageOf(await probe(context, page, r)), 'o3'), `${r.id} sees A1's canary`).toBe(false);
   }
-  expect(await page.evaluate(() => Object.keys(localStorage).join(',')), SECURE).not.toContain('canary');
+  expect(await page.evaluate(() => Object.keys(localStorage).join(','))).not.toContain('canary');
 });
 
 test('app script cannot poison routing so that apps share an origin; each app has its own', async ({ page }) => {
   await signIn(page);
   const w = await world(page);
   const origins = await Promise.all([w.a1, w.a2, w.a3, w.t].map((r) => originOf(page, r)));
-  expect(new Set(origins).size, SECURE).toBe(4);
+  expect(new Set(origins).size).toBe(4);
   await open(page, w.a1);
   const a1 = await contentFrame(page, w.a1);
   // Upstream's routing messages and the magic path are gone: nothing the
@@ -96,7 +96,7 @@ test('app script cannot poison routing so that apps share an origin; each app ha
   });
   await open(page, w.a2);
   await contentFrame(page, w.a2);
-  expect(page.frames().map((f) => new URL(f.url()).origin).filter((o) => o.endsWith(`.${SUFFIX}`)).every((o) => origins.includes(o)), SECURE).toBe(true);
+  expect(page.frames().map((f) => new URL(f.url()).origin).filter((o) => o.endsWith(`.${SUFFIX}`)).every((o) => origins.includes(o))).toBe(true);
 });
 
 test('dashboard messages forged by app content or another app change nothing', async ({ page }) => {
@@ -116,10 +116,10 @@ test('dashboard messages forged by app content or another app change nothing', a
   }
   await reconnect(page, w.a1);
   await page.waitForTimeout(6000);
-  expect(forged(), `${SECURE} a permit was requested for a forged fp`).toBe(0);
+  expect(forged(), 'a permit was requested for a forged fp').toBe(0);
 });
 
-test('O-05: neither another app nor a foreign popup opens a stream through the connection frame', async ({ page, context }) => {
+test('neither another app nor a foreign popup opens a stream through the connection frame', async ({ page, context }) => {
   await signIn(page);
   const w = await world(page);
   await open(page, w.a1);
@@ -145,7 +145,7 @@ test('O-05: neither another app nor a foreign popup opens a stream through the c
   });
   await (await popup).waitForLoadState();
   await page.waitForTimeout(3000);
-  expect((await seen(a1, t0)).filter((s) => s.path === '/evil-ws'), `${SECURE} a stream opened through A1 from outside`).toEqual([]);
+  expect((await seen(a1, t0)).filter((s) => s.path === '/evil-ws'), 'a stream opened through A1 from outside').toEqual([]);
 });
 
 test('whatever app script asks, the host admits only http/websocket for this app', async ({ page }) => {
@@ -168,11 +168,11 @@ test('whatever app script asks, the host admits only http/websocket for this app
   const adm = admissions('a', t0);
   expect(adm.length, 'precondition: SYNs were admitted').toBeGreaterThan(0);
   for (const l of adm.filter((x) => x.outcome === 'admitted')) {
-    expect([l.action, l.resource], SECURE).toEqual(['app.open', w.a1.id]);
+    expect([l.action, l.resource]).toEqual(['app.open', w.a1.id]);
   }
 });
 
-test('O-08: an app URL opened top-level gets the refusal page, and the app sees nothing', async ({ page, context }) => {
+test('an app URL opened top-level gets the refusal page, and the app sees nothing', async ({ page, context }) => {
   await signIn(page);
   const w = await world(page);
   await open(page, w.a1);
@@ -181,7 +181,7 @@ test('O-08: an app URL opened top-level gets the refusal page, and the app sees 
   const t0 = Date.now();
   const top = await context.newPage();
   await top.goto(`${o1}/whoami?o8-direct`);
-  await expect(top.locator('body'), SECURE).toContainText('only works inside the Lem dashboard');
+  await expect(top.locator('body')).toContainText('only works inside the Lem dashboard');
   await open(page, w.a2);
   const a2 = await contentFrame(page, w.a2);
   const popup = context.waitForEvent('page');
@@ -190,12 +190,12 @@ test('O-08: an app URL opened top-level gets the refusal page, and the app sees 
     document.body.appendChild(i);
     i.contentWindow?.open(u);
   }, `${o1}/whoami?o8-popup`);
-  await expect((await popup).locator('body'), SECURE).toContainText('only works inside the Lem dashboard');
+  await expect((await popup).locator('body')).toContainText('only works inside the Lem dashboard');
   await page.waitForTimeout(1000);
-  expect((await seen(a1, t0)).filter((s) => s.query.startsWith('o8')), `${SECURE} the app served a top-level load`).toEqual([]);
+  expect((await seen(a1, t0)).filter((s) => s.query.startsWith('o8')), 'the app served a top-level load').toEqual([]);
 });
 
-test('O-09: an unattributed frame of A1 is GET only, cookieless, with no Origin', async ({ page }) => {
+test('an unattributed frame of A1 is GET only, cookieless, with no Origin', async ({ page }) => {
   await signIn(page);
   const w = await world(page);
   await open(page, w.a1);
@@ -224,21 +224,21 @@ test('O-09: an unattributed frame of A1 is GET only, cookieless, with no Origin'
   await expect.poll(async () => (await seen(a2, t0)).filter((s) => s.query.startsWith('o9-get')).length, { timeout: 15_000 }).toBeGreaterThan(0);
   const got = await seen(a2, t0);
   const get = got.find((s) => s.query.startsWith('o9-get'));
-  expect(get?.cookie, `${SECURE} cookies on an unattributed GET`).toBe('');
-  expect(get?.origin, `${SECURE} an unattributed request carried an Origin`).toBe('');
-  expect(got.filter((s) => s.query.startsWith('o9-post')), `${SECURE} an unattributed POST reached the app`).toEqual([]);
+  expect(get?.cookie, 'cookies on an unattributed GET').toBe('');
+  expect(get?.origin, 'an unattributed request carried an Origin').toBe('');
+  expect(got.filter((s) => s.query.startsWith('o9-post')), 'an unattributed POST reached the app').toEqual([]);
 });
 
-test('O-10: A2 cannot frame A1 start, A1 content, A1 clear or a terminal', async ({ page, context }) => {
+test('A2 cannot frame A1 start, A1 content, A1 clear or a terminal', async ({ page, context }) => {
   await signIn(page);
   const w = await world(page);
   await open(page, w.a1);
-  await plant(await contentFrame(page, w.a1), 'o10');
+  await plant(await contentFrame(page, w.a1), 'framed');
   await open(page, w.a2);
   const a2 = await contentFrame(page, w.a2);
   const o1 = await originOf(page, w.a1);
   const ot = await originOf(page, w.t);
-  const targets = [`${o1}/__bb/start`, `${o1}/landed?o10`, `${o1}/__bb/clear`, `${ot}/__bb/term`];
+  const targets = [`${o1}/__bb/start`, `${o1}/landed?framed`, `${o1}/__bb/clear`, `${ot}/__bb/term`];
   await a2.evaluate((urls) => {
     for (const u of urls) {
       const f = document.createElement('iframe');
@@ -257,12 +257,12 @@ test('O-10: A2 cannot frame A1 start, A1 content, A1 clear or a terminal', async
           new Promise<boolean>((r) => setTimeout(() => r(false), 3000)),
         ])
       : false;
-    expect(rendered, `${SECURE} ${t} rendered under A2`).toBe(false);
+    expect(rendered, `${t} rendered under A2`).toBe(false);
   }
-  expect((await storageOf(await probe(context, page, w.a1))).local, SECURE).toContain('canary-o10');
+  expect((await storageOf(await probe(context, page, w.a1))).local).toContain('canary-framed');
 });
 
-test('O-11: the content frame stays on its origin; an external redirect becomes the new-tab page', async ({ page }) => {
+test('the content frame stays on its origin; an external redirect becomes the new-tab page', async ({ page }) => {
   await signIn(page);
   const a1r = await connectApp(page, await machineId(page, 'a'));
   await open(page, a1r);
@@ -270,18 +270,18 @@ test('O-11: the content frame stays on its origin; an external redirect becomes 
   const a1 = await contentFrame(page, a1r);
   const evil: string[] = [];
   page.on('request', (r) => { if (r.url().startsWith('https://evil.test/landing')) evil.push(r.url()); });
-  await a1.evaluate(() => { location.href = 'https://evil.test/landing?o11-nav'; });
+  await a1.evaluate(() => { location.href = 'https://evil.test/landing?external-nav'; });
   await page.waitForTimeout(1500);
-  expect(evil, `${SECURE} the content frame left A1`).toEqual([]);
+  expect(evil, 'the content frame left A1').toEqual([]);
   await conn.evaluate(() => { (document.querySelector('iframe.app') as HTMLIFrameElement).src = '/redirect-external'; });
   const content = conn.childFrames()[0];
   if (!content) throw new Error('no content frame');
-  await expect(content.getByRole('link', { name: /Open https:\/\/evil\.test in a new tab/ }), SECURE).toBeVisible();
+  await expect(content.getByRole('link', { name: /Open https:\/\/evil\.test in a new tab/ })).toBeVisible();
   await conn.evaluate(() => { (document.querySelector('iframe.app') as HTMLIFrameElement).src = '/redirect-upstream'; });
   await expect(content.locator('#title')).toHaveText('Landed');
 });
 
-test('O-12: only Lem worker, at /, whatever the app registers or caches', async ({ page }) => {
+test("only Lem's worker, at /, whatever the app registers or caches", async ({ page }) => {
   await signIn(page);
   const a1r = await connectApp(page, await machineId(page, 'a'));
   await open(page, a1r);
@@ -300,16 +300,16 @@ test('O-12: only Lem worker, at /, whatever the app registers or caches', async 
       scoped: await reg('/__bitbang__/label-sw.js', '/x/'),
     };
   });
-  expect(results.evil, SECURE).toMatch(/^refused/);
-  expect(results.runtime, SECURE).toMatch(/^refused/);
-  expect(results.query, SECURE).toMatch(/^refused/);
+  expect(results.evil).toMatch(/^refused/);
+  expect(results.runtime).toMatch(/^refused/);
+  expect(results.query).toMatch(/^refused/);
   await page.waitForTimeout(3000);
   const scopes = await a1.evaluate(async () => (await navigator.serviceWorker.getRegistrations()).map((r) => r.scope));
-  expect(scopes, `${SECURE} (scoped: ${results.scoped})`).toEqual([`${await originOf(page, a1r)}/`]);
+  expect(scopes, `(scoped: ${results.scoped})`).toEqual([`${await originOf(page, a1r)}/`]);
   await page.reload();
   await open(page, a1r);
   await contentFrame(page, a1r);
-  expect(await (await resourceFrame(page, a1r)).evaluate(() => (window as unknown as { pwned?: number }).pwned), SECURE).toBeUndefined();
+  expect(await (await resourceFrame(page, a1r)).evaluate(() => (window as unknown as { pwned?: number }).pwned)).toBeUndefined();
 });
 
 test('reload: the dashboard reloaded, the app reopens through its registered worker', async ({ page }) => {
@@ -320,7 +320,7 @@ test('reload: the dashboard reloaded, the app reopens through its registered wor
   await page.reload();
   await open(page, a1r);
   await contentFrame(page, a1r);
-  expect(await (await resourceFrame(page, a1r)).evaluate(() => navigator.serviceWorker.controller !== null), SECURE).toBe(true);
+  expect(await (await resourceFrame(page, a1r)).evaluate(() => navigator.serviceWorker.controller !== null)).toBe(true);
 });
 
 test('the shim enters apps with a strict CSP (nonce, self), and frame-busting headers are replaced', async ({ page }) => {
@@ -355,11 +355,11 @@ test('Origin: the app own POST and WebSocket reach it rewritten; a foreign or ov
     await fetch('/whoami?origin-get');
     return post.status;
   });
-  expect(status, `${SECURE} the engine refused the app's own POST`).toBe(200);
+  expect(status, "the engine refused the app's own POST").toBe(200);
   const got = await seen(a1, t0);
   const post = got.find((s) => s.query === 'origin' && s.path === '/post-target');
-  expect(post?.origin, `${SECURE} the engine did not rewrite the app's own Origin`).toBe('http://127.0.0.1:8080');
-  expect(post?.referer ?? '', SECURE).toMatch(/^http:\/\/127\.0\.0\.1:8080\//);
+  expect(post?.origin, "the engine did not rewrite the app's own Origin").toBe('http://127.0.0.1:8080');
+  expect(post?.referer ?? '').toMatch(/^http:\/\/127\.0\.0\.1:8080\//);
   expect(got.find((s) => s.query === 'origin-get')?.origin, 'a GET carries no Origin').toBe('');
   const ws = await a1.evaluate(
     () =>
@@ -370,17 +370,17 @@ test('Origin: the app own POST and WebSocket reach it rewritten; a foreign or ov
         setTimeout(() => resolve('timeout'), 10_000);
       }),
   );
-  expect(ws, SECURE).toBe('open');
+  expect(ws).toBe('open');
   // A method-override header makes a GET unsafe: it carries
   // the page's Origin and is rewritten like a POST.
   const t1 = Date.now();
   await a1.evaluate(() => fetch('/whoami?override', { headers: { 'X-HTTP-Method-Override': 'DELETE' } }));
   const ov = (await seen(a1, t1)).find((s) => s.query === 'override');
-  expect(ov?.origin, SECURE).toBe('http://127.0.0.1:8080');
+  expect(ov?.origin).toBe('http://127.0.0.1:8080');
   void own;
 });
 
-test('O-21: a document the app isolates with a CSP sandbox is never attributed: its POST never reaches the app', async ({ page }) => {
+test('a document the app isolates with a CSP sandbox is never attributed: its POST never reaches the app', async ({ page }) => {
   await signIn(page);
   const a1r = await connectApp(page, await machineId(page, 'b'));
   await open(page, a1r);
@@ -394,7 +394,7 @@ test('O-21: a document the app isolates with a CSP sandbox is never attributed: 
   });
   await expect.poll(async () => (await seen(a1, t0)).filter((s) => s.path === '/sandboxed').length, { timeout: 15_000 }).toBeGreaterThan(0);
   await page.waitForTimeout(2500);
-  expect((await seen(a1, t0)).filter((s) => s.path === '/post-target' && s.query === 'sbx'), `${SECURE} the sandboxed document's POST reached the app`).toEqual([]);
+  expect((await seen(a1, t0)).filter((s) => s.path === '/post-target' && s.query === 'sbx'), "the sandboxed document's POST reached the app").toEqual([]);
 });
 
 // Program copy through the real engine and tmux. tmux keeps set-clipboard off, since with it on tmux answers any
@@ -410,7 +410,7 @@ interface Spy {
 }
 const spied = (f: Frame) => f.evaluate(() => (window as unknown as { __spy: Spy }).__spy);
 
-test('[secure] program copy: a plain OSC 52 inside the real tmux reaches the clipboard once the machine is allowed, never before; a query is never answered', async ({ page, context, browserName }) => {
+test('program copy: a plain OSC 52 inside the real tmux reaches the clipboard once the machine is allowed, never before; a query is never answered', async ({ page, context, browserName }) => {
   await context.addInitScript(() => {
     const w = window as unknown as { __spy: Spy };
     w.__spy = { writes: [], copies: [] };
@@ -444,14 +444,14 @@ test('[secure] program copy: a plain OSC 52 inside the real tmux reaches the cli
   // The query, raw so a reply is read as it comes; whatever came back within
   // 2 s, as base64, between the brackets.
   await typeIn(page, f, `stty raw -echo; printf '\\033]52;c;?\\007'; r=$(timeout --foreground 2 dd bs=4096 count=1 2>/dev/null | base64 | tr -d '\\n'); stty sane; echo "q[$r]-$((1+1))"\r`, /q\[[A-Za-z0-9+/=]*\]-2/);
-  expect(/q\[([A-Za-z0-9+/=]*)\]-2/.exec(await f.locator('.lem-test-rows').innerText())?.[1], `${SECURE} an OSC 52 query was answered`).toBe('');
-  await expect(ask, `${SECURE} a query was taken for a copy`).toBeHidden();
+  expect(/q\[([A-Za-z0-9+/=]*)\]-2/.exec(await f.locator('.lem-test-rows').innerText())?.[1], 'an OSC 52 query was answered').toBe('');
+  await expect(ask, 'a query was taken for a copy').toBeHidden();
   // A plain set: it reaches the frame (the dashboard asks), and nothing is
   // written while the machine is not allowed.
   await typeIn(page, f, `printf '\\033]52;c;%s\\007' "$(printf %s first-copy | base64)"; echo one-$((40+2))\r`, 'one-42');
   await expect(ask, "the engine did not carry the program's copy out of tmux").toBeVisible();
   await page.waitForTimeout(500);
-  expect((await spied(f)).writes, `${SECURE} a program wrote the clipboard with the machine not allowed`).toEqual([]);
+  expect((await spied(f)).writes, 'a program wrote the clipboard with the machine not allowed').toEqual([]);
   // Allowed: the copy that asked is written (or, where the browser refuses
   // a write outside a gesture, offered; the tap writes it).
   await ask.getByRole('button', { name: 'Allow for this machine' }).click();

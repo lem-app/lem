@@ -31,7 +31,6 @@ import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
 import {
   RES,
-  SECURE,
   activate,
   contentFrame,
   hostLog,
@@ -114,7 +113,7 @@ async function drag(page: Page, from: { x: number; y: number }, path: { x: numbe
 }
 
 test.describe('the cover', () => {
-  test('[secure] a header dragged over a hostile app: the app sees no pointer event, the drop moves the pane', async ({ page }) => {
+  test('a header dragged over a hostile app: the app sees no pointer event, the drop moves the pane', async ({ page }) => {
     const { app, conn } = await setup(page);
     const h = await boxOf(page, head(page, RES.termA).getByTestId('pane-name'));
     const a = await boxOf(page, slot(page, RES.a1));
@@ -124,15 +123,15 @@ test.describe('the cover', () => {
       { x: a.x + a.width - 10, y: a.y + a.height / 2 },
     ]);
     // Read before the settle ends: the pointer rests over the app.
-    expect(await seen(app), `${SECURE} the app saw the header's drag`).toEqual([]);
-    expect(await seen(conn), `${SECURE} the app's frame saw the header's drag`).toEqual([]);
+    expect(await seen(app), "the app saw the header's drag").toEqual([]);
+    expect(await seen(conn), "the app's frame saw the header's drag").toEqual([]);
     // Dropped on a1's right side: termA is now to its right.
     await expect
       .poll(async () => (await boxOf(page, slot(page, RES.termA))).x)
       .toBeGreaterThan((await boxOf(page, slot(page, RES.a1))).x);
   });
 
-  test('[secure] a divider dragged across a hostile app: the app sees no pointer event', async ({ page }) => {
+  test('a divider dragged across a hostile app: the app sees no pointer event', async ({ page }) => {
     const { app, conn } = await setup(page);
     const d = await boxOf(page, workspace(page).getByTestId('divider'));
     const a = await boxOf(page, slot(page, RES.a1));
@@ -140,11 +139,11 @@ test.describe('the cover', () => {
       { x: a.x + a.width * 0.5, y: d.y + d.height / 2 },
       { x: a.x + a.width * 0.2, y: d.y + d.height / 3 },
     ]);
-    expect(await seen(app), `${SECURE} the app saw the divider's drag`).toEqual([]);
-    expect(await seen(conn), `${SECURE} the app's frame saw the divider's drag`).toEqual([]);
+    expect(await seen(app), "the app saw the divider's drag").toEqual([]);
+    expect(await seen(conn), "the app's frame saw the divider's drag").toEqual([]);
   });
 
-  test('[secure] mid-drag all three parts are there: capture on the handle, the cover on top, no slot taking the pointer', async ({ page }) => {
+  test('mid-drag all three parts are there: capture on the handle, the cover on top, no slot taking the pointer', async ({ page }) => {
     await setup(page);
     const h = await boxOf(page, head(page, RES.termA).getByTestId('pane-name'));
     const a = await boxOf(page, slot(page, RES.a1));
@@ -154,16 +153,16 @@ test.describe('the cover', () => {
     const at = { x: a.x + a.width / 2, y: a.y + a.height / 2 };
     expect(
       await head(page, RES.termA).getAttribute('data-captured'),
-      `${SECURE} the header did not hold the pointer`,
+      'the header did not hold the pointer',
     ).toBe('true');
     expect(
       await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.getAttribute('data-testid') ?? null, at),
-      `${SECURE} no cover over the app mid-drag`,
+      'no cover over the app mid-drag',
     ).toBe('drag-cover');
     for (const r of [RES.a1, RES.termA])
       expect(
         await slot(page, r).evaluate((e) => getComputedStyle(e).pointerEvents),
-        `${SECURE} a slot took the pointer mid-drag`,
+        'a slot took the pointer mid-drag',
       ).toBe('none');
     // Escape ends it: nothing moved, and the frames get the pointer back after the settle.
     await page.keyboard.press('Escape');
@@ -173,52 +172,52 @@ test.describe('the cover', () => {
     expect((await boxOf(page, slot(page, RES.termA))).x).toBeLessThan((await boxOf(page, slot(page, RES.a1))).x);
   });
 
-  test('[secure] a press on a header, before it moves: no slot takes the pointer', async ({ page }) => {
+  test('a press on a header, before it moves: no slot takes the pointer', async ({ page }) => {
     await setup(page);
     const h = await boxOf(page, head(page, RES.termA).getByTestId('pane-name'));
     await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2);
     await page.mouse.down();
     expect(
       await slot(page, RES.a1).evaluate((e) => getComputedStyle(e).pointerEvents),
-      `${SECURE} a slot took the pointer during a press on a handle`,
+      'a slot took the pointer during a press on a handle',
     ).toBe('none');
     await page.mouse.up();
   });
 });
 
-test('[secure] a divider takes the pointer over its whole hit area, and that area overlaps no frame', async ({ page }) => {
+test('a divider takes the pointer over its whole hit area, and that area overlaps no frame', async ({ page }) => {
   await setup(page);
   const d = await boxOf(page, workspace(page).getByTestId('divider'));
   expect(d.width, 'the hit area is 8 px on a fine pointer').toBeGreaterThanOrEqual(8);
   for (const r of [RES.termA, RES.a1]) {
     const f = await boxOf(page, slot(page, r).locator('iframe').first());
     const apart = f.x + f.width <= d.x + 0.5 || d.x + d.width <= f.x + 0.5;
-    expect(apart, `${SECURE} the divider's hit area overlaps ${r.label}'s frame`).toBe(true);
+    expect(apart, `the divider's hit area overlaps ${r.label}'s frame`).toBe(true);
   }
   // Each edge of the hit area is the divider's.
   for (const x of [d.x + 0.5, d.x + d.width - 0.5])
     expect(
       await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.getAttribute('data-testid') ?? null, { x, y: d.y + d.height / 2 }),
-      `${SECURE} a point of the divider's hit area is not the divider's`,
+      "a point of the divider's hit area is not the divider's",
     ).toBe('divider');
 });
 
 test.describe('touch', () => {
   test.use({ hasTouch: true });
 
-  test('[secure] a coarse pointer: the divider takes 24 px, still over no frame', async ({ page }) => {
+  test('a coarse pointer: the divider takes 24 px, still over no frame', async ({ page }) => {
     await setup(page);
     expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches), 'the pointer is coarse').toBe(true);
     const d = await boxOf(page, workspace(page).getByTestId('divider'));
-    expect(d.width, `${SECURE} the hit area is under 24 px on a coarse pointer`).toBeGreaterThanOrEqual(24);
+    expect(d.width, 'the hit area is under 24 px on a coarse pointer').toBeGreaterThanOrEqual(24);
     for (const r of [RES.termA, RES.a1]) {
       const f = await boxOf(page, slot(page, r).locator('iframe').first());
       const apart = f.x + f.width <= d.x + 0.5 || d.x + d.width <= f.x + 0.5;
-      expect(apart, `${SECURE} the divider's hit area overlaps ${r.label}'s frame`).toBe(true);
+      expect(apart, `the divider's hit area overlaps ${r.label}'s frame`).toBe(true);
     }
   });
 
-  test('[secure] a second finger on another handle starts nothing, and its release ends nothing', async ({ page, browserName }) => {
+  test('a second finger on another handle starts nothing, and its release ends nothing', async ({ page, browserName }) => {
     test.skip(browserName !== 'chromium', 'touch moves are sent through the DevTools protocol');
     await setup(page);
     const h = await boxOf(page, head(page, RES.termA).getByTestId('pane-name'));
@@ -237,10 +236,10 @@ test.describe('touch', () => {
     // The second finger lifts (the protocol: a touch left out of the list is released).
     await touch('touchMove', [p0]);
     await page.waitForTimeout(100);
-    expect(await panes.getAttribute('data-dragging'), `${SECURE} the second finger ended the first one's press`).toBe('press');
+    expect(await panes.getAttribute('data-dragging'), "the second finger ended the first one's press").toBe('press');
     expect(
       await slot(page, RES.a1).evaluate((e) => getComputedStyle(e).pointerEvents),
-      `${SECURE} a slot took the pointer while the first finger still pressed`,
+      'a slot took the pointer while the first finger still pressed',
     ).toBe('none');
     // The first finger's drag goes on to its drop.
     const to = { x: a.x + a.width * 0.85, y: a.y + a.height / 2 };
@@ -253,7 +252,7 @@ test.describe('touch', () => {
       .toBeGreaterThan((await boxOf(page, slot(page, RES.a1))).x);
   });
 
-  test('[secure] a header dragged by touch over a hostile app: the app sees no event, the drop moves the pane', async ({ page, browserName }) => {
+  test('a header dragged by touch over a hostile app: the app sees no event, the drop moves the pane', async ({ page, browserName }) => {
     test.skip(browserName !== 'chromium', 'touch moves are sent through the DevTools protocol');
     const { app, conn } = await setup(page);
     const h = await boxOf(page, head(page, RES.termA).getByTestId('pane-name'));
@@ -267,8 +266,8 @@ test.describe('touch', () => {
     for (let i = 1; i <= 20; i++) await touch('touchMove', from.x + ((to.x - from.x) * i) / 20, from.y + ((to.y - from.y) * i) / 20);
     await expect(workspace(page).getByTestId('drop-outline')).toHaveAttribute('data-zone', 'right');
     await touch('touchEnd');
-    expect(await seen(app), `${SECURE} the app saw the touch drag`).toEqual([]);
-    expect(await seen(conn), `${SECURE} the app's frame saw the touch drag`).toEqual([]);
+    expect(await seen(app), 'the app saw the touch drag').toEqual([]);
+    expect(await seen(conn), "the app's frame saw the touch drag").toEqual([]);
     await expect
       .poll(async () => (await boxOf(page, slot(page, RES.termA))).x)
       .toBeGreaterThan((await boxOf(page, slot(page, RES.a1))).x);
@@ -276,7 +275,7 @@ test.describe('touch', () => {
 });
 
 test.describe('the settle', () => {
-  test('[secure] a click right after a drop lands in no frame; after the settle the frame has the pointer', async ({ page }) => {
+  test('a click right after a drop lands in no frame; after the settle the frame has the pointer', async ({ page }) => {
     const { app } = await setup(page);
     const h = await boxOf(page, head(page, RES.termA).getByTestId('pane-name'));
     const a = await boxOf(page, slot(page, RES.a1));
@@ -287,7 +286,7 @@ test.describe('the settle', () => {
     await page.mouse.click(moved.x + moved.width / 2, moved.y + moved.height / 2);
     expect(
       (await seen(app)).filter((t) => t === 'pointerdown' || t === 'click'),
-      `${SECURE} a click within the settle reached the app moved under it`,
+      'a click within the settle reached the app moved under it',
     ).toEqual([]);
     // That click was the dashboard's (the keys went to the Workspace). After
     // the settle the pane takes the pointer again: a press gives it the keys,
@@ -305,7 +304,7 @@ test.describe('the settle', () => {
       .toBe(true);
   });
 
-  test('[secure] a header a change moved under the pointer: a click on it within the settle gives its pane no keys', async ({ page }) => {
+  test('a header a change moved under the pointer: a click on it within the settle gives its pane no keys', async ({ page }) => {
     await setup(page);
     await activate(page, RES.termA);
     await page.waitForTimeout(SETTLE_MS + 100);
@@ -318,7 +317,7 @@ test.describe('the settle', () => {
     const n = await boxOf(page, head(page, RES.a1).getByTestId('pane-name'));
     await page.mouse.click(n.x + n.width / 2, n.y + n.height / 2);
     await page.waitForTimeout(400);
-    await expect(slot(page, RES.a1), `${SECURE} the click within the settle gave the pane moved under it the keys`).not.toHaveAttribute(
+    await expect(slot(page, RES.a1), 'the click within the settle gave the pane moved under it the keys').not.toHaveAttribute(
       'data-keys',
       'true',
     );
@@ -331,7 +330,7 @@ test.describe('the settle', () => {
     await expect(slot(page, RES.a1)).toHaveAttribute('data-keys', 'true');
   });
 
-  test('[secure] the same after a change that is no drag: a divider stepped from the keyboard', async ({ page }) => {
+  test('the same after a change that is no drag: a divider stepped from the keyboard', async ({ page }) => {
     const { app } = await setup(page);
     const before = await boxOf(page, slot(page, RES.a1));
     await workspace(page).getByTestId('divider').focus();
@@ -341,13 +340,13 @@ test.describe('the settle', () => {
     await page.mouse.click(now.x + 20, now.y + now.height / 2);
     expect(
       (await seen(app)).filter((t) => t === 'pointerdown' || t === 'click'),
-      `${SECURE} a click within the settle reached the app`,
+      'a click within the settle reached the app',
     ).toEqual([]);
   });
 });
 
 test.describe('frames and sizes', () => {
-  test('[secure] no layout action moves, re-creates or reloads a frame', async ({ page }) => {
+  test('no layout action moves, re-creates or reloads a frame', async ({ page }) => {
     const { app, conn } = await setup(page);
     const term = await resourceFrame(page, RES.termA);
     for (const f of [app, conn, term]) await f.evaluate(() => ((window as unknown as { __alive: number }).__alive = 1));
@@ -375,8 +374,8 @@ test.describe('frames and sizes', () => {
           moved: w.__moved.slice(),
         };
       });
-      expect(r.moved, `${SECURE} ${what} moved or re-created a frame`).toEqual([]);
-      expect(r.same, `${SECURE} ${what} changed the frames or their order`).toBe(true);
+      expect(r.moved, `${what} moved or re-created a frame`).toEqual([]);
+      expect(r.same, `${what} changed the frames or their order`).toBe(true);
     };
     // A press on a header waits out the settle, as a user's would: through
     // it the headers take no pointer.
@@ -432,7 +431,7 @@ test.describe('frames and sizes', () => {
     await expect(page.getByRole('button', { name: /workspace 2 of 2/ })).toHaveAttribute('aria-current', 'true');
     await check('a reorder');
     for (const f of [app, conn, term])
-      expect(await f.evaluate(() => (window as unknown as { __alive?: number }).__alive), `${SECURE} a frame reloaded`).toBe(1);
+      expect(await f.evaluate(() => (window as unknown as { __alive?: number }).__alive), 'a frame reloaded').toBe(1);
   });
 
   test('a divider stepped from the keyboard: the terminal’s engine is told once, after the last step', async ({ page }) => {

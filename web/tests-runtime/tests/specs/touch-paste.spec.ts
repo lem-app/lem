@@ -36,7 +36,7 @@
 
 import { devices, type Frame, type Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, SECURE, activateFrame, hostLog, open, resourceFrame, signIn, type HostLine } from '../lib/rt.ts';
+import { RES, activateFrame, hostLog, open, resourceFrame, signIn, type HostLine } from '../lib/rt.ts';
 import { Finger, blankAfterPrompt, cellOf, grid, type Pt } from '../lib/touch.ts';
 import { selected } from '../lib/term-hook.ts';
 
@@ -228,7 +228,7 @@ for (const [name, device] of [
       const sent = '\x1b[200~one[201~two\x1b[201~';
       await expect.poll(() => typedSince(t)).toBe(sent);
       await page.waitForTimeout(500);
-      expect(await typedSince(t), `${SECURE} the paste was not sent once, inside the bracket, with its ESC removed`).toBe(sent);
+      expect(await typedSince(t), 'the paste was not sent once, inside the bracket, with its ESC removed').toBe(sent);
       expect(await f.evaluate((sel) => (document.querySelector(sel) as HTMLTextAreaElement).value, LAYER), 'text stayed in the field').toBe('');
       expect(await focusIs(f), 'the keyboard came up after the paste').toBe('none');
     });
@@ -263,7 +263,7 @@ for (const [name, device] of [
       expect(await f.evaluate((sel) => (document.querySelector(sel) as HTMLTextAreaElement).value, LAYER)).toBe('');
     });
 
-    test('[secure] text the system inserts at once (AutoFill, Scan Text, Writing Tools) goes as a paste, in either field: bracketed, ESC removed, never typed', async ({ page, browserName }) => {
+    test('text the system inserts at once (AutoFill, Scan Text, Writing Tools) goes as a paste, in either field: bracketed, ESC removed, never typed', async ({ page, browserName }) => {
       const { f, finger } = await shell(page, browserName);
       await run(page, f, 'alt', 'alt screen');   // bracketed paste on
       await keyboardDown(f);
@@ -284,7 +284,7 @@ for (const [name, device] of [
       await insert(LAYER, 'one\x1b[201~two\nrm -rf x');
       await expect.poll(() => typedSince(t)).not.toBe('');
       await page.waitForTimeout(300);
-      expect(await typedSince(t), `${SECURE} a multi-line insert in the field over the grid was typed, not pasted`).toBe(sent);
+      expect(await typedSince(t), 'a multi-line insert in the field over the grid was typed, not pasted').toBe(sent);
       expect(await focusIs(f), 'the keyboard came up').toBe('none');
 
       // The bar's field.
@@ -294,7 +294,7 @@ for (const [name, device] of [
       await insert(BAR_FIELD, 'one\x1b[201~two\nrm -rf x');
       await expect.poll(() => typedSince(t)).not.toBe('');
       await page.waitForTimeout(300);
-      expect(await typedSince(t), `${SECURE} a multi-line insert in the bar's field was typed, not pasted`).toBe(sent);
+      expect(await typedSince(t), "a multi-line insert in the bar's field was typed, not pasted").toBe(sent);
       await expect(bar(f)).toBeHidden();
     });
 
@@ -420,7 +420,7 @@ for (const [name, device] of [
       const sent = '\x1b[200~one[201~two\x1b[201~';
       await expect.poll(() => typedSince(t)).toBe(sent);
       await page.waitForTimeout(500);
-      expect(await typedSince(t), `${SECURE} the paste was not sent once, inside the bracket, with its ESC removed`).toBe(sent);
+      expect(await typedSince(t), 'the paste was not sent once, inside the bracket, with its ESC removed').toBe(sent);
       expect(await f.evaluate(() => (document.querySelector('.lem-paste') as HTMLTextAreaElement).value), 'text stayed in the field').toBe('');
       expect(await focusIs(f), 'the keyboard came up after the paste').toBe('none');
     });
@@ -571,13 +571,13 @@ for (const [name, device] of [
       expect(JSON.stringify(await typedSince(t)), 'the drag typed something').toBe('""');
     });
 
-    test('[secure] the touch paste reads no clipboard, in one step or from the bar: no read API, no execCommand paste, no clipboard-read permission', async ({ page, browserName }) => {
+    test('the touch paste reads no clipboard, in one step or from the bar: no read API, no execCommand paste, no clipboard-read permission', async ({ page, browserName }) => {
       const { f, finger } = await shell(page, browserName);
       const allow = await (await f.frameElement()).getAttribute('allow');
-      expect(allow ?? '', `${SECURE} the terminal frame is allowed to read the clipboard`).not.toContain('clipboard-read');
+      expect(allow ?? '', 'the terminal frame is allowed to read the clipboard').not.toContain('clipboard-read');
       if (browserName === 'chromium') {
         const policy = await f.evaluate(() => (document as unknown as { featurePolicy?: { allowsFeature(f: string): boolean } }).featurePolicy?.allowsFeature('clipboard-read'));
-        expect(policy, `${SECURE} the terminal frame's policy allows clipboard-read`).toBe(false);
+        expect(policy, "the terminal frame's policy allows clipboard-read").toBe(false);
       }
       let t = Date.now();
       await keyboardDown(f);
@@ -601,10 +601,10 @@ for (const [name, device] of [
       await systemPaste(f, 'from the system menu');
       await expect.poll(() => typedSince(t)).toBe('from the system menu');
       await page.waitForTimeout(300);
-      expect((await spied(f)).reads, `${SECURE} the touch paste read the clipboard`).toEqual([]);
+      expect((await spied(f)).reads, 'the touch paste read the clipboard').toEqual([]);
     });
 
-    for (const [where, field] of [['the bar\'s field', BAR_FIELD], ['the field over the grid', LAYER]] as const) test(`[secure] a paste at ${where} while the history view is stale reaches nothing`, async ({ page, browserName }) => {
+    for (const [where, field] of [['the bar\'s field', BAR_FIELD], ['the field over the grid', LAYER]] as const) test(`a paste at ${where} while the history view is stale reaches nothing`, async ({ page, browserName }) => {
       const { f, finger } = await shell(page, browserName);
       await run(page, f, 'alt', 'alt screen');
       const g = await grid(f);
@@ -626,7 +626,7 @@ for (const [name, device] of [
       await systemPaste(f, 'pasted-while-stale', field);
       await expect(f.locator('.lem-history')).toBeHidden();
       await page.waitForTimeout(300);
-      expect(JSON.stringify(await typedSince(t)), `${SECURE} a paste on a stale view reached the shell`).toBe('""');
+      expect(JSON.stringify(await typedSince(t)), 'a paste on a stale view reached the shell').toBe('""');
     });
 
     test(`screens: the bar on an ${name}`, async ({ page, browserName }) => {

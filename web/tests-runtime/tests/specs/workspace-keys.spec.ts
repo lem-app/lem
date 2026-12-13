@@ -22,7 +22,7 @@
 
 import type { Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, RES, SECURE, U1, activate, open, resourceFrame, signIn, workspace } from '../lib/rt.ts';
+import { D, RES, U1, activate, open, resourceFrame, signIn, workspace } from '../lib/rt.ts';
 
 interface StoredV2 {
   revision: number;
@@ -48,7 +48,7 @@ const shownAgain = (page: Page) =>
     }
   });
 
-test(`${SECURE} another device moves the pane with the keys away: the keys to the Workspace, said, and Tab, Enter right after press nothing`, async ({ page }) => {
+test('another device moves the pane with the keys away: the keys to the Workspace, said, and Tab, Enter right after press nothing', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await signIn(page, 'u1', '/workspace');
   // app one left, the terminal right, the keys in the terminal.
@@ -108,9 +108,9 @@ test(`${SECURE} another device moves the pane with the keys away: the keys to th
   await page.waitForTimeout(1000);
   expect(
     await page.evaluate(() => document.activeElement?.tagName),
-    `${SECURE} the Enter typed for the terminal gave a frame the keys`,
+    'the Enter typed for the terminal gave a frame the keys',
   ).not.toBe('IFRAME');
-  await expect(page.getByTestId(`cover-${RES.a1.id}`), `${SECURE} app one was given the keys`).toHaveCount(1);
+  await expect(page.getByTestId(`cover-${RES.a1.id}`), 'app one was given the keys').toHaveCount(1);
   await expect(workspace(page).getByTestId('keys-line')).toHaveText('Keys: Workspace. "shell" on "alpha" is no longer shown.');
   // The current workspace is this device's: app one, not the terminal's.
   await expect(workspace(page)).toHaveAttribute('data-layout', 'single');

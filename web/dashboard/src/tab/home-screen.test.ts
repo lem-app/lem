@@ -42,7 +42,7 @@ describe.each(['index.html', 'tab.html'])('%s, added to the home screen', (file)
     expect(doc.querySelector('meta[name="apple-mobile-web-app-title"]')?.getAttribute('content')).toBe('Lem');
   });
 
-  it('[secure] stays a browser tab: no standalone mode, no manifest', () => {
+  it('stays a browser tab: no standalone mode, no manifest', () => {
     expect(doc.querySelector('meta[name="apple-mobile-web-app-capable"]')).toBeNull();
     expect(doc.querySelector('meta[name="mobile-web-app-capable"]')).toBeNull();
     expect(doc.querySelector('link[rel="manifest"]')).toBeNull();

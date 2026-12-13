@@ -53,4 +53,3 @@ export const test = base.extend<{ ratchet: void }>({
 });
 
 export { expect };
-export { SECURE } from './ratchet.ts';

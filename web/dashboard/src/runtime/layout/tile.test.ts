@@ -79,7 +79,7 @@ describe('tile', () => {
     expect(tiles[3]?.inner).toEqual({ left: true, right: false, top: true, bottom: false });
   });
 
-  it('[secure] a divider’s hit area lands on the bodies’ padding, never on a frame', () => {
+  it('a divider’s hit area lands on the bodies’ padding, never on a frame', () => {
     for (const [gap, hit] of [
       [4, 8],
       [4, 24],
@@ -129,7 +129,7 @@ describe('weights', () => {
     expect(keyWeights(d, 'end')).toEqual([9000, 1000]);
   });
 
-  it('[secure] any drag gives weights rule 4 takes (integers, at least 1000, summing to 10000)', () => {
+  it('any drag gives weights rule 4 takes (integers, at least 1000, summing to 10000)', () => {
     for (let delta = -1200; delta <= 1200; delta += 37) {
       const root = split('row', [leaf('p1', 3000), leaf('p2', 3000), leaf('p3', 4000)]);
       const { dividers } = tile(root, box, 4);

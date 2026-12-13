@@ -56,7 +56,7 @@ const share = (over: Partial<ShareItem> = {}) => base({ owner_name: 'Alice', ...
 const APP = 'app_01JDX5Q0Z8K3M4N5P6R7S8T9VX';
 
 describe('plain: text from another person', () => {
-  it('[secure] removes bidi overrides, control and zero-width characters', () => {
+  it('removes bidi overrides, control and zero-width characters', () => {
     expect(plain('evil\u202Egnp.exe')).toBe('evilgnp.exe');
     expect(plain('a\u0000b\u0007c\u200Bd\u2066e\u2069')).toBe('abcde');
     expect(plain('line\u2028two\u2029')).toBe('linetwo');
@@ -169,7 +169,7 @@ describe('the invitation link', () => {
     expect(() => invitationLink('https://app.lem.test', 'short')).toThrow();
   });
 
-  it('[secure] the page takes the token into this tab and drops it from the address bar', () => {
+  it('the page takes the token into this tab and drops it from the address bar', () => {
     const store = new Map<string, string>();
     const storage = {
       setItem: (k: string, v: string) => void store.set(k, v),
@@ -191,7 +191,7 @@ describe('the invitation link', () => {
     expect(replaceState).not.toHaveBeenCalled();
   });
 
-  it('[secure] says whether this load brought a token; a link with a bad one drops the one kept', () => {
+  it('says whether this load brought a token; a link with a bad one drops the one kept', () => {
     const store = new Map<string, string>();
     const storage = {
       setItem: (k: string, v: string) => void store.set(k, v),
@@ -220,7 +220,7 @@ describe('the invitation link', () => {
 });
 
 describe('the abuse contact', () => {
-  it('[secure] a plain address becomes an encoded mailto:, anything else no link', () => {
+  it('a plain address becomes an encoded mailto:, anything else no link', () => {
     expect(mailtoHref('abuse@lem.example')).toBe('mailto:abuse%40lem.example');
     expect(mailtoHref('javascript:alert(1)')).toBeNull();
     expect(mailtoHref('a@b.c?bcc=x@y.z')).toBeNull();
@@ -354,7 +354,7 @@ describe('apps', () => {
 });
 
 describe('what a tab keeps', () => {
-  it('[secure] every sign-out forgets the share draft and open markers; the invitation only by the deliberate switch', () => {
+  it('every sign-out forgets the share draft and open markers; the invitation only by the deliberate switch', () => {
     const kept = () => {
       sessionStorage.clear();
       sessionStorage.setItem('lem-share-draft', '{}');
@@ -375,14 +375,14 @@ describe('what a tab keeps', () => {
     sessionStorage.clear();
   });
 
-  it('[secure] an open marker is for one share, and used once', () => {
+  it('an open marker is for one share, and used once', () => {
     sessionStorage.clear();
     markPendingOpen(sessionStorage, SHR);
     expect(takePendingOpen(sessionStorage, SHR)).toBe(true);
     expect(takePendingOpen(sessionStorage, SHR)).toBe(false);
   });
 
-  it('[secure] reading ?open= clears every marker, the matching one or not', () => {
+  it('reading ?open= clears every marker, the matching one or not', () => {
     sessionStorage.clear();
     markPendingOpen(sessionStorage, SHR);
     markPendingOpen(sessionStorage, shareN(2).id);
@@ -393,7 +393,7 @@ describe('what a tab keeps', () => {
     expect(Object.keys(sessionStorage).filter((k) => k.startsWith('lem-pending-open:'))).toEqual([]);
   });
 
-  it('[secure] a marker older than 10 minutes, or not a time, opens nothing', () => {
+  it('a marker older than 10 minutes, or not a time, opens nothing', () => {
     sessionStorage.clear();
     const t0 = 1_000_000_000_000;
     markPendingOpen(sessionStorage, SHR, t0);
@@ -410,12 +410,12 @@ describe('what a tab keeps', () => {
     expect(takePendingOpen(sessionStorage, SHR, t0)).toBe(false);
   });
 
-  it('[secure] a name in a note cannot close its quotes', () => {
+  it('a name in a note cannot close its quotes', () => {
     expect(toastName('Bob" joined "your shell')).toBe('"Bob joined your shell"');
     expect(toastName('\u201CBob\u201D \u201E\u201F\uFF02x\u2033')).toBe('"Bob x"');
   });
 
-  it('[secure] a name in a note: quoted, plain, at most 48 characters', () => {
+  it('a name in a note: quoted, plain, at most 48 characters', () => {
     expect(toastName('Bob')).toBe('"Bob"');
     expect(toastName(`${'a'.repeat(60)}`)).toBe(`"${'a'.repeat(47)}…"`);
     expect(toastName('Bob\u202Efdp.exe')).not.toContain('\u202E');

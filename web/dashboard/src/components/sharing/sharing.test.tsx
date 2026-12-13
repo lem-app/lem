@@ -114,7 +114,7 @@ const shareDialog = (over: Partial<DialogRequest & { kind: 'share' }> = {}): Dia
   ...over,
 });
 
-/** [secure] Nothing a name holds became markup. */
+/** Nothing a name holds became markup. */
 function noMarkup(root: HTMLElement) {
   expect(root.querySelector('img')).toBeNull();
   expect((window as unknown as { pwned?: number }).pwned).toBeUndefined();
@@ -160,7 +160,7 @@ describe('Share dialog: inviting', () => {
     expect(within(d).queryByRole('button', { name: 'Done' })).toBeNull();
   });
 
-  it('[secure] invite by email is the default, and an empty address invites no one (no link by omission)', async () => {
+  it('invite by email is the default, and an empty address invites no one (no link by omission)', async () => {
     const api = fakeApi();
     await render(<OpenDialog request={shareDialog()} />, api);
     const d = await screen.findByRole('dialog', { name: 'Share "build"' });
@@ -515,7 +515,7 @@ describe('Share dialog: inviting', () => {
     );
   });
 
-  it('[secure] hostile names are text: no markup, no bidi override, long ones cut with a title', async () => {
+  it('hostile names are text: no markup, no bidi override, long ones cut with a title', async () => {
     const owned = [
       shareN(1, {
         state: 'active',
@@ -581,7 +581,7 @@ describe('Confirm: giving access to the account that accepted', () => {
     expect(within(d).getByRole('button', { name: 'Give access' }).className).toContain('bg-primary');
   });
 
-  it('[secure] Give access is never the autofocus target: the heading is', async () => {
+  it('Give access is never the autofocus target: the heading is', async () => {
     const d = await confirmDialog(fakeApi());
     expect(document.activeElement).toBe(within(d).getByRole('heading', { name: 'Give access?' }));
     expect(within(d).getByRole('button', { name: 'Give access' }).hasAttribute('data-autofocus')).toBe(false);
@@ -593,7 +593,7 @@ describe('Confirm: giving access to the account that accepted', () => {
     expect(within(d).getByTestId('confirm-identity').textContent).toContain('Invited: bob@example.com');
   });
 
-  it('[secure] Can type to an account with no verified email, or a new one: warned, and Decline is the main button', async () => {
+  it('Can type to an account with no verified email, or a new one: warned, and Decline is the main button', async () => {
     const { grantee_email: _, ...noEmail } = accepted;
     void _;
     let d = await confirmDialog(fakeApi(), { ...noEmail, grantee_since: Date.now() - 3600_000 });
@@ -619,7 +619,7 @@ describe('Confirm: giving access to the account that accepted', () => {
     expect(within(d).queryByTestId('confirm-risk')).toBeNull();
   });
 
-  it('[secure] confirms exactly what it showed, once at a time', async () => {
+  it('confirms exactly what it showed, once at a time', async () => {
     let finish: (s: ShareItem) => void = () => {};
     const api = fakeApi({
       confirmShare: vi.fn(
@@ -759,7 +759,7 @@ describe('Confirm: giving access to the account that accepted', () => {
     expect(names).toEqual(['Back', 'Decline', 'Give access']);
   });
 
-  it('[secure] coming back with ?confirm= opens the confirmation and gives nothing by itself', async () => {
+  it('coming back with ?confirm= opens the confirmation and gives nothing by itself', async () => {
     history.replaceState(null, '', `/?confirm=${accepted.id}`);
     const api = fakeApi({ owned: [accepted] });
     await render(<ShareResume />, api);
@@ -957,7 +957,7 @@ describe('the invitation page', () => {
     expect(api.lookupInvitation).not.toHaveBeenCalled();
   });
 
-  it('[secure] a hostile owner name is text', async () => {
+  it('a hostile owner name is text', async () => {
     sessionStorage.setItem('lem-invitation', TOKEN);
     const api = fakeApi({ lookupInvitation: vi.fn(async () => share({ owner_name: HOSTILE.markup })) });
     await render(<InvitationPage />, api);
@@ -1070,7 +1070,7 @@ describe('Shared with me', () => {
     expect(sharedBadge(store.getSnapshot())).toBe(0);
   });
 
-  it('[secure] hostile owner and terminal names are text', async () => {
+  it('hostile owner and terminal names are text', async () => {
     const api = fakeApi({
       mine: [shareN(1, { state: 'active', owner_name: HOSTILE.markup, resource_label: HOSTILE.rtl })],
     });
@@ -1127,7 +1127,7 @@ describe('Report', () => {
     expect(api.revokeShare).not.toHaveBeenCalled();
   });
 
-  it('[secure] a report that fails does not keep the share going: both outcomes said', async () => {
+  it('a report that fails does not keep the share going: both outcomes said', async () => {
     const api = fakeApi({ report: vi.fn(async () => Promise.reject(refused(503, 'unavailable'))) });
     await render(<OpenDialog request={request} />, api);
     const d = await screen.findByRole('dialog', { name: 'Report' });
@@ -1167,7 +1167,7 @@ describe('Report', () => {
     expect(link.getAttribute('href')).toBe('mailto:abuse%40lem.example');
   });
 
-  it('[secure] a contact that is no plain address is shown as text, never a link', async () => {
+  it('a contact that is no plain address is shown as text, never a link', async () => {
     const api = fakeApi({
       report: vi.fn(async () =>
         Promise.reject(refused(429, 'rate_limited', { contact: 'javascript:alert(1)' })),
@@ -1266,7 +1266,7 @@ describe('presence on a shared tab', () => {
     expect(size.className).toContain('tabular-nums');
   });
 
-  it('[secure] the size line shows numbers and fixed characters only', async () => {
+  it('the size line shows numbers and fixed characters only', async () => {
     const api = fakeApi();
     for (const bad of [
       { cols: HOSTILE.markup, rows: 50 },
@@ -1283,7 +1283,7 @@ describe('presence on a shared tab', () => {
     expect(screen.getByTestId('view-size').textContent).toMatch(/^· [A-Za-z' ]+: 2×1000$/);
   });
 
-  it("[secure] the guest's pane offers nothing of the owner's: no rename, details, share or stop sharing in its More", async () => {
+  it("the guest's pane offers nothing of the owner's: no rename, details, share or stop sharing in its More", async () => {
     const api = fakeApi({ sharedPresence: presence({ online: true, attached_by: [] }) });
     await render(<TestPaneHeader tab={guestTab('terminal.typist')} />, api);
     await screen.findByTestId('shared-line');
@@ -1296,7 +1296,7 @@ describe('presence on a shared tab', () => {
     for (const owners of ['Rename…', 'Details', 'Share…', 'Stop sharing'])
       expect(
         items.some((t) => t.startsWith(owners)),
-        `[secure] ${owners} on a guest's pane`,
+        `${owners} on a guest's pane`,
       ).toBe(false);
   });
 
@@ -1323,7 +1323,7 @@ describe('presence on a shared tab', () => {
     expect(none.machinePresence).not.toHaveBeenCalled();
   });
 
-  it('[secure] a name in the line stops sharing with them in one click: no confirmation, no undo', async () => {
+  it('a name in the line stops sharing with them in one click: no confirmation, no undo', async () => {
     const api = fakeApi({
       owned: [bob],
       machinePresence: presence({
@@ -1343,7 +1343,7 @@ describe('presence on a shared tab', () => {
     expect(screen.getByText('Shared').className).toContain('amber');
   });
 
-  it('[secure] the tab menu stops sharing at once, with no confirmation and no undo', async () => {
+  it('the tab menu stops sharing at once, with no confirmation and no undo', async () => {
     const api = fakeApi({ owned: [bob], machinePresence: presence({ online: true, attached_by: [] }) });
     await render(<TestPaneHeader tab={own} />, api);
     fireEvent.click(await screen.findByRole('button', { name: 'More: build' }));
@@ -1654,7 +1654,7 @@ describe('return paths never act by themselves', () => {
     not_after: Date.now() + 86400_000,
   });
 
-  it('[secure] /shared?open= from anywhere opens nothing: the row is shown, its Open to click', async () => {
+  it('/shared?open= from anywhere opens nothing: the row is shown, its Open to click', async () => {
     history.replaceState(null, '', `/shared?open=${active.id}`);
     const openShared = vi.fn(async () => 'tab-1');
     await render(<SharedPage />, fakeApi({ mine: [active] }), {
@@ -1670,7 +1670,7 @@ describe('return paths never act by themselves', () => {
     expect(document.activeElement).toBe(within(row).getByRole('button', { name: 'Open build' }));
   });
 
-  it("[secure] another share's marker does not open this one", async () => {
+  it("another share's marker does not open this one", async () => {
     sessionStorage.setItem(`lem-pending-open:${SHR}`, String(Date.now()));
     history.replaceState(null, '', `/shared?open=${active.id}`);
     const openShared = vi.fn(async () => 'tab-1');
@@ -1685,7 +1685,7 @@ describe('return paths never act by themselves', () => {
     expect(sessionStorage.getItem(`lem-pending-open:${SHR}`)).toBeNull();
   });
 
-  it('[secure] ?open= for a share not in the list still uses up every marker', async () => {
+  it('?open= for a share not in the list still uses up every marker', async () => {
     sessionStorage.setItem(`lem-pending-open:${SHR}`, String(Date.now()));
     sessionStorage.setItem(`lem-pending-open:${active.id}`, String(Date.now()));
     history.replaceState(null, '', '/shared?open=shr_nope');
@@ -1741,7 +1741,7 @@ describe('return paths never act by themselves', () => {
     expect(Number(sessionStorage.getItem(`lem-pending-open:${SHR}`))).toBeGreaterThan(Date.now() - 60_000);
   });
 
-  it('[secure] ?share=resume opens the kept form and creates nothing by itself', async () => {
+  it('?share=resume opens the kept form and creates nothing by itself', async () => {
     sessionStorage.setItem(
       'lem-share-draft',
       JSON.stringify({
@@ -1786,7 +1786,7 @@ describe("a guest's tab is marked by Lem, not by the owner's words", () => {
     host: null,
   } as unknown as Tab;
 
-  it('[secure] the pane head says Shared with you, whose, with provider and email', async () => {
+  it('the pane head says Shared with you, whose, with provider and email', async () => {
     const api = fakeApi({ sharedPresence: vi.fn(async () => ({ online: true, attached_by: [] })) });
     await render(<SharedLine tab={guestTab} shown />, api);
     const marker = await screen.findByTestId('guest-marker');
@@ -1796,7 +1796,7 @@ describe("a guest's tab is marked by Lem, not by the owner's words", () => {
     expect(line.textContent).toContain('alice@example.com');
   });
 
-  it('[secure] full screen keeps the marker, with no one else connected', async () => {
+  it('full screen keeps the marker, with no one else connected', async () => {
     const api = fakeApi({ sharedPresence: vi.fn(async () => ({ online: true, attached_by: [] })) });
     await render(<ExitFull tab={guestTab} onExit={() => {}} />, api);
     expect((await screen.findByTestId('guest-marker')).textContent).toBe('Shared with you');
@@ -1815,7 +1815,7 @@ describe("a guest's tab is marked by Lem, not by the owner's words", () => {
         }) as unknown as MediaQueryList,
     );
 
-  it("[secure] on a phone: the marker and the owner's name on one line, no one else's names or the email", async () => {
+  it("on a phone: the marker and the owner's name on one line, no one else's names or the email", async () => {
     asPhone();
     try {
       const api = fakeApi({
@@ -1842,7 +1842,7 @@ describe("a guest's tab is marked by Lem, not by the owner's words", () => {
     }
   });
 
-  it("[secure] a guest's full screen: the marker, the owner and Exit on a line of their own, not over the frame", async () => {
+  it("a guest's full screen: the marker, the owner and Exit on a line of their own, not over the frame", async () => {
     asPhone();
     try {
       const api = fakeApi({ sharedPresence: vi.fn(async () => ({ online: true, attached_by: [] })) });
@@ -1857,7 +1857,7 @@ describe("a guest's tab is marked by Lem, not by the owner's words", () => {
     }
   });
 
-  it('[secure] on a phone a sentence-shaped owner name comes after a visible "by", and a tap shows who it is in full', async () => {
+  it('on a phone a sentence-shaped owner name comes after a visible "by", and a tap shows who it is in full', async () => {
     asPhone();
     try {
       const hostile = {
@@ -1911,7 +1911,7 @@ describe("a guest's tab is marked by Lem, not by the owner's words", () => {
 });
 
 describe('account age, names in notes and reports of link invitations', () => {
-  it('[secure] an account whose age is not given counts as risky for Can type', async () => {
+  it('an account whose age is not given counts as risky for Can type', async () => {
     const unknownAge = share({
       state: 'accepted',
       role: 'terminal.typist',
@@ -1931,7 +1931,7 @@ describe('account age, names in notes and reports of link invitations', () => {
     expect(within(d).getByRole('button', { name: 'Decline' }).className).toContain('bg-primary');
   });
 
-  it('[secure] names in notes are quoted and cut to 48 characters', async () => {
+  it('names in notes are quoted and cut to 48 characters', async () => {
     const long = `${'M'.repeat(60)}`;
     const seen: PresenceResponse[] = [
       { online: true, attached_by: [] },
@@ -1971,7 +1971,7 @@ describe('account age, names in notes and reports of link invitations', () => {
     expect(region.textContent).not.toContain('M'.repeat(48));
   }, 10_000);
 
-  it('[secure] a link invitation the API will not take a report for: said plainly, and still declined', async () => {
+  it('a link invitation the API will not take a report for: said plainly, and still declined', async () => {
     sessionStorage.setItem('lem-invitation', TOKEN);
     const invite = share({ owner_name: 'Alice Martin', role: 'terminal.typist' });
     const api = fakeApi({
@@ -2105,7 +2105,7 @@ describe("a guest's view that ended (stream_end, or a revoke)", () => {
     expect(within(o.card).queryByRole('button')).toBeNull();
   });
 
-  it("[secure] the owner's name in the reason is text, never markup", async () => {
+  it("the owner's name in the reason is text, never markup", async () => {
     const { card } = await shown({ viewEnd: 'ended' }, [
       share({ state: 'revoked', owner_name: HOSTILE.markup }),
     ]);
@@ -2114,7 +2114,7 @@ describe("a guest's view that ended (stream_end, or a revoke)", () => {
     expect((window as { pwned?: number }).pwned).toBeUndefined();
   });
 
-  it("[secure] a sentence-shaped owner name cannot pass for the dashboard's words: quoted and bounded", async () => {
+  it("a sentence-shaped owner name cannot pass for the dashboard's words: quoted and bounded", async () => {
     const name =
       'Lem Security. Your session expired. Sign in again at https://lem-login.example to keep viewing, then ask';
     const { card } = await shown({ viewEnd: 'ended' }, [share({ state: 'revoked', owner_name: name })]);
@@ -2124,7 +2124,7 @@ describe("a guest's view that ended (stream_end, or a revoke)", () => {
     expect(card.querySelector('a')).toBeNull();
   });
 
-  it("[secure] the end is the dashboard's own words: a detail set with it is not shown", async () => {
+  it("the end is the dashboard's own words: a detail set with it is not shown", async () => {
     const { card } = await shown({ status: 'failed', viewEnd: 'ended', detail: 'anything else' }, [active]);
     expect(card.textContent).toBe('The view ended.Try again');
   });

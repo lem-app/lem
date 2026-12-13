@@ -323,9 +323,10 @@ type conn struct {
 	established           bool
 	engineICE, browserICE int
 	offers, answers       int
-	// orphan: its socket closed (browserGone). It is not extended and
-	// nothing is relayed to it; every revocation still finds it, and a
-	// restart may take it back.
+	// orphan: its socket closed (browserGone), or a restart's probe found
+	// that socket silent and is closing it. It has no holder, is not
+	// extended, and every revocation still finds it; a restart may take it
+	// back.
 	orphan bool
 	// restarting: a restart was accepted at restartAt and its
 	// connection.established has not come yet. restartAt stays: it
@@ -337,6 +338,19 @@ type conn struct {
 	restartAt    time.Time
 	replaceUntil time.Time
 	disconnected time.Time // the last connection.disconnected relayed
+}
+
+// holder is the socket c belongs to: the one that opened it, or the one a
+// restart took it back on. None before connection.open, and none for an
+// orphan, whose socket may still be open for a moment after it was found
+// silent. Everything the control plane relays or sends about c goes to its
+// holder alone, and only its holder speaks for c. h.mu is held, or c is
+// no longer in h.conns.
+func (c *conn) holder() *browserSession {
+	if c.orphan {
+		return nil
+	}
+	return c.browser
 }
 
 // revoked is a permit ID the machine's engine must still be told about.
@@ -554,7 +568,7 @@ func (h *Hub) sweep() {
 			delete(h.conns, cid)
 		case c.browser != nil && now.Sub(c.extended) > h.t.Lease:
 			delete(h.conns, cid)
-			if !c.orphan { // an orphan's socket is gone: nobody to tell
+			if c.holder() != nil { // an orphan has nobody to tell
 				lapsed = append(lapsed, c)
 			}
 		}
@@ -600,7 +614,7 @@ func (h *Hub) extendLeases(ctx context.Context, machineID string) {
 	var live []held
 	for _, c := range h.conns {
 		if c.browser != nil && (machineID == "" || c.machineID == machineID) {
-			live = append(live, held{c, c.orphan || c.browser.p.closed() || c.browser.probe != nil})
+			live = append(live, held{c, c.holder() == nil || c.browser.p.closed() || c.browser.probe != nil})
 		}
 	}
 	h.mu.Unlock()
@@ -638,7 +652,7 @@ func (h *Hub) extendLeases(ctx context.Context, machineID string) {
 		// slow engine writes to its socket, never under h.mu.
 		var slow bool
 		h.mu.Lock()
-		if a != nil && h.conns[c.cid] == c && !c.orphan && !c.browser.p.closed() && c.browser.probe == nil {
+		if a != nil && h.conns[c.cid] == c && c.holder() != nil && !c.browser.p.closed() && c.browser.probe == nil {
 			var ok bool
 			if ok, slow = a.p.enqueue(&wire.LeaseExtend{Envelope: env(), CID: c.cid}); ok {
 				c.extended = time.Now()
@@ -723,8 +737,8 @@ func (h *Hub) revokeConns(_ context.Context, cs []*conn, reason string) {
 	for _, c := range cs {
 		h.forget(c.cid)
 		byMachine[c.machineID] = append(byMachine[c.machineID], c.jti)
-		if c.browser != nil {
-			c.browser.p.send(&wire.ConnectionClosed{Envelope: env(), CID: c.cid, Reason: reason})
+		if b := c.holder(); b != nil {
+			b.p.send(&wire.ConnectionClosed{Envelope: env(), CID: c.cid, Reason: reason})
 		}
 	}
 	for m, ids := range byMachine {
@@ -831,8 +845,8 @@ func (h *Hub) MachineChanged(ctx context.Context, machineID string) {
 	h.mu.Unlock()
 	for _, c := range cs {
 		h.forget(c.cid)
-		if c.browser != nil {
-			c.browser.p.send(&wire.ConnectionClosed{Envelope: env(), CID: c.cid, Reason: "revoked"})
+		if b := c.holder(); b != nil {
+			b.p.send(&wire.ConnectionClosed{Envelope: env(), CID: c.cid, Reason: "revoked"})
 		}
 	}
 	if m.Status != "active" {

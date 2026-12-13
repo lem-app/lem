@@ -85,7 +85,7 @@ describe("FrameHost: a terminal's title, status and bell", () => {
     expect(f.got).toEqual([]);
   });
 
-  it("[secure] drops them from an app frame: an app's script shares its connection frame's realm", () => {
+  it("drops them from an app frame: an app's script shares its connection frame's realm", () => {
     const f = frame('app');
     f.deliver({ v: 1, t: 'title', s: 'Lem: sign in again' });
     f.deliver({ v: 1, t: 'status', s: 'blocked' });
@@ -94,7 +94,7 @@ describe("FrameHost: a terminal's title, status and bell", () => {
     expect(f.got).toEqual([]);
   });
 
-  it('[secure] drops them from another window or origin', () => {
+  it('drops them from another window or origin', () => {
     const f = frame();
     const other = frame();
     f.deliver({ v: 1, t: 'title', s: 'x' }, { origin: 'https://r-other.u.lem.test' });
@@ -103,7 +103,7 @@ describe("FrameHost: a terminal's title, status and bell", () => {
     expect(signalsOf(f.host).snapshot).toEqual(NO_SIGNALS);
   });
 
-  it('[secure] drops them outside the schema: an oversized title, controls, bidi, HTML members, unknown states', () => {
+  it('drops them outside the schema: an oversized title, controls, bidi, HTML members, unknown states', () => {
     const f = frame();
     const bad: unknown[] = [
       { v: 1, t: 'title', s: 'a'.repeat(TITLE_MAX + 1) },
@@ -125,7 +125,7 @@ describe("FrameHost: a terminal's title, status and bell", () => {
     expect(signalsOf(f.host).snapshot).toEqual(NO_SIGNALS);
   });
 
-  it('[secure] a reload clears what the old document said: its title and state go with it', () => {
+  it('a reload clears what the old document said: its title and state go with it', () => {
     const f = frame();
     f.deliver({ v: 1, t: 'title', s: 'old title' });
     f.deliver({ v: 1, t: 'status', s: 'working' });
@@ -178,17 +178,17 @@ describe('chromeTitle: the title as the tab shows it', () => {
     ['marks on a digit, cut to MARKS_MAX; a mark after punctuation dropped', '1́̂̃.́', '1́̂.'],
   ];
 
-  it('[secure] no regex lookbehind in the module (Safari before 16.4 cannot parse one)', () => {
+  it('no regex lookbehind in the module (Safari before 16.4 cannot parse one)', () => {
     const src = readFileSync(resolve(process.cwd(), 'src/runtime/terminal-signals.ts'), 'utf8');
     expect(src).not.toMatch(/\(\?<[=!]/);
   });
   for (const [name, input, want] of cases) {
-    it(`[secure] ${name}`, () => {
+    it(`${name}`, () => {
       expect(chromeTitle(input)).toBe(want);
     });
   }
 
-  it('[secure] at most TITLE_MAX bytes, on a character boundary; not a string: none', () => {
+  it('at most TITLE_MAX bytes, on a character boundary; not a string: none', () => {
     expect(chromeTitle('x'.repeat(500))).toBe('x'.repeat(TITLE_MAX));
     expect(new TextEncoder().encode(chromeTitle('é'.repeat(100))).length).toBe(TITLE_MAX);
     expect(chromeTitle(7)).toBe('');
@@ -201,7 +201,7 @@ describe('SignalStore', () => {
     localStorage.clear();
   });
 
-  it(`[secure] holds each kind to ${SIGNAL_RATE.max} in any ${SIGNAL_RATE.per} ms, and the newest value always lands`, () => {
+  it(`holds each kind to ${SIGNAL_RATE.max} in any ${SIGNAL_RATE.per} ms, and the newest value always lands`, () => {
     const c = fakeClock();
     const s = new SignalStore(c);
     s.setShown(true);
@@ -229,7 +229,7 @@ describe('SignalStore', () => {
     expect(s.snapshot.attention).toBe(true);
   });
 
-  it('[secure] a bell flood: four taken a second, and at most one notification', () => {
+  it('a bell flood: four taken a second, and at most one notification', () => {
     const shown: string[] = [];
     const api = fakeApi('granted', shown);
     const n = notifierFor('u-flood');
@@ -252,13 +252,13 @@ describe('SignalStore', () => {
     expect(shown).toEqual(['Lem|build on alpha: Bell']);
   });
 
-  it('[secure] cleans a title again, whatever reached it (a store taken directly, past the schema)', () => {
+  it('cleans a title again, whatever reached it (a store taken directly, past the schema)', () => {
     const s = new SignalStore(fakeClock());
     s.take({ v: 1, t: 'title', s: 'safe‮\u0000ㅤ \u{1f7e2} text' });
     expect(s.snapshot.title).toBe('safe text');
   });
 
-  it('[secure] reset clears all, and a value waiting on the rate never lands after it', () => {
+  it('reset clears all, and a value waiting on the rate never lands after it', () => {
     const c = fakeClock();
     const s = new SignalStore(c);
     for (let i = 0; i < 6; i++) s.take({ v: 1, t: 'title', s: `t${i}` });
@@ -302,7 +302,7 @@ describe('SignalStore', () => {
     expect(s.snapshot.attention).toBe(false);
   });
 
-  it('[secure] a shared terminal (any role) never raises a notification, even with Notifications on', () => {
+  it('a shared terminal (any role) never raises a notification, even with Notifications on', () => {
     const shown: string[] = [];
     const n = notifierFor('u-guest');
     Object.assign(n, { api: fakeApi('granted', shown) });

@@ -21,7 +21,7 @@
 // on the machine is in a signaling blip when the machine is removed (the
 // blip keeps it); it closes within seconds too, ended by its host.
 
-import { test, expect, SECURE } from '../lib/fixtures.ts';
+import { test, expect } from '../lib/fixtures.ts';
 import {
   accountMenu,
   D, ENROLL_SESSION, MACHINES, ask, createTerminal, holdSignaling, log, machineId, machines, me, open, permitRequests, resourceFrame, sessionCookie,
@@ -63,27 +63,27 @@ test('the owner removes a machine with a live terminal; the host stops, and enro
   await removeIt();
   await expect(mpage).toHaveURL(`${D}/machines`);
   // Healthy, seconds.
-  await expect(tab(page, t), `${SECURE} the terminal outlived the removal`).not.toHaveAttribute('data-status', 'open', { timeout: 10_000 });
+  await expect(tab(page, t), 'the terminal outlived the removal').not.toHaveAttribute('data-status', 'open', { timeout: 10_000 });
   console.log(`terminal closed ${Date.now() - start} ms after the removal`);
   // The page in a blip hears nothing from the CP. The engine's exit (4010)
   // ends its connection first, about 300 ms after the removal, so this
   // guards the host, not the dashboard's own check of the machine list
-  // (which the vitest [secure] test guards).
-  await expect(tab(blip, t2), `${SECURE} the terminal in a signaling blip outlived the removal`).not.toHaveAttribute('data-status', 'open', {
+  // (which a vitest test guards).
+  await expect(tab(blip, t2), 'the terminal in a signaling blip outlived the removal').not.toHaveAttribute('data-status', 'open', {
     timeout: 20_000,
   });
   console.log(`the terminal in a blip closed ${Date.now() - start} ms after the removal`);
   sig.release();
-  expect(permits, `${SECURE} a permit was asked for the removed machine`).toEqual([]);
+  expect(permits, 'a permit was asked for the removed machine').toEqual([]);
   await blip.close();
   // The engine stopped for good: 4010, the re-enrol message, exit status 3,
   // and the unit (lem-e2e-userd running lem-engine.service) did not restart it.
   await expect.poll(() => log('b-engine.log').slice(engineLog), { timeout: 30_000 }).toContain('exited: exit status 3 (status 3)');
   const after = log('b-engine.log').slice(engineLog);
-  expect(after, SECURE).toContain('this machine was removed by its owner');
+  expect(after).toContain('this machine was removed by its owner');
   expect(after).toContain('not restarting');
   await page.waitForTimeout(3000);
-  expect(log('b-engine.log').slice(engineLog).match(/starting \/usr\/local\/bin\/lem engine run/g) ?? [], `${SECURE} the engine was restarted`).toEqual([]);
+  expect(log('b-engine.log').slice(engineLog).match(/starting \/usr\/local\/bin\/lem engine run/g) ?? [], 'the engine was restarted').toEqual([]);
   const listed = (await machines(page)).find((m) => m.machine_id === old);
   expect(listed?.status).toBe('revoked');
   // The machine banner, dismissed, stays dismissed
@@ -124,21 +124,21 @@ test('the owner removes a machine with a live terminal; the host stops, and enro
     headers: { Origin: D, 'Lem-User': staleMe.user.id },
     data: { user_code: 'BCDFGHJK', enrollment_id: 'enr_00000000000000000000000000', tenant_id: staleMe.tenant.id, alias: 'x' },
   });
-  expect(refused.status(), `${SECURE} an approval past the window was not refused`).toBe(401);
+  expect(refused.status(), 'an approval past the window was not refused').toBe(401);
   expect(((await refused.json()) as { code: string }).code).toBe('reauth_required');
   await sp.goto(`${D}/enroll`);
   const confirmIt = sp.getByRole('link', { name: 'Confirm it is you' });
   await expect(confirmIt).toBeVisible();
-  await expect(sp.getByLabel('Code'), `${SECURE} the approval page offered a code past the window`).toHaveCount(0);
+  await expect(sp.getByLabel('Code'), 'the approval page offered a code past the window').toHaveCount(0);
   const cookieBefore = await sessionCookie(staleCtx);
   await confirmIt.click();
   await sp.locator('button[data-sub="alice"]').click();
   await expect(sp).toHaveURL(`${D}/enroll`);
   expect(await fresh(), 'fresh after the round trip').toBe(true);
-  expect(await sessionCookie(staleCtx), `${SECURE} the re-authentication did not rotate the cookie`).not.toBe(cookieBefore);
+  expect(await sessionCookie(staleCtx), 'the re-authentication did not rotate the cookie').not.toBe(cookieBefore);
   expect((await me(sp)).session_id, 'the re-authentication kept the session').toBe(staleMe.session_id);
   const oldCookie = await playwright.request.newContext({ ignoreHTTPSErrors: true, extraHTTPHeaders: { cookie: `__Host-lem_session=${cookieBefore}` } });
-  expect((await oldCookie.get(`${D}/v1/me`)).status(), `${SECURE} the cookie from before the round trip still works`).toBe(401);
+  expect((await oldCookie.get(`${D}/v1/me`)).status(), 'the cookie from before the round trip still works').toBe(401);
   await oldCookie.dispose();
 
   await sp.getByLabel('Code').fill(code);
@@ -157,13 +157,13 @@ test('the owner removes a machine with a live terminal; the host stops, and enro
   // approval came from (this lane's /24). Though the banner was
   // dismissed above, the machine added since brings it back, alone.
   const notices = (await me(page)).notices ?? [];
-  expect(notices.map((n) => n.machine_id), `${SECURE} the machine added after the banner was dismissed has no notice`).toEqual([now?.machine_id]);
+  expect(notices.map((n) => n.machine_id), 'the machine added after the banner was dismissed has no notice').toEqual([now?.machine_id]);
   const notice = notices[0];
-  expect(notice, `${SECURE} no notice for the machine added`).toMatchObject({ kind: 'added', alias: MACHINES.b });
+  expect(notice, 'no notice for the machine added').toMatchObject({ kind: 'added', alias: MACHINES.b });
   expect(notice?.network ?? '').toMatch(/^172\.30\.\d+\.0\/24$/);
   await page.goto(D);
   const banner = page.getByTestId('machine-notices');
-  await expect(banner, `${SECURE} the banner does not show the machine added after it was dismissed`).toContainText(`Machine ${MACHINES.b} approved`);
+  await expect(banner, 'the banner does not show the machine added after it was dismissed').toContainText(`Machine ${MACHINES.b} approved`);
   await expect(banner).toContainText(`from ${notice?.network ?? '?'}`);
   // Settings & security keeps the history, dismissed or not: both approvals of b.
   await banner.getByRole('button', { name: 'Review' }).click();

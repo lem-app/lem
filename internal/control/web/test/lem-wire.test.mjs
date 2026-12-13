@@ -163,7 +163,7 @@ test('validateType: app.discover\'s opened answer (app_discovery) as the Go side
 
 // The content frame's first document. The second check,
 // after the contract's pattern, is the URL parser's: a path it would rewrite is not opened.
-test('[secure] appFirstPath: a path the URL parser rewrites opens the front page, though the contract pattern takes it', () => {
+test('appFirstPath: a path the URL parser rewrites opens the front page, though the contract pattern takes it', () => {
     const O = 'https://asm3vct53mexzblbhcgon.u.lem.test';
     // These match the pattern; resolved, they are another path and query.
     for (const p of ['/a?', '/a"b', '/a<b>', '/a{b}', '/a`b', '/a^b?x"y']) {
@@ -183,7 +183,7 @@ test('[secure] appFirstPath: a path the URL parser rewrites opens the front page
 
 // Go's SanitizeText (internal/protocol/wire, TestSanitizeText), the same
 // cases and more: what comes out is always accepted as text.
-test('[secure] sanitizeText drops what the text format refuses and cuts at a character boundary, as Go does', () => {
+test('sanitizeText drops what the text format refuses and cuts at a character boundary, as Go does', () => {
     const cases = [
         ['Ada Lovelace', 'Ada Lovelace'],
         ['می‌خواهم', 'میخواهم'],

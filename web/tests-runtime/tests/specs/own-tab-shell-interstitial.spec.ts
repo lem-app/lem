@@ -22,7 +22,7 @@
 // The interstitial a link's path waits behind, and its armed clicks.
 
 import { expect, test } from '@playwright/test';
-import { RES, SECURE, U1, U2, hostLog, originOf, setGlobalHooks, signIn } from '../lib/rt.ts';
+import { RES, U1, U2, hostLog, originOf, setGlobalHooks, signIn } from '../lib/rt.ts';
 import { ACCOUNT_FLOOR, guestOf, hostOf, live, measureBar, refusalOver, shellAt, tabRt as rt, watchRequests } from '../lib/tab-shell.ts';
 
 test.beforeEach(async () => {
@@ -84,8 +84,8 @@ test('a link to an app path waits for an armed click; nothing reaches the app be
   const tab = await hostOf(RES.a1);
   await expect.poll(() => new URL(p.url()).host, { message: 'precondition: the land page committed (WebKit bug 327297 otherwise)', timeout: 10_000 }).toBe(tab);
   const gate = p.getByTestId('tab-interstitial');
-  await expect(gate, `${SECURE} a link's path went on without the interstitial`).toBeVisible({ timeout: 30_000 });
-  expect(new URL(p.url()).pathname + new URL(p.url()).search + new URL(p.url()).hash, `${SECURE} the address kept the link`).toBe('/');
+  await expect(gate, "a link's path went on without the interstitial").toBeVisible({ timeout: 30_000 });
+  expect(new URL(p.url()).pathname + new URL(p.url()).search + new URL(p.url()).hash, 'the address kept the link').toBe('/');
   await expect(p.getByTestId('tab-path')).toHaveText('/whoami?ts03=1');
   // Pressed at once, and double-clicked: nothing (forced: Playwright would
   // otherwise wait for the armed button, aria-disabled until then). Each
@@ -96,13 +96,13 @@ test('a link to an app path waits for an armed click; nothing reaches the app be
   await expect(open, 'precondition: not armed before the press').toHaveAttribute('aria-disabled', 'true');
   await open.click({ force: true });
   await p.waitForTimeout(200);
-  await expect(gate, `${SECURE} the interstitial took a click before it was armed`).toBeVisible({ timeout: 1000 });
+  await expect(gate, 'the interstitial took a click before it was armed').toBeVisible({ timeout: 1000 });
   await expect(open, 'precondition: not armed before the double click').toHaveAttribute('aria-disabled', 'true');
   await open.dblclick({ force: true, timeout: 2000 });
   await p.waitForTimeout(400);
-  await expect(gate, `${SECURE} the interstitial took a double click before it was armed`).toBeVisible({ timeout: 1000 });
-  expect(reqs.filter((r) => new URL(r.url()).host === a1), `${SECURE} the app's origin was asked before the click`).toEqual([]);
-  expect((await hostLog('upstream')).filter((l) => l.at >= t0 && l.app === RES.a1.id), `${SECURE} the app was reached before the click`).toEqual([]);
+  await expect(gate, 'the interstitial took a double click before it was armed').toBeVisible({ timeout: 1000 });
+  expect(reqs.filter((r) => new URL(r.url()).host === a1), "the app's origin was asked before the click").toEqual([]);
+  expect((await hostLog('upstream')).filter((l) => l.at >= t0 && l.app === RES.a1.id), 'the app was reached before the click').toEqual([]);
   // Armed: one click opens the page, path and query, never the fragment.
   // Once the refused presses' "Not ready yet" is over: its end is the arm
   // (lib/arming.ts: one timer for both), and a click begun before it and
@@ -118,14 +118,14 @@ test('a link to an app path waits for an armed click; nothing reaches the app be
 // The interstitial's bar is the live bar's marks, the role's icon
 // with them: on a phone it keeps the live bar's rules, so a guest with long
 // names still sees whose it is and who they are, and both buttons.
-test("TS-10f: a guest's interstitial on a phone, long names: the whose mark whole, the account and both buttons on the screen", async ({ page, context }) => {
+test("a guest's interstitial on a phone, long names: the whose mark whole, the account and both buttons on the screen", async ({ page, context }) => {
   await guestOf(context, RES.a1, 'app.user', 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9S2');
   await rt('me-names', { role: 'app.user', owner_name: 'Alexandria Montgomery-Featherstonehaugh', resource_label: 'production-billing-dashboard', account_name: 'Bartholomew Fitzgerald-Wolcott' });
   await signIn(page, 'u2');
   const p = await shellAt(context, RES.a1, '/whoami?ts10f=1', U2);
   await expect(p.getByTestId('tab-interstitial')).toBeVisible({ timeout: 30_000 });
   // Where the user decides: Lem's words, never only the icon mark.
-  await expect(p.getByTestId('guest-marker'), `${SECURE} a guest's interstitial is not marked in words`).toHaveText('Shared with you');
+  await expect(p.getByTestId('guest-marker'), "a guest's interstitial is not marked in words").toHaveText('Shared with you');
   await expect(p.getByTestId('tab-shared-mark')).toHaveCount(0);
   const ids = ['guest-marker', 'tab-role-mark', 'tab-resource', 'tab-account'];
   for (const width of [360, 320]) {
@@ -133,17 +133,17 @@ test("TS-10f: a guest's interstitial on a phone, long names: the whose mark whol
     await p.waitForTimeout(200);
     const m = await measureBar(p, ids, 'tab-interstitial-bar');
     console.log(`a guest's interstitial at ${width} px: ${JSON.stringify(m.parts)}`);
-    expect(m.out, `${SECURE} a part of the interstitial's bar is off the screen at ${width} px`).toBe(0);
-    expect(m.sideways, `${SECURE} the interstitial scrolls sideways at ${width} px`).toBe(false);
+    expect(m.out, `a part of the interstitial's bar is off the screen at ${width} px`).toBe(0);
+    expect(m.sideways, `the interstitial scrolls sideways at ${width} px`).toBe(false);
     for (const id of ids) {
       const part = m.parts[id];
-      expect(part !== undefined && part.width > 0 && part.left >= 0 && part.right <= m.w + 0.5, `${SECURE} ${id} is not on the screen at ${width} px`).toBe(true);
+      expect(part !== undefined && part.width > 0 && part.left >= 0 && part.right <= m.w + 0.5, `${id} is not on the screen at ${width} px`).toBe(true);
     }
-    expect(m.parts['guest-marker']?.cut, `${SECURE} "Shared with you" is cut at ${width} px`).toBe(false);
-    expect(m.parts['tab-account']?.width ?? 0, `${SECURE} the account is narrower than its cap at ${width} px`).toBeGreaterThanOrEqual(ACCOUNT_FLOOR);
+    expect(m.parts['guest-marker']?.cut, `"Shared with you" is cut at ${width} px`).toBe(false);
+    expect(m.parts['tab-account']?.width ?? 0, `the account is narrower than its cap at ${width} px`).toBeGreaterThanOrEqual(ACCOUNT_FLOOR);
     for (const arm of ['tab-front', 'tab-open']) {
       const box = await p.locator(`[data-arm="${arm}"]`).boundingBox();
-      expect(box !== null && box.x >= 0 && box.x + box.width <= width + 0.5, `${SECURE} ${arm} is off the screen at ${width} px`).toBe(true);
+      expect(box !== null && box.x >= 0 && box.x + box.width <= width + 0.5, `${arm} is off the screen at ${width} px`).toBe(true);
     }
     if (process.env.RT_SCREENS === '1') await p.screenshot({ path: `./results/screens/tab-interstitial-guest-${width}.png`, clip: { x: 0, y: 0, width, height: 300 } });
   }
