@@ -375,7 +375,7 @@ func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
 }
 
 // sign is a compact ES256 JWS over the given header and claims (even when
-// Mutate claims another alg: the stub verifier in N-01 accepts anything).
+// Mutate claims another alg: the permissive stub verifier accepts anything).
 func (p *Provider) sign(header, claims map[string]any) (string, error) {
 	h, err := json.Marshal(header)
 	if err != nil {

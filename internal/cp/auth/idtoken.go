@@ -28,7 +28,7 @@ import (
 	"github.com/lem-app/lem/internal/protocol"
 )
 
-// allowedAlgs is ADR-0002 §4 check 1.
+// allowedAlgs are the id_token signature algorithms accepted.
 var allowedAlgs = map[string]bool{"RS256": true, "ES256": true, "EdDSA": true}
 
 // claimError carries a fixed reason code for the audit log.
@@ -68,10 +68,9 @@ type tokenExpect struct {
 // clockLeeway allows for clock skew between the CP and the provider on iat.
 const clockLeeway = time.Minute
 
-// checkIDToken is Lem's own validation of an id_token (ADR-0002 §4,
-// checks 1-5; check 6 is dropped by ADR-0007 §3.3), run in addition to the
-// OIDC library's. It decodes the token
-// itself and relies on nothing the library decided, so N-01 can replace the
+// checkIDToken is Lem's own validation of an id_token, run in addition to
+// the OIDC library's. It decodes the token
+// itself and relies on nothing the library decided, so a test can replace the
 // library with a stub that accepts anything and still see every bad token
 // refused. The signature is the library's job and is not checked here.
 func checkIDToken(raw string, want tokenExpect) (idClaims, error) {
@@ -144,7 +143,7 @@ func checkIDToken(raw string, want tokenExpect) (idClaims, error) {
 		return idClaims{}, refuse("id_token.nonce")
 	}
 	// auth_time, when present, is kept for display and audit only
-	// (ADR-0007 §3.3: neither its absence nor its age refuses anything). A
+	// (neither its absence nor its age refuses anything). A
 	// malformed one is still refused, as any malformed NumericDate is.
 	out := idClaims{Issuer: iss, Subject: sub}
 	if _, present := c["auth_time"]; present {

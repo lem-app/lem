@@ -72,7 +72,7 @@ func TestNoPlansWarns(t *testing.T) {
 	}
 }
 
-// A report is kept a year (ADR-0011 §12.4): Core.PruneReports, which Run
+// A report is kept a year: Core.PruneReports, which Run
 // calls every ReportPruneInterval, deletes it once it is older, and not
 // before. The core's intake files reports; with no grants yet, one naming
 // a grant is refused.

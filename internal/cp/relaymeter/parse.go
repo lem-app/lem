@@ -20,7 +20,7 @@ import (
 	"strconv"
 )
 
-// The grammar of coturn's log lines that count (ADR-0006 Appendix C.3),
+// The grammar of coturn's log lines that count,
 // pinned to coturn 4.19.2 by golden lines (testdata/golden-4.19.2.log,
 // re-captured at every coturn bump). A line counts only if it starts with
 // coturn's own prefix, an ISO timestamp and the level INFO, and then is

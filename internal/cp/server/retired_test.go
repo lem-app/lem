@@ -26,7 +26,7 @@ import (
 	"github.com/lem-app/lem/internal/cp/cptest"
 )
 
-// N5 (review of the rename): an engine still on v0.1.3 dials the endpoint
+// An engine still on v0.1.3 dials the endpoint
 // before v0.1.4. It is answered 410 Gone with what to do, not upgraded,
 // for any method, with no authentication work and no audit row (delete
 // after v0.2).

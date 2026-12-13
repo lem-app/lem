@@ -14,17 +14,17 @@
 // Public License for more details.
 
 // Package relay is the control plane's side of the per-user monthly relay
-// allowance (ADR-0006 Appendix C, R-8): it counts the relay meter's signed
-// usage reports into relay_usage, answers the meter with the handles over
+// allowance: it counts the relay meter's signed usage reports into
+// relay_usage, answers the meter with the handles over
 // their allowance, and decides at every mint whether a user may relay:
 // yes, no because the allowance is used up ("exhausted"), or no for
 // everyone because the meter cannot be trusted now ("unavailable", fail
-// closed). Each user relays from two pools (ADR-0015 §8.4, O-11), own (the
+// closed). Each user relays from two pools, own (the
 // user's own machines) and shared (what is shared with them), each with its
 // own handle and its own allowance, so a hostile shared app can spend the
 // shared pool only; the caller names the pool from the connection's
-// authorisation. Each allowance is the user's entitlement (ADR-0011 §10.3,
-// internal/cp/entitlements): the deployment's configured allowance for the
+// authorisation. Each allowance is the user's entitlement
+// (internal/cp/entitlements): the deployment's configured allowance for the
 // free plan, unless the operator overrode it. The meter itself, which
 // reads coturn's log beside coturn and ends over handles' sessions, is
 // internal/cp/relaymeter: it knows handles only, and needs no pool.
@@ -50,7 +50,7 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// Appendix C's numbers.
+// The relay meter's timing.
 const (
 	// Interval is F, how often the meter reports, even empty.
 	Interval = 10 * time.Second
@@ -66,7 +66,7 @@ const (
 	UnmappedLimit = 50_000_000
 	// Rate is R, the most one handle can be charged per second: user-quota
 	// 16 × the 2 charged directions of an allocation (out to the client,
-	// out to the peer: each delivered byte once, ADR-0006 §17 R8.20) ×
+	// out to the peer: each delivered byte once) ×
 	// max-bps 625,000 B/s (deploy/coturn/turnserver.conf). A report
 	// charges each pool of a user (one handle each) at most R × the time
 	// it covers.
@@ -75,9 +75,8 @@ const (
 	// allocation trigger counts only older ones.
 	mintSettle = 3 * Interval
 	// StartGrace: after a CP start with no fresh report, relay is allowed
-	// this long. Appendix C.7 gives one interval; the meter's next report
-	// can arrive a full interval after the CP is back, plus the network's
-	// time, so two (implementation note R8.14).
+	// this long: the meter's next report can arrive a full interval after
+	// the CP is back, plus the network's time, so two.
 	StartGrace = 2 * Interval
 )
 
@@ -134,7 +133,7 @@ type sample struct {
 }
 
 // New returns a ledger; with an allowance it reads when the meter last
-// reported, which a restart keeps (Appendix C.7).
+// reported, which a restart keeps.
 func New(ctx context.Context, o Options) (*Ledger, error) {
 	now := o.Now
 	if now == nil {
@@ -161,7 +160,7 @@ func New(ctx context.Context, o Options) (*Ledger, error) {
 func (l *Ledger) Enabled() bool { return l != nil && l.metered }
 
 // Status is the ledger's state as Run last evaluated it (at most Interval
-// old), for the admin dashboard (ADR-0012), which must not change it:
+// old), for the admin dashboard, which must not change it:
 // reading it neither evaluates the triggers nor logs.
 type Status struct {
 	Enabled         bool
@@ -274,7 +273,7 @@ func (l *Ledger) Over(ctx context.Context, now time.Time) ([]string, error) {
 // relay-only mints count there: the host end of a relay-only connection
 // always allocates (the engine's pion is given the relay alone), while a
 // browser on an auto connection that goes direct may never allocate
-// (WebKit in the harness did not: implementation note R8.3).
+// (WebKit in the harness did not).
 func (l *Ledger) Minted(ctx context.Context, userID string, pool turn.Pool, relayOnly bool) error {
 	if !pool.Valid() {
 		return errors.New("relay: no such pool")
@@ -293,17 +292,16 @@ func (l *Ledger) Minted(ctx context.Context, userID string, pool turn.Pool, rela
 	return nil
 }
 
-// FailClosed is why no one may relay at now, or "" (Appendix C.7):
+// FailClosed is why no one may relay at now, or "":
 //   - no counted report for StaleAfter, with StartGrace after the CP
 //     starts (seen_at survives a restart);
 //   - more than UnmappedLimit unmapped bytes reported in Window (the
 //     meter counts only relayed, peer-side bytes as unmapped, which need
-//     an authenticated allocation: review relay-allowance-1 B-1).
+//     an authenticated allocation).
 //
-// C.7's third trigger, relay-only mints with no allocation seen, is an
+// A third trigger, relay-only mints with no allocation seen, is an
 // alert only (Alert): one user can make it happen with their own
-// connections, so it must not close relay for everyone (review
-// relay-allowance-1 B-2; owner's decision 2026-11-30). A change is
+// connections, so it must not close relay for everyone. A change is
 // logged at Warn.
 func (l *Ledger) FailClosed(now time.Time) string {
 	if !l.Enabled() {
@@ -409,7 +407,7 @@ func (l *Ledger) Run(ctx context.Context) {
 	}
 }
 
-// Report is POST /v1/relay/report, the meter's report (Appendix C.5).
+// Report is POST /v1/relay/report, the meter's report.
 // nginx passes it only from the TURN instance's address; here a request
 // with an Origin, Fetch Metadata or a cookie is refused (a browser's, never
 // the meter's), then the signature over the exact body, then the body.
@@ -500,7 +498,7 @@ func writeJSON(w http.ResponseWriter, v any) {
 // Usage is GET /v1/relay/usage: the signed-in user's relayed bytes this
 // UTC month and their allowance, for each pool whose allowance is not
 // unlimited (own: their own machines; shared: what is shared with them),
-// and when the month resets (Appendix C, Numbers; ADR-0015 §8.4). A user
+// and when the month resets. A user
 // both of whose allowances are unlimited is answered as a deployment
 // without an allowance is: not_found.
 func (l *Ledger) Usage(w http.ResponseWriter, r *http.Request, p auth.Principal) {

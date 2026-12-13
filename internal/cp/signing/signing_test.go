@@ -127,7 +127,7 @@ func TestMissingKeyOnUsedDatabase(t *testing.T) {
 }
 
 // A different key in the file withdraws the old kid (raising every
-// machine's epoch, §11), and the withdrawn key can never sign again.
+// machine's epoch), and the withdrawn key can never sign again.
 func TestReplacedKeyIsWithdrawn(t *testing.T) {
 	ctx := context.Background()
 	db, path := setup(t)
@@ -264,7 +264,7 @@ func TestPermitsVerifyOnTheHost(t *testing.T) {
 	bob.Login("idp", cptest.Bob.Subject)
 	bp := bob.Principal()
 	// The same user signed in a second time: another session, which must
-	// not reuse the first session's decision (review control-live 1, Q16).
+	// not reuse the first session's decision.
 	again := h.NewBrowser()
 	again.Login("idp", cptest.Alice.Subject)
 	ap := again.Principal()
@@ -293,8 +293,8 @@ func TestPermitsVerifyOnTheHost(t *testing.T) {
 			_, err := s.IssueConnection(ctx, p, conn, signing.ConnectionRequest{Resource: "trm_*", Action: protocol.ActTerminalAttach, BrowserFP: fp}, now)
 			return err
 		},
-		// The reviewer's I2 demonstration: a principal built from request
-		// input, with a decision made for the real owner.
+		// A principal built from request input, with a decision made for
+		// the real owner.
 		"hand-built principal": func() error {
 			forged := auth.Principal{User: store.User{ID: p.User.ID, Status: "active"}, Tenant: p.Tenant, Session: p.Session}
 			_, err := s.IssueConnection(ctx, forged, conn, connReq, now)

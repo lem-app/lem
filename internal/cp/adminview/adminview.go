@@ -13,8 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Package adminview holds the admin API's shapes (ADR-0012,
-// docs/design/admin.md §6): what the read-only store (store.Reader) reads
+// Package adminview holds the admin API's shapes: what the read-only store (store.Reader) reads
 // and the admin handlers (internal/cp/adminweb) send. Field for field with
 // web/dashboard/src/admin/api/types.ts. Times are Unix milliseconds UTC
 // (Ms), nil when never; sizes are bytes.
@@ -23,8 +22,7 @@
 // continuity token, hash, permit, handle or key material, and no resource
 // name from an inventory. The display name is on UserAccount (the User page)
 // and nowhere else. A user's email and a machine's name sit beside the
-// user's or machine's id wherever a page shows one (the operator's
-// decisions of 2026-12-06), each in a field named for the id it belongs to
+// user's or machine's id wherever a page shows one, each in a field named for the id it belongs to
 // (OwnerEmail beside OwnerUserID, MachineName beside MachineID, ...); ""
 // when the user or machine is gone.
 package adminview
@@ -46,8 +44,8 @@ func MsPtr(t *time.Time) *Ms {
 	return &m
 }
 
-// UserRow is a user in the Users list: ids, counts and the email (the
-// operator's decision of 2026-12-06), never the name.
+// UserRow is a user in the Users list: ids, counts and the email, never
+// the name.
 type UserRow struct {
 	ID              string `json:"id"`
 	Email           string `json:"email"`
@@ -88,7 +86,7 @@ type UserAccount struct {
 	Status        string `json:"status"`
 	CreatedMs     Ms     `json:"created_ms"`
 	TenantID      string `json:"tenant_id"`
-	Plan          string `json:"plan"` // users.plan (ADR-0011 §10.3)
+	Plan          string `json:"plan"` // users.plan
 }
 
 // AllowEntryOfUser is an allowlist entry bound to a user.
@@ -135,7 +133,7 @@ type MonthBytes struct {
 
 // Allowances are the plan's relay allowances, before any user's override
 // (-1 unlimited): Own for users' own machines, Shared for what is shared
-// with them (ADR-0015 §8.4).
+// with them.
 type Allowances struct {
 	Own, Shared int64
 }
@@ -420,7 +418,7 @@ type Overview struct {
 	ReportsInWindow, ReportsTotal int
 }
 
-// ReportRow is an abuse report without its text (ADR-0010 §9).
+// ReportRow is an abuse report without its text.
 type ReportRow struct {
 	ID             string `json:"id"`
 	CreatedMs      Ms     `json:"created_ms"`

@@ -14,7 +14,7 @@
 // Public License for more details.
 
 // Package workspace serves the user's dashboard workspace, one document per
-// user, the same on every device (docs/design/dashboard-workspace.md §4):
+// user, the same on every device:
 // GET /v1/workspace and PUT /v1/workspace, both behind a live session (and
 // PUT behind the exact-Origin rule, as every cookie route that changes
 // state: server.HandleCookie).
@@ -28,8 +28,8 @@
 // resource get the same not_found), so a forged ID in the document gains
 // nothing.
 //
-// The document is version 1 (tabs, two panes) or version 2 (ADR-0015 §4.2:
-// workspaces of panes as flat cells). Both are accepted and stored as
+// The document is version 1 (tabs, two panes) or version 2 (workspaces of
+// panes as flat cells). Both are accepted and stored as
 // decoded; a user with nothing stored reads the empty version 1, so a
 // dashboard that writes version 1 keeps working.
 package workspace
@@ -51,7 +51,7 @@ import (
 // MaxBody caps PUT /v1/workspace's body, read before it is parsed (the
 // wire contract's max_bytes for workspace.put.request). The largest
 // version-2 document the schema allows, 20 workspaces, 50 panes and 120
-// cells at their longest, is about 24 KB (ADR-0015 §4.2, M-10): over the
+// cells at their longest, is about 24 KB: over the
 // 16 KiB version 1 had, under this.
 const MaxBody = 32 << 10
 
@@ -198,8 +198,8 @@ func stateOf(doc store.Workspace) (wire.WorkspaceState, error) {
 // ErrInvalid is what Check finds wrong with a state the schema accepts.
 var ErrInvalid = errors.New("workspace: inconsistent state")
 
-// CheckError is a version-2 state refused by one rule of ADR-0015 §4.3,
-// Rule its number. It wraps ErrInvalid.
+// CheckError is a version-2 state refused by one rule of checkV2, Rule its
+// number. It wraps ErrInvalid.
 type CheckError struct {
 	Rule int
 	Why  string
@@ -213,7 +213,7 @@ func refuse(rule int, format string, args ...any) error {
 	return &CheckError{Rule: rule, Why: fmt.Sprintf(format, args...)}
 }
 
-// The tree's bounds (ADR-0015 §4.1, §4.8): a split's weights sum to
+// The tree's bounds: a split's weights sum to
 // WeightTotal over 2 to MaxChildren children; a workspace has at most
 // MaxLeaves leaves, at most one of them the empty pane.
 const (
@@ -223,10 +223,10 @@ const (
 )
 
 // Check applies the rules the schema cannot say, for the state's version.
-// Version 1: tab IDs are distinct; each pane is empty or names a tab of
-// the state; the two panes are not the same tab; a single layout has no
-// second pane and focus 0. Version 2: every rule of ADR-0015 §4.3
-// (checkV2). A state is stored only if Check passes it.
+// Version 1: tab IDs are distinct; each pane is empty or names a tab of the
+// state; the two panes are not the same tab; a single layout has no second
+// pane and focus 0. Version 2: every rule of checkV2. A state is stored only
+// if Check passes it.
 func Check(st wire.WorkspaceState) error {
 	switch {
 	case st.V == 1 && st.V2 == nil:
@@ -237,15 +237,14 @@ func Check(st wire.WorkspaceState) error {
 	return ErrInvalid
 }
 
-// checkV2 is ADR-0015 §4.3, rule by rule, each refusal a *CheckError
-// naming its rule. Every rule is a security control (WB-08): the
+// checkV2 checks the version-2 rules, each refusal a *CheckError
+// naming its rule. Every rule is a security control: the
 // dashboard's normalisation always produces a document that passes, so a
 // refusal here is a bug or a forged write, and nothing is stored.
 func checkV2(d wire.WorkspaceStateV2) error {
 	// 1. Workspace IDs are distinct; pane IDs are distinct; and no pane has
-	// a workspace's ID (stricter than §4.3, which leaves the two sets apart:
-	// nothing in the dashboard can then key one map, DOM id or drop target
-	// by both and confuse them).
+	// a workspace's ID (stricter than needed: nothing in the dashboard can
+	// then key one map, DOM id or drop target by both and confuse them).
 	seen := make(map[string]bool, len(d.Workspaces))
 	for _, w := range d.Workspaces {
 		if seen[w.ID] {

@@ -33,8 +33,7 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// Sharing between users (ADR-0010 phase 1), the control plane's side:
-// the S-tests of ADR-0010 §13 that it carries, against a fake engine.
+// Sharing between users, the control plane's side, against a fake engine.
 
 const (
 	trm3      = "trm_01JDX5Q0Z8K3M4N5P6R7S8T9T3"
@@ -298,7 +297,7 @@ func same(a, b *cptest.Response) bool { return a.Status == b.Status && bytes.Equ
 // SECURE: with sharing off (the default) the control plane offers engines
 // control version 1 only, and every sharing endpoint, and a connection
 // naming a share, is the uniform not_found an unknown path gets, byte for
-// byte (ADR-0010 §12: phase 1 ships dark).
+// byte.
 func TestSharingOffIsNotFound(t *testing.T) {
 	h := cptest.New(t, cptest.WithFastTiming)
 	b := h.NewBrowser()
@@ -555,7 +554,7 @@ func TestShareConfirmEngineAnswers(t *testing.T) {
 
 // SECURE: a page cannot have share.grant sent through POST
 // /v1/operations: only the control plane's own confirmation mints its
-// permit (ADR-0010 §6.2).
+// permit.
 func TestShareGrantNotAPageOperation(t *testing.T) {
 	w := sharingSetup(t, false)
 	doc := `{"key":"op-1","kind":"share.grant","target":{"kind":"terminal","id":"` + trm + `"},"args":{"grant_id":"` +
@@ -574,9 +573,7 @@ func strconvMs(t time.Time) string {
 	return string(b)
 }
 
-// ---- S-01, S-02 ------------------------------------------------------------------
-
-// S-01. SECURE: Bob's connection to Alice's terminal under no share, a
+// SECURE: Bob's connection to Alice's terminal under no share, a
 // share for another terminal, an invited, an accepted, an expired, and a
 // revoked share, and Carol's under Bob's share, is the uniform not_found
 // a nonexistent machine gets, byte for byte, and mints nothing.
@@ -631,7 +628,7 @@ func TestGuestConnectionRefusedUniformly(t *testing.T) {
 	}
 }
 
-// S-02. SECURE: holding a share of one of Alice's terminals, Bob lists
+// SECURE: holding a share of one of Alice's terminals, Bob lists
 // none of the machine's resources, renames, removes, operates on, reads
 // the presence of or connects as its owner (POST /v1/connections without
 // share_id) to nothing: each is the not_found a nonexistent machine gets.
@@ -676,9 +673,7 @@ func TestGranteeHasNoMachineActions(t *testing.T) {
 	w.ctl.Quiet(200 * time.Millisecond) // nothing reached the engine
 }
 
-// ---- S-08, S-09 ------------------------------------------------------------------
-
-// S-08. SECURE: an invitation bound to an address is accepted only by a
+// SECURE: an invitation bound to an address is accepted only by a
 // user whose email an email-trusted provider verified and matches: not by
 // a verified other address, nor the same address at a provider not
 // trusted for email, nor an unverified one, nor the owner
@@ -716,7 +711,7 @@ func TestInvitationEmailBinding(t *testing.T) {
 	if len(shared.Shares) != 1 || shared.Shares[0].ID != bound.ID {
 		t.Fatalf("Bob's invitations %+v", shared.Shares)
 	}
-	// Addressed to his verified email: accepting gives access (ADR-0010 §18).
+	// Addressed to his verified email: accepting gives access.
 	if r, _, _ := w.acceptWith(w.bob, "", bound.ID, succeeded); r.Status != http.StatusOK {
 		t.Fatalf("accept by ID: %d %s", r.Status, r.Body)
 	}
@@ -736,7 +731,7 @@ func TestInvitationEmailBinding(t *testing.T) {
 	}
 }
 
-// S-09. SECURE: a link token is single use (another user after
+// SECURE: a link token is single use (another user after
 // acceptance: not_found), expires after 7 days, and ten failed attempts
 // in ten minutes refuse the eleventh even with a valid token
 // (rate_limited). The token is stored only hashed (TestShareFlow).
@@ -772,9 +767,7 @@ func TestInvitationTokenLimits(t *testing.T) {
 	}
 }
 
-// ---- S-10, S-11 -----------------------------------------------------------------
-
-// S-10. SECURE: "Can type" invitations (and every invitation addressed to
+// SECURE: "Can type" invitations (and every invitation addressed to
 // an email: TestEmailInvitationNeedsAFreshSignIn) and every confirmation
 // need a fresh re-authentication (reauth_required), and a confirmation from a
 // page built for another user is user_mismatch; after a step-up it goes
@@ -808,7 +801,7 @@ func TestShareStepUp(t *testing.T) {
 	}
 }
 
-// S-11. SECURE: Bob connects to a "Can type" terminal only with a session
+// SECURE: Bob connects to a "Can type" terminal only with a session
 // authenticated within 12 hours (reauth_required at 13); then the permit
 // is terminal.attach and the mode control; and the connection closes
 // once the session's authentication is 12 hours old.
@@ -837,9 +830,7 @@ func TestTypistNeedsRecentAuth(t *testing.T) {
 	}
 }
 
-// ---- S-13 ---------------------------------------------------------------------------
-
-// S-13. SECURE: Alice stops sharing while the machine is offline; when it
+// SECURE: Alice stops sharing while the machine is offline; when it
 // reconnects, policy.revoke with the grant is the first thing it gets,
 // before any lease is extended or connection routed, and guest
 // connections wait for its first snapshot.
@@ -889,13 +880,11 @@ func TestRevokeWhileOfflineSentFirst(t *testing.T) {
 	}
 }
 
-// ---- S-14 ---------------------------------------------------------------------------
-
-// S-14. SECURE: when the operator disables the owner, her shares end
+// SECURE: when the operator disables the owner, her shares end
 // (owner_disabled), the grants are revoked on the engine, Bob's
 // connections close and no guest permit is minted; when the grantee is
 // disabled, his shares are revoked (grantee_disabled) and their grants
-// too. Blocking between users is not built in phase 1.
+// too. Blocking between users is not built.
 func TestDisabledAccountsEndShares(t *testing.T) {
 	t.Run("owner", func(t *testing.T) {
 		w := sharingSetup(t, false)
@@ -934,9 +923,9 @@ func TestDisabledAccountsEndShares(t *testing.T) {
 	})
 }
 
-// ---- S-15 and reconciliation -------------------------------------------------------
+// ---- reconciliation -------------------------------------------------------
 
-// S-15. SECURE: the engine's list is the authority. A database restored
+// SECURE: the engine's list is the authority. A database restored
 // to a state where a revoked share is active again: the engine lacks it,
 // so the control plane ends it (lost_on_machine) and Bob is refused; a
 // grant the engine holds that is not active here is revoked; a share
@@ -1003,7 +992,7 @@ func TestReconcileLeavesExpiryToTheSweep(t *testing.T) {
 	}
 }
 
-// ---- S-17 and the other limits ----------------------------------------------------------
+// ---- limits ----------------------------------------------------------
 
 func plan(over map[string]string) map[string]string {
 	p := entitlements.FreePlan(0).PlanValues()
@@ -1013,7 +1002,7 @@ func plan(over map[string]string) map[string]string {
 	return p
 }
 
-// S-17. SECURE: the free plan's invitation limits (ADR-0011 §10.1): the
+// SECURE: the free plan's invitation limits: the
 // 11th person on a terminal, the 21st pending invitation, and the 21st
 // invitation in a day are limit_reached.
 func TestInvitationLimits(t *testing.T) {
@@ -1122,7 +1111,7 @@ func TestShareReports(t *testing.T) {
 	if r := w.alice.Do(http.MethodPost, "/v1/reports", map[string]string{"share_id": s.ID, "reason": "nonsense"}); r.Status != http.StatusBadRequest {
 		t.Fatalf("a bad reason: %d %s", r.Status, r.Body)
 	}
-	// A report a limit turns away names the abuse mailbox (ADR-0011 §12.3).
+	// A report a limit turns away names the abuse mailbox.
 	for i := range 40 {
 		r := w.bob.Do(http.MethodPost, "/v1/reports", map[string]string{"share_id": s.ID, "reason": "spam"})
 		if r.Status == http.StatusCreated {

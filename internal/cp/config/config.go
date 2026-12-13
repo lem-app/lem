@@ -13,11 +13,10 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Package config is the control plane's one configuration struct
-// (ADR-0002 §4, ADR-0003 §8.4), loaded from a JSON file named by
-// LEM_CONFIG plus LEM_* environment variables. example.json beside this
+// Package config is the control plane's one configuration struct, loaded
+// from a JSON file named by LEM_CONFIG plus LEM_* environment variables. example.json beside this
 // file is a complete example: Google and GitHub, both marked authoritative
-// for email (ADR-0007 §3.1).
+// for email.
 //
 // An issuer is OIDC (kind "oidc", the default: Google, Microsoft, a
 // self-hoster's IdP) or GitHub (kind "github": OAuth 2.0 through a GitHub
@@ -26,7 +25,7 @@
 // another issuer URL (a fake in tests, or a GitHub Enterprise Server), so
 // no configuration can point github.com's identity at other endpoints.
 //
-// signup is required and has no default (ADR-0006 §7.2): "allowlist" admits
+// signup is required and has no default: "allowlist" admits
 // only identities an operator allowed with `lem-control admin allow`; "open"
 // admits anyone who can sign in at a configured issuer. The hosted service
 // runs "allowlist".
@@ -34,14 +33,14 @@
 // email_verified_trusted: mark an issuer only if its verified-email claim
 // is the provider's own word about a mailbox it checked. Never mark a
 // single-tenant Microsoft Entra issuer: its email claim is controlled by
-// that tenant's administrators (ADR-0007 §3.1). Microsoft personal accounts
+// that tenant's administrators. Microsoft personal accounts
 // send no email_verified at all. A GitHub address stays "verified" after
 // its owner loses the mailbox; marking GitHub (as the example does) accepts
 // that, including for engines' --expect-account matching.
 //
-// public_origin must be https (ADR-0002 §5 D2: it is cp_origin in every
-// signed layout, and internal/protocol refuses anything else). ADR-0003
-// §8.4's development profile, http://lem.localhost, therefore cannot run
+// public_origin must be https (it is cp_origin in every signed layout, and
+// internal/protocol refuses anything else). A development profile on
+// http://lem.localhost therefore cannot run
 // the core; use https://lem.localhost with a local CA instead, as the
 // end-to-end harness does with lem.test.
 //
@@ -71,13 +70,13 @@ import (
 	"github.com/lem-app/lem/internal/protocol"
 )
 
-// Default session lifetimes, ADR-0002 §4 and Q3 (provisional there).
+// Default session lifetimes.
 const (
 	DefaultSessionIdle     = 7 * 24 * time.Hour
 	DefaultSessionAbsolute = 30 * 24 * time.Hour
 	// DefaultReauthWindow is how recent a session's last sign-in or step-up
-	// must be to approve or replace a machine (ADR-0007 §3.3, Q3: 10
-	// minutes). It may be configured shorter, never longer (MinReauthWindow).
+	// must be to approve or replace a machine. It may be configured
+	// shorter, never longer (MinReauthWindow).
 	DefaultReauthWindow = 10 * time.Minute
 	MinReauthWindow     = time.Minute
 	// MaxIssuers is the most sign-in providers configured; the dashboard
@@ -105,9 +104,8 @@ const (
 	EnvTURNSecret        = "LEM_TURN_SECRET"
 	EnvSharingEnabled    = "LEM_SHARING_ENABLED"
 	EnvOwnTabs           = "LEM_OWN_TABS"
-	// EnvPanes is retired: workspaces and panes are the only Workspace view
-	// (ADR-0015). Still accepted, so an env file that sets it starts, and
-	// ignored.
+	// EnvPanes is retired: workspaces and panes are the only Workspace view.
+	// Still accepted, so an env file that sets it starts, and ignored.
 	EnvPanes = "LEM_PANES"
 )
 
@@ -123,27 +121,27 @@ var scalarEnv = []string{
 // still accepted, so a deployment that sets one starts as before.
 var retiredEnv = []string{EnvPanes}
 
-// Config is everything ADR-0002 and ADR-0003 make configurable.
+// Config is everything the control plane makes configurable.
 type Config struct {
 	// PublicOrigin is cp_origin: the dashboard origin, the origin every
 	// cookie-authenticated request's Origin header must equal, the permit
-	// iss and the cp_origin of every signed layout (ADR-0002 §5).
+	// iss and the cp_origin of every signed layout.
 	PublicOrigin string
 	// OriginSuffix is the parent of the resource origins
-	// (a<core>.<suffix>, r<core>.<suffix>; ADR-0003 §3).
+	// (a<core>.<suffix>, r<core>.<suffix>).
 	OriginSuffix string
 	// OriginPort is the resource origins' explicit port, 0 for none.
 	OriginPort int
 	// OriginSuffixOwned (origin_suffix_owned) says that OriginSuffix,
 	// when it is an entry of the public suffix list's private section, is
-	// the operator's own listing (lemhosted.app, ADR-0013 Q4). Without it
+	// the operator's own listing (lemhosted.app). Without it
 	// such a suffix is refused: on a platform's entry (github.io) anyone
 	// may register a label's name.
 	OriginSuffixOwned bool
 	// DatabasePath is the SQLite file.
 	DatabasePath string
 	// PermitKeyFile holds the permit-signing private key (PKCS#8 PEM,
-	// mode 0600), outside the database (ADR-0002 §3, Q5).
+	// mode 0600), outside the database.
 	PermitKeyFile string
 	// SessionIdle and SessionAbsolute bound a sign-in session.
 	SessionIdle     time.Duration
@@ -171,30 +169,30 @@ type Config struct {
 	// Issuers are the OIDC providers users can sign in with.
 	Issuers []Issuer
 	// SignUp is SignUpAllowlist or SignUpOpen: what a sign-in by an identity
-	// that no allowlist entry matches gets (ADR-0006 §7.2). Required.
+	// that no allowlist entry matches gets. Required.
 	SignUp string
-	// Admin is the operator's read-only admin dashboard (ADR-0012): off
+	// Admin is the operator's read-only admin dashboard: off
 	// unless Admin.Socket is set.
 	Admin Admin
-	// Plans are the plans' limits (ADR-0011 §10.3): plan name → limit key →
+	// Plans are the plans' limits: plan name → limit key →
 	// value as written (a JSON whole number becomes its decimal text). Only
 	// the shape is checked here; internal/cp/entitlements reads the keys
 	// and values, and the control plane does not start on a block it
 	// refuses (entitlements.CheckConfig). nil when the file has no "plans":
 	// the deployment then enforces no sharing or publishing limit
-	// ("self-hosted means unlimited", ADR-0011 §10.3). The relay allowance
+	// ("self-hosted means unlimited"). The relay allowance
 	// is never here: it stays turn.allowance.
 	Plans map[string]map[string]string
-	// Sharing is sharing between Lem users (ADR-0010): off by default.
+	// Sharing is sharing between Lem users: off by default.
 	// Off, the control plane offers engines no control version above 1,
 	// so it never sends a share message, and every sharing route is
 	// not_found; shares it already holds stay in the database.
 	Sharing Sharing
 	// OwnTabsEnabled is the deployment's switch for resources in their own
-	// tab (ADR-0014; control.json's "own_tabs" block, LEM_OWN_TABS): off by
+	// tab (control.json's "own_tabs" block, LEM_OWN_TABS): off by
 	// default. OwnTabs says whether they are on.
 	OwnTabsEnabled bool
-	// AbuseContact is the deployment's abuse mailbox (ADR-0011 §12.3), an
+	// AbuseContact is the deployment's abuse mailbox, an
 	// email address: every refused report names it, so a reporter whose
 	// report a limit turned away can still reach the operator. "" names
 	// none.
@@ -229,7 +227,7 @@ type Sharing struct {
 // bracket, a dot in the domain.
 var abuseContactRE = regexp.MustCompile(`^[^@\s<>"]{1,64}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$`)
 
-// Admin configures the admin dashboard's listener (ADR-0012 §2): a Unix
+// Admin configures the admin dashboard's listener: a Unix
 // socket on the host, never a TCP port, reached through an SSH forward.
 type Admin struct {
 	// Socket is the listener's path; "" turns the admin dashboard off.
@@ -253,7 +251,7 @@ func (a Admin) Enabled() bool { return a.Socket != "" }
 // release accepts (entitlements.KnownPlan).
 const PlanFree = "free"
 
-// Sign-up modes (ADR-0006 §7.2).
+// Sign-up modes.
 const (
 	// SignUpAllowlist refuses every identity that no allowlist entry
 	// matches: no user, no tenant, no session.
@@ -270,23 +268,23 @@ type TURN struct {
 	URLs   []string      // stun:, turn: and turns: URLs handed to both ends
 	Secret string        // shared with coturn; empty means no relay
 	TTL    time.Duration // credential lifetime
-	// Allowance is each user's relayed bytes per UTC month (ADR-0006
-	// Appendix C), in and out at both ends; 0 means unlimited and no meter.
+	// Allowance is each user's relayed bytes per UTC month, in and out at
+	// both ends; 0 means unlimited and no meter.
 	// With one, the relay meter must run beside coturn, and TTL is at most
 	// MaxMeteredTURNTTL.
 	Allowance int64
 	// SharedAllowance is each user's relayed bytes per UTC month for what
-	// is shared with them (ADR-0015 §8.4), a pool apart from Allowance so
+	// is shared with them, a pool apart from Allowance so
 	// that a shared app cannot spend what the user's own machines need; 0
 	// means the same as Allowance. It needs Allowance: without one nothing
 	// is metered.
 	SharedAllowance int64
 }
 
-// TURN credential lifetimes: ADR-0001 makes 24 h a defect; the harness
+// TURN credential lifetimes: a 24 h credential is a defect; the harness
 // caps it at 600 s. Under an allowance a credential outlives its user's
-// last report by at most its TTL, and Lem never restarts ICE: ADR-0006
-// Appendix C.1 caps it at 2 minutes.
+// last report by at most its TTL, and Lem never restarts ICE, so it is
+// capped at 2 minutes.
 const (
 	DefaultTURNTTL    = 10 * time.Minute
 	MaxTURNTTL        = time.Hour
@@ -294,7 +292,7 @@ const (
 )
 
 // ParseBytes reads a byte count: a decimal integer, optionally followed by
-// MB or GB (powers of ten, as Lightsail and the ADR count transfer).
+// MB or GB (powers of ten, as Lightsail counts transfer).
 func ParseBytes(s string) (int64, error) {
 	mult := int64(1)
 	num := s
@@ -314,7 +312,7 @@ func ParseBytes(s string) (int64, error) {
 // Issuer is one OIDC provider.
 type Issuer struct {
 	// Slug names the issuer in its own redirect path,
-	// /auth/callback/<slug> (ADR-0002 §4: one redirect_uri per issuer).
+	// /auth/callback/<slug> (one redirect_uri per issuer).
 	Slug string
 	// URL is the issuer identifier, compared exactly with iss.
 	URL          string
@@ -322,7 +320,7 @@ type Issuer struct {
 	ClientSecret string
 	// EmailVerifiedTrusted marks the issuer as authoritative for email:
 	// only then does the CP report an approver's email as verified to an
-	// enrolling engine (ADR-0002 §6). There is no default, for any issuer.
+	// enrolling engine. There is no default, for any issuer.
 	EmailVerifiedTrusted bool
 	// DisplayName is shown on the sign-in choice; defaults to the slug.
 	DisplayName string
@@ -333,7 +331,7 @@ type Issuer struct {
 	Endpoints GitHubEndpoints
 }
 
-// Issuer kinds (ADR-0007 §3.1).
+// Issuer kinds.
 const (
 	KindOIDC   = "oidc"
 	KindGitHub = "github"
@@ -381,11 +379,11 @@ func (c *Config) Issuer(slug string) (Issuer, bool) {
 	return Issuer{}, false
 }
 
-// TrustedEmail is a user's email as sharing compares it (ADR-0010 §5.3,
-// ADR-0007 §3.1): lower-cased, and only when the issuer that signed the
-// user in is marked email_verified_trusted and asserted the email
-// verified; "" otherwise (no email, unverified, or an issuer not trusted
-// for email), which matches no invitation.
+// TrustedEmail is a user's email as sharing compares it: lower-cased, and
+// only when the issuer that signed the user in is marked
+// email_verified_trusted and asserted the email verified; "" otherwise (no
+// email, unverified, or an issuer not trusted for email), which matches no
+// invitation.
 func (c *Config) TrustedEmail(issuer, email string, verified bool) string {
 	if !verified || len(email) < 3 {
 		return ""
@@ -404,9 +402,8 @@ func (c *Config) PublicHost() string {
 }
 
 // FramesCrossSite reports whether the resource frames (labels under
-// OriginSuffix) are on another site than the dashboard (PublicOrigin)
-// (ADR-0013 §7.1, ADR-0003 §8.2). It compares the dashboard host's
-// registrable domain with a label host's, by the public suffix list
+// OriginSuffix) are on another site than the dashboard (PublicOrigin). It
+// compares the dashboard host's registrable domain with a label host's, by the public suffix list
 // embedded in golang.org/x/net/publicsuffix, and says cross-site only if
 // they differ both under the whole list and under its ICANN section alone:
 // a browser whose list lacks a private-section entry, or that dropped it,
@@ -421,7 +418,7 @@ func (c *Config) FramesCrossSite() bool {
 
 // AppSharing reports whether apps can be shared on this deployment
 // (me.response's app_sharing): sharing between users is on, and the frames
-// are cross-site with the dashboard (ADR-0013 §7.1). A same-site
+// are cross-site with the dashboard. A same-site
 // deployment shares terminals only: creating a share of an app, confirming
 // or repinning one, and a guest's connection to one are the uniform
 // not_found. The one gate the routes and me.response read; false for a nil
@@ -431,8 +428,8 @@ func (c *Config) AppSharing() bool {
 }
 
 // OwnTabs reports whether resources can be opened in their own tab
-// (ADR-0014, me.response's own_tab): the deployment turned them on, and its
-// frames are cross-site with the dashboard (§11, the check app sharing
+// (me.response's own_tab): the deployment turned them on, and its
+// frames are cross-site with the dashboard (the check app sharing
 // uses). Off, POST /v1/tabs and every t host API route are the uniform
 // not_found and a t host document gets the refusal page. A guest's tab
 // needs sharing on besides, as a guest's connection does. False for a nil
@@ -441,7 +438,7 @@ func (c *Config) OwnTabs() bool {
 	return c != nil && c.OwnTabsEnabled && c.FramesCrossSite()
 }
 
-// sampleLabel is a label's first DNS label (ADR-0003 §3: a or r, then 20
+// sampleLabel is a label's first DNS label (a or r, then 20
 // of [a-z2-7]). The site of a frame is a label host's, not the suffix's: a
 // suffix that is itself on the list (an operator's own listing) puts every
 // label on its own site, under the suffix.
@@ -1087,8 +1084,8 @@ var (
 	printable = regexp.MustCompile(`^[\x20-\x7e]{1,64}$`)
 )
 
-// LabelHostPattern returns ADR-0003 §3's Host regex for suffix, with
-// ADR-0014's t hosts (a resource's own tab).
+// LabelHostPattern returns the label hosts' Host regex for suffix, t hosts
+// (a resource's own tab) included.
 func LabelHostPattern(suffix string) *regexp.Regexp {
 	return regexp.MustCompile(`^[art][a-z2-7]{20}\.` + regexp.QuoteMeta(suffix) + `$`)
 }
@@ -1110,11 +1107,11 @@ func (c *Config) Validate() error {
 	case len(c.OriginSuffix) > 200 || !ldhHost.MatchString(c.OriginSuffix):
 		bad("origin suffix %q is not a lower-case DNS name of two or more labels", c.OriginSuffix)
 	default:
-		// ADR-0003 §8.4: refuse a suffix that is itself a public suffix.
+		// Refuse a suffix that is itself a public suffix.
 		// One of the ICANN section (co.uk) no operator owns: always. One of
 		// the private section is a platform's (github.io, where anyone may
 		// register a label's name) unless the operator says it is their
-		// own listing (origin_suffix_owned: lemhosted.app, ADR-0013 Q4). A
+		// own listing (origin_suffix_owned: lemhosted.app). A
 		// listing only puts every label on its own site, and
 		// FramesCrossSite takes the site from a label host and asks the
 		// ICANN section too, so it turns nothing on.
@@ -1229,13 +1226,13 @@ func (c *Config) Validate() error {
 		bad("a turn shared_allowance needs a turn allowance: without one nothing is metered")
 	}
 	if c.TURN.Allowance > 0 && c.TURN.TTL > MaxMeteredTURNTTL {
-		bad("turn ttl %s must be at most %s under an allowance (ADR-0006 Appendix C.1)", c.TURN.TTL, MaxMeteredTURNTTL)
+		bad("turn ttl %s must be at most %s under an allowance", c.TURN.TTL, MaxMeteredTURNTTL)
 	}
 	if c.Sharing.Enabled && c.Plans == nil {
-		bad("sharing.enabled needs a plans block, chosen on purpose: the bundle's LEM_PLANS=free (the hosted service's limits) or LEM_PLANS=unlimited (every limit unlimited); without one every user's sharing is unlimited (ADR-0011 §10.3)")
+		bad("sharing.enabled needs a plans block, chosen on purpose: the bundle's LEM_PLANS=free (the hosted service's limits) or LEM_PLANS=unlimited (every limit unlimited); without one every user's sharing is unlimited")
 	}
 	if c.Sharing.Enabled && c.AbuseContact == "" {
-		bad("sharing.enabled needs abuse_contact (the bundle's LEM_ABUSE_CONTACT): the mailbox every refused report names (ADR-0011 §12.3)")
+		bad("sharing.enabled needs abuse_contact (the bundle's LEM_ABUSE_CONTACT): the mailbox every refused report names")
 	}
 	if c.Plans != nil {
 		if _, ok := c.Plans[PlanFree]; !ok {
@@ -1272,7 +1269,7 @@ func (c *Config) Validate() error {
 			bad("issuer %q: issuer URL %q is not canonical (%q)", iss.Slug, iss.URL, c)
 		} else if gitHubHost(iss.URL) && (iss.Kind != KindGitHub || iss.URL != GitHubIssuer) {
 			// github.com's identity is only ever https://github.com, kind
-			// github, on GitHub's own endpoints (G-02 below): no other host
+			// github, on GitHub's own endpoints (below): no other host
 			// of github.com, path or kind can claim it.
 			bad("issuer %q: an issuer at github.com must be exactly %s, kind %q", iss.Slug, GitHubIssuer, KindGitHub)
 		}
@@ -1299,7 +1296,7 @@ func (c *Config) Validate() error {
 		case KindGitHub:
 			switch {
 			case iss.URL == GitHubIssuer && overrides:
-				// G-02: github.com's identity never comes from other endpoints.
+				// github.com's identity never comes from other endpoints.
 				bad("issuer %q: a github issuer at %s uses GitHub's own endpoints; overrides need another issuer URL",
 					iss.Slug, GitHubIssuer)
 			case iss.URL != GitHubIssuer:

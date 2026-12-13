@@ -116,7 +116,7 @@ func TestGoldenLines(t *testing.T) {
 	}
 }
 
-// SECURE (Appendix C.3): lines that must charge no one: a username holding
+// SECURE: lines that must charge no one: a username holding
 // '>', ',', '=' (coturn keeps any username without a space), an ERROR
 // "wrong username" line carrying a forged allocation, another realm,
 // another level, a line coturn may have truncated, a username that is not
@@ -370,7 +370,7 @@ func TestMeterCounts(t *testing.T) {
 	}
 }
 
-// SECURE (Appendix C.4): a session no "allocation new" mapped, or one
+// SECURE: a session no "allocation new" mapped, or one
 // whose usage line names another username, charges no one: its relayed
 // (peer) bytes are unmapped. After a coturn restart (a banner), an old
 // session ID is forgotten: a session reusing it charges no one.
@@ -403,7 +403,7 @@ func TestMeterUnmapped(t *testing.T) {
 	}
 }
 
-// SECURE (Appendix C.6): the sessions of a user the CP names over are
+// SECURE: the sessions of a user the CP names over are
 // ended with cs, and a new one as soon as it is seen; other users' are
 // not.
 func TestMeterEndsOverUsers(t *testing.T) {
@@ -435,7 +435,7 @@ func TestMeterEndsOverUsers(t *testing.T) {
 	}
 }
 
-// SECURE (Appendix C.6): with no acknowledged report for 60 s every mapped
+// SECURE: with no acknowledged report for 60 s every mapped
 // session is ended, and the status warns; reports sent again once the CP
 // is back count once.
 func TestMeterEndsAllWhenUnacknowledged(t *testing.T) {
@@ -540,7 +540,7 @@ func TestCLICancel(t *testing.T) {
 	}
 }
 
-// SECURE (review relay-allowance-1 B-1): any TCP or TLS client, with no
+// SECURE: any TCP or TLS client, with no
 // account, makes coturn log client-side usage for its unauthenticated
 // session (an empty or chosen username, its bytes counted before any
 // check). That is never unmapped usage, so no stranger can trip the CP's
@@ -563,7 +563,7 @@ func TestMeterUnauthenticatedUsageIsNoTrigger(t *testing.T) {
 }
 
 // The report carries the span it covers, so the CP's clamp is not the
-// arrival spacing (review relay-allowance-1 S-2).
+// arrival spacing.
 func TestMeterReportSpan(t *testing.T) {
 	r := newRig(t)
 	r.write(banner)
@@ -588,7 +588,7 @@ func TestMeterReportSpan(t *testing.T) {
 	}
 }
 
-// SECURE (review relay-allowance-1 S-1): a CLI that refuses the meter's
+// SECURE: a CLI that refuses the meter's
 // password turns the status to warn, even with nothing to end; one that
 // takes it, back to ok.
 func TestMeterCLIFailureWarns(t *testing.T) {
@@ -611,7 +611,7 @@ func TestMeterCLIFailureWarns(t *testing.T) {
 	}
 }
 
-// SECURE (review relay-allowance-1 S-5): with no log file the meter
+// SECURE: with no log file the meter
 // reports nothing and says so in its status.
 func TestMeterMissingLogWarns(t *testing.T) {
 	r := newRig(t)
@@ -631,8 +631,7 @@ func TestMeterMissingLogWarns(t *testing.T) {
 }
 
 // Rotation without a restart: a line coturn writes to the old file after
-// the rename, even after the new file exists, is counted (review
-// relay-allowance-1 S-4).
+// the rename, even after the new file exists, is counted.
 func TestMeterRotationLateLine(t *testing.T) {
 	r := newRig(t)
 	r.write(banner, alloc("001000000000000001", alice), use("001000000000000001", u(alice), 0, 1))
@@ -674,7 +673,7 @@ func TestKeyMain(t *testing.T) {
 	}
 }
 
-// SECURE (review relay-allowance-2 S-8): coturn counts a datagram that
+// SECURE: coturn counts a datagram that
 // reaches a relay port before it checks the permission, so a stranger
 // spraying UDP at the relay ports makes peer-side received bytes on any
 // allocation. They are charged to no one: not to the user holding the
@@ -693,7 +692,7 @@ func TestMeterPeerSprayNotCharged(t *testing.T) {
 	}
 }
 
-// SECURE (review relay-allowance-2 B-4): after a control-plane outage of
+// SECURE: after a control-plane outage of
 // 12 minutes, longer than the span a report may claim, the meter catches
 // up and is acknowledged again: the catch-up report claims MaxSpan, which
 // the CP takes, rather than a span it would refuse for ever.
@@ -735,7 +734,7 @@ func TestMeterLongOutageRecovers(t *testing.T) {
 
 // A report the CP refuses as malformed (400) is dropped, not re-sent for
 // ever behind every later one: the next report is acknowledged, and the
-// status warns that usage was lost (review relay-allowance-2 B-4).
+// status warns that usage was lost.
 func TestMeterDropsRefusedReport(t *testing.T) {
 	r := newRig(t)
 	r.write(banner, alloc("001000000000000001", alice), use("001000000000000001", u(alice), 1, 1))
@@ -762,10 +761,10 @@ func perm(session, addr string) string {
 	return info(fmt.Sprintf("peer %s lifetime updated: 300 (session %s)", addr, session))
 }
 
-// A relayed transfer of 1 MB charges 1 MB, once, in each topology (owner,
-// 2026-11-30: the allowance measures the user's own data, each delivered
-// byte once). The client side's figures carry coturn's framing on top of
-// the payload in real logs; the peer side's are payload only.
+// A relayed transfer of 1 MB charges 1 MB, once, in each topology (the
+// allowance measures the user's own data, each delivered byte once). The
+// client side's figures carry coturn's framing on top of the payload in real
+// logs; the peer side's are payload only.
 func TestMeterChargesEachByteOnce(t *testing.T) {
 	const mb = 1_000_000
 	for _, tc := range []struct {
@@ -827,7 +826,7 @@ func TestMeterInternalOnlyWhenEveryPeerIs(t *testing.T) {
 	}
 }
 
-// SECURE (review relay-allowance-4 N-a): the meter takes coturn's relay
+// SECURE: the meter takes coturn's relay
 // addresses only from the file coturn's entrypoint writes. Without it, no
 // session is internal: a byte between two allocations here is charged
 // twice, never not at all.

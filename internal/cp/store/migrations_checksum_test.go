@@ -37,18 +37,18 @@ var shippedChecksums = map[int]string{
 	10: "ac270d803d0ab3f1d6e668c6ba8cd91fdc0d9a82424655b0e0469b6a14d1b360",
 	11: "bf7d16ebb393dd2c8b35bd2bc8103dc40c7871ecba84d575c03222d91059e182",
 	12: "625fbc8e54fb8ed74a0dff49a26fd2d7bf74f7355c4aae0d6e72c2c24b9ca6cf", // v0.1.4: pinned from the PR that adds it
-	13: "53258596c19f0ba508791697ddb3dda9954a03567f86d7dd24ce1e8f73328ac7", // ADR-0011 §20 step 1: pinned from the PR that adds it
-	14: "0e6404cffe215e06410750a4d77292e92b954a47905cc1df04e691c91cbf7519", // ADR-0010 phase 1, shares: pinned from the PR that adds it
-	15: "5cf2c97c623ba9aa27fecaeff03cee9f62c2501c1d3cd8ffb573debd13f8bfec", // ADR-0010 §18, shares.invite_sid and owner_notice_at: pinned from the PR that adds it
-	16: "304bb956ebb71e8c9dd256cb0e1e2aa3041cca502bc9b3b2fafa50a8abd194fc", // ADR-0013 §10.3, shares rebuilt for apps and held: pinned from the PR that adds it
-	17: "8088f9d0982198e5b76f42bfde2b48dc161d0f4ef184811dd2751362ff5a0e7a", // ADR-0014 §5.1, tab sessions and their keys: pinned from the PR that adds it
-	18: "9b31ef892fc6f842227fcbf369e3faf55997df84ea8640f1776bef8f46c7ae9d", // ADR-0015 §8.4, an own and a shared relay pool per user: pinned from the PR that adds it
+	13: "53258596c19f0ba508791697ddb3dda9954a03567f86d7dd24ce1e8f73328ac7", // entitlements and abuse reports: pinned from the PR that adds it
+	14: "0e6404cffe215e06410750a4d77292e92b954a47905cc1df04e691c91cbf7519", // shares: pinned from the PR that adds it
+	15: "5cf2c97c623ba9aa27fecaeff03cee9f62c2501c1d3cd8ffb573debd13f8bfec", // shares.invite_sid and owner_notice_at: pinned from the PR that adds it
+	16: "304bb956ebb71e8c9dd256cb0e1e2aa3041cca502bc9b3b2fafa50a8abd194fc", // shares rebuilt for apps and held: pinned from the PR that adds it
+	17: "8088f9d0982198e5b76f42bfde2b48dc161d0f4ef184811dd2751362ff5a0e7a", // tab sessions and their keys: pinned from the PR that adds it
+	18: "9b31ef892fc6f842227fcbf369e3faf55997df84ea8640f1776bef8f46c7ae9d", // an own and a shared relay pool per user: pinned from the PR that adds it
 }
 
 // Every shipped migration still hashes to the checksum deployed databases
 // recorded. An edit to a shipped step, even to a word in an SQL comment,
 // makes Open refuse every existing database (ErrSchemaHistory): the control
-// plane crash-loops on deploy. PR #167's rename did exactly that to step 10.
+// plane crash-loops on deploy. A rename did exactly that to step 10 once.
 func TestMigrationChecksumsPinned(t *testing.T) {
 	byVersion := make(map[int]migration, len(migrations))
 	for _, m := range migrations {

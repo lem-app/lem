@@ -14,7 +14,7 @@
 // Public License for more details.
 
 // Package admin is `lem-control admin`: the operator's commands on the
-// control-plane host (ADR-0006 §7.2, §9.1, R-2). They read the same
+// control-plane host. They read the same
 // configuration as the server (LEM_CONFIG) and act on its database file
 // directly, beside the running server (`docker compose exec control
 // lem-control admin …`) or with it stopped (a restore). There is no network
@@ -33,9 +33,9 @@
 //	new-permit-key                        replace the permit-signing key file (restore)
 //	check                                 the database's integrity check (restore, drill)
 //	entitle <user-id> [<key>=<value> --note <why> | <key>=default | plan=<plan>]
-//	                                      show a user's limits, or change one (ADR-0011 §10.3)
-//	reports [--since <when>] [--limit <n>]  the abuse reports (ADR-0010 §9)
-//	hold-report <report-id> on|off        the operator's legal hold on a report (ADR-0011 §12.5)
+//	                                      show a user's limits, or change one
+//	reports [--since <when>] [--limit <n>]  the abuse reports
+//	hold-report <report-id> on|off        the operator's legal hold on a report
 //
 // <provider> is an issuer's slug in the configuration.
 package admin
@@ -99,7 +99,7 @@ var Usage = `usage: lem-control admin <command>
 (u_…), as list shows it. The keys: ` + entitlements.KeyNames() + `.
 `
 
-// MaxEpochRaise bounds raise-epochs --by: ADR-0006 §9.1 uses 1000.
+// MaxEpochRaise bounds raise-epochs --by; a restore raises by 1000.
 const MaxEpochRaise = 1_000_000
 
 // Exit codes.
@@ -259,7 +259,7 @@ func (c *run) allow(ctx context.Context, args []string) error {
 		return err
 	}
 	if id.email != "" && !id.iss.EmailVerifiedTrusted {
-		// ADR-0007 §3.1: an email entry matches only at an issuer whose
+		// An email entry matches only at an issuer whose
 		// verified-email claim is the provider's own word.
 		return usagef("provider %s is not marked email_verified_trusted, so an email cannot admit anyone there; "+
 			"use: allow %s %s <subject>, with the subject a refused sign-in logged", id.iss.Slug, id.iss.Slug, id.iss.URL)
@@ -395,10 +395,10 @@ func (c *run) raiseEpochs(ctx context.Context, args []string) error {
 	}
 	// Another process cannot reach the running server's live side: a
 	// connected engine keeps the epoch it was given at authentication until
-	// it next connects (review signup-allowlist-1, S1).
+	// it next connects.
 	fmt.Fprintf(c.out, "raised the policy epoch of %d machines by %d. A running control plane does not tell "+
 		"connected engines: each takes the new epoch at its next connect, and connections open now keep "+
-		"running. This is a restore step, meant to run with the server stopped (ADR-0006 §9.1)\n", n, by)
+		"running. This is a restore step, meant to run with the server stopped\n", n, by)
 	return nil
 }
 
@@ -426,7 +426,7 @@ func (c *run) revokeMachine(ctx context.Context, args []string) error {
 	}
 	// Another process cannot reach the running server's live side: its
 	// lease check ends the machine's connections (within about 2 minutes),
-	// and its control channel is refused at the next connect (ADR-0006 §9.1
+	// and its control channel is refused at the next connect (a restore
 	// runs this with the server stopped; on a live one, the dashboard's
 	// Remove acts at once).
 	fmt.Fprintf(c.out, "removed machine %s (%s); its key is refused from now on. A running control plane "+
@@ -434,14 +434,13 @@ func (c *run) revokeMachine(ctx context.Context, args []string) error {
 	return nil
 }
 
-// newPermitKey replaces the permit-signing key file with a fresh key
-// (ADR-0006 §9.1 step 2): written beside the old one, mode 0600, then
-// renamed over it, so a crash leaves one whole file and the old key is not
-// kept. The running server keeps the key it loaded; the next start
-// activates the new one, which withdraws the old key and raises every
-// machine's epoch by 1 (ADR-0002 notes L21). A missing file is written too:
-// once the database has recorded a key, the server refuses to start without
-// one rather than generate it (L20).
+// newPermitKey replaces the permit-signing key file with a fresh key: written
+// beside the old one, mode 0600, then renamed over it, so a crash leaves one
+// whole file and the old key is not kept. The running server keeps the key it
+// loaded; the next start activates the new one, which withdraws the old key
+// and raises every machine's epoch by 1. A missing file is written too: once
+// the database has recorded a key, the server refuses to start without one
+// rather than generate it.
 func (c *run) newPermitKey(_ context.Context, _ []string) error {
 	path := c.cfg.PermitKeyFile
 	tmp := path + ".new"
@@ -466,7 +465,7 @@ func (c *run) newPermitKey(_ context.Context, _ []string) error {
 	}
 	fmt.Fprintf(c.out, "wrote a new permit-signing key to %s (kid %s). The next start of the control plane "+
 		"withdraws the previous key and raises every machine's epoch by 1, which ends every connection: "+
-		"a restore step, meant to run with the server stopped (ADR-0006 §9.1)\n", path, kid)
+		"a restore step, meant to run with the server stopped\n", path, kid)
 	return nil
 }
 
@@ -491,7 +490,7 @@ func kidOfFile(path string) (string, error) {
 	return signing.KIDOf(priv.Public().(ed25519.PublicKey)), nil
 }
 
-// check runs SQLite's integrity check on the database (ADR-0006 §9.1, the
+// check runs SQLite's integrity check on the database (the restore
 // drill's step 2) and fails unless it answers exactly "ok".
 func (c *run) check(ctx context.Context, _ []string) error {
 	rows, err := c.db.SQL().QueryContext(ctx, `PRAGMA integrity_check`)

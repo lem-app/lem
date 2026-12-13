@@ -22,8 +22,8 @@ import (
 	"testing"
 )
 
-// The TURN instance's coturn entrypoint and total-quota (PR #250 review
-// S3-4). With two relay handles per person (ADR-0015 §8.4) one person
+// The TURN instance's coturn entrypoint and total-quota. With two relay
+// handles per person one person
 // holds up to 2 x user-quota = 32 allocations, so total-quota should be at
 // least 96 for one person never to deny the rest. A self-hosted
 // configuration from before, at 48-95, still starts (the quota is the

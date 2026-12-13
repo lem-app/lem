@@ -22,8 +22,8 @@ import (
 	"time"
 )
 
-// The relay allowance's tables (ADR-0006 Appendix C, migration 7; the pools,
-// ADR-0015 §8.4, migration 18). A pool is "own" or "shared"
+// The relay allowance's tables (migration 7; the pools, migration 18). A
+// pool is "own" or "shared"
 // (internal/cp/turn.Pool): each user has a handle, and a month's usage, in
 // each.
 
@@ -91,8 +91,7 @@ type RelayApplied struct {
 // handle's bytes go to its user's pool, at most rate × the longest of the
 // time since the previous counted report, the span the report covers, and
 // minElapsed, per user and pool (rate is what one handle's user-quota can
-// carry, and each pool has its own handle); the rest is refused (ADR-0006
-// Appendix C.5). Who is over their allowance is the caller's to say, from
+// carry, and each pool has its own handle); the rest is refused. Who is over their allowance is the caller's to say, from
 // RelayHandleUsage and each user's entitlements.
 func (d *DB) ApplyRelayReport(ctx context.Context, rep RelayReport, now time.Time, rate int64,
 	minElapsed time.Duration) (RelayApplied, error) {

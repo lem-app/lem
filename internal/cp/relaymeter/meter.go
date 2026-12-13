@@ -13,8 +13,8 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Package relaymeter is the relay meter, `lem-control relay-meter`
-// (ADR-0006 Appendix C.2-C.6): beside coturn, in its network namespace, it
+// Package relaymeter is the relay meter, `lem-control relay-meter`:
+// beside coturn, in its network namespace, it
 // reads coturn's log file, maps each session to the relay handle its
 // "allocation new" line names, adds every usage line of a mapped session
 // to that handle, and reports the totals to the control plane every
@@ -56,18 +56,17 @@ type Config struct {
 	Realm      string // coturn's realm
 	// Key is K_m, the report key (turn.MeterKey of the TURN secret, made
 	// on the operator's workstation): the meter never holds the secret,
-	// which would let it mint relay credentials (review relay-allowance-1
-	// N-1).
+	// which would let it mint relay credentials.
 	Key     []byte
 	CLIAddr string // coturn's CLI, 127.0.0.1:5766
-	// CLIPassword is coturn's cli-password (its own secret file, ADR-0006
-	// §6, which only coturn and the meter read).
+	// CLIPassword is coturn's cli-password (its own secret file, which
+	// only coturn and the meter read).
 	CLIPassword string
 	// RelayIPsFile names the file coturn's entrypoint writes at every
 	// start with the relay-ip and external-ip it gave coturn, one address
 	// a line: a peer there is another allocation on this server. The meter
 	// takes coturn's own word rather than a flag of its own, so the two can
-	// never disagree (review relay-allowance-4 N-a): an address coturn does
+	// never disagree: an address coturn does
 	// not have would let traffic from it go uncharged. Missing or empty: no
 	// peer is internal, and a byte between two allocations here is charged
 	// twice (over, never under). Re-read at every step.
@@ -297,7 +296,7 @@ func (m *Meter) read() error {
 				m.peers[l.Session] = peersExternal
 			}
 		case Usage:
-			// Each delivered byte is charged once (owner, 2026-11-30):
+			// Each delivered byte is charged once:
 			//   - the peer side's sent bytes (sb): what coturn relays out to
 			//     a permitted peer for the client, payload only (ns_turn_
 			//     server.c:3375, :4660). A byte leaving through the relay.
@@ -310,7 +309,7 @@ func (m *Meter) read() error {
 			// Never the peer side's received bytes: coturn counts a datagram
 			// at the relay port before it checks the permission (:5546
 			// before :5560), so strangers' UDP would bill whoever holds the
-			// port (review relay-allowance-2 S-8). Never the client side's
+			// port. Never the client side's
 			// received bytes: what the client sends to a peer is charged
 			// as the peer side's sb, and what it sends to coturn itself
 			// (requests) relays nothing.
@@ -325,12 +324,11 @@ func (m *Meter) read() error {
 				// Bytes relayed to peers for a session the meter cannot
 				// attribute: only an authenticated allocation, and its
 				// client, make them, so a meter blind to allocations shows
-				// here (Appendix C.7's unmapped), and no stranger can.
+				// here as unmapped, and no stranger can.
 				m.unmapped += n
 			default:
 				// Client bytes of an unmapped session: any TCP or TLS
-				// client makes them without an account. Never a trigger
-				// (review relay-allowance-1 B-1).
+				// client makes them without an account. Never a trigger.
 			}
 		case Closed:
 			if u, ok := m.sessions[l.Session]; ok && u == l.Username {
@@ -354,16 +352,14 @@ func (m *Meter) cut(ino uint64, off int64) error {
 	now := m.cfg.Now()
 	// The span the report covers: since the previous cut, or since this
 	// process started. The CP clamps a user's bytes to R × this span, so a
-	// report cut after a CP outage is not clamped to the arrival spacing
-	// (review relay-allowance-1 S-2).
+	// report cut after a CP outage is not clamped to the arrival spacing.
 	from := m.lastCut
 	if from.Before(m.started) {
 		from = m.started
 	}
-	// At most MaxSpan, which the CP refuses past: after a longer outage
-	// the catch-up report would otherwise be refused, and re-sent, for good
-	// (review relay-allowance-2 B-4). Past StaleAfter of an outage the
-	// meter has ended every session anyway.
+	// At most MaxSpan, which the CP refuses past: after a longer outage the
+	// catch-up report would otherwise be refused, and re-sent, for good. Past
+	// StaleAfter of an outage the meter has ended every session anyway.
 	span := min(now.Sub(from), relay.MaxSpan).Milliseconds()
 	m.lastCut = now
 	m.seq++
@@ -486,7 +482,7 @@ func (r *refusal) permanent() bool {
 }
 
 // enforce ends the sessions of over users, and every mapped session once
-// reports have gone unacknowledged for StaleAfter (Appendix C.6). A
+// reports have gone unacknowledged for StaleAfter. A
 // session is sent cs again if it is still mapped 5 s later.
 func (m *Meter) enforce() {
 	now := m.cfg.Now()
@@ -524,8 +520,7 @@ func (m *Meter) enforce() {
 
 // probeCLI logs in to coturn's CLI once an interval when nothing was
 // ended meanwhile: a CLI that refuses the password, or is not listening,
-// would otherwise leave enforcement broken with every report acknowledged
-// (review relay-allowance-1 S-1).
+// would otherwise leave enforcement broken with every report acknowledged.
 func (m *Meter) probeCLI() {
 	now := m.cfg.Now()
 	if now.Sub(m.cliCheck) < m.cfg.Interval {

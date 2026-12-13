@@ -283,14 +283,14 @@ func (m *Machine) Discovery() *Machine {
 }
 
 // AppSharing makes m an engine that speaks sharing apps' control version
-// (4, ADR-0013 §10.1), and so every version before it.
+// (4), and so every version before it.
 func (m *Machine) AppSharing() *Machine {
 	m.Proto = []int{wire.Version, wire.VersionSharing, wire.VersionDiscovery, wire.VersionAppSharing}
 	return m
 }
 
 // Restart makes m an engine that speaks the ICE restart's control version
-// (5, ADR-0017), and so every version before it.
+// (5), and so every version before it.
 func (m *Machine) Restart() *Machine {
 	m.Proto = []int{wire.Version, wire.VersionSharing, wire.VersionDiscovery, wire.VersionAppSharing, wire.VersionRestart}
 	return m

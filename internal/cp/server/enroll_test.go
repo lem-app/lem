@@ -119,7 +119,7 @@ func TestEnrollmentHappyPath(t *testing.T) {
 	}
 }
 
-// Both phishing directions (§6, review B1).
+// Both phishing directions.
 func TestPhishingDirections(t *testing.T) {
 	t.Run("stolen user_code approved into the thief's tenant", func(t *testing.T) {
 		h := cptest.New(t)
@@ -192,9 +192,9 @@ func mustKey(t *testing.T) ed25519.PublicKey {
 	return pub
 }
 
-// N-06: the CP reports the approver so that --expect-issuer and
+// The CP reports the approver so that --expect-issuer and
 // --expect-account bind both the issuer and a verified email.
-func TestN06ExpectationIssuerBinding(t *testing.T) {
+func TestExpectationIssuerBinding(t *testing.T) {
 	approveAs := func(t *testing.T, issuer, sub string) wire.EnrollmentExchangeResponse {
 		h := cptest.New(t)
 		b, tenant, _ := signedIn(t, h, issuer, sub)
@@ -244,9 +244,9 @@ func TestN06ExpectationIssuerBinding(t *testing.T) {
 	})
 }
 
-// N-08 and "key swap after start": M_confirm must be signed by the key
+// "Key swap after start": M_confirm must be signed by the key
 // bound at start, over the tenant and approver the CP recorded.
-func TestN08ConfirmBinding(t *testing.T) {
+func TestConfirmBinding(t *testing.T) {
 	type tc struct {
 		sign func(t *testing.T, a *cptest.Engine, s wire.EnrollmentStartResponse, tenant, user string) string
 	}
@@ -301,8 +301,8 @@ func TestN08ConfirmBinding(t *testing.T) {
 	}
 }
 
-// N-10 and the replayed, expired and consumed codes.
-func TestN10EnrollmentHygiene(t *testing.T) {
+// Recorded keys, and the replayed, expired and consumed codes.
+func TestEnrollmentHygiene(t *testing.T) {
 	t.Run("key ever recorded: active, replaced, revoked → 409", func(t *testing.T) {
 		h := cptest.New(t)
 		b, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
@@ -405,7 +405,7 @@ func TestN10EnrollmentHygiene(t *testing.T) {
 			t.Fatalf("lock not audited: %+v", evs)
 		}
 		// The same user in a new session is still locked (the count is per
-		// user, R1); another user is not; the window ends.
+		// user); another user is not; the window ends.
 		again, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
 		if resp := again.Do(http.MethodPost, "/v1/enrollments/lookup", map[string]string{"user_code": s.UserCode}); resp.Status != http.StatusTooManyRequests {
 			t.Fatalf("same user, new session: %d", resp.Status)

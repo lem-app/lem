@@ -14,15 +14,15 @@
 // Public License for more details.
 
 // Package authz is the control plane's one authorisation decision,
-// authorize(user, action, resource) of ADR-0002 §4. Every handler that
+// authorize(user, action, resource). Every handler that
 // touches a tenant or a machine calls it, and it loads the resource itself,
 // so "does not exist" and "not yours" are the same ErrNotFound and the
-// handlers answer both with the same 404 (N-25).
+// handlers answer both with the same 404.
 //
 // The owner rule: an active user may act on a resource only if it holds
 // the owner role in the resource's tenant. Unknown actions, and actions
-// that do not apply to the resource's kind, are refused. Sharing (ADR-0010
-// §6.4) adds one decision beside it, Grantee: a connection to one
+// that do not apply to the resource's kind, are refused. Sharing adds one
+// decision beside it, Grantee: a connection to one
 // terminal under an active share. Every machine-level action stays the
 // owner's.
 package authz
@@ -46,14 +46,14 @@ const (
 	TenantRead     Action = "tenant.read"
 	TenantEnroll   Action = "tenant.enroll_machine" // approve an enrollment into the tenant
 	MachineRead    Action = "machine.read"
-	MachineReplace Action = "machine.replace" // approve a re-enrollment that replaces it (§11)
+	MachineReplace Action = "machine.replace" // approve a re-enrollment that replaces it
 	MachineConnect Action = "machine.connect"
 	MachineOperate Action = "machine.operate"
 	MachineRemove  Action = "machine.remove"
 	MachineRename  Action = "machine.rename" // its alias, the control plane's own (not the engine's)
-	MachineShare   Action = "machine.share"  // invite someone to one of its terminals, confirm, stop sharing (ADR-0010)
+	MachineShare   Action = "machine.share"  // invite someone to one of its terminals, confirm, stop sharing
 	// ShareConnect is a grantee's connection to a terminal shared with
-	// them (ADR-0010 §6.4). Only Grantee decides it; Owner refuses it.
+	// them. Only Grantee decides it; Owner refuses it.
 	ShareConnect Action = "share.connect"
 )
 
@@ -152,7 +152,7 @@ func (o Owner) Authorize(ctx context.Context, p auth.Principal, action Action, r
 	}
 	// The same lookups run whether the resource is missing, someone
 	// else's or the user's own, so unknown and forbidden are one timing
-	// class as well as one response (N-25): a miss carries on with an id
+	// class as well as one response: a miss carries on with an id
 	// that matches nothing.
 	var t Target
 	denied := false
@@ -199,15 +199,14 @@ type GranteeStore interface {
 	UserByID(ctx context.Context, id string) (store.User, error)
 }
 
-// Grantee is the sharing decision (ADR-0010 §6.4, ASVS 8.2.2, 8.3.3): the
-// principal may connect to resourceID on machineID under shareID only if
-// the share is active and unexpired at now, the principal is its grantee
-// (and not its owner), the machine and resource are the share's, the
-// machine is active and still in the owner's tenant, and the owner is
-// active and still holds the owner role there. The decision is made on
-// the grantee's own share, never on "the owner's machine is live". Any
-// failure is ErrNotFound, after the same lookups as an allowed decision
-// (N-25). The engine's own check (ADR-0010 §6.3) still follows.
+// Grantee is the sharing decision (ASVS 8.2.2, 8.3.3): the principal may
+// connect to resourceID on machineID under shareID only if the share is
+// active and unexpired at now, the principal is its grantee (and not its
+// owner), the machine and resource are the share's, the machine is active and
+// still in the owner's tenant, and the owner is active and still holds the
+// owner role there. The decision is made on the grantee's own share, never on
+// "the owner's machine is live". Any failure is ErrNotFound, after the same
+// lookups as an allowed decision. The engine's own check still follows.
 type Grantee struct{ DB GranteeStore }
 
 // Authorize returns a ShareConnect target whose Tenant and Machine are the

@@ -27,7 +27,7 @@ import (
 // GitHub's code exchange, API calls and token revocation) goes through one
 // client with a deadline and a cap on what it reads, so a stalled or
 // flooding provider holds a callback for at most ProviderTimeout and
-// MaxProviderBody bytes (review sign-in-1, S3).
+// MaxProviderBody bytes.
 const (
 	ProviderTimeout = 15 * time.Second
 	MaxProviderBody = 1 << 20

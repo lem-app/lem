@@ -26,7 +26,7 @@ import (
 	"time"
 )
 
-// The meter's report (ADR-0006 Appendix C.5), POST /v1/relay/report. It is
+// The meter's report, POST /v1/relay/report. It is
 // not a browser message, so it is not in the wire catalogue: the meter and
 // the CP are one binary, and this file is the contract between them.
 //
@@ -58,7 +58,7 @@ type Report struct {
 	// SpanMS is the time the report covers, in milliseconds: since the
 	// meter's previous report (or its start). The CP clamps each user's
 	// bytes to R × max(this, the time since the previous report arrived,
-	// F), capped at MaxSpan (review relay-allowance-1 S-2).
+	// F), capped at MaxSpan.
 	SpanMS int64 `json:"span_ms"`
 	// Allocs is how many allocations coturn made in the interval
 	// ("allocation new" lines).
@@ -82,8 +82,8 @@ type Answer struct {
 	// Over lists the handles of every user at or over the allowance this
 	// month: the meter ends their sessions and every new one it sees.
 	Over []string `json:"over"`
-	// FailClosed, when set, is why the CP refuses relay to everyone now
-	// (Appendix C.7): the meter raises the TURN host's warning.
+	// FailClosed, when set, is why the CP refuses relay to everyone now;
+	// the meter raises the TURN host's warning.
 	FailClosed string `json:"fail_closed,omitempty"`
 	// Alert, when set, is a warning for the operator that refuses no one
 	// (the mint trigger): the meter raises the TURN host's warning.

@@ -372,7 +372,7 @@ func TestNetworkTableBounded(t *testing.T) {
 	}
 }
 
-// SECURE: every refusal names the abuse contact (ADR-0011 §12.3), so a
+// SECURE: every refusal names the abuse contact, so a
 // reporter turned away by a limit learns where to write instead: a report
 // that is not one, a grant that does not exist, a limit. errors.Is still
 // sees the reason. With no contact configured, the refusal says so.

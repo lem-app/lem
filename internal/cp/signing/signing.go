@@ -14,8 +14,8 @@
 // Public License for more details.
 
 // Package signing is the control plane's permit-signing key and its trust
-// anchor set (ADR-0002 §8, §11). The private key lives in a file outside
-// the database (§3, Q5), PKCS#8 PEM, mode 0600, owned by the process user,
+// anchor set. The private key lives in a file outside
+// the database, PKCS#8 PEM, mode 0600, owned by the process user,
 // checked on every load. The database records each key's kid and public
 // key, so a key that was withdrawn can never sign again.
 //
@@ -23,9 +23,9 @@
 // SignOperationPermit); this package adds the key custody, the kid, the
 // issuer and the anchor set the control channel sends in auth.ok.
 //
-// There is no rotation (YAGNI, ADR-0002 §2.3 and §14). Replacing the file
-// with another key withdraws the old one at the next start, which raises
-// every machine's epoch, exactly as §11 describes withdrawal.
+// There is no rotation (YAGNI). Replacing the file with another key
+// withdraws the old one at the next start, which raises every machine's
+// epoch.
 package signing
 
 import (
@@ -63,7 +63,7 @@ type Service interface {
 	// authz.MachineConnect decision (issue.go).
 	IssueConnection(ctx context.Context, p auth.Principal, t authz.Target, req ConnectionRequest, now time.Time) (Issued, error)
 	// IssueGuestConnection mints a guest permit for an allowed
-	// authz.ShareConnect decision (ADR-0010 §6.2).
+	// authz.ShareConnect decision.
 	IssueGuestConnection(ctx context.Context, p auth.Principal, t authz.Target, req ConnectionRequest, now time.Time) (Issued, error)
 	// IssueOperation mints an operation permit for an allowed
 	// authz.MachineOperate decision.
@@ -75,7 +75,7 @@ type KeyStore interface {
 	SigningKeys(ctx context.Context) ([]store.SigningKey, error)
 	ActivateSigningKey(ctx context.Context, kid string, pub []byte, now time.Time) ([]string, error)
 	// LiveSessionBySID lets issuance confirm, at issue time, that the
-	// principal's session is still live (review 2, I4).
+	// principal's session is still live.
 	LiveSessionBySID(ctx context.Context, sid string, now time.Time) (store.Session, error)
 }
 

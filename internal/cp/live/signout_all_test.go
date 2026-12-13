@@ -24,11 +24,11 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// S-01 (ADR-0007 §3.4): sign out everywhere, from another session of the
+// Sign out everywhere, from another session of the
 // user, revokes every session of the user and ends their connections
 // within 5 s: the permit is revoked on the host and the other browser's
 // signaling closes with 4001. Another user's connection is untouched.
-func TestS01SignOutEverywhere(t *testing.T) {
+func TestSignOutEverywhere(t *testing.T) {
 	w := setup(t)
 	sig := w.b.Signal()
 	cr := establish(t, w, sig)

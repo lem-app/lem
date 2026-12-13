@@ -69,8 +69,8 @@ func TestClosedSocketRevokesItsHandshakes(t *testing.T) {
 	}
 }
 
-// An established connection whose socket closes is an orphan (ADR-0017
-// R10), kept for a restart: its permit is not revoked.
+// An established connection whose socket closes is an orphan, kept for a
+// restart: its permit is not revoked.
 func TestClosedSocketKeepsItsEstablishedAsOrphans(t *testing.T) {
 	w := restartSetup(t, noLeaseRounds)
 	sig := w.alice.Signal()

@@ -31,9 +31,9 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// Sharing apps between Lem users (ADR-0013), the control plane's side,
-// against a fake engine: the version gate (§3 F1, §10.1), the deployment's
-// gate (§7.1), Can use, held and Continue sharing (§5.2), and the app's
+// Sharing apps between Lem users, the control plane's side, against a fake
+// engine: the version gate, the deployment's gate, Can use, held and
+// Continue sharing, and the app's
 // lifecycle on the machine.
 
 const (
@@ -227,7 +227,7 @@ func TestAppSharingNegotiatesV4(t *testing.T) {
 	}
 }
 
-// SECURE (ADR-0013 §3 F1): the share.grant the CP builds for an app, a
+// SECURE: the share.grant the CP builds for an app, a
 // grant or a repin, cannot be encoded for a session below 4, whatever the
 // routes checked before; a terminal's still can from 2. Without the gate
 // (encodeGrant not checking the version) an engine at 2 or 3, which
@@ -292,7 +292,7 @@ func TestAppShareCreate(t *testing.T) {
 
 // ---- the deployment's gate ----------------------------------------------------------
 
-// SECURE (ADR-0013 §7.1): where apps cannot be shared (resource frames
+// SECURE: where apps cannot be shared (resource frames
 // same-site with the dashboard), every app route is the uniform not_found
 // of a share or app that does not exist: inviting, confirming, Continue
 // sharing, a guest connection, even to an active share; an email
@@ -351,7 +351,7 @@ func TestAppsOffIsNotFound(t *testing.T) {
 
 // ---- the version gate on the routes ------------------------------------------------
 
-// SECURE (ADR-0013 §3 F1): on an engine at 3, confirming an app share is
+// SECURE: on an engine at 3, confirming an app share is
 // engine_outdated and nothing reaches the engine (the share stays
 // accepted); an email acceptance gives nothing, and the share waits for
 // the owner; Continue sharing is engine_outdated; a guest connection to an

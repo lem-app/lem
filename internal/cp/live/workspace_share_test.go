@@ -26,7 +26,7 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// SECURE (ADR-0015 §4.2, WB-08): a workspace pane is no grant. Carol
+// SECURE: a workspace pane is no grant. Carol
 // stores a version-2 pane naming a real, active share of Alice's terminal
 // that is Bob's (a share ID leaks through links and screenshots): the CP
 // stores it, format-checked only, and her connection with it is the same

@@ -29,9 +29,9 @@ import (
 // connections and revokes their grants on the engines.
 
 // EndSharesOfDisabledOwners ends every pending and active share whose
-// owner is not active, as owner_disabled (ADR-0010 §8.4, §6.5: the
-// owner's grants are revoked on the engines; every end is final, so
-// enabling the owner again restores none).
+// owner is not active, as owner_disabled (the owner's grants are revoked
+// on the engines; every end is final, so enabling the owner again
+// restores none).
 func (d *DB) EndSharesOfDisabledOwners(ctx context.Context, now time.Time) ([]Share, error) {
 	return d.applyAll(ctx, now, From{}, func(s Share) (change, bool) {
 		c, err := endChange(s, EndOwnerDisabled)

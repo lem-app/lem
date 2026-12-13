@@ -24,7 +24,7 @@ import (
 	"strings"
 )
 
-// ui serves the admin build (web/dashboard's dist-admin, ADR-0012 §4):
+// ui serves the admin build (web/dashboard's dist-admin):
 // files under /admin/, and admin.html for any path without an extension
 // (the pages' routes). The build is its own directory, so the public
 // dashboard handler can never serve it.

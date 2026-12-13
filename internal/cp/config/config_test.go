@@ -132,7 +132,7 @@ func TestExampleConfiguration(t *testing.T) {
 	}
 }
 
-// G-02 (ADR-0007 §4): a github issuer at https://github.com with endpoint
+// A github issuer at https://github.com with endpoint
 // overrides is refused at startup, so no configuration can send
 // github.com's identity elsewhere; overrides go with another issuer URL
 // only, and then all three are needed.
@@ -159,7 +159,7 @@ func TestGitHubEndpointOverrides(t *testing.T) {
 			}
 		})
 	}
-	// S1: no spelling of github.com, nor any host below it, nor another kind
+	// No spelling of github.com, nor any host below it, nor another kind
 	// there, can claim github.com's identity with other endpoints.
 	for _, variant := range []string{"https://github.com/", "https://GitHub.com", "https://github.com:443",
 		"https://www.github.com", "https://github.com.", "https://api.github.com", "https://GITHUB.COM:443/",
@@ -210,7 +210,7 @@ func TestGitHubEndpointOverrides(t *testing.T) {
 	}
 }
 
-// R-2 (ADR-0006 §7.2): signup is required and has no default, so a
+// Signup is required and has no default, so a
 // configuration that does not say "allowlist" or "open" never starts a
 // control plane that admits anyone by accident.
 func TestSignUpIsRequired(t *testing.T) {
@@ -390,7 +390,7 @@ func TestSTUNOnly(t *testing.T) {
 	}
 }
 
-// The admin dashboard (ADR-0012): off without an admin section; a socket
+// The admin dashboard: off without an admin section; a socket
 // path only (no TCP form exists), absolute, short enough for sun_path.
 func TestAdminSection(t *testing.T) {
 	c, err := withFile(nil, goodFile)
@@ -428,9 +428,9 @@ func TestAdminSection(t *testing.T) {
 	}
 }
 
-// Sharing (ADR-0010) is off unless sharing.enabled or LEM_SHARING_ENABLED
+// Sharing is off unless sharing.enabled or LEM_SHARING_ENABLED
 // turns it on. SECURE: it refuses to start without a plans block (with
-// none, every user's sharing would be unlimited, ADR-0011 §10.3), naming
+// none, every user's sharing would be unlimited), naming
 // the bundle's two choices, and without an abuse mailbox for refused
 // reports to name.
 func TestSharing(t *testing.T) {
@@ -474,7 +474,7 @@ func TestSharing(t *testing.T) {
 	}
 }
 
-// Own tabs (ADR-0014) are off unless own_tabs.enabled or LEM_OWN_TABS
+// Own tabs are off unless own_tabs.enabled or LEM_OWN_TABS
 // turns them on; the two must agree, as every setting's.
 func TestOwnTabsSwitch(t *testing.T) {
 	c, err := withFile(nil, goodFile)
@@ -509,7 +509,7 @@ func TestOwnTabsSwitch(t *testing.T) {
 	}
 }
 
-// LEM_PANES and control.json's "panes" are retired (ADR-0015: workspaces
+// LEM_PANES and control.json's "panes" are retired (workspaces
 // and panes are the only Workspace view): any value of either still loads,
 // and LEM_PANES is not reported as unrecognised, so a deployment that sets
 // it starts as before.

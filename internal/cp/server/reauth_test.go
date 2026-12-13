@@ -29,8 +29,8 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// Re-authentication before approving or replacing a machine (ADR-0007
-// §3.3): the session's last successful callback must be under 10 minutes
+// Re-authentication before approving or replacing a machine: the
+// session's last successful callback must be under 10 minutes
 // old; the provider's auth_time is display and audit only.
 
 // noLookup skips the code lookup: the freshness check comes first, so an
@@ -49,10 +49,10 @@ func reauthRequired(t *testing.T, what string, resp *cptest.Response) {
 	}
 }
 
-// R-01: approve or replace with a last callback older than N →
+// Approve or replace with a last callback older than N →
 // reauth_required; inside N → allowed. A provider's auth_time, however
 // fresh it claims to be, extends nothing.
-func TestR01FreshnessWindow(t *testing.T) {
+func TestFreshnessWindow(t *testing.T) {
 	t.Run("inside the window, approve and replace", func(t *testing.T) {
 		h := cptest.New(t)
 		b, tenant, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
@@ -95,7 +95,7 @@ func TestR01FreshnessWindow(t *testing.T) {
 		reauthRequired(t, "approve with a future auth_time", b.Approve("BCDFGHJK", tenant, noLookup))
 	})
 	t.Run("a last callback in the future is not fresh", func(t *testing.T) {
-		// S2: the CP's clock stepped back (an NTP correction, a restore onto
+		// The CP's clock stepped back (an NTP correction, a restore onto
 		// a host behind): without the age >= 0 rule the session would stay
 		// fresh for as long as the error.
 		h := cptest.New(t)
@@ -123,9 +123,9 @@ func TestR01FreshnessWindow(t *testing.T) {
 	})
 }
 
-// R-02: a step-up returning another (iss, sub), or completing for another
+// A step-up returning another (iss, sub), or completing for another
 // session, is refused, and the session is not refreshed.
-func TestR02SameIdentitySameSession(t *testing.T) {
+func TestSameIdentitySameSession(t *testing.T) {
 	t.Run("another subject", func(t *testing.T) {
 		h := cptest.New(t)
 		b, tenant, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
@@ -152,7 +152,7 @@ func TestR02SameIdentitySameSession(t *testing.T) {
 		other.Login("idp", cptest.Alice.Subject)
 		other.Jar[auth.PreauthCookie] = b.Jar[auth.PreauthCookie]
 		// No further clock step: the attempt is live, so only the binding
-		// to b's session can refuse it (review R3).
+		// to b's session can refuse it.
 		if resp := other.Callback(other.Authorize(authURL, cptest.Alice.Subject)); resp.Status != http.StatusBadRequest {
 			t.Fatalf("SECURE: step-up delivered to another session: %d", resp.Status)
 		}
@@ -164,10 +164,10 @@ func TestR02SameIdentitySameSession(t *testing.T) {
 	})
 }
 
-// R-03: a step-up callback with a stale or absent auth_time refreshes the
+// A step-up callback with a stale or absent auth_time refreshes the
 // session, and its cookie value changes (the old one stops working); the
 // sid is kept. The audit says what the provider reported.
-func TestR03CallbackTimeIsFreshness(t *testing.T) {
+func TestCallbackTimeIsFreshness(t *testing.T) {
 	for name, tc := range map[string]struct {
 		set    func(*oidctest.Settings)
 		reason string

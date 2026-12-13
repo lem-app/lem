@@ -34,10 +34,9 @@ import (
 )
 
 // An invitation addressed to an email gives access when its invitee
-// accepts it, with no confirm by the owner (ADR-0010 §18, the owner's
-// decision of 2026-12-06); a link invitation still waits for the owner's
-// confirm. The controls that hold on the new path, each with the test that
-// fails without it.
+// accepts it, with no confirm by the owner; a link invitation still waits
+// for the owner's confirm. The controls that hold on the new path, each
+// with the test that fails without it.
 
 // acceptWith is b's POST /v1/invitations/accept (by link token, or by ID
 // when tok is ""), the fake engine answering the share.grant it gets with
@@ -154,7 +153,7 @@ func TestEmailInvitationGivesAccessOnAccept(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The grant says it was given on the acceptance (N2): a reason of its
+	// The grant says it was given on the acceptance: a reason of its
 	// own, the owner as actor, the session that made the invitation.
 	if len(granted) != 1 || granted[0].ActorID != w.aliceID || granted[0].GranteeID != w.bobID ||
 		granted[0].SessionSID != w.alice.Principal().Session.SID || granted[0].Reason != "terminal.viewer.on_accept" ||
@@ -162,7 +161,7 @@ func TestEmailInvitationGivesAccessOnAccept(t *testing.T) {
 		t.Fatalf("SECURE: the audit: granted %+v accepted %+v", granted, accepted)
 	}
 	// The inviting session is read once, at the acceptance, and then
-	// forgotten (N5).
+	// forgotten.
 	if s := w.stored(sv.ID); s.InviteSID != "" || s.OwnerNoticeAt == nil {
 		t.Fatalf("after the activation: invite_sid %q, notice %v", s.InviteSID, s.OwnerNoticeAt)
 	}
@@ -219,14 +218,14 @@ func TestLinkInvitationStillNeedsTheConfirm(t *testing.T) {
 	}
 }
 
-// S-08 on the new path. SECURE: an invitation to bob@example.test is
+// The address binding on the new path. SECURE: an invitation to bob@example.test is
 // never given to an account whose email is not that address as a provider
 // trusted for email verified it: a lookalike (plus alias, a Cyrillic
 // letter, a trailing dot, a space), Bob's address unverified, Bob's
 // address at a provider not trusted for email. Each is refused at
 // acceptance (invitation_mismatch by link, nothing by ID), nothing reaches
 // the engine, and the invitation is still Bob's to accept. The same
-// address in another case is the same address (ADR-0010 §5.3): that
+// address in another case is the same address: that
 // account may accept, but as Bob holds the address too it is not given
 // at once (TestEmailAcceptanceTwoHoldersOfTheAddress): the owner confirms.
 func TestEmailInvitationOnlyForTheVerifiedAddress(t *testing.T) {
@@ -271,7 +270,7 @@ func TestEmailInvitationOnlyForTheVerifiedAddress(t *testing.T) {
 	}
 }
 
-// S3 (a), the owner's decision of 2026-12-06. SECURE: when more than one
+// SECURE: when more than one
 // active Lem user holds the invited address (Bob, and Bob at GitHub with
 // the same address verified), "that address's account" is ambiguous: the
 // acceptance sends nothing to the engine and waits as accepted, and the
@@ -301,7 +300,7 @@ func TestEmailAcceptanceTwoHoldersOfTheAddress(t *testing.T) {
 	}
 }
 
-// S3 (a), the race. SECURE: a second holder of the address that appears
+// The race. SECURE: a second holder of the address that appears
 // while the acceptance's grant is on its way (between the engine's answer
 // and the activation) is counted in the activation's own transaction: the
 // activation is refused, the engine's grant revoked at once, and the share
@@ -675,7 +674,7 @@ func (w *sworld) sessionRefused(why string) (check func()) {
 	}
 }
 
-// S1. SECURE: access is given under the session that made the invitation,
+// SECURE: access is given under the session that made the invitation,
 // not under any session of the owner's: Alice made the invitation in one
 // browser and signed out there (one /auth/logout), while her session in
 // another browser stays live. Bob's acceptance sends nothing to the engine
@@ -705,7 +704,7 @@ func TestEmailAcceptanceAfterTheInvitingSessionSignedOut(t *testing.T) {
 	}
 }
 
-// S1. SECURE: an owner disabled between the invitation and its acceptance
+// SECURE: an owner disabled between the invitation and its acceptance
 // (the operator's disallow) gives nothing: the acceptance sends nothing to
 // the engine and the share is not active, and it is the inviting session's
 // own check that refused (sessionRefused): authz refuses an inactive owner
@@ -727,7 +726,7 @@ func TestEmailAcceptanceOwnerDisabled(t *testing.T) {
 	}
 }
 
-// S1. SECURE: the inviting session past its idle expiry, or past its
+// SECURE: the inviting session past its idle expiry, or past its
 // absolute expiry, while the invitation is still open: the acceptance
 // sends nothing to the engine and waits as accepted, and it is the
 // inviting session's own check that refused (sessionRefused): the signer
@@ -782,7 +781,7 @@ func TestEmailAcceptanceInvitingSessionExpired(t *testing.T) {
 	}
 }
 
-// S2. The owner is told, reliably: a share given on its acceptance carries
+// The owner is told, reliably: a share given on its acceptance carries
 // the owner's notice (joined_notice) on every read of the owner's list,
 // days later too, until the owner dismisses it (POST .../dismiss), after
 // which it stays gone; Stop sharing takes it away as well. The grantee

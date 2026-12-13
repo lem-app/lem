@@ -59,7 +59,7 @@ func override(t *testing.T, db *store.DB, uid, key string, v int64) {
 }
 
 // metered is the hosted deployment's configuration: a plans block with
-// ADR-0011 §10.1's free figures, and the relay allowance.
+// the free figures, and the relay allowance.
 func metered(allowance int64) *config.Config {
 	c := &config.Config{Plans: map[string]map[string]string{"free": entitlements.FreePlan(0).PlanValues()}}
 	c.TURN.Allowance = allowance
@@ -75,8 +75,8 @@ func newLookup(t *testing.T, db *store.DB, cfg *config.Config) *entitlements.Loo
 	return l
 }
 
-// The free plan's values are ADR-0011 §10.1's Free column, one typed field
-// each, and every entitlement row has a key.
+// The free plan's values are one typed field each, and every entitlement
+// row has a key.
 func TestFreePlanIsTheTable(t *testing.T) {
 	want := entitlements.Entitlements{
 		Plan:                     "free",

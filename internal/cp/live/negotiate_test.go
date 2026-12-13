@@ -36,7 +36,7 @@ func TestNegotiate(t *testing.T) {
 	if _, ok := negotiate(SupportedProto, []int{2, 3}); ok {
 		t.Fatal("no common version accepted")
 	}
-	// Sharing on (ADR-0010 §6.2): 2 with an engine that offers it, 1 with
+	// Sharing on: 2 with an engine that offers it, 1 with
 	// one that does not.
 	if v, ok := negotiate(SharingProto, []int{1, 2}); !ok || v != 2 {
 		t.Fatal(v, ok)
@@ -63,7 +63,7 @@ func stored(state string, seq uint64, res []wire.InventoryItem, unknown []wire.R
 	return &store.Inventory{StateID: state, Seq: seq, Resources: r, Unknown: u}
 }
 
-// ADR-0004 §8 / T37: a snapshot never deletes; a changed state_id turns
+// A snapshot never deletes; a changed state_id turns
 // absent resources unknown; a reappearing ID is the same resource, shown
 // recovered, its unknown entry cleared; a stale seq is ignored.
 func TestMergeInventory(t *testing.T) {

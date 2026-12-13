@@ -219,7 +219,7 @@ func TestMigrationsForwardOnly(t *testing.T) {
 	}
 }
 
-// Migration 4 (ADR-0007 §3.3) gives every existing session an explicit
+// Migration 4 gives every existing session an explicit
 // last_auth_at: its sign-in time, never a later one, so no session becomes
 // fresher than it was; created_network and created_agent are explicitly
 // unknown.
@@ -386,9 +386,8 @@ func dropUniqueKeys(t *testing.T, db *store.DB) {
 	}
 }
 
-// N-09: two concurrent confirms yield one machine; each guard is tested
-// alone.
-func TestN09ConcurrentConfirm(t *testing.T) {
+// Two concurrent confirms yield one machine; each guard is tested alone.
+func TestConcurrentConfirm(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
 	t.Run("both guards", func(t *testing.T) {
 		db := open(t, filepath.Join(t.TempDir(), "cp.db"))

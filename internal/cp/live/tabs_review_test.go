@@ -32,9 +32,6 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// The PR #247 review's own-tab findings (S2-1 to S2-5, S3), each with the
-// test that fails without its control.
-
 // extraTerminals adds n terminals to the machine's inventory and returns
 // their IDs.
 func extraTerminals(w *sworld, n int) []string {
@@ -48,7 +45,7 @@ func extraTerminals(w *sworld, n int) []string {
 	return ids
 }
 
-// S2-1, OT-25 (§5.2): requests another site's page can make (no
+// Requests another site's page can make (no
 // Sec-Fetch-Site same-origin, a foreign Origin) never count against the
 // address's budget: a page looping on /__lem/tab/session leaves the
 // visitor's own tabs working.
@@ -65,16 +62,16 @@ func TestTabCrossSiteCannotSpendBudget(t *testing.T) {
 		r := to.do(http.MethodPost, "/__lem/tab/session",
 			map[string]string{"code": protocol.EncodeBase64URL(token.Random(32))}, evil)
 		if r.Error() != "not_found" {
-			t.Fatalf("SECURE: OT-25: cross-site request %d answered %d %s", i, r.Status, r.Body)
+			t.Fatalf("SECURE: cross-site request %d answered %d %s", i, r.Status, r.Body)
 		}
 	}
 	if st := c.state(); st != wire.TabLive {
-		t.Fatalf("SECURE: OT-25: the visitor's tab after a cross-site flood: %q", st)
+		t.Fatalf("SECURE: the visitor's tab after a cross-site flood: %q", st)
 	}
 	tabConnect(t, w, c, c.socket())
 }
 
-// S2-2, OT-25 (§5.2): a nonce the control plane did not issue is refused
+// A nonce the control plane did not issue is refused
 // before anything is recorded, so forged nonces cannot fill the spent set;
 // one the control plane issued is recorded when presented.
 func TestTabSpentSetHoldsIssuedNoncesOnly(t *testing.T) {
@@ -90,7 +87,7 @@ func TestTabSpentSetHoldsIssuedNoncesOnly(t *testing.T) {
 		}
 	}
 	if got := w.h.Core.Hub.TabSpent(); got != before {
-		t.Fatalf("SECURE: OT-25: forged nonces recorded: %d → %d", before, got)
+		t.Fatalf("SECURE: forged nonces recorded: %d → %d", before, got)
 	}
 	if st := c.state(); st != wire.TabLive {
 		t.Fatal(st)
@@ -100,7 +97,7 @@ func TestTabSpentSetHoldsIssuedNoncesOnly(t *testing.T) {
 	}
 }
 
-// S2-2, OT-25 (§5.2): past the per-address rate, a wider network (IPv6
+// Past the per-address rate, a wider network (IPv6
 // /48, IPv4 /24) is limited too: many /64s of one /48 do not multiply the
 // rate. Another network is not held up.
 func TestTabWideNetworkLimit(t *testing.T) {
@@ -119,14 +116,14 @@ func TestTabWideNetworkLimit(t *testing.T) {
 		}
 	}
 	if limited == 0 || limited > live.TabRequestsPerWide+1 {
-		t.Fatalf("SECURE: OT-25: one /48's /64s were limited after %d requests (want by %d)", limited, live.TabRequestsPerWide+1)
+		t.Fatalf("SECURE: one /48's /64s were limited after %d requests (want by %d)", limited, live.TabRequestsPerWide+1)
 	}
 	if st := c.state(); st != wire.TabLive {
 		t.Fatalf("another network held up: %q", st)
 	}
 }
 
-// OT-25 (§5.2): one sign-in's tab sessions hold at most
+// One sign-in's tab sessions hold at most
 // TabSocketsPerSignIn sockets together.
 func TestTabSocketsPerSignIn(t *testing.T) {
 	w := tabWorld(t)
@@ -143,11 +140,11 @@ func TestTabSocketsPerSignIn(t *testing.T) {
 	}
 	last := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, res[n-1], "", ""))
 	if code := last.socket().CloseCode(wait); code != wire.SignalingProtocol {
-		t.Fatalf("SECURE: OT-25: a socket past the sign-in's %d: close %d", live.TabSocketsPerSignIn, code)
+		t.Fatalf("SECURE: a socket past the sign-in's %d: close %d", live.TabSocketsPerSignIn, code)
 	}
 }
 
-// S2-5, OT-17 (§5.3): removing the machine ends its tab sessions gone at
+// Removing the machine ends its tab sessions gone at
 // once: the socket closes 4001, the connection is revoked, the row says
 // gone.
 func TestTabEndsWithMachineRemoval(t *testing.T) {
@@ -159,18 +156,18 @@ func TestTabEndsWithMachineRemoval(t *testing.T) {
 		t.Fatalf("remove %d %s", r.Status, r.Body)
 	}
 	if code := s.CloseCode(wait); code != wire.SignalingSessionEnded {
-		t.Fatalf("SECURE: OT-17: the tab socket after the machine's removal: close %d", code)
+		t.Fatalf("SECURE: the tab socket after the machine's removal: close %d", code)
 	}
 	if st, _, err := w.h.Core.DB.TabByKey(context.Background(), c.host, c.key.jkt); err != nil ||
 		st.EndedAt == nil || st.EndReason != wire.TabGone {
-		t.Fatalf("SECURE: OT-17: the row after the machine's removal %+v %v", st.TabSession, err)
+		t.Fatalf("SECURE: the row after the machine's removal %+v %v", st.TabSession, err)
 	}
 	if st := c.state(); st != wire.TabGone {
 		t.Fatalf("state %q", st)
 	}
 }
 
-// S2-5, OT-17 (§5.3, §8): a disabled user's sign-in ends at the sweep and
+// A disabled user's sign-in ends at the sweep and
 // its tab sessions with it, signed_out, in that transaction; the socket
 // closes 4001 and the connection is revoked.
 func TestTabEndsWithUserDisabled(t *testing.T) {
@@ -186,18 +183,18 @@ func TestTabEndsWithUserDisabled(t *testing.T) {
 	}
 	if st, _, err := w.h.Core.DB.TabByKey(context.Background(), c.host, c.key.jkt); err != nil ||
 		st.EndedAt == nil || st.EndReason != wire.TabSignedOut {
-		t.Fatalf("SECURE: OT-17: the row after the user was disabled %+v %v", st.TabSession, err)
+		t.Fatalf("SECURE: the row after the user was disabled %+v %v", st.TabSession, err)
 	}
 	if code := s.CloseCode(wait); code != wire.SignalingSessionEnded {
-		t.Fatalf("SECURE: OT-17: the tab socket after the user was disabled: close %d", code)
+		t.Fatalf("SECURE: the tab socket after the user was disabled: close %d", code)
 	}
 	revokedPermit(t, w.ctl, jti)
 }
 
-// S2-4, S2-5, S3-3, OT-17 (§5.1, §8): a 65th open of one sign-in ends the
+// A 65th open of one sign-in ends the
 // least recently used tab session, replaced: its socket closes 4001 and
 // its connection is revoked at once. A later sign-out rewrites that row to
-// signed_out, so the shell clears the frame's data (§8) all the same.
+// signed_out, so the shell clears the frame's data all the same.
 func TestTabReplacedThenSignedOut(t *testing.T) {
 	w := tabWorld(t)
 	res := append([]string{trm, trm2, trm3}, extraTerminals(w, store.TabsPerSession+1-3)...)
@@ -218,7 +215,7 @@ func TestTabReplacedThenSignedOut(t *testing.T) {
 	land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, res[store.TabsPerSession], "", ""))
 	revokedPermit(t, w.ctl, jti)
 	if code := s.CloseCode(wait); code != wire.SignalingSessionEnded {
-		t.Fatalf("SECURE: OT-17: the replaced tab's socket: close %d", code)
+		t.Fatalf("SECURE: the replaced tab's socket: close %d", code)
 	}
 	if st := victim.state(); st != wire.TabReplaced {
 		t.Fatalf("the replaced tab %q", st)
@@ -230,11 +227,11 @@ func TestTabReplacedThenSignedOut(t *testing.T) {
 		t.Fatalf("logout %d", r.Status)
 	}
 	if st := victim.state(); st != wire.TabSignedOut {
-		t.Fatalf("SECURE: OT-17: a replaced tab after sign-out answers %q, want signed_out", st)
+		t.Fatalf("SECURE: a replaced tab after sign-out answers %q, want signed_out", st)
 	}
 }
 
-// S2-4 (§8): a tab session ended gone (its machine removed) answers
+// A tab session ended gone (its machine removed) answers
 // signed_out once its sign-in signs out.
 func TestTabGoneThenSignedOut(t *testing.T) {
 	w := tabWorld(t)
@@ -249,7 +246,7 @@ func TestTabGoneThenSignedOut(t *testing.T) {
 		t.Fatalf("logout %d", r.Status)
 	}
 	if st := c.state(); st != wire.TabSignedOut {
-		t.Fatalf("SECURE: OT-17: a gone tab after sign-out answers %q, want signed_out", st)
+		t.Fatalf("SECURE: a gone tab after sign-out answers %q, want signed_out", st)
 	}
 }
 
@@ -272,7 +269,7 @@ func exchangeIn(t *testing.T, h *cptest.Harness, op *open) {
 	}
 }
 
-// S2-5, OT-28 (§5.2): a re-key that lands while a tab socket is being
+// A re-key that lands while a tab socket is being
 // registered, or while a connection is being recorded, is seen by the
 // re-checks after registration: the socket closes 4000 and the connection
 // is refused and revoked.
@@ -286,7 +283,7 @@ func TestTabRechecksAfterRegistration(t *testing.T) {
 		w.h.Core.Hub.BeforeTabRegister(o.fire(func() { exchangeIn(t, w.h, next) }))
 		o.armed.Store(true)
 		if code := c.socket().CloseCode(wait); code != wire.SignalingReconnect {
-			t.Fatalf("SECURE: OT-28: a socket re-keyed during its registration: close %d", code)
+			t.Fatalf("SECURE: a socket re-keyed during its registration: close %d", code)
 		}
 	})
 	t.Run("owner connection", func(t *testing.T) {
@@ -296,7 +293,7 @@ func TestTabRechecksAfterRegistration(t *testing.T) {
 		w.h.Core.Hub.OwnerMinted(o.fire(func() { exchangeIn(t, w.h, next) }))
 		o.armed.Store(true)
 		if r := c.connectReq("auto"); r.Error() != "not_found" {
-			t.Fatalf("SECURE: OT-28: a connection re-keyed while recorded: %d %s", r.Status, r.Body)
+			t.Fatalf("SECURE: a connection re-keyed while recorded: %d %s", r.Status, r.Body)
 		}
 	})
 	t.Run("guest connection", func(t *testing.T) {
@@ -306,7 +303,7 @@ func TestTabRechecksAfterRegistration(t *testing.T) {
 		w.h.Core.Hub.GuestMinted(o.fire(func() { exchangeIn(t, w.h, next) }))
 		o.armed.Store(true)
 		if r := c.connectReq("auto"); r.Error() != "not_found" {
-			t.Fatalf("SECURE: OT-28: a guest connection re-keyed while recorded: %d %s", r.Status, r.Body)
+			t.Fatalf("SECURE: a guest connection re-keyed while recorded: %d %s", r.Status, r.Body)
 		}
 	})
 }

@@ -23,8 +23,8 @@ import "regexp"
 // query was parsed), and neither is '\'.
 var returnToRE = regexp.MustCompile(`^/(?:[A-Za-z0-9\-._~!$&'()*+,;=:@][A-Za-z0-9\-._~!$&'()*+,;=:@/?]*)?$`)
 
-// SafeReturnTo returns s if it is a safe local redirect target (ADR-0002
-// §4, N-31), otherwise "/".
+// SafeReturnTo returns s if it is a safe local redirect target, otherwise
+// "/".
 func SafeReturnTo(s string) string {
 	if len(s) > 512 || !returnToRE.MatchString(s) {
 		return "/"

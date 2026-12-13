@@ -37,11 +37,11 @@ type browserSession struct {
 	p    *peer
 	p0   auth.Principal // the session that opened it (a tab's: its parent)
 	msgs *ratelimit.Window
-	// tab is a tab's socket's tab session and key (ADR-0014 §5.2); nil on
-	// the dashboard's.
+	// tab is a tab's socket's tab session and key; nil on the
+	// dashboard's.
 	tab *tabSocket
-	// probe is the restart's probe of this socket under way (restart.go,
-	// ADR-0017 §2), nil when none; under the hub's lock.
+	// probe is the restart's probe of this socket under way (restart.go),
+	// nil when none; under the hub's lock.
 	probe *holderProbe
 	// answered is when this socket last answered a restart's probe: it is
 	// not probed again for RestartProbeCooldown (under the hub's lock).
@@ -63,7 +63,7 @@ func (b *browserSession) tabOf() (id, jkt string) {
 
 // signaling is GET /v1/signaling, registered through HandleCookie, so the
 // exact-Origin rule for upgrades already applied; the upgrader checks
-// Origin again rather than trusting every Origin (review 2, I5).
+// Origin again rather than trusting every Origin.
 func (h *Hub) signaling(originAllowed func(*http.Request) bool) func(http.ResponseWriter, *http.Request, auth.Principal) {
 	up := websocket.Upgrader{ReadBufferSize: 4096, WriteBufferSize: 4096, CheckOrigin: originAllowed}
 	return func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
@@ -102,8 +102,7 @@ func (h *Hub) signaling(originAllowed func(*http.Request) bool) func(http.Respon
 		defer h.browserGone(b)
 		ctx := context.WithoutCancel(r.Context())
 		// A sign-out that ran before this socket was registered did not
-		// see it: check again now that SessionRevoked would (review
-		// control-live 1, N5).
+		// see it: check again now that SessionRevoked would.
 		if _, err := h.db.LiveSessionBySID(ctx, p.Session.SID, h.now()); err != nil {
 			b.p.close(wire.SignalingSessionEnded, "session ended")
 			return
@@ -168,13 +167,13 @@ func (h *Hub) dropBrowser(b *browserSession) {
 }
 
 // browserGone forgets a closed socket. Its connections are not extended
-// again, so their hosts end them within the lease (ADR-0002 §10, N-28).
+// again, so their hosts end them within the lease.
 // Those in their handshake are forgotten, and their permits revoked on
 // their engines: one whose answer was sent may still complete without
 // signaling, and a connection the hub no longer holds is one no
 // revocation (sign-out, a disabled user, a tab session's end) would find,
 // nor any guest limit count. Established ones are kept as orphans, which
-// only a restart takes back (ADR-0017 §2, R10), and every revocation
+// only a restart takes back, and every revocation
 // finds.
 func (h *Hub) browserGone(b *browserSession) {
 	b.p.close(wire.SignalingReconnect, "signaling closed")
@@ -242,15 +241,14 @@ func (h *Hub) browserMessage(ctx context.Context, b *browserSession, v any) bool
 }
 
 // open binds a connection to the socket that opens it, and sends its one
-// connection.request (ADR-0002 §9). The cid must have been created by the
+// connection.request. The cid must have been created by the
 // same session, not yet opened, and its machine must be online; anything
 // else gets the uniform refusal.
 func (h *Hub) open(b *browserSession, cid string) {
 	h.mu.Lock()
 	c := h.conns[cid]
 	// A tab's connection opens only on a socket of its tab session under
-	// the key that made it, and the dashboard's only on the dashboard's
-	// (ADR-0014 §5.2).
+	// the key that made it, and the dashboard's only on the dashboard's.
 	tabID, jkt := b.tabOf()
 	ok := c != nil && c.browser == nil && c.sid == b.p0.Session.SID && c.userID == b.p0.User.ID &&
 		c.tabID == tabID && c.jkt == jkt
@@ -286,7 +284,7 @@ func (h *Hub) open(b *browserSession, cid string) {
 // guestRoutable reports whether c, a guest connection (any other is), may
 // still be sent to its machine: only to the engine session its permit was
 // minted for, still routable and reconciled, at sharing's version and, for
-// an app, at sharing apps' (ADR-0013 §3 F1). A session that replaced it,
+// an app, at sharing apps'. A session that replaced it,
 // at any version, gets no permit minted for another: an engine downgraded
 // between the mint and the open would be handed an app guest permit it
 // admits without sharing apps' controls, before its first snapshot's
@@ -300,8 +298,8 @@ func (h *Hub) guestRoutable(c *conn) bool {
 		(!appID(c.resource) || a.appSharing())
 }
 
-// hostICE is what the host gets of a connection's ICE servers (ADR-0006
-// §3.6): all of them for a relay-only connection, the STUN entries alone
+// hostICE is what the host gets of a connection's ICE servers:
+// all of them for a relay-only connection, the STUN entries alone
 // otherwise. coturn's user-quota counts every allocation, and an auto
 // connection that goes direct would hold the host's for its whole life;
 // without them the browser's relay still reaches a host behind any NAT

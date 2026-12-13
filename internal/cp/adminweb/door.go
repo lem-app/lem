@@ -13,8 +13,8 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Package adminweb is the operator's read-only admin dashboard (ADR-0012,
-// docs/design/admin.md): a front door (LoopbackDoor), the pages' JSON API
+// Package adminweb is the operator's read-only admin dashboard: a front
+// door (LoopbackDoor), the pages' JSON API
 // and the UI's files (Handler), and the Unix-socket listener they are
 // served on (Serve). The handler reads through Source, a read-only store
 // handle, and records each view through ViewRecorder, which can record
@@ -29,7 +29,7 @@ import (
 	"strings"
 )
 
-// HeaderAdmin is the header every API request carries (ADR-0012 §2.3):
+// HeaderAdmin is the header every API request carries:
 // the access token lem-control wrote beside the socket at its start
 // (WriteToken). A page of another origin cannot send it without a CORS
 // preflight, which the door refuses; a program on the operator's computer
@@ -68,8 +68,8 @@ func SecurityHeaders(h http.Header) {
 	}
 }
 
-// LoopbackDoor is the front door for the SSH-forwarded socket (ADR-0012
-// §2.3). Before anything is read or audited it refuses, in order:
+// LoopbackDoor is the front door for the SSH-forwarded socket. Before
+// anything is read or audited it refuses, in order:
 //
 //  1. a Host that is not a loopback literal (DNS rebinding): 421;
 //  2. Sec-Fetch-Site other than same-origin or none (absent is allowed):
@@ -82,7 +82,7 @@ func SecurityHeaders(h http.Header) {
 //
 // A refused request reaches no handler: nothing is read or recorded.
 // A later door for its own origin (admin.lem.gg) replaces this one around
-// the same handler (ADR-0012 §7).
+// the same handler.
 func LoopbackDoor(next http.Handler, token string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		SecurityHeaders(w.Header())

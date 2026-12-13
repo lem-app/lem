@@ -27,16 +27,15 @@ import (
 	"github.com/lem-app/lem/internal/cp/audit"
 )
 
-// Abuse reports (ADR-0010 §9, ADR-0011 §12.3, migration 13): one table for
+// Abuse reports (migration 13): one table for
 // reports from Lem users and from anonymous visitors, read by the operator
 // with lem-control admin reports. Reports arrive through
 // internal/cp/reports, which applies the intake limits; the report actions
-// and the report form that call it come with sharing and publishing
-// (ADR-0011 §20 steps 2 and 5).
+// and the report form that call it come with sharing and publishing.
 
-// ReportReasons are the categories a report takes: ADR-0011 §12.2's
-// (phishing, malware, csam, copyright, other) and the three sharing's
-// flows add (ADR-0010 §9: a report on an invitation or a share): spam, an
+// ReportReasons are the categories a report takes: phishing, malware,
+// csam, copyright, other, and the three a report on an invitation or a
+// share adds: spam, an
 // unwanted invitation; impersonation, someone posing as another person
 // or as Lem; harassment, abuse aimed at the reporter. The code checks them
 // (AddReport), not the table, so that a category is added without
@@ -46,8 +45,8 @@ var ReportReasons = []string{"phishing", "malware", "csam", "copyright", "spam",
 // MaxReportText is the most bytes of a report's text.
 const MaxReportText = 4000
 
-// ReportRetention is how long a report is kept (ADR-0011 §12.4: abuse
-// reports and takedowns, 1 year); PruneReports removes older ones.
+// ReportRetention is how long a report is kept (1 year); PruneReports
+// removes older ones.
 const ReportRetention = 365 * 24 * time.Hour
 
 // MaxReportsListed bounds one ReportsPage.
@@ -62,7 +61,7 @@ type Report struct {
 	SubjectGrantID string // a grant reported (a share or a publication), or ""
 	Reason         string // one of ReportReasons
 	Text           string // the reporter's words, as given; may be empty
-	// Held is the operator's legal hold (ADR-0011 §12.5): a held report
+	// Held is the operator's legal hold: a held report
 	// is never pruned. AddReport ignores it; SetReportHold sets it.
 	Held bool
 }
@@ -171,14 +170,14 @@ func (d *DB) ReportsPage(ctx context.Context, since time.Time, limit int) (rs []
 // and has its own intake allowance (internal/cp/reports).
 const ReasonCSAM = "csam"
 
-// PruneReports deletes the reports made before before (ADR-0011 §12.4:
-// ReportRetention) and returns how many went. A report's audit event
+// PruneReports deletes the reports made before before (ReportRetention)
+// and returns how many went. A report's audit event
 // (report.received) stays: it carries no report text.
 //
-// A csam report is never deleted here: ADR-0011 §12.4 keeps it a year from
+// A csam report is never deleted here: it is kept a year from
 // the report to NCMEC, not from its own arrival, and the table does not
 // record that report; only the operator removes one. Neither is a held
-// report (SetReportHold, §12.5's legal holds), whatever its age.
+// report (SetReportHold, the operator's legal hold), whatever its age.
 func (d *DB) PruneReports(ctx context.Context, before time.Time) (int64, error) {
 	res, err := d.db.ExecContext(ctx, `DELETE FROM reports WHERE created_at < ? AND reason <> ? AND held = 0`,
 		unix(before), ReasonCSAM)

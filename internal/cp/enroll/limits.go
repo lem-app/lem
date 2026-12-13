@@ -28,11 +28,11 @@ import (
 // Limits are the enrollment rate limits.
 //
 // Only the per-requester limits ever refuse: per IPv4 address, IPv6 /64
-// and IPv6 /48 for starts (ADR-0002 §6), per user for wrong user codes
-// (review R1: per session could be reset by signing in again). The global
+// and IPv6 /48 for starts, per user for wrong user codes
+// (per session could be reset by signing in again). The global
 // limits never refuse anyone: past them the CP raises an audit alert, once
 // per window, and slows every request of that kind by Slowdown, so one
-// actor cannot close enrollment for everyone (review R1, R2).
+// actor cannot close enrollment for everyone.
 type Limits struct {
 	StartsPerNet        int // per IPv4 address or IPv6 /64, per hour
 	StartsPerWideNet    int // per IPv6 /48, per hour
@@ -59,7 +59,7 @@ type Options struct {
 	// Limits replaces DefaultLimits when non-nil.
 	Limits *Limits
 	// OnMachineChanged hears of a machine whose key or epoch changed (a
-	// re-enrollment that replaced it, ADR-0002 §11), so live sessions holding
+	// re-enrollment that replaced it), so live sessions holding
 	// the old key end and the new epoch is pushed.
 	OnMachineChanged func(ctx context.Context, machineID string)
 	// Sleep waits for the slowdown; nil waits on the wall clock, returning

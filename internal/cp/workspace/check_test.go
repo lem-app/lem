@@ -63,7 +63,7 @@ func decodeState(t *testing.T, c checkCase) wire.WorkspaceState {
 	return v.(*wire.WorkspacePutRequest).State
 }
 
-// ADR-0015 §4.3, every rule a security control (WB-08): each case of the
+// Every version-2 rule is a security control: each case of the
 // shared vectors is refused by exactly the rule it names, and the rest
 // accepted. A case breaks one rule, so a rule's check removed makes its
 // cases pass or be refused by another rule's number: either fails here.
@@ -140,7 +140,7 @@ func TestCheckVersionMismatch(t *testing.T) {
 }
 
 // MaxBody is the contract's max_bytes for workspace.put.request, which the
-// near-maximal document needs (ADR-0015 M-10: over 16 KiB).
+// near-maximal document needs (over 16 KiB).
 func TestMaxBodyIsTheContracts(t *testing.T) {
 	ch, _ := wire.Contract().Channel(wire.ChanHTTP)
 	m, ok := ch.Message("workspace.put.request")

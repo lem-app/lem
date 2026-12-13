@@ -15,7 +15,7 @@
 
 package live_test
 
-// The relay allowance's control-plane side (ADR-0006 Appendix C, R-8):
+// The relay allowance's control-plane side:
 // minting under the allowance and fail-closed, and the meter's report
 // endpoint. Each SECURE test fails without its control.
 
@@ -151,7 +151,7 @@ func (a *alive) tick(d time.Duration, usage ...relay.Use) relay.Answer {
 	return answer(a.t, send(a.t, a.h, meterReport{rep: relay.Report{CoturnBoot: bootA, Seq: a.seq, Usage: usage}}))
 }
 
-// SECURE (Appendix C.7): over the allowance a user gets no TURN entry; an
+// SECURE: over the allowance a user gets no TURN entry; an
 // auto connection is still created, STUN only, saying "exhausted"; a
 // relay-only one is refused with relay_exhausted. The answer to the meter
 // names the user's handle; another user is unaffected; the usage endpoint
@@ -210,7 +210,7 @@ func TestRelayAllowanceExhausted(t *testing.T) {
 	}
 }
 
-// SECURE (Appendix C.5): a report counts only with the right signature
+// SECURE: a report counts only with the right signature
 // over its exact bytes, and never with an Origin, Fetch Metadata or a
 // cookie (a browser's request); a refused report is no sign of life.
 func TestRelayReportRefused(t *testing.T) {
@@ -252,7 +252,7 @@ func TestRelayReportRefused(t *testing.T) {
 	}
 }
 
-// SECURE (Appendix C.5): each (coturn_boot, seq) counts once: a replay, or
+// SECURE: each (coturn_boot, seq) counts once: a replay, or
 // a report behind its stream, counts nothing and keeps nothing alive;
 // another boot's seq 1 counts.
 func TestRelayReportReplay(t *testing.T) {
@@ -287,7 +287,7 @@ func TestRelayReportReplay(t *testing.T) {
 	}
 }
 
-// SECURE (Appendix C.5): a user is charged at most R × the time since the
+// SECURE: a user is charged at most R × the time since the
 // previous report; and usage of a handle no mint recorded is charged to no
 // one.
 func TestRelayReportClamp(t *testing.T) {
@@ -309,8 +309,8 @@ func TestRelayReportClamp(t *testing.T) {
 		}
 	}
 	// A report covering 60 s (the catch-up after a CP outage), arriving
-	// 10 s after the previous one, is clamped at R x 60 s (review
-	// relay-allowance-1 S-2); a span past MaxSpan is refused.
+	// 10 s after the previous one, is clamped at R x 60 s; a span past
+	// MaxSpan is refused.
 	before := usage(t, w.b).Used
 	w.h.Clock.Advance(relay.Interval)
 	m.seq++
@@ -325,7 +325,7 @@ func TestRelayReportClamp(t *testing.T) {
 	}
 }
 
-// SECURE (Appendix C.7): fail closed, for everyone, on each trigger: no
+// SECURE: fail closed, for everyone, on each trigger: no
 // counted report for 60 s (with two intervals of grace after a start);
 // over 50 MB
 // unmapped in 5 minutes. A relay-only connection is refused unavailable;
@@ -383,7 +383,7 @@ func TestRelayFailClosed(t *testing.T) {
 		for i := 0; i < 4; i++ {
 			a = m.tick(relay.Interval) // allocs 0
 		}
-		// SECURE (review relay-allowance-1 B-2): one user's own relay-only
+		// SECURE: one user's own relay-only
 		// connections that never allocate raise the alert, for the
 		// operator, and close relay for no one: not for her, not for
 		// another user.
@@ -430,7 +430,7 @@ func TestRelayFailClosed(t *testing.T) {
 	})
 }
 
-// SECURE (Appendix C.1, C.7): a credential is minted only once its handle
+// SECURE: a credential is minted only once its handle
 // is recorded, so its usage reaches its user; the TTL is capped under an
 // allowance.
 func TestRelayMintRecordsHandle(t *testing.T) {
@@ -472,7 +472,7 @@ func TestRelayNoAllowance(t *testing.T) {
 	}
 }
 
-// SECURE (ADR-0011 §10.3): the relay allowance is the user's entitlement,
+// SECURE: the relay allowance is the user's entitlement,
 // on both paths that enforce it, the mint (Decide) and the meter's answer
 // (Over), and on the usage line. An override below the deployment's
 // allowance stops the user at it; one above lets them past it; unlimited is
@@ -641,7 +641,7 @@ func TestRelayRefusedWhenTheLookupFails(t *testing.T) {
 	}
 }
 
-// SECURE (Appendix C.7): a report counted while the over-list cannot be
+// SECURE: a report counted while the over-list cannot be
 // computed still counts toward fail-closed. The meter sends it again (a
 // duplicate, which carries nothing); were its unmapped bytes dropped with
 // the failed answer, an unmapped flood would never close relay.

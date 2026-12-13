@@ -43,7 +43,7 @@ func openReader(t *testing.T) (*store.DB, *store.Reader, cptest.AdminSeed, time.
 	return db, r, seed, now
 }
 
-// SECURE: the admin dashboard's handle cannot write (ADR-0012 §3), by two
+// SECURE: the admin dashboard's handle cannot write, by two
 // independent layers, each tested alone: query_only on every connection,
 // and the file opened read-only by SQLite (mode=ro), which holds even
 // after query_only is turned off on the connection.
@@ -267,8 +267,8 @@ func TestReaderQueries(t *testing.T) {
 }
 
 // Wherever a list shows a user's or a machine's id, the user's email or
-// the machine's name is read beside it, by a join (the operator's decisions
-// of 2026-12-06); a user or machine no longer there leaves the id alone.
+// the machine's name is read beside it, by a join; a user or machine no
+// longer there leaves the id alone.
 func TestReaderEmailsAndNamesBesideIDs(t *testing.T) {
 	db, r, seed, now := openReader(t)
 	ctx := context.Background()
@@ -471,7 +471,7 @@ func TestReaderEmailsAndNamesBesideIDs(t *testing.T) {
 	}
 }
 
-// Every list is capped (ADR-0012 §5), whatever is asked.
+// Every list is capped, whatever is asked.
 func TestReaderBounds(t *testing.T) {
 	db, r, _, now := openReader(t)
 	ctx := context.Background()

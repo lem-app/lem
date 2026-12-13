@@ -40,7 +40,7 @@ import (
 )
 
 // Source is what the admin pages read: queries only. store.Reader, a
-// read-only handle, implements it (ADR-0012 §3).
+// read-only handle, implements it.
 type Source interface {
 	Overview(ctx context.Context, now, since time.Time, month string, allowance adminview.Allowances) (adminview.Overview, error)
 	Versions(ctx context.Context) ([]adminview.VersionCount, error)
@@ -150,7 +150,7 @@ type Options struct {
 	Started             time.Time
 	UIDir               string
 	Now                 func() time.Time // nil: time.Now
-	// Timeout bounds each request's reads (ADR-0012 §5); 0: DefaultTimeout.
+	// Timeout bounds each request's reads; 0: DefaultTimeout.
 	Timeout time.Duration
 }
 
@@ -158,7 +158,7 @@ type Options struct {
 const DefaultTimeout = 3 * time.Second
 
 // ViewWindow is how long the same view of the same subject is recorded
-// once (docs/design/admin.md §7).
+// once.
 const ViewWindow = 10 * time.Minute
 
 // CommandPrefix is how the operator runs `lem-control admin` on the
@@ -400,7 +400,7 @@ func network(addr string) string {
 }
 
 // networks shows each event's address as its network: no page shows a
-// person's address (docs/design/admin.md §8). And it shows the machine's
+// person's address. And it shows the machine's
 // names, now and at the event, as names are shown (shownName).
 func networks(es []adminview.AuditEvent) []adminview.AuditEvent {
 	for i := range es {
@@ -1249,7 +1249,7 @@ func (h *Handler) system(_ http.ResponseWriter, r *http.Request) (any, error) {
 			"turn_urls":            urls,
 			"turn_ttl_s":           int64(c.TURN.TTL / time.Second),
 			"turn_allowance_bytes": c.TURN.Allowance,
-			// the shared pool's (ADR-0015 §8.4): unset, the same as the own
+			// the shared pool's: unset, the same as the own
 			"turn_shared_allowance_bytes": sharedAllowance(c.TURN),
 			"relay_budget_bytes":          h.budget(),
 			"providers":                   h.providers(),
@@ -1384,7 +1384,7 @@ func replaced(s, keep string) string {
 }
 
 // sharedAllowance is the deployment's allowance for what is shared with
-// users (ADR-0015 \u00A78.4): its own setting, or, unset, the own allowance.
+// users: its own setting, or, unset, the own allowance.
 func sharedAllowance(t config.TURN) int64 {
 	if t.Allowance > 0 && t.SharedAllowance > 0 {
 		return t.SharedAllowance

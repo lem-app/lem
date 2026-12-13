@@ -25,7 +25,7 @@ import (
 	"github.com/lem-app/lem/internal/cp/audit"
 )
 
-// Tab sessions (ADR-0014 §5.1): a resource open in its own tab, bounded by
+// Tab sessions: a resource open in its own tab, bounded by
 // its parent sign-in session. The row holds no secret.
 
 // Why a tab session ended (end_reason).
@@ -38,11 +38,11 @@ const (
 )
 
 // TabsPerSession is how many live tab sessions one parent session holds: a
-// newer one past it ends the oldest, replaced (§5.1).
+// newer one past it ends the oldest, replaced.
 const TabsPerSession = 64
 
 // TabRetention is how long an ended row is kept, so that a tab loaded later
-// still learns why it ended (§5.1, §8).
+// still learns why it ended.
 const TabRetention = 30 * 24 * time.Hour
 
 // ErrTabKeyKnown is OpenTab's refusal of a key some row at the host already
@@ -162,7 +162,7 @@ func (d *DB) TabResourceOfHost(ctx context.Context, host string) (string, error)
 	return r, err
 }
 
-// OpenTab is a successful exchange (ADR-0014 §4.2 step 6), in one
+// OpenTab is a successful exchange, in one
 // transaction with its audit event e (tab.opened): the parent session's
 // live tab session at t.Host is re-keyed to t's key (rekeyed true, its
 // copy mode and share taken from t), or a new one is created; past
@@ -306,13 +306,13 @@ func (d *DB) endTabsWhere(ctx context.Context, q queryExecer, where, reason stri
 }
 
 // endTabsOfSessions ends, inside a session revocation's transaction, the
-// live tab sessions of each parent sid, for its reason (ADR-0014 §5.3: the
-// reason is written in the transaction that revokes the parent, so a tab
+// live tab sessions of each parent sid, for its reason (the reason is
+// written in the transaction that revokes the parent, so a tab
 // that asks after it never reads another).
 //
 // A sign-out also rewrites the parent's rows that ended earlier as
 // replaced or gone, keeping their ended_at: the shell clears a frame's
-// data on signed_out (§8), and only the control plane knows that a tab
+// data on signed_out, and only the control plane knows that a tab
 // ended for another reason has since lost its sign-in. A tab that ended
 // with its share (share_ended) is already cleared; one that expired was
 // never signed out.
@@ -335,8 +335,8 @@ func endTabsOfSessions(ctx context.Context, tx *sql.Tx, now time.Time, reasons m
 }
 
 // LowerTabCopy lowers to copy the program-copy mode of the parent session's
-// live owner tab sessions for the machine whose mode is higher (ADR-0014
-// §9; never raises) and returns the IDs it changed.
+// live owner tab sessions for the machine whose mode is higher (never
+// raises) and returns the IDs it changed.
 func (d *DB) LowerTabCopy(ctx context.Context, parentSID, machineID, copy string, now time.Time) ([]string, error) {
 	rank := map[string]int{"off": 0, "ask": 1, "allow": 2}
 	r, ok := rank[copy]

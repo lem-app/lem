@@ -30,7 +30,7 @@ import (
 )
 
 // Unknown API paths, and known ones with another method, answer with the
-// problem body (review control-live 1, N4).
+// problem body.
 func TestUnknownAPIPathsGetTheProblemBody(t *testing.T) {
 	h := cptest.New(t)
 	b, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
@@ -70,7 +70,7 @@ func TestApproverWithoutEmail(t *testing.T) {
 }
 
 // GET /v1/me answers with its contract body; GET /v1/session is gone
-// (review control-live 1: me.response is the one "who is signed in").
+// (me.response is the one "who is signed in").
 func TestMe(t *testing.T) {
 	h := cptest.New(t)
 	b, tenant, user := signedIn(t, h, "idp", cptest.Alice.Subject)
@@ -132,7 +132,7 @@ func TestMeSessionID(t *testing.T) {
 // A logout bound to a session (?session=, me.response's session_id) ends
 // the cookie's session only if it is that one: after a sign-in of the same
 // user in the same browser, a late logout for the old session is refused
-// and the new session lives (ADR-0003 §9.4).
+// and the new session lives.
 func TestLogoutBoundToItsSession(t *testing.T) {
 	h := cptest.New(t)
 	b, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)

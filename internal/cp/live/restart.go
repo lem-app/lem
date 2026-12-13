@@ -25,17 +25,17 @@ import (
 )
 
 // restartable reports whether the session negotiated the ICE restart's
-// version (ADR-0017): the only sessions sent connection.restart.
+// version: the only sessions sent connection.restart.
 func (a *engineSession) restartable() bool { return a.proto >= wire.VersionRestart }
 
-// restart is signaling connection.restart (ADR-0017 §2, §4): the
+// restart is signaling connection.restart: the
 // dashboard asks for an ICE restart of an established connection, on the
 // socket it has now. The connection is taken back on b only for the same
-// user, sign-in session and tab session and key (R4), and only after
+// user, sign-in session and tab session and key, and only after
 // every check of the lease's extension passes again, against the engine
-// session the restart goes to (R5); the asker gets fresh ICE servers for
+// session the restart goes to; the asker gets fresh ICE servers for
 // the connection's own pool and transport, charged as a new connection's
-// and within the connection's restart budget (R7, R9), and the host is
+// and within the connection's restart budget, and the host is
 // sent connection.restart. Everything else is the uniform
 // connection.error, the same for an unknown cid; a connection no longer
 // allowed is revoked on its host too.
@@ -87,7 +87,7 @@ func (h *Hub) restart(ctx context.Context, b *browserSession, cid string) {
 		refuse("engine_version")
 		return
 	}
-	// R5: what the lease's extension checks, now, against a.
+	// What the lease's extension checks, now, against a.
 	if !h.stillAllowed(ctx, c, a) {
 		if h.forgetIf(c) {
 			h.revokePermits(c.machineID, []string{c.jti})
@@ -95,7 +95,7 @@ func (h *Hub) restart(ctx context.Context, b *browserSession, cid string) {
 		refuse("not_allowed")
 		return
 	}
-	// The connection's own restart budget (R9): its servers are minted
+	// The connection's own restart budget: its servers are minted
 	// below, and a restart passes none of the limits a new connection does.
 	if !h.restartsConn.Allow(cid, now) {
 		h.restartRefused(c)
@@ -115,7 +115,7 @@ func (h *Hub) restart(ctx context.Context, b *browserSession, cid string) {
 	// makes an orphan under: an asking socket that closed during the
 	// checks above (the database, the servers' minting) has had its
 	// browserGone already, which found nothing of its own, so it takes
-	// nothing back and extends nothing (R10); one that closes after this
+	// nothing back and extends nothing; one that closes after this
 	// finds the connection its own and makes it an orphan again. enqueue,
 	// not send: closing a slow peer writes to its socket, never under h.mu.
 	h.mu.Lock()
@@ -149,16 +149,16 @@ func (h *Hub) restart(ctx context.Context, b *browserSession, cid string) {
 
 // logRestart is the one line a restart leaves in the control plane's log
 // at each outcome: the connection's ID and a fixed code, nothing a person
-// wrote and no address. accepted and established are Info: R9 bounds them
-// (six per connection in 5 minutes). A refusal is Debug: a socket can ask
+// wrote and no address. accepted and established are Info: the restart budget
+// bounds them (six per connection in 5 minutes). A refusal is Debug: a socket can ask
 // for restarts of unknown or too recent cids as fast as its message limit
 // lets it (MessagesPerMinute), and each would be a line. The asker's
-// refusal stays uniform (R4); the code says to the operator which check
-// refused it: gate (R4/R9: unknown, another principal, not established,
+// refusal stays uniform; the code says to the operator which check
+// refused it: gate (unknown, another principal, not established,
 // lapsed, in flight or too soon, or a holder that answered a probe
 // lately), holder_live (the holder answered this probe), engine_version
-// (no engine session, or one below v5), not_allowed (R5), budget (R9),
-// relay (R7), ended (a revocation found it meanwhile, or the asker
+// (no engine session, or one below v5), not_allowed (the lease's checks),
+// budget, relay (the relay allowance), ended (a revocation found it meanwhile, or the asker
 // closed). "established" is the round trip done (the engine's word).
 func logRestart(cid, outcome, reason string) {
 	if reason == "" {
@@ -176,7 +176,7 @@ type holderProbe struct {
 	answered bool
 }
 
-// restartGate is R4 and R9 under the lock. It returns a nil connection
+// restartGate is the asker and timing checks under the lock. It returns a nil connection
 // when the restart is refused; the connection and a nil holder when it is
 // taken (restarting set, the replaces window open); and the connection
 // with its holder and the holder's probe when only the holder's silence
@@ -192,9 +192,9 @@ func (h *Hub) restartGate(b *browserSession, cid string, probed bool) (*conn, *b
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	c := h.conns[cid]
-	// R4: the same user, session, tab session and key, as open's
+	// The same user, session, tab session and key, as open's
 	// predicate; established and within its lease, with no restart in
-	// flight and none in the last RestartEvery (R9).
+	// flight and none in the last RestartEvery.
 	ok := c != nil && c.browser != nil && c.established &&
 		c.sid == b.p0.Session.SID && c.userID == b.p0.User.ID && c.tabID == tabID && c.jkt == jkt &&
 		now.Sub(c.extended) < h.t.Lease &&
@@ -316,8 +316,8 @@ func (h *Hub) forgetIf(c *conn) bool {
 	return true
 }
 
-// restartICE mints a restart's ICE servers as a new connection's are
-// (ADR-0017 §8, R7): the relay allowance of the connection's own pool (the
+// restartICE mints a restart's ICE servers as a new connection's are:
+// the relay allowance of the connection's own pool (the
 // guest's shared pool for a connection under a share, the user's own
 // otherwise) decides, and the credentials are charged to it. A relay-only
 // connection with no relay to give is refused; any other gets STUN alone
@@ -340,7 +340,7 @@ func (h *Hub) restartICE(ctx context.Context, c *conn) ([]wire.ICEServer, bool) 
 
 // disconnected relays the host's connection.disconnected to the socket
 // that holds the connection, an established one, at most once in
-// DisconnectedEvery (R9); an orphan's goes nowhere.
+// DisconnectedEvery; an orphan's goes nowhere.
 func (h *Hub) disconnected(a *engineSession, cid string) {
 	now := time.Now()
 	h.mu.Lock()

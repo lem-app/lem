@@ -26,9 +26,9 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// What Lem does itself for an account whose security is the provider's
-// (ADR-0007 §3.4): sign out everywhere, the list of recent sign-ins, and a
-// notice on every session for every machine added or re-keyed.
+// What Lem does itself for an account whose security is the provider's: sign
+// out everywhere, the list of recent sign-ins, and a notice on every session
+// for every machine added or re-keyed.
 
 const (
 	// NoticeWindow is how long a machine added or re-keyed is shown.
@@ -49,7 +49,7 @@ const (
 // connections and closes its signaling sockets (4001). No cookie is
 // cleared: the one this request carried is revoked, hence inert, and a
 // Set-Cookie could end a sign-in this browser made meanwhile (as for a
-// bound logout, ADR-0003 §9.4). The dashboard then runs its own sign-out.
+// bound logout). The dashboard then runs its own sign-out.
 func (s *Service) LogoutAll(w http.ResponseWriter, r *http.Request, p Principal) {
 	if !p.Authenticated() {
 		httpx.Problem(w, "unauthenticated")

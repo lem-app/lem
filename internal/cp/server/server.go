@@ -22,9 +22,9 @@
 //
 //   - every route answers only on the configured public host;
 //   - a cookie-authenticated route (HandleCookie) refuses Sec-Fetch-Site
-//     same-site and cross-site (ADR-0003 §8.1), requires Origin to equal the
-//     public origin exactly on any method other than GET and HEAD
-//     (ADR-0002 §4, N-04), and then requires a live session;
+//     same-site and cross-site, requires Origin to equal the public origin
+//     exactly on any method other than GET and HEAD, and then requires a
+//     live session;
 //   - an engine route (HandleEngine) is never cookie-authenticated and so is
 //     exempt from the Origin rule;
 //   - GET routes have no side effects beyond starting a sign-in.
@@ -78,9 +78,9 @@ type Core struct {
 	Hub    *live.Hub
 	Relay  *relay.Ledger
 	Serve  *serve.Server
-	// Entitlements is every user's limits (ADR-0011 §10.3).
+	// Entitlements is every user's limits.
 	Entitlements *entitlements.Lookup
-	// Reports is the abuse-report intake (ADR-0010 §9, ADR-0011 §12.3):
+	// Reports is the abuse-report intake:
 	// every report is filed through it, within its limits. With sharing on,
 	// a report may name a share its reporter is a party to
 	// (reportableShare); with it off, a report naming a grant is refused
@@ -105,7 +105,7 @@ type Options struct {
 	ProviderTimeout time.Duration
 	// Now is the wall clock; nil means time.Now.
 	Now func() time.Time
-	// OnSessionRevoked is passed to auth (ADR-0002 §10 fan-out).
+	// OnSessionRevoked is passed to auth, which fans revocations out to it.
 	OnSessionRevoked auth.RevocationListener
 	// Enroll tunes the enrollment limits (tests).
 	Enroll enroll.Options
@@ -169,7 +169,7 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Core, error) {
 	}
 	srv, err := serve.New(serve.Options{PublicOrigin: cfg.PublicOrigin, Suffix: cfg.OriginSuffix, Port: cfg.OriginPort,
 		DashboardDir: cfg.DashboardDir, RuntimeDir: cfg.RuntimeDir, Providers: providers,
-		// The runtime's switch is the CP's one switch (ADR-0014 §11): off
+		// The runtime's switch is the CP's one switch: off
 		// unless turned on and the frames are cross-site with D.
 		OwnTab: cfg.OwnTabs(), Staging: stagingMeta(cfg, now())})
 	if err != nil {
@@ -183,19 +183,19 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Core, error) {
 		return nil, err
 	}
 	if !ents.Configured() {
-		// Self-hosted means unlimited (ADR-0011 §10.3), but a hosted
+		// Self-hosted means unlimited, but a hosted
 		// deployment whose control.json lost its plans block would run
 		// unlimited too: say so at every start.
 		slog.Warn(NoPlansWarning)
 	}
 	if cfg.Sharing.Enabled && !cfg.AppSharing() {
-		// ADR-0013 §7.1: a shared app would run same-site with the guest's
+		// A shared app would run same-site with the guest's
 		// dashboard, so this deployment shares terminals only.
 		slog.Info("cp: sharing apps is off: the resource frames are on the dashboard's site (put origin_suffix on another registrable domain to turn it on)",
 			"public_origin", cfg.PublicOrigin, "origin_suffix", cfg.OriginSuffix)
 	}
 	if cfg.OwnTabsEnabled && !cfg.OwnTabs() {
-		// ADR-0014 §11: a tab shell would sit same-site with the dashboard's
+		// A tab shell would sit same-site with the dashboard's
 		// session, and gain nothing there.
 		slog.Info("cp: own tabs are off: the resource frames are on the dashboard's site (put origin_suffix on another registrable domain to turn them on)",
 			"public_origin", cfg.PublicOrigin, "origin_suffix", cfg.OriginSuffix)
@@ -281,27 +281,27 @@ func (c *Core) Close() error {
 }
 
 // NoPlansWarning is logged at start when control.json has no plans block:
-// sharing and publishing are then not limited (ADR-0011 §10.3). A
+// sharing and publishing are then not limited. A
 // deployment that enables sharing must have one.
-const NoPlansWarning = "cp: no plans block in the configuration: sharing and publishing are not limited (ADR-0011 §10.3)"
+const NoPlansWarning = "cp: no plans block in the configuration: sharing and publishing are not limited"
 
 // SweepInterval is how often Run ends expired sessions.
 const SweepInterval = time.Minute
 
 // ReportPruneInterval is how often Run deletes reports past their
-// retention (store.ReportRetention, ADR-0011 §12.4): a year's limit has no
+// retention (store.ReportRetention): a year's limit has no
 // use for a finer step.
 const ReportPruneInterval = time.Hour
 
 // PruneReports deletes the abuse reports older than store.ReportRetention
-// (ADR-0011 §12.4) and returns how many went; Run calls it every
+// and returns how many went; Run calls it every
 // ReportPruneInterval.
 func (c *Core) PruneReports(ctx context.Context) (int64, error) {
 	return c.DB.PruneReports(ctx, c.now().Add(-store.ReportRetention))
 }
 
 // Run ends expired and disabled users' sessions every SweepInterval, so
-// that OnSessionRevoked hears of expiry too (ADR-0002 §10), and deletes
+// that OnSessionRevoked hears of expiry too, and deletes
 // abuse reports past their retention every ReportPruneInterval, until ctx
 // ends.
 func (c *Core) Run(ctx context.Context) {
@@ -328,7 +328,7 @@ func (c *Core) Run(ctx context.Context) {
 				}
 			}
 			// Ended tab sessions are kept 30 days, so a tab loaded later
-			// learns why (ADR-0014 §5.1).
+			// learns why.
 			if _, err := c.DB.PruneTabs(ctx, now.Add(-store.TabRetention)); err != nil && ctx.Err() == nil {
 				slog.Error("cp: tab session prune", "err", err)
 			}
@@ -343,7 +343,7 @@ func (c *Core) Run(ctx context.Context) {
 
 func (c *Core) routes() {
 	// Starting a sign-in or a step-up is a navigation this origin must have
-	// made itself (review R5): a foreign page must not be able to send the
+	// made itself: a foreign page must not be able to send the
 	// browser through the provider.
 	c.mux.HandleFunc("GET /auth/login", func(w http.ResponseWriter, r *http.Request) {
 		if c.ownNavigation(w, r) {
@@ -369,7 +369,7 @@ func (c *Core) routes() {
 		}
 	})
 
-	// Sign out everywhere (ADR-0007 §3.4) needs a live session and the
+	// Sign out everywhere needs a live session and the
 	// Origin rule; the list of sign-ins is read-only.
 	c.HandleCookie("POST /auth/logout-all", func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
 		if httpx.EmptyBody(w, r, "auth.logout_all.request") {
@@ -381,8 +381,8 @@ func (c *Core) routes() {
 	// rule, as every cookie route that changes state.
 	c.HandleCookie("POST /v1/notices/ack", c.Auth.AckNotices)
 	c.HandleCookie("GET /v1/me", c.Auth.Me)
-	// The workspace, one document per user (docs/design/dashboard-workspace.md
-	// §4): a live session for both; PUT also under the Origin rule.
+	// The workspace, one document per user: a live session for both; PUT
+	// also under the Origin rule.
 	c.HandleCookie("GET /v1/workspace", c.Workspace.Get)
 	c.HandleCookie("PUT /v1/workspace", c.Workspace.Put)
 	c.mux.HandleFunc("GET /__lem/clear-cookies", c.clearCookiesPage)
@@ -394,15 +394,15 @@ func (c *Core) routes() {
 	c.HandleEngine("POST /v1/enrollments/exchange", c.Enroll.Exchange)
 	c.HandleEngine("POST /v1/enrollments/confirm", c.Enroll.Confirm)
 
-	// The engine's endpoint before v0.1.4 (ADR-0002 §7.1): an engine still
+	// The engine's endpoint before v0.1.4: an engine still
 	// on v0.1.3 is told it is gone, not that nothing is there. A plain
 	// handler: no upgrade, no authentication, no audit row, any method.
 	// Delete after v0.2, with the installer's legacy.go.
 	c.mux.HandleFunc(retiredEnginePath, retiredEngine)
 
 	// Anything else under an API prefix, a wrong method included, gets the
-	// problem body rather than the mux's plain-text 404 (review
-	// control-live 1, N4). More specific patterns win over these.
+	// problem body rather than the mux's plain-text 404. More specific
+	// patterns win over these.
 	for _, prefix := range []string{"/auth/", "/v1/", "/__lem/"} {
 		c.mux.HandleFunc(prefix, func(w http.ResponseWriter, _ *http.Request) { httpx.NotFound(w) })
 	}
@@ -423,7 +423,7 @@ func retiredEngine(w http.ResponseWriter, _ *http.Request) {
 // HealthPath answers 200 "ok" on any host and reveals nothing else.
 const HealthPath = "/healthz"
 
-// ServeHTTP routes by Host first (ADR-0003 §8.4): the public host gets the
+// ServeHTTP routes by Host first: the public host gets the
 // API and the dashboard; a host matching the label regex under the suffix
 // gets the resource-frame runtime for its role; anything else the refusal
 // page. Nothing is derived from the first dot.
@@ -435,8 +435,8 @@ func (c *Core) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if AdminPath(r.URL.Path) {
-		// The admin dashboard is served on its own socket only (ADR-0012
-		// §2.4): here, on every host, its paths are not found, before the
+		// The admin dashboard is served on its own socket only: here, on
+		// every host, its paths are not found, before the
 		// dashboard's fallback could answer them with its page.
 		w.Header().Set("Cache-Control", "no-store")
 		httpx.NotFound(w)
@@ -451,7 +451,7 @@ func (c *Core) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		c.Serve.Dashboard(w, r)
 	case c.labelHost(r.Host):
-		// No label host has a Lem cookie (ADR-0003 §8.3; ADR-0014 §4.3):
+		// No label host has a Lem cookie:
 		// none is read there, whatever an edge passes.
 		r.Header.Del("Cookie")
 		if f := c.labelRequest.Load(); f != nil {
@@ -476,11 +476,11 @@ func apiHeaders(h http.Header) {
 	h.Set("Referrer-Policy", "no-referrer")
 }
 
-// serveTab serves a t host (ADR-0014 §3.2): the tab shell's document to a
+// serveTab serves a t host: the tab shell's document to a
 // top-level navigation on any path, the tab API and the shell's own files
 // under /__lem/tab/, and the refusal page for anything else (another
 // method, a frame, a worker, /__bb/, the runtime). With own tabs off, or
-// frames same-site with the dashboard (§11), a t host is as any unknown
+// frames same-site with the dashboard, a t host is as any unknown
 // host: the API paths are not_found and everything else the refusal page.
 func (c *Core) serveTab(w http.ResponseWriter, r *http.Request) {
 	p := r.URL.Path
@@ -513,14 +513,14 @@ func (c *Core) serveTab(w http.ResponseWriter, r *http.Request) {
 }
 
 // AdminPath reports a path of the admin dashboard's (/admin, /admin/...),
-// which the public listener never serves (ADR-0012 §2.4).
+// which the public listener never serves.
 func AdminPath(p string) bool { return p == "/admin" || strings.HasPrefix(p, "/admin/") }
 
 func apiPath(p string) bool {
 	return strings.HasPrefix(p, "/auth/") || strings.HasPrefix(p, "/v1/") || strings.HasPrefix(p, "/__lem/")
 }
 
-// labelHost applies ADR-0003 §3's Host regex, and requires the configured
+// labelHost applies the label Host regex, and requires the configured
 // origin port (none for 443).
 func (c *Core) labelHost(host string) bool {
 	if !protocol.IsOriginHost(host, c.Config.OriginSuffix) {
@@ -536,8 +536,8 @@ func (c *Core) labelHost(host string) bool {
 	return port == strconv.Itoa(c.Config.OriginPort)
 }
 
-// clearCookiesPage is the confirm page of ADR-0003 §8.1's cookie recovery
-// (App. B): a GET changes nothing.
+// clearCookiesPage is the confirm page of the cookie recovery: a GET
+// changes nothing.
 func (c *Core) clearCookiesPage(w http.ResponseWriter, _ *http.Request) {
 	h := w.Header()
 	h.Set("Content-Type", "text/html; charset=utf-8")
@@ -567,7 +567,7 @@ func (c *Core) clearCookies(w http.ResponseWriter, r *http.Request) {
 // set, the user query parameter), and is refused unless that is the
 // session's user: the cookie is the browser's, shared by every tab, and a
 // page built for one user must never act or read as another who signed in
-// since in another tab (ADR-0003 implementation notes §H). The one route
+// since in another tab. The one route
 // exempt is GET /v1/me, from which the page learns its user.
 func (c *Core) HandleCookie(pattern string, h CookieHandler) {
 	_, exempt := unboundRoutes[pattern]
@@ -643,9 +643,9 @@ func (c *Core) browserChecks(w http.ResponseWriter, r *http.Request) bool {
 		httpx.Problem(w, "forbidden_origin")
 		return false
 	}
-	// ADR-0002 §4: every cookie-authenticated non-GET request and every
-	// WebSocket upgrade carries the exact Origin. An upgrade is a GET, and
-	// a missing Sec-Fetch-Site must not be what lets one through (R4).
+	// Every cookie-authenticated non-GET request and every WebSocket
+	// upgrade carries the exact Origin. An upgrade is a GET, and a missing
+	// Sec-Fetch-Site must not be what lets one through.
 	if (httpx.IsUpgrade(r) || (r.Method != http.MethodGet && r.Method != http.MethodHead)) && !c.OriginAllowed(r) {
 		httpx.Problem(w, "forbidden_origin")
 		return false
@@ -661,8 +661,8 @@ func (c *Core) browserChecks(w http.ResponseWriter, r *http.Request) bool {
 // foreign link loses nothing but a click.
 func (c *Core) ownNavigation(w http.ResponseWriter, r *http.Request) bool {
 	// The browser floor is where this is enforced: every browser with
-	// WebCrypto Ed25519 (ADR-0002 Q4) sends Fetch Metadata, so a request
-	// without it is refused, fail closed (review 2, N1). Such a client
+	// WebCrypto Ed25519 sends Fetch Metadata, so a request
+	// without it is refused, fail closed. Such a client
 	// cannot start a sign-in at all; the page below says so.
 	switch r.Header.Get("Sec-Fetch-Site") {
 	case "same-origin", "none":

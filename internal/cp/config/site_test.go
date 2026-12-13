@@ -26,7 +26,7 @@ import (
 
 // The private-section entries these tests stand on: real entries of the
 // list embedded in golang.org/x/net/publicsuffix, standing in for a listed
-// lemhost.app (ADR-0013 Q4). If a dependency bump moves one, the tests
+// lemhost.app. If a dependency bump moves one, the tests
 // below would prove nothing, so this fails first.
 var privateEntries = []string{"github.io", "netlify.app"}
 
@@ -41,7 +41,7 @@ func TestPrivateEntriesAreListed(t *testing.T) {
 	}
 }
 
-// The site check (ADR-0013 §7.1): app sharing may be on only when the
+// The site check: app sharing may be on only when the
 // resource frames are on another registrable domain than the dashboard.
 // Every layout that is same-site, or that the check cannot place on a
 // registrable domain, says false: a shared app would otherwise run
@@ -96,7 +96,7 @@ func TestCrossSite(t *testing.T) {
 		{"https://lem.netlify.app", "netlify.app", false},
 		// Two registrants of one private-section entry (a dynamic-DNS
 		// provider's, say): split by the whole list, joined by the ICANN
-		// section, so same-site (ADR-0013 §7.1: a browser with an older
+		// section, so same-site (a browser with an older
 		// list, or after the entry is dropped, sees them same-site).
 		{"https://lem-alice.github.io", "frames-alice.github.io", false},
 		{"https://lem-alice.netlify.app", "frames-alice.netlify.app", false},
@@ -140,7 +140,7 @@ func TestAppSharing(t *testing.T) {
 	}
 }
 
-// OT-19 (ADR-0014 §11): own tabs need both, the switch on and frames
+// Own tabs need both, the switch on and frames
 // cross-site with the dashboard; a same-site deployment is off whatever
 // the switch says.
 func TestOwnTabsSiteCheck(t *testing.T) {
@@ -157,15 +157,15 @@ func TestOwnTabsSiteCheck(t *testing.T) {
 	} {
 		cfg := &config.Config{PublicOrigin: "https://app.lem.gg", OriginSuffix: c.suffix, OwnTabsEnabled: c.on}
 		if got := cfg.OwnTabs(); got != c.want {
-			t.Errorf("SECURE: OT-19: switch %v, suffix %q: OwnTabs() = %v, want %v", c.on, c.suffix, got, c.want)
+			t.Errorf("SECURE: switch %v, suffix %q: OwnTabs() = %v, want %v", c.on, c.suffix, got, c.want)
 		}
 	}
 	if (*config.Config)(nil).OwnTabs() {
-		t.Error("SECURE: OT-19: a nil config has own tabs")
+		t.Error("SECURE: a nil config has own tabs")
 	}
 }
 
-// ADR-0003 §8.4, ADR-0013 Q4: an origin suffix that is itself a
+// An origin suffix that is itself a
 // private-section entry is refused unless the operator says it is their own
 // listing (origin_suffix_owned, or LEM_ORIGIN_SUFFIX_OWNED): on a
 // platform's entry anyone may register a label's name. Said so, it neither

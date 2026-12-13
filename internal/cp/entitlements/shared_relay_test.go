@@ -24,7 +24,7 @@ import (
 	"github.com/lem-app/lem/internal/cp/entitlements"
 )
 
-// The allowance for what is shared with a user (ADR-0015 §8.4) is its own
+// The allowance for what is shared with a user is its own
 // limit: by default the same size as the user's own (turn.allowance), or
 // turn.shared_allowance; unlimited without turn.allowance, as the own one
 // is; each override changes its own pool only. A shared_allowance without

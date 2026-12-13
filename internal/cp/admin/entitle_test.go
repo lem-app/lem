@@ -32,14 +32,13 @@ import (
 	"github.com/lem-app/lem/internal/cp/store"
 )
 
-// `lem-control admin entitle` (ADR-0011 §10.3): shows a user's limits and
+// `lem-control admin entitle` shows a user's limits and
 // where each comes from; sets, replaces and removes one override, with a
 // note, each audited as entitlement.set; sets a plan this release knows;
 // and refuses everything else without writing.
 func TestEntitle(t *testing.T) {
 	ctx := context.Background()
-	// The hosted deployment's plans block: the free plan is ADR-0011
-	// §10.1's figures.
+	// The hosted deployment's plans block.
 	h := cptest.New(t, cptest.WithPlans(entitlements.FreePlan(0).PlanValues()))
 	a := h.NewBrowser()
 	a.Login("idp", cptest.Alice.Subject)
@@ -329,7 +328,7 @@ func TestHoldReport(t *testing.T) {
 	if out := h.MustAdmin("hold-report", id, "off"); !strings.Contains(out, "lifted") {
 		t.Fatalf("lift: %s", out)
 	}
-	// SECURE (L4): each change is audited as report.held, in the change's
+	// SECURE: each change is audited as report.held, in the change's
 	// transaction; a repeat that changes nothing records nothing.
 	evs, err := h.Core.DB.AuditEvents(ctx, audit.ReportHeld)
 	if err != nil {
