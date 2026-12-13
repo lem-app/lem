@@ -45,7 +45,7 @@ check "ci-paths: gate.sh runs everything" is_all scripts/gate.sh
 check "ci-paths: scripts/lib runs everything" is_all scripts/lib/build.sh
 check "ci-paths: a harness script runs everything" is_all scripts/runtime-e2e.sh
 check "ci-paths: the harness tests run everything" is_all scripts/test/harness-test.sh
-check "ci-paths: a doc-only change runs nothing" bash -c '[ "$1" = "plan_ok " ]' _ "$(plan docs/macos/manual-checks.md CONTRIBUTING.md docs/assets/lem-black.svg)"
+check "ci-paths: a doc-only change runs nothing" bash -c '[ "$1" = "plan_ok " ]' _ "$(plan docs/operations/deploy.md CONTRIBUTING.md docs/assets/lem-black.svg)"
 check "ci-paths: README.md runs Go (the release key test reads it)" has go README.md
 check "ci-paths: docs/protocol runs Go (the schema test reads it)" has go docs/protocol/messages.md
 check "ci-paths: THIRD_PARTY_NOTICES.md (shipped in every tarball) runs the bundle" has bundle THIRD_PARTY_NOTICES.md

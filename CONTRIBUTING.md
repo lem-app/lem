@@ -83,7 +83,7 @@ The layout is in the [README](./README.md#layout).
 
 ## Rules for changes
 
-[CLAUDE.md](./CLAUDE.md) holds the project's rules for people and AI assistants alike. The ones
+[AGENTS.md](./AGENTS.md) holds the project's rules for people and AI assistants alike. The ones
 that most often matter:
 
 - **License headers.** Every new `.go`, `.ts`, `.tsx`, `.js`, `.jsx` and script file starts with

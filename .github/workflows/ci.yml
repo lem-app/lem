@@ -27,7 +27,7 @@ permissions:
 
 jobs:
   # --------------------------------------------------------------------------
-  # Every tracked source file must carry the SPDX header CLAUDE.md mandates.
+  # Every tracked source file must carry the AGPL SPDX header.
   # --------------------------------------------------------------------------
   license-headers:
     name: license-headers
