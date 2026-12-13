@@ -29,7 +29,7 @@
 # installs is compared strictly.
 #
 # release_record OURS THEIRS: release_compare, then the record
-# OURS/R-08-COMPARED, naming the SHA-256 of both SHA256SUMS.
+# OURS/CI-COMPARED, naming the SHA-256 of both SHA256SUMS.
 # release-publish.sh refuses a directory without a record that matches its
 # SHA256SUMS, and uploads only files whose hashes SHA256SUMS lists.
 # ---------------------------------------------------------------------------
@@ -76,13 +76,13 @@ release_record() {
     echo "compared with another build of the same commit; every engine asset matched"
     echo "ours $(sha256sum <"$ours/SHA256SUMS" | cut -c1-64)"
     echo "theirs $(sha256sum <"$theirs/SHA256SUMS" | cut -c1-64)"
-  } >"$ours/R-08-COMPARED"
+  } >"$ours/CI-COMPARED"
 }
 
-# release_recorded DIR succeeds if DIR/R-08-COMPARED exists and names
+# release_recorded DIR succeeds if DIR/CI-COMPARED exists and names
 # DIR/SHA256SUMS as it is now.
 release_recorded() {
   local dir="$1"
-  [ -f "$dir/R-08-COMPARED" ] && [ -f "$dir/SHA256SUMS" ] &&
-    grep -qx "ours $(sha256sum <"$dir/SHA256SUMS" | cut -c1-64)" "$dir/R-08-COMPARED"
+  [ -f "$dir/CI-COMPARED" ] && [ -f "$dir/SHA256SUMS" ] &&
+    grep -qx "ours $(sha256sum <"$dir/SHA256SUMS" | cut -c1-64)" "$dir/CI-COMPARED"
 }

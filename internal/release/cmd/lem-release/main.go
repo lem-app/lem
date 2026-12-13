@@ -29,7 +29,7 @@
 // units/ against the source tree's templates byte for byte.
 // verify is the gate before publication: the manifest and install.sh
 // signed by the given key (or, with -pinned, by this build's production
-// key set, the key of the ceremony of 2026-11-29), every listed file
+// key set, the one key in lem-release.pub), every listed file
 // present with its signed size and hash, install.sh pinning that same key,
 // and every engine tarball's lem pinning it and not the test key (a static
 // byte check); it refuses an unsigned or wrongly signed release. key-id prints a
@@ -196,7 +196,7 @@ func manifestGate(released bool, args []string) error {
 	commit := fs.String("commit", "", "the 40-hex commit")
 	date := fs.String("date", "", "YYYY-MM-DD (the commit's date, for reproducibility)")
 	formats := fs.String("formats", "", "a file of `format <kind> <n>` lines (lem version --formats)")
-	units := fs.String("units", "", "the source tree's unit templates (R-13)")
+	units := fs.String("units", "", "the source tree's unit templates, which the binary must embed unchanged")
 	dir := fs.String("dir", "", "the directory holding the files")
 	out := fs.String("o", "", "the manifest to write")
 	if err := fs.Parse(args); err != nil {
@@ -295,7 +295,7 @@ func checkTarball(path, goos, arch, units string) error {
 			return err
 		}
 		if want.SHA256 != e.SHA256 || want.Size != e.Size {
-			return fmt.Errorf("%s: %s differs from the template the binary embeds (R-13)", filepath.Base(path), e.Name)
+			return fmt.Errorf("%s: %s differs from the source tree's template", filepath.Base(path), e.Name)
 		}
 		seen++
 	}
@@ -317,12 +317,10 @@ var ErrDarwinGate = errors.New("the darwin gate")
 
 // DarwinReleased is the compiled half of the darwin gate (with
 // DARWIN_IN_RELEASE in scripts/release/package.sh and install.sh's
-// macos_builds line; TestDarwinGateOwnersAgree ties the three): true since
-// the owner's checks on a real Mac (docs/macos/manual-checks.md). While it
-// was false lem-release writes a manifest with a darwin tarball
-// only for a test-key build, and its verify, the gate before publication,
-// refuses any manifest that lists one; once
-// true, verify requires one. It lives in the release tool, not in
+// macos_builds line; TestDarwinGateOwnersAgree ties the three). While it
+// is false, lem-release writes a manifest with a darwin tarball only for a
+// test-key build, and its verify, the gate before publication, refuses any
+// manifest that lists one; while it is true, verify requires one. It lives in the release tool, not in
 // internal/release, which the engine links: so flipping it changes no byte
 // of the engine binaries (a source change in a linked package changes their
 // Go build ID).
@@ -406,7 +404,7 @@ func darwinGate(path string, released bool) error {
 		return fmt.Errorf("%s: %w", filepath.Base(path), err)
 	}
 	if !bytes.Contains(bin, []byte(testKeyA)) {
-		return fmt.Errorf("%w: %s is a release build's, and no release lists a darwin tarball before ADR-0008 phase 3 (lem-release DarwinReleased; only a lem_testkeys build may, for the macOS CI job)",
+		return fmt.Errorf("%w: %s is a release build's: while DarwinReleased is false, only a lem_testkeys build (the macOS CI job's) may list a darwin tarball",
 			ErrDarwinGate, filepath.Base(path))
 	}
 	return nil
@@ -511,7 +509,7 @@ func verifyGate(released bool, args []string, stdout io.Writer) error {
 		}
 		ks = release.Pinned()
 		if len(ks.IDs()) == 0 {
-			return fmt.Errorf("%w: this tree pins no production key (from before the key ceremony, or a fork): it publishes nothing (docs/release/README.md §1)", release.ErrNoKeys)
+			return fmt.Errorf("%w: this tree pins no production key (a development tree or a fork), so it publishes nothing: pin the release key first (docs/release/README.md)", release.ErrNoKeys)
 		}
 	} else {
 		k, err := readPub(*pub)
@@ -551,7 +549,7 @@ func verifyGate(released bool, args []string, stdout io.Writer) error {
 	// and lem update there failing).
 	switch f, err := rel.TarballFor("darwin", "arm64"); {
 	case err == nil && !released:
-		return fmt.Errorf("%w: the manifest lists %s, and no release carries a darwin tarball before ADR-0008 phase 3 (lem-release DarwinReleased)", ErrDarwinGate, f.Name)
+		return fmt.Errorf("%w: the manifest lists %s, and no release may carry a darwin tarball while DarwinReleased is false", ErrDarwinGate, f.Name)
 	case err == nil:
 		if err := checkPins(filepath.Join(dir, f.Name), "darwin", "arm64", ks); err != nil {
 			return err

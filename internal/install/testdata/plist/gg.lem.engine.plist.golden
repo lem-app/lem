@@ -4,7 +4,7 @@
 SPDX-License-Identifier: AGPL-3.0-or-later
 Copyright (c) 2025 Lem
 
-The LaunchAgent for Lem Engine on macOS (ADR-0008 §6.2), the
+The LaunchAgent for Lem Engine on macOS, the
 counterpart of lem-engine.service. A template: the installer renders the
 absolute paths of the versioned lem binary (V/lem, never current/lem: the
 health check reads the running path, which launchd does not resolve),

@@ -121,8 +121,6 @@ internal/install/preflight.go	lem-agent\.service	inside Lem on a machine not yet
 internal/install/internal_test.go	lem-agent\.service	inside Lem on a machine not yet moved from before v0.1.4 (delete after v0.2)
 internal/cp/server/server.go	(/v1/agent/control|called the agent)	the retired endpoint, answered 410 Gone (delete after v0.2)
 internal/cp/server/retired_test.go	/v1/agent/control	the retired endpoint, answered 410 Gone (delete after v0.2)
-internal/engine/resources/internal/tmux/units/*	(The agent never starts a tmux|the agent sets it on)	placed on machines as v0.1.3 placed them, byte for byte: a change would report a terminal server restart pending on every upgraded machine
-internal/install/testdata/plist/gg.lem.tmux.plist.golden	The agent never starts a tmux	the rendered gg.lem.tmux.plist, kept as v0.1.3 placed it
 e2e/macos/legacy-test.sh	(gg\.lem\.agent|\(agent\||lem agent run|called the agent|agent-stopped-itself)	the macOS legacy case: a Mac installed by v0.1.3 (delete after v0.2)
 docs/macos/manual-checks.md	(gg\.lem\.agent(\.plist)?|called the agent|"agent","run"|\(agent\||agent\.log|agent-stopped-itself)	step 13a: a Mac on v0.1.3 (delete after v0.2)
 EOF

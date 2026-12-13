@@ -15,7 +15,7 @@
 # Public License for more details.
 #
 # ---------------------------------------------------------------------------
-# Lem's bootstrap (ADR-0005 §6.2). It only fetches a release, verifies it
+# Lem's bootstrap. It only fetches a release, verifies it
 # against the release key pinned below, and hands over to the verified
 # binary's `lem install`, which does everything else (and verifies again).
 #
@@ -33,11 +33,10 @@
 # ssh without -t) it stops after installing, with status 3 and the one
 # command that finishes it.
 #
-# On macOS (ADR-0008): Apple silicon and macOS 15 or later only, a GUI login
-# session for this user (launchctl print gui/<uid>), and tmux and minisign
-# from Homebrew (brew install tmux minisign): the system openssl is LibreSSL,
-# which cannot verify the signature. No release carries a macOS build before
-# ADR-0008 phase 3: until then this script says so on a Mac and stops.
+# On macOS: Apple silicon and macOS 15 or later only, a GUI login session
+# for this user (launchctl print gui/<uid>), and tmux and minisign from
+# Homebrew (brew install tmux minisign): the system openssl is LibreSSL,
+# which cannot verify the signature.
 #
 # Options (everything else is passed to `lem install`):
 #   --version vX.Y.Z   install this release, not the latest (or LEM_VERSION)
@@ -49,7 +48,7 @@
 #   LEM_VERIFIER       openssl or minisign (default: openssl when it is 3.0
 #                      or later, else minisign when installed)
 #
-# What this protects, plainly (ADR-0005 §3): it verifies the release with
+# What this protects, plainly: it verifies the release with
 # the key pinned in this file. It protects a first install only if this
 # file itself came by a trusted path: a copy you reviewed, one fetched from
 # a pinned commit, or one checked with
@@ -64,7 +63,7 @@
 # /tmp, never as root. On a failure it removes its own files by name (never
 # rm -r); after the hand-over `lem install` removes them.
 #
-# The verification (ADR-0005 §5.3), with OpenSSL 3.0 or later:
+# The verification, with OpenSSL 3.0 or later:
 #   - the minisign public key is base64 of "Ed" || key ID (8) || Ed25519
 #     key (32); it is wrapped as a DER SubjectPublicKeyInfo (the fixed
 #     12-byte prefix 302a300506032b6570032100) for `openssl pkeyutl`;
@@ -83,9 +82,9 @@
 #     the computed tarball name (an awk exact match), and that tarball's
 #     size and SHA-256.
 # OpenSSL in FIPS mode has no BLAKE2b: the script fails closed and says so.
-# With `minisign` (the manual path for hosts without OpenSSL 3, ADR-0005
-# Q9), `minisign -V -P` does the two signature checks, and the algorithm and
-# key ID are still checked here.
+# With `minisign` (the path for hosts without OpenSSL 3), `minisign -V -P`
+# does the two signature checks, and the algorithm and key ID are still
+# checked here.
 #
 # The whole script is the body of main, called on its last line, so a
 # truncated download (curl | sh) executes nothing. The call is a brace
@@ -98,20 +97,18 @@ main() {
 	set -u
 	umask 077
 
-	# The pinned release key (ADR-0005 §5.1): minisign public key, base64.
-	# Key ID 7203A5CFE7822481, of the signing-key ceremony of 2026-11-29
-	# (docs/release/README.md §1, lem-release.pub); the same key is pinned
-	# in internal/release/keys_production.go, and the release build refuses
+	# The pinned release key: minisign public key, base64, key ID
+	# 7203A5CFE7822481 (lem-release.pub). The same key is pinned in
+	# internal/release/keys_production.go, and the release build refuses
 	# when the two differ.
 	release_key='RWSBJILnz6UDcj8ZqiBUzX1JgDFI59AHuQnVJtfgTnoc5Mr1S1xFSzQA'
 
 	releases='https://github.com/lem-app/lem/releases'
 
-	# Whether this install.sh's release has a macOS build (ADR-0008): yes
-	# since the darwin gate opened. It is one of the gate's three owners
-	# (with DARWIN_IN_RELEASE in scripts/release/package.sh and lem-release's
-	# DarwinReleased; lem-release verify checks this line), and while it
-	# said no a Mac was told at once rather than after brew.
+	# Whether this install.sh's release has a macOS build. It must agree
+	# with DARWIN_IN_RELEASE in scripts/release/package.sh and lem-release's
+	# DarwinReleased; lem-release verify checks this line. When it says no,
+	# a Mac is told at once rather than after brew.
 	macos_builds=yes
 
 	say() { printf 'lem install.sh: %s\n' "$*" >&2; }
@@ -163,8 +160,8 @@ main() {
 		esac
 		;;
 	Darwin)
-		# ADR-0008 §2, §12 Q1, Q2: Apple silicon only (not under Rosetta,
-		# where uname -m says x86_64), macOS 15 or later.
+		# Apple silicon only (not under Rosetta, where uname -m says
+		# x86_64), macOS 15 or later.
 		goos=darwin goarch=arm64
 		[ "$macos_builds" = yes ] || die "macOS support is coming; no macOS build in this release"
 		[ "$(sysctl -n sysctl.proc_translated 2>/dev/null)" != 1 ] ||
@@ -235,7 +232,7 @@ main() {
 		fetcher=wget
 		# The redirect check below reads GNU Wget 1.x's log; any other wget
 		# (wget2, busybox) cannot be confirmed to have stayed on https, so it
-		# is refused rather than trusted (review installer-release-2, F-3).
+		# is refused rather than trusted.
 		wv="$(wget --version 2>/dev/null | sed -n 1p)"
 		case "$wv" in
 		"GNU Wget 1."*) ;;
@@ -263,13 +260,13 @@ main() {
 
 	if [ "$goos" = darwin ]; then
 		# lem install refuses a user with no GUI login session, where its
-		# LaunchAgents would run (ADR-0008 §6.3); say so first. The exit
+		# LaunchAgents would run; say so first. The exit
 		# status only: the output of launchctl print is not API.
 		launchctl print "gui/$(id -u)" >/dev/null 2>&1 ||
 			die "no GUI login session for this user (launchctl print gui/$(id -u) failed). Lem on macOS runs while you are logged in to this Mac: log in at its screen (over SSH it works while you are also logged in there), or turn on automatic login"
 	else
-		# lem install refuses a machine without a systemd user manager (ADR-0005
-		# §6.3); say so before anything is downloaded or written.
+		# lem install refuses a machine without a systemd user manager; say
+		# so before anything is downloaded or written.
 		command -v systemctl >/dev/null 2>&1 || die "systemd is required: Lem runs under systemd --user (systemctl not found)"
 		st="$(systemctl --user is-system-running 2>/dev/null)"
 		case "$st" in
@@ -295,7 +292,7 @@ main() {
 		esac
 	fi
 	if [ "$goos" = darwin ]; then
-		# What macOS lacks, in one line (ADR-0008 §6.9): Lem's terminals need
+		# What macOS lacks, in one line: Lem's terminals need
 		# tmux, and /usr/bin/openssl is LibreSSL, which cannot verify the
 		# release (no BLAKE2b, no Ed25519 pkeyutl -rawin), so the verifier is
 		# minisign unless an OpenSSL 3 or later is first on PATH.
@@ -346,8 +343,8 @@ main() {
 	# ---- 3. staging, under HOME (never /tmp, which may be noexec) ---------
 	lib="$HOME/.local/lib/lem"
 	# ~/.local and ~/.local/lib may be symlinks the user made (a dotfiles
-	# checkout); the library itself never is (ADR-0005 implementation
-	# notes, B2). made_* say which of the three this run created.
+	# checkout); the library itself never is. made_* say which of the
+	# three this run created.
 	[ ! -L "$lib" ] || die "$lib is a symlink; the installer never follows a symlink it did not make"
 	for d in "$HOME/.local" "$HOME/.local/lib" "$lib"; do
 		if [ ! -e "$d" ] && [ ! -L "$d" ]; then
@@ -460,7 +457,7 @@ main() {
 		openssl dgst -blake2b512 -binary -out "$stage/digest" "$m" ||
 			die "OpenSSL cannot compute BLAKE2b-512 (FIPS mode?)"
 		# pkeyutl's verdict: exit status 0 AND exactly its success line
-		# (ADR-0005 §6.2: the exit status of -verify alone is not relied on).
+		# (the exit status of -verify alone is not relied on).
 		verified() {
 			v_out="$(openssl pkeyutl -verify -pubin -inkey "$stage/key.pem" -rawin \
 				-in "$1" -sigfile "$2" 2>/dev/null)"
@@ -524,7 +521,7 @@ main() {
 	trap - INT TERM HUP
 	# Under `curl … | sh` stdin is this script: lem install gets /dev/null
 	# instead, and asks its questions (the enrollment consent) on the
-	# controlling terminal, /dev/tty, when there is one (ADR-0005 §6.2).
+	# controlling terminal, /dev/tty, when there is one.
 	if [ -t 0 ]; then
 		"$stage/lem" install --release-dir "$stage" "$@"
 	else
