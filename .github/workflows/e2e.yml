@@ -16,7 +16,7 @@
 # for paths where the engines differ or the engine changes, the suite itself
 # or the full-ci label (plan `e2e_full`) with them (all_engines). Short and
 # full runs (e2e/README.md): a pull request runs the short one, the same
-# assertions with O-18's stream at 90 s instead of 10 minutes and 10 MB
+# assertions with the long SSE stream at 90 s instead of 10 minutes and 10 MB
 # through the relay instead of 100 MB; pushes to the trunk, the schedule and
 # workflow_dispatch run the full one (E2E_FULL=1). Nothing tagged SECURE:
 # or [secure] is skipped in either.
@@ -76,7 +76,7 @@ jobs:
           - "samesite:1/3"
           - "samesite:2/3 allowance"
           - "samesite:3/3"
-          # The ICE restart's cuts (ADR-0017): a topology of its own.
+          # The ICE restart's cuts: a topology of its own.
           - "cut"
           - "firefox:1/3 webkit:1/3"
           - "firefox:2/3 webkit:2/3"

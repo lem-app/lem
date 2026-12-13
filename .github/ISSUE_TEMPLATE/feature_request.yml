@@ -13,9 +13,8 @@ body:
         the **problem** first — that leaves room for solutions nobody has
         thought of yet.
 
-        Worth a look before you write: the
-        [plan](https://github.com/lem-app/lem/blob/main/docs/reorientation/PLAN.md)
-        and the README's "Not yet" list may already cover this.
+        Worth a look before you write: the README's "Not yet" list may
+        already cover this.
 
   - type: checkboxes
     id: preflight

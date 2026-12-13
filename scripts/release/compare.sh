@@ -15,14 +15,14 @@
 #
 # ---------------------------------------------------------------------------
 # Sourced by scripts/release-build.sh, scripts/release-publish.sh and the
-# release tests: R-08's comparison of two builds, and its record.
+# release tests: the comparison of two builds, and its record.
 #
 # release_compare OURS THEIRS: OURS and THEIRS are directories holding a
 # build's SHA256SUMS and lem-release.txt (THEIRS: the release-hashes
 # artifact of the tag's release-check.yml run). It fails unless every
 # asset has the same hash in both and neither lists one the other lacks.
 # One exception, stated honestly: the control-plane tarball carries the
-# dashboard, whose build is not yet proven reproducible (ADR-0005 §13). Its
+# dashboard, whose build is not yet proven reproducible. Its
 # hash, and therefore the manifest's, may differ; the control-plane tarball
 # is then only reported, and the manifests are compared without their
 # lem-control line, which must be the only difference. Everything an engine
@@ -44,7 +44,7 @@ release_compare() {
     [ "$want" = "$sum" ] && continue
     case "$name" in
       lem-control_*)
-        echo "note: $name differs from the other build (informational: the dashboard is not yet proven reproducible, ADR-0005 §13)"
+        echo "note: $name differs from the other build (informational: the dashboard is not yet proven reproducible)"
         ;;
       lem-release.txt)
         if [ -n "$want" ] && cmp -s <(grep -v ' lem-control_' "$ours/lem-release.txt") <(grep -v ' lem-control_' "$theirs/lem-release.txt"); then
@@ -73,7 +73,7 @@ release_record() {
   local ours="$1" theirs="$2"
   release_compare "$ours" "$theirs" || return 1
   {
-    echo "R-08: compared with another build of the same commit; every engine asset matched"
+    echo "compared with another build of the same commit; every engine asset matched"
     echo "ours $(sha256sum <"$ours/SHA256SUMS" | cut -c1-64)"
     echo "theirs $(sha256sum <"$theirs/SHA256SUMS" | cut -c1-64)"
   } >"$ours/R-08-COMPARED"

@@ -15,7 +15,7 @@
 # Public License for more details.
 #
 # ---------------------------------------------------------------------------
-# Provisions one instance for the bundle (ADR-0006 R-1), once, as root, on
+# Provisions one instance for the bundle, once, as root, on
 # Ubuntu 24.04 LTS: run it again at any time, it changes only what differs.
 # The bundle must be at /opt/lem (a `git archive` of the release tag) and
 # /etc/lem/lem.env filled in (deploy/lem.env.example); LEM_ROLE there says
@@ -43,10 +43,10 @@
 #      maintenance window at LEM_MAINTENANCE_CALENDAR;
 #   8. lists what is still missing (secrets, certificate, image), and
 #      starts nothing until it is all there.
-# No swap: ADR-0006 asks for none, and every container has a memory limit.
+# No swap: every container has a memory limit instead.
 # Two host sysctls, on the TURN instance only: net.ipv4.ip_unprivileged_port_start
 # = 443, so that coturn (host networking, no-new-privileges) binds 443 with no
-# capability in effect (ADR-0006 R1.3), and net.ipv4.ip_local_reserved_ports =
+# capability in effect, and net.ipv4.ip_local_reserved_ports =
 # coturn's relay ports, so that no other socket gets one as its ephemeral
 # port. The CP gets none: nginx's low ports are its own network namespace's.
 # It never copies a secret: secrets reach the host by SSH (the runbook).
@@ -175,7 +175,7 @@ install_file "$BUNDLE/deploy/host/52lem-unattended-upgrades" /etc/apt/apt.conf.d
 systemctl enable --now unattended-upgrades >/dev/null 2>&1 || true
 
 step "memory trim (fwupd, multipathd, update-notifier-common)"
-# No swap (ADR-0006), and the TURN host has 412 MB: fwupd (125 MB, 2026-11-30)
+# No swap, and the TURN host has 412 MB: fwupd (125 MB, 2026-11-30)
 # and update-notifier-common's apt hook, apt-check (about 100 MB, 2026-12-01),
 # each ran it out of memory, and the self-check timed out. A cloud instance
 # needs none of them. snapd and amazon-ssm-agent stay (console access). An
@@ -212,7 +212,7 @@ rm -f "$tmp"
 if [ "$role" = turn ]; then
   step "the port floor (TURN instance only)"
   # coturn binds 443 on the host's network with no capability in effect:
-  # this host lets any uid bind 443 and up (ADR-0006 R1.3). The CP gets no
+  # this host lets any uid bind 443 and up. The CP gets no
   # sysctl (nginx's low ports are its own network namespace's).
   # And coturn's relay ports (min-port..max-port) kept out of the kernel's
   # ephemeral ports: the host firewall lets the relay reach this host's own
@@ -265,7 +265,7 @@ if [ "$role" = cp ]; then
   install -d -m 0700 -o 64101 -g 64101 /etc/lem/secrets/lego /var/lib/lem/lego
   # nginx (uid 64101) mounts the certificates directory only.
   install -d -m 0700 -o 64101 -g 64101 /var/lib/lem/lego/certificates
-  # The admin dashboard's socket directory (ADR-0012 §2.1), the source of
+  # The admin dashboard's socket directory, the source of
   # lem-control's bind mount: created here, closed, if absent; lem-up sets
   # its owner and mode from LEM_ADMIN_DASHBOARD (never reset here, which
   # would undo lem-up's on a re-run).
@@ -291,8 +291,7 @@ systemctl enable --now lem-nftables.service >/dev/null
 # A reload, never a restart: lem-stack.service requires lem-nftables, so a
 # restart would restart the stack too (run lem-up), and this starts nothing.
 # Whenever what is loaded is not what is installed, not only when the file
-# changed: a run that failed after installing it, run again, loads it
-# (review of #304, S3-22).
+# changed: a run that failed after installing it, run again, loads it.
 if [ "$fw_changed" = 1 ] || lem_nft_installed_differs /etc/lem/nftables.nft; then
   systemctl reload-or-restart lem-nftables.service
 fi
@@ -350,7 +349,7 @@ if [ "$role" = cp ]; then
   cert=/var/lib/lem/lego/certificates/cp.crt
 else
   check_secret /etc/lem/secrets/turn/turn-secret 64534
-  # The relay meter (ADR-0006 Appendix C): coturn's CLI password, and the
+  # The relay meter: coturn's CLI password, and the
   # lem-control image it runs.
   if grep -qE '^LEM_TURN_ALLOWANCE=.+' /etc/lem/lem.env; then
     check_secret /etc/lem/secrets/turn/turn-cli-password 64534

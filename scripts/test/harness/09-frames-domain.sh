@@ -18,7 +18,7 @@
 # Sourced by scripts/test/harness-test.sh; not run alone.
 # ---------------------------------------------------------------------------
 
-# ---- 9. the frames' domain: lem.env checks (review frame-domain-move-1 S3-2, S3-8) ----------
+# ---- 9. the frames' domain: lem.env checks ----------
 # LEM_ORIGIN_ACME_CNAME: lego's key may replace the whole TXT set at that
 # name, so only a name kept for the challenge is taken.
 cname() { # VALUE: lem_check_acme_cname's verdict, with the hosted names around it

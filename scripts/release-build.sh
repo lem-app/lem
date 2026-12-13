@@ -15,7 +15,7 @@
 # Public License for more details.
 #
 # ---------------------------------------------------------------------------
-# Step 2 of the release ceremony (ADR-0005 §5.4, docs/release/README.md):
+# Step 2 of the release ceremony (docs/release/README.md):
 # builds every asset of one tagged commit in the pinned release-builder
 # container (docker/release.Dockerfile) and writes the UNSIGNED manifest.
 # It signs nothing and publishes nothing.
@@ -23,18 +23,18 @@
 #   scripts/release-build.sh vX.Y.Z SHA --ci-hashes DIR [--out DIR]
 #   scripts/release-build.sh vX.Y.Z SHA --ci          # release-check.yml
 #
-# It refuses (R-09) unless the checkout is clean, HEAD is SHA, and the tag
-# vX.Y.Z on origin (git ls-remote) names SHA; and (R-11) if any build tag
+# It refuses unless the checkout is clean, HEAD is SHA, and the tag
+# vX.Y.Z on origin (git ls-remote) names SHA; and if any build tag
 # is asked for (LEM_BUILD_TAGS, or -tags in GOFLAGS): a release never pins
 # test keys. Without --ci it also refuses a tree that pins no production
 # key (one from before the key ceremony of 2026-11-29, or a fork).
 #
 # --ci-hashes DIR is required without --ci: the release-hashes artifact of
 # the tag's release-check.yml run (its SHA256SUMS and lem-release.txt). The
-# build is compared with it (R-08, scripts/release/compare.sh): every engine
+# build is compared with it (scripts/release/compare.sh): every engine
 # asset must match, the darwin tarball too, also while the darwin gate keeps
 # it out of the release (unreleased/ in SHA256SUMS); the control-plane tarball (it carries the dashboard,
-# whose reproducibility is not yet proven, ADR-0005 §13) and the manifest's
+# whose reproducibility is not yet proven) and the manifest's
 # lem-control line only are reported. The result is recorded in
 # OUT/R-08-COMPARED, without which release-publish.sh refuses. What this
 # proves: the maintainer's machine and a fresh CI runner, from the same
@@ -72,7 +72,7 @@ done
 
 die() { echo "release-build: $*" >&2; exit 1; }
 
-# R-08 is not optional: a release build compares with CI's.
+# The comparison is not optional: a release build compares with CI's.
 if [ "$CI" = 0 ]; then
   [ -n "$CI_HASHES" ] || die "--ci-hashes DIR is required: the release-hashes-$TAG artifact of the tag's release-check.yml run (docs/release/README.md, step 1)"
   [ -f "$CI_HASHES/SHA256SUMS" ] && [ -f "$CI_HASHES/lem-release.txt" ] ||
@@ -90,13 +90,13 @@ VERSION="${BASH_REMATCH[1]}"
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
 
-# ---- R-11: no build tags, ever -----------------------------------------------------
+# ---- no build tags, ever -----------------------------------------------------
 if [ -n "${LEM_BUILD_TAGS:-}" ]; then
-  die "LEM_BUILD_TAGS=$LEM_BUILD_TAGS: a release is built without build tags (lem_testkeys pins test keys, R-11)"
+  die "LEM_BUILD_TAGS=$LEM_BUILD_TAGS: a release is built without build tags (lem_testkeys pins test keys)"
 fi
-case " ${GOFLAGS:-} " in *-tags*) die "GOFLAGS sets -tags: a release is built without build tags (R-11)" ;; esac
+case " ${GOFLAGS:-} " in *-tags*) die "GOFLAGS sets -tags: a release is built without build tags" ;; esac
 
-# ---- R-09: the ceremony builds the commit, not the tag -------------------------------
+# ---- the ceremony builds the commit, not the tag -------------------------------
 dirty="$(git status --porcelain --untracked-files=normal)" || die "git status failed"
 [ -z "$dirty" ] || die "the checkout is not clean:"$'\n'"$dirty"
 head="$(git rev-parse HEAD)" || die "git rev-parse HEAD failed"
@@ -144,12 +144,12 @@ rm -f "$OUT/$LEM_OUT_MARKER"
 echo "==> built into $OUT:"
 cat "$OUT/SHA256SUMS"
 
-# ---- R-08: compare with CI's build, and record it --------------------------------------
+# ---- compare with CI's build, and record it --------------------------------------
 if [ "$CI" = 0 ]; then
   # shellcheck source=release/compare.sh
   . "$REPO_ROOT/scripts/release/compare.sh"
-  release_record "$OUT" "$CI_HASHES" || die "this build differs from CI's (R-08): do not sign it; find out why"
-  echo "==> every engine asset matches CI's build (R-08), recorded in $OUT/R-08-COMPARED"
+  release_record "$OUT" "$CI_HASHES" || die "this build differs from CI's: do not sign it; find out why"
+  echo "==> every engine asset matches CI's build, recorded in $OUT/R-08-COMPARED"
 fi
 
 if [ "$CI" = 0 ]; then

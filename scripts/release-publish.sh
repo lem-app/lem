@@ -15,7 +15,7 @@
 # Public License for more details.
 #
 # ---------------------------------------------------------------------------
-# Step 4 of the release ceremony (ADR-0005 §5.4, docs/release/README.md):
+# Step 4 of the release ceremony (docs/release/README.md):
 # from the maintainer's own checkout, after signing, publish the release on
 # GitHub. Run by the maintainer only; no CI job holds a write token.
 #
@@ -23,14 +23,14 @@
 #
 # It refuses, before anything is uploaded, unless:
 #   - the checkout is at SHA and the tag vX.Y.Z on origin still names SHA
-#     (R-09: a tag moved between build and publish);
+#     (a tag moved between build and publish);
 #   - the release directory verifies with the production key this commit
 #     pins (docker/release-verify.Dockerfile, `lem-release verify -pinned`):
 #     the manifest and install.sh signed by that key with the right
 #     trusted comments, every listed file with its signed size and hash,
 #     install.sh pinning that key. An unsigned or wrongly signed release,
 #     or any release from a tree that pins no key, is refused.
-#   - release-build.sh recorded the R-08 comparison with CI's build
+#   - release-build.sh recorded the comparison with CI's build
 #     (R-08-COMPARED, matching SHA256SUMS), and every file to upload has the
 #     hash SHA256SUMS lists;
 #   - no release of the tag exists yet (a draft left by an earlier run is
@@ -40,14 +40,14 @@
 # check the remote tag once more, and publish (which makes the release
 # immutable and attested). A failure after the draft exists removes the
 # draft again (while it is still one). --not-latest is for a patch of an
-# older line (make_latest=false, ADR-0005 §4.2). After it, release-verify.yml
-# (R-10) checks the release as shipped.
+# older line (make_latest=false). After it, release-verify.yml
+# checks the release as shipped.
 #
 # LEM_RELEASE_VERIFY, if set, is a command run instead of the container
 # verification, given the release directory, printing the file list. It is
 # honoured only inside the release-test image (its marker
 # /etc/lem-release-test and LEM_RELEASE_TEST_CONTAINER=1); anywhere else
-# its presence refuses the publish (review installer-release-1, S-4).
+# its presence refuses the publish.
 # ---------------------------------------------------------------------------
 
 set -euo pipefail
@@ -103,20 +103,20 @@ check_tag
 # than 16 digits (a throwaway test key did, and release-test failed on it);
 # the notes show it zero-padded, as lem-release and the README do.
 pubfile="$(git show "$SHA:lem-release.pub" 2>/dev/null)" ||
-  die "$SHA has no lem-release.pub (docs/release/README.md §1): refusing to publish"
+  die "$SHA has no lem-release.pub (docs/release/README.md): refusing to publish"
 KEYID="$(sed -n '1s/^untrusted comment: minisign public key \([0-9A-F]\{1,16\}\)$/\1/p' <<<"$pubfile")"
 KEYB64="$(sed -n 2p <<<"$pubfile")"
 [ "$(wc -l <<<"$pubfile")" = 2 ] && [ -n "$KEYID" ] && [[ "$KEYB64" =~ ^RW[A-Za-z0-9+/]{54}$ ]] ||
   die "lem-release.pub at $SHA is not a minisign public key file (a comment line with the key ID, then the key)"
 KEYID="$(printf '%16s' "$KEYID" | tr ' ' 0)" # as lem-release key-id prints it
 
-# ---- R-08 was done (release-build.sh --ci-hashes recorded it) ----------------------
+# ---- the comparison was done (release-build.sh --ci-hashes recorded it) ----------------------
 # shellcheck source=release/compare.sh
 . "$REPO_ROOT/scripts/release/compare.sh"
 release_recorded "$DIR" ||
-  die "$DIR has no R-08 record matching its SHA256SUMS: build it with scripts/release-build.sh $TAG $SHA --ci-hashes DIR (the comparison with CI's build is required)"
+  die "$DIR has no R-08-COMPARED record matching its SHA256SUMS: build it with scripts/release-build.sh $TAG $SHA --ci-hashes DIR (the comparison with CI's build is required)"
 
-# ---- no release of this tag yet (a failed run leaves none, S-5) -----------------------
+# ---- no release of this tag yet (a failed run leaves none) -----------------------
 command -v gh >/dev/null 2>&1 || die "gh (the GitHub CLI) is required"
 if gh release view "$TAG" >/dev/null 2>&1; then
   if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null)" = true ]; then
@@ -145,18 +145,18 @@ V="$WORK/release"
 mkdir -p "$V" "$WORK/src" "$WORK/out"
 cp -- "$DIR"/lem-release.txt "$DIR"/lem-release.txt.minisig "$DIR"/install.sh.minisig "$V/"
 # The names as listed (the verification then checks the manifest), each
-# with the hash the R-08 comparison saw.
+# with the hash the comparison with CI's build saw.
 while read -r name; do
   [[ "$name" =~ ^[a-z0-9][a-z0-9._-]{0,127}$ ]] || die "the manifest lists a bad file name"
   cp -- "$DIR/$name" "$V/"
   want="$(awk -v n="$name" '$2 == n {print $1}' "$DIR/SHA256SUMS")"
   [ -n "$want" ] && [ "$(sha256sum <"$V/$name" | cut -c1-64)" = "$want" ] ||
-    die "$name is not the file the R-08 comparison saw"
+    die "$name is not the file the comparison with CI's build saw"
 done < <(awk '$1 == "file" {print $4}' "$DIR/lem-release.txt")
 
 # ---- the gate: verify with the pinned production key ----------------------------
 if [ -n "${LEM_RELEASE_VERIFY:-}" ]; then
-  # Tests only: the same tool, built in the release-test image (S-4).
+  # Tests only: the same tool, built in the release-test image.
   if [ "${LEM_RELEASE_TEST_CONTAINER:-}" != 1 ] || [ ! -f /etc/lem-release-test ]; then
     die "LEM_RELEASE_VERIFY is honoured only inside the release-test image (docker/release-test.Dockerfile): unset it"
   fi
@@ -195,4 +195,4 @@ check_tag
 echo "==> publishing $TAG (immutable from here on)"
 gh release edit "$TAG" --draft=false --latest="$LATEST" || die "publishing the draft failed"
 published=1
-echo "==> published. release-verify.yml now checks it on a fresh runner (R-10)."
+echo "==> published. release-verify.yml now checks it on a fresh runner."

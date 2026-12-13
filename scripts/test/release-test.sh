@@ -20,21 +20,21 @@
 # THROWAWAY minisign key, and runs the ceremony scripts against local git
 # repositories and a fake `gh`. No network, no production key, no release.
 #
-#   R-08  two builds of one commit, in different directories, are
+#   reproducible  two builds of one commit, in different directories, are
 #         identical; a changed input (another commit ID) is caught
-#   R-11  release-build.sh refuses any build tag; the release binary is not
+#   no build tags  release-build.sh refuses any build tag; the release binary is not
 #         a test build and pins exactly what install.sh pins
-#   R-13  the tarballs' units/ are the templates (lem-release manifest)
+#   tarball  the tarballs' units/ are the templates (lem-release manifest)
 #         and the tarballs hold exactly the allowlisted names
-#   R-09  release-build.sh: dirty checkout, HEAD != SHA, tag missing or
+#   guard  release-build.sh: dirty checkout, HEAD != SHA, tag missing or
 #         elsewhere on origin; release-publish.sh: tag moved after the
 #         build, or between upload and publish
 #   gate  lem-release verify and release-publish.sh refuse an unsigned,
 #         wrongly signed, wrongly commented or altered release, and
 #         -pinned (the production key of the ceremony of 2026-11-29)
 #         refuses one signed by any other key
-#   darwin the darwin/arm64 tarball (ADR-0008): kept out of a release while
-#         the gate is closed but compared by R-08 all the same, a test-key
+#   darwin the darwin/arm64 tarball: kept out of a release while
+#         the gate is closed but compared all the same, a test-key
 #         build listing it, and the gate's flip rehearsed (the three owners
 #         changed together build a release the flipped verify accepts, with
 #         the same Linux bytes)
@@ -81,38 +81,38 @@ mkdir -p "$T/dash" "$T/admin"
 echo '<!doctype html><title>dashboard stand-in</title>' >"$T/dash/index.html"
 echo '<!doctype html><title>admin stand-in</title>' >"$T/admin/admin.html"
 
-# ---- R-08: reproducible ------------------------------------------------------------
+# ---- reproducible ------------------------------------------------------------
 pkg() { # SRC-COPY OUT COMMIT
   rm -rf "$1" "$2"
   mkdir -p "$(dirname "$1")" && cp -a "$SRC" "$1" && mkdir "$2" &&
     bash "$1/scripts/release/package.sh" "$1" "$2" 0.1.0 "$3" "$DATE" "$EPOCH" "$T/dash" "$T/admin" >"$2.log" 2>&1
 }
-echo "==> R-08: building 0.1.0 twice"
-check "R-08: build A" pkg "$T/a/src" "$T/outA" "$COMMIT"
-check "R-08: build B, another directory" pkg "$T/b/deeper/src" "$T/outB" "$COMMIT"
-check "R-08: A and B are identical, asset for asset" release_compare "$T/outA" "$T/outB"
+echo "==> reproducible: building 0.1.0 twice"
+check "reproducible: build A" pkg "$T/a/src" "$T/outA" "$COMMIT"
+check "reproducible: build B, another directory" pkg "$T/b/deeper/src" "$T/outB" "$COMMIT"
+check "reproducible: A and B are identical, asset for asset" release_compare "$T/outA" "$T/outB"
 # The darwin gate's state in this tree (scripts/release/package.sh; the Go
 # test TestDarwinGateOwnersAgree ties it to lem-release's DarwinReleased and
 # install.sh): closed, the darwin tarball is built into unreleased/ and
-# hashed for R-08 only; open, it is a release asset.
+# hashed for the comparison only; open, it is a release asset.
 GATE="$(sed -n 's/^DARWIN_IN_RELEASE=\([01]\)$/\1/p' "$SRC/scripts/release/package.sh")"
 if [ "$GATE" = 1 ]; then
   ASSETS="install.sh lem-0.1.0-src.tar.gz lem-control_0.1.0_linux_amd64.tar.gz lem-release.txt lem_0.1.0_darwin_arm64.tar.gz lem_0.1.0_linux_amd64.tar.gz lem_0.1.0_linux_arm64.tar.gz "
 else
   ASSETS="install.sh lem-0.1.0-src.tar.gz lem-control_0.1.0_linux_amd64.tar.gz lem-release.txt lem_0.1.0_linux_amd64.tar.gz lem_0.1.0_linux_arm64.tar.gz unreleased/lem_0.1.0_darwin_arm64.tar.gz "
 fi
-check "R-08: they hold the engine tarballs (darwin's too; gate ${GATE:-unknown}), the source, the control plane, install.sh, the manifest" \
+check "reproducible: they hold the engine tarballs (darwin's too; gate ${GATE:-unknown}), the source, the control plane, install.sh, the manifest" \
   test "$(awk '{print $2}' "$T/outA/SHA256SUMS" | tr '\n' ' ')" = "$ASSETS"
-check "R-08: a changed input (another commit) builds" pkg "$T/c/src" "$T/outC" fedcba9876543210fedcba9876543210fedcba98
+check "reproducible: a changed input (another commit) builds" pkg "$T/c/src" "$T/outC" fedcba9876543210fedcba9876543210fedcba98
 if release_compare "$T/outA" "$T/outC" >"$T/cmp.log" 2>&1; then
-  bad "R-08: the comparison catches a changed input"
+  bad "reproducible: the comparison catches a changed input"
 else
-  grep -q 'MISMATCH: lem_0.1.0_linux_amd64.tar.gz' "$T/cmp.log" && ok "R-08: the comparison catches a changed input" ||
-    bad "R-08: the comparison catches a changed input  [$(cat "$T/cmp.log")]"
+  grep -q 'MISMATCH: lem_0.1.0_linux_amd64.tar.gz' "$T/cmp.log" && ok "reproducible: the comparison catches a changed input" ||
+    bad "reproducible: the comparison catches a changed input  [$(cat "$T/cmp.log")]"
 fi
 mkdir -p "$T/short" && grep -v install.sh "$T/outA/SHA256SUMS" >"$T/short/SHA256SUMS" && cp "$T/outA/lem-release.txt" "$T/short/"
-check "R-08: a missing asset is a mismatch" bash -c ". $SRC/scripts/release/compare.sh; ! release_compare $T/short $T/outA 2>/dev/null"
-# S-7: the control-plane tarball differing (an unreproducible dashboard)
+check "reproducible: a missing asset is a mismatch" bash -c ". $SRC/scripts/release/compare.sh; ! release_compare $T/short $T/outA 2>/dev/null"
+# The control-plane tarball differing (an unreproducible dashboard)
 # changes the manifest's lem-control line too; that alone passes, with a
 # note. Any other manifest difference does not.
 cp -a "$T/outB" "$T/dashdiff"
@@ -122,12 +122,12 @@ newsize="$(stat -c %s "$T/dashdiff/lem-control_0.1.0_linux_amd64.tar.gz")"
 sed -i "s/^file [0-9a-f]* [0-9]* lem-control_0.1.0_linux_amd64.tar.gz\$/file $newsum $newsize lem-control_0.1.0_linux_amd64.tar.gz/" "$T/dashdiff/lem-release.txt"
 resum() { (cd "$1" && awk '{print $2}' SHA256SUMS | xargs -d '\n' sha256sum -- >"$T/resum" && mv "$T/resum" SHA256SUMS); }
 resum "$T/dashdiff"
-check "R-08: only the control-plane tarball (and its manifest line) differs: reported, not refused (S-7)" bash -c \
+check "reproducible: only the control-plane tarball (and its manifest line) differs: reported, not refused" bash -c \
   ". $SRC/scripts/release/compare.sh; release_compare $T/outA $T/dashdiff | grep -q 'only in its lem-control line'"
 cp -a "$T/dashdiff" "$T/mandiff"
 sed -i 's/^date .*/date 2025-11-30/' "$T/mandiff/lem-release.txt"
 resum "$T/mandiff"
-check "R-08: a manifest differing beyond the lem-control line is a mismatch" bash -c \
+check "reproducible: a manifest differing beyond the lem-control line is a mismatch" bash -c \
   ". $SRC/scripts/release/compare.sh; ! release_compare $T/outA $T/mandiff 2>/dev/null"
 
 # ---- the tarballs as built -----------------------------------------------------------
@@ -143,13 +143,13 @@ check "tarball: owner 0/0, mtime the commit's, lem 0755, the rest 0644" bash -c 
     (\$4 \" \" \$5) != e {exit 1}
     \$6 == \"lem\" && \$1 != \"-rwxr-xr-x\" {exit 1}
     \$6 != \"lem\" && \$1 != \"-rw-r--r--\" {exit 1}"' _ "$A/lem_0.1.0_linux_amd64.tar.gz" "$EPOCH"
-check "tarball: units/ are the source tree's templates byte for byte (R-13)" bash -c '
+check "tarball: units/ are the source tree's templates byte for byte" bash -c '
   d=$(mktemp -d); tar -xzf "$1" -C "$d" units && cmp -s "$d/units/lem-engine.service" "$2/lem-engine.service" &&
   cmp -s "$d/units/lem-tmux.service" "$2/lem-tmux.service" && cmp -s "$d/units/tmux.conf" "$2/tmux.conf"' _ \
   "$A/lem_0.1.0_linux_arm64.tar.gz" "$SRC/internal/engine/resources/internal/tmux/units"
 host="$(go env GOHOSTARCH)"
 mkdir -p "$T/x" && tar -xzf "$A/lem_0.1.0_linux_${host}.tar.gz" -C "$T/x" lem SOURCE
-check "binary: lem version names the version and commit, is no test build, pins exactly the production key $PRODID (R-11)" bash -c '
+check "binary: lem version names the version and commit, is no test build, pins exactly the production key $PRODID" bash -c '
   v="$("$1"/lem version)" && grep -qx "lem 0.1.0 (commit $2)" <<<"$v" && ! grep -q "TEST BUILD" <<<"$v" &&
   test "$("$1"/lem version --keys)" = "$3"' _ "$T/x" "$COMMIT" "$PRODID"
 check "install.sh as built pins the production key $PRODID too" test "$(lem-release key-id -installsh "$A/install.sh")" = "$PRODID"
@@ -167,7 +167,7 @@ check "manifest: unsigned, lists every asset but itself, with the binary's forma
   test "$(sed -n 1,4p "$m")" = "$(printf "lem-release v2\nversion 0.1.0\ncommit %s\ndate %s" "$2" "$3")" &&
   test "$(grep -c "^file " "$m")" = $((5 + $5)) && "$4/lem" version --formats | while read -r l; do grep -qx "$l" "$m" || exit 1; done' _ "$A" "$COMMIT" "$DATE" "$T/x" "$GATE"
 
-# R-11 in package.sh: install.sh and the binary must pin the same key.
+# In package.sh: install.sh and the binary must pin the same key.
 check "package.sh refuses install.sh pinning another key than the binary" bash -c '
   rm -rf "$1/k" && cp -a "$2" "$1/k" && sed -i "s|^\trelease_key=.*|\trelease_key='"'"'RWQrkqTID9xELZEFL+SE1sj7tUmHwyrB+aDU+1FzGpih0S1hSMhfJIYn'"'"'|" "$1/k/install.sh" &&
   mkdir -p "$1/outK" && ! bash "$1/k/scripts/release/package.sh" "$1/k" "$1/outK" 0.1.0 "$3" 2025-11-29 1 >"$1/k.log" 2>&1 &&
@@ -188,7 +188,7 @@ refuses "pin-key.sh refuses a keys_production.go with two key sets" "pinnedKeys 
   rm -rf "$1/pkt" && mkdir -p "$1/pkt/internal/release" && cp "$2/install.sh" "$1/pkt/" &&
   { cat "$2/internal/release/keys_production.go"; grep "^var pinnedKeys" "$2/internal/release/keys_production.go"; } >"$1/pkt/internal/release/keys_production.go" &&
   bash "$3" tree "$1/pkt" "$4"' _ "$T" "$SRC" "$PINKEY" "$TKA"
-# ADMIN_DIST (ADR-0012 §4) is checked before anything is built.
+# ADMIN_DIST is checked before anything is built.
 refuses "package.sh refuses ADMIN_DIST without admin.html" "holds no built admin pages (admin.html)" bash -c '
   mkdir -p "$1/outA8" && bash "$2/scripts/release/package.sh" "$2" "$1/outA8" 0.1.0 "$3" 2025-11-29 1 "$1/dash" "$1/dash"' _ "$T" "$SRC" "$COMMIT"
 refuses "package.sh refuses ADMIN_DIST without DASHBOARD_DIST" "ADMIN_DIST needs DASHBOARD_DIST" bash -c '
@@ -207,7 +207,7 @@ minisign -G -W -p "$K/lem-OTHER-THROWAWAY-KEY.pub" -s "$K/lem-OTHER-THROWAWAY-KE
 PUB="$K/lem-THROWAWAY-TEST-KEY.pub"
 KEY="$(sed -n 2p "$PUB")"
 KEYID="$(lem-release key-id -pub "$PUB")"
-# The tree as the key ceremony leaves it (docs/release/README.md §1), with
+# The tree as the key ceremony leaves it (docs/release/README.md), with
 # the throwaway key in place of K: keys_production.go and install.sh pin it.
 PRODKEY="$(sed -n "s|^\trelease_key='\(RW[A-Za-z0-9+/]*\)'\$|\1|p" "$SRC/install.sh")"
 ceremony_src() { # DIR: the production key replaced by the throwaway one
@@ -222,7 +222,7 @@ ceremony_src "$T/cer/src" && mkdir -p "$CER" &&
 check "ceremony tree: a production build whose lem and install.sh pin the (throwaway) release key" bash -c '
   d=$(mktemp -d) && tar -xzf "$1/lem_0.1.0_linux_$2.tar.gz" -C "$d" lem && test "$("$d/lem" version --keys)" = "$3" &&
   ! "$d/lem" version | grep -q "TEST BUILD"' _ "$CER" "$host" "$KEYID"
-signed() { # DIR: a signed copy of the ceremony build, with its R-08 record
+signed() { # DIR: a signed copy of the ceremony build, with its R-08-COMPARED record
   rm -rf "$1" && cp -a "$CER" "$1" &&
     minisign -S -s "$K/lem-THROWAWAY-TEST-KEY.key" -m "$1/lem-release.txt" -t "lem-release v2 0.1.0" >/dev/null 2>&1 &&
     minisign -S -s "$K/lem-THROWAWAY-TEST-KEY.key" -m "$1/install.sh" -t "lem install.sh v1 0.1.0" >/dev/null 2>&1 &&
@@ -255,11 +255,11 @@ refuses "gate: -pinned (the production key $PRODID) refuses a release signed by 
   lem-release verify -pinned "$S"
 refuses "gate: -pinned refuses an unsigned release" "lem-release.txt.minisig" \
   bash -c 'rm -rf "$2" && cp -a "$1" "$2" && rm "$2/lem-release.txt.minisig" && lem-release verify -pinned "$2"' _ "$S" "$T/unsignedP"
-# S-6: what the shipped binaries pin. A production build (its lem pins the
+# What the shipped binaries pin. A production build (its lem pins the
 # production key) signed by another key, with an install.sh pinning that
 # key, is refused; so is a lem_testkeys build signed with test key A, whose
 # secret is in the repository.
-refuses "gate: binaries that pin another key than the signing one, though install.sh and the signature are right (S-6)" "does not pin" \
+refuses "gate: binaries that pin another key than the signing one, though install.sh and the signature are right" "does not pin" \
   bash -c 'rm -rf "$2/nopin" && cp -a "$1" "$2/nopin" && bash "${10}" install-sh "$2/nopin/install.sh" "$5" &&
     "$6" version --formats >"$2/formats" && rm "$2/nopin/lem-release.txt" &&
     lem-release manifest -version 0.1.0 -commit "$7" -date "$8" -formats "$2/formats" -units "$9" -dir "$2/nopin" -o "$2/nopin/lem-release.txt" \
@@ -275,13 +275,13 @@ rm -rf "$T/tk" "$T/outTK" && mkdir -p "$T/tk" "$T/outTK" && cp -a "$SRC" "$T/tk/
     bash "$T/tk/src/scripts/release/package.sh" "$T/tk/src" "$T/outTK" 0.1.0 "$COMMIT" "$DATE" "$EPOCH" "$T/dash" >"$T/outTK.log" 2>&1 &&
   minisign -S -s "$TK/test-a.key" -m "$T/outTK/lem-release.txt" -t "lem-release v2 0.1.0" >/dev/null 2>&1 &&
   minisign -S -s "$TK/test-a.key" -m "$T/outTK/install.sh" -t "lem install.sh v1 0.1.0" >/dev/null 2>&1
-refuses "gate: a test-key release (lem_testkeys, signed by test key A) is refused: its lem pins test key A (S-6)" "pins test key A" \
+refuses "gate: a test-key release (lem_testkeys, signed by test key A) is refused: its lem pins test key A" "pins test key A" \
   lem-release verify -pub "$TK/test-a.pub" "$T/outTK"
 
-# ---- ADR-0008: the darwin/arm64 tarball, and the gate --------------------------------
+# ---- the darwin/arm64 tarball, and the gate --------------------------------
 # While the gate is closed (DARWIN_IN_RELEASE=0) no release lists the darwin
 # tarball: package.sh builds it into unreleased/ and hashes it in SHA256SUMS,
-# so that R-08 compares it with CI's build, but the manifest does not list it.
+# so that the comparison covers it against CI's build, but the manifest does not list it.
 # A test-key build lists it with LEM_TEST_DARWIN=1 (the macOS CI jobs install
 # that); then it is checked like the Linux ones.
 if [ "$GATE" = 1 ]; then
@@ -296,20 +296,20 @@ else
     grep -q "lem_0.1.0_darwin_arm64.tar.gz built, not released" "$1.log"' _ "$T/outA"
   check "darwin gate (closed): a release build's install.sh refuses a Mac at once (macos_builds=no)" grep -qx $'\tmacos_builds=no' "$T/outA/install.sh"
 fi
-# R-08 covers the darwin tarball whether or not it is released: a change that
+# The comparison covers the darwin tarball whether or not it is released: a change that
 # only the darwin build sees (a darwin-only Go file) is a mismatch, and
 # nothing else is.
-echo "==> R-08: a build with a darwin-only change"
-check "R-08: a build whose source differs in a darwin-only file builds" bash -c '
+echo "==> reproducible: a build with a darwin-only change"
+check "reproducible: a build whose source differs in a darwin-only file builds" bash -c '
   rm -rf "$1" "$2" && mkdir -p "$(dirname "$1")" "$2" && cp -a "$3" "$1" &&
   printf "package main\n\nvar r08Probe string\n\nfunc init() { r08Probe = \"R-08 probe\" }\n" >"$1/cmd/lem/r08probe_darwin.go" &&
   bash "$1/scripts/release/package.sh" "$1" "$2" 0.1.0 "$4" "$5" "$6" "$7" >"$2.log" 2>&1' _ "$T/e/src" "$T/outE" "$SRC" "$COMMIT" "$DATE" "$EPOCH" "$T/dash"
 if release_compare "$T/outA" "$T/outE" >"$T/cmpE.log" 2>&1; then
-  bad "R-08: a change to the darwin build alone is a mismatch  [the comparison passed]"
+  bad "reproducible: a change to the darwin build alone is a mismatch  [the comparison passed]"
 elif grep -q 'MISMATCH: \(unreleased/\)\{0,1\}lem_0.1.0_darwin_arm64.tar.gz' "$T/cmpE.log" && ! grep -q 'MISMATCH: lem_0.1.0_linux' "$T/cmpE.log"; then
-  ok "R-08: a change to the darwin build alone is a mismatch (the darwin tarball, not the Linux ones)"
+  ok "reproducible: a change to the darwin build alone is a mismatch (the darwin tarball, not the Linux ones)"
 else
-  bad "R-08: a change to the darwin build alone is a mismatch  [$(cat "$T/cmpE.log")]"
+  bad "reproducible: a change to the darwin build alone is a mismatch  [$(cat "$T/cmpE.log")]"
 fi
 refuses "darwin gate: package.sh refuses a tree whose install.sh disagrees with DARWIN_IN_RELEASE" "install.sh must hold the one line" bash -c '
   rm -rf "$1" && cp -a "$2" "$1" && sed -i -e "s/^\tmacos_builds=no\$/\tmacos_builds=X/" -e "s/^\tmacos_builds=yes\$/\tmacos_builds=no/" -e "s/^\tmacos_builds=X\$/\tmacos_builds=yes/" "$1/install.sh" &&
@@ -333,14 +333,14 @@ D2="$T/deeper/outTKD2"
 check "darwin: a test-key build with LEM_TEST_DARWIN=1 lists lem_0.1.0_darwin_arm64.tar.gz, and nothing is unreleased" bash -c '
   '"$(declare -f tkd)"'; SRC=$2 TKEY=$3 COMMIT=$4 DATE=$5 EPOCH=$6 tkd "$1" &&
   test -f "$1/lem_0.1.0_darwin_arm64.tar.gz" && grep -q " lem_0.1.0_darwin_arm64.tar.gz$" "$1/lem-release.txt" && test ! -e "$1/unreleased"' _ "$D1" "$SRC" "$TKEY" "$COMMIT" "$DATE" "$EPOCH"
-check "darwin: two test-key builds in different directories give the same darwin tarball (R-08)" bash -c '
+check "darwin: two test-key builds in different directories give the same darwin tarball" bash -c '
   '"$(declare -f tkd)"'; SRC=$2 TKEY=$3 COMMIT=$4 DATE=$5 EPOCH=$6 tkd "$7" && cmp -s "$1/lem_0.1.0_darwin_arm64.tar.gz" "$7/lem_0.1.0_darwin_arm64.tar.gz"' \
   _ "$D1" "$SRC" "$TKEY" "$COMMIT" "$DATE" "$EPOCH" "$D2"
 check "darwin: the tarball holds exactly the darwin allowlist, no directory entries" bash -c '
   l="$(tar -tzf "$1/lem_0.1.0_darwin_arm64.tar.gz")" && ! grep -q "/$" <<<"$l" &&
   for n in lem units/gg.lem.engine.plist units/gg.lem.tmux.plist units/tmux.conf LICENSE THIRD_PARTY_NOTICES.md SOURCE licenses/go; do grep -qx "$n" <<<"$l" || exit 1; done &&
   ! grep -vE "^(lem|units/(gg\.lem\.engine\.plist|gg\.lem\.tmux\.plist|tmux\.conf)|LICENSE|THIRD_PARTY_NOTICES\.md|SOURCE|licenses/[a-z0-9][a-z0-9._-]{0,127})$" <<<"$l"' _ "$D1"
-check "darwin: units/ are the source tree's plist templates byte for byte (R-13)" bash -c '
+check "darwin: units/ are the source tree's plist templates byte for byte" bash -c '
   d=$(mktemp -d); tar -xzf "$1/lem_0.1.0_darwin_arm64.tar.gz" -C "$d" units &&
   cmp -s "$d/units/gg.lem.engine.plist" "$2/gg.lem.engine.plist" && cmp -s "$d/units/gg.lem.tmux.plist" "$2/gg.lem.tmux.plist" &&
   cmp -s "$d/units/tmux.conf" "$2/tmux.conf"' _ "$D1" "$SRC/internal/engine/resources/internal/tmux/units"
@@ -396,7 +396,7 @@ if [ "$GATE" = 0 ]; then
     diff <(sed "s/^\tmacos_builds=yes\$/\tmacos_builds=no/" "$1/install.sh") "$2/install.sh" >/dev/null' _ "$FO" "$CER"
 fi
 
-# ---- R-09, R-11: release-build.sh's guards, against real git ------------------------
+# ---- release-build.sh's guards, against real git ------------------------
 echo "==> the ceremony scripts against a local origin"
 export GIT_CONFIG_GLOBAL="$T/gitconfig"
 git config --global user.email t@example.invalid
@@ -420,16 +420,16 @@ CIH="$T/cihashes"
 mkdir -p "$CIH" && cp "$T/outA/SHA256SUMS" "$T/outA/lem-release.txt" "$CIH/"
 build_guard() { (cd "$R" && LEM_RELEASE_GUARDS_ONLY=1 bash scripts/release-build.sh "$@"); }
 G="$(declare -f build_guard); R=$R"
-check "R-09: clean, HEAD = SHA = the remote tag: the guards pass" bash -c "$G; build_guard v0.1.0 $SHA2 --ci-hashes $CIH >/dev/null 2>&1"
-refuses "R-08: a release build without CI's hashes (S-7)" "--ci-hashes DIR is required" bash -c "$G; build_guard v0.1.0 $SHA2"
-refuses "R-09: a dirty checkout" "not clean" bash -c "echo x >$R/untracked; $G; build_guard v0.1.0 $SHA2 --ci-hashes $CIH; r=\$?; rm $R/untracked; exit \$r"
-refuses "R-09: HEAD is not SHA" "check out the commit" bash -c "$G; build_guard v0.1.0 $SHA1 --ci-hashes $CIH"
-refuses "R-09: a short SHA" "full 40-hex" bash -c "$G; build_guard v0.1.0 ${SHA2:0:12} --ci-hashes $CIH"
-refuses "R-09: the tag missing on origin" "does not exist on origin" bash -c "$G; build_guard v0.2.0 $SHA2 --ci-hashes $CIH"
+check "guard: clean, HEAD = SHA = the remote tag: the guards pass" bash -c "$G; build_guard v0.1.0 $SHA2 --ci-hashes $CIH >/dev/null 2>&1"
+refuses "reproducible: a release build without CI's hashes" "--ci-hashes DIR is required" bash -c "$G; build_guard v0.1.0 $SHA2"
+refuses "guard: a dirty checkout" "not clean" bash -c "echo x >$R/untracked; $G; build_guard v0.1.0 $SHA2 --ci-hashes $CIH; r=\$?; rm $R/untracked; exit \$r"
+refuses "guard: HEAD is not SHA" "check out the commit" bash -c "$G; build_guard v0.1.0 $SHA1 --ci-hashes $CIH"
+refuses "guard: a short SHA" "full 40-hex" bash -c "$G; build_guard v0.1.0 ${SHA2:0:12} --ci-hashes $CIH"
+refuses "guard: the tag missing on origin" "does not exist on origin" bash -c "$G; build_guard v0.2.0 $SHA2 --ci-hashes $CIH"
 git -C "$R" tag -f v0.1.1 "$SHA1" >/dev/null && git -C "$R" push -q origin v0.1.1 2>/dev/null
-refuses "R-09: the remote tag names another commit" "names $SHA1, not $SHA2" bash -c "$G; build_guard v0.1.1 $SHA2 --ci-hashes $CIH"
-refuses "R-11: LEM_BUILD_TAGS=lem_testkeys" "without build tags" bash -c "$G; LEM_BUILD_TAGS=lem_testkeys build_guard v0.1.0 $SHA2 --ci-hashes $CIH"
-refuses "R-11: GOFLAGS=-tags=lem_testkeys" "without build tags" bash -c "$G; GOFLAGS=-tags=lem_testkeys build_guard v0.1.0 $SHA2 --ci-hashes $CIH"
+refuses "guard: the remote tag names another commit" "names $SHA1, not $SHA2" bash -c "$G; build_guard v0.1.1 $SHA2 --ci-hashes $CIH"
+refuses "no build tags: LEM_BUILD_TAGS=lem_testkeys" "without build tags" bash -c "$G; LEM_BUILD_TAGS=lem_testkeys build_guard v0.1.0 $SHA2 --ci-hashes $CIH"
+refuses "no build tags: GOFLAGS=-tags=lem_testkeys" "without build tags" bash -c "$G; GOFLAGS=-tags=lem_testkeys build_guard v0.1.0 $SHA2 --ci-hashes $CIH"
 git -C "$R" checkout -q "$SHA2"
 sed -i "s|^\trelease_key=.*|\trelease_key=''|" "$R/install.sh"
 git -C "$R" commit -qam nokey
@@ -457,7 +457,7 @@ case "$1 $2" in
   "release create") echo draft >"$GH_STATE" ;;
   "release upload")
     [ -n "${GH_FAIL_UPLOAD:-}" ] && { echo "upload failed" >&2; exit 1; }
-    # The race R-09 names: the tag moves on origin between upload and publish.
+    # The race: the tag moves on origin between upload and publish.
     if [ -n "${GH_MOVE_TAG_ON_UPLOAD:-}" ]; then
       git -C "$GH_REPO" tag -f "$GH_MOVE_TAG_ON_UPLOAD" HEAD~1 >/dev/null && git -C "$GH_REPO" push -qf origin "$GH_MOVE_TAG_ON_UPLOAD" 2>/dev/null
     fi
@@ -504,16 +504,16 @@ pub_refuses() { # name, message, setup [env...]
 pub_refuses "unsigned" "sign the manifest first" 'rm lem-release.txt.minisig'
 pub_refuses "signed by another key" "does not verify" \
   'minisign -S -s '"$K"'/lem-OTHER-THROWAWAY-KEY.key -m lem-release.txt -t "lem-release v2 0.1.0" >/dev/null 2>&1'
-pub_refuses "a file altered after the R-08 comparison" "is not the file the R-08 comparison saw" 'printf x >>lem-0.1.0-src.tar.gz'
-pub_refuses "no R-08 record (S-7)" "has no R-08 record" 'rm R-08-COMPARED'
-pub_refuses "an R-08 record of other hashes (S-7)" "has no R-08 record" 'echo "x y" >>SHA256SUMS'
-pub_refuses "a draft of this tag exists already (S-5)" "a draft release v0.1.0 exists" ':' GH_INIT=draft
+pub_refuses "a file altered after the comparison" "is not the file the comparison with CI's build saw" 'printf x >>lem-0.1.0-src.tar.gz'
+pub_refuses "no comparison record" "has no R-08-COMPARED record" 'rm R-08-COMPARED'
+pub_refuses "a comparison record of other hashes" "has no R-08-COMPARED record" 'echo "x y" >>SHA256SUMS'
+pub_refuses "a draft of this tag exists already" "a draft release v0.1.0 exists" ':' GH_INIT=draft
 pub_refuses "this tag is published already" "already published" ':' GH_INIT=published
-pub_refuses "LEM_RELEASE_VERIFY outside the release-test image (S-4)" "honoured only inside the release-test image" ':' LEM_RELEASE_TEST_CONTAINER=
+pub_refuses "LEM_RELEASE_VERIFY outside the release-test image" "honoured only inside the release-test image" ':' LEM_RELEASE_TEST_CONTAINER=
 git -C "$R" tag -f v0.1.0 "$SHA1" >/dev/null && git -C "$R" push -qf origin v0.1.0 2>/dev/null
-pub_refuses "R-09: the tag moved on origin since the build" "it moved since the build" ':'
+pub_refuses "guard: the tag moved on origin since the build" "it moved since the build" ':'
 git -C "$R" tag -f v0.1.0 "$SHA2" >/dev/null && git -C "$R" push -qf origin v0.1.0 2>/dev/null
-# After the draft exists: a failure removes it again (S-5), and nothing is published.
+# After the draft exists: a failure removes it again, and nothing is published.
 pub_cleans() { # name, message, env...
   local name="$1" want="$2" out
   shift 2
@@ -527,9 +527,9 @@ pub_cleans() { # name, message, env...
     ok "publish: $name: never published, and the draft is removed again"
   fi
 }
-pub_cleans "R-09: the tag moved between upload and publish" "it moved since the build" GH_MOVE_TAG_ON_UPLOAD=v0.1.0
+pub_cleans "guard: the tag moved between upload and publish" "it moved since the build" GH_MOVE_TAG_ON_UPLOAD=v0.1.0
 git -C "$R" tag -f v0.1.0 "$SHA2" >/dev/null && git -C "$R" push -qf origin v0.1.0 2>/dev/null
-pub_cleans "the upload failed (S-5)" "the upload failed" GH_FAIL_UPLOAD=1
+pub_cleans "the upload failed" "the upload failed" GH_FAIL_UPLOAD=1
 
 echo "release-test: $fails failed"
 [ "$fails" = 0 ]

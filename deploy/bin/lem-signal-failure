@@ -15,8 +15,8 @@
 # Public License for more details.
 #
 # ---------------------------------------------------------------------------
-# The self-check failed (lem-selfcheck.service's OnFailure=, review
-# deploy-bundle-1 S2): raise the same signal a warning raises, so that a
+# The self-check failed (lem-selfcheck.service's OnFailure=): raise the
+# same signal a warning raises, so that a
 # self-check that cannot run (a broken lem.env, Docker, the metadata, a
 # script error) pages instead of leaving the health checks green:
 #   CP:   the /healthz flag in nginx (503);

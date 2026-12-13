@@ -2,8 +2,8 @@
 # Copyright (c) 2025 Lem
 #
 # The release pipeline's tests (scripts/release-test.sh runs this image;
-# the tests are scripts/test/release-test.sh): reproducibility (R-08),
-# the ceremony's guards (R-09, R-11), the verification gate before
+# the tests are scripts/test/release-test.sh): reproducibility,
+# the ceremony's guards, the verification gate before
 # publication with a THROWAWAY key generated in the container, and
 # release-publish.sh against a fake `gh`. Never the production key, never
 # a real release, no network when it runs.

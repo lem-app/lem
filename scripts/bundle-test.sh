@@ -15,7 +15,7 @@
 # Public License for more details.
 #
 # ---------------------------------------------------------------------------
-# The deployment bundle's test (ADR-0006 R-1; deploy/test/README.md).
+# The deployment bundle's test (deploy/test/README.md).
 #
 # Brings up the production compose files, deploy/control/compose.yaml and
 # deploy/turn/compose.yaml, each as its own project with the bundle's own
@@ -34,7 +34,7 @@
 #   - every container is read-only, unprivileged and limited; no secret is
 #     in an image, a compose file or a container's configuration; every
 #     secret file is 0600 and its reader's;
-#   - the admin dashboard (ADR-0012) is a socket, never a port: lem-control
+#   - the admin dashboard is a socket, never a port: lem-control
 #     listens on TCP 8082 alone, the socket is 0660 in a 2750 setgid
 #     directory, only its group connects, the API answers over it, and the
 #     public name answers /admin with nginx's own 404;
@@ -43,7 +43,7 @@
 #     renewal reloads only on a changed certificate;
 #   - a snapshot, changes after it, and restores from it (hosted: the
 #     snapshot's data directory; self-hosted: lem-backup's tar), each of
-#     ADR-0006 §9.1's steps seen to take;
+#     the restore's steps seen to take;
 #   - for every security-relevant setting, the defect planted in a container
 #     makes its check fail, and the check passes again once it is restored
 #     (the table printed at the end, also in $OUT/plants.txt).
@@ -319,8 +319,8 @@ chmod 0755 "$STAGE/faildocker/docker"
 } >"$STAGE/nft-scratch"
 chmod 0755 "$STAGE/nft" "$STAGE/nft-scratch"
 
-# The production lem-control image is the signed release's (review
-# deploy-bundle-2 S8): a TEST release, signed by a throwaway key that its
+# The production lem-control image is the signed release's: a TEST
+# release, signed by a throwaway key that its
 # ceremony tree pins (deploy/test/release.Dockerfile), turned into the
 # image by that tree's own `lem-build-image --release`, exactly as the
 # operator runs it in a checkout of the release's tag. The run's CP is
@@ -468,7 +468,7 @@ say "project $P on $N.0/24"
 cp_x deploy/bin/lem-render iam-policy >"$STAGE/world-fakeaws/route53-acme-policy.json"
 seed "$WORLD" fakeaws-etc "$STAGE/world-fakeaws" 0:0 0755 0644
 cp_x deploy/bin/lem-render control-json >"$STAGE/cp-etc/control/control.json"
-# Sharing (ADR-0010) is off unless LEM_SHARING=on, and on needs LEM_PLANS
+# Sharing is off unless LEM_SHARING=on, and on needs LEM_PLANS
 # exactly free or unlimited and LEM_ABUSE_CONTACT set: lem-render refuses
 # otherwise, naming what to set.
 sharing_render() { # SHARING PLANS CONTACT: lem-render control-json under those three
@@ -498,7 +498,7 @@ r="$(sharing_render "" "" "")" || out+=" unset-refused"
 grep -q '"plans"\|"sharing"' <<<"$r" && out+=" unset-renders-a-block"
 if [ -z "$out" ]; then row "LEM_SHARING needs plans and a contact" "lem-render: off; on with each LEM_PLANS, no contact" "-" "pass"; else
   fail "LEM_SHARING:$out"; row "LEM_SHARING needs plans and a contact" "lem-render: off; on with each LEM_PLANS, no contact" "-" "FAIL"; fi
-# Own tabs (ADR-0014) are off unless LEM_OWN_TABS=on, which renders its own
+# Own tabs are off unless LEM_OWN_TABS=on, which renders its own
 # line; any other value is refused, naming the variable and what it must
 # be. On with the frames on the dashboard's site still renders (lem-control
 # keeps them off and logs so), with a warning naming the frame domain.
@@ -532,7 +532,7 @@ own_tabs_render off u.lem.test >/dev/null || out+=" same-site-off-refused"
 [ ! -s "$STAGE/own-tabs.err" ] || out+=" same-site-off-warns"
 if [ -z "$out" ]; then row "LEM_OWN_TABS renders own_tabs" "lem-render: unset, off, on, bad values, same-site" "-" "pass"; else
   fail "LEM_OWN_TABS:$out"; row "LEM_OWN_TABS renders own_tabs" "lem-render: unset, off, on, bad values, same-site" "-" "FAIL"; fi
-# LEM_PANES is retired (ADR-0015): any value, or none, renders and renders
+# LEM_PANES is retired: any value, or none, renders and renders
 # nothing of it.
 panes_render() { # VALUE: lem-render control-json under LEM_PANES=VALUE ("": unset)
   cp "$STAGE/cp.env" "$STAGE/panes.env"
@@ -687,7 +687,7 @@ hardening() {
       *:null | *:'[]') ;;
       *) echo "cap_add: $name adds $capadd" ;;
     esac
-    # Every service, coturn included (ADR-0006 R1.3); a list that also holds
+    # Every service, coturn included; a list that also holds
     # no-new-privileges:false is refused too.
     case "$secopt" in
       *'no-new-privileges:false'*) echo "no-new-privileges: $name may gain privileges ($secopt)" ;;
@@ -704,12 +704,12 @@ hardening() {
 }
 # The production files themselves, without the test's override (in the
 # test, nginx's, lem-control's and lego's outward networks are one): host
-# networking for coturn alone, ports only where the ADR has them,
+# networking for coturn alone, ports only where the bundle publishes them,
 # lem-control on the edge and outbound networks only and alone on
 # outbound (beside the STUN probe, which mounts and sets nothing), the
 # edge holding nginx and lem-control only, no Docker socket,
 # every image pinned by digest; lem-control's admin socket directory
-# (ADR-0012 §2.1) a bind mount of /var/lib/lem/admin at /run/lem-admin
+# a bind mount of /var/lib/lem/admin at /run/lem-admin
 # that is never created for it, in lem-control alone; no service
 # bind-mounting anything from the host's /run (emptied at boot, when
 # Docker restarts the containers without lem-up); lem-control publishing
@@ -1027,7 +1027,7 @@ if part 1; then
 say "plants: the host scripts"
 plant "host scripts executable" "every deploy/bin/lem-* +x, on disk and in git" "lem-acme-account without +x" p_exec r_exec c_exec
 
-# ---- the lem-control image from the signed release (review deploy-bundle-2 S8) ----------------------
+# ---- the lem-control image from the signed release ----------------------
 say "the release image"
 c_release_bits() {
   local c v m
@@ -1036,7 +1036,7 @@ c_release_bits() {
   [ "$v" = "lem-control $RELV (commit $c)" ] || { echo "the image's lem-control says: $v"; return 1; }
   m="$(docker image inspect --format '{{index .Config.Labels "org.lem.release.manifest-sha256"}}' "$CONTROL_IMAGE")"
   [ "$m" = "$(sha256sum <"$REL/good/lem-release.txt" | cut -d' ' -f1)" ] || { echo "manifest label $m"; return 1; }
-  # The admin pages (ADR-0012 §4): the release tarball's share/admin, in the image.
+  # The admin pages: the release tarball's share/admin, in the image.
   docker run --rm --network none --label "$LEM_LABEL=bundle" --entrypoint sh "$CONTROL_IMAGE" \
     -c 'test -f /usr/share/lem-control/admin/admin.html' || { echo "the release image has no admin pages"; return 1; }
   [ "$(docker inspect --format '{{.Image}}' "$CP-control-1")" = "$CONTROL_IMAGE" ]
@@ -1071,7 +1071,7 @@ p_relverify() {
 }
 r_relverify() { git -C "$RELSRC" checkout -q -- deploy/control/Dockerfile.release; }
 plant "release image: only a verified release" "unsigned, tampered, wrong-key: refused" "Dockerfile.release without lem-release verify" p_relverify r_relverify c_release_refuses
-# The release's tag must name the manifest's commit (review deploy-bundle-3 N4): refused with no
+# The release's tag must name the manifest's commit: refused with no
 # tag v0.1.0, and with v0.1.0 on another commit; the good release is built only with the right tag.
 c_release_tag() {
   local c other log="$OUT/release-tag.log" rc=0 case
@@ -1119,7 +1119,7 @@ say "plants: TLS and response headers"
 plant "HSTS (app and label hosts)" "TestBundleHeaders/hsts-*" "add_header Strict-Transport-Security removed" p_hsts nginx_restore c_hsts
 plant "unknown names refused (TLS)" "TestBundleTLS/reject-unknown-name" "ssl_reject_handshake removed" p_reject nginx_restore c_reject
 plant "TLS 1.2+ only" "TestBundleTLS/protocols" "ssl_protocols TLSv1 TLSv1.1 added, SECLEVEL 0" p_tls nginx_restore c_tls
-# Key exchange (ADR-0006 §4.3, amended 2026-12-03). Without the line,
+# Key exchange. Without the line,
 # OpenSSL 3.5's default list still puts the hybrid first, so (a) holds and
 # only the P-384 preference goes: the log records (a)'s verdict there. The
 # colon list is one tuple, where a client's key share decides: P-384 goes too.
@@ -1196,8 +1196,8 @@ plant "relay reports from TURN only" "TestBundleHeaders/relay-report-turn-only" 
 p_hdrto() { nginx_plant '/client_header_timeout 10s;/d' templates/lem.conf.template; }
 c_hdrto() { check_probe hdrto '^TestBundleHeaderTimeout$' TestBundleHeaderTimeout; }
 plant "slow headers cut at 10 s" "TestBundleHeaderTimeout" "client_header_timeout removed (60 s)" p_hdrto nginx_restore c_hdrto
-# One person's browser: the dashboard and ten frames, twice, one address
-# (review deploy-bundle-2 M1). The plant is the round-1 setting: 64
+# One person's browser: the dashboard and ten frames, twice, one address.
+# The plant is the earlier setting: 64
 # requests at once, HTTP/2 streams counted.
 p_pageload() { nginx_plant 's|limit_conn lem_h2 512;|limit_conn lem_h2 64;|' templates/lem.conf.template; }
 c_pageload() { check_probe pageload '^TestBundlePageLoad$' TestBundlePageLoad; }
@@ -1233,7 +1233,7 @@ echo_on
 plant "Host passed whole" "TestBundleTerminator/host-verbatim" "proxy_set_header Host \$host" p_host nginx_restore c_host
 plant "X-Real-IP overwritten" "TestBundleTerminator/x-real-ip" "proxy_set_header X-Real-IP removed" p_realip nginx_restore c_realip
 plant "Cookie stripped on label hosts" "TestBundleTerminator/cookie-*" "proxy_set_header Cookie \"\" removed" p_cookie nginx_restore c_cookie
-plant "1 MB headers, h1 and h2 (O-20)" "TestBundleTerminator/big-cookie,big-headers" "large_client_header_buffers 8 64k" p_headers nginx_restore c_headers
+plant "1 MB headers, h1 and h2" "TestBundleTerminator/big-cookie,big-headers" "large_client_header_buffers 8 64k" p_headers nginx_restore c_headers
 plant "no Origin added; Fetch Metadata kept" "TestBundleTerminator/request-headers-unchanged" "proxy_set_header Origin added" p_origin nginx_restore c_origin
 # 95 s idle per run, so it runs twice, not three times: planted (it fails as
 # soon as nginx closes the socket, at 60 s) and restored (nginx_restore seeds
@@ -1281,7 +1281,7 @@ plant "memory limit" "inspect: Memory" "nginx mem_limit reset" p_mem hard_restor
 plant "log rotation" "inspect: LogConfig max-size" "nginx logging without max-size" p_logs hard_restore c_hard
 plant "restart policy" "inspect: RestartPolicy" "nginx restart: no" p_restart hard_restore c_hard
 plant "lem-control off the public network" "the production file: control's networks" "control joins nginx's public network" p_cpnet r_cpnet c_static
-# The admin dashboard is a socket, never a port (ADR-0012 §2.1).
+# The admin dashboard is a socket, never a port.
 p_ctlport() {
   printf 'services:\n  control:\n    ports: ["8090:8082"]\n' >"$STAGE/plant/control-port.yaml"
   STATIC_CP_OVERRIDE="$STAGE/plant/control-port.yaml"
@@ -1304,7 +1304,7 @@ plant "lem-control publishes no port" "the production file: published ports" "an
 plant "the admin socket's directory" "the production file: /var/lib/lem/admin bind mount" "the mount removed" p_adminmount r_cpnet c_static
 plant "nothing mounted from /run" "the production file: no bind source under /run" "the admin directory back in /run/lem-admin" p_adminrun r_cpnet c_static
 
-# ---- the admin dashboard (ADR-0012): a socket in a group's directory, never a port ----------------
+# ---- the admin dashboard: a socket in a group's directory, never a port ----------------
 # lem-up made LEM_ADMIN_DIR (the stage's stand-in for /var/lib/lem/admin)
 # 2750; the admin-sock volume's `admin` directory, which lem-control sees
 # there, the test seeded as a host's would be. The probe container mounts the volume as the operator's
@@ -1431,7 +1431,7 @@ c_admin_degraded() {
 }
 if c_admin_degraded >>"$OUT/plants.log" 2>&1; then row "admin off, public up" "admin directory unwritable: /healthz 200, no socket" "-" "pass"
 else fail "lem-control with an unusable admin directory"; row "admin off, public up" "admin directory unwritable: /healthz 200, no socket" "-" "FAIL"; fi
-# The public name: nginx answers /admin itself (ADR-0012 §2.4), so no
+# The public name: nginx answers /admin itself, so no
 # lem-control answer (application/problem+json, or the dashboard) is seen.
 c_admin_public() {
   local path got
@@ -1469,7 +1469,7 @@ r_signup() { setenv "$STAGE/cp.env" LEM_SIGNUP allowlist; render_cp; }
 say "plants: the sign-up gate"
 plant "signup allowlist" "TestBundleSignUp" "control.json signup \"open\"" p_signup r_signup c_signup
 
-# ---- the plans block: LEM_PLANS (ADR-0011 §10.3's ruling) ------------------------------------------
+# ---- the plans block: LEM_PLANS ------------------------------------------
 # No silent default: unset writes no block (lem-admin entitle says so);
 # free writes the hosted figures; unlimited a block that limits nothing;
 # any other value is refused by lem-render and lem-up, naming the two.
@@ -1579,7 +1579,7 @@ r_relay() {
 }
 say "plants: coturn"
 plant "relay never inward (denied-peer-ip)" "TestBundleRelayDeniesInward" "the template's denied-peer-ip lines removed" p_relay r_relay c_relay
-# turns: TLS 1.2+, with the hybrid (ADR-0006 §4.4, amended 2026-12-03).
+# turns: TLS 1.2+, with the hybrid.
 # coturn refuses 1.0 and 1.1 by default; `tlsv1` alone does not open them
 # (OpenSSL 3.5's security level 1 still refuses: measured), so the plant
 # also lowers the level, as nginx's TLS plant does.
@@ -1605,7 +1605,7 @@ plant "turns: hybrid key exchange" "TestBundleTLS/hybrid-turn" "ec-curve-name=se
 # turns: on 443 with the provisioned TURN host's port floor (turn.yaml:
 # ip_unprivileged_port_start 443, as provision.sh sets on the host):
 # coturn binds it under no-new-privileges with no capability in effect
-# (first deployment, 2026-11-29; ADR-0006 R1.3): NoNewPrivs 1, CapEff 0,
+# (first deployment, 2026-11-29): NoNewPrivs 1, CapEff 0,
 # CapBnd exactly NET_BIND_SERVICE (so that turnserver can be executed).
 c_turns443() {
   local i subj st
@@ -1647,7 +1647,7 @@ plant "lem-up: the TURN host's port floor" "a floor of 1024: refused, said why" 
 # same rules printed otherwise (another nft release) pass; a rule missing,
 # an accept before the drops, or the chain without its output hook fail; no
 # nft is said as such; with no namespace the template's text is compared,
-# and said (review of #304, S2-6).
+# and said.
 FWCHECK=deploy/bin/lem-selfcheck
 fw_why() { # LISTING: the firewall reason lem-selfcheck status gives with it loaded
   cp "$STAGE/turn-nft-$1" "$STAGE/turn-nft-output"
@@ -1692,7 +1692,7 @@ c_fw_cmp() {
 }
 r_fw_cmp() { FWCHECK=deploy/bin/lem-selfcheck; rm -f "$STAGE/nft-scratch-off"; : >"$STAGE/nft-print.sed"; cp "$STAGE/turn-nft-loaded" "$STAGE/turn-nft-output"; fw_installed; }
 p_fw_ns() { bin_plant lem-common.sh 'out="$(lem_nft_scratch' && FWCHECK="$STAGE/plant/bin/lem-selfcheck"; }
-# The comparison reduced to the drop rules (the check before this review).
+# The comparison reduced to the drop rules (the earlier, weaker check).
 p_fw_drops() {
   rm -rf "$STAGE/plant/bin" && cp -r deploy/bin "$STAGE/plant/bin"
   printf '%s\n' "lem_nft_norm() { sed -n 's/^[[:space:]]*\\(.* drop\\)\$/\\1/p'; }" >"$STAGE/plant/norm"
@@ -1704,7 +1704,7 @@ plant "SECURE: host firewall check: as this nft prints it" "the same rules print
 plant "SECURE: host firewall check: the whole chain" "an accept before the drops, no hook: refused" "only the drop rules compared" p_fw_drops r_fw_cmp c_fw_cmp
 # The real `unshare -n nft` path (no LEM_NFT_SCRATCH): lem-common.sh in a
 # container with nft, unshare and the capabilities, its own namespace
-# loaded with a ruleset, as on a host (review of #304, S3-20).
+# loaded with a ruleset, as on a host.
 NSBIN=deploy/bin
 ns_state() { # RULESET: lem_turn_firewall_state with RULESET loaded
   rm -rf "$STAGE/nsreal" && mkdir -p "$STAGE/nsreal/deploy/bin" "$STAGE/nsreal/deploy/host" "$STAGE/nsreal/etc"
@@ -1729,8 +1729,8 @@ p_fw_ns_real() { bin_plant lem-common.sh 'unshare -n sh -c' && NSBIN="$STAGE/pla
 r_fw_ns_real() { NSBIN=deploy/bin; }
 plant "SECURE: host firewall check: unshare -n" "the real namespace path: loaded ok, old stop" "unshare -n gone (the text comparison instead)" p_fw_ns_real r_fw_ns_real c_fw_ns_real
 # provision.sh reloads the firewall whenever the loaded table is not what
-# /etc/lem/nftables.nft loads, not only when it wrote the file (review of
-# #304, S3-22: a run that failed after writing it, run again):
+# /etc/lem/nftables.nft loads, not only when it wrote the file (a run
+# that failed after writing it, run again):
 # lem_nft_installed_differs, with the real nft and unshare.
 reload_says() { # LOADED INSTALLED: "differs" or "same"
   rm -rf "$STAGE/nsreal" && mkdir -p "$STAGE/nsreal/deploy/bin"
@@ -2153,8 +2153,7 @@ p_sc_warn() { bin_plant lem-selfcheck 'lem_compose stop warn' && SELFCHECK="$STA
 say "the self-check: the TURN warning listener"
 plant "TURN warning listener closes" "TCP :9201 refused while a warning holds" "lem-selfcheck never stops the listener" p_sc_warn r_warn_listener c_warn_listener
 # The port floor rising above 443 after a reboot (coturn started by Docker's
-# restart policy, not lem-up) is a warning: the listener closes (review
-# first-deploy-2 F6).
+# restart policy, not lem-up) is a warning: the listener closes.
 c_floor_warn() {
   local rc=0
   setenv "$STAGE/turn.env" LEM_DISK_WARN_PCT 100
@@ -2172,7 +2171,7 @@ p_floor_warn() { bin_plant lem-selfcheck 'above 443: coturn cannot bind 443' && 
 plant "the TURN host's port floor (self-check)" "a floor of 1024: a warning, :9201 refused" "lem-selfcheck without the floor test" p_floor_warn r_floor_warn c_floor_warn
 # The host firewall's rules for coturn gone (another firewall's flush
 # ruleset, a failed load at boot, or a host provisioned before the own-host
-# rules) is a warning: the listener closes (review of #299, S2-4).
+# rules) is a warning: the listener closes.
 c_fw_warn() {
   local rc=0 l
   for l in flushed old; do
@@ -2197,7 +2196,7 @@ r_warn_listener >/dev/null 2>&1 || true
 
 bytes() { printf '%s\n' "$1" >"$STAGE/netstats/rx_bytes"; printf '%s\n' "$2" >"$STAGE/netstats/tx_bytes"; }
 coturn_up() { [ "$(docker inspect --format '{{.State.Running}}' "$TURN-coturn-1" 2>/dev/null)" = true ]; }
-# The firewall stop (review of #304, S2-5): whoever starts coturn without
+# The firewall stop: whoever starts coturn without
 # the host firewall's rules (Docker's restart policy at a boot whose nft
 # load failed, or after a crash), one self-check stops it; the byte stop's
 # lift does not start it while they are missing; with them back, the next
@@ -2242,7 +2241,7 @@ plant "SECURE: firewall stop: coturn stopped" "started without the rules: one se
 plant "SECURE: firewall stop: no byte lift past it" "the byte stop lifting: coturn stays stopped" "byte_lift without the firewall stop's check" p_fw_bytelift r_fw_stops c_fw_stops
 plant "SECURE: firewall stop: lifted" "the rules back: the next self-check starts coturn" "lem-selfcheck never lifts the firewall stop" p_fw_lift r_fw_stops c_fw_stops
 
-# An upgrade half done (review of #304, S2-7): the bundle extracted, its
+# An upgrade half done: the bundle extracted, its
 # template with the own-host rules, provision.sh not yet run, so the rules
 # loaded are those installed before (here: from before the own-host
 # rules). The self-check warns and stops nothing; lem-up refuses and
@@ -2299,8 +2298,8 @@ plant "SECURE: upgrade: no lift on older rules" "a firewall or byte stop lifting
 plant "SECURE: upgrade: lem-up refuses" "older rules: lem-up refused, coturn not started" "lem-up without the refusal" p_pend_up r_fw_pending c_fw_pending
 plant "SECURE: upgrade: lem-up leaves coturn" "older rules: a running coturn left running" "lem-up stops coturn on them" p_pend_upstop r_fw_pending c_fw_pending
 
-# "pending" only for an earlier Lem template's chain (review of #304,
-# S3-23): an installed and loaded chain that is empty (its hook alone) or
+# "pending" only for an earlier Lem template's chain: an installed and
+# loaded chain that is empty (its hook alone) or
 # has a rule the template lacks (an accept before the drops) is a stop.
 # The pre-amendment chain (the metadata rule alone) stays pending:
 # c_fw_pending above.
@@ -2352,7 +2351,7 @@ r_fw_unknown() { UNK_PLANT=""; r_fw_stops; }
 plant "SECURE: firewall stop: no answer" "the check answers nothing: coturn stopped" "an unknown state read as warn-only" p_fw_unknown r_fw_unknown c_fw_unknown
 
 # A failed start keeps the firewall stop's mark, so the next run starts
-# coturn (review of #304, S3-18): the self-check's lift and lem-up, each
+# coturn: the self-check's lift and lem-up, each
 # with a docker whose `up` fails, then with the real one.
 FWSC2=deploy/bin/lem-selfcheck FWUP2=deploy/bin/lem-up
 c_fw_retry() {
@@ -2579,7 +2578,7 @@ plant "renewal: a --fresh killed mid-lego" "SIGTERM while lego waits: cert in pl
 # The trap's own restore failing (docker compose itself failing, here an
 # extra compose file broken while lego waits): the trap must still check,
 # say "NOT back ... by hand", and exit non-zero; the certificate stays in
-# certificates.replaced/ for the next --fresh (review first-deploy-2 F1).
+# certificates.replaced/ for the next --fresh.
 c_fresh_restore_fails() {
   local rc=0 pid st i log="$STAGE/renew-restore-fails.log"
   printf 'services: {}\n' >"$STAGE/compose-extra.yaml"
@@ -2670,7 +2669,7 @@ else fail "CAA values (caa.log)"; row "CAA values from the accounts" "lem-acme-a
 # names each time: never the suffix left behind, whose challenge name the
 # policy no longer lists (LEGO_FORCE_CERT_DOMAINS; without it lego renews for
 # the union of the old and the new names). Between the edit of lem.env and
-# lem-up (review frame-domain-move-1 S2-1): lem-renew as the timer runs it
+# lem-up: lem-renew as the timer runs it
 # issues nothing, and lem-renew --move reloads nothing, so nginx serves the
 # certificate for the names it serves until lem-up.
 MOVE_OVERRIDES=""
@@ -2796,7 +2795,7 @@ p_acme_turn() { bin_plant lem-acme-account 'lem_turn_addresses' && ACMEACCT="$ST
 r_acme_turn() { ACMEACCT=deploy/bin/lem-acme-account; }
 plant "lem-acme-account on the TURN host" "addresses from the metadata: --print works" "lem-acme-account without lem_turn_addresses" p_acme_turn r_acme_turn c_acme_turn
 
-# ---- the restore gate at boot (lem-gate-boot; review deploy-bundle-1 M3) ----------------------------
+# ---- the restore gate at boot (lem-gate-boot) ----------------------------
 # A snapshot booted on another instance: a new instance id, then the boot's
 # gate check, then Docker starting the containers by their restart
 # policy: they must not start (their gate mount is gone) until lem-restore.
@@ -2838,7 +2837,7 @@ if [ -d "$STAGE/cp-gate" ] && ! cp_down; then row "restore gate: the same instan
 else fail "lem-gate-boot closed the gate on its own instance"; row "restore gate: the same instance" "a boot on the same id: nginx and lem-control up" "-" "FAIL"; fi
 gate_open >/dev/null 2>&1 || fail "the stack did not come back after the gate checks"
 
-# ---- a false closure, undone by lem-gate-boot --same-instance (review deploy-bundle-2 S1) -------------
+# ---- a false closure, undone by lem-gate-boot --same-instance -------------
 # The metadata service is $STAGE/imds-curl, curl's stand-in: a token for the
 # PUT, then $STAGE/imds-id (absent: no answer) for that token only.
 SAMEINST=deploy/bin/lem-gate-boot
@@ -2922,7 +2921,7 @@ say "a failing self-check raises the warning signal"
 plant "a failing self-check pages" "/healthz 503 and :9201 closed" "lem-signal-failure does nothing" p_failsignal r_failsignal c_failsignal
 r_failsignal >/dev/null 2>&1 || fail "the warning signal did not clear"
 
-# ---- backup and restore (ADR-0006 §9.1) ------------------------------------------------------------------
+# ---- backup and restore ------------------------------------------------------------------
 KID_SNAP=""
 kid_now() { "${CPC[@]}" logs --no-log-prefix control 2>/dev/null | grep -o '"kid":"[^"]*"' | tail -1; }
 # snapshot: what a Lightsail snapshot holds of the CP's data (the database,

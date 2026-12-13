@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# The restore flag (ADR-0006 §9.1 step 1, R-1): the launch script of a CP
+# The restore flag (the restore's step 1): the launch script of a CP
 # instance created from a snapshot, for a restore or a drill
 # (docs/operations/backup-restore.md). It holds no secret: user data is
 # readable through the instance metadata.

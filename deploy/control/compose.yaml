@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# The control-plane instance (ADR-0006 §3.1, R-1): nginx (TLS on 443, the
+# The control-plane instance: nginx (TLS on 443, the
 # dashboard's redirect on 80), lem-control behind it, lego (DNS-01 through
 # Route 53, run by the lem-renew timer), and `admin`, the operator's
 # `lem-control admin` with the server running or not. Run it through
@@ -18,7 +18,7 @@
 # uid), mounted read-only into the one container that reads them.
 #
 # Host paths: /etc/lem (configuration, secrets; root), /var/lib/lem (data;
-# /var/lib/lem/admin the admin dashboard's socket directory, ADR-0012).
+# /var/lib/lem/admin the admin dashboard's socket directory).
 # Nothing is mounted from /run: it is emptied at boot, and Docker restarts
 # these containers then without lem-up.
 # /etc/lem/enabled is the restore gate: a restore boots with it removed
@@ -34,7 +34,7 @@ x-hardening: &hardening
   restart: unless-stopped
   logging:
     driver: json-file
-    # About 14 days at the alpha's volume (ADR-0006 §9.3), bounded by size:
+    # About 14 days at the alpha's volume, bounded by size:
     # json-file rotates by size only.
     options: { max-size: "20m", max-file: "10" }
 
@@ -74,7 +74,7 @@ services:
     environment:
       LEM_APP_HOST: ${LEM_APP_HOST:?}
       LEM_ORIGIN_SUFFIX: ${LEM_ORIGIN_SUFFIX:?}
-      # The relay meter's address (ADR-0006 Appendix C.5); loopback, which
+      # The relay meter's address; loopback, which
       # never sends a report, when no allowance is set.
       LEM_TURN_REPORT_FROM: ${LEM_TURN_REPORT_FROM:-127.0.0.1}
       NGINX_ENVSUBST_FILTER: "^LEM_"
@@ -104,7 +104,7 @@ services:
     user: "10001:10001"
     # The edge for nginx, outbound for the providers. Listens on 8082 in its
     # own network namespace: no port is published, so nothing on the host's
-    # interfaces reaches it (ADR-0006 §3.1).
+    # interfaces reaches it.
     networks: [edge, outbound]
     environment:
       LEM_CONFIG: /etc/lem-control/control.json
@@ -118,7 +118,7 @@ services:
       # The database and the permit-signing key (0600, uid 10001).
       - { type: bind, source: /var/lib/lem/control, target: /var/lib/lem-control }
       - *gate
-      # The admin dashboard's socket directory (ADR-0012 §2.1): lem-control
+      # The admin dashboard's socket directory: lem-control
       # creates admin.sock (0660) and admin.token (0640, the API's access
       # token, new at each start) in it when control.json has "admin"
       # (LEM_ADMIN_DASHBOARD=on). Provisioning creates it and lem-up makes
@@ -131,7 +131,7 @@ services:
       - { type: bind, source: /var/lib/lem/admin, target: /run/lem-admin, bind: { create_host_path: false } }
     tmpfs:
       - /tmp:uid=10001,gid=10001,mode=0700,size=16m
-    # Hub.Close and the HTTP shutdown take up to 10 s (ADR-0006 §9.2: >= 20 s).
+    # Hub.Close and the HTTP shutdown take up to 10 s: allow twice that or more.
     stop_grace_period: 30s
     mem_limit: 512m
     pids_limit: 512
@@ -177,7 +177,7 @@ services:
     # Threads count: the Go runtime alone needs more than 32 (measured).
     pids_limit: 128
 
-  # Certificates (ADR-0006 §4.2): app host and the label wildcard, DNS-01
+  # Certificates: app host and the label wildcard, DNS-01
   # through Route 53 with the scoped key. Run by deploy/bin/lem-renew
   # (`run --rm lego run`), never left running; it has no Docker socket, so
   # lem-renew reloads nginx itself, and only when the certificate changed.
@@ -201,7 +201,7 @@ services:
       # one for the new names only. Without it lego 5 renews for the union
       # of the old and the new names, and keeps a dropped name forever.
       LEGO_FORCE_CERT_DOMAINS: "true"
-      # A P-384 key (ADR-0006 §4.2, amended 2026-12-03). lego reads it at
+      # A P-384 key. lego reads it at
       # each issuance; a key type change alone re-issues nothing until the
       # certificate is due, or `lem-renew --renew-force`.
       LEGO_KEY_TYPE: EC384

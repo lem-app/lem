@@ -25,7 +25,7 @@
 # On the hosted service the backups are Lightsail's instance snapshots
 # (docs/operations/backup-restore.md); this is the self-hoster's copy,
 # and the bundle test's. It holds no permit-signing key (a restore makes a
-# fresh one, ADR-0006 §6: the key is never copied off the host) and no
+# fresh one: the key is never copied off the host) and no
 # secret or lem.env (keep those yourself, as you copied them in). It does
 # hold every account, machine, allowlist entry and audit event: mode 0600,
 # keep it as you keep the instance.

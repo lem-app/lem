@@ -18,7 +18,7 @@
 # Sourced by scripts/test/harness-test.sh; not run alone.
 # ---------------------------------------------------------------------------
 
-# ---- 16. main reuses a pull request's suite only on proof (scripts/ci-reuse.sh, review pr-289) ----
+# ---- 16. main reuses a pull request's suite only on proof (scripts/ci-reuse.sh) ----
 # A fake gh answers each API path (its last argument) from a file; a missing
 # one is an API error. --paginate's pages are JSON documents one after
 # another in the file. The base scenario: pull request #7 (fix/x, head H)
@@ -125,13 +125,13 @@ for s in $CR_SUITES; do
 done
 names() { [ "$(reuse go | grep -E '^(pr|run|tree)=' | tr '\n' ' ')" = "pr=7 run=101 tree=$CR_TREE " ]; }
 check "ci-reuse: the proof names the run, the pull request and the tree" names
-# Main moved between the run and the merge (as for #280: its run tested a
-# merge onto 2e1ed31, it was merged onto bc4d3b1): another tree.
+# Main moved between the run and the merge (its run tested a merge onto
+# one commit, it was merged onto a later one): another tree.
 cr_merge "$CR_M" "$CR_OTHER" "$CR_P" "$CR_HEAD"
 cr_tree 101 "$CR_OTHER"
 for s in $CR_SUITES; do check "ci-reuse: main moved (the run tested another tree): $s runs" unproven "$s"; done
 
-# Forged evidence (review pr-289 S1.1): a gate.yml of another base, or a
+# Forged evidence: a gate.yml of another base, or a
 # record that is not GitHub's binding of this run to main's merge.
 fork_pr() { cr_pulls octo/lem; }
 secure "a fork's pull request" same-repo fork_pr
@@ -175,7 +175,7 @@ check "ci-reuse: a run on an earlier head of the pull request proves nothing" un
 cr_runs "$(cr_run 101 success "$CR_HEAD" .github/workflows/other.yml)"
 check "ci-reuse: a run of another workflow proves nothing" unproven go
 
-# The newest bound run decides (S2.1).
+# The newest bound run decides.
 cr_base
 cr_refs 101 cancelled "refs/pull/7/merge $CR_M"
 check "ci-reuse: the gate run was cancelled: runs" unproven go
@@ -190,7 +190,7 @@ cr_runs "$(cr_run 102 success)" "$(cr_run 101 success)"
 cr_refs 102 success "refs/pull/7/merge $CR_M"
 cr_jobs 102 '' 'plan;license-headers'
 check "SECURE: ci-reuse: a later bound run with no gate job is not passed over: runs" unproven go
-# A later run still going (review pr-289 V3.4): its record may not be
+# A later run still going: its record may not be
 # written yet, so it is not passed over as unbound.
 running() { cr_runs "$(cr_run 102 '' "$CR_HEAD" .github/workflows/gate.yml fix/x "$CR_REPO" in_progress)" "$(cr_run 101 success)"; cr_refs 102 ''; }
 secure "a later run on the head still going" running running
@@ -303,8 +303,8 @@ fx "repos/$CR_REPO/actions/runs?head_sha=$CR_SHA&per_page=100" '{"workflow_runs"
 check "SECURE: full-green: no runs on main: refused" not green_full
 
 # A matrix skipped whole is never expanded: GitHub lists one job under the
-# unexpanded name. Main's 648a27ba (runtime-e2e.yml reused from #323), run
-# 48870370840, every attempt: its reuse job green and that one job skipped;
+# unexpanded name. A main run whose runtime-e2e.yml was reused, at
+# every attempt: its reuse job green and that one job skipped;
 # the other reused workflows ran (each beside its reuse job, green).
 RT_ID="$(fg_id runtime-e2e.yml)"
 RT_TPL='runtime-e2e (${{ matrix.engine }} ${{ matrix.shard }}/2)'
@@ -388,7 +388,7 @@ check "SECURE: full-green: its matcher (TPL) is lem-green's LEM_GREEN_TPL, the s
 sed 's/if (lit == "" || substr(j, 1, length(lit)) != lit) return 0/if (substr(j, 1, length(lit)) != lit) return 0/' scripts/ci-full-green.sh >"$FGM"
 check "SECURE: full-green: a matcher that differs from lem-green's fails the check" not tpl_same "$FGM"
 
-# ---- the reused suites behave alike on a pull request and on main (review pr-289 S2.3) ----
+# ---- the reused suites behave alike on a pull request and on main ----
 # In the six reused workflows and gate.yml's runtime job, nothing may
 # depend on the event outside this allowlist: the reuse job's own `if`
 # (once, in the reuse job), runtime-e2e's Chromium exclusion on a pull

@@ -7,7 +7,7 @@
 # listed together.
 proxy_pass $lem_control;
 proxy_http_version 1.1;
-# The whole Host, port included: the CP matches all of it (ADR-0006 §4.3).
+# The whole Host, port included: the CP matches all of it.
 proxy_set_header Host $http_host;
 # Overwritten with the peer's address, whatever the client sent: the CP
 # trusts it for rate limits and enrollment networks (trust_proxy_headers).

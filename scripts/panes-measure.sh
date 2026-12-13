@@ -15,15 +15,14 @@
 # Public License for more details.
 #
 # ---------------------------------------------------------------------------
-# ADR-0015 step 0: the workspaces-and-panes browser measurements
-# (web/tests-runtime/tests/measure-panes/, results in
-# docs/adr/0015-measurements.md), on Chromium, Firefox and WebKit. Not part
+# The workspaces-and-panes browser measurements
+# (web/tests-runtime/tests/measure-panes/), on Chromium, Firefox and WebKit. Not part
 # of the merge gate: they measure browsers, and the dashboard and terminal
 # frame as built from this checkout, against the runtime harness's fakes.
 #
 #   scripts/panes-measure.sh                                 # all, every engine
-#   scripts/panes-measure.sh --project=chromium -g M-4
-#   PANES_CPUS=8 PANES_MEMORY=16g scripts/panes-measure.sh -g M-1
+#   scripts/panes-measure.sh --project=chromium
+#   PANES_CPUS=8 PANES_MEMORY=16g scripts/panes-measure.sh
 #   PANES_HEADLESS=1 scripts/panes-measure.sh               # no Xvfb
 #   PANES_LABEL_SUFFIX=u.lem.test scripts/panes-measure.sh  # labels same-site with D
 #

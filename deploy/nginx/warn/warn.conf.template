@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# The TURN instance's warning listener (ADR-0006 §9.3): a Route 53 TCP
+# The TURN instance's warning listener: a Route 53 TCP
 # check connects here. The host self-check stops this container while it
 # holds a warning (a certificate near expiry, a full disk, an unsynchronised
 # clock), so the check fails and its alarm mails the owner, without

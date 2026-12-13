@@ -18,7 +18,7 @@
 # Sourced by scripts/test/harness-test.sh; not run alone.
 # ---------------------------------------------------------------------------
 
-# ---- 13. scripts/ci-paths.sh fails closed (review pr-280 S1-2) ----------------
+# ---- 13. scripts/ci-paths.sh fails closed ----------------
 # plan PATH...: the true keys for a change of those paths, sorted, one line.
 CP=/tmp/cp
 mkdir -p "$CP"

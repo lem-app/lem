@@ -1,14 +1,14 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# The CP instance's TLS terminator (ADR-0006 §4.3), derived from
+# The CP instance's TLS terminator, derived from
 # e2e/config/nginx.conf.template. The nginx image renders it at start into
 # /etc/nginx/conf.d/lem.conf, substituting only LEM_* variables
 # (NGINX_ENVSUBST_FILTER): LEM_APP_HOST (the dashboard, e.g. app.lem.gg) and
 # LEM_ORIGIN_SUFFIX (the resource origins' parent, e.g. u.lem.gg). nginx's
 # own $variables pass through.
 #
-# What the control plane requires of it (ADR-0006 §4.3):
+# What the control plane requires of it:
 #   - Host passed whole, port included ($http_host);
 #   - X-Real-IP overwritten with the peer's address (the CP runs
 #     trust_proxy_headers: true), and no X-Forwarded-For passed on;
@@ -17,8 +17,8 @@
 #   - WebSocket upgrades (/v1/signaling, /v1/engine/control) with a read
 #     timeout far over 90 s;
 #   - 1 MB of request headers, a ~700 KB Cookie line among them, over
-#     HTTP/1.1 and HTTP/2 (ADR-0003 §8.1, O-20);
-#   - Cookie stripped on label hosts (ADR-0003 §8.3);
+#     HTTP/1.1 and HTTP/2;
+#   - Cookie stripped on label hosts;
 #   - response headers unchanged but for HSTS (no X-Frame-Options, no
 #     caching added), and no query string in the access log (nginx.conf).
 # scripts/bundle-test.sh checks each through this file, with lem-control
@@ -36,16 +36,16 @@ map $http_upgrade $connection_upgrade {
 }
 
 # The unauthenticated static paths (the dashboard build, the label
-# runtime): 30 requests a second per address, bursts of 600 (ADR-0006 §9.3;
-# one browser restoring the dashboard with ten frames, and reloading it,
+# runtime): 30 requests a second per address, bursts of 600 (one browser
+# restoring the dashboard with ten frames, and reloading it,
 # is about half of that: TestBundlePageLoad logs the count).
 # The API has the CP's own limits and is not limited here.
 limit_req_zone $binary_remote_addr zone=lem_static:10m rate=30r/s;
 limit_req_status 429;
 limit_req_log_level warn;
 
-# TLS: Mozilla's "intermediate" profile, with the key exchange groups below
-# (ADR-0006 §4.3, amended 2026-12-03). The certificate is lego's, a P-384
+# TLS: Mozilla's "intermediate" profile, with the key exchange groups
+# below. The certificate is lego's, a P-384
 # key (deploy/control/compose.yaml mounts its certificates directory here).
 ssl_certificate     /etc/nginx/tls/cp.crt;
 ssl_certificate_key /etc/nginx/tls/cp.key;
@@ -68,13 +68,13 @@ ssl_session_timeout 1d;
 ssl_session_tickets off;
 
 client_header_buffer_size 4k;
-# Two 1 MB buffers (review deploy-bundle-3 N5): a header line up to 1 MB
-# (O-20's 700 KB Cookie) and a request's headers up to 2 MB, so one
+# Two 1 MB buffers: a header line up to 1 MB
+# (a 700 KB Cookie) and a request's headers up to 2 MB, so one
 # request holds at most 2 MB by configuration, not by lem-control's 1 MB
 # limit (TestBundleTerminator's big-cookie checks, h1 and h2).
 large_client_header_buffers 2 1m;
 client_max_body_size 1m;
-# Requests at once per address (review deploy-bundle-1 S4, -2 M1). nginx
+# Requests at once per address. nginx
 # counts every concurrent HTTP/2 request as a connection, and a browser
 # puts the dashboard and every label host on one HTTP/2 connection (one
 # certificate, one address), so HTTP/1.1 and HTTP/2 get separate limits:
@@ -137,11 +137,11 @@ server {
     server_name ${LEM_APP_HOST};
     limit_conn lem_h1 64;
     limit_conn lem_h2 512;
-    # No includeSubDomains, never preloaded (ADR-0006 §4.2).
+    # No includeSubDomains, never preloaded.
     add_header Strict-Transport-Security "max-age=31536000" always;
     set $lem_control http://control:8082;
 
-    # The Route 53 HTTPS check (ADR-0006 §9.3): 503 while the host
+    # The Route 53 HTTPS check: 503 while the host
     # self-check holds a warning (deploy/bin/lem-selfcheck), else the CP's.
     location = /healthz {
         if (-f /run/lem/warning) {
@@ -152,7 +152,7 @@ server {
     location /auth/ {
         include /etc/lem-nginx/lem-proxy.inc;
     }
-    # The relay meter's usage reports (ADR-0006 Appendix C.5): from the
+    # The relay meter's usage reports: from the
     # TURN instance's address only (LEM_TURN_REPORT_FROM). The CP also
     # refuses an Origin and checks the signature. Keep this server on
     # TCP: were it ever to listen on UDP 443 (HTTP/3), a TURN user's UDP
@@ -169,8 +169,8 @@ server {
     location /__lem/ {
         include /etc/lem-nginx/lem-proxy.inc;
     }
-    # The admin dashboard is served only on lem-control's admin socket
-    # (ADR-0012 §2.4): its paths end here, never reaching lem-control from
+    # The admin dashboard is served only on lem-control's admin socket:
+    # its paths end here, never reaching lem-control from
     # the public name (which answers 404 to them too). ^~ keeps a regex
     # location from taking them.
     location = /admin {
@@ -198,8 +198,7 @@ server {
     location / {
         limit_req zone=lem_static burst=600 nodelay;
         include /etc/lem-nginx/lem-proxy.inc;
-        # No cookie of the shared site reaches the CP from a label host
-        # (ADR-0003 §8.3).
+        # No cookie of the shared site reaches the CP from a label host.
         proxy_set_header Cookie "";
     }
 }

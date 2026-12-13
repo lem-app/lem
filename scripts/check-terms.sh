@@ -44,9 +44,9 @@ ALLOWLIST="$(
   cat <<'EOF'
 # Other meanings of the word.
 internal/cp/auth/useragent.go	(User-Agent|AgentSummary)	the browser's User-Agent, summarised for the session list
-internal/engine/resources/internal/loopback/title.go	User-Agent	the HTTP header of app discovery's title request (ADR-0004 §4.4)
+internal/engine/resources/internal/loopback/title.go	User-Agent	the HTTP header of app discovery's title request
 internal/engine/resources/internal/loopback/discover_test.go	User-Agent	the HTTP header of app discovery's title request, checked byte for byte
-docs/adr/0004-engine-resources-execution-and-local-api.md	User-Agent	the HTTP header of app discovery's title request (§4.4)
+docs/adr/0004-engine-resources-execution-and-local-api.md	User-Agent	the HTTP header of app discovery's title request
 internal/cp/auth/auth.go	CreatedAgent: +AgentSummary\(r\.UserAgent\(\)\)	the sign-in's browser (User-Agent)
 internal/cp/auth/sessions.go	Agent: +sess\.CreatedAgent	the sign-in's browser in session.list
 internal/cp/cptest/cptest.go	a user agent	a browser, as HTTP calls it
@@ -67,9 +67,9 @@ web/dashboard/src/components/pages/SettingsPage.test.tsx	agent: 'Firefox on Linu
 web/tests-runtime/tests/specs/screens.spec.ts	agent: '(Chrome on Linux|Safari on iOS)'	session.list's member: the sign-in's browser
 web/tests-runtime/tests/specs/screens-activity.spec.ts	agent: '(Chrome on Linux|Safari on iOS)'	session.list's member: the sign-in's browser
 web/dashboard/src/components/ui/kbd.tsx	userAgent	navigator.userAgent
-web/dashboard/src/lib/own-tab.ts	userAgent	navigator.userAgent: Safari's own-tab line is shown on WebKit only (ADR-0014 §13)
-web/dashboard/src/runtime/focus-guard.ts	userAgent	navigator.userAgent: only Chromium lands a frame's focus late (LAND_MS, ADR-0015 notes §1.1)
-web/tests-runtime/tests/specs/own-tab.spec.ts	(userAgent|user agent)	Playwright's userAgent: Safari's own-tab line on a phone, measured in Chromium (ADR-0014 §13)
+web/dashboard/src/lib/own-tab.ts	userAgent	navigator.userAgent: Safari's own-tab line is shown on WebKit only
+web/dashboard/src/runtime/focus-guard.ts	userAgent	navigator.userAgent: only Chromium lands a frame's focus late (LAND_MS)
+web/tests-runtime/tests/specs/own-tab.spec.ts	(userAgent|user agent)	Playwright's userAgent: Safari's own-tab line on a phone, measured in Chromium
 internal/control/web/term.js	(userAgent|a user agent|the user agent)	navigator.userAgent: telling an Apple device by it where navigator.platform is empty (the software-GL rule)
 internal/control/web/test/term.test.mjs	(userAgent|user agent)	navigator.userAgent: the software-GL rule's tests
 web/dashboard/src/components/ui/dialog.tsx	the user agent	the browser, as CSS calls it
@@ -115,7 +115,7 @@ docs/reorientation/PLAN.md	"the agent"	the glossary's note on the earlier name
 # The rename itself: what v0.1.4 changes from.
 docs/operations/upgrade.md	(hint_agent_version|agent_version|agent_rejected|/v1/agent/control|lem-agent\.service|gg\.lem\.agent|agent\.log|lem agent run)	Upgrading to v0.1.4 names what it renames
 docs/adr/0002-identity-enrollment-and-connection-permits.md	(agent_rejected|lem-agent-auth-v1|/v1/agent/control|the agent became)	the rename's note: the old audit reason and M_auth tag
-docs/adr/0005-engine-install-release-update.md	(called the agent|lem-agent\.service|gg\.lem\.agent(\.plist)?|agent-stopped-itself|/v1/agent/control|agent_off)	§6.9: what the installer migrates; install.json's kept key
+docs/adr/0005-engine-install-release-update.md	(called the agent|lem-agent\.service|gg\.lem\.agent(\.plist)?|agent-stopped-itself|/v1/agent/control|agent_off)	what the installer migrates; install.json's kept key
 cmd/lem/legacy.go	(lem-agent\.service|= "agent"|called the agent)	the hidden alias for the pre-v0.1.4 unit's command (delete after v0.2)
 cmd/lem/main_test.go	(\{"agent"(, "[a-z]+")*\}|LegacyAgentRun|"agent", "run"|agent run|"agent"\))	the hidden alias's tests (delete after v0.2)
 internal/install/preflight.go	lem-agent\.service	inside Lem on a machine not yet moved from before v0.1.4 (delete after v0.2)
