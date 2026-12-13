@@ -62,10 +62,10 @@ AGPL v3; its NOTICE requirement is met in §2.1.
 | github.com/gorilla/websocket | v1.5.4-0.20240701034025-d67f41855da4 | BSD-2-Clause |
 | github.com/pion/datachannel | v1.6.0 | MIT |
 | github.com/pion/dtls/v3 | v3.1.4 | MIT |
-| github.com/pion/ice/v4 | v4.2.5 | MIT |
+| github.com/pion/ice/v4 | v4.4.9 | MIT |
 | github.com/pion/interceptor | v0.1.44 | MIT |
 | github.com/pion/logging | v0.2.4 | MIT |
-| github.com/pion/mdns/v2 | v2.1.0 | MIT |
+| github.com/pion/mdns/v2 | v2.2.2 | MIT |
 | github.com/pion/randutil | v0.1.0 | MIT |
 | github.com/pion/rtcp | v1.2.16 | MIT |
 | github.com/pion/rtp | v1.10.1 | MIT |

@@ -368,7 +368,10 @@ func (hc *hostConn) newPeerConnection(cert webrtc.Certificate, servers []wire.IC
 	// No mDNS socket: nothing on the local network reaches the engine by a
 	// well-known port. A browser's .local host candidates are then skipped,
 	// and the pair is found from the engine's own host candidates, the
-	// browser's address learnt as peer-reflexive.
+	// browser's address learnt as peer-reflexive. That needs the browser's
+	// checks to reach the engine: on a machine whose firewall drops
+	// unsolicited inbound UDP, a connection on the same network goes
+	// through the router or the relay instead.
 	se.SetICEMulticastDNSMode(ice.MulticastDNSModeDisabled)
 	if a.cfg.hooks.disablePionFingerprintCheck {
 		se.DisableCertificateFingerprintVerification(true)
