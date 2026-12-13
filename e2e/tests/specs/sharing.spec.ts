@@ -54,7 +54,7 @@ test('three people sign in at once, each with sharing\'s lists, and the machine 
   expect(((await mine.json()) as { online: boolean }).online).toBe(true);
   for (const p of [grantee, stranger]) {
     const theirs = await p.request.get(`${D}/v1/machines/${a}/presence`, { headers: await asPage(p) });
-    expect(theirs.status(), "another person's GET of the owner's machine presence (the probe's SECURE check is the control's)").toBe(404);
+    expect(theirs.status(), "another person's GET of the owner's machine presence (the probe checks the control itself)").toBe(404);
   }
 });
 
