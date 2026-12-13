@@ -64,7 +64,7 @@ func TestNoPlansIsUnlimited(t *testing.T) {
 		t.Fatalf("an unknown plan without plans: %+v", e)
 	}
 	if e, _ := newLookup(t, db, metered(50_000_000)).For(ctx, "u_A"); e.ActiveShares != 25 || e.Publications != 3 {
-		t.Fatalf("SECURE: an unknown plan under a plans block did not fail closed to free: %+v", e)
+		t.Fatalf("an unknown plan under a plans block did not fail closed to free: %+v", e)
 	}
 }
 
@@ -95,7 +95,7 @@ func TestConfiguredPlan(t *testing.T) {
 	}
 }
 
-// SECURE: a plans block the release cannot apply stops the start: a key it
+// a plans block the release cannot apply stops the start: a key it
 // does not know, a missing key, relay (which stays turn.allowance), a value
 // its key does not take, another plan than free, or no free plan.
 func TestPlansRefused(t *testing.T) {
@@ -132,10 +132,10 @@ func TestPlansRefused(t *testing.T) {
 			cfg := &config.Config{Plans: c.plans}
 			err := entitlements.CheckConfig(cfg)
 			if err == nil || !strings.Contains(err.Error(), c.want) {
-				t.Fatalf("SECURE: got %v, want a refusal naming %q", err, c.want)
+				t.Fatalf("got %v, want a refusal naming %q", err, c.want)
 			}
 			if l, err := entitlements.New(nil, cfg); err == nil || l != nil {
-				t.Fatal("SECURE: New took a refused block")
+				t.Fatal("New took a refused block")
 			}
 		})
 	}

@@ -90,7 +90,7 @@ func TestSanitisedEmailIsUnverified(t *testing.T) {
 	_, _, id := b.Me()
 	u, _ := h.Core.DB.UserByID(t.Context(), id)
 	if u.Email != "alice@example.test" || u.EmailVerified {
-		t.Fatalf("SECURE: OIDC: a sanitised email stayed verified: %q %v", u.Email, u.EmailVerified)
+		t.Fatalf("OIDC: a sanitised email stayed verified: %q %v", u.Email, u.EmailVerified)
 	}
 	h.GitHub.AddUser(oidctest.GitHubUser{ID: 4242, Login: "zed", Emails: []oidctest.GitHubEmail{
 		{Email: "zed\u2066@example.test", Primary: true, Verified: true}}})
@@ -99,7 +99,7 @@ func TestSanitisedEmailIsUnverified(t *testing.T) {
 	_, _, gid := g.Me()
 	gu, _ := h.Core.DB.UserByID(t.Context(), gid)
 	if gu.Email != "zed@example.test" || gu.EmailVerified {
-		t.Fatalf("SECURE: GitHub: a sanitised email stayed verified: %q %v", gu.Email, gu.EmailVerified)
+		t.Fatalf("GitHub: a sanitised email stayed verified: %q %v", gu.Email, gu.EmailVerified)
 	}
 	// Control: Bob's plain address stays verified.
 	bob := h.NewBrowser()

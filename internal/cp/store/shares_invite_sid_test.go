@@ -48,10 +48,10 @@ func TestShareInviteSID(t *testing.T) {
 	link.InviteSID = "sid-of-the-owner"
 	if _, err := w.db.CreateInvitation(ctx, link, token.HashString(token.Secret()), store.NoInvitationLimits,
 		store.From{}); !errors.Is(err, store.ErrBadShare) {
-		t.Fatalf("SECURE: a link invitation with a session: %v", err)
+		t.Fatalf("a link invitation with a session: %v", err)
 	}
 	if _, err := w.db.SQL().Exec(`UPDATE shares SET invite_email = NULL WHERE id = ?`, got.ID); err == nil {
-		t.Fatal("SECURE: the table holds a session without an address")
+		t.Fatal("the table holds a session without an address")
 	}
 	if _, err := w.db.Cancel(ctx, got.ID, owner, w.now, store.From{}); err != nil {
 		t.Fatal(err)
@@ -131,7 +131,7 @@ func TestShareGivenOnAccept(t *testing.T) {
 	acc := accept()
 	if _, err := w.db.ActivateOnAccept(ctx, acc.ID, owner, acc.Terms(), w.now, w.now.Add(time.Hour), store.Unlimited,
 		store.From{}, on); !errors.Is(err, store.ErrConflict) {
-		t.Fatalf("SECURE: given with two holders of the address: %v", err)
+		t.Fatalf("given with two holders of the address: %v", err)
 	}
 	if s, _ := w.db.ShareByID(ctx, acc.ID); s.State != store.ShareAccepted || s.OwnerNoticeAt != nil {
 		t.Fatalf("after the refusal %+v", s)

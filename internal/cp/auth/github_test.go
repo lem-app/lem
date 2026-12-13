@@ -65,7 +65,7 @@ func TestGitHubFlowBinding(t *testing.T) {
 		}
 		if q.Get("code_challenge_method") != "S256" || len(q.Get("code_challenge")) != 43 || q.Get("state") == "" ||
 			q.Get("client_id") != cptest.GitHubClientID || q.Get("redirect_uri") != cptest.Origin+"/auth/callback/gh" {
-			t.Fatalf("SECURE: authorization request %v", q)
+			t.Fatalf("authorization request %v", q)
 		}
 		if q.Has("nonce") || q.Has("max_age") || q.Has("scope") {
 			t.Fatalf("OIDC parameters sent to GitHub: %v", q)
@@ -76,7 +76,7 @@ func TestGitHubFlowBinding(t *testing.T) {
 		tr := h.GitHub.LastTokenRequest()
 		sum := sha256.Sum256([]byte(tr.Get("code_verifier")))
 		if tr.Get("code_verifier") == "" || base64.RawURLEncoding.EncodeToString(sum[:]) != q.Get("code_challenge") {
-			t.Fatalf("SECURE: the code exchange did not send the PKCE verifier: %v", tr)
+			t.Fatalf("the code exchange did not send the PKCE verifier: %v", tr)
 		}
 		if tr.Get("client_secret") != cptest.ClientSecret || tr.Get("redirect_uri") != cptest.Origin+"/auth/callback/gh" {
 			t.Fatalf("code exchange %v", tr)
@@ -140,14 +140,14 @@ func TestGitHubFlowBinding(t *testing.T) {
 		b.Login("gh", "carol")
 		gu := ghUser(t, h, b)
 		if gu.EmailVerified || gu.Email != "carol@unverified.test" || gu.DisplayName != "carol" {
-			t.Fatalf("SECURE: an unverified primary address counts as verified: %+v", gu)
+			t.Fatalf("an unverified primary address counts as verified: %+v", gu)
 		}
 		// No primary address at all: no email.
 		h.GitHub.AddUser(oidctest.GitHubUser{ID: 78, Login: "dave", Emails: []oidctest.GitHubEmail{{Email: "dave@x.test", Verified: true}}})
 		b2 := h.NewBrowser()
 		b2.Login("gh", "dave")
 		if gu := ghUser(t, h, b2); gu.EmailVerified || gu.Email != "" {
-			t.Fatalf("SECURE: a non-primary address was taken: %+v", gu)
+			t.Fatalf("a non-primary address was taken: %+v", gu)
 		}
 	})
 }
@@ -176,7 +176,7 @@ func TestGitHubIdentityAndToken(t *testing.T) {
 	b2.Login("gh", "alice-renamed")
 	second := ghUser(t, h, b2)
 	if second.ID != first.ID || second.Email != "alice@new.example.test" || second.DisplayName != "Alice R." {
-		t.Fatalf("SECURE: a renamed GitHub account is another user: %+v then %+v", first, second)
+		t.Fatalf("a renamed GitHub account is another user: %+v then %+v", first, second)
 	}
 
 	issued := h.GitHub.Issued()
@@ -185,17 +185,17 @@ func TestGitHubIdentityAndToken(t *testing.T) {
 	}
 	for tok, live := range issued {
 		if live {
-			t.Fatal("SECURE: a GitHub token is still live at GitHub after sign-in")
+			t.Fatal("a GitHub token is still live at GitHub after sign-in")
 		}
 		// Nothing of it in the database (its file and WAL) or the logs.
 		for _, f := range []string{"cp.db", "cp.db-wal"} {
 			raw, _ := os.ReadFile(filepath.Join(h.Dir, f))
 			if bytes.Contains(raw, []byte(tok)) {
-				t.Fatalf("SECURE: the GitHub token is in %s", f)
+				t.Fatalf("the GitHub token is in %s", f)
 			}
 		}
 		if strings.Contains(logs.String(), tok) {
-			t.Fatal("SECURE: the GitHub token is in the logs")
+			t.Fatal("the GitHub token is in the logs")
 		}
 	}
 	// A sign-in that fails after the exchange still revokes the token.
@@ -207,7 +207,7 @@ func TestGitHubIdentityAndToken(t *testing.T) {
 	}
 	for _, live := range h.GitHub.Issued() {
 		if live {
-			t.Fatal("SECURE: a failed sign-in left its GitHub token live")
+			t.Fatal("a failed sign-in left its GitHub token live")
 		}
 	}
 }
@@ -226,10 +226,10 @@ func TestGitHubStepUp(t *testing.T) {
 	// Another GitHub account: refused, nothing refreshed.
 	before := b.Jar[auth.SessionCookie]
 	if resp := b.Callback(b.Authorize(b.StartStepUp(), cptest.BobGH.Login)); resp.Status != http.StatusBadRequest {
-		t.Fatalf("SECURE: step-up as another GitHub account: %d %s", resp.Status, resp.Body)
+		t.Fatalf("step-up as another GitHub account: %d %s", resp.Status, resp.Body)
 	}
 	if b.Jar[auth.SessionCookie] != before || h.Core.Auth.StepUpFresh(b.Principal().Session) {
-		t.Fatal("SECURE: a refused step-up refreshed the session or changed the cookie")
+		t.Fatal("a refused step-up refreshed the session or changed the cookie")
 	}
 	// The same account: fresh, a new cookie, the old one dead, the sid kept.
 	sid := b.Principal().Session.SID
@@ -241,7 +241,7 @@ func TestGitHubStepUp(t *testing.T) {
 		t.Fatalf("step-up: %d %s", resp.Status, resp.Body)
 	}
 	if b.Jar[auth.SessionCookie] == before {
-		t.Fatal("SECURE: the GitHub step-up did not rotate the cookie")
+		t.Fatal("the GitHub step-up did not rotate the cookie")
 	}
 	p := b.Principal()
 	if p.Session.SID != sid || !h.Core.Auth.StepUpFresh(p.Session) {
@@ -250,7 +250,7 @@ func TestGitHubStepUp(t *testing.T) {
 	old := h.NewBrowser()
 	old.Jar[auth.SessionCookie] = before
 	if st, _, _ := old.Me(); st != http.StatusUnauthorized {
-		t.Fatalf("SECURE: the pre-step-up cookie still works: %d", st)
+		t.Fatalf("the pre-step-up cookie still works: %d", st)
 	}
 	evs, _ := h.Core.DB.AuditEvents(t.Context(), audit.StepUpSucceeded)
 	if len(evs) != 1 || evs[0].Reason != "auth_time.absent" {
@@ -269,6 +269,6 @@ func TestNoLinkingByEmail(t *testing.T) {
 	_, gTenant, gUser := g.Me()
 	_, ghTenant, ghUser := gh.Me()
 	if gUser == ghUser || gTenant == ghTenant {
-		t.Fatalf("SECURE: the same email at two providers is one account: %s/%s", gUser, gTenant)
+		t.Fatalf("the same email at two providers is one account: %s/%s", gUser, gTenant)
 	}
 }

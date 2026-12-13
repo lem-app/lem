@@ -51,7 +51,7 @@ func TestMeAppSharingOnlyCrossSite(t *testing.T) {
 			}
 			has := strings.Contains(string(resp.Body), `"app_sharing"`)
 			if has != c.want {
-				t.Fatalf("SECURE: %s: app_sharing present %v, want %v: %s", c.name, has, c.want, resp.Body)
+				t.Fatalf("%s: app_sharing present %v, want %v: %s", c.name, has, c.want, resp.Body)
 			}
 			if c.want && !meOf(t, b).AppSharing {
 				t.Fatalf("app_sharing not true: %s", resp.Body)

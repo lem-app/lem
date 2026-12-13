@@ -125,10 +125,10 @@ func TestTerminalProgramCopyEngineKilled(t *testing.T) {
 			t.Fatalf("round %d: a pipe outlived its engine by 3 s", i)
 		}
 		if _, err := e.srv.Run("has-session", "-t", "=lem-"+b); err != nil {
-			t.Fatalf("SECURE: round %d: the tmux server is gone: %v", i, err)
+			t.Fatalf("round %d: the tmux server is gone: %v", i, err)
 		}
 		if n := e.srv.ControlClients(t, "lem-"+b); n != 0 {
-			t.Fatalf("SECURE: round %d: %d control clients", i, n)
+			t.Fatalf("round %d: %d control clients", i, n)
 		}
 	}
 }
@@ -180,10 +180,10 @@ func TestTerminalProgramCopyEndsStress(t *testing.T) {
 	alive := func(way string, i int) {
 		t.Helper()
 		if _, err := e.srv.Run("has-session", "-t", "="+session); err != nil {
-			t.Fatalf("SECURE: the tmux server is gone after %s %d: %v", way, i, err)
+			t.Fatalf("the tmux server is gone after %s %d: %v", way, i, err)
 		}
 		if n := e.srv.ControlClients(t, session); n != 0 {
-			t.Fatalf("SECURE: %s %d: %d control clients", way, i, n)
+			t.Fatalf("%s %d: %d control clients", way, i, n)
 		}
 	}
 	rng := mrand.New(mrand.NewPCG(3, 4))

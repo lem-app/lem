@@ -165,10 +165,10 @@ func (e *env) views(t *testing.T) int {
 	return n
 }
 
-// SECURE: the loopback door, each rule alone: a request
+// the loopback door, each rule alone: a request
 // that is right in every way but one is refused, before anything is read
 // or audited.
-func TestDoor(t *testing.T) {
+func TestLoopbackDoorRefusesEachWrongRule(t *testing.T) {
 	e := newEnv(t, nil, "")
 	api := "/admin/api/v1/overview"
 	if r := e.do(http.MethodGet, api, nil); r.status != http.StatusOK {
@@ -210,19 +210,19 @@ func TestDoor(t *testing.T) {
 	} {
 		r := e.do(c.method, c.path, c.hdr)
 		if r.status != c.want {
-			t.Errorf("SECURE: %s: %d, want %d", c.name, r.status, c.want)
+			t.Errorf("%s: %d, want %d", c.name, r.status, c.want)
 		}
 		for k := range r.header {
 			if strings.HasPrefix(strings.ToLower(k), "access-control-") {
-				t.Errorf("SECURE: %s: a CORS header %s", c.name, k)
+				t.Errorf("%s: a CORS header %s", c.name, k)
 			}
 		}
 		if strings.Contains(r.body, e.seed.Users[0]) {
-			t.Errorf("SECURE: %s: data in a refusal", c.name)
+			t.Errorf("%s: data in a refusal", c.name)
 		}
 	}
 	if n := e.views(t); n != before {
-		t.Errorf("SECURE: refused requests were audited: %d views, were %d", n, before)
+		t.Errorf("refused requests were audited: %d views, were %d", n, before)
 	}
 	// What a browser sends through the tunnel passes: no Sec-Fetch-Site
 	// (curl), none (typed), the matching Origin; localhost and [::1].
@@ -244,7 +244,7 @@ func TestDoor(t *testing.T) {
 	}
 }
 
-// SECURE: the door alone, around a handler that would answer anything:
+// the door alone, around a handler that would answer anything:
 // each of its rules refuses by itself (the handler's own GET-only routes
 // are tested in TestHandlerIsReadOnly).
 func TestDoorAlone(t *testing.T) {
@@ -287,7 +287,7 @@ func TestDoorAlone(t *testing.T) {
 		r := good(http.MethodGet)
 		c.mod(r)
 		if got := code(r); got != c.want {
-			t.Errorf("SECURE: the door let %s through: %d, want %d", c.name, got, c.want)
+			t.Errorf("the door let %s through: %d, want %d", c.name, got, c.want)
 		}
 	}
 	// Without a token (none written) no API request passes, whatever it
@@ -298,12 +298,12 @@ func TestDoorAlone(t *testing.T) {
 		w := httptest.NewRecorder()
 		adminweb.LoopbackDoor(answer, "").ServeHTTP(w, r)
 		if w.Code != http.StatusUnauthorized {
-			t.Errorf("SECURE: a door without a token let %q through: %d", v, w.Code)
+			t.Errorf("a door without a token let %q through: %d", v, w.Code)
 		}
 	}
 }
 
-// SECURE: every admin response, refusals included, forbids framing and
+// every admin response, refusals included, forbids framing and
 // other origins' scripts, styles and connections, and is not cached.
 func TestSecurityHeaders(t *testing.T) {
 	ui := t.TempDir()
@@ -324,16 +324,16 @@ func TestSecurityHeaders(t *testing.T) {
 		for _, want := range []string{"frame-ancestors 'none'", "default-src 'none'", "script-src 'self'", "connect-src 'self'",
 			"base-uri 'none'", "form-action 'none'"} {
 			if !strings.Contains(csp, want) {
-				t.Errorf("SECURE: %s: CSP %q lacks %q", c.path, csp, want)
+				t.Errorf("%s: CSP %q lacks %q", c.path, csp, want)
 			}
 		}
 		if strings.Contains(csp, "unsafe") || strings.Contains(csp, "http") {
-			t.Errorf("SECURE: %s: CSP allows %q", c.path, csp)
+			t.Errorf("%s: CSP allows %q", c.path, csp)
 		}
 		for k, v := range map[string]string{"X-Frame-Options": "DENY", "X-Content-Type-Options": "nosniff",
 			"Referrer-Policy": "no-referrer", "Cache-Control": "no-store", "Cross-Origin-Resource-Policy": "same-origin"} {
 			if got := r.header.Get(k); got != v {
-				t.Errorf("SECURE: %s: %s = %q, want %q", c.path, k, got, v)
+				t.Errorf("%s: %s = %q, want %q", c.path, k, got, v)
 			}
 		}
 	}
@@ -376,7 +376,7 @@ func (e *env) crawl(t *testing.T) map[string]string {
 	return out
 }
 
-// SECURE: no response carries a secret, in any encoding: session, enrollment
+// no response carries a secret, in any encoding: session, enrollment
 // and continuity hashes, codes, challenges, keys, the PKCE verifier, relay
 // handles, the TURN and client secrets, workspace tabs, resource names. No
 // response carries a person's address. A user's email appears beside that
@@ -395,7 +395,7 @@ func TestNoSecretsOrPersonalData(t *testing.T) {
 	if err := e.db.SQL().QueryRow(`SELECT count(*) FROM audit_events WHERE instr(coalesce(reason,'') || coalesce(tenant_id,'') ||
 		coalesce(machine_id,'') || coalesce(enrollment_id,'') || coalesce(allowlist_id,''), ?) > 0`, testToken).Scan(&inAudit); err != nil ||
 		inAudit != 0 {
-		t.Errorf("SECURE: the token is in %d audit rows (%v)", inAudit, err)
+		t.Errorf("the token is in %d audit rows (%v)", inAudit, err)
 	}
 	if !strings.Contains(bodies["reports/"+e.seed.Reports[1]+"/text"], "fake login � page") {
 		t.Errorf("the revealed text is not made printable: %s", bodies["reports/"+e.seed.Reports[1]+"/text"])
@@ -486,7 +486,7 @@ func placed(e *env, p, body string) []string {
 	if err := json.Unmarshal([]byte(body), &v); err != nil {
 		for _, m := range marks {
 			if strings.Contains(strings.ToLower(body), strings.ToLower(m.text)) {
-				out = append(out, fmt.Sprintf("SECURE: %s (not JSON) carries the %s %s", p, m.kind, m.text))
+				out = append(out, fmt.Sprintf("%s (not JSON) carries the %s %s", p, m.kind, m.text))
 			}
 		}
 		return out
@@ -500,7 +500,7 @@ func placed(e *env, p, body string) []string {
 				(m.beside[key] != "" && obj[m.beside[key]] == m.id ||
 					m.kind == "machine name" && detail && (key == "alias" || key == "previous_alias") && obj["machine_id"] == m.id)
 			if !ok {
-				out = append(out, fmt.Sprintf("SECURE: %s carries the %s %s in %q", p, m.kind, m.text, key))
+				out = append(out, fmt.Sprintf("%s carries the %s %s in %q", p, m.kind, m.text, key))
 			}
 		}
 	}
@@ -542,27 +542,27 @@ func leaks(e *env, bodies map[string]string) []string {
 	for p, b := range bodies {
 		for _, s := range secrets {
 			if strings.Contains(b, s) {
-				out = append(out, fmt.Sprintf("SECURE: %s carries the secret %q", p, s))
+				out = append(out, fmt.Sprintf("%s carries the secret %q", p, s))
 			}
 		}
 		for _, a := range e.seed.Addresses {
 			if strings.Contains(b, `"`+a+`"`) || strings.Contains(b, a+`/`) && !strings.Contains(b, a+`/24`) {
-				out = append(out, fmt.Sprintf("SECURE: %s carries the address %s", p, a))
+				out = append(out, fmt.Sprintf("%s carries the address %s", p, a))
 			}
 		}
 		out = append(out, placed(e, p, b)...)
 		for i, n := range e.seed.Names {
 			if strings.Contains(b, n) && p != "users/"+e.seed.Users[i] {
-				out = append(out, fmt.Sprintf("SECURE: %s carries the name %q", p, n))
+				out = append(out, fmt.Sprintf("%s carries the name %q", p, n))
 			}
 		}
 		for i, w := range e.seed.ReportTexts {
 			if strings.Contains(b, w[:16]) && p != "reports/"+e.seed.Reports[i]+"/text" {
-				out = append(out, fmt.Sprintf("SECURE: %s carries report %d's text", p, i))
+				out = append(out, fmt.Sprintf("%s carries report %d's text", p, i))
 			}
 		}
 		if strings.ContainsRune(b, '‮') || strings.Contains(strings.ToLower(b), `‮`) {
-			out = append(out, fmt.Sprintf("SECURE: %s carries a bidirectional override", p))
+			out = append(out, fmt.Sprintf("%s carries a bidirectional override", p))
 		}
 	}
 	return out
@@ -600,7 +600,7 @@ func TestUsersListShowsEmails(t *testing.T) {
 	}
 }
 
-// SECURE: the narrowed control is not vacuous: with emails and machine
+// the narrowed control is not vacuous: with emails and machine
 // names allowed beside their own ids, each planted anywhere else is still
 // caught: in a response that shows no ids (service, the overview, the
 // system page, a revealed row or text), even beside its own id; in another
@@ -679,7 +679,7 @@ func TestPersonalDataCheckCatchesAPlant(t *testing.T) {
 		planted := maps.Clone(bodies)
 		planted[plant.path] = strings.Replace(planted[plant.path], plant.from, plant.to, 1)
 		if len(leaks(e, planted)) == 0 {
-			t.Errorf("SECURE: %s replaced by %s in %s went unnoticed", plant.from, plant.to, plant.path)
+			t.Errorf("%s replaced by %s in %s went unnoticed", plant.from, plant.to, plant.path)
 		}
 	}
 }
@@ -744,7 +744,7 @@ func TestEmailsAndNamesBesideIDs(t *testing.T) {
 	for _, p := range []string{"audit?type=machine.renamed", "audit?machine=" + e.seed.Machines[0], "audit?user=" + e.seed.Users[0]} {
 		ev := row(e.get(t, "/admin/api/v1/"+p)["items"], "type", "machine.renamed")
 		if ev["machine_name"] != e.seed.Aliases[0] || ev["alias"] != "" || ev["previous_alias"] != "" {
-			t.Errorf("SECURE: %s shows a machine's names at the event: %v", p, ev)
+			t.Errorf("%s shows a machine's names at the event: %v", p, ev)
 		}
 	}
 	for _, p := range []string{"users/" + e.seed.Users[0], "machines/" + e.seed.Machines[0]} {
@@ -779,14 +779,14 @@ func TestEmailsAndNamesBesideIDs(t *testing.T) {
 			t.Errorf("machines searched for %q: %v, want %v", q, got, want)
 		}
 	}
-	// SECURE: the searches are one view, with no subject, and nothing
+	// the searches are one view, with no subject, and nothing
 	// searched for is in any audit row they wrote.
 	var n int
 	if err := e.db.SQL().QueryRow(`SELECT count(*) FROM audit_events WHERE type = 'admin.viewed' AND reason = 'machine_search'
 		AND actor_user_id IS NULL AND tenant_id IS NULL AND machine_id IS NULL AND enrollment_id IS NULL AND session_sid IS NULL
 		AND kid IS NULL AND allowlist_id IS NULL AND client_ip IS NULL AND alias IS NULL AND previous_alias IS NULL`).
 		Scan(&n); err != nil || n != 1 || e.views(t) != before+1 {
-		t.Errorf("SECURE: machine searches recorded as %d machine_search views without a subject (%v), %d views in all", n, err,
+		t.Errorf("machine searches recorded as %d machine_search views without a subject (%v), %d views in all", n, err,
 			e.views(t)-before)
 	}
 	rows, err := e.db.SQL().Query(`SELECT * FROM audit_events WHERE id > ?`, lastID)
@@ -806,7 +806,7 @@ func TestEmailsAndNamesBesideIDs(t *testing.T) {
 		for i, v := range vals {
 			for q := range searches {
 				if strings.Contains(strings.ToLower(string(v)), strings.ToLower(q)) {
-					t.Errorf("SECURE: the search %q is in the audit row's %s: %q", q, cols[i], v)
+					t.Errorf("the search %q is in the audit row's %s: %q", q, cols[i], v)
 				}
 			}
 		}
@@ -857,7 +857,7 @@ func TestEmailsAndNamesBesideIDs(t *testing.T) {
 	}
 }
 
-// SECURE: a machine's name is its owner's words and an email the
+// a machine's name is its owner's words and an email the
 // provider's: a name made of markup reaches the pages as JSON text, its
 // angle brackets escaped, never as markup (the pages render it as text:
 // web/dashboard/src/admin/pages/Machines.test.tsx).
@@ -878,7 +878,7 @@ func TestHostileNameIsText(t *testing.T) {
 			t.Fatalf("%s: %d %q", p, r.status, r.header.Get("Content-Type"))
 		}
 		if strings.Contains(r.body, "<") || strings.Contains(r.body, ">") {
-			t.Errorf("SECURE: %s carries markup unescaped: %s", p, r.body)
+			t.Errorf("%s carries markup unescaped: %s", p, r.body)
 		}
 		if !strings.Contains(r.body, `\u003cimg src=x onerror=alert(1)\u003e`) && !strings.Contains(r.body, `\u003cscript\u003e`) {
 			t.Errorf("%s lacks the escaped name or email", p)
@@ -886,7 +886,7 @@ func TestHostileNameIsText(t *testing.T) {
 	}
 }
 
-// SECURE: a machine's name may predate today's label grammar (audit.go):
+// a machine's name may predate today's label grammar (audit.go):
 // each page shows it, now and at an event, with every character the
 // display-text rule refuses (a right-to-left override, an isolate, a
 // control, a newline) as U+FFFD, as a report's text is shown.
@@ -918,7 +918,7 @@ func TestNamesShownPrintable(t *testing.T) {
 		}
 		if strings.ContainsAny(r.body, "\u202E\u2066\u0007") || strings.Contains(r.body, `gpj.exe\n`) ||
 			strings.Contains(r.body, `name\u0007`) {
-			t.Errorf("SECURE: %s carries a machine's name as stored: %s", p, r.body)
+			t.Errorf("%s carries a machine's name as stored: %s", p, r.body)
 		}
 		for _, w := range want {
 			if !strings.Contains(r.body, w) {
@@ -928,7 +928,7 @@ func TestNamesShownPrintable(t *testing.T) {
 	}
 }
 
-// SECURE: every read of account data is audited as admin.viewed, with its
+// every read of account data is audited as admin.viewed, with its
 // subject and without an actor or address; the same view of
 // the same subject once per ViewWindow; the audit log hides these by
 // default, so reading it does not fill it.
@@ -939,7 +939,7 @@ func TestViewsAudited(t *testing.T) {
 	var actor, client *string
 	if err := e.db.SQL().QueryRow(`SELECT reason, tenant_id, actor_user_id, client_ip FROM audit_events WHERE type = 'admin.viewed'`).
 		Scan(&reason, &tenant, &actor, &client); err != nil {
-		t.Fatalf("SECURE: no admin.viewed for a user page: %v", err)
+		t.Fatalf("no admin.viewed for a user page: %v", err)
 	}
 	if reason != "user" || tenant != e.seed.Tenants[1] || actor != nil || client != nil {
 		t.Errorf("view row: %s %s %v %v", reason, tenant, actor, client)
@@ -978,7 +978,7 @@ func TestViewsAudited(t *testing.T) {
 		}
 		var n int
 		if err := e.db.SQL().QueryRow(q, args...).Scan(&n); err != nil || n != 1 {
-			t.Errorf("SECURE: %s: %d admin.viewed rows (%v)", c.path, n, err)
+			t.Errorf("%s: %d admin.viewed rows (%v)", c.path, n, err)
 		}
 	}
 	// Each report revealed is its own record, even of the same user's
@@ -992,7 +992,7 @@ func TestViewsAudited(t *testing.T) {
 	var reveals int
 	if err := e.db.SQL().QueryRow(`SELECT count(*) FROM audit_events WHERE type = 'admin.viewed' AND reason LIKE 'report=%'
 		AND tenant_id = ?`, e.seed.Tenants[0]).Scan(&reveals); err != nil || reveals != 2 {
-		t.Errorf("SECURE: two reports of one user revealed: %d records (%v), want 2", reveals, err)
+		t.Errorf("two reports of one user revealed: %d records (%v), want 2", reveals, err)
 	}
 	// Neither the emails searched for nor those the lists showed are in an
 	// audit row.
@@ -1000,7 +1000,7 @@ func TestViewsAudited(t *testing.T) {
 	_ = e.db.SQL().QueryRow(`SELECT count(*) FROM audit_events WHERE instr(coalesce(reason,'') || coalesce(tenant_id,'') ||
 		coalesce(machine_id,'') || coalesce(enrollment_id,'') || coalesce(allowlist_id,''), '@') > 0`).Scan(&leak)
 	if leak != 0 {
-		t.Error("SECURE: an email was audited")
+		t.Error("an email was audited")
 	}
 
 	log := e.get(t, "/admin/api/v1/audit?limit=100")
@@ -1019,18 +1019,18 @@ type failingViews struct{}
 
 func (failingViews) RecordView(context.Context, adminweb.View) error { return errors.New("disk full") }
 
-// SECURE: a view that cannot be recorded is not served.
+// a view that cannot be recorded is not served.
 func TestUnrecordedViewIsNotServed(t *testing.T) {
 	e := newEnv(t, func(*store.DB) adminweb.ViewRecorder { return failingViews{} }, "")
 	for _, p := range []string{"users/" + e.seed.Users[0], "users", "machines/" + e.seed.Machines[0], "signups/entries/" + e.seed.Entries[0] + "/email", "audit"} {
 		r := e.do(http.MethodGet, "/admin/api/v1/"+p, nil)
 		if r.status != http.StatusInternalServerError || strings.Contains(r.body, e.seed.Users[0]) || strings.Contains(r.body, "@") {
-			t.Errorf("SECURE: %s served without its audit row: %d %s", p, r.status, r.body)
+			t.Errorf("%s served without its audit row: %d %s", p, r.status, r.body)
 		}
 	}
 }
 
-// SECURE: an OIDC subject or issuer is the provider's text: one a shell
+// an OIDC subject or issuer is the provider's text: one a shell
 // could read as code (a newline, `;`, `$(…)`, a quote, a space) gives no
 // copyable command on any page, and the others' commands quote each
 // argument.
@@ -1050,7 +1050,7 @@ func TestHostileIdentifiersGiveNoCommand(t *testing.T) {
 	for _, u := range e.seed.Users[:2] {
 		d := e.get(t, "/admin/api/v1/users/"+u)
 		if d["disallow_command"] != "" {
-			t.Errorf("SECURE: user %s: a command with a hostile identifier: %q", u, d["disallow_command"])
+			t.Errorf("user %s: a command with a hostile identifier: %q", u, d["disallow_command"])
 		}
 		if d["entitle_command"] != adminweb.CommandPrefix+" entitle '"+u+"'" {
 			t.Errorf("entitle command %q", d["entitle_command"])
@@ -1060,7 +1060,7 @@ func TestHostileIdentifiersGiveNoCommand(t *testing.T) {
 	for _, it := range s["entries"].([]any) {
 		c, _ := it.(map[string]any)["remove_command"].(string)
 		if strings.Contains(c, "touch") || strings.Contains(c, "\n") || strings.Contains(c, ";id") {
-			t.Errorf("SECURE: a sign-up entry's command carries the hostile subject: %q", c)
+			t.Errorf("a sign-up entry's command carries the hostile subject: %q", c)
 		}
 	}
 	d := e.get(t, "/admin/api/v1/users/"+e.seed.Users[2])
@@ -1069,7 +1069,7 @@ func TestHostileIdentifiersGiveNoCommand(t *testing.T) {
 	}
 }
 
-// SECURE: the handler serves GET and HEAD only, whatever the door lets
+// the handler serves GET and HEAD only, whatever the door lets
 // through: it is read-only by its routes too.
 func TestHandlerIsReadOnly(t *testing.T) {
 	e := newEnv(t, nil, "")
@@ -1083,7 +1083,7 @@ func TestHandlerIsReadOnly(t *testing.T) {
 			w := httptest.NewRecorder()
 			e.h.ServeHTTP(w, req)
 			if w.Code != http.StatusMethodNotAllowed {
-				t.Errorf("SECURE: %s %s on the handler: %d", m, p, w.Code)
+				t.Errorf("%s %s on the handler: %d", m, p, w.Code)
 			}
 		}
 	}
@@ -1130,7 +1130,7 @@ func TestBoundsAndParameters(t *testing.T) {
 	}
 }
 
-func TestPages(t *testing.T) {
+func TestOverviewMachinesAndSignupsPages(t *testing.T) {
 	e := newEnv(t, nil, "")
 	o := e.get(t, "/admin/api/v1/overview")
 	att := o["attention"].([]any)
@@ -1260,10 +1260,10 @@ func TestUI(t *testing.T) {
 	}
 }
 
-// SECURE: the socket is the listener (no TCP), mode 0660: its owner and
+// the socket is the listener (no TCP), mode 0660: its owner and
 // group only. A stale socket is replaced; anything else
 // at the path is an error, never removed.
-func TestListen(t *testing.T) {
+func TestListenSocketModeAndStaleSocket(t *testing.T) {
 	dir, err := os.MkdirTemp("", "lemadm")
 	if err != nil {
 		t.Fatal(err)
@@ -1275,14 +1275,14 @@ func TestListen(t *testing.T) {
 		t.Fatal(err)
 	}
 	if l.Addr().Network() != "unix" {
-		t.Fatalf("SECURE: listener %s", l.Addr().Network())
+		t.Fatalf("listener %s", l.Addr().Network())
 	}
 	st, err := os.Lstat(sock)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if st.Mode().Type() != fs.ModeSocket || st.Mode().Perm() != adminweb.SocketMode {
-		t.Fatalf("SECURE: socket mode %v", st.Mode())
+		t.Fatalf("socket mode %v", st.Mode())
 	}
 	e := newEnv(t, nil, "")
 	srv := adminweb.Server(e.h, testToken)
@@ -1297,12 +1297,12 @@ func TestListen(t *testing.T) {
 		t.Fatalf("over the socket: %v %v", err, resp)
 	}
 	resp.Body.Close()
-	// SECURE: the view names the operator: the uid of the process at the
+	// the view names the operator: the uid of the process at the
 	// socket's other end (here, this test's).
 	var reason string
 	if err := e.db.SQL().QueryRow(`SELECT reason FROM audit_events WHERE type = 'admin.viewed' ORDER BY id DESC LIMIT 1`).
 		Scan(&reason); err != nil || reason != "overview.uid"+strconv.Itoa(os.Getuid()) {
-		t.Errorf("SECURE: the view's reason %q (%v), want overview.uid%d", reason, err, os.Getuid())
+		t.Errorf("the view's reason %q (%v), want overview.uid%d", reason, err, os.Getuid())
 	}
 	_ = srv.Close()
 	// Stale (the server's Close removed it; plant one as a crash leaves it).
@@ -1324,7 +1324,7 @@ func TestListen(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := adminweb.Listen(plain); err == nil {
-		t.Fatal("SECURE: Listen replaced a regular file")
+		t.Fatal("Listen replaced a regular file")
 	}
 	if b, _ := os.ReadFile(plain); string(b) != "keep" {
 		t.Fatal("the file was changed")

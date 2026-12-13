@@ -170,7 +170,7 @@ func TestCloseLetsAClientWithPendingOutputExit(t *testing.T) {
 // the terminal, although the attach client may take the handler's whole
 // grace period (2 s, then a kill) to go. The client here ignores SIGHUP
 // and runs each line it reads, so a write that got through would run.
-func TestSECURENoInputOnceCloseHasStarted(t *testing.T) {
+func TestNoInputOnceCloseHasStarted(t *testing.T) {
 	var n atomic.Int32
 	marker := filepath.Join(t.TempDir(), "typed-after-close")
 	script := `trap '' HUP; echo READY; while read -r line; do eval "$line"; done`
@@ -198,10 +198,10 @@ func TestSECURENoInputOnceCloseHasStarted(t *testing.T) {
 	<-closed
 	time.Sleep(200 * time.Millisecond)
 	if werr == nil {
-		t.Error("SECURE: a write was accepted after Close had started")
+		t.Error("a write was accepted after Close had started")
 	}
 	if _, err := os.Stat(marker); err == nil {
-		t.Fatal("SECURE: input written after Close had started reached the terminal and ran")
+		t.Fatal("input written after Close had started reached the terminal and ran")
 	}
 	if n.Load() != 0 {
 		t.Fatal("slot not released: the client is still running")
@@ -269,12 +269,12 @@ func waitFile(t *testing.T, path, want string) {
 	t.Fatalf("%s reads %q, want %q", path, got, want)
 }
 
-// SECURE: input held for a client that has not drawn yet (HoldInput) is
+// input held for a client that has not drawn yet (HoldInput) is
 // dropped when the attachment is closed (a revoked typist, a lease end):
 // it never reaches the client, even one that outlives the close and reads
 // its terminal later. And when the client exits without output, the held
 // input goes nowhere and the hold ends.
-func TestSECUREHeldInputDroppedOnClose(t *testing.T) {
+func TestHeldInputDroppedOnClose(t *testing.T) {
 	dir := t.TempDir()
 	marker := filepath.Join(dir, "typed")
 	var n atomic.Int32
@@ -318,7 +318,7 @@ func TestSECUREHeldInputDroppedOnClose(t *testing.T) {
 		close.do(s)
 		time.Sleep(1500 * time.Millisecond) // past the client's first output
 		if _, err := os.Stat(marker); err == nil {
-			t.Errorf("SECURE: %s: input held before it reached the client after it", close.name)
+			t.Errorf("%s: input held before it reached the client after it", close.name)
 		}
 		s.imu.Lock()
 		held, holding := len(s.held), s.holding.Load()

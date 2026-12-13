@@ -45,14 +45,14 @@ check "gate.yml: every event runs the whole gate, one verdict named gate, one gr
 GP=/tmp/gy
 mkdir -p "$GP"
 plant() { sed "$2" "$GY" >"$GP/$1.yml"; cmp -s "$GY" "$GP/$1.yml" && return 1; ! gate_yml_ok "$GP/$1.yml"; }
-check "SECURE: gate.yml guard: a label's short path on plan fails" plant plan_if "/^  plan:\$/a\\    if: github.event.action != 'labeled'"
-check "SECURE: gate.yml guard: a job condition read from the event fails" plant job_if "s/^    if: needs.plan.outputs.go == 'true'/    if: needs.plan.outputs.go == 'true' \&\& github.event_name != 'x'/"
-check "SECURE: gate.yml guard: the verdict named apart on an edit fails" plant name "s/^    name: gate\$/    name: \${{ github.event.action == 'edited' \&\& 'gate (edit)' || 'gate' }}/"
-check "SECURE: gate.yml guard: the verdict renamed fails" plant rename 's/^    name: gate$/    name: verdict/'
-check "SECURE: gate.yml guard: a skippable verdict (!cancelled(), a skipped check passes) fails" plant skip 's/^    if: always()$/    if: ${{ !cancelled() }}/'
-check "SECURE: gate.yml guard: a verdict step with a condition fails" plant step_if '/^      - name: Every job the plan asked for passed/a\        if: github.event_name == '"'"'push'"'"''
-check "SECURE: gate.yml guard: a short exit in the verdict fails" plant exit0 '/^          fail=0$/a\          [ -z "$SKIP" ] || exit 0'
-check "SECURE: gate.yml guard: an event type dropped fails" plant types 's/edited, labeled, unlabeled, /labeled, /'
-check "SECURE: gate.yml guard: a concurrency group per run fails" plant group 's/^  group: gate-\(.*\)}}$/  group: gate-\1}}-${{ github.run_id }}/'
-check "SECURE: gate.yml guard: runs that do not cancel each other fail" plant cancel 's/^  cancel-in-progress: true$/  cancel-in-progress: false/'
+check "gate.yml guard: a label's short path on plan fails" plant plan_if "/^  plan:\$/a\\    if: github.event.action != 'labeled'"
+check "gate.yml guard: a job condition read from the event fails" plant job_if "s/^    if: needs.plan.outputs.go == 'true'/    if: needs.plan.outputs.go == 'true' \&\& github.event_name != 'x'/"
+check "gate.yml guard: the verdict named apart on an edit fails" plant name "s/^    name: gate\$/    name: \${{ github.event.action == 'edited' \&\& 'gate (edit)' || 'gate' }}/"
+check "gate.yml guard: the verdict renamed fails" plant rename 's/^    name: gate$/    name: verdict/'
+check "gate.yml guard: a skippable verdict (!cancelled(), a skipped check passes) fails" plant skip 's/^    if: always()$/    if: ${{ !cancelled() }}/'
+check "gate.yml guard: a verdict step with a condition fails" plant step_if '/^      - name: Every job the plan asked for passed/a\        if: github.event_name == '"'"'push'"'"''
+check "gate.yml guard: a short exit in the verdict fails" plant exit0 '/^          fail=0$/a\          [ -z "$SKIP" ] || exit 0'
+check "gate.yml guard: an event type dropped fails" plant types 's/edited, labeled, unlabeled, /labeled, /'
+check "gate.yml guard: a concurrency group per run fails" plant group 's/^  group: gate-\(.*\)}}$/  group: gate-\1}}-${{ github.run_id }}/'
+check "gate.yml guard: runs that do not cancel each other fail" plant cancel 's/^  cancel-in-progress: true$/  cancel-in-progress: false/'
 

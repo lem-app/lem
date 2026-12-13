@@ -302,7 +302,7 @@ fi
 echo "==> reproducible: a build with a darwin-only change"
 check "reproducible: a build whose source differs in a darwin-only file builds" bash -c '
   rm -rf "$1" "$2" && mkdir -p "$(dirname "$1")" "$2" && cp -a "$3" "$1" &&
-  printf "package main\n\nvar r08Probe string\n\nfunc init() { r08Probe = \"R-08 probe\" }\n" >"$1/cmd/lem/r08probe_darwin.go" &&
+  printf "package main\n\nvar darwinOnlyProbe string\n\nfunc init() { darwinOnlyProbe = \"darwin-only change\" }\n" >"$1/cmd/lem/darwinonlyprobe_darwin.go" &&
   bash "$1/scripts/release/package.sh" "$1" "$2" 0.1.0 "$4" "$5" "$6" "$7" >"$2.log" 2>&1' _ "$T/e/src" "$T/outE" "$SRC" "$COMMIT" "$DATE" "$EPOCH" "$T/dash"
 if release_compare "$T/outA" "$T/outE" >"$T/cmpE.log" 2>&1; then
   bad "reproducible: a change to the darwin build alone is a mismatch  [the comparison passed]"

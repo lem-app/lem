@@ -97,7 +97,7 @@ func TestPolicyAllowsOnlyChallengeTXT(t *testing.T) {
 		{"AKIAOTHER", "UPSERT", "_acme-challenge.app.lem.test.", "TXT", 403},
 	} {
 		if got := change(t, srv, c.key, c.action, c.name, c.typ); got != c.want {
-			t.Errorf("SECURE: %s %s %s %s: %d, want %d", c.key, c.action, c.name, c.typ, got, c.want)
+			t.Errorf("%s %s %s %s: %d, want %d", c.key, c.action, c.name, c.typ, got, c.want)
 		}
 	}
 	if v := a.Zone.TXT("_acme-challenge.app.lem.test"); len(v) != 1 {
@@ -141,7 +141,7 @@ func TestPolicySourceIPAndScope(t *testing.T) {
 		{Request{"route53:ChangeResourceRecordSets", "arn:aws:route53:::hostedzone/ZOTHER", with("127.0.0.1")}, false},
 	} {
 		if d := p.Evaluate(c.req); d.Allowed != c.want {
-			t.Errorf("SECURE: %s %s %v: allowed %v, want %v", c.req.Action, c.req.Resource, c.req.Context["aws:SourceIp"], d.Allowed, c.want)
+			t.Errorf("%s %s %v: allowed %v, want %v", c.req.Action, c.req.Resource, c.req.Context["aws:SourceIp"], d.Allowed, c.want)
 		}
 	}
 }

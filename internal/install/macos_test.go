@@ -289,11 +289,11 @@ func mkfifo(t *testing.T, p string) {
 	}
 }
 
-// SECURE: run/ holds the tmux socket, which the engine trusts only in a
+// run/ holds the tmux socket, which the engine trusts only in a
 // directory of the user's with mode 0700: a run/ that is group-
 // or other-writable, or a symlink, made by someone else beforehand, is
 // refused, not adopted, and nothing is bootstrapped.
-func TestSECUREMacRun(t *testing.T) {
+func TestMacRun(t *testing.T) {
 	for name, plant := range map[string]func(run string) error{
 		"0777": func(run string) error {
 			if err := os.Mkdir(run, 0o777); err != nil {
@@ -326,19 +326,19 @@ func TestSECUREMacRun(t *testing.T) {
 			}
 			err := in.Install(ctx, install.InstallOptions{From: macRelease(m, "0.2.0"), NoEnroll: true})
 			if !errors.Is(err, install.ErrNotOurs) {
-				t.Fatalf("SECURE: a planted run/ (%s) was not refused: %v\n%s", name, err, m.Lines())
+				t.Fatalf("a planted run/ (%s) was not refused: %v\n%s", name, err, m.Lines())
 			}
 			if m.Sys.Contains("enable --now") {
-				t.Fatalf("SECURE: bootstrapped over a planted run/: %v", m.Sys.Calls)
+				t.Fatalf("bootstrapped over a planted run/: %v", m.Sys.Calls)
 			}
 			// Nothing placed either. A plist in ~/Library/LaunchAgents is
 			// loaded at the next login, bootstrapped now or not.
 			for _, p := range []string{"Library/LaunchAgents/gg.lem.tmux.plist", "Library/LaunchAgents/gg.lem.engine.plist", ".local/lib/lem/current", ".local/bin/lem"} {
 				if _, err := os.Lstat(filepath.Join(m.Home, p)); err == nil {
-					t.Fatalf("SECURE: a refused run/ (%s) left %s", name, p)
+					t.Fatalf("a refused run/ (%s) left %s", name, p)
 				}
 			}
-			t.Logf("SECURE: planted run/ (%s) refused, nothing placed: %v", name, err)
+			t.Logf("planted run/ (%s) refused, nothing placed: %v", name, err)
 		})
 	}
 }

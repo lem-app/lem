@@ -24,13 +24,13 @@
 # lem-green's table is ci-full-green.sh's (release-check), the suite column
 # included: a workflow marked - there is never counted skipped by staging.
 green_tables_match() { diff <(bash "$1" want) <(bash scripts/ci-full-green.sh --want) >/dev/null; }
-check "SECURE: lem-green: its workflows, suites and jobs are release-check's (scripts/ci-full-green.sh --want)" \
+check "lem-green: its workflows, suites and jobs are release-check's (scripts/ci-full-green.sh --want)" \
   green_tables_match deploy/bin/lem-green
 LG="$(mktemp -d)"
 sed 's/^e2e\.yml|-|/e2e.yml|e2e|/' deploy/bin/lem-green >"$LG/suite"
-check "SECURE: lem-green: e2e.yml made reusable in lem-green alone fails the table check" not green_tables_match "$LG/suite"
+check "lem-green: e2e.yml made reusable in lem-green alone fails the table check" not green_tables_match "$LG/suite"
 sed 's/;go (tmux 3\.2a)$//' deploy/bin/lem-green >"$LG/job"
-check "SECURE: lem-green: a job dropped from lem-green alone fails the table check" not green_tables_match "$LG/job"
+check "lem-green: a job dropped from lem-green alone fails the table check" not green_tables_match "$LG/job"
 rm -rf "$LG"
 # Every lane of e2e.yml's matrix is a job of the table (e2e (<lanes>)), so a
 # lane renamed or dropped there is caught by the per-job check too.
@@ -91,7 +91,7 @@ skip_only_by_reuse() { # the workflows directory
     done < <(wf_jobs "$f")
   done < <(bash deploy/bin/lem-green want)
 }
-check "SECURE: lem-green: in its workflows only reuse.yml's verdict can skip a job" skip_only_by_reuse .github/workflows
+check "lem-green: in its workflows only reuse.yml's verdict can skip a job" skip_only_by_reuse .github/workflows
 SK=/tmp/skip-guard
 skip_plant() { # file, sed expression: the guard passes the copy, and fails once it is planted
   rm -rf "$SK" && cp -r .github/workflows "$SK"
@@ -99,23 +99,23 @@ skip_plant() { # file, sed expression: the guard passes the copy, and fails once
   sed -i "$2" "$SK/$1"
   ! cmp -s ".github/workflows/$1" "$SK/$1" && ! skip_only_by_reuse "$SK"
 }
-check "SECURE: skip guard: \`if: false\` on macos.yml's job fails" \
+check "skip guard: \`if: false\` on macos.yml's job fails" \
   skip_plant macos.yml "s/^    if: \${{ !cancelled() && needs.reuse.outputs.proven != 'true' }}\$/    if: false/"
-check "SECURE: skip guard: an added \`&& vars.X == 'true'\` on installer.yml's job fails" \
+check "skip guard: an added \`&& vars.X == 'true'\` on installer.yml's job fails" \
   skip_plant installer.yml "0,/^    if: \${{ !cancelled() && needs.reuse.outputs.proven != 'true' }}\$/s//    if: \${{ !cancelled() \&\& needs.reuse.outputs.proven != 'true' \&\& vars.X == 'true' }}/"
-check "SECURE: skip guard: the condition removed from go.yml's \`go (tmux 3.8)\` fails" \
+check "skip guard: the condition removed from go.yml's \`go (tmux 3.8)\` fails" \
   skip_plant go.yml '/^  go-tmux:$/,/^    if:/{/^    if:/d}'
-check "SECURE: skip guard: a second job condition in bundle.yml fails" \
+check "skip guard: a second job condition in bundle.yml fails" \
   skip_plant bundle.yml "/^    if: \${{ !cancelled() && needs.reuse.outputs.proven != 'true' }}\$/a\\    if: false"
-check "SECURE: skip guard: \`if: false\` before the reuse condition of go.yml's \`go (tmux 3.8)\` fails" \
+check "skip guard: \`if: false\` before the reuse condition of go.yml's \`go (tmux 3.8)\` fails" \
   skip_plant go.yml '/^  go-tmux:$/,/^    if:/{/^    if:/s/^/    if: false\n/}'
-check "SECURE: skip guard: a chained job in macos-installer.yml on an added condition fails" \
+check "skip guard: a chained job in macos-installer.yml on an added condition fails" \
   skip_plant macos-installer.yml "0,/needs.release.result == 'success' }}\$/s//needs.release.result == 'success' \&\& vars.X == 'true' }}/"
-check "SECURE: skip guard: a reuse job asking for another suite (go.yml) fails" \
+check "skip guard: a reuse job asking for another suite (go.yml) fails" \
   skip_plant go.yml 's/^      suite: go$/      suite: bundle/'
-check "SECURE: skip guard: a job condition in dashboard.yml (suite -) fails" \
+check "skip guard: a job condition in dashboard.yml (suite -) fails" \
   skip_plant dashboard.yml "/^    name: dashboard\$/a\\    if: github.ref == 'refs/heads/main'"
-check "SECURE: skip guard: \`if: false\` on e2e.yml's job (suite -) fails" \
+check "skip guard: \`if: false\` on e2e.yml's job (suite -) fails" \
   skip_plant e2e.yml '/^    name: e2e (/a\    if: false'
 rm -rf "$SK"
 if bash scripts/test/staging-test.sh; then ok "staging and promotion scripts"; else bad "staging and promotion scripts"; fi

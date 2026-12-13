@@ -51,7 +51,7 @@ func (s *syncBuffer) String() string {
 	return s.b.String()
 }
 
-// SECURE: a control plane started without a plans block says at start that
+// a control plane started without a plans block says at start that
 // sharing and publishing are not limited, so a hosted configuration that
 // lost its block does not run unlimited unnoticed; with one, it says
 // nothing of the kind.
@@ -62,7 +62,7 @@ func TestNoPlansWarns(t *testing.T) {
 	t.Cleanup(func() { slog.SetDefault(prev) })
 	cptest.New(t)
 	if !strings.Contains(logs.String(), "level=WARN") || !strings.Contains(logs.String(), server.NoPlansWarning) {
-		t.Fatalf("SECURE: no warning at a start without plans:\n%s", logs.String())
+		t.Fatalf("no warning at a start without plans:\n%s", logs.String())
 	}
 	var with syncBuffer
 	slog.SetDefault(slog.New(slog.NewTextHandler(&with, nil)))

@@ -81,7 +81,7 @@ func TestLeaseExtendRace(t *testing.T) {
 					break
 				}
 				if le, ok := v.(*wire.LeaseExtend); ok && le.CID == cr.CID {
-					t.Fatalf("SECURE: the guest's lease extended on a session at %d its check never saw", tc.version)
+					t.Fatalf("the guest's lease extended on a session at %d its check never saw", tc.version)
 				}
 			}
 		})

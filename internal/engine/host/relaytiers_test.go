@@ -164,7 +164,7 @@ func TestRelayOnlyFallsBackToTCPWhenUDPIsBlocked(t *testing.T) {
 	gmu.Lock()
 	for _, typ := range gathered {
 		if typ != "relay" {
-			t.Fatalf("SECURE: the fallback tier gathered a %s candidate under trn=relay", typ)
+			t.Fatalf("the fallback tier gathered a %s candidate under trn=relay", typ)
 		}
 	}
 	gmu.Unlock()
@@ -173,7 +173,7 @@ func TestRelayOnlyFallsBackToTCPWhenUDPIsBlocked(t *testing.T) {
 	pc := hc.pc
 	hc.mu.Unlock()
 	if !selectedPairIsRelay(pc) {
-		t.Fatal("SECURE: the fallback tier's selected pair is not relayed")
+		t.Fatal("the fallback tier's selected pair is not relayed")
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -186,7 +186,7 @@ func TestRelayOnlyFallsBackToTCPWhenUDPIsBlocked(t *testing.T) {
 			}
 		case *wire.ConnectionICE:
 			if m.CID == b.cid && m.Candidate != "" && !strings.Contains(m.Candidate, "typ relay") {
-				t.Fatalf("SECURE: the fallback tier sent a non-relay candidate: %s", m.Candidate)
+				t.Fatalf("the fallback tier sent a non-relay candidate: %s", m.Candidate)
 			}
 		}
 	}
@@ -219,7 +219,7 @@ func TestAutoGathersOnEveryURL(t *testing.T) {
 	}
 }
 
-// SECURE: the wait for a relay
+// the wait for a relay
 // candidate over UDP never holds the engine's control channel. With UDP to
 // the relay dropped and several relay-only requests waiting out their 2 s,
 // a revoke still closes its connection at once, and another connection's
@@ -239,11 +239,11 @@ func TestRelayTierWaitDoesNotHoldTheControlChannel(t *testing.T) {
 		t.Fatalf("the revoked connection ended %q", got)
 	}
 	if d := time.Since(start); d > 1500*time.Millisecond {
-		t.Fatalf("SECURE: the revoke took %s behind 4 relay-only requests waiting on UDP, want under 1.5 s", d)
+		t.Fatalf("the revoke took %s behind 4 relay-only requests waiting on UDP, want under 1.5 s", d)
 	}
 	h.expect(func(v any) bool { m, ok := v.(*wire.ConnectionOffer); return ok && m.CID == other.cid }, "the other connection's offer")
 	if d := time.Since(start); d > 1500*time.Millisecond {
-		t.Fatalf("SECURE: another connection's offer took %s behind relay-only requests waiting on UDP, want under 1.5 s", d)
+		t.Fatalf("another connection's offer took %s behind relay-only requests waiting on UDP, want under 1.5 s", d)
 	}
 }
 
@@ -260,14 +260,14 @@ func TestRelayTierWaitEndsWithTheLease(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 	h.session().send(&wire.PolicyRevoke{Envelope: env(), Epoch: 0, PermitIDs: []string{b.jti}})
 	if got := h.waitClosed(b.cid); got != "error:revoked" {
-		t.Fatalf("SECURE: a connection revoked during its wait ended %q, want error:revoked (the audit's reason)", got)
+		t.Fatalf("a connection revoked during its wait ended %q, want error:revoked (the audit's reason)", got)
 	}
 	time.Sleep(3 * time.Second) // past the wait
 	if n := tcpAllocs.Load(); n != 0 {
 		t.Fatalf("the host allocated %d over TCP for a revoked connection", n)
 	}
 	if n := len(h.offers(b.cid)); n != 0 {
-		t.Fatalf("SECURE: %d offers left for a connection revoked before its offer", n)
+		t.Fatalf("%d offers left for a connection revoked before its offer", n)
 	}
 }
 
@@ -415,7 +415,7 @@ func TestRestartChoosesTheTierAgain(t *testing.T) {
 		t.Fatalf("restarted on tier %d with %d TCP allocations, want tier 2 and 1", tier, tcpAllocs.Load())
 	}
 	if !selectedPairIsRelay(pc) {
-		t.Fatal("SECURE: the restarted pair is not relayed")
+		t.Fatal("the restarted pair is not relayed")
 	}
 	if n := len(h.offers(b.cid)); n != 2 {
 		t.Fatalf("%d offers, want 2: the start's and one for the restart", n)

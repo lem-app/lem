@@ -102,14 +102,14 @@ func TestCookieRoutesBoundToThePageUser(t *testing.T) {
 	for _, rt := range routes {
 		r := asAlice.Do(rt.method, rt.path, rt.body)
 		if r.Status != http.StatusForbidden || r.Error() != "user_mismatch" {
-			t.Errorf("SECURE: %s %s from a page built for Alice, under Bob's session: %d %s", rt.method, rt.path, r.Status, r.Body)
+			t.Errorf("%s %s from a page built for Alice, under Bob's session: %d %s", rt.method, rt.path, r.Status, r.Body)
 			continue
 		}
 		if _, err := wire.Decode(wire.ChanHTTP, "problem", r.Body); err != nil {
-			t.Fatalf("SECURE: %s %s: the refusal says more than the problem: %s", rt.method, rt.path, r.Body)
+			t.Fatalf("%s %s: the refusal says more than the problem: %s", rt.method, rt.path, r.Body)
 		}
 		if r := noUser.Do(rt.method, rt.path, rt.body); r.Status != http.StatusBadRequest || r.Error() != "bad_request" {
-			t.Errorf("SECURE: %s %s naming no user: %d %s", rt.method, rt.path, r.Status, r.Body)
+			t.Errorf("%s %s naming no user: %d %s", rt.method, rt.path, r.Status, r.Body)
 		}
 	}
 	// No side effect: nothing reached Bob's host (no operation, no
@@ -118,16 +118,16 @@ func TestCookieRoutesBoundToThePageUser(t *testing.T) {
 	ctl.Quiet(300 * time.Millisecond)
 	ml := cptest.Body[wire.MachineListResponse](t, bob.Do(http.MethodGet, "/v1/machines", nil), "machine.list.response")
 	if len(ml.Machines) != 1 || ml.Machines[0].Status != "active" || ml.Machines[0].Alias != bobAlias {
-		t.Fatalf("SECURE: Bob's machines after the refusals (a rename refused too): %+v", ml.Machines)
+		t.Fatalf("Bob's machines after the refusals (a rename refused too): %+v", ml.Machines)
 	}
 	if got := bobMe().Notices; !reflect.DeepEqual(got, notices) {
-		t.Fatalf("SECURE: Bob's notices after a refused acknowledgement: %+v, were %+v", got, notices)
+		t.Fatalf("Bob's notices after a refused acknowledgement: %+v, were %+v", got, notices)
 	}
 	if got := getWorkspace(t, wsClient{bob, bobID}); got.Revision != 1 || !reflect.DeepEqual(got.State, split()) {
-		t.Fatalf("SECURE: Bob's workspace after a refused write: %+v", got)
+		t.Fatalf("Bob's workspace after a refused write: %+v", got)
 	}
 	if st, _, _ := bob.Me(); st != http.StatusOK {
-		t.Fatalf("SECURE: Bob's session after a refused sign-out everywhere: %d", st)
+		t.Fatalf("Bob's session after a refused sign-out everywhere: %d", st)
 	}
 
 	// GET /v1/me alone is exempt: the page learns its user from it. A page
@@ -180,7 +180,7 @@ func TestSignalingBoundToThePageUser(t *testing.T) {
 			t.Fatalf("%s: dial: %v %v", name, err, resp)
 		}
 		if code := s.CloseCode(2 * time.Second); code != c.code {
-			t.Fatalf("SECURE: signaling naming %s user under Bob's session: close %d, want %d", name, code, c.code)
+			t.Fatalf("signaling naming %s user under Bob's session: close %d, want %d", name, code, c.code)
 		}
 	}
 	// None of them took a place: Bob's last one is his, and it stays open,
@@ -196,6 +196,6 @@ func TestSignalingBoundToThePageUser(t *testing.T) {
 		if resp != nil {
 			code = resp.StatusCode
 		}
-		t.Fatalf("SECURE: a socket past Bob's %d: %v %d, want 429", live.SocketsPerSession, err, code)
+		t.Fatalf("a socket past Bob's %d: %v %d, want 429", live.SocketsPerSession, err, code)
 	}
 }

@@ -43,7 +43,7 @@ func openReader(t *testing.T) (*store.DB, *store.Reader, cptest.AdminSeed, time.
 	return db, r, seed, now
 }
 
-// SECURE: the admin dashboard's handle cannot write, by two
+// the admin dashboard's handle cannot write, by two
 // independent layers, each tested alone: query_only on every connection,
 // and the file opened read-only by SQLite (mode=ro), which holds even
 // after query_only is turned off on the connection.
@@ -59,7 +59,7 @@ func TestReaderCannotWrite(t *testing.T) {
 		`DROP TABLE allowlist`,
 	} {
 		if _, err := h.ExecContext(ctx, q); err == nil {
-			t.Errorf("SECURE: the reader wrote: %s", q)
+			t.Errorf("the reader wrote: %s", q)
 		}
 	}
 	// The second layer alone: one connection, query_only switched off.
@@ -70,18 +70,18 @@ func TestReaderCannotWrite(t *testing.T) {
 	defer conn.Close()
 	var on int
 	if err := conn.QueryRowContext(ctx, `PRAGMA query_only`).Scan(&on); err != nil || on != 1 {
-		t.Fatalf("SECURE: query_only = %d, %v", on, err)
+		t.Fatalf("query_only = %d, %v", on, err)
 	}
 	if _, err := conn.ExecContext(ctx, `PRAGMA query_only = 0`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := conn.ExecContext(ctx, `UPDATE users SET status = 'disabled' WHERE id = ?`, seed.Users[0]); err == nil ||
 		!strings.Contains(strings.ToLower(err.Error()), "readonly") {
-		t.Fatalf("SECURE: with query_only off, the read-only open did not refuse the write: %v", err)
+		t.Fatalf("with query_only off, the read-only open did not refuse the write: %v", err)
 	}
 }
 
-// SECURE: the reader's methods are queries only: every exported method's
+// the reader's methods are queries only: every exported method's
 // name is a read (a new method that writes would have to be named so, and
 // the handle above would refuse it anyway).
 func TestReaderMethodsAreReads(t *testing.T) {
@@ -91,7 +91,7 @@ func TestReaderMethodsAreReads(t *testing.T) {
 		"SigningKeys": true, "Reports": true, "ReportText": true, "Close": true}
 	for i := range typ.NumMethod() {
 		if m := typ.Method(i); !reads[m.Name] {
-			t.Errorf("SECURE: store.Reader has %s, not a known read: review it and add it here", m.Name)
+			t.Errorf("store.Reader has %s, not a known read: review it and add it here", m.Name)
 		}
 	}
 }

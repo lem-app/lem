@@ -23,7 +23,7 @@ import (
 
 var t0 = time.Unix(1_800_000_000, 0).UTC()
 
-// SECURE: a table held full of live keys does not make every refused call
+// a table held full of live keys does not make every refused call
 // walk it under the mutex: AllowBounded sweeps at most once per
 // SweepEvery, and a key that ages out is dropped by the next sweep.
 func TestSweepAtMostOncePerInterval(t *testing.T) {
@@ -40,7 +40,7 @@ func TestSweepAtMostOncePerInterval(t *testing.T) {
 		}
 	}
 	if w.sweeps != 1 {
-		t.Fatalf("SECURE: %d sweeps for 1000 refused calls within SweepEvery", w.sweeps)
+		t.Fatalf("%d sweeps for 1000 refused calls within SweepEvery", w.sweeps)
 	}
 	if _, full := w.AllowBounded("again", t0.Add(SweepEvery), max); !full || w.sweeps != 2 {
 		t.Fatalf("SweepEvery later: full %v, %d sweeps", full, w.sweeps)
@@ -55,6 +55,6 @@ func TestSweepAtMostOncePerInterval(t *testing.T) {
 		a.Add(fmt.Sprintf("k%d", i), t0)
 	}
 	if a.sweeps != 1 {
-		t.Fatalf("SECURE: Add swept %d times within SweepEvery", a.sweeps)
+		t.Fatalf("Add swept %d times within SweepEvery", a.sweeps)
 	}
 }

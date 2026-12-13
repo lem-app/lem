@@ -108,15 +108,15 @@ func TestSixHundredStuckStreamsAreCapped(t *testing.T) {
 	}
 	waitFor(t, func() bool { return len(resets()) == 600-MaxStreams && h.syns.Load() == MaxStreams })
 	if n := admitted.Load(); n != MaxStreams {
-		t.Fatalf("SECURE: %d streams admitted, want %d", n, MaxStreams)
+		t.Fatalf("%d streams admitted, want %d", n, MaxStreams)
 	}
 	for _, r := range resets() {
 		if r.Code != "busy" || r.Message != "busy" {
-			t.Fatalf("SECURE: an over-limit stream was reset %q %q", r.Code, r.Message)
+			t.Fatalf("an over-limit stream was reset %q %q", r.Code, r.Message)
 		}
 	}
 	if g := runtime.NumGoroutine() - before; g > MaxStreams+40 {
-		t.Fatalf("SECURE: %d goroutines for 600 stuck streams", g)
+		t.Fatalf("%d goroutines for 600 stuck streams", g)
 	}
 	// A reset from the peer ends stream 1: its slot is free again.
 	reset, _ := json.Marshal(protocol.StreamReset{Type: protocol.ControlStreamReset, StreamID: 1, Code: "cancel", Message: "x"})
@@ -147,7 +147,7 @@ func TestEngineStreamBudgetSpansSessions(t *testing.T) {
 	}
 	waitFor(t, func() bool { return len(rb()) == 3 })
 	if nb.Load() != 1 {
-		t.Fatalf("SECURE: session b admitted %d with the engine at its limit", nb.Load())
+		t.Fatalf("session b admitted %d with the engine at its limit", nb.Load())
 	}
 	a.Close()
 	waitFor(t, func() bool { n, _ := engine.Held(); return n == 1 })
@@ -180,7 +180,7 @@ func TestQueuedBytesAreBoundedPerSession(t *testing.T) {
 	}
 	waitFor(t, func() bool { return len(resets()) >= 1 })
 	if _, b := s.budget.Held(); b > MaxQueuedBytes {
-		t.Fatalf("SECURE: the session holds %d queued bytes, over %d", b, MaxQueuedBytes)
+		t.Fatalf("the session holds %d queued bytes, over %d", b, MaxQueuedBytes)
 	}
 	r := resets()[0]
 	if r.Code != "busy" || r.Message != "busy" || r.StreamID != streams {
@@ -250,7 +250,7 @@ func TestAppsCannotStarveTerminals(t *testing.T) {
 				total += b
 			}
 			if total > ResourceMaxQueuedBytes {
-				t.Fatalf("SECURE: one app's four tabs hold %d queued bytes, over %d", total, ResourceMaxQueuedBytes)
+				t.Fatalf("one app's four tabs hold %d queued bytes, over %d", total, ResourceMaxQueuedBytes)
 			}
 		}
 		// The existing terminal's input is taken, and nothing resets it.
@@ -266,7 +266,7 @@ func TestAppsCannotStarveTerminals(t *testing.T) {
 		syn(fresh, 1)
 		waitFor(t, func() bool { term.mu.Lock(); defer term.mu.Unlock(); return term.onSYN == 3 })
 		if r := append(termResets(), freshResets()...); len(r) != 0 {
-			t.Fatalf("SECURE: %d apps' tabs got a terminal stream reset: %+v", apps, r)
+			t.Fatalf("%d apps' tabs got a terminal stream reset: %+v", apps, r)
 		}
 		for _, s := range held {
 			s.Close()
@@ -293,7 +293,7 @@ func TestEngineBudgetRefusesOnlyNewStreams(t *testing.T) {
 	syn(s, 5)
 	waitFor(t, func() bool { return len(resets()) == 1 })
 	if r := resets()[0]; r.StreamID != 5 || r.Code != "busy" {
-		t.Fatalf("SECURE: reset %+v, want only the new stream 5 refused busy", r)
+		t.Fatalf("reset %+v, want only the new stream 5 refused busy", r)
 	}
 }
 
@@ -324,7 +324,7 @@ func TestResourceSlotsAreReleased(t *testing.T) {
 		waitFor(t, func() bool { held, _ := res.Held(); return h.syns.Load() == int64(i+1) && held == 0 })
 	}
 	if len(resets()) != 0 || h.syns.Load() != 300 {
-		t.Fatalf("SECURE: %d of 300 finished streams served, resets %+v", h.syns.Load(), resets())
+		t.Fatalf("%d of 300 finished streams served, resets %+v", h.syns.Load(), resets())
 	}
 }
 
@@ -362,10 +362,10 @@ func TestEngineHardCeilingWithAFloorPerStream(t *testing.T) {
 		last.HandleMessage(protocol.BuildFrame(id, protocol.FlagDAT, chunk))
 	}
 	if _, b := engine.Held(); b > EngineHardQueuedBytes+EngineMaxStreams*StreamFloorBytes {
-		t.Fatalf("SECURE: app input holds %d bytes, over %d", b, EngineHardQueuedBytes+EngineMaxStreams*StreamFloorBytes)
+		t.Fatalf("app input holds %d bytes, over %d", b, EngineHardQueuedBytes+EngineMaxStreams*StreamFloorBytes)
 	}
 	if r := allResets[31](); len(r) != 0 {
-		t.Fatalf("SECURE: an admitted stream was refused its floor: %+v", r)
+		t.Fatalf("an admitted stream was refused its floor: %+v", r)
 	}
 	busy := 0
 	for _, r := range allResets[:31] {

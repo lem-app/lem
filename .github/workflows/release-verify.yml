@@ -140,7 +140,7 @@ jobs:
           fi
           echo "shipped=$listed" >>"$GITHUB_OUTPUT"
 
-      - name: The job runs in the console user's gui/<uid> session (ADR-0008 §9.2); the guard's marker
+      - name: The job runs in the console user's gui/<uid> session; the guard's marker
         if: steps.gate.outputs.shipped == 'yes'
         run: |
           set -eu
