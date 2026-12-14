@@ -74,6 +74,13 @@
 #   bundle, installer (with the release pipeline), macos, macos_installer
 #   full         everything of the tier (CI_FULL, CI's own paths, or a path
 #                no suite claims)
+# And burn_in: the runtime specs the change adds or edits, alone, repeated on
+# every engine with no retry (scripts/burn-in.sh), so a new or edited test
+# that fails one run in ten never reaches the queue. A pull request's: the
+# fast tier, and CI_FULL when the paths are given (the full-ci label); never
+# the queue's, nor a plan with no change to read (CI_FULL alone). It follows
+# the paths whatever else the plan holds, everything included. Only a spec
+# that is in the tree counts: a deleted one has nothing to repeat.
 # A browser path brings the runtime and e2e tiers, an engine path every
 # suite it reaches, and each suite runs whenever what only it tests changes.
 # ---------------------------------------------------------------------------
@@ -104,10 +111,29 @@ everything() {
       echo "$k=true"
     fi
   done
+  echo "burn_in=$burn_in"
   echo "plan_ok=true"
 }
 
+# The specs burn_in repeats (scripts/burn-in.sh lists the same).
+BURN_IN_SPEC='^web/tests-runtime/tests/specs/.+\.spec\.ts$'
+burn_in=false
+burn_in_from() { # the paths, one a line
+  local f
+  [ "$TIER" = fast ] || [ "${CI_FULL:-}" = 1 ] || return 0
+  while IFS= read -r f; do
+    if [[ $f =~ $BURN_IN_SPEC ]] && [ -f "$f" ]; then burn_in=true; fi
+  done <<<"$1"
+}
+
 if [ "${CI_FULL:-}" = 1 ]; then
+  # An assignment, so a failed listing fails the plan.
+  case "${1:-}" in
+    --files) files="$(cat "$2")" ;;
+    "") files="" ;;
+    *) files="$(git diff --name-only --no-renames "$1" "$2")" ;;
+  esac
+  burn_in_from "$files"
   everything
   exit 0
 fi
@@ -123,6 +149,7 @@ else
     git ls-files --others --exclude-standard
   )"
 fi
+burn_in_from "$files"
 
 # CI itself and the harnesses' own code: everything. Every script under
 # scripts/ is a harness's or CI's, but those SCRIPTS_CLAIMED names.
@@ -253,4 +280,5 @@ echo "installer=$(tf full_if ENGINE INSTALLER OWN_INSTALLER)"
 echo "macos=$(tf full_if ENGINE MACOS OWN_MACOS)"
 echo "macos_installer=$(tf full_if ENGINE MACOS_INSTALLER OWN_MACOS_INSTALLER)"
 echo "full=false"
+echo "burn_in=$burn_in"
 echo "plan_ok=true"
