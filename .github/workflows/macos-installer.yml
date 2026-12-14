@@ -82,6 +82,7 @@ jobs:
       - name: This queue group is still live
         if: github.event_name == 'merge_group'
         shell: bash
+        working-directory: ${{ github.workspace }}
         run: |
           rc=0; GIT_TERMINAL_PROMPT=0 git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_REF" >/dev/null || rc=$?; [ "$rc" != 2 ] || { echo "::error::$GITHUB_REF is gone: this queue group was replaced"; exit 1; }
       - name: Checkout
@@ -122,6 +123,7 @@ jobs:
       - name: This queue group is still live
         if: github.event_name == 'merge_group'
         shell: bash
+        working-directory: ${{ github.workspace }}
         run: |
           rc=0; GIT_TERMINAL_PROMPT=0 git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_REF" >/dev/null || rc=$?; [ "$rc" != 2 ] || { echo "::error::$GITHUB_REF is gone: this queue group was replaced"; exit 1; }
       - name: The job runs in the console user's gui/<uid> session
@@ -264,6 +266,7 @@ jobs:
       - name: This queue group is still live
         if: github.event_name == 'merge_group'
         shell: bash
+        working-directory: ${{ github.workspace }}
         run: |
           rc=0; GIT_TERMINAL_PROMPT=0 git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_REF" >/dev/null || rc=$?; [ "$rc" != 2 ] || { echo "::error::$GITHUB_REF is gone: this queue group was replaced"; exit 1; }
       - name: The job runs in the console user's gui/<uid> session
