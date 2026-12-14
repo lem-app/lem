@@ -31,6 +31,13 @@
 //      The allowed strings load nothing: XML namespaces,
 //      React's error-message links, Tailwind's licence comment, and the
 //      `https://a${core}` template that builds app origins.
+//   5. testonly: no file but a test-only one imports a test-only file
+//      (TEST_ONLY: the *.test.ts(x) files and the src/test-*.ts(x) helpers),
+//      and no source outside them globs or builds an import path at run
+//      time, which could reach one. So no build reaches them: CI plans the
+//      dashboard check alone for a change to them (scripts/ci-paths.sh),
+//      and a build that could import one would be skipping the suites that
+//      test what it ships.
 //
 // Plain Node, no dependencies.
 
@@ -45,12 +52,15 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, relative } from 'node:path';
+import { dirname, join, normalize, relative } from 'node:path';
 
 const CSS_ENTRIES = ['src/index.css', 'src/theme.css'];
 const SKIP_DIRS = new Set(['node_modules', 'dist', 'dist-admin', '.git']);
 const ORIGINS_ALLOWED = new Set(['www.w3.org', 'react.dev', 'tailwindcss.com', 'a']);
 const OFF_RULES = ['@typescript-eslint/no-explicit-any', '@typescript-eslint/no-non-null-assertion'];
+
+// Keep in step with DASH_TEST_ONLY in scripts/ci-paths.sh.
+const TEST_ONLY = /^src\/(?:[^/]+\/)*[^/]+\.test\.tsx?$|^src\/test-[^/]+\.tsx?$/;
 
 function walk(dir, root = dir, out = []) {
   if (!existsSync(dir)) return out;
@@ -124,7 +134,49 @@ export function checkOrigins(root) {
   return failures;
 }
 
-const CHECKS = { css: checkCss, disable: checkDisables, tsc: checkTsc, origins: checkOrigins };
+// The path, from the dashboard's root, that specifier `spec` in file `f`
+// names, or '' for a package (none of which is under src).
+function target(f, spec) {
+  const s = spec.replace(/[?#].*$/, '');
+  if (s.startsWith('@/')) return normalize(`src/${s.slice(2)}`);
+  if (s.startsWith('/')) return normalize(s.slice(1));
+  if (s.startsWith('.')) return normalize(join(dirname(f), s));
+  return '';
+}
+
+// Whether `p`, with or without its extension, is a test-only file.
+function testOnly(p) {
+  const stem = p.replace(/\.[cm]?[jt]sx?$/, '');
+  return ['.ts', '.tsx'].some((ext) => TEST_ONLY.test(stem + ext));
+}
+
+export function checkTestOnly(root) {
+  const failures = [];
+  const specs = /\b(?:from|import|require|URL)\s*\(?\s*(['"`])([^'"`]+)\1/g;
+  for (const f of walk(root)) {
+    if (!/\.(ts|tsx|js|jsx|mjs|cjs|html)$/.test(f) || f.startsWith('scripts/') || TEST_ONLY.test(f)) continue;
+    const text = readFileSync(join(root, f), 'utf8');
+    for (const m of text.matchAll(specs)) {
+      const t = target(f, m[2] ?? '');
+      if (t !== '' && testOnly(t)) failures.push(`${f} imports ${m[2]}, a test-only file`);
+    }
+    for (const m of text.matchAll(/<script\b[^>]*\bsrc\s*=\s*(['"])([^'"]+)\1/g)) {
+      const t = target(f, m[2] ?? '');
+      if (t !== '' && testOnly(t)) failures.push(`${f} loads ${m[2]}, a test-only file`);
+    }
+    if (f.startsWith('src/') && /import\.meta\.glob|\bimport\s*\(\s*(?!['"])/.test(text))
+      failures.push(`${f} globs or builds an import path, which could reach a test-only file`);
+  }
+  return failures;
+}
+
+const CHECKS = {
+  css: checkCss,
+  disable: checkDisables,
+  tsc: checkTsc,
+  origins: checkOrigins,
+  testonly: checkTestOnly,
+};
 
 function run(root) {
   const failures = Object.entries(CHECKS).flatMap(([name, fn]) => fn(root).map((f) => `${name}: ${f}`));
@@ -134,7 +186,7 @@ function run(root) {
     process.exit(1);
   }
   const dist = existsSync(join(root, 'dist')) ? '' : ' (no dist: origins not checked)';
-  console.log(`check-rules: ok (css, disable, tsc, origins)${dist}`);
+  console.log(`check-rules: ok (css, disable, tsc, origins, testonly)${dist}`);
 }
 
 // Each check passes on a clean planted tree and fails on its planted defect.
@@ -160,6 +212,11 @@ function selfTest() {
     Dockerfile:
       'CMD ["sh", "-c", "pnpm exec tsc -b --noEmit; pnpm exec eslint ."]\n# tsc --noEmit in a comment\n',
     'dist/index.js': 'x="http://www.w3.org/2000/svg";y=`https://a${core}`;z="https://react.dev/errors/1"',
+    'index.html': '<script type="module" src="/src/main.tsx"></script>\n',
+    'src/main.tsx': "import { a } from '@/lib/a';\nimport('./lazy');\n",
+    'src/lib/a.ts': "export { b } from './b';\n",
+    'src/lib/a.test.ts': "import { r } from '@/test-utils';\nimport.meta.glob('/src/**');\n",
+    'src/test-utils.tsx': "import { a } from '@/lib/a';\nimport { f } from './test-fake';\n",
   };
   const cases = [
     ['css', { 'src/extra.css': '.x { color: red }\n' }],
@@ -172,6 +229,15 @@ function selfTest() {
     ['tsc', { Dockerfile: 'CMD ["sh", "-c", "pnpm exec tsc --noEmit; pnpm exec eslint ."]\n' }],
     ['origins', { 'dist/assets/x.js': 'fetch("https://cdn.example.com/x.js")' }],
     ['origins', { 'dist/index.html': '<link href="http://fonts.googleapis.com/css">' }],
+    ['testonly', { 'src/lib/b.ts': "import { render } from '@/test-utils';\n" }],
+    ['testonly', { 'src/lib/b.ts': "import { x } from '../test-workspace.tsx';\n" }],
+    ['testonly', { 'src/lib/b.ts': "export * from './a.test';\n" }],
+    ['testonly', { 'src/lib/b.ts': "import type { X } from '@/components/x/y.test.tsx';\n" }],
+    ['testonly', { 'src/lib/b.ts': "await import('@/test-sharing');\n" }],
+    ['testonly', { 'vite.config.ts': "import { f } from './src/test-layout.ts';\n" }],
+    ['testonly', { 'tab.html': '<script type="module" src="/src/test-utils.tsx"></script>\n' }],
+    ['testonly', { 'src/lib/b.ts': "const all = import.meta.glob('/src/**/*.tsx');\n" }],
+    ['testonly', { 'src/lib/b.ts': 'const m = await import(`./pages/${name}.tsx`);\n' }],
   ];
   const failed = [];
   const root = plant(clean);

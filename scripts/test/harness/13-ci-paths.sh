@@ -151,5 +151,22 @@ check "ci-paths fast: a dashboard page is the same as the queue's" bash -c '[ "$
 check "ci-paths fast: a doc-only change runs nothing" bash -c '[ "$1" = "plan_ok " ]' _ "$(fplan docs/operations/deploy.md)"
 check "ci-paths: no tier named is the queue's (the larger)" bash -c '[ "$1" = "$2" ]' _ "$(plan cmd/lem/main.go)" \
   "$(printf 'cmd/lem/main.go\n' >"$CP/files"; CI_TIER=queue bash scripts/ci-paths.sh --files "$CP/files" | sed -n 's/=true$//p' | sort | tr '\n' ' ')"
+# The dashboard's unit tests and helpers: its check alone, in both tiers.
+for f in web/dashboard/src/components/workspace/workspace.test.tsx web/dashboard/src/test-utils.tsx \
+  web/dashboard/src/runtime/frame-host.test.ts web/dashboard/src/admin/pages/Machines.test.tsx web/dashboard/src/test-layout.ts; do
+  check "ci-paths queue: $f runs the dashboard check alone" bash -c '[ "$1" = "dashboard plan_ok " ]' _ "$(plan "$f")"
+  check "ci-paths fast: $f runs the dashboard check alone" bash -c '[ "$1" = "dashboard plan_ok " ]' _ "$(fplan "$f")"
+done
+# Narrow: a helper below src/, a name that only looks like a test, or a
+# test outside src/ is product code (or unknown) as before.
+for f in web/dashboard/src/runtime/test-helpers.ts web/dashboard/src/lib/testing.ts web/dashboard/src/runtime/frame-host.test.ts.snap \
+  web/dashboard/src/test-utils.css web/dashboard/scripts/x.test.ts web/dashboard/src/components/workspace/Panes.tsx; do
+  check "ci-paths queue: $f is not test-only" bash -c '[ "$1" != "dashboard plan_ok " ]' _ "$(plan "$f")"
+done
+check "ci-paths queue: a test beside the frame runtime it tests runs the full tier" has runtime_full \
+  web/dashboard/src/runtime/frame-host.test.ts web/dashboard/src/runtime/frame-host.ts
+check "ci-paths fast: a test beside a dashboard page is the page's plan" bash -c '[ "$1" = "$2" ]' _ \
+  "$(fplan web/dashboard/src/test-utils.tsx web/dashboard/src/components/MachineView.tsx)" "$(fplan web/dashboard/src/components/MachineView.tsx)"
+check "ci-paths: a test file beside an unknown path still runs everything" is_all web/dashboard/src/test-utils.tsx newdir/x
 bad_tier() { ! CI_TIER=slow bash scripts/ci-paths.sh --files "$CP/files" 2>/dev/null | grep -q plan_ok; }
 check "ci-paths: an unknown tier fails, with no plan" bad_tier
