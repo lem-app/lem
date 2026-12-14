@@ -18,32 +18,45 @@ case "${1:-}" in
 esac
 n="$1"
 
-# A label added at opening starts a second gate run and cancels the first:
-# the cancelled one beside a live one says nothing.
+# gate's verdict on the head commit, from the pull request's own run only: a
+# green run of another event (a manual dispatch) says nothing about it. No row
+# yet, or a cancelled one, is a run still to come.
 gate() {
-  local b
-  b="$(gh pr checks "$n" --json name,bucket -q '.[] | select(.name == "gate") | .bucket' || true)"
-  case "$b" in
-    *pass*) echo pass ;;
-    *pending* | '') echo pending ;;
-    *) echo fail ;;
-  esac
+  local out
+  out="$(gh pr checks "$n" --json name,bucket,event \
+    -q '.[] | select(.name == "gate" and .event == "pull_request") | .bucket' 2>&1)" || {
+    case "$out" in
+      *"no checks reported"*) out="" ;;
+      *) echo "$out" >&2; exit 1 ;;
+    esac
+  }
+  if grep -qvxE 'pass|pending|cancel' <<<"${out:-pending}"; then
+    verdict=fail
+  elif grep -qvx pass <<<"${out:-pending}"; then
+    verdict=pending
+  else
+    verdict=pass
+  fi
 }
 
+SECONDS=0
 while :; do
-  state="$(gh pr view "$n" --json state -q .state)"
+  pr="$(gh pr view "$n" --json state,headRefOid,id -q '.state + " " + .headRefOid + " " + .id')"
+  read -r state head id <<<"$pr"
   [ "$state" = OPEN ] || { echo "queue: #$n is $state" >&2; exit 1; }
-  case "$(gate)" in
+  gate
+  case "$verdict" in
     pass) break ;;
     pending)
       [ -n "$wait" ] || { echo "queue: #$n: gate has not finished (--wait waits for it)" >&2; exit 1; }
+      [ "$SECONDS" -lt "${LEM_QUEUE_WAIT_MAX:-7200}" ] || { echo "queue: #$n: gate still not finished, giving up" >&2; exit 1; }
       sleep "${LEM_QUEUE_POLL:-60}"
       ;;
     *) echo "queue: #$n: gate failed" >&2; exit 1 ;;
   esac
 done
 
-id="$(gh pr view "$n" --json id -q .id)"
-pos="$(gh api graphql -f id="$id" -q .data.enqueuePullRequest.mergeQueueEntry.position \
-  -f query='mutation($id:ID!){enqueuePullRequest(input:{pullRequestId:$id}){mergeQueueEntry{position}}}')"
+# The head the verdict was read for: a push since then is refused.
+pos="$(gh api graphql -f id="$id" -f oid="$head" -q .data.enqueuePullRequest.mergeQueueEntry.position \
+  -f query='mutation($id:ID!,$oid:GitObjectID!){enqueuePullRequest(input:{pullRequestId:$id,expectedHeadOid:$oid}){mergeQueueEntry{position}}}')"
 echo "queue: #$n queued at position $pos"
