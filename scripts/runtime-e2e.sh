@@ -103,9 +103,13 @@ rt() {
 }
 
 started_up=0
+# The background `up`s: the teardown waits for them all, or a topology
+# finishing its `up` after its teardown would be left running.
+pids=()
 cleanup() {
   local rc=$? i
   set +e
+  [ "${#pids[@]}" = 0 ] || wait "${pids[@]}" 2>/dev/null
   if [ "$started_up" = 1 ]; then
     for i in $TOPOS; do
       rt "$i" --profile run logs --no-color fakecp fakehost >"$(compose_log_of "$i")" 2>&1
@@ -149,7 +153,7 @@ OUT="$(lem_fresh_out "$OUT" "$REPO_ROOT/web/tests-runtime/out")" || exit 1
 # Each topology's /24, reserved for this script ($$) until it exits.
 for i in $TOPOS; do
   NETS[i]="$(lem_pick_subnet runtime-e2e "${NETS[@]}")" ||
-    { echo "runtime-e2e: no /24 under 172.30.0.0/16 for topology $i of $RT_SPLIT (other runs hold them); lower RT_SPLIT or wait" >&2; exit 1; }
+    { echo "runtime-e2e: no /24 under 172.30.0.0/16 for topology $i of $RT_SPLIT. Runs killed outright leave their topologies holding theirs: run scripts/e2e-clean.sh --mine (and --stale) to free them, or lower RT_SPLIT" >&2; exit 1; }
 done
 trap cleanup EXIT
 # Stopped (scripts/gate.sh's Ctrl-C, a CI cancel): the teardown still runs.
@@ -183,12 +187,15 @@ check_images() {
 say "starting $PROJECT (shard: $shard_i/$shard_n; runners: $RT_SPLIT; subnets: ${NETS[*]/%/.0/24})"
 check_images up
 started_up=1
-pids=()
 for i in $TOPOS; do
   rt "$i" up --detach --quiet-pull fakecp fakehost &
   pids+=("$!")
 done
-for p in "${pids[@]}"; do wait "$p" || { echo "runtime-e2e: a topology did not start" >&2; exit 1; }; done
+# Every `up` returns before the run goes on or fails.
+up_failed=0
+for p in "${pids[@]}"; do wait "$p" || up_failed=1; done
+pids=()
+[ "$up_failed" = 0 ] || { echo "runtime-e2e: a topology did not start" >&2; exit 1; }
 for i in $TOPOS; do check_containment "$i"; done
 
 say "running the suite"
