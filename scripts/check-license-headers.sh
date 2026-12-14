@@ -2,25 +2,15 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# This file is part of Lem.
-#
-# Lem is free software: you can redistribute it and/or modify it under
-# the terms of the GNU Affero General Public License as published by
-# the Free Software Foundation, either version 3 of the License, or
-# (at your option) any later version.
-#
-# Lem is distributed in the hope that it will be useful, but WITHOUT
-# ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-# or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-# Public License for more details.
-#
 # ---------------------------------------------------------------------------
-# Verify every tracked source file carries the AGPL SPDX license header.
+# Verify every tracked source file carries the AGPL SPDX license header: the
+# SPDX line, then the copyright line, in the file's comment syntax, and no more.
 #
 # Usage:
 #   ./scripts/check-license-headers.sh
 #
-# Exits 0 when every checked file has the header, 1 otherwise. In GitHub
+# Exits 0 when every checked file has the header, 1 otherwise (a missing
+# header, or the long notice the header replaced). In GitHub
 # Actions it also emits ::error annotations so offending files are flagged
 # inline on the pull request diff.
 # ---------------------------------------------------------------------------
@@ -115,6 +105,28 @@ has_header() {
   head -n "$HEADER_SCAN_LINES" -- "$1" 2>/dev/null | grep -qF -- "$SPDX_TAG"
 }
 
+# Prints the form of $1's header: "short" (the SPDX line, then the copyright
+# line with the same comment prefix), "long" (the licence's prose follows it:
+# the full text lives in LICENSE, so one copy per file only drifts), or
+# "missing".
+header_form() {
+  head -n "$((HEADER_SCAN_LINES + 20))" -- "$1" 2>/dev/null | awk -v tag="$SPDX_TAG" -v scan="$HEADER_SCAN_LINES" '
+    function done(form) { print form; found = 1; exit }
+    !spdx && NR <= scan && index($0, tag) {
+      prefix = substr($0, 1, index($0, tag) - 1)
+      if (substr($0, length(prefix) + 1) != tag) done("missing")
+      spdx = NR
+      next
+    }
+    spdx && NR == spdx + 1 {
+      if (index($0, prefix) != 1 || substr($0, length(prefix) + 1) !~ /^Copyright \(c\) [0-9][0-9][0-9][0-9] Lem$/) done("missing")
+      next
+    }
+    spdx && /Affero General Public License|This file is part of L[e]m/ { done("long") }
+    END { if (!found) print (spdx ? "short" : "missing") }
+  '
+}
+
 # --- Exemption: files derived from BitBang (MIT) ----------------------------
 # Lem is a fork of BitBang. These files are derived from it, keep its MIT
 # licence (THIRD_PARTY_NOTICES.md) and must NOT gain an AGPL header. A file
@@ -185,7 +197,7 @@ main() {
   load_imported
   load_vendored
   local checked=0 skipped=0 file
-  local -a missing=() relicensed=()
+  local -a missing=() long=() relicensed=()
 
   if [[ ${#vendored_drift[@]} -gt 0 ]]; then
     printf '\n%s\n' "Vendored file(s) missing or not matching $VENDORED_MANIFEST:"
@@ -237,9 +249,10 @@ main() {
     fi
 
     checked=$((checked + 1))
-    if ! has_header "$file"; then
-      missing+=("$file")
-    fi
+    case "$(header_form "$file")" in
+      missing) missing+=("$file") ;;
+      long) long+=("$file") ;;
+    esac
   done < <(git ls-files -z -- "${SOURCE_GLOBS[@]}")
 
   if [[ ${#relicensed[@]} -gt 0 ]]; then
@@ -252,17 +265,29 @@ main() {
     return 1
   fi
 
+  if [[ ${#long[@]} -gt 0 ]]; then
+    printf '\n%s\n' "The long licence notice in ${#long[@]} file(s):"
+    for file in "${long[@]}"; do
+      printf '  %s\n' "$file"
+      annotate_error "$file" 'Long license header' "$file: keep only the SPDX and copyright lines"
+    done
+    printf '\n%s\n' "The header is the SPDX line and the copyright line only; the licence text is in LICENSE. Delete the lines after the copyright line."
+    return 1
+  fi
+
   if [[ ${#missing[@]} -gt 0 ]]; then
-    printf '\n%s\n' "Missing '$SPDX_TAG' in ${#missing[@]} file(s):"
+    printf '\n%s\n' "Missing '$SPDX_TAG' and the copyright line after it in ${#missing[@]} file(s):"
     for file in "${missing[@]}"; do
       printf '  %s\n' "$file"
       annotate_error "$file"
     done
     cat <<EOF
 
-Every source file needs the AGPL SPDX header. Copy the block from a file of the
-same language (cmd/lem/main.go, scripts/gate.sh) to the top of each file above;
-for scripts with a shebang, the shebang stays on line 1 and the header follows.
+Every source file needs the AGPL SPDX header: the SPDX line, then
+'Copyright (c) 2025 Lem', in the file's comment syntax. Copy the two lines from a
+file of the same language (cmd/lem/main.go, scripts/gate.sh) to the top of each
+file above; for scripts with a shebang, the shebang stays on line 1 and the
+header follows.
 
 If a file genuinely does not need one, add it to EXCLUDE_FILE_GLOBS or
 ALLOWLIST in scripts/check-license-headers.sh with a comment explaining why.
