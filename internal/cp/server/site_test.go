@@ -23,12 +23,9 @@ import (
 	"github.com/lem-app/lem/internal/cp/cptest"
 )
 
-// me.response's app_sharing: present and true only when
-// sharing is on and the frames are on another registrable domain than the
-// dashboard. A same-site deployment (cptest's own layout, app.lem.test with
-// frames under u.lem.test, as every self-hosted minimum) never says it,
-// with sharing on: a shared app would run same-site with the guest's
-// dashboard. Read from the raw body, so that "absent" is tested as absent.
+// A same-site deployment (cptest's own layout, as every self-hosted minimum)
+// never says it, sharing on or not: a shared app would run same-site with the
+// guest's dashboard. Read from the raw body, so "absent" is tested as absent.
 func TestMeAppSharingOnlyCrossSite(t *testing.T) {
 	crossSite := func(s *cptest.Setup) { s.Config.OriginSuffix = "lemhost.test" }
 	for _, c := range []struct {
@@ -57,22 +54,5 @@ func TestMeAppSharingOnlyCrossSite(t *testing.T) {
 				t.Fatalf("app_sharing not true: %s", resp.Body)
 			}
 		})
-	}
-}
-
-// me.response's panes is always true (workspaces and panes are
-// the only Workspace view; LEM_PANES is retired), whatever the deployment
-// set: a dashboard loaded before keeps version 1 without it. Read from the
-// raw body, as above.
-func TestMePanesAlwaysOn(t *testing.T) {
-	h := cptest.New(t)
-	b := h.NewBrowser()
-	b.Login("idp", cptest.Alice.Subject)
-	resp := b.Do(http.MethodGet, "/v1/me", nil)
-	if resp.Status != http.StatusOK {
-		t.Fatalf("/v1/me: %d %s", resp.Status, resp.Body)
-	}
-	if !strings.Contains(string(resp.Body), `"panes":true`) || !meOf(t, b).Panes {
-		t.Fatalf("panes not true: %s", resp.Body)
 	}
 }

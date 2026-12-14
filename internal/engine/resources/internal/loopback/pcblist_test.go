@@ -31,19 +31,14 @@ import (
 	"github.com/lem-app/lem/internal/engine/resources/resource"
 )
 
-// The fixtures are net.inet.tcp.pcblist_n buffers recorded on macOS, with
-// listeners on ports 47011-47016 of uid 502 (a second, non-admin user),
-// 0 (root) and 501 (the runner user):
+// Recorded macOS buffers; uid 501 is the runner, 502 another user:
 //
 //	127.0.0.1:47011 uid 502   [::]:47012 uid 502 (dual-stack, vflag 0x3)
 //	0.0.0.0:47013   uid 502   127.0.0.1:47014 uid 0
 //	127.0.0.1:47015 uid 501   [::1]:47016 uid 502
 //
-// plus the image's own sockets: sshd on 0.0.0.0:22 and [::]:22 (uid 0), a
-// listener on 127.0.0.1:8765 (uid 501), TIME_WAIT sockets on
-// 127.0.0.1:49201 (uid 501), and established connections. The 26.7.2
-// buffer also holds 13 items with xso_family 0 and uid 0, none LISTEN,
-// which the kernel appends from user-space flows.
+// plus sshd on :22 (uid 0), TIME_WAIT on 127.0.0.1:49201 (uid 501), and in
+// 26.7.2 13 user-space items (xso_family 0), none LISTEN.
 var pcblistFixtures = []struct {
 	name, sha256 string
 	items, tcp6  int
@@ -71,7 +66,6 @@ func fixture(t testing.TB, name, sum string) []byte {
 	return b
 }
 
-// itemAt returns the offset of the PCB item whose local port is port.
 func itemAt(t *testing.T, b []byte, port uint16) int {
 	t.Helper()
 	for off := firstItem; off+itemLen <= len(b)-xinpgenLen; off += itemLen {
@@ -83,16 +77,13 @@ func itemAt(t *testing.T, b []byte, port uint16) int {
 	return 0
 }
 
-// XNU's inp_flags and its IN6P_IPV6_V6ONLY bit. The parser does not read
-// them: an AF_INET6 row is never trusted, bit or no bit. The tests plant the bit to show it buys no trust, and the
-// live test reads it back from its own socket.
+// The parser never reads inp_flags: an AF_INET6 row is never trusted. Tests plant
+// IN6P_IPV6_V6ONLY to show it buys no trust.
 const (
 	offInpFlags = 36
 	in6pV6Only  = 0x8000
 )
 
-// rawItem is one item of a pcblist_n buffer, read straight from its
-// bytes, for the tests' old rules and the live test's checks.
 type rawItem struct {
 	port         uint16
 	uid          uint32
@@ -103,7 +94,6 @@ type rawItem struct {
 	listen, dead bool
 }
 
-// rawItems reads every item of a buffer ParsePcblist accepted.
 func rawItems(b []byte) []rawItem {
 	var out []rawItem
 	for off := firstItem; off+itemLen <= len(b)-xinpgenLen; off += itemLen {
@@ -118,19 +108,15 @@ func rawItems(b []byte) []rawItem {
 	return out
 }
 
-// singleReading is the decision without the second reading: one reading
-// of the table, every inp_vflag believed. Test-only, so that a test can
-// show the old rule allows a table the rule refuses.
+// singleReading is the old one-reading rule, every inp_vflag believed; test-only,
+// to show it allows a table the rule refuses.
 func singleReading(tb Tables, a netip.AddrPort) Listener {
 	l, _ := findLevels(tb, a)
 	return l
 }
 
-// v6OnlyTrusted is a rejected rule: as FindListener, but a
-// row of an AF_INET6 socket whose inp_flags have IN6P_IPV6_V6ONLY and
-// whose vflag reads 0x2 is trusted as v6-only and not widened. A foreign
-// socket can carry the bit and still take IPv4.
-// Test-only; b is the buffer tb was parsed from.
+// v6OnlyTrusted is a rejected rule trusting IN6P_IPV6_V6ONLY with vflag 0x2: a
+// foreign socket can carry the bit and still take IPv4.
 func v6OnlyTrusted(b []byte, tb Tables, a netip.AddrPort) Listener {
 	type key struct {
 		handle, gen uint64
@@ -169,8 +155,6 @@ func v6OnlyTrusted(b []byte, tb Tables, a netip.AddrPort) Listener {
 	return l
 }
 
-// The recorded buffers parse into every listener with its owner, and
-// FindListener's precedence rules apply to them as to /proc.
 func TestPcblistFixtures(t *testing.T) {
 	ap := netip.MustParseAddrPort
 	found := func(uid uint32) Listener { return Listener{Found: true, UID: uid} }
@@ -224,12 +208,8 @@ func TestPcblistFixtures(t *testing.T) {
 	}
 }
 
-// Darwin: over the recorded
-// tables, the guard's decision for the runner user (uid 501) refuses every
-// listener of another user or root, and admits only the runner's own.
-// Exact UIDs are asserted too, so an offset that reads another field (the
-// natural-alignment mistake once put so_last_pid where so_uid is)
-// fails here, in both directions.
+// Exact UIDs are asserted so an offset that reads another field (so_last_pid
+// where so_uid is, under natural alignment) fails here.
 func TestPcblistListenerOwner(t *testing.T) {
 	for _, f := range pcblistFixtures {
 		b := fixture(t, f.name, f.sha256)
@@ -254,10 +234,8 @@ func TestPcblistListenerOwner(t *testing.T) {
 			t.Errorf("%s: none pin with a listener: %s", f.name, r)
 		}
 
-		// A TIME_WAIT socket of the pinned user must not win the exact-address
-		// level over another user's wildcard listener on the same port: the
-		// foreign 0.0.0.0:47013 (uid 502) is moved to the port of the
-		// runner's TIME_WAIT 127.0.0.1:49201.
+		// A TIME_WAIT socket of the pinned user must not win the exact-address level
+		// over another user's wildcard listener on the same port.
 		m := bytes.Clone(b)
 		binary.BigEndian.PutUint16(m[itemAt(t, m, 47013)+offLport:], 49201)
 		mt, err := ParsePcblist(m)
@@ -269,10 +247,8 @@ func TestPcblistListenerOwner(t *testing.T) {
 			t.Errorf("%s: a TIME_WAIT of uid %d hid the wildcard listener of uid %d: %+v, %s", f.name, fixtureRunnerUID, fixtureForeignUID, l, r)
 		}
 
-		// Uid 502's 0.0.0.0:47013 (a tcp row, level 2) and another uid's
-		// dual-stack [::] on the same port (level 3): the item of [::]:47012
-		// is moved to 47013 and given uid 501. XNU may hand 127.0.0.1:47013
-		// to either, so the dial is refused for pin 502 as well as for 501.
+		// XNU may hand 127.0.0.1:47013 to uid 502's tcp 0.0.0.0 row or to the dual-stack
+		// [::] moved there, so the dial is refused for pin 502 as well as 501.
 		m = bytes.Clone(b)
 		ds := itemAt(t, m, 47012)
 		binary.BigEndian.PutUint16(m[ds+offLport:], 47013)
@@ -288,10 +264,8 @@ func TestPcblistListenerOwner(t *testing.T) {
 			}
 		}
 
-		// The same dual-stack item read as 0x2,
-		// as XNU shows it while its owner's bind([::1]:0) waits for the
-		// table lock. It is still a socket without IPV6_V6ONLY, which takes
-		// IPv4 again once the bind fails, so the dial is still refused.
+		// Read as 0x2 while its owner's bind([::1]:0) waits for the table lock; without
+		// IPV6_V6ONLY it takes IPv4 again once the bind fails.
 		m[ds+offVflag] = vflagIPv6
 		if mt, err = ParsePcblist(m); err != nil {
 			t.Fatalf("%s: %v", f.name, err)
@@ -302,10 +276,8 @@ func TestPcblistListenerOwner(t *testing.T) {
 			t.Errorf("%s: 0.0.0.0:47013 (uid %d) beside a dual-stack [::]:47013 (uid %d) read as vflag 0x2, pin uid %d: %+v, %s", f.name, fixtureForeignUID, fixtureRunnerUID, fixtureForeignUID, l, r)
 		}
 
-		// The item with IN6P_IPV6_V6ONLY set and read as 0x2: a true v6-only
-		// socket, or one a failed bind left holding vflag 0x3,
-		// which takes IPv4. The table cannot tell
-		// the two apart, so the dial is refused: the accepted cost.
+		// With IN6P_IPV6_V6ONLY and 0x2 it may be truly v6-only or left at 0x3 by a failed
+		// bind; the table cannot tell, so the refusal is the accepted cost.
 		le.PutUint32(m[ds+offInpFlags:], le.Uint32(m[ds+offInpFlags:])|in6pV6Only)
 		if mt, err = ParsePcblist(m); err != nil {
 			t.Fatalf("%s: %v", f.name, err)
@@ -317,11 +289,8 @@ func TestPcblistListenerOwner(t *testing.T) {
 	}
 }
 
-// Only an AF_INET socket read as 0x1 is VflagFixed: in the recorded
-// tables, every AF_INET listener, and none of the AF_INET6 ones, not the
-// dual-stack [::]:47012 and not the two with IPV6_V6ONLY ([::1]:47016,
-// sshd's [::]:22). No tcp6 row is, nor an AF_INET6 socket connected to an
-// IPv4 peer (vflag 0x1, family 30), nor a user-space item (family 0).
+// Only an AF_INET socket read as 0x1 is VflagFixed: no AF_INET6 one (even with
+// IPV6_V6ONLY or an IPv4 peer), no tcp6 row, no user-space item.
 func TestPcblistVflagFixed(t *testing.T) {
 	for _, f := range pcblistFixtures {
 		b := fixture(t, f.name, f.sha256)
@@ -347,8 +316,7 @@ func TestPcblistVflagFixed(t *testing.T) {
 				t.Errorf("%s: tcp6 row %+v is VflagFixed", f.name, s)
 			}
 		}
-		// Every row against its own bytes, and the two V6ONLY listeners
-		// really carry the bit the rule no longer trusts.
+		// The two V6ONLY listeners really carry the bit the rule no longer trusts.
 		raw, v6only := rawItems(b), 0
 		fams := map[int32]int{}
 		for _, r := range raw {
@@ -373,24 +341,15 @@ func TestPcblistVflagFixed(t *testing.T) {
 	}
 }
 
-// Over the recorded table: the
-// pinned user (uid 501) listens on a dual-stack [::]:47012 with
-// SO_REUSEPORT, joined by uid 502's dual-stack [::]:47012 (the fixture's
-// item), which its owner holds flipped for the read with a failing bind:
-// vflag 0x2 (bind([::1]:0)) or 0x1 (bind([::ffff:127.0.0.1]:0)). Every
-// dial is refused, and app.discover lists the port as foreign and sends
-// it no title request. The same holds for a poisoned socket: IN6P_IPV6_V6ONLY set, really vflag 0x3, read as 0x2,
-// which the single reading and the trust of IPV6_V6ONLY both allow. Also
-// flipped: uid 502's 127.0.0.1:47011 made the AF_INET6 socket bound to
-// ::ffff:127.0.0.1 that it could be, read as 0x2, beside the pinned
-// user's 0.0.0.0:47011.
+// uid 502's dual-stack [::]:47012 beside the pinned user's SO_REUSEPORT one, read
+// as 0x2 or 0x1 during a failing bind: every dial is refused and discover lists it
+// foreign. Also the poisoned (V6ONLY, really 0x3) and ::ffff:127.0.0.1 shapes.
 func TestPcblistForeignVflagFlip(t *testing.T) {
 	g := Guard{Pin: resource.ListenerPin{UID: fixtureRunnerUID}}
 	none := Guard{Pin: resource.ListenerPin{None: true}}
 	for _, f := range pcblistFixtures {
 		good := fixture(t, f.name, f.sha256)
-		// The pinned user's [::]:47012: a copy of uid 502's item, inserted
-		// first (the buffer is items between the header and the trailer).
+		// Inserted first: the buffer is items between the header and the trailer.
 		ds := itemAt(t, good, 47012)
 		own := bytes.Clone(good[ds : ds+itemLen])
 		le.PutUint32(own[104+offSoUID:], fixtureRunnerUID)
@@ -407,9 +366,6 @@ func TestPcblistForeignVflagFlip(t *testing.T) {
 			{"0x3 (not flipped)", vflagIPv4 | vflagIPv6, false},
 			{"0x2 (bind([::1]:0))", vflagIPv6, false},
 			{"0x1 (bind([::ffff:127.0.0.1]:0))", vflagIPv4, false},
-			// A socket with IPV6_V6ONLY that a
-			// failed concurrent bind left holding vflag 0x3, so it takes
-			// IPv4, read as 0x2 during its owner's bind([::1]:0) loop.
 			{"0x2 with IPV6_V6ONLY (poisoned, really 0x3)", vflagIPv6, true},
 		} {
 			m := bytes.Clone(base)
@@ -453,9 +409,7 @@ func TestPcblistForeignVflagFlip(t *testing.T) {
 			}
 		}
 
-		// The foreign [::] alone, read as 0x2 (for 127.0.0.1) or as 0x1
-		// (for ::1): a none pin, which allows a dial only where nothing
-		// listens, is refused.
+		// A none pin allows a dial only where nothing listens.
 		for _, x := range []struct {
 			vflag  byte
 			v6only bool
@@ -476,13 +430,8 @@ func TestPcblistForeignVflagFlip(t *testing.T) {
 			}
 		}
 
-		// A wider shape: the poisoned [::]:47012 of uid 502 (IPV6_V6ONLY
-		// set, read as 0x2) beside uid 501's AF_INET6 socket on
-		// ::ffff:0.0.0.0:47012 (a tcp 0.0.0.0 row, vflag 0x1): if the
-		// owner's setsockopt won before the bind's IPv4 conflict check, XNU
-		// let the two coexist with no SO_REUSEPORT, and both are mapped
-		// wildcards for 127.0.0.1. The item of 0.0.0.0:47013 is made that
-		// socket of uid 501.
+		// If the owner's setsockopt won before the bind's IPv4 conflict check, XNU let
+		// both coexist without SO_REUSEPORT, both mapped wildcards for 127.0.0.1.
 		m := bytes.Clone(good)
 		m[ds+offVflag] = vflagIPv6
 		le.PutUint32(m[ds+offInpFlags:], le.Uint32(m[ds+offInpFlags:])|in6pV6Only)
@@ -502,10 +451,7 @@ func TestPcblistForeignVflagFlip(t *testing.T) {
 			t.Errorf("%s: uid 502's poisoned [::]:47012 beside uid 501's ::ffff:0.0.0.0:47012: %+v, %s", f.name, l, reason(g.checkListener(l, a.String())))
 		}
 
-		// uid 502's 127.0.0.1:47011 as an AF_INET6 socket bound to
-		// ::ffff:127.0.0.1, read as 0x2 (a tcp6 ::127.0.0.1 row), beside
-		// uid 501's 0.0.0.0:47011 (the item of 0.0.0.0:47013 moved and
-		// given uid 501). XNU hands 127.0.0.1 to the exact address first.
+		// XNU hands 127.0.0.1 to the exact address first.
 		m = bytes.Clone(good)
 		ex, wc := itemAt(t, m, 47011), itemAt(t, m, 47013)
 		le.PutUint32(m[ex+104+offFamily:], afInet6)
@@ -522,13 +468,8 @@ func TestPcblistForeignVflagFlip(t *testing.T) {
 	}
 }
 
-// Darwin: an item with inp_vflag 0 is a dead
-// PCB, one in_pcbdetach cleared and left for the garbage collector (a
-// macOS CI runner had one, and the whole table failed). XNU's lookups skip
-// it, so no connection reaches it. Between two good items it gives no
-// row, the rest of the table is read as before, and it is never taken for
-// a listener: not the pinned user's own, not listed by app.discover, never
-// sent a title request.
+// inp_vflag 0 is a dead PCB left for the garbage collector (one failed a whole CI
+// table); XNU's lookups skip it, so it must never be taken for a listener.
 func TestPcblistDeadPCB(t *testing.T) {
 	for _, f := range pcblistFixtures {
 		good := fixture(t, f.name, f.sha256)
@@ -536,7 +477,6 @@ func TestPcblistDeadPCB(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", f.name, err)
 		}
-		// The runner's own LISTEN socket on 127.0.0.1:47015, made dead.
 		b := bytes.Clone(good)
 		it := itemAt(t, b, 47015)
 		if it == firstItem || it+itemLen == len(b)-xinpgenLen {
@@ -563,9 +503,7 @@ func TestPcblistDeadPCB(t *testing.T) {
 			t.Errorf("%s: the dead PCB on 127.0.0.1:47015 (uid %d) reads as %+v, guard %s, want no listener and %s", f.name, fixtureRunnerUID, l, r, ReasonNoListen)
 		}
 
-		// Moved to the port of uid 502's 0.0.0.0:47013, the dead PCB of the
-		// runner on the exact address must not win the first precedence
-		// level: the dial stays another user's.
+		// The dead PCB on the exact address must not win the first precedence level.
 		binary.BigEndian.PutUint16(b[it+offLport:], 47013)
 		if tb, err = ParsePcblist(b); err != nil {
 			t.Fatalf("%s: %v", f.name, err)
@@ -597,8 +535,7 @@ func TestPcblistDeadPCB(t *testing.T) {
 	}
 }
 
-// Anything but the measured shape fails the whole table: nothing partial
-// is returned, so the guard refuses ("listener check failed").
+// Nothing partial is returned, so the guard refuses.
 func TestPcblistFailsClosed(t *testing.T) {
 	f := pcblistFixtures[0]
 	good := fixture(t, f.name, f.sha256)
@@ -618,7 +555,6 @@ func TestPcblistFailsClosed(t *testing.T) {
 	}
 	put32 := func(b []byte, off int, v uint32) []byte { le.PutUint32(b[off:], v); return b }
 
-	// Every truncation, at a record boundary or inside one, and nothing at all.
 	for n := 0; n < len(good); n++ {
 		tb, err := ParsePcblist(good[:n])
 		if err == nil || len(tb.TCP)+len(tb.TCP6) != 0 {
@@ -681,8 +617,6 @@ func TestPcblistFailsClosed(t *testing.T) {
 		return put32(b, item+recOff[2], 40)
 	})
 	mutate("xso_protocol 17 (UDP)", func(b []byte) []byte { return put32(b, item+recOff[1]+offProtocol, 17) })
-	// xso_family: 0 (a user-space item), AF_INET and AF_INET6 only; also on
-	// a dead PCB, whose records are checked as any item's.
 	for _, fam := range []uint32{1, 3, 18, 28, 31, 0x80000002, 0xffffffff} {
 		mutate(fmt.Sprintf("xso_family %d", int32(fam)), func(b []byte) []byte { return put32(b, item+recOff[1]+offFamily, fam) })
 		mutate(fmt.Sprintf("inp_vflag 0 with xso_family %d", int32(fam)), func(b []byte) []byte {
@@ -723,7 +657,6 @@ func FuzzParsePcblist(f *testing.F) {
 			}
 			return
 		}
-		// Every item gives a row except a dead PCB (inp_vflag 0): exactly.
 		if (len(b)-firstItem-xinpgenLen)%itemLen != 0 {
 			t.Fatalf("accepted %d bytes, not header + items + trailer", len(b))
 		}

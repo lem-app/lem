@@ -23,7 +23,6 @@ import (
 	"testing"
 )
 
-// The real templates, as the darwin tarball carries them.
 const templateDir = "../engine/resources/internal/tmux/units"
 
 func readTemplate(t *testing.T, name string) []byte {
@@ -35,7 +34,7 @@ func readTemplate(t *testing.T, name string) []byte {
 	return b
 }
 
-// A home with "&" in it: the rendering escapes it.
+// "&" in the home: the rendering must escape it.
 var goldenValues = plistValues{
 	LemBin:    "/Users/u & co/.local/lib/lem/0.2.0/lem",
 	TmuxBin:   "/opt/homebrew/bin/tmux",
@@ -44,9 +43,6 @@ var goldenValues = plistValues{
 	EngineLog: "/Users/u & co/.local/state/lem/engine.log",
 }
 
-// The real templates render to the
-// golden files (testdata/plist), byte for byte, and what they render
-// decodes with the engine's three variables and the versioned binary.
 func TestPlistGolden(t *testing.T) {
 	for _, n := range []string{plistEngine, plistTmux} {
 		got, err := renderPlist(n, readTemplate(t, n), goldenValues)
@@ -76,8 +72,7 @@ func TestPlistGolden(t *testing.T) {
 	if args := tm.arrays["ProgramArguments"]; strings.Join(args, " ") != "/opt/homebrew/bin/tmux -D -S "+goldenValues.TmuxSock+" -f "+goldenValues.TmuxConf {
 		t.Fatalf("tmux ProgramArguments %q", args)
 	}
-	// The engine reads LEM_TMUX_BIN, LEM_TMUX_SOCK and LEM_LOG_FILE and nothing
-	// else of launchd's (the runtime half): all three present.
+	// The engine reads these three and nothing else of launchd's.
 	a := string(readTemplate(t, plistEngine))
 	for _, k := range []string{"<key>LEM_TMUX_BIN</key><string>@TMUX_BIN@</string>", "<key>LEM_TMUX_SOCK</key><string>@TMUX_SOCK@</string>",
 		"<key>LEM_LOG_FILE</key><string>@ENGINE_LOG@</string>", "<string>@LEM_BIN@</string><string>engine</string><string>run</string>"} {
@@ -85,7 +80,6 @@ func TestPlistGolden(t *testing.T) {
 			t.Errorf("the engine template lacks %s", k)
 		}
 	}
-	// tmux.conf takes no placeholder, on macOS as on Linux.
 	if _, err := renderPlist(tmuxConf, readTemplate(t, tmuxConf), goldenValues); err != nil {
 		t.Fatalf("tmux.conf: %v", err)
 	}
@@ -98,7 +92,6 @@ func must(b []byte, err error) []byte {
 	return b
 }
 
-// The frozen placeholder rule: each refusal is seen.
 func TestPlistRenderRefuses(t *testing.T) {
 	good := "<dict><key>A</key><string>@LEM_BIN@</string></dict>"
 	if out, err := renderPlist(plistEngine, []byte(good), goldenValues); err != nil || string(out) != "<dict><key>A</key><string>/Users/u &amp; co/.local/lib/lem/0.2.0/lem</string></dict>" {
@@ -134,7 +127,6 @@ func TestPlistRenderRefuses(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	// < and > are escaped too: a value cannot close the element.
 	v := goldenValues
 	v.LemBin = "/x</string><string>/bin/sh"
 	out, err := renderPlist(plistEngine, []byte(good), v)
@@ -143,7 +135,7 @@ func TestPlistRenderRefuses(t *testing.T) {
 	}
 }
 
-// The Go half of the verify: what plutil -lint would pass but Lem must not.
+// What plutil -lint would pass but Lem must not.
 func TestCheckPlist(t *testing.T) {
 	dir := t.TempDir()
 	exe := filepath.Join(dir, "lem")
@@ -207,8 +199,6 @@ func TestProcargs2(t *testing.T) {
 	}
 }
 
-// getfsstat's mounts become mountinfo lines the one parser reads, spaces
-// and all; the darwin network types are refused, APFS is not.
 func TestDarwinMounts(t *testing.T) {
 	mi := mountinfoLines([]mount{
 		{"/", "apfs"}, {"/System/Volumes/Data", "apfs"}, {"/Volumes/My Share", "smbfs"}, {"/Users/u/net", "nfs"},

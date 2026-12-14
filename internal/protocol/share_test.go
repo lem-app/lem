@@ -25,7 +25,6 @@ import (
 	"time"
 )
 
-// fakeShares is the engine's share list, in memory.
 type fakeShares struct {
 	mu sync.Mutex
 	m  map[string]Share
@@ -57,8 +56,6 @@ const (
 	trmB     = "trm_01JDX5Q0Z8K3M4N5P6R7S8T9VB"
 )
 
-// guestFixture is a test host holding a "Can view" share of the vectors'
-// terminal for guestSub until cp_now + 100 s, and a second terminal.
 type guestFixture struct {
 	*fixture
 	base ConnectionClaims
@@ -90,15 +87,13 @@ func (g *guestFixture) setShare(role Role, life time.Duration) {
 	g.h.shares.put(Share{ID: shareA, Subject: guestSub, Resource: g.trm, Role: role, NotAfter: g.now.Add(life)})
 }
 
-// claims is the share's guest permit: pv 2, grt, terminal.view.
 func (g *guestFixture) claims() ConnectionClaims {
 	c := g.base
 	c.Subject, c.Version, c.Grant, c.Action = guestSub, PermitVersionGuest, shareA, ActTerminalView
 	return c
 }
 
-// sign signs c as the CP's key would, with a fresh jti, but without the
-// signer's own checks: an attacker's permit need not pass them.
+// Skips the signer's own checks: an attacker's permit need not pass them.
 func (g *guestFixture) sign(t *testing.T, c ConnectionClaims) []byte {
 	t.Helper()
 	jti := make([]byte, 16)
@@ -112,7 +107,6 @@ func (g *guestFixture) sign(t *testing.T, c ConnectionClaims) []byte {
 	return []byte(tok)
 }
 
-// verify signs c with a fresh cid and jti and verifies it.
 func (g *guestFixture) verify(t *testing.T, c ConnectionClaims) (*ConnectionLease, error) {
 	t.Helper()
 	cid := make([]byte, 16)
@@ -121,7 +115,6 @@ func (g *guestFixture) verify(t *testing.T, c ConnectionClaims) (*ConnectionLeas
 	return g.h.v.VerifyConnection(g.sign(t, c), ConnBinding{CID: c.CID})
 }
 
-// connect verifies c and completes the handshake.
 func (g *guestFixture) connectAs(t *testing.T, c ConnectionClaims) *ConnectionLease {
 	t.Helper()
 	l, err := g.verify(t, c)
@@ -132,8 +125,6 @@ func (g *guestFixture) connectAs(t *testing.T, c ConnectionClaims) *ConnectionLe
 	return l
 }
 
-// A non-owner is admitted only through a share the engine holds,
-// which admits exactly this subject, resource and action, now.
 func TestGuestPermitNeedsAShare(t *testing.T) {
 	g := newGuestFixture(t)
 	l := g.connectAs(t, g.claims())
@@ -166,16 +157,12 @@ func TestGuestPermitNeedsAShare(t *testing.T) {
 			t.Errorf("%s: admitted", name)
 		}
 	}
-	// An expired share admits no one, however fresh the permit.
 	g.setShare(RoleTerminalViewer, 0)
 	if _, err := g.verify(t, g.claims()); err == nil {
 		t.Error("an expired share admitted its guest")
 	}
 }
 
-// The signer mints no pv-1 terminal.view, no grt in pv 1, no guest
-// permit without grt and no pv-2 operation permit; the parser refuses them
-// whoever signed them.
 func TestGuestClaimsValidated(t *testing.T) {
 	g := newGuestFixture(t)
 	if _, err := SignConnectionPermit(g.claims(), g.now, g.kid, g.key); err != nil {
@@ -195,7 +182,7 @@ func TestGuestClaimsValidated(t *testing.T) {
 			t.Errorf("%s: minted", name)
 		}
 		if name == "view on an app" {
-			continue // a scope rule: the verifier's, not the parser's (below)
+			continue // a scope rule: the verifier's, not the parser's
 		}
 		c.PermitClaims.setTimes(g.now, ConnPermitLifetime)
 		payload, _ := json.Marshal(c)
@@ -210,9 +197,6 @@ func TestGuestClaimsValidated(t *testing.T) {
 	}
 }
 
-// A guest's lease ends at the share's not_after, with no word from
-// the control plane; at once when the share is removed; and at a shortened
-// not_after once the verifier is told the shares changed.
 func TestGuestLeaseEndsWithItsShare(t *testing.T) {
 	g := newGuestFixture(t)
 	l := g.connectAs(t, g.claims())
@@ -249,7 +233,6 @@ func TestGuestLeaseEndsWithItsShare(t *testing.T) {
 		t.Fatal("guest lease outlived a shortened not_after")
 	}
 
-	// A share downgraded from "Can type" to "Can view" ends an attach lease.
 	g = newGuestFixture(t)
 	g.setShare(RoleTerminalTypist, time.Hour)
 	c := g.claims()
@@ -262,9 +245,8 @@ func TestGuestLeaseEndsWithItsShare(t *testing.T) {
 	}
 }
 
-// A guest's lease ends 300 s after its last extension like the owner's,
-// however long its share still runs: a control plane cut off from the
-// engine cannot revoke the share, and the lease bounds that time.
+// A control plane cut off from the engine cannot revoke the share; the
+// lease bounds that time.
 func TestGuestLeaseEndsAt300sWithoutExtension(t *testing.T) {
 	g := newGuestFixture(t)
 	g.setShare(RoleTerminalViewer, time.Hour)
@@ -279,7 +261,6 @@ func TestGuestLeaseEndsAt300sWithoutExtension(t *testing.T) {
 	}
 }
 
-// A "Can type" share admits both its actions and nothing else.
 func TestTypistShareAdmitsViewAndAttach(t *testing.T) {
 	g := newGuestFixture(t)
 	g.setShare(RoleTerminalTypist, time.Hour)
@@ -297,9 +278,6 @@ func TestTypistShareAdmitsViewAndAttach(t *testing.T) {
 	}
 }
 
-// A session that did not negotiate sharing's
-// version admits no guest permit and no share.grant, and ends the guest
-// leases admitted before it; the owner's are unchanged.
 func TestSharingDarkOnVersionOne(t *testing.T) {
 	g := newGuestFixture(t)
 	l := g.connectAs(t, g.claims())
@@ -348,11 +326,6 @@ func TestSharingDarkOnVersionOne(t *testing.T) {
 	}
 }
 
-// sharing an app needs a session at
-// control version 4. Below it the engine admits no guest permit for an app
-// and no share.grant on an app, and ends the app guest leases admitted
-// before; terminal sharing and the owner's own app connections are
-// unchanged.
 func TestAppSharingNeedsVersion4(t *testing.T) {
 	g := newGuestFixture(t)
 	var app Ref
@@ -375,7 +348,7 @@ func TestAppSharingNeedsVersion4(t *testing.T) {
 	appOwner := g.base
 	appOwner.Action, appOwner.Resource = ActAppOpen, app.ID
 
-	guestLease := g.connectAs(t, appGuest) // the session is at 4
+	guestLease := g.connectAs(t, appGuest)
 	termLease := g.connectAs(t, g.claims())
 	ownerLease := g.connectAs(t, appOwner)
 
@@ -402,8 +375,6 @@ func TestAppSharingNeedsVersion4(t *testing.T) {
 		t.Fatalf("an app share.grant refused on a version 4 session: %v", err)
 	}
 
-	// The same machine's next session is at 3 (an older CP, or one that
-	// chose 3).
 	g.h.v.mu.Lock()
 	s := *g.h.v.session
 	g.h.v.mu.Unlock()
@@ -420,8 +391,7 @@ func TestAppSharingNeedsVersion4(t *testing.T) {
 	if !errors.As(err, &re) || re.Reason != ReasonPrincipal {
 		t.Fatalf("an app guest permit on a session below 4: %v", err)
 	}
-	// Item 9 refuses it itself, before a lease exists: the check after
-	// registration (shareLive) is the second line, not the only one.
+	// The check after registration (shareLive) is the second line, not the only one.
 	below := &Session{Sharing: true, Discovery: true}
 	appScope := Scope{Resource: app, Actions: []Action{ActAppOpen}}
 	if rerr := g.h.v.checkConnPrincipal(appGuest, appScope, g.now, below); rerr == nil || rerr.Reason != ReasonPrincipal {

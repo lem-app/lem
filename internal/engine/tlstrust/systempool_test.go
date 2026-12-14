@@ -30,10 +30,8 @@ import (
 // pool is loaded only after ExportToSystemPool, as the engine's is.
 const childEnv = "LEM_TLSTRUST_CHILD_URL"
 
-// pion's turns: client verifies coturn against the system
-// pool alone, so the engine puts its private CA there. A server whose
-// certificate only LEM_CA_FILE trusts is then reached by a client with no
-// tls.Config of Lem's, and the public roots stay in the pool.
+// pion's turns: client verifies coturn against the system pool alone, so
+// the engine puts its private CA there.
 func TestExportToSystemPool(t *testing.T) {
 	if url := os.Getenv(childEnv); url != "" {
 		what, err := ExportToSystemPool()
@@ -74,12 +72,9 @@ func TestExportToSystemPool(t *testing.T) {
 	if out, err := run(CAFileEnv + "=" + ca); err != nil {
 		t.Fatalf("with LEM_CA_FILE: %v\n%s", err, out)
 	}
-	// Without the extra CA the same client is refused: the export is what
-	// made the difference.
 	if out, err := run("XDG_CONFIG_HOME=" + t.TempDir()); err == nil || !strings.Contains(out, "a client with no tls.Config") {
 		t.Fatalf("without LEM_CA_FILE the server was trusted: %v\n%s", err, out)
 	}
-	// An SSL_CERT_FILE the user set is left alone.
 	t.Setenv(CAFileEnv, ca)
 	t.Setenv(systemPoolEnv, "/nonexistent")
 	if what, err := ExportToSystemPool(); err != nil || os.Getenv(systemPoolEnv) != "/nonexistent" || !strings.Contains(what, "set already") {

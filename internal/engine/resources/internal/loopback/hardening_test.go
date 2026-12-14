@@ -33,8 +33,7 @@ import (
 
 const testAppOrigin = "https://aabcdefghijklmnopqrst.u.lem.test"
 
-// Names that CGI/WSGI/Rack-style servers fold to the dashed forms
-// (HTTP_X_FORWARDED_FOR) are stripped too, in any case.
+// CGI/WSGI/Rack-style servers fold these to the dashed forms (HTTP_X_FORWARDED_FOR).
 func TestUnderscoreSpellings(t *testing.T) {
 	in := http.Header{}
 	for _, k := range []string{"X_Forwarded_For", "x_forwarded_host", "X_Lem_Token", "X-Lem_Other", "X_Real_Ip",
@@ -49,8 +48,7 @@ func TestUnderscoreSpellings(t *testing.T) {
 	}
 }
 
-// listener_uid can pin only a UID observed on the listener now; the
-// none pin needs a connect that succeeded with no row.
+// The none pin needs a connect that succeeded with no row.
 func TestApprovalMustMatchObservation(t *testing.T) {
 	ctx := context.Background()
 	l := listen(t, "tcp4", "127.0.0.1:0")
@@ -69,7 +67,6 @@ func TestApprovalMustMatchObservation(t *testing.T) {
 	}
 }
 
-// A request path must be absolute.
 func TestRoundTripPathMustBeAbsolute(t *testing.T) {
 	u, _ := newUpstream(t, func(http.ResponseWriter, *http.Request) { t.Error("reached the upstream") })
 	req, _ := http.NewRequest("GET", "http://x/", nil)
@@ -82,8 +79,6 @@ func TestRoundTripPathMustBeAbsolute(t *testing.T) {
 	}
 }
 
-// /proc/net rows are strict: too few fields, or a row without its
-// "N:" slot, fail the table.
 func TestProcNetRowStrictness(t *testing.T) {
 	for _, bad := range []string{
 		header + "\n   0: 0100007F:0277 00000000:0000 0A 00000000:00000000 00:00000000\n",
@@ -96,10 +91,8 @@ func TestProcNetRowStrictness(t *testing.T) {
 	}
 }
 
-// The Origin rule: the app's own origin is rewritten to the upstream's
-// (Referer's origin part too); unsafe methods with any other Origin, null
-// included, are refused before the upstream; safe methods with a foreign
-// Origin pass unchanged; no Origin passes as is.
+// Unsafe methods with a foreign Origin, null included, are refused before the
+// upstream; safe methods pass unchanged.
 func TestOriginRule(t *testing.T) {
 	type seen struct{ method, origin, referer string }
 	got := make(chan seen, 16)
@@ -150,9 +143,7 @@ func TestOriginRule(t *testing.T) {
 	}
 }
 
-// A safe method carrying a method-override header is unsafe for the
-// Origin rule: with a foreign Origin it is refused; with the
-// app's own origin it is rewritten and forwarded.
+// A method-override header makes a safe method unsafe for the Origin rule.
 func TestOriginRuleMethodOverride(t *testing.T) {
 	hits := make(chan string, 4)
 	u, target := newUpstream(t, func(w http.ResponseWriter, r *http.Request) { hits <- r.Header.Get("Origin") })
@@ -177,9 +168,7 @@ func TestOriginRuleMethodOverride(t *testing.T) {
 	}
 }
 
-// The Origin rule on WebSocket upgrades: a gorilla upgrader with its
-// default same-origin CheckOrigin accepts the app's own origin through
-// the engine; a foreign or null Origin is refused before the dial.
+// gorilla's default CheckOrigin accepts the app's own origin through the engine.
 func TestOriginRuleWebSocket(t *testing.T) {
 	var hits atomic.Int32
 	up := websocket.Upgrader{} // default CheckOrigin: Origin host must equal Host

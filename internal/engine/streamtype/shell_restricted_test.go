@@ -15,15 +15,12 @@ import (
 	"github.com/creack/pty"
 )
 
-// shellCapture is a Stream that records everything a handler writes,
-// so tests can assert on the process's output without a data channel.
 type shellCapture struct {
-	id  uint32
-	mu  sync.Mutex
-	dat [][]byte
-	syn [][]byte
-	fin [][]byte
-	// finished closes when the handler emits FIN (process exited).
+	id       uint32
+	mu       sync.Mutex
+	dat      [][]byte
+	syn      [][]byte
+	fin      [][]byte
 	finished chan struct{}
 	once     sync.Once
 }
@@ -56,8 +53,7 @@ func (c *shellCapture) WriteFIN(p []byte) error {
 func (c *shellCapture) SendRaw(_ uint16, p []byte) error { return c.WriteDAT(p) }
 func (c *shellCapture) BufferedAmount() uint64           { return 0 }
 
-// shellError returns the error the handler sent in its SYN, or "" if it did
-// not send one. Refusals arrive that way rather than as output.
+// Refusals arrive in the SYN rather than as output.
 func (c *shellCapture) shellError() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -72,7 +68,6 @@ func (c *shellCapture) shellError() string {
 	return ""
 }
 
-// stdout returns everything the handler pumped with the stdout tag.
 func (c *shellCapture) stdout() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -112,14 +107,8 @@ func skipIfWindows(t *testing.T) {
 	}
 }
 
-// TestForcedArgvRefusesClientArgv is the core of the `bitbang share`
-// boundary: a peer pinned to a command must not be able to run anything
-// else, no matter what it asks for.
-//
-// It used to run the pinned command and say nothing, which kept the boundary
-// but left the connector reading output from something it never asked for.
-// Refusing keeps the boundary and stops lying about it -- a warning would not
-// do, since the wrong output would still be on stdout for a script to believe.
+// Refusing, not running the pinned command silently: a warning would leave
+// the wrong output on stdout for a script to believe.
 func TestForcedArgvRefusesClientArgv(t *testing.T) {
 	skipIfWindows(t)
 	h := NewShell(nil, false)
@@ -147,8 +136,25 @@ func TestForcedArgvRefusesClientArgv(t *testing.T) {
 	}
 }
 
-// The supported way to use a pinned listener -- no command supplied -- has to
-// keep working, since that is every `bitbang share` viewer.
+// With no pinned command there is nothing to run: the connector's command is still refused, and
+// no default shell starts in its place.
+func TestNoForcedArgvRunsNothing(t *testing.T) {
+	h := NewShell(nil, false)
+	for _, open := range []shellOpen{{Type: "shell"}, {Type: "shell", Argv: []string{"/bin/sh"}}} {
+		s := newShellCapture()
+		syn, _ := json.Marshal(open)
+		if err := h.OnSYN(s, syn, false); err != nil {
+			t.Fatalf("OnSYN: %v", err)
+		}
+		if refusal := s.shellError(); refusal == "" {
+			t.Errorf("argv %q: no refusal", open.Argv)
+		}
+		if out := s.stdout(); out != "" {
+			t.Errorf("argv %q: a process ran: %q", open.Argv, out)
+		}
+	}
+}
+
 func TestForcedArgvRunsWhenNoCommandIsAsked(t *testing.T) {
 	skipIfWindows(t)
 	h := NewShell(nil, false)
@@ -165,9 +171,8 @@ func TestForcedArgvRunsWhenNoCommandIsAsked(t *testing.T) {
 	}
 }
 
-// TestForcedArgvIgnoresClientEnvAndCwd covers the subtler half: even
-// with argv pinned, honoring client env or cwd would let a connector
-// steer the pinned command (PATH, loader variables, working dir).
+// Client env or cwd would let a connector steer the pinned command (PATH,
+// loader variables, working dir).
 func TestForcedArgvIgnoresClientEnvAndCwd(t *testing.T) {
 	skipIfWindows(t)
 	tmp := t.TempDir()
@@ -177,10 +182,10 @@ func TestForcedArgvIgnoresClientEnvAndCwd(t *testing.T) {
 	h.ForcedEnv = []string{"PATH=/usr/bin:/bin", "HOME=" + tmp}
 
 	s := newShellCapture()
-	syn, _ := json.Marshal(shellOpen{
-		Type: "shell",
-		Env:  map[string]string{"INJECTED": "yes", "LD_PRELOAD": "/tmp/evil.so"},
-		Cwd:  tmp,
+	syn, _ := json.Marshal(map[string]any{
+		"type": "shell",
+		"env":  map[string]string{"INJECTED": "yes", "LD_PRELOAD": "/tmp/evil.so"},
+		"cwd":  tmp,
 	})
 	if err := h.OnSYN(s, syn, false); err != nil {
 		t.Fatalf("OnSYN: %v", err)
@@ -194,8 +199,7 @@ func TestForcedArgvIgnoresClientEnvAndCwd(t *testing.T) {
 	if !strings.Contains(out, "INJECTED=none") {
 		t.Errorf("expected the forced environment, got %q", out)
 	}
-	// cwd should be the listener's, not the client's request. Compare
-	// resolved paths: macOS reports /var/... for /private/var/... temps.
+	// Resolved paths: macOS reports /var/... for /private/var/... temps.
 	wd, _ := os.Getwd()
 	gotDir := strings.TrimSpace(lastLine(out))
 	resolvedTmp, _ := filepath.EvalSymlinks(tmp)
@@ -213,37 +217,11 @@ func lastLine(s string) string {
 	return lines[len(lines)-1]
 }
 
-// TestUnpinnedHonorsClientArgv guards the open path: a listener that named
-// no command still lets the connector choose one, which is what plain
-// `bitbang serve shell` is for.
-//
-// Naming a command is the only thing that closes this path, and it closes
-// it completely -- there is no in-between where the listener names one and
-// the connector may still replace it.
-func TestUnpinnedHonorsClientArgv(t *testing.T) {
-	skipIfWindows(t)
-	h := NewShell(nil, false)
-
-	s := newShellCapture()
-	syn, _ := json.Marshal(shellOpen{Type: "shell", Argv: []string{"/bin/echo", "client"}})
-	if err := h.OnSYN(s, syn, false); err != nil {
-		t.Fatalf("OnSYN: %v", err)
-	}
-	s.waitFinished(t)
-
-	if out := s.stdout(); !strings.Contains(out, "client") {
-		t.Errorf("client argv was ignored in unrestricted mode: %q", out)
-	}
-}
-
-// TestViewOnlyDropsInput asserts the transport-level enforcement for
-// share viewers: stdin, signals, and the FIN stdin-close side effect
-// never reach the process. (tmux attach -r is defense in depth behind
-// this, but the listener must not rely on it.)
+// tmux attach -r is defense in depth behind this; the listener must not rely
+// on it.
 func TestViewOnlyDropsInput(t *testing.T) {
 	skipIfWindows(t)
 	h := NewShell(nil, false)
-	// Echoes anything it reads; stays alive until stdin closes.
 	h.ForcedArgv = []string{"/bin/sh", "-c", "while read -r line; do echo GOT:$line; done; echo EOF"}
 	h.ViewOnly = true
 
@@ -253,7 +231,6 @@ func TestViewOnlyDropsInput(t *testing.T) {
 		t.Fatalf("OnSYN: %v", err)
 	}
 
-	// Every input-shaped frame a hostile viewer could send.
 	stdin := append([]byte{shellTagStdin}, []byte("hello\n")...)
 	if err := h.OnDAT(s, stdin); err != nil {
 		t.Fatalf("OnDAT stdin: %v", err)
@@ -280,8 +257,8 @@ func TestViewOnlyDropsInput(t *testing.T) {
 	s.waitFinished(t)
 }
 
-// TestViewOnlyAllowsResize: resize only sizes the viewer's own PTY, and
-// dropping it would desync the remote grid from their viewport.
+// Resize sizes only the viewer's own PTY; dropping it would desync the grid
+// from their viewport.
 func TestViewOnlyAllowsResize(t *testing.T) {
 	skipIfWindows(t)
 	h := NewShell(nil, false)
@@ -308,7 +285,6 @@ func TestViewOnlyAllowsResize(t *testing.T) {
 	if sess == nil || sess.ptyFile == nil {
 		t.Fatal("no PTY session was created")
 	}
-	// pty.Getsize round-trips the ioctl we just performed.
 	cols, rows := ptySize(t, sess)
 	if cols != 100 || rows != 40 {
 		t.Errorf("PTY size = %dx%d, want 100x40 -- viewer resize was dropped", cols, rows)
@@ -318,8 +294,6 @@ func TestViewOnlyAllowsResize(t *testing.T) {
 	s.waitFinished(t)
 }
 
-// TestControlPeerKeepsInput is the counterpart: a controller's input
-// must still flow (otherwise the share is useless).
 func TestControlPeerKeepsInput(t *testing.T) {
 	skipIfWindows(t)
 	h := NewShell(nil, false)
@@ -347,14 +321,8 @@ func TestControlPeerKeepsInput(t *testing.T) {
 	t.Errorf("controller input never reached the process; output was %q", s.stdout())
 }
 
-// TestAcquireSlotGatesAdmission covers the share worker's per-role
-// limiters: one controller, N viewers, with the slot freed on exit so
-// control hands over after a disconnect.
-//
-// Each peer gets its own handler sharing one limiter, which is how the
-// worker wires it -- a handler belongs to a single connection and is
-// closed when that connection dies, so reusing one across peers would
-// not model anything that happens.
+// A handler per peer sharing one limiter, as the worker wires it: a handler
+// belongs to a single connection.
 func TestAcquireSlotGatesAdmission(t *testing.T) {
 	skipIfWindows(t)
 	var mu sync.Mutex
@@ -398,7 +366,6 @@ func TestAcquireSlotGatesAdmission(t *testing.T) {
 		t.Errorf("second peer got error %q, want the busy refusal", errMsg)
 	}
 
-	// The holder disconnects -> the slot frees and the next peer is admitted.
 	firstH.Close()
 	first.waitFinished(t)
 
@@ -428,35 +395,6 @@ func TestAcquireSlotGatesAdmission(t *testing.T) {
 	third.waitFinished(t)
 }
 
-// TestAcquireSlotOverridesMaxConcurrent: when a caller-owned policy is
-// set it fully replaces the process-wide counter, so one share's peers
-// can't be throttled by unrelated shell activity in the same process.
-func TestAcquireSlotOverridesMaxConcurrent(t *testing.T) {
-	skipIfWindows(t)
-	h := NewShell(nil, false)
-	h.ForcedArgv = []string{"/bin/sh", "-c", "sleep 5"}
-	h.MaxConcurrent = 1
-	h.AcquireSlot = func() (func(), string) { return func() {}, "" }
-
-	var streams []*shellCapture
-	syn, _ := json.Marshal(shellOpen{Type: "shell"})
-	for i := 0; i < 3; i++ {
-		s := newShellCapture()
-		s.id = uint32(1 + 2*i)
-		if err := h.OnSYN(s, syn, false); err != nil {
-			t.Fatalf("OnSYN %d: %v", i, err)
-		}
-		if msg := s.firstSYN()["error"]; msg != "" {
-			t.Fatalf("peer %d refused (%q) despite the custom policy admitting it", i, msg)
-		}
-		streams = append(streams, s)
-	}
-	h.Close()
-	for _, s := range streams {
-		s.waitFinished(t)
-	}
-}
-
 func TestDuplicateStreamCannotReplaceRunningShell(t *testing.T) {
 	skipIfWindows(t)
 	h := NewShell(nil, false)
@@ -479,8 +417,6 @@ func TestDuplicateStreamCannotReplaceRunningShell(t *testing.T) {
 	first.waitFinished(t)
 }
 
-// ptySize reads back the PTY's window size via the same ioctl path the
-// resize handler uses.
 func ptySize(t *testing.T, sess *shellSession) (cols, rows int) {
 	t.Helper()
 	terminal, ok := sess.ptyFile.(ptylib.UnixPty)

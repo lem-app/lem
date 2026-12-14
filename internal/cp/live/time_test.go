@@ -23,9 +23,7 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// hello_ack.server_time is stamped when hello_ack is sent, not when the
-// socket opened or authentication finished: the engine anchors CP time on
-// it, and the 30 s handshake deadline bounds the trip.
+// The engine anchors CP time on it; the 30 s handshake deadline bounds the trip.
 func TestServerTimeAtHelloAck(t *testing.T) {
 	parallel(t)
 	w := enrolled(t)

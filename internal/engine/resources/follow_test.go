@@ -30,8 +30,6 @@ import (
 	"github.com/lem-app/lem/internal/protocol"
 )
 
-// sizes records what a view attachment tells of each size it follows
-// (WatchSize: the host's tag 7).
 type sizes struct {
 	mu  sync.Mutex
 	got [][2]uint16
@@ -57,14 +55,8 @@ func (z *sizes) last() [2]uint16 {
 	return l[len(l)-1]
 }
 
-// Real tmux: a view attachment follows the
-// owner's window. The owner resizes; the viewer's PTY and its tmux client
-// take the new size, the frame told first; the viewer's own resize and
-// input (a hostile frame answering the size) change nothing; a burst of
-// resizes reaches the viewer as a few sizes, the last one last; and once
-// the owner leaves, the viewer alone keeps the window at the owner's last
-// size. Planted (noViewFollow, the control removed): the viewer keeps the
-// size it opened at, and alone sizes the owner's window back to it.
+// Planted (noViewFollow): the viewer keeps the size it opened at, and alone
+// sizes the owner's window back to it.
 func TestViewerFollowsOwnerSize(t *testing.T) {
 	parallel(t)
 	for _, follow := range []bool{true, false} {
@@ -125,8 +117,6 @@ func TestViewerFollowsOwnerSize(t *testing.T) {
 				if c, r := v.Size(); c != 97 || r != 31 || len(told.list()) != 0 {
 					t.Fatalf("planted: the viewer followed (%dx%d, told %v)", c, r, told.list())
 				}
-				// The residual the control removes: the owner leaves, and
-				// the viewer alone sizes the window back to its own.
 				_ = own.Close()
 				if !tmuxtest.Eventually(5*time.Second, func() bool { return winSize() == "97x31" }) {
 					t.Fatalf("planted: a viewer alone at its old size left the window at %s; the control's premise does not hold", winSize())
@@ -141,8 +131,7 @@ func TestViewerFollowsOwnerSize(t *testing.T) {
 				t.Fatalf("the viewer did not follow: PTY %dx%d, client %q, told %v", c, r, viewerSize(), told.list())
 			}
 
-			// A hostile frame answering the size: its resize and input are
-			// dropped (the host drops them first; this is the layer below).
+			// The host drops these first; this is the layer below.
 			v.Resize(30, 10)
 			_, _ = v.Write([]byte("x\r"))
 			time.Sleep(600 * time.Millisecond)
@@ -150,7 +139,6 @@ func TestViewerFollowsOwnerSize(t *testing.T) {
 				t.Fatalf("a viewer's resize changed the window to %s", got)
 			}
 
-			// A burst: 60 sizes as fast as the owner's PTY takes them.
 			before := len(told.list())
 			start := time.Now()
 			for i := range 60 {
@@ -162,7 +150,6 @@ func TestViewerFollowsOwnerSize(t *testing.T) {
 				t.Fatalf("the last size never reached the viewer: %v", told.list())
 			}
 			time.Sleep(time.Second)
-			// One size a poll at most, and the last one last.
 			if n, most := len(told.list())-before, int((burst+2*time.Second)/viewFollowEvery)+1; n > most {
 				t.Fatalf("%d sizes for a burst of 61 (at most %d)", n, most)
 			}
@@ -170,7 +157,6 @@ func TestViewerFollowsOwnerSize(t *testing.T) {
 				t.Fatalf("after the burst: PTY %dx%d, last told %v", c, r, told.last())
 			}
 
-			// The owner leaves: the viewer alone keeps the window as it was.
 			_ = own.Close()
 			if !tmuxtest.Eventually(5*time.Second, func() bool { return e.srv.Clients(t, sa) == 1 }) {
 				t.Fatal("the owner never left")
@@ -183,13 +169,11 @@ func TestViewerFollowsOwnerSize(t *testing.T) {
 	}
 }
 
-// Follow on its own: coalesced while the frame is slow (the sink blocks,
-// as a stream out of credit does), the last size last; ignored on a
-// control attachment and out of 2..1000.
+// The sink blocks, as a stream out of credit does.
 func TestFollowCoalesces(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
-	e.m.hooks.noViewFollow = true // only this test's Follow calls
+	e.m.hooks.noViewFollow = true
 	a := e.createTerminal("a")
 	own, _ := e.attach(a)
 	defer own.Close()
@@ -236,8 +220,6 @@ func TestFollowCoalesces(t *testing.T) {
 	}
 }
 
-// blockedSizer is a ViewSize that waits for its context: a tmux that does
-// not answer.
 type blockedSizer struct {
 	mu      sync.Mutex
 	entered chan struct{}
@@ -266,8 +248,6 @@ func (b *blockedSizer) state() (int, int) {
 	return b.calls, b.active
 }
 
-// Close stops the size followers and waits for them: a follower's tmux call in flight is cancelled and returns before
-// Close does, none runs after, and none starts once Close began.
 func TestCloseStopsViewFollowers(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
@@ -295,7 +275,6 @@ func TestCloseStopsViewFollowers(t *testing.T) {
 	if c, _ := vs.state(); c != calls {
 		t.Fatalf("the follower asked again after Close: %d calls, %d at Close", c, calls)
 	}
-	// None starts after Close.
 	e.m.addView("trm_closefollowtest0000001", nil)
 	e.m.viewMu.Lock()
 	n := len(e.m.viewTerms["trm_closefollowtest0000001"])

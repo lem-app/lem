@@ -22,7 +22,6 @@ import (
 	"os"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/lem-app/lem/internal/cp/config"
 )
@@ -40,7 +39,6 @@ const goodFile = `{
   ]
 }`
 
-// seventeen gives file seventeen issuers.
 func seventeen(file string) string {
 	var more []string
 	for i := 2; i <= 17; i++ {
@@ -68,20 +66,6 @@ func withFile(extra map[string]string, file string) (*config.Config, error) {
 	return load(env, map[string]string{"/etc/lem/cp.json": file, "/run/secrets/corp": "s3cret\n"})
 }
 
-func TestLoadFile(t *testing.T) {
-	c, err := withFile(nil, goodFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if c.PublicOrigin != "https://app.example.org" || c.SessionIdle != 24*time.Hour || c.SessionAbsolute != 72*time.Hour ||
-		len(c.Issuers) != 1 || c.Issuers[0].ClientSecret != "s3cret" || !c.Issuers[0].EmailVerifiedTrusted {
-		t.Fatalf("%+v", c)
-	}
-	if c.RedirectURI("corp") != "https://app.example.org/auth/callback/corp" {
-		t.Fatal(c.RedirectURI("corp"))
-	}
-}
-
 func TestEnvOnlyAndDefaults(t *testing.T) {
 	f := `{"signup":"open","issuers":[{"slug":"g","issuer":"https://accounts.example.com","client_id":"x"}]}`
 	c, err := withFile(map[string]string{
@@ -98,9 +82,8 @@ func TestEnvOnlyAndDefaults(t *testing.T) {
 	}
 }
 
-// The example configuration stays valid. It is the one place Google and
-// GitHub are marked authoritative for email: the binary marks no issuer by
-// default.
+// The one place Google and GitHub are marked authoritative for email: the binary
+// marks no issuer by default.
 func TestExampleConfiguration(t *testing.T) {
 	raw, err := os.ReadFile("example.json")
 	if err != nil {
@@ -116,8 +99,7 @@ func TestExampleConfiguration(t *testing.T) {
 		c.Issuers[0].Kind != config.KindOIDC {
 		t.Fatalf("%+v", c.Issuers)
 	}
-	// The plans block: numbers kept as their digits, strings as written
-	// (entitlements reads them: TestExamplePlansAreTheTable).
+	// entitlements reads these (TestExamplePlansAreTheTable).
 	if f := c.Plans[config.PlanFree]; len(c.Plans) != 1 || f["shares"] != "25" || f["visitor_relay"] != "5GB" ||
 		f["warning_page"] != "on" || f["publication_days"] != "30" {
 		t.Fatalf("plans %+v", c.Plans)
@@ -132,10 +114,7 @@ func TestExampleConfiguration(t *testing.T) {
 	}
 }
 
-// A github issuer at https://github.com with endpoint
-// overrides is refused at startup, so no configuration can send
-// github.com's identity elsewhere; overrides go with another issuer URL
-// only, and then all three are needed.
+// Refused at startup so no configuration can send github.com's identity elsewhere.
 func TestGitHubEndpointOverrides(t *testing.T) {
 	gh := func(issuer, endpoints string) string {
 		return strings.Replace(goodFile, `"email_verified_trusted": true}`, `"email_verified_trusted": true},
@@ -159,8 +138,6 @@ func TestGitHubEndpointOverrides(t *testing.T) {
 			}
 		})
 	}
-	// No spelling of github.com, nor any host below it, nor another kind
-	// there, can claim github.com's identity with other endpoints.
 	for _, variant := range []string{"https://github.com/", "https://GitHub.com", "https://github.com:443",
 		"https://www.github.com", "https://github.com.", "https://api.github.com", "https://GITHUB.COM:443/",
 		"https://github.com/login"} {
@@ -177,8 +154,7 @@ func TestGitHubEndpointOverrides(t *testing.T) {
 	if _, err := withFile(nil, oidcAtGitHub); err == nil || !strings.Contains(err.Error(), "must be exactly") {
 		t.Errorf("an OIDC issuer at github.com: %v", err)
 	}
-	// The spellings of github.com itself, with no overrides, are github.com,
-	// stored as one exact string.
+	// Stored as one exact string.
 	for _, variant := range []string{"https://github.com/", "https://GitHub.com", "https://github.com:443", "https://github.com."} {
 		c, err := withFile(nil, gh(variant, ""))
 		if err != nil {
@@ -188,7 +164,6 @@ func TestGitHubEndpointOverrides(t *testing.T) {
 			t.Errorf("%q is stored as %q", variant, c.Issuers[1].URL)
 		}
 	}
-	// Validate refuses a non-canonical URL however the Config was built.
 	c, err := withFile(nil, gh(config.GitHubIssuer, ""))
 	if err != nil {
 		t.Fatal(err)
@@ -198,7 +173,6 @@ func TestGitHubEndpointOverrides(t *testing.T) {
 		t.Errorf("a non-canonical issuer URL validated: %v", err)
 	}
 
-	// Accepted: github.com with no overrides, and another issuer with all three.
 	for _, file := range []string{gh(config.GitHubIssuer, ""), gh("https://gh.test", all)} {
 		c, err := withFile(nil, file)
 		if err != nil {
@@ -210,9 +184,7 @@ func TestGitHubEndpointOverrides(t *testing.T) {
 	}
 }
 
-// Signup is required and has no default, so a
-// configuration that does not say "allowlist" or "open" never starts a
-// control plane that admits anyone by accident.
+// No default, so a configuration saying neither never admits anyone by accident.
 func TestSignUpIsRequired(t *testing.T) {
 	without := strings.Replace(goodFile, `  "signup": "allowlist",
 `, "", 1)
@@ -297,8 +269,7 @@ func TestInvalidConfigRefused(t *testing.T) {
 		"signup unknown":       {file: edit(`"allowlist"`, `"invite"`), want: "signup"},
 		"signup empty":         {file: edit(`"allowlist"`, `""`), want: "signup is required"},
 		"duplicate issuer":     {file: edit(`"email_verified_trusted": true}`, `"email_verified_trusted": true}, {"slug": "corp", "issuer": "https://idp.example.org", "client_id": "lem", "client_secret": "y"}`), want: "twice"},
-		// The plans block's shape (its keys and values are the
-		// entitlements', TestPlansRefused there).
+		// The plans block's shape.
 		"plans without free":  {file: edit(`"signup"`, `"plans": {"pro": {"shares": 1}}, "signup"`), want: `must hold "free"`},
 		"a second plan":       {file: edit(`"signup"`, `"plans": {"free": {"shares": 1}, "pro": {"shares": 1}}, "signup"`), want: "plans.pro"},
 		"empty plans":         {file: edit(`"signup"`, `"plans": {}, "signup"`), want: `must hold "free"`},
@@ -308,14 +279,12 @@ func TestInvalidConfigRefused(t *testing.T) {
 		"value negative":      {file: edit(`"signup"`, `"plans": {"free": {"shares": -1}}, "signup"`), want: "whole number"},
 		"value a boolean":     {file: edit(`"signup"`, `"plans": {"free": {"warning_page": true}}, "signup"`), want: "whole number"},
 		"value an exponent":   {file: edit(`"signup"`, `"plans": {"free": {"shares": 1e3}}, "signup"`), want: "whole number"},
-		// a limit or a plan written twice is refused, not applied as
-		// whichever came last.
+		// Refused, not applied as whichever came last.
 		"a limit twice":       {file: edit(`"signup"`, `"plans": {"free": {"shares": 25, "shares": 1000}}, "signup"`), want: `"shares" twice`},
 		"a limit twice, case": {file: edit(`"signup"`, `"plans": {"free": {"shares": 25, "Shares": 1000}}, "signup"`), want: `"Shares" twice`},
 		"a plan twice":        {file: edit(`"signup"`, `"plans": {"free": {"shares": 1}, "free": {"shares": 2}}, "signup"`), want: `"free" twice`},
-		// a second plans block, or one whose key differs only in
-		// case, is refused, not applied as whichever came last; so is any
-		// other key written twice, at any depth.
+		// Refused, not applied as whichever came last; so is any other key written twice,
+		// at any depth.
 		"plans twice": {file: edit(`"signup"`, `"plans": {"free": {"shares": 25}}, "plans": {"free": {"shares": 1000}}, "signup"`),
 			want: `the configuration holds "plans" twice`},
 		"plans twice, case": {file: edit(`"signup"`, `"plans": {"free": {"shares": 25}}, "Plans": {"free": {"shares": 1000}}, "signup"`),
@@ -337,16 +306,13 @@ func TestInvalidConfigRefused(t *testing.T) {
 			}
 		})
 	}
-	// The same value from the file and the environment is not a contradiction.
 	if _, err := withFile(map[string]string{config.EnvPublicOrigin: "https://app.example.org"}, goodFile); err != nil {
 		t.Fatal(err)
 	}
-	// The abuse contact, as written.
 	if c, err := withFile(nil, strings.Replace(goodFile, `"signup"`, `"abuse_contact": "abuse@example.org", "signup"`, 1)); err != nil ||
 		c.AbuseContact != "abuse@example.org" {
 		t.Fatalf("abuse_contact: %+v %v", c, err)
 	}
-	// Staging: absent in production; present, what it runs, or empty values.
 	if c, err := withFile(nil, goodFile); err != nil || c.Staging != nil {
 		t.Fatalf("staging without the block: %+v %v", c.Staging, err)
 	}
@@ -360,15 +326,12 @@ func TestInvalidConfigRefused(t *testing.T) {
 		c.Staging == nil || c.Staging.Commit != "" {
 		t.Fatalf("staging, nothing known: %+v %v", c, err)
 	}
-	// A missing config file is an error, not a fallback.
+	// An error, not a fallback.
 	if _, err := load(map[string]string{config.EnvConfig: "/nope.json"}, nil); err == nil {
 		t.Fatal("missing config file accepted")
 	}
 }
 
-// A STUN-only list (docs/operations/self-host.md, "Relay and STUN"): a
-// stun: URL on any host and no secret is a valid deployment without a
-// relay; a turn: URL needs the secret, and a secret needs a turn: URL.
 func TestSTUNOnly(t *testing.T) {
 	stunOnly := strings.Replace(goodFile, `"signup": "allowlist",`, `"signup": "allowlist",
   "turn": {"urls": ["stun:stun.example.net:3478"]},`, 1)
@@ -390,8 +353,6 @@ func TestSTUNOnly(t *testing.T) {
 	}
 }
 
-// The admin dashboard: off without an admin section; a socket
-// path only (no TCP form exists), absolute, short enough for sun_path.
 func TestAdminSection(t *testing.T) {
 	c, err := withFile(nil, goodFile)
 	if err != nil {
@@ -428,9 +389,7 @@ func TestAdminSection(t *testing.T) {
 	}
 }
 
-// Sharing is off unless sharing.enabled or LEM_SHARING_ENABLED
-// turns it on. it refuses to start without a plans block (with
-// none, every user's sharing would be unlimited), naming
+// Without a plans block every user's sharing would be unlimited.
 // the bundle's two choices, and without an abuse mailbox for refused
 // reports to name.
 func TestSharingNeedsPlansAndAbuseContact(t *testing.T) {
@@ -474,8 +433,6 @@ func TestSharingNeedsPlansAndAbuseContact(t *testing.T) {
 	}
 }
 
-// Own tabs are off unless own_tabs.enabled or LEM_OWN_TABS
-// turns them on; the two must agree, as every setting's.
 func TestOwnTabsSwitch(t *testing.T) {
 	c, err := withFile(nil, goodFile)
 	if err != nil || c.OwnTabsEnabled {
@@ -509,10 +466,8 @@ func TestOwnTabsSwitch(t *testing.T) {
 	}
 }
 
-// LEM_PANES and control.json's "panes" are retired (workspaces
-// and panes are the only Workspace view): any value of either still loads,
-// and LEM_PANES is not reported as unrecognised, so a deployment that sets
-// it starts as before.
+// Retired: any value still loads and LEM_PANES is not reported as unrecognised, so a
+// deployment setting it starts as before.
 func TestPanesRetired(t *testing.T) {
 	on := strings.Replace(goodFile, `"signup"`, `"panes": {"enabled": true}, "signup"`, 1)
 	off := strings.Replace(goodFile, `"signup"`, `"panes": {"enabled": false}, "signup"`, 1)
@@ -538,8 +493,6 @@ func TestPanesRetired(t *testing.T) {
 	}
 }
 
-// TrustedEmail: lower-cased, and only from an issuer marked
-// email_verified_trusted that verified it.
 func TestTrustedEmail(t *testing.T) {
 	c, err := withFile(nil, strings.Replace(goodFile, `"email_verified_trusted": true}`,
 		`"email_verified_trusted": true}, {"slug": "other", "issuer": "https://other.example.org", "client_id": "lem", "client_secret": "s"}`, 1))

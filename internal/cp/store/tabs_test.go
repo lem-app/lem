@@ -66,9 +66,8 @@ func (w *tabWorld) open(t *testing.T, id, sid, host, jkt string) (store.TabSessi
 	}, w.now, audit.Event{Type: audit.TabOpened, ActorID: w.user, SessionSID: sid})
 }
 
-// An open under the same parent re-keys the one live
-// row at the host; the earlier key stays known, as not current; a key any
-// row at the host held is refused.
+// The earlier key stays known, as not current; a key any row at the host held is
+// refused.
 func TestTabOpenRekeys(t *testing.T) {
 	w := tabSetup(t)
 	w.session(t, "sid_1")
@@ -100,7 +99,6 @@ func TestTabOpenRekeys(t *testing.T) {
 			t.Fatalf("reused key %s: %v", k, err)
 		}
 	}
-	// Another parent at the same host is its own row, its key its own.
 	w.session(t, "sid_2")
 	c, rk, _, err := w.open(t, "tab_4", "sid_2", "tx.h", "k4")
 	if err != nil || rk || c.ID != "tab_4" {
@@ -108,7 +106,6 @@ func TestTabOpenRekeys(t *testing.T) {
 	}
 }
 
-// Past 64 live rows per parent the oldest ends, replaced.
 func TestTabCapReplacesOldest(t *testing.T) {
 	w := tabSetup(t)
 	w.session(t, "sid_1")
@@ -128,8 +125,7 @@ func TestTabCapReplacesOldest(t *testing.T) {
 	}
 }
 
-// Ending the tab sessions of more shares than SQLite takes
-// variables in one statement still works (the IDs go in chunks).
+// More shares than SQLite takes variables in one statement: the IDs go in chunks.
 func TestTabEndsOfManyShares(t *testing.T) {
 	w := tabSetup(t)
 	ids := make([]string, 40000)
@@ -141,8 +137,7 @@ func TestTabEndsOfManyShares(t *testing.T) {
 	}
 }
 
-// The end reason is written in the transaction that revokes the
-// parent: sign-out and revoke-all are signed_out, an expiry expired.
+// Written in the transaction that revokes the parent.
 func TestTabEndsWithParent(t *testing.T) {
 	w := tabSetup(t)
 	ctx := context.Background()
@@ -158,7 +153,7 @@ func TestTabEndsWithParent(t *testing.T) {
 	if st, _ := w.db.TabByID(ctx, "tab_sid_a"); st.EndReason != store.TabSignedOut || !st.ParentRevoked {
 		t.Fatalf("sign-out: %+v", st)
 	}
-	w.now = w.now.Add(2 * time.Hour) // past the idle expiry
+	w.now = w.now.Add(2 * time.Hour)
 	if _, err := w.db.EndStaleSessions(ctx, w.now); err != nil {
 		t.Fatal(err)
 	}
@@ -167,7 +162,6 @@ func TestTabEndsWithParent(t *testing.T) {
 			t.Fatalf("expiry %s: %+v", id, st)
 		}
 	}
-	// Revoke-all and revoke-user end live rows signed_out.
 	w.session(t, "sid_d")
 	if _, _, _, err := w.open(t, "tab_d", "sid_d", "td.h", "k"); err != nil {
 		t.Fatal(err)
@@ -188,15 +182,12 @@ func TestTabEndsWithParent(t *testing.T) {
 	if st, _ := w.db.TabByID(ctx, "tab_e"); st.EndReason != store.TabSignedOut {
 		t.Fatalf("revoke all: %+v", st)
 	}
-	// A revoked parent opens nothing.
 	if _, _, _, err := w.open(t, "tab_x", "sid_e", "tx2.h", "k9"); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("open under revoked parent: %v", err)
 	}
 }
 
-// An ended tab session is kept 30 days, so that a tab loaded later still
-// learns why it ended, and is gone after: the control plane prunes what
-// ended more than TabRetention ago.
+// Kept so a tab loaded later still learns why it ended.
 func TestEndedTabKeptThirtyDays(t *testing.T) {
 	w := tabSetup(t)
 	ctx := context.Background()
@@ -223,8 +214,7 @@ func TestEndedTabKeptThirtyDays(t *testing.T) {
 	}
 }
 
-// Copy only lowers; a guest's row is always off (the schema refuses
-// anything else); shares and machines end their rows.
+// The schema refuses copy on for a guest's row.
 func TestTabCopyAndEndings(t *testing.T) {
 	w := tabSetup(t)
 	ctx := context.Background()
@@ -263,8 +253,6 @@ func TestTabCopyAndEndings(t *testing.T) {
 	if err != nil || len(ended) != 1 || ended[0].ID != "tab_1" || ended[0].EndReason != store.TabGone {
 		t.Fatalf("machine gone %+v %v", ended, err)
 	}
-	// Ended rows are kept until the retention passes, then go with
-	// their keys.
 	if n, err := w.db.PruneTabs(ctx, w.now); err != nil || n != 0 {
 		t.Fatalf("prune early %d %v", n, err)
 	}

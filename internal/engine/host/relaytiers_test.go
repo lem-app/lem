@@ -31,8 +31,6 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// countingTURN runs an in-process pion TURN server on loopback, over UDP
-// or TCP, and counts the allocations it grants.
 func countingTURN(t *testing.T, tcp bool) (url string, allocs *atomic.Int32) {
 	t.Helper()
 	allocs = new(atomic.Int32)
@@ -69,12 +67,10 @@ func countingTURN(t *testing.T, tcp bool) (url string, allocs *atomic.Int32) {
 	return url, allocs
 }
 
-// countingGen counts the relay sockets a TURN server allocates: one per
-// allocation.
 type countingGen struct {
 	*turn.RelayAddressGeneratorStatic
 	n      *atomic.Int32
-	closed *atomic.Int32 // nil: not counted
+	closed *atomic.Int32
 }
 
 func (g *countingGen) AllocatePacketConn(network string, port int) (net.PacketConn, net.Addr, error) {
@@ -86,9 +82,8 @@ func (g *countingGen) AllocatePacketConn(network string, port int) (net.PacketCo
 	return &closeCounting{PacketConn: c, n: g.closed}, a, nil
 }
 
-// closeCounting counts the closes of an allocation's relay socket: the
-// server closes it when the allocation ends (a Refresh with lifetime 0, or
-// its lifetime passing).
+// The server closes an allocation's relay socket when the allocation ends
+// (a Refresh with lifetime 0, or its lifetime passing).
 type closeCounting struct {
 	net.PacketConn
 	n    *atomic.Int32
@@ -100,8 +95,7 @@ func (c *closeCounting) Close() error {
 	return c.PacketConn.Close()
 }
 
-// blackholeUDP is a turn: URL over UDP whose server never answers, as on
-// a network that drops UDP to the relay.
+// The server never answers, as on a network that drops UDP to the relay.
 func blackholeUDP(t *testing.T) string {
 	t.Helper()
 	c, err := net.ListenPacket("udp4", "127.0.0.1:0")
@@ -122,9 +116,8 @@ func blackholeUDP(t *testing.T) string {
 
 func relayPermit(c *protocol.ConnectionClaims) { c.Transport = protocol.TransportRelay }
 
-// Relay only, with a turn: URL over UDP and one over
-// TCP, the host allocates over UDP alone: one allocation, not one per URL,
-// so a relay-only user holds twice the panes under coturn's user-quota.
+// One allocation, not one per URL: a relay-only user would otherwise hold
+// half the panes under coturn's user-quota.
 func TestRelayOnlyAllocatesOverUDPAlone(t *testing.T) {
 	parallel(t)
 	udpURL, udpAllocs := countingTURN(t, false)
@@ -143,9 +136,6 @@ func TestRelayOnlyAllocatesOverUDPAlone(t *testing.T) {
 	}
 }
 
-// Reachability: a host whose UDP to the relay is dropped falls back to the
-// TCP (and TLS) URLs after RelayFallbackAfter and still connects, over the
-// relay; only one offer leaves, the fallback's.
 func TestRelayOnlyFallsBackToTCPWhenUDPIsBlocked(t *testing.T) {
 	parallel(t)
 	tcpURL, tcpAllocs := countingTURN(t, true)
@@ -197,8 +187,6 @@ func TestRelayOnlyFallsBackToTCPWhenUDPIsBlocked(t *testing.T) {
 	}
 }
 
-// Auto keeps every URL at once: tiers are for relay only (the host of an
-// auto connection gets STUN only from the control plane anyway).
 func TestAutoGathersOnEveryURL(t *testing.T) {
 	parallel(t)
 	udpURL, _ := countingTURN(t, false)
@@ -222,11 +210,6 @@ func TestAutoGathersOnEveryURL(t *testing.T) {
 	}
 }
 
-// the wait for a relay
-// candidate over UDP never holds the engine's control channel. With UDP to
-// the relay dropped and several relay-only requests waiting out their 2 s,
-// a revoke still closes its connection at once, and another connection's
-// offer still leaves at once.
 func TestRelayTierWaitDoesNotHoldTheControlChannel(t *testing.T) {
 	parallel(t)
 	tcpURL, _ := countingTURN(t, true)
@@ -251,9 +234,6 @@ func TestRelayTierWaitDoesNotHoldTheControlChannel(t *testing.T) {
 	}
 }
 
-// A revoke while the host waits for a relay candidate over UDP
-// ends the connection there: no TCP or TLS allocation is made and no offer
-// leaves for the ended lease.
 func TestRelayTierWaitEndsWithTheLease(t *testing.T) {
 	parallel(t)
 	tcpURL, tcpAllocs := countingTURN(t, true)
@@ -276,8 +256,6 @@ func TestRelayTierWaitEndsWithTheLease(t *testing.T) {
 	}
 }
 
-// delayUDP is a UDP forwarder to target that holds every packet, each way,
-// for delay: a relay whose UDP answers come late.
 func delayUDP(t *testing.T, target string, delay time.Duration) string {
 	t.Helper()
 	front, err := net.ListenPacket("udp4", "127.0.0.1:0")
@@ -333,8 +311,6 @@ func delayUDP(t *testing.T, target string, delay time.Duration) string {
 	return front.LocalAddr().String()
 }
 
-// countingUDPTURN is countingTURN over UDP, also counting the allocations
-// that ended.
 func countingUDPTURN(t *testing.T) (addr string, allocs, ended *atomic.Int32) {
 	t.Helper()
 	allocs, ended = new(atomic.Int32), new(atomic.Int32)
@@ -357,12 +333,6 @@ func countingUDPTURN(t *testing.T) (addr string, allocs, ended *atomic.Int32) {
 	return udp.LocalAddr().String(), allocs, ended
 }
 
-// Late allocations: the relay answers over UDP only after the
-// wait, so the host falls back to TCP; the UDP allocation granted late on
-// the PeerConnection given up on is released (Refresh with lifetime 0), not
-// left to hold the user's quota until its lifetime ends. Both cases are
-// measured: the retired PeerConnection kept open for its grace, and closed
-// at once.
 func TestRelayTierLateUDPAllocationIsReleased(t *testing.T) {
 	parallel(t)
 	for _, c := range []struct {
@@ -395,10 +365,6 @@ func TestRelayTierLateUDPAllocationIsReleased(t *testing.T) {
 	}
 }
 
-// A restart chooses its tier again. Started over UDP,
-// the connection restarts after its network dropped UDP to the relay (no
-// answer to the STUN Binding over UDP); the restart gathers over TCP within
-// the one restart (one offer) and is established again, relayed.
 func TestRestartChoosesTheTierAgain(t *testing.T) {
 	parallel(t)
 	udpURL, _ := countingTURN(t, false)
@@ -444,10 +410,8 @@ func TestTurnHostPort(t *testing.T) {
 	}
 }
 
-// The answer is read on the control loop while the offer is
-// sent from the connection's goroutine. An answer that comes back between
-// the offer's write and that goroutine running again is taken, at the
-// start and at a restart; an answer with no offer begun is still refused.
+// The answer is read on the control loop while the offer is sent from the
+// connection's goroutine, so it can arrive before that goroutine runs again.
 func TestAnswerRightAfterTheOfferIsTaken(t *testing.T) {
 	parallel(t)
 	var h *harness
@@ -477,7 +441,6 @@ func TestAnswerRightAfterTheOfferIsTaken(t *testing.T) {
 	}
 }
 
-// anyEnded reports whether the engine reported any connection's end.
 func (h *harness) anyEnded() bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()

@@ -40,7 +40,6 @@ func (c *clock) now() time.Time { return c.t }
 
 func (c *clock) add(d time.Duration) { c.t = c.t.Add(d) }
 
-// net is the i-th distinct /24.
 func net(i int) string { return fmt.Sprintf("10.%d.%d.0/24", i/256, i%256) }
 
 func grants(ids ...string) reports.GrantCheck {
@@ -84,7 +83,6 @@ func stored(t *testing.T, db *store.DB) int {
 	return len(rs)
 }
 
-// logs captures slog's default output for the test.
 func logs(t *testing.T) *bytes.Buffer {
 	t.Helper()
 	var b bytes.Buffer
@@ -94,9 +92,7 @@ func logs(t *testing.T) *bytes.Buffer {
 	return &b
 }
 
-// A report within the limits is stored with an rpt ID (letters and
-// digits only: rpt and a ULID) and audited
-// (report.received, the reporter as actor), its text as given.
+// rpt IDs are letters and digits only: rpt and a ULID.
 func TestSubmitStores(t *testing.T) {
 	ctx := context.Background()
 	in, db, _ := setup(t, grants("shr_1"))
@@ -114,7 +110,6 @@ func TestSubmitStores(t *testing.T) {
 	if len(evs) != 1 || evs[0].ActorID != "u_A" || evs[0].Reason != "spam" {
 		t.Fatalf("audit %+v", evs)
 	}
-	// Each sharing category is one a report takes.
 	for i, r := range []string{"impersonation", "harassment", "spam"} {
 		if _, err := in.Submit(ctx, reports.Submission{Network: net(i), SubjectUserID: "u_C", Reason: r}); err != nil {
 			t.Fatalf("%s: %v", r, err)
@@ -136,8 +131,6 @@ func TestSubmitStores(t *testing.T) {
 	}
 }
 
-// one reporting user files at most PerReporter reports an hour,
-// whatever networks they come from; the next hour they may again.
 func TestReporterLimit(t *testing.T) {
 	ctx := context.Background()
 	in, db, c := setup(t, anyGrant)
@@ -160,8 +153,6 @@ func TestReporterLimit(t *testing.T) {
 	}
 }
 
-// one source network files at most PerNetwork reports an hour,
-// anonymous or signed in; another network is not charged.
 func TestNetworkLimit(t *testing.T) {
 	ctx := context.Background()
 	in, db, _ := setup(t, anyGrant)
@@ -187,8 +178,6 @@ func TestNetworkLimit(t *testing.T) {
 	}
 }
 
-// one user, and one grant, are named by at most PerSubject reports
-// a day, from however many reporters and networks.
 func TestSubjectLimit(t *testing.T) {
 	ctx := context.Background()
 	in, db, c := setup(t, anyGrant)
@@ -212,7 +201,6 @@ func TestSubjectLimit(t *testing.T) {
 	if n := stored(t, db); n != 2*reports.PerSubject {
 		t.Fatalf("%d stored", n)
 	}
-	// A refusal on one subject charged the other nothing.
 	if _, err := in.Submit(ctx, reports.Submission{Network: net(503), SubjectUserID: "u_C", Reason: "spam"}); err != nil {
 		t.Fatalf("u_C: %v", err)
 	}
@@ -222,8 +210,6 @@ func TestSubjectLimit(t *testing.T) {
 	}
 }
 
-// the deployment stores at most DailyCap reports a day; the cap's
-// alert is written once, however many are refused.
 func TestDailyCap(t *testing.T) {
 	ctx := context.Background()
 	in, db, _ := setup(t, anyGrant)
@@ -248,11 +234,8 @@ func TestDailyCap(t *testing.T) {
 	}
 }
 
-// no limit that other reporters can fill refuses a csam report:
-// not the shared daily cap, not a subject's limit, and not the csam
-// ceiling, past which a csam report is still stored, its text cut to
-// CSAMOverflowText bytes. Only its own network's and its own reporter's
-// daily csam limits refuse one, so five networks flooding all day file 15.
+// Only its own network's and reporter's csam limits refuse a csam report, so five
+// networks flooding all day file 15; past the ceiling it is still stored, cut.
 func TestCSAMNeverRefusedByAGlobalCap(t *testing.T) {
 	ctx := context.Background()
 	in, db, _ := setup(t, anyGrant)
@@ -269,7 +252,6 @@ func TestCSAMNeverRefusedByAGlobalCap(t *testing.T) {
 	if _, err := in.Submit(ctx, reports.Submission{Network: net(2000), SubjectGrantID: "shr_new", Reason: "spam"}); !errors.Is(err, reports.ErrLimited) {
 		t.Fatalf("the cap is not full: %v", err)
 	}
-	// Five networks, flooding: three each a day, and no more.
 	flood := 0
 	for n := 0; n < 5; n++ {
 		for i := 0; i < 20; i++ {
@@ -284,7 +266,6 @@ func TestCSAMNeverRefusedByAGlobalCap(t *testing.T) {
 	if flood != 5*reports.CSAMPerNetwork {
 		t.Fatalf("five networks filed %d csam reports", flood)
 	}
-	// One reporter, from new networks each time: three a day.
 	for i := 0; i < reports.CSAMPerReporter+1; i++ {
 		_, err := in.Submit(ctx, reports.Submission{ReporterUserID: "u_A", Network: net(2200 + i), SubjectUserID: "u_B",
 			Reason: store.ReasonCSAM})
@@ -295,7 +276,6 @@ func TestCSAMNeverRefusedByAGlobalCap(t *testing.T) {
 			t.Fatalf("a reporter's fourth csam report today: %v", err)
 		}
 	}
-	// Up to the ceiling, whole; past it, still stored, cut.
 	long := strings.Repeat("é", 400) // 800 bytes
 	for i := flood + reports.CSAMPerReporter; i < reports.CSAMCeiling; i++ {
 		if _, err := in.Submit(ctx, reports.Submission{Network: net(3000 + i), SubjectGrantID: "shr_victim",
@@ -324,11 +304,8 @@ func TestCSAMNeverRefusedByAGlobalCap(t *testing.T) {
 	}
 }
 
-// the network limiter holds at most MaxNetworks networks, and never
-// evicts a live one to make room: a network at its limit stays at it however
-// many others report. While the table is full, anonymous reports from new
-// networks share NetworkOverflow an hour (reporting degrades, it does not
-// stop), and a signed-in reporter's are held by its own limit.
+// The limiter never evicts a live network; while full, anonymous reports from new
+// networks share NetworkOverflow an hour.
 func TestNetworkTableBounded(t *testing.T) {
 	ctx := context.Background()
 	in, db, c := setup(t, func(_ context.Context, id, _ string, _ []byte) (bool, error) { return strings.HasPrefix(id, "shr_ok"), nil })
@@ -372,10 +349,6 @@ func TestNetworkTableBounded(t *testing.T) {
 	}
 }
 
-// every refusal names the abuse contact, so a
-// reporter turned away by a limit learns where to write instead: a report
-// that is not one, a grant that does not exist, a limit. errors.Is still
-// sees the reason. With no contact configured, the refusal says so.
 func TestRefusalsNameTheAbuseContact(t *testing.T) {
 	ctx := context.Background()
 	in, _, _ := setup(t, grants("shr_1"))
@@ -412,9 +385,7 @@ func TestRefusalsNameTheAbuseContact(t *testing.T) {
 	}
 }
 
-// a report naming a grant is stored only if the grant exists; with
-// no way to know (GrantExists nil) none is. A lookup's error passes
-// through. A refused report stores nothing.
+// With no way to know (GrantExists nil) no grant report is stored.
 func TestGrantMustExist(t *testing.T) {
 	ctx := context.Background()
 	in, db, _ := setup(t, grants("shr_real"))
@@ -441,10 +412,8 @@ func TestGrantMustExist(t *testing.T) {
 	}
 }
 
-// the grant check is asked about the reporter and the link they
-// presented, and a grant the reporter is not a party to is refused as one
-// that does not exist. The link reaches the check only: the stored report
-// does not hold it.
+// A grant the reporter is not a party to is refused as nonexistent; the link
+// reaches the check only, never the stored report.
 func TestGrantCheckNamesReporter(t *testing.T) {
 	ctx := context.Background()
 	var asked []string
@@ -483,9 +452,6 @@ func TestGrantCheckNamesReporter(t *testing.T) {
 	}
 }
 
-// the intake holds no address: a network that is not a masked
-// IPv4 /24 or IPv6 /48 is refused, and every key its limiters hold is a
-// user, a /24 or /48, a subject or the cap's.
 func TestNoFullAddress(t *testing.T) {
 	ctx := context.Background()
 	in, _, _ := setup(t, anyGrant)
@@ -515,10 +481,6 @@ func TestNoFullAddress(t *testing.T) {
 	}
 }
 
-// Alerts are coalesced: the first report writes a line at once, later ones
-// within AlertEvery only count, and the next line (from a report or Flush,
-// whichever comes first once AlertEvery has passed) carries the count
-// since the last. Nothing stored, nothing written.
 func TestAlertsCoalesce(t *testing.T) {
 	ctx := context.Background()
 	in, _, c := setup(t, anyGrant)

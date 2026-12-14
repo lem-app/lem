@@ -25,9 +25,6 @@ import (
 	"testing"
 )
 
-// DarwinHost against the live kernel (the macOS job): getfsstat's mounts
-// through the one mountinfo parser, and kern.procargs2.
-
 func TestDarwinHostMounts(t *testing.T) {
 	mi, err := DarwinHost{}.Mountinfo()
 	if err != nil {
@@ -54,8 +51,7 @@ func TestDarwinHostExe(t *testing.T) {
 	if err != nil || got != want {
 		t.Fatalf("Exe(self) = %q %v, want %q", got, err, want)
 	}
-	// A process started through a symlink: procargs2 names the link, and
-	// Exe resolves it, as /proc/<pid>/exe does.
+	// procargs2 names the link; Exe resolves it, as /proc/<pid>/exe does.
 	dir := t.TempDir()
 	link := filepath.Join(dir, "sleep-link")
 	if err := os.Symlink("/bin/sleep", link); err != nil {
@@ -76,9 +72,7 @@ func TestDarwinHostExe(t *testing.T) {
 	t.Logf("procargs2: self %s; a child via a symlink resolved to /bin/sleep; PID 1 refused", got)
 }
 
-// Ancestry, live: this process's parent first, and
-// Detached true only for a process that called setsid and has no pipe on
-// fds 0-2 (children of this test binary, in three shapes).
+// Detached is true only for a process that called setsid and has no pipe on fds 0-2.
 func TestDarwinHostAncestry(t *testing.T) {
 	if res := os.Getenv("LEM_TEST_ANCESTRY_CHILD"); res != "" {
 		pids, err := DarwinHost{}.Ancestors()

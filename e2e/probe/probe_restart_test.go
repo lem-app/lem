@@ -29,14 +29,6 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// The ICE restart against the real control plane and engine:
-// the page's signaling socket closes and a new one takes the connection
-// back, with the same shell, its streams and its certificate; and only
-// the same user's same sign-in session can take it.
-
-// restartable is a fresh sign-in of alice (so that a test may sign it
-// out), her terminal on machine b, a connection to it and the terminal
-// open, with a variable set in the shell.
 func restartable(t *testing.T, transport string) (*Browser, *Signal, *Conn, *Terminal, string) {
 	t.Helper()
 	b := NewBrowser(t, top)
@@ -70,16 +62,11 @@ func restartable(t *testing.T, transport string) (*Browser, *Signal, *Conn, *Ter
 	return b, sig, c, term, mark
 }
 
-// orphan closes sig, as a network change does, and gives the control
-// plane a moment to see it.
 func orphan(sig *Signal) {
 	sig.Close()
 	time.Sleep(500 * time.Millisecond)
 }
 
-// The page's socket closes; a new one takes the connection back. The
-// stream opened before the restart carries on, on the same shell; the
-// path keeps its transport.
 func TestICERestartKeepsTheTerminal(t *testing.T) {
 	setup(t)
 	for _, transport := range []string{"auto", "relay"} {
@@ -104,9 +91,6 @@ func TestICERestartKeepsTheTerminal(t *testing.T) {
 	}
 }
 
-// another user, and another sign-in session of the same user,
-// get the uniform refusal for a connection whose page's socket closed;
-// the connection's own session then takes it back.
 func TestICERestartOnlyForTheSameSession(t *testing.T) {
 	setup(t)
 	b, sig, c, term, mark := restartable(t, "auto")
@@ -132,8 +116,6 @@ func TestICERestartOnlyForTheSameSession(t *testing.T) {
 	}
 }
 
-// a connection whose page's socket closed still ends when its
-// session signs out; no restart outlives the authority it came from.
 func TestICERestartOrphanEndsAtSignOut(t *testing.T) {
 	setup(t)
 	b, sig, c, _, _ := restartable(t, "auto")
@@ -148,12 +130,8 @@ func TestICERestartOrphanEndsAtSignOut(t *testing.T) {
 	}
 }
 
-// The network changes under the page: the path of its old signaling
-// socket dies with no close frame and no FIN (Cut: from then on nothing
-// crosses either way), so the control plane still sees the socket open.
-// The page's new socket asks for the restart; the control plane pings the
-// old one, hears nothing within its 2 s, closes it and takes the restart;
-// the terminal carries on.
+// Cut: the old socket's path dies with no close frame or FIN, so the control
+// plane still sees it open and must ping it (2 s) before taking the restart.
 func TestICERestartTakesOverAHalfOpenSocket(t *testing.T) {
 	setup(t)
 	b, sig, c, term, mark := restartable(t, "auto")
@@ -175,9 +153,6 @@ func TestICERestartTakesOverAHalfOpenSocket(t *testing.T) {
 	}
 }
 
-// a second live socket of the same sign-in session (a duplicated
-// tab, say) asking for a connection whose page still answers is refused
-// uniformly, and the page keeps its connection and its socket.
 func TestICERestartLeavesALivePageAlone(t *testing.T) {
 	setup(t)
 	b, sig, c, term, mark := restartable(t, "auto")
@@ -198,8 +173,7 @@ func TestICERestartLeavesALivePageAlone(t *testing.T) {
 	}
 }
 
-// a peer that never answers the restart's session.ping gets
-// no connection.established: ICE alone never reports a restart done.
+// ICE alone must never report a restart done.
 func TestICERestartNeedsThePong(t *testing.T) {
 	setup(t)
 	b, sig, c, _, _ := restartable(t, "auto")
@@ -209,8 +183,6 @@ func TestICERestartNeedsThePong(t *testing.T) {
 	}
 }
 
-// a restart's answer carrying another certificate's
-// fingerprint ends the connection on the host.
 func TestICERestartAnswerMustCarryTheCertificate(t *testing.T) {
 	setup(t)
 	b, sig, c, _, _ := restartable(t, "auto")
@@ -232,8 +204,6 @@ func TestICERestartAnswerMustCarryTheCertificate(t *testing.T) {
 
 var fpLine = regexp.MustCompile(`a=fingerprint:sha-256 [0-9A-Fa-f:]+`)
 
-// a guest's connection whose socket is gone ends when the
-// owner revokes the share, and no restart takes it back.
 func TestICERestartOrphanEndsWithItsShare(t *testing.T) {
 	setup(t)
 	owner := NewBrowser(t, top)

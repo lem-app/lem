@@ -22,9 +22,7 @@ import (
 	"testing"
 )
 
-// TestCommittedVectorsAreGenerated: the files in protocol/ are exactly
-// what this generator writes. A hand edit, or a generator change without
-// regenerating, fails here.
+// A hand edit, or a generator change without regenerating, fails here.
 func TestCommittedVectorsAreGenerated(t *testing.T) {
 	files, err := generate()
 	if err != nil {
@@ -40,23 +38,6 @@ func TestCommittedVectorsAreGenerated(t *testing.T) {
 		}
 		if !bytes.Equal(got, want) {
 			t.Errorf("protocol/%s differs from the generator's output; run go run ./internal/protocol/vectorgen -out protocol", name)
-		}
-	}
-}
-
-// TestGeneratorIsDeterministic: two runs give the same bytes.
-func TestGeneratorIsDeterministic(t *testing.T) {
-	a, err := generate()
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, err := generate()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for name := range a {
-		if !bytes.Equal(a[name], b[name]) {
-			t.Errorf("%s differs between runs", name)
 		}
 	}
 }

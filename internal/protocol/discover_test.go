@@ -51,8 +51,6 @@ func b64d(t *testing.T, s string) []byte {
 	return b
 }
 
-// The shared vectors: SealDiscoveryWith reproduces each case's bytes,
-// OpenDiscovery opens it, and every reject fails to open.
 func TestDiscoverVectors(t *testing.T) {
 	var v discoverVectors
 	readVectorFile(t, "app-discover-v1-vectors.json", &v)
@@ -91,8 +89,6 @@ func TestDiscoverVectors(t *testing.T) {
 	}
 }
 
-// A reply_key that is not an uncompressed P-256 point is refused: a
-// compressed point, the wrong length, an off-curve point.
 func TestCheckReplyKey(t *testing.T) {
 	k, _ := ecdh.P256().GenerateKey(rand.Reader)
 	good := k.PublicKey().Bytes()
@@ -106,7 +102,6 @@ func TestCheckReplyKey(t *testing.T) {
 			t.Errorf("%s reply_key accepted", name)
 		}
 	}
-	// Each seal uses a fresh ephemeral key: two seals of the same bytes differ.
 	a, _ := SealDiscovery(good, "k", []byte("x"))
 	b, _ := SealDiscovery(good, "k", []byte("x"))
 	if bytes.Equal(a, b) {
@@ -114,7 +109,6 @@ func TestCheckReplyKey(t *testing.T) {
 	}
 }
 
-// discoverPermit signs an operation permit for act over doc.
 func (g *guestFixture) discoverPermit(t *testing.T, sub string, act Action, doc []byte) []byte {
 	t.Helper()
 	op := OperationClaims{PermitClaims: g.base.PermitClaims, OpKey: "k1"}
@@ -133,9 +127,6 @@ func (g *guestFixture) discoverPermit(t *testing.T, sub string, act Action, doc 
 	return []byte(tok)
 }
 
-// app.discover is the owner's alone, needs its own
-// action (an app.create permit does not admit it), and a session that did
-// not negotiate control version 3 refuses it.
 func TestAppDiscoverAdmission(t *testing.T) {
 	g := newGuestFixture(t)
 	doc := []byte(`{"key":"k1","kind":"app.discover","target":{"kind":"machine","id":"` + g.f.Context.MachineID + `"},"args":{"reply_key":"x"}}`)

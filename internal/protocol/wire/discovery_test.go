@@ -45,10 +45,6 @@ func TestAppDiscoveryRoundTrip(t *testing.T) {
 	}
 }
 
-// The contract refuses what the engine must never send: a title with a
-// control or bidi character, one over 120 bytes, a process name that is
-// not printable ASCII, an address other than the two loopbacks, an
-// unknown member, more than 200 listeners.
 func TestAppDiscoveryContract(t *testing.T) {
 	ok := `{"port":1,"addr":"127.0.0.1","foreign":false}`
 	for name, l := range map[string]string{
@@ -73,8 +69,6 @@ func TestAppDiscoveryContract(t *testing.T) {
 	}
 }
 
-// Over the byte cap, titles are dropped from the last listener back until
-// the answer fits; the listing itself is never cut for them.
 func TestAppDiscoveryDropsTitlesToFit(t *testing.T) {
 	// The worst case: every character escaped in JSON (\"), so 80
 	// characters take 160 bytes, and the longest process names.

@@ -24,12 +24,9 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// a connection in its handshake whose signaling socket closes is
-// forgotten, and its permit revoked on its engine: its answer may be sent
-// already, and the handshake may complete without signaling. Without the
-// revocation the engine would hold a connection, for up to its lease, that
-// no sign-out, disabled user or tab session's end finds, and a guest's
-// would count towards no limit.
+// Its answer may be sent already, and the handshake may complete without
+// signaling: without the revocation the engine would hold a connection no
+// sign-out or limit finds.
 func TestClosedSocketRevokesItsHandshakes(t *testing.T) {
 	parallel(t)
 	for _, tc := range []struct {
@@ -60,7 +57,6 @@ func TestClosedSocketRevokesItsHandshakes(t *testing.T) {
 			if w.h.Core.Hub.HoldsConn(cid) {
 				t.Fatal("the closed socket's handshake is still held")
 			}
-			// The engine's late connection.established changes nothing.
 			w.ctl.Send(&wire.ConnectionEstablished{Envelope: cptest.Env(), CID: cid})
 			time.Sleep(100 * time.Millisecond)
 			if w.h.Core.Hub.HoldsConn(cid) {
@@ -70,8 +66,7 @@ func TestClosedSocketRevokesItsHandshakes(t *testing.T) {
 	}
 }
 
-// An established connection whose socket closes is an orphan, kept for a
-// restart: its permit is not revoked.
+// Kept for a restart.
 func TestClosedSocketKeepsItsEstablishedAsOrphans(t *testing.T) {
 	parallel(t)
 	w := restartSetup(t, noLeaseRounds)

@@ -45,8 +45,7 @@ import (
 const (
 	clientSecret = "seed-oidc-client-secret-0001"
 	turnSecret   = "seed-turn-shared-secret-0001"
-	// testToken stands in for the token WriteToken makes at a start.
-	testToken = "seedAdminAccessToken0123456789abcdefghijkl"
+	testToken    = "seedAdminAccessToken0123456789abcdefghijkl"
 )
 
 type fakeLive struct{ online []string }
@@ -165,9 +164,6 @@ func (e *env) views(t *testing.T) int {
 	return n
 }
 
-// the loopback door, each rule alone: a request
-// that is right in every way but one is refused, before anything is read
-// or audited.
 func TestLoopbackDoorRefusesEachWrongRule(t *testing.T) {
 	e := newEnv(t, nil, "")
 	api := "/admin/api/v1/overview"
@@ -224,8 +220,7 @@ func TestLoopbackDoorRefusesEachWrongRule(t *testing.T) {
 	if n := e.views(t); n != before {
 		t.Errorf("refused requests were audited: %d views, were %d", n, before)
 	}
-	// What a browser sends through the tunnel passes: no Sec-Fetch-Site
-	// (curl), none (typed), the matching Origin; localhost and [::1].
+	// No Sec-Fetch-Site is what curl sends; "none" is a typed URL.
 	for _, hdr := range []http.Header{
 		{"Sec-Fetch-Site": {""}},
 		{"Sec-Fetch-Site": {"none"}},
@@ -238,15 +233,12 @@ func TestLoopbackDoorRefusesEachWrongRule(t *testing.T) {
 			t.Errorf("%v: %d %s", hdr, r.status, r.body)
 		}
 	}
-	// A page needs no Lem-Admin (a navigation cannot send it).
+	// A navigation cannot send Lem-Admin, so pages must not require it.
 	if r := e.do(http.MethodGet, "/admin/users", http.Header{"Lem-Admin": {""}}); r.status != http.StatusOK {
 		t.Errorf("a page: %d", r.status)
 	}
 }
 
-// the door alone, around a handler that would answer anything:
-// each of its rules refuses by itself (the handler's own GET-only routes
-// are tested in TestHandlerIsReadOnly).
 func TestDoorAlone(t *testing.T) {
 	answer := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(299) })
 	open := adminweb.LoopbackDoor(answer, testToken)
@@ -290,8 +282,6 @@ func TestDoorAlone(t *testing.T) {
 			t.Errorf("the door let %s through: %d, want %d", c.name, got, c.want)
 		}
 	}
-	// Without a token (none written) no API request passes, whatever it
-	// sends.
 	for _, v := range []string{"", "1", "x", " "} {
 		r := good(http.MethodGet)
 		r.Header.Set("Lem-Admin", v)
@@ -303,8 +293,6 @@ func TestDoorAlone(t *testing.T) {
 	}
 }
 
-// every admin response, refusals included, forbids framing and
-// other origins' scripts, styles and connections, and is not cached.
 func TestSecurityHeaders(t *testing.T) {
 	ui := t.TempDir()
 	if err := os.WriteFile(filepath.Join(ui, "admin.html"), []byte("<!doctype html><title>admin</title>"), 0o644); err != nil {
@@ -339,7 +327,6 @@ func TestSecurityHeaders(t *testing.T) {
 	}
 }
 
-// crawl requests every endpoint, with every seeded id, as the pages do.
 func (e *env) crawl(t *testing.T) map[string]string {
 	t.Helper()
 	paths := []string{"service", "overview", "overview?window=7d", "overview?window=30d", "users", "users?sort=relay&order=desc",
@@ -376,15 +363,6 @@ func (e *env) crawl(t *testing.T) map[string]string {
 	return out
 }
 
-// no response carries a secret, in any encoding: session, enrollment
-// and continuity hashes, codes, challenges, keys, the PKCE verifier, relay
-// handles, the TURN and client secrets, workspace tabs, resource names. No
-// response carries a person's address. A user's email appears beside that
-// user's id (the Users list, then every list and page that shows a user id),
-// in the field named for it, and in one revealed allowlist row; an invited
-// person's address only in its revealed row. A machine's name appears beside
-// that machine's id, likewise; its names at an event only on the User and
-// Machine pages. Names appear on the User page of their own user only.
 func TestNoSecretsOrPersonalData(t *testing.T) {
 	e := newEnv(t, nil, "")
 	bodies := e.crawl(t)
@@ -400,7 +378,7 @@ func TestNoSecretsOrPersonalData(t *testing.T) {
 	if !strings.Contains(bodies["reports/"+e.seed.Reports[1]+"/text"], "fake login � page") {
 		t.Errorf("the revealed text is not made printable: %s", bodies["reports/"+e.seed.Reports[1]+"/text"])
 	}
-	// And the pages that show them do: the control above is not vacuous.
+	// Shows the control above is not vacuous.
 	for p, want := range map[string][]string{
 		"users/" + e.seed.Users[0]:       {e.seed.Emails[0], e.seed.Aliases[0], e.seed.OldName},
 		"users":                          {e.seed.Emails[0], e.seed.Emails[1], e.seed.Emails[2]},
@@ -421,26 +399,17 @@ func TestNoSecretsOrPersonalData(t *testing.T) {
 	}
 }
 
-// emailBeside is, for each field that may carry a user's email, the field
-// beside it that holds that user's id; nameBeside likewise for a machine's
-// name. Any other place an email or a machine name appears is a leak.
+// Anywhere else an email or machine name appears is a leak.
 var (
 	emailBeside = map[string]string{"email": "id", "owner_email": "owner_user_id", "actor_email": "actor_user_id",
 		"approver_email": "approver_user_id", "user_email": "user_id", "reporter_email": "reporter_user_id",
 		"subject_email": "subject_user_id"}
 	nameBeside = map[string]string{"name": "id", "alias": "id", "machine_name": "machine_id",
 		"replaces_machine_name": "replaces_machine_id"}
-	// named lists the endpoints that show user or machine ids, and so may
-	// carry an email or a machine name beside one. Every other response
-	// (service and system, the overview, a report's revealed text, an
-	// endpoint added later) carries none, however placed; an allowlist
-	// entry's revealed row its own address only.
 	named = map[string]bool{"users": true, "users/{id}": true, "machines": true, "machines/{id}": true,
 		"enrollments": true, "signups": true, "relay": true, "reports": true, "audit": true}
 )
 
-// endpoint is p without its query, an id in place of its second part:
-// users/u_1?x=y is users/{id}.
 func endpoint(p string) string {
 	p, _, _ = strings.Cut(p, "?")
 	if a, _, ok := strings.Cut(p, "/"); ok && strings.Count(p, "/") == 1 {
@@ -449,19 +418,11 @@ func endpoint(p string) string {
 	return p
 }
 
-// placed lists each seeded email and machine name in body that is not where
-// it may be: on an endpoint of named, as the whole value of a field of
-// emailBeside (nameBeside) whose neighbour is its own user's (machine's) id
-// now. A machine's names at an event (alias, previous_alias beside
-// machine_id), an old name among them, are allowed on a detail page only;
-// an allowlist entry's own address, never a user's now or an invited
-// person's, in its revealed row only. A body that is not JSON is a leak
-// wherever it carries one.
 func placed(e *env, p, body string) []string {
 	var out []string
 	detail := endpoint(p) == "users/{id}" || endpoint(p) == "machines/{id}"
 	type mark struct {
-		kind, text, id string // id: the user's or machine's whose it is now; "" if none's
+		kind, text, id string
 		beside         map[string]string
 	}
 	var marks []mark
@@ -532,10 +493,6 @@ func placed(e *env, p, body string) []string {
 	return out
 }
 
-// leaks lists what the responses carry that they may not: a secret, an
-// address, an email or a machine name anywhere but beside its own id on a
-// page that shows ids (and an entry's own address in its revealed row), a
-// name outside its own User page, a report's text outside its reveal.
 func leaks(e *env, bodies map[string]string) []string {
 	var out []string
 	secrets := append(append([]string{}, e.seed.Secrets...), clientSecret, turnSecret, testToken)
@@ -568,9 +525,6 @@ func leaks(e *env, bodies map[string]string) []string {
 	return out
 }
 
-// The Users list shows each user's email beside the id, and its email
-// search matches a part of an
-// address, case-insensitively.
 func TestUsersListShowsEmails(t *testing.T) {
 	e := newEnv(t, nil, "")
 	l := e.get(t, "/admin/api/v1/users?limit=100")
@@ -600,14 +554,6 @@ func TestUsersListShowsEmails(t *testing.T) {
 	}
 }
 
-// the narrowed control is not vacuous: with emails and machine
-// names allowed beside their own ids, each planted anywhere else is still
-// caught: in a response that shows no ids (service, the overview, the
-// system page, a revealed row or text), even beside its own id; in another
-// field (a key, a reason, the audit log's names at the event); as part of a
-// value; beside another user's or machine's id; a machine's old name where
-// its name now goes; a bound entry's own address, or an invited person's,
-// in any list; a name in the Users list.
 func TestPersonalDataCheckCatchesAPlant(t *testing.T) {
 	e := newEnv(t, nil, "")
 	bodies := e.crawl(t)
@@ -617,12 +563,9 @@ func TestPersonalDataCheckCatchesAPlant(t *testing.T) {
 	em, al, old := e.seed.Emails, e.seed.Aliases, e.seed.OldName
 	invited := em[len(em)-1]
 	q := func(s string) string { return `"` + s + `"` }
-	// pair is an object's first field preceded by an id and its own email or
-	// name: placed as on a page that shows ids.
 	pair := func(id, key, v string) string { return `{"id":` + q(id) + `,` + q(key) + `:` + q(v) + `,"` }
 	u, m := e.seed.Users, e.seed.Machines
 	for _, plant := range []struct{ path, from, to string }{
-		// Where no email or machine name belongs, even beside its own id.
 		{"overview", `"`, `"` + em[0]},
 		{"overview", `"`, `"` + al[0]},
 		{"system", `"`, `"` + em[1]},
@@ -636,8 +579,6 @@ func TestPersonalDataCheckCatchesAPlant(t *testing.T) {
 		{"relay", `"`, `"` + strings.ToUpper(em[2])},
 		{"reports", `"reason":"phishing"`, `"reason":` + q(em[2])},
 		{"audit", `"reason":"seed"`, `"reason":` + q(al[0])},
-		// The audit log, a list, shows no machine's name at the event; an
-		// old name is never shown as a machine's name now.
 		{"audit", `"alias":""`, `"alias":` + q(al[0])},
 		{"audit?machine=" + e.seed.Machines[0], `"alias":""`, `"alias":` + q(al[0])},
 		{"audit", `"previous_alias":""`, `"previous_alias":` + q(old)},
@@ -646,7 +587,6 @@ func TestPersonalDataCheckCatchesAPlant(t *testing.T) {
 		{"machines/" + e.seed.Machines[0], `"name":` + q(al[0]), `"name":` + q(old)},
 		{"enrollments", `"machine_name":` + q(al[0]), `"machine_name":` + q(old)},
 		{"audit", `"machine_name":` + q(al[0]), `"machine_name":` + q(old)},
-		// Beside another user's or machine's id.
 		{"machines", q(em[0]), q(em[1])},
 		{"machines/" + e.seed.Machines[0], q(em[0]), q(em[2])},
 		{"machines", q(al[0]), q(al[1])},
@@ -658,14 +598,10 @@ func TestPersonalDataCheckCatchesAPlant(t *testing.T) {
 		{"audit", q(em[0]), q(em[1])},
 		{"audit", q(al[0]), q(al[1])},
 		{"users/" + e.seed.Users[0], q(al[0]), q(al[1])},
-		// In the right field, but more than the value.
 		{"machines", q(em[0]), q(em[0] + " " + em[1])},
 		{"relay", q(em[2]), q(strings.ToUpper(em[2]))},
-		// An email where a name goes, a name where an email goes.
 		{"users", q(em[0]), q(al[0])},
 		{"machines", q(al[0]), q(em[0])},
-		// An invited person's address, never a user's, in any list; nor a
-		// bound entry's own address, which is not its user's email now.
 		{"signups", `"user_email":""`, `"user_email":` + q(invited)},
 		{"users", q(em[0]), q(invited)},
 		{"signups", q(em[1]), q(e.seed.OldEntryEmail)},
@@ -684,11 +620,6 @@ func TestPersonalDataCheckCatchesAPlant(t *testing.T) {
 	}
 }
 
-// Wherever a list or page shows a user's or a machine's id, the user's
-// email or the machine's name is beside it. The Machines list's search
-// matches a part of a machine's
-// name or of its owner's email, case-insensitively, and is audited as its
-// own view, without what was searched for.
 func TestEmailsAndNamesBesideIDs(t *testing.T) {
 	e := newEnv(t, nil, "")
 	row := func(items any, key, id string) map[string]any {
@@ -717,8 +648,7 @@ func TestEmailsAndNamesBesideIDs(t *testing.T) {
 		t.Errorf("enrollment row %v", en)
 	}
 	s := e.get(t, "/admin/api/v1/signups")
-	// A bound entry shows its user's email now, not its own address (the
-	// provider's address for the user changed after binding).
+	// The provider's address for the user changed after binding.
 	if r := row(s["entries"], "id", e.seed.Entries[1]); r["user_email"] != e.seed.Emails[1] {
 		t.Errorf("allowlist row %v", r)
 	}
@@ -739,8 +669,6 @@ func TestEmailsAndNamesBesideIDs(t *testing.T) {
 	if ev["actor_email"] != e.seed.Emails[0] || ev["machine_name"] != e.seed.Aliases[0] || ev["alias"] != "" {
 		t.Errorf("audit row %v", ev)
 	}
-	// A rename: the log shows the machine's name now and neither name at
-	// the event; the User and Machine pages show both.
 	for _, p := range []string{"audit?type=machine.renamed", "audit?machine=" + e.seed.Machines[0], "audit?user=" + e.seed.Users[0]} {
 		ev := row(e.get(t, "/admin/api/v1/"+p)["items"], "type", "machine.renamed")
 		if ev["machine_name"] != e.seed.Aliases[0] || ev["alias"] != "" || ev["previous_alias"] != "" {
@@ -754,7 +682,6 @@ func TestEmailsAndNamesBesideIDs(t *testing.T) {
 		}
 	}
 
-	// A machine's name with spaces.
 	if _, err := e.db.SQL().Exec(`UPDATE machines SET alias = 'Studio Mac mini' WHERE id = ?`, e.seed.Machines[1]); err != nil {
 		t.Fatal(err)
 	}
@@ -779,8 +706,6 @@ func TestEmailsAndNamesBesideIDs(t *testing.T) {
 			t.Errorf("machines searched for %q: %v, want %v", q, got, want)
 		}
 	}
-	// the searches are one view, with no subject, and nothing
-	// searched for is in any audit row they wrote.
 	var n int
 	if err := e.db.SQL().QueryRow(`SELECT count(*) FROM audit_events WHERE type = 'admin.viewed' AND reason = 'machine_search'
 		AND actor_user_id IS NULL AND tenant_id IS NULL AND machine_id IS NULL AND enrollment_id IS NULL AND session_sid IS NULL
@@ -815,10 +740,7 @@ func TestEmailsAndNamesBesideIDs(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Sorts, each to an order no other gives: by enrollment Machines[0]
-	// first; Machines[0] renamed to come after Machines[1] by name, and
-	// owned by the user whose email comes last. Users by email: Users[0],
-	// [1], [2]; by creation Users[1] is the oldest.
+	// Each sort is set up to give an order no other sort gives.
 	for _, q := range []string{`UPDATE machines SET alias = 'studio-box' WHERE id = ?1`,
 		`UPDATE machines SET owner_user_id = CASE id WHEN ?1 THEN ?2 ELSE ?3 END`} {
 		if _, err := e.db.SQL().Exec(q, e.seed.Machines[0], e.seed.Users[1], e.seed.Users[0]); err != nil {
@@ -846,7 +768,6 @@ func TestEmailsAndNamesBesideIDs(t *testing.T) {
 		}
 	}
 
-	// A user or machine no longer there: the id alone.
 	if _, err := e.db.SQL().Exec(`INSERT INTO audit_events (at, type, actor_user_id, machine_id, reason)
 		VALUES (?, 'machine.renamed', 'u_gone', 'm_gone', 'seed')`, e.clock.Now().Unix()); err != nil {
 		t.Fatal(err)
@@ -857,10 +778,7 @@ func TestEmailsAndNamesBesideIDs(t *testing.T) {
 	}
 }
 
-// a machine's name is its owner's words and an email the
-// provider's: a name made of markup reaches the pages as JSON text, its
-// angle brackets escaped, never as markup (the pages render it as text:
-// web/dashboard/src/admin/pages/Machines.test.tsx).
+// The pages render it as text: web/dashboard/src/admin/pages/Machines.test.tsx.
 func TestHostileNameIsText(t *testing.T) {
 	e := newEnv(t, nil, "")
 	hostile := `<img src=x onerror=alert(1)>`
@@ -886,10 +804,7 @@ func TestHostileNameIsText(t *testing.T) {
 	}
 }
 
-// a machine's name may predate today's label grammar (audit.go):
-// each page shows it, now and at an event, with every character the
-// display-text rule refuses (a right-to-left override, an isolate, a
-// control, a newline) as U+FFFD, as a report's text is shown.
+// A name may predate today's label grammar (audit.go).
 func TestNamesShownPrintable(t *testing.T) {
 	e := newEnv(t, nil, "")
 	now, then := "invoice\u202Egpj.exe\n", "old\u2066name\u0007"
@@ -928,10 +843,6 @@ func TestNamesShownPrintable(t *testing.T) {
 	}
 }
 
-// every read of account data is audited as admin.viewed, with its
-// subject and without an actor or address; the same view of
-// the same subject once per ViewWindow; the audit log hides these by
-// default, so reading it does not fill it.
 func TestViewsAudited(t *testing.T) {
 	e := newEnv(t, nil, "")
 	e.get(t, "/admin/api/v1/users/"+e.seed.Users[1])
@@ -981,8 +892,6 @@ func TestViewsAudited(t *testing.T) {
 			t.Errorf("%s: %d admin.viewed rows (%v)", c.path, n, err)
 		}
 	}
-	// Each report revealed is its own record, even of the same user's
-	// reports within the window.
 	if _, err := e.db.SQL().Exec(`INSERT INTO reports (id, created_at, subject_user_id, reason, text) VALUES
 		('02SEEDREPORT00000000000000', 1, ?, 'other', 'seed-report-second')`, e.seed.Users[0]); err != nil {
 		t.Fatal(err)
@@ -994,8 +903,6 @@ func TestViewsAudited(t *testing.T) {
 		AND tenant_id = ?`, e.seed.Tenants[0]).Scan(&reveals); err != nil || reveals != 2 {
 		t.Errorf("two reports of one user revealed: %d records (%v), want 2", reveals, err)
 	}
-	// Neither the emails searched for nor those the lists showed are in an
-	// audit row.
 	var leak int
 	_ = e.db.SQL().QueryRow(`SELECT count(*) FROM audit_events WHERE instr(coalesce(reason,'') || coalesce(tenant_id,'') ||
 		coalesce(machine_id,'') || coalesce(enrollment_id,'') || coalesce(allowlist_id,''), '@') > 0`).Scan(&leak)
@@ -1019,7 +926,6 @@ type failingViews struct{}
 
 func (failingViews) RecordView(context.Context, adminweb.View) error { return errors.New("disk full") }
 
-// a view that cannot be recorded is not served.
 func TestUnrecordedViewIsNotServed(t *testing.T) {
 	e := newEnv(t, func(*store.DB) adminweb.ViewRecorder { return failingViews{} }, "")
 	for _, p := range []string{"users/" + e.seed.Users[0], "users", "machines/" + e.seed.Machines[0], "signups/entries/" + e.seed.Entries[0] + "/email", "audit"} {
@@ -1030,14 +936,10 @@ func TestUnrecordedViewIsNotServed(t *testing.T) {
 	}
 }
 
-// an OIDC subject or issuer is the provider's text: one a shell
-// could read as code (a newline, `;`, `$(…)`, a quote, a space) gives no
-// copyable command on any page, and the others' commands quote each
-// argument.
 func TestHostileIdentifiersGiveNoCommand(t *testing.T) {
 	e := newEnv(t, nil, "")
 	hostile := "alice\n$(touch /tmp/pwned); echo 'x'"
-	// The allowlist entry bound to Users[1] first, while it still matches.
+	// The allowlist entry first, while it still matches the user's subject.
 	for _, q := range []string{`UPDATE allowlist SET subject = ? WHERE subject = (SELECT subject FROM users WHERE id = ?)`,
 		`UPDATE users SET subject = ? WHERE id = ?`} {
 		if _, err := e.db.SQL().Exec(q, hostile, e.seed.Users[1]); err != nil {
@@ -1069,8 +971,6 @@ func TestHostileIdentifiersGiveNoCommand(t *testing.T) {
 	}
 }
 
-// the handler serves GET and HEAD only, whatever the door lets
-// through: it is read-only by its routes too.
 func TestHandlerIsReadOnly(t *testing.T) {
 	e := newEnv(t, nil, "")
 	before := e.views(t)
@@ -1092,7 +992,6 @@ func TestHandlerIsReadOnly(t *testing.T) {
 	}
 }
 
-// Every list is bounded and every parameter checked.
 func TestBoundsAndParameters(t *testing.T) {
 	e := newEnv(t, nil, "")
 	u := e.get(t, "/admin/api/v1/users?limit=100000&offset=999999999")
@@ -1115,7 +1014,7 @@ func TestBoundsAndParameters(t *testing.T) {
 			t.Errorf("%s: %d", p, r.status)
 		}
 	}
-	// A machine's name has spaces; 320 bytes is the most a search takes.
+	// 320 bytes is the most a search takes.
 	for _, p := range []string{"machines?search=My%20Mac%20mini", "machines?search=" + strings.Repeat("%C3%A9", 160),
 		"machines?search=" + strings.Repeat("a", 320), "users?email=" + strings.Repeat("a", 320)} {
 		if r := e.do(http.MethodGet, "/admin/api/v1/"+p, nil); r.status != http.StatusOK {
@@ -1174,8 +1073,8 @@ func TestOverviewMachinesAndSignupsPages(t *testing.T) {
 			t.Error("a provider's secret field")
 		}
 	}
-	// Entitlements: Users[0]'s 1 GB override puts their 3 GB over, beside
-	// Users[2]'s 9 GB over the plan's 7 GB.
+	// Users[0]'s 1 GB override puts their 3 GB over, beside Users[2]'s 9 GB
+	// over the plan's 7 GB.
 	for _, a := range att {
 		if a := a.(map[string]any); a["code"] == "users_over_allowance" && a["count"].(float64) != 2 {
 			t.Errorf("over allowance: %v", a)
@@ -1260,9 +1159,6 @@ func TestUI(t *testing.T) {
 	}
 }
 
-// the socket is the listener (no TCP), mode 0660: its owner and
-// group only. A stale socket is replaced; anything else
-// at the path is an error, never removed.
 func TestListenSocketModeAndStaleSocket(t *testing.T) {
 	dir, err := os.MkdirTemp("", "lemadm")
 	if err != nil {
@@ -1297,15 +1193,13 @@ func TestListenSocketModeAndStaleSocket(t *testing.T) {
 		t.Fatalf("over the socket: %v %v", err, resp)
 	}
 	resp.Body.Close()
-	// the view names the operator: the uid of the process at the
-	// socket's other end (here, this test's).
 	var reason string
 	if err := e.db.SQL().QueryRow(`SELECT reason FROM audit_events WHERE type = 'admin.viewed' ORDER BY id DESC LIMIT 1`).
 		Scan(&reason); err != nil || reason != "overview.uid"+strconv.Itoa(os.Getuid()) {
 		t.Errorf("the view's reason %q (%v), want overview.uid%d", reason, err, os.Getuid())
 	}
 	_ = srv.Close()
-	// Stale (the server's Close removed it; plant one as a crash leaves it).
+	// The server's Close removed it; plant one as a crash leaves it.
 	if _, err := os.Lstat(sock); errors.Is(err, fs.ErrNotExist) {
 		ul, err := net.ListenUnix("unix", &net.UnixAddr{Name: sock, Net: "unix"})
 		if err != nil {
@@ -1331,11 +1225,6 @@ func TestListenSocketModeAndStaleSocket(t *testing.T) {
 	}
 }
 
-// The sign-up mode decides what the overview flags: with an allowlist, a
-// refused sign-up and an allowed address never used are someone waiting;
-// with sign-up open, nobody is refused and no entry is waited on, so
-// neither is flagged. The Sign-ups page carries the newest users and the
-// disabled ones in either mode, and the User page the mode.
 func TestSignupModes(t *testing.T) {
 	e := newEnv(t, nil, "")
 	codes := func() map[string]string {

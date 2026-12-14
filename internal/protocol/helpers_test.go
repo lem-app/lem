@@ -26,7 +26,6 @@ import (
 	"time"
 )
 
-// Vector files live at the repository root, two levels up.
 const vectorDir = "../../protocol"
 
 func readVectorFile(t testing.TB, name string, v any) {
@@ -58,8 +57,8 @@ func sortedKeys[V any](m map[string]V) []string {
 	return ks
 }
 
-// fakeClock is a manual monotonic clock. Timers fire only from Advance,
-// never inside AfterFunc, and are called without the clock's lock held.
+// Timers fire only from Advance, never inside AfterFunc, and are called
+// without the clock's lock held.
 type fakeClock struct {
 	mu     sync.Mutex
 	now    time.Duration
@@ -108,7 +107,6 @@ func (c *fakeClock) Advance(d time.Duration) {
 	}
 }
 
-// fakePolicy is the engine's persisted policy state.
 type fakePolicy struct {
 	mu      sync.Mutex
 	max     uint64

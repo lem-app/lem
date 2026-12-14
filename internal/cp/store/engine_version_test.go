@@ -29,8 +29,6 @@ import (
 	"github.com/lem-app/lem/internal/cp/store"
 )
 
-// Migration 10 gives every existing machine an empty engine version and
-// changes nothing else of it; a hello's version is kept across a restart.
 func TestMigration10EngineVersion(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "cp.db")
@@ -38,9 +36,8 @@ func TestMigration10EngineVersion(t *testing.T) {
 	if len(steps) < 10 || steps[9].Version != 10 {
 		t.Fatalf("migration 10 missing: %d steps", len(steps))
 	}
-	// The database at version 9, as a binary before this step left it, with
-	// a machine seen once.
-	old, err := sql.Open("sqlite", "file:"+path) // the driver the store registers
+	// As a binary before this step left it, with a machine seen once.
+	old, err := sql.Open("sqlite", "file:"+path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,8 +62,7 @@ func TestMigration10EngineVersion(t *testing.T) {
 		t.Fatalf("after migration 10: %+v", m)
 	}
 
-	// A hello records the version and the time; the store reopened (the
-	// control plane restarted) still has both, for a machine now offline.
+	// Reopened as after a control plane restart, for a machine now offline.
 	if err := db.RecordHello(ctx, "m_1", "lem-0.1.3", time.Unix(3000, 0)); err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +75,6 @@ func TestMigration10EngineVersion(t *testing.T) {
 	if len(ms) != 1 || ms[0].EngineVersion != "lem-0.1.3" || ms[0].LastSeenAt == nil || ms[0].LastSeenAt.Unix() != 3000 {
 		t.Fatalf("after a restart: %+v", ms)
 	}
-	// A later hello replaces it.
 	if err := db.RecordHello(ctx, "m_1", "lem-0.1.4", time.Unix(4000, 0)); err != nil {
 		t.Fatal(err)
 	}
@@ -88,8 +83,7 @@ func TestMigration10EngineVersion(t *testing.T) {
 	}
 }
 
-// A re-key forgets the old key's engine version: the new key's engine has
-// not said hello yet.
+// The new key's engine has not said hello yet.
 func TestRekeyClearsEngineVersion(t *testing.T) {
 	ctx := context.Background()
 	now := time.Unix(1_800_000_000, 0)

@@ -27,8 +27,6 @@ import (
 	"github.com/lem-app/lem/internal/cp/store"
 )
 
-// Every cookie-authenticated non-GET request needs Origin equal to
-// the dashboard origin; engine endpoints are exempt.
 func TestOriginRule(t *testing.T) {
 	h := cptest.New(t)
 	b := h.NewBrowser()
@@ -64,24 +62,20 @@ func TestOriginRule(t *testing.T) {
 			})
 		}
 	}
-	// The refused logout left the session alive.
 	if st, _, _ := b.Me(); st != http.StatusOK {
 		t.Fatalf("session after refused logouts: %d", st)
 	}
-	// Same-site and cross-site fetches are refused on the API even for GET.
 	for _, site := range []string{"same-site", "cross-site"} {
 		resp := b.DoHeader(http.MethodGet, "/v1/me", nil, http.Header{"Sec-Fetch-Site": {site}})
 		if resp.Status != http.StatusForbidden {
 			t.Errorf("Sec-Fetch-Site %s: %d", site, resp.Status)
 		}
 	}
-	// Engine endpoints carry no Origin and still work.
 	a := h.NewEngine("192.0.2.10")
 	s := a.Start()
 	if resp := a.Exchange(s.DeviceCode); resp.Error() != "authorization_pending" {
 		t.Fatalf("exchange without Origin: %d %s", resp.Status, resp.Body)
 	}
-	// And the right Origin is accepted.
 	if resp := b.Do(http.MethodPost, "/v1/enrollments/lookup", map[string]string{"user_code": s.UserCode}); resp.Status != http.StatusOK {
 		t.Fatalf("lookup with the dashboard Origin: %d %s", resp.Status, resp.Body)
 	}
@@ -103,9 +97,8 @@ func TestOnlyThePublicHost(t *testing.T) {
 	}
 }
 
-// Sign-out revokes the session server-side first: the old
-// cookie is refused even by a client that never processed the response,
-// the listener hears of it, and a repeated logout still succeeds.
+// Server-side first: the old cookie is refused even by a client that never
+// processed the response.
 func TestSignOut(t *testing.T) {
 	var mu sync.Mutex
 	var revoked []string

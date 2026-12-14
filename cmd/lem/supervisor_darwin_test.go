@@ -27,9 +27,6 @@ import (
 	"time"
 )
 
-// The detached re-run, live on the macOS job: a process of
-// its own session with no controlling terminal, TMUX removed, its output in
-// a new 0600 log file that is never a symlink's target.
 func TestDarwinSpawnDetached(t *testing.T) {
 	dir := t.TempDir()
 	log := filepath.Join(dir, "Logs", "lem-uninstall-1.log")
@@ -52,7 +49,6 @@ func TestDarwinSpawnDetached(t *testing.T) {
 	if !strings.Contains(out, "tty=??") {
 		t.Fatalf("the re-run has a controlling terminal:\n%s", out)
 	}
-	// setsid: it leads its own process group (and session).
 	var pgid, pid string
 	for _, f := range strings.Fields(out) {
 		if v, ok := strings.CutPrefix(f, "pgid="); ok {
@@ -69,7 +65,6 @@ func TestDarwinSpawnDetached(t *testing.T) {
 	if err != nil || fi.Mode().Perm() != 0o600 || !fi.Mode().IsRegular() {
 		t.Fatalf("log: %v %v", fi, err)
 	}
-	// Never an existing file, never through a symlink.
 	if err := spawnDetached([]string{"/bin/true"}, log, env); !errors.Is(err, os.ErrExist) {
 		t.Fatalf("an existing log: %v", err)
 	}
@@ -86,16 +81,13 @@ func TestDarwinSpawnDetached(t *testing.T) {
 	if err := spawnDetached([]string{"sh", "-c", "true"}, filepath.Join(dir, "Logs", "x.log"), env); err == nil {
 		t.Fatal("a relative program was run")
 	}
-	// From a test binary, the supervisor never runs anything.
 	if err := (detachedLaunchd{}).RunTransient(context.Background(), "x", []string{"/bin/true"}); !errors.Is(err, errTestBinary) {
 		t.Fatalf("RunTransient in a test binary: %v", err)
 	}
 	t.Logf("detached: %s", strings.ReplaceAll(strings.TrimSpace(out), "\n", "; "))
 }
 
-// TestDarwinBootOutHelper is the launchd job of
-// TestDarwinRevokedJobBootsItselfOut: it records its run and launchd's
-// label for it, then does what lem engine run does when revoked.
+// The launchd job of TestDarwinRevokedJobBootsItselfOut.
 func TestDarwinBootOutHelper(t *testing.T) {
 	runs := os.Getenv("LEM_TEST_BOOTOUT_RUNS")
 	if runs == "" {
@@ -110,10 +102,8 @@ func TestDarwinBootOutHelper(t *testing.T) {
 	os.Exit(exitRevoked)
 }
 
-// Live on the macOS job: a KeepAlive job
-// that exits 3 after bootOutJob runs once and is not respawned, and
-// launchd gives it its label in XPC_SERVICE_NAME (what stopRevokedJob
-// checks). Without the bootout, launchd respawns it every ThrottleInterval.
+// launchd gives the job its label in XPC_SERVICE_NAME, which stopRevokedJob
+// checks. Without the bootout, launchd respawns it every ThrottleInterval.
 func TestDarwinRevokedJobBootsItselfOut(t *testing.T) {
 	if os.Getenv("LEM_TEST_REQUIRE_LIVE") != "1" {
 		t.Skip("live launchd: the macOS job")

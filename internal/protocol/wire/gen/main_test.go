@@ -22,8 +22,6 @@ import (
 	"testing"
 )
 
-// TestCommittedFilesAreGenerated: the wire vectors and the catalogue are
-// exactly this generator's output.
 func TestCommittedFilesAreGenerated(t *testing.T) {
 	files, err := generate()
 	if err != nil {

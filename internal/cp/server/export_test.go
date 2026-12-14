@@ -17,6 +17,5 @@ package server
 
 import "net/http"
 
-// OnLabelRequest calls f with each label host's request as routing hands
-// it on, after the label host's own rules applied.
+// f sees each request after the label host's own rules applied.
 func (c *Core) OnLabelRequest(f func(*http.Request)) { c.labelRequest.Store(&f) }

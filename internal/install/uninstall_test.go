@@ -50,10 +50,6 @@ func plant(t *testing.T, path, content string) {
 }
 
 // Uninstall deletes only the computed set ∩ install.json ∩ ours.
-// Canaries in and around the installer's directories, a modified unit, a
-// foreign ~/.local/bin/lem, and an install.json edited to list
-// ~/.ssh/authorized_keys with its true hash all survive; the state
-// directory is kept.
 func TestUninstallDeletesOnlyWhatItComputes(t *testing.T) {
 	m := installed(t, "0.2.0")
 	h := m.Home
@@ -76,7 +72,7 @@ func TestUninstallDeletesOnlyWhatItComputes(t *testing.T) {
 	edited := m.Read(".config/systemd/user/lem-tmux.service") + "Nice=5\n"
 	plant(t, filepath.Join(h, ".config/systemd/user/lem-tmux.service"), edited)
 	canaries[".config/systemd/user/lem-tmux.service"] = edited
-	// A hostile install.json: it lists authorized_keys (hash matching),
+	// A hostile install.json: it lists authorized_keys with its true hash,
 	// ~/.ssh and HOME as made by the installer, and a file outside HOME.
 	ak := filepath.Join(h, ".ssh/authorized_keys")
 	sum := sha256.Sum256([]byte(canaries[".ssh/authorized_keys"]))
@@ -108,7 +104,6 @@ func TestUninstallDeletesOnlyWhatItComputes(t *testing.T) {
 	if !m.Sys.Contains("disable --now lem-engine.service") || !m.Sys.Contains("disable --now lem-tmux.service") {
 		t.Fatal("the units were not stopped and disabled")
 	}
-	// Directories with canaries stay; nothing was removed recursively.
 	for _, d := range []string{".local/lib/lem/0.2.0", ".config/systemd/user", ".ssh", ".lem/projects"} {
 		if fi, err := os.Stat(filepath.Join(h, d)); err != nil || !fi.IsDir() {
 			t.Errorf("%s: %v", d, err)
@@ -116,8 +111,6 @@ func TestUninstallDeletesOnlyWhatItComputes(t *testing.T) {
 	}
 }
 
-// With nothing planted, everything the installer made goes, and the
-// directories it made (only those) are removed.
 func TestUninstallRemovesItsOwn(t *testing.T) {
 	m := installtest.NewMachine(t)
 	plant(t, filepath.Join(m.Home, ".config/keep.txt"), "the user's ~/.config existed before")
@@ -136,18 +129,14 @@ func TestUninstallRemovesItsOwn(t *testing.T) {
 		return nil
 	})
 	slices.Sort(left)
-	// The state directory (the engine's) and ~/.config with the user's file stay.
 	want := []string{".", ".config", ".config/keep.txt", ".local", ".local/state", ".local/state/lem", ".local/state/lem/enrollment.json", ".local/state/lem/state.json", ".local/state/lem/status.json"}
 	if !slices.Equal(left, want) {
 		t.Fatalf("left %v\nwant %v", left, want)
 	}
 }
 
-// install.sh makes ~/.local, ~/.local/lib and the library before it hands
-// over, and lists them in its staging marker. lem install records
-// exactly those as the installer's, so uninstall removes them once empty;
-// a marker line naming another directory (here an empty ~/.config the user
-// had, which uninstall leaves empty) is ignored and the directory kept.
+// install.sh lists the directories it made in its staging marker; a marker
+// line naming another directory (an empty ~/.config the user had) is ignored.
 func TestUninstallRemovesTheDirectoriesInstallShMade(t *testing.T) {
 	m := installtest.NewMachine(t)
 	if err := os.Mkdir(filepath.Join(m.Home, ".config"), 0o700); err != nil {
@@ -192,8 +181,6 @@ func TestUninstallRemovesTheDirectoriesInstallShMade(t *testing.T) {
 			t.Errorf("%s, made by install.sh, is left after uninstall (%v)", d, err)
 		}
 	}
-	// ~/.local holds the engine's state directory, which is kept; the
-	// user's empty ~/.config is not the installer's.
 	for _, d := range []string{made[0], filepath.Join(m.Home, ".config"), m.Home} {
 		if fi, err := os.Lstat(d); err != nil || !fi.IsDir() {
 			t.Errorf("%s was removed (%v)", d, err)
@@ -201,8 +188,7 @@ func TestUninstallRemovesTheDirectoriesInstallShMade(t *testing.T) {
 	}
 }
 
-// A foreign ~/.local/bin/lem (the Lem editor's, say) survives, and a
-// symlink there into somewhere other than the library does too.
+// A foreign ~/.local/bin/lem (the Lem editor's, say).
 func TestUninstallKeepsAForeignLem(t *testing.T) {
 	for name, mk := range map[string]func(p string) error{
 		"a file":            func(p string) error { return os.WriteFile(p, []byte("#!/bin/sh\n# the Lem editor\n"), 0o755) },
@@ -228,8 +214,6 @@ func TestUninstallKeepsAForeignLem(t *testing.T) {
 	}
 }
 
-// ~/.local/lib/lem replaced by a symlink refuses, and nothing is
-// deleted where it points.
 func TestUninstallRefusesASymlinkedLibrary(t *testing.T) {
 	m := installed(t, "0.1.0")
 	elsewhere := filepath.Join(t.TempDir(), "elsewhere")
@@ -252,8 +236,7 @@ func TestUninstallRefusesASymlinkedLibrary(t *testing.T) {
 	}
 }
 
-// A corrupted install.json can only shrink the set: nothing it would have
-// listed is deleted.
+// A corrupted install.json can only shrink the set.
 func TestUninstallWithACorruptRecordDeletesNothingListed(t *testing.T) {
 	m := installed(t, "0.1.0")
 	plant(t, lib(m, "install.json"), "{this is not json")
@@ -267,8 +250,6 @@ func TestUninstallWithACorruptRecordDeletesNothingListed(t *testing.T) {
 	}
 }
 
-// --purge-state renames the state directory and deletes nothing in it; it
-// needs the confirmations.
 func TestPurgeStateRenames(t *testing.T) {
 	m := installed(t, "0.1.0")
 	plant(t, filepath.Join(m.L.StateDir(), "identity.key"), "key")
@@ -288,7 +269,6 @@ func TestPurgeStateRenames(t *testing.T) {
 	if !strings.Contains(m.Lines(), purged) {
 		t.Fatal("the new path was not printed")
 	}
-	// Interactive: the second question, answered no, keeps it.
 	m2 := installed(t, "0.1.0")
 	m2.Prompt.Tty, m2.Prompt.Answers = true, []bool{true, false}
 	if err := m2.Installer().Uninstall(ctx, install.UninstallOptions{PurgeState: true}); err != nil {
@@ -299,8 +279,6 @@ func TestPurgeStateRenames(t *testing.T) {
 	}
 }
 
-// Linger only with consent; a refusal prints the sudo command;
-// uninstall disables only what this installer enabled.
 func TestLingerConsent(t *testing.T) {
 	m := installtest.NewMachine(t)
 	from := m.Release(spec("0.1.0"))
@@ -329,8 +307,6 @@ func TestLingerConsent(t *testing.T) {
 		t.Fatal("linger disabled without --disable-linger or a yes")
 	}
 
-	// The question's default is yes: Enter on a terminal enables linger;
-	// without a terminal nothing is assumed.
 	m5 := installtest.NewMachine(t)
 	m5.Prompt.Tty = true
 	if err := m5.Installer().Install(ctx, install.InstallOptions{From: m5.Release(spec("0.1.0")), CP: cp}); err != nil {
@@ -367,7 +343,6 @@ func TestLingerConsent(t *testing.T) {
 	if err := m3.Installer().Uninstall(ctx, install.UninstallOptions{Yes: true, DisableLinger: true}); err != nil || m3.Sys.LingerOn {
 		t.Fatalf("--disable-linger: %v", err)
 	}
-	// Linger the user enabled themselves is never touched.
 	m4 := installtest.NewMachine(t)
 	m4.Sys.LingerOn = true
 	if err := m4.Installer().Install(ctx, install.InstallOptions{From: m4.Release(spec("0.1.0")), CP: cp}); err != nil {
@@ -378,9 +353,6 @@ func TestLingerConsent(t *testing.T) {
 	}
 }
 
-// Typed inside a Lem terminal, uninstall and update
-// --restart-terminals ask here, then continue in a transient unit; this
-// process removes nothing.
 func TestInsideLemReRunsInATransientUnit(t *testing.T) {
 	m := installed(t, "0.1.0")
 	m.Host.Cgroup = "0::/user.slice/user-1000.slice/user@1000.service/app.slice/lem-tmux.service\n"
@@ -425,10 +397,6 @@ func caPEM(t *testing.T) []byte {
 	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
 }
 
-// --ca-file is copied to
-// $XDG_CONFIG_HOME/lem/ca.pem (0600); a file that is not PEM is refused
-// before anything changes; a ca.pem the installer did not write is refused,
-// not replaced; uninstall removes only the one it wrote.
 func TestCAFile(t *testing.T) {
 	ca := caPEM(t)
 	file := filepath.Join(t.TempDir(), "ca.pem")
@@ -476,11 +444,8 @@ func TestCAFile(t *testing.T) {
 	}
 }
 
-// A recorded directory inside the library is reached without
-// following symlinks. A hostile install.json naming Lib/x/y/z, with Lib/x a
-// symlink to a directory outside (opening the parent Lib/x/y by path
-// would follow it), removes nothing there, not even an empty
-// directory; nor does a recorded directory outside the computed set.
+// Lib/x is a symlink to a directory outside: opening Lib/x/y by path
+// would follow it.
 func TestUninstallFollowsNoSymlinkToRemoveADirectory(t *testing.T) {
 	m := installed(t, "0.1.0")
 	outside := filepath.Join(m.Home, "elsewhere")

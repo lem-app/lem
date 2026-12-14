@@ -50,9 +50,7 @@ func loadCheckCases(t *testing.T) []checkCase {
 	return f.Cases
 }
 
-// decodeState decodes a case's state as the CP does, inside a
-// workspace.put.request: every case passes the schema, so what refuses it
-// is Check.
+// Every case passes the schema, so what refuses it is Check.
 func decodeState(t *testing.T, c checkCase) wire.WorkspaceState {
 	t.Helper()
 	v, err := wire.Decode(wire.ChanHTTP, "workspace.put.request",
@@ -63,10 +61,8 @@ func decodeState(t *testing.T, c checkCase) wire.WorkspaceState {
 	return v.(*wire.WorkspacePutRequest).State
 }
 
-// Every version-2 rule is a security control: each case of the
-// shared vectors is refused by exactly the rule it names, and the rest
-// accepted. A case breaks one rule, so a rule's check removed makes its
-// cases pass or be refused by another rule's number: either fails here.
+// A case breaks one rule, so a removed rule check makes its cases pass or be
+// refused by another rule's number: either fails here.
 func TestCheckVersion2Rules(t *testing.T) {
 	refused := map[int]int{}
 	for _, c := range loadCheckCases(t) {
@@ -95,9 +91,6 @@ func TestCheckVersion2Rules(t *testing.T) {
 	}
 }
 
-// Check passes a document unchanged: it reads the state and keeps nothing.
-// The accepted cases decode and encode back to the vector's bytes, so what
-// is stored is what was sent.
 func TestCheckVersion2RoundTrip(t *testing.T) {
 	for _, c := range loadCheckCases(t) {
 		if c.Rule != 0 {
@@ -118,8 +111,6 @@ func TestCheckVersion2RoundTrip(t *testing.T) {
 	}
 }
 
-// A version and its document must agree: a version-2 state without its
-// document, or with v 1, is refused, never checked as the other version.
 func TestCheckVersionMismatch(t *testing.T) {
 	d := &wire.WorkspaceStateV2{Workspaces: []wire.WorkspaceItem{{ID: "ws_main_01"}}, Cells: []wire.WorkspaceCell{{Weight: WeightTotal}}}
 	for name, st := range map[string]wire.WorkspaceState{
@@ -139,8 +130,7 @@ func TestCheckVersionMismatch(t *testing.T) {
 	}
 }
 
-// MaxBody is the contract's max_bytes for workspace.put.request, which the
-// near-maximal document needs (over 16 KiB).
+// The near-maximal document needs over 16 KiB.
 func TestMaxBodyIsTheContracts(t *testing.T) {
 	ch, _ := wire.Contract().Channel(wire.ChanHTTP)
 	m, ok := ch.Message("workspace.put.request")

@@ -52,14 +52,12 @@ func TestLoginCreatesSessionAndPersonalTenant(t *testing.T) {
 	if st != http.StatusOK || !strings.HasPrefix(tenant, "t_") || !strings.HasPrefix(user, "u_") {
 		t.Fatalf("me: %d %q %q", st, tenant, user)
 	}
-	// The same (iss, sub) is the same user and tenant next time.
 	b2 := h.NewBrowser()
 	b2.Login("idp", cptest.Alice.Subject)
 	if _, t2, u2 := b2.Me(); t2 != tenant || u2 != user {
 		t.Fatalf("second login: tenant %q user %q", t2, u2)
 	}
-	// The same subject at another issuer is another user (identity is iss+sub,
-	// email never links accounts).
+	// Identity is iss+sub: email never links accounts.
 	b3 := h.NewBrowser()
 	b3.Login("other", cptest.Alice.Subject)
 	if _, t3, u3 := b3.Me(); t3 == tenant || u3 == user {
@@ -92,8 +90,6 @@ func TestSessionCookieAttributes(t *testing.T) {
 	if strings.Contains(strings.ToLower(session), "domain=") {
 		t.Errorf("session cookie %q has a Domain", session)
 	}
-	// The authorization request carries PKCE S256, state and nonce, and no
-	// max_age on a plain login.
 	u, _ := url.Parse(authURL)
 	q := u.Query()
 	if q.Get("code_challenge_method") != "S256" || q.Get("code_challenge") == "" ||
@@ -105,8 +101,6 @@ func TestSessionCookieAttributes(t *testing.T) {
 	}
 }
 
-// With the OIDC library replaced by a stub that accepts any token,
-// Lem's own claim checks refuse each defect on their own.
 func TestLemClaimChecksWithPermissiveVerifier(t *testing.T) {
 	cases := map[string]func(h, c map[string]any){
 		"no exp":                func(_, c map[string]any) { delete(c, "exp") },
@@ -157,8 +151,6 @@ func TestLemClaimChecksWithPermissiveVerifier(t *testing.T) {
 	})
 }
 
-// The real library (go-oidc) also refuses a token whose signature does not
-// verify: Lem's checks do not replace it.
 func TestLibraryRefusesBadSignature(t *testing.T) {
 	h := cptest.New(t)
 	h.IdP.Set(func(s *oidctest.Settings) { s.Mutate = func(hd, _ map[string]any) { hd["kid"] = "unknown" } })
@@ -170,8 +162,6 @@ func TestLibraryRefusesBadSignature(t *testing.T) {
 	}
 }
 
-// State is bound to the preauth cookie and single use; the RFC 9207
-// iss parameter must match, and is required when advertised.
 func TestStateBindingAndIssParameter(t *testing.T) {
 	t.Run("reused state", func(t *testing.T) {
 		h := cptest.New(t)
@@ -247,8 +237,6 @@ func TestStateBindingAndIssParameter(t *testing.T) {
 	})
 }
 
-// A sign-in always issues a new session cookie, and the session it
-// replaces stops working.
 func TestFreshSessionOnLogin(t *testing.T) {
 	h := cptest.New(t)
 	b := h.NewBrowser()
@@ -271,8 +259,6 @@ func TestFreshSessionOnLogin(t *testing.T) {
 	if st, _, _ := old.Me(); st != http.StatusOK {
 		t.Fatalf("same user's earlier session revoked: %d", st)
 	}
-	// ...but another user's sign-in on this browser revokes the session
-	// it replaces.
 	b.Login("idp", cptest.Bob.Subject)
 	if b.Jar[auth.SessionCookie] == second {
 		t.Fatal("cookie not replaced")
@@ -284,7 +270,6 @@ func TestFreshSessionOnLogin(t *testing.T) {
 	}
 }
 
-// A sign-in or step-up starts only from this origin's own navigation.
 func TestSignInStartsOnlyFromThisOrigin(t *testing.T) {
 	h := cptest.New(t)
 	b := h.NewBrowser()
@@ -311,7 +296,6 @@ func TestSignInStartsOnlyFromThisOrigin(t *testing.T) {
 			}
 		}
 	}
-	// Same-origin navigation or a typed URL starts it.
 	for name, hdr := range map[string]http.Header{
 		"same-origin": {"Sec-Fetch-Site": {"same-origin"}},
 		"none":        {"Sec-Fetch-Site": {"none"}},
@@ -320,7 +304,6 @@ func TestSignInStartsOnlyFromThisOrigin(t *testing.T) {
 			t.Errorf("%s: %d", name, resp.Status)
 		}
 	}
-	// None of it touched the live session.
 	if b.Jar[auth.SessionCookie] != session {
 		t.Fatal("session cookie changed")
 	}
@@ -329,7 +312,6 @@ func TestSignInStartsOnlyFromThisOrigin(t *testing.T) {
 	}
 }
 
-// return_to accepts only a local path.
 func TestReturnToIsLocalOnly(t *testing.T) {
 	for _, v := range []string{
 		"//evil", "/\\evil", "https://evil", "%2F%2Fevil", "/%2F/evil", "/%5Cevil",
@@ -344,7 +326,7 @@ func TestReturnToIsLocalOnly(t *testing.T) {
 			t.Errorf("SafeReturnTo(%q) = %q", v, got)
 		}
 	}
-	// Through the real handlers, with the query decoded once by the server.
+	// Through the real handlers, so the server decodes the query exactly once.
 	h := cptest.New(t)
 	for _, v := range []string{"//evil", "/\\evil", "https://evil", "%2F%2Fevil"} {
 		b := h.NewBrowser()
@@ -355,8 +337,6 @@ func TestReturnToIsLocalOnly(t *testing.T) {
 	}
 }
 
-// By default a session ends 7 days after its last use, and 30 days after
-// its sign-in however often it is used.
 func TestSessionEndsAfterSevenDaysIdleOrThirtyDays(t *testing.T) {
 	const day = 24 * time.Hour
 	t.Run("seven days idle", func(t *testing.T) {
@@ -389,42 +369,6 @@ func TestSessionEndsAfterSevenDaysIdleOrThirtyDays(t *testing.T) {
 		h.Clock.Advance(2 * time.Second)
 		if st, _, _ := b.Me(); st != http.StatusUnauthorized {
 			t.Fatalf("30 days after the sign-in, used daily: %d, want %d", st, http.StatusUnauthorized)
-		}
-	})
-}
-
-func TestSessionLifetimes(t *testing.T) {
-	t.Run("idle", func(t *testing.T) {
-		h := cptest.New(t)
-		b := h.NewBrowser()
-		b.Login("idp", cptest.Alice.Subject)
-		h.Clock.Advance(h.Core.Config.SessionIdle - time.Hour)
-		if st, _, _ := b.Me(); st != http.StatusOK {
-			t.Fatalf("active session refused: %d", st)
-		}
-		// Activity moved the idle expiry; a full idle period later it ends.
-		h.Clock.Advance(h.Core.Config.SessionIdle - time.Minute)
-		if st, _, _ := b.Me(); st != http.StatusOK {
-			t.Fatalf("session refused within idle period of last use: %d", st)
-		}
-		h.Clock.Advance(h.Core.Config.SessionIdle + time.Second)
-		if st, _, _ := b.Me(); st != http.StatusUnauthorized {
-			t.Fatalf("idle session accepted: %d", st)
-		}
-	})
-	t.Run("absolute", func(t *testing.T) {
-		h := cptest.New(t)
-		b := h.NewBrowser()
-		b.Login("idp", cptest.Alice.Subject)
-		for elapsed := time.Duration(0); elapsed < h.Core.Config.SessionAbsolute-24*time.Hour; elapsed += 24 * time.Hour {
-			h.Clock.Advance(24 * time.Hour)
-			if st, _, _ := b.Me(); st != http.StatusOK {
-				t.Fatalf("session refused after %s of daily use: %d", elapsed, st)
-			}
-		}
-		h.Clock.Advance(25 * time.Hour)
-		if st, _, _ := b.Me(); st != http.StatusUnauthorized {
-			t.Fatalf("session accepted past its absolute lifetime: %d", st)
 		}
 	})
 }

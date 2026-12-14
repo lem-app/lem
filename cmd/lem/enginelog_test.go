@@ -26,8 +26,7 @@ import (
 	"time"
 )
 
-// testLog is an engineLog whose redirect writes a marker into the file it
-// is handed, the way dup2 would make it the engine's stderr.
+// The redirect writes a marker, as dup2 would make the file the engine's stderr.
 func testLog(t *testing.T, max int64) (*engineLog, string, *int) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "engine.log")
@@ -66,7 +65,6 @@ func TestEngineLogPath(t *testing.T) {
 
 func TestEngineLogStartAndRotation(t *testing.T) {
 	l, path, opens := testLog(t, 16)
-	// Start, no file: created 0600 and opened.
 	if err := l.check(true); err != nil {
 		t.Fatal(err)
 	}
@@ -74,18 +72,16 @@ func TestEngineLogStartAndRotation(t *testing.T) {
 	if err != nil || fi.Mode().Perm() != 0o600 || *opens != 1 {
 		t.Fatalf("created: %v %v, %d opens", fi.Mode(), err, *opens)
 	}
-	// Hourly, small: the open file is kept.
 	if err := l.check(false); err != nil || *opens != 1 {
 		t.Fatalf("small file reopened (%d opens): %v", *opens, err)
 	}
-	// Start again, small: appended, not rotated.
 	if err := l.check(true); err != nil || read(t, path) != "opened\nopened\n" {
 		t.Fatalf("restart: %q %v", read(t, path), err)
 	}
 	if _, err := os.Stat(path + ".1"); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("rotated a small file: %v", err)
 	}
-	// Past max (16 bytes, now 21): renamed to .1, a new file opened.
+	// 16 bytes max, now 21.
 	if err := os.WriteFile(path, []byte(strings.Repeat("x", 21)), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +91,6 @@ func TestEngineLogStartAndRotation(t *testing.T) {
 	if read(t, path+".1") != strings.Repeat("x", 21) || read(t, path) != "opened\n" {
 		t.Fatalf("rotation: .1 %q, log %q", read(t, path+".1"), read(t, path))
 	}
-	// Again: the previous .1 is replaced, never accumulated.
 	if err := os.WriteFile(path, []byte(strings.Repeat("y", 30)), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +100,6 @@ func TestEngineLogStartAndRotation(t *testing.T) {
 	if m, _ := filepath.Glob(path + ".*"); len(m) != 1 {
 		t.Fatalf("files: %v", m)
 	}
-	// Removed under the engine: the hourly check opens a new one.
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +107,6 @@ func TestEngineLogStartAndRotation(t *testing.T) {
 	if err := l.check(false); err != nil || *opens != n+1 || read(t, path) != "opened\n" {
 		t.Fatalf("removed file: %d opens, %v", *opens, err)
 	}
-	// A wider mode is narrowed.
 	if err := os.Chmod(path, 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -125,10 +118,8 @@ func TestEngineLogStartAndRotation(t *testing.T) {
 	}
 }
 
-// a log file that is not this user's
-// is refused, and nothing is written to it. A real file of another user
-// needs root to make; here the required owner is moved instead, and the
-// macOS job does it with a real second user (enginelog_darwin_test.go).
+// Another user's real file needs root to make, so the required owner is moved
+// instead; the macOS job uses a real second user (enginelog_darwin_test.go).
 func TestEngineLogRefusesAnotherUsersFile(t *testing.T) {
 	l, path, opens := testLog(t, 1<<20)
 	if err := os.WriteFile(path, []byte("theirs\n"), 0o666); err != nil {
@@ -154,8 +145,6 @@ func TestEngineLogRefusesAnotherUsersFile(t *testing.T) {
 	}
 }
 
-// Nothing at the path is followed or blocked on: a symlink and a FIFO are
-// refused, and neither the symlink's target nor .1 is touched.
 func TestEngineLogRefusesNonRegular(t *testing.T) {
 	l, path, opens := testLog(t, 4)
 	target := filepath.Join(filepath.Dir(path), "elsewhere")
@@ -194,8 +183,6 @@ func TestEngineLogRefusesNonRegular(t *testing.T) {
 	}
 }
 
-// The hourly check reports what fails (here: the file is gone and its
-// directory refuses a new one) and stops with its context.
 func TestEngineLogRunReportsAndStops(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root creates through any mode")

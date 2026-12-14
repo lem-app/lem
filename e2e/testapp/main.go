@@ -14,18 +14,8 @@
 // Public License for more details.
 
 // Command testapp is the web app the end-to-end harness reaches through the
-// engine's proxy: cookie login, a WebSocket echo, an SSE stream, and upload
-// and download endpoints whose bytes come from a seeded generator so either
-// end can check them. It listens on every port given in PORTS (default
-// 8080), and reports the port and Host it was reached on, so a test can tell
-// which target a request really went to.
-//
-// Standard library only: the image builds with no module download.
-//
-// REUSEPORT=1 binds with SO_REUSEPORT, so a second program can listen on
-// the same port beside it (the program pin of a shared app: a
-// co-listener holds the grant). Its arguments are ignored, so a
-// test can start the same program with other arguments.
+// engine's proxy. Standard library only: the image builds with no module download.
+// REUSEPORT=1 sets SO_REUSEPORT so a co-listener can hold a shared app's program pin.
 package main
 
 import (
@@ -86,10 +76,8 @@ func main() {
 // soReusePort is SO_REUSEPORT on Linux, where the harness runs the app.
 const soReusePort = 0xf
 
-// seen is what reached the app: every request's method, path, Origin and
-// whether it carried a cookie, newest last, at most 1000. GET /_seen
-// returns it (and is not itself recorded), so a test can tell whether a
-// refused request reached the upstream and what Origin one arrived with.
+// GET /_seen is not itself recorded, so a test can tell whether a refused request
+// reached the upstream.
 var seen struct {
 	sync.Mutex
 	list []seenRequest
@@ -160,10 +148,7 @@ func newMux(port string) *http.ServeMux {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		fmt.Fprintf(w, "<!doctype html><title>%s</title><h1 id=title>%s</h1><p id=app>lem e2e testapp</p>%s", title, title, body)
 	}
-	// The hostile app's pages (the browser runtime's fakes have the same,
-	// web/tests-runtime/fakehost/testapp.go): redirects, strict CSPs,
-	// frame-busting headers, a CSP-sandboxed document that posts to the
-	// app, and a POST target.
+	// Mirrors web/tests-runtime/fakehost/testapp.go.
 	mux.HandleFunc("/landed", func(w http.ResponseWriter, r *http.Request) { page(w, "Landed", "") })
 	mux.HandleFunc("/redirect-external", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "https://evil.test/landing", http.StatusFound)
@@ -194,21 +179,16 @@ func newMux(port string) *http.ServeMux {
 		writeJSON(w, map[string]string{"method": r.Method})
 	})
 
-	// whoami says which listener and Host a request reached: the proxy
-	// target-resolver test uses it to tell an allowed target from another.
+	// The proxy target-resolver test tells an allowed target from another by this.
 	mux.HandleFunc("/whoami", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]string{"host": r.Host, "port": port, "method": r.Method, "path": r.URL.Path,
 			"cookie": r.Header.Get("Cookie"), "origin": r.Header.Get("Origin")})
 	})
-	// headers is every request header the app received, as sent (names as
-	// the server read them), and the peer's address: what a shared app
-	// learns of its visitors.
+	// Names as the server read them: what a shared app learns of its visitors.
 	mux.HandleFunc("/headers", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{"headers": r.Header, "remote": r.RemoteAddr, "host": r.Host, "port": port, "method": r.Method})
 	})
 
-	// Cookie login: sets an HttpOnly session cookie and a visible one;
-	// GET /me reports the session back.
 	mux.HandleFunc("/login", func(w http.ResponseWriter, r *http.Request) {
 		http.SetCookie(w, &http.Cookie{Name: "session", Value: "e2e-" + port, Path: "/", HttpOnly: true})
 		http.SetCookie(w, &http.Cookie{Name: "pref", Value: "visible", Path: "/"})
@@ -222,7 +202,6 @@ func newMux(port string) *http.ServeMux {
 		writeJSON(w, map[string]any{"auth": false})
 	})
 
-	// SSE: "tick N" every second until the client goes away.
 	mux.HandleFunc("/sse", func(w http.ResponseWriter, r *http.Request) {
 		fl, ok := w.(http.Flusher)
 		if !ok {
@@ -246,8 +225,8 @@ func newMux(port string) *http.ServeMux {
 		}
 	})
 
-	// Upload: hash the body, and compare it byte for byte with the
-	// generator stream for ?seed=, so corruption anywhere is caught.
+	// Byte-for-byte against the generator stream for ?seed=, so corruption anywhere
+	// is caught.
 	mux.HandleFunc("/upload", func(w http.ResponseWriter, r *http.Request) {
 		seed := seedParam(r)
 		h := sha256.New()
@@ -287,7 +266,6 @@ func newMux(port string) *http.ServeMux {
 		})
 	})
 
-	// Download: ?mb= mebibytes of the generator stream for ?seed=.
 	mux.HandleFunc("/download", func(w http.ResponseWriter, r *http.Request) {
 		mb, err := strconv.Atoi(r.URL.Query().Get("mb"))
 		if err != nil || mb <= 0 {
@@ -307,14 +285,12 @@ func newMux(port string) *http.ServeMux {
 		}
 	})
 
-	// A script a hostile page tries to register as its own service worker.
 	mux.HandleFunc("/evil-sw.js", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/javascript")
 		_, _ = io.WriteString(w, "self.addEventListener('fetch', e => e.respondWith(new Response('hijacked')));\n")
 	})
 
-	// WebSocket echo (RFC 6455: text and binary, no extensions). /ws-whoami
-	// first sends the same JSON as /whoami, then echoes.
+	// RFC 6455: text and binary, no extensions.
 	ws := func(w http.ResponseWriter, r *http.Request) {
 		key := r.Header.Get("Sec-WebSocket-Key")
 		if key == "" {
@@ -356,9 +332,8 @@ func seedParam(r *http.Request) uint32 {
 	return uint32(s)
 }
 
-// gen is xorshift32, emitted as little-endian 32-bit words. The browser
-// tests run the same generator (e2e/tests/lib/xorshift.ts); lengths are
-// always multiples of four.
+// Little-endian words; e2e/tests/lib/xorshift.ts runs the same generator, so
+// lengths are multiples of four.
 type gen struct{ x uint32 }
 
 func newGen(seed uint32) *gen { return &gen{x: seed} }
@@ -372,7 +347,6 @@ func (g *gen) fill(b []byte) {
 	}
 }
 
-// echoWS reads client frames and writes them straight back, unmasked.
 func echoWS(rw *bufio.ReadWriter) {
 	for {
 		var hdr [2]byte

@@ -29,11 +29,8 @@ import (
 	"github.com/lem-app/lem/internal/cp/entitlements"
 )
 
-// "Self-hosted means unlimited": a
-// deployment with no plans block limits no sharing or publishing; the relay
-// allowance is still turn.allowance, and a plan name the release does not
-// know changes nothing. With the block, the same row fails closed to the
-// configured free plan, never to unlimited.
+// With a plans block, a plan name the release does not know fails closed to the
+// free plan, never to unlimited.
 func TestNoPlansIsUnlimited(t *testing.T) {
 	ctx := context.Background()
 	db := openDB(t)
@@ -68,8 +65,6 @@ func TestNoPlansIsUnlimited(t *testing.T) {
 	}
 }
 
-// A plans block sets the free plan's limits, each as written; overrides
-// still apply over them; PlanValues and the block's reading agree.
 func TestConfiguredPlan(t *testing.T) {
 	ctx := context.Background()
 	db := openDB(t)
@@ -95,9 +90,6 @@ func TestConfiguredPlan(t *testing.T) {
 	}
 }
 
-// a plans block the release cannot apply stops the start: a key it
-// does not know, a missing key, relay (which stays turn.allowance), a value
-// its key does not take, another plan than free, or no free plan.
 func TestPlansRefused(t *testing.T) {
 	with := func(k, v string) map[string]map[string]string {
 		p := entitlements.FreePlan(0).PlanValues()
@@ -147,8 +139,6 @@ func TestPlansRefused(t *testing.T) {
 	}
 }
 
-// The example configuration's plans block is the free plan's hosted
-// figures, and loads through config.Load as an operator's would.
 func TestExamplePlansAreTheTable(t *testing.T) {
 	raw, err := os.ReadFile("../config/example.json")
 	if err != nil {
@@ -173,11 +163,8 @@ func TestExamplePlansAreTheTable(t *testing.T) {
 	}
 }
 
-// The deploy bundle's two plans blocks (deploy/bin/lem-render, LEM_PLANS
-// free and unlimited) are lem-control's own figures: free the hosted
-// figures, unlimited every limit unlimited with the switches at
-// their safety defaults (as with no block). Each passes CheckConfig, so a
-// deployment rendering either starts.
+// The deploy bundle's plans blocks (deploy/bin/lem-render, LEM_PLANS) must pass
+// CheckConfig, so a deployment rendering either starts.
 func TestBundlePlans(t *testing.T) {
 	raw, err := os.ReadFile("../../../deploy/bin/lem-render")
 	if err != nil {

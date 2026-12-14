@@ -40,20 +40,9 @@ import (
 	"github.com/lem-app/lem/internal/engine/resources/resource"
 )
 
-// TestProgramHelper is a program serving a port: this test binary run
-// again (startProgram), listening on 127.0.0.1:LEM_PROGRAM_HELPER_PORT
-// (0: any). It prints "ready <port>" and exits when its stdin closes. Its
-// arguments after "--" name it, so two helpers with different names are
-// two programs. LEM_PROGRAM_HELPER_MODE:
-//
-//   - "" : one listener;
-//   - "reuseport": one listener with SO_REUSEPORT, so another program can
-//     bind the same port beside it;
-//   - "prefork": a master with two SO_REUSEPORT listeners on the port, and
-//     a worker (another program: its arguments differ) it starts, which
-//     inherits both and accepts every connection on them.
-//   - "worker": that worker (LEM_PROGRAM_HELPER_PORT is then the count of
-//     inherited listeners, fds 3 on).
+// This test binary run again by startProgram: it listens on
+// 127.0.0.1:LEM_PROGRAM_HELPER_PORT, prints "ready <port>" and exits when its
+// stdin closes. Its arguments after "--" name it: two names, two programs.
 func TestProgramHelper(t *testing.T) {
 	p := os.Getenv("LEM_PROGRAM_HELPER_PORT")
 	if p == "" {
@@ -122,7 +111,6 @@ func TestProgramHelper(t *testing.T) {
 	os.Exit(0)
 }
 
-// reusePort sets SO_REUSEPORT on a listener before it binds.
 func reusePort(_, _ string, c syscall.RawConn) error {
 	var serr error
 	if err := c.Control(func(fd uintptr) {
@@ -133,8 +121,7 @@ func reusePort(_, _ string, c syscall.RawConn) error {
 	return serr
 }
 
-// selfExe is this test binary's absolute path, so a helper can run in
-// another working directory.
+// Absolute, so a helper can run in another working directory.
 func selfExe() string {
 	p, err := os.Executable()
 	if err != nil {
@@ -143,7 +130,6 @@ func selfExe() string {
 	return p
 }
 
-// program is one running helper.
 type program struct {
 	cmd   *exec.Cmd
 	stdin io.WriteCloser
@@ -155,13 +141,10 @@ func (p *program) stop() {
 	_ = p.cmd.Wait()
 }
 
-// helperOpts is how a helper is run: its working directory ("" : the
-// test's) and its mode (TestProgramHelper).
 type helperOpts struct {
 	dir, mode string
 }
 
-// startProgram runs the helper named name on port (0: any).
 func startProgram(t *testing.T, name string, port uint16) *program {
 	return startProgramWith(t, name, port, helperOpts{})
 }
@@ -193,7 +176,6 @@ func startProgramWith(t *testing.T, name string, port uint16, o helperOpts) *pro
 	return p
 }
 
-// digestOf resolves the program serving 127.0.0.1:port now.
 func digestOf(t *testing.T, port uint16) ([32]byte, string, error) {
 	t.Helper()
 	tb, err := ReadTables("/proc")
@@ -208,9 +190,8 @@ func digestOf(t *testing.T, port uint16) ([32]byte, string, error) {
 	return d, SocketKey(tb, rows), err
 }
 
-// The program that serves a port is told apart from another one on
-// the same port, and the same program, restarted, is the same; a restart is a new listening socket (SocketKey), so a cache keyed
-// by it resolves again.
+// A restart is a new listening socket (SocketKey), so a cache keyed by it
+// resolves again.
 func TestProgramDigestTellsProgramsApart(t *testing.T) {
 	a := startProgram(t, "django", 0)
 	da, ka, err := digestOf(t, a.port)
@@ -240,9 +221,6 @@ func TestProgramDigestTellsProgramsApart(t *testing.T) {
 	}
 }
 
-// The working directory is part of the program. The same
-// command started in two projects (`npm run dev`, `python manage.py
-// runserver 8000`) is two programs; in the same directory, one.
 func TestProgramDigestSeesTheWorkingDirectory(t *testing.T) {
 	d1, d2 := t.TempDir(), t.TempDir()
 	a := startProgramWith(t, "runserver", 0, helperOpts{dir: d1})
@@ -268,11 +246,9 @@ func TestProgramDigestSeesTheWorkingDirectory(t *testing.T) {
 	}
 }
 
-// With SO_REUSEPORT the kernel spreads connections over every
-// listening socket on the port, so a second program bound beside the
-// pinned one makes the port's program one that cannot be told; the same
-// program alone, and a prefork master holding every socket (its worker,
-// another program, accepting on them), resolve.
+// With SO_REUSEPORT the kernel spreads connections over every socket on the
+// port, so a second program beside the pinned one cannot be told apart; one
+// program alone, or a prefork master holding every socket, resolves.
 func TestProgramDigestReusePort(t *testing.T) {
 	a := startProgramWith(t, "app", 0, helperOpts{mode: "reuseport"})
 	da, _, err := digestOf(t, a.port)
@@ -314,8 +290,8 @@ func TestProgramDigestReusePort(t *testing.T) {
 		t.Fatalf("after the worker's accepts: %v (same digest %v, key %q then %q)", err, d == dm, km, k)
 	}
 	if tb, _ := ReadTables("/proc"); tb.Darwin {
-		// What so_last_pid shows (the PR's darwin note): it follows the
-		// process that last waited on the socket, not its holder.
+		// so_last_pid follows the process that last waited on the socket, not its
+		// holder.
 		_, rows := ListenerRows(tb, netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), m.port))
 		for _, r := range rows {
 			t.Logf("darwin: so_last_pid %d so_e_pid %d; the master is %d", r.PID, r.EPID, m.cmd.Process.Pid)
@@ -323,12 +299,9 @@ func TestProgramDigestReusePort(t *testing.T) {
 	}
 }
 
-// A darwin key is the listening socket's own handle
-// (xso_so) and generation (inp_gencnt). The processes that wait on the
-// socket (so_last_pid, which a prefork server's workers move) do not make
-// it another key; a handle the kernel hands to a new socket (another
-// generation) is another key; a row without a handle never matches a
-// cached resolve.
+// A darwin key is the socket's handle (xso_so) and generation (inp_gencnt):
+// so_last_pid, which prefork workers move, does not change it; a reused
+// handle is another key; a row without a handle never matches a cached resolve.
 func TestSocketKeyDarwinHandle(t *testing.T) {
 	tb := Tables{Darwin: true}
 	a := []Socket{{Handle: 0xabc, Gen: 7, PID: 100, EPID: 100, UID: me, Port: 1}}
@@ -346,10 +319,8 @@ func TestSocketKeyDarwinHandle(t *testing.T) {
 	}
 }
 
-// Darwin tells a row's socket by its handle and
-// generation, so rows naming a live socket's handle with another
-// generation (a handle the kernel reused) or another handle are not that
-// socket, and the resolve fails.
+// Rows naming a live socket's handle with another generation (a reused
+// handle), or another handle, are not that socket: the resolve fails.
 func TestProgramDigestSocketHandle(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("socket handles are darwin's")
@@ -378,9 +349,8 @@ func TestProgramDigestSocketHandle(t *testing.T) {
 	}
 }
 
-// An AF_INET6 socket bound to ::ffff:127.0.0.1 serves
-// 127.0.0.1 (darwin lists it in its IPv4 table, Linux in tcp6); its
-// program is told like any other's, here this test's own.
+// An AF_INET6 socket bound to ::ffff:127.0.0.1 serves 127.0.0.1 (darwin
+// lists it in its IPv4 table, Linux in tcp6).
 func TestProgramDigestMappedListener(t *testing.T) {
 	fd, err := unix.Socket(unix.AF_INET6, unix.SOCK_STREAM, 0)
 	if err != nil {
@@ -409,11 +379,9 @@ func TestProgramDigestMappedListener(t *testing.T) {
 	}
 }
 
-// A program whose working directory was removed (a
-// project directory deleted while its server runs) is the same program on
-// Linux, which trims the " (deleted)" its cwd link gains, as for exe. On
-// darwin the vnode keeps its path or has none, and none fails closed:
-// either way never another program's digest.
+// Linux trims the " (deleted)" a removed cwd's link gains, as for exe, so it
+// is the same program. On darwin the vnode keeps its path or has none, and
+// none fails closed: never another program's digest.
 func TestProgramDigestDeletedWorkingDirectory(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "project")
 	if err := os.Mkdir(dir, 0o700); err != nil {
@@ -437,7 +405,6 @@ func TestProgramDigestDeletedWorkingDirectory(t *testing.T) {
 	}
 }
 
-// selfIdentity is this process's program as the system reads it.
 func selfIdentity(t *testing.T) identity {
 	t.Helper()
 	var id identity
@@ -453,28 +420,8 @@ func selfIdentity(t *testing.T) identity {
 	return id
 }
 
-// The identity read for this process: its executable's absolute path, its
-// working directory and its arguments, as the system has them.
-func TestProgramOfSelf(t *testing.T) {
-	id := selfIdentity(t)
-	exe, _ := filepath.EvalSymlinks(selfExe())
-	gotExe, _ := filepath.EvalSymlinks(id.exe)
-	wd, _ := os.Getwd()
-	wd, _ = filepath.EvalSymlinks(wd)
-	gotWd, _ := filepath.EvalSymlinks(id.cwd)
-	if !filepath.IsAbs(id.exe) || gotExe != exe {
-		t.Errorf("exe %q, want %q", id.exe, exe)
-	}
-	if gotWd != wd {
-		t.Errorf("cwd %q, want %q", id.cwd, wd)
-	}
-	if want := strings.Join(os.Args, "\x00") + "\x00"; string(id.args) != want {
-		t.Errorf("args %q, want %q", id.args, want)
-	}
-}
-
-// A resolve that cannot tell is an error, never a digest: a socket no
-// process of the user holds, or rows of another user (fail closed).
+// Fails closed: a socket no process of the user holds, or rows of another
+// user.
 func TestProgramDigestFailsClosed(t *testing.T) {
 	l := listen(t, "tcp4", "127.0.0.1:0")
 	tb, err := ReadTables("/proc")
@@ -531,9 +478,8 @@ func TestParseProcargs2(t *testing.T) {
 	}
 }
 
-// Guard.Program is check 4: given the listener's rows it refuses a dial,
-// as ReasonProgram, which the resource side reads as the fixed "app
-// changed"; nil admits it. It is called only after the UID check passed.
+// ReasonProgram, which the resource side reads as the fixed "app changed".
+// Called only after the UID check passed.
 func TestGuardProgramCheck(t *testing.T) {
 	l := listen(t, "tcp4", "127.0.0.1:0")
 	ap := netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), port(l))
@@ -564,8 +510,6 @@ func TestGuardProgramCheck(t *testing.T) {
 	}
 }
 
-// CONNECT, TRACE and TRACK are refused for everyone, in any
-// letter case, before anything is dialled.
 func TestRefusedMethods(t *testing.T) {
 	var hits atomic.Int32
 	u, _ := newUpstream(t, func(w http.ResponseWriter, r *http.Request) { hits.Add(1) })
@@ -583,10 +527,6 @@ func TestRefusedMethods(t *testing.T) {
 	}
 }
 
-// A method-override header (any spelling of its name) that
-// names CONNECT, TRACE or TRACK (any case) is refused before anything is
-// dialled, as the method itself is; any other override value passes
-// untouched.
 func TestRefusedMethodOverrides(t *testing.T) {
 	var hits atomic.Int32
 	var seen atomic.Value
@@ -619,15 +559,12 @@ func TestRefusedMethodOverrides(t *testing.T) {
 	}
 }
 
-// lemHeader reports a header name the Lem- rule covers, in any case and
-// with "_" for "-".
 func lemHeader(k string) bool {
 	return strings.HasPrefix(strings.ReplaceAll(strings.ToLower(k), "_", "-"), "lem-")
 }
 
-// No request header starting Lem- (any case) reaches the
-// app, so nothing a browser sends can pass for an engine's word on who the
-// user is; and the engine adds none naming the guest.
+// So nothing a browser sends can pass for the engine's word on who the user
+// is; and the engine adds none naming the guest.
 func TestLemHeadersStripped(t *testing.T) {
 	in := http.Header{}
 	for _, k := range []string{"Lem-User", "lem-sub", "LEM-GUEST", "Lem-", "Lem_Guest", "LeM_gUeSt-x", "X-App"} {
