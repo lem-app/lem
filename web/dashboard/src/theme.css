@@ -18,6 +18,17 @@
 @import 'tailwindcss';
 
 /*
+ * The unit tests and their helpers are no part of any build: CI plans the
+ * dashboard check alone for a change to them (scripts/ci-paths.sh), so a
+ * class named only there must not reach the shipped CSS.
+ * scripts/check-rules.mjs (testonly) fails without these lines.
+ */
+@source not './**/*.test.ts';
+@source not './**/*.test.tsx';
+@source not './test-*.ts';
+@source not './test-*.tsx';
+
+/*
  * The tokens and base styles. The tab shell (tab.html) takes this file
  * alone: its CSP has no font-src, so it draws in the system face (the
  * fallbacks of --font-sans). The dashboard's index.css adds the bundled face.

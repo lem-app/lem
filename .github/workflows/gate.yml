@@ -237,11 +237,13 @@ jobs:
       # CSS, a reason on any disabled `any` or `!` rule, tsc -b only, and no
       # external origin in dist (the allowed strings load nothing), each
       # first shown to fail on a planted tree. dist must exist
-      # here, or the origins check would not run.
+      # here, or the origins check would not run; so must the runtime and
+      # e2e suites, or no test import from them would be found.
       - name: Dashboard rules (scripts/check-rules.mjs)
         if: '!cancelled()'
         run: |
           test -d dist
+          test -d ../tests-runtime && test -d ../../e2e
           node scripts/check-rules.mjs --self-test
           node scripts/check-rules.mjs
 

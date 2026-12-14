@@ -134,10 +134,20 @@ HARNESS_ONLY='^(scripts/check-[^/]+\.sh$|scripts/hooks/|\.claude/)'
 # Inert: read by no check. Markdown is inert but where the loop names it.
 INERT='(^|/)\.gitignore$|^docs/assets/'
 
+# The dashboard's unit tests and their helpers: read by its check alone
+# (tsc, eslint, prettier, vitest). No build imports them: every build
+# (the images, the runtime and e2e harnesses) is vite's, from the HTML
+# entries, and web/dashboard/scripts/check-rules.mjs (testonly, run in that
+# check) refuses an import of one from any other file. Keep in step with
+# its TEST_ONLY.
+DASH_TEST_ONLY='^web/dashboard/src/(([^/]+/)*[^/]+\.test\.tsx?|test-[^/]+\.tsx?)$'
+
 # The paths each suite reads. A .go file anywhere else is a package no
 # suite knows the reach of: it runs everything.
 GO='^(e2e|web/tests-runtime)/.*\.go$|^(go\.(mod|sum)$|cmd/|internal/|protocol/|install\.sh$|lem-release\.pub$|scripts/|deploy/bin/|docker/go\.Dockerfile)'
-DASH='^(web/dashboard/|internal/control/web/|internal/protocol/wire/schema\.json$|protocol/)'
+# The runtime and e2e suites' code too: check-rules (testonly) refuses an
+# import of a dashboard test from it, which only the dashboard check runs.
+DASH='^(web/dashboard/|internal/control/web/|internal/protocol/wire/schema\.json$|protocol/|(web/tests-runtime|e2e)/.*\.(ts|tsx|js|jsx|mjs|cjs)$)'
 RUNTIME='^(go\.(mod|sum)$|internal/|web/dashboard/|web/tests-runtime/)'
 E2E='^(go\.(mod|sum)$|cmd/|internal/|protocol/|web/dashboard/|e2e/|deploy/coturn/|deploy/pins\.env$)'
 BUNDLE='^(go\.(mod|sum)$|cmd/|internal/|protocol/|web/dashboard/|deploy/|e2e/(images|probe|userd|testapp|config)/|scripts/release/|install\.sh$|LICENSE$)'
@@ -165,7 +175,7 @@ SUITES="GO DASH RUNTIME E2E BUNDLE INSTALLER MACOS MACOS_INSTALLER"
 CLASSES="ENGINE BROWSER CP CP_GO OWN_RUNTIME OWN_E2E OWN_GO OWN_BUNDLE OWN_INSTALLER OWN_MACOS OWN_MACOS_INSTALLER"
 
 # A regex bash cannot compile would match nothing: refuse it instead.
-for v in CI_SELF SCRIPTS_CLAIMED HARNESS_ONLY INERT $SUITES $CLASSES; do
+for v in CI_SELF SCRIPTS_CLAIMED HARNESS_ONLY INERT DASH_TEST_ONLY $SUITES $CLASSES; do
   rc=0
   [[ "" =~ ${!v} ]] || rc=$?
   [ "$rc" -le 1 ] || { echo "ci-paths: $v is not a valid regex" >&2; exit 2; }
@@ -194,6 +204,10 @@ while IFS= read -r f; do
     continue
   fi
   if [[ $f =~ $INERT ]]; then continue; fi
+  if [[ $f =~ $DASH_TEST_ONLY ]]; then
+    hit[DASH]=1
+    continue
+  fi
   claimed=0
   for v in $SUITES; do
     if [[ $f =~ ${!v} ]]; then
@@ -204,6 +218,8 @@ while IFS= read -r f; do
   for v in $CLASSES; do
     if [[ $f =~ ${!v} ]]; then hit[$v]=1; fi
   done
+  # Its test-only pattern is compared with DASH_TEST_ONLY by the harness tests.
+  if [ "$f" = web/dashboard/scripts/check-rules.mjs ]; then hit[HARNESS]=1; fi
   # Read by no suite, and not known to be inert: run everything.
   if [ "$claimed" = 0 ]; then all=1; fi
 done <<<"$files"

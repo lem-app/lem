@@ -28,6 +28,9 @@ COPY --chown=10001:10001 scripts /work/repo/scripts
 COPY --chown=10001:10001 .github/workflows /work/repo/.github/workflows
 # lem_rotate_coturn_log (deploy/bin/lem-common.sh): the coturn log's size bound.
 COPY --chown=10001:10001 deploy/bin /work/repo/deploy/bin
+# The dashboard's test-only pattern, which section 13 compares with
+# scripts/ci-paths.sh's.
+COPY --chown=10001:10001 web/dashboard/scripts/check-rules.mjs /work/repo/web/dashboard/scripts/check-rules.mjs
 # The host guard hook's wiring (scripts/hooks/host-guard.sh).
 COPY --chown=10001:10001 .claude/settings.json /work/repo/.claude/settings.json
 USER 10001:10001
