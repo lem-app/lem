@@ -13,19 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Package oidctest is a minimal OpenID Provider for tests: discovery,
-// JWKS, an authorization endpoint that signs in a configured user without
-// a password, and a token endpoint that checks the client secret, the
-// redirect URI, single-use codes and PKCE (S256). id_tokens are ES256.
-//
-// It is for automated tests only and must never front real accounts: any
-// caller can sign in as any configured user. Go tests run it in process
-// (NewTLSServer); the end-to-end harness runs ./fakeoidc in a container
-// (e2e/fakeoidc).
-//
-// Tests can make it misbehave (Settings): drop auth_time, age it, omit or
-// change the RFC 9207 iss parameter, or rewrite the id_token's header and
-// claims before signing.
+// For automated tests only, never in front of real accounts: any caller can sign in as any configured user.
 package oidctest
 
 import (
@@ -46,7 +34,6 @@ import (
 	"time"
 )
 
-// User is a person the provider can sign in.
 type User struct {
 	Subject       string `json:"sub"`
 	Email         string `json:"email"`
@@ -54,29 +41,18 @@ type User struct {
 	Name          string `json:"name"`
 }
 
-// Settings are the provider's behaviour, changeable while it runs.
 type Settings struct {
-	// AdvertiseIssParam sets authorization_response_iss_parameter_supported.
 	AdvertiseIssParam bool
-	// IssParam overrides the iss parameter on the redirect: "" sends the
-	// real issuer, "-" sends none.
-	IssParam string
-	// OmitAuthTime leaves auth_time out of the id_token.
+	// "" sends the real issuer, "-" sends none.
+	IssParam     string
 	OmitAuthTime bool
-	// AuthTimeAge makes auth_time this much older than now.
-	AuthTimeAge time.Duration
-	// Mutate, if set, edits the id_token's header and claims before signing.
-	Mutate func(header, claims map[string]any)
-	// Stall delays the token endpoint's answer this long (a stalled IdP).
-	Stall time.Duration
-	// DiscoveryPad adds this many bytes to the discovery document.
+	AuthTimeAge  time.Duration
+	Mutate       func(header, claims map[string]any)
+	Stall        time.Duration
 	DiscoveryPad int
-	// Now, if set, replaces the wall clock (for iat, exp, auth_time and code
-	// expiry), so tests can move the provider and the CP together.
-	Now func() time.Time
+	Now          func() time.Time
 }
 
-// Provider is the fake OpenID Provider.
 type Provider struct {
 	issuer       string
 	clientID     string
@@ -100,7 +76,6 @@ type grant struct {
 	expires     time.Time
 }
 
-// New returns a provider whose issuer identifier is issuer.
 func New(issuer, clientID, clientSecret string, users ...User) (*Provider, error) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -117,7 +92,6 @@ func New(issuer, clientID, clientSecret string, users ...User) (*Provider, error
 	return p, nil
 }
 
-// AddUser adds or replaces a user.
 func (p *Provider) AddUser(u User) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -127,14 +101,12 @@ func (p *Provider) AddUser(u User) {
 	p.users[u.Subject] = u
 }
 
-// Set changes the settings.
 func (p *Provider) Set(f func(*Settings)) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	f(&p.settings)
 }
 
-// nowLocked is the provider's clock; p.mu must be held.
 func (p *Provider) nowLocked() time.Time {
 	if p.settings.Now != nil {
 		return p.settings.Now()
@@ -142,10 +114,8 @@ func (p *Provider) nowLocked() time.Time {
 	return time.Now()
 }
 
-// Issuer is the issuer identifier.
 func (p *Provider) Issuer() string { return p.issuer }
 
-// Handler serves the provider's endpoints.
 func (p *Provider) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /.well-known/openid-configuration", p.discovery)
@@ -156,14 +126,11 @@ func (p *Provider) Handler() http.Handler {
 	return mux
 }
 
-// Server is a provider on an httptest TLS server.
 type Server struct {
 	*Provider
 	TLS *httptest.Server
 }
 
-// NewTLSServer starts a provider on https://127.0.0.1:<port>. Its Client()
-// trusts the server's certificate.
 func NewTLSServer(clientID, clientSecret string, users ...User) (*Server, error) {
 	ts := httptest.NewUnstartedServer(nil)
 	p, err := New("https://"+ts.Listener.Addr().String(), clientID, clientSecret, users...)
@@ -176,10 +143,8 @@ func NewTLSServer(clientID, clientSecret string, users ...User) (*Server, error)
 	return &Server{Provider: p, TLS: ts}, nil
 }
 
-// Close stops the server.
 func (s *Server) Close() { s.TLS.Close() }
 
-// Client is an HTTP client that trusts the server.
 func (s *Server) Client() *http.Client { return s.TLS.Client() }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -237,8 +202,6 @@ var chooser = template.Must(template.New("c").Parse(`<!doctype html>
 {{end}}{{range .Users}}<button name="login_hint" value="{{.Subject}}" data-sub="{{.Subject}}">{{.Name}} &lt;{{.Email}}&gt;</button>
 {{end}}</form>`))
 
-// authorize signs in login_hint, the only user if there is one, or shows
-// a chooser.
 func (p *Provider) authorize(w http.ResponseWriter, r *http.Request) {
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, "bad request", http.StatusBadRequest)
@@ -332,7 +295,7 @@ func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
 	code := r.PostForm.Get("code")
 	p.mu.Lock()
 	g, ok := p.codes[code]
-	delete(p.codes, code) // single use
+	delete(p.codes, code)
 	settings := p.settings
 	now := p.nowLocked()
 	p.mu.Unlock()
@@ -374,8 +337,7 @@ func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// sign is a compact ES256 JWS over the given header and claims (even when
-// Mutate claims another alg: the permissive stub verifier accepts anything).
+// Always ES256, even when Mutate claims another alg: the permissive stub verifier accepts anything.
 func (p *Provider) sign(header, claims map[string]any) (string, error) {
 	h, err := json.Marshal(header)
 	if err != nil {

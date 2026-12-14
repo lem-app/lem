@@ -28,7 +28,6 @@ import (
 	"github.com/lem-app/lem/internal/cp/turn"
 )
 
-// Main is `lem-control relay-meter [flags]`; it returns the exit code.
 func Main(ctx context.Context, args []string, stderr io.Writer) int {
 	fs := flag.NewFlagSet("relay-meter", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -82,10 +81,7 @@ func Main(ctx context.Context, args []string, stderr io.Writer) int {
 	return 0
 }
 
-// KeyMain is `lem-control relay-meter-key`: it reads the TURN secret on
-// stdin (as the CP reads its secret file: trailing newlines dropped) and
-// prints K_m in hex, the relay meter's only key. Run it on the operator's
-// workstation; the TURN host never needs the secret for the meter.
+// Trailing newlines are dropped, as the CP reads its secret file.
 func KeyMain(stdin io.Reader, stdout, stderr io.Writer) int {
 	raw, err := io.ReadAll(io.LimitReader(stdin, 4096))
 	secret := strings.TrimRight(string(raw), "\r\n")

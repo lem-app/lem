@@ -13,17 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * One terminal or app: what it is,
- * its state and machine, Open, Rename (the rename dialog, RenameDialog.tsx,
- * takes this one's place), and Stop terminal / Delete app. Stopping or
- * deleting asks first, inside the dialog: an alertdialog named "Stop
- * <label>" / "Delete <label>" with that button and Cancel (Cancel has the
- * focus; Escape cancels). Done, the machine's list is read again and the
- * dialog closes; a refusal shows here. While the machine is not up, Stop
- * and Delete are disabled and say why.
- */
-
 import {
   CircleNotchIcon,
   PencilSimpleIcon,
@@ -69,8 +58,6 @@ function Row({ term, children }: { term: string; children: ReactNode }) {
   );
 }
 
-/** The state, by the one rule (lib/resource-status.ts): for an offline
- * machine, "Machine offline" and what it last reported. */
 function State({ machine, item }: { machine: MachineSummary; item: InventoryItem }) {
   const status = resourceStatus(machine, item);
   return (
@@ -112,9 +99,6 @@ function Details({ machine, item }: { machine: MachineSummary; item: InventoryIt
   );
 }
 
-/** A terminal on an engine known to be older than touch scrollback needs
- * (lib/engine-features.ts): what to run (engineUpdateWay). Nothing when it
- * cannot tell. */
 function TouchScrollbackHint({ machine }: { machine: MachineSummary }) {
   const { cfg } = useLem();
   const need = newerEngineNeeded('touchScrollback', machine.engine_version);
@@ -151,8 +135,7 @@ export function ResourceDialog({ request, close }: DialogProps<'resource'>) {
   const sharing = sharingState === 'on';
   const [step, setStep] = useState<Step>('details');
   const [error, setError] = useState<string | null>(null);
-  // What was shown while it is stopped or deleted: the list read after
-  // drops it before the dialog closes.
+  // The list read after the stop drops the item before the dialog closes.
   const [held, setHeld] = useState<InventoryItem | undefined>(undefined);
   const askButton = useRef<HTMLButtonElement>(null);
   const cancelButton = useRef<HTMLButtonElement>(null);
@@ -248,9 +231,6 @@ export function ResourceDialog({ request, close }: DialogProps<'resource'>) {
   const ready = item !== undefined && machine !== undefined;
   const label = item?.label ?? (terminal ? 'Terminal' : 'App');
   const name = `${terminal ? 'Stop' : 'Delete'} ${label}`;
-  // Stop and Delete need the machine: while it is not up they are disabled,
-  // with the reason, and the question cannot be asked (a machine that goes
-  // offline meanwhile takes the question away; one already sent stays).
   const up = machine !== undefined && machineUp(machine);
   const canAct = ready && up && (!('state' in item) || item.state === 'running');
   const asking = step === 'busy' || (step === 'confirm' && canAct);
@@ -290,7 +270,6 @@ export function ResourceDialog({ request, close }: DialogProps<'resource'>) {
             aria-label={name}
             aria-describedby={questionId}
             onKeyDown={(e) => {
-              // Escape leaves the question, not the dialog.
               if (e.key !== 'Escape') return;
               e.preventDefault();
               e.stopPropagation();
@@ -358,8 +337,8 @@ export function ResourceDialog({ request, close }: DialogProps<'resource'>) {
         )}
       </DialogBody>
       {ready && !asking && (
-        // Wraps: with own tabs on, five buttons are wider than the dialog,
-        // and its overflow clipped Delete app.
+        // Wraps: with own tabs on, five buttons are wider than the dialog and Delete app was
+        // clipped.
         <DialogFooter className="sm:flex-wrap">
           <Button
             ref={askButton}

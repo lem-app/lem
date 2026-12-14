@@ -28,15 +28,10 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// A connection request names the user the page was built for. A page
-// built for Alice, left open after the browser's session became Bob's
-// (signed in in another tab), sends Bob's cookie: it is refused, 403
-// user_mismatch, before the machine is looked up. No permit, TURN
-// credential or connection is made, nothing reaches Bob's host, and the
-// refusal is the same whether the machine is Bob's or does not exist. The
-// request naming the session's own user is served as before; one naming
-// no user is a bad request.
+// A page built for Alice, left open after the session became Bob's, sends Bob's
+// cookie. The refusal must be the same whether the machine is Bob's or missing.
 func TestConnectionForAnotherUserRefused(t *testing.T) {
+	parallel(t)
 	w := setup(t, withTURN)
 	_, _, alice := w.b.Me()
 	bobB := w.h.NewBrowser()
@@ -84,11 +79,9 @@ func TestConnectionForAnotherUserRefused(t *testing.T) {
 			t.Fatalf("%s: a connection was recorded (%d, was %d)", name, n, before)
 		}
 	}
-	// Nothing of a refused request reached either host.
 	bctl.Quiet(300 * time.Millisecond)
 	w.ctl.Quiet(10 * time.Millisecond)
 
-	// No user named: the schema's bad request, and nothing made.
 	before := hub.Conns()
 	nobody := bobB.Do(http.MethodPost, "/v1/connections", map[string]string{"machine_id": bm.ID, "resource": trm,
 		"fp_b": protocol.EncodeBase64URL(make([]byte, 32)), "transport": "auto"})
@@ -99,7 +92,6 @@ func TestConnectionForAnotherUserRefused(t *testing.T) {
 		t.Fatalf("a request naming no user recorded a connection (%d, was %d)", n, before)
 	}
 
-	// The session's own user: served, the permit for that user.
 	for _, c := range []struct {
 		as      *cptest.Browser
 		user    string
@@ -116,8 +108,7 @@ func TestConnectionForAnotherUserRefused(t *testing.T) {
 	}
 }
 
-// permitSub is the sub claim of a permit (the signature is the engine's to
-// check; the claims are what the CP put in).
+// The signature is the engine's to check; the claims are what the CP put in.
 func permitSub(t *testing.T, permit string) string {
 	t.Helper()
 	parts := strings.Split(permit, ".")

@@ -13,13 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * The top bar, the page's only <header>: the breadcrumb,
- * Search (⌘K / Ctrl+K) and Create. Below md it also carries the logo and
- * the account menu (the sidebar is not shown there; Activity is in it), and the main navigation as a strip that scrolls sideways. A staging
- * deployment says "Staging" after the breadcrumb.
- */
-
 import {
   AppWindowIcon,
   CaretRightIcon,
@@ -109,8 +102,6 @@ function Breadcrumb({ route }: { route: Route }) {
   );
 }
 
-/** Scrolls the strip sideways, and only sideways (the page stays where it
- * is), until its current page's link shows. */
 function revealCurrent(strip: HTMLElement): void {
   const current = strip.querySelector('[aria-current="page"]');
   if (!current) return;
@@ -128,9 +119,6 @@ function MobileNav({ route, workspaces }: { route: Route; workspaces: number }) 
       {label}
     </NavLink>
   );
-  // The strip scrolls sideways: the current page's link is kept in view, at
-  // each page and whenever the strip changes size (it is hidden from md up,
-  // so a window narrowed past md shows it with no change of page).
   const strip = useRef<HTMLElement>(null);
   useEffect(() => {
     const el = strip.current;
@@ -144,7 +132,6 @@ function MobileNav({ route, workspaces }: { route: Route; workspaces: number }) 
   return (
     <nav
       ref={strip}
-      // The right edge fades: the strip scrolls, and more is past it.
       className="-mt-1 flex h-11 items-center gap-1 overflow-x-auto px-2 pr-8 pb-1 [mask-image:linear-gradient(to_right,#000_calc(100%_-_2rem),transparent)] md:hidden"
       aria-label="Main"
     >

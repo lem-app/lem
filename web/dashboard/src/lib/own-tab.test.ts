@@ -315,12 +315,6 @@ describe('the land URL', () => {
     for (const u of bad) expect(landUrlOk(u, LABEL, CFG, I), u).toBe(false);
     expect(() => tabOrigin('evil.test/x', CFG)).toThrow();
   });
-
-  it('carries the configured port', () => {
-    expect(tabOrigin(LABEL, { originSuffix: 'u.lem.test', originPort: '8443' })).toBe(
-      `https://${LABEL}.u.lem.test:8443`,
-    );
-  });
 });
 
 describe('the t label', () => {

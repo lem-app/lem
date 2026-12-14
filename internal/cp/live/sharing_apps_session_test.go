@@ -26,13 +26,6 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// Sharing apps across the machine's engine sessions: a
-// machine that reconnects below sharing apps' version, the permits and
-// grants minted for the session before it, and the order of the
-// reconciliation's work.
-
-// mintApp is Bob's guest connection to app1 under s, created and not
-// opened.
 func (w *sworld) mintApp(s wire.ShareView) wire.ConnectionCreateResponse {
 	w.t.Helper()
 	r := w.bob.GuestConnection(s.ID, w.m.ID, app1, "auto")
@@ -42,8 +35,6 @@ func (w *sworld) mintApp(s wire.ShareView) wire.ConnectionCreateResponse {
 	return cptest.Body[wire.ConnectionCreateResponse](w.t, r, "connection.create.response")
 }
 
-// openRefused opens cr on a new signaling socket of Bob's: it must be
-// rejected, and no connection.request may reach the engine.
 func (w *sworld) openRefused(cr wire.ConnectionCreateResponse) {
 	w.t.Helper()
 	sig := w.bob.Signal()
@@ -62,15 +53,10 @@ func (w *sworld) openRefused(cr wire.ConnectionCreateResponse) {
 	}
 }
 
-// a guest permit is sent only to the engine session
-// it was minted for. Bob mints an app connection while the machine's
-// session is at 4 and holds it unopened; the machine reconnects at 3 (a
-// downgrade); his open is rejected before the first snapshot and nothing
-// reaches the engine. Without the binding the version-3 engine would be
-// handed an app.open permit, which it admits without sharing apps'
-// controls. A new session at 4, reconciled, gets none either: the permit
-// was for the old one.
+// Without the binding the version-3 engine would be handed an app.open
+// permit, which it admits without sharing apps' controls.
 func TestGuestPermitOnlyToItsSession(t *testing.T) {
+	parallel(t)
 	w := appSetup(t, wire.VersionAppSharing, false)
 	s := w.share(app1, use)
 	cr := w.mintApp(s)
@@ -84,18 +70,14 @@ func TestGuestPermitOnlyToItsSession(t *testing.T) {
 	w.reconnect(wire.VersionAppSharing)
 	w.snap(item(s))
 	w.openRefused(cr)
-	// A permit minted for the new session opens.
 	sig := w.bob.Signal()
 	w.guest(sig, s)
 }
 
-// when the machine reconnects below 4, every active
-// app share's grant is revoked before anything is routed or extended: the
-// first message after hello_ack is policy.revoke naming it (and no
-// terminal's grant). The first snapshot then ends the share
-// lost_on_machine. Without it the app grant would be revoked only at that
-// snapshot, after the session was routable.
+// Without it the app grant would be revoked only at the first snapshot,
+// after the session was routable.
 func TestBelowV4RevokesAppGrantsFirst(t *testing.T) {
+	parallel(t)
 	w := appSetup(t, wire.VersionAppSharing, false)
 	s := w.give(w.bob, app1, use)
 	ts := w.give(w.bob, trm, "terminal.viewer")
@@ -112,7 +94,6 @@ func TestBelowV4RevokesAppGrantsFirst(t *testing.T) {
 	if st := w.stored(ts.ID); st.State != store.ShareActive {
 		t.Fatalf("the terminal share %+v", st)
 	}
-	// At 4 nothing is revoked.
 	w4 := appSetup(t, wire.VersionAppSharing, false)
 	a := w4.share(app1, use)
 	w4.reconnect(wire.VersionAppSharing)
@@ -121,11 +102,10 @@ func TestBelowV4RevokesAppGrantsFirst(t *testing.T) {
 	}
 }
 
-// an app guest's opened connection is not kept
-// on a new session below 4: attach does not extend its lease, and it is
-// closed (revoked) before any snapshot. Without guestStillAllowed's app
-// branch the version-3 engine would be told to keep it.
+// Without guestStillAllowed's app branch the version-3 engine would be told
+// to keep it.
 func TestOpenedAppGuestEndsBelowV4(t *testing.T) {
+	parallel(t)
 	w := appSetup(t, wire.VersionAppSharing, false)
 	s := w.share(app1, use)
 	sig := w.bob.Signal()
@@ -148,11 +128,8 @@ func TestOpenedAppGuestEndsBelowV4(t *testing.T) {
 	}
 }
 
-// The other side of the version gate: at 4, with apps shared, an app
-// invitation addressed to Bob gives access when he accepts it, as a
-// terminal's does: one share.grant on the app, built from the share, with
-// no display.
 func TestEmailInvitationGivesAnApp(t *testing.T) {
+	parallel(t)
 	w := appSetup(t, wire.VersionAppSharing, false)
 	sv, tok := w.invite(app1, use, cptest.Bob.Email)
 	r, doc, _ := w.acceptWith(w.bob, tok, "", succeeded)
@@ -163,12 +140,10 @@ func TestEmailInvitationGivesAnApp(t *testing.T) {
 	}
 }
 
-// sendGrant itself encodes at the session's
-// version, behind the routes' checks: with them skipped, an app's
-// share.grant for a session at 3 fails and nothing reaches the engine,
-// while a terminal's is sent. Without encodeGrant on the send path the
-// app's would go.
+// The routes' checks are skipped, so only encodeGrant on the send path
+// stops the app's grant.
 func TestSendGrantEncodesAtTheSession(t *testing.T) {
+	parallel(t)
 	w := appSetup(t, wire.VersionDiscovery, false)
 	sv, tok := w.invite(app1, use, "")
 	w.accept(w.bob, tok)
@@ -187,11 +162,9 @@ func TestSendGrantEncodesAtTheSession(t *testing.T) {
 	<-done // unanswered: it times out
 }
 
-// A snapshot that reports the grant held after the repin was
-// sent has the last word: the repin is recorded, held is kept (the guests
-// stay refused, and the owner may continue sharing again). Without it the
-// CP would say not held while the engine holds.
+// Without it the CP would say not held while the engine holds.
 func TestRepinKeepsALaterHold(t *testing.T) {
+	parallel(t)
 	w := appSetup(t, wire.VersionAppSharing, false)
 	s := w.share(app1, use)
 	held := item(s)
@@ -212,17 +185,15 @@ func TestRepinKeepsALaterHold(t *testing.T) {
 	if st := w.stored(s.ID); st.Held != store.HeldListenerChanged {
 		t.Fatalf("stored %+v", st)
 	}
-	// The engine's next word clears it.
 	w.snap(item(s))
 	if st := w.stored(s.ID); st.Held != "" {
 		t.Fatalf("after the engine cleared it %+v", st)
 	}
 }
 
-// An engine whose state was lost reports no apps; its app
-// shares end lost_on_machine, not resource_gone: nothing says the app
-// was deleted.
+// Nothing says the app was deleted, so not resource_gone.
 func TestDegradedEngineLosesAppShares(t *testing.T) {
+	parallel(t)
 	w := appSetup(t, wire.VersionAppSharing, false)
 	s := w.share(app1, use)
 	w.m.Degraded = "state_lost"

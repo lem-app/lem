@@ -13,12 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * The dialog controller's provider and host: one dialog at a time, mounted
- * while open (its state starts afresh each time), and ⌘K / Ctrl+K for
- * search. Keys typed in a terminal or app go to its frame, never here.
- */
-
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { ActivityDialog } from './ActivityDialog';
 import { AppDialog } from './AppDialog';
@@ -62,7 +56,6 @@ function DialogHost({ request, close }: { request: DialogRequest; close: () => v
   }
 }
 
-/** ⌘K on a Mac, Ctrl+K elsewhere. */
 export function isSearchKey(e: Pick<KeyboardEvent, 'key' | 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey'>) {
   return (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k';
 }

@@ -26,25 +26,8 @@ import (
 	"time"
 )
 
-// NewLaunchd is the Systemd interface over launchctl, for
-// macOS: the two LaunchAgents in the gui/<uid> domain, their plists in
-// unitDir (~/Library/LaunchAgents), every command run by r. Unit names are
-// the plists' file names; a job's label is the name without ".plist".
-// Its parsing and its exit-status mapping are tested against canned
-// output; launchctl itself runs only on the macOS CI job.
-//
-// The exit statuses are part of the mapping, and anything else fails
-// closed (measured on macOS 15 and 26):
-//
-//	print gui/<uid>          0 a GUI login domain; 125 none (no GUI login)
-//	print gui/<uid>/<label>  0 loaded; 113 not loaded
-//	bootstrap                0 done; 5 already loaded (or not yet gone)
-//	bootout                  0 asked to stop (asynchronous); 3 not loaded
-//
-// launchd has no linger, no reset-failed, no restart counter and no daemon
-// reload: Linger is false, ResetFailed and DaemonReload do nothing, Show's
-// NRestarts is always 0. bootout does not wait for the job to exit, so
-// Stop polls print until it exits 113.
+// Exit statuses measured on macOS 15 and 26; anything else fails closed. bootout does not
+// wait for the job to exit, so Stop polls print until it exits 113.
 func NewLaunchd(r Runner, uid int, unitDir string, c Clock) Systemd {
 	return &launchd{r: r, uid: uid, unitDir: unitDir, clock: c}
 }
@@ -56,7 +39,6 @@ type launchd struct {
 	clock   Clock
 }
 
-// The measured exit statuses of launchctl.
 const (
 	lcNotRunning   = 3   // bootout: no such process (not loaded)
 	lcIOError      = 5   // bootstrap: input/output error (already loaded)
@@ -72,9 +54,7 @@ const (
 	launchdRunning = "running"
 )
 
-// stopTimeout: launchd sends SIGTERM, then SIGKILL after the job's
-// ExitTimeOut (5 s by default, which neither plist changes); the poll
-// waits that out with a margin.
+// launchd sends SIGKILL after ExitTimeOut (5 s by default); the poll waits that out with a margin.
 
 var labelRE = regexp.MustCompile(`^gg\.lem\.[a-z]+$`)
 
@@ -90,8 +70,6 @@ func (l *launchd) domain() string { return "gui/" + strconv.Itoa(l.uid) }
 
 func (l *launchd) target(label string) string { return l.domain() + "/" + label }
 
-// launchctl runs launchctl and returns its exit status; err only if it
-// could not run.
 func (l *launchd) launchctl(ctx context.Context, args ...string) (stdout, stderr []byte, code int, err error) {
 	argv := append([]string{launchctlPath}, args...)
 	out, errOut, code, err := l.r.Run(ctx, argv)
@@ -109,9 +87,7 @@ func lcErr(args []string, code int, errOut []byte) error {
 	return fmt.Errorf("launchctl %s exited %d: %s", strings.Join(args, " "), code, sanitize(msg))
 }
 
-// IsSystemRunning is "running" when the gui/<uid> domain exists (the user
-// is logged in to the GUI, whatever session this runs in), else
-// "offline". The output is discarded: it is not API.
+// The output is discarded: it is not API.
 func (l *launchd) IsSystemRunning(ctx context.Context) (string, error) {
 	_, _, code, err := l.launchctl(ctx, "print", l.domain())
 	if err != nil {
@@ -123,9 +99,7 @@ func (l *launchd) IsSystemRunning(ctx context.Context) (string, error) {
 	return "offline", nil
 }
 
-// Environment is what a LaunchAgent sees of HOME and the XDG variables:
-// HOME from the account (id -P, as the engine reads it), each XDG_* from
-// `launchctl getenv` (launchd sets none by default), and launchd's PATH.
+// launchd sets no XDG_* by default.
 func (l *launchd) Environment(ctx context.Context) (map[string]string, error) {
 	out, errOut, code, err := l.r.Run(ctx, []string{idPath, "-P", strconv.Itoa(l.uid)})
 	if err != nil {
@@ -151,9 +125,7 @@ func (l *launchd) Environment(ctx context.Context) (map[string]string, error) {
 	return env, nil
 }
 
-// masterPasswdHome is the home of `id -P <uid>`'s single line, a
-// master.passwd entry of ten fields: name, password, uid, gid, class,
-// change, expire, gecos, home, shell.
+// master.passwd has ten fields; home is the ninth.
 func masterPasswdHome(b []byte, uid int) (string, error) {
 	line := strings.TrimRight(string(b), "\n")
 	f := strings.Split(line, ":")
@@ -165,8 +137,6 @@ func masterPasswdHome(b []byte, uid int) (string, error) {
 
 func (l *launchd) DaemonReload(context.Context) error { return nil }
 
-// loaded is the exit status of `launchctl print gui/<uid>/<label>`: 0
-// loaded, 113 not; anything else is an error.
 func (l *launchd) loaded(ctx context.Context, label string) (bool, error) {
 	_, errOut, code, err := l.launchctl(ctx, "print", l.target(label))
 	switch {
@@ -199,11 +169,7 @@ func (l *launchd) bootstrap(ctx context.Context, label, unit string) error {
 	return nil
 }
 
-// disabled reports whether `launchctl print-disabled gui/<uid>` lists the
-// label as disabled: an engine turned off in
-// Login Items is not bootstrapped, and the failure should say why. Read
-// only, and only to word an error: an unreadable or unknown answer is "not
-// disabled". The output is not API; the lines read are
+// Only to word an error: an unreadable answer is "not disabled". The output is not API:
 // `"<label>" => disabled` (macOS 13 and later) or `=> true` (before).
 func (l *launchd) disabled(ctx context.Context, label string) bool {
 	out, _, code, err := l.launchctl(ctx, "print-disabled", l.domain())
@@ -220,11 +186,8 @@ func (l *launchd) disabled(ctx context.Context, label string) bool {
 	return false
 }
 
-// EnableNow bootstraps the job unless it is loaded; a loaded job is left
-// alone (bootstrapping it again fails, and restarting gg.lem.tmux would end
-// every terminal). Presence of the plist is "enabled": launchctl enable
-// and disable write launchd's override database outside HOME and are not
-// used.
+// A loaded job is left alone: bootstrapping it again fails, and restarting gg.lem.tmux would
+// end every terminal. launchctl enable and disable write outside HOME and are not used.
 func (l *launchd) EnableNow(ctx context.Context, u string) error {
 	label, err := l.label(u)
 	if err != nil {
@@ -237,11 +200,8 @@ func (l *launchd) EnableNow(ctx context.Context, u string) error {
 	return l.bootstrap(ctx, label, u)
 }
 
-// DisableNow stops the job and waits until it is gone; the caller removes
-// the plist.
 func (l *launchd) DisableNow(ctx context.Context, u string) error { return l.Stop(ctx, u) }
 
-// Start bootstraps a job that is not loaded, or kickstarts a loaded one.
 func (l *launchd) Start(ctx context.Context, u string) error {
 	label, err := l.label(u)
 	if err != nil {
@@ -265,8 +225,7 @@ func (l *launchd) Start(ctx context.Context, u string) error {
 	return nil
 }
 
-// Stop boots the job out and polls until launchd no longer has it: bootout
-// returns at once, while the process may run on until its ExitTimeOut.
+// bootout returns at once, while the process may run on until its ExitTimeOut.
 func (l *launchd) Stop(ctx context.Context, u string) error {
 	label, err := l.label(u)
 	if err != nil {
@@ -278,7 +237,7 @@ func (l *launchd) Stop(ctx context.Context, u string) error {
 	case err != nil:
 		return err
 	case code == lcNotRunning:
-		return nil // not loaded
+		return nil
 	case code != 0:
 		return lcErr(args, code, errOut)
 	}
@@ -300,8 +259,7 @@ func (l *launchd) Stop(ctx context.Context, u string) error {
 	}
 }
 
-// Restart is Stop, then bootstrap: it always re-reads the plist (an
-// update changes the engine's), which kickstart -k would not.
+// Always re-reads the plist, which kickstart -k would not.
 func (l *launchd) Restart(ctx context.Context, u string) error {
 	label, err := l.label(u)
 	if err != nil {
@@ -313,13 +271,10 @@ func (l *launchd) Restart(ctx context.Context, u string) error {
 	return l.bootstrap(ctx, label, u)
 }
 
-// ResetFailed does nothing: launchd never gives up on a job.
 func (l *launchd) ResetFailed(context.Context, string) error { return nil }
 
-// Show reads the job's row of `launchctl list` (PID, last exit status,
-// label). A PID is "active"; no PID with last status 0 is "inactive" (an
-// exit 0 is not respawned); no PID otherwise is "activating" (throttled
-// before a respawn, or exited); no row is "inactive" and not loaded.
+// No PID with last status 0 is inactive (an exit 0 is not respawned); no PID otherwise is
+// activating.
 func (l *launchd) Show(ctx context.Context, u string) (UnitStatus, error) {
 	label, err := l.label(u)
 	if err != nil {
@@ -337,10 +292,7 @@ func (l *launchd) Show(ctx context.Context, u string) (UnitStatus, error) {
 
 var errListFormat = errors.New("launchctl list printed something other than its table")
 
-// parseLaunchctlList finds label's row in the table form of `launchctl
-// list`: the header "PID\tStatus\tLabel", then rows of a PID or "-", a
-// signed exit status (negative: the signal), and the label. Anything else
-// fails closed (the format is not API).
+// Anything else fails closed: the format is not API.
 func parseLaunchctlList(b []byte, label string) (UnitStatus, error) {
 	lines := strings.Split(strings.TrimRight(string(b), "\n"), "\n")
 	if len(lines) == 0 || lines[0] != listHeader {
@@ -390,9 +342,6 @@ func parseLaunchctlList(b []byte, label string) (UnitStatus, error) {
 	return st, nil
 }
 
-// Verify runs plutil -lint on the rendered plists; runtimeDir is unused
-// (there is no launchd verifier with a runtime directory). The Go check of
-// each plist (checkPlist) runs after it.
 func (l *launchd) Verify(ctx context.Context, _ string, paths []string) error {
 	argv := append([]string{plutilPath, "-lint"}, paths...)
 	_, errOut, code, err := l.r.Run(ctx, argv)
@@ -405,17 +354,13 @@ func (l *launchd) Verify(ctx context.Context, _ string, paths []string) error {
 	return nil
 }
 
-// Linger is false: macOS has no per-user linger.
 func (l *launchd) Linger(context.Context) (bool, error) { return false, nil }
 
 func (l *launchd) SetLinger(context.Context, bool) error {
 	return fmt.Errorf("launchd: linger: %w (Lem runs while you are logged in)", ErrNotOnMacOS)
 }
 
-// errNoTransient: launchd has no transient job. The re-run outside the
-// terminal server is a process of its own session (setsid) with its output
-// in a log file, which cmd/lem's darwin supervisor starts:
-// nothing below main executes a command.
+// launchd has no transient job: the re-run is a setsid process that cmd/lem starts.
 var errNoTransient = errors.New("launchd: no transient jobs; the detached re-run is cmd/lem's")
 
 func (l *launchd) RunTransient(context.Context, string, []string) error { return errNoTransient }

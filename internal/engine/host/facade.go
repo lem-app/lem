@@ -30,67 +30,29 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// Resources is what the transport needs from the resource side:
-// terminals, app routes, durable state and operations
-// live behind it. In the engine it is the resources.Manager (FromManager);
-// this package's tests use a fake.
-//
-// The transport authenticates, verifies permits and runs its own first
-// admission pass against the lease; the resource side admits again
-// with the verifier's own values, and its refusals are resource.Error
-// values: resource.NotFound() for every check before the provider's,
-// whose code and message alone build the stream reset.
+// The resource side admits again with the verifier's own values; every refusal before
+// the provider's is resource.NotFound().
 type Resources interface {
-	// Hello is what hello reports about local state.
 	Hello(ctx context.Context) HelloInfo
-	// Snapshot is the current inventory, already reduced to the inventory
-	// allowlist. ok is false while degraded: no snapshot is sent.
 	Snapshot() (inv Inventory, ok bool)
-	// Changed is signalled (already debounced) when the inventory changed.
 	Changed() <-chan struct{}
 
-	// Exists reports whether ref names an existing, active resource of
-	// that kind. It runs with verifier locks held,
-	// so it must answer from memory and not block.
+	// Runs with verifier locks held: answer from memory, never block.
 	Exists(ref protocol.Ref) bool
-	// Named reports whether ref names a resource of that kind in any
-	// state, one that holds a name: the check for terminal.rename and
-	// app.rename (VerifierConfig.Named). The same rules as Exists.
 	Named(ref protocol.Ref) bool
-	// Replay is VerifierConfig.Replay (the exception to Exists):
-	// an exact resend of a finished operation on a resource now gone.
 	Replay(p protocol.Principal, opKey string, reqHash [32]byte, res protocol.Ref) bool
 
-	// SetOrigins takes hello_ack's origin_suffix and origin_port (the
-	// Origin rule's input).
 	SetOrigins(suffix string, port int) error
-	// HelloAck persists hello_ack.policy_epoch; it only ever raises it.
+	// Only ever raises the epoch.
 	HelloAck(epoch uint64) error
-	// PolicyRevoke persists policy.revoke: the epoch, and
-	// each permit ID for 180 s of CP time from cpNow.
 	PolicyRevoke(epoch uint64, permitIDs []string, cpNow time.Time) error
 
-	// OpenTerminalStream attaches to a terminal for one admitted
-	// "terminal" stream, in the SYN's mode (control, or
-	// view: read-only). It may block briefly (tmux).
 	OpenTerminalStream(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref, mode AttachMode, cols, rows uint16, copies bool) (TerminalStream, error)
-	// OpenAppStream binds one admitted "http" or "websocket" stream to the
-	// app's fixed upstream.
 	OpenAppStream(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref) (AppUpstream, error)
 
-	// ApplyOperation runs one verified operation and
-	// returns its operation.result for the request whose envelope id is
-	// requestID; accepted, if called, carries the running result first.
-	// version is the control version of the session that carried it: the
-	// document's args are checked at it (wire.DecodeOperationAt).
 	ApplyOperation(ctx context.Context, op protocol.VerifiedOperation, version int, requestID string, accepted func(wire.OperationResult)) wire.OperationResult
 }
 
-// TerminalStream is one attachment (resources.TerminalStream): Read gives
-// output, Write sends input, Resize sets the PTY size; Close is what a
-// FIN, a reset or the end of the stream calls. Done is closed when the
-// attach client exited or the stream was closed (lease end, revocation,
-// terminal.stop); Exit is then the exit trailer.
 type TerminalStream interface {
 	io.ReadWriteCloser
 	Resize(cols, rows uint16)
@@ -98,9 +60,6 @@ type TerminalStream interface {
 	Exit() []byte
 }
 
-// AppUpstream is one app stream's way to its fixed upstream
-// (resources.AppUpstream). The Origin rule lives there: RoundTrip and
-// DialWebSocket get the browser's Origin unchanged.
 type AppUpstream interface {
 	RoundTrip(req *http.Request) (*http.Response, error)
 	DialWebSocket(ctx context.Context, path, rawQuery string, h http.Header) (*websocket.Conn, *http.Response, error)
@@ -108,16 +67,13 @@ type AppUpstream interface {
 	Close() error
 }
 
-// HelloInfo is the local-state part of hello.
 type HelloInfo struct {
-	StateID      string // 16 random bytes, base64url
+	StateID      string
 	InventorySeq uint64
-	Degraded     string // "", "state_lost" or "newer_schema"
+	Degraded     string
 	Capabilities []wire.Capability
 }
 
-// Inventory is one inventory.snapshot. Grants and AttachedBy are sent only
-// on a session that negotiated wire.VersionSharing.
 type Inventory struct {
 	StateID    string
 	Seq        uint64
@@ -126,17 +82,12 @@ type Inventory struct {
 	AttachedBy []wire.Attachment
 }
 
-// Sharer is the resource side's share list, when it has
-// one: the verifier reads it (protocol.ShareStore), policy.revoke's grants
-// delete from it, and its changes re-check every lease.
 type Sharer interface {
 	protocol.ShareStore
 	RevokeShares(ids []string, cpNow time.Time) error
 	OnSharesChanged(f func())
 }
 
-// AttachMode is the terminal SYN's mode: control, or view (read-only, a
-// "Can view" guest's and anyone's who asks for it).
 type AttachMode string
 
 const (
@@ -144,7 +95,6 @@ const (
 	AttachView    AttachMode = "view"
 )
 
-// StreamType is an app stream's SYN type.
 type StreamType string
 
 const (
@@ -152,7 +102,6 @@ const (
 	StreamWebSocket StreamType = "websocket"
 )
 
-// FromManager is the engine's Resources: the resource side's façade.
 func FromManager(m *resources.Manager) Resources { return managerResources{m} }
 
 type managerResources struct{ m *resources.Manager }
@@ -201,8 +150,7 @@ func (r managerResources) OpenTerminalStream(ctx context.Context, l *protocol.Co
 }
 
 func (r managerResources) OpenAppStream(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref) (AppUpstream, error) {
-	// No client address is passed, so the upstream never sees an
-	// X-Forwarded-For.
+	// No client address, so the upstream never sees an X-Forwarded-For.
 	u, err := r.m.OpenAppStream(ctx, l, ref, netip.Addr{})
 	if err != nil {
 		return nil, err

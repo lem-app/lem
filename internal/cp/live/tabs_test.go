@@ -40,26 +40,17 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// Resources in their own tab, the control plane's side: the mint, the
-// exchange and its binding, the signed routes, read tokens, the tab socket,
-// endings, re-keys, copy, presence, Stop sharing, caps, the t host's
-// routing and the shell's document.
-
-// withOwnTabs turns own tabs on, on a deployment whose frames are
-// cross-site with its dashboard (the site check).
+// Own tabs need frames cross-site with the dashboard (the site check).
 func withOwnTabs(s *cptest.Setup) {
 	s.Config.OwnTabsEnabled = true
 	s.Config.OriginSuffix = cptest.CrossSiteSuffix
 }
 
-// tabWorld is appSetup with own tabs on: Alice's machine with terminals
-// and apps, sharing (apps too) on, Bob signed in.
 func tabWorld(t *testing.T, opts ...func(*cptest.Setup)) *sworld {
 	t.Helper()
 	return appSetup(t, wire.VersionAppSharing, false, append([]func(*cptest.Setup){withOwnTabs}, opts...)...)
 }
 
-// tabKey is one open's key, as the shell makes it.
 type tabKey struct {
 	priv *ecdsa.PrivateKey
 	jwk  map[string]any
@@ -82,7 +73,7 @@ func newTabKey(t *testing.T) *tabKey {
 		"key_ops": []string{"verify"}}, jkt: protocol.EncodeBase64URL(th[:])}
 }
 
-// sign is WebCrypto's ECDSA P-256 SHA-256 signature: r ‖ s, 64 bytes.
+// WebCrypto's format: r ‖ s, 64 bytes.
 func (k *tabKey) sign(t *testing.T, msg string) string {
 	t.Helper()
 	h := sha256.Sum256([]byte(msg))
@@ -96,7 +87,7 @@ func (k *tabKey) sign(t *testing.T, msg string) string {
 	return protocol.EncodeBase64URL(b)
 }
 
-// signDER is the same signature in ASN.1 DER, which the CP refuses.
+// ASN.1 DER, which the CP refuses.
 func (k *tabKey) signDER(t *testing.T, msg string) string {
 	t.Helper()
 	h := sha256.Sum256([]byte(msg))
@@ -111,7 +102,6 @@ func signed(purpose, origin string, fields ...string) string {
 	return "lem-tab/1 " + purpose + "\n" + origin + "\n" + strings.Join(fields, "\n")
 }
 
-// open is one minted open: what the browser that started it holds.
 type open struct {
 	host, code string
 	o          []byte
@@ -120,7 +110,6 @@ type open struct {
 
 func (o *open) origin() string { return "https://" + o.host }
 
-// tabHostFor is the t host of a resource for a viewing user.
 func tabHostFor(t *testing.T, userID, machineID, resource string) string {
 	t.Helper()
 	h, err := protocol.TabHost(cptest.Origin, userID, machineID, resource, cptest.CrossSiteSuffix)
@@ -144,8 +133,6 @@ func mintBody(userID, machineID, resource, shareID, copyMode string, o []byte, j
 	return body
 }
 
-// tryMint is POST /v1/tabs from b's dashboard, with a fresh open's secret
-// and key.
 func tryMint(t *testing.T, b *cptest.Browser, userID, machineID, resource, shareID, copyMode string) (*cptest.Response, *open) {
 	t.Helper()
 	op := &open{o: token.Random(32), key: newTabKey(t)}
@@ -171,8 +158,7 @@ func mint(t *testing.T, b *cptest.Browser, userID, machineID, resource, shareID,
 	return op
 }
 
-// tabClient is a tab's shell at its t host: no cookie, its key, its
-// address (X-Real-IP, which the harness trusts).
+// ip goes out as X-Real-IP, which the harness trusts.
 type tabClient struct {
 	t     *testing.T
 	h     *cptest.Harness
@@ -184,8 +170,7 @@ type tabClient struct {
 
 func (c *tabClient) origin() string { return "https://" + c.host }
 
-// do sends a request as the shell would: Sec-Fetch-Site same-origin, and
-// on a POST its own Origin; hdr overrides (a nil value removes).
+// As the shell sends it; a nil value in hdr removes that header.
 func (c *tabClient) do(method, path string, body any, hdr http.Header) *cptest.Response {
 	c.t.Helper()
 	h := http.Header{"Sec-Fetch-Site": {"same-origin"}, "X-Real-IP": {c.ip}}
@@ -217,8 +202,6 @@ func (c *tabClient) nonce() string {
 	return cptest.Body[wire.TabNonceResponse](c.t, r, "tab.nonce.response").Nonce
 }
 
-// exchangeBody is the shell's POST /__lem/tab/session for op, signed by
-// key at origin.
 func exchangeBody(t *testing.T, op *open, key *tabKey, origin string) map[string]any {
 	raw, _ := protocol.DecodeBase64URL(op.code)
 	ch := sha256.Sum256(raw)
@@ -226,7 +209,6 @@ func exchangeBody(t *testing.T, op *open, key *tabKey, origin string) map[string
 		"sig": key.sign(t, signed("session", origin, protocol.EncodeBase64URL(ch[:])))}
 }
 
-// land is the exchange at the open's own host; it must succeed.
 func land(t *testing.T, h *cptest.Harness, op *open) *tabClient {
 	t.Helper()
 	c := &tabClient{t: t, h: h, host: op.host, key: op.key, ip: "198.51.100.7"}
@@ -242,7 +224,6 @@ func land(t *testing.T, h *cptest.Harness, op *open) *tabClient {
 	return c
 }
 
-// tokenReq is POST /__lem/tab/token signed by c's key.
 func (c *tabClient) tokenReq() *cptest.Response {
 	c.t.Helper()
 	n := c.nonce()
@@ -263,7 +244,6 @@ func (c *tabClient) state() string {
 	return tr.State
 }
 
-// connectReq is POST /__lem/tab/connections signed by c's key.
 func (c *tabClient) connectReq(transport string) *cptest.Response {
 	c.t.Helper()
 	n := c.nonce()
@@ -272,7 +252,6 @@ func (c *tabClient) connectReq(transport string) *cptest.Response {
 		"nonce": n, "jkt": c.key.jkt, "sig": c.key.sign(c.t, signed("connect", c.origin(), n, fp, transport))}, nil)
 }
 
-// socket opens the tab's signaling socket and answers its challenge.
 func (c *tabClient) socket() *cptest.Socket {
 	c.t.Helper()
 	s := c.dialSocket(nil)
@@ -298,8 +277,6 @@ func (c *tabClient) dialSocket(hdr http.Header) *cptest.Socket {
 	return s
 }
 
-// tabConnect makes and opens a connection through the tab's API and
-// socket, and returns it with its permit's jti.
 func tabConnect(t *testing.T, w *sworld, c *tabClient, sig *cptest.Socket) (wire.ConnectionCreateResponse, string) {
 	t.Helper()
 	r := c.connectReq("auto")
@@ -317,7 +294,6 @@ func tabConnect(t *testing.T, w *sworld, c *tabClient, sig *cptest.Socket) (wire
 	return cr, jti
 }
 
-// revokedPermit waits for policy.revoke naming jti on the engine.
 func revokedPermit(t *testing.T, ctl *cptest.Socket, jti string) {
 	t.Helper()
 	_, permits := revocations(ctl, wait)
@@ -342,13 +318,9 @@ func refusals(t *testing.T, w *sworld) []string {
 	return out
 }
 
-// ---- off ------------------------------------------------------------
-
-// With the switch off, and on a deployment whose
-// frames are same-site with the dashboard even with it on, every new route
-// is the uniform not_found, me.response has no own_tab, and a t host
-// document gets the refusal page.
+// Also off when the switch is on but frames are same-site with the dashboard.
 func TestTabsOffIsNotFound(t *testing.T) {
+	parallel(t)
 	for name, opts := range map[string][]func(*cptest.Setup){
 		"switch off": nil,
 		"same-site":  {func(s *cptest.Setup) { s.Config.OwnTabsEnabled = true }},
@@ -392,7 +364,6 @@ func TestTabsOffIsNotFound(t *testing.T) {
 			}
 		})
 	}
-	// On, cross-site: me says so.
 	w := tabWorld(t)
 	var me map[string]any
 	w.alice.Do(http.MethodGet, "/v1/me", nil).JSON(t, &me)
@@ -401,11 +372,9 @@ func TestTabsOffIsNotFound(t *testing.T) {
 	}
 }
 
-// ---- the mint ------------------------------------------------
-
-// POST /v1/tabs authorises as POST
-// /v1/connections and answers only the land URL it builds.
+// Authorises as POST /v1/connections and answers only the land URL it builds.
 func TestTabMint(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	op := mint(t, w.alice, w.aliceID, w.m.ID, trm, "", "allow")
 	want := tabHostFor(t, w.aliceID, w.m.ID, trm)
@@ -459,7 +428,6 @@ func TestTabMint(t *testing.T) {
 			t.Errorf("%s: %d %s, want %s", name, r.Status, r.Body, tc.want)
 		}
 	}
-	// An ended share, and an app share where apps cannot be shared.
 	s := w.share(trm2, "terminal.viewer")
 	mint(t, w.bob, w.bobID, w.m.ID, trm2, s.ID, "")
 	if r := w.alice.Do(http.MethodPost, "/v1/shares/"+s.ID+"/revoke", nil); r.Status != http.StatusNoContent {
@@ -468,21 +436,19 @@ func TestTabMint(t *testing.T) {
 	if r, _ := tryMint(t, w.bob, w.bobID, w.m.ID, trm2, s.ID, ""); r.Error() != "not_found" {
 		t.Fatalf("an ended share minted: %d", r.Status)
 	}
-	// Signed out: no code.
 	signedOut := w.h.NewBrowser()
 	signedOut.As = w.aliceID
 	if r, _ := tryMint(t, signedOut, w.aliceID, w.m.ID, trm, "", ""); r.Error() != "unauthenticated" {
 		t.Fatalf("signed out %d", r.Status)
 	}
-	// GET never mints.
 	if r := w.alice.Do(http.MethodGet, "/v1/tabs", nil); r.Error() != "not_found" {
 		t.Fatalf("GET /v1/tabs %d", r.Status)
 	}
 }
 
-// Where apps cannot be shared (frames same-site), own tabs
-// are off altogether, an owner's app included.
+// Same-site frames turn own tabs off altogether, an owner's app included.
 func TestTabMintSameSiteApp(t *testing.T) {
+	parallel(t)
 	w := appSetup(t, wire.VersionAppSharing, true, func(s *cptest.Setup) { s.Config.OwnTabsEnabled = true })
 	if r, _ := tryMint(t, w.alice, w.aliceID, w.m.ID, app1, "", ""); r.Error() != "not_found" {
 		t.Fatalf("same-site mint %d", r.Status)
@@ -505,11 +471,10 @@ func with(m map[string]any, k string, v any) map[string]any {
 	return out
 }
 
-// At most 20 codes per user remembered at once,
-// spent and expired ones included; past it 429 for that user only. A user
-// who burns each code as it is minted is held to the same 20, so no one
+// A user who burns each code as it is minted is still held to 20, so no one
 // user can fill the global bound and lock every other user out.
 func TestTabCodesPerUser(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	for i := 0; i < live.TabCodesPerUser; i++ {
 		op := mint(t, w.alice, w.aliceID, w.m.ID, trm, "", "")
@@ -522,7 +487,7 @@ func TestTabCodesPerUser(t *testing.T) {
 		t.Fatalf("a 21st code after 20 burnt: %d %s", r.Status, r.Body)
 	}
 	s := w.share(trm2, "terminal.viewer")
-	mint(t, w.bob, w.bobID, w.m.ID, trm2, s.ID, "") // another user is not held up
+	mint(t, w.bob, w.bobID, w.m.ID, trm2, s.ID, "")
 	w.h.Clock.Advance(live.TabCodeTTL + time.Second)
 	if r, _ := tryMint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""); r.Error() != "rate_limited" {
 		t.Fatalf("expired codes still remembered stopped counting: %d", r.Status)
@@ -531,12 +496,10 @@ func TestTabCodesPerUser(t *testing.T) {
 	mint(t, w.alice, w.aliceID, w.m.ID, trm, "", "") // forgotten codes no longer count
 }
 
-// ---- the exchange --------------------------------------
-
-// Every refusal is the uniform
-// not_found, spends the code, and is audited with its reason; a burn of a
-// code that never existed answers the same and audits nothing.
+// Every refusal spends the code; a burn of a code that never existed
+// answers the same and audits nothing.
 func TestTabExchangeRefusals(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	type attempt struct {
 		name   string
@@ -644,7 +607,6 @@ func TestTabExchangeRefusals(t *testing.T) {
 		}
 	}
 
-	// The code twice: spent.
 	op := mint(t, w.alice, w.aliceID, w.m.ID, trm, "", "")
 	land(t, w.h, op)
 	c := &tabClient{t: t, h: w.h, host: op.host, key: op.key, ip: "198.51.100.7"}
@@ -661,13 +623,11 @@ func TestTabExchangeRefusals(t *testing.T) {
 	if got := refusals(t, w); got[len(got)-1] != "expired" {
 		t.Fatalf("expired: %v", got)
 	}
-	// A code that never existed, alone: the same answer, no audit row.
 	n := len(refusals(t, w))
 	r := c.do(http.MethodPost, "/__lem/tab/session", map[string]string{"code": protocol.EncodeBase64URL(token.Random(32))}, nil)
 	if r.Error() != "not_found" || len(refusals(t, w)) != n {
 		t.Fatalf("an unknown code: %d, audits %d → %d", r.Status, n, len(refusals(t, w)))
 	}
-	// After the parent signed out: access.
 	op = mint(t, w.alice, w.aliceID, w.m.ID, trm, "", "")
 	if r := w.alice.Do(http.MethodPost, "/auth/logout", nil); r.Status != http.StatusNoContent {
 		t.Fatalf("logout %d", r.Status)
@@ -681,15 +641,12 @@ func TestTabExchangeRefusals(t *testing.T) {
 	}
 }
 
-// A code minted by one user, with that user's
-// own o and key, does nothing in another's browser: that browser holds no
-// record of it and burns it; the minter's own exchange of it then fails.
 // A code is bound to its minter's sign-in, not to whoever exchanges it.
 func TestTabCodeOfAnotherBrowser(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	mallory := mint(t, w.alice, w.aliceID, w.m.ID, trm, "", "")
-	// The victim's shell has no record of Mallory's open: it burns the
-	// code, before anything else.
+	// The victim's shell has no record of Mallory's open: it burns the code first.
 	victim := &tabClient{t: t, h: w.h, host: mallory.host, key: newTabKey(t), ip: "203.0.113.9"}
 	if r := victim.do(http.MethodPost, "/__lem/tab/session", map[string]string{"code": mallory.code}, nil); r.Error() != "not_found" {
 		t.Fatalf("burn %d", r.Status)
@@ -698,7 +655,7 @@ func TestTabCodeOfAnotherBrowser(t *testing.T) {
 	if r := m.do(http.MethodPost, "/__lem/tab/session", exchangeBody(t, mallory, mallory.key, mallory.origin()), nil); r.Error() != "not_found" {
 		t.Fatalf("the burnt code was exchanged: %d", r.Status)
 	}
-	// And a victim that tries it with its own key and a guessed o: binding.
+	// A victim using its own key and a guessed o fails on the binding.
 	op := mint(t, w.alice, w.aliceID, w.m.ID, trm, "", "")
 	stolen := &open{host: op.host, code: op.code, o: token.Random(32), key: newTabKey(t)}
 	if r := victim.do(http.MethodPost, "/__lem/tab/session", exchangeBody(t, stolen, stolen.key, stolen.origin()), nil); r.Error() != "not_found" {
@@ -706,9 +663,8 @@ func TestTabCodeOfAnotherBrowser(t *testing.T) {
 	}
 }
 
-// One tab.opened per exchange, naming no secret; no audit
-// row holds a code, o, binding, key or token.
 func TestTabAuditHoldsNoSecret(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	op := mint(t, w.alice, w.aliceID, w.m.ID, trm, "", "")
 	c := land(t, w.h, op)
@@ -737,11 +693,10 @@ func TestTabAuditHoldsNoSecret(t *testing.T) {
 	}
 }
 
-// ---- signed routes, tokens, the socket -------------------------------
-
 // Power needs a fresh signature by the current key over a
 // nonce of this host, for this purpose; a read token reads only.
 func TestTabSignedRoutes(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	c := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
 	other := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm2, "", ""))
@@ -833,7 +788,6 @@ func TestTabSignedRoutes(t *testing.T) {
 	if r := post(c, "/__lem/tab/connections", conn(n, c.key.sign(t, signed("connect", c.origin(), n, fp, "auto")))); r.Error() != "conflict" {
 		t.Fatalf("a nonce used twice: %d", r.Status)
 	}
-	// A 61 s old nonce.
 	n = c.nonce()
 	w.h.Clock.Advance(61 * time.Second)
 	if r := post(c, "/__lem/tab/connections", conn(n, c.key.sign(t, signed("connect", c.origin(), n, fp, "auto")))); r.Error() != "conflict" {
@@ -843,7 +797,6 @@ func TestTabSignedRoutes(t *testing.T) {
 	if r := post(c, "/__lem/tab/connections", map[string]string{"fp_b": fp, "transport": "auto"}); r.Error() != "bad_request" {
 		t.Fatalf("a token-only write: %d", r.Status)
 	}
-	// The reads: no token, another host's, an expired one.
 	if r := c.do(http.MethodGet, "/__lem/tab/me", nil, http.Header{"Authorization": nil}); r.Error() != "unauthenticated" {
 		t.Fatalf("me without a token: %d", r.Status)
 	}
@@ -858,7 +811,6 @@ func TestTabSignedRoutes(t *testing.T) {
 	if r := c.do(http.MethodGet, "/__lem/tab/presence", nil, nil); r.Error() != "unauthenticated" {
 		t.Fatalf("an expired token: %d", r.Status)
 	}
-	// Every answer carries the API headers and no CORS or cookie.
 	r := c.do(http.MethodPost, "/__lem/tab/nonce", nil, http.Header{"Content-Type": {"application/json"},
 		"Origin": {c.origin()}})
 	for k, v := range map[string]string{"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
@@ -874,10 +826,9 @@ func TestTabSignedRoutes(t *testing.T) {
 	}
 }
 
-// Every t host route refuses Sec-Fetch-Site other than
-// same-origin (absent included) and, on a POST, an Origin other than its
-// own.
+// An absent Sec-Fetch-Site is refused too.
 func TestTabFetchChecks(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	c := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
 	for name, hdr := range map[string]http.Header{
@@ -903,7 +854,7 @@ func TestTabFetchChecks(t *testing.T) {
 			}
 		}
 	}
-	// The socket's upgrade, from another origin: 403 before any upgrade.
+	// 403 before any upgrade.
 	_, resp, err := w.h.DialHost(c.host, "/__lem/tab/signaling", http.Header{"Origin": {"https://evil.test"},
 		"Sec-Fetch-Site": {"same-origin"}})
 	if err == nil || resp == nil || resp.StatusCode != http.StatusForbidden {
@@ -922,9 +873,8 @@ func mergeHdr(a, b http.Header) http.Header {
 	return out
 }
 
-// No cookie is a credential on a t host: a live
-// dashboard session's cookie gives nothing there, and nothing sets one.
 func TestTabNoCookie(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	c := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
 	c.token = ""
@@ -946,10 +896,8 @@ func TestTabNoCookie(t *testing.T) {
 	}
 }
 
-// The socket hears nothing but its challenge until a valid
-// tab.auth; none within 5 s, a nonce of the nonce route or of another
-// socket, or another key's signature closes it 4002.
 func TestTabSocketAuth(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	c := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
 	for name, sig := range map[string]func(s *cptest.Socket, ch *wire.TabChallenge) string{
@@ -979,7 +927,6 @@ func TestTabSocketAuth(t *testing.T) {
 			t.Errorf("tab.auth with %s: close %d", name, code)
 		}
 	}
-	// Silence: 4002 after 5 s, and nothing but the challenge was sent.
 	s := c.dialSocket(nil)
 	cptest.Expect[wire.TabChallenge](t, s, wait)
 	if code := s.CloseCode(live.TabSocketAuth + 2*time.Second); code != wire.SignalingProtocol {
@@ -988,7 +935,6 @@ func TestTabSocketAuth(t *testing.T) {
 	if v := s.Recv(10 * time.Millisecond); v != nil {
 		t.Fatalf("a silent socket heard %T", v)
 	}
-	// A dashboard message before tab.auth: closed too.
 	s = c.dialSocket(nil)
 	cptest.Expect[wire.TabChallenge](t, s, wait)
 	s.Send(&wire.Heartbeat{Envelope: cptest.Env()})
@@ -997,17 +943,14 @@ func TestTabSocketAuth(t *testing.T) {
 	}
 }
 
-// A tab connection opens only on its tab session's
-// socket under its key, never on the dashboard's, nor the reverse; and its
-// lease ends with the tab socket that opened it.
 func TestTabConnectionsStayInTheirTab(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	c := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
 	other := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm2, "", ""))
 	ts := c.socket()
 	osock := other.socket()
 	ds := w.alice.Signal()
-	// A tab connection: the dashboard's socket and another tab's refuse it.
 	r := c.connectReq("auto")
 	if r.Status != http.StatusCreated {
 		t.Fatalf("tab connection: %d %s", r.Status, r.Body)
@@ -1019,15 +962,13 @@ func TestTabConnectionsStayInTheirTab(t *testing.T) {
 			t.Fatalf("%s opened a tab's connection: %+v", name, e)
 		}
 	}
-	// The dashboard's connection: the tab socket refuses it.
 	dr := w.alice.Connections(w.m.ID, trm, "auto")
 	dcr := cptest.Body[wire.ConnectionCreateResponse](t, dr, "connection.create.response")
 	ts.Send(&wire.ConnectionOpen{Envelope: cptest.Env(), CID: dcr.CID})
 	if e := cptest.Expect[wire.BrowserConnectionError](t, ts, wait); e.CID != dcr.CID {
 		t.Fatalf("a tab socket opened the dashboard's connection: %+v", e)
 	}
-	// Opened on its own socket, the connection is extended; once the tab's
-	// socket closes it no longer is, and its record goes.
+	// The lease ends with the tab socket that opened it.
 	tabConnect(t, w, c, ts)
 	before := w.h.Core.Hub.Counts().Connections
 	ts.Close()
@@ -1036,12 +977,9 @@ func TestTabConnectionsStayInTheirTab(t *testing.T) {
 	})
 }
 
-// ---- endings --------------------------------------------------------
-
-// Sign-out ends the tab session in the revoking
-// transaction: its token route says signed_out (never expired, even past
-// the expiry), its socket closes 4001 and its connection is revoked.
+// signed_out, never expired, even past the expiry.
 func TestTabEndsWithSignOut(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	c := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
 	s := c.socket()
@@ -1068,15 +1006,14 @@ func TestTabEndsWithSignOut(t *testing.T) {
 	if st := c.state(); st != wire.TabSignedOut {
 		t.Fatalf("a signed-out parent later answered %q", st)
 	}
-	// Powerless: no connection.
 	if r := c.connectReq("auto"); r.Error() != "not_found" {
 		t.Fatalf("a connection after sign-out: %d", r.Status)
 	}
 }
 
-// An expired parent is seen at the call, before the
-// sweep, as expired; after the sweep it is recorded expired.
+// Seen as expired at the call, before the sweep records it.
 func TestTabEndsWithExpiry(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	c := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
 	w.h.Clock.Advance(w.h.Core.Config.SessionIdle + time.Second)
@@ -1091,10 +1028,9 @@ func TestTabEndsWithExpiry(t *testing.T) {
 	}
 }
 
-// Using a tab keeps its parent session no longer alive: a tab used every
-// day ends with its parent's idle expiry, counted from the parent's own
-// last use.
+// The parent's idle expiry counts from the parent's own last use.
 func TestTabUseDoesNotExtendTheParentSession(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	c := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
 	idle := w.alice.Principal().Session.IdleExpiresAt
@@ -1110,9 +1046,9 @@ func TestTabUseDoesNotExtendTheParentSession(t *testing.T) {
 	}
 }
 
-// A guest's tab ends at the share's not_after, seen at the call, before
-// any sweep ends the share.
+// Seen at the call, before any sweep ends the share.
 func TestGuestTabEndsAtTheSharesExpiry(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	sv := w.give(w.bob, trm, "terminal.viewer")
 	w.snap(item(sv))
@@ -1136,13 +1072,10 @@ func TestGuestTabEndsAtTheSharesExpiry(t *testing.T) {
 	}
 }
 
-// The token route answers unknown_key, the
-// one answer the shell clears its partition for, only for a key no tab
-// session at this host holds. A signature that does not verify under a
-// held key (the origin line changed, say) is the uniform not_found, and
-// so is every other signed route's unknown key; with the switch off every
-// route is not_found (TestTabsOffIsNotFound).
+// unknown_key makes the shell clear its partition, so only a key no tab session
+// here holds gets it; a bad signature under a held key is the uniform not_found.
 func TestTabUnknownKey(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	c := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
 	other := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm2, "", ""))
@@ -1177,11 +1110,9 @@ func TestTabUnknownKey(t *testing.T) {
 	}
 }
 
-// A later open under the same parent re-keys
-// the one tab session: the earlier key gets rekeyed and no power, and
-// what it opened (socket, connection, token) ends at once; nothing is
-// ever unknown while the row exists.
+// The earlier key gets rekeyed, never unknown_key, while the row exists.
 func TestTabRekey(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	first := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
 	s1 := first.socket()
@@ -1209,12 +1140,10 @@ func TestTabRekey(t *testing.T) {
 	if code := s.CloseCode(wait); code != wire.SignalingReconnect {
 		t.Fatalf("the old key's new socket close %d", code)
 	}
-	// The current key works.
 	if st := second.state(); st != wire.TabLive {
 		t.Fatalf("current key %q", st)
 	}
 	tabConnect(t, w, second, second.socket())
-	// A new parent session is a new row and needs a new open.
 	other := w.h.NewBrowser()
 	other.Login("idp", cptest.Alice.Subject)
 	third := land(t, w.h, mint(t, other, w.aliceID, w.m.ID, trm, "", ""))
@@ -1224,8 +1153,8 @@ func TestTabRekey(t *testing.T) {
 	_ = third
 }
 
-// A fifth read token replaces the oldest.
 func TestTabTokensPerSession(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	c := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
 	first := c.token
@@ -1243,9 +1172,9 @@ func TestTabTokensPerSession(t *testing.T) {
 	}
 }
 
-// A tab session holds at most 8 sockets; a ninth closes 4002
-// once its tab.auth names the tab session, and the eight keep working.
+// The ninth closes only once its tab.auth names the tab session.
 func TestTabSocketsPerTab(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	c := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
 	var socks []*cptest.Socket
@@ -1260,10 +1189,8 @@ func TestTabSocketsPerTab(t *testing.T) {
 	tabConnect(t, w, c, socks[0])
 }
 
-// One address that floods the nonce route and fails
-// signatures gets 429 for that address only; the tab still works from its
-// own address.
 func TestTabFloodFromOneAddress(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	c := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
 	flood := &tabClient{t: t, h: w.h, host: c.host, key: newTabKey(t), ip: "203.0.113.66"}
@@ -1290,20 +1217,15 @@ func TestTabFloodFromOneAddress(t *testing.T) {
 	if r := v6b.do(http.MethodPost, "/__lem/tab/nonce", nil, http.Header{"Content-Type": {"application/json"}}); r.Error() != "rate_limited" {
 		t.Fatalf("another address of the /64: %d", r.Status)
 	}
-	// The tab's own address is not held up: nonces, tokens, connections,
-	// its socket.
 	if st := c.state(); st != wire.TabLive {
 		t.Fatalf("the tab's token under a flood: %q", st)
 	}
 	tabConnect(t, w, c, c.socket())
 }
 
-// ---- copy ------------------------------------------------------------
-
-// A guest's tab is stored with copy off whatever the body
-// said; /v1/tabs/copy lowers the owner's open tabs and tells their
-// sockets, and never raises.
+// A guest's tab is stored with copy off whatever the body said; copy only lowers.
 func TestTabCopy(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	s := w.share(trm2, "terminal.typist")
 	g := land(t, w.h, mint(t, w.bob, w.bobID, w.m.ID, trm2, s.ID, "allow"))
@@ -1341,19 +1263,13 @@ func TestTabCopy(t *testing.T) {
 	if r := copyReq("ask"); r.Status != http.StatusNoContent || me() != "off" {
 		t.Fatalf("/v1/tabs/copy raised off to %q", me())
 	}
-	// Another session's lowering does not reach this one's tabs, and Bob's
-	// reaches nothing of Alice's.
 	if r := w.bob.Do(http.MethodPost, "/v1/tabs/copy", map[string]string{"machine_id": w.m.ID, "copy": "off"}); r.Status != http.StatusNoContent {
 		t.Fatalf("bob copy %d", r.Status)
 	}
 }
 
-// ---- presence and Stop sharing -----------------------------------------
-
-// Presence is this resource's only; a guest's tab cannot
-// stop sharing, nor can a tab stop another resource's share; the owner's
-// Stop sharing from the tab ends the guest's tab session.
 func TestTabPresenceAndStopSharing(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	s1 := w.give(w.bob, trm, "terminal.viewer")
 	s2 := w.give(w.bob, trm2, "terminal.viewer")
@@ -1390,7 +1306,6 @@ func TestTabPresenceAndStopSharing(t *testing.T) {
 	if r := revoke(owner, s2.ID); r.Error() != "not_found" {
 		t.Fatalf("a tab stopped another resource's share: %d", r.Status)
 	}
-	// A signature over another share ID.
 	n := owner.nonce()
 	if r := owner.do(http.MethodPost, "/__lem/tab/shares/"+s1.ID+"/revoke", map[string]string{"nonce": n,
 		"jkt": owner.key.jkt, "sig": owner.key.sign(t, signed("revoke", owner.origin(), n, s2.ID))}, nil); r.Error() != "not_found" {
@@ -1413,15 +1328,11 @@ func TestTabPresenceAndStopSharing(t *testing.T) {
 	}
 }
 
-// The owner's own tab gets the active shares of its one
-// resource (what Stop sharing names, tied to presence by grantee_id), as
-// the Workspace's owner view lists them; a guest's tab gets none, and no
-// tab another resource's. tab.me names the owner in both, as the
-// Workspace's guest view knows it.
+// The owner's tab gets its one resource's active shares (what Stop sharing
+// names); a guest's tab gets none.
 func TestTabOwnerSharesAndMark(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
-	// On the same resource: a share Alice ended and an invitation nobody
-	// has accepted. Neither is listed.
 	ended := w.give(w.bob, trm, "terminal.typist")
 	if r := w.alice.Do(http.MethodPost, "/v1/shares/"+ended.ID+"/revoke", nil); r.Status != http.StatusNoContent {
 		t.Fatalf("revoke: %d %s", r.Status, r.Body)
@@ -1483,7 +1394,6 @@ func TestTabOwnerSharesAndMark(t *testing.T) {
 		t.Fatalf("the guest's panel marks %d entries as the owner: %+v", marked, gp.AttachedBy)
 	}
 
-	// Another resource's tab of the owner lists that resource's share only.
 	other := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm2, "", ""))
 	op := cptest.Body[wire.PresenceResponse](t, other.do(http.MethodGet, "/__lem/tab/presence", nil, nil), "presence.response")
 	if len(op.Shares) != 1 || op.Shares[0].ID != s2.ID || op.Shares[0].Role != "terminal.typist" {
@@ -1491,11 +1401,10 @@ func TestTabOwnerSharesAndMark(t *testing.T) {
 	}
 }
 
-// More active shares on one resource than presence.response's shares can
-// hold (an owner's override, or a self-hosted deployment without a
-// people-per-resource limit): the owner's presence still answers, with
-// the first TabSharesMax by share ID, so that a poll never fails.
+// More active shares than presence.response holds (an owner's override, or no
+// per-resource limit): the first TabSharesMax by share ID, so a poll never fails.
 func TestTabOwnerSharesCapped(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	s1 := w.give(w.bob, trm, "terminal.viewer")
 	// TabSharesMax more, after s1's by ID: ULIDs of now start 01[A-Y].
@@ -1527,10 +1436,10 @@ func TestTabOwnerSharesCapped(t *testing.T) {
 	}
 }
 
-// With sharing off for the deployment, revoke answers not_found, so the
-// owner's tab gets no shares to offer Stop sharing on, even while shares
-// made before sharing was switched off are still active in the store.
+// Shares made before sharing was switched off stay active in the store but
+// are not offered.
 func TestTabOwnerSharesNeedSharing(t *testing.T) {
+	parallel(t)
 	h := cptest.New(t, cptest.WithFastTiming, withOwnTabs)
 	w := &sworld{t: t, h: h, alice: h.NewBrowser(), bob: h.NewBrowser()}
 	w.alice.Login("idp", cptest.Alice.Subject)
@@ -1552,12 +1461,8 @@ func TestTabOwnerSharesNeedSharing(t *testing.T) {
 	}
 }
 
-// ---- the resolution API -----------------------------------------------------
-
-// GET /v1/tabs/resolve/{label} names a resource of the
-// signed-in user's own or of a share they hold; another user's label, a
-// malformed one, or an ended share's is the uniform not_found.
 func TestTabResolve(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	label := func(userID, resource string) string {
 		return strings.SplitN(tabHostFor(t, userID, w.m.ID, resource), ".", 2)[0]
@@ -1587,9 +1492,8 @@ func TestTabResolve(t *testing.T) {
 	}
 }
 
-// tab.me gives the bar's names as the CP knows them, and a guest's role
-// and owner; an app's upstream.
 func TestTabMe(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	c := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, app1, "", "allow"))
 	me := cptest.Body[wire.TabMeResponse](t, c.do(http.MethodGet, "/__lem/tab/me", nil, nil), "tab.me.response")
@@ -1605,10 +1509,6 @@ func TestTabMe(t *testing.T) {
 	}
 }
 
-// ---- the t host -------------------------------------------------------
-
-// withDashboard gives the harness a dashboard build holding the tab
-// shell's document and one of its files.
 func withDashboard(t *testing.T) func(*cptest.Setup) {
 	dir := t.TempDir()
 	for name, body := range map[string]string{
@@ -1634,18 +1534,13 @@ func withDashboard(t *testing.T) func(*cptest.Setup) {
 	return func(s *cptest.Setup) { s.Config.DashboardDir = dir }
 }
 
-// A t host serves the shell's document to a top-level
-// navigation only, on any path, with the shell's headers and frame-src exactly
-// its one a or r host; only the shell's files under /__lem/tab/; nothing
-// of the runtime, the worker or /__bb/; and a and r hosts still refuse a
-// top-level document.
 func TestTabHostRouting(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t, withDashboard(t))
 	host := tabHostFor(t, w.aliceID, w.m.ID, trm)
 	c := &tabClient{t: t, h: w.h, host: host, key: newTabKey(t), ip: "198.51.100.7"}
 	nav := http.Header{"Sec-Fetch-Dest": {"document"}, "Sec-Fetch-Mode": {"navigate"}, "Sec-Fetch-Site": {"none"}}
 	doc := func(path string) *cptest.Response { return c.do(http.MethodGet, path, nil, nav) }
-	// Before any open: the document frames nothing.
 	r := doc("/")
 	if r.Status != http.StatusOK || !strings.Contains(r.Header.Get("Content-Security-Policy"), "frame-src 'none';") {
 		t.Fatalf("document before an open: %d %q", r.Status, r.Header.Get("Content-Security-Policy"))
@@ -1673,13 +1568,11 @@ func TestTabHostRouting(t *testing.T) {
 			t.Errorf("%s = %q, want %q", k, got, v)
 		}
 	}
-	// Any path is the document, a query and a fragment too.
 	for _, p := range []string{"/x/y?z=1", "/__bb/start", "/__bitbang__/lem-frame.js", "/__lem/tab/me"} {
 		if r := doc(p); r.Status != http.StatusOK || !strings.Contains(string(r.Body), "shell") {
 			t.Errorf("document at %s: %d", p, r.Status)
 		}
 	}
-	// An app's t host frames its a host, exactly.
 	appHost := tabHostFor(t, w.aliceID, w.m.ID, app1)
 	land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, app1, "", ""))
 	w.h.Clock.Advance(2 * time.Minute) // the code gone: the tab session alone says it
@@ -1688,7 +1581,6 @@ func TestTabHostRouting(t *testing.T) {
 		"frame-src https://a"+appHost[1:]+"; ") {
 		t.Fatalf("an app tab's CSP %q", csp)
 	}
-	// Not a document: the refusal page.
 	refused := func(name string, r *cptest.Response) {
 		t.Helper()
 		if r.Status != http.StatusForbidden || !strings.Contains(string(r.Body), "only works inside") {
@@ -1710,7 +1602,6 @@ func TestTabHostRouting(t *testing.T) {
 		refused(p, c.do(http.MethodGet, p, nil, http.Header{"Sec-Fetch-Dest": {"script"}}))
 	}
 	refused("a POST to the document", c.do(http.MethodPost, "/", []byte("x"), nav))
-	// The shell's own files.
 	for _, p := range []string{"/__lem/tab/shell.js", "/__lem/tab/sub/x.css"} {
 		r := c.do(http.MethodGet, p, nil, http.Header{"Sec-Fetch-Dest": {"script"}})
 		if r.Status != http.StatusOK || r.Header.Get("X-Content-Type-Options") != "nosniff" ||
@@ -1719,8 +1610,6 @@ func TestTabHostRouting(t *testing.T) {
 			t.Errorf("shell file %s: %d", p, r.Status)
 		}
 	}
-	// a and r hosts still refuse a top-level document, and the
-	// dashboard never serves the shell's files.
 	for _, h := range []string{"a" + host[1:], "r" + host[1:]} {
 		x := &tabClient{t: t, h: w.h, host: h, key: c.key, ip: c.ip}
 		refused(h, x.do(http.MethodGet, "/__bb/term", nil, nav))
@@ -1730,19 +1619,15 @@ func TestTabHostRouting(t *testing.T) {
 	}
 }
 
-// The shell's home-screen icon, as the build names it (tab.html's
-// apple-touch-icon, under the shell's assets).
+// As the build names it: tab.html's apple-touch-icon.
 const (
 	tabIconFile  = "__lem/tab/assets/apple-touch-icon-Ab12Cd34.png"
 	tabIconBytes = "\x89PNG\r\n\x1a\nicon"
 )
 
-// The home-screen icon is one of the shell's files: a t
-// host answers it the same, byte for byte and header for header, whoever
-// asks and on whichever t host: with the open tab's session or none, with
-// a cookie or none, and on a t host no open ever made. Its answer says
-// nothing of a label's existence, and sets no cookie.
+// The same answer whoever asks, on any t host, so it reveals no label's existence.
 func TestTabHostIconSaysNothing(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t, withDashboard(t))
 	host := tabHostFor(t, w.aliceID, w.m.ID, trm)
 	opened := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))

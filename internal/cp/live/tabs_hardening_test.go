@@ -32,8 +32,6 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// extraTerminals adds n terminals to the machine's inventory and returns
-// their IDs.
 func extraTerminals(w *sworld, n int) []string {
 	var ids []string
 	for i := 0; i < n; i++ {
@@ -45,11 +43,9 @@ func extraTerminals(w *sworld, n int) []string {
 	return ids
 }
 
-// Requests another site's page can make (no
-// Sec-Fetch-Site same-origin, a foreign Origin) never count against the
-// address's budget: a page looping on /__lem/tab/session leaves the
-// visitor's own tabs working.
+// Another site's page must not spend the visitor's address budget.
 func TestTabCrossSiteCannotSpendBudget(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	c := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
 	evil := http.Header{"Sec-Fetch-Site": {"cross-site"}, "Origin": {"https://evil.test"}}
@@ -57,7 +53,7 @@ func TestTabCrossSiteCannotSpendBudget(t *testing.T) {
 	for i := 0; i < 2*live.TabRequestsPerAddr; i++ {
 		to := c
 		if i%2 == 1 {
-			to = other // a label nobody holds routes here too
+			to = other
 		}
 		r := to.do(http.MethodPost, "/__lem/tab/session",
 			map[string]string{"code": protocol.EncodeBase64URL(token.Random(32))}, evil)
@@ -71,10 +67,9 @@ func TestTabCrossSiteCannotSpendBudget(t *testing.T) {
 	tabConnect(t, w, c, c.socket())
 }
 
-// A nonce the control plane did not issue is refused
-// before anything is recorded, so forged nonces cannot fill the spent set;
-// one the control plane issued is recorded when presented.
+// Refused before anything is recorded, so forged nonces cannot fill the spent set.
 func TestTabSpentSetHoldsIssuedNoncesOnly(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	c := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
 	before := w.h.Core.Hub.TabSpent()
@@ -97,10 +92,9 @@ func TestTabSpentSetHoldsIssuedNoncesOnly(t *testing.T) {
 	}
 }
 
-// Past the per-address rate, a wider network (IPv6
-// /48, IPv4 /24) is limited too: many /64s of one /48 do not multiply the
-// rate. Another network is not held up.
+// Many /64s of one /48 must not multiply the rate.
 func TestTabWideNetworkLimit(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	c := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
 	limited := 0
@@ -123,9 +117,8 @@ func TestTabWideNetworkLimit(t *testing.T) {
 	}
 }
 
-// One sign-in's tab sessions hold at most
-// TabSocketsPerSignIn sockets together.
 func TestTabSocketsPerSignIn(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	per := live.TabSocketsPerTab
 	n := live.TabSocketsPerSignIn/per + 1
@@ -144,10 +137,8 @@ func TestTabSocketsPerSignIn(t *testing.T) {
 	}
 }
 
-// Removing the machine ends its tab sessions gone at
-// once: the socket closes 4001, the connection is revoked, the row says
-// gone.
 func TestTabEndsWithMachineRemoval(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	c := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
 	s := c.socket()
@@ -167,10 +158,9 @@ func TestTabEndsWithMachineRemoval(t *testing.T) {
 	}
 }
 
-// A disabled user's sign-in ends at the sweep and
-// its tab sessions with it, signed_out, in that transaction; the socket
-// closes 4001 and the connection is revoked.
+// Ended at the sweep, in that transaction.
 func TestTabEndsWithUserDisabled(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	c := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
 	s := c.socket()
@@ -191,11 +181,10 @@ func TestTabEndsWithUserDisabled(t *testing.T) {
 	revokedPermit(t, w.ctl, jti)
 }
 
-// A 65th open of one sign-in ends the
-// least recently used tab session, replaced: its socket closes 4001 and
-// its connection is revoked at once. A later sign-out rewrites that row to
-// signed_out, so the shell clears the frame's data all the same.
+// A later sign-out rewrites the replaced row to signed_out, so the shell clears
+// the frame's data all the same.
 func TestTabReplacedThenSignedOut(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	res := append([]string{trm, trm2, trm3}, extraTerminals(w, store.TabsPerSession+1-3)...)
 	var tabs []*tabClient
@@ -231,9 +220,8 @@ func TestTabReplacedThenSignedOut(t *testing.T) {
 	}
 }
 
-// A tab session ended gone (its machine removed) answers
-// signed_out once its sign-in signs out.
 func TestTabGoneThenSignedOut(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	c := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
 	if r := w.alice.Do(http.MethodPost, "/v1/machines/"+w.m.ID+"/revoke", nil); r.Status != http.StatusNoContent {
@@ -250,7 +238,6 @@ func TestTabGoneThenSignedOut(t *testing.T) {
 	}
 }
 
-// once arms a hook for the next call only.
 type once struct{ armed atomic.Bool }
 
 func (o *once) fire(f func()) func() {
@@ -261,7 +248,7 @@ func (o *once) fire(f func()) func() {
 	}
 }
 
-// exchangeIn is land for a hook: it reports a failure instead of stopping.
+// Reports a failure instead of stopping, since it runs inside a hook.
 func exchangeIn(t *testing.T, h *cptest.Harness, op *open) {
 	c := &tabClient{t: t, h: h, host: op.host, key: op.key, ip: "198.51.100.8"}
 	if r := c.do(http.MethodPost, "/__lem/tab/session", exchangeBody(t, op, op.key, op.origin()), nil); r.Status != http.StatusOK {
@@ -269,11 +256,9 @@ func exchangeIn(t *testing.T, h *cptest.Harness, op *open) {
 	}
 }
 
-// A re-key that lands while a tab socket is being
-// registered, or while a connection is being recorded, is seen by the
-// re-checks after registration: the socket closes 4000 and the connection
-// is refused and revoked.
+// A re-key landing during registration must be seen by the re-checks after it.
 func TestTabRechecksAfterRegistration(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	s := w.share(trm3, "terminal.viewer")
 	t.Run("socket", func(t *testing.T) {

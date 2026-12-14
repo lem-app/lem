@@ -23,35 +23,19 @@ import (
 	"syscall"
 )
 
-// EngineLabel is the engine's launchd label; its plist is
-// EngineLabel + ".plist" in UnitDir. launchd gives a job its label in
-// XPC_SERVICE_NAME.
 const EngineLabel = "gg.lem.engine"
 
-// stoppedName is the "Lem stopped itself" marker in Lib. On macOS a revoked
-// engine boots its own job out, which
-// leaves the plist placed and the job not loaded: the same state as the
-// user turning Lem off in Login Items. The marker tells the two apart.
-// It lives in Lib, not the state directory, because re-enrolment moves
-// the state directory aside; uninstall removes it with Lib.
+// A revoked engine on macOS boots its own job out, which looks like the user turning Lem off;
+// the marker tells them apart. In Lib, since re-enrolment moves the state directory aside.
 const stoppedName = "engine-stopped-itself"
 
-// StoppedItselfFile is the marker's path.
 func (l Layout) StoppedItselfFile() string { return filepath.Join(l.Lib(), stoppedName) }
 
-// StoppedItself reports that the engine's job is not loaded because the
-// engine booted it out itself (revoked), not because the user turned Lem
-// off: a regular file at StoppedItselfFile. Starting the job is then
-// right; without the marker, a placed plist whose job is not loaded is the
-// user's choice.
 func StoppedItself(l Layout) bool {
 	fi, err := os.Lstat(l.StoppedItselfFile())
 	return err == nil && fi.Mode().IsRegular()
 }
 
-// MarkStoppedItself records that the engine is about to boot its own job
-// out. Lib must exist (an installed Lem); the file is never written
-// through a symlink.
 func MarkStoppedItself(l Layout) error {
 	f, err := os.OpenFile(l.StoppedItselfFile(), os.O_WRONLY|os.O_CREATE|os.O_TRUNC|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
@@ -61,9 +45,6 @@ func MarkStoppedItself(l Layout) error {
 	return errors.Join(err, f.Close())
 }
 
-// ClearStoppedItself removes the marker, if any, before something starts
-// the engine's job again (lem enroll, install, update, rollback). A
-// revoked engine writes it again.
 func ClearStoppedItself(l Layout) error {
 	if err := os.Remove(l.StoppedItselfFile()); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
@@ -71,9 +52,7 @@ func ClearStoppedItself(l Layout) error {
 	return nil
 }
 
-// engineStarting runs before the installer starts the engine's job (install,
-// update, rollback): the marker goes first, so a revoked engine that boots
-// itself out again writes a fresh one.
+// The marker goes first, so a revoked engine that boots itself out again writes a fresh one.
 func (s *session) engineStarting() {
 	if s.in.Layout.darwin() {
 		if err := ClearStoppedItself(s.in.Layout); err != nil {

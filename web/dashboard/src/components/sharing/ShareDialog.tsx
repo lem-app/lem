@@ -13,25 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * Share a terminal or an app. Once it has anyone, the people and invitations come first, and the
- * form waits behind Add people. The form: invite by email (the default) or
- * create a link, each said plainly; for a terminal "Can view" or "Can
- * type", each in one line, for an app "Can use" alone, with what that hands
- * over always shown above Invite (AppShareNotice); how long access lasts.
- * An engine too old to share is said before anything is made. "Can type"
- * first says what it hands over. "Can type", and any invitation by
- * email, needs a recent sign-in: the form is kept in this tab (never the
- * URL) across it, and comes back filled in. The link is shown once, to copy
- * or share; the owner sends it. An invitation by email gives access as soon
- * as its invitee accepts it, so the sign-in to make it is
- * the owner's yes; one by link waits for the confirm step, which ends with
- * what was given.
- *
- * Each step change moves the focus to the dialog's heading (useStepFocus):
- * the control that had it goes with the step before.
- */
-
 import {
   CheckIcon,
   CircleNotchIcon,
@@ -94,10 +75,9 @@ import { useLive } from '@/components/dialogs/use-live';
 import { Text, useStepFocus } from './bits';
 import { ConfirmPanel, EngineOutdated, OwnerShareRow } from './OwnerShares';
 
-/** How long a share that ended stays in the dialog's list. */
 const RECENT_MS = 14 * 24 * 3600 * 1000;
 
-/** A plausible address; the control plane decides. */
+// A plausible address; the control plane decides.
 const looksLikeEmail = (s: string): boolean => /^[^\s@]+@[^\s@]+$/.test(s);
 
 type Step =
@@ -115,14 +95,11 @@ interface Terms {
   lifetime: number;
 }
 
-/** A refusal, and whether to point at every invitation (Settings). */
 interface Failure {
   text: string;
   settings?: boolean;
 }
 
-/** The owner's open shares, as a key: a limit refusal holds while it is
- * the same. */
 const openKey = (all: readonly ShareItem[]): string =>
   all
     .filter(isPending)
@@ -139,7 +116,6 @@ export function ShareDialog({ request, close }: DialogProps<'share'>) {
   const { machineId, resourceId, draft } = request;
   const isApp = isAppId(resourceId);
   const appsOn = useAppSharing();
-  // A terminal's first offer is Can view; an app has Can use alone.
   const firstRole: ShareRole = isApp ? 'app.user' : 'terminal.viewer';
   const [step, setStep] = useState<Step>(
     request.confirm !== undefined
@@ -148,7 +124,6 @@ export function ShareDialog({ request, close }: DialogProps<'share'>) {
         ? { name: 'warn' }
         : { name: 'form' },
   );
-  // Back from the sign-in an invitation by email asked for: the form, filled in.
   const [resumed, setResumed] = useState(draft !== undefined && draft.role !== 'terminal.typist');
   const [mode, setMode] = useState<Mode>(draft !== undefined && draft.email === '' ? 'link' : 'email');
   const [email, setEmail] = useState(draft?.email ?? '');
@@ -180,8 +155,6 @@ export function ShareDialog({ request, close }: DialogProps<'share'>) {
   const target = mode === 'email' ? email.trim() : '';
   const who = target === '' ? 'the person you send the link to' : target;
   const outdated = newerEngineNeeded(isApp ? 'appSharing' : 'sharing', machine?.engine_version) !== null;
-  // Apps where this deployment does not share them (a link to the dialog
-  // from before): what it says, and no form.
   const unavailable = isApp && !appsOn;
   const showForm = adding ?? (owned.state !== 'ok' || mineOpen.length === 0);
   const blocked = limited !== null && limited === openKey(all);
@@ -192,7 +165,6 @@ export function ShareDialog({ request, close }: DialogProps<'share'>) {
     setLifetime(DEFAULT_LIFETIME[r]);
   };
 
-  /** Fills the form with `t` again (a failed new link). */
   const refill = (t: Terms) => {
     setMode(t.email === '' ? 'link' : 'email');
     setEmail(t.email);
@@ -222,7 +194,7 @@ export function ShareDialog({ request, close }: DialogProps<'share'>) {
       let f: Failure;
       switch (problemCode(err)) {
         case 'reauth_required':
-          // The form waits in this tab; the sign-in comes back to it.
+          // The form waits in this tab, never the URL; the sign-in comes back to it.
           saveDraft(tabStorage(), { machineId, resourceId, ...t });
           leavePage.to(stepUpUrl(resumePath(location.pathname, { share: 'resume' })));
           return;
@@ -265,8 +237,7 @@ export function ShareDialog({ request, close }: DialogProps<'share'>) {
     }
   };
 
-  /** New link: the old invitation is cancelled, then one with the same
-   * terms is made (the client does both: there is no reissue). */
+  // There is no reissue: the old invitation is cancelled, then one with the same terms is made.
   const renew = async (old: ShareItem) => {
     if (!roleFits(resourceId, old.role)) return;
     const t: Terms = { email: old.email ?? '', role: old.role, lifetime: old.lifetime };
@@ -284,7 +255,6 @@ export function ShareDialog({ request, close }: DialogProps<'share'>) {
     void store?.refresh('owned');
     if (!live.current) return;
     if (t.role === 'terminal.typist') {
-      // Shown what "Can type" hands over again, as for any invitation.
       refill(t);
       setStep({ name: 'warn' });
       setBusy(false);
@@ -293,8 +263,6 @@ export function ShareDialog({ request, close }: DialogProps<'share'>) {
     await create(t, true);
   };
 
-  // Opened to make a new link (from a list outside this dialog): once the
-  // list shows that invitation.
   const renewed = useRef(false);
   useEffect(() => {
     if (renewed.current || request.newLink === undefined || owned.state !== 'ok') return;
@@ -332,8 +300,8 @@ export function ShareDialog({ request, close }: DialogProps<'share'>) {
         : step.name === 'given'
           ? 'Access given'
           : `Share ${quoted}`;
-  // A click beside the dialog does not throw away what was typed, the
-  // warning, or a link shown only once.
+  // A click beside the dialog does not throw away what was typed, the warning, or a link shown only
+  // once.
   const keep =
     step.name === 'warn' ||
     step.name === 'created' ||
@@ -426,7 +394,6 @@ export function ShareDialog({ request, close }: DialogProps<'share'>) {
                     Sharing apps isn&apos;t available on this Lem service.
                   </Alert>
                 ) : outdated ? (
-                  // No form that cannot be sent: what to do instead.
                   <EngineOutdated
                     alias={alias}
                     engineVersion={machine?.engine_version}
@@ -546,7 +513,6 @@ export function ShareDialog({ request, close }: DialogProps<'share'>) {
   );
 }
 
-/** The form's fields: how to invite, who, what access, until when. */
 function ShareForm({
   ids,
   mode,
@@ -575,15 +541,12 @@ function ShareForm({
   lifetime: number;
   setLifetime: (n: number) => void;
   alias: string;
-  /** Sharing an app: its name and port (Can use alone, and what it hands
-   * over); null for a terminal. */
   app: { label: string; port: number | undefined } | null;
   busy: boolean;
   separated: boolean;
   autofocus: boolean;
 }) {
   const emailRef = useRef<HTMLInputElement>(null);
-  // Opened by Add people, or switched back to email: the address next.
   const first = useRef(true);
   useEffect(() => {
     if (first.current && autofocus) {
@@ -661,7 +624,6 @@ function ShareForm({
         </p>
       )}
       {app !== null ? (
-        // One role for an app: said, not offered.
         <div className="flex flex-col gap-2" role="group" aria-labelledby={`${ids}-access`}>
           <p
             id={`${ids}-access`}
@@ -730,19 +692,6 @@ function ShareForm({
   );
 }
 
-/**
- * What sharing an app hands over, always shown above
- * Invite, never behind a click. The app sees a guest's visits as the
- * owner's, from the machine itself; Lem bounds where they go, not what the
- * app does with them. The pause when what serves the port changes (the
- * engine pins its executable, working directory and arguments, so a
- * restart with other flags pauses too) is said with its limit: the engine
- * pins the program only for an app of its own user, so another user's app,
- * or one in a container, has no such check. The inventory does not say
- * which an app is, so this one line stands for all three cases; the
- * line naming another user's program ("Served by the user root on nas, not
- * by you.") is not shown, and not tested, until the inventory reports the pin.
- */
 export function AppShareNotice({
   label,
   alias,
@@ -788,7 +737,6 @@ export function AppShareNotice({
   );
 }
 
-/** What "Can type" hands over, before the invitation exists. */
 function TypeWarning({
   who,
   label,
@@ -801,8 +749,6 @@ function TypeWarning({
   label: string;
   alias: string;
   lifetime: number;
-  /** Invited by email: access starts when they accept, with no later
-   * confirm, so this is the last word before it. */
   byEmail: boolean;
   resumed: boolean;
 }) {
@@ -842,7 +788,6 @@ function TypeWarning({
   );
 }
 
-/** The link, once, to copy or hand to the phone's share sheet. */
 function Created({
   step,
   onAnother,
@@ -873,7 +818,6 @@ function Created({
       timer.current = setTimeout(() => setCopied(false), 2000);
     }, select);
   };
-  // The share sheet, where the browser has one: the link only.
   const canShare = typeof navigator.share === 'function';
   const share = () => {
     navigator.share({ url: step.link }).catch(() => {
@@ -930,7 +874,6 @@ function Created({
   );
 }
 
-/** After Give access: what was given, to whom, until when. */
 function Given({ share, close }: { share: ShareItem; close: () => void }) {
   const who = granteeName(share);
   const what =
@@ -956,7 +899,6 @@ function Given({ share, close }: { share: ShareItem; close: () => void }) {
   );
 }
 
-/** Who has the terminal or app, or is invited to it. */
 function PeopleList({
   shares,
   isApp,
@@ -1008,7 +950,6 @@ function PeopleList({
   );
 }
 
-/** What ended lately, under the form. */
 function EndedList({ shares }: { shares: ShareItem[] }) {
   const now = Date.now();
   const ended = shares.filter((s) => isOver(s) && now - (s.ended_at ?? s.created_at) < RECENT_MS).slice(0, 5);

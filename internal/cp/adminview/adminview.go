@@ -13,29 +13,16 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Package adminview holds the admin API's shapes: what the read-only store (store.Reader) reads
-// and the admin handlers (internal/cp/adminweb) send. Field for field with
-// web/dashboard/src/admin/api/types.ts. Times are Unix milliseconds UTC
-// (Ms), nil when never; sizes are bytes.
-//
-// No type here has a field for a secret: no cookie, code, challenge,
-// continuity token, hash, permit, handle or key material, and no resource
-// name from an inventory. The display name is on UserAccount (the User page)
-// and nowhere else. A user's email and a machine's name sit beside the
-// user's or machine's id wherever a page shows one, each in a field named for the id it belongs to
-// (OwnerEmail beside OwnerUserID, MachineName beside MachineID, ...); ""
-// when the user or machine is gone.
+// Field for field with web/dashboard/src/admin/api/types.ts.
+// No type here may hold a secret; the display name is on UserAccount only.
 package adminview
 
 import "time"
 
-// Ms is a time as Unix milliseconds UTC.
 type Ms = int64
 
-// MsOf is t in milliseconds.
 func MsOf(t time.Time) Ms { return t.UnixMilli() }
 
-// MsPtr is t in milliseconds, nil for nil.
 func MsPtr(t *time.Time) *Ms {
 	if t == nil {
 		return nil
@@ -44,8 +31,6 @@ func MsPtr(t *time.Time) *Ms {
 	return &m
 }
 
-// UserRow is a user in the Users list: ids, counts and the email, never
-// the name.
 type UserRow struct {
 	ID              string `json:"id"`
 	Email           string `json:"email"`
@@ -57,24 +42,21 @@ type UserRow struct {
 	SessionsLive    int    `json:"sessions_live"`
 	RelayMonthBytes int64  `json:"relay_month_bytes"`
 	Plan            string `json:"plan"`
-	// Issuer is the user's issuer URL, mapped to Provider by the handler.
-	Issuer string `json:"-"`
+	Issuer          string `json:"-"`
 }
 
-// UserQuery selects users.
 type UserQuery struct {
-	IDPrefix string // a prefix of the id
-	Email    string // a part of an address (lower-cased), or ""
-	Status   string // "", active, disabled
-	Sort     string // created, last_seen, relay, email
+	IDPrefix string
+	Email    string
+	Status   string
+	Sort     string
 	Desc     bool
 	Offset   int
 	Limit    int
-	Month    string // the relay month counted
+	Month    string
 	Now      time.Time
 }
 
-// UserAccount is the User page's account: the one place with the name.
 type UserAccount struct {
 	ID            string `json:"id"`
 	Provider      string `json:"provider"`
@@ -86,18 +68,16 @@ type UserAccount struct {
 	Status        string `json:"status"`
 	CreatedMs     Ms     `json:"created_ms"`
 	TenantID      string `json:"tenant_id"`
-	Plan          string `json:"plan"` // users.plan
+	Plan          string `json:"plan"`
 }
 
-// AllowEntryOfUser is an allowlist entry bound to a user.
 type AllowEntryOfUser struct {
 	ID        string `json:"id"`
-	Kind      string `json:"kind"` // email, subject
+	Kind      string `json:"kind"`
 	CreatedMs Ms     `json:"created_ms"`
 	BoundMs   *Ms    `json:"bound_ms"`
 }
 
-// SessionRow is one sign-in session: its sid (an id), never its cookie.
 type SessionRow struct {
 	SID               string `json:"sid"`
 	CreatedMs         Ms     `json:"created_ms"`
@@ -108,10 +88,9 @@ type SessionRow struct {
 	RevokedMs         *Ms    `json:"revoked_ms"`
 	Live              bool   `json:"live"`
 	Network           string `json:"network"`
-	Browser           string `json:"browser"` // the sign-in's browser (sessions' column of it)
+	Browser           string `json:"browser"`
 }
 
-// UserMachine is one of a user's machines, on the User page.
 type UserMachine struct {
 	ID            string `json:"id"`
 	Alias         string `json:"alias"`
@@ -123,37 +102,29 @@ type UserMachine struct {
 	LastSeenMs    *Ms    `json:"last_seen_ms"`
 }
 
-// MonthBytes is a user's relay month: the bytes of the own pool (their own
-// machines) and of the shared pool (what is shared with them).
 type MonthBytes struct {
 	Month       string `json:"month"`
 	Bytes       int64  `json:"bytes"`
 	SharedBytes int64  `json:"shared_bytes"`
 }
 
-// Allowances are the plan's relay allowances, before any user's override
-// (-1 unlimited): Own for users' own machines, Shared for what is shared
-// with them.
+// -1 is unlimited.
 type Allowances struct {
 	Own, Shared int64
 }
 
-// Workspace is when a user's workspace was last saved: never its tabs.
 type Workspace struct {
 	Revision  int64 `json:"revision"`
 	UpdatedMs Ms    `json:"updated_ms"`
 }
 
-// Override is one limit the operator set for a user
-// (entitlement_overrides); the handler formats it with its key.
 type Override struct {
 	Key   string
 	Value int64
-	SetAt int64 // Unix seconds
+	SetAt int64
 	Note  string
 }
 
-// UserDetail is what the store reads for the User page.
 type UserDetail struct {
 	User      UserAccount
 	Overrides []Override
@@ -165,10 +136,7 @@ type UserDetail struct {
 	Events    []AuditEvent
 }
 
-// AuditEvent is one audit row. The handlers send Client as the address's
-// network (/24, /48), never the address; Alias and PreviousAlias (the
-// machine's name at the event) are blank in the audit log, a list, which
-// shows the machine's name now (MachineName).
+// Handlers send Client as the address's network (/24, /48), never the address.
 type AuditEvent struct {
 	ID            int64  `json:"id"`
 	AtMs          Ms     `json:"at_ms"`
@@ -188,21 +156,18 @@ type AuditEvent struct {
 	PreviousAlias string `json:"previous_alias"`
 }
 
-// AuditQuery selects audit events, newest first.
 type AuditQuery struct {
-	Types      []string // any of these; empty: any type
-	NotTypes   []string // none of these
-	UserID     string   // acted, or in the user's tenant
+	Types      []string
+	NotTypes   []string
+	UserID     string
 	MachineID  string
 	Enrollment string
 	Since      *time.Time
 	Until      *time.Time
-	Before     int64 // events with a smaller id; 0: from the newest
+	Before     int64
 	Limit      int
 }
 
-// MachineRow is a machine in a list: its name (the alias its owner gave
-// it) and its owner's email beside their ids.
 type MachineRow struct {
 	ID            string `json:"id"`
 	Name          string `json:"name"`
@@ -218,30 +183,25 @@ type MachineRow struct {
 	RevokedMs     *Ms    `json:"revoked_ms"`
 }
 
-// MachineQuery selects machines.
 type MachineQuery struct {
 	IDPrefix string
 	Owner    string
-	// Search is a part of the machine's name or of its owner's email
-	// (lower-cased), or "".
 	Search   string
-	Status   string   // "", active, revoked
-	Online   *bool    // nil: either
-	OnlineIs []string // the machines online now (the hub's), for Online
-	Version  string   // exact engine_version; "" any
-	Sort     string   // enrolled, last_seen, version, name, owner
+	Status   string
+	Online   *bool
+	OnlineIs []string
+	Version  string
+	Sort     string
 	Desc     bool
 	Offset   int
 	Limit    int
 }
 
-// VersionCount is how many active machines run a version.
 type VersionCount struct {
 	Version string `json:"version"`
 	Count   int    `json:"count"`
 }
 
-// MachineIdentity is the Machine page's machine.
 type MachineIdentity struct {
 	MachineRow
 	TenantID     string `json:"tenant_id"`
@@ -251,7 +211,6 @@ type MachineIdentity struct {
 	PublicKey    []byte `json:"-"`
 }
 
-// MachineKey is one key a machine held.
 type MachineKey struct {
 	Version     uint32 `json:"version"`
 	Fingerprint string `json:"fingerprint"`
@@ -260,7 +219,6 @@ type MachineKey struct {
 	PublicKey   []byte `json:"-"`
 }
 
-// Inventory is a machine's resources as counts only.
 type Inventory struct {
 	UpdatedMs Ms             `json:"updated_ms"`
 	Seq       uint64         `json:"seq"`
@@ -269,7 +227,6 @@ type Inventory struct {
 	Unknown   int            `json:"unknown"`
 }
 
-// MachineDetail is what the store reads for the Machine page.
 type MachineDetail struct {
 	Machine    MachineIdentity
 	Keys       []MachineKey
@@ -278,7 +235,6 @@ type MachineDetail struct {
 	Events     []AuditEvent
 }
 
-// EnrollmentRow is an enrollment: no hostname, address or code.
 type EnrollmentRow struct {
 	ID                  string `json:"id"`
 	Status              string `json:"status"`
@@ -300,7 +256,6 @@ type EnrollmentRow struct {
 	ReplacesMachineName string `json:"replaces_machine_name"`
 }
 
-// EnrollmentQuery selects enrollments, newest first.
 type EnrollmentQuery struct {
 	Status string
 	ID     string
@@ -309,9 +264,7 @@ type EnrollmentQuery struct {
 	Now    time.Time
 }
 
-// AllowEntry is an allowlist entry in the Sign-ups list: never the
-// entry's own email (an invited person's address, shown one entry at a
-// time); the email of the user it is bound to, beside UserID.
+// Never the entry's own email: an invited person's address is shown one entry at a time.
 type AllowEntry struct {
 	ID            string `json:"id"`
 	Provider      string `json:"provider"`
@@ -327,15 +280,12 @@ type AllowEntry struct {
 	HasEmail      bool   `json:"-"`
 }
 
-// Refusal is a refused sign-up: when, and from which network.
 type Refusal struct {
 	ID      int64  `json:"id"`
 	AtMs    Ms     `json:"at_ms"`
 	Network string `json:"network"`
 }
 
-// SignupUser is a user as the Sign-ups page lists them: one no allowlist
-// entry admits, one of the newest, or a disabled one.
 type SignupUser struct {
 	UserID    string `json:"user_id"`
 	UserEmail string `json:"user_email"`
@@ -345,80 +295,66 @@ type SignupUser struct {
 	Issuer    string `json:"-"`
 }
 
-// Signups is what the store reads for the Sign-ups page.
 type Signups struct {
 	Entries          []AllowEntry
 	EntriesTruncated bool
 	Recent           []Refusal
 	In24h, In7d      int
 	WithoutEntry     []SignupUser
-	// RecentUsers are the newest 50 users, entry or not; DisabledUsers the
-	// newest 500 disabled ones.
-	RecentUsers   []SignupUser
-	DisabledUsers []SignupUser
+	RecentUsers      []SignupUser
+	DisabledUsers    []SignupUser
 }
 
-// RelayTotal is one month's relayed bytes over every user.
 type RelayTotal struct {
 	Month string `json:"month"`
 	Bytes int64  `json:"bytes"`
 	Users int    `json:"users"`
 }
 
-// RelayUser is one user's bytes of one pool in a month.
 type RelayUser struct {
-	UserID    string  `json:"user_id"`
-	UserEmail string  `json:"user_email"`
-	Pool      string  `json:"pool"` // "own" or "shared"
-	Bytes     int64   `json:"bytes"`
-	Share     float64 `json:"share"` // of the user's allowance of the pool; 0 when unlimited
-	// AllowanceBytes is the user's allowance of the pool (-1 unlimited);
-	// Overridden when the operator set it.
-	AllowanceBytes int64 `json:"allowance_bytes"`
-	Overridden     bool  `json:"overridden"`
+	UserID         string  `json:"user_id"`
+	UserEmail      string  `json:"user_email"`
+	Pool           string  `json:"pool"`
+	Bytes          int64   `json:"bytes"`
+	Share          float64 `json:"share"`
+	AllowanceBytes int64   `json:"allowance_bytes"`
+	Overridden     bool    `json:"overridden"`
 }
 
-// MeterStream is one coturn process's report stream.
 type MeterStream struct {
-	Boot   string `json:"boot"` // a prefix of the boot id
+	Boot   string `json:"boot"`
 	Seq    int64  `json:"seq"`
 	SeenMs Ms     `json:"seen_ms"`
 }
 
-// Relay is what the store reads for the Relay page.
 type Relay struct {
 	Months           []string
-	MonthBytes       int64 // both pools
-	MonthSharedBytes int64 // the shared pool's part of MonthBytes
+	MonthBytes       int64
+	MonthSharedBytes int64
 	Totals           []RelayTotal
 	Users            []RelayUser
 	UsersMore        bool
 	Streams          []MeterStream
-	Over, Near       int // users with a pool over (near) its allowance, each once
+	Over, Near       int
 	ActiveUsers      int
 	MonthQueried     string
 }
 
-// Overview is what the store reads for the Overview page.
 type Overview struct {
 	UsersTotal, UsersActive, UsersDisabled, UsersNew, UsersSignedIn int
 	MachinesActive, MachinesRemoved, MachinesEnrolled               int
 	Versions                                                        []VersionCount
 	EnrollmentsPending, EnrollmentsNotPolling                       int
 	InvitedNotSignedIn                                              int
-	// EventCounts are the audit events in the window by type, over the
-	// newest MaxEventScan events; Truncated when the window reaches past them.
-	EventCounts map[string]int
-	Truncated   bool
-	Daily       []Daily
-	RelayMonth  int64
-	RelayOver   int
-	RelayNear   int
-	// Reports received in the window, and kept in all.
-	ReportsInWindow, ReportsTotal int
+	EventCounts                                                     map[string]int
+	Truncated                                                       bool
+	Daily                                                           []Daily
+	RelayMonth                                                      int64
+	RelayOver                                                       int
+	RelayNear                                                       int
+	ReportsInWindow, ReportsTotal                                   int
 }
 
-// ReportRow is an abuse report without its text.
 type ReportRow struct {
 	ID             string `json:"id"`
 	CreatedMs      Ms     `json:"created_ms"`
@@ -431,7 +367,6 @@ type ReportRow struct {
 	TextBytes      int    `json:"text_bytes"`
 }
 
-// Daily is one UTC day's counts.
 type Daily struct {
 	Day              string `json:"day"`
 	NewUsers         int    `json:"new_users"`
@@ -439,14 +374,12 @@ type Daily struct {
 	MachinesEnrolled int    `json:"machines_enrolled"`
 }
 
-// Migration is one applied schema step.
 type Migration struct {
 	Version   int    `json:"version"`
 	Name      string `json:"name"`
 	AppliedMs Ms     `json:"applied_ms"`
 }
 
-// SigningKey is a permit-signing key's public state.
 type SigningKey struct {
 	KID         string `json:"kid"`
 	State       string `json:"state"`
@@ -454,7 +387,6 @@ type SigningKey struct {
 	WithdrawnMs *Ms    `json:"withdrawn_ms"`
 }
 
-// Database is the System page's database.
 type Database struct {
 	SchemaVersion int            `json:"schema_version"`
 	SizeBytes     int64          `json:"size_bytes"`

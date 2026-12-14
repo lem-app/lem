@@ -24,10 +24,6 @@ import (
 	"github.com/lem-app/lem/internal/install"
 )
 
-// The one seam between the platforms: everywhere but
-// macOS, the installer drives systemd --user and reads /proc, as before.
-
-// installOS is the installer's Layout.OS: "" is Linux.
 const installOS = ""
 
 func newSupervisor(r install.Runner, _ install.Layout) install.Systemd {
@@ -36,13 +32,9 @@ func newSupervisor(r install.Runner, _ install.Layout) install.Systemd {
 
 func newHost() install.Host { return install.ProcHost{} }
 
-// platformStatus: lem status adds nothing here (macOS adds its launchd
-// lines).
 func platformStatus(install.Layout) []string { return nil }
 
-// selfBootout is nil: systemd needs nothing, the engine unit has
-// RestartPreventExitStatus=3 (stopRevokedJob).
+// nil: the systemd unit has RestartPreventExitStatus=3.
 var selfBootout func(label string, stderr io.Writer) error
 
-// darwinStartHint is macOS's only (afterEnrollHint has Linux's).
 func darwinStartHint(install.Layout) (string, bool) { return "", false }

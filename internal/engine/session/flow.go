@@ -30,8 +30,7 @@ func receiveErrorCode(err error) string {
 	return "receive_overflow"
 }
 
-// streamState owns one stream's ordering, receive bounds, and directional
-// flow-control counters. Its queue is never written with a blocking send.
+// Its queue is never written with a blocking send.
 type streamState struct {
 	id      uint32
 	handler streamtype.StreamHandler
@@ -55,11 +54,8 @@ type streamState struct {
 	receiveQueuedFIN bool
 	sendFIN          bool
 
-	// budgets holds this stream's slot and its queued bytes; both
-	// are given back once, when the stream stops.
 	budgets budgets
 
-	// fragmenting is accessed only by the stream worker.
 	fragmenting bool
 	writeMu     sync.Mutex
 }
@@ -74,16 +70,12 @@ func newStreamState(id uint32, handler streamtype.StreamHandler, flow bool) *str
 		sendWake: make(chan struct{}),
 	}
 	if flow {
-		// The v4 SYN opens both directions with the protocol's implicit
-		// initial window; no window_update round trip is required.
 		st.advertised = protocol.InitialStreamWindow
 		st.sendMax = protocol.InitialStreamWindow
 	}
 	return st
 }
 
-// enqueue accepts a frame only if both the negotiated receive window and the
-// local queue bounds allow it. It never waits for the stream worker.
 func (st *streamState) enqueue(frame protocol.Frame) error {
 	bytes := len(frame.Payload)
 	flowBytes := frame.FlowBytes()
@@ -114,8 +106,7 @@ func (st *streamState) enqueue(frame protocol.Frame) error {
 			message: fmt.Sprintf("stream %d receive queue is full", st.id),
 		}
 	}
-	// And the session's and the engine's queued-bytes budgets, so a
-	// window per stream cannot multiply without limit.
+	// The session's and the engine's budgets too, so a window per stream cannot multiply without limit.
 	if !st.budgets.takeBytes(bytes, st.queuedBytes) {
 		return &streamReceiveError{code: BusyCode, message: BusyMessage}
 	}
@@ -130,8 +121,7 @@ func (st *streamState) enqueue(frame protocol.Frame) error {
 	case st.queue <- frame:
 		return nil
 	default:
-		// queuedFrames and the channel capacity use the same limit, so this
-		// is only reachable if an invariant changes. Roll back conservatively.
+		// Unreachable unless an invariant changes: roll back conservatively.
 		st.received -= flowBytes
 		if frame.IsFIN() {
 			st.receiveQueuedFIN = false
@@ -147,7 +137,6 @@ func (st *streamState) dequeued(frame protocol.Frame) {
 	st.mu.Lock()
 	st.queuedFrames--
 	if !st.closed {
-		// Once stopped, stopNow gave back everything still queued.
 		st.queuedBytes -= len(frame.Payload)
 		st.budgets.giveBytes(len(frame.Payload))
 	}
@@ -306,23 +295,19 @@ func (s *Session) failStream(st *streamState, code, message string, notifyPeer b
 
 	stream := newStreamCtx(s, st.id)
 	go func() {
-		// Tear down the local sink first so a blocked handler is released even
-		// if the best-effort reset notification cannot be sent promptly.
+		// The local sink first, so a blocked handler is released even if the reset cannot be sent promptly.
 		if resetHandler, ok := st.handler.(streamtype.ResetHandler); ok {
 			resetHandler.OnReset(stream, code, message)
 		}
-		// A writer may already have reserved credit when the stream fails.
-		// Wait for that in-flight frame to finish before putting the terminal
-		// reset on the ordered data channel. Writers still waiting for credit
-		// were woken by stopNow and will release this lock without sending.
+		// A writer may have reserved credit already: wait for its frame before putting the reset on
+		// the ordered channel.
 		st.writeMu.Lock()
 		defer st.writeMu.Unlock()
 		if notifyPeer {
 			if st.flow {
 				s.sendReset(st.id, code, message)
 			} else {
-				// Legacy peers have no full-stream reset. An empty FIN is the
-				// closest best-effort signal and remains stream-local.
+				// Legacy peers have no full-stream reset; an empty FIN is the closest signal.
 				_ = s.sendFrame(st.id, protocol.FlagFIN, nil)
 			}
 		}
@@ -434,10 +419,7 @@ func (s *Session) sendStreamFrame(streamID uint32, flags uint16, payload []byte)
 	return nil
 }
 
-// Close stops all per-stream workers and releases writers waiting for credit.
-// Closed reports whether the session has been shut down. Once true it
-// dispatches nothing further, which is what lets a listener revoke access
-// instantly and still take its time closing the connection underneath.
+// Once closed it dispatches nothing, so access can be revoked at once while the connection closes later.
 func (s *Session) Closed() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()

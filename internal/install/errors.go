@@ -17,9 +17,6 @@ package install
 
 import "errors"
 
-// Every refusal is a *Refusal wrapping one of these kinds, so callers and
-// tests can tell them apart with errors.Is, and its text says what
-// happened and what to do.
 var (
 	ErrRoot              = errors.New("running as root")
 	ErrNoUserManager     = errors.New("no systemd user manager")
@@ -44,13 +41,11 @@ var (
 	ErrRollbackFailed    = errors.New("the rollback did not become healthy either")
 	ErrRevoked           = errors.New("the owner removed this machine")
 	ErrNotConfirmed      = errors.New("not confirmed")
-	ErrEnrollPending     = errors.New("enrollment not completed") // installed; one step left (lem install exits 3)
-	ErrEnrollFailed      = errors.New("enrollment failed")        // installed; the enrollment failed or was declined
+	ErrEnrollPending     = errors.New("enrollment not completed") // lem install exits 3
+	ErrEnrollFailed      = errors.New("enrollment failed")
 	ErrFetch             = errors.New("a release could not be fetched")
 )
 
-// Refusal is an installer error: Kind (one of the Err* above), what
-// happened and, when there is one, the command or step that fixes it.
 type Refusal struct {
 	Kind error
 	What string

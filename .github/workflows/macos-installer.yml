@@ -77,6 +77,13 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
+      # A replaced queue group's ref is deleted: its run stops here. Only
+      # "no such ref" (2) stops it; a failed lookup goes on, a live run too.
+      - name: This queue group is still live
+        if: github.event_name == 'merge_group'
+        shell: bash
+        run: |
+          rc=0; GIT_TERMINAL_PROMPT=0 git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_REF" >/dev/null || rc=$?; [ "$rc" != 2 ] || { echo "::error::$GITHUB_REF is gone: this queue group was replaced"; exit 1; }
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -91,7 +98,12 @@ jobs:
       - name: Upload the test releases
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: macos-test-releases-${{ github.run_id }}-${{ github.run_attempt }}
+          # Named by the run alone: re-running only a failed macOS job keeps
+          # this job's upload from the earlier attempt, so the attempt's
+          # number would name an artifact that does not exist. A re-run of
+          # this job replaces it (overwrite), from the run's same commit.
+          name: macos-test-releases-${{ github.run_id }}
+          overwrite: true
           path: ${{ runner.temp }}/releases
           retention-days: 3
           if-no-files-found: error
@@ -105,6 +117,13 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 25
     steps:
+      # A replaced queue group's ref is deleted: its run stops here. Only
+      # "no such ref" (2) stops it; a failed lookup goes on, a live run too.
+      - name: This queue group is still live
+        if: github.event_name == 'merge_group'
+        shell: bash
+        run: |
+          rc=0; GIT_TERMINAL_PROMPT=0 git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_REF" >/dev/null || rc=$?; [ "$rc" != 2 ] || { echo "::error::$GITHUB_REF is gone: this queue group was replaced"; exit 1; }
       - name: The job runs in the console user's gui/<uid> session
         run: |
           set -eu
@@ -168,7 +187,7 @@ jobs:
       - name: Download the test releases
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: macos-test-releases-${{ github.run_id }}-${{ github.run_attempt }}
+          name: macos-test-releases-${{ github.run_id }}
           path: ${{ runner.temp }}/releases
 
       - name: Serve them over HTTPS on 127.0.0.1:8443 (the installer harness's fixture, native)
@@ -240,6 +259,13 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 20
     steps:
+      # A replaced queue group's ref is deleted: its run stops here. Only
+      # "no such ref" (2) stops it; a failed lookup goes on, a live run too.
+      - name: This queue group is still live
+        if: github.event_name == 'merge_group'
+        shell: bash
+        run: |
+          rc=0; GIT_TERMINAL_PROMPT=0 git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_REF" >/dev/null || rc=$?; [ "$rc" != 2 ] || { echo "::error::$GITHUB_REF is gone: this queue group was replaced"; exit 1; }
       - name: The job runs in the console user's gui/<uid> session
         run: |
           set -eu
@@ -272,7 +298,7 @@ jobs:
       - name: Download the test releases
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: macos-test-releases-${{ github.run_id }}-${{ github.run_attempt }}
+          name: macos-test-releases-${{ github.run_id }}
           path: ${{ runner.temp }}/releases
 
       - name: Serve them over HTTPS on 127.0.0.1:8443; trust the test CA (System keychain, this VM only)

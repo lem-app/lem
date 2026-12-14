@@ -13,13 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The admin API's client: GET
-// only, relative to this origin, and every request carries the access
-// token as `Lem-Admin: <token>` (lib/token.ts), which the front door
-// requires of the API; a 401 `token` answer forgets it and brings back the
-// prompt. An email may go in a request's query string (the Users list's
-// email search, the Machines list's search); it never goes in the page's
-// own address.
+// An email may go in a request's query string, never in the page's own address.
 
 import type {
   Audit,
@@ -42,7 +36,6 @@ export const API_BASE = '/admin/api/v1';
 
 export type ErrorKind = 'network' | 'refused' | 'not_found' | 'token' | 'http';
 
-/** A failed read, with what the page says about it. */
 export class AdminError extends Error {
   readonly kind: ErrorKind;
   readonly status: number;
@@ -55,7 +48,6 @@ export class AdminError extends Error {
   }
 }
 
-/** The sentence for a failed read of `what` ("users", "this machine"). */
 export function describeError(err: unknown, what: string, port: string = location.port): string {
   if (!(err instanceof AdminError)) return `Could not read ${what}.`;
   switch (err.kind) {
@@ -90,11 +82,10 @@ export function createClient(
   fetchFn: Fetch = (i, init) => fetch(i, init),
   store: TokenStore = defaultTokens,
 ) {
-  // `given`: a pasted token being checked, which the store does not hold
-  // yet and a refusal of which leaves the store alone.
+  // `given`: a pasted token being checked; the store does not hold it yet, and its refusal leaves
+  // the store alone.
   async function get<T>(path: string, q: Query = {}, signal?: AbortSignal, given?: string): Promise<T> {
     const token = given ?? store.get();
-    // No token, no request: the prompt shows instead.
     if (token === null) throw new AdminError('token', 401, 'token');
     let res: Response;
     try {
@@ -131,8 +122,6 @@ export function createClient(
     return (await res.json()) as T;
   }
   return {
-    /** Checks a pasted token by reading the service: resolves when the
-     * control plane accepts it. The caller stores it. */
     check: (token: string, s?: AbortSignal) =>
       get<{ now_ms: number; service: Service }>('/service', {}, s, token),
     service: (s?: AbortSignal) => get<{ now_ms: number; service: Service }>('/service', {}, s),

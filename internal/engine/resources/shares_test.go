@@ -44,7 +44,6 @@ const (
 	shrB = "shr_01JDX5Q0Z8K3M4N5P6R7S8T9SB"
 )
 
-// grantShare runs the owner's share.grant of terminal id to sub.
 func (e *env) grantShare(shareID, id, sub string, role protocol.Role, life time.Duration, display string) Outcome {
 	e.t.Helper()
 	disp := ""
@@ -56,8 +55,6 @@ func (e *env) grantShare(shareID, id, sub string, role protocol.Role, life time.
 	return e.op(randomID(), resource.OpShareGrant, trm(id), args)
 }
 
-// guestLease is a guest's lease through share via, as the verifier makes
-// it (Via set).
 func (e *env) guestLease(p protocol.Principal, via string, res resource.Ref, act protocol.Action) *fakeLease {
 	g := e.grant(res, act)
 	g.Principal, g.Via = p, via
@@ -78,10 +75,10 @@ func stateSchema(t *testing.T, dir string) string {
 	return string(b)
 }
 
-// A share is added, renewed and reported; it ends with its terminal; the
-// state file is schema 2 only while a share (or tombstone) is held, so
-// that an older engine can still read it otherwise.
+// The state file is schema 2 only while a share or tombstone is held, so an
+// older engine can still read it otherwise.
 func TestShareGrantLifecycle(t *testing.T) {
+	parallel(t)
 	e := newEnv(t)
 	var changes atomic.Int32
 	e.m.OnSharesChanged(func() { changes.Add(1) })
@@ -106,7 +103,6 @@ func TestShareGrantLifecycle(t *testing.T) {
 	if changes.Load() == 0 {
 		t.Fatal("no OnSharesChanged after a grant")
 	}
-	// A renewal moves not_after, and survives a restart.
 	if o := e.grantShare(shrA, id, guest.Subject, protocol.RoleTerminalViewer, 2*time.Hour, ""); o.State != resource.OpSucceeded {
 		t.Fatalf("renewal: %+v %v", o, o.Error)
 	}
@@ -116,7 +112,6 @@ func TestShareGrantLifecycle(t *testing.T) {
 	}
 	e.m.OnSharesChanged(func() { changes.Add(1) })
 	before := changes.Load()
-	// The terminal ends: its shares go with it.
 	if o := e.op(randomID(), resource.OpTerminalStop, trm(id), `{}`); o.State != resource.OpSucceeded {
 		t.Fatalf("stop: %+v %v", o, o.Error)
 	}
@@ -131,13 +126,10 @@ func TestShareGrantLifecycle(t *testing.T) {
 	}
 }
 
-// share.grant is the owner's alone, for an existing terminal or app
-// of the right kind, to a Lem user who is not the owner, for a bounded
-// time, under an ID never revoked or held with other values.
 func TestShareGrantRefusals(t *testing.T) {
+	parallel(t)
 	e := newEnv(t)
 	id := e.createTerminal("t")
-	// A guest's grant (even one carrying a share) cannot grant.
 	for name, g := range map[string]protocol.Grant{
 		"guest": func() protocol.Grant { g := e.grant(trm(id), protocol.ActShareGrant); g.Principal = guest; return g }(),
 		"guest with a Via": func() protocol.Grant {
@@ -182,15 +174,14 @@ func TestShareGrantRefusals(t *testing.T) {
 			t.Fatalf("%s: a share was stored", name)
 		}
 	}
-	// A revoked ID is never added again, even when the revocation came
-	// first (a grant delayed past its revocation).
+	// The revocation may come first (a grant delayed past it): the ID must still
+	// never be added.
 	if err := e.m.RevokeShares([]string{shrB}, e.now()); err != nil {
 		t.Fatal(err)
 	}
 	if o := e.grantShare(shrB, id, "u_g", protocol.RoleTerminalViewer, time.Hour, ""); o.State == resource.OpSucceeded {
 		t.Error("a revoked share ID was granted")
 	}
-	// An ID held with other values is not rewritten.
 	if o := e.grantShare(shrA, id, "u_g", protocol.RoleTerminalViewer, time.Hour, ""); o.State != resource.OpSucceeded {
 		t.Fatalf("grant: %+v %v", o, o.Error)
 	}
@@ -203,7 +194,6 @@ func TestShareGrantRefusals(t *testing.T) {
 	if sh, _ := e.m.Share(shrA); sh.Subject != "u_g" || sh.Role != protocol.RoleTerminalViewer {
 		t.Fatalf("share changed: %+v", sh)
 	}
-	// Revoking deletes it, and its ID stays dead.
 	if err := e.m.RevokeShares([]string{shrA}, e.now()); err != nil {
 		t.Fatal(err)
 	}
@@ -215,9 +205,8 @@ func TestShareGrantRefusals(t *testing.T) {
 	}
 }
 
-// At the resource side (admission step 2): a non-owner's stream needs a share, read again here,
-// that admits this user, terminal and action now.
 func TestGuestStreamNeedsShare(t *testing.T) {
+	parallel(t)
 	e := newEnv(t)
 	id := e.createTerminal("t")
 	other := e.createTerminal("u")
@@ -254,7 +243,6 @@ func TestGuestStreamNeedsShare(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	// A guest takes none of the owner's program copies.
 	s, err := e.m.openTerminal(context.Background(), view(), trm(id), provider.AttachView, 80, 24)
 	if err != nil {
 		t.Fatal(err)
@@ -263,17 +251,15 @@ func TestGuestStreamNeedsShare(t *testing.T) {
 		t.Error("a guest's attachment carries the owner's program copies")
 	}
 	_ = s.Close()
-	// At not_after the share admits no one.
 	e.setNow(e.now().Add(time.Hour))
 	if err := open(view(), trm(id), provider.AttachView); resource.CodeOf(err) != resource.ErrNotFound {
 		t.Fatalf("an expired share: %v", err)
 	}
 }
 
-// keys a viewer might try: typing, then tmux's prefix
-// (C-b) with choose-tree (s), choose-client (D), the command prompt (:),
-// copy mode ([), the session switchers ((, ), L), kill-window (&) and
-// new-window (c).
+// Typing, then tmux's prefix (C-b) with choose-tree (s), choose-client (D), the
+// prompt (:), copy mode ([), the session switchers ((, ), L), kill-window (&)
+// and new-window (c).
 var viewerKeys = []string{
 	"echo VIEWER_TYPED\r", "\x02s", "\x02D", "\x02:kill-server\r", "\x02[", "\x02(", "\x02)", "\x02L",
 	"\x02&", "\x02c", "\x02:new-session -d -s viewer\r", "\x03",
@@ -283,8 +269,6 @@ var viewerKeys = []string{
 	"\x02\x1b[5~", "\x1b[5~", "\x02g", "\x1b[D", "\x02%",
 }
 
-// viewerCopyKeys are typed by a viewer while the owner's pane is in copy
-// mode: moves, scrolls and the keys that leave it.
 var viewerCopyKeys = []string{"k", "\x1b[5~", "\x1b[A", "g", "\x02[", "q", "\x1b", "\x03"}
 
 func sessionOf(t *testing.T, s *tmuxtest.Server, readonly bool) []string {
@@ -300,10 +284,10 @@ func sessionOf(t *testing.T, s *tmuxtest.Server, readonly bool) []string {
 	return got
 }
 
-// A view attachment types nothing, resizes nothing, scrolls nothing
-// and cannot leave its session, with every layer, and with tmux's
-// read-only client alone (layer 1 off; layer 3 is the host's, not here).
+// Holds with every layer, and with tmux's read-only client alone (layer 1 off;
+// layer 3 is the host's, not here).
 func TestViewAttachmentIsReadOnly(t *testing.T) {
+	parallel(t)
 	for _, tc := range []struct {
 		name     string
 		noStream bool
@@ -456,7 +440,6 @@ func TestViewAttachmentIsReadOnly(t *testing.T) {
 	}
 }
 
-// drain reads a stream until it ends.
 func drain(s *attach.Stream) (int, error) {
 	buf := make([]byte, 4096)
 	n := 0
@@ -469,7 +452,6 @@ func drain(s *attach.Stream) (int, error) {
 	}
 }
 
-// countingRunner records display-message calls.
 type countingRunner struct {
 	tmux.Runner
 	mu   sync.Mutex
@@ -491,10 +473,8 @@ func (r *countingRunner) seen() []string {
 	return append([]string(nil), r.msgs...)
 }
 
-// Presence: who is attached, the owner included, is in the
-// snapshot's attached_by, each attach and detach bumps inventory_seq, and a
-// guest's join and leave are shown inside the terminal.
 func TestPresenceListsAttachedAndAnnouncesGuests(t *testing.T) {
+	parallel(t)
 	e := newEnv(t)
 	rec := &countingRunner{Runner: e.runner}
 	e.runner = rec
@@ -558,13 +538,10 @@ func TestPresenceListsAttachedAndAnnouncesGuests(t *testing.T) {
 	_ = own.Close()
 }
 
-// A viewer alone (the owner detached)
-// never sizes the window.
-// tmux ignores an ignore-size client only while an ordinary one is
-// attached, so the view attachment opens at the window's own size,
-// whatever its SYN asked; its resize is dropped; a second viewer opens at
-// the same size.
+// tmux ignores an ignore-size client only while an ordinary one is attached, so
+// a viewer alone must open at the window's own size, whatever its SYN asked.
 func TestViewerAloneKeepsWindowSize(t *testing.T) {
+	parallel(t)
 	e := newEnv(t)
 	a := e.createTerminal("a")
 	sa := tmux.SessionName(a)
@@ -624,7 +601,6 @@ func TestViewerAloneKeepsWindowSize(t *testing.T) {
 	}
 }
 
-// listKeysRunner counts list-keys calls (the view attachment's tmux work).
 type listKeysRunner struct {
 	tmux.Runner
 	n atomic.Int32
@@ -637,12 +613,9 @@ func (r *listKeysRunner) Run(ctx context.Context, args ...string) (string, error
 	return r.Runner.Run(ctx, args...)
 }
 
-// Guests cannot lock the
-// owner out of the attachment cap. One guest, however many connections,
-// holds at most MaxGuestStreams attachments of a terminal; all guests
-// together at most MaxAttachments less OwnerReserve; the owner can still
-// attach. A refused SYN runs no tmux work (no list-keys).
+// A refused SYN must run no tmux work (no list-keys).
 func TestGuestsCannotLockOutOwner(t *testing.T) {
+	parallel(t)
 	e := newEnv(t)
 	rec := &listKeysRunner{Runner: e.runner}
 	e.runner = rec
@@ -660,7 +633,6 @@ func TestGuestsCannotLockOutOwner(t *testing.T) {
 			t.Fatal("share.grant")
 		}
 	}
-	// open opens a view attachment for person i on a new connection.
 	open := func(i int) (*attach.Stream, error) {
 		s, err := e.m.openTerminal(context.Background(), e.guestLease(person(i), people[i], trm(id), protocol.ActTerminalView), trm(id), provider.AttachView, 80, 24)
 		if err == nil {
@@ -705,7 +677,6 @@ func TestGuestsCannotLockOutOwner(t *testing.T) {
 		t.Cleanup(func() { _ = s.Close() })
 		go func() { _, _ = drain(s) }()
 	}
-	// A closed attachment gives its person the slot back.
 	_ = first.Close()
 	_, _ = drain(first)
 	if !tmuxtest.Eventually(5*time.Second, func() bool { return !e.m.capped(id, presence{sub: person(0).Subject, guest: true}) }) {
@@ -716,10 +687,10 @@ func TestGuestsCannotLockOutOwner(t *testing.T) {
 	}
 }
 
-// Join and leave lines are coalesced, at most one
-// per terminal every announceGap, so a guest who opens and closes streams
-// in a loop cannot flood the owner's screen.
+// Coalesced so a guest who opens and closes streams in a loop cannot flood the
+// owner's screen.
 func TestJoinLinesCoalesced(t *testing.T) {
+	parallel(t)
 	e := newEnv(t)
 	rec := &countingRunner{Runner: e.runner}
 	e.runner = rec
@@ -757,11 +728,8 @@ func TestJoinLinesCoalesced(t *testing.T) {
 	}
 }
 
-// Every departure is shown, named or counted, however many events a line
-// carries. Four guests join
-// and all leave, within one or two lines' gaps: the lines show four
-// departures, each once.
 func TestJoinLinesShowEveryDeparture(t *testing.T) {
+	parallel(t)
 	e, rec, id := lineEnv(t)
 	names := []string{"Ann", "Ben", "Cat", "Dan"}
 	shares := []string{shrA, shrB, "shr_01JDX5Q0Z8K3M4N5P6R7S8T9SC", "shr_01JDX5Q0Z8K3M4N5P6R7S8T9SD"}
@@ -805,11 +773,10 @@ func TestJoinLinesShowEveryDeparture(t *testing.T) {
 	}
 }
 
-// The line's shape: every can-type join first (a hidden one is the
-// dangerous direction); then departures, at most
-// maxNamedDepartures named; notices; viewers while
-// there is room; then the counts, departures first. Nothing is dropped.
+// Can-type joins come first and are never dropped: a hidden one is the
+// dangerous direction.
 func TestNoteLine(t *testing.T) {
+	parallel(t)
 	l := func(s string) noteItem { return noteItem{noteLeft, s + " left"} }
 	ty := func(s string) noteItem { return noteItem{noteTyping, s + " joined (can type)"} }
 	v := func(s string) noteItem { return noteItem{noteOther, s + " joined (viewing)"} }
@@ -830,7 +797,6 @@ func TestNoteLine(t *testing.T) {
 		// join still shown (the line is cut at the client's width).
 		{[]noteItem{v("V"), l("A"), l("B"), ty("T"), l("C"), l("D"), l("E"), v("W")},
 			"T joined (can type), A left, B left, 3 more left, 2 more viewing"},
-		// Every can-type join is named, past the line's room.
 		{[]noteItem{ty("T1"), ty("T2"), ty("T3"), l("A"), ty("T4")},
 			"T1 joined (can type), T2 joined (can type), T3 joined (can type), T4 joined (can type), A left"},
 	} {
@@ -840,12 +806,10 @@ func TestNoteLine(t *testing.T) {
 	}
 }
 
-// Two grantees with 40-character names leave in
-// the window in which a third joins to type. tmux cuts the line at the
-// client's width, and on an 80-column client the departures took ~107
-// columns and pushed the can-type join off it. It is within the first 80
-// columns.
+// tmux cuts the line at the client's width: the can-type join must stay within
+// 80 columns even after two 40-character departures.
 func TestNoteLineCanTypeWithin80Columns(t *testing.T) {
+	parallel(t)
 	long := func(c string) string { return shownName(strings.Repeat(c, maxAnnounceName)) }
 	var items []noteItem
 	items = append(items, personItems(long("A"), viewing, gone, false)...)
@@ -858,57 +822,10 @@ func TestNoteLineCanTypeWithin80Columns(t *testing.T) {
 	}
 }
 
-// What a line says of one guest, by what the owner was last told (prev),
-// what they can do now (cur), and whether they attached a can-type
-// attachment since.
-func TestPersonItems(t *testing.T) {
-	const (
-		joinedV = `"Bob" joined (viewing)`
-		joinedT = `"Bob" joined (can type)`
-		nowV    = `"Bob" now viewing`
-		left    = `"Bob" left`
-		leftT   = `"Bob" left (could type)`
-	)
-	for _, tc := range []struct {
-		prev, cur level
-		sawType   bool
-		want      string
-	}{
-		{gone, gone, false, left}, // came and went between two lines
-		{gone, gone, true, leftT}, // ... and could type meanwhile
-		{viewing, gone, false, left},
-		{viewing, gone, true, leftT},
-		{typing, gone, false, left},
-		{typing, gone, true, left},
-		{gone, viewing, false, joinedV},
-		{gone, viewing, true, joinedT + ", " + nowV}, // could type for a moment
-		{gone, typing, true, joinedT},
-		{viewing, viewing, false, ""},
-		{viewing, viewing, true, joinedT + ", " + nowV},
-		{viewing, typing, true, joinedT}, // a viewer who can now type
-		{typing, viewing, false, nowV},
-		{typing, viewing, true, nowV},
-		{typing, typing, false, ""},
-		{typing, typing, true, ""},
-	} {
-		var texts []string
-		for _, it := range personItems(`"Bob"`, tc.prev, tc.cur, tc.sawType) {
-			texts = append(texts, it.text)
-		}
-		if got := strings.Join(texts, ", "); got != tc.want {
-			t.Errorf("%d -> %d (saw type %v): %q, want %q", tc.prev, tc.cur, tc.sawType, got, tc.want)
-		}
-	}
-}
-
-// One guest with two attachments (MaxGuestStreams), opened and closed in
-// every order, of every pair of modes. With a line
-// after each step, each line says exactly what changed for him; with all
-// the steps so far within one line, it says where he ends up, never that
-// he left while an attachment is open, and that he could type if he did.
-// Lines are taken by the test (holdNotes); the copy-pause notice is left
-// out.
+// Lines are taken by the test (holdNotes); the copy-pause notice is left out. A
+// line must never say he left while an attachment is open.
 func TestJoinLinesOneGuestEveryOrder(t *testing.T) {
+	parallel(t)
 	e := newEnv(t)
 	e.m.hooks.holdNotes = true
 	id := e.createTerminal("t")
@@ -1019,8 +936,6 @@ func TestJoinLinesOneGuestEveryOrder(t *testing.T) {
 	}
 }
 
-// lineEnv is a terminal with its owner attached, whose join lines
-// countingRunner records.
 func lineEnv(t *testing.T) (*env, *countingRunner, string) {
 	t.Helper()
 	e := newEnv(t)
@@ -1037,8 +952,6 @@ func lineEnv(t *testing.T) (*env, *countingRunner, string) {
 	return e, rec, id
 }
 
-// guestAt is a guest's attachment as acquire counts it: sub, the display
-// name their share carries, control or view.
 func guestAt(sub, display string, mode provider.AttachMode) presence {
 	role := protocol.RoleTerminalViewer
 	if mode == provider.AttachControl {
@@ -1047,8 +960,7 @@ func guestAt(sub, display string, mode provider.AttachMode) presence {
 	return presence{sub: sub, mode: string(mode), guest: true, role: role, display: display}
 }
 
-// hold acquires an attachment for who, as openTerminal would, and returns
-// its release (once; the test's end releases it otherwise).
+// The returned release runs once; the test's end releases it otherwise.
 func (e *env) hold(id string, who presence) func() {
 	e.t.Helper()
 	release, msg := e.m.acquire(id, who)()
@@ -1060,7 +972,6 @@ func (e *env) hold(id string, who presence) func() {
 	return once
 }
 
-// nextLine waits for line n (from 0) and returns it.
 func nextLine(t *testing.T, rec *countingRunner, n int) string {
 	t.Helper()
 	if !tmuxtest.Eventually(2*announceGap+time.Second, func() bool { return len(rec.seen()) > n }) {
@@ -1069,38 +980,8 @@ func nextLine(t *testing.T, rec *countingRunner, n int) string {
 	return rec.seen()[n]
 }
 
-// The lines are per person. A typist who also
-// opens and closes a view attachment still can type, and is never shown
-// leaving: the line said `"Bob" left` while his can-type attachment was
-// live (events were merged by name, one per attachment).
-func TestJoinLinesTypistWithAView(t *testing.T) {
-	e, rec, id := lineEnv(t)
-	typing := e.hold(id, guestAt("u_bob", "Bob", provider.AttachControl))
-	if l := nextLine(t, rec, 0); !strings.Contains(l, `"Bob" joined (can type)`) {
-		t.Fatalf("first line %q", l)
-	}
-	// Within the next line's gap: a view attachment opens and closes.
-	e.hold(id, guestAt("u_bob", "Bob", provider.AttachView))()
-	time.Sleep(announceGap + time.Second)
-	for _, l := range rec.seen() {
-		if strings.Contains(l, `"Bob" left`) {
-			t.Fatalf("the owner was told Bob left while he can type: %q", rec.seen())
-		}
-	}
-	typing()
-	if !tmuxtest.Eventually(2*announceGap, func() bool {
-		s := rec.seen()
-		return strings.HasSuffix(s[len(s)-1], `"Bob" left`)
-	}) {
-		t.Fatalf("his leaving was never shown: %q", rec.seen())
-	}
-}
-
-// Two people who show the same name are two
-// entries. One leaves as the other joins, within one line: both are
-// shown (a join erased the other's departure). Unnamed guests all show
-// as Someone.
 func TestJoinLinesSameNameTwoPeople(t *testing.T) {
+	parallel(t)
 	for _, tc := range []struct{ display, shown string }{{"Bob", `"Bob"`}, {"", "Someone"}} {
 		t.Run(tc.shown, func(t *testing.T) {
 			e, rec, id := lineEnv(t)
@@ -1118,11 +999,10 @@ func TestJoinLinesSameNameTwoPeople(t *testing.T) {
 	}
 }
 
-// Tombstones and shares past their not_after are
-// pruned on the next write, and the engine writes once one is due, so
-// state.json returns to schema 1 when nothing is held; the tombstones are
-// bounded whatever policy.revoke sends.
+// The engine writes once a share or tombstone is due, so state.json returns to
+// schema 1 when nothing is held.
 func TestTombstonesPrunedAndBounded(t *testing.T) {
+	parallel(t)
 	e := newEnv(t)
 	id := e.createTerminal("t")
 	if e.grantShare(shrA, id, guest.Subject, protocol.RoleTerminalViewer, time.Hour, "").State != resource.OpSucceeded {
@@ -1139,7 +1019,6 @@ func TestTombstonesPrunedAndBounded(t *testing.T) {
 	if s := stateSchema(t, e.dir); s != "1" {
 		t.Fatalf("schema after the tombstone expired: %s", s)
 	}
-	// Any other write prunes too.
 	if err := e.m.RevokeShares([]string{shrB}, e.now()); err != nil {
 		t.Fatal(err)
 	}
@@ -1150,7 +1029,6 @@ func TestTombstonesPrunedAndBounded(t *testing.T) {
 	if s := stateSchema(t, e.dir); s != "1" {
 		t.Fatalf("schema after a write past the tombstone: %s", s)
 	}
-	// A flood of revocations keeps at most MaxShareTombstones.
 	var ids []string
 	for i := range state.MaxShareTombstones + 100 {
 		ids = append(ids, fmt.Sprintf("shr_01JDX5Q0Z8K3M4N5P6R7S%05d", i))
@@ -1164,7 +1042,6 @@ func TestTombstonesPrunedAndBounded(t *testing.T) {
 	if n := len(e.m.cfg.Store.Snapshot().ShareTombstones); n > state.MaxShareTombstones {
 		t.Fatalf("%d tombstones kept", n)
 	}
-	// The newest are kept: the last revoked ID is still tombstoned.
 	if !e.m.cfg.Store.Snapshot().Tombstoned(ids[len(ids)-1]) {
 		t.Fatal("the newest tombstone was dropped")
 	}

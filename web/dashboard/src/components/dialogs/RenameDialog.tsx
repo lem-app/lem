@@ -13,21 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * Renaming a terminal, an app or a machine: one field, prefilled with the name and selected, Save and Cancel.
- * Enter saves, Escape cancels; Save is disabled while the name is unchanged
- * or blank. A name another terminal (app) on the machine has, or another of
- * the user's machines, is refused here first, as a courtesy (lib/names.ts);
- * the engine's or the control plane's refusal is shown as it comes. Done,
- * the lists are read again, so every place that names it says the new name,
- * and the dialog closes; the focus goes back to where it was.
- *
- * A terminal or app is renamed by its engine, so not while the machine is
- * offline, nor by an engine known to be older than renaming needs. A
- * machine's name is the control plane's: it is renamed whatever its state,
- * but not once removed.
- */
-
 import { CircleNotchIcon } from '@phosphor-icons/react';
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ProblemError } from '@/api/client';
@@ -62,18 +47,13 @@ import { useLive } from './use-live';
 interface RenameFormProps {
   title: string;
   description: ReactNode;
-  /** The name now; null while it is not known (the field waits). */
   current: string | null;
-  /** Why it cannot be renamed now; the field and Save are disabled. */
   blocked: string | null;
-  /** The courtesy check: what the field says when `name` is taken. */
   clash: (name: string) => string | null;
-  /** Renames to `name` (trimmed); the error to show, or null when done. */
   save: (name: string) => Promise<string | null>;
   close: () => void;
 }
 
-/** The dialog both renames share. */
 function RenameForm({ title, description, current, blocked, clash, save, close }: RenameFormProps) {
   const [typed, setTyped] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -90,8 +70,7 @@ function RenameForm({ title, description, current, blocked, clash, save, close }
   const errorId = `${id}-error`;
   const blockedId = `${id}-blocked`;
 
-  // Prefilled and selected once the name is known: typing replaces it. Not
-  // on a touch screen, where the focus would raise the keyboard (ui/dialog).
+  // Not on a touch screen, where the focus would raise the keyboard.
   const selected = useRef(false);
   useEffect(() => {
     if (current === null || selected.current || field.current === null || coarseNow()) return;
@@ -170,7 +149,6 @@ function RenameForm({ title, description, current, blocked, clash, save, close }
   );
 }
 
-/** Rename a terminal or an app: terminal.rename or app.rename, by its engine. */
 export function RenameDialog({ request, close }: DialogProps<'rename'>) {
   const { cfg } = useLem();
   const inv = useInventory();
@@ -186,7 +164,6 @@ export function RenameDialog({ request, close }: DialogProps<'rename'>) {
   const noun = ref.kind === 'terminal' ? 'terminal' : 'app';
   const on = machine?.alias ?? 'its machine';
 
-  // Held once known: the name the dialog started from, while the list moves.
   const [held, setHeld] = useState<string | null>(null);
   useEffect(() => {
     if (held === null && item !== undefined) setHeld(item.label);
@@ -205,8 +182,7 @@ export function RenameDialog({ request, close }: DialogProps<'rename'>) {
   const save = async (name: string): Promise<string | null> => {
     const out = await operate(machineId, resourceRename(ref, name));
     if (out.ok) return null;
-    // An engine without renames refuses it as not_found (it is told an
-    // action it does not know); so does one whose terminal is gone.
+    // An engine without renames refuses it as not_found; so does one whose terminal is gone.
     if (out.code === 'not_found')
       return machine !== undefined && engineHas('rename', machine.engine_version)
         ? `This ${noun} is no longer on ${on}.`
@@ -227,7 +203,6 @@ export function RenameDialog({ request, close }: DialogProps<'rename'>) {
   );
 }
 
-/** Rename a machine: its alias, kept by the control plane. */
 export function RenameMachineDialog({ request, close }: DialogProps<'rename-machine'>) {
   const { api } = useLem();
   const inv = useInventory();

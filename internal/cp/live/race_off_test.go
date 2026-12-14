@@ -13,23 +13,8 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-import { cleanup, render } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
-import { WorkspaceCount } from './nav';
+//go:build !race
 
-afterEach(cleanup);
+package live_test
 
-function badge(n: number): string | null {
-  const { container } = render(<WorkspaceCount n={n} />);
-  const text = container.textContent;
-  cleanup();
-  return text === '' ? null : text;
-}
-
-describe('the Workspaces badge', () => {
-  it('counts workspaces; none, no badge', () => {
-    expect(badge(1)).toBe('(1 workspace)');
-    expect(badge(2)).toBe('(2 workspaces)');
-    expect(badge(0)).toBeNull();
-  });
-});
+const raceDetector = false

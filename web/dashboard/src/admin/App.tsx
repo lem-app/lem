@@ -13,11 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The admin dashboard: a separate
-// bundle at /admin/, reached only through an SSH tunnel to the control
-// plane's loopback listener. Read-only: every request is a GET, and each
-// carries the access token; without one, the token prompt shows in place
-// of the page asked for.
+// Read-only: every request is a GET, and each carries the access token.
 
 import { useEffect } from 'react';
 import { AdminShell } from './components/Shell';
@@ -69,7 +65,6 @@ function Page({ route }: { route: Route }) {
 }
 
 function Signed({ route, store }: { route: Route; store: TokenStore }) {
-  // The origin and version for the shell: cheap, and not audited.
   const service = useResource('service', (api, s) => api.service(s));
   return (
     <AdminShell route={route} service={service.data?.service ?? null} onForget={() => store.clear()}>

@@ -13,18 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * Shared with me (/shared): what other people
- * share with this user, apart from their own terminals: invitations
- * addressed to them, those waiting for the owner, the terminals they can
- * open, and what ended in the last 14 days. A shared terminal opens in a
- * workspace tab through the share (a guest connection); nothing else of
- * the owner's machine is shown anywhere.
- *
- * ?open=<share> (the return path of the sign-in a "Can type" terminal
- * needs) opens that share's terminal once the list says it is active.
- */
-
 import {
   AppWindowIcon,
   ArrowSquareOutIcon,
@@ -69,25 +57,16 @@ import { clearOriginInFrame } from '@/session/signout';
 import { originCore } from '@lem/runtime/lem-label.js';
 import { Group, RoleBadge, Text } from './bits';
 
-/** Whether this browser can open the share's terminal or app now: any
- * active share ("Can view", "Can type", "Can use"); an app's only while its
- * port is known (the frame's init needs it: absent once the app is gone
- * from its machine). A held app opens too: the tab says it is paused. */
+// An app's share opens only while its port is known: the frame's init needs it.
 export function canOpenShared(s: ShareItem): boolean {
   return s.state === 'active' && (!isAppShare(s) || s.upstream !== undefined);
 }
 
-/** Opens an active share's terminal or app in the workspace, and goes there. */
 export async function openShared(workspace: Pick<Workspaces, 'openShared'>, s: ShareItem): Promise<void> {
   navigate('/workspace');
   await workspace.openShared(s, { label: resourceName(s), machine: ownersMachine(s), owner: ownerName(s) });
 }
 
-/**
- * An app shared with the user that ended leaves nothing of
- * its origin behind, once no tab frames it (session/guest-origins.ts). Runs
- * whenever Shared with me is read again; renders nothing.
- */
 export function GuestOriginTidy() {
   const { api, cfg, session } = useLem();
   const { shared, apps } = useSharing();
@@ -102,7 +81,6 @@ export function GuestOriginTidy() {
         cpOrigin: cfg.cpOrigin,
         userId: session.user.id,
         core: originCore,
-        // The list as the control plane has it now, not this tab's last poll.
         reread: () =>
           api.shared().then(
             (r) => r.shares,
@@ -122,8 +100,6 @@ export function GuestOriginTidy() {
 
 function GranteeRow({ share, shown = false }: { share: ShareItem; shown?: boolean }) {
   const { api, workspace } = useLem();
-  // Linked to (?open= without this tab's marker): shown, and its Open
-  // focused, for the user to click.
   const row = useRef<HTMLLIElement>(null);
   const openButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -260,8 +236,6 @@ export function SharedPage() {
   const { state, apps, shared, sharedMore } = useSharing();
   const store = useSharingStore();
   usePoll('shared');
-  // Looking at the page counts as seeing what was given (the nav's count),
-  // on arrival and on leaving, so what came while it was open counts too.
   useEffect(() => {
     store?.markSeen();
     return () => store?.markSeen();
@@ -272,9 +246,8 @@ export function SharedPage() {
   const opened = useRef(false);
   const list = shared.state === 'ok' ? shared.value : [];
 
-  // Back from a sign-in for a "Can type" terminal: open it, but only when
-  // this tab asked (its marker, used up here). Any page can link to
-  // ?open=: without the marker the share is only shown, its Open to click.
+  // Opens only when this tab asked (its marker): any page can link to ?open=, so without it the
+  // share is only shown.
   const [shown, setShown] = useState<string | null>(null);
   useEffect(() => {
     if (opened.current || shared.state !== 'ok') return;
@@ -282,7 +255,6 @@ export function SharedPage() {
     if (id === null) return;
     opened.current = true;
     history.replaceState(null, '', location.pathname);
-    // Every marker is used up here, whichever share it was for.
     const asked = takePendingOpen(tabStorage(), id);
     const s = isShareId(id) ? shared.value.find((x) => x.id === id) : undefined;
     if (s === undefined) return;

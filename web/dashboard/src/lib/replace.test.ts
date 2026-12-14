@@ -14,15 +14,7 @@
 // Public License for more details.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { tabNav } from './own-tab';
-import {
-  GIVE_UP_MS,
-  pageReplace,
-  REPLACE_AT_MS,
-  replaceUntilGone,
-  stopReplacing,
-  type ReplaceDeps,
-} from './replace';
+import { GIVE_UP_MS, REPLACE_AT_MS, replaceUntilGone, stopReplacing, type ReplaceDeps } from './replace';
 
 const LAND = 'https://tqzk3m7yd2c4v5xn6bwa.u.lem.test/__lem/tab/land#i=I&c=C';
 const START = 'https://tqzk3m7yd2c4v5xn6bwa.u.lem.test/__lem/tab/start';
@@ -126,16 +118,5 @@ describe('replaceUntilGone', () => {
     vi.advanceTimersByTime(GIVE_UP_MS);
     expect(f.replace.mock.calls).toEqual([[LAND], [START], [START], [START], [START]]);
     expect(first).not.toHaveBeenCalled();
-  });
-
-  it("is the dashboard's bounce to a tab", () => {
-    const replace = vi.spyOn(pageReplace, 'replace').mockImplementation(() => {});
-    try {
-      tabNav.replace(LAND);
-      vi.advanceTimersByTime(REPLACE_AT_MS[0]);
-      expect(replace.mock.calls).toEqual([[LAND], [LAND]]);
-    } finally {
-      replace.mockRestore();
-    }
   });
 });

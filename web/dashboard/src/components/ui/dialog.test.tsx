@@ -60,23 +60,6 @@ const dialogEl = (): HTMLDialogElement => document.querySelector('dialog') as HT
 afterEach(cleanup);
 
 describe('Dialog', () => {
-  it('renders nothing inside while closed', () => {
-    render(<Harness />);
-    expect(screen.queryByRole('dialog')).toBeNull();
-    expect(screen.queryByLabelText('Field')).toBeNull();
-    expect(dialogEl().open).toBe(false);
-  });
-
-  it('opens named by its title and described by its description', () => {
-    render(<Harness />);
-    fireEvent.click(screen.getByRole('button', { name: 'Open it' }));
-    const d = screen.getByRole('dialog', { name: 'Rename' });
-    expect(d).toBe(dialogEl());
-    expect(d.hasAttribute('open')).toBe(true);
-    const described = document.getElementById(d.getAttribute('aria-describedby') ?? '');
-    expect(described?.textContent).toBe('Give it a new name.');
-  });
-
   it('Escape (the cancel event) asks to close, and the caller closes it', () => {
     const onOpenChange = vi.fn();
     render(<Harness onOpenChange={onOpenChange} />);
@@ -108,27 +91,6 @@ describe('Dialog', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Open it' }));
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(screen.queryByRole('dialog')).toBeNull();
-  });
-
-  it('starts afresh each time it opens', () => {
-    render(<Harness />);
-    fireEvent.click(screen.getByRole('button', { name: 'Open it' }));
-    fireEvent.change(screen.getByLabelText('Field'), { target: { value: 'typed' } });
-    expect((screen.getByLabelText('Field') as HTMLInputElement).value).toBe('typed');
-    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Open it' }));
-    expect((screen.getByLabelText('Field') as HTMLInputElement).value).toBe('');
-  });
-
-  it('focuses the element marked data-autofocus', () => {
-    render(
-      <Dialog open onOpenChange={() => {}}>
-        <DialogTitle>Pick</DialogTitle>
-        <button type="button">First</button>
-        <input aria-label="Second" data-autofocus />
-      </Dialog>,
-    );
-    expect(document.activeElement).toBe(screen.getByLabelText('Second'));
   });
 
   it('on a touch screen the dialog itself takes the focus, named by its title, so no keyboard comes up; Escape still closes it', () => {

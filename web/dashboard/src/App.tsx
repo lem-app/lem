@@ -13,13 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * The dashboard: it holds the session cookie (HttpOnly, never
- * seen by script), the signaling socket and, per connection, the permit and
- * host key. It never holds a PeerConnection and never renders host content:
- * every terminal and app is a frame on its own origin.
- */
-
 import { ArrowClockwiseIcon, CircleNotchIcon, SignInIcon } from '@phosphor-icons/react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { HttpApi, signInUrl, type Api } from '@/api/client';
@@ -76,10 +69,6 @@ type Boot =
   | { state: 'error'; message: string }
   | { state: 'in'; session: MeResponse; notices: NoticesStore; api: Api; signaling: SignalingSocket };
 
-/** What to tell the user when Lem never confirmed a sign-out. */
-/** Said when this page's sign-in ended because the browser's session is
- * now another user's (workspace-sync: an answer for another user; a
- * connection refused as user_mismatch). */
 const ANOTHER_USER =
   'Someone signed in to Lem in another tab or window of this browser, so you were signed out here. Sign in again to go on.';
 
@@ -92,16 +81,9 @@ function gaveUpNotice(o: LogoutOutcome): string | undefined {
   );
 }
 
-// Signing in again first finishes a logout that never reached the control
-// plane, with the old cookie, so the old session ends revoked;
-// the retry is bound to that session.
-// App data that is still pending clearing is retried while this page is open,
-// and the user is told it is there. One button per configured
-// provider; each account is that provider's (iss, sub), never
-// linked to another by email. On the hosted service (site, spliced by the
-// control plane) the logo links to the landing site and the page names its
-// Terms and Privacy Policy; a self-hosted control plane shows neither. A
-// staging deployment says "Staging" under the logo.
+// Signing in again first finishes a logout that never reached the control plane, with the old
+// cookie, so the old session ends revoked. Each account is its provider's (iss, sub), never linked
+// by email.
 export function SignedOut({
   retryLogout,
   retryClears,
@@ -120,13 +102,10 @@ export function SignedOut({
   const [pending, setPending] = useState(hasPendingLogout(localStorage));
   const [left, setLeft] = useState(() => pendingClears(localStorage).length);
   const [busy, setBusy] = useState(false);
-  // This browser opened resources in their own tab: their data stays here
-  // after sign-out until each is opened again.
   const [opened] = useState(() => hasOpened(localStorageOrNull()));
   useEffect(() => {
     const loop = retryClears(setLeft);
-    // Another tab may finish or add clears: its writes arrive as storage
-    // events. Added ones restart the loop if it had stopped.
+    // Another tab may finish or add clears: added ones restart the loop if it had stopped.
     const onStorage = (e: StorageEvent) => {
       if (e.key !== CLEAR_KEY && e.key !== null) return;
       const n = pendingClears(localStorage).length;
@@ -139,9 +118,7 @@ export function SignedOut({
       loop.stop();
     };
   }, [retryClears]);
-  // Arriving from the installer's link: say what signing in is for.
   const enrolling = location.pathname === '/enroll';
-  // Arriving from an invitation's link (its token waits in this tab).
   const invited = location.pathname === INVITATION_PATH;
   return (
     <Viewport className="px-4 py-10">
@@ -193,7 +170,6 @@ export function SignedOut({
               </p>
             )}
             {providers.map((p) => {
-              // A /tab/ page comes back to itself, and only when it is one.
               const href = signInUrl(signInReturn(location.pathname), p.slug);
               return (
                 <Button asChild key={p.slug} size="lg" className="w-full">
@@ -241,12 +217,7 @@ export function SignedOut({
   );
 }
 
-/**
- * A page on its own (signing in, starting), fixed to the viewport and
- * centred in it, scrolling inside when it does not fit: the document never
- * scrolls, as under the signed-in shell (AppShell), so no viewport unit
- * Safari sizes past what it shows can make it.
- */
+// The document never scrolls, so no viewport unit Safari sizes past what it shows can make it.
 function Viewport({ className, children }: { className?: string; children: ReactNode }) {
   return (
     <div className="fixed inset-0 overflow-y-auto overscroll-contain" data-page-scroll="">
@@ -265,7 +236,6 @@ function localStorageOrNull(): Storage | null {
   }
 }
 
-/** What is still pending from an earlier sign-out, as callouts. */
 function SignedOutNotices({ notice, pending, left }: { notice?: string; pending: boolean; left: number }) {
   return (
     <>
@@ -286,7 +256,6 @@ function SignedOutNotices({ notice, pending, left }: { notice?: string; pending:
   );
 }
 
-/** The whole page while Lem starts, or when it could not. */
 function Splash({ children }: { children: ReactNode }) {
   return (
     <Viewport className="gap-6 px-4">
@@ -301,11 +270,8 @@ export function App({
   invitationCaptured = false,
 }: {
   cfg: DashboardConfig;
-  /** This page load brought an invitation's token (captureInvitation). */
   invitationCaptured?: boolean;
 }) {
-  // Unbound: it reads GET /v1/me only. A sign-in's own API is bound to its
-  // user (PageSignIn).
   const api = useMemo(() => new HttpApi(), []);
   const [boot, setBoot] = useState<Boot>({ state: 'loading' });
   const workspace = useRef<Workspaces | null>(null);
@@ -330,8 +296,6 @@ export function App({
       logout: sendLogout,
       session: probe,
       broadcast: () => channel.postMessage('signout'),
-      // This tab's own sign-out, and a resumed one: the page's sign-in ends
-      // as every other way it ends (PageSignIn.end).
       teardownLocal: pageTeardown(
         () => page.current,
         () => workspace.current?.closeAll(),
@@ -356,8 +320,6 @@ export function App({
   useEffect(() => {
     const channel = new BroadcastChannel(SESSION_CHANNEL);
     let live = true;
-    // Signed out, however: what this tab kept for sharing goes (the share
-    // being made, open markers, an invitation's link).
     const forgetSharing = () => forgetOnSignOut(tabStorage(), false);
     // Another tab signed out: this tab's frames go first.
     channel.onmessage = (e: MessageEvent) => {
@@ -366,21 +328,17 @@ export function App({
       page.current?.end();
       workspace.current?.closeAll();
       workspace.current = null;
-      // Whatever this tab wrote before it heard (the rail's state) goes.
       forgetWorkspaces(localStorage);
       if (live) setBoot({ state: 'signed-out' });
     };
-    // Pending clears run once D is interactive, never ahead of it: an
-    // origin that cannot clear costs seconds.
-    // This user's (or, signed out, everyone's) only while no tab holds
-    // frames, a batch at a time under lem-frames (clearOnLoad).
+    // Pending clears run once D is interactive, never ahead of it: an origin that cannot clear
+    // costs seconds.
     const clearInBackground = (userId: string | null = null) => {
       setTimeout(() => void clearOnLoad(deps(channel), userId).catch(() => {}), 0);
     };
     const start = async () => {
-      // A sign-out that did not finish (tab closed, crashed, logout failed):
-      // the logout is sent again, but only for the session it was meant to
-      // end; a newer sign-in drops it.
+      // The logout is sent again only for the session it was meant to end; a newer sign-in drops
+      // it.
       const r = await resumeSignOut(deps(channel));
       if (r.signedOut) {
         forgetSharing();
@@ -390,11 +348,9 @@ export function App({
       }
       const session = await api.me();
       if (session === null) {
-        // Signed out on load. An invitation's token stays only if this
-        // load brought it, on its page: the invitee is about to sign in
-        // for it. One kept from before may be someone else's, and goes
-        // (a sign-in abandoned and reloaded here means opening the link
-        // again).
+        // An invitation's token stays only if this load brought it, on its page: one kept from
+        // before
+        // may be someone else's.
         forgetOnSignOut(tabStorage(), invitationCaptured && location.pathname === INVITATION_PATH);
         if (live) setBoot({ state: 'signed-out' });
         clearInBackground();
@@ -402,22 +358,16 @@ export function App({
       }
       // The labels and every signature use this origin; the CP must agree.
       assertOwnOrigin(session, cfg.cpOrigin);
-      // Another user's app origins in this profile are cleared before this
-      // user's inventory renders.
+      // Another user's app origins in this profile are cleared before this user's inventory
+      // renders.
       if (readOrigins(localStorage).some((o) => o.user_id !== session.user.id)) {
         await clearRecorded(deps(channel), (o) => o.user_id !== session.user.id);
       }
-      // Another user's rail state is removed. The workspace itself is the
-      // control plane's, read now (first paint does not wait for it).
       forgetWorkspaces(localStorage, session.user.id);
       // Unmounted meanwhile: no workspace (nor its sync) outlives this run.
       if (!live) return;
-      // The browser's session became another user's (signed in in another
-      // tab or window): this page's sign-in has ended. Its frames, its
-      // workspace sync and its signaling socket stop, and it says so; the
-      // other user's workspace is never shown or written here, nor any of
-      // their resources framed. Whichever request finds it out first
-      // (user_mismatch, or the socket's 4003) ends it (PageSignIn).
+      // The browser's session became another user's: this page's sign-in ends, and the other user's
+      // workspace and resources are never shown, written or framed here.
       const p = new PageSignIn(cfg, api, session.user.id, () => {
         forgetSharing();
         if (workspace.current === p.workspace) workspace.current = null;
@@ -439,7 +389,6 @@ export function App({
       (e: unknown) =>
         live && setBoot({ state: 'error', message: e instanceof Error ? e.message : 'Failed.' }),
     );
-    // A surviving tab that finds the marker finishes the sign-out too.
     const resume = () => {
       if (signingOut.current) return;
       void resumeSignOut(deps(channel)).then((r) => {
@@ -457,8 +406,6 @@ export function App({
     const doSignOut = (then?: string) => {
       if (signingOut.current) return;
       signingOut.current = true;
-      // What this tab kept for sharing goes; the invitation's link only
-      // stays for the switch of account made for it.
       forgetOnSignOut(tabStorage(), then === INVITATION_PATH);
       void signOut(deps(channel), sessionId.current)
         .catch((): LogoutOutcome => ({ kind: 'pending', status: null }))
@@ -472,7 +419,6 @@ export function App({
     signOutRef.current = doSignOut;
     return () => {
       live = false;
-      // Unmounted (or run again): this run's sign-in ends here.
       page.current?.end();
       page.current = null;
       workspaceSync.current?.stop();
@@ -545,8 +491,8 @@ export function App({
         machineNotices: boot.notices,
         signOut: () => signOutRef.current(),
         signOutTo: (path) => signOutRef.current(path),
-        // The CP revokes every session first; this tab then runs its own
-        // sign-out teardown, whose logout finds it revoked.
+        // The CP revokes every session first; this tab's own teardown then finds its logout
+        // revoked.
         signOutEverywhere: async () => {
           await boot.api.logoutAll();
           signOutRef.current();

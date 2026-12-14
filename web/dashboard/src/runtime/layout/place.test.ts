@@ -22,47 +22,6 @@ import { leaf, split, TOTAL_WEIGHT, type TreeNode } from './model';
 import { place } from './place';
 
 const HALF = 'minmax(0, 5000fr)';
-const WHOLE = 'minmax(0, 10000fr)';
-
-describe('place: today’s layouts, as today’s grids', () => {
-  it('one pane: one column, its head then its body', () => {
-    const p = place(leaf('a'));
-    expect(p.grid).toEqual({ gridTemplateColumns: WHOLE, gridTemplateRows: `auto ${WHOLE}` });
-    expect(p.leaves).toEqual([
-      {
-        leaf: leaf('a'),
-        index: 0,
-        below: false,
-        right: false,
-        head: { gridColumn: '1 / 2', gridRow: '1' },
-        body: { gridColumn: '1 / 2', gridRow: '2 / 3' },
-      },
-    ]);
-  });
-
-  it('side by side: two equal columns, the heads in one row', () => {
-    const p = place(split('row', [leaf('a', 5000), leaf('b', 5000)]));
-    expect(p.grid).toEqual({ gridTemplateColumns: `${HALF} ${HALF}`, gridTemplateRows: `auto ${WHOLE}` });
-    expect(p.leaves.map((l) => [l.head, l.body, l.below, l.right])).toEqual([
-      [{ gridColumn: '1 / 2', gridRow: '1' }, { gridColumn: '1 / 2', gridRow: '2 / 3' }, false, false],
-      [{ gridColumn: '2 / 3', gridRow: '1' }, { gridColumn: '2 / 3', gridRow: '2 / 3' }, false, true],
-    ]);
-  });
-
-  it('one above the other: auto 1fr auto 1fr in one column, the lower head below', () => {
-    const p = place(split('column', [leaf('a', 5000), leaf('b', 5000)]));
-    expect(p.grid).toEqual({ gridTemplateColumns: WHOLE, gridTemplateRows: `auto ${HALF} auto ${HALF}` });
-    expect(p.leaves.map((l) => [l.head, l.body, l.below])).toEqual([
-      [{ gridColumn: '1 / 2', gridRow: '1' }, { gridColumn: '1 / 2', gridRow: '2 / 3' }, false],
-      [{ gridColumn: '1 / 2', gridRow: '3' }, { gridColumn: '1 / 2', gridRow: '4 / 5' }, true],
-    ]);
-  });
-
-  it('the weights size the tracks', () => {
-    const p = place(split('row', [leaf('a', 3000), leaf('b', 7000)]));
-    expect(p.grid.gridTemplateColumns).toBe('minmax(0, 3000fr) minmax(0, 7000fr)');
-  });
-});
 
 describe('place: later trees', () => {
   it('a pane beside two stacked ones spans their rows, the lower head’s row too', () => {

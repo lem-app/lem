@@ -13,21 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * Connect an app: a web app already listening on a machine's loopback port,
- * opened on its own isolated origin. Connected, it opens in the workspace.
- * A name another app on that machine has is refused here, with one to try
- * (lib/names.ts).
- *
- * When another user's program (or one the engine cannot identify) serves
- * the port, the engine refuses and names it; the owner is asked, here, in a
- * second step, and a yes sends a new document naming that listener.
- *
- * Above the port field, an engine that does app.discover lists the ports it
- * could serve (FoundApps); picking one fills the field, and connecting it
- * sends the address the engine reported with it. The field stays.
- */
-
 import { CircleNotchIcon, PlusIcon } from '@phosphor-icons/react';
 import { useState, type FormEvent } from 'react';
 import type { DiscoveredListener } from '@/api/discover';
@@ -63,7 +48,6 @@ interface Approval {
 
 type Addr = DiscoveredListener['addr'];
 
-/** The port as typed, or null when it is no port. */
 export function parsePort(s: string): number | null {
   if (!/^\d{1,5}$/.test(s.trim())) return null;
   const port = Number(s.trim());
@@ -84,7 +68,6 @@ export function AppDialog({ request, close }: DialogProps<'app'>) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [approval, setApproval] = useState<Approval | null>(null);
-  // The listed port picked, with the address the engine reported for it.
   const [picked, setPicked] = useState<{ port: number; addr: Addr } | null>(null);
   const live = useLive();
   const machine = runOn.machine;

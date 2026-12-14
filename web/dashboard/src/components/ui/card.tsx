@@ -13,9 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// shadcn/ui's Card, Input, Label, FieldError, Select, Badge, Alert and Skeleton
-// (new-york style), in Lem's brand tokens (index.css).
-
 import { cva, type VariantProps } from 'class-variance-authority';
 import { CheckCircleIcon, InfoIcon, WarningCircleIcon, WarningIcon, type Icon } from '@phosphor-icons/react';
 import type { ComponentProps } from 'react';
@@ -49,10 +46,7 @@ export function CardContent({ className, ...props }: ComponentProps<'div'>) {
   return <div className={cn('p-5 pt-0', className)} {...props} />;
 }
 
-/** The text size of anything typed into: 16 px below md, as iOS Safari
- * zooms the page into a focused field set any smaller (and leaves it
- * zoomed); 14 px from md. A smaller size at a call site is md: only
- * (fields.test.tsx). */
+// 16 px below md: iOS Safari zooms into a focused field set smaller, and stays zoomed.
 export const fieldText = 'text-base md:text-sm';
 
 const field = cn(
@@ -81,8 +75,6 @@ export function Label({ className, ...props }: ComponentProps<'label'>) {
   );
 }
 
-/** What is wrong with a field, under it. The field points to it
- * (aria-describedby) and is marked aria-invalid. */
 export function FieldError({ className, ...props }: ComponentProps<'p'>) {
   return <p className={cn('text-xs leading-snug text-red-700', className)} {...props} />;
 }
@@ -128,11 +120,6 @@ const alertIcon: Record<AlertVariant, Icon> = {
   success: CheckCircleIcon,
 };
 
-/**
- * A callout. Its role is `alert` when destructive and `status` otherwise,
- * unless the caller gives one. `icon` replaces the variant's icon; null
- * shows none.
- */
 export function Alert({
   className,
   variant = 'default',

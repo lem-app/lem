@@ -44,10 +44,8 @@ import (
 	"github.com/lem-app/lem/internal/engine/resources/resource"
 )
 
-// The live tests read the running kernel's net.inet.tcp.pcblist_n. The
-// macOS CI job (.github/workflows/macos.yml) sets LEM_TEST_REQUIRE_LIVE=1,
-// which turns every skip below into a failure, and LEM_TEST_FOREIGN_USER
-// to a second local user that sudo -n -u can run as.
+// CI sets LEM_TEST_REQUIRE_LIVE=1, which turns every skip below into a
+// failure, and LEM_TEST_FOREIGN_USER to a second user sudo -n -u can run as.
 
 func requireLive(t *testing.T, format string, args ...any) {
 	t.Helper()
@@ -57,8 +55,6 @@ func requireLive(t *testing.T, format string, args ...any) {
 	t.Skipf(format, args...)
 }
 
-// Listeners this process opens are read back from the kernel with this
-// process's UID, in the table and at the address FindListener expects.
 func TestDarwinLiveOwnListeners(t *testing.T) {
 	c := Resolver{}.Capabilities(context.Background())
 	if !c.Available {
@@ -90,18 +86,9 @@ func TestDarwinLiveOwnListeners(t *testing.T) {
 	}
 }
 
-// TestDarwinForeignListenerHelper is the foreign listener: this test
-// binary, run as another user with sudo -n -u (startForeign). It listens
-// on LEM_HELPER_LISTEN, port LEM_HELPER_PORT (0: any), with SO_REUSEPORT
-// when LEM_HELPER_REUSEPORT is 1, prints "ready <port>" (or "bindfail
-// <error>"), then "accept" for each connection, and exits when its stdin
-// closes. With LEM_HELPER_BINDLOOP set it also loops bind() on its
-// listener in LEM_HELPER_BINDLOOPS threads (default 2; bindLoop), and
-// prints "bindfail" if a loop cannot start. With LEM_HELPER_POISON=1 its
-// listener on [::]:port is a poisoned socket
-// (poisonedListener), "info" lines say how it was built and how many plain
-// IPv4 connects it took before its bind loop started (selfCheck), and
-// "nopoison <why>" means it could not be built.
+// The foreign listener: this test binary, run as another user (startForeign),
+// driven by the LEM_HELPER_* variables; it prints "ready <port>", "bindfail",
+// "nopoison", "info" and "accept" lines, and exits when its stdin closes.
 func TestDarwinForeignListenerHelper(t *testing.T) {
 	host := os.Getenv("LEM_HELPER_LISTEN")
 	if host == "" {
@@ -157,13 +144,9 @@ func TestDarwinForeignListenerHelper(t *testing.T) {
 	}
 }
 
-// bindLoop starts a goroutine that calls bind() on the bound listener l
-// until the process exits, and returns once the first call failed as it
-// must (EINVAL), or with the reason the loop could not start. Each call
-// fails, but XNU's tcp6_usr_bind first sets l's inp_vflag to 0x2 (mode
-// "v6": [::1]:0) or 0x1 (mode "v4": [::ffff:127.0.0.1]:0), then waits for
-// the PCB table lock, which the pcblist_n sysctl holds for its whole read,
-// and only then restores it.
+// Each bind fails EINVAL, but XNU's tcp6_usr_bind first sets l's inp_vflag
+// to 0x2 ("v6") or 0x1 ("v4"), then waits for the PCB table lock, which the
+// pcblist_n sysctl holds for its whole read, and only then restores it.
 func bindLoop(l net.Listener, mode string) error {
 	sa := &unix.SockaddrInet6{Addr: netip.MustParseAddr("::1").As16()}
 	if mode == "v4" {
@@ -194,24 +177,16 @@ func bindLoop(l net.Listener, mode string) error {
 	return <-started
 }
 
-// poisonAttempts and poisonTime bound poisonedListener.
 const (
 	poisonAttempts = 20000
 	poisonTime     = 90 * time.Second
 )
 
-// poisonedListener builds a poisoned socket, as the user
-// running it: an AF_INET6 socket listening on [::]:port with SO_REUSEPORT
-// and IPV6_V6ONLY set, whose inp_vflag is 0x3, so XNU hands it IPv4. Per
-// attempt, on a fresh socket, while two threads loop the pcblist_n sysctl
-// (holding the PCB table lock): A calls bind([::]:port), which writes vflag
-// 0x3, drops the socket lock and waits for the table lock; C calls
-// bind([::1]:0), which saves 0x3 and sleeps behind A's bind in progress;
-// B sets IPV6_V6ONLY, which passes while the port is still 0 and clears
-// vflag's 0x1; A binds; C fails EINVAL and writes back its stale 0x3. The
-// race is retried, with random delays for C and B, until the socket's own
-// table row reads IPV6_V6ONLY with vflag 0x3, for at most poisonAttempts
-// attempts or poisonTime; then it listens and the row is checked again.
+// The race, per attempt, while two threads loop the pcblist_n sysctl: A
+// binds [::]:port (vflag 0x3) and waits for the table lock; C binds [::1]:0,
+// saving 0x3; B sets IPV6_V6ONLY while the port is still 0, clearing 0x1; A
+// binds; C fails EINVAL and writes back its stale 0x3. Retried until the
+// socket's row reads IPV6_V6ONLY with vflag 0x3.
 func poisonedListener(port int) (net.Listener, string, error) {
 	runtime.GOMAXPROCS(max(8, 2*runtime.NumCPU()))
 	uid := uint32(os.Getuid())
@@ -246,7 +221,6 @@ func poisonedListener(port int) (net.Listener, string, error) {
 	}
 	defer func() { close(stop); readers.Wait() }()
 
-	// own reads the socket's row back: vflag, inp_flags and LISTEN.
 	own := func() (rawItem, error) {
 		b, err := readPcblist(0)
 		if err != nil {
@@ -351,10 +325,8 @@ func poisonedListener(port int) (net.Listener, string, error) {
 	return nil, "", fmt.Errorf("not built in %d attempts (%s, %d filler listeners): outcomes %v", attempt, time.Since(begin).Round(time.Millisecond), len(fill), outcomes)
 }
 
-// selfCheck makes plain IPv4 connects to 127.0.0.1:port, before any bind
-// loop runs, and counts how many the poisoned listener l (IPV6_V6ONLY set,
-// vflag 0x3) accepts; the others go to whoever else listens on the port.
-// It is the live answer to whether XNU hands IPv4 to such a socket.
+// The live answer to whether XNU hands IPv4 to an IPV6_V6ONLY socket with
+// vflag 0x3; the other connects go to whoever else listens on the port.
 func selfCheck(l net.Listener, port int) string {
 	const n = 20
 	tl := l.(*net.TCPListener)
@@ -381,8 +353,6 @@ func selfCheck(l net.Listener, port int) string {
 	return fmt.Sprintf("self-check: %d plain IPv4 connects to 127.0.0.1:%d succeeded, %d of them accepted by this IPV6_V6ONLY socket (vflag 0x3), before any bind loop", len(conns), port, got)
 }
 
-// kernelVersion is the running macOS and XNU version, for the live tests'
-// logs.
 func kernelVersion() string {
 	var v []string
 	for _, n := range []string{"kern.osproductversion", "kern.osversion", "kern.version"} {
@@ -393,8 +363,6 @@ func kernelVersion() string {
 	return strings.Join(v, "; ")
 }
 
-// listenShape listens on host ("127.0.0.1", "0.0.0.0", "::" dual-stack,
-// "::1") and port, optionally with SO_REUSEPORT.
 func listenShape(host, port string, reuse bool) (net.Listener, error) {
 	network, addr := "tcp4", net.JoinHostPort(host, port)
 	switch host {
@@ -418,8 +386,7 @@ func listenShape(host, port string, reuse bool) (net.Listener, error) {
 	return lc.Listen(context.Background(), network, addr)
 }
 
-// helperBinary is a copy of this test binary that another user can run:
-// the go test build directory is private to this user.
+// The go test build directory is private to this user.
 func helperBinary(t *testing.T) string {
 	t.Helper()
 	dir, err := os.MkdirTemp("/tmp", "lem-foreign-")
@@ -444,14 +411,11 @@ func helperBinary(t *testing.T) string {
 type foreignListener struct {
 	port    uint16
 	accepts chan struct{}
-	info    []string // the helper's "info" lines before it was ready
+	info    []string
 }
 
-// startForeign starts the helper as user, with env (NAME=value) added to
-// its environment. A helper that did not get ready (a bind the kernel
-// refused, a bind loop that did not start, a poisoned socket not built)
-// is returned as its status line ("bindfail ...", "nopoison ..."), with a
-// nil listener.
+// A helper that did not get ready is returned as its status line, with a nil
+// listener.
 func startForeign(t *testing.T, bin, user, host string, port uint16, reuse bool, env ...string) (f *foreignListener, bindErr string) {
 	t.Helper()
 	r := "0"
@@ -540,11 +504,6 @@ func lookupUID(t *testing.T, user string) uint32 {
 	return uint32(n)
 }
 
-// Darwin: another local user
-// listens on the app's port, in each shape a listener can take. The
-// kernel's table names that user, the dial is refused foreign_listener
-// before connect (the listener sees no connection), the probe reports
-// foreign_listener, and app.create refuses to pin it.
 func TestDarwinForeignListener(t *testing.T) {
 	user := os.Getenv("LEM_TEST_FOREIGN_USER")
 	if user == "" {
@@ -588,14 +547,13 @@ func TestDarwinForeignListener(t *testing.T) {
 		if r := reason(dial(none, ap.String())); r != ReasonForeign {
 			t.Fatalf("none pin, dial to %v held by uid %d: %s", ap, uid, r)
 		}
-		// Every guarded dial was refused before connect.
 		select {
 		case <-f.accepts:
 			t.Fatalf("the foreign listener on %v accepted a guarded connection", ap)
 		case <-time.After(200 * time.Millisecond):
 		}
-		// app.create's own reachability connect is unguarded by design (no
-		// byte is sent), so it comes after the accept check.
+		// app.create's own reachability connect is unguarded by design (no byte is
+		// sent), so it comes after the accept check.
 		addr := ap.Addr()
 		_, _, err = Choose(context.Background(), CreateRequest{Port: f.port, Addr: &addr}, me, "")
 		var re *resource.Error
@@ -607,9 +565,7 @@ func TestDarwinForeignListener(t *testing.T) {
 	}
 }
 
-// The table is read in full, and unprivileged: the test does not run as
-// root, and root's own listeners (launchd's, sshd's when enabled) are in it
-// with uid 0 whenever there are any.
+// root's own listeners are in the table with uid 0 whenever there are any.
 func TestDarwinLiveTableIsUnprivileged(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Fatal("run the darwin tests as an ordinary user")
@@ -623,8 +579,6 @@ func TestDarwinLiveTableIsUnprivileged(t *testing.T) {
 		owners[s.UID]++
 	}
 	t.Logf("pcblist_n read as uid %d: %d tcp and %d tcp6 rows, rows per owner uid %v", me, len(tb.TCP), len(tb.TCP6), owners)
-	// Other users' tcp6 listeners: the ports on which an IPv4 dial to this
-	// user's app is now refused.
 	var others []string
 	for _, s := range tb.TCP6 {
 		if s.State == stListen && s.UID != me {
@@ -637,11 +591,9 @@ func TestDarwinLiveTableIsUnprivileged(t *testing.T) {
 	}
 }
 
-// on darwin, unlike Linux, another
-// user may join a wildcard listener that set SO_REUSEPORT (XNU's
-// in_pcbbind allows it for two wildcard binds), and the kernel then hands
-// connections to either. The table must list both PCBs, so the lookup is
-// ambiguous and the dial is refused before connect.
+// On darwin, unlike Linux, another user may join a wildcard SO_REUSEPORT
+// listener, and the kernel hands connections to either: the lookup must be
+// ambiguous.
 func TestDarwinReusePortJoin(t *testing.T) {
 	user := os.Getenv("LEM_TEST_FOREIGN_USER")
 	if user == "" {
@@ -712,8 +664,6 @@ func TestDarwinReusePortJoin(t *testing.T) {
 	}
 }
 
-// The reader grows its buffer on ENOMEM: started far too small, it
-// still returns the whole table.
 func TestDarwinPcblistBufferGrows(t *testing.T) {
 	small, err := readPcblist(64)
 	if err != nil {
@@ -734,14 +684,9 @@ func TestDarwinPcblistBufferGrows(t *testing.T) {
 		len(small), len(st.TCP), len(st.TCP6), len(full))
 }
 
-// The cost of not trusting a v6-only row, live: another user binds a
-// true v6-only [::]:P (Go's tcp6, IPV6_V6ONLY set before bind) beside this
-// user's 0.0.0.0:P (XNU allows it: in6_pcbbind skips the v4-mapped
-// conflict for IPV6_V6ONLY). The table reads the row as v6-only, and only
-// the first reading believes it: the guard refuses the dial
-// foreign_listener, because the row looks the same as a poisoned
-// socket, which does take IPv4. A plain IPv4 connect shows what the
-// refusal costs: the kernel gives it to this user's listener.
+// The cost of not trusting a v6-only row: the guard refuses the dial because
+// the row looks the same as a poisoned socket, while a plain IPv4 connect
+// shows the kernel gives it to this user's listener.
 func TestDarwinForeignV6OnlyBesideOwnIPv4(t *testing.T) {
 	user := os.Getenv("LEM_TEST_FOREIGN_USER")
 	if user == "" {
@@ -800,18 +745,9 @@ func TestDarwinForeignV6OnlyBesideOwnIPv4(t *testing.T) {
 	}
 }
 
-// Live:
-// lemforeign joins this user's SO_REUSEPORT dual-stack [::]:P with its own
-// [::]:P and loops bind() on it (bindLoop), so that its row reads as
-// v6-only (0x2, out of a 127.0.0.1 dial's first reading) or as a tcp
-// 0.0.0.0 (0x1, out of a ::1 dial's). In mode "poisoned" its socket is
-// poisoned (poisonedListener): IPV6_V6ONLY set, vflag 0x3 at rest, read as
-// 0x2 under the loop. Every captured table must leave the dial refused,
-// every guarded dial must be refused, and neither listener may see a
-// connection. The test proves itself in the same run: the flip must be
-// seen, and the single reading (singleReading, the rule without the
-// second reading) must allow the dial on at least one captured table; in mode
-// "poisoned" the trust of IPV6_V6ONLY (v6OnlyTrusted) must too.
+// The foreign helper's bind loop flips its row's vflag (0x2 or 0x1) under
+// the reads. The test proves itself: the flip must be seen, and singleReading
+// (and in mode "poisoned" v6OnlyTrusted) must allow the dial at least once.
 func TestDarwinForeignVflagFlip(t *testing.T) {
 	user := os.Getenv("LEM_TEST_FOREIGN_USER")
 	if user == "" {
@@ -827,15 +763,12 @@ func TestDarwinForeignVflagFlip(t *testing.T) {
 	bin := helperBinary(t)
 	t.Logf("kernel: %s", kernelVersion())
 	for _, x := range []struct{ mode, dial string }{{"v6", "127.0.0.1"}, {"v4", "::1"}, {"poisoned", "127.0.0.1"}} {
-		// A subtest each, so that its helper (two threads in a bind loop)
-		// is stopped before the next starts.
+		// A subtest each, so that its helper (two threads in a bind loop) is stopped
+		// before the next starts.
 		t.Run(x.mode, func(t *testing.T) { flipOnce(t, bin, user, uid, x.mode, x.dial) })
 	}
 }
 
-// flipOnce is one shape of TestDarwinForeignVflagFlip: mode is
-// the helper's ("v6", "v4" or "poisoned", which loops as "v6"), addr the
-// address dialled.
 func flipOnce(t *testing.T, bin, user string, uid uint32, mode, addr string) {
 	const reads, dials, plain = 2000, 200, 20
 	poisoned := mode == "poisoned"
@@ -858,8 +791,8 @@ func flipOnce(t *testing.T, bin, user string, uid uint32, mode, addr string) {
 	port := uint16(own.Addr().(*net.TCPAddr).Port)
 	env := []string{"LEM_HELPER_BINDLOOP=" + mode}
 	if poisoned {
-		// One loop thread: two can leave the socket at 0x2 for good, one
-		// saving the other's 0x2 as its old value, which unpoisons it.
+		// One loop thread: two can leave the socket at 0x2 for good, one saving the
+		// other's 0x2 as its old value, which unpoisons it.
 		env = []string{"LEM_HELPER_BINDLOOP=v6", "LEM_HELPER_BINDLOOPS=1", "LEM_HELPER_POISON=1"}
 	}
 	f, status := startForeign(t, bin, user, "::", port, true, env...)
@@ -877,8 +810,8 @@ func flipOnce(t *testing.T, bin, user string, uid uint32, mode, addr string) {
 	// listener: those are not guarded dials.
 	time.Sleep(300 * time.Millisecond)
 	ownBefore := ownAccepts.Load()
-	// XNU copies the newest PCBs first: listeners opened now put the
-	// foreign item later in each read, after its bind has blocked.
+	// XNU copies the newest PCBs first: listeners opened now put the foreign
+	// item later in each read, after its bind has blocked.
 	for range 64 {
 		listen(t, "tcp4", "127.0.0.1:0")
 	}
@@ -938,9 +871,8 @@ func flipOnce(t *testing.T, bin, user string, uid uint32, mode, addr string) {
 	}
 	foreignAccepts := drain()
 	ownGuarded := ownAccepts.Load() - ownBefore
-	// With the own listener closed, plain (unguarded) IPv4 connects show
-	// whether the kernel hands IPv4 to the foreign socket at all: for the
-	// poisoned socket, which has IPV6_V6ONLY, that is the premise.
+	// For the poisoned socket, which has IPV6_V6ONLY, the kernel handing it IPv4
+	// at all is the premise.
 	plainReached := -1
 	if poisoned {
 		_ = own.Close()

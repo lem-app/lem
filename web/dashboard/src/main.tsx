@@ -22,13 +22,11 @@ import { captureTabOpen } from './lib/own-tab';
 import { captureInvitation, tabStorage } from './lib/sharing';
 import './index.css';
 
-// An invitation's token leaves the address bar before anything else runs.
+// Tokens leave the address bar before anything else runs.
 const invitationCaptured = captureInvitation(location, history, tabStorage());
-// So does a resource's own-tab open: kept in memory.
 captureTabOpen(location, history);
 
-// The page never moves (lib/root-lock.ts): Safari's keyboard and touches
-// left it offset and pannable on an iPad.
+// Safari's keyboard and touches left the page offset and pannable on an iPad.
 lockRoot();
 
 const root = document.getElementById('root');

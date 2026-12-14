@@ -25,14 +25,8 @@ import (
 	"fmt"
 )
 
-// The app.discover sealed answer, built here from the
-// standard library alone, independently of internal/protocol's
-// SealDiscovery, which must reproduce each sealed value with the same
-// ephemeral key; the dashboard must open each with the recipient key, and
-// refuse every reject.
-//
-//	okm    = HKDF-SHA256(ECDH(e, R), salt = E ‖ R, info = "lem-app-discover-v1" ‖ 0x00 ‖ key, 44)
-//	sealed = E ‖ AES-256-GCM(okm[:32], okm[32:44], plaintext)
+// Built from the standard library alone, independently of internal/protocol's SealDiscovery,
+// which must reproduce each sealed value.
 
 type discoverVectors struct {
 	Comment string            `json:"comment"`
@@ -42,16 +36,13 @@ type discoverVectors struct {
 }
 
 type discoverCase struct {
-	ID string `json:"id"`
-	// The recipient's (the dashboard's) private scalar and public key,
-	// base64url: what a page holds for one request.
+	ID           string `json:"id"`
 	RecipientD   string `json:"recipient_d"`
 	RecipientPub string `json:"recipient_pub"`
-	// The engine's ephemeral scalar, for reproduction only.
-	EphemeralD string `json:"ephemeral_d"`
-	Key        string `json:"key"`
-	Plaintext  string `json:"plaintext"`
-	Sealed     string `json:"sealed"`
+	EphemeralD   string `json:"ephemeral_d"`
+	Key          string `json:"key"`
+	Plaintext    string `json:"plaintext"`
+	Sealed       string `json:"sealed"`
 }
 
 type discoverPadCase struct {

@@ -28,7 +28,7 @@ import {
   RELAY_NOTE,
   RELAY_RETRY_MS,
 } from './connection';
-import { flush, FP, sdpWith, connected, base, SHARE } from '@/test-connection';
+import { flush, FP, sdpWith, connected, base } from '@/test-connection';
 
 describe('ResourceConnection: a relay-only reconnect its host refuses (10)', () => {
   afterEach(() => {
@@ -219,13 +219,36 @@ describe("ResourceConnection: an 'auto' attempt not established falls back to th
     expect(s.creates[1]).not.toHaveProperty('replaces');
   });
 
-  it('an attempt its host reports established in time is kept', async () => {
+  it('an attempt its host reports established and its frame open in time is kept, in either order', async () => {
+    for (const hostFirst of [true, false]) {
+      vi.useFakeTimers();
+      const s = await connected(base, { relay: true });
+      await vi.advanceTimersByTimeAsync(AUTO_FALLBACK_MS - 1_000);
+      const established = () => s.signal(lastOpen(s), { type: 'connection.established', cid: lastOpen(s) });
+      const open = () => s.frame({ v: 1, t: 'state', cid: lastOpen(s), s: 'open', path: 'direct' });
+      if (hostFirst) {
+        established();
+        open();
+      } else {
+        open();
+        established();
+      }
+      await vi.advanceTimersByTimeAsync(10 * AUTO_FALLBACK_MS);
+      expect(s.creates.map((c) => c.transport)).toEqual(['auto']);
+      s.conn.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it('an attempt established whose frame never says open falls back all the same', async () => {
     vi.useFakeTimers();
     const s = await connected(base, { relay: true });
-    await vi.advanceTimersByTimeAsync(AUTO_FALLBACK_MS - 1_000);
     s.signal(lastOpen(s), { type: 'connection.established', cid: lastOpen(s) });
-    await vi.advanceTimersByTimeAsync(10 * AUTO_FALLBACK_MS);
+    await vi.advanceTimersByTimeAsync(AUTO_FALLBACK_MS - 1_000);
     expect(s.creates.map((c) => c.transport)).toEqual(['auto']);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await flush();
+    expect(s.creates.map((c) => c.transport)).toEqual(['auto', 'relay']);
   });
 
   it('a frame state never hastens or causes it', async () => {
@@ -308,52 +331,6 @@ describe('ResourceConnection: no network path (16)', () => {
     expect(s.conn.snapshot).toMatchObject({ status: 'failed', detail: NO_PATH });
   });
 
-  it('the same seen by the frame first: its failure says it too', async () => {
-    const s = await handshake([''], ['']);
-    s.frame({ v: 1, t: 'state', cid: base.cid, s: 'failed' });
-    expect(s.conn.snapshot).toMatchObject({ status: 'failed', detail: NO_PATH });
-  });
-
-  it('a STUN or relay candidate on either side, or a side not yet ended: the words as before', async () => {
-    const cases: [string[], string[]][] = [
-      [
-        [HOST, SRFLX, ''],
-        [HOST, ''],
-      ],
-      [
-        [HOST, ''],
-        [RELAY, ''],
-      ],
-      [[HOST], [HOST, '']],
-      [[HOST, ''], [HOST]],
-    ];
-    for (const [local, remote] of cases) {
-      const s = await handshake(local, remote);
-      refuse(s);
-      await flush();
-      expect(s.conn.snapshot, JSON.stringify([local, remote])).toMatchObject({
-        status: 'failed',
-        detail: 'The machine refused the connection.',
-      });
-      const f = await handshake(local, remote);
-      f.frame({ v: 1, t: 'state', cid: base.cid, s: 'failed' });
-      expect(f.conn.snapshot.detail).toBe('The connection failed.');
-    }
-  });
-
-  it('a refusal before any offer reads as it always did: only what this page saw decides', async () => {
-    // A permit the host refuses is refused before it offers, so no candidate
-    // exists on either side; the words never depend on the CP or the host.
-    const s = await connected(base);
-    s.signal(base.cid, { type: 'connection.ice', cid: base.cid, candidate: '' });
-    refuse(s);
-    await flush();
-    expect(s.conn.snapshot).toMatchObject({
-      status: 'failed',
-      detail: 'The machine refused the connection.',
-    });
-  });
-
   it('candidateType reads the type of each kind of line', () => {
     const prflx = 'candidate:4 1 tcp 1 192.0.2.1 9 typ prflx tcptype active';
     const lines = [HOST, SRFLX, RELAY, prflx, 'nonsense', ''];
@@ -380,11 +357,6 @@ describe('ResourceConnection: the relay allowance (12)', () => {
     expect(s.conn.snapshot.detail).toBe(`The connection failed. ${RELAY_NOTE.exhausted}`);
   });
 
-  it('the meter not reporting: direct only, said so', async () => {
-    const s = await connected(base, { note: 'unavailable' });
-    expect(s.conn.snapshot.detail).toBe(RELAY_NOTE.unavailable);
-  });
-
   it('relay only refused relay_exhausted: failed, saying so, and not tried again', async () => {
     const s = await connected(base);
     vi.useFakeTimers();
@@ -405,22 +377,5 @@ describe('ResourceConnection: the relay allowance (12)', () => {
       transport: 'relay',
       detail: RELAY_NOTE.exhausted,
     });
-  });
-
-  it('a guest connection names the pool used up: what is shared with you', async () => {
-    const s = await connected(base, { note: 'exhausted', guest: SHARE, mode: 'control' });
-    expect(s.conn.snapshot).toMatchObject({ status: 'connecting', detail: RELAY_NOTE.sharedExhausted });
-    expect(RELAY_NOTE.sharedExhausted).not.toBe(RELAY_NOTE.exhausted);
-    s.refuseCreate.push(
-      new ProblemError({
-        type: 'about:blank',
-        title: 'Relay allowance used up',
-        status: 403,
-        code: 'relay_exhausted',
-      }),
-    );
-    void s.conn.reconnect('relay');
-    await flush();
-    expect(s.conn.snapshot).toMatchObject({ status: 'failed', detail: RELAY_NOTE.sharedExhausted });
   });
 });

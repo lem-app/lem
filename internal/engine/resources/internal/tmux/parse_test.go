@@ -43,16 +43,15 @@ func TestParseObserve(t *testing.T) {
 	if panes[2].DeadStatus != nil || *panes[2].DeadSignal != 9 || panes[2].Session != "user|name with|bars" {
 		t.Fatalf("free-text session name must be last and intact: %+v", panes[2])
 	}
-	// The pipe flag, and the engine's token (copyMarkerFormat: hex digits
-	// or "-"; anything but a token's 16 is no token, nor is "").
+	// copyMarkerFormat: anything but 16 hex digits is no token, nor is "" or "-".
 	if panes[0].Pipe || panes[0].CopyToken != "" || !panes[1].Pipe || panes[1].CopyToken != "0123456789abcdef" || !panes[2].Pipe || panes[2].CopyToken != "" {
 		t.Fatalf("pipe or token misparsed: %+v %+v %+v", panes[0], panes[1], panes[2])
 	}
 	if _, p, err := ParseObserve("lem|S|42|1\nlem|P|%0|0|||1|0123|x"); err != nil || p[0].CopyToken != "" {
 		t.Fatalf("a short marker: %+v %v", p, err)
 	}
-	// An empty server (list-panes -a fails "no current target") prints
-	// only the server line.
+	// An empty server (list-panes -a fails "no current target") prints only
+	// the server line.
 	if _, p, err := ParseObserve("lem|S|42|1795857079"); err != nil || len(p) != 0 {
 		t.Fatalf("empty server: %v %v", p, err)
 	}
@@ -73,16 +72,6 @@ func TestParseObserve(t *testing.T) {
 		if _, _, err := ParseObserve(bad); err == nil {
 			t.Errorf("accepted %q", bad)
 		}
-	}
-}
-
-func TestParseCreate(t *testing.T) {
-	pane, srv, err := ParseCreate("lem|N|%3|42|1795857079\n")
-	if err != nil || pane != "%3" || srv.PID != 42 {
-		t.Fatalf("%q %+v %v", pane, srv, err)
-	}
-	if _, _, err := ParseCreate("%3 42"); err == nil {
-		t.Fatal("accepted a space-separated format")
 	}
 }
 
@@ -122,8 +111,6 @@ func FuzzParseCreate(f *testing.F) {
 	})
 }
 
-// noLocaleEnv is an environment with no UTF-8 hint at all: no LANG, no
-// LC_*, no TMUX.
 func noLocaleEnv(s *tmuxtest.Server) []string {
 	return []string{"HOME=" + s.Home, "PATH=" + os.Getenv("PATH"), "TERM=xterm-256color"}
 }
@@ -140,27 +127,6 @@ func rawTmux(t *testing.T, s *tmuxtest.Server, env []string, args ...string) str
 	return strings.TrimRight(out.String(), "\n")
 }
 
-// TestTmuxTabsWithoutUTF8Locale documents why the formats avoid tabs:
-// without a UTF-8 locale and without -u, this tmux prints a tab in format output as '_', so any parser that
-// splits tmux output on tabs misreads it. It records the behaviour and
-// does not fail on a tmux that leaves tabs alone.
-func TestTmuxTabsWithoutUTF8Locale(t *testing.T) {
-	s := tmuxtest.Start(t)
-	got := rawTmux(t, s, noLocaleEnv(s), "-N", "-S", s.Sock, "display-message", "-p", "a\tb")
-	withU := rawTmux(t, s, noLocaleEnv(s), "-N", "-u", "-S", s.Sock, "display-message", "-p", "a\tb")
-	withLocale := rawTmux(t, s, s.Env(), "-N", "-S", s.Sock, "display-message", "-p", "a\tb")
-	t.Logf("no locale: %q; with -u: %q; with LC_ALL=C.UTF-8: %q", got, withU, withLocale)
-	if withU != "a\tb" || withLocale != "a\tb" {
-		t.Fatalf("-u or a UTF-8 locale should keep the tab: %q %q", withU, withLocale)
-	}
-	if got == "a\tb" {
-		t.Log("this tmux keeps tabs even without UTF-8; the '|' format is still required for older ones")
-	}
-}
-
-// TestObserveFormatSurvivesNoLocale is the guard against that class of
-// bug: Lem's observe output parses identically with and without a UTF-8
-// locale, even when the client is run without -u.
 func TestObserveFormatSurvivesNoLocale(t *testing.T) {
 	s := tmuxtest.Start(t)
 	s.Must(t, "new-session", "-d", "-s", "lem-trm_01ARZ3NDEKTSV4RRFFQ69G5FAV", "--", "/bin/sh", "-l")

@@ -32,9 +32,16 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// historyTerminal is a terminal whose history is text (or alt, or err);
-// calls counts its reads, at the times in at; hold, when set, blocks each
-// read until it is closed.
+// The history pools (slots, budget, capture turns) are package variables, and
+// some of these tests set those limits or measure the turns.
+var historyMu sync.Mutex
+
+func historyAlone(t *testing.T) {
+	t.Parallel()
+	historyMu.Lock()
+	t.Cleanup(historyMu.Unlock)
+}
+
 type historyTerminal struct {
 	scrollTerminal
 	text  []byte
@@ -79,12 +86,10 @@ func (h *historyTerminal) History(ctx context.Context) ([]byte, bool, bool, erro
 	return h.text, h.alt, false, h.err
 }
 
-// noHistory can scroll but has no history (HasHistory false).
 type noHistory struct{ *historyTerminal }
 
 func (*noHistory) HasHistory() bool { return false }
 
-// histConn opens a terminal stream on ts and returns its handler and stream.
 func histConn(t *testing.T, ts TerminalStream) (*terminalHandler, *unitStream) {
 	t.Helper()
 	s := newUnitStream()
@@ -106,8 +111,6 @@ func ask(t *testing.T, h *terminalHandler, r wire.HistoryRequest) {
 	}
 }
 
-// answers waits for n tag 6 answers on s (and fails on more after a
-// moment, when exact).
 func answers(t *testing.T, s *unitStream, n int, exact bool) []wire.HistoryAnswer {
 	t.Helper()
 	get := func() []wire.HistoryAnswer {
@@ -149,8 +152,8 @@ func numbered(n int) string {
 	return b.String()
 }
 
-// The SYN reply says history only where the stream can read it.
 func TestHistorySYNReply(t *testing.T) {
+	historyAlone(t)
 	for _, tc := range []struct {
 		ts   TerminalStream
 		want string
@@ -168,9 +171,8 @@ func TestHistorySYNReply(t *testing.T) {
 	}
 }
 
-// Open reads the history once; pages come from that snapshot, newest first,
-// until the start; together they are the history, in order.
 func TestHistoryPages(t *testing.T) {
+	historyAlone(t)
 	ts := newHistoryTerminal(numbered(2500))
 	h, s := histConn(t, ts)
 	ask(t, h, wire.HistoryRequest{Op: wire.HistoryOpen, Lines: 200})
@@ -200,6 +202,7 @@ func TestHistoryPages(t *testing.T) {
 // Each answer starts from the default attributes: the state its first line
 // inherits comes first.
 func TestHistorySGRCarried(t *testing.T) {
+	historyAlone(t)
 	ts := newHistoryTerminal("\x1b[1;38;5;208mone\ntwo\x1b[22;48;2;1;2;3m\nthree\n\x1b[0mfour\n")
 	h, s := histConn(t, ts)
 	ask(t, h, wire.HistoryRequest{Op: wire.HistoryOpen, Lines: 1})
@@ -223,6 +226,7 @@ func TestHistorySGRCarried(t *testing.T) {
 }
 
 func TestSGRState(t *testing.T) {
+	historyAlone(t)
 	for _, c := range []struct{ in, want string }{
 		{"", ""},
 		{"\x1b[1m\x1b[31m", "\x1b[0;1;31m"},
@@ -243,10 +247,8 @@ func TestSGRState(t *testing.T) {
 	}
 }
 
-// every answer fits one SWSP chunk, a line longer than that
-// included (its start, cut cleanly); a snapshot keeps at most
-// historyMaxLines lines and says it was cut.
 func TestHistoryAnswerBounds(t *testing.T) {
+	historyAlone(t)
 	long := strings.Repeat("\x1b[31m中x", 20000) + "\n"
 	ts := newHistoryTerminal("a\n" + long + strings.Repeat("y", 30000) + "\n")
 	h, s := histConn(t, ts)
@@ -277,9 +279,9 @@ func TestHistoryAnswerBounds(t *testing.T) {
 	}
 }
 
-// the engine reads at most one history each historyEngineGap,
-// however many streams ask at once.
 func TestHistoryEngineRate(t *testing.T) {
+	// Serial: it measures the time between reads, which load from other
+	// tests skews.
 	old := historyEngineGap
 	historyEngineGap = 100 * time.Millisecond
 	t.Cleanup(func() { historyEngineGap = old })
@@ -316,10 +318,10 @@ func TestHistoryEngineRate(t *testing.T) {
 	}
 }
 
-// once tag 6 ends on a stream (its close, the lease's revocation,
-// the stream's end), nothing more is answered on it: a read in progress and
-// the requests queued behind it go unanswered.
+// Once tag 6 ends on a stream, a read in progress and the requests queued
+// behind it go unanswered.
 func TestHistoryNoAnswerAfterClose(t *testing.T) {
+	historyAlone(t)
 	ts := newHistoryTerminal(numbered(30))
 	ts.hold = make(chan struct{})
 	h, s := histConn(t, ts)
@@ -338,11 +340,11 @@ func TestHistoryNoAnswerAfterClose(t *testing.T) {
 	}
 }
 
-// A snapshot keeps its lines in a buffer of its own, whether the capture
-// was cut by lines (over historyMaxLines), by bytes (the provider's tail of
-// a larger read) or not at all: the budget counts what is held, and
-// nothing holds the capture behind it.
+// Whether the capture was cut by lines, by bytes or not at all, the snapshot
+// holds its own buffer: the budget counts what is held, and nothing holds the
+// capture behind it.
 func TestHistorySnapOwnBuffer(t *testing.T) {
+	historyAlone(t)
 	big := []byte(numbered(300))
 	tail := big[len(big)-len("line 299\nline 300\n"):] // the provider's byte cut
 	for _, c := range []struct {
@@ -382,6 +384,7 @@ func TestHistorySnapOwnBuffer(t *testing.T) {
 // A cut ends before an escape sequence it would leave open: a CSI without
 // its final byte, or a string without its end, even one holding an "m".
 func TestCutLine(t *testing.T) {
+	historyAlone(t)
 	for _, c := range []struct {
 		in   string
 		n    int
@@ -403,12 +406,11 @@ func TestCutLine(t *testing.T) {
 
 func utf8Valid(b []byte) bool { return strings.ToValidUTF8(string(b), "�") == string(b) }
 
-// a frame cannot make the engine read the history in a loop: opens
-// are read one at a time per stream and at least historyGap apart, the
-// engine reads at most historySlots at once, and a flood of requests is
-// dropped past historyQueue waiting (an open dropped is answered
-// unavailable, so the frame never waits for it).
+// A frame cannot make the engine read the history in a loop. An open dropped
+// is answered unavailable, so the frame never waits for it.
 func TestHistoryRate(t *testing.T) {
+	// Serial: it measures the time between reads, which load from other
+	// tests skews.
 	oldGap := historyGap
 	historyGap = 80 * time.Millisecond
 	t.Cleanup(func() { historyGap = oldGap })
@@ -418,7 +420,6 @@ func TestHistoryRate(t *testing.T) {
 	for range 50 {
 		ask(t, h, wire.HistoryRequest{Op: wire.HistoryOpen, Lines: 5})
 	}
-	// Every open is answered: read, or (dropped) unavailable.
 	got := answers(t, s, 50, true)
 	read := 0
 	for _, a := range got {
@@ -439,7 +440,6 @@ func TestHistoryRate(t *testing.T) {
 	}
 	ts.hmu.Unlock()
 
-	// Engine-wide: at most historySlots reads at once.
 	hold := make(chan struct{})
 	var terms []*historyTerminal
 	for range 5 {
@@ -465,10 +465,8 @@ func TestHistoryRate(t *testing.T) {
 	}
 }
 
-// Pages of a snapshot that is not there (never opened, closed, replaced,
-// idle too long) are answered gone; a full-screen program's pane is
-// answered alt and a failed read unavailable, neither keeping a snapshot.
 func TestHistoryStates(t *testing.T) {
+	historyAlone(t)
 	oldIdle := historyIdle
 	historyIdle = 150 * time.Millisecond
 	t.Cleanup(func() { historyIdle = oldIdle })
@@ -534,9 +532,8 @@ func TestHistoryStates(t *testing.T) {
 	}
 }
 
-// snapshots past the engine-wide budget are refused, and a stream
-// that ends frees its snapshot.
 func TestHistoryBudget(t *testing.T) {
+	historyAlone(t)
 	deadline := time.Now().Add(2 * time.Second)
 	for historyHeld.Load() != 0 && time.Now().Before(deadline) {
 		time.Sleep(5 * time.Millisecond) // earlier tests' streams, ending
@@ -568,9 +565,8 @@ func TestHistoryBudget(t *testing.T) {
 	}
 }
 
-// tag 6 is answered only on a stream whose terminal has history
-// (and whose SYN reply said so), and only for a request inside the rules.
 func TestHistoryRefused(t *testing.T) {
+	historyAlone(t)
 	nh := &noHistory{newHistoryTerminal(numbered(5))}
 	h, s := histConn(t, nh)
 	ask(t, h, wire.HistoryRequest{Op: wire.HistoryOpen, Lines: 1})
@@ -594,10 +590,10 @@ func TestHistoryRefused(t *testing.T) {
 	}
 }
 
-// Guests' history comes from its own pool. Guests
-// whose reads hang hold the one guest slot; the owner's history still
+// Guests whose reads hang hold the one guest slot; the owner's history still
 // answers at once, and a second guest waits.
 func TestGuestHistoryOwnPool(t *testing.T) {
+	historyAlone(t)
 	guestConn := func(ts TerminalStream) (*terminalHandler, *unitStream) {
 		s := newUnitStream()
 		hc := unitConn(&unitResources{term: ts})

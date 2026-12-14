@@ -13,21 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Command lem is the Lem engine and its installer:
-//
-//	lem enroll [--cp https://lem.example] [--expect-issuer URL --expect-account EMAIL [--expect-tenant ID]]
-//	lem engine run
-//	lem status
-//	lem install --from DIR [--cp ORIGIN ... | --no-enroll]
-//	lem update [--from DIR | --version vX.Y.Z] | --rollback
-//	lem uninstall [--purge-state]
-//	lem version [--keys | --formats]
-//
-// Without --cp, an unenrolled machine is enrolled to the hosted service
-// (enroll.DefaultCPOrigin, https://app.lem.gg); self-hosters pass --cp.
-//
-// State lives in $XDG_STATE_HOME/lem (default ~/.local/state/lem). The
-// engine and the installer refuse to run as root.
 package main
 
 import (
@@ -39,8 +24,7 @@ import (
 	"github.com/lem-app/lem/internal/engine/display"
 )
 
-// version and commit are set at build time with
-// -ldflags "-X main.version=V -X main.commit=SHA".
+// Set at build time with -ldflags -X.
 var (
 	version = "dev"
 	commit  = "unknown"
@@ -62,21 +46,18 @@ func main() {
 	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
-// run is main without the process: it returns the exit status.
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	return runWith(productionDeps, args, stdin, stdout, stderr)
 }
 
-// engineRun is lem engine run.
 func engineRun(stderr io.Writer) int {
 	code := runEngine(stderr)
 	if code == exitRevoked {
-		stopRevokedJob(stderr) // launchd: no respawn every 30 s (F9)
+		stopRevokedJob(stderr) // else launchd respawns a revoked engine every 30 s
 	}
 	return code
 }
 
-// runWith is run with the installer's dependencies injected (tests).
 func runWith(newDeps depsFunc, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		fmt.Fprint(stderr, usage)
@@ -89,7 +70,7 @@ func runWith(newDeps depsFunc, args []string, stdin io.Reader, stdout, stderr io
 		if len(args) == 2 && args[1] == "run" {
 			return engineRun(stderr)
 		}
-	case legacyCommand: // the pre-v0.1.4 unit's spelling (legacy.go; delete after v0.2)
+	case legacyCommand:
 		if len(args) == 2 && args[1] == "run" {
 			return legacyEngineRun(stderr)
 		}
@@ -109,14 +90,11 @@ func runWith(newDeps depsFunc, args []string, stdin io.Reader, stdout, stderr io
 	return 2
 }
 
-// sayTo prints with every string and error argument sanitised: errors can
-// echo control-plane text (member names, close reasons), and status.json
-// is read back from disk.
+// Sanitised: errors can echo control-plane text, and status.json is read back from disk.
 func sayTo(w io.Writer, format string, args ...any) {
 	_, _ = io.WriteString(w, display.Sprintf(format, args...))
 }
 
-// say is sayTo for the engine's logger.
 func say(l *log.Logger, format string, args ...any) {
 	l.Print(display.Sprintf(format, args...))
 }

@@ -36,9 +36,6 @@ import (
 	"github.com/lem-app/lem/internal/cp/store"
 )
 
-// Sign-in with GitHub, against the fake GitHub behind
-// the harness's github-kind issuer "gh".
-
 func ghUser(t *testing.T, h *cptest.Harness, b *cptest.Browser) store.User {
 	t.Helper()
 	_, _, id := b.Me()
@@ -49,10 +46,6 @@ func ghUser(t *testing.T, h *cptest.Harness, b *cptest.Browser) store.User {
 	return u
 }
 
-// The flow is bound (state to the preauth cookie, single use; the
-// callback path to the issuer the attempt was for), PKCE S256 is sent on
-// the authorization request and its verifier in the code exchange, and an
-// account without a primary verified email is not email-verified.
 func TestGitHubFlowBinding(t *testing.T) {
 	t.Run("the authorization request and the code exchange", func(t *testing.T) {
 		h := cptest.New(t)
@@ -125,7 +118,6 @@ func TestGitHubFlowBinding(t *testing.T) {
 		if len(evs) != 1 || evs[0].Reason != "issuer.path" {
 			t.Fatalf("audit %+v", evs)
 		}
-		// And the other way round: an OIDC attempt answered on GitHub's path.
 		b2 := h.NewBrowser()
 		cb2 := b2.Authorize(b2.StartLogin("idp", ""), cptest.Alice.Subject)
 		refused(t, b2, b2.Callback(strings.Replace(cb2, "/auth/callback/idp", "/auth/callback/gh", 1)))
@@ -142,7 +134,6 @@ func TestGitHubFlowBinding(t *testing.T) {
 		if gu.EmailVerified || gu.Email != "carol@unverified.test" || gu.DisplayName != "carol" {
 			t.Fatalf("an unverified primary address counts as verified: %+v", gu)
 		}
-		// No primary address at all: no email.
 		h.GitHub.AddUser(oidctest.GitHubUser{ID: 78, Login: "dave", Emails: []oidctest.GitHubEmail{{Email: "dave@x.test", Verified: true}}})
 		b2 := h.NewBrowser()
 		b2.Login("gh", "dave")
@@ -152,11 +143,6 @@ func TestGitHubFlowBinding(t *testing.T) {
 	})
 }
 
-// The subject is GitHub's numeric id, so a new login and a new
-// primary email are the same user; the token is revoked at GitHub and is
-// in neither the database nor the logs. (A github issuer at
-// https://github.com with endpoint overrides refuses startup:
-// config.TestGitHubEndpointOverrides.)
 func TestGitHubIdentityAndToken(t *testing.T) {
 	var logs bytes.Buffer
 	prev := slog.Default()
@@ -187,7 +173,7 @@ func TestGitHubIdentityAndToken(t *testing.T) {
 		if live {
 			t.Fatal("a GitHub token is still live at GitHub after sign-in")
 		}
-		// Nothing of it in the database (its file and WAL) or the logs.
+		// The database's file and WAL, and the logs.
 		for _, f := range []string{"cp.db", "cp.db-wal"} {
 			raw, _ := os.ReadFile(filepath.Join(h.Dir, f))
 			if bytes.Contains(raw, []byte(tok)) {
@@ -198,7 +184,6 @@ func TestGitHubIdentityAndToken(t *testing.T) {
 			t.Fatal("the GitHub token is in the logs")
 		}
 	}
-	// A sign-in that fails after the exchange still revokes the token.
 	h.GitHub.FailPath("/api/user/emails")
 	b3 := h.NewBrowser()
 	refused(t, b3, b3.Callback(b3.Authorize(b3.StartLogin("gh", ""), "alice-renamed")))
@@ -212,9 +197,6 @@ func TestGitHubIdentityAndToken(t *testing.T) {
 	}
 }
 
-// For the GitHub kind, a step-up must return the same
-// account to the same session; it refreshes the session whatever GitHub
-// says about authentication (it says nothing), and rotates the cookie.
 func TestGitHubStepUp(t *testing.T) {
 	h := cptest.New(t)
 	b := h.NewBrowser()
@@ -223,7 +205,6 @@ func TestGitHubStepUp(t *testing.T) {
 	if b.Principal().Session.LastAuthAt.Add(auth.StepUpMaxAge).After(h.Clock.Now()) {
 		t.Fatal("still fresh")
 	}
-	// Another GitHub account: refused, nothing refreshed.
 	before := b.Jar[auth.SessionCookie]
 	if resp := b.Callback(b.Authorize(b.StartStepUp(), cptest.BobGH.Login)); resp.Status != http.StatusBadRequest {
 		t.Fatalf("step-up as another GitHub account: %d %s", resp.Status, resp.Body)
@@ -231,7 +212,6 @@ func TestGitHubStepUp(t *testing.T) {
 	if b.Jar[auth.SessionCookie] != before || h.Core.Auth.StepUpFresh(b.Principal().Session) {
 		t.Fatal("a refused step-up refreshed the session or changed the cookie")
 	}
-	// The same account: fresh, a new cookie, the old one dead, the sid kept.
 	sid := b.Principal().Session.SID
 	authURL := b.StartStepUp()
 	if strings.Contains(authURL, "max_age") || strings.Contains(authURL, "nonce") {
@@ -258,8 +238,7 @@ func TestGitHubStepUp(t *testing.T) {
 	}
 }
 
-// A regression guard, no control to remove: Google and GitHub
-// sign-ins with the same verified email are two users and two tenants.
+// A regression guard with no control to remove.
 func TestNoLinkingByEmail(t *testing.T) {
 	h := cptest.New(t)
 	g := h.NewBrowser()

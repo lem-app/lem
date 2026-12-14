@@ -32,7 +32,6 @@ func TestNewID(t *testing.T) {
 	if !re.MatchString(a) || a == b || a[:12] != b[:12] {
 		t.Fatalf("%s %s", a, b)
 	}
-	// The time prefix sorts with time.
 	if later := token.NewID("m", now.Add(time.Millisecond)); later[:12] <= a[:12] {
 		t.Fatalf("%s !> %s", later, a)
 	}

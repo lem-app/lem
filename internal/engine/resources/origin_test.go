@@ -28,9 +28,8 @@ import (
 	"github.com/lem-app/lem/internal/protocol"
 )
 
-// originVectors is the part of protocol/vectors/origin-v1.json the engine
-// uses: the browser checks the same file (lem-label.test.mjs), so an app's
-// own origin is the same string on both sides.
+// The browser checks the same file (lem-label.test.mjs), so an app's own
+// origin is the same string on both sides.
 type originVectors struct {
 	Suffix string `json:"origin_suffix"`
 	Labels []struct {
@@ -61,10 +60,8 @@ func loadOriginVectors(t *testing.T) originVectors {
 	return v
 }
 
-// TestAppOriginVectors: the engine's own-origin computation (the Origin
-// rule's input) equals every full-origin vector, which the browser's
-// resourceOrigin also equals.
 func TestAppOriginVectors(t *testing.T) {
+	parallel(t)
 	v := loadOriginVectors(t)
 	if len(v.Origins) < 4 {
 		t.Fatalf("only %d origin vectors", len(v.Origins))
@@ -94,6 +91,7 @@ func TestAppOriginVectors(t *testing.T) {
 }
 
 func TestOriginsValidate(t *testing.T) {
+	parallel(t)
 	for _, o := range []Origins{{Port: 443}, {Port: -1}, {Port: 65536}, {Suffix: "U.lem.test"}, {Suffix: ".u.lem.test"}, {Suffix: "u.lem.test:8443"}} {
 		if o.validate() == nil {
 			t.Errorf("%+v accepted", o)
@@ -101,10 +99,8 @@ func TestOriginsValidate(t *testing.T) {
 	}
 }
 
-// TestSetOriginsReachesTheOriginRule: until hello_ack delivers the origin
-// configuration every Origin is foreign; after SetOrigins the app's own
-// origin is rewritten and passes.
 func TestSetOriginsReachesTheOriginRule(t *testing.T) {
+	parallel(t)
 	e := newEnv(t)
 	if err := e.m.SetOrigins(Origins{}); err != nil { // as before the first hello_ack
 		t.Fatal(err)

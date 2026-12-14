@@ -18,22 +18,11 @@ import { machineUp } from '@/lib/resource-status';
 import { navigate } from '@/lib/router';
 import { WorkspaceFull, type Workspaces } from '@/runtime/workspace';
 
-/**
- * A resource can be opened: a running terminal or a published app, on a
- * machine that is active and online. An offline machine's list is the last
- * it reported (lib/resource-status.ts): an open of it could only fail.
- */
 export function canOpen(machine: Pick<MachineSummary, 'status' | 'online'>, item: InventoryItem): boolean {
   if (!machineUp(machine)) return false;
   return 'state' in item ? item.state === 'running' : item.published;
 }
 
-/**
- * Opens a resource in the workspace (a new tab, or its tab) and goes there.
- * An open given up because this sign-in ended meanwhile is no error. One
- * refused because the workspace is full goes there too: it says why
- * (Workspace notice), and which tab to close is there to choose.
- */
 export function openInWorkspace(
   workspace: Pick<Workspaces, 'open'>,
   machine: Pick<MachineSummary, 'machine_id' | 'alias'>,

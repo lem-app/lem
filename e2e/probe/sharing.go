@@ -23,18 +23,12 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// The sharing API, as the dashboard calls it:
-// each call returns the status and, for an error, the problem code.
-
-// Share roles: "Can view" and "Can type"; an app's "Can use".
 const (
 	RoleViewer  = "terminal.viewer"
 	RoleTypist  = "terminal.typist"
 	RoleAppUser = "app.user"
 )
 
-// Repin is POST /v1/shares/{id}/repin, the owner's Continue sharing of a
-// held app share.
 func (b *Browser) Repin(id string) (int, string, wire.ShareView) {
 	b.T.Helper()
 	var out wire.ShareResponse
@@ -42,7 +36,6 @@ func (b *Browser) Repin(id string) (int, string, wire.ShareView) {
 	return st, code, out.Share
 }
 
-// Invite is POST /v1/shares.
 func (b *Browser) Invite(req wire.ShareCreateRequest) (int, string, wire.ShareCreateResponse) {
 	b.T.Helper()
 	var out wire.ShareCreateResponse
@@ -50,7 +43,6 @@ func (b *Browser) Invite(req wire.ShareCreateRequest) (int, string, wire.ShareCr
 	return st, code, out
 }
 
-// Invitation is POST /v1/invitations/{what} (lookup, accept, decline).
 func (b *Browser) Invitation(what string, req wire.InvitationRequest) (int, string, wire.ShareView) {
 	b.T.Helper()
 	var out wire.ShareResponse
@@ -62,7 +54,6 @@ func (b *Browser) Invitation(what string, req wire.InvitationRequest) (int, stri
 	return st, code, out.Share
 }
 
-// Confirm is POST /v1/shares/{id}/confirm.
 func (b *Browser) Confirm(id string, terms wire.ShareConfirmRequest) (int, string, wire.ShareView) {
 	b.T.Helper()
 	var out wire.ShareResponse
@@ -70,19 +61,15 @@ func (b *Browser) Confirm(id string, terms wire.ShareConfirmRequest) (int, strin
 	return st, code, out.Share
 }
 
-// Terms is the confirm body for s as the owner's list showed it.
 func Terms(s wire.ShareView) wire.ShareConfirmRequest {
 	return wire.ShareConfirmRequest{GranteeID: s.GranteeID, Role: s.Role, Lifetime: s.Lifetime}
 }
 
-// EndShare is POST /v1/shares/{id}/revoke (the owner) or leave (the
-// grantee); with "dismiss", the owner's dismiss of a share's notice.
 func (b *Browser) EndShare(id, how string) (int, string) {
 	b.T.Helper()
 	return b.API(http.MethodPost, "/v1/shares/"+url.PathEscape(id)+"/"+how, nil, "", nil)
 }
 
-// Shares is GET /v1/shares, the owner's sharing list.
 func (b *Browser) Shares() []wire.ShareView {
 	b.T.Helper()
 	var out wire.ShareListResponse
@@ -92,7 +79,6 @@ func (b *Browser) Shares() []wire.ShareView {
 	return out.Shares
 }
 
-// Shared is GET /v1/shared, Shared with me.
 func (b *Browser) Shared() []wire.ShareView {
 	b.T.Helper()
 	var out wire.SharedListResponse
@@ -102,8 +88,6 @@ func (b *Browser) Shared() []wire.ShareView {
 	return out.Shares
 }
 
-// Presence is GET /v1/machines/{id}/presence (the owner's) or, with a
-// share ID, GET /v1/shared/{id}/presence (the grantee's).
 func (b *Browser) Presence(machineID, shareID string) (int, wire.PresenceResponse) {
 	b.T.Helper()
 	path := "/v1/machines/" + url.PathEscape(machineID) + "/presence"
@@ -115,7 +99,6 @@ func (b *Browser) Presence(machineID, shareID string) (int, wire.PresenceRespons
 	return st, out
 }
 
-// Find is the share with id in ss.
 func Find(ss []wire.ShareView, id string) (wire.ShareView, bool) {
 	for _, s := range ss {
 		if s.ID == id {
@@ -125,9 +108,6 @@ func Find(ss []wire.ShareView, id string) (wire.ShareView, bool) {
 	return wire.ShareView{}, false
 }
 
-// ansi matches the escape sequences a terminal's output carries (CSI, OSC,
-// two-byte escapes), which a check on its text strips first.
 var ansi = regexp.MustCompile(`\x1b(\[[0-9;?<=>!]*[ -/]*[@-~]|\][^\x07\x1b]*(\x07|\x1b\\)|[()*+][0-9A-Za-z]|[@-Z\\-_])`)
 
-// Plain is s without escape sequences.
 func Plain(s string) string { return ansi.ReplaceAllString(s, "") }

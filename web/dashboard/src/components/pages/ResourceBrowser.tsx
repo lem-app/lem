@@ -13,14 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * The Apps and Terminals pages' body: every app (or terminal) on every
- * active machine as cards, a search field (name and machine) and a machine
- * filter. The stopped ones are folded under "Stopped", except while a
- * search is typed: then every match is shown, stopped or not. A machine
- * whose list cannot be read is named above, never left out silently.
- */
-
 import { MagnifyingGlassIcon } from '@phosphor-icons/react';
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
@@ -31,7 +23,6 @@ import { ResourceList } from './ResourceList';
 import { Empty } from './Section';
 import { Unreadable } from './Unreadable';
 
-/** Every word of `query` is in the entry's name or its machine's alias. */
 export function matchesEntry(e: InventoryEntry, query: string): boolean {
   const text = `${e.item.label} ${e.machine.alias}`.toLowerCase();
   return query
@@ -46,7 +37,6 @@ export function ResourceBrowser({ kind }: { kind: 'apps' | 'terminals' }) {
   const [chosen, setChosen] = useState('');
   const all: InventoryEntry[] = kind === 'apps' ? inv.apps : inv.terminals;
   const label = kind === 'apps' ? 'Apps' : 'Terminals';
-  // A machine gone from the list filters nothing.
   const machineId = inv.active.some((m) => m.machine_id === chosen) ? chosen : '';
   const q = query.trim();
   const filtering = q !== '' || machineId !== '';

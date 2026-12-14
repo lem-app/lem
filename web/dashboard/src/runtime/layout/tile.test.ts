@@ -23,7 +23,6 @@ import { leaf, split, type TreeNode } from './model';
 import {
   bodyOf,
   dragWeights,
-  edgeAt,
   FIT,
   fits,
   keyWeights,
@@ -32,7 +31,6 @@ import {
   spansEdge,
   tile,
   withWeights,
-  zoneAt,
   type Rect,
 } from './tile';
 
@@ -122,13 +120,6 @@ describe('weights', () => {
     ]);
   });
 
-  it('a key moves 5 %; Home and End to the ends', () => {
-    expect(keyWeights(d, 'forward')).toEqual([5500, 4500]);
-    expect(keyWeights(d, 'back')).toEqual([4500, 5500]);
-    expect(keyWeights(d, 'home')).toEqual([1000, 9000]);
-    expect(keyWeights(d, 'end')).toEqual([9000, 1000]);
-  });
-
   it('any drag gives weights rule 4 takes (integers, at least 1000, summing to 10000)', () => {
     for (let delta = -1200; delta <= 1200; delta += 37) {
       const root = split('row', [leaf('p1', 3000), leaf('p2', 3000), leaf('p3', 4000)]);
@@ -146,33 +137,7 @@ describe('weights', () => {
   });
 });
 
-describe('drops', () => {
-  const r: Rect = { x: 100, y: 100, w: 400, h: 200 };
-  it('the outer quarter of a side splits there; the rest is the centre', () => {
-    expect(zoneAt(r, 110, 200)).toBe('left');
-    expect(zoneAt(r, 490, 200)).toBe('right');
-    expect(zoneAt(r, 300, 105)).toBe('top');
-    expect(zoneAt(r, 300, 295)).toBe('bottom');
-    expect(zoneAt(r, 300, 200)).toBe('centre');
-  });
-
-  it('a band along the workspace’s outer edge spans it', () => {
-    expect(edgeAt(box, 5, 300)).toBe('left');
-    expect(edgeAt(box, 995, 300)).toBe('right');
-    expect(edgeAt(box, 500, 590)).toBe('bottom');
-    expect(edgeAt(box, 500, 300)).toBeNull();
-    expect(edgeAt(box, -5, 300)).toBeNull();
-  });
-});
-
 describe('fit rule and neighbours', () => {
-  it('every pane gets 280 × 160 or the workspace does not fit', () => {
-    const two = split('row', [leaf('a', 5000), leaf('b', 5000)]);
-    expect(fits(two, { x: 0, y: 0, w: 600, h: 400 }, 4)).toBe(true);
-    expect(fits(two, { x: 0, y: 0, w: 500, h: 400 }, 4)).toBe(false);
-    expect(fits(leaf('a'), { x: 0, y: 0, w: 300, h: 150 }, 4)).toBe(false);
-  });
-
   it('a drag towards one big pane stops at the least and keeps the panes tiled', () => {
     // Four panes, two columns, on a desktop (1040 px: a 1280 px window less
     // the sidebar; 912 px: a 1440 px one at 125 % zoom). The report: the

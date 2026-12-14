@@ -29,8 +29,10 @@
 #              also where CI runs go.yml's job in its place (go_full)
 #   harness    scripts/harness-test.sh alone, when only the checks and hooks
 #              it covers changed (where go runs, go runs it)
-#   runtime    the runtime suite, every spec on Chromium, split between two
-#              runners here (RT_SPLIT=2; CI uses four machines instead)
+#   runtime    the runtime suite, every spec on Chromium, on CI's topology
+#              (scripts/runtime-e2e.sh), split by test between a runner per
+#              four cores, up to 32, each against fakes of its own
+#              (GATE_RT_SPLIT overrides; CI uses four machines of two)
 #   e2e        the end-to-end smoke lane (E2E_LANES=smoke)
 #   e2e_cp     for a control-plane change instead: e2e.yml's control-plane
 #              set, every e2e spec on Chromium and the protocol suite in
@@ -54,7 +56,7 @@
 #   scripts/gate.sh --quick      # the inner loop, not the gate (below)
 #
 # --quick, for the dashboard and runtime paths changed: scripts/dev.sh on the
-# dashboard files, and scripts/rt-box.sh (no lock) on the runtime specs they
+# dashboard files, and scripts/rt-box.sh (sealed boxes) on the runtime specs they
 # reach, at once, after the always checks. The specs: a spec changed; the
 # specs that import a changed tests/lib file (through another lib too); for
 # a dashboard source path, QUICK_MAP below; any other dashboard or runtime
@@ -112,7 +114,10 @@ run_check() {
         scripts/harness-test.sh
       ;;
     harness) scripts/harness-test.sh ;;
-    runtime) RT_PROJECT=chromium RT_SPLIT="${GATE_RT_SPLIT:-2}" RT_OUT="$LOGS/runtime-out" scripts/runtime-e2e.sh ;;
+    # By test (--fully-parallel), not by file as CI's four machines split
+    # it: with many runners here, the largest spec files would otherwise
+    # set the wall time.
+    runtime) RT_PROJECT=chromium RT_SPLIT="${GATE_RT_SPLIT:-$(lem_runners)}" RT_OUT="$LOGS/runtime-out" scripts/runtime-e2e.sh --fully-parallel ;;
     e2e) E2E_LANES=smoke E2E_OUT="$LOGS/e2e-out" scripts/e2e.sh ;;
     e2e_cp) E2E_LANES="$E2E_CP_LANES" E2E_OUT="$LOGS/e2e-cp-out" scripts/e2e.sh ;;
     burn_in)

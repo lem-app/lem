@@ -25,12 +25,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// startEngineLog is lem engine run's first act on darwin. The gg.lem.engine
-// plist sets LEM_LOG_FILE (~/.local/state/lem/engine.log) and no
-// StandardOutPath or StandardErrorPath, so without this file the engine's
-// output would go to /dev/null. Unset, nothing changes. A file that cannot
-// be opened is reported on stderr and the engine runs on: a missing log is
-// not a reason to stop serving. The returned func stops the hourly check.
+// The plist sets no StandardOutPath, so without this file the output goes to /dev/null.
+// A log that cannot be opened is reported and the engine runs on.
 func startEngineLog(stderr io.Writer) (stop func()) {
 	path := os.Getenv("LEM_LOG_FILE")
 	if path == "" {
@@ -49,7 +45,6 @@ func startEngineLog(stderr io.Writer) (stop func()) {
 	return cancel
 }
 
-// redirectStdio makes f the process's stdout and stderr.
 func redirectStdio(f *os.File) error {
 	for _, fd := range []int{1, 2} {
 		if err := unix.Dup2(int(f.Fd()), fd); err != nil {

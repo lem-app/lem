@@ -15,16 +15,10 @@
 
 package protocol
 
-// Fuzz targets for every parser that reads attacker-controlled bytes: the
-// SDP grammar (answer and offer from signaling), base64url (every binary
-// JSON value), the strict JSON reader and claim parser (permit contents),
-// the whole permit verifier (connection.request / operation.request) and
-// the browser's offer check. Seeds are the committed vectors plus the
-// literals below; `go test` runs them as regression cases, and
+// Seeds are the committed vectors plus the literals below; explore further
+// (in Docker) with
 //
 //	go test -run '^$' -fuzz '^FuzzX$' -fuzztime 60s ./internal/protocol
-//
-// explores further (in Docker, like every other test).
 
 import (
 	"bytes"
@@ -36,8 +30,8 @@ import (
 	"unicode/utf8"
 )
 
-// sdpOracle is an independent statement of the fingerprint grammar with regular
-// expressions, used to cross-check the hand-written parser.
+// An independent statement of the fingerprint grammar, to cross-check the
+// hand-written parser.
 var (
 	sdpLineOracle = regexp.MustCompile(`^(?i:a=fingerprint:)(?i:sha-256) ((?:[0-9A-F]{2}:){31}[0-9A-F]{2}|(?:[0-9a-f]{2}:){31}[0-9a-f]{2})$`)
 	sdpNotGraphic = regexp.MustCompile(`[^\x21-\x7e]`)
@@ -50,8 +44,7 @@ func sdpOracle(sdp string) (string, bool) {
 		if strings.Contains(line, "\r") {
 			return "", false
 		}
-		// Rule 2 on bytes: drop everything outside 0x21-0x7e (invalid UTF-8
-		// too, hence the byte-wise replacement), then ASCII-lower.
+		// Byte-wise: invalid UTF-8 is dropped too.
 		graphic := string(sdpNotGraphic.ReplaceAll([]byte(line), nil))
 		if !strings.HasPrefix(strings.ToLower(graphic), "a=fingerprint") {
 			continue
@@ -114,7 +107,6 @@ func FuzzDecodeBase64URL(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, s string) {
 		b, err := DecodeBase64URL(s)
-		// Oracle: the alphabet, a possible length, and canonical re-encoding.
 		want := b64Oracle.MatchString(s) && len(s)%4 != 1
 		if want {
 			dec, derr := base64.RawURLEncoding.DecodeString(s)
@@ -141,8 +133,6 @@ func FuzzStrictObject(f *testing.F) {
 		if !utf8.Valid(b) || !json.Valid(b) {
 			t.Fatalf("accepted invalid JSON %q", b)
 		}
-		// No duplicates: the member count equals the number of names at the
-		// top level of the token stream.
 		dec := json.NewDecoder(bytes.NewReader(b))
 		var names int
 		depth := 0
@@ -200,10 +190,8 @@ func FuzzParseClaims(f *testing.F) {
 	})
 }
 
-// FuzzVerifyPermit: arbitrary evidence through the whole host verifier.
-// Strict base64url and strict Ed25519 make a token non-malleable, so the
-// only evidence that may ever be accepted is a byte-identical copy of a
-// vector the CP signed and the vectors accept.
+// Strict base64url and strict Ed25519 make a token non-malleable: only a
+// byte-identical copy of a signed vector may ever be accepted.
 func FuzzVerifyPermit(f *testing.F) {
 	pf := loadPermits(f)
 	accepted := map[string]bool{}
@@ -229,9 +217,6 @@ func FuzzVerifyPermit(f *testing.F) {
 	})
 }
 
-// FuzzVerifyOffer: the browser-side check over attacker-controlled SDP,
-// proof and host key. Only the genuine proof may pass, and then only with
-// the genuine fp_H.
 func FuzzVerifyOffer(f *testing.F) {
 	var base offerCase
 	for _, c := range loadIdentity(f).Offer {

@@ -38,11 +38,7 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// The sharing API, mounted
-// only with sharing on. Every route is a cookie route (the Origin rule and
-// the Lem-User binding apply), and everything the caller may not see is
-// the uniform not_found. Names and emails go out as the control plane
-// knows them, sanitised; the dashboard escapes them.
+// Everything the caller may not see is the uniform not_found.
 
 func (h *Hub) mountSharing(r Router) {
 	r.HandleCookie("POST /v1/shares", h.createShare)
@@ -61,10 +57,8 @@ func (h *Hub) mountSharing(r Router) {
 	r.HandleCookie("POST /v1/reports", h.createReport)
 }
 
-// fresh reports a session re-authenticated within the window.
 func (h *Hub) fresh(s store.Session) bool { return h.stepUpFresh != nil && h.stepUpFresh(s) }
 
-// limits is the user's entitlements, unlimited without a lookup.
 func (h *Hub) limits(ctx context.Context, userID string) (entitlements.Entitlements, error) {
 	if h.ents == nil {
 		return entitlements.Unconfigured(entitlements.Unlimited), nil
@@ -72,19 +66,14 @@ func (h *Hub) limits(ctx context.Context, userID string) (entitlements.Entitleme
 	return h.ents.For(ctx, userID)
 }
 
-// The limits limit_reached names beyond the store's (problem limit): the
-// entitlements' keys, and the per-person guest connection rule.
 const (
 	LimitActiveShares              = store.LimitActiveShares
 	LimitGuestConnections          = "guest_connections"
 	LimitGuestConnectionsPerPerson = "guest_connections_per_person"
 )
 
-// over reports whether n already uses up limit.
 func over(limit, n int64) bool { return limit != entitlements.Unlimited && n >= limit }
 
-// trustedEmail is the user's email as sharing compares it: only when an
-// email-trusted issuer verified it (config.TrustedEmail).
 func (h *Hub) trustedEmail(u store.User) string {
 	return h.cfg.TrustedEmail(u.Issuer, u.Email, u.EmailVerified)
 }
@@ -94,10 +83,6 @@ func (h *Hub) from(r *http.Request, p auth.Principal) store.From {
 	return store.From{ClientIP: ip, SessionSID: p.Session.SID}
 }
 
-// ---- views ---------------------------------------------------------------
-
-// views builds share views for one response, reading each user, machine
-// and inventory once.
 type views struct {
 	h        *Hub
 	ctx      context.Context
@@ -136,8 +121,6 @@ func (v *views) machine(id string) *store.Machine {
 	return out
 }
 
-// item is the resource as the machine's engine last reported it, and
-// whether it did.
 func (v *views) item(machineID, resourceID string) (wire.InventoryItem, bool) {
 	is, ok := v.items[machineID]
 	if !ok {
@@ -153,11 +136,8 @@ func (v *views) item(machineID, resourceID string) (wire.InventoryItem, bool) {
 	return it, ok
 }
 
-// person is a user's name, verified email (or "") and provider name, as
-// the control plane knows them, sanitised for display. The email
-// is shown only under the rule invitations are matched by: verified by a
-// provider trusted for email (config.TrustedEmail); an email_verified
-// claim from any other provider proves nothing, and is not shown.
+// The email is shown only if a provider trusted for email verified it; another provider's
+// email_verified proves nothing.
 func (v *views) person(id string) (name, email, provider string, since *int64) {
 	u := v.user(id)
 	if u == nil {
@@ -195,12 +175,8 @@ func msPtr(t *time.Time) *int64 {
 	return &ms
 }
 
-// view is s as its owner (owner true) or its grantee or invitee sees it:
-// the address an invitation is bound to is the owner's to see only. Once
-// the share is final, neither side sees the other's email; and
-// store.PersonShownAfterEnd after it ended, the owner sees only the
-// grantee's ID (someone who merely declined a link included): what the
-// grantee is now called is no longer the owner's to read.
+// The address an invitation is bound to is the owner's alone; once final neither side sees the
+// other's email, and after PersonShownAfterEnd the owner sees only the grantee's ID.
 func (v *views) view(s store.Share, owner bool) wire.ShareView {
 	out := wire.ShareView{ID: s.ID, MachineID: s.MachineID, Resource: s.ResourceID, Role: string(s.Role),
 		State: string(s.State), Lifetime: int64(s.Lifetime / time.Second), CreatedAt: s.CreatedAt.UnixMilli(),
@@ -212,15 +188,11 @@ func (v *views) view(s store.Share, owner bool) wire.ShareView {
 	it, listed := v.item(s.MachineID, s.ResourceID)
 	if listed && it.Ref.Kind == s.ResourceKind {
 		out.ResourceLabel = it.Label
-		// An app share's port and family, for the guest's
-		// frame init: to the owner, who knows them, and to the grantee only
-		// while the share is active, when there is a frame to init; never
-		// once the app is gone from the inventory.
+		// To the grantee only while the share is active, never once the app is gone from the inventory.
 		if s.ResourceKind == store.KindApp && it.Upstream != nil && (owner || s.State == store.ShareActive) {
 			out.Upstream = &wire.FrameUpstream{Port: it.Upstream.Port, Family: it.Upstream.Family}
 		}
 	}
-	// Held is an active app share's only, to both parties.
 	if s.State == store.ShareActive && s.ResourceKind == store.KindApp && s.Held == store.HeldListenerChanged {
 		out.Held = wire.HeldListenerChanged
 	}
@@ -229,9 +201,7 @@ func (v *views) view(s store.Share, owner bool) wire.ShareView {
 			out.Email = e
 		}
 	}
-	// Only what giveOnAccept may do: an invitation made before the
-	// inviting session was kept promises nothing, and once the share left
-	// accepted the session is cleared (it was given, or it ended).
+	// An invitation made before the inviting session was kept promises nothing.
 	out.Addressed = s.InviteEmail != "" && s.InviteSID != ""
 	out.JoinedNotice = owner && s.State == store.ShareActive && s.OwnerNoticeAt != nil
 	final := s.State.Final()
@@ -254,20 +224,8 @@ func (v *views) view(s store.Share, owner bool) wire.ShareView {
 	return out
 }
 
-// ---- the owner's routes ----------------------------------------------------
-
-// createShare is POST /v1/shares: the owner invites someone to one of the
-// machine's terminals or apps (Can use, only
-// where apps can be shared: else not_found). The machine must be the
-// user's and active, and the resource one its engine reported (else
-// not_found), with a role of its kind (else bad_request); creating an app
-// share does not need the engine at sharing apps' version, giving it does;
-// "Can type", and any invitation addressed to an email, needs a fresh
-// re-authentication (reauth_required): an email invitation gives access
-// when its invitee accepts it, with no confirm, so the owner signs in again
-// here instead, and the invitation keeps the session it was
-// made in. The owner's invitation limits are counted in the store's
-// transaction (limit_reached). The link token is in this response only.
+// An email invitation gives access on acceptance with no confirm, so making one (or a
+// "Can type" share) needs a fresh re-authentication. The link token is in this response only.
 func (h *Hub) createShare(w http.ResponseWriter, r *http.Request, p auth.Principal) {
 	v, ok := httpx.Decode(w, r, "share.create.request")
 	if !ok {
@@ -289,16 +247,13 @@ func (h *Hub) createShare(w http.ResponseWriter, r *http.Request, p auth.Princip
 		httpx.Internal(w, r, err)
 		return
 	}
-	// A resource the engine reported, of the kind its ID names; an app
-	// only where apps can be shared: anything else is as
-	// a resource that does not exist.
 	if !shareableKind(kind, req.Resource) || (kind == store.KindApp && !h.appSharing()) {
 		httpx.NotFound(w)
 		return
 	}
 	role := protocol.Role(req.Role)
 	if !roleFits(kind, role) {
-		httpx.Problem(w, "bad_request") // the schema's variants already pair them
+		httpx.Problem(w, "bad_request")
 		return
 	}
 	if (role == protocol.RoleTerminalTypist || req.Email != "") && !h.fresh(p.Session) {
@@ -335,8 +290,7 @@ func (h *Hub) createShare(w http.ResponseWriter, r *http.Request, p auth.Princip
 		Lifetime: life, InviteEmail: email, InviteSID: sid, CreatedAt: now}, token.Hash(tok), lim, h.from(r, p))
 	switch {
 	case errors.Is(err, store.ErrLimitReached):
-		// The owner's own limits: naming one tells them nothing of anyone
-		// else.
+		// The owner's own limits: naming one tells them nothing of anyone else.
 		var le *store.LimitError
 		if errors.As(err, &le) {
 			httpx.LimitReached(w, le.Limit)
@@ -358,7 +312,6 @@ func (h *Hub) createShare(w http.ResponseWriter, r *http.Request, p auth.Princip
 		Share: h.views(ctx).view(s, true), Token: protocol.EncodeBase64URL(tok)})
 }
 
-// listShares is GET /v1/shares: every share the user made.
 func (h *Hub) listShares(w http.ResponseWriter, r *http.Request, p auth.Principal) {
 	ss, err := h.db.ListOwnerShares(r.Context(), p.User.ID)
 	if err != nil {
@@ -373,8 +326,6 @@ func (h *Hub) listShares(w http.ResponseWriter, r *http.Request, p auth.Principa
 	httpx.Reply(w, r, http.StatusOK, "share.list.response", out)
 }
 
-// ownShare reads the share the path names if the user owns it; otherwise
-// it has answered not_found.
 func (h *Hub) ownShare(w http.ResponseWriter, r *http.Request, p auth.Principal) (store.Share, bool) {
 	s, err := h.db.ShareByID(r.Context(), r.PathValue("share_id"))
 	switch {
@@ -388,18 +339,8 @@ func (h *Hub) ownShare(w http.ResponseWriter, r *http.Request, p auth.Principal)
 	return s, true
 }
 
-// confirmShare is POST /v1/shares/{share_id}/confirm: the
-// owner gives access to the account that accepted. The body is what the
-// owner's screen showed (grantee, role, lifetime): the share read here
-// must have exactly those terms, or the confirm is conflict before
-// anything is minted, and the share.grant is built from that same read,
-// so what the engine grants is what the owner saw (Activate checks the
-// terms again in its own transaction). Always a fresh re-authentication;
-// then activate: the owner's active-shares limit, share.grant to the
-// machine's engine, and the share is active once the engine acknowledged
-// it. Offline, or no result in time: unavailable (a retry is safe). A
-// confirm of a share whose confirm is still in flight: conflict. An engine
-// that does not speak sharing: engine_outdated.
+// The share must have exactly the terms the owner's screen showed, and the grant is built from
+// that same read, so what the engine grants is what the owner saw.
 func (h *Hub) confirmShare(w http.ResponseWriter, r *http.Request, p auth.Principal) {
 	v, ok := httpx.Decode(w, r, "share.confirm.request")
 	if !ok {
@@ -411,7 +352,7 @@ func (h *Hub) confirmShare(w http.ResponseWriter, r *http.Request, p auth.Princi
 		return
 	}
 	if s.ResourceKind == store.KindApp && !h.appSharing() {
-		httpx.NotFound(w) // apps are not shared here
+		httpx.NotFound(w)
 		return
 	}
 	if !h.fresh(p.Session) {
@@ -426,16 +367,14 @@ func (h *Hub) confirmShare(w http.ResponseWriter, r *http.Request, p auth.Princi
 	seen := store.ShareTerms{GranteeUserID: req.GranteeID, Role: protocol.Role(req.Role),
 		Lifetime: time.Duration(req.Lifetime) * time.Second}
 	if req.Lifetime <= 0 || req.Lifetime > int64(protocol.MaxShareLifetime/time.Second) || s.Terms() != seen {
-		httpx.Problem(w, "conflict") // the share is not what the owner saw
+		httpx.Problem(w, "conflict")
 		return
 	}
 	act, err := h.activate(ctx, p, s, h.from(r, p), store.OnAccept{})
 	var refused *grantRefused
 	switch {
 	case errors.Is(err, store.ErrLimitReached):
-		// Counted before the grant, and again in the activation's
-		// transaction: another share confirmed meanwhile took the last
-		// place (the grant is revoked).
+		// Counted again in the activation's transaction: another confirm may take the last place meanwhile.
 		httpx.LimitReached(w, LimitActiveShares)
 		return
 	case errors.Is(err, errOffline), errors.Is(err, errGrantTimeout), errors.Is(err, errActivateUnsettled):
@@ -468,16 +407,7 @@ func (h *Hub) confirmShare(w http.ResponseWriter, r *http.Request, p auth.Princi
 	httpx.Reply(w, r, http.StatusOK, "share.response", wire.ShareResponse{Share: h.views(ctx).view(act, true)})
 }
 
-// activate gives an accepted share access, as p, its owner:
-// the one path to an active share, which the owner's confirm and an
-// email invitation's acceptance (giveOnAccept) both take. The grantee must
-// be active and the machine still p's (else store.ErrConflict); the
-// owner's active-shares limit is counted (ErrLimitReached; counted again
-// in Activate's own transaction); then grantShare, with its one confirm
-// per share at a time, its re-read under that mark, the engine's answer
-// and the activation's checks (with on's, for a share given on its
-// acceptance). An engine that has no such terminal ends the share
-// (resource_gone): it can never be granted.
+// The one path to an active share.
 func (h *Hub) activate(ctx context.Context, p auth.Principal, s store.Share, from store.From, on store.OnAccept) (store.Share, error) {
 	grantee, err := h.db.UserByID(ctx, s.GranteeUserID)
 	if err != nil || !grantee.Active() {
@@ -485,7 +415,7 @@ func (h *Hub) activate(ctx context.Context, p auth.Principal, s store.Share, fro
 	}
 	t, err := h.az.Authorize(ctx, p, authz.MachineOperate, authz.Machine(s.MachineID))
 	if errors.Is(err, authz.ErrNotFound) {
-		return store.Share{}, store.ErrConflict // the machine was removed: the sweep ends the share
+		return store.Share{}, store.ErrConflict
 	}
 	if err != nil {
 		return store.Share{}, err
@@ -510,34 +440,15 @@ func (h *Hub) activate(ctx context.Context, p auth.Principal, s store.Share, fro
 	return act, err
 }
 
-// giveOnAccept gives access to an invitation addressed to an email as its
-// invitee accepts it:
-// the owner named who may have access, and only an account whose email a
-// provider trusted for email verified as that address could accept it
-// (store.Accept), so there is no second confirm. It runs activate, the
-// confirm's own path, as the owner, under the session the invitation was
-// made in (the owner signed in again to make it), and only while that
-// session is live: signed out, revoked or expired, the share waits as
-// accepted and the owner confirms it, as for a link. When more than one
-// active Lem user holds the address (two providers, or a former holder),
-// "that address's account" is ambiguous, and the owner's confirm, which
-// shows which account accepted, decides: checked here before anything is
-// sent, and again in the activation's own transaction, so that an account
-// that appears meanwhile is counted. So it does on any refusal or failure
-// (the machine offline, an engine that does not answer or is too old, the
-// owner's limit, a confirm already in flight), except an engine that has
-// no such terminal, which ends the share (resource_gone) as for a
-// confirm: nothing is retried, and the owner's confirm is the way on. A
-// link invitation is never given here. It returns the share as it is
-// then. The grantee's request ending does not stop it, as for a confirm,
-// so that no engine grant is left that the control plane never recorded.
-// A share given here carries the owner's notice of it until dismissed.
+// No second confirm: only an account whose email a trusted provider verified as the address can
+// accept. Only while the inviting session is live, and the owner decides when several users hold
+// the address. The grantee's request ending does not stop it, so no engine grant goes unrecorded.
 func (h *Hub) giveOnAccept(ctx context.Context, s store.Share) store.Share {
 	if s.State != store.ShareAccepted || s.InviteEmail == "" || s.InviteSID == "" || h.sessionAs == nil {
 		return s
 	}
 	if s.ResourceKind == store.KindApp && !h.appSharing() {
-		return s // apps are not shared here: it waits for the owner
+		return s
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), h.t.ShareGrant+activateTimeout)
 	defer cancel()
@@ -567,10 +478,6 @@ func (h *Hub) giveOnAccept(ctx context.Context, s store.Share) store.Share {
 	return s
 }
 
-// dismissNotice is POST /v1/shares/{share_id}/dismiss: the owner has seen
-// that the share was given on its acceptance, and the
-// notice of it goes. A share that is not the user's, or has no notice, is
-// the uniform not_found.
 func (h *Hub) dismissNotice(w http.ResponseWriter, r *http.Request, p auth.Principal) {
 	if !httpx.EmptyBody(w, r, "share.dismiss.request") {
 		return
@@ -585,18 +492,7 @@ func (h *Hub) dismissNotice(w http.ResponseWriter, r *http.Request, p auth.Princ
 	}
 }
 
-// repin is POST /v1/shares/{share_id}/repin: the owner's
-// Continue sharing of an app share that is held, after which the guests
-// may use whatever program serves the app's port now. It widens access,
-// so it is the owner's alone (anyone else: not_found, as for a share that
-// does not exist, and for an app share where apps are not shared) and
-// always needs a fresh re-authentication (reauth_required), as a confirm.
-// conflict unless the share is an active app share that is held, and while
-// a confirm or repin of it is in flight; engine_outdated when the
-// machine's engine session is below sharing apps' version; unavailable
-// while the machine is offline or does not answer (a retry is safe: a
-// repin pins what serves the port when it is applied). The body is empty;
-// the share.grant is built from the share the control plane holds.
+// It widens access, so it is the owner's alone and always needs a fresh re-authentication.
 func (h *Hub) repin(w http.ResponseWriter, r *http.Request, p auth.Principal) {
 	if !httpx.EmptyBody(w, r, "share.repin.request") {
 		return
@@ -614,13 +510,13 @@ func (h *Hub) repin(w http.ResponseWriter, r *http.Request, p auth.Principal) {
 		return
 	}
 	if s.ResourceKind != store.KindApp || s.State != store.ShareActive || s.Held == "" {
-		httpx.Problem(w, "conflict") // nothing to continue
+		httpx.Problem(w, "conflict")
 		return
 	}
 	ctx := r.Context()
 	t, err := h.az.Authorize(ctx, p, authz.MachineOperate, authz.Machine(s.MachineID))
 	if errors.Is(err, authz.ErrNotFound) {
-		httpx.Problem(w, "conflict") // the machine was removed: the sweep ends the share
+		httpx.Problem(w, "conflict")
 		return
 	}
 	if err != nil {
@@ -658,11 +554,6 @@ func (h *Hub) repin(w http.ResponseWriter, r *http.Request, p auth.Principal) {
 	httpx.Reply(w, r, http.StatusOK, "share.response", wire.ShareResponse{Share: h.views(ctx).view(out, true)})
 }
 
-// revokeShare is POST /v1/shares/{share_id}/revoke: the owner ends a
-// share. An invitation is cancelled, an accepted one declined, an active
-// one revoked (Stop sharing): its grant is revoked on the engine now, or
-// before anything else when it reconnects, and the grantee's connections
-// close. A share already ended answers as the first time (204).
 func (h *Hub) revokeShare(w http.ResponseWriter, r *http.Request, p auth.Principal) {
 	if !httpx.EmptyBody(w, r, "share.revoke.request") {
 		return
@@ -674,9 +565,7 @@ func (h *Hub) revokeShare(w http.ResponseWriter, r *http.Request, p auth.Princip
 	if f := h.beforeEnd.Load(); f != nil {
 		(*f)(s.ID)
 	}
-	// Declined, revoked or cancelled by the state the share is in when the
-	// store ends it, not as read above: a confirm may have activated it
-	// since (ErrConflict here is only a share already ended).
+	// Decided by the state when the store ends it, not as read above: a confirm may have activated it since.
 	ctx := r.Context()
 	out, err := h.db.StopSharing(ctx, s.ID, p.User.ID, h.now(), h.from(r, p))
 	switch {
@@ -693,10 +582,6 @@ func (h *Hub) revokeShare(w http.ResponseWriter, r *http.Request, p auth.Princip
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// leaveShare is POST /v1/shares/{share_id}/leave: the grantee ends a share
-// they hold (left, its grant revoked as for Stop sharing) or accepted
-// (declined). Anyone but the grantee gets not_found; a share already
-// ended answers as the first time (204).
 func (h *Hub) leaveShare(w http.ResponseWriter, r *http.Request, p auth.Principal) {
 	if !httpx.EmptyBody(w, r, "share.leave.request") {
 		return
@@ -717,8 +602,6 @@ func (h *Hub) leaveShare(w http.ResponseWriter, r *http.Request, p auth.Principa
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// ---- the invitee's routes --------------------------------------------------
-
 type invitationKind int
 
 const (
@@ -727,17 +610,8 @@ const (
 	invitationDecline
 )
 
-// invitation is POST /v1/invitations/lookup, accept and decline: the
-// invitee names the invitation by its link token or, for one addressed to
-// their verified email at an email-trusted issuer, by its ID. An
-// invitation bound to another address, or the user's own, is
-// invitation_mismatch; anything unknown, spent or expired is
-// not_found. Every refusal counts against the user's InvitationFailures,
-// past which every attempt is refused, the right link included.
-// Accepting a link invitation grants nothing: the owner confirms.
-// Accepting one addressed to the user's email gives access (giveOnAccept),
-// and the answer is the share as that left it: active, or accepted and
-// waiting for the owner.
+// Every refusal counts against InvitationFailures, past which every attempt is refused,
+// the right link included.
 func (h *Hub) invitation(kind invitationKind) func(http.ResponseWriter, *http.Request, auth.Principal) {
 	return func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
 		v, ok := httpx.Decode(w, r, "invitation.request")
@@ -794,7 +668,7 @@ func (h *Hub) invitation(kind invitationKind) func(http.ResponseWriter, *http.Re
 			miss()
 			return
 		case errors.Is(err, store.ErrInvitationMismatch):
-			h.invitationRefused(ctx, user, wall, "invitation_mismatch", from) // a refusal all the same
+			h.invitationRefused(ctx, user, wall, "invitation_mismatch", from)
 			httpx.Problem(w, "invitation_mismatch")
 			return
 		case err != nil:
@@ -812,12 +686,7 @@ func (h *Hub) invitation(kind invitationKind) func(http.ResponseWriter, *http.Re
 	}
 }
 
-// invitationRefused counts a refused invitation attempt against the
-// user's InvitationFailures and audits it, bounded so that the audit
-// table cannot be flooded: share.invitation_refused for the first refusal
-// in the user's window and for the one that reaches the limit (after it
-// every attempt is rate_limited and counts nothing), with the refusal and
-// the count so far as reason.
+// Bounded so that the audit table cannot be flooded.
 func (h *Hub) invitationRefused(ctx context.Context, user string, wall time.Time, code string, from store.From) {
 	n := h.inviteFails.Add(user, wall)
 	if n != 1 && n != InvitationFailures {
@@ -827,8 +696,6 @@ func (h *Hub) invitationRefused(ctx context.Context, user string, wall time.Time
 		ClientIP: from.ClientIP, SessionSID: from.SessionSID})
 }
 
-// listShared is GET /v1/shared: Shared with me, and the invitations
-// addressed to the user's verified email at an email-trusted issuer.
 func (h *Hub) listShared(w http.ResponseWriter, r *http.Request, p auth.Principal) {
 	ss, invitations, err := h.db.ListGranteeShares(r.Context(), p.User.ID, h.trustedEmail(p.User), h.now())
 	if err != nil {
@@ -843,19 +710,8 @@ func (h *Hub) listShared(w http.ResponseWriter, r *http.Request, p auth.Principa
 	httpx.Reply(w, r, http.StatusOK, "shared.list.response", out)
 }
 
-// ---- presence ----------------------------------------------------------------
-
-// presenceOf is who is attached to the machine's terminals, and connected
-// to its apps (mode use, from an engine at sharing apps' version)
-// (only one resource, if given), as its engine last reported it;
-// online false, and nobody, when the engine is not connected at sharing's
-// version. The engine's word
-// names no one: an attachment is named (user_id, name) only if its user
-// is the machine's owner or the grantee of an active share of that
-// terminal; any other is an unnamed entry, so that a lying snapshot can
-// neither put another user's name on the page nor pass itself off as
-// someone the owner shared with. Participants see each other,
-// so a grantee's view names the other grantees too.
+// The engine's word names no one: an attachment is named only for the owner or an active
+// grantee, so a lying snapshot cannot put another user's name on the page.
 func (h *Hub) presenceOf(ctx context.Context, machineID, ownerID, only string) (wire.PresenceResponse, error) {
 	out := wire.PresenceResponse{AttachedBy: []wire.PresenceItem{}}
 	a := h.engine(machineID)
@@ -871,7 +727,7 @@ func (h *Hub) presenceOf(ctx context.Context, machineID, ownerID, only string) (
 		return wire.PresenceResponse{}, err
 	}
 	now := h.now()
-	granted := map[string]bool{} // resource + "/" + grantee
+	granted := map[string]bool{}
 	for _, s := range active {
 		if s.NotAfter != nil && now.Before(*s.NotAfter) {
 			granted[s.ResourceID+"/"+s.GranteeUserID] = true
@@ -897,20 +753,14 @@ var (
 	appIDRE      = regexp.MustCompile(`^app_[0-7][0-9A-HJKMNP-TV-Z]{25}$`)
 )
 
-// terminalID reports a terminal ID as the wire contract writes one.
 func terminalID(id string) bool { return terminalIDRE.MatchString(id) }
 
-// appID reports an app ID as the wire contract writes one.
 func appID(id string) bool { return appIDRE.MatchString(id) }
 
-// shareableKind reports whether kind, a resource's kind in its machine's
-// inventory, can be shared and agrees with the resource's ID.
 func shareableKind(kind, id string) bool {
 	return (kind == store.KindTerminal && terminalID(id)) || (kind == store.KindApp && appID(id))
 }
 
-// roleFits reports whether role goes with a resource of kind: Can view or
-// Can type with a terminal, Can use with an app.
 func roleFits(kind string, role protocol.Role) bool {
 	switch kind {
 	case store.KindTerminal:
@@ -921,17 +771,12 @@ func roleFits(kind string, role protocol.Role) bool {
 	return false
 }
 
-// appPresence reports an attachment the engine reports for an app (a
-// session at sharing apps' version): one connection using it.
 func appPresence(x wire.Attachment) bool { return appID(x.Resource) && x.Mode == wire.ModeUse }
 
-// terminalPresence reports an attachment to a terminal, controlling or
-// viewing.
 func terminalPresence(x wire.Attachment) bool {
 	return terminalID(x.Resource) && (x.Mode == "control" || x.Mode == "view")
 }
 
-// machinePresence is GET /v1/machines/{machine_id}/presence: the owner's.
 func (h *Hub) machinePresence(w http.ResponseWriter, r *http.Request, p auth.Principal) {
 	id := r.PathValue("machine_id")
 	t, err := h.az.Authorize(r.Context(), p, authz.MachineRead, authz.Machine(id))
@@ -951,8 +796,6 @@ func (h *Hub) machinePresence(w http.ResponseWriter, r *http.Request, p auth.Pri
 	httpx.Reply(w, r, http.StatusOK, "presence.response", out)
 }
 
-// sharedPresence is GET /v1/shared/{share_id}/presence: the grantee's, of
-// the shared terminal only, while the share is active.
 func (h *Hub) sharedPresence(w http.ResponseWriter, r *http.Request, p auth.Principal) {
 	s, err := h.db.ShareByID(r.Context(), r.PathValue("share_id"))
 	if errors.Is(err, store.ErrNotFound) || (err == nil && (s.GranteeUserID != p.User.ID || s.State != store.ShareActive ||
@@ -972,18 +815,8 @@ func (h *Hub) sharedPresence(w http.ResponseWriter, r *http.Request, p auth.Prin
 	httpx.Reply(w, r, http.StatusOK, "presence.response", out)
 }
 
-// ---- reports -------------------------------------------------------------------
-
-// createReport is POST /v1/reports: a party to a share
-// reports it, naming the share and the other party. Who may report a
-// share is the intake's grant check (owner, grantee, addressed invitee,
-// or, with token, one holding an invitation's link who could accept with
-// it); anyone else, an unknown share and a link that proves nothing are
-// not_found, after the reporter's limits are charged. A link is one more
-// invitation attempt: past InvitationFailures a report with one is
-// rate_limited before it is looked at, and one that proves nothing counts
-// as a failure, so this route probes links no faster than lookup. The
-// link is neither stored nor spent: the invitee declines separately.
+// A link is one more invitation attempt, so this route probes links no faster than lookup.
+// The link is neither stored nor spent.
 func (h *Hub) createReport(w http.ResponseWriter, r *http.Request, p auth.Principal) {
 	v, ok := httpx.DecodeLimit(w, r, "report.create.request", 8192)
 	if !ok {
@@ -1016,8 +849,6 @@ func (h *Hub) createReport(w http.ResponseWriter, r *http.Request, p auth.Princi
 		case s.GranteeUserID:
 			subject = s.OwnerUserID
 		default:
-			// The invitee names the owner; whether they are the invitee
-			// (by address or by link) is the grant check's to decide.
 			if s.State == store.ShareInvited && (linkHash != nil || (s.InviteEmail != "" && h.trustedEmail(p.User) == s.InviteEmail)) {
 				subject = s.OwnerUserID
 			}
@@ -1033,8 +864,6 @@ func (h *Hub) createReport(w http.ResponseWriter, r *http.Request, p auth.Princi
 	case errors.Is(err, store.ErrBadReport):
 		httpx.Problem(w, "bad_request")
 	case errors.Is(err, reports.ErrLimited):
-		// The refusal names the abuse mailbox, so the reporter can still
-		// reach the operator.
 		contact := ""
 		if ref := (*reports.Refused)(nil); errors.As(err, &ref) {
 			contact = ref.Contact
@@ -1049,22 +878,6 @@ func (h *Hub) createReport(w http.ResponseWriter, r *http.Request, p auth.Princi
 	}
 }
 
-// ---- guest connections -------------------------------------------------------
-
-// createGuestConnection is POST /v1/connections with share_id:
-// the grantee's connection to a terminal shared with them. The
-// decision is authz.Grantee's (an active, unexpired share of this user,
-// for this machine and terminal, whose owner and machine are active);
-// the machine's engine must be online at sharing's version and its grants
-// reconciled; "Can type" needs a session authenticated within
-// GuestTypeReauth; the owner's GuestConnections limit applies per
-// terminal. Everything else is the uniform not_found, as for a terminal
-// that does not exist. The permit is a guest permit (pv 2,
-// grt the share) for terminal.view (Can view) or terminal.attach (Can
-// type), and mode says which stream the frame opens. A shared app
-// (Can use) is connected to as a terminal is, with app.open and
-// no mode, only where apps can be shared and only to an engine at sharing
-// apps' version; its connections count under the same limits, per app.
 func (h *Hub) createGuestConnection(w http.ResponseWriter, r *http.Request, p auth.Principal, req *wire.ConnectionCreateRequest, tab *tabRef) {
 	if !h.sharing() {
 		httpx.NotFound(w)
@@ -1086,8 +899,7 @@ func (h *Hub) createGuestConnection(w http.ResponseWriter, r *http.Request, p au
 		httpx.Internal(w, r, err)
 		return
 	}
-	// The inventory's kind must be the share's (a terminal's share never
-	// opens an app, nor the reverse); an app only where apps can be shared.
+	// A terminal's share never opens an app, nor the reverse.
 	if kind != s.ResourceKind || !shareableKind(kind, req.Resource) || (kind == store.KindApp && !h.appSharing()) {
 		httpx.NotFound(w)
 		return
@@ -1098,15 +910,14 @@ func (h *Hub) createGuestConnection(w http.ResponseWriter, r *http.Request, p au
 		httpx.Problem(w, "unavailable")
 		return
 	case !a.sharing():
-		httpx.NotFound(w) // an engine that predates sharing admits no guest
+		httpx.NotFound(w)
 		return
 	case kind == store.KindApp && !a.appSharing():
-		// Engines at 2 and 3 would admit an app guest without the controls
-		// sharing an app needs: as if none.
+		// Engines at 2 and 3 would admit an app guest without the controls sharing an app needs.
 		httpx.NotFound(w)
 		return
 	case !a.isReconciled():
-		httpx.Problem(w, "unavailable") // until its grants are reconciled
+		httpx.Problem(w, "unavailable")
 		return
 	}
 	var action protocol.Action
@@ -1121,7 +932,6 @@ func (h *Hub) createGuestConnection(w http.ResponseWriter, r *http.Request, p au
 			return
 		}
 	case protocol.RoleAppUser:
-		// Can use: no mode, as the owner's app connection has none.
 		action = protocol.ActAppOpen
 	default:
 		httpx.NotFound(w)
@@ -1137,9 +947,7 @@ func (h *Hub) createGuestConnection(w http.ResponseWriter, r *http.Request, p au
 		httpx.Internal(w, r, err)
 		return
 	}
-	// The grantee's own connections first: naming that limit is about
-	// them. The terminal's, the owner's, tells them only that it is in
-	// use, which presence shows them anyway.
+	// The grantee's own limit first: the owner's terminal limit tells them only that it is in use.
 	all, own := h.guestConnections(req.MachineID, req.Resource, p.User.ID, wall)
 	if own >= GuestConnectionsPerPerson {
 		httpx.LimitReached(w, LimitGuestConnectionsPerPerson)
@@ -1149,9 +957,8 @@ func (h *Hub) createGuestConnection(w http.ResponseWriter, r *http.Request, p au
 		httpx.LimitReached(w, LimitGuestConnections)
 		return
 	}
-	// Through a share: the guest's shared pool, so that a
-	// shared app holding the credentials it is given spends that pool's
-	// quota and allowance only, never what the guest's own machines need.
+	// The guest's shared pool, so a shared app holding the credentials it is given spends only
+	// that pool, never what the guest's own machines need.
 	relayState, ok := h.relayFor(w, r, p.User.ID, turn.Shared, req.Transport)
 	if !ok {
 		return
@@ -1193,9 +1000,8 @@ func (h *Hub) createGuestConnection(w http.ResponseWriter, r *http.Request, p au
 		httpx.Problem(w, "unauthenticated")
 		return
 	}
-	// The share is read again now that the connection is recorded: a
-	// revocation that landed after the decision above found no connection
-	// to close (sharesEnded), so this read is the one that sees it.
+	// Read again now that the connection is recorded: a revocation after the decision above
+	// found no connection to close.
 	if !h.guestStillAllowed(ctx, c, p.Session, h.now(), h.engine(c.machineID)) || !h.tabStillAllowed(ctx, c.tabID, c.jkt) {
 		h.forget(issued.CID)
 		h.revokePermits(req.MachineID, []string{issued.PermitID})

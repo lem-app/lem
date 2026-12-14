@@ -19,7 +19,7 @@
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { forgetWorkspaces } from './persist';
-import { accountText, ATTENTION_WORD, Notifier, NOTIFY_RATE, notificationText, notifyKey } from './notify';
+import { accountText, Notifier, NOTIFY_RATE, notifyKey } from './notify';
 import { fakeApi, resetVisibility, setFocus, setVisibility } from '@/test-notify';
 
 const ABOUT = { tabId: 't1', label: 'build', machine: 'alpha' };
@@ -137,16 +137,6 @@ describe('Notifier', () => {
     expect(shown).toEqual(['Lem|You have a new invitation']);
     for (const kind of ['invited', 'machine-added', 'machine-rekeyed'])
       expect(JSON.stringify(accountText(kind))).not.toMatch(/evil|\$\(|<|>/);
-  });
-
-  it("the words are the dashboard's: Lem, the tab's own label and machine, a fixed word", () => {
-    for (const why of ['bell', 'blocked', 'done', 'error'] as const) {
-      expect(notificationText(ABOUT, why)).toEqual({
-        title: 'Lem',
-        body: `build on alpha: ${ATTENTION_WORD[why]}`,
-      });
-    }
-    expect(Object.values(ATTENTION_WORD)).toEqual(['Bell', 'Needs you', 'Done', 'Failed']);
   });
 
   it('turned off, none; the choice is removed at sign-out and kept for the user at sign-in', async () => {

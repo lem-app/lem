@@ -14,3 +14,4 @@
 !e2e/compose.yaml
 !e2e/tests/playwright.config.ts
 !e2e/tests/lib/retry-reporter.ts
+!web/dashboard/scripts/check-rules.mjs

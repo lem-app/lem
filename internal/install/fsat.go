@@ -26,10 +26,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// dir is an open directory. Every operation on a name inside it is
-// relative to the descriptor and never follows a symlink in that last
-// component: a symlink planted where the installer
-// expects its own file is refused, not followed.
+// Never follows a symlink in the last component: one planted where the installer expects its own
+// file is refused.
 type dir struct {
 	f    *os.File
 	path string
@@ -41,9 +39,7 @@ func (d *dir) close() { _ = d.f.Close() }
 
 func (d *dir) join(name string) string { return filepath.Join(d.path, name) }
 
-// openDir opens path as a directory. The final component must be a real
-// directory, not a symlink; parents may be symlinks the user made (a
-// ~/.config kept elsewhere, say).
+// Parents may be symlinks the user made; only the final component must be a real directory.
 func openDir(path string) (*dir, error) {
 	parent, name := filepath.Split(filepath.Clean(path))
 	pf, err := os.Open(parent)
@@ -58,7 +54,6 @@ func openDir(path string) (*dir, error) {
 	return &dir{f: os.NewFile(uintptr(fd), path), path: filepath.Clean(path)}, nil
 }
 
-// sub opens the directory name inside d, refusing a symlink.
 func (d *dir) sub(name string) (*dir, error) {
 	fd, err := unix.Openat(d.fd(), name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
@@ -67,8 +62,6 @@ func (d *dir) sub(name string) (*dir, error) {
 	return &dir{f: os.NewFile(uintptr(fd), d.join(name)), path: d.join(name)}, nil
 }
 
-// notFollowed turns ELOOP/ENOTDIR (a symlink or file where a directory was
-// expected) into ErrNotOurs.
 func notFollowed(path string, err error) error {
 	if errors.Is(err, unix.ELOOP) || errors.Is(err, unix.ENOTDIR) {
 		return refuse(ErrNotOurs, fmt.Sprintf("%s is a symlink or not a directory, so the installer will not use it", path),
@@ -77,7 +70,6 @@ func notFollowed(path string, err error) error {
 	return err
 }
 
-// lstat stats name without following it; ok is false if it does not exist.
 func (d *dir) lstat(name string) (st unix.Stat_t, ok bool, err error) {
 	err = unix.Fstatat(d.fd(), name, &st, unix.AT_SYMLINK_NOFOLLOW)
 	if errors.Is(err, unix.ENOENT) {
@@ -86,8 +78,6 @@ func (d *dir) lstat(name string) (st unix.Stat_t, ok bool, err error) {
 	return st, err == nil, err
 }
 
-// readFile reads a regular file without following a symlink, at most max
-// bytes. ok is false if it does not exist.
 func (d *dir) readFile(name string, max int64) (b []byte, ok bool, err error) {
 	fd, err := unix.Openat(d.fd(), name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if errors.Is(err, unix.ENOENT) {
@@ -122,16 +112,10 @@ func notRegular(path string, err error) error {
 	return err
 }
 
-// writeAtomic replaces name with data: write name.lem-tmp (created without
-// following a symlink, exclusively, after any leftover is unlinked;
-// fchmod), fsync, rename over name, fsync
-// the directory. The temporary name is fixed so that an interrupted run's
-// leftover is a computable path.
+// The temporary name is fixed, so an interrupted run's leftover is a computable path.
 func (d *dir) writeAtomic(name string, data []byte, mode os.FileMode) error {
 	tmp := tmpName(name)
-	// A leftover under the temporary name is unlinked, never opened: if it
-	// were a hard link, truncating it would overwrite its other name's
-	// content. The new file is then created exclusively.
+	// Unlinked, never opened: truncating a hard link would overwrite its other name's content.
 	if err := unix.Unlinkat(d.fd(), tmp, 0); err != nil && !errors.Is(err, unix.ENOENT) {
 		return fmt.Errorf("install: remove %s: %w", d.join(tmp), err)
 	}
@@ -161,13 +145,10 @@ func writeAll(f *os.File, data []byte, mode os.FileMode) error {
 	return f.Sync()
 }
 
-// tmpName is the fixed temporary name for name.
 func tmpName(name string) string { return name + ".lem-tmp" }
 
 func (d *dir) sync() error { return d.f.Sync() }
 
-// symlink makes name a symlink to target atomically (a new link under the
-// temporary name, renamed over name).
 func (d *dir) symlink(name, target string) error {
 	tmp := tmpName(name)
 	if err := unix.Unlinkat(d.fd(), tmp, 0); err != nil && !errors.Is(err, unix.ENOENT) {
@@ -182,8 +163,6 @@ func (d *dir) symlink(name, target string) error {
 	return d.sync()
 }
 
-// readlink reads name if it is a symlink; ok is false if name does not
-// exist, and an error says it exists but is not a symlink.
 func (d *dir) readlink(name string) (target string, ok bool, err error) {
 	st, ok, err := d.lstat(name)
 	if !ok || err != nil {
@@ -211,7 +190,6 @@ func (d *dir) unlink(name string) error {
 	return nil
 }
 
-// rmdir removes the empty directory name; a non-empty one stays (false).
 func (d *dir) rmdir(name string) (bool, error) {
 	err := unix.Unlinkat(d.fd(), name, unix.AT_REMOVEDIR)
 	switch {
@@ -225,7 +203,6 @@ func (d *dir) rmdir(name string) (bool, error) {
 	return false, fmt.Errorf("install: rmdir %s: %w", d.join(name), err)
 }
 
-// names lists the directory's entries.
 func (d *dir) names() ([]string, error) {
 	nfd, err := unix.Dup(d.fd())
 	if err != nil {
@@ -240,7 +217,6 @@ func (d *dir) names() ([]string, error) {
 	return f.Readdirnames(-1)
 }
 
-// isUnder reports whether p is inside (or equal to) root, both clean.
 func isUnder(p, root string) bool {
 	p, root = filepath.Clean(p), filepath.Clean(root)
 	if root == "/" {

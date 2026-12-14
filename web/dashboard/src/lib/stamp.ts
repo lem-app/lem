@@ -13,12 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * A counter that only grows, shared by the page: an inventory read takes a
- * stamp when it starts, a tab adopted from the workspace document takes one
- * when it is adopted, and "this read was made after that tab came" is a
- * comparison of the two (runtime/workspace.ts reconcile).
- */
+// Grows only, across the page: a read stamped before a tab was adopted must not drop that tab.
 let last = 0;
 
 export function stamp(): number {

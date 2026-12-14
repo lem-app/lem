@@ -33,29 +33,17 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// The ICE restart: the host restarts an established
-// connection's ICE with fresh servers when the control plane says so; the
-// DTLS and SCTP associations, the data channel and the session stay.
 const (
-	// restartEvery is the least time between two restarts of a connection,
-	// restartInFlight how long one counts as in flight without its round
-	// trip. The control plane paces restarts (5 s and 10 s, from its
-	// acceptance); the host's bounds are a second shorter, so that a
-	// restart the control plane accepted is never refused here, which
-	// would end the connection, because the two arrived closer together
-	// than they were accepted.
-	restartEvery    = 4 * time.Second
-	restartInFlight = 9 * time.Second
-	// disconnectedEvery: at most one connection.disconnected per
-	// connection in this long.
+	// A second shorter than the control plane's pacing (5 s and 10 s), so a restart it accepted
+	// is never refused here, which would end the connection.
+	restartEvery      = 4 * time.Second
+	restartInFlight   = 9 * time.Second
 	disconnectedEvery = 5 * time.Second
 )
 
 var errRestartRefused = errors.New("not an established connection free to restart")
 
-// onRestart is control connection.restart (v5). A restart the host
-// refuses ends the connection: the browser then reconnects, and nothing is
-// left half restarted.
+// A refused restart ends the connection: the browser reconnects and nothing is left half restarted.
 func (a *Engine) onRestart(m *wire.ConnectionRestart) {
 	hc := a.conn(m.CID)
 	if hc == nil {
@@ -67,24 +55,13 @@ func (a *Engine) onRestart(m *wire.ConnectionRestart) {
 		a.logf("connection %s: restart refused (%s)", m.CID, reason)
 		select {
 		case <-hc.lease.Done():
-			// The lease no longer grants: watch ends the connection, with
-			// the reason (revoked or lease).
 		default:
 			hc.close(closeFailed)
 		}
 	}
 }
 
-// restart is the host's half of a restart: only an
-// established connection with a session, no restart in flight and none in
-// the last restartEvery, whose lease grants now; the lease is not
-// extended. The fresh servers replace the old ones; the certificate and
-// the ICE transport policy stay (relay only stays relay only, and the
-// candidate filter still applies). The offer carries the same fp_H, and a
-// fresh HP over it.
-//
-// A refusal's reason is a fixed code for the log: not_established,
-// in_flight, too_soon or lease.
+// The lease is not extended; the certificate and the ICE transport policy stay (relay only stays relay only).
 func (hc *hostConn) restart(servers []wire.ICEServer) (string, error) {
 	now := time.Now()
 	hc.mu.Lock()
@@ -105,12 +82,8 @@ func (hc *hostConn) restart(servers []wire.ICEServer) (string, error) {
 	if err := hc.lease.BeginRestart(); err != nil {
 		return "lease", err
 	}
-	// Relay only in tiers: a restart chooses its tier
-	// again by the start's rule, UDP first, TCP and TLS only if UDP gives
-	// no relay candidate within wire.RelayFallbackAfter (a restart often
-	// follows a move to another network, which may drop UDP). Both tries
-	// are this one restart's: only the last offer leaves. Off the control
-	// loop, as the start is.
+	// UDP first, TCP and TLS only without a UDP relay candidate in time: a restart often follows
+	// a move to a network that drops UDP.
 	tiers := [][]wire.ICEServer{servers}
 	if hc.relay {
 		if first, fallback, ok := wire.RelayTiers(servers); ok {
@@ -119,8 +92,6 @@ func (hc *hostConn) restart(servers []wire.ICEServer) (string, error) {
 	}
 	hc.mu.Lock()
 	hc.restarting, hc.restartAt, hc.pingN = true, now, ""
-	// A round of its own: one offer, one answer, 100 candidates each way;
-	// remote candidates wait for the answer, local ones for the offer.
 	hc.offerSent, hc.offerGoing, hc.localICE, hc.remoteSet, hc.pendingICE = false, false, nil, false, nil
 	hc.iceIn, hc.iceOut = 0, 0
 	hc.mu.Unlock()
@@ -134,13 +105,7 @@ func (hc *hostConn) restart(servers []wire.ICEServer) (string, error) {
 	return "", nil
 }
 
-// restartGather chooses the restart's tier, sets its servers and sends
-// the restart's offer. A PeerConnection cannot take back an offer it set
-// (pion has no local rollback), so the tier is chosen before the offer:
-// over UDP when the relay of the first tier answers a STUN Binding request
-// over UDP within wire.RelayFallbackAfter (no allocation, no credential),
-// otherwise over TCP and TLS. One gather, one offer, as many allocations
-// at rest as the start.
+// pion cannot roll back a local offer, so the tier is chosen with a STUN Binding probe before the offer.
 func (hc *hostConn) restartGather(pc *webrtc.PeerConnection, tiers [][]wire.ICEServer) error {
 	servers, tier := tiers[0], 0
 	if len(tiers) > 1 {
@@ -178,9 +143,6 @@ func (hc *hostConn) restartGather(pc *webrtc.PeerConnection, tiers [][]wire.ICES
 	return nil
 }
 
-// udpAnswers reports whether the relay of the first turn: URL over UDP in
-// servers answers a STUN Binding request over UDP within d, sent every
-// 250 ms; false at once when done closes.
 func udpAnswers(servers []wire.ICEServer, d time.Duration, done <-chan struct{}) bool {
 	addr := ""
 	for _, s := range servers {
@@ -217,7 +179,7 @@ func udpAnswers(servers []wire.ICEServer, d time.Duration, done <-chan struct{})
 			n, err := conn.Read(buf)
 			if err != nil {
 				if ne, ok := err.(net.Error); !ok || !ne.Timeout() {
-					time.Sleep(time.Until(next)) // refused: wait out the round
+					time.Sleep(time.Until(next))
 				}
 				break
 			}
@@ -230,7 +192,6 @@ func udpAnswers(servers []wire.ICEServer, d time.Duration, done <-chan struct{})
 	return false
 }
 
-// turnHostPort is a turn: URL's host:port (3478 when it names none).
 func turnHostPort(u string) string {
 	_, rest, _ := strings.Cut(u, ":")
 	rest, _, _ = strings.Cut(rest, "?")
@@ -240,8 +201,7 @@ func turnHostPort(u string) string {
 	return net.JoinHostPort(strings.Trim(rest, "[]"), "3478")
 }
 
-// ping sends the restart's session.ping on stream 0, once its answer was
-// taken: only its session.pong says the association carries data again.
+// Only the session.pong says the association carries data again.
 func (hc *hostConn) ping() {
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {
@@ -262,14 +222,9 @@ func (hc *hostConn) ping() {
 	}
 }
 
-// pongMark is in every stream-0 SYN payload pongOf takes: a cheap filter
-// before the strict decode (members in any order).
+// A cheap filter only: the strict decode follows, and members may come in any order.
 var pongMark = []byte(`"session.pong"`)
 
-// pongOf reports whether data is a stream-0 session.pong, and its n: an
-// SWSP control frame (SYN) whose payload is exactly {"type":
-// "session.pong","n":<string>}. Anything else goes to the session as
-// before.
 func pongOf(data []byte) (string, bool) {
 	f, err := swsp.ParseFrame(data)
 	if err != nil || f.StreamID != 0 || !f.IsSYN() || !bytes.Contains(f.Payload, pongMark) {
@@ -284,15 +239,13 @@ func pongOf(data []byte) (string, bool) {
 	if dec.Decode(&m) != nil || m.Type != "session.pong" || m.N == "" {
 		return "", false
 	}
-	if _, err := dec.Token(); err != io.EOF { // nothing after the object
+	if _, err := dec.Token(); err != io.EOF {
 		return "", false
 	}
 	return m.N, true
 }
 
-// onPong takes the restart's session.pong: only one that echoes the
-// ping of the restart in flight; any other is dropped. Then the checks of
-// establishment run again, off pion's callback.
+// Only a pong echoing the in-flight ping counts; the checks run off pion's callback.
 func (hc *hostConn) onPong(n string) {
 	hc.mu.Lock()
 	ok := hc.restarting && hc.pingN != "" && n == hc.pingN
@@ -306,19 +259,13 @@ func (hc *hostConn) onPong(n string) {
 	}
 }
 
-// sameRound reports whether the restart begun at round is still the one
-// in flight: no later round began since, and the connection is open.
 func (hc *hostConn) sameRound(round time.Time) bool {
 	hc.mu.Lock()
 	defer hc.mu.Unlock()
 	return hc.restarting && !hc.closed && hc.restartAt.Equal(round)
 }
 
-// restarted ends a restart whose round trip came back: the peer's
-// certificate is still cnf, a relay-only connection's pair is still
-// relayed, and the lease still grants. Only then does the control plane
-// hear connection.established. round is when the restart whose pong this
-// is began: only that round is judged and reported, never a later one.
+// Only the round this pong belongs to is judged and reported, never a later one.
 func (hc *hostConn) restarted(round time.Time) {
 	der := hc.pc.SCTP().Transport().GetRemoteCertificate()
 	if f := hc.a.cfg.hooks.restartRemoteCert; f != nil {
@@ -331,17 +278,11 @@ func (hc *hostConn) restarted(round time.Time) {
 	}
 	words := ""
 	if hc.relay || hc.a.cfg.hooks.requireRelayPair || hc.a.cfg.hooks.restartRequireRelayPair {
-		// A restart clears pion's selected pair, and pion (the
-		// controlling side) nominates the new one a round trip after it is valid,
-		// while data already flows over the best valid pair: the round trip
-		// can come back first. So the check waits, bounded, for a pair, and
-		// judges that one; none by then fails closed, as a pair whose local
-		// candidate is not a relay one does.
+		// pion nominates the new pair a round trip after it is valid, so the pong can come first:
+		// wait, bounded, for a pair; none in time fails closed.
 		pair := hc.awaitRestartedPair()
 		words = pairWords(pair, nil)
-		// What happened during the wait comes first: a connection that
-		// ended (a revocation, the lease) has its own reason, and a round
-		// begun since is that round's to judge.
+		// A connection that ended, or a round begun since, comes before this round's verdict.
 		if hc.ended() != nil {
 			hc.a.logf("connection %s: restart abandoned (ended)", hc.cid)
 			return
@@ -368,8 +309,7 @@ func (hc *hostConn) restarted(round time.Time) {
 	hc.mu.Unlock()
 	if done {
 		if words == "" {
-			// 'auto': nothing waits for the pair, which pion nominates only
-			// after its relay acceptance wait when every pair is relayed.
+			// 'auto': nothing waits for the pair; pion nominates it only after its relay acceptance wait when every pair is relayed.
 			words = pairTypes(hc.pc)
 		}
 		hc.a.logf("connection %s: restart done: %s", hc.cid, words)
@@ -377,19 +317,12 @@ func (hc *hostConn) restarted(round time.Time) {
 	}
 }
 
-// restartPairWait bounds the wait for a selected pair after a restart's
-// round trip: a few nominations' round trips, and well inside the
-// restart's completion deadline (the dashboard's 10 s from the control
-// plane's acceptance), of which the round trip itself
-// usually takes 1-3 s. restartPairPoll is how often it looks.
+// Well inside the restart's 10 s completion deadline, of which the round trip itself takes 1-3 s.
 const (
 	restartPairWait = 3 * time.Second
 	restartPairPoll = 50 * time.Millisecond
 )
 
-// awaitRestartedPair is the selected pair with both its candidates, once
-// pion has one, within restartPairWait; nil if none by then or the
-// connection ended.
 func (hc *hostConn) awaitRestartedPair() *webrtc.ICECandidatePair {
 	deadline := time.Now().Add(restartPairWait)
 	for {
@@ -411,15 +344,12 @@ func (hc *hostConn) awaitRestartedPair() *webrtc.ICECandidatePair {
 	}
 }
 
-// pairTypes is the selected candidate pair's types for the log, local
-// then remote ("pair relay/prflx"): types only, never an address.
+// Types only, never an address.
 func pairTypes(pc *webrtc.PeerConnection) string {
 	return pairWords(pc.SCTP().Transport().ICETransport().GetSelectedCandidatePair())
 }
 
-// pairWords is pairTypes' words from what pion returned. pion's error can
-// carry a whole candidate (its parse errors quote the candidate line,
-// address and port included), so it is never printed: a fixed word only.
+// pion's errors quote the candidate line, address included, so they are never printed.
 func pairWords(pair *webrtc.ICECandidatePair, err error) string {
 	switch {
 	case err != nil:
@@ -432,10 +362,6 @@ func pairWords(pair *webrtc.ICECandidatePair, err error) string {
 	return "pair " + pair.Local.Typ.String() + "/" + pair.Remote.Typ.String()
 }
 
-// onDisconnected sends connection.disconnected (v5) when an established
-// connection's ICE went disconnected: the browser's word to ask for a
-// restart. At most once in disconnectedEvery, never during a restart, and
-// only on a session that negotiated the restart's version.
 func (hc *hostConn) onDisconnected() {
 	now := time.Now()
 	hc.mu.Lock()
@@ -451,8 +377,6 @@ func (hc *hostConn) onDisconnected() {
 	}
 }
 
-// controlVersion is the version the control session negotiated, 0 with
-// none.
 func (a *Engine) controlVersion() int {
 	a.mu.Lock()
 	c := a.ctrl

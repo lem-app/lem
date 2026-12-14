@@ -28,13 +28,8 @@ import (
 
 func revokePath(id string) string { return "/v1/machines/" + id + "/revoke" }
 
-// The owner removes a machine with a live connection:
-// the browser is told connection.closed revoked, the engine's session ends
-// with 4010, its key is refused at authentication and at enrollment, the
-// machine stays listed as revoked, nothing can be connected to it, the
-// audit has the event, and a second revoke answers the same and changes
-// nothing.
 func TestMachineRevoke(t *testing.T) {
+	parallel(t)
 	w := setup(t)
 	sig := w.b.Signal()
 	establish(t, w, sig)
@@ -47,7 +42,6 @@ func TestMachineRevoke(t *testing.T) {
 	if code := w.ctl.CloseCode(wait); code != wire.CloseRevoked {
 		t.Fatalf("engine session closed with %d, want 4010", code)
 	}
-	// The key is refused from then on.
 	s := w.h.DialControl(w.m.A.IP, true)
 	ch := cptest.Expect[wire.AuthChallenge](t, s, wait)
 	s.Send(w.m.AuthResponse(t, ch, w.m.A.Priv))
@@ -71,7 +65,6 @@ func TestMachineRevoke(t *testing.T) {
 	if n := audits(t, w, audit.MachineRevoked); n != 1 {
 		t.Fatalf("%d machine.revoked events", n)
 	}
-	// Idempotent.
 	if r := w.b.Do(http.MethodPost, revokePath(w.m.ID), nil); r.Status != http.StatusNoContent {
 		t.Fatalf("second revoke: %d %s", r.Status, r.Body)
 	}
@@ -80,9 +73,8 @@ func TestMachineRevoke(t *testing.T) {
 	}
 }
 
-// Anyone but the owner gets the uniform not_found, byte for byte what a
-// machine that does not exist gets, and the machine stays active.
 func TestMachineRevokeByAnotherAccount(t *testing.T) {
+	parallel(t)
 	w := setup(t)
 	bob := w.h.NewBrowser()
 	bob.Login("idp", cptest.Bob.Subject)
@@ -97,10 +89,9 @@ func TestMachineRevokeByAnotherAccount(t *testing.T) {
 	w.ctl.Quiet(200 * time.Millisecond) // the engine's session is untouched
 }
 
-// The request needs the exact Origin and an empty body, and a live
-// session only: no step-up, so a session past the re-authentication window
-// removes it.
+// No step-up: a session past the re-authentication window removes it.
 func TestMachineRevokeChecks(t *testing.T) {
+	parallel(t)
 	w := setup(t)
 	if r := w.b.DoHeader(http.MethodPost, revokePath(w.m.ID), nil, http.Header{}); r.Status != http.StatusForbidden || r.Error() != "forbidden_origin" {
 		t.Fatalf("no Origin: %d %s", r.Status, r.Body)

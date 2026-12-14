@@ -17,73 +17,48 @@ package protocol
 
 import "time"
 
-// The authorisation contract the engine's router consumes. These types live
-// here so that the type the Verifier returns and the type the router takes are
-// the same, and the engine's resource package aliases Kind and Ref (type Ref =
-// protocol.Ref) and adds its own kinds.
-
-// Kind is a resource kind. Only the kinds a permit can name are defined here.
 type Kind string
 
 const (
 	KindTerminal Kind = "terminal"
 	KindApp      Kind = "app"
-	KindMachine  Kind = "machine" // operation permits only: *.create
+	KindMachine  Kind = "machine"
 )
 
-// Ref names one resource.
 type Ref struct {
 	Kind Kind   `json:"kind"`
 	ID   string `json:"id"`
 }
 
-// Principal is who a grant acts for. For a permit: {iss, sub, ten}.
 type Principal struct{ Issuer, Subject, Tenant string }
 
-// Action is what a scope allows.
 type Action string
 
 const (
-	ActTerminalCreate Action = "terminal.create" // target: machine
+	ActTerminalCreate Action = "terminal.create"
 	ActTerminalStop   Action = "terminal.stop"
 	ActTerminalRename Action = "terminal.rename"
 	ActTerminalAttach Action = "terminal.attach"
-	ActAppCreate      Action = "app.create" // target: machine
+	ActAppCreate      Action = "app.create"
 	ActAppDelete      Action = "app.delete"
 	ActAppRename      Action = "app.rename"
 	ActAppOpen        Action = "app.open"
-	// ActAppDiscover is the owner's app.discover operation: it lists the
-	// loopback ports the machine could serve, with page titles from one GET /
-	// to each own listener, and grants nothing. Target: machine. Only in an
-	// owner's operation permit, minted where app.create is.
-	ActAppDiscover Action = "app.discover"
-	// ActTerminalView is a guest's read-only attachment: only in a guest permit
-	// (pv 2), and it admits only a SYN of mode "view".
-	ActTerminalView Action = "terminal.view"
-	// ActShareGrant is the owner's share.grant operation: the only operation
-	// that adds or widens access. Target: the shared resource.
+	ActAppDiscover    Action = "app.discover"
+	ActTerminalView   Action = "terminal.view"
+	// The only operation that adds or widens access.
 	ActShareGrant Action = "share.grant"
 )
 
-// Scope is one resource and the actions allowed on it.
 type Scope struct {
 	Resource Ref
 	Actions  []Action
 }
 
-// Grant is a verified permit mapped onto the authorisation contract.
-// Since every permit names exactly one resource, Scopes always has exactly
-// one entry with exactly one action.
-//
-// NotAfter is in control-plane time (see CPTime), not the local wall
-// clock: for a connection it is the current lease end, for an operation
-// the permit's exp plus the clock tolerance. Liveness is decided by
-// Lease.Grant's bool, not by comparing NotAfter with time.Now.
+// NotAfter is in control-plane time. Liveness is Lease.Grant's bool, never
+// NotAfter against time.Now.
 type Grant struct {
 	PermitID string
-	// Via is the share (grt) a guest permit was admitted through, "" for the
-	// owner's own permits. Every consumer that admits a non-owner re-checks it
-	// against the engine's share list.
+	// Every consumer that admits a non-owner re-checks it against the engine's share list.
 	Via         string
 	Principal   Principal
 	Machine     string
@@ -92,27 +67,18 @@ type Grant struct {
 	PolicyEpoch uint64
 }
 
-// Lease is a connection's grant for as long as it stays valid.
 type Lease interface {
-	Grant() (Grant, bool)  // false once revoked or expired
-	Done() <-chan struct{} // closed on revocation or expiry
+	Grant() (Grant, bool)
+	Done() <-chan struct{}
 }
 
-// ConnBinding is what the host knows about a connection when the
-// connection.request arrives: the message's cid, the host's own DTLS
-// fingerprint (fp_H, from a certificate generated before any PeerConnection
-// exists) and the transport the unsigned request asked for ("" when it named
-// none).
-//
-// The remote fingerprint (fp_B) is not known until the answer arrives, so
-// it is checked by ConnectionLease.AcceptAnswer instead.
+// fp_B is not known until the answer arrives, so ConnectionLease.AcceptAnswer checks it.
 type ConnBinding struct {
 	CID       string
 	LocalFP   Fingerprint
 	Transport Transport
 }
 
-// Verifier is the engine router's interface; *PermitVerifier implements it.
 type Verifier interface {
 	ForConnection(evidence []byte, binding ConnBinding) (Lease, error)
 	ForOperation(evidence []byte, opKey string, reqHash [32]byte) (Grant, error)

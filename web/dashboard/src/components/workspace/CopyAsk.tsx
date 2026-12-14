@@ -13,22 +13,8 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * The program-copy question over a terminal pane (runtime/program-copy.ts):
- * the dashboard's own element, over the frame's top edge, so no frame can
- * draw, click or answer it. Allow hands the frame the keys first, so the
- * copy that asked can go on. A tab shell asks the same question in its bar,
- * with its own words: there Allow holds for that tab only.
- *
- * A program can still time a lure: "double-click here", or "keep clicking
- * here", drawn where Allow will appear, a click (input) making it ask, a
- * later one landing on Allow. So the buttons are armed (lib/arming.ts, the
- * one rule for every armed button): they take nothing until ARM_MS after
- * the later of the bar appearing, the page shown and focused, and the last
- * press (a pointer press or a key in the page, or focus going into a
- * frame), and a click counts only when its press began on that button while
- * armed.
- */
+// The dashboard's own element over the frame's edge, so no frame can draw, click or answer it.
+// The buttons are armed: a program can time a lure so a later click lands on Allow.
 
 import { useSyncExternalStore } from 'react';
 import { useLem } from '@/app-context';
@@ -56,7 +42,6 @@ const WORKSPACE_WORDS: CopyWords = {
   allow: 'Allow for this machine',
 };
 
-/** The question while the connection asks; nothing otherwise. */
 export function CopyQuestion({
   copy,
   conn,

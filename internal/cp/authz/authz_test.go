@@ -26,7 +26,6 @@ import (
 	"github.com/lem-app/lem/internal/cp/store"
 )
 
-// counting wraps the real store and records every lookup.
 type counting struct {
 	db    *store.DB
 	mu    sync.Mutex
@@ -72,8 +71,6 @@ func setup(t *testing.T) world {
 	return world{h: h, alice: a.Principal(), bob: b.Principal(), aliceMachine: am.MachineID, bobMachine: bm.MachineID}
 }
 
-// Unknown and forbidden resources run the
-// same lookups as an allowed one, and give the same error.
 func TestUnknownAndForbiddenDoTheSameWork(t *testing.T) {
 	w := setup(t)
 	run := func(action authz.Action, ref authz.Ref) ([]string, error) {
@@ -103,8 +100,6 @@ func TestUnknownAndForbiddenDoTheSameWork(t *testing.T) {
 	}
 }
 
-// Only Authorize makes a Target that allows anything, and only for the
-// principal it was made for; only authentication makes a principal.
 func TestDecisionsAreBoundToTheirPrincipal(t *testing.T) {
 	w := setup(t)
 	ctx := context.Background()
@@ -119,7 +114,6 @@ func TestDecisionsAreBoundToTheirPrincipal(t *testing.T) {
 	if tg.For(w.bob) {
 		t.Fatal("Alice's decision is good for Bob")
 	}
-	// A principal built from request input.
 	forged := auth.Principal{User: store.User{ID: w.alice.User.ID, Status: "active"}, Tenant: w.alice.Tenant}
 	if forged.Authenticated() {
 		t.Fatal("a hand-built principal is authenticated")
@@ -127,7 +121,6 @@ func TestDecisionsAreBoundToTheirPrincipal(t *testing.T) {
 	if _, err := az.Authorize(ctx, forged, authz.MachineConnect, authz.Machine(w.aliceMachine)); err != authz.ErrNotFound {
 		t.Fatalf("hand-built principal: %v", err)
 	}
-	// An authenticated principal whose identity is changed afterwards.
 	swapped := w.bob
 	swapped.User, swapped.Tenant = w.alice.User, w.alice.Tenant
 	if _, err := az.Authorize(ctx, swapped, authz.MachineConnect, authz.Machine(w.aliceMachine)); err != authz.ErrNotFound {
@@ -138,7 +131,6 @@ func TestDecisionsAreBoundToTheirPrincipal(t *testing.T) {
 	}
 }
 
-// authorize() alone: owner-only, every refusal is ErrNotFound.
 func TestAuthorize(t *testing.T) {
 	w := setup(t)
 	ctx := context.Background()

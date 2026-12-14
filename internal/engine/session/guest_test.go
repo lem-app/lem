@@ -22,8 +22,6 @@ import (
 	"github.com/lem-app/lem/internal/engine/protocol"
 )
 
-// appSession is one connection to an app as hostConn.newSession wires it:
-// the app's budget, the engine's, and for a guest the guest budgets.
 type appSession struct {
 	s        *Session
 	h        *stuckHandler
@@ -41,8 +39,6 @@ func openAppSession(t *testing.T, engine, app *Budget, guest ...*Budget) *appSes
 	return a
 }
 
-// open sends n SYNs from stream id from and waits until each is admitted
-// or reset; it returns how many were admitted.
 func (a *appSession) open(t *testing.T, from uint32, n int) int {
 	t.Helper()
 	before, resetsBefore := a.admitted.Load(), len(a.resets())
@@ -61,11 +57,6 @@ func (a *appSession) open(t *testing.T, from uint32, n int) int {
 	return got
 }
 
-// The guest limits keep the owner's reserve: every
-// guest of an app together holds at most 96 of its 128 streams, so the
-// owner opens his 32 with guests at their limit; one guest holds at most
-// 64 on one app, over all his connections, so a second guest still gets
-// his. Each refusal is a plain busy reset before admission.
 func TestGuestStreamsLeaveTheOwnerHisReserve(t *testing.T) {
 	engine, app := NewEngineBudget(), NewResourceBudget()
 	guests, gApp := NewGuestEngineBudget(), NewGuestAppBudget()
@@ -89,9 +80,6 @@ func TestGuestStreamsLeaveTheOwnerHisReserve(t *testing.T) {
 	}
 }
 
-// Every guest of the engine together holds at most 256 of its 512 app
-// streams: with guests of five apps at that limit, a guest of a
-// sixth is refused and the owner still opens his.
 func TestGuestStreamsAcrossAppsLeaveTheOwnerHisReserve(t *testing.T) {
 	engine, guests := NewEngineBudget(), NewGuestEngineBudget()
 	total := 0
@@ -119,14 +107,10 @@ func TestGuestStreamsAcrossAppsLeaveTheOwnerHisReserve(t *testing.T) {
 	}
 }
 
-// While guests hold GuestEngineMaxQueuedBytes received and not yet taken,
-// no new guest stream is admitted, and the owner's still are: a
-// guest whose app never reads cannot close the owner's apps.
+// A guest whose app never reads cannot close the owner's apps.
 func TestGuestBytesStopNewGuestStreamsOnly(t *testing.T) {
 	engine, guests := NewEngineBudget(), NewGuestEngineBudget()
 	var held []*appSession
-	// Three apps' guests, 11 streams each filled to a window less a frame:
-	// about 33 MiB offered, the ceiling refusing what passes it.
 	for app := 0; app < 3; app++ {
 		s := openAppSession(t, engine, NewResourceBudget(), guests, NewGuestAppBudget(), NewGuestPersonBudget())
 		if n := s.open(t, 1, 11); n != 11 {
@@ -135,8 +119,6 @@ func TestGuestBytesStopNewGuestStreamsOnly(t *testing.T) {
 		fill(s.s, ids2(1, 11))
 		held = append(held, s)
 	}
-	// New guest streams each queue their floor, past the ceiling, until
-	// guests hold the limit.
 	floor := openAppSession(t, engine, NewResourceBudget(), guests, NewGuestAppBudget(), NewGuestPersonBudget())
 	chunk := make([]byte, StreamFloorBytes/4)
 	for id := uint32(1); ; id += 2 {
@@ -167,8 +149,6 @@ func TestGuestBytesStopNewGuestStreamsOnly(t *testing.T) {
 	_ = held
 }
 
-// One app's guests hold at most three quarters of its queued bytes, so the
-// owner's frames to it are still taken.
 func TestGuestBytesOnOneAppLeaveTheOwnersFrames(t *testing.T) {
 	engine, app := NewEngineBudget(), NewResourceBudget()
 	g := openAppSession(t, engine, app, NewGuestEngineBudget(), NewGuestAppBudget(), NewGuestPersonBudget())
@@ -196,8 +176,6 @@ func TestGuestBytesOnOneAppLeaveTheOwnersFrames(t *testing.T) {
 	}
 }
 
-// The limits are fixed and leave the owner a reserve on each budget a
-// guest's stream counts in.
 func TestGuestLimitsLeaveAReserve(t *testing.T) {
 	if !(GuestAppMaxStreams < ResourceMaxStreams && GuestPersonMaxStreams <= GuestAppMaxStreams &&
 		GuestEngineMaxStreams < EngineMaxStreams && GuestAppMaxQueuedBytes < ResourceMaxQueuedBytes &&

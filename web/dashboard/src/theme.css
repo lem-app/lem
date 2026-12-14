@@ -17,17 +17,15 @@
 
 @import 'tailwindcss';
 
-/*
- * The tokens and base styles. The tab shell (tab.html) takes this file
- * alone: its CSP has no font-src, so it draws in the system face (the
- * fallbacks of --font-sans). The dashboard's index.css adds the bundled face.
- */
+/* Tests are not part of any build, so a class named only in one must not reach the shipped CSS. */
+@source not './**/*.test.ts';
+@source not './**/*.test.tsx';
+@source not './test-*.ts';
+@source not './test-*.tsx';
 
-/*
- * Brand tokens, from lem.gg: warm cream, near-black, beige borders, orange
- * accent (focus, active, step marks: never small text on cream, too little
- * contrast), yellow for attention.
- */
+/* The tab shell takes this file alone: its CSP has no font-src, so it draws in the system face. */
+
+/* The orange accent is never small text on cream: too little contrast. */
 @theme {
   --font-sans: 'Instrument Sans', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -63,10 +61,6 @@
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
-    /* The dashboard's pages are fixed to the viewport and scroll inside it
-       (AppShell, App): the document never bounces past its ends. That it
-       never scrolls at all is index.html's (overflow hidden on the root);
-       the admin pages, which share this file, scroll as a document. */
     overscroll-behavior: none;
   }
 

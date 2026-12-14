@@ -13,21 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Command fakeoidc runs the oidctest provider for the end-to-end harness
-// (e2e/fakeoidc), or with FAKE_KIND=github the fake GitHub.
-// Tests only: anyone who can reach it signs in as any configured user. It
-// speaks plain HTTP; the harness's TLS terminator fronts it at the issuer
-// URL.
-//
-// Environment:
-//
-//	FAKE_KIND                "oidc" (default) or "github"
-//	FAKE_OIDC_ISSUER         issuer identifier, e.g. https://idp.lem.test (required for oidc)
-//	FAKE_OIDC_CLIENT_ID      the control plane's client_id (required)
-//	FAKE_OIDC_CLIENT_SECRET  its client secret (required)
-//	FAKE_OIDC_USERS          JSON array of {sub, email, email_verified, name} for oidc, or
-//	                         of {id, login, name, emails: [{email, primary, verified}]} for github (required)
-//	FAKE_OIDC_LISTEN         listen address (default :8090)
+// Tests only: anyone who can reach it signs in as any configured user.
 package main
 
 import (

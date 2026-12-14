@@ -15,33 +15,16 @@
 
 package attach
 
-// vt follows the attach client's output as the frame's parser does, to
-// tell when that parser is in its ground state: not inside an escape
-// sequence, a control string or a UTF-8 character. A program's copy is put
-// into the output only there (Stream.Copy), so it never lands inside
-// something tmux wrote.
-//
-// It is a port of the frame's parser, xterm.js 6.0.0 (vendored at
-// internal/control/web/vendor/xterm-6.0.0): its UTF-8 decoder
-// (Utf8ToUtf32: a broken sequence is dropped and the byte that broke it
-// read afresh; overlong forms, surrogates, U+FEFF and code points past
-// U+10FFFF are dropped; stray continuation bytes and 0xf8-0xff too) and its
-// VT500_TRANSITION_TABLE, states only. The actions move no state, but for
-// an OSC or a DCS ended by ESC, which goes on to the escape state, as here.
-// Code points from U+00A0 take the table's U+00A0 row, as in xterm.js, so
-// C1 controls count only as UTF-8 (U+0080-U+009F), never as raw bytes,
-// which xterm.js never sees. Should the two ever disagree, a copy goes in
-// mid-sequence: ESC starts a new sequence in every state, so the copy is
-// still read whole and the cost is a garbled sequence of tmux's, never a
-// different meaning for the copy.
+// Must stay in step with the frame's parser (vendored xterm.js 6.0.0): a copy is put in the
+// output only in its ground state, never inside something tmux wrote. Should they disagree,
+// ESC still restarts any sequence, so the cost is a garbled tmux sequence, never a new meaning.
 type vt struct {
 	st   uint8
-	need int  // UTF-8 continuation bytes still expected
-	n    int  // the character's length in bytes (2 to 4)
-	cp   rune // the code point being assembled
+	need int
+	n    int
+	cp   rune
 }
 
-// xterm.js's parser states (ParserState), in its order.
 const (
 	vtGround uint8 = iota
 	vtEscape
@@ -60,14 +43,10 @@ const (
 	vtStates
 )
 
-// vtNonASCII is the table's row for every code point from U+00A0.
 const vtNonASCII = 0xa0
 
-// vtNext[state][code] is the next state, for code below U+00A0 or
-// vtNonASCII. Built as xterm.js builds VT500_TRANSITION_TABLE, call for
-// call and in its order (later entries override earlier ones).
+// Built call for call as xterm.js builds VT500_TRANSITION_TABLE; later entries override earlier ones.
 var vtNext = func() (t [vtStates][vtNonASCII + 1]uint8) {
-	// setDefault(ERROR, GROUND): zero already.
 	r := func(lo, hi int) []int {
 		s := make([]int, 0, hi-lo)
 		for c := lo; c < hi; c++ {
@@ -85,7 +64,6 @@ var vtNext = func() (t [vtStates][vtNonASCII + 1]uint8) {
 	executables := append(append(r(0x00, 0x18), 0x19), r(0x1c, 0x20)...)
 
 	add(printables, vtGround, vtGround)
-	// "anywhere": every state.
 	for st := range vtStates {
 		s := uint8(st)
 		add([]int{0x18, 0x1a, 0x99, 0x9a}, s, vtGround)
@@ -111,20 +89,17 @@ var vtNext = func() (t [vtStates][vtNonASCII + 1]uint8) {
 	one(0x7f, vtCSIIntermediate, vtCSIIntermediate)
 	add(executables, vtEscapeIntermediate, vtEscapeIntermediate)
 	one(0x7f, vtEscapeIntermediate, vtEscapeIntermediate)
-	// OSC
 	one(0x5d, vtEscape, vtOSCString)
 	add(printables, vtOSCString, vtOSCString)
 	one(0x7f, vtOSCString, vtOSCString)
 	add([]int{0x9c, 0x1b, 0x18, 0x1a, 0x07}, vtOSCString, vtGround)
 	one(0x1b, vtOSCString, vtEscape) // OSC_END on ESC goes on to ESCAPE
 	add(r(0x1c, 0x20), vtOSCString, vtOSCString)
-	// SOS, PM, APC
 	add([]int{0x58, 0x5e, 0x5f}, vtEscape, vtSOSPMAPCString)
 	add(printables, vtSOSPMAPCString, vtSOSPMAPCString)
 	add(executables, vtSOSPMAPCString, vtSOSPMAPCString)
 	one(0x9c, vtSOSPMAPCString, vtGround)
 	one(0x7f, vtSOSPMAPCString, vtSOSPMAPCString)
-	// CSI
 	one(0x5b, vtEscape, vtCSIEntry)
 	add(r(0x40, 0x7f), vtCSIEntry, vtGround)
 	add(r(0x30, 0x3c), vtCSIEntry, vtCSIParam)
@@ -140,7 +115,6 @@ var vtNext = func() (t [vtStates][vtNonASCII + 1]uint8) {
 	add(r(0x30, 0x40), vtCSIIntermediate, vtCSIIgnore)
 	add(r(0x40, 0x7f), vtCSIIntermediate, vtGround)
 	add(r(0x20, 0x30), vtCSIParam, vtCSIIntermediate)
-	// ESC: intermediates and finals
 	add(r(0x20, 0x30), vtEscape, vtEscapeIntermediate)
 	add(r(0x20, 0x30), vtEscapeIntermediate, vtEscapeIntermediate)
 	add(r(0x30, 0x7f), vtEscapeIntermediate, vtGround)
@@ -148,7 +122,6 @@ var vtNext = func() (t [vtStates][vtNonASCII + 1]uint8) {
 	add(r(0x51, 0x58), vtEscape, vtGround)
 	add([]int{0x59, 0x5a, 0x5c}, vtEscape, vtGround)
 	add(r(0x60, 0x7f), vtEscape, vtGround)
-	// DCS
 	one(0x50, vtEscape, vtDCSEntry)
 	add(executables, vtDCSEntry, vtDCSEntry)
 	one(0x7f, vtDCSEntry, vtDCSEntry)
@@ -178,7 +151,6 @@ var vtNext = func() (t [vtStates][vtNonASCII + 1]uint8) {
 	one(0x7f, vtDCSPassthrough, vtDCSPassthrough)
 	add([]int{0x1b, 0x9c, 0x18, 0x1a}, vtDCSPassthrough, vtGround)
 	one(0x1b, vtDCSPassthrough, vtEscape) // DCS_UNHOOK on ESC goes on to ESCAPE
-	// Code points from U+00A0.
 	one(vtNonASCII, vtGround, vtGround)
 	one(vtNonASCII, vtOSCString, vtOSCString)
 	one(vtNonASCII, vtCSIIgnore, vtCSIIgnore)
@@ -194,8 +166,6 @@ func (v *vt) feed(p []byte) {
 		b := p[i]
 		if v.need > 0 {
 			if b&0xc0 != 0x80 {
-				// Broken: the partial character is dropped and this byte
-				// is read afresh.
 				v.need = 0
 				i--
 				continue
@@ -219,12 +189,10 @@ func (v *vt) feed(p []byte) {
 		case b&0xf8 == 0xf0:
 			v.need, v.n, v.cp = 3, 4, rune(b&0x07)
 		default:
-			// A stray continuation byte, or 0xf8-0xff: dropped.
 		}
 	}
 }
 
-// valid is Utf8ToUtf32's check of a complete character.
 func (v *vt) valid(c rune) bool {
 	switch v.n {
 	case 2:
@@ -236,7 +204,6 @@ func (v *vt) valid(c rune) bool {
 	}
 }
 
-// code advances on one code point.
 func (v *vt) code(c rune) {
 	if c > vtNonASCII {
 		c = vtNonASCII

@@ -31,82 +31,27 @@ import (
 	"sync/atomic"
 )
 
-// The program that serves a port: what a share of an app
-// pins for its guests, so that a different program on the shared port
-// (the owner's `python3 -m http.server 8000` after a shared Django on 8000,
-// or another project's `npm run dev` on the same port) is never served to
-// them. The identity of a process is its executable's absolute path, its
-// working directory and its arguments, read only for a process of the
-// engine's own UID. The working directory is part of it because most dev
-// servers are started with the same command line in every project.
-//
-// Every listening socket that would take a dial (ListenerRows: the rows of
-// the level that wins, both families where a dual-stack socket takes
-// IPv4) is resolved to its holder, and all must be one program: with
-// SO_REUSEPORT the kernel spreads connections over all of them, so a
-// second program bound to the port beside the pinned one is never
-// admitted. A prefork server whose master holds every socket resolves to
-// the master for each, and keeps working.
-//
-//   - Linux: each LISTEN row's socket inode is matched in /proc/<pid>/fd of
-//     the engine user's processes, in ascending PID order, and its first
-//     holder's exe link, cwd link and cmdline are read. Of a server whose
-//     workers hold the socket too (prefork), that is the parent, which
-//     started first. The scan has discovery's bounds (maxProcs, maxFDs).
-//   - darwin: the same rule. The table's so_last_pid is not the holder:
-//     XNU moves it to any process that binds, listens, polls, selects or
-//     registers the socket with kqueue (uipc_socket.c: sopoll,
-//     soo_kqfilter call so_update_last_owner_locked; accept moves the
-//     accepted socket's, not the listener's), so it follows whichever
-//     worker of a prefork server last waited on the listener. The engine
-//     user's processes (kern.proc.uid) are walked in ascending PID order
-//     and each one's socket descriptors read (PROC_PIDLISTFDS,
-//     PROC_PIDFDSOCKETINFO) until every row's socket is found: a socket
-//     whose soi_so and generation are a row's xso_so and inp_gencnt is that
-//     row's, and its first holder's executable
-//     path (PROC_PIDPATHINFO, which must be absolute), working directory
-//     (PROC_PIDVNODEPATHINFO) and arguments (kern.procargs2) are read,
-//     only for a process whose real and effective UID are the engine's and
-//     whose start time did not change while it was read.
-//
-// A resolve that cannot tell (no holder found, a bound passed, a read that
-// failed, holders that are different programs) is an error: the caller
-// treats it as another program (guests fail closed). It is not a boundary
-// against the owner's own processes, which can exec anything with any
-// arguments; it catches the owner's mistake of serving something else on
-// a shared port.
+// All listeners that would take a dial must resolve to one program: with SO_REUSEPORT the
+// kernel spreads connections over all of them. A resolve that cannot tell is an error and
+// guests fail closed. This catches the owner's mistake; it is no boundary against the
+// owner's own processes.
 
-// maxCmdline bounds the arguments read for one process. Past it the
-// program cannot be told.
 const maxCmdline = 256 << 10
 
-// ErrNoProgram is a resolve that could not tell which program serves the
-// listener.
 var ErrNoProgram = errors.New("loopback: the program serving the port cannot be told")
 
-// identity is one process's program: what programDigest hashes.
 type identity struct {
 	exe, cwd string
-	args     []byte // argv, argv[0] first, each ended by NUL
+	args     []byte
 }
 
-// ListenerRows is FindListener for a dial to a, with the rows of the
-// winning level (the sockets that would take the connection).
 func ListenerRows(t Tables, a netip.AddrPort) (Listener, []Socket) { return findListener(t, a) }
 
-// keyNonce makes a darwin key of a row without a socket handle unique, so
-// that no cached resolve is ever taken for it.
+// so that no cached resolve is ever taken for it
 var keyNonce atomic.Uint64
 
-// SocketKey identifies the listening sockets of rows: on Linux their
-// inodes, on darwin (whose table has none) their socket handles (xso_so)
-// with their PCB generations (inp_gencnt, never reused, so a handle the
-// kernel hands to a new socket is another key). While it is the same, so
-// is the program that a resolve found for it, so a caller resolves once
-// per listening socket, that is once per restart of the app, not per
-// request. The darwin key is the socket's own, not so_last_pid, which
-// moves among the processes that wait on the socket (a prefork server's
-// workers) and would make one listener many keys.
+// On darwin the key is the socket handle with its PCB generation (never reused), not
+// so_last_pid, which XNU moves to whichever prefork worker last waited on the socket.
 func SocketKey(t Tables, rows []Socket) string {
 	var ks []string
 	for _, s := range rows {
@@ -128,12 +73,6 @@ func SocketKey(t Tables, rows []Socket) string {
 	return prefix + strings.Join(ks, ",")
 }
 
-// ProgramDigest resolves the program that serves rows, the listener's
-// rows in t, for the engine's user uid: SHA-256 over its executable's
-// path, working directory and arguments (programDigest), the same for
-// every row's holder. root is the /proc directory (Linux, or a test's
-// table on any platform). ErrNoProgram when it cannot tell, when a row is
-// another user's, or when the rows are held by different programs.
 func ProgramDigest(t Tables, root string, uid uint32, rows []Socket) ([32]byte, error) {
 	if len(rows) == 0 {
 		return [32]byte{}, fmt.Errorf("%w: no listening socket", ErrNoProgram)
@@ -162,9 +101,6 @@ func ProgramDigest(t Tables, root string, uid uint32, rows []Socket) ([32]byte, 
 	return d, nil
 }
 
-// programDigest is SHA-256("lem-program-v1" ‖ 0x00 ‖ len(exe) ‖ exe ‖
-// len(cwd) ‖ cwd ‖ len(args) ‖ args), lengths as 32-bit big-endian; args
-// are the arguments, argv[0] first, each ended by NUL.
 func programDigest(id identity) [32]byte {
 	h := sha256.New()
 	h.Write([]byte("lem-program-v1\x00"))
@@ -177,12 +113,8 @@ func programDigest(id identity) [32]byte {
 	return [32]byte(h.Sum(nil))
 }
 
-// procPrograms is the Linux resolve: for each of rows' socket inodes, the
-// lowest-PID process of uid whose fd table holds it, and the identity of
-// each such holder (once per holder: a master holding every row counts
-// once).
 func procPrograms(root string, uid uint32, rows []Socket) ([]identity, error) {
-	want := map[uint64]int{} // inode -> its holder's PID, 0 until found
+	want := map[uint64]int{}
 	for _, s := range rows {
 		if s.Inode == 0 {
 			return nil, errors.New("a listening socket without an inode")
@@ -236,8 +168,7 @@ func procPrograms(root string, uid uint32, rows []Socket) ([]identity, error) {
 		if err != nil {
 			return nil, err
 		}
-		// Still the same process, holding its sockets: a PID reused between
-		// the scan and the reads is not taken for the holder.
+		// A PID reused between the scan and the reads is not taken for the holder.
 		mine := map[uint64]bool{}
 		for ino, p := range want {
 			if p == pid {
@@ -257,13 +188,8 @@ func procPrograms(root string, uid uint32, rows []Socket) ([]identity, error) {
 	return ids, nil
 }
 
-// readProcProgram reads <dir>/exe, <dir>/cwd and <dir>/cmdline, at most
-// maxCmdline bytes. Each must be read: an unreadable working directory
-// fails closed. Both links drop the " (deleted)" the kernel appends to a
-// path that no longer exists, the same way: a rebuilt binary, or a project
-// directory removed and checked out again, is the same running process,
-// and reads as the path it was started from. darwin has no such suffix:
-// it reports whatever path the vnode still has, and none fails closed.
+// An unreadable working directory fails closed. The kernel's " (deleted)" suffix is dropped
+// so a rebuilt binary or re-cloned project reads as the path it was started from.
 func readProcProgram(dir string) (identity, error) {
 	exe, err := os.Readlink(filepath.Join(dir, "exe"))
 	if err != nil {
@@ -292,9 +218,6 @@ func readProcProgram(dir string) (identity, error) {
 	return identity{exe: exe, cwd: cwd, args: args}, nil
 }
 
-// darwinPrograms is the darwin resolve: for each of rows' listening
-// sockets, the lowest-PID process of uid that holds it (socketHolders), and
-// the identity of each such holder (once per holder).
 func darwinPrograms(uid uint32, rows []Socket) ([]identity, error) {
 	pids, err := socketHolders(uid, rows)
 	if err != nil {
@@ -311,13 +234,8 @@ func darwinPrograms(uid uint32, rows []Socket) ([]identity, error) {
 	return ids, nil
 }
 
-// ParseProcargs2 parses a kern.procargs2 buffer: argc (int32, native
-// order), the executable's path ended by NUL, NUL padding up to the next
-// pointer-aligned offset (XNU exec_extract_strings pads the path to the
-// pointer size), then argc arguments each ended by NUL. Exactly argc
-// arguments are read, so the environment that follows is never read: the
-// padding is not skipped past its boundary, and an empty argument is not
-// taken for padding. args is the arguments, each with its NUL.
+// XNU pads the path with NULs to pointer alignment. Exactly argc arguments are read, so the
+// environment after them is never read and an empty argument is not taken for padding.
 func ParseProcargs2(b []byte) (exe string, args []byte, err error) {
 	if len(b) < 4 {
 		return "", nil, errors.New("procargs2: short")

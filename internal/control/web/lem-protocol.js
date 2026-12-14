@@ -13,36 +13,12 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * What the connection protocol asks the browser to compute and verify, as a dependency-free
- * ES module. It is the counterpart of the Go package internal/protocol and is
- * tested against the same vector files (protocol/identity-v1-vectors.json,
- * protocol/permit-v1-vectors.json); internal/protocol's TestGoAndJSAgree runs
- * both over every vector and compares the results.
- *
- *  - parseSdpFingerprint: the SDP fingerprint grammar, for fp_B (throwaway offer and
- *    the real answer) and fp_H (the host's offer).
- *  - verifyOffer: the browser's checks on the offer: fp_H by the grammar,
- *    then HP verified with WebCrypto Ed25519 over M_host rebuilt from the
- *    page's own values. There is no JavaScript Ed25519 fallback.
- *  - permitHash, encodeHostProof, x5tS256, humanFingerprint, strict
- *    base64url: the encodings those steps and the approval page need.
- *
- * Ed25519 verification is strict in the same way as Go's: before WebCrypto
- * sees them, the public key and R must be canonical and not of small order,
- * and S must be below the group order. Engines differ on these edge cases,
- * and the pre-checks make the answers agree on them. One difference they do
- * not remove: for a key or R of mixed order (a prime-order point plus a
- * torsion component), an engine that verifies cofactored could accept a
- * signature that Go (cofactorless) rejects. Only the key's holder can make
- * such a signature, so it gives a forger nothing.
- *
- * WebCrypto features used: crypto.subtle.digest('SHA-256'), and
- * importKey('raw', ..., {name: 'Ed25519'}) with verify. Ed25519 in WebCrypto
- * is recent in browsers and its availability was not confirmed here.
- */
+// Must agree with Go's internal/protocol on every shared vector (TestGoAndJSAgree). The Ed25519
+// pre-checks
+// make engines agree with Go on edge cases; a cofactored engine could still accept a mixed-order
+// signature
+// Go rejects, but only the key's holder can make one.
 
-/** Thrown for every input this module refuses. */
 export class ProtocolError extends Error {
     constructor(message) {
         super(message);
@@ -53,9 +29,6 @@ export class ProtocolError extends Error {
 const fail = (what) => { throw new ProtocolError(what); };
 
 export const DOMAIN_CONNECT_HOST = 'lem-connect-host-v1';
-
-// ---------------------------------------------------------------------------
-// Primitives
 
 function isStr16(s) {
     if (typeof s !== 'string' || s.length < 1 || s.length > 255) return false;
@@ -76,7 +49,6 @@ function asciiBytes(s) {
     return out;
 }
 
-/** D(s) = ASCII(s) || 0x00 */
 export function encodeDomain(tag) {
     const b = asciiBytes(tag);
     const out = new Uint8Array(b.length + 1);
@@ -84,7 +56,6 @@ export function encodeDomain(tag) {
     return out;
 }
 
-/** str16(s) = u16be(len) || ASCII(s), s matching ^[\x21-\x7e]{1,255}$ */
 export function encodeStr16(s) {
     if (!isStr16(s)) fail('str16: must match ^[\\x21-\\x7e]{1,255}$');
     const out = new Uint8Array(2 + s.length);
@@ -94,17 +65,12 @@ export function encodeStr16(s) {
     return out;
 }
 
-// LDH labels of at most 63 characters; no IPv6 literals (as in Go).
+// No IPv6 literals, as in Go.
 const ORIGIN_RE = new RegExp(
     '^https://' +
     '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*' +
     '(?::([1-9][0-9]{0,4}))?$');
 
-/**
- * The control-plane origin as signed messages carry it: the ASCII https
- * origin serialization, lower case, no trailing slash, no default port.
- * Throws ProtocolError otherwise.
- */
 export function validateOrigin(s) {
     const m = isStr16(s) ? ORIGIN_RE.exec(s) : null;
     if (m === null) fail('cp_origin: not a serialized https origin');
@@ -117,11 +83,6 @@ export function validateOrigin(s) {
 const B64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
 const B64_INDEX = new Map([...B64_ALPHABET].map((c, i) => [c, i]));
 
-/**
- * Strict base64url without padding: refuses '=', any character outside the
- * URL alphabet (CR and LF included), an impossible length and non-zero
- * trailing bits.
- */
 export function decodeBase64Url(s) {
     if (typeof s !== 'string' || s.length % 4 === 1) fail('not strict unpadded base64url');
     const out = new Uint8Array(Math.floor(s.length * 6 / 8));
@@ -163,15 +124,11 @@ function decodeBase64UrlN(s, n) {
     return b;
 }
 
-// ---------------------------------------------------------------------------
-// SDP fingerprint grammar
-
 const FP_PREFIX = 'a=fingerprint:';
 const FP_HASH = 'sha-256';
 const FP_HEX_LEN = 32 * 3 - 1;
 
-// ASCII-only lower-casing. String.prototype.toLowerCase folds Unicode
-// (U+212A KELVIN SIGN becomes 'k'); the grammar folds A-Z only, as Go does.
+// Not toLowerCase, which folds Unicode (U+212A KELVIN SIGN becomes 'k'); Go folds A-Z only.
 function asciiLower(s) {
     return s.replace(/[A-Z]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 32));
 }
@@ -203,9 +160,7 @@ function parseFingerprintValue(s) {
 
 const FP_LIKE = 'a=fingerprint';
 
-// Rule 2: with every code unit outside 0x21-0x7e dropped and A-Z folded,
-// does the line start with "a=fingerprint"? Go drops bytes instead; in both
-// only ASCII survives, so the two agree.
+// Go drops bytes where this drops code units; in both only ASCII survives, so the two agree.
 function fingerprintLike(line) {
     let n = 0;
     for (let i = 0; i < line.length && n < FP_LIKE.length; i++) {
@@ -218,14 +173,6 @@ function fingerprintLike(line) {
     return n === FP_LIKE.length;
 }
 
-/**
- * Applies the fingerprint grammar to a whole SDP and returns the 32-byte sha-256
- * fingerprint. Throws ProtocolError if any line holds a CR other than its
- * last character, or any fingerprint-like line (" a=fingerprint:",
- * "a =fingerprint:", "A=FINGERPRINT :" and the like) is not exactly
- * "a=fingerprint:sha-256 HH(:HH){31}", or there is none, or they carry
- * different values.
- */
 export function parseSdpFingerprint(sdp) {
     if (typeof sdp !== 'string') fail('SDP fingerprint rejected');
     let found = null;
@@ -251,14 +198,10 @@ export function bytesEqual(a, b) {
     return d === 0;
 }
 
-/** The permit's cnf.x5t#S256 for a certificate fingerprint. */
 export function x5tS256(fp) {
     if (!(fp instanceof Uint8Array) || fp.length !== 32) fail('fingerprint must be 32 bytes');
     return encodeBase64Url(fp);
 }
-
-// ---------------------------------------------------------------------------
-// M_host
 
 function u32be(n) {
     if (!Number.isInteger(n) || n < 1 || n > 0xffffffff) fail('key_version: an integer from 1 to 2^32-1');
@@ -298,22 +241,15 @@ export function encodeHostProof({ cpOrigin, cid, machineId, keyVersion, permitHa
     ]);
 }
 
-/** permit_hash = SHA-256(ASCII compact JWS exactly as received). */
+// SHA-256 of the compact JWS exactly as received.
 export async function permitHash(permit) {
     if (typeof permit !== 'string') fail('permit must be a string');
     return new Uint8Array(await crypto.subtle.digest('SHA-256', asciiBytes(permit)));
 }
 
-// Three non-empty segments of base64url characters: anything else is not a
-// permit the host could have accepted.
 const COMPACT_RE = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
 
-// ---------------------------------------------------------------------------
-// Strict Ed25519
-
-// The y-coordinates (sign bit cleared) of the eight points of small order.
-// internal/protocol's vectors list them as ed25519.small_order_y_hex, derived
-// from the curve, and the tests check this copy against that list.
+// The tests check this copy against the vectors' ed25519.small_order_y_hex.
 export const SMALL_ORDER_Y_HEX = Object.freeze([
     '0000000000000000000000000000000000000000000000000000000000000000',
     '0100000000000000000000000000000000000000000000000000000000000000',
@@ -323,7 +259,6 @@ export const SMALL_ORDER_Y_HEX = Object.freeze([
 ]);
 const SMALL_ORDER_Y = SMALL_ORDER_Y_HEX.map(hexToBytes);
 
-// p = 2^255 - 19 and the group order L, little-endian.
 const FIELD_P = hexToBytes('edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f');
 const GROUP_L = hexToBytes('edd3f55c1a631258d69cf7a2def9de1400000000000000000000000000000010');
 
@@ -333,7 +268,6 @@ function hexToBytes(h) {
     return out;
 }
 
-// a < b for 32-byte little-endian integers.
 function lessThanLE(a, b) {
     for (let i = 31; i >= 0; i--) {
         if (a[i] !== b[i]) return a[i] < b[i];
@@ -341,7 +275,6 @@ function lessThanLE(a, b) {
     return false;
 }
 
-// Field arithmetic mod p, only to decide whether y is on the curve.
 const P_BIG = (1n << 255n) - 19n;
 const modP = (a) => ((a % P_BIG) + P_BIG) % P_BIG;
 function powP(b, e) {
@@ -354,11 +287,8 @@ function powP(b, e) {
     }
     return r;
 }
-// d = -121665 / 121666 mod p (RFC 8032 §5.1).
 const CURVE_D = modP(-121665n * powP(121666n, P_BIG - 2n));
 
-// The curve -x^2 + y^2 = 1 + d x^2 y^2 has a point with this y iff
-// x^2 = (y^2 - 1) / (d y^2 + 1) is a square mod p (0 included).
 function yOnCurve(y) {
     let n = 0n;
     for (let i = 31; i >= 0; i--) n = (n << 8n) | BigInt(y[i]);
@@ -367,13 +297,8 @@ function yOnCurve(y) {
     return x2 === 0n || powP(x2, (P_BIG - 1n) / 2n) === 1n;
 }
 
-/**
- * True when b canonically encodes a curve point (y < p and on the curve)
- * that is not of small order: the same decision as Go's strictPoint. The
- * points with x = 0 are both of small order, so the sign bit never needs
- * checking separately. (Admitting a key additionally needs prime order;
- * that is done where keys are admitted, in Go.)
- */
+// The same decision as Go's strictPoint. Both points with x = 0 are of small order, so the sign bit
+// needs no separate check.
 export function isStrictPoint(b) {
     if (!(b instanceof Uint8Array) || b.length !== 32) return false;
     const y = Uint8Array.from(b);
@@ -383,10 +308,6 @@ export function isStrictPoint(b) {
     return yOnCurve(y);
 }
 
-/**
- * Strict Ed25519 verification: the pre-checks above on A and R, S < L,
- * then WebCrypto. Resolves to a boolean; never throws for bad input.
- */
 export async function verifyEd25519(pub, msg, sig) {
     if (!(sig instanceof Uint8Array) || sig.length !== 64 || !(msg instanceof Uint8Array)) return false;
     if (!isStrictPoint(pub) || !isStrictPoint(sig.subarray(0, 32))) return false;
@@ -395,24 +316,14 @@ export async function verifyEd25519(pub, msg, sig) {
         const key = await crypto.subtle.importKey('raw', pub, { name: 'Ed25519' }, false, ['verify']);
         return await crypto.subtle.verify({ name: 'Ed25519' }, key, sig, msg);
     } catch (e) {
-        // A key WebCrypto cannot decode (y off the curve) is a failed check.
-        // Anything else, such as Ed25519 being unsupported, is not swallowed.
+        // Only a key WebCrypto cannot decode is a failed check; anything else (Ed25519 unsupported)
+        // is not swallowed.
         if (e instanceof DOMException && e.name === 'DataError') return false;
         throw e;
     }
 }
 
-// ---------------------------------------------------------------------------
-// The browser, on the offer
-
-/**
- * Steps 2-3 of the browser's offer check. All inputs are the page's own
- * values from its POST /v1/connections request and response, except
- * offerSdp and proof, which came through signaling. hostKey and proof are
- * base64url. Resolves to fp_H (32 bytes); only then may the frame call
- * setRemoteDescription. Rejects with ProtocolError('host identity check
- * failed') on any failure.
- */
+// Only once this resolves may the frame call setRemoteDescription.
 export async function verifyOffer({ cpOrigin, cid, machineId, keyVersion, permit, hostKey, proof, offerSdp }) {
     const refuse = () => { throw new ProtocolError('host identity check failed'); };
     let fpH, msg, pub, sig;
@@ -434,15 +345,8 @@ export async function verifyOffer({ cpOrigin, cid, machineId, keyVersion, permit
     return fpH;
 }
 
-// ---------------------------------------------------------------------------
-// Human key fingerprint
-
 const B32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 
-/**
- * The first 20 characters of the unpadded upper-case base32 of
- * SHA-256(raw public key), as XXXX-XXXX-XXXX-XXXX-XXXX.
- */
 export async function humanFingerprint(pub) {
     if (!(pub instanceof Uint8Array) || pub.length !== 32) fail('public key must be 32 bytes');
     const h = new Uint8Array(await crypto.subtle.digest('SHA-256', pub));

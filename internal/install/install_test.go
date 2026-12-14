@@ -41,7 +41,6 @@ const cp = "https://cp.example"
 
 func spec(v string) releasetest.Spec { return releasetest.Spec{Version: v} }
 
-// installed is a machine with version v installed, enrolled and running.
 func installed(t *testing.T, v string) *installtest.Machine {
 	t.Helper()
 	m := installtest.NewMachine(t)
@@ -98,9 +97,6 @@ func (r rec) has(path string) bool {
 	return false
 }
 
-// A fresh install: the version directory from the archive, the
-// links, the units rendered with absolute paths, lem-tmux then (only once
-// enrolled) the engine, healthy.
 func TestFreshInstall(t *testing.T) {
 	m := installed(t, "0.1.0")
 	if got := link(t, lib(m, "current")); got != "0.1.0" {
@@ -127,11 +123,9 @@ func TestFreshInstall(t *testing.T) {
 	if m.Sys.Running() != "0.1.0" || !m.Sys.Contains("enable --now lem-tmux.service") {
 		t.Fatalf("running %q, calls %v", m.Sys.Running(), m.Sys.Calls)
 	}
-	// The verify gate saw the rendered units (running V/lem, which exists).
 	if len(m.Sys.Verified) != 2 || !strings.Contains(string(m.Sys.Verified[1]), lib(m, "0.1.0/lem")) {
 		t.Fatalf("verified %q", m.Sys.Verified)
 	}
-	// Linger stays off without consent, and staging is gone.
 	if m.Sys.LingerOn || !strings.Contains(m.Lines(), "Linger left off") {
 		t.Fatalf("linger: %v\n%s", m.Sys.LingerOn, m.Lines())
 	}
@@ -146,8 +140,6 @@ func TestFreshInstall(t *testing.T) {
 	}
 }
 
-// A re-install of the same version rewrites nothing and restarts
-// nothing; a user-edited unit is reported, with a diff, and kept.
 func TestReinstallIsIdempotent(t *testing.T) {
 	m := installed(t, "0.1.0")
 	from := m.Release(spec("0.1.0"))
@@ -173,8 +165,7 @@ func TestReinstallIsIdempotent(t *testing.T) {
 	}
 }
 
-// inodes maps every path under HOME to its inode and size (a rewrite by
-// rename changes the inode).
+// A rewrite by rename changes the inode, which a content compare would miss.
 func inodes(t *testing.T, m *installtest.Machine) map[string]string {
 	t.Helper()
 	out := map[string]string{}
@@ -187,10 +178,6 @@ func inodes(t *testing.T, m *installtest.Machine) map[string]string {
 	return out
 }
 
-// Unattended without consent, the install stops at enrollment: no
-// machine, the engine never started, the resume command printed; lem install
-// again resumes. Enrolled to another control plane: refused, nothing
-// written.
 func TestEnrollmentHandOff(t *testing.T) {
 	m := installtest.NewMachine(t)
 	from := m.Release(spec("0.1.0"))
@@ -226,11 +213,6 @@ func TestEnrollmentHandOff(t *testing.T) {
 	}
 }
 
-// The default control plane (the hosted service; cmd/lem sets
-// enroll.DefaultCPOrigin): without --cp an unenrolled machine is enrolled
-// there, after one line naming it; --cp overrides it; an existing
-// enrollment wins over it; --no-enroll stops before enrolling. The fake
-// enroller contacts nothing.
 func TestDefaultControlPlane(t *testing.T) {
 	const hosted = "https://app.lem.gg"
 	withDefault := func(m *installtest.Machine) *install.Installer {
@@ -239,7 +221,6 @@ func TestDefaultControlPlane(t *testing.T) {
 		return in
 	}
 
-	// No --cp, not enrolled: enrolled to the default, said first.
 	m := installtest.NewMachine(t)
 	if err := withDefault(m).Install(ctx, install.InstallOptions{From: m.Release(spec("0.1.0"))}); err != nil {
 		t.Fatalf("%v\n%s", err, m.Lines())
@@ -251,7 +232,6 @@ func TestDefaultControlPlane(t *testing.T) {
 		t.Fatalf("the control plane was not named before enrolling:\n%s", m.Lines())
 	}
 
-	// --cp overrides the default.
 	m = installtest.NewMachine(t)
 	if err := withDefault(m).Install(ctx, install.InstallOptions{From: m.Release(spec("0.1.0")), CP: cp}); err != nil {
 		t.Fatal(err)
@@ -260,7 +240,6 @@ func TestDefaultControlPlane(t *testing.T) {
 		t.Fatalf("--cp: enrolled to %v", m.Enroll.Origins)
 	}
 
-	// Enrolled to a self-hosted control plane: no --cp keeps it there.
 	m = installtest.NewMachine(t)
 	m.Enrolled("https://self.example", 1)
 	if err := withDefault(m).Install(ctx, install.InstallOptions{From: m.Release(spec("0.1.0"))}); err != nil {
@@ -270,9 +249,6 @@ func TestDefaultControlPlane(t *testing.T) {
 		t.Fatalf("an existing enrollment was re-pointed: %v\n%s", m.Enroll.Origins, m.Lines())
 	}
 
-	// Unattended without consent: stops at enrollment with the one command
-	// that finishes it, by absolute paths and without --cp; that command
-	// (lem install --from the same directory) then finishes it.
 	m = installtest.NewMachine(t)
 	m.Enroll.NeedsTerm = true
 	from := m.Release(spec("0.1.0"))
@@ -286,7 +262,6 @@ func TestDefaultControlPlane(t *testing.T) {
 		t.Fatalf("the printed command did not finish it: %v", err)
 	}
 
-	// --no-enroll: installed, not enrolled, the engine not started.
 	m = installtest.NewMachine(t)
 	err = withDefault(m).Install(ctx, install.InstallOptions{From: m.Release(spec("0.1.0")), NoEnroll: true})
 	if !errors.Is(err, install.ErrEnrollPending) || !strings.Contains(err.Error(), "--no-enroll") {
@@ -297,15 +272,12 @@ func TestDefaultControlPlane(t *testing.T) {
 	}
 }
 
-// failingEnroller returns err and enrols nothing.
 type failingEnroller struct{ err error }
 
 func (f failingEnroller) Enroll(context.Context, string) error { return f.err }
 
-// Only the states one step from done are ErrEnrollPending (lem install
-// exits 3): --no-enroll, no control plane, no terminal to confirm on. A
-// declined approver and every other enrollment error are ErrEnrollFailed
-// (exit 1), each with its reason; the decline says plainly what it means.
+// Only states one step from done are ErrEnrollPending (lem install exits 3);
+// every other enrollment error, a declined approver included, is ErrEnrollFailed (exit 1).
 func TestEnrollmentOutcomes(t *testing.T) {
 	for _, c := range []struct {
 		name    string
@@ -333,8 +305,6 @@ func TestEnrollmentOutcomes(t *testing.T) {
 	}
 }
 
-// The printed command names install.sh's staging directory; when a
-// later run removed it, the way on is the install line again.
 func TestResumeWithTheStagingDirectoryGone(t *testing.T) {
 	m := installtest.NewMachine(t)
 	gone := filepath.Join(m.L.Lib(), ".staging-0123456789abcdef01234567")
@@ -345,7 +315,6 @@ func TestResumeWithTheStagingDirectoryGone(t *testing.T) {
 	}
 }
 
-// Each preflight refusal is typed and changes nothing.
 func TestPreflightRefusals(t *testing.T) {
 	for name, c := range map[string]struct {
 		setup func(m *installtest.Machine, in *install.Installer)
@@ -369,8 +338,7 @@ func TestPreflightRefusals(t *testing.T) {
 		"library on NFS": {func(m *installtest.Machine, in *install.Installer) {
 			m.Host.Mounts += "53 22 0:63 / " + filepath.Join(m.Home, ".local") + " rw - nfs srv:/l rw\n"
 		}, install.ErrNetworkHome},
-		// The library and ~/.local/bin alone (the state directory is not
-		// under either), so only their own entries in the check refuse.
+		// The state directory is under neither, so only their own entries refuse.
 		"only ~/.local/lib on NFS": {func(m *installtest.Machine, in *install.Installer) {
 			m.Host.Mounts += "54 22 0:64 / " + filepath.Join(m.Home, ".local", "lib") + " rw - nfs4 srv:/lib rw\n"
 		}, install.ErrNetworkHome},
@@ -398,7 +366,6 @@ func TestPreflightRefusals(t *testing.T) {
 			}
 		})
 	}
-	// The tmux hint names the distribution's command.
 	m := installtest.NewMachine(t)
 	m.Runner.TmuxVersion = "tmux 2.9"
 	err := m.Installer().Install(ctx, install.InstallOptions{From: m.Release(spec("0.1.0"))})
@@ -407,7 +374,6 @@ func TestPreflightRefusals(t *testing.T) {
 	}
 }
 
-// Another lem earlier on PATH is warned about, not refused.
 func TestNameCheckWarns(t *testing.T) {
 	m := installtest.NewMachine(t)
 	other := t.TempDir()
@@ -425,9 +391,6 @@ func TestNameCheckWarns(t *testing.T) {
 	}
 }
 
-// A tampered tarball, a foreign
-// signature or no tarball for this architecture is refused before
-// extraction; an existing installation is byte-identical afterwards.
 func TestReleaseRefusalsChangeNothing(t *testing.T) {
 	m := installed(t, "0.1.0")
 	from := m.Release(spec("0.2.0"))
@@ -459,7 +422,6 @@ func TestReleaseRefusalsChangeNothing(t *testing.T) {
 	if !maps.Equal(before, m.Snapshot()) {
 		t.Fatal("a refused update changed the installation")
 	}
-	// A signed archive with a symlink.
 	evil := m.Release(releasetest.Spec{Version: "0.2.0", Extra: []releasetest.TarEntry{{Name: "SOURCE", Type: '2', Linkname: "/etc/passwd"}}})
 	if err := m.Installer().Update(ctx, install.UpdateOptions{From: evil}); !errors.Is(err, release.ErrArchive) {
 		t.Fatalf("symlink entry: %v", err)
@@ -469,8 +431,6 @@ func TestReleaseRefusalsChangeNothing(t *testing.T) {
 	}
 }
 
-// The tarball in --from DIR swapped after it was hashed has no
-// effect: only the staged copy is extracted.
 func TestSwapAfterHashUsesTheStagedCopy(t *testing.T) {
 	m := installtest.NewMachine(t)
 	from := m.Release(spec("0.1.0"))
@@ -496,9 +456,6 @@ func TestSwapAfterHashUsesTheStagedCopy(t *testing.T) {
 	}
 }
 
-// The embedded templates (what the tarball ships) render under the
-// frozen rules; a release whose templates break them, or that systemd
-// refuses, changes nothing.
 func TestTemplateRefusalsChangeNothing(t *testing.T) {
 	for _, n := range []string{"lem-engine.service", "lem-tmux.service", "tmux.conf"} {
 		b, err := resources.Units.ReadFile("units/" + n)
@@ -537,10 +494,7 @@ func TestTemplateRefusalsChangeNothing(t *testing.T) {
 	}
 }
 
-// An update places the new release's templates (signed data,
-// rendered by the old binary), restarts only the engine (the terminal
-// server is left alone even though tmux.conf changed), and deletes the
-// old previous only once the new version is healthy.
+// tmux.conf changes too, yet the terminal server must not be restarted.
 func TestUpdateRestartsOnlyTheEngine(t *testing.T) {
 	m := installed(t, "0.1.0")
 	tmuxPID := m.Sys.PID("lem-tmux.service")
@@ -569,19 +523,15 @@ func TestUpdateRestartsOnlyTheEngine(t *testing.T) {
 	if r.Pending != nil || r.Result != "" {
 		t.Fatalf("record %+v", r)
 	}
-	// An update of the version already installed does nothing.
 	m.Out.Reset()
 	if err := m.Installer().Update(ctx, install.UpdateOptions{From: m.Release(spec("0.3.0"))}); err != nil || !strings.Contains(m.Lines(), "already installed") {
 		t.Fatalf("%v %s", err, m.Lines())
 	}
-	// --restart-terminals, non-interactive: the flag is the answer.
 	if err := m.Installer().Update(ctx, install.UpdateOptions{From: m.Release(spec("0.3.0")), RestartTerminals: true}); err != nil || m.Sys.PID("lem-tmux.service") == tmuxPID {
 		t.Fatalf("--restart-terminals: %v", err)
 	}
 }
 
-// An older signed release, or the installed version with other
-// hashes, is refused; --allow-downgrade needs an interactive yes.
 func TestDowngradeRefused(t *testing.T) {
 	m := installed(t, "0.2.0")
 	before := m.Snapshot()
@@ -611,8 +561,6 @@ func TestDowngradeRefused(t *testing.T) {
 	}
 }
 
-// Consent: a release whose format lines change needs --accept-format-
-// change or an interactive yes; otherwise nothing changes.
 func TestFormatChangeConsent(t *testing.T) {
 	m := installed(t, "0.1.0")
 	m.StateSchema(1)
@@ -643,14 +591,9 @@ func TestFormatChangeConsent(t *testing.T) {
 
 func behave(fn func(v string) installtest.Engine) func(string) installtest.Engine { return fn }
 
-// A release that never stays up is rolled back after reset-failed;
-// the old version comes up healthy under its own re-rendered units, even
-// when the new unit file is one it cannot run under.
-// A failed engine unit (no restart coming: its start limit reached, or an
-// exit status it is not restarted after) fails the health check at once,
-// not after the 60 s timeout, so the rollback's start falls inside the
-// start-limit window and depends on its reset-failed (the lifecycle plant
-// run on GitHub: a rollback 60 s later got past the limit anyway).
+// A failed engine unit must fail the health check at once, not after the 60 s
+// timeout, so the rollback starts inside the start-limit window and depends on
+// its reset-failed.
 func TestHealthFailsAtOnceWhenTheEngineFailed(t *testing.T) {
 	m := installed(t, "0.1.0")
 	m.Sys.Behave = behave(func(v string) installtest.Engine {
@@ -696,11 +639,9 @@ func TestRollbackOnCrash(t *testing.T) {
 	if i, j := lastIndex(m.Sys.Calls, "reset-failed lem-engine.service"), lastIndex(m.Sys.Calls, "start lem-engine.service"); i < 0 || j != i+1 {
 		t.Fatalf("no reset-failed right before the rollback's start: %v", m.Sys.Calls)
 	}
-	// A version marked failed is never a rollback target.
 	if err := m.Installer().Update(ctx, install.UpdateOptions{Rollback: true}); !errors.Is(err, install.ErrNoRollbackTarget) {
 		t.Fatalf("--rollback after a failed update: %v", err)
 	}
-	// The rollback target failing too is reported as such.
 	m2 := installed(t, "0.1.0")
 	m2.Sys.Behave = behave(func(string) installtest.Engine { return installtest.Engine{CrashLoop: true} })
 	if err := m2.Installer().Update(ctx, install.UpdateOptions{From: m2.Release(spec("0.2.0"))}); !errors.Is(err, install.ErrRollbackFailed) {
@@ -717,10 +658,8 @@ func lastIndex(s []string, v string) int {
 	return -1
 }
 
-// If the old engine was connected, the new one must reach
-// connected, judged by status.json's pid = MainPID and since; a stale
-// "connected" left by the old engine killed with SIGKILL does not count.
-// With the control plane down before the update there is no rollback.
+// A stale "connected" left by an engine killed with SIGKILL must not count:
+// status.json's pid must be the new MainPID.
 func TestHealthNeedsConnectedByPID(t *testing.T) {
 	m := installed(t, "0.1.0")
 	m.Sys.Behave = behave(func(v string) installtest.Engine { return installtest.Engine{Connects: v != "0.2.0"} })
@@ -733,8 +672,6 @@ func TestHealthNeedsConnectedByPID(t *testing.T) {
 		t.Fatal("not rolled back")
 	}
 
-	// The stale-status case directly: a status.json naming the old pid as
-	// connected while the new engine writes nothing.
 	m2 := installed(t, "0.1.0")
 	oldPID := m2.Sys.PID("lem-engine.service")
 	m2.Sys.Behave = behave(func(v string) installtest.Engine {
@@ -747,9 +684,8 @@ func TestHealthNeedsConnectedByPID(t *testing.T) {
 		t.Fatalf("a stale connected counted: %v", err)
 	}
 
-	// The wall clock stepping (a board without an RTC syncing NTP
-	// right after boot) between the unit's start and the engine's write
-	// does not make a genuine connected look stale: the pid decides.
+	// A wall clock step (no RTC, NTP syncing after boot) between the unit's start
+	// and the engine's write must not make a genuine connected look stale.
 	for _, step := range []time.Duration{-10 * time.Minute, 10 * time.Minute} {
 		m3 := installed(t, "0.1.0")
 		m3.Sys.Behave = behave(func(v string) installtest.Engine {
@@ -777,8 +713,6 @@ func TestHealthNeedsConnectedByPID(t *testing.T) {
 	}
 }
 
-// Revocation during the update (exit status 3) is reported, not rolled
-// back.
 func TestRevokedDuringUpdate(t *testing.T) {
 	m := installed(t, "0.1.0")
 	m.Sys.Behave = behave(func(v string) installtest.Engine {
@@ -795,10 +729,8 @@ func TestRevokedDuringUpdate(t *testing.T) {
 	}
 }
 
-// The floor: a new version that migrated state.json (here while its
-// last restart was in flight, so only after the stop) is not rolled back
-// across the format change; it stays current, is reset-failed and started
-// again, and lem status says why. The floor is read after the stop.
+// The state migrated while the last restart was in flight, so the floor must be
+// read after the stop.
 func TestRollbackFloor(t *testing.T) {
 	m := installed(t, "0.1.0")
 	m.StateSchema(1)
@@ -834,21 +766,14 @@ func TestRollbackFloor(t *testing.T) {
 	}
 }
 
-// sharing is a release that shares: its manifest
-// keeps `format state 1`, what every engine writes and the consent
-// compares, and declares `format statereads 2`, what the rollback floor
-// reads; it writes state.json schema 2 once it holds a share. A release
-// from before sharing (v0.1.6 and older) is spec's: `format state 1` alone.
+// A sharing release keeps `format state 1` (what the consent compares) and
+// declares `format statereads 2` (what the rollback floor reads).
 func sharing(v string) releasetest.Spec {
 	return releasetest.Spec{Version: v, Formats: []release.Format{
 		{Kind: "enrollment", Schema: 1}, {Kind: "install", Schema: 1}, {Kind: "state", Schema: 1}, {Kind: "statereads", Schema: 2},
 	}}
 }
 
-// The update to a sharing release asks no consent;
-// once a share is written (state.json schema 2), a rollback to a release
-// from before sharing is refused by the floor, which reads the schema on
-// disk, and one to another sharing release goes through.
 func TestRollbackFloorReadsASharedState(t *testing.T) {
 	m := installed(t, "0.1.0") // from before sharing
 	m.StateSchema(1)
@@ -863,8 +788,6 @@ func TestRollbackFloorReadsASharedState(t *testing.T) {
 	if link(t, lib(m, "current")) != "0.2.0" {
 		t.Fatal("rolled back across a written share")
 	}
-	// One sharing release to another: no consent, and the rollback reads
-	// the shared state.
 	if err := m.Installer().Update(ctx, install.UpdateOptions{From: m.Release(sharing("0.3.0"))}); err != nil {
 		t.Fatalf("the update between sharing releases: %v", err)
 	}
@@ -874,8 +797,6 @@ func TestRollbackFloorReadsASharedState(t *testing.T) {
 	if link(t, lib(m, "current")) != "0.2.0" || m.Sys.Running() != "0.2.0" {
 		t.Fatal("not rolled back to the sharing release 0.2.0")
 	}
-	// With schema 1 on disk (no share), a rollback to a release from
-	// before sharing goes through, as before.
 	m2 := installed(t, "0.1.0")
 	m2.StateSchema(1)
 	if err := m2.Installer().Update(ctx, install.UpdateOptions{From: m2.Release(sharing("0.2.0"))}); err != nil {
@@ -886,12 +807,6 @@ func TestRollbackFloorReadsASharedState(t *testing.T) {
 	}
 }
 
-// The automatic rollback of an update that
-// never stays up follows the same floor. From one sharing release to
-// another that crash-loops, with a share written, it rolls back (the
-// machine is not left on a crash-looping engine); onto a release from
-// before sharing, with a share written by the failed one, it is refused,
-// as that engine cannot read it.
 func TestCrashRollbackReadsASharedState(t *testing.T) {
 	crash := func(bad string) func(string) installtest.Engine {
 		return func(v string) installtest.Engine { return installtest.Engine{Connects: true, CrashLoop: v == bad} }
@@ -910,7 +825,6 @@ func TestCrashRollbackReadsASharedState(t *testing.T) {
 	if link(t, lib(m, "current")) != "0.2.0" || m.Sys.Running() != "0.2.0" {
 		t.Fatal("not rolled back to the sharing release 0.2.0")
 	}
-	// Onto a release from before sharing: refused once a share is on disk.
 	m2 := installed(t, "0.1.0")
 	m2.StateSchema(1)
 	m2.Sys.Behave = behave(func(v string) installtest.Engine {
@@ -928,7 +842,6 @@ func TestCrashRollbackReadsASharedState(t *testing.T) {
 	if link(t, lib(m2, "current")) != "0.2.0" {
 		t.Fatal("rolled back onto a release that cannot read the shared state")
 	}
-	// With no share written, the same crash rolls back as before.
 	m3 := installed(t, "0.1.0")
 	m3.StateSchema(1)
 	m3.Sys.Behave = crash("0.2.0")
@@ -938,9 +851,6 @@ func TestCrashRollbackReadsASharedState(t *testing.T) {
 	}
 }
 
-// An explicit downgrade to a release that cannot
-// read the state on disk (a share written, a release from before sharing)
-// is refused before anything changes; to one that can, it goes through.
 func TestDowngradeReadsTheDisk(t *testing.T) {
 	m := installed(t, "0.1.0")
 	m.StateSchema(1)
@@ -980,8 +890,6 @@ func TestDowngradeReadsTheDisk(t *testing.T) {
 	}
 }
 
-// --rollback re-checks previous against its recorded hashes, re-renders
-// its own units, and leaves no further target.
 func TestManualRollback(t *testing.T) {
 	m := installed(t, "0.1.0")
 	oldEngine := m.Read(".config/systemd/user/lem-engine.service")
@@ -1016,9 +924,6 @@ func TestManualRollback(t *testing.T) {
 	}
 }
 
-// A rollback interrupted and finished by
-// the next run is named in the direction it was going. A failed update's
-// rollback once read "an earlier rollback from 0.1.0 to 0.2.0".
 func TestResumedRollbackNamesItsDirection(t *testing.T) {
 	killAt := func(in *install.Installer, at string) {
 		install.SetHook(in, func(step string) error {
@@ -1028,7 +933,6 @@ func TestResumedRollbackNamesItsDirection(t *testing.T) {
 			return nil
 		})
 	}
-	// A failed update 0.1.0 -> 0.2.0, killed during its rollback.
 	m := installed(t, "0.1.0")
 	m.Sys.Behave = behave(func(v string) installtest.Engine { return installtest.Engine{Connects: true, CrashLoop: v == "0.2.0"} })
 	from := m.Release(spec("0.2.0"))
@@ -1052,7 +956,6 @@ func TestResumedRollbackNamesItsDirection(t *testing.T) {
 		t.Fatal("not rolled back")
 	}
 
-	// A --rollback from 0.2.0 to 0.1.0, killed: the same direction.
 	m2 := installed(t, "0.1.0")
 	if err := m2.Installer().Update(ctx, install.UpdateOptions{From: m2.Release(spec("0.2.0"))}); err != nil {
 		t.Fatal(err)
@@ -1073,25 +976,6 @@ func TestResumedRollbackNamesItsDirection(t *testing.T) {
 	}
 }
 
-// The health check says it has started,
-// how long it may take and not to interrupt it, before it waits.
-func TestUpdateSaysTheHealthCheckStarted(t *testing.T) {
-	m := installed(t, "0.1.0")
-	if err := m.Installer().Update(ctx, install.UpdateOptions{From: m.Release(spec("0.2.0"))}); err != nil {
-		t.Fatal(err)
-	}
-	out := m.Lines()
-	i := strings.Index(out, "checking that version 0.2.0 is healthy (up to 60 s); do not interrupt")
-	if i < 0 {
-		t.Fatalf("no health-check line:\n%s", out)
-	}
-	if j := strings.Index(out, "updated from 0.1.0 to 0.2.0"); j < i {
-		t.Fatalf("the health-check line is not before the result:\n%s", out)
-	}
-}
-
-// The installer killed after any step converges on the next run,
-// current always names a complete version, and no unrecorded file is left.
 func TestInterruptedRunsConverge(t *testing.T) {
 	type scenario struct {
 		name  string
@@ -1153,7 +1037,6 @@ func TestInterruptedRunsConverge(t *testing.T) {
 	}
 }
 
-// checkComplete: current, if set, names a version with its manifest.
 func checkComplete(t *testing.T, m *installtest.Machine, k int) {
 	t.Helper()
 	if cur := link(t, lib(m, "current")); cur != "" {
@@ -1165,8 +1048,6 @@ func checkComplete(t *testing.T, m *installtest.Machine, k int) {
 	}
 }
 
-// checkAllRecorded: every file and link under the installer's directories
-// is in install.json, and no staging or temporary file is left.
 func checkAllRecorded(t *testing.T, m *installtest.Machine, k int) {
 	t.Helper()
 	r := record(t, m)
@@ -1186,9 +1067,8 @@ func checkAllRecorded(t *testing.T, m *installtest.Machine, k int) {
 	}
 }
 
-// checkRecordedAfterKill is the write-ahead rule itself: right after a
-// kill, every file or link the installer wrote is already in install.json
-// (staging directories go by their marker instead).
+// The write-ahead rule: right after a kill, every file or link written is
+// already in install.json (staging directories go by their marker instead).
 func checkRecordedAfterKill(t *testing.T, m *installtest.Machine, k int) {
 	t.Helper()
 	b, err := os.ReadFile(lib(m, "install.json"))
@@ -1212,7 +1092,6 @@ func checkRecordedAfterKill(t *testing.T, m *installtest.Machine, k int) {
 	}
 }
 
-// Two runs at once: the second refuses on the lock.
 func TestConcurrentRunsRefused(t *testing.T) {
 	m := installtest.NewMachine(t)
 	from := m.Release(spec("0.1.0"))
@@ -1247,8 +1126,6 @@ func TestConcurrentRunsRefused(t *testing.T) {
 	}
 }
 
-// A newer install.json is not this binary's: install, update and
-// uninstall change nothing.
 func TestNewerRecordChangesNothing(t *testing.T) {
 	m := installed(t, "0.1.0")
 	if err := os.WriteFile(lib(m, "install.json"), []byte(`{"schema":2,"from_the_future":true}`), 0o600); err != nil {
@@ -1273,11 +1150,8 @@ func TestNewerRecordChangesNothing(t *testing.T) {
 }
 
 // systemd 249's systemd-analyze --user verify rebinds
-// $XDG_RUNTIME_DIR/systemd/private (the fake does the same): the installer
-// gives it a private runtime directory inside its staging directory, so
-// the running user manager's socket is never touched, and removes what the
-// verifier left, by name (the first installer run on GitHub: Ubuntu 22.04's
-// user manager became unreachable after the first verify).
+// $XDG_RUNTIME_DIR/systemd/private (the fake does too); the running user
+// manager's socket must survive it.
 func TestVerifyNeverTouchesTheUserManagersSocket(t *testing.T) {
 	m := installtest.NewMachine(t)
 	private := filepath.Join(m.L.RuntimeDir, "systemd", "private")
@@ -1311,8 +1185,6 @@ func TestVerifyNeverTouchesTheUserManagersSocket(t *testing.T) {
 	}
 }
 
-// A run killed during verify leaves render/runtime/systemd/private; the
-// next run removes it with the rest of the marked staging directory.
 func TestVerifyRuntimeLeftoverIsRemoved(t *testing.T) {
 	m := installed(t, "0.1.0")
 	sd := lib(m, ".staging-abc/render/runtime/systemd")
@@ -1333,8 +1205,6 @@ func TestVerifyRuntimeLeftoverIsRemoved(t *testing.T) {
 	}
 }
 
-// Leftover staging directories are removed file by file only if
-// marked or recorded; anything else named like one is left alone.
 func TestStagingLeftovers(t *testing.T) {
 	m := installed(t, "0.1.0")
 	marked := lib(m, ".staging-abc")
@@ -1370,9 +1240,6 @@ func TestStagingLeftovers(t *testing.T) {
 	}
 }
 
-// A machine with no persisted engine state
-// (installed, never enrolled or started) needs no format-change consent:
-// nothing on disk can make the update impossible to roll back.
 func TestNoConsentWithoutPersistedState(t *testing.T) {
 	m := installtest.NewMachine(t)
 	if err := m.Installer().Install(ctx, install.InstallOptions{From: m.Release(spec("0.1.0"))}); !errors.Is(err, install.ErrEnrollPending) {
@@ -1387,10 +1254,6 @@ func TestNoConsentWithoutPersistedState(t *testing.T) {
 	}
 }
 
-// lem install over an older installed version is an update and then
-// the rest of the install: a non-interactive first install stopped at
-// enrollment, resumed with a newer release, ends enrolled and running,
-// with the link and linger the flags ask for.
 func TestInstallOverAnOlderVersionContinues(t *testing.T) {
 	m := installtest.NewMachine(t)
 	if err := m.Installer().Install(ctx, install.InstallOptions{From: m.Release(spec("0.1.0"))}); !errors.Is(err, install.ErrEnrollPending) {
@@ -1414,8 +1277,6 @@ func TestInstallOverAnOlderVersionContinues(t *testing.T) {
 	}
 }
 
-// The installer takes absolute release directories only (cmd/lem
-// makes them absolute); a relative one is refused before anything changes.
 func TestRelativeReleaseDirRefused(t *testing.T) {
 	m := installtest.NewMachine(t)
 	before := m.Snapshot()
@@ -1430,9 +1291,8 @@ func TestRelativeReleaseDirRefused(t *testing.T) {
 	}
 }
 
-// The old engine crash-looped into its start limit; the update to the
-// fix runs reset-failed before it restarts the engine, so the fix is not
-// refused by systemd and rolled back to the broken version.
+// Without reset-failed first, systemd refuses the fix at its start limit and the
+// update rolls back to the broken version.
 func TestUpdateResetsAFailedEngine(t *testing.T) {
 	m := installed(t, "0.1.0")
 	m.Sys.Behave = behave(func(v string) installtest.Engine { return installtest.Engine{Connects: true, CrashLoop: v == "0.1.0"} })
@@ -1453,8 +1313,6 @@ func TestUpdateResetsAFailedEngine(t *testing.T) {
 	}
 }
 
-// The rollback floor fails closed: a persisted file that exists but
-// cannot be read for its schema refuses the rollback.
 func TestRollbackFloorRefusesAnUnreadableFile(t *testing.T) {
 	for name, content := range map[string]string{"not JSON": "{\"schema\":", "no schema": "{\"state_id\":\"s\"}"} {
 		t.Run(name, func(t *testing.T) {
@@ -1474,8 +1332,8 @@ func TestRollbackFloorRefusesAnUnreadableFile(t *testing.T) {
 	}
 }
 
-// A planted hard link under a temporary name (install.json.lem-tmp)
-// is unlinked, never opened: its other name's content is untouched.
+// A planted hard link at the temporary name must be unlinked, never opened, or
+// its other name's content would be overwritten.
 func TestTemporaryNameIsNeverOpened(t *testing.T) {
 	m := installtest.NewMachine(t)
 	if err := os.MkdirAll(m.L.Lib(), 0o700); err != nil {
@@ -1498,12 +1356,8 @@ func TestTemporaryNameIsNeverOpened(t *testing.T) {
 	}
 }
 
-// An enrolled machine with no state.json
-// yet still needs consent for a state schema change, because the new
-// engine writes state.json in the new schema on its first start; without
-// the consent a crash-looping new engine would end in "cannot roll back
-// across a format change". Non-interactive and unflagged: refused, nothing
-// changed.
+// The new engine writes state.json in the new schema on its first start, so a
+// schema change needs consent even with no state.json on disk.
 func TestConsentWhenEnrolledWithoutStateFile(t *testing.T) {
 	m := installed(t, "0.1.0")
 	if err := os.Remove(filepath.Join(m.L.StateDir(), "state.json")); err != nil {

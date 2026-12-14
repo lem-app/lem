@@ -27,8 +27,8 @@ import (
 	"github.com/lem-app/lem/internal/engine/streamtype"
 )
 
-// stuckHandler stands in for a stream that dialled its upstream and never
-// finishes: OnSYN holds its stream's goroutine until the stream is reset.
+// OnSYN holds its stream's goroutine until the stream is reset, as a stream
+// whose upstream never finishes.
 type stuckHandler struct {
 	mu       sync.Mutex
 	released map[uint32]chan struct{}
@@ -68,8 +68,6 @@ func (h *stuckHandler) OnReset(s streamtype.Stream, _, _ string) {
 	}
 }
 
-// limitedSession is a session as New builds it (its own budget), with
-// Admit handing every SYN to h, counting admissions.
 func limitedSession(t *testing.T, h streamtype.StreamHandler, engine *Budget, admitted *atomic.Int64) (*Session, func() []protocol.StreamReset) {
 	t.Helper()
 	s, sent := newAdmitSession(t, func([]byte) (streamtype.StreamHandler, *Refusal) {
@@ -94,10 +92,6 @@ func syn(s *Session, id uint32) {
 	s.HandleMessage(protocol.BuildFrame(id, protocol.FlagSYN, []byte(`{"type":"http","resource":"app_x","method":"POST","pathname":"/echo"}`)))
 }
 
-// One connection opens
-// 600 streams that never finish. Only MaxStreams are admitted (and so dial
-// an upstream); the rest are reset "busy" before admission, and the
-// goroutines stay bounded. A finished stream gives its slot back.
 func TestSixHundredStuckStreamsAreCapped(t *testing.T) {
 	h := newStuck()
 	var admitted atomic.Int64
@@ -118,7 +112,6 @@ func TestSixHundredStuckStreamsAreCapped(t *testing.T) {
 	if g := runtime.NumGoroutine() - before; g > MaxStreams+40 {
 		t.Fatalf("%d goroutines for 600 stuck streams", g)
 	}
-	// A reset from the peer ends stream 1: its slot is free again.
 	reset, _ := json.Marshal(protocol.StreamReset{Type: protocol.ControlStreamReset, StreamID: 1, Code: "cancel", Message: "x"})
 	s.HandleMessage(protocol.BuildFrame(0, protocol.FlagSYN, reset))
 	waitFor(t, func() bool { n, _ := s.budget.Held(); return n == MaxStreams-1 })
@@ -130,8 +123,6 @@ func TestSixHundredStuckStreamsAreCapped(t *testing.T) {
 	}
 }
 
-// Every session of an engine shares its budget: two sessions together get
-// no more than it allows, and a closed session gives its streams back.
 func TestEngineStreamBudgetSpansSessions(t *testing.T) {
 	engine := NewBudget(5, EngineMaxQueuedBytes)
 	h := newStuck()
@@ -158,10 +149,7 @@ func TestEngineStreamBudgetSpansSessions(t *testing.T) {
 	}
 }
 
-// Queued bytes: a stream's window (1 MiB) times its streams cannot pass the
-// session's MaxQueuedBytes. Seventeen stuck streams each sent a full window:
-// the session holds at most 16 MiB, and the stream that would go over it is
-// reset "busy".
+// A 1 MiB window times seventeen streams passes the session's 16 MiB.
 func TestQueuedBytesAreBoundedPerSession(t *testing.T) {
 	h := newStuck()
 	var admitted atomic.Int64
@@ -193,8 +181,6 @@ func TestQueuedBytesAreBoundedPerSession(t *testing.T) {
 	}
 }
 
-// fill sends a window less one frame of data on each of streams (each stuck
-// in its SYN, so nothing is taken).
 func fill(s *Session, streams []uint32) {
 	chunk := make([]byte, protocol.MaxChunkSize)
 	for _, id := range streams {
@@ -212,12 +198,8 @@ func ids(from, n uint32) []uint32 {
 	return out
 }
 
-// Fairness, as the engine
-// wires sessions (hostConn.newSession): an app open in four tabs whose
-// upstream never reads request bodies, each tab 16 stuck streams filled to
-// their windows; then four such apps. A terminal opened before keeps taking
-// input, and a new terminal opens: the app's tabs exhaust only that app,
-// and terminal sessions are outside the engine-wide app budget.
+// Wired as hostConn.newSession wires sessions: terminal sessions are outside
+// the engine-wide app budget.
 func TestAppsCannotStarveTerminals(t *testing.T) {
 	for _, apps := range []int{1, 4} {
 		engine := NewEngineBudget()
@@ -253,12 +235,10 @@ func TestAppsCannotStarveTerminals(t *testing.T) {
 				t.Fatalf("one app's four tabs hold %d queued bytes, over %d", total, ResourceMaxQueuedBytes)
 			}
 		}
-		// The existing terminal's input is taken, and nothing resets it.
 		for i := 0; i < 8; i++ {
 			existing.HandleMessage(protocol.BuildFrame(1, protocol.FlagDAT, []byte("keystroke")))
 		}
 		waitFor(t, func() bool { term.mu.Lock(); defer term.mu.Unlock(); return term.onDAT == 8 })
-		// A new terminal opens.
 		syn(existing, 3)
 		waitFor(t, func() bool { term.mu.Lock(); defer term.mu.Unlock(); return term.onSYN == 2 })
 		fresh, freshResets := limitedSession(t, term, nil, &nt)
@@ -276,9 +256,6 @@ func TestAppsCannotStarveTerminals(t *testing.T) {
 	}
 }
 
-// The engine-wide budget refuses a new app stream once it is full, and
-// never a frame of a stream it admitted (each stays within its window,
-// session and resource).
 func TestEngineBudgetRefusesOnlyNewStreams(t *testing.T) {
 	engine := NewBudget(EngineMaxStreams, 1<<20)
 	h := newStuck()
@@ -297,7 +274,6 @@ func TestEngineBudgetRefusesOnlyNewStreams(t *testing.T) {
 	}
 }
 
-// finHandler answers every stream at once and ends it (SYN|FIN in, FIN out).
 type finHandler struct{ syns atomic.Int64 }
 
 func (h *finHandler) Type() string           { return "http" }
@@ -309,9 +285,7 @@ func (h *finHandler) OnSYN(s streamtype.Stream, _ []byte, _ bool) error {
 func (h *finHandler) OnDAT(streamtype.Stream, []byte) error { return nil }
 func (h *finHandler) OnFIN(streamtype.Stream, []byte) error { return nil }
 
-// A resource's slots come back when its streams end:
-// 300 streams, more than ResourceMaxStreams, opened
-// and finished one after another on one resource all succeed.
+// 300 streams, more than ResourceMaxStreams.
 func TestResourceSlotsAreReleased(t *testing.T) {
 	h := &finHandler{}
 	var n atomic.Int64
@@ -328,11 +302,8 @@ func TestResourceSlotsAreReleased(t *testing.T) {
 	}
 }
 
-// The worst case: 32 of the owner's apps, each
-// in one tab with an upstream that never reads, open all their 16 streams
-// first (under the soft 64 MiB), then fill them. The hard ceiling holds app
-// input at EngineHardQueuedBytes plus a floor per stream, the streams over it
-// are reset busy, and the last app's streams still queue their floor.
+// 32 apps open all their 16 streams first (under the soft 64 MiB), then fill
+// them: the hard ceiling holds, with a floor per stream.
 func TestEngineHardCeilingWithAFloorPerStream(t *testing.T) {
 	engine := NewEngineBudget()
 	var sessions []*Session
@@ -379,7 +350,6 @@ func TestEngineHardCeilingWithAFloorPerStream(t *testing.T) {
 	if busy == 0 {
 		t.Fatal("precondition: no stream reached the ceiling")
 	}
-	// Past its floor, the last app's stream is refused too.
 	last.HandleMessage(protocol.BuildFrame(1, protocol.FlagDAT, chunk))
 	last.HandleMessage(protocol.BuildFrame(1, protocol.FlagDAT, chunk))
 	waitFor(t, func() bool { return len(allResets[31]()) == 1 })

@@ -26,11 +26,7 @@ import (
 	"github.com/lem-app/lem/internal/release"
 )
 
-// Report is the installation as `lem status` shows it: read only, without
-// the lock and without running anything. Every command other than
-// install and update only reports an interrupted update; enginePID is
-// status.json's pid (0 if unknown), compared with current through
-// /proc/<pid>/exe.
+// Read only: no lock, nothing run.
 func Report(l Layout, h Host, enginePID int) []string {
 	d, err := openDir(l.Lib())
 	if err != nil {
@@ -52,7 +48,7 @@ func Report(l Layout, h Host, enginePID int) []string {
 			if r.Pending != nil {
 				lines = append(lines, fmt.Sprintf("  interrupted: the %s; lem update --from DIR or lem install finishes it", r.Pending.what()))
 			}
-			if r.Result != "" && !legacyResultSettled(l, h, r.Result, cur, enginePID) { // legacy.go: delete after v0.2
+			if r.Result != "" && !legacyResultSettled(l, h, r.Result, cur, enginePID) {
 				lines = append(lines, "  "+r.Result)
 			}
 		}
@@ -66,11 +62,6 @@ func Report(l Layout, h Host, enginePID int) []string {
 	return lines
 }
 
-// DarwinReport is what lem status adds on macOS: the two
-// jobs' rows of launchctl list (read only: loaded or not, PID, last exit
-// status), the lifetime line in place of linger, and the engine's log.
-// Report's interrupted-update check already goes through Host.Exe
-// (kern.procargs2 on macOS).
 func DarwinReport(ctx context.Context, sys Systemd, l Layout) []string {
 	lines := []string{"launchd (gui domain of this user):"}
 	for _, u := range []string{plistEngine, plistTmux} {
@@ -96,8 +87,7 @@ func DarwinReport(ctx context.Context, sys Systemd, l Layout) []string {
 		"  engine log: "+l.EngineLog())
 }
 
-// plistPlaced: u's plist is in ~/Library/LaunchAgents. Placed and not
-// loaded is a job turned off in Login Items.
+// Placed and not loaded is a job turned off in Login Items.
 func plistPlaced(l Layout, u string) bool {
 	_, err := os.Lstat(filepath.Join(l.UnitDir(), u))
 	return err == nil

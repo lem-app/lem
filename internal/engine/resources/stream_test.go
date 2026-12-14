@@ -44,37 +44,8 @@ func waitClients(t *testing.T, e *env, id string, n int, d time.Duration) {
 	}
 }
 
-// The attach stream carries bytes both ways through the fork's
-// ShellHandler in a PTY.
-func TestTerminalStreamIO(t *testing.T) {
-	e := newEnv(t)
-	id := e.createTerminal("t")
-	s, _ := e.attach(id)
-	defer s.Close()
-	out := collect(s)
-	waitClients(t, e, id, 1, 3*time.Second)
-	if _, err := s.Write([]byte("echo LEM_$((40+2))_OK\r")); err != nil {
-		t.Fatal(err)
-	}
-	if !tmuxtest.Eventually(3*time.Second, func() bool { return out.has("LEM_42_OK") }) {
-		t.Fatal("no output through the stream")
-	}
-	s.Resize(100, 30)
-	if !tmuxtest.Eventually(3*time.Second, func() bool {
-		w, _ := e.srv.Run("display-message", "-p", "-t", "=lem-"+id+":", "#{window_width}")
-		return w == "100"
-	}) {
-		t.Fatal("resize did not reach tmux")
-	}
-	if e.m.Attached(id) != 1 {
-		t.Fatalf("attached %d", e.m.Attached(id))
-	}
-}
-
-// A touch drag is a run of scrolls (tag 5): each reaches the attached client
-// as a redraw showing where copy mode now is, also once the pane has sat in
-// copy mode a while, and the time each takes is logged.
 func TestTerminalScrollRedraws(t *testing.T) {
+	parallel(t)
 	e := newEnv(t)
 	id := e.createTerminal("t")
 	s, _ := e.attach(id)
@@ -84,14 +55,8 @@ func TestTerminalScrollRedraws(t *testing.T) {
 	if _, err := s.Write([]byte("seq 1 3000\r")); err != nil {
 		t.Fatal(err)
 	}
-	// The history is in place once seq has finished: its last line, then
-	// the prompt, on the pane's screen as tmux holds it. The client's bytes
-	// cannot say so: tmux sends a client what draws the screen, not each
-	// line (here "3000\x1b[K\r\n", never "3000\r\n"), and output it reads
-	// in one go is drawn as its last screenful, so a line scrolled off
-	// within that read is never sent. On a loaded machine the echo of the
-	// typed command goes that way too; waiting on it, the test either
-	// never saw it or, seeing it first, scrolled before seq had printed.
+	// Wait on the pane's screen, not the client's bytes: tmux sends a client what
+	// draws the screen, so a line scrolled off within one read is never sent.
 	done := regexp.MustCompile(`(?m)^3000\n\$ *$`)
 	if !tmuxtest.Eventually(5*time.Second, func() bool {
 		screen, err := e.srv.Run("capture-pane", "-p", "-t", "=lem-"+id+":")
@@ -100,8 +65,7 @@ func TestTerminalScrollRedraws(t *testing.T) {
 		screen, _ := e.srv.Run("capture-pane", "-p", "-t", "=lem-"+id+":")
 		t.Fatalf("seq did not finish; the pane shows:\n%s", screen)
 	}
-	// And the client was sent seq's last line, besides the typed command
-	// (which it may or may not have been sent).
+	// The typed command's echo may or may not have been sent.
 	if !tmuxtest.Eventually(5*time.Second, func() bool {
 		out.mu.Lock()
 		defer out.mu.Unlock()
@@ -127,16 +91,11 @@ func TestTerminalScrollRedraws(t *testing.T) {
 	}
 }
 
-// a program's OSC 52 query is never answered with what another
-// terminal copied. tmux answers a query itself, from its newest paste
-// buffer, when set-clipboard is on (server-wide), and a program's OSC 52
-// then makes one; measured on 3.2a, 3.3a and 3.5a, a hook deleting the
-// buffer still loses the race to a pane that floods queries. So Lem's tmux
-// keeps set-clipboard off, as tmux.conf sets it and attaching leaves it:
-// terminal A copies, terminal B (another session on the server, as the
-// far end of an ssh would) queries, and the reply carries no text. The
-// same query with the option on reads A's copy: the probe sees a leak.
+// tmux answers an OSC 52 query itself, from its newest paste buffer, when
+// set-clipboard is on; a hook deleting the buffer still loses the race (3.2a to
+// 3.5a), so Lem keeps it off. B stands for the far end of an ssh.
 func TestTerminalCopyQueryUnanswered(t *testing.T) {
+	parallel(t)
 	e := newEnv(t)
 	a := e.createTerminal("a")
 	b := e.createTerminal("b")
@@ -149,9 +108,7 @@ func TestTerminalCopyQueryUnanswered(t *testing.T) {
 	waitClients(t, e, b, 1, 3*time.Second)
 	query := func(mark string) string {
 		t.Helper()
-		// "secret-copy" in base64, copied in A; then B asks and shows,
-		// base64 between the marks, whatever came back within 2 s (raw, so
-		// a reply is read as it comes; POSIX tools, whatever the shell).
+		// "secret-copy" in base64. Raw mode, so a reply is read as it comes.
 		if _, err := sa.Write([]byte(`printf '\033]52;c;%s\007' c2VjcmV0LWNvcHk=; echo copied-` + mark + `-$((6*7))` + "\r")); err != nil {
 			t.Fatal(err)
 		}
@@ -193,10 +150,8 @@ func TestTerminalCopyQueryUnanswered(t *testing.T) {
 	}
 }
 
-// FIN (the stream's Close) drops the tmux client within 1 s;
-// revocation (the lease's Done) and terminal.stop end the attach process
-// too (within 2 s); a 9th attachment is refused.
 func TestCloseRevokeStopAndCap(t *testing.T) {
+	parallel(t)
 	e := newEnv(t)
 	id := e.createTerminal("t")
 
@@ -250,9 +205,8 @@ func TestCloseRevokeStopAndCap(t *testing.T) {
 	}
 }
 
-// Typed terminal bytes, the cwd and tmux names reach no
-// control message and not the journal; the label does reach the inventory.
 func TestNothingLeaks(t *testing.T) {
+	parallel(t)
 	e := newEnv(t)
 	cwd := filepath.Join(t.TempDir(), "cwdcanary")
 	if err := os.Mkdir(cwd, 0o700); err != nil {

@@ -9,14 +9,8 @@ import (
 	ptylib "github.com/aymanbagabas/go-pty"
 )
 
-// finishPTY has to reach EOF on its own, not by running out the clock.
-//
-// This process holds the pty's slave open for its lifetime, so a read on
-// the master returns neither EOF nor EIO however long ago the child died.
-// Before finishPTY closed the slave, the wait could not succeed in PTY
-// mode at all: every interactive session ran the full timeout down and
-// was then cancelled, which is five seconds between typing `exit` and the
-// process going away.
+// This process holds the pty's slave open, so a read on the master never
+// returns EOF or EIO unless finishPTY closes the slave itself.
 func TestFinishPTYDrainsWithoutWaitingOutTheTimeout(t *testing.T) {
 	terminal, err := ptylib.New()
 	if err != nil {
@@ -28,7 +22,6 @@ func TestFinishPTYDrainsWithoutWaitingOutTheTimeout(t *testing.T) {
 		t.Fatalf("start: %v", err)
 	}
 
-	// The pump finishPTY waits on, reading until the master ends.
 	output := newShellOutput()
 	read := make(chan []byte, 1)
 	output.Add(1)
@@ -48,9 +41,8 @@ func TestFinishPTYDrainsWithoutWaitingOutTheTimeout(t *testing.T) {
 
 	_ = cmd.Wait()
 
-	// Generous enough that a pass means it ended on EOF rather than on
-	// the deadline, and short enough that a regression fails the test
-	// rather than slowing it down.
+	// Long enough that a pass means EOF, not the deadline; short enough that
+	// a regression fails instead of slowing the test.
 	const timeout = 3 * time.Second
 	start := time.Now()
 	drained := finishPTY(terminal, output, timeout)
@@ -63,7 +55,6 @@ func TestFinishPTYDrainsWithoutWaitingOutTheTimeout(t *testing.T) {
 		t.Errorf("finishPTY took %v, close to the %v timeout -- it is waiting the clock out", elapsed, timeout)
 	}
 
-	// Whatever the shell wrote before exiting still has to arrive.
 	select {
 	case got := <-read:
 		if string(got) != "tail-bytes" {

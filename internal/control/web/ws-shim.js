@@ -1,54 +1,20 @@
-/**
- * WebSocket shim
- *
- * Replaces the browser's WebSocket with an implementation that tunnels
- * over the SWSP data channel. Loaded into the device iframe
- * before the app's own scripts.
- *
- * Communication with the parent -- the connection frame, same origin as this
- * page -- uses postMessage. The whole vocabulary, with connection.js's
- * SocketBridge as the other end:
- *
- *   iframe -> parent  ws_open    { openId, pathname, protocols }
- *                     ws_send    { streamId, data, isText }
- *                     ws_close   { streamId, code, reason }
- *   parent -> iframe  ws_assign  { openId, streamId }
- *                     ws_opened  { streamId, protocol }
- *                     ws_message { streamId, data }
- *                     ws_closed  { streamId, code, reason }
- *
- * The shim sends no cookies; the connection frame takes them from the
- * worker's jar itself and sets the WebSocket's Origin to the upstream's own,
- * never a value from here. It forwards the requested subprotocols and
- * reports the selected one. Its listener checks the origin as well as the
- * source.
- */
+// Sends no cookies and sets no Origin: the connection frame takes the cookies from the
+// worker's jar and sets the upstream's own Origin, never a value from here.
 
 (function() {
     const NativeWebSocket = window.WebSocket;
     const parent = window.parent;
-    // The connection frame is this page's own origin. Addressed to it, so a
-    // page framed anywhere else posts its sockets to no one.
+    // Addressed to this origin, so a page framed anywhere else posts its sockets to no one.
     const ORIGIN = location.origin;
 
-    // Sockets the bootstrap has given a stream, by streamId.
     const sockets = new Map();
 
-    // Sockets waiting for their stream, by an id this file mints. ws_open
-    // carries the id and ws_assign echoes it, so each assignment finds the
-    // socket that asked for it. They used to be matched on pathname, and two
-    // sockets opened to one path before the first assignment both took it.
+    // Matched by a minted id, not by pathname: two sockets opened to one path before the
+    // first assignment would both take it.
     const opening = new Map();
     let nextOpenId = 1;
 
-    // The cookie mirror that used to be here -- a BroadcastChannel listener
-    // writing jar updates into document.cookie -- is in device-shim.js now,
-    // with the rest of the mirror. See the note there for why it had to move:
-    // from here its writes went through the setter that forwards to the jar,
-    // and came back without their expiry.
-
-    // Listen for messages from the connection frame: exactly the parent
-    // window, from exactly this origin.
+    // Exactly the parent window, from exactly this origin.
     window.addEventListener('message', (event) => {
         if (event.source !== parent || event.origin !== ORIGIN) return;
         const { type, openId, streamId, data, code, reason, protocol } = event.data || {};
@@ -58,8 +24,8 @@
             if (!ws) return;
             opening.delete(openId);
             log('ws_assign received, streamId=' + streamId);
-            // Closed while it waited: the app has already had its close
-            // event, so all that's left is to give the stream back.
+            // Closed while it waited: the app already had its close event; only the stream goes
+            // back.
             if (ws._readyState === NativeWebSocket.CLOSED) {
                 parent.postMessage({ type: 'ws_close', streamId, code: 1000, reason: '' }, ORIGIN);
                 return;
@@ -78,9 +44,7 @@
             ws._readyState = NativeWebSocket.OPEN;
             fire(ws, new Event('open'));
         } else if (type === 'ws_message') {
-            // Binary comes from the bootstrap as an ArrayBuffer. A real
-            // WebSocket hands it over as a Blob unless binaryType says
-            // otherwise.
+            // A real WebSocket delivers binary as a Blob unless binaryType says otherwise.
             const msg = data instanceof ArrayBuffer && ws.binaryType !== 'arraybuffer'
                 ? new Blob([data]) : data;
             fire(ws, new MessageEvent('message', { data: msg }));
@@ -98,9 +62,7 @@
         if (handler) handler.call(ws, evt);
     }
 
-    // A socket closed before it opened fails, as a real one does: error,
-    // then close with 1006. Fired a tick later, since close() never runs
-    // the app's handlers from inside itself.
+    // Fired a tick later: close() never runs the app's handlers from inside itself.
     function failLater(ws) {
         ws._readyState = NativeWebSocket.CLOSED;
         setTimeout(() => {
@@ -126,9 +88,6 @@
             this.binaryType = 'blob';
             this._readyState = NativeWebSocket.CONNECTING;
 
-            // The device path. This origin is the device's, so a page's
-            // ws://<here>/path is just /path; the connection frame adds a
-            // proxied app's target.
             let pathname;
             try {
                 const parsed = new URL(url, window.location.href);
@@ -142,8 +101,6 @@
             this._protocol = '';
             this._sending = Promise.resolve();
 
-            // Ask the connection frame for a stream; ws_assign answers with
-            // its id.
             const openId = nextOpenId++;
             opening.set(openId, this);
             log('ws_open posted', pathname);
@@ -158,7 +115,7 @@
             }
             const isText = typeof data === 'string';
             const streamId = this._streamId;
-            // A Blob is read first; sends stay in order behind it.
+            // A Blob is read first; later sends stay in order behind it.
             this._sending = this._sending.then(async () => {
                 const payload = data instanceof Blob ? await data.arrayBuffer() : data;
                 parent.postMessage({ type: 'ws_send', streamId, data: payload, isText }, ORIGIN);
@@ -169,9 +126,7 @@
             if (this._readyState === NativeWebSocket.CLOSING ||
                 this._readyState === NativeWebSocket.CLOSED) return;
             if (this._readyState === NativeWebSocket.CONNECTING) {
-                // A stream already assigned is given back now. One not yet
-                // assigned is given back by ws_assign, which finds the
-                // socket CLOSED.
+                // An unassigned stream is given back by ws_assign, which finds the socket CLOSED.
                 if (this._streamId !== undefined) {
                     sockets.delete(this._streamId);
                     parent.postMessage({ type: 'ws_close', streamId: this._streamId,
@@ -180,7 +135,6 @@
                 failLater(this);
                 return;
             }
-            // Open: the bootstrap answers with ws_closed, and that fires close.
             this._readyState = NativeWebSocket.CLOSING;
             parent.postMessage({
                 type: 'ws_close',
@@ -190,29 +144,23 @@
             }, ORIGIN);
         }
 
-        // Sends are posted to the connection frame, not queued here, so
-        // nothing is ever buffered. The subprotocol is the one the upstream
-        // selected; no extension is negotiated.
+        // Sends are posted, never queued here, so nothing is ever buffered.
         get bufferedAmount() { return 0; }
         get protocol() { return this._protocol; }
         get extensions() { return ''; }
 
-        // Standard WebSocket constants
         static get CONNECTING() { return 0; }
         static get OPEN() { return 1; }
         static get CLOSING() { return 2; }
         static get CLOSED() { return 3; }
     }
 
-    // A real WebSocket has the constants on instances too, and
-    // `ws.readyState === ws.OPEN` is how a lot of code checks.
+    // Real WebSockets have the constants on instances too (ws.readyState === ws.OPEN).
     for (const name of ['CONNECTING', 'OPEN', 'CLOSING', 'CLOSED']) {
         Object.defineProperty(BitBangWebSocket.prototype, name,
             { value: BitBangWebSocket[name], enumerable: true });
     }
 
-    // Replace the global WebSocket
     window.WebSocket = BitBangWebSocket;
-    // Keep native available in case someone needs it
     window.NativeWebSocket = NativeWebSocket;
 })();

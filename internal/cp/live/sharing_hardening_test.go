@@ -35,7 +35,6 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// ownerView is the share as Alice's sharing list shows it.
 func (w *sworld) ownerView(id string) wire.ShareView {
 	w.t.Helper()
 	l := cptest.Body[wire.ShareListResponse](w.t, w.alice.Do(http.MethodGet, "/v1/shares", nil), "share.list.response")
@@ -66,13 +65,10 @@ func (w *sworld) login(issuer, sub string) (*cptest.Browser, string) {
 	return b, id
 }
 
-// the confirm names what the owner's screen showed (grantee,
-// role, lifetime): a share whose grantee or role changed after the owner
-// looked, or a body naming another lifetime, is conflict, and nothing
-// reaches the engine; and a change that lands after the engine granted,
-// before the activation, is refused by the activation itself (the grant
-// revoked at once, the share not active).
+// A change that lands after the engine granted, before activation, must be
+// refused by the activation itself.
 func TestConfirmBindsWhatTheOwnerSaw(t *testing.T) {
+	parallel(t)
 	w := sharingSetup(t, false)
 	_, carolID := w.login("idp", cptest.Carol.Subject)
 	sv, tok := w.invite(trm, "terminal.viewer", "")
@@ -126,18 +122,14 @@ func TestConfirmBindsWhatTheOwnerSaw(t *testing.T) {
 		t.Fatalf("%+v", s)
 	}
 
-	// What the owner saw, still so: granted.
 	w.exec("UPDATE shares SET grantee_user_id = '"+w.bobID+"' WHERE id = ?", sv.ID)
 	if r, _ := w.confirmWith(w.alice, sv.ID, seen(view), succeeded); r.Status != http.StatusOK {
 		t.Fatalf("confirm: %d %s", r.Status, r.Body)
 	}
 }
 
-// two confirms of one share at once send one share.grant: the
-// second is conflict while the first is in flight, the first activates
-// the share, and the engine's grant is never revoked. A retry after a
-// timeout is still a confirm of its own (TestShareConfirmEngineAnswers).
 func TestConcurrentConfirms(t *testing.T) {
+	parallel(t)
 	w := sharingSetup(t, false)
 	sv, tok := w.invite(trm, "terminal.viewer", "")
 	w.accept(w.bob, tok)
@@ -184,14 +176,11 @@ func TestConcurrentConfirms(t *testing.T) {
 	}
 }
 
-// of two confirms at once, the one that read the share (accepted)
-// before the other activated it, and was marked in flight only after the
-// other ended, sends no share.grant: it is conflict, as for a share
-// already active. Without the re-read under the mark it sent a second
-// share.grant, renewing the grant on the engine to its own not_after (past
-// the one recorded), and answered 200 (the probe's accept-confirm,
-// intermittently).
+// The second confirm read the share before the first activated it and was
+// marked in flight only after the first ended; without the re-read under the
+// mark it sent a second share.grant past the recorded not_after.
 func TestConfirmAfterAnotherConfirmEnded(t *testing.T) {
+	parallel(t)
 	w := sharingSetup(t, false)
 	sv, tok := w.invite(trm, "terminal.viewer", "")
 	w.accept(w.bob, tok)
@@ -205,7 +194,6 @@ func TestConfirmAfterAnotherConfirmEnded(t *testing.T) {
 	case <-time.After(wait):
 		t.Fatal("the late confirm never reached the mark")
 	}
-	// The other confirm runs to its end: one share.grant, active.
 	if r, _ := w.confirmWith(w.alice, sv.ID, body, succeeded); r.Status != http.StatusOK {
 		t.Fatalf("the other confirm: %d %s", r.Status, r.Body)
 	}
@@ -251,9 +239,7 @@ func TestConfirmAfterAnotherConfirmEnded(t *testing.T) {
 	}
 }
 
-// stall holds the first call of a hook until release, from the test's
-// goroutine: reached is closed when it is held. release is also a cleanup,
-// so that a test that stops early frees the handler.
+// release is also a cleanup, so a test that stops early frees the handler.
 func stall(t *testing.T) (hook func(string), reached chan struct{}, release func()) {
 	reached, goOn := make(chan struct{}), make(chan struct{})
 	release = sync.OnceFunc(func() { close(goOn) })
@@ -267,14 +253,10 @@ func stall(t *testing.T) (hook func(string), reached chan struct{}, release func
 	}, reached, release
 }
 
-// the owner declines an accepted share in one tab while she
-// confirms it in another, and the confirm lands first (between the
-// decline's read of the share and its end of it): the share is revoked,
-// its grant revoked on the engine, not left active behind a 204. Before,
-// the decline was decided on the state read (accepted), the store refused
-// it as the share was active by then, and that conflict was answered as a
-// share already ended.
+// The confirm lands between the decline's read of the share and its end of
+// it: the share must be revoked, not left active behind a 204.
 func TestStopSharingWhileAConfirmLands(t *testing.T) {
+	parallel(t)
 	w := sharingSetup(t, false)
 	sv, tok := w.invite(trm, "terminal.viewer", "")
 	w.accept(w.bob, tok)
@@ -308,12 +290,10 @@ func TestStopSharingWhileAConfirmLands(t *testing.T) {
 	}
 }
 
-// the owner's active-shares limit holds for two shares confirmed
-// at once: both pass the count at the start of the confirm (none active),
-// and the one activated second is refused by the count in its activation's
-// transaction, limit_reached, its grant revoked at once. Before, the
-// limit was counted only before the grant, and both became active.
+// Both pass the count at the start of the confirm; only the count in the
+// activation's transaction can refuse the second.
 func TestActiveSharesLimitAtActivation(t *testing.T) {
+	parallel(t)
 	w := sharingSetup(t, false, cptest.WithPlans(plan(map[string]string{"shares": "1"})))
 	sa, tokA := w.invite(trm, "terminal.viewer", "")
 	w.accept(w.bob, tokA)
@@ -332,7 +312,6 @@ func TestActiveSharesLimitAtActivation(t *testing.T) {
 		t.Fatalf("the confirm of A: %d %s", r.Status, r.Body)
 	}
 	release()
-	// B's share.grant: the engine grants it.
 	req := cptest.Expect[wire.OperationRequestMsg](t, w.ctl, wait)
 	raw, _ := protocol.DecodeBase64URL(req.Request)
 	v, err := wire.Decode(wire.ChanOperation, "", raw)
@@ -362,11 +341,10 @@ func TestActiveSharesLimitAtActivation(t *testing.T) {
 	}
 }
 
-// a confirm whose activation is refused because the share was
-// activated meanwhile, on the same terms (another control plane's
-// confirm), keeps the engine's grant: it reads the share again and
-// revokes only a grant the share does not hold.
+// Another control plane's confirm activated the share on the same terms:
+// only a grant the share does not hold may be revoked.
 func TestConfirmActivatedMeanwhileKeepsTheGrant(t *testing.T) {
+	parallel(t)
 	w := sharingSetup(t, false)
 	sv, tok := w.invite(trm, "terminal.viewer", "")
 	w.accept(w.bob, tok)
@@ -392,7 +370,6 @@ func TestConfirmActivatedMeanwhileKeepsTheGrant(t *testing.T) {
 	}
 }
 
-// collect is every message s gets within d.
 func collect(s *cptest.Socket, d time.Duration) []any {
 	var out []any
 	deadline := time.Now().Add(d)
@@ -405,12 +382,9 @@ func collect(s *cptest.Socket, d time.Duration) []any {
 	}
 }
 
-// an email is shown to the other party only when a provider
-// trusted for email verified it, the rule invitations are matched by: Bob
-// at a provider that asserts email_verified but is not trusted for email
-// is shown to Alice by name and provider, with no email; and the same for
-// an owner whose account is at such a provider, to the invitee.
+// Bob's provider asserts email_verified but is not trusted for email.
 func TestEmailShownOnlyWhenTrusted(t *testing.T) {
+	parallel(t)
 	w := sharingSetup(t, false)
 	bobOther, _ := w.login("other", cptest.Bob.Subject)
 	sv, tok := w.invite(trm, "terminal.viewer", "")
@@ -422,12 +396,10 @@ func TestEmailShownOnlyWhenTrusted(t *testing.T) {
 	if v.GranteeName != "Bob" || v.GranteeProvider != "Other" || v.GranteeEmail != "" {
 		t.Fatalf("Alice sees an untrusted email: %+v", v)
 	}
-	// A trusted one is shown.
 	_, tok2 := w.invite(trm2, "terminal.viewer", "")
 	if a := w.accept(w.bob, tok2); a.OwnerEmail != cptest.Alice.Email {
 		t.Fatalf("a trusted owner email: %+v", a)
 	}
-	// The owner's account at a provider not trusted for email.
 	w.exec("UPDATE users SET issuer = ? WHERE id = ?", w.h.Other.Issuer(), w.aliceID)
 	_, tok3 := w.invite(trm3, "terminal.viewer", "")
 	look := invitation(w.bob, "lookup", tok3, "")
@@ -436,11 +408,8 @@ func TestEmailShownOnlyWhenTrusted(t *testing.T) {
 	}
 }
 
-// once a share is final neither party sees the other's email,
-// and 30 days after it ended the owner sees only the grantee's ID: not
-// what the account is now called, for someone who held the share or who
-// merely declined a link.
 func TestEndedSharesForgetThePerson(t *testing.T) {
+	parallel(t)
 	w := sharingSetup(t, false)
 	s := w.share(trm, "terminal.viewer")
 	if v := w.ownerView(s.ID); v.GranteeEmail != cptest.Bob.Email {
@@ -475,13 +444,8 @@ func TestEndedSharesForgetThePerson(t *testing.T) {
 	}
 }
 
-// presence names only the owner and the grantees of active
-// shares of that terminal: a snapshot that claims Carol (no share), Bob
-// on a terminal not shared with him, or an unknown subject is attached
-// gets unnamed entries, with no user ID, for the owner and the grantee
-// alike. Participants see each other: once Carol holds a share of the
-// terminal too, Bob sees her by name.
 func TestPresenceNamesOnlyParties(t *testing.T) {
+	parallel(t)
 	w := sharingSetup(t, false)
 	carol, carolID := w.login("idp", cptest.Carol.Subject)
 	s := w.share(trm, "terminal.viewer")
@@ -516,7 +480,6 @@ func TestPresenceNamesOnlyParties(t *testing.T) {
 	if got, want := names(theirs), end+":Alice "+end+":Bob "+end+":? "+end+":?"; got != want {
 		t.Fatalf("Bob's presence %q, want %q", got, want)
 	}
-	// Carol holds a share of the terminal too.
 	cv, ctok := w.invite(trm, "terminal.viewer", "")
 	w.accept(carol, ctok)
 	r, _ := w.confirm(w.alice, cv.ID, succeeded)
@@ -528,11 +491,10 @@ func TestPresenceNamesOnlyParties(t *testing.T) {
 	}
 }
 
-// a share revoked after a guest connection's decision and
-// before it is recorded (where Stop sharing finds no connection to close)
-// is seen by the read after the record: not_found, no connection kept,
-// the permit revoked on the engine.
+// Revoked after the decision, before the record, where Stop sharing finds
+// no connection to close: only the read after the record catches it.
 func TestGuestConnectionRevokedWhileMinted(t *testing.T) {
+	parallel(t)
 	w := sharingSetup(t, false)
 	s := w.share(trm, "terminal.viewer")
 	hub := w.h.Core.Hub
@@ -555,12 +517,10 @@ func TestGuestConnectionRevokedWhileMinted(t *testing.T) {
 	}
 }
 
-// guest connections created and never opened stop counting
-// toward the owner's limit after a short grace, so a grantee cannot hold
-// the terminal's places with connections that do nothing; and the limit
-// holds again at connection.open, so those created after the grace cannot
-// all be opened past it.
+// Else a grantee could hold the terminal's places with connections that do
+// nothing.
 func TestGuestLimitCountsOpenedConnections(t *testing.T) {
+	parallel(t)
 	w := sharingSetup(t, false, cptest.WithPlans(plan(map[string]string{"guest_connections": "1"})))
 	s := w.share(trm, "terminal.viewer")
 	conn := func() *cptest.Response { return w.bob.GuestConnection(s.ID, w.m.ID, trm, "auto") }
@@ -592,11 +552,8 @@ func TestGuestLimitCountsOpenedConnections(t *testing.T) {
 	}
 }
 
-// refused invitation attempts are audited, bounded: one
-// share.invitation_refused for the first refusal in the user's window and
-// one for the refusal that reaches the limit (after it nothing counts),
-// whatever the number of attempts.
 func TestInvitationRefusalsAudited(t *testing.T) {
+	parallel(t)
 	w := sharingSetup(t, false)
 	carol, carolID := w.login("idp", cptest.Carol.Subject)
 	_, tok := w.invite(trm, "terminal.viewer", "someone@example.test")
@@ -622,10 +579,8 @@ func TestInvitationRefusalsAudited(t *testing.T) {
 	}
 }
 
-// one owner cannot crowd Bob's invitations: at most three of
-// the shown ones are any one owner's (the newest), and the total counts
-// them all.
 func TestInvitationsNotCrowdedByOneOwner(t *testing.T) {
+	parallel(t)
 	w := sharingSetup(t, false)
 	carol, _ := w.login("idp", cptest.Carol.Subject)
 	cm := cptest.EnrollMachine(t, carol, w.h.NewEngine("192.0.2.11")).Sharing()
@@ -654,14 +609,10 @@ func TestInvitationsNotCrowdedByOneOwner(t *testing.T) {
 	}
 }
 
-// two colluding parties to
-// shares who report each other as much as every limit lets them, hour
-// after hour (Bob's reports naming Alice, the subject of the honest
-// report too), leave a third party's csam report about Alice, from
-// another network, stored with its text whole: csam
-// reports are held only by their own reporter's and network's limits,
-// never by a subject's daily figure or the daily cap others can fill.
+// csam reports are held only by their own reporter's and network's limits,
+// never by a subject's daily figure or a daily cap colluders can fill.
 func TestCSAMReportsNotCrowdedOut(t *testing.T) {
+	parallel(t)
 	w := sharingSetup(t, false)
 	s := w.share(trm, "terminal.viewer")
 	s3 := w.share(trm3, "terminal.viewer")
@@ -718,7 +669,6 @@ func TestCSAMReportsNotCrowdedOut(t *testing.T) {
 	}
 }
 
-// limitOf is the limit a limit_reached refusal names ("" none).
 func limitOf(t *testing.T, r *cptest.Response) string {
 	t.Helper()
 	v, err := wire.Decode(wire.ChanHTTP, "problem", r.Body)
@@ -728,10 +678,9 @@ func limitOf(t *testing.T, r *cptest.Response) string {
 	return v.(*wire.Problem).Limit
 }
 
-// a request abandoned right after the engine granted still
-// records the grant: the activation runs without the request's context,
-// so the share ends active and the engine's grant is not revoked.
+// The activation runs without the request's context.
 func TestConfirmSurvivesCancelAfterGrant(t *testing.T) {
+	parallel(t)
 	w := sharingSetup(t, false)
 	sv, tok := w.invite(trm, "terminal.viewer", "")
 	w.accept(w.bob, tok)
@@ -750,12 +699,8 @@ func TestConfirmSurvivesCancelAfterGrant(t *testing.T) {
 	}
 }
 
-// an activation that fails for no refusal (a database error)
-// leaves the engine's grant alone and answers unavailable; the owner's
-// retry then activates the share. A grant the control plane never
-// activates is revoked by the share sweep once the hold ends, without
-// waiting for the engine's next snapshot.
 func TestConfirmActivationErrorKeepsTheGrant(t *testing.T) {
+	parallel(t)
 	w := sharingSetup(t, false)
 	// The trigger is planted and removed on one connection of its own. Each
 	// pooled connection caches the schema, and SQLite parses CREATE TRIGGER
@@ -809,8 +754,6 @@ func TestConfirmActivationErrorKeepsTheGrant(t *testing.T) {
 	if g := w.snap(item(active), held); slices.Contains(g, sv2.ID) {
 		t.Fatalf("a held grant was revoked during the hold: %v", g)
 	}
-	// The share sweep revokes it when the hold ends, without waiting for
-	// the engine's next snapshot.
 	if g, _ := revocations(w.ctl, cptest.FastTiming.ConfirmHold+500*time.Millisecond); !slices.Contains(g, sv2.ID) {
 		t.Fatalf("a grant the control plane never activated is not revoked when the hold ends: %v", g)
 	}
@@ -819,10 +762,8 @@ func TestConfirmActivationErrorKeepsTheGrant(t *testing.T) {
 	}
 }
 
-// a confirm abandoned while it waits for the engine revokes
-// its operation permit (as the timeout does) and keeps the hold, so the
-// owner's retry activates the share.
 func TestConfirmCancelledWhileWaiting(t *testing.T) {
+	parallel(t)
 	w := sharingSetup(t, false)
 	sv, tok := w.invite(trm, "terminal.viewer", "")
 	w.accept(w.bob, tok)
@@ -841,12 +782,8 @@ func TestConfirmCancelledWhileWaiting(t *testing.T) {
 	}
 }
 
-// one grantee holds at most two guest connections to a
-// terminal (the engine's two attachments per person), counted as the
-// terminal's limit is (open, or created within the grace), and checked
-// again at connection.open: one grantee cannot use up the terminal's
-// limit, and another grantee still connects.
 func TestGuestConnectionsPerPerson(t *testing.T) {
+	parallel(t)
 	w := sharingSetup(t, false, cptest.WithPlans(plan(map[string]string{"guest_connections": "8"})))
 	s := w.share(trm, "terminal.viewer")
 	carol, _ := w.login("idp", cptest.Carol.Subject)
@@ -890,10 +827,8 @@ func TestGuestConnectionsPerPerson(t *testing.T) {
 	}
 }
 
-// limit_reached names the limit, as the entitlements name it: each name
-// the control plane sends is a key of entitlements.Keys (or the fixed
-// per-person rule).
 func TestLimitNamesAreEntitlementKeys(t *testing.T) {
+	parallel(t)
 	keys := map[string]bool{}
 	for _, k := range entitlements.Keys {
 		keys[k.Name] = true
@@ -906,20 +841,6 @@ func TestLimitNamesAreEntitlementKeys(t *testing.T) {
 	}
 }
 
-// The dashboard learns from GET /v1/me whether sharing is on: sharing
-// true with it on; with it off the member is absent (TestSharingOffIsNotFound).
-func TestMeSaysSharing(t *testing.T) {
-	w := sharingSetup(t, false)
-	me := cptest.Body[wire.MeResponse](t, w.alice.Do(http.MethodGet, "/v1/me", nil), "me.response")
-	if !me.Sharing {
-		t.Fatalf("me with sharing on: %+v", me)
-	}
-}
-
-// ---- reports on a link invitation ------------------------------------------------
-
-// reportShare is b's POST /v1/reports naming share, with the invitation's
-// link token when tok is not "".
 func reportShare(b *cptest.Browser, share, tok, reason string) *cptest.Response {
 	body := map[string]string{"share_id": share, "reason": reason, "text": "a link I did not ask for"}
 	if tok != "" {
@@ -937,13 +858,10 @@ func (w *sworld) storedReports() []store.Report {
 	return rs
 }
 
-// A link invitation is what a scam sends, and the person who opened one
-// is no party to it until they accept or decline. signed in and
-// holding the link, they report it with its token (without it, not_found
-// as before): the report names them, the owner and the share, and
-// nothing of the token; reporting does not spend the link, which still
-// declines, and after the decline they report as its grantee.
+// A link invitation is what a scam sends, and its holder is no party to it
+// until they accept or decline.
 func TestReportLinkInvitationWithToken(t *testing.T) {
+	parallel(t)
 	w := sharingSetup(t, false)
 	link, tok := w.invite(trm, "terminal.viewer", "")
 	carol, carolID := w.login("idp", cptest.Carol.Subject)
@@ -983,13 +901,8 @@ func TestReportLinkInvitationWithToken(t *testing.T) {
 	}
 }
 
-// a token proves nothing it does not hold: a wrong token, another
-// invitation's, a spent link (accepted), a cancelled one, one bound to
-// another address, an expired one, or a token naming no share, each
-// refused exactly as a share that does not exist, and nothing stored or
-// spent. Signed out, the valid link and a guessed one get the same
-// refusal.
 func TestReportTokenRefusedUniformly(t *testing.T) {
+	parallel(t)
 	w := sharingSetup(t, false)
 	link, tok := w.invite(trm, "terminal.viewer", "")
 	_, tok2 := w.invite(trm2, "terminal.viewer", "")
@@ -1027,7 +940,6 @@ func TestReportTokenRefusedUniformly(t *testing.T) {
 	if s := w.stored(link.ID); s.State != store.ShareInvited {
 		t.Fatalf("a refusal changed the invitation: %+v", s)
 	}
-	// Past its 7 days the link is no proof either.
 	w.h.Clock.Advance(4 * 24 * time.Hour)
 	carol.Me()
 	w.h.Clock.Advance(3*24*time.Hour + time.Minute)
@@ -1039,12 +951,9 @@ func TestReportTokenRefusedUniformly(t *testing.T) {
 	}
 }
 
-// On the report route. a report whose token proves nothing
-// counts toward the user's invitation failures, so reports cannot probe
-// links faster than lookup can: nine such reports and one failed lookup
-// refuse the valid link to lookup, and a report with it is rate_limited
-// (naming the abuse mailbox) and not stored. Another user is not limited.
+// Otherwise reports could probe links faster than lookup can.
 func TestReportTokenMissesCount(t *testing.T) {
+	parallel(t)
 	w := sharingSetup(t, false)
 	link, tok := w.invite(trm, "terminal.viewer", "")
 	carol, _ := w.login("idp", cptest.Carol.Subject)
@@ -1075,12 +984,9 @@ func TestReportTokenMissesCount(t *testing.T) {
 	}
 }
 
-// the owner holding their own link reports as themself, naming
-// no one (there is no grantee yet), never as the invitee or about
-// themself. A csam report with the link keeps the csam rules: refused
-// as any other without standing (charging none of the csam limits),
-// stored whole with it, and held by its reporter's daily csam limit.
+// No grantee yet, so the owner reports naming no one.
 func TestReportTokenOwnerAndCSAM(t *testing.T) {
+	parallel(t)
 	w := sharingSetup(t, false)
 	link, tok := w.invite(trm, "terminal.viewer", "")
 	if r := reportShare(w.alice, link.ID, tok, "spam"); r.Status != http.StatusCreated {

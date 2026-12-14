@@ -13,16 +13,8 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-//go:build darwin
+//go:build race
 
-package resources
+package live_test
 
-import "testing"
-
-func TestDarwinHostNeverReportsLinger(t *testing.T) {
-	c := hostCapabilities()
-	if c.Provider != "host" || !c.Available || c.Has["host.linger"] {
-		t.Fatalf("host capabilities on darwin: %+v", c)
-	}
-	t.Logf("hello.capabilities host on darwin: %+v (no host.linger)", c)
-}
+const raceDetector = true

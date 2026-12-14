@@ -13,10 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// System: the build, the configuration that
-// is safe to show (secrets are named as redacted, never shown), the
-// database, the signing keys, and what is live now.
-
 import type { ReactNode } from 'react';
 import { Badge } from '@/components/ui/card';
 import { DataTable } from '../components/DataTable';
@@ -87,7 +83,7 @@ export function SystemPage() {
                   'Resource origins',
                   <Mono>
                     *.{d.config.origin_suffix}
-                    {/* 0: none set, the default 443 */}
+                    {/* 0: none set, the default 443. */}
                     {d.config.origin_port !== 0 && d.config.origin_port !== 443 && `:${d.config.origin_port}`}
                   </Mono>,
                 ],

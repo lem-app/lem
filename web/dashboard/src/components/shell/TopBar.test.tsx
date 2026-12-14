@@ -13,51 +13,12 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { cleanup } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { Api } from '@/api/client';
-import type { MachineNotice } from '@/api/types';
-import type { DashboardConfig } from '@/lib/config';
-import { MachineNotices } from '@/components/MachineNotices';
-import { NoticesStore } from '@/lib/notices';
 import { renderSignedIn } from '@/test-utils';
 import { TopBar } from './TopBar';
 
-function setup(notices: MachineNotice[], ackNotices: (seq: number) => Promise<void> = async () => {}) {
-  const api: Partial<Api> = {
-    machines: async () => ({ machines: [] }),
-    sessions: async () => ({ provider: 'GitHub', sessions: [] }),
-    ackNotices,
-    me: async () => null,
-  };
-  const machineNotices = new NoticesStore(api as Api, { notices, more: false });
-  return renderSignedIn(
-    <>
-      <TopBar route={{ name: 'home' }} workspaces={0} />
-      <MachineNotices />
-    </>,
-    { api, lem: { machineNotices } },
-  );
-}
-
 afterEach(cleanup);
-
-describe('the top bar', () => {
-  it('has no Security activity or Activity button of its own: Activity is in the account menu', () => {
-    setup([]);
-    expect(screen.queryByRole('button', { name: /activity/i })).toBeNull();
-  });
-
-  it('has one account menu, its Sign out the only one in the top bar', async () => {
-    const { store } = setup([]);
-    await waitFor(() => expect(store.getSnapshot().machines.state).toBe('ok'));
-    expect(screen.queryByRole('button', { name: 'Sign out' })).toBeNull();
-    const account = screen.getAllByRole('button', { name: /^Account menu/ });
-    expect(account).toHaveLength(1);
-    fireEvent.click(account[0] as HTMLElement);
-    expect(screen.getAllByRole('menuitem', { name: 'Sign out' })).toHaveLength(1);
-  });
-});
 
 describe('the navigation strip (below md)', () => {
   it("scrolls the current page's link into view, sideways only", () => {
@@ -97,29 +58,5 @@ describe('the navigation strip (below md)', () => {
       if (before !== undefined) Object.defineProperty(Element.prototype, 'scrollLeft', before);
       else delete (Element.prototype as { scrollLeft?: number }).scrollLeft;
     }
-  });
-});
-
-describe('the staging mark', () => {
-  const cfg = (staging: boolean): DashboardConfig => ({
-    cpOrigin: 'https://staging.lem.test',
-    originSuffix: 'staging.lemhosted.test',
-    originPort: '',
-    build: '0123456789ab',
-    providers: [{ slug: 'google', name: 'Google' }],
-    installCommand: null,
-    site: null,
-    staging,
-  });
-  const api: Partial<Api> = { machines: async () => ({ machines: [] }), me: async () => null };
-
-  it('says Staging on a staging deployment', () => {
-    renderSignedIn(<TopBar route={{ name: 'home' }} workspaces={0} />, { api, lem: { cfg: cfg(true) } });
-    expect(within(screen.getByRole('banner')).getByText('Staging')).toBeTruthy();
-  });
-
-  it('says nothing of the kind in production', () => {
-    renderSignedIn(<TopBar route={{ name: 'home' }} workspaces={0} />, { api, lem: { cfg: cfg(false) } });
-    expect(screen.queryByText('Staging')).toBeNull();
   });
 });

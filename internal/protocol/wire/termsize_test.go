@@ -24,9 +24,7 @@ import (
 	"testing"
 )
 
-// TestSizeVectors: DecodeSize accepts exactly the vectors marked ok, with
-// the size they name, and EncodeSize gives them back byte for byte. The
-// frame (internal/control/web/test/term.test.mjs) checks the same file.
+// The frame (internal/control/web/test/term.test.mjs) checks the same file.
 func TestSizeVectors(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join(root, "protocol", "vectors", "wire", "terminal-size.json"))
 	if err != nil {

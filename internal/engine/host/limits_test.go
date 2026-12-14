@@ -23,13 +23,11 @@ import (
 	"github.com/lem-app/lem/internal/engine/session"
 )
 
-// stuckPOST opens an upload the upstream reads without end: no FIN, so the
-// stream stays open, holding its slot.
+// No FIN, so the stream stays open, holding its slot.
 func stuckPOST(b *browser, stream uint32) {
 	b.send(stream, swsp.FlagSYN, []byte(`{"type":"http","resource":"`+appA+`","method":"POST","pathname":"/echo"}`))
 }
 
-// resetOf waits for the stream_reset of stream.
 func resetOf(b *browser, stream uint32) swsp.StreamReset {
 	b.h.t.Helper()
 	for {
@@ -44,10 +42,8 @@ func resetOf(b *browser, stream uint32) swsp.StreamReset {
 	}
 }
 
-// The engine-wide app budget spans connections, so two app connections
-// together get no more streams than it allows; and a terminal connection is
-// outside it, so a full app budget refuses no terminal stream.
 func TestEngineBudgetSpansAppConnectionsAndSparesTerminals(t *testing.T) {
+	parallel(t)
 	budget := session.NewBudget(3, session.EngineMaxQueuedBytes)
 	h := newHarness(t, harnessOpts{hooks: hooks{engineStreams: budget}})
 	b1 := h.establish(browserOpts{res: appA})
@@ -61,7 +57,6 @@ func TestEngineBudgetSpansAppConnectionsAndSparesTerminals(t *testing.T) {
 	if r := resetOf(b2, 3); r.Code != "busy" || r.Message != "busy" {
 		t.Fatalf("a fourth app stream across two connections: %+v", r)
 	}
-	// The engine's app budget is full; a terminal still opens.
 	bt := h.establish(browserOpts{res: trmA})
 	if _, reset := bt.open(1, terminalSYN(trmA)); reset != nil {
 		t.Fatalf("a full app budget refused a terminal: %+v", reset)
@@ -71,9 +66,8 @@ func TestEngineBudgetSpansAppConnectionsAndSparesTerminals(t *testing.T) {
 	}
 }
 
-// Every connection to one resource shares its budget: an app open in many
-// tabs exhausts only itself.
 func TestResourceBudgetSpansItsConnections(t *testing.T) {
+	parallel(t)
 	rb := session.NewBudget(2, session.ResourceMaxQueuedBytes) // only appA connects
 	h := newHarness(t, harnessOpts{hooks: hooks{resourceBudget: func() *session.Budget { return rb }}})
 	b1 := h.establish(browserOpts{res: appA})
@@ -87,8 +81,6 @@ func TestResourceBudgetSpansItsConnections(t *testing.T) {
 	}
 }
 
-// closeConn closes the engine's end of cid, as a lease end or the browser's
-// close does.
 func closeConn(h *harness, cid string) {
 	h.engine.mu.Lock()
 	hc := h.engine.conns[cid]
@@ -99,9 +91,8 @@ func closeConn(h *harness, cid string) {
 	hc.close(closeLease)
 }
 
-// The per-resource budgets are only those of resources connected now: an
-// entry goes with its resource's last connection.
 func TestResourceBudgetGoesWithItsLastConnection(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOpts{})
 	b1 := h.establish(browserOpts{res: appA})
 	b2 := h.establish(browserOpts{res: appA})

@@ -234,9 +234,12 @@ lanes_wired() {
   grep -qF 'docker cp "$RUNNER:/e2e/tests/results" "$OUT/playwright-$name" >/dev/null 2>&1 || copied=$?' scripts/e2e.sh &&
     grep -qF 'if [ "$1" = playwright ] && ! lem_retried_record_ok "$copied" "$OUT/playwright-$name" "$OUT/$name.log"; then rc=1; fi' scripts/e2e.sh &&
     ! grep -qE 'docker cp "\$RUNNER:/e2e/tests/results".*\|\| true' scripts/e2e.sh &&
-    grep -qF 'docker cp "$RUNNER:/rt/tests/results" "$OUT/playwright" >/dev/null 2>&1 || copied1=$?' scripts/runtime-e2e.sh &&
-    grep -qF 'lem_retried_record_ok "$copied1" "$OUT/playwright" <(docker logs "$RUNNER" 2>&1) || rc=1' scripts/runtime-e2e.sh &&
-    grep -qF 'lem_retried_record_ok "$copied2" "$OUT/playwright-2" <(docker logs "$RUNNER2" 2>&1) || rc=1' scripts/runtime-e2e.sh
+    # Every topology's runner, in the teardown's loop over them.
+    sed -n '/^cleanup() {$/,/^}$/p' scripts/runtime-e2e.sh >"$RQ/cleanup" &&
+    awk '/^    for i in \$TOPOS; do$/ {l = 1} l {print} l && /^    done$/ {exit}' "$RQ/cleanup" >"$RQ/loop" &&
+    grep -qF 'docker cp "$(runner_of "$i"):/rt/tests/results" "$(results_of "$i")" >/dev/null 2>&1 || copied=$?' "$RQ/loop" &&
+    grep -qF 'if [ "$rc" = 0 ]; then lem_retried_record_ok "$copied" "$(results_of "$i")" <(docker logs "$(runner_of "$i")" 2>&1) || rc=1; fi' "$RQ/loop" &&
+    [ "$(grep -c '/rt/tests/results' scripts/runtime-e2e.sh)" = 1 ]
 }
 check "lanes: e2e.sh and runtime-e2e.sh fail a lane whose record is lost, with the switch on" lanes_wired
 rm -rf "$RL"

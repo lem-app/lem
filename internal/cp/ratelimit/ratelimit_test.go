@@ -23,9 +23,8 @@ import (
 
 var t0 = time.Unix(1_800_000_000, 0).UTC()
 
-// a table held full of live keys does not make every refused call
-// walk it under the mutex: AllowBounded sweeps at most once per
-// SweepEvery, and a key that ages out is dropped by the next sweep.
+// A table held full of live keys must not make every refused call walk it under
+// the mutex.
 func TestSweepAtMostOncePerInterval(t *testing.T) {
 	const max = 100
 	w := New(1, time.Hour)
@@ -45,11 +44,9 @@ func TestSweepAtMostOncePerInterval(t *testing.T) {
 	if _, full := w.AllowBounded("again", t0.Add(SweepEvery), max); !full || w.sweeps != 2 {
 		t.Fatalf("SweepEvery later: full %v, %d sweeps", full, w.sweeps)
 	}
-	// Every key aged out: the next sweep makes room.
 	if ok, full := w.AllowBounded("later", t0.Add(time.Hour+2*SweepEvery), max); !ok || full {
 		t.Fatalf("once aged out: %v %v", ok, full)
 	}
-	// Add sweeps on the same schedule past sweepAt.
 	a := New(1, time.Hour)
 	for i := 0; i < sweepAt+500; i++ {
 		a.Add(fmt.Sprintf("k%d", i), t0)

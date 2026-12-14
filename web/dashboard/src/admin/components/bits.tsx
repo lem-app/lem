@@ -13,10 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The small parts every admin page uses: ids (shortened, linked, copied),
-// times (relative and UTC), status badges, key-value lists, sections and
-// the page header with Refresh.
-
 import { ArrowClockwiseIcon, CheckIcon, CopyIcon } from '@phosphor-icons/react';
 import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { Dot } from '@/components/brand';
@@ -34,7 +30,6 @@ import { cn } from '@/lib/utils';
 import { machinePath, navigate, userPath } from '../router';
 import { relative, shortId, utc, utcClock } from '../lib/format';
 
-/** Copies `text`, and says "Copied" for 2 s (to the eye and to a screen reader). */
 export function CopyButton({ text, label }: { text: string; label: string }) {
   const [copied, setCopied] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -67,7 +62,6 @@ export function CopyButton({ text, label }: { text: string; label: string }) {
   );
 }
 
-/** An internal link that navigates without a reload. */
 export function Link({ href, className, children, ...props }: ComponentProps<'a'> & { href: string }) {
   return (
     <a
@@ -88,8 +82,6 @@ export function Link({ href, className, children, ...props }: ComponentProps<'a'
   );
 }
 
-/** An id: shortened in monospace (the whole id in its title), linked to its
- * page when `href` is given, with a copy button. "–" for none. */
 export function Id({ id, href, full = false }: { id: string; href?: string; full?: boolean }) {
   if (id === '') return <span className="text-muted-foreground">–</span>;
   const text = full ? id : shortId(id);
@@ -107,9 +99,7 @@ export function Id({ id, href, full = false }: { id: string; href?: string; full
   );
 }
 
-/** What stands beside an id: a user's email or a machine's name, as text
- * (its owner's words: never markup), cut short with the whole in its
- * title. Nothing when there is none. */
+// Its owner's words: rendered as text, never markup.
 function Beside({ text }: { text: string }) {
   if (text === '') return null;
   return (
@@ -119,9 +109,6 @@ function Beside({ text }: { text: string }) {
   );
 }
 
-/** A user's id, linked to their page, and their email beside it; the
- * id alone when the user has no
- * email or is gone, "–" for none. */
 export function UserRef({ id, email, full = false }: { id: string; email: string; full?: boolean }) {
   if (id === '') return <Id id="" />;
   return (
@@ -132,8 +119,6 @@ export function UserRef({ id, email, full = false }: { id: string; email: string
   );
 }
 
-/** A machine's id, linked to its page, and its name beside it; the id alone
- * when the machine is gone, "–" for none. */
 export function MachineRef({ id, name, full = false }: { id: string; name: string; full?: boolean }) {
   if (id === '') return <Id id="" />;
   return (
@@ -144,8 +129,6 @@ export function MachineRef({ id, name, full = false }: { id: string; name: strin
   );
 }
 
-/** A time relative to the server's now, the UTC time in its title; "never"
- * (or `none`) when null. */
 export function Time({ ms, now, none = 'never' }: { ms: number | null; now: number; none?: string }) {
   if (ms === null) return <span className="text-muted-foreground">{none}</span>;
   return (
@@ -155,7 +138,6 @@ export function Time({ ms, now, none = 'never' }: { ms: number | null; now: numb
   );
 }
 
-/** "2 Dec 2026, 09:14:03 UTC (2 d ago)": a detail page's time. */
 export function FullTime({ ms, now, none = 'never' }: { ms: number | null; now: number; none?: string }) {
   if (ms === null) return <span className="text-muted-foreground">{none}</span>;
   return (
@@ -188,7 +170,7 @@ export function StatusBadge({ status }: { status: string }) {
   }
 }
 
-/** A dot and the word: never the colour alone. */
+// A dot and the word: never the colour alone.
 export function Online({ online }: { online: boolean }) {
   return (
     <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
@@ -211,7 +193,6 @@ export function KeyValues({ rows }: { rows: [ReactNode, ReactNode][] }) {
   );
 }
 
-/** A titled card: the pages' sections. */
 export function Section({
   title,
   description,
@@ -225,7 +206,6 @@ export function Section({
   actions?: ReactNode;
   children: ReactNode;
   className?: string;
-  /** No padding around the content: a table fills the card. */
   flush?: boolean;
 }) {
   return (
@@ -242,7 +222,6 @@ export function Section({
   );
 }
 
-/** The page's title row: heading, a line, "Updated …" and Refresh. */
 export function PageTop({
   title,
   description,
@@ -285,7 +264,6 @@ export function PageTop({
   );
 }
 
-/** A text filter that writes to the URL 300 ms after typing stops. */
 export function FilterInput({
   value,
   onCommit,
@@ -303,7 +281,6 @@ export function FilterInput({
   return <Input value={text} onChange={(e) => setText(e.target.value)} spellCheck={false} {...props} />;
 }
 
-/** A number for a tile or table: monospace digits, right where it belongs. */
 export function Num({ children, className }: { children: ReactNode; className?: string }) {
   return <span className={cn('font-mono tabular-nums', className)}>{children}</span>;
 }

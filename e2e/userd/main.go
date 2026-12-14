@@ -14,24 +14,9 @@
 // Public License for more details.
 
 // Command lem-e2e-userd stands in for `systemd --user` in the end-to-end
-// harness (tests only; e2e/README.md, "Machines"). Containers have no user
-// manager, so this runs one of the engine's two units the way systemd
-// would, from the very templates the installer places
-// (internal/engine/resources/internal/tmux/units, resources.Units):
-//
-//	lem-e2e-userd lem-tmux.service    the tmux server (one container)
-//	lem-e2e-userd lem-engine.service   the engine (a sibling container)
-//
-// For each it reads [Service]: ExecStart, with @TMUX_BIN@ and @LEM_BIN@
-// replaced as the installer does and %t (XDG_RUNTIME_DIR) and %E
-// (XDG_CONFIG_HOME) expanded as systemd does; RuntimeDirectory (created
-// 0700); Restart=on-failure with RestartSec and RestartPreventExitStatus.
-// For lem-tmux.service it also places tmux.conf at %E/lem/tmux.conf, and
-// binds %t/systemd/private, the socket by which the tmux provider tells
-// that a user manager runs (tmux.SystemdUserRunning). The two containers
-// share %t (a volume) and their network and PID namespaces, as two units
-// of one user session do, so restarting the engine's container leaves the
-// shells running, which is what "restart the engine and reattach" needs.
+// harness, running one engine unit from the installer's own templates. The two
+// containers share %t and their network and PID namespaces, so restarting the
+// engine's container leaves the shells running.
 package main
 
 import (
@@ -97,7 +82,6 @@ func main() {
 	run(name, u)
 }
 
-// load reads the unit's [Service] section.
 func load(name, rt, cfg string) (*unit, error) {
 	b, err := resources.Units.ReadFile("units/" + name)
 	if err != nil {
@@ -186,8 +170,6 @@ func userManager(rt string) error {
 	return nil
 }
 
-// run keeps the unit's process up as Restart=on-failure does, and passes
-// SIGTERM and SIGINT on, as systemd's stop does.
 func run(name string, u *unit) {
 	sigs := make(chan os.Signal, 1)
 	signal.Notify(sigs, syscall.SIGTERM, syscall.SIGINT)

@@ -46,8 +46,7 @@ var me = uint32(os.Getuid())
 
 const other = uint32(4242)
 
-// row formats one /proc/net/tcp* row the way the kernel does: each 32-bit
-// word of the address in host byte order, %08X.
+// Each 32-bit word of the address in host byte order, %08X, as the kernel does.
 func row(i int, ap netip.AddrPort, st uint8, uid uint32) string {
 	b := ap.Addr().AsSlice()
 	var hex string
@@ -88,7 +87,6 @@ func tables(t *testing.T, v4, v6 []sock) Tables {
 	return tb
 }
 
-// fakeProc writes a proc root with the given tables.
 func fakeProc(t *testing.T, v4, v6 []sock) string {
 	t.Helper()
 	root := t.TempDir()
@@ -144,9 +142,7 @@ func FuzzParseProcNet(f *testing.F) {
 	})
 }
 
-// The row-matching rule: exact beats wildcard beats dual-stack; only
-// LISTEN rows on the port count; different UIDs at the winning level are
-// ambiguous.
+// Exact beats wildcard beats dual-stack; different UIDs at the winning level are ambiguous.
 func TestFindListener(t *testing.T) {
 	a4 := netip.MustParseAddrPort("127.0.0.1:3000")
 	a6 := netip.MustParseAddrPort("[::1]:3000")
@@ -159,8 +155,7 @@ func TestFindListener(t *testing.T) {
 		{"none", nil, nil, a4, Listener{}},
 		{"exact", []sock{{"127.0.0.1:3000", 0x0A, me}, {"0.0.0.0:3000", 0x0A, other}}, nil, a4, Listener{Found: true, UID: me}},
 		{"wildcard v4", []sock{{"0.0.0.0:3000", 0x0A, other}}, []sock{{"[::]:3000", 0x0A, me}}, a4, Listener{Found: true, UID: other}},
-		// Linux's lookup follows the levels: another UID's [::] (on Linux it
-		// can only be v6-only) never outranks an IPv4 winner.
+		// On Linux another UID's [::] can only be v6-only, so it never outranks an IPv4 winner.
 		{"exact beside another UID's [::]", []sock{{"127.0.0.1:3000", 0x0A, me}}, []sock{{"[::]:3000", 0x0A, other}}, a4, Listener{Found: true, UID: me}},
 		{"wildcard v4 beside another UID's [::]", []sock{{"0.0.0.0:3000", 0x0A, me}}, []sock{{"[::]:3000", 0x0A, other}}, a4, Listener{Found: true, UID: me}},
 		// Linux delivers IPv4 to an AF_INET6 socket on ::ffff:0.0.0.0.
@@ -183,16 +178,9 @@ func TestFindListener(t *testing.T) {
 	}
 }
 
-// Darwin tables: for an IPv4
-// dial, a listener of another UID at either wildcard level that serves
-// IPv4 refuses the dial for the pinned UID, whichever level the pinned
-// listener won. Shape of the attack: the victim's AF_INET6 socket on
-// [::ffff:0.0.0.0]:P (a tcp row on darwin, level 2) with SO_REUSEPORT,
-// joined by another user's dual-stack [::]:P (level 3), which XNU may
-// prefer. Another user's [::]:P read as v6-only (inp_vflag 0x2) refuses
-// the app too: no darwin row shows a socket is truly v6-only, so the second reading counts it, even beside an AF_INET
-// listener whose row is VflagFixed. A tcp6 row marked VflagFixed (which
-// the parser never makes) is not trusted either.
+// The attack: the victim's AF_INET6 socket on [::ffff:0.0.0.0]:P with
+// SO_REUSEPORT, joined by another user's dual-stack [::]:P, which XNU may prefer.
+// No darwin row proves a socket v6-only, so a foreign [::] read as v6-only refuses too.
 func TestDarwinWildcardLevelsShareOneUID(t *testing.T) {
 	a4 := "127.0.0.1:3000"
 	g := Guard{Pin: resource.ListenerPin{UID: me}}
@@ -221,9 +209,8 @@ func TestDarwinWildcardLevelsShareOneUID(t *testing.T) {
 			t.Errorf("darwin, %s: pin uid %d, listener %+v: %s, want %s", c.name, me, l, r, ReasonForeign)
 		}
 	}
-	// A foreign [::] read as v6-only beside the pinned IPv4 listener (on
-	// Linux it is no competitor): the cost of not trusting a v6-only row.
-	// Alone, it is found, so a none pin refuses too.
+	// The cost of not trusting a v6-only row: refused beside the pinned IPv4
+	// listener though on Linux it is no competitor.
 	for _, v4 := range [][]sock{{{"0.0.0.0:3000", 0x0A, me}}, {{"127.0.0.1:3000", 0x0A, me}}} {
 		l := FindListener(darwin(v4, []sock{{"[::]:3000", 0x0A, other}}, true), netip.MustParseAddrPort(a4))
 		if r := reason(g.checkListener(l, a4)); r != ReasonForeign {
@@ -234,22 +221,15 @@ func TestDarwinWildcardLevelsShareOneUID(t *testing.T) {
 	if l := FindListener(darwin(nil, []sock{{"[::]:3000", 0x0A, other}}, true), netip.MustParseAddrPort(a4)); reason(none.checkListener(l, a4)) != ReasonForeign {
 		t.Errorf("darwin: none pin, a foreign [::] read as v6-only alone: %+v", l)
 	}
-	// The pinned UID alone on every level still passes.
 	l := FindListener(darwin([]sock{{"127.0.0.1:3000", 0x0A, me}, {"0.0.0.0:3000", 0x0A, me}}, []sock{{"[::]:3000", 0x0A, me}}, false), netip.MustParseAddrPort(a4))
 	if err := g.checkListener(l, a4); err != nil {
 		t.Fatalf("one UID on every level: %v", err)
 	}
 }
 
-// on darwin a socket's
-// owner can hold its inp_vflag flipped for the whole table read, with a
-// bind() on the bound socket: XNU's tcp6_usr_bind writes vflag 0x2 (any
-// v6 address) or 0x1 (a v4-mapped one), then waits for the table lock the
-// pcblist sysctl holds, then restores it. Only an AF_INET socket is
-// VflagFixed; an AF_INET6 socket with IPV6_V6ONLY may still take IPv4.
-// Every other row may be read in the wrong
-// family, so a foreign listener that could take the dial must refuse it in
-// whichever family it reads.
+// On darwin a socket's owner can hold its inp_vflag flipped for the whole
+// table read (bind() on the bound socket waits for the lock pcblist holds), so
+// a foreign listener that could take the dial must refuse it in either family.
 func TestDarwinUntrustedVflag(t *testing.T) {
 	type row struct {
 		ap    string
@@ -278,17 +258,15 @@ func TestDarwinUntrustedVflag(t *testing.T) {
 		dial string
 		tb   Tables
 	}{
-		// The attack's shape: this user's dual-stack [::] joined by another
-		// user's dual-stack [::] (SO_REUSEPORT), which reads as v6-only (0x2)
-		// during its owner's bind([::1]:0). Either may get 127.0.0.1.
+		// The attack: a foreign dual-stack [::] (SO_REUSEPORT) reads as v6-only during
+		// its owner's bind([::1]:0); either may get 127.0.0.1.
 		{"[::] beside a foreign [::] read as v6-only", pin, "127.0.0.1:3000",
 			darwin(row{"[::]:3000", me, false, false}, row{"[::]:3000", other, false, true})},
 		{"0.0.0.0 beside a foreign [::] read as v6-only", pin, "127.0.0.1:3000",
 			darwin(row{"0.0.0.0:3000", me, true, false}, row{"[::]:3000", other, false, true})},
 		{"none pin, a foreign [::] read as v6-only", none, "127.0.0.1:3000",
 			darwin(row{"[::]:3000", other, false, true})},
-		// The symmetric flip: bind(::ffff:127.0.0.1:0) makes the foreign
-		// dual-stack [::] a tcp 0.0.0.0 row (0x1), out of an IPv6 dial's levels.
+		// bind(::ffff:127.0.0.1:0) makes the foreign [::] a tcp 0.0.0.0 row, out of an IPv6 dial's levels.
 		{"[::] beside a foreign [::] read as tcp 0.0.0.0, dialled as ::1", pin, "[::1]:3000",
 			darwin(row{"[::]:3000", me, false, false}, row{"0.0.0.0:3000", other, false, false})},
 		{"none pin, a foreign [::] read as tcp 0.0.0.0, dialled as ::1", none, "[::1]:3000",
@@ -296,20 +274,16 @@ func TestDarwinUntrustedVflag(t *testing.T) {
 		// A foreign [::1] read as 0x1 is the tcp row 0.0.0.1.
 		{"[::] beside a foreign [::1] read as tcp 0.0.0.1", pin, "[::1]:3000",
 			darwin(row{"[::]:3000", me, false, false}, row{"0.0.0.1:3000", other, false, false})},
-		// An AF_INET6 socket bound to ::ffff:127.0.0.1 holds 127.0.0.1 in the
-		// last 4 bytes; read as 0x2 it is the tcp6 row ::127.0.0.1, and XNU
-		// would give it 127.0.0.1 before this user's wildcard.
+		// ::ffff:127.0.0.1 read as 0x2 is the tcp6 row ::127.0.0.1, which XNU would
+		// give 127.0.0.1 before this user's wildcard.
 		{"0.0.0.0 beside a foreign mapped 127.0.0.1 read as tcp6", pin, "127.0.0.1:3000",
 			darwin(row{"0.0.0.0:3000", me, true, false}, row{"[::7f00:1]:3000", other, false, true})},
-		// This user's own dual-stack [::] caught mid-bind reads as v6-only:
-		// the second reading finds it, the first does not, and the one dial
-		// is refused rather than decided on two different answers.
+		// Caught mid-bind: the second reading finds it, the first does not, and the
+		// dial is refused rather than decided on two different answers.
 		{"own [::] read as v6-only", pin, "127.0.0.1:3000",
 			darwin(row{"[::]:3000", me, false, true})},
-		// A foreign [::] read as v6-only beside this user's AF_INET
-		// 0.0.0.0, whether a true v6-only socket or a poisoned one that takes
-		// IPv4: the table cannot tell them apart. A tcp6 row marked
-		// VflagFixed is not trusted either, so the case is refused both ways.
+		// The table cannot tell a true v6-only socket from a poisoned one that takes
+		// IPv4, and a tcp6 row marked VflagFixed is not trusted either.
 		{"0.0.0.0 beside a foreign [::] read as v6-only, the row VflagFixed", pin, "127.0.0.1:3000",
 			darwin(row{"0.0.0.0:3000", me, true, false}, row{"[::]:3000", other, true, true})},
 		{"127.0.0.1 beside a foreign [::] read as v6-only, the row VflagFixed", pin, "127.0.0.1:3000",
@@ -322,10 +296,7 @@ func TestDarwinUntrustedVflag(t *testing.T) {
 			t.Errorf("darwin, %s: %+v: %s, want %s", c.name, l, r, ReasonForeign)
 		}
 	}
-	// What stays allowed: this user's dual-stack [::] alone, on both
-	// families; a foreign AF_INET 0.0.0.0 beside this user's v6-only [::1],
-	// for an IPv6 dial; and a foreign v6-only [::1] beside this user's
-	// 127.0.0.1 (read as tcp, it is 0.0.0.1, no wildcard).
+	// Read as tcp, a foreign v6-only [::1] is 0.0.0.1, no wildcard.
 	for _, c := range []struct {
 		name, dial string
 		tb         Tables
@@ -342,18 +313,15 @@ func TestDarwinUntrustedVflag(t *testing.T) {
 			t.Errorf("darwin, %s, dialled as %s: %+v %v", c.name, c.dial, l, err)
 		}
 	}
-	// Linux tables are read once: a [::] there is never v6-only (V6Only is
-	// darwin's), and the levels are Linux's own lookup order.
+	// A Linux [::] is never v6-only (V6Only is darwin's).
 	lin := Tables{TCP: []Socket{{Addr: any4, Port: 3000, State: stListen, UID: me}}, TCP6: []Socket{{Addr: any6, Port: 3000, State: stListen, UID: other, V6Only: true}}}
 	if l := FindListener(lin, netip.MustParseAddrPort("127.0.0.1:3000")); !l.Found || l.Ambiguous || l.UID != me {
 		t.Errorf("linux: the darwin rule ran: %+v", l)
 	}
 }
 
-// The program check (Guard.Program, via ListenerRows) gets the rows of
-// both readings of a darwin table when they agree on one UID: here the first reading's winner is this user's AF_INET
-// 0.0.0.0 alone, and the second reading adds this user's [::] read as
-// v6-only, a socket of another program that may take the dial too.
+// The second reading adds this user's [::] read as v6-only: a socket of
+// another program that may take the dial too.
 func TestDarwinListenerRowsBothReadings(t *testing.T) {
 	tb := Tables{Darwin: true,
 		TCP:  []Socket{{Addr: any4, Port: 3000, State: stListen, UID: me, VflagFixed: true, Handle: 1, Gen: 1}},
@@ -370,17 +338,14 @@ func TestDarwinListenerRowsBothReadings(t *testing.T) {
 	if !slices.Contains(handles, 1) || !slices.Contains(handles, 2) {
 		t.Errorf("rows for the program check: %+v, want both sockets (handles 1 and 2)", rows)
 	}
-	// Linux is read once: its rows are the winning level's alone.
 	lin := Tables{TCP: tb.TCP, TCP6: tb.TCP6}
 	if _, rows := ListenerRows(lin, netip.MustParseAddrPort("127.0.0.1:3000")); len(rows) != 1 || rows[0].Handle != 1 {
 		t.Errorf("linux rows: %+v", rows)
 	}
 }
 
-// On Linux any local user can bind a
-// v6-only [::]:P beside a running 127.0.0.1:P or 0.0.0.0:P app (no bind
-// conflict), and /proc/net/tcp6 shows it as [::]. It must not turn the
-// app into foreign_listener: Linux never hands it an IPv4 connection.
+// Any local user can bind a v6-only [::]:P beside a 127.0.0.1:P app on Linux;
+// it must not be foreign_listener, since Linux never hands it an IPv4 connection.
 func TestLinuxV6OnlyBesideIPv4AppIsAllowed(t *testing.T) {
 	a4 := "127.0.0.1:3000"
 	g := Guard{Pin: resource.ListenerPin{UID: me}}
@@ -391,7 +356,6 @@ func TestLinuxV6OnlyBesideIPv4AppIsAllowed(t *testing.T) {
 			t.Errorf("%s beside another user's [::]: %+v %v", v4[0].ap, l, err)
 		}
 	}
-	// What Linux does refuse is unchanged: a foreign listener that wins.
 	l := FindListener(tables(t, nil, []sock{{"[::]:3000", 0x0A, other}}), netip.MustParseAddrPort(a4))
 	if r := reason(g.checkListener(l, a4)); r != ReasonForeign {
 		t.Errorf("another user's [::] alone: %s", r)
@@ -402,8 +366,6 @@ func TestLinuxV6OnlyBesideIPv4AppIsAllowed(t *testing.T) {
 	}
 }
 
-// acceptCounter is a listener that counts accepted connections and keeps
-// each one's remote address.
 type acceptCounter struct {
 	net.Listener
 	n       atomic.Int32
@@ -411,8 +373,7 @@ type acceptCounter struct {
 	remotes []netip.AddrPort
 }
 
-// from counts the accepted connections that came from src. A dual-stack
-// listener sees an IPv4 peer as ::ffff:a.b.c.d.
+// A dual-stack listener sees an IPv4 peer as ::ffff:a.b.c.d.
 func (a *acceptCounter) from(src netip.AddrPort) int {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -425,9 +386,7 @@ func (a *acceptCounter) from(src netip.AddrPort) int {
 	return k
 }
 
-// settledFrom waits until at least want connections from src are accepted
-// (5 s at most), then 100 ms more, and returns how many there were: one
-// that was coming is counted by then.
+// The extra 100 ms lets a connection that was coming be counted.
 func (a *acceptCounter) settledFrom(src netip.AddrPort, want int) int {
 	for deadline := time.Now().Add(5 * time.Second); a.from(src) < want && time.Now().Before(deadline); {
 		time.Sleep(5 * time.Millisecond)
@@ -481,8 +440,7 @@ func reason(err error) string {
 	return "other: " + err.Error()
 }
 
-// A tampered row naming a non-loopback address is refused at dial
-// even with load-time Validate skipped; an in-process port move is refused.
+// Validate is skipped, so the dial-time check alone must refuse the tampered row.
 func TestDialGuard(t *testing.T) {
 	wild := listen(t, "tcp4", "0.0.0.0:0") // reachable on 127.0.0.2 as well
 	p := port(wild)
@@ -513,10 +471,7 @@ func TestDialGuard(t *testing.T) {
 	}
 }
 
-// Once the pinned dev server stops and another UID
-// binds the port, dials are refused before connect and the listener
-// records zero accepts. The other UID is simulated with a proc root whose
-// table names it, over a real listener.
+// The other UID is simulated with a proc root whose table names it, over a real listener.
 func TestPinnedListenerUID(t *testing.T) {
 	l := listen(t, "tcp4", "127.0.0.1:0")
 	target := netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), port(l))
@@ -531,12 +486,10 @@ func TestPinnedListenerUID(t *testing.T) {
 	if l.n.Load() != 0 {
 		t.Fatalf("foreign listener accepted %d", l.n.Load())
 	}
-	// Real tables: our own listener passes.
 	g.ProcRoot = ""
 	if r := reason(dial(g, target.String())); r != "connected" {
 		t.Fatalf("own listener: %s", r)
 	}
-	// "none" pin: passes with no row, refused once one appears.
 	none := Guard{Target: target, Pin: resource.ListenerPin{None: true}, ProcRoot: fakeProc(t, nil, nil)}
 	if r := reason(dial(none, target.String())); r != "connected" {
 		t.Fatalf("none pin, no row: %s", r)
@@ -545,23 +498,20 @@ func TestPinnedListenerUID(t *testing.T) {
 	if r := reason(dial(none, target.String())); r != ReasonForeign {
 		t.Fatalf("none pin, a row appeared: %s", r)
 	}
-	// A pinned UID with no row at all is refused too (nothing of the
-	// owner's is listening; a DNAT target would need the none pin).
+	// Nothing of the owner's is listening; a DNAT target would need the none pin.
 	g.ProcRoot = fakeProc(t, nil, nil)
 	if r := reason(dial(g, target.String())); r != ReasonNoListen {
 		t.Fatalf("pinned UID, no row: %s", r)
 	}
 }
 
-// guardChecks is what watchedDialer saw of a dial's guard checks.
 type guardChecks struct {
 	n     atomic.Int32 // Control calls: one per socket the dial opens
 	bound atomic.Bool  // a socket had a local port when its check returned
 }
 
-// watchedDialer is g's dialer with its guard checks watched: counted, and
-// each socket's local port read as the check returns. A socket the check
-// connected (or bound) has one; the dialer binds and connects only after.
+// A socket the check connected (or bound) has a local port; the dialer binds
+// and connects only after the check.
 func watchedDialer(g Guard) (*net.Dialer, *guardChecks) {
 	d := g.Dialer(time.Second)
 	var w guardChecks
@@ -585,8 +535,7 @@ func watchedDialer(g Guard) (*net.Dialer, *guardChecks) {
 	return d, &w
 }
 
-// freeSource is a loopback address and port nothing holds now, for a dial's
-// LocalAddr: a connection from it to a test's listener is that dial's.
+// A connection from this source to a test's listener is that dial's.
 func freeSource(t *testing.T) netip.AddrPort {
 	t.Helper()
 	r, err := net.Listen("tcp4", "127.0.0.1:0")
@@ -598,13 +547,8 @@ func freeSource(t *testing.T) netip.AddrPort {
 	return src
 }
 
-// An engine-owned [::]:P listener serves a 127.0.0.1:P
-// route; the same socket owned by another UID is refused before connect.
-// The listener is the test user's in the real tables, so any process of
-// that user in this network namespace may connect to it (`go test ./...`
-// runs the discovery tests of other packages beside this one, and their
-// title fetch dials every listener of the user): the test counts only the
-// connections that come from its own dials' source addresses.
+// Other packages' discovery tests dial every listener of this user in
+// parallel, so only connections from this test's own source addresses count.
 func TestDualStack(t *testing.T) {
 	l := listen(t, "tcp", "[::]:0")
 	target := netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), port(l))
@@ -616,7 +560,6 @@ func TestDualStack(t *testing.T) {
 		t.Skipf("no dual-stack row for %v (IPv6 disabled?): %+v", target, got)
 	}
 	g := Guard{Target: target, Pin: resource.ListenerPin{UID: me}}
-	// Own listener: one check, one socket, one connection, accepted.
 	d, w := watchedDialer(g)
 	c, err := d.DialContext(context.Background(), "tcp", target.String())
 	if err != nil {
@@ -627,11 +570,8 @@ func TestDualStack(t *testing.T) {
 	if n := l.settledFrom(src, 1); n != 1 || w.n.Load() != 1 {
 		t.Fatalf("own dual-stack listener: %d connection(s) accepted from %v, %d guard check(s); want 1 and 1", n, src, w.n.Load())
 	}
-	// The same socket, another UID's in the tables: refused by the one
-	// check, on a socket the check left unconnected, and nothing from this
-	// dial's source is ever accepted. The source is fixed (LocalAddr) so
-	// that a connect the dialer made anyway is told apart from another
-	// process's.
+	// The source is fixed (LocalAddr) so that a connect the dialer made anyway is
+	// told apart from another process's.
 	wildcard := netip.AddrPortFrom(netip.IPv6Unspecified(), port(l))
 	g.ProcRoot = fakeProc(t, nil, []sock{{wildcard.String(), 0x0A, other}})
 	d, w = watchedDialer(g)
@@ -652,9 +592,6 @@ func TestDualStack(t *testing.T) {
 	}
 }
 
-// app.create: another UID's listener fails foreign_listener with that
-// UID; resubmitting with listener_uid set to it pins it. Nothing
-// listening pins the engine; a connect with no row reports "none".
 func TestChoosePinsTheListenerOwner(t *testing.T) {
 	ctx := context.Background()
 	l := listen(t, "tcp4", "127.0.0.1:0")
@@ -673,8 +610,6 @@ func TestChoosePinsTheListenerOwner(t *testing.T) {
 	if _, _, err := Choose(ctx, CreateRequest{Port: p, ListenerUID: &wire.ListenerUID{UID: 7}}, me, proc); resource.CodeOf(err) != resource.ErrForeignListener {
 		t.Fatalf("approval of the wrong UID: %v", err)
 	}
-	// A connect that succeeds with no row: listener "none", approved by
-	// the none pin.
 	empty := fakeProc(t, nil, nil)
 	_, _, err = Choose(ctx, CreateRequest{Port: p}, me, empty)
 	if !errors.As(err, &re) || re.Listener == nil || !re.Listener.None {
@@ -683,7 +618,6 @@ func TestChoosePinsTheListenerOwner(t *testing.T) {
 	if _, pin, err := Choose(ctx, CreateRequest{Port: p, ListenerUID: &wire.ListenerUID{None: true}}, me, empty); err != nil || !pin.None {
 		t.Fatalf("none approved: %+v %v", pin, err)
 	}
-	// Our own listener is pinned to us; nothing listening pins us too.
 	if _, pin, err := Choose(ctx, CreateRequest{Port: p}, me, ""); err != nil || pin.UID != me || pin.None {
 		t.Fatalf("own: %+v %v", pin, err)
 	}
@@ -704,7 +638,6 @@ func TestChoosePrefersEngineOwnedFamily(t *testing.T) {
 	}
 }
 
-// upstreamServer is a fixed upstream that records what it receives.
 type upstreamServer struct {
 	l     *acceptCounter
 	reqs  chan *http.Request
@@ -744,8 +677,6 @@ func get(t *testing.T, u *Upstream, path string, h http.Header) *http.Response {
 	return resp
 }
 
-// A redirect to another port goes back to the browser, every time;
-// the other port records zero accepts.
 func TestRedirectsAreNotFollowed(t *testing.T) {
 	otherL := listen(t, "tcp4", "127.0.0.1:0")
 	loc := fmt.Sprintf("http://127.0.0.1:%d/", port(otherL))
@@ -761,7 +692,6 @@ func TestRedirectsAreNotFollowed(t *testing.T) {
 	}
 }
 
-// A path naming another target is just a path.
 func TestNoDynamicTargets(t *testing.T) {
 	otherL := listen(t, "tcp4", "127.0.0.1:0")
 	got := make(chan string, 1)
@@ -781,9 +711,7 @@ func TestNoDynamicTargets(t *testing.T) {
 	}
 }
 
-// Forged forwarding and Lem headers, hop-by-hop headers and those
-// nominated in Connection are stripped; nothing is added but
-// X-Forwarded-For from what the engine knows; Host is the literal target.
+// Nothing is added but X-Forwarded-For from what the engine knows; Host is the literal target.
 func TestProxyStripsForgedAndHopByHopHeaders(t *testing.T) {
 	got := make(chan http.Header, 1)
 	hosts := make(chan string, 1)
@@ -814,7 +742,6 @@ func TestProxyStripsForgedAndHopByHopHeaders(t *testing.T) {
 	if host := <-hosts; host != target.String() {
 		t.Errorf("Host %q, want %q", host, target)
 	}
-	// Without a client IP, a forged X-Forwarded-For is removed, not kept.
 	if f := FilterRequestHeaders(http.Header{"X-Forwarded-For": {"127.0.0.1"}}, netip.Addr{}); f.Get("X-Forwarded-For") != "" {
 		t.Fatal("forged X-Forwarded-For kept")
 	}

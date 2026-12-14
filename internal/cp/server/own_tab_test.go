@@ -25,11 +25,7 @@ import (
 	"github.com/lem-app/lem/internal/cp/cptest"
 )
 
-// the runtime's own-tab switch is the
-// control plane's one switch, cfg.OwnTabs(): off by default, and off where
-// the frames are same-site with the dashboard even when turned on. Only
-// when it is on does a frame's entry page name its tab shell as an
-// ancestor, and the runtime learn it (lem-config.js).
+// Off where the frames are same-site with the dashboard even when turned on.
 func TestRuntimeOwnTabFollowsConfig(t *testing.T) {
 	core := strings.Repeat("a", 20)
 	cases := []struct {

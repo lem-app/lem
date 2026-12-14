@@ -13,13 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * The signed-in dashboard: the
- * shared inventory and the dialog controller, the sidebar, the top bar, the
- * machine notices and the page of the route. The workspace stays mounted on
- * every page (hidden off it), so its frames never reload.
- */
-
 import { useContext, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { LemContext, useLem, type Lem } from '@/app-context';
 import { DialogsProvider } from '@/components/dialogs/DialogHost';
@@ -85,7 +78,6 @@ function Page({ route }: { route: Route }) {
   }
 }
 
-/** Shared with me, while sharing is on; with it off, the page is not one of Lem's. */
 function SharedRoute() {
   const { state } = useSharing();
   if (state === 'off') return <NotFound />;
@@ -98,8 +90,6 @@ function InvitationRoute() {
   return <InvitationPage />;
 }
 
-/** A resource's own tab, while own tabs are on; with them
- * off, the page is not one of Lem's. */
 export function TabRoute({ label }: { label: string }) {
   const { session } = useLem();
   if (session.own_tab !== true) return <NotFound />;
@@ -108,7 +98,6 @@ export function TabRoute({ label }: { label: string }) {
 
 function Layout() {
   const { workspace } = useLem();
-  // The view is Workspaces at /workspaces, where /workspace redirects.
   const route = useRoute();
   const onRoute = route.name;
   useEffect(() => {
@@ -120,66 +109,33 @@ function Layout() {
     () => workspace.snapshot.tiles?.workspaces.length ?? 0,
   );
   const onWorkspace = route.name === 'workspace';
-  // The tiling's own chrome: no top bar (the list is in the sidebar, the
-  // phone has its own bar), or no sidebar at all (Focus).
   const focusView = onWorkspace && prefs.focus;
-  // The sidebar collapsed to its rail: on every page, one preference;
-  // Focus hides either, and leaving it brings back whichever was set.
   const rail = !focusView && !prefs.sidebar;
-  // A tab full screen: the sidebar, the header and the notices leave the
-  // page (and the tab order), and the workspace covers the viewport.
   const full =
     useSyncExternalStore(workspace.subscribe, () => workspace.snapshot.full !== null) && onWorkspace;
   const kb = useKeyboardViewport();
-  // Typing in a terminal on a phone, the keyboard up: the chrome over the
-  // workspace steps aside (WorkspaceView, useChromeAway).
   const away = useChromeAway(onWorkspace, full);
-  // A page change reads the inventory again, unless it was just read.
   const inventory = useContext(InventoryContext);
   const page = route.name === 'machine' ? `machine:${route.machineId}` : route.name;
   useEffect(() => inventory?.refresh(), [page, inventory]);
-  // A terminal's frame is told whether its engine takes touch scroll, by the
-  // engine's version as the inventory last read it.
   useEffect(() => {
     if (inventory === null) return;
     workspace.setEngines((id) => inventory.machine(id)?.engine_version);
     return () => workspace.setEngines(null);
   }, [workspace, inventory]);
-  // The home indicator's inset at the bottom, but not with Safari's
-  // keyboard up on the workspace: it covers the indicator, so the terminal
-  // (and its key bar) reaches down to the keyboard.
+  // Not with Safari's keyboard up on the workspace: it covers the home indicator, so the terminal
+  // reaches down to the keyboard.
   const inset = !(onWorkspace && kb !== null);
-  // A new page starts at its top.
   const scroller = useRef<HTMLElement>(null);
   useEffect(() => {
     if (scroller.current !== null) scroller.current.scrollTop = 0;
   }, [page]);
   return (
-    // On every page the shell is the viewport, never more: fixed to it, so
-    // the document has no height of its own and never scrolls (nor, with
-    // overscroll-behavior: none on html and body, rubber-bands). The
-    // sidebar and the top bar stay; the page scrolls in <main>. No height
-    // from a viewport unit: a sidebar of 100dvh over the shell's bottom
-    // inset padding made the document taller than the viewport, and Safari
-    // on iPadOS 26, its toolbar over the page, can size 100dvh past the
-    // part it shows; either way the whole page scrolled.
-    // On the workspace the header, the notices and the workspace stack in
-    // it, and the workspace takes what is left (min-h-0 down to the frame),
-    // so the terminal never runs past the bottom. Safari on iOS: the
-    // keyboard covers the page, so the workspace ends above it
-    // (lib/viewport.ts). The safe-area insets keep it off the notch and the
-    // home indicator (index.html: viewport-fit=cover); not the bottom one
-    // while the keyboard is up, which covers the home indicator, so the
-    // terminal (and its key bar) reaches down to the keyboard. With the
-    // chrome away the top bar's inset is the page's, and on iOS the page
-    // starts where the visible part does (Safari may have scrolled it
-    // under the keyboard's push), so the pane head stays
-    // on screen and the frame ends at the keyboard, as in full screen.
-    // The bottom inset is padding inside the sidebar and <main>, never the
-    // shell's own: the shell reaches the screen's bottom edge, the
-    // sidebar's colour and the page under the home indicator, and what is
-    // in them stays clear of it. As the shell's padding it showed on an iPad
-    // as a strip of page under the sidebar.
+    // Fixed to the viewport, never a viewport-unit height: 100dvh made the document taller than the
+    // viewport
+    // (Safari on iPadOS can size it past what it shows), and the whole page scrolled.
+    // The bottom inset is padding in the sidebar and <main>, not the shell's: as the shell's it
+    // showed as a strip on an iPad.
     <div
       className={cn(
         'fixed inset-0 flex overflow-hidden pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]',
@@ -257,7 +213,6 @@ function localStorageOrNull(): Storage | null {
   }
 }
 
-/** The signed-in app: providers, then the layout. */
 export function AppShell({ lem }: { lem: Lem }) {
   const store = useMemo(() => new InventoryStore(lem.api), [lem.api]);
   const userId = lem.session.user.id;
@@ -279,10 +234,9 @@ export function AppShell({ lem }: { lem: Lem }) {
   useEffect(() => () => presence.close(), [presence]);
   useEffect(() => () => toasts.close(), [toasts]);
   useEffect(() => {
-    store.refresh(); // the first read, unless the page's already started it
+    store.refresh();
     return store.refreshOnFocus();
   }, [store]);
-  // Whether sharing is on: asked once.
   useEffect(() => {
     void sharing.refresh('owned');
     return () => sharing.close();

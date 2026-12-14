@@ -13,13 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The admin shell: the read-only banner
-// across the top, a sidebar from md up (the logo and "Admin", eight links,
-// the control plane's origin and version, the read-only line), a top bar
-// and a scrolling strip below md. No sign-out: there is no session; closing
-// the SSH tunnel ends access, and Forget token (in the banner) drops the
-// access token from this tab.
-
 import {
   ArrowsLeftRightIcon,
   FlagIcon,
@@ -45,8 +38,6 @@ interface Item {
   current: (r: Route) => boolean;
 }
 
-// The navigation. A user's plan and limits are on the user's page; abuse
-// reports have their own.
 export const NAV: readonly Item[] = [
   { path: `${BASE}/`, label: 'Overview', icon: GaugeIcon, current: (r) => r.name === 'overview' },
   {
@@ -133,13 +124,11 @@ export function AdminShell({
 }: {
   route: Route;
   service: Service | null;
-  /** Forget the access token: the prompt shows again. */
   onForget: () => void;
   children: ReactNode;
 }) {
   return (
     <div className="flex min-h-dvh flex-col">
-      {/* Which control plane this tunnel reaches (a self-hoster may have two). */}
       <div
         className="flex h-7 shrink-0 items-center justify-center gap-2 border-b border-border bg-muted px-4 text-xs text-secondary-foreground"
         data-testid="admin-banner"

@@ -38,8 +38,9 @@
 # the relay host's reserved ports (lem_reserved_ports_merge); 22 each git
 # worktree a checkout of its own (ids, --mine, --stale); 23 subnet
 # reservations (lem_pick_subnet); 25 the migration-pins check; 26
-# check-citations.sh; 28 who may make a pass only on retry not fatal
-# (scripts/retried-pass.sh, the workflows that set LEM_RETRIED_PASS).
+# check-citations.sh; 27 the runtime suite's runner count (lem_runners);
+# 28 who may make a pass only on retry not fatal (scripts/retried-pass.sh,
+# the workflows that set LEM_RETRIED_PASS).
 #
 #   scripts/test/harness-test.sh [PATTERN]   (inside the container)
 #

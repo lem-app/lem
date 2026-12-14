@@ -30,16 +30,11 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// Sharing between Lem users, the engine's transport side:
-// the verifier's share check, the stream admission of a guest, the view
-// stream's own filter (layer 3 of three), and control version 2.
-
 const (
 	guestSub = "u_guest"
 	shareID  = "shr_01JDX5Q0Z8K3M4N5P6R7S8T9VS"
 )
 
-// guestPermit makes the permit a guest's: pv 2, grt, and act.
 func guestPermit(act protocol.Action) func(*protocol.ConnectionClaims) {
 	return func(c *protocol.ConnectionClaims) {
 		c.Subject, c.Version, c.Grant, c.Action = guestSub, protocol.PermitVersionGuest, shareID, act
@@ -55,7 +50,6 @@ func (h *harness) share(role protocol.Role, life time.Duration) {
 		Role: role, NotAfter: h.cp.cpNow().Add(life)})
 }
 
-// quiet reports a frame that arrives on stream within d, if any.
 func (b *browser) quiet(stream uint32, d time.Duration) *swsp.Frame {
 	deadline := time.After(d)
 	for {
@@ -70,9 +64,9 @@ func (b *browser) quiet(stream uint32, d time.Duration) *swsp.Frame {
 	}
 }
 
-// A guest permit the CP signed, for a share the engine does not
-// hold, admits nothing: the engine is the authority for its shares.
+// The engine, not the control plane, is the authority for its shares.
 func TestGuestPermitWithoutShareRefused(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOpts{cp: sharingCP})
 	b := h.newBrowser(browserOpts{res: trmA, permitMut: guestPermit(protocol.ActTerminalView)})
 	h.expectConnError(b.cid)
@@ -81,7 +75,6 @@ func TestGuestPermitWithoutShareRefused(t *testing.T) {
 			t.Fatalf("a guest with no share got %q", s)
 		}
 	}
-	// The same permit once the engine holds the share is admitted.
 	h.share(protocol.RoleTerminalViewer, time.Hour)
 	g := h.establish(browserOpts{res: trmA, permitMut: guestPermit(protocol.ActTerminalView)})
 	if _, reset := g.open(1, viewSYN(trmA)); reset != nil {
@@ -89,11 +82,9 @@ func TestGuestPermitWithoutShareRefused(t *testing.T) {
 	}
 }
 
-// At the stream, a "Can view" guest's SYN must be mode view; control
-// is refused as if the terminal did not exist, and so is any other
-// terminal. A guest is never admitted to an operation (ops_test covers the
-// owner-only operation path).
+// Control, or another terminal, is refused as if the terminal did not exist.
 func TestGuestStreamAdmission(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOpts{cp: sharingCP})
 	h.share(protocol.RoleTerminalViewer, time.Hour)
 	g := h.establish(browserOpts{res: trmA, permitMut: guestPermit(protocol.ActTerminalView)})
@@ -116,7 +107,6 @@ func TestGuestStreamAdmission(t *testing.T) {
 		t.Fatalf("the resource side was asked for %+v (%d opens)", last, len(h.res.opens))
 	}
 
-	// A "Can type" guest may open either mode.
 	h.share(protocol.RoleTerminalTypist, time.Hour)
 	ty := h.establish(browserOpts{res: trmA, permitMut: guestPermit(protocol.ActTerminalAttach)})
 	if _, reset := ty.open(1, terminalSYN(trmA)); reset != nil {
@@ -127,11 +117,10 @@ func TestGuestStreamAdmission(t *testing.T) {
 	}
 }
 
-// Layer 3 alone: the fake terminal echoes whatever reaches it and
-// has neither of the resource side's layers, so a view stream's input,
-// resize or scroll that got past the host's handler would show. The owner
-// asking for view gets the same.
+// The fake terminal echoes whatever reaches it and lacks the resource side's
+// layers, so input that got past the host's view filter would show.
 func TestViewStreamFilterAlone(t *testing.T) {
+	parallel(t)
 	for _, tc := range []struct {
 		name      string
 		filter    bool
@@ -165,12 +154,10 @@ func TestViewStreamFilterAlone(t *testing.T) {
 	}
 }
 
-// A view stream's SYN reply carries the size the
-// attachment opened at, and each size the resource side follows after it
-// comes as tag 7, after the reply. A frame that answers with its own tag
-// 7, a resize, input or a scroll reaches nothing: the view filter passes
-// only tag 6. A control stream is never given a size: its frame sizes it.
+// The view filter passes only tag 6. A control stream is never given a size: its
+// frame sizes it.
 func TestViewStreamSizeMessages(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOpts{cp: sharingCP})
 	h.share(protocol.RoleTerminalViewer, time.Hour)
 	g := h.establish(browserOpts{res: trmA, permitMut: guestPermit(protocol.ActTerminalView)})
@@ -214,10 +201,8 @@ func TestViewStreamSizeMessages(t *testing.T) {
 	}
 }
 
-// policy.revoke's grants, on a version-2 session,
-// delete the share and close the guest's connection at once; the owner's
-// stays.
 func TestRevokeGrantsClosesGuest(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOpts{cp: sharingCP})
 	h.share(protocol.RoleTerminalViewer, time.Hour)
 	owner := h.establish(browserOpts{res: trmA})
@@ -243,10 +228,9 @@ func TestRevokeGrantsClosesGuest(t *testing.T) {
 	}
 }
 
-// A share the engine drops (its resource ended, a renewal shortened it)
-// ends the guest's connection through OnSharesChanged, with no word from
-// the control plane.
+// No word from the control plane: OnSharesChanged ends it.
 func TestShareRemovedEndsGuest(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOpts{cp: sharingCP})
 	h.share(protocol.RoleTerminalViewer, time.Hour)
 	g := h.establish(browserOpts{res: trmA, permitMut: guestPermit(protocol.ActTerminalView)})
@@ -261,9 +245,9 @@ func TestShareRemovedEndsGuest(t *testing.T) {
 	}
 }
 
-// The engine keeps the share and ends an open view at its not_after on
-// its own clock, with the control plane silent and the lease still live.
+// The control plane silent and the lease live: only the engine's own clock ends it.
 func TestShareExpiryEndsAnOpenView(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOpts{fakeClock: true, cp: sharingCP})
 	h.barrier() // CP time is anchored: the share's not_after is on the engine's clock
 	h.share(protocol.RoleTerminalViewer, 100*time.Second)
@@ -281,11 +265,10 @@ func TestShareExpiryEndsAnOpenView(t *testing.T) {
 	}
 }
 
-// Control version 2: the engine offers [1, 2, 3, 4, 5] (3: app
-// discovery; 4: sharing apps; 5: the ICE restart); a session
-// at 2 carries the snapshot's grants and attached_by; a session at 1 never
-// does, and a version-2 member on it is a protocol violation.
+// 3: app discovery; 4: sharing apps; 5: the ICE restart. A version-2 member on a
+// session at 1 is a protocol violation.
 func TestControlVersionTwo(t *testing.T) {
+	parallel(t)
 	grants := []wire.ShareItem{{ID: shareID, Resource: trmA, Grantee: wire.ShareGrantee{Kind: "user", Sub: guestSub},
 		Role: string(protocol.RoleTerminalViewer), NotAfter: time.Now().Add(time.Hour).UnixMilli()}}
 	attached := []wire.Attachment{{Resource: trmA, Sub: guestSub, Mode: "view"}}
@@ -330,15 +313,10 @@ func TestControlVersionTwo(t *testing.T) {
 	}
 }
 
-// sharingCP has the fake control plane answer hello with sharing's
-// version.
 func sharingCP(cp *fakeCP) { cp.helloAckProto = wire.VersionSharing }
 
-// On a session at version 1 sharing is dark on
-// the engine too: a guest permit for a share the engine holds is refused,
-// and so is the owner's view SYN; a session that drops to version 1 ends
-// the guest's connection and not the owner's.
 func TestSharingDarkOnVersionOneSession(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOpts{})
 	h.share(protocol.RoleTerminalViewer, time.Hour)
 	b := h.newBrowser(browserOpts{res: trmA, permitMut: guestPermit(protocol.ActTerminalView)})
@@ -348,17 +326,9 @@ func TestSharingDarkOnVersionOneSession(t *testing.T) {
 		t.Fatalf("a view SYN on a version-1 session: %+v", reset)
 	}
 
-	// The guest's connection.closed reaches the new session: its leases
-	// are re-checked only once it serves. beforeServe holds the new
-	// session between its handshake and serving, where the re-check was
-	// (and the report, with no session to send it on, was lost), long
-	// enough for any close started there to have been reported.
-	//
-	// And there is no moment at which the new session is in force (its
-	// version ends every guest lease) while the guest's connection is
-	// still open: the session was installed at
-	// hello_ack, its leases re-checked only once it served, with the
-	// optional cp_clock_regression send (up to 10 s) in between.
+	// beforeServe holds the new session between its handshake and serving, where the
+	// re-check once ran and its close report was lost, long enough for any close
+	// started there to be reported.
 	var hold atomic.Bool
 	var h2 *harness
 	var gcid string // set before hold
@@ -401,10 +371,10 @@ func TestSharingDarkOnVersionOneSession(t *testing.T) {
 	}
 }
 
-// A new session re-anchors CP time; a guest's
-// expiry timer follows it. The CP's clock moves an hour less two seconds
-// ahead across a reconnect: the hour-long share now ends in two seconds.
+// The CP clock moves an hour less two seconds across a reconnect: the hour-long
+// share now ends in two seconds.
 func TestGuestExpiryFollowsReanchor(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOpts{cp: sharingCP})
 	h.share(protocol.RoleTerminalViewer, time.Hour)
 	g := h.establish(browserOpts{res: trmA, permitMut: guestPermit(protocol.ActTerminalView)})
@@ -421,12 +391,10 @@ func TestGuestExpiryFollowsReanchor(t *testing.T) {
 	}
 }
 
-// A connection that ends while no control session
-// serves is reported on the next one. Its lease ends between sessions
-// (beforeServe holds the new one after its handshake, and the clock
-// passes the lease's end there); connection.closed used to be dropped,
-// and the control plane kept the connection until it timed out.
+// beforeServe holds the new session after its handshake while the clock passes
+// the lease's end.
 func TestClosedBetweenSessionsIsReported(t *testing.T) {
+	parallel(t)
 	var hold atomic.Bool
 	var h2 *harness
 	var cid string // set before hold

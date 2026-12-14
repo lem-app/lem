@@ -24,66 +24,47 @@ import (
 	"slices"
 )
 
-// RecordSchema is install.json's schema, under the format rule: a binary that
-// finds a newer one changes nothing. Any change to the
-// record's shape bumps it, and the release's `format install N` line says so.
+// Any change to the record's shape bumps it; a binary that finds a newer one changes nothing.
 const RecordSchema = 1
 
 const maxRecord = 1 << 20
 
-// record is install.json, the write-ahead record: before each write
-// the path and the hash about to be written are recorded (for a directory,
-// that this installer is creating it), so an interrupted run leaves
-// nothing unrecorded. A path is "ours" if its content equals a recorded
-// hash (or a template rendered for this machine).
+// Write-ahead: the path and hash are recorded before each write, so an interrupted run leaves
+// nothing unrecorded.
 type record struct {
 	Schema   int                    `json:"schema"`
-	Dirs     []string               `json:"dirs"`  // created by this installer
-	Files    []fileRec              `json:"files"` // regular files and symlinks
+	Dirs     []string               `json:"dirs"`
+	Files    []fileRec              `json:"files"`
 	Versions map[string]*versionRec `json:"versions"`
-	// Linger is true if this installer enabled linger (uninstall may then
-	// offer to disable it, and only then).
-	Linger  bool     `json:"linger_enabled_by_lem,omitempty"`
-	Pending *pending `json:"pending,omitempty"`
-	// Result is the last update's outcome when it needs telling, such as
-	// "update to 0.2.0 failed; cannot roll back across a format change".
-	Result string `json:"result,omitempty"`
+	Linger   bool                   `json:"linger_enabled_by_lem,omitempty"`
+	Pending  *pending               `json:"pending,omitempty"`
+	Result   string                 `json:"result,omitempty"`
 }
 
 type fileRec struct {
 	Path   string   `json:"path"`
-	SHA256 []string `json:"sha256,omitempty"` // every content this installer wrote or was about to write
-	Links  []string `json:"links,omitempty"`  // for a symlink: the targets it was set to
+	SHA256 []string `json:"sha256,omitempty"`
+	Links  []string `json:"links,omitempty"`
 }
 
 type versionRec struct {
 	Failed bool `json:"failed,omitempty"` // kept for diagnosis, never a rollback target
 }
 
-// pending is an update between "about to switch" and "healthy".
 type pending struct {
-	Op           string `json:"op"` // "update" or "rollback"
+	Op           string `json:"op"`
 	From         string `json:"from"`
 	To           string `json:"to"`
 	PrevBefore   string `json:"previous_before,omitempty"`
-	Step         string `json:"step"` // see the step* constants
+	Step         string `json:"step"`
 	OldConnected bool   `json:"old_connected"`
 	Reason       string `json:"reason,omitempty"`
-	Manual       bool   `json:"manual,omitempty"` // a --rollback, not a failed update
-	// EngineOff (macOS): the engine was off in Login Items when the operation
-	// began (engineOff), so it is not started. Read then, before anything of
-	// this run's boots the job out, so that a resumed run decides as the
-	// first did. The JSON key keeps the
-	// engine's earlier name: install.json is under the format rule and read
-	// with unknown members refused, so renaming the key is a schema change
-	// (RecordSchema 2) that every older lem would refuse, for a key that
-	// exists only while an update is in flight.
+	Manual       bool   `json:"manual,omitempty"`
+	// Read before anything boots the job out, so a resumed run decides as the first did. The key
+	// keeps an earlier name: install.json refuses unknown members, so renaming it is a schema change.
 	EngineOff bool `json:"agent_off,omitempty"`
 }
 
-// what names the interrupted operation in the direction it was going. A
-// rollback keeps the update's From and To and goes back to From: "a
-// rollback from From to To" named the wrong direction.
 func (p *pending) what() string {
 	switch {
 	case p.Op != "rollback":
@@ -96,9 +77,9 @@ func (p *pending) what() string {
 }
 
 const (
-	stepSwitching = "switching" // nothing switched yet
-	stepSwitched  = "switched"  // current names To; units may be placed
-	stepRestarted = "restarted" // the engine was restarted on To
+	stepSwitching = "switching"
+	stepSwitched  = "switched"
+	stepRestarted = "restarted"
 )
 
 func newRecord() *record {
@@ -110,8 +91,6 @@ func sum(b []byte) string {
 	return hex.EncodeToString(h[:])
 }
 
-// parseRecord decodes install.json: the schema first, leniently, so that
-// a newer record is told apart from a corrupt one.
 func parseRecord(b []byte) (*record, error) {
 	var peek struct {
 		Schema *int `json:"schema"`
@@ -146,7 +125,6 @@ func (r *record) file(path string) *fileRec {
 	return nil
 }
 
-// recordHash notes that path is about to hold content with hash h.
 func (r *record) recordHash(path, h string) bool {
 	f := r.file(path)
 	if f == nil {
@@ -193,7 +171,6 @@ func (r *record) recordDir(path string) bool {
 
 func (r *record) createdDir(path string) bool { return slices.Contains(r.Dirs, path) }
 
-// forget drops a path that was removed.
 func (r *record) forget(path string) {
 	r.Files = slices.DeleteFunc(r.Files, func(f fileRec) bool { return f.Path == path })
 }
@@ -202,8 +179,6 @@ func (r *record) forgetDir(path string) {
 	r.Dirs = slices.DeleteFunc(r.Dirs, func(d string) bool { return d == path })
 }
 
-// prune keeps, for path, only the hash h (after a run that wrote h and
-// will not need the older contents to recognise the file as ours).
 func (r *record) prune(path, h string) {
 	if f := r.file(path); f != nil && slices.Contains(f.SHA256, h) {
 		f.SHA256 = []string{h}

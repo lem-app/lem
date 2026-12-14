@@ -3,29 +3,23 @@
 #
 # The browser runtime harness (web/tests-runtime/README.md): the real
 # resource-frame runtime and dashboard, against a fake control plane and a
-# fake host, driven by Playwright. Run it through scripts/runtime-e2e.sh.
+# fake host, driven by Playwright. Run it through scripts/runtime-e2e.sh,
+# which names the project (one a topology, per run) and gives the subnet
+# (RT_NET, the first three octets of a /24 no other network uses), so runs
+# from any number of checkouts go at once and never meet the end-to-end
+# harness (e2e/, scripts/e2e.sh). Containment as there: one `internal`
+# network, no published ports, no bind mounts, no Docker socket, no
+# --privileged, no host networking; certificates are made per run.
 #
-# Its own project name, network and subnet, so it never collides with the
-# end-to-end harness (e2e/, scripts/e2e.sh). Fixed, so one run at a time on a
-# host: scripts/runtime-e2e.sh takes a host-wide lock for the topology. Containment as there: one
-# `internal` network, no published ports, no bind mounts, no Docker socket,
-# no --privileged, no host networking; certificates are made per run.
-#
-# A split run (RT_SPLIT=2, scripts/runtime-e2e.sh): a second fake control plane,
-# fake host, resolver and runner (profile shard2, .11, .21, .3, .31) beside
-# the first, on the same network and from the same images, so two runners
-# split the specs and each reads only its own fakes' logs and hooks. Each
-# resolver sends every name to its own shard's fake control plane, and each
-# fake control plane names its own fake host for TURN and its test API.
-
-name: lem-rt
+# A split run (RT_SPLIT=k) is k of these topologies, each with its own
+# runner, never one network holding several.
 
 networks:
   rt:
     internal: true
     ipam:
       config:
-        - subnet: 172.30.232.0/24
+        - subnet: ${RT_NET:?}.0/24
 
 volumes:
   certs: {}
@@ -40,7 +34,7 @@ x-image: &image
   labels: { org.lem.harness: runtime, org.lem.checkout: "${LEM_CHECKOUT:-}" }
 
 x-common: &common
-  dns: [172.30.232.2]
+  dns: ["${RT_NET:?}.2"]
   dns_search: ["."]
   security_opt: ["no-new-privileges:true"]
 
@@ -55,11 +49,11 @@ services:
     <<: *common
     build: { <<: *image, target: dns }
     image: lem-rt-dns:${RT_TAG:?}
-    command: [dnsmasq, --keep-in-foreground, --user=root, --conf-file=/etc/dnsmasq.conf, --address=/lem.test/172.30.232.10, --address=/evil.test/172.30.232.10]
+    command: [dnsmasq, --keep-in-foreground, --user=root, --conf-file=/etc/dnsmasq.conf, "--address=/lem.test/${RT_NET:?}.10", "--address=/evil.test/${RT_NET:?}.10"]
     depends_on:
       certs: { condition: service_completed_successfully }
     networks:
-      rt: { ipv4_address: 172.30.232.2 }
+      rt: { ipv4_address: "${RT_NET:?}.2" }
 
   fakecp:
     <<: *common
@@ -67,26 +61,26 @@ services:
     image: lem-rt-fakecp:${RT_TAG:?}
     environment:
       RT_DEBUG: ${RT_DEBUG:-}
-      TURN_URL: turn:172.30.232.20:3478?transport=udp
-      HOST_API: http://172.30.232.20:8091
+      TURN_URL: turn:${RT_NET:?}.20:3478?transport=udp
+      HOST_API: http://${RT_NET:?}.20:8091
     volumes: ["certs:/certs:ro"]
     depends_on:
       certs: { condition: service_completed_successfully }
       dns: { condition: service_started }
     networks:
-      rt: { ipv4_address: 172.30.232.10 }
+      rt: { ipv4_address: "${RT_NET:?}.10" }
 
   fakehost:
     <<: *common
     build: { <<: *image, target: fakehost }
     image: lem-rt-fakehost:${RT_TAG:?}
     environment:
-      CP_CONTROL_URL: ws://172.30.232.10:8090/v1/engine/control
+      CP_CONTROL_URL: ws://${RT_NET:?}.10:8090/v1/engine/control
       CP_ORIGIN: https://app.lem.test
-      TURN_PUBLIC_IP: 172.30.232.20
+      TURN_PUBLIC_IP: ${RT_NET:?}.20
       MACHINES: m_01JDX5Q0Z8K3M4N5P6R7S8T9MA,m_01JDX5Q0Z8K3M4N5P6R7S8T9MB
     networks:
-      rt: { ipv4_address: 172.30.232.20 }
+      rt: { ipv4_address: "${RT_NET:?}.20" }
 
   playwright:
     <<: *common
@@ -102,76 +96,10 @@ services:
       RT_ALL_ENGINES: ${RT_ALL_ENGINES:-}
       RT_SCREENS: ${RT_SCREENS:-}
       RT_TERM_RENDERER: ${RT_TERM_RENDERER:-}
-      HOST_API: http://172.30.232.20:8091
+      HOST_API: http://${RT_NET:?}.20:8091
     volumes: ["certs:/certs:ro"]
     depends_on:
       fakecp: { condition: service_started }
       fakehost: { condition: service_started }
     networks:
-      rt: { ipv4_address: 172.30.232.30 }
-
-  # ---- the second pair (RT_SPLIT=2): the same images, its own addresses --
-  dns2:
-    <<: *common
-    image: lem-rt-dns:${RT_TAG:?}
-    pull_policy: never
-    profiles: ["shard2"]
-    command: [dnsmasq, --keep-in-foreground, --user=root, --conf-file=/etc/dnsmasq.conf, --address=/lem.test/172.30.232.11, --address=/evil.test/172.30.232.11]
-    depends_on:
-      certs: { condition: service_completed_successfully }
-    networks:
-      rt: { ipv4_address: 172.30.232.3 }
-
-  fakecp2:
-    <<: *common
-    dns: [172.30.232.3]
-    image: lem-rt-fakecp:${RT_TAG:?}
-    pull_policy: never
-    profiles: ["shard2"]
-    environment:
-      RT_DEBUG: ${RT_DEBUG:-}
-      TURN_URL: turn:172.30.232.21:3478?transport=udp
-      HOST_API: http://172.30.232.21:8091
-    volumes: ["certs:/certs:ro"]
-    depends_on:
-      certs: { condition: service_completed_successfully }
-      dns2: { condition: service_started }
-    networks:
-      rt: { ipv4_address: 172.30.232.11 }
-
-  fakehost2:
-    <<: *common
-    dns: [172.30.232.3]
-    image: lem-rt-fakehost:${RT_TAG:?}
-    pull_policy: never
-    profiles: ["shard2"]
-    environment:
-      CP_CONTROL_URL: ws://172.30.232.11:8090/v1/engine/control
-      CP_ORIGIN: https://app.lem.test
-      TURN_PUBLIC_IP: 172.30.232.21
-      MACHINES: m_01JDX5Q0Z8K3M4N5P6R7S8T9MA,m_01JDX5Q0Z8K3M4N5P6R7S8T9MB
-    networks:
-      rt: { ipv4_address: 172.30.232.21 }
-
-  playwright2:
-    <<: *common
-    dns: [172.30.232.3]
-    image: lem-rt-playwright:${RT_TAG:?}
-    pull_policy: never
-    profiles: ["shard2"]
-    init: true
-    shm_size: 1gb
-    cpus: ${RT_CPUS:-0}
-    environment:
-      CI: ${CI:-}
-      LEM_RETRIED_PASS: ${LEM_RETRIED_PASS:-}
-      RT_ALL_ENGINES: ${RT_ALL_ENGINES:-}
-      RT_SCREENS: ${RT_SCREENS:-}
-      RT_TERM_RENDERER: ${RT_TERM_RENDERER:-}
-      HOST_API: http://172.30.232.21:8091
-    volumes: ["certs:/certs:ro"]
-    depends_on:
-      fakecp2: { condition: service_started }
-      fakehost2: { condition: service_started }
-    networks:
-      rt: { ipv4_address: 172.30.232.31 }
+      rt: { ipv4_address: "${RT_NET:?}.30" }

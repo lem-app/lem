@@ -13,9 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Types for lem-protocol.js, for the dashboard (web/dashboard), which uses
-// the module as is.
-
 export declare class ProtocolError extends Error {}
 
 export declare const DOMAIN_CONNECT_HOST: string;
@@ -50,5 +47,4 @@ export interface OfferCheck {
     offerSdp: string;
 }
 
-/** Resolves to fp_H; rejects with ProtocolError('host identity check failed'). */
 export declare function verifyOffer(check: OfferCheck): Promise<Uint8Array>;

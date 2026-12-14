@@ -13,10 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Overview: what needs attention first, then
-// four tiles and two charts. The window applies to counted events, never to
-// the totals.
-
 import type { ReactNode } from 'react';
 import { Progress } from '@/components/ui/progress';
 import { Card, Label, Select } from '@/components/ui/card';

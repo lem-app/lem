@@ -13,28 +13,18 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * What the shell knows of its deployment: the control plane splices the
- * dashboard's public origin, the origin suffix, its port and the runtime
- * build into tab.html as it serves it (internal/cp/serve TabShell). Its own
- * host must then be t<core>.<suffix>[:port] over https: the core names the
- * one resource this tab can ever frame, checked again
- * against what the tab session says.
- */
+// The core in this host names the one resource this tab can ever frame; checked again against the
+// tab session.
 
 import { labelOrigin } from '@lem/runtime/lem-label.js';
 
 export interface TabConfig {
-  /** The dashboard's origin (app.lem.gg): the bounce, Workspace, verifyOffer. */
   cpOrigin: string;
   suffix: string;
   port: string;
   build: string;
-  /** This page's own origin, the signed strings' origin line. */
   origin: string;
-  /** Its host's core, the 20 characters after t. */
   core: string;
-  /** Its host's first label, t and the core. */
   label: string;
 }
 
@@ -44,7 +34,6 @@ function meta(doc: Document, name: string): string {
   return doc.querySelector(`meta[name="${name}"]`)?.getAttribute('content') ?? '';
 }
 
-/** An https origin and nothing more, or null. */
 function httpsOrigin(s: string): string | null {
   try {
     const u = new URL(s);
@@ -54,8 +43,6 @@ function httpsOrigin(s: string): string | null {
   }
 }
 
-/** Reads the spliced values and this page's place; throws unless both are
- * as they must be. */
 export function readTabConfig(
   doc: Document = document,
   loc: Pick<Location, 'protocol' | 'hostname' | 'port' | 'origin'> = location,
@@ -78,8 +65,7 @@ export function readTabConfig(
     !/^t[a-z2-7]{20}$/.test(label)
   )
     throw new Error('not a tab host');
-  // Every label origin is built one way (lem-label.js labelOrigin): this
-  // page's must be exactly that.
+  // This page's origin must be exactly the one labelOrigin builds.
   const origin = labelOrigin('t', label.slice(1), suffix, port);
   if (origin !== loc.origin) throw new Error('not a tab host');
   return { cpOrigin, suffix, port, build, origin, core: label.slice(1), label };

@@ -28,16 +28,10 @@ export interface Lem {
   signaling: Signaling;
   session: MeResponse;
   workspace: Workspaces;
-  /** Reads and writes the workspace on the control plane; absent in tests
-   * that need none (then the workspace counts as saved). */
   workspaceSync?: SyncHandle;
-  /** The undismissed machine notices, shared by the banner and the top bar. */
   machineNotices: NoticesStore;
   signOut: () => void;
-  /** Signs this tab out, then goes to `path` (the invitation page, for
-   * signing in with another account). */
   signOutTo: (path: string) => void;
-  /** Revokes every session of the user, then signs this tab out. */
   signOutEverywhere: () => Promise<void>;
 }
 
@@ -52,7 +46,6 @@ export function useLem(): Lem {
 export type Loaded<T> =
   { state: 'loading' } | { state: 'ok'; value: T } | { state: 'error'; message: string };
 
-/** Loads once per `key`, and again when reload() is called. */
 export function useLoad<T>(load: () => Promise<T>, key: string): [Loaded<T>, () => void] {
   const [v, setV] = useState<Loaded<T>>({ state: 'loading' });
   const [n, setN] = useState(0);

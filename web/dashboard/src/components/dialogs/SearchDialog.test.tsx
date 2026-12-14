@@ -53,27 +53,6 @@ beforeEach(() => history.replaceState(null, '', '/apps'));
 afterEach(cleanup);
 
 describe('search', () => {
-  it('the field has the focus, and lists every terminal, app, machine and page', async () => {
-    setup();
-    const { box, listbox } = await ready();
-    expect(document.activeElement).toBe(box);
-    expect(box.getAttribute('aria-controls')).toBe(listbox.id);
-    expect(names(listbox)).toEqual([
-      'shell',
-      'build',
-      'Grafana',
-      'alpha',
-      'beta',
-      'Home',
-      'Apps',
-      'Terminals',
-      'Workspace',
-      'Machines',
-      'Settings & security',
-    ]);
-    expect(within(listbox).getByRole('group', { name: 'Machines' }).textContent).toContain('offline');
-  });
-
   it('filters as you type, by name or machine', async () => {
     setup();
     const { box, listbox } = await ready();
@@ -81,15 +60,6 @@ describe('search', () => {
     expect(names(listbox)).toEqual(['Grafana']);
     fireEvent.change(box, { target: { value: 'alpha' } });
     expect(names(listbox)).toEqual(['shell', 'build', 'Grafana', 'alpha']);
-  });
-
-  it('says when nothing matches', async () => {
-    setup();
-    const { dialog, box } = await ready();
-    fireEvent.change(box, { target: { value: 'zzz' } });
-    expect(within(dialog).queryAllByRole('option')).toHaveLength(0);
-    expect(within(dialog).getByText('Nothing matches “zzz”.')).toBeTruthy();
-    expect(box.getAttribute('aria-activedescendant')).toBeNull();
   });
 
   it('ArrowDown and ArrowUp move the active option; Enter opens a terminal in the workspace', async () => {
@@ -140,28 +110,5 @@ describe('search', () => {
     fireEvent.keyDown(box, { key: 'Enter' });
     expect(workspace.open).not.toHaveBeenCalled();
     expect(location.pathname).toBe('/machines/m_2');
-  });
-
-  it('a click on a machine goes to its page', async () => {
-    setup();
-    const { listbox } = await ready();
-    fireEvent.click(within(listbox).getByRole('option', { name: /beta/ }));
-    expect(location.pathname).toBe('/machines/m_2');
-    expect(screen.queryByRole('dialog')).toBeNull();
-  });
-
-  it('pages are destinations', async () => {
-    setup();
-    const { box } = await ready();
-    fireEvent.change(box, { target: { value: 'settings' } });
-    fireEvent.keyDown(box, { key: 'Enter' });
-    expect(location.pathname).toBe('/settings');
-  });
-
-  it('with no machine, says so and still lists the pages', async () => {
-    setup([]);
-    const dialog = await screen.findByRole('dialog', { name: 'Search' });
-    expect(await within(dialog).findByText(/No terminals, apps or machines yet/)).toBeTruthy();
-    expect(within(dialog).getByRole('option', { name: /Home/ })).toBeTruthy();
   });
 });

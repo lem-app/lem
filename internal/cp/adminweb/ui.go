@@ -24,15 +24,12 @@ import (
 	"strings"
 )
 
-// ui serves the admin build (web/dashboard's dist-admin):
-// files under /admin/, and admin.html for any path without an extension
-// (the pages' routes). The build is its own directory, so the public
-// dashboard handler can never serve it.
+// The admin build is its own directory, so the public dashboard handler
+// can never serve it.
 type ui struct {
 	dir string
 }
 
-// noUI is the page served when no build is configured or installed.
 const noUI = `<!doctype html><html lang="en"><meta charset="utf-8"><title>Lem admin</title>
 <p>The admin dashboard's pages are not installed (admin.ui_dir). Its API is served under /admin/api/v1/.</p></html>
 `
@@ -58,7 +55,6 @@ func (u *ui) serve(w http.ResponseWriter, r *http.Request) {
 		u.page(w, r, filepath.Join(u.dir, "admin.html"))
 		return
 	}
-	// Only regular files under dir; no listing, no dotfiles.
 	for _, part := range strings.Split(rel, "/") {
 		if part == "" || strings.HasPrefix(part, ".") {
 			apiError(w, http.StatusNotFound, "not_found")

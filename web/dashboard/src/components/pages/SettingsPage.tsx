@@ -13,18 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * Settings & security (/settings): the account, its sign-ins, the
- * machines added or re-keyed, and the relay allowance.
- *
- * Sign-ins: every live session of this account, by its
- * public ID, with when, from which network and in what it signed in, "this
- * session" marked. There is no per-session sign-out: the list shows what is
- * there, and signing out everywhere ends all of it, this tab included.
- * Machine changes: every machine added or re-keyed in the last 90 days, the
- * machine banner's history, which dismissing the banner does not shorten.
- */
-
 import { CircleNotchIcon, ShieldCheckIcon, SignOutIcon } from '@phosphor-icons/react';
 import { useId, useState, type ReactNode } from 'react';
 import type { MachineNotice } from '@/api/types';
@@ -37,7 +25,6 @@ import { SharingSection } from '@/components/sharing/OwnerSharing';
 import { Button } from '@/components/ui/button';
 import { Alert, Badge, Card, Skeleton } from '@/components/ui/card';
 
-/** A titled part of the page, a line under the title, an action at the right. */
 function Section({
   title,
   description,
@@ -208,8 +195,6 @@ export function SettingsPage() {
   );
 }
 
-/** The whole history: dismissing the banner hides none of it. The CP gives
- * the newest 50; `more` says there were others. */
 function MachineChanges({ changes, more }: { changes: MachineNotice[]; more: boolean }) {
   return (
     <>

@@ -13,13 +13,8 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * Every value the dashboard takes from the network, or posts to it, goes
- * through the wire contract as lem-wire.js enforces it: the full schema.json,
- * bundled at build time. Unknown members, duplicate members, non-canonical
- * numbers, oversize messages and anything else the Go decoder refuses are
- * refused here, before a value is given a TypeScript type.
- */
+// Every value taken from or posted to the network goes through lem-wire.js and the full schema,
+// refusing what the Go decoder refuses, before it is given a TypeScript type.
 
 import schemaJson from '@lem/schema';
 import { parseStrictJSON, validate, validateText, type WireContract } from '@lem/runtime/lem-wire.js';
@@ -28,18 +23,11 @@ import type { HttpBodies, OperationDoc, SignalingIn, SignalingOut } from './type
 export const SCHEMA: WireContract = schemaJson as unknown as WireContract;
 export { WireError } from '@lem/runtime/lem-wire.js';
 
-/** An HTTP response body of the named message. Throws WireError. */
 export function decodeHttp<K extends keyof HttpBodies>(name: K, text: string): HttpBodies[K] {
   validateText(SCHEMA, 'http', name, text);
   return parseStrictJSON(text, SCHEMA.max_depth) as HttpBodies[K];
 }
 
-/**
- * The member of report.create.request that carries an invitation link's
- * token, once the contract has one (a control-plane change takes the link
- * as proof that an invitee who has not accepted is a party); null until
- * then, and the report is sent as before.
- */
 export function reportTokenField(contract: WireContract): string | null {
   const http = (contract as unknown as { channels?: { http?: Record<string, { fields?: object }> } }).channels
     ?.http;
@@ -48,13 +36,11 @@ export function reportTokenField(contract: WireContract): string | null {
   return null;
 }
 
-/** An HTTP request body, checked before it is sent. */
 export function encodeHttp(name: string, body: object): string {
   validate(SCHEMA, 'http', name, body);
   return JSON.stringify(body);
 }
 
-/** A signaling message from the control plane. Throws WireError. */
 export function decodeSignaling(text: string): SignalingIn {
   const t = validateText(SCHEMA, 'signaling', null, text);
   if (
@@ -68,14 +54,12 @@ export function decodeSignaling(text: string): SignalingIn {
   return parseStrictJSON(text, SCHEMA.max_depth) as SignalingIn;
 }
 
-/** A signaling message to the control plane, enveloped and checked. */
 export function encodeSignaling(msg: SignalingOut, id: string): string {
   const full = { v: 1, id, ...msg };
   validate(SCHEMA, 'signaling', null, full);
   return JSON.stringify(full);
 }
 
-/** An operation document's exact bytes, checked against the operation channel. */
 export function encodeOperation(doc: OperationDoc): Uint8Array {
   validate(SCHEMA, 'operation', null, doc);
   return new TextEncoder().encode(JSON.stringify(doc));

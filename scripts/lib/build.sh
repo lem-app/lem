@@ -135,15 +135,15 @@ lem_used_subnets() {
   tr ' ' '\n' <<<"$out" | grep . || true
 }
 
-# Subnets. An e2e topology (and the bundle test's) takes a /24 under
+# Subnets. An e2e or runtime topology (and the bundle test's) takes a /24 under
 # 172.30.0.0/16 that no Docker network uses. A /24 picked is used only once
 # compose makes its network, minutes later (after the build), so runs that
 # pick in that window, in this checkout or another, could pick the same one.
 # So the pick is made under a lock for the whole host and recorded as a
 # reservation in LEM_SUBNET_DIR (a file named for the /24, holding the pid of
 # the script that picked it, $$), which other picks skip while that process
-# lives; one whose process is gone is dropped. 172.30.232.0/24 is the
-# runtime suite's (web/tests-runtime/compose.yaml), outside the range.
+# lives; one whose process is gone is dropped. The runtime suite's
+# topologies (scripts/runtime-e2e.sh) pick theirs here too.
 LEM_SUBNET_DIR="${LEM_SUBNET_DIR:-/tmp/lem-subnets-$(id -u)}"
 
 # lem_pick_subnet WHAT [PREFIX...] prints 172.30.N, for a /24 no Docker
@@ -191,36 +191,6 @@ lem_pick_subnet() (
   echo "$what: no free 172.30.x.0/24" >&2
   exit 1
 )
-
-# lem_take_lock FILE WAIT WHAT takes an exclusive flock on FILE (fd 9), held
-# until the shell exits, waiting at most WAIT seconds for WHAT (another run)
-# to release it; fails, saying so, after that.
-lem_take_lock() {
-  local file="$1" wait="$2" what="$3"
-  command -v flock >/dev/null 2>&1 || { echo "lem: flock not found (util-linux)" >&2; return 1; }
-  exec 9>"$file" || { echo "lem: cannot open the lock $file" >&2; return 1; }
-  flock --nonblock 9 && return 0
-  echo "==> waiting for $what (lock $file, up to $wait s)"
-  flock --timeout "$wait" 9 ||
-    { echo "lem: $what has held $file for $wait s; giving up (a hung run?)" >&2; return 1; }
-}
-
-# lem_foreign_running PROJECT DIR succeeds if a running container of compose
-# project PROJECT was made from a compose directory other than DIR (another
-# checkout's run), or if Docker cannot say: it fails closed.
-lem_foreign_running() {
-  local dirs others
-  # Each line "d:<compose directory>", so a container without one is a line.
-  dirs="$(docker ps --filter "label=com.docker.compose.project=$1" \
-    --format 'd:{{.Label "com.docker.compose.project.working_dir"}}')" ||
-    { echo "lem: docker ps failed; treating $1 as in use" >&2; return 0; }
-  [ -n "$dirs" ] || return 1
-  # No pipeline into grep -q: its early exit (SIGPIPE upstream, under
-  # pipefail) would read as "none running". A container without a compose
-  # directory counts as another checkout's.
-  others="$(grep -cvxF -- "d:$2" <<<"$dirs" || true)"
-  [ "$others" != 0 ]
-}
 
 # lem_compose_build COMPOSE-COMMAND... builds what `<compose> build` would
 # (compose's own bake definition, from `build --print`) on Lem's builder,
@@ -275,6 +245,20 @@ lem_compose_build() {
     done
   done <<<"$rows"
   return "$rc"
+}
+
+# lem_runners prints how many browser runners a local run of the runtime
+# suite starts at once: a quarter of the machine's cores (each runner is a
+# browser beside its fakes, and other checkouts' suites share the
+# machine), 1 to 32. Past 32 the wall time is set by the slowest single
+# tests, not by how many runners split the rest.
+lem_runners() {
+  local n
+  n="$(nproc 2>/dev/null || echo 4)"
+  n=$((n / 4))
+  [ "$n" -ge 1 ] || n=1
+  [ "$n" -le 32 ] || n=32
+  echo "$n"
 }
 
 # lem_checkout_footprint prints one line: the images of this checkout (label

@@ -13,10 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Package tmuxtest runs a real tmux server for tests the way
-// lem-tmux.service does: in the foreground (-D) on a private socket in a
-// temporary directory, with an explicit config and an empty HOME. It never
-// touches the user's tmux server or ~/.tmux.conf.
+// Never touches the user's tmux server or ~/.tmux.conf.
 package tmuxtest
 
 import (
@@ -31,8 +28,6 @@ import (
 	"time"
 )
 
-// Conf is the test copy of Lem's tmux.conf (units/tmux.conf), so tests in
-// other packages need not locate it.
 const Conf = `set -s exit-empty off
 set -g status off
 set -g history-limit 10000
@@ -41,17 +36,15 @@ set -s set-clipboard off
 set -g default-terminal tmux-256color
 `
 
-// Server is one running test server.
 type Server struct {
 	Bin  string
 	Sock string
-	Home string // the server's (empty) HOME
+	Home string
 	Dir  string
 	cmd  *exec.Cmd
 	done chan struct{}
 }
 
-// Bin returns the tmux binary or skips the test.
 func Bin(t testing.TB) string {
 	t.Helper()
 	bin, err := exec.LookPath("tmux")
@@ -61,7 +54,6 @@ func Bin(t testing.TB) string {
 	return bin
 }
 
-// New prepares a server directory without starting a server.
 func New(t testing.TB) *Server {
 	t.Helper()
 	dir, err := os.MkdirTemp("", "lemtmux")
@@ -80,7 +72,6 @@ func New(t testing.TB) *Server {
 	return s
 }
 
-// Start starts a server on a fresh directory with Lem's config.
 func Start(t testing.TB) *Server {
 	t.Helper()
 	s := New(t)
@@ -88,13 +79,10 @@ func Start(t testing.TB) *Server {
 	return s
 }
 
-// Env is the environment the server and test commands run with.
 func (s *Server) Env() []string {
 	return []string{"HOME=" + s.Home, "PATH=" + os.Getenv("PATH"), "LC_ALL=C.UTF-8", "TERM=xterm-256color"}
 }
 
-// StartArgv starts the server with an explicit argv (TestUnitUsesLemConfig uses the unit's
-// ExecStart) and waits until it answers.
 func (s *Server) StartArgv(t testing.TB, argv ...string) {
 	t.Helper()
 	s.cmd = exec.Command(argv[0], argv[1:]...)
@@ -115,7 +103,6 @@ func (s *Server) StartArgv(t testing.TB, argv ...string) {
 	t.Fatalf("tmux server did not come up on %s", s.Sock)
 }
 
-// Stop kills the server (lem-tmux.service stopping).
 func (s *Server) Stop() {
 	if s.cmd == nil || s.cmd.Process == nil {
 		return
@@ -126,7 +113,6 @@ func (s *Server) Stop() {
 	_ = os.Remove(s.Sock)
 }
 
-// PID is the server's process ID.
 func (s *Server) PID() int {
 	if s.cmd == nil || s.cmd.Process == nil {
 		return 0
@@ -134,7 +120,6 @@ func (s *Server) PID() int {
 	return s.cmd.Process.Pid
 }
 
-// Run runs a raw tmux client command (-N -u -S sock) in the test env.
 func (s *Server) Run(args ...string) (string, error) {
 	full := append([]string{"-N", "-u", "-S", s.Sock}, args...)
 	cmd := exec.Command(s.Bin, full...)
@@ -148,7 +133,6 @@ func (s *Server) Run(args ...string) (string, error) {
 	return strings.TrimRight(out.String(), "\n"), nil
 }
 
-// Must runs a command and fails the test on error.
 func (s *Server) Must(t testing.TB, args ...string) string {
 	t.Helper()
 	out, err := s.Run(args...)
@@ -158,20 +142,13 @@ func (s *Server) Must(t testing.TB, args ...string) string {
 	return out
 }
 
-// Clients is the number of attached clients of a session that are not in
-// control mode: the attach clients of browser attachments. The engine's
-// own program-copy client (control mode) is ControlClients.
 func (s *Server) Clients(t testing.TB, session string) int {
 	t.Helper()
 	return s.clients(session, "0")
 }
 
-// CopyDir is the copy watches' FIFO directory for a provider of this
-// server: copy/ in a runtime directory of the engine's own (made by the
-// watch), beside the server's socket.
 func (s *Server) CopyDir() string { return filepath.Join(s.Dir, "run", "copy") }
 
-// Pipes is the number of a session's panes that have a pipe-pane open.
 func (s *Server) Pipes(t testing.TB, session string) int {
 	t.Helper()
 	out, err := s.Run("list-panes", "-s", "-t", "="+session, "-F", "#{pane_pipe}")
@@ -181,7 +158,6 @@ func (s *Server) Pipes(t testing.TB, session string) int {
 	return strings.Count(out, "1")
 }
 
-// ControlClients is the number of control-mode clients of a session.
 func (s *Server) ControlClients(t testing.TB, session string) int {
 	t.Helper()
 	return s.clients(session, "1")
@@ -201,7 +177,6 @@ func (s *Server) clients(session, control string) int {
 	return n
 }
 
-// ServerProcesses counts tmux server processes whose argv names sock.
 func ServerProcesses(sock string) int {
 	n := 0
 	ents, _ := os.ReadDir("/proc")
@@ -220,7 +195,6 @@ func ServerProcesses(sock string) int {
 	return n
 }
 
-// Eventually polls cond for up to d.
 func Eventually(d time.Duration, cond func() bool) bool {
 	deadline := time.Now().Add(d)
 	for time.Now().Before(deadline) {

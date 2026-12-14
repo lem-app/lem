@@ -13,22 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Package enroll is the device-code enrollment over HTTP. Every
-// body is the wire contract's (internal/protocol/wire): decoded with
-// wire.Decode, sent through httpx.Reply, errors as wire problems.
-//
-// Engine endpoints (no cookie, so no Origin check):
-//
-//	POST /v1/enrollments           enrollment.start: device key fixed here
-//	POST /v1/enrollments/exchange  enrollment.exchange: pending, slow_down, or the approver
-//	POST /v1/enrollments/confirm   enrollment.confirm: the signed decision; creates the machine
-//
-// Browser endpoints (session cookie, exact Origin; approval also step-up):
-//
-//	POST /v1/enrollments/lookup    enrollment.lookup: what the approval page shows
-//	POST /v1/enrollments/approve   enrollment.approve: into a tenant, optionally replacing a machine
-//
-// Every signed layout and encoding comes from internal/protocol.
 package enroll
 
 import (
@@ -53,7 +37,6 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// Enrollment's numbers.
 const (
 	Lifetime            = 600 * time.Second
 	PollInterval        = 5 * time.Second
@@ -67,7 +50,6 @@ const (
 	UserCodeLength      = 8
 )
 
-// Wire body names (docs/protocol/messages.md, channel http).
 const (
 	bodyStartReq     = "enrollment.start.request"
 	bodyStartResp    = "enrollment.start.response"
@@ -80,7 +62,6 @@ const (
 	bodyApproveReq   = "enrollment.approve.request"
 )
 
-// Handlers serves the enrollment endpoints.
 type Handlers struct {
 	cfg    *config.Config
 	db     *store.DB
@@ -99,7 +80,6 @@ type Handlers struct {
 	codeFailTotal    *flood
 }
 
-// New returns the handlers.
 func New(cfg *config.Config, db *store.DB, az authz.Authorizer, a *auth.Service, signer signing.Service, now func() time.Time, o Options) *Handlers {
 	if now == nil {
 		now = time.Now
@@ -124,14 +104,11 @@ func New(cfg *config.Config, db *store.DB, az authz.Authorizer, a *auth.Service,
 
 func unixMS(t time.Time) int64 { return t.UnixMilli() }
 
-// ---- start -----------------------------------------------------------------
-
-// Start handles POST /v1/enrollments: unauthenticated, rate limited.
 func (h *Handlers) Start(w http.ResponseWriter, r *http.Request) {
 	now := h.now()
 	ip, netKey := httpx.ClientAddr(r, h.cfg.TrustProxyHeaders)
 	// Every attempt counts against its own source, valid or not, so the
-	// limit also bounds probing. Only these per-source limits refuse.
+	// limit also bounds probing.
 	if !h.startsPerNet.Allow(netKey, now) {
 		httpx.Problem(w, "rate_limited")
 		return
@@ -203,9 +180,6 @@ func (h *Handlers) Start(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// newUserCode draws UserCodeLength characters uniformly from the alphabet
-// by rejection sampling: 20^8 ≈ 2^34.6 codes. It returns the wire form
-// (no dash).
 func newUserCode() string {
 	alphabet := wire.UserCodeAlphabet
 	out := make([]byte, 0, UserCodeLength)
@@ -220,10 +194,7 @@ func newUserCode() string {
 	return string(out)
 }
 
-// ---- exchange --------------------------------------------------------------
-
-// Exchange handles POST /v1/enrollments/exchange. Only the holder of the
-// device code learns who approved.
+// Only the holder of the device code learns who approved.
 func (h *Handlers) Exchange(w http.ResponseWriter, r *http.Request) {
 	v, ok := httpx.Decode(w, r, bodyExchangeReq)
 	if !ok {
@@ -245,8 +216,7 @@ func (h *Handlers) Exchange(w http.ResponseWriter, r *http.Request) {
 		httpx.Problem(w, "expired_token")
 		return
 	}
-	// RFC 8628 §3.5: polling faster than the interval adds 5 s to it. The
-	// problem body carries no interval; the engine adds the 5 s itself.
+	// RFC 8628: polling faster than the interval adds 5 s to it; the engine adds it itself.
 	interval := e.PollInterval
 	if e.LastPollAt != nil && now.Sub(*e.LastPollAt) < interval {
 		if err := h.db.RecordPoll(ctx, e.ID, now, interval+SlowDownStep); err != nil {
@@ -295,17 +265,16 @@ func (h *Handlers) approvedView(r *http.Request, e store.Enrollment) (wire.Enrol
 	if err != nil {
 		return wire.EnrollmentExchangeResponse{}, err
 	}
-	// email_verified is reported true only for an issuer the operator
-	// marked authoritative for email; otherwise it never matches
-	// --expect-account.
+	// email_verified is true only for an issuer the operator marked authoritative
+	// for email; otherwise it never matches --expect-account.
 	verified := false
 	for _, iss := range h.cfg.Issuers {
 		if iss.URL == u.Issuer && iss.EmailVerifiedTrusted {
 			verified = u.EmailVerified
 		}
 	}
-	// No email from the provider: the member is absent (never a
-	// placeholder) and the engine warns and refuses unattended enrollment.
+	// No email: the member is absent (never a placeholder) and the engine refuses
+	// unattended enrollment.
 	email := u.Email
 	if len(email) < 3 {
 		email, verified = "", false
@@ -320,11 +289,8 @@ func (h *Handlers) approvedView(r *http.Request, e store.Enrollment) (wire.Enrol
 	}, nil
 }
 
-// ---- confirm ---------------------------------------------------------------
-
-// Confirm handles POST /v1/enrollments/confirm, the only step that creates
-// a machine. The CP rebuilds M_confirm from its own rows; the request
-// names nothing the signature covers.
+// The CP rebuilds M_confirm from its own rows; the request names nothing the
+// signature covers.
 func (h *Handlers) Confirm(w http.ResponseWriter, r *http.Request) {
 	v, ok := httpx.Decode(w, r, bodyConfirmReq)
 	if !ok {
@@ -382,8 +348,6 @@ func (h *Handlers) Confirm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.Decision == protocol.DecisionReject {
-		// Marks it denied and notifies the approver: the audit record is
-		// what the dashboard shows. 204, no body.
 		err := h.db.DenyEnrollment(ctx, e.ID, now, audit.Event{
 			Type: audit.EnrollmentDenied, Enrollment: e.ID, TenantID: e.TenantID,
 			ActorID: e.ApproverUserID, ClientIP: ip, Reason: "engine_rejected",
@@ -405,7 +369,6 @@ func (h *Handlers) Confirm(w http.ResponseWriter, r *http.Request) {
 		Enrollment: e.ID, ClientIP: ip,
 	}}
 	if e.ReplacesMachineID != "" {
-		// "authorised by NAME, not by the old key".
 		events = append(events, audit.Event{
 			Type: audit.MachineKeyReplaced, ActorID: e.ApproverUserID, TenantID: e.TenantID,
 			Enrollment: e.ID, ClientIP: ip, Reason: "re_enrollment",
@@ -419,7 +382,6 @@ func (h *Handlers) Confirm(w http.ResponseWriter, r *http.Request) {
 	}, events...)
 	switch {
 	case errors.Is(err, store.ErrApproverInactive):
-		// Disallowed since the approval: nothing is created.
 		if err := h.db.Record(ctx, audit.Event{
 			Type: audit.EnrollmentBadConfirm, Enrollment: e.ID, TenantID: e.TenantID,
 			ActorID: e.ApproverUserID, ClientIP: ip, Reason: "approver_disabled",
@@ -451,12 +413,8 @@ func (h *Handlers) Confirm(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// ---- lookup and approve (browser) -------------------------------------------
-
-// lockedOut reports whether user_code lookups are locked for this user.
-// Only the per-user count locks (a per-session count is reset
-// by signing in again, and a global lock let one user close approval for
-// everyone).
+// Only the per-user count locks: a per-session count resets on sign-in, and a
+// global lock would let one user close approval for everyone.
 func (h *Handlers) lockedOut(p auth.Principal, now time.Time) bool {
 	return h.codeFailUser.Exceeded(p.User.ID, now)
 }
@@ -473,16 +431,14 @@ func (h *Handlers) codeFailed(r *http.Request, p auth.Principal, now time.Time) 
 	}
 }
 
-// findByCode looks a user_code (already in wire form) up, counting
-// failures. On false it has answered.
 func (h *Handlers) findByCode(w http.ResponseWriter, r *http.Request, p auth.Principal, code string) (store.Enrollment, bool) {
 	now := h.now()
 	if h.lockedOut(p, now) {
 		httpx.Problem(w, "rate_limited")
 		return store.Enrollment{}, false
 	}
-	// Past the global wrong-code count, every lookup is slowed, correct
-	// codes included; none is refused for it.
+	// Past the global wrong-code count every lookup is slowed, correct codes included;
+	// none is refused for it.
 	if h.codeFailTotal.over(now) {
 		h.sleep(r.Context(), h.limits.Slowdown)
 	}
@@ -499,7 +455,6 @@ func (h *Handlers) findByCode(w http.ResponseWriter, r *http.Request, p auth.Pri
 	return e, true
 }
 
-// Lookup handles POST /v1/enrollments/lookup.
 func (h *Handlers) Lookup(w http.ResponseWriter, r *http.Request, p auth.Principal) {
 	v, ok := httpx.Decode(w, r, bodyLookupReq)
 	if !ok {
@@ -523,8 +478,6 @@ func (h *Handlers) Lookup(w http.ResponseWriter, r *http.Request, p auth.Princip
 	})
 }
 
-// Approve handles POST /v1/enrollments/approve: a session, step-up and the
-// Origin check (the router's) are required. It answers 204.
 func (h *Handlers) Approve(w http.ResponseWriter, r *http.Request, p auth.Principal) {
 	v, ok := httpx.Decode(w, r, bodyApproveReq)
 	if !ok {
@@ -554,9 +507,9 @@ func (h *Handlers) Approve(w http.ResponseWriter, r *http.Request, p auth.Princi
 		httpx.Internal(w, r, err)
 		return
 	}
-	alias := req.Alias // a label, already checked by the contract
+	alias := req.Alias
 	if req.ReplacesMachineID == "" && strings.TrimSpace(alias) == "" {
-		httpx.Problem(w, "bad_request") // a blank name is no name
+		httpx.Problem(w, "bad_request")
 		return
 	}
 	if req.ReplacesMachineID != "" {
@@ -569,7 +522,6 @@ func (h *Handlers) Approve(w http.ResponseWriter, r *http.Request, p auth.Princi
 			httpx.Internal(w, r, err)
 			return
 		}
-		// A replacement keeps the machine's alias.
 		alias = mt.Machine.Alias
 	}
 	ip, _ := httpx.ClientAddr(r, h.cfg.TrustProxyHeaders)
@@ -585,8 +537,6 @@ func (h *Handlers) Approve(w http.ResponseWriter, r *http.Request, p auth.Princi
 		return
 	}
 	if errors.Is(err, store.ErrAliasTaken) {
-		// Another of the tenant's machines has that name: the approver
-		// chooses another; the enrollment stays pending.
 		httpx.Problem(w, "alias_taken")
 		return
 	}

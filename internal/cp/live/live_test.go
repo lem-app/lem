@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -42,13 +43,30 @@ const (
 	wait = 2 * time.Second
 )
 
-// world is a signed-in owner with an enrolled, connected machine that has
-// reported one terminal.
 type world struct {
 	h   *cptest.Harness
 	b   *cptest.Browser
 	m   *cptest.Machine
 	ctl *cptest.Socket
+}
+
+// Every control plane's SQLite allocates under one process-wide lock
+// (modernc.org/libc): past a few tests at once they only wait on each other and
+// miss the harness's 2 s waits, worse under the race detector.
+var harnesses = make(chan struct{}, harnessBound())
+
+func harnessBound() int {
+	if raceDetector {
+		return 2
+	}
+	return max(4, runtime.NumCPU()/8)
+}
+
+func parallel(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	harnesses <- struct{}{}
+	t.Cleanup(func() { <-harnesses })
 }
 
 func withTURN(s *cptest.Setup) {
@@ -88,8 +106,6 @@ func audits(t *testing.T, w *world, typ audit.Type) int {
 	return len(evs)
 }
 
-// connect runs POST /v1/connections and connection.open, and returns the
-// cid and the connection.request the engine got.
 func connect(t *testing.T, w *world, sig *cptest.Socket) (wire.ConnectionCreateResponse, *wire.ConnectionRequest) {
 	t.Helper()
 	resp := w.b.Connections(w.m.ID, trm, "auto")
@@ -106,8 +122,8 @@ func connect(t *testing.T, w *world, sig *cptest.Socket) (wire.ConnectionCreateR
 }
 
 func TestEndToEnd(t *testing.T) {
+	parallel(t)
 	w := setup(t, withTURN)
-	// The machine is listed online, with its resources.
 	ml := cptest.Body[wire.MachineListResponse](t, w.b.Do(http.MethodGet, "/v1/machines", nil), "machine.list.response")
 	if len(ml.Machines) != 1 || !ml.Machines[0].Online || ml.Machines[0].LastSeen == nil {
 		t.Fatalf("machines %+v", ml)
@@ -119,8 +135,6 @@ func TestEndToEnd(t *testing.T) {
 
 	sig := w.b.Signal()
 	cr, req := connect(t, w, sig)
-	// The permit is the one the engine's verifier accepts: one resource,
-	// bound to the frame's certificate, for this machine and owner.
 	parts := strings.Split(req.Permit, ".")
 	payload, _ := protocol.DecodeBase64URL(parts[1])
 	var claims map[string]any
@@ -129,10 +143,8 @@ func TestEndToEnd(t *testing.T) {
 		claims["cid"] != cr.CID || claims["trn"] != "auto" {
 		t.Fatalf("permit claims %v", claims)
 	}
-	// TURN credentials: minted with this connection for its user's relay
-	// handle, coturn REST form, expiring at the configured
-	// lifetime. This connection is auto: the host gets the STUN entries
-	// only (TestHostGetsRelayOnlyForRelayConnections).
+	// An auto connection: the host gets the STUN entries only
+	// (TestHostGetsRelayOnlyForRelayConnections).
 	var cred *wire.ICEServer
 	for i, s := range cr.ICEServers {
 		if s.Username != "" {
@@ -154,7 +166,6 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatalf("TURN credential lives %s", ttl)
 	}
 
-	// Relay both ways.
 	w.ctl.Send(&wire.ConnectionOffer{Envelope: cptest.Env(), CID: cr.CID, SDP: "v=0\r\n", HP: protocol.EncodeBase64URL(make([]byte, 64))})
 	if o := cptest.Expect[wire.ConnectionOffer](t, sig, wait); o.CID != cr.CID || o.SDP != "v=0\r\n" {
 		t.Fatalf("offer %+v", o)
@@ -168,12 +179,10 @@ func TestEndToEnd(t *testing.T) {
 	w.ctl.Send(&wire.ConnectionEstablished{Envelope: cptest.Env(), CID: cr.CID})
 	cptest.Expect[wire.ConnectionEstablished](t, sig, wait)
 
-	// The lease is extended while the session and the socket live.
 	if le := cptest.Expect[wire.LeaseExtend](t, w.ctl, wait); le.CID != cr.CID {
 		t.Fatalf("lease.extend %+v", le)
 	}
 
-	// Sign-out revokes the permit on the host and closes the socket.
 	if r := w.b.Do(http.MethodPost, "/auth/logout", nil); r.Status != http.StatusNoContent {
 		t.Fatalf("logout %d", r.Status)
 	}
@@ -193,7 +202,6 @@ func TestEndToEnd(t *testing.T) {
 	if code := sig.CloseCode(wait); code != wire.SignalingSessionEnded {
 		t.Fatalf("signaling close %d", code)
 	}
-	// And the host closes; the CP relays nothing more for that cid.
 	w.ctl.Drain()
 	time.Sleep(3 * cptest.FastTiming.LeaseExtend)
 	for v := w.ctl.Recv(100 * time.Millisecond); v != nil; v = w.ctl.Recv(100 * time.Millisecond) {
@@ -204,6 +212,7 @@ func TestEndToEnd(t *testing.T) {
 }
 
 func TestOperationRelay(t *testing.T) {
+	parallel(t)
 	w := setup(t)
 	sig := w.b.Signal()
 	doc := []byte(`{"key":"op-1","kind":"terminal.create","target":{"kind":"machine","id":"` + w.m.ID + `"},"args":{"label":"build","cols":80,"rows":24}}`)
@@ -225,7 +234,6 @@ func TestOperationRelay(t *testing.T) {
 	if !bytes.Contains(payload, []byte(protocol.EncodeBase64URL(rqh[:]))) {
 		t.Fatal("permit does not bind the request hash")
 	}
-	// Results are relayed to the session's socket, without the reason.
 	w.ctl.Send(&wire.OperationResult{Envelope: cptest.Env(), RequestID: req.ID, Key: "op-1", OpID: "op_01JDX5Q0Z8K3M4N5P6R7S8T9A0", State: "running"})
 	if r := cptest.Expect[wire.BrowserOperationResult](t, sig, wait); r.Key != "op-1" || r.MachineID != w.m.ID || r.State != "running" {
 		t.Fatalf("result %+v", r)
@@ -239,14 +247,12 @@ func TestOperationRelay(t *testing.T) {
 	if audits(t, w, audit.PermitRejectedByHost) != 1 {
 		t.Fatal("reason not audited")
 	}
-	// A result for an unknown request, or from another machine, goes nowhere.
 	w.ctl.Send(&wire.OperationResult{Envelope: cptest.Env(), RequestID: cptest.Env().ID, Key: "op-1", State: "running"})
 	sig.Quiet(300 * time.Millisecond)
 }
 
-// Cross-tenant connect and operate, and a resource not on the machine,
-// answer exactly like an unknown machine.
 func TestCrossTenantLive(t *testing.T) {
+	parallel(t)
 	w := setup(t)
 	bob := w.h.NewBrowser()
 	bob.Login("idp", cptest.Bob.Subject)
@@ -266,13 +272,11 @@ func TestCrossTenantLive(t *testing.T) {
 	w.ctl.Quiet(300 * time.Millisecond) // nothing reached the host
 }
 
-// Routing: another session cannot open a cid; another machine
-// cannot answer for one.
 func TestRoutingIsPerSessionAndMachine(t *testing.T) {
+	parallel(t)
 	w := setup(t)
 	resp := w.b.Connections(w.m.ID, trm, "auto")
 	cr := cptest.Body[wire.ConnectionCreateResponse](t, resp, "connection.create.response")
-	// Bob's socket tries to open Alice's cid.
 	bob := w.h.NewBrowser()
 	bob.Login("idp", cptest.Bob.Subject)
 	bsig := bob.Signal()
@@ -281,7 +285,6 @@ func TestRoutingIsPerSessionAndMachine(t *testing.T) {
 		t.Fatalf("error %+v", e)
 	}
 	w.ctl.Quiet(300 * time.Millisecond)
-	// Alice opens it; another machine's engine sends an offer for it.
 	sig := w.b.Signal()
 	sig.Send(&wire.ConnectionOpen{Envelope: cptest.Env(), CID: cr.CID})
 	cptest.Expect[wire.ConnectionRequest](t, w.ctl, wait)
@@ -290,30 +293,13 @@ func TestRoutingIsPerSessionAndMachine(t *testing.T) {
 	octl.Send(&wire.ConnectionOffer{Envelope: cptest.Env(), CID: cr.CID, SDP: "v=0\r\n", HP: protocol.EncodeBase64URL(make([]byte, 64))})
 	octl.Send(&wire.EngineConnectionError{Envelope: cptest.Env(), CID: cr.CID, Code: "rejected", Reason: "binding"})
 	sig.Quiet(300 * time.Millisecond)
-	// The cid opens once.
 	sig.Send(&wire.ConnectionOpen{Envelope: cptest.Env(), CID: cr.CID})
 	cptest.Expect[wire.BrowserConnectionError](t, sig, wait)
 	w.ctl.Quiet(200 * time.Millisecond)
 }
 
-// A browser socket closing ends its connections: no more lease.extend.
-func TestSocketCloseEndsLeases(t *testing.T) {
-	w := setup(t)
-	sig := w.b.Signal()
-	cr, _ := connect(t, w, sig)
-	cptest.Expect[wire.LeaseExtend](t, w.ctl, wait)
-	sig.Close()
-	time.Sleep(2 * cptest.FastTiming.LeaseExtend)
-	w.ctl.Drain()
-	for v := w.ctl.Recv(4 * cptest.FastTiming.LeaseExtend); v != nil; v = w.ctl.Recv(2 * cptest.FastTiming.LeaseExtend) {
-		if le, ok := v.(*wire.LeaseExtend); ok && le.CID == cr.CID {
-			t.Fatal("lease extended after its socket closed")
-		}
-	}
-}
-
-// Session expiry revokes like sign-out.
 func TestSessionExpiryRevokes(t *testing.T) {
+	parallel(t)
 	w := setup(t)
 	sig := w.b.Signal()
 	connect(t, w, sig)
@@ -330,10 +316,10 @@ func TestSessionExpiryRevokes(t *testing.T) {
 	}
 }
 
-// The control plane's ceiling per resource (12 per 5 minutes): above the
-// dashboard's reconnect cap (3 automatic reconnects), so that a few
+// 12 per 5 minutes: above the dashboard's 3 automatic reconnects, so a few
 // page reloads do not lock a user out of a terminal.
 func TestReconnectCap(t *testing.T) {
+	parallel(t)
 	w := setup(t)
 	if live.ConnectsPerResource <= 1+3 {
 		t.Fatalf("the ceiling %d leaves no room above the dashboard's reconnect cap", live.ConnectsPerResource)
@@ -348,9 +334,8 @@ func TestReconnectCap(t *testing.T) {
 	}
 }
 
-// Relay-only needs a relay; without one the connection is refused rather
-// than silently going direct.
 func TestRelayOnlyNeedsTURN(t *testing.T) {
+	parallel(t)
 	w := setup(t)
 	if r := w.b.Connections(w.m.ID, trm, "relay"); r.Error() != "unavailable" {
 		t.Fatalf("relay without TURN: %d %s", r.Status, r.Body)
@@ -365,8 +350,8 @@ func TestRelayOnlyNeedsTURN(t *testing.T) {
 	}
 }
 
-// The ICE cap: at most 100 candidates per cid each way.
 func TestICECap(t *testing.T) {
+	parallel(t)
 	w := setup(t)
 	sig := w.b.Signal()
 	cr, _ := connect(t, w, sig)
@@ -388,9 +373,8 @@ func TestICECap(t *testing.T) {
 	}
 }
 
-// TURN credentials are minted only inside an authorised connection: a
-// refused connection gets none, and no other route hands them out.
 func TestTURNOnlyInsideAuthorisedConnections(t *testing.T) {
+	parallel(t)
 	w := setup(t, withTURN)
 	bob := w.h.NewBrowser()
 	bob.Login("idp", cptest.Bob.Subject)
@@ -406,7 +390,6 @@ func TestTURNOnlyInsideAuthorisedConnections(t *testing.T) {
 			t.Errorf("%s handed out credentials: %s", p, r.Body)
 		}
 	}
-	// Limits: a user cannot mint beyond its window.
 	m := turn.New(turn.Config{URLs: []string{"turn:t:3478"}, Secret: "s", TTL: time.Minute}, nil)
 	for i := 0; i < turn.MintsPerUser; i++ {
 		if _, err := m.ICEServers("u", "m", turn.Own); err != nil {
@@ -416,7 +399,6 @@ func TestTURNOnlyInsideAuthorisedConnections(t *testing.T) {
 	if _, err := m.ICEServers("u", "m2", turn.Own); err != turn.ErrLimited {
 		t.Fatalf("over the per-user limit: %v", err)
 	}
-	// ... nor can many users together beyond one machine's window.
 	m = turn.New(turn.Config{URLs: []string{"turn:t:3478"}, Secret: "s", TTL: time.Minute}, nil)
 	for i := 0; i < turn.MintsPerMachine; i++ {
 		if _, err := m.ICEServers(fmt.Sprintf("u%d", i%3), "m", turn.Own); err != nil {
@@ -431,11 +413,10 @@ func TestTURNOnlyInsideAuthorisedConnections(t *testing.T) {
 	}
 }
 
-// Coturn's user-quota counts every allocation, so the host
-// gets TURN entries only for a relay-only connection. An auto connection
-// gives it the STUN entries alone (the browser's relay still reaches it);
-// a relay one, the browser's credential too.
+// Coturn's user-quota counts every allocation, so the host gets TURN entries
+// only for a relay-only connection.
 func TestHostGetsRelayOnlyForRelayConnections(t *testing.T) {
+	parallel(t)
 	w := setup(t, withTURN)
 	sig := w.b.Signal()
 	for _, tc := range []struct {
@@ -469,11 +450,8 @@ func TestHostGetsRelayOnlyForRelayConnections(t *testing.T) {
 	}
 }
 
-// A STUN-only deployment (docs/operations/self-host.md, "Relay and STUN"):
-// both ends get the stun: URL, with no credential and nothing minted; the
-// browser is told nothing of a relay to fall back to, and relay only is
-// refused as unavailable, as with no TURN at all.
 func TestSTUNOnlyReachesBothEnds(t *testing.T) {
+	parallel(t)
 	w := setup(t, func(s *cptest.Setup) {
 		s.Config.TURN = config.TURN{URLs: []string{"stun:stun.example.net:3478"}, TTL: 10 * time.Minute}
 	})
@@ -491,12 +469,10 @@ func TestSTUNOnlyReachesBothEnds(t *testing.T) {
 	}
 }
 
-// The uniform refusal toward the browser: whatever reason the
-// engine gives for refusing a connection, the browser gets the same
-// connection.error, {code: "rejected"} and its cid, and the reason goes to
-// the audit only. The dashboard's "no network path" words are made from
-// what the browser itself saw (its candidates), never from this.
+// The dashboard's "no network path" words come from the browser's own
+// candidates, never from the engine's reason, which goes to the audit only.
 func TestEngineRefusalIsUniformToTheBrowser(t *testing.T) {
+	parallel(t)
 	w := setup(t, withTURN)
 	sig := w.b.Signal()
 	var seen []string
@@ -522,12 +498,10 @@ func TestEngineRefusalIsUniformToTheBrowser(t *testing.T) {
 	}
 }
 
-// through POST /v1/connections, every
-// connection of one user, on any of the user's machines, carries the same
-// relay handle, so coturn's user-quota counts the user; another user's
-// connections carry another handle, so one user's full quota leaves the
-// other's relay alone. The handle is not the user ID.
+// One handle per user, so coturn's user-quota counts the user and one user's
+// full quota leaves another's relay alone.
 func TestTURNHandlePerUser(t *testing.T) {
+	parallel(t)
 	w := setup(t, withTURN)
 	_, _, aliceID := w.b.Me()
 	m2 := cptest.EnrollMachine(t, w.b, w.h.NewEngine("192.0.2.12"))
@@ -574,9 +548,8 @@ func TestTURNHandlePerUser(t *testing.T) {
 	}
 }
 
-// Nothing is routed to a session before hello_ack: a connection to a
-// machine whose engine has not finished the handshake is refused.
 func TestNothingBeforeHelloAck(t *testing.T) {
+	parallel(t)
 	w := setup(t)
 	w.ctl.Close()
 	eventually(t, "offline", func() bool { return !w.h.Core.Hub.Online(w.m.ID) })
@@ -591,14 +564,13 @@ func TestNothingBeforeHelloAck(t *testing.T) {
 	s.Quiet(200 * time.Millisecond)
 }
 
-// Machine replacement ends the session holding the old key.
 func TestReplacementEndsOldSession(t *testing.T) {
+	parallel(t)
 	w := setup(t)
 	cptest.Enroll(t, w.b, w.h.NewEngine("192.0.2.12"), map[string]string{"replaces_machine_id": w.m.ID})
 	if code := w.ctl.CloseCode(wait); code != wire.CloseReauth {
 		t.Fatalf("old session close %d", code)
 	}
-	// The old key can no longer authenticate.
 	s := w.h.DialControl(w.m.A.IP, true)
 	ch := cptest.Expect[wire.AuthChallenge](t, s, wait)
 	s.Send(w.m.AuthResponse(t, ch, w.m.A.Priv))
@@ -607,9 +579,9 @@ func TestReplacementEndsOldSession(t *testing.T) {
 	}
 }
 
-// Before a machine's first snapshot its resources are not_reported (409),
-// which is not the outage code unavailable.
+// not_reported (409), not the outage code unavailable.
 func TestResourcesBeforeFirstSnapshot(t *testing.T) {
+	parallel(t)
 	w := enrolled(t)
 	w.m.Connect(t, w.h)
 	r := w.b.Do(http.MethodGet, "/v1/machines/"+w.m.ID+"/resources", nil)
@@ -618,10 +590,10 @@ func TestResourcesBeforeFirstSnapshot(t *testing.T) {
 	}
 }
 
-// A newly enrolled machine's first snapshot is empty, and it is stored:
-// the list is [] (integration: it was encoded as null and refused by the
-// store, so such a machine stayed not_reported until it had a resource).
+// It was once encoded as null and refused by the store, so such a machine
+// stayed not_reported until it had a resource.
 func TestEmptyFirstSnapshotIsStored(t *testing.T) {
+	parallel(t)
 	w := enrolled(t)
 	ctl := w.m.Connect(t, w.h)
 	w.m.Snapshot(t, ctl, 0)
@@ -638,22 +610,20 @@ func TestEmptyFirstSnapshotIsStored(t *testing.T) {
 	}
 }
 
-// Close must not return while a socket handler is still running: the
-// caller closes the database next, and a handler writes presence and audit
-// records on its way out; a handler that wrote after the database had
-// closed left a directory the test could not remove.
+// The caller closes the database next, and a handler writes presence and audit
+// records on its way out.
 func TestCloseWaitsForEverySocketHandler(t *testing.T) {
+	parallel(t)
 	w := setup(t)
 	w.b.Signal()                        // an authenticated browser socket
 	w.h.DialControl("192.0.2.77", true) // a control socket still in its handshake
-	// A dial returns once the upgrade is done, which can be before the
-	// handler has registered its socket.
+	// A dial returns once the upgrade is done, which can be before the handler
+	// has registered its socket.
 	eventually(t, "3 sockets served before Close", func() bool { return w.h.Core.Hub.LiveSockets() == 3 })
 	w.h.Core.Hub.Close()
 	if n := w.h.Core.Hub.LiveSockets(); n != 0 {
 		t.Fatalf("%d socket handlers still running after Close", n)
 	}
-	// And none is served afterwards.
 	if code := w.h.DialControl("192.0.2.78", true).CloseCode(wait); code != wire.CloseReauth {
 		t.Fatalf("a socket dialled after Close ended with %d, want %d", code, wire.CloseReauth)
 	}

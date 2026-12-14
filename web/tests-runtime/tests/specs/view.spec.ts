@@ -44,7 +44,8 @@ const T = RES.termA;
 async function viewerWith(page: Page, { output = true } = {}): Promise<{ f: Frame; v: Viewer }> {
   const t0 = Date.now();
   const v = await openAsViewer(page, { expectOpen: output });
-  await expect.poll(() => v.permits(), { message: 'one permit, through the share' }).toBe(1);
+  await expect.poll(() => v.permits(), { message: 'a permit, through the share' }).toBeGreaterThan(0);
+  expect(v.strays(), 'a permit other than the first and its relay fallback').toBe(0);
   const syns = async () => (await hostLog('syn')).filter((l) => l.at >= t0 && l.resource === T.id);
   await expect.poll(async () => (await syns()).length, { message: 'no terminal SYN' }).toBeGreaterThan(0);
   const s = await syns();
@@ -499,18 +500,19 @@ test("the guest's tab: someone else's terminal, View only and the owner's window
 
 test('the view ended: the dashboard says so in its own words, and reconnects nothing by itself', async ({ page }) => {
   const { v } = await viewerWith(page);
+  const n = v.permits();
   await owner('do=end');
   const end = workspace(page).getByTestId('view-end');
   await expect(end).toHaveAttribute('data-reason', 'ended');
   await expect(end).toHaveText('The view ended.Try again');
   expect(await workspace(page).innerText(), "the engine's words reached the dashboard").not.toMatch(ENGINE_WORDS);
   await page.waitForTimeout(4000);
-  expect(v.permits(), "the view's end made a permit request (a reconnect)").toBe(1);
+  expect(v.permits(), "the view's end made a permit request (a reconnect)").toBe(n);
   await expect(end).toBeVisible();
   // Try again is the user's: one permit, a view again.
   await end.getByRole('button', { name: 'Try again' }).click();
   await expect(tab(page, T)).toHaveAttribute('data-status', 'open', { timeout: 30_000 });
-  expect(v.permits()).toBe(2);
+  expect(v.permits()).toBe(n + 1);
   await expect(end).toHaveCount(0);
 });
 
@@ -520,18 +522,21 @@ test('a refused view: the engine is too old to view, said plainly; nothing is tr
   const end = workspace(page).getByTestId('view-end');
   await expect(end).toHaveAttribute('data-reason', 'refused', { timeout: 30_000 });
   await expect(end).toHaveText("This terminal can't be viewed yet.Its machine needs a newer Lem Engine.Try again");
+  const n = v.permits();
   expect(await workspace(page).innerText(), "the engine's words reached the dashboard").not.toMatch(ENGINE_WORDS);
   await page.waitForTimeout(4000);
-  expect(v.permits(), 'a refused view made a permit request (a reconnect)').toBe(1);
+  expect(v.permits(), 'a refused view made a permit request (a reconnect)').toBe(n);
+  expect(v.strays()).toBe(0);
 });
 
 test('the view ended and Shared with me says the owner stopped sharing: the reason, and no Try again', async ({ page }) => {
   const { v } = await viewerWith(page);
+  const n = v.permits();
   v.share({ state: 'revoked', ended_at: Date.now() });
   await owner('do=end');
   const end = workspace(page).getByTestId('view-end');
   // The shell reads Shared with me every 10 s.
   await expect(end).toHaveText('The view ended."Alice Martin" stopped sharing.', { timeout: 15_000 });
   await expect(end.getByRole('button')).toHaveCount(0);
-  expect(v.permits()).toBe(1);
+  expect(v.permits()).toBe(n);
 });

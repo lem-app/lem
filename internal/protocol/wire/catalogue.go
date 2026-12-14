@@ -21,9 +21,6 @@ import (
 	"strings"
 )
 
-// Catalogue renders docs/protocol/messages.md from the schema. A test
-// fails if the committed file differs, so the document cannot drift from
-// the contract.
 func Catalogue() []byte {
 	s := theSchema
 	var b strings.Builder
@@ -551,7 +548,6 @@ func size(n int) string {
 
 func esc(s string) string { return strings.ReplaceAll(s, "|", "\\|") }
 
-// describe names a type reference, or describes an inline spec.
 func describe(sp *Spec) string {
 	if sp.Ref != "" {
 		return "`" + sp.Ref + "`"

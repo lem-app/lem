@@ -27,10 +27,7 @@ import (
 	"time"
 )
 
-// Entry is one journal.log line: operations with
-// their args and principal, admission decisions (resource, action,
-// outcome, permit ID), quarantined rows and error detail. Terminal bytes
-// never reach it.
+// Terminal bytes never reach it.
 type Entry struct {
 	Time      time.Time       `json:"time"`
 	Event     string          `json:"event"` // admission | operation | state
@@ -44,19 +41,12 @@ type Entry struct {
 	Detail    string          `json:"detail,omitempty"`
 }
 
-// Journal bounds: journal.log is rotated to journal.log.1
-// and journal.log.2 when it reaches JournalMaxBytes, so it never holds
-// more than JournalFiles x JournalMaxBytes (30 MiB), whatever the traffic;
-// age-based pruning (30 days) applies on top. An entry is a few hundred
-// bytes, so one file holds tens of thousands of decisions.
 const (
 	JournalMaxBytes = 10 << 20
 	JournalFiles    = 3
 	maxEntryBytes   = 64 << 10
 )
 
-// Journal is the append-only local journal, 0600. Each Append marshals
-// only its entry and writes one line to an open file.
 type Journal struct {
 	mu       sync.Mutex
 	path     string
@@ -65,7 +55,6 @@ type Journal struct {
 	maxBytes int64
 }
 
-// OpenJournal returns the journal in dir. The file is opened on first use.
 func OpenJournal(dir string) *Journal {
 	return &Journal{path: filepath.Join(dir, JournalName), maxBytes: JournalMaxBytes}
 }
@@ -98,7 +87,6 @@ func (j *Journal) closeLocked() {
 	}
 }
 
-// rotateLocked shifts journal.log -> .1 -> .2, dropping the oldest.
 func (j *Journal) rotateLocked() error {
 	j.closeLocked()
 	for i := JournalFiles - 1; i > 0; i-- {
@@ -113,8 +101,7 @@ func (j *Journal) rotateLocked() error {
 	return syncDir(filepath.Dir(j.path))
 }
 
-// Append writes one entry. Errors are returned for the caller to log; a
-// journal failure never blocks an operation.
+// A journal failure never blocks an operation.
 func (j *Journal) Append(e Entry) error {
 	b, err := json.Marshal(e)
 	if err != nil {
@@ -142,15 +129,12 @@ func (j *Journal) Append(e Entry) error {
 	return err
 }
 
-// Close closes the journal file.
 func (j *Journal) Close() {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	j.closeLocked()
 }
 
-// Prune drops entries older than retention from journal.log, rewriting it
-// atomically, and removes rotated files last written before the cutoff.
 // A line it cannot read fails the prune and leaves the file as it was.
 func (j *Journal) Prune(now time.Time, retention time.Duration) error {
 	j.mu.Lock()

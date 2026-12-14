@@ -32,27 +32,20 @@ import (
 
 const userTerm = wsTerm
 
-// withRelayAllowance mounts GET /v1/relay/usage (it exists only with an
-// allowance).
+// The route exists only with an allowance.
 func withRelayAllowance(s *cptest.Setup) {
 	s.Config.TURN = config.TURN{URLs: []string{"turn:turn.lem.test:3478?transport=udp"},
 		Secret: "turn-secret", TTL: time.Minute, Allowance: 50_000_000}
 }
 
-// boundRoute is a cookie route and a request to it that would change or
-// reveal something of the session's user.
 type boundRoute struct {
 	method, path string
 	body         any
-	ok           int // the status when the page names the session's user
+	ok           int
 }
 
-// A page built for Alice, left open after the browser's session became
-// Bob's (signed in in another tab), names Alice on every request (the
-// Lem-User header). Every cookie route but GET /v1/me refuses it, 403
-// user_mismatch, before the handler runs: nothing of Bob's is read,
-// changed or revoked. A request naming no user (a page from before the
-// rule) is 400 bad_request; one naming Bob is served as before.
+// A page built for Alice, left open after the session became Bob's, must
+// be refused before the handler runs: nothing of Bob's read or changed.
 func TestCookieRoutesBoundToThePageUser(t *testing.T) {
 	h := cptest.New(t, cptest.WithFastTiming, withRelayAllowance)
 	_, aliceTenant, aliceID := signedIn(t, h, "idp", cptest.Alice.Subject)
@@ -112,9 +105,6 @@ func TestCookieRoutesBoundToThePageUser(t *testing.T) {
 			t.Errorf("%s %s naming no user: %d %s", rt.method, rt.path, r.Status, r.Body)
 		}
 	}
-	// No side effect: nothing reached Bob's host (no operation, no
-	// revocation, no connection), his machine is listed and active, his
-	// notices and workspace are as they were, and his session is live.
 	ctl.Quiet(300 * time.Millisecond)
 	ml := cptest.Body[wire.MachineListResponse](t, bob.Do(http.MethodGet, "/v1/machines", nil), "machine.list.response")
 	if len(ml.Machines) != 1 || ml.Machines[0].Status != "active" || ml.Machines[0].Alias != bobAlias {
@@ -130,13 +120,11 @@ func TestCookieRoutesBoundToThePageUser(t *testing.T) {
 		t.Fatalf("Bob's session after a refused sign-out everywhere: %d", st)
 	}
 
-	// GET /v1/me alone is exempt: the page learns its user from it. A page
-	// built for Alice that reads it learns the session is Bob's.
+	// GET /v1/me alone is exempt: the page learns its user from it.
 	if r := asAlice.Do(http.MethodGet, "/v1/me", nil); r.Status != http.StatusOK || !bytes.Contains(r.Body, []byte(bobID)) {
 		t.Fatalf("GET /v1/me from a page built for Alice: %d %s", r.Status, r.Body)
 	}
 
-	// The page built for Bob: served as before.
 	for _, rt := range routes {
 		if r := bob.Do(rt.method, rt.path, rt.body); r.Status != rt.ok {
 			t.Fatalf("%s %s from Bob's own page: %d %s, want %d", rt.method, rt.path, r.Status, r.Body, rt.ok)
@@ -144,12 +132,9 @@ func TestCookieRoutesBoundToThePageUser(t *testing.T) {
 	}
 }
 
-// A WebSocket upgrade's headers are the browser's: the page names its user
-// in ?user=. Another user's is closed at once with 4003, so the page can
-// tell (a refused upgrade's status is hidden from it); none, as from a
-// page older than the rule, with 4002. Either way the socket is never the
-// session's: the hub never registers it, so it takes none of the session's
-// SocketsPerSession places.
+// A refused upgrade's status is hidden from the page, so the socket is
+// closed with 4003 (another user) or 4002 (none) instead; it must take none
+// of the session's SocketsPerSession places.
 func TestSignalingBoundToThePageUser(t *testing.T) {
 	h := cptest.New(t, cptest.WithFastTiming)
 	_, _, aliceID := signedIn(t, h, "idp", cptest.Alice.Subject)
@@ -183,8 +168,6 @@ func TestSignalingBoundToThePageUser(t *testing.T) {
 			t.Fatalf("signaling naming %s user under Bob's session: close %d, want %d", name, code, c.code)
 		}
 	}
-	// None of them took a place: Bob's last one is his, and it stays open,
-	// as do the ones he held; one more is over the limit.
 	held = append(held, bob.Signal())
 	for i, s := range held {
 		if code := s.CloseCode(300 * time.Millisecond); code != 0 {

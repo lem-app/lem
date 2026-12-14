@@ -15,23 +15,8 @@
 
 package install
 
-// This file removes the pre-v0.1.4 names; delete it after v0.2.
-//
-// Until v0.1.4 Lem Engine was called the agent, and an installed machine
-// carries that name: the unit lem-agent.service (macOS: the job
-// gg.lem.agent, its plist gg.lem.agent.plist), the "stopped itself"
-// marker agent-stopped-itself in the library, and version directories
-// whose units/ hold the old templates under the old names. v0.1.4's
-// manifest is lem-release v2, which a v0.1.3 updater refuses, so the way
-// up is the installer: this lem's `lem install` (or `lem update` run by
-// this binary) finds the old unit, stops and disables it, removes its file
-// (only the installer's own, by its recorded hash) and the marker, and
-// then starts lem-engine.service. Everything else stays: the state
-// directory (enrollment, device key, state.json, and on macOS the old
-// agent.log, which is the engine's and so not the installer's to remove),
-// install.json, the tmux unit and its terminals. A version from before
-// v0.1.4 is never a rollback target: its templates carry the old names
-// and its engine dials an endpoint the control plane no longer serves.
+// Retires the pre-v0.1.4 names (the engine was called the agent). A version from before v0.1.4 is never
+// a rollback target: its templates carry the old names and its engine dials an endpoint no longer served.
 
 import (
 	"fmt"
@@ -45,16 +30,14 @@ import (
 )
 
 const (
-	legacyUnitEngine  = "lem-agent.service"    // the engine's systemd unit before v0.1.4
-	legacyEngineLabel = "gg.lem.agent"         // its launchd label before v0.1.4
-	legacyStoppedName = "agent-stopped-itself" // the marker's name before v0.1.4
+	legacyUnitEngine  = "lem-agent.service"
+	legacyEngineLabel = "gg.lem.agent"
+	legacyStoppedName = "agent-stopped-itself"
 	legacyPlistEngine = legacyEngineLabel + ".plist"
-	// legacyOnName records in Lib that the pre-v0.1.4 engine was on: see
-	// retireLegacy. A Lem name, not an old one: the installer writes it.
+	// A Lem name, not an old one: the installer writes it.
 	legacyOnName = "engine-on-before-v0.1.4"
 )
 
-// legacyEngineUnit is the pre-v0.1.4 name of the engine's unit file.
 func (l Layout) legacyEngineUnit() string {
 	if l.darwin() {
 		return legacyPlistEngine
@@ -62,21 +45,13 @@ func (l Layout) legacyEngineUnit() string {
 	return legacyUnitEngine
 }
 
-// legacyPresent reports the pre-v0.1.4 engine unit file in UnitDir.
 func (s *session) legacyPresent() bool {
 	_, err := os.Lstat(filepath.Join(s.in.Layout.UnitDir(), s.in.Layout.legacyEngineUnit()))
 	return err == nil
 }
 
-// legacyCheck runs before an install or update changes anything: a
-// pre-v0.1.4 engine unit file that is not the one the installer wrote (the
-// user changed it) is not removed, and left in place it would start the
-// old engine beside the new one (on macOS a placed plist loads at the next
-// login). So the run is refused, with what to do. So is one with drop-ins
-// for the old unit (lem-agent.service.d/, Linux): they are the user's
-// changes to the engine, and lem-engine.service would run without them.
-// launchd has nothing like a drop-in: a change to the old plist is a
-// change to the file, which the recorded hash finds.
+// A changed old unit file or drop-ins are the user's: left in place they would start the old engine beside
+// the new one, or the new one would run without them, so the run is refused.
 func (s *session) legacyCheck() error {
 	if !s.in.Layout.darwin() {
 		dropins := filepath.Join(s.in.Layout.UnitDir(), legacyUnitEngine+".d")
@@ -121,22 +96,8 @@ func (s *session) legacyStopHint() string {
 	return "systemctl --user disable --now " + legacyUnitEngine
 }
 
-// retireLegacy stops and disables the pre-v0.1.4 engine unit, removes its
-// file (legacyCheck has made sure it is the installer's) and the old
-// marker, and reloads the manager. on reports whether the old engine was
-// running or enabled, so that an update starts the new one in its place;
-// present, whether there was an old unit file to retire.
-//
-// Once the old unit is stopped and disabled nothing in systemd or launchd
-// says any more that it was on, and a run killed from there until the new
-// engine has started would leave the machine without an engine. So "it
-// was on" is written to Lib (legacyOnName) before the old unit is stopped,
-// and stays until the new engine has started (forgetLegacyOn): a later
-// install or update reads it here, with or without the old unit file. A
-// file in Lib rather than a pending field: install.json is read with
-// unknown members refused, so a new field is a schema change. Each call
-// that changes something is followed by a step, for the tests that kill a
-// run at every step (TestLegacyKilledRuns).
+// "It was on" is written to Lib before the old unit stops, so a run killed before the new engine starts
+// still knows to start it. A file, not a field: install.json refuses unknown members.
 func (s *session) retireLegacy() (on, present bool, err error) {
 	in, l := s.in, s.in.Layout
 	s.removeLegacyMarker()
@@ -186,8 +147,7 @@ func (s *session) retireLegacy() (on, present bool, err error) {
 	return on, true, in.step("legacy retired")
 }
 
-// legacyOn: the pre-v0.1.4 engine is on, running or enabled (macOS:
-// loaded; a job turned off in Login Items is not).
+// macOS: loaded; a job turned off in Login Items is not.
 func legacyOn(l Layout, u UnitStatus) bool {
 	if l.darwin() {
 		return u.LoadState == "loaded"
@@ -195,16 +155,11 @@ func legacyOn(l Layout, u UnitStatus) bool {
 	return u.ActiveState == "active" || u.ActiveState == "activating" || u.UnitFileState == "enabled"
 }
 
-// legacyOnRecorded reports retireLegacy's record that the old engine was
-// on, read as a regular file.
 func (s *session) legacyOnRecorded() bool {
 	st, ok, _ := s.lib.lstat(legacyOnName)
 	return ok && st.Mode&unix.S_IFMT == unix.S_IFREG
 }
 
-// forgetLegacyOn removes that record once the new engine has started (or
-// was left off on purpose): from then on lem-engine.service (gg.lem.engine)
-// carries the state itself.
 func (s *session) forgetLegacyOn() {
 	if !s.legacyOnRecorded() {
 		return
@@ -214,9 +169,6 @@ func (s *session) forgetLegacyOn() {
 	}
 }
 
-// legacyOff (macOS) is engineOff for the pre-v0.1.4 job: its plist is
-// placed and it is not loaded, and the old engine did not stop itself
-// (revoked): it is off in Login Items. Linux has no such switch.
 func (s *session) legacyOff(u UnitStatus) bool {
 	if !s.in.Layout.darwin() || u.LoadState == "loaded" {
 		return false
@@ -225,8 +177,7 @@ func (s *session) legacyOff(u UnitStatus) bool {
 	return !ok || st.Mode&unix.S_IFMT != unix.S_IFREG
 }
 
-// removeLegacyMarker removes the old "stopped itself" marker: the job it
-// spoke of is gone. The engine wrote it, so it has no recorded hash.
+// The engine wrote it, so it has no recorded hash.
 func (s *session) removeLegacyMarker() {
 	if st, ok, _ := s.lib.lstat(legacyStoppedName); ok && st.Mode&unix.S_IFMT == unix.S_IFREG {
 		if err := s.lib.unlink(legacyStoppedName); err != nil {
@@ -235,8 +186,6 @@ func (s *session) removeLegacyMarker() {
 	}
 }
 
-// legacyVersion reports a version directory from before v0.1.4: its
-// units/ holds the old engine template and not the new one.
 func (s *session) legacyVersion(v string) bool {
 	vd, err := s.lib.sub(v)
 	if err != nil {
@@ -253,16 +202,8 @@ func (s *session) legacyVersion(v string) bool {
 	return oldOK && !newOK
 }
 
-// legacyLikelyCause names, in the floor refusal over a version from before
-// v0.1.4, why the new engine did not connect (update.go, rollback).
 const legacyLikelyCause = "The likely cause: the control plane has not been upgraded to v0.1.4 yet"
 
-// legacyResultSettled reports install.json's Result that lem status no
-// longer shows: the floor refusal of a machine upgraded before its control
-// plane (Upgrading to v0.1.4, step 2), whose only cause was that the new
-// engine did not connect, now that the engine of the current version is
-// connected (the control plane was upgraded). lem status only reads; the
-// next installer run or lem update clears it (clearSettledLegacyResult).
 func legacyResultSettled(l Layout, h Host, result, cur string, enginePID int) bool {
 	if !strings.Contains(result, reasonNotConnected) || !strings.Contains(result, legacyLikelyCause) {
 		return false
@@ -278,9 +219,6 @@ func legacyResultSettled(l Layout, h Host, result, cur string, enginePID int) bo
 	return err == nil && isUnder(exe, existingReal(filepath.Join(l.Lib(), cur)))
 }
 
-// clearSettledLegacyResult drops that Result from install.json when this
-// run finds the engine connected: the installer run again, or lem update,
-// on a machine upgraded before its control plane.
 func (s *session) clearSettledLegacyResult() error {
 	if s.rec.Result == "" {
 		return nil
@@ -297,8 +235,6 @@ func (s *session) clearSettledLegacyResult() error {
 	return s.save()
 }
 
-// legacyNoRollback is the refusal for a rollback to a version from before
-// v0.1.4.
 func legacyNoRollback(kind error, v string) error {
 	return refuse(kind, fmt.Sprintf("version %s is from before v0.1.4 (Lem Engine was called the agent): its units carry the old names and its engine cannot connect to a v0.1.4 control plane, so lem does not roll back to it", v),
 		"install the version you want with the installer")

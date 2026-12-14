@@ -24,12 +24,10 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// A guest connection's lease is checked against one engine session and
-// extended on that same session: an engine session too old for the guest
-// that attaches between the check (made while no session was routable)
-// and the send is never sent the extension. The race is made certain by
-// reconnecting the engine inside the hook between check and send.
+// Reconnecting the engine inside the hook between the lease check and the
+// send makes the race certain.
 func TestLeaseExtendRace(t *testing.T) {
+	parallel(t)
 	for _, tc := range []struct {
 		name    string
 		setup   func(t *testing.T) (*sworld, wire.ShareView)

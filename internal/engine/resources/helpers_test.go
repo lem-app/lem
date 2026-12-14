@@ -26,6 +26,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -42,13 +43,22 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
+// Many tests prove something does not happen with a fixed wait; on a busy
+// machine a removed control could act just after it. One harness per eight CPUs
+// (at least two) leaves each test CPUs to spare, as on a 4-core runner.
+var harnesses = make(chan struct{}, max(2, runtime.NumCPU()/8))
+
+func parallel(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	harnesses <- struct{}{}
+	t.Cleanup(func() { <-harnesses })
+}
+
 const machineID = "m_test"
 
 var owner = protocol.Principal{Issuer: "https://cp.example", Subject: "u_owner", Tenant: "t_1"}
 
-// env is one engine: a real tmux server on a private socket, a state
-// directory, and a Manager over them. restart builds a new Manager (and
-// Store) over the same directory and server, as an engine restart does.
 type env struct {
 	t       *testing.T
 	srv     *tmuxtest.Server
@@ -57,21 +67,19 @@ type env struct {
 	boot    string
 	sysd    func() error
 	cpMu    sync.Mutex // guards cpAt: the manager reads it from its own goroutines
-	cpAt    time.Time  // control-plane time: now and setNow
+	cpAt    time.Time
 	m       *Manager
 	opened  state.Opened
 	key     bool // key material present
 	origins Origins
 	maxRes  int
 	selfPID int // app.discover's own process: 0 is the test process
-	// discover: app.discover's scan (nil: loopback.Discover)
+	// nil: loopback.Discover
 	discover func(context.Context, loopback.DiscoverRequest) ([]loopback.Discovered, bool, error)
-	// copyWindow: the copy watch's window after an input (0: the
-	// default), for a start or restart after it is set.
+	// 0: the default; read at a start or restart.
 	copyWindow time.Duration
 	mu         sync.Mutex
-	// belowV4: the control session did not negotiate sharing apps
-	// (Config.AppSharing false).
+	// The control session did not negotiate sharing apps.
 	belowV4 atomic.Bool
 }
 
@@ -88,9 +96,8 @@ func newEnv(t *testing.T) *env {
 	return e
 }
 
-// now is the env's control-plane time (Config.CPNow); setNow moves it.
-// Both lock: the manager reads it from its own goroutines (a stream's
-// close writes state, which prunes by CP time).
+// Both lock: the manager reads it from its own goroutines (a stream's close
+// writes state, which prunes by CP time).
 func (e *env) now() time.Time { e.cpMu.Lock(); defer e.cpMu.Unlock(); return e.cpAt }
 
 func (e *env) setNow(t time.Time) { e.cpMu.Lock(); defer e.cpMu.Unlock(); e.cpAt = t }
@@ -149,8 +156,6 @@ var machine = resource.Ref{Kind: resource.KindMachine, ID: machineID}
 func trm(id string) resource.Ref { return resource.Ref{Kind: resource.KindTerminal, ID: id} }
 func app(id string) resource.Ref { return resource.Ref{Kind: resource.KindApp, ID: id} }
 
-// doc is one operation request: its exact bytes and the document as
-// ForOperationRequest would return it.
 func doc(t *testing.T, key string, kind resource.OpKind, target resource.Ref, args string) ([]byte, protocol.OperationRequest) {
 	t.Helper()
 	raw := fmt.Sprintf(`{"key":%q,"kind":%q,"target":{"kind":%q,"id":%q},"args":%s}`, key, kind, target.Kind, target.ID, args)
@@ -194,7 +199,6 @@ func (e *env) row(id string) *state.Resource {
 	return nil
 }
 
-// lease is a test Lease.
 type fakeLease struct {
 	g    protocol.Grant
 	mu   sync.Mutex
@@ -230,7 +234,6 @@ func (e *env) attach(id string) (*attach.Stream, *fakeLease) {
 	return s, l
 }
 
-// collector reads a stream into a buffer in the background.
 type collector struct {
 	mu  sync.Mutex
 	buf bytes.Buffer

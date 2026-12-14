@@ -41,10 +41,8 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// The whole path: permit, offer with HP (verified by the browser as
-// lem-protocol.js would), answer, DTLS, the certificate check,
-// session.hello first, an admitted terminal stream, data both ways.
 func TestConnectTerminalEndToEnd(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOpts{})
 	b := h.establish(browserOpts{res: trmA})
 	resp, reset := b.open(1, terminalSYN(trmA))
@@ -63,8 +61,6 @@ func TestConnectTerminalEndToEnd(t *testing.T) {
 		defer h.res.mu.Unlock()
 		return len(h.res.resizes) == 1 && h.res.resizes[0] == [2]uint16{132, 50}
 	}, "resize to 132x50")
-	// The browser's FIN ends the attachment; the host answers with its
-	// own FIN carrying the exit trailer.
 	b.send(1, swsp.FlagFIN, nil)
 	if f := b.next(); f.StreamID != 1 || !f.IsFIN() || string(f.Payload) != `{"exit_code":0}` {
 		t.Fatalf("after FIN: stream %d flags %d %q", f.StreamID, f.Flags, f.Payload)
@@ -83,13 +79,10 @@ func TestConnectTerminalEndToEnd(t *testing.T) {
 	}
 }
 
-// Nothing a
-// peer sends before session.hello reaches a session; the peer gets one
-// stream-0 error saying why and the connection ends, rather than hanging.
-// Sent here after the host's data channel opened but while its
-// certificate check is still running, so a session attached before the
-// check would answer instead.
+// Sent after the host's data channel opened but while its certificate check runs,
+// so a session attached before the check would answer.
 func TestStreamBeforeCertificateCheckIsNotAdmitted(t *testing.T) {
+	parallel(t)
 	release := make(chan struct{})
 	h := newHarness(t, harnessOpts{hooks: hooks{beforeCertCheck: func() { <-release }}})
 	b := h.newBrowser(browserOpts{res: trmA, onOpen: func(b *browser) {
@@ -107,9 +100,10 @@ func TestStreamBeforeCertificateCheckIsNotAdmitted(t *testing.T) {
 	expectEarlyFrameRefusal(t, h, b)
 }
 
-// The fork's runtime sends connect the moment the data channel opens; under
-// the rule that is a protocol error, and it is reported, not hung on.
+// The fork's runtime sends connect as the data channel opens: a protocol error,
+// reported rather than hung on.
 func TestFrameBeforeSessionHelloClosesLoudly(t *testing.T) {
+	parallel(t)
 	// The short stall keeps the order fixed: connect leaves before the
 	// host could have sent session.hello.
 	h := newHarness(t, harnessOpts{hooks: hooks{beforeCertCheck: func() { time.Sleep(200 * time.Millisecond) }}})
@@ -137,11 +131,10 @@ func expectEarlyFrameRefusal(t *testing.T, h *harness, b *browser) {
 	}
 }
 
-// A race: if HandleAnswer called SetRemoteDescription before the
-// verification state existed, a fast DTLS would open the channel first and
-// the host would close it. Every check runs before SetRemoteDescription, so
-// even a 3 s stall right after it cannot fail the connection.
+// If HandleAnswer called SetRemoteDescription before the verification state
+// existed, a fast DTLS would open the channel first and the host would close it.
 func TestHandshakeOrderingSurvivesAStallAfterSetRemote(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOpts{hooks: hooks{afterSetRemote: func() { time.Sleep(3 * time.Second) }}})
 	b := h.establish(browserOpts{res: trmA})
 	if _, reset := b.open(1, terminalSYN(trmA)); reset != nil {
@@ -149,10 +142,8 @@ func TestHandshakeOrderingSurvivesAStallAfterSetRemote(t *testing.T) {
 	}
 }
 
-// A connection.request with an invalid permit creates no
-// PeerConnection and gathers no candidate; only connection.error leaves,
-// with the reason for the CP's audit.
 func TestInvalidPermitCreatesNoPeerConnection(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOpts{})
 	_, der, _ := newCertificateDER()
 	fp := protocol.CertificateFingerprint(der)
@@ -216,9 +207,8 @@ func TestInvalidPermitCreatesNoPeerConnection(t *testing.T) {
 	}
 }
 
-// A replayed permit, whether resent for its own cid or after a
-// connection used it, is refused (the jti/cid cache).
 func TestReplayedPermitIsRefused(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOpts{})
 	b := h.establish(browserOpts{res: trmA})
 	h.request(b.cid, b.permit, "", nil)
@@ -230,9 +220,8 @@ func TestReplayedPermitIsRefused(t *testing.T) {
 	}
 }
 
-// The answer's fingerprint
-// must be the permit's cnf, checked before SetRemoteDescription.
 func TestAnswerFingerprintNotThePermitsIsRefusedBeforeSetRemote(t *testing.T) {
+	parallel(t)
 	_, otherDER, _ := newCertificateDER()
 	other := protocol.CertificateFingerprint(otherDER)
 	cases := map[string]browserOpts{
@@ -259,10 +248,10 @@ func TestAnswerFingerprintNotThePermitsIsRefusedBeforeSetRemote(t *testing.T) {
 	}
 }
 
-// The answer advertises P.cnf but DTLS presents another certificate;
-// with pion's own fingerprint check disabled by the test hook, only the
-// post-DTLS check stands, and it must close the connection.
+// pion's own fingerprint check is disabled by the test hook, so only the
+// post-DTLS check stands.
 func TestPeerCertificateMismatchAfterDTLSCloses(t *testing.T) {
+	parallel(t)
 	_, permitDER, _ := newCertificateDER()
 	cnf := protocol.CertificateFingerprint(permitDER)
 	h := newHarness(t, harnessOpts{hooks: hooks{disablePionFingerprintCheck: true}})
@@ -281,10 +270,8 @@ func TestPeerCertificateMismatchAfterDTLSCloses(t *testing.T) {
 	}
 }
 
-// The browser's fingerprint check, through the same Go check the frame's
-// lem-protocol.js mirrors: signaling replacing fp_H in the offer makes the
-// browser abort before answering.
 func TestSubstitutedHostFingerprintAbortsTheBrowser(t *testing.T) {
+	parallel(t)
 	_, der, _ := newCertificateDER()
 	other := protocol.CertificateFingerprint(der)
 	h := newHarness(t, harnessOpts{})
@@ -299,10 +286,9 @@ func TestSubstitutedHostFingerprintAbortsTheBrowser(t *testing.T) {
 	}
 }
 
-// Every SYN is admitted against the connection's one resource and
-// action; anything else gets the same not_found reset bytes. view mode is
-// unsupported in the alpha, and a provider's step-6 code passes through.
+// Every refusal gets the same not_found reset bytes.
 func TestStreamAdmission(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOpts{cp: sharingCP}) // view mode needs version 2 (TestSharingDarkOnVersionOneSession)
 	b := h.establish(browserOpts{res: trmA})
 	refused := []string{
@@ -326,7 +312,6 @@ func TestStreamAdmission(t *testing.T) {
 		if reset == nil || reset.Code != "not_found" || reset.Message != "not found" {
 			t.Fatalf("SYN %s: %+v %s", syn, reset, f.Payload)
 		}
-		// Identical bytes apart from the stream number.
 		norm := []byte(strings.Replace(string(f.Payload), `"stream_id":`+itoa(10+i), `"stream_id":N`, 1))
 		if first == nil {
 			first = norm
@@ -334,8 +319,6 @@ func TestStreamAdmission(t *testing.T) {
 			t.Fatalf("refusals differ: %s vs %s", norm, first)
 		}
 	}
-	// view is admitted by the owner's terminal.attach, and
-	// reaches the resource side as view; any other mode is not_found.
 	if _, reset := b.open(40, `{"type":"terminal","resource":"`+trmA+`","mode":"view"}`); reset != nil {
 		t.Fatalf("view mode: %+v", reset)
 	}
@@ -355,7 +338,6 @@ func TestStreamAdmission(t *testing.T) {
 		strings.Contains(string(f.Payload), "detail") || strings.Contains(string(f.Payload), "running") {
 		t.Fatalf("provider code: %+v %s", reset, f.Payload)
 	}
-	// The resource side's own not_found refusal is the same uniform reset.
 	h.res.mu.Lock()
 	h.res.openErr = resource.NotFound()
 	h.res.mu.Unlock()
@@ -375,25 +357,18 @@ func TestStreamAdmission(t *testing.T) {
 	}
 }
 
-// An app permit admits http and websocket streams for that app only, and
-// both are framed as the runtime (connection.js) speaks them: the request
-// and its body out, {status, headers} and the body back; the WebSocket
-// open with its origin passed to the upstream unchanged (the Origin rule
-// is the resource side's), the subprotocol back, [type][message] both
-// ways, and the upstream's close code in the FIN.
 func TestAppPermitAdmitsHTTPAndWebSocket(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOpts{})
 	b := h.establish(browserOpts{res: appA})
 
-	// GET, SYN|FIN: no body.
 	b.send(1, swsp.FlagSYN|swsp.FlagFIN, []byte(`{"type":"http","resource":"`+appA+`","method":"GET","pathname":"/x?y=1","headers":{"accept":"*/*"}}`))
 	meta, body := b.response(1)
 	if meta.Status != 200 || body != "hello /x?y=1" {
 		t.Fatalf("GET: %+v %q", meta, body)
 	}
 
-	// POST with a body in DAT frames, ended by FIN; Origin as the worker
-	// sends it for an attributed request.
+	// Origin as the worker sends it for an attributed request.
 	b.send(3, swsp.FlagSYN, []byte(`{"type":"http","resource":"`+appA+`","method":"POST","pathname":"/echo","headers":{"origin":"https://own.example","content-type":"text/plain"},"contentLength":10}`))
 	b.send(3, swsp.FlagDAT, []byte("hello"))
 	b.send(3, swsp.FlagDAT, []byte("world"))
@@ -409,7 +384,6 @@ func TestAppPermitAdmitsHTTPAndWebSocket(t *testing.T) {
 		t.Fatal("a hop-by-hop header reached the browser")
 	}
 
-	// WebSocket.
 	resp, reset := b.open(5, `{"type":"websocket","resource":"`+appA+`","pathname":"/ws","headers":{"origin":"https://own.example","sec-websocket-protocol":"chat.v1, other"}}`)
 	if reset != nil || !resp.IsSYN() || string(resp.Payload) != `{"protocol":"chat.v1"}` {
 		t.Fatalf("websocket open: %+v %s", reset, resp.Payload)
@@ -459,8 +433,8 @@ func TestAppPermitAdmitsHTTPAndWebSocket(t *testing.T) {
 	}
 }
 
-// The ICE cap: more than 100 candidates for one cid closes it.
 func TestICECandidateCap(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOpts{})
 	b := h.newBrowser(browserOpts{res: trmA, noAnswer: true})
 	h.expect(func(v any) bool { m, ok := v.(*wire.ConnectionOffer); return ok && m.CID == b.cid }, "offer")
@@ -472,9 +446,8 @@ func TestICECandidateCap(t *testing.T) {
 	}
 }
 
-// trn=relay in the permit while the request says auto: pion gathers
-// relay candidates only, and no host or srflx candidate leaves the host.
 func TestSignedRelayTransportGathersRelayOnly(t *testing.T) {
+	parallel(t)
 	var gathered []string
 	var gmu sync.Mutex
 	var count atomic.Int32
@@ -508,9 +481,8 @@ func TestSignedRelayTransportGathersRelayOnly(t *testing.T) {
 	}
 }
 
-// The filter on its own (tested alone): a non-relay
-// candidate under trn=relay never leaves, even if pion produced one.
 func TestRelayFilterDropsNonRelayCandidates(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOpts{})
 	hc := &hostConn{a: h.engine, cid: rand16(), relay: true, offerSent: true}
 	hc.onLocalCandidate(nil, &webrtc.ICECandidate{Typ: webrtc.ICECandidateTypeHost, Protocol: webrtc.ICEProtocolUDP, Address: "192.0.2.1", Port: 9, Component: 1, Foundation: "1"})
@@ -543,11 +515,10 @@ func itoa(i int) string {
 	return string(b)
 }
 
-// A browser hides its host addresses behind mDNS names, which the engine
-// does not resolve. The pair is found the other way round: the browser
-// checks the engine's host candidates, and the engine learns the
-// browser's address as peer-reflexive. The connection is direct.
+// The engine does not resolve the browser's mDNS host names; it learns the
+// browser's address as peer-reflexive.
 func TestBrowserMDNSHostCandidatesConnectDirectly(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOpts{})
 	var hidden atomic.Int32
 	hide := func(c string) string {
@@ -594,12 +565,10 @@ func TestBrowserMDNSHostCandidatesConnectDirectly(t *testing.T) {
 	}
 }
 
-// The engine opens no mDNS or other multicast socket: nothing on the
-// local network can reach it by a well-known port, and it answers no
-// multicast query. A PeerConnection on pion's defaults first shows that
-// such a socket can be opened here and is seen; then the engine's
-// connection, with no browser behind it, opens sockets and none of them.
+// A PeerConnection on pion's defaults first shows such a socket can be opened and
+// seen here.
 func TestEngineOpensNoMDNSSocket(t *testing.T) {
+	// Serial: it reads the process's sockets, which other tests' engines add to.
 	if _, err := os.Stat("/proc/self/net/udp"); err != nil {
 		t.Skip("reads the process's sockets from /proc")
 	}
@@ -627,9 +596,6 @@ func TestEngineOpensNoMDNSSocket(t *testing.T) {
 	}
 }
 
-// defaultPeerConnectionOpensMDNS reports whether a PeerConnection on
-// pion's default settings opens a socket on port 5353 that procSockets
-// sees. It is closed again, and its socket gone, before it returns.
 func defaultPeerConnectionOpensMDNS(t *testing.T) bool {
 	t.Helper()
 	mdns := func() bool {
@@ -665,11 +631,8 @@ func defaultPeerConnectionOpensMDNS(t *testing.T) bool {
 	return seen
 }
 
-// The engine opens no TCP listener: it is reached only through the
-// control plane it dials and the connections it offers, never by a port
-// open on the machine. Its PeerConnection here is the only one in the
-// process: the request comes with no browser behind it.
 func TestEngineOpensNoTCPListener(t *testing.T) {
+	// Serial: it reads the process's sockets, which other tests' engines add to.
 	if _, err := os.Stat("/proc/self/net/tcp"); err != nil {
 		t.Skip("reads the process's sockets from /proc")
 	}
@@ -689,13 +652,12 @@ func TestEngineOpensNoTCPListener(t *testing.T) {
 	}
 }
 
-// procSocket is one of this process's sockets, from /proc/self/net.
 type procSocket struct {
 	table     string // tcp, tcp6, udp or udp6
 	local     string // as the table has it
 	port      int
-	listen    bool // a TCP socket in LISTEN
-	multicast bool // bound to a multicast address
+	listen    bool
+	multicast bool
 }
 
 func (s procSocket) udp() bool { return strings.HasPrefix(s.table, "udp") }
@@ -704,7 +666,6 @@ func (s procSocket) String() string {
 	return fmt.Sprintf("%s %s (port %d, listen %v, multicast %v)", s.table, s.local, s.port, s.listen, s.multicast)
 }
 
-// procSockets returns the sockets this process holds, by inode.
 func procSockets(t *testing.T) map[string]procSocket {
 	t.Helper()
 	own := map[string]bool{}

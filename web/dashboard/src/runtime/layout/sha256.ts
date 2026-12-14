@@ -13,11 +13,8 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * SHA-256, synchronous (FIPS 180-4). WebCrypto's digest is asynchronous, and
- * normalise and the migration are pure, synchronous
- * functions that derive workspace IDs with it. An ID only, never a secret.
- */
+// Synchronous because normalise and the migration are; WebCrypto's digest is async. IDs only, never
+// a secret.
 
 const K = new Uint32Array([
   0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98,
@@ -82,7 +79,6 @@ export function sha256(data: Uint8Array): Uint8Array {
   return out;
 }
 
-/** base64url, without padding. */
 export function base64url(b: Uint8Array): string {
   let s = '';
   for (const x of b) s += String.fromCharCode(x);

@@ -42,7 +42,6 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// webApp is a loopback HTTP and WebSocket upstream owned by the test user.
 type webApp struct {
 	port    int
 	mu      sync.Mutex
@@ -90,10 +89,8 @@ func (e *env) createApp(port int) string {
 	return o.Target.ID
 }
 
-// Streams opened while app.delete runs never survive it, and no
-// transport is left for a deleted app (40 cycles, 6 openers during each
-// delete).
 func TestDeleteRacesStreamOpen(t *testing.T) {
+	parallel(t)
 	e := newEnv(t)
 	web := newWebApp(t)
 	for cycle := 0; cycle < 40; cycle++ {
@@ -143,9 +140,8 @@ func TestDeleteRacesStreamOpen(t *testing.T) {
 	}
 }
 
-// Deterministically: a stream admitted before app.delete and
-// registered after it is refused, and creates no transport.
 func TestAdmittedBeforeDeleteRegisteredAfter(t *testing.T) {
+	parallel(t)
 	e := newEnv(t)
 	web := newWebApp(t)
 	id := e.createApp(web.port)
@@ -173,11 +169,8 @@ func TestAdmittedBeforeDeleteRegisteredAfter(t *testing.T) {
 	}
 }
 
-// A resend (same key, same bytes) of a stop or delete that succeeded
-// returns that operation, in the façade and end to end through the
-// verifier's Replay hook. A different request under the key, or a stop
-// for the gone resource under a new key, is still not_found.
 func TestResendAfterSuccess(t *testing.T) {
+	parallel(t)
 	e := newEnv(t)
 	web := newWebApp(t)
 	tid, aid := e.createTerminal("t"), e.createApp(web.port)
@@ -198,7 +191,7 @@ func TestResendAfterSuccess(t *testing.T) {
 		}
 	}
 
-	// Through the verifier: the resend passes item 8 only as an exact replay.
+	// The resend passes the verifier's item 8 only as an exact replay.
 	ve := newVerifier(t, e)
 	id := e.createTerminal("u")
 	req := []byte(fmt.Sprintf(`{"key":"R","kind":"terminal.stop","target":{"kind":"terminal","id":%q},"args":{}}`, id))
@@ -220,8 +213,8 @@ func TestResendAfterSuccess(t *testing.T) {
 	}
 }
 
-// 1,500 refused creates leave state.json bounded and write time flat.
 func TestRefusedOperationsAreBounded(t *testing.T) {
+	parallel(t)
 	e := newEnv(t)
 	writeTime := func(n int) time.Duration {
 		start := time.Now()
@@ -247,14 +240,10 @@ func TestRefusedOperationsAreBounded(t *testing.T) {
 	if len(ops) > resource.MaxRefusedOps || lateSize > 64<<10 {
 		t.Fatalf("%d operations, %d bytes", len(ops), lateSize)
 	}
-	// What each write costs is the file it rewrites: the same size after
-	// 1,500 refusals as after 100 means the cost is flat. (Integration:
-	// this used to compare wall-clock write times, which a loaded machine
-	// skews; it failed the gate while the e2e harness ran beside it.)
+	// File size, not wall-clock write time, which a loaded machine skews.
 	if lateSize > earlySize+earlySize/10 {
 		t.Fatalf("state.json grew from %d to %d bytes", earlySize, lateSize)
 	}
-	// The same key still returns its refusal while it is retained.
 	k := randomID()
 	f1 := e.op(k, resource.OpTerminalCreate, machine, `{"label":"bad#label","cols":80,"rows":24}`)
 	if f2 := e.op(k, resource.OpTerminalCreate, machine, `{"label":"bad#label","cols":80,"rows":24}`); f2.OpID != f1.OpID {
@@ -262,9 +251,8 @@ func TestRefusedOperationsAreBounded(t *testing.T) {
 	}
 }
 
-// One admitted app open per request does not write one journal line
-// per request; refusals are always journalled.
 func TestAppOpenJournalledOncePerLease(t *testing.T) {
+	parallel(t)
 	e := newEnv(t)
 	web := newWebApp(t)
 	id := e.createApp(web.port)
@@ -289,9 +277,8 @@ func TestAppOpenJournalledOncePerLease(t *testing.T) {
 	}
 }
 
-// A degraded engine reports the stored state_id, the same on every
-// hello.
 func TestDegradedHelloIsStable(t *testing.T) {
+	parallel(t)
 	e := newEnv(t)
 	stored := e.m.cfg.Store.Snapshot().StateID
 	_ = os.WriteFile(filepath.Join(e.dir, state.FileName), []byte(fmt.Sprintf(`{"schema":4,"state_id":%q,"resources":{}}`, stored)), 0o600)
@@ -308,8 +295,8 @@ func TestDegradedHelloIsStable(t *testing.T) {
 	}
 }
 
-// The public entry points accept only the verifier's values.
 func TestOnlyVerifierValues(t *testing.T) {
+	parallel(t)
 	e := newEnv(t)
 	web := newWebApp(t)
 	tid, aid := e.createTerminal("t"), e.createApp(web.port)
@@ -324,7 +311,6 @@ func TestOnlyVerifierValues(t *testing.T) {
 			t.Fatalf("app with a forged lease: %v", err)
 		}
 	}
-	// The verifier's own lease works.
 	ve := newVerifier(t, e)
 	l := ve.connect(t, app(aid), protocol.ActAppOpen)
 	u, err := e.m.OpenAppStream(context.Background(), l, app(aid), netip.Addr{})
@@ -334,8 +320,6 @@ func TestOnlyVerifierValues(t *testing.T) {
 	_ = u.Close()
 }
 
-// connect makes a real, established connection lease: the
-// permit, the answer carrying cnf, then the certificate cnf names.
 func (ve *verifierEnv) connect(t *testing.T, res resource.Ref, act protocol.Action) *protocol.ConnectionLease {
 	t.Helper()
 	der := []byte("browser certificate " + randomID())
@@ -368,9 +352,8 @@ func (ve *verifierEnv) connect(t *testing.T, res resource.Ref, act protocol.Acti
 	return l
 }
 
-// Revocation and lease end close app streams and their
-// WebSockets, with the verifier's real lease.
 func TestAppStreamsCloseOnRevocationAndLeaseEnd(t *testing.T) {
+	parallel(t)
 	e := newEnv(t)
 	web := newWebApp(t)
 	id := e.createApp(web.port)
@@ -415,11 +398,9 @@ func TestAppStreamsCloseOnRevocationAndLeaseEnd(t *testing.T) {
 	closed(u, c, "lease end")
 }
 
-// The Origin rule through the façade: the origin is computed from the
-// configuration, the lease's principal and its single resource. The own
-// origin passes a same-origin check; another app's origin, another
-// user's, or anything in the request cannot stand in for it.
+// Nothing in the request can stand in for the computed origin.
 func TestOriginComputedFromLeaseResource(t *testing.T) {
+	parallel(t)
 	e := newEnv(t)
 	web := newWebApp(t)
 	a, b := e.createApp(web.port), e.createApp(web.port)
@@ -470,8 +451,8 @@ func TestOriginComputedFromLeaseResource(t *testing.T) {
 	_ = c.Close()
 }
 
-// A grant for another machine is not_found.
 func TestGrantForAnotherMachine(t *testing.T) {
+	parallel(t)
 	e := newEnv(t)
 	id := e.createTerminal("t")
 	l := e.lease(trm(id), protocol.ActTerminalAttach)
@@ -486,10 +467,8 @@ func TestGrantForAnotherMachine(t *testing.T) {
 	}
 }
 
-// While a pending terminal operation cannot be reconciled
-// (tmux down at start), terminal operations are refused as reconciling;
-// app operations, which need no tmux, run.
 func TestReadyGate(t *testing.T) {
+	parallel(t)
 	e := newEnv(t)
 	web := newWebApp(t)
 	e.m.hooks.afterNewSession = func() error { return errKilled }
@@ -516,9 +495,8 @@ func TestReadyGate(t *testing.T) {
 	}
 }
 
-// Idempotency is scoped to the principal: the same key from another
-// principal is another operation.
 func TestIdempotencyIsPerPrincipal(t *testing.T) {
+	parallel(t)
 	st := state.Fresh()
 	st.Operations = []resource.Operation{{ID: "op_a", Principal: "https://cp.example|u_a", Key: "K"}}
 	if findByKey(st, "https://cp.example|u_b", "K") != nil {
@@ -535,9 +513,8 @@ func TestIdempotencyIsPerPrincipal(t *testing.T) {
 	}
 }
 
-// OperationReplay matches the request hash, the target, the
-// key and the finished state, not just the key.
 func TestOperationReplayClauses(t *testing.T) {
+	parallel(t)
 	e := newEnv(t)
 	id := e.createTerminal("t")
 	raw, _ := doc(t, "RK", resource.OpTerminalStop, trm(id), `{}`)
@@ -561,9 +538,8 @@ func TestOperationReplayClauses(t *testing.T) {
 	}
 }
 
-// Attachments opened while Close runs neither race its
-// WaitGroup nor outlive it.
 func TestCloseVsAttach(t *testing.T) {
+	parallel(t)
 	e := newEnv(t)
 	id := e.createTerminal("t")
 	var wg sync.WaitGroup
@@ -593,8 +569,8 @@ func TestCloseVsAttach(t *testing.T) {
 	}
 }
 
-// The resource cap refuses a create with too_large.
 func TestMaxResources(t *testing.T) {
+	parallel(t)
 	e := newEnv(t)
 	e.maxRes = 2
 	e.restart()
@@ -605,14 +581,12 @@ func TestMaxResources(t *testing.T) {
 	}
 }
 
-// Close waits for the attachments' releases, and nothing is written
-// after it.
 func TestCloseWaitsForReleases(t *testing.T) {
+	parallel(t)
 	e := newEnv(t)
 	id := e.createTerminal("t")
-	// A slow release (a loaded machine) must still finish before Close
-	// returns: longer than the fork's ShellHandler.Close waits (2 s grace,
-	// then 1 s after the kill), which is all Close relied on before.
+	// Longer than ShellHandler.Close's 2 s grace plus 1 s after the kill, which is
+	// all Close relied on before.
 	e.m.hooks.release = func() { time.Sleep(3500 * time.Millisecond) }
 	for i := 0; i < 3; i++ {
 		e.attach(id)
@@ -633,10 +607,10 @@ func TestCloseWaitsForReleases(t *testing.T) {
 	}
 }
 
-// Close's wait for the releases is
-// bounded. An attach client that is never reaped (on macOS one hung in its
-// exit) must not keep a revoked engine from exiting.
+// An attach client never reaped (one hung in its exit on macOS) must not keep a
+// revoked engine from exiting.
 func TestCloseDoesNotWaitForeverForARelease(t *testing.T) {
+	parallel(t)
 	e := newEnv(t)
 	id := e.createTerminal("t")
 	never, entered := make(chan struct{}), make(chan time.Time, 1)
@@ -665,8 +639,8 @@ func TestCloseDoesNotWaitForeverForARelease(t *testing.T) {
 	}
 }
 
-// Finished operations and ended terminals are kept 30 days, then pruned.
 func TestEndedTerminalsAndFinishedOperationsKept30Days(t *testing.T) {
+	parallel(t)
 	now := time.Now().UTC()
 	day := 24 * time.Hour
 	at := func(d time.Duration) *time.Time { x := now.Add(-d); return &x }

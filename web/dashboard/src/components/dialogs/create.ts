@@ -13,18 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * Creating a terminal or connecting an app (operations terminal.create and
- * app.create), for the dialogs that do it: the operation runs to its final
- * result, then the machine's list is read until it shows the new resource
- * (awaitInventory: the engine reports it a moment after the result), and the
- * shared inventory is refreshed with it.
- *
- * A port served by another user's program is not an error but a question:
- * the answer is 'approval', and the owner's yes is a new
- * app.create document, with a new key and listener_uid set.
- */
-
 import { useCallback } from 'react';
 import type { Api } from '@/api/client';
 import { awaitInventory, listenerApproval, runOperation, type ListenerApproval } from '@/api/operations';
@@ -37,21 +25,17 @@ import { useInventory } from '@/lib/inventory';
 export type CreateOutcome =
   | { kind: 'created'; item: InventoryItem }
   | { kind: 'approval'; listener: ListenerApproval }
-  /** code: the engine's, when it refused the operation (name_taken, say). */
   | { kind: 'error'; message: string; code?: OpError['code'] };
 
 export interface CreateDeps {
   api: Api;
   signaling: Signaling;
-  /** The sign-in's end (Workspace.signal): nothing is sent after it. */
   signal?: AbortSignal;
-  /** Refreshes the shared inventory's list of that machine and gives it. */
   reloadMachine: (machineId: string) => Promise<ResourceListResponse | null>;
 }
 
 const noun = (doc: OperationDoc): string => (doc.kind === 'app.create' ? 'The app' : 'The terminal');
 
-/** Runs a terminal.create or app.create and finds what it made. */
 export async function createResource(
   deps: CreateDeps,
   machineId: string,
@@ -86,7 +70,6 @@ export async function createResource(
   }
 }
 
-/** createResource with this sign-in's API, socket and inventory. */
 export function useCreateResource(): (machineId: string, doc: OperationDoc) => Promise<CreateOutcome> {
   const { api, signaling, workspace } = useLem();
   const { reloadMachine } = useInventory();
