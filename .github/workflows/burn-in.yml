@@ -1,0 +1,109 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# Burn-in, on a pull request: the runtime specs it adds or edits, alone,
+# every test ten times with no retry, on Chromium, WebKit and Firefox
+# (scripts/burn-in.sh, on scripts/runtime-e2e.sh's harness). The merge queue
+# fails a run on any test that passed only on its retry, and one such test
+# throws out its whole group; a new or edited test that fails one run in ten
+# is caught here instead, before the queue. gate.yml calls this workflow
+# when its plan says `burn_in` (scripts/ci-paths.sh: a pull request's
+# changed spec in the tree), and its result is part of the gate's verdict.
+#
+# Cost: the plan (scripts/burn-in.sh --plan) sizes the run to at most about
+# six minutes of tests a machine, plus about two of build. A spec of five
+# tests: three jobs (one an engine), about 15 runner-minutes; of ten tests:
+# six jobs, about 35; the biggest (focus-guard, 26 tests): nine jobs, about
+# 75, eight minutes of wall time. Never more than six jobs an engine,
+# eighteen in all.
+
+name: Burn-in
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    name: burn-in plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      specs: ${{ steps.plan.outputs.specs }}
+      repeat: ${{ steps.plan.outputs.repeat }}
+      jobs: ${{ steps.plan.outputs.jobs }}
+      shards: ${{ steps.plan.outputs.shards }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The merge commit and the base it merges into, as gate.yml's plan.
+          fetch-depth: 2
+          persist-credentials: false
+      # A pull request's change only (gate.yml's plan asks for this on no
+      # other event); no spec to repeat fails, since the gate's plan saw one.
+      - name: The changed specs and the size of the run (scripts/burn-in.sh --plan)
+        id: plan
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          [ "$EVENT" = pull_request ] || { echo "burn-in: a pull request's, not a $EVENT run's" >&2; exit 1; }
+          scripts/burn-in.sh --plan HEAD^1 HEAD | tee -a "$GITHUB_OUTPUT"
+
+  burn-in:
+    name: burn-in (${{ matrix.engine }} ${{ matrix.shard }}/${{ needs.plan.outputs.jobs }})
+    needs: plan
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [chromium, webkit, firefox]
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
+    # About six minutes of tests and two of build; the margin is for a spec
+    # slower than the plan's estimate.
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The spec names come from the plan's own check (files in the tree,
+      # specs/<name>.spec.ts), and the script checks them again.
+      - name: Repeat the changed specs (scripts/burn-in.sh)
+        shell: bash
+        env:
+          BURN_IN_OUT: ${{ runner.temp }}/burn-in-out
+          ENGINE: ${{ matrix.engine }}
+          SHARD: ${{ matrix.shard }}/${{ needs.plan.outputs.jobs }}
+          REPEAT: ${{ needs.plan.outputs.repeat }}
+          SPECS: ${{ needs.plan.outputs.specs }}
+        run: |
+          set -euo pipefail
+          read -ra specs <<<"$SPECS"
+          scripts/burn-in.sh --project "$ENGINE" --shard "$SHARD" --repeat "$REPEAT" "${specs[@]}"
+      - name: Failed runs to the job summary
+        if: failure()
+        shell: bash
+        env:
+          BURN_IN_OUT: ${{ runner.temp }}/burn-in-out
+          WHAT: ${{ matrix.engine }} ${{ matrix.shard }}/${{ needs.plan.outputs.jobs }}
+        run: |
+          r=()
+          for f in "$BURN_IN_OUT"/*/playwright*/results.json; do [ -s "$f" ] && r+=("$f"); done
+          if [ "${#r[@]}" = 0 ]; then
+            echo "### Burn-in ($WHAT): no results (the harness failed before the tests)" >>"$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          scripts/flake-report.sh --title "Burn-in ($WHAT): a changed test failed, so it is not ready for the queue" "${r[@]}" >>"$GITHUB_STEP_SUMMARY" || true
+      - name: Upload logs and Playwright traces
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: burn-in-${{ matrix.engine }}-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/burn-in-out
+          retention-days: 14
+          if-no-files-found: warn
