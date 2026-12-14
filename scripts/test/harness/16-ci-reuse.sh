@@ -442,7 +442,10 @@ check "full-green: a matcher that differs from lem-green's fails the check" not 
 # depend on the event outside this allowlist: the reuse job's own `if`
 # (once, in the reuse job), runtime-e2e's Chromium exclusion on a pull
 # request and in the queue (gate.yml's `runtime (chromium n/4)` runs every
-# Chromium spec there), and RT_ALL_ENGINES, a constant "1" on every event.
+# Chromium spec there), RT_ALL_ENGINES, a constant "1" on every event, and
+# runtime-e2e's step deciding what a pass only on retry does
+# (scripts/retried-pass.sh): reported, not fatal, both in the queue and on
+# a push to main, so the result main reuses was judged as main judges.
 event_free() { # the workflows directory
   local d="$1" f bad=0 body
   for f in runtime-e2e.yml go.yml bundle.yml installer.yml macos.yml macos-installer.yml gate.yml; do
@@ -459,7 +462,9 @@ event_free() { # the workflows directory
       grep -E 'github\.(event|ref|base_ref|head_ref)|GITHUB_(EVENT|REF|BASE_REF|HEAD_REF)|E2E_FULL|RT_ALL_ENGINES|inputs\.' |
       grep -vxF "    if: github.event_name == 'push'" |
       grep -vxF "        exclude: \${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '[{\"engine\":\"chromium\"}]' || '[]') }}" |
-      grep -vxF '          RT_ALL_ENGINES: "1"' | grep -q . && bad=1
+      grep -vxF '          RT_ALL_ENGINES: "1"' |
+      { if [ "$f" = runtime-e2e.yml ]; then grep -vxF -e '          EVENT: ${{ github.event_name }}' -e '          REF: ${{ github.ref }}' -e '          GIVEN: ${{ inputs.retried_pass }}'; else cat; fi; } |
+      grep -q . && bad=1
   done
   [ "$bad" = 0 ]
 }

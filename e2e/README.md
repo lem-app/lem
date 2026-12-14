@@ -127,7 +127,9 @@ not cost a 25-minute rerun; locally there are no retries. A test that
 passed only on its retry fails the run, named at the end of the phase's output
 (`PASSED ONLY ON RETRY:` lines, also in each lane's summary), in
 `results/retried.txt` and in the job summary
-([`tests/lib/retry-reporter.ts`](tests/lib/retry-reporter.ts)).
+([`tests/lib/retry-reporter.ts`](tests/lib/retry-reporter.ts)). In the merge queue and on main's
+push runs (`LEM_RETRIED_PASS=report`, from `scripts/retried-pass.sh`) it is reported instead, not
+fatal, and listed by the nightly `flake-watch.yml`.
 
 ## Topology
 

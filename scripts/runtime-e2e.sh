@@ -32,7 +32,8 @@
 # set hooks that hold for the whole fake. It is the default under CI when
 # RT_SHARD is not set (one job running a whole engine), 1 otherwise. The
 # second runner's output lines start "[2] ", its results go to playwright-2/
-# in the output, and its retried tests are added to playwright/retried.txt.
+# in the output, and its retried tests are added to playwright/retried.txt
+# (each runner's retried.json stays in its own directory).
 #
 # Its own compose project (lem-rt), network and subnet (172.30.232.0/24):
 # it never touches the e2e harness. Those are fixed, so runs from several
@@ -180,6 +181,9 @@ check_images() {
 }
 
 say "starting (shard: $shard_i/$shard_n; runners: $RT_SPLIT)"
+# Read by lib/retry-reporter.ts in the runners: exactly `report` (the merge
+# queue, main's push runs) names a pass only on retry without failing the run.
+[ "${LEM_RETRIED_PASS:-}" != report ] || say "a test that passes only on its retry is reported, not fatal (LEM_RETRIED_PASS=report)"
 check_images up
 if [ "$RT_SPLIT" = 2 ]; then
   "${COMPOSE[@]}" "${ALL[@]}" up --detach --quiet-pull fakecp fakehost fakecp2 fakehost2

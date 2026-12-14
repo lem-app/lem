@@ -98,6 +98,7 @@ services:
     cpus: ${RT_CPUS:-0}
     environment:
       CI: ${CI:-}
+      LEM_RETRIED_PASS: ${LEM_RETRIED_PASS:-}
       RT_ALL_ENGINES: ${RT_ALL_ENGINES:-}
       RT_SCREENS: ${RT_SCREENS:-}
       RT_TERM_RENDERER: ${RT_TERM_RENDERER:-}
@@ -163,6 +164,7 @@ services:
     cpus: ${RT_CPUS:-0}
     environment:
       CI: ${CI:-}
+      LEM_RETRIED_PASS: ${LEM_RETRIED_PASS:-}
       RT_ALL_ENGINES: ${RT_ALL_ENGINES:-}
       RT_SCREENS: ${RT_SCREENS:-}
       RT_TERM_RENDERER: ${RT_TERM_RENDERER:-}

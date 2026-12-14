@@ -342,6 +342,8 @@ services:
     shm_size: 1gb
     environment:
       CI: ${CI:-}
+      # report: a test that passes only on retry does not fail the run (retry-reporter.ts).
+      LEM_RETRIED_PASS: ${LEM_RETRIED_PASS:-}
       # 1: the long stream's 10 minutes and 100 MB relayed; else shorter (e2e/README.md).
       E2E_FULL: ${E2E_FULL:-}
       # The relay specs count their user's allocations by relay handle.

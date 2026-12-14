@@ -26,6 +26,10 @@ COPY --chown=10001:10001 scripts /work/repo/scripts
 # The workflows' guards: the reused suites behave the same on a pull request
 # as on main (section 16); every gate.yml event runs the whole gate (17).
 COPY --chown=10001:10001 .github/workflows /work/repo/.github/workflows
+# The two retry-reporter.ts copies: identical, and the switch they read
+# (section 28). Outside the repository's tree, which other sections plant.
+COPY --chown=10001:10001 web/tests-runtime/tests/lib/retry-reporter.ts /work/reporters/tests-runtime.ts
+COPY --chown=10001:10001 e2e/tests/lib/retry-reporter.ts /work/reporters/e2e.ts
 # lem_rotate_coturn_log (deploy/bin/lem-common.sh): the coturn log's size bound.
 COPY --chown=10001:10001 deploy/bin /work/repo/deploy/bin
 # The host guard hook's wiring (scripts/hooks/host-guard.sh).

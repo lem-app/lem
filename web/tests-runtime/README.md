@@ -63,7 +63,8 @@ fake CP is an executable reference for the headers and host rules.
 
 **Retries.** With `CI` set, a failed test is retried once; locally, never. A test that passed only
 on retry fails the run, named (`PASSED ONLY ON RETRY:` lines, `out/playwright/retried.txt`, the job
-summary): `tests/lib/retry-reporter.ts`, as in `e2e/README.md`, "Short and full runs". The reporter
+summary): `tests/lib/retry-reporter.ts`, as in `e2e/README.md`, "Short and full runs"; in the merge
+queue and on main's push runs it is reported instead, not fatal. The reporter
 is tested on every build of the Playwright image (`tests/meta/run.sh`: a planted flake must fail the
 run); `ci.yml` checks that e2e's copy is the same file.
 

@@ -39,6 +39,9 @@
 #   - on a pull request that adds or edits runtime specs (`burn_in`):
 #     burn-in.yml, those specs alone, every test ten times on each engine
 #     with no retry, so a flaky new test is caught before the queue.
+# A browser test that passes only on its retry fails a pull request's run;
+# in the queue it is reported, not fatal (the plan's retried_pass, from
+# scripts/retried-pass.sh, passed down to every browser suite).
 # `gate` checks each job against the plan: one the plan asked for must
 # have passed, one it did not must have been skipped, and a missing or
 # malformed plan fails it.
@@ -104,6 +107,7 @@ jobs:
       burn_in: ${{ steps.paths.outputs.burn_in }}
       plan_ok: ${{ steps.paths.outputs.plan_ok }}
       tree: ${{ steps.tree.outputs.tree }}
+      retried_pass: ${{ steps.retried.outputs.retried_pass }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -143,6 +147,17 @@ jobs:
           else
             CI_FULL=1 scripts/ci-paths.sh | tee -a "$GITHUB_OUTPUT"
           fi
+
+      # A browser test that passes only on its retry: reported, not fatal,
+      # in the queue; the run fails for it on a pull request. Decided here
+      # alone, from the event (scripts/retried-pass.sh), and passed down.
+      - name: What a pass only on retry does (scripts/retried-pass.sh)
+        id: retried
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+        run: scripts/retried-pass.sh | tee -a "$GITHUB_OUTPUT"
 
       # The tree this run tests: every job checks out the same commit (a
       # pull request's refs/pull/N/merge as it was when the run started, the
@@ -325,20 +340,34 @@ jobs:
           # Two runners per shard, each with fakes of its own: eight parts,
           # so no runner holds Playwright's heaviest quarter (8 min alone).
           RT_SPLIT: "2"
+          LEM_RETRIED_PASS: ${{ needs.plan.outputs.retried_pass }}
         run: ./scripts/runtime-e2e.sh
       - name: Retried tests to the job summary
         if: always()
         env:
           RT_OUT: ${{ runner.temp }}/rt-out
           WHAT: chromium ${{ matrix.shard }}/4
+          LEM_RETRIED_PASS: ${{ needs.plan.outputs.retried_pass }}
         run: |
           f="$RT_OUT/playwright/retried.txt"
-          if [ -s "$f" ]; then
+          if [ -s "$f" ] && [ "$LEM_RETRIED_PASS" = report ]; then
+            { echo "### Runtime E2E ($WHAT): passed only on retry, reported (not fatal in the queue)"; echo; sed 's/^/- /' "$f"; } >>"$GITHUB_STEP_SUMMARY"
+            while IFS= read -r l; do echo "::warning title=passed only on retry ($WHAT)::$l"; done <"$f"
+          elif [ -s "$f" ]; then
             { echo "### Runtime E2E ($WHAT): passed only on retry, the run fails"; echo; sed 's/^/- /' "$f"; } >>"$GITHUB_STEP_SUMMARY"
             while IFS= read -r l; do echo "::error title=passed only on retry ($WHAT)::$l"; done <"$f"
           else
             echo "no test needed a retry"
           fi
+      # The retried tests' rows, for the nightly list of them.
+      - name: Upload the retried tests' record
+        if: always() && needs.plan.outputs.retried_pass == 'report'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: retried-tests-runtime-chromium-${{ matrix.shard }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/rt-out/playwright*/retried.json
+          retention-days: 14
+          if-no-files-found: ignore
       - name: Upload logs and Playwright traces
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -363,21 +392,32 @@ jobs:
         env:
           E2E_OUT: ${{ runner.temp }}/e2e-out
           E2E_LANES: smoke
+          LEM_RETRIED_PASS: ${{ needs.plan.outputs.retried_pass }}
         run: ./scripts/e2e.sh
       - name: Retried tests to the job summary
         if: always()
         env:
           E2E_OUT: ${{ runner.temp }}/e2e-out
+          LEM_RETRIED_PASS: ${{ needs.plan.outputs.retried_pass }}
         run: |
-          found=0
+          found=0 level=error verdict="the run fails"
+          [ "$LEM_RETRIED_PASS" != report ] || { level=warning verdict="reported (not fatal in the queue)"; }
           for f in "$E2E_OUT"/*/playwright-*/retried.txt; do
             [ -s "$f" ] || continue
-            [ "$found" = 1 ] || { echo "### E2E smoke: passed only on retry, the run fails"; echo; } >>"$GITHUB_STEP_SUMMARY"
+            [ "$found" = 1 ] || { echo "### E2E smoke: passed only on retry, $verdict"; echo; } >>"$GITHUB_STEP_SUMMARY"
             found=1
             sed "s/^/- /" "$f" >>"$GITHUB_STEP_SUMMARY"
-            while IFS= read -r l; do echo "::error title=passed only on retry (smoke)::$l"; done <"$f"
+            while IFS= read -r l; do echo "::$level title=passed only on retry (smoke)::$l"; done <"$f"
           done
           [ "$found" = 1 ] || echo "no test needed a retry"
+      - name: Upload the retried tests' record
+        if: always() && needs.plan.outputs.retried_pass == 'report'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: retried-tests-e2e-smoke-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/e2e-out/*/playwright-*/retried.json
+          retention-days: 14
+          if-no-files-found: ignore
       - name: Upload logs
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -394,6 +434,7 @@ jobs:
     uses: ./.github/workflows/e2e.yml
     with:
       all_engines: ${{ needs.plan.outputs.e2e_full == 'true' }}
+      retried_pass: ${{ needs.plan.outputs.retried_pass }}
 
   runtime-full:
     needs: plan
@@ -402,6 +443,8 @@ jobs:
       contents: read
       actions: read
     uses: ./.github/workflows/runtime-e2e.yml
+    with:
+      retried_pass: ${{ needs.plan.outputs.retried_pass }}
 
   go-full:
     needs: plan
