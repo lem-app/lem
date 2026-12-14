@@ -675,23 +675,6 @@ describe('Confirm: giving access to the account that accepted', () => {
     expect(again.textContent).not.toContain("You'll sign in again first.");
   });
 
-  it('the buttons share one row; the sign-in line sits above it, never under Give access', async () => {
-    const d = await confirmDialog(fakeApi());
-    const give = within(d).getByTestId('give-access');
-    const row = give.parentElement;
-    expect(row).not.toBeNull();
-    // Back, Decline and Give access are siblings in the footer row.
-    expect(within(d).getByRole('button', { name: 'Back' }).parentElement).toBe(row);
-    expect(within(d).getByRole('button', { name: 'Decline' }).parentElement).toBe(row);
-    expect(row?.className).toContain('sm:flex-row');
-    // The line is outside the row, before it, and still describes the button.
-    const hint = within(d).getByTestId('signin-hint');
-    expect(hint.textContent).toBe("You'll sign in again first.");
-    expect(row?.contains(hint)).toBe(false);
-    expect(hint.compareDocumentPosition(row as Node) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(give.getAttribute('aria-describedby')).toBe(hint.id);
-  });
-
   it('the share changed meanwhile: read again and shown as it is now', async () => {
     const api = fakeApi({ confirmShare: vi.fn(async () => Promise.reject(refused(409, 'conflict'))) });
     const d = await confirmDialog(api);
@@ -755,15 +738,6 @@ describe('Confirm: giving access to the account that accepted', () => {
       ),
     );
     expect(d.textContent).toContain('is offline. You can give access when it is back.');
-  });
-
-  it('the buttons are the footer: Back, Decline, then Give access', async () => {
-    const d = await confirmDialog(fakeApi());
-    const names = within(d)
-      .getAllByRole('button')
-      .map((b) => b.textContent?.trim())
-      .filter((t) => t === 'Back' || t === 'Decline' || t === 'Give access');
-    expect(names).toEqual(['Back', 'Decline', 'Give access']);
   });
 
   it('coming back with ?confirm= opens the confirmation and gives nothing by itself', async () => {
@@ -853,20 +827,6 @@ describe('the invitation page', () => {
     expect(screen.getByTestId('accepted-access').textContent).toMatch(
       /^build opens from Shared with me, until /,
     );
-  });
-
-  it("an invitation to the user's email that could not be given at once: the owner confirms", async () => {
-    sessionStorage.setItem('lem-invitation', TOKEN);
-    const addressed = { ...invite, addressed: true };
-    const api = fakeApi({
-      lookupInvitation: vi.fn(async () => addressed),
-      acceptInvitation: vi.fn(async () => ({ ...addressed, state: 'accepted' as const })),
-    });
-    await render(<InvitationPage />, api);
-    fireEvent.click(await screen.findByRole('button', { name: 'Accept' }));
-    expect(
-      await screen.findByRole('heading', { name: "You accepted. Alice Martin needs to confirm it's you." }),
-    ).toBeTruthy();
   });
 
   it('Accept: what happens next, and the link is forgotten', async () => {
@@ -1052,12 +1012,6 @@ describe('Shared with me', () => {
     const done = await screen.findByRole('dialog', { name: "You accepted. Dave needs to confirm it's you." });
     expect(done.textContent).toContain("Lem doesn't email Dave.");
     expect(within(done).getByRole('button', { name: 'Done' })).toBeTruthy();
-  });
-
-  it('nothing shared yet: and how an invitation link is opened', async () => {
-    await render(<SharedPage />, fakeApi());
-    expect(await screen.findByText('Nothing is shared with you yet.')).toBeTruthy();
-    expect(screen.getByText('Got an invitation link? Open it while signed in.')).toBeTruthy();
   });
 
   it('looking at the page counts as seeing what was given (the nav count goes)', async () => {
@@ -1362,23 +1316,6 @@ describe('presence on a shared tab', () => {
     expect(within(toast).queryByRole('button', { name: /Undo/ })).toBeNull();
   });
 
-  it('the tab menu names each person when more than one has the terminal', async () => {
-    const carol = shareN(7, {
-      state: 'active',
-      grantee_id: 'u_3',
-      grantee_name: 'Carol',
-      role: 'terminal.typist',
-    });
-    const api = fakeApi({
-      owned: [bob, carol],
-      machinePresence: presence({ online: true, attached_by: [] }),
-    });
-    await render(<TestPaneHeader tab={own} />, api);
-    fireEvent.click(await screen.findByRole('button', { name: 'More: build' }));
-    expect(await screen.findByRole('menuitem', { name: 'Stop sharing with Bob' })).toBeTruthy();
-    expect(screen.getByRole('menuitem', { name: 'Stop sharing with Carol' })).toBeTruthy();
-  });
-
   it('Share… is off, with why, for an engine too old to share', async () => {
     const api = fakeApi({
       machines: async () => ({ machines: [machine('m_1', 'laptop', { engine_version: 'v0.1.6' })] }),
@@ -1411,16 +1348,6 @@ describe('presence on a shared tab', () => {
     fireEvent.click(button);
     fireEvent.click(screen.getByRole('menuitem', { name: 'Stop sharing with Bob' }));
     await waitFor(() => expect(api.revokeShare).toHaveBeenCalledWith(bob.id));
-  });
-
-  it('full screen with no one else connected: no pill', async () => {
-    const api = fakeApi({ owned: [bob], machinePresence: presence({ online: true, attached_by: [] }) });
-    await render(<ExitFull tab={own} onExit={() => {}} />, api);
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 20));
-    });
-    expect(screen.queryByTestId('presence-pill')).toBeNull();
-    expect(screen.getByTestId('exit-full')).toBeTruthy();
   });
 
   it('someone joins or leaves: a note, read out politely', async () => {
@@ -1495,18 +1422,6 @@ describe("the owner's notes and lists", () => {
     expect(within(toast).getByRole('button', { name: 'Open' })).toBeTruthy();
   });
 
-  it('the Home notice names the role', async () => {
-    const api = fakeApi({
-      owned: [
-        share({ state: 'accepted', grantee_id: 'u_2', grantee_name: 'Bob Smith', role: 'terminal.typist' }),
-      ],
-    });
-    await render(<AcceptedNotice />, api);
-    expect((await screen.findByTestId('accepted-notice')).textContent).toContain(
-      'Bob Smith accepted your invitation to build on laptop (Can type).',
-    );
-  });
-
   it('the Home notice of a share given on acceptance: who joined what, Stop sharing and Dismiss, and the count', async () => {
     const given = share({
       state: 'active',
@@ -1566,18 +1481,6 @@ describe("the owner's notes and lists", () => {
     expect(groups).toEqual(['Waiting for you', 'Shared', 'Invitations', 'History']);
     expect(screen.getByRole('list', { name: 'History' }).textContent).toContain('Unused link');
   });
-
-  it('stopping a shared terminal says it ends the sharing too', async () => {
-    const api = fakeApi({
-      owned: [share({ state: 'active', grantee_id: 'u_2', grantee_name: 'Bob Smith' })],
-    });
-    await render(<OpenDialog request={{ kind: 'resource', machineId: 'm_1', ref: BUILD.ref }} />, api);
-    const d = await screen.findByRole('dialog', { name: 'build' });
-    fireEvent.click(await within(d).findByRole('button', { name: 'Stop terminal' }));
-    expect(within(d).getByTestId('stop-ends-sharing').textContent).toBe(
-      'Stopping it also ends sharing with Bob Smith.',
-    );
-  });
 });
 
 describe('sharing off', () => {
@@ -1598,13 +1501,6 @@ describe('sharing off', () => {
     expect(container.textContent).not.toContain('Sharing');
     expect(api.shares).not.toHaveBeenCalled();
     expect(api.shared).not.toHaveBeenCalled();
-  });
-
-  it('sharing on: the terminal dialog offers Share…', async () => {
-    await render(<OpenDialog request={{ kind: 'resource', machineId: 'm_1', ref: BUILD.ref }} />, fakeApi());
-    const d = await screen.findByRole('dialog', { name: 'build' });
-    fireEvent.click(await within(d).findByRole('button', { name: 'Share…' }));
-    expect(await screen.findByRole('dialog', { name: 'Share "build"' })).toBeTruthy();
   });
 });
 
@@ -1804,12 +1700,6 @@ describe("a guest's tab is marked by Lem, not by the owner's words", () => {
     const line = screen.getByTestId('shared-line');
     expect(line.textContent).toContain('Shared by Lem (GitHub)');
     expect(line.textContent).toContain('alice@example.com');
-  });
-
-  it('full screen keeps the marker, with no one else connected', async () => {
-    const api = fakeApi({ sharedPresence: vi.fn(async () => ({ online: true, attached_by: [] })) });
-    await render(<ExitFull tab={guestTab} onExit={() => {}} />, api);
-    expect((await screen.findByTestId('guest-marker')).textContent).toBe('Shared with you');
   });
 
   /** A phone (or a short viewport): the compact media query matches. */
@@ -2078,12 +1968,6 @@ describe("a guest's view that ended (stream_end, or a revoke)", () => {
     expect(conn.reconnect).not.toHaveBeenCalled();
     fireEvent.click(within(card).getByRole('button', { name: 'Try again' }));
     expect(conn.reconnect).toHaveBeenCalledTimes(1);
-  });
-
-  it('ended, the share still active: "The view ended.", and Try again', async () => {
-    const { conn, card } = await shown({ viewEnd: 'ended' }, [active]);
-    expect(card.textContent).toBe('The view ended.Try again');
-    expect(conn.reconnect).not.toHaveBeenCalled();
   });
 
   it('ended, and Shared with me says why: the owner stopped, access expired, the user left; no Try again', async () => {

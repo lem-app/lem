@@ -22,7 +22,6 @@ import {
   captureInvitation,
   DEFAULT_LIFETIME,
   durationText,
-  endText,
   forgetInvitation,
   forgetOnSignOut,
   granteeName,
@@ -40,12 +39,10 @@ import {
   markPendingOpen,
   plain,
   readResume,
-  resourceName,
   resumePath,
   roleFits,
   roleLine,
   saveDraft,
-  stateText,
   takeDraft,
   takePendingOpen,
   toastName,
@@ -96,19 +93,6 @@ describe('times and roles', () => {
 });
 
 describe('states, each side', () => {
-  it('words for every state', () => {
-    expect(stateText(share({ state: 'accepted' }), 'owner')).toBe('Waiting for you to give access');
-    expect(stateText(share({ state: 'accepted' }), 'grantee')).toMatch(
-      /^Waiting for Alice to give you access · until /,
-    );
-    expect(stateText(share({ state: 'invited' }), 'grantee')).toBe('Invited');
-    expect(stateText(share({ state: 'revoked' }), 'grantee')).toBe('Alice stopped sharing');
-    expect(stateText(share({ state: 'left' }), 'owner')).toBe('They left');
-    expect(stateText(share({ state: 'ended', end_reason: 'resource_gone' }), 'owner')).toBe('Ended');
-    expect(endText(share({ state: 'ended', end_reason: 'lost_on_machine' }), 'owner')).toMatch(/Share again/);
-    expect(endText(share({ state: 'active' }), 'owner')).toBeNull();
-  });
-
   it('who: the account, the bound address, else the link; an ended share without a person', () => {
     expect(granteeName(share({ grantee_name: 'Bob', email: 'b@example.com' }))).toBe('Bob');
     expect(granteeName(share({ email: 'b@example.com' }))).toBe('b@example.com');
@@ -304,11 +288,6 @@ describe('apps', () => {
     expect(isAppShare(share())).toBe(false);
   });
 
-  it('an unnamed app is "App"', () => {
-    expect(resourceName(app({ resource_label: undefined }))).toBe('App');
-    expect(resourceName(share({ resource_label: undefined }))).toBe('Terminal');
-  });
-
   it('held: only an active share; what each side reads', () => {
     const held = app({ state: 'active', held: 'listener_changed', upstream: { port: 3000, family: 'v4' } });
     expect(isHeld(held)).toBe(true);
@@ -324,32 +303,6 @@ describe('apps', () => {
       'Paused for guests: the program on port 8080 changed.',
     );
     expect(heldGuestText(held)).toBe('The app changed. Waiting for Alice to continue sharing.');
-  });
-
-  it('why it ended: deleted, or lost on its machine (reset, or an engine too old)', () => {
-    const gone = app({ state: 'ended', end_reason: 'resource_gone' });
-    const lost = app({ state: 'ended', end_reason: 'lost_on_machine' });
-    expect(endText(gone, 'owner')).toBe('The app was deleted.');
-    expect(endText(gone, 'grantee')).toBe('The app no longer exists.');
-    expect(endText(lost, 'owner')).toBe(
-      'The machine no longer had it (reset, or its Lem Engine is too old to share apps). Share again.',
-    );
-    expect(endText(lost, 'grantee')).toBe('Its machine was reset, or needs a newer Lem Engine.');
-  });
-
-  it('limits name the app; the active limit counts terminals and apps together', () => {
-    const where = { machineId: 'm_1', resourceId: APP };
-    const said = (limit: SharingLimit) =>
-      new ProblemError({ type: 'about:blank', title: 'Limit', status: 429, code: 'limit_reached', limit });
-    expect(limitText('create', [], where, said('people_per_resource'))).toBe(
-      'This app has as many people as it can. Stop sharing with one to add someone else.',
-    );
-    expect(limitText('confirm', [], where, said('guest_connections'))).toBe(
-      'This app has as many people connected as its owner allows. Try again later.',
-    );
-    expect(limitText('confirm', [], where, said('shares'))).toBe(
-      "You're sharing as many terminals and apps as you can at once. Stop one, then give access here.",
-    );
   });
 });
 

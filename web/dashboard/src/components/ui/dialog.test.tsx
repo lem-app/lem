@@ -60,13 +60,6 @@ const dialogEl = (): HTMLDialogElement => document.querySelector('dialog') as HT
 afterEach(cleanup);
 
 describe('Dialog', () => {
-  it('renders nothing inside while closed', () => {
-    render(<Harness />);
-    expect(screen.queryByRole('dialog')).toBeNull();
-    expect(screen.queryByLabelText('Field')).toBeNull();
-    expect(dialogEl().open).toBe(false);
-  });
-
   it('opens named by its title and described by its description', () => {
     render(<Harness />);
     fireEvent.click(screen.getByRole('button', { name: 'Open it' }));

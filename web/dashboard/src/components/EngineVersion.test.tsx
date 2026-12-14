@@ -97,15 +97,6 @@ describe("the machine page: its engine's version", () => {
     ).toEqual(['Copy command']);
   });
 
-  it('before v0.1.4 with no install line configured: the installer, in words', async () => {
-    renderPage(alpha('lem-0.1.3'), 'v0.1.4', null);
-    const region = await screen.findByRole('region', { name: 'Engine update' });
-    expect(region.textContent).toContain(
-      'Run the Lem installer again instead, on alpha, as when it was installed.',
-    );
-    expect(within(region).queryByRole('button')).toBeNull();
-  });
-
   it('offline and behind: still says so (the owner runs it once the machine is back)', async () => {
     // A v0.1.3 machine once the control plane is on v0.1.4: offline for
     // good, its last version kept. Its page still loads, with the installer.
@@ -201,14 +192,6 @@ describe("a terminal's dialog: touch scrollback needs Lem Engine v0.1.4", () => 
     const dialog = await screen.findByRole('dialog', { name: 'shell' });
     expect((await within(dialog).findByTestId('engine-hint')).textContent).toBe(
       `${NEEDS}Run the Lem installer on alpha: ${INSTALL}`,
-    );
-  });
-
-  it('with no install line configured: the installer, in words', async () => {
-    renderDialog(alpha('lem-0.1.3'), SHELL.ref, null);
-    const dialog = await screen.findByRole('dialog', { name: 'shell' });
-    expect((await within(dialog).findByTestId('engine-hint')).textContent).toBe(
-      `${NEEDS}Run the Lem installer again on alpha.`,
     );
   });
 

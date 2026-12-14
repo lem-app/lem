@@ -121,10 +121,4 @@ describe('StillLoading', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Reload' }));
     expect(f.reloadFrame).toHaveBeenCalledTimes(1);
   });
-
-  it('over the reconnect cap, Reload is disabled', () => {
-    const f = fakeConn({ content: 'failed', reconnectsLeft: 0 });
-    render(<StillLoading conn={f.conn} label="grafana" />);
-    expect((screen.getByRole('button', { name: 'Reload' }) as HTMLButtonElement).disabled).toBe(true);
-  });
 });

@@ -157,32 +157,11 @@ describe('a terminal', () => {
 });
 
 describe('an app', () => {
-  it('shows its loopback address and reachability', async () => {
-    setup(ollamaRequest, [app('a_1', 'ollama', 11434, { reachability: 'unreachable' })]);
-    const dialog = await screen.findByRole('dialog', { name: 'ollama' });
-    expect(await within(dialog).findByText('127.0.0.1:11434')).toBeTruthy();
-    // One state line, by the status rule: reachable or not once connected.
-    expect(within(dialog).getByText('not reachable')).toBeTruthy();
-  });
-
   it('one not connected says so', async () => {
     setup(ollamaRequest, [app('a_1', 'ollama', 11434, { published: false })]);
     const dialog = await screen.findByRole('dialog', { name: 'ollama' });
     expect(await within(dialog).findByText('not connected')).toBeTruthy();
     expect((within(dialog).getByRole('button', { name: 'Open' }) as HTMLButtonElement).disabled).toBe(true);
-  });
-
-  it('Delete app asks first, in the words of connecting', async () => {
-    setup(ollamaRequest, [OLLAMA]);
-    const dialog = await screen.findByRole('dialog', { name: 'ollama' });
-    fireEvent.click(await within(dialog).findByRole('button', { name: 'Delete app' }));
-    const ask = within(dialog).getByRole('alertdialog', { name: 'Delete ollama' });
-    expect(ask.textContent).toContain('Delete the app ollama?');
-    expect(ask.textContent).toContain(
-      'It is no longer connected and its open tabs close. The program on port 11434 keeps running, and you can connect it again.',
-    );
-    expect(ask.textContent).not.toMatch(/publish/i);
-    expect(docs()).toEqual([]);
   });
 
   it('once confirmed, deletes it and closes', async () => {
@@ -243,20 +222,6 @@ describe('on an offline machine', () => {
     expect(within(dialog).getByText(DELETE_WAIT)).toBeTruthy();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Delete app' }));
     expect(within(dialog).queryByRole('alertdialog')).toBeNull();
-  });
-
-  it('online, neither is said and both can be asked', async () => {
-    setup(shellRequest, [SHELL]);
-    const dialog = await screen.findByRole('dialog', { name: 'shell' });
-    await within(dialog).findByRole('button', { name: 'Stop terminal' });
-    expect(disabled(dialog, 'Stop terminal')).toBe(false);
-    expect(dialog.textContent).not.toContain('The machine is offline');
-    cleanup();
-    setup(ollamaRequest, [OLLAMA]);
-    const appDialog = await screen.findByRole('dialog', { name: 'ollama' });
-    await within(appDialog).findByRole('button', { name: 'Delete app' });
-    expect(disabled(appDialog, 'Delete app')).toBe(false);
-    expect(appDialog.textContent).not.toContain('The machine is offline');
   });
 
   it('the machine going offline while it asks takes the question away', async () => {

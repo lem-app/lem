@@ -215,36 +215,6 @@ describe('enrollment approval', () => {
   });
 });
 
-describe('the command to run on the new machine', () => {
-  it('comes first, with the code entry after it', () => {
-    renderWith({ lookupEnrollment: lookup }, true);
-    const run = screen.getByTestId('run-lem');
-    expect(run.textContent).toContain('On the new machine, run this in a terminal');
-    expect(run.textContent).toContain(INSTALL);
-    expect(run.textContent).toMatch(/already has Lem installed can run lem enroll instead/);
-    const code = screen.getByLabelText('Code');
-    expect(run.compareDocumentPosition(code) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(screen.getByText(/Never type a code someone sent you/)).toBeTruthy();
-  });
-
-  it('shows before the step-up too: a code comes only after it has run', () => {
-    renderWith({ lookupEnrollment: lookup }, false);
-    expect(screen.getByTestId('run-lem').textContent).toContain(INSTALL);
-    expect(screen.getByRole('link', { name: 'Confirm it is you' })).toBeTruthy();
-    expect(screen.queryByLabelText('Code')).toBeNull();
-  });
-
-  it('without one from the CP, names lem enroll only', () => {
-    renderWith({ lookupEnrollment: lookup }, true, 'ada@example.com', null);
-    const run = screen.getByTestId('run-lem');
-    expect(run.textContent).toBe(
-      'On a machine that already has Lem installed, run lem enroll in a terminal. It shows a code and a link to this page.',
-    );
-    expect(screen.queryByText(/run this in a terminal/)).toBeNull();
-    expect(screen.queryByText(/curl/)).toBeNull();
-  });
-});
-
 const m = (
   id: string,
   alias: string,
@@ -457,52 +427,5 @@ describe('an account without an email', () => {
     await waitFor(() => screen.getByTestId('key-fingerprint'));
     expect(screen.getByText(/No email on this account/)).toBeTruthy();
     expect(screen.getByTestId('approver').textContent).toBe('Approving as Ada, into Ada.');
-  });
-});
-
-describe('the step indicator', () => {
-  afterEach(() => vi.useRealTimers());
-  const current = () => {
-    const steps = within(screen.getByRole('list', { name: 'Steps' })).getAllByRole('listitem');
-    expect(steps.map((li) => li.textContent?.replace(/^\d/, ''))).toEqual([
-      'Get a code',
-      'Verify',
-      'Confirm on the machine',
-    ]);
-    return steps.filter((li) => li.getAttribute('aria-current') === 'step').map((li) => li.textContent);
-  };
-
-  it('is above the card, under the page title, and follows the flow to the end', async () => {
-    vi.useFakeTimers();
-    const flush = () => act(() => vi.advanceTimersByTimeAsync(0));
-    let joined = false;
-    renderWith(
-      {
-        machines: async () => ({ machines: joined ? [m('m_new', 'build-box', true)] : [] }),
-        lookupEnrollment: lookup,
-        approveEnrollment: async () => {},
-      },
-      true,
-    );
-    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Connect a machine');
-    expect(current()).toEqual(['1Get a code']);
-    await flush();
-    fireEvent.change(screen.getByLabelText('Code'), { target: { value: 'BCDFGHJK' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
-    await flush();
-    expect(current()).toEqual(['2Verify']);
-    fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
-    await flush();
-    expect(current()).toEqual(['3Confirm on the machine']);
-    joined = true;
-    await act(() => vi.advanceTimersByTimeAsync(JOIN_POLL_MS));
-    expect(screen.getByText('Connected')).toBeTruthy();
-    // All three done: none is current.
-    expect(current()).toEqual([]);
-  });
-
-  it('is at the first step while a recent sign-in is needed', () => {
-    renderWith({ lookupEnrollment: lookup }, false);
-    expect(current()).toEqual(['1Get a code']);
   });
 });

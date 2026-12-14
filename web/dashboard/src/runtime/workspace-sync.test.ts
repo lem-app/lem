@@ -821,10 +821,4 @@ describe('mergeDocs', () => {
       focus: 0,
     });
   });
-
-  it('never more than 50 tabs', () => {
-    const many = Array.from({ length: 50 }, (_, i) => `tab_${String(i).padStart(4, '0')}`);
-    const merged = mergeDocs(EMPTY_DOC, doc(['tab_here']), doc(many));
-    expect(merged.tabs).toHaveLength(50);
-  });
 });

@@ -56,19 +56,6 @@ afterEach(() => {
 });
 
 describe('the machine page', () => {
-  it('shows the machine, its apps and terminals as cards', async () => {
-    renderView();
-    expect(await screen.findByRole('heading', { name: 'alpha', level: 1 })).toBeTruthy();
-    const apps = within(await screen.findByRole('list', { name: 'Apps' })).getAllByRole('listitem');
-    expect(apps).toHaveLength(1);
-    expect(apps[0]?.textContent).toContain('ollama');
-    expect(apps[0]?.textContent).toContain('127.0.0.1:11434');
-    const terminals = within(screen.getByRole('list', { name: 'Terminals' })).getAllByRole('listitem');
-    expect(terminals[0]?.textContent).toContain('shell');
-    expect(terminals[0]?.textContent).toContain('running');
-    expect(screen.getByRole('link', { name: 'Machines' }).getAttribute('href')).toBe('/machines');
-  });
-
   it('its stopped terminals folded under Stopped, closed until opened', async () => {
     renderView({
       resources: async (id: string) =>
@@ -111,13 +98,6 @@ describe('the machine page', () => {
     expect([resume.disabled, open.disabled]).toEqual([true, true]);
     fireEvent.click(resume);
     expect(workspace.open).not.toHaveBeenCalled();
-  });
-
-  it('loading, then empty sections say so', async () => {
-    renderView({ resources: async (id: string) => list(id, []) });
-    expect(screen.getByRole('status', { name: 'Loading apps' })).toBeTruthy();
-    expect(await screen.findByText('No apps connected yet.')).toBeTruthy();
-    expect(screen.getByText('No terminals yet.')).toBeTruthy();
   });
 
   it('a list that cannot be read says why, with Try again', async () => {

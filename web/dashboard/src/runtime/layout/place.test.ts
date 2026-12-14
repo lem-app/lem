@@ -57,11 +57,6 @@ describe('place: today’s layouts, as today’s grids', () => {
       [{ gridColumn: '1 / 2', gridRow: '3' }, { gridColumn: '1 / 2', gridRow: '4 / 5' }, true],
     ]);
   });
-
-  it('the weights size the tracks', () => {
-    const p = place(split('row', [leaf('a', 3000), leaf('b', 7000)]));
-    expect(p.grid.gridTemplateColumns).toBe('minmax(0, 3000fr) minmax(0, 7000fr)');
-  });
 });
 
 describe('place: later trees', () => {

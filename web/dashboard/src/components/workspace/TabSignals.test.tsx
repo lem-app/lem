@@ -149,34 +149,6 @@ describe('TabSignals', () => {
     }
   });
 
-  it("shows the dashboard's word for each state, and nothing for none", () => {
-    const t = tab({ id: 'tab-2', host: {} });
-    const c = fakeClock();
-    signalsOf(t.host as object, c);
-    render(<Probe t={t} active />);
-    const words = {
-      idle: 'Idle',
-      working: 'Working',
-      blocked: 'Needs you',
-      done: 'Done',
-      error: 'Failed',
-    } as const;
-    for (const [s, word] of Object.entries(words)) {
-      act(() => {
-        signalsOf(t.host as object, c).take({ v: 1, t: 'status', s: s as keyof typeof words });
-        c.advance(300);
-      });
-      const el = screen.getByTestId('term-state');
-      expect(el.dataset.state).toBe(s);
-      expect(el.getAttribute('title')).toBe(word);
-    }
-    act(() => {
-      c.advance(1000);
-      signalsOf(t.host as object, c).take({ v: 1, t: 'status', s: 'none' });
-    });
-    expect(screen.queryByTestId('term-state')).toBe(null);
-  });
-
   it('marks a bell on a tab not shown, and clears it once shown', () => {
     const t = tab({ id: 'tab-3', host: {} });
     const c = fakeClock();

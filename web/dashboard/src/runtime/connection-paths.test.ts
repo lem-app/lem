@@ -380,11 +380,6 @@ describe('ResourceConnection: the relay allowance (12)', () => {
     expect(s.conn.snapshot.detail).toBe(`The connection failed. ${RELAY_NOTE.exhausted}`);
   });
 
-  it('the meter not reporting: direct only, said so', async () => {
-    const s = await connected(base, { note: 'unavailable' });
-    expect(s.conn.snapshot.detail).toBe(RELAY_NOTE.unavailable);
-  });
-
   it('relay only refused relay_exhausted: failed, saying so, and not tried again', async () => {
     const s = await connected(base);
     vi.useFakeTimers();

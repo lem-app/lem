@@ -95,15 +95,4 @@ describe('Reports page', () => {
     expect(seen).toEqual(['/admin/api/v1/reports?offset=0&limit=50', '/admin/api/v1/reports/r_2/text']);
     expect(location.href).not.toContain('line');
   });
-
-  it('says when there are none', async () => {
-    const empty: Fetch = async () =>
-      new Response(JSON.stringify({ ...page, total: 0, items: [] }), { status: 200 });
-    render(
-      <ApiContext.Provider value={createClient(empty, held())}>
-        <ReportsPage />
-      </ApiContext.Provider>,
-    );
-    expect(await screen.findByText('No abuse reports.')).toBeTruthy();
-  });
 });

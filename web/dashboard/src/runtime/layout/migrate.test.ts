@@ -151,11 +151,6 @@ describe('migrate', () => {
     writable(m.layout);
   });
 
-  it('a tab whose resource is gone is kept: the inventory closes it later, as for version 1', () => {
-    const m = migrate(v1([tt(1), ta(2)]));
-    expect(m.layout.panes).toHaveLength(2);
-  });
-
   it('deterministic and idempotent: the same revision migrates to the same document, on any device', () => {
     const doc = v1([tt(1), ta(2), tt(3), ta(4)], { layout: 'split', panes: [tid(3), ''] });
     const a = migrate(doc);

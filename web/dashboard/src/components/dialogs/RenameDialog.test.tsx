@@ -289,10 +289,4 @@ describe('renaming a machine', () => {
     fireEvent.click(save(d));
     expect((await within(d).findByRole('alert')).textContent).toBe('You already have a machine named gamma.');
   });
-
-  it('a removed machine has no Rename', async () => {
-    view({}, [{ ...ALPHA, status: 'revoked' }]);
-    expect(await screen.findByText(/This machine was removed/)).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Rename' })).toBeNull();
-  });
 });

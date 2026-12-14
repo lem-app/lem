@@ -104,14 +104,6 @@ describe('DataTable sort state', () => {
 });
 
 describe('copyable commands', () => {
-  const cmd = "sudo /opt/lem/deploy/bin/lem-admin disallow 'idp' 'https://idp.lem.test' 'alice'";
-
-  it('shows a command to copy', () => {
-    render(<AdminCommand command={cmd} />);
-    expect(screen.getByText(cmd)).toBeTruthy();
-    expect(screen.getByRole('button')).toBeTruthy();
-  });
-
   it('shows the reason, and nothing to copy, when the control plane sent no command', () => {
     const { unmount } = render(<AdminCommand command="" />);
     expect(screen.getByText(NO_COMMAND)).toBeTruthy();

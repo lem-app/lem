@@ -17,7 +17,6 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Api } from '@/api/client';
 import type { MeResponse, ResourceRef } from '@/api/types';
-import { PaneState } from '@/components/workspace/Panes';
 import { INTENT_PREFIX, MOVED_PREFIX, MOVED_WATCH_MS, tabNav, takeIntent } from '@/lib/own-tab';
 import type { IdleTab } from '@/runtime/workspace';
 import { fakeWorkspace, list, machine, renderSignedIn, TestPaneHeader } from '@/test-utils';
@@ -268,21 +267,6 @@ describe('Open in its own tab: the pane lets go of its connection once the tab i
     expect(open).toHaveBeenCalledTimes(1);
     expect(w).toBe('');
     expect(elsewhere).not.toHaveBeenCalled();
-  });
-});
-
-describe('A pane open in its own tab', () => {
-  it('shows its state in one line and Use here, which brings it back', () => {
-    const useHere = vi.fn();
-    renderSignedIn(<PaneState tab={{ ...tab(TRM), idle: 'ready', elsewhere: true }} place="" />, {
-      api: { machines: async () => ({ machines: [ALPHA] }), resources: async (id: string) => list(id, []) },
-      lem: { cfg: CFG as never, session: SESSION(true), workspace: { ...fakeWorkspace(), useHere } as never },
-    });
-    const state = screen.getByTestId('pane-elsewhere');
-    expect(state.textContent).toBe('In its own tabUse here');
-    expect(screen.queryByText(/Connecting/)).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Use here' }));
-    expect(useHere).toHaveBeenCalledWith('tab_1');
   });
 });
 

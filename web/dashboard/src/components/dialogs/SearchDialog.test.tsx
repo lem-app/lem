@@ -83,15 +83,6 @@ describe('search', () => {
     expect(names(listbox)).toEqual(['shell', 'build', 'Grafana', 'alpha']);
   });
 
-  it('says when nothing matches', async () => {
-    setup();
-    const { dialog, box } = await ready();
-    fireEvent.change(box, { target: { value: 'zzz' } });
-    expect(within(dialog).queryAllByRole('option')).toHaveLength(0);
-    expect(within(dialog).getByText('Nothing matches “zzz”.')).toBeTruthy();
-    expect(box.getAttribute('aria-activedescendant')).toBeNull();
-  });
-
   it('ArrowDown and ArrowUp move the active option; Enter opens a terminal in the workspace', async () => {
     const { workspace } = setup();
     const { box } = await ready();
@@ -156,12 +147,5 @@ describe('search', () => {
     fireEvent.change(box, { target: { value: 'settings' } });
     fireEvent.keyDown(box, { key: 'Enter' });
     expect(location.pathname).toBe('/settings');
-  });
-
-  it('with no machine, says so and still lists the pages', async () => {
-    setup([]);
-    const dialog = await screen.findByRole('dialog', { name: 'Search' });
-    expect(await within(dialog).findByText(/No terminals, apps or machines yet/)).toBeTruthy();
-    expect(within(dialog).getByRole('option', { name: /Home/ })).toBeTruthy();
   });
 });

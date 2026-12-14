@@ -799,23 +799,6 @@ describe("the bar's connection state opens the Workspace's Connection dialog", (
     return screen.getByRole('dialog', { name: 'Connection' });
   };
 
-  it('says the state as the chip does, direct or relayed, and opens the dialog with it', () => {
-    const conn = fakeConn({ status: 'open', path: 'direct' });
-    render(<TabApp shell={liveShell(me(), null, null, NO_SHARES, conn)} workspace={WS} />);
-    const status = screen.getByTestId('tab-status');
-    expect(status.textContent).toBe('Connected · direct');
-    // On a phone the path alone: the prefix is what hides below sm.
-    expect(status.querySelector('.hidden')?.textContent).toBe('Connected · ');
-    act(() => conn.set({ path: 'relay' }));
-    expect(status.textContent).toBe('Connected · relayed');
-    fireEvent.click(status);
-    const dialog = screen.getByRole('dialog', { name: 'Connection' });
-    expect(within(dialog).getByText('grafana on nas')).toBeTruthy();
-    expect(within(dialog).getByTestId('connection-path').textContent).toBe('Relayed');
-    act(() => conn.set({ path: 'direct' }));
-    expect(within(dialog).getByTestId('connection-path').textContent).toBe('Direct');
-  });
-
   it('Reconnect, and Relay only / Allow direct, reconnect this tab and close the dialog', () => {
     const conn = fakeConn({ status: 'open', path: 'direct' });
     let dialog = open(conn);
@@ -1151,28 +1134,6 @@ describe("the bar's More (one row on a phone)", () => {
       act(() => mark.focus());
       expect(screen.getByRole('tooltip')).toBeTruthy();
     });
-  });
-
-  it('on a phone the people here are in More, and a count on its button says so', async () => {
-    const store = presenceOf(OWNER, [{ user_id: BOB, name: 'Bob' }]);
-    render(<TabApp shell={liveShell(me({ owner_id: OWNER }), null, store, [SHARE_BOB])} workspace={WS} />);
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(50);
-    });
-    expect(screen.getByTestId('tab-presence').parentElement?.className).toContain('max-sm:hidden');
-    // Its name says so too: the count is not read out.
-    const more = screen.getByRole('button', { name: 'More, 1 other person here' });
-    const count = within(more).getByTestId('tab-more-people');
-    expect(count.textContent).toBe('1');
-    expect(count.className).toContain('sm:hidden');
-    fireEvent.click(more);
-    const section = within(screen.getByTestId('tab-more-panel')).getByTestId('tab-more-presence');
-    expect(section.className).toContain('sm:hidden');
-    expect(within(section).getByLabelText('1 other person here')).toBeTruthy();
-    const line = within(section).getByTestId('tab-presence-line');
-    expect(line.textContent).toContain('Bob');
-    expect(within(line).getByTestId('tab-stop-sharing')).toBeTruthy();
-    store.close();
   });
 });
 

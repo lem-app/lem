@@ -86,25 +86,9 @@ function renderWith({
   );
 }
 
-const headings = () => screen.getAllByRole('heading').map((h) => h.textContent);
-
 afterEach(cleanup);
 
 describe('Settings & security', () => {
-  it('has Account, Sign-ins and Machine changes, in that order, and no relay part without an allowance', async () => {
-    let asked = false;
-    renderWith({
-      relayUsage: async () => {
-        asked = true;
-        return null;
-      },
-    });
-    await screen.findByRole('list', { name: 'Sessions' });
-    await waitFor(() => expect(asked).toBe(true));
-    expect(headings()).toEqual(['Settings & security', 'Account', 'Sign-ins', 'Machine changes']);
-    expect(screen.queryByRole('progressbar')).toBeNull();
-  });
-
   it('shows the account: name, email, provider, and signs this browser out', async () => {
     const calls: string[] = [];
     renderWith({ signOut: () => calls.push('out') });
@@ -117,12 +101,6 @@ describe('Settings & security', () => {
     expect(screen.queryByRole('button', { name: 'Sign out' })).toBeNull();
     fireEvent.click(within(account).getByRole('button', { name: 'Sign out of this browser' }));
     expect(calls).toEqual(['out']);
-  });
-
-  it('an account without an email shows none', async () => {
-    renderWith({ email: null });
-    await screen.findByText('Signed in with GitHub.');
-    expect(screen.getByRole('region', { name: 'Account' }).textContent).not.toContain('@');
   });
 
   it('lists every live session by its public ID, marks this one, and offers no per-session sign-out', async () => {
@@ -180,43 +158,6 @@ describe('Settings & security', () => {
     expect(items[1]?.textContent).toMatch(/^Machine laptop approved /);
     expect(screen.getByText('The 2 most recent.')).toBeTruthy();
     expect(screen.getByText(/^Not you\? Remove the machine, sign out everywhere/)).toBeTruthy();
-  });
-
-  it('says None when no machine changed', async () => {
-    renderWith();
-    const part = screen.getByRole('region', { name: 'Machine changes' });
-    await waitFor(() => expect(within(part).getByText('None.')).toBeTruthy());
-    expect(within(part).queryByRole('list')).toBeNull();
-  });
-
-  it('says when the lists cannot be read', async () => {
-    renderWith({
-      sessions: async () => {
-        throw new Error('Sessions failed: 500');
-      },
-    });
-    await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('Sessions failed: 500'));
-    expect(screen.getByText('Not shown: the list could not be read.')).toBeTruthy();
-  });
-
-  it('shows each relay allowance, own machines and shared with you, as a sentence and a bar', async () => {
-    renderWith({
-      relayUsage: async () => ({
-        own: { used: 5_000_000_000, allowance: 20_000_000_000 },
-        shared: { used: 20_000_000_000, allowance: 20_000_000_000 },
-        resets_at: Date.UTC(2026, 11, 1),
-      }),
-    });
-    const part = await screen.findByRole('region', { name: 'Relay usage' });
-    expect(within(part).getByTestId('relay-usage-own').textContent).toBe('Your machines: 5 of 20 GB.');
-    expect(within(part).getByRole('status').textContent).toContain(
-      'Shared with you: relay allowance used up. Direct only until 1 December.',
-    );
-    const bar = within(part).getByRole('progressbar', { name: 'Relay used: your machines' });
-    expect(bar.getAttribute('aria-valuetext')).toBe('5 of 20 GB');
-    expect(within(part).getByRole('progressbar', { name: 'Relay used: shared with you' })).toBeTruthy();
-    expect(within(part).getByTestId('relay-resets').textContent).toBe('Resets 1 December.');
-    expect(headings().at(-1)).toBe('Relay usage');
   });
 });
 

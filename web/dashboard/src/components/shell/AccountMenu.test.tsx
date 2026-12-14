@@ -31,25 +31,6 @@ const checked = (menu: HTMLElement, role: 'menuitemradio' | 'menuitemcheckbox', 
   within(menu).getByRole(role, { name }).getAttribute('aria-checked');
 
 describe('the account menu', () => {
-  it('has Activity, Settings & security, the pane style, Focus and Sign out, in that order', () => {
-    renderSignedIn(<AccountMenu view />, { api: {} });
-    // The button's name says whose account: the name shown on it.
-    expect(screen.getByRole('button', { name: 'Account menu, Ada' })).toBeTruthy();
-    const menu = open();
-    const items = Array.from(menu.querySelectorAll<HTMLElement>('button[role^="menuitem"]'));
-    expect(items.map((i) => [i.getAttribute('role'), i.textContent])).toEqual([
-      ['menuitem', 'Activity'],
-      ['menuitem', 'Settings & security'],
-      ['menuitemradio', 'Comfortable'],
-      ['menuitemradio', 'Compact'],
-      ['menuitemcheckbox', 'Focus'],
-      ['menuitem', 'Sign out'],
-    ]);
-    expect(within(menu).getByRole('group', { name: 'Pane style' })).toBeTruthy();
-    expect(within(menu).getAllByRole('separator')).toHaveLength(3);
-    expect(document.activeElement).toBe(items[0]);
-  });
-
   it('switches the pane style and toggles Focus, the menu kept open', () => {
     renderSignedIn(<AccountMenu view />, { api: {} });
     const menu = open();

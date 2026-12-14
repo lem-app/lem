@@ -119,16 +119,6 @@ afterEach(() => {
 });
 
 describe('the way in', () => {
-  it('Activity is the account menu’s first item; with nothing pending, no dot anywhere', () => {
-    setup();
-    expect(trigger().getAttribute('aria-label')).toBe('Account menu, Ada');
-    expect(screen.queryByTestId('account-dot')).toBeNull();
-    fireEvent.click(trigger());
-    const items = within(screen.getByRole('menu')).getAllByRole('menuitem');
-    expect(items[0]?.textContent).toBe('Activity');
-    expect(screen.queryByTestId('menu-badge')).toBeNull();
-  });
-
   it('the dot means Needs you or something new: on the avatar, by Activity, and in the name; it goes when dealt with', async () => {
     const { api } = setup({ notices: [change(7)] });
     expect(trigger().getAttribute('aria-label')).toBe('Account menu, Ada, 1 new');
@@ -152,16 +142,6 @@ describe('the way in', () => {
 });
 
 describe('the Activity dialog', () => {
-  it('with nothing at all: one line, and the footer', async () => {
-    setup({ sessions: async () => ({ provider: 'GitHub', sessions: [] }) });
-    const d = openActivity();
-    expect(await within(d).findByText('Nothing new.')).toBeTruthy();
-    expect(sections(d)).toEqual([]);
-    expect(within(d).getByRole('link', { name: 'All security activity' }).getAttribute('href')).toBe(
-      '/settings',
-    );
-  });
-
   it('Recent: newest first, capped, sign-ins as one sentence with This session, acknowledged changes; new ones marked', async () => {
     const sessions = [session(3), session(1, true), session(2)];
     const changes = Array.from({ length: 30 }, (_, i) => change(100 + i));

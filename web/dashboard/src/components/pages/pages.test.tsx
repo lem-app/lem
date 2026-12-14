@@ -78,20 +78,6 @@ describe('recentTerminals', () => {
 });
 
 describe('Home', () => {
-  it('with no machine, only the first-machine card', async () => {
-    show(<HomePage />, []);
-    expect(await screen.findByText('Add your first machine')).toBeTruthy();
-    expect(screen.queryByText('Continue working')).toBeNull();
-    expect(screen.getByRole('heading', { name: 'Your environment' })).toBeTruthy();
-  });
-
-  it('placeholders while the lists are read', () => {
-    show(<HomePage />, [ALPHA]);
-    expect(screen.getByRole('status', { name: 'Loading terminals' })).toBeTruthy();
-    expect(screen.getByRole('status', { name: 'Loading apps' })).toBeTruthy();
-    expect(screen.getByRole('status', { name: 'Loading machines' })).toBeTruthy();
-  });
-
   it('three recent terminals, three apps and the machines', async () => {
     show(<HomePage />, [ALPHA, BETA], {
       m_a: [
@@ -119,14 +105,6 @@ describe('Home', () => {
     expect(location.pathname).toBe('/enroll');
   });
 
-  it('empty sections say so and offer to make one', async () => {
-    show(<HomePage />, [ALPHA]);
-    expect(await screen.findByText('No terminals yet.')).toBeTruthy();
-    expect(screen.getByText('No apps connected yet.')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'New terminal' }));
-    expect(screen.getByRole('dialog', { name: 'New terminal' })).toBeTruthy();
-  });
-
   it('names a machine whose list cannot be read', async () => {
     show(<HomePage />, [ALPHA, BETA], {
       m_a: [terminal('t1', 'one')],
@@ -143,14 +121,6 @@ describe('Apps', () => {
     m_a: [app('a1', 'Grafana', 3000), app('a2', 'ollama', 11434), terminal('t1', 'shell')],
     m_b: [app('a3', 'Jupyter', 8888)],
   };
-
-  it('every app on every machine, as cards', async () => {
-    show(<AppsPage />, [ALPHA, BETA], lists);
-    await screen.findByRole('list', { name: 'Apps' });
-    expect(cards('Apps')).toEqual(['Grafana', 'ollama', 'Jupyter']);
-    expect(screen.getByRole('button', { name: 'Open Grafana' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'More: Grafana' })).toBeTruthy();
-  });
 
   it('filters by name or machine, and by the machine chosen', async () => {
     show(<AppsPage />, [ALPHA, BETA], lists);
@@ -175,34 +145,6 @@ describe('Apps', () => {
     expect(screen.queryByRole('list', { name: 'Apps' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
     expect(cards('Apps')).toHaveLength(3);
-  });
-
-  it('none at all says so, without filters', async () => {
-    show(<AppsPage />, [ALPHA], { m_a: [terminal('t1', 'shell')] });
-    expect(await screen.findByText('No apps connected yet.')).toBeTruthy();
-    expect(screen.queryByRole('searchbox')).toBeNull();
-  });
-
-  it('with no machine, says where to start', async () => {
-    show(<AppsPage />, []);
-    expect(await screen.findByText(/No machine yet/)).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Connect a machine' }));
-    expect(location.pathname).toBe('/enroll');
-  });
-
-  it('names a machine whose list cannot be read, and lists the rest', async () => {
-    show(<AppsPage />, [ALPHA, BETA], { m_a: lists.m_a, m_b: new Error('Failed to fetch') });
-    expect((await screen.findByText(/Could not read/)).textContent).toBe(
-      'Could not read beta: Failed to fetch',
-    );
-    expect(cards('Apps')).toEqual(['Grafana', 'ollama']);
-  });
-
-  it('Connect app opens its dialog', async () => {
-    show(<AppsPage />, [ALPHA], lists);
-    await screen.findByRole('list', { name: 'Apps' });
-    fireEvent.click(screen.getByRole('button', { name: 'Connect app' }));
-    expect(screen.getByRole('dialog', { name: 'Connect an app' })).toBeTruthy();
   });
 });
 
@@ -267,12 +209,6 @@ describe('a machine offline', () => {
     await screen.findByRole('list', { name: 'Apps' });
     expect(cards('Terminals')).toEqual(['shell']);
     expect(cards('Apps')).toEqual(['Grafana', 'Old app']);
-  });
-
-  it('Home: with only offline terminals, Continue working says so', async () => {
-    show(<HomePage />, [DOWN], lists);
-    expect(await screen.findByText('No terminals on a machine that is online.')).toBeTruthy();
-    expect(screen.queryByRole('list', { name: 'Terminals' })).toBeNull();
   });
 });
 

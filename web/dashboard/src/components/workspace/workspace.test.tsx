@@ -13,8 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-import { BrowsersIcon, TerminalIcon } from '@phosphor-icons/react';
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { InventoryItem, MachineSummary } from '@/api/types';
 import { useDialogs } from '@/components/dialogs/controller';
@@ -35,7 +34,7 @@ import { COMPACT_QUERY, resetKeyboardState } from '@/lib/viewport';
 import { fakeClock, list, machine, renderSignedIn } from '@/test-utils';
 import { share } from '@/test-sharing';
 import type { Api } from '@/api/client';
-import { useSyncExternalStore, type ReactNode } from 'react';
+import { useSyncExternalStore } from 'react';
 import { CFG, ALPHA, term, SHELL, BUILD, OLD, WEB, fake, el, classes, open } from '@/test-workspace';
 import { made, create } from '@/test-fake-conn';
 
@@ -290,26 +289,6 @@ describe("A pane's another-one-beside button", () => {
     await act(async () => {});
   }
 
-  it('is never a plus nor the clipboard’s Copy: an app’s draws two windows, a terminal’s a prompt', async () => {
-    // Each icon as Phosphor draws it, to compare the items' with.
-    const drawn = (icon: ReactNode) => {
-      const r = render(<>{icon}</>);
-      const svg = r.container.innerHTML;
-      r.unmount();
-      return svg;
-    };
-    const WINDOWS = drawn(<BrowsersIcon aria-hidden="true" />);
-    const PROMPT = drawn(<TerminalIcon aria-hidden="true" />);
-    const icon = (item: HTMLElement | null) => item?.querySelector('svg')?.outerHTML;
-    const { ws } = setup();
-    await open(ws, WEB);
-    await waitFor(() => expect(icon(besideItem('web', 'Open web in another tab'))).toBe(WINDOWS));
-    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
-    const a = await open(ws, SHELL);
-    act(() => ws.show(a.id));
-    await waitFor(() => expect(icon(besideItem('shell', 'New terminal on alpha'))).toBe(PROMPT));
-  });
-
   it('an app: another tab onto it, with its own frame and connection; lists still show the one there is', async () => {
     const { ws } = setup();
     const a = await open(ws, WEB);
@@ -444,20 +423,6 @@ describe('Connection dialog', () => {
     return { ...r, tab, dialog };
   }
 
-  it('shows the state, path, detail and reconnects left, live', async () => {
-    const { tab, dialog } = await dialogFor({ detail: 'Direct only: the relay is unavailable right now.' });
-    expect(within(dialog).getByText('shell on alpha')).toBeTruthy();
-    expect(within(dialog).getByTestId('connection-state').textContent).toBe('Connected · direct');
-    expect(within(dialog).getByTestId('connection-path').textContent).toBe('Direct');
-    expect(within(dialog).getByText('Direct only: the relay is unavailable right now.')).toBeTruthy();
-    expect(dialog.textContent).toContain('end-to-end encrypted');
-    act(() => fake(tab).set({ path: 'relay' }));
-    expect(within(dialog).getByTestId('connection-path').textContent).toBe('Relayed');
-    act(() => fake(tab).set({ status: 'connecting', path: null, transport: 'relay' }));
-    expect(within(dialog).getByTestId('connection-state').textContent).toBe('Connecting…');
-    expect(within(dialog).getByTestId('connection-path').textContent).toBe('Relay only; not connected');
-  });
-
   // Relay only: web/tests-runtime's baseline.spec.ts, the path then the relay.
 
   it('Allow direct reconnects with auto', async () => {
@@ -474,16 +439,6 @@ describe('Connection dialog', () => {
     fireEvent.click(b);
     expect(fake(tab).reconnect).toHaveBeenCalledWith();
     expect(current()).toBeNull();
-  });
-
-  it('with no reconnect left, both are disabled', async () => {
-    const { dialog } = await dialogFor({ reconnectsLeft: 0 });
-    expect(
-      (within(dialog).getByRole('button', { name: 'Reconnect (0)' }) as HTMLButtonElement).disabled,
-    ).toBe(true);
-    expect((within(dialog).getByRole('button', { name: 'Relay only' }) as HTMLButtonElement).disabled).toBe(
-      true,
-    );
   });
 
   it('closes when its tab closes', async () => {

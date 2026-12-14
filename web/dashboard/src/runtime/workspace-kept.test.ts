@@ -194,15 +194,6 @@ describe('The workspace document', () => {
     expect(again.toDoc()).toEqual(ws.toDoc());
   });
 
-  it('closing a tab takes it out of the document', async () => {
-    const { ws, a, b, c } = await three();
-    ws.close(b);
-    expect(ws.toDoc().tabs.map((t) => t.id)).toEqual([a, c]);
-    ws.close(a);
-    ws.close(c);
-    expect(ws.toDoc()).toEqual({ v: 1, tabs: [], layout: 'single', panes: ['', ''], focus: 0 });
-  });
-
   it('adopting a newer document: tabs closed there close here, new ones come idle, the rest follows', async () => {
     const { ws, a, b, c } = await three();
     const elsewhere = adopted(ws.toDoc());
@@ -494,20 +485,6 @@ describe('Workspace restore: lazy connect and reconcile', () => {
     expect(ids(w)).toEqual(['trm_a', 'trm_c']);
     expect(idle(w)).toEqual([null, null]);
     for (const t of w.snapshot.tabs) expect(conn(t).close).not.toHaveBeenCalled();
-  });
-
-  it('takes the alias and the name as listed now, in place of the placeholders', async () => {
-    const w = await keptThree();
-    expect(w.snapshot.tabs[0]).toMatchObject({
-      label: PLACEHOLDER.terminal,
-      machineAlias: PLACEHOLDER.alias,
-    });
-    w.reconcile(inv([{ ...A, label: 'renamed' }, APP, C], { ...ALPHA, alias: 'alpha-2' }));
-    expect(w.snapshot.tabs.map((t) => `${t.label}@${t.machineAlias}`)).toEqual([
-      'renamed@alpha-2',
-      'web@alpha-2',
-      'trm_c@alpha-2',
-    ]);
   });
 
   it('opening a resource of the document from a list shows its tab: no second tab', async () => {

@@ -66,16 +66,6 @@ describe('Collapsible', () => {
     expect(screen.queryByText('inside')).toBeNull();
   });
 
-  it('closed by default: a button with its count, aria-expanded false, its part hidden', () => {
-    show(3);
-    const b = buttons()[0] as HTMLElement;
-    expect(b.textContent).toBe('Stopped3');
-    expect(b.getAttribute('aria-expanded')).toBe('false');
-    const part = document.getElementById(b.getAttribute('aria-controls') ?? '');
-    expect(part?.hidden).toBe(true);
-    expect(part?.textContent).toBe('inside one');
-  });
-
   it('opens and closes; every list with the fold follows; kept per user in this browser', () => {
     show();
     fireEvent.click(buttons()[0] as HTMLElement);

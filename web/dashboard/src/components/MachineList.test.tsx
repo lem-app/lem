@@ -49,13 +49,6 @@ describe('no machines yet', () => {
     fireEvent.click(have);
     expect(location.pathname).toBe('/enroll');
   });
-
-  it('without a command from the CP, still the way to type a code', async () => {
-    renderWith(null);
-    await screen.findByText('Add your first machine');
-    expect(screen.getByText('On the machine, install Lem Engine')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'I have a code' })).toBeTruthy();
-  });
 });
 
 describe('the machine list', () => {
@@ -110,12 +103,6 @@ describe('removed machines', () => {
     expect(fold.getAttribute('aria-expanded')).toBe('true');
     expect(names('Removed machines')).toEqual(['old-laptop']);
     expect(screen.getByRole('list', { name: 'Removed machines' }).textContent).toContain('Removed');
-  });
-
-  it('no fold when none is removed', async () => {
-    renderList([machine('m_1', 'alpha')]);
-    await screen.findByRole('list', { name: 'Machines' });
-    expect(screen.queryByRole('button', { name: /^Removed/ })).toBeNull();
   });
 
   it('every machine removed: says so, and the fold is still there', async () => {

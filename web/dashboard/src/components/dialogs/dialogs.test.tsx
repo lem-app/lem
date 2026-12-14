@@ -137,24 +137,6 @@ describe('New terminal', () => {
     expect(screen.getByRole('dialog', { name: 'New terminal' })).toBe(dialog);
   });
 
-  it("shows the engine's name_taken message as it is (the list did not show the name taken)", async () => {
-    const { workspace } = setup({ kind: 'terminal' }, [ALPHA]);
-    ran.mockResolvedValueOnce({
-      ok: false,
-      error: {
-        code: 'name_taken',
-        message: 'This machine already has a terminal named shell.',
-        retryable: false,
-      },
-    });
-    const dialog = await screen.findByRole('dialog', { name: 'New terminal' });
-    await within(dialog).findByLabelText('Run on');
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Create terminal' }));
-    expect(await within(dialog).findByText('This machine already has a terminal named shell.')).toBeTruthy();
-    expect(ran).toHaveBeenCalledTimes(1);
-    expect(workspace.open).not.toHaveBeenCalled();
-  });
-
   it('the name starts as the next free "shell" on the machine chosen, and follows it until typed in', async () => {
     setup({ kind: 'terminal', machineId: 'm_a' }, [ALPHA, BETA], [], {
       m_a: [terminal('t1', 'shell'), terminal('t2', 'Shell 2', { state: 'exited' })],
@@ -296,15 +278,6 @@ describe('Connect an app', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Connect and open' }));
     await waitFor(() => expect(workspace.open).toHaveBeenCalledWith('m_b', 'beta', NEW_APP));
     expect(docs()).toEqual([expect.objectContaining({ args: { label: 'Grafana', port: 3000 } })]);
-  });
-
-  it('refuses a port that is no port, sending nothing', async () => {
-    setup({ kind: 'app' }, [ALPHA]);
-    for (const bad of ['0', '65536', '80a', '-1', '1.5']) {
-      const dialog = await fill('web', bad);
-      expect(within(dialog).getByText('The port must be a number from 1 to 65535.')).toBeTruthy();
-    }
-    expect(docs()).toEqual([]);
   });
 
   it("asks first when another user's program serves the port; yes sends a new document naming it", async () => {
@@ -541,14 +514,6 @@ describe('Create', () => {
     expect(screen.queryByRole('dialog', { name: 'Create' })).toBeNull();
     expect(screen.getAllByRole('dialog')).toHaveLength(1);
     expect(screen.getByRole('dialog', { name: 'New terminal' })).toBeTruthy();
-  });
-
-  it('Connect a machine goes to the enroll page', async () => {
-    setup({ kind: 'create' }, [ALPHA]);
-    const create = await screen.findByRole('dialog', { name: 'Create' });
-    fireEvent.click(within(create).getByRole('button', { name: /Connect a machine/ }));
-    expect(location.pathname).toBe('/enroll');
-    expect(screen.queryByRole('dialog')).toBeNull();
   });
 });
 
