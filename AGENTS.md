@@ -26,6 +26,7 @@ scripts/go-test.sh [-run T ./pkg]   # Go: build, vet, test; with -run or a packa
 scripts/rt-box.sh <spec>...         # browser-runtime specs in sealed boxes
 scripts/preview.sh [-g state]       # screenshots of the bars at 320-1280 px
 scripts/e2e.sh                      # the end-to-end lanes (E2E_LANES picks)
+scripts/queue.sh --wait N           # merge pull request N: into the queue once its gate is green
 scripts/e2e-clean.sh --mine --yes   # when you finish, and before removing a worktree
 ```
 
@@ -58,7 +59,7 @@ one worktree and one scratch folder each.
 ## Pull requests
 
 - Title `area: what changed`. Write the body and labels when opening: a later edit re-runs the gate.
-- A pull request runs the fast tier. `gh pr merge N --merge` puts it in the merge queue, which runs
+- A pull request runs the fast tier. `scripts/queue.sh N` puts it in the merge queue, which runs
   the full tier on the very commit that becomes main; main reuses that result. The `full-ci` label
   runs the full tier on the pull request too, before it is queued.
 - A browser test that passes only on retry fails pull requests and scheduled runs; in the queue
