@@ -442,7 +442,8 @@ check "full-green: a matcher that differs from lem-green's fails the check" not 
 # depend on the event outside this allowlist: the reuse job's own `if`
 # (once, in the reuse job), runtime-e2e's Chromium exclusion on a pull
 # request and in the queue (gate.yml's `runtime (chromium n/4)` runs every
-# Chromium spec there), and RT_ALL_ENGINES, a constant "1" on every event.
+# Chromium spec there), RT_ALL_ENGINES, a constant "1" on every event,
+# and the queue's liveness check.
 event_free() { # the workflows directory
   local d="$1" f bad=0 body
   for f in runtime-e2e.yml go.yml bundle.yml installer.yml macos.yml macos-installer.yml gate.yml; do
@@ -455,6 +456,9 @@ event_free() { # the workflows directory
       [ "$(grep -cxF "    if: github.event_name == 'push'" <<<"$body")" = 1 ] || bad=1
       grep -A1 -x '  reuse:' <<<"$body" | grep -qxF "    if: github.event_name == 'push'" || bad=1
     fi
+    # The queue's liveness check (section 17) stops a replaced run and
+    # changes nothing a run tests: allowed as written, nowhere else.
+    body="${body//"$QUEUE_LIVE"/}"
     grep -vE '^[[:space:]]*#' <<<"$body" |
       grep -E 'github\.(event|ref|base_ref|head_ref)|GITHUB_(EVENT|REF|BASE_REF|HEAD_REF)|E2E_FULL|RT_ALL_ENGINES|inputs\.' |
       grep -vxF "    if: github.event_name == 'push'" |
