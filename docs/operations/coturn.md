@@ -52,10 +52,17 @@ listener on the server's own addresses. The bundle's host firewall
 ([`deploy/host/nftables.nft.template`](../../deploy/host/nftables.nft.template), `output`) drops
 coturn's relayed traffic to the host's own addresses except UDP to the relay port range; a server
 set up without it needs the same rule. `lem-selfcheck status` compares the loaded chain with the one
-the last `provision.sh` installed and the bundle's template. When the loaded rules are not Lem's, the
-self-check stops coturn and warns (the relay's health check goes red) until they are loaded again
-(`sudo systemctl reload-or-restart lem-nftables`); when a new bundle's template differs from what
-is installed, it warns "run provision.sh", and `provision.sh` installs and loads it.
+the last `provision.sh` installed (`/etc/lem/nftables.nft`) and the bundle's template:
+
+- **The loaded chain is neither the installed one nor the template's** (a flushed ruleset, a failed
+  load at boot): `lem-up` refuses to start coturn and stops a running one; the self-check stops
+  coturn and warns (the relay's health check goes red). `sudo systemctl reload-or-restart
+  lem-nftables` loads the installed rules again, and the next self-check starts coturn.
+- **The installed chain is loaded but is not an earlier Lem template's** (an empty chain, a rule the
+  template lacks): the same stop, and a reload loads the same rules again: run `provision.sh`.
+- **A new bundle's template differs from the installed one** (`provision.sh` not yet run): the
+  self-check warns "run provision.sh" and leaves coturn as it is; `lem-up` refuses to start coturn.
+  Run `provision.sh`.
 
 Those rules cover only the host's own addresses. A public address of the host's that is neither on
 its interface nor `external-ip`'s public part (a second IPv4 address routed to it, or an IPv6
