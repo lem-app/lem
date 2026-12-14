@@ -13,16 +13,10 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Touch on the terminal frame (mobile.spec.ts, touch-paste.spec.ts).
-//
-// Touch is driven through CDP's Input.dispatchTouchEvent on Chromium (real
-// touch events, routed into the frame by the browser, multi-touch included);
-// on the other engines through synthetic touch events in the frame: a
-// TouchEvent where the engine has the Touch constructor (Firefox), otherwise
-// (Playwright's WebKit has none) a plain Event of the touch type carrying
-// the touch lists, which is all term.js reads. The synthetic events run
-// term.js's gesture code and xterm's wheel handling on that engine; they say
-// nothing about the engine's own touch dispatch, page zoom or long press.
+// Real touches through CDP on Chromium only. Elsewhere synthetic events: a
+// plain Event carrying the touch lists where there is no Touch constructor
+// (Playwright's WebKit), which is all term.js reads. They prove nothing about
+// the engine's own touch dispatch, page zoom or long press.
 
 import type { CDPSession, Frame, Page } from '@playwright/test';
 
@@ -33,7 +27,7 @@ export interface Pt {
 
 type TouchType = 'start' | 'move' | 'end';
 
-/** Touches in frame coordinates, as real (CDP) or synthetic touch events. */
+// Points are in frame coordinates.
 export class Finger {
   private constructor(
     private readonly page: Page,
@@ -49,7 +43,6 @@ export class Finger {
     return new Finger(page, f, null, { x: box.x, y: box.y });
   }
 
-  /** One touch event with these points (frame coordinates). */
   async fire(type: TouchType, pts: Pt[]): Promise<void> {
     if (this.cdp !== null) {
       await this.cdpTouch(type, pts);
@@ -58,7 +51,7 @@ export class Finger {
     await this.synthetic([{ type, pts }]);
   }
 
-  /** One real touch event (Chromium); timestamp: CDP's, seconds since the epoch. */
+  // CDP's timestamp is in seconds since the epoch.
   private async cdpTouch(type: TouchType, pts: Pt[], timestamp?: number): Promise<void> {
     if (this.cdp === null) throw new Error('no CDP session');
     const touchPoints = type === 'end' ? [] : pts.map((p, i) => ({ x: this.origin.x + p.x, y: this.origin.y + p.y, id: i + 1 }));
@@ -66,11 +59,7 @@ export class Finger {
     await this.cdp.send('Input.dispatchTouchEvent', { type: cdpType, touchPoints, ...(timestamp === undefined ? {} : { timestamp }) });
   }
 
-  /**
-   * Synthetic touch events in the frame, in order, in one go. An event with
-   * `ago` carries the timeStamp performance.now() - ago, as a touch screen's
-   * events carry the time of the input; without, the time it was made.
-   */
+  // `ago` backdates an event's timeStamp, as a touch screen stamps the input's time.
   private async synthetic(events: { type: TouchType; pts: Pt[]; ago?: number }[]): Promise<void> {
     await this.f.evaluate((events) => {
       const w = window as unknown as { __touchTarget?: Element; __last?: { x: number; y: number }[] };
@@ -106,17 +95,9 @@ export class Finger {
     }, events);
   }
 
-  /**
-   * A flick: `steps` moves `stepMs` apart, lifted at the last, each event
-   * carrying the time of its input (its timeStamp), as a touch screen's do.
-   * term.js takes the release velocity from those times, so this is the
-   * same flick however slowly a busy machine delivers it. (Sent one round
-   * trip a step, the steps came hundreds of ms apart on a loaded runner:
-   * the 100 ms before the lift held one of them, and nothing coasted.)
-   * Chromium: real touches with CDP's timestamp, the lift at the moment the
-   * flick starts here; elsewhere one synthetic batch, timed back from its
-   * dispatch. Every time is past when its event is run.
-   */
+  // term.js takes the release velocity from the events' timestamps, so they
+  // are set explicitly: sent one round trip a step, a loaded runner spread
+  // the steps hundreds of ms apart and nothing coasted.
   async flick(from: Pt, to: Pt, { steps = 4, stepMs = 16 } = {}): Promise<void> {
     const at = (i: number): Pt => ({ x: from.x + ((to.x - from.x) * i) / steps, y: from.y + ((to.y - from.y) * i) / steps });
     if (this.cdp !== null) {
@@ -132,14 +113,14 @@ export class Finger {
     await this.synthetic(events);
   }
 
-  /** A still finger held holdMs, then lifted: a long press past term.js's LONG_PRESS. */
+  // The default hold is past term.js's LONG_PRESS.
   async press(at: Pt, holdMs = 700): Promise<void> {
     await this.fire('start', [at]);
     await this.page.waitForTimeout(holdMs);
     await this.fire('end', [at]);
   }
 
-  /** A one-finger drag in steps, held pauseMs before lifting (a flick: flick()). */
+  // The pause before the lift keeps it from coasting like a flick.
   async drag(from: Pt, to: Pt, { steps = 12, stepMs = 16, pauseMs = 250 } = {}): Promise<void> {
     await this.fire('start', [from]);
     for (let i = 1; i <= steps; i++) {
@@ -150,7 +131,6 @@ export class Finger {
     await this.fire('end', [to]);
   }
 
-  /** Two fingers on a horizontal line through c, from spread a to spread b. */
   async pinch(c: Pt, a: number, b: number, steps = 8): Promise<void> {
     const at = (s: number) => [{ x: c.x - s / 2, y: c.y }, { x: c.x + s / 2, y: c.y }];
     await this.fire('start', [{ x: c.x - a / 2, y: c.y }]);
@@ -163,7 +143,7 @@ export class Finger {
   }
 }
 
-/** The grid as the frame lays it out: the screen's box, rows, and the font size (xterm's, by the terminal hook: lib/term-hook.ts). */
+// Reads xterm through the terminal hook (lib/term-hook.ts).
 export async function grid(f: Frame) {
   return f.evaluate(() => {
     const s = document.querySelector('.xterm-screen')?.getBoundingClientRect();
@@ -174,7 +154,7 @@ export async function grid(f: Frame) {
   });
 }
 
-/** The middle of the character `at` into the last row showing `text`, in frame coordinates: its cell, by xterm's buffer and the screen's box (either renderer). */
+// From xterm's buffer and the screen's box, so it works with either renderer.
 export async function cellOf(f: Frame, text: string, at = 0): Promise<Pt> {
   const p = await f.evaluate(
     ({ t, at }) => {
@@ -196,7 +176,6 @@ export async function cellOf(f: Frame, text: string, at = 0): Promise<Pt> {
   return p;
 }
 
-/** A blank cell n cells right of the last prompt's "$ ". */
 export async function blankAfterPrompt(f: Frame, n = 20): Promise<Pt> {
   const a = await cellOf(f, '$ ', 0);
   const b = await cellOf(f, '$ ', 1);

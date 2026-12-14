@@ -88,9 +88,8 @@ describe('the relay allowance lines', () => {
       resets_at: DEC1,
     };
     const OLD = { used: 1_000_000_000, allowance: 20_000_000_000, resets_at: DEC1 };
-    // A tab opened before the deploy holds the old contract, where the
-    // answer was {used, allowance, resets_at}: the new answer is refused by
-    // its strict decoder, so the hook gets an error and shows nothing.
+    // A tab opened before the deploy holds the old contract, whose strict
+    // decoder refuses the new answer.
     const old = structuredClone(SCHEMA) as unknown as {
       channels: { http: { messages: Record<string, { fields: object; optional?: string[] }> } };
     };
@@ -115,8 +114,7 @@ describe('the relay allowance lines', () => {
     await waitFor(() => expect(asked).toBe(true));
     expect(container.innerHTML).toBe('');
     cleanup();
-    // And a shape that got past the decoder anyway (no pool, or a pool
-    // without its numbers): nothing, never "NaN of NaN GB".
+    // A shape that got past the decoder anyway must render nothing, never "NaN of NaN GB".
     expect(relayPools(OLD as unknown as RelayUsageResponse)).toEqual([]);
     expect(relayPools({ own: { allowance: 5 }, resets_at: DEC1 } as unknown as RelayUsageResponse)).toEqual(
       [],

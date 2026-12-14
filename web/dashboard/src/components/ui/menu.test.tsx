@@ -27,7 +27,7 @@ import {
 
 afterEach(() => {
   cleanup();
-  // No press left down for the next test (the store is the module's).
+  // The press store is module-wide: leave no press down for the next test.
   fireEvent.pointerUp(window);
 });
 
@@ -116,7 +116,6 @@ describe('MenuButton', () => {
     fireEvent.keyDown(menu, { key: 'Escape' });
     expect(screen.queryByRole('menu')).toBeNull();
     expect(document.activeElement).toBe(b);
-    // ArrowDown on the button opens it.
     fireEvent.keyDown(b, { key: 'ArrowDown' });
     expect(screen.getByRole('menu')).toBeTruthy();
   });

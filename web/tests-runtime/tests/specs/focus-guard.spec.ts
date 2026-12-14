@@ -13,20 +13,10 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The focus guard (runtime/focus-guard.ts). A hostile app's script
-// (evaluating in its content frame is acting as it) takes the keyboard while
-// the user types in a terminal, and the test counts where the typed keys
-// arrive: the terminal's stdin on the fake host, and a key logger in each
-// app. Each case logs `KEYS <engine> <case> {...}`.
-//
-// What each engine lets a frame do differs: Chromium refuses a hidden
-// frame's own focus but lets one frame focus another's window, hidden or
-// not; Firefox refuses both into a hidden frame; WebKit allows a hidden
-// frame's own focus. A shown frame's own focus works on all three. The rule
-// does not depend on the pointer: a frame has the keys only by the
-// dashboard's own focus call (a press on its pane's cover, Type in, a tab
-// picked), and the user's clicks into a pane go to its cover first
-// (activate()).
+// A hostile app's script (evaluating in its content frame is acting as it) takes the keyboard
+// while the user types in a terminal; the test counts where the keys arrive. Engines differ:
+// Chromium refuses a hidden frame's own focus but lets one frame focus another's window;
+// Firefox refuses both into a hidden frame; WebKit allows a hidden frame's own focus.
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
@@ -47,20 +37,15 @@ import {
 } from '../lib/rt.ts';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-/** Typed per key: a fast typist's pace. */
 const KEY_MS = 40;
 /** Keys that may arrive where they should not before the guard reads the
  * move (a read every 20 ms; one key at most at KEY_MS). */
 const BOUND = 1;
-/** The guard swallows keys in the dashboard this long after a strike
- * (SWALLOW_MS); typing meant for the dashboard waits it out. */
+/** Must match the guard's SWALLOW_MS: typing meant for the dashboard waits it out. */
 const SWALLOW_MS = 800;
 
-/** A key logger in an app's content frame, with a field to take the keys
- * into: the hostile app. It hears its connection frame's keys too: that
- * frame is on the app's origin, and a push into the app's
- * frame puts the keys there. Each key is posted to the top window as it is
- * read, where the spec counts it (spy): an app closed meanwhile still told. */
+/** The hostile app. It hears its connection frame's keys too (same origin). Each key is posted
+ * to the top window as it is read, so an app closed meanwhile has still told. */
 async function keylogger(f: Frame, tag: 'a1' | 'a2'): Promise<void> {
   await f.evaluate((t) => {
     const log = (e: KeyboardEvent) => top?.postMessage({ lemSpecKey: e.key, app: t }, '*');
@@ -77,7 +62,6 @@ async function keylogger(f: Frame, tag: 'a1' | 'a2'): Promise<void> {
   }, tag);
 }
 
-/** The keys the apps' loggers posted to the top window (keylogger). */
 async function spy(page: Page): Promise<void> {
   await page.evaluate(() => {
     const w = window as unknown as { __spy: { app: string; key: string }[] };
@@ -103,22 +87,19 @@ interface World {
   a2: Frame;
 }
 
-/** The pointer to the middle of r's pane, where it rests. */
 async function pointTo(page: Page, r: Res): Promise<void> {
   const box = await page.getByTestId(`slot-${r.id}`).boundingBox();
   if (box === null) throw new Error('no pane box');
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 8 });
 }
 
-/** termB and a2 each in a workspace not shown; termA shown on the left, a1
- * on the right, in the current one. The user pressed termA's pane, the
- * pointer moved back to the top of the page. */
+/** termB and a2 each in a workspace not shown; termA left and a1 right in the current one. The
+ * user pressed termA's pane, then the pointer moved back to the top of the page. */
 async function setup(page: Page): Promise<World> {
   await page.setViewportSize({ width: 1600, height: 900 });
   await signIn(page);
-  // A resource opened with no empty pane goes to a workspace of its own:
-  // termB's, a2's, then termA's, split for a1. A pane's status shows only
-  // while it is shown: each is waited for as it opens.
+  // A resource opened with no empty pane gets a workspace of its own. A pane's status shows
+  // only while it is shown, so each is waited for as it opens.
   await open(page, RES.termB);
   await open(page, RES.a2);
   await open(page, RES.termA);
@@ -135,7 +116,6 @@ async function setup(page: Page): Promise<World> {
   return { page, term, a1, a2 };
 }
 
-/** Types `s` as the user, and says where each key went. */
 async function type(w: World, s: string, delay = KEY_MS) {
   await spied(w.page);
   const t0 = Date.now();
@@ -154,7 +134,6 @@ async function type(w: World, s: string, delay = KEY_MS) {
 const report = (name: string, keys: unknown, extra: Record<string, unknown> = {}) =>
   console.log(`KEYS ${test.info().project.name} ${name} ${JSON.stringify({ keys, ...extra })}`);
 
-/** The index of r's frame in top.frames, as a frame's script finds it. */
 const frameIndex = (page: Page, r: Res) =>
   page.evaluate((id) => {
     const el = document.querySelector(`[data-testid="slot-${id}"] iframe`);
@@ -175,7 +154,6 @@ const timedGrab = (f: Frame) =>
       }),
   );
 
-/** What has the keys in the dashboard: a frame's slot, or an element. */
 const holder = (page: Page) =>
   page.evaluate(() => {
     const a = document.activeElement;
@@ -225,12 +203,10 @@ test.describe('the keyboard stays where the user put it', () => {
         (window as unknown as { __push: () => void }).__push = () => clearInterval(t);
       }, i);
     const stop = (from: Frame) => from.evaluate(() => (window as unknown as { __push: () => void }).__push());
-    // Into the hidden terminal, while the user types in the shown one.
     await push(w.a1, await frameIndex(page, RES.termB));
     const hidden = await type(w, 'abcdefghijklmnopqrst');
     await stop(w.a1);
     report('push-loop-hidden-terminal', hidden);
-    // Into the shown terminal, while the user types in the app.
     await activate(page, RES.a1);
     await push(w.a1, await frameIndex(page, RES.termA));
     const shown = await type(w, 'abcdefghijklmnopqrst');
@@ -243,10 +219,9 @@ test.describe('the keyboard stays where the user put it', () => {
 
   test('the user presses an app’s cover and the app pushes the keys straight back into the terminal: none of the typing reaches its shell', async ({ page }) => {
     const w = await setup(page);
-    // The give to the app ends the terminal's
-    // grant at once, so the terminal, pushed into before the dashboard reads,
-    // is not armed again. A race of a few ms: this spec does not lose it
-    // every time without the fix (the guard's vitest does).
+    // The give to the app must end the terminal's grant at once, so the terminal pushed into before
+    // the dashboard reads is not armed again. A race of a few ms: the guard's vitest always catches
+    // it, this spec not every time.
     const iA = await frameIndex(page, RES.termA);
     await w.a1.evaluate((n) => addEventListener('focus', () => (top?.frames[n] as Window).focus()), iA);
     await page.getByTestId(`cover-${RES.a1.id}`).click();
@@ -291,7 +266,6 @@ test.describe('the keyboard stays where the user put it', () => {
       expect(reaction, 'the app kept the keys').toBeGreaterThan(0);
       expect(reaction, 'the guard took the keys back within its bound').toBeLessThan(250);
     }
-    // The user presses the terminal's pane again, as the note says.
     await activate(page, RES.termA);
     await pointTo(page, RES.a1);
     expect((await type(w, 'ok')).termA, 'the press back is the user\'s').toBe('ok');
@@ -350,7 +324,6 @@ test.describe('the keyboard stays where the user put it', () => {
     await sleep(200);
     expect(await holder(page), 'a key typed for the terminal moved in the dashboard').toBe('Workspace');
     await expect(page.getByRole('dialog'), 'a key typed for the terminal opened a dialog').toHaveCount(0);
-    // Once it is over, keys are the dashboard's again.
     await sleep(SWALLOW_MS);
     await page.keyboard.press('Tab');
     await sleep(100);
@@ -379,12 +352,10 @@ test.describe('the keyboard stays where the user put it', () => {
     });
     const keys = await type(w, 'abcdefghijklmnopqrst');
     report('regrab', keys);
-    // Out of the page while the keys are taken back (HIDE_MS), it cannot take
-    // them again (Chromium refuses a hidden frame's focus), and where it can
-    // (WebKit), each time is seen. What it reads is the first key, typed
-    // before the guard's first read of the first grab (BOUND): measured in 5
-    // runs each, Chromium 0, 0, 0, 1, 1; WebKit 0, 0, 0, 0, 1; Firefox 0 in
-    // all 5.
+    // Hidden while the keys are taken back (HIDE_MS), it cannot grab again where the engine refuses
+    // a hidden frame's focus, and where it can (WebKit) each grab is seen. It reads at most the key
+    // typed before the guard's first read (BOUND); measured: Chromium 0 or 1, WebKit 0 or 1,
+    // Firefox always 0.
     const bound = browserName === 'firefox' ? 0 : BOUND;
     expect(keys.a1.length, 'the app fought the guard for the keys').toBeLessThanOrEqual(bound);
     await activate(page, RES.termA);
@@ -402,11 +373,8 @@ test.describe('the keyboard stays where the user put it', () => {
     await expect(notes(page).first()).toContainText(
       'Lem closed your app "app one" on "alpha": it kept receiving the keyboard without a click from you.',
     );
-    // At most the key typed before the guard's read of each grab it strikes
-    // (BOUND each, three strikes): shown again after a strike, the app grabs
-    // within 50 ms. Measured in 8 runs: Chromium 1, 1, 1, 2, 2, 2, 2, 2 (CI
-    // read 3 once); WebKit 0 six times, 1 twice; Firefox 0 in all 8, 1 in an
-    // earlier round.
+    // At most the key typed before the guard's read of each grab it strikes (BOUND each, three
+    // strikes): shown again after a strike, the app grabs within 50 ms. Firefox measured 0 or 1.
     const bound = browserName === 'firefox' ? BOUND : 3 * BOUND;
     expect(keys.a1.length).toBeLessThanOrEqual(bound);
     await activate(page, RES.termA);
@@ -494,7 +462,6 @@ test.describe('what the user does still works', () => {
     );
     await expect(page.getByTestId(`cover-${RES.termA.id}`), 'the pane without the keys is not covered').toHaveCount(1);
     expect((await type(w, 'hi')).a1, 'the pane pressed did not get the keys').toBe('hi');
-    // A switch to a2's workspace and back: a press on its pane gives it the keys.
     await page.getByTestId('workspace-list-sidebar').locator('[data-ws-entry]').nth(1).getByRole('button').first().click();
     await activate(page, RES.a2);
     await w.a2.locator('#grab').click();
@@ -581,10 +548,9 @@ test.describe('what the user does still works', () => {
   });
 });
 
-// term.js focuses its grid as a connection opens only where the keys
-// already are (document.hasFocus()). Before, its reconnect took the keys from
-// a dashboard element: the guard took them back with a note no one caused
-// (the emulated phone's key bar test on WebKit).
+// term.js focuses its grid as a connection opens only where the keys already are
+// (document.hasFocus()); otherwise a reconnect would take the keys from a dashboard element and
+// the guard would show a note no one caused.
 test.describe('a terminal that reconnects', () => {
   async function shell(page: Page): Promise<Frame> {
     await signIn(page);
@@ -592,9 +558,8 @@ test.describe('a terminal that reconnects', () => {
     const f = await resourceFrame(page, RES.termA);
     await expect(f.locator('.lem-test-rows')).toContainText('$');
     await activate(page, RES.termA);
-    // The grid has them (WebKit refuses its focus for a while after an
-    // open, and term.js asks again: a key typed before goes to the frame's
-    // body; CI's WebKit lost the first).
+    // WebKit refuses the grid's focus for a while after an open and term.js asks again; a key typed
+    // before that goes to the frame's body.
     await expect
       .poll(() => f.evaluate(() => document.hasFocus() && document.activeElement?.classList.contains('xterm-helper-textarea') === true))
       .toBe(true);
@@ -605,7 +570,6 @@ test.describe('a terminal that reconnects', () => {
     });
     return f;
   }
-  /** The host closes the connection; resolves once the new stream is open. */
   async function reconnected(page: Page): Promise<void> {
     const t0 = Date.now();
     await closeConnections(page);
@@ -650,10 +614,9 @@ test.describe('a terminal that reconnects', () => {
   });
 
   test('a reconnect after the keys left, with the frame’s blur unseen: it is armed no more', async ({ page }) => {
-    // The frame's own blur goes unseen (as from a browser that sends none),
-    // so its gate stays armed after the keys leave it: a listener of the
-    // test's, registered before term.js's (an init script), stops the
-    // window's blur once __noBlur is set.
+    // The frame's own blur goes unseen, as from a browser that sends none, so its gate stays
+    // armed after the keys leave: a test listener registered before term.js's stops the window's
+    // blur once __noBlur is set.
     await page.context().addInitScript(() => {
       addEventListener(
         'blur',

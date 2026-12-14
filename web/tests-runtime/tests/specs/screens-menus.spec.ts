@@ -13,13 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The Workspaces view's menus open, for design review. Not a
-// test. Skipped unless RT_SCREENS=1:
-//
-//   scripts/preview.sh screens-menus
-//
-// Images: menus-<width>-<menu>.png under results/screens/preview/
-// (scripts/preview.sh copies them out).
+// Not a test: screenshots for review, run by scripts/preview.sh screens-menus.
 
 import type { Locator, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
@@ -39,7 +33,6 @@ async function split(page: Page, r: Res, how: 'Split right' | 'Split down', then
   await open(page, then);
 }
 
-/** Opens the menu of `trigger`, takes the picture, closes it. */
 async function shot(page: Page, trigger: Locator, name: string) {
   await trigger.click();
   await expect(page.getByRole('menu')).toBeVisible();
@@ -68,7 +61,7 @@ test('the menus, open', async ({ page }) => {
   await shot(page, shown, '390-more-pane');
   await shot(page, page.getByRole('button', { name: /^Workspace: / }), '390-workspace');
   await shot(page, page.getByRole('button', { name: 'Navigation' }), '390-navigation');
-  // A bottom-row pane, chosen with its chip (after the menus' settle).
+  // Wait out the menus' settle: a chip takes no tap before it.
   await page.waitForTimeout(400);
   await page.getByTestId('pane-chip').filter({ hasText: RES.a2.label }).click();
   await shot(page, head(page, RES.a2).getByRole('button', { name: /^More:/ }), '390-more-bottom-row-pane');

@@ -13,11 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The model's edits for the tiling controls: each
-// does what it says, refuses what the caps refuse, and leaves a document the
-// control plane takes; random sequences of them never reach the refused-write
-// banner.
-
 import { describe, expect, it } from 'vitest';
 import {
   L,
@@ -52,7 +47,6 @@ import {
   type Edit,
 } from './ops';
 
-/** layoutOf, normalised: what an edit starts from. */
 const normal = (...a: Parameters<typeof layoutOf>): Layout => normalise(layoutOf(...a)).layout;
 const ok = (e: Edit): Layout => {
   if (!e.ok) throw new Error(`refused: ${e.why}`);
@@ -100,7 +94,7 @@ describe('panes: open, duplicate, split, close, move, swap, resize', () => {
     l.panes = [tpane(1), apane(2, 7, 1, { share_id: shareId(1) })];
     const again = openPane(l, { ...tpane(1), id: pid(9) }, wid(0), wid(9));
     expect(again).toMatchObject({ ok: true, pane: pid(1), workspace: wid(0) });
-    // The same shared app through another share: its pane, not a second.
+    // The same shared app through another share reuses its pane.
     const other = openPane(l, apane(9, 7, 1, { share_id: shareId(2) }), wid(0), wid(9));
     expect(other).toMatchObject({ ok: true, pane: pid(2), workspace: wid(1) });
   });

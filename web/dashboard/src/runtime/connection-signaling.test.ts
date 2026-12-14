@@ -13,10 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The dashboard's half of a connection while signaling is lost: the frame
-// kept, reconnects within the cap, and refusals. The harness:
-// test-connection.ts.
-
 import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProblemError } from '@/api/client';
@@ -56,11 +52,9 @@ describe('ResourceConnection: signaling lost', () => {
     expect(closesPosted(s), 'the frame keeps its connection').toEqual([]);
     expect(s.conn.snapshot).toMatchObject({ status: 'open', path: 'direct', reconnectsLeft: 3 });
     expect(s.conn.snapshot.detail).toMatch(/Signaling lost/);
-    // The machine is back first: signaling is still down, so no permit.
     s.machine.online = true;
     await vi.advanceTimersByTimeAsync(30_000);
     expect(s.creates.length, 'no reconnect while signaling is down').toBe(1);
-    // Signaling is back but the machine is not yet (its engine reconnects).
     s.machine.online = false;
     s.signalingOpened();
     await vi.advanceTimersByTimeAsync(OPEN_JITTER_MS);
@@ -72,7 +66,6 @@ describe('ResourceConnection: signaling lost', () => {
     expect(closesPosted(s)).toEqual([{ v: 1, t: 'close', cid: base.cid, reason: 'user' }]);
     expect(s.sent.filter((m) => m.type === 'connection.open')).toHaveLength(2);
     expect(s.conn.snapshot.reconnectsLeft).toBe(2);
-    // Once only: later opens and checks spend nothing.
     const checks = s.listed();
     s.signalingOpened();
     await vi.advanceTimersByTimeAsync(LOST_MAX_MS);

@@ -13,13 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// node --test internal/control/web/test/view.test.mjs
-//
-// term.js's view mode, its pure parts: the mode a
-// connection's offer asks for, the one tag a view sends, the sizes the
-// engine gives (the SYN reply's, tag 7 against the shared vectors), and the
-// font a view is drawn in. The browser behaviour is web/tests-runtime/tests/specs/view.spec.ts.
-
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
@@ -87,7 +80,6 @@ test('fitFont: the largest half pixel that fits, or null when the floor does not
     assert.equal(fitFont(() => false, VIEW_FONT_MIN, 14), null);
     assert.equal(fitFont(() => true, VIEW_FONT_MIN, 14), 14);
     assert.equal(fitFont(() => true, 14, 14), 14);
-    // Never above hi, never below lo, always a half pixel.
     const asked = [];
     assert.equal(fitFont((s) => { asked.push(s); return s <= 9.5; }, 4, 28), 9.5);
     assert.ok(asked.every((s) => s >= 4 && s <= 28 && Number.isInteger(s * 2)));
@@ -103,9 +95,7 @@ test('view_size: the frame\'s cid and a size in 2..1000, numbers only, valid on 
         assert.equal(viewSizeMessage(cid, bad), null, JSON.stringify(bad));
     }
     assert.equal(viewSizeMessage(undefined, { cols: 80, rows: 24 }), null);
-    // Whatever else the size carries stays behind.
     assert.deepEqual(Object.keys(viewSizeMessage(cid, { cols: 80, rows: 24, note: '<b>x</b>' })), ['v', 't', 'cid', 'cols', 'rows']);
-    // Every tag 7 the frame accepts makes a valid view_size.
     for (const c of vectors.cases.filter((x) => x.ok)) {
         assert.equal(validateFrameMessage(viewSizeMessage(cid, sizeMessage(bytes(c.hex)))), 'view_size', c.id);
     }
@@ -120,8 +110,7 @@ test('stream_end: refused before the SYN reply, ended after; an enum, never the 
     assert.equal(streamEndMessage(null, true), null);
 });
 
-// A SizeHold on a clock the test moves: what it delivered, in order (a
-// tag 7 delivered counts as passed on, as the frame's streamData does).
+// A delivered tag 7 calls sized(), as the frame's streamData does.
 function heldClock({ max = VIEW_SIZE_HELD_MAX, stop = () => false } = {}) {
     const c = { t: 0, timers: [], out: [] };
     const h = new SizeHold((f) => {
@@ -152,7 +141,7 @@ function heldClock({ max = VIEW_SIZE_HELD_MAX, stop = () => false } = {}) {
 
 test('SizeHold: a tag 7 within the gap of the last holds the frames after it until the gap is up, in order', () => {
     const c = heldClock();
-    c.take(1, true); // the first: passed on
+    c.take(1, true);
     c.take(2);
     c.advance(10);
     c.take(3, true); // 10 ms after the last: held
@@ -163,7 +152,6 @@ test('SizeHold: a tag 7 within the gap of the last holds the frames after it unt
     assert.deepEqual(c.out, [1, 2], 'released before the gap was up');
     c.advance(1);
     assert.deepEqual(c.out, [1, 2, 3, 4, 5]);
-    // A tag 7 past the gap goes straight on.
     c.advance(VIEW_SIZE_GAP);
     c.take(6, true);
     c.take(7);
@@ -174,15 +162,13 @@ test('SizeHold: past VIEW_SIZE_HELD_MAX held frames they all go on at once, in o
     assert.ok(VIEW_SIZE_HELD_MAX >= 16 && VIEW_SIZE_HELD_MAX <= 4096);
     const c = heldClock();
     c.take(0, true);
-    c.take(1, true); // held: the hold starts
+    c.take(1, true);
     for (let i = 2; i <= VIEW_SIZE_HELD_MAX; i++) c.take(i);
     assert.equal(c.out.length, 1, 'the frames up to the cap wait');
     assert.equal(c.h.held.length, VIEW_SIZE_HELD_MAX);
-    c.take(VIEW_SIZE_HELD_MAX + 1); // one more: everything goes, at once, with no time passing
+    c.take(VIEW_SIZE_HELD_MAX + 1); // past the cap: everything goes with no time passing
     assert.deepEqual(c.out, Array.from({ length: VIEW_SIZE_HELD_MAX + 2 }, (_, i) => i), 'the cap released them, in order');
     assert.equal(c.h.held, null);
-    // A flood of output and tag 7s, all at one instant: never more than
-    // the cap held, nothing lost or reordered.
     let n = VIEW_SIZE_HELD_MAX + 2;
     for (let i = 0; i < 20 * VIEW_SIZE_HELD_MAX; i++, n++) {
         c.take(n, i % 7 === 0);

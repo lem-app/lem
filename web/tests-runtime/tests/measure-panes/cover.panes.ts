@@ -13,19 +13,11 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The drag cover. A drag starts on a pane's header
-// (D's, touch-action: none), crosses two other panes' frames and is
-// released over the last; each frame counts every pointer, mouse and touch
-// event it gets. Variants of what D does on the drag's first move: `full`
-// is the whole cover rule (pointer capture on the header, a transparent cover over the
-// container, every slot pointer-events: none, restored 300 ms after the
-// release); `capture`, `cover` and `pe` are each part alone; `none` is a
-// header with no handling, the control. Then a click at the release point
-// at once (inside the settle) and one 400 ms later.
-//
-// Input: the mouse on every engine; touch and pen on Chromium only, as CDP
-// Input events (real input to the browser, not synthetic DOM events).
-// Playwright cannot drag a touch on Firefox or WebKit.
+// Variants: `full` is the whole cover rule (pointer capture, a transparent
+// cover, every slot pointer-events: none until 300 ms after the release);
+// `capture`, `cover` and `pe` are each part alone; `none` is the control.
+// Touch and pen are CDP input on Chromium only: Playwright cannot drag a
+// touch on Firefox or WebKit.
 
 import { test, type BrowserContext, type CDPSession, type Page } from '@playwright/test';
 import { at, dUrl, startFixture, type CoverVariant, type DConfig } from './fixture.ts';
@@ -75,7 +67,6 @@ async function reset(page: Page): Promise<void> {
   for (const n of NAMES) await fxDid(page, n, 'resetcounts', t);
 }
 
-// The path: header of p0, then the centres of p1 and p2, in small steps.
 const start = at(0, 'head');
 const path = (steps: number) => {
   const pts: { x: number; y: number }[] = [];
@@ -141,9 +132,8 @@ async function one(context: BrowserContext, variant: CoverVariant, input: Input)
   await reset(page);
   const t = await fxNow(page);
   await drag(page, input, cdp, xm);
-  // At once: a click (or tap) at the release point, inside the 300 ms
-  // settle. Its events are told from the drag's by type: the drag pressed
-  // on D's header, so a down or click in a frame is this click's.
+  // Inside the 300 ms settle. The drag pressed on D's header, so a down or
+  // click in a frame is this click's.
   await tapOrClick(page, input, cdp, xm);
   await sleep(50);
   const during = await counts(page);
@@ -162,8 +152,7 @@ async function one(context: BrowserContext, variant: CoverVariant, input: Input)
     variant,
     input,
     dragThenClickInFrames: during,
-    // When D saw the second press (the click), after the drag's end; null
-    // if the press went to a frame, not D.
+    // null if the click's press went to a frame, not D.
     clickAfterReleaseMs: endAt && second ? second.t - endAt.t : null,
     dPresses: downs.map((l) => l['target']),
     dragEnd: endAt ? endAt['why'] : null,

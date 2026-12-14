@@ -13,8 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/** Test helpers: the signed-in providers around a component, with fakes. */
-
 import { Toasts } from '@/components/Toasts';
 import { PresenceContext, type PresenceStore } from '@/lib/presence-store';
 import { ToastContext, type ToastStore } from '@/lib/toasts';
@@ -35,12 +33,10 @@ import type { BesideAction } from '@/components/workspace/Panes';
 import type { Tab } from '@/runtime/workspace';
 
 /**
- * Fake timers that waitFor and findBy step as well. Testing Library
+ * Testing Library
  * advances a fake clock only when it sees Jest's (a global `jest` and a
- * faked setTimeout); otherwise it polls on the faked setInterval, which
- * never fires, and its own timeout never comes. Lending it a `jest` that
- * steps vitest's clock makes a wait cost no real time and still fail at its
- * timeout. Undo with vi.useRealTimers() and vi.unstubAllGlobals().
+ * faked setTimeout); otherwise waitFor polls on the faked setInterval, which
+ * never fires. Undo with vi.useRealTimers() and vi.unstubAllGlobals().
  */
 export function fakeClock(
   toFake: NonNullable<Parameters<typeof vi.useFakeTimers>[0]>['toFake'] = [
@@ -62,7 +58,6 @@ export function list(machineId: string, resources: InventoryItem[]): ResourceLis
   return { machine_id: machineId, state_id: 's_1', seq: 1, resources, unknown: [] };
 }
 
-/** A workspace that records what is opened. */
 export function fakeWorkspace() {
   return {
     subscribe: () => () => {},
@@ -75,10 +70,6 @@ export function fakeWorkspace() {
   };
 }
 
-/**
- * Renders `ui` signed in: Lem (api, workspace, the rest faked), the shared
- * inventory read from `api`, and the dialog controller.
- */
 export function renderSignedIn(
   ui: ReactNode,
   {
@@ -153,16 +144,13 @@ export function app(id: string, label: string, port: number, over: Partial<AppIt
   };
 }
 
-/** Opens `request` once mounted (in renderSignedIn's dialog controller). */
 export function OpenDialog({ request }: { request: DialogRequest }) {
   const { open } = useDialogs();
   useEffect(() => open(request), [open, request]);
   return null;
 }
 
-/** The Workspaces view's pane header for `tab`, wide, with the actions the
- * tiling gives a pane of a split (Tiling.tsx), as it gives them: `beside`
- * is the another-one-beside it would give (none for a guest's pane). */
+/** `beside` is what the tiling would give the pane (none for a guest's). */
 export function TestPaneHeader({ tab, beside = null }: { tab: Tab; beside?: BesideAction | null }) {
   const a: PaneActions = {
     canSplit: () => true,

@@ -152,7 +152,6 @@ describe('the invitation link', () => {
     // A fragment that is no token is dropped too, and nothing is kept.
     captureInvitation({ pathname: '/i', hash: '#<script>', search: '' }, { replaceState }, storage);
     expect(invitationToken(storage)).toBeNull();
-    // Elsewhere nothing is touched.
     replaceState.mockClear();
     captureInvitation({ pathname: '/settings', hash: `#${TOKEN}`, search: '' }, { replaceState }, storage);
     expect(replaceState).not.toHaveBeenCalled();

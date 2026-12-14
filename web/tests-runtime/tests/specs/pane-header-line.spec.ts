@@ -13,12 +13,8 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The line under a pane's header (a share's line: Shared, Continue
-// sharing) is not part of the header's drag handle: a
-// pointer press on one of its buttons is that button's click, starts no
-// drag and gives the pane's frame no keys. The fake CP has no sharing: GET
-// /v1/me is told it is on, and the owner's shares are answered here. And
-// the header itself is one row on a phone ("a bar is one row on a phone").
+// The fake CP has no sharing: GET /v1/me is told it is on, and the owner's
+// shares are answered here.
 
 import type { Page, Route } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
@@ -28,7 +24,7 @@ const json = (route: Route, status: number, body: unknown) =>
   route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 
 const day = 24 * 60 * 60_000;
-/** u1's share of app one with Bob, active, held: the program on its port changed. */
+/** Held because the program on its port changed. */
 const HELD = {
   id: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9H0',
   machine_id: RES.a1.machine,
@@ -50,7 +46,7 @@ const HELD = {
   grantee_provider: 'GitHub',
 };
 
-/** Sharing on (apps too), u1's shares, and no one connected. Returns the repins asked for. */
+/** Returns the repins asked for. */
 async function owner(page: Page): Promise<string[]> {
   const repins: string[] = [];
   let held = true;

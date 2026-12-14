@@ -25,7 +25,6 @@ function held(token: string | null = TOKEN): TokenStore {
   return s;
 }
 
-/** A client holding a token. */
 const createClient = (f: Fetch, store: TokenStore = held()) => makeClient(f, store);
 
 type Seen = { url: string; init: RequestInit }[];

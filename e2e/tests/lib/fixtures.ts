@@ -13,11 +13,8 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The `test` every spec imports. A test listed in e2e/known-failing.txt is
-// marked expected-to-fail, so Playwright fails the run if it passes; the
-// ratchet reporter adds the message and the checks Playwright cannot make
-// (see ratchet-reporter.ts). Every page's errors go to the test's output,
-// and every context has the terminal hook (term-hook.ts).
+// A test listed in e2e/known-failing.txt is marked expected-to-fail, so the
+// run fails once it starts passing.
 
 import { test as base, expect } from '@playwright/test';
 import { loadKnownFailing, testKey } from './ratchet.ts';
@@ -37,8 +34,7 @@ export const test = base.extend<{ ratchet: void }>({
     },
     { auto: true },
   ],
-  // The terminal hook (term-hook.ts) in every context: the specs read a
-  // terminal's screen the same way under either of xterm's renderers.
+  // Lets specs read a terminal's screen the same way under either xterm renderer.
   context: async ({ context }, use) => {
     await hookContext(context);
     await use(context);

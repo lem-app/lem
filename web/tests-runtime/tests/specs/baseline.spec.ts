@@ -13,13 +13,9 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The alpha flow on every engine: sign in, machines, a terminal and an app
-// in their own frames, direct and relay-only, sign out.
-
 import { expect, test } from '../lib/fixtures.ts';
 import { signOut, D, RES, activateFrame, contentFrame, cpState, hostLog, open, originOf, relayOnly, resourceFrame, signIn, tab } from '../lib/rt.ts';
 
-// Every frame's console, for diagnosing an engine.
 test.beforeEach(({ page }) => {
   page.on('pageerror', (e) => console.log(`[pageerror] ${e.message}`));
   page.on('console', (m) => {
@@ -63,7 +59,7 @@ test('an app: documents, cookies in the jar, WebSocket with subprotocol', async 
   });
   expect(who.app).toBe(RES.a1.id);
   expect(who.cookie).toContain(`sid=${RES.a1.id}-session`);
-  // HttpOnly stays out of document.cookie; the other is mirrored.
+  // The HttpOnly session cookie must stay out of document.cookie.
   expect(await f.evaluate(() => document.cookie)).toBe('pref=visible');
   const echo = await f.evaluate(
     () =>

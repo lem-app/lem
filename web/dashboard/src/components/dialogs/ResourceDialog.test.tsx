@@ -33,7 +33,6 @@ const docs = (): OperationDoc[] => ran.mock.calls.map((c) => c[3]);
 const SHELL = terminal('t_1', 'shell');
 const ALPHA = machine('m_1', 'alpha');
 
-/** The resource dialog for `ref` on alpha (as `on()` has it at each read), whose list is `items` until an operation ran, then `after`. */
 function setup(
   ref: DialogRequest & { kind: 'resource' },
   items: InventoryItem[],

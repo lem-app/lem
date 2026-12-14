@@ -13,13 +13,9 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Lem's tab shell: the dashboard build's
-// dist/__lem/tab, served on t<core> hosts by the fake CP's own-tab module
+// Lem's tab shell, served on t<core> hosts by the fake CP's own-tab module
 // (fakecp/tabs.mjs) with the tab API, while the global hooks "own-tab" and
-// "lem-shell" are on. The dashboard's /tab/<label> is its own page
-// (TabOpenPage): with no Workspace intent it asks, and its Open is armed.
-//
-// Add to Home Screen: the t host's own icon and name.
+// "lem-shell" are on.
 
 import { expect, test } from '@playwright/test';
 import { RES, setGlobalHooks, signIn } from '../lib/rt.ts';

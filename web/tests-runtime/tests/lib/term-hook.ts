@@ -13,30 +13,12 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The terminal frame as the specs read it, whatever xterm draws with.
-// xterm's DOM renderer kept the screen's text in `.xterm-rows`; its WebGL
-// renderer (term.js uses it where the browser can) draws into a canvas and
-// keeps no text in the DOM. So every terminal frame gets, from an init
-// script the test adds (never from the page), a mirror of the screen's rows
-// as text, `.lem-test-rows` (one div a row, off screen, updated as xterm
-// parses and draws), and the specs read that instead of `.xterm-rows`.
-//
-// The same script counts what term.js hands xterm and xterm has parsed
-// (window.__lemT: pending, the most pending at once, written, parsed),
-// for the backpressure specs, and can hold xterm's parse callbacks back
-// (stall), standing for a viewer whose frame has stopped granting credit.
-// The renderer (RT_TERM_RENDERER, or renderer):
-//   - 'auto' (the default): the page as it is; term.js chooses. In these
-//     containers the GL is software (Chromium's SwiftShader, WebKit's
-//     software GL; Firefox has none), so it chooses the DOM, as it would
-//     for a user with no GPU.
-//   - 'dom': WebGL unavailable in the frame (getContext answers null).
-//   - 'webgl': the software GL passed off as a GPU (the performance-caveat
-//     option dropped, the renderer's name replaced), so term.js draws with
-//     WebGL here and its loss, release and slow paths can be tested.
-// Only this script, which Playwright adds and no page can, does any of it:
-// term.js itself takes no renderer from anything it is given.
-//
+// xterm's WebGL renderer keeps no text in the DOM, so this init script (added
+// by Playwright, never by a page) mirrors the screen's rows as text in
+// `.lem-test-rows`, counts what xterm was handed and has parsed (__lemT), and
+// can hold parse callbacks back to stand for a viewer that grants no credit.
+// Renderer 'auto' lets term.js choose (the DOM here, as the containers' GL is
+// software); 'dom' hides WebGL; 'webgl' passes the software GL off as a GPU.
 // web/tests-runtime/tests/lib/term-hook.ts and e2e/tests/lib/term-hook.ts are
 // the same file.
 
@@ -48,7 +30,7 @@ const asked = process.env.RT_TERM_RENDERER || process.env.E2E_TERM_RENDERER || '
 if (asked !== 'auto' && asked !== 'dom' && asked !== 'webgl') throw new Error(`RT_TERM_RENDERER: auto, dom or webgl, not ${asked}`);
 export const RENDERER: Renderer = asked;
 
-/** The init script (a string: it runs in every frame of the context, and acts only in a terminal frame). */
+/** Runs in every frame of the context and acts only in a terminal frame. */
 export function termHook(renderer: Renderer = RENDERER): string {
   return `(() => {
   if (location.pathname !== '/__bb/term') return;
@@ -137,7 +119,6 @@ export function termHook(renderer: Renderer = RENDERER): string {
 })();`;
 }
 
-/** Adds the hook to a context, before any of its pages load. */
 export async function hookContext(context: BrowserContext, renderer: Renderer = RENDERER): Promise<void> {
   await context.addInitScript({ content: termHook(renderer) });
 }
@@ -153,22 +134,18 @@ export interface TermStats {
   rows: number;
 }
 
-/** The hook's counts, and which renderer draws (term.js's word for it). */
 export function termStats(f: Frame): Promise<TermStats> {
   return f.evaluate(() => {
     const T = (window as unknown as { __lemT?: { term: { cols: number; rows: number } | null; pending: number; maxPending: number; written: number; parsed: number; held: unknown[] } }).__lemT;
     if (T === undefined) throw new Error('no terminal hook in this frame');
-    // The hook wrapped the Terminal term.js made, or every read is empty.
     if (T.term === null) throw new Error('the hook wrapped no Terminal: term.js made one some other way');
-    // term.js says which renderer draws (#terminal's data-renderer); before
-    // xterm 6 there was only the DOM's.
     const said = (document.getElementById('terminal') as HTMLElement | null)?.dataset['renderer'];
     const renderer = said === 'webgl' ? 'webgl' : said === 'dom' || document.querySelector('.xterm-rows') ? 'dom' : 'none';
     return { pending: T.pending, maxPending: T.maxPending, written: T.written, parsed: T.parsed, held: T.held.length, renderer, cols: T.term?.cols ?? 0, rows: T.term?.rows ?? 0 } as const;
   });
 }
 
-/** Holds (true) or releases (false) xterm's parse callbacks in the frame: while held, term.js grants no credit back. */
+/** While xterm's parse callbacks are held, term.js grants no credit back. */
 export function stall(f: Frame, on: boolean): Promise<void> {
   return f.evaluate((v) => {
     const T = (window as unknown as { __lemT: { stall: boolean; held: (() => void)[] } }).__lemT;
@@ -177,15 +154,12 @@ export function stall(f: Frame, on: boolean): Promise<void> {
   }, on);
 }
 
-/** Whether xterm has a selection (either renderer draws it; neither keeps it in a DOM a spec can rely on). */
+/** Neither renderer keeps the selection in a DOM a spec can rely on. */
 export function selected(f: Frame): Promise<boolean> {
   return f.evaluate(() => (window as unknown as { __lemT: { term: { hasSelection(): boolean } | null } }).__lemT.term?.hasSelection() === true);
 }
 
-/**
- * Moves the mouse onto `text` on the screen (textPoint), then clicks it `clicks` times (0: only moves there),
- * with `mod` held if given (a link opens on Ctrl+click: 'Control').
- */
+/** `clicks` 0 only moves the mouse there; a link opens on Ctrl+click. */
 export async function clickText(
   f: Frame,
   text: string,
@@ -203,7 +177,6 @@ export async function clickText(
   }
 }
 
-/** Where `text` is on the screen (its first or last showing, by the buffer), in the page's coordinates: the middle of its cells. */
 export async function textPoint(f: Frame, text: string, which: 'first' | 'last' = 'first'): Promise<{ x: number; y: number }> {
   const at = await f.evaluate(
     ([t, w]) => {

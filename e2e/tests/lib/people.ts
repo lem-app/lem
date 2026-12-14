@@ -13,16 +13,8 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Three people signed in at once, each in a browser context of their own
-// (their own cookie jar, as three people's browsers are): the owner (alice,
-// who owns the machines), the grantee (bob) and a stranger (dave). A spec
-// about sharing imports `test` from here:
-//
-//   import { test, expect } from '../lib/people.ts';
-//   test('...', async ({ people: { owner, grantee, stranger } }) => { ... });
-//
-// Each is a Page signed in to Home with an empty workspace; `people.ids`
-// are their user IDs (what the sharing API's grantee_id and presence name).
+// Three people signed in at once, each in their own browser context so their
+// cookie jars stay apart. The owner (alice) owns the machines.
 
 import type { BrowserContext, Page } from '@playwright/test';
 import { test as base, expect } from './fixtures.ts';
@@ -39,7 +31,6 @@ export interface People {
 export const test = base.extend<{ people: People }>({
   people: async ({ browser }, use) => {
     const contexts: BrowserContext[] = [];
-    // Signs who in on a page of a context of their own.
     const person = async (who: Person): Promise<{ page: Page; id: string }> => {
       const context = await browser.newContext();
       contexts.push(context);

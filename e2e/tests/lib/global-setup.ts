@@ -13,8 +13,8 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Waits until the control plane serves the dashboard over TLS and both
-// machines' lem enroll show their codes (all three).
+// Waits until the dashboard answers over TLS and all three machines' lem
+// enroll show a code.
 
 import { existsSync, readFileSync } from 'node:fs';
 

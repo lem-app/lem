@@ -13,18 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The cost of live panes, against the real dashboard and
-// terminal frames, with the fake host as the engine:
-//  - memory of every browser process, and which documents share one, with
-//    1, 4, 8, 16 and 20 live terminal panes (up to 8 shown, the rest live
-//    and hidden, as away panes are), and 3 app panes on top;
-//  - keystroke-to-echo in the focused terminal with 1, 4, 6 and 8 shown
-//    and 0 to 7 others streaming a build log (200 lines a second each),
-//    and CPU meanwhile;
-//  - a shown terminal frame's process killed (SIGKILL, as the system's
-//    out-of-memory killer does): which panes die with it, what D shows,
-//    and how many connections each pane makes to recover.
-
 import { existsSync, writeFileSync } from 'node:fs';
 import { test, type Frame, type Page } from '@playwright/test';
 import { cpState, RES, signIn, type Res } from '../lib/rt.ts';
@@ -38,7 +26,7 @@ const stats = (xs: number[]) => ({ n: xs.length, p50: percentile(xs, 50), p95: p
 
 test('live terminal panes, memory, echo, a frame process killed', async ({ page }) => {
   await page.setViewportSize({ width: 1920, height: 1080 });
-  // The terminal hook (live.ts echo reads through it), before any frame loads.
+  // Before any frame loads: echo reads through the hook.
   await hookContext(page.context());
   record('host', hostInfo());
   // Before sign-in, so the dashboard's first inventory read has them.
@@ -47,7 +35,6 @@ test('live terminal panes, memory, echo, a frame process killed', async ({ page 
   const first = terms[0];
   if (first === undefined) throw new Error('no terminals');
 
-  // Memory as panes are opened.
   const memory: Record<string, unknown>[] = [];
   let opened = 0;
   for (const target of [1, 4, 8, 16, 20]) {
@@ -61,7 +48,6 @@ test('live terminal panes, memory, echo, a frame process killed', async ({ page 
   const dPid = await pidOf((code) => page.evaluate(code));
   record('memory by live terminal panes (idle)', { dPid, steps: memory });
 
-  // Which process each terminal frame runs in (a marked allocation each).
   const frames = new Map<string, Frame>();
   for (const t of terms) frames.set(t.id, await termFrame(page, t));
   const pidOfTerm: Record<string, number | null> = {};
@@ -78,7 +64,6 @@ test('live terminal panes, memory, echo, a frame process killed', async ({ page 
     content: procs().filter(isContent).map((p) => ({ pid: p.pid, pssMiB: Math.round(p.pss / 1024) })),
   });
 
-  // Echo in the focused terminal (the first), others streaming.
   const configs: { shown: number; streaming: number; hiddenStreaming?: number }[] = [
     { shown: 1, streaming: 0 },
     { shown: 4, streaming: 0 },
@@ -111,8 +96,6 @@ test('live terminal panes, memory, echo, a frame process killed', async ({ page 
   }
   record('echo latency', echoes);
 
-  // Three app panes as well (each an app's connection frame, its worker
-  // and its content frame).
   const before = summary(procs());
   let apps = 'opened';
   try {
@@ -124,21 +107,18 @@ test('live terminal panes, memory, echo, a frame process killed', async ({ page 
   await sleep(3000);
   record('memory with 3 app panes added', { apps, before, after: summary(procs()) });
 
-  // Kill the process of a shown terminal other than the focused one.
+  // Not the focused one, whose echo was measured.
   const victim = terms[2];
   if (victim === undefined) throw new Error('no victim');
   await tile(page, terms.slice(0, 8), 4);
   await sleep(1000);
-  // Where every frame found runs in D's process (WebKit), the victim's is D's too
-  // even when its own marker was not seen.
+  // WebKit runs every frame in D's process, so an unseen marker still means D's.
   const known = Object.values(pidOfTerm).filter((p): p is number => p !== null);
   const vPid = pidOfTerm[victim.label] ?? (known.length > 0 && known.every((p) => p === dPid) ? dPid : null);
   const sameProcess = terms.filter((t) => vPid !== null && (pidOfTerm[t.label] ?? (vPid === dPid ? dPid : null)) === vPid).map((t) => t.label);
-  // Playwright marks the whole page crashed when an out-of-process frame's
-  // renderer dies (Chromium: its frame session's Inspector.targetCrashed)
-  // and then refuses every call on the page. So on Chromium D is read over
-  // a CDP session of its own, opened before the kill; frames are judged
-  // alive by their processes.
+  // On Chromium, Playwright marks the whole page crashed when an
+  // out-of-process frame dies and refuses every call on it, so D is read over
+  // a CDP session opened before the kill.
   let crashEvent = false;
   page.on('crash', () => {
     crashEvent = true;
@@ -188,8 +168,6 @@ test('live terminal panes, memory, echo, a frame process killed', async ({ page 
     timeline.push({ s: s + 1, notOpen, deadProcesses, victimSlot: ((await dEval(slotTextExpr).catch(() => null)) as string | null)?.slice(0, 160) ?? null });
     const down = Object.keys(firstNotOpen);
     quiet = down.every((l) => backOpen[l] !== undefined) ? quiet + 1 : 0;
-    // Stop once 30 s have passed and every pane that went down is back,
-    // or after 60 s with nothing down (D never noticed).
     if ((s >= 30 && down.length > 0 && quiet >= 5) || (s >= 60 && down.length === 0)) break;
   }
   const conns = (await cpState()).connections.slice(conns0);
@@ -198,7 +176,6 @@ test('live terminal panes, memory, echo, a frame process killed', async ({ page 
     const t = terms.find((x) => x.id === c.resource);
     perResource[t ? t.label : c.resource] = (perResource[t ? t.label : c.resource] ?? 0) + 1;
   }
-  // Does the victim's pane work again? Its terminal's echo, if D shows it open.
   let victimEchoes: boolean | null = null;
   if (!dGone && cdp === null) {
     const f = await termFrame(page, victim).catch(() => null);
@@ -210,7 +187,6 @@ test('live terminal panes, memory, echo, a frame process killed', async ({ page 
   } else if (!dGone) {
     await page.screenshot({ path: new URL(`../results/panes-measure/m11-${test.info().project.name}.png`, import.meta.url).pathname }).catch(() => undefined);
   }
-  // Keep only the seconds where something changed.
   const changes = timeline.filter((x, i) => i === 0 || JSON.stringify({ ...x, s: 0 }) !== JSON.stringify({ ...timeline[i - 1], s: 0 }));
   record('a terminal frame process killed', {
     victim: victim.label,

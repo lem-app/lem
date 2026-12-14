@@ -13,27 +13,21 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Browser measurements for
-// the own-tab layout, on Chromium, Firefox and WebKit. Runs only inside the
-// runtime harness's Playwright image, under measure/entry.sh (no network,
-// its own certificate and names): scripts/own-tab-measure.sh. Not part of
-// the merge gate.
+// Runs only inside the runtime harness's Playwright image, under
+// measure/entry.sh. Not part of the merge gate.
 
 import { defineConfig, devices } from '@playwright/test';
 
-// What Firefox ships as its Standard mode (Total Cookie Protection), set
-// explicitly rather than trusting the automation profile's default; and,
-// as in the harness, service workers despite the certificate override.
+// Firefox's shipped Standard mode (Total Cookie Protection), not the
+// automation profile's default.
 export const firefoxPrefs = {
   'dom.serviceWorkers.testing.enabled': true,
   'network.cookie.cookieBehavior': 5,
 };
 
-// Playwright launches Chromium with ThirdPartyStoragePartitioning disabled
-// (its chromiumSwitches.ts, playwright#32230), which Chrome ships enabled
-// since 115: a cross-site frame's storage is then not partitioned at all.
-// Chromium keeps the last --disable-features it is given, so this repeats
-// Playwright 1.65's list without that one feature, and enables it.
+// Playwright disables ThirdPartyStoragePartitioning, which Chrome ships on.
+// Chromium keeps only the last --disable-features, so this repeats
+// Playwright's list without that feature.
 const chromiumArgs = [
   '--disable-features=AvoidUnnecessaryBeforeUnloadCheckSync,DestroyProfileOnBrowserClose,HttpsUpgrades,' +
     'HttpsFirstBalancedModeAutoEnable,LensOverlay,MediaRouter,PaintHolding,AvoidCorsURLLoaderRestartOnRedirect,' +
@@ -57,7 +51,7 @@ export default defineConfig({
     { name: 'chromium', use: { ...devices['Desktop Chrome'], launchOptions: { args: chromiumArgs } } },
     {
       name: 'firefox',
-      // As in e2e/: Playwright's Firefox cannot be made to trust the run's CA.
+      // Playwright's Firefox cannot be made to trust the run's CA.
       use: { ...devices['Desktop Firefox'], ignoreHTTPSErrors: true, launchOptions: { firefoxUserPrefs: firefoxPrefs } },
     },
     { name: 'webkit', use: { ...devices['Desktop Safari'] } },

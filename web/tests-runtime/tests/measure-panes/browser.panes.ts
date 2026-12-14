@@ -13,16 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Browser limits against the fixture (fixture.ts):
-//   - alert, confirm, prompt and a full-screen request from a cross-site
-//     frame with today's sandbox and allow strings, with and without
-//     the frame's transient activation, and the app sandbox without
-//     allow-modals as the control;
-//   - RTCPeerConnections per document and per process before one is
-//     refused;
-//   - WebGL contexts per frame and per process before one is lost (a
-//     note: no GPU renderer exists).
-
 import { test, type BrowserContext, type Frame, type Page } from '@playwright/test';
 import { at, dUrl, startFixture, type DConfig } from './fixture.ts';
 import { fxCmd, fxDid, fxLog, fxNow, pidOf, record, sleep } from './lib.ts';

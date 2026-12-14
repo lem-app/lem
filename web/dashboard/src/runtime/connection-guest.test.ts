@@ -13,10 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The dashboard's half of a connection for a guest (a share's terminal,
-// a view), for the user the page was built for, and an app frame's content
-// word and Reload. The harness: test-connection.ts.
-
 import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProblemError } from '@/api/client';
@@ -57,9 +53,8 @@ describe('ResourceConnection: a terminal shared with the user (guest)', () => {
   });
 
   it("a view permit's reconnect is a view too: no offer of a view permit ever lacks the mode", async () => {
-    // Without it the frame would open a control stream, which the engine
-    // refuses for a view permit ("session ended"); the dashboard never
-    // relies on that.
+    // Without it the frame opens a control stream, which the engine refuses for a view permit;
+    // the dashboard must not rely on that refusal.
     const s = await connected(base, { guest: SHARE, mode: 'view', vectorOn: 2 });
     await s.conn.reconnect();
     await flush();
@@ -80,12 +75,10 @@ describe('ResourceConnection: a terminal shared with the user (guest)', () => {
   });
 
   it("the stream mode the frame is told, by one function: view exactly for a guest's view permit", () => {
-    // The owner's own connections control, whatever a permit says.
     expect(offerMode(false, undefined)).toEqual({});
     expect(offerMode(false, 'view')).toEqual({});
     expect(offerMode(false, 'control')).toEqual({});
-    // A guest's: control as said (no mode: "control" is no value of the
-    // frame's), view as said; a permit that does not say, never used.
+    // "control" is not a value the frame takes, so a guest's control is no mode.
     expect(offerMode(true, 'control')).toEqual({});
     expect(offerMode(true, 'view')).toEqual({ mode: 'view' });
     expect(offerMode(true, undefined)).toBeNull();
@@ -96,7 +89,6 @@ describe('ResourceConnection: a terminal shared with the user (guest)', () => {
     expect(offerMode(true, undefined, 'app')).toEqual({});
     expect(offerMode(true, 'view', 'app')).toBeNull();
     expect(offerMode(true, 'control', 'app')).toBeNull();
-    // The owner's own app: no mode, whatever.
     expect(offerMode(false, 'view', 'app')).toEqual({});
   });
 
@@ -175,7 +167,6 @@ describe('ResourceConnection: a terminal shared with the user (guest)', () => {
 });
 
 describe("ResourceConnection: a guest's view (view_size, stream_end: display only)", () => {
-  /** A live view: the offer passed to the frame, the frame's answer sent. */
   const viewing = async (opts: { relay?: boolean } = {}) => {
     const s = await connected(base, { guest: SHARE, mode: 'view', ...opts });
     s.signal(base.cid, { type: 'connection.offer', cid: base.cid, sdp: base.offer_sdp, hp: base.proof });
@@ -187,8 +178,7 @@ describe("ResourceConnection: a guest's view (view_size, stream_end: display onl
     return s;
   };
 
-  /** Everything that leaves the dashboard, watched from here on: the API
-   * (permits, checks), signaling, the frame, and any fetch or WebSocket. */
+  /** Watches everything that leaves the dashboard: API, signaling, frame, fetch, WebSocket. */
   function watch(s: Awaited<ReturnType<typeof viewing>>) {
     const fetches = vi.spyOn(globalThis, 'fetch');
     const sockets = vi.fn();
@@ -206,8 +196,7 @@ describe("ResourceConnection: a guest's view (view_size, stream_end: display onl
       listed: s.listed(),
     };
     return {
-      /** Nothing left since watch() but, to the frame, the local close of
-       * each cid in `closed` (a view's end ends its attempt). */
+      /** Only the local close of each cid in `closed` may leave: a view's end ends its attempt. */
       nothing(closed: string[] = []) {
         expect(s.creates.length, 'a permit was requested').toBe(at.creates);
         expect(s.listed(), 'the machine list or presence was read').toBe(at.listed);
@@ -230,7 +219,6 @@ describe("ResourceConnection: a guest's view (view_size, stream_end: display onl
     const s = await viewing();
     s.frame({ v: 1, t: 'view_size', cid: base.cid, cols: 132, rows: 50 });
     expect(s.conn.snapshot.viewSize).toEqual({ cols: 132, rows: 50 });
-    // Another connection's cid, or numbers outside the rules: nothing.
     const other = encodeBase64Url(new Uint8Array(16).fill(9));
     s.frame({ v: 1, t: 'view_size', cid: other, cols: 80, rows: 24 });
     for (const [cols, rows] of [
@@ -272,13 +260,12 @@ describe("ResourceConnection: a guest's view (view_size, stream_end: display onl
     const s = await viewing({ relay: true });
     const w = watch(s);
     try {
-      // A hostile engine's worst: a flood of sizes, then ends, refused and
-      // ended, again and again.
+      // A hostile engine's worst: floods of sizes and of ends.
       for (let i = 0; i < 500; i++)
         s.frame({ v: 1, t: 'view_size', cid: base.cid, cols: i % 2 === 0 ? 1000 : 2, rows: 2 + (i % 999) });
       for (let i = 0; i < 50; i++)
         s.frame({ v: 1, t: 'stream_end', cid: base.cid, reason: i % 2 === 0 ? 'ended' : 'refused' });
-      // Past the relay fallback (11), the retry (10) and a lease.
+      // Past the relay fallback, the relay retry and a lease.
       await vi.advanceTimersByTimeAsync(LOST_MAX_MS + AUTO_FALLBACK_MS + RELAY_RETRY_MS);
       w.nothing([base.cid]);
       expect(s.conn.snapshot.viewEnd, 'the first end is the one shown').toBe('ended');
@@ -301,8 +288,6 @@ describe("ResourceConnection: a guest's view (view_size, stream_end: display onl
       s.signalingOpened();
       await vi.advanceTimersByTimeAsync(OPEN_JITTER_MS + RECHECK_MS * 8 + CHECK_TIMEOUT_MS);
       w.nothing([base.cid]);
-      // The host's close, late: the attempt is gone already, and no permit
-      // is asked for.
       s.signal(base.cid, { type: 'connection.closed', cid: base.cid, reason: 'peer' });
       await vi.advanceTimersByTimeAsync(RELAY_RETRY_MS);
       w.nothing([base.cid]);
@@ -323,8 +308,7 @@ describe("ResourceConnection: a guest's view (view_size, stream_end: display onl
     try {
       s.frame({ v: 1, t: 'stream_end', cid: base.cid, reason: 'refused' });
       w.nothing([base.cid]);
-      // The cid's signaling is no longer listened to: a late revoke or close
-      // for it changes nothing.
+      // The cid is no longer listened to, so a late revoke changes nothing.
       s.signal(base.cid, { type: 'connection.closed', cid: base.cid, reason: 'revoked' });
       await flush();
       w.nothing([base.cid]);
@@ -344,7 +328,7 @@ describe("ResourceConnection: a guest's view (view_size, stream_end: display onl
     const s = await viewing();
     const w = watch(s);
     try {
-      // The wait of 9 starts with the attempt kept; the view ends during it.
+      // The view ends during the signaling wait, which keeps the attempt.
       s.signalingClosed(1006, true);
       s.frame({ v: 1, t: 'stream_end', cid: base.cid, reason: 'ended' });
       s.signalingOpened();
@@ -437,9 +421,7 @@ describe('ResourceConnection: the user the page was built for (3)', () => {
     vi.useFakeTimers();
     return s;
   };
-  /** Ended for good: the connection closed as signed in as someone else
-   * (the page itself is ended by the API's one handler: api/client.ts), and
-   * nothing asked for again, whatever comes next. */
+  /** The page itself is ended by the API client's handler; here nothing may be asked for again. */
   const endedHere = async (s: ReturnType<typeof setup>, creates: number) => {
     expect(s.conn.snapshot).toMatchObject({
       status: 'closed',
@@ -459,8 +441,7 @@ describe('ResourceConnection: the user the page was built for (3)', () => {
 
   it("every permit request names the page's user, bound when the page was built, never read when sent", async () => {
     const s = await connected(base);
-    // The browser's session is another user's by now (me() would say
-    // u_2): the reconnect still names the user the page was built for.
+    // Even if the browser's session is another user's by now, the page's user is named.
     await s.conn.reconnect('relay');
     await flush();
     expect(s.creates.map((c) => c.user_id)).toEqual(['u_1', 'u_1']);
@@ -491,9 +472,8 @@ describe('ResourceConnection: the user the page was built for (3)', () => {
     await endedHere(s, 2);
   });
 
-  // Under another user's session the machine list is that user's, which
-  // lacks this page's machine: the control plane refuses the check itself
-  // (Lem-User), and the connection must not read the refusal as revoked.
+  // Under another user's session the CP refuses the machine check (Lem-User); that refusal
+  // must not read as revoked.
   it('signaling lost, then the machine check refused as for another user: ended, never "revoked", no permit asked', async () => {
     const s = await live();
     const details: (string | undefined)[] = [];
@@ -518,8 +498,6 @@ describe('ResourceConnection: the user the page was built for (3)', () => {
 });
 
 describe("ResourceConnection: an app frame's content word (display only) and Reload", () => {
-  /** An app connected: the offer passed to the frame, its answer sent, its
-   * state open. */
   const openApp = async () => {
     const s = await connected(base, { kind: 'app' });
     s.signal(base.cid, { type: 'connection.offer', cid: base.cid, sdp: base.offer_sdp, hp: base.proof });
@@ -561,7 +539,6 @@ describe("ResourceConnection: an app frame's content word (display only) and Rel
     expect(s.reloads()).toBe(1);
     expect(s.conn.snapshot.status).toBe('connecting');
     expect(s.conn.snapshot.content).toBeUndefined();
-    // The old connection is told to close.
     expect(s.posted.some((m) => m.t === 'close' && m.cid === base.cid)).toBe(true);
     s.frame({ v: 1, t: 'ready', build: BUILD });
     await reloaded;
@@ -577,8 +554,7 @@ describe("ResourceConnection: an app frame's content word (display only) and Rel
     const reloaded = s.conn.reloadFrame();
     await flush();
     expect(s.reloads()).toBe(1);
-    // The dialog's Reconnect, while the frame is loading again: nothing to
-    // prepare yet, so nothing spent and nothing posted.
+    // The frame is loading again: nothing to prepare yet, so nothing spent or posted.
     const posted = s.posted.length;
     await s.conn.reconnect('relay');
     expect(s.limiter.left(app.ref.id)).toBe(left - 1);

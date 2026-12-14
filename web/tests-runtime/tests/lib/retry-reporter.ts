@@ -13,12 +13,8 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// CI retries a failed test once (playwright.config.ts: retries 1 when CI is
-// set), so the output tells a flake from a steady failure. A retry never
-// turns a failure into a pass: a test that passed only on its retry fails
-// the run. Each one is named at the end of the output (lines starting
-// `PASSED ONLY ON RETRY:`) and in results/retried.txt, which the workflows
-// put in the job summary. Kept identical in e2e/tests/lib and
+// A retry only tells a flake from a steady failure: a test that passed only
+// on its retry still fails the run. Kept identical in e2e/tests/lib and
 // web/tests-runtime/tests/lib.
 
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -28,13 +24,13 @@ import type { FullResult, Reporter, TestCase, TestResult } from '@playwright/tes
 const OUT = fileURLToPath(new URL('../results/retried.txt', import.meta.url));
 
 function keyOf(test: TestCase): string {
-  // titlePath(): ['', project, file, ...describes, title]
+  // titlePath() starts with an empty root title.
   return test.titlePath().slice(1).join(' › ');
 }
 
 function firstLine(result: TestResult): string {
   const messages = result.errors.map((e) => e.message ?? e.value ?? '').join('\n');
-  // Strip ANSI colours: the line goes to a text file and the job summary.
+  // The line goes to a text file and the job summary, so no ANSI colours.
   const plain = messages.replace(/\u001b\[[0-9;]*m/g, '');
   return (plain.split('\n').find((l) => l.trim() !== '') ?? result.status).trim().slice(0, 300);
 }

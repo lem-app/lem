@@ -14,23 +14,9 @@
 // Public License for more details.
 
 /**
- * Own tabs in the fake control plane (docs/protocol/
- * messages.md "Own tabs"; internal/cp/live/tabs.go): what Lem's real tab
- * shell (the dashboard build's dist/__lem/tab) needs, and no more.
- *
- * The global hook "lem-shell" (with "own-tab") makes every t<core> host
- * serve the real shell, its files and the tab API, as serve.go TabShell,
- * TabFile and the CP's tab routes do; without it, t hosts keep the
- * harness's fixture shell (fakecp/tab/shell.html), which the runtime's own
- * specs (own-tab.spec.ts) use. The dashboard's own /tab/<label> page
- * (TabOpenPage) resolves the label and mints with POST /v1/tabs here.
- *
- * Kept: codes (60 s, single use, bound to the binding), nonces (60 s, per
- * host, spent by any request), tab sessions (one per sign-in and host; the
- * keys each has held), read tokens (300 s), the tab sockets (challenge,
- * auth, then the connection messages of their own key's connections), the
- * copy push. Signatures are verified with WebCrypto, as the CP does with
- * crypto/ecdsa: P1363, the strings of messages.md.
+ * Own tabs in the fake control plane: what the real tab shell needs, and no
+ * more. Only with the global hook "lem-shell" do t hosts serve the real
+ * shell; without it they keep the harness's fixture shell.
  */
 
 import { createHash, randomBytes, webcrypto } from 'node:crypto';
@@ -55,24 +41,17 @@ export function ownTabs(x) {
     const nonces = new Map();     // nonce -> { host, exp }
     const rows = [];              // tab sessions
     const tokens = new Map();     // token -> { row, exp }
-    // What the specs read back (/__rt/tab/state).
     const tlog = { exchanges: [], requests: [], auths: [], frames: [], pushes: [], secrets: [], revokes: [] };
-    // Who the presence route lists (/__rt/tab/presence), besides nobody.
     let attachedBy = [];
     let meLie = null;
-    // /__rt/tab/me-names: names (and a share's role) put over me's, so a
-    // spec sees the bar hold long ones.
     let meNames = null;
     let leakShares = [];
-    // Own tabs switched off (/__rt/tab/off).
     let off = false;
 
     const hostOf = (req) => (req.headers.host ?? '').toLowerCase().replace(/:443$/, '');
     const isTabHost = (host) => new RegExp(`^t[a-z2-7]{20}\\.${SUFFIX.replaceAll('.', '\\.')}$`).test(host);
     const originOfHost = (host) => `https://${host}`;
 
-    // What a user can open in a tab: their own resources, and the shares
-    // given to them; each with its t host as the dashboard computes it.
     async function targets(user) {
         const out = [];
         for (const [machine, m] of Object.entries(MACHINES)) {
@@ -88,7 +67,7 @@ export function ownTabs(x) {
         return out;
     }
 
-    // The a or r host a t host may frame: from a live code or any row (serve.go TabFrameHost).
+    // A t host may frame its a or r host only once a live code or a row names it.
     function frameHostOf(host) {
         const core = host.slice(1, 21);
         const known = [...codes.values()].some((c) => c.host === host && !c.spent && c.exp > now()) || rows.some((r) => r.host === host);
@@ -97,8 +76,7 @@ export function ownTabs(x) {
         return `https://${t.kind === 'app' ? 'a' : 'r'}${core}.${SUFFIX}`;
     }
 
-    // ---- the dashboard's side (cookie routes, checked by the caller) ----------------
-
+    // Cookie routes: the caller has checked the session.
     async function dashboardRoute(req, res, url, s, text) {
         const p = url.pathname;
         const rl = /^\/v1\/tabs\/resolve\/([^/]+)$/.exec(p);
@@ -125,8 +103,6 @@ export function ownTabs(x) {
         return null;
     }
 
-    // ---- t hosts ----------------------------------------------------------------
-
     async function verify(pub, purpose, origin, fields, sig) {
         let raw;
         try { raw = decodeBase64Url(sig); } catch { return false; }
@@ -143,7 +119,6 @@ export function ownTabs(x) {
         return n !== undefined && n.host === host && n.exp > now();
     }
 
-    // The row whose keys include jkt at host; its state for a token.
     const rowByKey = (host, jkt) => rows.find((r) => r.host === host && r.keys.has(jkt)) ?? null;
 
     function issue(row) {
@@ -161,8 +136,8 @@ export function ownTabs(x) {
     }
 
     function meOf(row) {
-        // /__rt/tab/me-lie: a tab session's me naming another resource of the
-        // user's, so a spec sees the shell hold its host's core to it.
+        // me-lie names another resource of the user's, so a spec sees the
+        // shell hold its host's core to it.
         const t = meLie === null ? row.target : { ...row.target, ...meLie };
         const m = MACHINES[t.machine];
         const r = m.resources.find((y) => y.ref.id === t.resource);
@@ -195,9 +170,8 @@ export function ownTabs(x) {
         const p = url.pathname.slice('/__lem/tab'.length);
         const origin = originOfHost(host);
         tlog.requests.push({ at: now(), host, route: p, method: req.method, auth: req.headers.authorization !== undefined, site: req.headers['sec-fetch-site'] ?? null, cookie: req.headers.cookie !== undefined });
-        // Own tabs switched off (server.go serveTab): every route is the
-        // uniform not_found. The document is left served, so a load while
-        // off shows what the shell makes of it (/__rt/tab/off).
+        // Off, every route is the uniform not_found; the document is still
+        // served, so a spec sees what the shell makes of that.
         if (off) return problem(res, 404, 'not_found', 'Not found');
         if (req.headers['sec-fetch-site'] !== 'same-origin') return problem(res, 403, 'forbidden_origin', 'Forbidden origin');
         if (req.method === 'POST' && req.headers.origin !== origin) return problem(res, 403, 'forbidden_origin', 'Forbidden origin');
@@ -248,8 +222,8 @@ export function ownTabs(x) {
                 tlog.secrets.push(body.sig);
                 if (!spendNonce(host, body.nonce)) return problem(res, 409, 'conflict', 'Conflict');
                 const row = rowByKey(host, body.jkt);
-                // A key no row holds: the token route's own code (live/tabs.go
-                // signedKey); a held key's bad signature: not_found.
+                // As the CP: a key no row holds is unknown_key; a held key's bad
+                // signature is not_found.
                 if (!row) return problem(res, 404, 'unknown_key', 'Unknown key');
                 if (!(await verify(row.keys.get(body.jkt), 'token', origin, [body.nonce], body.sig))) return problem(res, 404, 'not_found', 'Not found');
                 if (row.state !== 'live') return json(res, 200, 'tab.token.response', { state: row.state });
@@ -262,9 +236,8 @@ export function ownTabs(x) {
                 if (p === '/me') return json(res, 200, 'tab.me.response', meOf(row));
                 const online = x.hosts[row.target.machine] !== undefined;
                 const body = { online, attached_by: attachedBy.map((e) => ({ resource: row.target.resource, ...e })) };
-                // The owner's own tab: this resource's active shares (live/tabs.go
-                // tabShares). A guest's never, unless a spec plants some
-                // (/__rt/tab/presence leak_shares) to see the shell refuse them.
+                // Shares go to the owner's tab only; leak_shares plants some in a
+                // guest's so a spec sees the shell refuse them.
                 if (!row.target.share) {
                     const shares = SHARES.filter((sh) => !sh.ended && sh.machine === row.target.machine && sh.resource === row.target.resource)
                         .map((sh) => ({ id: sh.share_id, grantee_id: USERS[sh.grantee].user_id, grantee_name: USERS[sh.grantee].display_name, role: sh.role, state: 'active' }));
@@ -328,7 +301,7 @@ export function ownTabs(x) {
         for (const r of rows) if (r.target.share === sh) endRow(r, 'share_ended');
     }
 
-    // serve.go TabFile: files under /__lem/tab/, never a document.
+    // Files under /__lem/tab/, never a document.
     function file(req, res, host, name) {
         const clean = name.replace(/^\/+/, '');
         if (clean === '' || clean === 'tab.html' || clean.includes('..') || extname(clean) === ''
@@ -340,7 +313,7 @@ export function ownTabs(x) {
             'Referrer-Policy': 'no-referrer', 'Cache-Control': 'no-cache' });
     }
 
-    // serve.go TabShell, its headers as there.
+    // The headers must match the real CP's shell document.
     function shellDocument(req, res, host) {
         const frame = frameHostOf(host) || "'none'";
         tlog.frames.push({ at: now(), host, frame });
@@ -368,8 +341,6 @@ export function ownTabs(x) {
             return shellDocument(req, res, host);
         return refuse(res);
     }
-
-    // ---- the tab's signaling socket ----------------------------------------------------
 
     function upgrade(req, socket, accept) {
         const host = hostOf(req);
@@ -422,8 +393,6 @@ export function ownTabs(x) {
         };
     }
 
-    // ---- sign-out, and the specs' hooks ------------------------------------------------
-
     function signedOut(s) {
         for (const r of rows) if (r.s === s) endRow(r, 'signed_out');
     }
@@ -440,12 +409,11 @@ export function ownTabs(x) {
         if (req.method !== 'POST') return null;
         const body = JSON.parse((await readBody(req)) || '{}');
         if (p === '/__rt/tab/end') {
-            // Every live row (or the host's) ends with state, as the CP's events do.
             for (const r of rows) if (body.host === undefined || r.host === body.host) endRow(r, body.state);
             return send(res, 204, '');
         }
         if (p === '/__rt/tab/forget') {
-            // Rows deleted with their keys (30 days after their end): the key is unknown.
+            // Rows deleted with their keys, as the CP does long after their end.
             for (const r of [...rows]) { endRow(r, 'gone'); rows.splice(rows.indexOf(r), 1); }
             return send(res, 204, '');
         }
@@ -458,7 +426,7 @@ export function ownTabs(x) {
             return send(res, 200, JSON.stringify({ code }), { 'Content-Type': 'application/json' });
         }
         if (p === '/__rt/tab/copy') {
-            // tab.copy.request's push, or a raise the CP would never send.
+            // raise: a push the CP would never send.
             for (const r of rows) {
                 if (r.state !== 'live') continue;
                 if (body.raise !== true) r.copy = body.copy;

@@ -13,14 +13,10 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Sign-out: the logout goes first; its marker is
-// bound to its session and its retries are bounded; pending clears run in
-// the background, in parallel, backing off, without logging anyone out.
-
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { railKey } from '@/runtime/persist';
 
-/** Anything of the workspace in this browser (only the rail's state is kept). */
+// The prefix of every workspace key in this browser; only the rail's state is kept.
 const WORKSPACE_KEY = 'lem.workspace';
 import { ORIGINS_KEY, readOrigins, recordOrigin, type OriginEntry } from './origins';
 import {
@@ -86,7 +82,6 @@ function deps(
   };
 }
 
-/** The session each logout was bound to, in order. */
 const sessions: (string | null)[] = [];
 const logouts = (log: string[]) => log.filter((l) => l.startsWith('logout')).length;
 

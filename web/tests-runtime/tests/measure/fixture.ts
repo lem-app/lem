@@ -13,18 +13,10 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The static pages the own-tab measurements load, served by
-// the test process itself over TLS on 127.0.0.1:443 (measure/entry.sh points
-// the names at it and makes the certificate). No Lem code runs: the pages
-// stand in for the own-tab layout, with its headers, sandbox and
-// allow attributes.
-//
-//   T  https://t<core>.lemhost.test/   the tab shell (top level)
-//   A  https://a<core>.lemhost.test/   the app: /__bb/start (connection
-//      frame), /app/... (content frame), /__bitbang__/label-sw.js (worker)
-//   R  https://r<core>.lemhost.test/   the terminal frame, /__bb/term
-//   D  https://app.lem.test/           the Workspace, framing A or R
-//   TH, AH: the same for a second (hostile) resource; EVIL: another site.
+// Static stand-ins for the own-tab layout (no Lem code runs), served by the test process over
+// TLS. T: the tab shell, https://t<core>.lemhost.test/; A: the app, https://a<core>…; R: the
+// terminal frame, https://r<core>…; D: the Workspace, https://app.lem.test/; TH, AH: a second
+// (hostile) resource; EVIL: another site.
 
 import { readFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:https';
@@ -41,8 +33,7 @@ export const AH = `https://a${HCORE}.${SUFFIX}`;
 export const D = 'https://app.lem.test';
 export const EVIL = 'https://evil.test';
 
-/** The sandbox and allow attributes D gives its frames today
- * (web/dashboard/src/runtime/frame-host.ts), which the shell reuses. */
+/** The sandbox and allow attributes D gives its frames, which the shell reuses. */
 export const SANDBOX = {
   app: 'allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals',
   term: 'allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox',
@@ -69,10 +60,9 @@ type Headers = Record<string, string>;
 const host = (u: string) => new URL(u).host;
 const DASH_PP = 'camera=(), microphone=(), geolocation=(), usb=(), serial=(), hid=(), payment=()';
 
-/** The shell's variants, chosen by the path it is loaded at (which the
- * shell then replaces with /): `app` and `term` are the real layout's; `nocoop`
- * (no COOP) and `nooac` (no Origin-Agent-Cluster on the shell or the
- * frame) are controls for the popup and process measurements. */
+/** Chosen by the load path, which the shell then replaces with /. `nocoop` and `nooac` (no
+ * Origin-Agent-Cluster on the shell or the frame) are controls for the popup and process
+ * measurements. */
 export type Variant = 'app' | 'term' | 'nocoop' | 'nooac';
 function variantOf(path: string): Variant {
   if (path.startsWith('/__m/term')) return 'term';
@@ -81,7 +71,6 @@ function variantOf(path: string): Variant {
   return 'app';
 }
 
-/** The shell's headers, `frame` the one a or r origin it frames. */
 function shellHeaders(own: string, frame: string, v: Variant): Headers {
   const h: Headers = {
     'Content-Security-Policy':
@@ -100,8 +89,7 @@ function shellHeaders(own: string, frame: string, v: Variant): Headers {
   return h;
 }
 
-/** The shell's script: the address becomes / before anything else,
- * then the one frame, as D mounts it. What it found stays in memory. */
+/** The address becomes / before anything else, then the one frame, as D mounts it. */
 function shellScript(frameOrigin: string, v: Variant): string {
   const term = v === 'term';
   const kind = term ? 'term' : 'app';
@@ -203,7 +191,6 @@ function handle(req: IncomingMessage, res: ServerResponse, log: Logged[]): void 
   const own = `https://${hostName}`;
   const shellOf: Record<string, { a: string; r: string }> = { [host(T)]: { a: A, r: R }, [host(TH)]: { a: AH, r: AH } };
 
-  // t hosts: the shell, its script, nothing else.
   if (shellOf[hostName]) {
     const frames = shellOf[hostName];
     const script = /^\/__lem\/tab\/shell-(app|term|nocoop|nooac)\.js$/.exec(path);
@@ -219,8 +206,7 @@ function handle(req: IncomingMessage, res: ServerResponse, log: Logged[]): void 
       refuse(res);
       return;
     }
-    // A terminal's shell (path /__m/term...) frames r, an app's frames a:
-    // the CSP names exactly that one origin.
+    // The CSP names exactly the one origin the shell frames.
     const v = variantOf(path);
     send(
       res,
@@ -232,8 +218,7 @@ function handle(req: IncomingMessage, res: ServerResponse, log: Logged[]): void 
     return;
   }
 
-  // a hosts: the connection frame, the content frame, the worker, and (for
-  // comparison only, never in Lem) a top-level page.
+  // a hosts; the top-level page is for comparison only, never in Lem.
   if (hostName === host(A) || hostName === host(AH)) {
     const t = hostName === host(A) ? T : TH;
     if (path === '/__bitbang__/label-sw.js') {
@@ -260,8 +245,6 @@ function handle(req: IncomingMessage, res: ServerResponse, log: Logged[]): void 
       return;
     }
     if (path.startsWith('/app/')) {
-      // What the worker builds for an app document: frame-ancestors 'self',
-      // D and the own t origin.
       send(res, 200, 'text/html; charset=utf-8', html('app', `<p>app ${path}</p>`), {
         'Content-Security-Policy': `frame-ancestors 'self' ${D} ${t}`,
         'Cache-Control': 'no-cache',
@@ -290,8 +273,6 @@ function handle(req: IncomingMessage, res: ServerResponse, log: Logged[]): void 
   }
 
   if (hostName === host(D)) {
-    // The Workspace: D's headers (internal/cp/serve), one frame, as
-    // FrameHost mounts it.
     const term = path === '/term';
     const kind = term ? 'term' : 'app';
     const src = term ? `${R}/__bb/term` : `${A}/__bb/start`;

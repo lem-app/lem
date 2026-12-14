@@ -13,8 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The gesture of a drag.
-
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { dragPhase, mayGiveBack, startsGesture, track } from './drag';
 
@@ -57,7 +55,6 @@ describe('track', () => {
     document.dispatchEvent(ptr('lostpointercapture', 1));
     expect(g.end).toHaveBeenCalledTimes(1);
     expect(g.end.mock.calls[0]?.[0]).toBe(false);
-    // A later release anywhere applies nothing.
     window.dispatchEvent(ptr('pointerup', 1));
     expect(g.end).toHaveBeenCalledTimes(1);
   });

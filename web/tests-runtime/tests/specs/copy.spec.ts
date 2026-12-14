@@ -13,15 +13,10 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Program copy (OSC 52; term.js, runtime/program-copy.ts):
-// herdr's copy on select, neovim's "+y. A write reaches the clipboard only
-// with the machine allowed in the dashboard's own chrome, right after the
-// user's own input in that terminal, with the frame focused; each one says
-// so; a read is never answered. The fake shell's copy commands print the
-// sequences (fakehost/testapp.go, copyOutput). Every engine: what the
-// browser itself does with the write (Chromium writes; Firefox and WebKit
-// may refuse it outside a gesture, and the frame then offers a Copy
-// button) is recorded, and the frame's own rules are checked in each.
+// A program's write (OSC 52) reaches the clipboard only with the machine allowed in the
+// dashboard's own chrome, right after the user's own input in that terminal, with the frame
+// focused; a read is never answered. Firefox and WebKit may refuse the write outside a
+// gesture, and the frame then offers a Copy button.
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
@@ -33,8 +28,6 @@ interface Spy {
   reads: number;
 }
 
-/** Records, in every frame from its first script, each writeText (and
- * whether the browser took it), each copy event's setData, each read. */
 async function spy(page: Page): Promise<void> {
   await page.context().addInitScript(() => {
     const w = window as unknown as { __spy: Spy };
@@ -76,7 +69,6 @@ async function typedSince(t0: number): Promise<string> {
   return (await hostLog('stdin')).filter((l) => l.at >= t0 && l.terminal === RES.termA.id).map((l) => String(l.data)).join('');
 }
 
-/** termA open, its grid focused. */
 async function shell(page: Page): Promise<Frame> {
   await open(page, RES.termA);
   const f = await resourceFrame(page, RES.termA);
@@ -99,8 +91,8 @@ const COPIED = 'Copied by a program in this terminal';
 const allows = (page: Page) =>
   page.evaluate(() => Object.entries(localStorage).filter(([k, v]) => k.startsWith('lem.workspace.copy') && v === 'allow'));
 
-/** Opens the terminal; a program in it asks once (Not now), so the machine's
- * page shows the setting; allows the machine there; back to the terminal. */
+/** A program asks once (Not now) so that the machine's page shows the setting, which then
+ * allows the machine. */
 async function allowed(page: Page): Promise<Frame> {
   await signIn(page);
   const f = await shell(page);
@@ -126,8 +118,7 @@ async function allowed(page: Page): Promise<Frame> {
   return f;
 }
 
-/** What this browser did with one honoured write: written (and the note
- * says so), or refused outside a gesture and offered (the tap writes it). */
+/** Written, or refused outside a gesture and offered (the tap writes it). */
 async function landed(f: Frame, text: string, browserName: string): Promise<void> {
   await expect.poll(async () => (await spied(f)).writes.find((w) => w.text === text)?.ok ?? null).not.toBeNull();
   const ok = (await spied(f)).writes.find((w) => w.text === text)?.ok;
@@ -185,7 +176,6 @@ test("the machine page shows the program-copy setting once the machine's engine 
   await expect(page.getByRole('region', { name: 'Program copy' }), 'a setting for an engine without program copy').toHaveCount(0);
 });
 
-/** The last terminal SYN termA's host received since t0. */
 async function lastSyn(t0: number): Promise<Record<string, unknown> | undefined> {
   return (await hostLog('syn')).filter((l) => l.at >= t0 && l.type === 'terminal' && l.resource === RES.termA.id).at(-1);
 }
@@ -356,7 +346,6 @@ test('the question cannot be clicked by timing: its buttons take nothing for a m
   await expect(ask(page), 'a click in a run of clicks answered the question').toBeVisible();
   expect(await allows(page), 'a click in a run of clicks allowed the machine').toEqual([]);
   expect((await spied(f)).writes, 'a click in a run of clicks let the copy through').toEqual([]);
-  // Then, a deliberate click: the answer.
   await page.waitForTimeout(900);
   await allow.click();
   await expect(ask(page)).toBeHidden();
@@ -453,11 +442,8 @@ test('the machine page reviews and revokes: Ask first, and the next copy asks ag
   expect((await spied(f)).writes.length, 'a write after Ask first').toBe(1);
 });
 
-// The fallback over a program that tracks the mouse (herdr), on a Mac:
-// Option-drag is xterm's selection (macOptionClickForcesSelection), of
-// whole lines as a plain drag makes, not a block (xterm 5.5.0's
-// shouldColumnSelect is Alt only where Option does not force selection);
-// the program gets no report of it; Cmd+C copies it.
+// On a Mac, Option-drag is xterm's selection (macOptionClickForcesSelection), of whole lines:
+// shouldColumnSelect is Alt only where Option does not force selection.
 test('on a Mac, Option-drag over a program that tracks the mouse selects lines, not a block; the program sees nothing; Cmd+C copies', async ({ page }) => {
   await page.context().addInitScript(() => Object.defineProperty(Navigator.prototype, 'platform', { get: () => 'MacIntel' }));
   await signIn(page);

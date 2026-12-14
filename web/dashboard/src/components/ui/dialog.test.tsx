@@ -119,7 +119,7 @@ describe('Dialog', () => {
     fireEvent(d, new Event('cancel', { cancelable: true }));
     expect(onOpenChange).toHaveBeenCalledWith(false);
     unmount();
-    // A fine pointer: as before, the marked field.
+    // A fine pointer: the marked field takes the focus.
     coarse(false);
     render(
       <Dialog open onOpenChange={() => {}}>

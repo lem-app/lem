@@ -139,11 +139,9 @@ describe('the machine banner', () => {
       await waitFor(() =>
         expect(screen.getByTestId('machine-notices').textContent).toContain('2 machine changes'),
       );
-      // Throttled: a second focus at once reads nothing.
       fireEvent.focus(window);
       fireEvent(document, new Event('visibilitychange'));
       expect(calls).toHaveLength(1);
-      // Dismissed elsewhere: the next visibility change, 30 s on, hides it.
       answer = me([]);
       vi.setSystemTime(at + 2 * REFRESH_MS + 2);
       fireEvent(document, new Event('visibilitychange'));

@@ -13,14 +13,9 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// A "Can view" guest of termA, the way a guest opens it: Shared with me,
-// Open. The fake CP has no sharing, so the sharing answers are given in the
-// page (Playwright's page.route) as the control plane gives them:
-// GET /v1/me says sharing is on, Shared with
-// me lists termA as a Can view share from Alice, and the guest's permit
-// request, which names the share, reaches the fake CP without it and is
-// answered with mode "view". The dashboard does the rest itself: it puts
-// mode "view" on the frame's offer.
+// The fake CP has no sharing, so its answers are routed in the page as the
+// control plane gives them; the permit request reaches the fake CP with the
+// share stripped and comes back with mode "view". The rest is the dashboard's.
 
 import { expect, type Page, type Route } from '@playwright/test';
 import { D, RES, go, signIn, tab } from './rt.ts';
@@ -32,7 +27,6 @@ const day = 86_400_000;
 const json = (route: Route, status: number, body: unknown) =>
   route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 
-/** Shared with me: termA, Can view, from Alice. */
 export const VIEW_SHARE = {
   id: SHARE_ID,
   machine_id: T.machine,
@@ -51,28 +45,23 @@ export const VIEW_SHARE = {
 };
 
 export interface Viewer {
-  /** The guest's permit requests so far (each named the share). */
   permits(): number;
-  /** The permit requests that are neither the first, 'auto', nor the one
-   * relay-only replacement of it (straysOf). */
   strays(): number;
-  /** From now on the permit says control (a Can type share's). */
+  /** From now on the permit says control, as for a Can type share. */
   control(): void;
-  /** From now on Shared with me says the share is in this state. */
   share(over: Record<string, unknown>): void;
 }
 
-/** A guest's permit request: its transport, the connection it replaces,
- * and the connection its answer gave (none if refused). */
+/** cid is the connection the answer gave; none if refused. */
 export interface Permit {
   transport: unknown;
   replaces: unknown;
   cid?: string;
 }
 
-/** The requests that are not the first, 'auto', or the dashboard's one
- * relay-only replacement of it (its fallback when that attempt is not
- * established in AUTO_FALLBACK_MS, as on a loaded machine). */
+/** Counts requests other than the first 'auto' one and the single relay-only
+ * replacement the dashboard falls back to when it does not connect within
+ * AUTO_FALLBACK_MS, as on a loaded machine. */
 export function straysOf(made: readonly Permit[]): number {
   const [first, second, ...rest] = made;
   let n = rest.length;
@@ -81,7 +70,6 @@ export function straysOf(made: readonly Permit[]): number {
   return n;
 }
 
-/** The control plane's sharing answers, for a guest of termA. */
 export async function asViewer(page: Page): Promise<Viewer> {
   let mode: 'view' | 'control' = 'view';
   const made: Permit[] = [];
@@ -119,9 +107,7 @@ export async function asViewer(page: Page): Promise<Viewer> {
   };
 }
 
-/** Signs in and opens termA from Shared with me, as its Can view guest
- * (typist: its Can type guest, the permit saying control); expectOpen:
- * waits for its tab to say open. */
+/** `typist` opens as a Can type guest, the permit saying control. */
 export async function openAsViewer(page: Page, { expectOpen = true, typist = false } = {}): Promise<Viewer> {
   const v = await asViewer(page);
   if (typist) {
@@ -131,7 +117,7 @@ export async function openAsViewer(page: Page, { expectOpen = true, typist = fal
   await signIn(page);
   await go(page, '/shared');
   await page.getByRole('list', { name: 'Shared with you' }).getByRole('button', { name: `Open ${T.label}` }).click();
-  // /workspaces, where /workspace redirects.
+  // /workspace redirects to /workspaces.
   await expect(page).toHaveURL(new RegExp(`^${D}/workspaces?$`));
   if (expectOpen) await expect(tab(page, T)).toHaveAttribute('data-status', 'open', { timeout: 30_000 });
   return v;

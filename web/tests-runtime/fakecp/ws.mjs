@@ -13,7 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The server side of RFC 6455, text frames only, for the fake control plane.
 // No dependencies: the harness installs nothing into the fake CP's image.
 
 import { createHash } from 'node:crypto';

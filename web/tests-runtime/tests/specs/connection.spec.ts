@@ -13,14 +13,11 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The connection's browser half against a signaling-only attacker (the fake
-// CP's hooks), and the reconnect cap.
-
 import { expect, test } from '../lib/fixtures.ts';
 import { RES, cpState, open, resourceFrame, setHooks, signIn, tab } from '../lib/rt.ts';
 
 test.beforeEach(async ({ context }) => {
-  // Counts setRemoteDescription in every frame, before any frame script.
+  // Before any frame script runs.
   await context.addInitScript(() => {
     const w = window as unknown as { __srd: number };
     w.__srd = 0;
@@ -51,11 +48,9 @@ test('host closes arriving again and again reconnect at most 3 times', async ({ 
   await open(page, RES.termB, { expectOpen: false });
   const made = async () => (await cpState()).connections.filter((c) => c.resource === RES.termB.id).length - before;
   await expect.poll(made, { timeout: 30_000 }).toBeGreaterThanOrEqual(4);
-  // The cap's own word: set at the refused attempt, which then returns
-  // (connection.ts). Without a cap the storm goes on and it never comes.
+  // Without a cap the storm goes on and this status never comes.
   await expect(tab(page, RES.termB), 'the reconnect cap never held').toHaveAttribute('data-status', 'limited', { timeout: 20_000 });
-  // Then a few more storm cycles (one is under a second here), were anything
-  // still reconnecting.
+  // A few more storm cycles, were anything still reconnecting.
   await page.waitForTimeout(3000);
   expect(await made(), 'connections made').toBe(4);
   await expect(tab(page, RES.termB)).toHaveAttribute('data-status', 'limited');

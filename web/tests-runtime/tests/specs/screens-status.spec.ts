@@ -13,16 +13,8 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Terminal status on the Workspace's tabs (status.spec.ts says what it
-// does), pictured for design review: titles, the attention mark, each
-// program state, and the Notifications control off and on, in the panes'
-// headers and the workspace list
-// (status-panes.spec.ts). Not a test.
-// Skipped unless RT_SCREENS=1:
-//
-//   scripts/preview.sh screens-status
-//
-// Images: status-<state>-<width>.png under results/screens/preview/.
+// Not a test: screenshots for design review, skipped unless RT_SCREENS=1
+// (scripts/preview.sh screens-status).
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
@@ -44,7 +36,6 @@ async function shoot(page: Page, name: string): Promise<void> {
   await page.setViewportSize({ width: 1280, height: 800 });
 }
 
-/** The whole page, for the panes' headers and the sidebar. */
 async function shootPage(page: Page, name: string): Promise<void> {
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   for (const width of WIDTHS) {

@@ -13,10 +13,8 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// What the browsers do in the own-tab layout. Each test records what it saw (results/measure/<engine>.jsonl
-// and a MEASURE line); `expect.soft` marks where the layout's assumption does
-// not hold, so a red test is a finding, not a broken harness. Preconditions
-// (the canary was written, the page loaded) are hard expectations.
+// `expect.soft` marks where the layout's assumption does not hold, so a red test is a finding,
+// not a broken harness. Preconditions (the canary was written, the page loaded) are hard.
 
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { chromium, expect, firefox, test, webkit, type BrowserContext, type Frame, type Page } from '@playwright/test';
@@ -48,8 +46,7 @@ function typeOf(browserName: string) {
   return browserName === 'firefox' ? firefox : browserName === 'webkit' ? webkit : chromium;
 }
 
-/** A browser of this project's engine on a profile directory that outlives
- * it: closing and launching again on the same directory is a restart. */
+/** Closing and launching again on the same profile directory is a restart. */
 async function persistent(browserName: string, dir: string, extra: Launch = {}): Promise<BrowserContext> {
   const use = test.info().project.use;
   const launch = use.launchOptions ?? {};
@@ -62,8 +59,6 @@ async function persistent(browserName: string, dir: string, extra: Launch = {}):
   });
 }
 
-/** An off-the-record context (no profile on disk): Chromium's incognito,
- * WebKit's ephemeral session, a Firefox context. */
 async function ephemeral(
   browserName: string,
   extra: Launch = {},
@@ -98,10 +93,9 @@ async function frameAt(page: Page, prefix: string, timeout = 20_000): Promise<Fr
 }
 const appFrame = (p: Page, origin = A) => frameAt(p, `${origin}/app/`);
 
-/** Follows a link on the page to a t host. Playwright's WebKit stops with
- * "Assertion error" on an input click whose navigation swaps the browsing
- * context group (into the shell's COOP), so there the page's script clicks
- * the link (no user activation: no Sec-Fetch-User). */
+/** Playwright's WebKit stops with "Assertion error" on an input click whose navigation swaps
+ * the browsing context group (into the shell's COOP), so there the page's script clicks the
+ * link (no user activation: no Sec-Fetch-User). */
 async function follow(p: Page, link: string): Promise<void> {
   if (test.info().project.name === 'webkit') {
     // Nor does it wait with Playwright's navigation tracking: it polls.
@@ -117,10 +111,8 @@ async function follow(p: Page, link: string): Promise<void> {
   await p.waitForURL(`${T}/`);
 }
 
-/** Playwright's WebKit also stops with "Assertion error" on the first swap
- * into the shell's group from a page of another site, unless a shell page
- * already lives in the context: a tab of its own, which the measurements
- * never read. Elsewhere, nothing. */
+/** Playwright's WebKit also stops with "Assertion error" on the first swap into the shell's
+ * group from another site's page, unless a shell page already lives in the context. */
 async function warm(ctx: BrowserContext): Promise<void> {
   if (test.info().project.name !== 'webkit') return;
   const w = await ctx.newPage();
@@ -139,9 +131,6 @@ interface Stores {
   errors: string[];
 }
 
-/** The app's storage as its own script sees it: localStorage, IndexedDB,
- * CacheStorage, a native persistent cookie, the worker's registration and
- * control. With `write`, each is set to it first. */
 async function stores(f: Frame, write?: string): Promise<Stores> {
   return f.evaluate(async (w) => {
     const errors: string[] = [];
@@ -213,7 +202,6 @@ async function stores(f: Frame, write?: string): Promise<Stores> {
   }, write);
 }
 
-/** Registers the worker at / and waits for it to control the frame. */
 async function registerWorker(f: Frame): Promise<string> {
   return f.evaluate(async () => {
     try {
@@ -233,8 +221,6 @@ async function registerWorker(f: Frame): Promise<string> {
 }
 
 const STORES = ['local', 'idb', 'cache', 'cookie'] as const;
-
-// ---- the app's storage (and the worker in the normal mode) -------------------------
 
 test("the app's storage under the shell is its own, not the Workspace's, and survives a restart", async ({ browserName }) => {
   const dir = mkdtempSync('/tmp/lem-m1-');
@@ -290,8 +276,7 @@ test("the app's storage under the shell is its own, not the Workspace's, and sur
       worker: {
         tab: tabWorker,
         workspace: wsWorker,
-        // Separate when the Workspace's frame was not controlled before it
-        // registered its own (wsFirst.reg null).
+        // Separate only when the Workspace's frame was uncontrolled before registering its own.
         separateRegistrations: wsFirst.reg === null && tabAgain.reg !== null,
         tabControlsAfterRestart: tabRestart.controlled && tabRestart.ping.endsWith('sw'),
         workspaceControlsAfterRestart: wsRestart.controlled && wsRestart.ping.endsWith('sw'),
@@ -306,18 +291,16 @@ test("the app's storage under the shell is its own, not the Workspace's, and sur
       expect.soft(verdict.tabSurvivesRestart[s], `${s}: survives a restart under the shell`).toBe(true);
     }
     expect.soft(tabWorker, 'the worker registers and controls under the shell').toBe('controls');
-    // Firefox here runs with certificate errors overridden: after a restart
-    // its worker controls the frame but answers no fetch, in the Workspace
-    // too (a limit of this harness).
+    // Firefox runs here with certificate errors overridden: after a restart its worker controls
+    // the frame but answers no fetch, in the Workspace too (a limit of this harness).
     if (browserName !== 'firefox') expect.soft(verdict.worker.tabControlsAfterRestart, 'the worker controls under the shell after a restart').toBe(true);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
-// ---- native cookies: what the app frame can set with document.cookie ---------------
-// (Lem's shim keeps an app's cookies in the worker's jar, in CacheStorage;
-// these are the browser's own cookies, which app script can still set.)
+// These are the browser's own cookies, which app script can still set; Lem's shim keeps an
+// app's cookies in the worker's jar instead.
 
 test('native cookies the app frame sets under the shell, the Workspace and top level, across a restart', async ({ browserName }) => {
   const dir = mkdtempSync('/tmp/lem-m1c-');
@@ -371,8 +354,6 @@ test('native cookies the app frame sets under the shell, the Workspace and top l
     rmSync(dir, { recursive: true, force: true });
   }
 });
-
-// ---- the modes a browser can be put in here ----------------------------------------
 
 const MODES: Record<string, Array<{ name: string; extra: Launch }>> = {
   chromium: [
@@ -428,8 +409,6 @@ test('the worker, the stores and the key under the shell in private and strict m
   }
 });
 
-// ---- popups and history from a frame -----------------------------------------------
-
 interface Attempt {
   attempt: string;
   result: string;
@@ -448,8 +427,7 @@ test('a frame cannot navigate the tab: top, history, or a popup with an opener',
     for (const kind of ['app', 'term', 'nocoop'] as const) {
       const link = kind === 'app' ? '#to-root' : kind === 'term' ? '#to-term' : '#to-nocoop';
       const frameOf = (p: Page) => (kind === 'term' ? frameAt(p, `${R}/__bb/term`) : appFrame(p));
-      // Each attempt in a fresh context and tab whose history is: evil.test,
-      // then the shell.
+      // Each attempt in a fresh tab whose history is evil.test, then the shell.
       const fresh = async (): Promise<{ p: Page; f: Frame }> => {
         const ctx = await b.another();
         await warm(ctx);
@@ -501,7 +479,6 @@ test('a frame cannot navigate the tab: top, history, or a popup with an opener',
           const { p, f } = await fresh();
           await settle(p, 'history.go(-1)', await tryIn(f, 'go-1'));
         }
-        // The frame's own entry first, then two steps back.
         {
           const { p, f } = await fresh();
           const own = kind === 'app' ? `${A}/app/two` : `${R}/__bb/term?two`;
@@ -517,8 +494,7 @@ test('a frame cannot navigate the tab: top, history, or a popup with an opener',
           await settle(p, "history.back() twice after the frame's own navigation", `first: ${first}, tab after first: ${afterFirst}; second: ${second}`);
         }
       }
-      // Popups: about:blank (the frame's own origin, scriptable by it) and a
-      // cross-site page. Can the popup reach and navigate the tab?
+      // An about:blank popup has the frame's own origin and is scriptable by it.
       for (const target of ['', `${EVIL}/popup`]) {
         const { p, f } = await fresh();
         const popupP = p.context().waitForEvent('page', { timeout: 10_000 }).catch(() => null);
@@ -561,8 +537,6 @@ test('a frame cannot navigate the tab: top, history, or a popup with an opener',
   }
 });
 
-// ---- the key -----------------------------------------------------------------------
-
 /** In the shell: an ECDSA P-256 key, non-extractable, kept in lem-tab. */
 async function makeKey(): Promise<{ made: boolean; exportRefused: boolean; jwk: JsonWebKey | null; error: string }> {
   try {
@@ -594,8 +568,6 @@ async function makeKey(): Promise<{ made: boolean; exportRefused: boolean; jwk: 
   }
 }
 
-/** In the shell: the stored key signs, the stored public key verifies, the
- * private key is still non-extractable. */
 async function useKey(): Promise<{ found: boolean; extractable: boolean | null; verified: boolean; sigLength: number; error: string }> {
   try {
     const rec = await new Promise<{ key: CryptoKey; jwk: JsonWebKey } | undefined>((res, rej) => {
@@ -649,8 +621,6 @@ test("a non-extractable P-256 key in the shell's IndexedDB survives a restart", 
   }
 });
 
-// ---- the address and the session history -------------------------------------------
-
 const docsOf = (log: Logged[], from: number, origin: string) =>
   log.slice(from).filter((l) => `https://${l.host}` === origin && (l.dest === 'document' || l.dest === ''));
 
@@ -665,7 +635,6 @@ test('the address becomes / before any request, and reload, back, forward and re
     const p = await firstPage(ctx);
     await warm(ctx);
 
-    // A link from another site to a path, a query and a fragment.
     await p.goto(`${EVIL}/`);
     let mark = srv.log.length;
     await follow(p, '#to-path');
@@ -684,7 +653,6 @@ test('the address becomes / before any request, and reload, back, forward and re
     expect.soft(p.url(), 'the address is / after a link to a path').toBe(`${T}/`);
     expect.soft(leaked, 'no request after the document carries the path, query or fragment').toEqual([]);
 
-    // Back to evil.test, forward again: the entry is /.
     await p.goBack();
     const back = p.url();
     mark = srv.log.length;
@@ -703,15 +671,13 @@ test('the address becomes / before any request, and reload, back, forward and re
     out['reload'] = { url: p.url(), docRequests: reloadDocs.map((l) => ({ path: l.path, site: l.site })) };
     expect.soft(reloadDocs.map((l) => l.path), 'a reload loads /').toEqual(['/']);
 
-    // A typed address with a fragment.
     await p.goto(`${T}/p/q?r=1#frag`);
     await appFrame(p);
     out['typed'] = { url: p.url(), found: await p.evaluate(() => (window as unknown as { found?: string }).found) };
     expect.soft(p.url(), 'the address is / after a typed path').toBe(`${T}/`);
 
-    // The bounce, as the Workspace starts it: a new tab (noopener) at
-    // start, location.replace to the dashboard, location.replace back to
-    // land. The tab should hold one entry, at /.
+    // The bounce as the Workspace starts it: a noopener tab at start, location.replace to the
+    // dashboard and back to land. The tab should hold one entry, at /.
     if (browserName === 'webkit') {
       out['bounce'] = WEBKIT_SWAP;
     } else {
@@ -732,7 +698,6 @@ test('the address becomes / before any request, and reload, back, forward and re
       await d.close();
     }
 
-    // Session restore: the profile closed with the tab open, then opened again.
     await sleep(2_000);
     await ctx.close();
     mark = srv.log.length;
@@ -747,8 +712,6 @@ test('the address becomes / before any request, and reload, back, forward and re
     rmSync(dir, { recursive: true, force: true });
   }
 });
-
-// ---- processes (informational) -----------------------------------------------------
 
 test('Origin-Agent-Cluster and process separation of the shell and its frames (informational)', async ({ browserName }) => {
   const b = await ephemeral(browserName);
@@ -800,8 +763,6 @@ test('Origin-Agent-Cluster and process separation of the shell and its frames (i
   record('process separation', out);
 });
 
-// ---- cookie tossing at a t host (informational) ------------------------------------
-
 test('cookies a hostile app on another label sets for the whole site, as seen by a t host (informational)', async ({ browserName }) => {
   const b = await ephemeral(browserName);
   const out: Record<string, unknown> = {};
@@ -840,8 +801,6 @@ test('cookies a hostile app on another label sets for the whole site, as seen by
   }
   record('site-wide cookies', out);
 });
-
-// ---- Fetch Metadata and Web Locks --------------------------------------------------
 
 test('Sec-Fetch-*: what a t host is sent for each way in', async ({ browserName }) => {
   const b = await ephemeral(browserName);

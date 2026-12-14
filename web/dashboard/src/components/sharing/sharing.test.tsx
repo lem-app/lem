@@ -13,10 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The sharing screens against a mocked API: the owner's Share dialog and
-// confirmation, the invitation page, Shared with me, reports and presence;
-// every state and refusal the API names, and names a hostile party picks.
-
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { ProblemError, type Api } from '@/api/client';
@@ -71,7 +67,6 @@ type Fake = {
   ]: Mock<Fn<K>>;
 } & Pick<Api, 'machines' | 'resources'>;
 
-/** An API with the inventory (laptop, its terminal build) and the share lists; `over` replaces calls. */
 function fakeApi(over: Partial<Api> & { owned?: ShareItem[]; mine?: ShareItem[] } = {}): Fake {
   const { owned = [], mine = [], ...rest } = over;
   const fake: Fake = {
@@ -95,14 +90,12 @@ function fakeApi(over: Partial<Api> & { owned?: ShareItem[]; mine?: ShareItem[] 
 }
 
 async function render(ui: React.ReactNode, api: ReturnType<typeof fakeApi>, lem = {}, on = true) {
-  // On or off, as GET /v1/me says.
   const sharing = new SharingStore(api as unknown as Api, { on });
   await sharing.refresh('owned');
   const presence = new PresenceStore(api as unknown as Api, 'u_1');
   const toasts = new ToastStore();
   const r = renderSignedIn(ui, { api: api as unknown as Partial<Api>, sharing, presence, toasts, lem });
-  // The first poll's answer lands inside act: a task later, on whichever
-  // clock the test runs.
+  // The first poll's answer lands a task later, on whichever clock the test runs.
   await act(async () => {
     if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(0);
     else await new Promise((res) => setTimeout(res, 0));
@@ -117,7 +110,6 @@ const shareDialog = (over: Partial<DialogRequest & { kind: 'share' }> = {}): Dia
   ...over,
 });
 
-/** Nothing a name holds became markup. */
 function noMarkup(root: HTMLElement) {
   expect(root.querySelector('img')).toBeNull();
   expect((window as unknown as { pwned?: number }).pwned).toBeUndefined();
@@ -149,20 +141,16 @@ describe('Share dialog: inviting', () => {
     const life = within(d).getByLabelText('Access ends after') as HTMLSelectElement;
     expect(life.selectedOptions[0]?.textContent).toBe('7 days');
     expect(d.textContent).toContain('If no one accepts, the invitation expires after 7 days.');
-    // By email (the default): access starts at acceptance, and the sign-in
-    // comes before the invitation is sent.
     expect(d.textContent).toContain('Starts when they accept.');
     expect(d.textContent).toContain("You'll confirm it's you before it's sent.");
     expect(d.textContent).not.toContain("You'll confirm it's you again");
     fireEvent.click(type);
     expect(life.selectedOptions[0]?.textContent).toBe('24 hours');
     expect([...life.options].map((o) => o.textContent).at(-1)).toBe('30 days');
-    // By link: access starts at the owner's confirm, signed in again.
     fireEvent.click(within(d).getByRole('radio', { name: 'Create a link' }));
     expect(d.textContent).toContain('Starts when you give access.');
     expect(d.textContent).toContain("You'll confirm it's you again when you give access.");
-    // Nothing made yet: the dialog is closed, not done.
-    // The X and the footer's Close.
+    // Nothing made yet: closed, not done.
     expect(within(d).getAllByRole('button', { name: 'Close' })).toHaveLength(2);
     expect(within(d).queryByRole('button', { name: 'Done' })).toBeNull();
   });
@@ -215,10 +203,9 @@ describe('Share dialog: inviting', () => {
     expect(ready.textContent).toContain(
       "When they accept, you'll see it on Home. You check it's them, then give access.",
     );
-    // Copy link is the main button; Done is not.
     expect(within(ready).getByRole('button', { name: 'Copy link' }).className).toContain('bg-primary');
     expect(within(ready).getByRole('button', { name: 'Done' }).className).not.toContain('bg-primary');
-    // The step's heading has the focus (the button that had it is gone).
+    // The button that had the focus is gone, so the step's heading takes it.
     expect(document.activeElement?.textContent).toBe('Send this invitation link');
   });
 
@@ -368,7 +355,6 @@ describe('Confirm: giving access to the account that accepted', () => {
     expect(within(d).getByTestId('confirm-typist-line').textContent).toBe(
       'Bob Smith will be able to run any command as you on laptop, read and change your files, and open your other terminals there.',
     );
-    // An ordinary acceptance: no warning, Give access is the main button.
     expect(within(d).queryByTestId('confirm-risk')).toBeNull();
     expect(within(d).getByRole('button', { name: 'Give access' }).className).toContain('bg-primary');
   });
@@ -400,7 +386,6 @@ describe('Confirm: giving access to the account that accepted', () => {
       'This account was created 3 days ago.',
     );
     cleanup();
-    // Can view: no warning.
     d = await confirmDialog(fakeApi(), { ...noEmail, role: 'terminal.viewer', lifetime: 7 * 86400 });
     expect(within(d).queryByTestId('confirm-risk')).toBeNull();
   });
@@ -449,7 +434,6 @@ describe('Confirm: giving access to the account that accepted', () => {
     );
     to.mockRestore();
     cleanup();
-    // Back from it: not said again.
     const again = await confirmDialog(fakeApi(), accepted, { signedIn: true });
     expect(again.textContent).not.toContain("You'll sign in again first.");
   });
@@ -505,7 +489,6 @@ describe('the invitation page', () => {
     expect(main.textContent).toContain('Accept by');
     const note = screen.getByText(/sees your name and verified email/);
     const accept = screen.getByRole('button', { name: 'Accept' });
-    // The note comes before the buttons, in reading order.
     expect(note.compareDocumentPosition(accept) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(main.textContent).toContain('anyone else on this terminal see your name');
     expect(main.textContent).toContain('If you decline, Alice Martin sees that you declined, and your name.');
@@ -661,7 +644,6 @@ describe('Report', () => {
     expect(
       (within(d).getByRole('checkbox', { name: 'Also stop sharing with Bob' }) as HTMLInputElement).checked,
     ).toBe(true);
-    // Reporting is not destructive: not red.
     expect(within(d).getByRole('button', { name: 'Send report' }).className).not.toContain('bg-red');
     fireEvent.change(within(d).getByLabelText('What happened (optional)'), {
       target: { value: 'asked for my password' },
@@ -780,7 +762,6 @@ describe('presence on a shared tab', () => {
     expect(line.textContent).toContain('Someone (viewing)');
     expect(line.textContent).not.toContain('Ada');
     expect(api.sharedPresence).toHaveBeenCalledWith(SHR);
-    // A guest stops no one.
     expect(within(line).queryByRole('button')).toBeNull();
   });
 
@@ -854,8 +835,7 @@ describe('presence on a shared tab', () => {
   });
 
   it('someone joins or leaves: a note, read out politely', async () => {
-    // Joins and leaves are seen a PRESENCE_POLL_MS apart: on a fake clock
-    // the polls cost no real time.
+    // Polls are PRESENCE_POLL_MS apart; a fake clock makes them cost no real time.
     fakeClock();
     const seen: PresenceResponse[] = [
       { online: true, attached_by: [] },
@@ -902,12 +882,11 @@ describe("the owner's notes and lists", () => {
     expect(notice.textContent).toContain('Bob Smith joined build on laptop (Can type).');
     expect(notice.textContent).not.toContain('Carol');
     expect(waitingBadge(sharing.getSnapshot())).toBe(1);
-    // Read again (a reload, a later visit): still there, as the server keeps it.
+    // Read again, as on a reload: the server keeps it.
     await act(async () => {
       await sharing.refresh('owned');
     });
     expect(screen.getByTestId('joined-notice').textContent).toContain('Bob Smith joined');
-    // Dismiss: the server is told, and once it no longer reports it, it is gone.
     api.shares.mockImplementation(async () => ({ shares: [{ ...given, joined_notice: false }, confirmed] }));
     fireEvent.click(within(notice).getByRole('button', { name: 'Dismiss' }));
     await waitFor(() => expect(screen.queryByTestId('joined-notice')).toBeNull());
@@ -1136,7 +1115,6 @@ describe("a guest's tab is marked by Lem, not by the owner's words", () => {
     expect(line.textContent).toContain('alice@example.com');
   });
 
-  /** A phone (or a short viewport): the compact media query matches. */
   const asPhone = () =>
     vi.stubGlobal(
       'matchMedia',
@@ -1159,7 +1137,6 @@ describe("a guest's tab is marked by Lem, not by the owner's words", () => {
       const api = fakeApi({ sharedPresence: vi.fn(async () => ({ online: true, attached_by: [] })) });
       await render(<SharedLine tab={hostile} shown />, api);
       const line = await screen.findByTestId('shared-line');
-      // Lem's mark first, then "by" (shown, not only read out), then the name as text.
       expect(line.textContent?.startsWith('Shared with youShared by Your own terminal')).toBe(true);
       const by = within(line).getByText('by');
       expect(by.className).not.toContain('sr-only');
@@ -1303,7 +1280,6 @@ describe("a guest's view that ended (stream_end, or a revoke)", () => {
     } as unknown as Tab;
     return { tab, conn };
   };
-  /** The tab's pane state, with Shared with me as `mine` says. */
   async function shown(snapshot: Record<string, unknown>, mine: ShareItem[]) {
     const { tab, conn } = viewTab(snapshot);
     const r = await render(<PaneState tab={tab} place="" />, fakeApi({ mine }));

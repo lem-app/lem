@@ -13,9 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/** How an engine is updated: lem update from v0.1.4 on, the installer
- * before it (a v0.1.3 lem update refuses v0.1.4's manifest) and when the
- * version cannot tell. */
+// A v0.1.3 lem update refuses v0.1.4's manifest, so older engines update by the installer.
 
 import { describe, expect, it } from 'vitest';
 import { engineUpdateSentence, engineUpdateWay } from '@/lib/engine-features';

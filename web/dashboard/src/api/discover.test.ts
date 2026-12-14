@@ -41,7 +41,6 @@ const vectors = JSON.parse(
   readFileSync(resolve(process.cwd(), '../../protocol/app-discover-v1-vectors.json'), 'utf8'),
 ) as Vectors;
 
-/** The recipient's private key from its scalar and public point. */
 async function recipient(d: string, pubRaw: Uint8Array): Promise<CryptoKey> {
   const jwk: JsonWebKey = {
     kty: 'EC',

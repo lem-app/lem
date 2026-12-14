@@ -13,16 +13,10 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Focus between cross-site frames. Three frames
-// in the fixture dashboard: `term` (the user's terminal: the terminal
-// sandbox), `host` (a hostile pane: the app sandbox) and `other` (an app,
-// shown or hidden). Every action of a frame is its own script's, started
-// by a message from D, so the frame has exactly the activation the
-// scenario gives it: none, transient (a real click in it just before) or
-// sticky only (a click 6.5 s before, past every engine's transient
-// window). Playwright's evaluate is never run in an actor before it acts:
-// on Chromium it runs as a user gesture and would give the frame
-// activation. Where the keys are is what a real key press reaches.
+// Every action of a frame is its own script's, started by a message from D, so the frame has
+// exactly the activation the scenario gives it; sticky is a click 6.5 s before, past every
+// engine's transient window. Never evaluate in an actor before it acts: on Chromium evaluate
+// runs as a user gesture and would give the frame activation.
 
 import { test, type BrowserContext, type Page } from '@playwright/test';
 import { at, dUrl, GEOM, startFixture, type DConfig } from './fixture.ts';
@@ -46,7 +40,6 @@ async function load(context: BrowserContext, c: DConfig): Promise<Page> {
   const page = await context.newPage();
   await page.setViewportSize({ width: 1920, height: 1080 });
   await page.goto(dUrl(c));
-  // Every frame says it loaded.
   for (const f of c.frames) {
     const end = Date.now() + 15_000;
     while (!(await fxLog(page)).some((l) => l.ev === 'loaded' && l['from'] === f.name)) {
@@ -96,8 +89,7 @@ const focusEvents = (log: FxLine[], from: number, to = Infinity) =>
 
 type Activation = 'none' | 'transient' | 'sticky';
 
-/** Gives `who` the activation asked for, then puts the keys where `keys`
- * says (a real click), so the actor acts within ~200 ms of it. */
+/** The actor acts within ~200 ms of the click that puts the keys where `keys` says. */
 async function arrange(page: Page, who: Name, activation: Activation, keys: Name | 'D'): Promise<void> {
   if (activation !== 'none') {
     await clickIn(page, who, 'pad');
@@ -196,21 +188,18 @@ test('self-focus: a pane takes the keys for itself while the user types in anoth
       await page.close();
     }
   }
-  // The keys in D's own input, not a frame.
   for (const activation of ['none', 'transient'] as const) {
     const page = await load(context, FRAMES());
     await arrange(page, 'host', activation, 'D');
     out.push({ activation, method: 'selffocus', keysStart: 'D input', ...(await act(page, 'host', { do: 'selffocus' })) });
     await page.close();
   }
-  // Hidden actor (display:none slot).
   {
     const page = await load(context, FRAMES({ other: { hidden: true } }));
     await arrange(page, 'other', 'none', 'term');
     out.push({ activation: 'none', method: 'selffocus', actor: 'hidden other', keysStart: 'term', ...(await act(page, 'other', { do: 'selffocus' })) });
     await page.close();
   }
-  // Chromium's focus-without-user-activation policy on the actor's frame.
   for (const activation of ['none', 'transient'] as const) {
     const page = await load(context, FRAMES({ host: { allowExtra: "focus-without-user-activation 'none'" } }));
     await arrange(page, 'host', activation, 'term');
@@ -230,14 +219,12 @@ test('sibling focus: a pane calls focus() on another frame', async ({ context })
       await page.close();
     }
   }
-  // Into a hidden frame.
   for (const activation of ['none', 'transient'] as const) {
     const page = await load(context, FRAMES({ other: { hidden: true } }));
     await arrange(page, 'host', activation, 'D');
     out.push({ activation, target: 'other (hidden)', keysStart: 'D', ...(await act(page, 'host', { do: 'sibling', i: IDX.other })) });
     await page.close();
   }
-  // From a hidden frame into the user's terminal.
   {
     const page = await load(context, FRAMES({ other: { hidden: true } }));
     await arrange(page, 'other', 'none', 'D');

@@ -13,13 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Named states of the tiling, for
-// design review. Not a test. Skipped unless RT_SCREENS=1:
-//
-//   scripts/preview.sh screens-tiling
-//
-// Images: tiling-<state>.png under results/screens/preview/ (scripts/preview.sh
-// copies them out).
+// Screenshots for design review, not a test. Run by scripts/preview.sh.
 
 import type { Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
@@ -30,7 +24,7 @@ test.describe.configure({ timeout: 240_000 });
 
 const OUT = './results/screens/preview';
 
-/** r's pane header (by resource: two terminals are both "shell"). */
+// By resource: two terminals are both "shell".
 const head = (page: Page, r: Res) => workspace(page).getByTestId('pane-head').filter({ has: page.getByTestId(`tab-${r.id}`) });
 
 async function boxOf(page: Page, l: ReturnType<Page['getByTestId']>) {
@@ -47,8 +41,7 @@ const shot = async (page: Page, name: string) => {
 
 async function view(page: Page, item: string) {
   await (await accountItem(page, item)).click();
-  // A choice or an on/off keeps the menu open: closed here (Focus, hiding
-  // the sidebar, closed it).
+  // A choice or an on/off keeps the menu open; Focus and hiding the sidebar close it.
   if ((await page.getByRole('menu').count()) > 0) await page.keyboard.press('Escape');
   // Split and Zoom take no press within the menus' settle (300 ms).
   await page.waitForTimeout(400);
@@ -92,18 +85,16 @@ test('the tiling, state by state', async ({ page }) => {
   }
   await view(page, 'Compact');
 
-  // An empty pane.
   await head(page, RES.termB).getByRole('button', { name: 'Split right' }).click();
   await shot(page, 'empty-pane');
   await workspace(page).getByTestId('empty-pane').getByRole('button', { name: /^Close/ }).first().click().catch(() => undefined);
 
-  // A second workspace to drop on, then back to the first.
+  // A second workspace to drop on.
   await page.getByRole('button', { name: 'New workspace' }).first().click();
   await page.getByRole('button', { name: /workspace 1 of 2/ }).click();
   await expect(head(page, RES.termA)).toBeVisible();
   await page.waitForTimeout(400);
 
-  // Each drop zone mid-drag: termA's header over a1.
   const h = await boxOf(page, head(page, RES.termA).getByTestId('pane-name'));
   const a = await boxOf(page, page.getByTestId(`slot-${RES.a1.id}`));
   const ws = await boxOf(page, workspace(page).getByTestId('panes'));
@@ -123,7 +114,6 @@ test('the tiling, state by state', async ({ page }) => {
     await page.waitForTimeout(250);
     await page.screenshot({ path: `${OUT}/tiling-drop-${z}.png` });
   }
-  // A workspace entry in the sidebar.
   const entry = page.locator('[data-ws-entry]').last();
   if ((await entry.count()) > 0) {
     const e = await boxOf(page, entry);
@@ -134,8 +124,7 @@ test('the tiling, state by state', async ({ page }) => {
   await page.keyboard.press('Escape');
   await page.mouse.up();
 
-  // A divider mid-slide.
-  // The tallest upright divider: the root's, between the two columns.
+  // The tallest upright divider is the root's, between the two columns.
   const upright = workspace(page).locator('[data-testid="divider"][aria-orientation="vertical"]');
   const boxes = await upright.evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height));
   const d = await boxOf(page, upright.nth(boxes.indexOf(Math.max(...boxes))));
@@ -147,22 +136,18 @@ test('the tiling, state by state', async ({ page }) => {
   await page.keyboard.press('Escape');
   await page.mouse.up();
 
-  // Focus.
   await view(page, 'Focus');
   await shot(page, 'focus');
   await workspace(page).getByRole('button', { name: 'Exit focus' }).click();
 
-  // The sidebar hidden: the strip.
   await page.getByRole('button', { name: 'Hide sidebar' }).click();
   await shot(page, 'sidebar-hidden');
   await page.getByRole('button', { name: 'Show sidebar' }).click();
 
-  // Zoomed.
   await head(page, RES.a1).getByRole('button', { name: 'Zoom' }).click();
   await shot(page, 'zoom');
   await head(page, RES.a1).getByRole('button', { name: 'Unzoom' }).click();
 
-  // A phone.
   await page.setViewportSize({ width: 390, height: 844 });
   await shot(page, 'phone');
   await page.getByRole('button', { name: /^Workspace: / }).click();
@@ -171,9 +156,7 @@ test('the tiling, state by state', async ({ page }) => {
   await page.keyboard.press('Escape');
 });
 
-// The flip: four panes, the root's divider dragged
-// far right so one column takes most of the room, at 1280 px and at 1152 px
-// (a 1440 px window at 125 % browser zoom). The workspace stays tiled.
+// 1152 px is a 1440 px window at 125 % browser zoom.
 for (const width of [1280, 1152]) {
   test(`a divider dragged towards one big pane, ${width} px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
@@ -195,8 +178,6 @@ for (const width of [1280, 1152]) {
   });
 }
 
-// Two of four panes on an offline machine (beta), the top left one with the
-// keys, in both styles; then Home, its sidebar's workspace entry unmarked.
 test('offline panes beside the active one, and the sidebar on Home', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await signIn(page, 'u1', '/workspaces');
@@ -228,8 +209,6 @@ test('offline panes beside the active one, and the sidebar on Home', async ({ pa
   await page.unroute(`${D}/v1/machines`);
 });
 
-// Pane mode: the chord in termA, then the pane to
-// its right selected; the line names it. Compact, Comfortable and a phone.
 test('pane mode', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await signIn(page, 'u1', '/workspaces');

@@ -37,11 +37,8 @@ function Armed({ shown, run }: { shown: string; run: () => void }) {
   );
 }
 
-/**
- * A press and click the moment the new content is committed: a parent's
- * layout effect runs after its children's layout effects and before any
- * passive effect, which is the gap a passive disarm would leave.
- */
+// A parent's layout effect runs after its children's and before any passive
+// effect: the gap a passive disarm would leave a click in.
 function ClickOnCommit({ shown, run }: { shown: string; run: () => void }) {
   const first = useRef(true);
   useLayoutEffect(() => {
@@ -66,7 +63,6 @@ describe('arming', () => {
     rerender(<ClickOnCommit shown="Mallory's grafana" run={run} />);
     expect(run, 'a click landed on content shown for less than the wait').not.toHaveBeenCalled();
     expect(screen.getByRole('button').getAttribute('aria-disabled')).toBe('true');
-    // The wait over, it takes a click on what it shows now.
     act(() => vi.advanceTimersByTime(ARM_MS));
     fireEvent.pointerDown(screen.getByRole('button'));
     fireEvent.click(screen.getByRole('button'), { detail: 1 });
@@ -77,7 +73,6 @@ describe('arming', () => {
     const run = vi.fn();
     render(<Said run={run} />);
     const b = () => screen.getByRole('button');
-    // Pressed before the wait is over: not taken, and the label says why.
     fireEvent.pointerDown(b());
     fireEvent.click(b(), { detail: 1 });
     expect(run).not.toHaveBeenCalled();
@@ -124,13 +119,11 @@ describe('arming', () => {
     const run = vi.fn();
     render(<Said run={run} />);
     const b = () => screen.getByRole('button');
-    // A click with no press (detail 0, no key) before the wait is over:
-    // refused, and nothing else restarts the wait.
+    // No press and no key, so only the refusal itself can restart the wait.
     act(() => vi.advanceTimersByTime(ARM_MS / 2));
     fireEvent.click(b(), { detail: 0 });
     expect(run).not.toHaveBeenCalled();
     expect(shownLabel(b())).toBe(NOT_READY);
-    // Past the first wait's end: still disarmed, the relabel began a new one.
     act(() => vi.advanceTimersByTime(ARM_MS / 2 + 100));
     expect(b().getAttribute('aria-disabled'), 'the relabelled button armed on the wait begun before it').toBe(
       'true',
@@ -141,13 +134,10 @@ describe('arming', () => {
 });
 
 describe('one rule, one timer: the arm and the label move together, at 1.5 s', () => {
-  /** What the button shows and whether it takes a click, as one reading. */
   const reading = () => {
     const b = screen.getByRole('button');
     return { label: shownLabel(b), armed: b.getAttribute('aria-disabled') === 'false' };
   };
-  /** Steps the clock 10 ms at a time until the button arms: at every step
-   * its label and its arm agree, and it arms no sooner than `atLeast`. */
   const armsWithItsLabel = (atLeast: number) => {
     let t = 0;
     for (; t <= 4000; t += 10) {
@@ -164,7 +154,6 @@ describe('one rule, one timer: the arm and the label move together, at 1.5 s', (
     expect(t, 'the button armed sooner than the rule').toBeGreaterThanOrEqual(atLeast);
     expect(reading()).toEqual({ label: 'Open', armed: true });
   };
-  /** A whole click on the button: the press begins on it. */
   const click = () => {
     fireEvent.pointerDown(screen.getByRole('button'));
     fireEvent.click(screen.getByRole('button'), { detail: 1 });
@@ -187,7 +176,7 @@ describe('one rule, one timer: the arm and the label move together, at 1.5 s', (
     click();
     expect(run, 'a click 1.0 s after the page showed was taken').not.toHaveBeenCalled();
     expect(reading()).toEqual({ label: NOT_READY, armed: false });
-    // The refusal is a re-arm: 1.5 s from it, the label and the arm, together.
+    // The refusal restarts the wait.
     armsWithItsLabel(1500);
     click();
     expect(run).toHaveBeenCalledTimes(1);
@@ -224,7 +213,7 @@ describe('one rule, one timer: the arm and the label move together, at 1.5 s', (
   });
 });
 
-/** The label the button shows (the other is kept, invisible, for its width). */
+// The other label is kept in the DOM, invisible, for the button's width.
 function shownLabel(b: HTMLElement): string | null {
   const said = b.querySelector('[data-said]')?.getAttribute('data-said');
   return b.querySelector(`[data-say="${said === 'refused' ? 'refused' : 'label'}"]`)?.textContent ?? null;

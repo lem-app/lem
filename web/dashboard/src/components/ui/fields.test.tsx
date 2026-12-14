@@ -13,10 +13,8 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// iOS Safari zooms the page into a focused field whose text is under 16 px,
-// and leaves it zoomed after. Every field is 16 px below md: the shared
-// ones (card.tsx) by fieldText, a call site's smaller size md: only, and a
-// raw text field carries fieldText itself.
+// iOS Safari zooms into a focused field whose text is under 16 px and stays
+// zoomed, so every field must be 16 px below md.
 
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';

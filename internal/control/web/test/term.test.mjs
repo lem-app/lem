@@ -13,13 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// node --test internal/control/web/test/term.test.mjs
-//
-// term.js's pure parts: the paste filter, which keys are
-// left to the browser's clipboard, and the touch screen's font size and
-// scroll arithmetic. The browser behaviour itself is
-// web/tests-runtime/tests/specs/terminal.spec.ts.
-
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
@@ -54,7 +47,6 @@ test('cleanPaste removes ESC and every C1 control, and nothing else', () => {
     let c1 = '';
     for (let c = 0x80; c <= 0x9f; c++) c1 += String.fromCharCode(c);
     assert.equal(cleanPaste(`x${c1}y`), 'xy');
-    // The neighbours stay: DEL, NBSP, Latin-1, wide text.
     assert.equal(cleanPaste('\x7f\xa0é中\t'), '\x7f\xa0é中\t');
 });
 
@@ -71,7 +63,7 @@ test('Ctrl+C copies only with a selection, off a Mac; otherwise it is ^C', () =>
     assert.equal(clipboardKey(key(67, { ctrlKey: true }), { mac: false, selection: false }), null);
     assert.equal(clipboardKey(key(67, { ctrlKey: true }), { mac: true, selection: true }), null);
     assert.equal(clipboardKey(key(67), { mac: false, selection: true }), null);
-    // Ctrl+Insert copies a selection too; with none it is xterm's.
+    // Ctrl+Insert (45) copies a selection too.
     assert.equal(clipboardKey(key(45, { ctrlKey: true }), { mac: false, selection: true }), 'copy');
     assert.equal(clipboardKey(key(45, { ctrlKey: true }), { mac: false, selection: false }), null);
 });
@@ -88,7 +80,6 @@ test('Cmd+C copies a selection on a Mac; with none, and off a Mac, it is not thi
     assert.equal(clipboardKey(key(67, { metaKey: true, shiftKey: true }), { mac: true, selection: true }), null);
     assert.equal(clipboardKey(key(67, { metaKey: true, altKey: true }), { mac: true, selection: true }), null);
     assert.equal(clipboardKey(key(67, { metaKey: true }), { mac: false, selection: true }), null);
-    // Cmd+V stays the browser's own paste, untouched.
     assert.equal(clipboardKey(key(86, { metaKey: true }), { mac: true, selection: false }), null);
 });
 
@@ -102,13 +93,11 @@ test('the SYN reply says scroll only as {"scroll":true}', () => {
 });
 
 test('touch scroll: advertised, else by version, and yes when the version cannot tell', () => {
-    // A later engine says so in its SYN reply, whatever its version reads.
+    // touchScroll(advertised, the version has it)
     for (const v of [true, false, undefined]) assert.equal(touchScroll(true, v), true, String(v));
-    // The released v0.1.4 does not say so: its version does.
     assert.equal(touchScroll(false, true), true);
-    // v0.1.3 and older: the note.
     assert.equal(touchScroll(false, false), false);
-    // lem-dev, no version yet: scroll (a wrong yes does nothing).
+    // A dev build has no version: a wrong yes does nothing.
     assert.equal(touchScroll(false, undefined), true);
 });
 
@@ -142,22 +131,21 @@ test('a long press is LONG_PRESS ms; an unanswered scroll holds the next for SCR
 });
 
 test('a long press on a blank cell is the system\'s menu where the platform took the field over the grid, else the bar', () => {
-    // The platform's long press gave the field the focus, or took the touch
-    // over (a cancel): its menu is up, and the bar would cover it.
+    // The platform's own menu is up (it focused the field or cancelled the
+    // touch), and the bar would cover it.
     assert.equal(blankPress({ layer: true, cancelled: false, focused: true }), 'system');
     assert.equal(blankPress({ layer: true, cancelled: true, focused: false }), 'system');
-    // Lifted before the platform's own long press: the bar, so paste is
-    // still there.
+    // Lifted before the platform's long press: the bar, so paste is still there.
     assert.equal(blankPress({ layer: true, cancelled: false, focused: false }), 'bar');
-    // No field (a fine pointer, a touch laptop): the bar, as before.
+    // No field: a fine pointer, a touch laptop.
     assert.equal(blankPress({ layer: false, cancelled: false, focused: false }), 'bar');
     assert.equal(blankPress({ layer: false, cancelled: true, focused: true }), 'bar');
 });
 
 test('a paste field\'s insert goes as a paste when it is more than one character or has a control', () => {
-    // A key's character, an emoji (two UTF-16 units, one character): typed.
+    // An emoji is two UTF-16 units but one character.
     for (const t of ['a', 'é', '1', ' ', '😀']) assert.equal(insertAsPaste(t), false, JSON.stringify(t));
-    // AutoFill, Scan Text, a suggestion; ESC, a line end, DEL, C1 CSI: a paste.
+    // AutoFill, Scan Text and suggestions insert several characters at once.
     for (const t of ['ab', 'hello ', 'rm -rf x\nls', '\x1b', '\r', '\n', '\x7f', '\x9b', '\x03']) {
         assert.equal(insertAsPaste(t), true, JSON.stringify(t));
     }
@@ -238,12 +226,9 @@ test('the touch default is the largest half pixel at which 80 columns fit, from 
     const s = autoFont(iphone);
     assert.equal(s, 8);
     assert.ok(iphone(s) >= 80 && iphone(s + 0.5) < 80);
-    // A small phone: the floor, even if fewer columns fit.
     assert.equal(autoFont(colsAt(300)), 7);
-    // Landscape, a tablet: the desktop size, never more.
     assert.equal(autoFont(colsAt(836)), 14);
     assert.equal(autoFont(colsAt(2000)), 14);
-    // Exactly: every candidate checked is on the half-pixel grid.
     const tried = [];
     autoFont((size) => { tried.push(size); return colsAt(500)(size); });
     assert.ok(tried.every((t) => t * 2 === Math.round(t * 2) && t >= 7 && t <= 14), String(tried));
@@ -276,7 +261,6 @@ test('finger travel is one wheel step per row, the remainder carried', () => {
     assert.deepEqual(dragSteps(2, -14, 10), { steps: -1, carry: -2 });
     assert.deepEqual(dragSteps(0, 9, 10), { steps: 0, carry: 9 });
     assert.deepEqual(dragSteps(4, 9, 0), { steps: 0, carry: 0 });
-    // Many small moves add up to the same steps as one long one.
     let c = 0;
     let n = 0;
     for (let i = 0; i < 100; i++) {
@@ -300,7 +284,6 @@ test('momentum decays to a stop, and its travel is the integral of its speed', (
     // 1 px/ms coasts about 1/-ln(0.995) = 200 px, less the tail under min.
     assert.ok(travel > 180 && travel < 200, String(travel));
     assert.ok(frames < 60, String(frames));
-    // Frame rate does not change the distance.
     const at = (dt) => {
         let w = 1;
         let d = 0;
@@ -327,21 +310,19 @@ test('a flick\'s velocity is from its events\' own times, however late the page 
     // A touch event's time is its timeStamp, on performance.now()'s clock.
     assert.equal(eventTime(1000, 1400), 1000);
     assert.equal(eventTime(1000, 1000), 1000);
-    // Not a time on that clock from the last ten seconds: the time it is run.
+    // Anything not on that clock within the last ten seconds: the time it is run.
     assert.equal(eventTime(1.7e12, 5000), 5000);
     assert.equal(eventTime(6000, 5000), 5000);
     assert.equal(eventTime(0, 5000), 5000);
     assert.equal(eventTime(undefined, 5000), 5000);
     assert.equal(eventTime(Number.NaN, 5000), 5000);
     assert.equal(eventTime(1000, 12000), 12000);
-    // A flick at 1 px/ms: touched at 1000, moves every 16 ms, lifted at
-    // 1064. The page, busy, runs its events at 1100, 1300, 1320, 1340, 1360
-    // and the lift at 1480.
+    // A 1 px/ms flick lifted at 1064, whose events a busy page runs from 1100
+    // to 1480.
     const moves = [[1000, 0], [1016, 16], [1032, 32], [1048, 48], [1064, 64]];
     const run = [1100, 1300, 1320, 1340, 1360];
     const byEvent = moves.map(([t, y], i) => [eventTime(t, run[i]), y]);
     assert.equal(releaseVelocity(byEvent, eventTime(1064, 1480)), 1);
-    // Timed by when the page ran them, the same flick does not coast.
     const byRun = moves.map(([, y], i) => [run[i], y]);
     assert.equal(releaseVelocity(byRun, 1480), 0);
 });
@@ -376,14 +357,14 @@ test('program copy: the clipboard and the default selection, as programs send th
 });
 
 test('program copy: the SYN declines copies when the machine is Off, and only then by default', () => {
-    // Off: copy:false, whatever else; the engine starts no watch for it.
+    // copy:false tells the engine to start no watch.
     assert.deepEqual(synCopyMember(false, true), { copy: false });
     assert.deepEqual(synCopyMember(true, true), { copy: false });
-    // Allowed, and Ask first (the default watches, so the first copy can ask).
+    // Ask first watches too, so the first copy can ask.
     assert.equal(WATCH_WHEN_ASKING, true);
     assert.deepEqual(synCopyMember(true, false), {});
     assert.deepEqual(synCopyMember(false, false), {});
-    // Opt-in (the one constant flipped): only Allowed takes copies.
+    // The third argument stands for WATCH_WHEN_ASKING flipped.
     assert.deepEqual(synCopyMember(false, false, false), { copy: false });
     assert.deepEqual(synCopyMember(true, false, false), {});
 });
@@ -424,32 +405,24 @@ test('program copy: the window covers a release and a relayed round trip, not la
     assert.ok(PROGRAM_COPY.window >= 1000 && PROGRAM_COPY.window <= 5000);
 });
 
-// Under a tab shell, a copy message only lowers the mode, or
-// raises it to allowed as the answer to the frame's own question.
 test('tabCopy: from the tab shell, copy only lowers, or answers the frame\'s own question; Off is never lifted', () => {
     const allowed = { allow: true, off: false };
     const ask = { allow: false, off: false };
     const off = { allow: false, off: true };
-    // Lower: Allowed to Ask first, to Off; Ask first to Off.
     assert.deepEqual(tabCopy(allowed, { allow: false }, false), ask);
     assert.deepEqual(tabCopy(allowed, { allow: false, off: true }, false), off);
     assert.deepEqual(tabCopy(ask, { allow: false, off: true }, false), off);
     assert.deepEqual(tabCopy(allowed, { allow: true }, false), allowed);
-    // Raise: only after this frame asked.
     assert.deepEqual(tabCopy(ask, { allow: true }, false), ask);
     assert.deepEqual(tabCopy(ask, { allow: true }, true), allowed);
-    // Off stays Off, asked or not, whatever the message says.
     for (const asked of [false, true]) {
         assert.deepEqual(tabCopy(off, { allow: true }, asked), off);
         assert.deepEqual(tabCopy(off, { allow: true, off: false }, asked), off);
     }
-    // Allowed with off in the same message is Off.
     assert.deepEqual(tabCopy(allowed, { allow: true, off: true }, true), off);
 });
 
-// A tab's Program copy switch pauses the mode the frame holds
-// and gives back exactly that mode, never more. The frame's steps for each
-// copy message from the shell: the mode by tabCopy, then pausedCopy.
+// The frame applies tabCopy, then pausedCopy, to each copy message from the shell.
 test('pausedCopy: a tab\'s switch off writes nothing; on gives back the mode held, never more', () => {
     const step = (held, m, asked = false) => {
         const mode = tabCopy(held, m, asked);
@@ -458,14 +431,12 @@ test('pausedCopy: a tab\'s switch off writes nothing; on gives back the mode hel
     const allowed = { allow: true, off: false };
     const ask = { allow: false, off: false };
     const off = { allow: false, off: true };
-    // Allowed: off writes nothing, and the mode is kept underneath.
     let s = step(allowed, { allow: true, paused: true });
     assert.deepEqual(s.now, { allow: false, off: false });
     assert.deepEqual(s.mode, allowed);
-    // On again: Allowed, as before.
     s = step(s.mode, { allow: true });
     assert.deepEqual(s.now, allowed);
-    // Ask first: paused and back, still Ask first; the switch is no answer.
+    // The switch is no answer to a question.
     s = step(ask, { allow: false, paused: true });
     assert.deepEqual(s.now, ask);
     for (const asked of [false, true]) {
@@ -473,8 +444,8 @@ test('pausedCopy: a tab\'s switch off writes nothing; on gives back the mode hel
         s = step(s.mode, { allow: false }, asked);
         assert.deepEqual(s.now, ask);
     }
-    // The switch on is never a raise: a shell that says allow on the way
-    // back over Ask first or Off gets no more than the mode held.
+    // A shell that says allow as the switch comes back on gets no more than
+    // the mode held.
     assert.deepEqual(step(ask, { allow: true }).now, ask);
     assert.deepEqual(step(off, { allow: true }).now, off);
     assert.deepEqual(step(off, { allow: true, off: false }, true).now, off);
@@ -483,13 +454,10 @@ test('pausedCopy: a tab\'s switch off writes nothing; on gives back the mode hel
     s = step(s.mode, { allow: false, off: true, paused: true });
     s = step(s.mode, { allow: true });
     assert.deepEqual(s.now, off);
-    // Paused never lifts an Off, and never says the SYN takes copies.
     assert.deepEqual(pausedCopy(off, true), off);
     assert.deepEqual(pausedCopy(off, false), off);
 });
 
-// The clipboard stays write-only in the
-// frames a tab shell holds, as in the Workspace: no runtime file reads it.
 test('no resource-frame file reads the clipboard: no read or readText, no execCommand paste', () => {
     const files = ['term.js', 'keybar.js', 'lem-frame.js', 'app-frame.js', 'connection.js', 'clear.js', 'ws-shim.js',
         'device-shim.js', 'label-sw.js', 'runtime-common.js', 'lem-label.js', 'lem-wire.js', 'lem-protocol.js'];
@@ -504,8 +472,6 @@ test('no resource-frame file reads the clipboard: no read or readText, no execCo
     }
 });
 
-// The question's answer window: a copy message from the tab
-// shell answers this frame's copy_ask only within PROGRAM_COPY.offerFor.
 test('askAnswered: an allow answers the ask only within offerFor; later it is no answer, and stays Ask first', () => {
     const at = 1000;
     assert.equal(askAnswered(null, at), false);
@@ -514,7 +480,6 @@ test('askAnswered: an allow answers the ask only within offerFor; later it is no
     assert.equal(askAnswered(at, at + PROGRAM_COPY.offerFor + 1), false);
     assert.equal(askAnswered(at, at + 3_600_000), false);
     assert.equal(askAnswered(at, at - 1), false);
-    // Asked, then answered after offerFor: Ask first stays.
     const ask = { allow: false, off: false };
     assert.deepEqual(tabCopy(ask, { allow: true }, askAnswered(at, at + PROGRAM_COPY.offerFor + 1)), ask);
     assert.deepEqual(tabCopy(ask, { allow: true }, askAnswered(at, at + 10)), { allow: true, off: false });
@@ -525,7 +490,6 @@ test('the renderer: WebGL while shown and a few seconds hidden, then the DOM unt
     c.shown(true, 0);
     assert.equal(c.want('dom', 0), 'webgl');
     assert.equal(c.wait('webgl', 0), null);
-    // Hidden: kept for releaseAfter, then given back.
     c.shown(false, 1000);
     assert.equal(c.want('webgl', 3000), 'webgl');
     assert.equal(c.wait('webgl', 3000), 3000);
@@ -533,10 +497,8 @@ test('the renderer: WebGL while shown and a few seconds hidden, then the DOM unt
     assert.equal(c.wait('dom', 6000), null);
     // A hidden frame never asks for a context.
     assert.equal(c.want('dom', 1500), 'dom');
-    // Shown again: asked for again.
     c.shown(true, 7000);
     assert.equal(c.want('dom', 7000), 'webgl');
-    // A frame that starts hidden asks only once shown.
     const h = new RendererChoice();
     h.shown(false, 0);
     assert.equal(h.want('dom', 0), 'dom');
@@ -610,7 +572,7 @@ test('a software GL is known by its name: SwiftShader, llvmpipe, softpipe, "Soft
     assert.equal(appleDevice('Win32', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'), false);
     // Safari's user agent on Linux (WebKitGTK, a harness): the platform says.
     assert.equal(appleDevice('Linux x86_64', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15'), false);
-    // The list is the one place: lower case, matched inside the name.
+    // Entries are lower case, matched inside the name.
     for (const s of SOFTWARE_GL) assert.equal(s, s.toLowerCase());
     assert.ok(Object.isFrozen(SOFTWARE_GL));
 });
@@ -619,7 +581,6 @@ test('slow WebGL: output waiting and parsed under the floor, or frames too far a
     const w = (o) => ({ ms: 1000, parsed: 8 << 20, pending: 0, arrived: 8 << 20, frame: 16, ...o });
     const behind = w({ parsed: 512 << 10, pending: 900 << 10 });
     const choppy = w({ frame: 600 });
-    // Keeping up: never.
     const ok = new SlowGpu();
     for (let i = 0; i < 20; i++) assert.equal(ok.window(w({})), false);
     // Slow output that xterm keeps up with (nothing waiting): not behind.
@@ -638,7 +599,6 @@ test('slow WebGL: output waiting and parsed under the floor, or frames too far a
     // For good: fine windows, a reset, change nothing.
     s.reset();
     assert.equal(s.window(w({})), true);
-    // The floor scales with the window's length.
     const t = new SlowGpu();
     for (let i = 0; i < SLOW_GPU.windows; i++) t.window(w({ ms: 500, parsed: SLOW_GPU.parseFloor / 2 + 1, pending: 900 << 10 }));
     assert.equal(t.slow, false);
@@ -666,7 +626,6 @@ test('the pane-mode chord: a trusted Ctrl+Shift+Space keydown only; Ctrl+Space a
     const k = (mods) => ({ type: 'keydown', isTrusted: true, isComposing: false, key: ' ', code: 'Space', keyCode: 32, ctrlKey: true, altKey: false, metaKey: false, shiftKey: true, ...mods });
     assert.equal(paneChord(k({})), true);
     assert.equal(paneChord(k({ key: 'Unidentified' })), true, 'by its code, whatever the layout says');
-    // A script's dispatchEvent (isTrusted false) never enters pane mode.
     assert.equal(paneChord(k({ isTrusted: false })), false);
     assert.equal(paneChord(k({ isTrusted: undefined })), false);
     // Ctrl+Space is NUL (set-mark in an editor), Shift+Space a space.
@@ -677,10 +636,8 @@ test('the pane-mode chord: a trusted Ctrl+Shift+Space keydown only; Ctrl+Space a
     assert.equal(paneChord(k({ key: 'a', code: 'KeyA', keyCode: 65 })), false);
     assert.equal(paneChord(k({ type: 'keyup' })), false);
     assert.equal(paneChord(k({ type: 'keypress' })), false);
-    // An input method's composition keeps its keys.
     assert.equal(paneChord(k({ isComposing: true })), false);
-    // xterm makes no key of the chord (its default branch skips Ctrl with
-    // Shift), and Lem's own key map sends nothing for it either.
+    // xterm's default branch skips Ctrl with Shift, so the chord sends no bytes.
     assert.equal(keyBytes(k({})), null);
     assert.equal(keyBytes(k({}), true), null);
 });
@@ -693,12 +650,10 @@ test('find opens on Ctrl+Shift+F, or Cmd+F on a Mac, a key no program gets; Ctrl
     // ^F (readline's forward-char, an editor's page down) is the program's.
     assert.equal(findKey(k({ ctrlKey: true }), false), false);
     assert.equal(findKey(k({ ctrlKey: true }), true), false);
-    // Not with Alt, not on Cmd off a Mac, not Ctrl+Shift on a Mac (Cmd's).
     assert.equal(findKey(k({ ctrlKey: true, shiftKey: true, altKey: true }), false), false);
     assert.equal(findKey(k({ metaKey: true }), false), false);
     assert.equal(findKey(k({ ctrlKey: true, metaKey: true }), true), false);
     assert.equal(findKey(k({ ctrlKey: true, shiftKey: true, key: 'G', keyCode: 71 }), false), false);
-    // Once, on keydown.
     assert.equal(findKey(k({ type: 'keyup', ctrlKey: true, shiftKey: true }), false), false);
 });
 
@@ -720,7 +675,6 @@ test('the bell: at most one flash a BELL.every, none while hidden, so a program 
     assert.ok(BELL.flash > 0 && BELL.flash <= 250);
     assert.equal(bellDue(-Infinity, 0, true), true);
     assert.equal(bellDue(-Infinity, 0, false), false, 'a hidden frame flashed');
-    // A program ringing every 10 ms for 5 s: one flash a second.
     let last = -Infinity;
     let flashes = 0;
     for (let t = 0; t < 5000; t += 10) {
@@ -735,7 +689,7 @@ test('the bell: at most one flash a BELL.every, none while hidden, so a program 
 });
 
 test('widths: the graphemes addon\'s Unicode 15 with clusters, the invisible format characters no cell, as tmux takes them', () => {
-    // The vendored addon's provider: the version and the field term.js reads.
+    // term.js relies on the vendored addon's version string and provider field.
     const src = readFileSync(new URL('../vendor/addon-unicode-graphemes-0.4.0/lib/addon-unicode-graphemes.js', import.meta.url), 'utf8');
     assert.ok(src.includes(`"${UNICODE.base}"`));
     assert.ok(src.includes('this._provider15Graphemes=new '));
@@ -761,7 +715,6 @@ test('widths: the graphemes addon\'s Unicode 15 with clusters, the invisible for
     const wide = (3 << 3) | (2 << 1);
     assert.equal(p.charProperties(0x200b, wide), (2 << 1) | 1);
     assert.equal(p.charProperties(0x2066, (1 << 1)), (1 << 1) | 1);
-    // Nothing before, or any other character: the addon's answer.
     assert.equal(p.charProperties(0x200b, 0), base.charProperties(0x200b, 0));
     assert.equal(p.charProperties(0x61, wide), base.charProperties(0x61, wide));
 });
@@ -783,10 +736,8 @@ test('links: with a mouse only Ctrl+click (Cmd+click on a Mac) acts; a tap, or a
     assert.equal(linkAction(click({ metaKey: true }), { mac: true, touch: false, view: false }), 'open');
     assert.equal(linkAction(click({ ctrlKey: true }), { mac: true, touch: false, view: false }), null);
     assert.equal(linkAction(click(), { mac: true, touch: false, view: false }), null);
-    // A view asks, on the same click.
     assert.equal(linkAction(click({ ctrlKey: true }), { mac: false, touch: false, view: true }), 'ask');
     assert.equal(linkAction(click(), { mac: false, touch: false, view: true }), null);
-    // A tap asks, in a view or not.
     for (const view of [false, true]) assert.equal(linkAction(click(), { mac: false, touch: true, view }), 'ask');
     assert.equal(linkTitle('https://a.example/', { mac: false, touch: false }), 'https://a.example/\nCtrl+click to open');
     assert.equal(linkTitle('https://a.example/', { mac: true, touch: false }), 'https://a.example/\nCmd+click to open');
@@ -805,14 +756,10 @@ test('an optional addon: its script missing, or the addon failing, leaves the te
     const failing = { loadAddon: () => { throw new Error('activate failed'); } };
     assert.equal(optionalAddon(failing, () => addon), null);
     assert.equal(loaded.length, 1);
-    // Without the search addon the selection bar has no Find (nothing to
-    // open), only Copy.
     assert.deepEqual(selectionButtons({ find: true }), { copy: true, find: true });
     assert.deepEqual(selectionButtons({ find: false }), { copy: true, find: false });
 });
 
-// What is typed in a terminal reaches its shell only once the
-// frame is armed.
 const gateAt = () => {
     const env = { t: 0, focus: false, asked: [] };
     const gate = new KeyGate({ now: () => env.t, hasFocus: () => env.focus, ask: (has) => env.asked.push(has) });
@@ -831,7 +778,7 @@ test('KeyGate: a push (the window takes the keys, no give, no press) arms nothin
 
 test('KeyGate: a give whose keys never came arms nothing later', () => {
     const { env, gate } = gateAt();
-    // The give, the frame's window not (yet) focused: the keys follow it.
+    // The window is not focused yet at the give: the keys follow it.
     gate.give();
     env.t += 50;
     env.focus = true;
@@ -855,7 +802,6 @@ test('KeyGate: the window losing the keys disarms it, and says so', () => {
     env.focus = false;
     assert.equal(gate.live, false, 'a frame that lost the keys stayed armed');
     assert.deepEqual(env.asked, [false]);
-    // Pushed back into: still not armed.
     env.focus = true;
     gate.focus();
     assert.equal(gate.live, false, 'a push back after a blur was armed');
@@ -902,8 +848,7 @@ test('KeyGate: a new connection keeps the frame armed only while it has the keys
     assert.equal(gate.live, false, 'a reconnect without the keys stayed armed');
 });
 
-// The grid's focus and its retry (WebKit refuses it for a while after an
-// open).
+// WebKit refuses the grid's focus for a while after an open.
 const gridAt = () => {
     const env = { t: 0, focus: true, active: 'body', find: false, calls: 0, timers: [] };
     const focusGrid = gridFocuser({
@@ -956,7 +901,6 @@ test('gridFocuser: no retry once the frame lost the keys (a dashboard button\'s)
 test('gridFocuser: no retry once find has the keys, or is open', () => {
     const a = gridAt();
     a.focusGrid();
-    // The user opened find: its field has the keys.
     a.env.find = true;
     a.env.active = 'find';
     a.tick();
@@ -969,7 +913,6 @@ test('gridFocuser: no retry once find has the keys, or is open', () => {
     assert.equal(b.env.calls, 1, 'a retry took the keys to the grid while find was open');
 });
 
-// Status (header comment): a program's title, as the tab may show it.
 test('titleText: no controls, bidi or invisible characters, one line, at most 120 bytes', () => {
     assert.equal(titleText('vim main.go'), 'vim main.go');
     assert.equal(titleText('  a\tb\r\nc  '), 'a b c');
@@ -982,7 +925,6 @@ test('titleText: no controls, bidi or invisible characters, one line, at most 12
     assert.equal(titleText(''), '');
     assert.equal(titleText('\x1b\x07 ‮'), '');
     assert.equal(titleText('x'.repeat(10_000)).length, SIGNALS.titleMax);
-    // 120 bytes of UTF-8, cut at a character boundary.
     assert.equal(new TextEncoder().encode(titleText('é'.repeat(100))).length, 120);
     assert.equal(titleText('ab' + '\u{1f600}'.repeat(40)).length, 2 + 2 * 29);
     for (const raw of ['x'.repeat(500), 'a‮b\nc\x00', 'é'.repeat(200), 'tab\tbell\x07']) {
@@ -998,7 +940,6 @@ test('programStatus: the root record\'s state only; a query, a child record, an 
     // The last of a repeated key wins; a malformed pair is skipped.
     assert.equal(programStatus('state=idle:state=done'), 'done');
     assert.equal(programStatus('STATE=x:state=working:bad pair:=y'), 'working');
-    // Nothing for these.
     assert.equal(programStatus('?'), null, 'a query is never taken (or answered)');
     assert.equal(programStatus(''), null);
     assert.equal(programStatus('state=urgent'), null);
@@ -1056,14 +997,12 @@ test('latestSender: at most one send an interval, the last value made meanwhile,
     assert.deepEqual(sent, ['a', 'd']);
     send('e');
     assert.deepEqual(sent, ['a', 'd', 'e'], 'after the interval, at once');
-    // Back to what was sent, within the interval: nothing more goes.
+    // Back to the value last sent, within the interval.
     c.t = 710;
     send('f');
     send('e');
     c.run(1100);
     assert.deepEqual(sent, ['a', 'd', 'e']);
-    // A flood of 1000 titles in 2 s: at most one a SIGNALS.every, the last
-    // one arrives.
     const f = fakeClock();
     const flood = [];
     const fsend = latestSender((v) => flood.push(v), SIGNALS.every, f);

@@ -13,10 +13,8 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The focus guard.
-// In jsdom a frame's focus() fires no event the guard reads (no window blur
-// for a frame), as a move from frame to frame does in a browser: what
-// it sees, it sees by its reads every POLL_MS.
+// In jsdom, as in a browser moving from frame to frame, a frame's focus()
+// fires no event the guard reads: it sees only by its reads every POLL_MS.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -49,13 +47,10 @@ interface World {
   field: HTMLInputElement;
   home: HTMLElement;
   strikes: Strike[];
-  /** The frames D armed again (hooks.rearm). */
   rearms: string[];
-  /** D's own gives the guard asked for (hooks.give). */
   gives: string[];
-  /** The keys taken back as a shown frame stopped being shown (hooks.moved). */
+  /** The keys taken back as a shown frame stopped being shown. */
   moves: [string, boolean][];
-  /** How many times the user was seen going to a field of D's (hooks.userField). */
   fields: () => number;
   frames: GuardFrame[];
   stop: () => void;
@@ -137,8 +132,7 @@ function setup(lateLanding = false): World {
   return world;
 }
 
-/** D's own focus call on a frame (FrameHost.focus): a press on its cover,
- * its Type in, a tab picked. */
+/** D's own focus call on a frame, as FrameHost.focus makes. */
 function give(el: HTMLIFrameElement): void {
   markGiven(el, Date.now());
   el.focus();
@@ -201,8 +195,7 @@ describe('the rule: a frame has the keys only by D’s call', () => {
 
   it('one call at a time: one the frame never answered ends at the next', () => {
     const w = setup();
-    // An open's call the app's frame did not answer, then the user's press
-    // on the terminal.
+    // A call the app's frame never answered, then the user's press on the terminal.
     markGiven(w.app, Date.now());
     give(w.term);
     grab(w.app);
@@ -213,15 +206,13 @@ describe('the rule: a frame has the keys only by D’s call', () => {
   it('a call is used once: the frame’s late answer goes back where the user put the keys, with no strike; a second grab is struck', () => {
     const w = setup();
     give(w.app);
-    // The user moves on to a D button before the frame's own answer to the
-    // call (its focus message) lands: that answer is not the frame's grab.
+    // The user moves on before the frame's answer to the call lands.
     w.button.focus();
     vi.advanceTimersByTime(POLL_MS);
     grab(w.app);
     expect(document.activeElement, 'the app took the keys back on the same call').toBe(w.button);
     expect(w.strikes, 'a frame doing what D asked, late, is struck').toEqual([]);
     expect(key('keydown', { key: 'Escape' }).defaultPrevented, 'a key swallowed with no strike').toBe(false);
-    // Once: the next time is its own.
     grab(w.app);
     expect(document.activeElement, 'the app kept the keys on its second grab').not.toBe(w.app);
     expect(
@@ -246,13 +237,10 @@ describe('the rule: a frame has the keys only by D’s call', () => {
   it('a tab D has just hidden, found with the keys (Chromium’s late landing): no strike, once per hide within LAND_MS, the keys back to the tab given them', () => {
     const w = setup(true);
     give(w.app);
-    // The user switches the pane to another tab: the app's frame is hidden,
-    // the other's shown and given the keys.
     w.guard.setFrames(
       w.frames.map((f) => (f.id === 'app' || f.id === 'other' ? { ...f, shown: f.id === 'other' } : f)),
     );
     give(w.other);
-    // D's give again (FrameHost.focus).
     const back = vi.fn((id: string) => {
       const f = w.frames.find((x) => x.id === id);
       if (f !== undefined) give(f.el);
@@ -264,7 +252,6 @@ describe('the rule: a frame has the keys only by D’s call', () => {
     expect(document.activeElement).toBe(w.other);
     expect(w.guard.granted).toBe('other');
     expect(w.strikes, 'Chromium’s late landing was struck').toEqual([]);
-    // A second time, still within LAND_MS of the hide: the frame's own.
     grab(w.app);
     expect(document.activeElement, 'the hidden app kept the keys at its second landing').not.toBe(w.app);
     expect(
@@ -280,8 +267,7 @@ describe('the rule: a frame has the keys only by D’s call', () => {
       w.frames.map((f) => (f.id === 'app' || f.id === 'other' ? { ...f, shown: f.id === 'other' } : f)),
     );
     give(w.other);
-    // Past LAND_MS from the hide: the frame's own act (WebKit allows a
-    // hidden frame's focus()).
+    // WebKit allows a hidden frame's focus().
     vi.advanceTimersByTime(LAND_MS);
     grab(w.app);
     expect(document.activeElement, 'the hidden app kept the keys past LAND_MS').not.toBe(w.app);
@@ -404,8 +390,7 @@ describe('the rule: a frame has the keys only by D’s call', () => {
 });
 
 describe('a give with D’s window blurred (the reads while it is under way)', () => {
-  /** D's window blurred with its body named, and no give under way: the
-   * reads have stopped (D waits for its window's focus event). */
+  /** No give under way, so the reads have stopped until D's window is focused. */
   function blurred(): World {
     const w = setup(true);
     // D's last give (module state, whatever an earlier test left) is stale.
@@ -418,8 +403,8 @@ describe('a give with D’s window blurred (the reads while it is under way)', (
     return w;
   }
 
-  /** D's document names `el` from now on, with no event (Chromium: the
-   * frame's window took the keys while D's was blurred). */
+  /** As on Chromium when a frame's window takes the keys while D's is
+   * blurred: no event fires. */
   function namedSilently(el: HTMLIFrameElement) {
     return vi.spyOn(document, 'activeElement', 'get').mockReturnValue(el);
   }
@@ -579,9 +564,7 @@ describe('strikes', () => {
     const w = setup();
     grab(w.term);
     expect(document.activeElement).toBe(w.home);
-    // A terminal never takes the keys itself (term.js), so this is a push:
-    // the note names its pane even when the keys were on no element (and no
-    // give of D's to it is within GIVE_MS).
+    // term.js never takes the keys itself, so this is a push.
     expect(w.strikes, 'a push into a terminal from nowhere was not told').toEqual([
       { frame: 'term', kind: 'terminal', count: 0, had: null, last: false },
     ]);
@@ -601,13 +584,12 @@ describe("a terminal's keys message", () => {
     // Back from another window: D's document named the terminal throughout.
     w.guard.keys('term', true);
     expect(w.rearms).toEqual(['term']);
-    // Pushed into, the keys on an app D gave them to: struck, not armed.
+    // Pushed into while D had given the keys to an app.
     give(w.app);
     w.term.focus();
     w.guard.keys('term', true);
     expect(w.rearms, 'a terminal pushed into was armed').toEqual(['term']);
     expect(w.strikes.map((s) => s.frame)).toEqual(['term']);
-    // Given, then hidden by D: not armed.
     give(w.term);
     w.guard.setFrames(w.frames.map((f) => (f.id === 'term' ? { ...f, shown: false } : f)));
     w.term.focus();
@@ -618,7 +600,7 @@ describe("a terminal's keys message", () => {
   it('either way D reads at once: a move out of the terminal is acted on before the next poll', () => {
     const w = setup();
     give(w.term);
-    // The app takes the keys; no event of D's tells it (jsdom, as a browser).
+    // No event tells D, in jsdom as in a browser.
     w.app.focus();
     expect(w.strikes).toEqual([]);
     w.guard.keys('term', false);
@@ -634,8 +616,7 @@ describe('a give to another frame ends the grant', () => {
   it('the user presses the app’s cover, and the app pushes the keys straight back into the terminal before D reads: the terminal is not armed again, and the keys come back to D', () => {
     const w = setup();
     give(w.term);
-    // D's give to the app (its cover pressed); the app's push lands the keys
-    // back in the terminal before D's first read: D finds them where they were.
+    // The app's push lands the keys back in the terminal before D's first read.
     markGiven(w.app, Date.now());
     w.guard.keys('term', true);
     expect(
@@ -646,8 +627,7 @@ describe('a give to another frame ends the grant', () => {
     // Not taken while the give is under way (Chromium lands it late)...
     expect(w.strikes).toEqual([]);
     expect(document.activeElement).toBe(w.term);
-    // ...then, read nowhere else since, the keys come back to D: as D sees
-    // it, a give that never landed, so the terminal is not named.
+    // ...then D treats it as a give that never landed.
     vi.advanceTimersByTime(LEAVE_MS + POLL_MS);
     expect(document.activeElement, 'the terminal left kept the keys past the give').toBe(w.home);
     expect(w.strikes).toEqual([]);
@@ -659,7 +639,7 @@ describe('a give to another frame ends the grant', () => {
     const w = setup();
     give(w.term);
     markGiven(w.app, Date.now());
-    // The terminal's window lost them (its keys message), D reads before they land.
+    // D reads before the keys land in the app.
     w.guard.keys('term', false);
     expect(w.strikes).toEqual([]);
     vi.advanceTimersByTime(POLL_MS);
@@ -678,14 +658,13 @@ describe('a give to another frame ends the grant', () => {
     // Past its own give's late answer (answered).
     vi.advanceTimersByTime(GIVE_MS);
     expect(w.guard.granted).toBe('app');
-    // The user presses the terminal's cover; the app holds on to the keys,
-    // reading what the user types for the terminal...
+    // The app holds on to the keys after the user pressed the terminal's
+    // cover, reading what is typed for it...
     markGiven(w.term, Date.now());
     vi.advanceTimersByTime(POLL_MS);
     expect(w.guard.granted).toBeNull();
     expect(document.activeElement).toBe(w.app);
-    // ...for LEAVE_MS at most: then the keys are D's, uncounted (as D sees
-    // it, a give that never landed).
+    // ...for LEAVE_MS at most, uncounted, as a give that never landed.
     vi.advanceTimersByTime(LEAVE_MS);
     expect(
       document.activeElement,
@@ -694,13 +673,11 @@ describe('a give to another frame ends the grant', () => {
     expect(w.strikes).toEqual([]);
     vi.advanceTimersByTime(500 - LEAVE_MS - POLL_MS);
     expect(document.activeElement).toBe(w.home);
-    // Taking them again to hand them on is its own act: struck.
     grab(w.app);
     expect(
       w.strikes.map((s) => s.frame),
       'the app took the keys back from D, unstruck',
     ).toEqual(['app']);
-    // The terminal has them by the user's give, landing late.
     w.term.focus();
     vi.advanceTimersByTime(POLL_MS);
     expect(w.guard.granted).toBe('term');
@@ -746,8 +723,7 @@ describe('a give to another frame ends the grant', () => {
     markGiven(w.term, Date.now());
     vi.advanceTimersByTime(POLL_MS);
     expect(w.guard.granted).toBeNull();
-    // The user presses the other app's cover too; the app left still holds
-    // the keys at the next read: taken back at once, not at LEAVE_MS.
+    // The app left still holds the keys at the next read.
     markGiven(w.other, Date.now());
     vi.advanceTimersByTime(POLL_MS);
     expect(document.activeElement, 'a give the app had no part in excused it').toBe(w.home);
@@ -782,14 +758,12 @@ describe('a give to another frame ends the grant', () => {
     w.app.focus();
     vi.advanceTimersByTime(POLL_MS);
     expect(w.guard.granted).toBe('app');
-    // The same with the app left behind.
     vi.advanceTimersByTime(GIVE_MS);
     markGiven(w.term, Date.now());
     vi.advanceTimersByTime(LEAVE_MS + POLL_MS);
     expect(document.activeElement).toBe(w.home);
     expect(w.strikes, 'an app that never let go was struck').toEqual([]);
-    // The user's give, still live, made again: the keys go to the pane
-    // pressed, not the Workspace.
+    // The user's give, still live, is made again.
     expect(w.gives).toEqual(['app', 'term']);
     w.term.focus();
     vi.advanceTimersByTime(POLL_MS);
@@ -843,7 +817,6 @@ describe('the user going to a field of D’s', () => {
     document.body.append(edit);
     edit.focus();
     expect(w.fields(), 'an editable element the user went to left a held give in place').toBe(3);
-    // A key on a button tells nothing.
     w.button.focus();
     key('keydown', { key: 'Enter' });
     expect(w.fields()).toBe(3);
@@ -870,7 +843,6 @@ describe('a terminal found with the keys from nowhere', () => {
     grab(w.term);
     expect(document.activeElement).not.toBe(w.term);
     expect(w.strikes.filter((s) => s.frame === 'term')).toEqual([]);
-    // Past GIVE_MS from that give: told.
     vi.advanceTimersByTime(GIVE_MS);
     grab(w.term);
     expect(
@@ -1043,8 +1015,6 @@ describe('the reads', () => {
 });
 
 describe('a frame reloaded in a new element (FrameHost reload)', () => {
-  /** The app's frame replaced by a new element in its place, as FrameHost
-   * reload does, and the guard told (swap). */
   function reload(w: World): HTMLIFrameElement {
     const fresh = document.createElement('iframe');
     fresh.title = w.app.title;
@@ -1113,7 +1083,6 @@ describe('the keys back after a modal dialog of D’s (keysBack)', () => {
 });
 
 describe('the keys after a change of no act of the user’s', () => {
-  /** Tab to a D button, then Enter and Space on it: what got through. */
   function pressAfter(w: World): { enter: KeyboardEvent; space: KeyboardEvent; seen: string[] } {
     const seen: string[] = [];
     const down = (e: KeyboardEvent) => seen.push(`down ${e.code}`);
@@ -1147,7 +1116,6 @@ describe('the keys after a change of no act of the user’s', () => {
     // Typing in a field is the user's own: never held back.
     w.field.focus();
     expect(key('keydown', { key: 'Enter', code: 'Enter' }).defaultPrevented).toBe(false);
-    // Tab still moves.
     w.button.focus();
     expect(key('keydown', { key: 'Tab', code: 'Tab' }).defaultPrevented).toBe(false);
     vi.advanceTimersByTime(HUSH_MS);
@@ -1193,10 +1161,8 @@ describe('the keys after a change of no act of the user’s', () => {
       'a repeat of the Enter held for the terminal pressed a D button',
     ).toBe(true);
     key('keyup', { key: 'Enter', code: 'Enter' });
-    // Released: a fresh press, and its own repeats, are the user's.
     expect(key('keydown', { key: 'Enter', code: 'Enter' }).defaultPrevented).toBe(false);
     expect(key('keydown', { key: 'Enter', code: 'Enter', repeat: true }).defaultPrevented).toBe(false);
-    // Space, pressed afresh past the hush, held: its repeats are the user's too.
     expect(key('keydown', { key: ' ', code: 'Space' }).defaultPrevented).toBe(false);
     expect(key('keydown', { key: ' ', code: 'Space', repeat: true }).defaultPrevented).toBe(false);
   });

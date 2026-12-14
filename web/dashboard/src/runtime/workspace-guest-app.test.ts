@@ -13,9 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// An app shared with the user, opened in the Workspace:
-// its frame is on the guest's own label, recorded for sign-out to clear.
-
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ShareItem } from '@/api/types';
 import type { DashboardConfig } from '@/lib/config';
@@ -32,7 +29,7 @@ vi.mock('./connection', () => ({
 }));
 
 type Ids = { cpOrigin: string; userId: string; machineId: string; resourceId: string };
-// A label per user: the guest's and the owner's differ, as the real ones do.
+// The guest's and the owner's labels differ, as the real ones do.
 const seen = vi.hoisted(() => ({ origin: [] as unknown[], core: [] as unknown[] }));
 vi.mock('@lem/runtime/lem-label.js', () => ({
   resourceOrigin: async (ids: Ids) => {
@@ -84,7 +81,6 @@ describe('Workspace: an app shared with the user', () => {
     const ws = new Workspaces(CFG, {} as never, {} as never, 'u_guest', undefined, { panes: false });
     const id = await ws.openShared(SHARE, names);
     const t = ws.snapshot.tabs.find((x) => x.id === id);
-    // The core is over (cp_origin, the guest's user ID, machine, app).
     const want = {
       cpOrigin: 'https://app.lem.test',
       userId: 'u_guest',
@@ -94,15 +90,14 @@ describe('Workspace: an app shared with the user', () => {
     expect(seen.origin).toEqual([want]);
     expect(seen.core).toEqual([want]);
     expect(seen.origin).not.toContainEqual(expect.objectContaining({ userId: 'u_owner' }));
-    // The frame's init names the guest (the frame checks its own origin by it).
+    // The frame checks its own origin against the user its init names.
     const d = depsOf(t);
     expect(d.userId).toBe('u_guest');
     expect(d.machineId).toBe('m_owner');
     expect(d.guest).toEqual({ shareId: SHARE.id });
-    // Sign-out clears what this profile framed.
     expect(readOrigins(localStorage)).toEqual([{ user_id: 'u_guest', core: 'g'.repeat(20) }]);
     expect(localStorage.getItem(ORIGINS_KEY)).not.toContain('u_owner');
-    // The app as the share names it: its port, no inventory of the owner's.
+    // From the share itself: the guest cannot read the owner's inventory.
     expect(d.resource).toMatchObject({
       ref: { kind: 'app', id: SHARE.resource },
       label: 'grafana',

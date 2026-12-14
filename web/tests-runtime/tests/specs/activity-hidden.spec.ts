@@ -13,14 +13,8 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Activity's notifications while the dashboard is hidden (the dashboard's
-// lib/hidden-poll.ts): a sign-in made elsewhere while the page is hidden is
-// notified within a slow read, not only once the page is shown (when, the
-// user being back, no notification is raised). The browser's Notification
-// and the page's visibility are stand-ins in the dashboard's window, as in
-// status.spec.ts; the page's clock is Playwright's, so the minute is a jump.
-// The browser's own throttling of a hidden page's timers is not exercised:
-// a headless page is never really hidden.
+// A headless page is never really hidden: visibility and Notification are
+// stand-ins, and the browser's throttling of hidden timers is not exercised.
 
 import type { Page, Route } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
@@ -45,8 +39,6 @@ const sessionsOf = (ids: string[]) => ({
   machine_changes: [],
 });
 
-/** Notifications on for U1, granted, recorded; this browser's sign-in
- * record holds its own session only; visibility is spy.hidden. */
 async function hiddenPage(page: Page): Promise<void> {
   await page.context().addInitScript(
     ({ d, u, own }) => {

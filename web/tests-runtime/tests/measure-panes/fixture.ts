@@ -13,14 +13,8 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The static pages the
-// browser-only measurements run against, served
-// by the test process on 127.0.0.2:8443 (measure-panes/entry.sh points the
-// names there and makes the certificate). A dashboard stand-in at
-// fxdash.test frames pages on <host>.fxlabel.test: other origins of one
-// site, which is not the dashboard's, as lemhosted.app is to app.lem.gg. The
-// frames get the sandbox and allow attributes D gives its frames today
-// (web/dashboard/src/runtime/frame-host.ts), and the label pages' headers.
+// A dashboard stand-in at fxdash.test frames pages on <host>.fxlabel.test:
+// origins of one site that is not the dashboard's, as in production.
 
 import { readFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:https';
@@ -29,7 +23,7 @@ export const FX_D = 'https://fxdash.test:8443';
 export const FX_PORT = 8443;
 export const FX_SITE = 'fxlabel.test';
 
-/** frame-host.ts SANDBOX and ALLOW, as of this measurement. */
+// Copies of the dashboard frame host's SANDBOX and ALLOW: keep them in step.
 export const SANDBOX = {
   term: 'allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox',
   app: 'allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals',
@@ -40,9 +34,8 @@ export const ALLOW = { term: 'clipboard-write', app: 'clipboard-write; fullscree
 export type Kind = keyof typeof SANDBOX;
 
 export interface FrameSpec {
-  /** The frame's name in logs and commands. */
   name: string;
-  /** Its host under fxlabel.test (two frames may share one origin). */
+  /** Two frames may share one host, so one origin. */
   host: string;
   kind: Kind;
   hidden?: boolean;
@@ -57,16 +50,13 @@ export type CoverVariant = 'full' | 'early' | 'capture' | 'cover' | 'pe' | 'none
 
 export interface DConfig {
   frames: FrameSpec[];
-  /** The drag handling D does on a header. */
   cover?: CoverVariant;
   width?: number;
-  /** When D's poll finds the keys in a hidden frame, D's script puts
-   * them on its own input (no activation of D's involved). */
+  /** Keys found in a hidden frame are put on D's input, with no activation. */
   reclaim?: boolean;
 }
 
-/** Geometry, shared with the specs so they can press real input at exact
- * places: D's top bar, the headers and the slots, then inside each frame. */
+// Shared with the specs so real input lands at exact places.
 export const GEOM = {
   dButton: { x: 20, y: 15, w: 120, h: 30 },
   dInput: { x: 160, y: 15, w: 200, h: 30 },
@@ -86,8 +76,6 @@ export function slotRect(i: number, width = 600): { x: number; y: number; w: num
   return { x: GEOM.gap + i * (width + GEOM.gap), y: GEOM.slotY, w: width, h: GEOM.slotH };
 }
 
-/** The centre of an element of frame i, or of D's own element, in page
- * coordinates. */
 export function at(i: number, what: 'input' | 'pad' | 'fs' | 'centre' | 'head', width = 600): { x: number; y: number } {
   const s = slotRect(i, width);
   if (what === 'centre') return { x: s.x + s.w / 2, y: s.y + s.h / 2 };
@@ -318,7 +306,6 @@ report({ ev: 'loaded', act: act() });
 
 let server: Server | null = null;
 
-/** Starts the fixture server once per worker. */
 export async function startFixture(): Promise<void> {
   const g = globalThis as { __fxServer?: Server };
   if (g.__fxServer) return;
@@ -344,7 +331,7 @@ export async function startFixture(): Promise<void> {
     if (host.endsWith(`.${FX_SITE}`) && url.pathname === '/f') {
       res.writeHead(200, {
         'Content-Type': 'text/html; charset=utf-8',
-        // The label pages' (fakecp/server.mjs, serve.go).
+        // As the real label pages send.
         'Origin-Agent-Cluster': '?1',
         'Content-Security-Policy': `frame-ancestors ${FX_D}`,
         'Cache-Control': 'no-store',

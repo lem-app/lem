@@ -13,10 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The hint over a connected app that has shown nothing: after
-// STILL_LOADING_MS, at once when its frame says failed, gone once loaded;
-// Reload is a click, and the hint never presses it.
-
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ConnSnapshot, ResourceConnection } from '@/runtime/connection';
@@ -62,8 +58,6 @@ afterEach(() => {
 });
 
 describe('StillLoading', () => {
-  // A frame that said failed, at once: web/tests-runtime's first-load.spec.ts.
-
   it('not while connecting, and the wait starts again from open', () => {
     const f = fakeConn({ status: 'connecting' });
     render(<StillLoading conn={f.conn} label="grafana" />);
@@ -98,7 +92,7 @@ describe('StillLoading', () => {
     act(() => vi.advanceTimersByTime(ARM_MS - 1));
     fireEvent.click(screen.getByRole('button', { name: 'Reload' }));
     expect(f.reloadFrame).not.toHaveBeenCalled();
-    // Hidden and shown again: unarmed again.
+    // Each showing is unarmed again.
     f.set({ content: 'loaded' });
     f.set({ content: 'failed' });
     act(() => vi.advanceTimersByTime(ARM_MS - 1));

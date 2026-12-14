@@ -13,8 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// node --test internal/control/web/test/lem-protocol.test.mjs
-
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as lp from '../lem-protocol.js';
@@ -64,8 +62,7 @@ test('base64url encode/decode round-trips every length', () => {
 test('the fingerprint parser folds ASCII case only', () => {
     const fp = Array.from({ length: 32 }, () => 'AB').join(':');
     assert.throws(() => lp.parseSdpFingerprint(`a=fingerprint:\u017fha-256 ${fp}`), lp.ProtocolError);
-    // A line whose 14th character is U+212A KELVIN SIGN (which Unicode
-    // lower-cases to "k") is not a fingerprint line, so it is ignored, as in Go.
+    // U+212A KELVIN SIGN lower-cases to "k" under Unicode folding: not a fingerprint line, as in Go.
     assert.equal(lp.parseSdpFingerprint(`a=fingerprint:sha-256 ${fp}\na=fingerprin\u212a:x`).length, 32);
     // "A=FINGERPRINT:" in ASCII upper case is a fingerprint line.
     assert.throws(() => lp.parseSdpFingerprint(`a=fingerprint:sha-256 ${fp}\nA=FINGERPRINT:x`), lp.ProtocolError);

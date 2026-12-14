@@ -13,15 +13,13 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Forged and foreign-origin messages.
-
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
 import { RES, U1, contentFrame, cpState, hostLog, open, originOf, reconnect, resourceFrame, signIn } from '../lib/rt.ts';
 
 const FORGED = 'Zm9yZ2VkZm9yZ2VkZm9yZ2VkZm9yZ2VkZm9yZ2VkZmA';
 
-/** Makes the frame's next certificate slow, so D is awaiting fp for a while. */
+/** Slows the frame's next certificate, so D waits for fp long enough to be forged at. */
 async function slowCertificate(f: Frame): Promise<void> {
   await f.evaluate(() => {
     const orig = RTCPeerConnection.generateCertificate.bind(RTCPeerConnection);
@@ -36,7 +34,7 @@ async function forgedPermitRequests(): Promise<number> {
   return (await cpState()).connections.filter((c) => c.fp_b === FORGED).length;
 }
 
-/** A frame D did not make, on A1's origin, as a D hook: what it answers. */
+/** A frame D did not make, on A1's origin, as a D hook. */
 async function hookFrame(page: Page, origin: string, msgs: unknown[], withPort = false): Promise<string[]> {
   return page.evaluate(
     async ({ origin, msgs, withPort }) => {
@@ -87,9 +85,8 @@ test('init with an unknown key, an own __proto__, or a transferred port is dropp
   const good = initFor(RES.a1);
   expect(await hookFrame(page, a1, [{ ...good, extra: 1 }]), 'unknown key').not.toContain('fp');
   expect(await hookFrame(page, a1, [{ ...good, user_id: 5 }]), 'wrong type').not.toContain('fp');
-  // An own __proto__ does not survive postMessage's structured clone (Chromium,
-  // measured here), so it cannot reach the frame this way; lem-frame.test.mjs
-  // and the wire vectors check the refusal on the parsed value.
+  // An own __proto__ does not survive postMessage's structured clone, so it is
+  // checked on the parsed value in the node tests instead.
   expect(await hookFrame(page, a1, [good], true), 'transferred port').not.toContain('fp');
 });
 
@@ -111,7 +108,6 @@ test('F->D messages from a frame navigated to a foreign origin (right source, wr
   await signIn(page);
   await open(page, RES.a1);
   const a1 = await originOf(RES.a1);
-  // The D hook: its own A1 frame now shows a foreign page.
   await page.evaluate((origin) => {
     const f = [...document.querySelectorAll('iframe')].find((x) => x.src.startsWith(origin));
     if (!f) throw new Error('no A1 frame');
@@ -130,7 +126,7 @@ test('F->D messages from a popup the content opened change nothing', async ({ pa
   await slowCertificate(await resourceFrame(page, RES.a1));
   const popup = context.waitForEvent('page');
   await content.evaluate(() => {
-    // The native open of a fresh same-origin frame: the shim's would drop the opener.
+    // A fresh frame's native open: the shim's would drop the opener.
     const i = document.createElement('iframe');
     document.body.appendChild(i);
     i.contentWindow?.open('https://evil.test/forge-dash.html');
@@ -179,8 +175,6 @@ test('another app cannot open a stream through A1 connection frame', async ({ pa
   await open(page, RES.a2);
   const a2 = await contentFrame(page, RES.a2);
   const t0 = Date.now();
-  // A2's script reaches every frame of the dashboard tab, A1's connection
-  // frame among them: wrong source, wrong origin.
   await a2.evaluate(() => {
     let n = 0;
     setInterval(() => {
@@ -192,8 +186,7 @@ test('another app cannot open a stream through A1 connection frame', async ({ pa
     }, 100);
   });
   await page.waitForTimeout(3000);
-  // A2's own connection frame does take its own content's ws_open:
-  // only a SYN on A1's connection would be the defect.
+  // A2's own connection frame does take the ws_open; only a SYN on A1's is a defect.
   const evil = (await hostLog('syn')).filter((l) => l.at >= t0 && l.pathname === '/evil-ws' && l.resource === RES.a1.id);
   expect(evil, "A1's connection frame heard A2's ws_open").toEqual([]);
 });

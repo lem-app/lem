@@ -65,7 +65,6 @@ const conn = (t: Tab | undefined) => {
   return t.conn;
 };
 
-/** A workspace with three tabs, opened in this order: a, b, c. */
 async function three() {
   const ws = new Workspaces(CFG, {} as never, {} as never, 'u_1', undefined, { panes: false });
   const a = await ws.open('m_1', 'alpha', term('trm_a'));
@@ -122,7 +121,6 @@ describe('Workspace layout', () => {
     ws.setFocus(1);
     ws.show(a);
     expect(ws.snapshot.panes).toEqual([c, a]);
-    // A tab shown in the other pane moves: the panes swap.
     ws.show(c);
     expect(ws.snapshot.panes).toEqual([a, c]);
     ws.setFocus(0);

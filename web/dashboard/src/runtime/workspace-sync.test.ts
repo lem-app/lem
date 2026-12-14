@@ -13,12 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The workspace kept on the control plane (runtime/workspace-sync.ts):
-// nothing written before the first read, writes debounced and sent at
-// pagehide, a stale revision merged and written again, another device's
-// changes adopted on focus, a failed read retried without overwriting, and
-// a narrow screen leaving the layout as it is.
-
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WorkspacePut } from '@/api/client';
 import { ProblemError } from '@/api/client';
@@ -47,7 +41,6 @@ const doc = (ids: string[], over: Partial<WorkspaceDoc> = {}): WorkspaceDoc => (
   ...over,
 });
 
-/** A workspace that is only its document. */
 class FakeWs {
   doc: WorkspaceDoc = EMPTY_DOC;
   adopted: WorkspaceDoc[] = [];
@@ -76,9 +69,8 @@ class FakeWs {
 
 const U = 'u_1';
 
-/** The control plane: user u_1's document, its revision, and what was asked.
- * `answered` holds every revision it told the page (a read, a stored write,
- * a conflict); each write records whether its revision was one of them. */
+/** `answered` holds every revision told to the page (a read, a stored write, a conflict); each
+ * write records whether its revision was one of them. */
 function cp(start: { revision: number; state: WorkspaceDoc } = { revision: 0, state: EMPTY_DOC }) {
   const s = { revision: start.revision, state: start.state };
   const puts: { revision: number; state: WorkspaceDoc }[] = [];
@@ -106,7 +98,6 @@ function cp(start: { revision: number; state: WorkspaceDoc } = { revision: 0, st
       },
     ),
   };
-  /** Another device writes. */
   const elsewhere = (state: WorkspaceDoc) => {
     s.revision++;
     s.state = state;
@@ -130,8 +121,6 @@ describe('WorkspaceSync', () => {
     api.workspace.mockImplementationOnce(() => new Promise((r) => (answer = r)));
     const ws = new FakeWs();
     new WorkspaceSync(ws, api, U).start();
-    // A change before the read answers (a tab opened from Home), then
-    // closing it again: the page's document is empty.
     ws.set(doc(['tab_cccc']));
     ws.set(EMPTY_DOC);
     await tick(10 * DEBOUNCE_MS);
@@ -274,11 +263,8 @@ describe('WorkspaceSync', () => {
     expect(sync.status).toBe('saved');
   });
 
-  // This build's contract accepts a version-2 document, but
-  // this build keeps version 1. Given one (a later build wrote it), the
-  // page checks the version first (WorkspaceSync's `later`): it adopts and
-  // merges nothing, writes nothing, and says "not saved" until a read finds
-  // version 1 again.
+  // This build's contract accepts a version-2 document but the build keeps version 1. Given one,
+  // the page adopts, merges and writes nothing, and says "not saved" until a read finds version 1.
   it('a version-2 document is never adopted, merged into or written over', async () => {
     const v2: WorkspaceStateV2 = {
       v: 2,
@@ -288,10 +274,8 @@ describe('WorkspaceSync', () => {
       ],
       cells: [{ workspace: 0, weight: 10000, pane: 'pn_term_01' }],
     };
-    // The fake control plane holds this build's type: what it stores is
-    // given as the wire would give it.
+    // The fake holds this build's type; the cast stands in for what the wire would give.
     const stored = v2 as unknown as WorkspaceDoc;
-    // The first read finds it: nothing adopted or written, however long.
     {
       const { api, puts, s } = cp({ revision: 5, state: stored });
       const ws = new FakeWs();
@@ -306,8 +290,7 @@ describe('WorkspaceSync', () => {
       expect(s).toEqual({ revision: 5, state: v2 });
       sync.stop();
     }
-    // Another device stores it after this page's read; a later read (focus)
-    // finds it: "not saved", and this page's changes are not written.
+    // Stored by another device after this page's read, found by a later read on focus.
     {
       const { api, puts, s, elsewhere } = cp({ revision: 1, state: doc(['tab_aaaa']) });
       const ws = new FakeWs();
@@ -324,7 +307,7 @@ describe('WorkspaceSync', () => {
       expect(puts).toEqual([]);
       expect(ws.adopted).toEqual([doc(['tab_aaaa'])]);
       expect(s).toEqual({ revision: 2, state: v2 });
-      // Back to version 1 (written by an older build): merged and written.
+      // Back to version 1, written by an older build: merged and written.
       elsewhere(doc(['tab_dddd']));
       window.dispatchEvent(new Event('focus'));
       await tick(DEBOUNCE_MS);
@@ -395,7 +378,6 @@ describe('WorkspaceSync', () => {
       await tick(DEBOUNCE_MS); // the write over 3 is under way
       // Another device opens x (revision 4) before that write lands.
       elsewhere(doc(['tab_aaaa', 'tab_xxxx']));
-      // A change here, then the page is hidden.
       ws.set(doc(['tab_aaaa', 'tab_bbbb', 'tab_cccc']));
       Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
       document.dispatchEvent(new Event('visibilitychange'));
@@ -405,7 +387,6 @@ describe('WorkspaceSync', () => {
       await tick();
       expect(guessed).toEqual([]);
       expect(puts.map((p) => p.revision)).toEqual([3, 4]);
-      // x is kept, and so is everything opened here.
       expect(s.state.tabs.map((x) => x.id).sort()).toEqual(['tab_aaaa', 'tab_bbbb', 'tab_cccc', 'tab_xxxx']);
       expect(ws.doc).toEqual(s.state);
     });
@@ -573,7 +554,6 @@ describe('A tab another device opened is never dropped on an older inventory rea
     online: true,
     key_version: 1,
   } as const;
-  /** The inventory, read now: m_1 listing these terminals. */
   const read = (ids: string[]): InventoryState => ({
     machines: { state: 'ok', value: [ALPHA] },
     resources: {
@@ -599,7 +579,6 @@ describe('A tab another device opened is never dropped on an older inventory rea
     ws.reconcile(read(['trm_a'])); // read before trm_t existed
     new WorkspaceSync(ws, api, U).start();
     await tick();
-    // Another device opens a new terminal trm_t and writes.
     elsewhere({ ...s.state, tabs: [t('tab_aaaa', 'trm_a'), t('tab_tttt', 'trm_t')] });
     await tick(REFOCUS_MS);
     window.dispatchEvent(new Event('focus'));
@@ -607,7 +586,6 @@ describe('A tab another device opened is never dropped on an older inventory rea
     expect(ws.snapshot.tabs.map((x) => x.ref.id)).toEqual(['trm_a', 'trm_t']);
     expect(puts).toEqual([]);
     expect(asked).toEqual(['m_1']);
-    // The read asked for lists it: confirmed, nothing written.
     ws.reconcile(read(['trm_a', 'trm_t']));
     await tick(10 * DEBOUNCE_MS);
     expect(puts).toEqual([]);
@@ -629,7 +607,7 @@ describe('A tab another device opened is never dropped on an older inventory rea
     ws.reconcile(read(['trm_a']));
     new WorkspaceSync(ws, api, U).start();
     await tick();
-    // Another device adds trm_t; this one, not having read that, changes the layout.
+    // Another device adds trm_t; this one, not having read it, changes the layout.
     elsewhere({ ...s.state, tabs: [t('tab_aaaa', 'trm_a'), t('tab_tttt', 'trm_t')] });
     ws.setLayout('split');
     await tick(10 * DEBOUNCE_MS);
@@ -668,11 +646,9 @@ describe('A narrow screen writes the tabs and the focus, never the layout it can
     new WorkspaceSync(ws, api, U).start();
     await tick();
     expect(ws.snapshot.layout).toBe('split');
-    // The right one, shown: the focus moves, the panes stay.
     ws.show('tab_rght');
     await tick(DEBOUNCE_MS);
     expect(s.state).toMatchObject({ layout: 'split', panes: ['tab_left', 'tab_rght'], focus: 1 });
-    // A new tab goes into the focused pane; the arrangement is still split.
     await ws.open('m_1', 'alpha', app('app_n'));
     await tick(DEBOUNCE_MS);
     expect(s.state.layout).toBe('split');

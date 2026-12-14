@@ -19,17 +19,13 @@
 import { defineConfig, devices } from '@playwright/test';
 
 const chromiumArgs = [
-  // Host candidates as addresses, not mDNS names: the fake host and the
-  // browser share one Docker network, and the direct path should not depend
-  // on multicast there.
+  // Host candidates as addresses, not mDNS names: the fake host and the browser share one
+  // Docker network, and the direct path should not depend on multicast.
   '--disable-features=WebRtcHideLocalIpsWithMdns',
 ];
 
-// Firefox and WebKit run the baseline and the focus guard by default (what a
-// frame can do with the keys differs per engine), and WebKit the touch
-// paste, a tap on a pane, the key bar, the page's layout and an app's first load too
-// (Safari's are the cases they serve); RT_ALL_ENGINES=1 runs every spec on
-// them.
+// Firefox and WebKit run only the specs where engines differ (the focus guard; for WebKit also
+// Safari's touch and layout cases); RT_ALL_ENGINES=1 runs every spec on them.
 const otherEngines = process.env.RT_ALL_ENGINES === '1' ? /\.spec\.ts$/ : /(baseline|focus-guard)\.spec\.ts$/;
 const webkitSpecs =
   process.env.RT_ALL_ENGINES === '1' ? /\.spec\.ts$/ : /(baseline|touch-paste|touch-keys|keybar|layout|first-load|focus-guard)\.spec\.ts$/;
@@ -38,12 +34,10 @@ export default defineConfig({
   testDir: './specs',
   outputDir: './results/artifacts',
   globalSetup: './lib/global-setup.ts',
-  // Serial: the specs read the fakes' shared logs and set their hooks. The
-  // parallel run is sharding (scripts/runtime-e2e.sh: RT_SHARD across CI's
-  // runners, RT_SPLIT within one), each runner against fakes of its own.
+  // Serial: the specs read the fakes' shared logs and set their hooks. Parallelism is sharding,
+  // each runner against fakes of its own.
   fullyParallel: false,
   workers: 1,
-  // One retry in CI, none locally.
   // lib/retry-reporter.ts fails the run on any test that passed only on retry.
   retries: process.env.CI ? 1 : 0,
   timeout: 90_000,
@@ -63,9 +57,8 @@ export default defineConfig({
       testMatch: otherEngines,
       use: {
         ...devices['Desktop Firefox'],
-        // As in e2e/: Playwright's Firefox cannot be made to trust the run's
-        // CA, so it runs with certificate errors overridden and service
-        // workers allowed despite them.
+        // Playwright's Firefox cannot trust the run's CA, so it overrides certificate errors and
+        // allows service workers despite them.
         ignoreHTTPSErrors: true,
         launchOptions: {
           firefoxUserPrefs: { 'dom.serviceWorkers.testing.enabled': true, 'media.peerconnection.ice.obfuscate_host_addresses': false },

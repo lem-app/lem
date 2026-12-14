@@ -13,12 +13,9 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The relay's per-user quota in the browsers:
-// coturn's user-quota counts every open allocation of the user's, so what a
-// page leaves behind, and what a reconnect overlaps, decides whether the
-// next relay connection gets the relay. Each spec starts with the user
-// holding nothing (relayIdle), whatever earlier specs left. coturn's view
-// is printed for the record.
+// coturn's user-quota counts every open allocation of the user, so what a
+// page leaves behind or a reconnect overlaps decides whether the next relay
+// connection gets the relay.
 
 import { test, expect } from '../lib/fixtures.ts';
 import {
@@ -41,22 +38,17 @@ import {
   type Res,
 } from '../lib/lem.ts';
 
-/** deploy/coturn/turnserver.conf's user-quota, which the harness's coturn runs. */
+/** Must match user-quota in deploy/coturn/turnserver.conf. */
 const USER_QUOTA = 16;
-/** A relay-only connection holds one allocation per end
- * (UDP first, TCP and TLS only when UDP gives none), so a relay-only user
- * holds USER_QUOTA / 2 panes. Before the fix it was 4 with pion at both ends
- * and 5 with Chromium (2 ends x turn: and turns:, Chromium's turns: twice). */
+/** One allocation per end: UDP first, TCP and TLS only when UDP gives none. */
 const RELAY_PER_CONNECTION = 2;
-/** The stop rule: a relay-only user holds at least 4 live panes. Not 8
- * (USER_QUOTA / RELAY_PER_CONNECTION, measured once on Chromium, 2026-12-12):
- * each tab costs two connections' TURN credentials (its 'auto' start and its
- * relay-only one), and 8 overran the lane's per-user mint limit
- * (internal/cp/turn MintsPerUser), so later specs' connections were refused. */
+/** Not USER_QUOTA / RELAY_PER_CONNECTION: each tab mints TURN credentials
+ * twice (its 'auto' start and its relay-only one), and 8 tabs overrun the
+ * per-user mint limit, so later specs' connections get refused. */
 const RELAY_PANES = 4;
 
-/** The allocations the handle holds once the count has not moved for 3 s
- * (an 'auto' attempt's closing, this connection's last allocation). */
+/** Waits for the count to hold for 3 s, so an 'auto' attempt's teardown and
+ * this connection's last allocation have both landed. */
 async function relaySettled(handle: string): Promise<number> {
   let last = -1;
   let since = Date.now();
@@ -71,9 +63,6 @@ async function relaySettled(handle: string): Promise<number> {
   }
 }
 
-// Measured: what one relay-only connection costs the
-// user's relay quota in this browser, and that one user holds 4 relay-only
-// panes at once under user-quota 16, each still answering.
 test('relay-only tabs: each holds at most 2 relay allocations, and one user holds 4 at once', async ({ page, browserName }) => {
   test.setTimeout(420_000);
   await signIn(page);
@@ -112,15 +101,14 @@ test('relay-only tabs: each holds at most 2 relay allocations, and one user hold
   }
 });
 
-// Chromium gives a peer connection's relay allocations back on close(),
-// but not when the page goes away with it open: they stayed counted for
-// 2-10 min. The frame closes its connection on pagehide, so both ends
-// deallocate at once (the host on the DTLS close).
+// Chromium returns relay allocations on close() but not when the page unloads
+// with the connection open (they stay counted for minutes); the frame must
+// close it on pagehide.
 test('a page closed with a relay-only tab gives its relay allocations back within 5 s', async ({ page }) => {
   test.setTimeout(240_000);
   await signIn(page);
   await relayIdle(page);
-  // Created on the other page, which opens it there: this page holds nothing.
+  // Created on the other page so that this page holds no allocation.
   const other = await page.context().newPage();
   const t = await createTerminal(other, await machineId(other, 'a'));
   await relayOnly(other, t);
@@ -144,10 +132,9 @@ test('a page closed with a relay-only tab gives its relay allocations back withi
   }
 });
 
-// A CP restart makes each relay-only tab reconnect once. The old
-// connections' allocations are counted off a second after the new ones are
-// asked for, so at the quota's edge a reconnect can be refused (486); the
-// dashboard tries such a reconnect once more after 2 s (connection.ts, 10).
+// Old allocations are counted off a second after the new ones are asked for,
+// so at the quota's edge a reconnect can be refused (486); the dashboard
+// retries it once after 2 s.
 test('a control-plane restart with two relay-only tabs: both reconnect over the relay', async ({ page }) => {
   test.setTimeout(360_000);
   await signIn(page);
@@ -164,7 +151,6 @@ test('a control-plane restart with two relay-only tabs: both reconnect over the 
   const permits = permitRequests(page);
   const from = log('coturn.log').length;
   const restartAt = new Date().toISOString();
-  // What coturn saw from the restart on, printed whatever the outcome.
   const record = () =>
     log('coturn.log')
       .slice(from)
@@ -182,7 +168,7 @@ test('a control-plane restart with two relay-only tabs: both reconnect over the 
       await typeIn(page, await resourceFrame(page, t), 'echo relayed-after\r', 'relayed-after');
     }
   } finally {
-    // Let the old connections' ends give back what they will, then record.
+    // Give the old connections time to release their allocations.
     await page.waitForTimeout(30_000);
     console.log(`coturn record: control restarted at ${restartAt}; ${permits.length} reconnects; coturn after it:\n${record().join('\n')}`);
   }

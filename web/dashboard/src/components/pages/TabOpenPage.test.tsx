@@ -13,11 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * /tab/<label>: each attack planted against the
- * page, which must mint nothing and navigate nowhere.
- */
-
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import type { Api } from '@/api/client';
@@ -41,8 +36,7 @@ import { HOSTILE, share } from '@/test-sharing';
 const CORE = 'abcdefghijklmnopqrst';
 const LABEL = `t${CORE}`;
 const ELSE = 'trm_01JDX5Q0Z8K3M4N5P6R7S8T9ZZ';
-// The core is the same for every resource here but ELSE, whose label is
-// another one: a control plane answering ELSE for LABEL is caught.
+// Every resource shares LABEL's core except ELSE, so a CP answering ELSE for LABEL is caught.
 vi.mock('@lem/runtime/lem-label.js', () => ({
   originCore: async ({ resourceId }: { resourceId: string }) =>
     resourceId === 'trm_01JDX5Q0Z8K3M4N5P6R7S8T9ZZ' ? 'zzzzzzzzzzzzzzzzzzzz' : 'abcdefghijklmnopqrst',
@@ -92,7 +86,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-/** The page load: the shell's bounce to /tab/<label> with `hash`. */
+/** The shell's bounce to /tab/<label>. */
 function arrive(hash: string, label = LABEL): void {
   captureTabOpen({ pathname: `/tab/${label}`, hash, search: '' }, { replaceState: () => {} });
 }
@@ -165,7 +159,7 @@ describe('/tab/<label>: the Workspace’s own open', () => {
     expect(screen.queryByTestId('own-tab-confirm')).toBeNull();
     expect(Object.keys(localStorage).filter((k) => k.startsWith(INTENT_PREFIX))).toEqual([]);
     expect(hasOpened(localStorage)).toBe(true);
-    // An intent that moves no pane (Details with none): no mark for nobody.
+    // An intent that moves no pane leaves no mark.
     expect(Object.keys(localStorage).filter((k) => k.startsWith(MOVED_PREFIX))).toEqual([]);
   });
 
@@ -197,8 +191,7 @@ describe('/tab/<label>: the Workspace’s own open', () => {
     expect(marks()).toEqual([]);
     cleanup();
     resetTabOpen();
-    // A stale intent: the confirm page, whose Open mints for the person
-    // who confirmed here, not for a Workspace click; no pane moves.
+    // A stale intent gets the confirm page: its Open is the person's here, not a pane's move.
     w = writeIntent(localStorage, LABEL, 'u_1', Date.now() - 61_000, true);
     arrive(`#i=${I}&b=${B}&w=${w}`);
     page({});
@@ -435,7 +428,6 @@ describe('/tab/<label>: the confirm page', () => {
     ] as const) {
       const el = [...where.querySelectorAll('bdi')].find((b) => b.textContent === text);
       expect(el, text.slice(0, 12)).toBeDefined();
-      // Wrapped, not truncated with an ellipsis.
       expect(el?.className).not.toMatch(/\btruncate\b/);
       expect(el?.className).toMatch(/break-words/);
     }
@@ -540,8 +532,7 @@ describe('/tab/<label>: the confirm page', () => {
     arrive(`#i=${I}&b=${B}`);
     const { createTab } = page({});
     await screen.findByTestId('own-tab-confirm');
-    // At once: the page just got the focus (the wait starts again; a slow
-    // run may have armed it since it showed).
+    // Focus restarts the wait: a slow run may have armed it since it showed.
     fireEvent.focus(window);
     click(openButton());
     fireEvent.click(openButton()); // a key's or a script's click, unarmed
@@ -553,12 +544,10 @@ describe('/tab/<label>: the confirm page', () => {
     fireEvent.click(openButton(), { detail: 1 });
     await act(async () => {});
     expect(createTab).not.toHaveBeenCalled();
-    // That press restarted the wait: a whole click on Open right after it
-    // (a "keep clicking here" lure) takes nothing either.
+    // That press restarted the wait, so a "keep clicking here" lure takes nothing either.
     click(openButton());
     await act(async () => {});
     expect(createTab).not.toHaveBeenCalled();
-    // Armed again, then a double click.
     await armed();
     const btn = openButton();
     click(btn);
@@ -577,8 +566,7 @@ describe('/tab/<label>: the confirm page', () => {
     click(openButton());
     await act(async () => {});
     expect(createTab).not.toHaveBeenCalled();
-    // While the page has no focus, the wait does not even start: however
-    // long, Open stays unarmed (a site behind it times its click).
+    // Without the focus the wait never starts: a site behind it could time its click.
     await armed();
     expect(openButton().getAttribute('aria-disabled')).toBe('true');
     click(openButton());
@@ -597,8 +585,6 @@ describe('/tab/<label>: the confirm page', () => {
       click(openButton());
       await act(async () => {});
       expect(createTab, 'Open took a click 1.0 s after the wait began').not.toHaveBeenCalled();
-      // It says so, and is not armed while it does, to the end of the wait
-      // the refusal started again; when it arms it says Open.
       expect(said()).toBe('refused');
       expect(openButton().getAttribute('aria-disabled')).toBe('true');
       await act(() => vi.advanceTimersByTimeAsync(ARM_MS - 1));

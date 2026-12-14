@@ -19,7 +19,6 @@ import { IconDefaults } from './icons';
 
 afterEach(cleanup);
 
-/** The path an icon draws at a weight, rendered on its own. */
 function drawn(weight: 'bold' | 'regular'): string {
   const { container, unmount } = render(
     weight === 'bold' ? <CopyIcon weight="bold" /> : <CopyIcon weight="regular" />,

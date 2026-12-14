@@ -13,19 +13,10 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The first field report of v0.1.0: a phone on a cellular network opened
-// a terminal on a VM behind NAT. On 'auto' (the default) it failed twice;
-// "Relay only" connected at once. Machine c is that VM: behind its router,
-// which carries nothing between its network and the browser, so there is
-// no direct path and every connection must be relayed. With its UDP out
-// open, the browser's relay reaches it (on 'auto' the machine gets STUN
-// only), about 8.4 s after the click (the host's 8 s
-// relay wait). With its UDP blocked (TCP out only, as some networks allow),
-// only a connection where the machine has a relay of its own works, over
-// turns: on 443: the 'auto' attempt failed after 30 s, as in the report,
-// until the dashboard fell back to relay only by itself (connection.ts, 11:
-// after AUTO_FALLBACK_MS, 15 s). 'auto' must connect in both within the
-// time a person waits: AUTO_OPEN_MS.
+// Machine c sits behind a router that carries nothing to the browser, so every connection is
+// relayed. With its UDP blocked only a relay of the machine's own over TCP 443 works, which
+// 'auto' reaches by falling back to relay only after 15 s. Either way 'auto' must open within
+// AUTO_OPEN_MS.
 
 import { test, expect } from '../lib/fixtures.ts';
 import {
@@ -47,15 +38,12 @@ import {
 } from '../lib/lem.ts';
 import type { Page } from '@playwright/test';
 
-/** How long an 'auto' tab may take to open on a machine only the relay
- * reaches: the fallback's 15 s, and the relay-only attempt. */
+/** The fallback's 15 s plus the relay-only attempt. */
 const AUTO_OPEN_MS = 25_000;
 
-/** Machine c's UDP out again, only once the page is gone and the user's
- * allocations given back: an Allocate the machine's turn: client was still
- * retransmitting when UDP came back reached coturn after its connection had
- * closed, and was held by nobody for 2 min (measured), which the next
- * spec's relayIdle waited out. A network that blocks UDP keeps it blocked. */
+/** Reopens UDP only once the page is gone and its allocations given back: a retransmitted
+ * Allocate reaching coturn after its connection closed is held by nobody for 2 min, which the
+ * next spec's relayIdle would wait out. */
 async function udpOpenAfter(page: Page, handle: string): Promise<void> {
   await page.goto('about:blank').catch(() => {});
   await expect
@@ -65,7 +53,6 @@ async function udpOpenAfter(page: Page, handle: string): Promise<void> {
   await ask('udp-open c');
 }
 
-/** Machine c's ID, once it is listed online. */
 async function onlineC(page: Page): Promise<string> {
   await expect
     .poll(async () => (await machines(page)).some((x) => x.alias === MACHINES.c && x.status === 'active' && x.online), {
@@ -85,9 +72,8 @@ for (const udp of ['open', 'blocked'] as const) {
     const m = await onlineC(page);
     if (udp === 'blocked') await ask('udp-block c');
     try {
-      // Creating it opens its tab ('auto'), timed from when the tab is in
-      // the workspace: an open of its own would cost the lane a second
-      // permit and TURN credential (see created() in lib/lem.ts).
+      // Timed from when the tab is in the workspace; a separate open would cost the lane a second
+      // permit and TURN credential.
       const making = createTerminal(page, m);
       making.catch(() => {});
       await expect(page).toHaveURL(new RegExp(`^${D}/workspaces?$`), { timeout: 45_000 });
@@ -115,7 +101,6 @@ test('a VM behind NAT with its UDP blocked: a relay-only terminal opens', async 
   const m = await onlineC(page);
   await ask('udp-block c');
   try {
-    // Relay only at once, as the 'auto' open creating it starts.
     const t = await createTerminal(page, m, undefined, { wait: false });
     const start = Date.now();
     await relayOnly(page, t);

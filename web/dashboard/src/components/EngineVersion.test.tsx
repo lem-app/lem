@@ -13,9 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/** A machine's engine version, "Update available", the instruction on the
- * machine's page. Display only. */
-
 import { cleanup, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { MachineSummary, MeResponse } from '@/api/types';
@@ -63,7 +60,6 @@ describe("the machine page: its engine's version", () => {
       'alpha runs Lem Engine v0.1.4. To update it, run this in a terminal on alpha:',
     );
     expect(within(region).getByText('lem update')).toBeTruthy();
-    // The only control is Copy.
     expect(
       within(region)
         .getAllByRole('button')

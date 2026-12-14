@@ -13,33 +13,12 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The page is the viewport, never more (AppShell, App's Viewport): on every
-// page the document itself never scrolls, the sidebar runs top to bottom
-// with its account row (the account menu) on screen, and what does not fit scrolls
-// inside the page's own scroller. Run on Chromium and (by default) WebKit,
-// at a tablet's size and at a short one where the page cannot fit.
-//
-// Neither harness browser has Safari's toolbars. On iPadOS 26 Safari, its
-// toolbar floating over the page, the root kept a scroll range of its own
-// (from the toolbar's insets, whatever the document's height): the whole
-// shell could be dragged up or down and stayed there, a strip of page
-// background opening above or below it. A fixed shell and
-// overscroll-behavior (v0.1.8) did not stop that; a root that is no
-// scroller does (index.html: overflow hidden on html and body). What this
-// spec can do is stand in for that range: a strip that makes the document
-// taller than the viewport, then the user's own wheel and (Chromium) touch
-// drags over the sidebar, the header and the page, which must move neither
-// the document nor the shell. How it sits under Safari's toolbar is for
-// the device.
-//
-// What CSS alone did not hold on the device (lib/root-lock.ts): after
-// Safari's keyboard had been up the page stayed offset and pannable, so a
-// one-finger drag that nothing under it scrolls is cancelled (Safari's
-// touch events, synthesised here: neither browser pans like iPadOS), and
-// an offset the page is left at goes back to 0 once no keyboard is up
-// (Safari's keyboard stood in for by a visual viewport shorter than the
-// layout one). And the home indicator's inset (Chromium: CDP sets it) is
-// padding inside the sidebar and the page, not a strip under the shell.
+// The document never scrolls; what does not fit scrolls inside the page's own scroller.
+// Neither harness browser has Safari's toolbars. On iPadOS Safari the root kept a scroll range
+// of its own, so the whole shell could be dragged off; only a root that is no scroller stops
+// it. This spec stands in for that range with a strip that makes the document taller than the
+// viewport, then drags over the shell, which must move neither the document nor the shell.
+// Safari's touch events and keyboard are synthesised: neither browser pans like iPadOS.
 
 import type { Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
@@ -49,7 +28,6 @@ import { D, go, signIn } from '../lib/rt.ts';
 const TABLET = { width: 820, height: 1106 };
 const SHORT = { width: 1024, height: 560 };
 
-/** The document against the viewport, after asking it to scroll. */
 async function documentState(page: Page) {
   return page.evaluate(() => {
     const se = document.scrollingElement ?? document.documentElement;
@@ -71,7 +49,6 @@ async function expectStill(page: Page, what: string): Promise<void> {
   await expect.poll(() => documentState(page), { message: what }).toEqual({ taller: false, wider: false, scrolled: 0, overscroll: 'none', root: ['hidden', 'hidden'] });
 }
 
-/** The sidebar spans the viewport's height, its account menu wholly on screen. */
 async function expectSidebarFits(page: Page, what: string): Promise<void> {
   const aside = page.locator('aside').filter({ has: page.getByRole('button', { name: /^Account menu/ }) });
   await expect
@@ -91,7 +68,6 @@ async function expectSidebarFits(page: Page, what: string): Promise<void> {
     .toEqual({ top: 0, bottomAtViewport: true, signOutOnScreen: true });
 }
 
-/** The page's own scroller takes what does not fit: it scrolls, the document does not. */
 async function expectScrollsInside(page: Page, what: string): Promise<void> {
   await expect
     .poll(
@@ -125,7 +101,6 @@ test('signed in: every page is the viewport, the sidebar whole, the page scrolli
     await expectSidebarFits(page, `${path} at ${SHORT.width} x ${SHORT.height}: the sidebar fits`);
     await expectScrollsInside(page, `${path} at ${SHORT.width} x ${SHORT.height}: the page scrolls inside`);
   }
-  // A new page starts at its top.
   await page.evaluate(() => {
     const s = document.querySelector<HTMLElement>('[data-page-scroll]');
     if (s !== null) s.scrollTop = s.scrollHeight;
@@ -145,7 +120,6 @@ test('signed out: the sign-in page is the viewport, and scrolls inside when it d
   await expectScrollsInside(page, 'sign-in on a short page: it scrolls inside');
 });
 
-/** Where the shell (the sidebar's box) sits, and how far the document has scrolled. */
 function shellState(page: Page) {
   return page.evaluate(() => {
     const shell = document.querySelector('aside')?.parentElement?.getBoundingClientRect();
@@ -192,7 +166,6 @@ test('the root is no scroller: a wheel or a drag anywhere moves neither the docu
     }
   }
   if (browserName === 'chromium') {
-    // Touch drags, both ways, as a finger on a tablet's page.
     const cdp = await page.context().newCDPSession(page);
     for (const [where, at] of Object.entries(spots)) {
       for (const yDistance of [-200, 200]) {
@@ -204,7 +177,6 @@ test('the root is no scroller: a wheel or a drag anywhere moves neither the docu
     await cdp.detach();
   }
   await page.evaluate(() => document.getElementById('stand-in')?.remove());
-  // What does not fit still scrolls inside, by the user's own wheel.
   await page.setViewportSize(SHORT);
   await go(page, '/settings');
   const box = await page.locator('[data-page-scroll]').boundingBox();
@@ -256,9 +228,7 @@ test("the home indicator's inset is inside the sidebar and the page, and the she
   await cdp.detach();
 });
 
-/** A one-finger drag by dy on the dashboard's own page, from the middle of
- * what matches selector (or 200px into it), as Safari's touch events carry
- * it: whether the move was cancelled. */
+/** A one-finger drag by dy as Safari's touch events carry it: whether the move was cancelled. */
 function dragCancelled(page: Page, selector: string, dy: number): Promise<boolean> {
   return page.evaluate(
     ({ selector, dy }) => {
@@ -293,10 +263,7 @@ test('a drag that nothing under it scrolls cannot pan the page; a scroller keeps
     expect(await dragCancelled(page, 'header', dy), `the header, ${dy}`).toBe(true);
     expect(await dragCancelled(page, 'aside', dy), `the sidebar, ${dy}`).toBe(true);
   }
-  // The home page at its top: a pull down has nothing to scroll.
   expect(await dragCancelled(page, '[data-page-scroll]', 60), 'the home page at its top, finger down').toBe(true);
-  // A page that does not fit scrolls by the finger, down from its top; at
-  // its top a pull down has nothing to scroll.
   await page.setViewportSize(SHORT);
   await go(page, '/settings');
   await expect.poll(() => page.evaluate(() => document.querySelector<HTMLElement>('[data-page-scroll]')?.scrollTop)).toBe(0);
@@ -327,7 +294,6 @@ test("an offset Safari's keyboard left the page at goes back to 0 once the keybo
   });
   await page.waitForTimeout(300);
   expect(await page.evaluate(() => Math.round(scrollY)), "the keyboard up: Safari's scroll stays").toBe(80);
-  // The keyboard goes down, and the page is left where it was.
   await page.evaluate(() => {
     const w = window as unknown as { __vv?: PropertyDescriptor };
     if (w.__vv !== undefined) Object.defineProperty(window, 'visualViewport', w.__vv);

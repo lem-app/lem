@@ -65,7 +65,6 @@ describe('Collapsible', () => {
     expect(localStorage.getItem(openKey('u_1', 'stopped'))).toBe('open');
     expect(localStorage.getItem(openKey('u_1', 'removed'))).toBeNull();
 
-    // Another load: still open. Another user: closed.
     cleanup();
     show();
     expect(buttons()[0]?.getAttribute('aria-expanded')).toBe('true');

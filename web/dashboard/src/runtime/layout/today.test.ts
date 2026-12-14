@@ -13,9 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Today's view on the version-2 model: a migrated document shows as the version-1 one did, and a change
-// made in the view lands in the model without disturbing other workspaces.
-
 import { describe, expect, it } from 'vitest';
 import type { WorkspaceStateV1, WorkspaceTabDoc } from '@/api/types';
 import { L, app, col, layoutOf, machine, pid, rng, row, shareId, terminal, tpane, wid } from '@/test-layout';

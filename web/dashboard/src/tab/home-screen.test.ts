@@ -13,11 +13,8 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Add to Home Screen: the dashboard's document and the tab
-// shell's both give Lem's icon, from the page's own origin, and the name
-// "Lem" (the shell's until it knows the resource); neither makes a
-// home-screen launch a standalone app, whose missing address bar would hide
-// whose origin the page is on.
+// Neither document makes a home-screen launch a standalone app: with no address bar, the
+// page's origin would be hidden.
 
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';

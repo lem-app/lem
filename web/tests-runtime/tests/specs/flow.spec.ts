@@ -13,20 +13,16 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Terminal output flow control (term.js, Flow control): the frame grants
-// the stream's SWSP credit back as xterm parses the output, not as it
-// arrives. The fake host keeps that credit as the engine does and its
-// "flood" writes as fast as the credit allows, until ^C (fakehost/flood.go).
-// So: what xterm holds unparsed stays within the window, a ^C ends a flood
-// within a bound, a frame that stops parsing stops the flood (and still
-// sends its keys), and a hidden frame does not deadlock.
+// The frame grants the stream's SWSP credit back as xterm parses output, not as it arrives.
+// The fake host keeps that credit as the engine does, and its "flood" writes as fast as the
+// credit allows until ^C.
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
 import { RES, activateFrame, hostLog, open, resourceFrame, signIn } from '../lib/rt.ts';
 import { stall, termStats } from '../lib/term-hook.ts';
 
-/** The stream's window (connection.js STREAM_WINDOW, the engine's too). */
+/** Must match connection.js's STREAM_WINDOW and the engine's. */
 const WINDOW = 1 << 20;
 
 async function terminal(page: Page): Promise<Frame> {
@@ -50,9 +46,7 @@ test('a flood: xterm never holds more than the window unparsed, the flood keeps 
   const s0 = await termStats(f);
   await page.waitForTimeout(4000);
   const s1 = await termStats(f);
-  // Credit is granted back as xterm parses: the flood went on.
   expect(s1.parsed - s0.parsed, 'the flood stalled: no credit came back').toBeGreaterThan(2 * WINDOW);
-  // And only that: never more than a window waiting in the tab.
   expect(s1.maxPending, `xterm held ${s1.maxPending} bytes unparsed: credit was granted as output arrived`).toBeLessThanOrEqual(WINDOW);
   const t1 = Date.now();
   await page.keyboard.press('Control+C');
@@ -72,8 +66,8 @@ test('a frame that stops parsing stops the flood a window on, and its keys still
   const a = await termStats(f);
   await page.waitForTimeout(2000);
   const b = await termStats(f);
-  // Nothing granted back, so nothing more sent: at most the window (and
-  // what was granted before the stall) reached the frame.
+  // Nothing granted back, so nothing more sent: at most the window plus what was granted
+  // before the stall reached the frame.
   expect(b.written - a.written, 'the flood went on with no credit granted').toBe(0);
   expect(b.written, 'more than a window was sent with no credit granted').toBeLessThanOrEqual(2 * WINDOW);
   // Input has credit of its own: keys reach the shell while output waits.
@@ -84,7 +78,6 @@ test('a frame that stops parsing stops the flood a window on, and its keys still
     .poll(async () => (await hostLog('stdin')).filter((l) => l.at >= t1 && l.terminal === RES.termA.id).map((l) => String(l['data'])).join(''), { timeout: 2000 })
     .toBe('ab\x03');
   await expect.poll(async () => (await floodEvents(t0)).map((e) => e['event']), { timeout: 2000 }).toEqual(['start', 'stop']);
-  // Parsing again: the backlog drains and the end of the flood is drawn.
   await stall(f, false);
   await expect(f.locator('.lem-test-rows')).toContainText('flood stopped', { timeout: 10_000 });
 });

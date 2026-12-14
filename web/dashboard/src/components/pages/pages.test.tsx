@@ -26,7 +26,7 @@ import { TerminalsPage } from './TerminalsPage';
 const ALPHA = machine('m_a', 'alpha');
 const BETA = machine('m_b', 'beta');
 
-/** `ui` over machines whose lists are `lists` (by machine ID; missing: empty; an Error: unreadable). */
+/** `lists` by machine ID: a missing one is empty, an Error is unreadable. */
 function show(
   ui: ReactNode,
   machines: MachineSummary[],
@@ -145,10 +145,8 @@ describe('a machine offline', () => {
     expect(card('Stopped terminals', 'gone').textContent).toContain('had exited');
     const resume = within(stale).getByRole('button', { name: 'Resume stale' }) as HTMLButtonElement;
     expect(resume.disabled).toBe(true);
-    // Details stay one click away.
     fireEvent.click(within(stale).getByRole('button', { name: 'More: stale' }));
     expect(await screen.findByRole('dialog', { name: 'stale' })).toBeTruthy();
-    // The online one is as it was.
     expect(card('Terminals', 'shell').textContent).not.toContain('offline');
     expect((screen.getByRole('button', { name: 'Resume shell' }) as HTMLButtonElement).disabled).toBe(false);
   });
@@ -205,7 +203,7 @@ describe('Terminals', () => {
     });
     await screen.findByRole('list', { name: 'Terminals' });
     const search = screen.getByRole('searchbox', { name: 'Search terminals' });
-    // Only stopped ones match: they are shown, never only the fold.
+    // Only stopped terminals match: they must be shown, not left in the fold.
     fireEvent.change(search, { target: { value: 'build' } });
     expect(cards('Terminals')).toEqual(['build', 'build 2']);
     expect(screen.queryByRole('button', { name: /^Stopped/ })).toBeNull();

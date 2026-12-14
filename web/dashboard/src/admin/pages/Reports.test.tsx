@@ -83,7 +83,6 @@ describe('Reports page', () => {
     expect(await screen.findByText('anonymous visitor')).toBeTruthy();
     expect(screen.getByText('malware')).toBeTruthy();
     expect(screen.getByText('no text')).toBeTruthy();
-    // The reporter's and the subject's emails beside their ids.
     expect(screen.getByText('reporter@example.com')).toBeTruthy();
     expect(screen.getByText('subject@example.com')).toBeTruthy();
     expect(seen).toEqual(['/admin/api/v1/reports?offset=0&limit=50']);

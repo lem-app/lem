@@ -13,15 +13,9 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Enforces e2e/known-failing.txt. The run passes only if exactly the listed
-// tests fail. Playwright itself fails the run on an unlisted failure and on a
-// listed test that passes (fixtures.ts marks listed tests expected-to-fail);
-// this reporter says why, in words an author can act on, and adds two checks
-// Playwright cannot make:
-//
-// - a listed test must fail, not time out or be interrupted: either is a
-//   failure for another reason;
-// - every entry must name a test that exists in the projects that ran.
+// Beyond what Playwright enforces (fixtures.ts marks listed tests
+// expected-to-fail), a listed test must fail an assertion rather than time
+// out, and every entry must name a test in the projects that ran.
 
 import type { FullConfig, FullResult, Reporter, Suite, TestCase, TestResult } from '@playwright/test/reporter';
 import { KNOWN_FAILING_PATH, loadKnownFailing, testKey, type KnownFailing } from './ratchet.ts';
@@ -38,8 +32,7 @@ export default class RatchetReporter implements Reporter {
   private readonly known: Map<string, KnownFailing> = loadKnownFailing();
   private readonly problems: string[] = [];
   private readonly expectedFailures: string[] = [];
-  // Failed attempts of unlisted tests; at the end only those whose final
-  // outcome is a failure count (CI retries once: lib/retry-reporter.ts).
+  // Only those whose final outcome is a failure count: CI retries once.
   private readonly unexpected: TestCase[] = [];
 
   printsToStdio(): boolean {

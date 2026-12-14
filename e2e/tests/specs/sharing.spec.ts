@@ -13,12 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Sharing between Lem users, from browsers: three people signed
-// in at once (lib/people.ts), the owner's machine the owner's only, and a
-// terminal shared "Can view" through the dashboard's own pages, watched live
-// by the grantee and stopped by the owner. The protocol's flows and refusals
-// are the protocol suite's too (e2e/probe/probe_sharing_test.go).
-
 import type { Locator, Page } from '@playwright/test';
 import { test, expect } from '../lib/people.ts';
 import {
@@ -58,7 +52,6 @@ test('three people sign in at once, each with sharing\'s lists, and the machine 
   }
 });
 
-/** The owner's Share dialog for r, from its pane head (More, Share…). */
 async function shareDialog(owner: Page, r: Res): Promise<Locator> {
   await go(owner, '/workspace');
   await workspace(owner).getByRole('button', { name: `More: ${r.label}`, exact: true }).click();
@@ -68,7 +61,7 @@ async function shareDialog(owner: Page, r: Res): Promise<Locator> {
   return d;
 }
 
-/** The owner's window size the grantee's tab shows, "COLSxROWS" ('' before the first). */
+/** "COLSxROWS", or '' before the first size arrives. */
 async function viewSize(grantee: Page): Promise<string> {
   const t = (await workspace(grantee).getByTestId('view-size').textContent()) ?? '';
   return /(\d+)×(\d+)$/.exec(t)?.slice(1).join('x') ?? '';
@@ -80,9 +73,8 @@ test("a terminal shared Can view: the grantee watches it live, read only, at the
   const a = await machineId(owner, 'a');
   const r = await createTerminal(owner, a, uniq('view'));
 
-  // The owner invites bob, Can view, by email (a sign-in first if the CP
-  // asks: an invitation by email gives access when accepted);
-  // the link is the owner's to send.
+  // The CP may ask for a fresh sign-in first: an email invitation gives
+  // access as soon as it is accepted.
   const d = await shareDialog(owner, r);
   await d.getByRole('radio', { name: /Can view/ }).check({ force: true });
   await d.getByRole('textbox', { name: 'Email' }).fill('bob@lem.test');
@@ -104,18 +96,15 @@ test("a terminal shared Can view: the grantee watches it live, read only, at the
   await owner.keyboard.press('Escape');
   await expect(created).toBeHidden();
 
-  // The grantee accepts, and has access at once: no confirm by the owner.
   await grantee.goto(link);
   await expect(grantee.getByText('If you accept, you get access straight away', { exact: false })).toBeVisible();
   await grantee.getByRole('button', { name: 'Accept', exact: true }).click();
   await expect(grantee.getByRole('heading', { name: 'You accepted. You have access now.' })).toBeVisible({ timeout: 30_000 });
 
-  // The owner is told, not asked: the share is active, with who accepted.
   const list = await owner.request.get(`${D}/v1/shares`, { headers: await asPage(owner) });
   const shares = ((await list.json()) as { shares: { resource: string; state: string; grantee_name?: string; grantee_email?: string }[] }).shares;
   const made = shares.find((s) => s.resource === r.id);
   expect(made, 'the owner\'s share of the terminal').toMatchObject({ state: 'active', grantee_name: 'Bob', grantee_email: 'bob@lem.test' });
-  // And on Home, until dismissed: who joined what.
   await go(owner, '/');
   const joined = owner.getByTestId('joined-notice').getByRole('status').filter({ hasText: r.label });
   await expect(joined).toContainText(`Bob joined ${r.label}`, { timeout: 30_000 });
@@ -126,11 +115,9 @@ test("a terminal shared Can view: the grantee watches it live, read only, at the
   await expect(tab(owner, r)).toHaveAttribute('data-status', 'open', { timeout: 45_000 });
   const mine = await resourceFrame(owner, r);
 
-  // The stranger has nothing of it.
   const theirs = await stranger.request.get(`${D}/v1/shared`, { headers: await asPage(stranger) });
   expect(JSON.stringify(await theirs.json()), "the stranger's Shared with me lists the share").not.toContain(r.id);
 
-  // The grantee opens it from Shared with me: a view tab, someone else's.
   const permits = permitRequests(grantee);
   await go(grantee, '/shared');
   await grantee.getByRole('list', { name: 'Shared with you' }).getByRole('button', { name: `Open ${r.label}` }).click({ timeout: 30_000 });
@@ -140,17 +127,14 @@ test("a terminal shared Can view: the grantee watches it live, read only, at the
   await expect(ws.getByTestId('guest-marker')).toHaveText('Shared with you');
   await expect(ws.getByTestId('view-only')).toHaveText('View only');
   const theirsFrame = await resourceFrame(grantee, r);
-  // The owner sees who is watching.
   await expect(workspace(owner).getByTestId('shared-line')).toContainText('(viewing)', { timeout: 20_000 });
 
-  // The owner's output, live, in the grantee's view; the owner's window size beside View only.
   const live = uniq('live');
   await typeIn(owner, mine, `echo ${live}\r`, live);
   await expect(theirsFrame.locator('.lem-test-rows')).toContainText(live, { timeout: 20_000 });
 
-  // A program's title, through the engine's real tmux: a hostile one (a bidi override, a Hangul filler, an emoji,
-  // 400 more characters) shows on the owner's tab cleaned and cut; never on
-  // the guest's, whose machine it is not.
+  // A hostile title (bidi override, Hangul filler, emoji, 400 more characters)
+  // must show cleaned and cut on the owner's tab, and never on the guest's.
   const mark = uniq('ttl');
   await typeIn(owner, mine, `printf '\\033]2;${mark}\\342\\200\\256 \\343\\205\\244\\360\\237\\237\\242%0400d\\007'; echo set-${mark}\r`, `set-${mark}`);
   await expect(theirsFrame.locator('.lem-test-rows')).toContainText(`set-${mark}`, { timeout: 20_000 });
@@ -165,7 +149,6 @@ test("a terminal shared Can view: the grantee watches it live, read only, at the
   await expect.poll(() => viewSize(grantee), { message: 'the size line' }).toMatch(/^\d+x\d+$/);
   const first = await viewSize(grantee);
 
-  // The grantee types: nothing reaches the owner's terminal.
   const typed = uniq('typed');
   await activateFrame(grantee, theirsFrame);
   await theirsFrame.locator('.xterm').click();
@@ -176,12 +159,10 @@ test("a terminal shared Can view: the grantee watches it live, read only, at the
   await expect(theirsFrame.locator('.lem-test-rows')).toContainText(after, { timeout: 20_000 });
   expect(await mine.locator('.lem-test-rows').innerText(), "the viewer's keys reached the owner's terminal").not.toContain(typed);
 
-  // The owner's window gets smaller: the grantee's size line follows.
   await owner.setViewportSize({ width: 860, height: 520 });
   await expect.poll(() => viewSize(grantee), { message: "the size line after the owner's resize", timeout: 20_000 }).not.toBe(first);
   expect(await viewSize(grantee)).toMatch(/^\d+x\d+$/);
 
-  // The owner stops sharing, from the tab: the grantee's view ends within 5 s, and stays ended.
   const before = permits.length;
   await workspace(owner).getByRole('button', { name: `More: ${r.label}`, exact: true }).click();
   await owner.getByRole('menuitem', { name: 'Stop sharing' }).click();
@@ -189,9 +170,8 @@ test("a terminal shared Can view: the grantee watches it live, read only, at the
   await expect(end, 'the ended state within 5 s').toBeVisible({ timeout: 5_000 });
   await expect(end).toHaveAttribute('data-reason', 'ended');
   await expect(end).toContainText('The view ended.');
-  // Why, from the dashboard's own state: the CP's revoke on the connection,
-  // or (when the view's end came first and its attempt is gone) Shared with
-  // me, read every 10 s. Then no Try again.
+  // The reason comes from the CP's revoke on the connection or, when the view
+  // ended first, from Shared with me, which is read every 10 s.
   await expect(end).toHaveText(/^The view ended\.(Your access to this terminal ended\.|"Alice[^"]*" stopped sharing\.)$/, { timeout: 15_000 });
   await expect(end.getByRole('button', { name: 'Try again' })).toHaveCount(0);
   await sleep(5000);
@@ -205,7 +185,6 @@ test('a link invitation still waits for the owner: accept, then Review and Give 
   const a = await machineId(owner, 'a');
   const r = await createTerminal(owner, a, uniq('link'));
 
-  // The owner makes a link, with no address: whoever has it may accept.
   const d = await shareDialog(owner, r);
   await d.getByRole('radio', { name: /Can view/ }).check({ force: true });
   await d.getByRole('radio', { name: 'Create a link' }).check({ force: true });
@@ -217,7 +196,6 @@ test('a link invitation still waits for the owner: accept, then Review and Give 
   await owner.keyboard.press('Escape');
   await expect(created).toBeHidden();
 
-  // The grantee accepts: no access yet, the owner checks who it is.
   await grantee.goto(link);
   await expect(grantee.getByText("checks it's you before you get access", { exact: false })).toBeVisible();
   await grantee.getByRole('button', { name: 'Accept', exact: true }).click();
@@ -226,8 +204,7 @@ test('a link invitation still waits for the owner: accept, then Review and Give 
   const mine = ((await pending.json()) as { shares: { resource: string; state: string }[] }).shares.find((s) => s.resource === r.id);
   expect(mine?.state, 'a link invitation gave access on its acceptance').toBe('accepted');
 
-  // The owner: Home's notice, Review, Give access; a sign-in if the CP asks
-  // for one, which brings the confirmation back; then Give access again.
+  // A sign-in, if the CP asks for one, brings the confirmation back.
   await go(owner, '/');
   const waiting = owner.getByTestId('accepted-notice').getByRole('status').filter({ hasText: r.label });
   await expect(waiting).toContainText(`Bob accepted your invitation to ${r.label}`, { timeout: 30_000 });

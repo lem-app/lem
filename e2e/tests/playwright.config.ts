@@ -13,25 +13,17 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Runs only inside the Playwright container of e2e/compose.yaml (see
-// scripts/e2e.sh): the specs need its DNS, its CA and the /logs volume.
-// scripts/e2e.sh runs the projects in phases: enroll, then the browsers,
-// then (after the protocol suite) revoke, which removes a machine.
+// Runs only inside the Playwright container of e2e/compose.yaml: the specs
+// need its DNS, its CA and the /logs volume. scripts/e2e.sh runs the projects
+// in phases; revoke comes last because it removes a machine.
 
 import { defineConfig, devices } from '@playwright/test';
 
-// Chromium as Chrome ships it, for the storage it partitions: Playwright
-// launches it with ThirdPartyStoragePartitioning disabled (its
-// chromiumSwitches.ts, playwright#32230), which Chrome has enabled since
-// 115, so a cross-site frame's storage would not be partitioned at all and
-// the frames' cross-site layout (the Workspace's frames under the
-// dashboard, a tab's under its own t host) would not be what browsers do.
-// Chromium keeps the last
-// --disable-features it is given, so this repeats Playwright 1.65's list
-// without that one feature, and enables it (as measure/playwright.config.ts
-// in web/tests-runtime). Plus: host candidates as addresses, not mDNS
-// names: on one Docker network the direct path should not depend on
-// multicast.
+// Playwright disables ThirdPartyStoragePartitioning, which Chrome ships on, so
+// cross-site frames' storage would not be partitioned as in real browsers.
+// Chromium keeps only the last --disable-features, so this repeats
+// Playwright's list without that feature. Host candidates are addresses, not
+// mDNS names, so the direct path does not depend on multicast.
 const chromiumArgs = [
   '--disable-features=AvoidUnnecessaryBeforeUnloadCheckSync,DestroyProfileOnBrowserClose,HttpsUpgrades,' +
     'HttpsFirstBalancedModeAutoEnable,LensOverlay,MediaRouter,PaintHolding,AvoidCorsURLLoaderRestartOnRedirect,' +
@@ -41,13 +33,12 @@ const chromiumArgs = [
 ];
 const firefoxPrefs = {
   'dom.serviceWorkers.testing.enabled': true,
-  // What Firefox ships as its Standard mode (Total Cookie Protection), set
-  // rather than left to the automation profile's default.
+  // Firefox's shipped Standard mode (Total Cookie Protection), not the
+  // automation profile's default.
   'network.cookie.cookieBehavior': 5,
   'media.peerconnection.ice.obfuscate_host_addresses': false,
-  // Firefox's own error pages link to support.mozilla.org, and Firefox
-  // resolves such links ahead of a click: the probe's egress check saw the
-  // lookups. Nothing in Lem asked for them; the browser's speculation goes.
+  // Firefox prefetches links on its own error pages, which the egress check
+  // would blame on Lem.
   'network.dns.disablePrefetch': true,
   'network.dns.disablePrefetchFromHTTPS': true,
   'network.predictor.enabled': false,
@@ -60,12 +51,10 @@ export default defineConfig({
   testDir: './specs',
   outputDir: './results/artifacts',
   globalSetup: './lib/global-setup.ts',
-  // Serial: the specs share the machines and restart containers.
+  // The specs share the machines and restart containers.
   fullyParallel: false,
   workers: 1,
-  // One retry in CI, so a single flake does not cost a 25-minute rerun; none
-  // locally. lib/retry-reporter.ts fails the run on any test that passed
-  // only on retry.
+  // lib/retry-reporter.ts still fails the run on a test that passed only on retry.
   retries: process.env.CI ? 1 : 0,
   timeout: 120_000,
   expect: { timeout: 15_000 },
@@ -87,8 +76,7 @@ export default defineConfig({
     { name: 'enroll', testMatch: /enroll\.spec\.ts$/, use: { ...devices['Desktop Chrome'], launchOptions: { args: chromiumArgs } } },
     {
       name: 'chromium',
-      // mobile: touch is driven through CDP, so Chromium only. admin: the
-      // operator's dashboard, one browser's look is enough.
+      // mobile drives touch through CDP, so Chromium only.
       testMatch: /(baseline|hostile|signout|signin|signup|long|restart|relay|nat|workspace|mobile|admin|sharing|sharing-apps|frame-site|own-tabs)\.spec\.ts$/,
       use: { ...devices['Desktop Chrome'], launchOptions: { args: chromiumArgs } },
     },
@@ -97,29 +85,18 @@ export default defineConfig({
       testMatch: /(baseline|hostile|signout|signin|signup|long|restart|relay|nat|workspace|frame-site|sharing-apps|own-tabs)\.spec\.ts$/,
       use: {
         ...devices['Desktop Firefox'],
-        // Playwright's Firefox cannot be made to trust the run's CA (a fresh
-        // profile per launch, the enterprise policy ignored), so it runs
-        // with certificate errors overridden and service workers allowed
-        // despite them.
+        // Playwright's Firefox cannot be made to trust the run's CA.
         ignoreHTTPSErrors: true,
         launchOptions: { firefoxUserPrefs: firefoxPrefs },
       },
     },
     { name: 'webkit', testMatch: /(baseline|hostile|signout|signin|signup|long|restart|relay|nat|workspace|frame-site|sharing-apps|own-tabs)\.spec\.ts$/, use: { ...devices['Desktop Safari'] } },
-    // The samesite lane (scripts/e2e.sh): against a control plane whose
-    // frames are same-site with the dashboard (control-samesite.json:
-    // production's layout until the frames' move, and the self-host
-    // minimum): the frames' site checks (terminals and the owner's own apps
-    // still work, the residuals are as stated), and the storage and framing
-    // (hostile) and sign-out clearing (signout) suites, whose storage paths
-    // differ by layout; and sharing-apps, for its gate (no app is shared
-    // there).
+    // Frames same-site with the dashboard (the self-host minimum): the suites
+    // whose storage paths or gates differ by layout.
     { name: 'samesite', testMatch: /(frame-site|hostile|signout|sharing-apps|own-tabs)\.spec\.ts$/, use: { ...devices['Desktop Chrome'], launchOptions: { args: chromiumArgs } } },
     { name: 'revoke', testMatch: /revoke\.spec\.ts$/, use: { ...devices['Desktop Chrome'], launchOptions: { args: chromiumArgs } } },
-    // The cut lane (scripts/e2e.sh): machine c's media path cut at its
-    // router, and the ICE restart that brings it back, on a
-    // topology of its own, so that its relay allocations never meet the
-    // relay specs' accounting.
+    // On a topology of its own, so its relay allocations never meet the relay
+    // specs' accounting.
     { name: 'cut', testMatch: /(^|\/)cut\.spec\.ts$/, use: { ...devices['Desktop Chrome'], launchOptions: { args: chromiumArgs } } },
   ],
 });

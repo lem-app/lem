@@ -13,11 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The dashboard's listener for a frame: a message is taken
-// only from exactly that frame's window and origin, in the wire schema
-// (lem-wire.js acceptFrameEvent over the generated frame contract), and only
-// a frame→D type. Here for a view frame's two messages: view_size and stream_end.
-
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { FrameIn } from '@/api/types';
 import { FocusGuard, POLL_MS } from './focus-guard';
@@ -35,7 +30,6 @@ function mounted(kind: FrameKind = 'terminal') {
   host.mount(parent);
   const w = host.el.contentWindow;
   if (w === null) throw new Error('no frame window');
-  /** A message as the browser delivers it to D's window. */
   const deliver = (data: unknown, over: { origin?: string; source?: Window | null } = {}) =>
     window.dispatchEvent(
       new MessageEvent('message', {
@@ -60,7 +54,6 @@ const frame = (kind: FrameKind = 'terminal') => {
   open.push(m);
   return m;
 };
-/** The frame's init, as the connection sends it once the frame is up. */
 const INIT = {
   v: 1,
   t: 'init',
@@ -94,7 +87,6 @@ describe("FrameHost: a view frame's view_size and stream_end", () => {
     f.deliver(ok, { source: other.host.el.contentWindow });
     f.deliver({ v: 1, t: 'stream_end', cid: CID, reason: 'ended' }, { source: null });
     expect(f.got).toEqual([]);
-    // The one from the other frame's window went to that frame's tab only.
     expect(other.got).toEqual([ok]);
   });
 
@@ -158,11 +150,11 @@ describe('FrameHost and the keys (runtime/focus-guard.ts)', () => {
       { v: 1, t: 'focus' },
       ORIGIN,
     );
-    // Chromium lets a frame focus itself late after the user's press only so
-    // (measured).
+    // Chromium lets a frame focus itself late after the user's press only if
+    // its window was focused in the press (measured).
     expect(wfocus, 'the frame’s window was not focused').toHaveBeenCalled();
-    // D's own iframe.focus() leaves the keys where a sibling can take them
-    // unseen (Chromium, WebKit: measured).
+    // iframe.focus() leaves the keys where a sibling can take them unseen
+    // (Chromium, WebKit: measured).
     expect(focus, 'D focused the frame element').not.toHaveBeenCalled();
   });
 
@@ -185,7 +177,7 @@ describe('FrameHost and the keys (runtime/focus-guard.ts)', () => {
     f.host.post(INIT);
     f.host.rearm();
     expect(post.mock.calls.map((c) => (c[0] as { t: string }).t)).toEqual(['init', 'focus']);
-    // No new give: the guard's account of who has the keys stays as it was.
+    // Not a new give, so the guard's account of who has the keys is untouched.
     expect(wfocus).not.toHaveBeenCalled();
   });
 
@@ -240,7 +232,7 @@ describe('FrameHost and the keys (runtime/focus-guard.ts)', () => {
       const stop = guard.start();
       guard.setFrames([{ id: 't', el: f.host.el, kind: 'terminal', shown: true }]);
       f.host.focus();
-      // The frame's own focus, as it answers.
+      // The frame answering by taking focus itself.
       f.host.el.focus();
       vi.advanceTimersByTime(POLL_MS);
       expect(document.activeElement).toBe(f.host.el);
@@ -262,12 +254,11 @@ describe('FrameHost and the keys (runtime/focus-guard.ts)', () => {
       const wfocus = vi.spyOn(w, 'focus');
       f.host.focus();
       expect(post).not.toHaveBeenCalled();
-      // The window now, in the user's act (WebKit: measured).
+      // The window is focused at once, inside the user's act (WebKit: measured).
       expect(wfocus).toHaveBeenCalledTimes(1);
       f.host.post(INIT);
       expect(post.mock.calls.map((c) => (c[0] as { t: string }).t)).toEqual(['init', 'focus']);
       expect(wfocus).toHaveBeenCalledTimes(2);
-      // Too late: no give.
       const g = frame();
       const gw = g.host.el.contentWindow;
       if (gw === null) throw new Error('no frame window');

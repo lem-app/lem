@@ -13,26 +13,16 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The `test` every spec imports: Playwright's, with the terminal hook
-// (term-hook.ts) in every context, so a spec reads a terminal frame's
-// screen the same way under either of xterm's renderers. A context a spec
-// makes itself (browser.newContext) takes it with hookContext.
-//
-// Every test also fails if a page logged NotSettled: normalise's second
-// pass changed a layout. A development build throws it; the
-// release build the harness serves only logs it, so the harness is where a
-// layout edit meets it in a browser.
+// A context a spec makes itself takes the terminal hook with hookContext.
+// Every test fails if a page logged NotSettled: the release build the harness
+// serves only logs it, where a development build throws.
 
 import { test as base, expect, type BrowserContext } from '@playwright/test';
 import { RENDERER, hookContext, type Renderer } from './term-hook.ts';
 
-/** What the dashboard logs when normalise does not settle (layout/normalise.ts). */
 export const NOT_SETTLED = 'NotSettled';
 
-// termRenderer: the hook's renderer for the test's context (RT_TERM_RENDERER
-// by default; a spec of one renderer's paths sets it with test.use).
-// settled: watches a context's pages for NotSettled; on by itself for the
-// test's context and every context made with browser.newContext.
+// A spec of one renderer's paths sets termRenderer with test.use.
 export const test = base.extend<{ termRenderer: Renderer; settled: (c: BrowserContext) => void }>({
   termRenderer: [RENDERER, { option: true }],
   settled: [

@@ -24,8 +24,7 @@ describe('the not-found page', () => {
     const { container } = render(<NotFoundPage onBack={() => {}} />);
     expect(container.querySelectorAll('[style]')).toHaveLength(0);
     expect(container.querySelectorAll('img, image, use, link, style')).toHaveLength(0);
-    // No attribute names an address (an SVG's xmlns is a namespace, fetched
-    // from nowhere).
+    // An SVG's xmlns is a namespace, never fetched.
     const addresses = [...container.querySelectorAll('*')].flatMap((el) =>
       [...el.attributes]
         .filter((a) => a.name !== 'xmlns' && /https?:|\/\/|url\(/.test(a.value))

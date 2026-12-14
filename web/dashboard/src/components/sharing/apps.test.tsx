@@ -13,11 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Sharing an app against a mocked API: the owner's Share
-// dialog, its gate and engine checks, giving access, a held app and
-// Continue sharing; the guest's Shared with me and Workspace tab; names a
-// hostile party picks.
-
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { ProblemError, type Api } from '@/api/client';
@@ -72,7 +67,6 @@ function fakeApi(over: Partial<Api> & { owned?: ShareItem[]; mine?: ShareItem[] 
   return Object.assign(fake, rest);
 }
 
-/** Rendered signed in, sharing on; apps shared unless `apps` is false (me.app_sharing). */
 async function render(ui: React.ReactNode, api: Fake, apps = true) {
   const sharing = new SharingStore(api as unknown as Api, { on: true, apps });
   await sharing.refresh('owned');
@@ -93,7 +87,6 @@ const shareDialog = (over: Partial<DialogRequest & { kind: 'share' }> = {}): Dia
   ...over,
 });
 
-/** An app share, the owner's (u_1) unless said. */
 const appShare = (over: Partial<ShareItem> = {}): ShareItem =>
   share({ resource: APP, resource_label: 'grafana', role: 'app.user', ...over });
 
@@ -113,7 +106,6 @@ describe('Share dialog: an app', () => {
     await render(<OpenDialog request={shareDialog()} />, fakeApi());
     const d = await screen.findByRole('dialog', { name: 'Share "grafana"' });
     expect(d.textContent).toContain('App on laptop');
-    // No role to pick: the text, not a radio.
     expect(within(d).queryByRole('radio', { name: /Can view|Can type|Can use/ })).toBeNull();
     expect(d.textContent).toContain('Can useCan use this app as you can from laptop.');
     const notice = within(d).getByTestId('app-share-notice');
@@ -133,12 +125,10 @@ describe('Share dialog: an app', () => {
     expect(within(notice).getByTestId('app-share-pause').textContent).toBe(
       "If what serves port 3000 changes, their access pauses until you let it continue. Lem can't check this for an app run by another user or in a container.",
     );
-    // Before Invite, by email and by link.
     const invite = within(d).getByRole('button', { name: 'Invite' });
     expect(notice.compareDocumentPosition(invite) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     fireEvent.click(within(d).getByRole('radio', { name: 'Create a link' }));
     expect(within(d).getByTestId('app-share-notice')).toBeTruthy();
-    // 7 days by default, at most 90.
     const life = within(d).getByLabelText('Access ends after') as HTMLSelectElement;
     expect(life.selectedOptions[0]?.textContent).toBe('7 days');
     expect([...life.options].map((o) => o.textContent).at(-1)).toBe('90 days');
@@ -168,8 +158,7 @@ describe('Share dialog: an app', () => {
 });
 
 describe('A held app: Continue sharing', () => {
-  // A share item without upstream: the dialog and the tab say the
-  // inventory's port.
+  // Without upstream, the dialog and the tab say the inventory's port.
   const held = appShare({
     state: 'active',
     grantee_id: 'u_2',

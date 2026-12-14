@@ -13,9 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The panes placed from the tree: today's three layouts come
-// out as today's grids, and any tree's panes tile the grid without overlap.
-
 import { describe, expect, it } from 'vitest';
 import { rng } from '@/test-layout';
 import { leaf, split, TOTAL_WEIGHT, type TreeNode } from './model';

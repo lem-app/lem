@@ -14,44 +14,17 @@
 // Public License for more details.
 
 /**
- * A fake control plane for the browser runtime harness (web/tests-runtime).
- * NOT the control plane: it has no OIDC (sign-in is one redirect), no
- * database and no signed permits. What it does do is serve, by Host, exactly
- * what the control plane serves, with its headers:
+ * A fake control plane: no OIDC, database or signed permits, but by Host it
+ * serves what internal/cp/serve/serve.go serves, with the same headers, CSP
+ * and refusal page. Keep the two in step.
  *
- *   app.lem.test     the dashboard (D), its API and signaling (the wire
- *                    contract's http and signaling channels, validated with
- *                    lem-wire.js against schema.json)
- *   a<core>.u.lem.test   /__bb/start, /__bb/clear, the label worker and the
- *                    runtime files; the refusal page for anything else
- *   r<core>.u.lem.test   /__bb/term and its files; no worker
- *   t<core>.u.lem.test, and x<core> (any label-shaped host whose first
- *                    letter is neither a nor r)   a harness fixture that
- *                    plays a tab shell (tab/shell.html; NOT Lem's shell),
- *                    with a harness-only connection route
- *                    and signaling socket for it under /__rt-tab/
+ *   app.lem.test         the dashboard, its API and signaling, schema-checked
+ *   a<core>.u.lem.test   app label: start, clear, the worker, runtime files
+ *   r<core>.u.lem.test   terminal label: /__bb/term and its files; no worker
+ *   other label shapes   a harness fixture playing a tab shell (NOT Lem's)
+ *   evil.test            hostile pages
  *
- * Label hosts and the dashboard's headers mirror the real control plane's
- * internal/cp/serve/serve.go (branch feat/control-live): the same dest, host
- * and path rules, headers and CSP per role, and the same refusal page.
- *   evil.test        hostile pages
- *
- * and it relays connection messages to the fake host over the control
- * channel, by cid, only for the session that opened them. Test hooks
- * (per session) and logs live under app.lem.test/__rt/.
- *
- * The ICE restart: signaling connection.restart takes an
- * established connection of the same session back on the asking socket,
- * as the CP does for the same user, session and tab (no probe of a live
- * holder here: the fake has one page per session), and only where the
- * machine's engine said it speaks control version 5; anything else gets
- * the uniform connection.error. Session hooks: restart-refuse refuses every
- * restart; swap-fp-h-restart swaps fp_H in a restart's offer only.
- *
- * Own tabs are the control plane's deployment switch, off by
- * default as there: the global hook "own-tab" turns it on, which splices
- * __LEM_OWN_TAB__ "on" into the runtime and names each label page's own tab
- * shell in its frame-ancestors, as serve.go does with Options.OwnTab.
+ * Test hooks and logs live under app.lem.test/__rt/.
  */
 
 import { createHash, randomBytes } from 'node:crypto';
@@ -63,15 +36,14 @@ import { ownTabs } from './tabs.mjs';
 import { selfCheck, workspaceRule } from './workspace.mjs';
 import { accept } from './ws.mjs';
 
-// me.response's session_id as the real CP derives it (auth.SessionDiscriminator).
+// Must match the real CP's auth.SessionDiscriminator.
 const sessionDiscriminator = (sid) =>
     'sd_' + createHash('sha256').update('lem-session-discriminator-v1\0' + sid).digest('base64url').slice(0, 20);
 
 const RUNTIME = process.env.RUNTIME_DIR ?? '/srv/runtime';
 const DASH = process.env.DASHBOARD_DIR ?? '/srv/dashboard';
 const SCHEMA = JSON.parse(readFileSync(process.env.SCHEMA ?? '/srv/schema.json', 'utf8'));
-// The CP's workspace checks, as shared vectors: the fake's own must agree
-// with every case before it serves anything (workspace.mjs).
+// Refuses to start unless the fake's workspace rule agrees with the CP's vectors.
 selfCheck(JSON.parse(readFileSync(process.env.WORKSPACE_VECTORS ?? '/srv/workspace-v2.json', 'utf8')));
 const { validate, validateText, parseStrictJSON, WireError } = await import(`${RUNTIME}/lem-wire.js`);
 const { isOriginHost, originHost, originCore } = await import(`${RUNTIME}/lem-label.js`);
@@ -79,14 +51,11 @@ const { decodeBase64Url, encodeBase64Url } = await import(`${RUNTIME}/lem-protoc
 
 const CP = 'https://app.lem.test';
 const D_HOST = 'app.lem.test';
-// The label hosts' suffix: same-site with the dashboard here by default;
-// the panes measurements (scripts/panes-measure.sh) serve them on another
-// site, as lemhosted.app is to app.lem.gg.
+// Same-site with the dashboard by default; the panes measurements serve
+// labels on another site, as production does.
 const SUFFIX = process.env.RT_LABEL_SUFFIX || 'u.lem.test';
 const TURN = process.env.TURN_URL ?? 'turn:172.30.232.20:3478?transport=udp';
 const HOST_API = process.env.HOST_API ?? 'http://fakehost:8091';
-
-// ---- files ----------------------------------------------------------------------
 
 const TYPES = { '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.html': 'text/html; charset=utf-8',
     '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.txt': 'text/plain; charset=utf-8',
@@ -120,8 +89,7 @@ function runtimeFile(name) {
     return splice(readFileSync(join(RUNTIME, name), 'utf8'));
 }
 
-// What each kind of label host serves under /__bitbang__/;
-// serve.go sharedFiles, roleFiles, rVendor.
+// Mirrors serve.go sharedFiles, roleFiles and rVendor.
 const COMMON = ['lem-frame.js', 'lem-label.js', 'lem-config.js', 'lem-protocol.js', 'lem-wire.js', 'lem-wire-frame.js', 'connection.js'];
 const A_FILES = new Set([...COMMON, 'label-sw.js', 'runtime-common.js', 'app-frame.js', 'device-shim.js', 'ws-shim.js', 'clear.js']);
 const R_FILES = new Set([...COMMON, 'term.js', 'keybar.js', 'term.css']);
@@ -129,10 +97,8 @@ const R_VENDOR = ['vendor/xterm-6.0.0/', 'vendor/addon-fit-0.11.0/', 'vendor/add
     'vendor/addon-search-0.16.0/', 'vendor/addon-web-links-0.12.0/', 'vendor/addon-unicode-graphemes-0.4.0/'];
 const allowed = (kind, name) => (kind === 'app' ? A_FILES.has(name) : R_FILES.has(name) || R_VENDOR.some((v) => name.startsWith(v)));
 
-// ---- headers -----------------------------------------------------------------------
-
-// serve.go New (dashCSP) and Label. No report-uri: csp.spec.ts observes violations
-// in every frame (tests/lib/rt.ts watchCsp), which works on every engine.
+// Mirrors serve.go. No report-uri: the specs watch violations in every frame
+// instead, which works on every engine.
 const D_CSP = `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' wss://${D_HOST}; `
     + `frame-src https://*.${SUFFIX}; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`;
 const CSP = {
@@ -141,8 +107,7 @@ const CSP = {
     term: `default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; `
         + `frame-src 'none'; worker-src 'none'; frame-ancestors ${CP}`,
     clear: `script-src 'self'; frame-ancestors ${CP}`,
-    // With own tabs on, one more ancestor on each label page above: the
-    // page's own tab shell, {core} being its host after the prefix.
+    // With own tabs on, added to each label page's frame-ancestors.
     tab: 'https://t{core}',
 };
 
@@ -151,15 +116,12 @@ function send(res, status, body, headers = {}) {
     res.end(body);
 }
 
-// serve.go Refusal.
 const REFUSAL = '<!doctype html><meta charset="utf-8"><title>Lem</title>'
     + '<p>This address only works inside the Lem dashboard.</p>\n';
 function refuse(res) {
     return send(res, 403, REFUSAL, { 'Content-Type': TYPES['.html'], 'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
         'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
 }
-
-// ---- state -------------------------------------------------------------------------
 
 const USERS = {
     u1: { user_id: 'u_01JDX5Q0Z8K3M4N5P6R7S8T9U1', tenant_id: 't_01JDX5Q0Z8K3M4N5P6R7S8T9T1', display_name: 'Ada', email: 'ada@lem.test' },
@@ -176,18 +138,14 @@ const MACHINES = {
         app('app_01JDX5Q0Z8K3M4N5P6R7S8T9A3', 'app three')] },
     m_01JDX5Q0Z8K3M4N5P6R7S8T9MG: { owner: 'u2', alias: 'gamma', resources: [app('app_01JDX5Q0Z8K3M4N5P6R7S8T9A4', 'bob app')] },
 };
-// Shares, for own tabs only (tabs.mjs): u1's terminal shell on alpha with
-// u2, who can type, and u1's app one with u2. The dashboard's sharing
-// routes are not faked here.
+// For own tabs only: the dashboard's sharing routes are not faked.
 const SHARES = [
     { share_id: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9S1', owner: 'u1', grantee: 'u2', machine: 'm_01JDX5Q0Z8K3M4N5P6R7S8T9MA', resource: 'trm_01JDX5Q0Z8K3M4N5P6R7S8T9TA', role: 'terminal.typist' },
     { share_id: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9S2', owner: 'u1', grantee: 'u2', machine: 'm_01JDX5Q0Z8K3M4N5P6R7S8T9MA', resource: 'app_01JDX5Q0Z8K3M4N5P6R7S8T9A1', role: 'app.user' },
 ];
-// The names as they start: /__rt/names/reset puts them back after a spec
-// that renames.
 const START_NAMES = JSON.stringify(Object.fromEntries(Object.entries(MACHINES).map(([id, m]) =>
     [id, { alias: m.alias, labels: Object.fromEntries(m.resources.map((r) => [r.ref.id, r.label])) }])));
-// Outer spaces and case aside, as the engine and the CP compare names.
+// As the engine and the CP compare names.
 const sameName = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
 const hostKeys = {};          // machine -> base64url device key, from the fake host
 const hosts = {};             // machine -> control socket
@@ -196,17 +154,10 @@ const sessions = new Map();   // cookie -> session
 const conns = new Map();      // cid -> connection
 // Hooks for the whole fake, not one session: what label hosts do.
 let globalHooks = new Set();
-// The own-tab deployment switch: off unless the hook says on.
 const ownTab = () => globalHooks.has('own-tab');
-// Harness only, what a first visit on a slow browser can meet.
-// `sw-late-claim` serves the label worker with no
-// clients.claim() on activation, and none on the start page's `claim` until
-// it has `started` (its init accepted); the first `claim` after that (the one
-// the frame sends as its session opens) is answered LATE_CLAIM_MS later. So
-// the start page is controlled that long after the session opened: past the
-// 3 s the frame used to wait, and no longer. `sw-missing` serves no
-// worker at all, so registering it fails. Each edit must match, or the fake
-// stops: drift fails the suite.
+// `sw-late-claim` plays a slow first visit: the worker claims nothing until
+// the start page has `started`, then answers the next `claim` LATE_CLAIM_MS
+// late. Each edit must match label-sw.js exactly once, or the fake stops.
 const LATE_CLAIM_MS = 5000;
 function workerAsHooked(body) {
     if (!globalHooks.has('sw-late-claim')) return body;
@@ -223,9 +174,6 @@ function workerAsHooked(body) {
     return body;
 }
 const log = { restarts: [], connections: [], logouts: [], client_errors: [], signaling_in: [], operations: [], approvals: [], workspace_puts: [], connection_refusals: [], user_refusals: [], renames: [] };
-// GET and PUT /v1/workspace: one document per user, with its revision. The
-// specs' sign-in helper empties them all (/__rt/workspaces/reset) once per
-// test: each test starts from empty workspaces, as from a fresh browser.
 const EMPTY_WORKSPACE = { v: 1, tabs: [], layout: 'single', panes: ['', ''], focus: 0 };
 const workspaces = new Map(); // user -> { revision, state }
 
@@ -248,8 +196,6 @@ async function loadHostKeys() {
         } catch { await new Promise((r) => setTimeout(r, 500)); }
     }
 }
-
-// ---- HTTP helpers ----------------------------------------------------------------
 
 const problem = (res, status, code, title) => send(res, status,
     JSON.stringify({ type: 'about:blank', title, status, code }), { 'Content-Type': 'application/problem+json' });
@@ -282,9 +228,8 @@ function session(req) {
     return s && !s.revoked ? s : null;
 }
 
-// Cookie-authenticated non-GET requests
-// and WSS carry Origin equal to the dashboard; same-site and cross-site
-// fetches of the API are refused.
+// As the CP: same-site fetches are refused too, so a label host cannot ride
+// the Lax session cookie.
 function originOk(req) {
     const site = req.headers['sec-fetch-site'];
     if (site === 'same-site' || site === 'cross-site') return false;
@@ -294,8 +239,6 @@ function originOk(req) {
 
 const ownMachine = (s, id) => (MACHINES[id] && MACHINES[id].owner === s.user ? MACHINES[id] : null);
 
-// ---- the dashboard origin ------------------------------------------------------------
-
 function serveDashboard(req, res, url) {
     const headers = {
         'Content-Security-Policy': CSP.d,
@@ -304,8 +247,7 @@ function serveDashboard(req, res, url) {
         'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), usb=(), serial=(), hid=(), payment=()',
         'Referrer-Policy': 'same-origin',
     };
-    // serve.go Dashboard: a file if there is one; else index.html for a path
-    // with no extension, 404 for one with.
+    // As serve.go: a missing path with an extension is 404, without one index.html.
     let rel = url.pathname.replace(/^\/+/, '');
     let isFile = false;
     try { isFile = rel !== '' && !rel.includes('..') && statSync(join(DASH, rel)).isFile(); } catch { isFile = false; }
@@ -313,8 +255,7 @@ function serveDashboard(req, res, url) {
         if (extname(rel) !== '') return send(res, 404, 'not found', headers);
         rel = 'index.html';
     }
-    // Only index.html is spliced; everything else is sent as its bytes, as
-    // serve.go does: a UTF-8 round trip would corrupt fonts and images.
+    // Only index.html is read as text: a UTF-8 round trip would corrupt fonts and images.
     let body;
     try {
         body = rel === 'index.html' ? splice(readFileSync(join(DASH, rel), 'utf8')) : readFileSync(join(DASH, rel));
@@ -327,7 +268,6 @@ function serveDashboard(req, res, url) {
 
 async function api(req, res, url) {
     const p = url.pathname;
-    // Test hooks and logs (not part of any real CP).
     if (p.startsWith('/__rt/')) return testApi(req, res, url);
     if (p === '/auth/login' || p === '/auth/step-up') {
         const who = USERS[url.searchParams.get('as') ?? 'u1'] ? (url.searchParams.get('as') ?? 'u1') : 'u1';
@@ -344,18 +284,15 @@ async function api(req, res, url) {
     const s = session(req);
     if (p === '/auth/logout' && req.method === 'POST') {
         log.logouts.push({ at: now(), had_session: s !== null, keepalive_tab: req.headers['sec-fetch-mode'] ?? '' });
-        // A control plane that fails the logout: the session stays.
         if (s && s.hooks.has('logout-503')) return problem(res, 503, 'unavailable', 'Unavailable');
-        // A control plane with a broken logout route: a final 4xx.
         if (s && s.hooks.has('logout-404')) return problem(res, 404, 'not_found', 'Not found');
         if (s) revoke(s);
         return send(res, 204, '');
     }
     if (s === null) return problem(res, 401, 'unauthenticated', 'Sign in');
     const user = USERS[s.user];
-    // The page's user, as the real CP checks it: every
-    // cookie route but GET /v1/me names it in Lem-User; none is 400,
-    // another user's 403 user_mismatch, before the route runs.
+    // As the real CP: every cookie route but /v1/me must name the page's user
+    // in Lem-User, checked before the route runs.
     if (p !== '/v1/me') {
         const named = req.headers['lem-user'];
         if (typeof named !== 'string' || named === '') return problem(res, 400, 'bad_request', 'Bad request');
@@ -370,14 +307,11 @@ async function api(req, res, url) {
             if (user.email) u.email = user.email;
             return json(res, 200, 'me.response', { user: u, tenant: { id: user.tenant_id, name: user.display_name },
                 step_up_fresh: now() - s.auth_time <= 600_000, cp_origin: CP, session_id: sessionDiscriminator(s.sid),
-                // config.OwnTabs: the deployment's switch (the global hook).
                 ...(ownTab() ? { own_tab: true } : {}),
-                // Always true, as the control plane says it.
                 panes: true });
         }
         if (p === '/v1/machines' && req.method === 'GET') {
-            // A session's hook engine:<machine>:<version> gives that machine
-            // an engine_version (none otherwise: the version cannot tell).
+            // Session hook engine:<machine>:<version>; without it no engine_version is sent.
             const version = (id) => [...s.hooks].map((h) => /^engine:([^:]+):(.+)$/.exec(h)).find((m) => m?.[1] === id)?.[2];
             const machines = Object.entries(MACHINES).filter(([, m]) => m.owner === s.user).map(([id, m]) => {
                 const online = hosts[id] !== undefined || id === 'm_01JDX5Q0Z8K3M4N5P6R7S8T9MG';
@@ -394,7 +328,6 @@ async function api(req, res, url) {
             return json(res, 200, 'resource.list.response', { machine_id: decodeURIComponent(rm[1]), state_id: 'AAAAAAAAAAAAAAAAAAAAAA', seq: 1, resources: m.resources, unknown: [] });
         }
         if (p === '/v1/workspace' && (req.method === 'GET' || req.method === 'PUT')) return await workspace(req, res, s);
-        // Own tabs' dashboard routes (tabs.mjs), where the switch is on.
         if (ownTab() && p.startsWith('/v1/tabs')) {
             const done = await tabs.dashboardRoute(req, res, url, s, req.method === 'POST' ? await readBody(req) : '');
             return done === null ? problem(res, 404, 'not_found', 'Not found') : done;
@@ -417,9 +350,7 @@ async function api(req, res, url) {
         }
         const rn = /^\/v1\/machines\/([^/]+)\/rename$/.exec(p);
         if (rn) {
-            // POST /v1/machines/{id}/rename (machine.rename.request): the
-            // owner's own, active machines only; another of theirs with the
-            // name is 409 alias_taken. Offline machines too.
+            // Offline machines can be renamed too.
             validateText(SCHEMA, 'http', 'machine.rename.request', text);
             const { alias } = parseStrictJSON(text);
             const id = decodeURIComponent(rn[1]);
@@ -453,15 +384,11 @@ async function api(req, res, url) {
     }
 }
 
-// POST /v1/connections, and the tab fixture's harness route: a permit for one
-// of the session's own resources.
 function createConnection(res, s, text, via = 'dashboard') {
     const user = USERS[s.user];
     validateText(SCHEMA, 'http', 'connection.create.request', text);
     const body = parseStrictJSON(text);
-    // A page built for another user than the session's (signed in
-    // as someone else in another tab): refused before the machine
-    // is looked up, nothing made.
+    // Refused before the machine is looked up, so nothing leaks about it.
     if (body.user_id !== user.user_id) {
         log.connection_refusals.push({ at: now(), user: s.user, named: body.user_id, machine: body.machine_id, resource: body.resource });
         return problem(res, 403, 'user_mismatch', 'Not this user');
@@ -496,12 +423,9 @@ async function workspace(req, res, s) {
     }
     validateText(SCHEMA, 'http', 'workspace.put.request', text);
     const body = parseStrictJSON(text);
-    // Another user's document is never written (a page whose session
-    // became someone else's): refused, nothing stored.
     if (body.user_id !== userId) return problem(res, 403, 'user_mismatch', 'Not this user');
-    // The CP's rules beyond the schema (internal/cp/workspace Check).
+    // The CP's rules beyond the schema.
     if (workspaceRule(body.state) !== 0) return problem(res, 400, 'bad_request', 'Bad request');
-    // tabs: version 1's tabs, version 2's panes.
     log.workspace_puts.push({ at: now(), user: s.user, revision: body.revision, stored: body.revision === cur.revision, v: body.state.v,
         tabs: (body.state.v === 2 ? body.state.panes : body.state.tabs).length });
     if (body.revision !== cur.revision) {
@@ -540,9 +464,7 @@ function runOperation(s, machineId, m, doc) {
         return result('succeeded', { target: doc.target });
     }
     if (doc.kind === 'terminal.rename' || doc.kind === 'app.rename') {
-        // As the engine: only the label
-        // changes; another of the kind on the machine with the name is
-        // name_taken, its own (or recased) is fine.
+        // As the engine: renaming to its own name, recased, is not name_taken.
         const kind = doc.target.kind;
         const r = m.resources.find((x) => x.ref.id === doc.target.id && x.ref.kind === kind);
         if (!r) return result('failed', { error: { code: 'not_found', message: 'not found', retryable: false } });
@@ -561,7 +483,6 @@ function runOperation(s, machineId, m, doc) {
 
 function revoke(s) {
     s.revoked = true;
-    // Its tab sessions end signed_out, in the same step.
     tabs.signedOut(s);
     const ids = [...conns.values()].filter((c) => c.session === s).map((c) => c.jti);
     for (const [machine, h] of Object.entries(hosts)) {
@@ -569,8 +490,6 @@ function revoke(s) {
     }
     for (const ws of s.sockets) ws.close();
 }
-
-// ---- signaling ------------------------------------------------------------------------
 
 function toBrowser(ws, msg) {
     const full = { v: 1, id: ulid(), ...msg };
@@ -597,7 +516,6 @@ function signalingSocket(s, ws) {
         if (type === 'heartbeat') return;
         if (type === 'connection.restart') return restartConnection(s, ws, msg.cid);
         const c = conns.get(msg.cid);
-        // Routing: only this session's cids.
         if (!c || c.session !== s || s.revoked) return;
         if (type === 'connection.open') {
             c.socket = ws;
@@ -612,9 +530,8 @@ function signalingSocket(s, ws) {
     };
 }
 
-// A restart is taken (as far as a fake with one page per session goes) on the
-// same session, established, no restart in the last 5 s, on an engine that
-// speaks version 5. Refusals are uniform, an unknown cid's included.
+// The CP also checks the tab; the fake has one page per session. Refusals are
+// uniform, an unknown cid's included, so a probe learns nothing.
 function restartConnection(s, ws, cid) {
     const c = conns.get(cid);
     const refuse = (why) => {
@@ -627,7 +544,7 @@ function restartConnection(s, ws, cid) {
     if (s.hooks.has('restart-refuse')) return refuse('hook');
     if (!hosts[c.machine] || !(hostProto[c.machine] ?? [1]).includes(5)) return refuse('engine below version 5');
     c.restartAt = now();
-    c.socket = ws; // re-homed to the asking socket
+    c.socket = ws;
     const ice_servers = [{ urls: [TURN], username: 'rt', credential: 'rt-secret' }];
     log.restarts.push({ at: now(), cid, user: s.user, outcome: 'restarting' });
     toBrowser(ws, { type: 'connection.restarting', cid, ice_servers });
@@ -647,7 +564,6 @@ function hostSocket(machine, ws) {
             return;
         }
         const c = conns.get(msg.cid);
-        // Only cids assigned to this machine, only to the opening socket.
         if (!c || c.machine !== machine || c.socket === null) return;
         const hooks = c.session.hooks;
         if (type === 'connection.offer') {
@@ -677,16 +593,12 @@ function hostSocket(machine, ws) {
     };
 }
 
-// ---- label hosts ------------------------------------------------------------------------
-
-// serve.go Label, page and runtimeFile.
+// Mirrors serve.go Label. Label hosts never read cookies.
 function serveLabel(req, res, url, host) {
     const kind = host[0] === 'a' ? 'app' : 'terminal';
     const p = url.pathname;
-    // Label hosts ignore cookies: nothing here reads them.
     if (process.env.RT_DEBUG) console.log('label', host.slice(0, 6), req.method, url.pathname + url.search, 'dest=' + req.headers['sec-fetch-dest'], 'mode=' + req.headers['sec-fetch-mode'], 'site=' + req.headers['sec-fetch-site'], 'sw=' + req.headers['service-worker']);
     if (req.method !== 'GET' && req.method !== 'HEAD') return refuse(res);
-    // Only Lem's worker, at exactly this path, no query.
     if (req.headers['service-worker'] === 'script' && (p !== '/__bitbang__/label-sw.js' || url.search !== '' || kind !== 'app')) return refuse(res);
     if (p.startsWith('/__bitbang__/')) {
         const name = p.slice('/__bitbang__/'.length);
@@ -695,8 +607,7 @@ function serveLabel(req, res, url, host) {
         let body;
         try { body = runtimeFile(name); } catch { return refuse(res); }
         if (name === 'label-sw.js') body = workerAsHooked(body);
-        // The switch changes what is spliced, and the hooks the worker: their
-        // own validators.
+        // The switch and the hook change the body, so they change the ETag.
         const etag = `"${BUILD}${ownTab() ? '-t' : ''}${globalHooks.has('sw-late-claim') ? '-c' : ''}"`;
         const headers = { 'Content-Type': TYPES[extname(name)] ?? 'application/octet-stream', 'Cross-Origin-Resource-Policy': 'same-origin',
             'Cache-Control': 'no-cache', ETag: etag };
@@ -705,13 +616,11 @@ function serveLabel(req, res, url, host) {
         return send(res, 200, body, headers);
     }
     const page = (file, base, start) => {
-        // An entry page only as a frame: a top-level load, or a worker's
-        // re-fetch (Sec-Fetch-Dest: empty), gets the refusal page.
+        // A worker's re-fetch (dest empty) is refused too, not only a top-level load.
         if (req.headers['sec-fetch-dest'] !== 'iframe') return refuse(res);
-        // serve.go frameAncestors: with own tabs on, this host's own shell.
         let csp = ownTab() ? `${base} ${CSP.tab.replace('{core}', host.slice(1))}` : base;
-        // Harness only: no frame-ancestors at all, as a browser that ignored
-        // it, so a spec sees the frame's own parent check alone.
+        // Harness only: plays a browser that ignores frame-ancestors, so a spec
+        // sees the frame's own parent check alone.
         if (globalHooks.has('no-ancestors')) csp = csp.replace(/; frame-ancestors [^;]*$/, '');
         return send(res, 200, runtimeFile(file), { 'Content-Type': TYPES['.html'], 'Content-Security-Policy': csp,
             'Origin-Agent-Cluster': '?1', 'Cache-Control': 'no-cache', ...(start ? { 'Referrer-Policy': 'same-origin' } : {}) });
@@ -723,16 +632,10 @@ function serveLabel(req, res, url, host) {
     return refuse(res);
 }
 
-// ---- the tab shell fixture (t<core>, x<core>) -------------------------------------------
-
-// Any host of the label shape whose first letter is not a or r: the fixture
-// that plays a tab shell. A real t host serves Lem's shell;
-// this one plays the parent the specs need, the right one or a wrong one.
+// Plays whatever parent a spec needs, right or wrong; a real t host serves Lem's shell.
 const SHELL_HOST = new RegExp(`^[b-qs-z][a-z2-7]{20}\\.${SUFFIX.replaceAll('.', '\\.')}$`);
 
-// The fixture's connections and socket ride the newest live session of u1,
-// standing for the tab session a real shell would hold. Harness only: the
-// exact Origin of this host, Sec-Fetch-Site same-origin.
+// u1's newest live session stands in for the tab session a real shell would hold.
 function fixtureSession(req, host) {
     if (req.headers.origin !== `https://${host}`) return null;
     const live = [...sessions.values()].filter((x) => !x.revoked && x.user === 'u1');
@@ -755,10 +658,8 @@ async function serveShellFixture(req, res, url, host) {
         { 'Content-Type': TYPES['.html'], 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
 }
 
-// ---- evil.test --------------------------------------------------------------------------
-
 function serveEvil(req, res, url) {
-    // The tab shell fixture on another site: a parent no label admits.
+    // On another site: a parent no label admits.
     if (url.pathname === '/tab-shell.html') {
         return send(res, 200, readFileSync(new URL('./tab/shell.html', import.meta.url), 'utf8'), { 'Content-Type': TYPES['.html'], 'Referrer-Policy': 'no-referrer' });
     }
@@ -771,8 +672,6 @@ function serveEvil(req, res, url) {
         return send(res, 404, 'not found');
     }
 }
-
-// ---- test API (app.lem.test/__rt/) -------------------------------------------------------
 
 async function testApi(req, res, url) {
     if (url.pathname.startsWith('/__rt/tab/')) {
@@ -794,8 +693,7 @@ async function testApi(req, res, url) {
         return send(res, 204, '');
     }
     if (url.pathname === '/__rt/close-connections' && req.method === 'POST') {
-        // The host closing this session's open connections once (as a
-        // restarting engine does): the dashboard reconnects each.
+        // As a restarting engine does.
         const s = session(req);
         if (!s) return problem(res, 401, 'unauthenticated', 'Sign in');
         for (const c of conns.values()) {
@@ -804,7 +702,7 @@ async function testApi(req, res, url) {
         return send(res, 204, '');
     }
     if (url.pathname === '/__rt/drop-signaling' && req.method === 'POST') {
-        // A restarting control plane: every signaling socket closes with 4000.
+        // As a restarting control plane does.
         for (const s of sessions.values()) for (const ws of [...s.sockets]) ws.close(4000, 'restart');
         return send(res, 204, '');
     }
@@ -823,8 +721,6 @@ async function testApi(req, res, url) {
         return send(res, 200, JSON.stringify(Object.fromEntries(workspaces)), { 'Content-Type': 'application/json' });
     }
     if (url.pathname === '/__rt/terminals' && req.method === 'POST') {
-        // More terminals on a machine (the panes measurements): labels
-        // p01, p02, ... after the ones it has; their IDs back.
         const body = JSON.parse(await readBody(req));
         const m = MACHINES[body.machine];
         if (!m || !Number.isInteger(body.count) || body.count < 1 || body.count > 40) return send(res, 400, 'bad request');
@@ -843,16 +739,11 @@ async function testApi(req, res, url) {
     return send(res, 404, 'not found');
 }
 
-// ---- own tabs (tabs.mjs) -----------------------------------------------------------------
-
-// Lem's real tab shell on t hosts, and the dashboard's /tab/<label> fixture,
-// while the global hooks "own-tab" and "lem-shell" are both on.
+// Lem's real tab shell on t hosts, instead of the fixture.
 const lemShell = () => ownTab() && globalHooks.has('lem-shell');
 const tabs = ownTabs({ CP, SUFFIX, DASH, SCHEMA, USERS, MACHINES, SHARES, sessions, conns, hosts, hostKeys, TURN, log, TYPES,
     send, problem, json, readBody, refuse, splice, toBrowser, toHost, validate, validateText, parseStrictJSON, WireError,
     originCore, encodeBase64Url, decodeBase64Url, on: lemShell });
-
-// ---- servers -----------------------------------------------------------------------------
 
 async function handle(req, res) {
     const host = (req.headers.host ?? '').toLowerCase().replace(/:443$/, '');
@@ -865,9 +756,8 @@ async function handle(req, res) {
         if (isOriginHost(host, SUFFIX)) return serveLabel(req, res, url, host);
         if (lemShell() && tabs.isTabHost(host)) return await tabs.serveTabHost(req, res, url, host);
         if (SHELL_HOST.test(host)) return await serveShellFixture(req, res, url, host);
-        // evil.u.lem.test stands for a "frame navigated to a
-        // foreign origin": under the suffix (so D's frame-src admits it), but
-        // not a label host. A real CP answers such hosts with 404.
+        // evil.<suffix> plays a frame navigated to a foreign origin that D's
+        // frame-src still admits; a real CP answers such hosts with 404.
         if (host === 'evil.test' || host === `evil.${SUFFIX}`) return serveEvil(req, res, url);
         return send(res, 404, 'not a Lem host');
     } catch (e) {
@@ -900,8 +790,7 @@ server.on('upgrade', (req, socket) => {
     }
     const ws = accept(req, socket);
     if (!ws) return;
-    // The page's user, in ?user= (a browser cannot set an upgrade's
-    // headers): another user's is closed at once with 4003, none with 4002.
+    // In the query: a browser cannot set an upgrade's headers.
     const named = url.searchParams.getAll('user');
     if (named.length !== 1 || named[0] === '') { ws.close(4002, 'no user'); return; }
     if (named[0] !== USERS[s.user].user_id) {
@@ -913,7 +802,7 @@ server.on('upgrade', (req, socket) => {
 });
 server.listen(443, () => console.log(`fakecp: https on 443, build ${BUILD}`));
 
-// The fake host's control channel: plain WebSocket on the internal network.
+// Plain WebSocket: it runs on the harness's internal network only.
 const control = createHttp((req, res) => send(res, 404, ''));
 control.on('upgrade', (req, socket) => {
     const url = new URL(req.url, 'http://fakecp');
@@ -926,5 +815,4 @@ control.listen(8090);
 await loadHostKeys();
 console.log('fakecp: host keys', Object.keys(hostKeys).join(', '));
 
-// Unused here, kept for reference by the specs (the label of a resource).
 export { originHost };

@@ -13,14 +13,8 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Lem's tab shell: the dashboard build's
-// dist/__lem/tab, served on t<core> hosts by the fake CP's own-tab module
-// (fakecp/tabs.mjs) with the tab API, while the global hooks "own-tab" and
-// "lem-shell" are on. The dashboard's /tab/<label> is its own page
-// (TabOpenPage): with no Workspace intent it asks, and its Open is armed.
-//
-// The bar and its marks: whose and which, the account, the connection, on
-// a desktop and a phone, an owner's and a guest's.
+// The fake CP serves the tab shell on t<core> hosts only while the global
+// hooks "own-tab" and "lem-shell" are on.
 
 import { expect, test, type Request } from '@playwright/test';
 import { D, RES, U1, U2, hostLog, originOf, setGlobalHooks, signIn } from '../lib/rt.ts';
@@ -35,16 +29,13 @@ test.afterEach(async () => {
   await setGlobalHooks([]);
 });
 
-/** A request's headers as sent, all of them where the engine gives them
- * (WebKit's allHeaders never settles for some requests a service worker
- * or a frame made: then the headers the page set). */
+/** WebKit's allHeaders never settles for some requests a service worker or a
+ * frame made; those fall back to the headers the page set. */
 async function headersOf(r: Request): Promise<Record<string, string>> {
   const late = new Promise<Record<string, string>>((resolve) => setTimeout(() => resolve(r.headers()), 3000));
   return Promise.race([r.allHeaders(), late]);
 }
 
-/** No secret the fake issued or was sent (codes, read tokens, nonces, key
- * thumbprints, open secrets, signatures) is in what the frames received. */
 async function noSecretPosted(toFrame: ToFrame[], what: string): Promise<void> {
   const { secrets } = await tabState();
   expect(secrets.length).toBeGreaterThan(0);
@@ -60,7 +51,6 @@ test('an owner opens an app in its own tab: one way in, the bar, the frame, the 
   const p = await shellAt(context, RES.a1);
   await live(p);
   expect(new URL(p.url()).pathname + new URL(p.url()).search + new URL(p.url()).hash, "the tab's address is not /").toBe('/');
-  // The user's own: no mark at all, as in the Workspace.
   await expect(p.getByTestId('tab-shared-mark'), "the user's own app was marked shared").toHaveCount(0);
   await expect(p.getByTestId('guest-marker'), "the user's own app was marked shared").toHaveCount(0);
   await expect(p.getByTestId('tab-resource')).toHaveText('app one');
@@ -72,7 +62,6 @@ test('an owner opens an app in its own tab: one way in, the bar, the frame, the 
   await expect(ws).toHaveAttribute('href', `${D}/workspace?m=${RES.a1.machine}&r=${RES.a1.id}`);
   await expect(ws).toHaveAttribute('target', '_blank');
   await expect(ws, 'the Workspaces link keeps an opener').toHaveAttribute('rel', 'noopener noreferrer');
-  // The frame, as the dashboard frames an app: its sandbox, clipboard-write only.
   const frame = p.locator('iframe[title="App: app one"]');
   await expect(frame).toHaveAttribute('allow', 'clipboard-write; fullscreen');
   await expect(frame).toHaveAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals');
@@ -81,8 +70,6 @@ test('an owner opens an app in its own tab: one way in, the bar, the frame, the 
   const st = await tabState();
   expect(st.exchanges).toEqual([expect.objectContaining({ proof: true, ok: true })]);
   expect(st.rows).toEqual([expect.objectContaining({ host: await hostOf(RES.a1), state: 'live', keys: 1 })]);
-  // No secret leaves the t origin's own API, and no cookie or
-  // referrer goes to it.
   const t = await hostOf(RES.a1);
   const sent = await Promise.all(reqs.map(async (r) => ({ r, h: await headersOf(r) })));
   for (const { r, h } of sent) {
@@ -96,7 +83,6 @@ test('an owner opens an app in its own tab: one way in, the bar, the frame, the 
     for (const s of st.secrets) expect(seen.includes(s), `a tab secret went to ${u.host}${u.pathname}`).toBe(false);
   }
   for (const r of st.requests) expect(r.cookie, 'a cookie reached the tab API').toBe(false);
-  // Nothing posted to the frame carries a token, key, signature, nonce, code or secret.
   expect(toFrame.length).toBeGreaterThan(0);
   await noSecretPosted(toFrame, 'app');
   const init = toFrame.find((m) => m.data.t === 'init');
@@ -121,8 +107,7 @@ test('a terminal in its own tab takes no path, and its frame is told nothing sec
   await expect(p.locator('iframe[title="Terminal: shell"]')).toHaveAttribute('allow', 'clipboard-write');
 });
 
-/** A sharer's name at its longest: the wire's owner_name holds 128
- * characters (tab.me.response). */
+/** The wire's owner_name holds up to 128 characters. */
 const OWNER_LONG = 'Alexandria Montgomery-Featherstonehaugh '.repeat(4).slice(0, 127) + 'z';
 
 test("on a phone the bar is one row as tall as the desktop's; More holds Program copy and Workspaces; the account stays in the bar", async ({ page, context }) => {
@@ -146,7 +131,6 @@ test("on a phone the bar is one row as tall as the desktop's; More holds Program
     expect(m.out, `a bar control is off the screen at ${width} px`).toBe(0);
     expect(m.sideways, `the tab page scrolls sideways at ${width} px`).toBe(false);
     await expect(p.getByTestId('tab-shared-mark'), `the user's own tab carries the whose mark at ${width} px`).toHaveCount(0);
-    // Whose and which, and the account, are in the bar itself.
     for (const id of ['tab-resource', 'tab-account', 'tab-status']) {
       await expect(p.getByTestId(id), `${id} is not shown at ${width} px`).toBeVisible();
     }
@@ -171,11 +155,6 @@ test("on a phone the bar is one row as tall as the desktop's; More holds Program
   }
 });
 
-// A guest's row has the most to hold: the whose mark, by whom, and long
-// names. At 1280, 390 and 320 px it is one row on the screen; the whose
-// mark, an icon mark, is there, whole and named in full, the resource keeps
-// a width that says which, and the account and More are on the screen.
-// Its words: a tooltip on hover, a panel on a press.
 for (const role of ['terminal.typist', 'terminal.viewer'] as const) {
   test(`a guest's bar, long names, ${role}: one row; the whose mark there at every width, whole and named; the resource named, the account and More on the screen`, async ({ page, context }) => {
     await guestOf(context);
@@ -209,7 +188,6 @@ for (const role of ['terminal.typist', 'terminal.viewer'] as const) {
         expect(part, `${id} is not in the bar at ${width} px`).toBeDefined();
         expect(part !== undefined && part.width > 0 && part.left >= 0 && part.right <= m.w + 0.5, `${id} is not on the screen at ${width} px`).toBe(true);
       }
-      // The whose mark: Lem's, whole (both icons), named by the words in full.
       await expect(mark, `the whose mark at ${width} px`).toBeVisible();
       await expect(p.getByRole('button', { name: words }), `the whose mark is not named in full at ${width} px`).toBeVisible();
       expect(m.parts['tab-shared-mark']?.cut, `the whose mark is cut at ${width} px`).toBe(false);
@@ -220,7 +198,7 @@ for (const role of ['terminal.typist', 'terminal.viewer'] as const) {
         return i !== undefined && i.left >= r.left && i.right <= r.right;
       });
       expect(inMark, `the role's icon is outside the whose mark at ${width} px`).toBe(true);
-      // Drawn, not only there: opaque, in its tint (toBeVisible passes opacity 0).
+      // toBeVisible passes at opacity 0, so check it is drawn.
       const look = await mark.evaluate((el) => {
         const cs = getComputedStyle(el);
         let o = 1;
@@ -231,17 +209,13 @@ for (const role of ['terminal.typist', 'terminal.viewer'] as const) {
       expect(look.bg, `the whose mark has no tint at ${width} px`).not.toMatch(/rgba\(0, 0, 0, 0\)|transparent/);
       expect(look.color, `the whose mark's icons are not drawn at ${width} px`).not.toMatch(/rgba\(0, 0, 0, 0\)|transparent/);
       expect(look.visibility).toBe('visible');
-      // No words in the row: the owner's and the role's are the mark's.
       await expect(p.getByTestId('guest-marker')).toHaveCount(0);
       await expect(p.getByTestId('tab-owner')).toHaveCount(0);
-      // Never below 48 px (half a pixel for the engines' rounding).
+      // Half a pixel below 48 for the engines' rounding.
       expect(m.parts['tab-resource']?.width ?? 0, `the resource's name is cut below 48 px at ${width} px`).toBeGreaterThanOrEqual(47.5);
       await expect(p.getByTestId('tab-account'), `the account at ${width} px`).toBeVisible();
       // Cut, never narrower than its cap: its first letters say who is signed in.
       expect(m.parts['tab-account']?.width ?? 0, `the account is narrower than its cap at ${width} px`).toBeGreaterThanOrEqual(ACCOUNT_FLOOR);
-      // A hover: the words, in the shell's own page, over the frame, on the
-      // screen; the role's words drawn inside it however long the sharer's
-      // name.
       if (!phone && shots) await p.screenshot({ path: `./results/screens/shared-mark-${short}-${width}-closed.png`, clip: { x: 0, y: 0, width, height: 200 } });
       await mark.hover();
       const tip = p.getByTestId('tab-shared-tip');
@@ -263,8 +237,7 @@ for (const role of ['terminal.typist', 'terminal.viewer'] as const) {
         const tipBox = await tip.boundingBox();
         const barBox = await p.getByTestId('tab-bar').boundingBox();
         expect(tipBox !== null && barBox !== null && tipBox.y >= barBox.y + barBox.height - 0.5, 'the tooltip is not below the bar').toBe(true);
-        // Drawn on top: what is at its point is it (it takes no pointer
-        // events, so it is asked for them for the look alone).
+        // It takes no pointer events, so it gets them briefly for the hit test.
         const top = await tip.evaluate((el) => {
           const r = el.getBoundingClientRect();
           (el as HTMLElement).style.pointerEvents = 'auto';
@@ -275,12 +248,9 @@ for (const role of ['terminal.typist', 'terminal.viewer'] as const) {
         expect(top, 'the tooltip is under the frame').toBe(true);
         if (shots) await p.screenshot({ path: `./results/screens/shared-mark-${short}-${width}-hover.png`, clip: { x: 0, y: 0, width: 800, height: 200 } });
       }
-      // Off it, along the bar: gone.
       await p.mouse.move(width - 100, 16);
       await expect(tip).toBeHidden();
       if (!phone) continue;
-      // The connection: its dot alone, no pill; named in full; pressed
-      // anywhere in a 32 px square round it.
       const chip = await p.getByTestId('tab-status').evaluate((el) => {
         const cs = getComputedStyle(el);
         const r = el.getBoundingClientRect();
@@ -294,7 +264,6 @@ for (const role of ['terminal.typist', 'terminal.viewer'] as const) {
       expect(chip.bg, `a pill's background round the dot at ${width} px`).toMatch(/rgba\(0, 0, 0, 0\)|transparent/);
       expect(chip.hits, `the dot's press area is under 32 px at ${width} px`).toEqual([true, true, true, true]);
       await expect(p.getByRole('button', { name: 'Connected · relayed' }).or(p.getByRole('button', { name: 'Connected · direct' }))).toBeVisible();
-      // The mark's own press area: the bar's height.
       const pressH = await mark.evaluate((el) => {
         const r = el.getBoundingClientRect();
         const cx = r.left + r.width / 2;
@@ -307,7 +276,7 @@ for (const role of ['terminal.typist', 'terminal.viewer'] as const) {
         await p.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
         await p.screenshot({ path: `./results/screens/shared-mark-${short}-${width}-closed.png`, clip: { x: 0, y: 0, width, height: 300 } });
       }
-      // A press (a phone has no hover): the words in full.
+      // A phone has no hover, so a press shows the words.
       await mark.click();
       const said = p.getByRole('group', { name: 'Shared with you' });
       await expect(said).toBeVisible();
@@ -335,9 +304,7 @@ for (const role of ['terminal.typist', 'terminal.viewer'] as const) {
   });
 }
 
-// A phone has no hover: a tap on the whose mark opens its panel, and no
-// tooltip comes, then or after (a touch's compatibility mouse events
-// included).
+// A touch's compatibility mouse events must not raise the tooltip either.
 test.describe('the whose mark, by touch', () => {
   test.skip(({ browserName }) => browserName === 'firefox', 'Chromium and WebKit only (README, Skips)');
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });

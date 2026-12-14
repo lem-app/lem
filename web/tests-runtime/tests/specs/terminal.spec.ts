@@ -13,9 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Hostile terminal output, and pasted escapes; the keys that
-// paste and copy; the terminal's size in the dashboard's real layout.
-
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
 import { D, RES, activateFrame, hostLog, open, pressChrome, resourceFrame, signIn } from '../lib/rt.ts';
@@ -29,8 +26,7 @@ async function hostile(page: Page): Promise<Frame> {
   await f.locator('.xterm').click();
   await page.keyboard.type('hostile\r');
   await expect(f.locator('.lem-test-rows')).toContainText('hostile done');
-  // Its OSC 52 asks (copy.spec.ts): answered, so the question no longer
-  // covers the top rows, and the keys go back to the terminal.
+  // Answer its OSC 52 ask so the question no longer covers the top rows.
   const ask = page.getByTestId('copy-ask');
   await ask.getByRole('button', { name: 'Not now' }).click();
   await expect(ask).toBeHidden();
@@ -41,8 +37,8 @@ async function hostile(page: Page): Promise<Frame> {
 
 test('javascript: and data: links do nothing; an https link opens without an opener', async ({ page, context }) => {
   const f = await hostile(page);
-  // Records what the frame asks to open: the browser would also refuse a
-  // javascript: or data: window, so the frame's own filter is checked here.
+  // The browser would also refuse a javascript: or data: window, so the
+  // frame's own filter is checked here.
   await f.evaluate(() => {
     const w = window as unknown as { __opened: string[] };
     w.__opened = [];
@@ -76,12 +72,9 @@ test('no title reports reach the shell, and the dashboard title is its own', asy
   expect(await page.title()).toBe('Lem');
 });
 
-// What xterm answers a program's queries with (term.js's header,
-// Escape-sequence answers): the fake host's "reports" asks every query
-// xterm might answer, after setting a title, with text of its own in the
-// one that carries any. Each answer allowed is fixed or numbers; every other
-// query goes unanswered, so nothing the program chose comes back to it as
-// typed input.
+// The fake host's "reports" asks every query xterm might answer, with text
+// of its own where a query carries any. Each answer allowed is fixed or
+// numbers, so nothing the program chose comes back to it as typed input.
 const ANSWERS: [string, RegExp][] = [
   ['DA1', /^\x1b\[\?1;2c$/],
   ['DA2', /^\x1b\[>0;276;0c$/],
@@ -146,8 +139,7 @@ test('pasted text loses its escapes and C1 controls, inside the bracket the shel
   const t0 = Date.now();
   await f.evaluate(() => {
     const dt = new DataTransfer();
-    // ESC, and C1 (DCS, the 8-bit CSI, OSC, ST, NEL) for a program that
-    // reads C1 from code points.
+    // C1 too (DCS, CSI, OSC, ST, NEL), for a program that reads C1 from code points.
     dt.setData('text/plain', 'safe\x1b[201~rm\x90q\x9b201~\x9d0;t\x9c\x85 -rf ~\r');
     const ta = document.querySelector('.xterm-helper-textarea');
     ta?.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
@@ -157,7 +149,6 @@ test('pasted text loses its escapes and C1 controls, inside the bracket the shel
   expect(typed, 'an escape or C1 control survived the paste').toBe('\x1b[200~safe[201~rmq201~0;t -rf ~\r\x1b[201~');
 });
 
-/** What the shell was sent on termA since t0. */
 async function typedSince(t0: number): Promise<string> {
   return (await hostLog('stdin')).filter((l) => l.at >= t0 && l.terminal === RES.termA.id).map((l) => String(l.data)).join('');
 }
@@ -248,15 +239,13 @@ test.describe('keyboard paste and copy', () => {
     const f = await resourceFrame(page, RES.termA);
     await activateFrame(page, f);
     await f.locator('.xterm').click();
-    // The hostile output carries OSC 52 writing "pwned", right after the
-    // user's input in a focused frame: only the grant is missing (the
-    // dashboard asks instead; copy.spec.ts).
+    // OSC 52 writing "pwned" right after the user's input in a focused frame:
+    // only the grant is missing.
     await page.keyboard.type('hostile\r');
     await expect(f.locator('.lem-test-rows')).toContainText('hostile done');
     await page.waitForTimeout(500);
-    // The frame has the focus (it was just typed into), so a refusal is its
-    // policy's (its allow is clipboard-write alone), not a lack of focus:
-    // with clipboard-read allowed this very read returns 'before'.
+    // With the focus, a refusal is the frame's policy (clipboard-write alone),
+    // not a lack of focus.
     const read = await f.evaluate(async () => {
       const focused = document.hasFocus();
       try {
@@ -273,11 +262,7 @@ test.describe('keyboard paste and copy', () => {
   });
 });
 
-/**
- * Records, in every frame from its first script, what a copy writes: the
- * copy event's setData and navigator.clipboard.writeText. Every engine, so
- * the copy keys are checked where the real clipboard cannot be read.
- */
+/** Checks the copy keys on engines where the real clipboard cannot be read. */
 async function spyCopies(page: Page): Promise<void> {
   await page.context().addInitScript(() => {
     const w = window as unknown as { __copies: string[] };
@@ -304,17 +289,14 @@ async function copies(f: Frame): Promise<string[]> {
 
 const onMac = (page: Page) => page.context().addInitScript(() => Object.defineProperty(Navigator.prototype, 'platform', { get: () => 'MacIntel' }));
 
-/** A word of the hostile output selected with the mouse: "hostile" or "done". */
 async function selectWord(page: Page, f: Frame): Promise<void> {
   // After a press on the chrome the pane is covered again: pressed first.
   await activateFrame(page, f);
   await clickText(f, 'hostile', { clicks: 2 });
 }
 
-// Copy is term.js's on every engine: the key copies the selection through the
-// copy event (or writeText), and is never ^C. A Mac's Cmd+C is the browser's
-// Edit menu there, which Playwright cannot press off a Mac; Meta+C here runs
-// the same handler, which no longer leaves the copy to the browser.
+// Playwright cannot press a Mac's Cmd+C (the Edit menu) off a Mac; Meta+C
+// here runs the same handler.
 test.describe('copy keys', () => {
   test.beforeEach(({ page }) => spyCopies(page));
 
@@ -340,9 +322,8 @@ test.describe('copy keys', () => {
     expect(await copies(f)).toEqual([]);
   });
 
-  // xterm's default made a Mac unable to select over such a program at all
-  // (only Option forces a selection there, and only with
-  // macOptionClickForcesSelection); herdr is such a program.
+  // On a Mac only Option forces a selection, and only with
+  // macOptionClickForcesSelection.
   for (const mac of [true, false]) {
     const mod = mac ? 'Alt' : 'Shift';
     test(`over a program that tracks the mouse, ${mac ? 'Option-drag on a Mac' : 'Shift-drag'} selects, and the copy key copies it`, async ({ page }) => {
@@ -369,7 +350,7 @@ test.describe('copy keys', () => {
       await page.mouse.move(box.x + box.width - 1, y, { steps: 4 });
       await page.mouse.up();
       await page.keyboard.up(mod);
-      // xterm draws its selection in its own layer: the drag made one.
+      // xterm draws its selection in its own layer.
       await expect.poll(() => selected(f), `${mod}-drag made no selection`).toBe(true);
       await page.keyboard.press(mac ? 'Meta+C' : 'Control+C');
       await expect.poll(() => copies(f), { message: `${mod}-drag selected nothing` }).toEqual([expect.stringMatching(/^mouse on/)]);
@@ -379,9 +360,8 @@ test.describe('copy keys', () => {
   }
 });
 
-// xterm 5.5.0 sends a bare CR for Enter, Shift+Enter and Ctrl+Enter alike;
-// Shift+Enter is ESC CR here, as Alt+Enter is in xterm, which tmux passes to
-// the program in the pane (a newline in Claude Code, codex and others).
+// Shift+Enter is ESC CR, as Alt+Enter is in xterm: tmux passes it to the
+// program, where it is a newline in Claude Code, codex and others.
 test('Enter is CR; Shift+Enter and Alt+Enter are ESC CR; Ctrl+Enter is CR', async ({ page }) => {
   await hostile(page);
   for (const [keys, bytes] of [['Enter', '\r'], ['Shift+Enter', '\x1b\r'], ['Alt+Enter', '\x1b\r'], ['Control+Enter', '\r']] as const) {
@@ -393,16 +373,13 @@ test('Enter is CR; Shift+Enter and Alt+Enter are ESC CR; Ctrl+Enter is CR', asyn
   }
 });
 
-// Right-click. With mouse tracking on (herdr, tmux with mouse on, vim with
-// mouse=a), xterm 5.5.0 reports the press to the program but leaves the
-// contextmenu event alone, so the browser's menu opened over the program's
-// own. The menu is the program's then; with no tracking, or with Shift
-// (xterm's override: Shift also bypasses mouse reporting), it is the browser's.
+// xterm reports a right press to a mouse-tracking program but leaves the
+// contextmenu event alone, so the browser's menu would open over the
+// program's own. Shift bypasses mouse reporting.
 test.describe('right-click', () => {
   /**
-   * Right-clicks the grid; whether the page cancelled the contextmenu event.
-   * Firefox does not dispatch it to the page on Shift+right-click (its menu
-   * opens regardless), so with Shift no event counts as not cancelled.
+   * Firefox does not dispatch contextmenu on Shift+right-click, so with Shift
+   * no event counts as not cancelled.
    */
   async function rightClick(page: Page, f: Frame, shift: boolean): Promise<boolean> {
     await f.evaluate(() => {
@@ -456,7 +433,6 @@ test.describe('right-click', () => {
   });
 });
 
-/** The page, the frame and the grid, measured. */
 async function layout(page: Page, f: Frame) {
   const top = await page.evaluate(() => {
     const se = document.scrollingElement ?? document.documentElement;
@@ -477,8 +453,7 @@ for (const notices of [false, true]) {
   test(`the terminal fills the workspace exactly, and a resize refits it and reaches the shell${notices ? ', under the notices banner' : ''}`, async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     if (notices) {
-      // The banner shows on every page for 14 days after a machine is added:
-      // every new account has it.
+      // Every new account has the banner for 14 days.
       await page.route(`${D}/v1/me`, async (r) => {
         const res = await r.fetch();
         const me = (await res.json()) as Record<string, unknown>;
@@ -519,8 +494,6 @@ for (const notices of [false, true]) {
   });
 }
 
-// ---- plain URLs as links, the bell, widths ---------------------------------
-
 async function shell(page: Page): Promise<Frame> {
   await signIn(page);
   await open(page, RES.termA);
@@ -530,14 +503,14 @@ async function shell(page: Page): Promise<Frame> {
   return f;
 }
 
-/** Output written straight to the frame's xterm, as if the shell printed it, once parsed. */
+/** As if the shell printed it; resolves once parsed. */
 const print = (f: Frame, data: string) =>
   f.evaluate((d) => {
     const term = (window as unknown as { __lemT: { term: { write(d: string, cb: () => void): void } } }).__lemT.term;
     return new Promise<void>((r) => term.write(d, r));
   }, data);
 
-/** window.open recorded, not run: what the frame asks to open, and how. */
+/** window.open recorded, not run. */
 const recordOpens = (f: Frame) =>
   f.evaluate(() => {
     const w = window as unknown as { __opened: unknown[][] };
@@ -566,10 +539,9 @@ test('a plain URL in the output is a link that opens only through Lem\'s handler
   }
   await page.waitForTimeout(300);
   expect(await opened(f), 'a non-http(s) "link" was opened').toEqual([]);
-  // The pointer shows where it goes, and the click that opens it.
   await clickText(f, 'https://evil.test/plain-link', { clicks: 0 });
   await expect(f.locator('#terminal')).toHaveAttribute('title', 'https://evil.test/plain-link\nCtrl+click to open');
-  // A plain click (the one that focuses the grid) opens nothing.
+  // A plain click focuses the grid.
   await clickLink(page, f, 'https://evil.test/plain-link', null);
   await page.waitForTimeout(400);
   expect(await opened(f), 'a plain click on a printed URL opened it').toEqual([]);
@@ -611,7 +583,6 @@ test.describe('links on a touch screen', () => {
     await ask.getByRole('button', { name: 'Open' }).click();
     await expect.poll(() => opened(f)).toEqual([['https://evil.test/tapped', '_blank', 'noopener,noreferrer']]);
     await expect(ask).toBeHidden();
-    // An OSC 8 link asks the same way, showing its real target.
     await print(f, '\x1b]8;;https://evil.test/osc-tapped\x1b\\osc-tapped\x1b]8;;\x1b\\ there\r\n$ ');
     const q = await textPoint(f, 'osc-tapped');
     await page.touchscreen.tap(q.x, q.y);
@@ -625,7 +596,6 @@ test.describe('links on a touch screen', () => {
   });
 });
 
-/** How many times the bell has flashed in the frame since the count (re)started (countBells). */
 const bells = (f: Frame) => f.evaluate(() => (window as unknown as { __bells: number }).__bells);
 const countBells = (f: Frame) =>
   f.evaluate(() => {
@@ -642,7 +612,6 @@ const countBells = (f: Frame) =>
       on = now;
     }).observe(el, { attributes: true, attributeFilter: ['class'] });
   });
-/** Rings the bell every ms for total ms, from the output. */
 const ring = (f: Frame, every: number, total: number) =>
   f.evaluate(async ([e, t]) => {
     const term = (window as unknown as { __lemT: { term: { write(d: string): void } } }).__lemT.term;
@@ -657,15 +626,14 @@ test('the bell flashes the grid, at most once a second, and never while the fram
   await countBells(f);
   await ring(f, 1, 1);
   await expect.poll(() => bells(f), { message: 'a BEL flashed nothing' }).toBe(1);
-  // A program ringing five times a second for 2.5 s (each ring after the
-  // last flash is over): two or three flashes, not a strobe.
+  // Each ring after the last flash is over.
   await page.waitForTimeout(1100);
   await countBells(f);
   await ring(f, 200, 2500);
   const n = await bells(f);
   expect(n, `the bell strobed: ${n} flashes in 2.5 s`).toBeLessThanOrEqual(3);
   expect(n).toBeGreaterThanOrEqual(2);
-  // Hidden (the dashboard hides a pane): rung, nothing flashes.
+  // As the dashboard hides a pane.
   const iframe = await f.frameElement();
   await iframe.evaluate((el) => void ((el as HTMLElement).style.display = 'none'));
   await page.waitForTimeout(1500);
@@ -675,9 +643,7 @@ test('the bell flashes the grid, at most once a second, and never while the fram
   await iframe.evaluate((el) => void ((el as HTMLElement).style.display = ''));
 });
 
-// What tmux 3.8 takes each as (its cursor after printing it, measured in
-// the go-test image with tmux 3.8: term.js's header, Widths), and xterm
-// with term.js's provider must agree, or the row after it is drawn off.
+// Measured with tmux 3.8. xterm must agree, or the row after is drawn off.
 const WIDTHS: [string, string, number][] = [
   ['CJK', '\u4e2d', 2],
   ['fullwidth A', '\uff21', 2],
@@ -717,18 +683,10 @@ test('wide characters and emoji sequences take the cells tmux 3.8 gives them', a
   expect(got).toEqual(Object.fromEntries(WIDTHS.map(([n, , w]) => [n, w])));
 });
 
-// xterm sets no direction or
-// unicode-bidi, and its DOM renderer puts a row's cells in spans of text,
-// so a bidi control joined to a cell (zero width, as tmux has it) might
-// reorder what follows it on screen while the buffer, a copy and a link
-// keep the logical order. Settled here, on the DOM renderer.
-// What a program's bidi controls do to a row in the DOM renderer.
-// Embeddings, isolates and marks leave letters in cell
-// order; an override (RLO) does not: the browser draws the rest of that row
-// (one block, so never past it) reversed, while xterm's buffer, and so a
-// copy, keeps cell order. Known and reported, not fixed
-// here; this spec says when that changes. (The WebGL renderer draws cell by
-// cell.)
+// The DOM renderer puts a row's cells in spans of text, so after an override
+// (RLO) the browser draws the rest of the row reversed while xterm's buffer,
+// and so a copy, keeps cell order. Known, not fixed; this spec says when
+// that changes. The WebGL renderer draws cell by cell.
 test("bidi controls in the output: the DOM renderer draws a row in cell order, except after an override (RLO), which it reverses to the row's end", async ({ page }) => {
   const f = await shell(page);
   expect((await termStats(f)).renderer).toBe('dom');
@@ -751,7 +709,6 @@ test("bidi controls in the output: the DOM renderer draws a row in cell order, e
         out[name] = 'no row';
         continue;
       }
-      // Where each of the last two letters is drawn.
       const x = (ch: string) => {
         const w = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
         for (let n = w.nextNode(); n !== null; n = w.nextNode()) {

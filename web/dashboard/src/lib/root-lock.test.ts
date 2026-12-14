@@ -16,7 +16,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { lockRoot, scrolls } from './root-lock';
 
-/** A box that scrolls vertically: 100 high of 300, scrolled to top. */
 function scroller(top: number): HTMLElement {
   const el = document.createElement('div');
   el.style.overflowY = 'auto';
@@ -58,10 +57,6 @@ describe('scrolls', () => {
 describe('lockRoot', () => {
   let unlock: () => void = () => undefined;
   afterEach(() => unlock());
-
-  // A drag nothing scrolls is cancelled, a scroller keeps its own, and the
-  // offset Safari's keyboard leaves goes back to 0: the runtime suite, on a
-  // real engine (web/tests-runtime/tests/specs/layout.spec.ts).
 
   describe('an offset the page is left at', () => {
     let vv: EventTarget & { height: number; offsetTop: number; scale: number };

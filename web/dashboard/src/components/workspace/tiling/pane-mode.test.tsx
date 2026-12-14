@@ -13,9 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// usePaneMode's way in: what a terminal's focus_out must pass, each check
-// on its own.
-
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { useRef } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -106,7 +103,6 @@ function tab(kind: 'terminal' | 'app'): FakeTab {
   return { id: 'p', idle: null, ref: { kind }, host: { el, onFocusOut: null } };
 }
 
-/** The Workspace's guard, holding the tab's frame. */
 function guardOf(t: FakeTab): FocusGuard {
   const guard = new FocusGuard(document, {
     onStrike: () => {},
@@ -120,7 +116,6 @@ function guardOf(t: FakeTab): FocusGuard {
   return guard;
 }
 
-/** The dashboard's own give to the tab's frame, read by the guard: granted. */
 function grant(guard: FocusGuard, t: FakeTab): void {
   markGiven(t.host.el);
   t.host.el.focus();
@@ -140,7 +135,6 @@ describe('usePaneMode: a terminal’s focus_out', () => {
     expect(document.activeElement).toBe(t.host.el);
     focusOut(t);
     expect(mode(), 'a terminal not given the keys entered pane mode').toBe('');
-    // The same frame, given the keys: taken.
     grant(guardOf(t), t);
     focusOut(t);
     expect(mode()).toBe('frame');
@@ -150,6 +144,7 @@ describe('usePaneMode: a terminal’s focus_out', () => {
     const t = tab('app');
     render(<Harness slots={[t]} />);
     grant(guardOf(t), t);
+    // A handler must exist, so the refusal below is the kind check's.
     expect(t.host.onFocusOut, 'no handler at all is as good').not.toBeNull();
     focusOut(t);
     expect(mode(), 'an app entered pane mode').toBe('');

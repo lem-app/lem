@@ -13,9 +13,8 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The transfer tests' byte stream: xorshift32 as little-endian words, the
-// same generator as e2e/testapp/main.go. The browser runs its own copy
-// (a page.evaluate body cannot import), written out in baseline.spec.ts.
+// Must match the generator in e2e/testapp/main.go and the copy written out in
+// baseline.spec.ts (a page.evaluate body cannot import).
 
 import { createHash } from 'node:crypto';
 

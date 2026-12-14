@@ -59,13 +59,11 @@ describe('PresenceStore', () => {
     expect(api.machinePresence).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(PRESENCE_SLOW_MS);
     expect(api.machinePresence).toHaveBeenCalledTimes(2);
-    // Shown: fast.
     const stopFast = s.watch(src, TRM, true);
     await vi.advanceTimersByTimeAsync(0);
     const at = api.machinePresence.mock.calls.length;
     await vi.advanceTimersByTimeAsync(PRESENCE_POLL_MS * 3);
     expect(api.machinePresence.mock.calls.length - at).toBe(3);
-    // Hidden: nothing; shown again: read at once.
     setVisibility('hidden');
     await vi.advanceTimersByTimeAsync(PRESENCE_POLL_MS);
     const hidden = api.machinePresence.mock.calls.length;

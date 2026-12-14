@@ -36,7 +36,6 @@ const LOGS = terminal('t_2', 'logs');
 const WEB = app('a_1', 'web', 5173);
 const ALPHA = machine('m_1', 'alpha', { engine_version: 'lem-0.1.4' });
 
-/** A dialog for `request` on alpha (`m`), listing `items` until a rename ran, then `after`. */
 function setup(
   request: DialogRequest,
   items: InventoryItem[] = [SHELL, LOGS, WEB],

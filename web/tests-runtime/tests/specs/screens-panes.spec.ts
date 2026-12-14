@@ -13,13 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// How a pane is drawn (the pane with the keys, the empty pane, the chips) at
-// a phone's width and a desktop's, for design review. Not a test. Skipped
-// unless RT_SCREENS=1:
-//
-//   scripts/preview.sh screens-panes
-//
-// Images: panes-<width>-<state>.png under results/screens/preview/.
+// Screenshots for design review, not a test: scripts/preview.sh screens-panes.
 
 import type { Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
@@ -42,8 +36,7 @@ const shot = async (page: Page, name: string) => {
 
 async function view(page: Page, item: string) {
   await (await accountItem(page, item)).click();
-  // A choice or an on/off keeps the menu open: closed here (Focus, hiding
-  // the sidebar, closed it).
+  // A choice or an on/off keeps the menu open; some items close it themselves.
   if ((await page.getByRole('menu').count()) > 0) await page.keyboard.press('Escape');
   await page.waitForTimeout(400);
 }
@@ -54,8 +47,7 @@ async function split(page: Page, r: Res, how: 'Split right' | 'Split down', then
   await open(page, then);
 }
 
-/** Both styles at the desktop's width; the keys in `keyed`'s pane (the View
- * menu took them). */
+/** The View menu takes the keys, so they are given back to `keyed`. */
 async function both(page: Page, name: string, keyed?: Res) {
   for (const style of ['Comfortable', 'Compact']) {
     await view(page, style);
@@ -70,14 +62,12 @@ test('panes, state by state', async ({ page }) => {
   await signIn(page, 'u1', '/workspaces');
   await view(page, 'Comfortable');
 
-  // An empty workspace: one empty pane.
   await expect(workspace(page).getByTestId('empty-pane')).toBeVisible();
   await shot(page, '1280-empty');
   await page.setViewportSize(PHONE);
   await shot(page, '390-empty');
   await page.setViewportSize(DESK);
 
-  // One terminal.
   await open(page, RES.termA);
   await both(page, 'single', RES.termA);
   await page.setViewportSize(PHONE);
@@ -85,19 +75,16 @@ test('panes, state by state', async ({ page }) => {
   await shot(page, '390-single');
   await page.setViewportSize(DESK);
 
-  // A split: the empty pane beside a terminal, then two panes.
   await head(page, RES.termA).getByRole('button', { name: 'Split right' }).click();
   await expect(workspace(page).getByTestId('empty-pane')).toBeVisible();
   await both(page, 'empty-split');
   await open(page, RES.termB);
   await both(page, 'split', RES.termA);
 
-  // 2x2, the keys in the bottom right.
   await split(page, RES.termA, 'Split down', RES.a1);
   await split(page, RES.termB, 'Split down', RES.a2);
   await both(page, '2x2', RES.a2);
 
-  // A phone: the chips and the one pane shown.
   await page.setViewportSize(PHONE);
   await activate(page, RES.a2);
   await shot(page, '390-chips');

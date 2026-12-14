@@ -54,21 +54,19 @@ describe('keyboardState', () => {
     const w = 390;
     let s = keyboardState(null, { width: w, height: 844, editing: false });
     expect(s.up).toBe(false);
-    // Focus, no keyboard yet (or a hardware keyboard: no change).
     s = keyboardState(s, { width: w, height: 844, editing: true });
     expect(s.up).toBe(false);
-    // A browser's bars, or iPadOS's shortcut bar: under the threshold.
+    // A browser's bars or iPadOS's shortcut bar stay under the threshold.
     s = keyboardState(s, { width: w, height: 844 - (KEYBOARD_MIN - 1), editing: true });
     expect(s.up).toBe(false);
     s = keyboardState(s, { width: w, height: 544, editing: true });
     expect(s.up).toBe(true);
-    // It goes down with the focus kept (Android's back key).
+    // Android's back key lowers it with the focus kept.
     s = keyboardState(s, { width: w, height: 844, editing: true });
     expect(s.up).toBe(false);
-    // Up again, then the focus goes: down at once.
     s = keyboardState(s, { width: w, height: 544, editing: true });
     expect(s.up).toBe(true);
-    // (The keyboard may stay up as the focus moves: the reference is kept.)
+    // The keyboard may stay up as the focus moves, so the reference is kept.
     s = keyboardState(s, { width: w, height: 544, editing: false });
     expect(s).toEqual({ width: w, ref: 844, low: 544, up: false });
   });
@@ -80,7 +78,7 @@ describe('keyboardState', () => {
     expect(s.ref).toBe(520);
     s = keyboardState(s, { width: w, height: 520, editing: true, touch: false });
     expect(s.up).toBe(false);
-    // A touch screen: the same is a keyboard kept up as the focus moved.
+    // On a touch screen the same sequence is a keyboard kept up as focus moved.
     let t = keyboardState(null, { width: w, height: 720, editing: false });
     t = keyboardState(t, { width: w, height: 520, editing: false });
     t = keyboardState(t, { width: w, height: 520, editing: true });
@@ -120,7 +118,6 @@ describe('takesText', () => {
   });
 });
 
-/** A visual viewport the test sizes, and the window's sizes with it. */
 function fakeViewport(width: number, height: number) {
   const vv = Object.assign(new EventTarget(), { width, height, offsetTop: 0, scale: 1 });
   vi.stubGlobal('visualViewport', vv);
@@ -134,7 +131,7 @@ function fakeViewport(width: number, height: number) {
       vi.stubGlobal('innerHeight', h);
       vv.dispatchEvent(new Event('resize'));
     },
-    /** Safari on iOS: only the visual viewport shrinks (and may scroll). */
+    /** Safari on iOS: only the visual viewport shrinks, and it may scroll. */
     ios(h: number, top = 0) {
       vv.height = h;
       vv.offsetTop = top;
@@ -178,7 +175,7 @@ describe('useKeyboardUp', () => {
   it('Safari on iOS: the visual viewport a keyboard shorter than the layout viewport is up, with no reference needed', () => {
     const v = fakeViewport(390, 664);
     act(() => frame.focus());
-    // First looked at with the keyboard already up: no height without it.
+    // The keyboard is already up at first look, so there is no reference height.
     v.ios(328, 120);
     const { result } = renderHook(() => useKeyboardUp());
     expect(result.current).toBe(true);
@@ -226,7 +223,6 @@ describe('useHeld', () => {
     expect(result.current).toBe(true);
     rerender({ want: false });
     expect(result.current).toBe(false);
-    // Again: waits again.
     rerender({ want: true });
     expect(result.current).toBe(false);
     act(() => vi.advanceTimersByTime(200));
@@ -250,18 +246,16 @@ describe('useStillWhilePressed', () => {
       initialProps: { v: true },
     });
     expect(result.current).toBe(true);
-    // The press takes the focus from the terminal: the chrome would come
-    // back under the pointer, and the click land beside what was pressed.
+    // The press takes focus from the terminal; if the chrome came back now,
+    // the click would land beside what was pressed.
     press('pointerdown', 1);
     rerender({ v: false });
     expect(result.current).toBe(true);
-    // A mouse: its click in the task of its pointerup.
     press('pointerup');
     press('click');
     expect(result.current).toBe(true);
     act(() => vi.advanceTimersByTime(0));
     expect(result.current).toBe(false);
-    // Nor the other way.
     press('pointerdown', 1);
     rerender({ v: true });
     expect(result.current).toBe(false);
@@ -277,7 +271,7 @@ describe('useStillWhilePressed', () => {
     });
     press('pointerdown', 1);
     press('pointerup');
-    // The touch's implicit capture goes with its lift.
+    // A touch's implicit pointer capture is lost at its lift.
     press('lostpointercapture');
     // A timer runs before the gesture's mousedown moves the focus: the
     // chrome must not come back under the finger before the click.
@@ -305,7 +299,6 @@ describe('useStillWhilePressed', () => {
     expect(result.current).toBe(false);
   });
 
-  // A press the dashboard never sees end keeps nothing still for long.
   const held = () => {
     vi.useFakeTimers();
     const hook = renderHook(({ v }) => useStillWhilePressed(v), { initialProps: { v: true } });
@@ -383,7 +376,6 @@ describe('watchPress: what another device may not change under a pointer', () =>
     window.dispatchEvent(e);
   };
   const tick = (ms = 0) => vi.advanceTimersByTime(ms);
-  /** A touch's press and lift, its click not come yet. */
   const lifted = () => {
     ev('pointerdown', 1);
     ev('pointerup');
@@ -408,7 +400,6 @@ describe('watchPress: what another device may not change under a pointer', () =>
     expect(seen).toEqual([true]);
     tick(1);
     expect(seen).toEqual([true, false]);
-    // A click long after is no press's.
     ev('click');
     tick(RELEASE_CLICK_MS);
     expect(seen).toEqual([true, false]);
@@ -419,7 +410,6 @@ describe('watchPress: what another device may not change under a pointer', () =>
     ev('pointercancel');
     tick(0);
     expect(seen).toEqual([true, false]);
-    // Or during the press.
     ev('pointerdown', 1);
     ev('pointercancel');
     tick(0);
@@ -439,14 +429,14 @@ describe('watchPress: what another device may not change under a pointer', () =>
   it("a give at the lift (tapGive: the keys into a frame, the window's blur) ends nothing before the click", () => {
     ev('pointerdown', 1);
     ev('pointerup');
-    // giveTab's host.focus() in the pointerup's task: the top window blurs.
+    // giveTab's host.focus() in the pointerup's task blurs the top window.
     window.dispatchEvent(new FocusEvent('blur'));
     tick(0);
     expect(seen, "the window's blur at the give let a change through before the click").toEqual([true]);
     ev('click');
     tick(0);
     expect(seen).toEqual([true, false]);
-    // Before the release, the window's blur still ends a press at once.
+    // Before the release, a window blur still ends the press at once.
     ev('pointerdown', 1);
     window.dispatchEvent(new FocusEvent('blur'));
     expect(seen).toEqual([true, false, true, false]);
@@ -459,7 +449,6 @@ describe('watchPress: what another device may not change under a pointer', () =>
     ev('lostpointercapture', 0, 1);
     tick(RELEASE_CLICK_MS + 10);
     expect(seen, 'the first lift ended the press with the second finger down').toEqual([true]);
-    // Its late click, or any click, is no end while a finger is down.
     ev('click');
     tick(0);
     expect(seen).toEqual([true]);
@@ -517,7 +506,6 @@ describe('watchPress: what another device may not change under a pointer', () =>
       'pointermove',
     ];
     for (const t of types) expect(n(remove, t), t).toBe(1);
-    // Again: each listener once, one press at a time.
     seen = [];
     stop = watchPress((p) => seen.push(p));
     for (const t of ['pointerdown', 'pointerup', 'click']) expect(n(add, t), t).toBe(1);

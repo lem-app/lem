@@ -91,7 +91,6 @@ describe('pollWhileHidden', () => {
     expect(read, 'a read after a day hidden').not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(60 * 60_000);
     expect(read, 'a read after a day hidden').not.toHaveBeenCalled();
-    // Shown, then hidden again: reads again.
     doc.set('visible');
     doc.set('hidden');
     await vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS);

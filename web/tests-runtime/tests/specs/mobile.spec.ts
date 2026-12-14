@@ -13,14 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The terminal on a phone (term.js, "Font size" and "Touch scroll"): the
-// font that fits 80 columns, pinch to size it (kept across a reload), and a
-// one-finger drag that scrolls what is under it: the program's wheel reports
-// while it tracks the mouse, xterm's scrollback in the normal screen, and in
-// the alternate screen with no tracking (tmux's, as the engine attaches) a
-// scroll for the engine to hand tmux. The fake shell's "mouse", "lines" and
-// "alt" commands set those states up.
-//
 // How touch is driven, and what synthetic touches cannot show: lib/touch.ts.
 
 import type { Frame, Page } from '@playwright/test';
@@ -41,7 +33,7 @@ test.use({
 
 const termA = (l: HostLine[], t0: number) => l.filter((x) => x.at >= t0 && x.terminal === RES.termA.id);
 
-/** termA's size as the host last heard it (the SYN's, or a later resize). */
+/** From the SYN or a later resize, whichever came last. */
 async function hostSize(t0: number): Promise<{ cols: number; rows: number }> {
   const syn = (await hostLog('syn')).filter((l) => l.at >= t0 && l.resource === RES.termA.id && l.type === 'terminal');
   const all = [...syn, ...termA(await hostLog('resize'), t0)].sort((a, b) => a.at - b.at);
@@ -53,7 +45,6 @@ async function typedSince(t0: number): Promise<string> {
   return termA(await hostLog('stdin'), t0).map((l) => String(l.data)).join('');
 }
 
-/** Signs in and opens termA at the phone size; a tap focuses it. */
 async function phoneShell(page: Page, browserName: string): Promise<{ f: Frame; finger: Finger; t0: number }> {
   const t0 = Date.now();
   await signIn(page);
@@ -64,7 +55,6 @@ async function phoneShell(page: Page, browserName: string): Promise<{ f: Frame; 
   return { f, finger, t0 };
 }
 
-/** Types a fake-shell command (focus by a tap, keys by the keyboard). */
 async function run(page: Page, f: Frame, cmd: string, expectText: string): Promise<void> {
   await activateFrame(page, f, { tap: true });
   await f.locator('.xterm').tap();
@@ -77,29 +67,26 @@ test('a phone gets 80 columns at a legible size, 14 px once it is wide enough; a
   const g = await grid(f);
   const size = await hostSize(t0);
   expect(size.cols, `columns at ${PHONE.width} px (font ${g.font} px)`).toBeGreaterThanOrEqual(80);
-  // Above the 7 px floor at this width (a frame of about 380 px fits 80
-  // columns at 7.5 to 8 px): the font is measured per size tried, not left
-  // at the floor by a stale measurement.
+  // About 380 px fits 80 columns at 7.5 to 8 px: a font at the 7 px floor
+  // means a stale measurement.
   expect(g.font).toBeGreaterThan(7);
   expect(g.font).toBeLessThan(14);
   expect(size.cols, 'a font smaller than it needs to be').toBeLessThan(92);
-  // The page around the terminal is not zoomed or scrolled by any of this.
   expect(await page.evaluate(() => visualViewport?.scale ?? 1)).toBe(1);
 
   await activateFrame(page, f, { tap: true });
   await f.locator('.xterm').tap();
   await expect.poll(() => f.evaluate(() => document.activeElement?.classList.contains('xterm-helper-textarea') === true)).toBe(true);
 
-  // Wider (a tablet; a phone turned to landscape gets the dashboard's
-  // sidebar and list beside the pane, so its terminal is no wider): 80
-  // columns fit at 14 px, the default goes back to it, and back again.
+  // A tablet: a phone in landscape gets the sidebar beside the pane, so its
+  // terminal is no wider.
   const t1 = Date.now();
   await page.setViewportSize({ width: 1600, height: 1000 });
   await expect.poll(async () => (await grid(f)).font).toBe(14);
   await expect.poll(async () => (await hostSize(t1)).cols).toBeGreaterThanOrEqual(80);
   await page.setViewportSize(PHONE);
   await expect.poll(async () => (await grid(f)).font).toBe(g.font);
-  // A keyboard opening changes only the height: the size stays.
+  // A keyboard opening changes only the height, so the font stays.
   await page.setViewportSize({ width: PHONE.width, height: 500 });
   await page.waitForTimeout(500);
   expect((await grid(f)).font).toBe(g.font);
@@ -114,7 +101,7 @@ test('a pinch sizes the font live, refits on release, and the size comes back af
   const t1 = Date.now();
   await finger.pinch(c, 60, 120);
   const after = await grid(f);
-  // Twice the spread, twice the size (on the half-pixel grid).
+  // Twice the spread, twice the size, on the half-pixel grid.
   expect(Math.abs(after.font - before.font * 2)).toBeLessThanOrEqual(0.5);
   await expect.poll(async () => (await hostSize(t1)).cols, { message: 'the refit reached the shell' }).toBeLessThan(cols0 * 0.6);
   expect(await page.evaluate(() => visualViewport?.scale ?? 1), 'the page zoomed').toBe(1);
@@ -125,7 +112,6 @@ test('a pinch sizes the font live, refits on release, and the size comes back af
   const g = await resourceFrame(page, RES.termA);
   await expect.poll(async () => (await grid(g)).font).toBe(after.font);
 
-  // Pinched back in: smaller, and kept as well.
   const back = await Finger.on(page, g, browserName);
   const gg = await grid(g);
   await back.pinch({ x: gg.left + gg.width / 2, y: gg.top + gg.height / 2 }, 160, 40);
@@ -154,14 +140,12 @@ test('a drag over a program that tracks the mouse sends it wheel reports at the 
   let last = 0;
   for (const [, b, col, row, kind] of reports) {
     expect([b, col, kind]).toEqual(['64', '10', 'M']);
-    // The cell under the finger as it moved: rows 5 to 10, in order.
-    expect(Number(row)).toBeGreaterThanOrEqual(Math.max(5, last));
+      expect(Number(row)).toBeGreaterThanOrEqual(Math.max(5, last));
     expect(Number(row)).toBeLessThanOrEqual(10);
     last = Number(row);
   }
   expect(last).toBeGreaterThanOrEqual(9);
 
-  // Up the other way, at column 30: wheel down.
   t = Date.now();
   const x2 = g.left + 29.5 * cw;
   await finger.drag({ x: x2, y: g.top + 15.5 * ch }, { x: x2, y: g.top + 12 * ch });
@@ -169,21 +153,20 @@ test('a drag over a program that tracks the mouse sends it wheel reports at the 
   reports = [...(await typedSince(t)).matchAll(/\x1b\[<(\d+);(\d+);(\d+)([Mm])/g)];
   expect(reports.map((r) => [r[1], r[2], r[4]])).toEqual([['65', '30', 'M'], ['65', '30', 'M'], ['65', '30', 'M']]);
 
-  // A flick coasts on: more reports than rows travelled.
+  // A flick coasts on, so more reports than rows travelled.
   t = Date.now();
   const span = await touchSpan(f);
   await finger.flick({ x, y: g.top + 4.5 * ch }, { x, y: g.top + 12.5 * ch });
   expect(Math.abs((await span()) - 64), 'the flick\'s events carry their own times, 64 ms from touch to lift').toBeLessThan(2);
   const wheels = async () => (await typedSince(t)).match(/\x1b\[<64;/g)?.length ?? 0;
   await expect.poll(wheels, { message: 'no momentum after a flick' }).toBeGreaterThan(8);
-  // The glide over (nothing new in 300 ms) before the next drag.
+  // Wait for the glide to end (nothing new in 300 ms) before the next drag.
   await expect.poll(async () => {
     const a = await wheels();
     await page.waitForTimeout(300);
     return (await wheels()) - a;
   }).toBe(0);
 
-  // Sideways: nothing.
   t = Date.now();
   await finger.drag({ x: g.left + 5 * cw, y: g.top + 6.5 * ch }, { x: g.left + 40 * cw, y: g.top + 7 * ch });
   await page.waitForTimeout(500);
@@ -235,18 +218,16 @@ test('a drag over a full-screen program in tmux\'s pane (no history: the engine 
   const lines = async () => termA(await hostLog('scroll'), t).map((l) => Number(l.lines));
   await expect.poll(async () => (await lines()).reduce((a, b) => a + b, 0)).toBe(6);
   expect((await lines()).every((n) => n > 0)).toBe(true);
-  // One scroll in flight, summed: never more messages than rows (the 20-row
-  // test below measures how many).
+  // One scroll in flight at a time, the rest summed: never more messages than rows.
   expect((await lines()).length).toBeLessThanOrEqual(6);
   expect(JSON.stringify(await typedSince(t)), 'the drag sent cursor keys or a report').toBe('""');
 
-  // Back down 2: the engine is told -2.
   t = Date.now();
   await finger.drag({ x, y: g.top + 10.5 * ch }, { x, y: g.top + 8 * ch });
   await expect.poll(async () => (await lines()).reduce((a, b) => a + b, 0)).toBe(-2);
   expect((await lines()).every((n) => n < 0)).toBe(true);
 
-  // Typing: a scroll of 0 (tmux leaves copy mode), then the key.
+  // A scroll of 0 (tmux leaves copy mode) must come before the key.
   t = Date.now();
   await page.keyboard.type('x');
   await expect.poll(() => typedSince(t)).toBe('x');
@@ -254,14 +235,12 @@ test('a drag over a full-screen program in tmux\'s pane (no history: the engine 
   const key = termA(await hostLog('stdin'), t);
   expect(zero.map((l) => l.lines)).toEqual([0]);
   expect(zero.length === 1 && key.length > 0 && Number(zero[0]?.at) <= Number(key[0]?.at), 'the scroll of 0 came after the key').toBe(true);
-  // Once back, typing sends no more scrolls.
   t = Date.now();
   await page.keyboard.type('y');
   await expect.poll(() => typedSince(t)).toBe('y');
   expect(termA(await hostLog('scroll'), t)).toEqual([]);
 });
 
-/** What the frame has written to the clipboard (setData and writeText), from its first script. */
 async function spyCopies(page: Page): Promise<void> {
   await page.context().addInitScript(() => {
     const w = window as unknown as { __copies: string[] };
@@ -310,12 +289,11 @@ test.describe('touch selection', () => {
     if (browserName === 'chromium') {
       await pressChrome(page);
       expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('alpha-beta');
-      // The keys left the pane for the chrome: a touch reaches it again once
-      // it is tapped (the focus guard's cover).
+      // The keys left the pane for the chrome; a touch reaches it again only
+      // after a tap on the focus guard's cover.
       await activateFrame(page, f, { tap: true });
     }
 
-    // From "pick" on to the end of "gamma", without lifting.
     const from = await cellOf(f, 'pick alpha', 1);
     const to = await cellOf(f, 'gamma', 4);
     await finger.fire('start', [from]);
@@ -340,7 +318,6 @@ test.describe('touch selection', () => {
     await finger.fire('end', [word]);
     const bar = f.locator('.lem-selbar');
     await expect(bar).toBeVisible();
-    // The program draws "SECRET-XY" into the selected cells.
     await expect(f.locator('.lem-test-rows')).toContainText('pick SECRET-XY gamma');
     await bar.getByRole('button', { name: 'Copy' }).click();
     await page.waitForTimeout(300);
@@ -369,11 +346,9 @@ test.describe('touch selection', () => {
   });
 });
 
-// Whether a drag at a tmux prompt goes to the engine (term.js, touchScroll):
-// an engine that says so in its SYN reply (alpha's), whatever its version
-// reads; else by the version the dashboard has for it (beta's SYN reply is
-// empty, as v0.1.3's and the released v0.1.4's are). Only an engine known to
-// be older gets the note.
+// An engine that says so in its SYN reply gets touch scroll whatever its
+// version reads; otherwise the dashboard goes by version, and only an engine
+// known to be older gets the note.
 for (const c of [
   { name: 'v0.1.3, which drops tag 5: no scroll, and the note', res: RES.termB, version: 'lem-0.1.3', scrolls: false },
   { name: 'the released v0.1.4, which takes tag 5 without saying so: it scrolls', res: RES.termB, version: 'lem-0.1.4', scrolls: true },
@@ -396,7 +371,7 @@ for (const c of [
     await page.keyboard.type('alt\r');
     await expect(f.locator('.lem-test-rows')).toContainText('alt screen');
     if (c.fullscreen === true) {
-      // (alpha has the history view too: tag 5 is for a full-screen program.)
+      // alpha has the history view too; tag 5 is for a full-screen program.
       await page.keyboard.type('fullscreen\r');
       await expect(f.locator('.lem-test-rows')).toContainText('full screen');
     }
@@ -418,9 +393,8 @@ for (const c of [
   });
 }
 
-// Measured: how a drag reaches the engine. One scroll in flight; the next
-// goes when the engine's output answers (the fake host answers each at
-// once, as tmux's redraw would, only sooner), summed.
+// One scroll in flight; the next goes when the engine's output answers, with
+// what came meanwhile summed.
 test('a 20-row drag in tmux\'s screen over a full-screen program: the first scroll leaves once the engine says alt, the rest summed one round trip apart, 20 lines in all', async ({ page, browserName }) => {
   const { f, finger } = await phoneShell(page, browserName);
   await run(page, f, 'alt', 'alt screen');
@@ -438,10 +412,8 @@ test('a 20-row drag in tmux\'s screen over a full-screen program: the first scro
   expect(s.every((l) => Number(l.lines) > 0)).toBe(true);
 });
 
-// However fast the engine answers, at most one scroll an animation frame
-// (each is a tmux call on the engine): a drag whose touches come every 2 ms,
-// dispatched in the frame itself (a 240 Hz touch screen, and faster than
-// Playwright can send them one by one), on every engine.
+// Each scroll is a tmux call on the engine. Touches every 2 ms are dispatched
+// in the frame itself, faster than Playwright can send them one by one.
 test('a fast drag against an engine that answers at once: at most one scroll an animation frame', async ({ page, browserName }) => {
   const { f } = await phoneShell(page, browserName);
   await run(page, f, 'alt', 'alt screen');
@@ -502,14 +474,7 @@ test('a fast drag against an engine that answers at once: at most one scroll an 
   expect(s.length - 1, `${s.length} scrolls in ${span} ms at ${Math.round(fps)} frames a second`).toBeLessThanOrEqual(Math.ceil((span * fps) / 1000) + 1);
 });
 
-// Not a test: before and after images for review (RT_SCREENS=1), into
-// out/playwright/screens/ as screens.spec.ts does.
-// The history view (tag 6) on a phone: a drag at tmux's shell prompt opens
-// it with the text under the finger where the finger is, and the view then
-// scrolls in the page. The desktop's side, rendering and the security
-// checks are in history.spec.ts.
-
-/** From now on, the frame's touch events' timeStamps; the function returned reads the span, first to last (-1: fewer than two). */
+/** The returned reader gives the span of touch timeStamps from now on (-1: fewer than two). */
 async function touchSpan(f: Frame): Promise<() => Promise<number>> {
   await f.evaluate(() => {
     const w = window as unknown as { __touchTimes: number[] };
@@ -523,7 +488,6 @@ async function touchSpan(f: Frame): Promise<() => Promise<number>> {
     });
 }
 
-/** Records, in the frame, when a touch started and when the view showed (performance.now()). */
 async function watchView(f: Frame): Promise<void> {
   await f.evaluate(() => {
     const w = window as unknown as { __hv: { touch: number; shown: number; frames: number } };
@@ -544,7 +508,6 @@ async function watchView(f: Frame): Promise<void> {
   });
 }
 
-/** The y (frame) of the middle of the view's line with this text, or null. */
 const viewLineY = (f: Frame, text: string) =>
   f.evaluate((t) => {
     const l = [...document.querySelectorAll('.lem-history .lem-hl')].reverse().find((e) => e.textContent === t);
@@ -565,7 +528,6 @@ test('a drag at tmux\'s shell prompt opens the history view with the text under 
   await finger.drag(from, to);
   await expect(f.locator('.lem-history')).toBeVisible();
   await expect(f.locator('.lem-live')).toBeVisible();
-  // Under the finger: the line the drag started on, within a row.
   const y = await viewLineY(f, 'alt screen');
   expect(y, 'the line the finger held is not in the view').not.toBeNull();
   expect(Math.abs(Number(y) - to.y), 'the text under the finger moved (px)').toBeLessThan(ch);
@@ -577,7 +539,7 @@ test('a drag at tmux\'s shell prompt opens the history view with the text under 
   expect(opens.length).toBe(1);
   if (process.env.RT_SCREENS === '1' && browserName === 'chromium') await page.screenshot({ path: './results/screens/history-mobile.png' });
 
-  // At the bottom, a pull up past it by a finger's 72 px goes live.
+  // At the bottom, a pull up past it by 72 px goes live.
   await f.evaluate(() => {
     (document.querySelector('.lem-history') as HTMLElement).scrollTop = 0;
   });
@@ -599,7 +561,7 @@ test('a flick at tmux\'s shell prompt coasts on in the history view, and typing 
   await finger.flick({ x, y: g.top + 3 * ch }, { x, y: g.top + 9 * ch });
   expect(Math.abs((await span()) - 64), 'the flick\'s events carry their own times, 64 ms from touch to lift').toBeLessThan(2);
   await expect(f.locator('.lem-history')).toBeVisible();
-  // How far back the view is (sign-free: its lines' bottom below its own).
+  // Sign-free: how far its lines' bottom is below its own.
   const back = () => f.evaluate(() => {
     const hv = document.querySelector('.lem-history') as HTMLElement;
     return (hv.firstElementChild as HTMLElement).getBoundingClientRect().bottom - hv.getBoundingClientRect().bottom;
@@ -610,7 +572,6 @@ test('a flick at tmux\'s shell prompt coasts on in the history view, and typing 
   await page.waitForTimeout(300);
   expect(Math.abs((await back()) - a), 'still moving 1.5 s after the flick').toBeLessThan(1);
   expect(termA(await hostLog('scroll'), t)).toEqual([]);
-  // Pages for what the flick covered, not one a step.
   expect(termA(await hostLog('history'), t).length, 'history requests for one flick').toBeLessThanOrEqual(3);
   await page.keyboard.type('x');
   await expect(f.locator('.lem-history')).toBeHidden();

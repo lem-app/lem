@@ -16,7 +16,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { REOPEN_MS, STABLE_MS, SignalingSocket, TAB_AUTH_TRIES, type OperationResult } from './signaling';
 
-/** A WebSocket the test opens, fails and closes by hand. */
 class FakeWS {
   static readonly OPEN = 1;
   static all: FakeWS[] = [];
@@ -32,7 +31,7 @@ class FakeWS {
     this.readyState = 1;
     this.onopen?.();
   }
-  /** A failed attempt: error, then close, as browsers do. */
+  /** error, then close, as browsers do. */
   fail(): void {
     this.readyState = 3;
     this.onerror?.();
@@ -74,7 +73,7 @@ describe('SignalingSocket: reopening while an operation waits', () => {
     FakeWS.all = [];
     vi.useFakeTimers();
     vi.stubGlobal('WebSocket', FakeWS);
-    vi.spyOn(Math, 'random').mockReturnValue(0.5); // no jitter: each wait exactly as long as its step
+    vi.spyOn(Math, 'random').mockReturnValue(0.5); // no jitter
   });
   afterEach(() => {
     vi.restoreAllMocks();
@@ -371,14 +370,11 @@ describe("SignalingSocket: a tab's socket", () => {
     ws(0).accept();
     ws(0).deliver(CHALLENGE);
     await r;
-    // The CP refused it (its 5 s for tab.auth ran out while the lock was
-    // held elsewhere): it is opened again, and the bar says reconnecting.
+    // The CP's 5 s for tab.auth can run out while the lock is held elsewhere: not final.
     ws(0).drop(4002);
     expect(closes.at(-1), '4002 on a tab socket was final').toEqual([4002, true]);
     await vi.advanceTimersByTimeAsync(REOPEN_MS);
     expect(FakeWS.all).toHaveLength(2);
-    // Refused again and again (the shell cannot sign): at most
-    // TAB_AUTH_TRIES more, at a growing wait, then it stops.
     refuse = true;
     for (let t = 0; t < 120_000; t += 100) {
       const last = ws(FakeWS.all.length - 1);

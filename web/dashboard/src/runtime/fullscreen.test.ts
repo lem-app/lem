@@ -91,7 +91,7 @@ describe('FullscreenLayer', () => {
 
   it('keyboardLockOf finds lock() and unlock(), or nothing', () => {
     expect(keyboardLockOf({} as Navigator)).toBeNull();
-    // Brave: navigator.keyboard is null, not absent (this threw on load).
+    // Brave: navigator.keyboard is null, not absent.
     expect(keyboardLockOf({ keyboard: null } as unknown as Navigator)).toBeNull();
     expect(keyboardLockOf({ keyboard: { getLayoutMap() {} } } as unknown as Navigator)).toBeNull();
     const kb = keyboard();

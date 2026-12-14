@@ -13,9 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The access token from the operator's side: the prompt, a wrong paste, a
-// right one, a token that expires mid-session, and Forget token.
-
 import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createClient, type Fetch } from './api/client';
@@ -37,7 +34,6 @@ const service = {
   },
 };
 
-/** The control plane: accepts `accepted.token` only; records the tokens sent. */
 function controlPlane(accepted: { token: string }, sent: string[]): Fetch {
   return async (_url, init) => {
     const t = new Headers(init.headers).get('Lem-Admin') ?? '';
@@ -58,7 +54,6 @@ function setup(accepted = { token: GOOD }) {
   return { sent, store };
 }
 
-/** Nowhere the operator, a screenshot or a shared link would carry it. */
 function expectNowhere(token: string) {
   expect(location.href).not.toContain(token);
   expect(document.title).not.toContain(token);
@@ -108,7 +103,7 @@ describe('the access token', () => {
     expect(await screen.findByRole('heading', { name: 'Page not found' })).toBeTruthy();
     expect(location.pathname + location.search).toBe('/admin/no-such-page?x=1');
     expect(sessionStorage.getItem(TOKEN_KEY)).toBe(GOOD);
-    // The check, then the shell's own read of the service: the trimmed token both times.
+    // The check, then the shell's own read of the service.
     expect(sent.length).toBeGreaterThanOrEqual(2);
     expect(new Set(sent)).toEqual(new Set([GOOD]));
     expectNowhere(GOOD);

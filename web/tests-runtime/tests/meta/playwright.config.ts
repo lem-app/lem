@@ -13,8 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The retry guard's own test (meta/run.sh): planted flakes, one retry, the
-// real lib/retry-reporter.ts. No browser, no topology.
+// The retry guard's own test: planted flakes against the real retry reporter.
 
 import { defineConfig } from '@playwright/test';
 

@@ -13,8 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/** Every way a tab ends up signed out forgets what it kept for sharing. */
-
 import { act, cleanup, render, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
@@ -48,8 +46,6 @@ const problem = (status: number, code: string) =>
     headers: { 'content-type': 'application/problem+json' },
   });
 
-/** What a tab keeps for sharing: a share being made, an open marker, an
- * invitation's link. */
 function keep() {
   sessionStorage.setItem(
     'lem-share-draft',
@@ -121,7 +117,6 @@ describe('a tab signed out any way forgets what it kept for sharing', () => {
   });
 
   it('no session, the invitation page opened bare: a token kept from before goes, and none is shown', async () => {
-    // Someone else's invitation, kept in this tab before their session lapsed.
     keep();
     history.replaceState(null, '', '/i');
     serve(async () => problem(401, 'unauthenticated'));
@@ -159,7 +154,6 @@ describe('a tab signed out any way forgets what it kept for sharing', () => {
   });
 
   it('a sign-out left unfinished, finished later (the page shown again)', async () => {
-    // The page's own start never ends; later, the browser has no session.
     let calls = 0;
     serve(() =>
       calls++ === 0 ? new Promise<Response>(() => {}) : Promise.resolve(problem(401, 'unauthenticated')),

@@ -13,21 +13,13 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// An app's first visit to its origin, over the relay, in a fresh context
-// (where an iPhone once said "Connected · relayed" over a blank pane for
-// good). The start page loaded before any worker existed, so only a claim
-// makes it controlled: a claim that comes late still makes the content
-// frame, and an app whose document has committed carries no hint though an
-// image of it never finishes; a worker that never comes up is said at once,
-// with the pane's hint and its Reload. The frame's `content` word is display
-// only: forged from the app's realm, it shows or hides the hint and does
-// nothing else, and a terminal's frame has none. Chromium and WebKit.
+// On a first visit the start page loads before any worker exists, so only the worker's claim
+// makes it controlled.
 
 import type { Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
 import { D, HOST_API, RES, cpState, open, resourceFrame, setGlobalHooks, signIn, tab, workspace } from '../lib/rt.ts';
 
-/** Every permit asked for relay only, as the guest in the field had. */
 async function relayOnly(page: Page): Promise<void> {
   await page.route(`${D}/v1/connections`, async (route) => {
     const req = route.request();
@@ -37,7 +29,6 @@ async function relayOnly(page: Page): Promise<void> {
   });
 }
 
-/** The app's own document in its content frame, read from its connection frame. */
 async function appShown(page: Page): Promise<string> {
   const conn = await resourceFrame(page, RES.a1);
   const kid = conn.childFrames()[0];
@@ -64,17 +55,13 @@ test('a first visit whose worker claims late, to an app with an image that never
   await open(page, RES.a1);
   const opened = Date.now();
   await expect(tab(page, RES.a1)).toHaveAttribute('data-path', 'relay');
-  // Connected, and nothing to show yet: the claim comes 5 s after the
-  // session opened (sw-late-claim).
+  // sw-late-claim claims 5 s after the session opened.
   expect(await appShown(page), 'precondition: no app before the claim').toBe('');
-  // The content frame is made then, not given up on.
   await expect.poll(() => appShown(page), { timeout: 20_000, message: 'the app, once the late claim lands' }).toBe(RES.a1.id);
-  // The claim landed after the 3 s the frame used to wait past open, or this
-  // test proves nothing: fail it rather than pass it meaningless.
+  // A claim within 3 s of open is not late enough to prove anything: fail rather than pass.
   const took = Date.now() - opened;
   expect(took, `precondition: the claim came ${took} ms after open, not past the old 3 s give-up`).toBeGreaterThan(3_000);
-  // Its image never finishes, so its document never fires load; it is shown
-  // all the same, and past the hint's wait there is no hint over it.
+  // The image never finishes, so the document never fires load.
   const kid = (await resourceFrame(page, RES.a1)).childFrames()[0];
   expect(await kid?.evaluate(() => (document.getElementById('never') as HTMLImageElement | null)?.complete), 'precondition: the image is still loading').toBe(false);
   const left = opened + PAST_HINT_MS - Date.now();
@@ -87,7 +74,6 @@ test('a label worker that does not come up: the pane says so at once, and Reload
   await setGlobalHooks(['sw-missing']);
   await signIn(page);
   await open(page, RES.a1);
-  // At once, not after the hint's wait.
   await expect(hint(page), 'a worker that did not come up is said').toBeVisible({ timeout: 4_000 });
   const before = (await cpState()).connections.filter((c) => c.resource === RES.a1.id).length;
   const old = await resourceFrame(page, RES.a1);
@@ -115,22 +101,19 @@ test("a content word forged from the app's realm only shows or hides the hint: n
     (window as unknown as { __fl03: number }).__fl03 = 1;
   });
   const before = (await cpState()).connections.length;
-  // App script shares the connection frame's realm: it can
-  // post as that frame. Flapping, then failed.
+  // App script shares the connection frame's realm, so it can post as that frame.
   await conn.evaluate((d) => {
     for (let i = 0; i < 40; i++) {
       for (const s of ['loaded', 'loading', 'failed']) window.parent.postMessage({ v: 1, t: 'content', s }, d);
     }
   }, D);
-  // Nothing follows from it (checked first: a dashboard that acted on it
-  // would leave open, and the hint with it)...
+  // Checked before the hint: a dashboard that acted on it would leave open, hint and all.
   await page.waitForTimeout(3_000);
   const marker = await conn.evaluate(() => (window as unknown as { __fl03?: number }).__fl03 ?? null).catch(() => null);
   expect(marker, 'the frame was not reloaded').toBe(1);
   expect((await cpState()).connections.length, 'no permit was asked for').toBe(before);
   await expect(tab(page, RES.a1), 'still the same connection').toHaveAttribute('data-status', 'open');
   expect(await appShown(page)).toBe(RES.a1.id);
-  // ...but the hint: shown on the forged failed, hidden on a forged loaded.
   await expect(hint(page), 'the forged failed shows the hint').toBeVisible();
   await conn.evaluate((d) => window.parent.postMessage({ v: 1, t: 'content', s: 'loaded' }, d), D);
   await expect(hint(page)).toBeHidden();

@@ -74,7 +74,6 @@ function world() {
   return { cp, api: cp, store, locks, session };
 }
 
-/** The fragment the bounce sends, read back. */
 function fragmentOf(url: string): Record<string, string> {
   const u = new URL(url);
   return Object.fromEntries(
@@ -85,7 +84,6 @@ function fragmentOf(url: string): Record<string, string> {
   );
 }
 
-/** A whole open: start, the dashboard's mint, the land. */
 async function opened(w: ReturnType<typeof world>, path: string | null = null) {
   const url = await startOpen(w.store, { cpOrigin: CP, label: cfg.label, path, w: null, now: Date.now() });
   const f = fragmentOf(url);
@@ -160,8 +158,8 @@ describe('an open', () => {
   });
 
   it("bounces in the form the dashboard's /tab/<label> takes", async () => {
-    // The dashboard's parser (lib/own-tab.ts): i, b and w
-    // only, in that order, no encoding, the fragment at most 160 chars.
+    // The dashboard's parser takes i, b and w only, in that order, unencoded,
+    // the fragment at most 160 chars.
     const ID16 = /^[A-Za-z0-9_-]{21}[AQgw]$/;
     const B32 = /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/;
     for (const wv of [null, 'AAAAAAAAAAAAAAAAAAAAAw']) {
@@ -260,13 +258,11 @@ describe('the tab session', () => {
   it('rekeyed asks again with the current key, and with the same key ends rekeyed', async () => {
     const w = world();
     await opened(w);
-    // Another window's open re-keys the row; this page's current record
-    // still names the first key, so the token says rekeyed...
+    // Another window's open re-keys the row.
     const first = await w.store.current();
     await opened(w);
     const second = await w.store.current();
     expect(second?.jkt).not.toBe(first?.jkt);
-    // ... read again: the record names the second key now, so it is live.
     const s = new TabSession({ origin: ORIGIN, api: w.cp, store: w.store, locks: w.locks });
     expect(await s.refresh()).toEqual({ state: 'live' });
     // A record left naming the superseded key: rekeyed, once read again.
@@ -525,12 +521,10 @@ describe("the frame's origin", () => {
   it("is this host's own resource only: its core and its kind", async () => {
     const c = await cfgFor(base);
     expect(await frameOriginFor(c, base)).toBe(`https://a${c.core}.u.lem.test`);
-    // Another resource's tab session (a core this host is not).
+    // Another resource's tab session: a core this host is not.
     expect(await frameOriginFor(c, { ...base, resource: 'app_01JDX5Q0Z8K3M4N5P6R7S8T9A2' })).toBe(null);
     expect(await frameOriginFor(c, { ...base, user_id: 'u_01JDX5Q0Z8K3M4N5P6R7S8T9U2' })).toBe(null);
-    // A kind its ID does not have.
     expect(await frameOriginFor(c, { ...base, kind: 'terminal' })).toBe(null);
-    // Not an ID at all.
     expect(await frameOriginFor(c, { ...base, resource: 'nope' })).toBe(null);
   });
 

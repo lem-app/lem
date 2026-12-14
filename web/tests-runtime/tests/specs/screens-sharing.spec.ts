@@ -13,17 +13,9 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Screenshots of the sharing screens, for design review, as screens.spec.ts
-// takes the others: skipped unless RT_SCREENS=1.
-//
-//   RT_SCREENS=1 scripts/runtime-e2e.sh --project=chromium screens-sharing
-//
-// The fake CP has no sharing: GET /v1/me is told it is on, and every
-// sharing answer is replaced in the page with page.route, as the real
-// control plane gives it. A terminal shared
-// with the user connects to the fake's own terminal (the request is sent
-// without its share_id, and the answer says control), so the guest's tab
-// is a live one.
+// Screenshots for design review, skipped unless RT_SCREENS=1. The fake CP has
+// no sharing, so every sharing answer is routed in the page as the control
+// plane gives it.
 
 import type { Page, Route } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
@@ -83,7 +75,6 @@ const sid = (n: number) => `shr_01JDX5Q0Z8K3M4N5P6R7S8T9${'ABCDEFGHJKMNPQRSTVWXY
 const TITLE = `Share "${RES.termA.label}"`;
 
 type Share = Record<string, unknown>;
-/** A share of alpha's shell, made by Ada (u1). */
 function share(n: number, over: Share = {}): Share {
   return {
     id: sid(n),
@@ -117,7 +108,7 @@ const ADA_HERE = { resource: RES.termA.id, user_id: U1, mode: 'control', name: '
 const CAROL_HERE = { resource: RES.termA.id, user_id: 'u_carol', mode: 'view', name: 'Carol Nguyen' };
 const NOAM_HERE = { resource: RES.termA.id, user_id: 'u_noam', mode: 'control', name: 'נועם כהן' };
 
-/** What the fake CP does not serve and Settings reads. */
+/** Answers Settings reads that the fake CP does not serve. */
 async function settingsAnswers(page: Page): Promise<void> {
   await page.route(`${D}/v1/sessions`, (r) =>
     json(r, 200, {
@@ -128,7 +119,6 @@ async function settingsAnswers(page: Page): Promise<void> {
   );
 }
 
-/** The owner's list, and presence on alpha. */
 async function owner(page: Page, owned: Share[] = OWNED, here: Share[] = [ADA_HERE, CAROL_HERE]): Promise<void> {
   await settingsAnswers(page);
   await page.route(`${D}/v1/shares`, (r) => (r.request().method() === 'GET' ? json(r, 200, { shares: owned }) : r.fallback()));
@@ -136,7 +126,6 @@ async function owner(page: Page, owned: Share[] = OWNED, here: Share[] = [ADA_HE
   await page.route(`${D}/v1/machines/*/presence`, (r) => json(r, 200, { online: true, attached_by: here }));
 }
 
-/** alpha reports an engine too old to share. */
 async function oldEngine(page: Page): Promise<void> {
   await page.route(`${D}/v1/machines`, async (r) => {
     const res = await r.fetch();
@@ -155,7 +144,6 @@ async function shareDialog(page: Page) {
   return d;
 }
 
-/** GET /v1/me says sharing is on (the fake CP has none). */
 async function sharingOn(page: Page): Promise<void> {
   await page.route(`${D}/v1/me`, async (r) => {
     const res = await r.fetch();
@@ -185,7 +173,6 @@ test('sharing: the owner shares a terminal', async ({ page }) => {
   await dialogShot(page, '04-share-typist-warning');
   await page.keyboard.press('Escape');
 
-  // Invitations made: by link, and by email.
   await page.route(`${D}/v1/shares`, (r) =>
     r.request().method() === 'POST' ? json(r, 201, { share: share(1), token: TOKEN }) : r.fallback(),
   );
@@ -209,7 +196,6 @@ test('sharing: the owner shares a terminal', async ({ page }) => {
   await dialogShot(page, '06-share-email-ready');
   await page.keyboard.press('Escape');
 
-  // Refusals: the limit.
   await page.unroute(`${D}/v1/shares`);
   const many = Array.from({ length: 20 }, (_, i) => share(i, { state: 'invited', email: `person${i}@example.net` }));
   await owner(page, many);
@@ -246,7 +232,6 @@ test('sharing: who has the terminal, and confirming who accepted', async ({ page
   await dialogShot(page, '10c-share-row-menu');
   await page.keyboard.press('Escape');
 
-  // New link: the lost one cancelled, one with the same terms shown.
   await page.route(`${D}/v1/shares/*/revoke`, (r) => r.fulfill({ status: 204 }));
   await page.route(`${D}/v1/shares`, (r) =>
     r.request().method() === 'POST'
@@ -268,7 +253,7 @@ test('sharing: who has the terminal, and confirming who accepted', async ({ page
   await expect(c).toBeVisible();
   await dialogShot(page, '11-confirm');
 
-  // Each refusal of Give access (a sign-in needed goes straight to it).
+  // A sign-in needed goes straight to its own screen, so it is not here.
   const refusals: [string, number, string][] = [
     ['13-confirm-changed', 409, 'conflict'],
     ['14-confirm-engine-outdated', 409, 'engine_outdated'],
@@ -281,7 +266,6 @@ test('sharing: who has the terminal, and confirming who accepted', async ({ page
     await page.waitForTimeout(600);
     await dialogShot(page, name);
     await page.unroute(`${D}/v1/shares/*/confirm`);
-    // Each from a fresh confirmation.
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await go(page, '/settings');
@@ -289,7 +273,6 @@ test('sharing: who has the terminal, and confirming who accepted', async ({ page
     await expect(c).toBeVisible();
   }
 
-  // Given: what, to whom, until when.
   const accepted = OWNED[2] as Share;
   await page.route(`${D}/v1/shares/*/confirm`, (r) =>
     json(r, 200, { share: { ...accepted, state: 'active', not_after: Date.now() + day } }),
@@ -302,7 +285,7 @@ test('sharing: who has the terminal, and confirming who accepted', async ({ page
 test('sharing: back from the sign-in Give access needs', async ({ page }) => {
   await owner(page);
   await signIn(page);
-  // A full load, as the sign-in's return is: the page reads it as it loads.
+  // A full load, as the sign-in's return is.
   await page.goto(`${D}/settings?confirm=${sid(3)}`);
   await expect(page.getByRole('dialog', { name: 'Give access?' })).toBeVisible();
   await dialogShot(page, '12-confirm-signed-in');
@@ -335,7 +318,6 @@ test('sharing: Home, Settings, and the note when someone accepts', async ({ page
   await expect(page.getByRole('heading', { name: 'Sharing' })).toBeVisible();
   await shot(page, '21-settings-sharing');
 
-  // An invitation accepted while the owner is elsewhere: a note.
   await page.unroute(`${D}/v1/shares`);
   let accepted = false;
   const invited = share(8, { state: 'invited', email: 'bob@example.com', role: 'terminal.typist', lifetime: day / 1000 });
@@ -352,7 +334,6 @@ test('sharing: Home, Settings, and the note when someone accepts', async ({ page
 test('sharing: the owner sees who is connected', async ({ page }) => {
   let calls = 0;
   await owner(page);
-  // Bob's typist share is active, and Bob joins after a moment.
   const owned = OWNED.map((s) => (s.id === sid(3) ? { ...s, state: 'active', not_after: Date.now() + 20 * hour } : s));
   await page.unroute(`${D}/v1/shares`);
   await page.route(`${D}/v1/shares`, (r) => (r.request().method() === 'GET' ? json(r, 200, { shares: owned }) : r.fallback()));
@@ -376,7 +357,6 @@ test('sharing: the owner sees who is connected', async ({ page }) => {
   await shot(page, '32-workspace-presence-name-menu', { full: false });
   await page.keyboard.press('Escape');
 
-  // Full screen: the pane head goes; who is here stays, beside Exit.
   const full = async () => {
     await workspace(page).getByRole('button', { name: `Full screen: ${RES.termA.label}` }).click();
     await expect(page.getByTestId('presence-pill')).toBeVisible();
@@ -386,7 +366,6 @@ test('sharing: the owner sees who is connected', async ({ page }) => {
     page.getByTestId('presence-pill').getByRole('button').click(),
   );
 
-  // Stop sharing with Bob: one click, a note, no undo.
   await page.route(`${D}/v1/shares/*/revoke`, (r) => r.fulfill({ status: 204 }));
   await workspace(page).getByRole('button', { name: 'Bob Smith (can type): actions' }).click();
   await page.getByRole('menuitem', { name: 'Stop sharing with Bob Smith' }).click();
@@ -428,7 +407,6 @@ test('sharing: Shared with me', async ({ page }) => {
   await grantee(page);
   await go(page, '/');
   await page.reload();
-  // The nav counts what is new: shown before the page is looked at.
   await expect(page.getByTestId('new-count').first()).toBeVisible();
   await shot(page, '41a-nav-badge', { full: false });
   await go(page, '/shared');
@@ -468,8 +446,7 @@ test('sharing: access given while the user is elsewhere', async ({ page }) => {
 
 test('sharing: a guest in a terminal shared with them', async ({ page }) => {
   await grantee(page);
-  // The guest connection reaches the fake's own terminal: sent without the
-  // share, answered with its mode.
+  // Sent on to the fake's own terminal without the share, answered with its mode.
   await page.route(`${D}/v1/connections`, async (r) => {
     const body = JSON.parse(r.request().postData() ?? '{}') as Record<string, unknown>;
     if (body.share_id === undefined) return r.fallback();
@@ -490,7 +467,6 @@ test('sharing: a guest in a terminal shared with them', async ({ page }) => {
     await expect(page.getByTestId('presence-pill')).toBeVisible();
   });
 
-  // Signed in too long ago for Can type: the tab asks for a sign-in.
   await page.unroute(`${D}/v1/connections`);
   await page.route(`${D}/v1/connections`, (r) =>
     (JSON.parse(r.request().postData() ?? '{}') as Record<string, unknown>).share_id === undefined
@@ -506,8 +482,7 @@ test('sharing: a guest in a terminal shared with them', async ({ page }) => {
 });
 
 test('sharing: a guest viewing a terminal (Can view): live, refused, ended', async ({ page }) => {
-  // The fake engine is the owner's side (fakehost/view.go): its window is
-  // 100 x 30 until it says otherwise.
+  // The fake engine plays the owner's side; its window is 100 x 30 until it says otherwise.
   const owner = async (q: string) => expect((await fetch(`${HOST_API}/view?${q}`)).status).toBe(200);
   const v = await openAsViewer(page);
   const ws = workspace(page);
@@ -516,7 +491,7 @@ test('sharing: a guest viewing a terminal (Can view): live, refused, ended', asy
   await expect(ws.getByTestId('view-size')).toHaveText(/132×50$/);
   await shot(page, '52-guest-view-live', { full: false });
 
-  // Refused: the engine resets the view before its reply (too old to view).
+  // An engine too old to view resets the view before its reply.
   await owner('do=end');
   await expect(end).toHaveAttribute('data-reason', 'ended');
   await owner('do=refuse-next');
@@ -524,21 +499,18 @@ test('sharing: a guest viewing a terminal (Can view): live, refused, ended', asy
   await expect(end).toHaveAttribute('data-reason', 'refused', { timeout: 30_000 });
   await shot(page, '53-guest-view-refused', { full: false });
 
-  // Ended, the share still active: Try again.
   await end.getByRole('button', { name: 'Try again' }).click();
   await expect(tab(page, RES.termA)).toHaveAttribute('data-status', 'open', { timeout: 30_000 });
   await owner('do=end');
   await expect(end).toHaveText('The view ended.Try again');
   await shot(page, '54-guest-view-ended', { full: false });
 
-  // Ended, and Shared with me says the owner stopped sharing.
   v.share({ state: 'revoked', ended_at: Date.now() });
   await expect(end).toHaveText(/stopped sharing\.$/, { timeout: 15_000 });
   await shot(page, '55-guest-view-ended-stopped', { full: false });
 });
 
 test('sharing: the invitation page', async ({ page }) => {
-  // Signed out: the link names nothing until the visitor signs in.
   await page.goto(`${D}/i#${TOKEN}`);
   await expect(page.getByText('Sign in to see your invitation')).toBeVisible();
   await shot(page, '60-invitation-signed-out');
@@ -569,7 +541,6 @@ test('sharing: the invitation page', async ({ page }) => {
     await shot(page, name);
   }
 
-  // A typist invitation, its report, and a Decline.
   await page.unroute(`${D}/v1/invitations/lookup`);
   await page.route(`${D}/v1/invitations/lookup`, (r) =>
     json(r, 200, { share: { ...invite, role: 'terminal.typist', lifetime: day / 1000 } }),

@@ -13,17 +13,8 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// A terminal on a phone, through the real engine and its tmux (term.js,
-// "Touch scroll" and "History"; tags 5 and 6): 80 columns
-// reach the shell; a one-finger drag at a shell prompt opens the history
-// view (tmux's history, captured by the engine, paged to the frame), with
-// the line under the finger staying under it, and typing returns to the
-// live screen; over a full-screen program the drag is cursor keys for it
-// (tag 5: the engine sends Up to a pane on its alternate screen); over a program in the pane that tracks the mouse, it
-// is wheel reports at the cell under the finger, which tmux (mouse option
-// off) passes to the pane. Chromium: the touches are CDP's
-// Input.dispatchTouchEvent (web/tests-runtime/tests/specs/mobile.spec.ts
-// runs the frame's side against fakes on the other engines too).
+// Chromium only: touches are CDP's Input.dispatchTouchEvent. tmux runs with
+// its mouse option off, so wheel reports pass through to the pane.
 
 import type { CDPSession, Frame, Page } from '@playwright/test';
 import { test, expect } from '../lib/fixtures.ts';
@@ -31,7 +22,7 @@ import { createTerminal, machineId, relayOnly, resourceFrame, signIn, tab, typeI
 
 test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 3 });
 
-/** A one-finger drag in frame coordinates, by CDP, stopping before it lifts (no momentum). */
+// Pauses before lifting so the drag ends with no momentum.
 async function drag(page: Page, cdp: CDPSession, f: Frame, x: number, y0: number, y1: number): Promise<void> {
   const box = await (await f.frameElement()).boundingBox();
   if (box === null) throw new Error('the frame has no box');
@@ -53,7 +44,6 @@ async function grid(f: Frame) {
   });
 }
 
-/** The live screen's row under y (frame coordinates), as text: the row by the screen's box, its text from the terminal hook's mirror (lib/term-hook.ts). */
 const rowAt = (f: Frame, y: number) =>
   f.evaluate((y) => {
     const s = document.querySelector('.xterm-screen')?.getBoundingClientRect();
@@ -62,7 +52,6 @@ const rowAt = (f: Frame, y: number) =>
     return (rows[Math.floor(((y - s.top) * rows.length) / s.height)]?.textContent ?? '').trimEnd();
   }, y);
 
-/** The history view's line under y (frame coordinates), as text. */
 const viewLineAt = (f: Frame, x: number, y: number) =>
   f.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest('.lem-hl')?.textContent?.trimEnd() ?? '', { x, y });
 
@@ -79,8 +68,7 @@ test('a phone: 80 columns, a drag at the prompt opens the history under the fing
   const cols = Number(size?.[2]);
   expect(cols, 'columns the shell has on a 390 px phone').toBeGreaterThanOrEqual(80);
 
-  // Shell output, then a drag down at the prompt: the history view, with
-  // the line the finger started on under the finger; no copy mode.
+  // [n/m] is tmux's copy-mode indicator: the drag must not enter copy mode.
   await typeIn(page, f, 'seq 1 400 | sed s/^/n-/\r', 'n-400');
   const g = await grid(f);
   const ch = g.height / g.rows;
@@ -97,27 +85,21 @@ test('a phone: 80 columns, a drag at the prompt opens the history under the fing
   await expect(f.locator('.lem-history .lem-hl', { hasText: /^n-1$/ })).toHaveCount(1);
   await expect(f.locator('.lem-test-rows')).not.toContainText(/\[\d+\/\d+\]/);
 
-  // Typing: back to the live screen, and the keys reach the shell.
   await page.keyboard.type('echo live-$((40+2))\r');
   await expect(f.locator('.lem-history')).toBeHidden();
   await expect(f.locator('.lem-test-rows')).toContainText('live-42');
 
-  // A full-screen program (the pane's alternate screen): no history view;
-  // the drag is Up keys for the program, as a wheel is (here sleep's
-  // terminal echoes them), and no copy mode.
+  // On the alternate screen the drag is Up keys; sleep's terminal echoes them.
   await typeIn(page, f, 'printf "\\033[?1049hfull-%s\\n" $((3*7)); sleep 6; printf "\\033[?1049l"\r', 'full-21');
   await drag(page, cdp, f, x, y0, y0 + 4 * ch);
   await expect(f.locator('.lem-test-rows')).toContainText('^[[A');
   await expect(f.locator('.lem-test-rows')).not.toContainText(/\[\d+\/\d+\]/);
   await expect(f.locator('.lem-history')).toBeHidden();
-  // The program ends by itself and its screen goes; the Ups it was sent
-  // then reach the shell's line editor, which Ctrl+C clears.
+  // The echoed Ups then reach the shell's line editor; Ctrl+C clears them.
   await expect(f.locator('.lem-test-rows')).not.toContainText('full-21', { timeout: 15_000 });
   await page.keyboard.press('Control+c');
 
-  // A program in the pane that tracks the mouse (SGR): what it reads, shown
-  // as text once it is done.
-  // (The markers are computed, so the typed command line does not match them.)
+  // The markers are computed so the typed command line does not match them.
   await typeIn(page, f, 'clear; printf "\\033[?1000h\\033[?1006hgo-%s\\n" $((6*7)); stty raw -echo; timeout 8 cat -v; stty sane; printf "\\033[?1000l\\033[?1006l\\nend-%s\\n" $((5*5))\r', 'go-42');
   const h = await grid(f);
   const cw = h.width / cols;
@@ -134,12 +116,8 @@ test('a phone: 80 columns, a drag at the prompt opens the history under the fing
   }
 });
 
-/**
- * The view's feel, measured in the frame: from the drag's first touchmove
- * to the view showing (the open's round trip and the first page), and,
- * once it shows, from each touchmove to the view's next scroll (no network
- * in between: the page is in the frame), in ms.
- */
+// Times, in ms, from the first touchmove to the view showing, and from each
+// later touchmove to the view's next scroll.
 async function timedOpen(page: Page, cdp: CDPSession, f: Frame, x: number, y0: number, y1: number) {
   await f.evaluate(() => {
     const m = { moves: [] as number[], shown: 0, lag: [] as number[], pending: 0, lines: [] as number[] };
@@ -160,7 +138,7 @@ async function timedOpen(page: Page, cdp: CDPSession, f: Frame, x: number, y0: n
     }).observe(hv, { attributes: true, childList: true, subtree: true });
   });
   await drag(page, cdp, f, x, y0, y1);
-  // A second drag on the open view: the page's own scrolling.
+  // The second drag scrolls the already open view.
   await drag(page, cdp, f, x, y0, y1);
   await page.waitForTimeout(500);
   return f.evaluate(() => {
@@ -174,9 +152,7 @@ async function timedOpen(page: Page, cdp: CDPSession, f: Frame, x: number, y0: n
   });
 }
 
-// Measured, not a gate beyond sanity: what opening the history costs over
-// the real engine and tmux, direct and relayed (the numbers go to the
-// report's annotations).
+// A measurement: the asserts are sanity bounds only; the numbers go to annotations.
 test('the history view at the prompt: time to first paint, and scroll steps without the network, direct and relayed', async ({ page }) => {
   test.setTimeout(240_000);
   await signIn(page);
@@ -197,18 +173,15 @@ test('the history view at the prompt: time to first paint, and scroll steps with
     console.log(`history-${path}`, JSON.stringify(r));
     expect(r.firstPaintMs, `${path}: the view never showed`).toBeGreaterThanOrEqual(0);
     expect(r.stepLagMs.steps, `${path}: the open view did not scroll`).toBeGreaterThan(0);
-    // A scroll step is the page's: within a frame or two, never a round trip.
+    // A scroll step is local to the page, never a round trip.
     expect(r.stepLagMs.median, `${path}: ${JSON.stringify(r)}`).toBeLessThan(50);
     await page.keyboard.type('echo live\r');
     await expect(f.locator('.lem-history')).toBeHidden();
   }
 });
 
-// The key bar (keybar.js) over the real engine and its tmux: with the
-// on-screen keyboard up (emulated as Android's Chrome shows one, the page's
-// viewport shorter while the terminal has the focus), Up recalls the shell's
-// last command, ctrl armed then "c" typed as a phone types it (an input
-// event) interrupts a running program, and tab completes.
+// The on-screen keyboard is emulated as Android's Chrome shows one: a shorter
+// viewport. insertText types "c" as a phone does, by an input event.
 test('the key bar over tmux: up recalls a command, ctrl then c interrupts a program, tab completes', async ({ page }) => {
   test.setTimeout(180_000);
   await signIn(page);
@@ -229,13 +202,11 @@ test('the key bar over tmux: up recalls a command, ctrl then c interrupts a prog
     )
     .toBe(true);
 
-  // Up: the shell's history, through tmux, as a hardware Up.
   await key('Up').tap();
   await page.keyboard.press('Enter');
   await expect.poll(async () => ((await f.locator('.lem-test-rows').innerText()).match(/^kb-21$/gm) ?? []).length).toBeGreaterThanOrEqual(2);
 
-  // ctrl armed, then c from the system keyboard: SIGINT; the next command
-  // runs at once (a sleep left running would hold it for a minute).
+  // If the sleep were not interrupted, it would hold the next command for a minute.
   await page.keyboard.type('sleep 60\r');
   await page.waitForTimeout(500);
   await key('Control').tap();
@@ -245,7 +216,6 @@ test('the key bar over tmux: up recalls a command, ctrl then c interrupts a prog
   await page.keyboard.type('echo after-$((2+3))\r');
   await expect(f.locator('.lem-test-rows')).toContainText('after-5', { timeout: 10_000 });
 
-  // Tab: the shell completes (echo /et<tab> -> /etc/).
   await page.keyboard.type('echo /et');
   await key('Tab').tap();
   await page.keyboard.type('X\r');

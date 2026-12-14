@@ -136,10 +136,8 @@ describe('enrollment approval', () => {
     fireEvent.change(screen.getByLabelText('Code'), { target: { value: 'BCDFGHJK' } });
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
     await waitFor(() => screen.getByLabelText('This replaces (optional)'));
-    // The name is pre-filled from the hint for a new machine...
     expect((screen.getByLabelText('Name it') as HTMLInputElement).value).toBe('build-box');
     fireEvent.change(screen.getByLabelText('This replaces (optional)'), { target: { value: 'm_1' } });
-    // ...and gone for a replacement, which keeps its name.
     expect(screen.queryByLabelText('Name it')).toBeNull();
     expect(screen.getByTestId('keeps-name').textContent).toContain('old box');
     fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
@@ -190,8 +188,7 @@ describe('after approving: waiting for the machine to join', () => {
     vi.useFakeTimers();
     let calls = 0;
     const api = {
-      // The first answer is the page's own load; then one per poll. The
-      // last list repeats.
+      // The first answer is the page's own load, then one per poll; the last repeats.
       machines: async () => ({ machines: lists[Math.min(calls++, lists.length - 1)] ?? [] }),
       resources: async (id: string) => ({
         machine_id: id,
