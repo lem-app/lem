@@ -1,30 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
 
-// CI retries a failed test once (playwright.config.ts: retries 1 when CI is
-// set), so the output tells a flake from a steady failure. A test that
-// passed only on its retry fails the run, unless LEM_RETRIED_PASS is exactly
-// `report`: the merge queue and main's push runs set it
-// (scripts/retried-pass.sh), where nobody can act on a red run but a flake
-// would stall everyone behind it; there the test is named and the run is
-// not failed for it. A test that fails every attempt fails the run either
-// way. Each retried pass is named at the end of the output (lines starting
-// `PASSED ONLY ON RETRY:`), in results/retried.txt, which the workflows put
-// in the job summary, and in results/retried.json (the rows of
-// scripts/flake-report.sh's --json), which they upload for the nightly
-// list. Kept identical in e2e/tests/lib and web/tests-runtime/tests/lib.
+// A retry only tells a flake from a steady failure: a test that passed only
+// on its retry still fails the run, unless LEM_RETRIED_PASS is `report` (the
+// merge queue and main, where a flake would stall everyone behind it).
+// results/retried.json has the rows of scripts/flake-report.sh's --json.
+// Kept identical in e2e/tests/lib and web/tests-runtime/tests/lib.
 
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -53,7 +34,7 @@ function keyOf(test: TestCase): string {
 
 function firstLine(result: TestResult): string {
   const messages = result.errors.map((e) => e.message ?? e.value ?? '').join('\n');
-  // Strip ANSI colours: the line goes to a text file and the job summary.
+  // The line goes to a text file and the job summary, so no ANSI colours.
   const plain = messages.replace(/\u001b\[[0-9;]*m/g, '');
   return (plain.split('\n').find((l) => l.trim() !== '') ?? result.status).trim().slice(0, 300);
 }

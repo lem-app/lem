@@ -1,24 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
-
-// node --test internal/control/web/test/label-sw.test.mjs
-//
-// The app origin's worker (label-sw.js), run in a vm context with a fake
-// service-worker global: which requests it answers,
-// attribution (CSP-sandboxed documents included), what it keeps of
-// an unattributed response, the scope check, wipe, claim.
 
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -92,8 +73,6 @@ function fetchEvent({ path, mode = 'navigate', destination = 'iframe', method = 
     return e;
 }
 
-// A connection frame that answers every proxied request with `reply`, and
-// records what it was asked.
 function connectionFrame(w, reply) {
     const asked = [];
     w.windows.push({
@@ -183,7 +162,7 @@ test('a document served with CSP sandbox (no allow-same-origin) is never a refer
     // It submits no form: Firefox trims its referrer to the bare origin.
     assert.match(served.headers.get('content-security-policy'), /^sandbox allow-scripts allow-forms\b.*, form-action 'none'$/);
     await settle();
-    // Even with a window at that URL (an engine that counted it), its referrer is refused.
+    // A window at that URL stands for an engine that counted it anyway.
     page(w, '/upload/x');
     const post = fetchEvent({ path: '/api', method: 'POST', referrer: `${ORIGIN}/upload/x` });
     w.listeners.fetch(post);
@@ -216,10 +195,8 @@ test('activation at any scope but / unregisters; claim claims', async () => {
     assert.equal(ok.calls.claim, 2);
 });
 
-// WebKit hands a Blob body over as one chunk. It goes out in credit-sized
-// pieces, never whole: whole, it bypassed the upload credit, and
-// connection.js, which counts progress per piece, timed a 40 MB upload
-// over a 10 Mbit/s relay out at 30 s (found by e2e/, WebKit, relay).
+// WebKit hands a Blob body over as one chunk. Sent whole, it bypasses the
+// upload credit, and a large upload over a slow relay times out.
 test('a streamed body handed over as one large chunk goes out in credit-sized pieces', async () => {
     const w = load();
     page(w, '/');
@@ -259,9 +236,8 @@ test('a streamed body handed over as one large chunk goes out in credit-sized pi
     assert.deepEqual(got, body);
 });
 
-// The documents the worker builds (app documents, through
-// reframe, and the "open in a new tab" page) name the tab shell, its own
-// t<core>, as one more ancestor where own tabs are on; off, as before.
+// The documents the worker builds (reframe, newTabPage) name the tab shell,
+// t<core>, as one more frame ancestor only where own tabs are on.
 const TAB = 'https://tsm3vct53mexzblbhcgon.u.lem.test';
 const builtCsp = (w) => [
     w.get(`reframe({ 'Content-Security-Policy': "frame-ancestors 'none'; script-src 'self'" }, null)[0]`),
@@ -277,7 +253,6 @@ test("own tabs off: the worker's documents name the dashboard alone, as before",
 test("own tabs on: the worker's documents add exactly t<own core>", () => {
     assert.deepEqual(builtCsp(load({ ownTab: 'on' })), [`frame-ancestors 'self' https://app.lem.test ${TAB}`,
         `default-src 'none'; frame-ancestors 'self' https://app.lem.test ${TAB}`]);
-    // With a port, the shell's is the worker's own.
     assert.equal(load({ ownTab: 'on', origin: `${ORIGIN}:8443` }).get('TAB_ORIGIN'), `${TAB}:8443`);
     // Only an a host under the suffix has a shell.
     for (const origin of ['https://rsm3vct53mexzblbhcgon.u.lem.test', 'https://tsm3vct53mexzblbhcgon.u.lem.test',

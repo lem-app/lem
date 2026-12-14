@@ -1,19 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
 
-// A hostile app: what its own script can and cannot do.
 // Evaluating in the content frame is acting as the app's script.
 
 import { expect, test } from '../lib/fixtures.ts';
@@ -28,8 +15,8 @@ test('an app reaches neither the dashboard, another app, another machine nor a t
   const a1 = await contentFrame(page, RES.a1);
   await plant(a1, 'o3');
   expect(await a1.evaluate(() => { try { return String(window.top?.document.title); } catch (e) { return (e as Error).name; } })).toBe('SecurityError');
-  // The invitations upstream left are gone (the PC itself stays reachable
-  // through the shared realm, as app-frame.js states).
+  // The globals upstream left are gone; the PC itself stays reachable
+  // through the shared realm.
   expect(await a1.evaluate(() => [typeof (window as unknown as Record<string, unknown>).__bitbang,
     typeof (parent as unknown as Record<string, unknown>).__bitbang, typeof (parent as unknown as Record<string, unknown>).__bitbangConnection])).toEqual(['undefined', 'undefined', 'undefined']);
   const own = await probe(context, RES.a1);
@@ -168,7 +155,6 @@ test('the content frame stays on its origin; an external redirect becomes the ne
   await a1.evaluate(() => { location.href = 'https://evil.test/landing?external-nav'; });
   await page.waitForTimeout(1500);
   expect(evil, 'the content frame left A1').toEqual([]);
-  // Back to the app, then an external Location.
   await conn.evaluate(() => { (document.querySelector('iframe.app') as HTMLIFrameElement).src = '/redirect-external'; });
   const content = conn.childFrames()[0];
   if (!content) throw new Error('no content frame');
@@ -205,7 +191,7 @@ test("only Lem's worker, at /, whatever the app registers or caches", async ({ p
   const scopes = await a1.evaluate(async () => (await navigator.serviceWorker.getRegistrations()).map((r) => r.scope));
   const a1o = await originOf(RES.a1);
   expect(scopes, `(scoped: ${results.scoped})`).toEqual([`${a1o}/`]);
-  // Reloaded, the frame runs the network's runtime, not the planted one.
+  // Reloaded, the frame runs the network's runtime, not the cached one.
   await page.reload();
   await open(page, RES.a1);
   const again = await contentFrame(page, RES.a1);

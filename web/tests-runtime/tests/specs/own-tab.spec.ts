@@ -1,23 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
 
-// Own tabs, the runtime's part: where the
-// control plane's switch is on, a resource frame admits as its parent the
-// dashboard or its own tab shell, https://t<own core>.<suffix>, and nothing
-// else; the shell alone may name an app's first path. The shell here is a
-// harness fixture (fakecp/tab/shell.html) on t<core> and x<core> hosts and
+// The shell here is a harness fixture (fakecp/tab/shell.html) served
 // on evil.test, not Lem's shell. The global hook "own-tab" is the switch;
 // "no-ancestors" drops frame-ancestors from the label pages, so a test sees
 // the frame's own parent check alone.
@@ -56,8 +40,7 @@ function initOf(r: Res, extra: Record<string, unknown> = {}): Record<string, unk
   return kindOf(r) === 'app' ? { ...base, upstream: { port: 8080, family: 'v4' }, ...extra } : { ...base, ...extra };
 }
 
-/** A top-level fixture page at shellOrigin (its URL: / on a t or x host,
- * /tab-shell.html on evil.test) holding src in a frame. */
+/** The fixture is / on a t or x host, /tab-shell.html on evil.test. */
 async function shellWith(context: BrowserContext, shellOrigin: string, src: string, kind: 'app' | 'terminal'): Promise<Page> {
   const p = await context.newPage();
   await p.goto(shellOrigin.endsWith('evil.test') ? `${shellOrigin}/tab-shell.html` : `${shellOrigin}/`);
@@ -68,8 +51,8 @@ async function shellWith(context: BrowserContext, shellOrigin: string, src: stri
 const seen = (p: Page) => p.evaluate(() => window.__rt.seen);
 const types = async (p: Page) => (await seen(p)).map((m) => String(m.data?.t));
 
-/** Whether src's own document is in p's frame (a frame refused by
- * frame-ancestors keeps its URL on WebKit but holds no such document). */
+/** A frame refused by frame-ancestors keeps its URL on WebKit but holds no
+ * such document. */
 async function rendered(p: Page, src: string, marker: string): Promise<boolean> {
   const f = p.frames().find((x) => x.url() === src);
   if (!f) return false;
@@ -79,8 +62,6 @@ async function rendered(p: Page, src: string, marker: string): Promise<boolean> 
   ]);
 }
 
-/** The shell's frame: its ready came, init and prepare go to target; what
- * the frame said back. */
 async function initAndPrepare(p: Page, target: string, init: Record<string, unknown>, ms = 3000): Promise<string[]> {
   await p.evaluate(({ target, init }) => {
     window.__rt.post(init, target);
@@ -99,10 +80,8 @@ test('own tabs on, the frame admits its own tab shell: ready to it, then init, f
   await expect.poll(() => types(p), { timeout: 15_000 }).toContain('ready');
   const t0 = Date.now();
   await p.evaluate(({ target, init }) => window.__rt.connect({ target, init }), { target: a1, init: initOf(RES.a1, { path: '/whoami?ot20a=1' }) });
-  // Everything the frame said came from its own origin, to this parent.
   expect((await seen(p)).every((m) => m.origin === a1)).toBe(true);
   expect(await types(p)).toEqual(expect.arrayContaining(['ready', 'fp', 'answer', 'state']));
-  // The content frame opened at init.path, query and all.
   await expect.poll(async () => (await hostLog('upstream')).filter((l) => l.at >= t0 && l.app === RES.a1.id).map((l) => l.path), { timeout: 20_000 }).toContain('/whoami?ot20a=1');
 });
 
@@ -164,20 +143,17 @@ test('the documents the worker builds name t<own core> too, and no other', async
   await signIn(page);
   await setGlobalHooks(['own-tab']);
   const a1 = await originOf(RES.a1);
-  // As the real flow does: the connection frame under the shell, so its
-  // worker registers in the shell's partition (on WebKit a partition of its
-  // own), connected, and its content frame opened at a path: a document the
-  // worker builds, with the shell as its top-level ancestor.
+  // As the real flow does, so the worker registers in the shell's partition
+  // (on WebKit a partition of its own).
   const own = await shellWith(context, await tabOf(RES.a1), await entryOf(RES.a1), 'app');
   await expect.poll(() => types(own), { timeout: 15_000 }).toContain('ready');
   await own.evaluate(({ target, init }) => window.__rt.connect({ target, init }), { target: a1, init: initOf(RES.a1, { path: '/landed?ot21b-own' }) });
   await expect
     .poll(() => rendered(own, `${a1}/landed?ot21b-own`, 'Landed'), { timeout: 20_000, message: 'the app document under its own tab shell' })
     .toBe(true);
-  // Another core's shell, or another kind's, between the document and the
-  // shell: framed inside this same top-level page, so in the same partition
-  // on every engine (WebKit's too), the worker serves the document, and only
-  // its frame-ancestors can refuse it.
+  // Framed inside this same top-level page, so in the same partition on every
+  // engine: the worker serves the document, and only frame-ancestors can
+  // refuse it.
   for (const parent of [await tabOf(RES.a2), `https://x${await coreOf(RES.a1)}.u.lem.test`]) {
     const tag = `ot21b-${parent.slice(8, 9)}`;
     const src = `${a1}/landed?${tag}`;
@@ -221,7 +197,6 @@ test('the clear page answers only the origin its clear came from, and only an ad
   await setGlobalHooks(['own-tab', 'no-ancestors']);
   const a1 = await originOf(RES.a1);
   const src = `${a1}/__bb/clear`;
-  // x<own core>: no answer, nothing cleared.
   const x = await shellWith(context, `https://x${await coreOf(RES.a1)}.u.lem.test`, src, 'app');
   await expect.poll(() => rendered(x, src, 'clear.js')).toBe(true);
   await x.evaluate((o) => window.__rt.post({ v: 1, t: 'clear' }, o), a1);
@@ -229,7 +204,6 @@ test('the clear page answers only the origin its clear came from, and only an ad
   expect(await types(x), 'the clear page answered a parent it does not admit').toEqual([]);
   expect((await storageOf(await probe(context, RES.a1))).local, 'a parent it does not admit cleared the origin').toContain('canary-ot21c');
   await x.close();
-  // t<own core>: cleared, the answer to it.
   const t = await shellWith(context, await tabOf(RES.a1), src, 'app');
   await expect.poll(() => rendered(t, src, 'clear.js')).toBe(true);
   await t.evaluate((o) => window.__rt.post({ v: 1, t: 'clear' }, o), a1);
@@ -297,8 +271,7 @@ test('own tabs on, an app or terminal URL opened top-level still gets the refusa
   expect((await hostLog('upstream')).filter((l) => l.at >= t0 && String(l.path).includes('ot08')), 'the app served a top-level load').toEqual([]);
 });
 
-/** termA under its tab shell, connected, its grid focused. The URL's own
- * query and fragment are the shell's to choose. */
+/** The URL's own query and fragment are the shell's to choose. */
 async function terminalUnderTab(context: BrowserContext, suffix = '', extra: Record<string, unknown> = {}): Promise<{ p: Page; f: Frame }> {
   const to = await originOf(RES.termA);
   const src = `${to}/__bb/term${suffix}`;
@@ -338,9 +311,7 @@ test('under the tab shell, copy only lowers or answers the frame\'s ask; a query
   await p.waitForTimeout(500);
   await p.keyboard.type('copy\r');
   await expect(f.locator('.lem-test-rows')).toContainText('copy done');
-  // Still Ask first: the frame asks rather than writes.
   await expect.poll(() => types(p), { timeout: 5000, message: 'an unasked raise from the tab shell let a program copy' }).toContain('copy_ask');
-  // A query (a read) is never answered.
   const t1 = Date.now();
   await p.keyboard.type('copyquery\r');
   await expect(f.locator('.lem-test-rows')).toContainText('query done');
@@ -361,7 +332,6 @@ test('under the tab shell, an allow long after the frame asked is no answer: Ask
   await p.keyboard.type('copy\r');
   await expect(f.locator('.lem-test-rows')).toContainText('copy done');
   await expect.poll(() => asks(p)).toBe(1);
-  // Nobody answers; long after, the shell posts an allow.
   await p.waitForTimeout(OFFER_FOR + 1000);
   await p.evaluate((o) => window.__rt.post({ v: 1, t: 'copy', allow: true }, o), to);
   await p.waitForTimeout(300);
@@ -370,7 +340,6 @@ test('under the tab shell, an allow long after the frame asked is no answer: Ask
   await expect.poll(() => asks(p), { timeout: 5000, message: 'a late allow from the tab shell raised the mode' }).toBe(2);
 });
 
-/** Counts, in every frame from its first script, each clipboard write. */
 async function countWrites(context: BrowserContext): Promise<void> {
   await context.addInitScript(() => {
     const w = window as unknown as { __writes: string[] };
@@ -392,7 +361,6 @@ test("under the tab shell, the Program copy switch off writes and asks nothing; 
   await signIn(page);
   await setGlobalHooks(['own-tab']);
   const to = await originOf(RES.termA);
-  // Allowed at open.
   const { p, f } = await terminalUnderTab(context, '', { copy: true });
   await p.evaluate((o) => window.__rt.post({ v: 1, t: 'copy', allow: true, paused: true }, o), to);
   await p.waitForTimeout(300);
@@ -401,15 +369,13 @@ test("under the tab shell, the Program copy switch off writes and asks nothing; 
   await p.waitForTimeout(1000);
   expect(await writes(f), "a program copied with the tab's Program copy off").toEqual([]);
   expect(await asks(p), "the frame asked with the tab's Program copy off").toBe(0);
-  // On again: Allowed, as at open.
   await p.evaluate((o) => window.__rt.post({ v: 1, t: 'copy', allow: true }, o), to);
   await p.waitForTimeout(300);
   await f.locator('.xterm').click();
   await p.keyboard.type('copy\r');
   await expect.poll(() => writes(f), { timeout: 5000, message: "the tab's Program copy on again did not give back Allowed" }).toEqual(['copied by a program']);
-  // A write held by the rate limit (the second of two at once) is dropped
-  // by Off: Off then On inside its 250 ms releases nothing. The frame tells
-  // the shell page at its first write, which sends Off and On at once.
+  // A write held by the rate limit is dropped by Off: Off then On inside its
+  // 250 ms releases nothing.
   await p.evaluate((o) => {
     window.addEventListener('message', (e) => {
       if ((e.data as { lemTest?: string } | null)?.lemTest !== 'wrote') return;
@@ -434,8 +400,7 @@ test("under the tab shell, the Program copy switch off writes and asks nothing; 
   await p.waitForTimeout(1000);
   expect(await writes(f), 'a write held before Off went out after On').toEqual(['copied by a program', 'first copy']);
   await p.close();
-  // Off at open, and Ask first at open: the switch on (allow said, paused
-  // gone) is no raise.
+  // Off or Ask first at open: the switch on is no raise.
   for (const extra of [{ copy_off: true }, {}]) {
     const t = await terminalUnderTab(context, '', extra);
     await t.p.evaluate((o) => window.__rt.post({ v: 1, t: 'copy', allow: true, paused: true }, o), to);
@@ -450,13 +415,8 @@ test("under the tab shell, the Program copy switch off writes and asks nothing; 
   }
 });
 
-// An iPhone, a terminal's own tab, a program that tracks the mouse. On a
-// phone, with the Program copy switch off: a program's copy
-// (OSC 52, as the fake host writes it and as the engine hands a watched
-// pane's copy on: one sink in the frame) writes nothing and shows nothing;
-// a long press, a drag and the selection bar's Copy are the user's own
-// copy, which the switch does not govern, over a mouse-tracking program
-// too.
+// A long press, a drag and the selection bar's Copy are the user's own copy,
+// which the switch does not govern, even over a mouse-tracking program.
 test.describe('Program copy off on a phone', () => {
   test.use({
     viewport: { width: 390, height: 844 },
@@ -482,7 +442,6 @@ test.describe('Program copy off on a phone', () => {
     if (browserName === 'chromium') await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: to });
     await p.evaluate((o) => window.__rt.post({ v: 1, t: 'copy', allow: true, paused: true }, o), to);
     await p.waitForTimeout(300);
-    // A program that tracks the mouse, then its copy.
     await p.keyboard.type('mouse\r');
     await expect(f.locator('.lem-test-rows')).toContainText('mouse on');
     await p.keyboard.type('copy\r');
@@ -491,10 +450,7 @@ test.describe('Program copy off on a phone', () => {
     expect(await writes(f), "a program copied with the tab's Program copy off").toEqual([]);
     await expect(f.locator('.lem-copy-offer:not(.lem-link-offer)'), "a program's copy was offered with Program copy off").toBeHidden();
     expect(await asks(p), "the frame asked with the tab's Program copy off").toBe(0);
-    // Said instead: the switch is seen working, and no "Copied" is shown.
     await expect(f.locator('.lem-note')).toHaveText('A program tried to copy: Program copy is off.');
-    // The user's own copy: a long press on text, moved along it, and the
-    // selection bar's Copy. Written: the switch is no part of it.
     await p.keyboard.type('pick alpha-beta gamma\r');
     await expect(f.locator('.lem-test-rows')).toContainText('pick alpha-beta gamma');
     const finger = await Finger.on(p, f, browserName);
@@ -523,7 +479,7 @@ test('under the tab shell, Off is never lifted, even as the answer to the frame\
   await p.keyboard.type('copy\r');
   await expect(f.locator('.lem-test-rows')).toContainText('copy done');
   await expect.poll(() => asks(p)).toBe(1);
-  // The answer, in time, says allowed and not Off.
+  // An answer in time.
   await p.evaluate((o) => window.__rt.post({ v: 1, t: 'copy', allow: true, off: false }, o), to);
   await p.waitForTimeout(1200);
   await f.locator('.xterm').click();
@@ -531,10 +487,7 @@ test('under the tab shell, Off is never lifted, even as the answer to the frame\
   await expect.poll(() => asks(p), { timeout: 5000, message: 'the tab shell lifted Off' }).toBe(2);
 });
 
-// Safari's line over an app's pane, on a phone. Chromium with
-// Safari's user agent (the line's detection is display only): the sentence
-// keeps a row of its own, the buttons wrap under it, nothing is cut and
-// nothing scrolls sideways, from 320 px up.
+// Chromium with Safari's user agent: the line's detection is display only.
 test.describe("Safari's line on a phone", () => {
   test.skip(({ browserName }) => browserName !== 'chromium', 'the layout, measured once');
   test.use({

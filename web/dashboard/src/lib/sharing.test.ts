@@ -1,17 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
 
 import { ProblemError } from '@/api/client';
 import { describe, expect, it, vi } from 'vitest';
@@ -152,7 +140,6 @@ describe('the invitation link', () => {
     // A fragment that is no token is dropped too, and nothing is kept.
     captureInvitation({ pathname: '/i', hash: '#<script>', search: '' }, { replaceState }, storage);
     expect(invitationToken(storage)).toBeNull();
-    // Elsewhere nothing is touched.
     replaceState.mockClear();
     captureInvitation({ pathname: '/settings', hash: `#${TOKEN}`, search: '' }, { replaceState }, storage);
     expect(replaceState).not.toHaveBeenCalled();

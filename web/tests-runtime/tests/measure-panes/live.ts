@@ -1,28 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
-
-// Measurements against the real dashboard and terminal frame, with the
-// fake CP and fake host in the same container (measure-panes/entry.sh):
-// helpers to open many terminals, lay their slots out as a tiled
-// workspace would, and drive and read them.
 
 import { expect, type Frame, type Page } from '@playwright/test';
 import { D, HOST_API, open, originOf, type Res } from '../lib/rt.ts';
 import { sleep } from './lib.ts';
 
-/** Adds `count` terminals to alpha on the fake CP. */
 export async function addTerminals(count: number): Promise<Res[]> {
   const r = await fetch(`${D}/__rt/terminals`, { method: 'POST', body: JSON.stringify({ machine: 'm_01JDX5Q0Z8K3M4N5P6R7S8T9MA', count }) });
   if (r.status !== 200) throw new Error(`terminals: ${r.status}`);
@@ -33,11 +15,8 @@ export async function openAll(page: Page, list: Res[]): Promise<void> {
   for (const r of list) await open(page, r);
 }
 
-/** Lays the slots of `shown` out in a grid of `cols` columns, as a tiled
- * workspace places them (a slot's rectangle by its style, frames
- * never moved); every other slot, and D's two pane headers and state
- * cards, are display: none (the frames of hidden slots stay live, as
- * today's hidden tabs do). */
+/** A slot's rectangle is set by its style and frames are never moved; other slots and D's pane
+ * headers and state cards get display: none, and hidden frames stay live. */
 export async function tile(page: Page, shown: Res[], cols: number): Promise<void> {
   const rows = Math.max(1, Math.ceil(shown.length / cols));
   await page.evaluate(
@@ -84,7 +63,6 @@ export async function streamStopAll(): Promise<void> {
   await fetch(`${HOST_API}/stream?stop=all`);
 }
 
-/** Clicks the middle of a terminal's slot: the keys go to its xterm. */
 export async function focusTerm(page: Page, r: Res): Promise<void> {
   const box = await page.getByTestId(`slot-${r.id}`).boundingBox();
   if (box === null) throw new Error(`slot ${r.id} not shown`);
@@ -92,10 +70,8 @@ export async function focusTerm(page: Page, r: Res): Promise<void> {
   await sleep(200);
 }
 
-// Read through the terminal hook (../lib/term-hook.ts, which the test adds
-// to the context before the frames load): xterm's WebGL renderer keeps no
-// rows in the DOM. `dom` is now xterm's render event that first shows one
-// more x on the screen (either renderer), `next` the animation frame after.
+// xterm's WebGL renderer keeps no rows in the DOM, so this reads the buffer through the terminal
+// hook. `dom` is the render that first shows one more x, `next` the animation frame after.
 const ECHO_PROBE = `(() => {
   const T = window.__lemT;
   if (!T || !T.term) return false;
@@ -123,11 +99,8 @@ const ECHO_PROBE = `(() => {
   return true;
 })()`;
 
-/** Keystroke-to-echo in a focused terminal: the key's own timestamp
- * (event.timeStamp, when the input event was made) to xterm's render that
- * shows the echoed character (`dom`), and to the start of the next frame
- * after it, by which it has been painted (`next`). n keys, 40 to 90 ms
- * apart, Enter every 40. */
+/** From the key event's timeStamp to the render showing the echo (`dom`) and to the next
+ * frame, by which it is painted (`next`). Keys 40 to 90 ms apart, Enter every 40. */
 export async function echo(page: Page, f: Frame, n: number): Promise<{ dom: number[]; next: number[]; missed: number }> {
   if (!(await f.evaluate(ECHO_PROBE))) throw new Error('no terminal hook: hookContext before the page loads');
   let missed = 0;
@@ -151,7 +124,6 @@ export async function echo(page: Page, f: Frame, n: number): Promise<{ dom: numb
   return { ...got, missed };
 }
 
-/** Each terminal's tab status in D (TabStrip's data-status). */
 export async function statuses(page: Page, list: Res[]): Promise<Record<string, string | null>> {
   return page.evaluate((ids) => {
     const out: Record<string, string | null> = {};
@@ -160,7 +132,6 @@ export async function statuses(page: Page, list: Res[]): Promise<Record<string, 
   }, list.map((r) => r.id));
 }
 
-/** Whether a frame answers within a second. */
 export async function alive(f: Frame | undefined): Promise<boolean> {
   if (f === undefined || f.isDetached()) return false;
   return Promise.race([f.evaluate(() => 1).then(() => true, () => false), sleep(1000).then(() => false)]);

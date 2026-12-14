@@ -1,25 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
 
-// Removing a machine, the run's last phase: the owner
-// removes machine b from its page while a terminal on it is open. The
-// terminal closes within seconds, the engine stops with the re-enrol
-// message and exit status 3, which lem-engine.service does not restart, and
-// the same host enrols again only as a new machine. A second page's terminal
-// on the machine is in a signaling blip when the machine is removed (the
-// blip keeps it); it closes within seconds too, ended by its host.
+// The run's last phase: it removes machine b. Exit status 3 is the one
+// lem-engine.service does not restart.
 
 import { test, expect } from '../lib/fixtures.ts';
 import {
@@ -30,14 +13,13 @@ import {
 
 test('the owner removes a machine with a live terminal; the host stops, and enrols again as a new machine', async ({ page, browser, playwright }) => {
   // Up to 2 minutes of it may be the wait for the enroll phase's session to
-  // pass the harness's 1-minute re-authentication window (below).
+  // pass the harness's 1-minute re-authentication window.
   test.setTimeout(420_000);
   await signIn(page);
   const old = await machineId(page, 'b');
   const t = await createTerminal(page, old);
   await open(page, t);
   await typeIn(page, await resourceFrame(page, t), 'echo before-removal\r', 'before-removal');
-  // The second page, in the same sign-in: its own terminal, then a blip.
   const blip = await page.context().newPage();
   const sig = await holdSignaling(blip);
   await blip.goto(D);
@@ -49,7 +31,7 @@ test('the owner removes a machine with a live terminal; the host stops, and enro
   sig.drop();
   await typeIn(blip, f2, 'echo in-blip\r', 'in-blip');
   const engineLog = log('b-engine.log').length;
-  // The page opens in a new tab here so the terminal's tab stays open.
+  // A new tab, so the terminal's tab stays open.
   const mpage = await page.context().newPage();
   await mpage.goto(`${D}/machines/${old}`);
   const confirm = mpage.getByRole('alertdialog', { name: `Remove ${MACHINES.b}` });
@@ -62,13 +44,10 @@ test('the owner removes a machine with a live terminal; the host stops, and enro
   const start = Date.now();
   await removeIt();
   await expect(mpage).toHaveURL(`${D}/machines`);
-  // Healthy, seconds.
   await expect(tab(page, t), 'the terminal outlived the removal').not.toHaveAttribute('data-status', 'open', { timeout: 10_000 });
   console.log(`terminal closed ${Date.now() - start} ms after the removal`);
-  // The page in a blip hears nothing from the CP. The engine's exit (4010)
-  // ends its connection first, about 300 ms after the removal, so this
-  // guards the host, not the dashboard's own check of the machine list
-  // (which a vitest test guards).
+  // The page in a blip hears nothing from the CP: the engine's exit ends its
+  // connection, so this guards the host, not the dashboard's own check.
   await expect(tab(blip, t2), 'the terminal in a signaling blip outlived the removal').not.toHaveAttribute('data-status', 'open', {
     timeout: 20_000,
   });
@@ -76,8 +55,6 @@ test('the owner removes a machine with a live terminal; the host stops, and enro
   sig.release();
   expect(permits, 'a permit was asked for the removed machine').toEqual([]);
   await blip.close();
-  // The engine stopped for good: 4010, the re-enrol message, exit status 3,
-  // and the unit (lem-e2e-userd running lem-engine.service) did not restart it.
   await expect.poll(() => log('b-engine.log').slice(engineLog), { timeout: 30_000 }).toContain('exited: exit status 3 (status 3)');
   const after = log('b-engine.log').slice(engineLog);
   expect(after).toContain('this machine was removed by its owner');
@@ -86,13 +63,9 @@ test('the owner removes a machine with a live terminal; the host stops, and enro
   expect(log('b-engine.log').slice(engineLog).match(/starting \/usr\/local\/bin\/lem engine run/g) ?? [], 'the engine was restarted').toEqual([]);
   const listed = (await machines(page)).find((m) => m.machine_id === old);
   expect(listed?.status).toBe('revoked');
-  // The machine banner, dismissed, stays dismissed
-  // across a reload (the CP holds it); the machine added below brings it
-  // back.
   await mpage.goto(D);
   const dismissed = mpage.getByTestId('machine-notices');
-  // One line: "N machine changes: …, machine-b approved." (every machine
-  // enrolled in this run).
+  // One line that names every machine enrolled in this run.
   await expect(dismissed).toContainText(`${MACHINES.b} approved`);
   await dismissed.getByRole('button', { name: 'Dismiss' }).click();
   await expect(dismissed).toHaveCount(0);
@@ -100,8 +73,6 @@ test('the owner removes a machine with a live terminal; the host stops, and enro
   await expect(accountMenu(mpage)).toBeVisible();
   await expect(dismissed, 'the dismissed banner came back on a reload').toHaveCount(0);
   expect((await me(mpage)).notices ?? []).toEqual([]);
-  // The same host enrols again: its state directory moved aside, a new key,
-  // a new approval, a new machine.
   const CODE = /and type this code:\s+([BCDFGHJKLMNPQRSTVWXZ]{4}-[BCDFGHJKLMNPQRSTVWXZ]{4})/;
   const before = CODE.exec(log('b-enroll.log'))?.[1] ?? '';
   await ask('reenrol b-engine', 180_000);
@@ -109,11 +80,9 @@ test('the owner removes a machine with a live terminal; the host stops, and enro
   await expect.poll(() => CODE.exec(log('b-enroll.log'))?.[1] ?? before, { timeout: 60_000 }).not.toBe(before);
   const code = CODE.exec(log('b-enroll.log'))?.[1] ?? '';
 
-  // The approval, through the enroll phase's session: its
-  // last callback is older than the window by now (e2e/config/control.json
-  // shortens it to 1 minute; polled, with a deadline),
-  // so the CP refuses until a re-authentication round trip, which rotates
-  // the cookie and keeps the session.
+  // The enroll phase's session is past the re-authentication window by now
+  // (the harness shortens it to 1 minute), so the CP refuses until a round
+  // trip, which rotates the cookie and keeps the session.
   const staleCtx = await browser.newContext({ storageState: ENROLL_SESSION });
   const sp = await staleCtx.newPage();
   await sp.goto(D);
@@ -152,10 +121,7 @@ test('the owner removes a machine with a live terminal; the host stops, and enro
   const now = (await machines(page)).find((m) => m.alias === MACHINES.b && m.status === 'active');
   expect(now?.machine_id, 'a new machine, not the removed one').not.toBe(old);
 
-  // Another live session of the owner, this spec's
-  // own, shows the banner for the machine just added, with the network the
-  // approval came from (this lane's /24). Though the banner was
-  // dismissed above, the machine added since brings it back, alone.
+  // A machine added after the dismissal brings the banner back, alone.
   const notices = (await me(page)).notices ?? [];
   expect(notices.map((n) => n.machine_id), 'the machine added after the banner was dismissed has no notice').toEqual([now?.machine_id]);
   const notice = notices[0];
@@ -165,7 +131,6 @@ test('the owner removes a machine with a live terminal; the host stops, and enro
   const banner = page.getByTestId('machine-notices');
   await expect(banner, 'the banner does not show the machine added after it was dismissed').toContainText(`Machine ${MACHINES.b} approved`);
   await expect(banner).toContainText(`from ${notice?.network ?? '?'}`);
-  // Settings & security keeps the history, dismissed or not: both approvals of b.
   await banner.getByRole('button', { name: 'Review' }).click();
   await expect(page).toHaveURL(`${D}/settings`);
   await expect(page.getByRole('list', { name: 'Machine changes' }).getByRole('listitem').filter({ hasText: `Machine ${MACHINES.b} approved` })).toHaveCount(2);

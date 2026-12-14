@@ -1,17 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { originCore } from '@lem/runtime/lem-label.js';
@@ -72,22 +60,22 @@ describe('the /tab/ fragment', () => {
 
   it('refuses, whole, a forged fragment: bad shapes, extra or repeated members, markup, encodings', () => {
     const bad = [
-      `#i=${I}`, // b missing
-      `#b=${B}`, // i missing
-      `#w=${W}`, // w alone
-      `#i=${I}x&b=${B}`, // i too long
-      `#i=${I.slice(1)}&b=${B}`, // i too short
-      `#i=AAAAAAAAAAAAAAAAAAAAAB&b=${B}`, // i's last character is not 16 bytes'
-      `#i=${I}&b=${B.slice(0, 42)}B`, // b's last character is not 32 bytes'
-      `#i=${I}&b=${B}&c=${CODE}`, // an extra member
-      `#i=${I}&b=${B}&url=https://evil.test`, // an extra member
-      `#i=${I}&b=${B}&i=${I}`, // repeated
-      `#i=${I}&b=${B}&`, // an empty member
-      `#i=${I}&b=${B}&w`, // a member with no value
-      `#i=%41${I.slice(1)}&b=${B}`, // percent-encoded
-      `#i=<img src=x onerror=alert(1)>&b=${B}`, // markup
-      `#i=${I}&b=${B}&w=<script>`, // markup in w
-      `#I=${I}&b=${B}`, // case
+      `#i=${I}`,
+      `#b=${B}`,
+      `#w=${W}`,
+      `#i=${I}x&b=${B}`,
+      `#i=${I.slice(1)}&b=${B}`,
+      `#i=AAAAAAAAAAAAAAAAAAAAAB&b=${B}`, // right length, but its last character's padding bits are set
+      `#i=${I}&b=${B.slice(0, 42)}B`, // the same for b
+      `#i=${I}&b=${B}&c=${CODE}`,
+      `#i=${I}&b=${B}&url=https://evil.test`,
+      `#i=${I}&b=${B}&i=${I}`,
+      `#i=${I}&b=${B}&`,
+      `#i=${I}&b=${B}&w`,
+      `#i=%41${I.slice(1)}&b=${B}`,
+      `#i=<img src=x onerror=alert(1)>&b=${B}`,
+      `#i=${I}&b=${B}&w=<script>`,
+      `#I=${I}&b=${B}`,
       `#i=${I}&b=${B}&w=${W}${'&w=x'.repeat(40)}`, // too long
       `#i=${I}&&b=${B}`,
       `#i=${I};b=${B}`,
@@ -110,10 +98,8 @@ describe('the /tab/ fragment', () => {
     expect(frag).toEqual({ kind: 'open', i: I, b: B, w: null });
     expect(replaceState).toHaveBeenCalledWith(null, '', `/tab/${LABEL}`);
     expect(tabOpenFor(`/tab/${LABEL}`).frag).toEqual(frag);
-    // Nothing of it is stored.
     expect(localStorage.length).toBe(0);
     expect(sessionStorage.length).toBe(0);
-    // Another page's path gets none of it.
     expect(tabOpenFor(`/tab/${OTHER}`).frag).toEqual({ kind: 'none' });
   });
 
@@ -160,7 +146,6 @@ describe('the Workspace’s intent', () => {
     if (w === null) return;
     expect(localStorage.getItem(INTENT_PREFIX + w)).not.toBeNull();
     expect(takeIntent(localStorage, w, LABEL, 'u_1', now + 1000)).toBe(true);
-    // Replayed: gone.
     expect(takeIntent(localStorage, w, LABEL, 'u_1', now + 1000)).toBe(false);
   });
 
@@ -168,8 +153,8 @@ describe('the Workspace’s intent', () => {
     const now = 1_000_000;
     const cases: [string, string, number][] = [
       [LABEL, 'u_1', now + 60_001], // stale
-      [OTHER, 'u_1', now + 1], // another label
-      [LABEL, 'u_2', now + 1], // another user
+      [OTHER, 'u_1', now + 1],
+      [LABEL, 'u_2', now + 1],
       [LABEL, 'u_1', now - 1], // from the future
     ];
     for (const [label, user, at] of cases) {

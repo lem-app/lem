@@ -1,21 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
-
-// Lem's tab shell under the fake CP's "own-tab" and "lem-shell" hooks: how a
-// spec reaches a live bar, and what it watches there. The own-tab-shell-*
-// specs (one feature each) and screens-tab-bar.spec.ts import them.
 
 import { expect, type BrowserContext, type Page, type Request } from '@playwright/test';
 import { D, RES, U1, coreOf, type Res } from './rt.ts';
@@ -43,16 +27,12 @@ export async function tabState(): Promise<TabState> {
   return (await (await fetch(`${D}/__rt/tab/state`)).json()) as TabState;
 }
 
-/** One of the fake CP's tab routes (/__rt/tab/<path>): reset, mint, end,
- * forget, copy, me-names, presence, … */
 export async function tabRt(path: string, body: unknown = {}): Promise<Response> {
   const r = await fetch(`${D}/__rt/tab/${path}`, { method: 'POST', body: JSON.stringify(body) });
   expect(r.status).toBeLessThan(300);
   return r;
 }
 
-/** Everything the shell posts to a resource frame, as the frame receives
- * it (an init script in every a and r frame of the context). */
 export async function watchFrames(context: BrowserContext): Promise<ToFrame[]> {
   const seen: ToFrame[] = [];
   await context.exposeBinding('__rtToFrame', (_src, m: ToFrame) => {
@@ -73,22 +53,18 @@ export async function watchFrames(context: BrowserContext): Promise<ToFrame[]> {
   return seen;
 }
 
-/** Every request of the context, kept. */
 export function watchRequests(context: BrowserContext): Request[] {
   const all: Request[] = [];
   context.on('request', (r) => all.push(r));
   return all;
 }
 
-/** The dashboard's confirm page (no Workspace intent came): its armed Open. */
+/** The confirm page shown when no Workspace intent came: presses its armed Open. */
 export async function confirm(p: Page): Promise<void> {
   const card = p.getByTestId('own-tab-confirm');
   await expect(card).toBeVisible({ timeout: 30_000 });
-  // Playwright waits while Open is aria-disabled (unarmed), then presses it.
-  // The arming may still refuse that press (a focus or blur the engine
-  // delivers as Playwright activates the page restarts the wait;
-  // lib/arming.ts): the page then stays, says "Not ready yet" for a moment,
-  // and Open is pressed again once it says Open.
+  // The arming may refuse a press (a focus or blur the engine delivers as Playwright activates
+  // the page restarts its wait): the page says "Not ready yet", then Open is pressed again.
   const open = card.getByRole('button', { name: 'Open', exact: true });
   for (let i = 0; i < 3; i++) {
     await open.click({ timeout: 15_000 });
@@ -102,8 +78,6 @@ export async function confirm(p: Page): Promise<void> {
   throw new Error('the confirm page did not leave /tab/ after three armed presses');
 }
 
-/** A shell page at path on r's t host, as a bookmark or the Workspace's
- * start would load it, through the dashboard's confirm page. */
 export async function shellAt(context: BrowserContext, r: Res, path = '/__lem/tab/start', user = U1, through = true): Promise<Page> {
   const p = await context.newPage();
   await p.goto(`${await tabOf(r, user)}${path}`);
@@ -111,15 +85,13 @@ export async function shellAt(context: BrowserContext, r: Res, path = '/__lem/ta
   return p;
 }
 
-/** The bar is up and the connection open. */
 export async function live(p: Page): Promise<void> {
   await expect(p.getByTestId('tab-bar')).toBeVisible({ timeout: 30_000 });
   await expect(p.getByTestId('tab-status')).toHaveAttribute('data-status', 'open', { timeout: 30_000 });
 }
 
-/** Sharing on, and u1's terminal share as the dashboard lists it to its
- * grantee (the fake does not serve the sharing routes): the confirm page
- * waits for its own look at it. */
+/** The fake does not serve the sharing routes, so u1's share is routed here as the dashboard
+ * lists it to its grantee: the confirm page looks at it itself. */
 export async function guestOf(context: BrowserContext, of: Res = RES.termA, role = 'terminal.typist', share = 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9S1'): Promise<void> {
   await context.route(`${D}/v1/me`, async (r) => {
     const res = await r.fetch();
@@ -156,7 +128,7 @@ export async function guestOf(context: BrowserContext, of: Res = RES.termA, role
   );
 }
 
-/** An armed button's refusal ("Not ready yet", lib/arming.ts) is over. */
+/** An armed button's "Not ready yet" refusal is over. */
 export async function refusalOver(button: ReturnType<Page['locator']>): Promise<void> {
   await expect(button.locator('[data-said]')).toHaveAttribute('data-said', 'label', { timeout: 5000 });
 }
@@ -165,10 +137,6 @@ export async function refusalOver(button: ReturnType<Page['locator']>): Promise<
  * engines' rounding. */
 export const ACCOUNT_FLOOR = 63.5;
 
-/** The bar's row: its height, whether anything wraps below it or leaves
- * the screen, the page's sideways scroll; and each named part's box, and
- * whether its words are cut. The live bar's, or another (the
- * interstitial's). */
 export async function measureBar(p: Page, ids: string[] = [], which = 'tab-bar') {
   return p.evaluate(([ids, which]) => {
     const bar = document.querySelector(`[data-testid="${which}"]`) as HTMLElement;

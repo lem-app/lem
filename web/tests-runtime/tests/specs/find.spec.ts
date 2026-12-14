@@ -1,24 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
 
-// Find in the terminal (term.js, Find): Ctrl+Shift+F opens a bar in the
-// frame that searches what xterm holds, steps through the matches with a
-// count, and gives the keys back to the terminal on Escape. Nothing typed
-// in it reaches the shell, and in a view it works and sends nothing. (In
-// the harness's browsers navigator.platform is Linux, so the key is
-// Ctrl+Shift+F on each; Cmd+F is the node test's.)
+// navigator.platform is Linux in the harness's browsers, so the key is
+// Ctrl+Shift+F on each; Cmd+F is left to the node test.
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
@@ -58,9 +42,9 @@ test('find: Ctrl+Shift+F opens the bar over the terminal; matches counted, stepp
   await page.keyboard.press('Control+Shift+F');
   await expect(bar(f)).toBeVisible();
   expect(await focusIs(f)).toBe('find');
-  // The plain screen (no tmux here): xterm holds the scrollback, so no hint.
+  // No tmux here: xterm holds the scrollback itself, so no hint.
   await expect(f.locator('.lem-find-hint')).toBeHidden();
-  // line-19 and line-190 to line-199, 200 lines up the scrollback.
+  // line-19 and line-190 to line-199: 11 matches.
   await page.keyboard.type('line-19');
   await expect(count(f)).toHaveText(/^\d+ of 11$/);
   expect(await selection(f)).toBe('line-19');
@@ -71,11 +55,9 @@ test('find: Ctrl+Shift+F opens the bar over the terminal; matches counted, stepp
   await expect(count(f)).toHaveText(first ?? '');
   await f.getByRole('button', { name: 'Next match' }).click();
   await expect(count(f)).not.toHaveText(first ?? '');
-  // No match.
   await field(f).fill('nowhere-at-all');
   await expect(count(f)).toHaveText('No matches');
-  // What was typed in the bar went nowhere: not to the shell, and the key
-  // that opened it was no ^F.
+  // Nothing typed in the bar reaches the shell, and the opening key sent no ^F.
   await page.waitForTimeout(500);
   expect(JSON.stringify(await typedSince(t0)), "the find field's keys reached the shell").toBe('""');
   await page.keyboard.press('Escape');
@@ -119,7 +101,7 @@ test('find in a view: it opens, finds and selects, and sends nothing upstream', 
   expect(await typedSince(t0), 'a view typed').toBe('');
 });
 
-/** A paste of text at whatever has the frame's focus, as a menu's or Ctrl+V's would come. */
+/** Dispatches a paste where the frame's focus is, as a menu or Ctrl+V would. */
 const pasteHere = (f: Frame, text: string) =>
   f.evaluate((t) => {
     const dt = new DataTransfer();
@@ -141,14 +123,13 @@ test('the history view opened under find (a wheel at tmux\'s prompt) closes find
   await page.mouse.wheel(0, -120);
   await expect(f.locator('.lem-history')).toBeVisible();
   await expect(bar(f), "find stayed up over the history view (its field's keys would go to the view's listeners, and on to the shell)").toBeHidden();
-  // The user goes on typing the search, ends it with Enter, pastes.
   await page.keyboard.type('ory-12');
   await page.keyboard.press('Enter');
   await pasteHere(f, 'pasted-into-find');
   await page.keyboard.press('Backspace');
   await page.waitForTimeout(800);
   expect(JSON.stringify(await typedSince(t0)), 'keys meant for find reached the shell').toBe('""');
-  // Clicked, the view has the keys again (typing goes live, as before).
+  // A click gives the view the keys again, and typing goes live.
   await page.mouse.click(s.x + s.width / 2, s.y + s.height / 2);
   await page.keyboard.press('z');
   await expect.poll(() => typedSince(t0)).toBe('z');
@@ -168,7 +149,6 @@ test('a wheel under find that opens no history view (a full-screen program: the 
   if (s === null) throw new Error('no screen');
   await page.mouse.move(s.x + s.width / 2, s.y + s.height / 2);
   await page.mouse.wheel(0, -120);
-  // Asked for, and refused.
   await expect.poll(async () => (await hostLog('history')).filter((l) => l.at >= t0 && l.op === 1).length, { message: 'the wheel asked for the history' }).toBe(1);
   await page.waitForTimeout(500);
   await expect(f.locator('.lem-history')).toBeHidden();
@@ -197,7 +177,6 @@ test('the history view opened under find, then wheeled back down: find comes bac
   await page.mouse.wheel(0, -120);
   await expect(f.locator('.lem-history')).toBeVisible();
   await expect(bar(f), 'find stayed up over the history view').toBeHidden();
-  // Back down past the bottom: live again, and find with it.
   await f.evaluate(() => {
     const hv = document.querySelector('.lem-history') as HTMLElement;
     hv.scrollTop = 0;
@@ -218,7 +197,7 @@ test('find\'s field keeps its copy (the field\'s own text, not the terminal\'s s
   await page.context().addInitScript(() => {
     const w = window as unknown as { __copies: string[] };
     w.__copies = [];
-    // Each peer connection the frame makes, to close it as a dropped network would.
+    // Kept so the test can close them as a dropped network would.
     const pcs: RTCPeerConnection[] = [];
     (window as unknown as { __pcs: RTCPeerConnection[] }).__pcs = pcs;
     const P = window.RTCPeerConnection;
@@ -247,10 +226,8 @@ test('find\'s field keeps its copy (the field\'s own text, not the terminal\'s s
   await page.keyboard.press('Control+C');
   await page.waitForTimeout(300);
   expect(await f.evaluate(() => (window as unknown as { __copies: string[] }).__copies), "a copy in find's field took the terminal's selection").toEqual([]);
-  // A reconnect while find is open: the focus stays in its field.
-  // The host ends the connection (its peer connection closed, as a dropped
-  // network does) and the dashboard reconnects on its own: the keys stay in
-  // the frame, and in find's field.
+  // Closing the peer connections plays a dropped network; the dashboard
+  // reconnects on its own.
   const syns = (await hostLog('syn')).length;
   await f.evaluate(() => {
     for (const pc of (window as unknown as { __pcs: RTCPeerConnection[] }).__pcs) pc.close();

@@ -1,17 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppItem, ShareItem, TerminalItem } from '@/api/types';
@@ -65,7 +53,6 @@ const conn = (t: Tab | undefined) => {
   return t.conn;
 };
 
-/** A workspace with three tabs, opened in this order: a, b, c. */
 async function three() {
   const ws = new Workspaces(CFG, {} as never, {} as never, 'u_1', undefined, { panes: false });
   const a = await ws.open('m_1', 'alpha', term('trm_a'));
@@ -122,7 +109,6 @@ describe('Workspace layout', () => {
     ws.setFocus(1);
     ws.show(a);
     expect(ws.snapshot.panes).toEqual([c, a]);
-    // A tab shown in the other pane moves: the panes swap.
     ws.show(c);
     expect(ws.snapshot.panes).toEqual([a, c]);
     ws.setFocus(0);

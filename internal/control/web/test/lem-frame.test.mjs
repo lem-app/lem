@@ -1,24 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
-
-// node --test internal/control/web/test/lem-frame.test.mjs
-//
-// The resource frame's message gate and connection steps (lem-frame.js),
-// against a fake window and a fake RTCPeerConnection: init for another
-// resource, source, origin, ports, schema, caps, and the offer, answer and
-// handshake rules.
 
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -42,8 +23,8 @@ const sdpWith = (fp) => `v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=fi
 let certSeq = 0;
 class FakePC {
     static instances = [];
-    static answerFp = null;      // override the answer's fingerprint
-    static sldGate = null;       // a promise setLocalDescription waits for
+    static answerFp = null;
+    static sldGate = null;
     static async generateCertificate() {
         certSeq++;
         return { fp: new Uint8Array(32).fill(certSeq) };
@@ -168,10 +149,10 @@ test('unknown keys, own __proto__, wrong types and F->D types are dropped', asyn
 
 test('init for another resource leaves the frame inert for good', async () => {
     const s = setup();
-    s.send(initFor('other-machine', 'app'));   // another resource's IDs
+    s.send(initFor('other-machine', 'app'));
     await settle();
     assert.equal(s.frame.state, 'inert');
-    s.send(initFor('terminal'));               // the right one, too late
+    s.send(initFor('terminal'));
     s.send({ v: 1, t: 'prepare' });
     await settle();
     assert.equal(s.frame.state, 'inert');
@@ -316,7 +297,6 @@ test('offer applied, answer posted, relay-only honoured', async () => {
     assert.equal(pc.srd.length, 1);
     const ans = s.posted.find((p) => p.msg.t === 'answer');
     assert.equal(ans.msg.cid, CID);
-    // Local candidates: only relay ones leave.
     pc.onicecandidate({ candidate: { candidate: 'candidate:1 1 udp 1 10.0.0.1 5000 typ host' } });
     pc.onicecandidate({ candidate: { candidate: 'candidate:2 1 udp 1 192.0.2.1 6000 typ relay raddr 0.0.0.0 rport 0' } });
     const ice = s.posted.filter((p) => p.msg.t === 'ice');
@@ -324,9 +304,8 @@ test('offer applied, answer posted, relay-only honoured', async () => {
     assert.match(ice[0].msg.candidate, /typ relay/);
 });
 
-// Relay only, the frame gathers over UDP first and
-// over TCP and TLS only when UDP gives no relay candidate, so a relay-only
-// tab holds one relay allocation, not one per TURN URL (Chromium: three).
+// Relay only gathers over TCP/TLS only when UDP gives no relay candidate, so a tab holds one
+// allocation, not one per TURN URL.
 const PRODUCTION_ICE = [
     { urls: ['stun:turn.lem.test:3478'] },
     { urls: ['turn:turn.lem.test:3478?transport=udp', 'turns:turn.lem.test:443?transport=tcp'], username: '1:h', credential: 'c' },
@@ -385,7 +364,7 @@ test('relay only, UDP blocked: after the wait a new PC gathers over TCP/TLS, and
     assert.equal(tls.srd.length, 1);
     assert.equal(tls.added.length, 1, 'the host candidate taken before is given to the new PC');
     assert.equal(s.posted.filter((p) => p.msg.t === 'answer').length, 1);
-    udp.onicecandidate({ candidate: { candidate: RELAY } });   // the old PC, late: dropped
+    udp.onicecandidate({ candidate: { candidate: RELAY } });
     tls.onicecandidate({ candidate: { candidate: RELAY.replace('6000', '6001') } });
     const ice = s.posted.filter((p) => p.msg.t === 'ice');
     assert.equal(ice.length, 1);
@@ -499,9 +478,6 @@ test('session.hello, connect, ready: then open with the path', async () => {
     assert.equal(s.frame.swsp.version, 4);
 });
 
-// The offer of a connection whose permit only views says
-// mode "view"; the terminal's session carries it, and term.js opens a view
-// stream for that connection.
 async function sessionFor(over) {
     const s = await ready();
     s.send(offer(over));
@@ -567,8 +543,7 @@ test('pagehide closes the connection; a bfcache hide (persisted) does not', asyn
     assert.ok(s.posted.some((p) => p.msg.t === 'state' && p.msg.cid === CID && p.msg.s === 'closed'));
 });
 
-// The tab shell, t<own core>, as a second admitted parent
-// where own tabs are on; exact targetOrigins both ways.
+// With own tabs on, the tab shell t<own core> is a second admitted parent.
 const TAB_CONFIG = { ...CONFIG, ownTab: 'on' };
 const tabOf = (id) => `https://t${byId(id).host.slice(1)}`;
 
@@ -600,7 +575,6 @@ test('an init from t<own core> is taken; then everything goes to, and comes only
     await settle();
     assert.equal(s.frame.state, 'ready');
     assert.equal(s.frame.viaTab, true);
-    // D, its sibling admitted origin, is not heard any more.
     s.send({ v: 1, t: 'prepare' });
     await settle();
     assert.ok(!s.types().includes('fp'), 'a prepare from D after a tab init');
@@ -645,7 +619,6 @@ test('a parent on another core, another label kind, another site or a lookalike 
 test('the tab origin is computed from the frame\'s own host, at its own port, on https only', () => {
     const at = (loc) => setup({ config: { ...TAB_CONFIG, port: loc.port ?? '' }, loc }).posted.map((p) => p.origin);
     assert.deepEqual(at({ port: '8443' }), [CP, `${tabOf('terminal')}:8443`]);
-    // Not a label host, or not https: D alone.
     assert.deepEqual(at({ hostname: `t${byId('terminal').host.slice(1)}` }), [CP]);
     assert.deepEqual(at({ hostname: 'evil.test' }), [CP]);
     assert.deepEqual(at({ protocol: 'http:' }), [CP]);
@@ -661,8 +634,6 @@ test('init.path is taken only from the tab shell, never from D', async () => {
     assert.equal(fromTab.frame.state, 'ready');
     assert.equal(fromTab.frame.init.path, '/media/1?t=30');
     for (const config of [CONFIG, TAB_CONFIG]) {
-        // Refused at the gate, as the schema refused it before own tabs:
-        // the frame waits on, and D's next init (without one) is taken.
         const fromD = setup({ kind: 'app', host: byId('base-app').host, config });
         fromD.send(appInit('/media/1'));
         fromD.send({ v: 1, t: 'prepare' });
@@ -674,7 +645,6 @@ test('init.path is taken only from the tab shell, never from D', async () => {
         assert.equal(fromD.frame.state, 'ready');
         assert.equal(fromD.frame.init.path, undefined);
     }
-    // Without a path, D's init is as ever.
     const plain = setup({ kind: 'app', host: byId('base-app').host, config: TAB_CONFIG });
     plain.send(appInit());
     await settle();
@@ -693,7 +663,6 @@ test('a reserved, dotted, fragment or foreign init.path leaves the frame waiting
         assert.equal(s.frame.state, 'waiting', JSON.stringify(path));
         assert.ok(!s.types().includes('fp'), JSON.stringify(path));
     }
-    // A terminal never takes a path, from anyone.
     const t = setup({ config: TAB_CONFIG });
     t.send({ ...initFor('terminal'), path: '/x' }, { origin: tabOf('terminal') });
     await settle();
@@ -711,8 +680,6 @@ test('selectedPath: relay when either end is relay', async () => {
     assert.equal(await selectedPath({ getStats: async () => new Map() }), null);
 });
 
-// ---- ICE restart ----------------------------------------------------
-
 const FP_H = new Uint8Array(32).fill(0xaa);
 const FRESH = [{ urls: ['turn:192.0.2.9:3478'], username: 'u2', credential: 'c2' }];
 const restartMsg = (over = {}) => ({ v: 1, t: 'restart', cid: CID, sdp: sdpWith(FP_H), ice_servers: FRESH, ...over });
@@ -721,7 +688,6 @@ const FLAG_FIN = 4;
 const controls = (sent) => sent.filter((f) => f.streamId === 0).map((f) => JSON.parse(new TextDecoder().decode(f.payload)));
 const pongs = (sent) => controls(sent).filter((m) => m.type === 'session.pong');
 
-// An open session: offer, data channel, hello, connect, ready.
 async function openSession(over = {}) {
     const s = await ready();
     s.send(offer(over));
@@ -749,15 +715,14 @@ test('restart: the same connection, certificate and policy, the fresh servers, a
     assert.equal(pc.cfg.certificates[0], s.frame.cert);
     assert.equal(answers().length, 2);
     assert.equal(s.sessions.length, 1, 'the session goes on: no new one');
-    // Local candidates of the round: only relay ones, counted again.
+    // iceOut counts from the round's start.
     pc.onicecandidate({ candidate: { candidate: 'candidate:1 1 udp 1 10.0.0.1 5000 typ host' } });
     pc.onicecandidate({ candidate: { candidate: 'candidate:2 1 udp 1 192.0.2.9 6000 typ relay raddr 0.0.0.0 rport 0' } });
     assert.equal(s.frame.iceOut, 1, 'only relay candidates leave the frame');
-    // The round trip: one pong, n as received; a second ping gets none.
+    // One pong per round: a second ping gets none.
     dc.onmessage({ data: frameBuf(0, FLAG_SYN | FLAG_FIN, { type: 'session.ping', n: N }) });
     dc.onmessage({ data: frameBuf(0, FLAG_SYN | FLAG_FIN, { type: 'session.ping', n: N }) });
     assert.deepEqual(pongs(sent), [{ type: 'session.pong', n: N }]);
-    // A later restart is taken again.
     s.send(restartMsg());
     await settle();
     assert.equal(pc.srd.length, 3);
@@ -790,14 +755,12 @@ test('a restart for another cid, before the session is open, or during a round i
     await settle();
     assert.equal(a.pc.srd.length, 1);
     assert.equal(a.pc.closed, false);
-    // Before hello/ready: no session yet.
     const b = await ready();
     b.send(offer());
     await settle();
     b.send(restartMsg());
     await settle();
     assert.equal(FakePC.instances[1].srd.length, 1);
-    // A second restart while the first awaits its ping: one round at a time.
     const c = await openSession();
     c.s.send(restartMsg());
     await settle();
@@ -842,7 +805,6 @@ test('state: disconnected once when ICE goes, open with the path when it is back
     pc.oniceconnectionstatechange();
     await settle();
     assert.deepEqual(s.posted.at(-1).msg, { v: 1, t: 'state', cid: CID, s: 'open', path: 'direct' });
-    // Connected with nothing new: nothing posted.
     pc.oniceconnectionstatechange();
     await settle();
     assert.deepEqual(states(), ['open', 'disconnected', 'open']);
@@ -877,9 +839,6 @@ test('relay only: a host candidate the host sends is not applied, in any round',
     assert.deepEqual(pc.added.map((c) => / typ (\w+)/.exec(c.candidate)[1]), ['relay', 'relay']);
 });
 
-// ---- ICE restart, relay only in tiers -----------
-
-/** A relay-only session opened on the UDP tier, with production's servers. */
 async function relaySession(readyOpts) {
     const s = await ready(readyOpts);
     s.send(offer({ transport: 'relay', ice_servers: PRODUCTION_ICE }));

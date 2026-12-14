@@ -1,21 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
-
-// The focus guard (runtime/focus-guard.ts) in the workspace: who has the
-// keys, the covers over the frames that do not, and the strikes. A file of
-// its own beside workspace.test.tsx, so the two run at once.
 
 import { act, cleanup, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -54,13 +38,12 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
-  /** Frames' inits held back while set (a frame up seconds after its open). */
+  // While set, frames' inits are held back: a frame up seconds after its open.
   let held: (() => void)[] | null = null;
-  // The frame's answer to D's focus (term.js, app-frame.js onFocus): it
-  // takes the keys itself, in a task of its own.
+  // Like the real frames, a frame answers D's focus by taking the keys itself
+  // in a task of its own.
   beforeEach(() => {
-    // The guard polls and times its windows on performance.now(): on a fake
-    // clock of both, its waits cost no real time and land exactly.
+    // The guard times its windows on performance.now(), so that is faked too.
     fakeClock(['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'performance', 'Date']);
     held = null;
     const post = FrameHost.prototype.post;
@@ -92,14 +75,13 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
     up(target);
   };
 
-  /** shell in the left pane, web in the right, build in a tab not shown;
-   * the keys in shell by a press on its pane. panes: false, version 1. */
+  // shell left, web right, build not shown; shell has the keys.
   async function typing(panes = true) {
     const toasts = new ToastStore();
     const ws = new Workspaces(CFG as unknown as DashboardConfig, {} as never, {} as never, 'u_1', undefined, {
       panes,
     });
-    // Version 2 keeps only panes on a machine ID of the minted form.
+    // The panes layout keeps only panes on a machine ID of the minted form.
     const m = panes ? MINTED : ALPHA;
     renderSignedIn(<WorkspaceView visible />, {
       api: {
@@ -113,8 +95,7 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
     const build = await open(ws, BUILD, m);
     act(() => ws.show(shell.id));
     if (panes) {
-      // Version 2: build opened in a workspace of its own (no empty pane
-      // where shell is); an empty pane beside shell takes web.
+      // build went to a workspace of its own; the empty pane beside shell takes web.
       act(() => {
         ws.splitPane(shell.id, 'right');
       });
@@ -137,7 +118,6 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
     expect(document.activeElement).toBe(el(shell));
     expect(slotOf(shell).getAttribute('data-keys'), 'the ring is not where the keys are').toBe('true');
     expect(screen.queryByTestId(`cover-${shell.ref.id}`), 'the frame with the keys is covered').toBeNull();
-    // Every other frame is under a cover, and takes no pointer.
     expect(cover(web)).toBeTruthy();
     expect(classes(el(web).parentElement as Element), 'a covered frame takes the pointer').toContain(
       'pointer-events-none',
@@ -154,8 +134,8 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
   it('a covered frame is out of the accessibility tree until given the keys; its Type in is the way in', async () => {
     const { shell, web } = await typing();
     const hidden = (t: Tab) => (el(t).parentElement as Element).getAttribute('aria-hidden');
-    // A screen reader's activation inside a covered frame would be the frame
-    // taking the keys: a strike, the third closing the app.
+    // A screen reader activating inside a covered frame would count as the
+    // frame taking the keys: a strike.
     expect(hidden(web), 'a covered frame is in the accessibility tree').toBe('true');
     expect(hidden(shell), 'the frame with the keys is out of the accessibility tree').toBeNull();
     act(() =>
@@ -192,7 +172,7 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
     await wait(POLL_MS * 3);
   });
 
-  /** A touch's pointer event at (x, y) on `target` (jsdom has no PointerEvent). */
+  // jsdom has no PointerEvent.
   const touch = (target: Element, type: string, x: number, y: number, { id = 7, primary = true } = {}) =>
     act(() => {
       const e = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX: x, clientY: y });
@@ -201,7 +181,7 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
       Object.defineProperty(e, 'isPrimary', { value: primary });
       target.dispatchEvent(e);
     });
-  /** The two covers side by side: web's 0-100, shell's 100-200 (jsdom lays nothing out). */
+  // jsdom lays nothing out: web's cover at 0-100, shell's at 100-200.
   const placeCovers = (web: Tab, shell: Tab) => {
     const at = (left: number) => ({
       left,
@@ -237,7 +217,6 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
 
   it('a touch gives only the pane it began and ended on, as a tap: not across, off, by a second finger, cancelled or dragged', async () => {
     const { shell, web } = await typing();
-    // The keys home: both panes covered.
     act(() => region().focus());
     await wait(POLL_MS * 3);
     placeCovers(web, shell);
@@ -245,8 +224,6 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
       await wait(POLL_MS * 3);
       expect(document.activeElement, `${what} gave a pane the keys`).toBe(region());
     };
-    // Begun on web's cover, lifted on shell's (a real touch's lift goes to
-    // the element it began on; its point is over shell).
     touch(cover(web), 'pointerdown', 50, 50);
     touch(cover(shell), 'pointerup', 150, 50);
     await none('a touch begun on one cover and lifted on another');
@@ -265,7 +242,6 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
     await none('a drag across the cover');
     touch(cover(web), 'pointerup', 50, 50, { id: 9 });
     await none('a lift alone');
-    // And a tap still gives.
     touch(cover(web), 'pointerdown', 50, 50);
     touch(cover(web), 'pointerup', 50, 50);
     await wait(POLL_MS * 3);
@@ -286,18 +262,15 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
     await wait(POLL_MS * 3);
     expect(document.activeElement, 'the keys stayed in the app').toBe(region());
     expect(toasts.getSnapshot()[0]?.sticky, 'the note goes before the user has read it').toBe(true);
-    // The ring is where the keys are: on no pane; every pane covered.
     expect(slotOf(shell).getAttribute('data-keys')).toBeNull();
     expect(cover(shell)).toBeTruthy();
     const note = screen.getByTestId('toast');
     expect(note.textContent).toContain(
       'The keyboard went to your app "web" on "alpha" without a click from you. Lem took it back. Click "shell" to type there again.',
     );
-    // One note per pane while it is up.
     act(() => el(web).focus());
     await wait(POLL_MS * 3);
     expect(screen.getAllByTestId('toast')).toHaveLength(1);
-    // Its Close tab closes that pane's tab, and no other.
     fireEvent.click(within(note).getByRole('button', { name: 'Close tab' }));
     expect(screen.queryByTestId(`tab-${web.ref.id}`)).toBeNull();
     expect(screen.getByTestId(`tab-${shell.ref.id}`)).toBeTruthy();
@@ -305,7 +278,7 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
 
   it('a pane not shown that takes the keys loses them at once', async () => {
     const { build } = await typing();
-    // Past a late landing's time from its hide (LAND_MS).
+    // Past the window in which a late landing from its hide is forgiven.
     await wait(LAND_MS);
     act(() => el(build).focus());
     await wait(POLL_MS * 3);
@@ -367,7 +340,6 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
     held = [];
     const next = await open(ws, NEXT);
     await wait(POLL_MS * 3);
-    // The user opens search, or a rename, and types while the frame comes up.
     const field = document.createElement('input');
     document.body.append(field);
     act(() => field.focus());
@@ -398,14 +370,12 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
   it('an app pane reloaded by its "Still loading" Reload: the Reload is outside its cover and neither gives nor strikes; a press on the cover then gives the new frame the keys, and it keeps them', async () => {
     const { web, toasts } = await typing();
     const before = el(web);
-    // The app has shown nothing: the hint, with its Reload, over the pane.
     act(() => fake(web).set({ content: 'failed' }));
     const hint = screen.getByTestId('still-loading');
     const reload = within(hint).getByRole('button', { name: 'Reload' });
     expect(cover(web).contains(reload), 'Reload under the cover').toBe(false);
     expect(slotOf(web).contains(reload), 'Reload in the covered slot').toBe(false);
     expect(reload.closest('.pointer-events-auto'), 'Reload takes no press').not.toBeNull();
-    // Past its arming (StillLoading ARM_MS).
     await wait(STILL_ARM_MS + 50);
     press(reload);
     act(() => reload.focus());
@@ -416,7 +386,6 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
     expect(document.activeElement, 'the Reload gave the keys').toBe(reload);
     expect(toasts.getSnapshot(), 'the Reload was struck').toEqual([]);
     expect(cover(web)).toBeTruthy();
-    // The app is up: the user presses its pane.
     act(() => fake(web).set({ content: 'loaded' }));
     press(cover(web));
     await wait(POLL_MS * 6);
@@ -469,8 +438,8 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
     await wait(POLL_MS * 3);
     expect(document.activeElement, 'typing does not go on in the pane after the dialog').toBe(el(shell));
     expect(screen.queryByTestId(`cover-${shell.ref.id}`)).toBeNull();
-    // From the keyboard: nothing given back, even after a press that found
-    // the keys in the pane (so the detail alone decides).
+    // From the keyboard (detail 0), even after a pointerdown that found the
+    // keys in the pane: the detail alone decides.
     act(() => {
       fireEvent.pointerDown(chip());
       chip().focus();
@@ -480,7 +449,6 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
     act(() => closeDialog());
     await wait(POLL_MS * 3);
     expect(document.activeElement).not.toBe(el(shell));
-    // The user in a field as it closes: the keys stay there.
     press(cover(shell));
     await wait(POLL_MS * 3);
     expect(document.activeElement).toBe(el(shell));
@@ -504,8 +472,7 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
   it('the Connection dialog gives the keys back only to a frame that had them by the dashboard’s give: one merely holding them at the press gets nothing', async () => {
     const { web } = await typing();
     const chip = screen.getByRole('button', { name: 'Connection: web' });
-    // The app takes the keys itself, and the press on its status lands
-    // before the guard's next read.
+    // All in one act, so the press lands before the guard's next read.
     act(() => {
       el(web).focus();
       fireEvent.pointerDown(chip);
@@ -534,13 +501,12 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
       fireEvent.click(chip, { detail: 1 });
     });
     await wait(POLL_MS * 3);
-    // The app grabs the keys while the dialog is open, past its own give's
-    // late answer (GIVE_MS): struck.
+    // Past GIVE_MS, so the grab cannot pass for a late answer to its own give.
     await wait(GIVE_MS);
     act(() => el(web).focus());
     await wait(POLL_MS * 3);
     expect(screen.getAllByTestId('toast')).toHaveLength(1);
-    // Past its hide (HIDE_MS).
+    // Past the guard's HIDE_MS.
     await wait(350);
     act(() => {
       const d = screen.getByRole('dialog', { name: 'Connection' });
@@ -562,15 +528,12 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
   });
 
   describe('The tiling', () => {
-    /** typing, and past any swallow of its own (a give's
-     * late answer taken back as typing sets up): what follows is the test's. */
+    // Past any swallow left over from setup, so what follows is the test's.
     const panesOn = async () => {
       const r = await typing(true);
       await wait(SWALLOW_MS);
       return r;
     };
-    /** The model now: shell and web side by side in the current workspace,
-     * build alone in another (wid(9)). */
     const twoWorkspaces = (ws: Workspaces, shell: Tab, web: Tab, build: Tab): Layout => {
       const l = ws.toLayout();
       return {
@@ -584,7 +547,6 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
         ],
       };
     };
-    /** Enter on the Type in of a pane: was it held back? */
     const enterOn = (name: string): KeyboardEvent => {
       const b = screen.getByRole('button', { name });
       act(() => b.focus());
@@ -620,7 +582,6 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
       const frames = ws.snapshot.tabs.map((t) => t.host?.el);
       const gone = watchFrames();
       const l = ws.toLayout();
-      // Another device put shell in a workspace of its own; web alone here.
       act(() =>
         ws.adoptLayout({
           ...l,
@@ -634,13 +595,12 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
       expect(document.activeElement, 'the hidden terminal kept the keys').toBe(region());
       expect(line().textContent).toBe('Keys: Workspace. "shell" on "alpha" is no longer shown.');
       expect(toasts.getSnapshot(), 'no strike: nothing the frame did').toEqual([]);
-      // Tab, Enter: the Enter typed for the terminal reaches no button.
+      // An Enter typed for the terminal must reach no button.
       expect(enterOn('Type in web on alpha').defaultPrevented, 'Enter pressed a D button').toBe(true);
       await wait(POLL_MS * 3);
       expect(document.activeElement).not.toBe(el(web));
       await wait(HUSH_MS);
       expect(enterOn('Type in web on alpha').defaultPrevented, 'past HUSH_MS').toBe(false);
-      // No frame moved or reloaded.
       expect(gone(), 'a frame left the DOM').toEqual([]);
       expect(ws.snapshot.tabs.map((t) => t.host?.el)).toEqual(frames);
       expect(ws.currentWorkspace, 'another device switched the workspace').toBe(l.workspaces[0]?.id);
@@ -703,7 +663,6 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
       if (screen.queryByTestId(`cover-${g.ref.id}`) !== null) press(cover(g));
       await wait(POLL_MS * 3);
       expect(document.activeElement).toBe(el(g));
-      // The owner stops sharing: the frame's stream ends.
       act(() => fake(g).set({ viewEnd: 'ended' }));
       await wait(POLL_MS * 3);
       expect(document.activeElement, 'the ended view kept the keys').toBe(region());
@@ -721,7 +680,6 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
           ?.getAttribute('data-tone');
       expect(tone(shell)).toBe('active');
       expect(tone(web)).toBe('dim');
-      // Build alone in its workspace, given the keys: nothing to tell apart.
       act(() => ws.adoptLayout(twoWorkspaces(ws, shell, web, build)));
       act(() => {
         ws.switchTo(wid(9));

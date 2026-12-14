@@ -125,3 +125,39 @@ jobs:
 
       - name: Release pipeline tests (scripts/release-test.sh)
         run: ./scripts/release-test.sh
+
+  # The suite's one result, under a name no re-shard changes: green when
+  # every job passed, or when reuse.yml proved the suite on main's first
+  # attempt and every job was skipped for it, as lem-green counts a reuse.
+  verdict:
+    name: installer verdict
+    if: always()
+    needs: [reuse, installer, release]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      # A replaced queue group's ref is deleted: its run stops here. Only
+      # "no such ref" (2) stops it; a failed lookup goes on, a live run too.
+      - name: This queue group is still live
+        if: github.event_name == 'merge_group'
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: |
+          rc=0; GIT_TERMINAL_PROMPT=0 git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_REF" >/dev/null || rc=$?; [ "$rc" != 2 ] || { echo "::error::$GITHUB_REF is gone: this queue group was replaced"; exit 1; }
+      - name: Every job passed, or all were skipped for a proven reuse
+        shell: bash
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          reuse="$(jq -r '.reuse.result // "none"' <<<"$NEEDS")"
+          rest="$(jq -r '[del(.reuse)[].result] | unique | join(" ")' <<<"$NEEDS")"
+          proven="$(jq -r '.reuse.outputs.proven // "none"' <<<"$NEEDS")"
+          echo "reuse: $reuse (proven: $proven), attempt $ATTEMPT; the other jobs: ${rest:-none}"
+          case "$reuse:$rest" in
+            none:success | success:success | skipped:success) exit 0 ;;
+            success:skipped) [ "$proven" != true ] || [ "$ATTEMPT" != 1 ] || exit 0 ;;
+          esac
+          echo "::error::not every job of this workflow passed"
+          exit 1

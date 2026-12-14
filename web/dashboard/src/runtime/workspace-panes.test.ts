@@ -1,23 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
-
-// Workspaces: a share's pane kept in
-// the document and connected only through Shared with me, the current
-// workspace switched by the user and kept against another device's document,
-// the hold, the tree drawn and the
-// changes of no act of the user's.
 
 import { describe, expect, it, vi } from 'vitest';
 import type { ShareItem } from '@/api/types';
@@ -42,11 +24,10 @@ vi.mock('@lem/runtime/lem-label.js', () => ({
 
 const CFG = { cpOrigin: 'https://app.lem.test', originSuffix: 'u.lem.test', originPort: '', build: 'b' };
 
-/** Version 2, not shown: nothing connects (wake). */
+/** Not shown, so nothing connects. */
 const workspaces = () =>
   new Workspaces(CFG as unknown as DashboardConfig, {} as never, {} as never, 'u_1', null, { panes: true });
 
-/** The app app(2) on machine(1), shared with this user as shareId(1). */
 const share = (over: Partial<ShareItem> = {}): ShareItem => ({
   id: shareId(1),
   machine_id: machine(1),
@@ -66,7 +47,6 @@ const share = (over: Partial<ShareItem> = {}): ShareItem => ({
 });
 const listed = (...s: ShareItem[]): Loaded<ShareItem[]> => ({ state: 'ok', value: s });
 
-/** A terminal of this user's beside an app shared with them, as another device stored it. */
 const withShare = (sid = shareId(1)): Layout => ({
   workspaces: [{ id: wid(0), root: row(L(1), L(2)) }],
   panes: [tpane(1), apane(2, 2, 1, { share_id: sid })],
@@ -81,8 +61,7 @@ describe('a share’s pane in the document', () => {
     const t = tabOf(ws, pid(2));
     expect(t?.guest?.shareId).toBe(shareId(1));
     expect(t?.idle, 'connectable before the list was read').toBe('unchecked');
-    // The list says the share is for another resource: a forged or stale
-    // share_id opens nothing.
+    // A forged or stale share_id opens nothing.
     ws.reconcileShares(listed(share({ resource: app(3) })));
     expect(tabOf(ws, pid(2))?.idle, 'a share of another app opened this one').toBe('ended');
     ws.reconcileShares(listed(share({ machine_id: machine(2) })));
@@ -93,7 +72,6 @@ describe('a share’s pane in the document', () => {
     expect(tabOf(ws, pid(2))?.idle, 'a terminal share opened an app').toBe('ended');
     ws.reconcileShares(listed());
     expect(tabOf(ws, pid(2))?.idle, 'a share not listed opened it').toBe('ended');
-    // The very share, active: ready, named by it.
     ws.reconcileShares(listed(share()));
     const ok = tabOf(ws, pid(2));
     expect(ok).toMatchObject({ idle: 'ready', label: 'grafana', machineAlias: "Owner's nas" });
@@ -103,7 +81,6 @@ describe('a share’s pane in the document', () => {
       ownerName: 'Owner',
       ownerId: 'u_2',
     });
-    // Its share over: the pane stays, ended, until the user closes it.
     ws.reconcileShares(listed(share({ state: 'revoked' })));
     expect(tabOf(ws, pid(2))?.idle).toBe('ended');
     expect(ws.snapshot.tabs.map((x) => x.id)).toEqual([pid(1), pid(2)]);
@@ -197,7 +174,7 @@ describe('openShared: one pane per shared resource', () => {
     });
   const names = { label: 'build', machine: "Owner's nas", owner: 'Owner' };
   const appNames = { label: 'grafana', machine: "Owner's nas", owner: 'Owner' };
-  /** The connection's state, as a revoke sets it. */
+  /** Sets the connection's state as a revoke does. */
   const revoke = (ws: Workspaces, id: string) => {
     const c = tabOf(ws, id)?.conn as unknown as { snapshot: Record<string, unknown> };
     c.snapshot = { ...c.snapshot, revoked: true };
@@ -352,7 +329,6 @@ describe('changes of no act of the user’s', () => {
     ws.reconcileShares(listed(share()));
     const m2 = ws.autoMark;
     expect(m2).toBeGreaterThan(m1);
-    // The same list again changes nothing, and counts nothing.
     ws.reconcileShares(listed(share()));
     expect(ws.autoMark).toBe(m2);
     ws.setLayout('stack');

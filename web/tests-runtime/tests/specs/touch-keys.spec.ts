@@ -1,38 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
 
-// A tap on a pane reached workspace first (the page loaded with its panes
-// there, every one under its cover), on a phone and a tablet with touch.
-//
-// A touch's pointerdown is no user activation (HTML: for touch and pen only
-// the pointerup is), and iOS's Safari moves no keys into a cross-origin
-// frame without one: a cover that gave at the press left every such pane
-// covered there, with no ring and no keyboard, while a pane opened by
-// Resume (a click) had them. Neither harness browser holds the frame's focus
-// to that rule, so the order is what is asserted: the give comes at the
-// lift, never at the press. Then the grant holds, the cover is gone, and the
-// next tap is the frame's own (the one that raises iOS's keyboard). The
-// touches are trusted where the harness can make them: whole taps by
-// page.touchscreen on both engines, a touch's press, moves and lift apart by
-// CDP on Chromium. On WebKit those apart are pointer events from script
-// (touch()): they show the order, never an activation.
-//
-// An app's connection frame passes the keys on to the app's page within the
-// give's own act (its window's focus), as a terminal's grid takes them: the
-// `focus` message is handled after the act, and an app pane given the keys
-// from it alone had no ring on iOS, from its header too.
+// For touch only the pointerup is a user activation, and iOS Safari moves no keys into a
+// cross-origin frame without one, so the cover must give at the lift. Neither harness browser
+// enforces that rule, so the order is what is asserted.
+// An app's connection frame must pass the keys on within the give's own act: the `focus`
+// message is handled after it, too late for iOS.
 
 import type { CDPSession, Frame, Locator, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
@@ -43,7 +16,7 @@ const DEVICES = [
   ['tablet', { width: 820, height: 1106 }],
 ] as const;
 
-/** Where frame f's document has its keys: 'xterm', 'body' or a tag name, and whether it has them. */
+/** 'xterm', 'body' or a tag name, then whether the document has the focus. */
 const keysIn = (f: Frame) =>
   f.evaluate(() => {
     const a = document.activeElement;
@@ -53,13 +26,8 @@ const keysIn = (f: Frame) =>
 
 const sessions = new WeakMap<Page, CDPSession>();
 
-/**
- * One phase of a touch at (x, y) in the page. On Chromium it is the
- * browser's own (CDP's touch input: trusted, as a finger's). WebKit's
- * Playwright has only whole taps (page.touchscreen.tap), so there the phases
- * are pointer events from script (untrusted), at the element under the
- * touch's start, as a touch's implicit capture sends them.
- */
+/** Trusted CDP touch input on Chromium. WebKit's Playwright has only whole taps, so there the
+ * phases are untrusted script pointer events: they show the order, never an activation. */
 async function touch(page: Page, browserName: string, phase: 'start' | 'move' | 'end', x: number, y: number): Promise<void> {
   if (browserName === 'chromium') {
     // One session for the whole touch: its phases belong together.
@@ -84,23 +52,19 @@ async function touch(page: Page, browserName: string, phase: 'start' | 'move' | 
   }, { phase, x, y });
 }
 
-/** The centre of what l shows. */
 async function centre(l: Locator): Promise<{ x: number; y: number }> {
   const b = await l.boundingBox();
   if (b === null) throw new Error('no box');
   return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
 }
 
-/** The frame's own log of the presses that reached it. */
 const PRESSES = () => {
   const w = window as unknown as { __presses: number };
   w.__presses = 0;
   addEventListener('pointerdown', () => (w.__presses += 1), true);
 };
-/** In every frame: whether, as this window took the keys, its parent had
- * handled the dashboard's `focus` message already. An app's connection
- * frame passes the keys on to the app's page; on iOS only within the give's
- * own act (before that message, which comes after it) does that move them. */
+/** Records whether this window took the keys before its parent handled the `focus` message,
+ * that is, within the give's own act. */
 const IN_GIVE = () => {
   const w = window as unknown as { __focusMsg: boolean; __parentInGive: string };
   w.__focusMsg = false;
@@ -159,7 +123,6 @@ for (const [device, viewport] of DEVICES) {
         expect(await top.evaluate(() => document.hasFocus()), 'the keys given at a touch\'s press, before any user activation').toBe(false);
         expect(await page.evaluate(() => document.activeElement?.tagName)).not.toBe('IFRAME');
         await expect(slot).not.toHaveAttribute('data-keys', 'true');
-        // The lift on the cover gives them.
         await touch(page, browserName, 'end', c.x, c.y);
         await expect(slot).toHaveAttribute('data-keys', 'true');
         await expect(cover).toHaveCount(0);
@@ -176,12 +139,10 @@ for (const [device, viewport] of DEVICES) {
         await expect(cover).toHaveCount(0);
         if (kind === 'app') {
           await expect.poll(() => f.evaluate(() => document.hasFocus())).toBe(true);
-          // WebKit's order (one process, as on iOS); Chromium's frames are
-          // other processes, where the message can be handled first.
+          // Only WebKit has iOS's single-process order; Chromium's frames can handle the message first.
           if (browserName === 'webkit') expect(await parentInGive(f), "the app's page took the keys after the give's act").toBe('true');
         }
-        // Still held 2 s on, the keyboard's room taken meanwhile (the visual
-        // viewport shrinking as iOS's keyboard comes up, emulated by the page's).
+        // The viewport shrinks as iOS's keyboard comes up; the grant must survive it.
         await page.setViewportSize({ width: viewport.width, height: Math.round(viewport.height * 0.55) });
         await page.waitForTimeout(2000);
         await expect(slot).toHaveAttribute('data-keys', 'true');
@@ -207,7 +168,6 @@ for (const [device, viewport] of DEVICES) {
       await page.reload();
       await expect(workspace(page)).toBeVisible();
       const f = await contentFrame(page, RES.a1);
-      // The app's own field (what an app's page has: a search box, a form).
       await f.evaluate(() => {
         const i = document.createElement('input');
         i.id = 'field';
@@ -226,7 +186,6 @@ for (const [device, viewport] of DEVICES) {
       });
       const cover = page.getByTestId(`cover-${RES.a1.id}`);
       const slot = page.getByTestId(`slot-${RES.a1.id}`);
-      // The app's pane, alone in the workspace.
       const head = workspace(page).getByTestId('pane-head');
       await expect(head).toHaveCount(1);
       await expect(cover).toHaveCount(1);
@@ -237,12 +196,8 @@ for (const [device, viewport] of DEVICES) {
       await page.touchscreen.tap(hb.x + hb.width * 0.6, hb.y + Math.min(hb.height, 32) / 2);
       await expect(slot).toHaveAttribute('data-keys', 'true');
       await expect(cover).toHaveCount(0);
-      // The app's page took the keys within the give's own act, as a
-      // terminal's grid does: not from the `focus` message, after it.
       await expect.poll(() => f.evaluate(() => document.hasFocus())).toBe(true);
       if (browserName === 'webkit') expect(await parentInGive(f), "the app's page took the keys after the give's act").toBe('true');
-      // The app's own field took them, and the dashboard's later `focus`
-      // message left them there.
       await page.waitForTimeout(1000);
       await expect(slot).toHaveAttribute('data-keys', 'true');
       expect(await f.evaluate(() => document.activeElement?.id), "the late focus message took the keys off the app's field").toBe('field');
@@ -252,8 +207,7 @@ for (const [device, viewport] of DEVICES) {
         w.__focusedBy = '';
         (document.activeElement as HTMLElement | null)?.blur();
       });
-      // The user's next tap is on the app's field: it lands in the app, which
-      // focuses it in its own gesture (where iOS raises the keyboard).
+      // The app focuses its field in its own gesture, where iOS raises the keyboard.
       const field = await f.locator('#field').boundingBox();
       if (field === null) throw new Error('no field box');
       await page.touchscreen.tap(field.x + 20, field.y + 20);
@@ -316,7 +270,6 @@ for (const [device, viewport] of DEVICES) {
       }
       await expect(coverA).toHaveCount(1);
       await expect(coverB).toHaveCount(1);
-      // A tap on either still gives it.
       await page.touchscreen.tap(b.x, b.y);
       await expect(page.getByTestId(`slot-${RES.a1.id}`)).toHaveAttribute('data-keys', 'true');
     });

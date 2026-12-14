@@ -1,22 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
 
-// normalise's second pass must change nothing. The property tests
-// show it does not on any generated state; here every comparison is made to
-// say "changed", so the path that is otherwise unreachable runs, and it is
-// loud: it throws, never returns unverified.
+// Every comparison is made to say "changed", so the otherwise unreachable path runs: it must
+// throw, never return unverified.
 
 import { describe, expect, it, vi } from 'vitest';
 import { L, layoutOf, row } from '@/test-layout';

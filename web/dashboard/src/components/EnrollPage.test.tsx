@@ -1,17 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -136,10 +124,8 @@ describe('enrollment approval', () => {
     fireEvent.change(screen.getByLabelText('Code'), { target: { value: 'BCDFGHJK' } });
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
     await waitFor(() => screen.getByLabelText('This replaces (optional)'));
-    // The name is pre-filled from the hint for a new machine...
     expect((screen.getByLabelText('Name it') as HTMLInputElement).value).toBe('build-box');
     fireEvent.change(screen.getByLabelText('This replaces (optional)'), { target: { value: 'm_1' } });
-    // ...and gone for a replacement, which keeps its name.
     expect(screen.queryByLabelText('Name it')).toBeNull();
     expect(screen.getByTestId('keeps-name').textContent).toContain('old box');
     fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
@@ -190,8 +176,7 @@ describe('after approving: waiting for the machine to join', () => {
     vi.useFakeTimers();
     let calls = 0;
     const api = {
-      // The first answer is the page's own load; then one per poll. The
-      // last list repeats.
+      // The first answer is the page's own load, then one per poll; the last repeats.
       machines: async () => ({ machines: lists[Math.min(calls++, lists.length - 1)] ?? [] }),
       resources: async (id: string) => ({
         machine_id: id,

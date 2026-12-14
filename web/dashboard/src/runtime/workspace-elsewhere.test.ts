@@ -1,22 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
-
-// A tab open in its own tab: the pane keeps its place, its
-// order and its stored entry, and holds no frame and no connection until
-// Use here; this browser keeps that across a reload, so a reload does not
-// connect a second copy.
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MachineSummary, ResourceListResponse, TerminalItem } from '@/api/types';
@@ -26,7 +9,6 @@ import { stamp } from '@/lib/stamp';
 import { elsewhereKey, forgetWorkspaces } from './persist';
 import { Workspaces, type InventoryState } from './workspace';
 
-// Every connection made, by the resource it is for, and each one closed.
 const { made, closed } = vi.hoisted(() => ({ made: [] as string[], closed: [] as string[] }));
 vi.mock('./connection', () => ({
   ResourceConnection: class {
@@ -112,11 +94,9 @@ describe('A pane open in its own tab', () => {
     expect(ws.snapshot.panes).toEqual([a, b]);
     expect(ws.toDoc()).toEqual(doc);
     expect(localStorage.getItem(elsewhereKey('u_1', a))).toBe('1');
-    // Shown, it connects nothing.
     ws.show(a);
     await flush();
     expect(made).toEqual([]);
-    // Once only.
     ws.elsewhere(a);
     expect(closed).toEqual(['trm_a']);
   });
@@ -175,7 +155,7 @@ describe('A pane open in its own tab', () => {
   });
 });
 
-/** What another page of this browser writing key does here. */
+/** A storage event fires only in the other pages of this browser. */
 const fromAnotherPage = (key: string, newValue: string | null, storageArea: Storage = localStorage) =>
   window.dispatchEvent(new StorageEvent('storage', { key, newValue, storageArea }));
 

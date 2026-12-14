@@ -2,18 +2,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# This file is part of Lem.
-#
-# Lem is free software: you can redistribute it and/or modify it under
-# the terms of the GNU Affero General Public License as published by
-# the Free Software Foundation, either version 3 of the License, or
-# (at your option) any later version.
-#
-# Lem is distributed in the hope that it will be useful, but WITHOUT
-# ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-# or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-# Public License for more details.
-#
 # ---------------------------------------------------------------------------
 # The browser runtime harness (web/tests-runtime/README.md): the real
 # resource-frame runtime and dashboard against a fake control plane and a
@@ -23,7 +11,8 @@
 #   scripts/runtime-e2e.sh --project=chromium hostile-app
 #
 # For CI's matrix (and anyone): RT_PROJECT=<engine> adds --project=<engine>;
-# RT_SHARD=<i>/<n> runs Playwright's shard i of n (by spec file), so n
+# RT_SHARD=<i>/<n> runs Playwright's shard i of n (by spec file, or by test
+# with --fully-parallel, as CI runs it), so n
 # runners split the suite, each with its own topology.
 #
 # RT_SPLIT=<k> splits this run's specs (or its RT_SHARD) between k runners

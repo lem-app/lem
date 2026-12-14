@@ -1,17 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
 
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -88,9 +76,8 @@ describe('the relay allowance lines', () => {
       resets_at: DEC1,
     };
     const OLD = { used: 1_000_000_000, allowance: 20_000_000_000, resets_at: DEC1 };
-    // A tab opened before the deploy holds the old contract, where the
-    // answer was {used, allowance, resets_at}: the new answer is refused by
-    // its strict decoder, so the hook gets an error and shows nothing.
+    // A tab opened before the deploy holds the old contract, whose strict
+    // decoder refuses the new answer.
     const old = structuredClone(SCHEMA) as unknown as {
       channels: { http: { messages: Record<string, { fields: object; optional?: string[] }> } };
     };
@@ -115,8 +102,7 @@ describe('the relay allowance lines', () => {
     await waitFor(() => expect(asked).toBe(true));
     expect(container.innerHTML).toBe('');
     cleanup();
-    // And a shape that got past the decoder anyway (no pool, or a pool
-    // without its numbers): nothing, never "NaN of NaN GB".
+    // A shape that got past the decoder anyway must render nothing, never "NaN of NaN GB".
     expect(relayPools(OLD as unknown as RelayUsageResponse)).toEqual([]);
     expect(relayPools({ own: { allowance: 5 }, resets_at: DEC1 } as unknown as RelayUsageResponse)).toEqual(
       [],

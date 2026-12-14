@@ -1,26 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
 
-// Lem's tab shell: the dashboard build's
-// dist/__lem/tab, served on t<core> hosts by the fake CP's own-tab module
-// (fakecp/tabs.mjs) with the tab API, while the global hooks "own-tab" and
-// "lem-shell" are on. The dashboard's /tab/<label> is its own page
-// (TabOpenPage): with no Workspace intent it asks, and its Open is armed.
-//
-// Program copy: what the shell pushes to a terminal, the bar's switch, and
-// the clipboard the shell never reads.
+// The fake CP serves the tab shell on t<core> hosts only while the "own-tab" and "lem-shell"
+// hooks are on.
 
 import { expect, test } from '@playwright/test';
 import { RES, setGlobalHooks, signIn } from '../lib/rt.ts';
@@ -70,7 +52,6 @@ test("the bar's Program copy switch pauses the terminal's copy and gives it back
     { v: 1, t: 'copy', allow: false, paused: true },
     { v: 1, t: 'copy', allow: false },
   ]);
-  // Off pushed while paused: the switch goes, and nothing says allow.
   await sw.click();
   await rt('copy', { copy: 'off' });
   await expect(p.getByTestId('tab-program-copy')).toHaveCount(0);

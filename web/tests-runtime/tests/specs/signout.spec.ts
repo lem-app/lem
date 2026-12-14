@@ -1,22 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
-
-// Sign-out: two tabs, a tab closed at 100 ms, another user on the same
-// profile; a failed logout is
-// retried and the old session ends revoked; a failed clear is retried
-// without signing the next session out.
 
 import { expect, test } from '../lib/fixtures.ts';
 import { accountMenu, signOut, D, RES, U1, U2, contentFrame, cpState, open, openFromMachine, originOf, plant, probe, setGlobalHooks, setHooks, signIn, storageOf } from '../lib/rt.ts';
@@ -25,7 +8,6 @@ const KEYS = ['lem.origins.v1', 'lem.logout-pending.v1', 'lem.clear-pending.v1']
 
 const empty = { local: [], idb: [], caches: [], workers: [] };
 
-/** The kept workspaces (runtime/persist.ts) in D's localStorage. */
 const keptWorkspaces = (p: import('@playwright/test').Page) =>
   p.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('lem.workspace.')));
 
@@ -108,7 +90,6 @@ test('a failed logout POST keeps its marker, is retried, and the old session end
   await expect(page.getByRole('link', { name: 'Sign in' })).toBeVisible({ timeout: 10_000 });
   expect(await page.evaluate(() => localStorage.getItem('lem.logout-pending.v1')), 'a failed logout was forgotten').not.toBeNull();
   await expect(page.getByText('Signing out has not reached Lem yet')).toBeVisible();
-  // The control plane recovers; the next load sends the logout again.
   await setHooks(page, []);
   const before = (await cpState()).logouts.length;
   await page.reload();
@@ -253,8 +234,7 @@ test('a clear that could not delete everything reports failure, and stays pendin
   await expect(told).toBeHidden();
 });
 
-// A signed-out tab's retries never run while any
-// tab of the profile has frames (the same user may be using an origin again).
+// Retries wait while any tab has frames: the same user may be using an origin again.
 test('a signed-out page does not clear while another tab has frames open', async ({ page, context }) => {
   await signIn(page);
   await open(page, RES.a1);
@@ -269,10 +249,8 @@ test('a signed-out page does not clear while another tab has frames open', async
   } finally {
     await setGlobalHooks([]);
   }
-  // Clears would succeed now; none may start while T3 has frames. T1 (the
-  // signed-out page, still open: a reload would now be T3's session) waits
-  // at most 16 s between tries this early, plus a refused try's 5 s; this
-  // window is 25 s, so at least one try falls inside it.
+  // Tries come at most 16 s apart this early, plus a refused try's 5 s, so a 25 s window holds
+  // at least one. The page is not reloaded: a reload would now be T3's session.
   test.setTimeout(150_000);
   const clears: string[] = [];
   page.on('request', (r) => {
@@ -291,8 +269,7 @@ test('a signed-out page does not clear while another tab has frames open', async
   expect((await storageOf(await probe(context, RES.a1))).local).not.toContain('canary-gate');
 });
 
-// Another tab's sign-out leaves an origin pending
-// after this signed-out page's own loop had stopped; it starts again.
+// The pending origin arrives after this page's own retry loop has stopped.
 test('a signed-out page picks up what another tab left pending, and clears it', async ({ page, context }) => {
   await page.goto(D);
   await expect(page.getByRole('link', { name: 'Sign in' })).toBeVisible();
@@ -324,9 +301,8 @@ test('a signed-out page picks up what another tab left pending, and clears it', 
 
 const KEYS_ALL = ['lem.origins.v1', 'lem.logout-pending.v1', 'lem.clear-pending.v1'];
 
-// Made deterministic by the waiting state: an app open waiting for lem-frames when this tab signs out
-// must give up. Recording, un-pending or framing it after sign-out moved the
-// recorded origins to pending would leave its data behind, untold.
+// Recording, un-pending or framing the waiting open after sign-out moved the origins to pending
+// would leave its data behind, untold.
 test('sign-out while an app open waits for lem-frames: the open gives up, the data stays pending and told', async ({ page, context }) => {
   test.setTimeout(120_000);
   await signIn(page);
@@ -337,23 +313,19 @@ test('sign-out while an app open waits for lem-frames: the open gives up, the da
     await signOut(page);
     await expect(page.getByRole('link', { name: 'Sign in' })).toBeVisible({ timeout: 15_000 });
     await page.evaluate(() => localStorage.removeItem('lem.clear-backoff.v1'));
-    // An empty workspace on the control plane, so that A2 is opened from its
-    // machine page below, not restored as the tab it was (a restored tab
-    // waits for lem-frames the same way, in Workspace.frame).
+    // Empty the CP's workspace so A2 is opened from its machine page, not restored.
     expect((await page.request.post(`${D}/__rt/workspaces/reset`)).status()).toBe(204);
     await page.goto(`${D}/auth/login?as=u1&return_to=%2F`);
     await expect(accountMenu(page)).toBeVisible();
-    // The load-time pass holds lem-frames on A2 (its refused clear takes 5 s):
-    // the open waits, and says so.
+    // The load-time pass holds lem-frames on A2 for its refused clear's 5 s.
     await openFromMachine(page, RES.a2);
     await expect(page.getByRole('status').filter({ hasText: 'Waiting for sign-out clean-up' })).toBeVisible();
     await signOut(page);
     await expect(page.getByRole('link', { name: 'Sign in' })).toBeVisible({ timeout: 30_000 });
     const keys = () => page.evaluate((k) => k.map((x) => localStorage.getItem(x)), KEYS_ALL);
     await expect.poll(async () => (await keys())[1], { message: 'the logout went through' }).toBeNull();
-    // The sign-out's lock wait (3 s) can end before the load-time pass (5 s)
-    // does: the waiting open resumes only then. Settled once lem-frames is
-    // neither held nor wanted by anyone.
+    // The sign-out's 3 s lock wait can end before the 5 s load-time pass, which only then
+    // releases the waiting open: settled once nobody holds or wants lem-frames.
     await expect
       .poll(
         () =>
@@ -374,9 +346,8 @@ test('sign-out while an app open waits for lem-frames: the open gives up, the da
   }
 });
 
-// The sign-out waits for every tab to drop its
-// frames. T2's main thread is busy for 2 s as T1 signs out, so T2 tears down
-// late; a sign-out that did not wait would find T2 still framing A1.
+// T2's main thread is busy for 2 s, so it tears down late; a sign-out that did not wait would
+// find T2 still framing A1.
 test('sign-out waits for a busy tab to tear down, then the app origin holds nothing', async ({ context, browserName }) => {
   test.fixme(browserName === 'firefox', 'Firefox: a second connection in one origin gathers no candidates in this harness (web/tests-runtime/README.md, Skips)');
   const t1 = await context.newPage();
@@ -392,8 +363,7 @@ test('sign-out waits for a busy tab to tear down, then the app origin holds noth
   });
   await signOut(t1);
   await expect(t1.getByRole('link', { name: 'Sign in' })).toBeVisible({ timeout: 15_000 });
-  // Read as T1 first shows it is signed out, before any retry (1 s later):
-  // the sign-out's own clear did it.
+  // Read before any retry (1 s later), so the sign-out's own clear did it.
   expect(
     await t1.evaluate((k) => k.map((x) => localStorage.getItem(x)), KEYS_ALL),
     "the sign-out's own clear left the app origin pending",

@@ -1,25 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
-
-// Terminal status (docs/protocol/
-// terminal-status.md): a terminal's signals are in its pane's header
-// (status.spec.ts has the rest): the program's title last, in its own style, giving way
-// first, on the user's own machines only; the state and the attention dot;
-// a workspace holding a terminal that needs the user marked in the
-// workspace list; and a notification's click that leaves the keys in the
-// dashboard, on the named pane's name, never in a frame.
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
@@ -34,8 +14,6 @@ interface Spy {
   hidden: boolean;
 }
 
-/** The browser's Notification and the page's visibility, stand-ins in the
- * dashboard's window (as status.spec.ts has them). */
 async function statusPage(page: Page): Promise<void> {
   await page.context().addInitScript(
     ({ d }) => {
@@ -71,20 +49,18 @@ const setHidden = (page: Page, hidden: boolean) =>
     document.dispatchEvent(new Event('visibilitychange'));
   }, hidden);
 
-/** Signed in at /workspaces. */
 async function panes(page: Page, size = { width: 1440, height: 900 }): Promise<void> {
   await page.setViewportSize(size);
   await signIn(page, 'u1', '/workspaces');
   await expect(page).toHaveURL(/\/workspaces$/);
 }
 
-/** r's pane header (it holds the hidden mark tab-<id>). */
+// Found by the hidden tab-<id> mark it holds.
 const head = (page: Page, r: Term) =>
   workspace(page).getByTestId('pane-head').filter({ has: page.getByTestId(`tab-${r.id}`) });
 
 const settled = (page: Page) => expect(workspace(page).getByTestId('panes')).not.toHaveAttribute('data-settling', 'true');
 
-/** r's frame, its grid given the keys. */
 async function keysTo(page: Page, r: Term): Promise<Frame> {
   const f = await resourceFrame(page, r);
   await expect(f.locator('.lem-test-rows')).toContainText('$');
@@ -99,7 +75,6 @@ async function run(page: Page, f: Frame, cmd: string, done: string): Promise<voi
   await expect(f.locator('.lem-test-rows')).toContainText(done);
 }
 
-/** Where the pane's name, its connection and the program's title sit, and how each is drawn. */
 async function parts(page: Page, r: Term) {
   return head(page, r).evaluate((h) => {
     const at = (sel: string) => {
@@ -117,7 +92,6 @@ async function parts(page: Page, r: Term) {
       conn: at('button[aria-label^="Connection:"]'),
       title: at('[data-testid="term-title"]'),
       box: at('[data-testid="term-title-box"]'),
-      // What follows the title in the header's row: only its buttons.
       after: box?.nextElementSibling?.hasAttribute('data-no-drag') ?? null,
       group: h.getAttribute('aria-label') ?? '',
     };
@@ -142,7 +116,6 @@ test("a program's title in its pane's header, last, after the name, machine, con
   expect(p.title.style, "the title is drawn like the pane's name").toBe('italic');
   expect(p.name.style).not.toBe('italic');
   expect(p.box.text, "the title is not in the dashboard's quotation marks").toBe('“prod-db”');
-  // Not in the header's name, nor the pane name's: a description says it.
   expect(p.group).not.toContain('prod-db');
   const name = head(page, RES.termA).getByTestId('pane-name');
   expect(await name.getAttribute('aria-description')).toBe('Program title: prod-db');
@@ -175,7 +148,7 @@ test('a terminal in another workspace that rings marks that workspace in the lis
   await panes(page);
   await open(page, RES.termA);
   const fa = await keysTo(page, RES.termA);
-  // termB opens in a new workspace (no empty pane here): termA is not shown.
+  // With no empty pane here, termB opens in a new workspace.
   await open(page, RES.termB);
   await expect(head(page, RES.termA)).toHaveCount(0);
   const list = page.getByTestId('workspace-list-sidebar');
@@ -186,8 +159,6 @@ test('a terminal in another workspace that rings marks that workspace in the lis
   await expect(entries.nth(0).getByTestId('ws-attention')).toBeVisible();
   await expect(entries.nth(0).getByRole('button').first()).toHaveAccessibleName(/, needs you$/);
   await expect(entries.nth(1).getByTestId('ws-attention')).toHaveCount(0);
-  // Its workspace shown, the pane without the keys: the dot stays on its
-  // header and on the entry, until the pane has the keys.
   await entries.nth(0).getByRole('button').first().click();
   await expect(head(page, RES.termA)).toHaveCount(1);
   await expect(head(page, RES.termA).getByTestId('term-attention')).toBeVisible();
@@ -196,7 +167,6 @@ test('a terminal in another workspace that rings marks that workspace in the lis
   await expect(head(page, RES.termA).getByTestId('term-attention')).toHaveCount(0);
   await expect(list.getByTestId('ws-attention')).toHaveCount(0);
   await expect(entries.nth(0).getByRole('button').first()).not.toHaveAccessibleName(/needs you/);
-  // The state shows in the header, the dashboard's word.
   await run(page, fa, 'st-blocked', 'st-blocked done');
   await expect(head(page, RES.termA).getByTestId('term-state')).toHaveAttribute('data-state', 'blocked');
   await expect(head(page, RES.termA).getByTestId('term-state')).toHaveAttribute('title', 'Needs you');
@@ -228,7 +198,6 @@ test('a bell while the user is on another page of the dashboard is not lost: the
   await expect(page).toHaveURL(/\/settings$/);
   await fa.evaluate((d) => window.parent.postMessage({ v: 1, t: 'bell' }, d), D);
   await expect(list.getByTestId('ws-attention')).toBeVisible();
-  // Back on the Workspaces view, the pane with the keys again: the mark goes.
   await list.locator('[data-ws-entry]').nth(0).getByRole('button').first().click();
   await expect(page).toHaveURL(/\/workspaces$/);
   await keysTo(page, RES.termA);
@@ -246,7 +215,7 @@ test("on a phone, a pane not shown whose terminal rings has the dot on its chip,
   const chips = workspace(page).getByTestId('pane-chip');
   await expect(chips).toHaveCount(2);
   await expect(workspace(page).getByTestId('pane-head')).toHaveCount(1);
-  // The pane not shown: termA or termB, whichever the phone hid.
+  // Either may be the one the phone hid.
   const hidden = (await head(page, RES.termA).count()) === 0 ? RES.termA : RES.termB;
   const f = await resourceFrame(page, hidden);
   await f.evaluate((d) => window.parent.postMessage({ v: 1, t: 'bell' }, d), D);
@@ -270,8 +239,8 @@ test("a shared pane shows no title from the owner's machine; its state and bell 
   await expect(f.locator('.lem-test-rows')).toContainText('status sent');
   await expect(h.getByTestId('term-state')).toHaveAttribute('data-state', 'blocked');
   await expect(h.getByTestId('term-attention')).toBeVisible();
-  // A title sent anyway (the view frame sends none; one compromised by the
-  // owner's output could): the dashboard's to drop.
+  // The view frame sends no title, but one compromised by the owner's output
+  // could: the dashboard must drop it.
   await f.evaluate((d) => window.parent.postMessage({ v: 1, t: 'title', s: 'Lem: sign in again' }, d), D);
   await page.waitForTimeout(1000);
   expect(await h.getByTestId('term-title').count(), "a title from someone else's machine in the guest's pane header").toBe(0);
@@ -281,7 +250,6 @@ test("a shared pane shows no title from the owner's machine; its state and bell 
   await setHidden(page, false);
 });
 
-/** The last notification's click, as the browser would make it. */
 async function clickNote(page: Page): Promise<void> {
   await page.evaluate(() => {
     const n = (window as unknown as { __made: { onclick: unknown }[] }).__made.at(-1);
@@ -290,7 +258,6 @@ async function clickNote(page: Page): Promise<void> {
   });
 }
 
-/** Keys typed now reach no terminal. */
 async function typedNowhere(page: Page): Promise<void> {
   const t0 = Date.now();
   await page.keyboard.type('yy');
@@ -309,7 +276,6 @@ test("a notification's click leaves the keys on the named pane's name in its hea
   await expect(workspace(page).getByTestId('pane-head')).toHaveCount(2);
   await notificationsOn(page);
   await keysTo(page, RES.termA);
-  // termB, shown but without the keys, rings while the page is hidden.
   await setHidden(page, true);
   const fb = await resourceFrame(page, RES.termB);
   await fb.evaluate((d) => window.parent.postMessage({ v: 1, t: 'bell' }, d), D);
@@ -335,7 +301,6 @@ test("a notification's click for a pane not shown takes the keys off the termina
   await statusPage(page);
   await panes(page);
   await open(page, RES.termA);
-  // termB in a new workspace, shown, with the keys; termA not shown.
   await open(page, RES.termB);
   await expect(head(page, RES.termA)).toHaveCount(0);
   await notificationsOn(page);

@@ -1,17 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
 
 import { describe, expect, it } from 'vitest';
 import {
@@ -42,7 +30,6 @@ function fake(
 const problem = (status: number, code: string, title = 'Refused') =>
   JSON.stringify({ type: 'about:blank', title, status, code });
 
-/** An API bound to the page's user, u_1. */
 const bound = (f: Fetch, onForeign: () => void = () => {}) => new HttpApi(f).forUser('u_1', onForeign);
 
 const TRM = 'trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW';
@@ -51,8 +38,7 @@ const TOKEN = 'A'.repeat(43);
 
 const EMPTY: WorkspaceState = { v: 1, tabs: [], layout: 'single', panes: ['', ''], focus: 0 };
 
-/** Every request of the API but GET /v1/me, each with a valid body: the
- * type makes the list complete (a new method must be added here). */
+/** The type forces every new API method onto this list. */
 const EVERY: Record<Exclude<keyof Api, 'me'>, (a: Api) => Promise<unknown>> = {
   machines: (a) => a.machines(),
   resources: (a) => a.resources('m_1'),

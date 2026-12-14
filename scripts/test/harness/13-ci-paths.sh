@@ -1,18 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
-#
-# This file is part of Lem.
-#
-# Lem is free software: you can redistribute it and/or modify it under
-# the terms of the GNU Affero General Public License as published by
-# the Free Software Foundation, either version 3 of the License, or
-# (at your option) any later version.
-#
-# Lem is distributed in the hope that it will be useful, but WITHOUT
-# ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-# or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-# Public License for more details.
 # ---------------------------------------------------------------------------
 # Harness tests, section 13: ci-paths.
 # Sourced by scripts/test/harness-test.sh; not run alone.
@@ -78,8 +66,11 @@ for f in .claude/settings.json scripts/hooks/host-guard.sh scripts/check-license
   scripts/check-terms.sh; do
   check "ci-paths: $f runs the harness tests alone" bash -c '[ "$1" = "harness plan_ok " ]' _ "$(plan "$f")"
 done
-check "ci-paths: a check script beside Go code: go runs the harness tests, no job of its own" \
-  bash -c '[[ " $1 " == *" go "* && " $1 " != *" harness "* ]]' _ "$(plan scripts/check-terms.sh internal/cp/auth/auth.go)"
+check "ci-paths: a check script beside Go code: go, and the harness tests' job beside it" \
+  bash -c '[[ " $1 " == *" go "* && " $1 " == *" harness "* ]]' _ "$(plan scripts/check-terms.sh internal/cp/auth/auth.go)"
+for f in internal/cp/store/store.go cmd/lem-control/main.go README.md deploy/bin/lem-green; do
+  check "ci-paths: $f: the harness tests' job wherever the gate's go job runs" bash -c '[[ " $1 " == *" go "* && " $1 " == *" harness "* ]]' _ "$(plan "$f")"
+done
 check "ci-paths: a check script beside an unknown path still runs everything" is_all scripts/check-terms.sh newdir/x
 for k in go installer; do
   check "ci-paths: lem-release.pub runs $k (and so the release pipeline)" has "$k" lem-release.pub
@@ -129,7 +120,7 @@ fhas() { local k="$1"; shift; [[ " $(fplan "$@") " == *" $k "* ]]; }
 flacks() { ! fhas "$@"; }
 FULL_TIER="runtime_full e2e_full go_full bundle installer macos macos_installer"
 no_full_tier() { local k p; p=" $1 "; for k in $FULL_TIER; do [[ "$p" != *" $k "* ]] || return 1; done; }
-check "ci-paths fast: everything is the gate tier whole, with no full-tier suite" bash -c '[ "$1" = "dashboard e2e_cp full go go_race_cp plan_ok risky runtime " ]' _ "$FAST_ALL"
+check "ci-paths fast: everything is the gate tier whole, with no full-tier suite and no race pass" bash -c '[ "$1" = "dashboard e2e e2e_cp full go harness plan_ok risky runtime " ]' _ "$FAST_ALL"
 check "ci-paths fast: the full-ci label's everything is still the full tier" bash -c '[[ " $1 " == *" go_full "* && " $1 " == *" macos_installer "* ]]' _ "$EVERYTHING"
 for f in .github/workflows/gate.yml scripts/ci-paths.sh scripts/lib/build.sh newdir/file.txt pkg/new/thing.go; do
   check "ci-paths fast: $f runs the whole fast tier" fis_all "$f"
@@ -138,14 +129,38 @@ for f in cmd/lem/main.go internal/control/web/term.js web/dashboard/package.json
   deploy/bin/lem-green install.sh internal/engine/x_darwin.go e2e/macos/x.sh docker/go.Dockerfile; do
   check "ci-paths fast: $f asks for no full-tier suite" no_full_tier "$(fplan "$f")"
 done
-check "ci-paths fast: the engine still runs go" fhas go cmd/lem/main.go
-# What a full-tier suite folded in comes back: the control plane's race pass
-# (go_full's in the queue), the smoke lane (inside e2e_full's set).
+check "ci-paths fast: the engine still runs go, and the harness tests beside it" bash -c '[[ " $1 " == *" go "* && " $1 " == *" harness "* ]]' _ "$(fplan cmd/lem/main.go)"
+# What a full-tier suite folded in comes back: the smoke lane (inside
+# e2e_full's set). The race pass does not: it is the queue's proof.
 check "ci-paths queue: the engine and the control plane: the race pass is go_full's" bash -c '[[ " $1 " == *" go_full "* && " $1 " != *" go_race_cp "* ]]' _ "$(plan cmd/lem/main.go internal/cp/auth/auth.go)"
-check "ci-paths fast: the engine and the control plane: the control plane's race pass comes back" fhas go_race_cp cmd/lem/main.go internal/cp/auth/auth.go
 check "ci-paths queue: the frame runtime: e2e_full, no smoke lane" bash -c '[[ " $1 " == *" e2e_full "* && " $1 " != *" e2e "* ]]' _ "$(plan web/dashboard/src/runtime/x.ts)"
 check "ci-paths fast: the frame runtime: the smoke lane comes back" bash -c '[[ " $1 " == *" e2e "* && " $1 " != *" e2e_cp "* ]]' _ "$(fplan web/dashboard/src/runtime/x.ts)"
-check "ci-paths fast: the control plane keeps its e2e set and race pass" bash -c '[[ " $1 " == *" e2e_cp "* && " $1 " == *" go_race_cp "* ]]' _ "$(fplan internal/cp/auth/auth.go)"
+# A pull request's control-plane change: the smoke lane beside e2e_cp's
+# Chromium shards, no race pass. The queue's plan for the same change keeps
+# the race pass (or go_full's whole one) and e2e_cp, whose call there runs
+# every lane but Firefox and WebKit (gate.yml passes the plan's tier;
+# 17-gate-yml.sh checks e2e.yml's lanes for each tier).
+for f in internal/cp/auth/auth.go cmd/lem-control/main.go internal/cp/store/store.go; do
+  check "ci-paths fast: $f: e2e_cp and the smoke lane, no race pass" bash -c '[[ " $1 " == *" e2e_cp "* && " $1 " == *" e2e "* && " $1 " != *" go_race_cp "* ]]' _ "$(fplan "$f")"
+  check "ci-paths queue: $f: e2e_cp and the race pass still" bash -c '[[ " $1 " == *" e2e_cp "* && " $1 " == *" go_race_cp "* && " $1 " != *" go_full "* ]]' _ "$(plan "$f")"
+done
+for f in web/dashboard/src/components/sharing/ShareDialog.tsx web/dashboard/src/admin/App.tsx internal/control/web/term.js; do
+  check "ci-paths fast: $f: e2e_cp and the smoke lane" bash -c '[[ " $1 " == *" e2e_cp "* && " $1 " == *" e2e "* ]]' _ "$(fplan "$f")"
+done
+# Every path list the fast tier gives the race pass for (none now) or would
+# have (a control-plane Go package): the queue runs it, alone or in go_full.
+race_in_queue() { local p; p="$(plan "$@")"; [[ " $p " == *" go_race_cp "* || " $p " == *" go_full "* ]]; }
+for f in internal/cp/auth/auth.go cmd/lem-control/main.go "internal/cp/x.go cmd/lem/main.go" "internal/cp/x.go go.mod" "internal/cp/x.go internal/engine/x.go"; do
+  # shellcheck disable=SC2086 # several paths in one word
+  check "ci-paths queue: $f: the race pass runs (go_race_cp or go_full)" race_in_queue $f
+  # shellcheck disable=SC2086
+  check "ci-paths fast: $f: no race pass" flacks go_race_cp $f
+done
+check "ci-paths fast: everything asks for no race pass" bash -c '[[ " $1 " != *" go_race_cp "* ]]' _ "$FAST_ALL"
+tier_of() { printf '%s\n' "$2" >"$CP/files"; CI_TIER="$1" bash scripts/ci-paths.sh --files "$CP/files" | sed -n 's/^tier=//p'; }
+check "ci-paths: the plan names its tier (fast)" test "$(tier_of fast internal/cp/x.go)" = fast
+check "ci-paths: the plan names its tier (queue)" test "$(tier_of queue internal/cp/x.go)" = queue
+check "ci-paths: everything names its tier" test "$(CI_FULL=1 CI_TIER=fast bash scripts/ci-paths.sh | sed -n 's/^tier=//p')" = fast
 check "ci-paths fast: a check script runs the harness tests alone" bash -c '[ "$1" = "harness plan_ok " ]' _ "$(fplan scripts/check-terms.sh)"
 check "ci-paths fast: a dashboard page is the same as the queue's" bash -c '[ "$1" = "$2" ]' _ "$(fplan web/dashboard/src/components/MachineView.tsx)" "$(plan web/dashboard/src/components/MachineView.tsx)"
 check "ci-paths fast: a doc-only change runs nothing" bash -c '[ "$1" = "plan_ok " ]' _ "$(fplan docs/operations/deploy.md)"

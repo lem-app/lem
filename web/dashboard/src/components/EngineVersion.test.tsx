@@ -1,20 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
-
-/** A machine's engine version, "Update available", the instruction on the
- * machine's page. Display only. */
 
 import { cleanup, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -63,7 +48,6 @@ describe("the machine page: its engine's version", () => {
       'alpha runs Lem Engine v0.1.4. To update it, run this in a terminal on alpha:',
     );
     expect(within(region).getByText('lem update')).toBeTruthy();
-    // The only control is Copy.
     expect(
       within(region)
         .getAllByRole('button')

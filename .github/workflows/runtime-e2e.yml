@@ -6,7 +6,7 @@
 # not run it (a push to main the queue's run did not prove, the schedule).
 # Each engine in two shards
 # (scripts/runtime-e2e.sh, RT_PROJECT and RT_SHARD), each on its own runner
-# and split there between two Playwright runners (RT_SPLIT), each with fakes
+# and split there by test between two Playwright runners (RT_SPLIT), each with fakes
 # of its own: four parts an engine on two of the account's few concurrent
 # jobs, so the slowest engine is done in about 11 minutes. In the merge
 # queue gate.yml calls this workflow when its plan says `runtime_full`
@@ -106,7 +106,8 @@ jobs:
           RT_SHARD: ${{ matrix.shard }}/2
           RT_SPLIT: "2"
           LEM_RETRIED_PASS: ${{ steps.retried.outputs.retried_pass }}
-        run: ./scripts/runtime-e2e.sh
+        # By test, not by file (gate.yml's runtime job says why).
+        run: ./scripts/runtime-e2e.sh --fully-parallel
 
       # Tests that passed only on their retry, from the suite's
       # results/retried.txt.
@@ -146,3 +147,39 @@ jobs:
           path: ${{ runner.temp }}/rt-out
           retention-days: 14
           if-no-files-found: warn
+
+  # The suite's one result, under a name no re-shard changes: green when
+  # every job passed, or when reuse.yml proved the suite on main's first
+  # attempt and every job was skipped for it, as lem-green counts a reuse.
+  verdict:
+    name: runtime-e2e verdict
+    if: always()
+    needs: [reuse, runtime-e2e]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      # A replaced queue group's ref is deleted: its run stops here. Only
+      # "no such ref" (2) stops it; a failed lookup goes on, a live run too.
+      - name: This queue group is still live
+        if: github.event_name == 'merge_group'
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: |
+          rc=0; GIT_TERMINAL_PROMPT=0 git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_REF" >/dev/null || rc=$?; [ "$rc" != 2 ] || { echo "::error::$GITHUB_REF is gone: this queue group was replaced"; exit 1; }
+      - name: Every job passed, or all were skipped for a proven reuse
+        shell: bash
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          reuse="$(jq -r '.reuse.result // "none"' <<<"$NEEDS")"
+          rest="$(jq -r '[del(.reuse)[].result] | unique | join(" ")' <<<"$NEEDS")"
+          proven="$(jq -r '.reuse.outputs.proven // "none"' <<<"$NEEDS")"
+          echo "reuse: $reuse (proven: $proven), attempt $ATTEMPT; the other jobs: ${rest:-none}"
+          case "$reuse:$rest" in
+            none:success | success:success | skipped:success) exit 0 ;;
+            success:skipped) [ "$proven" != true ] || [ "$ATTEMPT" != 1 ] || exit 0 ;;
+          esac
+          echo "::error::not every job of this workflow passed"
+          exit 1

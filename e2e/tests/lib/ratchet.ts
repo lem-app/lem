@@ -1,23 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
-
-// The known-failing ratchet: e2e/known-failing.txt names the tests expected
-// to fail today, each with the defect it waits on. See e2e/README.md.
-//
-// A line is `<defect> <key>`, the key being `<project> › <describe> › <title>`.
-// Blank lines and lines starting with '#' are ignored.
 
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';

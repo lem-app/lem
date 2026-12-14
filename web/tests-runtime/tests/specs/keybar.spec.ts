@@ -1,34 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
 
-// The key bar (keybar.js): on a touch screen with the on-screen keyboard up,
-// a row of esc, tab, ctrl, alt, the arrows and more just above it. What each
-// key sends is asserted at the fake host, byte for byte, on Chromium and
-// (by default) WebKit, at a phone's width with touch.
-//
-// The keyboard is emulated the way Android's Chrome shows one (the
-// dashboard's index.html: interactive-widget=resizes-content): the page's
-// viewport loses the keyboard's height while the terminal's input has the
-// focus, so the dashboard's workspace, and the frame in it, end above it.
-// iOS's Safari shrinks only the visual viewport and the dashboard ends the
-// workspace there (lib/viewport.ts); in the frame both look the same, a
-// focused frame that got shorter. An iOS-like visual viewport in the frame
-// itself (the layout viewport not shrinking) is emulated too, for the bar's
-// placement. Neither harness browser draws an on-screen keyboard: what only
-// a real device shows (the keyboard's own tracking, that a tap keeps it up,
-// dictation, autocorrect) is in the PR's manual script.
+// The keyboard is emulated as Android's Chrome shows one
+// (interactive-widget=resizes-content): the viewport loses its height while
+// the terminal has the focus. iOS shrinks only the visual viewport, which in
+// the frame looks the same. No harness browser draws an on-screen keyboard,
+// so what only a real device shows is checked by hand.
 
 import { mkdirSync, writeFileSync } from 'node:fs';
 import type { Frame, Locator, Page } from '@playwright/test';
@@ -45,9 +22,8 @@ interface Size {
   viewport: { width: number; height: number };
   kb: number;
 }
-// A phone's visible page in Safari, portrait (390 x 664 of an 844-point
-// screen), with an iPhone's keyboard; a tablet (an iPad Air's 820 x 1180,
-// less Safari's bars) with an iPad's.
+// Safari's visible page on an 844-point iPhone and on an iPad Air, each less
+// Safari's bars, with that device's keyboard.
 const PHONE: Size = { viewport: { width: 390, height: 664 }, kb: 336 };
 const TABLET: Size = { viewport: { width: 820, height: 1106 }, kb: 400 };
 
@@ -61,10 +37,9 @@ const focusIs = (f: Frame) =>
   });
 
 /**
- * termA open, its grid tapped (the input focused, as a tap raises a keyboard).
  * The open button is pressed by its click event, not a pointer: in the first
  * test of a fresh WebKit with isMobile, Playwright's actionability wait on
- * the machine page never settled (measured: every run, that test only).
+ * the machine page never settled.
  */
 async function shell(page: Page): Promise<Frame> {
   await signIn(page);
@@ -80,10 +55,8 @@ async function shell(page: Page): Promise<Frame> {
 }
 
 /**
- * The keyboard up. On a phone, out of full screen, with a frame focused,
- * the dashboard's chrome then steps aside (lib/viewport.ts, chromeAway):
- * the frame grows and its bottom moves down, the bar with it. What is
- * measured or pressed after waits for that layout.
+ * On a phone, out of full screen, with a frame focused, the dashboard's
+ * chrome steps aside and the frame grows; callers measure after that layout.
  */
 async function keyboardUp(page: Page, s: Size): Promise<void> {
   await page.setViewportSize({ width: s.viewport.width, height: s.viewport.height - s.kb });
@@ -93,9 +66,8 @@ async function keyboardUp(page: Page, s: Size): Promise<void> {
     && (await page.evaluate(() => document.activeElement?.tagName === 'IFRAME'));
   if (typing) {
     await expect(ws).toHaveAttribute('data-typing', 'true');
-    // The chrome steps aside, the panes' box grows, and the tiling lays the
-    // focused frame out to its foot once it has measured that box, which a
-    // loaded WebKit does late: still frames are not yet the final ones.
+    // A loaded WebKit measures the grown panes' box late: still frames are not
+    // yet the final ones until the focused frame reaches the box's foot.
     await expect
       .poll(() => page.evaluate(() => {
         const f = document.activeElement?.getBoundingClientRect();
@@ -104,8 +76,7 @@ async function keyboardUp(page: Page, s: Size): Promise<void> {
       }))
       .toBe(true);
   }
-  // The tiling lays the panes out again as the phone bar steps aside: a key
-  // is pressed once the frames are still.
+  // The tiling relays out as the phone bar steps aside: wait for still frames.
   const rects = () => page.evaluate(() => [...document.querySelectorAll('iframe')].map((f) => JSON.stringify(f.getBoundingClientRect())).join());
   await expect
     .poll(async () => {
@@ -117,20 +88,20 @@ async function keyboardUp(page: Page, s: Size): Promise<void> {
       return seen.every((x) => x === seen[0]);
     })
     .toBe(true);
-  // Through the tiling's settle after that layout no frame takes the
-  // pointer: a press then lands on the dashboard and takes the focus away.
+  // While the tiling settles no frame takes the pointer: a press would land on
+  // the dashboard and take the focus away.
   await expect(ws.getByTestId('panes')).not.toHaveAttribute('data-settling', 'true');
 }
 const keyboardDown = (page: Page, s: Size) => page.setViewportSize(s.viewport);
 
-/** A fake-shell command, typed on a fresh line (the shell's line holds whatever keys came before). */
+/** Typed on a fresh line: the shell's line holds whatever keys came before. */
 async function command(page: Page, f: Frame, cmd: string, said: string): Promise<void> {
   await page.keyboard.press('Enter');
   await page.keyboard.type(`${cmd}\r`);
   await expect(f.locator('.lem-test-rows')).toContainText(said);
 }
 
-/** What reaches the host from t0 on: exactly want, and nothing more after a while. */
+/** Exactly want reaches the host from t0 on, and nothing more after a while. */
 async function sent(t0: number, want: string, what: string): Promise<void> {
   await expect.poll(() => typedSince(t0), { message: what }).toBe(want);
   await new Promise((r) => setTimeout(r, 400));
@@ -139,7 +110,7 @@ async function sent(t0: number, want: string, what: string): Promise<void> {
 
 const modState = (f: Frame, name: string) => key(f, name).getAttribute('data-state');
 
-/** A finger held on a key for ms: real touches on Chromium (CDP), the mouse elsewhere (pointer events either way). */
+/** Real touches on Chromium (CDP), the mouse elsewhere; pointer events either way. */
 async function hold(page: Page, browserName: string, loc: Locator, ms: number, move?: { dx: number }): Promise<void> {
   const b = await loc.boundingBox();
   if (b === null) throw new Error('the key has no box');
@@ -183,13 +154,11 @@ test.describe('key bar, touch', () => {
     const rowsBefore = await f.evaluate(() => document.querySelectorAll('.lem-test-rows > div').length);
     await keyboardUp(page, PHONE);
     await expect(toolbar(f)).toBeVisible();
-    // On a phone the dashboard's chrome over the pane steps aside once the
-    // frame has seen the keyboard: the frame grows back by that much, less
-    // than the keyboard took, and the bar stays (KEYBAR.settle).
+    // The chrome steps aside once the frame has seen the keyboard; the frame
+    // grows back by less than the keyboard took, and the bar stays.
     await expect(workspace(page)).toHaveAttribute('data-typing', 'true');
     await expect(page.getByTestId('phone-bar')).toHaveCount(0);
     await expect(toolbar(f)).toBeVisible();
-    // Laid out once the terminal has refitted to the box above the bar.
     await expect.poll(() => f.evaluate(() => {
       const s = document.querySelector('.xterm-screen')?.getBoundingClientRect();
       const b = document.querySelector('.lem-keybar')?.getBoundingClientRect();
@@ -211,15 +180,10 @@ test.describe('key bar, touch', () => {
         keys: [...document.querySelectorAll('.lem-keybar .lem-key')].map((k) => ({ label: k.getAttribute('aria-label'), ...r(k) })),
       };
     });
-    // The bar's bottom edge is the visual viewport's (the keyboard's top).
     expect(Math.abs(g.bar.bottom - g.vvBottom), JSON.stringify(g.bar)).toBeLessThanOrEqual(1);
-    // No terminal row under it.
     expect(g.screen.bottom).toBeLessThanOrEqual(g.bar.top + 0.5);
     expect(g.term.bottom).toBeLessThanOrEqual(g.bar.top + 0.5);
-    // Every key a 44 px target in height.
     for (const k of g.keys) expect(k.height, k.label ?? '').toBeGreaterThanOrEqual(44);
-    // The first screenful, at this frame's width (a 390 px phone, less the
-    // dashboard's margins): esc, tab, ctrl, alt and the four arrows, whole.
     expect(g.width).toBeLessThanOrEqual(390);
     for (const label of ['Escape', 'Tab', 'Control', 'Alt', 'Left', 'Down', 'Up', 'Right']) {
       const k = g.keys.find((x) => x.label === label);
@@ -227,28 +191,24 @@ test.describe('key bar, touch', () => {
       expect(k.left, label).toBeGreaterThanOrEqual(g.row.left);
       expect(k.right, label).toBeLessThanOrEqual(g.row.right);
     }
-    // The hide button stays at the end, outside the scrolling row.
     const hideKey = g.keys.find((x) => x.label === 'Hide keyboard');
     expect(hideKey?.left ?? 0).toBeGreaterThanOrEqual(g.row.right - 0.5);
     expect(hideKey?.right ?? Infinity).toBeLessThanOrEqual(g.width + 0.5);
-    // The grid lost rows to the keyboard and the bar, and said so to the host.
-    // (Once the grid has settled: the chrome stepping aside refits it once more.)
+    // Wait for the grid to settle: the chrome stepping aside refits it once more.
     const rowsNow = () => f.evaluate(() => document.querySelectorAll('.lem-test-rows > div').length);
     await expect.poll(async () => (termA(await hostLog('resize'), 0).at(-1)?.rows ?? -1) === (await rowsNow())).toBe(true);
     const rowsUp = await rowsNow();
     expect(rowsUp).toBeLessThan(rowsBefore);
-    // The whole bar is in the page's viewport, at the frame's bottom.
     const frameBox = await (await f.frameElement()).boundingBox();
     const vh = PHONE.viewport.height - PHONE.kb;
     expect((frameBox?.y ?? 0) + g.bar.bottom).toBeLessThanOrEqual(vh + 0.5);
 
-    // The keyboard goes down: the bar goes, the chrome and the rows come back.
     await keyboardDown(page, PHONE);
     await expect(toolbar(f)).toBeHidden();
     await expect(workspace(page)).not.toHaveAttribute('data-typing', /./);
     await expect(page.getByTestId('phone-bar')).toBeVisible();
     await expect.poll(() => f.evaluate(() => document.querySelectorAll('.lem-test-rows > div').length)).toBe(rowsBefore);
-    // Without the focus, no keyboard: a shorter frame alone shows no bar.
+    // Without the focus a shorter frame alone is no keyboard.
     await f.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     await keyboardUp(page, PHONE);
     await page.waitForTimeout(500);
@@ -256,8 +216,7 @@ test.describe('key bar, touch', () => {
   });
 
   test('panes on a phone: typing, the phone bar steps aside (the pane header stays); a terminal chosen while the keyboard is up has the bar', async ({ page, browserName }) => {
-    // Screenshots for review (RT_SCREENS=1, Chromium): CDP's capture, as
-    // in the screens test below (Playwright's took the frame's focus).
+    // CDP's capture: Playwright's screenshot took the frame's focus.
     const screens = process.env.RT_SCREENS === '1' && browserName === 'chromium';
     const shot = async (name: string) => {
       if (!screens) return;
@@ -268,7 +227,6 @@ test.describe('key bar, touch', () => {
       writeFileSync(`./results/screens/keybar-panes-${name}.png`, Buffer.from(data, 'base64'));
       await cdp.detach();
     };
-    // termA | termB, made on a wide screen, then a phone: one pane, chips.
     await page.setViewportSize({ width: 1280, height: 800 });
     await signIn(page, 'u1', '/workspaces');
     await open(page, RES.termA);
@@ -289,7 +247,6 @@ test.describe('key bar, touch', () => {
     };
     const fA = await resourceFrame(page, RES.termA);
     const fB = await resourceFrame(page, RES.termB);
-    // Each shown once on the phone, keyboard down; termA last.
     await choose(1);
     await expect(fB.locator('.lem-test-rows')).toContainText('$');
     await choose(0);
@@ -298,9 +255,6 @@ test.describe('key bar, touch', () => {
     expect(await focusIs(fA)).toBe('xterm');
     await shot('1-keyboard-down');
 
-    // The keyboard up for termA: the bar; the phone bar (the Workspace
-    // menu and the chips) steps aside, the pane header stays, and every
-    // row, the prompt's among them, is above the bar.
     await keyboardUp(page, PHONE);
     await expect(toolbar(fA)).toBeVisible();
     await expect(bar).toHaveCount(0);
@@ -312,13 +266,9 @@ test.describe('key bar, touch', () => {
     })).toBe(true);
     await shot('2-typing');
 
-    // The keyboard stays up as the focus goes elsewhere (a field: the
-    // Workspace's own place for the keys stands in for it): the phone bar
-    // is back, and termB is chosen with the keyboard still up. Its frame,
-    // hidden while the keyboard came up, is shown already short, then
-    // given the keys: the keyboard is up for it, so is its bar. (Whether
-    // the frame sees its new size before or after the focus comes is a
-    // race; the next step fixes the order.)
+    // Focusing the Workspace stands in for a field: the keyboard stays up as
+    // the focus leaves the frame. Whether termB's frame sees its new size
+    // before or after the focus is a race; the next step fixes the order.
     await workspace(page).focus();
     await expect(bar).toBeVisible();
     await expect(toolbar(fA)).toBeHidden();
@@ -328,9 +278,8 @@ test.describe('key bar, touch', () => {
     await expect(toolbar(fB)).toBeVisible();
     await expect(workspace(page)).toHaveAttribute('data-typing', 'true');
     await expect(bar).toHaveCount(0);
-    // The size first, then the focus: termB loses the keys with the
-    // keyboard still up (the phone bar back, its frame looks at its
-    // height without the focus), then is tapped. The bar again.
+    // Size first, then focus: termB loses the keys with the keyboard still
+    // up, then is tapped.
     await workspace(page).focus();
     await expect(bar).toBeVisible();
     await expect(toolbar(fB)).toBeHidden();
@@ -340,7 +289,6 @@ test.describe('key bar, touch', () => {
     await expect(toolbar(fB)).toBeVisible();
     await expect(bar).toHaveCount(0);
 
-    // The keyboard down: the bar goes, the phone bar comes back.
     await keyboardDown(page, PHONE);
     await expect(toolbar(fB)).toBeHidden();
     await expect(bar).toBeVisible();
@@ -376,7 +324,6 @@ test.describe('key bar, touch', () => {
     for (const name of ['Escape', 'Tab', 'Left', 'Down', 'Up', 'Right']) await key(f, name).tap();
     await sent(t, '\x1b\t\x1b[D\x1b[B\x1b[A\x1b[C', 'esc, tab and the arrows, normal cursor mode');
     expect(await focusIs(f), 'a key took the focus from the terminal').toBe('xterm');
-    // Further along the row.
     t = Date.now();
     await key(f, 'Home').scrollIntoViewIfNeeded();
     for (const name of ['Home', 'End', 'Page up', 'Page down']) await key(f, name).tap();
@@ -389,8 +336,7 @@ test.describe('key bar, touch', () => {
     expect(await focusIs(f)).toBe('xterm');
     await expect(toolbar(f)).toBeVisible();
 
-    // A full-screen program's application cursor mode (DECCKM): xterm's own
-    // encoding, as for a hardware key.
+    // Application cursor mode (DECCKM): xterm's own encoding, as for a hardware key.
     await command(page, f, 'appcursor', 'app cursor');
     t = Date.now();
     await key(f, 'Home').scrollIntoViewIfNeeded();
@@ -410,8 +356,8 @@ test.describe('key bar, touch', () => {
     const ctrl = key(f, 'Control');
     await expect(ctrl).toHaveAttribute('aria-pressed', 'false');
 
-    // Armed, then "c" through the textarea's input path (as a phone's
-    // keyboard types it: an input event, no key): ^C once, and ctrl lets go.
+    // Through the textarea's input path, as a phone's keyboard types: an
+    // input event, no key.
     await ctrl.tap();
     await expect(ctrl).toHaveAttribute('aria-pressed', 'true');
     expect(await modState(f, 'Control')).toBe('armed');
@@ -423,14 +369,12 @@ test.describe('key bar, touch', () => {
     await page.keyboard.insertText('c');
     await sent(t, 'c', 'the next c, ctrl released');
 
-    // The same through a key event (a keyboard that sends keys).
     await ctrl.tap();
     t = Date.now();
     await page.keyboard.press('KeyB');
     await sent(t, '\x02', 'ctrl armed, then b pressed (tmux\'s prefix)');
     await expect(ctrl).toHaveAttribute('aria-pressed', 'false');
 
-    // Locked by a double tap: across two characters, until tapped again.
     await ctrl.tap();
     await ctrl.tap();
     expect(await modState(f, 'Control')).toBe('locked');
@@ -446,7 +390,6 @@ test.describe('key bar, touch', () => {
     await page.keyboard.insertText('x');
     await sent(t, 'x', 'ctrl unlocked');
 
-    // alt: ESC before the character.
     const alt = key(f, 'Alt');
     await alt.tap();
     t = Date.now();
@@ -454,7 +397,6 @@ test.describe('key bar, touch', () => {
     await sent(t, '\x1bb', 'alt then b');
     await expect(alt).toHaveAttribute('aria-pressed', 'false');
 
-    // Both.
     await ctrl.tap();
     await alt.tap();
     t = Date.now();
@@ -462,7 +404,6 @@ test.describe('key bar, touch', () => {
     await sent(t, '\x1b\x18', 'ctrl and alt, then x');
     expect([await modState(f, 'Control'), await modState(f, 'Alt')]).toEqual(['off', 'off']);
 
-    // On the bar's own keys: xterm's modified-key encodings.
     await ctrl.tap();
     t = Date.now();
     await key(f, 'Left').tap();
@@ -475,22 +416,18 @@ test.describe('key bar, touch', () => {
     t = Date.now();
     await key(f, 'Slash').tap();
     await sent(t, '\x1f', 'ctrl and / (^_)');
-    // A key the keyboard sends as a key: Enter with alt, as xterm's Alt+Enter.
     await alt.tap();
     t = Date.now();
     await page.keyboard.press('Enter');
     await sent(t, '\x1b\r', 'alt and the keyboard\'s Enter');
     expect(await modState(f, 'Alt')).toBe('off');
 
-    // More than one character at once (a word, dictation): as it is, and
-    // the armed ctrl lets go without changing it.
     await ctrl.tap();
     t = Date.now();
     await page.keyboard.insertText('hello');
     await sent(t, 'hello', 'a multi-character insert with ctrl armed');
     expect(await modState(f, 'Control')).toBe('off');
 
-    // A paste, even of one character, takes no modifier.
     await ctrl.tap();
     t = Date.now();
     await f.evaluate(() => {
@@ -503,13 +440,12 @@ test.describe('key bar, touch', () => {
     expect(await focusIs(f)).toBe('xterm');
   });
 
-  // The paste field over the grid (term.js "Touch paste"), focused where a
-  // long press on a blank cell would have the platform focus it.
+  // The paste field is focused here where a long press on a blank cell would
+  // have the platform focus it.
   test('with the paste field over the grid: it ends above the bar; a bar key reaches the shell and the keyboard stays; an armed ctrl applies to a character or a key typed at the field', async ({ page }) => {
     const f = await shell(page);
     await keyboardUp(page, PHONE);
     await expect(toolbar(f)).toBeVisible();
-    // Once the terminal has refitted to the box above the bar.
     await expect.poll(() => f.evaluate(() => {
       const l = (document.querySelector('.lem-paste-layer') as HTMLElement).getBoundingClientRect();
       const top = (document.querySelector('.lem-keybar') as HTMLElement).getBoundingClientRect().top;
@@ -532,15 +468,13 @@ test.describe('key bar, touch', () => {
     await page.waitForTimeout(100);
     await expect(toolbar(f)).toBeVisible();
 
-    // A bar key is a key: it reaches the shell, and the focus stays in the
-    // field or goes to xterm's input (the bar's keepFocus), the keyboard up.
+    // The focus may stay in the field or move to xterm's input (keepFocus).
     let t = Date.now();
     await key(f, 'Tab').tap();
     await sent(t, '\t', 'tab on the bar with the paste field focused');
     expect(['field', 'xterm'], 'the focus left the terminal\'s inputs').toContain(await editing());
     await expect(toolbar(f)).toBeVisible();
 
-    // ctrl armed, then the field focused (a long press), then typed at it.
     const ctrl = key(f, 'Control');
     await ctrl.tap();
     await focusField();
@@ -575,22 +509,18 @@ test.describe('key bar, touch', () => {
     expect(n).toBeLessThanOrEqual(20);
     await page.waitForTimeout(600);
     expect(countOf(await typedSince(t), '\x1b[D'), 'the repeat went on after the finger lifted').toBe(n);
-    // A tap is one.
     t = Date.now();
     await key(f, 'Right').tap();
     await sent(t, '\x1b[C', 'a tap on right');
-    // The terminal's own focus kept throughout.
     expect(await focusIs(f)).toBe('xterm');
 
-    // A sideways drag that starts on a key: no key.
     t = Date.now();
     await hold(page, browserName, key(f, 'Down'), 200, { dx: -120 });
     await page.waitForTimeout(500);
     expect(JSON.stringify(await typedSince(t)), 'a drag on the bar typed').toBe('""');
     expect(await focusIs(f)).toBe('xterm');
 
-    // Hide keyboard: the terminal's input loses the focus (the system's
-    // keyboard then goes), and the bar goes with it.
+    // The system's keyboard goes once the terminal's input loses the focus.
     await key(f, 'Hide keyboard').tap();
     await expect(toolbar(f)).toBeHidden();
     expect(await focusIs(f)).toBe('none');
@@ -598,8 +528,7 @@ test.describe('key bar, touch', () => {
 
   test('hide keyboard: the keyboard stays down once the tap is over (the rest of the tap lands where the bar was, on the grid); a tap on the grid brings it back', async ({ page }) => {
     const f = await shell(page);
-    // The terminal's input taking the focus again within ms of now (its
-    // focus event), else 'kept away'.
+    // 'refocused' if the terminal's input takes the focus within ms, else 'kept away'.
     const watch = (ms: number) =>
       f.evaluate((ms) => {
         const ta = document.querySelector('.xterm-helper-textarea');
@@ -611,13 +540,9 @@ test.describe('key bar, touch', () => {
       }, ms);
     const watched = () => f.evaluate(() => (window as unknown as { refocused?: Promise<string> }).refocused);
 
-    // The rest of a tap as Safari on iOS delivers it: WebKit hit-tests its
-    // click after the finger lifted and dispatches it on a later turn of its
-    // run loop (WebPage::handleSyntheticClick, then completeSyntheticClick,
-    // which presses at the point as it is then). By then the bar is gone and
-    // the grid is under the finger. Neither harness browser does this by
-    // itself (Chromium clicks the bar before it goes), so it is replayed
-    // here, at the point where Hide keyboard was, at what is there now.
+    // Safari on iOS hit-tests a tap's click after the finger lifts, on a later
+    // run-loop turn, when the bar is gone and the grid is under the finger.
+    // Neither harness browser does this, so it is replayed here.
     const restOfTap = (at: { x: number; y: number }) =>
       f.evaluate(({ x, y }) => {
         const n = document.elementFromPoint(x, y);
@@ -638,21 +563,18 @@ test.describe('key bar, touch', () => {
       await key(f, 'Hide keyboard').tap();
       await expect(toolbar(f)).toBeHidden();
       expect(await restOfTap(at), 'the grid is under the finger once the bar has gone').toBe(true);
-      // The keyboard goes down, as the system's does once the input lost the
-      // focus: the frame grows back under the finger (the dashboard's chrome
-      // comes back), the grid where the bar was.
+      // As the system's keyboard does once the input lost the focus.
       await keyboardDown(page, PHONE);
       expect(await watched(), `round ${round}: the tap that hid the keyboard focused the terminal again`).toBe('kept away');
       expect(await focusIs(f)).toBe('none');
       await expect(toolbar(f)).toBeHidden();
-      // A later tap on the grid: the input again (the keyboard comes up).
       await activateFrame(page, f, { tap: true });
       await f.locator('.xterm').tap();
       await expect.poll(() => focusIs(f)).toBe('xterm');
     }
 
-    // A tap on the grid at once after Hide keyboard (a new touch) is not
-    // taken for the rest of the one before.
+    // A new tap on the grid right after Hide keyboard must not be taken for
+    // the rest of the one before.
     await keyboardUp(page, PHONE);
     await expect(toolbar(f)).toBeVisible();
     await key(f, 'Hide keyboard').tap();
@@ -660,7 +582,6 @@ test.describe('key bar, touch', () => {
     await activateFrame(page, f, { tap: true });
     await f.locator('.xterm').tap();
     await expect.poll(() => focusIs(f)).toBe('xterm');
-    // And the keys still work: up again, a key typed, the focus kept.
     await keyboardUp(page, PHONE);
     await expect(toolbar(f)).toBeVisible();
     const t = Date.now();
@@ -671,8 +592,7 @@ test.describe('key bar, touch', () => {
 
   test('an iOS-like visual viewport (the layout viewport not shrinking): the bar\'s bottom at the visual viewport\'s, the rows above it', async ({ page }) => {
     const f = await shell(page);
-    // The frame's own visualViewport, as Safari has it for a page whose
-    // keyboard covers the layout viewport: shorter by the keyboard.
+    // As Safari has it when the keyboard covers the layout viewport.
     await f.evaluate((kb) => {
       const fake = new EventTarget();
       Object.defineProperties(fake, {
@@ -728,8 +648,6 @@ test.describe('key bar, touch', () => {
     expect(await layout(), 'locking ctrl moved a key').toEqual(off);
     await key(f, 'Control').tap();
     expect(await modState(f, 'Control')).toBe('off');
-    // Flat: no key has a background, border or shadow at rest, and each
-    // key's tap area is 44 px tall.
     const look = await f.evaluate(() =>
       [...document.querySelectorAll('.lem-keybar .lem-key')].map((k) => {
         const c = getComputedStyle(k);
@@ -746,19 +664,16 @@ test.describe('key bar, touch', () => {
     const f = await shell(page);
     await command(page, f, 'ruler', 'ruler done');
     // CDP's capture, not page.screenshot: Playwright's took the focus from
-    // the frame (its cursor went hollow and the bar went, as with the
-    // keyboard down). The strip's second look (flat labels): -v2.
+    // the frame, and the bar went with it.
     const cdp = await page.context().newCDPSession(page);
     mkdirSync('./results/screens', { recursive: true });
     const shot = async (name: string) => {
       const { data } = (await cdp.send('Page.captureScreenshot', { format: 'png' })) as { data: string };
       writeFileSync(`./results/screens/keybar-${name}-v2.png`, Buffer.from(data, 'base64'));
     };
-    // The grid focused, no keyboard: no bar.
     await page.waitForTimeout(400);
     await expect(toolbar(f)).toBeHidden();
     await shot('phone-no-keyboard');
-    // The keyboard up (the page's viewport ends at its top, as on a phone).
     await keyboardUp(page, phone);
     await expect(toolbar(f)).toBeVisible();
     await page.waitForTimeout(400);
@@ -795,11 +710,6 @@ test.describe('key bar, touch', () => {
   });
 });
 
-/**
- * termA open as its "Can view" guest opens it (lib/viewer.ts: Shared with
- * me, Open; the fake engine's view stream, fakehost/view.go), its grid
- * tapped.
- */
 async function viewShell(page: Page): Promise<{ f: Frame; v: Viewer }> {
   // The page's own full screen, as on iPhone Safari (no element fullscreen).
   await page.addInitScript(() => Object.defineProperty(Document.prototype, 'fullscreenEnabled', { get: () => false }));
@@ -808,17 +718,15 @@ async function viewShell(page: Page): Promise<{ f: Frame; v: Viewer }> {
   await expect.poll(async () => synsOf(await hostLog('syn'), t0).map((l) => l.mode), { message: 'a view SYN' }).toContain('view');
   const f = await resourceFrame(page, RES.termA);
   await expect(f.locator('.lem-test-rows')).toContainText('lem-rt view');
-  // Full screen: a guest's pane carries the share's header (whose terminal,
-  // who is in it), which with a phone's keyboard up leaves the frame a row
-  // or so, too little for any bar (KEYBAR.minTerminal); full screen, a bar
-  // would have the room, and only the view keeps it away.
+  // Out of full screen the share's header leaves too little room for any bar
+  // with the keyboard up; in full screen only the view can keep the bar away.
   await fullScreen(page, RES.termA);
   await activateFrame(page, f, { tap: true });
   await f.locator('.xterm').tap();
   return { f, v };
 }
 
-/** What the frame sent on termA's view stream since t0 other than history requests (tag 6), and its stdin. */
+/** History requests (tag 6) are left out. */
 async function viewSentSince(t0: number): Promise<{ tags: number[]; stdin: string }> {
   await new Promise((r) => setTimeout(r, 1000)); // what is in flight lands first
   const tags = termA(await hostLog('view-in'), t0)
@@ -827,10 +735,6 @@ async function viewSentSince(t0: number): Promise<{ tags: number[]; stdin: strin
   return { tags, stdin: await typedSince(t0) };
 }
 
-// A view (term.js view mode): the guest types nothing, so no bar
-// (keyBarAllowed, and the view's read-only input, which is no editing for
-// the bar), and whatever a bar key would send meets the view's gates (the
-// key handler, onData, send), as a typed key does.
 test.describe('key bar, a view', () => {
   test.skip(({ browserName }) => browserName === 'firefox', 'Chromium and WebKit only (README, Skips)');
   test.use({
@@ -853,8 +757,7 @@ test.describe('key bar, a view', () => {
     await keyboardUp(page, PHONE);
     const t0 = Date.now();
     await f.evaluate(() => {
-      // The bar's buttons, hidden in a view, pressed anyway: ctrl, alt and
-      // every key, as a tap (pointer events) and as a click.
+      // Hidden in a view, but pressed anyway, as a tap and as a click.
       const buttons = [...document.querySelectorAll('.lem-keybar .lem-key')].filter((b) => b.getAttribute('aria-label') !== 'Hide keyboard');
       for (const b of buttons) {
         for (const type of ['pointerdown', 'pointerup']) {
@@ -862,9 +765,7 @@ test.describe('key bar, a view', () => {
         }
       }
       for (const b of buttons) b.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-      // What the bar dispatches for a key (keybar.js sendKey), at xterm's
-      // input: esc, tab, enter, the arrows, home, end, the page keys, ctrl+c
-      // and alt+b.
+      // What keybar.js sendKey dispatches at xterm's input.
       const ta = document.querySelector('.xterm-helper-textarea');
       const keys: [string, string, number, boolean, boolean][] = [
         ['Escape', 'Escape', 27, false, false],
@@ -906,8 +807,6 @@ test.describe('key bar, a view', () => {
       (window as { lemSame?: boolean }).lemSame = true;
     });
     const t0 = Date.now();
-    // The guest's share becomes Can type: the next permit says control.
-    // (Out of full screen for the connection's dialog, and back.)
     await page.getByRole('button', { name: /^Exit full screen: shell/ }).click();
     v.control();
     await reconnect(page, RES.termA);
@@ -933,8 +832,6 @@ test.describe('key bar, a view', () => {
           view: document.body.classList.contains('lem-view'),
           hatched: getComputedStyle(document.getElementById('terminal') as Element).backgroundImage.includes('gradient'),
           transform: x?.style.transform ?? '',
-          // The grid at the box's top left, its last row within a row of
-          // the box's bottom, and the box above the bar.
           topLeft: s !== undefined && p !== undefined && Math.abs(s.left - p.left) <= 1 && Math.abs(s.top - p.top) <= 1,
           filled: s !== undefined && p !== undefined && rows > 0 && p.bottom - s.bottom < s.height / rows + 1,
           above: s !== undefined && p !== undefined && b !== undefined && s.bottom <= b.top + 0.5 && p.bottom <= b.top + 0.5,
@@ -954,7 +851,6 @@ test.describe('key bar, a view', () => {
     expect(g, "the view's letterbox or scale is gone").toMatchObject({ view: false, hatched: false, transform: '' });
     // The control stream has the grid's size, not the view's 100 x 30.
     await expect.poll(async () => termA(await hostLog('resize'), t0).at(-1)?.rows).toBe(g.rows);
-    // And the bar types again.
     const t1 = Date.now();
     await key(f, 'Tab').tap();
     await sent(t1, '\t', 'tab after the view');
@@ -1005,13 +901,11 @@ test.describe('key bar, find', () => {
     await expect(f.getByRole('search')).toBeVisible();
     const field = f.getByRole('textbox', { name: 'Find in terminal' });
     await expect(field).toBeFocused();
-    // The bar is held: its keys go nowhere (forced: a held bar is
-    // aria-disabled, which a tap would wait out), and it says so (dimmed).
+    // Forced: a held bar is aria-disabled, which a tap would wait out.
     for (const name of ['Slash', 'Hyphen', 'Escape', 'Up', 'Tab', 'Page up']) await key(f, name).tap({ force: true });
     await sent(t, '', "the bar's keys reached the shell while find's field had the focus");
     await expect(field, 'the field kept the focus').toBeFocused();
     await expect(toolbar(f)).toHaveAttribute('aria-disabled', 'true');
-    // Find closed: the bar's keys are the terminal's again.
     await f.getByRole('button', { name: 'Close find' }).click();
     await expect(toolbar(f)).not.toHaveAttribute('aria-disabled', 'true');
     await key(f, 'Slash').tap();
@@ -1033,7 +927,6 @@ test.describe('key bar, desktop', () => {
     await page.setViewportSize({ width: size.width, height: size.height - 400 });
     await page.waitForTimeout(600);
     await expect(toolbar(f)).toBeHidden();
-    // And typing is untouched.
     const t = Date.now();
     await page.keyboard.type('c');
     await sent(t, 'c', 'a c typed on the desktop');

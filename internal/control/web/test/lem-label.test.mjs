@@ -1,19 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
-
-// node --test internal/control/web/test/lem-label.test.mjs
 
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -42,8 +28,7 @@ test('every label vector matches', async () => {
     }
 });
 
-// The engine computes the same strings for the Origin rule
-// (internal/engine/resources TestAppOriginVectors).
+// The engine checks Origin against the same vectors; the two must agree.
 test('every full-origin vector matches resourceOrigin', async () => {
     assert.ok(vectors.origins.length >= 4);
     for (const o of vectors.origins) {
@@ -59,8 +44,8 @@ test('pairs that differ in one input give distinct labels', () => {
     }
 });
 
-// The mutation: drop any input and a pair collides. Proven here on the
-// vectors rather than by editing the module.
+// Shows the vectors would catch a label that dropped an input, without
+// editing the module.
 test('dropping any input makes some vector pair collide', async () => {
     const { createHash } = await import('node:crypto');
     for (const drop of ['cp_origin', 'user_id', 'machine_id', 'resource_id']) {
@@ -103,7 +88,6 @@ test('prefix follows the resource kind', () => {
     assert.throws(() => prefixFor('op_01JDX5Q0Z8K3M4N5P6R7S8T9VW'), ProtocolError);
 });
 
-// A frame's tab shell, t<own core>, from its own host only.
 test('tabOrigin: the own host with the prefix swapped to t, its port, https only; never for a t or foreign host', () => {
     const loc = (hostname, port = '', protocol = 'https:') => ({ hostname, port, protocol });
     const app = 'asm3vct53mexzblbhcgon.u.lem.test';
@@ -140,7 +124,6 @@ test('labelOrigin: the one builder of label origins; kind a, r or t only, a 20-c
         ['a', core.toUpperCase()], ['a', 'evil.test/x0000000000'], ['a', undefined]]) {
         assert.throws(() => labelOrigin(kind, c, 'u.lem.test', ''), ProtocolError, `${kind} ${c}`);
     }
-    // resourceOrigin goes through it.
     const v = vectors.labels.find((x) => x.id === 'base-app');
     assert.equal(await resourceOrigin(ids(v), vectors.origin_suffix, ''), labelOrigin('a', v.core, vectors.origin_suffix, ''));
 });

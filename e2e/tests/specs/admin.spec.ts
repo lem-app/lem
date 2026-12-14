@@ -1,33 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
 
-// The operator's admin dashboard against
-// the real control plane: lem-control serves it on a Unix socket, shared
-// with this container as the bundle shares it with the host's SSH user, and
-// a TCP forward on 127.0.0.1 stands in for `ssh -L`. Every page loads with
-// the data the earlier phases made, within its CSP and from its own origin
-// only, and is screenshot at desktop and laptop widths. The security tests
-// are the ones a browser can make: the public listener has no admin path,
-// a rebound name and another local origin are refused, the API wants the
-// access token (and the token never shows anywhere), and the public
-// dashboard's bundle has no admin code. The door's rules one by one are
-// security tests in internal/cp/adminweb.
-//
-// The access token: lem-control writes a fresh one beside the socket at
-// each start (admin.token, the admin-sock volume mounted read-only here);
-// the operator fetches it over SSH and pastes it into the prompt.
+// The admin dashboard against the real control plane: lem-control serves it
+// on a Unix socket, and a TCP forward on 127.0.0.1 stands in for `ssh -L`.
+// lem-control writes a fresh access token beside the socket at each start.
 
 import fs from 'node:fs';
 import http from 'node:http';
@@ -46,7 +22,7 @@ const A = `http://127.0.0.1:${PORT}`;
 const ATTACKER_PORT = 8446;
 const SCREENS = path.resolve('results/admin-screens');
 
-// What the forward saw come back: each response's status, in order.
+// Every status the socket answered through the forward.
 const statuses: number[] = [];
 let forward: net.Server | undefined;
 let attacker: http.Server | undefined;
@@ -64,8 +40,8 @@ test.beforeAll(async () => {
     upstream.on('error', end);
   });
   await new Promise<void>((ok) => forward?.listen(PORT, '127.0.0.1', ok));
-  // Another local origin: what any other program on the operator's laptop
-  // could serve to its browser while the tunnel is open.
+  // Any other program on the operator's laptop could serve this origin while
+  // the tunnel is open.
   attacker = http.createServer((_req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/html' });
     res.end('<!doctype html><title>another local page</title><h2>attacker</h2>');
@@ -88,8 +64,6 @@ async function api<T>(page: Page, p: string): Promise<T> {
 
 type Paged<T = { id: string }> = { items: T[]; total: number };
 
-// Watches a page: every request stays on the admin origin, no CSP
-// violation, every API answer 200.
 function watch(page: Page) {
   const problems: string[] = [];
   page.on('request', (r) => {
@@ -110,7 +84,6 @@ async function loaded(page: Page) {
   await expect(page.locator('[aria-busy="true"]')).toHaveCount(0, { timeout: 15_000 });
 }
 
-// Usable: nothing wider than the window but tables, which scroll.
 async function noSideways(page: Page, what: string, width: number) {
   const overflow = await page.evaluate(() => {
     const w = document.documentElement.clientWidth;
@@ -131,7 +104,6 @@ function expectCsp(csp: string, url: string) {
 
 const PROMPT = 'Paste the access token';
 
-// Pastes a token into the prompt and opens.
 async function paste(page: Page, t: string) {
   await page.getByLabel('Access token').fill(t);
   await page.getByRole('button', { name: 'Open' }).click();
@@ -157,7 +129,6 @@ test('every admin page loads, within its CSP, and is screenshot at desktop and l
   ];
   const widths = [[1440, 900, 'desktop'], [1280, 800, 'laptop']] as const;
 
-  // The prompt first: nothing is held in this tab yet.
   for (const [width, height, tag] of widths) {
     await page.setViewportSize({ width, height });
     const r = await page.goto(`${A}/admin/`);
@@ -167,13 +138,11 @@ test('every admin page loads, within its CSP, and is screenshot at desktop and l
     await noSideways(page, 'the token prompt', width);
     await page.screenshot({ path: path.join(SCREENS, `${tag}-token.png`), fullPage: true });
   }
-  // A wrong token: the prompt stays, and says so.
   await page.setViewportSize({ width: 1440, height: 900 });
   await paste(page, 'not-the-token-not-the-token-not-the-token-0');
   await expect(page.getByText('That token was not accepted.', { exact: false })).toBeVisible();
   await expect(page.getByRole('heading', { name: PROMPT })).toBeVisible();
   await page.screenshot({ path: path.join(SCREENS, 'desktop-token-wrong.png'), fullPage: true });
-  // The real one, fetched as the operator would: the overview opens.
   await paste(page, `${token()}\n`);
   await expect(page.getByRole('heading', { name: PROMPT })).toHaveCount(0);
   await loaded(page);
@@ -193,8 +162,7 @@ test('every admin page loads, within its CSP, and is screenshot at desktop and l
   }
   expect(problems, 'requests elsewhere, CSP violations or failed API calls').toEqual([]);
 
-  // The email reveal: one entry, its email only after asking (bound
-  // entries already show their user's email beside the user id).
+  // Bound entries already show their user's email, so there may be no button.
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`${A}/admin/signups`);
   await loaded(page);
@@ -205,9 +173,6 @@ test('every admin page loads, within its CSP, and is screenshot at desktop and l
     await expect.poll(() => page.getByText(/@lem\.test/).count()).toBeGreaterThan(before);
     await page.screenshot({ path: path.join(SCREENS, 'desktop-signups-email-shown.png'), fullPage: true });
   }
-  // The Users list shows each user's email (the operator's decision of
-  // 2026-12-06); a search by email narrows it, and the address is never in
-  // the page's URL.
   await page.goto(`${A}/admin/users`);
   await loaded(page);
   await expect(page.locator('table tbody').getByText('alice@lem.test').first()).toBeVisible();
@@ -219,9 +184,6 @@ test('every admin page loads, within its CSP, and is screenshot at desktop and l
   expect(page.url()).not.toContain('%40');
   await page.screenshot({ path: path.join(SCREENS, 'desktop-users-email-search.png'), fullPage: true });
 
-  // The Machines list shows each machine's name and its owner's email
-  // (the operator's decision of 2026-12-06); its search matches a part of
-  // either, and never goes in the page's URL.
   const m0 = machines.items[0]!;
   expect(m0.owner_email, 'the first machine has an owner with an email').toContain('@');
   await page.goto(`${A}/admin/machines`);
@@ -229,15 +191,13 @@ test('every admin page loads, within its CSP, and is screenshot at desktop and l
   await expect(page.locator('table tbody').getByText(m0.owner_email).first()).toBeVisible();
   if (m0.name !== '') await expect(page.locator('table tbody').getByText(m0.name).first()).toBeVisible();
   const search = page.getByLabel('Search by name or owner email');
-  // The list's request with this search, as the page sends it after its
-  // debounce.
+  // The page searches after a debounce, so wait for the request itself.
   const searched = (q: string) =>
     page.waitForResponse((r) => {
       const u = new URL(r.url());
       return u.pathname === '/admin/api/v1/machines' && u.searchParams.get('search') === q;
     });
-  // A search that matches nothing empties the list: the search ran, and the
-  // checks below cannot pass on the unfiltered list.
+  // Proves the search runs, so the checks below cannot pass on the unfiltered list.
   const none = `no-such-machine-${Date.now()}`;
   let done = searched(none);
   await search.fill(none);
@@ -268,7 +228,6 @@ test('the public listener serves no admin path', async ({ page }) => {
 });
 
 test('the public dashboard bundle carries no admin code', async ({ page }) => {
-  // Every script the entry page loads, and every chunk they import.
   const scripts = async (origin: string, entry: string) => {
     const page0 = `${origin}${entry}`;
     const html = await (await page.request.get(page0)).text();
@@ -315,8 +274,7 @@ test('a rebound name and another local origin are refused', async ({ page }) => 
     await browser.close();
   }
 
-  // Another origin on the same machine (a local dev server, say), and the
-  // public dashboard's own origin: neither reads nor frames the admin.
+  // Another origin on the same machine, such as a local dev server.
   for (const origin of [`http://127.0.0.1:${ATTACKER_PORT}`, `http://localhost:${ATTACKER_PORT}`]) {
     await page.goto(`${origin}/`);
     statuses.length = 0;
@@ -345,14 +303,13 @@ test('a rebound name and another local origin are refused', async ({ page }) => 
       return res;
     }, A);
     expect(out[0], `${origin} read the admin API`).toBe('cors:blocked');
-    // Opaque, or refused outright (the door's 403 carries
-    // Cross-Origin-Resource-Policy: same-origin): never readable.
+    // Refused outright when the door's 403 carries
+    // Cross-Origin-Resource-Policy: same-origin.
     expect(['no-cors:opaque', 'no-cors:blocked'], `${origin}: a no-cors read is readable`).toContain(out[1]);
     const framed = page.frames().find((f) => f.url().startsWith(A));
     if (framed) {
       expect(await framed.locator('h1').count().catch(() => 0), `${origin} framed the admin`).toBe(0);
     }
-    // What the socket answered them: refusals only, never data.
     expect(statuses.length, `the requests from ${origin} reached the door`).toBeGreaterThan(0);
     expect(statuses.filter((s) => s === 200), `the door served ${origin}: ${statuses.join(',')}`).toEqual([]);
   }
@@ -361,7 +318,7 @@ test('a rebound name and another local origin are refused', async ({ page }) => 
 test('the API wants the access token, and the token shows nowhere', async ({ page }) => {
   const t = token();
   expect(t, 'lem-control wrote a base64url token').toMatch(/^[A-Za-z0-9_-]{43}$/);
-  // Without it, with the old fixed value, or with a wrong one: 401, no data.
+  // 'Lem-Admin: 1' is the old fixed value.
   const wrong = `${t.slice(0, -1)}${t.endsWith('A') ? 'B' : 'A'}`;
   for (const p of ['service', 'overview', 'users', 'system']) {
     for (const [label, headers] of [
@@ -376,8 +333,6 @@ test('the API wants the access token, and the token shows nowhere', async ({ pag
     }
   }
 
-  // Through the browser: every response from the admin origin, and every
-  // page's HTML, title and address, carry no token.
   const bodies: Promise<{ url: string; text: string }>[] = [];
   page.on('response', (r) => {
     if (r.url().startsWith(`${A}/`) && r.request().method() === 'GET')
@@ -417,7 +372,6 @@ test('the API wants the access token, and the token shows nowhere', async ({ pag
   const seen = await Promise.all(bodies);
   expect(seen.filter((b) => b.url.includes('/admin/api/')).length, 'API answers were read').toBeGreaterThan(0);
   for (const b of seen) expect(b.text.includes(t), `the token in the answer to ${b.url}`).toBe(false);
-  // Forget token: the prompt is back, nothing held.
   await page.getByRole('button', { name: 'Forget token' }).click();
   await expect(page.getByRole('heading', { name: 'Paste the access token' })).toBeVisible();
   expect(await page.evaluate(() => sessionStorage.getItem('lem-admin-token'))).toBeNull();

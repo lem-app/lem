@@ -1,22 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
 
-// What every measurement shares. Results go, one JSON
-// line per measurement, to results/panes-measure/<engine>.jsonl, which
-// scripts/panes-measure.sh copies out. The browser's processes are read
-// from /proc: the test process runs in the same container as the browser.
+// Browser processes are read from /proc: the test runs in the same container as the browser.
 
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
@@ -29,7 +14,6 @@ export function record(name: string, data: unknown): void {
   mkdirSync(OUT, { recursive: true });
   const line = JSON.stringify({ name, engine, at: new Date().toISOString(), data });
   appendFileSync(new URL(`${engine}.jsonl`, OUT), line + '\n');
-  // And in the report, for a quick look.
   console.log(`MEASURE ${engine} ${name} ${JSON.stringify(data)}`);
 }
 
@@ -63,8 +47,6 @@ function kindOf(cmd: string): string | null {
   return 'webkit-ui-or-other';
 }
 
-/** Every process of the browsers under /ms-playwright, with its memory and
- * CPU time. */
 export function procs(): Proc[] {
   const out: Proc[] = [];
   for (const d of readdirSync('/proc')) {
@@ -104,8 +86,7 @@ export function summary(ps: Proc[]): Record<string, unknown> {
   };
 }
 
-/** CPU used per process kind between two snapshots, in cores (seconds of
- * CPU per second of wall time). */
+/** In cores: seconds of CPU per second of wall time. */
 export function cpuBetween(a: Proc[], b: Proc[], seconds: number): Record<string, number> {
   const before = new Map(a.map((p) => [p.pid, p.cpu]));
   const out: Record<string, number> = {};
@@ -118,9 +99,8 @@ export function cpuBetween(a: Proc[], b: Proc[], seconds: number): Record<string
   return out;
 }
 
-/** The pid of the process running a document: it allocates a marked
- * 96 MiB in it, and the content process whose PSS rose by most of that is
- * the one. Null if none clearly rose. */
+/** Finds a document's process by allocating 96 MiB in it and seeing whose PSS rises; null if
+ * none clearly did. */
 export async function pidOf(run: (code: string) => Promise<unknown>): Promise<number | null> {
   const a = procs().filter(isContent);
   await run('window.__ballast = new Uint8Array(96 * 1024 * 1024).fill(7); 1');
@@ -164,7 +144,6 @@ export async function sleep(ms: number): Promise<void> {
   await new Promise((r) => setTimeout(r, ms));
 }
 
-/** D's fixture log (fixture.ts). */
 export interface FxLine {
   t: number;
   ev: string;
@@ -175,18 +154,14 @@ export async function fxLog(page: Page): Promise<FxLine[]> {
   return page.evaluate(() => (window as unknown as { fx: { log: FxLine[] } }).fx.log.slice());
 }
 
-/** A command to a fixture frame, through D's postMessage (no activation
- * reaches the frame by it). */
+/** Through D's postMessage, so no user activation reaches the frame. */
 export async function fxCmd(page: Page, name: string, msg: Record<string, unknown>): Promise<void> {
   await page.evaluate(([n, m]) => (window as unknown as { fx: { cmd(n: string, m: unknown): void } }).fx.cmd(n as string, m), [name, msg] as const);
 }
 
-/** Waits for a frame's report of the command it ran, and returns it. */
 export async function fxDid(page: Page, name: string, what: string, since: number, timeout = 20_000): Promise<FxLine> {
   const end = Date.now() + timeout;
   for (;;) {
-    // A frame's report keeps its own ev ('did', 'f-keydown', ...) and
-    // carries `from`, its name.
     const did = (await fxLog(page)).filter((x) => x.ev === 'did' && x['from'] === name && x['do'] === what && x.t >= since);
     const last = did[did.length - 1];
     if (last !== undefined) return last;
@@ -195,16 +170,13 @@ export async function fxDid(page: Page, name: string, what: string, since: numbe
   }
 }
 
-/** D's clock, as its log counts it. */
 export async function fxNow(page: Page): Promise<number> {
   return page.evaluate(() => (window as unknown as { fx: { now(): number } }).fx.now());
 }
 
-/** Real X input through Xvfb (xdotool), beside Playwright's injected input:
- * the events take the browser's own input path from the display server,
- * as a user's mouse does. Page coordinates are mapped to the screen by a
- * sweep: the pointer is moved down the screen until D sees a move, whose
- * clientX/clientY give the page's origin on the screen. Headed runs only. */
+/** Real X input through Xvfb takes the browser's own input path, unlike Playwright's injected
+ * input. The page's screen offset is found by sweeping the pointer until D sees a move. Headed
+ * runs only. */
 export interface XMouse {
   move(x: number, y: number): Promise<void>;
   down(): Promise<void>;

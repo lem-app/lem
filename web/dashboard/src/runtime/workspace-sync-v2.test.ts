@@ -1,24 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
-
-// The workspace kept as version 2:
-// a stored version 1 migrated and written, today's view unchanged on the
-// model, two devices agreeing, the conflict path, the deferred take, the
-// refused write and its banner, and a stored document treated as untrusted:
-// normalised, never crashing, never written back as the control plane
-// would refuse it.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WorkspacePut } from '@/api/client';
@@ -75,10 +56,9 @@ const V1DOC: WorkspaceStateV1 = {
   focus: 1,
 };
 
-/** A stored document is untrusted input: the wire gives whatever it holds. */
+// A stored document is untrusted input: the wire gives whatever it holds.
 const asState = (x: unknown): WorkspaceState => x as WorkspaceState;
 
-/** The control plane: user u_1's document, its revision, what was written. */
 function cp(start: { revision: number; state: WorkspaceState }) {
   const s = { revision: start.revision, state: start.state };
   const puts: { revision: number; state: WorkspaceState }[] = [];
@@ -106,7 +86,6 @@ function cp(start: { revision: number; state: WorkspaceState }) {
   return { api, puts, s, elsewhere };
 }
 
-/** A workspace that is only its model. */
 class FakeLayout implements SyncedDoc<Layout> {
   doc: Layout = V2.empty;
   adopted: Layout[] = [];
@@ -128,7 +107,6 @@ class FakeLayout implements SyncedDoc<Layout> {
   }
 }
 
-/** A device: today's Workspace on the version-2 model, and its sync. */
 function device(api: ReturnType<typeof cp>['api']) {
   const ws = new Workspaces(CFG as unknown as DashboardConfig, {} as never, {} as never, U, null, {
     panes: true,
@@ -142,7 +120,7 @@ const view = (ws: Workspaces) => {
   return { tabs: v.tabs.map((t) => t.id), layout: v.layout, panes: v.panes };
 };
 
-/** Passes the control plane's checks and the wire's schema. */
+// Passes the control plane's checks and the wire's schema.
 const takes = (st: WorkspaceState) => st.v === 2 && checkRule(st) === 0 && schemaTakes(st);
 
 const tick = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
@@ -171,7 +149,6 @@ describe('a stored version 1', () => {
     expect(s.state).toEqual(encode(migrate(V1DOC).layout));
     expect(takes(s.state)).toBe(true);
     expect(sync.status).toBe('saved');
-    // The tiling's edits, on the model: a pane moved below the other.
     expect(ws.movePane('tab_bbbb', { beside: 'tab_aaaa', side: 'bottom' })).toBeNull();
     await tick(DEBOUNCE_MS);
     expect(puts.map((p) => p.revision)).toEqual([3, 4]);
@@ -305,14 +282,12 @@ describe('the refused write', () => {
     window.dispatchEvent(new Event('pagehide'));
     await tick(10 * DEBOUNCE_MS);
     expect(api.putWorkspace).toHaveBeenCalledTimes(1);
-    // Try again: sent now, stored.
     sync.tryAgain();
     await tick();
     expect(api.putWorkspace).toHaveBeenCalledTimes(2);
     expect(puts.map((p) => p.revision)).toEqual([1]);
     expect(sync.refused).toBe(false);
     expect(s.revision).toBe(2);
-    // Refused again; Use the saved layout: the stored one adopted, nothing sent.
     api.putWorkspace.mockRejectedValueOnce(bad);
     ws.set(normalise(layoutOf(L(1), L(2), L(4))).layout);
     await tick(DEBOUNCE_MS);

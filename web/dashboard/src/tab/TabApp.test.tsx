@@ -1,17 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
 
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -41,7 +29,7 @@ const me = (extra: Partial<TabMeResponse> = {}): TabMeResponse => ({
   ...extra,
 });
 
-/** A press that began on el, then its click (detail 1: a pointer's). */
+/** A pointer's click has detail 1; the keyboard's has 0. */
 function press(el: Element) {
   fireEvent.pointerDown(el);
   fireEvent.click(el, { detail: 1 });
@@ -88,7 +76,6 @@ describe('the interstitial', () => {
     const choose = vi.fn();
     render(<Interstitial me={me()} path="/x" choose={choose} />);
     act(() => vi.advanceTimersByTime(ARM_MS * 2));
-    // A press elsewhere, then at once a keyboard click: not yet.
     fireEvent.pointerDown(document.body);
     const open = screen.getByRole('button', { name: 'Open this page' });
     fireEvent.click(open, { detail: 0 });
@@ -126,7 +113,6 @@ describe('Stop sharing', () => {
   });
 });
 
-/** A connection whose snapshot the test sets; subscribers are told. */
 type FakeSnap = {
   status?: string;
   detail?: string;
@@ -190,7 +176,6 @@ const SHARE_BOB: TabShare = {
   state: 'active',
 };
 
-/** A presence store whose answers list these people at the resource. */
 function presenceOf(self: string, people: { user_id: string; name: string }[]): PresenceStore {
   const answer = async (): Promise<PresenceResponse> => ({
     online: true,
@@ -203,7 +188,6 @@ function presenceOf(self: string, people: { user_id: string; name: string }[]): 
   return new PresenceStore({ machinePresence: answer, sharedPresence: answer }, self);
 }
 
-/** Renders the bar with presence, reads once, and opens the panel. */
 async function panel(m: TabMeResponse, store: PresenceStore, shares: readonly TabShare[]) {
   const shell = liveShell(m, null, store, shares);
   render(<TabApp shell={shell} workspace="https://app.lem.test/workspace" />);
@@ -391,8 +375,7 @@ describe('the bar', () => {
     expect(screen.queryByTestId('tab-owner')).toBe(null);
     expect(bar()).not.toContain('Yours');
     cleanup();
-    // A share, named to look like the user's own, its owner unnamed: the
-    // mark, Lem's fixed words, and no "by".
+    // A share named to look like the user's own, its owner unnamed.
     render(
       <TabApp
         shell={liveShell(
@@ -406,7 +389,6 @@ describe('the bar', () => {
         workspace="https://app.lem.test/workspace"
       />,
     );
-    // Lem's fixed words, no owner: the mark's name, and no "by".
     expect(
       screen.getByRole('button', { name: 'Shared with you · View only' }).getAttribute('data-testid'),
       'a share was not marked',
@@ -449,7 +431,6 @@ describe('the bar', () => {
   it('no Program copy switch where the tab has no program copy to give back', () => {
     const terminal = { kind: 'terminal', upstream: undefined } as const;
     const ws = 'https://app.lem.test/workspace';
-    // Off at open.
     const off = new ProgramCopy(null, 'u');
     off.set('m_alpha', 'off');
     render(<TabApp shell={liveShell(me(terminal), off)} workspace={ws} />);
@@ -600,7 +581,7 @@ describe("the bar's connection state opens the Workspace's Connection dialog", (
     const conn = fakeConn({ status: 'open', path: 'relay' });
     const text = open(conn, m).textContent ?? '';
     cleanup();
-    // The Workspace's: the same component, for the guest's tab of it.
+    // The Workspace's own dialog, for comparison.
     render(
       <ConnectionDetails
         tab={{
@@ -619,7 +600,6 @@ describe("the bar's connection state opens the Workspace's Connection dialog", (
 });
 
 describe('the keys after the Connection dialog', () => {
-  /** A live tab whose frame is an iframe in the page; giveKeys spied. */
   function framed() {
     const frame = document.createElement('iframe');
     document.body.append(frame);
@@ -672,7 +652,6 @@ describe('the keys after the Connection dialog', () => {
     fireEvent.click(screen.getByTestId('tab-status'), { detail: 0 });
     close();
     act(() => vi.advanceTimersByTime(10));
-    // A field of the page has the keys once the dialog is gone.
     frame.focus();
     press(screen.getByTestId('tab-status'));
     close();
@@ -766,8 +745,7 @@ describe('the keys after More', () => {
     press(more());
     fireEvent.keyDown(document, { key: 'Escape' });
     act(() => vi.advanceTimersByTime(10));
-    // From the keyboard, after a press that found the keys in the frame:
-    // the detail alone decides.
+    // The press found the keys in the frame, so the detail alone decides.
     frame.focus();
     fireEvent.pointerDown(more());
     fireEvent.click(more(), { detail: 0 });

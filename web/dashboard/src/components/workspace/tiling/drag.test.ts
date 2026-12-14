@@ -1,19 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
-
-// The gesture of a drag.
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { dragPhase, mayGiveBack, startsGesture, track } from './drag';
@@ -57,7 +43,6 @@ describe('track', () => {
     document.dispatchEvent(ptr('lostpointercapture', 1));
     expect(g.end).toHaveBeenCalledTimes(1);
     expect(g.end.mock.calls[0]?.[0]).toBe(false);
-    // A later release anywhere applies nothing.
     window.dispatchEvent(ptr('pointerup', 1));
     expect(g.end).toHaveBeenCalledTimes(1);
   });

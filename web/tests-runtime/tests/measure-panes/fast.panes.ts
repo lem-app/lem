@@ -1,38 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
 
-// The terminal's speed, before and after a renderer or flow-control change
-// (xterm.js 6, WebGL, credit granted as xterm parses),
-// against the real dashboard and terminal frame with the fake host:
-//   - keystroke-to-echo in the focused terminal, 8 shown, with 0, 1, 4
-//     and 7 others streaming a build log (200 lines a second each), and
-//     CPU meanwhile; which renderer each frame drew with;
-//   - a flood (the fake host's "flood": output as fast as the frame's
-//     credit allows): how much xterm held unparsed at most, how fast it
-//     went, the processes' memory, and the time from Ctrl+C (the key's
-//     own timestamp) until "flood stopped" was parsed and drawn;
-//   - the WebGL glyph atlas: the fake host's
-//     "glyphs" (a line every 20 ms of random CJK cells in random
-//     truecolor, nearly every cell a glyph not drawn before) for 90 s,
-//     the processes' memory every 10 s. Under WebGL (the software GL
-//     passed off as a GPU, termRenderer 'webgl') unless RT_TERM_RENDERER
-//     says otherwise (dom: the same flood without an atlas).
-// Renderer-agnostic: the terminal hook (lib/term-hook.ts) gives the
-// frame's xterm, so the echo is read from xterm's own render event and
-// buffer, not from the DOM renderer's rows. RT_TERM_RENDERER=dom takes
-// WebGL away (term.js falls back to the DOM renderer).
+// Echo is read from xterm's own render event and buffer through the terminal
+// hook, not from the DOM renderer's rows, so it holds for either renderer.
 
 import { test, type Frame, type Page } from '@playwright/test';
 import { hostLog, signIn, type Res } from '../lib/rt.ts';
@@ -44,9 +14,8 @@ test.setTimeout(30 * 60_000);
 
 const stats = (xs: number[]) => ({ n: xs.length, p50: percentile(xs, 50), p95: percentile(xs, 95), max: percentile(xs, 100) });
 
-// In the frame: key presses of `x` (trusted) start a measurement; xterm's
-// render event that first shows one more `x` on the screen ends it
-// (`drawn`), and the animation frame after that (`next`).
+// From a trusted `x` keydown to the render that first shows one more `x`
+// (`drawn`), and to the animation frame after it (`next`).
 const ECHO_PROBE = `(() => {
   const T = window.__lemT;
   if (!T || !T.term) return false;
@@ -154,7 +123,6 @@ test('a flood: what xterm holds, memory, and Ctrl+C', async ({ page }) => {
     const before = summary(procs());
     const tFlood = Date.now();
     await page.keyboard.type('flood\r');
-    // The flood runs for 4 s; memory and xterm's queue meanwhile.
     const samples: Record<string, unknown>[] = [];
     for (let i = 0; i < 4; i++) {
       await sleep(1000);
@@ -162,8 +130,7 @@ test('a flood: what xterm holds, memory, and Ctrl+C', async ({ page }) => {
       samples.push({ s: i + 1, pending: s.pending, maxPending: s.maxPending, parsedMiB: +((s.parsed - s0.parsed) / 2 ** 20).toFixed(1), contentPssMiB: summary(procs())['contentPssMiB'] });
     }
     const during = summary(procs());
-    // Ctrl+C: from the key's own timestamp until "flood stopped" is in
-    // xterm's buffer (parsed) and until the render after that (drawn).
+    // Timed from the key's own timestamp, not from when Playwright sent it.
     await f.evaluate(() => {
       const T = (window as unknown as { __lemT: { term: { rows: number; buffer: { active: { viewportY: number; length: number; getLine(y: number): { translateToString(t: boolean): string } | undefined } }; onWriteParsed(f: () => void): { dispose(): void }; onRender(f: () => void): { dispose(): void } } } }).__lemT;
       type CC = { t0: number | null; parsed: number | null; drawn: number | null };

@@ -1,22 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
-
-// The user's activity: what needs them and what happened, from each
-// source; the dot's count (Needs you, and Recent's new items); seen on the
-// dialog's open; a terminal's item resolved when it is looked at; the
-// new-item stream the notifications come from; never a shared terminal.
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { MachineNotice, SessionInfo } from '@/api/types';
@@ -59,7 +42,6 @@ function sharing(over: Partial<SharingSnapshot> = {}): SharingSnapshot {
 
 const ids = (items: readonly ActivityItem[]) => items.map((i) => i.id);
 
-/** A store whose clock the test moves. */
 function store() {
   const clock = { t: T0 };
   const a = new ActivityStore(() => clock.t);
@@ -88,14 +70,13 @@ describe('ActivityStore', () => {
     ]);
     expect(s.recent.map((i) => [i.id, i.kind, i.unseen])).toEqual([['term-bell:t3', 'bell', true]]);
     expect(s.unseenCount).toBe(3);
-    // Looked at: what waited is resolved, the recent item seen (still listed).
     a.attended('t1');
     a.attended('t3');
     s = a.snapshot();
     expect(ids(s.needsYou)).toEqual(['term-need:t2']);
     expect(s.recent.map((i) => i.unseen)).toEqual([false]);
     expect(s.unseenCount).toBe(1);
-    // Done: recent, and the program moved on: nothing waits any more.
+    // Done means the program moved on: nothing waits any more.
     clock.t += 1000;
     a.terminal({ ...ABOUT, tabId: 't2', label: 'tests' }, 'done');
     s = a.snapshot();
@@ -247,7 +228,7 @@ describe('sign-ins and the dot', () => {
     // The first list in this browser only records what is there.
     a.setSessions([sd('ME', true), sd('OLD')]);
     expect(a.snapshot().unseenCount).toBe(0);
-    // A sign-in from another browser: the dot, in fixed words.
+    // In fixed words: the network is never shown.
     a.setSessions([sd('ME', true), sd('OLD'), sd('NEW')]);
     expect(a.snapshot().unseenCount).toBe(1);
     expect(a.snapshot().signIns.map((i) => [i.id, i.title])).toEqual([['signin:sd_NEW', SIGNIN_TITLE]]);
@@ -257,7 +238,7 @@ describe('sign-ins and the dot', () => {
     a.setSessions([sd('ME', true), sd('OLD'), sd('NEW')]);
     expect(a.snapshot().unseenCount).toBe(1);
     expect(news).toHaveLength(1);
-    // A page loaded later in this browser (the record kept): still new.
+    // A later page in this browser shares the record: still new.
     const b = new ActivityStore(() => T0, record);
     b.setSessions([sd('ME', true), sd('OLD'), sd('NEW')]);
     expect(b.snapshot().unseenCount).toBe(1);

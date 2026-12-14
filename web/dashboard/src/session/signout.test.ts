@@ -1,26 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
-
-// Sign-out: the logout goes first; its marker is
-// bound to its session and its retries are bounded; pending clears run in
-// the background, in parallel, backing off, without logging anyone out.
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { railKey } from '@/runtime/persist';
 
-/** Anything of the workspace in this browser (only the rail's state is kept). */
+// The prefix of every workspace key in this browser; only the rail's state is kept.
 const WORKSPACE_KEY = 'lem.workspace';
 import { ORIGINS_KEY, readOrigins, recordOrigin, type OriginEntry } from './origins';
 import {
@@ -86,7 +70,6 @@ function deps(
   };
 }
 
-/** The session each logout was bound to, in order. */
 const sessions: (string | null)[] = [];
 const logouts = (log: string[]) => log.filter((l) => l.startsWith('logout')).length;
 

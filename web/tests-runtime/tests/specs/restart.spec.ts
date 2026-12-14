@@ -1,28 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
 
-// The ICE restart, browser half (runtime/connection.ts, lem-frame.js
-// restart): a connection whose signaling socket closed is
-// taken back on the same peer connection, its terminal intact, and
-// anything that refuses or stalls falls back to today's new connection.
-// Most specs restart over a path that never died, which is still a full
-// round (new ICE credentials, the round trip); the fake host's cut
-// (fakehost/cut.go) kills its ICE sockets both ways, so a path truly dies
-// and only the restart brings one back. The fake host's alpha speaks
-// control version 5, beta does not (an engine from before the restart, as
-// v0.1.10).
+// Most specs restart over a path that never died, still a full round; the
+// fake host's cut kills its ICE sockets both ways, so a path truly dies. The
+// fake host's alpha speaks control version 5; beta does not, like an engine
+// from before the restart.
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
@@ -45,8 +27,6 @@ import {
 } from '../lib/rt.ts';
 
 test.beforeEach(async ({ context }) => {
-  // In every frame: which peer connection each setRemoteDescription went
-  // to, and every restart message the frame was posted.
   await context.addInitScript(() => {
     const w = window as unknown as { __srd: { pc: number; type: string }[]; __restarts: number };
     w.__srd = [];
@@ -69,15 +49,13 @@ test.beforeEach(async ({ context }) => {
 
 const hostApi = async (q: string) => expect((await fetch(`${HOST_API}/restart?${q}`)).status).toBe(204);
 
-/** The connections made for r since this test began (the fakes outlive a
- * test: a box runs several). */
+// The fakes outlive a test: a box runs several.
 let began = 0;
 test.beforeEach(() => {
   began = Date.now();
 });
 const made = async (r: Res) => since((await cpState()).connections, began).filter((c) => c.resource === r.id);
 
-/** The frame's setRemoteDescription calls, by peer connection. */
 const srd = (f: Frame) => f.evaluate(() => (window as unknown as { __srd: { pc: number; type: string }[] }).__srd);
 
 async function shell(page: Page, r: Res = RES.termA): Promise<Frame> {
@@ -88,17 +66,14 @@ async function shell(page: Page, r: Res = RES.termA): Promise<Frame> {
   await f.locator('.xterm').click();
   await page.keyboard.type('echo marker-before\r');
   await expect(f.locator('.lem-test-rows')).toContainText('marker-before');
-  // Count from the connection the shell is on: on a loaded machine the first
-  // 'auto' attempt can miss AUTO_FALLBACK_MS and be replaced by a relay-only
-  // one before the shell is up, and the tests are about what happens to the
-  // open one.
+  // On a loaded machine the first 'auto' attempt can miss AUTO_FALLBACK_MS
+  // and be replaced before the shell is up: count from the open one.
   const on = (await made(r)).at(-1);
   if (on === undefined) throw new Error('no connection');
   began = on.at;
   return f;
 }
 
-/** The host's restart phases for cid. */
 const phases = async (cid: string) => (await hostLog('restarts')).filter((l) => l.cid === cid).map((l) => String(l.phase));
 
 test('signaling lost and back: the same connection is taken back, the terminal keeps its screen and takes keys', async ({ page }) => {
@@ -107,18 +82,15 @@ test('signaling lost and back: the same connection is taken back, the terminal k
   if (first === undefined) throw new Error('no connection');
   const before = await srd(f);
   await dropSignaling();
-  // Typed while the connection is being taken back: carried by the same
-  // association, not lost.
+  // Typed while the connection is being taken back.
   await page.keyboard.type('echo typed-during\r');
   await expect.poll(() => phases(first.cid), { timeout: 20_000 }).toEqual(['offer', 'answer', 'established']);
   await expect(tab(page, RES.termA)).toHaveAttribute('data-status', 'open');
   await expect(workspace(page).getByRole('button', { name: 'Connection: shell', exact: true })).toContainText('Connected');
-  // No new permit, the same peer connection given the restart's offer.
   expect(await made(RES.termA)).toHaveLength(1);
   const after = await srd(f);
   expect(after.length).toBe(before.length + 1);
   expect(after.at(-1)).toEqual({ pc: before.at(-1)?.pc, type: 'offer' });
-  // The screen as it was, and the keys still go to the same shell.
   await expect(f.locator('.lem-test-rows')).toContainText('marker-before');
   await expect(f.locator('.lem-test-rows')).toContainText('typed-during');
   await page.keyboard.type('echo marker-after\r');
@@ -208,7 +180,6 @@ test('a restart offer naming another certificate, even signed by the host key, n
     expect(await phases(first.cid), 'the restart was answered').toEqual(['offer']);
     const errors = (await cpState()).client_errors.filter((e) => e.cid === first.cid);
     expect(errors, 'no client_error').toEqual([expect.objectContaining({ code: 'host_identity_check_failed' })]);
-    // A fresh connection instead: a new certificate, a new permit.
     const [, second] = await made(RES.termA);
     expect(second?.replaces).toBe(first.cid);
     expect(second?.fp_b).not.toBe(first.fp_b);
@@ -234,7 +205,6 @@ test('signaling swaps fp_H in a restart offer: refused, a fresh connection inste
   }
 });
 
-/** A relay-only connection to termA, open. */
 async function relayShell(page: Page): Promise<{ f: Frame; cid: string }> {
   const f = await shell(page);
   await relayOnly(page, RES.termA);
@@ -244,10 +214,8 @@ async function relayShell(page: Page): Promise<{ f: Frame; cid: string }> {
   return { f, cid: relayed.cid };
 }
 
-/** In terminal frames: the ICE transport policy each setConfiguration
- * asked for, and every local candidate the browser gathered. plantAll: a
- * browser that ignores the policy on a restart (setConfiguration made with
- * 'all'), so that only the frame's own filter stands. */
+/** plantAll stands for a browser that ignores the policy on a restart, so
+ * only the frame's own filter stands. */
 async function watchConfig(page: Page, plantAll: boolean): Promise<void> {
   await page.context().addInitScript((all: boolean) => {
     if (!location.hostname.startsWith('r')) return;
@@ -299,8 +267,7 @@ test('a browser that gathers more on a relay-only restart: only relay candidates
 });
 
 test('the host\'s candidates that come while the frame makes its restart answer are all applied', async ({ page }) => {
-  // The frame's answer is slow (its createAnswer held 1.5 s on a restart):
-  // the host's relay candidates arrive meanwhile.
+  // A slow restart answer, so the host's relay candidates arrive meanwhile.
   await page.context().addInitScript(() => {
     if (!location.hostname.startsWith('r')) return;
     const w = window as unknown as { __added: string[] };
@@ -366,8 +333,8 @@ test('a path that dies (the host\'s sockets cut both ways): a restart brings one
 });
 
 test('a restart answer with another certificate, posted from the frame\'s realm, never reaches the host', async ({ page }) => {
-  // What app script can do in an app's connection frame: post its own
-  // answer to D the moment D posts the restart.
+  // App script in an app's connection frame posts its own answer the moment
+  // D posts the restart.
   await page.context().addInitScript(() => {
     if (!location.hostname.startsWith('r')) return;
     window.addEventListener('message', (e: MessageEvent) => {

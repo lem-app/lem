@@ -1,28 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
 
-// Terminal status on the Workspace's tabs (status.spec.ts says what it
-// does), pictured for design review: titles, the attention mark, each
-// program state, and the Notifications control off and on, in the panes'
-// headers and the workspace list
-// (status-panes.spec.ts). Not a test.
-// Skipped unless RT_SCREENS=1:
-//
-//   scripts/preview.sh screens-status
-//
-// Images: status-<state>-<width>.png under results/screens/preview/.
+// Not a test: screenshots for design review, skipped unless RT_SCREENS=1
+// (scripts/preview.sh screens-status).
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
@@ -44,7 +24,6 @@ async function shoot(page: Page, name: string): Promise<void> {
   await page.setViewportSize({ width: 1280, height: 800 });
 }
 
-/** The whole page, for the panes' headers and the sidebar. */
 async function shootPage(page: Page, name: string): Promise<void> {
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   for (const width of WIDTHS) {

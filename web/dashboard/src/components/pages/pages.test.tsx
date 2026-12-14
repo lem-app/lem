@@ -1,17 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
 
 import { cleanup, fireEvent, screen, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
@@ -26,7 +14,7 @@ import { TerminalsPage } from './TerminalsPage';
 const ALPHA = machine('m_a', 'alpha');
 const BETA = machine('m_b', 'beta');
 
-/** `ui` over machines whose lists are `lists` (by machine ID; missing: empty; an Error: unreadable). */
+/** `lists` by machine ID: a missing one is empty, an Error is unreadable. */
 function show(
   ui: ReactNode,
   machines: MachineSummary[],
@@ -145,10 +133,8 @@ describe('a machine offline', () => {
     expect(card('Stopped terminals', 'gone').textContent).toContain('had exited');
     const resume = within(stale).getByRole('button', { name: 'Resume stale' }) as HTMLButtonElement;
     expect(resume.disabled).toBe(true);
-    // Details stay one click away.
     fireEvent.click(within(stale).getByRole('button', { name: 'More: stale' }));
     expect(await screen.findByRole('dialog', { name: 'stale' })).toBeTruthy();
-    // The online one is as it was.
     expect(card('Terminals', 'shell').textContent).not.toContain('offline');
     expect((screen.getByRole('button', { name: 'Resume shell' }) as HTMLButtonElement).disabled).toBe(false);
   });
@@ -205,7 +191,7 @@ describe('Terminals', () => {
     });
     await screen.findByRole('list', { name: 'Terminals' });
     const search = screen.getByRole('searchbox', { name: 'Search terminals' });
-    // Only stopped ones match: they are shown, never only the fold.
+    // Only stopped terminals match: they must be shown, not left in the fold.
     fireEvent.change(search, { target: { value: 'build' } });
     expect(cards('Terminals')).toEqual(['build', 'build 2']);
     expect(screen.queryByRole('button', { name: /^Stopped/ })).toBeNull();

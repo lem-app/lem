@@ -1,21 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
-
-// The per-workspace merge: what each
-// device did survives where the rule says, what clashes ends in one place,
-// and every merge of any edits gives a document the control plane takes.
 
 import { describe, expect, it } from 'vitest';
 import { L, apane, layoutOf, pid, randomEdit, randomLayout, rng, row, tpane, wid } from '@/test-layout';
@@ -45,12 +29,11 @@ describe('mergeLayouts', () => {
     const base = normal(row(L(1), L(2), L(3)), L(4));
     const a = ok(resizeSplit(base, wid(0), [], [6000, 2000, 2000]));
     const b = ok(movePane(base, pid(2), { workspace: wid(1) }));
-    // B wrote first: stored is B's; A merges its resize into it.
+    // B wrote first, so B's is the stored side.
     const m = mergeLayouts(base, a, b);
     expect(passes(m.layout)).toBe(true);
     const where = m.layout.workspaces.filter((w) => panesOf(w.root).includes(pid(2)));
     expect(where).toHaveLength(1);
-    // The move saved first wins: X is in Q, as stored.
     expect(where[0]?.id).toBe(wid(1));
     // A's resize of P stands (its tree is A's, less X).
     expect(shape(m.layout)[0]).toEqual([pid(1), pid(3)]);
@@ -136,7 +119,6 @@ describe('mergeLayouts', () => {
       expect(passes(m.layout), `seed ${seed}`).toBe(true);
       // Already normal: a second normalise changes nothing.
       expect(normalise(m.layout, b).layout).toBe(m.layout);
-      // Nothing both sides kept is lost: a pane in base, a and b is still there.
       const kept = base.panes.filter(
         (p) => a.panes.some((x) => x.id === p.id) && b.panes.some((x) => x.id === p.id),
       );
