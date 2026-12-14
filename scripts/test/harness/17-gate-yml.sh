@@ -80,6 +80,10 @@ queue_live_ok() { # the workflows directory
       n=$((n + 1))
       [ "$(sed -n '/^    steps:$/,$p' <<<"$body" | sed -n "2,$(($(wc -l <<<"$QUEUE_LIVE") + 1))p")" = "$QUEUE_LIVE" ] ||
         { echo "$f: job $j does not first check that its queue group is live" >&2; return 1; }
+      # Nothing more in the check's own step: what follows it is a new step.
+      sed -n '/^    steps:$/,$p' <<<"$body" | awk -v k="$(wc -l <<<"$QUEUE_LIVE")" \
+        'NR <= k + 1 || /^$/ || /^      #/ {next} {exit !/^      - /} END {}' ||
+        { echo "$f: job $j has more in its queue check's step" >&2; return 1; }
     done
   done
   [ "$n" -ge 20 ]
@@ -90,10 +94,11 @@ qplant() { # file, sed script
   rm -rf "$QL" && cp -r .github/workflows "$QL" && sed -i "$2" "$QL/$1"
   ! cmp -s ".github/workflows/$1" "$QL/$1" && ! queue_live_ok "$QL"
 }
-check "queue: a called job without the check fails" qplant go.yml '/^  go-tmux-32a:$/,${/^      # A replaced queue group/,/^          rc=0; git ls-remote/d}'
-check "queue: the check after the checkout fails" qplant e2e.yml '/^      # A replaced queue group/,/^          rc=0; git ls-remote/d;/^      - name: Run the end-to-end harness/i\      - run: true'
+check "queue: a called job without the check fails" qplant go.yml '/^  go-tmux-32a:$/,${/^      # A replaced queue group/,/^          rc=0; GIT_TERMINAL_PROMPT=0 git /d}'
+check "queue: the check after the checkout fails" qplant e2e.yml '/^      # A replaced queue group/,/^          rc=0; GIT_TERMINAL_PROMPT=0 git /d;/^      - name: Run the end-to-end harness/i\      - run: true'
 check "queue: a new job without the check fails" qplant bundle.yml '$a\  extra:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: true'
-check "queue: a gate.yml job without the check fails" qplant gate.yml '/^  harness:$/,/^  go-race-cp:$/{/^      # A replaced queue group/,/^          rc=0; git ls-remote/d}'
+check "queue: a gate.yml job without the check fails" qplant gate.yml '/^  harness:$/,/^  go-race-cp:$/{/^      # A replaced queue group/,/^          rc=0; GIT_TERMINAL_PROMPT=0 git /d}'
+check "queue: a line added inside the check's step fails" qplant installer.yml '0,/^          rc=0; GIT_TERMINAL_PROMPT=0 git .*$/s//&\n          echo X=1 >>"$GITHUB_ENV"/'
 # The step as written, against a local bare repository for github.com.
 GS=/tmp/gs
 rm -rf "$GS" /tmp/gs-origin.git && mkdir -p "$GS"
@@ -115,6 +120,22 @@ QL_RUN="$(tail -n 1 <<<"$QUEUE_LIVE" | sed 's/^ *//')"
 check "queue: the check goes on for a live ref, stops for a deleted one, goes on when the lookup fails" queue_logic_ok "$QL_RUN"
 check "queue: a check that stops on a failed lookup fails" not queue_logic_ok "${QL_RUN/\[ \"\$rc\" != 2 \]/[ \"\$rc\" = 0 ]}"
 check "queue: a check that never stops fails" not queue_logic_ok "${QL_RUN/exit 1/true}"
+# A lookup that stalls (the connection taken, no answer) goes on, not
+# hangs until the job's timeout: git has no read timeout but this.
+check "queue: the check's lookup has a low-speed limit and no prompt" bash -c '[[ "$1" == *"GIT_TERMINAL_PROMPT=0 git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 ls-remote "* ]]' _ "$QL_RUN"
+stall_ok() {
+  local pid i up=0 rc=0 t
+  perl -MIO::Socket::INET -e 'my $s = IO::Socket::INET->new(LocalAddr => "127.0.0.1", LocalPort => 18391, Listen => 8, ReuseAddr => 1) or die; sleep 120' &
+  pid=$!
+  for i in $(seq 50); do (exec 3<>/dev/tcp/127.0.0.1/18391) 2>/dev/null && { up=1; break; }; sleep 0.1; done
+  t=$SECONDS
+  timeout 60 bash -c "$(declare -f queue_step); queue_step \"\$1\" http://127.0.0.1:18391/r.git \"\$2\"" _ "$QL_RUN" "$GS_LIVE" || rc=$?
+  t=$((SECONDS - t))
+  kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
+  # Listening, and the lookup did stall (not refused) before it went on.
+  [ "$up" = 1 ] && [ "$t" -ge 20 ] && [ "$rc" = 0 ]
+}
+check "queue: a stalled lookup goes on within the low-speed time" stall_ok
 
 
 # ---- gate.yml's plan step, run as written: the tier for each event ----
