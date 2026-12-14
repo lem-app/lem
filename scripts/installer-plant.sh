@@ -2,24 +2,18 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# ---------------------------------------------------------------------------
-# Planted-defect runs for the installer's lifecycle phase: every
-# control has a test that fails without it. The lifecycle
-# phase boots only where systemd can run as PID 1 in a container (GitHub's
-# runners), so this is a manual tool: it plants ONE defect in this
-# checkout's source, runs scripts/installer-test.sh on one distribution
-# (the test releases are rebuilt from the planted source, so the defect is
-# inside the lifecycle container), restores the file, and succeeds only if
-# the plant's named case FAILED. Other cases that fail because of the plant
-# (a broken install fails everything after it) are listed, not judged.
+# Planted-defect runs for the installer's lifecycle phase, which boots only
+# where systemd can run as PID 1 in a container (GitHub's runners), so this is
+# a manual tool. It plants ONE defect, runs scripts/installer-test.sh on one
+# distribution, and succeeds only if the plant's named case FAILED; other
+# cases that fail because of it are listed, not judged.
 #
 #   scripts/installer-plant.sh --list
 #   scripts/installer-plant.sh --check            # every plant applies; nothing is run
 #   scripts/installer-plant.sh PLANT DISTRO       # one run
 #
-# It refuses a checkout with local changes, and puts every planted file
-# back (git checkout) on exit, whatever happens.
-# ---------------------------------------------------------------------------
+# It refuses a checkout with local changes, and puts every planted file back
+# on exit.
 
 set -euo pipefail
 REPO_ROOT="$(git rev-parse --show-toplevel)"

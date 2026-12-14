@@ -2,22 +2,14 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# ---------------------------------------------------------------------------
-# A consistent copy of the CP's data directory, as a tar file: the SQLite
-# database with its WAL, taken with lem-control frozen (`docker compose
-# pause`: no write is half done, as in a crash-consistent snapshot) for the
-# second or two the copy takes, then thawed; no connection drops.
+# A consistent tar of the CP's data directory, taken with lem-control paused
+# (no write half done) for the second or two the copy takes.
 #
 #   lem-backup /root/lem-control-2026-11-29.tar
 #
-# On the hosted service the backups are Lightsail's instance snapshots
-# (docs/operations/backup-restore.md); this is the self-hoster's copy,
-# and the bundle test's. It holds no permit-signing key (a restore makes a
-# fresh one: the key is never copied off the host) and no
-# secret or lem.env (keep those yourself, as you copied them in). It does
-# hold every account, machine, allowlist entry and audit event: mode 0600,
-# keep it as you keep the instance.
-# ---------------------------------------------------------------------------
+# It holds no permit-signing key (a restore makes a fresh one: the key never
+# leaves the host) and no secret, but every account, machine and audit event:
+# mode 0600, keep it as you keep the instance.
 set -euo pipefail
 # shellcheck source=lem-common.sh
 . "$(dirname "$(readlink -f "$0")")/lem-common.sh"

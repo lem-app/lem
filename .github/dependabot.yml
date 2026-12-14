@@ -1,13 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# Dependency updates for the Go module at the repository root, the
-# dashboard and the two Playwright suites (pnpm), the Docker base images of
-# the gates and harnesses, and the GitHub Actions used by CI.
-#
-# Updates are grouped so a week's worth of bumps arrives as a handful of PRs
-# rather than dozens.
-#
 # Playwright is pinned twice and the two must move together: `@playwright/test`
 # in e2e/tests and web/tests-runtime/tests, and the
 # mcr.microsoft.com/playwright base image in e2e/images and
@@ -17,9 +10,7 @@
 version: 2
 
 updates:
-  # --- GitHub Actions -------------------------------------------------------
-  # Actions are pinned to full commit SHAs. Dependabot understands the
-  # `# vX.Y.Z` comment next to each SHA and updates both together.
+  # Dependabot updates the `# vX.Y.Z` comment next to each pinned SHA too.
   - package-ecosystem: github-actions
     directory: /
     schedule:
@@ -37,7 +28,6 @@ updates:
         patterns:
           - "*"
 
-  # --- Go (the module at the repository root) -------------------------------
   # e2e/testapp is its own module but has no requirements.
   - package-ecosystem: gomod
     directory: /
@@ -63,7 +53,6 @@ updates:
         update-types:
           - major
 
-  # --- TypeScript (pnpm) ----------------------------------------------------
   # pnpm lockfiles are handled by the `npm` ecosystem.
   - package-ecosystem: npm
     directories:
@@ -112,8 +101,6 @@ updates:
         update-types:
           - major
 
-  # --- Docker base images ---------------------------------------------------
-  # Every base image is pinned by tag and digest; Dependabot updates both.
   - package-ecosystem: docker
     directories:
       - /docker

@@ -2,34 +2,16 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# ---------------------------------------------------------------------------
-# The guards of scripts/e2e-clean.sh, each with E2E_CLEAN_NOOP=1 so that even
-# a broken guard removes nothing:
-#   1. a running container of a lem-e2e-* project (as another checkout's
-#      live topology would be): refused, even with --yes; and a runtime
-#      project this checkout left (lem-rt-<checkout id>-*): --mine lists it;
-#   2. a build running on the lem builder: refused, even with --yes;
-#   3. nothing live but no --yes and no terminal: refused;
-#   4. a container of a project that is not Lem's is never listed;
-#   5. a non-Lem tag on a Lem image is kept (images go by Lem's tags);
-#   6. a LEM_BUILDER naming a builder these scripts did not create is kept;
-#   7. a harness run that starts after the answer is seen, and refused;
-#   8. another checkout's live run: the full clean refuses, --mine ignores
-#      it, --stale (its checkout gone) lists it and refuses while it runs;
-#   9. a live run, and a `docker` (a shim in front of the real one) whose
-#      `ps` or `volume ls` fails: every mode refuses, and plans nothing.
-# It needs an image to run (any Lem harness image, e.g. after a run) and
-# Lem's builder; it removes what it starts. The fuller fail-closed tests,
-# against a fake docker, are in scripts/test/harness-test.sh (container).
-# ---------------------------------------------------------------------------
+# The guards of scripts/e2e-clean.sh against the real Docker, each with
+# E2E_CLEAN_NOOP=1 so that even a broken guard removes nothing. Needs a Lem
+# harness image (run a harness first) and Lem's builder.
 
 set -uo pipefail
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
-# Lem's builder, on a CI runner too (lib/build.sh builds there on the
-# daemon's own): its guards are what this tests, here and in the
-# e2e-clean.sh runs below.
+# Lem's builder even on a CI runner, which otherwise builds on the daemon's
+# own: its guards are what this tests.
 export LEM_BUILDER_OWN=1
 # shellcheck source=lib/build.sh
 . "$REPO_ROOT/scripts/lib/build.sh"
@@ -47,7 +29,7 @@ if [ -z "$image" ]; then
   exit 2
 fi
 suffix="$(od -An -N3 -tx1 /dev/urandom | tr -d ' \n')"
-# The alpine the harness Dockerfiles pin: in Lem's builder cache after a run.
+# The alpine the harness Dockerfiles pin, so it is in the builder's cache.
 base='alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc'
 buildkit='moby/buildkit:buildx-stable-1'
 fake="lem-e2e-cleantest$suffix"
@@ -83,15 +65,14 @@ out="$(clean --yes)"
 code=$?
 if [ "$code" -ne 0 ] && grep -q refusing <<<"$out" && grep -q "$fake-c" <<<"$out"; then pass "live harness container refused"; else fail "live harness container refused"; fi
 docker rm -f "$fake-c" >/dev/null 2>&1
-# 1b. A runtime topology this checkout left (a volume of its project, named
-# per run, no container): --mine lists it.
+# 1b. A runtime topology this checkout left, a volume and no container:
+# --mine lists it.
 docker volume create --label "com.docker.compose.project=$rtfake" "$rtfake-v" >/dev/null
 out="$(clean --mine --dry-run)"
 if grep -qxF "  $rtfake" <<<"$out"; then pass "--mine lists this checkout's runtime project"; else fail "--mine lists this checkout's runtime project"; fi
 docker volume rm "$rtfake-v" >/dev/null 2>&1
 
-# 4. A project that is not Lem's is never listed: a container of an image
-# that is not Lem's (BuildKit's own, there once the builder runs).
+# 4. A project that is not Lem's is never listed.
 lem_builder
 if docker image inspect "$buildkit" >/dev/null 2>&1; then
   docker run -d --name "$other-c" --label "com.docker.compose.project=$other" --entrypoint sleep "$buildkit" 300 >/dev/null
@@ -120,8 +101,7 @@ kill "$build" 2>/dev/null
 wait "$build" 2>/dev/null
 build=
 
-# 5. A tag that is not Lem's on a Lem image is kept, and the image with it:
-# the plan removes Lem's tags only, and lists the other as kept.
+# 5. A tag that is not Lem's on a Lem image is kept, and the image with it.
 docker tag "$image" "notlem/cleantest$suffix:x"
 out="$(clean --dry-run)"
 if grep -A100 'and keeps' <<<"$out" | grep -q "notlem/cleantest$suffix:x" &&
@@ -132,8 +112,7 @@ else
 fi
 docker image rm "notlem/cleantest$suffix:x" >/dev/null 2>&1
 
-# 6. LEM_BUILDER naming a builder these scripts did not create ("default",
-# Docker's own) is kept, and not listed for removal.
+# 6. A LEM_BUILDER these scripts did not create is kept.
 out="$(LEM_BUILDER=default clean --dry-run)"
 if grep -q 'not created by these scripts' <<<"$out" && ! sed -n '/^builder (with/,/^[a-z]/p' <<<"$out" | grep -q '^  default'; then
   pass "a builder not created here is kept"
@@ -141,8 +120,7 @@ else
   fail "a builder not created here is kept"
 fi
 
-# 7. Liveness is checked again after the answer: a harness container that
-# starts while the question is open is seen, and nothing is removed.
+# 7. A harness container that starts while the question is open is seen.
 out="$(E2E_CLEAN_AFTER_CONFIRM="docker run -d --name $fake-c --label com.docker.compose.project=$fake --entrypoint sleep $image 300 >/dev/null" clean --yes)"
 code=$?
 if [ "$code" -ne 0 ] && grep -q refusing <<<"$out" && grep -q "$fake-c" <<<"$out"; then
@@ -154,10 +132,8 @@ else
 fi
 docker rm -f "$fake-c" >/dev/null 2>&1
 
-# 8. Another checkout's live topology (its compose directory a checkout that
-# does not exist): the full clean refuses, naming it another checkout's;
-# --mine neither lists it nor refuses for it; --stale lists that checkout
-# and its project, and refuses while it runs.
+# 8. Another, gone checkout's live topology: the full clean refuses, --mine
+# ignores it, --stale lists it and refuses while it runs.
 gone="/nonexistent-lem-cleantest$suffix"
 docker run -d --name "$fake-c" --label "com.docker.compose.project=$fake" \
   --label "com.docker.compose.project.working_dir=$gone/e2e" --entrypoint sleep "$image" 300 >/dev/null
@@ -186,8 +162,7 @@ else
 fi
 docker rm -f "$fake-c" >/dev/null 2>&1
 
-# 9. A failing listing never reads as "nothing there": with a live run and
-# `docker ps` (or `volume ls`) failing, every mode refuses and plans nothing.
+# 9. A failing listing never reads as "nothing there".
 docker run -d --name "$fake-c" --label "com.docker.compose.project=$fake" --entrypoint sleep "$image" 300 >/dev/null
 for sub in "ps" "volume ls"; do
   for mode in "" --mine --stale; do
@@ -203,7 +178,7 @@ for sub in "ps" "volume ls"; do
 done
 docker rm -f "$fake-c" >/dev/null 2>&1
 
-# 3. No --yes, no terminal (only when nothing else is live here).
+# 3. No --yes, no terminal; only when nothing else is live here.
 out="$(clean)"
 code=$?
 if grep -q refusing <<<"$out"; then

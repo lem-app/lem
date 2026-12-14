@@ -1,12 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
-# ---------------------------------------------------------------------------
-# Harness tests, section 4: stale-gone.
 # Sourced by scripts/test/harness-test.sh; not run alone.
-# ---------------------------------------------------------------------------
 
-# ---- 4. --stale picks only checkouts shown to be gone -----------------------
 fake_reset
 cat >"$FAKE/images" <<EOF
 sha256:a1|$G/parent/wt|lem-e2e/control:dev-a1

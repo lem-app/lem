@@ -1,3 +1,2 @@
-# Build context for docker/tmux-canary.Dockerfile: the extraction script only.
 *
 !scripts/tmux-readonly.sh

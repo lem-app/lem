@@ -2,31 +2,14 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# ---------------------------------------------------------------------------
-# Pictures of UI states, for design review before tests are written: the
-# own-tab bar and the Workspace header in named states (owner, guest roles,
-# long names, connecting, failed) at 320, 390, 768 and 1280 px
-# (web/tests-runtime/tests/specs/screens-tab-bar.spec.ts), from the dashboard
-# and runtime as built from this checkout, against the runtime harness's fakes.
+# Pictures of UI states for design review: the own-tab bar and the Workspace
+# header in named states at 320 to 1280 px (screens-tab-bar.spec.ts), in an
+# rt-box container. Output: web/tests-runtime/preview-out/*.png.
 #
 #   scripts/preview.sh                       # every state
 #   scripts/preview.sh -g guest              # the states whose name matches
 #   RT_PREVIEW_WIDTHS=360,1440 scripts/preview.sh
 #   scripts/preview.sh screens -g workspace  # another RT_SCREENS spec
-#
-# Arguments go to `playwright test --project=chromium`; with no spec named
-# first (no argument, or options only), the screens-tab-bar spec. Output: web/tests-runtime/preview-out/*.png (or
-# $RT_PREVIEW_OUT; deleted before a run only if these scripts made it, see
-# lem_fresh_out in lib/build.sh).
-#
-# One container (a box, as scripts/rt-box.sh runs: the runtime harness
-# Dockerfile's target box, tag lem-rt-box:local-<checkout id>, run by the ID
-# just built) holding the fake CP, the fake host, a resolver and the runner,
-# on a fresh --internal
-# network of its own (no route out): it never waits for or touches the
-# lem-rt topology, so it runs beside any checkout's runtime-e2e.sh. No bind
-# mounts, no published ports. Not part of the merge gate.
-# ---------------------------------------------------------------------------
 
 set -euo pipefail
 
@@ -41,7 +24,6 @@ NETWORK="$CONTAINER"
 DEFAULT_OUT="$REPO_ROOT/web/tests-runtime/preview-out"
 OUT="$(lem_fresh_out "${RT_PREVIEW_OUT:-$DEFAULT_OUT}" "$DEFAULT_OUT")" || exit 1
 IIDFILE="$(mktemp)"
-# No spec named (no argument, or only options such as -g): the preview spec.
 case "${1:--}" in -*) set -- screens-tab-bar "$@" ;; esac
 
 lem_builder

@@ -2,46 +2,18 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# ---------------------------------------------------------------------------
-# Burn-in: the runtime specs a change adds or edits, alone, each test run many
-# times with no retry, on the harness the gate runs them on
-# (scripts/runtime-e2e.sh, every engine). The merge queue fails a run on any
-# test that passed only on its retry, so one flaky test throws out the whole
-# group it is in; a new or edited test that fails one run in ten is caught
-# here, on its own pull request, instead. gate.yml's burn-in job
-# (burn-in.yml) and scripts/gate.sh both call this script.
+# Burn-in: the runtime specs a change adds or edits, each test run many times
+# with no retry. The merge queue fails a group on any test that passed only on
+# its retry, so a flaky new test is caught here, on its own pull request.
 #
 #   scripts/burn-in.sh --plan [<base> <head> | --files <file>]
-#       What to run, as GitHub's output lines: specs= (space-separated,
-#       specs/<name>.spec.ts; empty when there is nothing to repeat),
-#       repeat=, jobs= (the machines an engine gets) and matrix= (JSON, one
-#       entry an engine and shard). The changed paths as scripts/ci-paths.sh
-#       reads them (default: this checkout against origin/main); a spec
-#       counts only if it is in the tree. No spec: exit 3.
+#       specs=, repeat=, jobs= and matrix= for $GITHUB_OUTPUT; no spec: exit 3.
 #   scripts/burn-in.sh --code-changed <old> <new>
-#       Exit 0 when the two files differ once comments and blank lines are
-#       gone, 1 when they do not.
+#       exit 0 when the files differ in more than comments and blank lines.
 #   scripts/burn-in.sh [--project <engine>] [--shard <i>/<n>] [--repeat <n>] <spec>...
-#       Run them: every test <n> times (default 10), with no retry, on that
-#       engine (default: chromium, webkit and firefox in turn), split between
-#       two Playwright runners (RT_SPLIT=2) and, with --shard, Playwright's
-#       shard i of n by test (--fully-parallel), so the runs of one spec
-#       spread over CI's machines. Every spec on every engine
-#       (RT_ALL_ENGINES=1): the merge queue runs them all there too.
 #
-# The size (--plan): from the tests the specs hold at 8 s each (the runtime
-# suite's mean on WebKit, its slowest engine, is about 6 s, plus the page
-# set-up between tests), as many machines an engine as keep each to three
-# minutes of tests on its two runners, up to six. Ten repeats; a change to
-# so many specs that ten would not fit repeats each fewer times, never
-# fewer than three.
-# A sweep (more than 15 changed specs; a feature touches at most about 14,
-# a mechanical edit 30 to all 52) is not new tests: with a base to compare
-# against, it repeats only the specs whose code changed, not just their
-# comments or blank lines.
-# Output: web/tests-runtime/burn-in-out/<engine>/ (or $BURN_IN_OUT/<engine>),
-# runtime-e2e.sh's output for each engine.
-# ---------------------------------------------------------------------------
+# A sweep (more than SWEEP specs) is not new tests: with a base to compare
+# against, it repeats only the specs whose code changed.
 
 set -euo pipefail
 shopt -s inherit_errexit
@@ -49,25 +21,23 @@ shopt -s inherit_errexit
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
 
-# The same specs as scripts/ci-paths.sh's burn_in.
+# Keep in step with scripts/ci-paths.sh's BURN_IN_SPEC.
 SPEC_RE='^web/tests-runtime/tests/specs/.+\.spec\.ts$'
 SPECS_DIR=web/tests-runtime/tests/specs
 ENGINES="chromium webkit firefox"
+# WebKit's mean test, the slowest engine's, plus the page set-up between tests.
 SECS_PER_TEST=8
-# Seconds of tests a machine holds (two runners of three minutes), the
-# machines an engine may have, the repeats, and the most specs a change
-# repeats whatever it did to them.
+# Two runners of three minutes a machine.
 JOB_SECS=360
 MAX_JOBS=6
 REPEAT=10
 MIN_REPEAT=3
 SWEEP=15
 
-# A TypeScript file without its comments and blank lines, or exit 1 where
-# it cannot be read so (an unterminated string, template, regex or comment).
-# Strings, template literals (with their ${} code) and regex literals are
-# kept whole; a slash is a regex after an operator or a keyword, a division
-# after an operand.
+# A TypeScript file without its comments and blank lines, or exit 1 where it
+# cannot be read so. Strings, templates (with their ${} code) and regex
+# literals are kept whole; a slash is a regex after an operator or a keyword,
+# a division after an operand.
 STRIP='
 function flush(raw,   t) {
   t = ln
@@ -138,7 +108,7 @@ END {
   if (k != 1) exit 1
   if (ln != "") flush(0)
 }'
-# Exit 0 when the code of the two files differs, or either cannot be read.
+# Exit 0 also when either file cannot be read: unsure means repeat.
 code_differs() {
   local a b
   a="$(awk "$STRIP" "$1")" && b="$(awk "$STRIP" "$2")" || return 0
@@ -181,8 +151,8 @@ if [ "${1:-}" = --plan ]; then
       code_differs "$old" "$new" || { echo "burn-in: $f: comments only, not repeated" >&2; continue; }
     fi
     specs+=("specs/${f#"$SPECS_DIR"/}")
-    # A test defined in a loop counts once: the floor of one a spec keeps
-    # the estimate from reaching nothing.
+    # A test defined in a loop counts once; a floor of one a spec keeps the
+    # estimate from reaching nothing.
     n="$(grep -cE '^[[:space:]]*test(\.(only|fixme|skip|fail|slow))?\(' "$f" || true)"
     tests=$((tests + (n > 0 ? n : 1)))
   done
@@ -226,8 +196,7 @@ done
 [[ "$repeat" =~ ^[1-9][0-9]*$ ]] || { echo "burn-in: --repeat is a count, not $repeat" >&2; exit 2; }
 [ -z "$shard" ] || [[ "$shard" =~ ^[1-9][0-9]*/[1-9][0-9]*$ ]] || { echo "burn-in: --shard is <i>/<n>, not $shard" >&2; exit 2; }
 [ "${#specs[@]}" -gt 0 ] || { echo "burn-in: name the specs (specs/<name>.spec.ts)" >&2; exit 2; }
-# Each a spec file in the tree, named as Playwright's filter: a filter
-# naming nothing would let the run pass on the specs it did find.
+# A filter naming nothing would let the run pass on the specs it did find.
 for i in "${!specs[@]}"; do
   s="${specs[$i]#web/tests-runtime/tests/}"
   [[ "$s" =~ ^specs/[A-Za-z0-9._/-]+\.spec\.ts$ ]] && [ -f "web/tests-runtime/tests/$s" ] ||
@@ -239,8 +208,6 @@ OUT="${BURN_IN_OUT:-$REPO_ROOT/web/tests-runtime/burn-in-out}"
 rc=0
 for e in $engines; do
   printf '==> burn-in: %s x%s on %s%s\n' "${specs[*]}" "$repeat" "$e" "${shard:+, shard $shard}"
-  # No retry: a test that fails once here fails the run. Locally CI is
-  # unset and the config retries nothing anyway.
   if RT_ALL_ENGINES=1 RT_PROJECT="$e" RT_SHARD="$shard" RT_SPLIT=2 RT_OUT="$OUT/$e" \
     scripts/runtime-e2e.sh --repeat-each="$repeat" --retries=0 --fully-parallel "${specs[@]}"; then
     echo "==> burn-in on $e: every run passed"

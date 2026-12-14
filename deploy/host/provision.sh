@@ -2,43 +2,12 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# ---------------------------------------------------------------------------
-# Provisions one instance for the bundle, once, as root, on
-# Ubuntu 24.04 LTS: run it again at any time, it changes only what differs.
-# The bundle must be at /opt/lem (a `git archive` of the release tag) and
-# /etc/lem/lem.env filled in (deploy/lem.env.example); LEM_ROLE there says
-# which instance this is.
+# Provisions one instance for the bundle, as root, on Ubuntu 24.04 LTS; run
+# again at any time, it changes only what differs. The bundle must be at
+# /opt/lem and /etc/lem/lem.env filled in. It never copies a secret: secrets
+# reach the host by SSH. It starts nothing until everything is there.
 #
 #   sudo /opt/lem/deploy/host/provision.sh
-#
-# It:
-#   1. installs Docker Engine and the compose plugin from Docker's apt
-#      repository (key fingerprint checked), plus nftables, curl, openssl,
-#      jq and git (lem-staging-pull, lem-promote);
-#   2. writes /etc/docker/daemon.json: live-restore (a docker-ce upgrade
-#      keeps the containers), json-file log rotation, no-new-privileges;
-#   3. configures unattended security upgrades (Ubuntu's and Docker's),
-#      never rebooting by themselves;
-#   4. stops and masks fwupd and multipathd and purges update-notifier-common
-#      (each ran the 512 MB TURN host out of memory, or could);
-#   5. installs Lem's nftables table (no new inbound from private ranges on
-#      the external interface; no container reaches instance metadata);
-#   6. makes the directories, owned by the uid of the one container that
-#      reads each (/etc/lem/secrets/<reader>, /var/lib/lem/<service>) and
-#      the restore gate /etc/lem/enabled;
-#   7. installs and enables the systemd units: the firewall, the stack at
-#      boot, lego twice a day, the self-check every 5 minutes, the weekly
-#      maintenance window at LEM_MAINTENANCE_CALENDAR;
-#   8. lists what is still missing (secrets, certificate, image), and
-#      starts nothing until it is all there.
-# No swap: every container has a memory limit instead.
-# Two host sysctls, on the TURN instance only: net.ipv4.ip_unprivileged_port_start
-# = 443, so that coturn (host networking, no-new-privileges) binds 443 with no
-# capability in effect, and net.ipv4.ip_local_reserved_ports =
-# coturn's relay ports, so that no other socket gets one as its ephemeral
-# port. The CP gets none: nginx's low ports are its own network namespace's.
-# It never copies a secret: secrets reach the host by SSH (docs/operations/deploy.md).
-# ---------------------------------------------------------------------------
 set -euo pipefail
 
 BUNDLE=/opt/lem
@@ -54,7 +23,6 @@ LEM_NO_SYSLOG=1
 step() { printf '==> %s\n' "$*"; }
 changed() { printf '    changed: %s\n' "$*"; }
 
-# install_file SRC DST MODE: copy if different; prints whether it changed.
 install_file() {
   if [ -f "$2" ] && cmp -s "$1" "$2"; then return 1; fi
   install -D -m "$3" "$1" "$2"
@@ -70,17 +38,14 @@ install_file() {
 }
 chown root:root /etc/lem/lem.env
 chmod 0600 /etc/lem/lem.env
-# lem_load checks every value but the image, which may come later.
 LEM_ALLOW_NO_IMAGE=1 lem_load
 role="$LEM_ROLE"
-# The ranges nftables drops from the external interface (lem.env,
-# LEM_PRIVATE_DROP): CIDRs, space-separated, or empty for none.
 [[ "${LEM_PRIVATE_DROP:-}" =~ ^([0-9]{1,3}(\.[0-9]{1,3}){3}/[0-9]{1,2}( |$))*$ ]] ||
   { echo "provision: LEM_PRIVATE_DROP must be IPv4 CIDRs, space-separated (or empty)" >&2; exit 1; }
 
 step "dedicated uids"
 # The containers' uids own the secrets on this host: no host account may
-# hold one of them (a daemon running as nobody, a systemd user at 101).
+# hold one of them.
 for u in "$LEM_UID_CONTROL" "$LEM_UID_NGINX" "$LEM_UID_TURN"; do
   if who="$(getent passwd "$u")"; then
     echo "provision: uid $u belongs to a host account ($who); the containers use it to own their secrets. Remove or renumber that account first." >&2
@@ -101,8 +66,7 @@ if [ "${#need_pkgs[@]}" -gt 0 ]; then
 fi
 
 step "Docker Engine (download.docker.com)"
-# Ubuntu's own docker.io conflicts with docker-ce: refuse rather than
-# replace a Docker someone else installed.
+# Refuse rather than replace a Docker someone else installed.
 for p in docker.io docker-compose podman-docker; do
   if dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep -q 'install ok installed'; then
     echo "provision: Ubuntu's $p is installed; it conflicts with Docker's docker-ce. Remove it (apt-get remove $p) and run this again." >&2
@@ -142,9 +106,8 @@ if [ "${#docker_pkgs[@]}" -gt 0 ]; then
 fi
 
 step "Docker daemon (/etc/docker/daemon.json)"
-# Someone else's daemon.json (a data-root, registry mirrors) is not
-# overwritten: merge deploy/host/daemon.json's four settings into it by
-# hand, or set LEM_FORCE_DAEMON_JSON=1 to replace it.
+# Someone else's daemon.json is not overwritten; LEM_FORCE_DAEMON_JSON=1
+# replaces it.
 if [ -f /etc/docker/daemon.json ] && ! cmp -s "$BUNDLE/deploy/host/daemon.json" /etc/docker/daemon.json &&
   [ -z "${LEM_FORCE_DAEMON_JSON:-}" ]; then
   echo "provision: /etc/docker/daemon.json exists and differs from deploy/host/daemon.json: merge live-restore, log-driver, log-opts and no-new-privileges into it (or LEM_FORCE_DAEMON_JSON=1 to replace it), then run this again" >&2
@@ -163,12 +126,10 @@ install_file "$BUNDLE/deploy/host/52lem-unattended-upgrades" /etc/apt/apt.conf.d
 systemctl enable --now unattended-upgrades >/dev/null 2>&1 || true
 
 step "memory trim (fwupd, multipathd, update-notifier-common)"
-# No swap, and the TURN host has 412 MB: fwupd (125 MB, 2026-11-30)
-# and update-notifier-common's apt hook, apt-check (about 100 MB, 2026-12-01),
-# each ran it out of memory, and the self-check timed out. A cloud instance
-# needs none of them. snapd and amazon-ssm-agent stay (console access). An
-# absent unit is masked all the same (a later install cannot start it), an
-# absent package is skipped, and nothing here fails provisioning.
+# No swap, and the TURN host has 412 MB: fwupd and update-notifier-common's
+# apt hook each ran it out of memory. snapd and amazon-ssm-agent stay (console
+# access). An absent unit is masked all the same, so a later install cannot
+# start it.
 for u in fwupd-refresh.timer multipathd.socket fwupd-refresh.service fwupd.service multipathd.service; do
   [ "$(systemctl is-enabled "$u" 2>/dev/null)" = masked ] && continue
   systemctl disable --now "$u" >/dev/null 2>&1 || true
@@ -187,8 +148,7 @@ ext_if="$(ip -o route show default | awk '{for (i = 1; i < NF; i++) if ($i == "d
 [ -n "$ext_if" ] || { echo "provision: no default route" >&2; exit 1; }
 tmp="$(mktemp)"
 # Never Ubuntu's nftables.service: its /etc/nftables.conf starts with
-# `flush ruleset`, which would wipe Docker's rules. Lem's table has its own
-# unit. LEM_PRIVATE_DROP empty: the two drop rules (and their set) go.
+# `flush ruleset`, which would wipe Docker's rules.
 drop="${LEM_PRIVATE_DROP:-}"
 sed -e "s/@LEM_EXT_IF@/$ext_if/g" -e "s|@LEM_PRIVATE_DROP@|${drop// /, }|g" \
   -e "s/@LEM_UID_TURN@/$LEM_UID_TURN/g" "$BUNDLE/deploy/host/nftables.nft.template" >"$tmp"
@@ -199,22 +159,15 @@ rm -f "$tmp"
 
 if [ "$role" = turn ]; then
   step "the port floor (TURN instance only)"
-  # coturn binds 443 on the host's network with no capability in effect:
-  # this host lets any uid bind 443 and up. The CP gets no
-  # sysctl (nginx's low ports are its own network namespace's).
-  # And coturn's relay ports (min-port..max-port) kept out of the kernel's
-  # ephemeral ports: the host firewall lets the relay reach this host's own
-  # relay ports (relay to relay), so a host socket given one of them as its
-  # ephemeral port would be reachable through the relay, and coturn's own
-  # allocations would collide with it. coturn binds them explicitly, which a
-  # reservation allows.
+  # coturn binds 443 on the host's network with no capability in effect. Its
+  # relay ports are kept out of the kernel's ephemeral ports: the relay may
+  # reach this host's own relay ports, so a host socket given one as its
+  # ephemeral port would be reachable through the relay.
   relay_ports="$(sed -n 's/^min-port=//p' "$BUNDLE/deploy/coturn/turnserver.conf")-$(sed -n 's/^max-port=//p' "$BUNDLE/deploy/coturn/turnserver.conf")"
   [[ "$relay_ports" =~ ^[0-9]+-[0-9]+$ ]] || { echo "provision: no min-port/max-port in deploy/coturn/turnserver.conf" >&2; exit 1; }
-  # Merged with what the host already reserves (the value is one list for
-  # the whole host: a line of ours alone would drop an operator's own
-  # reservation). An operator's own sysctl.d file that sets it after ours
-  # (a name sorting after 60-lem-turn.conf) replaces this one at boot: it
-  # must then hold the relay range itself (docs/operations/self-host.md).
+  # Merged with what the host already reserves: the value is one list for the
+  # whole host. An operator's sysctl.d file sorting after 60-lem-turn.conf
+  # replaces it at boot and must then hold the relay range itself.
   reserved="$(sysctl -n net.ipv4.ip_local_reserved_ports 2>/dev/null || true)"
   want_reserved="$(lem_reserved_ports_merge "$reserved" "$relay_ports")"
   covered=0
@@ -234,8 +187,8 @@ if [ "$role" = turn ]; then
 fi
 
 step "directories and the restore gate"
-# The gate is opened, and this instance's id recorded, on the first
-# provisioning only: later runs leave the gate as it is (closed mid-restore).
+# On the first provisioning only: later runs leave the gate as it is (closed
+# mid-restore).
 if [ ! -e /etc/lem/instance-id ]; then
   install -d -m 0755 /etc/lem /etc/lem/enabled
   lem_current_instance_id >/etc/lem/instance-id
@@ -251,12 +204,9 @@ if [ "$role" = cp ]; then
   install -d -m 0755 /etc/lem/control
   install -d -m 0700 -o 10001 -g 10001 /etc/lem/secrets/control /var/lib/lem/control
   install -d -m 0700 -o 64101 -g 64101 /etc/lem/secrets/lego /var/lib/lem/lego
-  # nginx (uid 64101) mounts the certificates directory only.
   install -d -m 0700 -o 64101 -g 64101 /var/lib/lem/lego/certificates
-  # The admin dashboard's socket directory, the source of
-  # lem-control's bind mount: created here, closed, if absent; lem-up sets
-  # its owner and mode from LEM_ADMIN_DASHBOARD (never reset here, which
-  # would undo lem-up's on a re-run).
+  # Created closed if absent; lem-up sets its owner and mode, never reset
+  # here, which would undo lem-up's on a re-run.
   [ -d /var/lib/lem/admin ] || install -d -m 0700 -o 0 -g 0 /var/lib/lem/admin
 else
   install -d -m 0700 -o 64534 -g 64534 /etc/lem/secrets/turn /var/lib/lem/lego /var/lib/lem/lego/certificates
@@ -277,18 +227,15 @@ systemd-analyze calendar "$LEM_MAINTENANCE_CALENDAR" >/dev/null ||
 [ "$reload" = 0 ] || systemctl daemon-reload
 systemctl enable --now lem-nftables.service >/dev/null
 # A reload, never a restart: lem-stack.service requires lem-nftables, so a
-# restart would restart the stack too (run lem-up), and this starts nothing.
-# Whenever what is loaded is not what is installed, not only when the file
-# changed: a run that failed after installing it, run again, loads it.
+# restart would restart the stack too. Whenever what is loaded is not what
+# is installed: a run that failed after installing it loads it when run again.
 if [ "$fw_changed" = 1 ] || lem_nft_installed_differs /etc/lem/nftables.nft; then
   systemctl reload-or-restart lem-nftables.service
 fi
 systemctl enable lem-gate.service lem-stack.service >/dev/null
 systemctl enable --now lem-renew.timer lem-selfcheck.timer lem-maintenance.timer >/dev/null
-# The staging instance deploys main by itself (docs/operations/staging.md):
-# its timer only where lem.env says LEM_STAGING=on AND the staging marker,
-# made by hand on that host only, is root's and names LEM_APP_HOST; taken
-# away anywhere else (lem-staging-pull refuses to run there anyway).
+# The staging timer only where lem.env says LEM_STAGING=on AND the staging
+# marker is root's and names LEM_APP_HOST; taken away anywhere else.
 staging_marker=/etc/lem/staging-instance
 staging_marked=0
 if [ -f "$staging_marker" ] && [ ! -L "$staging_marker" ] && [ "$(stat -c %u "$staging_marker")" = 0 ] &&
@@ -337,8 +284,6 @@ if [ "$role" = cp ]; then
   cert=/var/lib/lem/lego/certificates/cp.crt
 else
   check_secret /etc/lem/secrets/turn/turn-secret 64534
-  # The relay meter: coturn's CLI password, and the
-  # lem-control image it runs.
   if grep -qE '^LEM_TURN_ALLOWANCE=.+' /etc/lem/lem.env; then
     check_secret /etc/lem/secrets/turn/turn-cli-password 64534
     check_secret /etc/lem/secrets/turn/turn-meter-key 64534

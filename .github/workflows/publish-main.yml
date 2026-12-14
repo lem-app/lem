@@ -1,30 +1,16 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# The development image of main (docs/operations/staging.md):
-# each push to main builds the control-plane image from that commit, as
-# `LEM_ALLOW_UNTAGGED=1 deploy/bin/lem-build-image` does (the script itself,
-# from source, deploy/control/Dockerfile), pushes it to
-# ghcr.io/lem-app/lem-control as main-<full commit> and nothing else (no
-# latest, no main, no version), and signs its digest with cosign keyless:
-# GitHub's OIDC token for this workflow gets a short-lived certificate from
-# Sigstore naming this file, refs/heads/main and the commit. No key is
-# stored anywhere. The staging instance (lem-staging-pull) and production
-# (lem-promote) verify that certificate with the pinned cosign, without a
-# token, before they pull by digest.
+# The development image of main, signed with cosign keyless: Sigstore's
+# certificate names this file, refs/heads/main and the commit, and no key is
+# stored anywhere. Staging and production verify it before they pull by
+# digest. Not a release: unsupported, unsigned by the release key, labelled
+# so.
 #
-# Not a release: unsupported, unsigned by the release key, labelled so.
-# Releases stay the signed ones (release-check.yml, the maintainer's ceremony).
-#
-# The deps job publishes the CI dependency images the same way
-# (scripts/lib/build.sh, lem_deps_publish): each test Dockerfile's dependency
-# stages, tagged by the hash of their inputs, which jobs pull only by a
-# digest this signature covers.
-#
-# Never on a pull request or a tag. A commit whose image already exists is
-# not built again (a re-run changes nothing). These jobs alone get the
-# package write and the OIDC token; no repository secret is used (the
-# registry login is the job's own token).
+# Never on a pull request or a tag. These jobs alone get the package write
+# and the OIDC token; no repository secret is used. The deps job signs the
+# CI dependency images the same way, and jobs pull them only by a digest
+# this signature covers.
 
 name: Publish main
 
@@ -57,8 +43,8 @@ jobs:
         with:
           persist-credentials: false
 
-      # The cosign staging and production verify with: deploy/pins.env's
-      # version and SHA-256, the release's binary (no third-party action).
+      # The cosign staging and production verify with, not a third-party
+      # action.
       - name: cosign, pinned (deploy/pins.env)
         run: |
           set -euo pipefail
@@ -122,7 +108,6 @@ jobs:
           DIGEST: ${{ steps.push.outputs.digest }}
         run: '"$COSIGN" sign --yes "$IMAGE@$DIGEST"'
 
-      # What staging and lem-promote check (deploy/bin/lem-deploy.sh).
       - name: Verify, as staging and production do
         if: steps.exists.outputs.skip == 'false'
         env:

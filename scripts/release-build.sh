@@ -2,39 +2,23 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# ---------------------------------------------------------------------------
-# Step 2 of the release ceremony (docs/release/README.md):
-# builds every asset of one tagged commit in the pinned release-builder
-# container (docker/release.Dockerfile) and writes the UNSIGNED manifest.
-# It signs nothing and publishes nothing.
+# Step 2 of the release ceremony: builds every asset of one tagged commit in
+# the pinned release-builder container and writes the UNSIGNED manifest. It
+# signs nothing and publishes nothing.
 #
 #   scripts/release-build.sh vX.Y.Z SHA --ci-hashes DIR [--out DIR]
 #   scripts/release-build.sh vX.Y.Z SHA --ci          # release-check.yml
 #
-# It refuses unless the checkout is clean, HEAD is SHA, and the tag
-# vX.Y.Z on origin (git ls-remote) names SHA; and if any build tag
-# is asked for (LEM_BUILD_TAGS, or -tags in GOFLAGS): a release never pins
-# test keys. Without --ci it also refuses a tree that pins no production
-# key (a development tree, or a fork).
+# It refuses a dirty checkout, a HEAD or origin tag that is not SHA, and any
+# build tag: a release never pins test keys.
 #
-# --ci-hashes DIR is required without --ci: the release-hashes artifact of
-# the tag's release-check.yml run (its SHA256SUMS and lem-release.txt). The
-# build is compared with it (scripts/release/compare.sh): every engine
-# asset must match, the darwin tarball too, also while the darwin gate keeps
-# it out of the release (unreleased/ in SHA256SUMS); the control-plane tarball (it carries the dashboard,
-# whose reproducibility is not yet proven) and the manifest's
-# lem-control line only are reported. The result is recorded in
-# OUT/CI-COMPARED, without which release-publish.sh refuses. What this
-# proves: the maintainer's machine and a fresh CI runner, from the same
-# commit and the same pinned images, produced the same engine bytes, so a
-# build input that differs between them (a tampered local toolchain cache,
-# a dirty file) shows. It does not prove the pinned images themselves are
-# honest, nor anything about the dashboard.
-#
-# Output: --out DIR (default dist/vX.Y.Z in this checkout, gitignored), made
-# with the harness's output-directory guard (scripts/lib/build.sh). Only
-# Docker is used; nothing of the repository runs on the host.
-# ---------------------------------------------------------------------------
+# --ci-hashes DIR, the tag's release-check.yml release-hashes artifact, is
+# compared with this build: every engine asset must match (the control-plane
+# tarball and its manifest line are only reported, the dashboard's
+# reproducibility being unproven). The match, recorded in OUT/CI-COMPARED,
+# shows a build input that differs between the maintainer's machine and a
+# fresh runner (a tampered toolchain cache, a dirty file); it does not prove
+# the pinned images honest.
 
 set -euo pipefail
 
@@ -78,13 +62,12 @@ VERSION="${BASH_REMATCH[1]}"
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
 
-# ---- no build tags, ever -----------------------------------------------------
 if [ -n "${LEM_BUILD_TAGS:-}" ]; then
   die "LEM_BUILD_TAGS=$LEM_BUILD_TAGS: a release is built without build tags (lem_testkeys pins test keys)"
 fi
 case " ${GOFLAGS:-} " in *-tags*) die "GOFLAGS sets -tags: a release is built without build tags" ;; esac
 
-# ---- the ceremony builds the commit, not the tag -------------------------------
+# The ceremony builds the commit, not the tag.
 dirty="$(git status --porcelain --untracked-files=normal)" || die "git status failed"
 [ -z "$dirty" ] || die "the checkout is not clean:"$'\n'"$dirty"
 head="$(git rev-parse HEAD)" || die "git rev-parse HEAD failed"
@@ -110,8 +93,7 @@ if [ "${LEM_RELEASE_GUARDS_ONLY:-}" = 1 ]; then
   exit 0
 fi
 
-# ---- the build ---------------------------------------------------------------------
-# Lem's own builder on CI too (lib/build.sh): the same BuildKit as a local build.
+# The same BuildKit on CI as on the maintainer's machine.
 LEM_BUILDER_OWN=1
 # shellcheck source=lib/build.sh
 . "$REPO_ROOT/scripts/lib/build.sh"
@@ -134,7 +116,6 @@ rm -f "$OUT/$LEM_OUT_MARKER"
 echo "==> built into $OUT:"
 cat "$OUT/SHA256SUMS"
 
-# ---- compare with CI's build, and record it --------------------------------------
 if [ "$CI" = 0 ]; then
   # shellcheck source=release/compare.sh
   . "$REPO_ROOT/scripts/release/compare.sh"

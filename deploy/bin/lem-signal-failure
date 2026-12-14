@@ -2,17 +2,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# ---------------------------------------------------------------------------
-# The self-check failed (lem-selfcheck.service's OnFailure=): raise the
-# same signal a warning raises, so that a
-# self-check that cannot run (a broken lem.env, Docker, the metadata, a
-# script error) pages instead of leaving the health checks green:
-#   CP:   the /healthz flag in nginx (503);
-#   TURN: the warning listener stopped.
-# It reads no lem.env (that may be what failed): it finds the containers by
-# their compose labels, in the projects LEM_PROJECTS names (default
-# "lem-cp lem-turn"). The next good self-check clears the signal.
-# ---------------------------------------------------------------------------
+# Run when the self-check itself fails (a broken lem.env, Docker, a script
+# error): raises the warning signal so the failure pages instead of leaving
+# the health checks green. It reads no lem.env, since that may be what failed.
 set -uo pipefail
 rc=0
 for p in ${LEM_PROJECTS:-lem-cp lem-turn}; do

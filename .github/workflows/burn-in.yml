@@ -1,20 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# Burn-in, on a pull request: the runtime specs it adds or edits, alone,
-# every test ten times with no retry, on Chromium, WebKit and Firefox
-# (scripts/burn-in.sh, on scripts/runtime-e2e.sh's harness). The merge queue
-# fails a run on any test that passed only on its retry, and one such test
-# throws out its whole group; a new or edited test that fails one run in ten
-# is caught here instead, before the queue. gate.yml calls this workflow
-# when its plan says `burn_in` (scripts/ci-paths.sh: a pull request's
-# changed spec in the tree), and its result is part of the gate's verdict.
-#
-# Cost: the plan (scripts/burn-in.sh --plan) gives each engine as many
-# machines as keep each to about three minutes of tests, plus about two of
-# build, up to six. A spec of up to four tests: three jobs (one an
-# engine); the biggest (focus-guard, 26 tests): eighteen. A sweep over many
-# specs repeats only those whose code changed; comments alone: no job.
+# The runtime specs a pull request adds or edits, every test ten times with
+# no retry, on each engine. In the queue one test that passes only on retry
+# throws out its whole group; a new test that fails one run in ten is caught
+# here instead.
 
 name: Burn-in
 
@@ -46,11 +36,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # The merge commit and the base it merges into, as gate.yml's plan.
           fetch-depth: 2
           persist-credentials: false
-      # A pull request's change only (gate.yml's plan asks for this on no
-      # other event); no spec to repeat fails, since the gate's plan saw one.
+      # No spec to repeat fails: the gate's plan saw one.
       - name: The changed specs and the size of the run (scripts/burn-in.sh --plan)
         id: plan
         shell: bash

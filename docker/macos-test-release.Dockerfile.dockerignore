@@ -1,8 +1,3 @@
-# Build context for docker/macos-test-release.Dockerfile: what the release
-# pipeline packs and builds (the Go module, install.sh, the licence files,
-# scripts/release/), the script that makes the test releases (e2e/macos/),
-# the test keys (inside internal/), and the release server built beside
-# them for darwin (e2e/installer/fixture/).
 *
 !go.mod
 !go.sum

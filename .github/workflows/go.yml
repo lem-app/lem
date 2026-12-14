@@ -1,26 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# Go gate for the module at the repository root (the engine and the control
-# plane).
+# Go is deliberately not installed on the runner: scripts/go-test.sh runs
+# everything in a container that cannot reach the internet.
 #
-# The jobs run scripts/go-test.sh, the same command contributors run
-# locally: it builds docker/go.Dockerfile (module download is the only step
-# with network access), then runs `go build`, `go vet`, the browser module's
-# `node --test` and `go test`, and beside it `go test -race` (LEM_GO_TEST_RACE
-# cp and engine, together the full run's race pass), in a container on an
-# `--internal` Docker network, so nothing under test can reach the internet.
-# Go is deliberately not installed on the runner itself.
-#
-# The full tier: every push to main the queue's run did not prove, the
-# schedule, the merge queue when its paths need it (scripts/ci-paths.sh,
-# output `go_full`: the engine, its wire, Go's dependencies), and a pull
-# request with the full-ci label: gate.yml calls it then, and its result is
-# part of the gate's verdict.
-# A pull request's Go gate is otherwise gate.yml's: the same script without
-# the race pass (LEM_GO_TEST_RACE=0). Where this workflow runs, gate.yml
-# skips that job, its harness job and its race job, so the jobs here hold
-# every step of theirs.
+# Where this workflow runs, gate.yml skips its go, harness and race jobs, so
+# the jobs here must hold every step of theirs.
 #
 # No `continue-on-error`: a red gate must be red.
 
@@ -32,22 +17,17 @@ on:
   schedule:
     - cron: "11 3 * * *"
   workflow_dispatch:
-  # gate.yml, in the queue or on a pull request whose plan needs this
-  # suite: inside the gate's verdict, under the gate's concurrency group.
   workflow_call:
 
-# No concurrency group: every push to main gets its own run (none is
-# replaced by a newer one), and a call runs under gate.yml's.
+# No concurrency group: no push run may replace another; a call runs under
+# gate.yml's.
 
 permissions:
   contents: read
 
 jobs:
-  # On a push to main, first: did this suite pass on this very commit, in
-  # the merge queue's run that put it on main (reuse.yml,
-  # scripts/ci-reuse.sh)? Its jobs run unless that is proven (a failed or
-  # skipped check runs them); gate.yml's call, the schedule and
-  # workflow_dispatch skip the check and run them.
+  # The jobs run unless the queue's run that put this commit on main is
+  # proven to have passed this suite.
   reuse:
     if: github.event_name == 'push'
     permissions:
@@ -126,8 +106,6 @@ jobs:
       - name: go test -race over the engine, cmd/lem, the installer and release code (scripts/go-test.sh)
         run: LEM_GO_TEST_RACE=engine ./scripts/go-test.sh
 
-  # The harness scripts' own guards (output directories, --stale, Docker
-  # listings failing closed), in a container against a fake docker.
   go-harness:
     name: go (harness tests)
     needs: reuse
@@ -151,12 +129,8 @@ jobs:
       - name: Harness script tests (scripts/harness-test.sh)
         run: ./scripts/harness-test.sh
 
-  # The tmux provider and the engine's terminal and sharing tests on tmux
-  # 3.8a, built from its pinned release tarball (docker/go.Dockerfile TMUX):
-  # the image above has Debian's 3.3a, whose read-only clients cannot use
-  # copy mode, so only here do the view guard's copy-mode rewraps and
-  # refusals run against a real server that needs
-  # them.
+  # Debian's 3.3a read-only clients cannot use copy mode, so only here do the
+  # view guard's copy-mode rewraps and refusals meet a server that needs them.
   go-tmux:
     name: go (tmux 3.8)
     needs: reuse
@@ -204,9 +178,8 @@ jobs:
       - name: tmux provider and sharing tests on tmux 3.2a (scripts/go-test.sh)
         run: LEM_GO_TEST_TMUX=3.2a ./scripts/go-test.sh
 
-  # The suite's one result, under a name no re-shard changes: green when
-  # every job passed, or when reuse.yml proved the suite on main's first
-  # attempt and every job was skipped for it, as lem-green counts a reuse.
+  # Under a name no re-shard changes. A proven reuse counts on the first
+  # attempt only, as lem-green counts one.
   verdict:
     name: go verdict
     if: always()

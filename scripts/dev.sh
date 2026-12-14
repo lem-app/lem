@@ -2,21 +2,12 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# ---------------------------------------------------------------------------
-# The dashboard's inner loop: the dashboard check image (the dashboard
-# check's own, web/dashboard/Dockerfile), run with no network on the
-# dashboard files this checkout changes, in seconds: tsc -b over the whole
-# dashboard, eslint and prettier on those files, and the vitest files that
-# import them (vitest related), at once (web/dashboard/scripts/check.sh
-# --quick). Not the dashboard check: scripts/gate.sh runs that before a PR.
+# The dashboard's inner loop, in the dashboard check's image with no network:
+# tsc -b, then eslint, prettier and related vitest on the changed files. Not
+# the dashboard check: scripts/gate.sh runs that.
 #
 #   scripts/dev.sh                                  # what this checkout changes against origin/main
 #   scripts/dev.sh web/dashboard/src/tab/TabApp.tsx # these files
-#
-# Changed: committed since the merge base with origin/main, staged,
-# unstaged and untracked, under web/dashboard/, deleted files left out.
-# Pictures of UI states: scripts/preview.sh.
-# ---------------------------------------------------------------------------
 
 set -euo pipefail
 
@@ -46,8 +37,8 @@ if [ "${#rel[@]}" -eq 0 ]; then
 fi
 echo "==> ${#rel[@]} file(s): ${rel[*]}"
 
-# This checkout's tag and label (lib/build.sh): e2e-clean.sh --mine and
-# --stale find it, and no other checkout's build moves it.
+# This checkout's tag and label: e2e-clean.sh finds it, and no other
+# checkout's build moves it.
 # shellcheck source=lib/build.sh
 . "$REPO_ROOT/scripts/lib/build.sh"
 id="$(docker build -q --label org.lem.harness=dashboard --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" \

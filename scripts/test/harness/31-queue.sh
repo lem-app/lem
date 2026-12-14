@@ -1,10 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
-# ---------------------------------------------------------------------------
-# Harness tests, section 31: scripts/queue.sh.
 # Sourced by scripts/test/harness-test.sh; not run alone.
-# ---------------------------------------------------------------------------
 
 # A fake gh: the pull request from QU_STATE and QU_HEAD; `pr checks` answers
 # from the files $QU/checks.1, .2, ... (one per call, the last one repeating),

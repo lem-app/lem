@@ -1,12 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
-# ---------------------------------------------------------------------------
-# Harness tests, section 15: e2e-shards.
 # Sourced by scripts/test/harness-test.sh; not run alone.
-# ---------------------------------------------------------------------------
 
-# ---- 15. scripts/e2e.sh's shards drop nothing -----
 # deal, deal_check and spec_list, from the script itself.
 eval "$(sed -n '/^deal() {/,/^}/p; /^deal_check() {/,/^}/p; /^spec_list() {/,/^}/p; /^spec_args() {/p' scripts/e2e.sh)"
 ITEMS="$(printf 'T%02d\n' $(seq 1 41))"

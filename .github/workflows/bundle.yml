@@ -1,49 +1,25 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# The deployment bundle's test: scripts/bundle-test.sh, the
-# same command contributors run locally. It builds the production
-# lem-control image and the test's fakes (the only step with network
-# access), brings up deploy/control/compose.yaml and deploy/turn/compose.yaml
-# with the bundle's own scripts on an internal Docker network around a world
-# of fakes (a throwaway CA, Let's Encrypt's pebble, a Route 53 that enforces
-# the IAM policy, the fake OIDC provider, two machines, the probe), checks
-# the bundle end to end, plants every security-relevant defect and sees its
-# check fail, and tears it all down. No `continue-on-error`.
-#
-# Five jobs at once, BUNDLE_PART=1 to 5: each builds the images and brings
-# up the world and both stacks (a few minutes), then runs one part of the
-# checks and plants (scripts/bundle-test.sh's header says which). Together
-# they run everything `scripts/bundle-test.sh` runs in one.
+# No `continue-on-error`.
 
 name: Bundle
 
-# The full tier (gate.yml says what each run gets): every push to main
-# the queue's run did not prove, the merge queue when its paths need it
-# (scripts/ci-paths.sh, output `bundle`), and a pull request with the full-ci
-# label: gate.yml calls it then, and its result is part of the gate's
-# verdict.
-#
 on:
   push:
     branches: [main]
   workflow_dispatch:
-  # gate.yml, in the queue or on a pull request whose plan needs this
-  # suite: inside the gate's verdict, under the gate's concurrency group.
   workflow_call:
 
-# No concurrency group: every push to main gets its own run (none is
-# replaced by a newer one), and a call runs under gate.yml's.
+# No concurrency group: no push run may replace another; a call runs under
+# gate.yml's.
 
 permissions:
   contents: read
 
 jobs:
-  # On a push to main, first: did this suite pass on this very commit, in
-  # the merge queue's run that put it on main (reuse.yml,
-  # scripts/ci-reuse.sh)? Its jobs run unless that is proven (a failed or
-  # skipped check runs them); gate.yml's call, the schedule and
-  # workflow_dispatch skip the check and run them.
+  # The jobs run unless the queue's run that put this commit on main is
+  # proven to have passed this suite.
   reuse:
     if: github.event_name == 'push'
     permissions:
@@ -84,8 +60,6 @@ jobs:
           BUNDLE_OUT: ${{ runner.temp }}/bundle-out
         run: ./scripts/bundle-test.sh
 
-      # On failure only: every container's log, the probe runs, the plants
-      # log and the results table.
       - name: Upload logs
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -97,9 +71,8 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # The suite's one result, under a name no re-shard changes: green when
-  # every job passed, or when reuse.yml proved the suite on main's first
-  # attempt and every job was skipped for it, as lem-green counts a reuse.
+  # Under a name no re-shard changes. A proven reuse counts on the first
+  # attempt only, as lem-green counts one.
   verdict:
     name: bundle verdict
     if: always()

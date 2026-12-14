@@ -1,26 +1,14 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# ---------------------------------------------------------------------------
-# Sourced by scripts/release-build.sh, scripts/release-publish.sh and the
-# release tests: the comparison of two builds, and its record.
+# release_compare OURS THEIRS fails unless every asset has the same hash in
+# both builds and neither lists one the other lacks. The one exception: the
+# control-plane tarball carries the dashboard, whose build is not yet proven
+# reproducible, so it is only reported, and the manifests may differ in their
+# lem-control line alone. Everything an engine installs is compared strictly.
 #
-# release_compare OURS THEIRS: OURS and THEIRS are directories holding a
-# build's SHA256SUMS and lem-release.txt (THEIRS: the release-hashes
-# artifact of the tag's release-check.yml run). It fails unless every
-# asset has the same hash in both and neither lists one the other lacks.
-# One exception, stated honestly: the control-plane tarball carries the
-# dashboard, whose build is not yet proven reproducible. Its
-# hash, and therefore the manifest's, may differ; the control-plane tarball
-# is then only reported, and the manifests are compared without their
-# lem-control line, which must be the only difference. Everything an engine
-# installs is compared strictly.
-#
-# release_record OURS THEIRS: release_compare, then the record
-# OURS/CI-COMPARED, naming the SHA-256 of both SHA256SUMS.
-# release-publish.sh refuses a directory without a record that matches its
-# SHA256SUMS, and uploads only files whose hashes SHA256SUMS lists.
-# ---------------------------------------------------------------------------
+# release_record OURS THEIRS records the comparison in OURS/CI-COMPARED,
+# without which release-publish.sh refuses the directory.
 
 release_compare() {
   local ours="$1" theirs="$2" bad=0 sum name want n
@@ -67,8 +55,6 @@ release_record() {
   } >"$ours/CI-COMPARED"
 }
 
-# release_recorded DIR succeeds if DIR/CI-COMPARED exists and names
-# DIR/SHA256SUMS as it is now.
 release_recorded() {
   local dir="$1"
   [ -f "$dir/CI-COMPARED" ] && [ -f "$dir/SHA256SUMS" ] &&
