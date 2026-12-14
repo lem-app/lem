@@ -146,6 +146,10 @@ jobs:
   deps:
     name: publish the CI dependency images
     if: github.repository == 'lem-app/lem' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # One group for every commit: two runs would build and push one tag at once.
+    concurrency:
+      group: publish-main-deps
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:

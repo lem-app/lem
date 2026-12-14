@@ -69,7 +69,7 @@ while [ $# -gt 1 ]; do
     --certificate-github-workflow-repository) repo="$2"; shift 2 ;;
     --certificate-github-workflow-ref) ref="$2"; shift 2 ;;
     --certificate-github-workflow-trigger) trig="$2"; shift 2 ;;
-    -a) ann="$2"; shift 2 ;;
+    -a) ann="$2"; [ -z "${FAKE_IGNORE_A:-}" ] || ann=-; shift 2 ;;
     *) shift ;;
   esac
 done
@@ -197,7 +197,7 @@ out="$(deps_run -- lem_deps_contexts $E2E)"
 check "deps: an image main signed is used, by its digest" test "$out" = "$(expect_ctx go-deps $DG1)"
 check "deps: ... pulled by that digest, after its signature is verified by digest" \
   bash -c 'grep -qx "docker pull -q $1@$2" "$3" && grep -q "^cosign verify .* $1@$2$" "$3" &&
-    [ "$(grep -n "^cosign verify" "$3" | cut -d: -f1)" -lt "$(grep -n "^docker pull" "$3" | cut -d: -f1)" ]' _ "$REPO_DEPS" "$DG1" "$D/calls"
+    [ "$(grep -n "^cosign verify" "$3" | tail -1 | cut -d: -f1)" -lt "$(grep -n "^docker pull" "$3" | cut -d: -f1)" ]' _ "$REPO_DEPS" "$DG1" "$D/calls"
 check "deps: ... and the cosign used is the one deploy/pins.env pins" grep -q "^curl .*cosign/releases/download/v[0-9.]*/cosign-linux-amd64" "$D/calls"
 
 # Planted: an unsigned image with the right tag.
@@ -294,6 +294,20 @@ check "deps: the publisher builds, pushes and signs only the image not signed ye
 check "deps: ... signs the digest its push gave, bound to the hash" \
   bash -c 'grep -qx "cosign sign --yes -a lem-deps-hash=[0-9a-f]\{64\} $2@$(cat "$3")" "$1"' _ "$D/calls" "$REPO_DEPS" "$D/pushed"
 check "deps: ... and checks its signature as a job does" bash -c 'tail -1 "$1" | grep -q "^cosign verify --certificate-identity $2 .* -a lem-deps-hash=[0-9a-f]\{64\} "' _ "$D/calls" "$GOOD_ID"
+# Planted: a cosign that ignores -a on verify.
+pub_setup
+out="$(deps_run COSIGN="$D/cosign" FAKE_IGNORE_A=1 -- lem_deps_publish 2>&1)" && bad "deps: a cosign that ignores -a fails the publisher" ||
+  ok "deps: a cosign that ignores -a fails the publisher"
+check "deps: ... and counts nothing as published" bash -c '! grep -q "published and signed\|pushed and signed" <<<"$1"' _ "$out"
+deps_reset
+publish $E2E go-deps $DG1
+check "deps: a job whose cosign ignores -a takes no prebuilt image" test -z "$(deps_run FAKE_IGNORE_A=1 -- lem_deps_contexts $E2E)"
+deps_reset
+publish $E2E go-deps $DG1
+publish $E2E playwright-deps $DG2
+out="$(deps_run -- lem_deps_contexts $E2E)"
+check "deps: ... checked once a job, not once an image" \
+  bash -c '[ "$(grep -c "^--build-context" <<<"$1")" = 2 ] && [ "$(grep -c "lem-deps-hash=0\{64\}" "$2")" = 1 ]' _ "$out" "$D/calls"
 # Planted: the tag moves between the push and the signature.
 pub_setup
 out="$(deps_run COSIGN="$D/cosign" FAKE_MOVE=1 -- lem_deps_publish 2>&1)" && bad "deps: a tag that moves after the push fails the publisher" ||
@@ -379,5 +393,7 @@ check "deps: publish-main.yml runs on a push to main only" \
   bash -c '[ "$(awk "/^on:/ {f = 1; next} /^[^ #]/ {f = 0} f && NF" "$1")" = "$(printf "  push:\n    branches: [main]")" ]' _ "$W/publish-main.yml"
 check "deps: the job that writes them runs only for main of this repository" \
   bash -c 'awk "/^  deps:/ {f = 1} f && /^    if:/ {print; exit}" "$1" | grep -qF "github.repository == '"'"'lem-app/lem'"'"' && github.event_name == '"'"'push'"'"' && github.ref == '"'"'refs/heads/main'"'"'"' _ "$W/publish-main.yml"
+check "deps: the deps job queues behind another main run's, one group for all commits" \
+  bash -c 'awk "/^  deps:/ {f = 1; next} /^  [a-z]/ {f = 0} f" "$1" | tr -d "\n" | grep -qE "concurrency: +group: publish-main-deps +cancel-in-progress: false"' _ "$W/publish-main.yml"
 check "deps: lem_deps_publish runs from publish-main.yml alone" \
   bash -c '[ "$(grep -l lem_deps_publish "$1"/*.yml | xargs -n1 basename)" = publish-main.yml ]' _ "$W"

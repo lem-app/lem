@@ -367,6 +367,14 @@ lem_deps_verify() {
     "$LEM_DEPS_REPO@$2" >/dev/null 2>&1
 }
 
+# lem_deps_enforces COSIGN DIGEST succeeds only if COSIGN refuses DIGEST
+# for a hash it was not signed for: a cosign that ignored -a would let any
+# digest main signed stand for any hash.
+LEM_DEPS_NOHASH=0000000000000000000000000000000000000000000000000000000000000000
+lem_deps_enforces() {
+  ! lem_deps_verify "$1" "$2" "$LEM_DEPS_NOHASH"
+}
+
 # lem_deps_cosign prints the path of deploy/pins.env's cosign, downloaded
 # once a job and checked against the pinned SHA-256 at every use.
 lem_deps_cosign() {
@@ -395,6 +403,11 @@ lem_deps_image() {
   digest="$(lem_deps_digest "$LEM_DEPS_REPO:deps-$h")" || { echo "==> deps: $1 $2: none published; building it" >&2; return 1; }
   cosign="$(lem_deps_cosign)" || { echo "==> deps: no verified cosign; building $1 $2" >&2; return 1; }
   lem_deps_verify "$cosign" "$digest" "$h" || { echo "==> deps: $LEM_DEPS_REPO@$digest is not signed by main; building $1 $2" >&2; return 1; }
+  # Once a job: this cosign must refuse a hash the signature does not carry.
+  if [ ! -e "$RUNNER_TEMP/lem-deps-enforced" ]; then
+    lem_deps_enforces "$cosign" "$digest" || { echo "==> deps: cosign ignores the signed hash; building $1 $2" >&2; return 1; }
+    : >"$RUNNER_TEMP/lem-deps-enforced"
+  fi
   docker pull -q "$LEM_DEPS_REPO@$digest" >/dev/null 2>&1 || { echo "==> deps: pull failed; building $1 $2" >&2; return 1; }
   echo "==> deps: $1 $2 from $LEM_DEPS_REPO@$digest" >&2
   printf '%s@%s\n' "$LEM_DEPS_REPO" "$digest"
@@ -451,6 +464,8 @@ lem_deps_publish() {
     seen="$seen$h "
     ref="$LEM_DEPS_REPO:deps-$h"
     if digest="$(lem_deps_digest "$ref")" && lem_deps_verify "$COSIGN" "$digest" "$h"; then
+      lem_deps_enforces "$COSIGN" "$digest" ||
+        { echo "lem: deps: cosign accepts $LEM_DEPS_REPO@$digest for any hash; refusing to publish" >&2; return 1; }
       echo "==> $f $stage ($args): $ref published and signed"
       continue
     fi
@@ -466,6 +481,8 @@ lem_deps_publish() {
       { echo "lem: deps: $ref does not name the digest its push gave (${digest:-none})" >&2; return 1; }
     "$COSIGN" sign --yes -a "lem-deps-hash=$h" "$LEM_DEPS_REPO@$digest" || return 1
     lem_deps_verify "$COSIGN" "$digest" "$h" || { echo "lem: deps: $LEM_DEPS_REPO@$digest does not verify" >&2; return 1; }
+    lem_deps_enforces "$COSIGN" "$digest" ||
+      { echo "lem: deps: cosign accepts $LEM_DEPS_REPO@$digest for any hash; refusing to publish" >&2; return 1; }
     docker image rm "$ref" >/dev/null 2>&1 || true
     echo "==> $f $stage ($args): pushed and signed $LEM_DEPS_REPO@$digest"
   done <<<"$LEM_DEPS_SPECS"
