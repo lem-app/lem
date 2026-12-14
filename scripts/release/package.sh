@@ -2,52 +2,25 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# ---------------------------------------------------------------------------
-# Builds every release asset of one commit, INSIDE the
-# pinned release-builder image only (docker/release.Dockerfile, or a test
-# image that pins the same Go image): never on a host. No network: the
-# source tree carries vendor/ (go mod vendor), and GOPROXY=off.
+# Builds every release asset of one commit, only inside the pinned
+# release-builder image (or a test image pinning the same Go image), with no
+# network: the tree carries vendor/ and GOPROXY=off.
 #
 #   package.sh SRC OUT VERSION COMMIT DATE EPOCH [DASHBOARD_DIST [ADMIN_DIST]]
 #
-#   SRC        the source tree: `git archive` of COMMIT plus vendor/
+#   SRC        `git archive` of COMMIT plus vendor/
 #   OUT        an empty directory for the assets
 #   VERSION    X.Y.Z (no v)
-#   COMMIT     the 40-hex commit
 #   DATE       the commit's date, YYYY-MM-DD (UTC): the manifest's date
 #   EPOCH      the commit's time (SOURCE_DATE_EPOCH): every tar mtime
-#   DASHBOARD_DIST  the built dashboard (vite build): with it, the
-#              control-plane tarball is built too
-#   ADMIN_DIST the built admin pages (vite build --config
-#              vite.admin.config.ts): the tarball's
-#              share/admin; only with DASHBOARD_DIST
+#   DASHBOARD_DIST  the built dashboard: with it, the control-plane tarball too
+#   ADMIN_DIST the built admin pages, for the control-plane tarball
 #
-# LEM_BUILD_TAGS: empty for a release. Test releases (the installer
-# harness) set lem_testkeys, which pins test keys only; scripts/release-
-# build.sh refuses to build with any tag.
+# LEM_BUILD_TAGS: empty for a release; lem_testkeys (test keys only) for the
+# installer harness's test releases.
 #
-# What it writes into OUT:
-#   lem-V-src.tar.gz            the source tree, which everything below is
-#                               then built from (extracted afresh)
-#   lem_V_linux_{amd64,arm64}.tar.gz
-#   lem_V_darwin_arm64.tar.gz   only when DARWIN_IN_RELEASE=1 (below; 0
-#                               until the manual checks on a real Mac), or
-#                               in a test-key build with LEM_TEST_DARWIN=1;
-#                               otherwise it is built into unreleased/,
-#                               listed in SHA256SUMS, not released
-#   lem-control_V_linux_amd64.tar.gz   (with DASHBOARD_DIST)
-#   install.sh                  the tree's, pinning the key the binary pins
-#   lem-release.txt             the manifest, UNSIGNED (signing is the
-#                               maintainer's ceremony, docs/release/README.md)
-#   SHA256SUMS                  of all of the above (unreleased/ too), for
-#                               the CI comparison
-#
-# Reproducibility: CGO_ENABLED=0 GOTOOLCHAIN=local go build
-# -mod=vendor -trimpath -buildvcs=false -ldflags "-s -w -X main.version=V
-# -X main.commit=SHA"; tarballs by GNU tar --format=gnu --mtime=@EPOCH
-# --owner=0 --group=0 --numeric-owner, files listed explicitly in byte
-# order, modes set to 0644/0755, then gzip -n -9.
-# ---------------------------------------------------------------------------
+# The manifest, lem-release.txt, is UNSIGNED: signing is the maintainer's
+# ceremony.
 
 set -euo pipefail
 
@@ -78,7 +51,6 @@ die() { echo "package.sh: $*" >&2; exit 1; }
 case "$TAGS" in '' | lem_testkeys) ;; *) die "LEM_BUILD_TAGS may be empty or lem_testkeys, not $TAGS" ;; esac
 [ -d "$SRC/vendor" ] || die "$SRC has no vendor/ (go mod vendor)"
 [ -d "$OUT" ] && [ -z "$(ls -A "$OUT")" ] || die "$OUT must be an empty directory"
-# The admin pages go into the control-plane tarball, so only with the dashboard.
 if [ -n "$ADMIN" ]; then
   [ -n "$DASH" ] || die "ADMIN_DIST needs DASHBOARD_DIST"
   [ -f "$ADMIN/admin.html" ] || die "$ADMIN holds no built admin pages (admin.html)"
@@ -90,8 +62,6 @@ umask 022
 W="$(mktemp -d)"
 trap 'rm -rf "$W"' EXIT
 
-# tarball OUTFILE DIR [PREFIX]: the files under DIR (no directory entries),
-# byte-ordered, reproducibly; PREFIX/ is put before every name.
 tarball() {
   local out="$1" dir="$2" prefix="${3:-}"
   (cd "$dir" && find . -type f -printf '%P\n' | sort) >"$W/list"
@@ -101,14 +71,12 @@ tarball() {
   tar --format=gnu --mtime="@$EPOCH" --owner=0 --group=0 --numeric-owner \
     --no-recursion "${xf[@]}" -C "$dir" -T "$W/list" -cf - | gzip -n -9 >"$out"
 }
-# normalize DIR: directories 0755, files 0644, executables 0755.
 normalize() {
   find "$1" -type d -exec chmod 0755 {} +
   find "$1" -type f -perm /0111 -exec chmod 0755 {} +
   find "$1" -type f ! -perm /0111 -exec chmod 0644 {} +
 }
 
-# ---- 1. the source asset, and the tree everything is built from ------------
 echo "==> source: lem-$V-src.tar.gz"
 cp -a "$SRC" "$W/src-in"
 normalize "$W/src-in"
@@ -123,11 +91,10 @@ build() { # GOARCH OUTPUT PACKAGE [tags]
   GOARCH="$1" go build -mod=vendor -trimpath -buildvcs=false ${4:+-tags "$4"} -ldflags "$LDFLAGS" -o "$2" "$3"
 }
 
-# ---- 2. the tool, never tagged ---------------------------------------------
+# The tool is never tagged.
 GOARCH="$(go env GOHOSTARCH)" go build -mod=vendor -trimpath -buildvcs=false -o "$W/lem-release" ./internal/release/cmd/lem-release
 TOOL="$W/lem-release"
 
-# ---- 3. the engine binaries --------------------------------------------------
 for arch in amd64 arm64; do
   echo "==> lem linux/$arch${TAGS:+ (tags $TAGS)}"
   mkdir -p "$W/engine-$arch/units" "$W/engine-$arch/licenses"
@@ -143,12 +110,10 @@ else
   if "$W/engine-$host/lem" version | grep -q 'TEST BUILD'; then die "a release build calls itself a test build"; fi
 fi
 
-# ---- 4. install.sh pins what the binary pins ---------------------------------
 cp "$B/install.sh" "$OUT/install.sh"
 chmod 0644 "$OUT/install.sh"
 if [ -n "${LEM_TEST_INSTALL_KEY:-}" ]; then
-  # Test releases only: install.sh pins the test key the test build pins,
-  # in place of the production key the tree pins.
+  # Test releases only: install.sh pins the test key the test build pins.
   [ -n "$TAGS" ] || die "LEM_TEST_INSTALL_KEY is for test-key builds only"
   bash "$B/scripts/release/pin-key.sh" install-sh "$OUT/install.sh" "$LEM_TEST_INSTALL_KEY" ||
     die "LEM_TEST_INSTALL_KEY: install.sh could not be made to pin it"
@@ -158,7 +123,6 @@ script_key="$("$TOOL" key-id -installsh "$OUT/install.sh")"
   die "install.sh pins key $script_key, the binary pins $keys: pin the same key in both (docs/release/README.md, the key ceremony)"
 echo "==> release key: $keys"
 
-# ---- 5. licences and the engine tarballs ------------------------------------------
 mods() { # the non-main modules a package of this tree links, for both arches
   for arch in "${@:2}"; do
     GOARCH="$arch" go list -mod=vendor ${TAGS:+-tags "$TAGS"} -deps \
@@ -180,27 +144,20 @@ for arch in amd64 arm64; do
 done
 names=(install.sh "lem-$V-src.tar.gz" "lem_${V}_linux_amd64.tar.gz" "lem_${V}_linux_arm64.tar.gz")
 
-# ---- 5b. the darwin/arm64 tarball ------------------------------------
-# Built by every run, the same way (CGO_ENABLED=0 cross-build; the Go linker
-# signs darwin/arm64 ad hoc, reproducibly), so that it keeps building and
-# stays reproducible. THE GATE: its allowlist and placeholders froze at
-# the first release that listed it, and every release lists it now. Three
-# owners flip together in one change (TestDarwinGateOwnersAgree):
-# DARWIN_IN_RELEASE here, lem-release's DarwinReleased, and install.sh's one
-# macos_builds line. 0 builds the tarball and keeps it out of the release:
-# it is written to OUT/unreleased/ and listed in SHA256SUMS, so that the comparison
-# compares it with CI's build too, but not in the manifest, so that nothing
-# publishes it. 1 ships it. A test-key build (lem_testkeys) may list it with
-# LEM_TEST_DARWIN=1, for the macOS CI jobs; a release build never may.
+# The darwin/arm64 tarball is built by every run so that it keeps building
+# and stays reproducible. Three owners flip together in one change
+# (TestDarwinGateOwnersAgree): DARWIN_IN_RELEASE here, lem-release's
+# DarwinReleased, and install.sh's macos_builds line. 0 keeps it out of the
+# manifest, so nothing publishes it, but in OUT/unreleased/ and SHA256SUMS,
+# so the comparison with CI still covers it. A test-key build may list it
+# with LEM_TEST_DARWIN=1 for the macOS CI jobs; a release build never may.
 DARWIN_IN_RELEASE=1
 darwin_listed="$DARWIN_IN_RELEASE"
 if [ -n "${LEM_TEST_DARWIN:-}" ]; then
   [ "$LEM_TEST_DARWIN" = 1 ] && [ -n "$TAGS" ] || die "LEM_TEST_DARWIN=1 is for test-key builds only"
   darwin_listed=1
 fi
-# install.sh's macos_builds line agrees with the switch: no while it is 0,
-# yes once it is 1 (the tree's own line; lem-release verify checks the
-# published one).
+# lem-release verify checks the published macos_builds line; this, the tree's.
 macos_line=$'\tmacos_builds=no'
 [ "$DARWIN_IN_RELEASE" = 1 ] && macos_line=$'\tmacos_builds=yes'
 # The guard, verbatim as lem-release verify wants it (darwinGuardLine).
@@ -228,8 +185,7 @@ if [ "$darwin_listed" = 1 ]; then
   names+=("$darwin_tgz")
   if [ "$DARWIN_IN_RELEASE" = 0 ]; then
     # A test-key release while the gate is closed: its install.sh accepts a
-    # Mac (the tree's refuses one at once): exactly its one macos_builds
-    # line changes.
+    # Mac, so exactly its one macos_builds line changes.
     sed -i 's/^\tmacos_builds=no$/\tmacos_builds=yes/' "$OUT/install.sh"
     [ "$(grep -cx $'\tmacos_builds=yes' "$OUT/install.sh")" = 1 ] || die "install.sh: macos_builds was not set"
   fi
@@ -239,7 +195,6 @@ else
   echo "==> $darwin_tgz built, not released (DARWIN_IN_RELEASE=0): in SHA256SUMS for the comparison as unreleased/$darwin_tgz, not in the manifest: $(sha256sum <"$OUT/unreleased/$darwin_tgz" | cut -c1-64)"
 fi
 
-# ---- 6. the control plane (shipped, amd64) ---------------------------
 if [ -n "$DASH" ]; then
   echo "==> lem-control linux/amd64"
   [ -f "$DASH/index.html" ] || die "$DASH holds no built dashboard (index.html)"
@@ -259,11 +214,9 @@ if [ -n "$DASH" ]; then
   names+=("lem-control_${V}_linux_amd64.tar.gz")
 fi
 
-# ---- 7. the manifest (unsigned) and the hashes ------------------------------------
 "$TOOL" manifest -version "$V" -commit "$COMMIT" -date "$DATE" -formats "$W/formats" \
   -units internal/engine/resources/internal/tmux/units -dir "$OUT" -o "$OUT/lem-release.txt" "${names[@]}"
-# SHA256SUMS: every file in OUT (find, not a glob, so that unreleased/ is
-# listed by its files), for the comparison with CI's build.
+# find, not a glob, so that unreleased/ is listed by its files.
 (cd "$OUT" && find . -type f -printf '%P\n' | sort | xargs -d '\n' sha256sum -- | sort -k2 >"$W/sums" && mv "$W/sums" SHA256SUMS)
 echo "==> $OUT:"
 cat "$OUT/SHA256SUMS"

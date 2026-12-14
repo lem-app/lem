@@ -2,41 +2,20 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# ---------------------------------------------------------------------------
-# Step 4 of the release ceremony (docs/release/README.md):
-# from the maintainer's own checkout, after signing, publish the release on
-# GitHub. Run by the maintainer only; no CI job holds a write token.
+# Step 4 of the release ceremony: from the maintainer's own checkout, after
+# signing, publish the release on GitHub. No CI job holds a write token.
 #
 #   scripts/release-publish.sh vX.Y.Z SHA [--dir DIR] [--notes FILE] [--not-latest]
 #
-# It refuses, before anything is uploaded, unless:
-#   - the checkout is at SHA and the tag vX.Y.Z on origin still names SHA
-#     (a tag moved between build and publish);
-#   - the release directory verifies with the production key this commit
-#     pins (docker/release-verify.Dockerfile, `lem-release verify -pinned`):
-#     the manifest and install.sh signed by that key with the right
-#     trusted comments, every listed file with its signed size and hash,
-#     install.sh pinning that key. An unsigned or wrongly signed release,
-#     or any release from a tree that pins no key, is refused.
-#   - release-build.sh recorded the comparison with CI's build
-#     (CI-COMPARED, matching SHA256SUMS), and every file to upload has the
-#     hash SHA256SUMS lists;
-#   - no release of the tag exists yet (a draft left by an earlier run is
-#     named, with the command that removes it).
-# The files are copied once into a private directory; the gate verifies that
-# copy and only it is uploaded. Then: gh release create --draft, upload,
-# check the remote tag once more, and publish (which makes the release
-# immutable and attested). A failure after the draft exists removes the
-# draft again (while it is still one). --not-latest is for a patch of an
-# older line (make_latest=false). After it, release-verify.yml
-# checks the release as shipped.
+# Before anything is uploaded it refuses a tag that moved since the build, a
+# release that does not verify with the production key this commit pins, a
+# directory without release-build.sh's CI-COMPARED record, and an existing
+# release of the tag. The files are copied once into a private directory; the
+# gate verifies that copy and only it is uploaded. A failure after the draft
+# exists removes the draft again.
 #
-# LEM_RELEASE_VERIFY, if set, is a command run instead of the container
-# verification, given the release directory, printing the file list. It is
-# honoured only inside the release-test image (its marker
-# /etc/lem-release-test and LEM_RELEASE_TEST_CONTAINER=1); anywhere else
-# its presence refuses the publish.
-# ---------------------------------------------------------------------------
+# LEM_RELEASE_VERIFY replaces the container verification, honoured only inside
+# the release-test image; anywhere else it refuses the publish.
 
 set -euo pipefail
 
@@ -86,10 +65,8 @@ check_tag() {
 }
 check_tag
 
-# ---- the release key, for the default release notes: the commit's lem-release.pub
-# minisign prints the key ID with %PRIX64, unpadded: one key in 16 has fewer
-# than 16 digits (a throwaway test key did, and release-test failed on it);
-# the notes show it zero-padded, as lem-release and the README do.
+# minisign prints the key ID unpadded: one key in 16 has fewer than 16
+# digits; the notes show it zero-padded, as lem-release does.
 pubfile="$(git show "$SHA:lem-release.pub" 2>/dev/null)" ||
   die "$SHA has no lem-release.pub (docs/release/README.md): refusing to publish"
 KEYID="$(sed -n '1s/^untrusted comment: minisign public key \([0-9A-F]\{1,16\}\)$/\1/p' <<<"$pubfile")"
@@ -98,13 +75,11 @@ KEYB64="$(sed -n 2p <<<"$pubfile")"
   die "lem-release.pub at $SHA is not a minisign public key file (a comment line with the key ID, then the key)"
 KEYID="$(printf '%16s' "$KEYID" | tr ' ' 0)" # as lem-release key-id prints it
 
-# ---- the comparison was done (release-build.sh --ci-hashes recorded it) ----------------------
 # shellcheck source=release/compare.sh
 . "$REPO_ROOT/scripts/release/compare.sh"
 release_recorded "$DIR" ||
   die "$DIR has no CI-COMPARED record matching its SHA256SUMS: build it with scripts/release-build.sh $TAG $SHA --ci-hashes DIR (the comparison with CI's build is required)"
 
-# ---- no release of this tag yet (a failed run leaves none) -----------------------
 command -v gh >/dev/null 2>&1 || die "gh (the GitHub CLI) is required"
 if gh release view "$TAG" >/dev/null 2>&1; then
   if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null)" = true ]; then
@@ -113,13 +88,11 @@ if gh release view "$TAG" >/dev/null 2>&1; then
   die "release $TAG is already published (and immutable): nothing to do"
 fi
 
-# ---- the verified copy: the gate checks it, and only it is uploaded ----------------
 WORK="$(mktemp -d)"
 created=0
 published=0
 on_exit() {
-  # A draft this run created and did not publish is removed again, so a
-  # re-run starts clean (only while it is still a draft).
+  # Only while it is still a draft: a published release is immutable.
   if [ "$created" = 1 ] && [ "$published" = 0 ] &&
     [ "$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null)" = true ]; then
     echo "release-publish: removing the draft $TAG this run created" >&2
@@ -132,8 +105,6 @@ trap 'exit 143' INT TERM HUP
 V="$WORK/release"
 mkdir -p "$V" "$WORK/src" "$WORK/out"
 cp -- "$DIR"/lem-release.txt "$DIR"/lem-release.txt.minisig "$DIR"/install.sh.minisig "$V/"
-# The names as listed (the verification then checks the manifest), each
-# with the hash the comparison with CI's build saw.
 while read -r name; do
   [[ "$name" =~ ^[a-z0-9][a-z0-9._-]{0,127}$ ]] || die "the manifest lists a bad file name"
   cp -- "$DIR/$name" "$V/"
@@ -142,22 +113,19 @@ while read -r name; do
     die "$name is not the file the comparison with CI's build saw"
 done < <(awk '$1 == "file" {print $4}' "$DIR/lem-release.txt")
 
-# ---- the gate: verify with the pinned production key ----------------------------
 if [ -n "${LEM_RELEASE_VERIFY:-}" ]; then
-  # Tests only: the same tool, built in the release-test image.
   if [ "${LEM_RELEASE_TEST_CONTAINER:-}" != 1 ] || [ ! -f /etc/lem-release-test ]; then
     die "LEM_RELEASE_VERIFY is honoured only inside the release-test image (docker/release-test.Dockerfile): unset it"
   fi
   list="$($LEM_RELEASE_VERIFY "$V")" || die "the release does not verify: nothing was published"
 else
-  # Lem's own builder on CI too (lib/build.sh): the same BuildKit as a local build.
+  # The same BuildKit on CI as on the maintainer's machine.
   LEM_BUILDER_OWN=1
   # shellcheck source=lib/build.sh
   . "$REPO_ROOT/scripts/lib/build.sh"
   git archive --format=tar "$SHA" | tar -x -C "$WORK/src"
   lem_builder
-  # The build's log is kept: on a refusal, lem-release's own reason (which
-  # key signed it, which comment or hash is wrong) is in it.
+  # The log keeps lem-release's own reason for a refusal.
   if ! docker buildx build --builder "$LEM_BUILDER" --progress plain \
     --output "type=local,dest=$WORK/out" --file "$REPO_ROOT/docker/release-verify.Dockerfile" "$WORK" >"$WORK/gate.log" 2>&1; then
     echo "release-publish: the gate's output (its last 25 lines):" >&2
@@ -174,7 +142,6 @@ while read -r n; do
 done <<<"$list"
 [ "${#files[@]}" -ge 6 ] || die "the verified list is too short (${#files[@]} files)"
 
-# ---- publish ---------------------------------------------------------------------
 notes=(--notes "Lem $VERSION. Signed with the release key $KEYID: $KEYB64 (lem-release.pub in this tag; the same key is in the README and at https://lem.gg/lem-release.pub). Verify: minisign -Vm lem-release.txt -P $KEYB64")
 [ -z "$NOTES" ] || notes=(--notes-file "$NOTES")
 echo "==> gh release create $TAG --draft (${#files[@]} files)"

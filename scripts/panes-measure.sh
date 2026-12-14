@@ -2,11 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# ---------------------------------------------------------------------------
 # The workspaces-and-panes browser measurements
-# (web/tests-runtime/tests/measure-panes/), on Chromium, Firefox and WebKit. Not part
-# of the merge gate: they measure browsers, and the dashboard and terminal
-# frame as built from this checkout, against the runtime harness's fakes.
+# (web/tests-runtime/tests/measure-panes/). Not part of the merge gate.
 #
 #   scripts/panes-measure.sh                                 # all, every engine
 #   scripts/panes-measure.sh --project=chromium
@@ -14,16 +11,8 @@
 #   PANES_HEADLESS=1 scripts/panes-measure.sh               # no Xvfb
 #   PANES_LABEL_SUFFIX=u.lem.test scripts/panes-measure.sh  # labels same-site with D
 #
-# One container from the runtime harness's Dockerfile (target
-# panes-measure, its own tag lem-rt-panes:local-<checkout id>, run by the
-# ID just built), holding the fake CP, the fake host, a resolver and the
-# runner, on a fresh --internal network of its own (no route out), so it
-# never waits for or touches the lem-rt topology. Limited to PANES_CPUS
-# CPUs (default 4) and PANES_MEMORY (default 8g), a mid-range laptop's
-# share rather than this machine's. No bind mounts, no published ports.
-# Output: web/tests-runtime/panes-out/ (or $RT_PANES_OUT; deleted before a
-# run only if these scripts made it, see lem_fresh_out in lib/build.sh).
-# ---------------------------------------------------------------------------
+# The CPU and memory defaults are a mid-range laptop's share, not this
+# machine's.
 
 set -euo pipefail
 

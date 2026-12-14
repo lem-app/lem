@@ -1,32 +1,10 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
-#
-# ---------------------------------------------------------------------------
-# Tests of the staging and promotion scripts (deploy/bin/lem-staging-pull,
-# lem-promote, lem-deploy.sh, lem-green), run by scripts/test/harness-test.sh
-# in its container: CONTAINER ONLY. Everything outside is faked: `docker`
-# (the registry, the images' labels, schemas and IDs, lem-control's state
-# and its own /healthz), `curl` (GitHub's API, the registry, the health
-# checks, staging's page, cosign's download: answers from files, ETags and
-# Link headers honoured), `cosign` (which digest is signed by which workflow
-# for which commit), the clock; lem-up and lem-backup are the fixture
-# bundle's own fakes. git is real: the fixture's commits (main, and a side
-# branch) are fetched from a scratch repository, as from GitHub. A power cut
-# is the harness's LEM_TEST_CRASH, a full disk its LEM_TEST_FULL (a write to
-# /dev/full); both exist only in the harness (lem_test_mode).
-#
-#   1. the green rule (lem-green judge);
-#   2. lem-staging-pull: which commit, what it refuses (both staging
-#      marks, the signature, the label), the switch, its record, revert only
-#      on evidence that nothing migrated, a power cut at each point, a full
-#      disk, an unhealthy instance before the switch, the host's warning,
-#      pruning, the disk floor, never backwards (git);
-#   3. lem-promote: what it refuses (any staging mark, an unsigned
-#      image, a commit not on main, older than production's), --dry-run,
-#      a promotion's kept files, a promotion cut short;
-#   4. cosign's download, and the seams ignored outside the harness.
-# ---------------------------------------------------------------------------
+# Tests of the staging and promotion scripts, in the harness container. Only
+# git is real; docker, curl, cosign and the clock are faked from files in $FX.
+# A power cut is LEM_TEST_CRASH, a full disk LEM_TEST_FULL: both are honoured
+# only in test mode (lem_test_mode), never on a host.
 
 set -uo pipefail
 
@@ -56,13 +34,8 @@ SBIN="$T/bin"
 export FX="$T/fx"
 mkdir -p "$SBIN"
 
-# ---- fakes ---------------------------------------------------------------------
-# docker: the registry ($FX/registry: pullable references), the local images
-# ($FX/local: digests; ID "id-<digest>"), each image's revision label
-# ($FX/rev.<digest>) and schema ($FX/schema.<digest>), and lem-control's
-# container: the image lem-up last started ($FX/running), its restarts
-# ($FX/restarts.<digest>, default 0), its own /healthz (down while
-# $FX/appdown.<digest> exists).
+# docker: the registry, local images, labels, schemas and lem-control's
+# container, each from a file in $FX.
 cat >"$SBIN/docker" <<'EOF'
 #!/usr/bin/env bash
 echo "docker $*" >>"$FX/docker.log"
@@ -95,9 +68,8 @@ case "$1" in
 esac
 exit 0
 EOF
-# curl: each URL's answer is $FX/http/<the URL, every other character _>:
-# the body (present: 200, else 404), .code, .etag, .headers. A request with
-# the answer's ETag in If-None-Match gets 304. Every request is logged.
+# curl: each URL's answer is $FX/http/<URL, non-alphanumerics as _> (.code,
+# .etag, .headers beside it); a matching If-None-Match gets 304.
 cat >"$SBIN/curl" <<'EOF'
 #!/usr/bin/env bash
 out="" hdr="" w="" head=0 url="" inm="" fail=0
@@ -166,11 +138,8 @@ export LEM_TEST_CLOCK="$T/clock"
 export LEM_STAGING_MARKER="$T/etc/staging-instance" LEM_COSIGN_DIR="$T/cosign-dir" LEM_COSIGN_URL=https://cosign.test
 unset LEM_TEST_CRASH LEM_TEST_FULL LEM_DEPLOY_MIN_FREE_MB
 
-# ---- the fixture: four commits of main, each a whole bundle, and one off main --
-# deploy/bin as this checkout has it, with lem-up and lem-backup faked (they
-# log, lem-up "starts" the image lem.env names, lem-backup writes a tar
-# holding control.db), VERSION naming the commit, and a pins.env pinning the
-# fake cosign as the cosign to download.
+# The fixture: four commits of main and one off it, each a whole bundle with
+# lem-up and lem-backup faked and the fake cosign pinned in pins.env.
 SRC="$T/src"
 mkdir -p "$SRC/deploy/bin"
 cp -p "$REPO"/deploy/bin/* "$SRC/deploy/bin/"
@@ -205,7 +174,6 @@ for n in 1 2 3 4; do
   C[n]="$(git -C "$SRC" rev-parse HEAD)"
   D[n]="sha256:$(printf '%064d' "$n")"
 done
-# Commit 5: off main (a branch from commit 2).
 git -C "$SRC" checkout -q -b side "${C[2]}"
 echo c5 >"$SRC/VERSION"
 git -C "$SRC" commit -q -am c5
@@ -223,9 +191,8 @@ fxurl() { echo "$FX/http/$(printf '%s' "$1" | sed 's/[^A-Za-z0-9]/_/g')"; }
 RUNS_URL="https://api.test/repos/lem-app/lem/actions/runs?branch=main&per_page=100"
 checks_url() { echo "https://api.test/repos/lem-app/lem/commits/$1/check-runs?per_page=100&filter=all"; }
 
-# world STAGING: a fresh instance on commit 1 (image D1, schema 18, healthy):
-# its lem.env, its bundle (commit 1's tree), its state, the staging marker
-# when STAGING is on; nothing in the API yet.
+# world STAGING: a fresh instance on commit 1 (image D1, schema 18, healthy);
+# nothing in the API yet.
 world() {
   rm -rf "$FX" "$T/opt" "$T/etc" "$T/state" "$T/promote" "$T/keep" "$T/runs.tsv" "$T/cosign-dir"
   mkdir -p "$FX/http" "$T/opt/lem" "$T/etc" "$T/keep"
@@ -276,9 +243,8 @@ shards_of() {
     bundle.yml) printf '%s\n' 'bundle (part 1)' 'bundle (part 2)' ;;
   esac
 }
-# api N STATE: commit N's runs (in $T/runs.tsv) and its check runs. STATE:
-# green; red (go.yml failed); pending (e2e.yml running); jobred (every run
-# green, a job of go.yml failed); nopub (no image published).
+# api N STATE: commit N's runs and check runs. STATE: green; red (go.yml
+# failed); pending (e2e.yml running); jobred (a job of go.yml failed); nopub.
 api() {
   local n="$1" st="$2" sha="${C[$1]}" wf suite jobs status concl c j checks="$T/checks.tsv"
   local created="2026-12-09T0$n:00:00Z"
@@ -307,7 +273,6 @@ api() {
     printf '%s\t%s\tcompleted\tsuccess\t%s\tpush\t%s\t1\n' .github/workflows/publish-main.yml "$SUITE" "$created" "$sha" >>"$T/runs.tsv"
   fi
   checks_json "$checks" >"$(fxurl "$(checks_url "$sha")")"
-  # The list of main's runs, and the runs on this commit (lem-promote's).
   runs_json "$T/runs.tsv" >"$(fxurl "$RUNS_URL")"
   echo '"etag-runs"' >"$(fxurl "$RUNS_URL").etag"
   grep -F "$sha" "$T/runs.tsv" | runs_json - >"$(fxurl "https://api.test/repos/lem-app/lem/actions/runs?head_sha=$sha&per_page=100")"
@@ -321,8 +286,7 @@ runs_json() {
     | {path: .[0], check_suite_id: (.[1] | tonumber), status: .[2], conclusion: (if .[3] == "" then null else .[3] end),
        created_at: .[4], event: .[5], head_sha: .[6], run_attempt: (.[7] | tonumber)}]}' "$1"
 }
-# image N [DIGEST]: commit N's image published as DIGEST (default D[N]),
-# pullable, labelled, its schema 18, signed by publish-main.yml for it.
+# image N [DIGEST]: commit N's image published as DIGEST, labelled and signed.
 image() {
   local n="$1" d="${2:-${D[$1]}}"
   : >"$(fxurl "https://registry.test/v2/lem-app/lem-control/manifests/main-${C[$n]}")"
@@ -362,7 +326,6 @@ untouched() { # commit 1's image and tree, nothing started, recorded on commit 1
 refused() { [ "$RC" != 0 ] && grep -q -- "$1" "$T/out" && untouched; }
 staging_ready() { world on; api 2 green; image 2; } # commit 2: green, published, signed
 
-# ---- 1. the green rule -------------------------------------------------------------
 world on
 api 2 green
 api 3 red
@@ -373,8 +336,7 @@ check "green rule: every workflow and job green is green" lg "${C[2]}"
 check "green rule: a failed workflow is not green" fails_with lg "${C[3]}"
 check "green rule: a workflow still running is not green" fails_with lg "${C[4]}"
 check "green rule: a commit with no runs is not green" fails_with lg "${C[1]}"
-# A suite main's run skipped (reuse.yml): counted only on all three clauses.
-# lgx JOBS RUNS: the rule on commit 2 with those files.
+# A suite main's run skipped (reuse.yml) counts only on all three clauses.
 lgx() { (LEM_GREEN_JOBS="$1" && lem_green_judge "${C[2]}" "$2" lem_green_jobs_file 2>/dev/null); }
 key_of() { awk -F'\t' -v w=".github/workflows/$1" -v s="${C[2]}" '$1 == w && $7 == s {print $2}' "$T/runs.tsv"; }
 GO="$(key_of go.yml)" E2E="$(key_of e2e.yml)" DASH="$(key_of dashboard.yml)"
@@ -407,10 +369,10 @@ check "reused suite: skipped beside a cancelled job is not green" fails_with lgx
 skip "$GO" "go (tmux 3.8)"
 awk -F'\t' -v OFS='\t' -v k="$GO" '$1 == k && $2 == "go (tmux 3.8)" {$3 = "neutral"} {print}' "$T/jobs.skip" >"$T/jobs.x" && mv "$T/jobs.x" "$T/jobs.skip"
 check "reused suite: a job of an unknown conclusion is not green" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
-# A matrix skipped whole is never expanded: GitHub lists one job under the
-# unexpanded name (a main run whose runtime-e2e.yml was reused).
-# mskip KEY NAME CONCLUSION: that run's jobs, but its reuse job and its
-# verdict, replaced by that one job.
+# GitHub never expands a matrix skipped whole: it lists one job under the
+# unexpanded name.
+# mskip KEY NAME CONCLUSION: that run's jobs, its reuse job and verdict
+# replaced by that one job.
 RT="$(key_of runtime-e2e.yml)"
 RT_TPL='runtime-e2e (${{ matrix.part }})'
 mskip() {
@@ -454,9 +416,8 @@ check "reused suite: a matrix skipped whole beside an attempt of one of its jobs
   fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
 mskip "$E2E" 'e2e (${{ matrix.lanes }})' skipped
 check "reused suite: e2e.yml's matrix skipped whole (suite -) is not green" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
-# Each suite is read by its verdict: one missing, skipped or red is not
-# green, whatever its shards say, and so is a run from before the verdicts.
-# verdict KEY CONCLUSION (- drops it) [SHARDS' CONCLUSION]: that run's verdict, and its shards.
+# Each suite is read by its verdict; a run from before the verdicts is not green.
+# verdict KEY CONCLUSION (- drops it) [SHARDS' CONCLUSION]
 verdict() {
   awk -F'\t' -v OFS='\t' -v k="$1" -v c="$2" -v s="${3:-}" '
     $1 == k && $2 ~ / verdict$/ {if (c == "-") next; $3 = c}
@@ -485,7 +446,6 @@ verdict "$E2E" success skipped
 check "verdicts: e2e.yml's shards skipped beside its verdict green (suite -) is not green" fails_with lgx "$T/jobs.v" "$T/runs.tsv"
 # A schedule or manual run skips the reuse caller job: GitHub records it as
 # one job named `reuse`, which is not a suite job skipped.
-# sched [JOB CONCLUSION]: go.yml's run a schedule's, its reuse job that one skipped job, and JOB so.
 sched() {
   awk -F'\t' -v OFS='\t' -v k="$GO" -v j="${1:-}" -v c="${2:-}" '
     $1 == k && $2 ~ /^reuse \/ / {$2 = "reuse"; $3 = "skipped"}
@@ -509,8 +469,7 @@ check "green rule: a run green without its verdict is not green" fails_with lg "
 sed -i 's/\tpush\t/\tpull_request\t/' "$T/runs.tsv"
 check "green rule: a pull request's runs never count" fails_with lg "${C[2]}"
 
-# ---- 2. lem-staging-pull ---------------------------------------------------------
-# Refusals: both staging marks are needed, lem.env's own line and the marker.
+# Both staging marks are needed: lem.env's own line and the marker.
 world off
 api 2 green
 image 2
@@ -579,7 +538,6 @@ check "no green commit: the commit green but for one job was judged by its jobs"
 check "no green commit: a commit with no image published is not a candidate" bash -c '! grep -qF "main-$1" "$2"' _ "${C[4]}" "$FX/curl.log"
 
 staging_ready
-# The jobs on two pages: page 1 lacks one job, page 2 holds it (green).
 p1="$(fxurl "$(checks_url "${C[2]}")")"
 jq '{check_runs: [.check_runs[] | select(.name == "go verdict")]}' "$p1" >"$(fxurl "$(checks_url "${C[2]}")&page=2")"
 jq '{check_runs: [.check_runs[] | select(.name != "go verdict")]}' "$p1" >"$p1.x" && mv "$p1.x" "$p1"
@@ -628,7 +586,6 @@ pull
 RC=$?
 check "a new image holding fewer migrations than the running one is refused" refused "it would refuse the database"
 
-# Health: lem-control's own, apart from the host's.
 staging_ready
 touch "$FX/appdown.${D[1]}"
 pull
@@ -720,16 +677,15 @@ check "lock: ... and changes nothing" unchanged
 kill "$holder" 2>/dev/null
 wait "$holder" 2>/dev/null
 
-# The record of the switch: written and read back first; a full disk stops
-# everything before anything changes.
+# A full disk while writing the switch's record stops everything before anything changes.
 staging_ready
 LEM_TEST_FULL=switching pull
 RC=$?
 check "the record of the switch cannot be written (full disk): refused, nothing changed" refused "could not write the record"
 check "... no record, no half record" bash -c '[ ! -e "$1/switching" ] && [ ! -e "$1/switching.part" ]' _ "$T/state/previous"
 
-# A power cut after lem.env names the new image, then the boot's lem-up
-# (lem-stack.service) runs it, and it migrates; unhealthy. Never swapped back.
+# A power cut after lem.env names the new image; the boot's lem-up runs it,
+# it migrates and is unhealthy: never swapped back.
 staging_ready
 echo 19 >"$FX/schema.${D[2]}"
 echo 1 >"$FX/restarts.${D[2]}"
@@ -780,7 +736,6 @@ echo "$IMG@${D[2]}" >"$FX/running"
 pull
 check "cut short, healthy: the switch is finished and recorded" bash -c '[ "$1" = "$2" ] && [ ! -e "$3" ]' _ "$(state commit)" "${C[2]}" "$T/state/previous/switching"
 
-# ---- 3. lem-promote ---------------------------------------------------------------
 promote() { "$T/opt/lem/deploy/bin/lem-promote" "$@" >"$T/out" 2>&1; }
 staging_runs() { # N MINUTES [HOST]: staging's page says it runs commit N's image since MINUTES ago
   local h="${3:-staging.test}"
@@ -908,9 +863,8 @@ LEM_TEST_FULL=switching promote "${C[2]}"
 RC=$?
 check "promote: the record of the switch cannot be written (full disk): nothing changed" refused "could not write the record"
 
-# A promotion cut short after the image was set; the boot runs it; it
-# migrates and is unhealthy. The next lem-promote keeps the files under their
-# names first, and never swaps back.
+# A promotion cut short after the image was set; the boot runs it, it
+# migrates and is unhealthy. The next lem-promote never swaps back.
 pworld
 echo 19 >"$FX/schema.${D[2]}"
 echo 1 >"$FX/restarts.${D[2]}"
@@ -923,7 +877,6 @@ check "promote cut short after a migration: NOT swapped back" never_back
 check "promote cut short: says so, and its state is cleared only after the copies" \
   bash -c 'grep -q "LEFT ON its image, DOWN" "$1" && [ ! -e "$2" ]' _ "$T/out" "$T/promote/pre-current"
 
-# ---- 4. cosign's download, and the seams ---------------------------------------
 staging_ready
 cp "$SBIN/cosign" "$(fxurl https://cosign.test/v9.9.9/cosign-linux-amd64)"
 LEM_COSIGN="" pull

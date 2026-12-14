@@ -2,43 +2,19 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# ---------------------------------------------------------------------------
 # Builds the production lem-control image on the operator's workstation
-# (never on an instance), in Docker, with the base images deploy/pins.env
-# pins, and writes it as a gzipped tar for `docker load` on the CP instance
-# (docs/operations/upgrade.md). Prints the tar's SHA-256, the identity to
-# check on the instance before `docker load`: the image id differs between
-# Docker's image stores (the classic store and containerd's give one image
-# different ids: first deployment, 2026-11-29), so lem.env's
-# LEM_CONTROL_IMAGE is the id `docker load` prints on the instance.
-# A release publishes no image: the release
-# ships lem-control_V_linux_amd64.tar.gz, and this turns it into one.
+# (never on an instance) and writes it as a gzipped tar for `docker load`.
+# The tar's SHA-256 is the identity to check: the image id differs between
+# Docker's image stores, so lem.env takes the id `docker load` prints there.
 #
 #   deploy/bin/lem-build-image --release DIR OUT.tar.gz
-#       The production path. DIR is the signed release as published
-#       (`gh release download vX.Y.Z --dir DIR`); the checkout is a clean
-#       checkout of that release's tag. deploy/control/Dockerfile.release
-#       verifies DIR with the key set this checkout pins (`lem-release
-#       verify -pinned`) and puts the release's own lem-control tarball in
-#       the image: the signed bytes, not a rebuild. Refuses unless HEAD is
-#       the commit the release's manifest names and the tag v<version>
-#       names that same commit; an unsigned, wrongly signed
-#       or altered release fails the build, and nothing is written.
-#
+#       DIR is the signed release (`gh release download`); the image holds
+#       its signed bytes, verified with the key set this checkout pins.
 #   deploy/bin/lem-build-image OUT.tar.gz
-#       The fallback: built from source (deploy/control/Dockerfile) from a
-#       clean tagged checkout. This is NOT the signed release artifact (a
-#       different, unsigned binary and dashboard build); when it is deployed,
-#       the release notes say so.
+#       Built from source: NOT the signed release artifact.
 #
-# The image is for the instances' platform, linux/amd64 (Lightsail is
-# x86-64), whatever the workstation's is; LEM_PLATFORM overrides it (the
-# bundle test, on an arm64 host, with a test release built for arm64).
-#
-# LEM_BUILDX_FLAGS: extra `docker buildx build` flags (the bundle test
-# passes its builder, labels and tag; .github/workflows/publish-main.yml its
-# registry tag). LEM_IMAGE_LABELS: labels, one key=value a line.
-# ---------------------------------------------------------------------------
+# LEM_PLATFORM (default linux/amd64), LEM_BUILDX_FLAGS, LEM_IMAGE_LABELS (one
+# key=value a line).
 set -euo pipefail
 die() {
   echo "lem-build-image: $*" >&2
@@ -66,8 +42,6 @@ set +a
 platform="${LEM_PLATFORM:-linux/amd64}"
 extra=()
 read -r -a extra <<<"${LEM_BUILDX_FLAGS:-}"
-# LEM_IMAGE_LABELS: labels to add or override, one key=value a line (a value
-# may hold spaces): publish-main.yml marks its development builds of main.
 while IFS= read -r l; do
   [ -z "$l" ] || extra+=(--label "$l")
 done <<<"${LEM_IMAGE_LABELS:-}"
@@ -81,11 +55,10 @@ if [ -n "$release" ]; then
   rv="$(sed -n 's/^version \([0-9][0-9.a-z-]*\)$/\1/p' "$m")"
   rc="$(sed -n 's/^commit \([0-9a-f]\{40\}\)$/\1/p' "$m")"
   [ -n "$rv" ] && [ -n "$rc" ] || die "$m names no version or commit"
-  # The verifier and its pinned keys come from this checkout: it must be
-  # the release's own commit (its tag), not whatever is checked out.
+  # The verifier and its pinned keys come from this checkout: it must be the
+  # release's own commit, and that commit the one its tag names.
   [ "$rc" = "$commit" ] ||
     die "the release $rv is of commit $rc and this checkout is at $commit: \`git checkout v$rv\` first"
-  # ... and that commit is the one the release's own tag names (git fetch --tags first).
   tagged="$(git rev-parse -q --verify "refs/tags/v$rv^{commit}" 2>/dev/null || true)"
   [ "$tagged" = "$rc" ] ||
     die "REFUSED: the tag v$rv names ${tagged:-nothing in this checkout}, not the release's commit $rc"

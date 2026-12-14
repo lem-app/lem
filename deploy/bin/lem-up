@@ -2,33 +2,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# ---------------------------------------------------------------------------
-# Brings this instance's stack up to what lem.env and the bundle say: at
-# boot (lem-stack.service), and by hand after changing lem.env or the
-# bundle. Idempotent: compose recreates only what changed.
-#
-#   CP:   makes the admin dashboard's socket directory (/var/lib/lem/admin,
-#         on or off by LEM_ADMIN_DASHBOARD), renders control.json
-#         into /etc/lem/control/ (a change restarts lem-control, which ends
-#         every connection), then nginx and lem-control;
-#         then a WARNING when the relay's STUN does not answer from here
-#         (lem_stun_problem: no connection from outside a machine's own
-#         network could work).
-#   TURN: checks that the host firewall's rules for coturn are loaded
-#         (lem_turn_firewall_state: neither the template's nor the installed
-#         ones, it stops a running coturn and refuses; the installed ones
-#         older than this bundle's template, it refuses and leaves coturn as
-#         it is), fills the instance's addresses (lem.env, or the instance
-#         metadata), checks the port floor, then coturn and the warning
-#         listener; coturn stays
-#         stopped while this month's byte stop holds (lem-selfcheck). With
-#         LEM_TURN_ALLOWANCE set, also the relay meter,
-#         which runs even while the byte stop holds: its reports keep the
-#         CP from failing closed for the users it can still reach direct.
-#
-# Refuses while the restore gate (/etc/lem/enabled) is absent: a restore in
-# progress (deploy/bin/lem-restore opens it when done).
-# ---------------------------------------------------------------------------
+# Brings this instance's stack up to what lem.env and the bundle say, at boot
+# and by hand. Idempotent: compose recreates only what changed. Refuses while
+# the restore gate is absent.
 set -euo pipefail
 # shellcheck source=lem-common.sh
 . "$(dirname "$(readlink -f "$0")")/lem-common.sh"
@@ -42,14 +18,12 @@ fi
 if [ "$LEM_ROLE" = cp ]; then
   pem="$(lem_cert_cat || true)"
   [ -n "$pem" ] || lem_die "no certificate yet: run deploy/bin/lem-renew first"
-  # A certificate for other names (LEM_APP_HOST or LEM_ORIGIN_SUFFIX changed
-  # since it was issued: the frames' move, or its rollback) would serve the
-  # frames a certificate that does not name them. Before anything is
-  # rendered or restarted: what runs keeps running as it was.
+  # A certificate for other names would serve the frames one that does not
+  # name them: checked before anything is rendered or restarted.
   miss="$(lem_cert_missing "$pem")" ||
     lem_die "the certificate $miss (LEM_APP_HOST or LEM_ORIGIN_SUFFIX changed since it was issued?): run deploy/bin/lem-renew --move, then lem-up again; nothing changed"
-  # The admin dashboard's socket directory, before lem-control starts: the
-  # bind mount needs it, and /run is empty after a boot.
+  # Before lem-control starts: the bind mount needs it, and /run is empty
+  # after a boot.
   lem_admin_dir
   new="$("$LEM_BUNDLE/deploy/bin/lem-render" control-json)"
   dst="$LEM_ETC/control/control.json"
@@ -67,14 +41,13 @@ if [ "$LEM_ROLE" = cp ]; then
     # compose does not see a changed bind-mounted file: restart to read it.
     lem_compose restart control
   fi
-  # The STUN server both ends get (the relay): a warning, never a refusal.
-  # At boot the relay may come up after this instance, and the control
-  # plane serves sign-in and the engines without it.
+  # A warning, never a refusal: at boot the relay may come up after this
+  # instance, and the control plane serves sign-in without it.
   if stun="$(lem_stun_problem)" && [ -n "$stun" ]; then lem_say "WARNING: $stun"; fi
 else
-  # The host firewall's rules for coturn's uid first (a later refusal must
-  # not leave a coturn running without them): without them the relay
-  # reaches every listener on this host (lem_turn_firewall_state).
+  # The firewall first, so a later refusal cannot leave coturn running
+  # without it: without its rules the relay reaches every listener on this
+  # host.
   install -d -m 0700 "$LEM_STATE_DIR"
   IFS=$'\t' read -r fws _ fww <<<"$(lem_turn_firewall_state)"
   case "$fws" in
@@ -87,18 +60,16 @@ else
       lem_die "this bundle's host firewall is not loaded yet: $fww. A running coturn is left as it is; nothing started"
       ;;
     *)
-      # A running coturn (Docker's restart policy at boot) is stopped too,
-      # under the self-check's firewall stop, which starts it again once
-      # the template's rules are loaded.
+      # A coturn already running (restart policy at boot) is stopped too; the
+      # self-check starts it again once the template's rules are loaded.
       : >"$LEM_STATE_DIR/firewall-stop"
       lem_stop_service coturn
       lem_die "the host firewall's rules for coturn: $fww. Without them a relay reaches every listener on this host: coturn is stopped, and the self-check starts it again once they are loaded (sudo systemctl reload-or-restart lem-nftables; never a firewall that runs flush ruleset); nothing started"
       ;;
   esac
   lem_turn_addresses
-  # coturn binds 443 on the host's network with no capability in effect:
-  # above 443 it would only loop on bind errors.
-  # LEM_PORT_FLOOR_FILE: the bundle test's stand-in for the host's value.
+  # coturn binds 443 with no capability in effect: above 443 it would only
+  # loop on bind errors.
   floor="$(cat "${LEM_PORT_FLOOR_FILE:-/proc/sys/net/ipv4/ip_unprivileged_port_start}" 2>/dev/null || echo unknown)"
   [[ "$floor" =~ ^[0-9]+$ ]] && [ "$floor" -le 443 ] ||
     lem_die "net.ipv4.ip_unprivileged_port_start is $floor, above 443: coturn could not bind 443 for turns:. Run deploy/host/provision.sh (it sets 443 on the TURN host, /etc/sysctl.d/60-lem-turn.conf); nothing started"
@@ -106,8 +77,6 @@ else
   month="$(date -u +%Y-%m)"
   meter=()
   if lem_meter_on; then
-    # coturn (uid 64534) writes its log here; the meter, the same uid,
-    # reads it and keeps its state beside it (lem-common.sh).
     install -d -m 0750 -o "$LEM_UID_TURN" -g "$LEM_UID_TURN" "$LEM_COTURN_LOG_DIR"
     install -d -m 0700 -o "$LEM_UID_TURN" -g "$LEM_UID_TURN" "$LEM_METER_DIR"
     for f in turn-cli-password turn-meter-key; do
@@ -118,12 +87,13 @@ else
   fi
   if [ -e "$LEM_STATE_DIR/stopped-$month" ]; then
     lem_say "the byte stop holds for $month: coturn stays stopped (docs/operations/deploy.md, \"The byte stop tripped\")"
+    # The meter still runs: its reports keep the control plane from failing
+    # closed for users it can still reach direct.
     lem_compose --profile meter up --detach --remove-orphans warn "${meter[@]}"
   else
     lem_compose --profile meter up --detach --remove-orphans coturn warn "${meter[@]}"
   fi
-  # Only now, the stack up: a start that failed keeps the firewall stop's
-  # mark, so that the self-check tries again.
+  # Only once up: a failed start keeps the mark, so the self-check tries again.
   rm -f "$LEM_STATE_DIR/firewall-stop" # the mark, once started
 fi
 lem_compose ps

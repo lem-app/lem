@@ -2,22 +2,12 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# ---------------------------------------------------------------------------
-# The tests that passed only on their retry in the runs where that is
-# reported, not fatal (the merge queue, main's push runs;
-# scripts/retried-pass.sh): one list from their records.
+# The tests that passed only on their retry where that is reported, not
+# fatal, as one Markdown table from scripts/retried-collect.sh's records.
 #
 #   scripts/retried-report.sh [--title <t>] [--json <file>] <dir>
 #
-# <dir> holds one directory a run, named by the run's id, with the
-# retried.json files (retry-reporter.ts) its jobs uploaded, at any depth.
-# The rows, one a test and engine, are scripts/flake-report.sh's
-# (test, engine, runs, passed_on_retry, failed, failures), each count summed
-# over the records, with the ids of the runs it was retried in (run_ids).
-# Prints a Markdown table under the title; --json writes the rows. Exits 1
-# if any test is listed, 0 if none, 2 if a record cannot be read. Runs where
-# jq is (the CI runner, the harness tests' container).
-# ---------------------------------------------------------------------------
+# Exits 1 if any test is listed, 0 if none, 2 if a record cannot be read.
 
 set -euo pipefail
 shopt -s inherit_errexit

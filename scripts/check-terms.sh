@@ -2,29 +2,17 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# ---------------------------------------------------------------------------
-# Lem's vocabulary: the software on a machine is Lem Engine, "the engine"
-# (v0.1.4 renamed it from "the agent"). This check fails on any "agent", in
-# any case and inside any word, in a tracked text file, unless an ALLOWLIST
-# entry below accounts for that very occurrence.
+# The software on a machine is Lem Engine, "the engine". Fails on any "agent",
+# in any case and inside any word, in a tracked text file, unless an ALLOWLIST
+# entry accounts for that very occurrence.
 #
-# Usage:
-#   ./scripts/check-terms.sh          the repository's tracked files
-#   ./scripts/check-terms.sh DIR      every file under DIR (an unpacked
-#                                     source tarball, or the harness test's
-#                                     planted tree); stale entries are then
-#                                     not reported
+#   scripts/check-terms.sh          the repository's tracked files
+#   scripts/check-terms.sh DIR      every file under DIR; stale entries are then not reported
 #
-# An entry is PATH<TAB>PATTERN<TAB>REASON: PATH a shell glob over the path
-# from the root (* crosses /), PATTERN a POSIX extended regular expression,
-# matched case-sensitively. On a line of a file PATH matches, every match of
-# PATTERN is removed; whatever "agent" is left fails. An entry that accounts
-# for nothing fails too (a stale entry), so the list stays exactly what is
-# in the tree. Keep entries narrow: a path, and the one spelling there.
-#
-# Exits 0 when every occurrence is accounted for, 1 otherwise. In GitHub
-# Actions it also emits ::error annotations.
-# ---------------------------------------------------------------------------
+# An entry is PATH<TAB>PATTERN<TAB>REASON: PATH a shell glob from the root
+# (* crosses /), PATTERN a case-sensitive ERE removed from each line of a
+# matching file; whatever "agent" is left fails. An entry that accounts for
+# nothing fails too. Keep entries narrow: a path, and the one spelling there.
 
 set -euo pipefail
 
@@ -113,7 +101,6 @@ list_files() {
   fi
 }
 
-# Every line with "agent" in any case, in text files: path:line:text.
 matches="$(list_files | xargs -0 -r grep -n -i -I -H -- agent 2>/dev/null || true)"
 
 result="$(

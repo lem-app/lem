@@ -2,48 +2,18 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# ---------------------------------------------------------------------------
-# Whether a full-tier suite's result in the merge queue stands for main's
-# run of the commit the queue put on main: the very commit, already tested
-# green.
+# Whether a full-tier suite's green result in the merge queue stands for
+# main's run of the very commit the queue put on main.
 #
 #   scripts/ci-reuse.sh <suite> <sha>     # REPO=<owner/name>, GH_TOKEN for gh
 #
-# <suite> is one of: runtime go bundle installer macos macos_installer.
-# Prints proven=true|false and reason=<why> ($GITHUB_OUTPUT's format); with
-# proven=true also run=, tree= and before=. A verdict exits 0, a usage
-# error 2.
+# Prints proven=true|false and reason= for $GITHUB_OUTPUT. Fails closed:
+# anything it cannot prove, an API error included, is proven=false and main
+# runs the suite. The evidence is what GitHub records, never what a run says
+# of itself.
 #
-# It fails closed: whatever it cannot prove, an API error included (its
-# message kept in reason=), is proven=false, and main runs the suite. The
-# evidence is what GitHub records, not what a run says of itself; every
-# part is needed:
-#   1. GitHub's activity record of main holds exactly one push of <sha> by
-#      the merge queue (merge_queue_merge), from `before`; <sha> is ahead of
-#      it. A push of main by any other means (a merge outside the queue, a
-#      direct push) is never reused.
-#   2. That push changes nothing under .github/ or scripts/: the diff from
-#      `before` to <sha>, every pull request of the group, not only the
-#      last one's merge. CI's own changes get a full run on main.
-#   3. The newest run of gate.yml on <sha> itself, of any event, decides (a
-#      later red run beats an earlier green one, a later run by hand beats
-#      the queue's; one still going proves nothing yet): its
-#      event merge_group, its head a queue branch of main in this
-#      repository, and GitHub's record binding every workflow it ran
-#      (referenced_workflows) to that branch at <sha>. The queue fast-
-#      forwards main to the very commit it tested, so the sha, not only the
-#      tree, is the one main holds.
-#   4. That run completed with success, its `gate` job green, the jobs
-#      jobs_of names green, every other job of the workflows they come from
-#      green or skipped, and exactly one gate-tested-tree-<tree> artifact
-#      (the plan job's record, a cross-check), naming <sha>'s tree.
-# release-check.yml's full-green (scripts/ci-full-green.sh) runs this same
-# check itself.
-#
-# Each check is one line ending in `# check:<name>`: the harness tests
-# (scripts/test/harness/16-ci-reuse.sh) take each out in turn and show
-# its forged case then passing.
-# ---------------------------------------------------------------------------
+# Each check is one line ending in `# check:<name>`: the harness tests take
+# each out in turn and show its forged case then passing.
 
 set -uo pipefail
 
@@ -52,8 +22,7 @@ SHA="${2:-}"
 REPO="${REPO:-${GITHUB_REPOSITORY:-}}"
 GH="${GH:-gh}"
 
-# The suite's jobs in a gate.yml run in the queue (gate.yml's jobs, and
-# the called workflows' as `<caller> / <job>`), one a line.
+# The suite's jobs in a gate.yml run; a called workflow's as `<caller> / <job>`.
 jobs_of() {
   case "$1" in
     runtime)
@@ -80,8 +49,6 @@ no() {
 }
 ERR="$(mktemp)"
 trap 'rm -f "$ERR"' EXIT
-# api [--paginate] PATH: the JSON (pages one after another); on failure,
-# status 1 and the error in apierr.
 api() { "$GH" api "$@" 2>"$ERR"; }
 apierr() { tr '\n' ' ' <"$ERR" | cut -c1-200; }
 hex40() { [[ "$1" =~ ^[0-9a-f]{40}$ ]]; }
@@ -90,7 +57,8 @@ c="$(api "repos/$REPO/git/commits/$SHA")" || no "no commit $SHA: $(apierr)"
 tree="$(jq -r '.tree.sha // empty' <<<"$c" 2>/dev/null)"
 hex40 "$tree" || no "no tree for $SHA"
 
-# 1. The queue's push of this commit to main.
+# 1. Exactly one push of this commit to main, by the merge queue: a merge
+# outside the queue or a direct push is never reused.
 a="$(api --paginate "repos/$REPO/activity?ref=refs/heads/main&activity_type=merge_queue_merge&per_page=100")" ||
   no "no activity list for main: $(apierr)"
 mapfile -t pushes < <(jq -r --arg sha "$SHA" '.[]? | select(.after == $sha) | [.activity_type, .ref, .before] | join(" ")' <<<"$a" 2>/dev/null)
@@ -100,16 +68,17 @@ read -r kind pref before <<<"${pushes[0]:-}"
 [ "$pref" = refs/heads/main ] || no "the push of $SHA was to ${pref:-no ref}, not main"  # check:main
 hex40 "$before" || no "the queue's push of $SHA has no commit before it"  # check:before
 
-# 2. Everything that push brought to main.
+# 2. The whole group the push brought, not only the last pull request's
+# merge; a change to CI itself gets a full run on main.
 d="$(api "repos/$REPO/compare/$before...$SHA")" || no "no diff for $before...$SHA: $(apierr)"
 [ "$(jq -r '.status' <<<"$d" 2>/dev/null)" = ahead ] || no "$SHA is not ahead of $before, main before the queue's push"  # check:ahead
 mapfile -t files < <(jq -r '.files[]?.filename' <<<"$d" 2>/dev/null)
 [ "${#files[@]}" -gt 0 ] && [ "${#files[@]}" -lt 300 ] || no "the push's diff lists ${#files[@]} files (none, or perhaps cut short)"  # check:file-count
 ! printf '%s\n' "${files[@]}" | grep -qE '^(\.github|scripts)/' || no "the push changes CI itself (.github/ or scripts/): main runs everything"  # check:not-ci
 
-# 3. The newest gate.yml run on this very commit.
-# Every event's runs: a newer run of any kind on this commit (a re-run by
-# hand that failed, say) beats the queue's.
+# 3. The newest gate.yml run on this very commit, of any event: a later red
+# run, or one by hand, beats the queue's. Its workflows must be bound to the
+# queue branch at this sha.
 r="$(api --paginate "repos/$REPO/actions/workflows/gate.yml/runs?head_sha=$SHA&per_page=100")" ||
   no "no gate.yml runs on $SHA: $(apierr)"
 newest="$(jq -s -c --arg sha "$SHA" \
@@ -129,7 +98,7 @@ mapfile -t refs < <(jq -r '.referenced_workflows[]? | .ref + " " + .sha' <<<"$o"
 [ "${refs[0]#* }" = "$SHA" ] || no "run $run's workflows are at ${refs[0]#* }, not $SHA"  # check:workflows-at-sha
 [ "${refs[0]%% *}" = "refs/heads/$branch" ] || no "run $run's workflows are from ${refs[0]%% *}, not its queue branch"  # check:workflows-ref
 
-# 4. Its verdict, the suite's jobs, its record of the tree.
+# 4. Its verdict, the suite's jobs, and the plan job's record of the tree.
 [ "$(jq -r '.conclusion' <<<"$o")" = success ] || no "gate.yml run $run, the newest on $SHA, ended $(jq -r '.conclusion' <<<"$o")"  # check:success
 j="$(api --paginate "repos/$REPO/actions/runs/$run/jobs?filter=latest&per_page=100")" || no "no job list for run $run: $(apierr)"
 got="$(jq -r '.jobs[] | [.name, (.conclusion // "-")] | @tsv' <<<"$j" 2>/dev/null)" || no "an unreadable job list for run $run"

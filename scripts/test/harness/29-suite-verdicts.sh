@@ -1,17 +1,13 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
-# ---------------------------------------------------------------------------
-# Harness tests, section 29: suite verdicts.
 # Sourced by scripts/test/harness-test.sh; not run alone.
-# ---------------------------------------------------------------------------
 
-# ---- 29. each suite workflow ends in one verdict job under a stable name
-# Its shards can then be renamed without touching what the hosts read.
-# Each verdict needs every other job of its workflow, always runs, holds
-# no permission, and runs the same step, run here as written: green only
-# when every job passed, or when reuse.yml proved the suite on main's
-# first attempt and every job was skipped for it.
+# Each suite workflow ends in one verdict job under a stable name, so its
+# shards can be renamed without touching what the hosts read. The verdict
+# needs every other job, always runs, holds no permission, and runs the same
+# step: green only when every job passed, or when reuse.yml proved the suite
+# on main's first attempt and every job was skipped for it.
 SV_FILES="go.yml e2e.yml runtime-e2e.yml bundle.yml installer.yml macos-installer.yml"
 SV_STEP='      - name: Every job passed, or all were skipped for a proven reuse'
 sv_jobs() { sed -n '/^jobs:$/,$p' "$1" | sed -nE 's/^  ([A-Za-z0-9_-]+):$/\1/p'; }
@@ -101,12 +97,11 @@ check "suite verdicts: a step that takes a cancelled reuse for a pass fails" svm
 check "suite verdicts: a step that passes on any skip fails" svmut 's/^  success:skipped) .*/  *:skipped) exit 0 ;;/'
 check "suite verdicts: a step that passes on any result mix holding success fails" svmut 's/^  none:success | /  *success* | none:success | /'
 
-# The hosts (lem-green), release-check (ci-full-green.sh) and the reuse
-# proof (ci-reuse.sh) read each suite by its verdict, never by its shards,
-# so a shard count can change without stalling a host that judges the new
-# commit with its own older table. ci-reuse.sh keeps gate.yml's own
-# `runtime (chromium n/8)` beside runtime's verdict: in the queue they run
-# the Chromium specs, outside every verdict.
+# The hosts (lem-green), release-check (ci-full-green.sh) and the reuse proof
+# (ci-reuse.sh) read each suite by its verdict, never by its shards, so a
+# shard count can change without stalling a host that judges the new commit
+# with its own older table. ci-reuse.sh keeps gate.yml's own runtime Chromium
+# shards beside runtime's verdict: in the queue they run outside every verdict.
 SV_CALLERS="runtime:runtime-full:runtime-e2e go:go-full:go bundle:bundle:bundle installer:installer:installer macos_installer:macos-installer:macos-installer"
 sv_reuse_jobs() { # ci-reuse.sh, suite: its jobs_of
   bash -c '. <(sed -n "/^jobs_of() {\$/,/^}\$/p" "$1") && jobs_of "$2"' _ "$1" "$2"

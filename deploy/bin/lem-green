@@ -2,66 +2,34 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# ---------------------------------------------------------------------------
-# The full tier green on a commit of main, as lem-staging-pull (what
-# staging runs) and lem-promote (what production runs) judge it, from
-# GitHub's public API without a token. The table below is release-check's
-# (scripts/ci-full-green.sh --want; the harness tests fail if the two
-# differ). For each of main's workflows below, the newest run on that commit
-# from main's own triggers (a push, the schedule, a manual run; never a pull
-# request's) that completed with success, and in that run every job named
-# here, its latest attempt green. A run still in progress is not green; nor
-# is a workflow with no run on the commit.
+# The full tier green on a commit of main, as lem-staging-pull and
+# lem-promote judge it, from GitHub's public API without a token. The table
+# must match scripts/ci-full-green.sh --want (the harness tests check).
 #
-# A suite main skipped (the lead's decision, docs/operations/staging.md):
-# main's run left its jobs skipped because reuse.yml found its pull request
-# had run them green on the same tree. Such a job counts here only when all
-# of these hold (that the commit is main's is the callers' to show: its
-# image signed for a push to refs/heads/main, its descent from the running
-# commit by git, and for lem-promote a git check that it is on main; that a
-# skip comes only from reuse.yml is a guard on the workflows'
-# conditions in scripts/test/harness-test.sh):
-#   1. the workflow may be reused: its suite column is not `-` (e2e.yml,
-#      dashboard.yml and ci.yml must always have run green on main);
-#   2. the run is its first attempt (run_attempt 1): a re-run's skip
-#      counts for nothing;
-#   3. every attempt of every job of that run is success or skipped: none
-#      failed, was cancelled, or ended any other way.
-#   4. the run's reuse job, `reuse / tested on its pull request? (<suite>)`,
-#      succeeded (its newest attempt).
-# A suite is read by its verdict job, which never counts skipped. Any job of
-# the run skipped, but its reuse job (`reuse` when a schedule or manual run
-# skips its caller), takes the four clauses; any job whose
-# newest attempt ended other than success or skipped makes the run not
-# green, and so does a matrix job never expanded (its name still holds
-# `${{`) that ended, in any attempt, other than skipped.
-# Anything else, an unknown value included, is not green. What this trusts:
-# main's own run of reuse.yml decided the skip. It does not prove again
-# that the pull request's run stands for this tree; that independent check
-# is release-check's (scripts/ci-reuse.sh), which every tagged release
-# passes.
+# For each workflow: the newest successful run on the commit from main's own
+# triggers (never a pull request's), and in it every job named, its latest
+# attempt green. That the commit is main's is the caller's to show.
 #
-# The pull request gate (`gate`, gate.yml) runs on pull requests only, never
-# on main's own commits: on main, these workflows are the tests, and they
-# hold every suite the gate can run.
+# A job skipped by main's run (reuse.yml found its pull request had run it
+# green on the same tree) counts only when all hold:
+#   1. the workflow's suite column is not `-`;
+#   2. the run is its first attempt: a re-run's skip counts for nothing;
+#   3. no attempt of any job in the run ended other than success or skipped;
+#   4. the run's reuse job succeeded.
+# A verdict job never counts skipped. Anything else, an unknown value
+# included, is not green. What this trusts: main's own run of reuse.yml
+# decided the skip; scripts/ci-reuse.sh checks independently that the pull
+# request's run stands for this tree, on every tagged release.
 #
 #   lem-green want
-#       The table: <workflow file>|<its suite, or - (never reused)>|<every
-#       job its run must hold; ';' between> (a job's name may hold a '|').
+#       <workflow file>|<its suite, or ->|<jobs, ';' between>
 #   lem-green judge SHA RUNS.tsv JOBS.tsv
-#       The rule alone, on data already fetched (deploy/bin/lem-deploy.sh,
-#       anonymously, and the harness tests). RUNS.tsv: one run a line,
-#       path<TAB>key<TAB>status<TAB>conclusion<TAB>created_at<TAB>event<TAB>head_sha<TAB>run_attempt;
-#       JOBS.tsv: key<TAB>job name<TAB>conclusion<TAB>id, one line for each
-#       attempt of a job (the newest attempt has the highest id), the key
-#       naming the run the job is in (its id, or its check suite's id: the
-#       same either way).
+#       RUNS.tsv: path, key, status, conclusion, created_at, event, head_sha,
+#       run_attempt; JOBS.tsv: key, job name, conclusion, id (one line an
+#       attempt; the newest attempt has the highest id). Tab-separated.
 #
-# Exit 0: green. 1: not green (each reason on stderr). 2: usage or a failed
-# fetch.
-# ---------------------------------------------------------------------------
+# Exit 0: green. 1: not green (reasons on stderr). 2: usage or a failed fetch.
 
-# lem_green_want prints the rule, as scripts/ci-full-green.sh --want does.
 lem_green_want() {
   cat <<'WANT'
 runtime-e2e.yml|runtime|runtime-e2e verdict
@@ -76,9 +44,7 @@ ci.yml|-|license-headers
 WANT
 }
 
-# lem_green_pick SHA RUNS.tsv WORKFLOW prints the key of the newest run of
-# WORKFLOW on SHA from main's triggers that completed with success; nothing
-# if none.
+# lem_green_pick SHA RUNS.tsv WORKFLOW
 lem_green_pick() {
   awk -F'\t' -v w=".github/workflows/$3" -v sha="$1" '
     $1 == w && $7 == sha && $3 == "completed" && $4 == "success" &&
@@ -86,20 +52,15 @@ lem_green_pick() {
     sort -r | head -1 | cut -f2
 }
 
-# lem_green_attempt RUNS.tsv KEY prints that run's attempt (run_attempt).
 lem_green_attempt() { awk -F'\t' -v k="$2" '$2 == k {print $8; exit}' "$1"; }
 
-# lem_green_running SHA RUNS.tsv WORKFLOW: a run of WORKFLOW on SHA from
-# main's triggers has not completed yet.
 lem_green_running() {
   awk -F'\t' -v w=".github/workflows/$3" -v sha="$1" '
     $1 == w && $7 == sha && $3 != "completed" &&
     ($6 == "push" || $6 == "schedule" || $6 == "workflow_dispatch") {f = 1} END {exit !f}' "$2"
 }
 
-# lem_green_latest JOB: from a run's jobs (name<TAB>conclusion<TAB>id on
-# stdin, every attempt), the conclusion of JOB's newest attempt; nothing if
-# it has none.
+# lem_green_latest JOB < jobs: the conclusion of JOB's newest attempt.
 lem_green_latest() {
   awk -F'\t' -v j="$1" '
     $3 !~ /^[0-9]+$/ {next}
@@ -107,8 +68,6 @@ lem_green_latest() {
     END {if (n) print c}'
 }
 
-# lem_green_newest: from a run's jobs (as above), every job's newest
-# attempt, name<TAB>conclusion.
 lem_green_newest() {
   awk -F'\t' '
     $3 !~ /^[0-9]+$/ {next}
@@ -116,9 +75,8 @@ lem_green_newest() {
     END {for (j in c) print j "\t" c[j]}' | sort
 }
 
-# lem_green_judge SHA RUNS.tsv JOBS_FN: the rule. JOBS_FN KEY prints that
-# run's jobs as name<TAB>conclusion<TAB>id lines, every attempt (and fails
-# if it cannot).
+# lem_green_judge SHA RUNS.tsv JOBS_FN, where JOBS_FN KEY prints that run's
+# jobs as name<TAB>conclusion<TAB>id, every attempt.
 lem_green_judge() {
   local sha="$1" runs="$2" jobs_fn="$3" wf suite want key got j c why rj newest missing=0
   local -a js skipped
@@ -164,7 +122,6 @@ lem_green_judge() {
     done
     mapfile -t skipped < <(awk -F'\t' -v r="$rj" '$2 == "skipped" && $1 != r && $1 != "reuse" {print $1}' <<<"$newest")
     [ "${#skipped[@]}" != 0 ] || continue
-    # Skipped by main's run (reuse.yml): counted only on the four clauses.
     why=""
     if [ "$suite" = - ]; then
       why="never reused: main must run it"
@@ -185,7 +142,6 @@ lem_green_judge() {
   return "$missing"
 }
 
-# The jobs of one run, from a JOBS.tsv file (key<TAB>name<TAB>conclusion<TAB>id).
 lem_green_jobs_file() { awk -F'\t' -v k="$1" '$1 == k {print $2 "\t" $3 "\t" $4}' "$LEM_GREEN_JOBS"; }
 
 lem_green_main() {
@@ -204,7 +160,7 @@ lem_green_main() {
   esac
 }
 
-# Run, unless sourced (deploy/bin/lem-deploy.sh sources it for the rule).
+# Run unless sourced: lem-deploy.sh sources it for the rule.
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   lem_green_main "$@"
   exit $?

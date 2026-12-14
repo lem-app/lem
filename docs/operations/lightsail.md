@@ -358,14 +358,11 @@ ssh ubuntu@"$TURN_IP" sudo /opt/lem/deploy/bin/lem-acme-account --print > caa-tu
 cat caa-cp.txt caa-turn.txt     # "account <uri>" per account, then "CAA <name>. 0 issue|issuewild "<value>"" lines
 ```
 
-**Copy both instances' ACME accounts off the host now**, encrypted to your own key: a rebuilt TURN
+**Copy both instances' ACME accounts off the host now**, encrypted to your own `age` key (made
+once as [`backup-restore.md`](backup-restore.md) shows; never on an instance): a rebuilt TURN
 instance needs its accounts back before it asks for a certificate, or its CAA records refuse it.
-`age` is in Ubuntu's archive; the key is yours, on your workstation
-(and in your password manager), never on an instance:
 
 ```sh
-# once, on the workstation: the age key (its secret half goes in the password manager too)
-[ -f ~/.age/lem.key ] || { mkdir -p -m 0700 ~/.age && age-keygen -o ~/.age/lem.key && age-keygen -y ~/.age/lem.key > ~/.age/lem.pub; }
 # re-runnable: run on the workstation; the tar is made on the host and encrypted here
 for h in "$CP_IP" "$TURN_IP"; do
   ssh ubuntu@"$h" 'sudo tar -C /var/lib/lem/lego -cf - accounts' | age -r "$(cat ~/.age/lem.pub)" > "lego-accounts-$h.tar.age"
@@ -401,17 +398,12 @@ sudo /opt/lem/deploy/bin/lem-renew --fresh; echo "exit $?"     # must end "a new
 # without tmux: sudo systemd-run --wait --collect --pipe /opt/lem/deploy/bin/lem-renew --fresh
 ```
 
-Not `--renew-force`: lego would send the staging certificate as ARI's `replaces`, which production
-refuses ("path contained an Authority Key Identifier that did not match a known issuer"), and on
-the TURN host it first sleeps a random 6 minutes. By hand,
-`--fresh` is: move `certificates/cp.*` (CP) or `certificates/turn.*` (TURN) out of
-`/var/lib/lem/lego/certificates/`, then a plain `lem-renew`. From then on the timers renew.
+Not `--renew-force`: lego would send the staging certificate as the one to replace, which
+production refuses. From then on the timers renew.
 
 ## 9. Start, check before DNS, then publish
 
-Start both stacks and run every pre-DNS check of [`deploy.md`](deploy.md) "First start" (the
-owner's `allow`, a refused stranger with no row written, the terminator checks over
-`curl --resolve`, `ss -tulpn` on both hosts, `getent passwd 10001 64101 64534` empty), and one
+Start both stacks and run every pre-DNS check of [`deploy.md`](deploy.md) "First start", and one
 real browser session through a hosts entry (`$CP_IP $APP_HOST` and a few label hosts): sign in,
 open ten terminals and app frames, reload them all, and see no 429 in the browser's network panel
 or in nginx's log (`docker logs lem-cp-nginx-1 | grep '"status":429'`). Only then publish the

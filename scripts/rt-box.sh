@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# ---------------------------------------------------------------------------
 # Runtime specs in sealed boxes, for the inner loop.
 #
 #   scripts/rt-box.sh own-tab-shell                    # the named specs, on Chromium
@@ -11,45 +10,11 @@
 #   scripts/rt-box.sh                                  # every spec a box can run
 #   scripts/rt-box.sh own-tab-shell -- --repeat-each 3 # after --, to Playwright
 #
-# A box is one container holding what web/tests-runtime/compose.yaml spreads
-# over four: a resolver, the fake CP, the fake host and the Playwright runner
-# (the runtime harness Dockerfile's target box, config/box-entry.sh), on an
-# --internal network (no route out while the tests run; images are built
-# with network access, as everywhere). N boxes run at once
-# (--shards, default RT_BOX_SHARDS or a box per four cores up to 32:
-# lem_runners in lib/build.sh; at most one per test), each with
-# fakes of its own, and the tests are split between them (Playwright's
-# --shard with --fully-parallel: by test, not by file, so one spec spreads
-# over every box; within a box the tests stay serial, as the specs need).
-# The boxes of one run share that run's network (lem-rt-box-<checkout id>-
-# <pid>): each box's browser talks only to its own fakes (127.0.0.1, and its
-# own address for TURN), and Docker's address pools hold about 30 networks
-# for the whole host: a network a box used them up at 2 x 16 boxes beside
-# other checkouts' harnesses. The boxes are <network>-<i>, so no two
-# checkouts and no two runs share anything, all labelled org.lem.harness
-# (scripts/e2e-clean.sh --mine removes them); this script removes them
-# itself on exit, Ctrl-C included. The image is this
-# checkout's (lem-rt-box:local-<checkout id>, shared with scripts/preview.sh),
-# run by the ID just built.
-#
-# Fails if any box fails, if any box runs no test, or if the boxes ran
-# fewer tests than Playwright lists for the run. With CI set, a failed test
-# is retried once, and one that passed only on its retry fails its box
-# (lib/retry-reporter.ts), as in scripts/runtime-e2e.sh.
-#
-# What a box cannot run is refused, pointing at the lem-rt topology
-# (scripts/runtime-e2e.sh): Firefox, which makes no WebRTC connection when
-# its browser, the fake host and TURN share one address (measured: every
-# test that connects times out, baseline's included), and any spec named in
-# BOX_REFUSED below. Neither is the merge gate; CI runs runtime-e2e.sh.
-#
-# RT_TERM_RENDERER reaches the boxes as it reaches runtime-e2e.sh's fakes.
-# Named specs run on WebKit too (RT_ALL_ENGINES=1); with none named, the
-# project's default set.
-# Output: web/tests-runtime/box-out/<pid>/ (box-<i>/ each box's results and
-# fakes' logs, box-<i>.log its output), or $RT_BOX_OUT; a later run removes
-# the directories of runs that have ended.
-# ---------------------------------------------------------------------------
+# A box is one container holding the resolver, fakes and runner that
+# compose.yaml spreads over four, on an --internal network. The boxes of a run
+# share one network: Docker's address pools hold about 30 networks for the
+# whole host, and a network a box used them up. Not the merge gate; CI runs
+# runtime-e2e.sh.
 
 set -euo pipefail
 
@@ -58,15 +23,10 @@ cd "$REPO_ROOT"
 # shellcheck source=lib/build.sh
 . "$REPO_ROOT/scripts/lib/build.sh"
 
-# Specs a box cannot run on Chromium and WebKit, as "<file>=<why>". None
-# today: every Chromium spec, and the own-tab-shell specs on WebKit, passed
-# in boxes. In a box the browser, the fakes and TURN share one address, so a
-# spec that asserts on the path's addresses goes here.
+# Specs a box cannot run, as "<file>=<why>". In a box the browser, the fakes
+# and TURN share one address, so a spec that asserts on the path's addresses
+# goes here.
 BOX_REFUSED=()
-# The default number of boxes. Measured on a 128-core host, the whole
-# Chromium set took 439 s in 8 boxes and 204 s in 32, the slowest box then
-# set by one long test; boxes share one network, so their number takes
-# nothing from Docker's address pools.
 DEFAULT_SHARDS="$(lem_runners)"
 
 usage() {
@@ -98,9 +58,8 @@ case "$project" in
   *) echo "rt-box: --project is chromium or webkit, not $project" >&2; exit 2 ;;
 esac
 
-# The spec files a filter names, as Playwright reads it: a regular expression
-# over the file's path (in the box, /rt/tests/specs/<name>), a :line or
-# :line:column at its end taken off.
+# The spec files a filter names, read as Playwright does: a regular expression
+# over the path in the box, any :line[:column] taken off.
 SPEC_DIR=web/tests-runtime/tests/specs
 spec_files() {
   local f="${1%%:[0-9]*}"
@@ -136,7 +95,6 @@ fi
 
 say() { printf '==> %s\n' "$*"; }
 
-# The output: this run's own directory, beside the others still running.
 BOX_ROOT="$REPO_ROOT/web/tests-runtime/box-out"
 if [ -n "${RT_BOX_OUT:-}" ]; then
   OUT="$(lem_fresh_out "$RT_BOX_OUT")" || exit 1
@@ -169,8 +127,7 @@ envs=(-e "CI=${CI:-}" -e "RT_DEBUG=${RT_DEBUG:-}" -e "RT_ALL_ENGINES=$all_engine
   -e "RT_TERM_RENDERER=${RT_TERM_RENDERER:-}")
 pw=(--project="$project" "${grep_args[@]}" "${extra[@]}" "${filters[@]}")
 
-# How many tests the run holds, as Playwright lists them (no network, no
-# fakes): the boxes must run them all between them.
+# The boxes must run every test Playwright lists between them.
 listing="$(docker run --rm --network none "${LABELS[@]}" "${envs[@]}" "$IMAGE_ID" \
   sh -c 'cd /rt/tests && exec pnpm exec playwright test --list "$@"' sh "${pw[@]}" 2>&1)" ||
   { printf '%s\n' "$listing" | tail -20 >&2; echo "rt-box: Playwright could not list the tests" >&2; exit 1; }
@@ -192,7 +149,7 @@ cleanup() {
     docker cp "${boxes[$i]}:/rt/tests/results/." "$OUT/box-$((i + 1))" >/dev/null 2>&1
   done
   for i in "${!boxes[@]}"; do docker rm -f "${boxes[$i]}" >/dev/null 2>&1; done
-  # A run stopped before it made all its boxes: what it made, by its name.
+  # A run stopped before it made all its boxes.
   docker ps -aq --filter "name=^$NAME-" | xargs -r docker rm -f >/dev/null 2>&1
   docker network rm "$NAME" >/dev/null 2>&1
   jobs -p | xargs -r kill 2>/dev/null
@@ -214,7 +171,6 @@ for i in $(seq 1 "$shards"); do
     sh /usr/local/bin/box-entry.sh "${pw[@]}" "${shard[@]}" >/dev/null
 done
 
-# Each box's output to its log; its finished tests, and its summary, here.
 logs=()
 for i in "${!boxes[@]}"; do
   n=$((i + 1))
@@ -231,14 +187,12 @@ failed=0 ran=0
 for i in "${!boxes[@]}"; do
   n=$((i + 1))
   code="$(docker wait "${boxes[$i]}")"
-  # docker logs --follow ends with the container.
   wait "${logs[$i]}" || true
   k="$(sed -nE 's/^Running ([0-9]+) tests? using.*/\1/p' "$OUT/box-$n.log" | head -1)"
   ran=$((ran + ${k:-0}))
   if [ "$code" != 0 ] || [ "${k:-0}" = 0 ]; then
     failed=1
     echo "---- box $n: exit $code, ${k:-0} test(s) (log: $OUT/box-$n.log)" >&2
-    # Playwright's account of the failures, from the first, to the end.
     awk '/^  1\) /{f=1} f' "$OUT/box-$n.log" | tail -80 >&2
     [ "${k:-0}" != 0 ] || tail -20 "$OUT/box-$n.log" >&2
   fi

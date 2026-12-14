@@ -2,16 +2,10 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# ---------------------------------------------------------------------------
-# The release pipeline's tests (scripts/test/release-test.sh), in a
-# container built from docker/release-test.Dockerfile: reproducibility,
-# the ceremony's guards, the tarballs as built,
-# and the verification gate and release-publish.sh with a throwaway key and
-# a fake gh. No network (--network none), no bind mount, an unprivileged
-# user; the image is this checkout's (lem-release-test:local-<id>).
+# The release pipeline's tests (scripts/test/release-test.sh) in a container:
+# no network, no bind mount, an unprivileged user, a throwaway key, a fake gh.
 #
 #   scripts/release-test.sh
-# ---------------------------------------------------------------------------
 
 set -euo pipefail
 

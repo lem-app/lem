@@ -18,9 +18,8 @@ case "${1:-}" in
 esac
 n="$1"
 
-# gate's verdict on the head commit, from the pull request's own run only: a
-# green run of another event (a manual dispatch) says nothing about it. No row
-# yet, or a cancelled one, is a run still to come.
+# From the pull request's own run only: a green manual dispatch says nothing
+# about the head. No row yet, or a cancelled one, is a run still to come.
 gate() {
   local out
   out="$(gh pr checks "$n" --json name,bucket,event \

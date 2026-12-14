@@ -1,12 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
-# ---------------------------------------------------------------------------
-# Harness tests, section 8: check-terms.
 # Sourced by scripts/test/harness-test.sh; not run alone.
-# ---------------------------------------------------------------------------
 
-# ---- 8. scripts/check-terms.sh: Lem's vocabulary ---------------------------------------
 # DIR mode over a planted tree (git here is the fake). The old word is
 # built at run time, so this file never contains it.
 T=/tmp/ht/terms

@@ -1,12 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
-# ---------------------------------------------------------------------------
-# Harness tests, section 3: docker-listings.
 # Sourced by scripts/test/harness-test.sh; not run alone.
-# ---------------------------------------------------------------------------
 
-# ---- 3. Docker listings fail closed -----------------------------------------
 # A live run of another checkout: project lem-e2e-aaaaaaaa-x-chromium. Its
 # containers carry org.lem.checkout=/work/repo, inherited from an image of
 # this checkout: the compose directory, not the label, says whose run it is.
@@ -65,10 +61,8 @@ fixture_live
 out="$(FAKE_FAIL=buildx_history clean --yes)"
 check "clean: sanity: nothing live, the fake records removals" test "$(removals)" != 0
 
-# The image guard: a failing ps fails it.
 check "guard: lem_check_images fails when docker ps fails" \
   bash -c '. scripts/lib/build.sh; ! FAKE_FAIL=ps lem_check_images "" lem-e2e-x 2>/dev/null'
-# The teardown: a failing listing is a failed teardown, and removes nothing.
 fake_reset
 check "teardown: a failing listing fails it" bash -c '. scripts/lib/build.sh; ! FAKE_FAIL=volume_ls lem_teardown_project lem-e2e-x 2>/dev/null'
 check "teardown: ... and removes nothing but compose's own down" test "$(grep '^REMOVAL' "$FAKE/calls" | grep -vc 'compose' || true)" = 0

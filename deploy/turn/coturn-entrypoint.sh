@@ -2,27 +2,10 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# coturn's entrypoint on the TURN instance (deploy/turn/compose.yaml): the
-# shipped template (deploy/coturn/turnserver.conf) with only its CHANGE
-# lines filled in, at every start, so that a rebuilt instance's new
-# addresses are used:
-#   listening-ip, relay-ip   LEM_TURN_PRIVATE_IP (the address on the NIC)
-#   external-ip              LEM_TURN_PUBLIC_IP[/LEM_TURN_PRIVATE_IP] (1:1 NAT)
-#   realm                    LEM_TURN_REALM
-#   static-auth-secret       /run/secrets/turn-secret
-#   total-quota              LEM_TURN_TOTAL_QUOTA
-#   cert, pkey               lego's turn.crt and turn.key
-#   denied-peer-ip,          one line per range in LEM_TURN_DENIED_PEERS and
-#   allowed-peer-ip          LEM_TURN_ALLOWED_PEERS (each refused at start
-#                            unless coturn reads it as written: range())
-# Every other line is the template's. With LEM_TURN_METER=1 (a relay
-# allowance) it also sets what the relay meter needs:
-#   verbose                  the allocation and usage lines the meter reads
-#   log-file                 /var/log/coturn/turn.log instead of stdout
-#   cli, cli-password        coturn's telnet CLI on 127.0.0.1:5766, the
-#                            password from /run/secrets/turn-cli-password
-# The result, which holds the secrets, is written to /tmp (a tmpfs), mode
-# 0600. No secret ever appears in a command line or the environment.
+# coturn's entrypoint: the shipped template with its CHANGE lines filled in at
+# every start, so a rebuilt instance's new addresses are used. The result
+# holds the secrets: written to a tmpfs, mode 0600, and no secret ever
+# appears in a command line or the environment.
 set -eu
 
 fail() {
@@ -34,7 +17,6 @@ ipv4() {
   case "$1" in
     "" | *[!0-9.]* | *..* | .* | *.) return 1 ;;
   esac
-  # Four dotted numbers, each 0-255.
   old_ifs=$IFS
   IFS=.
   # shellcheck disable=SC2086 # split on the dots on purpose
@@ -48,7 +30,6 @@ ipv4() {
   done
 }
 
-# v4int A: a checked IPv4 address as a number.
 v4int() {
   old_ifs=$IFS
   IFS=.
@@ -58,7 +39,6 @@ v4int() {
   echo $((($1 << 24) + ($2 << 16) + ($3 << 8) + $4))
 }
 
-# v6groups G: colon-separated groups, each printed as 4 hex digits.
 v6groups() {
   [ -n "$1" ] || return 0
   case "$1" in :* | *:) return 1 ;; esac
@@ -73,7 +53,6 @@ v6groups() {
   done
 }
 
-# v6hex A: an IPv6 address as 32 lower-case hex digits, or failure.
 v6hex() {
   a=$1
   case "$a" in "" | *[!0-9A-Fa-f:.]* | *:::* | *::*::*) return 1 ;; esac
@@ -101,7 +80,6 @@ v6hex() {
   echo "$hl$z$hr"
 }
 
-# hexle A B: A <= B, both 32 hex digits.
 hexle() {
   a=$1 b=$2
   while [ -n "$a" ]; do
@@ -114,15 +92,13 @@ hexle() {
   return 0
 }
 
-# range R: a first-last range coturn reads as written, or it prints why
-# not and fails. coturn 4.19.2 reads an all-zero end as "no bound" on that
-# side, and orders every IPv4 address below every IPv6 one
-# (ioa_addr_in_range, addr_less_eq): so ::-<IPv6>, 0.0.0.0-0.0.0.0,
-# 10.0.0.0-0.0.0.0 or 10.0.0.0-::1 would each match far more than it says,
-# and in LEM_TURN_ALLOWED_PEERS open the relay to every private network. An
-# IPv4-mapped (::ffff:a.b.c.d) or IPv4-compatible (::a.b.c.d) end is refused
-# too: it reads as bounded, but coturn compares it as IPv6, so on this IPv4
-# relay it matches nothing.
+# range R: a first-last range coturn reads as written, or it prints why not
+# and fails. coturn 4.19.2 reads an all-zero end as "no bound" on that side,
+# and orders every IPv4 address below every IPv6 one: so ::-<IPv6>,
+# 0.0.0.0-0.0.0.0 or 10.0.0.0-::1 would each match far more than it says, and
+# in LEM_TURN_ALLOWED_PEERS open the relay to every private network. An
+# IPv4-mapped or IPv4-compatible end reads as bounded but is compared as
+# IPv6, so on this IPv4 relay it matches nothing.
 range() {
   case "$1" in
     *[!0-9A-Fa-f.:-]* | -* | *- | *-*-*) echo "not one first-last range" && return 1 ;;
@@ -142,10 +118,7 @@ range() {
     { a=$(v6hex "$lo") && b=$(v6hex "$hi"); } || { echo "not two IPv6 addresses" && return 1; }
     zero=00000000000000000000000000000000
     { [ "$a" != "$zero" ] && [ "$b" != "$zero" ]; } || { echo "an end is ::, which coturn reads as no bound" && return 1; }
-    # coturn compares an IPv4-mapped or IPv4-compatible range as IPv6, and
-    # this relay is IPv4 only: ::ffff:10.0.0.0-::ffff:10.255.255.255 or
-    # ::10.0.0.0-::10.255.255.255 would match no peer. ::1 is IPv6's
-    # loopback, not an IPv4 address (:: is refused above).
+    # ::1 is IPv6's loopback, not an IPv4 address (:: is refused above).
     for e in "$a" "$b"; do
       case "$e" in
         00000000000000000000ffff*)
@@ -182,11 +155,9 @@ case "$total" in
   *[!0-9]* | "") fail "LEM_TURN_TOTAL_QUOTA is not a number: $total" ;;
 esac
 [ "$total" -ge 48 ] && [ "$total" -le 840 ] || fail "LEM_TURN_TOTAL_QUOTA must be 48-840 (3 x user-quota, the relay port range): $total"
-# A person has two relay handles (their own machines', and what is shared
-# with them), so holds up to 2 x user-quota = 32: below 96
-# one person can take a third of the relay or more. A configuration from
-# before still starts (refusing it would take relay away on an update);
-# it says so at every start.
+# Two relay handles a person (their own machines', and what is shared with
+# them) hold up to 2 x user-quota = 32: below 96 one person can take a third
+# of the relay. Only a warning: refusing would take relay away on an update.
 if [ "$total" -lt 96 ]; then
   echo "coturn-entrypoint: warning: LEM_TURN_TOTAL_QUOTA $total is below 96: one person holds up to 32 allocations (2 relay handles x user-quota 16), so set it to 96 or more (docs/operations/coturn.md)" >&2
 fi
@@ -236,7 +207,6 @@ done <"$template"
 if [ "$meter" = 1 ]; then
   printf 'verbose\ncli\ncli-password=%s\n' "$cli" >>"$out"
 fi
-# Each range checked at the top (range()).
 for r in ${LEM_TURN_DENIED_PEERS:-}; do
   printf 'denied-peer-ip=%s\n' "$r" >>"$out"
 done
@@ -244,7 +214,6 @@ for r in ${LEM_TURN_ALLOWED_PEERS:-}; do
   printf 'allowed-peer-ip=%s\n' "$r" >>"$out"
 done
 
-# Every substitution took, and the template's placeholder secret is gone.
 for want in "listening-ip=$LEM_TURN_PRIVATE_IP" "relay-ip=$LEM_TURN_PRIVATE_IP" "external-ip=$ext" \
   "realm=$LEM_TURN_REALM" "total-quota=$total" "cert=/etc/coturn/tls/turn.crt" "pkey=/etc/coturn/tls/turn.key"; do
   grep -qxF "$want" "$out" || fail "the template has no line for ${want%%=*}"
@@ -260,8 +229,6 @@ for f in /etc/coturn/tls/turn.crt /etc/coturn/tls/turn.key; do
   [ -r "$f" ] || fail "$f is missing: run deploy/bin/lem-renew first"
 done
 if [ "$meter" = 1 ]; then
-  # The relay meter's list of this server's relay addresses: exactly the
-  # relay-ip and external-ip just written.
   printf '%s\n%s\n' "$LEM_TURN_PUBLIC_IP" "$LEM_TURN_PRIVATE_IP" >/var/log/coturn/relay-ips.new
   mv /var/log/coturn/relay-ips.new /var/log/coturn/relay-ips
 fi

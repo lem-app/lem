@@ -1,12 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
-# ---------------------------------------------------------------------------
-# Harness tests, section 22: worktrees.
 # Sourced by scripts/test/harness-test.sh; not run alone.
-# ---------------------------------------------------------------------------
 
-# ---- 22. each git worktree is a checkout of its own --------------------------
 # Several agents work at once, each in a worktree of one repository
 # (.claude/worktrees/agent-*). A real repository and two real worktrees
 # here (real git, the fake docker): each gets an id of its own, from its own

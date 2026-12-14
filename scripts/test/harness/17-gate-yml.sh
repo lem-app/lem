@@ -1,15 +1,10 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
-# ---------------------------------------------------------------------------
-# Harness tests, section 17: gate-yml.
 # Sourced by scripts/test/harness-test.sh; not run alone.
-# ---------------------------------------------------------------------------
 
-# ---- 17. gate.yml: every pull_request event runs the whole gate
-# An edit or a label once ran a short path whose verdict was named apart,
-# and the newest run on the head then held no `gate`. Now no event
-# has a path of its own: the guard fails on a job condition that is not the
+# No pull_request event may have a path of its own, or the newest run on a
+# head can hold no `gate`: the guard fails on a job condition that is not the
 # plan's, the event's action read anywhere, an `if:` on plan, a verdict
 # under another name or skippable, a short exit in it, an event type
 # dropped, or a concurrency group that is not one per pull request.
@@ -50,13 +45,11 @@ check "gate.yml guard: queue runs in a pull request's group fails" plant queue_p
 check "gate.yml guard: the merge_group trigger dropped fails" plant no_queue '/^  merge_group:$/d'
 check "gate.yml guard: runs that do not cancel each other fail" plant cancel 's/^  cancel-in-progress: true$/  cancel-in-progress: false/'
 
-# ---- a replaced queue group's run stops its jobs ----
 # When an entry ahead leaves, GitHub rebuilds each later group on a new ref,
-# deletes the old ref and starts a new run; the old runs once kept most
-# runners busy for nothing. Every job that runs steps in a queue run (gate.yml's
+# deletes the old ref and starts a new run, leaving the old one to hold
+# runners for nothing. Every job that runs steps in a queue run (gate.yml's
 # but the verdict, and those of every workflow it calls) first looks the ref
-# up and stops on "no such ref" alone: no run touches another, and a failed
-# lookup never stops a live run. The step is QUEUE_LIVE (lib.sh).
+# up and stops on "no such ref" alone, so a failed lookup never stops a live run.
 queue_live_ok() { # the workflows directory
   local d="$1" f j body n=0
   for f in gate.yml $(sed -n 's|^    uses: \./\.github/workflows/\([a-z0-9-]*\.yml\)$|\1|p' "$d/gate.yml"); do
@@ -126,7 +119,6 @@ stall_ok() {
 check "queue: a stalled lookup goes on within the low-speed time" stall_ok
 
 
-# ---- gate.yml's plan step, run as written: the tier for each event ----
 # The step's script, taken from gate.yml, in a repository whose history is a
 # queue group of two entries on main: the first pull request changes the
 # engine, the second only a doc. The second entry's run (its event's
@@ -195,7 +187,6 @@ check "gate.yml plan step: a head sharing no history with main: fails" not plan_
 tree_steps() { [ "$(grep -cxF "        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'" "$GY")" = 2 ]; }
 check "gate.yml: the tested tree is recorded on a pull request and in the queue" tree_steps
 
-# ---- no checkout of the gate's or the full tier's keeps the token ----
 # Their jobs run the repository's own scripts, which need no credentials:
 # a token left in .git/config would be theirs to read.
 no_token() { # the workflows directory
@@ -213,8 +204,8 @@ NT=/tmp/nt
 rm -rf /tmp/nt && cp -r .github/workflows "$NT"
 awk '/^ +persist-credentials: false$/ && !d {d = 1; next} {print}' .github/workflows/go.yml >"$NT/go.yml"
 check "workflows: a go.yml checkout keeping its token fails the check" not no_token "$NT"
-# A number in an `a && 0 || b` expression is false: the queue's checkout
-# so the other branch wins: the queue would fetch 2 commits, not the history.
+# In an `a && 0 || b` expression 0 is false, so b wins: the queue would
+# fetch 2 commits, not the history.
 no_falsy_and() { ! grep -v '^[[:space:]]*#' "$1" | grep -E "&& *(0|false|''|\"\")[[:space:]]*\|\|" >/dev/null; }
 check "gate.yml: no \`&& 0 ||\` (a false value that falls through)" no_falsy_and "$GY"
 sed "s/&& '0' || '2'/\&\& 0 || 2/" "$GY" >/tmp/gy-falsy.yml
@@ -222,11 +213,9 @@ falsy_caught() { ! cmp -s "$GY" /tmp/gy-falsy.yml && ! no_falsy_and /tmp/gy-fals
 check "gate.yml: ... and the guard catches it" falsy_caught
 
 
-# ---- the pull-request tier is the quick signal; the queue keeps the rest ----
 # e2e.yml's matrix, its exclude evaluated for each caller: a pull request's
 # call (tier fast) runs the Chromium shards alone; the queue's, main's push
-# and the full-ci label's run exactly the lanes they ran before, under the
-# same job names.
+# and the full-ci label's run every lane, under stable job names.
 E2Y=.github/workflows/e2e.yml
 e2e_matrix() { # file: the lanes its matrix lists, one a line
   awk '/^        lanes:$/ {l = 1; next}

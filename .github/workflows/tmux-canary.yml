@@ -1,19 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# The tmux canary (scripts/tmux-canary.sh): compares the CMD_READONLY
-# commands of every tmux release from 3.2, and of tmux's master, read from
-# their source, with the view guard's audit table (viewerAudit,
-# internal/engine/resources/internal/tmux/viewaudit.go). It fails when tmux
-# releases a version Lem has not audited (Lem refuses view attachments on
-# it until then), when a release differs from the table, or when master
-# differs from the newest release in it; the failure says what to audit.
-#
-# Weekly and by hand, and on pull requests that change the canary or the
-# table, not as a merge gate for the rest: what it checks changes when tmux
-# releases, so a red here is a task, not a broken pull request. The
-# network is used only while its fetch stage builds; the comparison runs
-# with none. A schedule runs the workflow file on the default branch.
+# Not a merge gate for the rest: what it checks changes when tmux releases,
+# so a red here is a task, not a broken pull request. A schedule runs the
+# workflow file on the default branch.
 
 name: tmux canary
 

@@ -1,16 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# Repository-wide checks on main: the SPDX licence header on every source
-# file, the vocabulary, the retry-reporter copies.
-# Outside contributions are covered by the CLA, checked by the CLA Assistant
-# app (cla-assistant.io).
-#
-# Pull requests get the same checks from gate.yml, whose `gate` job is the
-# one to require: one verdict over every job its plan asks for, the full
-# tier's workflows included (gate.yml calls them on a pull request; each
-# also runs on every push to main).
-#
+# Pull requests get the same checks from gate.yml.
 # No `continue-on-error` anywhere: a red gate must be red.
 
 name: CI
@@ -26,9 +17,6 @@ permissions:
   contents: read
 
 jobs:
-  # --------------------------------------------------------------------------
-  # Every tracked source file must carry the AGPL SPDX header.
-  # --------------------------------------------------------------------------
   license-headers:
     name: license-headers
     runs-on: ubuntu-24.04
@@ -43,8 +31,6 @@ jobs:
       - name: Check SPDX license headers
         run: ./scripts/check-license-headers.sh
 
-      # An applied migration's pins are neither modified nor removed. On a
-      # push, against the commit the push moved main from.
       - name: Migration pins (scripts/check-migration-pins.sh)
         env:
           BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}
@@ -55,14 +41,15 @@ jobs:
             ./scripts/check-migration-pins.sh
           fi
 
-      # The software on a machine is Lem Engine, "the engine": its earlier
-      # name may appear only where check-terms.sh's allowlist gives a reason.
       - name: Check Lem's vocabulary (scripts/check-terms.sh)
         run: ./scripts/check-terms.sh
       - name: No pointers into a decision log (scripts/check-citations.sh)
         run: ./scripts/check-citations.sh
+      - name: The runbooks name what the tree has (scripts/check-doc-refs.sh)
+        run: ./scripts/check-doc-refs.sh
+      - name: What the documents name is there (scripts/check-docs.sh)
+        run: ./scripts/check-docs.sh
 
-      # The retry reporter is tested in the runtime suite's image
-      # (web/tests-runtime/tests/meta/run.sh); the e2e suite runs the same file.
+      # Tested once, in the runtime suite's image; the e2e suite runs the same file.
       - name: The two retry-reporter.ts copies are identical
         run: cmp e2e/tests/lib/retry-reporter.ts web/tests-runtime/tests/lib/retry-reporter.ts

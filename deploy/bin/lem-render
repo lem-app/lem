@@ -2,15 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# ---------------------------------------------------------------------------
-# Prints one of the bundle's rendered files, from its template and
-# /etc/lem/lem.env (deploy/bin/lem-common.sh checks every value first):
-#
-#   lem-render control-json   the CP's control.json (lem-up installs it in
-#                             /etc/lem/control/; no secret in it)
-#   lem-render iam-policy     the Route 53 policy for lego's key
-#                             (docs/operations/lightsail.md, step 5)
-# ---------------------------------------------------------------------------
+#   lem-render control-json | iam-policy
 set -euo pipefail
 # shellcheck source=lem-common.sh
 . "$(dirname "$(readlink -f "$0")")/lem-common.sh"
@@ -25,9 +17,9 @@ case "${1:-}" in
       if [ -z "$issuers" ]; then issuers="$one"; else issuers="$issuers,
 $one"; fi
     done
-    # The admin dashboard: its own line after runtime_dir when
-    # on; nothing at all when off, so an existing control.json renders
-    # byte for byte as before (lem-up restarts lem-control only on a change).
+    # Each optional block renders nothing when off, so an existing
+    # control.json stays byte for byte the same: lem-up restarts lem-control
+    # on any change.
     admin=""
     if [ "$LEM_ADMIN_DASHBOARD" = on ]; then
       budget=""
@@ -35,10 +27,7 @@ $one"; fi
       admin="
   \"admin\": {\"socket\": \"/run/lem-admin/admin.sock\", \"ui_dir\": \"/usr/share/lem-control/admin\"$budget},"
     fi
-    # The plans block: LEM_PLANS=free sets the
-    # free plan's figures, the hosted service's; unlimited sets a block
-    # that limits nothing (publication_days at the engine's longest grant,
-    # 90); unset leaves the block out (not limited, and lem-control warns).
+    # unlimited: publication_days at the engine's longest grant, 90.
     plans=""
     case "$LEM_PLANS" in
       free)
@@ -66,23 +55,14 @@ $one"; fi
   },'
         ;;
     esac
-    # The abuse mailbox, which every refused report names:
-    # its own line when set, nothing when not.
     abuse=""
     [ -z "$LEM_ABUSE_CONTACT" ] || abuse="
   \"abuse_contact\": \"$LEM_ABUSE_CONTACT\","
-    # Sharing between Lem users: its own line when on; nothing
-    # when off, so an existing control.json renders byte for byte as before.
     sharing=""
     if [ "$LEM_SHARING" = on ]; then
       sharing='
   "sharing": {"enabled": true},'
     fi
-    # Resources in their own tab: its own line when on; nothing
-    # when off, so an existing control.json renders byte for byte as before.
-    # On while the frames look same-site with the dashboard, a warning: they
-    # stay off there, as sharing apps does (lem-control logs
-    # both at start).
     own_tabs=""
     if [ "$LEM_OWN_TABS" = on ]; then
       own_tabs='
@@ -91,21 +71,12 @@ $one"; fi
         lem_say "warning: LEM_OWN_TABS=on, but LEM_ORIGIN_SUFFIX ($LEM_ORIGIN_SUFFIX) is on the dashboard's site (under ${LEM_APP_HOST#*.}): own tabs stay off there, and lem-control logs so at start. Put the frames on a domain of their own (docs/operations/frame-domain.md) to turn them on"
       fi
     fi
-    # The suffix as the operator's own public suffix list entry: its own
-    # line when yes, nothing otherwise (byte for byte as before).
     owned=""
     [ "$LEM_ORIGIN_SUFFIX_OWNED" != yes ] || owned='
   "origin_suffix_owned": true,'
-    # The allowance for what is shared with users: its own
-    # line when set; unset, the CP uses the allowance, and nothing renders
-    # (byte for byte as before).
     shared_allowance=""
     [ -z "$LEM_TURN_SHARED_ALLOWANCE" ] || shared_allowance=",
     \"shared_allowance\": \"$LEM_TURN_SHARED_ALLOWANCE\""
-    # Staging (docs/operations/staging.md): its own line when on, naming
-    # the commit and digest the image runs, from the image's own label and
-    # LEM_CONTROL_IMAGE (each empty when not known); nothing when off, so an
-    # existing control.json renders byte for byte as before.
     staging=""
     if [ "$LEM_STAGING" = on ]; then
       rev="$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$LEM_CONTROL_IMAGE" 2>/dev/null || true)"

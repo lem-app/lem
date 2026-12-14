@@ -1,21 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# The pinned release builder. scripts/release-build.sh
-# builds it with a build context holding only repo.bundle (a `git bundle` of
-# the commit) and exports the assets with --output type=local; no image is
-# kept. Every base image is pinned by digest, so the maintainer's build and
-# CI's (release-check.yml) run the same toolchain, git and GNU tar.
-#
-# The network is used only by the steps that download (go mod download,
-# pnpm install); packaging runs with --network=none from the vendored tree.
-#
-#   docker buildx build --builder lem --build-arg LEM_VERSION=X.Y.Z \
-#     --build-arg LEM_COMMIT=<sha> --output type=local,dest=DIR \
-#     --file docker/release.Dockerfile CONTEXT
+# Every base image is pinned by digest, so the maintainer's build and CI's
+# (release-check.yml) run the same toolchain, git and GNU tar. Built by
+# scripts/release-build.sh.
 
-# golang:1.27-bookworm, the digest docker/go.Dockerfile pins: Go, git, GNU
-# tar and gzip.
+# The digest docker/go.Dockerfile pins.
 FROM golang:1.27-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS src
 ARG LEM_VERSION
 ARG LEM_COMMIT
@@ -35,9 +25,7 @@ RUN set -e; \
 WORKDIR /w/src
 RUN go mod download && go mod verify && go mod vendor
 
-# The dashboard and the admin pages, as web/dashboard/Dockerfile
-# builds them (their reproducibility is informational until proven):
-# two builds, two directories.
+# Their reproducibility is informational until proven.
 FROM node:26-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS dashboard
 RUN npm install -g --silent pnpm@10.34.9
 COPY --from=src /w/src /w/src

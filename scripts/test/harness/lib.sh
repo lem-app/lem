@@ -1,10 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
-# ---------------------------------------------------------------------------
-# Shared state and helpers of the harness tests: counters, ok/bad/check, the fake git and docker.
 # Sourced by scripts/test/harness-test.sh; not run alone.
-# ---------------------------------------------------------------------------
 
 
 REPO=/work/repo
@@ -18,7 +15,7 @@ check() { # name, then a command that must succeed
   if "$@"; then ok "$name"; else bad "$name"; fi
 }
 
-# The first step of every job that runs steps in a queue run (sections 16, 17).
+# The first step of every job that runs steps in a queue run.
 QUEUE_LIVE="$(cat <<'EOF'
       # A replaced queue group's ref is deleted: its run stops here. Only
       # "no such ref" (2) stops it; a failed lookup goes on, a live run too.
@@ -31,7 +28,6 @@ QUEUE_LIVE="$(cat <<'EOF'
 EOF
 )"
 
-# ---- fakes ------------------------------------------------------------------
 BIN=/work/bin
 FAKE=/work/fake
 mkdir -p "$BIN" "$FAKE"
@@ -40,9 +36,8 @@ cat >"$BIN/git" <<'EOF'
 [ "$*" = "rev-parse --show-toplevel" ] && { echo /work/repo; exit 0; }
 echo "fake git: $*" >&2; exit 1
 EOF
-# The fake docker answers from the files in $FAKE, logs every call, logs
-# every removal as REMOVAL, and fails the subcommands named in FAKE_FAIL
-# (ps, volume_ls, network_ls, image_ls, image_inspect, buildx_history, inspect).
+# The fake docker answers from files in $FAKE, logs every call (removals as
+# REMOVAL), and fails the subcommands named in FAKE_FAIL.
 cat >"$BIN/docker" <<'EOF'
 #!/usr/bin/env bash
 F=/work/fake

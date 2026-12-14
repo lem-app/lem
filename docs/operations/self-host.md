@@ -27,12 +27,8 @@ The read-only admin pages work the same way, with your own SSH user: [`admin-das
 ## What you change in `/etc/lem/lem.env`
 
 Start from [`deploy/lem.env.example`](../../deploy/lem.env.example) and change the lines marked
-`SELF-HOST`. After switching `LEM_ACME_SERVER` from staging to
-`https://acme-v02.api.letsencrypt.org/directory`, run `sudo /opt/lem/deploy/bin/lem-renew --fresh`
-once (a plain renewal keeps the staging certificate, which is not due; a forced one sends it to
-production as the certificate to replace, which production refuses). Limits, abuse reports and how
-to recover from a `plans` block `lem-control` refuses: [`deploy.md`](deploy.md), "Limits and abuse
-reports".
+`SELF-HOST`. After switching `LEM_ACME_SERVER` from staging to production, run `sudo
+/opt/lem/deploy/bin/lem-renew --fresh` once, as [`lightsail.md`](lightsail.md) step 8 does.
 
 ## Relay and STUN: what each is for, and what happens without them
 
@@ -63,15 +59,11 @@ that credential to the two `_acme-challenge` TXT records if your provider can.
 
 ## TLS: the terminator's OpenSSL, and P-384 certificates
 
-What the bundle's TLS settings ask of your setup:
-
-- **The terminator.** The bundle's nginx image (`deploy/pins.env`) has OpenSSL 3.5.9, which the
-  template's `ssl_ecdh_curve X25519MLKEM768/secp384r1/X25519:prime256v1` needs: OpenSSL 3.5 or later,
-  for the post-quantum hybrid and for the `/` tuples. An older OpenSSL refuses the line and nginx does
-  not start (measured with OpenSSL 3.0). LibreSSL and BoringSSL builds name and order groups their own
-  way. If you run another nginx build or your own terminator, run `nginx -t` (or its equivalent)
-  first, and keep what [your own front end](#your-own-front-end) lists. Fallbacks, and what each
-  gives up:
+- **The terminator.** The template's `ssl_ecdh_curve X25519MLKEM768/secp384r1/X25519:prime256v1`
+  needs OpenSSL 3.5 or later (the bundle's pinned nginx has it); an older OpenSSL refuses the line
+  and nginx does not start. With another nginx build or terminator, run `nginx -t` (or its
+  equivalent) first, and keep what [your own front end](#your-own-front-end) lists. Fallbacks, and
+  what each gives up:
   - `ssl_ecdh_curve X25519MLKEM768:secp384r1:X25519:prime256v1` (one colon list; OpenSSL 3.5 or
     later still, for the hybrid's name): the hybrid stays for clients that send its key share (every
     current browser and the engine), but P-384 is then a preference in name only: a classical client
@@ -80,11 +72,9 @@ What the bundle's TLS settings ask of your setup:
     no hybrid, so no protection of recorded sessions against a future quantum computer, which is
     what this setting is for.
 - **The certificates.** lego asks for P-384 keys (`LEGO_KEY_TYPE: EC384` in both compose files), so
-  your ACME CA (`LEM_ACME_SERVER`) must issue P-384 leaves. Let's Encrypt does, and so does the
-  bundle test's pebble. If yours does not, lego fails and `lem-renew` exits non-zero with nothing
-  reloaded: set `EC256` in both compose files (a local change: keep it across bundle updates) and
-  run `lem-renew` again. That gives up only the advisory's curve for the certificate key: certificate
-  signatures stay classical either way, and the key exchange is unaffected.
+  your ACME CA (`LEM_ACME_SERVER`) must issue P-384 leaves; Let's Encrypt does. If yours does not,
+  set `EC256` in both compose files (a local change: keep it across bundle updates) and run
+  `lem-renew` again. The key exchange is unaffected.
 
 ## Your own front end
 
@@ -125,27 +115,18 @@ no permit key: [`backup-restore.md`](backup-restore.md) restores it with
 
 ## On a host that is not fresh
 
-`provision.sh` refuses, and changes nothing, rather than override what is there: a host account
-holding uid 10001, 64101 or 64534 (the containers own their secrets with these: renumber that
-account, or pick other uids in both compose files and `lem-common.sh`); Ubuntu's `docker.io`
-(remove it for Docker's `docker-ce`); an `/etc/docker/daemon.json` that differs from
-`deploy/host/daemon.json` (merge `live-restore`, `log-driver`, `log-opts` and `no-new-privileges`
-into yours, or `LEM_FORCE_DAEMON_JSON=1` to replace it). On the relay host (`LEM_ROLE=turn`) it
-sets two sysctls (`/etc/sysctl.d/60-lem-turn.conf`). `net.ipv4.ip_unprivileged_port_start = 443`:
-any user of that host may then bind 443-1023, which is why the relay host should run nothing else;
-`lem-up` refuses to start coturn if the value is above 443, and the self-check warns.
-`net.ipv4.ip_local_reserved_ports` with the relay ports added to the host's own reservations: no
-other socket is then given one. Do not
-enable Ubuntu's own `nftables.service`: its `/etc/nftables.conf` flushes the whole ruleset, Docker's
-rules and Lem's table included. Without Lem's table a relay reaches every listener on the relay
-host, so on that host `lem-up` refuses to start coturn (and stops a running one), and the next
-self-check (every 5 minutes) stops coturn and warns, until `sudo systemctl reload-or-restart
-lem-nftables` loads it again; the next self-check then starts coturn ([`coturn.md`](coturn.md)).
-An own reservation in another `sysctl.d` file that sorts after `60-lem-turn.conf`, or in
-`/etc/sysctl.conf` (read last), replaces Lem's at boot, and nothing checks it: include the relay
-range (49160-49999) in it. `provision.sh` merges its range with what the host reserves when it runs,
-and keeps what it found then: a reservation you remove later stays in Lem's file until you remove it
-there too.
+`provision.sh` refuses, changes nothing and says what to do, rather than override what is there
+(an account holding uid 10001, 64101 or 64534, Ubuntu's `docker.io`, an `/etc/docker/daemon.json`
+of your own). Decisions it leaves to you on the relay host:
+
+- It sets `net.ipv4.ip_unprivileged_port_start = 443` (`/etc/sysctl.d/60-lem-turn.conf`): any user
+  of that host may then bind 443-1023, so the relay host should run nothing else.
+- Do not enable Ubuntu's own `nftables.service`: its `/etc/nftables.conf` flushes the whole
+  ruleset, Lem's table included, and without that table coturn is stopped
+  ([`coturn.md`](coturn.md)) until `sudo systemctl reload-or-restart lem-nftables` loads it again.
+- A port reservation of your own in a `sysctl.d` file that sorts after `60-lem-turn.conf`, or in
+  `/etc/sysctl.conf`, replaces Lem's at boot, and nothing checks it: include the relay range
+  (49160-49999) in it.
 
 ## Alerting
 

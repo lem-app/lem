@@ -22,7 +22,7 @@ host would be the developer's real ones. Files go into a container through the b
 scripts/gate.sh                     # what the PR gate runs for the paths you changed (--dry-run lists it)
 scripts/gate.sh --quick             # inner loop: dev.sh and the runtime specs the change reaches
 scripts/dev.sh [file ...]           # dashboard: tsc, eslint, prettier, related vitest
-scripts/go-test.sh [-run T ./pkg]   # Go: build, vet, test; with -run or a package: builds and runs only that selection
+scripts/go-test.sh [-run T ./pkg]   # Go; with -run or a package, only that selection
 scripts/rt-box.sh <spec>...         # browser-runtime specs in sealed boxes
 scripts/preview.sh [-g state]       # screenshots of the bars at 320-1280 px
 scripts/e2e.sh                      # the end-to-end lanes (E2E_LANES picks)
@@ -30,9 +30,8 @@ scripts/queue.sh --wait N           # merge pull request N: into the queue once 
 scripts/e2e-clean.sh --mine --yes   # when you finish, and before removing a worktree
 ```
 
-Disk is tight: `df -h /` before a suite. Images are tagged per checkout on the `lem` buildx builder;
-create no per-run tags, images or builders, and never prune Docker globally. Several agents at once:
-one worktree and one scratch folder each.
+Disk is tight: `df -h /` before a suite. Create no per-run image tags or builders, and never prune
+Docker globally. Several agents at once: one worktree and one scratch folder each.
 
 ## Rules no check enforces
 
@@ -43,7 +42,7 @@ one worktree and one scratch folder each.
 - A fix is the smallest change that removes the cause. Say so when a change is a patch over a deeper
   problem.
 - Upstream BitBang changes are pulled by hand, as their own reviewed change, never automatically.
-- Go code is `gofmt`ed (the gate checks only the installer packages).
+- Go code is `gofmt`ed.
 - No names or email addresses of people in commits, pull requests or docs.
 - Out of scope: a scheduler, a plugin system, a public edge, native QUIC, an own identity provider.
 
@@ -54,18 +53,12 @@ one worktree and one scratch folder each.
 - A bar is one row on a phone.
 - No pill around a lone dot.
 - Write for a public product, never invite-only.
-- The tabbed view is "Workspaces"; the machine software is "Lem Engine", "the engine".
+- The tabbed view is "Workspaces".
 
 ## Pull requests
 
-- Title `area: what changed`. Write the body and labels when opening: a later edit re-runs the gate.
-- A pull request runs the fast tier. `scripts/queue.sh N` puts it in the merge queue, which runs
-  the full tier on the very commit that becomes main; main reuses that result. The `full-ci` label
-  runs the full tier on the pull request too, before it is queued.
-- A browser test that passes only on retry fails pull requests and scheduled runs; in the queue
-  and on main it is reported, not fatal.
-- Merge only on a green `gate`; green unit suites are not evidence.
+- Write the title, body and labels when opening: an edit re-runs the gate.
+- The `full-ci` label runs the merge queue's full tier on the pull request before it is queued.
 - The wire format, permits, frame isolation, the focus guard, the engine, sign-in, CI and releases
-  get an independent review and the full tier (the `full-ci` label where the paths do not ask for
-  it: a full run on the pull request before it is queued). Layout and copy changes get one test
-  and `scripts/preview.sh` screenshots.
+  get an independent review and the `full-ci` label. Layout and copy changes get one test and
+  `scripts/preview.sh` screenshots.

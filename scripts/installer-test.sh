@@ -2,42 +2,21 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# ---------------------------------------------------------------------------
-# The installer against a real systemd --user, on the
-# distribution floor: Debian 12, Ubuntu 22.04, AlmaLinux 9 (RHEL 9
-# family). The host-side launcher: it never runs as root, only builds the
-# purpose-built image (docker/installer-test.Dockerfile) and starts its
-# containers, never --privileged, no network, no bind mount, /tmp mounted
-# noexec. Every installer run happens inside, as a throwaway user, through
-# lem-installer-test-entry, which carries the guard (e2e/installer/
-# entry.sh); the cases are e2e/installer/cases.sh.
-#
-# Two phases, each first running the guard's test (the entry point without the marker,
-# with a forged marker, as a non-root user, with /home a mount, and in the
-# wrong mode for its PID 1 must refuse, and create no user):
-#   bootstrap   PID 1 is the image's lem-installer-test-init, not systemd:
-#               install.sh's own cases (the rest of
-#               cases.sh's bootstrap section), with a stub systemctl that
-#               answers only `--user is-system-running`. Runs wherever
-#               Docker runs.
-#   lifecycle   systemd as PID 1: install, update, rollback, uninstall,
-#               and the upgrade from v0.1.3 (cases.sh legacy).
+# The installer against a real systemd --user on the distribution floor. This
+# launcher never runs as root: every installer run happens inside a container
+# (never --privileged, no network, no bind mount, /tmp noexec), as a throwaway
+# user, through lem-installer-test-entry, which carries the guard
+# (e2e/installer/entry.sh). Each phase first checks that the guard refuses.
+#   bootstrap   PID 1 is lem-installer-test-init, not systemd; runs wherever Docker runs
+#   lifecycle   systemd as PID 1: install, update, rollback, uninstall, upgrade
 #
 #   scripts/installer-test.sh [DISTRO...]                  # both phases
 #   scripts/installer-test.sh --bootstrap-only [DISTRO...] # the first only
-#   scripts/installer-test.sh --shipped DIR [DISTRO...]    # a downloaded
-#       release, its own install.sh (pinning the production key), through
-#       install.sh's verification and hand-over, in bootstrap mode
+#   scripts/installer-test.sh --shipped DIR [DISTRO...]    # a downloaded release, its own
+#       install.sh (pinning the production key), in bootstrap mode
 #
 # DISTRO: debian12, ubuntu2204, alma9 (default: all three, in parallel).
-#
-# Images: lem-installer-test:local-<checkout id>-<distro>, labelled
-# org.lem.harness=installer-test and org.lem.checkout (scripts/e2e-clean.sh
-# --mine removes them). Containers: lem-installer-test-<id>-<distro>-*,
-# removed on exit. Output: LEM_INSTALLER_OUT (default e2e/installer/out/,
-# gitignored), one log per distribution and phase, with the container's
-# journal when a lifecycle case failed.
-# ---------------------------------------------------------------------------
+# Output: LEM_INSTALLER_OUT (default e2e/installer/out/).
 
 set -euo pipefail
 
@@ -91,21 +70,15 @@ trap cleanup EXIT
 trap 'exit 143' INT TERM HUP
 
 LABELS=(--label "$LEM_LABEL=installer-test" --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT")
-# The container: its own /run and a noexec /tmp, no network, in a private
-# cgroup namespace (cgroup v2), for systemd as PID 1 in the lifecycle phase.
-# Never --privileged. --tty: systemd writes its boot messages to the
-# console, so `docker logs` has them when it does not come up.
+# --tty: systemd writes its boot messages to the console, so `docker logs`
+# has them when it does not come up.
 RUNOPTS=(--tty --network none --cgroupns=private --tmpfs /run:rw,nosuid,nodev,mode=755 --tmpfs /run/lock
   --tmpfs /tmp:rw,noexec,nosuid,nodev,mode=1777 --stop-signal SIGRTMIN+3)
-# systemd as PID 1 needs to write its own cgroup subtree (it creates
-# /init.scope; systemd.io/CONTAINER_INTERFACE). Docker mounts cgroup2
-# read-only in a container without CAP_SYS_ADMIN; --security-opt
-# writable-cgroups=true mounts the container's own cgroup namespace
-# (private, above) read-write, and adds no capability. Lifecycle only: the
-# bootstrap phase runs no systemd and keeps the read-only mount.
+# systemd as PID 1 writes its own cgroup subtree; Docker mounts cgroup2
+# read-only without CAP_SYS_ADMIN. writable-cgroups mounts the container's
+# private cgroup namespace read-write and adds no capability. Lifecycle only.
 SYSTEMD_OPTS=(--security-opt writable-cgroups=true)
 
-# diagnose: what a failed boot needs to be understood, in one run.
 diagnose() {
   echo "installer-test: diagnostics:" >&2
   echo "  docker server: $(docker version --format '{{.Server.Version}}' 2>&1)" >&2
@@ -114,11 +87,8 @@ diagnose() {
   echo "  kernel: $(uname -r)" >&2
 }
 
-# cgroup_writable IMAGE: a probe container with the lifecycle options
-# (nothing booted) and the cgroup2 mount options it sees. Fails, with the
-# reason and the diagnostics, unless /sys/fs/cgroup is cgroup2 mounted rw:
-# systemd as PID 1 cannot boot otherwise, and the run fails closed here
-# instead of waiting for a boot that cannot happen.
+# cgroup_writable IMAGE fails closed unless /sys/fs/cgroup is cgroup2 mounted
+# rw, instead of waiting for a boot that cannot happen.
 cgroup_writable() {
   local line
   if ! line="$(docker run --rm "${LABELS[@]}" "${RUNOPTS[@]}" "${SYSTEMD_OPTS[@]}" --entrypoint /bin/sh "$1" -c \
@@ -149,8 +119,6 @@ for d in "${distros[@]}"; do
 done
 lem_after_build
 
-# boot_init NAME IMAGE [docker run options...]: start the container with
-# lem-installer-test-init as PID 1 (bootstrap mode): no systemd.
 boot_init() {
   local name="$1" image="$2"
   shift 2
@@ -159,8 +127,6 @@ boot_init() {
     --entrypoint /usr/local/sbin/lem-installer-test-init "$image" >/dev/null
 }
 
-# boot NAME IMAGE [docker run options...]: start the container and wait for
-# systemd to come up (running or degraded).
 boot() {
   local name="$1" image="$2" state=""
   shift 2
@@ -186,14 +152,12 @@ boot() {
 }
 users_of() { docker exec "$1" sh -c 'getent passwd | grep -c "^lemt" || true'; }
 
-# ---- the guard refuses, and creates no user -------------------------------------------
 g=0
 d0="${distros[0]}"
 g1fail() {
   g=1
   echo "FAIL guard ($1): $2" >&2
 }
-# g1 PHASE: the guard's test against the entry in that phase's mode.
 g1() {
   local phase="$1" c out bootf=boot_init
   local mode=(--bootstrap-only)
@@ -252,7 +216,6 @@ g1() {
   docker rm -f "$c" >/dev/null
 }
 
-# ---- the cases: one container per distribution and phase, in parallel ---------------------------
 run_distro() {
   local phase="$1" d="$2" c="lem-installer-test-$LEM_CHECKOUT_ID-$2-$1" log="$OUT/$2-$1.log" rc=0
   {
@@ -264,7 +227,6 @@ run_distro() {
         ;;
       shipped)
         boot_init "$c" "${IMAGE_IDS[$d]}" || return 1
-        # Into the container by a tar stream (no bind mount).
         docker exec "$c" mkdir -p /srv/releases/shipped
         tar -C "$SHIPPED" -cf - . | docker exec -i "$c" tar -C /srv/releases/shipped -xf - || return 1
         docker exec "$c" chmod -R a+rX /srv/releases/shipped
@@ -305,8 +267,7 @@ for phase in "${phases[@]}"; do
       rc=1
       echo "==> $d, $phase FAILED ($OUT/$d-$phase.log):" >&2
       grep -E '^(FAIL|installer-test|lem-installer-test-entry)' "$OUT/$d-$phase.log" >&2 || tail -n 20 "$OUT/$d-$phase.log" >&2
-      # The whole log in the job's output too (a CI log is all a reader may
-      # have): the cases, each failure's output, and the diagnostics.
+      # The whole log in the job's output too: a CI log is all a reader may have.
       echo "==> $d, $phase: the full log" >&2
       sed "s/^/  [$d] /" "$OUT/$d-$phase.log" | tail -n 1500 >&2
     fi

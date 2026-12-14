@@ -1,12 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
-# ---------------------------------------------------------------------------
-# Harness tests, section 16: ci-reuse.
 # Sourced by scripts/test/harness-test.sh; not run alone.
-# ---------------------------------------------------------------------------
 
-# ---- 16. main reuses the merge queue's suite only on proof (scripts/ci-reuse.sh) ----
 # A fake gh answers each API path (its last argument) from a file; a missing
 # one is an API error. --paginate's pages are JSON documents one after
 # another in the file. The base scenario: the merge queue pushed commit S
@@ -128,7 +124,6 @@ done
 names() { [ "$(reuse go | grep -E '^(run|tree|before)=' | tr '\n' ' ')" = "run=101 tree=$CR_TREE before=$CR_B " ]; }
 check "ci-reuse: the proof names the run, the tree and main before the push" names
 
-# How the commit came to main.
 two_pushes() { cr_activity "$(cr_push)" "$(cr_push)"; }
 secure "two queue pushes of the commit on record" one-push two_pushes
 outside_queue() { cr_activity "$(cr_push pr_merge)"; }
@@ -149,7 +144,6 @@ cr_base
 cr_activity
 check "ci-reuse: no queue push at all on record: runs" unproven go
 
-# CI's own changes, anywhere in what the push brought.
 ci_change() { cr_files ahead internal/cp/x.go .github/workflows/go.yml; }
 secure "a push that changes .github/" not-ci ci_change
 script_change() { cr_files ahead scripts/go-test.sh; }
@@ -230,7 +224,6 @@ check "ci-reuse: the newest by time decides, whatever the list's order" proven g
 gate_red() { cr_jobs 101 "${CR_FULL/;gate;/;}"; }
 secure "the run's gate job not green" gate gate_red
 
-# The suite's own jobs.
 shard_red() { cr_conclude 'go-full / go (tmux 3.8)' failure; }
 secure "a shard of the suite failed beside its verdict green" suite-jobs shard_red
 gate_only() { cr_jobs 101 "$CR_GATEONLY"; }
@@ -267,7 +260,6 @@ cr_activity "$(cr_push merge_queue_merge refs/heads/main "$CR_OTHER")"
 printf '[%s]\n' "$(cr_push)" >>"$CRF/$(fxp "$CR_ACT")"
 check "ci-reuse: the queue's push on the activity's second page (--paginate): reused" proven go
 
-# The record of the tree.
 two_trees() { cr_tree 101 "$CR_TREE" "$CR_OTHER"; }
 secure "two tested-tree artifacts in one run" artifact two_trees
 lying_tree() { cr_tree 101 "$CR_OTHER"; }
@@ -276,7 +268,6 @@ cr_base
 fxdrop "repos/$CR_REPO/actions/runs/101/artifacts?per_page=100"
 check "ci-reuse: a run that recorded no tested tree: runs" unproven go
 
-# API errors, usage.
 cr_base
 fxdrop "repos/$CR_REPO/actions/runs/101/jobs?filter=latest&per_page=100"
 check "ci-reuse: an API error (no job list): runs" unproven go
@@ -300,7 +291,6 @@ check "ci-reuse: a short sha is a usage error" usage go 1111111
 check "ci-paths: ci-reuse.sh itself runs everything" is_all scripts/ci-reuse.sh
 check "ci-paths: ci-full-green.sh itself runs everything" is_all scripts/ci-full-green.sh
 
-# ---- full-green (scripts/ci-full-green.sh): main's runs, or the proof checked again ----
 # Each of main's workflows has a push run on S, every job green (the jobs
 # the table names, their shards beside them, a reusable workflow's reuse
 # job); a stub stands for ci-reuse.sh (tested above): proven=true unless
@@ -402,10 +392,9 @@ fg_base
 fx "repos/$CR_REPO/actions/runs?head_sha=$CR_SHA&per_page=100" '{"workflow_runs":[]}'
 check "full-green: no runs on main: refused" not green_full
 
-# A matrix skipped whole is never expanded: GitHub lists one job under the
-# unexpanded name. A main run whose runtime-e2e.yml was reused, at
-# every attempt: its reuse job green, that one job skipped, its verdict
-# green; the other reused workflows ran (each beside its reuse job, green).
+# GitHub never expands a matrix skipped whole: it lists one job under the
+# unexpanded name. A main run whose runtime-e2e.yml was reused at every
+# attempt: its reuse job green, that one job skipped, its verdict green.
 RT_ID="$(fg_id runtime-e2e.yml)"
 RT_TPL='runtime-e2e (${{ matrix.part }})'
 RT_RJ='reuse / tested on its pull request? (runtime)'
@@ -448,16 +437,12 @@ fg_base
 { fg_wf go.yml | sed "s/\$/${FT}success/"; fg_shards go.yml | sed "s/\$/${FT}skipped/"; } | fg_rows "$(fg_id go.yml)"
 check "full-green: go skipped with no reuse job: refused, though proven" not green_full
 
-# ---- the reused suites behave alike on a pull request and on main ----
-# In the six reused workflows and gate.yml's runtime job, nothing may
-# depend on the event outside this allowlist: the reuse job's own `if`
-# (once, in the reuse job), runtime-e2e's Chromium exclusion on a pull
-# request and in the queue (gate.yml's `runtime (chromium n/8)` runs every
-# Chromium spec there), RT_ALL_ENGINES, a constant "1" on every event,
-# the queue's liveness check, and runtime-e2e's step deciding what a pass
-# only on retry does (scripts/retried-pass.sh): reported, not fatal, both
-# in the queue and on a push to main, so the result main reuses was judged
-# as main judges.
+# In the reused workflows and gate.yml's runtime job, nothing may depend on
+# the event outside this allowlist: the reuse job's own `if`, runtime-e2e's
+# Chromium exclusion on a pull request and in the queue (gate.yml's runtime
+# job runs those specs there), RT_ALL_ENGINES, the queue's liveness check,
+# and runtime-e2e's retried-pass step: the queue and a push to main must
+# judge alike, so the result main reuses was judged as main judges.
 event_free() { # the workflows directory
   local d="$1" f bad=0 body
   for f in runtime-e2e.yml go.yml bundle.yml installer.yml macos.yml macos-installer.yml gate.yml; do
@@ -478,8 +463,8 @@ event_free() { # the workflows directory
       [ "$(grep -cxF "    if: github.event_name == 'push'" <<<"$body")" = 1 ] || bad=1
       grep -A1 -x '  reuse:' <<<"$body" | grep -qxF "    if: github.event_name == 'push'" || bad=1
     fi
-    # The queue's liveness check (section 17) stops a replaced run and
-    # changes nothing a run tests: allowed as written, nowhere else.
+    # The queue's liveness check stops a replaced run and changes nothing a
+    # run tests: allowed as written, nowhere else.
     body="${body//"$QUEUE_LIVE"/}"
     grep -vE '^[[:space:]]*#' <<<"$body" |
       grep -E 'github\.(event|ref|base_ref|head_ref)|GITHUB_(EVENT|REF|BASE_REF|HEAD_REF)|E2E_FULL|RT_ALL_ENGINES|inputs\.' |

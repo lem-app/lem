@@ -2,37 +2,24 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# ---------------------------------------------------------------------------
-# The host rules (AGENTS.md, "Run things in containers") as a Claude Code PreToolUse hook on Bash
-# (.claude/settings.json). It refuses a command line that would, on the host:
-#   - build, test or run Go or Node: go build|test|vet|run|install|generate,
-#     gofmt, node, nodejs, npm, npx, pnpm, pnpx, yarn, tsc, playwright;
-#   - prune Docker globally: docker system|image|container|volume|network
-#     prune without --filter label=org.lem.harness..., docker builder|buildx
-#     prune without that filter or --builder lem;
-#   - bind-mount $HOME, a directory above it, or ~/.lem (or below it) with
-#     docker run|create or compose (-v/--volume, --mount type=bind).
-# It looks through ;, &&, ||, |, &, subshells, $(...), backquotes, bash -c,
-# eval, env, sudo, xargs, timeout, find -exec and the like; quoted text and
-# heredoc bodies are data, not commands. Everything else passes: the repo's
-# scripts (scripts/*.sh, deploy/bin/*), docker build, docker run of an image
-# (what runs inside it is the container's business), git, gh.
+# The host rules (AGENTS.md, "Run things in containers") as a Claude Code
+# PreToolUse hook on Bash. It refuses, on the host: building, testing or
+# running Go or Node; a global Docker prune (one without the org.lem.harness
+# label filter or the lem builder); a bind mount of $HOME, a directory above
+# it, or ~/.lem. It looks through ;, &&, |, subshells, $(...), bash -c, eval,
+# env, sudo, xargs, find -exec and the like; quoted text and heredoc bodies
+# are data.
 #
 # It catches the honest mistake; it is not a sandbox. A command hidden in a
 # variable or a heredoc fed to a shell is not seen.
 #
 #   scripts/hooks/host-guard.sh                 hook input (JSON) on stdin
-#   scripts/hooks/host-guard.sh --command CMD   check one command line
-#                                               (cwd: $PWD)
-# Exit 0: allowed. Exit 2: refused, the reason on stderr (Claude Code shows
-# it to the model and does not run the command). The table-driven test is in
-# scripts/test/harness-test.sh.
-# ---------------------------------------------------------------------------
+#   scripts/hooks/host-guard.sh --command CMD   check one command line (cwd: $PWD)
+# Exit 0: allowed. Exit 2: refused, the reason on stderr.
 
 set -uo pipefail
 
-# --- JSON: one string member, by path (mawk and gawk: a host may have no jq) -
-# Prints the value of tool_input.command (WANT=command) or cwd (WANT=cwd).
+# mawk and gawk: a host may have no jq.
 read -r -d '' JSON_AWK <<'EOF'
 function hexval(h,   i, v, c) {
   v = 0
@@ -72,11 +59,8 @@ END {
 }
 EOF
 
-# --- the shell tokenizer ------------------------------------------------------
-# Reads a command line; prints one simple command per line, its words
-# separated by \037 (a newline inside a word is \036). The commands inside
-# $(...) and backquotes are printed as commands of their own; heredoc bodies
-# and comments are skipped.
+# Prints one simple command per line, its words separated by \037 (a newline
+# inside a word is \036); $(...) and backquotes give commands of their own.
 read -r -d '' TOK_AWK <<'EOF'
 function readhd(s, i,    n, strip, d, c, q) {
   n = length(s); strip = 0
@@ -209,7 +193,6 @@ NODE_HINT='Node runs only in containers (AGENTS.md, "Run things in containers"):
 PRUNE_HINT='a global prune removes what is not Lem'"'"'s (AGENTS.md, "Run things in containers"): scripts/e2e-clean.sh --mine|--stale prunes only what carries the org.lem.harness label and the lem builder.'
 MOUNT_HINT='no bind mount of $HOME or ~/.lem (AGENTS.md, "Run things in containers"): get files into a container through the build context or a tar stream.'
 
-# norm PATH: absolute, without . and .. and repeated or trailing slashes.
 norm() {
   local p="$1" part out=()
   [[ "$p" == /* ]] || p="$CWD/$p"
@@ -224,7 +207,6 @@ norm() {
   printf '/%s' "${out[*]}"
 }
 
-# bad_source SRC: true when a bind mount of SRC exposes $HOME or ~/.lem.
 bad_source() {
   local s="$1" h p
   case "$s" in
@@ -244,8 +226,7 @@ bad_source() {
   [ "$p" = "$h" ] || [[ "$h" == "$p"/* ]] || [ "$p" = "$h/.lem" ] || [[ "$p" == "$h/.lem/"* ]]
 }
 
-# check_volume VALUE (of -v/--volume): SRC:DST[:opts]; a SRC without a / and
-# not starting with ., ~ or $ names a volume, not a directory.
+# A SRC without a / and not starting with ., ~ or $ names a volume.
 check_volume() {
   local v="$1" seg="$2" src
   [[ "$v" == *:* ]] || return 0
@@ -255,7 +236,6 @@ check_volume() {
   return 0
 }
 
-# check_mount VALUE (of --mount): type=bind,source=...
 check_mount() {
   local v="$1" seg="$2" kv typ='' src=''
   local IFS=,
@@ -269,7 +249,6 @@ check_mount() {
   return 0
 }
 
-# scan_mounts SEGMENT WORDS...: every -v, --volume and --mount among WORDS.
 scan_mounts() {
   local seg="$1" w
   shift
@@ -287,7 +266,6 @@ scan_mounts() {
   done
 }
 
-# has_lem_filter WORDS...: a --filter label=org.lem.harness... among WORDS.
 has_lem_filter() {
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -313,7 +291,6 @@ has_lem_builder() {
 check_docker() { # SEGMENT WORDS... (after "docker")
   local seg="$1"
   shift
-  # Global options before the subcommand.
   while [ $# -gt 0 ]; do
     case "$1" in
       --config | -c | --context | -H | --host | -l | --log-level | --tlscacert | --tlscert | --tlskey) shift 2 ;;
@@ -358,7 +335,6 @@ check_command() { # COMMAND-LINE DEPTH
 check_words() { # DEPTH SEGMENT WORDS...
   local depth="$1" seg="$2"
   shift 2
-  # Assignments, redirections and keywords before the program.
   while [ $# -gt 0 ]; do
     case "$1" in
       [A-Za-z_]*=*) [[ "$1" =~ ^[A-Za-z_][A-Za-z0-9_]*\+?= ]] || break; shift ;;

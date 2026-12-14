@@ -1,12 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
-# ---------------------------------------------------------------------------
-# Harness tests, section 13: ci-paths.
 # Sourced by scripts/test/harness-test.sh; not run alone.
-# ---------------------------------------------------------------------------
 
-# ---- 13. scripts/ci-paths.sh fails closed ----------------
 # plan PATH...: the true keys for a change of those paths, sorted, one line.
 CP=/tmp/cp
 mkdir -p "$CP"
@@ -109,7 +105,6 @@ check "ci-paths: a rename to an unknown path runs everything" bash -c '[ "$1" = 
 check "ci-paths: an unknown base fails, with no plan" bash -c '! (cd "$1" && PATH=/usr/bin:/bin bash /work/repo/scripts/ci-paths.sh no-such-base HEAD 2>/dev/null | grep -q plan_ok)' _ "$G"
 
 
-# ---- the fast tier (a pull request's): the same paths, no full-tier suite ----
 fplan() {
   printf '%s\n' "$@" >"$CP/files"
   CI_TIER=fast bash scripts/ci-paths.sh --files "$CP/files" | sed -n 's/=true$//p' | sort | tr '\n' ' '
@@ -138,8 +133,7 @@ check "ci-paths fast: the frame runtime: the smoke lane comes back" bash -c '[[ 
 # A pull request's control-plane change: the smoke lane beside e2e_cp's
 # Chromium shards, no race pass. The queue's plan for the same change keeps
 # the race pass (or go_full's whole one) and e2e_cp, whose call there runs
-# every lane but Firefox and WebKit (gate.yml passes the plan's tier;
-# 17-gate-yml.sh checks e2e.yml's lanes for each tier).
+# every lane but Firefox and WebKit.
 for f in internal/cp/auth/auth.go cmd/lem-control/main.go internal/cp/store/store.go; do
   check "ci-paths fast: $f: e2e_cp and the smoke lane, no race pass" bash -c '[[ " $1 " == *" e2e_cp "* && " $1 " == *" e2e "* && " $1 " != *" go_race_cp "* ]]' _ "$(fplan "$f")"
   check "ci-paths queue: $f: e2e_cp and the race pass still" bash -c '[[ " $1 " == *" e2e_cp "* && " $1 " == *" go_race_cp "* && " $1 " != *" go_full "* ]]' _ "$(plan "$f")"
@@ -147,8 +141,8 @@ done
 for f in web/dashboard/src/components/sharing/ShareDialog.tsx web/dashboard/src/admin/App.tsx internal/control/web/term.js; do
   check "ci-paths fast: $f: e2e_cp and the smoke lane" bash -c '[[ " $1 " == *" e2e_cp "* && " $1 " == *" e2e "* ]]' _ "$(fplan "$f")"
 done
-# Every path list the fast tier gives the race pass for (none now) or would
-# have (a control-plane Go package): the queue runs it, alone or in go_full.
+# Every path list the fast tier would give the race pass for (a control-plane
+# Go package): the queue runs it, alone or in go_full.
 race_in_queue() { local p; p="$(plan "$@")"; [[ " $p " == *" go_race_cp "* || " $p " == *" go_full "* ]]; }
 for f in internal/cp/auth/auth.go cmd/lem-control/main.go "internal/cp/x.go cmd/lem/main.go" "internal/cp/x.go go.mod" "internal/cp/x.go internal/engine/x.go"; do
   # shellcheck disable=SC2086 # several paths in one word
@@ -173,7 +167,7 @@ for f in web/dashboard/src/components/workspace/workspace.test.tsx web/dashboard
   check "ci-paths fast: $f runs the dashboard check alone" bash -c '[ "$1" = "dashboard plan_ok " ]' _ "$(fplan "$f")"
 done
 # Narrow: a helper below src/, a name that only looks like a test, or a
-# test outside src/ is product code (or unknown) as before.
+# test outside src/ is product code (or unknown).
 for f in web/dashboard/src/runtime/test-helpers.ts web/dashboard/src/lib/testing.ts web/dashboard/src/runtime/frame-host.test.ts.snap \
   web/dashboard/src/test-utils.css web/dashboard/scripts/x.test.ts web/dashboard/src/components/workspace/Panes.tsx; do
   check "ci-paths queue: $f is not test-only" bash -c '[ "$1" != "dashboard plan_ok " ]' _ "$(plan "$f")"

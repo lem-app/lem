@@ -1,16 +1,10 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
-# ---------------------------------------------------------------------------
-# Harness tests, section 28: retried-pass.
 # Sourced by scripts/test/harness-test.sh; not run alone.
-# ---------------------------------------------------------------------------
 
-# ---- 28. a pass only on retry: reported in the queue and on main, else fatal ----
 # The reporter's own behaviour under the switch is tested where Playwright
-# is, as the runtime image is built (web/tests-runtime/tests/meta/run.sh);
-# here: who may turn the switch on.
-# (section 12 defines not; this one may run alone)
+# is (web/tests-runtime/tests/meta/run.sh); here: who may turn the switch on.
 declare -F not >/dev/null || not() { ! "$@"; }
 
 # scripts/retried-pass.sh, for every event: `report` only in the queue (as
@@ -217,7 +211,7 @@ check "record: on, a record cut short: fails" not rec report 0 cut flaky.log
 check "record: on, a record missing a test: fails" not rec report 0 short flaky.log
 check "record: strict, the results not copied out: unchanged (the run already fails for a retry)" rec '' 1 none flaky.log
 check "record: any other value, no record: unchanged" rec Report 0 none flaky.log
-# The lanes call it on their copies, which no longer pass whatever happens.
+# The lanes call it on their copies.
 lanes_wired() {
   grep -qF 'docker cp "$RUNNER:/e2e/tests/results" "$OUT/playwright-$name" >/dev/null 2>&1 || copied=$?' scripts/e2e.sh &&
     grep -qF 'if [ "$1" = playwright ] && ! lem_retried_record_ok "$copied" "$OUT/playwright-$name" "$OUT/$name.log"; then rc=1; fi' scripts/e2e.sh &&

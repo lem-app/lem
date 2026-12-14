@@ -1,35 +1,15 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# Step 1 of the release ceremony (docs/release/README.md):
-# a pushed tag vX.Y.Z is rebuilt here, read-only, in the same pinned
-# containers the maintainer uses (scripts/release-build.sh --ci,
-# docker/release.Dockerfile), and only the hashes are published, as a job
-# artifact. The maintainer's own build must match them
-# (scripts/release-build.sh --ci-hashes). CI is not in the trust path: it
-# holds no write permission and no OIDC token, signs nothing and publishes
-# no release; it can only fail the comparison. The hashes cover the
-# darwin/arm64 tarball too: while the darwin gate is closed it is built
-# into unreleased/ and listed in SHA256SUMS only, so the comparison covers it
-# before any release ships it (scripts/release/package.sh).
+# CI is not in the release's trust path: it holds no write permission and
+# no OIDC token, signs nothing and publishes no release; it can only fail the
+# maintainer's comparison of hashes.
 #
-# First, the tagged commit must be on main with the full tier green on it
-# (job full-green, which the rebuild needs: no green, no hashes, and the
-# maintainer's build has nothing to compare with). For each of main's
-# workflows, a run on that commit (a push, the schedule, or a manual run)
-# that concluded success and holds every job it must (every shard of the
-# runtime and e2e suites, go with -race and both tmux jobs, the bundle's
-# halves, the installers and the release pipeline, both macOS workflows,
-# the dashboard, the licence headers), each green. Runs are matched by
-# workflow file and jobs by name within that run, so no pull request's run
-# counts (scripts/ci-full-green.sh). A suite main's push run skipped
-# because the merge queue's run had already run it green on that very
-# commit (reuse.yml) counts only if that proof holds here,
-# checked again from the API by the same script (scripts/ci-reuse.sh), and
-# no attempt of its jobs ran on main and failed; a skip alone counts for
-# nothing. A tag pushed before
-# main's runs finish fails it: re-run the failed jobs once they are green
-# (a v* tag cannot be moved). Read-only, like the rebuild.
+# Only runs of main's workflows on the tagged commit count, never a pull
+# request's, and a skipped suite counts only if the queue's proof holds
+# again here (scripts/ci-full-green.sh). A tag pushed before main's runs
+# finish fails: re-run the failed jobs once they are green (a v* tag cannot
+# be moved).
 
 name: Release check
 
@@ -88,9 +68,6 @@ jobs:
             scripts/ci-reuse.sh
           sparse-checkout-cone-mode: false
 
-      # The table of workflows and their jobs, and the check of a suite main
-      # skipped on the queue's proof, are in the script (tested in
-      # scripts/test/harness-test.sh section 16).
       - name: On main, each workflow's run on it green with every job it must hold (scripts/ci-full-green.sh)
         env:
           GH_TOKEN: ${{ github.token }}

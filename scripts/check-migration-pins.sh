@@ -2,23 +2,15 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# ---------------------------------------------------------------------------
-# An applied migration's pins never change. This fails when a pin that was
-# there at BASE is modified or removed in the working tree (committed,
-# staged or unstaged): an entry of shippedChecksums or statementPins in
-# internal/cp/store/migrations_checksum_test.go, or a migration's shipped
-# value in internal/cp/store/migrations.go. New pins may be added. Without
-# this, a statement edit to a shipped migration passes its test once its pin
-# is edited with it, and existing databases silently keep the old schema.
+# An applied migration's pins never change: fails when a pin present at BASE
+# is modified or removed in the working tree. Without this, a statement edit
+# to a shipped migration passes its test once its pin is edited with it, and
+# existing databases silently keep the old schema. New pins may be added.
 #
-#   scripts/check-migration-pins.sh        BASE: the merge base with
-#                                          origin/$GITHUB_BASE_REF on a pull
-#                                          request, else with origin/main
+#   scripts/check-migration-pins.sh        BASE: the merge base with origin/$GITHUB_BASE_REF, else origin/main
 #   scripts/check-migration-pins.sh REV    BASE: REV
 #
-# Needs the history back to BASE (in CI: actions/checkout fetch-depth: 0).
-# No base found fails; it never passes by default.
-# ---------------------------------------------------------------------------
+# Needs the history back to BASE (fetch-depth: 0 in CI); no base fails.
 
 set -euo pipefail
 export LC_ALL=C
@@ -43,8 +35,7 @@ else
   }
 fi
 
-# pins reads the two files on stdin (each preceded by a "#file <path>" line)
-# and prints one line per pin: "<map> <version> <hex>" for the test's maps,
+# pins prints "<map> <version> <hex>" for the test's maps and
 # "shipped <version> <hex>" for a migration's shipped value.
 pins() {
   awk '
