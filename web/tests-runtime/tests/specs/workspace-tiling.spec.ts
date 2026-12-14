@@ -297,6 +297,10 @@ test.describe('the settle', () => {
     await expect(page.getByTestId(`cover-${RES.a1.id}`)).toHaveCount(1);
     await expect(workspace(page).getByTestId('panes')).not.toHaveAttribute('data-settling', 'true');
     await expect(head(page, RES.a1)).not.toHaveAttribute('data-inert', 'true');
+    await expect(slot(page, RES.a1), 'the click within the settle gave the pane moved under it the keys after it').not.toHaveAttribute(
+      'data-keys',
+      'true',
+    );
     await page.mouse.click(n.x + n.width / 2, n.y + n.height / 2);
     await expect(slot(page, RES.a1)).toHaveAttribute('data-keys', 'true');
   });

@@ -361,6 +361,10 @@ test.describe('a menu over a hostile app', () => {
     });
     // After it, the same press is the user's: termA gets the keys.
     await menusSettled(page);
+    await expect(slot(page, RES.termA), "a press on a header within the menu's settle gave its pane the keys after it").not.toHaveAttribute(
+      'data-keys',
+      'true',
+    );
     await page.mouse.click(n.x + n.width / 2, n.y + n.height / 2);
     await expect(slot(page, RES.termA)).toHaveAttribute('data-keys', 'true');
   });
@@ -619,6 +623,7 @@ test.describe('controls under a menu take no press within its settle', () => {
     await expect(empty).toBeVisible();
     // After the settle the same press is the user's: a1 opens here.
     await menusSettled(page);
+    await expect(slot(page, RES.a1), "a press on the empty pane's list within a menu's settle opened the resource after it").toHaveCount(0);
     await page.mouse.click(at.x, at.y);
     await expect(slot(page, RES.a1)).toHaveCount(1);
   });
@@ -644,6 +649,8 @@ test.describe('controls under a menu take no press within its settle', () => {
       });
     }
     await menusSettled(page);
+    await expect(heads, "Split or Zoom within a menu's settle acted after it").toHaveCount(2);
+    await expect(workspace(page).getByTestId('empty-pane')).toHaveCount(0);
     await head(page, RES.termA).getByRole('button', { name: 'Split down' }).click();
     await expect(workspace(page).getByTestId('empty-pane')).toBeVisible();
   });
