@@ -34,7 +34,6 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// FastTiming shortens the live side's timing for tests.
 var FastTiming = live.Timing{
 	Challenge: 2 * time.Second, AckDeadline: 400 * time.Millisecond, Handshake: 2 * time.Second,
 	Idle: 10 * time.Second, SessionMax: time.Hour, DuplicatePing: 400 * time.Millisecond,
@@ -44,38 +43,30 @@ var FastTiming = live.Timing{
 	RestartProbe: 400 * time.Millisecond,
 }
 
-// WithFastTiming applies FastTiming.
 func WithFastTiming(s *Setup) {
 	t := FastTiming
 	s.Server.Timing = &t
 }
 
-// Socket is a WebSocket speaking one wire channel, read in the background
-// so that pings are answered; messages arrive on a channel.
 type Socket struct {
-	t       testing.TB
-	ws      *websocket.Conn
-	channel string
-	in      chan any
-	paused  chan struct{} // closed when reading may proceed
-	mu      sync.Mutex
-	code    int // the close code received, once closed
-	closed  chan struct{}
-	frozen  atomic.Bool
-	pings   atomic.Int32 // pings received from the control plane
-	// otherPongs: pongs carry another payload than the ping's.
+	t          testing.TB
+	ws         *websocket.Conn
+	channel    string
+	in         chan any
+	paused     chan struct{}
+	mu         sync.Mutex
+	code       int
+	closed     chan struct{}
+	frozen     atomic.Bool
+	pings      atomic.Int32
 	otherPongs atomic.Bool
-	// version is the envelope v Send writes: 1 until a hello_ack chose
-	// another (Machine.Connect sets it).
-	version atomic.Int32
+	version    atomic.Int32
 }
 
 func (h *Harness) dial(path string, hdr http.Header, channel string, read bool) (*Socket, *http.Response, error) {
 	return h.dialHost(Host, path, hdr, channel, read)
 }
 
-// DialHost dials a signaling-channel WebSocket at path with Host host (a
-// label host's, say) and exactly the headers hdr: no cookie, no user.
 func (h *Harness) DialHost(host, path string, hdr http.Header) (*Socket, *http.Response, error) {
 	return h.dialHost(host, path, hdr, wire.ChanSignaling, true)
 }
@@ -95,7 +86,7 @@ func (h *Harness) dialHost(host, path string, hdr http.Header, channel string, r
 	ws.SetPingHandler(func(data string) error {
 		s.pings.Add(1)
 		if s.frozen.Load() {
-			return nil // a half-open socket: pings go unanswered
+			return nil
 		}
 		if s.otherPongs.Load() {
 			data = "not " + data
@@ -137,20 +128,14 @@ func (s *Socket) readLoop() {
 	}
 }
 
-// Freeze stops answering pings, as a half-open socket would.
 func (s *Socket) Freeze() { s.frozen.Store(true) }
 
-// OtherPongs makes the socket answer every ping with a pong that does not
-// echo it.
 func (s *Socket) OtherPongs() { s.otherPongs.Store(true) }
 
-// Pings is how many pings the control plane sent the socket so far.
 func (s *Socket) Pings() int { return int(s.pings.Load()) }
 
-// Resume starts reading on a socket dialled paused.
 func (s *Socket) Resume() { close(s.paused) }
 
-// Send encodes and sends msg (envelope filled, id set).
 func (s *Socket) Send(msg any) {
 	s.t.Helper()
 	v := int(s.version.Load())
@@ -164,12 +149,10 @@ func (s *Socket) Send(msg any) {
 	s.SendRaw(b)
 }
 
-// SendRaw sends bytes as one text message.
 func (s *Socket) SendRaw(b []byte) {
 	_ = s.ws.WriteMessage(websocket.TextMessage, b)
 }
 
-// Recv returns the next message within d, or nil.
 func (s *Socket) Recv(d time.Duration) any {
 	select {
 	case v := <-s.in:
@@ -179,8 +162,7 @@ func (s *Socket) Recv(d time.Duration) any {
 	}
 }
 
-// Expect returns the next message, which must be a T. lease.extend,
-// which the hub sends on its own schedule, is skipped unless asked for.
+// lease.extend, which the hub sends on its own schedule, is skipped unless asked for.
 func Expect[T any](t testing.TB, s *Socket, d time.Duration) *T {
 	t.Helper()
 	deadline := time.Now().Add(d)
@@ -201,8 +183,6 @@ func Expect[T any](t testing.TB, s *Socket, d time.Duration) *T {
 	}
 }
 
-// Quiet fails the test if any message other than lease.extend arrives
-// within d.
 func (s *Socket) Quiet(d time.Duration) {
 	s.t.Helper()
 	deadline := time.Now().Add(d)
@@ -222,8 +202,7 @@ func (s *Socket) Quiet(d time.Duration) {
 	}
 }
 
-// CloseCode waits up to d for the control plane to close the socket and
-// returns its close code (-1: dropped without one, 0: still open).
+// -1: dropped without a close code; 0: still open.
 func (s *Socket) CloseCode(d time.Duration) int {
 	select {
 	case <-s.closed:
@@ -234,7 +213,6 @@ func (s *Socket) CloseCode(d time.Duration) int {
 	return s.code
 }
 
-// Drain discards queued messages.
 func (s *Socket) Drain() {
 	for {
 		select {
@@ -245,58 +223,43 @@ func (s *Socket) Drain() {
 	}
 }
 
-// Close closes the socket from this end.
 func (s *Socket) Close() { _ = s.ws.Close() }
 
-// env is a fresh envelope.
 func env() wire.Envelope { return wire.Envelope{ID: token.ULID(time.Now())} }
 
-// Machine is an enrolled machine's engine state, as enrollment.json holds it.
 type Machine struct {
 	A               *Engine
 	ID              string
 	KeyVersion      uint32
 	ContinuityToken string
 	StateID         string
-	// EngineVersion is the hello's engine_version; "" means "test-engine".
-	EngineVersion string
-	// Proto is the hello's proto; nil means [1], an engine that predates
-	// sharing (Sharing sets [1, 2]).
-	Proto []int
-	// Proto chosen by the last Connect's hello_ack.
+	EngineVersion   string
+	// nil means [1], an engine that predates sharing.
+	Proto      []int
 	Negotiated int
-	// Degraded is the hello's degraded ("": none).
-	Degraded string
+	Degraded   string
 }
 
-// Sharing makes m an engine that speaks sharing's control version.
 func (m *Machine) Sharing() *Machine {
 	m.Proto = []int{wire.Version, wire.VersionSharing}
 	return m
 }
 
-// Discovery makes m an engine that speaks app discovery's control version
-// (3), and so sharing's.
 func (m *Machine) Discovery() *Machine {
 	m.Proto = []int{wire.Version, wire.VersionSharing, wire.VersionDiscovery}
 	return m
 }
 
-// AppSharing makes m an engine that speaks sharing apps' control version
-// (4), and so every version before it.
 func (m *Machine) AppSharing() *Machine {
 	m.Proto = []int{wire.Version, wire.VersionSharing, wire.VersionDiscovery, wire.VersionAppSharing}
 	return m
 }
 
-// Restart makes m an engine that speaks the ICE restart's control version
-// (5), and so every version before it.
 func (m *Machine) Restart() *Machine {
 	m.Proto = []int{wire.Version, wire.VersionSharing, wire.VersionDiscovery, wire.VersionAppSharing, wire.VersionRestart}
 	return m
 }
 
-// App is an inventory item for an app on a loopback port.
 func App(id string, port int) wire.InventoryItem {
 	published := false
 	return wire.InventoryItem{Ref: wire.Ref{Kind: "app", ID: id}, Label: "vite", CreatedAt: 1, UpdatedAt: 1,
@@ -304,14 +267,12 @@ func App(id string, port int) wire.InventoryItem {
 		Reachability: "reachable"}
 }
 
-// EnrollMachine enrolls a for b's user and returns the engine's state.
 func EnrollMachine(t testing.TB, b *Browser, a *Engine) *Machine {
 	c := Enroll(t, b, a, nil)
 	return &Machine{A: a, ID: c.MachineID, KeyVersion: c.KeyVersion, ContinuityToken: c.ContinuityToken,
 		StateID: token.RandomID16()}
 }
 
-// DialControl opens the control channel from the engine's address.
 func (h *Harness) DialControl(ip string, read bool) *Socket {
 	h.T.Helper()
 	s, _, err := h.TryControl(ip)
@@ -324,8 +285,6 @@ func (h *Harness) DialControl(ip string, read bool) *Socket {
 	return s
 }
 
-// TryControl dials the control channel from ip, paused (Resume starts
-// reading), and returns the refusal's response if the upgrade is refused.
 func (h *Harness) TryControl(ip string) (*Socket, *http.Response, error) {
 	hdr := http.Header{}
 	if ip != "" {
@@ -334,12 +293,10 @@ func (h *Harness) TryControl(ip string) (*Socket, *http.Response, error) {
 	return h.dial("/v1/engine/control", hdr, wire.ChanControl, false)
 }
 
-// Ping sends a WebSocket ping, as an engine's keepalive does.
 func (s *Socket) Ping() {
 	_ = s.ws.WriteControl(websocket.PingMessage, nil, time.Now().Add(time.Second))
 }
 
-// AuthResponse builds auth.response for a challenge.
 func (m *Machine) AuthResponse(t testing.TB, ch *wire.AuthChallenge, key ed25519.PrivateKey) *wire.AuthResponse {
 	t.Helper()
 	c, err := protocol.DecodeBase64URL(ch.Challenge)
@@ -360,7 +317,6 @@ func (m *Machine) AuthResponse(t testing.TB, ch *wire.AuthChallenge, key ed25519
 		Sig: protocol.EncodeBase64URL(ed25519.Sign(key, msg))}
 }
 
-// Hello is the engine's hello.
 func (m *Machine) Hello() *wire.Hello {
 	v := m.EngineVersion
 	if v == "" {
@@ -374,8 +330,6 @@ func (m *Machine) Hello() *wire.Hello {
 		StateID: m.StateID, InventorySeq: 0, Degraded: m.Degraded, Capabilities: []wire.Capability{}}
 }
 
-// Connect runs the whole handshake in the engine's order: auth.response,
-// auth.ok (token persisted), continuity.ack, hello, hello_ack.
 func (m *Machine) Connect(t testing.TB, h *Harness) *Socket {
 	t.Helper()
 	s := h.DialControl(m.A.IP, true)
@@ -391,9 +345,6 @@ func (m *Machine) Connect(t testing.TB, h *Harness) *Socket {
 	return s
 }
 
-// SnapshotV2 is Snapshot from an engine at sharing's version, with its
-// grants and who is attached (nil: none). It returns the grants the
-// control plane revoked (policy.revoke) before its ack.
 func (m *Machine) SnapshotV2(t testing.TB, s *Socket, seq uint64, grants []wire.ShareItem, attached []wire.Attachment,
 	items ...wire.InventoryItem) (revoked []string) {
 	t.Helper()
@@ -425,7 +376,6 @@ func (m *Machine) SnapshotV2(t testing.TB, s *Socket, seq uint64, grants []wire.
 	}
 }
 
-// Snapshot sends an inventory snapshot and waits for its ack.
 func (m *Machine) Snapshot(t testing.TB, s *Socket, seq uint64, items ...wire.InventoryItem) {
 	t.Helper()
 	if items == nil {
@@ -437,14 +387,12 @@ func (m *Machine) Snapshot(t testing.TB, s *Socket, seq uint64, items ...wire.In
 	}
 }
 
-// Terminal is an inventory item for a running terminal.
 func Terminal(id string) wire.InventoryItem {
 	zero := 0
 	return wire.InventoryItem{Ref: wire.Ref{Kind: "terminal", ID: id}, Label: "shell", CreatedAt: 1, UpdatedAt: 1,
 		State: "running", Attached: &zero}
 }
 
-// Signal opens the browser's signaling socket with its cookie and Origin.
 func (b *Browser) Signal() *Socket {
 	b.H.T.Helper()
 	s, resp, err := b.DialSignal(http.Header{"Origin": {Origin}})
@@ -458,14 +406,11 @@ func (b *Browser) Signal() *Socket {
 	return s
 }
 
-// DialSignal dials /v1/signaling with the jar's cookies and hdr.
 func (b *Browser) DialSignal(hdr http.Header) (*Socket, *http.Response, error) {
 	return b.DialSignalPath("/v1/signaling", hdr)
 }
 
-// DialSignalPath dials any path as the browser would a WebSocket, naming
-// the page's user in ?user= (a browser cannot set an upgrade's headers)
-// unless the path names one.
+// The user goes in ?user=: a browser cannot set an upgrade's headers.
 func (b *Browser) DialSignalPath(path string, hdr http.Header) (*Socket, *http.Response, error) {
 	if u := b.PageUser(); u != "" && !strings.Contains(path, "user=") {
 		sep := "?"
@@ -484,9 +429,6 @@ func (b *Browser) DialSignalPath(path string, hdr http.Header) (*Socket, *http.R
 	return b.H.dial(path, hdr, wire.ChanSignaling, true)
 }
 
-// Connections returns POST /v1/connections for a resource, from a page
-// built for the session's user (GET /v1/me; signed out, a user ID the
-// session check refuses before the body is read).
 func (b *Browser) Connections(machineID, resource, transport string) *Response {
 	b.H.T.Helper()
 	user := "u_signed_out"
@@ -496,8 +438,6 @@ func (b *Browser) Connections(machineID, resource, transport string) *Response {
 	return b.ConnectionsFor(user, machineID, resource, transport)
 }
 
-// ConnectionsFor is Connections from a page built for userID, whoever
-// the session's user is.
 func (b *Browser) ConnectionsFor(userID, machineID, resource, transport string) *Response {
 	b.H.T.Helper()
 	fp := token.Random(32)
@@ -505,8 +445,6 @@ func (b *Browser) ConnectionsFor(userID, machineID, resource, transport string) 
 		"resource": resource, "fp_b": protocol.EncodeBase64URL(fp), "transport": transport})
 }
 
-// GuestConnection is POST /v1/connections under a share, from a page
-// built for the session's user.
 func (b *Browser) GuestConnection(shareID, machineID, resource, transport string) *Response {
 	b.H.T.Helper()
 	user := "u_signed_out"
@@ -518,5 +456,4 @@ func (b *Browser) GuestConnection(shareID, machineID, resource, transport string
 		"resource": resource, "fp_b": protocol.EncodeBase64URL(fp), "transport": transport, "share_id": shareID})
 }
 
-// Env is a fresh envelope, for tests that build messages.
 func Env() wire.Envelope { return env() }

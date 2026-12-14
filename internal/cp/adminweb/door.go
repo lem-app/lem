@@ -13,13 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Package adminweb is the operator's read-only admin dashboard: a front
-// door (LoopbackDoor), the pages' JSON API
-// and the UI's files (Handler), and the Unix-socket listener they are
-// served on (Serve). The handler reads through Source, a read-only store
-// handle, and records each view through ViewRecorder, which can record
-// nothing but an admin.viewed event; it holds nothing that can change
-// state.
+// The handler holds nothing that can change state: it reads through Source and records only admin.viewed.
 package adminweb
 
 import (
@@ -29,31 +23,21 @@ import (
 	"strings"
 )
 
-// HeaderAdmin is the header every API request carries:
-// the access token lem-control wrote beside the socket at its start
-// (WriteToken). A page of another origin cannot send it without a CORS
-// preflight, which the door refuses; a program on the operator's computer
-// that can reach the forwarded port cannot read the token, which only the
-// lem-admin group on the server can.
+// A page of another origin cannot send it without a CORS preflight, which the door refuses;
+// only the lem-admin group on the server can read the token.
 const HeaderAdmin = "Lem-Admin"
 
-// APIPrefix is where the API is served; UIPrefix the pages.
 const (
 	UIPrefix  = "/admin/"
 	APIPrefix = "/admin/api/"
 )
 
-// loopbackHost is a loopback literal, with any port: what a browser sends
-// as Host through `ssh -L` to 127.0.0.1, localhost or [::1]. A name that
-// resolves to loopback (DNS rebinding) is never one of these.
+// Literals only: a name that resolves to loopback (DNS rebinding) never matches.
 var loopbackHost = regexp.MustCompile(`^(127\.0\.0\.1|localhost|\[::1\])(:[0-9]{1,5})?$`)
 
-// csp is the pages' policy: their own scripts, styles, fonts and API only,
-// no frame of them, no form, no base, no other origin.
 const csp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; " +
 	"connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
-// SecurityHeaders sets the headers every admin response carries.
 func SecurityHeaders(h http.Header) {
 	h.Set("Content-Security-Policy", csp)
 	h.Set("X-Frame-Options", "DENY")
@@ -68,21 +52,8 @@ func SecurityHeaders(h http.Header) {
 	}
 }
 
-// LoopbackDoor is the front door for the SSH-forwarded socket. Before
-// anything is read or audited it refuses, in order:
-//
-//  1. a Host that is not a loopback literal (DNS rebinding): 421;
-//  2. Sec-Fetch-Site other than same-origin or none (absent is allowed):
-//     cross-site, and same-site (another port of localhost): 403;
-//  3. an Origin other than http://<Host>, when one is sent: 403;
-//  4. any method but GET and HEAD, OPTIONS included (no CORS, ever): 405;
-//  5. an API request without exactly one Lem-Admin header equal to
-//     token (compared in constant time; an empty token admits none): 401
-//     "token", which sends the pages back to their token prompt.
-//
-// A refused request reaches no handler: nothing is read or recorded.
-// A later door for its own origin (admin.lem.gg) replaces this one around
-// the same handler.
+// A refused request reaches no handler: nothing is read or recorded. Same-site is refused
+// too (another port of localhost); no method but GET and HEAD, so no CORS, ever.
 func LoopbackDoor(next http.Handler, token string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		SecurityHeaders(w.Header())
@@ -118,8 +89,6 @@ func fetchSiteAllowed(r *http.Request) bool {
 	return len(vs) == 1 && (vs[0] == "same-origin" || vs[0] == "none")
 }
 
-// refuse answers with the API's error body, and a sentence for a person
-// who opened the page at the wrong address.
 func refuse(w http.ResponseWriter, status int, code string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)

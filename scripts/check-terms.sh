@@ -48,7 +48,6 @@ internal/engine/resources/internal/loopback/title.go	User-Agent	the HTTP header 
 internal/engine/resources/internal/loopback/discover_test.go	User-Agent	the HTTP header of app discovery's title request, checked byte for byte
 internal/cp/auth/auth.go	CreatedAgent: +AgentSummary\(r\.UserAgent\(\)\)	the sign-in's browser (User-Agent)
 internal/cp/auth/sessions.go	Agent: +sess\.CreatedAgent	the sign-in's browser in session.list
-internal/cp/cptest/cptest.go	a user agent	a browser, as HTTP calls it
 internal/cp/server/sessions_test.go	(User-Agent|\.Agent)	the sign-in's browser in session.list
 internal/cp/store/store.go	(CreatedAgent|created_agent)	the sign-in's browser: a column of sessions (migration 5)
 internal/cp/store/store_test.go	(CreatedAgent|created_agent)	the sign-in's browser: a column of sessions

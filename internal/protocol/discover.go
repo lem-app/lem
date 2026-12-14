@@ -26,54 +26,16 @@ import (
 	"fmt"
 )
 
-// The sealed answer of app.discover. Operations travel
-// through the control plane, which relays operation.result; the list of a
-// machine's listening ports, their owners and process names is the
-// owner's and must not be readable there. So the dashboard makes a P-256
-// key pair for each request and puts the public key in the document
-// (reply_key), and the engine seals its answer to it: ECDH with a fresh
-// ephemeral key, HKDF-SHA256, AES-256-GCM. The CP relays bytes it cannot
-// read; the private key never leaves the page that asked.
-//
-//	Z      = ECDH(e, R)                       (32 bytes, the shared X)
-//	okm    = HKDF-SHA256(Z, salt = E ‖ R, info = DiscoverInfo ‖ 0x00 ‖ key, 44)
-//	sealed = E ‖ AES-256-GCM(okm[:32], nonce = okm[32:44], plaintext, aad = "")
-//
-// R is reply_key and E the ephemeral public key, both uncompressed (65
-// bytes); key is the operation's idempotency key, so an answer is bound to
-// the request it answers. Each seal uses a fresh e, so a key and nonce are
-// never used twice. Vectors: protocol/app-discover-v1-vectors.json.
-//
-// What it protects against: a passive or honest-but-curious control plane
-// (the relay, its logs and database, operators reading traffic), which
-// cannot read the list.
-//
-// What it does not protect against: an active, compromised control plane,
-// against which it gives neither confidentiality nor integrity. The CP
-// holds the operation-permit signing key, so it can mint its own
-// app.discover with its own reply_key and read the answer, with no page
-// involved; it serves the dashboard's code, so it could swap the key; and
-// the seal authenticates nothing about the sender, so knowing reply_key
-// (it is in the clear request) it can seal a forged list to the page.
-// A compromised CP has full owner authority anyway (a CP that
-// can mint terminal.create can already run ss -ltnp).
-//
-// A residual: the answer is not padded, so the CP sees its size (roughly
-// the number of entries and the lengths of their names and titles) and its
-// timing (how many own listeners answered slowly).
+// Sealed so a passive control plane cannot read the machine's ports. No defence
+// against a compromised CP, which holds the permit key anyway. Not padded: the
+// CP sees the answer's size.
 
-// DiscoverInfo is the HKDF info's prefix.
 const DiscoverInfo = "lem-app-discover-v1"
 
-// P256PublicKeyLen is an uncompressed P-256 point's length.
 const P256PublicKeyLen = 65
 
-// SealedOverhead is what a seal adds to its plaintext: E and the GCM tag.
 const SealedOverhead = P256PublicKeyLen + 16
 
-// SealDiscovery seals plaintext to replyKey (an uncompressed P-256 public
-// key) for the operation whose idempotency key is opKey. It refuses a key
-// that is not a valid point.
 func SealDiscovery(replyKey []byte, opKey string, plaintext []byte) ([]byte, error) {
 	e, err := ecdh.P256().GenerateKey(rand.Reader)
 	if err != nil {
@@ -82,8 +44,6 @@ func SealDiscovery(replyKey []byte, opKey string, plaintext []byte) ([]byte, err
 	return SealDiscoveryWith(e, replyKey, opKey, plaintext)
 }
 
-// CheckReplyKey refuses a reply_key that is not an uncompressed point on
-// P-256 (the identity and off-curve points included).
 func CheckReplyKey(replyKey []byte) error {
 	_, err := replyPublicKey(replyKey)
 	return err
@@ -100,8 +60,7 @@ func replyPublicKey(replyKey []byte) (*ecdh.PublicKey, error) {
 	return r, nil
 }
 
-// SealDiscoveryWith is SealDiscovery with the ephemeral key given: for the
-// vectors only. Never reuse e.
+// For the vectors only. Never reuse e.
 func SealDiscoveryWith(e *ecdh.PrivateKey, replyKey []byte, opKey string, plaintext []byte) ([]byte, error) {
 	r, err := replyPublicKey(replyKey)
 	if err != nil {
@@ -121,8 +80,6 @@ func SealDiscoveryWith(e *ecdh.PrivateKey, replyKey []byte, opKey string, plaint
 	return aead.Seal(out, nonce, plaintext, nil), nil
 }
 
-// OpenDiscovery opens a sealed answer with the request's private key: the
-// dashboard's side, for tests, the vectors and the harness's probe.
 func OpenDiscovery(priv *ecdh.PrivateKey, opKey string, sealed []byte) ([]byte, error) {
 	if len(sealed) < SealedOverhead {
 		return nil, errors.New("discover: sealed answer too short")

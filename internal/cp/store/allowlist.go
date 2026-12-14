@@ -24,26 +24,19 @@ import (
 	"github.com/lem-app/lem/internal/cp/audit"
 )
 
-// The sign-up allowlist and the other
-// writes of `lem-control admin`. The commands run beside the server, in
-// another process, against the same file: every write here is one
+// The admin commands write from another process: every write here is one
 // immediate transaction, so they queue behind the server's (busy_timeout).
 
-// Admission is how SignInUser decides whether an identity may sign in.
 type Admission struct {
-	// Open admits an identity that no entry matches (signup: "open"). The
-	// entries are consulted either way, so a first match binds an email
-	// entry. Admission never changes a user's status: a disabled user's
-	// sign-in is refused whatever matches.
+	// Admission never changes a user's status: a disabled user is refused
+	// whatever matches.
 	Open bool
-	// EmailTrusted is the issuer's email_verified_trusted. Only then can an
-	// email entry match, and only an email the issuer says it verified.
+	// Only then can an email entry match.
 	EmailTrusted bool
 }
 
-// NormalEmail is the form email entries are kept and compared in: ASCII
-// letters in lower case, nothing else changed. No Unicode case mapping,
-// which would turn characters such as the Kelvin sign into ASCII letters.
+// ASCII lower-casing only: Unicode case mapping would turn characters such as
+// the Kelvin sign into ASCII letters.
 func NormalEmail(s string) string {
 	b := []byte(s)
 	for i, c := range b {
@@ -54,14 +47,11 @@ func NormalEmail(s string) string {
 	return string(b)
 }
 
-// bindEmailSQL binds an email entry to the first identity it matches. The
-// condition on subject makes two concurrent first sign-ins bind it
-// once. A variable so that a planted defect can drop it in a test build.
+// The condition on subject makes two concurrent first sign-ins bind it once.
+// A variable so that a test build can plant its removal.
 var bindEmailSQL = `UPDATE allowlist SET subject = ?, bound_at = ?
 	WHERE issuer = ? AND email = ? AND subject IS NULL RETURNING id`
 
-// admit returns the id of the entry that admits id ("" for none), binding
-// an email entry at its first match (bound).
 func admit(ctx context.Context, tx *sql.Tx, id Identity, adm Admission, now time.Time) (entry string, bound bool, err error) {
 	err = tx.QueryRowContext(ctx, `SELECT id FROM allowlist WHERE issuer = ? AND subject = ?`,
 		id.Issuer, id.Subject).Scan(&entry)
@@ -71,16 +61,11 @@ func admit(ctx context.Context, tx *sql.Tx, id Identity, adm Admission, now time
 	case !errors.Is(err, sql.ErrNoRows):
 		return "", false, err
 	}
-	// An email entry matches only at a trusted issuer, and only an address
-	// the issuer verified (a sanitised address that changed is not verified;
-	// auth/sanitiseClaims). Never at another issuer: the entry names one.
+	// Only at the entry's issuer, if trusted, and only for an address it verified.
 	if !adm.EmailTrusted || !id.EmailVerified || id.Email == "" {
 		return "", false, nil
 	}
-	// Never to a disabled user: a disallowed account comes back only by its
-	// (iss, sub), in `admin allow`. Otherwise
-	// an entry left over, or one meant for someone else whose address the
-	// account takes, would undo the disallow and hand it the entry.
+	// Never to a disabled user: a leftover entry would undo the disallow.
 	var disabled bool
 	switch err := tx.QueryRowContext(ctx, `SELECT status != 'active' FROM users WHERE issuer = ? AND subject = ?`,
 		id.Issuer, id.Subject).Scan(&disabled); {
@@ -100,17 +85,13 @@ func admit(ctx context.Context, tx *sql.Tx, id Identity, adm Admission, now time
 	return entry, true, nil
 }
 
-// AllowEntry is one allowlist entry, with the user it admitted, if any.
 type AllowEntry struct {
-	ID      string
-	Issuer  string
-	Email   string // an email entry's address; "" for an (iss, sub) entry
-	Subject string // "" for an email entry not yet bound
-	// CreatedAt is when it was allowed; BoundAt when an email entry first
-	// matched.
-	CreatedAt time.Time
-	BoundAt   *time.Time
-	// UserID and UserStatus are the user of (Issuer, Subject), if one exists.
+	ID         string
+	Issuer     string
+	Email      string
+	Subject    string
+	CreatedAt  time.Time
+	BoundAt    *time.Time
 	UserID     string
 	UserStatus string
 }
@@ -132,13 +113,7 @@ func scanAllow(row rowScanner) (AllowEntry, error) {
 	return e, err
 }
 
-// AddAllowEntry adds an entry: e.Email (normalised here) or e.Subject, at
-// e.Issuer. If an entry already admits the same (issuer, email), or the
-// same (issuer, subject) (an email entry bound to it included), nothing
-// changes and that entry is returned with added false. An (issuer,
-// subject) entry also re-enables that identity's user if `disallow`
-// disabled it (enabled): the only way a disallowed account comes back.
-// An email entry never re-enables.
+// An email entry never re-enables a user.
 func (d *DB) AddAllowEntry(ctx context.Context, e AllowEntry, now time.Time) (got AllowEntry, added, enabled bool, err error) {
 	if (e.Email == "") == (e.Subject == "") || e.Issuer == "" || e.ID == "" {
 		return AllowEntry{}, false, false, errors.New("store: an entry has an issuer and either an email or a subject")
@@ -182,27 +157,13 @@ func (d *DB) AddAllowEntry(ctx context.Context, e AllowEntry, now time.Time) (go
 	return got, added, enabled, err
 }
 
-// Disallowed is what RemoveAllow changed.
 type Disallowed struct {
-	Entries []string // the entries removed
-	// UserID is the user of the identity, if one exists; Disabled reports
-	// that this call disabled it (it was active).
-	UserID   string
-	Disabled bool
-	// SameEmail, for a disallow by email that disabled no one, are the users
-	// at the issuer whose stored email is the address (also with
-	// ErrNotFound): what the operator may have meant to disallow.
+	Entries   []string
+	UserID    string
+	Disabled  bool
 	SameEmail []User
 }
 
-// RemoveAllow removes the entries for an identity and disables its user,
-// in one transaction (`admin disallow`). The identity is
-// (issuer, subject), or the identity the email entry (issuer, email) was
-// bound to; an email entry not yet bound only goes. A user with no entry
-// (signed up while sign-up was open) is disabled all the same. The
-// disabled user's sessions are no longer authenticated from now; the
-// server's sweep revokes them and tells the live side (EndStaleSessions).
-// Nothing to remove and no user is ErrNotFound.
 func (d *DB) RemoveAllow(ctx context.Context, issuer, email, subject string, now time.Time) (Disallowed, error) {
 	if (email == "") == (subject == "") || issuer == "" {
 		return Disallowed{}, errors.New("store: an identity is an issuer and either an email or a subject")
@@ -253,10 +214,7 @@ func (d *DB) RemoveAllow(ctx context.Context, issuer, email, subject string, now
 				}
 			}
 		}
-		// By email with no account bound to the entry: the accounts at this
-		// issuer that show the address were admitted another way (their
-		// (iss, sub)), or before the entry. Listed for the operator to
-		// disallow by (iss, sub); display only, never a match.
+		// Display only, never a match.
 		if email != "" && out.UserID == "" {
 			rows, err := tx.QueryContext(ctx, `SELECT `+userCols+` FROM users WHERE issuer = ? AND lower(email) = ?
 				ORDER BY created_at, id`, issuer, NormalEmail(email))
@@ -285,7 +243,6 @@ func (d *DB) RemoveAllow(ctx context.Context, issuer, email, subject string, now
 	return out, err
 }
 
-// Allowlist returns every entry, oldest first, each with its user.
 func (d *DB) Allowlist(ctx context.Context) ([]AllowEntry, error) {
 	rows, err := d.db.QueryContext(ctx, `SELECT `+allowCols+` `+allowFrom+` ORDER BY a.created_at, a.id`)
 	if err != nil {
@@ -303,8 +260,6 @@ func (d *DB) Allowlist(ctx context.Context) ([]AllowEntry, error) {
 	return out, rows.Err()
 }
 
-// UsersWithoutEntry returns the users no entry admits (signed up while
-// sign-up was open, or whose entry was removed), oldest first.
 func (d *DB) UsersWithoutEntry(ctx context.Context) ([]User, error) {
 	rows, err := d.db.QueryContext(ctx, `SELECT `+userCols+` FROM users u WHERE NOT EXISTS
 		(SELECT 1 FROM allowlist a WHERE a.issuer = u.issuer AND a.subject = u.subject)
@@ -326,15 +281,11 @@ func (d *DB) UsersWithoutEntry(ctx context.Context) ([]User, error) {
 	return out, rows.Err()
 }
 
-// trimRefusalsSQL keeps the newest keep signup.refused events. A variable
-// so that the bound's test can plant its removal.
+// A variable so that the bound's test can plant its removal.
 var trimRefusalsSQL = `DELETE FROM audit_events WHERE type = 'signup.refused' AND id <=
 	(SELECT id FROM audit_events WHERE type = 'signup.refused' ORDER BY id DESC LIMIT 1 OFFSET ?)`
 
-// RecordSignUpRefused records a refused sign-up (e's type must be
-// audit.SignUpRefused) and deletes all but the newest keep of them, in one
-// transaction: any account at a provider can cause one, so they cannot grow
-// the table without bound.
+// Any account at a provider can cause one, so they are trimmed.
 func (d *DB) RecordSignUpRefused(ctx context.Context, e audit.Event, keep int) error {
 	if e.Type != audit.SignUpRefused || keep < 1 {
 		return errors.New("store: RecordSignUpRefused records signup.refused events, keeping at least one")
@@ -348,9 +299,6 @@ func (d *DB) RecordSignUpRefused(ctx context.Context, e audit.Event, keep int) e
 	})
 }
 
-// RevokeAllSessions revokes every unrevoked session, each with its audit
-// event e, in one transaction, and returns how many (`admin revoke-sessions
-// --all`, a restore step).
 func (d *DB) RevokeAllSessions(ctx context.Context, now time.Time, e audit.Event) (int, error) {
 	n := 0
 	err := d.tx(ctx, func(tx *sql.Tx) error {
@@ -387,9 +335,6 @@ func (d *DB) RevokeAllSessions(ctx context.Context, now time.Time, e audit.Event
 	return n, err
 }
 
-// RaiseEpochs raises every machine's policy epoch by by, one audit event
-// each, in one transaction, and returns how many machines (`admin
-// raise-epochs`, a restore step).
 func (d *DB) RaiseEpochs(ctx context.Context, by int64, now time.Time) (int, error) {
 	if by < 1 {
 		return 0, errors.New("store: epochs rise by at least 1")

@@ -35,34 +35,13 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// SupportedProto is the control-channel versions this control plane speaks
-// with sharing off; SharingProto with it on (sharing is a
-// control version, not a hello capability, so with it off no engine ever
-// negotiates it and nothing of it is sent).
-//
-// App discovery's version (wire.VersionDiscovery) is
-// offered with sharing's: versions are cumulative, so a session at 3 has
-// sharing's members too, and with sharing off no engine may negotiate
-// those. With sharing off, app.discover is answered engine_outdated and
-// the dashboard shows Connect an app without the list.
-//
-// Sharing apps' version (wire.VersionAppSharing) is
-// offered with sharing's too, whether or not the deployment can share apps
-// (config.Config.AppSharing): the version is what an engine can do, the
-// deployment's gate decides the routes. Only a session at 4 is ever sent
-// an app's share.grant or a guest permit for an app.
-//
-// The ICE restart's version (wire.VersionRestart) is offered
-// with sharing's too, and only then: versions are cumulative, and
-// offering it without sharing would admit sharing's messages with it.
-// With sharing off a restart is refused and the dashboard
-// reconnects as before.
+// Versions are cumulative: discovery, app sharing and ICE restart are offered only with
+// sharing's, since offering any of them alone would admit sharing's messages too.
 var (
 	SupportedProto = []int{wire.Version}
 	SharingProto   = []int{wire.Version, wire.VersionSharing, wire.VersionDiscovery, wire.VersionAppSharing, wire.VersionRestart}
 )
 
-// supportedProto is the versions this hub offers.
 func (h *Hub) supportedProto() []int {
 	if h.sharing() {
 		return SharingProto
@@ -70,8 +49,6 @@ func (h *Hub) supportedProto() []int {
 	return SupportedProto
 }
 
-// negotiate picks the highest version both ends speak (catalogue,
-// "Versions and upgrades"); false means none (close 4003).
 func negotiate(supported, offered []int) (int, bool) {
 	best := 0
 	for _, v := range offered {
@@ -82,48 +59,32 @@ func negotiate(supported, offered []int) (int, bool) {
 	return best, best > 0
 }
 
-// engineSession is one authenticated control connection.
 type engineSession struct {
 	p          *peer
 	machineID  string
 	tenantID   string
 	keyVersion uint32
 	msgs       *ratelimit.Window
-	// seq orders the hub's sessions by handshake: it is taken as hello_ack
-	// is queued, and of two sessions of a machine the higher is the newer.
-	// Set before attach publishes the session, never changed.
+	// Taken as hello_ack is queued; set before attach publishes the session, never changed.
 	seq uint64
 
-	// proto is the version the session negotiated (set before attach,
-	// never changed): sharing's messages go only to a session at
-	// wire.VersionSharing.
+	// Set before attach, never changed.
 	proto int
-	// degraded: the engine's hello said its state was lost or is newer
-	// than it reads (set before attach, never changed). Its inventory
-	// says nothing of what was deleted.
+	// Set before attach, never changed. A degraded engine's inventory says nothing of what was deleted.
 	degraded bool
 
 	mu       sync.Mutex
-	isRouted bool // hello_ack sent: the CP may route to it (engine notes M.1)
+	isRouted bool
 	epochV   uint64
-	// reconciled: the session's first inventory snapshot was reconciled
-	// with the CP's shares. Until then no guest connection
-	// is routed to the machine.
+	// No guest connection is routed to the machine until its first snapshot is reconciled with the shares.
 	reconciled bool
 }
 
-// sharing reports whether the session negotiated sharing's version.
 func (a *engineSession) sharing() bool { return a.proto >= wire.VersionSharing }
 
-// discovery reports whether the session negotiated app discovery's
-// version: operation.result may carry sealed.
 func (a *engineSession) discovery() bool { return a.proto >= wire.VersionDiscovery }
 
-// appSharing reports whether the session negotiated sharing apps' version:
-// the only sessions sent an app's share.grant (or its
-// repin) and whose engines are asked to admit a guest permit for an app.
-// Engines at 2 and 3 accept both without the controls sharing an app
-// needs.
+// Engines at 2 and 3 accept an app's grant and guest permit without the controls sharing an app needs.
 func (a *engineSession) appSharing() bool { return a.proto >= wire.VersionAppSharing }
 
 func (a *engineSession) setReconciled() {
@@ -166,14 +127,11 @@ func (a *engineSession) setEpoch(e uint64) {
 
 var engineUpgrader = websocket.Upgrader{
 	ReadBufferSize: 4096, WriteBufferSize: 4096,
-	// Engines send no Origin; a browser always does. Refusing any Origin
-	// keeps pages out of the control channel entirely.
+	// Engines send no Origin; a browser always does, so refusing any keeps pages out of the control channel.
 	CheckOrigin: func(r *http.Request) bool { return r.Header.Get("Origin") == "" },
 }
 
-// engineControl is GET /v1/engine/control.
-// Handshakes are limited per address (/64), per wider network (/24, /48)
-// and in all, so that sockets which never authenticate cannot pile up.
+// Handshakes are limited so that sockets which never authenticate cannot pile up.
 func (h *Hub) engineControl(w http.ResponseWriter, r *http.Request) {
 	ip, netKey := httpx.ClientAddr(r, h.cfg.TrustProxyHeaders)
 	now := time.Now()
@@ -189,7 +147,7 @@ func (h *Hub) engineControl(w http.ResponseWriter, r *http.Request) {
 	ws, err := engineUpgrader.Upgrade(w, r, nil)
 	if err != nil {
 		h.handshakes.Add(-1)
-		return // the upgrader answered
+		return
 	}
 	p := newPeer(ws, wire.ChanControl, maxControlBytes, false)
 	if !h.enter(p) {
@@ -202,7 +160,7 @@ func (h *Hub) engineControl(w http.ResponseWriter, r *http.Request) {
 	a, err := h.authenticate(r.Context(), p, ip)
 	h.handshakes.Add(-1)
 	if err != nil {
-		p.drain() // authenticate closed it with the right code
+		p.drain()
 		return
 	}
 	defer h.detach(a)
@@ -216,9 +174,6 @@ type closeErr struct {
 
 func (e *closeErr) Error() string { return e.reason }
 
-// fail closes p with the code an error calls for: oversize or refused
-// messages are protocol errors (4002), anything else in the handshake is
-// an authentication failure (4001).
 func fail(p *peer, err error, authCode int) error {
 	var ce *closeErr
 	switch {
@@ -232,13 +187,8 @@ func fail(p *peer, err error, authCode int) error {
 	return err
 }
 
-// authenticate runs the machine's authentication and the hello exchange. Each wait has
-// its own absolute deadline that pings do not extend, and the whole
-// handshake has one more (AuthTotal). On success the session is attached:
-// registered, superseding any older one of the machine, and routable; or,
-// if a newer one is attached already, superseded itself (attach). Nothing
-// before hello_ack registers it, so a session that never acks cannot
-// evict the live one.
+// Each wait has its own absolute deadline that pings do not extend. Nothing before hello_ack
+// registers the session, so one that never acks cannot evict the live one.
 func (h *Hub) authenticate(ctx context.Context, p *peer, ip string) (*engineSession, error) {
 	total := time.AfterFunc(h.t.AuthTotal, func() { p.close(wire.CloseAuthFailed, "handshake took too long") })
 	defer total.Stop()
@@ -256,14 +206,12 @@ func (h *Hub) authenticate(ctx context.Context, p *peer, ip string) (*engineSess
 	if !ok {
 		return nil, fail(p, &closeErr{wire.CloseProtocol, "expected auth.response"}, 0)
 	}
-	// 1. The challenge is this socket's, single use and still valid: it
-	//    is spent by being read once, here.
+	// The challenge is single use: it is spent by being read once, here.
 	if time.Since(sent) > h.t.Challenge {
 		h.audit(ctx, audit.Event{Type: audit.MachineAuthFailed, ClientIP: ip, Reason: "stale_challenge"})
 		return nil, fail(p, &closeErr{wire.CloseAuthFailed, "authentication failed"}, 0)
 	}
-	// 2. The machine exists and the signature verifies with its current
-	//    key. No status is revealed before this point.
+	// No status is revealed before the signature verifies.
 	m, err := h.db.MachineByID(ctx, resp.MachineID)
 	var tok []byte
 	if err == nil && resp.ContinuityToken != "" {
@@ -286,12 +234,10 @@ func (h *Hub) authenticate(ctx context.Context, p *peer, ip string) (*engineSess
 		h.audit(ctx, e)
 		return nil, fail(p, &closeErr{wire.CloseAuthFailed, "authentication failed"}, 0)
 	}
-	// 3. Status.
 	if m.Status != "active" {
 		return nil, fail(p, &closeErr{wire.CloseRevoked, "machine revoked"}, 0)
 	}
-	// 4. Continuity: a mismatch is accepted and alerted, never
-	//    suspended. The next token is persisted before it is sent.
+	// A continuity mismatch is alerted, never suspended. The next token is persisted before it is sent.
 	next := token.Random(32)
 	outcome, err := h.db.RotateContinuity(ctx, m.ID, token.Hash(tok), token.Hash(next))
 	if err != nil {
@@ -309,8 +255,6 @@ func (h *Hub) authenticate(ctx context.Context, p *peer, ip string) (*engineSess
 	}
 	p.send(&wire.AuthOK{Envelope: env(), ContinuityNext: protocol.EncodeBase64URL(next), PermitAnchors: anchors})
 
-	// 5-6. Until continuity.ack, every other engine message is dropped;
-	//      a session that does not ack in time is closed.
 	deadline := time.Now().Add(h.t.AckDeadline)
 	for {
 		left := time.Until(deadline)
@@ -333,7 +277,6 @@ func (h *Hub) authenticate(ctx context.Context, p *peer, ip string) (*engineSess
 		return nil, fail(p, err, wire.CloseReauth)
 	}
 
-	// hello, then hello_ack; nothing is routed before hello_ack.
 	v, err = p.read(h.t.Hello)
 	if err != nil {
 		return nil, fail(p, err, wire.CloseProtocol)
@@ -347,32 +290,24 @@ func (h *Hub) authenticate(ctx context.Context, p *peer, ip string) (*engineSess
 		return nil, fail(p, &closeErr{wire.CloseVersion, "no common version"}, 0)
 	}
 	if p.closed() {
-		return nil, errRefused // AuthTotal ran out
+		return nil, errRefused
 	}
-	// The resource-origin configuration rides here, on the authenticated
-	// channel: the engine needs it for the Origin rule, and
-	// enrollment does not carry it.
-	// The session's place in the order is taken here, with its hello_ack,
-	// so that the newer of two sessions is the one whose handshake
-	// completed later, however long each then takes to reach attach.
+	// The resource-origin configuration rides the authenticated channel: enrollment does not carry it.
+	// seq is taken with hello_ack, so the newer session is the one whose handshake completed later.
 	a.seq = h.acks.Add(1)
 	p.send(&wire.HelloAck{Envelope: env(), Proto: proto, ServerTime: h.now().UnixMilli(), PolicyEpoch: a.epoch(),
 		OriginSuffix: h.cfg.OriginSuffix, OriginPort: h.cfg.OriginPort})
-	p.proto.Store(int32(proto)) // from here on, both ends speak proto
+	p.proto.Store(int32(proto))
 	a.proto = proto
 	a.degraded = hello.Degraded != ""
-	p.keepalive = true // authenticated: its pings keep it open from now on
+	p.keepalive = true
 	if f := h.beforeAttach.Load(); f != nil {
 		(*f)()
 	}
-	// The shares revoked while the machine was away go first, ahead of
-	// anything attach routes or extends: the session
-	// is not routable yet, so nothing else can be queued on it before them.
+	// Revocations go first: the session is not routable yet, so nothing else can be queued ahead of them.
 	h.sendPendingGrantRevocations(ctx, a)
-	// The engine's version, display text only (the dashboard shows it).
-	// Written after attach, so a slow write does not hold the session
-	// unroutable after its hello_ack, and only by a session attach
-	// registered: a superseded, older engine must not overwrite it.
+	// Written after attach, so a slow write does not hold the session unroutable, and only by a
+	// registered session: a superseded, older engine must not overwrite it.
 	if h.attach(ctx, a) {
 		if err := h.db.RecordHello(ctx, m.ID, hello.EngineVersion, h.now()); err != nil {
 			slog.Warn("cp: presence", "err", err)
@@ -381,21 +316,14 @@ func (h *Hub) authenticate(ctx context.Context, p *peer, ip string) (*engineSess
 	return a, nil
 }
 
-// attach makes a the machine's routable session, right after its
-// hello_ack: the revocations queued while the machine had none are sent
-// first, then its connections' leases are extended at once, since
-// the gap may have used most of a lease. Of two sessions of the
-// machine, the newer is the one whose hello_ack came later (seq), not
-// the one that reaches attach later: if a newer session is already
-// attached, a is the superseded one and never becomes routable. The
-// superseded session is pinged and closed with 4009 (supersede). It
-// reports whether a was registered.
+// The newer session is the one whose hello_ack came later (seq), not the one reaching attach later.
+// Leases are extended at once: the gap may have used most of a lease.
 func (h *Hub) attach(ctx context.Context, a *engineSession) bool {
 	h.mu.Lock()
 	old := h.engines[a.machineID]
 	if old != nil && old.seq > a.seq {
 		h.mu.Unlock()
-		h.supersede(ctx, a) // it takes none of the queued revocations
+		h.supersede(ctx, a)
 		return false
 	}
 	h.engines[a.machineID] = a
@@ -412,11 +340,8 @@ func (h *Hub) attach(ctx context.Context, a *engineSession) bool {
 	return true
 }
 
-// supersede pings the older of a machine's two sessions and closes it with
-// 4009. An answer within the window means two live engines share the key
-// (machine.duplicate_session); a dead half-open socket answers nothing and
-// raises nothing. It is called from a handler, which holds a
-// serving count itself.
+// An answer within the window means two live engines share the key; a half-open socket answers
+// nothing. The caller, a handler, holds a serving count itself.
 func (h *Hub) supersede(ctx context.Context, older *engineSession) {
 	if older == nil || older.p.closed() {
 		return
@@ -432,11 +357,8 @@ func (h *Hub) supersede(ctx context.Context, older *engineSession) {
 	}()
 }
 
-// detach forgets a closed session. The machine's connections stay: the
-// host keeps them across control sessions, and the next session extends
-// them. Only those still in their handshake end, since the handshake
-// needs the signaling path that just closed: their browsers get
-// connection.error and their permits are revoked when the machine is back.
+// Connections stay: the host keeps them across control sessions. Only those still in their
+// handshake end, since it needs the signaling path that just closed.
 func (h *Hub) detach(a *engineSession) {
 	a.p.close(wire.CloseReauth, "session ended")
 	a.p.drain()
@@ -488,9 +410,7 @@ func (h *Hub) serveEngine(ctx context.Context, a *engineSession) {
 	}
 }
 
-// ownConn returns the connection cid if it was assigned to a's machine
-// and opened, and its holder (conn.holder), read under the lock a restart
-// re-homes it under: nil for an orphan, to which nothing is relayed.
+// Read under the lock a restart re-homes the connection under; an orphan's holder is nil.
 func (h *Hub) ownConn(a *engineSession, cid string) (*conn, *browserSession) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -501,7 +421,6 @@ func (h *Hub) ownConn(a *engineSession, cid string) (*conn, *browserSession) {
 	return c, c.holder()
 }
 
-// engineMessage handles one message; false closes the session (4002).
 func (h *Hub) engineMessage(ctx context.Context, a *engineSession, v any) bool {
 	switch m := v.(type) {
 	case *wire.Heartbeat, *wire.ContinuityAck:
@@ -536,8 +455,7 @@ func (h *Hub) engineMessage(ctx context.Context, a *engineSession, v any) bool {
 			h.mu.Lock()
 			restarted := c.established && c.restarting
 			c.established = true
-			// A restart's round trip is done: replaces no longer
-			// ends it.
+			// A restart's round trip is done: replaces no longer ends the connection.
 			c.restarting, c.replaceUntil = false, time.Time{}
 			h.mu.Unlock()
 			if restarted {
@@ -557,7 +475,7 @@ func (h *Hub) engineMessage(ctx context.Context, a *engineSession, v any) bool {
 	case *wire.ConnectionDisconnected:
 		h.disconnected(a, m.CID)
 	default:
-		return false // a CP→engine type, or auth/hello again
+		return false
 	}
 	return true
 }

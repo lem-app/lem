@@ -13,27 +13,8 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Command vectorgen writes the golden vectors:
-//
-//	protocol/identity-v1-vectors.json  encodings, M_* layouts, strict
-//	                                   Ed25519, SDP grammar, fingerprints,
-//	                                   the browser's offer check
-//	protocol/permit-v1-vectors.json    permits, accept and reject
-//	protocol/app-discover-v1-vectors.json
-//	                                   app.discover sealed answers
-//
-// It uses fixed test keys only, so its output is byte-for-byte
-// reproducible; main_test.go fails if the committed files differ from it.
-//
-// Expected values are built here independently of internal/protocol: the
-// message bytes by hand concatenation, permits from raw JSON text, and every
-// reject case labelled by intent. internal/protocol is imported only to
-// sign the operation and connection permits that its signer must
-// reproduce exactly (cases marked signed_by_go).
-//
-// Regenerate deliberately, inside Docker, never to make a red test green:
-//
-//	go run ./internal/protocol/vectorgen -out protocol
+// Expected values are built independently of internal/protocol, which only signs the cases
+// marked signed_by_go. Regenerate deliberately, never to make a red test green.
 package main
 
 import (
@@ -78,7 +59,6 @@ func main() {
 	}
 }
 
-// generate returns file name -> contents.
 func generate() (map[string][]byte, error) {
 	id, err := identityVectors()
 	if err != nil {
@@ -105,9 +85,6 @@ func generate() (map[string][]byte, error) {
 	}
 	return files, nil
 }
-
-// ---------------------------------------------------------------------------
-// Fixed keys and values.
 
 type testKey struct {
 	Seed string `json:"seed_hex"`
@@ -173,9 +150,6 @@ func b64(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
 
 func hx(b []byte) string { return hex.EncodeToString(b) }
 
-// ---------------------------------------------------------------------------
-// Signed-layout primitives, written out independently of internal/protocol.
-
 func dTag(s string) []byte { return append([]byte(s), 0) }
 
 func str16(s string) []byte {
@@ -197,9 +171,6 @@ func sdpFP(f [32]byte, upper bool) string {
 	}
 	return strings.Join(parts, ":")
 }
-
-// ---------------------------------------------------------------------------
-// identity-v1-vectors.json
 
 type identityFile struct {
 	Comment       string            `json:"$comment"`
@@ -228,7 +199,6 @@ type caseDomain struct {
 	Hex string `json:"hex"`
 }
 
-// caseIO is a one-input case: ok with the output hex, or rejected.
 type caseIO struct {
 	ID    string `json:"id"`
 	Input string `json:"input"`
@@ -440,7 +410,6 @@ type caseRequestHash struct {
 	Note    string   `json:"note,omitempty"`
 }
 
-// requestHashVectors: rqh = SHA-256(D("lem-op-request-v1") ‖ raw bytes).
 // No canonical form: whitespace, member order and escapes all change it.
 func requestHashVectors(f *identityFile) {
 	rh := func(id, doc, note string) caseRequestHash {
@@ -553,10 +522,7 @@ func messageVectors(f *identityFile) error {
 	return nil
 }
 
-// ---------------------------------------------------------------------------
-// Strict Ed25519.
-
-var groupOrder = mustHex("edd3f55c1a631258d69cf7a2def9de1400000000000000000000000000000010") // L, little-endian
+var groupOrder = mustHex("edd3f55c1a631258d69cf7a2def9de1400000000000000000000000000000010")
 
 func addLE(a, b []byte) []byte {
 	out := make([]byte, 32)
@@ -569,8 +535,6 @@ func addLE(a, b []byte) []byte {
 	return out
 }
 
-// torsion returns the eight points of small order, found as [L]P for
-// points P until one of order exactly 8 appears.
 func torsion() ([]*edwards25519.Point, error) {
 	minusOne := edwards25519.NewScalar().Subtract(edwards25519.NewScalar(), scalarOne())
 	id := edwards25519.NewIdentityPoint()
@@ -581,12 +545,12 @@ func torsion() ([]*edwards25519.Point, error) {
 		if err != nil {
 			continue
 		}
-		q := new(edwards25519.Point).ScalarMult(minusOne, p) // [L-1]P
-		q.Add(q, p)                                          // [L]P: the torsion component, times 5
+		q := new(edwards25519.Point).ScalarMult(minusOne, p)
+		q.Add(q, p)
 		q4 := new(edwards25519.Point).Add(q, q)
 		q4.Add(q4, q4)
 		if q4.Equal(id) == 1 {
-			continue // order < 8
+			continue
 		}
 		pts := []*edwards25519.Point{edwards25519.NewIdentityPoint()}
 		for i := 1; i < 8; i++ {
@@ -638,8 +602,7 @@ func ed25519Vectors(f *identityFile) error {
 		keys = append(keys, caseKey{ID: fmt.Sprintf("key-small-order-%d-sign-flipped", i), Pub: hx(e), OK: false,
 			Note: "small order, other sign bit (invalid encoding when x = 0)"})
 	}
-	// Non-canonical encodings: y + p for y < 19. For y = 1 this is the
-	// identity again; also find a y < 19 on the curve of large order.
+	// Non-canonical encodings: y + p for y < 19. For y = 1 this is the identity again.
 	p := mustHex("edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f")
 	for y := 0; y < 19; y++ {
 		yb := make([]byte, 32)
@@ -653,7 +616,6 @@ func ed25519Vectors(f *identityFile) error {
 		keys = append(keys, caseKey{ID: fmt.Sprintf("key-non-canonical-y-%d-plus-p", y), Pub: hx(nc), OK: false,
 			Note: fmt.Sprintf("non-canonical encoding (y = %d + p), small order: %v", y, small)})
 	}
-	// A y that is not on the curve.
 	var offCurve []byte
 	for y := 2; y < 1000; y++ {
 		yb := make([]byte, 32)
@@ -663,8 +625,7 @@ func ed25519Vectors(f *identityFile) error {
 			break
 		}
 	}
-	// A mixed-order point: the device key plus an order-8 torsion point. It
-	// is a strict point (not of small order), but not of prime order.
+	// The device key plus an order-8 torsion point: a strict point, but not of prime order.
 	devPt, err := new(edwards25519.Point).SetBytes(deviceKey.pub())
 	if err != nil {
 		return err
@@ -676,7 +637,6 @@ func ed25519Vectors(f *identityFile) error {
 			Note: "a strict point; admitting it as a key is refused (enrollment_key) because its order is not L"})
 	f.Ed25519.PublicKey = keys
 
-	// Admission of a key (enrollment, anchors): strict point and prime order.
 	f.EnrollmentKey = []caseKey{
 		{ID: "enroll-device", Pub: deviceKey.Pub, OK: true},
 		{ID: "enroll-anchor", Pub: anchorKey.Pub, OK: true},
@@ -687,8 +647,7 @@ func ed25519Vectors(f *identityFile) error {
 		{ID: "enroll-short", Pub: deviceKey.Pub[:62], OK: false, Note: "31 bytes"},
 	}
 
-	// Verification cases.
-	msg := mustHex(f.Messages[5].Hex) // m-host
+	msg := mustHex(f.Messages[5].Hex)
 	if f.Messages[5].ID != "m-host" {
 		return fmt.Errorf("message order changed")
 	}
@@ -697,13 +656,11 @@ func ed25519Vectors(f *identityFile) error {
 	flipped[len(flipped)-1] ^= 1
 	sPlusL := cat(sig[:32], addLE(sig[32:], groupOrder))
 
-	// Identity key with R = B, S = 1: [1]B = R + [k]·identity for every
-	// message, so crypto/ed25519.Verify accepts it.
+	// R = B, S = 1: [1]B = R + [k]·identity for every message, so crypto/ed25519.Verify accepts it.
 	identity := edwards25519.NewIdentityPoint().Bytes()
 	forgery := cat(edwards25519.NewGeneratorPoint().Bytes(), scalarOne().Bytes())
 
-	// R = identity, S = k·a: valid under the cofactorless equation for the
-	// real device key, rejected because R has small order.
+	// Valid under the cofactorless equation for the real device key, rejected because R has small order.
 	h := sha512.Sum512(deviceKey.priv.Seed())
 	a, err := edwards25519.NewScalar().SetBytesWithClamping(h[:32])
 	if err != nil {
@@ -741,9 +698,6 @@ func ed25519Vectors(f *identityFile) error {
 	}
 	return nil
 }
-
-// ---------------------------------------------------------------------------
-// SDP fingerprint grammar.
 
 func sdpVectors(f *identityFile) {
 	up := sdpFP(fpB, true)
@@ -823,9 +777,6 @@ func sdpVectors(f *identityFile) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// The browser's offer check.
-
 func offerVectors(f *identityFile, permit string) {
 	ph := sha256.Sum256([]byte(permit))
 	mhost := func(c string, kv uint32, ph [32]byte, fp [32]byte) []byte {
@@ -880,8 +831,7 @@ func offerVectors(f *identityFile, permit string) {
 		mk("offer-permit-not-compact", false, "", func(c *caseOffer) { c.Permit = "not a permit" }),
 		mk("offer-bad-origin", false, "trailing slash", func(c *caseOffer) { c.CPOrigin = cpOrigin + "/" }),
 	}
-	// A lookalike line carrying an attacker's fingerprint
-	// rides along with a genuine HP. Every one must reject.
+	// A lookalike line carrying an attacker's fingerprint rides along with a genuine HP. Every one must reject.
 	evil := sdpFP(fpOther, true)
 	for _, l := range []struct{ id, line string }{
 		{"leading-space", " a=fingerprint:sha-256 " + evil},
@@ -896,15 +846,10 @@ func offerVectors(f *identityFile, permit string) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// permit-v1-vectors.json
-
-// obj is an ordered JSON object of raw member values; it can hold
-// duplicates and wrong types on purpose.
+// It can hold duplicates and wrong types on purpose.
 type obj []kv
 
-// kv is one member. A k that starts with a double quote is already JSON
-// text, which is how escaped member names are written.
+// A k that starts with a double quote is already JSON text: how escaped member names are written.
 type kv struct{ k, v string }
 
 func q(s string) string {
@@ -952,7 +897,6 @@ func (o obj) del(k string) obj {
 
 func (o obj) add(k, v string) obj { return append(append(obj(nil), o...), kv{k: k, v: v}) }
 
-// addRawKey appends a member whose name is given as JSON text.
 func (o obj) addRawKey(k, v string) obj {
 	if !strings.HasPrefix(k, `"`) {
 		panic("addRawKey needs a JSON string")
@@ -964,8 +908,7 @@ func n(i int64) string { return fmt.Sprint(i) }
 
 const iat = cpNow - 10
 
-// connClaims is the valid connection permit, in the member order
-// encoding/json gives protocol.ConnectionClaims, so the Go signer must
+// In the member order encoding/json gives protocol.ConnectionClaims, so the Go signer must
 // reproduce the token exactly.
 func connClaims() obj {
 	return obj{
@@ -1147,7 +1090,6 @@ func connectionCases() []casePermit {
 	var cs []casePermit
 	cs = append(cs, base)
 
-	// --- accepted variants
 	auto := okCase(signed("conn-ok-auto", hdr, claims.set("trn", q("auto"))), connGrant(termID, "terminal", "terminal.attach", "auto"))
 	cs = append(cs, auto)
 	autoRelay := okCase(signed("conn-ok-auto-request-relay", hdr, claims.set("trn", q("auto"))),
@@ -1172,7 +1114,6 @@ func connectionCases() []casePermit {
 	cs = append(cs, okCase(signed("conn-ok-escaped-string", hdr, claims.set("sub", `"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB"`)),
 		connGrant(termID, "terminal", "terminal.attach", "relay")))
 
-	// --- size and structure
 	cs = append(cs,
 		raw("conn-empty", "", "size", ""),
 		rej(signed("conn-oversize", hdr, claims.add("pad", q(strings.Repeat("x", 13000)))), "size", "token > 16 KiB"),
@@ -1188,7 +1129,6 @@ func connectionCases() []casePermit {
 		panic("std-alphabet case needs a + or / in the signature")
 	}
 
-	// --- header
 	hs := func(id string, h obj, note string) casePermit { return rej(signed(id, h, claims), "header", note) }
 	cs = append(cs,
 		raw("conn-alg-none", b64([]byte(`{"alg":"none","typ":"lem-conn+jwt","kid":"`+anchorKid+`"}`))+"."+parts[1]+".", "malformed",
@@ -1219,7 +1159,6 @@ func connectionCases() []casePermit {
 		hs("conn-dup-escaped", hdr.addRawKey(`"\u0061lg"`, q("EdDSA")), "alg twice, once as \\u0061lg"),
 		rej(signed("conn-header-empty-object", obj{}, claims), "header", "header is {}"),
 	)
-	// header that is not an object at all
 	{
 		h := `["EdDSA"]`
 		c := permitCase("conn-header-not-object", signRaw(key, h, claims.String()), h, claims.String())
@@ -1242,7 +1181,6 @@ func connectionCases() []casePermit {
 		cs = append(cs, c)
 	}
 
-	// --- signature
 	{
 		flip := bytes.Clone(sig)
 		flip[5] ^= 1
@@ -1259,7 +1197,6 @@ func connectionCases() []casePermit {
 		cs = append(cs, raw("conn-header-reencoded", hsig+"."+parts[1]+"."+parts[2], "signature", "same header members, different bytes"))
 	}
 
-	// --- claims: presence, type, duplicates, unknown members
 	for _, m := range claims {
 		cs = append(cs, claimsRej("conn-missing-"+m.k, claims.del(m.k), "required claim absent"))
 	}
@@ -1318,7 +1255,6 @@ func connectionCases() []casePermit {
 		cs = append(cs, c)
 	}
 
-	// --- bindings
 	bind := func(id string, p obj, note string) casePermit { return rej(signed(id, hdr, p), "binding", note) }
 	cs = append(cs,
 		bind("conn-iss-other", claims.set("iss", q("https://other.lem.example")), ""),
@@ -1333,7 +1269,6 @@ func connectionCases() []casePermit {
 	badTrn.Transport, badTrn.Reason = "direct", "binding"
 	cs = append(cs, badTrn)
 
-	// --- time
 	tm := func(id string, p obj, note string) casePermit { return rej(signed(id, hdr, p), "time", note) }
 	cs = append(cs,
 		tm("conn-lifetime-121", claims.set("exp", n(iat+121)), "exp - iat > 120"),
@@ -1346,13 +1281,11 @@ func connectionCases() []casePermit {
 		tm("conn-nbf-equals-exp", claims.set("nbf", n(iat+60)), ""),
 	)
 
-	// --- epoch, revoked
 	cs = append(cs,
 		rej(signed("conn-pev-below-max", hdr, claims.set("pev", n(epochMax-1))), "epoch", ""),
 		rej(signed("conn-jti-revoked", hdr, claims.set("jti", q(revokedJTI))), "revoked", ""),
 	)
 
-	// --- single-resource grammar
 	sc := func(id string, p obj, note string) casePermit { return rej(signed(id, hdr, p), "scope", note) }
 	cs = append(cs,
 		sc("conn-act-mismatch-app-open-terminal", claims.set("act", q("app.open")), "app.open on a trm_ ID"),
@@ -1372,7 +1305,6 @@ func connectionCases() []casePermit {
 	cs = append(cs, rej(signed("conn-res-nonexistent", hdr, claims.set("res", q(missingTrm))), "resource", "well-formed, not on this machine"))
 	cs = append(cs, rej(signed("conn-res-wrong-kind", hdr, claims.set("res", q("app_"+termID[4:])).set("act", q("app.open"))), "resource", "no app has this ULID (a terminal does)"))
 
-	// --- principal
 	cs = append(cs, rej(signed("conn-sub-not-owner", hdr, claims.set("sub", q(otherUser))), "principal", "same tenant, another user"))
 	return cs
 }
@@ -1545,9 +1477,6 @@ func replayCases() []caseReplay {
 	}
 }
 
-// operationRequestCases: ForOperationRequest, where the engine hashes the
-// received request bytes, verifies the permit against that hash, and only
-// then parses the document strictly.
 func operationRequestCases() []casePermit {
 	hdr := header("lem-op+jwt", anchorKid)
 	doc := `{"key":"opkey-terminal.create","kind":"terminal.create","target":{"kind":"machine","id":"` + machineID + `"},"args":{"label":"build","cols":80,"rows":24}}`

@@ -31,42 +31,25 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// Sharing between Lem users, the control plane's live half:
-// the share.grant the owner's confirmation sends (or, for an invitation
-// addressed to an email, its acceptance), the revocations that
-// take access back (policy.revoke grants), reconciliation with the
-// engine's own list on every inventory snapshot, the leases of guest
-// connections, and the sweep that ends what expired or lost its owner,
-// grantee or machine. The engine's list is the authority: the control
-// plane can take access away on its own, never give it.
+// The engine's list is the authority: the control plane can take access
+// away on its own, never give it.
 
 const (
-	// InvitationFailures failed invitation attempts per user in
-	// InvitationFailureWindow, and the next is refused even with the right
-	// link.
+	// Past it the next attempt is refused even with the right link.
 	InvitationFailures      = 10
 	InvitationFailureWindow = 10 * time.Minute
-	// GuestTypeReauth: a grantee connects to a "Can type" terminal only
-	// with a session that signed in or stepped up this recently.
-	GuestTypeReauth = 12 * time.Hour
-	// reconcileGrace: a share confirmed this recently is not marked lost
-	// when a snapshot lacks it, since the snapshot may predate its grant.
+	GuestTypeReauth         = 12 * time.Hour
+	// A snapshot may predate the grant of a share confirmed this recently.
 	reconcileGrace = 10 * time.Second
-	// activateTimeout bounds a confirm's activation and its re-read once
-	// the engine granted, which run on whether or not the request is still
-	// there (context.WithoutCancel).
+	// The activation runs on whether or not the request is still there.
 	activateTimeout = 10 * time.Second
-	// GuestConnectionsPerPerson is how many guest connections one grantee
-	// may hold to one terminal, as the engine admits two attachments per
-	// person: so that one grantee cannot use up the terminal's limit.
+	// The engine admits two attachments per person, so one grantee cannot use
+	// up the terminal's limit.
 	GuestConnectionsPerPerson = 2
 )
 
-// beginConfirm marks a confirm of the share in flight, false if one is
-// already: two confirms at once would both send share.grant, and the
-// second's activation, refused, would revoke what the first granted.
-// endConfirm ends it. A confirm that timed out has ended (the owner's
-// retry may begin), though its hold on the grant stays.
+// Two confirms at once would both send share.grant, and the second's refused
+// activation would revoke what the first granted.
 func (h *Hub) beginConfirm(id string) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -83,15 +66,11 @@ func (h *Hub) endConfirm(id string) {
 	delete(h.granting, id)
 }
 
-// confirmHold is one share's hold: until when, and the machine whose
-// engine may hold its grant.
 type confirmHold struct {
 	until     time.Time
 	machineID string
 }
 
-// hold protects a share's grant on machineID from reconciliation until
-// until.
 func (h *Hub) hold(id, machineID string, until time.Time) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -104,7 +83,6 @@ func (h *Hub) release(id string) {
 	delete(h.confirming, id)
 }
 
-// held is the set of shares held now.
 func (h *Hub) held() map[string]bool {
 	now := time.Now()
 	h.mu.Lock()
@@ -118,8 +96,6 @@ func (h *Hub) held() map[string]bool {
 	return out
 }
 
-// endedHolds forgets the holds past their time and returns them by share
-// ID, but for a share a confirm is in flight for again (it holds anew).
 func (h *Hub) endedHolds() map[string]confirmHold {
 	now := time.Now()
 	h.mu.Lock()
@@ -138,13 +114,7 @@ func (h *Hub) endedHolds() map[string]confirmHold {
 	return out
 }
 
-// revokeUnactivated revokes, at once, the engine grant of each share
-// whose hold ended and that is not active: a confirm whose result never
-// came, or whose activation failed, and that no retry settled. Without
-// it the grant would stay until the engine's next snapshot. A share
-// active by then keeps its grant; one the database cannot be read for
-// now is left to reconciliation; an engine offline gets the revocation
-// from reconciliation when it is back.
+// Without it the grant would stay until the engine's next snapshot.
 func (h *Hub) revokeUnactivated(ctx context.Context) {
 	for id, c := range h.endedHolds() {
 		s, err := h.db.ShareByID(ctx, id)
@@ -161,8 +131,6 @@ func (h *Hub) revokeUnactivated(ctx context.Context) {
 	}
 }
 
-// sendGrantRevoke sends policy.revoke{grants} on a, at most
-// store.MaxIDsPerCall at a time; false if a is closing.
 func (h *Hub) sendGrantRevoke(a *engineSession, ids []string) bool {
 	for len(ids) > 0 {
 		n := min(len(ids), store.MaxIDsPerCall)
@@ -174,10 +142,8 @@ func (h *Hub) sendGrantRevoke(a *engineSession, ids []string) bool {
 	return true
 }
 
-// revokeGrants tells the machine's engine to delete grants, if it is
-// online at sharing's version. Otherwise nothing is lost: the shares are
-// revoke_pending in the database, sent on the next attach and again on
-// every snapshot that still lists them (reconcile).
+// Offline is fine: revoke_pending grants are resent on attach and on every
+// snapshot that still lists them.
 func (h *Hub) revokeGrants(machineID string, ids []string) {
 	if len(ids) == 0 {
 		return
@@ -187,14 +153,9 @@ func (h *Hub) revokeGrants(machineID string, ids []string) {
 	}
 }
 
-// sendPendingGrantRevocations sends a's machine's revoke_pending grants on
-// a before it is routable (authenticate, ahead of attach). On a session
-// below sharing apps' version it revokes too every active app share's
-// grant of the machine: such an engine must hold none, and
-// they go before anything is routed or extended, not at the first
-// snapshot's reconciliation, which ends those shares; and by the control
-// plane's IDs, so that a grant the engine holds without listing it is
-// tombstoned too.
+// Runs before the session is routable. An engine below sharing apps' version
+// must hold no app grant; revoking by the control plane's IDs tombstones a
+// grant the engine holds without listing it.
 func (h *Hub) sendPendingGrantRevocations(ctx context.Context, a *engineSession) {
 	if !h.sharing() || !a.sharing() {
 		return
@@ -227,10 +188,6 @@ func shareIDs(ss []store.Share) []string {
 	return out
 }
 
-// sharesEnded acts on shares that just stopped admitting anyone: the
-// grants still pending revocation are revoked on their engines, and every
-// guest connection under them is closed (its permit revoked, its browser
-// told).
 func (h *Hub) sharesEnded(ctx context.Context, ss []store.Share) {
 	if len(ss) == 0 {
 		return
@@ -260,7 +217,6 @@ func (h *Hub) sharesEnded(ctx context.Context, ss []store.Share) {
 	}
 	h.mu.Unlock()
 	h.revokeConns(ctx, cs, "revoked")
-	// Their tab sessions end, share_ended.
 	ids := make([]string, 0, len(ended))
 	for id := range ended {
 		ids = append(ids, id)
@@ -268,12 +224,6 @@ func (h *Hub) sharesEnded(ctx context.Context, ss []store.Share) {
 	h.endTabs(h.db.EndTabsOfShares(ctx, ids, h.now()))
 }
 
-// guestStillAllowed is a guest connection's half of stillAllowed: the
-// share active and unexpired for this grantee, owner and machine, the
-// owner active, sharing on, a (the engine session the caller acts on, when
-// there is one) at sharing's version, for "Can type" the grantee's session authenticated within
-// GuestTypeReauth, as at mint, and for an app the deployment's app
-// sharing and a at sharing apps' version.
 func (h *Hub) guestStillAllowed(ctx context.Context, c *conn, sess store.Session, now time.Time, a *engineSession) bool {
 	if !h.sharing() {
 		return false
@@ -294,8 +244,6 @@ func (h *Hub) guestStillAllowed(ctx context.Context, c *conn, sess store.Session
 		return false
 	}
 	if s.ResourceKind == store.KindApp {
-		// An app guest, as at mint: the deployment shares apps, and the
-		// engine (when connected) is at sharing apps' version.
 		if !h.appSharing() {
 			return false
 		}
@@ -306,17 +254,8 @@ func (h *Hub) guestStillAllowed(ctx context.Context, c *conn, sess store.Session
 	return true
 }
 
-// reconcile compares a version-2 engine's grants with the control plane's
-// shares on every snapshot: every grant the engine holds
-// that is not active here is revoked (a revocation made while the machine
-// was away, a restored database, a grant the control plane never
-// recorded); a share active here that the engine does not hold ended on
-// the machine (lost_on_machine: a replaced machine, lost state, a
-// restored database), unless it was granted within reconcileGrace or is
-// being confirmed now; and a share pending revocation that the engine no
-// longer lists is done. Only then are guest connections routed to the
-// machine. fresh is false for a snapshot older than the stored view,
-// which marks nothing lost.
+// fresh is false for a snapshot older than the stored view, which marks
+// nothing lost.
 func (h *Hub) reconcile(ctx context.Context, a *engineSession, snap *wire.InventorySnapshot, fresh bool) {
 	if !h.sharing() || !a.sharing() {
 		return
@@ -341,11 +280,8 @@ func (h *Hub) reconcile(ctx context.Context, a *engineSession, snap *wire.Invent
 	for _, s := range active {
 		byID[s.ID] = s
 	}
-	// An engine below sharing apps' version holds no app grant the control
-	// plane gave (it sends none there), and could admit none of its guests
-	// with the controls an app needs: every app
-	// grant it reports is revoked, whatever the control plane holds, and
-	// every active app share of the machine ends lost_on_machine.
+	// An engine below sharing apps' version cannot admit app guests safely: every
+	// app grant it reports is revoked.
 	apps := a.appSharing()
 	onEngine := map[string]bool{}
 	var revoke []string
@@ -360,9 +296,7 @@ func (h *Hub) reconcile(ctx context.Context, a *engineSession, snap *wire.Invent
 		if match {
 			onEngine[g.ID] = true
 			if fresh && s.ResourceKind == store.KindApp {
-				// The engine's word on the program pin:
-				// shown on the share, never acted on here (the engine
-				// refuses the guests itself).
+				// Shown on the share, never acted on here: the engine refuses the guests itself.
 				held := ""
 				l := h.heldLock(s.ID)
 				l.Lock()
@@ -373,8 +307,8 @@ func (h *Hub) reconcile(ctx context.Context, a *engineSession, snap *wire.Invent
 					h.heldMu.Unlock()
 				}
 				if held != s.Held || held != "" {
-					// Written whenever held is reported: a repin's clear
-					// may have landed since s was read (repinShare).
+					// Written whenever held is reported: a repin's clear may have landed since s
+					// was read.
 					if _, err := h.db.SetShareHeld(ctx, a.machineID, s.ID, held); err != nil {
 						slog.Error("cp: reconcile", "machine", a.machineID, "err", err)
 					}
@@ -394,11 +328,7 @@ func (h *Hub) reconcile(ctx context.Context, a *engineSession, snap *wire.Invent
 	for _, it := range snap.Resources {
 		listedResources[it.Ref.ID] = true
 	}
-	// lost end lost_on_machine; resourceGone, resource_gone: an app the
-	// engine lists no more (deleted: its grant went with it).
-	// A terminal's share ends lost_on_machine as before, and so does
-	// any share of a degraded engine's (state lost, or newer than it
-	// reads): its empty inventory says nothing of what was deleted.
+	// A degraded engine's empty inventory says nothing of what was deleted.
 	var lost, resourceGone []string
 	for _, s := range active {
 		if !apps && s.ResourceKind == store.KindApp {
@@ -409,8 +339,6 @@ func (h *Hub) reconcile(ctx context.Context, a *engineSession, snap *wire.Invent
 			continue
 		}
 		if s.NotAfter != nil && !now.Before(*s.NotAfter) {
-			// Past its not_after the engine drops the grant itself: the
-			// share expired, and the sweep ends it so.
 			continue
 		}
 		if s.ResourceKind == store.KindApp && !a.degraded && !listedResources[s.ResourceID] {
@@ -442,9 +370,6 @@ func (h *Hub) reconcile(ctx context.Context, a *engineSession, snap *wire.Invent
 	a.setReconciled()
 }
 
-// endOnMachine ends the machine's active shares ids for reason
-// (store.EndActiveOnMachine), at most store.MaxIDsPerCall at a time, and
-// acts on those it ended.
 func (h *Hub) endOnMachine(ctx context.Context, machineID string, ids []string, reason string, now time.Time) {
 	for len(ids) > 0 {
 		n := min(len(ids), store.MaxIDsPerCall)
@@ -457,10 +382,6 @@ func (h *Hub) endOnMachine(ctx context.Context, machineID string, ids []string, 
 	}
 }
 
-// sweepShares ends what is due: invitations and
-// shares past their expiry, the shares of owners and grantees the
-// operator disabled, those of removed machines; and forgets invitation
-// addresses past their retention.
 func (h *Hub) sweepShares(ctx context.Context) {
 	now := h.now()
 	var all []store.Share
@@ -483,47 +404,21 @@ func (h *Hub) sweepShares(ctx context.Context) {
 	h.revokeUnactivated(ctx)
 }
 
-// The confirm step's refusals (grantShare).
 var (
-	errOffline        = errors.New("live: the machine is offline")
-	errEngineOutdated = errors.New("live: the machine's engine does not speak sharing")
-	errGrantTimeout   = errors.New("live: no result for share.grant")
-	// errActivateUnsettled: the engine granted, and recording it failed
-	// for a reason that is no refusal (unavailable; a retry settles it).
+	errOffline           = errors.New("live: the machine is offline")
+	errEngineOutdated    = errors.New("live: the machine's engine does not speak sharing")
+	errGrantTimeout      = errors.New("live: no result for share.grant")
 	errActivateUnsettled = errors.New("live: the share could not be activated now")
-	// errConfirmInFlight: another confirm of the share has not finished.
-	errConfirmInFlight = errors.New("live: a confirm of the share is in flight")
+	errConfirmInFlight   = errors.New("live: a confirm of the share is in flight")
 )
 
-// grantRefused is the engine's refusal of share.grant, with its error code.
 type grantRefused struct{ code string }
 
 func (e *grantRefused) Error() string { return "live: share.grant refused: " + e.code }
 
-// grantShare is the owner's confirmation, reached
-// only through activate: from the owner's confirm, or from an email
-// invitation's acceptance under the owner's session that made it
-// (giveOnAccept). It mints
-// an owner operation permit for share.grant over a document built here
-// from the share (never from anything a page sent), sends it to the
-// machine's engine at version 2, waits for the result, and only on
-// success marks the share active, with the not_after the engine was sent,
-// provided its terms are still those of s and the owner holds fewer than
-// activeLimit active shares (store.Activate counts them in its own
-// transaction; ErrLimitReached), and, given on acceptance (on), that the
-// grantee is the one active holder of the invited address. t is the
-// owner's MachineOperate decision for the share's machine. One confirm
-// per share at a time (errConfirmInFlight). The share is held from
-// reconciliation meanwhile. A refusal by the store after the engine
-// granted revokes the grant at once, unless the share, read again, is
-// active on the same terms (then the engine's grant is the share's).
-//
-// s was read before the confirm was marked in flight, so another confirm
-// may have run to its end since: the share is read again under the mark,
-// and one no longer accepted on the same terms is conflict before
-// anything is minted or sent. Without it the later confirm sent a second
-// share.grant (renewing the grant to its own not_after, past the one
-// recorded) and answered 200.
+// The share is read again under the in-flight mark: s may predate another
+// confirm, and without the re-read a second share.grant would renew the grant
+// past the recorded not_after.
 func (h *Hub) grantShare(ctx context.Context, p auth.Principal, t authz.Target, s store.Share, grantee store.User,
 	activeLimit int64, from store.From, on store.OnAccept) (store.Share, error) {
 	if f := h.beforeConfirm.Load(); f != nil {
@@ -545,8 +440,6 @@ func (h *Hub) grantShare(ctx context.Context, p auth.Principal, t authz.Target, 
 		return store.Share{}, errOffline
 	}
 	if !a.sharing() || (s.ResourceKind == store.KindApp && !a.appSharing()) {
-		// An app is granted only to an engine at sharing apps' version:
-		// the share stays accepted.
 		return store.Share{}, errEngineOutdated
 	}
 	now := h.now()
@@ -559,8 +452,7 @@ func (h *Hub) grantShare(ctx context.Context, p auth.Principal, t authz.Target, 
 		h.release(s.ID)
 	}
 	if err != nil {
-		// On a timeout or the request's end the hold stays: the grant may
-		// have landed, and a retry renews it.
+		// On a timeout the hold stays: the grant may have landed, and a retry renews it.
 		return store.Share{}, err
 	}
 	if res.State != "succeeded" {
@@ -571,9 +463,8 @@ func (h *Hub) grantShare(ctx context.Context, p auth.Principal, t authz.Target, 
 		}
 		return store.Share{}, &grantRefused{code: code}
 	}
-	// The engine granted: what is left runs whether or not the request is
-	// still there, so that a page closed now does not leave a grant the
-	// control plane never recorded.
+	// Runs whether or not the request is still there, so a page closed now does
+	// not leave a grant the control plane never recorded.
 	rctx := ctx
 	if f := h.beforeActivate.Load(); f != nil {
 		rctx = (*f)(ctx, s.ID)
@@ -587,31 +478,22 @@ func (h *Hub) grantShare(ctx context.Context, p auth.Principal, t authz.Target, 
 	}
 	if now, rerr := h.db.ShareByID(actx, s.ID); rerr == nil && now.State == store.ShareActive && now.Terms() == s.Terms() {
 		h.release(s.ID)
-		return now, nil // activated by another confirm: the grant is the share's
+		return now, nil
 	}
 	if errors.Is(err, store.ErrConflict) || errors.Is(err, store.ErrBadShare) || errors.Is(err, store.ErrNotFound) ||
 		errors.Is(err, store.ErrLimitReached) {
-		// A real refusal: the engine holds a grant the control plane
-		// does not, and never will.
 		h.release(s.ID)
 		h.revokeGrants(s.MachineID, []string{s.ID})
 		return store.Share{}, err
 	}
-	// A context or database error: the share may yet be activated. The
-	// grant stays, held from reconciliation for ConfirmHold, so that the
-	// owner's retry (a renewal on the engine) activates it; if none comes,
-	// reconciliation revokes it once the hold ends.
+	// The share may yet be activated: the grant stays held for ConfirmHold for the
+	// owner's retry; reconciliation revokes it once the hold ends.
 	slog.Error("cp: confirm: activation failed after the engine granted", "share", s.ID, "err", err)
 	h.hold(s.ID, s.MachineID, time.Now().Add(h.t.ConfirmHold))
 	return store.Share{}, errActivateUnsettled
 }
 
-// grantDocument is the share.grant the control plane builds from s, which
-// it holds (never from anything a page sent): s's grant ID, resource and
-// role, grantee to notAfter. display, the grantee's name for the notice in
-// a terminal, goes on a terminal's grant only: nothing is drawn inside an
-// app. repin is the owner's Continue sharing of an app share,
-// with the values the engine holds already.
+// Built from the stored share, never from anything a page sent.
 func grantDocument(s store.Share, grantee store.User, notAfter time.Time, repin bool) *wire.ShareGrant {
 	doc := &wire.ShareGrant{Key: ulidNow(), Target: wire.Ref{Kind: s.ResourceKind, ID: s.ResourceID},
 		Args: wire.ShareGrantArgs{GrantID: s.ID, Grantee: wire.ShareGrantee{Kind: "user", Sub: grantee.ID},
@@ -622,24 +504,11 @@ func grantDocument(s store.Share, grantee store.User, notAfter time.Time, repin 
 	return doc
 }
 
-// encodeGrant is the share.grant doc's bytes for a session at proto, or an
-// error when that version does not define it: an app's grant, or its
-// repin, below sharing apps' version, and any grant below
-// sharing's. The last guard of the version gate, behind grantShare's and
-// repinShare's own checks of the session.
+// The last guard of the version gate, behind grantShare's and repinShare's checks.
 func encodeGrant(proto int, doc *wire.ShareGrant) ([]byte, error) {
 	return wire.EncodeOperationAt(proto, doc)
 }
 
-// sendGrant mints an owner operation permit for the share.grant doc (on
-// s's resource, under p and its MachineOperate decision t), sends it on a,
-// and waits up to Timing.ShareGrant for the engine's final result. The
-// document is encoded at a's control version (wire.EncodeOperationAt):
-// one that version does not define, an app's grant or repin below sharing
-// apps' version, is refused here and never sent. before,
-// if set, runs once the permit is minted, before anything is sent. A send
-// that fails is errOffline; no result in time is errGrantTimeout, and the
-// request's end its error, both with the permit revoked.
 func (h *Hub) sendGrant(ctx context.Context, a *engineSession, p auth.Principal, t authz.Target, s store.Share,
 	doc *wire.ShareGrant, before func()) (*wire.OperationResult, error) {
 	raw, err := encodeGrant(a.proto, doc)
@@ -679,23 +548,10 @@ func (h *Hub) sendGrant(ctx context.Context, a *engineSession, p auth.Principal,
 	}
 }
 
-// Repin's refusals besides the confirm's.
 var (
-	// errNotHeld: the share is not an active, unexpired app share that is
-	// held, so there is nothing to continue (conflict).
 	errNotHeld = errors.New("live: the share is not a held app share")
 )
 
-// repinShare is the owner's Continue sharing of a held app share
-// (share.repin.request): share.grant with repin, built from
-// the share the control plane holds (its grant ID, grantee, resource,
-// role and not_after, so it never renews or shortens it), to the
-// machine's engine at sharing apps' version only; on success held is
-// cleared at once and share.updated recorded. It runs as a confirm does:
-// one confirm or repin per share at a time (errConfirmInFlight), and the
-// share read again under that mark. A repin adds no grant, so nothing is
-// held from reconciliation. t is p's MachineOperate decision for the
-// share's machine.
 func (h *Hub) repinShare(ctx context.Context, p auth.Principal, t authz.Target, s store.Share, from store.From) (store.Share, error) {
 	if !h.beginConfirm(s.ID) {
 		return store.Share{}, errConfirmInFlight
@@ -735,15 +591,12 @@ func (h *Hub) repinShare(ctx context.Context, p auth.Principal, t authz.Target, 
 		}
 		return store.Share{}, &grantRefused{code: code}
 	}
-	// The engine pinned: recorded whether or not the request is still
-	// there. held is cleared unless a snapshot reported it held since the
-	// repin was sent: the engine may have held it again after applying the
-	// repin, and its word stands until its next snapshot (fail closed: the
-	// guests stay refused, and the owner may continue sharing again).
+	// held is cleared unless a snapshot reported it held since the repin was
+	// sent (fail closed: the guests stay refused).
 	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), activateTimeout)
 	defer cancel()
-	// The share's held lock, not the hub's, across the write: no snapshot
-	// of this share is recorded between the check and the clear.
+	// The share's held lock, not the hub's, across the write: no snapshot of this
+	// share is recorded between the check and the clear.
 	l := h.heldLock(cur.ID)
 	l.Lock()
 	defer l.Unlock()
@@ -756,25 +609,15 @@ func (h *Hub) repinShare(ctx context.Context, p auth.Principal, t authz.Target, 
 	return h.db.Repinned(rctx, cur.ID, p.User.ID, h.now(), from, clearHeld)
 }
 
-// heldLock is the lock that orders share id's record of held by
-// reconciliation with a repin's clear of it (Hub.heldLocks).
 func (h *Hub) heldLock(id string) *sync.Mutex {
 	f := fnv.New32a()
 	_, _ = f.Write([]byte(id))
 	return &h.heldLocks[f.Sum32()%uint32(len(h.heldLocks))]
 }
 
-// guestConnections counts the guest connections to one resource that
-// hold a place under the owner's GuestConnections limit at wall (all),
-// and those of them that are user's (own, under
-// GuestConnectionsPerPerson): those opened (connection.open), and those
-// created within GuestOpenGrace that may still be. A connection created
-// and never opened stops counting after the grace, so that a grantee
-// cannot fill the terminal's limit with connections that do nothing; open
-// checks both limits again among the opened ones (guestOpenRefused), so
-// that connections created after the grace cannot all be opened past
-// them. An orphan (its socket gone) holds no place, as before
-// orphans were kept: its page reconnects in its stead, or takes it back.
+// A connection created and never opened stops counting after GuestOpenGrace,
+// so a grantee cannot fill the limit with idle connections; open checks again
+// among the opened ones.
 func (h *Hub) guestConnections(machineID, resource, user string, wall time.Time) (all, own int64) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -790,9 +633,7 @@ func (h *Hub) guestConnections(machineID, resource, user string, wall time.Time)
 	return all, own
 }
 
-// guestOpenRefused reports whether opening c would pass its owner's
-// GuestConnections limit among the opened guest connections to its
-// resource. h.mu is held.
+// h.mu is held.
 func (h *Hub) guestOpenRefused(c *conn) bool {
 	if c.shareID == "" {
 		return false

@@ -24,34 +24,17 @@ import (
 	"fmt"
 )
 
-// migration is one forward-only schema step. Open records each applied
-// step's checksum and refuses a database whose recorded checksum differs from
-// the code's, or that is newer than the code.
 type migration struct {
 	version int
 	name    string
 	sql     string
-	// shipped is the hex checksum every database holds for this step: the
-	// sha256 of its name and SQL as they first shipped. It is what a new
-	// database records and what Open compares, so the step's comments can be
-	// reworded without a database noticing. Empty means the computed one.
+	// So that a step's comments can be reworded without a database noticing.
 	shipped string
 }
 
-// migrations is the schema history. Append only.
-//
-// A shipped step's statements are never edited or removed: a change is a NEW
-// migration. Its comments may be reworded, since its checksum is the shipped
-// value it carries. TestMigrationsPinned holds both, per step: the shipped
-// checksum, and a hash of the statements with comments and whitespace
-// removed.
-//
-// The schema holds no resource payloads, no provider tokens and no device
-// private keys. Secrets the CP only compares (session cookie,
-// device code, user code, preauth cookie and state, nonce, continuity
-// tokens, a share's link token) are stored as SHA-256 hashes. The PKCE
-// verifier is the exception: it must be sent to the token endpoint, so it is
-// kept in clear for at most the 10 minutes of a sign-in attempt.
+// Append only: a shipped step's statements are never edited; a change is a new migration.
+// Secrets the CP only compares are stored as SHA-256 hashes. The PKCE verifier is kept in
+// clear because it must be sent to the token endpoint.
 var migrations = []migration{
 	{1, "control core: identity, tenants, sessions, machines, enrollment, audit, signing keys", `
 CREATE TABLE users (
@@ -605,8 +588,6 @@ INSERT OR IGNORE INTO entitlement_overrides (user_id, key, value, set_at, note)
 `, "9b31ef892fc6f842227fcbf369e3faf55997df84ea8640f1776bef8f46c7ae9d"},
 }
 
-// checksum is the checksum a database records for m and is compared with:
-// the shipped one when m carries it, otherwise the one its text hashes to.
 func checksum(m migration) []byte {
 	if m.shipped == "" {
 		return textChecksum(m)
@@ -618,28 +599,17 @@ func checksum(m migration) []byte {
 	return b
 }
 
-// textChecksum is the sha256 of m's name and SQL as they are now, comments
-// and whitespace included.
 func textChecksum(m migration) []byte {
 	h := sha256.Sum256([]byte(m.name + "\x00" + m.sql))
 	return h[:]
 }
 
-// Latest is the newest migration this binary holds: the schema version a
-// database has once this binary has opened it. `lem-control schema` prints
-// it, so that a deploy script can tell, before it starts an image, whether
-// that image would migrate the database (deploy/bin/lem-deploy.sh).
 func Latest() int { return migrations[len(migrations)-1].version }
 
-// ErrNewerSchema is returned for a database written by a newer binary.
 var ErrNewerSchema = errors.New("store: database schema is newer than this binary")
 
-// ErrSchemaHistory is returned when an applied migration differs from the
-// code's migration of the same version.
 var ErrSchemaHistory = errors.New("store: applied migration differs from this binary's")
 
-// migrate applies every missing migration, each in its own transaction.
-// Re-running it on an up-to-date database changes nothing.
 func migrate(ctx context.Context, db *sql.DB, steps []migration) error {
 	if _, err := db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
 		version    INTEGER PRIMARY KEY,
@@ -697,9 +667,8 @@ func applyOne(ctx context.Context, db *sql.DB, m migration) error {
 		return fmt.Errorf("store: migration %d: %w", m.version, err)
 	}
 	defer tx.Rollback() //nolint:errcheck // a no-op after Commit
-	// Another process (lem-control admin beside the server) may have applied
-	// it since migrate read the history: the transaction holds the write
-	// lock (_txlock=immediate), so this second look is the one that counts.
+	// Another process may have applied it since migrate read the history: the transaction holds
+	// the write lock (_txlock=immediate), so this second look is the one that counts.
 	var sum []byte
 	switch err := tx.QueryRowContext(ctx, `SELECT checksum FROM schema_migrations WHERE version = ?`,
 		m.version).Scan(&sum); {

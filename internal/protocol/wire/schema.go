@@ -27,18 +27,11 @@ import (
 	"github.com/lem-app/lem/internal/protocol"
 )
 
-// schema.json is the contract: every channel, message and field, with its
-// caps. The Go types in messages.go, the JavaScript validator
-// (internal/control/web/lem-wire.js), docs/protocol/messages.md and the
-// vectors in protocol/vectors/wire/ are all checked against it.
-//
 //go:embed schema.json
 var schemaJSON []byte
 
-// SchemaJSON returns the contract as committed.
 func SchemaJSON() []byte { return bytes.Clone(schemaJSON) }
 
-// Spec is one field specification (see the schema's $comment).
 type Spec struct {
 	Ref      string
 	Type     string
@@ -47,31 +40,27 @@ type Spec struct {
 	Pattern  *regexp.Regexp
 	Format   string
 	MinLen   int
-	MaxLen   int // 0: no cap beyond the message's
+	MaxLen   int
 	Min, Max *uint64
-	Except   []uint64 // integers: values refused although in range
+	Except   []uint64
 	Fields   []Field
 	Optional map[string]bool
 	Items    *Spec
 	MinItems int
-	MaxItems int             // -1: no cap
-	Contains json.RawMessage // a scalar the array must hold
+	MaxItems int
+	Contains json.RawMessage
 	OneOf    []*Spec
 	Doc      string
-	// Since is the channel version that first defines this member (0: the
-	// first). A message of an earlier version that carries it is refused.
-	Since int
+	Since    int
 
 	pattern string
 }
 
-// Field is a named member of an object spec, in schema order.
 type Field struct {
 	Name string
 	Spec *Spec
 }
 
-// Message is one message of a channel.
 type Message struct {
 	Name     string
 	Dir      string
@@ -79,39 +68,31 @@ type Message struct {
 	Endpoint string
 	MaxBytes int
 	Empty    bool
-	// Frozen: always version 1, whatever the session negotiates (the
-	// control channel's auth.* and hello exchange, sent before the choice).
-	Frozen bool
-	// Since is the channel version that first defines the message (0: the
-	// first): in a message of an earlier version it is refused. An
-	// operation document has the version of the session that carries it
-	// (ValidateAt).
+	// Frozen messages are sent before the version is chosen.
+	Frozen   bool
 	Since    int
 	Fields   []Field
 	Optional map[string]bool
-	Variants []Variant // if any, exactly one must match, beside Fields
+	Variants []Variant
 }
 
-// Variant is one alternative member set of a message.
 type Variant struct {
 	Fields   []Field
 	Optional map[string]bool
 }
 
-// Channel is one boundary.
 type Channel struct {
 	Name          string
 	Title         string
 	Transport     string
 	MaxBytes      int
 	CapNote       string
-	Envelope      []Field // members other than the discriminator
-	Discriminator string  // "" for HTTP bodies
+	Envelope      []Field
+	Discriminator string
 	Messages      []*Message
 	byName        map[string]*Message
 }
 
-// Schema is the parsed contract.
 type Schema struct {
 	Version  int
 	MaxDepth int
@@ -123,22 +104,18 @@ type Schema struct {
 
 var theSchema = mustParseSchema(schemaJSON)
 
-// Contract returns the parsed contract.
 func Contract() *Schema { return theSchema }
 
-// Channel returns a channel by name.
 func (s *Schema) Channel(name string) (*Channel, bool) {
 	c, ok := s.channels[name]
 	return c, ok
 }
 
-// Message returns a message by name.
 func (c *Channel) Message(name string) (*Message, bool) {
 	m, ok := c.byName[name]
 	return m, ok
 }
 
-// Resolve follows a named type.
 func (s *Schema) Resolve(sp *Spec) *Spec {
 	for sp.Ref != "" {
 		t, ok := s.types[sp.Ref]
@@ -247,7 +224,6 @@ type member struct {
 	raw json.RawMessage
 }
 
-// orderedMembers returns an object's members in document order.
 func orderedMembers(raw json.RawMessage) ([]member, error) {
 	if len(raw) == 0 {
 		return nil, nil
@@ -444,10 +420,6 @@ func parseChannel(name string, raw json.RawMessage) (*Channel, error) {
 	return c, nil
 }
 
-// ---------------------------------------------------------------------------
-// Validation
-
-// Error says where a message broke the contract.
 type Error struct {
 	Path   string
 	Reason string
@@ -461,16 +433,12 @@ func errAt(path, format string, args ...any) error {
 
 var canonicalUint = regexp.MustCompile(`^(?:0|[1-9][0-9]{0,15})$`)
 
-// validate checks raw against sp. Objects have already passed the strict
-// reader (no duplicates under case folding, valid UTF-8, depth cap), so
-// decoding them into maps here loses nothing.
+// Objects already passed the strict reader, so decoding them into maps loses nothing.
 func (s *Schema) validate(sp *Spec, raw json.RawMessage, path string, v int) error {
 	sp = s.Resolve(sp)
 	if len(sp.OneOf) > 0 {
 		n := 0
 		for _, o := range sp.OneOf {
-			// An alternative of a later version than the message's is
-			// never matched (since on a one_of alternative).
 			if o.Since > v {
 				continue
 			}
@@ -562,8 +530,6 @@ func (s *Schema) validate(sp *Spec, raw json.RawMessage, path string, v int) err
 	return errAt(path, "schema has no type")
 }
 
-// AllFields is the message's own fields and every variant's, each once,
-// in schema order.
 func (m *Message) AllFields() []Field {
 	out := append([]Field(nil), m.Fields...)
 	seen := map[string]bool{}
@@ -581,9 +547,6 @@ func (m *Message) AllFields() []Field {
 	return out
 }
 
-// checkMessage requires the message's members, with exactly one variant
-// when it has variants. base holds the envelope members and the
-// discriminator, which every variant shares.
 func (s *Schema) checkMessage(base []Field, m *Message, doc map[string]json.RawMessage, path string, v int) error {
 	fields := append(append([]Field(nil), base...), m.Fields...)
 	if len(m.Variants) == 0 {
@@ -616,9 +579,6 @@ func (s *Schema) checkMessage(base []Field, m *Message, doc map[string]json.RawM
 	return nil
 }
 
-// checkMembers requires exactly the fields (less absent optional ones). v
-// is the message's version: a member defined only from a later one is
-// refused (Spec.Since).
 func (s *Schema) checkMembers(fields []Field, optional map[string]bool, m map[string]json.RawMessage, path string, v int) error {
 	known := make(map[string]bool, len(fields))
 	for _, f := range fields {
@@ -645,8 +605,6 @@ func (s *Schema) checkMembers(fields []Field, optional map[string]bool, m map[st
 	return nil
 }
 
-// sameScalar compares a JSON string, integer or boolean with a schema
-// constant.
 func sameScalar(raw, want json.RawMessage) bool {
 	if w := string(want); w == "true" || w == "false" {
 		return string(raw) == w
@@ -660,9 +618,8 @@ func sameScalar(raw, want json.RawMessage) bool {
 	return canonicalUint.Match(raw) && bytes.Equal(raw, want)
 }
 
-// decodeString decodes a JSON string and refuses lone surrogate escapes,
-// which encoding/json would turn into U+FFFD where the browser's parser
-// refuses them.
+// encoding/json turns lone surrogate escapes into U+FFFD where the browser's
+// parser refuses them.
 func decodeString(raw json.RawMessage) (string, error) {
 	if len(raw) < 2 || raw[0] != '"' {
 		return "", fmt.Errorf("not a string")
@@ -683,7 +640,7 @@ func checkSurrogates(raw []byte) error {
 			continue
 		}
 		if raw[i+1] != 'u' {
-			i++ // skip the escaped character
+			i++
 			continue
 		}
 		u, ok := hex4(raw, i+2)
@@ -729,9 +686,6 @@ func (s *Schema) checkString(sp *Spec, str, path string) error {
 	return nil
 }
 
-// ValidLabel reports whether s is a wire label (the schema's label type:
-// 1 to 64 bytes of UTF-8 display text, no '#'), for a label that reaches
-// the control plane other than in a message, such as an audit record.
 func ValidLabel(s string) error {
 	if s == "" || len(s) > 64 {
 		return fmt.Errorf("label: %d bytes, want 1 to 64", len(s))
@@ -739,8 +693,7 @@ func ValidLabel(s string) error {
 	return checkFormat("label", s)
 }
 
-// checkFormat implements the formats the patterns cannot express. The
-// JavaScript validator implements the same rules.
+// The JavaScript validator implements the same rules.
 func checkFormat(format, s string) error {
 	switch format {
 	case "origin":
@@ -773,21 +726,10 @@ func checkFormat(format, s string) error {
 	return fmt.Errorf("unknown format %q", format)
 }
 
-// forbiddenText is the display-text rule (catalogue "Display text"): user-
-// typed text that breaks it is refused, IdP-sourced text is passed through
-// SanitizeText. It refuses C0, DEL, C1, the bidi controls, the line and paragraph
-// separators, invisible characters (soft hyphen, zero-width space, joiners
-// and the word joiner, invisible operators, the Mongolian vowel separator,
-// the BOM, tag characters) and noncharacters. Display text from the CP is
-// printed by the engine and shown by the dashboard, and approver names are
-// a spoofing surface; none of these belong in it. The cost:
-// emoji sequences built with the zero-width joiner or tag characters are
-// refused.
+// Display text is printed by the engine and shown by the dashboard, and
+// approver names are a spoofing surface.
 func forbiddenText(r rune) bool { return ForbiddenText(r) }
 
-// ForbiddenText reports whether r breaks the display-text rule above; the
-// admin dashboard uses it to show a reporter's words with each such
-// character replaced.
 func ForbiddenText(r rune) bool {
 	switch {
 	case r < 0x20, r == 0x7f, r >= 0x80 && r <= 0x9f:
@@ -806,13 +748,8 @@ func ForbiddenText(r rune) bool {
 	return false
 }
 
-// SanitizeText makes text from an identity provider (an approver's or a
-// tenant's name, an email) fit the text format: every refused character is
-// dropped, invalid UTF-8 included, and the result is cut at a character
-// boundary to at most maxBytes. The CP uses it instead of refusing such a
-// name, so that a name with ZWNJ or a ZWJ emoji cannot break enrollment or
-// sign-in; text a user types is refused instead (docs/protocol/messages.md,
-// "Display text"). It may return "", which the schema then refuses.
+// Sanitised rather than refused, so a name with ZWNJ or a ZWJ emoji cannot
+// break enrollment or sign-in.
 func SanitizeText(s string, maxBytes int) string {
 	var b []byte
 	for _, r := range s {

@@ -17,41 +17,29 @@ package protocol
 
 import "crypto/sha256"
 
-// The three signed layouts. Each has exactly one encoder. There are no
-// decoders: every verifier rebuilds the message from values it already holds
-// (the CP from its rows, the browser from its own request) and checks the
-// signature over that, so no party ever parses one.
+// No decoders: every verifier rebuilds the message from values it already holds, so no party ever parses one.
 
-// Domain tags, fed to D().
 const (
 	DomainEnrollConfirm = "lem-enroll-confirm-v1"
 	DomainEngineAuth    = "lem-engine-auth-v1"
 	DomainConnectHost   = "lem-connect-host-v1"
 )
 
-// Enrollment decisions carried by M_confirm.
 const (
 	DecisionAccept = "accept"
 	DecisionReject = "reject"
 )
 
-// EnrollConfirm holds the fields of M_confirm, signed at enrollment's confirm
-// step.
 type EnrollConfirm struct {
 	CPOrigin        string
 	EnrollmentID    string
 	DevicePub       [32]byte
 	EnrollChallenge [32]byte
-	Decision        string // DecisionAccept or DecisionReject
+	Decision        string
 	TenantID        string
 	OwnerUserID     string
 }
 
-// Encode returns
-//
-//	D("lem-enroll-confirm-v1") ‖ str16(cp_origin) ‖ str16(enrollment_id) ‖
-//	F32(device_pub) ‖ F32(enroll_challenge) ‖ str16(decision) ‖
-//	str16(tenant_id) ‖ str16(owner_user_id)
 func (m EnrollConfirm) Encode() ([]byte, error) {
 	if err := ValidateOrigin(m.CPOrigin); err != nil {
 		return nil, err
@@ -81,9 +69,7 @@ func (m EnrollConfirm) Encode() ([]byte, error) {
 	return b, nil
 }
 
-// EngineAuth holds the fields of M_auth. ContinuityToken is the raw token bytes
-// (after base64url decoding); an engine without one passes nil, and the layout
-// then carries SHA-256 of the empty string.
+// An engine without a continuity token passes nil; the layout then carries SHA-256 of the empty string.
 type EngineAuth struct {
 	CPOrigin        string
 	MachineID       string
@@ -92,10 +78,6 @@ type EngineAuth struct {
 	ContinuityToken []byte
 }
 
-// Encode returns
-//
-//	D("lem-engine-auth-v1") ‖ str16(cp_origin) ‖ str16(machine_id) ‖
-//	u32be(key_version) ‖ F32(challenge) ‖ F32(SHA-256(continuity_token))
 func (m EngineAuth) Encode() ([]byte, error) {
 	if err := ValidateOrigin(m.CPOrigin); err != nil {
 		return nil, err
@@ -117,8 +99,6 @@ func (m EngineAuth) Encode() ([]byte, error) {
 	return append(b, h[:]...), nil
 }
 
-// HostProof holds the fields of M_host: what the host signs with its device
-// key, and what the browser rebuilds from its own values.
 type HostProof struct {
 	CPOrigin        string
 	CID             string
@@ -128,10 +108,6 @@ type HostProof struct {
 	HostFingerprint Fingerprint // fp_H, the host's DTLS certificate
 }
 
-// Encode returns
-//
-//	D("lem-connect-host-v1") ‖ str16(cp_origin) ‖ str16(cid) ‖
-//	str16(machine_id) ‖ u32be(key_version) ‖ F32(permit_hash) ‖ fp(fp_H)
 func (m HostProof) Encode() ([]byte, error) {
 	if err := ValidateOrigin(m.CPOrigin); err != nil {
 		return nil, err
@@ -155,25 +131,15 @@ func (m HostProof) Encode() ([]byte, error) {
 	return appendFP(b, m.HostFingerprint), nil
 }
 
-// PermitHash is SHA-256 over the compact JWS exactly as received.
+// Over the compact JWS exactly as received.
 func PermitHash(compact []byte) [32]byte { return sha256.Sum256(compact) }
 
-// DomainOpRequest tags the operation request hash.
 const DomainOpRequest = "lem-op-request-v1"
 
-// MaxOperationRequestBytes caps the operation request document. Its
-// members are a key, a kind, a target and small args (a label of at most
-// 64 bytes, a path), so 16 KiB is generous.
 const MaxOperationRequestBytes = 16 << 10
 
-// RequestHash is rqh: the operation request is one JSON document, treated as
-// opaque bytes by the CP, and
-//
-//	rqh = SHA-256(D("lem-op-request-v1") ‖ raw request bytes)
-//
-// There is no canonical form: the CP relays exactly the bytes it hashed,
-// and the engine hashes exactly the bytes it received, so two documents that
-// differ only in whitespace hash differently, as they must.
+// No canonical form: the CP relays exactly the bytes it hashed, so two documents that differ
+// only in whitespace hash differently, as they must.
 func RequestHash(request []byte) [32]byte {
 	h := sha256.New()
 	h.Write(appendDomain(nil, DomainOpRequest))

@@ -17,11 +17,8 @@ package auth
 
 import "strings"
 
-// AgentSummary is the browser and OS a sign-in came from, for the list of
-// recent sign-ins: "Firefox on Linux", say. It is drawn from
-// a fixed vocabulary, so nothing of the User-Agent itself is stored or
-// shown, and a forged User-Agent can only pick another fixed name. It is a
-// hint for the owner, never a control. "" when nothing is recognised.
+// Drawn from a fixed vocabulary, so nothing of the User-Agent is stored and a
+// forged one only picks another name: a hint, never a control.
 func AgentSummary(ua string) string {
 	browser := ""
 	// Order matters: Edge and Opera say Chrome, Chrome says Safari.

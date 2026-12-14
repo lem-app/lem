@@ -13,42 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Package config is the control plane's one configuration struct, loaded
-// from a JSON file named by LEM_CONFIG plus LEM_* environment variables. example.json beside this
-// file is a complete example: Google and GitHub, both marked authoritative
-// for email.
-//
-// An issuer is OIDC (kind "oidc", the default: Google, Microsoft, a
-// self-hoster's IdP) or GitHub (kind "github": OAuth 2.0 through a GitHub
-// App, not OIDC). A github issuer at https://github.com uses GitHub's own
-// endpoints, fixed in code; endpoint overrides are accepted only with
-// another issuer URL (a fake in tests, or a GitHub Enterprise Server), so
-// no configuration can point github.com's identity at other endpoints.
-//
-// signup is required and has no default: "allowlist" admits
-// only identities an operator allowed with `lem-control admin allow`; "open"
-// admits anyone who can sign in at a configured issuer. The hosted service
-// runs "allowlist".
-//
-// email_verified_trusted: mark an issuer only if its verified-email claim
-// is the provider's own word about a mailbox it checked. Never mark a
-// single-tenant Microsoft Entra issuer: its email claim is controlled by
-// that tenant's administrators. Microsoft personal accounts
-// send no email_verified at all. A GitHub address stays "verified" after
-// its owner loses the mailbox; marking GitHub (as the example does) accepts
-// that, including for engines' --expect-account matching.
-//
-// public_origin must be https (it is cp_origin in every signed layout, and
-// internal/protocol refuses anything else). A development profile on
-// http://lem.localhost therefore cannot run
-// the core; use https://lem.localhost with a local CA instead, as the
-// end-to-end harness does with lem.test.
-//
-// Nothing has a hard-coded domain or a default URL: every origin, issuer and
-// path comes from the operator, so a self-hoster never silently depends on a
-// Lem-hosted service. Loading fails closed: a missing required value, a
-// malformed one, or one given in both the file and the environment with
-// different values is an error, never a fallback.
 package config
 
 import (
@@ -70,22 +34,15 @@ import (
 	"github.com/lem-app/lem/internal/protocol"
 )
 
-// Default session lifetimes.
 const (
 	DefaultSessionIdle     = 7 * 24 * time.Hour
 	DefaultSessionAbsolute = 30 * 24 * time.Hour
-	// DefaultReauthWindow is how recent a session's last sign-in or step-up
-	// must be to approve or replace a machine. It may be configured
-	// shorter, never longer (MinReauthWindow).
-	DefaultReauthWindow = 10 * time.Minute
-	MinReauthWindow     = time.Minute
-	// MaxIssuers is the most sign-in providers configured; the dashboard
-	// refuses a longer list (lib/config.ts).
+	DefaultReauthWindow    = 10 * time.Minute
+	MinReauthWindow        = time.Minute
+	// Must match the dashboard's limit (lib/config.ts).
 	MaxIssuers = 16
 )
 
-// Environment variable names. EnvConfig names the JSON file; the others
-// set one field each.
 const (
 	EnvConfig            = "LEM_CONFIG"
 	EnvPublicOrigin      = "LEM_PUBLIC_ORIGIN"
@@ -104,113 +61,51 @@ const (
 	EnvTURNSecret        = "LEM_TURN_SECRET"
 	EnvSharingEnabled    = "LEM_SHARING_ENABLED"
 	EnvOwnTabs           = "LEM_OWN_TABS"
-	// EnvPanes is retired: workspaces and panes are the only Workspace view.
-	// Still accepted, so an env file that sets it starts, and ignored.
-	EnvPanes = "LEM_PANES"
+	EnvPanes             = "LEM_PANES"
 )
 
-// scalarEnv lists the variables that, when any is set, switch the control
-// plane on (Enabled).
 var scalarEnv = []string{
 	EnvConfig, EnvPublicOrigin, EnvOriginSuffix, EnvOriginPort, EnvOriginSuffixOwned, EnvDatabasePath,
 	EnvPermitKeyFile, EnvSessionIdle, EnvSessionAbsolute, EnvTrustProxyHeaders,
 	EnvListen, EnvLogLevel, EnvDashboardDir, EnvRuntimeDir, EnvTURNSecret, EnvSharingEnabled, EnvOwnTabs,
 }
 
-// retiredEnv lists the variables that no longer change anything but are
-// still accepted, so a deployment that sets one starts as before.
+// Accepted and ignored, so a deployment that still sets one starts.
 var retiredEnv = []string{EnvPanes}
 
-// Config is everything the control plane makes configurable.
 type Config struct {
-	// PublicOrigin is cp_origin: the dashboard origin, the origin every
-	// cookie-authenticated request's Origin header must equal, the permit
-	// iss and the cp_origin of every signed layout.
 	PublicOrigin string
-	// OriginSuffix is the parent of the resource origins
-	// (a<core>.<suffix>, r<core>.<suffix>).
 	OriginSuffix string
-	// OriginPort is the resource origins' explicit port, 0 for none.
-	OriginPort int
-	// OriginSuffixOwned (origin_suffix_owned) says that OriginSuffix,
-	// when it is an entry of the public suffix list's private section, is
-	// the operator's own listing (lemhosted.app). Without it
-	// such a suffix is refused: on a platform's entry (github.io) anyone
-	// may register a label's name.
+	OriginPort   int
+	// Without it a private-section public suffix is refused: on a platform's entry (github.io)
+	// anyone may register a label's name.
 	OriginSuffixOwned bool
-	// DatabasePath is the SQLite file.
-	DatabasePath string
-	// PermitKeyFile holds the permit-signing private key (PKCS#8 PEM,
-	// mode 0600), outside the database.
-	PermitKeyFile string
-	// SessionIdle and SessionAbsolute bound a sign-in session.
-	SessionIdle     time.Duration
-	SessionAbsolute time.Duration
-	// ReauthWindow is the re-authentication window (session.reauth_window):
-	// DefaultReauthWindow unless set shorter. The harness shortens it so its
-	// stale-session test does not wait 10 minutes.
-	ReauthWindow time.Duration
-	// TrustProxyHeaders makes X-Real-IP the client address for rate limits.
-	// Enable only behind a proxy that overwrites it.
+	DatabasePath      string
+	PermitKeyFile     string
+	SessionIdle       time.Duration
+	SessionAbsolute   time.Duration
+	ReauthWindow      time.Duration
+	// Enable only behind a proxy that overwrites X-Real-IP.
 	TrustProxyHeaders bool
-	// Listen is the address the HTTP server binds (behind the TLS
-	// terminator). Default ":8082".
-	Listen string
-	// LogLevel is debug, info, warn or error. Default info.
-	LogLevel string
-	// DashboardDir is the dashboard's static build (web/dashboard), served
-	// at the public origin; RuntimeDir is the resource-frame runtime
-	// (internal/control/web), served on label hosts. Either may be empty:
-	// that part is then not served.
-	DashboardDir string
-	RuntimeDir   string
-	// TURN is the relay the control plane mints credentials for.
-	TURN TURN
-	// Issuers are the OIDC providers users can sign in with.
-	Issuers []Issuer
-	// SignUp is SignUpAllowlist or SignUpOpen: what a sign-in by an identity
-	// that no allowlist entry matches gets. Required.
-	SignUp string
-	// Admin is the operator's read-only admin dashboard: off
-	// unless Admin.Socket is set.
-	Admin Admin
-	// Plans are the plans' limits: plan name → limit key →
-	// value as written (a JSON whole number becomes its decimal text). Only
-	// the shape is checked here; internal/cp/entitlements reads the keys
-	// and values, and the control plane does not start on a block it
-	// refuses (entitlements.CheckConfig). nil when the file has no "plans":
-	// the deployment then enforces no sharing or publishing limit
-	// ("self-hosted means unlimited"). The relay allowance
-	// is never here: it stays turn.allowance.
-	Plans map[string]map[string]string
-	// Sharing is sharing between Lem users: off by default.
-	// Off, the control plane offers engines no control version above 1,
-	// so it never sends a share message, and every sharing route is
-	// not_found; shares it already holds stay in the database.
-	Sharing Sharing
-	// OwnTabsEnabled is the deployment's switch for resources in their own
-	// tab (control.json's "own_tabs" block, LEM_OWN_TABS): off by
-	// default. OwnTabs says whether they are on.
+	Listen            string
+	LogLevel          string
+	DashboardDir      string
+	RuntimeDir        string
+	TURN              TURN
+	Issuers           []Issuer
+	SignUp            string
+	Admin             Admin
+	// nil: no sharing or publishing limit is enforced. The relay allowance is never here.
+	Plans          map[string]map[string]string
+	Sharing        Sharing
 	OwnTabsEnabled bool
-	// AbuseContact is the deployment's abuse mailbox, an
-	// email address: every refused report names it, so a reporter whose
-	// report a limit turned away can still reach the operator. "" names
-	// none.
-	AbuseContact string
-	// Staging marks a staging deployment (control.json's "staging" block,
-	// which the bundle's lem-render writes when lem.env has LEM_STAGING=on;
-	// docs/operations/staging.md): the dashboard says "Staging", and its
-	// page names the commit and image it runs. Nil everywhere else.
-	Staging *Staging
+	AbuseContact   string
+	Staging        *Staging
 }
 
-// Staging is control.json's "staging" block: what this staging deployment
-// runs, each "" when unknown.
 type Staging struct {
-	// Commit is the full commit of main the image was built from.
 	Commit string
-	// Image is the image's registry digest (sha256:<64 hex>).
-	Image string
+	Image  string
 }
 
 var (
@@ -218,81 +113,49 @@ var (
 	stagingImageRE  = regexp.MustCompile(`^(sha256:[0-9a-f]{64})?$`)
 )
 
-// Sharing is control.json's "sharing" block (LEM_SHARING_ENABLED).
 type Sharing struct {
 	Enabled bool
 }
 
-// abuseContactRE is an email address, plainly: one @, no space or angle
-// bracket, a dot in the domain.
 var abuseContactRE = regexp.MustCompile(`^[^@\s<>"]{1,64}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$`)
 
-// Admin configures the admin dashboard's listener: a Unix
-// socket on the host, never a TCP port, reached through an SSH forward.
 type Admin struct {
-	// Socket is the listener's path; "" turns the admin dashboard off.
-	Socket string
-	// UIDir is the admin UI's build (web/dashboard dist-admin); "" serves
-	// the API alone.
-	UIDir string
-	// RelayBudget is the relay's monthly byte budget, for the pages'
-	// projection only (the TURN host's byte stop); 0 when not set.
+	Socket      string
+	UIDir       string
 	RelayBudget int64
 }
 
-// MaxAdminSocketPath bounds admin.socket: sun_path holds 108 bytes on Linux
-// and 104 on macOS, with its terminating NUL.
+// sun_path holds 108 bytes on Linux and 104 on macOS, the terminating NUL included.
 const MaxAdminSocketPath = 100
 
-// Enabled reports whether the admin listener runs.
 func (a Admin) Enabled() bool { return a.Socket != "" }
 
-// PlanFree is the plan a plans block must hold, and the only one this
-// release accepts (entitlements.KnownPlan).
 const PlanFree = "free"
 
-// Sign-up modes.
 const (
-	// SignUpAllowlist refuses every identity that no allowlist entry
-	// matches: no user, no tenant, no session.
 	SignUpAllowlist = "allowlist"
-	// SignUpOpen admits any identity a configured issuer signs in.
-	SignUpOpen = "open"
+	SignUpOpen      = "open"
 )
 
-// TURN configures coturn's REST credentials (docs/operations/coturn.md and
-// deploy/coturn/turnserver.conf: coturn runs with use-auth-secret and
-// static-auth-secret set to Secret). TTL is configuration so that the
-// integration run can measure coturn at credential expiry with a short one.
 type TURN struct {
-	URLs   []string      // stun:, turn: and turns: URLs handed to both ends
-	Secret string        // shared with coturn; empty means no relay
-	TTL    time.Duration // credential lifetime
-	// Allowance is each user's relayed bytes per UTC month, in and out at
-	// both ends; 0 means unlimited and no meter.
-	// With one, the relay meter must run beside coturn, and TTL is at most
-	// MaxMeteredTURNTTL.
+	URLs   []string
+	Secret string
+	TTL    time.Duration
+	// 0 means unlimited and no meter; otherwise the relay meter must run beside coturn.
 	Allowance int64
-	// SharedAllowance is each user's relayed bytes per UTC month for what
-	// is shared with them, a pool apart from Allowance so
-	// that a shared app cannot spend what the user's own machines need; 0
-	// means the same as Allowance. It needs Allowance: without one nothing
-	// is metered.
+	// A pool apart from Allowance, so a shared app cannot spend what the user's own machines need.
 	SharedAllowance int64
 }
 
-// TURN credential lifetimes: a 24 h credential is a defect; the harness
-// caps it at 600 s. Under an allowance a credential outlives its user's
-// last report by at most its TTL, and Lem never restarts ICE, so it is
-// capped at 2 minutes.
+// Under an allowance a credential outlives its user's last report by at most its TTL,
+// and Lem never restarts ICE: hence the short cap.
 const (
 	DefaultTURNTTL    = 10 * time.Minute
 	MaxTURNTTL        = time.Hour
 	MaxMeteredTURNTTL = 2 * time.Minute
 )
 
-// ParseBytes reads a byte count: a decimal integer, optionally followed by
-// MB or GB (powers of ten, as Lightsail counts transfer).
+// Powers of ten, as Lightsail counts transfer.
 func ParseBytes(s string) (int64, error) {
 	mult := int64(1)
 	num := s
@@ -309,54 +172,39 @@ func ParseBytes(s string) (int64, error) {
 	return n * mult, nil
 }
 
-// Issuer is one OIDC provider.
 type Issuer struct {
-	// Slug names the issuer in its own redirect path,
-	// /auth/callback/<slug> (one redirect_uri per issuer).
-	Slug string
-	// URL is the issuer identifier, compared exactly with iss.
+	Slug         string
 	URL          string
 	ClientID     string
 	ClientSecret string
-	// EmailVerifiedTrusted marks the issuer as authoritative for email:
-	// only then does the CP report an approver's email as verified to an
-	// enrolling engine. There is no default, for any issuer.
+	// Never mark a single-tenant Microsoft Entra issuer: its tenant's admins control the email claim.
+	// A GitHub address stays verified after its owner loses the mailbox.
 	EmailVerifiedTrusted bool
-	// DisplayName is shown on the sign-in choice; defaults to the slug.
-	DisplayName string
-	// Kind is KindOIDC (the default; "" means it too) or KindGitHub.
-	Kind string
-	// Endpoints overrides a github issuer's endpoints. Allowed only when URL
-	// is not GitHubIssuer, and then required (see the package comment).
+	DisplayName          string
+	Kind                 string
+	// Only for an issuer other than github.com, so no configuration can point github.com's identity elsewhere.
 	Endpoints GitHubEndpoints
 }
 
-// Issuer kinds.
 const (
 	KindOIDC   = "oidc"
 	KindGitHub = "github"
 )
 
-// GitHubIssuer is the issuer identifier of github.com sign-ins: the iss of
-// their (iss, sub), where sub is the account's numeric id.
 const GitHubIssuer = "https://github.com"
 
-// GitHubEndpoints are where a github issuer's flow goes.
 type GitHubEndpoints struct {
-	AuthorizeURL string // the browser's authorization request
-	TokenURL     string // the CP's code exchange
-	APIURL       string // the REST API's base: /user, /user/emails, /applications/{client_id}/token
+	AuthorizeURL string
+	TokenURL     string
+	APIURL       string
 }
 
-// gitHubDotCom are github.com's own endpoints, fixed in code.
 var gitHubDotCom = GitHubEndpoints{
 	AuthorizeURL: "https://github.com/login/oauth/authorize",
 	TokenURL:     "https://github.com/login/oauth/access_token",
 	APIURL:       "https://api.github.com",
 }
 
-// GitHub returns a github issuer's endpoints: github.com's own for
-// GitHubIssuer, else the configured overrides.
 func (i Issuer) GitHub() GitHubEndpoints {
 	if i.URL == GitHubIssuer {
 		return gitHubDotCom
@@ -364,12 +212,10 @@ func (i Issuer) GitHub() GitHubEndpoints {
 	return i.Endpoints
 }
 
-// RedirectURI is this issuer's callback URL.
 func (c *Config) RedirectURI(slug string) string {
 	return c.PublicOrigin + "/auth/callback/" + slug
 }
 
-// Issuer returns the issuer with this slug.
 func (c *Config) Issuer(slug string) (Issuer, bool) {
 	for _, iss := range c.Issuers {
 		if iss.Slug == slug {
@@ -379,11 +225,6 @@ func (c *Config) Issuer(slug string) (Issuer, bool) {
 	return Issuer{}, false
 }
 
-// TrustedEmail is a user's email as sharing compares it: lower-cased, and
-// only when the issuer that signed the user in is marked
-// email_verified_trusted and asserted the email verified; "" otherwise (no
-// email, unverified, or an issuer not trusted for email), which matches no
-// invitation.
 func (c *Config) TrustedEmail(issuer, email string, verified bool) string {
 	if !verified || len(email) < 3 {
 		return ""
@@ -396,63 +237,33 @@ func (c *Config) TrustedEmail(issuer, email string, verified bool) string {
 	return ""
 }
 
-// PublicHost is the host[:port] of PublicOrigin.
 func (c *Config) PublicHost() string {
 	return strings.TrimPrefix(c.PublicOrigin, "https://")
 }
 
-// FramesCrossSite reports whether the resource frames (labels under
-// OriginSuffix) are on another site than the dashboard (PublicOrigin). It
-// compares the dashboard host's registrable domain with a label host's, by the public suffix list
-// embedded in golang.org/x/net/publicsuffix, and says cross-site only if
-// they differ both under the whole list and under its ICANN section alone:
-// a browser whose list lacks a private-section entry, or that dropped it,
-// joins what the binary's list splits, so the private section may only ever
-// make the answer same-site. It fails closed: anything it cannot place on a
-// registrable domain, an IP-literal dashboard, localhost (or a name under
-// it), a single label, a host that is itself a public suffix, says
-// same-site (false).
+// Cross-site only if the registrable domains differ under the whole list and under its ICANN
+// section alone: a browser's list may lack a private entry. Fails closed to same-site.
 func (c *Config) FramesCrossSite() bool {
 	return CrossSite(c.PublicOrigin, c.OriginSuffix)
 }
 
-// AppSharing reports whether apps can be shared on this deployment
-// (me.response's app_sharing): sharing between users is on, and the frames
-// are cross-site with the dashboard. A same-site
-// deployment shares terminals only: creating a share of an app, confirming
-// or repinning one, and a guest's connection to one are the uniform
-// not_found. The one gate the routes and me.response read; false for a nil
-// config.
 func (c *Config) AppSharing() bool {
 	return c != nil && c.Sharing.Enabled && c.FramesCrossSite()
 }
 
-// OwnTabs reports whether resources can be opened in their own tab
-// (me.response's own_tab): the deployment turned them on, and its
-// frames are cross-site with the dashboard (the check app sharing
-// uses). Off, POST /v1/tabs and every t host API route are the uniform
-// not_found and a t host document gets the refusal page. A guest's tab
-// needs sharing on besides, as a guest's connection does. False for a nil
-// config.
 func (c *Config) OwnTabs() bool {
 	return c != nil && c.OwnTabsEnabled && c.FramesCrossSite()
 }
 
-// sampleLabel is a label's first DNS label (a or r, then 20
-// of [a-z2-7]). The site of a frame is a label host's, not the suffix's: a
-// suffix that is itself on the list (an operator's own listing) puts every
-// label on its own site, under the suffix.
+// The site of a frame is a label host's, not the suffix's: a suffix that is itself on the
+// list puts every label on its own site.
 const sampleLabel = "aaaaaaaaaaaaaaaaaaaaa"
 
-// CrossSite is FramesCrossSite for a dashboard origin (https://host[:port])
-// and an origin suffix.
 func CrossSite(publicOrigin, suffix string) bool {
 	host := strings.TrimPrefix(publicOrigin, "https://")
 	if host == publicOrigin || host == "" {
 		return false
 	}
-	// A suffix Validate refuses (a single label, an ICANN public suffix)
-	// is no layout at all.
 	suffix = strings.ToLower(strings.TrimSuffix(suffix, "."))
 	if !strings.Contains(suffix, ".") {
 		return false
@@ -461,7 +272,7 @@ func CrossSite(publicOrigin, suffix string) bool {
 		return false
 	}
 	if strings.HasPrefix(host, "[") {
-		return false // an IPv6 literal
+		return false
 	}
 	if i := strings.LastIndexByte(host, ':'); i >= 0 {
 		host = host[:i]
@@ -480,10 +291,6 @@ func CrossSite(publicOrigin, suffix string) bool {
 	return true
 }
 
-// registrableDomain is a DNS name's eTLD+1, lower-cased, under the whole
-// public suffix list or (icannOnly) under its ICANN section alone; false
-// for an IP literal, localhost or a name under it, a single label, and a
-// name that is itself a public suffix.
 func registrableDomain(name string, icannOnly bool) (string, bool) {
 	name = strings.ToLower(strings.TrimSuffix(name, "."))
 	if name == "" || net.ParseIP(name) != nil || !strings.Contains(name, ".") {
@@ -507,29 +314,22 @@ func registrableDomain(name string, icannOnly bool) (string, bool) {
 	return rest[strings.LastIndexByte(rest, '.')+1:] + "." + ps, true
 }
 
-// icannSuffix is name's public suffix by the ICANN section alone: a
-// private-section match is dropped, label by label, until what matches is an
-// ICANN rule or the single-label default.
 func icannSuffix(name string) string {
 	ps, icann := publicsuffix.PublicSuffix(name)
 	for !icann {
 		i := strings.IndexByte(ps, '.')
 		if i < 0 {
-			break // the default rule: the last label
+			break
 		}
 		ps, icann = publicsuffix.PublicSuffix(ps[i+1:])
 	}
 	return ps
 }
 
-// ErrDisabled is returned by Load when no control-plane setting is present
-// at all, so the binary runs the upstream signaling server alone.
 var ErrDisabled = errors.New("config: no LEM_* control-plane setting present")
 
-// Env reads one environment variable; os.LookupEnv in production.
 type Env func(name string) (string, bool)
 
-// Enabled reports whether any control-plane variable is set.
 func Enabled(env Env) bool {
 	for _, n := range scalarEnv {
 		if _, ok := env(n); ok {
@@ -541,9 +341,6 @@ func Enabled(env Env) bool {
 
 var secretEnvRE = regexp.MustCompile(`^LEM_OIDC_[A-Z0-9_]+_CLIENT_SECRET$`)
 
-// Unrecognised returns the LEM_* names in environ (KEY=value entries)
-// that are not control-plane settings, so that a misspelt setting is
-// reported rather than silently leaving the core off or a default in use.
 func Unrecognised(environ []string) []string {
 	known := map[string]bool{}
 	for _, n := range append(scalarEnv, retiredEnv...) {
@@ -559,10 +356,8 @@ func Unrecognised(environ []string) []string {
 	return out
 }
 
-// FromOS loads the configuration from the process environment.
 func FromOS() (*Config, error) { return Load(os.LookupEnv, os.ReadFile) }
 
-// fileConfig is the JSON file's shape. Unknown fields are refused.
 type fileConfig struct {
 	PublicOrigin      *string `json:"public_origin"`
 	OriginSuffix      *string `json:"origin_suffix"`
@@ -578,8 +373,7 @@ type fileConfig struct {
 	OwnTabs *struct {
 		Enabled *bool `json:"enabled"`
 	} `json:"own_tabs"`
-	// Panes is retired (EnvPanes): accepted, so a file that has it loads,
-	// and ignored.
+	// Retired: accepted so a file that has it loads, and ignored.
 	Panes *struct {
 		Enabled *bool `json:"enabled"`
 	} `json:"panes"`
@@ -605,14 +399,12 @@ type fileConfig struct {
 		RelayBudget string `json:"relay_budget"`
 	} `json:"admin"`
 	TURN *struct {
-		URLs       []string `json:"urls"`
-		Secret     string   `json:"secret"`
-		SecretFile string   `json:"secret_file"`
-		TTL        string   `json:"ttl"`
-		Allowance  string   `json:"allowance"`
-		// SharedAllowance: "" (absent, or the bundle's empty
-		// LEM_TURN_SHARED_ALLOWANCE) is the same as allowance.
-		SharedAllowance string `json:"shared_allowance"`
+		URLs            []string `json:"urls"`
+		Secret          string   `json:"secret"`
+		SecretFile      string   `json:"secret_file"`
+		TTL             string   `json:"ttl"`
+		Allowance       string   `json:"allowance"`
+		SharedAllowance string   `json:"shared_allowance"`
 	} `json:"turn"`
 }
 
@@ -632,9 +424,6 @@ type fileIssuer struct {
 	} `json:"endpoints"`
 }
 
-// Load builds and validates the configuration. It returns ErrDisabled when
-// no control-plane variable is set; any other error means the operator
-// asked for the control plane and its settings are unusable.
 func Load(env Env, readFile func(string) ([]byte, error)) (*Config, error) {
 	if !Enabled(env) {
 		return nil, ErrDisabled
@@ -859,17 +648,10 @@ func Load(env Env, readFile func(string) ([]byte, error)) (*Config, error) {
 	return c, nil
 }
 
-// planValue is a plan's value written as a JSON number: a whole number,
-// kept as its decimal text.
 var planValue = regexp.MustCompile(`^(0|[1-9][0-9]{0,17})$`)
 
-// noDuplicateKeys refuses a configuration in which any object holds a key
-// twice, also when the two differ only in case. encoding/json matches keys
-// to fields without regard to case and keeps the last of two without a
-// word, so a second "plans" (or "Plans") after the first would replace it
-// unseen. Every object in the file is one of fileConfig's structs (or the
-// plans block, whose keys are lower-case names too), so no configuration
-// has a reason to hold two keys that fold to one.
+// encoding/json matches keys case-insensitively and silently keeps the last of two,
+// so a second "plans" (or "Plans") would replace the first unseen.
 func noDuplicateKeys(raw []byte) error {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	var value func(path string) error
@@ -918,10 +700,7 @@ func noDuplicateKeys(raw []byte) error {
 	return value("")
 }
 
-// decodePlans reads the plans block, an object of plans each an object of
-// limits, refusing a key written twice in either, also when the two differ
-// only in case: encoding/json keeps the last of two equal keys without a
-// word, so a limit written twice would be applied as whichever came last.
+// encoding/json would silently apply whichever of two equal keys came last.
 func decodePlans(raw []byte) (map[string]map[string]json.RawMessage, error) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	object := func(what, of string, each func(key string) error) error {
@@ -967,9 +746,6 @@ func decodePlans(raw []byte) (map[string]map[string]json.RawMessage, error) {
 	return out, nil
 }
 
-// loadPlans reads the plans block's values into text: a JSON string as
-// it is, a whole number as its digits. The keys, and what each value
-// means, are internal/cp/entitlements'.
 func loadPlans(in map[string]map[string]json.RawMessage) (map[string]map[string]string, error) {
 	out := make(map[string]map[string]string, len(in))
 	for plan, limits := range in {
@@ -996,8 +772,6 @@ func loadPlans(in map[string]map[string]json.RawMessage) (map[string]map[string]
 	return out, nil
 }
 
-// merge returns the one value given by the file or the environment. Both
-// present and different is contradictory and refused.
 func merge(env Env, name string, file *string) (string, error) {
 	ev, inEnv := env(name)
 	switch {
@@ -1027,7 +801,6 @@ func boolPtrString(p *bool) *string {
 	return &s
 }
 
-// secretEnvName is the variable that may carry an issuer's client secret.
 func secretEnvName(slug string) string {
 	return "LEM_OIDC_" + strings.ToUpper(strings.ReplaceAll(slug, "-", "_")) + "_CLIENT_SECRET"
 }
@@ -1077,20 +850,16 @@ func loadIssuer(env Env, readFile func(string) ([]byte, error), fi fileIssuer) (
 }
 
 var (
-	iceURL  = regexp.MustCompile(`^(stun|turn|turns):[\x21-\x7e]{1,250}$`)
-	slugRE  = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
-	ldhHost = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$`)
-	// printable is display text the CP itself accepts from configuration.
+	iceURL    = regexp.MustCompile(`^(stun|turn|turns):[\x21-\x7e]{1,250}$`)
+	slugRE    = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
+	ldhHost   = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$`)
 	printable = regexp.MustCompile(`^[\x20-\x7e]{1,64}$`)
 )
 
-// LabelHostPattern returns the label hosts' Host regex for suffix, t hosts
-// (a resource's own tab) included.
 func LabelHostPattern(suffix string) *regexp.Regexp {
 	return regexp.MustCompile(`^[art][a-z2-7]{20}\.` + regexp.QuoteMeta(suffix) + `$`)
 }
 
-// Validate checks every field, including the cross-field rules.
 func (c *Config) Validate() error {
 	var errs []error
 	bad := func(format string, args ...any) { errs = append(errs, fmt.Errorf("config: "+format, args...)) }
@@ -1107,14 +876,8 @@ func (c *Config) Validate() error {
 	case len(c.OriginSuffix) > 200 || !ldhHost.MatchString(c.OriginSuffix):
 		bad("origin suffix %q is not a lower-case DNS name of two or more labels", c.OriginSuffix)
 	default:
-		// Refuse a suffix that is itself a public suffix.
-		// One of the ICANN section (co.uk) no operator owns: always. One of
-		// the private section is a platform's (github.io, where anyone may
-		// register a label's name) unless the operator says it is their
-		// own listing (origin_suffix_owned: lemhosted.app). A
-		// listing only puts every label on its own site, and
-		// FramesCrossSite takes the site from a label host and asks the
-		// ICANN section too, so it turns nothing on.
+		// An ICANN public suffix (co.uk) is always refused; a private-section one is a platform's
+		// (github.io: anyone may register a label) unless origin_suffix_owned says it is the operator's.
 		if ps, icann := publicsuffix.PublicSuffix(c.OriginSuffix); ps == c.OriginSuffix {
 			switch {
 			case icann:
@@ -1263,14 +1026,10 @@ func (c *Config) Validate() error {
 		if err := validIssuerURL(iss.URL); err != nil {
 			bad("issuer %q: %v", iss.Slug, err)
 		} else if c := CanonicalIssuerURL(iss.URL, iss.Kind == KindGitHub); c != iss.URL {
-			// One exact string is stored, compared and shown (the file's
-			// value is canonicalised at load; this catches a Config built
-			// another way).
+			// One exact string is stored, compared and shown; this catches a Config built another way.
 			bad("issuer %q: issuer URL %q is not canonical (%q)", iss.Slug, iss.URL, c)
 		} else if gitHubHost(iss.URL) && (iss.Kind != KindGitHub || iss.URL != GitHubIssuer) {
-			// github.com's identity is only ever https://github.com, kind
-			// github, on GitHub's own endpoints (below): no other host
-			// of github.com, path or kind can claim it.
+			// github.com's identity is only ever https://github.com, kind github, on GitHub's own endpoints.
 			bad("issuer %q: an issuer at github.com must be exactly %s, kind %q", iss.Slug, GitHubIssuer, KindGitHub)
 		}
 		if urls[iss.URL] {
@@ -1315,15 +1074,7 @@ func (c *Config) Validate() error {
 	return errors.Join(errs...)
 }
 
-// validIssuerURL accepts an https URL with a host and no query, fragment or
-// user info. OIDC Discovery §3 compares the issuer exactly, so the value is
-// kept as written; a trailing slash is the operator's business.
-// CanonicalIssuerURL is the one form an issuer URL is kept in: the host in
-// lower case without a trailing dot or the default port 443. The path is
-// kept as written for an OIDC issuer, whose iss is compared exactly with
-// it; for a github issuer, whose identity is Lem's own, an empty or "/"
-// path is dropped. A value that does not parse is returned as is (Validate
-// refuses it).
+// OIDC Discovery compares the issuer exactly, so an OIDC issuer's path is kept as written.
 func CanonicalIssuerURL(s string, github bool) string {
 	u, err := url.Parse(s)
 	if err != nil || u.Host == "" {
@@ -1331,7 +1082,7 @@ func CanonicalIssuerURL(s string, github bool) string {
 	}
 	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
 	if strings.Contains(host, ":") {
-		host = "[" + host + "]" // an IPv6 literal
+		host = "[" + host + "]"
 	}
 	if p := u.Port(); p != "" && p != "443" {
 		host += ":" + p
@@ -1343,7 +1094,6 @@ func CanonicalIssuerURL(s string, github bool) string {
 	return u.String()
 }
 
-// gitHubHost reports an issuer URL on github.com or any host below it.
 func gitHubHost(s string) bool {
 	u, err := url.Parse(s)
 	if err != nil {
