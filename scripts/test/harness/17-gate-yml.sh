@@ -76,7 +76,12 @@ gq init -q
 echo base >"$GQ/docs/a.md"
 gq add -A && gq commit -q -m base
 GQ_MAIN="$(/usr/bin/git -C "$GQ" rev-parse HEAD)"
-gq update-ref refs/remotes/origin/main "$GQ_MAIN"
+# As on a runner: an origin holding main, and no refs/remotes/origin/main
+# in the checkout (actions/checkout fetches the queue's ref alone) until
+# the step fetches it.
+/usr/bin/git init -q --bare /tmp/gq-origin.git
+gq push -q /tmp/gq-origin.git "$GQ_MAIN:refs/heads/main"
+gq remote add origin /tmp/gq-origin.git
 echo 'package main' >"$GQ/cmd/lem/x.go"
 gq add -A && gq commit -q -m 'first entry: the engine'
 GQ_FIRST="$(/usr/bin/git -C "$GQ" rev-parse HEAD)"
@@ -109,7 +114,7 @@ gq checkout -q "$GQ_HEAD"
 check "gate.yml plan step: workflow_dispatch: everything" bash -c '[[ " $1 " == *" go_full "* && " $1 " == *" full "* ]]' _ "$(plan_step workflow_dispatch false '' '')"
 check "gate.yml plan step: the queue's head not the commit checked out: fails, no plan" not plan_step merge_group false refs/heads/main "$GQ_FIRST"
 check "gate.yml plan step: no base branch named: fails" not plan_step merge_group false '' "$GQ_HEAD"
-check "gate.yml plan step: a base branch not fetched (no merge base): fails" not plan_step merge_group false refs/heads/release "$GQ_HEAD"
+check "gate.yml plan step: a base branch origin does not have: fails" not plan_step merge_group false refs/heads/release "$GQ_HEAD"
 check "gate.yml plan step: a base ref that is not a branch: fails" not plan_step merge_group false 'main;x' "$GQ_HEAD"
 gq checkout -q --orphan unrelated
 gq rm -rq --cached .
@@ -138,3 +143,10 @@ NT=/tmp/nt
 rm -rf /tmp/nt && cp -r .github/workflows "$NT"
 awk '/^ +persist-credentials: false$/ && !d {d = 1; next} {print}' .github/workflows/go.yml >"$NT/go.yml"
 check "workflows: a go.yml checkout keeping its token fails the check" not no_token "$NT"
+# A number in an `a && 0 || b` expression is false: the queue's checkout
+# so the other branch wins: the queue would fetch 2 commits, not the history.
+no_falsy_and() { ! grep -v '^[[:space:]]*#' "$1" | grep -E "&& *(0|false|''|\"\")[[:space:]]*\|\|" >/dev/null; }
+check "gate.yml: no \`&& 0 ||\` (a false value that falls through)" no_falsy_and "$GY"
+sed "s/&& '0' || '2'/\&\& 0 || 2/" "$GY" >/tmp/gy-falsy.yml
+falsy_caught() { ! cmp -s "$GY" /tmp/gy-falsy.yml && ! no_falsy_and /tmp/gy-falsy.yml; }
+check "gate.yml: ... and the guard catches it" falsy_caught

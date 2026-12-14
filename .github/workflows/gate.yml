@@ -105,9 +105,10 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # A pull request: the merge commit and its first parent, the base
-          # it merges into. The queue: every branch's whole history, so the
-          # base branch is there to find the head's merge base with.
-          fetch-depth: ${{ github.event_name == 'merge_group' && 0 || 2 }}
+          # it merges into. The queue: the head's whole history (the plan
+          # fetches the base branch itself). A string: a bare 0 is false in
+          # an expression, so `&& 0 || 2` would give 2.
+          fetch-depth: ${{ github.event_name == 'merge_group' && '0' || '2' }}
           persist-credentials: false
 
       - name: What this change needs (scripts/ci-paths.sh)
@@ -128,7 +129,11 @@ jobs:
             # entry would bring to main, every earlier entry included.
             [[ "$QUEUE_HEAD" =~ ^[0-9a-f]{40}$ && "$QUEUE_BASE_REF" =~ ^refs/heads/[A-Za-z0-9._/-]+$ ]]
             [ "$(git rev-parse HEAD)" = "$QUEUE_HEAD" ]
-            base="$(git merge-base HEAD "refs/remotes/origin/${QUEUE_BASE_REF#refs/heads/}")"
+            # The checkout fetches the queue's ref alone: the base branch's
+            # tip is fetched here (a public repository, no token needed).
+            b="${QUEUE_BASE_REF#refs/heads/}"
+            git fetch --no-tags origin "+refs/heads/$b:refs/remotes/origin/$b"
+            base="$(git merge-base HEAD "refs/remotes/origin/$b")"
             [[ "$base" =~ ^[0-9a-f]{40}$ ]]
             git merge-base --is-ancestor "$base" "$QUEUE_HEAD"
             CI_TIER=queue scripts/ci-paths.sh "$base" "$QUEUE_HEAD" | tee -a "$GITHUB_OUTPUT"
