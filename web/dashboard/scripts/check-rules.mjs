@@ -165,6 +165,10 @@ function testOnly(p) {
   return ['.ts', '.tsx'].some((ext) => TEST_ONLY.test(stem + ext));
 }
 
+function isFile(p) {
+  return existsSync(p) && lstatSync(p).isFile();
+}
+
 // Every path under dir that is a symbolic link, from dir; never followed.
 function links(dir, out = [], at = dir) {
   if (!existsSync(dir)) return out;
@@ -191,7 +195,8 @@ export function checkTestOnly(root) {
         const t = target(f, m[3] ?? '');
         if (t !== '' && testOnly(t)) failures.push(`${f}: @${m[1]} of ${m[3]}, a test-only file`);
       }
-      if (/@import\s+(['"])tailwindcss\1/.test(text)) {
+      // Any form that brings Tailwind in (the package, or a part of it).
+      if (/tailwindcss/.test(text.replace(/\/\*[\s\S]*?\*\//g, ''))) {
         if (dirname(f) !== 'src') failures.push(`${f}: a Tailwind entry outside src/ (TAILWIND_NOT's base)`);
         for (const g of TAILWIND_NOT)
           if (!new RegExp(`@source\\s+not\\s+(['"])${g.replace(/[.*]/g, '\\$&')}\\1\\s*;`).test(text))
@@ -210,8 +215,16 @@ export function checkTestOnly(root) {
     }
     if (f.startsWith('src/') && /import\.meta\.glob|\bimport\s*\(\s*(?!['"])/.test(text))
       failures.push(`${f} globs or builds an import path, which could reach a test-only file`);
-    if (/^vite[^/]*\.config\.[cm]?[jt]s$/.test(f) && lists.test(text))
-      failures.push(`${f} lists a directory or globs, which could make a test-only file an input`);
+    // A vite config, and the local modules it imports.
+    if (/^vite[^/]*\.config\.[cm]?[jt]s$/.test(f))
+      for (const g of [f, ...[...text.matchAll(specs)].map((m) => target(f, m[2] ?? ''))]) {
+        if (g === '' || g.startsWith('..')) continue;
+        const file = ['', '.ts', '.js', '.mjs', '.mts'].map((e) => g + e).find((c) => isFile(join(root, c)));
+        if (file && lists.test(readFileSync(join(root, file), 'utf8')))
+          failures.push(
+            `${file} (${f}) lists a directory or globs, which could make a test-only file an input`,
+          );
+      }
   }
   for (const l of links(join(root, 'src'))) failures.push(`src/${l} is a symbolic link`);
   for (const dir of OUTSIDE)
@@ -319,6 +332,16 @@ function selfTest() {
     ['testonly', { 'scripts/build.mjs': "import { x } from '../src/test-utils.tsx';\n" }],
     ['testonly', { 'vite.config.ts': "const input = readdirSync('src').map((f) => `src/${f}`);\n" }],
     ['testonly', { 'vite.tab.config.ts': "const input = globSync('src/**/*.tsx');\n" }],
+    [
+      'testonly',
+      {
+        'vite.config.ts': "import { inputs } from './build/inputs';\n",
+        'build/inputs.ts': "export const inputs = readdirSync('src');\n",
+      },
+    ],
+    ['testonly', { 'src/theme.css': "@import 'tailwindcss/utilities';\n" }],
+    ['testonly', { 'src/theme.css': '@import "tailwindcss" source(none);\n' }],
+    ['testonly', { 'src/index.css': "@reference 'tailwindcss';\n" }],
     ['testonly', { 'src/lib/c.ts': { link: '../test-utils.tsx' } }],
     ['testonly', { 'src/pages': { link: '..' } }],
     [

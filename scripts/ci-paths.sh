@@ -145,7 +145,9 @@ DASH_TEST_ONLY='^web/dashboard/src/(([^/]+/)*[^/]+\.test\.tsx?|test-[^/]+\.tsx?)
 # The paths each suite reads. A .go file anywhere else is a package no
 # suite knows the reach of: it runs everything.
 GO='^(e2e|web/tests-runtime)/.*\.go$|^(go\.(mod|sum)$|cmd/|internal/|protocol/|install\.sh$|lem-release\.pub$|scripts/|deploy/bin/|docker/go\.Dockerfile)'
-DASH='^(web/dashboard/|internal/control/web/|internal/protocol/wire/schema\.json$|protocol/)'
+# The runtime and e2e suites' code too: check-rules (testonly) refuses an
+# import of a dashboard test from it, which only the dashboard check runs.
+DASH='^(web/dashboard/|internal/control/web/|internal/protocol/wire/schema\.json$|protocol/|(web/tests-runtime|e2e)/.*\.(ts|tsx|js|jsx|mjs|cjs)$)'
 RUNTIME='^(go\.(mod|sum)$|internal/|web/dashboard/|web/tests-runtime/)'
 E2E='^(go\.(mod|sum)$|cmd/|internal/|protocol/|web/dashboard/|e2e/|deploy/coturn/|deploy/pins\.env$)'
 BUNDLE='^(go\.(mod|sum)$|cmd/|internal/|protocol/|web/dashboard/|deploy/|e2e/(images|probe|userd|testapp|config)/|scripts/release/|install\.sh$|LICENSE$)'

@@ -168,6 +168,15 @@ check "ci-paths queue: a test beside the frame runtime it tests runs the full ti
 check "ci-paths fast: a test beside a dashboard page is the page's plan" bash -c '[ "$1" = "$2" ]' _ \
   "$(fplan web/dashboard/src/test-utils.tsx web/dashboard/src/components/MachineView.tsx)" "$(fplan web/dashboard/src/components/MachineView.tsx)"
 check "ci-paths: a test file beside an unknown path still runs everything" is_all web/dashboard/src/test-utils.tsx newdir/x
+# The runtime and e2e suites' code runs the dashboard check (its imports of
+# dashboard tests are refused there), in both tiers; their other files do not.
+for f in web/tests-runtime/tests/lib/rt.ts e2e/tests/lib/lem.ts web/tests-runtime/fakecp/server.mjs e2e/tests/specs/x.spec.ts; do
+  check "ci-paths queue: $f runs the dashboard check" has dashboard "$f"
+  check "ci-paths fast: $f runs the dashboard check" fhas dashboard "$f"
+done
+for f in web/tests-runtime/README.md e2e/compose.yaml e2e/probe/probe.go; do
+  check "ci-paths: $f does not run the dashboard check" lacks dashboard "$f"
+done
 # DASH_TEST_ONLY and check-rules.mjs's TEST_ONLY_ERE (a POSIX ERE, which
 # JavaScript reads the same) give each path the same verdict.
 TO_ERE="$(sed -n "s/^const TEST_ONLY_ERE = '\(.*\)';\$/\1/p" web/dashboard/scripts/check-rules.mjs | sed 's/\\\\/\\/g')"
