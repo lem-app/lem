@@ -21,7 +21,6 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// Code is an operation error code; the values are the wire op_error codes.
 type Code string
 
 const (
@@ -37,19 +36,16 @@ const (
 	ErrInterrupted         Code = "interrupted"
 	ErrStateUnavailable    Code = "state_unavailable"
 	ErrTooLarge            Code = "too_large"
-	ErrNameTaken           Code = "name_taken" // another terminal (or app) on the machine has the name
+	ErrNameTaken           Code = "name_taken"
 	ErrInternal            Code = "internal"
 )
 
-// Error is the engine's error. Message is fixed text written by the engine
-// and safe to send; Detail (stderr, paths) stays in the local journal.
-// Listener is set for foreign_listener on app.create only; ActiveOp
-// for busy.
+// Message is fixed text, safe to send; Detail stays in the local journal.
 type Error struct {
 	Code      Code             `json:"code"`
 	Message   string           `json:"message"`
 	Retryable bool             `json:"retryable"`
-	Detail    string           `json:"detail,omitempty"` // persisted locally, never sent
+	Detail    string           `json:"detail,omitempty"`
 	Listener  *wire.OpListener `json:"listener,omitempty"`
 	ActiveOp  string           `json:"active_op,omitempty"`
 }
@@ -61,7 +57,6 @@ func (e *Error) Error() string {
 	return string(e.Code) + ": " + e.Message
 }
 
-// Wire is the error as it may leave the engine: Detail never does.
 func (e *Error) Wire() *wire.OpError {
 	if e == nil {
 		return nil
@@ -69,32 +64,22 @@ func (e *Error) Wire() *wire.OpError {
 	return &wire.OpError{Code: string(e.Code), Message: e.Message, Retryable: e.Retryable, Listener: e.Listener}
 }
 
-// Errorf builds an error with a fixed message and a local-only detail.
 func Errorf(code Code, message, detail string) *Error {
 	return &Error{Code: code, Message: message, Retryable: code == ErrUnavailable || code == ErrBusy, Detail: detail}
 }
 
-// NotFound is the one refusal for every unknown or unauthorised resource.
-// It is always the same value, so two refusals encode to
-// identical bytes whatever their cause.
+// Always the same value, so every refusal encodes to identical bytes whatever its cause.
 func NotFound() *Error { return &Error{Code: ErrNotFound, Message: "not found"} }
 
-// AppChanged is the refusal of a guest's app stream or dial while a
-// program other than the one pinned for guests serves the app's port:
-// unavailable, with the contract's fixed text
-// (wire.AppChangedText), which the host turns into a 502 for an HTTP
-// request and a reset for a WebSocket.
 func AppChanged() *Error {
 	return &Error{Code: ErrUnavailable, Message: wire.AppChangedText, Retryable: true}
 }
 
-// IsAppChanged reports whether err is AppChanged.
 func IsAppChanged(err error) bool {
 	var e *Error
 	return errors.As(err, &e) && e.Code == ErrUnavailable && e.Message == wire.AppChangedText
 }
 
-// CodeOf returns err's code, internal for an error of another type.
 func CodeOf(err error) Code {
 	var e *Error
 	if errors.As(err, &e) {
@@ -103,7 +88,6 @@ func CodeOf(err error) Code {
 	return ErrInternal
 }
 
-// AsError converts err to *Error, wrapping a foreign error as internal.
 func AsError(err error) *Error {
 	if err == nil {
 		return nil

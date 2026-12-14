@@ -26,22 +26,16 @@ import (
 	"time"
 )
 
-// engineLog is the engine's own log file where no journal keeps one: on
-// darwin the engine plist names it in LEM_LOG_FILE (enginelog_darwin.go),
-// because launchd never rotates a StandardErrorPath. The
-// file becomes fds 1 and 2 (redirect), so a Go panic lands there too. It
-// is renamed to <path>.1, replacing the previous one, once it is past max:
-// checked at start and hourly. This file is the platform-free part, which
-// the Linux lanes test.
+// launchd never rotates a StandardErrorPath, so the engine rotates its own log.
 type engineLog struct {
 	path     string
 	max      int64
 	redirect func(*os.File) error
-	uid      int // the file's required owner: this process's euid
+	uid      int
 }
 
 const (
-	engineLogMax   = 8 << 20 // 8 MiB
+	engineLogMax   = 8 << 20
 	engineLogEvery = time.Hour
 )
 
@@ -52,9 +46,6 @@ func newEngineLog(path string, redirect func(*os.File) error) (*engineLog, error
 	return &engineLog{path: path, max: engineLogMax, redirect: redirect, uid: os.Geteuid()}, nil
 }
 
-// check rotates the file when it is past max, and opens it when start is
-// set, when it was rotated, or when it is gone (someone removed it).
-// Otherwise the open file is kept. Only a regular file is rotated.
 func (l *engineLog) check(start bool) error {
 	fi, err := os.Lstat(l.path)
 	switch {
@@ -70,9 +61,7 @@ func (l *engineLog) check(start bool) error {
 	return l.open()
 }
 
-// open opens the file for appending, mode 0600, and hands it to redirect.
-// A symlink, a FIFO or another user's file is refused: the path is in the
-// user's own state directory, but nothing there is followed.
+// A symlink, a FIFO or another user's file is refused: nothing in the state directory is followed.
 func (l *engineLog) open() error {
 	f, err := os.OpenFile(l.path, os.O_WRONLY|os.O_APPEND|os.O_CREATE|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0o600)
 	if err != nil {
@@ -95,8 +84,6 @@ func (l *engineLog) open() error {
 	return l.redirect(f)
 }
 
-// run checks the file every interval until ctx ends; report gets each
-// failure (it writes to the log, which is still the previous file).
 func (l *engineLog) run(ctx context.Context, every time.Duration, report func(error)) {
 	t := time.NewTicker(every)
 	defer t.Stop()

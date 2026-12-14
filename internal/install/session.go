@@ -33,40 +33,28 @@ import (
 	"github.com/lem-app/lem/internal/release"
 )
 
-// Installer is `lem install`, `lem update` and `lem uninstall` as logic
-// over injected paths and interfaces: main builds it from
-// the environment and the real system; tests from a temporary HOME and
-// fakes.
 type Installer struct {
 	Layout  Layout
-	Env     map[string]string // the shell's HOME, XDG_*, PATH
+	Env     map[string]string
 	EUID    int
-	Arch    string // runtime.GOARCH
-	Version string // this binary's version, for messages
-	Self    string // this binary's path, for a re-run in a transient unit
+	Arch    string
+	Version string
+	Self    string
 	Keys    release.KeySet
 
 	Systemd Systemd
-	Runner  Runner // runs tmux -V
+	Runner  Runner
 	Host    Host
 	Prompt  Prompter
 	Clock   Clock
 	Enroll  Enroller
 	Out     io.Writer
 
-	// DefaultCP is the control plane an unenrolled machine is enrolled to
-	// when no --cp is given (enroll.DefaultCPOrigin, the hosted service).
-	// Empty: there is none, and an interactive run asks for one.
 	DefaultCP string
 
-	// HTTP fetches releases for `lem update` without --from (fetch.go);
-	// nil means fetching is not available. Download, if set, is a mirror
-	// directory URL (https only) instead of the GitHub release URLs.
 	HTTP     *http.Client
 	Download string
 
-	// hook, if set (tests only), is called after each named step; an error
-	// stops the run there, as a crash would.
 	hook func(step string) error
 }
 
@@ -81,21 +69,17 @@ func (in *Installer) step(name string) error {
 	return nil
 }
 
-// session is one locked run over ~/.local/lib/lem.
 type session struct {
-	in   *Installer
-	ctx  context.Context
-	lib  *dir
-	lock *os.File
-	rec  *record
-	// offSaid: this run has said that the engine is off in Login Items.
+	in      *Installer
+	ctx     context.Context
+	lib     *dir
+	lock    *os.File
+	rec     *record
 	offSaid bool
 }
 
-// open takes the lock and loads install.json. With create, the library
-// directory is made first (and recorded as made once the record exists).
-// With lenient, an unreadable record is treated as empty (uninstall: a
-// corrupt record can only shrink what is deleted).
+// With lenient, an unreadable record is treated as empty: a corrupt record can only shrink
+// what uninstall deletes.
 func (in *Installer) open(ctx context.Context, create, lenient bool) (*session, error) {
 	if err := in.Layout.check(); err != nil {
 		return nil, err
@@ -160,7 +144,6 @@ func (in *Installer) open(ctx context.Context, create, lenient bool) (*session, 
 	return s, nil
 }
 
-// takeLock flocks .lock without waiting: a second concurrent run refuses.
 func (s *session) takeLock() error {
 	fd, err := unix.Openat(s.lib.fd(), lockName, unix.O_CREAT|unix.O_RDWR|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
 	if err != nil {
@@ -185,8 +168,6 @@ func (s *session) close() {
 	s.lib.close()
 }
 
-// save writes install.json durably. A record read leniently as corrupt
-// (schema 0) is never written back.
 func (s *session) save() error {
 	if s.rec.Schema != RecordSchema {
 		return nil
@@ -198,9 +179,7 @@ func (s *session) save() error {
 	return s.lib.writeAtomic(recordName, b, 0o600)
 }
 
-// mkdirChain creates the missing directories from below home down to path
-// (0700) and returns those it created, outermost first. Only path itself
-// must not be a symlink; it is opened with O_NOFOLLOW afterwards.
+// Only path itself must not be a symlink; it is opened with O_NOFOLLOW afterwards.
 func mkdirChain(home, path string) ([]string, error) {
 	if !isUnder(path, home) || path == home {
 		return nil, refuse(ErrLayout, path+" is not inside HOME", "")
@@ -223,8 +202,7 @@ func mkdirChain(home, path string) ([]string, error) {
 	return made, nil
 }
 
-// dirAt opens path (inside HOME), creating missing components: each one is
-// recorded as made before it is made.
+// Each component is recorded as made before it is made.
 func (s *session) dirAt(path string) (*dir, error) {
 	home := s.in.Layout.Home
 	var chain []string
@@ -249,7 +227,6 @@ func (s *session) dirAt(path string) (*dir, error) {
 	return openDir(path)
 }
 
-// subdir opens (creating, recorded) the directory name inside d.
 func (s *session) subdir(d *dir, name string) (*dir, error) {
 	if _, ok, err := d.lstat(name); err != nil {
 		return nil, err
@@ -266,22 +243,17 @@ func (s *session) subdir(d *dir, name string) (*dir, error) {
 	return d.sub(name)
 }
 
-// maxFile bounds a file the installer reads back to compare.
 const maxFile = release.MaxArchive + 1
 
-// putMode says what to do with an existing file that is not ours.
 type putMode int
 
 const (
-	strict  putMode = iota // refuse (version directories, ca.pem)
-	keep                   // report with a diff and keep it (units, tmux.conf)
-	replace                // overwrite it (--force and yes)
+	strict putMode = iota
+	keep
+	replace
 )
 
-// put makes d/name hold content by the write-ahead rule: an identical
-// file is only recorded; a file that is ours (a recorded hash, or one of
-// alsoOurs) is replaced after the new hash is recorded; any other file is
-// handled by mode. It reports whether it wrote.
+// Write-ahead: a file of ours is replaced only after its new hash is recorded.
 func (s *session) put(d *dir, name string, content []byte, perm os.FileMode, mode putMode, alsoOurs map[string]bool) (bool, error) {
 	path := d.join(name)
 	h := sum(content)
@@ -316,9 +288,6 @@ func (s *session) put(d *dir, name string, content []byte, perm os.FileMode, mod
 	return true, s.in.step("wrote " + path)
 }
 
-// link makes d/name a symlink to target, if it is absent or already a
-// link this installer set (or, for ~/.local/bin/lem, any link into the
-// library directory).
 func (s *session) link(d *dir, name, target string, ours func(cur string) bool) (bool, error) {
 	path := d.join(name)
 	cur, exists, err := d.readlink(name)
@@ -345,9 +314,7 @@ func (s *session) link(d *dir, name, target string, ours func(cur string) bool) 
 	return true, s.in.step("linked " + path)
 }
 
-// removeOurs deletes d/name if it is a regular file whose content is a
-// recorded hash; its fixed temporary name goes if the path is recorded at
-// all. Anything else stays. It reports whether something was kept.
+// Only a regular file whose content is a recorded hash is deleted; anything else stays.
 func (s *session) removeOurs(d *dir, name string) (kept bool, err error) {
 	path := d.join(name)
 	if st, ok, err := d.lstat(tmpName(name)); err == nil && ok && st.Mode&unix.S_IFMT == unix.S_IFREG && s.rec.file(path) != nil {
@@ -378,8 +345,6 @@ func (s *session) removeOurs(d *dir, name string) (kept bool, err error) {
 	return false, s.save()
 }
 
-// removeLink deletes d/name if it is a symlink to a recorded target (or
-// one ours accepts).
 func (s *session) removeLink(d *dir, name string, ours func(string) bool) (bool, error) {
 	path := d.join(name)
 	if st, ok, err := d.lstat(tmpName(name)); err == nil && ok && st.Mode&unix.S_IFMT == unix.S_IFLNK && s.rec.file(path) != nil {
@@ -406,7 +371,6 @@ func (s *session) removeLink(d *dir, name string, ours func(string) bool) (bool,
 	return false, s.save()
 }
 
-// rmdirOurs removes d/name if it is empty and recorded as made here.
 func (s *session) rmdirOurs(d *dir, name string) error {
 	path := d.join(name)
 	if !s.rec.createdDir(path) {
@@ -423,7 +387,6 @@ func (s *session) rmdirOurs(d *dir, name string) error {
 	return nil
 }
 
-// current and previous read the two version links ("" if absent).
 func (s *session) versionLink(name string) (string, error) {
 	t, ok, err := s.lib.readlink(name)
 	if err != nil || !ok {
@@ -435,9 +398,7 @@ func (s *session) versionLink(name string) (string, error) {
 	return t, nil
 }
 
-// storedRelease reads a version directory's manifest, as it was verified
-// when that version was installed. Its hash must be recorded (its key may
-// no longer be trusted, so the signature is not checked again).
+// Its key may no longer be trusted, so the recorded hash is checked, not the signature.
 func (s *session) storedRelease(v string) (*release.Manifest, []byte, error) {
 	vd, err := s.lib.sub(v)
 	if err != nil {
@@ -461,8 +422,6 @@ func (s *session) storedRelease(v string) (*release.Manifest, []byte, error) {
 	return m, b, nil
 }
 
-// staging is a .staging-<random> directory: the marker, the verified
-// manifest and signature and the hashed copy of the tarball.
 type staging struct {
 	s       *session
 	name    string
@@ -473,7 +432,6 @@ type staging struct {
 
 var stagingRE = regexp.MustCompile(`^\.staging-[A-Za-z0-9]{1,64}$`)
 
-// newStaging makes an empty marked staging directory (recorded).
 func (s *session) newStaging() (*staging, error) {
 	var r [8]byte
 	_, _ = rand.Read(r[:])
@@ -489,9 +447,7 @@ func (s *session) newStaging() (*staging, error) {
 	return &staging{s: s, name: name, d: d}, nil
 }
 
-// stage verifies-by-copy the release's tarball for this architecture
-// from dir and checks the staged copy's archive. Only the copy is read
-// from here on.
+// Only the copy is read from here on.
 func (s *session) stage(rel *release.Release, from string) (*staging, error) {
 	f, err := rel.TarballFor(s.in.Layout.goos(), s.in.Arch)
 	if err != nil {
@@ -527,8 +483,6 @@ func (s *session) stage(rel *release.Release, from string) (*staging, error) {
 	return st, nil
 }
 
-// stagingFiles are the fixed names a staging directory may hold, the only
-// ones removed from it.
 func stagingFiles(names []string, darwin bool) []string {
 	re := tarballRE
 	if darwin {
@@ -548,7 +502,7 @@ var (
 	darwinTarballRE = regexp.MustCompile(`^lem_[0-9a-z.-]{5,40}_darwin_arm64\.tar\.gz$`)
 )
 
-// remove deletes the staging directory file by file (never recursively).
+// File by file, never recursively.
 func (st *staging) remove() {
 	if st.tgz != nil {
 		_ = st.tgz.Close()
@@ -556,8 +510,6 @@ func (st *staging) remove() {
 	_ = st.s.removeStagingDir(st.d, st.name)
 }
 
-// removeStagingDir removes, by fixed names only, a staging directory that
-// holds the marker or is recorded as made by this installer.
 func (s *session) removeStagingDir(d *dir, name string) error {
 	defer d.close()
 	_, marked, _ := d.lstat(stagingMark)
@@ -569,7 +521,6 @@ func (s *session) removeStagingDir(d *dir, name string) error {
 		return err
 	}
 	if rd, err := d.sub("render"); err == nil {
-		// A run killed during verify leaves the verifier's runtime directory.
 		if err := removeVerifyRuntime(rd); err != nil {
 			rd.close()
 			return err
@@ -601,8 +552,6 @@ func (s *session) removeStagingDir(d *dir, name string) error {
 	return s.save()
 }
 
-// cleanStaging removes leftover staging directories of interrupted runs,
-// except the one this run was started from (install.sh's).
 func (s *session) cleanStaging(from string) error {
 	names, err := s.lib.names()
 	if err != nil {
@@ -623,10 +572,7 @@ func (s *session) cleanStaging(from string) error {
 	return nil
 }
 
-// buildVersion builds ~/.local/lib/lem/V/ from the staged archive's
-// allowlisted entries plus the manifest and signature (never by renaming
-// the staging directory). An existing V with another manifest
-// is the installed version with different hashes, refused.
+// Never built by renaming the staging directory.
 func (s *session) buildVersion(rel *release.Release, st *staging) error {
 	v := rel.Manifest.Version.String()
 	if _, ok, err := s.lib.lstat(v); err != nil {
@@ -697,13 +643,8 @@ func (s *session) buildVersion(rel *release.Release, st *staging) error {
 	return s.in.step("built " + v)
 }
 
-// versionFiles are the names removeVersion may delete at a version
-// directory's top level.
 var versionFiles = []string{"lem", "LICENSE", "THIRD_PARTY_NOTICES.md", "SOURCE", release.ManifestName, release.SignatureName}
 
-// removeVersion deletes a version directory: only allowlisted names,
-// the manifest and signature, each only if ours, opened relative to the
-// directory's descriptor without following symlinks.
 func (s *session) removeVersion(v string) error {
 	if !release.IsVersionDir(v) {
 		return nil
@@ -723,7 +664,7 @@ func (s *session) removeVersion(v string) error {
 		}
 	}
 	if ud, err := vd.sub("units"); err == nil {
-		for _, n := range append(s.in.Layout.templateNames(), s.in.Layout.legacyEngineUnit()) { // legacy.go: the old name, delete after v0.2
+		for _, n := range append(s.in.Layout.templateNames(), s.in.Layout.legacyEngineUnit()) {
 			if _, err := s.removeOurs(ud, n); err != nil {
 				ud.close()
 				return err

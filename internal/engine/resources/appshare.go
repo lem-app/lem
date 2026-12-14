@@ -32,38 +32,12 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// Sharing apps: what the engine adds to terminal sharing for an
-// app, whose guests reach a port the owner's own programs serve.
-//
-//   - The program pin: an app share pins, for its guests only, the
-//     program that serves the app's port (loopback.ProgramDigest). Every
-//     guest stream open and every guest dial checks it; another program,
-//     or one that cannot be told, holds the grant: the guest's requests are
-//     refused "app changed" and the inventory reports the grant held, until
-//     the pinned program serves the port again or the owner repins.
-//   - Presence: every connection that has had a stream to an app
-//     admitted, the owner's included, until its lease ends.
-//   - Revocation: a share that ends (revoked, expired, its app
-//     deleted) closes its guests' open streams here too, besides the
-//     verifier ending their leases.
-//
-// The pools per principal are transport's (manager.go), the guest stream
-// limits the host's (session.NewGuest*Budget), the header and method rules
-// the upstream's (loopback).
-
-// progRetry is how long a resolve that could not tell the program is
-// kept for its listening socket: a guest cannot make the engine scan the
-// process table more often than this per app, and a passing failure (the
-// process exiting as it was read) clears by itself.
+// A guest cannot make the engine scan the process table more often than this per app.
 const progRetry = 5 * time.Second
 
-// progKeys is how many listening-socket keys an app's resolves are kept
-// for: on darwin one listener has a key per process that last waited on
-// it (loopback.SocketKey), and a prefork server's workers take turns.
+// On darwin a listener has a key per process that last waited on it; prefork workers take turns.
 const progKeys = 8
 
-// progEntry is one of an app's resolves: the listening socket's identity
-// (loopback.SocketKey) and the program found for it.
 type progEntry struct {
 	key    string
 	digest [32]byte
@@ -71,22 +45,14 @@ type progEntry struct {
 	at     time.Time
 }
 
-// appUse is one connection using an app (presence): who, and the order it
-// came in.
 type appUse struct {
 	sub string
 	seq uint64
 }
 
-// appSharing reports whether the control session negotiated sharing apps
-// (Config.AppSharing; false when unset).
 func (m *Manager) appSharing() bool { return m.cfg.AppSharing != nil && m.cfg.AppSharing() }
 
-// programFor is the program serving rows, the listener of app id in t:
-// resolved only for a listening socket the app's last progKeys resolves
-// do not cover (or whose failure is older than progRetry), so the scan
-// runs once per restart of the app, not per request. Resolves are ordered
-// (resolveMu): a burst of guest requests to a changed app scans once.
+// Resolves are serialised (resolveMu), so a burst of guest requests to a changed app scans once.
 func (m *Manager) programFor(id string, t loopback.Tables, root string, rows []loopback.Socket) ([32]byte, error) {
 	key := loopback.SocketKey(t, rows)
 	m.resolveMu.Lock()
@@ -115,7 +81,6 @@ func (m *Manager) programFor(id string, t loopback.Tables, root string, rows []l
 	return d, err
 }
 
-// newPin is a program pin of digest, with a fresh salt.
 func newPin(digest [32]byte) *state.ProgramPin {
 	var salt [16]byte
 	if _, err := rand.Read(salt[:]); err != nil {
@@ -126,7 +91,6 @@ func newPin(digest [32]byte) *state.ProgramPin {
 		Hash: base64.RawURLEncoding.EncodeToString(h[:])}
 }
 
-// pinMatches reports whether digest is the program p pins.
 func pinMatches(p *state.ProgramPin, digest [32]byte) bool {
 	salt, err1 := base64.RawURLEncoding.DecodeString(p.Salt)
 	want, err2 := base64.RawURLEncoding.DecodeString(p.Hash)
@@ -137,14 +101,7 @@ func pinMatches(p *state.ProgramPin, digest [32]byte) bool {
 	return subtle.ConstantTimeCompare(h[:], want) == 1
 }
 
-// pinFor is the pin a share of app r takes now, at share.grant or repin:
-// the UID pin alone for an app whose listener is another user's or that is
-// pinned "none" (no process of theirs can be read); else the program that
-// serves its port now. When nothing of the app's UID listens, or the
-// program cannot be told, there is nothing to pin: the grant is refused
-// unavailable (retryable), as the app must be running to be shared. No
-// pin is ever taken later, at a dial, where a guest's timing would choose
-// the program.
+// No pin is ever taken later, at a dial, where a guest's timing would choose the program.
 func (m *Manager) pinFor(r *state.Resource) (*state.ProgramPin, *resource.Error) {
 	pin := r.App.Pin
 	if pin.None || pin.UID != m.cfg.EngineUID {
@@ -164,7 +121,6 @@ func (m *Manager) pinFor(r *state.Resource) (*state.ProgramPin, *resource.Error)
 	return newPin(d), nil
 }
 
-// listener reads the tables the guard reads and its listener for g.
 func (m *Manager) listener(g loopback.Guard) (loopback.Tables, loopback.Listener, []loopback.Socket, bool) {
 	root := g.ProcRoot
 	if root == "" {
@@ -181,10 +137,7 @@ func (m *Manager) listener(g loopback.Guard) (loopback.Tables, loopback.Listener
 	return t, l, rows, true
 }
 
-// checkProgram is the program check of a guest of share via on app id,
-// with the listener's rows in t: nil when the share's pin admits the
-// program that serves them, else resource.AppChanged() and the grant
-// held. A share that is gone or carries no pin fails closed.
+// A share that is gone or carries no pin fails closed.
 func (m *Manager) checkProgram(via, id string, t loopback.Tables, rows []loopback.Socket) error {
 	if m.hooks.noProgramPin {
 		return nil
@@ -206,32 +159,15 @@ func (m *Manager) checkProgram(via, id string, t loopback.Tables, rows []loopbac
 	return nil
 }
 
-// programGate is the Guard.Program of a guest's pool for share via on app
-// id: checkProgram at each dial.
 func (m *Manager) programGate(via, id string) func(loopback.Tables, []loopback.Socket) error {
 	return func(t loopback.Tables, rows []loopback.Socket) error { return m.checkProgram(via, id, t, rows) }
 }
 
-// checkEvery bounds the program check at a guest's stream open: at most
-// once per this, per app and share, so one guest's requests never stand
-// in for another's check (a held guest of the app is checked on his own
-// clock, and served again once the pinned program is back).
+// Per app and share, so one guest's requests never stand in for another's check.
 const checkEvery = time.Second
 
-// checkProgramNow is the program check at a guest's stream open, before
-// any dial: a guest whose grant is held is refused even on a pooled
-// connection, and one whose pinned program is back is served again.
-//
-// It reads the system's TCP tables, so a guest's requests may not drive
-// it at their own rate: within checkEvery of the share's last check on
-// the app, the last answer stands (a held grant is refused, another let through).
-// Every new upstream connection is still checked at its dial
-// (Guard.Program, on the tables the guard reads anyway, the resolve cached
-// per listening socket). The residual: for at most checkEvery, a request
-// on a pooled connection is not checked again. That connection was
-// dialled to the pinned program, and a program that leaves the port
-// closes it; it reaches another program only if the pinned process execs
-// in place keeping its connections, the owner's own doing.
+// Rate-limited because it reads the system's TCP tables. For up to checkEvery a request on a
+// pooled connection is not rechecked; that connection was dialled to the pinned program.
 func (m *Manager) checkProgramNow(via, id string, g loopback.Guard) error {
 	if !m.checkDue(id, via) {
 		if m.isHeld(via) {
@@ -242,11 +178,8 @@ func (m *Manager) checkProgramNow(via, id string, g loopback.Guard) error {
 	return m.checkProgramTables(via, id, g)
 }
 
-// checkKey is one share's program checks on one app (checkDue).
 type checkKey struct{ app, via string }
 
-// checkDue reports whether the program check of share via on app id is
-// due at a stream open, and if so records that it runs now.
 func (m *Manager) checkDue(id, via string) bool {
 	now := m.cfg.Now()
 	k := checkKey{id, via}
@@ -262,9 +195,6 @@ func (m *Manager) checkDue(id, via string) bool {
 	return true
 }
 
-// checkProgramTables is the program check on the tables read now. When
-// the guard would refuse the dial anyway (nothing listens, another UID,
-// the tables unreadable) it is left to the dial, which says so.
 func (m *Manager) checkProgramTables(via, id string, g loopback.Guard) error {
 	t, l, rows, ok := m.listener(g)
 	if !ok || (g.Pin.None && l.Found) || (!g.Pin.None && (!l.Found || l.Ambiguous || l.UID != g.Pin.UID)) {
@@ -273,7 +203,6 @@ func (m *Manager) checkProgramTables(via, id string, g loopback.Guard) error {
 	return m.checkProgram(via, id, t, rows)
 }
 
-// shareRow is the share with id in the current state, or nil.
 func (m *Manager) shareRow(id string) *state.Share {
 	st := m.cfg.Store.Snapshot()
 	if st == nil {
@@ -286,10 +215,6 @@ func (m *Manager) shareRow(id string) *state.Share {
 	return nil
 }
 
-// setHeld records whether share via, on app id, is held. A change bumps
-// inventory_seq (the snapshot's grants[].held, debounced). A grant that
-// becomes held has its guest's open streams on the app closed (the old
-// program's WebSockets and responses) and its pooled connections dropped.
 func (m *Manager) setHeld(via, id string, held bool) {
 	m.pinMu.Lock()
 	_, was := m.held[via]
@@ -311,7 +236,6 @@ func (m *Manager) setHeld(via, id string, held bool) {
 	}
 }
 
-// isHeld reports whether share via is held.
 func (m *Manager) isHeld(via string) bool {
 	m.pinMu.Lock()
 	defer m.pinMu.Unlock()
@@ -319,8 +243,6 @@ func (m *Manager) isHeld(via string) bool {
 	return ok
 }
 
-// recheckHeld checks each held grant again (Run, every reconcile), so that
-// a hold clears once the pinned program is back even before a guest asks.
 func (m *Manager) recheckHeld() {
 	m.pinMu.Lock()
 	held := make(map[string]string, len(m.held))
@@ -342,15 +264,13 @@ func (m *Manager) recheckHeld() {
 	}
 }
 
-// bumpSeq records a change of what the inventory reports beyond the rows
-// (presence, held): inventory_seq in one write, and a snapshot scheduled.
 func (m *Manager) bumpSeq() {
 	m.strMu.Lock()
 	if m.closed {
 		m.strMu.Unlock()
 		return
 	}
-	m.bgWG.Add(1) // under the lock Close sets closed with, so Wait follows
+	m.bgWG.Add(1) // under Close's lock, so Wait follows
 	m.strMu.Unlock()
 	defer m.bgWG.Done()
 	if err := m.cfg.Store.Update(func(st *state.State) error { st.InventorySeq++; return nil }); err == nil {
@@ -358,8 +278,6 @@ func (m *Manager) bumpSeq() {
 	}
 }
 
-// closeGuestStreams closes every open stream that stream selects and
-// drops the pools that pool selects, outside the lock.
 func (m *Manager) closeGuestStreams(stream func(*liveStream) bool, pool func(transKey) bool) {
 	m.strMu.Lock()
 	var fs []func()
@@ -385,11 +303,7 @@ func (m *Manager) closeGuestStreams(stream func(*liveStream) bool, pool func(tra
 	wg.Wait()
 }
 
-// endRevokedGuests is the engine's own end of a share, at every
-// change of the shares: a guest stream whose share is gone (revoked, its
-// resource ended) or past its not_after in CP time is closed, and its pool
-// dropped, whatever the lease says. The verifier ends the lease too; this
-// does not wait for it. A gone share's hold goes with it.
+// Does not wait for the verifier to end the lease.
 func (m *Manager) endRevokedGuests() {
 	if m.hooks.noRevokeClose {
 		return
@@ -415,14 +329,10 @@ func (m *Manager) endRevokedGuests() {
 		}
 	}
 	m.pinMu.Unlock()
-	// Outside the caller's locks (update runs under opMu): a stream's close
-	// may wait on its own I/O.
+	// Outside the caller's locks: a stream's close may wait on its own I/O.
 	go m.closeGuestStreams(func(ls *liveStream) bool { return !live(ls.via) }, func(k transKey) bool { return !live(k.via) })
 }
 
-// appPresent records that the connection of lease l, of user sub, has had
-// a stream to app id admitted (presence): one entry per connection,
-// whatever its requests, until its lease ends.
 func (m *Manager) appPresent(id string, l lease, sub string) {
 	m.attMu.Lock()
 	if _, ok := m.appWho[id][l]; ok {
@@ -451,7 +361,6 @@ func (m *Manager) appPresent(id string, l lease, sub string) {
 	}()
 }
 
-// appGone drops a deleted app's presence and its last resolve.
 func (m *Manager) appGone(id string) {
 	m.attMu.Lock()
 	_, had := m.appWho[id]
@@ -472,8 +381,6 @@ func (m *Manager) appGone(id string) {
 	}
 }
 
-// appAttachedLocked is attached_by's app entries (mode use), in a stable
-// order: by app, then by arrival; attMu held.
 func (m *Manager) appAttachedLocked() []wire.Attachment {
 	ids := make([]string, 0, len(m.appWho))
 	for id := range m.appWho {
@@ -494,15 +401,9 @@ func (m *Manager) appAttachedLocked() []wire.Attachment {
 	return out
 }
 
-// RefusedMethod reports a request method no app stream may carry, the
-// owner's included: CONNECT, TRACE and TRACK, in any letter case
-// (loopback.RefusedMethod). The host refuses the SYN with it; the
-// upstream refuses the request again.
+// Refused for the owner too; the upstream refuses the request again.
 func RefusedMethod(m string) bool { return loopback.RefusedMethod(m) }
 
-// guestGuard is the app-sharing part of a guest's app stream open: the
-// program check now, then the guard of the guest's own pool, which checks
-// it at each dial.
 func (m *Manager) guestGuard(g protocol.Grant, id string, guard loopback.Guard) (loopback.Guard, error) {
 	if m.hooks.noProgramPin {
 		return guard, nil

@@ -85,23 +85,18 @@ func runEnroll(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// startEngineJob starts the engine's job (macOS: bootstraps its placed
-// plist). Tests replace it.
 var startEngineJob = func(l install.Layout) error {
 	return newSupervisor(execRunner{}, l).Start(context.Background(), install.EngineLabel+".plist")
 }
 
-// afterEnroll is what lem enroll does and says once enrolled. On macOS a
-// job the revoked engine booted out itself (install.StoppedItself) is
-// started again, as KeepAlive's respawn picked up a new enrollment before the
-// engine booted itself out; a job the user turned off in Login Items (plist placed, not loaded,
-// no marker) is left alone. Otherwise it prints what to run next.
+// On macOS a job the revoked engine booted out itself is started again; one the user
+// turned off in Login Items (plist placed, not loaded, no marker) is left alone.
 func afterEnroll(l install.Layout) string {
 	plist := filepath.Join(l.UnitDir(), install.EngineLabel+".plist")
 	if fi, err := os.Stat(plist); err == nil && fi.Mode().IsRegular() && install.StoppedItself(l) {
 		_ = install.ClearStoppedItself(l)
 		if err := startEngineJob(l); err != nil {
-			_ = install.MarkStoppedItself(l) // lem install or update starts it
+			_ = install.MarkStoppedItself(l)
 			return fmt.Sprintf("Starting Lem Engine failed (%v). Lem may be turned off in System Settings > General > Login Items & Extensions: turn \"lem\" on there. Otherwise start it: launchctl bootstrap gui/%d %s", err, os.Getuid(), plist)
 		}
 		return "Started Lem Engine (" + install.EngineLabel + "): it had stopped itself when this machine was removed."
@@ -109,9 +104,6 @@ func afterEnroll(l install.Layout) string {
 	return afterEnrollHint(l)
 }
 
-// afterEnrollHint is what to run next, verbatim: on a machine lem install
-// set up (its engine unit is in place), start that unit; otherwise install
-// Lem, which finds the enrollment and starts the engine.
 func afterEnrollHint(l install.Layout) string {
 	if h, ok := darwinStartHint(l); ok {
 		return h
@@ -122,13 +114,10 @@ func afterEnrollHint(l install.Layout) string {
 	return "Install Lem Engine (it keeps this enrollment): curl -fsSL https://lem.gg/install.sh | sh"
 }
 
-// ttyOpener opens the controlling terminal for openConsole; tests replace
-// it with a pseudo-terminal or a failure.
 var ttyOpener = openControllingTTY
 
-// enrollConfig is one enrollment asked on this console:
-// interactive only with a person at a terminal, answers read only from it,
-// typed-ahead input on it discarded before the question.
+// Answers come only from the controlling terminal, and typed-ahead input is discarded
+// before the question.
 func (c *console) enrollConfig(origin string, dir *devstate.Dir, issuer, account, tenant string) enroll.Config {
 	return enroll.Config{
 		CPOrigin:      origin,
@@ -144,10 +133,6 @@ func (c *console) enrollConfig(origin string, dir *devstate.Dir, issuer, account
 	}
 }
 
-// enrollOrigin is the control plane lem enroll uses: --cp (an https
-// origin; one trailing slash is dropped), or without it the hosted service
-// (enroll.DefaultCPOrigin), and the one line that says which before
-// anything is done.
 func enrollOrigin(cp string) (origin, line string, err error) {
 	if cp == "" {
 		return enroll.DefaultCPOrigin, "Enrolling this machine to " + enroll.DefaultCPOrigin +
@@ -159,8 +144,6 @@ func enrollOrigin(cp string) (origin, line string, err error) {
 	return cp, "Enrolling this machine to " + cp + ".", nil
 }
 
-// cpFlag checks an explicit --cp: an https origin such as
-// https://lem.example (one trailing slash is dropped).
 func cpFlag(cp string) (string, error) {
 	cp = strings.TrimSuffix(cp, "/")
 	if err := protocol.ValidateOrigin(cp); err != nil {
@@ -171,7 +154,6 @@ func cpFlag(cp string) (string, error) {
 
 var osHint = regexp.MustCompile(`^[a-z0-9_.-]{1,32}$`)
 
-// hints describe the machine on the approval page (display only).
 func hints() wire.Hints {
 	h := wire.Hints{EngineVersion: version}
 	if name, err := os.Hostname(); err == nil {

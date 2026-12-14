@@ -26,18 +26,14 @@ import (
 	"unicode/utf8"
 )
 
-// ID prefixes.
 const (
 	PrefixTerminal  = "trm"
 	PrefixApp       = "app"
 	PrefixOperation = "op"
 )
 
-// crockford is the ULID alphabet: Crockford base32, canonical upper case.
 const crockford = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 
-// NewID returns "<prefix>_<ULID>": 48 bits of Unix milliseconds and 80
-// random bits, 26 characters whose first is 0-7.
 func NewID(prefix string, now time.Time) string {
 	var b [16]byte
 	binary.BigEndian.PutUint64(b[:8], uint64(now.UnixMilli())<<16)
@@ -55,9 +51,7 @@ func NewID(prefix string, now time.Time) string {
 	return prefix + "_" + string(out[:])
 }
 
-// ParseID reports whether s is exactly "<prefix>_<ULID>" with a canonical
-// upper-case Crockford ULID whose first character is 0-7. Nothing else is
-// an ID: adoption after state loss relies on this being strict.
+// Adoption after state loss relies on this being strict.
 func ParseID(prefix, s string) bool {
 	ulid, ok := strings.CutPrefix(s, prefix+"_")
 	if !ok || len(ulid) != 26 || ulid[0] < '0' || ulid[0] > '7' {
@@ -71,8 +65,6 @@ func ParseID(prefix, s string) bool {
 	return true
 }
 
-// ValidRef reports whether ref names a terminal or app by a well-formed ID
-// of its kind's prefix.
 func ValidRef(ref Ref) bool {
 	switch ref.Kind {
 	case KindTerminal:
@@ -83,12 +75,9 @@ func ValidRef(ref Ref) bool {
 	return false
 }
 
-// MaxLabelBytes is the label cap.
 const MaxLabelBytes = 64
 
-// ValidateLabel enforces the wire label format: 1..64 bytes of
-// UTF-8, no control or bidi/invisible characters, no '#'. Labels are
-// display-only and never reach tmux or a shell.
+// Labels are display-only and never reach tmux or a shell.
 func ValidateLabel(s string) error {
 	if s == "" || len(s) > MaxLabelBytes {
 		return Errorf(ErrInvalidArgument, "label must be 1 to 64 bytes", fmt.Sprintf("%d bytes", len(s)))
@@ -104,10 +93,7 @@ func ValidateLabel(s string) error {
 	return nil
 }
 
-// ValidateNewLabel is ValidateLabel for the label a create gives, which
-// must also hold something other than white space: a blank name is not a
-// name. Stored rows are checked with ValidateLabel only, so a blank label
-// made before this rule still loads.
+// Stored rows use ValidateLabel only, so a blank label made before this rule still loads.
 func ValidateNewLabel(s string) error {
 	if err := ValidateLabel(s); err != nil {
 		return err
@@ -118,9 +104,7 @@ func ValidateNewLabel(s string) error {
 	return nil
 }
 
-// forbiddenDisplay mirrors the wire text rule beyond controls: format
-// characters (bidi, zero-width, BOM), separators other than space, tags
-// and noncharacters.
+// Must stay in step with the wire text rule.
 func forbiddenDisplay(r rune) bool {
 	switch {
 	case unicode.Is(unicode.Cf, r), unicode.Is(unicode.Zl, r), unicode.Is(unicode.Zp, r):
@@ -138,12 +122,9 @@ var (
 	loopback6 = netip.MustParseAddr("::1")
 )
 
-// IsLoopbackLiteral reports whether a is exactly 127.0.0.1 or ::1: not
-// another 127/8 address, not ::ffff:127.0.0.1, not a zoned ::1.
+// Exactly 127.0.0.1 or ::1: not another 127/8 address, not ::ffff:127.0.0.1, not a zoned ::1.
 func IsLoopbackLiteral(a netip.Addr) bool { return a == loopback4 || a == loopback6 }
 
-// ValidateUpstream is the loopback resolver's Validate, applied on
-// create and on load.
 func ValidateUpstream(u Upstream) error {
 	if u.Kind != UpstreamLoopback {
 		return Errorf(ErrNotResolvable, "upstream kind is not supported", string(u.Kind))

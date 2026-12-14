@@ -22,14 +22,8 @@ import (
 	"syscall"
 )
 
-// checkSocketDir is the rule for a tmux socket path the engine did not
-// derive itself (darwin's LEM_TMUX_SOCK, platform_darwin.go): an absolute,
-// clean path whose parent directory is a real directory (not a symlink),
-// owned by uid, and neither group- nor other-writable. Otherwise another
-// user could put a tmux server of their own at the path, and the engine
-// would attach the browser's terminal to it: tmux checks its default
-// socket directory, never a -S path. On Linux
-// the socket's parent is $XDG_RUNTIME_DIR, the user's own 0700 tmpfs.
+// Otherwise another user could put their own tmux server at the path and get the browser's terminal:
+// tmux checks its default socket directory, never a -S path.
 func checkSocketDir(sock string, uid int) error {
 	if !filepath.IsAbs(sock) || filepath.Clean(sock) != sock {
 		return fmt.Errorf("tmux socket %q is not a clean absolute path", sock)

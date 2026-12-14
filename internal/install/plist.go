@@ -26,20 +26,8 @@ import (
 	"strings"
 )
 
-// LaunchAgent plist rendering, the plist analogue of the
-// systemd rules in render.go, frozen at the first release that lists a
-// darwin tarball. The templates are data from the signed tarball; any
-// binary renders any release's plists with exactly five placeholders in
-// exactly one context:
-//
-//   - @LEM_BIN@, @TMUX_BIN@, @TMUX_SOCK@, @TMUX_CONF@ or @ENGINE_LOG@ as the
-//     entire text content of a <string> element, rendered XML-escaped
-//     (&, <, >);
-//
-// and never in tmux.conf. A value that is not an absolute path, or that
-// holds a control character, is refused. Any other @NAME@ token, or a
-// placeholder anywhere else (a <key>, a comment, part of a string), refuses
-// the template, so nothing is switched.
+// Frozen: any binary renders any release's plists. A placeholder is only ever the whole text
+// of a <string>; anywhere else, or any other @NAME@, refuses the template.
 
 const (
 	phTmuxSock  = "@TMUX_SOCK@"
@@ -49,7 +37,6 @@ const (
 	stringClose = "</string>"
 )
 
-// plistValues are the absolute paths the plist placeholders stand for.
 type plistValues struct {
 	LemBin, TmuxBin, TmuxSock, TmuxConf, EngineLog string
 }
@@ -70,7 +57,6 @@ func (v plistValues) lookup(token string) (string, bool) {
 	return "", false
 }
 
-// checkPlistValue refuses a value a plist <string> path cannot carry.
 func checkPlistValue(p string) error {
 	if !filepath.IsAbs(p) {
 		return fmt.Errorf("%q is not an absolute path", p)
@@ -88,8 +74,6 @@ func checkPlistValue(p string) error {
 
 var xmlEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
 
-// renderPlist substitutes the placeholders of the template name (a plist
-// or tmux.conf).
 func renderPlist(name string, tmpl []byte, v plistValues) ([]byte, error) {
 	for _, p := range []string{v.LemBin, v.TmuxBin, v.TmuxSock, v.TmuxConf, v.EngineLog} {
 		if err := checkPlistValue(p); err != nil {
@@ -127,8 +111,6 @@ func renderPlist(name string, tmpl []byte, v plistValues) ([]byte, error) {
 	return []byte(out.String()), nil
 }
 
-// plistDict is the top-level <dict> of a plist as the verifier reads it:
-// the keys it checks, as strings or string arrays.
 type plistDict struct {
 	keys    []string
 	strings map[string]string
@@ -137,10 +119,7 @@ type plistDict struct {
 
 var errPlist = errors.New("not a launchd property list")
 
-// parsePlist decodes the subset of the plist DTD a LaunchAgent uses: one
-// <plist> holding one <dict>, whose values are <string>, <array> of
-// <string>, <dict>, <integer>, <true/> or <false/>. A duplicate key, text
-// outside the elements or anything else is refused.
+// A duplicate key, stray text or anything else is refused.
 func parsePlist(b []byte) (*plistDict, error) {
 	d := xml.NewDecoder(bytes.NewReader(b))
 	d.Strict = true
@@ -172,8 +151,6 @@ func parsePlist(b []byte) (*plistDict, error) {
 		}
 		return nil
 	}
-	// text reads the character data of an element whose start was read,
-	// through its end.
 	text := func() (string, error) {
 		var s strings.Builder
 		for {
@@ -301,10 +278,6 @@ func parsePlist(b []byte) (*plistDict, error) {
 	return p, nil
 }
 
-// checkPlist is the Go half of the darwin verify, after
-// plutil -lint: the rendered plist decodes, its Label
-// is the one its file name says, ProgramArguments[0] is an absolute path
-// to an existing executable, and no placeholder is left.
 func checkPlist(name string, b []byte) error {
 	if tokenRE.Match(b) {
 		return fmt.Errorf("%s: a placeholder is left after rendering", name)

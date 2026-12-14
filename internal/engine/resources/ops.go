@@ -30,20 +30,15 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// Outcome is an operation's result as operation.result reports it.
 type Outcome struct {
 	Key    string
 	OpID   string
 	State  resource.OpState
 	Target *resource.Ref
 	Error  *resource.Error
-	// Sealed is a succeeded app.discover's answer, sealed to the request's
-	// reply_key (discover.go).
 	Sealed string
 }
 
-// Result is the operation.result for the operation.request whose envelope
-// id is requestID. The envelope is filled by wire.Encode.
 func (o Outcome) Result(requestID string) wire.OperationResult {
 	r := wire.OperationResult{RequestID: requestID, Key: o.Key, OpID: o.OpID, State: string(o.State), Error: o.Error.Wire(),
 		Sealed: o.Sealed}
@@ -53,9 +48,7 @@ func (o Outcome) Result(requestID string) wire.OperationResult {
 	return r
 }
 
-// RefusedResult is the operation.result for a request whose permit or
-// document ForOperationRequest refused: not_found, with the audit reason
-// for the control plane (never relayed), and no key.
+// The reason is for the control plane's audit, never relayed.
 func RefusedResult(requestID string, err error) wire.OperationResult {
 	r := wire.OperationResult{RequestID: requestID, State: string(resource.OpFailed), Error: resource.NotFound().Wire()}
 	var re *protocol.RejectError
@@ -75,7 +68,6 @@ func outcomeOf(op resource.Operation) Outcome {
 	return o
 }
 
-// args is the decoded args of an admitted request.
 type args struct {
 	tc *wire.TerminalCreateArgs
 	ac *wire.AppCreateArgs
@@ -84,28 +76,8 @@ type args struct {
 	ad *wire.AppDiscoverArgs
 }
 
-// ApplyOperation runs an operation the verifier verified
-// (PermitVerifier.VerifyOperationRequest): op binds the grant, the exact
-// request bytes (whose RequestHash keys idempotency) and the document. The
-// engine acts only on that document. A VerifiedOperation the verifier did
-// not make is refused as not_found.
-//
-// Order: the admission checks of the grant (steps 1-4); idempotency on (principal,
-// key): the same key and hash return the existing operation in whatever
-// state, a different hash is idempotency_mismatch, and this comes before
-// step 5 so that a resend of a stop or delete that succeeded returns that
-// operation; step 5; args validation; one active
-// operation per resource (busy); the write-ahead persist, in which a
-// create is refused name_taken if its name is held (names.go); the step;
-// the final persist. accepted, if not nil, is called once the operation runs.
-//
-// A rename (terminal.rename, app.rename) has no step: its name check, the
-// new label and the operation, finished, are one write (rename).
-//
-// version is the control version of the session that carried the
-// document: its args are checked at it (wire.DecodeOperationAt), so a
-// document that version does not define (an app share.grant below 4) is
-// refused as invalid_argument, whatever the verifier let through.
+// Idempotency comes before step 5, so a resend of a stop or delete that succeeded returns that
+// operation. Args are checked at the carrying session's version, whatever the verifier let through.
 func (m *Manager) ApplyOperation(ctx context.Context, op protocol.VerifiedOperation, version int, accepted func(Outcome)) Outcome {
 	if !op.Valid() {
 		return Outcome{State: resource.OpFailed, Error: resource.NotFound()}
@@ -126,7 +98,7 @@ func (m *Manager) applyOperation(ctx context.Context, g protocol.Grant, request 
 	case resource.OpAppDelete, resource.OpAppRename:
 		targetKind = resource.KindApp
 	case resource.OpShareGrant:
-		targetKind = req.Target.Kind // a terminal or an app: the permit's scope says which
+		targetKind = req.Target.Kind
 		if targetKind != resource.KindTerminal && targetKind != resource.KindApp {
 			return fail(resource.NotFound())
 		}
@@ -138,8 +110,6 @@ func (m *Manager) applyOperation(ctx context.Context, g protocol.Grant, request 
 		return fail(resource.AsError(err))
 	}
 	if kind == resource.OpAppDiscover {
-		// Nothing is kept: no operation record, no idempotency entry, no
-		// state write (discover.go).
 		return m.appDiscover(ctx, g, req, version)
 	}
 
@@ -171,8 +141,7 @@ func (m *Manager) applyOperation(ctx context.Context, g protocol.Grant, request 
 		m.opMu.Unlock()
 		return fail(resource.AsError(err))
 	}
-	// Restart reconciliation must be complete for the kind's resources: app
-	// operations need no tmux.
+	// App operations need no tmux.
 	if ready := m.appsReady && (m.termsReady || targetKind == resource.KindApp || kind == resource.OpAppCreate); !ready {
 		m.opMu.Unlock()
 		return fail(resource.Errorf(resource.ErrUnavailable, "engine is reconciling", ""))
@@ -194,10 +163,7 @@ func (m *Manager) applyOperation(ctx context.Context, g protocol.Grant, request 
 	if active := m.active[op.Target.ID]; aerr == nil && active != "" {
 		aerr = &resource.Error{Code: resource.ErrBusy, Message: "another operation is running on this resource", Retryable: true, ActiveOp: active}
 	}
-	// refuse records op as refused, so that a resend of its key gets the
-	// same answer, and ends the opMu section.
 	refuse := func(aerr *resource.Error) Outcome {
-		// Kept only as long as idempotency needs (MaxRefusedOps).
 		op.State, op.Error, op.FinishedAt, op.Refused = resource.OpFailed, aerr, &now, true
 		err := m.update(func(st *state.State) error {
 			st.Operations = append(st.Operations, op)
@@ -228,13 +194,8 @@ func (m *Manager) applyOperation(ctx context.Context, g protocol.Grant, request 
 		label = a.ac.Label
 	}
 
-	// Write-ahead: the operation as running, and for terminal.create the
-	// new row as starting (so its tmux name is fixed), in one atomic write,
-	// before tmux or the network is touched. A create's name is
-	// checked in the same write (names.go): under opMu, which orders every
-	// create, and under the store's lock, which orders every other write
-	// (adoption names its rows in its own), so of two creates of one name
-	// exactly one gets it.
+	// Write-ahead, before tmux or the network is touched. The name check is in the same write, under
+	// opMu and the store's lock, so of two creates of one name exactly one gets it.
 	var prev resource.TerminalState
 	var taken *resource.Error
 	err = m.update(func(st *state.State) error {
@@ -277,7 +238,7 @@ func (m *Manager) applyOperation(ctx context.Context, g protocol.Grant, request 
 	}
 	m.active[op.Target.ID] = op.ID
 	if kind == resource.OpAppCreate {
-		m.creating[op.Target.ID] = label // its row is added when it finishes
+		m.creating[op.Target.ID] = label
 	}
 	m.opMu.Unlock()
 	if accepted != nil {
@@ -293,8 +254,6 @@ func (m *Manager) applyOperation(ctx context.Context, g protocol.Grant, request 
 	switch kind {
 	case resource.OpTerminalCreate:
 		finalize, opErr, err = m.runTerminalCreate(ctx, op, a.tc)
-		// Which half of a create that stays "starting" stalled: tmux
-		// here, or the state write and the inventory after it.
 		log.Printf("resources: %s %s %s: tmux returned after %s (error %v, %v)", op.Kind, op.ID, op.Target.ID,
 			m.cfg.Now().Sub(started).Round(time.Millisecond), opErr, err)
 	case resource.OpTerminalStop:
@@ -337,19 +296,8 @@ func (m *Manager) applyOperation(ctx context.Context, g protocol.Grant, request 
 	return outcomeOf(op)
 }
 
-// rename is terminal.rename and app.rename, called with opMu held (it
-// ends the section). One write checks the name, sets the label and
-// records the operation as succeeded: nothing outside state.json changes,
-// so there is no step for a write-ahead to cover, and a rename is never
-// left running. The check is in the same write as the label, under opMu
-// (which orders it with every create and rename) and the store's lock
-// (adoption), so of two that want one name exactly one gets it, as for
-// creates (names.go). A name only this resource holds is free for it,
-// and a rename that keeps the name (case or outer spaces) is never
-// refused. Only the label and updated_at change: the terminal's tmux
-// session, the app's route, its origin (derived from IDs, origin.go) and
-// every open stream are left as they are. A refusal (name_taken) is
-// recorded, so a resend of its key gets the same answer.
+// One write checks the name, sets the label and records the operation, under opMu and the
+// store's lock, so of two renames to one name exactly one gets it.
 func (m *Manager) rename(op resource.Operation, label string, rawArgs json.RawMessage, refuse func(*resource.Error) Outcome) Outcome {
 	now := op.CreatedAt
 	var taken *resource.Error
@@ -358,7 +306,7 @@ func (m *Manager) rename(op resource.Operation, label string, rawArgs json.RawMe
 	err := m.update(func(st *state.State) error {
 		i := st.Find(op.Target.ID)
 		if i < 0 || st.Resources[i].Ref.Kind != op.Target.Kind {
-			return resource.NotFound() // pruned since it was admitted
+			return resource.NotFound()
 		}
 		r := &st.Resources[i]
 		if !sameName(r.Label, label) {
@@ -421,11 +369,7 @@ func removeApp(st *state.State, ref resource.Ref) {
 	}
 }
 
-// decodeArgs validates the document's args with the wire contract's strict
-// decoder, at version, the carrying session's (wire.DecodeOperationAt).
-// The document is rebuilt from ForOperationRequest's fields (key, kind,
-// target, args) so that what is validated is exactly what the engine acts
-// on.
+// Rebuilt from ForOperationRequest's fields, so what is validated is exactly what the engine acts on.
 func decodeArgs(kind resource.OpKind, req protocol.OperationRequest, version int) (args, *resource.Error) {
 	doc, err := json.Marshal(struct {
 		Key    string          `json:"key"`
@@ -491,7 +435,6 @@ func (m *Manager) runTerminalCreate(ctx context.Context, op resource.Operation, 
 				return
 			}
 			if e.Code == resource.ErrInvalidArgument || e.Code == resource.ErrUnsupported {
-				// The request never became a terminal: no row is left behind.
 				st.Resources = append(st.Resources[:i], st.Resources[i+1:]...)
 				return
 			}

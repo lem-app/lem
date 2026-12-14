@@ -17,8 +17,6 @@ func defaultShellArgv() []string {
 	return []string{"cmd.exe"}
 }
 
-// Browser and CLI interactive sessions use the Windows ConPTY API through
-// go-pty, providing terminal echo, line editing, VT output, and resize events.
 const platformSupportsPTY = true
 
 func terminateShellProcess(process *os.Process) error { return process.Kill() }
@@ -35,10 +33,8 @@ func finishPTY(terminal ptylib.Pty, output *shellOutput, timeout time.Duration) 
 		_ = output.wait(shellOutputCloseGrace)
 		return false
 	}
-	// ClosePseudoConsole can wait for its output to be drained on Windows
-	// versions before 11 24H2. Close it concurrently with the output reader,
-	// but keep our read pipe open until it reaches EOF. go-pty's Close closes
-	// that pipe immediately and can discard the child's final buffered bytes.
+	// ClosePseudoConsole can wait for its output to drain before Windows 11 24H2. Keep the read
+	// pipe open until EOF: go-pty's Close closes it at once and can drop the final bytes.
 	closed := make(chan struct{})
 	go func() {
 		windows.ClosePseudoConsole(windows.Handle(conpty.Fd()))
@@ -48,8 +44,6 @@ func finishPTY(terminal ptylib.Pty, output *shellOutput, timeout time.Duration) 
 	if !drained {
 		output.cancel()
 	}
-	// Closing our pipe handles force-unblocks both a stalled reader and older
-	// ClosePseudoConsole implementations after the bounded drain period.
 	_ = conpty.InputPipe().Close()
 	_ = conpty.OutputPipe().Close()
 	if !drained {
@@ -66,10 +60,7 @@ func finishPTY(terminal ptylib.Pty, output *shellOutput, timeout time.Duration) 
 func signalFromName(name string) os.Signal {
 	switch name {
 	case "INT", "SIGINT", "TERM", "SIGTERM", "KILL", "SIGKILL":
-		// os.Process.Signal only implements Kill on Windows, so explicit INT
-		// and TERM requests terminate the whole shell session rather than
-		// returning to its prompt. True Ctrl-C process-group delivery via
-		// GenerateConsoleCtrlEvent is intentionally deferred.
+		// os.Process.Signal only implements Kill on Windows, so INT and TERM end the whole shell session.
 		return os.Kill
 	}
 	return nil

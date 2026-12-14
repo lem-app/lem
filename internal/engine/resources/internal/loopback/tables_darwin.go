@@ -31,27 +31,18 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// sysctl is the standard library's sysctl(3). x/sys/unix exposes only
-// SysctlRaw, which reads into exactly the size the kernel estimated a
-// moment before; the buffer here must be able to grow. syscall keeps this
-// symbol and its signature for golang.org/x/net/route, which links it the
-// same way (syscall/linkname_bsd.go: "Do not remove or change the type
-// signature").
+// The standard library's sysctl, linked by name: x/sys has only SysctlRaw, whose buffer cannot
+// grow. x/net/route links it the same way, which keeps its signature stable.
 //
 //go:linkname sysctl syscall.sysctl
 func sysctl(mib []int32, old *byte, oldlen *uintptr, new *byte, newlen uintptr) error
 
 const (
 	pcblistName = "net.inet.tcp.pcblist_n"
-	// pcblistMax bounds the buffer: 64 MiB is about 100 000 TCP PCBs of
-	// 616 bytes.
-	pcblistMax = 64 << 20
+	pcblistMax  = 64 << 20
 )
 
-// systemTables reads the listener tables from the net.inet.tcp.pcblist_n
-// sysctl, which an unprivileged process may read in full, every user's
-// sockets included, and parses them (ParsePcblist). ok
-// is always true on darwin: there is no /proc to fall back to.
+// Any unprivileged process may read every user's sockets here; darwin has no /proc fallback.
 func systemTables() (t Tables, ok bool, err error) {
 	buf, err := readPcblist(0)
 	if err != nil {
@@ -61,11 +52,8 @@ func systemTables() (t Tables, ok bool, err error) {
 	return t, true, err
 }
 
-// readPcblist reads the sysctl into a buffer of the kernel's estimate (or
-// of initial bytes, for tests), doubling it on ENOMEM, which means sockets
-// were opened since the estimate: a local user opening sockets cannot make
-// the read fail by outpacing a fixed headroom.
-// Past pcblistMax, or on any other error, it fails, and the guard refuses.
+// Grows on ENOMEM, so a local user opening sockets cannot make the read fail by outpacing a
+// fixed headroom.
 func readPcblist(initial int) ([]byte, error) {
 	mib, err := nameToMIB(pcblistName)
 	if err != nil {
@@ -92,11 +80,7 @@ func readPcblist(initial int) ([]byte, error) {
 	return nil, fmt.Errorf("sysctl %s: more than %d bytes", pcblistName, pcblistMax)
 }
 
-// processName is app.discover's process name on darwin: the p_comm of
-// process pid, from the kern.proc.pid sysctl (an unprivileged read), only
-// when the process's real and effective UID are both uid, the engine's.
-// p_comm is the executable's name, at most 16 bytes; no arguments, path
-// or environment are read. ok is false when there is none.
+// Only when the real and effective UID are the engine's; p_comm only, no arguments, path or environment.
 func processName(pid int32, uid uint32) (string, bool) {
 	if pid <= 0 {
 		return "", false
@@ -118,36 +102,27 @@ func processName(pid int32, uid uint32) (string, bool) {
 	return cleanName(b)
 }
 
-// proc_info(2), the system call under libproc's proc_pidinfo and
-// proc_pidpath (XNU bsd/sys/proc_info.h): flavors and sizes of the two
-// reads pidProgram makes.
+// proc_info(2), the call under libproc (bsd/sys/proc_info.h).
 const (
-	procInfoCallPIDInfo  = 2    // PROC_INFO_CALL_PIDINFO
-	procPIDVnodePathInfo = 9    // PROC_PIDVNODEPATHINFO
-	procPIDPathInfo      = 11   // PROC_PIDPATHINFO
-	pathInfoSize         = 4096 // PROC_PIDPATHINFO_MAXSIZE
-	// struct proc_vnodepathinfo is two struct vnode_info_path (the working
-	// directory, then the root), each a struct vnode_info (152 bytes) and
-	// a MAXPATHLEN (1024) path.
+	procInfoCallPIDInfo  = 2
+	procPIDVnodePathInfo = 9
+	procPIDPathInfo      = 11
+	pathInfoSize         = 4096
+	// Two vnode_info_path (cwd, then root), each a vnode_info (152 bytes) and a 1024-byte path.
 	vnodePathInfoSize = 2 * (vnodeInfoSize + maxPathLen)
 	vnodeInfoSize     = 152
 	maxPathLen        = 1024
 )
 
-// The descriptor reads of socketHolders (bsd/sys/proc_info.h).
 const (
-	procInfoCallPIDFDInfo = 3 // PROC_INFO_CALL_PIDFDINFO
-	procPIDListFDs        = 1 // PROC_PIDLISTFDS
-	procPIDFDSocketInfo   = 3 // PROC_PIDFDSOCKETINFO
-	fdInfoSize            = 8 // struct proc_fdinfo: int32 proc_fd, uint32 proc_fdtype
-	fdTypeSocket          = 2 // PROX_FDTYPE_SOCKET
-	// struct socket_fdinfo: a struct proc_fileinfo (24 bytes), then a
-	// struct socket_info: soi_stat (136), soi_so at 160, soi_pcb, soi_type,
-	// soi_protocol at 180, soi_family at 184, ..., soi_kind at 256, and
-	// soi_proto at 264: for SOCKINFO_TCP a struct tcp_sockinfo, whose
-	// struct in_sockinfo has insi_gencnt at +8 and is followed by
-	// tcpsi_state at +80. The kernel writes the whole struct (816 bytes on
-	// current releases) and refuses a buffer that is too small.
+	procInfoCallPIDFDInfo = 3
+	procPIDListFDs        = 1
+	procPIDFDSocketInfo   = 3
+	fdInfoSize            = 8
+	fdTypeSocket          = 2
+	// struct socket_fdinfo: proc_fileinfo (24), then socket_info: soi_so at 160, soi_kind at 256,
+	// soi_proto at 264 (tcp_sockinfo: insi_gencnt at +8, tcpsi_state at +80). The kernel refuses a
+	// buffer smaller than the whole struct.
 	socketFDInfoBuf = 2048
 	offSoiSo        = 160
 	offSoiProtocol  = 180
@@ -155,12 +130,10 @@ const (
 	offInsiGencnt   = 264 + 8
 	offTcpsiState   = 264 + 80
 	socketFDInfoMin = offTcpsiState + 4
-	sockinfoTCP     = 2 // SOCKINFO_TCP
-	tsiListen       = 1 // TSI_S_LISTEN
+	sockinfoTCP     = 2
+	tsiListen       = 1
 )
 
-// procInfoCall is proc_info(call, pid, flavor, arg, buf): the bytes the
-// kernel wrote, or with no buf the size it would.
 func procInfoCall(call int, pid int32, flavor int, arg uint64, buf []byte) (int, error) {
 	var p unsafe.Pointer
 	if len(buf) > 0 {
@@ -174,23 +147,15 @@ func procInfoCall(call int, pid int32, flavor int, arg uint64, buf []byte) (int,
 	return int(r), nil
 }
 
-// procInfo is proc_info(PROC_INFO_CALL_PIDINFO, pid, flavor, 0, buf).
 func procInfo(pid int32, flavor int, buf []byte) (int, error) {
 	return procInfoCall(procInfoCallPIDInfo, pid, flavor, 0, buf)
 }
 
-// socketHolders is, for each listening socket of rows, the lowest-PID
-// process of uid that holds it (program.go), each PID once. The engine
-// user's processes are read in ascending PID order with discovery's bounds
-// (maxProcs, maxFDs). A descriptor is a row's socket when its soi_so is
-// the row's handle (xso_so) and its insi_gencnt the row's generation, so
-// a socket is matched by what it is, not by its address (an AF_INET6
-// socket bound to ::ffff:0.0.0.0 sits in the IPv4 table), and the walk
-// stops once every row's socket has its first holder: the order makes
-// that holder the lowest PID. A row without a handle, a socket not found,
-// or a read that fails is an error (fail closed).
+// Sockets are matched by handle and generation, not address (an AF_INET6 socket on ::ffff:0.0.0.0
+// sits in the IPv4 table). Ascending PID order makes the first holder the lowest PID; a socket not
+// found or a failed read is an error.
 func socketHolders(uid uint32, rows []Socket) ([]int32, error) {
-	want := map[uint64]uint64{} // handle -> generation
+	want := map[uint64]uint64{}
 	for _, s := range rows {
 		if s.Handle == 0 || s.Gen == 0 {
 			return nil, errors.New("a listening socket without a handle")
@@ -222,7 +187,7 @@ func socketHolders(uid uint32, rows []Socket) ([]int32, error) {
 		}
 		n, err := procInfo(pid, procPIDListFDs, nil)
 		if err != nil || n <= 0 {
-			continue // gone, or no descriptors to read
+			continue
 		}
 		if n > budget*fdInfoSize {
 			return nil, errors.New("past the scan's bounds")
@@ -245,7 +210,7 @@ func socketHolders(uid uint32, rows []Socket) ([]int32, error) {
 			clear(fb)
 			m, err := procInfoCall(procInfoCallPIDFDInfo, pid, procPIDFDSocketInfo, uint64(fd), fb)
 			if err != nil || m < socketFDInfoMin {
-				continue // closed meanwhile
+				continue
 			}
 			so := ne.Uint64(fb[offSoiSo:])
 			gen, ok := want[so]
@@ -254,7 +219,7 @@ func socketHolders(uid uint32, rows []Socket) ([]int32, error) {
 			}
 			if ne.Uint32(fb[offSoiKind:]) != sockinfoTCP || ne.Uint32(fb[offSoiProtocol:]) != ipprotoTCP ||
 				ne.Uint32(fb[offTcpsiState:]) != tsiListen || ne.Uint64(fb[offInsiGencnt:]) != gen {
-				continue // not the row's socket: a handle reused by another
+				continue // a handle reused by another socket
 			}
 			found[so] = true
 			hit = true
@@ -269,7 +234,6 @@ func socketHolders(uid uint32, rows []Socket) ([]int32, error) {
 	return holders, nil
 }
 
-// cString is b up to its first NUL, which it must have.
 func cString(b []byte) (string, bool) {
 	i := bytes.IndexByte(b, 0)
 	if i <= 0 {
@@ -278,8 +242,6 @@ func cString(b []byte) (string, bool) {
 	return string(b[:i]), true
 }
 
-// ownProcess is the start time of process pid, when its real and
-// effective UID are both uid, the engine's.
 func ownProcess(pid int32, uid uint32) (string, error) {
 	k, err := unix.SysctlKinfoProc("kern.proc.pid", int(pid))
 	if err != nil || k == nil || k.Proc.P_pid != pid {
@@ -295,15 +257,8 @@ func startOf(k *unix.KinfoProc) string {
 	return strconv.FormatInt(k.Proc.P_starttime.Sec, 10) + "." + strconv.Itoa(int(k.Proc.P_starttime.Usec))
 }
 
-// pidProgram is the program of process pid on darwin (program.go): its
-// executable's absolute path (PROC_PIDPATHINFO, the vnode's path, as
-// proc_pidpath), its working directory (PROC_PIDVNODEPATHINFO) and its
-// arguments (the kern.procargs2 sysctl), which an unprivileged process may
-// read for its own user's processes; only when the process's real and
-// effective UID are both uid, the engine's, and its start time is the same
-// after the reads (not a PID reused meanwhile). Any failure, or a path
-// that is not absolute, is an error, and the guests of the app fail
-// closed.
+// The start time is read again after the reads, so a reused PID is not taken for the process;
+// any failure fails the app's guests closed.
 func pidProgram(pid int32, uid uint32) (identity, error) {
 	start, err := ownProcess(pid, uid)
 	if err != nil {
@@ -339,7 +294,7 @@ func pidProgram(pid int32, uid uint32) (identity, error) {
 	return identity{exe: exe, cwd: cwd, args: args}, nil
 }
 
-// nameToMIB is sysctlnametomib(3): the magic OID 0.3 translates a name.
+// The magic OID 0.3 translates a name.
 func nameToMIB(name string) ([]int32, error) {
 	var buf [unix.CTL_MAXNAME + 2]int32
 	n := uintptr(unix.CTL_MAXNAME) * unsafe.Sizeof(buf[0])
