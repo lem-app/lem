@@ -13,22 +13,10 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// shadcn/ui's Dialog API (new-york style) on the native <dialog> element, in
-// Lem's brand tokens (index.css). The dashboard is served with
-// style-src 'self', so nothing here may inject a <style> element (Radix
-// Dialog's react-remove-scroll does): showModal() gives the top layer, the
-// focus trap, the inert page behind, Escape and ::backdrop natively, and
-// close() hands the focus back to the element that had it.
-//
-// The children render only while open, so a form inside starts afresh each
-// time. Where showModal is missing (jsdom), the open attribute is set instead.
-// The element to focus first carries data-autofocus (else the browser
-// focuses the first focusable one). On a touch screen (a coarse primary
-// pointer) the dialog itself takes the focus instead: a field focused on
-// open raises the on-screen keyboard over half the dialog. The dialog is
-// named by its title, so a screen reader announces it; the page behind
-// stays inert and Escape and the X work as ever. Nothing changes where the
-// pointer is fine.
+// Native <dialog>, not Radix: style-src 'self' forbids the <style> element Radix's scroll lock
+// injects.
+// On a coarse pointer the dialog takes the focus, not a field: a focused field raises the keyboard
+// over half the dialog.
 
 import { XIcon } from '@phosphor-icons/react';
 import {
@@ -75,11 +63,6 @@ const sizes = {
   lg: 'md:max-w-2xl',
 } as const;
 
-/**
- * A modal dialog, named by its DialogTitle. `open` drives showModal() and
- * close(); Escape, the close button and a click on the backdrop call
- * onOpenChange(false), and the caller decides.
- */
 export function Dialog({
   open,
   onOpenChange,
@@ -94,17 +77,13 @@ export function Dialog({
   onOpenChange: (open: boolean) => void;
   children?: ReactNode;
   size?: keyof typeof sizes;
-  /** The X at the top right; on by default. */
   showClose?: boolean;
-  /** Whether a click on the backdrop closes it (off while a form has
-   * input it would lose); Escape and the X always do. */
   dismissOnBackdrop?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const title = useId();
   const description = useId();
-  // A press that starts inside and ends on the backdrop (selecting text)
-  // is no click on the backdrop.
+  // A press that starts inside and ends on the backdrop (selecting text) is not a backdrop click.
   const downOnBackdrop = useRef(false);
 
   useLayoutEffect(() => {
@@ -113,8 +92,7 @@ export function Dialog({
     if (open) show(el);
     else hide(el);
   }, [open]);
-  // Unmounted while open (its owner went away): closed first, while still
-  // in the document, so the focus goes back to where it was.
+  // Closed before unmount, while still in the document, so the focus goes back where it was.
   useLayoutEffect(() => {
     const el = ref.current;
     return () => {
@@ -125,14 +103,11 @@ export function Dialog({
   return (
     <dialog
       ref={ref}
-      // Closed, it is out of the accessibility tree everywhere (jsdom has
-      // no dialog:not([open]) rule).
+      // jsdom has no dialog:not([open]) rule.
       hidden={!open}
       aria-labelledby={title}
       aria-describedby={description}
       className={cn(
-        // Centred by the user agent (margin: auto); a sheet at the bottom
-        // below md. Not displayed while closed (the UA's dialog:not([open])).
         'm-auto outline-none max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] overflow-hidden rounded-xl border border-border bg-surface p-0 text-foreground shadow-[0_24px_64px_rgba(12,12,12,0.18)] open:flex open:flex-col',
         'max-md:mb-0 max-md:max-h-[calc(100dvh-3rem)] max-md:w-full max-md:max-w-none max-md:rounded-b-none max-md:border-b-0 max-md:pb-[env(safe-area-inset-bottom)]',
         'backdrop:bg-[rgba(12,12,12,0.38)]',
@@ -140,12 +115,11 @@ export function Dialog({
         className,
       )}
       onCancel={(e) => {
-        // Escape: the caller closes it (`open` stays the truth).
         e.preventDefault();
         onOpenChange(false);
       }}
       onClose={() => {
-        // Closed by the browser itself (Escape pressed twice): say so.
+        // Closed by the browser itself (Escape pressed twice).
         if (open) onOpenChange(false);
       }}
       onPointerDown={(e) => {
@@ -198,7 +172,6 @@ export function DialogDescription({ className, ...props }: ComponentProps<'p'>) 
   return <p id={description} className={cn('text-sm text-muted-foreground', className)} {...props} />;
 }
 
-/** The part that scrolls when the dialog is taller than the viewport. */
 export function DialogBody({ className, ...props }: ComponentProps<'div'>) {
   return (
     <div className={cn('flex min-h-0 flex-col gap-4 overflow-y-auto px-5 py-2', className)} {...props} />

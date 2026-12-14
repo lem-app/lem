@@ -28,9 +28,6 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// Own-tab bounds that one party cannot hold for everyone.
-
-// scope is a problem body's scope member ("" when absent).
 func scope(t *testing.T, r *cptest.Response) string {
 	t.Helper()
 	var p struct {
@@ -47,8 +44,6 @@ func postNonce(x *tabClient) *cptest.Response {
 	return x.do(http.MethodPost, "/__lem/tab/nonce", nil, http.Header{"Content-Type": {"application/json"}})
 }
 
-// The per-address table filled with addresses refuses no
-// new address: the network's limit alone decides for it, and still does.
 func TestTabFullAddressTableRefusesNoOne(t *testing.T) {
 	parallel(t)
 	w := tabWorld(t)
@@ -70,9 +65,6 @@ func TestTabFullAddressTableRefusesNoOne(t *testing.T) {
 	t.Fatalf("with the address table full, the network's limit did not hold")
 }
 
-// The network is charged first, so addresses its limit
-// refuses take no room in the address table; and a 429 by the network's
-// limit says so, one by the address's does not.
 func TestTabNetworkChargedFirst(t *testing.T) {
 	parallel(t)
 	w := tabWorld(t)
@@ -103,8 +95,6 @@ func TestTabNetworkChargedFirst(t *testing.T) {
 	if got := w.h.Core.Hub.TabAddrKeys(); got != keys {
 		t.Fatalf("refused /64s took room in the address table: %d → %d", keys, got)
 	}
-	// The address's own limit: no scope, and it leaves its network's budget
-	// to the others.
 	y := &tabClient{t: t, h: w.h, host: c.host, ip: "203.0.113.30"}
 	limited := -1
 	for k := 0; k <= live.TabRequestsPerAddr; k++ {
@@ -125,9 +115,6 @@ func TestTabNetworkChargedFirst(t *testing.T) {
 	}
 }
 
-// One address at its full rate is refused alone: what it
-// sends past its own limit charges nothing, so the rest of its network is
-// still served.
 func TestTabOneAddressCannotSpendItsNetwork(t *testing.T) {
 	parallel(t)
 	w := tabWorld(t)
@@ -148,8 +135,6 @@ func TestTabOneAddressCannotSpendItsNetwork(t *testing.T) {
 	}
 }
 
-// The network table filled with networks refuses no new
-// network either: those it does not hold share the overflow allowance.
 func TestTabFullNetworkTableRefusesNoOne(t *testing.T) {
 	parallel(t)
 	w := tabWorld(t)
@@ -161,9 +146,6 @@ func TestTabFullNetworkTableRefusesNoOne(t *testing.T) {
 	}
 }
 
-// Sockets waiting for tab.auth are bounded per address,
-// per wider network (429, scope network) and in all (503), so that a few
-// addresses cannot hold the whole.
 func TestTabPendingSocketsPerNetwork(t *testing.T) {
 	parallel(t)
 	w := tabWorld(t)
@@ -199,14 +181,12 @@ func TestTabPendingSocketsPerNetwork(t *testing.T) {
 			}
 		}
 	}
-	// Per address.
 	for i := 0; i < live.TabHandshakesPerAddr; i++ {
 		if s, resp := dial("203.0.113.40"); s == nil {
 			t.Fatalf("socket %d: %v", i, resp)
 		}
 	}
 	refused("203.0.113.40", http.StatusTooManyRequests, "", "a socket past the address's")
-	// Per wider network: /64s of one /48.
 	n := 0
 	for a := 0; n < live.TabHandshakesPerWide; a++ {
 		for i := 0; i < live.TabHandshakesPerAddr && n < live.TabHandshakesPerWide; i++ {
@@ -222,7 +202,6 @@ func TestTabPendingSocketsPerNetwork(t *testing.T) {
 	}
 	want := int64(live.TabHandshakesPerAddr + live.TabHandshakesPerWide + 1)
 	eventually(t, "the sockets waiting", func() bool { return w.h.Core.Hub.TabHandshakes() == want })
-	// In all.
 	release := w.h.Core.Hub.HoldTabPending(live.TabHandshakes - int(want))
 	refused("2001:db8:b::1", http.StatusServiceUnavailable, "", "a socket past the whole")
 	release()
@@ -236,8 +215,6 @@ func TestTabPendingSocketsPerNetwork(t *testing.T) {
 	eventually(t, "the count back to 0", func() bool { return w.h.Core.Hub.TabHandshakes() == 0 })
 }
 
-// Resending a code, with no fetch headers (a non-browser
-// client), counts against the rate and is audited spent once.
 func TestTabExchangeResendBounded(t *testing.T) {
 	parallel(t)
 	w := tabWorld(t)
@@ -270,8 +247,6 @@ func TestTabExchangeResendBounded(t *testing.T) {
 	}
 }
 
-// One network's share of the spent set full refuses that
-// network's nonces only.
 func TestTabSpentSharePerNetwork(t *testing.T) {
 	parallel(t)
 	w := tabWorld(t)
@@ -289,8 +264,6 @@ func TestTabSpentSharePerNetwork(t *testing.T) {
 	}
 }
 
-// Reads are limited per read token, so two windows of one tab
-// session each read at the shell's rate.
 func TestTabReadsPerToken(t *testing.T) {
 	parallel(t)
 	w := tabWorld(t)
@@ -312,8 +285,6 @@ func TestTabReadsPerToken(t *testing.T) {
 	}
 }
 
-// A tab session reads TabReadsPerSession a minute in all,
-// however many tokens it mints.
 func TestTabReadsPerSession(t *testing.T) {
 	parallel(t)
 	w := tabWorld(t)
@@ -342,9 +313,6 @@ func TestTabReadsPerSession(t *testing.T) {
 	}
 }
 
-// The socket's upgrade alone may come without
-// Sec-Fetch-Site; the exact Origin and tab.auth's signature still gate
-// it, and any other value is refused.
 func TestTabSocketWithoutFetchMetadata(t *testing.T) {
 	parallel(t)
 	w := tabWorld(t)
@@ -360,7 +328,6 @@ func TestTabSocketWithoutFetchMetadata(t *testing.T) {
 		}
 		return s, 0
 	}
-	// Absent, with the exact Origin and a good tab.auth: a working socket.
 	s, code := dial(http.Header{"Origin": {c.origin()}, "X-Real-IP": {c.ip}})
 	if s == nil {
 		t.Fatalf("an upgrade without Sec-Fetch-Site: %d", code)
@@ -369,13 +336,11 @@ func TestTabSocketWithoutFetchMetadata(t *testing.T) {
 	s.Send(&wire.TabAuth{Envelope: cptest.Env(), JKT: c.key.jkt, Sig: c.key.sign(t, signed("socket", c.origin(), ch.Nonce))})
 	eventually(t, "the socket registered", func() bool { return w.h.Core.Hub.TabSockets() == 1 })
 	tabConnect(t, w, c, s)
-	// Present and not same-origin: refused before the upgrade.
 	for _, v := range []string{"same-site", "cross-site", "none", ""} {
 		if s, code := dial(http.Header{"Origin": {c.origin()}, "Sec-Fetch-Site": {v}, "X-Real-IP": {c.ip}}); s != nil || code != http.StatusForbidden {
 			t.Fatalf("an upgrade with Sec-Fetch-Site %q: %d", v, code)
 		}
 	}
-	// Absent, with another Origin or none: refused before the upgrade.
 	for _, o := range [][]string{{"https://evil.test"}, {"https://a" + c.host[1:]}, nil} {
 		hdr := http.Header{"X-Real-IP": {c.ip}}
 		if o != nil {
@@ -385,7 +350,6 @@ func TestTabSocketWithoutFetchMetadata(t *testing.T) {
 			t.Fatalf("an upgrade without Sec-Fetch-Site from Origin %v: %d", o, code)
 		}
 	}
-	// Absent, the exact Origin, and a tab.auth by another key: closed 4002.
 	s, _ = dial(http.Header{"Origin": {c.origin()}, "X-Real-IP": {c.ip}})
 	if s == nil {
 		t.Fatal("upgrade")
@@ -396,8 +360,6 @@ func TestTabSocketWithoutFetchMetadata(t *testing.T) {
 	if code := s.CloseCode(wait); code != wire.SignalingProtocol {
 		t.Fatalf("a bad tab.auth without Sec-Fetch-Site: close %d", code)
 	}
-	// A plain GET without it is still refused, and so is an upgrade of any
-	// other path.
 	if r := c.do(http.MethodGet, "/__lem/tab/me", nil, http.Header{"Sec-Fetch-Site": nil}); r.Error() != "forbidden_origin" {
 		t.Fatalf("me without Sec-Fetch-Site: %d", r.Status)
 	}
@@ -407,9 +369,6 @@ func TestTabSocketWithoutFetchMetadata(t *testing.T) {
 	}
 }
 
-// Navigations to a t host query the database once per
-// cache period at most, a host with no tab session included, and the cache
-// never hides an open's frame.
 func TestTabFrameHostCached(t *testing.T) {
 	parallel(t)
 	w := tabWorld(t)
@@ -429,7 +388,6 @@ func TestTabFrameHostCached(t *testing.T) {
 	if f := w.h.Core.Hub.TabFrameHost(ctx, host); f != want {
 		t.Fatalf("after an open: %q (want %q)", f, want)
 	}
-	// Past the code's memory, the row: one query again, then cached.
 	w.h.Clock.Advance(live.TabCodeTTL + 2*live.TabNonceTTL)
 	w.h.Core.Hub.PruneTabs()
 	before := q.Load()

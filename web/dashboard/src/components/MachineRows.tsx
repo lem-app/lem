@@ -13,15 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * The machine list: a list
- * named "Machines" whose rows read as a table on wide screens (machine,
- * status, View) and stack below sm. Each row is one link to the machine's
- * page, and holds the alias, "online" or "offline", and the engine's
- * version ("Update available" when it is behind the latest release).
- * Removed machines are a list of their own, "Removed machines" (MachineList).
- */
-
 import { CaretRightIcon, HardDrivesIcon, ProhibitIcon } from '@phosphor-icons/react';
 import type { MachineSummary } from '@/api/types';
 import { useLem } from '@/app-context';
@@ -31,8 +22,6 @@ import { engineStanding, engineVersionText } from '@/lib/engine-version';
 import { machinePath, navigate } from '@/lib/router';
 import { cn, since } from '@/lib/utils';
 
-/** Online, or offline and when it was last seen. The words are lower case in
- * the text ("online"), capitalised by style. */
 export function MachineStatus({ m, className }: { m: MachineSummary; className?: string }) {
   if (m.status === 'revoked')
     return (
@@ -54,10 +43,6 @@ export function MachineStatus({ m, className }: { m: MachineSummary; className?:
   );
 }
 
-/** The machine's engine version, as its last hello said it, and "Update
- * available" when it is known to be older than the latest release (only
- * shown: the owner updates it on the machine, engineUpdateWay). Nothing for
- * a removed machine or one that has not said it. */
 export function EngineVersion({ m, className }: { m: MachineSummary; className?: string }) {
   const { session } = useLem();
   const text = engineVersionText(m.engine_version);
@@ -79,7 +64,6 @@ export function MachineRows({
   className,
 }: {
   machines: MachineSummary[];
-  /** The list's name: "Machines", "Removed machines". */
   label?: string;
   className?: string;
 }) {

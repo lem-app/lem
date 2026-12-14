@@ -76,7 +76,18 @@ async function keyboardUp(page: Page, s: Size): Promise<void> {
   const typing = s.viewport.width < 768
     && (await ws.getAttribute('data-full')) === null
     && (await page.evaluate(() => document.activeElement?.tagName === 'IFRAME'));
-  if (typing) await expect(ws).toHaveAttribute('data-typing', 'true');
+  if (typing) {
+    await expect(ws).toHaveAttribute('data-typing', 'true');
+    // A loaded WebKit measures the grown panes' box late: still frames are not
+    // yet the final ones until the focused frame reaches the box's foot.
+    await expect
+      .poll(() => page.evaluate(() => {
+        const f = document.activeElement?.getBoundingClientRect();
+        const p = document.querySelector('[data-testid="panes"]')?.getBoundingClientRect();
+        return f !== undefined && p !== undefined && Math.abs(p.bottom - f.bottom) <= 2;
+      }))
+      .toBe(true);
+  }
   // The tiling relays out as the phone bar steps aside: wait for still frames.
   const rects = () => page.evaluate(() => [...document.querySelectorAll('iframe')].map((f) => JSON.stringify(f.getBoundingClientRect())).join());
   await expect
@@ -89,6 +100,9 @@ async function keyboardUp(page: Page, s: Size): Promise<void> {
       return seen.every((x) => x === seen[0]);
     })
     .toBe(true);
+  // While the tiling settles no frame takes the pointer: a press would land on
+  // the dashboard and take the focus away.
+  await expect(ws.getByTestId('panes')).not.toHaveAttribute('data-settling', 'true');
 }
 const keyboardDown = (page: Page, s: Size) => page.setViewportSize(s.viewport);
 

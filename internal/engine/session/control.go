@@ -9,11 +9,6 @@ import (
 	"github.com/lem-app/lem/internal/engine/protocol"
 )
 
-// Paces PIN brute force: with maxAuthFails an attacker gets 3 tries, 2 s apart, per handshake.
-const pinFailDelay = 2 * time.Second
-
-const maxAuthFails = 3
-
 func (s *Session) handleControl(frame protocol.Frame) {
 	if !frame.IsSYN() {
 		return
@@ -47,7 +42,6 @@ func (s *Session) handleControl(frame protocol.Frame) {
 
 	var msg struct {
 		Path      string                 `json:"path"`
-		PIN       string                 `json:"pin"`
 		Version   int                    `json:"version"`
 		SDP       string                 `json:"sdp"`
 		Candidate map[string]interface{} `json:"candidate"`
@@ -59,8 +53,6 @@ func (s *Session) handleControl(frame protocol.Frame) {
 	switch envelope.Type {
 	case "connect":
 		s.handleConnect(msg.Path, msg.Version)
-	case "auth":
-		s.handleAuth(msg.PIN)
 	case "video_answer":
 		s.mu.Lock()
 		v := s.video
@@ -94,28 +86,16 @@ func (s *Session) handleConnect(path string, peerVersion int) {
 	}
 	s.mu.Unlock()
 
-	// The PIN gate comes before handler setup, which is not passive: the HTTP proxy dials and
-	// probes its target, so a code-holder without the PIN could port-scan the listener's network.
-	if s.PIN.Required() {
-		log.Printf("PIN required for connection")
-		authReq, _ := json.Marshal(map[string]string{"type": "auth_required"})
-		_ = s.sendFrame(0, protocol.FlagSYN, authReq)
-		return
-	}
-
 	if !s.notifyHandlers(path) {
 		return
 	}
 
 	s.mu.Lock()
-	s.authenticated = true
 	s.ready = true
 	s.mu.Unlock()
-	s.markReady()
 	s.sendReady()
 }
 
-// Called only after authentication: setup dials the target.
 func (s *Session) notifyHandlers(path string) bool {
 	for _, h := range s.handlers {
 		if err := h.OnConnect(path); err != nil {
@@ -125,56 +105,6 @@ func (s *Session) notifyHandlers(path string) bool {
 		}
 	}
 	return true
-}
-
-func (s *Session) handleAuth(pin string) {
-	if !s.PIN.Required() {
-		return
-	}
-	if s.PIN.Verify(pin) {
-		log.Printf("PIN auth succeeded")
-		s.mu.Lock()
-		path := s.connectPath
-		s.mu.Unlock()
-		if path == "" {
-			path = "/"
-		}
-		// Deferred until auth so an unauthenticated peer cannot make the listener dial anything.
-		if !s.notifyHandlers(path) {
-			return
-		}
-		s.mu.Lock()
-		s.authenticated = true
-		s.ready = true
-		s.mu.Unlock()
-		s.markReady()
-		result, _ := json.Marshal(map[string]interface{}{"type": "auth_result", "success": true})
-		_ = s.sendFrame(0, protocol.FlagSYN|protocol.FlagFIN, result)
-		// The client waits for ready after auth_result; without it the handshake hangs.
-		s.sendReady()
-		return
-	}
-	s.mu.Lock()
-	s.authFails++
-	fails := s.authFails
-	s.mu.Unlock()
-	log.Printf("PIN auth failed (%d/%d)", fails, maxAuthFails)
-	time.Sleep(pinFailDelay)
-	result, _ := json.Marshal(map[string]interface{}{"type": "auth_result", "success": false})
-	_ = s.sendFrame(0, protocol.FlagSYN|protocol.FlagFIN, result)
-	if fails >= maxAuthFails {
-		log.Printf("Too many failed PIN attempts — closing data channel")
-		// Further guesses need a new WebRTC handshake.
-		if s.DC != nil {
-			_ = s.DC.Close()
-		}
-	}
-}
-
-func (s *Session) markReady() {
-	if s.OnReady != nil {
-		s.OnReady()
-	}
 }
 
 func (s *Session) sendReady() {
@@ -196,10 +126,6 @@ func (s *Session) sendReady() {
 		"negotiated_version": negotiatedVersion,
 		"caps":               caps,
 		"routing":            "target-prefix",
-	}
-	// Only present when a per-peer role was granted; old clients ignore it.
-	if s.Access != "" {
-		readyMsg["access"] = s.Access
 	}
 	ready, _ := json.Marshal(readyMsg)
 	_ = s.sendFrame(0, protocol.FlagSYN|protocol.FlagFIN, ready)

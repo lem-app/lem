@@ -45,28 +45,9 @@ welcome for UI changes.
 
 ## Pre-commit checklist
 
-CI enforces all of these, so running them locally first saves you a round trip.
-
-- [ ] **License headers** — every new `.go` / `.ts` / `.tsx` / `.js` / `.jsx`
-      file starts with the SPDX header (`./scripts/check-license-headers.sh`)
 - [ ] **Tests** — new code has tests; every security control has a test that
       fails without it
-- [ ] **Gates** — the commands below pass (all of them run in containers)
-- [ ] **No `any`** unless there is a comment explaining why
-
-<details>
-<summary>Commands (click to expand)</summary>
-
-```bash
-scripts/go-test.sh                 # Go: build, vet, node --test, go test (-race where race-clean)
-id="$(docker build -q --label org.lem.harness=dashboard -f web/dashboard/Dockerfile -t lem-dashboard:local .)" \
-  && docker run --rm --network none "$id"   # dashboard: tsc -b, eslint, prettier, vitest, build
-scripts/runtime-e2e.sh             # browser runtime against fakes
-scripts/e2e.sh                     # the merge gate: real control plane and engines, every lane
-scripts/check-license-headers.sh
-```
-
-</details>
+- [ ] **Gates** — `scripts/gate.sh` passes (see [CONTRIBUTING.md](../blob/main/CONTRIBUTING.md#checks))
 
 ## Contribution requirements
 

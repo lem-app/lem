@@ -27,7 +27,6 @@ import (
 	"github.com/lem-app/lem/internal/cp/store"
 )
 
-// The categories a report takes.
 func TestReportReasons(t *testing.T) {
 	want := "phishing malware csam copyright spam impersonation harassment other"
 	if got := fmt.Sprint(store.ReportReasons); got != "["+want+"]" {
@@ -43,9 +42,6 @@ func TestReportReasons(t *testing.T) {
 	}
 }
 
-// ReportsPage: the newest limit reports at or after since, oldest first
-// among them, and the count matching; a cut drops the oldest. PruneReports
-// deletes before its time, and leaves the audit events.
 func TestReportsPageAndPrune(t *testing.T) {
 	ctx := context.Background()
 	db := open(t, filepath.Join(t.TempDir(), "cp.db"))
@@ -101,8 +97,8 @@ func TestReportsPageAndPrune(t *testing.T) {
 	}
 }
 
-// a csam report is never pruned (its year runs from the report to NCMEC, and a legal hold may keep it longer); a
-// report of another category of the same age is.
+// A csam report's retention runs to NCMEC and may be held longer, so age
+// alone never prunes it.
 func TestPruneKeepsCSAM(t *testing.T) {
 	ctx := context.Background()
 	db := open(t, filepath.Join(t.TempDir(), "cp.db"))
@@ -125,10 +121,6 @@ func TestPruneKeepsCSAM(t *testing.T) {
 	}
 }
 
-// a held report (the operator's legal hold) is
-// never pruned, whatever its age and category; once the hold is lifted,
-// the next prune takes it. SetReportHold reports a change, and an unknown
-// report is ErrNotFound.
 func TestPruneKeepsHeld(t *testing.T) {
 	ctx := context.Background()
 	db := open(t, filepath.Join(t.TempDir(), "cp.db"))

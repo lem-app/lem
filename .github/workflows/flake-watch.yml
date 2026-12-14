@@ -5,10 +5,12 @@
 # each engine on main's tip, retries on as in the gate, and one list of every
 # test that failed a first attempt: the flaky ones (passed only on retry)
 # and the failing ones, by engine, with their failures out of their runs.
-# A test that passes only on retry fails the merge queue's run and throws out
-# its whole group; this names it the morning after it lands, not when it
-# ejects someone else's group. A red run is the signal, its summary the
-# list (also the artifact flake-watch-report: report.json, machine-readable).
+# A test that passes only on retry fails a pull request's run; this names it
+# the morning after it lands, not when it fails someone else's. Beside its own runs it lists the tests that
+# passed only on retry in the last two days' merge queue and main push runs,
+# where that is reported, not fatal (scripts/retried-pass.sh). A red run is
+# the signal, its summary the list (also the artifact flake-watch-report:
+# report.json and queue-retries.json, machine-readable).
 # It files no issue: that would need write permission.
 #
 # Not a gate: no pull request, queue or push runs it, gate.yml does not call
@@ -106,6 +108,11 @@ jobs:
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    # actions: read, to list the Gate's and the suites' runs and fetch
+    # their retried-tests records; nothing more.
+    permissions:
+      contents: read
+      actions: read
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -136,6 +143,31 @@ jobs:
             rc=1
           fi
           [ "$RUN" = success ] || { echo "the runs ended $RUN" >&2; rc=1; }
+          exit "$rc"
+      # The merge queue's and main's push runs report a test that passes
+      # only on its retry instead of failing (scripts/retried-pass.sh); each
+      # job uploads its record (retried-tests-*). Those of the Gate's queue
+      # runs and the browser suites' pushes to main, completed in the last
+      # 48 hours (scripts/retried-collect.sh), are the fix list: any of them,
+      # or a listing or download that fails, makes this run red.
+      - name: Retried in the queue and on main (scripts/retried-collect.sh, scripts/retried-report.sh)
+        if: always()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          DEST: ${{ runner.temp }}/queue-retries
+          OUT: ${{ runner.temp }}/flake-watch-report
+        run: |
+          set -uo pipefail
+          mkdir -p "$OUT"
+          rc=0
+          if ! bash scripts/retried-collect.sh "$DEST"; then
+            printf '\n**Not every retried-tests record of the queue and main could be fetched**: see the log.\n' | tee -a "$OUT/report.md" >>"$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          { echo; bash scripts/retried-report.sh --title "Passed only on retry in the merge queue and on main, the last 48 hours" --json "$OUT/queue-retries.json" "$DEST/runs"; } |
+            tee -a "$OUT/report.md" >>"$GITHUB_STEP_SUMMARY" || rc=1
           exit "$rc"
       - name: Upload the report
         if: always()

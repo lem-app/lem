@@ -22,15 +22,9 @@ import (
 	"testing"
 )
 
-// The TURN instance's coturn entrypoint and total-quota. With two relay
-// handles per person one person
-// holds up to 2 x user-quota = 32 allocations, so total-quota should be at
-// least 96 for one person never to deny the rest. A self-hosted
-// configuration from before, at 48-95, still starts (the quota is the
-// operator's, and refusing it would take relay away on an update), with a
-// warning that says what to set; below 48 or above 840 it is refused as
-// before. The entrypoint is run as far as its quota check: the secret it
-// reads next is absent here, so it stops there.
+// Two relay handles per person: 2 x user-quota = 32 allocations, so 96 lets one
+// person never deny the rest. 48-95 still starts with a warning (refusing would
+// take relay away on an update). The script stops at the absent secret it reads next.
 func TestEntrypointTotalQuota(t *testing.T) {
 	sh, err := exec.LookPath("sh")
 	if err != nil {

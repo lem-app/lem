@@ -13,23 +13,11 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Command fakelem is a broken "new release" for the installer harness
-// (docker/installer-test.Dockerfile): it is packed as `lem` into signed
-// TEST releases that an installed, real lem updates to, and it runs only as
-// the restarted lem-engine.service (the old binary does the whole update). Its mode is set at build time (-ldflags -X main.mode=...):
-//
-//	crash   `lem engine run` exits 1 at once (the update rolls back)
-//	format  `lem engine run` rewrites state.json in schema `schema` (set
-//	        at build time too: the format its manifest declares), as a
-//	        migrating release would, then exits 1 (the rollback floor
-//	        refuses)
-//	shared  `lem engine run` sets state.json's schema to `schema`,
-//	        keeping the rest, as a share confirmed before a crash would,
-//	        then exits 1 (the rollback onto a release that reads it
-//	        goes through)
-//
-// It is never part of a real release: the harness builds it into test
-// releases signed by test key A only.
+// Command fakelem is a broken "new release" for the installer harness, set
+// by -ldflags -X main.mode=: crash exits 1 at once; format rewrites
+// state.json in schema `schema`, then exits 1 (the rollback floor refuses);
+// shared sets the schema only, then exits 1 (the rollback goes through).
+// Never part of a real release: test releases signed by test key A only.
 package main
 
 import (
@@ -57,9 +45,7 @@ func main() {
 		case "format":
 			b = []byte("{\"schema\": " + schema + ", \"written_by\": \"fakelem\"}\n")
 		case "shared":
-			// The file as it was, in schema `schema`: what a share
-			// confirmed in the health window leaves (schema 2 with no
-			// share still loads).
+			// Schema 2 with no share still loads.
 			var f map[string]json.RawMessage
 			if old, err := os.ReadFile(p); err == nil && json.Unmarshal(old, &f) == nil {
 				f["schema"] = json.RawMessage(schema)

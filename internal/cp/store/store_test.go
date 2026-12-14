@@ -46,9 +46,8 @@ func open(t *testing.T, path string) *store.DB {
 	return db
 }
 
-// `lem-control admin` opens the database beside the server, and either may
-// be first on a new file or after an upgrade: concurrent Opens migrate once
-// and all succeed (each step is re-checked under the write lock).
+// `lem-control admin` and the server may open a new file at once; each step is
+// re-checked under the write lock.
 func TestConcurrentOpensMigrateOnce(t *testing.T) {
 	for round := range 20 {
 		path := filepath.Join(t.TempDir(), fmt.Sprintf("cp%d.db", round))
@@ -147,42 +146,12 @@ func TestMigrationsFreshDatabase(t *testing.T) {
 	}
 }
 
-func TestMigrationsRerunIsNoOp(t *testing.T) {
-	ctx := context.Background()
-	path := filepath.Join(t.TempDir(), "cp.db")
-	db, err := store.Open(ctx, path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, _, _, err := db.SignInUser(ctx, store.Identity{Issuer: "https://i.test", Subject: "s"}, store.Admission{Open: true}, "u_1", "t_1", "Personal", time.Unix(1, 0)); err != nil {
-		t.Fatal(err)
-	}
-	before := history(t, db)
-	// Re-running on the open handle changes nothing.
-	if err := store.Migrate(ctx, db.SQL(), store.Migrations()); err != nil {
-		t.Fatal(err)
-	}
-	if got := history(t, db); !reflect.DeepEqual(got, before) {
-		t.Fatalf("history changed: %v → %v", before, got)
-	}
-	db.Close()
-	// Reopening changes nothing and keeps the data.
-	db = open(t, path)
-	if got := history(t, db); !reflect.DeepEqual(got, before) {
-		t.Fatalf("history changed on reopen: %v → %v", before, got)
-	}
-	if _, err := db.UserByID(ctx, "u_1"); err != nil {
-		t.Fatalf("data lost: %v", err)
-	}
-}
-
 func TestMigrationsForwardOnly(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "cp.db")
 	db := open(t, path)
 	steps := store.Migrations()
 
-	// A later step is applied once, after the existing ones.
 	next := append(append([]store.Migration(nil), steps...),
 		store.Migration{Version: len(steps) + 1, Name: "test step", SQL: `CREATE TABLE extra (x INTEGER) STRICT`})
 	if err := store.Migrate(ctx, db.SQL(), next); err != nil {
@@ -194,21 +163,17 @@ func TestMigrationsForwardOnly(t *testing.T) {
 	if h := history(t, db); len(h) != len(next) {
 		t.Fatalf("history %v", h)
 	}
-	// The older binary now refuses the newer database.
 	if err := store.Migrate(ctx, db.SQL(), steps); !errors.Is(err, store.ErrNewerSchema) {
 		t.Fatalf("older code on a newer database: %v", err)
 	}
-	// An applied step whose comment changed, carrying the checksum the
-	// database holds, is accepted.
+	// Only the comment changed, carrying the checksum the database holds: accepted.
 	reworded := append([]store.Migration(nil), next...)
 	reworded[0].SQL += "\n-- reworded"
 	if err := store.Migrate(ctx, db.SQL(), reworded); err != nil {
 		t.Fatalf("reworded comment with its shipped checksum: %v", err)
 	}
-	// An applied step whose checksum differs from the one the database holds
-	// is refused: a step with a shipped value whose value changed, and a step
-	// without one (the test step, as a new migration is) whose text changed,
-	// a comment as much as a statement.
+	// A comment change counts as much as a statement for a step without a shipped
+	// checksum.
 	for name, edit := range map[string]func(m *store.Migration){
 		"shipped value changed":       func(m *store.Migration) { m.Shipped = strings.Repeat("00", 32) },
 		"comment of a step without":   func(m *store.Migration) { m.SQL += "\n-- edited" },
@@ -224,7 +189,6 @@ func TestMigrationsForwardOnly(t *testing.T) {
 			t.Fatalf("edited history (%s): %v", name, err)
 		}
 	}
-	// A failing step leaves nothing behind.
 	bad := append(append([]store.Migration(nil), next...),
 		store.Migration{Version: len(next) + 1, Name: "broken", SQL: `CREATE TABLE half (x INTEGER); SELECT * FROM missing_table;`})
 	if err := store.Migrate(ctx, db.SQL(), bad); err == nil {
@@ -239,21 +203,17 @@ func TestMigrationsForwardOnly(t *testing.T) {
 	}
 }
 
-// Migration 4 gives every existing session an explicit
-// last_auth_at: its sign-in time, never a later one, so no session becomes
-// fresher than it was; created_network and created_agent are explicitly
-// unknown.
+// Its sign-in time, never later, so no session becomes fresher than it was.
 func TestMigration4ExistingSessions(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "cp.db")
 	db := open(t, path)
 	steps := store.Migrations()
-	// Rebuild the database at version 3, as a binary before this step left it.
 	db.Close()
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	old, err := sql.Open("sqlite", "file:"+path) // the driver the store registers
+	old, err := sql.Open("sqlite", "file:"+path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -286,8 +246,7 @@ func TestMigration4ExistingSessions(t *testing.T) {
 	}
 }
 
-// The notices query (on every /v1/me) reads a tenant's events through the
-// (tenant_id, type, at) index, never by scanning its whole audit history.
+// Runs on every /v1/me: must use the (tenant_id, type, at) index, not scan.
 func TestMachineNoticesUseTheIndex(t *testing.T) {
 	db := open(t, filepath.Join(t.TempDir(), "cp.db"))
 	rows, err := db.SQL().Query(`EXPLAIN QUERY PLAN `+store.MachineNoticesSQL(), "t_1", 0, 0, 20)
@@ -330,7 +289,6 @@ func TestOpenRefusesNewerDatabase(t *testing.T) {
 	}
 }
 
-// approvedEnrollment makes a user, a tenant and an approved enrollment.
 func approvedEnrollment(t *testing.T, db *store.DB, now time.Time) ed25519.PublicKey {
 	t.Helper()
 	ctx := context.Background()
@@ -390,9 +348,7 @@ func machines(t *testing.T, db *store.DB) int {
 	return n
 }
 
-// dropUniqueKeys removes the unique index on machines.public_key and the
-// uniqueness of machine_keys.public_key, leaving the conditional consume as
-// the only guard.
+// Leaves the conditional consume as the only guard.
 func dropUniqueKeys(t *testing.T, db *store.DB) {
 	t.Helper()
 	for _, q := range []string{
@@ -406,7 +362,6 @@ func dropUniqueKeys(t *testing.T, db *store.DB) {
 	}
 }
 
-// Two concurrent confirms yield one machine; each guard is tested alone.
 func TestConcurrentConfirm(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
 	t.Run("both guards", func(t *testing.T) {

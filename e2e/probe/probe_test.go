@@ -17,11 +17,8 @@
 
 package probe
 
-// The protocol-level end-to-end suite: the real control plane, engines,
-// coturn and test app of e2e/compose.yaml, driven through the wire
-// contract.
-// Run by scripts/e2e.sh in the probe container; the tests run in file
-// order, and the first ones (sign-in, enrollment) set up the rest.
+// The tests run in file order: the first ones (sign-in, enrollment) set up
+// the rest.
 
 import (
 	"bytes"
@@ -53,7 +50,7 @@ var (
 	world     struct {
 		alice     *Browser
 		aliceID   string
-		machines  map[string]string // "a", "b", "c" -> machine ID
+		machines  map[string]string
 		enrollErr string
 	}
 )
@@ -61,17 +58,11 @@ var (
 const (
 	alice = "alice"
 	bob   = "bob"
-	// The test app listens on 8080 on every machine's loopback; machine a's
-	// also on 8081, a service no page may choose (TestProxyTargetCannotBeChosen).
+	// Machine a's test app also listens on 8081, a service no page may choose.
 	appPort  = 8080
 	sidePort = 8081
 )
 
-// setup signs alice in and enrolls the machines through the real flow,
-// once: machine a interactively (the "yes" typed into lem enroll's
-// terminal after the probe read who approved), machines b and c (behind
-// its NAT) unattended (--expect-issuer, --expect-account). The approval is the dashboard's
-// lookup and approve, with step-up and the Origin check.
 func setup(t *testing.T) {
 	t.Helper()
 	setupOnce.Do(func() {
@@ -80,8 +71,7 @@ func setup(t *testing.T) {
 		b.Login(alice)
 		_, me := b.Me()
 		world.alice, world.aliceID = b, me.User.ID
-		// A second probe run on a topology kept up (debugging): the
-		// machines are enrolled already.
+		// A rerun on a topology kept up: the machines are enrolled already.
 		if ms := b.Machines(); len(ms) == len(machineNames()) {
 			for _, m := range ms {
 				world.machines[strings.TrimPrefix(m.Alias, "machine-")] = m.MachineID
@@ -97,8 +87,6 @@ func setup(t *testing.T) {
 				world.enrollErr = fmt.Sprintf("lookup %s: %d %s", m.name, st, c)
 				return
 			}
-			// What the approval page shows: the machine's name and the key
-			// fingerprint the engine printed.
 			host := strings.TrimSpace(strings.TrimPrefix(top.Log(m.name+"-hostname"), "machine hostname:"))
 			if host == "" || lk.Hints.Hostname != host || lk.KeyFingerprint != fp {
 				world.enrollErr = fmt.Sprintf("machine %s: lookup shows %q %q, the machine is %q and printed %q", m.name, lk.Hints.Hostname, lk.KeyFingerprint, host, fp)
@@ -111,7 +99,6 @@ func setup(t *testing.T) {
 				return
 			}
 		}
-		// Machine a's person reads who approved, then types yes.
 		Eventually(t, time.Minute, "machine a to show the approver", func() bool {
 			s := top.Log("a-enroll.log")
 			return strings.Contains(s, "Approved by an account of "+top.IdP) && strings.Contains(s, "alice@lem.test (verified)") &&
@@ -145,9 +132,7 @@ func setup(t *testing.T) {
 	}
 }
 
-// machineNames are the topology's machines: a (attended), b and c
-// (unattended; c behind NAT). The bundle's world (deploy/test/world.yaml,
-// LEM_E2E_BUNDLE) has no machine c.
+// The bundle's world (deploy/test/world.yaml) has no machine c.
 func machineNames() []string {
 	if os.Getenv("LEM_E2E_BUNDLE") != "" {
 		return []string{"a", "b"}
@@ -155,15 +140,11 @@ func machineNames() []string {
 	return []string{"a", "b", "c"}
 }
 
-// aliceFor is alice's shared profile (one cookie jar, signed in once),
-// reporting to the running test.
 func aliceFor(t *testing.T) *Browser {
 	c := *world.alice
 	c.T = t
 	return &c
 }
-
-// ---- baseline -----------------------------------------------------------------
 
 func TestSignIn(t *testing.T) {
 	b := NewBrowser(t, top)
@@ -175,12 +156,8 @@ func TestSignIn(t *testing.T) {
 	if st != http.StatusOK || me.User.Email != "alice@lem.test" || me.CPOrigin != top.CP {
 		t.Fatalf("/v1/me: %d %+v", st, me)
 	}
-	// app_sharing only with sharing on and the frames on
-	// another registrable domain than the dashboard (the harness's names
-	// are under unlisted TLDs, so a site is a name's last two labels). The
-	// samesite lane (sharing on, frames under u.lem.test) is where this
-	// fails without the site check; the cross-site lanes, where it fails
-	// without sharing's own check.
+	// The harness's names are under unlisted TLDs, so a site is a name's last
+	// two labels.
 	site := func(h string) string {
 		l := strings.Split(h, ".")
 		return strings.Join(l[max(0, len(l)-2):], ".")
@@ -198,7 +175,6 @@ func TestEnrollmentAndMachinesOnline(t *testing.T) {
 	if len(ms) != len(machineNames()) {
 		t.Fatalf("machines: %+v", ms)
 	}
-	// Machines b and c enrolled unattended: their logs show the match, never a prompt.
 	for _, name := range machineNames()[1:] {
 		if s := top.Log(name + "-enroll.log"); strings.Contains(s, "Type yes") || !strings.Contains(s, "Enrolled as machine") {
 			t.Fatalf("machine %s's enrollment:\n%s", name, s)
@@ -212,7 +188,6 @@ func TestEnrollmentAndMachinesOnline(t *testing.T) {
 	}
 }
 
-// createTerminal runs terminal.create and returns the new terminal's ID.
 func createTerminal(t *testing.T, sig *Signal, machine, label string) string {
 	t.Helper()
 	r, st, code := sig.Operation(machine, TerminalCreate(machine, label))
@@ -223,9 +198,7 @@ func createTerminal(t *testing.T, sig *Signal, machine, label string) string {
 	return r.Target.ID
 }
 
-// listed waits until the machine's inventory, as the CP has it, shows the
-// resource: the CP mints permits only for resources it has seen (and the
-// dashboard shows a resource only then).
+// The CP mints permits only for resources it has seen.
 func listed(t *testing.T, b *Browser, machine, id string) {
 	t.Helper()
 	Eventually(t, 30*time.Second, id+" in the inventory", func() bool {
@@ -259,9 +232,6 @@ func connect(t *testing.T, sig *Signal, machine, resource, transport string) *Co
 	return c
 }
 
-// A terminal on each machine, direct and relayed: input round-trips,
-// resize reaches the PTY, closing the stream (the tab) and reattaching
-// finds the same shell.
 func TestTerminals(t *testing.T) {
 	setup(t)
 	sig := aliceFor(t).Signal()
@@ -285,12 +255,8 @@ func TestTerminals(t *testing.T) {
 				if err := term.Resize(132, 50); err != nil {
 					t.Fatal(err)
 				}
-				// The new size reaches the shell a moment after the input
-				// that follows it can: the attach client's SIGWINCH goes
-				// to tmux by the client process and is applied to the
-				// pane later, while what is typed goes straight to the
-				// server. A stty size typed at once may still print
-				// 24 80: ask again, for up to 20 s.
+				// SIGWINCH reaches the pane later than typed input reaches the server, so
+				// an stty size typed at once may still print 24 80: ask again.
 				deadline := time.Now().Add(20 * time.Second)
 				for {
 					_ = term.Type("stty size\r")
@@ -302,7 +268,6 @@ func TestTerminals(t *testing.T) {
 						t.Fatalf("resize: %v\n%q", err, out)
 					}
 				}
-				// Close the tab: the connection goes; reattach on a new one.
 				c.Close()
 				c2 := connect(t, sig, m, id, transport)
 				term2, err := c2.OpenTerminal(id, 80, 24)
@@ -319,9 +284,6 @@ func TestTerminals(t *testing.T) {
 	}
 }
 
-// The engine's container restarts (its tmux server is a sibling, as
-// lem-tmux.service is to lem-engine.service): the browser reconnects to
-// the same shell.
 func TestTerminalSurvivesEngineRestart(t *testing.T) {
 	setup(t)
 	sig := aliceFor(t).Signal()
@@ -333,10 +295,8 @@ func TestTerminalSurvivesEngineRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = term.Type("export SURVIVOR=$$; echo pid-$SURVIVOR\r")
-	// The pid is the echo's output, digits: the command line echoed before
-	// it also shows "pid-" (then "$SURVIVOR"), which is no pid, and the
-	// same-$SURVIVOR line typed below would match it. A non-digit after the
-	// digits: an output frame may end inside the number.
+	// The echoed command line also shows "pid-", and an output frame may end
+	// inside the number: digits, then a non-digit.
 	pidRe := regexp.MustCompile(`pid-([0-9]+)[^0-9]`)
 	out, err := term.Until("pid-<digits>", 20*time.Second, pidRe.MatchString)
 	if err != nil {
@@ -363,17 +323,12 @@ func TestTerminalSurvivesEngineRestart(t *testing.T) {
 		t.Fatalf("reattach after the restart: %v", err)
 	}
 	_ = term2.Type("echo same-$SURVIVOR\r")
-	// The whole pid: same-<pid> then a non-digit, not a longer number it
-	// begins.
 	sameRe := regexp.MustCompile(`same-` + pid + `[^0-9]`)
 	if o, err := term2.Until("same-"+pid, 20*time.Second, sameRe.MatchString); err != nil {
 		t.Fatalf("not the same shell after the engine restarted: %v\n%q", err, o)
 	}
 }
 
-// A blip on the engines' control channel (their TLS terminator restarts)
-// leaves an established terminal connection up: the host keeps it, and
-// the CP extends its lease again after the reconnect.
 func TestControlChannelBlipKeepsTheTerminal(t *testing.T) {
 	setup(t)
 	sig := aliceFor(t).Signal()
@@ -385,9 +340,8 @@ func TestControlChannelBlipKeepsTheTerminal(t *testing.T) {
 		t.Fatal(err)
 	}
 	top.Ask(t, "restart edge-engine", 2*time.Minute)
-	// The restart drops every machine's control channel, not only b's:
-	// wait for all of them, or the next test finds its machine offline
-	// (TestApp, on machine a, got 503 unavailable here).
+	// The restart drops every machine's control channel: wait for all of them,
+	// or the next test finds its machine offline.
 	Eventually(t, 2*time.Minute, "every machine online again", func() bool {
 		online := map[string]bool{}
 		for _, x := range aliceFor(t).Machines() {
@@ -412,7 +366,6 @@ func TestControlChannelBlipKeepsTheTerminal(t *testing.T) {
 	c.Close()
 }
 
-// ownOrigin is an app's own origin for alice, as the browser computes it.
 func ownOrigin(t *testing.T, machine, app string) string {
 	host, err := protocol.OriginHost(top.CP, world.aliceID, machine, app, top.Suffix)
 	if err != nil {
@@ -421,10 +374,8 @@ func ownOrigin(t *testing.T, machine, app string) string {
 	return "https://" + host
 }
 
-// otherID is a resource ID of the same kind and shape as id that is never
-// id: its last character, Crockford base32 like every ULID character,
-// becomes the next one in that alphabet. (Replacing it with a fixed
-// character is a no-op for 1 ID in 32.)
+// The last character becomes the next Crockford base32 one: replacing it
+// with a fixed character is a no-op for 1 ID in 32.
 func otherID(t *testing.T, id string) string {
 	t.Helper()
 	const crockford = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
@@ -444,8 +395,7 @@ func publish(t *testing.T, sig *Signal, machine string) string {
 	return publishPort(t, sig, machine, appPort)
 }
 
-// publishPort publishes the test app's listener on port, under a name of
-// its own: the engine refuses a second app of one name (name_taken).
+// A name of its own: the engine refuses a second app of one name (name_taken).
 func publishPort(t *testing.T, sig *Signal, machine string, port int) string {
 	t.Helper()
 	r, st, code := sig.Operation(machine, AppCreate(machine, "testapp-"+ULID()[20:], port))
@@ -456,10 +406,6 @@ func publishPort(t *testing.T, sig *Signal, machine string, port int) string {
 	return r.Target.ID
 }
 
-// The test app published by port, direct and relayed: cookie login that
-// survives a reload (a new connection), WebSocket echo, SSE past 60 s,
-// 100 MB up and down byte-exact (10 MB relayed unless E2E_FULL=1). Then the
-// app is deleted.
 func TestApp(t *testing.T) {
 	setup(t)
 	sig := aliceFor(t).Signal()
@@ -473,7 +419,6 @@ func TestApp(t *testing.T) {
 			if err != nil || r.Status != 200 || !bytes.Contains(body, []byte("lem e2e testapp")) {
 				t.Fatalf("GET /: %v %+v %q", err, r, body)
 			}
-			// Cookie login: an attributed POST carries the page's origin.
 			lr, err := c.HTTP(app, "POST", "/login", map[string]string{"origin": origin}, strings.NewReader("x"), 1)
 			if err != nil || lr.Status != 200 {
 				t.Fatalf("login: %v %+v", err, lr)
@@ -489,7 +434,6 @@ func TestApp(t *testing.T) {
 				t.Fatalf("Set-Cookie: %q", lr.SetCookies())
 			}
 			c.Close()
-			// The reload: a new connection, the jar's cookie.
 			c = connect(t, sig, m, app, transport)
 			defer c.Close()
 			_, body, err = c.Get(app, "/me", map[string]string{"cookie": jar})
@@ -550,8 +494,7 @@ func testSSE(t *testing.T, c *Conn, app string) {
 	r.st.c.SendRaw(0, 1, mustJSON(map[string]any{"type": "stream_reset", "stream_id": r.st.ID, "code": "cancel", "message": "done"}))
 }
 
-// testBulk sends 100 MB each way; through the relay (about 0.5 MB/s) 10 MB
-// unless E2E_FULL=1 (pushes to the trunk), the same byte-exact checks.
+// Through the relay (about 0.5 MB/s) 10 MB unless E2E_FULL=1.
 func testBulk(t *testing.T, c *Conn, app, origin string) {
 	t.Helper()
 	path, _ := c.Path()
@@ -560,7 +503,6 @@ func testBulk(t *testing.T, c *Conn, app, origin string) {
 		mb = 10
 	}
 	n := int64(mb << 20)
-	// Recorded: one connection's throughput each way.
 	rate := func(what string, start time.Time) {
 		d := time.Since(start)
 		t.Logf("MEASURE: %d MB %s over the %s path in %s (%.2f MB/s)", mb, what, path, d.Round(100*time.Millisecond), float64(n)/1e6/d.Seconds())
@@ -600,11 +542,6 @@ func testBulk(t *testing.T, c *Conn, app, origin string) {
 
 func mustJSON(v any) []byte { b, _ := json.Marshal(v); return b }
 
-// ---- security -----------------------------------------------------------------
-
-// The app's own Origin is rewritten to the upstream's; a foreign Origin on
-// a POST or a WebSocket upgrade is refused by the engine before the app
-// sees it.
 func TestForeignOriginIsRefusedByTheEngine(t *testing.T) {
 	setup(t)
 	sig := aliceFor(t).Signal()
@@ -656,14 +593,8 @@ func TestForeignOriginIsRefusedByTheEngine(t *testing.T) {
 	}
 }
 
-// A stream can reach only its route's fixed
-// upstream. Machine a's test app also listens on 127.0.0.1:8081 (another
-// loopback service a page must not choose), and the engines' resolver names
-// it upstream.test. Every way the old proxy took a target from the request
-// (a host:port first path segment, with or without a scheme, a Host
-// header) and the obvious URL forms are tried under an app published on
-// 8080; /whoami reports which listener answered, and it must always be
-// 8080. A SYN for another app under this permit gets not_found.
+// Machine a's test app also listens on 127.0.0.1:8081, and the engines'
+// resolver names it upstream.test; /whoami must always report 8080.
 func TestProxyTargetCannotBeChosen(t *testing.T) {
 	setup(t)
 	sig := aliceFor(t).Signal()
@@ -674,8 +605,8 @@ func TestProxyTargetCannotBeChosen(t *testing.T) {
 	defer sig.Operation(m, AppDelete(app))
 	defer sig.Operation(m, AppDelete(other))
 	defer sig.Operation(m, AppDelete(side))
-	// Precondition: the other listener is there and answers the engine, so a
-	// bypass would reach it rather than fail to connect.
+	// The other listener answers, so a bypass would reach it rather than fail
+	// to connect.
 	cs := connect(t, sig, m, side, "auto")
 	if _, body, err := cs.Get(side, "/whoami", nil); err != nil || !bytes.Contains(body, []byte(`"port":"8081"`)) {
 		t.Fatalf("precondition: the 8081 listener did not answer: %s %v", body, err)
@@ -713,12 +644,8 @@ func TestProxyTargetCannotBeChosen(t *testing.T) {
 	}
 }
 
-// App script holds its own connection (this
-// probe acting as the frame's realm) and can use exactly that resource:
-// HTTP and WebSocket to its own app. It cannot open a terminal, another
-// app, another machine's resources or any fork stream type: each gets the
-// same not_found reset. The relay residual (it may relay its own
-// connection outside while open) is stated, not tested away.
+// The relay residual (it may relay its own connection outside while open)
+// is stated, not tested away.
 func TestPeerConnectionReachesOnlyItsOwnApp(t *testing.T) {
 	setup(t)
 	sig := aliceFor(t).Signal()
@@ -757,9 +684,6 @@ func TestPeerConnectionReachesOnlyItsOwnApp(t *testing.T) {
 	}
 }
 
-// A second account sees none of the first account's machines and gets the
-// uniform not_found for each of them, byte for byte what a machine that
-// does not exist gets.
 func TestSecondAccountGetsUniformNotFound(t *testing.T) {
 	setup(t)
 	b := NewBrowser(t, top)
@@ -796,9 +720,6 @@ func TestSecondAccountGetsUniformNotFound(t *testing.T) {
 		return b.APIRaw(http.MethodPost, "/v1/operations", body)
 	}
 	cmp("operations", op, op)
-	// Renames: the machine's name (the control plane's) and a terminal's
-	// (its engine's, through an operation): the same not_found, and alice's
-	// machine keeps its name.
 	before := ""
 	for _, x := range world.alice.Machines() {
 		if x.MachineID == m {
@@ -822,9 +743,8 @@ func TestSecondAccountGetsUniformNotFound(t *testing.T) {
 		}
 	}
 
-	// A page built for alice, left open after this browser's session became
-	// bob's: its connection request names alice and is refused as such
-	// (user_mismatch), with nothing about the machine, before it is looked up.
+	// A page built for alice, left open after this session became bob's: refused
+	// as user_mismatch before the machine is looked up.
 	for _, id := range []string{m, ghost} {
 		body, _ := wire.Encode(wire.ChanHTTP, &wire.ConnectionCreateRequest{UserID: world.alice.UserID, MachineID: id,
 			Resource: "trm_01J0000000000000000000000A", FPB: protocol.Fingerprint{1}.X5tS256(), Transport: "auto"})
@@ -834,9 +754,6 @@ func TestSecondAccountGetsUniformNotFound(t *testing.T) {
 			t.Fatalf("bob's session, a page built for alice, machine %s: %d %s", id, st, raw)
 		}
 	}
-	// Every other request of that page names alice too (Lem-User): refused
-	// before anything of bob's is read; and its signaling socket (?user=)
-	// is closed at once with 4003.
 	resp, raw := b.Raw(http.MethodGet, top.CP+"/v1/machines", nil,
 		http.Header{"Sec-Fetch-Site": {"same-origin"}, UserHeader: {world.alice.UserID}})
 	if p, err := wire.Decode(wire.ChanHTTP, "problem", raw); resp.StatusCode != http.StatusForbidden || err != nil || p.(*wire.Problem).Code != "user_mismatch" {
@@ -856,11 +773,6 @@ func TestSecondAccountGetsUniformNotFound(t *testing.T) {
 	}
 }
 
-// Knowing a machine's ID is not enough to take
-// its control channel. An unauthenticated client that answers the
-// challenge for machine a with a wrong signature is closed with 4001, and
-// machine a stays online with its connections. A control socket opened
-// from a page (any Origin header) is refused.
 func TestControlChannelCannotBeTakenOver(t *testing.T) {
 	setup(t)
 	m := world.machines["a"]
@@ -872,9 +784,8 @@ func TestControlChannelCannotBeTakenOver(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Machine a's engine logs "control: <why>" whenever its control session
-	// ends (superseded 4009, closed, dropped); nothing new may appear while
-	// the forged sessions come and go.
+	// The engine logs "control: <why>" whenever its control session ends;
+	// nothing new may appear while the forged sessions come and go.
 	engineLog := len(top.Log("a-engine.log"))
 	d := websocket.Dialer{TLSClientConfig: top.TLSConfig(t), HandshakeTimeout: 10 * time.Second}
 	u := "wss" + strings.TrimPrefix(top.CP, "https") + "/v1/engine/control"
@@ -936,12 +847,8 @@ func TestControlChannelCannotBeTakenOver(t *testing.T) {
 	}
 }
 
-// TURN credentials come only with an
-// authorised connection and live at most the configured TTL (600 s here);
-// connection requests are rate limited. The
-// username is <expiry>:<h>, with h the user's relay handle, the same for
-// every connection of the user (coturn's user-quota counts the user) and
-// not the user ID.
+// h is the user's relay handle, the same for every connection of the user
+// (coturn's user-quota counts the user), and not the user ID.
 func TestTURNCredentials(t *testing.T) {
 	setup(t)
 	anon := NewBrowser(t, top)
@@ -991,8 +898,7 @@ func TestTURNCredentials(t *testing.T) {
 	if len(handles) != 1 {
 		t.Fatalf("one user's connections carry %d relay handles (%q): coturn's user-quota would count each apart", len(handles), users)
 	}
-	// The per-user connect limit (30 a minute): within a minute of the
-	// calls above the 31st is refused.
+	// The per-user connect limit is 30 a minute.
 	limited := false
 	for i := 0; i < 40 && !limited; i++ {
 		_, der, _ := newCert()
@@ -1002,17 +908,11 @@ func TestTURNCredentials(t *testing.T) {
 	if !limited {
 		t.Fatal("40 connection requests in a minute were never rate limited")
 	}
-	// Leave alice's connect budget clear: every request counted above is
-	// out of the window (a minute, sliding) before the next test connects
-	// as her. Without it a test that follows within the minute gets 429
-	// rate_limited (TestBehindNAT did, in a shard of the suite, where fewer
-	// tests come between).
+	// Let alice's sliding one-minute connect window clear, or the next test
+	// that connects as her gets 429 rate_limited.
 	time.Sleep(61 * time.Second)
 }
 
-// Sign-out revokes the session: its signaling socket closes with 4001, its
-// live terminal connection is closed by the host within seconds, the
-// cookie is dead, and a new permit cannot be minted with it.
 func TestSignOutClosesLiveTerminals(t *testing.T) {
 	setup(t)
 	b := NewBrowser(t, top)
@@ -1054,14 +954,9 @@ func TestSignOutClosesLiveTerminals(t *testing.T) {
 	}
 }
 
-// TestTURNExpiry is a measurement, not a gate (an open TURN question):
-// with the control plane minting 1-minute
-// credentials (E2E_CONTROL_CONFIG=control-ttl1m.json), does a relayed
-// terminal survive the credential's expiry on coturn? It types into the
-// terminal every 10 s for LEM_E2E_TURN_MEASURE minutes (long enough to
-// cross several expiries and the allocation and permission refreshes) and
-// logs when, and how, it stops working. coturn's log (compose.log) says
-// which side's refresh it refused.
+// A measurement, not a gate: does a relayed terminal survive the expiry of
+// 1-minute TURN credentials (E2E_CONTROL_CONFIG=control-ttl1m.json)?
+// coturn's log (compose.log) says which side's refresh it refused.
 func TestTURNExpiry(t *testing.T) {
 	minutes, _ := strconv.Atoi(os.Getenv("LEM_E2E_TURN_MEASURE"))
 	if minutes <= 0 {
@@ -1123,8 +1018,6 @@ func isClosed(ch <-chan struct{}) bool {
 	}
 }
 
-// Containment, from inside: no route out of the topology, and no
-// container asked the resolvers for a name outside it.
 func TestZZEgress(t *testing.T) {
 	for _, addr := range []string{"1.1.1.1:443", "8.8.8.8:53", "[2606:4700:4700::1111]:443"} {
 		if c, err := net.DialTimeout("tcp", addr, 3*time.Second); err == nil {
@@ -1132,9 +1025,7 @@ func TestZZEgress(t *testing.T) {
 			t.Fatalf("%s is reachable from the topology", addr)
 		}
 	}
-	// Labels under the lane's suffix only (lemhost.test, or u.lem.test on the
-	// samesite lane): a and r frames, and for the browsers and the probe
-	// also t, own tabs' hosts, which no engine ever looks up.
+	// Only the browsers and the probe also look up t labels (own tabs' hosts).
 	allow := func(kinds string) *regexp.Regexp {
 		return regexp.MustCompile(`^(app\.lem\.test|[` + kinds + `][a-z2-7]{20}\.` + regexp.QuoteMeta(top.Suffix) +
 			`|idp\.lem\.test|github\.lem\.test|turn\.test|evil\.test|upstream\.test)$`)
@@ -1153,7 +1044,6 @@ func TestZZEgress(t *testing.T) {
 	}
 }
 
-// otherID differs from its input for every last character, Z included.
 func TestOtherIDIsNeverTheSameID(t *testing.T) {
 	for _, c := range "0123456789ABCDEFGHJKMNPQRSTVWXYZ" {
 		id := "app_01M8HM6Y7RYRGB51QBQR3S4G8" + string(c)

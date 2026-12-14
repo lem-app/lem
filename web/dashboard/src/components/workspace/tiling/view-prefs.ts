@@ -13,14 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * How this device draws the workspaces: the style
- * (Comfortable, Compact; Focus hides all chrome but compact headers) and
- * whether the sidebar is shown. Kept in this browser per user (persist.ts
- * viewKey, cleared at sign-out), never synced. With nothing kept, Compact on
- * a fine pointer and Comfortable on a coarse one.
- */
-
 import { useSyncExternalStore } from 'react';
 import { useLem } from '@/app-context';
 import { pageStorage, viewKey } from '@/runtime/persist';
@@ -74,7 +66,6 @@ function read(userId: string): ViewPrefs {
   return prefs;
 }
 
-/** Changes this device's prefs for `userId`. */
 export function setViewPrefs(userId: string, p: Partial<ViewPrefs>): void {
   const next = { ...read(userId), ...p };
   try {
@@ -91,7 +82,6 @@ const subscribe = (fn: () => void): (() => void) => {
   return () => listeners.delete(fn);
 };
 
-/** This device's prefs, and the way to change them. */
 export function useViewPrefs(): [ViewPrefs, (p: Partial<ViewPrefs>) => void] {
   const userId = useLem().session.user.id;
   const prefs = useSyncExternalStore(subscribe, () => read(userId));

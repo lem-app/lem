@@ -13,26 +13,11 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * Who is connected to shared terminals, for every open
- * workspace tab of one: the owner's (GET /v1/machines/{id}/presence, one
- * read for all of that machine's terminals) and a guest's
- * (GET /v1/shared/{id}/presence).
- *
- * A source is read every PRESENCE_POLL_MS while a tab of it is on screen,
- * every PRESENCE_SLOW_MS while its tabs are open but not shown (so a join is
- * still announced), and not at all while the page is hidden; it is read at
- * once when the page is shown again. Each answer after the first is
- * compared with the one before: who joined and who left each watched
- * terminal goes to the listeners (onChange), the user themself left out.
- */
-
 import { createContext, useContext, useEffect, useSyncExternalStore } from 'react';
 import type { Api } from '@/api/client';
 import type { PresenceEntry, PresenceResponse } from '@/api/types';
 import { PRESENCE_POLL_MS } from './sharing';
 
-/** The slower reading of a source whose tabs are open but not shown. */
 export const PRESENCE_SLOW_MS = 15_000;
 
 export type PresenceSource = { kind: 'machine'; machineId: string } | { kind: 'share'; shareId: string };
@@ -40,7 +25,6 @@ export type PresenceSource = { kind: 'machine'; machineId: string } | { kind: 's
 export const sourceKey = (s: PresenceSource): string =>
   s.kind === 'machine' ? `m:${s.machineId}` : `s:${s.shareId}`;
 
-/** Someone joined or left a watched terminal. */
 export interface PresenceChange {
   source: PresenceSource;
   resource: string;
@@ -50,18 +34,14 @@ export interface PresenceChange {
 
 interface Source {
   source: PresenceSource;
-  /** Watchers, and how many of them want it fast. */
   watchers: number;
   fast: number;
-  /** The terminals watched, each with its watcher count. */
   resources: Map<string, number>;
   last: PresenceResponse | null;
   timer: ReturnType<typeof setTimeout> | null;
   busy: boolean;
 }
 
-/** A person's key in a presence list: the user, or, for one the control
- * plane does not name, their place among the unnamed. */
 function keyed(list: readonly PresenceEntry[]): Map<string, PresenceEntry> {
   const out = new Map<string, PresenceEntry>();
   let unnamed = 0;
@@ -82,7 +62,6 @@ export class PresenceStore {
 
   constructor(
     private readonly api: Pick<Api, 'machinePresence' | 'sharedPresence'>,
-    /** The signed-in user, left out of every list. */
     private readonly self: string,
   ) {
     document.addEventListener('visibilitychange', this.onVisible);
@@ -93,16 +72,13 @@ export class PresenceStore {
     return () => this.listeners.delete(fn);
   };
 
-  /** Changes whenever any answer does. */
   getSnapshot = (): number => this.version;
 
-  /** Who joined or left a watched terminal, after the first answer. */
   onChange(fn: (c: PresenceChange) => void): () => void {
     this.changes.add(fn);
     return () => this.changes.delete(fn);
   }
 
-  /** The last answer for a terminal, the user left out; null until read. */
   get(source: PresenceSource, resource: string): { online: boolean; people: PresenceEntry[] } | null {
     const last = this.sources.get(sourceKey(source))?.last ?? null;
     if (last === null) return null;
@@ -112,8 +88,6 @@ export class PresenceStore {
     };
   }
 
-  /** Reads `source` for `resource` until the returned stop is called;
-   * fast while `fast`. */
   watch(source: PresenceSource, resource: string, fast: boolean): () => void {
     const key = sourceKey(source);
     let s = this.sources.get(key);
@@ -125,7 +99,6 @@ export class PresenceStore {
     src.watchers++;
     if (fast) src.fast++;
     src.resources.set(resource, (src.resources.get(resource) ?? 0) + 1);
-    // A new watcher, or one that now wants it fast: read now.
     if (src.last === null || fast) this.schedule(src, 0);
     let stopped = false;
     return () => {
@@ -152,7 +125,6 @@ export class PresenceStore {
   private async tick(s: Source): Promise<void> {
     s.timer = null;
     if (this.closed || this.sources.get(sourceKey(s.source)) !== s) return;
-    // A hidden page reads nothing; showing it again reads at once.
     if (document.visibilityState === 'hidden') return;
     if (s.busy) return;
     s.busy = true;
@@ -202,8 +174,6 @@ export const PresenceContext = createContext<PresenceStore | null>(null);
 
 const noSubscription = () => () => {};
 
-/** Who is connected to a terminal, read while mounted (fast while `fast`);
- * null until read, and while `source` is null (a terminal not shared). */
 export function usePresenceOf(
   source: PresenceSource | null,
   resource: string,

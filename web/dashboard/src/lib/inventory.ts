@@ -13,32 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * The inventory: the user's machines and, per active machine, its terminals
- * and apps, as the control plane has them (GET /v1/machines, then
- * GET /v1/machines/{id}/resources per machine). One store per signed-in
- * shell, shared by every page and dialog (InventoryContext), so a page and a
- * dialog never read the same list twice.
- *
- * What the CP answers, and so what this shows:
- * - A removed (revoked) machine still answers its last stored list; it is
- *   not read here, as nothing on it can be opened.
- * - An offline machine answers its last stored list (the CP's cache); its
- *   entries carry the machine, whose `online` says so, and come after the
- *   online machines' (lib/resource-status.ts says how they are shown).
- * - A machine that never reported answers 409 not_reported; an unknown or
- *   foreign one 404 not_found. Either is that machine's error, never the
- *   others': each machine loads (and fails) on its own.
- * - The CP sets no rate limit on these reads, nor does the hosted proxy
- *   (deploy/nginx: /v1/ is not limited); they still go at most
- *   CONCURRENCY at a time.
- *
- * A refresh keeps what is shown until the new answer arrives. The lists are
- * read again when the window regains focus or the page changes (the shell
- * calls refresh), at most every REFOCUS_MS: a machine enrolled meanwhile, or
- * a terminal made elsewhere, shows without a reload.
- */
-
 import { createContext, useContext, useMemo, useSyncExternalStore } from 'react';
 import { ProblemError, type Api } from '@/api/client';
 import type { AppItem, InventoryItem, MachineSummary, ResourceListResponse, TerminalItem } from '@/api/types';
@@ -46,48 +20,29 @@ import type { Loaded } from '@/app-context';
 import { upFirst } from '@/lib/resource-status';
 import { stamp } from '@/lib/stamp';
 
-/** Resource lists read at once, at most. */
 export const CONCURRENCY = 4;
-/** On focus or a page change, the lists are read again if older than this. */
 export const REFOCUS_MS = 15_000;
 
-/** One terminal or app, with the machine it runs on. */
 export interface InventoryEntry<T extends InventoryItem = InventoryItem> {
   machine: MachineSummary;
   item: T;
 }
 
 export interface InventorySnapshot {
-  /** Every machine of the user, removed ones included. */
   machines: Loaded<MachineSummary[]>;
-  /** Active machines only (status 'active'). */
   active: MachineSummary[];
-  /** Per active machine, by machine_id: its list, loading, or its error. */
   resources: Readonly<Record<string, Loaded<ResourceListResponse>>>;
-  /** When the machines shown were read: the read's stamp (lib/stamp.ts),
-   * taken as it started; 0 before. */
   machinesRead: number;
-  /** Likewise per machine's list shown. */
   read: Readonly<Record<string, number>>;
-  /** Every app on every active machine whose list was read, in machine
-   * order, those of online machines first (upFirst). */
   apps: InventoryEntry<AppItem>[];
-  /** Every terminal, likewise. */
   terminals: InventoryEntry<TerminalItem>[];
-  /** The active machines whose list could not be read, and why. */
   unreadable: { machine: MachineSummary; message: string }[];
-  /** The machines, or a machine's list, have not been read yet (a refresh
-   * of what is shown is not loading). */
   loading: boolean;
 }
 
 export interface Inventory extends InventorySnapshot {
-  /** Reads the machines, then every active machine's list. */
   reload: () => Promise<void>;
-  /** Reads one machine's list again; resolves to it, or null if it could
-   * not be read. A machine not known yet (just enrolled) reloads all. */
   reloadMachine: (machineId: string) => Promise<ResourceListResponse | null>;
-  /** A machine by ID, once the machines are loaded. */
   machine: (machineId: string) => MachineSummary | undefined;
 }
 
@@ -200,8 +155,6 @@ export class InventoryStore {
     }
     if (gen !== this.machinesGen) return;
     const active = list.filter((m) => m.status === 'active');
-    // What is shown stays until its new answer; a machine gone or removed
-    // leaves.
     const resources: Record<string, Loaded<ResourceListResponse>> = {};
     for (const m of active)
       resources[m.machine_id] = this.snap.resources[m.machine_id] ?? { state: 'loading' };
@@ -240,13 +193,10 @@ export class InventoryStore {
     return value;
   }
 
-  /** Reads everything again if the last read started `minMs` ago or more. */
   refresh = (minMs = REFOCUS_MS): void => {
     if (Date.now() - this.lastLoad >= minMs) void this.reload();
   };
 
-  /** Reads again when the window regains focus, at most every `minMs`.
-   * Returns the function that stops it. */
   refreshOnFocus(win: Window = window, minMs = REFOCUS_MS): () => void {
     const onFocus = () => {
       if (win.document.visibilityState === 'visible') this.refresh(minMs);
@@ -262,7 +212,6 @@ export class InventoryStore {
 
 export const InventoryContext = createContext<InventoryStore | null>(null);
 
-/** The shared inventory; re-renders when it changes. */
 export function useInventory(): Inventory {
   const store = useContext(InventoryContext);
   if (store === null) throw new Error('useInventory outside the signed-in shell');

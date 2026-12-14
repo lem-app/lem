@@ -26,9 +26,7 @@ import (
 	"github.com/lem-app/lem/internal/engine/resources/provider"
 )
 
-// Layer 1 alone: a view stream over a plain shell (no tmux, no host
-// filter) types nothing and scrolls nothing; the same input through a
-// control stream runs.
+// No tmux and no host filter: the view stream alone must drop the input.
 func TestViewStreamDropsInput(t *testing.T) {
 	dir := t.TempDir()
 	for _, view := range []bool{false, true} {

@@ -89,13 +89,8 @@ A restored disk must not serve until `lem-restore` has run: its old sessions, it
 (perhaps one withdrawn later as suspect) and machines removed since would all be live again.
 Two barriers keep nginx and lem-control down on a restored instance:
 
-1. **The instance id** (always, with or without anything the operator passes). `provision.sh`
-   records the instance's id in `/etc/lem/instance-id`; at every boot `lem-gate.service`, ordered
-   before Docker and after both cloud-init stages that can write it (local and network), compares
-   it with cloud-init's `/var/lib/cloud/data/instance-id`. An instance created from a snapshot has a new id, so the
-   gate `/etc/lem/enabled` is removed before Docker starts. Every long-running container
-   bind-mounts the gate without creating it, so Docker cannot start them; `lem-up`, `lem-renew`,
-   `lem-selfcheck` and `lem-maintenance` refuse to act; `/etc/lem/RESTORE-IN-PROGRESS` says why.
+1. **The instance id** (always): an instance created from a snapshot has a new id, so
+   `lem-gate.service` closes the gate at boot; `/etc/lem/RESTORE-IN-PROGRESS` says why.
    `lem-restore` reopens the gate and records the new id.
 2. **The restore launch script** ([`deploy/host/restore-user-data.yaml`](../../deploy/host/restore-user-data.yaml)),
    the same in cloud-init's `bootcmd`. Pass it anyway. The console's "create from snapshot"
@@ -110,18 +105,9 @@ and replaces the permit key); run, on the instance:
 sudo /opt/lem/deploy/bin/lem-gate-boot --same-instance && sudo /opt/lem/deploy/bin/lem-up
 ```
 
-It asks the instance metadata service (IMDSv2: the hypervisor's answer, not a file on this disk) for
-the instance id, and reopens the gate only if that is exactly the id in `/etc/lem/instance-id`, the
-instance the gate was last opened on. It refuses without an answer, without a record, and on any
-other id. It cannot skip a real restore: an instance made from a snapshot always has a new id, which
-is what the metadata service then names. It changes neither file, so until cloud-init writes the
-id again, the next boot closes the gate again (it says so).
-
-The bundle test checks barrier 1: with a changed instance id, a boot leaves nginx and lem-control
-down until `lem-restore` (and with the check planted out, they start); with cloud-init's file gone,
-the gate closes and `--same-instance` reopens it when the metadata service names the recorded id;
-on a new instance it refuses (and with its comparison planted out, it reopens). The real ordering of
-`lem-gate.service`, cloud-init and Docker on the Lightsail image is checked by the drill.
+It cannot skip a real restore: it reopens the gate only if the instance metadata service names the
+id in `/etc/lem/instance-id`. Until cloud-init writes the id again, the next boot closes the gate
+again (it says so).
 
 ## The restore
 
@@ -160,16 +146,8 @@ gone). About 30 minutes.
    sudo /opt/lem/deploy/bin/lem-restore --revoke-machine m_01... --revoke-machine m_01... --yes
    ```
 
-   It runs, with lem-control stopped, through `lem-admin`:
-   2. `new-permit-key`: a fresh permit-signing key; the next start withdraws whatever key the
-      snapshot held and raises every epoch by 1. Then `check`: SQLite's `integrity_check`, which
-      must say `ok`;
-   3. `revoke-sessions --all`: every session the snapshot held is dead;
-   4. `raise-epochs --by 1000`: engines refuse permits below the highest epoch they have seen, and
-      the CP raised epochs after the snapshot, so the restored CP could otherwise sign below a
-      machine's floor; 1000 is more than any day's raises;
-   5. `revoke-machine` for each `--revoke-machine`;
-   6. reopens the gate (recording this instance's id) and runs `lem-up`.
+   It makes a fresh permit key, checks the database, signs everyone out, raises every epoch,
+   removes the named machines, reopens the gate and runs `lem-up`.
 
 3. **Move the static IP** and open the firewall: the CP's three rules, exactly those of
    [`lightsail.md`](lightsail.md) step 4 (`put-instance-public-ports` replaces every rule):
@@ -299,24 +277,8 @@ address and the CP's `LEM_TURN_REPORT_FROM`), the health checks, the compose pro
    the `turn-drill.example.org` A and CAA records (`DELETE`, the same record sets), and check that they are
    gone. Record the date and how long each step took.
 
-## What the bundle test proves of this
-
-`scripts/bundle-test.sh` takes a snapshot of the running CP's data (lem-control frozen, the
-database, its WAL and the key) and a `lem-backup` tar, then signs a session out and removes a
-machine, and restores twice. The hosted restore goes through the gate: a new instance id, a boot
-(the gate check, then the containers' restart), nginx and lem-control seen to stay down, then
-`lem-restore`. After each restore, through the production nginx: the session signed out after the
-snapshot is refused, alice's account and machine a are back with their ids, machine b (removed after
-the snapshot) stays removed, a terminal opens on machine a (its engine has seen higher epochs), carol
-is still refused, the active key's id differs from the snapshot's, and `lem-admin check` says `ok`.
-With each of steps 2-5 left out of `lem-restore` in turn, and with the gate's check left out of
-`lem-gate-boot`, the matching check fails. It cannot test AWS's snapshots, the weekly copy, or the
-real boot ordering: the drill does.
-
 ## The relay allowance after a restore
 
-With a relay allowance the CP's database holds each user's relayed bytes
-this month and the meter's last counted report. A restore from a snapshot loses what was counted
-after it: the meter's later reports count again from the restored position, so users are
-under-charged for that span, never over-charged. Nothing to do; the next month starts at zero.
+A restore loses the relayed bytes counted after the snapshot, so users are under-charged for that
+span, never over-charged. Nothing to do; the next month starts at zero.
 

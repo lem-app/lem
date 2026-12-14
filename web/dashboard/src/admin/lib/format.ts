@@ -13,34 +13,29 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// How the admin pages write numbers, sizes, times and ids. Times are UTC,
-// always: the operator compares them with logs, which are UTC.
+// Times are always UTC: operators compare them with logs, which are UTC.
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 const pad = (n: number): string => String(n).padStart(2, '0');
 
-/** "2 Dec 2026, 09:14:03 UTC". */
 export function utc(ms: number): string {
   const d = new Date(ms);
   const month = MONTHS[d.getUTCMonth()] ?? '';
   return `${d.getUTCDate()} ${month} ${d.getUTCFullYear()}, ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())} UTC`;
 }
 
-/** "4 Dec 14:01:07": the audit log's time column (the header says UTC). */
 export function utcShort(ms: number): string {
   const d = new Date(ms);
   const month = MONTHS[d.getUTCMonth()] ?? '';
   return `${d.getUTCDate()} ${month} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}`;
 }
 
-/** "14:02:10 UTC": when a page was last read. */
 export function utcClock(ms: number): string {
   const d = new Date(ms);
   return `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())} UTC`;
 }
 
-/** "3 min ago", "in 6 d": `ms` relative to `now` (the server's now_ms). */
 export function relative(ms: number, now: number): string {
   const diff = Math.round((now - ms) / 1000);
   const s = Math.abs(diff);
@@ -52,7 +47,6 @@ export function relative(ms: number, now: number): string {
   return diff >= 0 ? `${text} ago` : `in ${text}`;
 }
 
-/** A duration in seconds as people say it: "10 min", "7 d", "45 s". */
 export function duration(seconds: number): string {
   if (seconds % 86400 === 0 && seconds >= 86400) return `${seconds / 86400} d`;
   if (seconds % 3600 === 0 && seconds >= 3600) return `${seconds / 3600} h`;
@@ -60,7 +54,6 @@ export function duration(seconds: number): string {
   return `${seconds} s`;
 }
 
-/** "3 Dec" for a YYYY-MM-DD day. */
 export function dayLabel(day: string): string {
   const [, m, d] = day.split('-');
   const month = MONTHS[Number(m) - 1];
@@ -68,7 +61,6 @@ export function dayLabel(day: string): string {
   return `${Number(d)} ${month}`;
 }
 
-/** "December 2026" for YYYY-MM; "Dec" with short. */
 export function monthLabel(month: string, short = false): string {
   const [y, m] = month.split('-');
   const i = Number(m) - 1;
@@ -90,8 +82,7 @@ export function monthLabel(month: string, short = false): string {
   return short ? long.slice(0, 3) : `${long} ${y}`;
 }
 
-/** Bytes in powers of ten, as Lightsail counts transfer:
- * "0 B", "999 B", "1.2 kB", "182 GB". One decimal under 10. */
+// Powers of ten, as the relay's provider counts transfer.
 export function bytes(n: number): string {
   const units = ['B', 'kB', 'MB', 'GB', 'TB', 'PB'];
   let v = Math.max(0, n);
@@ -105,17 +96,14 @@ export function bytes(n: number): string {
   return `${text} ${units[u]}`;
 }
 
-/** A relay allowance: bytes, or "unlimited" for -1 (any negative). */
 export function allowance(n: number): string {
   return n < 0 ? 'unlimited' : bytes(n);
 }
 
-/** A count with thousands separators: "1,204". */
 export function count(n: number): string {
   return n.toLocaleString('en-US');
 }
 
-/** "83%" for a share (1 = 100%). */
 export function percent(share: number): string {
   if (!Number.isFinite(share)) return '–';
   const p = share * 100;
@@ -123,13 +111,11 @@ export function percent(share: number): string {
   return `${Math.round(p)}%`;
 }
 
-/** "u_01JE…Q3": an id's start and end, for tables; the full id goes in a title. */
 export function shortId(id: string, head = 7, tail = 2): string {
   if (id.length <= head + tail + 1) return id;
   return `${id.slice(0, head)}…${id.slice(-tail)}`;
 }
 
-/** "n thing" or "n things". */
 export function plural(n: number, one: string, many = `${one}s`): string {
   return `${count(n)} ${n === 1 ? one : many}`;
 }

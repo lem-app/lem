@@ -34,9 +34,8 @@ import (
 	"github.com/lem-app/lem/internal/release/releasetest"
 )
 
-// releaseServer serves a release directory over TLS at /rel/, and the
-// hostile endpoints: /endless/ (no size, never ends), /redirect/ (to the
-// same files over plain HTTP). It records every request path.
+// Hostile endpoints: /endless/ (no size, never ends), /redirect/ (the same files
+// over plain HTTP).
 type releaseServer struct {
 	tls, plain *httptest.Server
 	mu         sync.Mutex
@@ -103,8 +102,7 @@ func noStaging(t *testing.T, m *installtest.Machine) {
 	}
 }
 
-// lem update without --from fetches the release, verifies it and updates:
-// the path the v0.1.0 binary updates every later release by.
+// The path the v0.1.0 binary updates every later release by.
 func TestUpdateFetchesTheRelease(t *testing.T) {
 	m := installed(t, "0.1.0")
 	rs := newReleaseServer(t, m.Release(spec("0.2.0")))
@@ -120,7 +118,6 @@ func TestUpdateFetchesTheRelease(t *testing.T) {
 	noStaging(t, m)
 }
 
-// --check fetches the manifest and its signature only, and verifies them.
 func TestUpdateCheckFetchesTheManifestOnly(t *testing.T) {
 	m := installed(t, "0.1.0")
 	rs := newReleaseServer(t, m.Release(spec("0.2.0")))
@@ -136,8 +133,7 @@ func TestUpdateCheckFetchesTheManifestOnly(t *testing.T) {
 	noStaging(t, m)
 }
 
-// Nothing more is fetched before the manifest's signature passes; a
-// refused fetch changes nothing and leaves nothing.
+// Nothing more is fetched before the manifest's signature passes.
 func TestFetchRefusals(t *testing.T) {
 	other := releasetest.NewKey()
 	for name, c := range map[string]struct {
@@ -198,10 +194,8 @@ func TestFetchRefusals(t *testing.T) {
 	}
 }
 
-// Preflight and the lock come before the fetch: a machine preflight refuses
-// downloads nothing, and while another
-// install or update holds the lock nothing is downloaded either (that run's
-// cleanStaging would remove this run's staging directory).
+// While another run holds the lock nothing is downloaded: that run's cleanStaging
+// would remove this run's staging directory.
 func TestFetchAfterPreflightAndTheLock(t *testing.T) {
 	for name, c := range map[string]struct {
 		setup func(t *testing.T, m *installtest.Machine, in *install.Installer)
@@ -238,7 +232,6 @@ func TestFetchAfterPreflightAndTheLock(t *testing.T) {
 	}
 }
 
-// --version is parsed before it is put into a URL.
 func TestFetchVersionIsParsed(t *testing.T) {
 	m := installed(t, "0.1.0")
 	rs := newReleaseServer(t, m.Release(spec("0.2.0")))
@@ -259,7 +252,7 @@ func TestFetchVersionIsParsed(t *testing.T) {
 	noStaging(t, m)
 }
 
-// Only an https:// release URL is used, before anything is requested.
+// Checked before anything is requested.
 func TestFetchHTTPSOnly(t *testing.T) {
 	m := installed(t, "0.1.0")
 	rs := newReleaseServer(t, m.Release(spec("0.2.0")))

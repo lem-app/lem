@@ -26,8 +26,6 @@ import (
 
 func b64(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
 
-// scan feeds in to a fresh Scanner in the given chunk sizes (cycled) and
-// returns what it emitted.
 func scan(in string, chunks ...int) []string {
 	var s Scanner
 	var got []string
@@ -110,7 +108,6 @@ func TestScannerTable(t *testing.T) {
 			if got := scan(c.in); !equal(got, c.want) {
 				t.Fatalf("whole: got %q, want %q", short(got), short(c.want))
 			}
-			// Every chunking: byte by byte, and every two-way split.
 			if got := scan(c.in, 1); !equal(got, c.want) {
 				t.Fatalf("byte by byte: got %q, want %q", short(got), short(c.want))
 			}
@@ -154,8 +151,6 @@ func short(s []string) []string {
 	return out
 }
 
-// A sequence is recognised after any amount of other output, and the
-// state carries no memory of it: the scanner holds nothing outside a set.
 func TestScannerHoldsNothingOutsideASet(t *testing.T) {
 	var s Scanner
 	rng := rand.New(rand.NewSource(1))
@@ -176,8 +171,6 @@ func TestScannerHoldsNothingOutsideASet(t *testing.T) {
 	}
 }
 
-// random input never grows the scanner past MaxPayload, and never
-// emits anything that is not strict base64 of at most MaxPayload.
 func TestScannerRandomBounded(t *testing.T) {
 	rng := rand.New(rand.NewSource(52))
 	alphabet := []byte("\x1b\x07\x18\x1a\\]P_X^;?=cps017AQUFBzz+/ \x9c\x9d\xc2\n")
@@ -206,13 +199,11 @@ func TestScannerRandomBounded(t *testing.T) {
 	}
 }
 
-// an oversize set is dropped without being held: the buffer stops
-// at MaxPayload however long the pane goes on.
 func TestScannerOversizeNotBuffered(t *testing.T) {
 	var s Scanner
 	s.Feed([]byte("\x1b]52;c;"), nil)
 	chunk := bytes.Repeat([]byte("QUFB"), 16<<10)
-	for i := 0; i < 64; i++ { // 4 MiB of base64
+	for i := 0; i < 64; i++ {
 		s.Feed(chunk, func([]byte) { t.Fatal("emitted an oversize set") })
 		if s.Buffered() > MaxPayload {
 			t.Fatalf("buffered %d", s.Buffered())
@@ -244,9 +235,7 @@ func TestTextAndSet(t *testing.T) {
 	}
 }
 
-// each pane has its own state. A set begun in one pane is never
-// completed by another pane's bytes (which would put another pane's
-// output on the clipboard).
+// A set completed by another pane's bytes would put that pane's output on the clipboard.
 func TestExtractorPanesSeparate(t *testing.T) {
 	x := NewExtractor()
 	var got []string
@@ -269,8 +258,6 @@ func TestExtractorPanesSeparate(t *testing.T) {
 	}
 }
 
-// an Extractor is bounded in panes and in bytes held, however
-// many panes start a set.
 func TestExtractorBounded(t *testing.T) {
 	x := NewExtractor()
 	part := append([]byte("\x1b]52;c;"), bytes.Repeat([]byte("QUFB"), MaxPayload/4-1)...)
@@ -283,8 +270,6 @@ func TestExtractorBounded(t *testing.T) {
 			t.Fatalf("%d bytes held", x.Buffered())
 		}
 	}
-	// Forgetting returns the budget: after every pane is reset, a new set
-	// of the largest size is taken.
 	for i := 0; i < 3*MaxPanes; i++ {
 		x.Reset(fmt.Sprintf("%%%d", i))
 	}

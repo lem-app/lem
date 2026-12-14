@@ -43,10 +43,8 @@ func openReader(t *testing.T) (*store.DB, *store.Reader, cptest.AdminSeed, time.
 	return db, r, seed, now
 }
 
-// the admin dashboard's handle cannot write, by two
-// independent layers, each tested alone: query_only on every connection,
-// and the file opened read-only by SQLite (mode=ro), which holds even
-// after query_only is turned off on the connection.
+// Two independent layers, each tested alone: query_only on every connection,
+// and mode=ro, which holds even after query_only is turned off.
 func TestReaderCannotWrite(t *testing.T) {
 	_, r, seed, _ := openReader(t)
 	ctx := context.Background()
@@ -62,7 +60,6 @@ func TestReaderCannotWrite(t *testing.T) {
 			t.Errorf("the reader wrote: %s", q)
 		}
 	}
-	// The second layer alone: one connection, query_only switched off.
 	conn, err := h.Conn(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -81,9 +78,7 @@ func TestReaderCannotWrite(t *testing.T) {
 	}
 }
 
-// the reader's methods are queries only: every exported method's
-// name is a read (a new method that writes would have to be named so, and
-// the handle above would refuse it anyway).
+// A new method that writes would have to be named so, and the handle above would refuse it anyway.
 func TestReaderMethodsAreReads(t *testing.T) {
 	typ := reflect.TypeOf(&store.Reader{})
 	reads := map[string]bool{"Overview": true, "Versions": true, "Users": true, "User": true, "Machines": true, "Machine": true,
@@ -124,8 +119,8 @@ func TestReaderQueries(t *testing.T) {
 	if o.InvitedNotSignedIn != 1 || o.EnrollmentsPending != 1 || len(o.Daily) != 30 || o.Daily[29].Day != "2026-12-04" {
 		t.Errorf("overview %+v", o)
 	}
-	// 3, 6 and 9 GB against 7 GB, but Users[0]'s own allowance is 1 GB:
-	// two over, one near (>= 80%: 6 GB > 5.6 GB). Two reports, both in the day.
+	// 3, 6 and 9 GB against 7 GB, but Users[0]'s own allowance is 1 GB: two over,
+	// one near (>= 80%: 6 GB > 5.6 GB).
 	if o.RelayMonth != 18_000_000_000 || o.RelayOver != 2 || o.RelayNear != 1 {
 		t.Errorf("relay %d over %d near %d", o.RelayMonth, o.RelayOver, o.RelayNear)
 	}
@@ -266,14 +261,9 @@ func TestReaderQueries(t *testing.T) {
 	}
 }
 
-// Wherever a list shows a user's or a machine's id, the user's email or
-// the machine's name is read beside it, by a join; a user or machine no
-// longer there leaves the id alone.
 func TestReaderEmailsAndNamesBesideIDs(t *testing.T) {
 	db, r, seed, now := openReader(t)
 	ctx := context.Background()
-	// Enrollments[2] re-keys the removed machine; an event names a user and
-	// a machine that are not there.
 	for _, q := range []string{
 		`UPDATE enrollments SET replaces_machine_id = '` + seed.Machines[1] + `' WHERE id = '` + seed.Enrollments[2] + `'`,
 		`INSERT INTO audit_events (at, type, actor_user_id, machine_id) VALUES (1, 'machine.renamed', 'u_gone', 'm_gone')`,
@@ -307,8 +297,7 @@ func TestReaderEmailsAndNamesBesideIDs(t *testing.T) {
 			t.Errorf("machines searched for %q: %d (%d rows), want %d (%v)", search, total, len(got), want, err)
 		}
 	}
-	// The search is case-insensitive: the handler lower-cases it, the query
-	// the name and the address.
+	// The handler lower-cases the search; the query lower-cases the name and the address.
 	if _, err := db.SQL().Exec(`UPDATE machines SET alias = 'Studio-BOX' WHERE id = ?`, seed.Machines[0]); err != nil {
 		t.Fatal(err)
 	}
@@ -316,10 +305,8 @@ func TestReaderEmailsAndNamesBesideIDs(t *testing.T) {
 		t.Errorf("a case-insensitive name search: %+v", got)
 	}
 	name[seed.Machines[0]] = "Studio-BOX"
-	// Each sort to an order no other gives: by enrollment Machines[0]
-	// first, by name (Studio-BOX) Machines[1] first, by owner Machines[1]
-	// first once the owners are swapped. Users by email: Users[0], [1],
-	// [2]; by creation Users[1] is the oldest.
+	// Each sort to an order no other gives: by enrollment Machines[0] first, by
+	// name Machines[1], by owner Machines[1] once the owners are swapped.
 	if _, err := db.SQL().Exec(`UPDATE machines SET owner_user_id = CASE id WHEN ?1 THEN ?2 ELSE ?3 END`, seed.Machines[0],
 		seed.Users[1], seed.Users[0]); err != nil {
 		t.Fatal(err)
@@ -398,8 +385,6 @@ func TestReaderEmailsAndNamesBesideIDs(t *testing.T) {
 			t.Errorf("the invitation never bound carries a user: %+v", e)
 		}
 	}
-	// A bound entry whose own address is not its user's email now: the row
-	// reads the user's.
 	if i := slices.IndexFunc(s.Entries, func(e adminview.AllowEntry) bool { return e.ID == seed.Entries[1] }); i < 0 ||
 		s.Entries[i].UserEmail != seed.Emails[1] {
 		t.Errorf("the entry bound to Users[1]: %+v", s.Entries)
@@ -453,8 +438,7 @@ func TestReaderEmailsAndNamesBesideIDs(t *testing.T) {
 	if len(byMachine) != 1 || byMachine[0].MachineName != "Studio-BOX" || byMachine[0].Alias != seed.Aliases[0] {
 		t.Errorf("the machine's events filtered: %+v", byMachine)
 	}
-	// The store reads a machine's names at an event as they were (the
-	// handler blanks them in the log): its name now, at the rename, before.
+	// The store reads a machine's names as they were at each event (the handler blanks them in the log).
 	renamed, _ := r.Audit(ctx, adminview.AuditQuery{Limit: 100, MachineID: seed.Machines[0], Types: []string{"machine.renamed"}})
 	if len(renamed) != 1 || renamed[0].MachineName != "Studio-BOX" || renamed[0].Alias != seed.Aliases[0] ||
 		renamed[0].PreviousAlias != seed.OldName {
@@ -471,7 +455,6 @@ func TestReaderEmailsAndNamesBesideIDs(t *testing.T) {
 	}
 }
 
-// Every list is capped, whatever is asked.
 func TestReaderBounds(t *testing.T) {
 	db, r, _, now := openReader(t)
 	ctx := context.Background()
@@ -487,7 +470,6 @@ func TestReaderBounds(t *testing.T) {
 	if err != nil || len(ev) > store.MaxPage {
 		t.Fatalf("audit %d %v", len(ev), err)
 	}
-	// A cancelled context stops a query.
 	cctx, cancel := context.WithCancel(ctx)
 	cancel()
 	if _, err := r.Audit(cctx, adminview.AuditQuery{Limit: 10}); err == nil {

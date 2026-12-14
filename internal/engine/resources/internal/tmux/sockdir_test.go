@@ -21,9 +21,6 @@ import (
 	"testing"
 )
 
-// a socket path the engine is handed
-// (darwin's LEM_TMUX_SOCK) is used only in a directory that is this
-// user's own, a real directory, and writable by no one else.
 func TestCheckSocketDir(t *testing.T) {
 	uid := os.Geteuid()
 	run := filepath.Join(t.TempDir(), "run")

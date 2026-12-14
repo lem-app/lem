@@ -33,8 +33,7 @@ type vcase struct {
 	Name string `json:"name"`
 	JSON string `json:"json"`
 	OK   bool   `json:"ok"`
-	// Version, on an operation document only, is the control version it
-	// is checked at (the carrying session's); 0: none, the newest.
+	// Checked at the carrying session's control version; 0 means the newest.
 	Version int `json:"version"`
 }
 
@@ -57,7 +56,6 @@ func loadCases(t testing.TB, channel string) []vcase {
 	return f.Cases
 }
 
-// validateCase is what an implementation decides for a vector.
 func validateCase(channel string, c vcase) (string, error) {
 	if c.Version != 0 {
 		if channel != ChanOperation {
@@ -72,9 +70,6 @@ func validateCase(channel string, c vcase) (string, error) {
 	return Validate(channel, name, []byte(c.JSON))
 }
 
-// TestVectors: every golden example is accepted or refused as it says,
-// and every accepted one decodes into its Go type and encodes back to the
-// same bytes.
 func TestVectors(t *testing.T) {
 	for _, ch := range Contract().Channels {
 		seen := map[string]bool{}
@@ -117,8 +112,6 @@ func TestVectors(t *testing.T) {
 	}
 }
 
-// TestTypesMatchSchema: every schema message has a Go type and vice
-// versa, and member names, optionality and nested objects agree.
 func TestTypesMatchSchema(t *testing.T) {
 	n := 0
 	for _, ch := range Contract().Channels {
@@ -141,8 +134,7 @@ func TestTypesMatchSchema(t *testing.T) {
 	}
 }
 
-// goOptional: a member Go may omit is optional in the message, or absent
-// from, or optional in, at least one variant.
+// Optional in the message, absent from or optional in at least one variant.
 func goOptional(m *Message) map[string]bool {
 	opt := map[string]bool{}
 	for k := range m.Optional {
@@ -171,8 +163,6 @@ func contains(fs []Field, name string) bool {
 	return false
 }
 
-// Plain encoding/json into any message type fails; only Decode fills
-// them.
 func TestPlainUnmarshalRefused(t *testing.T) {
 	for k, typ := range registry {
 		v := reflect.New(typ).Interface()
@@ -186,8 +176,8 @@ func TestPlainUnmarshalRefused(t *testing.T) {
 	}
 }
 
-// The Go HTTP body caps (4 KiB) are below the channel cap, so a body that
-// is valid but padded with whitespace past 4 KiB tests the body cap alone.
+// The 4 KiB HTTP body caps are below the channel cap, so whitespace padding past
+// 4 KiB tests the body cap alone.
 func TestHTTPBodyCap(t *testing.T) {
 	body := `{"user_code":"BCDFGHJK"` + strings.Repeat(" ", 4096) + `}`
 	if _, err := Validate(ChanHTTP, "enrollment.lookup.request", []byte(body)); err == nil {
@@ -261,11 +251,7 @@ func checkStruct(t *testing.T, where string, typ reflect.Type, fields []Field, o
 	}
 }
 
-// TestWorkspaceStateMatchesSchema: workspace_state and workspace_pane are
-// one_of, which TestTypesMatchSchema does not descend into, so each
-// alternative is checked here: version 1 against WorkspaceState's own
-// members, version 2 against v and WorkspaceStateV2's,
-// and both pane kinds against WorkspacePane.
+// one_of, which TestTypesMatchSchema does not descend into.
 func TestWorkspaceStateMatchesSchema(t *testing.T) {
 	sp := Contract().Resolve(&Spec{Ref: "workspace_state"})
 	if len(sp.OneOf) != 2 {
@@ -280,9 +266,8 @@ func TestWorkspaceStateMatchesSchema(t *testing.T) {
 	}
 }
 
-// Version 2 round-trips through the Go type, and the two versions are
-// encoded apart: a version-2 state carries none of version 1's members,
-// and its pane list is never null.
+// A version-2 state carries none of version 1's members, and its pane list is
+// never null.
 func TestWorkspaceStateVersions(t *testing.T) {
 	zero := 0
 	two := WorkspaceState{V: 2, V2: &WorkspaceStateV2{
@@ -326,8 +311,7 @@ func TestCatalogueIsCurrent(t *testing.T) {
 	}
 }
 
-// The not_found body is one fixed byte string: an unknown resource and an
-// unauthorised one cannot be told apart, and there is no forbidden code.
+// An unknown resource and an unauthorised one must not be told apart.
 func TestProblemNotFoundIsFixed(t *testing.T) {
 	p, err := NewProblem("not_found")
 	if err != nil {
@@ -378,8 +362,7 @@ func TestUserCode(t *testing.T) {
 	}
 }
 
-// IdP names are sanitised, not refused: refused characters dropped, the
-// result cut at a character boundary, and then valid text.
+// Sanitised, not refused: IdP names come from outside.
 func TestSanitizeText(t *testing.T) {
 	for in, want := range map[string]string{
 		"Ada Lovelace": "Ada Lovelace",

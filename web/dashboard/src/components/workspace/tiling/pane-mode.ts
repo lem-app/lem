@@ -13,28 +13,10 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * Pane mode in the tiling (the keys: runtime/pane-mode.ts).
- *
- * In: a terminal's focus_out, taken only from the frame that holds the keys
- * by the dashboard's give (focusOutTaken), at most 4 a second (FocusOutRate);
- * or the chord in the dashboard's own document. Either way the keys come to
- * the Workspace region (the focus guard's home, a D element), so while pane
- * mode is on every key is the dashboard's: each is cancelled at the window,
- * in the capture phase, and acted on or dropped. None reaches a frame.
- * Entered by a terminal, pane mode is limited (Entry): a terminal can forge
- * focus_out, so only selecting, a deliberate Enter and Escape are bound
- * until the chord is pressed in the dashboard itself.
- *
- * Out: Enter gives the selected pane the keys; Escape, and any key with no
- * binding, give them back to where pane mode was entered from: the pane (if
- * still shown) or the dashboard's element; else they stay on
- * the Workspace. Either is the dashboard's own give (giveKeys: FrameHost
- * .focus), made at that key's release: until then the key and its repeats
- * stay the dashboard's, so a held Enter or letter cannot type into the pane
- * it hands the keys to. A press anywhere, the window's blur or the keys moving
- * to another element end pane mode, the keys left where they are.
- */
+// A terminal can forge focus_out, so pane mode it enters is limited until the chord is pressed in
+// the dashboard.
+// The keys are handed over at the ending key's release, so a held Enter or letter cannot type into
+// the pane.
 
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { closeMenus } from '@/components/ui/menu';
@@ -53,8 +35,6 @@ import { accessEnded, type Tab, type Tiles, type Workspaces } from '@/runtime/wo
 import type { PaneActions } from '../PaneHeader';
 import { takeKeys } from './drag';
 
-/** Where pane mode was entered from: a pane, or an element of the
- * dashboard's (null: none, the body). */
 export type Origin = { pane: string } | { el: HTMLElement | null };
 
 export interface PaneMode {
@@ -66,33 +46,24 @@ export interface PaneModeEnv {
   workspace: Workspaces;
   tiles: Tiles;
   slots: readonly Tab[];
-  /** The Workspaces view is on the page. */
   visible: boolean;
-  /** A tab is full screen: no pane mode. */
   full: boolean;
-  /** The panes' box (the Workspace region holds it). */
   box: RefObject<HTMLDivElement | null>;
   actionsOf: (key: string, tab: Tab | null) => PaneActions;
-  /** The dashboard's own give to the pane (select, FrameHost.focus). */
   giveKeys: (key: string) => void;
 }
 
-/** After entering, the keys are checked again this long after (ms): past
- * the focus guard's last re-take (RETAKE_AT, 160 ms). */
+// Past the focus guard's last re-take (RETAKE_AT, 160 ms).
 export const KEYS_CHECK_MS = 200;
 
-/** A modal dialog of the dashboard's is open: the chord is its keys'. */
 const dialogOpen = (): boolean => document.querySelector('dialog[open], [aria-modal="true"]') !== null;
 
 export function usePaneMode(env: PaneModeEnv): PaneMode | null {
   const [mode, setMode] = useState<PaneMode | null>(null);
-  // The source of truth, read by the listeners between renders.
   const cur = useRef<PaneMode | null>(null);
   const latest = useRef(env);
   latest.current = env;
   const rate = useRef(new FocusOutRate()).current;
-  /** Pane mode has ended by a key; the keys go where it says at that key's
-   * release (its code), within SWALLOW_MAX_MS, else nowhere. */
   const leaving = useRef<{ code: string; then: () => void; timer: number } | null>(null);
 
   const set = (m: PaneMode | null) => {
@@ -104,15 +75,12 @@ export function usePaneMode(env: PaneModeEnv): PaneMode | null {
     if (l !== null) window.clearTimeout(l.timer);
     leaving.current = null;
   };
-  /** Ends pane mode, the keys left where they are. */
   const cancel = () => {
     dropLeaving();
     if (cur.current !== null) set(null);
   };
 
-  /** When the selection last changed in pane mode (enterAllowed). */
   const selectedAt = useRef(-Infinity);
-  /** The keys are in the Workspace region, D's own, and the window has them. */
   const keysHome = (): boolean => {
     const home = latest.current.box.current?.closest('section') ?? null;
     return home !== null && document.activeElement === home && document.hasFocus();
@@ -123,37 +91,30 @@ export function usePaneMode(env: PaneModeEnv): PaneMode | null {
     if (!e.visible || e.full) return;
     dropLeaving();
     closeMenus();
-    // The keys to the Workspace region, a D element. Pane mode only once
-    // they are there: a frame still holding them (a move landing late) would
-    // get what is typed for pane mode.
+    // Pane mode only once the keys are home: a frame still holding them would get what is typed.
     takeKeys(e.box.current);
     if (!keysHome()) return;
     if ('pane' in origin) e.workspace.select(origin.pane);
     selectedAt.current = -Infinity;
     set({ entry, origin });
-    // And still there a moment later (Chromium lands a frame's focus late,
-    // with no event: the focus guard's RETAKE_AT).
+    // Chromium lands a frame's focus late, with no event.
     window.setTimeout(() => {
       if (cur.current !== null && !keysHome()) cancel();
     }, KEYS_CHECK_MS);
   };
 
-  /** Where the keys go once the key that ended pane mode is released. */
   const leave = (code: string, to: Origin | { empty: true }) => {
     set(null);
     const then = () => {
       const e = latest.current;
       if (!e.visible || e.full) return;
       if ('empty' in to) {
-        // The empty pane: its list's search field, D's own.
         document
           .querySelector<HTMLElement>('[data-testid="empty-pane"] input')
           ?.focus({ preventScroll: true });
         return;
       }
       if ('pane' in to) {
-        // Only to a pane still shown; else the keys stay on
-        // the Workspace.
         if (!e.workspace.shownPanes().includes(to.pane)) return;
         const tab = e.slots.find((t) => t.id === to.pane);
         if (tab?.idle === null && !accessEnded(tab)) e.giveKeys(to.pane);
@@ -214,7 +175,6 @@ export function usePaneMode(env: PaneModeEnv): PaneMode | null {
       case 'enter': {
         const origin = 'pane' in m.origin ? m.origin.pane : null;
         const now = performance.now();
-        // Limited: a quick Enter after a new selection does nothing.
         if (!enterAllowed({ entry: m.entry, selected: sel, origin, selectedAt: selectedAt.current, now }))
           return;
         leave(code, sel === '' ? { empty: true } : { pane: sel });
@@ -226,9 +186,6 @@ export function usePaneMode(env: PaneModeEnv): PaneMode | null {
     }
   };
 
-  // A terminal's focus_out (FrameHost hands it over from terminal frames
-  // only; focusOutTaken checks the pane's kind again): taken from the frame
-  // holding the keys by the dashboard's give.
   useLayoutEffect(() => {
     const hosts = env.slots.flatMap((t) => (t.idle === null ? [t] : []));
     for (const t of hosts)
@@ -253,10 +210,8 @@ export function usePaneMode(env: PaneModeEnv): PaneMode | null {
     };
   });
 
-  // Every key while pane mode is on, or while its last key is held: the
-  // dashboard's, cancelled before anything else of the page sees it (the
-  // focus guard's own listener, registered first, still runs first). Else
-  // only the chord.
+  // Cancelled before anything else of the page sees it; the focus guard's listener, registered
+  // first, still runs first.
   useEffect(() => {
     const onKey = (ev: KeyboardEvent) => {
       const m = cur.current;
@@ -287,8 +242,6 @@ export function usePaneMode(env: PaneModeEnv): PaneMode | null {
       // document, which no frame can make.
       act(k.kind === 'unlock' && !isChord(ev) ? { kind: 'leave' } : k, code);
     };
-    // A press anywhere, the window's blur, the keys moving to another
-    // element: pane mode ends, the keys left where they are.
     const onPress = () => cancel();
     const onBlur = () => cancel();
     const onFocusIn = (ev: FocusEvent) => {
@@ -312,7 +265,6 @@ export function usePaneMode(env: PaneModeEnv): PaneMode | null {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // The view leaves the page, or a tab goes full screen: pane mode ends.
   useEffect(() => {
     if (!env.visible || env.full) cancel();
     // eslint-disable-next-line react-hooks/exhaustive-deps

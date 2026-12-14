@@ -23,8 +23,6 @@ import (
 	"github.com/lem-app/lem/internal/engine/resources/resource"
 )
 
-// Absent from a server with the recorded PID but another start time
-// (PID reuse) is a different server: lost, not exited.
 func TestClassifyStartTimeDistinguishesPIDReuse(t *testing.T) {
 	id := newID()
 	l := resource.TerminalLocal{InitialPane: "%0", ServerPID: 42, ServerStart: 1000}
@@ -38,8 +36,6 @@ func TestClassifyStartTimeDistinguishesPIDReuse(t *testing.T) {
 	}
 }
 
-// Control characters in cwd are refused, in the input and in the
-// resolved path.
 func TestCwdControlCharacters(t *testing.T) {
 	base := t.TempDir()
 	nl := filepath.Join(base, "new\nline")

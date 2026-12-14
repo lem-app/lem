@@ -13,9 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Users: each user's id and email, never the name. Search by id prefix
-// (in the URL) or by a part of an email, which stays in this component's
-// state and never reaches the address bar.
+// Each user's id and email, never the name.
 
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
@@ -66,7 +64,7 @@ function columns(now: number): Column<UserRow>[] {
 
 export function UsersPage() {
   const [q, setQ] = useQuery();
-  // The email searched for: held here, never in the address bar.
+  // Held here, never in the address bar.
   const [email, setEmail] = useState('');
   const sort = sortOf(q, SORTS, DEFAULT_SORT);
   const offset = offsetOf(q);

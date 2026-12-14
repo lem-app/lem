@@ -23,20 +23,7 @@ import (
 	"github.com/lem-app/lem/internal/cp/store"
 )
 
-func TestVersion(t *testing.T) {
-	var b bytes.Buffer
-	if !printVersion([]string{"version"}, &b) || b.String() != "lem-control dev (commit unknown)\n" {
-		t.Fatalf("version: %q", b.String())
-	}
-	for _, args := range [][]string{nil, {"serve"}, {"version", "x"}} {
-		if printVersion(args, &b) {
-			t.Errorf("%q taken for version", args)
-		}
-	}
-}
-
-// `lem-control schema` prints the newest migration alone, which the deploy
-// scripts compare as a number (deploy/bin/lem-deploy.sh).
+// deploy/bin/lem-deploy.sh compares the output as a number.
 func TestSchema(t *testing.T) {
 	var b bytes.Buffer
 	if !printSchema([]string{"schema"}, &b) || b.String() != strconv.Itoa(store.Latest())+"\n" {

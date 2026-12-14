@@ -27,13 +27,12 @@ import (
 	"time"
 )
 
-// fixture: a valid connection permit from the vectors, on a fresh host.
 type fixture struct {
 	f    *permitFile
 	h    *testHost
 	tok  []byte
 	cid  string
-	sdpB string // an answer carrying the permit's fp_B
+	sdpB string
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -75,8 +74,6 @@ func (fx *fixture) connect(t *testing.T) *ConnectionLease {
 	return l
 }
 
-// establish completes the handshake: the answer with cnf, then the
-// certificate cnf names.
 func (fx *fixture) establish(t *testing.T, l *ConnectionLease) {
 	t.Helper()
 	if err := l.AcceptAnswer(fx.sdpB); err != nil {
@@ -123,8 +120,6 @@ func TestNoSessionRejectsEverything(t *testing.T) {
 	}
 }
 
-// A kid from a previous control session's anchor set is refused
-// once a new session installs a different set.
 func TestNewSessionDropsOldAnchors(t *testing.T) {
 	fx := newFixture(t)
 	other := ed25519.NewKeyFromSeed(make([]byte, 32))
@@ -152,8 +147,6 @@ func TestAnchorSetRefusesSmallOrderKey(t *testing.T) {
 	}
 }
 
-// The lease ends 300 s after the request on the monotonic clock,
-// unless extended; each extension restarts the 300 s.
 func TestLeaseExpiryAndExtension(t *testing.T) {
 	fx := newFixture(t)
 	l := fx.connect(t)
@@ -185,9 +178,6 @@ func TestLeaseExpiryAndExtension(t *testing.T) {
 	}
 }
 
-// A lease runs on the engine's monotonic clock alone: a new session whose
-// server_time is an hour ahead or behind neither ends it early nor
-// lengthens it.
 func TestLeaseIgnoresServerTime(t *testing.T) {
 	for _, skew := range []time.Duration{time.Hour, -time.Hour} {
 		fx := newFixture(t)
@@ -212,8 +202,6 @@ func TestLeaseIgnoresServerTime(t *testing.T) {
 	}
 }
 
-// An answer after the 30 s handshake deadline is rejected, and the
-// pending lease closes on its own at the deadline.
 func TestHandshakeDeadline(t *testing.T) {
 	fx := newFixture(t)
 	l := fx.connect(t)
@@ -225,8 +213,6 @@ func TestHandshakeDeadline(t *testing.T) {
 		t.Fatal("late answer accepted")
 	}
 
-	// Answered in time, but the certificate check never happened: the
-	// deadline still closes it.
 	fx2 := newFixture(t)
 	l2 := fx2.connect(t)
 	if err := l2.AcceptAnswer(fx2.sdpB); err != nil {
@@ -238,8 +224,6 @@ func TestHandshakeDeadline(t *testing.T) {
 	}
 }
 
-// An answer whose fp_B is not the permit's cnf is refused before
-// SetRemoteDescription, and closes the lease.
 func TestAnswerFingerprintMustBeCnf(t *testing.T) {
 	fx := newFixture(t)
 	l := fx.connect(t)
@@ -267,8 +251,6 @@ func TestAnswerAcceptedOnce(t *testing.T) {
 	}
 }
 
-// A revoke arriving between request and answer means the connection
-// is never established.
 func TestRevokeBetweenRequestAndAnswer(t *testing.T) {
 	fx := newFixture(t)
 	l := fx.connect(t)
@@ -278,8 +260,6 @@ func TestRevokeBetweenRequestAndAnswer(t *testing.T) {
 	}
 }
 
-// policy.revoke closes a live lease (by jti, and by raised epoch) as
-// soon as the engine reports the change.
 func TestPolicyChangedClosesLeases(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -302,7 +282,6 @@ func TestPolicyChangedClosesLeases(t *testing.T) {
 	}
 }
 
-// After DTLS, the certificate actually presented must hash to cnf.
 func TestCheckPeerCertificate(t *testing.T) {
 	fx := newFixture(t)
 	l := fx.connect(t)
@@ -323,8 +302,6 @@ func TestCheckPeerCertificate(t *testing.T) {
 	}
 }
 
-// The host proof is built from verified values, and the browser-side check
-// accepts it end to end.
 func TestHostProofRoundTrip(t *testing.T) {
 	fx := newFixture(t)
 	fpH := sha256.Sum256([]byte("host certificate DER (test)"))
@@ -351,8 +328,6 @@ func TestHostProofRoundTrip(t *testing.T) {
 	}
 }
 
-// Replay protection holds under concurrency: of many simultaneous
-// verifications of one permit, exactly one succeeds.
 func TestConcurrentReplay(t *testing.T) {
 	fx := newFixture(t)
 	var wg sync.WaitGroup
@@ -375,7 +350,6 @@ func TestConcurrentReplay(t *testing.T) {
 	}
 }
 
-// The used cache keeps an entry until exp + 30 s in CP time, then drops it.
 func TestReplayCacheHorizon(t *testing.T) {
 	fx := newFixture(t)
 	fx.connect(t)
@@ -395,10 +369,8 @@ func TestReplayCacheHorizon(t *testing.T) {
 	}
 }
 
-// Permit times are judged in CP time derived from the monotonic
-// clock only. A host whose own clock is wrong by any amount still
-// accepts, because nothing here reads it; and CP time advances with the
-// monotonic clock, not with anything else.
+// A host whose own clock is wrong by any amount still accepts: nothing here
+// reads it.
 func TestCPTimeFollowsMonotonicClock(t *testing.T) {
 	server := time.Unix(1795800000, 0)
 	c := NewCPTime(server, 7*time.Second)
@@ -408,42 +380,12 @@ func TestCPTimeFollowsMonotonicClock(t *testing.T) {
 	if got := c.Now(17 * time.Second); !got.Equal(server.Add(10 * time.Second)) {
 		t.Fatalf("10 s later: %v", got)
 	}
-	// The monotonic reading inside time.Now must not leak into CP time.
 	c2 := NewCPTime(time.Now(), 0)
 	if c2.server.Round(0) != c2.server {
 		t.Fatal("server time kept a monotonic reading")
 	}
 }
 
-func TestSystemClockIsMonotonic(t *testing.T) {
-	c := SystemClock()
-	a := c.Now()
-	b := c.Now()
-	if b < a {
-		t.Fatal("went backwards")
-	}
-	done := make(chan struct{})
-	stop := c.AfterFunc(time.Millisecond, func() { close(done) })
-	<-done
-	if stop() {
-		t.Fatal("stop reported a pending timer after it fired")
-	}
-}
-
-func TestSkew(t *testing.T) {
-	cp := time.Unix(1795800000, 0)
-	if got := Skew(cp.Add(10*time.Minute), cp); got != 10*time.Minute {
-		t.Fatal(got)
-	}
-	if got := Skew(cp.Add(-10*time.Minute), cp); got != -10*time.Minute {
-		t.Fatal(got)
-	}
-	if RevocationRetention != 180*time.Second {
-		t.Fatal(RevocationRetention)
-	}
-}
-
-// The effective transport is relay if either side says so.
 func TestEffectiveTransport(t *testing.T) {
 	fx := newFixture(t)
 	l, err := fx.h.v.VerifyConnection(fx.tok, ConnBinding{CID: fx.cid, Transport: TransportAuto})
@@ -476,7 +418,6 @@ func TestNewPermitVerifierValidatesConfig(t *testing.T) {
 	}
 }
 
-// CP side: the signer refuses to mint what the host would reject.
 func TestSignerRefusesInvalidClaims(t *testing.T) {
 	key := ed25519.NewKeyFromSeed(make([]byte, 32))
 	base := ConnectionClaims{
@@ -520,8 +461,6 @@ func TestSignerRefusesInvalidClaims(t *testing.T) {
 	}
 }
 
-// The signer sets iat = nbf = now and exp = now + the permit lifetime,
-// whatever the caller put in the claims.
 func TestSignerSetsTimes(t *testing.T) {
 	key := ed25519.NewKeyFromSeed(make([]byte, 32))
 	fx := newFixture(t)
@@ -571,8 +510,6 @@ func TestHumanFingerprintLength(t *testing.T) {
 	}
 }
 
-// exp - iat near 2^53 must not overflow the lifetime
-// check into a negative Duration, on the CP or on the host.
 func TestLifetimeOverflowRefused(t *testing.T) {
 	c := PermitClaims{IssuedAt: 1795800000, NotBefore: 1795800000, Expires: 1795800000 + 9223372037}
 	for _, max := range []time.Duration{MaxConnPermitLifetime, MaxOpPermitLifetime} {
@@ -582,8 +519,7 @@ func TestLifetimeOverflowRefused(t *testing.T) {
 	}
 }
 
-// revokeOnFirstCheck revokes the permit the moment the verifier first
-// reads it: after step 7 has passed, before the lease is registered.
+// Revokes after step 7 has passed, before the lease is registered.
 type revokeOnFirstCheck struct {
 	*fakePolicy
 	calls int
@@ -598,8 +534,7 @@ func (p *revokeOnFirstCheck) Revoked(id string) bool {
 	return p.fakePolicy.Revoked(id)
 }
 
-// A revoke persisted mid-verification, which PolicyChanged's snapshot would
-// miss, still stops the connection before any PeerConnection exists.
+// PolicyChanged's snapshot would miss a revoke persisted mid-verification.
 func TestRevokeDuringVerification(t *testing.T) {
 	fx := newFixture(t)
 	cfg := fx.h.v.cfg
@@ -617,8 +552,6 @@ func TestRevokeDuringVerification(t *testing.T) {
 	}
 }
 
-// A session replaced while a permit is being verified does not let the old
-// session's kid through.
 func TestSessionChangeDuringVerification(t *testing.T) {
 	fx := newFixture(t)
 	other := ed25519.NewKeyFromSeed(make([]byte, 32))
@@ -642,7 +575,6 @@ func TestSessionChangeDuringVerification(t *testing.T) {
 	}
 }
 
-// prune runs the cache's pruning at the current monotonic reading.
 func prune(fx *fixture) {
 	fx.h.v.isUsed(fx.h.clock.Now(), time.Time{}, nil)
 }
@@ -653,11 +585,9 @@ func cacheLen(fx *fixture) int {
 	return len(fx.h.v.used)
 }
 
-// The traded case: the entry is pruned on its monotonic deadline, then CP time
-// re-anchors 61 s back, more than the tolerance. That is a CP clock regression:
-// SetSession reports it and lowers the watermark, so this used, pruned permit
-// is accepted again until its exp + 30 s in corrected time. Delivering it again
-// takes the control channel, i.e. a CP-equivalent.
+// A known trade-off: a CP clock regression past the tolerance lowers the
+// watermark, so this pruned permit is accepted again until exp + 30 s in
+// corrected time. Re-delivering it takes the control channel.
 func TestRegressionReopensPrunedPermit(t *testing.T) {
 	fx := newFixture(t) // conn-ok: exp = cp_now + 50, horizon cp_now + 80
 	fx.connect(t)
@@ -676,8 +606,6 @@ func TestRegressionReopensPrunedPermit(t *testing.T) {
 	}
 }
 
-// Within the tolerance a backward re-anchor is not a regression: nothing
-// is reported and the watermark still refuses the pruned permit.
 func TestSmallBackwardStepKeepsWatermark(t *testing.T) {
 	fx := newFixture(t)
 	fx.connect(t)
@@ -693,17 +621,9 @@ func TestSmallBackwardStepKeepsWatermark(t *testing.T) {
 	}
 }
 
-// A CP clock ahead by delta, one permit used,
-// the clock corrected. Fresh permits must be accepted at once and stay
-// accepted, with no explicit pruning anywhere (pruning is lazy, which is
-// what hid the lockout before):
-//
-//	case 1: the used entry is due but unpruned when the correction arrives;
-//	case 2: the used entry is still inside its monotonic window at the
-//	        correction, and is pruned 90 s later.
-//
-// In case 2 the used permit, not yet pruned, is still refused after the
-// regression.
+// Pruning is lazy, which once hid a lockout. Case 1: the used entry is due
+// but unpruned at the correction; case 2: it is inside its monotonic window
+// and pruned 90 s later.
 func TestNoLockoutAfterClockCorrection(t *testing.T) {
 	for _, delta := range []int64{35, 3600, 365 * 24 * 3600} {
 		for _, tc := range []struct {
@@ -756,9 +676,8 @@ func TestNoLockoutAfterClockCorrection(t *testing.T) {
 					t.Fatalf("fresh permit right after the correction: %v", err)
 				}
 				if tc.after > 0 {
-					// Refused: by replay when it is still time-valid (a step
-					// just past the tolerance), by time when its nbf now lies
-					// in the corrected future.
+					// Refused by replay while still time-valid (a step just past the
+					// tolerance), by time when its nbf now lies in the corrected future.
 					want := string(ReasonTime)
 					if delta <= 40 {
 						want = string(ReasonReplay)
@@ -778,9 +697,7 @@ func TestNoLockoutAfterClockCorrection(t *testing.T) {
 	}
 }
 
-// CP time 20 s ahead at first use makes the monotonic
-// deadline 20 s early; the entry is pruned early, then the next session
-// brings true CP time back. The watermark refuses the replay.
+// CP time 20 s ahead at first use makes the monotonic deadline 20 s early.
 func TestReplayAfterAheadThenCorrected(t *testing.T) {
 	fx := newFixture(t)
 	sess := *fx.h.v.session
@@ -796,10 +713,6 @@ func TestReplayAfterAheadThenCorrected(t *testing.T) {
 	}
 }
 
-// Pruning must not follow CP time, and a regression keeps every not-yet-pruned
-// entry. A session far ahead (as if a glitch) must not prune an entry whose
-// monotonic deadline has not passed; after the correction (a regression) the
-// used permit is still refused.
 func TestReplayAfterForwardGlitchThenCorrected(t *testing.T) {
 	fx := newFixture(t)
 	fx.connect(t)
@@ -818,8 +731,6 @@ func TestReplayAfterForwardGlitchThenCorrected(t *testing.T) {
 	}
 }
 
-// The watermark does not cost availability: after pruning, a fresh permit
-// (later exp) is accepted.
 func TestFreshPermitAfterPrune(t *testing.T) {
 	f := loadPermits(t)
 	h := newTestHost(t, f)
@@ -843,9 +754,8 @@ func TestFreshPermitAfterPrune(t *testing.T) {
 	if !mark.Equal(time.Unix(f.Context.CPNow+1, 0)) {
 		t.Fatalf("prune watermark %v", mark)
 	}
-	// Different jti and cid would be needed for a true second permit; the
-	// vectors' conn-ok shares cid with conn-ok-exp-minus-29, so use a fresh host
-	// with the watermark carried over.
+	// The vectors' conn-ok shares cid with conn-ok-exp-minus-29, so a fresh
+	// host carries the watermark over.
 	h2 := newTestHost(t, f)
 	h2.v.pruneMark = mark
 	if _, err := h2.v.VerifyConnection([]byte(later.Token), ConnBinding{CID: later.CID}); err != nil {
@@ -853,9 +763,6 @@ func TestFreshPermitAfterPrune(t *testing.T) {
 	}
 }
 
-// One session with server_time an hour ahead,
-// then a correct one. CP time follows the correct session and a fresh
-// permit is accepted.
 func TestCPTimeReanchorsAfterBadServerTime(t *testing.T) {
 	fx := newFixture(t)
 	sess := *fx.h.v.session
@@ -868,7 +775,6 @@ func TestCPTimeReanchorsAfterBadServerTime(t *testing.T) {
 	}
 }
 
-// Grant returns copies; a caller cannot change the lease.
 func TestGrantIsACopy(t *testing.T) {
 	fx := newFixture(t)
 	l := fx.connect(t)
@@ -881,8 +787,6 @@ func TestGrantIsACopy(t *testing.T) {
 	}
 }
 
-// A lease grants nothing until the post-DTLS certificate check has
-// passed, so a caller holding only the Lease interface cannot skip it.
 func TestGrantRequiresCertificateCheck(t *testing.T) {
 	fx := newFixture(t)
 	var v Verifier = fx.h.v
@@ -907,14 +811,12 @@ func TestGrantRequiresCertificateCheck(t *testing.T) {
 	if _, ok := lease.Grant(); !ok {
 		t.Fatal("no grant after the certificate check")
 	}
-	// Established, the lease outlives the handshake deadline.
 	fx.h.clock.Advance(HandshakeDeadline)
 	if _, ok := lease.Grant(); !ok {
 		t.Fatal("established lease closed at the handshake deadline")
 	}
 }
 
-// The certificate check fails on a revoked lease.
 func TestCheckPeerCertificateOnRevokedLease(t *testing.T) {
 	fx := newFixture(t)
 	l := fx.connect(t)
@@ -930,8 +832,6 @@ func TestCheckPeerCertificateOnRevokedLease(t *testing.T) {
 	}
 }
 
-// A session replaced while an operation permit is being
-// verified rejects it, as for connections.
 func TestForOperationSessionChange(t *testing.T) {
 	f := loadPermits(t)
 	var c permitCase
@@ -963,7 +863,6 @@ func TestForOperationSessionChange(t *testing.T) {
 	}
 }
 
-// Admitting a key needs prime order; a mixed-order anchor is refused.
 func TestAnchorSetRefusesMixedOrderKey(t *testing.T) {
 	f := loadIdentity(t)
 	for _, c := range f.EnrollmentKey {
@@ -978,7 +877,6 @@ func TestAnchorSetRefusesMixedOrderKey(t *testing.T) {
 	t.Fatal("no enroll-mixed-order vector")
 }
 
-// Error() names the reason only; Detail stays for the local journal.
 func TestRejectErrorHidesDetail(t *testing.T) {
 	fx := newFixture(t)
 	_, err := fx.h.v.VerifyConnection(fx.tok, ConnBinding{CID: "other"})

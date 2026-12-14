@@ -29,7 +29,6 @@ import (
 	"github.com/lem-app/lem/internal/release/releasetest"
 )
 
-// darwinTarball is a darwin/arm64 engine tarball whose lem holds marker.
 func darwinTarball(marker string) []byte {
 	tmpl := releasetest.DarwinTemplates()
 	return releasetest.Tarball([]releasetest.TarEntry{
@@ -40,17 +39,10 @@ func darwinTarball(marker string) []byte {
 	})
 }
 
-// The gate's tests call verifyGate and manifestGate with the state they
-// test, both states now, so that the flip of DarwinReleased is one reviewed
-// change whose behaviour already has tests. TestDarwinGateCLI ties the
-// commands as main runs them to the constant.
+// Tests call verifyGate and manifestGate with both states, so flipping
+// DarwinReleased is one reviewed change whose behaviour already has tests.
 
-// TestDarwinGateCLI: `lem-release verify` and
-// `lem-release manifest`, as main runs them, use DarwinReleased and nothing
-// else. A release with the darwin tarball (and install.sh saying yes)
-// verifies exactly when the constant says released; one without it (and
-// install.sh saying no) exactly when it does not; a release build's darwin
-// tarball goes into a manifest exactly when it says released.
+// main's commands must use DarwinReleased and nothing else.
 func TestDarwinGateCLI(t *testing.T) {
 	k := releasetest.NewKey()
 	pin := k.Public()
@@ -85,15 +77,11 @@ func TestDarwinGateCLI(t *testing.T) {
 	}
 }
 
-// withDarwin adds a darwin tarball whose lem pins pin to the signed
-// release in d, and signs the manifest again with k.
 func withDarwin(t *testing.T, k *releasetest.Key, d, pin string) {
 	t.Helper()
 	withFile(t, k, d, "lem_0.1.0_darwin_arm64.tar.gz", darwinTarball(pin))
 }
 
-// withFile adds the file name (body) to the signed release in d, listed in
-// its manifest, and signs the manifest again with k.
 func withFile(t *testing.T, k *releasetest.Key, d, name string, body []byte) {
 	t.Helper()
 	v, _ := release.ParseVersion("0.1.0")
@@ -119,9 +107,8 @@ func withFile(t *testing.T, k *releasetest.Key, d, name string, body []byte) {
 	write(t, d, release.SignatureName, k.Sign(b, release.ManifestComment(v)))
 }
 
-// Verify refuses a manifest listing any file
-// outside a release's closed set, in both gate states, though it is signed
-// and hashed; the control-plane tarball is the one optional member.
+// Refused though signed and hashed; the control-plane tarball is the one optional
+// member.
 func TestVerifyClosedSet(t *testing.T) {
 	for _, released := range []bool{false, true} {
 		k := releasetest.NewKey()
@@ -151,10 +138,8 @@ func TestVerifyClosedSet(t *testing.T) {
 	}
 }
 
-// The compiled half of the darwin gate, closed: lem-release manifest lists a darwin tarball only from a test-key
-// build (its lem pins test key A), and lem-release verify, the gate before
-// publication, refuses any manifest that lists one, though correctly signed
-// and hashed.
+// Closed: only a test-key build's darwin tarball is listed, and verify refuses any
+// manifest listing one, though correctly signed and hashed.
 func TestDarwinGate(t *testing.T) {
 	released := false
 	units := t.TempDir()
@@ -182,7 +167,6 @@ func TestDarwinGate(t *testing.T) {
 		t.Fatalf("a release build's darwin tarball in a manifest: %v", err)
 	}
 
-	// verify: a release otherwise good and signed, plus a darwin tarball.
 	k := releasetest.NewKey()
 	d := signedDir(t, k, k.Public())
 	var out bytes.Buffer
@@ -195,11 +179,7 @@ func TestDarwinGate(t *testing.T) {
 	}
 }
 
-// The gate open (macOS releases on, tested before they are): a release
-// verifies with the darwin tarball and an install.sh that says yes; it is
-// refused without the tarball (every Mac would be left behind), with a
-// darwin lem that does not pin the key, and with an install.sh that still
-// says no.
+// Refused without the tarball, since every Mac would be left behind.
 func TestDarwinGateOpen(t *testing.T) {
 	released := true
 	k := releasetest.NewKey()
@@ -234,10 +214,8 @@ func TestDarwinGateOpen(t *testing.T) {
 	}
 }
 
-// The install.sh half of the gate has a compiled owner. lem-release verify
-// refuses a release whose install.sh mentions macos_builds anywhere but on
-// the one assignment the gate's state wants and the one guard line, in any
-// form, though it is correctly signed and pins the right key.
+// macos_builds may appear only on the gate state's one assignment and the guard
+// line, though the release is signed and pins the right key.
 func TestDarwinGateInstallScript(t *testing.T) {
 	for _, released := range []bool{false, true} {
 		want, other := "no", "yes"
@@ -247,8 +225,6 @@ func TestDarwinGateInstallScript(t *testing.T) {
 		k := releasetest.NewKey()
 		pin := k.Public()
 		good := installScript(pin, want)
-		// A release otherwise as the gate's state wants it: with the
-		// darwin tarball once it is open.
 		dir := func(script string) string {
 			d := signedDirScript(t, k, pin, pin, script)
 			if released {
@@ -289,18 +265,15 @@ func TestDarwinGateInstallScript(t *testing.T) {
 	}
 }
 
-// The gate's three owners agree, so that one change flips all of them
-// and none alone:
-// package.sh's DARWIN_IN_RELEASE, the compiled DarwinReleased, and
-// the tree's install.sh, whose one macos_builds line is what verify wants
-// for that state.
+// One change must flip all three owners and none alone: package.sh's
+// DARWIN_IN_RELEASE, DarwinReleased, and install.sh's macos_builds line.
 func TestDarwinGateOwnersAgree(t *testing.T) {
 	root := filepath.Join("..", "..", "..", "..")
 	b, err := os.ReadFile(filepath.Join(root, "scripts", "release", "package.sh"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Every assignment, indented, exported or readonly too, not only the one in column 0.
+	// Indented, exported or readonly too, not only the one in column 0.
 	assign := regexp.MustCompile(`^\s*((export|readonly|local|declare)\s+)?DARWIN_IN_RELEASE=`)
 	var got []string
 	for _, l := range strings.Split(string(b), "\n") {

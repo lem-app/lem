@@ -22,13 +22,9 @@ import (
 	"github.com/lem-app/lem/internal/cp/adminview"
 )
 
-// The admin pages read both relay pools: the Relay page
-// has a row per user and pool, each against that pool's allowance (the
-// override of relay_shared for the shared pool, never relay's), the
-// month's shared part, and users counted once; the Users list sorts by
-// both pools together; the User page splits each month by pool; the
-// Overview counts users with a pool over its own allowance, each once
-// (u0, over in both pools, is one user over).
+// Each pool is measured against its own allowance (relay_shared's override
+// for the shared pool, never relay's); u0, over in both pools, is one user
+// over.
 func TestReaderRelayPools(t *testing.T) {
 	ctx := context.Background()
 	db, r, seed, now := openReader(t)

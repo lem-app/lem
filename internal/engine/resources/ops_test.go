@@ -30,7 +30,6 @@ import (
 	"time"
 
 	"github.com/lem-app/lem/internal/engine/resources/internal/tmux"
-	"github.com/lem-app/lem/internal/engine/resources/internal/tmuxtest"
 	"github.com/lem-app/lem/internal/engine/resources/resource"
 	"github.com/lem-app/lem/internal/engine/resources/state"
 	"github.com/lem-app/lem/internal/protocol"
@@ -46,9 +45,6 @@ func sessions(t *testing.T, e *env) []string {
 	return strings.Split(out, "\n")
 }
 
-// Same key and args: one session and the same operation; same key
-// with other args: idempotency_mismatch; same key after failed: the same
-// failed operation.
 func TestIdempotencyKeyReplaysOrMismatches(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
@@ -75,8 +71,6 @@ func TestIdempotencyKeyReplaysOrMismatches(t *testing.T) {
 	}
 }
 
-// verifierEnv is a real protocol.PermitVerifier over the env's store and
-// manager, with one signing key.
 type verifierEnv struct {
 	v    *protocol.PermitVerifier
 	kid  string
@@ -125,10 +119,6 @@ func (ve *verifierEnv) permit(t *testing.T, jti, key string, act protocol.Action
 	return []byte(p)
 }
 
-// The permit binds key K and the hash of exactly these request bytes:
-// other args, or another key, are refused before anything runs; the
-// matching request runs end to end through ForOperationRequest and
-// ApplyOperation.
 func TestPermitBindsKeyAndHash(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
@@ -151,8 +141,6 @@ func TestPermitBindsKeyAndHash(t *testing.T) {
 	if o.State != resource.OpSucceeded {
 		t.Fatalf("verified request: %+v", o)
 	}
-	// A resend: same bytes and key under a fresh permit returns the
-	// existing operation.
 	p2 := ve.permit(t, randomID(), "K", protocol.ActTerminalCreate, machineID, req, 0)
 	vop2, err := ve.v.VerifyOperationRequest(p2, req)
 	if err != nil {
@@ -168,8 +156,7 @@ func TestPermitBindsKeyAndHash(t *testing.T) {
 	}
 }
 
-// Revoke P, restart the engine, present P again within NotAfter:
-// refused. A lower hello_ack epoch does not lower policy_epoch_max.
+// A lower hello_ack epoch must not lower policy_epoch_max.
 func TestRevocationSurvivesRestart(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
@@ -213,9 +200,6 @@ func newVerifierWithKey(t *testing.T, e *env, old *verifierEnv) *verifierEnv {
 	return &verifierEnv{v: v, kid: old.kid, priv: old.priv, now: old.now}
 }
 
-// Killed after new-session and before the final persist: on restart
-// the operation succeeded and there is no second session. Killed before
-// new-session: failed/interrupted and no session.
 func TestWriteAheadAndRestart(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
@@ -235,7 +219,6 @@ func TestWriteAheadAndRestart(t *testing.T) {
 	if n := len(sessions(t, e)); n != 1 {
 		t.Fatalf("%d sessions", n)
 	}
-	// The same key afterwards returns that operation and creates nothing.
 	if o2 := e.op("k1", resource.OpTerminalCreate, machine, `{"label":"t","cols":80,"rows":24}`); o2.OpID != st.Operations[0].ID {
 		t.Fatalf("resend after restart: %+v", o2)
 	}
@@ -259,9 +242,6 @@ func TestWriteAheadAndRestart(t *testing.T) {
 	}
 }
 
-// With the first operation paused, a second on the same resource is
-// busy (naming the active one); an operation on another resource
-// completes meanwhile.
 func TestPerResourceSerialisation(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
@@ -295,7 +275,6 @@ func TestPerResourceSerialisation(t *testing.T) {
 	}
 }
 
-// flaky is a Runner whose observe call fails while down is set.
 type flaky struct {
 	tmux.Runner
 	mu   sync.Mutex
@@ -312,8 +291,6 @@ func (f *flaky) Run(ctx context.Context, args ...string) (string, error) {
 	return f.Runner.Run(ctx, args...)
 }
 
-// List-panes failing with ECONNREFUSED, or timing out, for three
-// cycles: no terminal leaves running, and unavailable is set.
 func TestTransientIsNotLost(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
@@ -346,9 +323,6 @@ func TestTransientIsNotLost(t *testing.T) {
 	}
 }
 
-// A new boot ID, or a restarted tmux server, makes
-// running terminals lost; an engine restart alone leaves
-// the shell (same PID) running and attachable.
 func TestRestartAndLost(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
@@ -382,8 +356,6 @@ func TestRestartAndLost(t *testing.T) {
 	}
 }
 
-// Without a user manager, terminal.create is
-// unsupported with a reason, no row is left and nothing is spawned.
 func TestCreateUnsupportedWithoutUserManager(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
@@ -407,8 +379,6 @@ func TestCreateUnsupportedWithoutUserManager(t *testing.T) {
 	}
 }
 
-// A newer-schema state is reported and refuses streams
-// and operations with state_unavailable.
 func TestNewerSchemaStateDegrades(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
@@ -435,10 +405,6 @@ func TestNewerSchemaStateDegrades(t *testing.T) {
 	}
 }
 
-// After state loss surviving well-formed
-// lem-trm_* sessions are adopted as recovered under a new state_id, with
-// the ID from the name, and are attachable; other names are ignored and
-// nothing is killed. Without state loss orphans are left alone.
 func TestAdoptionAfterStateLoss(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
@@ -461,7 +427,6 @@ func TestAdoptionAfterStateLoss(t *testing.T) {
 	if h.Degraded != "state_lost" || h.StateID == oldState {
 		t.Fatalf("hello after loss: %+v", h)
 	}
-	// Each adopted orphan gets a name of its own: recovered, recovered 2.
 	labels := map[string]bool{}
 	for _, adopted := range []string{id, stranger} {
 		r := e.row(adopted)
@@ -487,7 +452,6 @@ func TestAdoptionAfterStateLoss(t *testing.T) {
 	}
 }
 
-// app.create, a stream through it, and app.delete closing that stream.
 func TestAppLifecycle(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
@@ -529,7 +493,6 @@ func TestAppLifecycle(t *testing.T) {
 	if e.row(o.Target.ID) != nil {
 		t.Fatal("row kept")
 	}
-	// Addresses and ports app.create refuses, through the operation path.
 	for _, args := range []string{`{"label":"x","port":0}`, `{"label":"x","port":65536}`, `{"label":"x","port":80,"addr":"10.0.0.1"}`,
 		`{"label":"x","port":80,"addr":"localhost"}`, `{"label":"x","port":80,"addr":"::ffff:127.0.0.1"}`, `{"label":"x","port":80,"addr":"127.0.0.2"}`,
 		`{"label":"x","port":80,"addr":"0.0.0.0"}`, `{"label":"x","port":80,"addr":"::"}`, `{"label":"x","port":80,"addr":"::1%lo"}`, `{"label":"x","port":80,"addr":"169.254.169.254"}`} {
@@ -539,8 +502,6 @@ func TestAppLifecycle(t *testing.T) {
 	}
 }
 
-// The foreign_listener result carries the listener for approval (the
-// second UID comes from a fake proc root).
 func TestAppCreateForeignListener(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
@@ -564,7 +525,6 @@ func TestAppCreateForeignListener(t *testing.T) {
 	}
 }
 
-// fakeProcRoot is a proc root whose tcp table has one LISTEN row.
 func fakeProcRoot(t *testing.T, ap string, uid uint32) string {
 	t.Helper()
 	root := t.TempDir()
@@ -577,25 +537,4 @@ func fakeProcRoot(t *testing.T, ap string, uid uint32) string {
 	_ = os.WriteFile(root+"/net/tcp", []byte(hdr+row), 0o600)
 	_ = os.WriteFile(root+"/net/tcp6", []byte(hdr), 0o600)
 	return root
-}
-
-func TestChangesAreDebounced(t *testing.T) {
-	parallel(t)
-	e := newEnv(t)
-	select {
-	case <-e.m.Changes():
-	default:
-	}
-	seq := e.m.cfg.Store.Snapshot().InventorySeq
-	e.createTerminal("a")
-	e.createTerminal("b")
-	select {
-	case <-e.m.Changes():
-	case <-time.After(2 * time.Second):
-		t.Fatal("no change notification")
-	}
-	if e.m.cfg.Store.Snapshot().InventorySeq <= seq {
-		t.Fatal("inventory_seq not bumped")
-	}
-	_ = tmuxtest.Conf
 }

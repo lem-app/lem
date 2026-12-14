@@ -13,9 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/** The main navigation's links: the sidebar's (md and up), its rail when
- * collapsed, and the strip's (below). */
-
 import type { Icon } from '@phosphor-icons/react';
 import type { ReactNode } from 'react';
 import { navigate } from '@/lib/router';
@@ -31,7 +28,6 @@ export function NavLink({
   path: string;
   current: boolean;
   icon: Icon;
-  /** side: a row of the sidebar; strip: a tab of the mobile strip. */
   variant: 'side' | 'strip';
   children: ReactNode;
 }) {
@@ -60,7 +56,6 @@ export function NavLink({
   );
 }
 
-/** The number of workspaces, read out as "(n workspaces)". */
 export function WorkspaceCount({ n, className }: { n: number; className?: string }) {
   if (n === 0) return null;
   return (
@@ -77,8 +72,6 @@ export function WorkspaceCount({ n, className }: { n: number; className?: string
   );
 }
 
-/** What waits for the user on a page (sharing: people to give access to,
- * invitations and shares new to them), read out as "(n new)". */
 export function NewCount({ n, what, className }: { n: number; what: string; className?: string }) {
   if (n === 0) return null;
   return (
@@ -96,9 +89,6 @@ export function NewCount({ n, what, className }: { n: number; what: string; clas
   );
 }
 
-/** A link of the collapsed sidebar's rail: its icon, its words for the
- * tooltip and the screen reader, a count (WorkspaceCount, NewCount) at the
- * icon's corner; the current page marked as in the sidebar. */
 export function RailLink({
   path,
   current,
@@ -110,7 +100,6 @@ export function RailLink({
   current: boolean;
   icon: Icon;
   label: string;
-  /** A count, drawn small at the icon's corner. */
   children?: ReactNode;
 }) {
   return (

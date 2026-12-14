@@ -15,27 +15,9 @@
 
 import { KEYBOARD_MIN } from './viewport';
 
-/**
- * The dashboard's page never moves: every page is fixed to the viewport and
- * scrolls inside (AppShell, App), and the root is no scroller (index.html:
- * overflow hidden on html and body). Safari on iOS and iPadOS does not hold
- * to that by CSS alone. With its keyboard up it scrolls the page to show the
- * caret and lets the page be panned; after the keyboard went down the page
- * could stay offset and be dragged up and down, as if the root scrolled
- * (iPadOS 26). Two guards, for the dashboard's page only (main.tsx; the
- * admin pages scroll as a document):
- *
- * - A one-finger drag that nothing under it can scroll that way is no
- *   gesture: its touchmove is cancelled, so it cannot pan the page. What
- *   can scroll (the page's scroller, the sidebar's list, a dialog, the tab
- *   strip) scrolls as before, fields and sliders keep their touches, a
- *   frame's touches (the terminal's) never reach this page, and pinch zoom
- *   (two fingers, or a page zoomed in) pans as before.
- * - With no keyboard up, an offset the page was left at goes back to 0: on
- *   the window's scroll, and on the visual viewport's resize and scroll (the
- *   keyboard going down). While a keyboard is up Safari's own scroll stays
- *   (the workspace follows the visual viewport: lib/viewport.ts).
- */
+// Safari on iOS and iPadOS pans the fixed page with its keyboard up and can leave it offset: a
+// one-finger drag
+// nothing can scroll is cancelled, and with no keyboard up an offset goes back to 0.
 export function lockRoot(win: Window = window): () => void {
   const doc = win.document;
   let last: { x: number; y: number } | null = null;
@@ -90,14 +72,11 @@ export function lockRoot(win: Window = window): () => void {
   };
 }
 
-/** Pinch zoom: the visual viewport scaled, and a pan is how one looks around. */
 function zoomed(win: Window): boolean {
   const vv = win.visualViewport;
   return vv != null && Math.abs(vv.scale - 1) > 0.01;
 }
 
-/** Safari's keyboard: the visual viewport at least KEYBOARD_MIN short of the
- * layout viewport (keyboardUpNow in lib/viewport.ts, without the focus). */
 function keyboardUp(win: Window): boolean {
   const vv = win.visualViewport;
   if (vv == null) return false;
@@ -106,13 +85,6 @@ function keyboardUp(win: Window): boolean {
 
 const FIELDS = new Set(['INPUT', 'TEXTAREA', 'SELECT']);
 
-/**
- * Whether a drag from target, the finger moving by delta along one axis,
- * has something to scroll: an element from target up that scrolls on that
- * axis and is not at its end that way (a finger moving down scrolls back up
- * to the top), or a field, which keeps its own touches (its text, a
- * slider's thumb).
- */
 export function scrolls(target: EventTarget | null, vertical: boolean, delta: number): boolean {
   const doc = target instanceof Node ? target.ownerDocument : null;
   let el: Element | null =

@@ -118,22 +118,21 @@ func TestWaitAndFinishBackpressureStillCompletesSession(t *testing.T) {
 	terminal := &synchronizedLifecyclePTY{}
 	sess := &shellSession{cmd: cmd, process: cmd.Process, ptyFile: terminal, output: output, done: make(chan struct{})}
 	h.streams[stream.id] = sess
-	adm, _ := liveShells.admit(0, false)
-	defer liveShells.release(adm)
+	var released atomic.Int32
 
 	go func() {
 		defer output.Done()
 		h.pumpReader(stream, strings.NewReader("blocked"), shellTagStdout, output.cancelled())
 	}()
-	go h.waitAndFinish(stream, sess, []string{"helper"}, func() { liveShells.release(adm) })
+	go h.waitAndFinish(stream, sess, []string{"helper"}, func() { released.Add(1) })
 
 	select {
 	case <-stream.fin:
 	case <-time.After(2 * time.Second):
 		t.Fatal("waitAndFinish did not send FIN after bounded output drain")
 	}
-	if got := liveShells.count(); got != 0 {
-		t.Fatalf("live shell count = %d, want 0 -- the admission was not released", got)
+	if got := released.Load(); got != 1 {
+		t.Fatalf("slot released %d times, want 1", got)
 	}
 	h.mu.Lock()
 	_, stillMapped := h.streams[stream.id]
@@ -196,85 +195,9 @@ func TestDetachSessionSerializesPTYUse(t *testing.T) {
 	}
 }
 
-// With the default of one session, a shell left open somewhere used to
-// lock the credential holder out of their own listener. The newcomer
-// takes it instead, and the displaced one is named so the caller can end
-// it.
-func TestShellAdmissionsDisplaceTheOldest(t *testing.T) {
-	var a shellAdmissions
-
-	first, displaced := a.admit(1, false)
-	if displaced != nil {
-		t.Fatal("an empty list reported displacing someone")
-	}
-	second, displaced := a.admit(1, false)
-	if displaced != first {
-		t.Fatalf("displaced = %v, want the shell that was already live", displaced)
-	}
-	// The displaced shell gives up its slot at once, so a third arrival
-	// throws out `second` rather than the shell that just took over.
-	if got := a.count(); got != 1 {
-		t.Fatalf("count = %d, want only the newcomer holding a slot", got)
-	}
-	a.release(first) // its stream finishing later must not disturb anything
-	if got := a.count(); got != 1 {
-		t.Fatalf("count = %d after the displaced stream ended, want 1", got)
-	}
-
-	// Oldest-first, not newest-first: the one still working should not be
-	// the one thrown out.
-	third, displaced := a.admit(1, false)
-	if displaced != second {
-		t.Fatal("displaced the wrong shell; eviction must be oldest-first")
-	}
-	a.release(second)
-	a.release(third)
-	if got := a.count(); got != 0 {
-		t.Fatalf("count = %d after everything released, want 0", got)
-	}
-}
-
-func TestShellAdmissionsUnlimited(t *testing.T) {
-	var a shellAdmissions
-	for i := 0; i < 5; i++ {
-		if _, displaced := a.admit(0, false); displaced != nil {
-			t.Fatalf("admission %d displaced someone with no limit set", i)
-		}
-	}
-	if got := a.count(); got != 5 {
-		t.Fatalf("count = %d, want 5", got)
-	}
-}
-
-func TestShellAdmissionsReleaseIsIdempotent(t *testing.T) {
-	var a shellAdmissions
-	adm, _ := a.admit(2, false)
-	other, _ := a.admit(2, false)
-	a.release(adm)
-	a.release(adm) // a displaced shell's stream ending after it was evicted
-	if got := a.count(); got != 1 {
-		t.Fatalf("count = %d, want the other shell still held", got)
-	}
-	a.release(other)
-	if got := a.count(); got != 0 {
-		t.Fatalf("count = %d, want 0", got)
-	}
-}
-
-// A command that exits before its output pump is scheduled must still
-// deliver what it printed.
-//
-// It did not: pipe mode used cmd.StdoutPipe, and Wait -- which runs
-// concurrently with the pump -- closes those pipes on process exit, so
-// anything unread was gone. Go's own documentation says calling Wait
-// before reads complete is incorrect. The visible effect was
-// `bitbang connect URL -- cmd` silently dropping the command's output,
-// and it lost a full 100% of it whenever the pump was even a millisecond
-// late.
-//
-// Repeated because the old failure was a scheduling race that usually
-// went the right way: at roughly one loss in five, fifty rounds make a
-// pass on broken code about a one-in-seventy-thousand event.
+// Wait closes the stdout pipe on exit, which lost output the pump had not
+// read yet. Fifty rounds: the race usually went the right way (one loss in
+// five), so broken code passes about once in seventy thousand.
 func TestPipeModeDeliversOutputOfAFastExitingCommand(t *testing.T) {
 	skipIfWindows(t)
 	const rounds = 50
@@ -289,101 +212,5 @@ func TestPipeModeDeliversOutputOfAFastExitingCommand(t *testing.T) {
 		if out := s.stdout(); !strings.Contains(out, "delivered") {
 			t.Fatalf("round %d: output %q lost the command's stdout", i, out)
 		}
-	}
-}
-
-// -- Owner shells are not displaceable by anyone else --
-
-// The rule in one table. A link handed to someone else must not be able
-// to end the operator's own session; everything else displaces as
-// before, including the owner displacing themselves.
-func TestShellAdmissionsProtectTheOwner(t *testing.T) {
-	cases := []struct {
-		name                string
-		holderIsOwner       bool
-		arrivalIsOwner      bool
-		wantAdmitted        bool
-		wantDisplacedHolder bool
-	}{
-		{"owner displaces a guest", false, true, true, true},
-		{"guest displaces a guest", false, false, true, true},
-		{"owner displaces the owner", true, true, true, true},
-		{"guest may not displace the owner", true, false, false, false},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			var a shellAdmissions
-			holder, _ := a.admit(1, c.holderIsOwner)
-
-			arrival, displaced := a.admit(1, c.arrivalIsOwner)
-
-			if got := arrival != nil; got != c.wantAdmitted {
-				t.Fatalf("admitted = %v, want %v", got, c.wantAdmitted)
-			}
-			if got := displaced == holder; got != c.wantDisplacedHolder {
-				t.Errorf("displaced the holder = %v, want %v", got, c.wantDisplacedHolder)
-			}
-			// A refused arrival must not have taken a slot, or the owner
-			// would lose their shell to someone who never got one.
-			wantLive := 1
-			if got := a.count(); got != wantLive {
-				t.Errorf("count = %d, want %d", got, wantLive)
-			}
-		})
-	}
-}
-
-// A guest arriving with the owner ahead of them and a guest behind takes
-// the guest, not the owner, even though the owner is older.
-func TestShellAdmissionsSkipsTheOwnerToFindAVictim(t *testing.T) {
-	var a shellAdmissions
-	owner, _ := a.admit(3, true)
-	guest, _ := a.admit(3, false)
-
-	arrival, displaced := a.admit(2, false)
-	if arrival == nil {
-		t.Fatal("refused although a guest slot was available to take")
-	}
-	if displaced == owner {
-		t.Fatal("displaced the owner: an older owner must be skipped, not chosen")
-	}
-	if displaced != guest {
-		t.Fatalf("displaced = %v, want the guest", displaced)
-	}
-}
-
-// Every slot held by the owner and a guest arrives: refused outright
-// rather than admitted-then-over-limit.
-func TestShellAdmissionsRefusesWhenOwnerHoldsEverything(t *testing.T) {
-	var a shellAdmissions
-	a.admit(2, true)
-	a.admit(2, true)
-
-	arrival, displaced := a.admit(2, false)
-	if arrival != nil || displaced != nil {
-		t.Fatalf("arrival = %v, displaced = %v; want both nil", arrival, displaced)
-	}
-	if got := a.count(); got != 2 {
-		t.Errorf("count = %d, want the owner's two still held", got)
-	}
-
-	// The owner themselves still gets in, taking their own oldest.
-	own, displaced := a.admit(2, true)
-	if own == nil || displaced == nil {
-		t.Fatalf("owner refused: own = %v, displaced = %v", own, displaced)
-	}
-}
-
-// Unlimited means unlimited: protection only matters when something has
-// to give.
-func TestShellAdmissionsProtectionIrrelevantWithoutALimit(t *testing.T) {
-	var a shellAdmissions
-	a.admit(0, true)
-	arrival, displaced := a.admit(0, false)
-	if arrival == nil || displaced != nil {
-		t.Fatalf("arrival = %v, displaced = %v", arrival, displaced)
-	}
-	if got := a.count(); got != 2 {
-		t.Errorf("count = %d, want 2", got)
 	}
 }

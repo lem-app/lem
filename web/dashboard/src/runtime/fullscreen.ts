@@ -13,26 +13,15 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * Browser fullscreen for the workspace, a layer over the workspace's own
- * full-screen pane (Workspace.maximize). The dashboard puts its own workspace element in fullscreen, never a
- * frame: the frames need no `fullscreen` permission for it, and nothing a
- * frame sends can start or end it (there is no message for it).
- *
- * While fullscreen, Escape is locked to the page where the browser can
- * (Chromium's Keyboard Lock: a press reaches the terminal, holding it leaves
- * fullscreen), so vim and other TUIs keep their Escape. Elsewhere Escape
- * leaves browser fullscreen, as the browser decides; the pane stays full in
- * the page.
- */
+// Only the dashboard's own element goes fullscreen, never a frame: frames need no fullscreen
+// permission and nothing they send can start or end it.
 
-/** Chromium's Keyboard Lock (navigator.keyboard), absent from lib.dom. */
+// Chromium's Keyboard Lock (navigator.keyboard), absent from lib.dom.
 export interface KeyboardLock {
   lock(keys?: string[]): Promise<void>;
   unlock(): void;
 }
 
-/** What the layer needs of the document; tests use a fake. */
 export interface FullscreenDoc {
   readonly fullscreenEnabled: boolean;
   readonly fullscreenElement: Element | null;
@@ -41,12 +30,8 @@ export interface FullscreenDoc {
   removeEventListener(type: 'fullscreenchange', fn: () => void): void;
 }
 
-/**
- * navigator.keyboard where it has lock(), else null (Firefox, Safari, Chrome
- * on Android). Some browsers define navigator.keyboard as null rather than
- * leaving it out (Brave does), so both are checked: this runs as the
- * workspace mounts, and a throw there blanks the dashboard.
- */
+// Brave defines navigator.keyboard as null. This runs as the workspace mounts, and a throw there
+// blanks the dashboard.
 export function keyboardLockOf(nav: Navigator): KeyboardLock | null {
   const k = (nav as Navigator & { keyboard?: Partial<KeyboardLock> | null }).keyboard;
   return k != null && typeof k.lock === 'function' && typeof k.unlock === 'function'
@@ -70,12 +55,10 @@ export class FullscreenLayer {
     this.keyboard = keyboard;
   }
 
-  /** Element fullscreen is offered: not on iPhone Safari, nor where a policy denies it. */
   get supported(): boolean {
     return this.doc.fullscreenEnabled;
   }
 
-  /** The workspace element is the browser's fullscreen element. */
   get active(): boolean {
     return this.el !== null && this.doc.fullscreenElement === this.el;
   }
@@ -89,12 +72,7 @@ export class FullscreenLayer {
     };
   };
 
-  /**
-   * Puts el in browser fullscreen, then locks Escape where the browser can.
-   * Call it in the click's task: the browser wants a user activation.
-   * Resolves false when the browser refused (no activation, a policy, an
-   * unsupported browser); the caller's in-page full screen stands either way.
-   */
+  // Call it in the click's task: the browser wants a user activation.
   async enter(el: HTMLElement): Promise<boolean> {
     if (!this.supported) return false;
     this.el = el;
@@ -115,7 +93,6 @@ export class FullscreenLayer {
     return true;
   }
 
-  /** Leaves browser fullscreen if the workspace holds it; else nothing. */
   async exit(): Promise<void> {
     if (!this.active) {
       this.release();

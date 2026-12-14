@@ -27,18 +27,10 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// A connection request's replaces (connection.ts, 14; schema.json): the
-// attempt a page gave up before it connected stops counting at once. The
-// case: a guest whose path needs the relay-only
-// fallback had the app open in the Workspace; his own tab's request was
-// refused guest_connections_per_person, because the Workspace's own
-// fallback had left its abandoned 'auto' attempt counted until its host's
-// handshake timed out. Only the caller's own attempt is ever replaced: the
-// same user, session, tab session and key, machine, resource and share,
-// never one that connected; anything else is ignored without a word.
+// Only the caller's own attempt is ever replaced: the same user, session, tab
+// session and key, machine, resource and share, never one that connected;
+// anything else is ignored without a word.
 
-// connReq is b's POST /v1/connections from a page built for userID, to
-// resource (under share when not ""), naming replaces when not "".
 func connReq(b *cptest.Browser, userID, machineID, resource, share, replaces string) *cptest.Response {
 	body := map[string]string{"user_id": userID, "machine_id": machineID, "resource": resource,
 		"fp_b": protocol.EncodeBase64URL(token.Random(32)), "transport": "auto"}
@@ -51,9 +43,6 @@ func connReq(b *cptest.Browser, userID, machineID, resource, share, replaces str
 	return b.Do(http.MethodPost, "/v1/connections", body)
 }
 
-// opened opens r's connection on sig and waits for its connection.request
-// on the engine; established has the engine report it established too. It
-// returns the connection and its permit's jti.
 func (w *sworld) opened(sig *cptest.Socket, r *cptest.Response, established bool) (wire.ConnectionCreateResponse, string) {
 	w.t.Helper()
 	if r.Status != http.StatusCreated {
@@ -72,8 +61,6 @@ func (w *sworld) opened(sig *cptest.Socket, r *cptest.Response, established bool
 	return cr, jti
 }
 
-// kept fails unless the hub still holds cid and its engine was told of no
-// revocation of jti.
 func (w *sworld) kept(cid, jti string) {
 	w.t.Helper()
 	_, permits := revocations(w.ctl, 300*time.Millisecond)
@@ -85,9 +72,8 @@ func (w *sworld) kept(cid, jti string) {
 	}
 }
 
-// revokedFirst fails unless the engine's next message is policy.revoke
-// naming jti: a replace revokes before the request is answered (and the
-// connection it created is opened before FastTiming's handshake prunes it).
+// A replace revokes before the request is answered (and the connection it
+// created is opened before FastTiming's handshake prunes it).
 func (w *sworld) revokedFirst(jti string) {
 	w.t.Helper()
 	if pr := cptest.Expect[wire.PolicyRevoke](w.t, w.ctl, wait); !slices.Contains(pr.PermitIDs, jti) {
@@ -95,7 +81,6 @@ func (w *sworld) revokedFirst(jti string) {
 	}
 }
 
-// perPerson fails unless r is the guest's own two connections' limit.
 func perPerson(t *testing.T, r *cptest.Response, what string) {
 	t.Helper()
 	if r.Status != http.StatusTooManyRequests || limitOf(t, r) != "guest_connections_per_person" {
@@ -103,9 +88,6 @@ func perPerson(t *testing.T, r *cptest.Response, what string) {
 	}
 }
 
-// connectWith is the tab's POST /__lem/tab/connections naming sent as
-// replaces (none when ""), its signature over fp_b, transport and, when
-// signReplaces, replaces after them.
 func (c *tabClient) connectWith(replaces, sent string, signReplaces bool) *cptest.Response {
 	c.t.Helper()
 	n := c.nonce()
@@ -122,10 +104,6 @@ func (c *tabClient) connectWith(replaces, sent string, signReplaces bool) *cptes
 	return c.do(http.MethodPost, "/__lem/tab/connections", body, nil)
 }
 
-// The guest's Workspace holds his connection and the attempt its fallback
-// gave up: a third is refused, but the fallback's own request, naming that
-// attempt, is created, and the attempt's permit is revoked on the engine
-// at once. An owner's attempt is replaced as a guest's is.
 func TestReplacesEndsTheAttemptGivenUp(t *testing.T) {
 	parallel(t)
 	w := sharingSetup(t, false, cptest.WithPlans(plan(map[string]string{"guest_connections": "8"})))
@@ -156,10 +134,8 @@ func TestReplacesEndsTheAttemptGivenUp(t *testing.T) {
 	}
 }
 
-// The same from a tab, beside the guest's Workspace.
-// replaces is signed: added to a body signed without it, or dropped from
-// one signed with it, the request is the uniform not_found and nothing is
-// replaced.
+// replaces is signed: added to a body signed without it, or dropped from one
+// signed with it, the request is the uniform not_found and nothing is replaced.
 func TestTabReplacesIsSigned(t *testing.T) {
 	parallel(t)
 	w := tabWorld(t)
@@ -185,13 +161,8 @@ func TestTabReplacesIsSigned(t *testing.T) {
 	w.opened(ts, r, true)
 }
 
-// replaces ends only the caller's own attempt. Naming another
-// user's connection, another session's, one made another way (the
-// dashboard's from a tab, a tab's from the dashboard, a tab connection
-// under another key), one to another resource, one under another share,
-// one to the same resource id on another machine, or one that connected,
-// replaces nothing: that connection is kept and still counted, and the
-// request is decided as if it named nothing.
+// Whatever it names that is not the caller's own attempt is kept and still
+// counted, and the request is decided as if it named nothing.
 func TestReplacesOnlyTheCallersOwnAttempt(t *testing.T) {
 	parallel(t)
 	guestPlan := cptest.WithPlans(plan(map[string]string{"guest_connections": "8"}))
@@ -237,7 +208,6 @@ func TestReplacesOnlyTheCallersOwnAttempt(t *testing.T) {
 		w.opened(sig, connReq(w.bob, w.bobID, w.m.ID, trm, s.ID, ""), true)
 		perPerson(t, connReq(w.bob, w.bobID, w.m.ID, trm, s.ID, theirs.CID), "naming an attempt to another terminal")
 		w.kept(theirs.CID, theirsJTI)
-		// The owner's own, likewise.
 		asig := w.alice.Signal()
 		mine, mineJTI := w.opened(asig, connReq(w.alice, w.aliceID, w.m.ID, trm3, "", ""), false)
 		if r := connReq(w.alice, w.aliceID, w.m.ID, trm2, "", mine.CID); r.Status != http.StatusCreated {
@@ -280,11 +250,9 @@ func TestReplacesOnlyTheCallersOwnAttempt(t *testing.T) {
 	})
 
 	t.Run("a tab's under another key", func(t *testing.T) {
-		// A re-key's teardown ends what the old key made; the moment before
-		// it is held still here: the attempt is recorded as another key's
-		// just before the request's replaces is decided.
-		// No lease round meanwhile: its check would end the attempt for its
-		// key (as the teardown does), and only the replace is judged here.
+		// The attempt is recorded as another key's just before replaces is decided.
+		// No lease round meanwhile: its check would end the attempt for its key (as a
+		// re-key's teardown does), and only the replace is judged here.
 		w := tabWorld(t, func(s *cptest.Setup) {
 			tm := *s.Server.Timing
 			tm.LeaseExtend, tm.Lease = time.Hour, 2*time.Hour
@@ -329,9 +297,6 @@ func TestReplacesOnlyTheCallersOwnAttempt(t *testing.T) {
 	})
 }
 
-// A replace while its machine has no routable session: the attempt stops
-// counting at once, and its permit's revocation is queued and sent to the
-// machine's next session, as every revocation is (hub.go, revokePermits).
 func TestReplacesRevocationReachesTheNextSession(t *testing.T) {
 	parallel(t)
 	w := sharingSetup(t, false)
@@ -360,11 +325,8 @@ func TestReplacesRevocationReachesTheNextSession(t *testing.T) {
 	}
 }
 
-// the guest's cap of two holds under a flood of requests that each
-// name replaces: at the cap with two connections that connected, naming
-// either of them, a cid that is not his, or nothing of his, never gets a
-// third; and a chain of attempts each replacing the one before leaves him
-// holding no more than two, every replaced one gone.
+// A chain of attempts each replacing the one before leaves him holding no
+// more than two.
 func TestReplacesKeepsTheCap(t *testing.T) {
 	parallel(t)
 	guestPlan := cptest.WithPlans(plan(map[string]string{"guest_connections": "8"}))

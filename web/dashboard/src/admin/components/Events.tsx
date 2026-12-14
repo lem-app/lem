@@ -13,9 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Audit events as a table: the audit log, and a user's or machine's recent
-// events.
-
 import type { ReactNode } from 'react';
 import type { AuditEvent } from '../api/types';
 import { withQuery, BASE } from '../router';
@@ -23,7 +20,6 @@ import { utcShort } from '../lib/format';
 import { DataTable, type Column } from './DataTable';
 import { Id, Link, MachineRef, UserRef } from './bits';
 
-/** The event's other fields, as "key value" pairs, in a fixed order. */
 export function eventDetail(e: AuditEvent): string[] {
   const out: string[] = [];
   if (e.reason !== '') out.push(e.reason);

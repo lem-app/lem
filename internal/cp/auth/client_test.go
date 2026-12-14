@@ -25,9 +25,6 @@ import (
 	"github.com/lem-app/lem/internal/cp/oidctest"
 )
 
-// Every provider call has a deadline and a body cap,
-// so a stalled or flooding provider fails the sign-in instead of holding
-// the callback.
 func TestProviderCallsAreBounded(t *testing.T) {
 	const deadline = 300 * time.Millisecond
 	fast := func(s *cptest.Setup) { s.Server.ProviderTimeout = deadline }

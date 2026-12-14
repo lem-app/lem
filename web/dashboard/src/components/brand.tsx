@@ -13,13 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * Lem's brand pieces and the small shared UI parts built on them: the
- * wordmark (lem.gg's lem-black.svg as inline SVG, drawn in currentColor, so
- * no SVG file and no style element), status dots, page headings and the
- * copyable command.
- */
-
 import { CheckIcon, CopyIcon } from '@phosphor-icons/react';
 import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
@@ -51,7 +44,6 @@ const dotTone: Record<Tone, string> = {
   grey: 'bg-[#a8a296]',
 };
 
-/** A status dot; pulse for a state that is changing. */
 export function Dot({ tone, pulse = false, className }: { tone: Tone; pulse?: boolean; className?: string }) {
   return (
     <span aria-hidden="true" className={cn('relative inline-flex size-2 shrink-0', className)}>
@@ -63,7 +55,6 @@ export function Dot({ tone, pulse = false, className }: { tone: Tone; pulse?: bo
   );
 }
 
-/** A page's title row: heading, a line under it, and actions on the right. */
 export function PageHeader({
   title,
   description,
@@ -87,7 +78,6 @@ export function PageHeader({
   );
 }
 
-/** A small monospace label, as lem.gg marks its sections. */
 export function Eyebrow({ className, ...props }: ComponentProps<'p'>) {
   return (
     <p
@@ -100,7 +90,6 @@ export function Eyebrow({ className, ...props }: ComponentProps<'p'>) {
   );
 }
 
-/** A shell command to copy, with a Copy button. */
 export function CommandBox({ command, className }: { command: string; className?: string }) {
   const [copied, setCopied] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -117,7 +106,6 @@ export function CommandBox({ command, className }: { command: string; className?
       if (timer.current !== null) clearTimeout(timer.current);
       timer.current = setTimeout(() => setCopied(false), 2000);
     };
-    // Without clipboard access the command is selected, ready to copy.
     const select = () => {
       const el = code.current;
       if (el === null) return;
@@ -161,8 +149,7 @@ export function CommandBox({ command, className }: { command: string; className?
   );
 }
 
-/** What a Mac needs before the install command: Homebrew's tmux and
- * minisign (the system openssl cannot verify the signature). */
+// The system openssl cannot verify the signature, hence Homebrew's minisign.
 export function MacNote() {
   return (
     <p className="text-xs text-muted-foreground">

@@ -90,7 +90,6 @@ func TestDefaultPathFollowsXDG(t *testing.T) {
 	}
 }
 
-// identity.key 0644 makes the engine refuse to start.
 func TestKeyRoundTripAndPermissionCheck(t *testing.T) {
 	d := openTemp(t)
 	k, err := GenerateKey()
@@ -251,8 +250,7 @@ func TestEnrollmentRoundTripAndValidation(t *testing.T) {
 	}
 }
 
-// A state file that is not a regular file (here a FIFO) is refused,
-// and opening it does not block.
+// A FIFO: opening it must not block.
 func TestReadFileRefusesNonRegularFiles(t *testing.T) {
 	d := openTemp(t)
 	if err := syscall.Mkfifo(filepath.Join(d.Path(), EnrollmentFile), 0o600); err != nil {
@@ -270,7 +268,6 @@ func TestReadFileRefusesNonRegularFiles(t *testing.T) {
 	}
 }
 
-// A revocation is durable.
 func TestRevokedMarker(t *testing.T) {
 	d := openTemp(t)
 	if r, err := d.Revoked(); r || err != nil {
@@ -297,9 +294,8 @@ func TestStatusRoundTrip(t *testing.T) {
 	if err != nil || *got != s {
 		t.Fatalf("%+v %v", got, err)
 	}
-	// status.json is read leniently, so a member another
-	// engine version writes does not make lem status (or the installer's
-	// health check) fail; malformed JSON still does.
+	// status.json is read leniently, so a member another engine version writes
+	// does not fail lem status or the installer's health check.
 	if err := d.WriteFile(StatusFile, []byte(`{"pid":7,"control":"connected","since":1,"connections":2,"newer":{"x":1}}`)); err != nil {
 		t.Fatal(err)
 	}
@@ -314,9 +310,6 @@ func TestStatusRoundTrip(t *testing.T) {
 	}
 }
 
-// An enrollment.json with a newer schema is ErrNewerSchema
-// (lem engine run's exit status 4), told apart from a corrupt file, even
-// when it carries members this binary does not know.
 func TestNewerEnrollmentSchema(t *testing.T) {
 	d := openTemp(t)
 	if err := d.WriteFile(EnrollmentFile, []byte(`{"schema":2,"cp_origin":"https://lem.example","a_member_from_v2":true}`)); err != nil {

@@ -75,9 +75,7 @@ func TestFreshAndReopen(t *testing.T) {
 	}
 }
 
-// A corrupt state.json, and a missing one with key
-// material present, start a new state_id and report state loss; the
-// corrupt file is moved aside, not deleted.
+// The corrupt file is moved aside, not deleted.
 func TestStateLossLineage(t *testing.T) {
 	d := dir(t)
 	s, _ := open(t, d, true)
@@ -104,10 +102,8 @@ func TestStateLossLineage(t *testing.T) {
 	}
 }
 
-// Enrollment of a new machine writes the first state.json (Create): the
-// engine's first start, with key material, finds it and reports no state
-// loss. The file is schema 1 (ReleaseSchema), which every release's
-// `format state 1` reads, so enrollment raises no rollback floor.
+// Schema 1 (ReleaseSchema), which every release's `format state 1` reads,
+// so enrollment raises no rollback floor.
 func TestCreateFirstRunIsNotStateLoss(t *testing.T) {
 	d := dir(t)
 	created, err := Create(d)
@@ -134,9 +130,6 @@ func TestCreateFirstRunIsNotStateLoss(t *testing.T) {
 	}
 }
 
-// Create never touches a state.json that is there, whatever it holds: a
-// running engine's state (with an app share, schema 3) stays byte for
-// byte, so the schema the rollback floor reads is unchanged.
 func TestCreateKeepsAnExistingState(t *testing.T) {
 	d := dir(t)
 	path := filepath.Join(d, FileName)
@@ -156,12 +149,8 @@ func TestCreateKeepsAnExistingState(t *testing.T) {
 	}
 }
 
-// state loss is still detected once enrollment writes the first
-// state. A state.json removed after the engine ran (by accident or to
-// shed the grants it holds), or before its first start, is state loss
-// with key material present: a new state_id and state_lost, never a
-// first run. The control plane relies on it to end the shares the engine
-// can no longer enforce.
+// The control plane relies on state loss to end the shares the engine can
+// no longer enforce: a removed state.json is never a first run.
 func TestStateDeletedAfterEnrollmentIsStateLoss(t *testing.T) {
 	d := dir(t)
 	if _, err := Create(d); err != nil {
@@ -182,7 +171,6 @@ func TestStateDeletedAfterEnrollmentIsStateLoss(t *testing.T) {
 	if !op.Lost || s2.Snapshot().StateID == first || len(s2.Snapshot().Resources) != 0 {
 		t.Fatalf("state.json deleted after the first run was not reported as state loss: %+v", op)
 	}
-	// Deleted again, before the next start: still loss, every time.
 	second := s2.Snapshot().StateID
 	if err := os.Remove(filepath.Join(d, FileName)); err != nil {
 		t.Fatal(err)
@@ -190,8 +178,8 @@ func TestStateDeletedAfterEnrollmentIsStateLoss(t *testing.T) {
 	if s3, op := open(t, d, true); !op.Lost || s3.Snapshot().StateID == second {
 		t.Fatalf("state.json deleted again was not reported as state loss: %+v", op)
 	}
-	// Removed between enrollment and the engine's first start: there is no
-	// telling that from a loss, and it is reported as one.
+	// Removed between enrollment and the first start: there is no telling that
+	// from a loss.
 	d2 := dir(t)
 	if _, err := Create(d2); err != nil {
 		t.Fatal(err)
@@ -204,8 +192,6 @@ func TestStateDeletedAfterEnrollmentIsStateLoss(t *testing.T) {
 	}
 }
 
-// A schema-4 file (newer than this engine) whose resources member is not even an array stays
-// byte-identical; the store is degraded and refuses every write.
 func TestNewerSchemaNeverRewritten(t *testing.T) {
 	d := dir(t)
 	newer := []byte(`{"schema": 4, "state_id": "x", "resources": {"incompatible": true}, "future": [1,2,3]}`)
@@ -236,8 +222,6 @@ func TestNewerSchemaNeverRewritten(t *testing.T) {
 	}
 }
 
-// A pre-existing 0644 state.json.tmp ends up 0600; a symlinked .tmp
-// is refused; a failed rename leaves the in-memory state unchanged.
 func TestAtomicWrite(t *testing.T) {
 	d := dir(t)
 	s, _ := open(t, d, false)
@@ -278,8 +262,6 @@ func TestAtomicWrite(t *testing.T) {
 	}
 }
 
-// Quarantine: a row failing Validate is kept on disk byte for byte, not
-// served; the rest of the file loads.
 func TestQuarantineKeepsRow(t *testing.T) {
 	d := dir(t)
 	s, _ := open(t, d, false)
@@ -306,8 +288,6 @@ func TestQuarantineKeepsRow(t *testing.T) {
 	}
 }
 
-// Revocations and the epoch persist; the epoch only
-// rises; revoked IDs are pruned after their retention.
 func TestPolicyPersisted(t *testing.T) {
 	d := dir(t)
 	s, _ := open(t, d, true)
@@ -330,8 +310,7 @@ func TestPolicyPersisted(t *testing.T) {
 	}
 }
 
-// A revoked permit ID is kept 180 s of CP time from receipt, longer than
-// any connection permit lives, and is dropped only after that.
+// 180 s is longer than any connection permit lives.
 func TestRevokedPermitIDKept180Seconds(t *testing.T) {
 	s, _ := open(t, dir(t), true)
 	cp := time.Unix(1_800_000_000, 0)
@@ -353,7 +332,6 @@ func TestRevokedPermitIDKept180Seconds(t *testing.T) {
 }
 
 func TestCheckDir(t *testing.T) {
-	// Root, and a directory owned by another UID, are refused.
 	if err := CheckDir(t.TempDir(), 0); err == nil {
 		t.Fatal("euid 0 accepted")
 	}

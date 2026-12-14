@@ -13,75 +13,37 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * Resources in their own tab, the dashboard's side. The tab
- * shell on t<core> holds the open's key and secret; the dashboard never
- * does. It only:
- *
- *   - writes the Workspace's intent (lem.tab.intent.v1.<w>: the label, the
- *     user, the time, and move when the open moves a pane; single use,
- *     60 s) and opens https://t<core>…/__lem/tab/start#w=<w> with noopener,
- *     in the click;
- *   - at /tab/<label>#i=<i>&b=<b>[&w=<w>] (the shell's bounce), reads and
- *     removes the fragment before anything else, resolves the label through
- *     the control plane, and with a fresh intent of its own (or the confirm
- *     page's armed Open) mints a code bound to b and goes to the land URL
- *     the control plane built, with location.replace;
- *   - when that code was minted for a moving intent, writes
- *     lem.tab.moved.v1.<w>, and the Workspace page that opened the window,
- *     listening 15 s, closes the pane (watchMoved). That is at the mint:
- *     before the shell exchanges the code and before the tab connects. A
- *     tab that fails after it shows its failure, with Open again where it
- *     can and Workspaces; the pane comes back in one click, from the
- *     machine page or, for a guest, Shared with you.
- *
- * Nothing from a fragment is rendered or put in a URL but i (echoed by the
- * control plane in the land URL, which is checked to be exactly that) and
- * b (sent as binding); w only names a key of this origin's storage, after
- * its syntax is checked.
- */
+// The dashboard never holds the open's key or secret: the tab shell on t<core> does.
+// Nothing from a fragment is rendered or put in a URL except i (checked against the land URL) and b
+// (sent as
+// binding); w only names a storage key, after its syntax is checked.
 
 import { originCore, type OriginIds } from '@lem/runtime/lem-label.js';
 import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import type { DashboardConfig } from '@/lib/config';
 import { replaceUntilGone } from '@/lib/replace';
 
-/** A t label: the tab shell's host's first label. */
 export const TAB_LABEL_RE = /^t[a-z2-7]{20}$/;
-/** 16 random bytes in base64url (the contract's id16): i and w. */
+// 16 bytes in base64url: the last character holds 2 bits, hence its class.
 const ID16_RE = /^[A-Za-z0-9_-]{21}[AQgw]$/;
-/** 32 bytes in base64url (the contract's b64_32): b, and the code. */
+// 32 bytes in base64url: the last character holds 4 bits, hence its class.
 const B64_32_RE = /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/;
 
-/** The dashboard's page for a t label. */
 export const TAB_PATH_PREFIX = '/tab/';
-/** The shell's start and land pages, on its own origin. */
 export const START_PATH = '/__lem/tab/start';
 export const LAND_PATH = '/__lem/tab/land';
 
-/** /tab/<label> exactly: the label; null for anything else. */
 export function tabPathLabel(pathname: string): string | null {
   if (!pathname.startsWith(TAB_PATH_PREFIX)) return null;
   const label = pathname.slice(TAB_PATH_PREFIX.length);
   return TAB_LABEL_RE.test(label) ? label : null;
 }
 
-/** Where a sign-in on `pathname` returns: a /tab/ page only when it is
- * /tab/<label> exactly, else the home page; any other path as it is (the
- * control plane takes local paths only). */
 export function signInReturn(pathname: string): string {
   if (!pathname.startsWith(TAB_PATH_PREFIX)) return pathname;
   return tabPathLabel(pathname) === null ? '/' : pathname;
 }
 
-// ---- the fragment -----------------------------------------------------------
-
-/**
- * What /tab/<label>'s fragment said:
- *   none  no fragment (a typed address, or after a sign-in)
- *   open  the shell's bounce: i and b, and w from a Workspace open
- *   bad   anything else; w is kept only to remove its intent
- */
 export type TabFragment =
   | { kind: 'none' }
   | { kind: 'open'; i: string; b: string; w: string | null }
@@ -90,11 +52,7 @@ export type TabFragment =
 const MAX_FRAGMENT = 160;
 const FIELD: Record<string, RegExp> = { i: ID16_RE, b: B64_32_RE, w: ID16_RE };
 
-/**
- * The fragment, strictly: members i, b and w only, each at most once, each
- * exactly its format (no percent-encoding, no other character), i and b
- * together. Anything else is bad, whole.
- */
+// Anything off-format, repeated or percent-encoded makes the whole fragment bad.
 export function parseTabFragment(hash: string): TabFragment {
   const body = hash.startsWith('#') ? hash.slice(1) : hash;
   if (body === '') return { kind: 'none' };
@@ -117,27 +75,18 @@ export function parseTabFragment(hash: string): TabFragment {
   return { kind: 'open', i, b, w };
 }
 
-/** One page load's /tab/ open, in this page's memory only. */
 export interface TabOpenRecord {
   readonly path: string;
   readonly frag: TabFragment;
-  /** The intent of the fragment's w, taken (removed) once: whether it was
-   * a fresh one for this label and user; null until taken. */
   intent: boolean | null;
-  /** That intent moves a pane: a minted code marks it (markMoved). */
   move: boolean;
-  /** A code was asked for, or a restart sent: never again in this page. */
   used: boolean;
 }
 
 let captured: TabOpenRecord | null = null;
 
-/**
- * Before anything else runs (main.tsx): on a /tab/ path, reads the
- * fragment and removes it, and the query, from the address bar
- * (replaceState), so no later request, log or Referer carries it. The
- * fragment is kept in this page's memory only: a sign-in loses it.
- */
+// Removes the fragment and query before anything else runs, so no later request, log or Referer
+// carries them.
 export function captureTabOpen(
   loc: Pick<Location, 'pathname' | 'hash' | 'search'>,
   hist: Pick<History, 'replaceState'>,
@@ -149,43 +98,26 @@ export function captureTabOpen(
   return frag;
 }
 
-/** This page's open for `path`: the one captured at load, or (reached
- * without a load) one with no fragment. */
 export function tabOpenFor(path: string): TabOpenRecord {
   if (captured === null || captured.path !== path)
     captured = { path, frag: { kind: 'none' }, intent: null, move: false, used: false };
   return captured;
 }
 
-/** Tests: forget the captured open. */
 export function resetTabOpen(): void {
   captured = null;
 }
 
-// ---- the Workspace's intent -----------------------------------------------
-
 export const INTENT_PREFIX = 'lem.tab.intent.v1.';
 export const INTENT_TTL_MS = 60_000;
-/**
- * The open page's word to the Workspace that opened it (markMoved,
- * watchMoved): the control plane minted the code of the tab a moving
- * intent w named, so the pane it came from closes. Same origin, this
- * browser's localStorage: the Workspace's page hears it as a storage
- * event. Nothing crosses to t<core>.
- */
 export const MOVED_PREFIX = 'lem.tab.moved.v1.';
-/** How long the Workspace waits for it. An open takes a second or two; a
- * pane never goes long after the click (a popup allowed late, say): a
- * later mark moves nothing, and is pruned. */
 export const MOVED_WATCH_MS = 15_000;
-/** Intents kept at once, at most: the oldest go first. */
 const MAX_INTENTS = 8;
 
 interface Intent {
   label: string;
   user: string;
   at: number;
-  /** The open moves a pane (watchMoved); absent otherwise. */
   move?: true;
 }
 
@@ -209,8 +141,6 @@ function readIntent(raw: string | null): Intent | null {
 
 const fresh = (at: number, now: number): boolean => now >= at && now - at <= INTENT_TTL_MS;
 
-/** Removes expired and unreadable intents, then the oldest past `room`;
- * and any moved mark no page took (watchMoved). */
 function pruneIntents(store: Storage, now: number, room: number): void {
   const live: { key: string; at: number }[] = [];
   const gone: string[] = [];
@@ -234,12 +164,6 @@ function pruneIntents(store: Storage, now: number, room: number): void {
   for (const key of gone) store.removeItem(key);
 }
 
-/**
- * The Workspace's "Open in its own tab", in its click: an intent for the
- * label, under a w that exists only here and in the URL of the window it
- * opens. Null when storage refuses it (the open then gets the confirm page).
- * With move, the open moves a pane: its minted code is marked (markMoved).
- */
 export function writeIntent(
   store: Storage | null,
   label: string,
@@ -259,12 +183,7 @@ export function writeIntent(
   }
 }
 
-/**
- * Takes the intent named by `w` (any w found is removed, whatever the
- * outcome): 'open' or, for one that moves a pane, 'move', only for an
- * intent of this label and user, at most 60 s old; 'none' otherwise. A w
- * of any other syntax names nothing and touches nothing.
- */
+// Any w found is removed, whatever the outcome; one of any other syntax touches nothing.
 export function takeIntentKind(
   store: Storage | null,
   w: string,
@@ -284,7 +203,6 @@ export function takeIntentKind(
   }
 }
 
-/** takeIntentKind, as whether the intent was this label's and user's. */
 export function takeIntent(
   store: Storage | null,
   w: string,
@@ -295,7 +213,6 @@ export function takeIntent(
   return takeIntentKind(store, w, label, userId, now) !== 'none';
 }
 
-/** Sign-out: every intent goes, and every moved mark. */
 export function forgetIntents(store: Storage): void {
   const gone: string[] = [];
   for (let n = 0; n < store.length; n++) {
@@ -305,9 +222,6 @@ export function forgetIntents(store: Storage): void {
   for (const key of gone) store.removeItem(key);
 }
 
-// ---- "Open in its own tab" is a move -----------------------------------------
-
-/** The open page, once its code is minted for the moving intent w. */
 export function markMoved(store: Storage | null, w: string, now = Date.now()): void {
   if (store === null || !ID16_RE.test(w)) return;
   try {
@@ -317,13 +231,6 @@ export function markMoved(store: Storage | null, w: string, now = Date.now()): v
   }
 }
 
-/**
- * The Workspace, after its click opened a window for the moving intent w:
- * calls moved once if that tab's code is minted within MOVED_WATCH_MS
- * (before the tab connects), never if the window was
- * blocked, the open refused or the tab never got that far. Only a mark
- * in store (this origin's localStorage) counts. Returns the stop.
- */
 export function watchMoved(store: Storage | null, w: string, moved: () => void): () => void {
   const key = MOVED_PREFIX + w;
   const onStorage = (e: StorageEvent) => {
@@ -345,15 +252,11 @@ export function watchMoved(store: Storage | null, w: string, moved: () => void):
   return stop;
 }
 
-// ---- a restart without a fragment -------------------------------------------
-
-/** In this browser tab's sessionStorage: the last restart sent to a
- * shell. A second for the same label this soon, with no bounce from the
- * shell between, is a loop, and is shown instead of sent. */
+// A second restart for the same label this soon, with no bounce between, is a loop: shown instead
+// of sent.
 const RESTART_KEY = 'lem.tab.restart.v1';
 const RESTART_MS = 15_000;
 
-/** Whether a restart to `label` may be sent now; records it if so. */
 export function mayRestart(store: Storage | null, label: string, now = Date.now()): boolean {
   if (store === null) return true;
   try {
@@ -369,7 +272,6 @@ export function mayRestart(store: Storage | null, label: string, now = Date.now(
   return true;
 }
 
-/** The shell bounced back with an open: a later restart is no loop. */
 export function restartAnswered(store: Storage | null): void {
   try {
     store?.removeItem(RESTART_KEY);
@@ -378,23 +280,16 @@ export function restartAnswered(store: Storage | null): void {
   }
 }
 
-// ---- origins and URLs --------------------------------------------------------
-
-/** The resource's t label for the signed-in user, computed as for frames:
- * the core with the prefix t. */
 export async function tabLabelFor(ids: OriginIds): Promise<string> {
   return `t${await originCore(ids)}`;
 }
 
-/** The shell's origin: https, the label under the origin suffix, the
- * configured port. Throws for anything but a t label. */
 export function tabOrigin(label: string, cfg: Pick<DashboardConfig, 'originSuffix' | 'originPort'>): string {
   if (!TAB_LABEL_RE.test(label)) throw new Error('not a t label');
   const host = `${label}.${cfg.originSuffix}`;
   return `https://${host}${cfg.originPort ? `:${cfg.originPort}` : ''}`;
 }
 
-/** The shell's start page, with the Workspace's w when there is one. */
 export function startUrl(
   label: string,
   cfg: Pick<DashboardConfig, 'originSuffix' | 'originPort'>,
@@ -403,10 +298,7 @@ export function startUrl(
   return `${tabOrigin(label, cfg)}${START_PATH}${w === null ? '' : `#w=${w}`}`;
 }
 
-/**
- * Whether the land URL the control plane answered is exactly this label's
- * land page with this open's i and a code: nothing else is navigated to.
- */
+// Exactly this label's land page with this open's i and a code: nothing else is navigated to.
 export function landUrlOk(
   url: string,
   label: string,
@@ -418,25 +310,15 @@ export function landUrlOk(
   return url.startsWith(prefix) && B64_32_RE.test(url.slice(prefix.length));
 }
 
-/** Leaving the dashboard for a tab; tests replace these. */
 export const tabNav = {
-  /** The bounce to the shell (no history entry), asked again while this
-   * page stays (lib/replace.ts); stuck, if it never left. */
   replace: (url: string, stuck?: () => void): void =>
     replaceUntilGone(url, stuck === undefined ? {} : { gaveUp: stuck }),
-  /** A new top-level tab, with no opener and no referrer. */
   open: (url: string): void => {
     window.open(url, '_blank', 'noopener,noreferrer');
   },
 };
 
-/**
- * "Open in its own tab" in the Workspace's chrome, in the click (the popup
- * needs it): the intent, then the window. The label must be known already
- * (useTabLabel): an await here would lose the click. With moved, the open
- * is a move: moved runs once that tab's code is minted (watchMoved), and
- * not at all when it is not; without, no mark is asked for.
- */
+// The label must be known already: an await here would lose the click the popup needs.
 export function openOwnTab(
   store: Storage | null,
   label: string,
@@ -445,18 +327,12 @@ export function openOwnTab(
   now = Date.now(),
   moved?: () => void,
 ): void {
-  // Only an open that moves a pane asks for the mark: none is left for nobody.
   const w = writeIntent(store, label, userId, now, moved !== undefined);
   // Before the window: its open page may answer before open returns.
   if (w !== null && moved !== undefined) watchMoved(store, w, moved);
   tabNav.open(startUrl(label, cfg, w));
 }
 
-// ---- what the sign-out page says ---------------------------------------------
-
-/** Set once this browser opened a resource in its own tab: the sign-out
- * page then says their data stays. Never removed:
- * it stays true of this browser. */
 export const OPENED_KEY = 'lem.tab.opened.v1';
 
 export function markOpened(store: Storage | null): void {
@@ -478,15 +354,10 @@ export function hasOpened(store: Storage | null): boolean {
 export const SIGN_OUT_LINE =
   'Apps you opened in their own tab keep their data in this browser until you open them here again.';
 
-// ---- Safari's line over an app's pane ------------------------------------------
-
-/** WebKit: Safari, and every browser on iOS. Display only. */
 export function isWebKit(ua: string = typeof navigator === 'undefined' ? '' : navigator.userAgent): boolean {
   return /AppleWebKit\//.test(ua) && !/(?:Chrome|Chromium|HeadlessChrome|Edg|OPR)\//.test(ua);
 }
 
-/** The line dismissed for one app, per user (removed at sign-out with the
- * rest of lem.workspace). */
 export const HINT_PREFIX = 'lem.workspace.tabhint.v1.';
 export const hintKey = (userId: string, resourceId: string): string =>
   `${HINT_PREFIX}${userId}.${resourceId}`;

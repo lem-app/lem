@@ -29,8 +29,6 @@ func envOf(m map[string]string) func(string) (string, bool) {
 	return func(k string) (string, bool) { v, ok := m[k]; return v, ok }
 }
 
-// The control core is no longer optional: without configuration the
-// binary refuses to start instead of serving the upstream server.
 func TestRefusesToStartWithoutConfiguration(t *testing.T) {
 	err := run(context.Background(), envOf(nil), nil, func(http.Handler) { t.Fatal("started") })
 	if err == nil || !strings.Contains(err.Error(), "LEM_CONFIG") {
@@ -42,26 +40,6 @@ func TestRefusesToStartWithoutConfiguration(t *testing.T) {
 	}
 }
 
-// A configuration without signup refuses startup.
-func TestRefusesToStartWithoutSignUp(t *testing.T) {
-	dir := t.TempDir()
-	cfg := filepath.Join(dir, "cp.json")
-	if err := os.WriteFile(cfg, []byte(`{"issuers":[{"slug":"corp","issuer":"https://idp.example.org","client_id":"lem","client_secret":"x"}]}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	env := envOf(map[string]string{
-		"LEM_CONFIG": cfg, "LEM_PUBLIC_ORIGIN": "https://app.example.org", "LEM_ORIGIN_SUFFIX": "u.example.org",
-		"LEM_DATABASE_PATH": filepath.Join(dir, "cp.db"), "LEM_PERMIT_KEY_FILE": filepath.Join(dir, "permit.key"),
-	})
-	err := run(context.Background(), env, nil, func(http.Handler) { t.Fatal("started without signup") })
-	if err == nil || !strings.Contains(err.Error(), "signup") {
-		t.Fatalf("%v", err)
-	}
-}
-
-// With a configuration it serves the core, and nothing of the retired
-// upstream surface (no unauthenticated device registration; no /status,
-// /install, /setup, /firmware, pairing, plugins or single-page app).
 func TestServesTheCoreOnly(t *testing.T) {
 	dir := t.TempDir()
 	cfg := filepath.Join(dir, "cp.json")

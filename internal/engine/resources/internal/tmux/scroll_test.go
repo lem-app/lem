@@ -33,16 +33,12 @@ import (
 	"github.com/lem-app/lem/internal/engine/resources/resource"
 )
 
-// paneState is what Scroll changes: whether the pane is in a mode, and how
-// far back copy mode shows ("" when it is not in copy mode).
 func paneState(t *testing.T, s *tmuxtest.Server, id string) string {
 	t.Helper()
 	return s.Must(t, "display-message", "-p", "-t", "=lem-"+id+":", "#{pane_in_mode} #{scroll_position}")
 }
 
-// A touch drag at a shell prompt scrolls the pane's history through copy
-// mode, back to the live screen at the bottom or on 0; a full-screen program
-// with no mouse tracking gets cursor keys, as xterm sends for a wheel.
+// A full-screen program with no mouse tracking gets cursor keys, as xterm sends for a wheel.
 func TestScrollHistory(t *testing.T) {
 	s := tmuxtest.Start(t)
 	p := newProv(t, s)
@@ -61,14 +57,14 @@ func TestScrollHistory(t *testing.T) {
 		lines int
 		want  string
 	}{
-		{0, "0 "},    // nothing to leave
-		{-3, "0 "},   // nothing below the live screen
-		{5, "1 5"},   // into copy mode, 5 lines back
-		{3, "1 8"},   // on from there
-		{-2, "1 6"},  // forward
-		{-10, "0 "},  // past the bottom: copy mode ends (-e)
-		{4, "1 4"},   // back again
-		{0, "0 "},    // and straight to the live screen
+		{0, "0 "},
+		{-3, "0 "},
+		{5, "1 5"},
+		{3, "1 8"},
+		{-2, "1 6"},
+		{-10, "0 "}, // past the bottom: copy mode ends (-e)
+		{4, "1 4"},
+		{0, "0 "},
 		{5000, "1 "}, // clamped, and stops at the top of the history
 	} {
 		if err := p.Scroll(ctx, id, step.lines); err != nil {
@@ -89,7 +85,6 @@ func TestScrollHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// A full-screen program in the pane, not tracking the mouse: Up and Down.
 	out := filepath.Join(t.TempDir(), "keys")
 	s.Must(t, "send-keys", "-t", "=lem-"+id+":",
 		"printf '\\033[?1049h'; stty raw -echo; dd bs=1 count=9 of="+out+" 2>/dev/null; stty sane; printf '\\033[?1049l'", "Enter")
@@ -118,7 +113,6 @@ func TestScrollHistory(t *testing.T) {
 	}
 }
 
-// Scroll targets only the exact session and refuses a bad ID.
 func TestScrollTarget(t *testing.T) {
 	s := tmuxtest.Start(t)
 	p := newProv(t, s)
@@ -153,12 +147,8 @@ func TestScrollArgsClamp(t *testing.T) {
 	}
 }
 
-// From tmux 3.7, send-keys run from outside tmux acts for the client used
-// last and refuses keys for a read-only one: with a viewer attached after
-// the owner, the owner's scroll in a full-screen program still sends its
-// keys (Scroll retries with -c, the owner's client), and with only the
-// viewer left it sends none. Real tmux; the retry
-// matters on 3.7 and later.
+// From tmux 3.7, send-keys from outside tmux acts for the client used last and
+// refuses keys for a read-only one, so Scroll retries with -c, the owner's client.
 func TestScrollWithViewerLast(t *testing.T) {
 	s := tmuxtest.Start(t)
 	p := newProv(t, s)
@@ -182,8 +172,7 @@ func TestScrollWithViewerLast(t *testing.T) {
 	if !tmuxtest.Eventually(5*time.Second, func() bool { return s.Clients(t, "lem-"+id) == 1 }) {
 		t.Fatal("no owner client")
 	}
-	// A full-screen program, started before the viewer comes (afterwards
-	// the test's own send-keys would be refused too).
+	// Started before the viewer comes: afterwards the test's own send-keys would be refused too.
 	out := filepath.Join(t.TempDir(), "keys")
 	s.Must(t, "send-keys", "-t", sess+":",
 		"printf '\\033[?1049h'; stty raw -echo; dd bs=1 count=9 of="+out+" 2>/dev/null; stty sane; printf '\\033[?1049l'", "Enter")
@@ -197,8 +186,7 @@ func TestScrollWithViewerLast(t *testing.T) {
 	if !tmuxtest.Eventually(5*time.Second, func() bool { return s.Clients(t, "lem-"+id) == 2 }) {
 		t.Fatal("no viewer client")
 	}
-	// Precondition: tmux's choice of client, for a command with none, is
-	// the viewer.
+	// Precondition: tmux's choice of client, for a command with none, is the viewer.
 	if got := s.Must(t, "display-message", "-p", "#{client_readonly}"); strings.TrimSpace(got) != "1" {
 		t.Fatalf("precondition: the client tmux picks is not the viewer: client_readonly %q", got)
 	}
@@ -218,8 +206,6 @@ func TestScrollWithViewerLast(t *testing.T) {
 		t.Fatalf("keys %q, want Up Up Down", got)
 	}
 
-	// Only the viewer left: on a tmux that refuses it, no keys and an
-	// error; never keys typed as the viewer.
 	_ = owner.Process.Kill()
 	if !tmuxtest.Eventually(5*time.Second, func() bool { return s.Clients(t, "lem-"+id) == 1 }) {
 		t.Fatal("the owner did not leave")

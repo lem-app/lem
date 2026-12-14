@@ -13,20 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * An invitation, as the person invited sees it: who shares what with which role, until when, and what accepting
- * shows the owner; Accept or Decline; Report. Two ways in: the link
- * (/i#<token>: InvitationPage, the token taken from the address before
- * anything else, main.tsx) and an invitation addressed to the user's
- * verified email (Shared with me: InvitationDialog, by the share's ID).
- *
- * Every refusal reads as the control plane makes it: an unknown, used or
- * expired invitation is one message, whatever the cause; a mismatch is
- * another, without saying which address it is for, but saying which
- * account the user is signed in as, with a way to sign in with another
- * (the link's token waits in this tab across it).
- */
-
 import {
   CheckCircleIcon,
   CircleNotchIcon,
@@ -72,8 +58,6 @@ import {
 } from '@/lib/sharing';
 import { Identity, Text, useStepFocus } from './bits';
 
-/** The refusals an invitation can meet: used or expired (whatever the
- * cause), for another address, or another failure in words. */
 export type Refusal = { kind: 'gone' } | { kind: 'mismatch' } | { kind: 'text'; text: string };
 
 export const GONE_TEXT =
@@ -92,7 +76,6 @@ export function refusalOf(e: unknown): Refusal {
   }
 }
 
-/** A refusal in one line (where there is no room for its buttons). */
 export function invitationRefusal(e: unknown): string {
   const r = refusalOf(e);
   if (r.kind === 'gone') return GONE_TEXT;
@@ -103,7 +86,6 @@ export function invitationRefusal(e: unknown): string {
 
 type Outcome = 'accepted' | 'declined';
 
-/** The invitation's details and its answers. */
 export function InvitationView({
   share,
   invitation,
@@ -113,7 +95,6 @@ export function InvitationView({
   share: ShareItem;
   invitation: InvitationRef;
   onAnswered: (o: Outcome, s: ShareItem) => void;
-  /** In a dialog: the answers are its footer. */
   footer?: boolean;
 }) {
   const { api, session } = useLem();
@@ -184,8 +165,6 @@ export function InvitationView({
             <Text value={owner} /> and anyone else {app ? 'using this app' : 'on this terminal'} see your name
             and when you&apos;re connected.
             {app && (
-              // The grant needs the app running: one that is
-              // not is given by the owner once it is, never by itself.
               <span className="mt-1 block" data-testid="invite-app-access">
                 You get access straight away if the app is running. Otherwise <Text value={owner} /> gives it
                 to you once it is.
@@ -222,7 +201,6 @@ export function InvitationView({
   }
 }
 
-/** Accept, Decline, and Report and decline. */
 function Answers({
   busy,
   answer,
@@ -272,8 +250,6 @@ function Answers({
   );
 }
 
-/** What happens after Accept: access now (an invitation to the user's
- * email), or the owner's confirm, of which Lem does not tell the owner. */
 function AcceptedNext({ share }: { share: ShareItem }) {
   const owner = ownerName(share);
   if (share.state === 'active')
@@ -291,7 +267,6 @@ function AcceptedNext({ share }: { share: ShareItem }) {
   );
 }
 
-/** After an answer: what happens next (the page's heading says which). */
 function Answered({ outcome, share }: { outcome: Outcome; share: ShareItem }) {
   if (outcome === 'declined')
     return (
@@ -319,7 +294,6 @@ function Answered({ outcome, share }: { outcome: Outcome; share: ShareItem }) {
   );
 }
 
-/** The heading after an answer. */
 function answeredTitle(outcome: Outcome, owner: string, share: ShareItem): string {
   if (outcome === 'declined') return 'Invitation declined';
   return share.state === 'active'
@@ -327,8 +301,6 @@ function answeredTitle(outcome: Outcome, owner: string, share: ShareItem): strin
     : `You accepted. ${owner} needs to confirm it's you.`;
 }
 
-/** Signed in as another account than the invitation's: who, and a way to
- * sign in with the right one (the token waits in this tab). */
 function WrongAccount() {
   const { session, cfg, signOutTo } = useLem();
   const provider = cfg.providers.length === 1 ? cfg.providers[0]?.name : undefined;
@@ -359,8 +331,6 @@ function WrongAccount() {
   );
 }
 
-/** /i: the link's page. Signed out, the visitor signed in first and came
- * back here; the token waited in this tab's storage. */
 export function InvitationPage() {
   const { api } = useLem();
   const [token] = useState(() => invitationToken(tabStorage()));
@@ -445,7 +415,6 @@ export function InvitationPage() {
               share={state.share}
               invitation={{ token }}
               onAnswered={(outcome, share) => {
-                // The link is spent (accepted) or no longer wanted.
                 forgetInvitation(tabStorage());
                 setState({ name: 'answered', outcome, share });
               }}
@@ -458,7 +427,6 @@ export function InvitationPage() {
   );
 }
 
-/** An invitation addressed to the user, from Shared with me. */
 export function InvitationDialog({ request, close }: DialogProps<'invitation'>) {
   const [done, setDone] = useState<{ outcome: Outcome; share: ShareItem } | null>(null);
   const owner = ownerName(request.share);
@@ -506,7 +474,6 @@ export function InvitationDialog({ request, close }: DialogProps<'invitation'>) 
   );
 }
 
-/** The invitation in the dialog: its answers are the footer. */
 function InvitationDialogBody({
   share,
   onAnswered,

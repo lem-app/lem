@@ -13,20 +13,9 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * The tiling's geometry, in CSS pixels: every pane's
- * rectangle from its workspace's tree, the dividers between them, the weights
- * a divider's drag or keys give, where a drop lands, the fit rule and a
- * pane's neighbours. Pure: the view (components/workspace/Tiling.tsx) places
- * D's own elements and the frames' slots from it, and never moves a slot in
- * the DOM.
- *
- * A divider has two widths: its visible gap, and its hit area (8 px on a
- * fine pointer, 24 px on a coarse one). Where the hit area is wider than the
- * gap it reaches over the neighbouring panes' bodies, so each body keeps that
- * much padding of D's own on that side (pad): the frame inside starts past it,
- * and a press anywhere in a hit area lands on D's elements, never on a frame.
- */
+// Where a divider's hit area is wider than its gap, the panes beside it keep that much padding
+// (pad),
+// so a press in a hit area lands on D's elements, never on a frame.
 
 import { MIN_WEIGHT, TOTAL_WEIGHT, leaf, split, type Dir, type LeafNode, type TreeNode } from './model';
 import { pruneLeaves } from './normalise';
@@ -39,37 +28,23 @@ export interface Rect {
   h: number;
 }
 
-/** One leaf's place. */
 export interface Tile {
-  /** Its pane's ID, or '' for the empty pane. */
   key: string;
   leaf: LeafNode;
-  /** Its position among the tree's leaves, in pre-order. */
   index: number;
   rect: Rect;
-  /** Which of its sides border a divider (not the workspace's edge). */
   inner: Record<Side, boolean>;
 }
 
-/** The gap between two neighbours of a split, and the split it sizes. */
 export interface Divider {
-  /** The split's path (child indices from the root). */
   path: number[];
-  /** Between child `index` and `index + 1`. */
   index: number;
-  /** row: a vertical divider (moves left and right); column: horizontal. */
   dir: Dir;
-  /** The visible gap. */
   gap: Rect;
-  /** Where it takes the pointer: the gap, widened to the hit width. */
   hit: Rect;
-  /** The split's length along its direction, less its gaps (px). */
   total: number;
-  /** The split's weights as they are. */
   weights: number[];
-  /** Its children's lengths along it as drawn (px). */
   sizes: number[];
-  /** Its children's least lengths along it (px): `least` at every pane. */
   mins: number[];
 }
 
@@ -85,8 +60,6 @@ export interface Size {
   h: number;
 }
 
-/** The least box in which every pane of `n` gets `least` (the fit rule's
- * need: from the tree's shape alone, never its weights). */
 export function need(n: TreeNode, gap: number, least: Size = FIT): Size {
   if (n.kind === 'leaf') return { w: least.w, h: least.h };
   const cs = n.children.map((c) => need(c, gap, least));
@@ -98,9 +71,6 @@ export function need(n: TreeNode, gap: number, least: Size = FIT): Size {
     : { w: max((s) => s.w), h: sum((s) => s.h) };
 }
 
-/** Lengths for `weights` in `total` px, each at least its `mins` where the
- * total holds them all: the ones below are raised to their least and the
- * rest share what remains by weight. Null where none needs raising. */
 function share(total: number, weights: readonly number[], mins: readonly number[]): number[] | null {
   if (mins.reduce((s, m) => s + m, 0) > total) return null;
   const fixed = weights.map(() => false);
@@ -116,14 +86,7 @@ function share(total: number, weights: readonly number[], mins: readonly number[
   }
 }
 
-/**
- * Every leaf's rectangle in `box`, `gap` px between neighbours, and the
- * dividers, `hit` px wide where they take the pointer. Integer pixels: the
- * last child of each split ends at its parent's edge, whatever the rounding.
- * Where the box holds the tree's need for `least` (see need), every pane gets
- * `least` at least, whatever the weights: those stay as they are, so a
- * bigger box shows them again.
- */
+// Weights stay as they are where the least raised a pane, so a bigger box shows them again.
 export function tile(
   root: TreeNode,
   box: Rect,
@@ -191,13 +154,10 @@ export function tile(
   return { tiles, dividers };
 }
 
-/** How far a body's frame keeps off each side bordering a divider: what the
- * divider's hit area reaches over (tile's doc). */
 export function pad(gap: number, hit: number): number {
   return Math.max(0, Math.ceil((hit - gap) / 2));
 }
 
-/** A pane's body: its rectangle below its header. */
 export function bodyOf(r: Rect, head: number): Rect {
   const h = Math.min(head, r.h);
   return { x: r.x, y: r.y + h, w: r.w, h: r.h - h };
@@ -205,8 +165,6 @@ export function bodyOf(r: Rect, head: number): Rect {
 
 type Pair = Pick<Divider, 'index' | 'weights'> & Partial<Pick<Divider, 'sizes' | 'mins'>>;
 
-/** Child `index`'s new weight against `index + 1`, from its length `px` of
- * the two's `span`: kept off the two's least lengths (mins) and MIN_WEIGHT. */
 function trade(d: Pair, span: number, px: number, fallback: number): number[] {
   const w = [...d.weights];
   const a = w[d.index] ?? 0;
@@ -221,13 +179,7 @@ function trade(d: Pair, span: number, px: number, fallback: number): number[] {
   return w;
 }
 
-/**
- * The weights a divider's drag of `delta` px gives its split: the two
- * neighbours trade, each kept at its least length (`mins`: a drag never takes
- * a pane below the fit rule's least, so never flips the view to one pane at a
- * time) and at MIN_WEIGHT; integers summing to TOTAL_WEIGHT. The others are
- * unchanged.
- */
+// Kept at each pane's least length, so a drag never flips the view to one pane at a time.
 export function dragWeights(d: Pair & Pick<Divider, 'total'>, delta: number): number[] {
   const a = d.weights[d.index] ?? 0;
   const b = d.weights[d.index + 1] ?? 0;
@@ -237,8 +189,6 @@ export function dragWeights(d: Pair & Pick<Divider, 'total'>, delta: number): nu
   return trade(d, sa + sb, sa + delta, a);
 }
 
-/** A keyboard step (5 % per press; Home and End to the ends), kept at
- * the least lengths as a drag is. */
 export function keyWeights(d: Pair, key: 'back' | 'forward' | 'home' | 'end'): number[] {
   const a = d.weights[d.index] ?? 0;
   const b = d.weights[d.index + 1] ?? 0;
@@ -248,13 +198,11 @@ export function keyWeights(d: Pair, key: 'back' | 'forward' | 'home' | 'end'): n
   const sa = d.sizes?.[d.index];
   const sb = d.sizes?.[d.index + 1];
   if (sa === undefined || sb === undefined || a + b <= 0) return trade(d, 0, 0, na);
-  // From the sizes as drawn (where the least raised a pane they are not the
-  // weights'), so a step never jumps.
+  // From the sizes as drawn, so a step never jumps.
   const span = sa + sb;
   return trade(d, span, sa + (want / (a + b)) * span, na);
 }
 
-/** The tree with the split at `path` given `weights` (a resize, live). */
 export function withWeights(n: TreeNode, path: readonly number[], weights: readonly number[]): TreeNode {
   if (n.kind === 'leaf') return n;
   const [h, ...rest] = path;
@@ -265,8 +213,6 @@ export function withWeights(n: TreeNode, path: readonly number[], weights: reado
 
 export type Zone = Side | 'centre';
 
-/** Where in a pane a drop at (x, y) lands: the outer quarter of a
- * side splits it there, the rest swaps (or fills the empty pane). */
 export function zoneAt(r: Rect, x: number, y: number): Zone {
   const fx = r.w > 0 ? (x - r.x) / r.w : 0.5;
   const fy = r.h > 0 ? (y - r.y) / r.h : 0.5;
@@ -281,11 +227,8 @@ export function zoneAt(r: Rect, x: number, y: number): Zone {
   return near !== undefined && near[1] < 0.25 ? near[0] : 'centre';
 }
 
-/** The band (px) along a workspace's outer edges where a drop spans that
- * whole edge. */
 export const EDGE_BAND = 22;
 
-/** The workspace edge a drop at (x, y) in `box` is on, or null. */
 export function edgeAt(box: Rect, x: number, y: number, band: number = EDGE_BAND): Side | null {
   const d: [Side, number][] = [
     ['left', x - box.x],
@@ -299,7 +242,6 @@ export function edgeAt(box: Rect, x: number, y: number, band: number = EDGE_BAND
   return near !== undefined && near[1] < band ? near[0] : null;
 }
 
-/** Where a pane dropped on `zone` of `r` would go, for the outline. */
 export function landing(r: Rect, zone: Zone): Rect {
   switch (zone) {
     case 'left':
@@ -315,7 +257,6 @@ export function landing(r: Rect, zone: Zone): Rect {
   }
 }
 
-/** Where a pane dropped on the workspace's `side` edge would go. */
 export function edgeLanding(box: Rect, side: Side): Rect {
   const f = 0.3;
   switch (side) {
@@ -330,21 +271,15 @@ export function edgeLanding(box: Rect, side: Side): Rect {
   }
 }
 
-/** The fit rule's least pane, header included. */
 export const FIT = { w: 280, h: 160 } as const;
 
-/** Whether `box` can give every pane of `root` FIT at least (tile, given FIT,
- * then does): from the tree's shape and the box alone, never its weights, so
- * no divider's drag changes the answer. */
+// From the tree's shape alone, never its weights, so no drag changes the answer.
 export function fits(root: TreeNode, box: Rect, gap: number): boolean {
   if (box.w <= 0 || box.h <= 0) return true;
   const n = need(root, gap);
   return box.w >= n.w && box.h >= n.h;
 }
 
-/** The shape of `root` with `moved` (a pane's ID, or null for a resource
- * opening in a new pane) dropped on the workspace's `edge` or beside the leaf
- * `beside` on `side`: enough for need, which reads the shape alone. */
 export function placed(
   root: TreeNode,
   moved: string | null,
@@ -363,11 +298,6 @@ export function placed(
   return walk(rest);
 }
 
-/**
- * The leaf next to `key` on `side` (Move left, right, up, down), in
- * the unit square: of the leaves across that side's edge, the one sharing the
- * most of it. Null where `key` is on the workspace's own edge.
- */
 export function neighbour(root: TreeNode, key: string, side: Side): string | null {
   const U = 1_000_000;
   const { tiles } = tile(root, { x: 0, y: 0, w: U, h: U }, 0);
@@ -396,8 +326,6 @@ export function neighbour(root: TreeNode, key: string, side: Side): string | nul
   return best?.key ?? null;
 }
 
-/** Whether `key` already spans the workspace's whole `side` edge (Move to
- * that edge would change nothing). */
 export function spansEdge(root: TreeNode, key: string, side: Side): boolean {
   const U = 1_000_000;
   const me = tile(root, { x: 0, y: 0, w: U, h: U }, 0).tiles.find((t) => t.key === key);

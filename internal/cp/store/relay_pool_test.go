@@ -30,18 +30,9 @@ import (
 	"github.com/lem-app/lem/internal/cp/turn"
 )
 
-// Migration 18 on a version-17 database holding relay handles, a meter
-// stream and two months of one user's usage: every handle becomes an own
-// handle, every month's bytes the own pool's, nothing else changes (the
-// meter's stream and seen_at survive, so a restart keeps its liveness),
-// and the shared pool starts empty. Each relay override the operator set
-// is copied to relay_shared: a user cut to
-// relay=0 before the step relays nothing through shares after it, and a
-// raised one keeps it there too. A relay_shared row already there (an
-// operator's, set by an admin command that knew the key) is kept, and
-// the step does not fail on it. Afterwards a report charges each pool of
-// a user apart, through the handle's pool, and the clamp applies per
-// pool.
+// The meter's stream and seen_at survive, so a restart keeps its liveness.
+// An existing relay_shared row (set by an admin command that knew the key)
+// is kept, and the step must not fail on it.
 func TestMigration18RelayPools(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "cp.db")
@@ -106,8 +97,6 @@ func TestMigration18RelayPools(t *testing.T) {
 	if seen, err := db.RelayMeterSeen(ctx); err != nil || seen.Unix() != 1796083200 {
 		t.Fatalf("the meter's last report after migration 18: %v %v", seen, err)
 	}
-	// Every relay override is now a relay_shared one too, the same value,
-	// its note saying where it came from; no other key is copied.
 	type ov struct {
 		user, key string
 		value     int64
@@ -139,7 +128,6 @@ func TestMigration18RelayPools(t *testing.T) {
 	if !reflect.DeepEqual(ovs, wantOv) {
 		t.Fatalf("overrides after migration 18:\n%+v\nwant\n%+v", ovs, wantOv)
 	}
-	// So the user cut to relay=0 has no shared relay either.
 	cfg := &config.Config{TURN: config.TURN{Allowance: 7_000_000_000}}
 	ents, err := entitlements.New(db, cfg)
 	if err != nil {
@@ -158,7 +146,6 @@ func TestMigration18RelayPools(t *testing.T) {
 			t.Fatalf("%s's shared pool after migration 18: %v %v, want %v", c.user, s, err, c.want)
 		}
 	}
-	// The table's checks hold: no third pool.
 	if _, err := db.SQL().Exec(`INSERT INTO relay_usage (user_id, pool, month, bytes) VALUES ('u_1', 'visitor', '2026-12', 1)`); err == nil {
 		t.Fatal("relay_usage took a pool that is not one")
 	}
@@ -166,12 +153,9 @@ func TestMigration18RelayPools(t *testing.T) {
 		t.Fatal("relay_handles took a pool that is not one")
 	}
 
-	// u_1's shared handle; a report naming both of u_1's handles, the old
-	// seq of the stream and then the next.
 	if err := db.PutRelayHandle(ctx, "cccccccccccccccc", "u_1", "shared"); err != nil {
 		t.Fatal(err)
 	}
-	// A handle keeps its first (user, pool).
 	if err := db.PutRelayHandle(ctx, "cccccccccccccccc", "u_2", "own"); err != nil {
 		t.Fatal(err)
 	}

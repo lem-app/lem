@@ -23,6 +23,10 @@ test('plant: flake', async ({}, info) => {
   expect(info.retry, 'the first attempt fails').toBe(1);
 });
 
+test('plant: broken', async ({}, info) => {
+  expect(info.retry, 'no attempt passes').toBe(-1);
+});
+
 test('plant: steady', async () => {
   expect(1).toBe(1);
 });

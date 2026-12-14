@@ -31,11 +31,9 @@ import (
 	"github.com/lem-app/lem/internal/engine/resources/provider"
 )
 
-// oscTitle is a window title as tmux sends it to an xterm-256color client
-// (its title feature: tsl ESC ] 0 ;, fsl BEL).
+// tmux's title feature for xterm-256color: tsl ESC ] 0 ;, fsl BEL.
 var oscTitle = regexp.MustCompile("\x1b\\]0;([^\x07\x1b]*)\x07")
 
-// lockedBuffer collects an attachment's output for a test to look at.
 type lockedBuffer struct {
 	mu sync.Mutex
 	b  bytes.Buffer
@@ -53,12 +51,8 @@ func (l *lockedBuffer) String() string {
 	return l.b.String()
 }
 
-// Terminal status (term.js, Status): units/tmux.conf's
-// set-titles passes the title a program set (OSC 2) to every attach client
-// as its window title, control and view alike, and its set-titles-string
-// sends no title before one (tmux names a pane after the host, which is no
-// program's word); a BEL reaches the client as a BEL. The terminal frame
-// takes both from there.
+// set-titles-string sends no title before a program sets one: tmux names a
+// pane after the host, which is no program's word.
 func TestStatusTitleAndBellReachTheClient(t *testing.T) {
 	s := tmuxtest.Start(t)
 	p := newProv(t, s)
@@ -66,8 +60,6 @@ func TestStatusTitleAndBellReachTheClient(t *testing.T) {
 	for _, mode := range []provider.AttachMode{provider.AttachControl, provider.AttachView} {
 		id := newID()
 		create(t, p, id)
-		// The program: a pause (the client attaches), a title, a pause, a
-		// bell, a pause, a second title.
 		s.Must(t, "respawn-pane", "-k", "-t", exact(id)+":",
 			`sleep 1; printf '\033]2;lem build: 3/5\033\\'; sleep 0.5; printf '\007'; sleep 0.5; printf '\033]0;second\007'; exec sleep 60`)
 
@@ -114,7 +106,6 @@ func TestStatusTitleAndBellReachTheClient(t *testing.T) {
 		if !seen["lem build: 3/5"] {
 			t.Errorf("%s: the first title never came: %q", mode, ts)
 		}
-		// The bell: a BEL outside any OSC.
 		if rest := oscTitle.ReplaceAllString(out.String(), ""); !strings.Contains(rest, "\a") {
 			t.Errorf("%s: no BEL reached the client", mode)
 		}
@@ -123,10 +114,7 @@ func TestStatusTitleAndBellReachTheClient(t *testing.T) {
 	}
 }
 
-// a pane title is a value in set-titles-string's format, never
-// format text itself: a hostile title with tmux's own format, command and
-// strftime syntax reaches the client literally, and runs nothing (no file
-// appears). On every tmux the Go workflow covers (3.2a, 3.3a, 3.8).
+// On every tmux the Go workflow covers (3.2a, 3.3a, 3.8).
 func TestStatusHostileTitleIsLiteral(t *testing.T) {
 	s := tmuxtest.Start(t)
 	p := newProv(t, s)
@@ -162,8 +150,8 @@ func TestStatusHostileTitleIsLiteral(t *testing.T) {
 	}) {
 		t.Fatalf("titles %q, want the hostile one, then after", titles())
 	}
-	// tmux 3.8 writes a title's "#(" as "_(" (its own guard against a job in
-	// a title); every other character arrives as the program sent it.
+	// tmux 3.8 writes a title's "#(" as "_(" (its own guard against a job in a
+	// title).
 	found := false
 	for _, x := range titles() {
 		if x == hostile || x == strings.Replace(hostile, "#(", "_(", 1) {
@@ -173,8 +161,8 @@ func TestStatusHostileTitleIsLiteral(t *testing.T) {
 	if !found {
 		t.Errorf("the hostile title did not arrive literally: %q, want %q", titles(), hostile)
 	}
-	// A job tmux ran would write its file on its own time: a second for
-	// one to appear, then none may exist.
+	// A job tmux ran would write its file on its own time: a second for one to
+	// appear, then none may exist.
 	ran := func() []string {
 		var got []string
 		for _, f := range []string{"fmt", "sh", "tick"} {
@@ -190,12 +178,9 @@ func TestStatusHostileTitleIsLiteral(t *testing.T) {
 	}
 }
 
-// units/tmux.conf does not set the status options (a changed tmux.conf
-// asks for a terminal server restart at the next update). The status options
-// are set on the running server by every attachment instead, on every
-// supported tmux (3.2a to 3.8), the OSC 7501 feature included, which tmux
-// before 3.9 does not know; set again, nothing grows. The test server here
-// is started from a file without them, as a server from v0.1.10 is.
+// units/tmux.conf does not set the status options (a changed tmux.conf asks
+// for a terminal server restart): every attachment sets them live, OSC 7501
+// included, which tmux before 3.9 does not know.
 func TestStatusOptionsSetLive(t *testing.T) {
 	conf, err := os.ReadFile("units/tmux.conf")
 	if err != nil {
@@ -232,11 +217,9 @@ func TestStatusOptionsSetLive(t *testing.T) {
 	if n := strings.Count(features, "xterm*:programstatus"); n != 1 {
 		t.Fatalf("programstatus %d times in terminal-features (set again, it grew?): %q", n, features)
 	}
-	// tmux's own entries stay.
 	if !strings.Contains(features, "terminal-features[0]") {
 		t.Fatalf("terminal-features lost its own entries: %q", features)
 	}
-	// OSC 52 stays off whatever else changed.
 	if got := s.Must(t, "show-options", "-s", "-v", "set-clipboard"); got != "off" {
 		t.Fatalf("set-clipboard %q", got)
 	}

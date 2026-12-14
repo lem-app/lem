@@ -13,11 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Types for lem-wire.js, for the dashboard (web/dashboard). Values come
-// back as `unknown`: the caller narrows them to its own types only after
-// validate/validateText accepted them.
-
-/** A contract as schema.json (or FRAME_CONTRACT) holds it. Opaque here. */
 export interface WireContract {
     readonly version: number;
     readonly max_depth: number;
@@ -36,7 +31,6 @@ export declare function validateText(contract: WireContract, channel: string, na
 export declare function validateType(contract: WireContract, typeName: string, value: unknown): string;
 export declare function validateFrameMessage(value: unknown): string;
 export declare function sanitizeText(s: string, maxBytes: number): string;
-/** Why s is not an app path (init.path: the frame contract's pattern), or null. */
 export declare function appFirstPath(path: string | undefined, origin: string): string;
 export declare function appPathError(s: string): string | null;
 

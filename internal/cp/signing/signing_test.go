@@ -126,8 +126,7 @@ func TestMissingKeyOnUsedDatabase(t *testing.T) {
 	}
 }
 
-// A different key in the file withdraws the old kid (raising every
-// machine's epoch), and the withdrawn key can never sign again.
+// The withdrawn kid raises every machine's epoch and can never sign again.
 func TestReplacedKeyIsWithdrawn(t *testing.T) {
 	ctx := context.Background()
 	db, path := setup(t)
@@ -158,7 +157,6 @@ func TestReplacedKeyIsWithdrawn(t *testing.T) {
 	if evs, _ := db.AuditEvents(ctx, audit.SigningKeyWithdrawn); len(evs) != 1 || evs[0].KID != first.KID() {
 		t.Fatalf("audit %+v", evs)
 	}
-	// Putting the old key back is refused.
 	if err := os.WriteFile(path, firstFile, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -199,8 +197,8 @@ func resources(protocol.Ref) bool     { return true }
 
 const term = "trm_01JABCDEFGHJKMNPQRSTVWXYZ0"
 
-// What the CP issues, the engine's verifier accepts; claims come from the
-// decision and the authenticated principal, never from the request.
+// Claims come from the decision and the authenticated principal, never from
+// the request.
 func TestPermitsVerifyOnTheHost(t *testing.T) {
 	h := cptest.New(t)
 	b := h.NewBrowser()

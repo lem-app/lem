@@ -13,32 +13,8 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * Today's Workspace view (a tab strip, one pane or two) on the version-2
- * model. The model is what is stored and merged; the view is what today's
- * controls show and change:
- *
- *   - project: the view of a model. The tabs are every pane, in the
- *     document's order, a share's too (shared panes are synced;
- *     `shares` says which pane is through which share, which version 1's tab
- *     cannot). The panes and the layout are this device's current workspace:
- *     one leaf is single, a row split, a column stack, showing its first two
- *     leaves (a tree only a later build makes is shown so, and kept as it is
- *     until changed here).
- *   - fold: a change made in the view, made in the model. The view's tabs
- *     are every pane there is, in order (a share's with its share_id). Tabs closed lose
- *     their leaves (in the current workspace, the leaf becomes its empty
- *     pane, so the pane stays as the view has it). When the arrangement
- *     changed, the current workspace's tree is rebuilt from it; a pane shown
- *     there now from another workspace swaps places with a pane no longer
- *     shown (so other workspaces keep their shape), and the rest of those no
- *     longer shown get a workspace each after the current one. A tab opened
- *     and not shown gets a workspace too. Then normalise.
- *
- * So a version-1 layout is expressed in version 2 as the migration does it:
- * what the two panes show is the first workspace, every other tab
- * in workspaces of their own.
- */
+// A tree only a later build makes is shown as its first two leaves and kept as it is until changed
+// here.
 
 import type { WorkspaceStateV1 } from '@/api/types';
 import {
@@ -56,13 +32,11 @@ import { normalise, pruneLeaves } from './normalise';
 
 export type TodayLayout = WorkspaceStateV1['layout'];
 
-/** What today's view shows: one pane or two, and the tab in each. */
 export interface Arrangement {
   layout: TodayLayout;
   slots: readonly [string | null, string | null];
 }
 
-/** A workspace as today's view shows it; `shows` says which panes it has as tabs. */
 export function arrangement(w: Item, shows: (paneId: string) => boolean): Arrangement {
   const pick = (lf: LeafNode | undefined): string | null =>
     lf !== undefined && lf.pane !== null && shows(lf.pane) ? lf.pane : null;
@@ -75,8 +49,6 @@ export function arrangement(w: Item, shows: (paneId: string) => boolean): Arrang
 const sameArrangement = (a: Arrangement, b: Arrangement): boolean =>
   a.layout === b.layout && a.slots[0] === b.slots[0] && (a.layout === 'single' || a.slots[1] === b.slots[1]);
 
-/** The current workspace: `current` by ID, else the one now at `at` (it was
- * closed elsewhere), else the first. */
 export function currentOf(l: Layout, current: string, at: number): { item: Item; index: number } {
   let index = l.workspaces.findIndex((w) => w.id === current);
   if (index < 0) index = Math.min(Math.max(0, at), l.workspaces.length - 1);
@@ -84,8 +56,6 @@ export function currentOf(l: Layout, current: string, at: number): { item: Item;
   return { item, index: Math.max(0, index) };
 }
 
-/** The version-1-shaped view of a model on this device, and the share each
- * shared pane is through (by pane ID). */
 export function project(
   l: Layout,
   current: string,
@@ -122,11 +92,6 @@ function mapLeaves(n: TreeNode, f: (x: LeafNode) => LeafNode): TreeNode {
   return n.kind === 'leaf' ? f(n) : { ...n, children: n.children.map((c) => mapLeaves(c, f)) };
 }
 
-/**
- * The model after a change made in today's view: `panes`, the tabs it has
- * (a share's with its share_id), in order; `arranged`, its layout and the
- * tab in each pane. `newId` names the workspaces it makes.
- */
 export function fold(
   model: Layout,
   current: string,
@@ -166,8 +131,6 @@ export function fold(
     const before = panesOf(cur.root);
     const queue = before.filter((id) => !slotIds.includes(id));
     const movedIn = new Set(slotIds.filter((id) => !before.includes(id)));
-    // Panes shown here now from another workspace: each leaf it leaves takes
-    // a pane no longer shown here, or goes.
     workspaces = workspaces.map((w, i) =>
       i === ci
         ? w

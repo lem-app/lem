@@ -71,7 +71,6 @@ web/dashboard/src/runtime/focus-guard.ts	userAgent	navigator.userAgent: only Chr
 web/tests-runtime/tests/specs/own-tab.spec.ts	(userAgent|user agent)	Playwright's userAgent: Safari's own-tab line on a phone, measured in Chromium
 internal/control/web/term.js	(userAgent|a user agent|the user agent)	navigator.userAgent: telling an Apple device by it where navigator.platform is empty (the software-GL rule)
 internal/control/web/test/term.test.mjs	(userAgent|user agent)	navigator.userAgent: the software-GL rule's tests
-web/dashboard/src/components/ui/dialog.tsx	the user agent	the browser, as CSS calls it
 deploy/nginx/nginx.conf	\$http_user_agent	nginx's User-Agent variable in the access log
 *	Origin-Agent-Cluster	an HTTP response header
 *	originAgentCluster	the DOM's window property for that header
@@ -94,7 +93,6 @@ e2e/installer/make-releases.sh	lem-agent\.service	the legacy release: v0.1.3 bui
 docs/protocol/messages.md	agent\?: string	session.list's member: the sign-in's browser (generated)
 AGENTS.md	(coding agents|Several agents)	coding agents working on this repository, not the engine
 *	AGENTS\.md	the agent instructions file's conventional name
-e2e/README.md	(Several agents|agents at once|Each agent|worktrees/agent-\*|the agent or|next agent)	coding agents working on this repository, and their worktrees' names
 scripts/test/harness/22-worktrees.sh	(Several agents|worktrees/agent-[*ab])	coding agents' worktrees, as the harness tests plant them
 # History, kept as written.
 THIRD_PARTY_NOTICES.md	internal/agent/	provenance: a removed vendored copy's paths as they were

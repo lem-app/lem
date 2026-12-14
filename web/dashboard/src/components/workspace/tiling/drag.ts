@@ -13,22 +13,8 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * The pointer's part of a drag, shared by every handle: the
- * panes' headers and dividers, the empty pane's list, the workspace list.
- *
- *   - capture: pointer capture on the handle, the first of the cover's three
- *     parts. One place, so a test can plant its removal.
- *   - The workspace entry under a pane being dragged: the list marks it
- *     (a drop there moves the pane to that workspace). Entries are found by
- *     their rectangles ([data-ws-drop]), never by elementFromPoint: the cover
- *     is over them.
- */
-
 import { useSyncExternalStore } from 'react';
 
-/** Pointer capture on a drag's handle. Marks the handle while
- * it holds the capture (data-captured), for the cover's tests. */
 export function capture(el: Element, pointerId: number): void {
   try {
     el.setPointerCapture(pointerId);
@@ -37,8 +23,6 @@ export function capture(el: Element, pointerId: number): void {
   }
 }
 
-/** Marks a handle while it holds the pointer: its gotpointercapture and
- * lostpointercapture. */
 export const captureMarks = {
   onGotPointerCapture: (e: { currentTarget: Element }) =>
     e.currentTarget.setAttribute('data-captured', 'true'),
@@ -53,11 +37,6 @@ const subscribe = (fn: () => void): (() => void) => {
   return () => listeners.delete(fn);
 };
 
-/**
- * Where a drag of any handle is: 'press' from the press (every slot takes no
- * pointer from then: a press on a handle may become a drag), 'move' from
- * its first move to its end (the cover is up too), null with none.
- */
 export type DragPhase = 'press' | 'move' | null;
 
 export function setDragPhase(p: DragPhase): void {
@@ -70,12 +49,10 @@ export function useDragPhase(): DragPhase {
   return useSyncExternalStore(subscribe, () => phase);
 }
 
-/** The drag phase now (for tests). */
 export function dragPhase(): DragPhase {
   return phase;
 }
 
-/** The workspace entry a pane would be dropped on now, or null. */
 export function setDropWorkspace(id: string | null): void {
   if (id === dropWs) return;
   dropWs = id;
@@ -86,34 +63,20 @@ export function useDropWorkspace(): string | null {
   return useSyncExternalStore(subscribe, () => dropWs);
 }
 
-/** A press on a handle, from its pointerdown to its end. */
 export interface Gesture {
   move: (e: PointerEvent) => void;
-  /** Released (`apply`), or given up: pointercancel, Escape, the window's
-   * blur, the handle losing the pointer (unmounted, say), the page's stop. */
   end: (apply: boolean, e?: PointerEvent) => void;
-  /** The document hold for the gesture (`hold('drag')`): on at its press,
-   * off at its end, before `end`. */
   hold?: (on: boolean) => void;
 }
 
-/** Whether a press may start a gesture: the primary pointer's main button.
- * A second finger starts nothing. */
 export function startsGesture(handlePress: { button: number; isPrimary: boolean }): boolean {
   return handlePress.button === 0 && handlePress.isPrimary;
 }
 
-/** The gesture under way, if any: one at a time. */
 let live: (() => void) | null = null;
 
-/** Begins the gesture of pointer `pointerId` at its press: the drag phase
- * 'press' (no slot takes the pointer) and its hold; and follows it on the
- * window until it ends (release, pointercancel, Escape, the window
- * losing focus, or the handle losing the pointer),
- * when both are cleared before `end`. Only that pointer's events count. A
- * gesture already under way is given up first, before this one's phase and
- * hold, so its end clears nothing of this one's. Returns a stop that
- * gives this one up (a component's unmount). */
+// A gesture already under way is given up first, before this one's phase and hold, so its end
+// clears nothing of this one's.
 export function track(pointerId: number, g: Gesture): () => void {
   live?.();
   setDragPhase('press');
@@ -167,10 +130,8 @@ export function track(pointerId: number, g: Gesture): () => void {
   return stop;
 }
 
-/** Whether the keys go back, at a drag's end, to the frame that had them at
- * its start: only if its pane is still shown, its access has not
- * ended, and no change of no act of the user's came meanwhile (the guard's
- * autoMark); else they stay on the Workspace. */
+// Only if its pane is still shown, its access has not ended, and no change came meanwhile without
+// the user's act.
 export function mayGiveBack(o: {
   had: string | null;
   shown: readonly string[];
@@ -181,28 +142,19 @@ export function mayGiveBack(o: {
   return o.had !== null && o.shown.includes(o.had) && !o.ended && o.markThen === o.markNow;
 }
 
-/** The keys to the Workspace (the section holding `el`) for a drag: Escape
- * then reaches the dashboard, never a frame. */
+// Escape then reaches the dashboard, never a frame.
 export function takeKeys(el: Element | null): void {
   const home = el?.closest('section');
   if (home instanceof HTMLElement && document.activeElement !== home) home.focus({ preventScroll: true });
 }
 
-/** How far a press moves before it is a drag (px). */
 export const DRAG_START = 4;
 
-/** How far a touch may move and still be a tap that gives (px). */
 export const TAP_SLOP = 10;
 
-/**
- * A press that gives a pane the keys (its cover, a phone's pane header): the
- * one rule for when. A mouse gives at its press. A touch or a pen gives at
- * the lift of the same primary pointer, inside the element it began on,
- * moved no further than TAP_SLOP, not cancelled (a scroll, a pinch) and not
- * lost: only the lift is a user activation (HTML), and iOS's Safari moves no
- * keys into a cross-origin frame without one. The element stays under the
- * finger for the whole touch, as it ends where it began.
- */
+// A touch or pen gives at the lift: only the lift is a user activation, and iOS Safari moves no
+// keys
+// into a cross-origin frame without one.
 export interface TapPress {
   pointerType: string;
   pointerId: number;
@@ -231,7 +183,7 @@ export function tapGive(e: TapPress, give: () => void): void {
   for (const t of types) window.addEventListener(t, end, true);
 }
 
-/** The workspace entry at (x, y) in the page, by the entries' rectangles. */
+// By rectangles, never elementFromPoint: the cover is over the entries.
 export function workspaceAt(x: number, y: number): string | null {
   for (const el of document.querySelectorAll<HTMLElement>('[data-ws-drop]')) {
     const r = el.getBoundingClientRect();

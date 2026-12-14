@@ -17,11 +17,7 @@
 
 @import './theme.css';
 
-/*
- * The UI face: Instrument Sans (SIL OFL 1.1, the licence beside the files;
- * provenance in THIRD_PARTY_NOTICES.md). Bundled, never fetched from another
- * origin, and named once: --font-sans (theme.css). Monospace is the system's.
- */
+/* Bundled, never fetched from another origin. */
 @font-face {
   font-family: 'Instrument Sans';
   src: url('./assets/fonts/instrument-sans/InstrumentSans-Regular.woff2') format('woff2');

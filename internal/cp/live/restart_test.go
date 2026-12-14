@@ -37,35 +37,27 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// The ICE restart: a connection whose signaling socket closed
-// is kept as an orphan, and the same user's same sign-in session and tab
-// key may take it back on a new socket, after every check of the lease's
-// extension passes again.
+// An orphan is a connection whose signaling socket closed; the same session
+// and tab key may take it back on a new socket.
 
-// restartSetup is sharing on and Alice's machine's engine at version 5.
 func restartSetup(t *testing.T, opts ...func(*cptest.Setup)) *sworld {
 	t.Helper()
 	return appSetup(t, wire.VersionRestart, false, opts...)
 }
 
-// noLeaseRounds keeps the lease rounds out of a test: no extension, and no
-// check of an orphan, for an hour, so that only the restart's own check
-// can catch what changed.
+// No lease round for an hour, so only the restart's own check can catch what changed.
 func noLeaseRounds(s *cptest.Setup) {
 	tm := *s.Server.Timing
 	tm.LeaseExtend, tm.Lease, tm.ShareSweep = time.Hour, 2*time.Hour, time.Hour
 	s.Server.Timing = &tm
 }
 
-// own opens Alice's connection to trm on sig, established, and returns
-// its cid and permit jti.
 func (w *sworld) own(sig *cptest.Socket, transport string) (string, string) {
 	w.t.Helper()
 	cr, jti := w.opened(sig, w.alice.Connections(w.m.ID, trm, transport), true)
 	return cr.CID, jti
 }
 
-// orphaned closes sig and waits until the hub keeps cid as an orphan.
 func (w *sworld) orphaned(sig *cptest.Socket, cid string) {
 	w.t.Helper()
 	sig.Close()
@@ -76,8 +68,6 @@ func askRestart(sig *cptest.Socket, cid string) {
 	sig.Send(&wire.BrowserConnectionRestart{Envelope: cptest.Env(), CID: cid})
 }
 
-// restarted expects the restart of cid accepted: connection.restarting on
-// sig, and connection.restart on the engine.
 func (w *sworld) restarted(sig *cptest.Socket, cid string) (*wire.ConnectionRestarting, *wire.ConnectionRestart) {
 	w.t.Helper()
 	rs := cptest.Expect[wire.ConnectionRestarting](w.t, sig, wait)
@@ -91,12 +81,6 @@ func (w *sworld) restarted(sig *cptest.Socket, cid string) (*wire.ConnectionRest
 	return rs, rq
 }
 
-// refusedRestart expects the uniform answer on sig, and nothing else
-// there; the engine is sent no connection.restart. It returns the permits
-// the engine was told were revoked meanwhile.
-// revokedOnly waits (up to 5 s) until the engine is sent policy.revoke
-// naming jti, and fails on any connection.restart meanwhile and in the
-// 300 ms after.
 func (w *sworld) revokedOnly(jti, what string) {
 	w.t.Helper()
 	seen := false
@@ -155,11 +139,6 @@ func turnEntries(ice []wire.ICEServer) (urls int, creds bool) {
 
 var offerHP = protocol.EncodeBase64URL(make([]byte, 64))
 
-// A page whose socket closed takes its connection back on its new socket:
-// fresh servers for it (the host gets their STUN entries alone, as on
-// connection.request for an auto connection), one more offer, answer and
-// 100 candidates each way relayed, and the connection is extended again
-// once it is established. The orphan was not extended meanwhile.
 func TestRestartTakesTheConnectionBackOnANewSocket(t *testing.T) {
 	parallel(t)
 	w := restartSetup(t, withTURN)
@@ -181,8 +160,6 @@ func TestRestartTakesTheConnectionBackOnANewSocket(t *testing.T) {
 		t.Fatal("still an orphan after the restart")
 	}
 
-	// The round: one offer relayed to the new socket, one answer to the
-	// engine, 100 candidates each way.
 	w.ctl.Send(&wire.ConnectionOffer{Envelope: cptest.Env(), CID: cid, SDP: "v=0\r\n", HP: offerHP})
 	w.ctl.Send(&wire.ConnectionOffer{Envelope: cptest.Env(), CID: cid, SDP: "v=0\r\n", HP: offerHP})
 	if o := cptest.Expect[wire.ConnectionOffer](t, sig2, wait); o.CID != cid {
@@ -215,8 +192,7 @@ func TestRestartTakesTheConnectionBackOnANewSocket(t *testing.T) {
 	})
 }
 
-// The host's word that a connection's ICE went disconnected reaches the
-// socket that holds it, once in 5 s.
+// At most once in 5 s.
 func TestDisconnectedReachesTheSocketThatHoldsIt(t *testing.T) {
 	parallel(t)
 	w := restartSetup(t)
@@ -230,9 +206,8 @@ func TestDisconnectedReachesTheSocketThatHoldsIt(t *testing.T) {
 	sig.Quiet(300 * time.Millisecond)
 }
 
-// An orphan's connection.disconnected goes nowhere and spends nothing: the
-// page that takes the connection back hears the next one at once, not 5 s
-// later.
+// An orphan's connection.disconnected spends no pacing: the page that takes it
+// back hears the next one at once.
 func TestDisconnectedToAnOrphanSpendsNothing(t *testing.T) {
 	parallel(t)
 	w := restartSetup(t, noLeaseRounds)
@@ -252,12 +227,8 @@ func TestDisconnectedToAnOrphanSpendsNothing(t *testing.T) {
 	}
 }
 
-// a socket of the same session and tab key asking for a
-// connection its holder still holds makes the control plane ping the
-// holder. A holder that answers is a live page: the restart is refused
-// uniformly and nothing changes (the holder keeps the connection, open,
-// with everything relayed to it as before). This is what keeps a
-// duplicated tab, which copies the tab key, off its twin's connection.
+// A holder that answers the ping is a live page: this keeps a duplicated tab,
+// which copies the tab key, off its twin's connection.
 func TestRestartLeavesALiveHolderAlone(t *testing.T) {
 	parallel(t)
 	w := restartSetup(t, noLeaseRounds)
@@ -282,10 +253,8 @@ func TestRestartLeavesALiveHolderAlone(t *testing.T) {
 	w.restarted(sig, cid)
 }
 
-// A holder that does not answer the probe (a half-open socket: the network
-// changed and no FIN reached the control plane) is closed with 4000, its
-// connection is an orphan, and the restart takes it; while the probe runs
-// the connection is not extended.
+// A half-open holder (the network changed, no FIN arrived) is closed with 4000;
+// while the probe runs the connection is not extended.
 func TestRestartTakesOverASilentHolder(t *testing.T) {
 	parallel(t)
 	w := restartSetup(t)
@@ -330,9 +299,7 @@ func TestRestartTakesOverASilentHolder(t *testing.T) {
 	}
 }
 
-// a socket of another user, or of another sign-in session of
-// the same user, never makes the control plane ping the holder: the
-// identity checks come before the probe.
+// The identity checks come before the probe.
 func TestRestartProbesOnlyForTheSamePrincipal(t *testing.T) {
 	parallel(t)
 	w := restartSetup(t, noLeaseRounds)
@@ -350,8 +317,6 @@ func TestRestartProbesOnlyForTheSamePrincipal(t *testing.T) {
 	}
 }
 
-// One probe of a holder at a time: a second restart asked while it runs
-// shares its result and never pings again.
 func TestRestartSharesTheProbe(t *testing.T) {
 	parallel(t)
 	w := restartSetup(t, noLeaseRounds)
@@ -376,9 +341,8 @@ func TestRestartSharesTheProbe(t *testing.T) {
 	}
 }
 
-// replaces ends an established connection only within its restart's
-// window: while a restart is in flight, or its socket is gone; never once
-// the restart completed, nor past RestartInFlight + RestartEvery.
+// replaces ends an established connection only while its restart is in flight
+// or its socket is gone; never once it completed, nor past RestartInFlight + RestartEvery.
 func TestReplacesOnlyWithinTheRestartsWindow(t *testing.T) {
 	parallel(t)
 	w := restartSetup(t, noLeaseRounds)
@@ -414,9 +378,7 @@ func TestReplacesOnlyWithinTheRestartsWindow(t *testing.T) {
 	open(r)
 }
 
-// A connection's restarts are bounded, RestartsPerConn per
-// ReconnectWindow, since each mints servers outside the limits a new
-// connection passes.
+// Each restart mints servers outside the limits a new connection passes.
 func TestRestartBudgetPerConnection(t *testing.T) {
 	parallel(t)
 	w := restartSetup(t, noLeaseRounds)
@@ -431,17 +393,12 @@ func TestRestartBudgetPerConnection(t *testing.T) {
 	}
 	askRestart(sig, cid)
 	w.refusedRestart(sig, cid, "a restart past the connection's budget")
-	// Refused on its own socket after the gate took it: the fallback's
-	// replaces ends it at once.
 	r := connReq(w.alice, w.aliceID, w.m.ID, trm, "", cid)
 	w.revokedFirst(jti)
 	w.opened(sig, r, true)
 }
 
-// a restart is taken only for the same user, sign-in session
-// and tab session and key, from the connection's own socket or one whose
-// own is gone, of an established connection; every other answer is the
-// uniform one an unknown cid gets, and the connection stays where it is.
+// Every refusal is the uniform answer an unknown cid gets, and the connection stays put.
 func TestRestartOnlyForTheSameSessionAndKey(t *testing.T) {
 	parallel(t)
 	w := restartSetup(t, noLeaseRounds)
@@ -467,7 +424,6 @@ func TestRestartOnlyForTheSameSessionAndKey(t *testing.T) {
 	kept("another live socket", w.refusedRestart(twin, cid, "another live socket of the same session"))
 
 	w.orphaned(sig, cid)
-	// Another user.
 	bobSig := w.bob.Signal()
 	askRestart(bobSig, cid)
 	kept("another user", w.refusedRestart(bobSig, cid, "another user"))
@@ -477,7 +433,6 @@ func TestRestartOnlyForTheSameSessionAndKey(t *testing.T) {
 	askRestart(againSig, cid)
 	kept("another session", w.refusedRestart(againSig, cid, "another session of the same user"))
 
-	// The connection's own session takes it back.
 	askRestart(twin, cid)
 	w.restarted(twin, cid)
 }
@@ -487,9 +442,6 @@ func token22(label string) string {
 	return protocol.EncodeBase64URL([]byte((label + "................")[:16]))
 }
 
-// a connection still in its handshake is never restarted,
-// and a tab's connection only on a socket of its tab session under its
-// key, never on the dashboard's.
 func TestRestartOnlyEstablishedAndOnlyTheTabsOwn(t *testing.T) {
 	parallel(t)
 	w := restartSetup(t, noLeaseRounds)
@@ -507,13 +459,10 @@ func TestRestartOnlyEstablishedAndOnlyTheTabsOwn(t *testing.T) {
 	dash := tw.alice.Signal()
 	askRestart(dash, tc.CID)
 	tw.refusedRestart(dash, tc.CID, "a tab's connection on the dashboard's socket")
-	// Another tab of the same user and session (another resource's, whose
-	// tab host is its own): its own tab session and key.
 	other := land(t, tw.h, mint(t, tw.alice, tw.aliceID, tw.m.ID, trm2, "", "")).socket()
 	askRestart(other, tc.CID)
 	tw.refusedRestart(other, tc.CID, "a tab's connection on another tab's socket")
-	// neither made the control plane ping the tab's live socket:
-	// the tab session and key are checked before the probe.
+	// The tab session and key are checked before the probe.
 	if n := ts.Pings(); n != 0 {
 		t.Fatalf("another tab key's restart made the control plane ping the holder %d times", n)
 	}
@@ -525,18 +474,12 @@ func TestRestartOnlyEstablishedAndOnlyTheTabsOwn(t *testing.T) {
 	tw.restarted(ts2, tc.CID)
 }
 
-// before it takes a connection back the control plane checks
-// again what the lease's extension checks, against the engine session the
-// restart goes to. Here no lease round runs, so only the restart's own
-// check can see the user disabled, the session expired or the guest's
-// share ended. The answer is the uniform one, and the connection is
-// revoked on its host. The session's expiry also reaches the hub by the
-// sweep's listener, which revokes an orphan too (its own subtest).
+// No lease round runs, so only the restart's own check can see the change; the
+// answer is uniform and the connection is revoked on its host.
 func TestRestartChecksTheAuthorisationAgain(t *testing.T) {
 	parallel(t)
 	t.Run("the user was disabled", func(t *testing.T) {
-		// Written to the store alone: no listener tells the hub, so only
-		// the restart's check sees it.
+		// Written to the store alone: no listener tells the hub.
 		w := restartSetup(t, noLeaseRounds)
 		sig := w.alice.Signal()
 		cid, jti := w.own(sig, "auto")
@@ -552,11 +495,8 @@ func TestRestartChecksTheAuthorisationAgain(t *testing.T) {
 			t.Fatal("the disabled user's connection is still held")
 		}
 	})
-	// The restart's own check sees the session's expiry: no sweep runs in
-	// this harness, so nothing else could. The asking socket first makes a
-	// round trip, so that its own check at registration (which closes a
-	// socket whose session has ended, and revokes nothing) is behind it
-	// before the clock moves.
+	// No sweep runs here. The asking socket makes a round trip first, so its own
+	// check at registration (which closes, revoking nothing) is behind it before the clock moves.
 	t.Run("the session expired", func(t *testing.T) {
 		w := restartSetup(t, noLeaseRounds)
 		sig := w.alice.Signal()
@@ -578,9 +518,6 @@ func TestRestartChecksTheAuthorisationAgain(t *testing.T) {
 			t.Fatal("the expired session's connection is still held")
 		}
 	})
-	// The other order: the session's end reaches the hub first (the
-	// sweep's listener), while the connection is an orphan. It is revoked
-	// on its host and forgotten then, and the session's sockets are closed.
 	t.Run("the session expired, its listener first", func(t *testing.T) {
 		w := restartSetup(t, noLeaseRounds)
 		sig := w.alice.Signal()
@@ -616,8 +553,6 @@ func TestRestartChecksTheAuthorisationAgain(t *testing.T) {
 	})
 }
 
-// an orphan is found by every revocation: signing out ends
-// it on its host at once, and no restart takes it back.
 func TestOrphanEndsWithTheSession(t *testing.T) {
 	parallel(t)
 	w := restartSetup(t, noLeaseRounds)
@@ -636,8 +571,6 @@ func TestOrphanEndsWithTheSession(t *testing.T) {
 	}
 }
 
-// an orphan ends with every other authority it runs under:
-// its machine removed, its share revoked. No restart takes it back after.
 func TestOrphanEndsWithItsAuthority(t *testing.T) {
 	parallel(t)
 	t.Run("the machine is removed", func(t *testing.T) {
@@ -671,10 +604,8 @@ func TestOrphanEndsWithItsAuthority(t *testing.T) {
 	})
 }
 
-// flushed reports, once the engine has received it, a marker sent on sig
-// for cid: the hub relays it to the engine's queue behind everything
-// queued before, so what reaches ctl ahead of it was queued earlier. It
-// may run off the test's goroutine.
+// The hub relays the marker behind everything queued before, so what reaches
+// ctl ahead of it was queued earlier. It may run off the test's goroutine.
 func flushed(w *sworld, sig *cptest.Socket, cid, mark string) bool {
 	sig.Send(&wire.ConnectionICE{Envelope: cptest.Env(), CID: cid, Candidate: mark})
 	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); {
@@ -685,10 +616,8 @@ func flushed(w *sworld, sig *cptest.Socket, cid, mark string) bool {
 	return false
 }
 
-// An orphan is never extended, and is forgotten when its lease
-// lapses. A lease round is held between its check and its send while the
-// socket closes, with the engine's queue flushed before: every
-// lease.extend the engine gets after the close was decided after it.
+// A lease round is held between its check and its send while the socket
+// closes, so every lease.extend after the close was decided after it.
 func TestOrphanLapses(t *testing.T) {
 	parallel(t)
 	w := restartSetup(t)
@@ -728,13 +657,9 @@ func TestOrphanLapses(t *testing.T) {
 	w.refusedRestart(sig2, cid, "a lapsed connection")
 }
 
-// a lease round decides the extension again, under the lock,
-// when it sends it. A connection that, while the round checked it (the
-// checks read the database, unlocked), became an orphan, lost its socket,
-// came under a restart's probe or was forgotten is neither extended on
-// the engine nor renewed in the hub (a renewed record would let a restart
-// take it back past its lapse). Each case changes one of the four things
-// the round decides on, inside the hook between its check and its send.
+// A connection that changed while the round checked it (database reads, unlocked)
+// is neither extended nor renewed: a renewed record would let a restart take it
+// back past its lapse. The hook between check and send makes each change.
 func TestLeaseRoundDecidesAgainUnderTheLock(t *testing.T) {
 	parallel(t)
 	for _, tc := range []struct {
@@ -813,11 +738,7 @@ func TestLeaseRoundDecidesAgainUnderTheLock(t *testing.T) {
 	}
 }
 
-// a restart whose asking socket closes while the restart is
-// checked (the database, the servers' minting) takes nothing back: the
-// connection stays an orphan, is neither extended on the engine nor
-// renewed in the hub, and the engine is asked for no restart. The socket
-// closes, and leaves the hub, inside the hook before the take-back.
+// The socket closes, and leaves the hub, inside the hook before the take-back.
 func TestRestartByAClosedSocketTakesNothingBack(t *testing.T) {
 	parallel(t)
 	w := restartSetup(t, noLeaseRounds)
@@ -868,7 +789,6 @@ func TestRestartByAClosedSocketTakesNothingBack(t *testing.T) {
 	}
 }
 
-// One restart in flight, and none within 5 s of the last.
 func TestRestartIsPaced(t *testing.T) {
 	parallel(t)
 	w := restartSetup(t, noLeaseRounds)
@@ -889,9 +809,7 @@ func TestRestartIsPaced(t *testing.T) {
 	w.restarted(sig, cid)
 }
 
-// An engine below version 5, or a deployment with sharing off (version 1
-// only), gets no restart: the uniform answer, and the connection is kept
-// for the page's reconnect, which may name it in replaces.
+// The connection is kept for the page's reconnect, which may name it in replaces.
 func TestRestartNeedsVersionFive(t *testing.T) {
 	parallel(t)
 	w := appSetup(t, wire.VersionAppSharing, false, noLeaseRounds)
@@ -904,7 +822,6 @@ func TestRestartNeedsVersionFive(t *testing.T) {
 	if !w.h.Core.Hub.HoldsConn(cid) {
 		t.Fatal("the refused restart ended the connection")
 	}
-	// The fallback's request names it: ended at once on the engine.
 	r := connReq(w.alice, w.aliceID, w.m.ID, trm, "", cid)
 	if r.Status != http.StatusCreated {
 		t.Fatalf("the fallback: %d %s", r.Status, r.Body)
@@ -925,9 +842,6 @@ func TestRestartNeedsVersionFive(t *testing.T) {
 	}
 }
 
-// a restart's servers are minted and charged as a new
-// connection's: over the relay allowance an auto connection gets STUN
-// alone, and a relay-only one is refused, uniformly.
 func TestRestartServersFollowTheRelayAllowance(t *testing.T) {
 	parallel(t)
 	w := restartSetup(t, withAllowance)
@@ -950,7 +864,6 @@ func TestRestartServersFollowTheRelayAllowance(t *testing.T) {
 	w.refusedRestart(sig, relayOnly, "a relay-only restart over the allowance")
 }
 
-// A relay-only connection's host gets the relay on a restart too.
 func TestRestartRelayOnlyHostGetsTheRelay(t *testing.T) {
 	parallel(t)
 	w := restartSetup(t, withTURN)
@@ -963,14 +876,8 @@ func TestRestartRelayOnlyHostGetsTheRelay(t *testing.T) {
 	}
 }
 
-// A connection that lost its holder (an orphan) belongs to no socket
-// until a restart takes it back, even while the old socket is still open:
-// a restart's probe marks a silent holder's connections orphans before
-// its close runs. Nothing the engine or the control plane sends about the
-// connection reaches the old socket, and nothing the old socket sends
-// about it reaches the engine or the audit. What the engine's word does to
-// the connection itself still happens: its error or close forgets it, and
-// its error is audited.
+// A probe marks a silent holder's connections orphans before its close runs, so
+// the old socket may still be open.
 func TestNothingRelayedToAConnectionThatLostItsHolder(t *testing.T) {
 	parallel(t)
 	const cand = "candidate:1 1 udp 1 192.0.2.1 9 typ host"
@@ -1099,10 +1006,8 @@ func TestNothingRelayedToAConnectionThatLostItsHolder(t *testing.T) {
 	}
 }
 
-// The engine's established for a restart whose asking socket went away
-// still completes that restart, though nothing is relayed to the orphan:
-// it is no longer in flight, so the page's next socket takes it back as
-// soon as the restart pacing allows, rather than after RestartInFlight.
+// It is no longer in flight, so the next socket takes it back once pacing
+// allows, not after RestartInFlight.
 func TestRestartCompletesForAnOrphan(t *testing.T) {
 	parallel(t)
 	w := restartSetup(t, noLeaseRounds)
@@ -1119,8 +1024,6 @@ func TestRestartCompletesForAnOrphan(t *testing.T) {
 	w.restarted(sig2, cid)
 }
 
-// turnHandle is the relay handle the TURN credentials in ice are for, ""
-// with none.
 func turnHandle(ice []wire.ICEServer) string {
 	for _, s := range ice {
 		if _, h, ok := strings.Cut(s.Username, ":"); ok {
@@ -1130,10 +1033,7 @@ func turnHandle(ice []wire.ICEServer) string {
 	return ""
 }
 
-// A guest's restart is charged to the guest's shared pool, as the
-// connection itself was: its fresh relay credentials are under Bob's
-// shared handle, never his own; with the shared pool spent, an auto one
-// restarts on STUN alone and a relay-only one is refused.
+// The restart's relay credentials are under Bob's shared handle, never his own.
 func TestGuestRestartFollowsTheSharedPool(t *testing.T) {
 	parallel(t)
 	w := restartSetup(t, withAllowance, noLeaseRounds, cptest.WithPlans(plan(map[string]string{"guest_connections": "8"})))
@@ -1159,9 +1059,6 @@ func TestGuestRestartFollowsTheSharedPool(t *testing.T) {
 	w.refusedRestart(sig, relayOnly, "the shared pool spent: a guest relay-only restart")
 }
 
-// A relay-only restart needs a relay the meter vouches for: with the
-// meter silent past relay.StaleAfter it is refused, as a new relay-only
-// connection is.
 func TestRelayOnlyRestartRefusedWithTheMeterSilent(t *testing.T) {
 	parallel(t)
 	w := restartSetup(t, withAllowance, noLeaseRounds)
@@ -1173,8 +1070,6 @@ func TestRelayOnlyRestartRefusedWithTheMeterSilent(t *testing.T) {
 	w.refusedRestart(sig, cr.CID, "a relay-only restart with the meter silent")
 }
 
-// lockedLog is a log destination the hub's goroutines may write while the
-// test reads it.
 type lockedLog struct {
 	mu sync.Mutex
 	b  bytes.Buffer
@@ -1192,8 +1087,6 @@ func (l *lockedLog) String() string {
 	return l.b.String()
 }
 
-// A restart's log line holds the connection's ID, the outcome and, for a
-// refusal, one fixed code: no user, session, address or other text.
 func TestRestartLogHoldsOnlyTheCIDAndAFixedCode(t *testing.T) {
 	// Serial: it captures slog's default logger, which every hub logs to.
 	var logs lockedLog
@@ -1208,6 +1101,11 @@ func TestRestartLogHoldsOnlyTheCIDAndAFixedCode(t *testing.T) {
 	w.refusedRestart(bobs, cid, "Bob asks for Alice's connection")
 	askRestart(sig, cid)
 	w.restarted(sig, cid)
+	// The accepted line is written after the messages leave, so it can follow
+	// them. A socket's asks run one after another: the answer to a second ask
+	// means the first has finished, its line included.
+	askRestart(sig, cid)
+	w.refusedRestart(sig, cid, "a second ask while the restart is in flight")
 
 	codes := map[string]bool{"gate": true, "holder_live": true, "engine_version": true, "not_allowed": true,
 		"budget": true, "relay": true, "ended": true}
@@ -1238,14 +1136,12 @@ func TestRestartLogHoldsOnlyTheCIDAndAFixedCode(t *testing.T) {
 			}
 		}
 	}
-	if outcomes["refused"] != 1 || outcomes["accepted"] != 1 {
-		t.Fatalf("restart lines by outcome %v, want one refused and one accepted", outcomes)
+	if outcomes["refused"] != 2 || outcomes["accepted"] != 1 {
+		t.Fatalf("restart lines by outcome %v, want two refused and one accepted", outcomes)
 	}
 }
 
-// A guest's orphan holds no place under the guest limits, as before
-// orphans were kept; taking one back holds a place again, so it is
-// refused when the guest's other connections fill the limit.
+// A guest's orphan holds no place under the guest limits; taking it back does.
 func TestRestartKeepsTheGuestLimits(t *testing.T) {
 	parallel(t)
 	w := restartSetup(t, noLeaseRounds, cptest.WithPlans(plan(map[string]string{"guest_connections": "8"})))
@@ -1261,10 +1157,8 @@ func TestRestartKeepsTheGuestLimits(t *testing.T) {
 	w.refusedRestart(sig2, first.CID, "a guest's orphan taken back past the per-person limit")
 }
 
-// a socket that answered a restart's probe is not probed
-// again for RestartProbeCooldown: a twin asking again is refused at once,
-// with no ping, so repeated asks can neither keep the holder's extension
-// suspended nor fish for a late pong.
+// So repeated asks can neither keep the holder's extension suspended nor fish
+// for a late pong.
 func TestRestartProbeCooldown(t *testing.T) {
 	parallel(t)
 	w := restartSetup(t, noLeaseRounds)
@@ -1283,9 +1177,8 @@ func TestRestartProbeCooldown(t *testing.T) {
 	}
 }
 
-// A restart's probe runs off the asking socket's read loop: two sockets of
-// one session, each asking for the connection the other holds, each still
-// answer the other's ping. Both are refused, and neither is closed.
+// The probe runs off the asking socket's read loop: two sockets each asking for
+// the other's connection still answer each other's ping.
 func TestRestartProbeKeepsTheAskerReading(t *testing.T) {
 	parallel(t)
 	w := restartSetup(t, noLeaseRounds)
@@ -1308,9 +1201,6 @@ func TestRestartProbeKeepsTheAskerReading(t *testing.T) {
 	}
 }
 
-// After one probe a restart never registers another: a restart that shared
-// a probe and finds the connection taken by another socket meanwhile is
-// refused without a probe of that socket (none left behind, none run).
 func TestRestartProbesOnce(t *testing.T) {
 	parallel(t)
 	w := restartSetup(t, noLeaseRounds)
@@ -1351,7 +1241,6 @@ func TestRestartProbesOnce(t *testing.T) {
 	}
 }
 
-// A connection's restart budget is dropped when the connection ends.
 func TestRestartBudgetEndsWithTheConnection(t *testing.T) {
 	parallel(t)
 	w := restartSetup(t, noLeaseRounds)
@@ -1370,10 +1259,6 @@ func TestRestartBudgetEndsWithTheConnection(t *testing.T) {
 	}
 }
 
-// A restart refused on the connection's own live socket after the gate
-// took it (here: an engine at version 4, today's whole population) leaves
-// the fallback able to end it: its replaces revokes the old connection at
-// once instead of leaving it to the engine's ICE failure.
 func TestRestartRefusedOnItsOwnSocketCanBeReplaced(t *testing.T) {
 	parallel(t)
 	w := appSetup(t, wire.VersionAppSharing, false, noLeaseRounds)
@@ -1391,8 +1276,6 @@ func TestRestartRefusedOnItsOwnSocketCanBeReplaced(t *testing.T) {
 	}
 }
 
-// only a pong that echoes the probe's own ping counts: a
-// holder whose pongs carry anything else is silent, and is taken over.
 func TestRestartProbeNeedsItsOwnPong(t *testing.T) {
 	parallel(t)
 	w := restartSetup(t, noLeaseRounds)
@@ -1406,9 +1289,6 @@ func TestRestartProbeNeedsItsOwnPong(t *testing.T) {
 	}
 }
 
-// a silent holder's other established connections, which no
-// restart asked for, become orphans with it: never extended, and found by
-// every revocation.
 func TestSilentHolderOrphansItsOtherConnections(t *testing.T) {
 	parallel(t)
 	w := restartSetup(t, noLeaseRounds)
@@ -1431,8 +1311,6 @@ func TestSilentHolderOrphansItsOtherConnections(t *testing.T) {
 	}
 }
 
-// a revocation during the probe's wait refuses the restart:
-// the machine is removed while the control plane waits on the holder.
 func TestRestartRevokedDuringTheProbe(t *testing.T) {
 	parallel(t)
 	w := restartSetup(t, noLeaseRounds)

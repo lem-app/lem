@@ -13,21 +13,9 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * https://a<core>.<suffix>/__bb/clear: sign-out cleanup of one app origin.
- * The dashboard frames this page hidden, after every tab has
- * torn its frames down, and posts `clear`. The page acts only when it is a
- * direct child of the top window, the message comes from that window, from
- * an admitted parent origin, with no ports and in the schema. Opened
- * top-level, or framed by anything else (frame-ancestors lists only the
- * admitted parents), it does nothing. The label worker reserves /__bb/*, so
- * the app cannot answer here.
- *
- * Parents: the dashboard, and, where own tabs are on,
- * this app's own tab shell (https://t<own core>…, computed from this host),
- * which clears its tab's storage after a sign-out. The answer goes only to
- * the origin the clear came from.
- */
+// Acts only as a direct child of top, on a message from top at an admitted parent origin,
+// with no ports and in the schema; anything else does nothing. The answer goes only to
+// the origin the clear came from.
 
 import { acceptFrameEvent, WireError } from './lem-wire.js';
 import { CP_ORIGIN, ORIGIN_PORT, ORIGIN_SUFFIX, OWN_TAB } from './lem-config.js';
@@ -36,11 +24,9 @@ import { frameParents } from './lem-label.js';
 const PARENTS = frameParents(location, { cpOrigin: CP_ORIGIN, suffix: ORIGIN_SUFFIX, port: ORIGIN_PORT, ownTab: OWN_TAB });
 
 const settle = (p, ms) => Promise.race([p.catch(() => {}), new Promise((r) => setTimeout(r, ms))]);
-// Like settle, but says whether p finished in time.
 const within = (p, ms) => Promise.race([p.then(() => true, () => true), new Promise((r) => setTimeout(() => r(false), ms))]);
 
 async function wipe() {
-    // 1. The worker drops its in-memory jar and stops answering.
     try {
         const reg = await settle(navigator.serviceWorker.getRegistration('/'), 1000);
         const w = reg?.active;
@@ -52,12 +38,10 @@ async function wipe() {
             }), 1000);
         }
     } catch (e) { /* no worker: nothing to wipe */ }
-    // 2. Every registration goes.
     try {
         const regs = await settle(navigator.serviceWorker.getRegistrations(), 1000) ?? [];
         await Promise.all(regs.map((r) => settle(r.unregister(), 1000)));
     } catch (e) { /* none */ }
-    // 3. Cache and IndexedDB (indexedDB.databases()).
     // Bounded as a whole: an app can create caches without end.
     let complete = await within((async () => {
         const names = await caches.keys();
@@ -65,8 +49,8 @@ async function wipe() {
     })(), 2000);
     try {
         const dbs = typeof indexedDB.databases === 'function' ? await indexedDB.databases() : [];
-        // A blocked deletion (a connection still open elsewhere) waits
-        // for it; within the bound it counts as not done.
+        // A deletion blocked by a connection open elsewhere waits; within the bound it counts as
+        // not done.
         const done = await Promise.all(dbs.map((db) => within(new Promise((resolve, reject) => {
             const req = indexedDB.deleteDatabase(db.name);
             req.onsuccess = () => resolve();
@@ -74,17 +58,15 @@ async function wipe() {
         }), 2000)));
         if (done.includes(false)) complete = false;
     } catch (e) { complete = false; }
-    // 4. Web storage, and the native cookies script can see.
-    try { localStorage.clear(); } catch (e) { /* blocked */ }
-    try { sessionStorage.clear(); } catch (e) { /* blocked */ }
+    try { localStorage.clear(); } catch (e) {  }
+    try { sessionStorage.clear(); } catch (e) {  }
     try {
         for (const part of document.cookie.split(';')) {
             const name = part.split('=')[0].trim();
             if (name) document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/`;
         }
-    } catch (e) { /* blocked */ }
-    // 5. Cleared means read back empty: otherwise D keeps the
-    // origin pending and tries again on a later load.
+    } catch (e) {  }
+    // Cleared means read back empty; otherwise the dashboard keeps the origin pending and retries.
     if (!complete) return false;
     const left = await settle((async () => {
         const names = await caches.keys();

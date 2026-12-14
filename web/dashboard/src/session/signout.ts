@@ -13,32 +13,11 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * Sign-out, with two durable markers that are never
- * confused:
- *
- *   logout pending  written first, bound to the session it was written for
- *                   (`session_id` from /v1/me, never the cookie). Removed on
- *                   204 or 401; on a final 4xx (anything but 408 and 429);
- *                   after MAX_LOGOUT_ATTEMPTS attempts; when this browser has
- *                   no session any more; and when the session is a
- *                   different one (a sign-in since, by any route): a retry
- *                   never ends a newer session. Otherwise the logout is sent
- *                   again on the next load, pageshow, resume or
- *                   visibilitychange, and before a new sign-in.
- *   clear pending   the app origins still to clear. Cleared in the
- *                   background once the dashboard is interactive, at most
- *                   CLEAR_PARALLEL at a time, an origin that failed backing
- *                   off across loads; retried on a signed-out page for as
- *                   long as it stays open, the user told what is left
- *                   (keepClearing); never by logging anyone out.
- *
- * In order: the logout marker; the recorded origins become pending clears,
- * and the kept workspaces (runtime/persist.ts) are removed; POST /auth/logout with keepalive (the session is revoked even if the tab
- * closes 100 ms later, O-15b); only then the broadcast, so every tab removes
- * its frames and releases the lem-frames lock; this tab waits up to 3 s for
- * the exclusive lock; each pending origin is cleared through /__bb/clear.
- */
+// The logout marker is bound to the session it was written for (session_id from /v1/me, never the
+// cookie), so a retry never ends a newer session.
+// Order: the marker, origins to pending, POST /auth/logout with keepalive, and only then the
+// broadcast,
+// so every tab drops its frames and releases lem-frames before origins are cleared.
 
 import { acceptFrameEvent, WireError } from '@lem/runtime/lem-wire.js';
 import { forgetWorkspaces } from '@/runtime/persist';
@@ -49,9 +28,7 @@ export const FRAMES_LOCK = 'lem-frames';
 export const LOGOUT_KEY = 'lem.logout-pending.v1';
 export const CLEAR_KEY = 'lem.clear-pending.v1';
 export const BACKOFF_KEY = 'lem.clear-backoff.v1';
-/** A logout that never gets a 204, a 401 or a final 4xx is given up after this many attempts. */
 export const MAX_LOGOUT_ATTEMPTS = 5;
-/** Clear frames at once. */
 export const CLEAR_PARALLEL = 2;
 const BACKOFF_FIRST_MS = 30_000;
 const BACKOFF_MAX_MS = 60 * 60_000;
@@ -60,33 +37,25 @@ const RETRY_MAX_MS = 30_000;
 const LOCK_WAIT_MS = 3000;
 const CLEAR_WAIT_MS = 5000;
 
-/** What /v1/me says about this browser's session right now. */
 export type SessionProbe = { kind: 'session'; id: string | null } | { kind: 'none' } | { kind: 'unknown' };
 
 export interface SignOutDeps {
   storage: Storage;
-  /** POST /auth/logout bound to a session (when known); resolves to the
-   * status, or null when nothing answered. */
   logout: (session: string | null) => Promise<number | null>;
-  /** GET /v1/me, reduced to the session it names. */
   session: () => Promise<SessionProbe>;
   broadcast: () => void;
   teardownLocal: () => void;
-  /** Waits (bounded) for every tab to drop its frames (lem-frames). */
   waitForTabs: () => Promise<void>;
-  /** Runs a batch of clears only if no tab holds frames, holding lem-frames
-   * exclusively meanwhile (default whenNoFrames). */
   whenNoFrames?: (run: () => Promise<void>) => Promise<boolean>;
   clearOrigin: (entry: OriginEntry) => Promise<boolean>;
   now?: () => number;
 }
 
-/** How a pending logout ended, if it did. */
 export type LogoutOutcome =
-  | { kind: 'none' } // nothing was pending
-  | { kind: 'done' } // 204, 401, or no session left in this browser
-  | { kind: 'pending'; status: number | null } // will be retried
-  | { kind: 'other-session' } // a newer sign-in: dropped, nothing sent
+  | { kind: 'none' }
+  | { kind: 'done' }
+  | { kind: 'pending'; status: number | null }
+  | { kind: 'other-session' }
   | { kind: 'gave-up'; status: number | null; attempts: number };
 
 interface LogoutMarker {
@@ -130,7 +99,6 @@ export function hasPendingLogout(storage: Storage): boolean {
   }
 }
 
-/** The same user opened this origin again: its data is theirs, not pending. */
 export function unpend(storage: Storage, entry: OriginEntry): void {
   writeOrigins(
     storage,
@@ -142,7 +110,6 @@ export function unpend(storage: Storage, entry: OriginEntry): void {
 
 const finalStatus = (s: number) => s === 204 || s === 401 || (s >= 400 && s < 500 && s !== 408 && s !== 429);
 
-/** One logout attempt for the marker's session (the caller has checked it is current). */
 async function attempt(
   deps: Pick<SignOutDeps, 'storage' | 'logout'>,
   m: LogoutMarker,
@@ -157,8 +124,8 @@ async function attempt(
     deps.storage.removeItem(LOGOUT_KEY);
     return { kind: 'done' };
   }
-  // 409: the cookie the request carried names another session (a sign-in
-  // since): the CP ended nothing, and the logout is not for it.
+  // 409: the cookie names another session (a sign-in since): the CP ended nothing, and the logout
+  // is not for it.
   if (status === 409 && m.session !== null) {
     deps.storage.removeItem(LOGOUT_KEY);
     return { kind: 'other-session' };
@@ -172,7 +139,6 @@ async function attempt(
   return { kind: 'pending', status };
 }
 
-/** Retries a pending logout, but only for the session it was written for. */
 export async function sendPendingLogout(
   deps: Pick<SignOutDeps, 'storage' | 'logout' | 'session'>,
 ): Promise<LogoutOutcome> {
@@ -185,7 +151,6 @@ export async function sendPendingLogout(
     probe = { kind: 'unknown' };
   }
   if (probe.kind === 'none') {
-    // No session in this browser: there is nothing left to end from here.
     deps.storage.removeItem(LOGOUT_KEY);
     return { kind: 'done' };
   }
@@ -193,12 +158,10 @@ export async function sendPendingLogout(
     deps.storage.removeItem(LOGOUT_KEY);
     return { kind: 'other-session' };
   }
-  // The same session, or one the CP does not name (a CP without
-  // session_id): the logout is what the user asked for.
+  // A CP without session_id: the logout is what the user asked for.
   return attempt(deps, m);
 }
 
-/** The whole sign-out of the current session. Resolves to how the logout ended. */
 export async function signOut(deps: SignOutDeps, sessionId: string | null): Promise<LogoutOutcome> {
   const marker: LogoutMarker = { at: now(deps), session: sessionId, attempts: 0 };
   writeMarker(deps.storage, marker);
@@ -207,8 +170,7 @@ export async function signOut(deps: SignOutDeps, sessionId: string | null): Prom
   writeOrigins(deps.storage, pending, CLEAR_KEY);
   writeOrigins(deps.storage, []);
   deps.storage.removeItem(FRAMED_KEY);
-  // The kept workspace goes with the rest: at once, and again at the end,
-  // after any write another tab made before it heard the broadcast.
+  // Again at the end too: another tab may write before it hears the broadcast.
   forgetWorkspaces(deps.storage);
   const sent = attempt(deps, marker);
   deps.broadcast();
@@ -218,8 +180,6 @@ export async function signOut(deps: SignOutDeps, sessionId: string | null): Prom
   forgetWorkspaces(deps.storage);
   return sent;
 }
-
-// ---- clearing, with backoff across loads ----
 
 type Backoff = Record<string, { n: number; next: number }>;
 const backoffKey = (e: OriginEntry) => `${e.user_id} ${e.core}`;
@@ -247,14 +207,8 @@ function setBackoff(storage: Storage, e: OriginEntry, v: { n: number; next: numb
   else storage.setItem(BACKOFF_KEY, JSON.stringify(b));
 }
 
-/** Clears what is pending (that `only` selects), CLEAR_PARALLEL at a time;
- * skips origins still backing off unless forced. Entries that did not clear
- * stay pending, with a longer wait before the next try on a later load (30 s
- * doubling, at most an hour), unless `backoff` is false. With `gate`, each
- * batch of CLEAR_PARALLEL runs only if the gate lets it (whenNoFrames: no tab
- * holds frames, and lem-frames is held exclusively for that batch alone, so
- * an app open waits for one batch at most); a skipped batch stays pending,
- * untouched. */
+// With `gate`, lem-frames is held exclusively for one batch alone, so an app open waits for one
+// batch at most.
 export async function clearPending(
   deps: Pick<SignOutDeps, 'storage' | 'clearOrigin' | 'now'>,
   {
@@ -275,8 +229,7 @@ export async function clearPending(
     (e) => (only === undefined || only(e)) && (force || (backoff[backoffKey(e)]?.next ?? 0) <= t),
   );
   const one = async (e: OriginEntry) => {
-    // Still pending right now? Its user may have opened it again since
-    // this pass began: it is theirs then.
+    // Its user may have opened it again since this pass began: it is theirs then.
     if (!pendingClears(deps.storage).some((p) => same(p, e))) return;
     let ok = false;
     try {
@@ -304,10 +257,9 @@ export async function clearPending(
   }
 }
 
-/** The background clear a load runs. Another user's entries are cleared
- * whatever the frames: every signed-in tab of this profile is this user's
- * (one cookie), so no tab can be framing them. This user's, and every entry
- * on a signed-out load, only while no tab holds frames. */
+// Another user's entries are cleared whatever the frames: every signed-in tab of this profile is
+// this user's (one cookie),
+// so none can be framing them.
 export async function clearOnLoad(
   deps: Pick<SignOutDeps, 'storage' | 'clearOrigin' | 'now'>,
   userId: string | null,
@@ -317,8 +269,6 @@ export async function clearOnLoad(
   await clearPending(deps, { only: userId === null ? undefined : (e) => e.user_id === userId, gate });
 }
 
-/** Runs `pass` only if no tab holds frames: the lem-frames lock, taken
- * exclusively without waiting. Resolves to whether it ran. */
 export async function whenNoFrames(pass: () => Promise<void>): Promise<boolean> {
   if (!('locks' in navigator)) {
     await pass();
@@ -333,23 +283,12 @@ export async function whenNoFrames(pass: () => Promise<void>): Promise<boolean> 
 
 export interface ClearingLoop {
   stop: () => void;
-  /** Something became pending (another tab's sign-out): start again if idle. */
   kick: () => void;
 }
 
-/**
- * While a signed-out page is open and origins are still pending, it keeps
- * clearing them: after 1 s, then doubling up to 30 s, forced, and without
- * lengthening the across-loads backoff. Each batch is skipped while any tab
- * holds frames (a sign-in elsewhere may be using an origin again). A clear can
- * fail for as long as something outside the clear page holds the origin's data
- * open, which its deleteDatabase cannot release: in Playwright's Firefox
- * build, an app frame removed while its
- * `indexedDB.open` was in flight left a connection that blocked deletion
- * until that tab was closed (a reload did not free it) or, at some point,
- * collected. `onPending` gets the number still pending after
- * each pass.
- */
+// Each batch is skipped while any tab holds frames. A clear can keep failing while something
+// outside the clear page holds the origin's data open:
+// in Firefox, an app frame removed mid indexedDB.open blocked deleteDatabase until its tab closed.
 export function keepClearing(
   deps: Pick<SignOutDeps, 'storage' | 'clearOrigin' | 'now'> & { whenNoFrames?: typeof whenNoFrames },
   onPending: (n: number) => void,
@@ -363,7 +302,7 @@ export function keepClearing(
     try {
       return pendingClears(deps.storage).length;
     } catch {
-      return 1; // storage unreadable: keep trying, never claim it is done
+      return 1; // storage unreadable: never claim it is done
     }
   };
   const tick = async () => {
@@ -401,7 +340,6 @@ export function keepClearing(
   };
 }
 
-/** Clears recorded origins that `which` selects (another user's), CLEAR_PARALLEL at a time. */
 export async function clearRecorded(
   deps: Pick<SignOutDeps, 'storage' | 'clearOrigin'>,
   which: (e: OriginEntry) => boolean,
@@ -429,13 +367,10 @@ export async function clearRecorded(
 }
 
 export interface Resumed {
-  /** A logout was pending and this browser is (or was meant to be) signed out. */
   signedOut: boolean;
   outcome: LogoutOutcome;
 }
 
-/** On load, pageshow, resume, visibilitychange. Clears are not run here:
- * the caller runs clearPending in the background once D is interactive. */
 export async function resumeSignOut(deps: SignOutDeps): Promise<Resumed> {
   const outcome = await sendPendingLogout(deps);
   const signedOut = outcome.kind === 'done' || outcome.kind === 'pending' || outcome.kind === 'gave-up';
@@ -447,11 +382,8 @@ export async function resumeSignOut(deps: SignOutDeps): Promise<Resumed> {
   return { signedOut, outcome };
 }
 
-// ---- the browser's pieces ----
-
-/** The logout request: with keepalive, under the Origin check, bound to the
- * session it is for, so the CP ends nothing if the cookie it leaves with
- * names a newer one. */
+// Bound to its session, so the CP ends nothing if the cookie names a newer one; keepalive outlives
+// the tab.
 export async function sendLogout(session: string | null): Promise<number | null> {
   try {
     const r = await fetch(
@@ -469,8 +401,7 @@ export async function sendLogout(session: string | null): Promise<number | null>
   }
 }
 
-/** Frames /__bb/clear hidden and waits for `cleared` (true) or `clear_failed`
- * (false) from exactly that window and origin; false after 5 s. */
+// Only `cleared` or `clear_failed` from exactly that window and origin count.
 export function clearOriginInFrame(entry: OriginEntry, suffix: string, port: string): Promise<boolean> {
   const origin = appOrigin(entry.core, suffix, port);
   return new Promise((resolve) => {
@@ -505,7 +436,6 @@ export function clearOriginInFrame(entry: OriginEntry, suffix: string, port: str
   });
 }
 
-/** Waits up to 3 s for every tab to release its shared lem-frames lock. */
 export async function waitForFrameLocks(): Promise<void> {
   if (!('locks' in navigator)) return;
   await navigator.locks

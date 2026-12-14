@@ -13,8 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/** Terminals (/terminals): every terminal on every active machine. */
-
 import { PlusIcon } from '@phosphor-icons/react';
 import { PageHeader } from '@/components/brand';
 import { useDialogs } from '@/components/dialogs/controller';

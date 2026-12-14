@@ -17,21 +17,9 @@
 
 package probe
 
-// Sharing apps between Lem users through the real stack: the
-// control plane's app shares and guest connections, the engine's grants,
-// pools, caps, header filter, method refusals and program pin, the real
-// test app behind it, real WebRTC. alice owns the machines; bob is the
-// guest; dave a second guest, of the same app under a share of his own;
-// erin a stranger to every app share (she makes no invitation call here:
-// TestSharing counts her refused invitations).
-//
-// One world, one test, its steps in order, as TestSharing. The expiry
-// share is made before the slow steps and checked last, with the control
-// plane stopped, so its five minutes run under them. On a deployment whose
-// frames are same-site with the dashboard (the samesite lane) app sharing
-// is off: the test checks only that (appSharingOff).
-//
-// Each security assertion was seen to fail with its control removed.
+// One world, one test, its steps in order. The expiry share is made before the
+// slow steps and checked last, with the control plane stopped, so its five
+// minutes run under them. Where frames are same-site with the dashboard, app sharing is off.
 
 import (
 	"bytes"
@@ -55,36 +43,27 @@ import (
 )
 
 const (
-	// pinPort is the port of the app whose program the pin step changes:
-	// test apps the owner starts in her own terminal on machine a.
 	pinPort = 18090
-	// guestPersonStreams and guestAppStreams are the engine's guest caps
-	// (internal/engine/session/limits.go): 64 streams per
-	// guest and app, 96 for all guests of an app, of its 128.
+	// The engine's guest caps (internal/engine/session/limits.go).
 	guestPersonStreams = 64
 	guestAppStreams    = 96
 	appStreams         = 128
 )
 
-// appWorld is the test's state, built step by step.
 type appWorld struct {
 	owner, bob, dave, erin *Browser
 	ownerAuth              time.Time
-	// ownerSig is the owner's socket for the whole test. A guest's
-	// connections each step makes on a socket of its own, closed when it
-	// is done with them: the control plane counts a guest connection
-	// under the guest limits until its socket closes or its lease lapses.
+	// A guest's connections use a socket of their own, closed when done: the
+	// control plane counts a guest connection until its socket closes or its lease lapses.
 	ownerSig           *Signal
-	bobUse             *Signal // bob's socket from use to limits
+	bobUse             *Signal
 	a, b, ghostMachine string
-	// X is the test app on machine a's 8080, shared with bob (by email)
-	// and dave (by link); Y the same machine's 8081, never shared; X2
-	// another app on 8080 shared with bob for five minutes; T the owner's
-	// terminal on machine a, shared with bob Can view.
+	// x: machine a's 8080, shared with bob (email) and dave (link); y: 8081, never
+	// shared; x2: 8080 shared with bob for five minutes; t: the owner's terminal, shared with bob Can view.
 	x, y, x2, t            string
-	ownerOrigin, bobOrigin string // X's label for alice and for bob
+	ownerOrigin, bobOrigin string
 	sx, dx, ts             wire.ShareView
-	bc, oc                 *Conn // bob's guest connection to X, the owner's own
+	bc, oc                 *Conn
 
 	ran, done map[string]bool
 
@@ -95,15 +74,12 @@ type appWorld struct {
 	}
 }
 
-// ended is one of the expiring guest's streams (or its connection) seen
-// to end.
 type ended struct {
 	what string
 	at   time.Time
 }
 
-// answeredUpload starts an ended's what when an upload got a response:
-// not cut.
+// An upload that got a response was answered, not cut.
 const answeredUpload = "upload answered"
 
 func (w *appWorld) run(t *testing.T, name string, f func(t *testing.T)) {
@@ -116,8 +92,6 @@ func (w *appWorld) run(t *testing.T, name string, f func(t *testing.T)) {
 	})
 }
 
-// needs is shareWorld.needs: skip a step whose prerequisite -test.run left
-// out, fail one whose prerequisite stopped.
 func (w *appWorld) needs(t *testing.T, steps ...string) {
 	t.Helper()
 	for _, s := range steps {
@@ -139,10 +113,8 @@ func TestSharingApps(t *testing.T) {
 	if !me.Sharing {
 		t.Skip("sharing is off on this control plane")
 	}
-	// The mode is the lane's layout, never /v1/me's own
-	// word: app sharing is off only where the frames are same-site with the
-	// dashboard (the harness's names are under unlisted TLDs, so a site is
-	// a name's last two labels).
+	// The mode is the lane's layout, never /v1/me's word. A site is a name's last
+	// two labels: the harness's names are under unlisted TLDs.
 	site := func(h string) string {
 		l := strings.Split(h, ".")
 		return strings.Join(l[max(0, len(l)-2):], ".")
@@ -163,9 +135,8 @@ func TestSharingApps(t *testing.T) {
 	w.run(t, "methods", w.methods)
 	w.run(t, "reach", w.reach)
 	w.run(t, "limits", w.limits)
-	// The expiry's five minutes run under the slower steps; old-engine,
-	// with its two engine restarts, after it, so that it never eats the
-	// expiry's slack.
+	// Before the slow steps, so the expiry's five minutes run under them;
+	// old-engine, with two engine restarts, after them so it never eats the slack.
 	w.run(t, "expiry-start", w.expiryStart)
 	w.run(t, "relay", w.relay)
 	w.run(t, "pin", w.pin)
@@ -175,11 +146,8 @@ func TestSharingApps(t *testing.T) {
 	w.run(t, "old-engine", w.oldEngine)
 }
 
-// appSharingOff (the site gate): where the frames are same-site with
-// the dashboard, an app's share is what a share of an app that does not
-// exist gets, while terminal sharing works. (No app share can be made
-// there, so the confirm and guest-connection routes have nothing of one to
-// refuse: internal/cp/live's unit tests plant one.)
+// No app share can be made here, so the confirm and guest-connection routes
+// have nothing to refuse: internal/cp/live's unit tests plant one.
 func appSharingOff(t *testing.T) {
 	owner := aliceFor(t)
 	sig := owner.Signal()
@@ -220,8 +188,7 @@ func newAppWorld(t *testing.T) *appWorld {
 	w.x2 = publishPort(t, w.ownerSig, w.a, appPort)
 	w.t = createTerminal(t, w.ownerSig, w.a, "apps-owner")
 	t.Cleanup(func() {
-		// On a socket of its own: the control plane's restart (expiry-end)
-		// ended the world's.
+		// A socket of its own: the control plane's restart (expiry-end) ended the world's.
 		sig, _, err := w.owner.DialSignal(nil)
 		if err != nil {
 			t.Errorf("cleanup: signaling: %v", err)
@@ -236,14 +203,12 @@ func newAppWorld(t *testing.T) *appWorld {
 	return w
 }
 
-// stepUp re-authenticates the owner.
 func (w *appWorld) stepUp(t *testing.T) {
 	t.Helper()
 	as(t, w.owner).StepUp()
 	w.ownerAuth = time.Now()
 }
 
-// invite is the owner's invitation to an app, "Can use", which must be made.
 func (w *appWorld) invite(t *testing.T, machine, app, email string, lifetime int64) (wire.ShareView, string) {
 	t.Helper()
 	st, code, c := as(t, w.owner).Invite(wire.ShareCreateRequest{MachineID: machine, Resource: app, Role: RoleAppUser, Email: email, Lifetime: lifetime})
@@ -253,7 +218,6 @@ func (w *appWorld) invite(t *testing.T, machine, app, email string, lifetime int
 	return c.Share, c.Token
 }
 
-// shown is share id as the owner's sharing list shows it.
 func (w *appWorld) shown(t *testing.T, id string) wire.ShareView {
 	t.Helper()
 	s, ok := Find(as(t, w.owner).Shares(), id)
@@ -263,7 +227,6 @@ func (w *appWorld) shown(t *testing.T, id string) wire.ShareView {
 	return s
 }
 
-// confirm steps the owner up and gives access to an accepted share.
 func (w *appWorld) confirm(t *testing.T, id string) wire.ShareView {
 	t.Helper()
 	w.stepUp(t)
@@ -274,7 +237,6 @@ func (w *appWorld) confirm(t *testing.T, id string) wire.ShareView {
 	return s
 }
 
-// shareWith is a link invitation to app, accepted by who and confirmed.
 func (w *appWorld) shareWith(t *testing.T, who *Browser, machine, app string, lifetime int64) wire.ShareView {
 	t.Helper()
 	s, tok := w.invite(t, machine, app, "", lifetime)
@@ -282,7 +244,6 @@ func (w *appWorld) shareWith(t *testing.T, who *Browser, machine, app string, li
 	return w.confirm(t, s.ID)
 }
 
-// guestOf is who's guest connection under s, which must be made.
 func guestOf(t *testing.T, sig *Signal, s wire.ShareView, o ConnOpts) *Conn {
 	t.Helper()
 	o.ShareID = s.ID
@@ -293,8 +254,6 @@ func guestOf(t *testing.T, sig *Signal, s wire.ShareView, o ConnOpts) *Conn {
 	return c
 }
 
-// labelOrigin is the resource origin a browser computes for user's frame
-// of an app: the guest's label, never the owner's.
 func labelOrigin(t *testing.T, user, machine, app string) string {
 	t.Helper()
 	host, err := protocol.OriginHost(top.CP, user, machine, app, top.Suffix)
@@ -304,7 +263,6 @@ func labelOrigin(t *testing.T, user, machine, app string) string {
 	return "https://" + host
 }
 
-// seenRecord is the test app's /_seen.
 type seenRecord struct {
 	Method, Path, Query, Origin, Cookie, Host string
 }
@@ -322,7 +280,6 @@ func seenOn(t *testing.T, c *Conn, app string) []seenRecord {
 	return out
 }
 
-// appHeaders is what the test app's /headers says it received.
 type appHeaders struct {
 	Headers map[string][]string `json:"headers"`
 	Remote  string              `json:"remote"`
@@ -343,7 +300,6 @@ func headersOn(t *testing.T, c *Conn, app string, hdr map[string]string) appHead
 	return h
 }
 
-// openSSE opens the test app's event stream and waits for its response.
 func openSSE(c *Conn, app string) (*Response, error) {
 	r, err := c.HTTP(app, "GET", "/sse", map[string]string{"accept": "text/event-stream"}, nil, 0)
 	if err != nil {
@@ -355,7 +311,6 @@ func openSSE(c *Conn, app string) (*Response, error) {
 	return r, nil
 }
 
-// getStatus is a GET of path: its status and body, or the stream's error.
 func getStatus(c *Conn, app, path string) (int, string, error) {
 	r, body, err := c.Get(app, path, nil)
 	if err != nil {
@@ -364,8 +319,7 @@ func getStatus(c *Conn, app, path string) (int, string, error) {
 	return r.Status, string(body), nil
 }
 
-// wsEnded is closed when ws ends: closed by its peer, reset, or its
-// connection gone (a quiet wait is not an end).
+// A quiet wait is not an end.
 func wsEnded(ws *WebSocket) <-chan struct{} {
 	done := make(chan struct{})
 	go func() {
@@ -379,7 +333,6 @@ func wsEnded(ws *WebSocket) <-chan struct{} {
 	return done
 }
 
-// presenceHas reports whether p lists user on resource in mode.
 func presenceHas(p wire.PresenceResponse, user, resource, mode string) bool {
 	for _, x := range p.AttachedBy {
 		if x.UserID == user && x.Resource == resource && x.Mode == mode {
@@ -389,12 +342,6 @@ func presenceHas(p wire.PresenceResponse, user, resource, mode string) bool {
 	return false
 }
 
-// ---- the steps ------------------------------------------------------------------
-
-// email: an app shared "Can use" by email gives
-// access when bob accepts, if the app runs: the share is active at once,
-// for the default seven days, the engine holds one grant, and both sides
-// see the app's port.
 func (w *appWorld) email(t *testing.T) {
 	grant := regexp.MustCompile(`resources: share\.grant op_[0-9A-Z]+ ` + w.x + `: succeeded`)
 	grants := func() int { return len(grant.FindAllString(top.Log("a-engine.log"), -1)) }
@@ -431,9 +378,6 @@ func (w *appWorld) email(t *testing.T) {
 	w.sx = act
 }
 
-// others: the shares the later steps compare with: the owner's terminal T
-// shared Can view with bob, and X shared with dave by link (accepted, then
-// given by the owner).
 func (w *appWorld) others(t *testing.T) {
 	s, tok := (&shareWorld{owner: w.owner}).invite(t, w.a, w.t, RoleViewer, "", 0)
 	accept(t, w.bob, wire.InvitationRequest{Token: tok})
@@ -441,14 +385,10 @@ func (w *appWorld) others(t *testing.T) {
 	w.dx = w.shareWith(t, w.dave, w.a, w.x, 0)
 }
 
-// use (at the protocol level): bob reaches X's real content
-// through the engine, under his own label, which is not the owner's; the
-// owner sees him using it within 2 s.
 func (w *appWorld) use(t *testing.T) {
 	w.needs(t, "email")
 	w.bobOrigin = labelOrigin(t, w.bob.UserID, w.a, w.x)
-	// Both computed here from different user IDs: a precondition for the
-	// POST pair below (which is the engine's check), not a check itself.
+	// A precondition for the POST pair below (the engine's check), not a check itself.
 	if w.bobOrigin == w.ownerOrigin {
 		t.Fatalf("precondition: bob's label for X is the owner's: %s", w.bobOrigin)
 	}
@@ -463,7 +403,6 @@ func (w *appWorld) use(t *testing.T) {
 		t.Fatalf("bob's GET / of X: %v %+v %q", err, r, body)
 	}
 	w.bc = c
-	// Presence: the owner sees bob using X; bob sees X only.
 	var p wire.PresenceResponse
 	for {
 		_, p = as(t, w.owner).Presence(w.a, "")
@@ -486,9 +425,6 @@ func (w *appWorld) use(t *testing.T) {
 			}
 		}
 	}
-	// His label is the one the engine takes for his frame's: his own POST
-	// reaches the app, rewritten to the upstream's origin; one carrying the
-	// owner's label for the same app is a foreign origin for him.
 	m := mark()
 	for _, x := range []struct {
 		what, tag, origin string
@@ -529,8 +465,6 @@ func (w *appWorld) use(t *testing.T) {
 	_ = ws.Close()
 }
 
-// pools: a guest's request never rides an upstream connection the
-// owner's requests opened: the app sees them from different TCP peers.
 func (w *appWorld) pools(t *testing.T) {
 	w.needs(t, "use")
 	var err error
@@ -555,10 +489,6 @@ func (w *appWorld) pools(t *testing.T) {
 	}
 }
 
-// headers: no Lem-*, X-Lem-*, forwarding or
-// identity header a guest sends reaches the app, in any letter case or
-// with underscores; the engine adds none; and the app gets exactly the
-// headers it gets from the owner for the same request.
 func (w *appWorld) headers(t *testing.T) {
 	w.needs(t, "pools")
 	keep := "kept-" + mark()
@@ -595,13 +525,8 @@ func (w *appWorld) headers(t *testing.T) {
 	}
 }
 
-// methods: CONNECT, TRACE and TRACK, in any letter case, and an
-// override header naming one, never reach the app, the guest's or the
-// owner's; an override naming another method passes. Each is refused where
-// it is checked first: the method in the host's SYN check (the
-// invalid_argument reset, internal/engine/host/streams.go), an override in
-// the upstream (its invalid_argument, a fixed 502 for the browser,
-// internal/engine/resources/internal/loopback/upstream.go).
+// Each is refused where it is checked first: the method in the host's SYN
+// check (internal/engine/host/streams.go), an override in the upstream (a fixed 502).
 func (w *appWorld) methods(t *testing.T) {
 	w.needs(t, "pools")
 	m := mark()
@@ -665,11 +590,6 @@ func (w *appWorld) methods(t *testing.T) {
 	}
 }
 
-// reach: under his app share bob reaches X and nothing
-// else: not the owner's other app or port, not her terminal, on the
-// machine or through the control plane; a terminal share never opens an
-// app, nor an app share a terminal; dave (a guest of X under his own
-// share) and erin (a stranger) get the uniform refusal for bob's share.
 func (w *appWorld) reach(t *testing.T) {
 	w.needs(t, "use", "others")
 	for _, x := range []struct {
@@ -697,7 +617,6 @@ func (w *appWorld) reach(t *testing.T) {
 			t.Errorf("%s under bob's guest connection: %v, want the uniform not_found", x.what, err)
 		}
 	}
-	// Under X, no path or header reaches another port.
 	for _, h := range []string{"127.0.0.1:8081", "localhost:8081", "[::1]:8081", "upstream.test:8081"} {
 		for _, p := range []string{"/" + h + "/whoami", "//" + h + "/whoami", "http://" + h + "/whoami", "/http://" + h + "/whoami"} {
 			r, err := w.bc.HTTP(w.x, "GET", p, nil, nil, 0)
@@ -713,12 +632,10 @@ func (w *appWorld) reach(t *testing.T) {
 			t.Errorf("bob's Host %s: the request reached another listener or the app saw another Host: %s %v", h, body, err)
 		}
 	}
-	// A terminal share's connection reaches no app.
 	tc := guestOf(t, as(t, w.bob).Signal(), w.ts, ConnOpts{})
 	refused(t, tc, "X under his terminal share's connection", map[string]any{"type": "http", "resource": w.x, "method": "GET", "pathname": "/"})
 	tc.Close()
 
-	// The control plane.
 	ghost, tsGhost := otherID(t, w.sx.ID), otherID(t, w.ts.ID)
 	uniform(t, "bob's connection under the app share to the owner's other app", func(id string) (int, []byte) { return guestCall(t, w.bob, w.a, w.y, id) }, w.sx.ID, ghost)
 	uniform(t, "bob's connection under the app share to the owner's terminal", func(id string) (int, []byte) { return guestCall(t, w.bob, w.a, w.t, id) }, w.sx.ID, ghost)
@@ -767,11 +684,8 @@ func (w *appWorld) reach(t *testing.T) {
 	}
 }
 
-// limits: a third guest connection of one person is
-// limit_reached, and so is one past the owner's plan's guest connections
-// to the app (5 in e2e/config/control.json); one guest holds at most 64
-// streams on the app, all guests 96, and the owner still opens the rest of
-// the app's 128 (his reserve).
+// 5 guest connections per app in e2e/config/control.json; the owner keeps the
+// rest of the app's 128 streams past the guests' 96.
 func (w *appWorld) limits(t *testing.T) {
 	w.needs(t, "pools", "others")
 	bc2 := guestOf(t, w.bobUse, w.sx, ConnOpts{})
@@ -804,8 +718,7 @@ func (w *appWorld) limits(t *testing.T) {
 			break
 		}
 	}
-	// The plan's guest connections to X: bob's 2, dave's 2 and erin's
-	// first make 5; erin's second is one past it.
+	// bob's 2, dave's 2 and erin's first make the plan's 5; erin's second is one past it.
 	dc2 := guestOf(t, dsig, w.dx, ConnOpts{})
 	ex := w.shareWith(t, w.erin, w.a, w.x, 0)
 	esig := as(t, w.erin).Signal()
@@ -825,11 +738,8 @@ func (w *appWorld) limits(t *testing.T) {
 	}
 }
 
-// pools is a user's relayed bytes this month, per pool.
 type pools struct{ own, shared int64 }
 
-// usageOf is GET /v1/relay/usage's used bytes of each pool, and its
-// status.
 func usageOf(t *testing.T, b *Browser) (pools, int) {
 	t.Helper()
 	var u wire.RelayUsageResponse
@@ -844,13 +754,11 @@ func usageOf(t *testing.T, b *Browser) (pools, int) {
 	return p, st
 }
 
-// relay: a guest's relayed traffic is metered
-// to the guest's shared pool, never the guest's own pool (what the guest's
+// A guest's relayed traffic goes to his shared pool, never his own (what his
 // own machines need) and never the owner's.
 func (w *appWorld) relay(t *testing.T) {
 	w.needs(t, "email")
-	// As needAllowanceLane: no meter is a 404; anything else is an answer
-	// or a failure, never a skip.
+	// No meter is a 404; anything else is an answer or a failure, never a skip.
 	if _, st := usageOf(t, w.bob); st == http.StatusNotFound {
 		t.Skip("no relay meter on this control plane")
 	}
@@ -863,8 +771,8 @@ func (w *appWorld) relay(t *testing.T) {
 		return v
 	}
 	used := func(b *Browser) int64 { return pooled(b).shared }
-	// Settled: two reports' worth of nothing new, so what an earlier test
-	// relayed is counted before the baseline.
+	// Two reports' worth of nothing new, so what an earlier test relayed is
+	// counted before the baseline.
 	settled := func(b *Browser) pools {
 		last := pools{-1, -1}
 		var v pools
@@ -885,9 +793,8 @@ func (w *appWorld) relay(t *testing.T) {
 	if p, _ := c.Path(); p != "relay" {
 		t.Fatalf("precondition: bob's relay-only connection's path %q", p)
 	}
-	// the credentials a guest connection hands the
-	// shared app's frame carry the guest's shared handle, never his own, so
-	// the app that harvests them fills his shared pool's quota only.
+	// The credentials a guest connection hands the frame carry his shared handle,
+	// never his own, so what the app harvests fills his shared pool only.
 	_, bobMe := as(t, w.bob).Me()
 	secret := os.Getenv("LEM_E2E_TURN_SECRET")
 	if h := handleOf(t, credFrom(t, c.Created.ICEServers).User); secret != "" &&
@@ -921,9 +828,7 @@ func (w *appWorld) relay(t *testing.T) {
 	}
 }
 
-// expiry-start: X2 is shared with bob for the shortest lifetime;
-// he holds a WebSocket and an event stream on it. expiry-end checks that
-// the engine ends them at not_after, the control plane down.
+// expiry-end checks that the engine ends these at not_after, the control plane down.
 func (w *appWorld) expiryStart(t *testing.T) {
 	s := w.shareWith(t, w.bob, w.a, w.x2, expiryLifetime)
 	w.exp.share = s
@@ -937,8 +842,7 @@ func (w *appWorld) expiryStart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// His connection under the X2 share reaches X2 (above) and not
-	// X, which he holds a share of too (sx, active).
+	// Not X, though he holds a share of it too (sx, active).
 	refused(t, c, "X under the X2 share's connection", map[string]any{"type": "http", "resource": w.x, "method": "GET", "pathname": "/"})
 	w.exp.ended = make(chan ended, 3)
 	go func() {
@@ -954,8 +858,7 @@ func (w *appWorld) expiryStart(t *testing.T) {
 			}
 		}
 	}()
-	// The WebSocket says something every 20 s (an idle one would test
-	// another timeout), and every echo is read.
+	// Every 20 s, since an idle WebSocket would test another timeout.
 	go func() {
 		tick := time.NewTicker(20 * time.Second)
 		defer tick.Stop()
@@ -976,15 +879,12 @@ func (w *appWorld) expiryStart(t *testing.T) {
 	}()
 }
 
-// shell is the owner's own terminal on machine a, where she runs the
-// programs the pin step serves on pinPort.
 type shell struct {
 	t   *testing.T
 	trm *Terminal
 }
 
-// run types cmd and waits until it printed its end mark (computed by the
-// shell, so the typed line's echo does not match).
+// The end mark is computed by the shell, so the typed line's echo does not match.
 func (s *shell) run(cmd string) {
 	s.t.Helper()
 	m := mark()
@@ -994,9 +894,7 @@ func (s *shell) run(cmd string) {
 	}
 }
 
-// start runs the test app on pinPort, from dir with args, as the shell's
-// job named v, and waits until it listens (its own log line, which a
-// co-listener also prints).
+// Waits for the app's own listening log line, which a co-listener also prints.
 func (s *shell) start(v, dir, args string) {
 	s.t.Helper()
 	from := len(s.trm.Output())
@@ -1008,20 +906,11 @@ func (s *shell) start(v, dir, args string) {
 	}
 }
 
-// stop ends job v and waits for it.
 func (s *shell) stop(v string) {
 	s.t.Helper()
 	s.run(fmt.Sprintf("kill $%s; wait $%s 2>/dev/null", v, v))
 }
 
-// pin: the program serving a shared port
-// is pinned for guests. Another program beside it, the same program from
-// another directory or with other arguments: the guest gets 502 "app
-// changed", his open WebSocket is closed, the owner is served and sees the
-// share held; the pinned program back, the guest is served again by
-// itself. Continue sharing needs a fresh sign-in, then pins what serves
-// now. An app that is not running cannot be given (unavailable, the share
-// stays accepted). Deleting the app ends its shares resource_gone.
 func (w *appWorld) pin(t *testing.T) {
 	osig := as(t, w.owner).Signal()
 	oc, err := osig.Connect(w.a, w.t, ConnOpts{})
@@ -1054,9 +943,8 @@ func (w *appWorld) pin(t *testing.T) {
 	}
 	defer opc.Close()
 	origin := labelOrigin(t, w.bob.UserID, w.a, p)
-	// The engine checks the program at a guest's stream at most once a
-	// second per app and share: the first request a second
-	// after the last one is checked.
+	// The engine checks the program at most once a second per app and share: the
+	// first request a second after the last one is checked.
 	var lastGuest time.Time
 	guestGet := func() (int, string, error) {
 		defer func() { lastGuest = time.Now() }()
@@ -1065,10 +953,8 @@ func (w *appWorld) pin(t *testing.T) {
 	if st, body, err := guestGet(); st != http.StatusOK || err != nil {
 		t.Fatalf("precondition: bob's GET of the pinned program: %d %q %v", st, body, err)
 	}
-	// heldWithin polls bob's GET until he is held (502 "app changed"), for
-	// up to d. Once the program changed, a guest is never served it
-	// (unless any200: a co-listener may share the old one's connections
-	// until the check), so a 200 is a failure.
+	// Once the program changed, a guest is never served it (unless any200: a
+	// co-listener may share the old one's connections until the check).
 	heldWithin := func(what string, d time.Duration, any200 bool) {
 		t.Helper()
 		time.Sleep(time.Until(lastGuest.Add(1100 * time.Millisecond)))
@@ -1109,7 +995,7 @@ func (w *appWorld) pin(t *testing.T) {
 		})
 	}
 
-	// 1. A second program beside the pinned one (SO_REUSEPORT).
+	// A second program beside the pinned one (SO_REUSEPORT).
 	ws, err := pc.OpenWebSocket(p, "/ws", map[string]string{"origin": origin})
 	if err != nil {
 		t.Fatalf("bob's WebSocket: %v", err)
@@ -1130,19 +1016,16 @@ func (w *appWorld) pin(t *testing.T) {
 		t.Errorf("a held guest's new WebSocket: %v, want the unavailable reset %q", err, wire.AppChangedText)
 	}
 	heldShown(wire.HeldListenerChanged)
-	// The pinned program alone again: bob is served by itself.
 	sh.stop("pb")
 	servedWithin("bob served again once the second program left", 45*time.Second)
 	heldShown("")
 
-	// 2. The same program from another working directory.
 	sh.stop("pa")
 	sh.start("pa", "/tmp/pinB", "")
 	heldWithin("the program from another directory", 10*time.Second, false)
 	ownerServed("the program from another directory")
 
-	// 3. Continue sharing needs a fresh sign-in; with one, it pins what
-	// serves now.
+	// Continue sharing needs a fresh sign-in; with one, it pins what serves now.
 	if d := time.Until(w.ownerAuth.Add(65 * time.Second)); d > 0 {
 		time.Sleep(d) // the e2e control plane's re-authentication window is 1 minute
 	}
@@ -1156,7 +1039,6 @@ func (w *appWorld) pin(t *testing.T) {
 	}
 	servedWithin("bob served after Continue sharing", 10*time.Second)
 
-	// 4. The same program with other arguments; then back as continued.
 	sh.stop("pa")
 	sh.start("pa", "/tmp/pinB", "other")
 	heldWithin("the program with other arguments", 10*time.Second, false)
@@ -1165,8 +1047,6 @@ func (w *appWorld) pin(t *testing.T) {
 	sh.start("pa", "/tmp/pinB", "")
 	servedWithin("bob served again by the program continued", 45*time.Second)
 
-	// 5. Nothing serving the port: Give access is unavailable, and the
-	// share waits accepted.
 	sh.stop("pa")
 	sd, tok := w.invite(t, w.a, p, "", 0)
 	accept(t, w.dave, wire.InvitationRequest{Token: tok})
@@ -1178,8 +1058,6 @@ func (w *appWorld) pin(t *testing.T) {
 		t.Errorf("after Give access with the app not running the share is %+v", got)
 	}
 
-	// 6. Deleting the app ends its share resource_gone; the guest's
-	// connection closes.
 	ghost := otherID(t, s.ID)
 	begin := time.Now()
 	if r, _, _ := osig.Operation(w.a, AppDelete(p)); r == nil || r.State != "succeeded" {
@@ -1207,10 +1085,8 @@ func (w *appWorld) pin(t *testing.T) {
 		}
 	}
 	uniform(t, "bob's connection to the deleted app", func(id string) (int, []byte) { return guestCall(t, w.bob, w.a, p, id) }, s.ID, ghost)
-	// The end reason on machine a, whose engine is usually on its first run
-	// after enrollment (no state.json yet): a new machine's first run is not
-	// state loss, so the share ends resource_gone there too. old-engine
-	// checks the same on machine b, past its first run.
+	// Machine a's engine is usually on its first run after enrollment (no
+	// state.json), which is not state loss; old-engine checks machine b past its first run.
 	t.Run("end reason on a first run", func(t *testing.T) {
 		t.Logf("machine a's engine start %d", strings.Count(top.Log("a-engine.log"), "machine-engine.sh: "))
 		if got.EndReason != "resource_gone" {
@@ -1219,8 +1095,6 @@ func (w *appWorld) pin(t *testing.T) {
 	})
 }
 
-// ending: Stop sharing closes the guest's open WebSocket, event
-// stream and upload within seconds, and the next connection is refused.
 func (w *appWorld) ending(t *testing.T) {
 	w.needs(t, "use")
 	c := guestOf(t, as(t, w.bob).Signal(), w.sx, ConnOpts{})
@@ -1254,8 +1128,6 @@ func (w *appWorld) ending(t *testing.T) {
 			}
 		}
 	}()
-	// An upload in flight: 64 KiB every 100 ms of a 64 MiB body, until the
-	// stream refuses it.
 	pr, pw := io.Pipe()
 	var once sync.Once
 	stopWriting := func() { once.Do(func() { _ = pw.Close() }) }
@@ -1276,7 +1148,6 @@ func (w *appWorld) ending(t *testing.T) {
 		close(upStarted)
 		r, err := c.HTTP(w.x, "POST", "/upload?seed=5", map[string]string{"origin": w.bobOrigin, "content-type": "application/octet-stream"}, pr, 64<<20)
 		if err == nil {
-			// A response is not a cut: the upload was answered.
 			ends <- ended{fmt.Sprintf("%s %d", answeredUpload, r.Status), time.Now()}
 		} else {
 			ends <- ended{fmt.Sprintf("upload (%v)", err), time.Now()}
@@ -1285,8 +1156,7 @@ func (w *appWorld) ending(t *testing.T) {
 	}()
 	<-upStarted
 	time.Sleep(time.Second) // the upload under way
-	// The raw guest-connection request the uniform checks use is one that
-	// works (a second connection: within his 2, limits being over).
+	// A second connection, within his 2 now that limits is over.
 	if st, b := guestCall(t, w.bob, w.a, w.x, w.sx.ID); st != http.StatusCreated {
 		t.Fatalf("precondition: bob's guest connection request under his share: %d %s", st, b)
 	}
@@ -1332,9 +1202,7 @@ wait:
 	})
 }
 
-// restartEngineB restarts machine b's engine, on lem-proto3 (control
-// versions 1 to 3) when old, and waits until its new session sent its
-// first inventory snapshot.
+// old: lem-proto3, control versions 1 to 3.
 func (w *appWorld) restartEngineB(t *testing.T, old bool) {
 	t.Helper()
 	flag := filepath.Join(top.Logs, "b-engine-proto3")
@@ -1366,11 +1234,6 @@ func (w *appWorld) restartEngineB(t *testing.T, old bool) {
 	})
 }
 
-// old-engine (end to end): machine b's engine
-// reconnects offering control versions 1 to 3 only. Its active app share
-// ends lost_on_machine and its guest is refused; Give access to another is
-// engine_outdated and waits accepted. Back on version 4, Give access works,
-// and deleting the app ends that share resource_gone.
 func (w *appWorld) oldEngine(t *testing.T) {
 	osig := as(t, w.owner).Signal()
 	app := publishPort(t, osig, w.b, appPort)
@@ -1437,9 +1300,8 @@ func (w *appWorld) oldEngine(t *testing.T) {
 		t.Errorf("dave's GET of machine b's app back on version 4: %d %v", st, err)
 	}
 
-	// Deleting the app ends its share resource_gone, on an engine past its first run (see pin). The control plane
-	// leaves a share granted within its reconcile grace (10 s) alone, so
-	// the app is deleted after it.
+	// The control plane leaves a share granted within its reconcile grace (10 s)
+	// alone, so the app is deleted after it.
 	time.Sleep(time.Until(given.Add(11 * time.Second)))
 	sig, _, err := as(t, w.owner).DialSignal(nil)
 	if err != nil {
@@ -1471,8 +1333,6 @@ func (w *appWorld) oldEngine(t *testing.T) {
 	}
 }
 
-// expiry-end: with the control plane stopped, the engine ends
-// bob's streams on X2 and his connection at the grant's not_after.
 func (w *appWorld) expiryEnd(t *testing.T) {
 	w.needs(t, "expiry-start")
 	select {
@@ -1480,8 +1340,6 @@ func (w *appWorld) expiryEnd(t *testing.T) {
 		t.Fatalf("bob's %s on X2 ended %s before its not_after", e.what, w.exp.notAfter.Sub(e.at))
 	default:
 	}
-	// The slack: how long the steps since expiry-start could still have
-	// taken before the control plane's stop would come too late.
 	t.Logf("MEASURE: expiry-end began %s before not_after (slack %s before not_after - 15 s)",
 		time.Until(w.exp.notAfter).Round(time.Second), time.Until(w.exp.notAfter.Add(-15*time.Second)).Round(time.Second))
 	if d := time.Until(w.exp.notAfter.Add(-15 * time.Second)); d > 0 {
@@ -1517,8 +1375,6 @@ func (w *appWorld) expiryEnd(t *testing.T) {
 	}
 }
 
-// expired: once the control plane is back, the expired share says so on
-// both sides, and its guest's next connection is the uniform refusal.
 func (w *appWorld) expired(t *testing.T) {
 	w.needs(t, "expiry-end")
 	id := w.exp.share.ID

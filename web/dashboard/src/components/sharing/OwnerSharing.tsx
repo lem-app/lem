@@ -13,15 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * The owner's sharing outside a terminal's own dialog: the notice on Home
- * of people who accepted and wait for the owner, the
- * Sharing section of Settings & security, and the pick-up after a
- * sign-in (ShareResume: ?share=resume reopens the form kept in this tab,
- * ?confirm=<share> reopens that share's confirmation; neither does
- * anything by itself), and the shell's sharing notes (SharingSignals).
- */
-
 import { UserCheckIcon } from '@phosphor-icons/react';
 import { useEffect, useRef, useState } from 'react';
 import type { ShareItem } from '@/api/types';
@@ -52,20 +43,12 @@ import { Group, Text } from './bits';
 import { OwnerShareRow } from './OwnerShares';
 import { canOpenShared, openShared } from './SharedPage';
 
-/** Opens a share's confirmation in its terminal's dialog. */
 function useReview(): (s: ShareItem) => void {
   const dialogs = useDialogs();
   return (s) =>
     dialogs.open({ kind: 'share', machineId: s.machine_id, resourceId: s.resource, confirm: s.id });
 }
 
-/**
- * The shell's sharing notes: both lists are read while the user is signed
- * in (slowly, and not while the page is hidden: lib/share-store.ts), so
- * the nav's counts stay right on every page, and a note says when someone
- * accepted an invitation (Review), an invitation arrived, or access was
- * given (Open).
- */
 export function SharingSignals() {
   const { state } = useSharing();
   const store = useSharingStore();
@@ -123,13 +106,6 @@ export function SharingSignals() {
   return null;
 }
 
-/**
- * Home: accounts that accepted an invitation and wait for the owner, and
- * shares given on an email invitation's acceptance. The
- * owner is told of each of those until they dismiss it or stop sharing,
- * here and in the nav's count: the control plane keeps the notice, so it
- * is there after a reload, and on the next visit days later.
- */
 export function AcceptedNotice() {
   return (
     <>
@@ -170,7 +146,6 @@ function WaitingNotice() {
   );
 }
 
-/** Shares given on acceptance whose notice the owner has not dismissed. */
 function JoinedNotice() {
   const { api } = useLem();
   const { owned } = useSharing();
@@ -242,7 +217,6 @@ function JoinedNotice() {
   );
 }
 
-/** Settings & security → Sharing: every share the user made. */
 export function SharingSection() {
   const { state } = useSharing();
   return state === 'on' ? <SharingList /> : null;
@@ -259,8 +233,6 @@ function SharingList() {
   const ended = list.filter(isOver).slice(0, 20);
   const row = (s: ShareItem) => <OwnerShareRow key={s.id} share={s} showTerminal onReview={review} />;
   const heading = useRef<HTMLHeadingElement>(null);
-  // Sent here to see every invitation (a limit refusal's link): this
-  // section, at once.
   useEffect(() => {
     if (new URLSearchParams(location.search).get('section') !== 'sharing') return;
     history.replaceState(null, '', location.pathname);
@@ -305,14 +277,11 @@ function SharingList() {
   );
 }
 
-/** After a step-up: the form or the confirmation it interrupted, again.
- * After Continue sharing's: that app's Share dialog, its Continue sharing
- * there to click again (never continued from the address alone). */
+// Never continued from the address alone: the owner clicks again.
 export function ShareResume() {
   const dialogs = useDialogs();
   const { state, owned } = useSharing();
   const done = useRef(false);
-  // Read once, as the page loaded.
   const resume = useRef(readResume(location.search)).current;
   useEffect(() => {
     if (done.current || resume === null) return;

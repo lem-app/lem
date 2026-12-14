@@ -442,7 +442,11 @@ check "full-green: a matcher that differs from lem-green's fails the check" not 
 # depend on the event outside this allowlist: the reuse job's own `if`
 # (once, in the reuse job), runtime-e2e's Chromium exclusion on a pull
 # request and in the queue (gate.yml's `runtime (chromium n/4)` runs every
-# Chromium spec there), and RT_ALL_ENGINES, a constant "1" on every event.
+# Chromium spec there), RT_ALL_ENGINES, a constant "1" on every event,
+# the queue's liveness check, and runtime-e2e's step deciding what a pass
+# only on retry does (scripts/retried-pass.sh): reported, not fatal, both
+# in the queue and on a push to main, so the result main reuses was judged
+# as main judges.
 event_free() { # the workflows directory
   local d="$1" f bad=0 body
   for f in runtime-e2e.yml go.yml bundle.yml installer.yml macos.yml macos-installer.yml gate.yml; do
@@ -452,9 +456,20 @@ event_free() { # the workflows directory
       [ -n "$body" ] || return 1
     else
       body="$(cat "$d/$f")"
+      # runtime-e2e's decision step, alone: its own lines, from its id to its run.
+      if [ "$f" = runtime-e2e.yml ]; then
+        body="$(awk -v want='        run: scripts/retried-pass.sh | tee -a "$GITHUB_OUTPUT"' '
+          /^        id: retried$/ {s = 1; next}
+          s && /^        run: / {s = 0; if ($0 != want) print "a decision step that is not retried-pass.sh: github.event"; next}
+          !s {print}
+          END {if (s) print "a decision step with no run: github.event"}' <<<"$body")"
+      fi
       [ "$(grep -cxF "    if: github.event_name == 'push'" <<<"$body")" = 1 ] || bad=1
       grep -A1 -x '  reuse:' <<<"$body" | grep -qxF "    if: github.event_name == 'push'" || bad=1
     fi
+    # The queue's liveness check (section 17) stops a replaced run and
+    # changes nothing a run tests: allowed as written, nowhere else.
+    body="${body//"$QUEUE_LIVE"/}"
     grep -vE '^[[:space:]]*#' <<<"$body" |
       grep -E 'github\.(event|ref|base_ref|head_ref)|GITHUB_(EVENT|REF|BASE_REF|HEAD_REF)|E2E_FULL|RT_ALL_ENGINES|inputs\.' |
       grep -vxF "    if: github.event_name == 'push'" |
@@ -477,6 +492,10 @@ plant go.yml '    steps:' '    env: { E2E_FULL: "${{ github.ref == '"'"'refs/hea
 check "reused suites: a value from github.ref in go.yml fails the guard" not event_free "$WFT"
 plant gate.yml '          RT_SPLIT: "2"' '          RT_ALL_ENGINES: ${{ github.event_name }}'
 check "reused suites: an event-dependent env in gate.yml's runtime job fails the guard" not event_free "$WFT"
+plant runtime-e2e.yml '          RT_SPLIT: "2"' '          EVENT: ${{ github.event_name }}'
+check "reused suites: runtime-e2e's run step reading the event, as the decision step does, fails the guard" not event_free "$WFT"
+plant runtime-e2e.yml '          WHAT: ${{ matrix.engine }} ${{ matrix.shard }}/2' '          REF: ${{ github.ref }}'
+check "reused suites: another step reading the ref fails the guard" not event_free "$WFT"
 plant macos.yml '    steps:' '      - run: test "$GITHUB_EVENT_NAME" = push || exit 0'
 check "reused suites: a step reading GITHUB_EVENT_NAME in macos.yml fails the guard" not event_free "$WFT"
 

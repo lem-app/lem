@@ -43,7 +43,6 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// Signal is one signaling socket (wss://<cp>/v1/signaling) of a Browser.
 type Signal struct {
 	b  *Browser
 	ws *websocket.Conn
@@ -54,14 +53,12 @@ type Signal struct {
 	ops    map[string]chan *wire.BrowserOperationResult
 	closed chan struct{}
 	code   int // the close code, once closed
-	// raw is the socket's TCP connection, which Cut kills.
+	// Cut kills this connection.
 	raw *cutConn
 }
 
-// cutConn is a TCP connection that Cut turns into a dead path, as a
-// network change leaves it: from then on no byte crosses either way, and
-// neither end hears a close frame or a FIN. Writes vanish, reads wait
-// until the connection is closed here.
+// cutConn is the dead path a network change leaves: no byte crosses either
+// way and neither end hears a close frame or a FIN.
 type cutConn struct {
 	net.Conn
 	cut  atomic.Bool
@@ -92,14 +89,10 @@ func (c *cutConn) Close() error {
 	return c.Conn.Close()
 }
 
-// DialSignal opens the signaling socket with the page's Origin, the
-// session cookie and the page's user (?user=, b.UserID); hdr overrides or
-// adds headers (attacks).
 func (b *Browser) DialSignal(hdr http.Header) (*Signal, *http.Response, error) {
 	return b.DialSignalAs(b.UserID, hdr)
 }
 
-// DialSignalAs is DialSignal from a page built for user.
 func (b *Browser) DialSignalAs(user string, hdr http.Header) (*Signal, *http.Response, error) {
 	h := http.Header{"Origin": {b.Top.CP}}
 	for k, v := range hdr {
@@ -125,10 +118,8 @@ func (b *Browser) DialSignalAs(user string, hdr http.Header) (*Signal, *http.Res
 	return s, resp, nil
 }
 
-// heartbeat keeps the socket inside the CP's 90 s idle deadline, as the
-// dashboard does: a browser cannot send WebSocket pings, so it sends the
-// contract's heartbeat. Without it the socket closes, and with it the
-// leases of the connections it opened stop being extended.
+// A browser cannot send WebSocket pings, so the dashboard sends the
+// contract's heartbeat inside the CP's 90 s idle deadline.
 func (s *Signal) heartbeat() {
 	t := time.NewTicker(30 * time.Second)
 	defer t.Stop()
@@ -142,7 +133,6 @@ func (s *Signal) heartbeat() {
 	}
 }
 
-// Signal is DialSignal that must succeed.
 func (b *Browser) Signal() *Signal {
 	b.T.Helper()
 	s, resp, err := b.DialSignal(nil)
@@ -157,16 +147,11 @@ func (b *Browser) Signal() *Signal {
 	return s
 }
 
-// Close closes the socket.
 func (s *Signal) Close() { _ = s.ws.Close() }
 
-// Cut kills the socket's path without closing it, as a network change
-// does: no close frame, no FIN, and from now on nothing either way (no
-// pong, no heartbeat). The control plane still sees it open; Closed never
-// fires, as the page never hears the control plane again.
+// The control plane still sees the socket open, and Closed never fires.
 func (s *Signal) Cut() { s.raw.cut.Store(true) }
 
-// Closed is closed when the CP closed the socket; CloseCode is its code.
 func (s *Signal) Closed() <-chan struct{} { return s.closed }
 
 func (s *Signal) CloseCode() int {
@@ -175,7 +160,6 @@ func (s *Signal) CloseCode() int {
 	return s.code
 }
 
-// Send writes one signaling message through the contract.
 func (s *Signal) Send(msg any) error {
 	b, err := wire.Encode(wire.ChanSignaling, msg)
 	if err != nil {
@@ -241,11 +225,10 @@ func (s *Signal) dispatch(v any) {
 			c.events <- m
 		}
 	case *wire.ConnectionDisconnected:
-		// The host's word that ICE went disconnected: a
-		// trigger for the dashboard, nothing the probe waits on.
+		// A trigger for the dashboard; the probe ignores it.
 	case *wire.BrowserOperationResult:
-		// A fast operation's results can arrive before the POST that
-		// started it has returned its key: keep them by key.
+		// A fast operation's results can arrive before the POST that started it
+		// has returned its key.
 		s.mu.Lock()
 		ch := s.ops[m.Key]
 		if ch == nil {
@@ -260,8 +243,6 @@ func (s *Signal) dispatch(v any) {
 	}
 }
 
-// Operation sends one operation document (POST /v1/operations) and waits
-// for its final result on this socket.
 func (s *Signal) Operation(machineID string, doc any) (*wire.BrowserOperationResult, int, string) {
 	t := s.b.T
 	t.Helper()
@@ -294,21 +275,14 @@ func (s *Signal) Operation(machineID string, doc any) (*wire.BrowserOperationRes
 	}
 }
 
-// ---- connections ---------------------------------------------------------------
-
-// ConnOpts change how a connection is made, for attacks.
 type ConnOpts struct {
 	Transport  string // "auto" (default) or "relay"
 	RelayOnly  bool   // the browser itself gathers relay candidates only
 	NoVerifyHP bool   // skip the host-proof check (an attacker would)
-	// ShareID makes it a guest connection under that share: the
-	// grantee's, to the owner's terminal.
+	// ShareID makes it a guest connection under that share.
 	ShareID string
 }
 
-// Conn is one connection: what a resource frame holds (its certificate,
-// the PeerConnection, SWSP) plus what the dashboard holds for it (the
-// permit and cid).
 type Conn struct {
 	s       *Signal
 	Machine string
@@ -324,8 +298,8 @@ type Conn struct {
 	mu         sync.Mutex
 	remoteSet  bool
 	pendingICE []string
-	// Relay only in tiers (open): local candidates wait for the answer,
-	// and remote ones are kept for a fallback tier's PeerConnection.
+	// Relay only in tiers: local candidates wait for the answer, and remote
+	// ones are kept for a fallback tier's PeerConnection.
 	holdICE    bool
 	heldICE    []string
 	remoteSeen []string
@@ -338,7 +312,6 @@ type Conn struct {
 	deadOnce   sync.Once
 }
 
-// newCert is the frame's fresh certificate and its DER.
 func newCert() (webrtc.Certificate, []byte, error) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -358,16 +331,13 @@ func newCert() (webrtc.Certificate, []byte, error) {
 	return webrtc.CertificateFromX509(key, cert), der, nil
 }
 
-// CreateConnection is POST /v1/connections for a fresh certificate, from
-// a page built for b.UserID (a placeholder when never signed in: the
-// session check refuses it before the body is read).
+// A placeholder user when never signed in: the session check refuses it
+// before the body is read.
 func (b *Browser) CreateConnection(machineID, resource, transport string, fp protocol.Fingerprint) (int, string, wire.ConnectionCreateResponse) {
 	st, p, out := b.CreateGuestConnection(machineID, resource, transport, "", fp)
 	return st, p.Code, out
 }
 
-// CreateGuestConnection is CreateConnection under a share (shareID "": the
-// owner's own connection).
 func (b *Browser) CreateGuestConnection(machineID, resource, transport, shareID string, fp protocol.Fingerprint) (int, wire.Problem, wire.ConnectionCreateResponse) {
 	var out wire.ConnectionCreateResponse
 	user := b.UserID
@@ -380,9 +350,6 @@ func (b *Browser) CreateGuestConnection(machineID, resource, transport, shareID 
 	return st, p, out
 }
 
-// Connect opens a connection to one resource and runs it to an admitted
-// SWSP session: the host proof verified, the answer's
-// fingerprint ours, session.hello first, connect and ready.
 func (s *Signal) Connect(machineID, resource string, o ConnOpts) (*Conn, error) {
 	if o.Transport == "" {
 		o.Transport = "auto"
@@ -399,8 +366,6 @@ func (s *Signal) Connect(machineID, resource string, o ConnOpts) (*Conn, error) 
 	return s.open(machineID, created, cert, fp, o)
 }
 
-// CreateError is a refused POST /v1/connections; Limit names the limit a
-// limit_reached hit.
 type CreateError struct {
 	Status      int
 	Code, Limit string
@@ -410,15 +375,12 @@ func (e *CreateError) Error() string {
 	return fmt.Sprintf("POST /v1/connections: %d %s %s", e.Status, e.Code, e.Limit)
 }
 
-// Minted is a permit requested (POST /v1/connections) for a connection
-// opened later with OpenMinted, or never.
 type Minted struct {
 	Created wire.ConnectionCreateResponse
 	cert    webrtc.Certificate
 	fp      protocol.Fingerprint
 }
 
-// Mint requests a permit for a fresh certificate and opens nothing.
 func (s *Signal) Mint(machineID, resource string, o ConnOpts) (*Minted, error) {
 	if o.Transport == "" {
 		o.Transport = "auto"
@@ -435,8 +397,6 @@ func (s *Signal) Mint(machineID, resource string, o ConnOpts) (*Minted, error) {
 	return &Minted{Created: created, cert: cert, fp: fp}, nil
 }
 
-// OpenMinted runs a minted permit's connection, as Connect does after its
-// request.
 func (s *Signal) OpenMinted(machineID string, m *Minted, o ConnOpts) (*Conn, error) {
 	if o.Transport == "" {
 		o.Transport = "auto"
@@ -445,10 +405,8 @@ func (s *Signal) OpenMinted(machineID string, m *Minted, o ConnOpts) (*Conn, err
 }
 
 func (s *Signal) open(machineID string, created wire.ConnectionCreateResponse, cert webrtc.Certificate, fp protocol.Fingerprint, o ConnOpts) (*Conn, error) {
-	// As the resource frame does (lem-frame.js): relay only,
-	// it gathers over UDP first and over TCP and TLS only if UDP gives no
-	// relay candidate within wire.RelayFallbackAfter; the answer and its
-	// candidates wait for the choice. tiers[0] is used at once.
+	// As lem-frame.js: relay only gathers over UDP first, TCP and TLS only if
+	// UDP gives no relay candidate within wire.RelayFallbackAfter.
 	tiers := [][]wire.ICEServer{created.ICEServers}
 	if o.Transport == "relay" {
 		if first, fallback, ok := wire.RelayTiers(created.ICEServers); ok {
@@ -578,8 +536,8 @@ func (s *Signal) open(machineID string, created wire.ConnectionCreateResponse, c
 			if pc, err = newPC(tiers[1]); err != nil {
 				return nil, err
 			}
-			// As the frame: the given-up PC stays open for its grace, so a
-			// late allocation on it is released rather than orphaned.
+			// The given-up PC stays open for its grace, so a late allocation on it is
+			// released rather than orphaned.
 			time.AfterFunc(10*time.Second, func() { _ = old.Close() })
 			if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeOffer, SDP: offer.SDP}); err != nil {
 				return nil, err
@@ -629,7 +587,6 @@ func (s *Signal) open(machineID string, created wire.ConnectionCreateResponse, c
 			return nil, fmt.Errorf("not established (dc %v, established %v)", c.dc != nil, established)
 		}
 	}
-	// The host speaks first, with session.hello.
 	f, err := c.control(15 * time.Second)
 	if err != nil {
 		return nil, err
@@ -672,16 +629,12 @@ func (c *Conn) addRemote(cand string) {
 	_ = pc.AddICECandidate(webrtc.ICECandidateInit{Candidate: cand, SDPMid: &mid, SDPMLineIndex: &idx})
 }
 
-// signal is the signaling socket that holds the connection now: its
-// first, or the one a restart took it back on.
 func (c *Conn) signal() *Signal {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.s
 }
 
-// verifyOffer is the frame's check of an offer: HP over
-// M_host rebuilt from the browser's own values; it returns fp_H.
 func (c *Conn) verifyOffer(offer *wire.ConnectionOffer) (protocol.Fingerprint, error) {
 	fpH, err := protocol.VerifyOffer(protocol.OfferCheck{
 		CPOrigin: c.signal().b.Top.CP, CID: c.CID, MachineID: c.Machine, KeyVersion: c.Created.HostKey.KeyVersion,
@@ -693,32 +646,21 @@ func (c *Conn) verifyOffer(offer *wire.ConnectionOffer) (protocol.Fingerprint, e
 	return fpH, nil
 }
 
-// RestartRefused is a restart the control plane refused: its
-// connection.error code.
 type RestartRefused struct{ Code string }
 
 func (e *RestartRefused) Error() string { return "restart refused: " + e.Code }
 
-// RestartOpts change how a restart is made, for attacks.
 type RestartOpts struct {
-	// MangleAnswer rewrites the restart's answer; Restart returns once it
-	// is sent.
+	// MangleAnswer rewrites the answer; Restart returns once it is sent.
 	MangleAnswer func(string) string
-	// NoPong never answers the host's session.ping: Restart returns once
-	// the ping came and Quiet passed with no connection.established (an
-	// error if one came).
+	// NoPong never answers the host's session.ping: Restart returns once the
+	// ping came and Quiet passed with no connection.established.
 	NoPong bool
 	Quiet  time.Duration
 }
 
-// Restart takes c back on s2, as the dashboard does once its
-// signaling socket reopened: connection.restart, the fresh servers, the
-// host's new offer (its HP verified again, fp_H unchanged), the answer
-// under the same certificate, the stream-0 round trip, and
-// connection.established. A refusal is a *RestartRefused.
 func (c *Conn) Restart(s2 *Signal) error { return c.RestartWith(s2, RestartOpts{}) }
 
-// RestartWith is Restart with o.
 func (c *Conn) RestartWith(s2 *Signal, o RestartOpts) error {
 	s2.mu.Lock()
 	s2.conns[c.CID] = c
@@ -862,8 +804,6 @@ func (c *Conn) setHostClosed(reason string) {
 	}
 }
 
-// HostClosed is closed when the CP relayed connection.closed; Reason is
-// its reason.
 func (c *Conn) HostClosed() <-chan struct{} { return c.closedCh }
 
 func (c *Conn) Reason() string {
@@ -872,19 +812,15 @@ func (c *Conn) Reason() string {
 	return c.hostClosed
 }
 
-// Dead is closed when the data channel or the PeerConnection ended.
 func (c *Conn) Dead() <-chan struct{} { return c.dead }
 
 func (c *Conn) die() { c.deadOnce.Do(func() { close(c.dead) }) }
 
-// Close ends the connection from the browser's side.
 func (c *Conn) Close() {
 	_ = c.PC.Close()
 	c.die()
 }
 
-// Path is the selected candidate pair's kind, as the frame reports it in
-// state.path: relay when either end is a relay candidate.
 func (c *Conn) Path() (string, error) {
 	pair, err := c.PC.SCTP().Transport().ICETransport().GetSelectedCandidatePair()
 	if err != nil || pair == nil || pair.Local == nil || pair.Remote == nil {
@@ -903,7 +839,6 @@ func (c *Conn) send(id uint32, flags uint16, payload []byte) error {
 	return c.dc.Send(swsp.BuildFrame(id, flags, payload))
 }
 
-// SendRaw sends one frame exactly as given (attacks).
 func (c *Conn) SendRaw(id uint32, flags uint16, payload []byte) error {
 	return c.send(id, flags, payload)
 }
@@ -962,9 +897,6 @@ func (c *Conn) stream(id uint32) *Stream {
 	return c.streams[id]
 }
 
-// ---- streams -------------------------------------------------------------------
-
-// Stream is one SWSP stream with v4 flow control both ways.
 type Stream struct {
 	c  *Conn
 	ID uint32
@@ -981,7 +913,6 @@ type Stream struct {
 	resetCh  chan struct{}
 }
 
-// Open starts a stream with syn (JSON-encoded unless []byte).
 func (c *Conn) Open(syn any, fin bool) *Stream {
 	var payload []byte
 	switch v := syn.(type) {
@@ -1034,15 +965,12 @@ func (st *Stream) resetBy(r swsp.StreamReset) {
 	st.mu.Unlock()
 }
 
-// Reset is the host's stream_reset, if it sent one.
 func (st *Stream) Reset() *swsp.StreamReset {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	return st.reset
 }
 
-// Next is the next frame on the stream (consumed for flow control), or
-// the host's reset, or an error after d.
 func (st *Stream) Next(d time.Duration) (swsp.Frame, error) {
 	select {
 	case f := <-st.frames:
@@ -1058,7 +986,6 @@ func (st *Stream) Next(d time.Duration) (swsp.Frame, error) {
 	}
 }
 
-// ResetError is a stream the host reset.
 type ResetError struct{ swsp.StreamReset }
 
 func (e *ResetError) Error() string { return "stream reset: " + e.Code + ": " + e.Message }
@@ -1081,7 +1008,6 @@ func (st *Stream) consume(n uint64) {
 	}
 }
 
-// Send sends one frame on the stream, waiting for the host's credit.
 func (st *Stream) Send(flags uint16, payload []byte) error {
 	n := swsp.Frame{Flags: flags, Payload: payload}.FlowBytes()
 	st.mu.Lock()

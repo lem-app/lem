@@ -35,8 +35,7 @@ import (
 	"github.com/lem-app/lem/internal/engine/resources/resource"
 )
 
-// keyCommand is the command list-keys shows for a binding. The whole
-// table is listed: tmux 3.7a prints nothing for list-keys -T table key.
+// The whole table is listed: tmux 3.7a prints nothing for list-keys -T table key.
 func keyCommand(t *testing.T, s *tmuxtest.Server, table, key string) string {
 	t.Helper()
 	for _, l := range strings.Split(s.Must(t, "list-keys", "-T", table), "\n") {
@@ -50,16 +49,14 @@ func keyCommand(t *testing.T, s *tmuxtest.Server, table, key string) string {
 	return ""
 }
 
-// Layer 2: before a view attachment the provider rebinds the default
-// session-switching keys through if-shell (which a read-only client cannot
-// run), so that a server started from an older tmux.conf is covered too.
+// A server started from an older tmux.conf still has the default
+// session-switching keys: a view attachment rebinds them through if-shell,
+// which a read-only client cannot run.
 func TestViewAttachHardensBindings(t *testing.T) {
 	s := tmuxtest.Start(t)
 	p := newProv(t, s)
 	id := newID()
 	create(t, p, id)
-	// tmux's own defaults, as a server started before units/tmux.conf
-	// carried the rebinds would have them.
 	for key, cmd := range map[string]string{"(": "-p", ")": "-n", "L": "-l"} {
 		s.Must(t, "bind-key", "-T", "prefix", key, "switch-client", cmd)
 	}
@@ -81,9 +78,8 @@ func TestViewAttachHardensBindings(t *testing.T) {
 	}
 }
 
-// Layer 2: a binding added at run time that a read-only client could
-// still use to leave its session, or to detach someone else, refuses
-// every view attachment until it is gone.
+// A run-time binding a read-only client could use to leave its session, or to
+// detach someone else, refuses every view attachment until it is gone.
 func TestViewAttachRefusedOnUnsafeBinding(t *testing.T) {
 	s := tmuxtest.Start(t)
 	p := newProv(t, s)
@@ -94,7 +90,6 @@ func TestViewAttachRefusedOnUnsafeBinding(t *testing.T) {
 		{[]string{"-T", "prefix", "N", "switchc", "-t", "=other"}, []string{"-T", "prefix", "N"}},
 		{[]string{"-n", "F11", "detach-client", "-a"}, []string{"-n", "F11"}},
 		{[]string{"-r", "-T", "prefix", "M", "detach", "-s", "=other"}, []string{"-T", "prefix", "M"}},
-		// Every table, every command, and the rest of CMD_READONLY.
 		{[]string{"-T", "lemtest", "x", "switch-client", "-r"}, []string{"-T", "lemtest", "x"}},
 		{[]string{"-T", "copy-mode", "F10", "switch-client", "-n"}, []string{"-T", "copy-mode", "F10"}},
 		{[]string{"-n", "F9", "detach-client", "-E", "id"}, []string{"-n", "F9"}},
@@ -158,20 +153,9 @@ func TestViewAttachRefusedOnUnsafeBinding(t *testing.T) {
 	}
 }
 
-// The stock bindings of every tmux Lem supports pass viewerUnsafe: a hit
-// would make "Can view" unusable on that version. testdata/list-keys-*.txt
-// is list-keys of tmux with units/tmux.conf loaded and viewerKeys applied
-// (testdata/list-keys.Dockerfile: 3.2a Ubuntu 22.04, 3.3a Debian 12, 3.4
-// Ubuntu 24.04, 3.5a Debian 13; 3.6a, 3.7a, 3.8 and 3.8a built from their
-// release tarballs; 3.8a's list-keys is byte for byte 3.8's, its default
-// bindings unchanged). Each with one unsafe binding added is refused. 3.2a
-// quotes a menu's commands ("switch-client -n") where 3.3a and later print
-// { switch-client -n }; neither is bare, and the only bare detach-client in
-// any of them is prefix d's, alone. 3.6a and later click the status line
-// with switch-client -t =, 3.8 binds prefix g to switch-client -T move
-// (viewerHarmless). From 3.7 on, copy-mode and send-keys are read-only
-// commands (viewerAudit): there every binding refused for them is one
-// viewerCopyKeys rewraps, in one of viewerCopyTables, and nothing else is.
+// A hit on a supported tmux's stock bindings would make "Can view" unusable
+// there. testdata/list-keys-*.txt: list-keys with units/tmux.conf and
+// viewerKeys applied (testdata/list-keys.Dockerfile).
 func TestViewerUnsafeStockBindings(t *testing.T) {
 	files, err := filepath.Glob("testdata/list-keys-*.txt")
 	if err != nil || len(files) < 8 {
@@ -188,12 +172,10 @@ func TestViewerUnsafeStockBindings(t *testing.T) {
 		if want := !releaseLess(v, "3.7"); copyMode != want {
 			t.Errorf("%s: copy mode for read-only clients %v", v, copyMode)
 		}
-		// As a tmux before 3.7 reads them, none is refused.
 		if bad := viewerUnsafe(string(b), auditedReadOnly(t, "3.6a")); bad != "" {
 			t.Errorf("%s: a stock binding is refused: %q", f, bad)
 		}
-		// With copy mode: what is refused is only what viewerCopyKeys
-		// rebinds.
+		// With copy mode, only what viewerCopyKeys rebinds is refused.
 		rest, wrapped := string(b), 0
 		for {
 			bad := viewerUnsafe(rest, ro)
@@ -231,11 +213,8 @@ func TestViewerUnsafeStockBindings(t *testing.T) {
 	}
 }
 
-// viewerCopyRebind wraps a binding that runs copy-mode or send-keys as a
-// command of its own, keeps its repeat flag and note, escapes a key that
-// ends in ; and leaves what it cannot pass back as it was printed: a \;
-// that may be an argument (send-keys \; types a semicolon) rather than a
-// separator included.
+// A \; that may be an argument (send-keys \; types a semicolon) rather than a
+// separator is left as it was printed.
 func TestViewerCopyRebind(t *testing.T) {
 	commands := map[string]bool{}
 	for _, c := range []string{"copy-mode", "send-keys", "send", "select-pane", "selectp", "if-shell", "display-menu", "switch-client"} {
@@ -273,8 +252,6 @@ func TestViewerCopyRebind(t *testing.T) {
 	}
 }
 
-// tableBindings is list-keys -T table, one line per binding, with its
-// words joined by one space.
 func tableBindings(t *testing.T, s *tmuxtest.Server, table string) []string {
 	t.Helper()
 	out, err := s.Run("list-keys", "-T", table)
@@ -290,12 +267,9 @@ func tableBindings(t *testing.T, s *tmuxtest.Server, table string) []string {
 	return lines
 }
 
-// On a tmux whose read-only clients may use copy mode (3.7 and later), a
-// view attachment first rebinds every default binding that runs copy-mode
-// or send-keys through if-shell -F 1: none is left that a viewer can run,
-// no key is added or lost, and for an ordinary client the keys do what
-// they did (copy mode in, scroll, out; a click selects a pane). Elsewhere
-// it changes nothing. Real tmux: run on 3.2a to 3.8 (the PR has the runs).
+// On tmux 3.7 and later a view attachment rebinds every default copy-mode or
+// send-keys binding through if-shell -F 1: no key added or lost, and for an
+// ordinary client the keys do what they did. Elsewhere it changes nothing.
 func TestViewerCopyKeys(t *testing.T) {
 	s := tmuxtest.Start(t)
 	p := newProv(t, s)
@@ -342,7 +316,6 @@ func TestViewerCopyKeys(t *testing.T) {
 	if err := p.CheckViewers(context.Background()); err != nil {
 		t.Fatalf("CheckViewers after the rebinds: %v", err)
 	}
-	// A second view attachment rebinds nothing more.
 	again := map[string][]string{}
 	for _, table := range viewerCopyTables {
 		again[table] = tableBindings(t, s, table)
@@ -356,17 +329,10 @@ func TestViewerCopyKeys(t *testing.T) {
 		}
 	}
 
-	// The owner, an ordinary client: the rebound keys still work.
 	s.Must(t, "set-option", "-t", sess+":", "mouse", "on")
-	// The test types faster than a person. tmux takes a key for part of a
-	// paste when it comes within assume-paste-time (1 ms) of the key
-	// before and that one came as fast (server_client_assume_paste): it
-	// skips the key tables, and copy mode drops it. prefix PageUp is two
-	// keys in one write; the q after it, typed as soon as the poll below
-	// sees copy mode, could land inside that millisecond and be lost (the
-	// flake on b5185a5, tmux 3.3a: owner's "q" still "1 22"). With paste
-	// detection off every key goes through the key tables, which is what
-	// this checks; a key that does nothing still fails it.
+	// The test types faster than a person: tmux takes a key within
+	// assume-paste-time of the one before for a paste and skips the key tables,
+	// so a fast q after prefix PageUp could be lost. Paste detection off.
 	s.Must(t, "set-option", "-t", sess+":", "assume-paste-time", "0")
 	cmd := exec.Command(s.Bin, "-N", "-u", "-S", s.Sock, "attach-session", "-t", sess)
 	cmd.Env = s.Env()
@@ -512,7 +478,6 @@ func TestViewerUnsafe(t *testing.T) {
 	}
 }
 
-// auditedReadOnly is viewerAudit's read-only set for release v.
 func auditedReadOnly(t *testing.T, v string) map[string]bool {
 	t.Helper()
 	ro, why := viewerAudited(v)
@@ -522,8 +487,6 @@ func auditedReadOnly(t *testing.T, v string) map[string]bool {
 	return ro
 }
 
-// serverReadOnly is the read-only set of the test's tmux server, by the
-// server's own version.
 func serverReadOnly(t *testing.T, s *tmuxtest.Server) map[string]bool {
 	t.Helper()
 	return auditedReadOnly(t, strings.TrimSpace(s.Must(t, "display-message", "-p", "#{version}")))
@@ -535,10 +498,8 @@ func serverCopyMode(t *testing.T, s *tmuxtest.Server) bool {
 	return ro["copy-mode"] || ro["send-keys"]
 }
 
-// The audit table: releases, oldest first; every command in a set is one
-// the guard refuses (by name and by alias), detach-client with an
-// argument; copy-mode and send-keys from 3.7 exactly. A version not in it
-// is refused, newer ones with "update Lem".
+// copy-mode and send-keys are read-only from 3.7 exactly. A version not in
+// the table is refused, newer ones with "update Lem".
 func TestViewerAudited(t *testing.T) {
 	for i, a := range viewerAudit {
 		if !releaseRe.MatchString(a.version) {
@@ -592,8 +553,6 @@ func TestViewerAudited(t *testing.T) {
 	}
 }
 
-// versionRunner reports a tmux -V (the binary on PATH) and, if server is
-// set, a server #{version}, each as told; the rest goes to the server.
 type versionRunner struct {
 	Runner
 	client string
@@ -609,9 +568,8 @@ func (r versionRunner) Run(ctx context.Context, args ...string) (string, error) 
 	return r.Runner.Run(ctx, args...)
 }
 
-// The guard goes by the tmux server's own version, read at each attach and
-// each check, never by tmux -V of the binary on PATH:
-// a tmux upgraded under a running engine starts a newer server.
+// The guard reads the tmux server's own version, never tmux -V of the binary
+// on PATH: a tmux upgraded under a running engine starts a newer server.
 func TestViewerServerVersion(t *testing.T) {
 	s := tmuxtest.Start(t)
 	p := newProv(t, s)
@@ -679,12 +637,8 @@ func TestViewerServerVersion(t *testing.T) {
 	}
 }
 
-// The tmux canary (.github/workflows/tmux-canary.yml, scripts/tmux-canary.sh)
-// runs this with LEM_TMUX_READONLY naming docker/tmux-canary.Dockerfile's
-// readonly.txt: CMD_READONLY of every tmux release from 3.2 and of master,
-// read from their source. It fails when a release is not in viewerAudit or
-// differs from it, when master differs from the newest, or when an alias
-// is not in tmuxAliases. Elsewhere it is skipped.
+// Run by the tmux canary with LEM_TMUX_READONLY naming CMD_READONLY of every
+// tmux release and master, read from source; skipped elsewhere.
 func TestViewerAuditCanary(t *testing.T) {
 	path := os.Getenv("LEM_TMUX_READONLY")
 	if path == "" {
@@ -839,11 +793,8 @@ func (r tmux32a) Run(ctx context.Context, args ...string) (string, error) {
 	return r.Runner.Run(ctx, args...)
 }
 
-// on tmux 3.2a, whose display-message has no -c, there is no join
-// line at all. Without -c the line would go to the client tmux picks (the
-// one used last), which may be attached to another terminal: there, its
-// people would read who joined this one. Two sessions, a client on each:
-// no display-message is sent, to anyone.
+// Without -c the line would go to the client tmux used last, which may be on
+// another terminal, whose people would read who joined this one.
 func TestNotifyOnTmux32a(t *testing.T) {
 	s := tmuxtest.Start(t)
 	p := newProv(t, s)
@@ -876,9 +827,8 @@ func TestNotifyOnTmux32a(t *testing.T) {
 	}
 }
 
-// A view attachment opens at the window's size plus the status lines tmux
-// takes from a client; anything it cannot read, or out of 2..1000, is no
-// attachment.
+// The window's size plus the status lines tmux takes from a client; out of
+// 2..1000 is no attachment.
 func TestParseViewSize(t *testing.T) {
 	for in, want := range map[string][2]uint16{
 		"80 24 off\n": {80, 24}, "97 30 on": {97, 31}, "120 40 3": {120, 43},

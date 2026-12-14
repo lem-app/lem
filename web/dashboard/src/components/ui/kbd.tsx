@@ -13,8 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// shadcn/ui's Kbd, in Lem's brand tokens: a key or a shortcut.
-
 import type { ComponentProps } from 'react';
 import { cn } from '@/lib/utils';
 
@@ -30,7 +28,6 @@ export function Kbd({ className, ...props }: ComponentProps<'kbd'>) {
   );
 }
 
-/** A ⌘/Ctrl shortcut as the user names it: "⌘K" on Apple devices, "Ctrl K" elsewhere. */
 export function modShortcut(key: string, nav: Pick<Navigator, 'userAgent'> = navigator): string {
   return /Mac|iPhone|iPad|iPod/.test(nav.userAgent) ? `⌘${key}` : `Ctrl ${key}`;
 }

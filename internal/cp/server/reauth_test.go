@@ -29,10 +29,6 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// Re-authentication before approving or replacing a machine: the
-// session's last successful callback must be under 10 minutes
-// old; the provider's auth_time is display and audit only.
-
 // noLookup skips the code lookup: the freshness check comes first, so an
 // approval refused for it never reaches the code (which may have expired).
 var noLookup = map[string]string{"enrollment_id": "enr_00000000000000000000000000"}
@@ -49,8 +45,6 @@ func reauthRequired(t *testing.T, what string, resp *cptest.Response) {
 	}
 }
 
-// By default the window is 10 minutes: a sign-in exactly 10 minutes old
-// still approves and replaces a machine, one a second older does neither.
 func TestApprovingAMachineNeedsASignInWithinTenMinutes(t *testing.T) {
 	t.Run("10 minutes", func(t *testing.T) {
 		h := cptest.New(t)
@@ -73,15 +67,12 @@ func TestApprovingAMachineNeedsASignInWithinTenMinutes(t *testing.T) {
 	})
 }
 
-// Approve or replace with a last callback older than N →
-// reauth_required; inside N → allowed. A provider's auth_time, however
-// fresh it claims to be, extends nothing.
+// A provider's auth_time, however fresh it claims to be, extends nothing.
 func TestFreshnessWindow(t *testing.T) {
 	t.Run("inside the window, approve and replace", func(t *testing.T) {
 		h := cptest.New(t)
 		b, tenant, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
 		c := cptest.Enroll(t, b, h.NewEngine("192.0.2.60"), nil)
-		// Exactly N after the sign-in's callback: still allowed.
 		h.Clock.Advance(b.Principal().Session.LastAuthAt.Add(auth.StepUpMaxAge).Sub(h.Clock.Now()))
 		s := h.NewEngine("192.0.2.61").Start()
 		if resp := b.Approve(s.UserCode, tenant, map[string]string{"replaces_machine_id": c.MachineID}); resp.Status != http.StatusNoContent {
@@ -99,7 +90,6 @@ func TestFreshnessWindow(t *testing.T) {
 		if me := meOf(t, b); me.StepUpFresh {
 			t.Fatal("me.response says fresh past the window")
 		}
-		// A step-up makes the same session fresh again.
 		b.StepUp(cptest.Alice.Subject)
 		if me := meOf(t, b); !me.StepUpFresh {
 			t.Fatal("me.response not fresh after a step-up")
@@ -147,8 +137,6 @@ func TestFreshnessWindow(t *testing.T) {
 	})
 }
 
-// A step-up returning another (iss, sub), or completing for another
-// session, is refused, and the session is not refreshed.
 func TestSameIdentitySameSession(t *testing.T) {
 	t.Run("another subject", func(t *testing.T) {
 		h := cptest.New(t)
@@ -188,9 +176,6 @@ func TestSameIdentitySameSession(t *testing.T) {
 	})
 }
 
-// A step-up callback with a stale or absent auth_time refreshes the
-// session, and its cookie value changes (the old one stops working); the
-// sid is kept. The audit says what the provider reported.
 func TestCallbackTimeIsFreshness(t *testing.T) {
 	for name, tc := range map[string]struct {
 		set    func(*oidctest.Settings)

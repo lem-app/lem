@@ -101,6 +101,16 @@ test('a pane header is one row on a phone: at 390 and 320 px every control is on
   const row = head.locator(':scope > div').first();
   for (const width of [390, 320]) {
     await page.setViewportSize({ width, height: 844 });
+    // The tiling lays the pane out from the box it measured, which a loaded
+    // browser does late: its settle starts only then, so first the pane must
+    // span the panes' new box.
+    await expect
+      .poll(() => page.evaluate((id) => {
+        const p = document.querySelector('[data-testid="panes"]')?.getBoundingClientRect();
+        const s = document.querySelector(`[data-testid="slot-${id}"]`)?.getBoundingClientRect();
+        return p !== undefined && s !== undefined && Math.abs(p.width - s.width) <= 1;
+      }, RES.termA.id))
+      .toBe(true);
     await expect(workspace(page).getByTestId('panes')).not.toHaveAttribute('data-settling', 'true');
     const box = await row.boundingBox();
     if (box === null) throw new Error(`no header row at ${width} px`);

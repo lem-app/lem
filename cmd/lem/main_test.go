@@ -47,14 +47,13 @@ func stateHome(t *testing.T) string {
 	}
 	home := t.TempDir()
 	t.Setenv("XDG_STATE_HOME", home)
-	// HOME too: lem status reads the installation (read only), and
-	// tlstrust looks for ~/.config/lem/ca.pem.
+	// lem status reads the installation, and tlstrust looks for
+	// ~/.config/lem/ca.pem.
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", "")
 	return filepath.Join(home, "lem")
 }
 
-// Only the alpha commands exist; the BitBang CLI's are gone.
 func TestOnlyTheAlphaCommands(t *testing.T) {
 	stateHome(t)
 	for _, args := range [][]string{
@@ -71,8 +70,6 @@ func TestOnlyTheAlphaCommands(t *testing.T) {
 	}
 }
 
-// At the command line: not a terminal and no --expect-* flags means
-// enrollment refuses to start.
 func TestEnrollRefusesUnattendedWithoutBothFlags(t *testing.T) {
 	path := stateHome(t)
 	for _, args := range [][]string{
@@ -88,8 +85,6 @@ func TestEnrollRefusesUnattendedWithoutBothFlags(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(path, devstate.KeyFile)); err == nil {
 		t.Fatal("a key was made")
 	}
-	// Without --cp: the hosted service, named first; unattended it still
-	// stops before anything is created or contacted.
 	code, out, stderr := lem(t, "enroll")
 	if code != 2 || !strings.Contains(out, "Enrolling this machine to https://app.lem.gg, the hosted service") ||
 		!strings.Contains(stderr, "--expect-issuer and --expect-account") {
@@ -100,8 +95,7 @@ func TestEnrollRefusesUnattendedWithoutBothFlags(t *testing.T) {
 	}
 }
 
-// The control plane lem enroll uses: --cp, else the default (the one
-// constant a fork changes); an explicit --cp must be an https origin.
+// The default is the one constant a fork changes.
 func TestEnrollOrigin(t *testing.T) {
 	if enroll.DefaultCPOrigin != "https://app.lem.gg" {
 		t.Fatalf("the default is %s", enroll.DefaultCPOrigin)
@@ -133,11 +127,8 @@ func TestStatusAndEngineBeforeEnrollment(t *testing.T) {
 	}
 }
 
-// The pre-v0.1.4 unit runs `lem agent run`
-// with current/lem, so between the update's switch of current and the
-// retirement of that unit (and after a kill or a reboot there), it starts
-// this binary. The hidden alias runs the engine, says once why and what
-// finishes the move, and is in neither the usage nor the help
+// The pre-v0.1.4 unit runs `lem agent run` with current/lem, so it starts
+// this binary between the update's switch and that unit's retirement
 // (legacy.go; delete after v0.2).
 func TestLegacyAgentRunIsEngineRun(t *testing.T) {
 	stateHome(t)
@@ -162,8 +153,6 @@ func TestLegacyAgentRunIsEngineRun(t *testing.T) {
 	}
 }
 
-// `lem engine run` as root exits non-zero before it creates or reads
-// anything in the state directory.
 func TestEngineRefusesToRunAsRoot(t *testing.T) {
 	path := stateHome(t)
 	geteuid = func() int { return 0 }
@@ -177,7 +166,6 @@ func TestEngineRefusesToRunAsRoot(t *testing.T) {
 	}
 }
 
-// identity.key 0644 makes `lem engine run` refuse to start.
 func TestEngineRefusesALooseKey(t *testing.T) {
 	path := stateHome(t)
 	d, err := devstate.Open(path)
@@ -226,7 +214,6 @@ func TestStatusShowsEnrollmentAndControlState(t *testing.T) {
 	if _, out, _ := lem(t, "status"); !strings.Contains(out, "not running") {
 		t.Fatalf("a dead pid shown as connected: %q", out)
 	}
-	// A dead PID is not shown as the engine's, stopped or revoked too.
 	for _, c := range []string{devstate.ControlConnected, devstate.ControlStopped, devstate.ControlRevoked} {
 		_ = d.SaveStatus(devstate.Status{PID: 1 << 30, Control: c})
 		_, out, _ := lem(t, "status")
@@ -236,9 +223,6 @@ func TestStatusShowsEnrollmentAndControlState(t *testing.T) {
 	}
 }
 
-// A member name carrying escape
-// sequences in an enrollment response becomes part of the decode error;
-// lem enroll must not print it raw.
 func TestEnrollPrintsNoRawControlPlaneText(t *testing.T) {
 	stateHome(t)
 	mux := http.NewServeMux()
@@ -274,9 +258,6 @@ func TestEnrollPrintsNoRawControlPlaneText(t *testing.T) {
 	}
 }
 
-// A hostile last_error in status.json is printed sanitised; a
-// revoked machine is shown as removed, and lem engine run refuses to start
-// with exit status 3 and the re-enrol instruction.
 func TestStatusAndEngineRunForAHostileOrRevokedState(t *testing.T) {
 	path := stateHome(t)
 	d, err := devstate.Open(path)

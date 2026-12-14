@@ -34,7 +34,8 @@
 # otherwise; scripts/gate.sh sets it from the machine's cores. Runner i's
 # output lines start "[i] " (from the second), its results go to
 # playwright-<i>/ in the output (the first's to playwright/), and every
-# runner's retried tests are added to playwright/retried.txt.
+# runner's retried tests are added to playwright/retried.txt (each runner's
+# retried.json stays in its own directory).
 #
 # Each run has its own compose projects (lem-rt-<checkout id>-<random>-<i>,
 # or RT_COMPOSE_PROJECT in place of the stem), and each topology a /24 of
@@ -107,13 +108,16 @@ started_up=0
 # finishing its `up` after its teardown would be left running.
 pids=()
 cleanup() {
-  local rc=$? i
+  local rc=$? i copied
   set +e
   [ "${#pids[@]}" = 0 ] || wait "${pids[@]}" 2>/dev/null
   if [ "$started_up" = 1 ]; then
     for i in $TOPOS; do
       rt "$i" --profile run logs --no-color fakecp fakehost >"$(compose_log_of "$i")" 2>&1
-      docker cp "$(runner_of "$i"):/rt/tests/results" "$(results_of "$i")" >/dev/null 2>&1
+      copied=0
+      docker cp "$(runner_of "$i"):/rt/tests/results" "$(results_of "$i")" >/dev/null 2>&1 || copied=$?
+      # Where a pass only on retry is not fatal, a lost record fails the run.
+      if [ "$rc" = 0 ]; then lem_retried_record_ok "$copied" "$(results_of "$i")" <(docker logs "$(runner_of "$i")" 2>&1) || rc=1; fi
     done
     # One list of retried tests for the run (the CI job summary reads it).
     for i in $TOPOS; do
@@ -185,6 +189,9 @@ check_images() {
 }
 
 say "starting $PROJECT (shard: $shard_i/$shard_n; runners: $RT_SPLIT; subnets: ${NETS[*]/%/.0/24})"
+# Read by lib/retry-reporter.ts in the runners: exactly `report` (the merge
+# queue, main's push runs) names a pass only on retry without failing the run.
+[ "${LEM_RETRIED_PASS:-}" != report ] || say "a test that passes only on its retry is reported, not fatal (the merge queue, main)"
 check_images up
 started_up=1
 for i in $TOPOS; do

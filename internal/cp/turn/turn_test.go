@@ -30,7 +30,7 @@ import (
 
 const secret = "turn-secret-0123456789abcdef0123456789"
 
-// Two user IDs in Lem's form (internal/cp/token: "u_" + 26 Crockford).
+// Lem's ID form (internal/cp/token: "u_" + 26 Crockford).
 const (
 	alice = "u_01J00000000000000000000ALC"
 	bob   = "u_01J00000000000000000000B0B"
@@ -68,12 +68,8 @@ func mintIn(t *testing.T, m *turn.Minter, user, machine string, pool turn.Pool) 
 	return 0, ""
 }
 
-// coturn's user-quota keys on the
-// username minus its timestamp, so the part after the colon must name the
-// user: the same for every one of a user's connections, on any machine
-// and at any time, and different for another user. Per-connection names
-// (the earlier "<expiry>:<cid>") would give every credential, harvested
-// or not, a quota of its own.
+// coturn's user-quota keys on the username minus its timestamp: a
+// per-connection suffix would give every harvested credential its own quota.
 func TestHandleIsPerUser(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
 	m := turn.New(turn.Config{URLs: []string{"stun:t:3478", "turn:t:3478?transport=udp"}, Secret: secret, TTL: 10 * time.Minute},
@@ -94,8 +90,7 @@ func TestHandleIsPerUser(t *testing.T) {
 	if a1 != turn.Handle(secret, alice) || b1 != turn.Handle(secret, bob) {
 		t.Fatal("the minted handle is not Handle(secret, user)")
 	}
-	// Many users: no two share a handle (80 bits; a collision here would be
-	// a derivation that ignores most of the ID).
+	// 80 bits: a collision here means a derivation that ignores most of the ID.
 	seen := map[string]string{}
 	for i := 0; i < 5000; i++ {
 		u := "u_01J" + strings.Repeat("0", 17) + strconv.FormatInt(int64(100000+i), 10)[:6]
@@ -107,11 +102,6 @@ func TestHandleIsPerUser(t *testing.T) {
 	}
 }
 
-// the handle does not reveal the user ID. It is keyed (another
-// secret gives another handle, so it cannot be recomputed from the ID
-// alone), it holds no encoding of the ID (no run of the ID's characters,
-// and it is not any base32 of it), and it is exactly the fixed derivation
-// the relay table and meter depend on.
 func TestHandleHidesTheUserID(t *testing.T) {
 	h := turn.Handle(secret, alice)
 	if len(h) != turn.HandleLen || !regexp.MustCompile(`^[a-z2-7]{16}$`).MatchString(h) {
@@ -132,7 +122,6 @@ func TestHandleHidesTheUserID(t *testing.T) {
 			t.Fatalf("handle %q is a base32 encoding of the user ID", h)
 		}
 	}
-	// The derivation itself, computed independently.
 	k := hmac.New(sha256.New, []byte(secret))
 	k.Write([]byte("lem relay handle v1"))
 	mac := hmac.New(sha256.New, k.Sum(nil))
@@ -143,7 +132,6 @@ func TestHandleHidesTheUserID(t *testing.T) {
 	}
 }
 
-// Without a secret no TURN entry is minted, so no handle leaves the CP.
 func TestNoSecretNoHandle(t *testing.T) {
 	m := turn.New(turn.Config{URLs: []string{"stun:t:3478", "turn:t:3478"}, TTL: time.Minute}, nil)
 	for _, pool := range turn.Pools {
@@ -159,16 +147,8 @@ func TestNoSecretNoHandle(t *testing.T) {
 	}
 }
 
-// the credentials of a connection through a
-// share carry the user's second handle, so coturn's user-quota counts them
-// apart from the user's own connections: a hostile shared app that holds
-// every credential it is given fills that pool only. The shared handle is
-// the same for every one of the user's shared connections (one bound per
-// person, not per share), differs from the user's own handle and from any
-// other user's handles of either pool, is keyed, and is not computable
-// from the own handle without the secret: it is the HMAC of the user ID
-// under its own derived key, computed here independently. No mint takes a
-// pool that is not one.
+// A hostile shared app holding every credential it is given must fill only
+// the shared pool, apart from the user's own connections.
 func TestSharedHandle(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
 	m := turn.New(turn.Config{URLs: []string{"stun:t:3478", "turn:t:3478?transport=udp"}, Secret: secret, TTL: 10 * time.Minute},
@@ -198,7 +178,6 @@ func TestSharedHandle(t *testing.T) {
 	if turn.SharedHandle("another-secret-0123456789abcdef0123", alice) == sh1 {
 		t.Fatal("the shared handle does not depend on the secret")
 	}
-	// Many users: no handle of one pool is any user's handle of the other.
 	owns := map[string]bool{}
 	for i := 0; i < 5000; i++ {
 		owns[turn.Handle(secret, "u_01J"+strings.Repeat("0", 17)+strconv.Itoa(100000+i))] = true
@@ -208,7 +187,6 @@ func TestSharedHandle(t *testing.T) {
 			t.Fatal("a shared handle is some user's own handle")
 		}
 	}
-	// The derivation, independently: its own key, from its own label.
 	k := hmac.New(sha256.New, []byte(secret))
 	k.Write([]byte("lem relay shared handle v1"))
 	mac := hmac.New(sha256.New, k.Sum(nil))
@@ -223,11 +201,8 @@ func TestSharedHandle(t *testing.T) {
 	}
 }
 
-// the per-user mint limit is per pool. A
-// shared app that makes its guest's runtime mint on cue (a frame that
-// reports failed, so auto falls back to relay) spends the guest's shared
-// mints only: with them all spent, the guest's own connections still get
-// credentials, and the reverse. Each pool is still bounded.
+// A shared app can make its guest's runtime mint on cue (a frame that reports
+// failed, so auto falls back to relay); that must spend shared mints only.
 func TestMintLimitPerPool(t *testing.T) {
 	for _, c := range []struct{ spent, other turn.Pool }{{turn.Shared, turn.Own}, {turn.Own, turn.Shared}} {
 		m := turn.New(turn.Config{URLs: []string{"turn:t:3478"}, Secret: secret, TTL: time.Minute}, nil)

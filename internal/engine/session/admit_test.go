@@ -20,7 +20,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/lem-app/lem/internal/engine/auth"
 	"github.com/lem-app/lem/internal/engine/protocol"
 	"github.com/lem-app/lem/internal/engine/streamtype"
 )
@@ -36,7 +35,6 @@ func newAdmitSession(t *testing.T, admit func([]byte) (streamtype.StreamHandler,
 	var mu sync.Mutex
 	var sent []sentFrame
 	s := &Session{
-		PIN:      auth.New(""),
 		handlers: map[string]streamtype.StreamHandler{},
 		streams:  make(map[uint32]*streamState),
 		done:     make(chan struct{}),
@@ -86,16 +84,6 @@ func TestAdmitRefusalIsTheResetItNames(t *testing.T) {
 	}
 }
 
-func TestAdmitHandlerServesTheStream(t *testing.T) {
-	h := &countingHandler{}
-	s, _ := newAdmitSession(t, func([]byte) (streamtype.StreamHandler, *Refusal) { return h, nil })
-	s.HandleMessage(protocol.BuildFrame(5, protocol.FlagSYN, []byte(`{"type":"terminal"}`)))
-	s.HandleMessage(protocol.BuildFrame(5, protocol.FlagDAT, []byte("x")))
-	waitFor(t, func() bool { h.mu.Lock(); defer h.mu.Unlock(); return h.onSYN == 1 && h.onDAT == 1 })
-}
-
-// refusingHandler refuses from OnSYN, as the engine's stream handlers
-// do when the resource side turns the stream away after admission.
 type refusingHandler struct {
 	countingHandler
 	reset chan string
@@ -117,8 +105,6 @@ func lastReset(t *testing.T, sent func() []sentFrame) protocol.StreamReset {
 	return reset
 }
 
-// A handler's *Refusal is the stream's reset, with exactly its code and
-// message: not handler_error and the error's own text.
 func TestHandlerRefusalIsTheResetItNames(t *testing.T) {
 	h := &refusingHandler{reset: make(chan string, 1)}
 	s, sent := newAdmitSession(t, func([]byte) (streamtype.StreamHandler, *Refusal) { return h, nil })
@@ -132,7 +118,6 @@ func TestHandlerRefusalIsTheResetItNames(t *testing.T) {
 	}
 }
 
-// Resetter: a handler's own goroutine can end its stream with a fixed reset.
 func TestStreamResetFromTheHandler(t *testing.T) {
 	got := make(chan streamtype.Stream, 1)
 	h := &capturingHandler{got: got}
@@ -144,7 +129,6 @@ func TestStreamResetFromTheHandler(t *testing.T) {
 	if r := lastReset(t, sent); r.StreamID != 11 || r.Code != "unavailable" {
 		t.Fatalf("reset %+v", r)
 	}
-	// The stream is gone: a later DAT reaches nothing.
 	s.HandleMessage(protocol.BuildFrame(11, protocol.FlagDAT, []byte("x")))
 	if err := st.WriteDAT([]byte("x")); err == nil {
 		t.Fatal("a reset stream still writes")

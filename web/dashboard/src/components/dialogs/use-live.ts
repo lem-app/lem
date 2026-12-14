@@ -15,8 +15,6 @@
 
 import { useEffect, useRef, type RefObject } from 'react';
 
-/** true while the component is mounted: an answer that arrives after its
- * dialog closed changes nothing on screen. */
 export function useLive(): RefObject<boolean> {
   const live = useRef(true);
   useEffect(() => {

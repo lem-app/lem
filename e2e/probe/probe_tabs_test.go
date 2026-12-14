@@ -17,17 +17,8 @@
 
 package probe
 
-// Own tabs' switch, from outside a browser: where
-// own tabs are on (control.json: the switch on, frames cross-site) the
-// dashboard offers them and a t host serves the shell; where they are off
-// (the allowance lane: the switch off on the same cross-site layout; the
-// samesite lane: the switch on, frames same-site, kept off by the site
-// check) me.response says nothing of them, POST /v1/tabs and every t host
-// API route are the dashboard's uniform not_found, a t host document is the
-// refusal page any host Lem does not know gets, the dashboard's /tab/<label>
-// is its page for any address, and the frames admit the dashboard alone.
-// scripts/e2e.sh says which (LEM_E2E_OWN_TABS). The flows themselves are
-// the browsers' (e2e/tests/specs/own-tabs.spec.ts).
+// scripts/e2e.sh says whether own tabs are on in this lane (LEM_E2E_OWN_TABS);
+// the flows themselves are e2e/tests/specs/own-tabs.spec.ts.
 
 import (
 	"bytes"
@@ -86,9 +77,7 @@ func TestOwnTabs(t *testing.T) {
 		return
 	}
 
-	// Off. A t host's document: Lem's one refusal page (what any host Lem
-	// does not know gets), byte for byte the one a frame's own page gets at
-	// top level. (No unknown name is asked: the egress check allows none.)
+	// No unknown name is asked: the egress check allows none.
 	q, qBody := b.Raw(http.MethodGet, "https://"+rHost+"/__bb/term", nil, doc)
 	if q.StatusCode != http.StatusForbidden || !bytes.Contains(qBody, []byte("only works inside the Lem dashboard")) {
 		t.Fatalf("precondition: a terminal's page at top level is not the refusal page: %d %.200s", q.StatusCode, qBody)
@@ -102,7 +91,6 @@ func TestOwnTabs(t *testing.T) {
 			t.Fatalf("own tabs off: a t host's %s: %d %.200s", p, r.StatusCode, body)
 		}
 	}
-	// The dashboard's uniform not_found: an API route that never existed.
 	ghostSt, ghost := b.APIRaw(http.MethodPost, "/v1/no-such-route", []byte("{}"))
 	if ghostSt != http.StatusNotFound {
 		t.Fatalf("precondition: a route that never existed: %d %s", ghostSt, ghost)
@@ -127,14 +115,11 @@ func TestOwnTabs(t *testing.T) {
 			t.Fatalf("own tabs off: %s %s: %d %s", c.method, c.path, st, body)
 		}
 	}
-	// The dashboard's /tab/<label>: its page for any address it has no
-	// route for, as before own tabs.
 	page, pageBody := b.Raw(http.MethodGet, top.CP+"/tab/"+label, nil, doc)
 	other, otherBody := b.Raw(http.MethodGet, top.CP+"/no-such-page", nil, doc)
 	if page.StatusCode != other.StatusCode || !bytes.Equal(pageBody, otherBody) {
 		t.Fatalf("own tabs off: /tab/<label> %d, another address %d: not the same page", page.StatusCode, other.StatusCode)
 	}
-	// A frame admits the dashboard alone.
 	if ancestors != "frame-ancestors "+top.CP {
 		t.Fatalf("own tabs off: a terminal frame's ancestors are %q, want the dashboard alone", ancestors)
 	}

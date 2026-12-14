@@ -13,16 +13,8 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The admin API's responses. The Go
-// side is internal/cp/adminweb (api.go); the two are kept field for field.
-// Times are Unix milliseconds UTC; sizes are bytes; null means unknown or
-// never. Every response carries now_ms, the server's clock, which relative
-// times are computed from.
-//
-// Beside every user id is that user's email, and beside every machine id
-// that machine's name, in a field
-// named for the id: owner_email beside owner_user_id, machine_name beside
-// machine_id. "" when the user or machine is gone, or the id is "".
+// Kept field for field with internal/cp/adminweb. Times are Unix ms UTC; null means unknown or
+// never.
 
 export type Ms = number;
 
@@ -39,10 +31,8 @@ export type AttentionLevel = 'critical' | 'warning' | 'info';
 export interface Attention {
   level: AttentionLevel;
   code: string;
-  /** One sentence, the operator's language. */
   title: string;
   count: number;
-  /** An admin path: /admin/relay, /admin/audit?group=security, ... */
   link: string;
 }
 
@@ -63,7 +53,7 @@ export interface LiveCounts {
 }
 
 export interface Daily {
-  day: string; // YYYY-MM-DD (UTC)
+  day: string;
   new_users: number;
   sign_ins: number;
   machines_enrolled: number;
@@ -73,7 +63,7 @@ export interface Service {
   public_origin: string;
   version: string;
   commit: string;
-  latest_engine_version: string; // "" when this build is not a release
+  latest_engine_version: string;
   started_ms: Ms;
   signup: 'allowlist' | 'open';
 }
@@ -94,12 +84,11 @@ export interface Overview {
   live: LiveCounts;
   relay: {
     enabled: boolean;
-    /** The plan's allowances (-1 unlimited): own machines, and what is
-     * shared with users. */
+    // -1 means unlimited.
     allowance_bytes: number;
     shared_allowance_bytes: number;
     budget_bytes: number | null;
-    month: string; // YYYY-MM
+    month: string;
     month_bytes: number;
     projected_bytes: number | null;
     users_over: number;
@@ -110,7 +99,6 @@ export interface Overview {
   signups: { refused_in_window: number };
   reports: { in_window: number; total: number };
   daily: Daily[];
-  /** True when event counts stopped at the newest 100,000 audit events. */
   events_truncated: boolean;
 }
 
@@ -118,16 +106,14 @@ export type UserStatus = 'active' | 'disabled';
 
 export interface UserRow {
   id: string;
-  /** The user's email ("" when the provider sent none). */
   email: string;
-  provider: string; // the issuer's slug, or its URL when no longer configured
+  provider: string;
   status: UserStatus;
   created_ms: Ms;
   last_seen_ms: Ms | null;
   machines: number;
   sessions_live: number;
   relay_month_bytes: number;
-  /** The user's plan ("free", ...). */
   plan: string;
 }
 
@@ -139,17 +125,13 @@ export interface AuditEvent {
   actor_email: string;
   tenant_id: string;
   machine_id: string;
-  /** The machine's name now. */
   machine_name: string;
   enrollment_id: string;
   session_sid: string;
   kid: string;
   entry_id: string;
-  /** In lists: the network (/24 or /48). On a user's or machine's page: the address. */
   client: string;
   reason: string;
-  /** The machine's name at the event: only on a user's or machine's page;
-   * "" in the audit log. */
   alias: string;
   previous_alias: string;
 }
@@ -178,8 +160,6 @@ export interface UserMachine {
   last_seen_ms: Ms | null;
 }
 
-/** A user's relay month: bytes is the own pool's (their own machines),
- * shared_bytes the shared pool's (what is shared with them). */
 export interface MonthBytes {
   month: string;
   bytes: number;
@@ -199,38 +179,27 @@ export interface UserDetail {
     status: UserStatus;
     created_ms: Ms;
     tenant_id: string;
-    /** The user's plan ("free", ...). */
     plan: string;
   };
   signup: 'allowlist' | 'open';
   allow_entries: { id: string; kind: 'email' | 'subject'; created_ms: Ms; bound_ms: Ms | null }[];
-  /** The command that disallows this account, for copying. */
   disallow_command: string;
   sessions: SessionRow[];
   machines: UserMachine[];
-  /** This user's effective allowances, own machines and shared with them;
-   * -1 = unlimited. */
+  // -1 means unlimited.
   relay: { enabled: boolean; allowance_bytes: number; shared_allowance_bytes: number; months: MonthBytes[] };
-  /** Every limit key, the operator's overrides marked. */
   limits: Limit[];
-  /** The command that sets this user's entitlements, for copying. */
   entitle_command: string;
   workspace: { revision: number; updated_ms: Ms } | null;
   events: AuditEvent[];
 }
 
-/** One limit as it applies to a user. */
 export interface Limit {
   key: string;
-  /** What the limit is, in a sentence. */
   doc: string;
-  /** Already formatted: "20 GB", "unlimited", "on", "5". */
   value: string;
-  /** Set by the operator for this user. */
   overridden: boolean;
-  /** Only when overridden. */
   set_ms: Ms | null;
-  /** Only when overridden; "" when none. */
   note: string;
 }
 
@@ -238,7 +207,6 @@ export type MachineStatus = 'active' | 'revoked';
 
 export interface MachineRow {
   id: string;
-  /** Its owner's name for it (the alias). */
   name: string;
   owner_user_id: string;
   owner_email: string;
@@ -270,7 +238,7 @@ export interface MachineDetail {
   inventory: {
     updated_ms: Ms;
     seq: number;
-    terminals: Record<string, number>; // state → count
+    terminals: Record<string, number>;
     apps: Record<string, number>;
     unknown: number;
   } | null;
@@ -285,7 +253,6 @@ export interface EnrollmentRow {
   id: string;
   status: EnrollmentStatus;
   expired: boolean;
-  /** Pending, and no poll for 3 poll intervals. */
   not_polling: boolean;
   os: string;
   engine_version: string;
@@ -297,7 +264,7 @@ export interface EnrollmentRow {
   last_poll_ms: Ms | null;
   approver_user_id: string;
   approver_email: string;
-  machine_id: string; // the machine it became, "" until confirmed
+  machine_id: string;
   machine_name: string;
   replaces_machine_id: string;
   replaces_machine_name: string;
@@ -323,10 +290,9 @@ export interface Signups {
     id: string;
     provider: string;
     kind: 'email' | 'subject';
-    subject: string; // "" for an email entry not yet bound
-    user_id: string; // "" when not bound
-    /** The bound user's email, never the entry's own (that is shown on
-     * asking, signupEmail). */
+    subject: string;
+    user_id: string;
+    // The bound user's email, never the entry's own address.
     user_email: string;
     user_status: UserStatus | '';
     created_ms: Ms;
@@ -340,11 +306,8 @@ export interface Signups {
     in_7d: number;
     kept_max: number;
   };
-  /** Users no entry admits. */
   without_entry: SignupUser[];
-  /** The newest 50 users, entry or not. */
   recent_users: SignupUser[];
-  /** The newest 500 disabled users. */
   disabled_users: SignupUser[];
 }
 
@@ -359,20 +322,17 @@ export interface SignupUser {
 export interface Relay {
   now_ms: Ms;
   enabled: boolean;
-  /** The plan's allowances (-1 unlimited), own and shared. */
+  // -1 means unlimited.
   allowance_bytes: number;
   shared_allowance_bytes: number;
   budget_bytes: number | null;
   month: string;
   months: string[];
-  /** Both pools; month_shared_bytes is the shared pool's part. */
   month_bytes: number;
   month_shared_bytes: number;
   projected_bytes: number | null;
   totals: { month: string; bytes: number; users: number }[];
-  /** One row per user and pool. share: bytes over the user's allowance of
-   * the pool, 0..n (1 = 100%); 0 when unlimited. allowance_bytes: the
-   * user's of the pool, -1 = unlimited. */
+  // share: bytes over the allowance, 1 = 100%, 0 when unlimited. allowance_bytes: -1 = unlimited.
   users: {
     user_id: string;
     user_email: string;
@@ -387,19 +347,15 @@ export interface Relay {
   live: { connections: number; relay_only: number };
 }
 
-/** An abuse report. Its own words are read one at a
- * time through reports/{id}/text, never listed. */
+// Its own words are read one at a time through reports/{id}/text, never listed.
 export interface ReportRow {
   id: string;
   created_ms: Ms;
   reason: string;
-  /** "" for an anonymous visitor. */
   reporter_user_id: string;
   reporter_email: string;
-  /** "" when absent. */
   subject_user_id: string;
   subject_email: string;
-  /** "" when absent. */
   subject_grant_id: string;
   text_bytes: number;
 }
@@ -411,7 +367,6 @@ export interface Reports extends Paged<ReportRow> {
 export interface Audit {
   now_ms: Ms;
   items: AuditEvent[];
-  /** Pass as `before` for the next (older) page; null at the end. */
   next_before: number | null;
   types: string[];
   groups: { id: string; label: string }[];
@@ -433,7 +388,6 @@ export interface System {
     turn_urls: string[];
     turn_ttl_s: number;
     turn_allowance_bytes: number;
-    /** What is shared with users; unset, the own one. */
     turn_shared_allowance_bytes: number;
     relay_budget_bytes: number | null;
     providers: Provider[];
@@ -443,7 +397,7 @@ export interface System {
     schema_version: number;
     size_bytes: number;
     migrations: { version: number; name: string; applied_ms: Ms }[];
-    counts: Record<string, number>; // table → rows
+    counts: Record<string, number>;
   };
   signing_keys: { kid: string; state: 'active' | 'withdrawn'; created_ms: Ms; withdrawn_ms: Ms | null }[];
   live: LiveCounts;

@@ -28,9 +28,7 @@ import (
 	"testing"
 )
 
-// TestDarwinEngineLogHelper is the child of TestDarwinEngineLogTakesStdio:
-// it does what lem engine run does first, then writes to stdout, logs to
-// stderr and panics.
+// The child of TestDarwinEngineLogTakesStdio.
 func TestDarwinEngineLogHelper(t *testing.T) {
 	if os.Getenv("LEM_TEST_ENGINELOG_CHILD") != "1" {
 		t.Skip("helper process")
@@ -42,8 +40,7 @@ func TestDarwinEngineLogHelper(t *testing.T) {
 	panic("child: planted panic")
 }
 
-// With LEM_LOG_FILE set, stdout, stderr and a Go panic all land in the
-// file, and nothing reaches the original fds (launchd's /dev/null).
+// Nothing may reach the original fds (launchd's /dev/null).
 func TestDarwinEngineLogTakesStdio(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "engine.log")
 	if err := os.WriteFile(path, []byte("earlier run\n"), 0o600); err != nil {
@@ -74,9 +71,7 @@ func TestDarwinEngineLogTakesStdio(t *testing.T) {
 	t.Logf("LEM_LOG_FILE: stdout, stderr and a panic landed in the file (%d bytes); nothing on the original fds", len(got))
 }
 
-// a log file of another user, even one
-// this user may write, is refused and left as it was. The macOS job's
-// second user owns it (sudo chown).
+// The macOS job's second user owns it (sudo chown).
 func TestDarwinEngineLogRefusesAnotherUsersFile(t *testing.T) {
 	other := os.Getenv("LEM_TEST_FOREIGN_USER")
 	if other == "" {

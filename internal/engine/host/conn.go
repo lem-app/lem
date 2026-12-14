@@ -32,7 +32,6 @@ import (
 	"github.com/pion/ice/v4"
 	"github.com/pion/webrtc/v4"
 
-	"github.com/lem-app/lem/internal/engine/auth"
 	swsp "github.com/lem-app/lem/internal/engine/protocol"
 	"github.com/lem-app/lem/internal/engine/session"
 	"github.com/lem-app/lem/internal/protocol"
@@ -666,7 +665,7 @@ func (hc *hostConn) attach() {
 // A terminal connection is outside the engine-wide budget, so app traffic never refuses
 // a terminal's stream or input.
 func (hc *hostConn) newSession() *session.Session {
-	s := session.New(hc.dc, auth.New(""), false)
+	s := session.New(hc.dc, false)
 	s.Admit = hc.admit
 	if len(hc.grant.Scopes) == 1 {
 		ref := hc.grant.Scopes[0].Resource
