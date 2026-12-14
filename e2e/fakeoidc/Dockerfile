@@ -2,8 +2,8 @@
 # Copyright (c) 2025 Lem
 #
 # The fake OpenID Provider for the end-to-end harness (tests only): the
-# in-process provider of internal/cp/oidctest, as a static binary. See
-# README.md beside this file. Not yet part of e2e/compose.yaml.
+# in-process provider of internal/cp/oidctest, as a static binary. Not yet
+# part of e2e/compose.yaml.
 #
 # Build context: the repository root, narrowed by Dockerfile.dockerignore.
 #   docker build -f e2e/fakeoidc/Dockerfile -t lem-e2e-fakeoidc:local .

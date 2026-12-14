@@ -43,52 +43,9 @@ sharing an account means:
   delete the snapshots (and deleting `lem-cp` deletes its automatic snapshots too). The account's
   other principals are therefore inside Lem's trust boundary.
 
-## The resources at a glance
-
-| # | Resource | Name | Region | Settings | $/month |
-|---|---|---|---|---|---|
-| 1 | Budget (guard) | `lem-lightsail` | global | COST, $30/month plus any other Lightsail use, filtered to the service Amazon Lightsail; email at 100 % actual and 100 % forecast | 0 |
-| 1a | Cost Anomaly Detection subscription (guard) | `lem-anomalies` | global | on the account's AWS-services monitor (created if there is none); daily email, anomalies ≥ $10 | 0 |
-| 1b | Budget (report) | `lem-monthly` | global | COST, $30/month, filtered to tag `project=lem`; made after the tag is active (step 2b) | 0 |
-| 2 | SNS topic + email subscription | `lem-alerts` | us-east-1 | receives the Route 53 health-check alarms; tagged | 0 |
-| 3 | Lightsail contact method | email | your region | one per region, shared with any other Lightsail use there | 0 |
-| 4 | Lightsail key pair | `lem-owner` | your region | your RSA public key, imported; tagged | 0 |
-| 5 | Lightsail instance (CP) | `lem-cp` | your region | bundle `micro_3_0`: 1 GB RAM, 2 vCPU, 40 GB SSD, 2 TB transfer; blueprint `ubuntu_24_04`; IPv4 only; tagged | 7.00 |
-| 6 | Lightsail instance (TURN) | `lem-turn` | your region | bundle `micro_3_0`, as above (not `nano_3_0`: 512 MB without swap runs out of memory during apt jobs) | 7.00 |
-| 7 | Static IPv4 | `lem-cp-ip` → `lem-cp` | your region | attached (static IPs take no tags) | 0 (attached) |
-| 8 | Static IPv4 | `lem-turn-ip` → `lem-turn` | your region | attached | 0 (attached) |
-| 9 | Lightsail metric alarm | `lem-cp-network-out` | your region | `NetworkOut` ≥ 1 GB per 5 min, 2 of 3 periods → email | 0 |
-| 10 | Lightsail metric alarm | `lem-turn-network-out` | your region | `NetworkOut` ≥ 3 GB per 5 min, 2 of 3 periods → email | 0 |
-| 11 | Instance firewall (IPv4) | `lem-cp` | — | TCP 22 from your /32 and `lightsail-connect`; TCP 80, TCP 443 from anywhere | 0 |
-| 12 | Instance firewall (IPv4) | `lem-turn` | — | TCP 22 as above; TCP 80, TCP 443, UDP 3478, UDP 49160-49999, TCP 9201 from anywhere | 0 |
-| 13 | Instance metadata options | both | — | IMDSv2 required, hop limit 1 (containers cannot reach it) | 0 |
-| 14 | Automatic snapshots | `lem-cp` | — | daily at 09:00 UTC, the 7 newest kept (Lightsail's rule); deleted with the instance | 1-2 |
-| 15 | Weekly manual snapshot | `lem-cp-weekly-<date>` | your region | a copy of the newest automatic snapshot every Sunday, the 4 newest kept ([`backup-restore.md`](backup-restore.md)) | 0.50-1 |
-| 16 | IAM user | `lem-cp-dns01` | global | no console access; one inline policy; one access key, rotated every 90 days; tagged | 0 |
-| 17 | IAM inline policy | `lem-cp-dns01-route53` | global | `deploy/aws/route53-acme-policy.json.template`, rendered (step 6): TXT at the two `_acme-challenge` names only, UPSERT/DELETE only, only from `lem-cp-ip` | 0 |
-| 18 | Route 53 records in your zone | see steps 7-9 | global | A `app`, `*.u`, `turn` (TTL 300); CAA `app`, `u`, `turn` (TTL 300); created, never replacing anything | < 0.10 |
-| 19 | Route 53 health check | `lem-app-https` | global | HTTPS `$APP_HOST:443/healthz`, SNI, every 30 s, 3 failures; tagged | 1.50-2.75 |
-| 20 | Route 53 health check | `lem-turn-tls` | global | TCP `$TURN_HOST:443`, every 30 s, 3 failures; tagged | 0.50-0.75 |
-| 21 | Route 53 health check | `lem-turn-warning` | global | TCP `<TURN static IP>:9201`, every 30 s, 3 failures; tagged | 0.50-0.75 |
-| 22 | CloudWatch alarms | `lem-app-https`, `lem-turn-tls`, `lem-turn-warning` | us-east-1 | `AWS/Route53 HealthCheckStatus` Minimum < 1 for 2 of 2 minutes → `lem-alerts`; tagged | 0.30 |
-| — | The 1800 GB transfer stop | on `lem-turn` | — | not an AWS resource: the TURN host's self-check (`LEM_BYTE_STOP_GB=1800` in its `lem.env`: `micro_3_0` includes 2 TB a month; `lem.env.example`'s 900 is for a 1 TB instance; `deploy/bin/lem-selfcheck`) | 0 |
-| | **Total** | | | plus the zone's own $0.50 | **≈ 18.50-21.30** |
-
-Another TURN instance name works too, if every command below that names it is changed with it.
-
-HTTPS is a Route 53 "optional feature" (+$1.00 for an AWS endpoint, +$2.00 otherwise, on the
-$0.50/$0.75 base: https://aws.amazon.com/route53/pricing/). Whether a Lightsail static IP counts as
-an AWS endpoint is not settled by that page, hence the ranges.
-
 Not created: the frames' own domain (added later, by [`frame-domain.md`](frame-domain.md)),
 anything at the zone's apex, MX or SPF, a load balancer, any IPv6 address, an off-host audit log, a
 second region.
-
-Why these numbers: `NetworkOut` is Lightsail's 5-minute sum in bytes. 1 GB per 5 minutes is 3.3 MB/s
-sustained, far above the dashboard's own traffic; 3 GB per 5 minutes on the TURN instance is 10
-MB/s, half of what one hostile user's 16 allocations can send (20 MB/s). Two of
-three periods: an alarm within 10-15 minutes, not on a single burst. The health checks fail after
-3 × 30 s, the alarms after 2 more minutes: an outage mails within about 4 minutes.
 
 ## 0. Variables, and what is already in your zone (re-runnable)
 
@@ -130,7 +87,7 @@ Check the bundles (prices and sizes change rarely, but check):
 aws lightsail get-bundles --query "bundles[?bundleId=='micro_3_0'].[bundleId,price,ramSizeInGb,diskSizeInGb,transferPerMonthInGb]" --output table
 ```
 
-Expected: `micro_3_0` 7.0, 1.0, 40, 2048. If the id differs, pick the bundle with exactly those
+Expected: `micro_3_0` 7.0, 1.0, 40, 2048 (not `nano_3_0`: 512 MB without swap runs out of memory during apt jobs). If the id differs, pick the bundle with exactly those
 figures (IPv4 included, not an `_ipv6_` bundle).
 
 ## 1. Cost guards and contacts
@@ -299,6 +256,12 @@ alarm lem-cp 1000000000
 alarm lem-turn 3000000000
 ```
 
+Why these numbers: `NetworkOut` is Lightsail's 5-minute sum in bytes. 1 GB per 5 minutes is 3.3 MB/s
+sustained, far above the dashboard's own traffic; 3 GB per 5 minutes on the TURN instance is 10
+MB/s, half of what one hostile user's 16 allocations can send (20 MB/s). Two of
+three periods: an alarm within 10-15 minutes, not on a single burst. The health checks fail after
+3 × 30 s, the alarms after 2 more minutes: an outage mails within about 4 minutes.
+
 The transfer alarms go up as soon as the instances exist: traffic, and cost, can start before DNS.
 The instances were created IPv4 only, so the IPv6 firewall, whose default opens SSH to everyone,
 does not exist. Keep it so: no AAAA records.
@@ -326,11 +289,7 @@ aws lightsail put-instance-public-ports --instance-name lem-turn --port-infos '[
 for name in lem-cp lem-turn; do aws lightsail get-instance-port-states --instance-name "$name" --output table; done
 ```
 
-What each port is: CP 80 redirects the dashboard to HTTPS and answers nothing else; CP 443 is nginx
-(dashboard, API, the label hosts). TURN 80 is lego's HTTP-01 listener, only while `lem-renew`
-runs (otherwise closed at the host); TURN 443 is `turns:`; UDP 3478 is STUN and `turn:`; UDP
-49160-49999 is coturn's relay range (840 ports); TCP 9201 is the warning listener the
-`lem-turn-warning` health check connects to (it answers 204 and nothing else). The Lightsail
+The Lightsail
 firewall does not filter the private network between the two instances, nor anything outbound:
 the hosts' own nftables table does the former (`LEM_PRIVATE_DROP` set to the region's Lightsail
 private range, `172.26.0.0/16`).
@@ -338,9 +297,7 @@ private range, `172.26.0.0/16`).
 ## 5. Provision both instances (on each, over SSH)
 
 Follow [`deploy.md`](deploy.md) "Provisioning" for each instance: copy the bundle to `/opt/lem`,
-write `/etc/lem/lem.env`, run `sudo /opt/lem/deploy/host/provision.sh` (it refuses a host account
-holding one of the containers' uids, an existing `daemon.json` that differs, or Ubuntu's
-`docker.io`). On the CP instance `lem.env` holds `LEM_AWS_HOSTED_ZONE_ID=$ZONE_ID` and
+write `/etc/lem/lem.env`, run `sudo /opt/lem/deploy/host/provision.sh`. On the CP instance `lem.env` holds `LEM_AWS_HOSTED_ZONE_ID=$ZONE_ID` and
 `LEM_CP_PUBLIC_IP=$CP_IP`.
 
 ## 6. The IAM user and its scoped Route 53 policy (CP instance only)
@@ -369,14 +326,7 @@ key was created and is now lost: `aws iam list-access-keys --user-name lem-cp-dn
 `aws iam delete-access-key --user-name lem-cp-dns01 --access-key-id <that id>` before trying again
 (a user holds at most two keys).
 
-The bundle test runs lego against a fake Route 53 that enforces this same rendered policy: every
-call lego makes is allowed, and an A record, a TXT at another name, a CREATE, the same change from
-another address, and a zone listing are refused. Route 53 documents `aws:SourceIp` for its IAM
-conditions
-(https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/specifying-rrset-conditions.html), and
-IAM says the key is in every request except through a VPC endpoint
-(https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_condition-keys.html). lego
-calls Route 53's public endpoint from the CP's static address. If the address Route 53 sees were
+If the address Route 53 sees were
 another, the first staging `lem-renew` in step 8 would get AccessDenied, before any DNS or user
 exists: correct the address in `lem.env` and render the policy again.
 
@@ -438,9 +388,6 @@ done
 dig +short CAA "$APP_HOST"; dig +short CAA "$SUFFIX"; dig +short CAA "$TURN_HOST"
 ```
 
-The bundle test checks that these lines name each registered account with the right method at the
-right names (pebble checks no CAA, so issuance under CAA is first proven by the staging run below).
-
 Then certificates, staging first: set `LEM_ACME_SERVER` back to staging on both instances and run
 `sudo /opt/lem/deploy/bin/lem-renew`; when both succeed, set production and run, on each instance,
 **inside `tmux`** (so that an SSH drop or a stray Ctrl-C never reaches the run), and **outside the
@@ -456,12 +403,8 @@ sudo /opt/lem/deploy/bin/lem-renew --fresh; echo "exit $?"     # must end "a new
 
 Not `--renew-force`: lego would send the staging certificate as ARI's `replaces`, which production
 refuses ("path contained an Authority Key Identifier that did not match a known issuer"), and on
-the TURN host it first sleeps a random 6 minutes. `--fresh` moves this instance's certificate files
-aside (`/var/lib/lem/lego/certificates.replaced/`), issues as for a first certificate, and moves
-them back (and checks they are back) if lego fails or the run is interrupted; a leftover from an
-interrupted run is put back first, and one `lem-renew` runs at a time (a lock). `lem-renew` exits
-non-zero whenever lego fails, and reloads nothing then, so the `echo` shows the outcome. By hand,
-the same thing is: move `certificates/cp.*` (CP) or `certificates/turn.*` (TURN) out of
+the TURN host it first sleeps a random 6 minutes. By hand,
+`--fresh` is: move `certificates/cp.*` (CP) or `certificates/turn.*` (TURN) out of
 `/var/lib/lem/lego/certificates/`, then a plain `lem-renew`. From then on the timers renew.
 
 ## 9. Start, check before DNS, then publish
