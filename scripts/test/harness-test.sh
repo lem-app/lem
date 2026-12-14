@@ -28,7 +28,7 @@
 # reservations (lem_pick_subnet); 25 the migration-pins check; 26
 # check-citations.sh; 27 the runtime suite's runner count (lem_runners);
 # 28 who may make a pass only on retry not fatal (scripts/retried-pass.sh,
-# the workflows that set LEM_RETRIED_PASS); 29 the CI dependency images
+# the workflows that set LEM_RETRIED_PASS); 30 the CI dependency images
 # (lem_deps_*: their hash, and the signature a job requires).
 #
 #   scripts/test/harness-test.sh [PATTERN]   (inside the container)

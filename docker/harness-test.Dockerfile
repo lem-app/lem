@@ -44,7 +44,7 @@ COPY --chown=10001:10001 web/dashboard/scripts/check-rules.mjs /work/repo/web/da
 # The host guard hook's wiring (scripts/hooks/host-guard.sh).
 COPY --chown=10001:10001 .claude/settings.json /work/repo/.claude/settings.json
 # The test Dockerfiles and what their dependency stages copy, for the
-# dependency images' hash and trust (section 29). Outside the repository's tree.
+# dependency images' hash and trust (section 30). Outside the repository's tree.
 COPY --chown=10001:10001 docker/go.Dockerfile docker/go.Dockerfile.dockerignore /work/deps/docker/
 COPY --chown=10001:10001 web/tests-runtime/images/Dockerfile web/tests-runtime/images/Dockerfile.dockerignore /work/deps/web/tests-runtime/images/
 COPY --chown=10001:10001 e2e/images/Dockerfile e2e/images/Dockerfile.dockerignore /work/deps/e2e/images/

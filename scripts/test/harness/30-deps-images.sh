@@ -14,13 +14,13 @@
 # or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 # Public License for more details.
 # ---------------------------------------------------------------------------
-# Harness tests, section 29: the CI dependency images (scripts/lib/build.sh,
+# Harness tests, section 30: the CI dependency images (scripts/lib/build.sh,
 # lem_deps_*): the hash of their inputs, and a job's trust in them, against
 # a fake registry (docker), cosign and curl.
 # Sourced by scripts/test/harness-test.sh; not run alone.
 # ---------------------------------------------------------------------------
 
-# ---- 29. dependency images ----------------------------------------------------
+# ---- 30. dependency images ----------------------------------------------------
 D=/work/deps-fake
 DB="$D/bin"
 DRT="$D/runner-temp"

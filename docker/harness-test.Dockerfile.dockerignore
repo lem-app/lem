@@ -2,7 +2,7 @@
 # host scripts (lem_rotate_coturn_log), the Claude Code settings that
 # wire the host guard hook, and the workflows (their guards, sections 16
 # and 17), and what carries LEM_RETRIED_PASS into the browser runners
-# (section 28), and the dependency images' inputs (section 29).
+# (section 28), and the dependency images' inputs (section 30).
 *
 !scripts/
 !deploy/bin/
