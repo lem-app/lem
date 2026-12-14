@@ -327,3 +327,34 @@ test('reload: D reloaded, the app reopens through its registered worker', async 
   expect(await again.evaluate(() => document.getElementById('app')?.textContent)).toBe(RES.a1.id);
   expect(await (await resourceFrame(page, RES.a1)).evaluate(() => navigator.serviceWorker.controller !== null)).toBe(true);
 });
+
+test("a frame its old worker controls loads no app until its init has started the worker (the session-cookie sweep asked first), however late the registration", async ({ page, browserName }) => {
+  test.fixme(browserName === 'firefox', 'Firefox: a second connection in one origin gathers no candidates in this harness (web/tests-runtime/README.md, Skips)');
+  await signIn(page);
+  await open(page, RES.a1);
+  await contentFrame(page, RES.a1);
+  // From the reload on, the connection frame's registration waits for the
+  // test: a register() stuck behind another job, as browsers do.
+  await page.addInitScript(() => {
+    if (location.pathname !== '/__bb/start') return;
+    const register = ServiceWorkerContainer.prototype.register;
+    let release = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    (window as unknown as { __release: () => void }).__release = release;
+    ServiceWorkerContainer.prototype.register = function (...a: Parameters<typeof register>) {
+      return gate.then(() => register.apply(this, a));
+    };
+  });
+  await page.reload();
+  const t0 = Date.now();
+  await open(page, RES.a1);
+  const conn = await resourceFrame(page, RES.a1);
+  expect(await conn.evaluate(() => navigator.serviceWorker.controller !== null), 'precondition: the old worker controls the frame').toBe(true);
+  // The session is open; the content frame would follow at once.
+  await page.waitForTimeout(1000);
+  expect(conn.childFrames(), 'a content frame before the init hook ended').toHaveLength(0);
+  expect((await hostLog('syn')).filter((l) => l.at >= t0 && l.resource === RES.a1.id), 'an app request before the init hook ended').toEqual([]);
+  await conn.evaluate(() => (window as unknown as { __release: () => void }).__release());
+  const again = await contentFrame(page, RES.a1);
+  expect(await again.evaluate(() => document.getElementById('app')?.textContent)).toBe(RES.a1.id);
+});

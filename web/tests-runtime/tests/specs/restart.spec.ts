@@ -88,6 +88,13 @@ async function shell(page: Page, r: Res = RES.termA): Promise<Frame> {
   await f.locator('.xterm').click();
   await page.keyboard.type('echo marker-before\r');
   await expect(f.locator('.lem-test-rows')).toContainText('marker-before');
+  // Count from the connection the shell is on: on a loaded machine the first
+  // 'auto' attempt can miss AUTO_FALLBACK_MS and be replaced by a relay-only
+  // one before the shell is up, and the tests are about what happens to the
+  // open one.
+  const on = (await made(r)).at(-1);
+  if (on === undefined) throw new Error('no connection');
+  began = on.at;
   return f;
 }
 

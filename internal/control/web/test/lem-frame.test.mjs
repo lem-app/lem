@@ -236,6 +236,14 @@ test('a prepare sent right behind init waits for init, and is not dropped', asyn
     assert.ok(s.types().includes('fp'));
 });
 
+test('a prepare behind init does not wait for its hook (the app frame starting its worker)', async () => {
+    const s = setup({ kind: 'app', host: byId('base-app').host, hooks: { onInit: () => new Promise(() => {}) } });
+    s.send(initFor('base-app', 'app'));
+    s.send({ v: 1, t: 'prepare' });
+    await settle();
+    assert.ok(s.types().includes('fp'), 'a prepare held behind a hook that never ends');
+});
+
 test('prepare before init is dropped', async () => {
     const s = setup();
     s.send({ v: 1, t: 'prepare' });

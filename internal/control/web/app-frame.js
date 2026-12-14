@@ -199,6 +199,53 @@ function main() {
     let requests = null;
     let sockets = null;
     let open = false;
+    // The init hook's run (begin): the frame does not wait for it before the
+    // connection, but the content frame does (onSession).
+    let started = null;
+
+    const begin = async () => {
+        requests = new ProxyRequests(frame.swsp, hooks, false);
+        sockets = new SocketBridge(frame.swsp, hooks, false);
+        // The worker's requests, and its question whether this frame
+        // is connected (pickConnection in label-sw.js).
+        navigator.serviceWorker.addEventListener('message', (event) => {
+            if (event.data?.type === 'proxy_request' && event.ports[0]) {
+                requests.start(event.data, event.ports[0]);
+            } else if (event.data?.type === 'connection_state' && event.ports[0]) {
+                event.ports[0].postMessage({ type: 'connection_state', connected: open });
+            }
+        });
+        // ws-shim.js in the content frame. Exactly that window, from
+        // exactly this origin.
+        window.addEventListener('message', (event) => {
+            if (!content.isFrom(event.source) || event.origin !== location.origin) return;
+            if (event.ports && event.ports.length !== 0) return;
+            sockets.onPageMessage(event.data, event.source);
+        });
+        let reg = null;
+        try {
+            reg = await startLabelWorker();
+        } catch (e) {
+            // Kept and said, never swallowed: the connection may
+            // still open, and the dashboard shows that the app
+            // cannot load yet. The wait for a controller goes on
+            // (onSession): a worker that comes up late still serves.
+            console.error('[app-frame] label worker:', e);
+            workerFailed = true;
+            say('failed');
+        }
+        // The worker leaves this page's navigation to the network
+        // (the control plane requires Sec-Fetch-Dest: iframe), and
+        // Firefox then leaves the page uncontrolled: ask for a claim.
+        if (reg !== null && !navigator.serviceWorker.controller) reg.active?.postMessage({ type: 'claim' });
+        // Only now, after a valid init, may the worker sweep session
+        // cookies: a navigation to another app's
+        // start page must not drop that app's sessions.
+        reg?.active?.postMessage({ type: 'started' });
+        setInterval(() => {
+            navigator.serviceWorker.ready.then((r) => r.active?.postMessage({ type: 'alive' })).catch(() => {});
+        }, ALIVE_EVERY_MS);
+    };
 
     frame = new ResourceFrame({
         kind: 'app',
@@ -206,48 +253,9 @@ function main() {
         rtc: { RTCPeerConnection },
         config: { cpOrigin: CP_ORIGIN, suffix: ORIGIN_SUFFIX, port: ORIGIN_PORT, build: BUILD, ownTab: OWN_TAB },
         hooks: {
-            async onInit() {
-                requests = new ProxyRequests(frame.swsp, hooks, false);
-                sockets = new SocketBridge(frame.swsp, hooks, false);
-                // The worker's requests, and its question whether this frame
-                // is connected (pickConnection in label-sw.js).
-                navigator.serviceWorker.addEventListener('message', (event) => {
-                    if (event.data?.type === 'proxy_request' && event.ports[0]) {
-                        requests.start(event.data, event.ports[0]);
-                    } else if (event.data?.type === 'connection_state' && event.ports[0]) {
-                        event.ports[0].postMessage({ type: 'connection_state', connected: open });
-                    }
-                });
-                // ws-shim.js in the content frame. Exactly that window, from
-                // exactly this origin.
-                window.addEventListener('message', (event) => {
-                    if (!content.isFrom(event.source) || event.origin !== location.origin) return;
-                    if (event.ports && event.ports.length !== 0) return;
-                    sockets.onPageMessage(event.data, event.source);
-                });
-                let reg = null;
-                try {
-                    reg = await startLabelWorker();
-                } catch (e) {
-                    // Kept and said, never swallowed: the connection may
-                    // still open, and the dashboard shows that the app
-                    // cannot load yet. The wait for a controller goes on
-                    // (onSession): a worker that comes up late still serves.
-                    console.error('[app-frame] label worker:', e);
-                    workerFailed = true;
-                    say('failed');
-                }
-                // The worker leaves this page's navigation to the network
-                // (the control plane requires Sec-Fetch-Dest: iframe), and
-                // Firefox then leaves the page uncontrolled: ask for a claim.
-                if (reg !== null && !navigator.serviceWorker.controller) reg.active?.postMessage({ type: 'claim' });
-                // Only now, after a valid init, may the worker sweep session
-                // cookies: a navigation to another app's
-                // start page must not drop that app's sessions.
-                reg?.active?.postMessage({ type: 'started' });
-                setInterval(() => {
-                    navigator.serviceWorker.ready.then((r) => r.active?.postMessage({ type: 'alive' })).catch(() => {});
-                }, ALIVE_EVERY_MS);
+            onInit() {
+                started = begin();
+                return started;
             },
             // D gives this frame the keys: to the app's page,
             // by this frame's own focus. D's own iframe.focus() leaves them
@@ -270,6 +278,20 @@ function main() {
                 // However long the controller takes (waitForController).
                 making = true;
                 if (!workerFailed) say('loading');
+                // Not before the init hook has ended: it asks the worker to
+                // sweep session cookies (`started`), and a page an old worker
+                // already controls would otherwise load the app first, its
+                // requests carrying cookies the sweep drops. A hook that
+                // failed loads nothing.
+                try {
+                    if (started === null) throw new Error('no init');
+                    await started;
+                } catch (e) {
+                    console.error('[app-frame] init:', e);
+                    workerFailed = true;
+                    say('failed');
+                    return;
+                }
                 await waitForController(askClaim);
                 firstPath = appFirstPath(frame.init?.path, location.origin);
                 content.create(firstPath);

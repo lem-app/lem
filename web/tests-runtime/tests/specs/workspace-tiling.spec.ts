@@ -32,6 +32,7 @@ import { expect, test } from '../lib/fixtures.ts';
 import {
   RES,
   activate,
+  activateFrame,
   contentFrame,
   hostLog,
   open,
@@ -96,7 +97,9 @@ async function setup(page: Page, size = { width: 1440, height: 900 }) {
   await expect(term.locator('.lem-test-rows')).toContainText('$');
   const app = await contentFrame(page, RES.a1);
   const conn = await resourceFrame(page, RES.a1);
-  await activate(page, RES.a1);
+  // Until the frame has the keys: a new tab's give comes once its frame is
+  // up, and one landing mid-drag blurs this window, which ends the drag.
+  await activateFrame(page, conn);
   await page.waitForTimeout(SETTLE_MS + 100);
   await watchPointer(app);
   await watchPointer(conn);
@@ -454,7 +457,18 @@ test.describe('frames and sizes', () => {
     await setup(page);
     await page.waitForTimeout(500);
     const before = (await hostLog('resize')).length;
-    const d = await boxOf(page, workspace(page).getByTestId('divider'));
+    // The tiling places its divider from the box it measured, and a loaded
+    // WebKit can measure late: the divider stood at the box's corner, 0 px
+    // tall, after the panes were drawn. Press it once it stands at a1's
+    // left edge, where the drag below expects it.
+    const divider = workspace(page).getByTestId('divider');
+    await expect
+      .poll(async () => {
+        const [b, a] = [await boxOf(page, divider), await boxOf(page, head(page, RES.a1))];
+        return b.height > 0 && a.x >= b.x && a.x <= b.x + b.width + 8;
+      })
+      .toBe(true);
+    const d = await boxOf(page, divider);
     const a0 = await boxOf(page, head(page, RES.a1));
     await page.mouse.move(d.x + d.width / 2, d.y + d.height / 2);
     await page.mouse.down();
