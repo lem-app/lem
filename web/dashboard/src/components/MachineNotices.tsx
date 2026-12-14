@@ -13,26 +13,8 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * The banner on every page of every session after a machine is added to the
- * account or re-keyed: the after-the-fact defence against
- * someone holding the account who approves their own machine or replaces
- * one of the owner's. There is no email channel, so this is where the owner
- * learns of it.
- *
- * One line, so it costs the workspace little: what changed, "Review"
- * (Settings & security, which keeps the whole history and says what to do)
- * and "Dismiss". The notices, their dismissal and their re-reading on focus
- * live in lib/notices.ts, shared with the top bar's Security activity dot.
- * The CP gives at most the newest 20; "20+" says there were more, and
- * dismissing covers them too (Settings & security lists them).
- *
- * A notice names the machine as it was called when it was added: a rename
- * since must not make it read as another.
- * When it is called something else now, that is said beside it, from the
- * machines list when the page has read it, else from the notice's
- * current_alias.
- */
+// The after-the-fact defence against someone holding the account who approves their own machine:
+// there is no email channel, so this banner is where the owner learns of it.
 
 import { useCallback, useContext, useState, useSyncExternalStore } from 'react';
 import { CircleNotchIcon, ShieldWarningIcon } from '@phosphor-icons/react';
@@ -48,15 +30,12 @@ const when = (ms: number): string =>
 
 const verb = (n: MachineNotice): string => (n.kind === 'added' ? 'approved' : 're-keyed');
 
-/** The machine's name then, and now when that is another: "studio (now
- * workstation)". */
+// Named as it was when added: a rename since must not make it read as another machine.
 function named(n: MachineNotice, current?: string): string {
   const now = current ?? n.current_alias;
   return now !== undefined && now !== n.alias ? `${n.alias} (now ${now})` : n.alias;
 }
 
-/** What each machine is called now, by the machines list the page has read
- * (undefined: not read, or not there); none outside the signed-in shell. */
 export function useCurrentNames(): (machineId: string) => string | undefined {
   const store = useContext(InventoryContext);
   const subscribe = useCallback((fn: () => void) => store?.subscribe(fn) ?? (() => {}), [store]);
@@ -75,10 +54,6 @@ export function noticeText(n: MachineNotice, current?: string): string {
   return `Machine ${named(n, current)} ${verb(n)} ${when(n.at)}${from}.`;
 }
 
-/**
- * The banner's one line: the notice itself, or a count and the first names;
- * "20+" when the CP said there were more than it gave.
- */
 export function noticeSummary(
   notices: MachineNotice[],
   more = false,

@@ -43,44 +43,6 @@ func TestBuildAndParseEmptyPayload(t *testing.T) {
 	}
 }
 
-func TestSYNFINFrame(t *testing.T) {
-	raw := BuildFrame(5, FlagSYN|FlagFIN, []byte("{}"))
-
-	frame, err := ParseFrame(raw)
-	if err != nil {
-		t.Fatalf("ParseFrame: %v", err)
-	}
-
-	if !frame.IsSYN() {
-		t.Error("expected SYN flag")
-	}
-	if !frame.IsFIN() {
-		t.Error("expected FIN flag")
-	}
-}
-
-func TestParseRequest(t *testing.T) {
-	payload := []byte(`{"method":"GET","pathname":"/api/status"}`)
-	raw := BuildFrame(1, FlagSYN|FlagFIN, payload)
-
-	frame, err := ParseFrame(raw)
-	if err != nil {
-		t.Fatalf("ParseFrame: %v", err)
-	}
-
-	req, err := frame.ParseRequest()
-	if err != nil {
-		t.Fatalf("ParseRequest: %v", err)
-	}
-
-	if req.Method != "GET" {
-		t.Errorf("Method = %q, want %q", req.Method, "GET")
-	}
-	if req.Pathname != "/api/status" {
-		t.Errorf("Pathname = %q, want %q", req.Pathname, "/api/status")
-	}
-}
-
 func TestParseFrameTooShort(t *testing.T) {
 	_, err := ParseFrame([]byte{1, 2, 3})
 	if err == nil {

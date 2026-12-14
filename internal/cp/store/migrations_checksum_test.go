@@ -26,11 +26,9 @@ import (
 	"testing"
 )
 
-// shippedChecksums is the checksum, sha256(name + "\x00" + sql), that every
-// database holds in schema_migrations for each migration, as the step's text
-// was when it first shipped. It is the independent copy of the shipped value
-// each migration carries: an entry is added with its migration and never
-// edited.
+// sha256(name + "\x00" + sql) as each migration first shipped: the
+// independent copy of the value each migration carries. An entry is added
+// with its migration and never edited.
 var shippedChecksums = map[int]string{
 	1:  "3102034511630e43018994d8b13ed082d2b69ac6094c3d7c724026320a26676e",
 	2:  "b6d496e223634b44f3330fb8384ab15e936e4878b965900f04bada015396c095",
@@ -52,9 +50,8 @@ var shippedChecksums = map[int]string{
 	18: "9b31ef892fc6f842227fcbf369e3faf55997df84ea8640f1776bef8f46c7ae9d",
 }
 
-// statementPins is, per migration, the sha256 of its SQL with comments and
-// insignificant whitespace removed (sqlStatements): what the step does, as it
-// shipped. An entry is added with its migration and never edited.
+// The sha256 of each migration's sqlStatements as it shipped. An entry is
+// added with its migration and never edited.
 var statementPins = map[int]string{
 	1:  "fffdda71b83837b3c751a1678c50eed7abc2befbf094fd41b94dbd5d6113a711",
 	2:  "3ad3c8f5a9bc91d81ab8fa853c2235f76d4e297c9db4b2a5643269aaef7d360e",
@@ -76,12 +73,9 @@ var statementPins = map[int]string{
 	18: "c568048b669fbba623236c8233172b3940911fd8ab96565c1e2f7112eb60164e",
 }
 
-// sqlStatements is sql without its comments and with every run of
-// whitespace outside a literal made one space, trimmed. It reads SQLite's
-// lexical rules: a -- comment runs to the end of its line, a /* comment to
-// its */ (or to the end); neither begins inside a 'string', a "quoted",
-// `quoted` or [bracketed] identifier, where a doubled quote is the quote
-// itself. A comment counts as whitespace, as it does to SQLite.
+// Follows SQLite's lexical rules: no comment begins inside a 'string', a
+// "quoted", `quoted` or [bracketed] identifier, and a comment counts as
+// whitespace, as it does to SQLite.
 func sqlStatements(sql string) string {
 	var b strings.Builder
 	space := false
@@ -190,15 +184,9 @@ func TestSQLStatements(t *testing.T) {
 	}
 }
 
-// Every migration carries both pins, and both hold:
-//   - the checksum a database records for it (checksum: its shipped value) is
-//     the one every database already holds (shippedChecksums), so a database
-//     made by any build opens with this one, and the reverse;
-//   - its statements, comments and whitespace aside, are those it shipped
-//     with (statementPins): an applied migration's statements never change.
-//
-// A migration without both pins fails here: the PR that adds a migration adds
-// them.
+// Both pins must hold: the recorded checksum is the one every database
+// already holds, so any build's database opens with this one and the
+// reverse; an applied migration's statements never change.
 func TestMigrationsPinned(t *testing.T) {
 	byVersion := make(map[int]migration, len(migrations))
 	for _, m := range migrations {
@@ -244,10 +232,8 @@ func TestMigrationsPinned(t *testing.T) {
 	}
 }
 
-// A new database records, for every shipped migration, exactly the checksum
-// databases made by earlier builds hold: an earlier build opening a database
-// this build made finds the history it expects, and this build opening one
-// an earlier build made finds its own.
+// So an earlier build opening a database this build made finds the history
+// it expects, and the reverse.
 func TestNewDatabaseRecordsShippedChecksums(t *testing.T) {
 	ctx := context.Background()
 	db, err := Open(ctx, filepath.Join(t.TempDir(), "cp.db"))
@@ -282,9 +268,6 @@ func TestNewDatabaseRecordsShippedChecksums(t *testing.T) {
 	}
 }
 
-// Open refuses a database whose recorded checksum for a step differs from
-// the step's shipped one (for a step that carries one, its text's hash is
-// refused too), and opens it again once it holds the shipped one.
 func TestOpenRefusesForeignChecksum(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "cp.db")

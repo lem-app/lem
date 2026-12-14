@@ -27,10 +27,10 @@ import (
 	"time"
 )
 
-// Ask asks the harness (scripts/e2e.sh, which holds the Docker CLI the
-// probe does not) to act on the topology, and waits until it has: action
-// is one of the whitelisted lines "restart <service>", "stop <service>",
-// "start <service>". The request is a file in <logs>/ctl.
+// scripts/e2e.sh holds the Docker CLI the probe lacks; action is one of its
+// whitelisted lines ("restart
+// stop
+// start <service>"), requested as a file in <logs>/ctl.
 func (tp Topology) Ask(t testing.TB, action string, d time.Duration) {
 	t.Helper()
 	dir := filepath.Join(tp.Logs, "ctl")
@@ -53,7 +53,6 @@ func (tp Topology) Ask(t testing.TB, action string, d time.Duration) {
 	}
 }
 
-// Log is one container's log file in the shared volume.
 func (tp Topology) Log(name string) string {
 	b, _ := os.ReadFile(filepath.Join(tp.Logs, name))
 	return string(b)
@@ -64,8 +63,6 @@ var (
 	fpRe   = regexp.MustCompile(`This machine's key fingerprint: ([A-Z2-7]{4}(?:-[A-Z2-7]{4}){4})`)
 )
 
-// EnrollCode waits for `lem enroll`'s user code and key fingerprint in a
-// log.
 func (tp Topology) EnrollCode(t testing.TB, log string) (code, fingerprint string) {
 	t.Helper()
 	Eventually(t, 2*time.Minute, "the user code in "+log, func() bool {
@@ -80,8 +77,7 @@ func (tp Topology) EnrollCode(t testing.TB, log string) (code, fingerprint strin
 	return code, fingerprint
 }
 
-// Answer writes a line to an interactive `lem enroll`'s terminal (the
-// harness runs it under script(1) with its input from this FIFO).
+// The harness runs `lem enroll` under script(1) with its input from this FIFO.
 func (tp Topology) Answer(t testing.TB, fifo, line string) {
 	t.Helper()
 	f, err := os.OpenFile(filepath.Join(tp.Logs, fifo), os.O_WRONLY, 0)
@@ -94,8 +90,8 @@ func (tp Topology) Answer(t testing.TB, fifo, line string) {
 	}
 }
 
-// Gen is the test app's byte generator (e2e/testapp, newGen): xorshift32,
-// one little-endian word per step. Fill must be given multiples of 4.
+// Must match e2e/testapp's newGen: xorshift32, little-endian words, so Fill takes
+// multiples of 4.
 type Gen struct{ x uint32 }
 
 func NewGen(seed uint32) *Gen { return &Gen{x: seed} }
@@ -109,7 +105,7 @@ func (g *Gen) Fill(b []byte) {
 	}
 }
 
-// GenReader is n bytes of the generator (n a multiple of 4).
+// n must be a multiple of 4.
 type GenReader struct {
 	g    *Gen
 	left int64

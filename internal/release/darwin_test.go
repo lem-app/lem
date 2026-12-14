@@ -26,7 +26,6 @@ import (
 	. "github.com/lem-app/lem/internal/release/releasetest"
 )
 
-// The darwin tarball's name, darwin/arm64 only.
 func TestTarballNameFor(t *testing.T) {
 	v, _ := release.ParseVersion("0.2.0")
 	for _, c := range []struct{ goos, arch, want string }{
@@ -43,7 +42,6 @@ func TestTarballNameFor(t *testing.T) {
 			t.Errorf("%s/%s: %v", c[0], c[1], err)
 		}
 	}
-	// A Linux name is exactly TarballName's.
 	a, _ := release.TarballName(v, "arm64")
 	b, _ := release.TarballNameFor(v, "linux", "arm64")
 	if a != b {
@@ -51,8 +49,6 @@ func TestTarballNameFor(t *testing.T) {
 	}
 }
 
-// A manifest listing a darwin tarball: the Linux selection never sees it,
-// and the darwin selection finds only it.
 func TestTarballForDarwin(t *testing.T) {
 	m := strings.Replace(goodManifest, "lem_0.1.0_linux_amd64.tar.gz\n",
 		"lem_0.1.0_darwin_arm64.tar.gz\nfile 1111111111111111111111111111111111111111111111111111111111111111 2 lem_0.1.0_linux_amd64.tar.gz\n", 1)
@@ -95,9 +91,6 @@ func openDarwin(t *testing.T, tgz []byte) (*release.Archive, error) {
 	return release.OpenArchiveFor(f, "darwin", "arm64")
 }
 
-// The darwin allowlist: the two plists in place of the
-// two systemd units, a Mach-O arm64 executable in place of an ELF one; the
-// Linux set is untouched by it, both ways.
 func TestDarwinArchive(t *testing.T) {
 	good := append(darwinBase(), TarEntry{Name: "LICENSE", Body: []byte("x")}, TarEntry{Name: "licenses/go", Body: []byte("x")},
 		TarEntry{Name: "SOURCE", Body: []byte("x")}, TarEntry{Name: "THIRD_PARTY_NOTICES.md", Body: []byte("x")})
@@ -128,7 +121,6 @@ func TestDarwinArchive(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	// The Linux check refuses the darwin tarball (no units, not ELF).
 	p := filepath.Join(t.TempDir(), "d.tar.gz")
 	_ = os.WriteFile(p, Tarball(good), 0o600)
 	f, _ := os.Open(p)

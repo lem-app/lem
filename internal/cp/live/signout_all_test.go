@@ -24,10 +24,6 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// Sign out everywhere, from another session of the
-// user, revokes every session of the user and ends their connections
-// within 5 s: the permit is revoked on the host and the other browser's
-// signaling closes with 4001. Another user's connection is untouched.
 func TestSignOutEverywhere(t *testing.T) {
 	parallel(t)
 	w := setup(t)
@@ -66,7 +62,6 @@ func TestSignOutEverywhere(t *testing.T) {
 			t.Fatalf("a session of the user survived: %d", st)
 		}
 	}
-	// Bob's session and socket are untouched.
 	if st, _, _ := bob.Me(); st != http.StatusOK {
 		t.Fatalf("another user's session ended: %d", st)
 	}

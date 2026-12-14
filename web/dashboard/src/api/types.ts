@@ -13,13 +13,8 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * TypeScript shapes of the wire messages the dashboard sends and receives
- * (internal/protocol/wire/schema.json, docs/protocol/messages.md). A value
- * gets one of these types only after lem-wire.js has validated it against
- * the schema (api/wire.ts), which refuses unknown members; wire.test.ts
- * checks every golden vector of these messages decodes.
- */
+// A value gets one of these types only after lem-wire.js validated it against
+// internal/protocol/wire/schema.json; keep the two in step.
 
 export type Transport = 'auto' | 'relay';
 export type Family = 'v4' | 'v6';
@@ -87,38 +82,20 @@ export interface OpError {
   listener?: { uid: number; user?: string } | 'none';
 }
 
-// ---- HTTP bodies ----
-
 export interface MeResponse {
   user: { id: string; issuer: string; email?: string; name: string };
   tenant: { id: string; name: string };
   step_up_fresh: boolean;
   cp_origin: string;
-  /** This sign-in session's ID (not the cookie); binds a pending logout. */
   session_id?: string;
-  /**
-   * Machines added or re-keyed in the last 14 days and since the user last
-   * dismissed the banner, newest first.
-   */
   notices?: MachineNotice[];
-  /** There were more notices than given (the newest are). */
   notices_more?: boolean;
-  /** The release this control plane is (vX.Y.Z), whose engine is out;
-   * absent for any other build. */
   latest_engine_version?: string;
-  /** Sharing between users is on; absent when off. */
   sharing?: boolean;
-  /** Apps can be shared too: sharing is on and the frames are on another
-   * registrable domain than the dashboard; absent
-   * otherwise, and then nothing about sharing apps shows. */
   app_sharing?: boolean;
-  /** Resources can be opened in their own tab: the deployment
-   * has own tabs on and its frames are cross-site with the dashboard;
-   * absent otherwise, and then nothing about own tabs shows. */
   own_tab?: boolean;
 }
 
-/** The limits a sharing route's limit_reached names. */
 export type SharingLimit =
   | 'invitations_per_day'
   | 'invitations_pending'
@@ -128,25 +105,19 @@ export type SharingLimit =
   | 'guest_connections_per_person';
 
 export interface MachineNotice {
-  /** Orders confirmations exactly; a dismissal names the newest shown. */
   seq: number;
   kind: 'added' | 'rekeyed';
   machine_id: string;
-  /** The machine's alias when it was added or re-keyed. */
   alias: string;
-  /** What the machine is called now, when it was renamed since. */
   current_alias?: string;
   at: number;
   network?: string;
 }
 
-/** GET /v1/sessions: the user's live sign-ins, by their public sd_ ID. */
 export interface SessionListResponse {
   provider: string;
   sessions: SessionInfo[];
-  /** Machines added or re-keyed in the last 90 days, dismissed or not, newest first. */
   machine_changes?: MachineNotice[];
-  /** There were more than given (the newest are). */
   machine_changes_more?: boolean;
 }
 
@@ -165,8 +136,7 @@ export interface MachineSummary {
   online: boolean;
   key_version: number;
   last_seen?: number;
-  /** The engine version of its last hello (printable ASCII, display text);
-   * absent before one. */
+  // Printable ASCII, display text.
   engine_version?: string;
 }
 
@@ -183,45 +153,30 @@ export interface ResourceListResponse {
 }
 
 export interface ConnectionCreateRequest {
-  /** The user the page was built for: refused (403 user_mismatch) unless
-   * the session's. */
   user_id: string;
   machine_id: string;
   resource: string;
   fp_b: string;
   transport: Transport;
-  /** Present exactly when connecting to a terminal or app another user
-   * shares with this one (a guest connection). */
   share_id?: string;
-  /** The cid of this page's attempt it gave up before it connected (the
-   * relay fallback, a reconnect): the CP stops counting it, if it is this
-   * page's own and never connected; otherwise it is ignored. */
   replaces?: string;
 }
 
-/** POST /v1/tabs: mint a code for one resource's own
- * tab, bound to the shell's pending open. */
 export interface TabCreateRequest {
   user_id: string;
   machine_id: string;
   resource: string;
-  /** A resource shared with the user: the share it opens through. */
   share_id?: string;
-  /** The owner's program-copy mode for the machine in this browser, for
-   * the owner's own terminal only; absent: off. */
   copy?: 'off' | 'ask' | 'allow';
-  /** b = base64url(SHA-256(o ‖ jkt)), from the shell's fragment. */
+  // b = base64url(SHA-256(o ‖ jkt)).
   binding: string;
-  /** The shell's open ID i, from its fragment. */
   open_id: string;
 }
 
 export interface TabCreateResponse {
-  /** https://t<core>.<suffix>[:port]/__lem/tab/land#i=<i>&c=<code>, built by the CP. */
   url: string;
 }
 
-/** GET /v1/tabs/resolve/{label}: the resource a t label names for the user. */
 export interface TabResolveResponse {
   machine_id: string;
   resource: string;
@@ -233,29 +188,18 @@ export interface ConnectionCreateResponse {
   permit: string;
   host_key: { pub: string; key_version: number };
   ice_servers: IceServer[];
-  /** Why ice_servers holds no relay: the user's
-   * monthly allowance is used up, or the relay meter is not reporting. */
   relay?: 'exhausted' | 'unavailable';
-  /** A guest terminal connection's stream mode (present exactly when
-   * share_id was sent for a terminal): view under Can view, control under
-   * Can type. Absent on an app's, a guest's or not. */
   mode?: 'control' | 'view';
 }
 
-/** GET /v1/relay/usage: this UTC month's relayed bytes. */
-/** One relay pool's month: bytes relayed and its allowance. */
 export interface RelayPoolUsage {
   used: number;
   allowance: number;
 }
 
-/** The user's two relay pools: own, connections to their
- * own machines; shared, connections to what others shared with them. A
- * pool with an unlimited allowance is absent. */
 export interface RelayUsageResponse {
   own?: RelayPoolUsage;
   shared?: RelayPoolUsage;
-  /** Unix ms: the next UTC month's start. */
   resets_at: number;
 }
 
@@ -317,21 +261,12 @@ export interface Problem {
   title: string;
   status: number;
   code: ProblemCode;
-  /** The deployment's abuse mailbox, on a report a limit turned away
-   * (POST /v1/reports, rate_limited) only. Untrusted display text. */
+  // Untrusted display text.
   contact?: string;
-  /** Which limit a limit_reached refusal hit. Absent
-   * from a control plane that does not say: the dashboard then infers it. */
   limit?: SharingLimit;
-  /** On rate_limited from a t host's API only: the limit hit is the client's
-   * wider network's, which others there share. */
   scope?: 'network';
 }
 
-// ---- sharing ----
-
-/** terminal.viewer is Can view, terminal.typist Can type; app.user is an
- * app's Can use. */
 export type ShareRole = 'terminal.viewer' | 'terminal.typist' | 'app.user';
 
 export type ShareState =
@@ -354,36 +289,22 @@ export type EndReason =
   | 'grantee_disabled'
   | 'sharing_off';
 
-/**
- * One share as its owner or its grantee sees it (share_item). Every name,
- * email, alias, label and provider in it comes from an identity provider or
- * another user: display text only, never markup or part of a URL.
- */
+// Every name, email, alias, label and provider in it comes from an identity provider or
+// another user: display text only, never markup or part of a URL.
 export interface ShareItem {
   id: string;
   machine_id: string;
   machine_alias?: string;
-  /** A terminal's ID (trm_) or an app's (app_). */
   resource: string;
   resource_label?: string;
-  /** An app share's port and address family, as the owner's machine last
-   * reported them (the guest's frame needs them for init): to the owner,
-   * and to the grantee only while the share is active. */
   upstream?: { port: number; family: Family };
   role: ShareRole;
   state: ShareState;
-  /** Seconds the grant lives once given. */
   lifetime: number;
   created_at: number;
   invite_expires_at: number;
-  /** The address an invitation is bound to (the owner's view only). */
   email?: string;
-  /** The invitation was bound to an address under a session the control
-   * plane kept (either side): accepting it gives access, with no confirm
-   * by the owner, unless another account holds the address too. */
   addressed?: boolean;
-  /** The owner's notice that this active share was given on its
-   * acceptance, until dismissed (the owner's view only). */
   joined_notice?: boolean;
   owner_id: string;
   owner_name: string;
@@ -393,20 +314,13 @@ export interface ShareItem {
   grantee_name?: string;
   grantee_email?: string;
   grantee_provider?: string;
-  /** When the grantee's account was created. */
   grantee_since?: number;
-  /** When access ends, once active. */
   not_after?: number;
-  /** An active app share whose guests are paused: another program serves
-   * the app's port, until the owner continues sharing or
-   * the pinned program is back. To both parties. */
   held?: 'listener_changed';
   ended_at?: number;
   end_reason?: EndReason;
 }
 
-/** A terminal with Can view or Can type, or an app with Can use: any other
- * pairing is bad_request. */
 export interface ShareCreateRequest {
   machine_id: string;
   resource: string;
@@ -415,8 +329,6 @@ export interface ShareCreateRequest {
   email?: string;
 }
 
-/** What the owner's confirm screen showed: the control plane gives access
- * only if the share still matches it. */
 export interface ShareConfirmRequest {
   grantee_id: string;
   role: ShareRole;
@@ -425,7 +337,6 @@ export interface ShareConfirmRequest {
 
 export interface ShareCreateResponse {
   share: ShareItem;
-  /** The link token: given once, here. */
   token: string;
 }
 
@@ -437,37 +348,26 @@ export interface ShareListResponse {
   shares: ShareItem[];
 }
 
-/** Shared with me. invitations_total counts every invitation addressed to
- * the user, the list holding the newest 20 of them. */
 export interface SharedListResponse extends ShareListResponse {
   invitations_total: number;
 }
 
-/** An invitation named by its link token, or by its ID (one addressed to
- * the user's verified email): exactly one of the two. */
 export type InvitationRef = { token: string } | { share_id: string };
 
 export interface PresenceEntry {
   resource: string;
-  /** Absent, with name, for an attachment the control plane does not name
-   * (anyone but the owner and the resource's active grantees). */
   user_id?: string;
-  /** A terminal's: control or view; an app's: use. */
   mode: 'control' | 'view' | 'use';
-  /** As the control plane knows the user: untrusted display text. */
+  // Untrusted display text.
   name?: string;
 }
 
 export interface PresenceResponse {
   online: boolean;
   attached_by: PresenceEntry[];
-  /** GET /__lem/tab/presence in the owner's own tab only: the resource's
-   * active shares. */
   shares?: TabShare[];
 }
 
-/** One active share of the owner's tab's resource: what Stop sharing
- * names, and grantee_id, which a presence entry's user_id ties to it. */
 export interface TabShare {
   id: string;
   grantee_id: string;
@@ -489,29 +389,23 @@ export interface ReportCreateResponse {
   id: string;
 }
 
-/** A workspace tab as the CP keeps it: its own ID and the resource it
- * shows, never a name (the inventory has those). */
+// Never a name: the inventory has those.
 export type WorkspaceTabDoc =
   | { id: string; machine_id: string; kind: 'terminal'; ref: string }
   | { id: string; machine_id: string; kind: 'app'; ref: string };
 
-/** The workspace document of version 1 (workspace_state): the same on every
- * device. This build keeps it unless the deployment turns version 2 on. */
 export interface WorkspaceStateV1 {
   v: 1;
   tabs: WorkspaceTabDoc[];
   layout: 'single' | 'split' | 'stack';
-  /** The tab in each pane, by its ID; '' for an empty pane. */
   panes: [string, string];
   focus: 0 | 1;
 }
 
-/** A pane of version 2: a view of one resource, shared when share_id is set. */
 export type WorkspacePaneDoc =
   | { id: string; machine_id: string; kind: 'terminal'; ref: string; share_id?: string }
   | { id: string; machine_id: string; kind: 'app'; ref: string; share_id?: string };
 
-/** One node of a workspace's split tree, in pre-order. */
 export interface WorkspaceCellDoc {
   workspace: number;
   parent?: number;
@@ -520,9 +414,6 @@ export interface WorkspaceCellDoc {
   pane?: string;
 }
 
-/** The workspace document of version 2: what this build
- * keeps where the deployment turns it on (me.response panes); otherwise it
- * never adopts or writes over one (runtime/workspace-format.ts). */
 export interface WorkspaceStateV2 {
   v: 2;
   workspaces: { id: string; name?: string }[];
@@ -530,11 +421,9 @@ export interface WorkspaceStateV2 {
   cells: WorkspaceCellDoc[];
 }
 
-/** What the control plane may store and answer: either version. */
 export type WorkspaceState = WorkspaceStateV1 | WorkspaceStateV2;
 
 export interface WorkspaceResponse {
-  /** Whose document this is: the session's user. */
   user_id: string;
   revision: number;
   state: WorkspaceState;
@@ -544,7 +433,6 @@ export interface WorkspacePutResponse {
   revision: number;
 }
 
-/** PUT /v1/workspace's 409: the problem, and what is stored. */
 export interface WorkspaceConflict {
   type: 'about:blank';
   title: string;
@@ -555,14 +443,10 @@ export interface WorkspaceConflict {
   state: WorkspaceState;
 }
 
-/** The http messages api/client.ts decodes, by schema name. */
-// ---- own tabs: the t host's tab API, which only the tab shell calls ----
-
 export interface TabNonceResponse {
   nonce: string;
 }
 
-/** The key's public JWK, as WebCrypto exports it. */
 export interface TabJwk {
   kty: string;
   crv: string;
@@ -572,8 +456,6 @@ export interface TabJwk {
   key_ops?: string[];
 }
 
-/** The exchange (code, o, jwk, sig), or the burn of a code with no record
- * of its open in this browser (code alone). */
 export type TabSessionRequest = { code: string } | { code: string; o: string; jwk: TabJwk; sig: string };
 
 export interface TabTokenRequest {
@@ -582,15 +464,12 @@ export interface TabTokenRequest {
   sig: string;
 }
 
-/** Why a tab session ended, or rekeyed for a key it held before. */
 export type TabEnd = 'signed_out' | 'expired' | 'share_ended' | 'gone' | 'replaced' | 'rekeyed';
 
 export type TabTokenResponse = { state: 'live'; token: string; expires_in: number } | { state: TabEnd };
 
 export interface TabMeResponse {
   user_id: string;
-  /** The resource's owner, in a guest's tab too: a presence line whose
-   * user_id equals it is the owner. */
   owner_id: string;
   machine_id: string;
   resource: string;
@@ -610,7 +489,6 @@ export interface TabMeResponse {
 export interface TabConnectionCreateRequest {
   fp_b: string;
   transport: Transport;
-  /** ConnectionCreateRequest's, signed after transport when present. */
   replaces?: string;
   nonce: string;
   jkt: string;
@@ -649,8 +527,6 @@ export interface HttpBodies {
   problem: Problem;
 }
 
-// ---- signaling ----
-
 interface Envelope {
   v: 1;
   id: string;
@@ -663,11 +539,8 @@ export type SignalingIn = Envelope &
     | { type: 'connection.error'; cid: string; code: 'rejected' }
     | { type: 'connection.established'; cid: string }
     | { type: 'connection.closed'; cid: string; reason: 'lease' | 'revoked' | 'peer' | 'failed' }
-    /** The CP took connection.restart: the fresh ICE servers;
-     * the host's new offer follows. */
     | { type: 'connection.restarting'; cid: string; ice_servers: IceServer[] }
-    /** The host said the connection's ICE went disconnected: a
-     * reason to ask for a restart, nothing more. */
+    // A reason to ask for a restart, nothing more.
     | { type: 'connection.disconnected'; cid: string }
     | {
         type: 'operation.result';
@@ -677,22 +550,16 @@ export type SignalingIn = Envelope &
         state: OpState;
         target?: Target;
         error?: OpError;
-        /** app.discover's answer, sealed to the request's reply_key (api/discover.ts). */
         sealed?: string;
       }
     | { type: 'heartbeat'; ts: number }
-    /** A tab's socket only: its first frame, a nonce for
-     * this socket. */
     | { type: 'tab.challenge'; nonce: string }
-    /** A tab's socket only: the owner lowered program copy. */
     | { type: 'tab.copy'; copy: 'off' | 'ask' }
   );
 
 export type SignalingOut =
-  /** A tab's socket only: the answer to tab.challenge. */
   | { type: 'tab.auth'; jkt: string; sig: string }
   | { type: 'connection.open'; cid: string }
-  /** An ICE restart of an established connection this page opened. */
   | { type: 'connection.restart'; cid: string }
   | { type: 'connection.answer'; cid: string; sdp: string }
   | { type: 'connection.ice'; cid: string; candidate: string }
@@ -703,14 +570,12 @@ export type SignalingOut =
     }
   | { type: 'heartbeat'; ts: number };
 
-// ---- frame channel ----
-
 export type FrameIn =
   | { v: 1; t: 'ready'; build: string }
   | { v: 1; t: 'fp'; fp_b: string }
   | { v: 1; t: 'answer'; cid: string; sdp: string }
   | { v: 1; t: 'ice'; cid: string; candidate: string }
-  /** Display only; disconnected is a hint, never a restart. */
+  // Display only; disconnected is a hint, never a restart.
   | {
       v: 1;
       t: 'state';
@@ -720,19 +585,11 @@ export type FrameIn =
     }
   | { v: 1; t: 'copy_ask' }
   | { v: 1; t: 'copy_supported' }
-  /** A terminal's window took the keys or lost them. */
   | { v: 1; t: 'keys'; has: boolean }
-  /** A terminal's pane-mode chord: it carries nothing. */
   | { v: 1; t: 'focus_out' }
-  /** A view frame's size: the owner's window, in cells, each 2..1000.
-   * Display only. */
   | { v: 1; t: 'view_size'; cid: string; cols: number; rows: number }
-  /** A view frame's stream ended: refused before the engine's SYN reply,
-   * or ended after it. Display only. */
   | { v: 1; t: 'stream_end'; cid: string; reason: 'refused' | 'ended' }
-  /** An app frame's word of whether its content frame has shown a
-   * document yet. Display only, and forgeable by the app's script: never
-   * acted on but to show a hint. */
+  // Forgeable by the app's script: never acted on but to show a hint.
   | { v: 1; t: 'content'; s: 'loading' | 'loaded' | 'failed' }
   | { v: 1; t: 'cleared' }
   | { v: 1; t: 'clear_failed' };
@@ -745,14 +602,8 @@ export type FrameInit =
       user_id: string;
       machine_id: string;
       resource_id: string;
-      /** Whether the machine's engine takes touch scroll, by its version;
-       * absent when the version cannot tell. */
       scroll?: boolean;
-      /** Whether this browser lets programs on the machine copy to its
-       * clipboard (OSC 52). */
       copy?: boolean;
-      /** Program copy is Off for the machine in this browser: the frame's
-       * terminal SYN declines copies, so the engine watches nothing for it. */
       copy_off?: boolean;
     }
   | {
@@ -763,8 +614,6 @@ export type FrameInit =
       machine_id: string;
       resource_id: string;
       upstream: { port: number; family: Family };
-      /** The content frame's first path and query, which only the tab
-       * shell sends, after its interstitial's click. */
       path?: string;
     };
 
@@ -778,22 +627,14 @@ export type FrameOut =
       sdp: string;
       ice_servers: IceServer[];
       transport: Transport;
-      /** A guest's view permit (runtime/connection.ts offerMode): the
-       * frame's terminal stream watches only. Absent: control. */
       mode?: 'view';
     }
-  /** An ICE restart of the open connection: the host's new
-   * offer, after D's checks, and the fresh servers. */
   | { v: 1; t: 'restart'; cid: string; sdp: string; ice_servers: IceServer[] }
   | { v: 1; t: 'ice'; cid: string; candidate: string }
   | { v: 1; t: 'close'; cid: string; reason: 'user' | 'host' | 'revoked' | 'signout' | 'error' }
-  /** paused: a tab's Program copy switch is off; allow and
-   * off are the mode underneath. */
   | { v: 1; t: 'copy'; allow: boolean; off?: boolean; paused?: boolean }
   | { v: 1; t: 'clear' }
   | { v: 1; t: 'focus' };
-
-// ---- operation documents ----
 
 export type OperationDoc =
   | {

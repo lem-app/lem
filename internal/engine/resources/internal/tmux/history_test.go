@@ -29,8 +29,6 @@ import (
 	"github.com/lem-app/lem/internal/engine/resources/resource"
 )
 
-// escapes lists the escape sequences in b, each as its kind: "sgr" for
-// CSI ... m, otherwise the bytes after ESC up to 8.
 func escapes(b []byte) map[string]int {
 	sgr := regexp.MustCompile(`^\x1b\[[0-9;:]*m`)
 	out := map[string]int{}
@@ -49,9 +47,6 @@ func escapes(b []byte) map[string]int {
 	return out
 }
 
-// History is the pane's history and screen, colours kept, wrapped lines
-// joined, and nothing a program wrote but its characters; reading it
-// leaves the pane as it was.
 func TestHistoryKeepsColoursAndLeavesThePane(t *testing.T) {
 	s := tmuxtest.Start(t)
 	p := newProv(t, s)
@@ -99,10 +94,8 @@ func TestHistoryKeepsColoursAndLeavesThePane(t *testing.T) {
 	t.Logf("escapes: %v", esc)
 	osc8, st := 0, 0
 	for k, n := range esc {
-		// tmux 3.4 and later keep a hyperlink (OSC 8) per cell and end each
-		// with ST (ESC \), no more ST than OSC 8; the frame renders SGR only
-		// and drops the rest. (Seen on 3.4 to 3.8 when the Go workflow's
-		// tmux 3.8 job first ran this; CI's 3.3a has no hyperlinks.)
+		// tmux 3.4 and later keep an OSC 8 hyperlink per cell, each ended by ST;
+		// the frame renders SGR only and drops the rest. 3.3a has no hyperlinks.
 		switch {
 		case k == "sgr":
 		case strings.HasPrefix(k, `"]8;`):
@@ -124,14 +117,13 @@ func TestHistoryKeepsColoursAndLeavesThePane(t *testing.T) {
 		t.Fatalf("reading the history changed the pane (another viewer's view): %q", st)
 	}
 
-	// The argv: fixed, the exact target, no shell.
 	a := p.rec.find("capture-pane")
 	if !slices.Equal(a, historyArgs(tgt)) {
 		t.Fatalf("argv %q", a)
 	}
 
-	// A full history: up to 10000 lines (history-limit; tmux drops a tenth
-	// of them at a time when it is reached) plus the screen, in one call.
+	// history-limit is 10000 and tmux drops a tenth at a time when it is
+	// reached, so 12000 lines overflow it.
 	s.Must(t, "send-keys", "-t", tgt, "clear; seq 1 12000", "Enter")
 	if !tmuxtest.Eventually(10*time.Second, func() bool {
 		n, _ := strconv.Atoi(s.Must(t, "display-message", "-p", "-t", tgt, "#{history_size}"))
@@ -151,7 +143,6 @@ func TestHistoryKeepsColoursAndLeavesThePane(t *testing.T) {
 		t.Fatalf("full history: %d lines", lines)
 	}
 
-	// A full-screen program: no history.
 	s.Must(t, "send-keys", "-t", tgt, "printf '\\033[?1049h'; sleep 30", "Enter")
 	if !tmuxtest.Eventually(5*time.Second, func() bool {
 		return s.Must(t, "display-message", "-p", "-t", tgt, "#{alternate_on}") == "1"

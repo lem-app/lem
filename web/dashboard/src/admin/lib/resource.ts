@@ -13,11 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// One read of the admin API for a page: loaded on mount and whenever its
-// key (the request it stands for) changes, and again on refresh(). The old
-// data stays while a new read runs (the page dims it); no
-// auto-refresh.
-
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { createClient, type AdminApi } from '../api/client';
 
@@ -31,7 +26,6 @@ export interface Resource<T> {
   data: T | null;
   error: unknown;
   loading: boolean;
-  /** When the shown data was read (the browser's clock), for "Updated …". */
   loadedAt: number | null;
   refresh: () => void;
 }

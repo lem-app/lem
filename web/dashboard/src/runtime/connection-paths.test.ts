@@ -219,13 +219,36 @@ describe("ResourceConnection: an 'auto' attempt not established falls back to th
     expect(s.creates[1]).not.toHaveProperty('replaces');
   });
 
-  it('an attempt its host reports established in time is kept', async () => {
+  it('an attempt its host reports established and its frame open in time is kept, in either order', async () => {
+    for (const hostFirst of [true, false]) {
+      vi.useFakeTimers();
+      const s = await connected(base, { relay: true });
+      await vi.advanceTimersByTimeAsync(AUTO_FALLBACK_MS - 1_000);
+      const established = () => s.signal(lastOpen(s), { type: 'connection.established', cid: lastOpen(s) });
+      const open = () => s.frame({ v: 1, t: 'state', cid: lastOpen(s), s: 'open', path: 'direct' });
+      if (hostFirst) {
+        established();
+        open();
+      } else {
+        open();
+        established();
+      }
+      await vi.advanceTimersByTimeAsync(10 * AUTO_FALLBACK_MS);
+      expect(s.creates.map((c) => c.transport)).toEqual(['auto']);
+      s.conn.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it('an attempt established whose frame never says open falls back all the same', async () => {
     vi.useFakeTimers();
     const s = await connected(base, { relay: true });
-    await vi.advanceTimersByTimeAsync(AUTO_FALLBACK_MS - 1_000);
     s.signal(lastOpen(s), { type: 'connection.established', cid: lastOpen(s) });
-    await vi.advanceTimersByTimeAsync(10 * AUTO_FALLBACK_MS);
+    await vi.advanceTimersByTimeAsync(AUTO_FALLBACK_MS - 1_000);
     expect(s.creates.map((c) => c.transport)).toEqual(['auto']);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await flush();
+    expect(s.creates.map((c) => c.transport)).toEqual(['auto', 'relay']);
   });
 
   it('a frame state never hastens or causes it', async () => {

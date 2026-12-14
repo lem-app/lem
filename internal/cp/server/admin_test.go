@@ -26,11 +26,6 @@ import (
 	"github.com/lem-app/lem/internal/cp/server"
 )
 
-// the public listener serves no admin path: every
-// /admin path is not found, on the public host and any other, for every
-// method, even where the dashboard's fallback would answer with its page
-// and even with an admin build planted in the dashboard's directory. And
-// nothing is audited for it.
 func TestPublicListenerHasNoAdmin(t *testing.T) {
 	dash := t.TempDir()
 	for name, body := range map[string]string{
@@ -73,7 +68,6 @@ func TestPublicListenerHasNoAdmin(t *testing.T) {
 			}
 		}
 	}
-	// Any other host too (a label host's or none).
 	for _, host := range []string{"localhost", "127.0.0.1", "a0123456789.lem.test"} {
 		req, _ := http.NewRequest(http.MethodGet, h.CP.URL+"/admin/api/v1/overview", nil)
 		req.Host = host

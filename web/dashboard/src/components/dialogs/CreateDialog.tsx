@@ -13,8 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/** Create: what to make. Each choice leads to its own dialog, or the enroll page. */
-
 import {
   AppWindowIcon,
   CaretRightIcon,

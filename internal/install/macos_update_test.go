@@ -32,16 +32,11 @@ import (
 	"github.com/lem-app/lem/internal/release/releasetest"
 )
 
-// macOS updates over the launchd fake (installtest Launchd): update,
-// its health check and rollback, the detached re-run and
-// "inside Lem" by ancestry, lem status's macOS lines.
-
 const (
 	enginePlist = "gg.lem.engine.plist"
 	tmuxPlist   = "gg.lem.tmux.plist"
 )
 
-// macInstalled is a Mac with version v installed, enrolled and healthy.
 func macInstalled(t *testing.T, v string) (*installtest.Machine, *install.Installer) {
 	t.Helper()
 	m, in := macMachine(t)
@@ -55,7 +50,6 @@ func macReleaseT(m *installtest.Machine, v string, tpl releasetest.Templates) st
 	return m.Release(releasetest.Spec{Version: v, OS: "darwin", Templates: tpl})
 }
 
-// plistProgram is ProgramArguments[0] of the placed engine plist.
 func plistProgram(t *testing.T, m *installtest.Machine) string {
 	t.Helper()
 	p := m.Read("Library/LaunchAgents/" + enginePlist)
@@ -67,7 +61,6 @@ func plistProgram(t *testing.T, m *installtest.Machine) string {
 	return prog
 }
 
-// tmuxUntouched: the terminal server was neither booted out nor restarted.
 func tmuxUntouched(t *testing.T, m *installtest.Machine, pid int) {
 	t.Helper()
 	if m.Sys.PID(tmuxPlist) != pid || m.Sys.Contains("restart "+tmuxPlist) || m.Sys.Contains("stop "+tmuxPlist) || m.Sys.Contains("disable --now "+tmuxPlist) {
@@ -75,12 +68,9 @@ func tmuxUntouched(t *testing.T, m *installtest.Machine, pid int) {
 	}
 }
 
-// lem update on macOS. The engine's plist is re-rendered to name the
-// new V/lem and the engine job booted out and bootstrapped (launchd runs
-// the plist's program, not current/lem, so an update that left the old
-// plist would keep running the old version and fail its health check).
-// gg.lem.tmux is never restarted, though tmux.conf changed: that waits for
-// the next login or --restart-terminals, which restarts it.
+// launchd runs the plist's program, not current/lem: an update that left the old
+// plist would keep running the old version. gg.lem.tmux is not restarted though
+// tmux.conf changed.
 func TestMacUpdate(t *testing.T) {
 	m, in := macInstalled(t, "0.2.0")
 	tmuxPID := m.Sys.PID(tmuxPlist)
@@ -110,7 +100,6 @@ func TestMacUpdate(t *testing.T) {
 	if r.Pending != nil || r.Result != "" || !r.has(filepath.Join(m.Home, "Library/LaunchAgents", enginePlist)) {
 		t.Fatalf("record %+v", r)
 	}
-	// lem install over another version is the same update.
 	if err := in.Install(ctx, install.InstallOptions{From: macRelease(m, "0.4.0")}); err != nil {
 		t.Fatalf("install over 0.3.0: %v\n%s", err, m.Lines())
 	}
@@ -118,7 +107,6 @@ func TestMacUpdate(t *testing.T) {
 		t.Fatalf("running %s, plist %s", m.Sys.Running(), plistProgram(t, m))
 	}
 	tmuxUntouched(t, m, tmuxPID)
-	// --restart-terminals (non-interactive: the flag is the answer).
 	if err := in.Update(ctx, install.UpdateOptions{From: macRelease(m, "0.4.0"), RestartTerminals: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -127,11 +115,6 @@ func TestMacUpdate(t *testing.T) {
 	}
 }
 
-// The control: an update whose engine never becomes healthy
-// (launchd's crash loop: a row without a PID, respawned) is rolled back
-// within the health check's 60 s: the engine booted out (waited for), the
-// version marked failed, current switched back, the previous version's
-// plist re-rendered with its own lem, bootstrapped and checked healthy.
 func TestMacUpdateRollsBack(t *testing.T) {
 	m, in := macInstalled(t, "0.2.0")
 	tmuxPID := m.Sys.PID(tmuxPlist)
@@ -166,7 +149,6 @@ func TestMacUpdateRollsBack(t *testing.T) {
 	}
 	tmuxUntouched(t, m, tmuxPID)
 
-	// The rollback target failing too is reported, with where to look.
 	m2, in2 := macInstalled(t, "0.2.0")
 	m2.Sys.Behave = behave(func(string) installtest.Engine { return installtest.Engine{CrashLoop: true} })
 	err = in2.Update(ctx, install.UpdateOptions{From: macRelease(m2, "0.3.0")})
@@ -175,10 +157,8 @@ func TestMacUpdateRollsBack(t *testing.T) {
 	}
 }
 
-// A revoked engine exits 3 and launchd respawns it, so the row reads
-// "- 3". With the engine's own record (the state directory's revoked file)
-// that is reported and not rolled back; status 3 without it is a crash
-// loop like any other and is rolled back.
+// A revoked engine exits 3 and launchd respawns it ("- 3"). Only with the
+// engine's revoked file is that a revocation; without it, a crash loop.
 func TestMacRevokedDuringUpdate(t *testing.T) {
 	m, in := macInstalled(t, "0.2.0")
 	m.Sys.Behave = behave(func(v string) installtest.Engine {
@@ -235,10 +215,8 @@ func TestMacRevokedDuringUpdate(t *testing.T) {
 	}
 }
 
-// launchd has no restart counter, so a
-// respawn shows only as a new PID. An engine that holds a PID but is
-// respawned every 10 s (each run connected) never holds one for 20 s, and
-// the update is rolled back.
+// launchd has no restart counter: a respawn shows only as a new PID, so a PID
+// must hold for 20 s.
 func TestMacHealthNeedsAStablePID(t *testing.T) {
 	m, in := macInstalled(t, "0.2.0")
 	m.Sys.Behave = behave(func(v string) installtest.Engine {
@@ -253,10 +231,8 @@ func TestMacHealthNeedsAStablePID(t *testing.T) {
 	}
 }
 
-// The job's process must be the new
-// version's V/lem (kern.procargs2). launchd runs what the plist names,
-// so an engine that comes up healthy but is another version's binary
-// (a stale plist, a link moved) fails the check and is rolled back.
+// launchd runs what the plist names, so a healthy engine running another
+// version's binary (a stale plist, a moved link) must fail the check.
 func TestMacHealthNeedsTheNewVersion(t *testing.T) {
 	m, in := macInstalled(t, "0.2.0")
 	m.Sys.Behave = behave(func(v string) installtest.Engine {
@@ -271,8 +247,6 @@ func TestMacHealthNeedsTheNewVersion(t *testing.T) {
 	}
 }
 
-// lem update --rollback on macOS: previous's plist, bootstrapped and
-// healthy; the terminal server untouched.
 func TestMacRollbackCmd(t *testing.T) {
 	m, in := macInstalled(t, "0.2.0")
 	tmuxPID := m.Sys.PID(tmuxPlist)
@@ -288,8 +262,7 @@ func TestMacRollbackCmd(t *testing.T) {
 	tmuxUntouched(t, m, tmuxPID)
 }
 
-// An update of a Mac that was never enrolled places no engine plist (it
-// would be an enabled engine) and starts nothing; tmux is left alone.
+// An engine plist would be an enabled engine, so an unenrolled Mac gets none.
 func TestMacUpdateNotEnrolled(t *testing.T) {
 	m, in := macMachine(t)
 	if err := in.Install(ctx, install.InstallOptions{From: macRelease(m, "0.2.0"), NoEnroll: true}); !errors.Is(err, install.ErrEnrollPending) {
@@ -306,7 +279,6 @@ func TestMacUpdateNotEnrolled(t *testing.T) {
 		t.Fatalf("current %s, calls %v", link(t, lib(m, "current")), m.Sys.Calls)
 	}
 	tmuxUntouched(t, m, tmuxPID)
-	// --rollback: nothing to start either.
 	if err := in.Update(ctx, install.UpdateOptions{Rollback: true}); err != nil || link(t, lib(m, "current")) != "0.2.0" {
 		t.Fatalf("--rollback: %v", err)
 	}
@@ -315,10 +287,7 @@ func TestMacUpdateNotEnrolled(t *testing.T) {
 	}
 }
 
-// A run whose bootstrap of gg.lem.tmux fails
-// takes the tmux plist back when this run placed it, also on a repair (the
-// first run's take-back left current and V/ in place); a plist that was
-// there before this run is left: it is not this run's to remove.
+// A plist that was there before this run is not this run's to remove.
 func TestMacTmuxTakeBack(t *testing.T) {
 	la := filepath.Join("Library", "LaunchAgents", tmuxPlist)
 	t.Run("placed", func(t *testing.T) {
@@ -362,10 +331,8 @@ func TestMacTmuxTakeBack(t *testing.T) {
 	})
 }
 
-// The engine's take-back likewise: a plist that was there before this
-// run (an enrolled machine's) is not removed when the engine is unhealthy.
-// The job stays loaded, exiting 1 between KeepAlive's respawns: booted out
-// with its plist in place it would be off in Login Items, not started.
+// The job stays loaded, exiting 1 between respawns: booted out with its plist in
+// place it would show off in Login Items.
 func TestMacEngineTakeBack(t *testing.T) {
 	m, in := macInstalled(t, "0.2.0")
 	m.Sys.Behave = behave(func(string) installtest.Engine { return installtest.Engine{ExitStatus: 1} })
@@ -380,11 +347,8 @@ func TestMacEngineTakeBack(t *testing.T) {
 	}
 }
 
-// Typed in a Lem terminal, uninstall and update --restart-terminals
-// continue detached (RunTransient, a setsid re-run in cmd/lem) and this
-// process changes nothing. "In a Lem terminal" is TMUX naming the Lem
-// socket, or, with TMUX unset or rewritten, an ancestor that is the
-// gg.lem.tmux or gg.lem.engine job's PID.
+// "In a Lem terminal": TMUX names the Lem socket or, with TMUX unset or
+// rewritten, an ancestor is the gg.lem.tmux or gg.lem.engine job's PID.
 func TestMacInsideLemReRunsDetached(t *testing.T) {
 	sock := func(m *installtest.Machine) string { return filepath.Join(m.L.Lib(), "run", "tmux.sock") + ",4242,0" }
 	for name, inside := range map[string]func(m *installtest.Machine, in *install.Installer){
@@ -429,7 +393,6 @@ func TestMacInsideLemReRunsDetached(t *testing.T) {
 			}
 		})
 	}
-	// update --restart-terminals, after the yes here.
 	m, in := macInstalled(t, "0.2.0")
 	in.Env["TMUX"] = sock(m)
 	m.Prompt.Tty, m.Prompt.Answers = true, []bool{true}
@@ -445,10 +408,8 @@ func TestMacInsideLemReRunsDetached(t *testing.T) {
 	}
 }
 
-// The control that ends the re-run: the detached process itself
-// (setsid, no terminal) is outside, though TMUX was inherited and its
-// parent, the pane's lem, may not have exited yet. It uninstalls; without
-// the check it would re-run itself forever.
+// The detached re-run (setsid, no terminal) is outside though TMUX was
+// inherited; without this check it would re-run itself forever.
 func TestMacDetachedReRunProceeds(t *testing.T) {
 	m, in := macInstalled(t, "0.2.0")
 	in.Env["TMUX"] = filepath.Join(m.L.Lib(), "run", "tmux.sock") + ",4242,0"
@@ -468,9 +429,6 @@ func TestMacDetachedReRunProceeds(t *testing.T) {
 	}
 }
 
-// lem status on macOS: both jobs' launchctl list rows, the lifetime
-// line, the engine's log; and the interrupted-update check through
-// Host.Exe (kern.procargs2).
 func TestMacStatus(t *testing.T) {
 	m, in := macInstalled(t, "0.2.0")
 	lines := strings.Join(install.DarwinReport(ctx, m.Sys, m.L), "\n")
@@ -484,7 +442,6 @@ func TestMacStatus(t *testing.T) {
 			t.Errorf("status lacks %q:\n%s", want, lines)
 		}
 	}
-	// A crash-looping engine: loaded, no PID, its last status.
 	m.Sys.Behave = behave(func(string) installtest.Engine { return installtest.Engine{ExitStatus: 2} })
 	if err := m.Sys.Restart(ctx, enginePlist); err != nil {
 		t.Fatal(err)
@@ -492,8 +449,6 @@ func TestMacStatus(t *testing.T) {
 	if lines := strings.Join(install.DarwinReport(ctx, m.Sys, m.L), "\n"); !strings.Contains(lines, "gg.lem.engine: loaded, not running (last exit status 2)") {
 		t.Errorf("status:\n%s", lines)
 	}
-	// The engine running another version than current: the check reads it
-	// through Host.Exe.
 	m.Sys.Behave = nil
 	if err := m.Sys.Restart(ctx, enginePlist); err != nil {
 		t.Fatal(err)
@@ -511,9 +466,8 @@ func TestMacStatus(t *testing.T) {
 	}
 }
 
-// loginItemsOff turns "lem" off in Login Items, as macOS does it: the job
-// is booted out, the plist stays, and nothing shows in print-disabled.
-// The calls so far are forgotten.
+// As macOS does it: the job booted out, the plist kept, nothing in
+// print-disabled. The calls so far are forgotten.
 func loginItemsOff(t *testing.T, m *installtest.Machine) {
 	t.Helper()
 	if err := m.Sys.Stop(ctx, enginePlist); err != nil {
@@ -523,9 +477,6 @@ func loginItemsOff(t *testing.T, m *installtest.Machine) {
 	m.Out.Reset()
 }
 
-// engineLeftOff: nothing bootstrapped, kickstarted or restarted the engine
-// job, nothing health-checked it, and the run said so, once, and how to
-// turn it on.
 func engineLeftOff(t *testing.T, m *installtest.Machine, what string) {
 	t.Helper()
 	for _, c := range []string{"restart " + enginePlist, "start " + enginePlist, "enable --now " + enginePlist} {
@@ -546,14 +497,8 @@ func engineLeftOff(t *testing.T, m *installtest.Machine, what string) {
 	}
 }
 
-// With "lem" turned off
-// in Login Items (its plist in place, its job not loaded), lem update,
-// --rollback, and lem install over another version or the installed one
-// install and switch the version, re-render the plist to name it, and leave
-// the engine off: no bootstrap, no health check, no rollback, exit 0, and a
-// plain message. Turned on again, the plist's version runs, and the next
-// update restarts it as before. Without the control, the update bootstraps
-// the plist and the engine runs while System Settings shows it off.
+// Without the control, the update bootstraps the plist and the engine runs
+// while System Settings shows it off.
 func TestMacLoginItemsOff(t *testing.T) {
 	m, in := macInstalled(t, "0.2.0")
 	tmuxPID := m.Sys.PID(tmuxPlist)
@@ -587,8 +532,6 @@ func TestMacLoginItemsOff(t *testing.T) {
 		t.Fatalf("current %s plist %s\n%s", link(t, lib(m, "current")), plistProgram(t, m), m.Lines())
 	}
 
-	// lem install over another version (an update, then the install's own
-	// start of the engine), and a repair of the installed one.
 	for _, v := range []string{"0.4.0", "0.4.0"} {
 		loginItemsOff(t, m)
 		if err := in.Install(ctx, install.InstallOptions{From: macRelease(m, v)}); err != nil {
@@ -602,8 +545,6 @@ func TestMacLoginItemsOff(t *testing.T) {
 	}
 	tmuxUntouched(t, m, tmuxPID)
 
-	// Turned back on (macOS bootstraps the plist): the version it names runs,
-	// and an update restarts it as before.
 	if err := m.Sys.Start(ctx, enginePlist); err != nil || m.Sys.Running() != "0.4.0" {
 		t.Fatalf("turned on: %v, running %q", err, m.Sys.Running())
 	}
@@ -616,12 +557,9 @@ func TestMacLoginItemsOff(t *testing.T) {
 	}
 }
 
-// False positives of "off". "Off" is read when the operation begins and kept in
-// the pending record: an update killed after this run booted the engine out
-// (the first half of launchd's restart) finishes by starting it, and so does
-// a --rollback killed after its bootout; an off update killed midway stays
-// off when finished. A crash-looping engine is still loaded (KeepAlive), so
-// it is not off: the update restarts it.
+// "Off" is read when the operation begins and kept in the pending record, so a
+// run killed after its own bootout still finishes by starting the engine. A
+// crash-looping engine is still loaded (KeepAlive), so it is not off.
 func TestMacLoginItemsOffFalsePositives(t *testing.T) {
 	killAt := func(in *install.Installer, at string) {
 		install.SetHook(in, func(step string) error {
@@ -701,12 +639,8 @@ func TestMacLoginItemsOffFalsePositives(t *testing.T) {
 	})
 }
 
-// A job the revoked engine booted out itself has the same
-// launchd state as one turned off in Login Items (plist placed, not
-// loaded), plus its marker. That is not off: update, --rollback and
-// install start the job (clearing the marker only after "off" was read)
-// and say nothing of Login Items; lem status does not call it off. A
-// check read after the installer's clear would leave every one off.
+// A job the revoked engine booted out itself looks like Login Items off, plus
+// its marker; "off" must be read before the installer clears the marker.
 func TestMacStoppedItselfIsNotOff(t *testing.T) {
 	m, in := macInstalled(t, "0.2.0")
 	stoppedItself := func() {
@@ -748,9 +682,6 @@ func TestMacStoppedItselfIsNotOff(t *testing.T) {
 
 func itoa(n int) string { return strconv.Itoa(n) }
 
-// The "Lem stopped itself" marker. The installer clears it before it
-// starts the engine's job (update, and rollback), a revoked engine that
-// boots out again writes it again, and uninstall removes it with Lib.
 func TestMacStoppedItselfMarker(t *testing.T) {
 	m, in := macInstalled(t, "0.2.0")
 	if err := install.MarkStoppedItself(m.L); err != nil {
@@ -765,7 +696,6 @@ func TestMacStoppedItselfMarker(t *testing.T) {
 	if install.StoppedItself(m.L) {
 		t.Fatal("the update started the engine and kept the marker")
 	}
-	// A revoked engine writes it again after the installer cleared it.
 	m.Sys.Behave = behave(func(v string) installtest.Engine {
 		return installtest.Engine{ExitStatus: 3, BootsOut: true, OnStart: func(state string, _ int) {
 			_ = os.WriteFile(filepath.Join(state, "revoked"), []byte("revoked\n"), 0o600)

@@ -87,8 +87,7 @@ func TestClientConfig(t *testing.T) {
 	}
 }
 
-// $XDG_CONFIG_HOME/lem/ca.pem is trusted when it
-// exists; LEM_CA_FILE, when set, wins over it; an unusable ca.pem is loud.
+// An unusable ca.pem is loud, never silently skipped.
 func TestConfigCAFile(t *testing.T) {
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	defer srv.Close()
@@ -137,10 +136,7 @@ func TestConfigCAFile(t *testing.T) {
 	}
 }
 
-// The engine's TLS client, as ClientConfig builds it, offers the
-// post-quantum hybrid X25519MLKEM768 first and negotiates it with a server
-// that has it (Go's default): no
-// CurvePreferences or MaxVersion may take it away.
+// No CurvePreferences or MaxVersion may take the X25519MLKEM768 hybrid away.
 func TestClientConfigOffersHybrid(t *testing.T) {
 	var mu sync.Mutex
 	var hello *tls.ClientHelloInfo
@@ -184,7 +180,6 @@ func TestClientConfigOffersHybrid(t *testing.T) {
 	}
 }
 
-// Nothing the engine builds may turn verification off.
 func TestClientConfigNeverSkipsVerification(t *testing.T) {
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	defer srv.Close()

@@ -13,10 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Abuse reports, newest first. A report's own words
-// stay hidden until Show text: one audited read per report, shown inline
-// and never put in the URL. Acting on a report is a lem-control admin
-// command on the host.
+// A report's own words stay hidden until Show text: one audited read per report, never in the URL.
 
 import { EyeIcon } from '@phosphor-icons/react';
 import { useState } from 'react';
@@ -32,7 +29,6 @@ import { offsetOf, PAGE } from '../lib/paging';
 import { useApi, useResource } from '../lib/resource';
 import { useQuery } from '../router';
 
-/** Show text: one report's own words, read when asked. */
 function RevealText({ id, size }: { id: string; size: number }) {
   const api = useApi();
   const [state, setState] = useState<{ text: string } | { error: string } | 'loading' | null>(null);
@@ -65,7 +61,6 @@ function RevealText({ id, size }: { id: string; size: number }) {
   );
 }
 
-/** Who a report names: the user, the grant, or both. */
 function Subject({ r }: { r: ReportRow }) {
   if (r.subject_user_id === '' && r.subject_grant_id === '')
     return <span className="text-muted-foreground">–</span>;

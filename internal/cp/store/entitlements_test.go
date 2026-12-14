@@ -28,10 +28,6 @@ import (
 	"github.com/lem-app/lem/internal/cp/store"
 )
 
-// Migration 13 on a version-12 database holding users, a session and relay
-// usage: every existing user is on the free plan, nothing else in their
-// rows changes, the two new tables are empty, and a user created after the
-// step is on the free plan too.
 func TestMigration13OnVersion12(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "cp.db")
@@ -95,9 +91,6 @@ func entUser(t *testing.T, db *store.DB, id string) {
 	workspaceUser(t, db, "sub-"+id, id, "t_"+id, time.Unix(1000, 0))
 }
 
-// Overrides: set, replace, clear, each audited in its transaction; a plan
-// change is audited only when it changes; a user who does not exist is
-// ErrNotFound and writes nothing.
 func TestEntitlementStore(t *testing.T) {
 	ctx := context.Background()
 	db := open(t, filepath.Join(t.TempDir(), "cp.db"))
@@ -173,10 +166,7 @@ func TestEntitlementStore(t *testing.T) {
 	}
 }
 
-// Reports: one table for a user's report and an anonymous visitor's, on a
-// user, a grant or both; each stored with report.received in the same
-// transaction, which carries the reporter and the category and never the
-// text. A report outside the rules is refused and writes nothing.
+// report.received carries the reporter and the category, never the text.
 func TestReportsStore(t *testing.T) {
 	ctx := context.Background()
 	db := open(t, filepath.Join(t.TempDir(), "cp.db"))
@@ -213,8 +203,6 @@ func TestReportsStore(t *testing.T) {
 			t.Errorf("%+v: %v, want ErrBadReport", r, err)
 		}
 	}
-	// The database refuses what names a user it does not have, and a
-	// second report with an ID already used.
 	for _, r := range []store.Report{
 		{ID: "rpt00000000000000000000000091", CreatedAt: at, ReporterUserID: "u_nobody", SubjectUserID: "u_B", Reason: "other"},
 		{ID: "rpt00000000000000000000000091", CreatedAt: at, SubjectUserID: "u_nobody", Reason: "other"},

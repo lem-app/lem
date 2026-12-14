@@ -13,9 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/** The shell's notes (lib/toasts.ts): bottom right (full width on a phone),
- * over the page, read out politely; each with its action and Dismiss. */
-
 import { XIcon } from '@phosphor-icons/react';
 import { useContext } from 'react';
 import { Button } from '@/components/ui/button';

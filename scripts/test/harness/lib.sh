@@ -30,6 +30,19 @@ check() { # name, then a command that must succeed
   if "$@"; then ok "$name"; else bad "$name"; fi
 }
 
+# The first step of every job that runs steps in a queue run (sections 16, 17).
+QUEUE_LIVE="$(cat <<'EOF'
+      # A replaced queue group's ref is deleted: its run stops here. Only
+      # "no such ref" (2) stops it; a failed lookup goes on, a live run too.
+      - name: This queue group is still live
+        if: github.event_name == 'merge_group'
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: |
+          rc=0; GIT_TERMINAL_PROMPT=0 git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_REF" >/dev/null || rc=$?; [ "$rc" != 2 ] || { echo "::error::$GITHUB_REF is gone: this queue group was replaced"; exit 1; }
+EOF
+)"
+
 # ---- fakes ------------------------------------------------------------------
 BIN=/work/bin
 FAKE=/work/fake

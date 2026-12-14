@@ -25,8 +25,8 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// barrier returns once the engine has dispatched every control message sent
-// before it: an operation.request with a junk permit is answered in order.
+// An operation.request with a junk permit is answered in order, after
+// every control message sent before it.
 func (h *harness) barrier() {
 	h.t.Helper()
 	e := env()
@@ -37,8 +37,6 @@ func (h *harness) barrier() {
 	}, "barrier")
 }
 
-// The lease is 300 s on the monotonic clock, renewed by
-// lease.extend, and the connection closes when it ends.
 func TestLeaseEndsAt300sAndExtends(t *testing.T) {
 	parallel(t)
 	h := newHarness(t, harnessOpts{fakeClock: true})
@@ -69,8 +67,6 @@ func TestLeaseEndsAt300sAndExtends(t *testing.T) {
 	}
 }
 
-// A connection not established within 30 s closes at the
-// deadline, and an answer after that is never applied.
 func TestHandshakeDeadline(t *testing.T) {
 	parallel(t)
 	h := newHarness(t, harnessOpts{fakeClock: true})
@@ -80,16 +76,13 @@ func TestHandshakeDeadline(t *testing.T) {
 	if e := h.expectConnError(b.cid); e.Reason != "lease" {
 		t.Fatalf("%+v", e)
 	}
-	b.answer(offer.SDP) // the late answer
+	b.answer(offer.SDP)
 	h.barrier()
 	if h.srds.Load() != 0 || slices.Contains(h.sent(b.cid), "established") {
 		t.Fatal("a late answer was applied")
 	}
 }
 
-// A revoke between request and answer means the
-// connection is never established, and the answer never reaches
-// SetRemoteDescription.
 func TestRevocationMidHandshake(t *testing.T) {
 	parallel(t)
 	h := newHarness(t, harnessOpts{})
@@ -106,9 +99,7 @@ func TestRevocationMidHandshake(t *testing.T) {
 	}
 }
 
-// Revocation closes a live connection within
-// seconds, and after an engine restart the same permit is still refused
-// (the revoked list is persisted; the replay cache is not).
+// The revoked list is persisted; the replay cache is not.
 func TestRevocationMidSessionSurvivesRestart(t *testing.T) {
 	parallel(t)
 	h := newHarness(t, harnessOpts{})
@@ -124,7 +115,6 @@ func TestRevocationMidSessionSurvivesRestart(t *testing.T) {
 	}
 }
 
-// An epoch raise ends every grant minted below it, live or new.
 func TestEpochRaiseClosesEveryConnection(t *testing.T) {
 	parallel(t)
 	h := newHarness(t, harnessOpts{})
@@ -142,19 +132,14 @@ func TestEpochRaiseClosesEveryConnection(t *testing.T) {
 	}
 }
 
-// A lost control channel does not end a connection;
-// with no lease.extend it ends at 300 s.
 func TestControlChannelCutConnectionRunsToLeaseEnd(t *testing.T) {
 	parallel(t)
 	h := newHarness(t, harnessOpts{fakeClock: true})
 	b := h.establish(browserOpts{res: trmA})
 	h.session().close(4000)
 	h.nextSession()
-	// The fake CP hands the session over once hello_ack is written, before
-	// the engine has read it and started serving; what the engine sends
-	// before that is dropped by design (no control session is up). The
-	// barrier is answered from the serving session, so connection.closed
-	// below has a session to go out on.
+	// The fake CP hands the session over before the engine serves it, and what
+	// the engine sends before then is dropped; the barrier waits for serving.
 	h.barrier()
 	if _, reset := b.open(1, terminalSYN(trmA)); reset != nil {
 		t.Fatalf("connection lost with the control channel: %+v", reset)
@@ -165,9 +150,6 @@ func TestControlChannelCutConnectionRunsToLeaseEnd(t *testing.T) {
 	}
 }
 
-// Permit times are CP time anchored at hello_ack on the monotonic
-// clock. A host wall clock 10 minutes off either way, or stepped by an
-// hour after authentication, changes nothing, and needs no new session.
 func TestHostClockDoesNotAffectPermits(t *testing.T) {
 	parallel(t)
 	for _, off := range []time.Duration{10 * time.Minute, -10 * time.Minute} {
@@ -189,9 +171,6 @@ func TestHostClockDoesNotAffectPermits(t *testing.T) {
 	}
 }
 
-// A re-anchor more than 30 s backwards is reported with
-// engine.notice{cp_clock_regression}, and fresh permits on the corrected
-// clock are accepted.
 func TestCPClockRegressionIsReportedAndFreshPermitsWork(t *testing.T) {
 	parallel(t)
 	h := newHarness(t, harnessOpts{})

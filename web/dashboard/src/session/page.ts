@@ -13,18 +13,9 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * A page's sign-in: what the page builds for the user GET /v1/me named when
- * it loaded, and ends as one.
- *
- * The session cookie is the browser's, shared by every tab; the page is
- * built for one user. Its API names that user on every request (Lem-User)
- * and its signaling socket on every upgrade (?user=), so a session that
- * became someone else's (signed in in another tab) is refused, and the
- * first refusal, from any request (user_mismatch) or the socket (4003),
- * ends this sign-in: the workspace sync, the frames and the signaling
- * socket stop, nothing is tried again, and the page says so (onForeign).
- */
+// The first refusal of this session as another user's (user_mismatch, socket close 4003) ends this
+// sign-in:
+// nothing is tried again.
 
 import type { HttpApi } from '@/api/client';
 import { SignalingSocket } from '@/api/signaling';
@@ -41,10 +32,6 @@ export class PageSignIn {
   readonly sync: SyncHandle;
   private over = false;
 
-  /** meApi: the unbound API the page read GET /v1/me with. onForeign: the
-   * session is another user's; it runs once, after this sign-in ended.
-   * The workspace is kept as version 2: a stored version 1 is
-   * moved to it when read (runtime/workspace-format.ts). */
   constructor(
     cfg: DashboardConfig,
     meApi: HttpApi,
@@ -61,8 +48,6 @@ export class PageSignIn {
       onForeign: foreign,
       format: V2,
     });
-    // A press or a drag here holds another device's document back until it
-    // ends: Workspaces.hold.
     this.workspace.setHold((on) => sync.hold(on));
     this.sync = sync;
   }
@@ -71,9 +56,6 @@ export class PageSignIn {
     return this.over;
   }
 
-  /** Ends this sign-in here, once: the workspace sync, every frame and the
-   * signaling socket (its heartbeat with it). then runs on the first call
-   * only. */
   end(then?: () => void): void {
     if (this.over) return;
     this.over = true;
@@ -85,9 +67,6 @@ export class PageSignIn {
   }
 }
 
-/** The sign-out's local teardown (SignOutDeps.teardownLocal), for this
- * tab's own sign-out and a resumed one alike: the page's sign-in, if it
- * has one, ends as every other way it ends (PageSignIn.end); then also. */
 export function pageTeardown(current: () => PageSignIn | null, also?: () => void): () => void {
   return () => {
     current()?.end();

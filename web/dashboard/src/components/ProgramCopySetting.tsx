@@ -13,14 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * A machine's page: whether programs on it may copy to this device's
- * clipboard (runtime/program-copy.ts), to review and change: Ask first,
- * Allowed or Off. This browser's decision, so it says so. Shown once an
- * engine of the machine said it carries program copies (or a frame here
- * asked): until then the setting would promise nothing.
- */
-
 import { useSyncExternalStore } from 'react';
 import { useLem } from '@/app-context';
 import { Button } from '@/components/ui/button';

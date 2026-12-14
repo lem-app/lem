@@ -167,6 +167,11 @@ SCRIPTS_CLAIMED='^scripts/((release-build|release-publish|installer-plant)\.sh$|
 # The checks and hooks the harness tests cover (scripts/test/harness-test.sh and its sections
 # runs each against planted trees): those tests and the licence headers.
 HARNESS_ONLY='^(scripts/check-[^/]+\.sh$|scripts/hooks/|\.claude/)'
+# What carries LEM_RETRIED_PASS into the browser suites' runners and what
+# reads it there (whether a pass only on retry fails the run): the full
+# tier of both browser suites, as the shared reporter is both's, and the
+# harness tests (section 28 checks what they hold).
+RETRY_SWITCH='^(web/tests-runtime/compose\.yaml|e2e/compose\.yaml|(web/tests-runtime|e2e)/tests/(lib/retry-reporter|playwright\.config)\.ts|web/tests-runtime/tests/meta/)'
 # Inert: read by no check. Markdown is inert but where the loop names it.
 INERT='(^|/)\.gitignore$|^docs/assets/'
 
@@ -211,7 +216,7 @@ SUITES="GO DASH RUNTIME E2E BUNDLE INSTALLER MACOS MACOS_INSTALLER"
 CLASSES="ENGINE BROWSER CP CP_GO OWN_RUNTIME OWN_E2E OWN_GO OWN_BUNDLE OWN_INSTALLER OWN_MACOS OWN_MACOS_INSTALLER"
 
 # A regex bash cannot compile would match nothing: refuse it instead.
-for v in CI_SELF SCRIPTS_CLAIMED HARNESS_ONLY INERT DASH_TEST_ONLY $SUITES $CLASSES; do
+for v in CI_SELF SCRIPTS_CLAIMED HARNESS_ONLY RETRY_SWITCH INERT DASH_TEST_ONLY $SUITES $CLASSES; do
   rc=0
   [[ "" =~ ${!v} ]] || rc=$?
   [ "$rc" -le 1 ] || { echo "ci-paths: $v is not a valid regex" >&2; exit 2; }
@@ -244,6 +249,7 @@ while IFS= read -r f; do
     hit[DASH]=1
     continue
   fi
+  if [[ $f =~ $RETRY_SWITCH ]]; then hit[RUNTIME]=1 hit[OWN_RUNTIME]=1 hit[E2E]=1 hit[OWN_E2E]=1 hit[HARNESS]=1; fi
   claimed=0
   for v in $SUITES; do
     if [[ $f =~ ${!v} ]]; then

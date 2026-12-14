@@ -13,47 +13,11 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// A menu button (the WAI-ARIA menu button pattern), in the spirit of
-// shadcn/ui's DropdownMenu but without Radix: the dashboard is served with
-// style-src 'self', and Radix's popper writes inline styles. The first item
-// has the focus, the arrow keys, Home and End move it, Escape and Tab close
-// it, and so does a press outside or the page losing the focus (a click
-// into a frame). Choosing an item closes the menu and puts the focus back on
-// the button first, so a dialog the item opens hands the focus back there
-// when it closes. Items may be radio or checkbox ones (the check where the
-// icon goes), in sections: a line between them, and a section's name over it.
-//
-// The open menu is in the top layer (a manual popover, as the dialogs'
-// showModal is), so no ancestor's overflow clips it and nothing of the page
-// paints over it: a pane's header clipped it and the frame slots painted
-// over it (the field report: the More menu could not be seen). It stays
-// right after its button in the document, so the Tab order and the events'
-// path are what they were. It is placed from the button's rectangle: below
-// it at its right edge, above it when there is more room there, moved left
-// or right to stay in the window, its height capped to the room there is
-// (it scrolls then).
-//
-// Where the browser has no popover (Safari before 17, Chrome before 114,
-// Firefox before 125; jsdom) the open menu is drawn in a portal instead:
-// into the top layer its button is in (an open modal dialog, the fullscreen
-// element: anywhere else it would be under it, and inert beside a modal
-// dialog), else at the end of the body; placed the same way, fixed, at
-// z-40: above the Workspaces view's panes, headers and dividers (a drag,
-// whose cover is higher, closes it first), and out of every clipping
-// ancestor. Its events still pass through the button's React tree, so it is
-// marked data-no-drag as its button is; Tab from it goes on from the
-// button, as from the menu in the page.
-//
-// The menu takes the pointer whatever its ancestors say (pointer-events is
-// inherited, the top layer too): a pane header takes none through the
-// settle, and a menu opened from the keys then must not let a press through.
-//
-// useMenuShield says whether any menu is open or one closed less than
-// MENU_SETTLE_MS ago (and no press is down since): every frame slot takes no
-// pointer then (Panes.tsx FrameSlot, both views), so neither a click on an
-// item, the press outside that closes a menu, nor a double click's second
-// after either reaches a frame the menu lay over.
-// menusSettled says the same outside React; closeMenus closes them all.
+// No Radix: style-src 'self' forbids the inline styles its popper writes.
+// The open menu is a manual popover in the top layer, so no ancestor clips it and no frame slot
+// paints over it.
+// While a menu is open or just closed, frame slots take no pointer: neither an item's click nor the
+// closing press reaches a frame under it.
 
 import { CheckIcon } from '@phosphor-icons/react';
 import {
@@ -72,7 +36,6 @@ import { Eyebrow } from '@/components/brand';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
-/** The menu's items, in order (plain, radio and checkbox ones). */
 function itemsOf(menu: HTMLElement | null): HTMLElement[] {
   return Array.from(
     menu?.querySelectorAll<HTMLElement>(
@@ -81,10 +44,8 @@ function itemsOf(menu: HTMLElement | null): HTMLElement[] {
   );
 }
 
-/** How long after the last menu closes, and the last press ends, the frames stay off. */
 export const MENU_SETTLE_MS = 300;
 
-// The open menus (each one's close), and the settle after the last closes.
 const openMenus = new Set<() => void>();
 let menusSettling = false;
 let menusClosedAt = 0;
@@ -97,7 +58,6 @@ const tell = () => {
   for (const w of watchers) w();
 };
 
-/** Whether a press is down in this document, and when the last ended. */
 function listen(): void {
   if (listening || typeof window === 'undefined') return;
   listening = true;
@@ -138,7 +98,6 @@ function menuOpened(close: () => void): void {
 function menuClosed(close: () => void): void {
   if (!openMenus.delete(close)) return;
   if (openMenus.size === 0) {
-    // Its closing uncovers what was under it: the settle.
     menusClosedAt = performance.now();
     menusSettling = true;
     checkSettle();
@@ -155,43 +114,32 @@ const watch = (w: () => void) => {
 };
 const anyOpen = () => openMenus.size > 0;
 
-/** Whether a menu is open, or one closed and the settle after it runs. */
 export function menusSettled(): boolean {
   return openMenus.size === 0 && !menusSettling;
 }
 const shielded = () => !menusSettled();
 
-/** Whether any menu is open. */
 export function useMenuOpen(): boolean {
   return useSyncExternalStore(watch, anyOpen, () => false);
 }
 
-/** Whether the frames take no pointer for the menus: one open, or the settle after one. */
 export function useMenuShield(): boolean {
   return useSyncExternalStore(watch, shielded, () => false);
 }
 
-/** Closes every open menu (the focus stays where it is). */
 export function closeMenus(): void {
   for (const close of [...openMenus]) close();
 }
 
-/** The gap between the button and the menu, and the menu and the window's edge (px). */
 const GAP = 4;
 const EDGE = 8;
 
 export interface MenuPlace {
   left: number;
   top: number;
-  /** The room there is: the menu scrolls beyond it. */
   maxHeight: number;
 }
 
-/**
- * Where a menu w × h goes for a button at `at`, in a window vw × vh: below
- * the button at its right edge; above it when it does not fit below and
- * there is more room above; moved to stay EDGE inside the window.
- */
 export function placeMenu(
   at: { left: number; top: number; right: number; bottom: number },
   w: number,
@@ -209,8 +157,6 @@ export function placeMenu(
   return { left, top, maxHeight: room };
 }
 
-/** Where the portal goes without the top layer: into the top layer the
- * button is in (an open modal dialog, the fullscreen element), else the body. */
 function portalHost(button: HTMLElement | null): HTMLElement {
   const dialog = button?.closest('dialog[open]');
   if (dialog instanceof HTMLElement) return dialog;
@@ -220,17 +166,15 @@ function portalHost(button: HTMLElement | null): HTMLElement {
   return document.body;
 }
 
-/** Whether the browser has the top layer for a popover. */
 function hasTopLayer(): boolean {
   return typeof HTMLElement !== 'undefined' && typeof HTMLElement.prototype.showPopover === 'function';
 }
 
-/** Into the top layer (the element is new at each open: not shown yet). */
 function raise(el: HTMLElement): void {
   try {
     el.showPopover();
   } catch {
-    // Not connected: placed as it is.
+    // Not connected yet: placed as it is.
   }
 }
 
@@ -238,25 +182,15 @@ export interface MenuItem {
   label: string;
   icon?: ReactNode;
   onSelect: () => void;
-  /** A second line under the label (why it is disabled, say). */
   description?: string;
-  /** Shown, focusable, but does nothing (aria-disabled). */
   disabled?: boolean;
-  /** One of a choice (a radio item) or an on/off (a checkbox item), with the
-   * check drawn where the icon goes when `checked`. */
   kind?: 'radio' | 'checkbox';
   checked?: boolean;
-  /** The item's tooltip. */
   title?: string;
-  /** Starts a section: a line before it (but first), and the section's name,
-   * shown over it, when not empty. */
   section?: string;
-  /** Something unseen behind it: the brand dot at its right, and these
-   * words after its name ("2 new"). */
   badge?: string;
 }
 
-/** The items cut into sections (MenuItem.section). */
 function sectionsOf(items: readonly MenuItem[]): { label: string; items: MenuItem[] }[] {
   const out: { label: string; items: MenuItem[] }[] = [];
   for (const item of items) {
@@ -279,14 +213,9 @@ export function MenuButton({
   ...button
 }: Omit<ComponentProps<typeof Button>, 'onClick' | 'children'> & {
   items: readonly MenuItem[];
-  /** The button's content. */
   children: ReactNode;
-  /** The menu's accessible name. */
   menuLabel: string;
-  /** The menu's edge on the button's: its right (end) or its left (start,
-   * at least as wide as the button). */
   align?: 'start' | 'end';
-  /** Classes of the button's wrapper (a button that fills a row: its width). */
   wrapClassName?: string;
 }) {
   const [open, setOpen] = useState(false);
@@ -294,8 +223,7 @@ export function MenuButton({
   const menu = useRef<HTMLDivElement>(null);
   const id = useId();
   const top = hasTopLayer();
-  // The portal's host, taken once at the open: a fullscreen that ends while
-  // it is open must not move it (its placing and focus ran at the open).
+  // Taken once at the open: a fullscreen that ends while it is open must not move it.
   const [host, setHost] = useState<HTMLElement | null>(null);
   const show = () => {
     setHost(top ? null : portalHost(trigger.current));
@@ -307,8 +235,8 @@ export function MenuButton({
     if (focus) trigger.current?.focus();
   };
 
-  // Counted open before it is drawn, so the view takes the frames' pointer
-  // before the menu can lie over one.
+  // Counted open before it is drawn, so the frames lose the pointer before the menu can lie over
+  // one.
   useLayoutEffect(() => {
     if (!open) return;
     const shut = () => setOpen(false);
@@ -316,8 +244,6 @@ export function MenuButton({
     return () => menuClosed(shut);
   }, [open]);
 
-  // Into the top layer and placed, before it is painted; again when the
-  // window is resized or anything scrolls.
   useLayoutEffect(() => {
     if (!open) return;
     const m = menu.current;
@@ -325,9 +251,8 @@ export function MenuButton({
     if (m === null || t === null) return;
     if (typeof m.showPopover === 'function') raise(m);
     const fit = () => {
-      // Measured at 0, 0 (its width is the window's room from its left), its
-      // whole height whatever cap it has: where 0, 0 lands is its origin,
-      // the window's corner unless an ancestor makes another.
+      // Measured at 0, 0: where that lands is its origin, the window's corner unless an ancestor
+      // makes another.
       m.style.left = '0px';
       m.style.top = '0px';
       if (align === 'start') m.style.minWidth = `${t.offsetWidth}px`;
@@ -354,9 +279,7 @@ export function MenuButton({
     };
   }, [open, align]);
 
-  // Its button gone from the page (an item kept the menu open and hid it,
-  // Focus hiding the sidebar): the menu closes, not left where it was.
-  // (Where the browser can say: not jsdom.) At each change of the items.
+  // Its button gone from the page: the menu closes rather than float where it was.
   useLayoutEffect(() => {
     const t = trigger.current;
     if (open && t !== null && typeof t.checkVisibility === 'function' && !t.checkVisibility()) setOpen(false);
@@ -365,7 +288,7 @@ export function MenuButton({
   useEffect(() => {
     if (!open) return;
     itemsOf(menu.current)[0]?.focus({ preventScroll: true });
-    // In the capture phase: a press that something under it stops still closes the menu.
+    // Capture phase: a press that something under it stops still closes the menu.
     const onDown = (e: PointerEvent) => {
       const t = e.target as Node | null;
       if (t !== null && (menu.current?.contains(t) || trigger.current?.contains(t))) return;
@@ -401,15 +324,12 @@ export function MenuButton({
         e.stopPropagation();
         return close(true);
       case 'Tab':
-        // From the portal, the focus first back to the button, so the Tab
-        // goes on from there.
+        // From the portal, the focus goes back to the button first, so Tab goes on from there.
         if (!top) trigger.current?.focus({ preventScroll: true });
         return close(false);
     }
   };
 
-  // With a choice or an on/off among the items: a column for the icons and
-  // one for the checks, at the right, so a check never moves a label.
   const checks = items.some((i) => i.kind !== undefined);
   const panel = open && (
     <div
@@ -424,10 +344,9 @@ export function MenuButton({
       )}
       onKeyDown={onKeyDown}
       data-layer={top ? 'top' : 'portal'}
-      // Not a drag's handle: its events still bubble through the button's
-      // React tree (a pane header's, a workspace entry's), and from the
-      // portal its DOM is outside the button's [data-no-drag], so a press on
-      // an item would be a press on the header: its pane given the keys.
+      // From the portal its DOM is outside the button's [data-no-drag], yet its events bubble
+      // through the header's
+      // React tree: without this a press on an item would give that pane the keys.
       data-no-drag="menu"
     >
       {sectionsOf(items).map((s, i) => {
@@ -470,7 +389,6 @@ export function MenuButton({
         )}
         onClick={() => {
           if (item.disabled === true) return;
-          // A choice or an on/off keeps the menu open, its check moved.
           if (item.kind === undefined) close(true);
           item.onSelect();
         }}

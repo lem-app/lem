@@ -29,11 +29,6 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// App discovery, the control plane's side: app.discover
-// is an owner operation like any other, sent only on a session at control
-// version 3, and its sealed answer is relayed as bytes, on its own result
-// only.
-
 func discoverDoc(t *testing.T, key, machineID string) []byte {
 	t.Helper()
 	k, err := ecdh.P256().GenerateKey(rand.Reader)
@@ -44,8 +39,6 @@ func discoverDoc(t *testing.T, key, machineID string) []byte {
 		`"},"args":{"reply_key":"` + protocol.EncodeBase64URL(k.PublicKey().Bytes()) + `"}}`)
 }
 
-// discoverWorld is Alice's machine with sharing on, its engine at the
-// given protos.
 func discoverWorld(t *testing.T, proto []int) *world {
 	t.Helper()
 	h := cptest.New(t, cptest.WithFastTiming, cptest.WithSharing)
@@ -66,9 +59,6 @@ func postOp(b *cptest.Browser, machineID string, doc []byte) *cptest.Response {
 	return b.Do(http.MethodPost, "/v1/operations", map[string]string{"machine_id": machineID, "request": protocol.EncodeBase64URL(doc)})
 }
 
-// The owner's app.discover reaches an engine at version 3 with its bytes
-// unchanged and a permit for app.discover on the machine; the sealed
-// answer comes back to the requester as sent.
 func TestAppDiscoverRelay(t *testing.T) {
 	parallel(t)
 	w := discoverWorld(t, []int{wire.Version, wire.VersionSharing, wire.VersionDiscovery})
@@ -94,8 +84,6 @@ func TestAppDiscoverRelay(t *testing.T) {
 	}
 }
 
-// sealed is relayed on app.discover's result only: an engine that
-// puts one on another operation's result has it dropped.
 func TestSealedOnlyOnAppDiscover(t *testing.T) {
 	parallel(t)
 	w := discoverWorld(t, []int{wire.Version, wire.VersionSharing, wire.VersionDiscovery})
@@ -112,11 +100,6 @@ func TestSealedOnlyOnAppDiscover(t *testing.T) {
 	}
 }
 
-// an engine whose session is below version 3 (an older engine, or
-// sharing off, which holds the session at 1) is never sent app.discover:
-// engine_outdated, nothing reaches it. Another user is not_found exactly
-// as for an unknown machine, and a target other than the machine is
-// refused before anything is sent.
 func TestAppDiscoverRefusals(t *testing.T) {
 	parallel(t)
 	for name, proto := range map[string][]int{"v2 engine": {wire.Version, wire.VersionSharing}, "v1 engine": nil} {
@@ -150,10 +133,6 @@ func TestAppDiscoverRefusals(t *testing.T) {
 	w.ctl.Quiet(300 * time.Millisecond)
 }
 
-// a guest holding an active share on the machine (the strongest
-// role, terminal.typist) is refused app.discover with the uniform
-// not_found, as for a machine that does not exist, and nothing reaches the
-// engine. The engine refuses it too (resources.TestAppDiscoverRefused).
 func TestAppDiscoverGuestWithShare(t *testing.T) {
 	parallel(t)
 	h := cptest.New(t, cptest.WithFastTiming, cptest.WithSharing)
@@ -175,7 +154,6 @@ func TestAppDiscoverGuestWithShare(t *testing.T) {
 		t.Errorf("a guest with share %s: app.discover %d %s", s.ID, theirs.Status, theirs.Body)
 	}
 	w.ctl.Quiet(300 * time.Millisecond) // nothing reached the engine
-	// The control: the owner's reaches it.
 	if r := postOp(w.alice, w.m.ID, discoverDoc(t, "dk-g3", w.m.ID)); r.Status != http.StatusAccepted {
 		t.Errorf("the owner's app.discover: %d %s", r.Status, r.Body)
 	}

@@ -10,13 +10,6 @@ import (
 	ptylib "github.com/aymanbagabas/go-pty"
 )
 
-func defaultShellArgv() []string {
-	if shell := os.Getenv("SHELL"); shell != "" {
-		return []string{shell}
-	}
-	return []string{"/bin/sh"}
-}
-
 const platformSupportsPTY = true
 
 func terminateShellProcess(process *os.Process) error {

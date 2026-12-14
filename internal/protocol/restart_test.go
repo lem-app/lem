@@ -21,9 +21,6 @@ import (
 	"time"
 )
 
-// Only a lease that grants now begins a restart: not one
-// still in its handshake, not a revoked one, not one under a raised epoch,
-// not a guest's whose share ended.
 func TestRestartOnlyWhenTheLeaseGrants(t *testing.T) {
 	fx := newFixture(t)
 	l := fx.connect(t)
@@ -55,9 +52,7 @@ func TestRestartOnlyWhenTheLeaseGrants(t *testing.T) {
 			}
 		})
 	}
-	// A guest's lease whose share ended (removed, or past its not_after)
-	// before any policy change was applied: the restart reads the share
-	// itself.
+	// Before any policy change was applied: the restart reads the share itself.
 	for _, tc := range []struct {
 		name string
 		end  func(g *guestFixture)
@@ -76,8 +71,6 @@ func TestRestartOnlyWhenTheLeaseGrants(t *testing.T) {
 	}
 }
 
-// A restart's answer must carry cnf, one per round; any other
-// ends the connection.
 func TestRestartAnswerMustBeCnf(t *testing.T) {
 	fx := newFixture(t)
 	l := fx.connect(t)
@@ -122,7 +115,6 @@ func TestRestartAnswerMustBeCnf(t *testing.T) {
 	}
 }
 
-// After a restart the peer's certificate is still cnf.
 func TestRestartCertificateMustBeCnf(t *testing.T) {
 	fx := newFixture(t)
 	l := fx.connect(t)
@@ -138,7 +130,6 @@ func TestRestartCertificateMustBeCnf(t *testing.T) {
 	}
 }
 
-// A restart extends nothing: the lease ends when it would have.
 func TestRestartExtendsNothing(t *testing.T) {
 	fx := newFixture(t)
 	l := fx.connect(t)

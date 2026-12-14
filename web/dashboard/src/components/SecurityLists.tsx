@@ -13,24 +13,15 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * The rows Settings & security and the Security activity dialog both show:
- * sign-ins by their public ID, and machines added or
- * re-keyed. Neither has a per-row action: the list shows what is there,
- * and Sign out everywhere or Remove machine is the containment.
- */
-
 import { DesktopIcon, DeviceMobileIcon, HardDrivesIcon } from '@phosphor-icons/react';
 import type { MachineNotice, SessionInfo } from '@/api/types';
 import { noticeText, useCurrentNames } from '@/components/MachineNotices';
 import { Badge } from '@/components/ui/card';
 import { cn, since } from '@/lib/utils';
 
-/** What to do about a machine change the user did not make. */
 export const NOT_YOU =
   'Not you? Remove the machine, sign out everywhere, and secure your sign-in provider account.';
 
-/** Sign-ins, "This session" marked. */
 export function SessionList({
   sessions,
   label,
@@ -38,7 +29,6 @@ export function SessionList({
 }: {
   sessions: SessionInfo[];
   label: string;
-  /** Tighter rows, for a dialog. */
   compact?: boolean;
 }) {
   return (
@@ -78,7 +68,6 @@ export function SessionList({
   );
 }
 
-/** Machines added or re-keyed, one sentence each ("Machine X approved …"). */
 export function MachineChangeList({
   changes,
   label,
@@ -86,7 +75,6 @@ export function MachineChangeList({
 }: {
   changes: MachineNotice[];
   label: string;
-  /** Tighter rows, for a dialog. */
   compact?: boolean;
 }) {
   const current = useCurrentNames();

@@ -13,18 +13,8 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * The owner's side of a share: one share as a row (who, role, state, and
- * what can be done with it), and the confirmation that gives an account
- * that accepted access.
- *
- * Confirming always needs a recent sign-in: the control plane answers
- * reauth_required, and the panel then goes to the step-up at once, its
- * return path naming the share (?confirm=); coming back opens this same
- * panel again, and the owner gives access with one more click. A return
- * path never gives access by itself: a link someone else sent could carry
- * one. The focus starts on the dialog's heading, never on Give access.
- */
+// A return path (?confirm=) never gives access by itself: a link someone else sent could carry one.
+// The focus starts on the dialog's heading, never on Give access.
 
 import {
   ArrowClockwiseIcon,
@@ -80,26 +70,16 @@ import {
 import { cn } from '@/lib/utils';
 import { Identity, RoleBadge, stateVariant, stateWord, Text } from './bits';
 
-/**
- * engine_outdated for an app, in one line. An engine whose version already
- * has app sharing was refused for its session (negotiated below control
- * version 4 before an update): it needs to reconnect, not an update.
- */
+// An engine whose version already has app sharing was refused for a session negotiated before
+// its update: it needs to reconnect, not an update.
 export function appsOutdatedText(alias: string, engineVersion: string | undefined): string {
   return engineHas('appSharing', engineVersion)
     ? `${plain(alias)} needs to reconnect before it can share apps. Try again in a moment.`
     : `Update Lem Engine on ${plain(alias)} to share apps.`;
 }
 
-/**
- * Continue sharing: the owner lets the guests of a
- * held app use the program that serves its port now. It widens access, so
- * it needs a recent sign-in: on reauth_required the page goes to the
- * step-up at once, its return path naming the share (?repin=), and coming
- * back opens the app's Share dialog with this button again, for one more
- * click; the return path never continues anything by itself. Several held
- * shares of one app (the tab's line) are continued one after another.
- */
+// It widens access, so it needs a recent sign-in; the step-up's return path (?repin=) never
+// continues anything by itself.
 export function ContinueSharing({
   shares,
   alias,
@@ -119,8 +99,6 @@ export function ContinueSharing({
     if (busy) return;
     setBusy(true);
     setFail(null);
-    // The share being continued: a refusal is about it, and the step-up's
-    // return path names it (one continued before it is no longer held).
     let at: ShareItem | undefined;
     try {
       for (const s of shares) {
@@ -135,8 +113,6 @@ export function ContinueSharing({
           if (at !== undefined) leavePage.to(stepUpUrl(resumePath(location.pathname, { repin: at.id })));
           return;
         case 'conflict': {
-          // No longer held (it came back by itself, or another tab
-          // continued), or a confirm in flight: read it again.
           await store?.refresh('owned');
           if (!live.current) return;
           const list = store?.getSnapshot().owned;
@@ -177,7 +153,6 @@ export function ContinueSharing({
   );
 }
 
-/** What ending a share is called, by its state; null when it is over. */
 export function endVerb(s: ShareItem): string | null {
   switch (s.state) {
     case 'invited':
@@ -191,7 +166,6 @@ export function endVerb(s: ShareItem): string | null {
   }
 }
 
-/** The row's words after its state badge, without repeating the badge. */
 function rowDetail(s: ShareItem, word: string): string | null {
   if (s.state === 'invited') return `${timeLeft(s.invite_expires_at)} to accept`;
   if (s.state === 'accepted') return 'Waiting for you to give access';
@@ -199,7 +173,6 @@ function rowDetail(s: ShareItem, word: string): string | null {
   return full === word ? null : full;
 }
 
-/** One of the owner's shares. */
 export function OwnerShareRow({
   share,
   showTerminal = false,
@@ -209,15 +182,10 @@ export function OwnerShareRow({
   onNewLink,
 }: {
   share: ShareItem;
-  /** Name the terminal or app and machine (lists of every share). */
   showTerminal?: boolean;
-  /** The machine's name as the inventory has it (else the share's). */
   alias?: string;
-  /** The app's port as the inventory has it (when the share has no upstream). */
   port?: number;
-  /** Opens the confirmation of an accepted share. */
   onReview: (s: ShareItem) => void;
-  /** An invitation's link was lost: cancel it and make another. */
   onNewLink?: (s: ShareItem) => void;
 }) {
   const { api } = useLem();
@@ -255,7 +223,6 @@ export function OwnerShareRow({
     });
   if (verb !== null)
     items.push({ label: verb, icon: <ProhibitIcon aria-hidden="true" />, onSelect: () => void end() });
-  // A report names the other party: there is one once someone accepted.
   if (share.grantee_id !== undefined)
     items.push({
       label: 'Report…',
@@ -353,18 +320,12 @@ type ConfirmFail =
 
 const WEEK_MS = 7 * 24 * 3600 * 1000;
 
-/** "today", "yesterday", "3 days ago". */
 function createdText(since: number, now: number): string {
   const days = Math.floor((now - since) / (24 * 3600 * 1000));
   if (days < 1) return 'today';
   return days === 1 ? 'yesterday' : `${days} days ago`;
 }
 
-/**
- * Whether an acceptance looks like a scam's: "Can type", from an account
- * with no verified email or one made in the last 7 days. The confirmation
- * then warns, and Decline is the main button.
- */
 export function riskyAcceptance(s: ShareItem, now: number = Date.now()): boolean {
   if (s.role !== 'terminal.typist') return false;
   // An age not given counts as new: nothing says otherwise.
@@ -372,7 +333,6 @@ export function riskyAcceptance(s: ShareItem, now: number = Date.now()): boolean
   return s.grantee_email === undefined || fresh;
 }
 
-/** The warning's facts, as they are for this account. */
 function riskFacts(s: ShareItem, now: number): string {
   const noEmail = s.grantee_email === undefined;
   const age =
@@ -391,13 +351,6 @@ function riskFacts(s: ShareItem, now: number): string {
   return age === null ? unknown : `This account ${age}.`;
 }
 
-/**
- * Gives an account that accepted access: who it is, first and largest (the
- * owner's only check on who accepted a link), then what they get on which
- * terminal and machine, and until when. Its buttons are the dialog's
- * footer: Back, Decline, Give access. An acceptance that looks like a
- * scam's (riskyAcceptance) is warned about, and Decline is the main button.
- */
 export function ConfirmPanel({
   share,
   machine,
@@ -407,9 +360,7 @@ export function ConfirmPanel({
   onClose,
 }: {
   share: ShareItem;
-  /** The share's machine as the inventory has it (online, engine version). */
   machine: MachineSummary | undefined;
-  /** Back from the sign-in: Give access will not ask for it again. */
   signedIn?: boolean;
   onDone: (s: ShareItem) => void;
   onBack?: () => void;
@@ -428,12 +379,9 @@ export function ConfirmPanel({
   const risky = riskyAcceptance(share, now);
   const app = isAppShare(share);
   const who = granteeName(share);
-  // An app's engine that has app sharing but was refused needs only to
-  // reconnect: Give access stays, to try again in a moment.
   const reconnect = app && engineHas('appSharing', machine?.engine_version);
   const blocked =
     (fail?.kind === 'outdated' && !reconnect) || fail?.kind === 'limit' || fail?.kind === 'gone';
-  // "You'll sign in again first.", while Give access is there to press.
   const signInHint = !signedIn && fail?.kind !== 'gone';
 
   const confirm = async () => {
@@ -453,12 +401,12 @@ export function ConfirmPanel({
       if (!live.current) return;
       switch (problemCode(e)) {
         case 'reauth_required':
-          // Straight to the sign-in; it comes back to this confirmation.
           leavePage.to(stepUpUrl(resumePath(location.pathname, { confirm: share.id })));
           return;
         case 'conflict': {
-          // The share changed, or another confirm got there first: shown
-          // again as it is now, never given with values not shown.
+          // The share changed, or another confirm got there first: shown again as it is now, never
+          // given
+          // with values not shown.
           await store?.refresh('owned');
           if (!live.current) return;
           const list = store?.getSnapshot().owned;
@@ -620,8 +568,6 @@ export function ConfirmPanel({
           )}
         </div>
       </DialogBody>
-      {/* Above the buttons, never in their row: a line under Give access
-          lifted it off the others' baseline. */}
       {signInHint && (
         <p
           id={`signin-${share.id}`}
@@ -643,7 +589,6 @@ export function ConfirmPanel({
           <>
             <Button
               variant={risky ? 'default' : 'outline'}
-              // The main button is on top of a phone's stacked buttons.
               className={risky ? 'max-sm:order-last' : undefined}
               disabled={busy !== null}
               onClick={() => void decline()}
@@ -692,7 +637,6 @@ function ConfirmFailure({
   machine: MachineSummary | undefined;
   alias: string;
   cfg: { installCommand: string | null };
-  /** An app share: given only to a running app, on an engine at v4. */
   app: boolean;
   onSettings: () => void;
 }) {
@@ -720,8 +664,7 @@ function ConfirmFailure({
         />
       );
     case 'offline':
-      // An app is given only while it runs: the engine pins the program
-      // that serves its port then.
+      // An app is given only while it runs: the engine pins the program that serves its port then.
       return app ? (
         <Alert variant="warning" data-testid="confirm-unavailable">
           Couldn&apos;t finish. <Text value={alias} /> is offline, or the app isn&apos;t running. Start the
@@ -744,10 +687,6 @@ function ConfirmFailure({
   }
 }
 
-/** "alpha runs an older Lem Engine that can't share terminals. Update it on
- * alpha, then …:" with the command to copy. For an app, with the versions
- * when the engine's is known: "alpha runs Lem Engine
- * v0.1.8. Sharing apps needs v0.1.9 or later." */
 export function EngineOutdated({
   alias,
   engineVersion,
@@ -763,8 +702,6 @@ export function EngineOutdated({
 }) {
   const way = engineUpdateWay(engineVersion, cfg.installCommand);
   const need = apps ? newerEngineNeeded('appSharing', engineVersion) : null;
-  // Refused, yet its version has app sharing: its session predates the
-  // update. Reconnecting fixes it; no update to offer.
   if (apps && engineHas('appSharing', engineVersion))
     return (
       <Alert variant="warning" data-testid="engine-outdated">

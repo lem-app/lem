@@ -74,8 +74,7 @@ type permitCase struct {
 	RequestHex string         `json:"request_hex"`
 }
 
-// testBrowserCert stands in for the browser's DTLS certificate (DER); the
-// vectors' cnf is its SHA-256.
+// The vectors' cnf is its SHA-256.
 var testBrowserCert = []byte("browser certificate DER (test)")
 
 func loadPermits(t testing.TB) *permitFile {
@@ -84,7 +83,6 @@ func loadPermits(t testing.TB) *permitFile {
 	return &f
 }
 
-// testHost is a verifier built from the vector context.
 type testHost struct {
 	v      *PermitVerifier
 	clock  *fakeClock
@@ -134,7 +132,6 @@ func newTestHost(t testing.TB, f *permitFile) *testHost {
 	return h
 }
 
-// grantJSON renders a grant in the vectors' shape.
 func grantJSON(g Grant, transport Transport) map[string]any {
 	m := map[string]any{
 		"permit_id":    g.PermitID,
@@ -311,8 +308,7 @@ func TestPermitVectorsOperationRequest(t *testing.T) {
 	}
 }
 
-// TestSignerReproducesVectors: the CP's signer emits exactly the vector
-// tokens marked signed_by_go (member order and bytes included).
+// Exact tokens, member order and bytes included, for vectors marked signed_by_go.
 func TestSignerReproducesVectors(t *testing.T) {
 	f := loadPermits(t)
 	key := ed25519.NewKeyFromSeed(unhex(t, f.Keys.Anchor.Seed))

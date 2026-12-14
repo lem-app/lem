@@ -36,8 +36,6 @@ func slot(n *atomic.Int32) func() (func(), string) {
 	}
 }
 
-// A shell that ignores nothing exits on Close (OnReset's SIGHUP, then the
-// handler's Close), and its slot is released.
 func TestCloseEndsTheProcess(t *testing.T) {
 	var n atomic.Int32
 	cmd := provider.AttachCommand{Argv: []string{"/bin/sh"}, Env: []string{"PATH=" + os.Getenv("PATH"), "TERM=xterm-256color"}}
@@ -91,7 +89,6 @@ func TestRefusedBySlot(t *testing.T) {
 	}
 }
 
-// readUntil reads s until its output holds want, or fails the test.
 func readUntil(t *testing.T, s *Stream, want string) {
 	t.Helper()
 	got := make(chan string, 1)
@@ -117,19 +114,12 @@ func readUntil(t *testing.T, s *Stream, want string) {
 	}
 }
 
-// An attach client that still has output
-// for its terminal when it is told to go must be able to finish, although
-// nobody reads the attachment any more. On macOS a revoked engine with an
-// attached terminal hung for good: the kernel drains a session leader's
-// terminal output before its exit completes, nothing read the PTY master
-// after Close, and the master was closed only after that exit. Without the
-// handler's drain this client blocks writing on SIGHUP: on Linux it is
-// killed after the 2 s grace (signal KILL, slot released late); on macOS
-// the killed client never finishes exiting and its slot is never released.
+// On macOS a revoked engine with an attached terminal hung for good: the kernel
+// drains a session leader's terminal output before its exit completes, and
+// nothing read the PTY master after Close.
 func TestCloseLetsAClientWithPendingOutputExit(t *testing.T) {
 	var n atomic.Int32
-	// On SIGHUP: 1 MiB to the terminal, far more than a PTY buffers, then
-	// exit 7. "sleep & wait" so that the trap runs at once.
+	// 1 MiB, far more than a PTY buffers; "sleep & wait" so that the trap runs at once.
 	script := `trap 'trap "" HUP; head -c 1048576 /dev/zero; exit 7' HUP; echo READY; while :; do sleep 1 & wait; done`
 	cmd := provider.AttachCommand{Argv: []string{"/bin/sh", "-c", script}, Env: []string{"PATH=" + os.Getenv("PATH")}}
 	s, err := Open(cmd, 80, 24, slot(&n))
@@ -165,10 +155,7 @@ func TestCloseLetsAClientWithPendingOutputExit(t *testing.T) {
 	}
 }
 
-// The security half: from the moment Close starts (revocation, a
-// lease end, terminal.stop), the attachment's user can no longer type into
-// the terminal, although the attach client may take the handler's whole
-// grace period (2 s, then a kill) to go. The client here ignores SIGHUP
+// The client may take the handler's whole 2 s grace to go; it ignores SIGHUP
 // and runs each line it reads, so a write that got through would run.
 func TestNoInputOnceCloseHasStarted(t *testing.T) {
 	var n atomic.Int32
@@ -180,7 +167,6 @@ func TestNoInputOnceCloseHasStarted(t *testing.T) {
 		t.Fatal(err)
 	}
 	readUntil(t, s, "READY")
-	// The control: a line typed before Close runs.
 	if _, err := s.Write([]byte("echo BEFORE_$((2+3))\r")); err != nil {
 		t.Fatal(err)
 	}
@@ -208,13 +194,9 @@ func TestNoInputOnceCloseHasStarted(t *testing.T) {
 	}
 }
 
-// HoldInput (tmux before 3.3, which discards its terminal's unread input
-// as it starts): input written before the client's first output waits for
-// it. The client here reads and discards its input until none comes for
-// 0.3 s (a read timeout, stty time 3), as tmux 3.2a's tcflush discards
-// it, then prints, then records its input; the keys are
-// written at once. Without the hold they go to the discarding reader.
-// Without HoldInput, nothing waits: the same keys are discarded.
+// tmux before 3.3 discards its terminal's unread input as it starts. The client
+// here discards input until none comes for 0.3 s (stty time 3), as tmux 3.2a's
+// tcflush does; without the hold the keys go to the discarding reader.
 func TestHoldInput(t *testing.T) {
 	for _, hold := range []bool{true, false} {
 		in := filepath.Join(t.TempDir(), "in")
@@ -257,7 +239,6 @@ func TestHoldInput(t *testing.T) {
 	}
 }
 
-// waitFile waits up to 3 s for the file at path to read want.
 func waitFile(t *testing.T, path, want string) {
 	t.Helper()
 	var got []byte
@@ -269,33 +250,24 @@ func waitFile(t *testing.T, path, want string) {
 	t.Fatalf("%s reads %q, want %q", path, got, want)
 }
 
-// input held for a client that has not drawn yet (HoldInput) is
-// dropped when the attachment is closed (a revoked typist, a lease end):
-// it never reaches the client, even one that outlives the close and reads
-// its terminal later. And when the client exits without output, the held
-// input goes nowhere and the hold ends.
+// Held input must never reach a client that outlives the close and reads its terminal later.
 func TestHeldInputDroppedOnClose(t *testing.T) {
 	dir := t.TempDir()
 	marker := filepath.Join(dir, "typed")
 	var n atomic.Int32
-	// The client ignores SIGHUP and SIGTERM, draws after 0.5 s, then runs
-	// each line it reads, until Close's kill after its grace period.
 	cmd := provider.AttachCommand{
 		Argv: []string{"/bin/sh", "-c", `trap '' HUP TERM; sleep 0.5; echo READY; while read -r l; do eval "$l"; done`},
 		Env:  []string{"PATH=" + os.Getenv("PATH")}, Raw: true, HoldInput: true,
 	}
-	// Close, then the stream's own drop alone: closed to its user (Close's
-	// first step) with the handler not yet reset, so the client would
-	// still get what the stream sent it; before the client's first output,
-	// and as it comes.
+	// Closed to its user with the handler not yet reset, so the client would still
+	// get what the stream sent it.
 	for _, close := range []struct {
 		name string
 		do   func(s *Stream)
 	}{
 		{"Close", func(s *Stream) { _ = s.Close() }},
 		{"the stream closed, the handler not reset", func(s *Stream) { s.s.close() }},
-		// The close and the first output at once: the release runs after
-		// both (it waits for imu, held here).
+		// The release runs after both: it waits for imu, held here.
 		{"closed after the first output, before the release", func(s *Stream) {
 			s.imu.Lock()
 			defer s.imu.Unlock()
@@ -329,7 +301,6 @@ func TestHeldInputDroppedOnClose(t *testing.T) {
 		_ = s.Close()
 	}
 
-	// No output, then exit: the hold ends with nothing sent.
 	cmd.Argv = []string{"/bin/sh", "-c", "sleep 0.3"}
 	s, err := Open(cmd, 80, 24, slot(&n))
 	if err != nil {
@@ -356,9 +327,7 @@ func TestHeldInputDroppedOnClose(t *testing.T) {
 	_ = s.Close()
 }
 
-// While input is held (HoldInput), a Scroll does nothing: nothing is drawn
-// yet, and it must not overtake the keys held. Once the client has drawn,
-// it scrolls.
+// Nothing is drawn yet, and a Scroll must not overtake the keys held.
 func TestScrollWaitsForHeldInput(t *testing.T) {
 	var n atomic.Int32
 	cmd := provider.AttachCommand{

@@ -34,9 +34,6 @@ import (
 	"testing"
 )
 
-// adminRun runs lem-control with the admin dashboard's socket at sock,
-// capturing what it logs, until stop is called; it returns the public
-// handler and the log so far.
 func adminRun(t *testing.T, sock string) (h http.Handler, logs func() string, dbPath string, stop func()) {
 	t.Helper()
 	dir := t.TempDir()
@@ -51,7 +48,7 @@ func adminRun(t *testing.T, sock string) (h http.Handler, logs func() string, db
 		"LEM_CONFIG": cfg, "LEM_PUBLIC_ORIGIN": "https://app.example.org", "LEM_ORIGIN_SUFFIX": "u.example.org",
 		"LEM_DATABASE_PATH": dbPath, "LEM_PERMIT_KEY_FILE": filepath.Join(dir, "permit.key"),
 	})
-	// run logs to os.Stderr: read it through a pipe.
+	// run logs to os.Stderr.
 	r, w, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
@@ -120,9 +117,6 @@ func adminDir(t *testing.T) string {
 	return dir
 }
 
-// lem-control writes a new access token beside the socket at each
-// start (0640, 43 base64url characters), never logs it; the API admits
-// that token only; each view records the uid at the socket's other end.
 func TestAdminTokenAndPeer(t *testing.T) {
 	dir := adminDir(t)
 	sock := filepath.Join(dir, "admin.sock")
@@ -202,8 +196,6 @@ func TestAdminTokenAndPeer(t *testing.T) {
 	}
 }
 
-// A dashboard that cannot start never takes the public service with it:
-// lem-control logs it loudly and serves without it.
 func TestAdminFailureLeavesTheServiceUp(t *testing.T) {
 	cases := map[string]func(t *testing.T) string{
 		"a file at the socket's path": func(t *testing.T) string {

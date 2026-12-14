@@ -13,15 +13,8 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * The tab's key and what it signs: an ECDSA P-256
- * pair made for each open, its private half not extractable, so script on
- * the t origin can sign with it and nothing can export it. jkt is the
- * public key's RFC 7638 thumbprint (SHA-256, base64url). A signature is the
- * IEEE P1363 form WebCrypto makes (r ‖ s, 64 bytes), over a UTF-8 string of
- * LF-joined fields, no trailing LF: "lem-tab/1 <purpose>", the t origin,
- * then the purpose's own fields. Nothing here posts anything anywhere.
- */
+// The private half is not extractable: script on the t origin can sign with it, nothing can export
+// it.
 
 import { decodeBase64Url, encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import type { TabJwk } from '@/api/types';
@@ -31,24 +24,20 @@ export type Purpose = 'session' | 'token' | 'connect' | 'socket' | 'revoke';
 const ALG = { name: 'ECDSA', namedCurve: 'P-256' } as const;
 const SIG = { name: 'ECDSA', hash: 'SHA-256' } as const;
 
-/** n random bytes, base64url. */
 export function randomB64(n: number): string {
   return encodeBase64Url(crypto.getRandomValues(new Uint8Array(n)));
 }
 
-/** The string a purpose's signature covers. A field holding LF would make
- * two strings sign alike: refused. */
+// A field holding LF would make two strings sign alike: refused.
 export function signedString(purpose: Purpose, origin: string, fields: readonly string[]): string {
   for (const f of [origin, ...fields]) if (f.includes('\n')) throw new Error('a signed field holds LF');
   return [`lem-tab/1 ${purpose}`, origin, ...fields].join('\n');
 }
 
-/** A new key for one open: the private half can sign, never be exported. */
 export function newKey(): Promise<CryptoKeyPair> {
   return crypto.subtle.generateKey(ALG, false, ['sign', 'verify']);
 }
 
-/** The public key as the CP takes it: kty, crv, x, y and nothing else. */
 export async function publicJwk(pub: CryptoKey): Promise<TabJwk> {
   const j = await crypto.subtle.exportKey('jwk', pub);
   if (j.kty !== 'EC' || j.crv !== 'P-256' || typeof j.x !== 'string' || typeof j.y !== 'string' || 'd' in j)
@@ -56,13 +45,12 @@ export async function publicJwk(pub: CryptoKey): Promise<TabJwk> {
   return { kty: j.kty, crv: j.crv, x: j.x, y: j.y };
 }
 
-/** RFC 7638: SHA-256 over the required members in lexicographic order. */
+// RFC 7638: SHA-256 over the required members in lexicographic order.
 export async function thumbprint(jwk: TabJwk): Promise<Uint8Array> {
   const canon = `{"crv":"${jwk.crv}","kty":"${jwk.kty}","x":"${jwk.x}","y":"${jwk.y}"}`;
   return new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(canon)));
 }
 
-/** The open's binding, b = base64url(SHA-256(o ‖ jkt)), o and jkt as bytes. */
 export async function binding(o: string, jkt: string): Promise<string> {
   const a = decodeBase64Url(o);
   const b = decodeBase64Url(jkt);
@@ -72,12 +60,10 @@ export async function binding(o: string, jkt: string): Promise<string> {
   return encodeBase64Url(new Uint8Array(await crypto.subtle.digest('SHA-256', m)));
 }
 
-/** base64url(SHA-256(the code's bytes)): what the exchange signs. */
 export async function codeHash(code: string): Promise<string> {
   return encodeBase64Url(new Uint8Array(await crypto.subtle.digest('SHA-256', decodeBase64Url(code))));
 }
 
-/** The key's signature for purpose, base64url of its 64 bytes. */
 export async function sign(
   key: CryptoKey,
   purpose: Purpose,

@@ -13,30 +13,11 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * The tiling: the current workspace's panes, placed from its
- * tree (runtime/layout/tile.ts) in one container.
- *
- * One container holds, in this order: the headers (tree order), every tab's
- * frame slot (creation order, never moved, re-parented or re-created by any
- * layout action: only its rectangle changes, or it is hidden), the state
- * cards and the empty pane, the dividers, and while a drag is under way the
- * cover and the outline of where the pane lands.
- *
- * Pointer. Every drag (a header, a divider, the empty pane's list, the
- * workspace list) has all three parts of the cover: pointer capture on its
- * handle (tiling/drag.ts capture), the cover over everything from its first
- * move (coverUp), and no slot taking the pointer from the press on
- * (slotsOff). And the settle: after any shown slot's rectangle changes,
- * whatever the cause, no slot takes the pointer until no press is down and
- * SETTLE_MS have passed. The document from another device waits for the drag
- * (hold 'drag').
- *
- * Dividers resize live: the panes follow the
- * pointer, while each terminal's frame keeps the size it had (held) until
- * the pointer rests REST_MS or is released, so its engine is told once per
- * rest, not at every step.
- */
+// Frame slots are never moved, re-parented or re-created by a layout action: only their rectangle
+// changes.
+// Every drag has all three parts of the cover (pointer capture, the cover from the first move, no
+// slot taking
+// the pointer from the press), then the settle.
 
 import {
   useEffect,
@@ -96,11 +77,8 @@ import { useViewPrefs } from './tiling/view-prefs';
 import { paneName, paneStatus } from './keys';
 import { workspaceLabel } from './WorkspaceList';
 
-/** How long after the last change and the last press no slot takes the pointer. */
 export const SETTLE_MS = 300;
-/** How long the pointer rests on a moving divider before the terminals follow. */
 export const REST_MS = 250;
-/** How long after the last arrow key on a divider its sizes are kept. */
 export const KEY_COMMIT_MS = 300;
 
 const px = (r: Rect): CSSProperties => ({ left: r.x, top: r.y, width: r.w, height: r.h });
@@ -145,8 +123,6 @@ function useSize(el: RefObject<HTMLElement | null>): { w: number; h: number } {
   return size;
 }
 
-/** Whether a press is down in the dashboard's own document, and when the
- * last one ended (the settle's clock). */
 function usePresses(): { down: RefObject<boolean>; ended: RefObject<number> } {
   const down = useRef(false);
   const ended = useRef(0);
@@ -172,10 +148,8 @@ function usePresses(): { down: RefObject<boolean>; ended: RefObject<number> } {
   return { down, ended };
 }
 
-/** Where a dragged pane or resource would land. */
 type Target = { edge: Side } | { key: string; zone: Zone } | { ws: string };
 
-/** Who had the keys when a drag began, and the guard's mark then. */
 interface Had {
   tab: string | null;
   mark: number;
@@ -220,22 +194,16 @@ export function Tiling({
 }: {
   view: WorkspaceView;
   tiles: Tiles;
-  /** Every tab, in creation order. */
   slots: readonly Tab[];
   visible: boolean;
   narrow: boolean;
-  /** The frame with the keys (the focus guard's), and the one given them. */
   keys: string | null;
   granted: string | null;
-  /** The pane the keys line marks. */
   tried: string | null;
   onGive: () => void;
   onFull: (tab: Tab) => void;
   beside: (tab: Tab) => BesideAction;
   said: (s: string) => void;
-  /** Typing in a terminal on a phone, the keyboard up (AppShell,
-   * chromeAway): the phone bar steps aside so the terminal and its key bar
-   * keep the room; the pane header stays. */
   typing?: boolean;
 }) {
   const { workspace } = useLem();
@@ -245,8 +213,6 @@ export function Tiling({
   const focusStyle = prefs.focus && !narrow;
   const compact = prefs.style === 'compact' || focusStyle;
   const gap = narrow ? 0 : compact ? 4 : 8;
-  // The divider takes the pointer 8 px wide on a fine pointer, 24 on a
-  // coarse one, whatever its visible gap.
   const hit = coarse ? 24 : 8;
   const headDefault = compact ? 24 : 32;
   const box = useRef<HTMLDivElement>(null);
@@ -254,7 +220,6 @@ export function Tiling({
   const dragNow = useDragPhase();
   const presses = usePresses();
 
-  // A divider being moved (live) or stepped with the keys (until committed).
   const [slide, setSlide] = useState<{ div: Divider; weights: number[] } | null>(null);
   const [held, setHeld] = useState<ReadonlyMap<string, { w: number; h: number }> | null>(null);
   const [grab, setGrab] = useState<Grab | null>(null);
@@ -268,8 +233,6 @@ export function Tiling({
   const one = narrow || cramped;
   const keysHere = leaves(model).map(keyOf);
   const multi = keysHere.length > 1;
-  // What is drawn: full screen, the zoomed pane, the selected one (narrow or
-  // cramped), or the tree.
   const laid =
     full !== null
       ? { tiles: [soloTile(full.id, all)], dividers: [] as Divider[] }
@@ -279,8 +242,6 @@ export function Tiling({
           ? { tiles: [soloTile(tiles.selected, all)], dividers: [] as Divider[] }
           : tile(root, all, gap, hit, FIT);
   const shownTiles = visible ? laid.tiles : [];
-  // Pane mode: the keys are the dashboard's; the selected pane is
-  // the one Enter gives them to.
   const paneMode = usePaneMode({
     workspace,
     tiles,
@@ -292,8 +253,6 @@ export function Tiling({
     giveKeys: (key) => giveKeys(key),
   });
   const chosen = paneMode === null ? null : tiles.selected;
-  // Pane mode's status, in the selected pane's own header (no pane's header
-  // or bar is covered): what Enter does there.
   const status = (() => {
     if (paneMode === null) return null;
     const t = chosen === '' ? null : (slots.find((x) => x.id === chosen) ?? undefined);
@@ -304,10 +263,6 @@ export function Tiling({
       level: paneMode.entry === 'd' ? ('full' as const) : ('limited' as const),
     };
   })();
-  // The ring follows the keys' holder, never the selection: in pane
-  // mode the keys are the dashboard's, so no pane has it. The pane with the
-  // keys is told apart only among others shown; alone (a phone, one pane)
-  // it is drawn as any pane. The selection has its own, quieter mark.
   const marks = shownTiles.length > 1 && shownTiles.some((t) => t.key !== '' && t.key === keys);
   const toneOf = (key: string): PaneTone =>
     chosen !== null && shownTiles.length > 1
@@ -322,7 +277,6 @@ export function Tiling({
   const padding = one || full !== null ? 0 : pad(gap, hit);
   const headOf = (key: string): number => (full !== null ? 0 : (heads.get(key) ?? headDefault));
   const bodyRect = (t: Tile): Rect => bodyOf(t.rect, headOf(t.key));
-  /** Where the frame is in the body: less the padding on the sides that border a divider. */
   const frameRect = (t: Tile): Rect => {
     const b = bodyRect(t);
     const l = t.inner.left ? padding : 0;
@@ -335,9 +289,6 @@ export function Tiling({
   const latest = useRef({ shownTiles, frameRect, all, model, slots, keys, gap, one });
   latest.current = { shownTiles, frameRect, all, model, slots, keys, gap, one };
 
-  // The settle: any change of a shown slot's rectangle, whatever its
-  // cause, takes the pointer from every slot until no press is down and
-  // SETTLE_MS have passed.
   const sig = shownTiles
     .filter((t) => t.key !== '')
     .map((t) => {
@@ -345,9 +296,8 @@ export function Tiling({
       return `${t.key}:${f.x},${f.y},${f.w},${f.h}`;
     })
     .join('|');
-  // Where the headers are, which a menu is placed from: the same but the
-  // heights. A change of heights alone (the on-screen keyboard coming or
-  // going) moves no header, so it leaves an open menu where it was.
+  // Heights left out: the on-screen keyboard changes them without moving a header, and must not
+  // close an open menu.
   const headsAt = shownTiles
     .filter((t) => t.key !== '')
     .map((t) => {
@@ -378,13 +328,6 @@ export function Tiling({
     return () => window.clearTimeout(timer);
   }, [settling, sig, presses]);
 
-  // A menu (ui/menu.tsx) closes at a drag's press, a change of where the
-  // shown slots are (not of their heights alone: see headsAt) and a
-  // workspace switch: it was placed from where its button was. While one is
-  // open, and through the settle after it, no frame slot takes the pointer
-  // (FrameSlot) and a press on a header's handle does nothing (onPress
-  // below); the headers' buttons still work, so a press on another More
-  // closes one menu and opens the other.
   useEffect(() => {
     if (dragNow !== null) closeMenus();
   }, [dragNow]);
@@ -392,20 +335,15 @@ export function Tiling({
     closeMenus();
   }, [headsAt, tiles.current.id]);
 
-  // The cover's parts that are the view's: the cover, from a drag's
-  // first move; no slot taking the pointer, from its press and through the settle.
   const coverUp = dragNow === 'move';
   const slotsOff = dragNow !== null || settling;
-  // And the headers through the settle: a press on a header gives its pane
-  // the keys, and one that a change moved under the pointer is not the one
-  // the user meant.
+  // Headers too through the settle: a press on one gives its pane the keys, and one a change moved
+  // under the pointer is not meant.
   const headOff = settling;
 
-  // The gesture under way from this view: given up if the view goes.
   const gesture = useRef<(() => void) | null>(null);
   useEffect(() => () => gesture.current?.(), []);
 
-  /** The terminals' frame sizes now (held while a divider moves). */
   const sizesNow = (): ReadonlyMap<string, { w: number; h: number }> => {
     const l = latest.current;
     return new Map(
@@ -418,10 +356,7 @@ export function Tiling({
     );
   };
 
-  /** A drag's first move: the cover goes up, and the keys come to the
-   * Workspace, so Escape (which ends a drag) is the dashboard's and never
-   * reaches a frame. Returns the tab
-   * that had them, given them back by dragEnds. */
+  // The keys come to the Workspace, so Escape (which ends a drag) never reaches a frame.
   const dragStarts = (): Had => {
     const had = { tab: latest.current.keys, mark: workspace.autoMark };
     setDragPhase('move');
@@ -443,7 +378,6 @@ export function Tiling({
     giveTab(tab, onGive);
   };
 
-  // ---- dividers ------------------------------------------------------------
   const pressDivider = (e: ReactPointerEvent<HTMLDivElement>, d: Divider) => {
     if (!startsGesture(e)) return;
     e.preventDefault();
@@ -464,7 +398,6 @@ export function Tiling({
         if (!moved) had = dragStarts();
         moved = true;
         setSlide({ div: d, weights: dragWeights(d, delta) });
-        // The terminals follow once the pointer rests: one resize per rest.
         window.clearTimeout(rest);
         rest = window.setTimeout(() => setHeld(sizesNow()), REST_MS);
       },
@@ -496,8 +429,7 @@ export function Tiling({
     const stepping = slide !== null && slide.div.path.join('.') === d.path.join('.');
     const now = stepping ? slide.weights : d.weights;
     const weights = keyWeights({ index: d.index, weights: now, sizes: d.sizes, mins: d.mins }, k);
-    // The terminals keep their size while the keys step, and take the new
-    // one when it is committed: one engine resize, not one a press.
+    // One engine resize per commit, not one per key press.
     if (!stepping) setHeld(sizesNow());
     setSlide({ div: d, weights });
     window.clearTimeout(keyTimer.current);
@@ -509,7 +441,6 @@ export function Tiling({
   };
   useEffect(() => () => window.clearTimeout(keyTimer.current), []);
 
-  // ---- moving a pane, or a resource in -------------------------------------
   const targetAt = (x: number, y: number, src: Grab['src']): Target | null => {
     const l = latest.current;
     const ws = workspaceAt(x, y);
@@ -536,7 +467,6 @@ export function Tiling({
     );
     if (t === undefined) return null;
     const zone = zoneAt(t.rect, lx, ly);
-    // A resource has no pane to swap: only the empty pane's centre takes it.
     if (zone === 'centre' && mine === null && t.key !== '') return null;
     if (zone !== 'centre' && !room({ beside: t.key, side: zone })) return null;
     return { key: t.key, zone };
@@ -600,14 +530,12 @@ export function Tiling({
     });
   };
 
-  /** The pane's frame gets the keys: the user's own act (a click on its header, Enter). */
   const giveKeys = (key: string) => {
     workspace.select(key);
     const tab = slots.find((t) => t.id === key);
     if (tab?.idle === null) giveTab(tab, onGive);
   };
 
-  // ---- the actions of a header ----------------------------------------------
   const others = tiles.workspaces.filter((w) => w.id !== tiles.current.id);
   const splitOk = canSplit(tiles.current) === null;
   const actionsOf = (key: string, tab: Tab | null): PaneActions => {
@@ -615,7 +543,6 @@ export function Tiling({
     const nudge: Partial<Record<Side, () => void>> = {};
     if (tab !== null && !narrow && tiles.zoom === null)
       for (const s of sides) if (workspace.canNudge(key, s)) nudge[s] = () => void workspace.nudge(key, s);
-    // A split the box could not fit is off, as such a drop is (targetAt).
     const canSplitTo = (side: Side) =>
       splitOk && (one || fits(placed(model, null, { beside: key, side }), all, gap));
     return {
@@ -648,7 +575,6 @@ export function Tiling({
       beside: tab === null || tab.guest !== undefined ? null : beside(tab),
     };
   };
-  // Focus: its exit in the header of the pane at the top right.
   const topRight = focusStyle
     ? shownTiles.reduce<Tile | null>(
         (best, t) =>
@@ -662,8 +588,6 @@ export function Tiling({
   const src = grab === null ? null : 'pane' in grab.src ? grab.src.pane : null;
   return (
     <div className={cn('flex min-h-0 min-w-0 flex-1 flex-col', full !== null && 'p-0')}>
-      {/* A phone, or a workspace the fit rule shows one pane at a time: the
-          panes as chips (and on a phone the menus); not while typing. */}
       {(narrow || cramped) && full === null && tiles.zoom === null && !typing && (
         <PhoneBar tiles={tiles} menus={narrow} settling={settling} />
       )}
@@ -677,7 +601,6 @@ export function Tiling({
         data-cramped={cramped ? 'true' : undefined}
         data-pane-mode={paneMode?.entry}
       >
-        {/* The headers, first and in tree order. */}
         {full === null &&
           shownTiles.map((t) => {
             const tab = t.key === '' ? null : (view.tabs.find((x) => x.id === t.key) ?? null);
@@ -706,8 +629,6 @@ export function Tiling({
                   // landing where one was: not a press on this header.
                   if (!menusSettled()) return;
                   if (narrow || tab === null) {
-                    // A phone's header: no drag; a mouse at its press, a
-                    // touch at its lift, as a cover (tapGive).
                     tapGive(e, () => giveKeys(t.key));
                     return;
                   }
@@ -716,7 +637,6 @@ export function Tiling({
               />
             );
           })}
-        {/* Every frame's slot, in creation order: never moved. */}
         {slots.map((tab) => {
           const t = tileOf.get(tab.id);
           if (t === undefined)
@@ -754,8 +674,6 @@ export function Tiling({
                   paddingRight: b.x + b.w - (f.x + f.w),
                   paddingBottom: b.y + b.h - (f.y + f.h),
                 },
-                // A phone draws the same card as a desktop: its header's
-                // border goes on round the body.
                 edge: compact || full !== null,
                 share: tab.guest !== undefined,
                 active: toneOf(tab.id) === 'active',
@@ -765,14 +683,11 @@ export function Tiling({
             />
           );
         })}
-        {/* Compact: no borders, so the active pane's ink line and a share's
-            sky border are drawn over the body's edge, taking no pointer. */}
         {compact &&
           full === null &&
           shownTiles.map((t) => {
             const tab = view.tabs.find((x) => x.id === t.key);
             const active = toneOf(t.key) === 'active';
-            // The empty pane too, selected in pane mode.
             if (!active && tab?.guest === undefined) return null;
             return (
               <div
@@ -787,7 +702,6 @@ export function Tiling({
               />
             );
           })}
-        {/* The state cards over the panes, and the empty pane. */}
         {shownTiles.map((t) => {
           if (t.key === '')
             return (
@@ -796,10 +710,8 @@ export function Tiling({
                 style={px(bodyRect(t))}
                 compact={compact}
                 onDrag={(e, machine, item) => {
-                  // A press within a menu's settle or the layout's: a
-                  // double click's second on a menu item over this list, or
-                  // an entry a change just moved here. It would open the
-                  // resource and give it the keys.
+                  // A press within a menu's or the layout's settle would open the resource and give
+                  // it the keys.
                   const listLive = !settling && menusSettled();
                   if (!listLive) return;
                   startGrab(
@@ -812,9 +724,6 @@ export function Tiling({
               />
             );
           const tab = view.tabs.find((x) => x.id === t.key);
-          // Over the whole body, the slot's padding included: a terminal's
-          // slot paints that padding black, which round a state card would
-          // read as a heavy border (the dividers stay above, z-20).
           return tab === undefined ? null : (
             <PaneState key={`state-${t.key}`} tab={tab} place="absolute" area={px(bodyRect(t))} />
           );
@@ -866,8 +775,6 @@ export function Tiling({
           <Landing grab={grab} target={grab.target} tiles={shownTiles} all={all} src={src} />
         )}
         {coverUp && (
-          // The cover: from the first move to the end of any drag the pointer
-          // is the dashboard's, over every frame.
           <div
             className={cn(
               'fixed inset-0 z-50',
@@ -895,7 +802,6 @@ export function Tiling({
   );
 }
 
-/** A tile filling the box (zoom, one pane, full screen). */
 function soloTile(key: string, all: Rect): Tile {
   return {
     key,
@@ -906,7 +812,6 @@ function soloTile(key: string, all: Rect): Tile {
   };
 }
 
-/** Where a dragged pane lands: its outline, and a word for it. */
 function Landing({
   grab,
   target,

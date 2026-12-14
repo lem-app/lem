@@ -13,19 +13,8 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * The Workspaces view: the current workspace's panes, tiled
- * (workspace/Tiling.tsx). Every frame stays in one container in creation
- * order and is only placed, shown or hidden, never moved: moving an iframe
- * in the DOM reloads it, which would drop its connection
- * (workspace/Panes.tsx). The chrome (names, state, path) is drawn by the
- * dashboard; nothing comes from a frame.
- *
- * Full screen: one tab fills the
- * viewport, with no dashboard chrome but a small exit button, and where the
- * browser offers element fullscreen the workspace element goes fullscreen
- * too. Only the dashboard starts or ends it: no frame message can.
- */
+// Frames are never moved in the DOM: moving an iframe reloads it and drops its connection.
+// Only the dashboard starts or ends full screen; no frame message can.
 
 import { CloudSlashIcon } from '@phosphor-icons/react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -72,29 +61,17 @@ import { WorkspaceFull, accessEnded, type Tab } from '@/runtime/workspace';
 import type { SyncStatus } from '@/runtime/workspace-sync';
 import { cn } from '@/lib/utils';
 
-/** What a pane's `+` names a terminal after when its tab has no name yet
- * (the terminal dialog's default). */
 const NEW_TERMINAL_NAME = 'shell';
 
-/**
- * What a pane head's `+` does for `tab`: for an app, a second tab onto it (its
- * own frame and connection); for a terminal, a new terminal on the same
- * machine (a fresh shell, no dialog), not a second view of the same shell,
- * named after the tab's with the next free number on that machine ("shell"
- * makes "shell 2": lib/names.ts). Either opens next to the tab. Like the
- * other creates, both need the machine online, as the inventory last said.
- */
 function useBeside(said: (s: string) => void): (tab: Tab) => BesideAction {
   const { workspace } = useLem();
   const dialogs = useDialogs();
   const create = useCreateResource();
   const inv = useInventory();
   const [making, setMaking] = useState<ReadonlySet<string>>(new Set());
-  // Given up (signed out), or refused as the workspace is full (it says so).
   const aborted = (e: unknown) =>
     (e instanceof DOMException && e.name === 'AbortError') || e instanceof WorkspaceFull;
   const up = (machineId: string) => inv.active.some((m) => m.machine_id === machineId && m.online);
-  // Another tab onto the same app, next to this one.
   const again = (tab: Tab): BesideAction => ({
     label: `Open ${tab.label} in another tab`,
     title: `Open ${tab.label} again in a new tab, next to this one`,
@@ -106,12 +83,8 @@ function useBeside(said: (s: string) => void): (tab: Tab) => BesideAction {
       });
     },
   });
-  // A new terminal on the tab's machine, next to it. The engine refuses a name
-  // the machine's list did not show taken (not read yet, or taken meanwhile
-  // from another device) with name_taken: the list is read again and the
-  // next free name tried once, under a new key. Refused otherwise (the
-  // machine went away, say), or again: the terminal dialog, preset to the
-  // machine.
+  // The engine refuses a name the list did not show taken with name_taken: the list is read again
+  // and the next free name tried once, under a new key.
   const fresh = (tab: Tab): BesideAction => ({
     label: `New terminal on ${tab.machineAlias}`,
     title: `A new terminal on ${tab.machineAlias}, opened next to this one`,
@@ -120,7 +93,6 @@ function useBeside(said: (s: string) => void): (tab: Tab) => BesideAction {
       const { id, machineId, machineAlias } = tab;
       setMaking((m) => new Set(m).add(id));
       said(`Making a terminal on ${machineAlias}…`);
-      // A kept tab not confirmed yet has a placeholder for a name.
       const base = tab.item === null ? NEW_TERMINAL_NAME : tab.label;
       const name = nextName(base, namesOn(inv, machineId, 'terminal'));
       const make = async () => {
@@ -158,17 +130,11 @@ function useBeside(said: (s: string) => void): (tab: Tab) => BesideAction {
 
 const noSubscribe = () => () => {};
 
-/** Where the workspace is with the control plane (saved when no sync runs). */
 function useSyncStatus(): SyncStatus {
   const sync = useLem().workspaceSync;
   return useSyncExternalStore(sync?.subscribe ?? noSubscribe, () => sync?.status ?? 'saved');
 }
 
-/**
- * A write the control plane refused, or one the dashboard's own check kept
- * back (version 2 only): said until a write succeeds or the
- * user chooses the stored layout or another try.
- */
 function RefusedWrite() {
   const sync = useLem().workspaceSync;
   const refused = useSyncExternalStore(sync?.subscribe ?? noSubscribe, () => sync?.refused ?? false);
@@ -190,18 +156,13 @@ function RefusedWrite() {
 
 export const KEYS_LINE_MS = 5000;
 
-/** What the keys line says, and the pane that tried to take the keys (its
- * one-time mark), until it goes. */
 interface KeysLine {
   text: string;
   tried: string | null;
 }
 
-/** The keys line: where the keys are, after they moved without the user's
- * own act. A live region, so a screen reader is told the same. Drawn over
- * the top of the panes, under the tab strip, taking no pointer: in the flow
- * it would resize every frame as it came and went, and a terminal's resize
- * reaches its engine and every viewer. */
+// Over the panes, not in the flow: in the flow it would resize every frame, and a terminal's resize
+// reaches its engine and every viewer.
 function KeysLineView({ line }: { line: KeysLine | null }) {
   return (
     <p
@@ -218,15 +179,6 @@ function KeysLineView({ line }: { line: KeysLine | null }) {
   );
 }
 
-/**
- * Typing in a terminal on a phone, the on-screen keyboard up: whether the
- * chrome over the workspace steps aside so the terminal keeps its rows
- * (lib/viewport.ts, chromeAway). It goes once the frame has had time to
- * see the keyboard (CHROME_AWAY_AFTER: its key bar shows), and comes back
- * at once with the keyboard's going or the focus's leaving the terminal,
- * but never during a press (useStillWhilePressed).
- * onWorkspace: the workspace is the page; full: a tab is full screen.
- */
 export function useChromeAway(onWorkspace: boolean, full: boolean): boolean {
   const { workspace } = useLem();
   const compact = useCompact();
@@ -242,16 +194,7 @@ export function useChromeAway(onWorkspace: boolean, full: boolean): boolean {
   );
 }
 
-export function WorkspaceView({
-  visible,
-  typing = false,
-}: {
-  visible: boolean;
-  /** Typing in a terminal on a phone, the keyboard up (AppShell,
-   * chromeAway): no tab strip or status bar, so the terminal keeps its
-   * rows; the pane head (and a guest's line) stays. */
-  typing?: boolean;
-}) {
+export function WorkspaceView({ visible, typing = false }: { visible: boolean; typing?: boolean }) {
   const { workspace } = useLem();
   const view = useSyncExternalStore(workspace.subscribe, () => workspace.snapshot);
   const section = useRef<HTMLElement>(null);
@@ -264,28 +207,21 @@ export function WorkspaceView({
   const fullTab = view.full === null ? undefined : view.tabs.find((t) => t.id === view.full);
   const full = visible && fullTab !== undefined;
 
-  // Full screen ends when the workspace is left (another page, sign-out)
-  // or its tab closes; browser fullscreen ends with it. Leaving browser
-  // fullscreen alone (Escape held, F11) keeps the pane full in the page.
+  // Leaving browser fullscreen alone (Escape held, F11) keeps the pane full in the page.
   useEffect(() => {
     if (!visible) workspace.restore();
   }, [visible, workspace]);
-  // Kept tabs connect only when shown on this page, and only once the
-  // inventory has confirmed them (runtime/workspace.ts).
   useEffect(() => {
     workspace.setShown(visible);
   }, [visible, workspace]);
   useEffect(() => {
     workspace.reconcile(inv);
   }, [inv, workspace]);
-  // A tab adopted after the inventory was read waits for a newer read
-  // before it can be dropped: this asks for one (runtime/workspace.ts).
   const { reload, reloadMachine } = inv;
   useEffect(() => {
     workspace.setRefetch((m) => void (m === null ? reload() : reloadMachine(m)));
     return () => workspace.setRefetch(null);
   }, [workspace, reload, reloadMachine]);
-  // A phone shows one pane, the focused one, and leaves the layout as it is.
   useEffect(() => {
     workspace.setNarrow(narrow);
   }, [narrow, workspace]);
@@ -293,8 +229,6 @@ export function WorkspaceView({
     if (!full) void layer.exit();
   }, [full, layer]);
 
-  // The keys go back to the pane's frame on either change (the button that
-  // was pressed is gone), and a screen reader is told what happened.
   const [said, setSaid] = useState('');
   const was = useRef<string | null>(null);
   useEffect(() => {
@@ -320,30 +254,19 @@ export function WorkspaceView({
     void layer.exit();
   };
 
-  // A share's pane synced from another device connects once Shared with me
-  // says its share is active (runtime/workspace.ts, reconcileShares).
   const { shared } = useSharing();
   useEffect(() => {
     workspace.reconcileShares(shared);
   }, [shared, workspace]);
-  // A press in the dashboard holds another device's document back until its
-  // release, base and all; drags hold too.
   useEffect(() => watchPress((p) => workspace.hold(p, 'press')), [workspace]);
 
-  // The panes the tiling shows (runtime/workspace.ts shownPanes).
   const shown = new Set(workspace.shownPanes());
   const isShown = (id: string): boolean => shown.has(id);
   const beside = useBeside(setSaid);
-  // The frames' slots in the order the tabs were made, which never changes:
-  // a tab opened next to another goes there in the strip, not in the DOM.
   const slots = useMemo(() => [...view.tabs].sort((a, b) => a.seq - b.seq), [view.tabs]);
-  // Names of every tab seen, for a keys line about one gone already.
   const known = useRef(new Map<string, Tab>());
   for (const t of view.tabs) known.current.set(t.id, t);
 
-  // The keys line: where the keys are, for KEYS_LINE_MS,
-  // after they moved without the user's own act; the pane that tried to take
-  // them is marked meanwhile.
   const [line, setLine] = useState<KeysLine | null>(null);
   useEffect(() => {
     if (line === null) return;
@@ -351,11 +274,9 @@ export function WorkspaceView({
     return () => clearTimeout(t);
   }, [line]);
 
-  // A frame has the keys only by the dashboard's act (runtime/focus-guard.ts):
-  // every other frame is under a cover, a press on which gives it them. One
-  // found with the keys otherwise loses them at once, and the user is told
-  // (a note that stays until dismissed); an app's third time in 10 minutes
-  // closes its tab. Hidden frames are watched too, on every page.
+  // A frame has the keys only by the dashboard's act: one found with them otherwise loses them and
+  // the user is told;
+  // an app's third time in 10 minutes closes its tab.
   const toast = useToast();
   const guard = useMemo(
     () =>
@@ -380,15 +301,10 @@ export function WorkspaceView({
         const t = slots.find((x) => x.id === id);
         if (t?.idle === null) t.host.rearm();
       },
-      // The user in a field of the Workspace's page (search, a rename): a
-      // tab shown before, its frame not yet drawn or up, gets no keys later.
       userField: () => {
         workspace.dropKeys();
         dropWaitingGive();
       },
-      // The frame with the keys stopped being shown by no act of the user's
-      // here: the guard put them on the Workspace; the line
-      // says so. The user's own switch says nothing: they moved them.
       moved: (id, auto) => {
         if (visible && auto) setLine({ text: keysMovedLine(known.current.get(id)), tried: null });
       },
@@ -400,9 +316,8 @@ export function WorkspaceView({
           const at: KeysAt = a instanceof HTMLElement && typable(a) ? 'field' : 'workspace';
           setLine({ text: keysTriedLine(tab, at), tried: s.last ? null : s.frame });
         }
-        // An app that kept receiving the keys: Lem cannot stop a frame
-        // taking them (inert does not, on Chromium and WebKit: measured), so
-        // its tab is closed.
+        // Lem cannot stop a frame taking the keys (inert does not, on Chromium and WebKit), so its
+        // tab is closed.
         if (s.last) {
           workspace.close(s.frame);
           toast({
@@ -430,8 +345,6 @@ export function WorkspaceView({
     // them.
     for (const t of slots) if (t.idle === null) t.host.onKeys = (has) => guard.keys(t.id, has);
   });
-  // A share's pane whose access ended is a card, not the resource: not shown
-  // for the keys.
   const guarded: GuardFrame[] = slots.flatMap((t) =>
     t.idle === null
       ? [
@@ -444,11 +357,8 @@ export function WorkspaceView({
         ]
       : [],
   );
-  // Whether this render follows a change of no act of the user's on this
-  // device (another device's document, an inventory read, a share's end):
-  // the frame with the keys that it hid is hushed. Before the
-  // browser paints the change, as the slot is hidden: a key pressed between
-  // the paint and a passive effect would not be.
+  // Read before the browser paints the change: a key pressed between the paint and a passive effect
+  // would not be hushed.
   const autoSeen = useRef(workspace.autoMark);
   useLayoutEffect(() => {
     const mark = workspace.autoMark;
@@ -456,16 +366,14 @@ export function WorkspaceView({
     autoSeen.current = mark;
     guard.setFrames(guarded, { auto });
   });
-  // A frame reloaded in a new element (the "Still loading" Reload, a build
-  // mismatch at the open): the guard follows it at once, not at the next
-  // render, or it takes the next give to it for an unknown frame's grab.
+  // The guard follows a reloaded frame at once, or it takes the next give to it for an unknown
+  // frame's grab.
   useEffect(() => {
     const stops = slots.flatMap((t) =>
       t.idle === null ? [t.host.onElement((el, was) => guard.swap(was, el))] : [],
     );
     return () => stops.forEach((stop) => stop());
   }, [guard, slots]);
-  // The tab the user showed here gets the keys, once its frame is drawn.
   useEffect(() => {
     const id = workspace.wantsKeys();
     const t = id === null ? undefined : view.tabs.find((x) => x.id === id);
@@ -473,12 +381,9 @@ export function WorkspaceView({
       giveTab(t, () => workspace.gaveKeys());
     }
   });
-  // The ring: where the keys really are, not the pane tabs open in.
   const keys = useSyncExternalStore(guard.subscribe, () => guard.holder);
   const granted = useSyncExternalStore(guard.subscribe, () => guard.granted);
   const [prefs] = useViewPrefs();
-  // The workspace is kept as version 2 (session/page.ts): it has tiles once
-  // constructed.
   if (view.tiles === null) return null;
   return (
     <section
@@ -499,7 +404,6 @@ export function WorkspaceView({
       )}
       style={full && kb !== null ? { top: kb.top, height: kb.height, bottom: 'auto' } : undefined}
       aria-label="Workspace"
-      // Pane mode's chord, for assistive technology.
       aria-keyshortcuts="Control+Shift+Space"
       data-full={full ? (browserFull ? 'browser' : 'page') : undefined}
       data-panes="tiling"
@@ -531,15 +435,9 @@ export function WorkspaceView({
           Not saved
         </p>
       )}
-      {/* The keys line, over the top of the panes. */}
       <div className="relative">
         <KeysLineView line={full ? null : line} />
       </div>
-      {/* Every terminal's signals kept told whether it is looked at: a
-            pane's header is drawn only while its pane is (TabSignals.tsx).
-            Looked at: this view on
-            the page, the pane shown, and its frame with the keys (a bell is
-            a dot on the header until the pane has the keys). */}
       {slots.map((t) => (
         <TabSignalKeeper key={`signals-${t.id}`} tab={t} active={visible && isShown(t.id) && keys === t.id} />
       ))}

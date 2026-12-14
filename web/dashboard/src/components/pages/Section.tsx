@@ -20,7 +20,6 @@ import { Badge } from '@/components/ui/card';
 import { navigate } from '@/lib/router';
 import { cn } from '@/lib/utils';
 
-/** A titled part of a page (a region named by its heading), with an action at the right. */
 export function Section({
   title,
   count,
@@ -29,7 +28,6 @@ export function Section({
   className,
 }: {
   title: string;
-  /** Shown beside the title when above 0. */
   count?: number;
   action?: ReactNode;
   children: ReactNode;
@@ -52,7 +50,6 @@ export function Section({
   );
 }
 
-/** A section's link to the page with all of it. */
 export function SeeAll({ to, children }: { to: string; children: ReactNode }) {
   return (
     <Button size="sm" variant="ghost" className="-mr-2" onClick={() => navigate(to)}>
@@ -62,7 +59,6 @@ export function SeeAll({ to, children }: { to: string; children: ReactNode }) {
   );
 }
 
-/** What a section says when it has nothing to show, with what to do about it. */
 export function Empty({ children, action }: { children: ReactNode; action?: ReactNode }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-xl border border-dashed border-input px-4 py-3.5 text-sm text-muted-foreground">

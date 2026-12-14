@@ -6,7 +6,7 @@ and a fake host (`fakehost/`, Go and pion, with a TURN server and a hostile test
 Playwright on Chromium, Firefox and WebKit. It covers the frame-isolation checks that need no real engine.
 
 ```bash
-scripts/runtime-e2e.sh                                   # every spec; Firefox runs baseline, WebKit baseline, touch-paste, keybar and layout
+scripts/runtime-e2e.sh                                   # every spec on Chromium; Firefox and WebKit the subset in tests/playwright.config.ts
 RT_ALL_ENGINES=1 scripts/runtime-e2e.sh                  # every spec on every engine
 scripts/runtime-e2e.sh --project=chromium -g 'an app URL opened top-level'
 RT_SCREENS=1 scripts/runtime-e2e.sh --project=chromium screens   # screenshots of every page and dialog: out/playwright/screens/
@@ -15,171 +15,12 @@ RT_TERM_RENDERER=webgl scripts/runtime-e2e.sh --project=chromium   # the softwar
 RT_SHARD=2/4 RT_PROJECT=chromium scripts/runtime-e2e.sh  # Playwright's shard 2 of 4 (CI's matrix)
 RT_SPLIT=8 scripts/runtime-e2e.sh --fully-parallel       # eight runners here, each against a topology of its own
 RT_CPUS=1 RT_ALL_ENGINES=1 RT_PROJECT=webkit scripts/runtime-e2e.sh -g flick --repeat-each=10   # the browsers on one CPU: a loaded CI runner
-scripts/rt-box.sh own-tab-shell keybar                   # the inner loop: in sealed boxes at once (Boxes)
+scripts/rt-box.sh own-tab-shell keybar                   # the inner loop: in sealed boxes at once
 ```
-
-Each run has compose projects of its own (`lem-rt-<checkout id>-<random>-<i>`, a topology each), an
-internal network each on a /24 picked under `172.30.0.0/16` as the e2e harness picks its own
-(`RT_NET`; the addresses below are within it), and the checkout's own images, so runs from any
-number of checkouts go at once and never meet `e2e/` and `scripts/e2e.sh`. No published ports, no
-bind mounts, certificates made per run; images are built with network access, the run has none.
-Output in `out/`. The images (`lem-rt-<name>:local-<checkout id>`) are built once a run and
-checked before each step to be the IDs just built.
-
-| Service | What |
-|---|---|
-| `fakecp` (.10) | `app.lem.test` (dashboard, API, signaling), `a…`/`r…`.`u.lem.test` (label hosts with the control plane's headers), `t…`/`x…`.`u.lem.test` (a fixture playing a tab shell), `evil.test` and `evil.u.lem.test` (hostile pages); control channel for the host on :8090; logs and hooks under `/__rt/` |
-| `fakehost` (.20) | machines alpha (`m_01JDX5Q0Z8K3M4N5P6R7S8T9MA`) and beta (`…MB`), IDs in the form the CP mints: pion peers that prove the host as the engine does (relay-only, `M_host`, `fp_B` against `cnf`, post-DTLS check, stream-0 handshake), the hostile test app, a fake shell, TURN on :3478; logs on :8091 |
-| `playwright` (.30) | the specs (`tests/specs/`) |
-
-**Shards.** The specs run one at a time against one pair of fakes: they read the fakes' logs and
-set hooks that hold for the whole fake (`/__rt/global-hooks`, the workspace reset at each sign-in,
-the fake host's test API), so no two tests can share a pair; sharding gives each runner its own
-pair. `RT_SHARD=i/n` is Playwright's `--shard` (by spec file, or by test with `--fully-parallel`,
-as CI runs it), one per CI matrix job, each on
-its own machine. `RT_SPLIT=k` (2 under `CI` when `RT_SHARD` is not set) starts k topologies and
-splits this run's specs between k runners, each serial against its own. Runner i's output lines
-start `[i] ` from the second; its results are in `out/playwright-<i>/`, and its retried tests are
-added to `out/playwright/retried.txt`. A runner with no test fails: with one runner Playwright's
-own rule does it, and with several, where a part may be empty, the run sums the tests they ran and
-fails on zero. `scripts/gate.sh` runs every Chromium spec this way with a runner per four cores (up
-to 32), split by test (`--fully-parallel`).
-
-**Boxes** (`scripts/rt-box.sh`, the inner loop; CI and the gate keep `runtime-e2e.sh`, whose
-topology a box does not reproduce, below). A box is
-this topology in one container (the Dockerfile's target `box`, `config/box-entry.sh`): resolver,
-fake CP, fake host and runner, each box talking only to its own fakes, on an `--internal` network
-of its run's (one a run, however many boxes: Docker's address pools hold about 30 networks a
-host). `--shards N` (default a box per four cores, up to 32) runs N boxes at once and splits
-the tests between them by test (`--fully-parallel --shard`), each box serial against its own
-fakes; it fails if a box fails, runs no test, or the boxes run fewer tests than Playwright lists.
-Containers and networks are named per checkout and per run and removed on exit. In a box the
-browser, the fakes and TURN share one address, so the direct and relayed paths never cross
-hosts as they do in the topology, and the fake CP runs as root on the Playwright image's Node. On
-Chromium and WebKit every spec runs there (the
-full Chromium set passed); a spec that asserts on the path's addresses would go in the script's
-`BOX_REFUSED`. Firefox makes no WebRTC connection that way, so `--project firefox` is refused:
-its specs run on `runtime-e2e.sh`. `scripts/gate.sh --quick` runs `scripts/dev.sh` and a box run on the specs
-a change reaches.
 
 The fakes are not the control plane or the engine. The fake CP signs nothing (permits are
 JWS-shaped, unsigned) and signs in with one redirect; the fake host does not verify permits. The
 fake CP is an executable reference for the headers and host rules.
-
-**Retries.** With `CI` set, a failed test is retried once; locally, never. A test that passed only
-on retry fails the run, named (`PASSED ONLY ON RETRY:` lines, `out/playwright/retried.txt`, the job
-summary): `tests/lib/retry-reporter.ts`, as in `e2e/README.md`, "Short and full runs". The reporter
-is tested on every build of the Playwright image (`tests/meta/run.sh`: a planted flake must fail the
-run); `ci.yml` checks that e2e's copy is the same file.
-
-**Hooks.** `POST /__rt/hooks {hooks:[…]}` (per session) makes the fake CP a signaling-only
-attacker: `swap-fp-h` replaces the offer's fingerprint; `closed-storm` relays a host close after
-every established connection. `engine:<machine>:<version>` gives that machine an `engine_version`
-in the session's machine list (none otherwise): the terminal's touch scroll goes by it.
-`POST /__rt/global-hooks {hooks:[…]}` is for the whole fake: `clear-refuse` refuses
-`/__bb/clear`; `own-tab` turns on the control plane's own-tab switch (the runtime spliced
-with `__LEM_OWN_TAB__` "on", and each label page's frame-ancestors naming its own `t<core>`, as
-`serve.go` does); `no-ancestors` drops frame-ancestors from the label pages, so a spec sees a
-frame's own parent check alone; `lem-shell` (with `own-tab`) serves Lem's own tab shell on `t<core>`
-hosts in place of the stand-in below; `sw-late-claim` serves the label worker with its
-`clients.claim()` only 5 s after the session opened (none on activation), as a first visit on a slow
-browser can meet it, and `sw-missing` serves no worker at all (`specs/first-load.spec.ts`, Chromium and
-WebKit).
-A spec that sets them sets `[]` after. The fake host's `GET :8091/app?never-image=1`
-(`=0` after) puts an image whose response never ends (headers, no body) on the test app's root
-page, so its document never fires `load`.
-
-**Lem's tab shell.** Under `lem-shell` the fake CP (`fakecp/tabs.mjs`) serves the dashboard build's
-`dist/__lem/tab` on `t<core>` hosts, with the TabShell headers and frame-src `serve.go` sends, and
-plays the control plane's tab routes: `/v1/tabs/resolve/{label}` and
-`POST /v1/tabs` on D, and on the t host the nonce, session (exchange and burn), token, me,
-presence, connections and revoke routes and the `/__lem/tab/signaling` socket (challenge, auth,
-then this tab session's connections only). The dashboard's `/tab/<label>` is its own page
-(TabOpenPage), served as the SPA: with no Workspace intent it shows its confirm, and a spec presses
-its armed Open. The fake does not serve the sharing routes: a spec opening as a guest routes
-`/v1/shared` itself. `/__rt/tab/state` shows the exchanges, requests, auths, pushes and every
-secret the fake issued or was sent; `/__rt/tab/{end,forget,mint,copy,presence,end-share,me-lie,
-off,reset}` play the CP's side (`me-lie` makes `me` name another resource; `presence` sets who is
-attached, and `leak_shares` plants the shares given in a guest's answer, which the real CP never
-does; `off` answers not_found to every tab API route, as own tabs switched off do, the document
-left served). `me` carries `owner_id`, the owner's presence its active `shares`, the token route
-`unknown_key` for a key no row holds (a forgotten one), and the state the shares revoked.
-`specs/own-tab-shell-*.spec.ts` (one feature a file, on `tests/lib/tab-shell.ts`); CI runs them on all
-three engines.
-
-**Own tabs, the stand-in.** Without `lem-shell`, `fakecp/tab/shell.html` plays the shell (the frame
-contract's specs predate Lem's shell, and keep testing the runtime against any parent):
-the fake CP serves it on any label-shaped host whose first letter is not `a` or `r` (`t<core>`,
-the right shell or another core's, and `x<core>`, a kind that does not exist) and on
-`evil.test/tab-shell.html`. Driven through `window.__rt`, it frames a URL with the dashboard's
-sandbox, posts what a spec says with the targetOrigin it says, records what the frame posts, and can
-connect the frame as the dashboard does (`/__rt-tab/connections` and the `/__rt-tab/signaling`
-socket on its own host, harness only, riding u1's newest session; the HP check is the dashboard's
-and is not played). `specs/own-tab.spec.ts`.
-
-**ICE restart** (`specs/restart.spec.ts`). The fake host restarts ICE as the engine does
-(`fakehost/restart.go`): a new offer with the same fp_H and a fresh HP, the answer's fp_B checked
-against cnf, then stream-0 `session.ping`, and `connection.established` only on its `session.pong`.
-Alpha's engine says it speaks control versions 1-5, beta's 1 only (an engine from before the
-restart, as v0.1.10): the fake CP takes `connection.restart` back for the same session on an engine
-at version 5, re-homes it to the asking socket and answers `connection.restarting`; anything else is
-the uniform `connection.error` (no probe of a live holder: one page per session here).
-`/__rt/state` lists `restarts` (taken or refused, and why) and each connection's `replaces`. Session
-hooks: `restart-refuse` refuses every restart; `swap-fp-h-restart` swaps fp_H in a restart's offer
-only. The fake host's `GET :8091/restart?do=disconnected` sends `connection.disconnected` for every
-established connection (the host's word), `?pong=ignore` (`take` after) never takes a
-pong, so no restart is established, and `?offer=other-fp` (`same` after) gives a restart's offer
-another certificate's fp_H under a genuine HP, `?ice=late` (`now` after) sends a restart round's
-candidates 0.8 s after they were gathered, and `?do=cut` cuts the path (`fakehost/cut.go`): every
-UDP socket its ICE holds goes silent both ways for good, so ICE goes disconnected at both ends, the
-host says so (`connection.disconnected`, as the engine does), and only a restart, which gathers
-anew, brings a path back. Its log `restarts` has each round's phases.
-
-**View streams.** A terminal SYN with `mode: "view"` is answered by the fake host
-as the engine answers one (`fakehost/view.go`): the window's size (100 x 30) and history, no
-scroll. Every DAT the frame sends on it is logged as `view-in` (its tag and length) and only a
-history request is acted on. A viewer types nothing, so the owner's side is the fake host's test
-API: `GET :8091/view?do=size&cols=C&rows=R` (tag 7, then the screen redrawn at that size),
-`do=burst` (40 sizes at once, ending at 90 x 28), `do=probe` (output asking for every answer a
-terminal makes: DA, a cursor and a status report, focus and mouse reports, a title, colour,
-DECRQM and DECRQSS queries, OSC 52), `do=alt` (tmux's alternate screen, the history behind it),
-`do=badsize` (tag 7s outside the rules), `do=storm` (3000 tag 7s, 1000 x 1000 and 2 x 2 in
-turn), `do=lag-end` (a backlog, a tag 7, FIN), `do=link` (an OSC 8 link whose text is not its
-target) and `do=end` (markup in the engine's words, then FIN) on every open view stream, and
-`do=refuse-next` (the next view SYN is reset, with such words). The
-fake CP has no sharing, so `specs/view.spec.ts` opens termA the way a "Can view" guest does,
-from Shared with me, with the control plane's sharing answers given in the page
-(`tests/lib/viewer.ts`, Playwright's `page.route`): sharing on, a Can view share of termA, and
-the guest's permit request, which names the share, passed to the fake CP without it and answered
-`mode: "view"`. The dashboard puts `mode: "view"` on the frame's `offer` itself, and its tab shows the frame's `view_size` and `stream_end`.
-
-**The terminal hook** (`tests/lib/term-hook.ts`, the same file as e2e's): every context gets a
-test-only init script that, in a terminal frame, mirrors xterm's screen as text
-(`.lem-test-rows`: the WebGL renderer, term.js's choice where the browser has WebGL, keeps no text
-in the DOM), counts what term.js hands xterm and xterm has parsed, and can hold xterm's parse
-callbacks back (a frame that stops granting credit). Specs read the mirror, click text by its cell
-(`clickText`), and ask xterm whether it has a selection (`selected`). By default the page is left
-as it is: the containers' GL is software, so term.js takes the DOM renderer on Chromium (by the
-GL's name), WebKit (its "Apple GPU" off an Apple device, a mask that tells nothing) and Firefox
-(no WebGL), as for a user with no GPU. `RT_TERM_RENDERER=dom` makes WebGL unavailable in the
-frame; `RT_TERM_RENDERER=webgl` passes the software GL off as a GPU (the performance-caveat option dropped, the renderer's name
-replaced), so term.js draws with WebGL; `specs/renderer.spec.ts` sets each per test
-(`termRenderer`). Only the init script does this: term.js takes no renderer from its URL, storage
-or messages. The fake host keeps the
-frame's SWSP credit as the engine does, and its `flood` command writes as fast as that credit
-allows until ^C (`fakehost/flood.go`, `specs/flow.spec.ts`), `glyphs` a line of new CJK glyphs
-every 20 ms (the WebGL atlas, `specs/renderer.spec.ts`); `reports` asks every query xterm might
-answer (`fakehost/reports.go`).
-
-**Measurements** (`tests/measure/`, not part of the suite or the gate): browser measurements for
-the own-tab layout, against static fixture pages the test process serves itself, in this harness's
-Playwright image: `scripts/own-tab-measure.sh`.
-
-Measurements for workspaces and panes (`tests/measure-panes/`, also outside the
-suite and the gate) run in one container with the fake CP and fake host beside the test process,
-frames on cross-site `lemhost.test` labels (`RT_LABEL_SUFFIX`): `scripts/panes-measure.sh`. The fake
-host's `/stream` and the fake CP's `POST /__rt/terminals` exist for them. `fast.panes.ts` measures keystroke-to-echo with
-others streaming and ^C during a flood with either renderer, reading xterm through the hook.
 
 ## Skips
 

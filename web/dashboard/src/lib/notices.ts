@@ -13,35 +13,18 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * The machine notices as one store per signed-in shell, so
- * the banner (MachineNotices) and the top bar's Security activity dot read
- * the same list: dismissing the banner clears the dot with it.
- *
- * It starts from the session's notices (GET /v1/me at boot). Dismissing
- * acknowledges, on the CP and for the user on every device, the notices
- * shown up to the newest (by seq, which tells two confirmations in one
- * second apart); a machine added or re-keyed after that shows again.
- *
- * While anything reads it, the notices are read again (GET /v1/me) when the
- * tab becomes visible or gains focus, at most every REFRESH_MS, so a
- * dismissal in another tab, or a machine added meanwhile, shows without a
- * reload. While the page is hidden, the shell's Activity reads them slowly
- * too (read; lib/hidden-poll.ts), for its notifications.
- */
+// Dismissing acknowledges on the CP, for every device, through the newest by seq (which tells two
+// in one second apart).
 
 import { useSyncExternalStore } from 'react';
 import type { Api } from '@/api/client';
 import type { MachineNotice } from '@/api/types';
 import { useLem } from '@/app-context';
 
-/** At most one refetch of the notices per this long, on focus or visibility. */
 export const REFRESH_MS = 30_000;
 
 export interface NoticesSnapshot {
-  /** Undismissed notices, newest first. */
   notices: MachineNotice[];
-  /** The CP gave only the newest: there were more. */
   more: boolean;
 }
 
@@ -49,7 +32,6 @@ export class NoticesStore {
   private snap: NoticesSnapshot;
   private readonly listeners = new Set<() => void>();
   private readonly api: Pick<Api, 'me' | 'ackNotices'>;
-  /** When the notices were last read; the session's were just read. */
   private last = Date.now();
   private stop: (() => void) | null = null;
 
@@ -77,21 +59,12 @@ export class NoticesStore {
     for (const fn of this.listeners) fn();
   }
 
-  /**
-   * Acknowledges every notice shown, through the newest; resolves once the
-   * CP recorded it, and rejects (the notices stay) when it did not.
-   */
   dismiss = async (): Promise<void> => {
     const shown = this.snap.notices;
     if (shown.length === 0) return;
     await this.ackThrough(Math.max(...shown.map((n) => n.seq)));
   };
 
-  /**
-   * Acknowledges the notices through `seq` (the Activity dialog's Got it on
-   * one of them: it and every older one, as the cursor has it), by the same
-   * request as dismiss; resolves once the CP recorded it.
-   */
   ackThrough = async (seq: number): Promise<void> => {
     await this.api.ackNotices(seq);
     const newest = Math.max(0, ...this.snap.notices.map((n) => n.seq));
@@ -104,8 +77,6 @@ export class NoticesStore {
     this.read().catch(() => {});
   };
 
-  /** Reads the notices now (and, hidden, lib/hidden-poll.ts): 'stop' when
-   * the user is signed out. Rejects when the read failed. */
   read = async (): Promise<'ok' | 'stop'> => {
     const me = await this.api.me();
     if (me === null) return 'stop';
@@ -124,7 +95,6 @@ export class NoticesStore {
   }
 }
 
-/** The undismissed machine notices; re-renders when they change. */
 export function useNotices(): NoticesSnapshot & {
   dismiss: () => Promise<void>;
   ackThrough: (seq: number) => Promise<void>;

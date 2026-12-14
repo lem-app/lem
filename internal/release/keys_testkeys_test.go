@@ -24,9 +24,7 @@ import (
 	"github.com/lem-app/lem/internal/release"
 )
 
-// Test build: exactly the test key A, so `lem version --keys` of a
-// test build never equals the production {K}; it verifies a test-key
-// release (what the installer harness signs).
+// So `lem version --keys` of a test build never equals the production set.
 func TestTestBuildPinsOnlyTestKeys(t *testing.T) {
 	if !release.TestKeysBuild() {
 		t.Fatal("a lem_testkeys build does not say so")

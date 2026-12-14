@@ -13,9 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The admin pages' routes, all under /admin/, and
-// the query string, where a page keeps its filters so that a view can be
-// reloaded and pasted into an incident note. An email is never put in it.
+// An email is never put in the query string.
 
 import { useCallback, useSyncExternalStore } from 'react';
 
@@ -48,8 +46,7 @@ const PAGES: Readonly<Record<string, Route>> = {
   '/system': { name: 'system' },
 };
 
-// An id is printable ASCII without '/' (the control plane's ids are
-// u_..., m_..., en_...).
+// Printable ASCII without '/'.
 const DETAIL_RE = /^\/(users|machines)\/([\x21-\x2e\x30-\x7e]{1,255})$/;
 
 export function parseRoute(path: string): Route {
@@ -73,7 +70,6 @@ export function parseRoute(path: string): Route {
 export const userPath = (id: string): string => `${BASE}/users/${encodeURIComponent(id)}`;
 export const machinePath = (id: string): string => `${BASE}/machines/${encodeURIComponent(id)}`;
 
-/** A path with a query: the empty and null values left out. */
 export function withQuery(
   path: string,
   q: Readonly<Record<string, string | number | null | undefined>>,
@@ -87,7 +83,6 @@ export function withQuery(
   return s === '' ? path : `${path}?${s}`;
 }
 
-/** The search string with `updates` applied (null removes a key). */
 export function applyQuery(
   search: string,
   updates: Readonly<Record<string, string | number | null | undefined>>,
@@ -114,8 +109,6 @@ const notify = (): void => {
   for (const fn of listeners) fn();
 };
 
-/** Goes to `url` (a path, with a query or not). `replace` keeps history
- * from filling with every keystroke of a filter. */
 export function navigate(url: string, { replace = false }: { replace?: boolean } = {}): void {
   if (url === location.pathname + location.search) return;
   if (replace) history.replaceState(null, '', url);
@@ -128,8 +121,6 @@ export function useRoute(): Route {
   return parseRoute(useSyncExternalStore(subscribe, () => location.pathname));
 }
 
-/** The page's query string, and a setter that changes some keys and keeps
- * the rest. Filters reset `offset` unless they set it. */
 export function useQuery(): [URLSearchParams, (updates: Record<string, string | number | null>) => void] {
   const search = useSyncExternalStore(subscribe, () => location.search);
   const set = useCallback((updates: Record<string, string | number | null>) => {
@@ -139,7 +130,6 @@ export function useQuery(): [URLSearchParams, (updates: Record<string, string | 
   return [new URLSearchParams(search), set];
 }
 
-/** The title for a route: `<Page> · Lem admin`; a detail page by its id. */
 export function title(route: Route): string {
   const page: Record<Route['name'], string> = {
     overview: 'Overview',

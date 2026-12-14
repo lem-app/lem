@@ -23,7 +23,6 @@ import (
 	"testing"
 )
 
-// reencode encodes a decoded message at the version its envelope carries.
 func reencode(channel string, v any) ([]byte, error) {
 	ver := Version
 	rv := reflect.ValueOf(v)
@@ -40,9 +39,7 @@ func reencode(channel string, v any) ([]byte, error) {
 	return EncodeV(channel, ver, v)
 }
 
-// Control versions: the handshake messages are frozen at
-// 1; every other message carries the session's version; a member marked
-// since 2 is refused at 1.
+// Handshake messages are frozen at 1; a member marked since 2 is refused at 1.
 func TestControlVersions(t *testing.T) {
 	id := Envelope{ID: "01JDX5Q0Z8K3M4N5P6R7S8T9AA"}
 	hello := &HelloAck{Envelope: id, Proto: 2, ServerTime: 1, PolicyEpoch: 1, OriginSuffix: "u.lem.test"}
@@ -76,7 +73,6 @@ func TestControlVersions(t *testing.T) {
 	if err := CheckVersion(v, VersionSharing); err == nil {
 		t.Error("a v1 message on a v2 session")
 	}
-	// Frozen messages are 1 on every session, and nothing else.
 	for _, raw := range []string{
 		`{"v":2,"type":"hello_ack","id":"01JDX5Q0Z8K3M4N5P6R7S8T9AA","proto":2,"server_time":1,"policy_epoch":1,"origin_suffix":"u.lem.test"}`,
 		`{"v":2,"type":"auth.challenge","id":"01JDX5Q0Z8K3M4N5P6R7S8T9AA","challenge":"QAU1yLSIDYmiWkZgma3nGFna8hgWkP2avhKQPw6TpkU"}`,
@@ -92,7 +88,6 @@ func TestControlVersions(t *testing.T) {
 	if _, err := Decode(ChanControl, "", []byte(`{"v":6,"type":"heartbeat","id":"01JDX5Q0Z8K3M4N5P6R7S8T9AA","ts":1}`)); err == nil {
 		t.Error("v 6 accepted")
 	}
-	// App discovery (v3): operation.result's sealed is refused below 3.
 	sealed := strings.Repeat("A", 160)
 	res := &OperationResult{Envelope: id, RequestID: "01JDX5Q0Z8K3M4N5P6R7S8T9AB", Key: "k", State: "succeeded", Sealed: sealed}
 	for _, ver := range []int{Version, VersionSharing} {
@@ -109,10 +104,8 @@ func TestControlVersions(t *testing.T) {
 	}
 }
 
-// Sharing apps (v4): engines at 2 and 3 share an app
-// without its controls, so an app share.grant and its repin exist
-// only in a document for a version 4 session, and the inventory's held and
-// app presence only in a version 4 message.
+// Engines at 2 and 3 share an app without its controls, so an app grant, its
+// repin, held and app presence exist only at version 4.
 func TestAppSharingVersion(t *testing.T) {
 	const (
 		appID    = "app_01JDX5Q0Z8K3M4N5P6R7S8T9VX"
@@ -154,7 +147,6 @@ func TestAppSharingVersion(t *testing.T) {
 		}
 	}
 
-	// A terminal grant from version 2 on, as before; never at 1.
 	if _, err := EncodeOperationAt(Version, &termGrant); err == nil {
 		t.Error("share.grant built for a version 1 session")
 	}
@@ -181,7 +173,6 @@ func TestAppSharingVersion(t *testing.T) {
 		}
 	}
 
-	// held and app presence: version 4 members only.
 	id := Envelope{ID: "01JDX5Q0Z8K3M4N5P6R7S8T9AA"}
 	held := &InventorySnapshot{Envelope: id, StateID: "AAAAAAAAAAAAAAAAAAAAAA", Seq: 1, Resources: []InventoryItem{},
 		Grants: []ShareItem{{ID: appShare, Resource: appID, Grantee: guest, Role: "app.user", NotAfter: 1, Held: HeldListenerChanged}}}
@@ -208,8 +199,8 @@ func TestAppSharingVersion(t *testing.T) {
 			t.Errorf("%s: a version 4 message on a version 3 session", name)
 		}
 	}
-	// An app grant without held is still a version 2 and 3 report, as an
-	// engine from before app sharing sends it: unchanged, so the CP can see it and revoke it.
+	// As an engine from before app sharing sends it: unchanged, so the CP can see
+	// it and revoke it.
 	held.Grants[0].Held = ""
 	if _, err := EncodeV(ChanControl, VersionDiscovery, held); err != nil {
 		t.Errorf("an app grant reported at 3: %v", err)

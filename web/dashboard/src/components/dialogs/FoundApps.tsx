@@ -13,20 +13,8 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * Connect an app's "Found on this machine" (app.discover):
- * the loopback ports the machine could serve now, asked once when the
- * dialog opens on a machine and again only on Refresh: never polled, never
- * on a re-render or focus. Each ask is not read-only: the engine sends one
- * request to each of the owner's own local servers for its page title,
- * so asking is the owner's act alone. Picking one
- * fills the port field; connecting it is app.create, with all its checks
- * (another user's program still asks first). An engine that does not do
- * app.discover shows nothing here: the dialog is as before.
- *
- * A title is text a local program chose, and a process name the engine
- * read: both are rendered as React text only, never as markup or a link.
- */
+// Never polled: each ask makes the engine request every local server's page title, so asking is
+// the owner's act alone. Titles and process names are rendered as React text only.
 
 import { ArrowClockwiseIcon, CircleNotchIcon } from '@phosphor-icons/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -44,12 +32,10 @@ type Found =
   | { state: 'listed'; discovery: AppDiscovery }
   | { state: 'error'; message: string };
 
-/** The owner's own listeners first, then other users', each by port. */
 export function ownFirst(ls: readonly DiscoveredListener[]): DiscoveredListener[] {
   return [...ls].sort((a, b) => Number(a.foreign) - Number(b.foreign) || a.port - b.port);
 }
 
-/** "Vite App · 5173 · node", "5173 · node", "11434 · another user: ollama". */
 export function listenerLine(l: DiscoveredListener): string {
   if (l.foreign) {
     const who = l.user ?? (l.uid !== undefined ? `UID ${l.uid}` : undefined);
@@ -58,8 +44,6 @@ export function listenerLine(l: DiscoveredListener): string {
   return [l.title, String(l.port), l.process].filter((s) => s !== undefined && s !== '').join(' · ');
 }
 
-/** A name for the app from what was found: the title, else the process
- * name, as a label may hold it (no '#', at most 64 characters). */
 export function suggestedName(l: DiscoveredListener): string {
   const s = (l.title ?? l.process ?? '').replaceAll('#', '').trim();
   return Array.from(s).slice(0, 64).join('').trim();
@@ -72,7 +56,6 @@ export function FoundApps({
   onPick,
 }: {
   machine: MachineSummary;
-  /** The port the field holds, to mark its row. */
   picked: number | null;
   disabled?: boolean;
   onPick: (l: DiscoveredListener) => void;
@@ -96,9 +79,6 @@ export function FoundApps({
     });
   }, [api, signaling, machineId, workspace]);
 
-  // Asked once per open (the dialog keys this by machine), whatever else
-  // re-renders it, then only on Refresh; a later request's answer replaces
-  // an earlier one's.
   useEffect(() => {
     if (tooOld) {
       seq.current++;

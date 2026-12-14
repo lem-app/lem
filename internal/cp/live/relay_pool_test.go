@@ -15,14 +15,9 @@
 
 package live_test
 
-// The relay's two pools per user: connections to the
-// user's own machines relay under the own handle and allowance, every
-// connection through a share under the shared ones. The CP picks the pool
-// from the connection's authorisation. A hostile shared app holds the
-// credentials of its guest's connections (they reach its frame), so what
-// it can take with them, the quota of their handle and the allowance it is
-// metered to, must be the shared pool's only. Each security test
-// fails without its control.
+// A hostile shared app holds the credentials of its guest's connections
+// (they reach its frame), so what it can take with them, the quota of their
+// handle and the allowance it is metered to, must be the shared pool's only.
 
 import (
 	"context"
@@ -40,9 +35,6 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// minted is one connection.create answer read for the relay: the TURN
-// handle its credential carries ("" for none), its relay note, or the
-// problem that refused it.
 type minted struct {
 	handle, note, problem string
 }
@@ -70,8 +62,6 @@ func mintedOf(t *testing.T, r *cptest.Response) minted {
 	return m
 }
 
-// poolWorld is Alice's machine sharing two apps with Bob, who has a
-// machine of his own, under a 50 MB allowance per pool.
 type poolWorld struct {
 	*sworld
 	bm            *cptest.Machine
@@ -121,16 +111,9 @@ func poolSetup(t *testing.T, opts ...func(*cptest.Setup)) *poolWorld {
 	return w
 }
 
-// The attack planted: Bob opens Alice's shared app
-// once. Its frame holds the credential of his guest connection, sends it
-// out, and an outside client spends it: here, relayed bytes the meter
-// reports on its handle, up to and past the allowance (the 16 allocations
-// it can hold on the handle are coturn's, on the same key: e2e
-// TestRelayPoolsApart). Without the pools that is Bob's one handle and one
-// allowance, and every relayed connection to his own machine is then
-// refused. With them, the harvested handle is his shared one: his own
-// machine still relays, the meter is told to end the shared handle only,
-// and only his connections through shares go direct only.
+// The attack: the frame of Alice's shared app sends Bob's guest credential
+// out and an outside client spends it past the allowance. Without the pools
+// that is Bob's one handle, and his own machine could no longer relay.
 func TestRelayHarvestedSharedCredentialSparesOwn(t *testing.T) {
 	parallel(t)
 	w := poolSetup(t)
@@ -144,11 +127,9 @@ func TestRelayHarvestedSharedCredentialSparesOwn(t *testing.T) {
 	if harvested.handle != w.shared {
 		t.Fatalf("Bob's guest connection carries %s, want his shared handle %s", harvested.handle, w.shared)
 	}
-	// The outside client relays on it until the allowance is spent.
 	w.meter.tick(relay.Interval)
 	w.overIs(w.meter.tick(relay.Interval, relay.Use{Handle: harvested.handle, Bytes: allowance - 1}))
 	w.overIs(w.meter.tick(relay.Interval, relay.Use{Handle: harvested.handle, Bytes: 1}), w.shared)
-	// Bob's own machine is unaffected.
 	if m := w.bobOwnMachine("auto"); m.handle != w.own || m.note != "" || m.problem != "" {
 		t.Fatalf("with the shared pool spent, Bob's own auto connection: %+v", m)
 	}
@@ -160,23 +141,17 @@ func TestRelayHarvestedSharedCredentialSparesOwn(t *testing.T) {
 		u.Shared.Allowance != allowance {
 		t.Fatalf("Bob's usage %+v (shared %+v): the harvested bytes are not his shared pool's alone", u, u.Shared)
 	}
-	// What is shared with him is direct only, through any share.
 	if m := w.bobShared(w.s2, "auto"); m.handle != "" || m.note != "exhausted" || m.problem != "" {
 		t.Fatalf("with the shared pool spent, a guest auto connection: %+v", m)
 	}
 	if m := w.bobShared(w.s1, "relay"); m.problem != "relay_exhausted" {
 		t.Fatalf("with the shared pool spent, a guest relay-only connection: %+v", m)
 	}
-	// Alice, the owner, is charged nothing for her guest's relay.
 	if a := usage(t, w.alice); a.Used != 0 || a.Shared == nil || a.Shared.Used != 0 {
 		t.Fatalf("Alice was charged for Bob's relay: %+v %+v", a, a.Shared)
 	}
 }
 
-// the reverse. Bob's own pool spent (by his own connections) leaves
-// what is shared with him relaying, and the meter ends his own handle
-// only. Each pool's override is its own: relay_shared changes nothing of
-// the own pool, relay nothing of the shared.
 func TestRelayOwnSpentSharedRelays(t *testing.T) {
 	parallel(t)
 	w := poolSetup(t)
@@ -197,8 +172,6 @@ func TestRelayOwnSpentSharedRelays(t *testing.T) {
 	if m := w.bobShared(w.s2, "relay"); m.handle != w.shared || m.problem != "" {
 		t.Fatalf("with the own pool spent, Bob's guest relay-only connection: %+v", m)
 	}
-	// Overrides: a shared allowance below what he used ends the shared
-	// handle too; an own one above it lets his own machine relay again.
 	w.h.MustAdmin("entitle", w.bobID, "relay_shared=5", "--note", "test: shared below")
 	w.h.MustAdmin("entitle", w.bobID, "relay=100MB", "--note", "test: own above")
 	w.overIs(w.meter.tick(relay.Interval), w.shared)
@@ -213,12 +186,6 @@ func TestRelayOwnSpentSharedRelays(t *testing.T) {
 	}
 }
 
-// the client cannot choose its pool. The pool is the CP's, from the
-// connection's authorisation: no request field names it (an unknown member
-// is refused), an own connection never carries the shared handle, a guest
-// connection never the own one, on the dashboard's path and a tab's alike,
-// and a share_id that does not authorise the caller as its grantee (the
-// owner of the share, a share of another resource, none) mints nothing.
 func TestRelayPoolIsTheCPs(t *testing.T) {
 	parallel(t)
 	w := poolSetup(t, withOwnTabs)
@@ -231,7 +198,6 @@ func TestRelayPoolIsTheCPs(t *testing.T) {
 	if m := w.bobShared(w.s1, "auto"); m.handle != w.shared {
 		t.Fatalf("Bob's guest connection carries %q, want his shared handle", m.handle)
 	}
-	// No field chooses the pool.
 	for _, k := range []string{"pool", "relay_pool", "bucket"} {
 		r := w.bob.Do(http.MethodPost, "/v1/connections", map[string]string{"user_id": w.bobID, "machine_id": w.bm.ID,
 			"resource": trm, "fp_b": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "transport": "auto", k: "shared"})
@@ -239,7 +205,6 @@ func TestRelayPoolIsTheCPs(t *testing.T) {
 			t.Fatalf("a connection request naming %s: %d %s", k, r.Status, r.Body)
 		}
 	}
-	// A share_id that does not make the caller its grantee: nothing minted.
 	before := handles(t, w)
 	for name, r := range map[string]*cptest.Response{
 		"the owner under her own share":   w.alice.GuestConnection(w.s1.ID, w.m.ID, app1, "auto"),
@@ -256,8 +221,6 @@ func TestRelayPoolIsTheCPs(t *testing.T) {
 	if _, ok := before[turn.SharedHandle(turnSecret, w.aliceID)]; ok {
 		t.Fatal("Alice, who is no one's guest, has a shared handle")
 	}
-	// A tab's connection: the tab session's share decides, as on the
-	// dashboard's path.
 	guest := land(t, w.h, mint(t, w.bob, w.bobID, w.m.ID, app1, w.s1.ID, ""))
 	if m := mintedOf(t, guest.connectReq("auto")); m.handle != w.shared {
 		t.Fatalf("Bob's guest tab connection carries %q, want his shared handle", m.handle)
@@ -266,7 +229,6 @@ func TestRelayPoolIsTheCPs(t *testing.T) {
 	if m := mintedOf(t, ownTab.connectReq("auto")); m.handle != w.own {
 		t.Fatalf("Bob's own tab connection carries %q, want his own handle", m.handle)
 	}
-	// Each handle recorded once, under its pool.
 	got := handles(t, w)
 	want := map[string]string{w.own: "own", w.shared: "shared", w.aliceOwn: "own"}
 	for h, pool := range want {
@@ -276,7 +238,6 @@ func TestRelayPoolIsTheCPs(t *testing.T) {
 	}
 }
 
-// handles is relay_handles: handle → pool.
 func handles(t *testing.T, w *poolWorld) map[string]string {
 	t.Helper()
 	rows, err := w.h.Core.DB.SQL().Query(`SELECT handle, pool FROM relay_handles`)
@@ -295,12 +256,8 @@ func handles(t *testing.T, w *poolWorld) map[string]string {
 	return out
 }
 
-// Attribution survives a restart: what the ledger knows of pools is the
-// store's (relay_handles, relay_usage), so a ledger made anew on the same
-// database, as at a control plane start, charges the shared handle's bytes
-// to the shared pool, answers the meter with the same handles, and decides
-// each pool as the first did. The meter needs no pool: a handle is all it
-// reports.
+// What the ledger knows of pools is the store's: the meter reports only a
+// handle.
 func TestRelayPoolsAcrossRestart(t *testing.T) {
 	parallel(t)
 	w := poolSetup(t)
@@ -329,7 +286,6 @@ func TestRelayPoolsAcrossRestart(t *testing.T) {
 		t.Fatalf("after a restart, Bob's own pool: %v %v", s, err)
 	}
 	month := store.Month(w.h.Clock.Now())
-	// A report counted after the restart, on the same stream: still per pool.
 	got, err := w.h.Core.DB.ApplyRelayReport(ctx, store.RelayReport{Boot: bootA, Seq: w.meter.seq + 1,
 		Usage: map[string]int64{w.shared: 3, w.own: 4}}, w.h.Clock.Now().Add(relay.Interval), relay.Rate, relay.Interval)
 	if err != nil || got.Duplicate {

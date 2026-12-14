@@ -13,11 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The one table: headers that sort are buttons
-// with aria-sort, one sort at a time; wide tables scroll inside their card;
-// numbers right-aligned in tabular figures. Sorting and paging are the
-// server's: the table shows the state and asks for the next one.
-
 import { CaretDownIcon, CaretUpIcon, CaretUpDownIcon } from '@phosphor-icons/react';
 import type { ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
@@ -34,16 +29,12 @@ export interface Column<T> {
   key: string;
   header: ReactNode;
   cell: (row: T) => ReactNode;
-  /** The server's sort key; absent when the column does not sort. */
   sort?: string;
-  /** The order a first click asks for: desc for times and sizes. */
   firstOrder?: Order;
   align?: 'left' | 'right';
   className?: string;
 }
 
-/** The sort a click on a column's header asks for: the other order on the
- * column already sorted, the column's first order on another. */
 export function nextSort(current: Sort | null, key: string, firstOrder: Order = 'desc'): Sort {
   if (current !== null && current.key === key)
     return { key, order: current.order === 'asc' ? 'desc' : 'asc' };
@@ -80,8 +71,8 @@ export function DataTable<T>({
 }) {
   if (rows.length === 0) return <>{empty}</>;
   return (
-    // relative: the sr-only labels inside (absolute) scroll with the table
-    // instead of widening the page.
+    // relative: the absolute sr-only labels inside scroll with the table instead of widening the
+    // page.
     <div className={cn('relative overflow-x-auto transition-opacity', dim && 'opacity-60')}>
       <table className="w-full min-w-max border-collapse text-sm">
         <caption className="sr-only">{caption}</caption>
@@ -152,7 +143,6 @@ export function DataTable<T>({
   );
 }
 
-/** "1-50 of 312": the rows shown, 1-based. */
 export function rangeText(offset: number, shown: number, total: number): string {
   if (total === 0 || shown === 0) return `0 of ${count(total)}`;
   return `${count(offset + 1)}-${count(offset + shown)} of ${count(total)}`;
@@ -200,7 +190,6 @@ export function Pager({
   );
 }
 
-/** The filters' row above a table. */
 export function Filters({ children }: { children: ReactNode }) {
   return <div className="flex flex-wrap items-end gap-3 px-5 pb-4">{children}</div>;
 }

@@ -24,9 +24,7 @@ import (
 	"github.com/lem-app/lem/internal/cp/cptest"
 )
 
-// no label host
-// (a, r or t) hands a Cookie header on to what serves it, whatever the
-// edge passed, so nothing there can ever read one.
+// Whatever the edge passed, so nothing on a label host can ever read a cookie.
 func TestLabelHostsDropCookie(t *testing.T) {
 	h := cptest.New(t, func(s *cptest.Setup) {
 		s.Config.OwnTabsEnabled = true

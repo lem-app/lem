@@ -13,9 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// A machine: its name, its owner with their
-// email. Resources are counts only: never a name, a port or anything else
-// from the inventory.
+// Resources are counts only: never a name, a port or anything else from the inventory.
 
 import { ArrowLeftIcon } from '@phosphor-icons/react';
 import type { ReactNode } from 'react';
@@ -41,7 +39,6 @@ import { count, plural } from '../lib/format';
 import { useResource } from '../lib/resource';
 import { BASE, withQuery } from '../router';
 
-/** "3 terminals: 2 running, 1 exited". */
 export function resourceLine(kind: 'terminal' | 'app', byState: Record<string, number>): string {
   const entries = Object.entries(byState).filter(([, n]) => n > 0);
   const total = entries.reduce((a, [, n]) => a + n, 0);

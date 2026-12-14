@@ -31,8 +31,7 @@ func machinesOf(t *testing.T, b *cptest.Browser) []wire.MachineSummary {
 	return cptest.Body[wire.MachineListResponse](t, b.Do(http.MethodGet, "/v1/machines", nil), "machine.list.response").Machines
 }
 
-// listedAs waits for b's list to hold exactly one machine for which ok
-// holds: the hello is recorded just after hello_ack is sent.
+// Waits: the hello is recorded just after hello_ack is sent.
 func listedAs(t *testing.T, b *cptest.Browser, what string, ok func(wire.MachineSummary) bool) {
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)
@@ -48,9 +47,6 @@ func listedAs(t *testing.T, b *cptest.Browser, what string, ok func(wire.Machine
 	}
 }
 
-// The machine list carries the engine version of each machine's last
-// hello: absent before one, kept while the machine is offline, replaced by
-// the next hello, and in its owner's list only.
 func TestMachineListEngineVersion(t *testing.T) {
 	h := cptest.New(t, cptest.WithFastTiming)
 	alice, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
@@ -66,20 +62,17 @@ func TestMachineListEngineVersion(t *testing.T) {
 		return s.Online && s.EngineVersion == "lem-0.1.3"
 	})
 
-	// Another tenant's list carries neither the machine nor its version.
 	r := bob.Do(http.MethodGet, "/v1/machines", nil)
 	if ms := cptest.Body[wire.MachineListResponse](t, r, "machine.list.response").Machines; len(ms) != 0 ||
 		bytes.Contains(r.Body, []byte("lem-0.1.3")) {
 		t.Fatalf("Bob's list: %s", r.Body)
 	}
 
-	// Offline, the machine still shows the version it last said.
 	ctl.Close()
 	listedAs(t, alice, "offline", func(s wire.MachineSummary) bool {
 		return !s.Online && s.EngineVersion == "lem-0.1.3"
 	})
 
-	// The next hello's version replaces it.
 	m.EngineVersion = "lem-0.1.4"
 	ctl = m.Connect(t, h)
 	defer ctl.Close()
@@ -88,8 +81,6 @@ func TestMachineListEngineVersion(t *testing.T) {
 	})
 }
 
-// me.response names the release this control plane was built as, and
-// nothing for any other build.
 func TestMeLatestEngineVersion(t *testing.T) {
 	for _, c := range []struct{ version, want string }{
 		{"0.1.4", "v0.1.4"},

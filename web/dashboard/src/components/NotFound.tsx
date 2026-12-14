@@ -13,19 +13,14 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * The not-found page, in lem.gg's 404 look: a beige panel under a faint
- * grid, "4", the globe mark, "4", the title in capitals, and one way out.
- * Drawn with Tailwind classes and inline SVG only: no image file, no style
- * attribute, nothing from another origin (the dashboard's CSP).
- */
+// Tailwind classes and inline SVG only: no image file, no style attribute, nothing from another
+// origin (the dashboard's CSP).
 
 import { ArrowRightIcon } from '@phosphor-icons/react';
 import type { ComponentProps, ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
-/** lem.gg's globe mark (icon-globe.svg), as inline SVG in the brand's colours. */
 export function GlobeMark({ className, ...props }: ComponentProps<'svg'>) {
   return (
     <svg viewBox="0 0 65 65" aria-hidden="true" className={cn('size-6', className)} {...props}>
@@ -48,7 +43,6 @@ export function NotFoundPage({
   className,
 }: {
   title?: string;
-  /** What was not found, where the page can say (an admin id, say). */
   children?: ReactNode;
   backLabel?: string;
   onBack: () => void;
@@ -62,7 +56,6 @@ export function NotFoundPage({
         className,
       )}
     >
-      {/* The grid lem.gg draws behind its 404, faded at the edges. */}
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 bg-[linear-gradient(to_right,var(--color-input)_1px,transparent_1px),linear-gradient(to_bottom,var(--color-input)_1px,transparent_1px)] bg-[size:3rem_3rem] opacity-50 [mask-image:radial-gradient(ellipse_at_center,black_20%,transparent_70%)]"

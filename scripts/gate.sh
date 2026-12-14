@@ -287,7 +287,12 @@ else
     bp="$(scripts/burn-in.sh --plan "${paths[@]}")" || { echo "gate: scripts/burn-in.sh --plan gave no specs" >&2; exit 1; }
     GATE_BURN_IN_SPECS="$(sed -n 's/^specs=//p' <<<"$bp")" GATE_BURN_IN_REPEAT="$(sed -n 's/^repeat=//p' <<<"$bp")"
     export GATE_BURN_IN_SPECS GATE_BURN_IN_REPEAT
-    echo "==> burn-in: $GATE_BURN_IN_SPECS, each test x$GATE_BURN_IN_REPEAT on chromium, webkit and firefox, no retry"
+    if [ -n "$GATE_BURN_IN_SPECS" ]; then
+      echo "==> burn-in: $GATE_BURN_IN_SPECS, each test x$GATE_BURN_IN_REPEAT on chromium, webkit and firefox, no retry"
+    else
+      checks=("${checks[@]/burn_in/}")
+      mapfile -t checks < <(printf '%s\n' "${checks[@]}" | grep .)
+    fi
   fi
   RACE=0
   grep -qx 'go_race_cp=true' <<<"$plan" && RACE=cp
@@ -305,12 +310,13 @@ echo "==> gate: checkout $REPO_ROOT (id $LEM_CHECKOUT_ID); logs in $LOGS"
 started=$SECONDS
 
 rc=0
-echo "==> always: licence headers, vocabulary, citations, migration pins, retry-reporter copies"
+echo "==> always: licence headers, vocabulary, citations, migration pins, retry-reporter copies, the retry switch"
 scripts/check-license-headers.sh >"$LOGS/always.log" 2>&1 &&
   scripts/check-terms.sh >>"$LOGS/always.log" 2>&1 &&
   scripts/check-citations.sh >>"$LOGS/always.log" 2>&1 &&
   scripts/check-migration-pins.sh >>"$LOGS/always.log" 2>&1 &&
-  cmp e2e/tests/lib/retry-reporter.ts web/tests-runtime/tests/lib/retry-reporter.ts >>"$LOGS/always.log" 2>&1 ||
+  cmp e2e/tests/lib/retry-reporter.ts web/tests-runtime/tests/lib/retry-reporter.ts >>"$LOGS/always.log" 2>&1 &&
+  scripts/check-retried-pass.sh >>"$LOGS/always.log" 2>&1 ||
   { echo "    FAILED (log: $LOGS/always.log)"; rc=1; }
 
 pids=()

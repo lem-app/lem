@@ -26,10 +26,7 @@ import (
 	"github.com/lem-app/lem/internal/cp/cptest"
 )
 
-// An engine still on v0.1.3 dials the endpoint
-// before v0.1.4. It is answered 410 Gone with what to do, not upgraded,
-// for any method, with no authentication work and no audit row (delete
-// after v0.2).
+// Engines on v0.1.3 still dial this endpoint (delete after v0.2).
 func TestRetiredEngineEndpointIsGone(t *testing.T) {
 	h := cptest.New(t)
 	audit := func() int {
@@ -42,7 +39,6 @@ func TestRetiredEngineEndpointIsGone(t *testing.T) {
 	before := audit()
 	path := "/v1/agent/control"
 
-	// As a v0.1.3 engine dials it: a WebSocket handshake.
 	u := "ws" + strings.TrimPrefix(h.CP.URL, "http") + path
 	ws, resp, err := websocket.DefaultDialer.Dial(u, http.Header{"Host": {cptest.Host}, "X-Real-IP": {"192.0.2.181"}})
 	if err == nil {

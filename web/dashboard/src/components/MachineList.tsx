@@ -35,7 +35,6 @@ function Step({ n }: { n: number }) {
   );
 }
 
-/** No machine yet: how to add one, with the command to run. */
 export function AddFirstMachine() {
   const { cfg } = useLem();
   return (
@@ -93,9 +92,6 @@ export function AddFirstMachine() {
   );
 }
 
-/** The machines, loading, or why they cannot be read; the first-machine
- * card when there is none. The removed ones are folded under "Removed".
- * Shared by Home and Machines. */
 export function MachinesSection() {
   const inv = useInventory();
   const { machines } = inv;
@@ -129,7 +125,6 @@ export function MachinesSection() {
   );
 }
 
-/** The Machines page (/machines). */
 export function MachineList() {
   const inv = useInventory();
   const empty = inv.machines.state === 'ok' && inv.machines.value.length === 0;

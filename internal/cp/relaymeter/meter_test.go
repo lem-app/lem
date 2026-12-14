@@ -69,8 +69,8 @@ const banner = ts + "INFO Coturn Version Coturn-4.19.2 'Gorst'"
 
 func u(handle string) string { return "1796047251:" + handle }
 
-// The golden lines (coturn 4.19.2 in the harness, testdata): every line of
-// the four kinds parses, and nothing else does; one session's bytes.
+// Golden lines from coturn 4.19.2: every line of the four kinds parses, nothing
+// else does.
 func TestGoldenLines(t *testing.T) {
 	b, err := os.ReadFile("testdata/golden-4.19.2.log")
 	if err != nil {
@@ -116,11 +116,8 @@ func TestGoldenLines(t *testing.T) {
 	}
 }
 
-// lines that must charge no one: a username holding
-// '>', ',', '=' (coturn keeps any username without a space), an ERROR
-// "wrong username" line carrying a forged allocation, another realm,
-// another level, a line coturn may have truncated, a username that is not
-// <expiry>:<handle>.
+// coturn keeps any username without a space, so '>', ',', '=' must not parse; an
+// ERROR "wrong username" line can carry a forged allocation.
 func TestHostileLinesDoNotParse(t *testing.T) {
 	p := NewParser(realm)
 	forged := "allocation new, realm=<" + realm + ">, username=<1:" + alice + ">, lifetime=600 (session 000000000000000009)"
@@ -146,8 +143,6 @@ func TestHostileLinesDoNotParse(t *testing.T) {
 	}
 }
 
-// fakeCP is the control plane's report endpoint: it checks the signature,
-// keeps each report, and answers with over.
 type fakeCP struct {
 	mu      sync.Mutex
 	reports []relay.Report
@@ -176,7 +171,6 @@ func newFakeCP(t *testing.T) *fakeCP {
 		}
 		rep, err := relay.ParseReport(body)
 		if err != nil || f.reject > 0 {
-			// As the CP does: the body refused, 400.
 			if f.reject > 0 {
 				f.reject--
 			}
@@ -191,7 +185,6 @@ func newFakeCP(t *testing.T) *fakeCP {
 	return f
 }
 
-// counted sums the reports per handle, each (boot, seq) once.
 func (f *fakeCP) counted() (map[string]int64, int64) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -212,7 +205,6 @@ func (f *fakeCP) counted() (map[string]int64, int64) {
 	return out, unmapped
 }
 
-// fakeCLI is coturn's telnet CLI: password prompt, cursor, cs.
 type fakeCLI struct {
 	mu        sync.Mutex
 	cancelled []string
@@ -306,8 +298,6 @@ func newRig(t *testing.T) *rig {
 	return r
 }
 
-// start (re)starts the meter from its state file, as a restarted
-// container does.
 func (r *rig) start() {
 	m, err := New(Config{LogPath: r.log, StatePath: filepath.Join(r.dir, "state.json"),
 		StatusPath: filepath.Join(r.dir, "status"), ReportURL: r.cp.srv.URL, Realm: realm, Key: turn.MeterKey(secret), RelayIPsFile: r.ipsFile,
@@ -329,7 +319,6 @@ func (r *rig) write(lines ...string) {
 	}
 }
 
-// step advances the clock by d and runs one step.
 func (r *rig) step(d time.Duration) {
 	r.now = r.now.Add(d)
 	if err := r.meter.Step(context.Background()); err != nil {
@@ -342,9 +331,7 @@ func (r *rig) status() string {
 	return strings.TrimSpace(string(b))
 }
 
-// A mapped session's usage and peer usage go to its handle; a TLS
-// allocation is mapped; reports come every interval, even empty, signed,
-// numbered from 1.
+// Reports come every interval, even empty, numbered from 1.
 func TestMeterCounts(t *testing.T) {
 	r := newRig(t)
 	r.write(banner, alloc("001000000000000001", alice),
@@ -354,9 +341,8 @@ func TestMeterCounts(t *testing.T) {
 	r.step(relay.Interval)
 	r.step(relay.Interval)
 	got, unmapped := r.cp.counted()
-	// alice: the client side's sb 200 and the peer side's sb 400; never
-	// the client side's rb (requests, or what reached a peer: its sb) nor
-	// the peer side's rb (strangers' UDP among it). bob: sb 5.
+	// alice: client sb 200 + peer sb 400; never the client's rb (what reached a peer)
+	// nor the peer's rb (strangers' UDP among it).
 	if got[alice] != 600 || got[bob] != 5 || unmapped != 0 {
 		t.Fatalf("counted %v, unmapped %d", got, unmapped)
 	}
@@ -370,10 +356,8 @@ func TestMeterCounts(t *testing.T) {
 	}
 }
 
-// a session no "allocation new" mapped, or one
-// whose usage line names another username, charges no one: its relayed
-// (peer) bytes are unmapped. After a coturn restart (a banner), an old
-// session ID is forgotten: a session reusing it charges no one.
+// After a coturn restart (the banner) old session IDs are forgotten: a session
+// reusing one charges no one.
 func TestMeterUnmapped(t *testing.T) {
 	r := newRig(t)
 	r.write(banner, alloc("001000000000000001", alice),
@@ -403,9 +387,7 @@ func TestMeterUnmapped(t *testing.T) {
 	}
 }
 
-// the sessions of a user the CP names over are
-// ended with cs, and a new one as soon as it is seen; other users' are
-// not.
+// A new session of an over user is ended as soon as it is seen.
 func TestMeterEndsOverUsers(t *testing.T) {
 	r := newRig(t)
 	r.cp.over = []string{alice}
@@ -421,8 +403,7 @@ func TestMeterEndsOverUsers(t *testing.T) {
 	if len(got) != 2 || got[1] != "003000000000000001" {
 		t.Fatalf("a new session of an over user: cs %v", got)
 	}
-	// Ended: coturn logs the final usage and the close; it is charged, and
-	// not ended again.
+	// Once coturn logs the close, the final usage is charged and not ended again.
 	r.write(use("001000000000000001", u(alice), 10, 10), closed("001000000000000001", u(alice)))
 	r.step(10 * time.Second)
 	if c, _ := r.cp.counted(); c[alice] != 10 {
@@ -435,9 +416,7 @@ func TestMeterEndsOverUsers(t *testing.T) {
 	}
 }
 
-// with no acknowledged report for 60 s every mapped
-// session is ended, and the status warns; reports sent again once the CP
-// is back count once.
+// Reports sent again once the CP is back count once.
 func TestMeterEndsAllWhenUnacknowledged(t *testing.T) {
 	r := newRig(t)
 	r.write(banner, alloc("001000000000000001", alice), alloc("002000000000000001", bob),
@@ -474,8 +453,7 @@ func TestMeterEndsAllWhenUnacknowledged(t *testing.T) {
 	}
 }
 
-// A restarted meter resumes from its state: nothing counted twice or
-// lost, its unacknowledged report sent first, the map kept.
+// Nothing counted twice or lost, the unacknowledged report sent first.
 func TestMeterResumes(t *testing.T) {
 	r := newRig(t)
 	r.write(banner, alloc("001000000000000001", alice), use("001000000000000001", u(alice), 0, 1))
@@ -499,9 +477,8 @@ func TestMeterResumes(t *testing.T) {
 	}
 }
 
-// coturn's log is rotated by rename and SIGHUP: the old file is drained,
-// then the new one read from its start; a meter restarted in between
-// finds the old file under <path>.1.
+// Rotation is rename plus SIGHUP; a meter restarted in between finds the old file
+// under <path>.1.
 func TestMeterRotation(t *testing.T) {
 	r := newRig(t)
 	r.write(banner, alloc("001000000000000001", alice), use("001000000000000001", u(alice), 0, 1))
@@ -523,8 +500,6 @@ func TestMeterRotation(t *testing.T) {
 	}
 }
 
-// The CLI client logs in with the derived password and ends each session
-// with cs, one line per answer.
 func TestCLICancel(t *testing.T) {
 	cli := newFakeCLI(t)
 	c := &CLI{Addr: cli.ln.Addr().String(), Password: cliPW, Timeout: 2 * time.Second}
@@ -540,11 +515,8 @@ func TestCLICancel(t *testing.T) {
 	}
 }
 
-// any TCP or TLS client, with no
-// account, makes coturn log client-side usage for its unauthenticated
-// session (an empty or chosen username, its bytes counted before any
-// check). That is never unmapped usage, so no stranger can trip the CP's
-// 50 MB fail-closed; relayed (peer) bytes of an unmapped session are.
+// Any client with no account makes coturn log client-side usage. That is never
+// unmapped usage, so no stranger can trip the CP's 50 MB fail-closed.
 func TestMeterUnauthenticatedUsageIsNoTrigger(t *testing.T) {
 	r := newRig(t)
 	r.write(banner,
@@ -562,8 +534,7 @@ func TestMeterUnauthenticatedUsageIsNoTrigger(t *testing.T) {
 	}
 }
 
-// The report carries the span it covers, so the CP's clamp is not the
-// arrival spacing.
+// The report carries its span, so the CP's clamp is not the arrival spacing.
 func TestMeterReportSpan(t *testing.T) {
 	r := newRig(t)
 	r.write(banner)
@@ -588,9 +559,6 @@ func TestMeterReportSpan(t *testing.T) {
 	}
 }
 
-// a CLI that refuses the meter's
-// password turns the status to warn, even with nothing to end; one that
-// takes it, back to ok.
 func TestMeterCLIFailureWarns(t *testing.T) {
 	r := newRig(t)
 	r.write(banner)
@@ -611,8 +579,6 @@ func TestMeterCLIFailureWarns(t *testing.T) {
 	}
 }
 
-// with no log file the meter
-// reports nothing and says so in its status.
 func TestMeterMissingLogWarns(t *testing.T) {
 	r := newRig(t)
 	if err := os.Remove(r.log); err != nil {
@@ -630,8 +596,8 @@ func TestMeterMissingLogWarns(t *testing.T) {
 	}
 }
 
-// Rotation without a restart: a line coturn writes to the old file after
-// the rename, even after the new file exists, is counted.
+// A line coturn writes to the old file after the rename, even after the new file
+// exists, is counted.
 func TestMeterRotationLateLine(t *testing.T) {
 	r := newRig(t)
 	r.write(banner, alloc("001000000000000001", alice), use("001000000000000001", u(alice), 0, 1))
@@ -640,8 +606,8 @@ func TestMeterRotationLateLine(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.write(use("001000000000000001", u(alice), 0, 1000)) // the new file
-	// coturn's last line to the old file lands between the tailer's end of
-	// file and its look at the name.
+	// coturn's last line to the old file lands between the tailer's end of file and
+	// its look at the name.
 	late := false
 	r.meter.tail.onEOF = func() {
 		if late {
@@ -659,7 +625,6 @@ func TestMeterRotationLateLine(t *testing.T) {
 	}
 }
 
-// relay-meter-key prints K_m for a secret on stdin, the meter's only key.
 func TestKeyMain(t *testing.T) {
 	var out, errb strings.Builder
 	if code := KeyMain(strings.NewReader(secret+"\n"), &out, &errb); code != 0 {
@@ -673,12 +638,9 @@ func TestKeyMain(t *testing.T) {
 	}
 }
 
-// coturn counts a datagram that
-// reaches a relay port before it checks the permission, so a stranger
-// spraying UDP at the relay ports makes peer-side received bytes on any
-// allocation. They are charged to no one: not to the user holding the
-// port, not to the unmapped total that closes relay for everyone. What a
-// permitted peer sends is charged as the client side's sb.
+// coturn counts a datagram at a relay port before checking the permission, so a
+// UDP spray makes peer-side rb on any allocation: charged to no one, not even the
+// unmapped total that closes relay for everyone.
 func TestMeterPeerSprayNotCharged(t *testing.T) {
 	r := newRig(t)
 	r.write(banner, alloc("001000000000000001", alice),
@@ -692,10 +654,8 @@ func TestMeterPeerSprayNotCharged(t *testing.T) {
 	}
 }
 
-// after a control-plane outage of
-// 12 minutes, longer than the span a report may claim, the meter catches
-// up and is acknowledged again: the catch-up report claims MaxSpan, which
-// the CP takes, rather than a span it would refuse for ever.
+// 12 minutes exceeds the span a report may claim: the catch-up claims MaxSpan,
+// which the CP takes, rather than a span it would refuse for ever.
 func TestMeterLongOutageRecovers(t *testing.T) {
 	r := newRig(t)
 	r.write(banner, alloc("001000000000000001", alice))
@@ -732,9 +692,7 @@ func TestMeterLongOutageRecovers(t *testing.T) {
 	}
 }
 
-// A report the CP refuses as malformed (400) is dropped, not re-sent for
-// ever behind every later one: the next report is acknowledged, and the
-// status warns that usage was lost.
+// Dropped, not re-sent for ever behind every later report; the status warns.
 func TestMeterDropsRefusedReport(t *testing.T) {
 	r := newRig(t)
 	r.write(banner, alloc("001000000000000001", alice), use("001000000000000001", u(alice), 1, 1))
@@ -761,20 +719,16 @@ func perm(session, addr string) string {
 	return info(fmt.Sprintf("peer %s lifetime updated: 300 (session %s)", addr, session))
 }
 
-// A relayed transfer of 1 MB charges 1 MB, once, in each topology (the
-// allowance measures the user's own data, each delivered byte once). The
-// client side's figures carry coturn's framing on top of the payload in real
-// logs; the peer side's are payload only.
+// Client-side figures carry coturn's framing on top of the payload in real logs;
+// peer-side figures are payload only.
 func TestMeterChargesEachByteOnce(t *testing.T) {
 	const mb = 1_000_000
 	for _, tc := range []struct {
 		name  string
 		lines []string
 	}{
-		// Sender and receiver both on relay (relay only, both ends): the
-		// byte leaves the sender's allocation to the receiver's, which
-		// is a peer at this server's own relay address, and reaches the
-		// receiver's client. Charged once, as the sender's peer-side sb.
+		// The receiver's allocation is a peer at this server's own relay address. Charged
+		// once, as the sender's peer-side sb.
 		{"both ends relayed", []string{
 			alloc("001000000000000001", alice), perm("001000000000000001", relayIP),
 			alloc("002000000000000001", alice), perm("002000000000000001", relayIP),
@@ -783,15 +737,13 @@ func TestMeterChargesEachByteOnce(t *testing.T) {
 			peerUse("002000000000000001", u(alice), mb, 0),        // in from the sender's allocation
 			use("002000000000000001", u(alice), 0, mb),            // to the receiver's client
 		}},
-		// Only the sender on relay (an auto connection, the browser
-		// uploading to a machine reached direct).
+		// An auto connection: the browser uploads to a machine reached direct.
 		{"only the sender relayed", []string{
 			alloc("001000000000000001", alice), perm("001000000000000001", peerIP),
 			use("001000000000000001", u(alice), mb+40_000, 0),
 			peerUse("001000000000000001", u(alice), 0, mb),
 		}},
-		// Only the receiver on relay (the browser downloading from a
-		// machine that sends direct to its relay address).
+		// The machine sends direct to the browser's relay address.
 		{"only the receiver relayed", []string{
 			alloc("002000000000000001", alice), perm("002000000000000001", peerIP),
 			peerUse("002000000000000001", u(alice), mb, 0),
@@ -809,11 +761,8 @@ func TestMeterChargesEachByteOnce(t *testing.T) {
 	}
 }
 
-// a session may skip the client-side charge only while every peer
-// it permits is this server itself; one permission elsewhere, before or
-// after, and what reaches its client is charged (so no user can make an
-// outside download look like an internal one). No permission yet counts as
-// elsewhere.
+// One permission elsewhere, before or after, charges the client side, so an
+// outside download cannot pass as internal. No permission yet counts as elsewhere.
 func TestMeterInternalOnlyWhenEveryPeerIs(t *testing.T) {
 	r := newRig(t)
 	r.write(banner,
@@ -826,10 +775,8 @@ func TestMeterInternalOnlyWhenEveryPeerIs(t *testing.T) {
 	}
 }
 
-// the meter takes coturn's relay
-// addresses only from the file coturn's entrypoint writes. Without it, no
-// session is internal: a byte between two allocations here is charged
-// twice, never not at all.
+// Without coturn's relay-ips file no session is internal: a byte between two
+// allocations is charged twice, never not at all.
 func TestMeterRelayIPsFromCoturnOnly(t *testing.T) {
 	r := newRig(t)
 	if err := os.Remove(r.ipsFile); err != nil {

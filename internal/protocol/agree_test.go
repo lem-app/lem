@@ -24,15 +24,9 @@ import (
 	"testing"
 )
 
-// TestGoAndJSAgree runs the browser module over every browser-role vector
-// (internal/control/web/test/agree.mjs) and compares its results with this
-// package's, case by case. It compares the two implementations with each
-// other, not with the files' expectations, so a wrong expectation that
-// both happened to match elsewhere would still not hide a disagreement.
-//
-// It needs node. The Docker test image provides it and sets
-// LEM_REQUIRE_NODE=1, so there a missing node fails the test instead of
-// skipping it.
+// Compares the two implementations with each other, not with the files'
+// expectations. The Docker test image sets LEM_REQUIRE_NODE=1, so there a
+// missing node fails instead of skipping.
 func TestGoAndJSAgree(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {

@@ -42,7 +42,6 @@ const (
 	term2   = "trm_01JDX5Q0Z8K3M4N5P6R7S8T9V2"
 )
 
-// shareWorld is renameWorld's owner and machines, and two more users.
 type shareWorld struct {
 	db     *store.DB
 	tenant string
@@ -60,14 +59,12 @@ func newShareWorld(t *testing.T) *shareWorld {
 	return &shareWorld{db: db, tenant: tenant, now: now.UTC(), path: path}
 }
 
-// id is the world's next share ID.
 func (w *shareWorld) id() string {
 	w.n++
 	return fmt.Sprintf("shr_01JDX5Q0Z8K3M4N5P6R7S8%04d", w.n)
 }
 
-// invite creates an invitation to term1 on m_0 for email ("" link-only)
-// and returns it and its link token.
+// email "" makes a link-only invitation.
 func (w *shareWorld) invite(t *testing.T, role protocol.Role, email string) (store.Share, string) {
 	t.Helper()
 	return w.inviteOn(t, "m_0", term1, role, email, store.NoInvitationLimits)
@@ -90,7 +87,6 @@ func (w *shareWorld) share(machine, term string, role protocol.Role, email strin
 		CreatedAt: w.now}
 }
 
-// active takes an invitation for bob through accept and confirm.
 func (w *shareWorld) active(t *testing.T, role protocol.Role) store.Share {
 	t.Helper()
 	ctx := context.Background()
@@ -129,11 +125,6 @@ func types(evs []store.AuditRecord) string {
 	return strings.Join(s, " ")
 }
 
-// The whole path of one share: invited (link resolves), accepted (link
-// spent, grantee bound), active (granted, not_after), revoked (pending
-// revocation on the engine until it reports the grant gone). Each step
-// is one audit event naming the grant, its grantee, resource, machine and
-// tenant, with its actor.
 func TestShareLifecycle(t *testing.T) {
 	ctx := context.Background()
 	w := newShareWorld(t)
@@ -215,16 +206,14 @@ func TestShareLifecycle(t *testing.T) {
 	}
 }
 
-// Every transition is a compare-and-set on the state it starts from: from
-// any other state it is ErrConflict and changes nothing; an actor who is
-// not the party it needs is ErrNotFound, as for a share that does not
-// exist.
+// An actor who is not the party a transition needs gets ErrNotFound, as for a
+// share that does not exist.
 func TestShareCompareAndSet(t *testing.T) {
 	ctx := context.Background()
 	w := newShareWorld(t)
 	f := store.From{}
 
-	// Accept an accepted invitation (by ID: the link is spent).
+	// By ID: the link is spent.
 	s, tok := w.invite(t, protocol.RoleTerminalViewer, bobMail)
 	if _, err := w.db.Accept(ctx, s.ID, nil, bob, bobMail, w.now, f); err != nil {
 		t.Fatal(err)
@@ -239,7 +228,6 @@ func TestShareCompareAndSet(t *testing.T) {
 		t.Fatalf("decline an accepted invitation: %v", err)
 	}
 
-	// Activate a cancelled one.
 	c, _ := w.invite(t, protocol.RoleTerminalViewer, bobMail)
 	cacc, err := w.db.Accept(ctx, c.ID, nil, bob, bobMail, w.now, f)
 	if err != nil {
@@ -276,8 +264,6 @@ func TestShareCompareAndSet(t *testing.T) {
 		t.Fatalf("activate past the invitation's expiry: %v", err)
 	}
 
-	// The owner declines only an accepted share; the grantee leaves only
-	// their own.
 	i, _ := w.invite(t, protocol.RoleTerminalViewer, bobMail)
 	if _, err := w.db.DeclineAcceptance(ctx, i.ID, owner, w.now, f); !errors.Is(err, store.ErrConflict) {
 		t.Fatalf("owner declines an invitation: %v", err)
@@ -301,7 +287,6 @@ func TestShareCompareAndSet(t *testing.T) {
 	if _, err := w.db.Revoke(ctx, "shr_01JDX5Q0Z8K3M4N5P6R7S8ZZZZ", owner, w.now, f); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("revoke a share that does not exist: %v", err)
 	}
-	// None of the refusals wrote an event.
 	if got := types(shareEvents(t, w.db, a.ID)); got != "share.invited share.accepted share.granted" {
 		t.Fatalf("events of the active share: %s", got)
 	}
@@ -310,12 +295,8 @@ func TestShareCompareAndSet(t *testing.T) {
 	}
 }
 
-// who may accept or decline an invitation. A link-only
-// invitation only with its link; an email-bound one only by a user whose
-// verified email (at an email-trusted issuer: the caller passes "" when
-// not) is its address, compared case-insensitively, with or without the
-// link; never by its owner; never with a wrong link. A refusal binds no
-// one.
+// An email-bound invitation is accepted only by a verified email at an
+// email-trusted issuer (the caller passes "" otherwise), case-insensitively.
 func TestShareInvitationProof(t *testing.T) {
 	ctx := context.Background()
 	w := newShareWorld(t)
@@ -353,8 +334,6 @@ func TestShareInvitationProof(t *testing.T) {
 			t.Fatalf("a refused acceptance changed %+v", s)
 		}
 	}
-	// The link takes a link-only invitation for anyone signed in; the
-	// address, in any case, an email-bound one without the link.
 	if s, err := w.db.Accept(ctx, link.ID, token.HashString(ltok), carol, "", w.now, f); err != nil || s.GranteeUserID != carol {
 		t.Fatalf("link-only with its link: %+v %v", s, err)
 	}
@@ -363,10 +342,6 @@ func TestShareInvitationProof(t *testing.T) {
 	}
 }
 
-// the link token is stored only as its hash: neither the token
-// nor its bytes appear anywhere in the database (every value of every
-// table, and the files on disk); once spent, its hash is gone too and
-// the token resolves nothing.
 func TestShareTokenOnlyHashed(t *testing.T) {
 	ctx := context.Background()
 	w := newShareWorld(t)
@@ -451,7 +426,6 @@ func TestShareTokenOnlyHashed(t *testing.T) {
 	}
 }
 
-// Leave, decline and cancel from each state they start from.
 func TestShareLeaveDeclineCancel(t *testing.T) {
 	ctx := context.Background()
 	w := newShareWorld(t)
@@ -505,9 +479,6 @@ func TestShareLeaveDeclineCancel(t *testing.T) {
 	}
 }
 
-// Every change of a share's state, and the owner's change of an active
-// share (a repin), writes exactly one audit event naming that share:
-// never none, never two.
 func TestEveryShareTransitionWritesOneAuditEvent(t *testing.T) {
 	ctx := context.Background()
 	w := newShareWorld(t)
@@ -618,9 +589,6 @@ func TestEveryShareTransitionWritesOneAuditEvent(t *testing.T) {
 	})
 }
 
-// Sweep expires invitations (invited or accepted) at their expiry and
-// active shares at not_after, and returns them; ScrubInviteEmails forgets
-// an ended invitation's address 30 days after it ended, and only then.
 func TestShareSweepAndScrub(t *testing.T) {
 	ctx := context.Background()
 	w := newShareWorld(t)
@@ -655,8 +623,6 @@ func TestShareSweepAndScrub(t *testing.T) {
 	if evs := shareEvents(t, w.db, inv.ID); evs[len(evs)-1].Reason != "invite_expired" {
 		t.Fatalf("invitation expiry event %+v", evs[len(evs)-1])
 	}
-	// A pending invitation keeps its address; ended ones lose theirs 30
-	// days after they ended.
 	keep, _ := w.invite(t, protocol.RoleTerminalViewer, "dave@example.com")
 	if n, err := w.db.ScrubInviteEmails(ctx, w.now.Add(24*time.Hour+store.InviteEmailRetention-time.Second)); err != nil || n != 0 {
 		t.Fatalf("early scrub: %d %v", n, err)
@@ -671,11 +637,6 @@ func TestShareSweepAndScrub(t *testing.T) {
 	}
 }
 
-// A machine removed ends every share on it, with nothing pending (it
-// never reconnects); a resource gone ends one, its grant pending
-// revocation; a disabled grantee's shares are revoked (active) or
-// cancelled (accepted); reconciliation's lost grants end with nothing
-// pending, only the machine's own and only active ones.
 func TestShareFanOut(t *testing.T) {
 	ctx := context.Background()
 	w := newShareWorld(t)
@@ -752,8 +713,6 @@ func TestShareFanOut(t *testing.T) {
 	}
 }
 
-// CreateInvitation's own checks: the share's form, the owner's active
-// machine, and the limits, counted in its transaction; the counts.
 func TestShareCreateAndLimits(t *testing.T) {
 	ctx := context.Background()
 	w := newShareWorld(t)
@@ -797,7 +756,6 @@ func TestShareCreateAndLimits(t *testing.T) {
 		t.Fatalf("zero limits refuse: %v", err)
 	}
 
-	// People on a resource: a grantee, an address or a link, each once.
 	lim := store.InvitationLimits{PerDay: store.Unlimited, Pending: store.Unlimited, PeoplePerResource: 3}
 	first, _ := w.inviteOn(t, "m_0", term1, protocol.RoleTerminalViewer, bobMail, lim)
 	w.inviteOn(t, "m_0", term1, protocol.RoleTerminalTypist, bobMail, lim) // bob again
@@ -810,8 +768,6 @@ func TestShareCreateAndLimits(t *testing.T) {
 		lim, f); !errors.Is(err, store.ErrLimitReached) {
 		t.Fatalf("a 4th person on the resource: %v", err)
 	}
-	// Another resource is counted apart; the day and pending limits are
-	// the owner's.
 	if n, _ := w.db.CountPendingInvitations(ctx, owner); n != 4 {
 		t.Fatalf("pending %d", n)
 	}
@@ -830,7 +786,6 @@ func TestShareCreateAndLimits(t *testing.T) {
 		store.InvitationLimits{PerDay: 5, Pending: 5, PeoplePerResource: 1}, f); err != nil {
 		t.Fatalf("within every limit: %v", err)
 	}
-	// A taken ID or token hash is a conflict.
 	dup := w.share("m_0", term2, protocol.RoleTerminalViewer, "")
 	dup.ID = first.ID
 	if _, err := w.db.CreateInvitation(ctx, dup, token.HashString(token.Secret()), store.NoInvitationLimits, f); !errors.Is(err, store.ErrConflict) {
@@ -848,10 +803,6 @@ func TestShareCreateAndLimits(t *testing.T) {
 	}
 }
 
-// The owner's list is every share they made, newest first; Shared with
-// me is the grantee's own shares (pending, active, and ended in the last
-// 14 days) and the newest 20 invitations addressed to their verified
-// email, unexpired, never their own.
 func TestShareLists(t *testing.T) {
 	ctx := context.Background()
 	w := newShareWorld(t)
@@ -890,25 +841,17 @@ func TestShareLists(t *testing.T) {
 		got[0].ID != invs[len(invs)-1] {
 		t.Fatalf("shared with bob: %v", m)
 	}
-	// Without a verified address, no invitations; 14 days on, the
-	// revoked share is gone and the invitations have expired.
 	if got, n, _ := w.db.ListGranteeShares(ctx, bob, "", w.now); len(got) != 2 || n != 0 {
 		t.Fatalf("no address: %d", len(got))
 	}
 	if got, _, _ := w.db.ListGranteeShares(ctx, bob, bobMail, w.now.Add(store.SharedEndedShown+time.Minute)); len(got) != 1 || got[0].ID != act.ID {
 		t.Fatalf("two weeks on: %+v", got)
 	}
-	// The owner is never shown their own invitation, whatever address
-	// they have.
 	if got, _, _ := w.db.ListGranteeShares(ctx, owner, bobMail, w.now); len(got) != 0 {
 		t.Fatalf("the owner sees their own invitations: %d", len(got))
 	}
 }
 
-// ShareReportable: the owner, the grantee, the invitee an invitation is
-// addressed to, or one holding a link invitation's unspent, unexpired
-// link; anyone else, a link that is wrong, another's, spent or expired,
-// or a share that does not exist, false. Nothing is spent.
 func TestShareReportable(t *testing.T) {
 	ctx := context.Background()
 	w := newShareWorld(t)
@@ -931,7 +874,6 @@ func TestShareReportable(t *testing.T) {
 		{inv.ID, carol, "Carol@example.com", nil, w.now, true}, {inv.ID, carol, "", nil, w.now, false}, {inv.ID, bob, bobMail, nil, w.now, false},
 		{inv.ID, owner, "", nil, w.now, true}, {"shr_01JDX5Q0Z8K3M4N5P6R7S8ZZZZ", owner, "", nil, w.now, false},
 		{"nonsense", owner, "", nil, w.now, false}, {a.ID, "", "", nil, w.now, false},
-		// A link invitation, with its link.
 		{link.ID, carol, "", h(ltok), w.now, true}, {link.ID, carol, "", nil, w.now, false},
 		{link.ID, carol, "", h(otok), w.now, false}, {link.ID, carol, "", h(token.Secret()), w.now, false},
 		{link.ID, carol, "", h(ltok), link.InviteExpiresAt, false}, {link.ID, "", "", h(ltok), w.now, false},
@@ -950,10 +892,6 @@ func TestShareReportable(t *testing.T) {
 	}
 }
 
-// The table's own checks refuse rows the code never writes: a link token
-// on a share past invited, an active share without a grant time, an
-// ended one without a reason, a pending revocation of an invitation, the
-// owner as grantee.
 func TestShareTableChecks(t *testing.T) {
 	ctx := context.Background()
 	w := newShareWorld(t)
@@ -977,9 +915,6 @@ func TestShareTableChecks(t *testing.T) {
 	}
 }
 
-// Migration 14 on a version-13 database holding a report and audit
-// events: the report is not held, the events have no grant, and the
-// shares table is empty.
 func TestMigration14OnVersion13(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "cp.db")
@@ -1017,13 +952,9 @@ func TestMigration14OnVersion13(t *testing.T) {
 	}
 }
 
-// the write is a compare-and-set on the state the transition
-// read: when the share moves between the read and the write (here a
-// cancel, landing inside the transition's own transaction, so the
-// refusal rolls it back with everything else), the transition is
-// ErrConflict and writes nothing. Without the state in the UPDATE's
-// WHERE, a cancelled invitation would be accepted, or a cancelled share
-// granted.
+// The cancel lands between the transition's read and write, inside its own
+// transaction. Without the state in the UPDATE's WHERE, a cancelled invitation
+// would be accepted, or a cancelled share granted.
 func TestShareTransitionRace(t *testing.T) {
 	ctx := context.Background()
 	w := newShareWorld(t)

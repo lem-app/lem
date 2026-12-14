@@ -13,18 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * What an empty pane's picker lists (PaneHeader.tsx): the terminals and
- * apps that can be opened now (canOpen: a running terminal
- * or a connected app, on a machine that is online), by machine, terminals
- * then apps, those open in a tab marked. Nothing else: a stopped terminal,
- * or anything on an offline machine, is left out, and so is a machine with
- * nothing to open. One open in a tab that can no longer be opened goes too:
- * its tab says what happened. The other lists (Home, Terminals, Apps, a
- * machine's page, search) still show everything, with its state.
- * Choosing one opens it in the pane, or shows its pane.
- */
-
 import { useMemo, useSyncExternalStore } from 'react';
 import type { InventoryItem, MachineSummary } from '@/api/types';
 import { useLem } from '@/app-context';
@@ -38,18 +26,13 @@ export interface ResourceGroup {
 }
 
 export interface ResourceListing {
-  /** By machine, filtered by the query; a machine with none left is not here. */
   groups: ResourceGroup[];
-  /** Terminals and apps that can be opened, whatever the query. */
   openable: number;
-  /** Terminals and apps the inventory lists, openable or not. */
   known: number;
   loading: boolean;
   unreadable: { machine: MachineSummary; message: string }[];
 }
 
-/** The groups, filtered by `query` (every word in the name, the machine's
- * alias or the kind), and what the inventory says of its reading. */
 export function useResourceGroups(query = ''): ResourceListing {
   const inv = useInventory();
   return useMemo(() => {
@@ -80,15 +63,12 @@ export function useResourceGroups(query = ''): ResourceListing {
   }, [inv, query]);
 }
 
-/** What an empty list says, once read: nothing at all, nothing that can be
- * opened, or nothing that matches `query`. */
 export function emptyText(r: Pick<ResourceListing, 'openable' | 'known'>, query = ''): string {
   if (r.known === 0) return 'No terminals or apps yet.';
   if (r.openable === 0) return 'Nothing running to open.';
   return `Nothing matches “${query.trim()}”.`;
 }
 
-/** The resource IDs open in a tab of the workspace; re-renders when they change. */
 export function useOpenIds(): ReadonlySet<string> {
   const { workspace } = useLem();
   const tabs = useSyncExternalStore(workspace.subscribe, () => workspace.snapshot.tabs);
