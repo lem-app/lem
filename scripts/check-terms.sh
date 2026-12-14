@@ -103,7 +103,6 @@ THIRD_PARTY_NOTICES.md	internal/agent/	provenance: a removed vendored copy's pat
 docs/operations/upgrade.md	(hint_agent_version|agent_version|agent_rejected|/v1/agent/control|lem-agent\.service|gg\.lem\.agent|agent\.log|lem agent run)	Upgrading to v0.1.4 names what it renames
 cmd/lem/legacy.go	(lem-agent\.service|= "agent"|called the agent)	the hidden alias for the pre-v0.1.4 unit's command (delete after v0.2)
 cmd/lem/main_test.go	(\{"agent"(, "[a-z]+")*\}|LegacyAgentRun|"agent", "run"|agent run|"agent"\))	the hidden alias's tests (delete after v0.2)
-internal/install/preflight.go	lem-agent\.service	inside Lem on a machine not yet moved from before v0.1.4 (delete after v0.2)
 internal/install/internal_test.go	lem-agent\.service	inside Lem on a machine not yet moved from before v0.1.4 (delete after v0.2)
 internal/cp/server/server.go	(/v1/agent/control|called the agent)	the retired endpoint, answered 410 Gone (delete after v0.2)
 internal/cp/server/retired_test.go	/v1/agent/control	the retired endpoint, answered 410 Gone (delete after v0.2)
