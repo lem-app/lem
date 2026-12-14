@@ -233,6 +233,13 @@ jobs:
         run: ./scripts/check-terms.sh
       - name: No pointers into a decision log (scripts/check-citations.sh)
         run: ./scripts/check-citations.sh
+      - name: What the documents name is there (scripts/check-docs.sh)
+        run: ./scripts/check-docs.sh
+      - name: The pull request title is `area: what changed` (scripts/check-pr-title.sh)
+        if: github.event_name == 'pull_request'
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: ./scripts/check-pr-title.sh "$TITLE"
       - name: The two retry-reporter.ts copies are identical
         run: cmp e2e/tests/lib/retry-reporter.ts web/tests-runtime/tests/lib/retry-reporter.ts
       - name: The retry switch passed through unchanged, set by no file (scripts/check-retried-pass.sh)

@@ -61,6 +61,8 @@ jobs:
         run: ./scripts/check-terms.sh
       - name: No pointers into a decision log (scripts/check-citations.sh)
         run: ./scripts/check-citations.sh
+      - name: What the documents name is there (scripts/check-docs.sh)
+        run: ./scripts/check-docs.sh
 
       # The retry reporter is tested in the runtime suite's image
       # (web/tests-runtime/tests/meta/run.sh); the e2e suite runs the same file.

@@ -4,16 +4,12 @@
 name: Feature request
 description: Suggest a new capability or an improvement to an existing one
 title: "feat: "
-labels: ["enhancement", "needs-triage"]
+labels: ["enhancement"]
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for helping shape Lem. The most useful feature requests explain
-        the **problem** first — that leaves room for solutions nobody has
-        thought of yet.
-
-        Worth a look before you write: the README's "Not yet" list and the
+        Describe the **problem** first. The README's "Not yet" and the
         [changelog](https://github.com/lem-app/lem/blob/main/CHANGELOG.md)
         may already cover this.
 
@@ -70,9 +66,7 @@ body:
     id: alternatives
     attributes:
       label: Alternatives you have considered
-      description: |
-        Other approaches, existing workarounds, or how comparable tools solve
-        this. Knowing what you have already ruled out is genuinely useful.
+      description: Other approaches, workarounds, or how comparable tools solve this.
     validations:
       required: false
 
@@ -91,9 +85,6 @@ body:
     id: contribute
     attributes:
       label: Would you be willing to work on this?
-      description: |
-        No obligation whatsoever — this just helps us route things. Maintainers
-        are happy to point you at the right files if you want to try.
       options:
         - "Yes, I would like to implement it"
         - "Yes, with some guidance"

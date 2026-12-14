@@ -4,14 +4,12 @@
 name: Bug report
 description: Something is broken or behaving unexpectedly
 title: "bug: "
-labels: ["bug", "needs-triage"]
+labels: ["bug"]
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for taking the time to file a bug report.
-
-        **Please do not report security vulnerabilities here.** Email
+        **Do not report security vulnerabilities here.** Email
         security@lem.gg instead — see [SECURITY.md](https://github.com/lem-app/lem/blob/main/SECURITY.md).
 
   - type: checkboxes
@@ -65,7 +63,7 @@ body:
     id: steps
     attributes:
       label: Steps to reproduce
-      description: Be as specific as you can — exact commands help enormously.
+      description: Exact commands, where there are any.
       placeholder: |
         1. Install Lem on a machine with the installer
         2. Open a terminal on it from the dashboard
@@ -117,7 +115,7 @@ body:
       label: Relevant logs
       description: |
         Engine or control-plane output, or browser console errors. This is
-        automatically formatted as code — no backticks needed.
+        formatted as code.
 
         Please redact tokens, cookies, permits and keys before pasting.
       render: shell
