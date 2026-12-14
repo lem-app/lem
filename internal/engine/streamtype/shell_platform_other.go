@@ -1,4 +1,4 @@
-//go:build !unix && !windows
+//go:build !unix
 
 package streamtype
 
@@ -11,7 +11,6 @@ import (
 
 const platformSupportsPTY = false
 
-func defaultShellArgv() []string                      { return []string{"sh"} }
 func terminateShellProcess(process *os.Process) error { return process.Kill() }
 func finishPTY(terminal ptylib.Pty, output *shellOutput, timeout time.Duration) bool {
 	_ = terminal.Close()

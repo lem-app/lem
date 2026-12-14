@@ -20,7 +20,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/lem-app/lem/internal/engine/auth"
 	"github.com/lem-app/lem/internal/engine/protocol"
 	"github.com/lem-app/lem/internal/engine/streamtype"
 )
@@ -36,7 +35,6 @@ func newAdmitSession(t *testing.T, admit func([]byte) (streamtype.StreamHandler,
 	var mu sync.Mutex
 	var sent []sentFrame
 	s := &Session{
-		PIN:      auth.New(""),
 		handlers: map[string]streamtype.StreamHandler{},
 		streams:  make(map[uint32]*streamState),
 		done:     make(chan struct{}),

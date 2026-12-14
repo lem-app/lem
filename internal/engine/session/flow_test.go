@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lem-app/lem/internal/engine/auth"
 	"github.com/lem-app/lem/internal/engine/protocol"
 	"github.com/lem-app/lem/internal/engine/streamtype"
 )
@@ -94,7 +93,7 @@ func (h *testHandler) OnReset(s streamtype.Stream, code, message string) {
 func newFlowTestSession(t *testing.T, version int, handler streamtype.StreamHandler) (*Session, *frameCapture) {
 	t.Helper()
 	capture := &frameCapture{}
-	sess := New(nil, auth.New(""), false, handler)
+	sess := New(nil, false, handler)
 	sess.sendFrame = capture.send
 	t.Cleanup(sess.Close)
 	connect, _ := json.Marshal(map[string]interface{}{

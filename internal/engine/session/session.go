@@ -9,22 +9,15 @@ import (
 
 	"github.com/pion/webrtc/v4"
 
-	"github.com/lem-app/lem/internal/engine/auth"
 	"github.com/lem-app/lem/internal/engine/protocol"
 	"github.com/lem-app/lem/internal/engine/streamtype"
 )
 
 type Session struct {
 	DC      *webrtc.DataChannel
-	PIN     *auth.PINAuth
 	Verbose bool
 
-	// Advertised on ready only; enforcement lives in the handlers.
-	Access protocol.Access
-
 	handlers map[string]streamtype.StreamHandler
-
-	OnReady func()
 
 	// Runs on the data channel's receive path, so it must not block.
 	Admit func(syn []byte) (streamtype.StreamHandler, *Refusal)
@@ -36,14 +29,11 @@ type Session struct {
 	Guest    []*Budget
 	budget   *Budget
 
-	mu            sync.Mutex
-	connectPath   string
-	authenticated bool
-	ready         bool
+	mu          sync.Mutex
+	connectPath string
+	ready       bool
 	// Later connects may change the path, never an established channel's transport semantics.
 	negotiatedVersion int
-	// Past maxAuthFails the channel closes, so each batch of guesses costs a fresh WebRTC handshake.
-	authFails int
 
 	// HandleMessage never waits for a worker.
 	streams map[uint32]*streamState
@@ -58,10 +48,9 @@ type Session struct {
 	sendFrame func(streamID uint32, flags uint16, payload []byte) error
 }
 
-func New(dc *webrtc.DataChannel, pin *auth.PINAuth, verbose bool, handlers ...streamtype.StreamHandler) *Session {
+func New(dc *webrtc.DataChannel, verbose bool, handlers ...streamtype.StreamHandler) *Session {
 	s := &Session{
 		DC:       dc,
-		PIN:      pin,
 		Verbose:  verbose,
 		handlers: make(map[string]streamtype.StreamHandler, len(handlers)),
 		streams:  make(map[uint32]*streamState),
@@ -107,8 +96,7 @@ func (s *Session) HandleMessage(data []byte) {
 }
 
 func (s *Session) handleStreamFrame(frame protocol.Frame) {
-	// SECURITY: no application stream before the handshake completes, or a peer with the channel up
-	// could open streams without the PIN.
+	// SECURITY: no application stream before connect has set up the handlers.
 	s.mu.Lock()
 	ready := s.ready
 	st := s.streams[frame.StreamID]

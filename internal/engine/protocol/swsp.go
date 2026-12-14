@@ -30,15 +30,6 @@ const (
 	ControlStreamReset  = "stream_reset"
 )
 
-// Empty access keeps the behavior of a listener with one undifferentiated credential.
-type Access string
-
-const (
-	AccessDefault Access = ""
-	AccessControl Access = "control"
-	AccessView    Access = "view"
-)
-
 // Monotonic, so stale or duplicate updates are harmless.
 type WindowUpdate struct {
 	Type     string `json:"type"`

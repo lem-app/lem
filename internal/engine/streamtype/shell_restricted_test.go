@@ -147,6 +147,25 @@ func TestForcedArgvRefusesClientArgv(t *testing.T) {
 	}
 }
 
+// With no pinned command there is nothing to run: the connector's command is still refused, and
+// no default shell starts in its place.
+func TestNoForcedArgvRunsNothing(t *testing.T) {
+	h := NewShell(nil, false)
+	for _, open := range []shellOpen{{Type: "shell"}, {Type: "shell", Argv: []string{"/bin/sh"}}} {
+		s := newShellCapture()
+		syn, _ := json.Marshal(open)
+		if err := h.OnSYN(s, syn, false); err != nil {
+			t.Fatalf("OnSYN: %v", err)
+		}
+		if refusal := s.shellError(); refusal == "" {
+			t.Errorf("argv %q: no refusal", open.Argv)
+		}
+		if out := s.stdout(); out != "" {
+			t.Errorf("argv %q: a process ran: %q", open.Argv, out)
+		}
+	}
+}
+
 // The supported way to use a pinned listener -- no command supplied -- has to
 // keep working, since that is every `bitbang share` viewer.
 func TestForcedArgvRunsWhenNoCommandIsAsked(t *testing.T) {
@@ -177,10 +196,10 @@ func TestForcedArgvIgnoresClientEnvAndCwd(t *testing.T) {
 	h.ForcedEnv = []string{"PATH=/usr/bin:/bin", "HOME=" + tmp}
 
 	s := newShellCapture()
-	syn, _ := json.Marshal(shellOpen{
-		Type: "shell",
-		Env:  map[string]string{"INJECTED": "yes", "LD_PRELOAD": "/tmp/evil.so"},
-		Cwd:  tmp,
+	syn, _ := json.Marshal(map[string]any{
+		"type": "shell",
+		"env":  map[string]string{"INJECTED": "yes", "LD_PRELOAD": "/tmp/evil.so"},
+		"cwd":  tmp,
 	})
 	if err := h.OnSYN(s, syn, false); err != nil {
 		t.Fatalf("OnSYN: %v", err)
@@ -211,29 +230,6 @@ func TestForcedArgvIgnoresClientEnvAndCwd(t *testing.T) {
 func lastLine(s string) string {
 	lines := strings.Split(strings.TrimRight(s, "\r\n"), "\n")
 	return lines[len(lines)-1]
-}
-
-// TestUnpinnedHonorsClientArgv guards the open path: a listener that named
-// no command still lets the connector choose one, which is what plain
-// `bitbang serve shell` is for.
-//
-// Naming a command is the only thing that closes this path, and it closes
-// it completely -- there is no in-between where the listener names one and
-// the connector may still replace it.
-func TestUnpinnedHonorsClientArgv(t *testing.T) {
-	skipIfWindows(t)
-	h := NewShell(nil, false)
-
-	s := newShellCapture()
-	syn, _ := json.Marshal(shellOpen{Type: "shell", Argv: []string{"/bin/echo", "client"}})
-	if err := h.OnSYN(s, syn, false); err != nil {
-		t.Fatalf("OnSYN: %v", err)
-	}
-	s.waitFinished(t)
-
-	if out := s.stdout(); !strings.Contains(out, "client") {
-		t.Errorf("client argv was ignored in unrestricted mode: %q", out)
-	}
 }
 
 // TestViewOnlyDropsInput asserts the transport-level enforcement for
@@ -426,35 +422,6 @@ func TestAcquireSlotGatesAdmission(t *testing.T) {
 	}
 	thirdH.Close()
 	third.waitFinished(t)
-}
-
-// TestAcquireSlotOverridesMaxConcurrent: when a caller-owned policy is
-// set it fully replaces the process-wide counter, so one share's peers
-// can't be throttled by unrelated shell activity in the same process.
-func TestAcquireSlotOverridesMaxConcurrent(t *testing.T) {
-	skipIfWindows(t)
-	h := NewShell(nil, false)
-	h.ForcedArgv = []string{"/bin/sh", "-c", "sleep 5"}
-	h.MaxConcurrent = 1
-	h.AcquireSlot = func() (func(), string) { return func() {}, "" }
-
-	var streams []*shellCapture
-	syn, _ := json.Marshal(shellOpen{Type: "shell"})
-	for i := 0; i < 3; i++ {
-		s := newShellCapture()
-		s.id = uint32(1 + 2*i)
-		if err := h.OnSYN(s, syn, false); err != nil {
-			t.Fatalf("OnSYN %d: %v", i, err)
-		}
-		if msg := s.firstSYN()["error"]; msg != "" {
-			t.Fatalf("peer %d refused (%q) despite the custom policy admitting it", i, msg)
-		}
-		streams = append(streams, s)
-	}
-	h.Close()
-	for _, s := range streams {
-		s.waitFinished(t)
-	}
 }
 
 func TestDuplicateStreamCannotReplaceRunningShell(t *testing.T) {

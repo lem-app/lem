@@ -4,19 +4,16 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/lem-app/lem/internal/engine/auth"
 	"github.com/lem-app/lem/internal/engine/protocol"
 	"github.com/lem-app/lem/internal/engine/streamtype"
 )
 
 // readySession drives a session through the stream-0 connect handshake
 // and returns the decoded `ready` message the listener emitted.
-func readySession(t *testing.T, access protocol.Access) map[string]interface{} {
+func readySession(t *testing.T) map[string]interface{} {
 	t.Helper()
 	h := &countingHandler{}
 	sess := &Session{
-		PIN:      auth.New(""),
-		Access:   access,
 		handlers: map[string]streamtype.StreamHandler{h.Type(): h},
 		streams:  make(map[uint32]*streamState),
 		done:     make(chan struct{}),
@@ -50,24 +47,8 @@ func readySession(t *testing.T, access protocol.Access) map[string]interface{} {
 	return msg
 }
 
-func TestReadyCarriesAccessWhenSet(t *testing.T) {
-	for _, access := range []protocol.Access{protocol.AccessControl, protocol.AccessView} {
-		msg := readySession(t, access)
-		if got, _ := msg["access"].(string); got != string(access) {
-			t.Errorf("Access=%q: ready carried access=%q", access, got)
-		}
-		// The additive field must not disturb the existing contract.
-		if msg["type"] != "ready" || msg["routing"] != "target-prefix" {
-			t.Errorf("Access=%q: ready lost existing fields: %v", access, msg)
-		}
-		if _, ok := msg["caps"]; !ok {
-			t.Errorf("Access=%q: ready lost caps", access)
-		}
-	}
-}
-
 func TestReadyOmitsAccessWhenUnset(t *testing.T) {
-	msg := readySession(t, protocol.AccessDefault)
+	msg := readySession(t)
 	// Listeners without per-peer roles (serve shell/files/proxy) must
 	// emit exactly the pre-existing message -- an empty access string on
 	// the wire would be a new, meaningless value for clients to handle.
@@ -98,7 +79,6 @@ func TestReadyCapsAreExactlyTheRegisteredHandlers(t *testing.T) {
 		"http": typedHandler{"http"},
 	}
 	sess := &Session{
-		PIN:      auth.New(""),
 		handlers: handlers,
 		streams:  make(map[uint32]*streamState),
 		done:     make(chan struct{}),

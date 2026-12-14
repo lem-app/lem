@@ -1,7 +1,6 @@
 package streamtype
 
 import (
-	"bytes"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
@@ -9,7 +8,6 @@ import (
 	"log"
 	"os"
 	"os/exec"
-	"regexp"
 	"strings"
 	"sync"
 	"syscall"
@@ -21,87 +19,6 @@ import (
 	"github.com/lem-app/lem/internal/engine/bytestream"
 	"github.com/lem-app/lem/internal/engine/protocol"
 )
-
-const (
-	mirrorPrefix = "│ "
-	ansiDim      = "\x1b[2m"
-	ansiReset    = "\x1b[0m"
-)
-
-// Package scope: each peer has its own ShellHandler, and MaxConcurrent applies across all of them.
-var liveShells shellAdmissions
-
-// Displaces the oldest rather than refusing: refusing locks the credential holder out when a
-// shell is left open on a machine they walked away from.
-type shellAdmissions struct {
-	mu   sync.Mutex
-	live []*shellAdmission
-}
-
-type shellAdmission struct {
-	// Assigned after the process spawns, so read under the list's lock.
-	evict func()
-
-	// Only the owner may displace an owner's shell: a handed-out link must not end the operator's session.
-	protected bool
-}
-
-// The caller evicts outside the lock: ending a shell waits on a process. The displaced shell
-// frees its slot now, not at exit, or a third arrival would evict the newcomer.
-func (a *shellAdmissions) admit(max int, protected bool) (adm *shellAdmission, displaced *shellAdmission) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if max > 0 && len(a.live) >= max {
-		i := a.oldestDisplaceable(protected)
-		if i < 0 {
-			return nil, nil
-		}
-		displaced = a.live[i]
-		a.live = append(a.live[:i], a.live[i+1:]...)
-	}
-	adm = &shellAdmission{protected: protected}
-	a.live = append(a.live, adm)
-	return adm, displaced
-}
-
-func (a *shellAdmissions) oldestDisplaceable(protected bool) int {
-	for i, live := range a.live {
-		if protected || !live.protected {
-			return i
-		}
-	}
-	return -1
-}
-
-// Safe to call for one already displaced.
-func (a *shellAdmissions) release(adm *shellAdmission) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	for i, live := range a.live {
-		if live == adm {
-			a.live = append(a.live[:i], a.live[i+1:]...)
-			return
-		}
-	}
-}
-
-func (a *shellAdmissions) count() int {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return len(a.live)
-}
-
-func (a *shellAdmissions) setEvict(adm *shellAdmission, evict func()) {
-	a.mu.Lock()
-	adm.evict = evict
-	a.mu.Unlock()
-}
-
-func (a *shellAdmissions) evictFunc(adm *shellAdmission) func() {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return adm.evict
-}
 
 const (
 	maxShellBuffered        uint64 = bytestream.MaxBufferedAmount
@@ -162,76 +79,6 @@ func finishOutput(output *shellOutput, timeout time.Duration) bool {
 	return false
 }
 
-var ansiEscape = regexp.MustCompile(
-	"\x1b\\[[0-?]*[ -/]*[@-~]" +
-		"|\x1b\\][^\x07\x1b]*(?:\x07|\x1b\\\\)" +
-		"|\x1b[@-Z\\\\-_]")
-
-var otherControl = regexp.MustCompile("[\x00-\x08\x0b-\x1f\x7f]")
-
-// A prompt without \n or \r waits for its line; the connector still sees everything live.
-type lineMirror struct {
-	w          io.Writer
-	mu         sync.Mutex
-	buf        bytes.Buffer
-	color      bool
-	lastRedraw string
-}
-
-func newLineMirror(w io.Writer) *lineMirror {
-	color := false
-	if f, ok := w.(*os.File); ok {
-		color = term.IsTerminal(int(f.Fd()))
-	}
-	return &lineMirror{w: w, color: color}
-}
-
-func (m *lineMirror) Write(p []byte) (int, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	for _, b := range p {
-		switch b {
-		case '\n':
-			m.flushLine(false)
-		case '\r':
-			m.flushLine(true)
-		default:
-			m.buf.WriteByte(b)
-		}
-	}
-	return len(p), nil
-}
-
-func (m *lineMirror) flushLine(isRedraw bool) {
-	if m.buf.Len() == 0 {
-		return
-	}
-	cleaned := ansiEscape.ReplaceAll(m.buf.Bytes(), nil)
-	cleaned = otherControl.ReplaceAll(cleaned, nil)
-	m.buf.Reset()
-	if len(cleaned) == 0 {
-		// Noise leaves the dedup state alone, so a real redraw afterwards still emits.
-		return
-	}
-	if isRedraw {
-		if string(cleaned) == m.lastRedraw {
-			return
-		}
-		m.lastRedraw = string(cleaned)
-	} else {
-		m.lastRedraw = ""
-	}
-	if m.color {
-		_, _ = io.WriteString(m.w, ansiDim+mirrorPrefix)
-		_, _ = m.w.Write(cleaned)
-		_, _ = io.WriteString(m.w, ansiReset+"\n")
-	} else {
-		_, _ = io.WriteString(m.w, mirrorPrefix)
-		_, _ = m.w.Write(cleaned)
-		_, _ = m.w.Write([]byte{'\n'})
-	}
-}
-
 const (
 	shellTagStdin  byte = 0x00
 	shellTagStdout byte = 0x01
@@ -241,13 +88,11 @@ const (
 )
 
 type ShellHandler struct {
-	// A connector that supplies a command is refused, and its env and cwd are ignored. Deliberately
-	// no default command: one the far end may replace is a shell with extra steps.
+	// Required. A connector that supplies a command is refused, and its env and cwd are ignored.
+	// No default command: one the far end may replace is a shell with extra steps.
 	ForcedArgv []string
 
 	ForcedEnv []string
-
-	OwnerCredential bool
 
 	// Resize stays enabled: it is per peer. Shared tmux viewers attach with -r, which since 3.2 implies
 	// ignore-size (share.CheckVersion enforces the floor).
@@ -258,11 +103,6 @@ type ShellHandler struct {
 	RawPTY bool
 
 	AcquireSlot func() (release func(), errMsg string)
-
-	MaxConcurrent int
-
-	StdoutMirror io.Writer
-	StderrMirror io.Writer
 
 	Verbose bool
 
@@ -415,13 +255,11 @@ func (h *ShellHandler) Close() {
 }
 
 type shellOpen struct {
-	Type string            `json:"type"`
-	Argv []string          `json:"argv,omitempty"`
-	PTY  bool              `json:"pty"`
-	Cols int               `json:"cols,omitempty"`
-	Rows int               `json:"rows,omitempty"`
-	Env  map[string]string `json:"env,omitempty"`
-	Cwd  string            `json:"cwd,omitempty"`
+	Type string   `json:"type"`
+	Argv []string `json:"argv,omitempty"`
+	PTY  bool     `json:"pty"`
+	Cols int      `json:"cols,omitempty"`
+	Rows int      `json:"rows,omitempty"`
 }
 
 func (h *ShellHandler) OnSYN(s Stream, payload []byte, final bool) error {
@@ -433,7 +271,6 @@ func (h *ShellHandler) OnSYN(s Stream, payload []byte, final bool) error {
 
 	// release owns the slot until waitAndFinish takes it over.
 	var release func()
-	var admission *shellAdmission
 	if h.AcquireSlot != nil {
 		rel, errMsg := h.AcquireSlot()
 		if rel == nil {
@@ -442,22 +279,6 @@ func (h *ShellHandler) OnSYN(s Stream, payload []byte, final bool) error {
 			return nil
 		}
 		release = rel
-	} else if h.MaxConcurrent > 0 {
-		adm, displaced := liveShells.admit(h.MaxConcurrent, h.OwnerCredential)
-		if adm == nil {
-			// Refusing is the point: a handed-out link must not end the operator's session.
-			log.Printf("Shell refused: max-sessions=%d, all held by the device owner", h.MaxConcurrent)
-			h.sendShellError(s, "the device owner is using the shell; try again later")
-			return nil
-		}
-		if displaced != nil {
-			log.Printf("Shell displaced an older session: at max-sessions=%d", h.MaxConcurrent)
-			if evict := liveShells.evictFunc(displaced); evict != nil {
-				go evict()
-			}
-		}
-		admission = adm
-		release = func() { liveShells.release(adm) }
 	}
 	deferredRelease := release
 	defer func() {
@@ -466,10 +287,13 @@ func (h *ShellHandler) OnSYN(s Stream, payload []byte, final bool) error {
 		}
 	}()
 
-	restricted := len(h.ForcedArgv) > 0
+	if len(h.ForcedArgv) == 0 {
+		h.sendShellError(s, "this listener has no command to run")
+		return nil
+	}
 
 	// Refused rather than warned: a script reading stdout would believe the wrong output.
-	if restricted && len(open.Argv) > 0 {
+	if len(open.Argv) > 0 {
 		log.Printf("Shell refused a command: this listener is pinned to %v", h.ForcedArgv)
 		h.sendShellError(s, fmt.Sprintf(
 			"this listener runs a fixed command and does not accept one (it runs: %s)",
@@ -478,29 +302,12 @@ func (h *ShellHandler) OnSYN(s Stream, payload []byte, final bool) error {
 	}
 
 	argv := h.ForcedArgv
-	if len(argv) == 0 {
-		argv = open.Argv
-	}
-	if len(argv) == 0 {
-		argv = defaultShellArgv()
-	}
-
 	cmd := exec.Command(argv[0], argv[1:]...)
-	if restricted {
-		// Or a connector could steer the pinned command via PATH, loader variables or its working directory.
-		if h.ForcedEnv != nil {
-			cmd.Env = h.ForcedEnv
-		} else {
-			cmd.Env = os.Environ()
-		}
+	// Or a connector could steer the pinned command via PATH, loader variables or its working directory.
+	if h.ForcedEnv != nil {
+		cmd.Env = h.ForcedEnv
 	} else {
 		cmd.Env = os.Environ()
-		for k, v := range open.Env {
-			cmd.Env = append(cmd.Env, k+"="+v)
-		}
-		if open.Cwd != "" {
-			cmd.Dir = open.Cwd
-		}
 	}
 
 	// A PTY only on explicit request: non-interactive is the safer default.
@@ -553,7 +360,6 @@ func (h *ShellHandler) OnSYN(s Stream, payload []byte, final bool) error {
 		}
 		ptyCmd := terminal.Command(argv[0], argv[1:]...)
 		ptyCmd.Env = cmd.Env
-		ptyCmd.Dir = cmd.Dir
 		if err := ptyCmd.Start(); err != nil {
 			_ = terminal.Close()
 			h.mu.Unlock()
@@ -616,16 +422,6 @@ func (h *ShellHandler) OnSYN(s Stream, payload []byte, final bool) error {
 	h.streams[s.ID()] = sess
 	h.mu.Unlock()
 
-	// Tell the connector before killing the process.
-	if admission != nil {
-		liveShells.setEvict(admission, func() {
-			h.sendShellError(s, "another connection took the shell")
-			if sess.process != nil {
-				_ = terminateShellProcess(sess.process)
-			}
-		})
-	}
-
 	log.Printf("Shell started: argv=%v pty=%v", argv, ptyMode)
 
 	deferredRelease = nil
@@ -654,23 +450,9 @@ func (h *ShellHandler) pumpReader(s Stream, r io.Reader, tag byte, cancelled <-c
 	buf := make([]byte, protocol.MaxChunkSize-1)
 	backpressureTick := time.NewTicker(time.Millisecond)
 	defer backpressureTick.Stop()
-	var mirror io.Writer
-	switch tag {
-	case shellTagStdout:
-		if h.StdoutMirror != nil {
-			mirror = newLineMirror(h.StdoutMirror)
-		}
-	case shellTagStderr:
-		if h.StderrMirror != nil {
-			mirror = newLineMirror(h.StderrMirror)
-		}
-	}
 	for {
 		n, err := r.Read(buf)
 		if n > 0 {
-			if mirror != nil {
-				_, _ = mirror.Write(buf[:n])
-			}
 			for s.BufferedAmount() > maxShellBuffered {
 				select {
 				case <-cancelled:

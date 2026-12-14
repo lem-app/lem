@@ -85,8 +85,6 @@ func open(cmd provider.AttachCommand, cols, rows uint16, acquire func() (release
 	h.ViewOnly = view
 	h.RawPTY = cmd.Raw
 	h.ForcedEnv = cmd.Env
-	h.StdoutMirror, h.StderrMirror = nil, nil
-	h.MaxConcurrent = 0
 	h.AcquireSlot = acquire
 
 	syn, _ := json.Marshal(struct {
