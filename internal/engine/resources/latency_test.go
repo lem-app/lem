@@ -38,18 +38,9 @@ import (
 	"github.com/lem-app/lem/internal/protocol"
 )
 
-// The latency harness: an attachment as the engine opens one, with the
-// program-copy watch on or off, a load in the terminal's panes, and probes
-// whose round trip is timed at the attachment's own reader (what the page
-// is sent). The load and the probes' far end are this test binary run as
-// a helper (TestMain, LEM_TEST_LOADGEN), so they need nothing but tmux.
-//
-// Markers in the output: 'x' and four letters a-p (a typed probe, echoed),
-// 'y' and four (a mouse report, answered by the TUI), 'z' and sixteen (the
-// load's wall clock in ns, at each frame). tmux's own sequences and the
-// load's text never hold x, y or z. tmux draws what changed, and drops
-// what a slow client has not been sent for one redraw: a marker can be
-// lost (counted), never invented.
+// Markers: 'x' and four letters a typed probe, 'y' and four a mouse report, 'z'
+// and sixteen the load's clock in ns. tmux drops what a slow client was not sent,
+// so a marker can be lost (counted), never invented.
 
 func TestMain(m *testing.M) {
 	if spec := os.Getenv("LEM_TEST_LOADGEN"); spec != "" {
@@ -81,10 +72,8 @@ func fromLetters(b []byte) (uint64, bool) {
 	return v, true
 }
 
-// loadgen is the helper: "redraw:<bytes/s>:<hz>" draws frames of coloured,
-// cursor-addressed text (bytes/s 0: back to back, flat out); "tui:..."
-// does the same in raw mode with SGR mouse tracking on, and answers each
-// mouse report and each typed probe at once, as a TUI under a drag does.
+// redraw:<bytes/s>:<hz> draws frames (0 bytes/s: flat out); tui:... also turns on
+// raw mode and SGR mouse tracking and answers each probe at once.
 func loadgen(spec string) int {
 	f := strings.Split(spec, ":")
 	if len(f) != 3 {
@@ -164,8 +153,6 @@ func loadgen(spec string) int {
 					}
 					x, _ := strconv.Atoi(p[1])
 					y, _ := strconv.Atoi(p[2])
-					// A selection's highlight, as a TUI draws one, and the
-					// marker.
 					resp := []byte("\x1b[2;1H\x1b[K\x1b[7m")
 					for k := 0; k < 3; k++ {
 						resp = append(resp, fmt.Sprintf("\x1b[%d;1H\x1b[7m%s\x1b[0m", 3+(y+k)%(rows-2), strings.Repeat("#", cols/2))...)
@@ -205,7 +192,6 @@ func loadgen(spec string) int {
 	}
 }
 
-// cpuTicks is a process's user+system time in clock ticks, from /proc.
 func cpuTicks(pid int) (int64, string, bool) {
 	b, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
 	if err != nil {
@@ -226,7 +212,6 @@ func cpuTicks(pid int) (int64, string, bool) {
 	return u + st, comm, true
 }
 
-// cpuSnap is CPU ticks by pid for tmux's processes and the helpers.
 func cpuSnap() map[int][2]any {
 	out := map[int][2]any{}
 	ents, _ := os.ReadDir("/proc")
@@ -257,8 +242,8 @@ type latResult struct {
 	bytes     int64
 	window    time.Duration
 	engine    time.Duration // this process: the engine (and the harness's reader)
-	server    time.Duration // the tmux server
-	clients   time.Duration // tmux clients: the attach client
+	server    time.Duration
+	clients   time.Duration
 	loadCPU   time.Duration
 	floodTime time.Duration
 }
@@ -289,8 +274,6 @@ type scenario struct {
 	watch bool   // no input at all: a viewer watching (measured from 5 s on)
 }
 
-// runScenario opens an attachment of a new terminal (copies on or off),
-// starts the load, probes for d, and measures.
 func runScenario(t *testing.T, e *env, sc scenario, mode string, d time.Duration) latResult {
 	t.Helper()
 	exe, err := os.Executable()
@@ -486,10 +469,8 @@ func (r latResult) row() string {
 		share(r.engine), share(r.server), share(r.clients), share(r.loadCPU), float64(r.bytes)/r.window.Seconds()/1e6)
 }
 
-// TestTerminalLatencyReport measures an attachment's input-to-output
-// latency and the processes' CPU with the program-copy watch on and off
-// (LEM_LATENCY=1; LEM_LATENCY_ROUNDS, default 2; LEM_LATENCY_ONLY, a
-// scenario name's substring).
+// LEM_LATENCY=1 runs it; LEM_LATENCY_ROUNDS (default 2); LEM_LATENCY_ONLY, a
+// scenario name's substring.
 func TestTerminalLatencyReport(t *testing.T) {
 	// Serial: it measures latency and CPU, which other tests would skew.
 	if os.Getenv("LEM_LATENCY") == "" {

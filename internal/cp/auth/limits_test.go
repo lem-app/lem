@@ -26,8 +26,6 @@ import (
 	"github.com/lem-app/lem/internal/cp/store"
 )
 
-// At most 20 live sign-in attempts per IPv4 address or IPv6 /64, each
-// live for 10 minutes.
 func TestSignInAttemptsCappedAtTwentyPerNetwork(t *testing.T) {
 	h := cptest.New(t)
 	start := func(ip string) int {
@@ -49,7 +47,6 @@ func TestSignInAttemptsCappedAtTwentyPerNetwork(t *testing.T) {
 	if st := start("192.0.2.78"); st != http.StatusFound {
 		t.Fatalf("another IPv4 address: %d, want %d", st, http.StatusFound)
 	}
-	// Every address of an IPv6 /64 counts as one network.
 	fill("2001:db8:1:2::1", "2001:db8:1:2:ffff::9")
 	if st := start("2001:db8:1:2::77"); st != http.StatusTooManyRequests {
 		t.Fatalf("attempt 21 from one /64: %d, want %d", st, http.StatusTooManyRequests)
@@ -67,8 +64,6 @@ func TestSignInAttemptsCappedAtTwentyPerNetwork(t *testing.T) {
 	}
 }
 
-// Names and emails from the provider are sanitised, not refused: C0, C1
-// and bidi controls are stripped before storage.
 func TestProviderDisplayTextSanitised(t *testing.T) {
 	h := cptest.New(t)
 	h.IdP.Set(func(s *oidctest.Settings) {
@@ -89,9 +84,7 @@ func TestProviderDisplayTextSanitised(t *testing.T) {
 	}
 }
 
-// An email that sanitising changes is not the
-// address the provider verified, so it is stored unverified, for an OIDC
-// issuer and for GitHub; an untouched one stays verified.
+// An email that sanitising changes is not the address the provider verified.
 func TestSanitisedEmailIsUnverified(t *testing.T) {
 	h := cptest.New(t)
 	h.IdP.Set(func(s *oidctest.Settings) {
@@ -117,7 +110,6 @@ func TestSanitisedEmailIsUnverified(t *testing.T) {
 	if gu.Email != "zed@example.test" || gu.EmailVerified {
 		t.Fatalf("GitHub: a sanitised email stayed verified: %q %v", gu.Email, gu.EmailVerified)
 	}
-	// Control: Bob's plain address stays verified.
 	bob := h.NewBrowser()
 	bob.Login("idp", cptest.Bob.Subject)
 	_, _, bid := bob.Me()
@@ -126,7 +118,6 @@ func TestSanitisedEmailIsUnverified(t *testing.T) {
 	}
 }
 
-// email_verified must be the JSON boolean true; the string "true" is false.
 func TestEmailVerifiedMustBeBoolean(t *testing.T) {
 	h := cptest.New(t)
 	h.IdP.Set(func(s *oidctest.Settings) {
@@ -141,8 +132,6 @@ func TestEmailVerifiedMustBeBoolean(t *testing.T) {
 	}
 }
 
-// Expiry and disablement end sessions through the sweep, which tells the
-// revocation listener.
 func TestSweepEndsStaleSessions(t *testing.T) {
 	var heard []string
 	h := cptest.New(t, func(su *cptest.Setup) {

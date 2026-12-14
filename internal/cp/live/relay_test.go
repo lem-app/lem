@@ -15,9 +15,7 @@
 
 package live_test
 
-// The relay allowance's control-plane side:
-// minting under the allowance and fail-closed, and the meter's report
-// endpoint. Each security test fails without its control.
+// Each security test here fails without its control.
 
 import (
 	"context"
@@ -49,7 +47,6 @@ func withAllowance(s *cptest.Setup) {
 		Secret: turnSecret, TTL: time.Minute, Allowance: allowance}
 }
 
-// meterReport is one report as the meter sends it, signed with key.
 type meterReport struct {
 	rep    relay.Report
 	key    []byte
@@ -92,16 +89,13 @@ func answer(t *testing.T, r *cptest.Response) relay.Answer {
 	return a
 }
 
-// relayUse is a relay.usage.response read for these tests: the own pool's
-// line flat (Own false when it is absent, the pool unlimited), the shared
-// pool's as sent.
+// Own is false when the own pool's line is absent (the pool unlimited).
 type relayUse struct {
 	Own                       bool
 	Used, Allowance, ResetsAt int64
 	Shared                    *wire.RelayPoolUsage
 }
 
-// usage is the user's relay.usage.response.
 func usage(t *testing.T, b *cptest.Browser) relayUse {
 	t.Helper()
 	r := cptest.Body[wire.RelayUsageResponse](t, b.Do(http.MethodGet, "/v1/relay/usage", nil), "relay.usage.response")
@@ -112,7 +106,6 @@ func usage(t *testing.T, b *cptest.Browser) relayUse {
 	return u
 }
 
-// relayOf is a connection's TURN entries and its relay note.
 func relayOf(t *testing.T, w *world, transport string) (turnURLs int, note string, problem string) {
 	t.Helper()
 	r := w.b.Connections(w.m.ID, trm, transport)
@@ -135,9 +128,8 @@ func handleFor(w *world) string {
 	return turn.Handle(turnSecret, id)
 }
 
-// alive keeps the meter reporting (empty reports), as the real one does
-// every interval, so that fail-closed stays off while a test advances
-// the clock.
+// Empty reports every interval, as the real meter sends, keep fail-closed off
+// while a test advances the clock.
 type alive struct {
 	t   *testing.T
 	h   *cptest.Harness
@@ -151,11 +143,6 @@ func (a *alive) tick(d time.Duration, usage ...relay.Use) relay.Answer {
 	return answer(a.t, send(a.t, a.h, meterReport{rep: relay.Report{CoturnBoot: bootA, Seq: a.seq, Usage: usage}}))
 }
 
-// over the allowance a user gets no TURN entry; an
-// auto connection is still created, STUN only, saying "exhausted"; a
-// relay-only one is refused with relay_exhausted. The answer to the meter
-// names the user's handle; another user is unaffected; the usage endpoint
-// says so, with the next month's start. A new month starts again.
 func TestRelayAllowanceExhausted(t *testing.T) {
 	parallel(t)
 	w := setup(t, withAllowance)
@@ -191,7 +178,6 @@ func TestRelayAllowanceExhausted(t *testing.T) {
 	if u.Used != allowance || u.ResetsAt != next.UnixMilli() {
 		t.Fatalf("usage %+v, want used %d resets %d", u, allowance, next.UnixMilli())
 	}
-	// Another user relays.
 	bob := w.h.NewBrowser()
 	bob.Login("idp", cptest.Bob.Subject)
 	bm := cptest.EnrollMachine(t, bob, w.h.NewEngine("192.0.2.11"))
@@ -200,8 +186,7 @@ func TestRelayAllowanceExhausted(t *testing.T) {
 	if r.Status != http.StatusCreated {
 		t.Fatalf("with alice over, bob's relay-only connection: %d %s", r.Status, r.Body)
 	}
-	// The next UTC month starts at zero (read from the store: a session
-	// would not outlive the clock moved that far).
+	// Read from the store: a session would not outlive the clock moved that far.
 	_, _, aliceID := w.b.Me()
 	if n, err := w.h.Core.DB.RelayUsage(context.Background(), aliceID, "own", store.Month(next)); err != nil || n != 0 {
 		t.Fatalf("the next month: used %d %v", n, err)
@@ -211,9 +196,8 @@ func TestRelayAllowanceExhausted(t *testing.T) {
 	}
 }
 
-// a report counts only with the right signature
-// over its exact bytes, and never with an Origin, Fetch Metadata or a
-// cookie (a browser's request); a refused report is no sign of life.
+// Never counted with an Origin, Fetch Metadata or a cookie (a browser's request);
+// a refused report is no sign of life.
 func TestRelayReportRefused(t *testing.T) {
 	parallel(t)
 	w := setup(t, withAllowance)
@@ -247,16 +231,13 @@ func TestRelayReportRefused(t *testing.T) {
 	if u := usage(t, w.b); u.Used != 0 {
 		t.Fatalf("refused reports charged alice %d bytes", u.Used)
 	}
-	// None was a sign of life: with no report counted the meter is stale.
 	w.h.Clock.Advance(relay.StaleAfter)
 	if _, note, _ := relayOf(t, w, "auto"); note != "unavailable" {
 		t.Fatalf("refused reports kept the meter alive: relay %q", note)
 	}
 }
 
-// each (coturn_boot, seq) counts once: a replay, or
-// a report behind its stream, counts nothing and keeps nothing alive;
-// another boot's seq 1 counts.
+// A replay or a report behind its stream counts nothing and keeps nothing alive.
 func TestRelayReportReplay(t *testing.T) {
 	parallel(t)
 	w := setup(t, withAllowance)
@@ -279,7 +260,6 @@ func TestRelayReportReplay(t *testing.T) {
 	if u := usage(t, w.b); u.Used != 2000 {
 		t.Fatalf("another boot's report: used %d, want 2000", u.Used)
 	}
-	// Replays are no sign of life.
 	w.h.Clock.Advance(relay.StaleAfter - relay.Interval)
 	for i := 0; i < 5; i++ {
 		w.h.Clock.Advance(relay.Interval)
@@ -290,9 +270,7 @@ func TestRelayReportReplay(t *testing.T) {
 	}
 }
 
-// a user is charged at most R × the time since the
-// previous report; and usage of a handle no mint recorded is charged to no
-// one.
+// Usage of a handle no mint recorded is charged to no one.
 func TestRelayReportClamp(t *testing.T) {
 	parallel(t)
 	w := setup(t, withAllowance)
@@ -312,9 +290,7 @@ func TestRelayReportClamp(t *testing.T) {
 			t.Fatalf("usage of %s: %d %v", uid, n, err)
 		}
 	}
-	// A report covering 60 s (the catch-up after a CP outage), arriving
-	// 10 s after the previous one, is clamped at R x 60 s; a span past
-	// MaxSpan is refused.
+	// A 60 s catch-up arriving 10 s after the previous report is clamped at R x 60 s.
 	before := usage(t, w.b).Used
 	w.h.Clock.Advance(relay.Interval)
 	m.seq++
@@ -329,16 +305,12 @@ func TestRelayReportClamp(t *testing.T) {
 	}
 }
 
-// fail closed, for everyone, on each trigger: no
-// counted report for 60 s (with two intervals of grace after a start);
-// over 50 MB
-// unmapped in 5 minutes. A relay-only connection is refused unavailable;
-// an auto one goes STUN only, saying "unavailable". Each clears.
+// Triggers: no counted report for 60 s (two intervals of grace after a start), or
+// over 50 MB unmapped in 5 minutes.
 func TestRelayFailClosed(t *testing.T) {
 	parallel(t)
 	t.Run("stale", func(t *testing.T) {
 		w := setup(t, withAllowance)
-		// Grace: no report yet, within StartGrace of the start.
 		if n, note, _ := relayOf(t, w, "auto"); n != 1 || note != "" {
 			t.Fatalf("within the grace: %d TURN urls, relay %q", n, note)
 		}
@@ -363,8 +335,7 @@ func TestRelayFailClosed(t *testing.T) {
 		w := setup(t, withAllowance)
 		m := &alive{t: t, h: w.h}
 		m.tick(0)
-		// Auto mints do not count: a browser whose connection goes direct
-		// may never allocate.
+		// Auto mints do not count: a connection that goes direct may never allocate.
 		for i := 0; i < relay.MinMints; i++ {
 			if n, _, _ := relayOf(t, w, "auto"); n != 1 {
 				t.Fatalf("auto mint %d: no relay", i+1)
@@ -376,8 +347,7 @@ func TestRelayFailClosed(t *testing.T) {
 		if n, note, _ := relayOf(t, w, "auto"); n != 1 || note != "" {
 			t.Fatalf("%d auto mints, no allocation: relay %q, want open", relay.MinMints, note)
 		}
-		// Relay-only mints, on a second terminal (the CP caps connections
-		// per resource).
+		// A second terminal, since the CP caps connections per resource.
 		w.m.Snapshot(t, w.ctl, 2, cptest.Terminal(trm), cptest.Terminal(trm2))
 		for i := 0; i < relay.MinMints; i++ {
 			if r := w.b.Connections(w.m.ID, trm2, "relay"); r.Status != http.StatusCreated {
@@ -388,10 +358,8 @@ func TestRelayFailClosed(t *testing.T) {
 		for i := 0; i < 4; i++ {
 			a = m.tick(relay.Interval) // allocs 0
 		}
-		// one user's own relay-only
-		// connections that never allocate raise the alert, for the
-		// operator, and close relay for no one: not for her, not for
-		// another user.
+		// One user's never-allocating relay-only connections alert the operator but close
+		// relay for no one.
 		if a.Alert == "" || a.FailClosed != "" {
 			t.Fatalf("%d relay-only mints, no allocation: the meter was told alert %q, fail_closed %q", relay.MinMints, a.Alert, a.FailClosed)
 		}
@@ -405,7 +373,6 @@ func TestRelayFailClosed(t *testing.T) {
 		if r := bob.Connections(bm.ID, trm, "relay"); r.Status != http.StatusCreated {
 			t.Fatalf("alice's relay-only mints closed relay for bob: %d %s", r.Status, r.Body)
 		}
-		// An allocation reported clears the alert.
 		m.h.Clock.Advance(relay.Interval)
 		m.seq++
 		a = answer(t, send(t, w.h, meterReport{rep: relay.Report{CoturnBoot: bootA, Seq: m.seq, Allocs: 1, Usage: []relay.Use{}}}))
@@ -435,9 +402,7 @@ func TestRelayFailClosed(t *testing.T) {
 	})
 }
 
-// a credential is minted only once its handle
-// is recorded, so its usage reaches its user; the TTL is capped under an
-// allowance.
+// Minted only once its handle is recorded, so its usage reaches its user.
 func TestRelayMintRecordsHandle(t *testing.T) {
 	parallel(t)
 	w := setup(t, withAllowance)
@@ -457,7 +422,6 @@ func TestRelayMintRecordsHandle(t *testing.T) {
 	}
 }
 
-// Without an allowance there is no meter: no route, and relay as before.
 func TestRelayNoAllowance(t *testing.T) {
 	parallel(t)
 	w := setup(t, withTURN)
@@ -471,7 +435,7 @@ func TestRelayNoAllowance(t *testing.T) {
 	if n, note, _ := relayOf(t, w, "auto"); n != 1 || note != "" {
 		t.Fatalf("no allowance: %d TURN urls, relay %q", n, note)
 	}
-	// An override does not turn a meter on: without one, nothing counts.
+	// An override does not turn a meter on.
 	_, _, alice := w.b.Me()
 	w.h.MustAdmin("entitle", alice, "relay=0", "--note", "test: no meter")
 	if n, note, _ := relayOf(t, w, "auto"); n != 1 || note != "" {
@@ -479,14 +443,8 @@ func TestRelayNoAllowance(t *testing.T) {
 	}
 }
 
-// the relay allowance is the user's entitlement,
-// on both paths that enforce it, the mint (Decide) and the meter's answer
-// (Over), and on the usage line. An override below the deployment's
-// allowance stops the user at it; one above lets them past it; unlimited is
-// never over and has no usage line; 0 stops them before another byte, and
-// the meter is told to end what is open; removing the override restores
-// the plan's, the deployment's. Another user keeps the deployment's
-// allowance throughout. Overrides are set with the real admin command.
+// Enforced on both paths, the mint (Decide) and the meter's answer (Over), with
+// the real admin command. 0 also tells the meter to end what is open.
 func TestRelayAllowanceFollowsEntitlement(t *testing.T) {
 	parallel(t)
 	w := setup(t, withAllowance)
@@ -517,7 +475,6 @@ func TestRelayAllowanceFollowsEntitlement(t *testing.T) {
 		}
 	}
 
-	// Below the deployment's 50 MB.
 	const low = 10_000_000
 	w.h.MustAdmin("entitle", alice, "relay=10MB", "--note", "test: below the plan")
 	if u := usage(t, w.b); u.Allowance != low {
@@ -538,7 +495,6 @@ func TestRelayAllowanceFollowsEntitlement(t *testing.T) {
 		t.Fatal("bob, at 10 MB of the deployment's 50, was refused")
 	}
 
-	// Above it: past the deployment's allowance, still under hers.
 	w.h.MustAdmin("entitle", alice, "relay=100MB", "--note", "test: above the plan")
 	over(m.tick(relay.Interval, relay.Use{Handle: h, Bytes: allowance - low}))
 	if n, note, _ := relayOf(t, w, "auto"); n != 1 || note != "" {
@@ -548,8 +504,6 @@ func TestRelayAllowanceFollowsEntitlement(t *testing.T) {
 		t.Fatalf("usage %+v", u)
 	}
 
-	// Unlimited: never over, and no usage line for the pool, as without an
-	// allowance; with both pools unlimited, no usage at all.
 	w.h.MustAdmin("entitle", alice, "relay=unlimited", "--note", "test: unlimited")
 	over(m.tick(relay.Interval, relay.Use{Handle: h, Bytes: 100_000_000}))
 	if n, note, _ := relayOf(t, w, "auto"); n != 1 || note != "" {
@@ -564,15 +518,12 @@ func TestRelayAllowanceFollowsEntitlement(t *testing.T) {
 	}
 	w.h.MustAdmin("entitle", alice, "relay_shared=default")
 
-	// 0: no relay, whatever was used, and the meter ends what is open.
 	w.h.MustAdmin("entitle", alice, "relay=0", "--note", "test: relay off")
 	over(m.tick(relay.Interval), h)
 	if _, _, p := relayOf(t, w, "relay"); p != "relay_exhausted" {
 		t.Fatalf("with relay 0 a relay-only connection got %q", p)
 	}
 
-	// Removed: the plan's, the deployment's 50 MB, which she is over; bob
-	// reaches it too.
 	w.h.MustAdmin("entitle", alice, "relay=default")
 	if u := usage(t, w.b); u.Allowance != allowance {
 		t.Fatalf("usage after the override went: %+v", u)
@@ -583,8 +534,6 @@ func TestRelayAllowanceFollowsEntitlement(t *testing.T) {
 	}
 }
 
-// breakEntitlements makes every entitlements lookup fail until the
-// returned function restores the table.
 func breakEntitlements(t *testing.T, w *world) (restore func()) {
 	t.Helper()
 	db := w.h.Core.DB.SQL()
@@ -599,9 +548,8 @@ func breakEntitlements(t *testing.T, w *world) (restore func()) {
 	}
 }
 
-// the meter is told to end a handle whose user the entitlements
-// lookup does not return (a row the foreign key should have prevented):
-// with no allowance to read, nothing of that handle may relay.
+// A row the foreign key should have prevented: with no allowance to read, nothing
+// of that handle may relay.
 func TestRelayOverEndsAHandleWithoutAUser(t *testing.T) {
 	parallel(t)
 	w := setup(t, withAllowance)
@@ -625,10 +573,7 @@ func TestRelayOverEndsAHandleWithoutAUser(t *testing.T) {
 	}
 }
 
-// when the user's entitlements cannot be read, no relay
-// credential is minted: the connection is refused (internal) before any
-// permit or handle, auto and relay-only alike; the usage line fails too.
-// Once the lookup works again, relay is minted as before.
+// Refused (internal) before any permit or handle is made.
 func TestRelayRefusedWhenTheLookupFails(t *testing.T) {
 	parallel(t)
 	w := setup(t, withAllowance)
@@ -651,14 +596,12 @@ func TestRelayRefusedWhenTheLookupFails(t *testing.T) {
 	}
 }
 
-// a report counted while the over-list cannot be
-// computed still counts toward fail-closed. The meter sends it again (a
-// duplicate, which carries nothing); were its unmapped bytes dropped with
-// the failed answer, an unmapped flood would never close relay.
+// The meter resends it as a duplicate carrying nothing; were its unmapped bytes
+// dropped with the failed answer, an unmapped flood would never close relay.
 func TestRelayReportCountedWhenTheOverListFails(t *testing.T) {
 	parallel(t)
 	w := setup(t, withAllowance)
-	// A minted handle: the over-list reads its user's entitlements.
+	// A minted handle, so the over-list reads its user's entitlements.
 	if n, _, _ := relayOf(t, w, "auto"); n != 1 {
 		t.Fatal("no relay to start with")
 	}

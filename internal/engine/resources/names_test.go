@@ -30,7 +30,6 @@ func appArgs(label string, port int) string {
 	return fmt.Sprintf(`{"label":%q,"port":%d}`, label, port)
 }
 
-// wantTaken fails unless o is a final name_taken with message msg.
 func wantTaken(t *testing.T, o Outcome, msg string) {
 	t.Helper()
 	if o.State != resource.OpFailed || o.Error == nil || o.Error.Code != resource.ErrNameTaken || o.Error.Retryable || o.Error.Message != msg {
@@ -51,8 +50,6 @@ func countKind(e *env, kind resource.Kind) int {
 	return n
 }
 
-// A second terminal of the same name is refused, in any case and with any
-// surrounding white space, and makes no row and no tmux session.
 func TestNameTakenTerminal(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
@@ -70,14 +67,12 @@ func TestNameTakenTerminal(t *testing.T) {
 	if n := len(sessions(t, e)); n != 1 {
 		t.Fatalf("%d sessions", n)
 	}
-	// Names that only look alike are other names.
 	for _, label := range []string{"shell 2", "shel", "shell-"} {
 		e.createTerminal(label)
 	}
 }
 
-// A blank label is no name: both creates refuse it as invalid_argument,
-// before anything runs. A blank row stored before the rule still loads.
+// A blank row stored before the rule still loads.
 func TestBlankLabelRefused(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
@@ -106,8 +101,6 @@ func TestBlankLabelRefused(t *testing.T) {
 	}
 }
 
-// A second app of the same name is refused; an app and a terminal may
-// share one.
 func TestNameTakenApp(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
@@ -126,9 +119,6 @@ func TestNameTakenApp(t *testing.T) {
 	e.createTerminal("Shell")
 }
 
-// A resend of a create (same key, same bytes) gets the answer it got the
-// first time: the success, never name_taken against itself; and a refused
-// create's resend is the same refusal.
 func TestNameTakenIdempotency(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
@@ -155,8 +145,6 @@ func TestNameTakenIdempotency(t *testing.T) {
 	}
 }
 
-// A stopped terminal holds its name until its row is pruned; a deleted
-// app frees its name at once.
 func TestNameHeldUntilGone(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
@@ -186,8 +174,7 @@ func TestNameHeldUntilGone(t *testing.T) {
 	}
 }
 
-// An app.create that is still running holds its name, although its row
-// is only added when it finishes; if it fails, the name is free again.
+// Its row is added only when it finishes.
 func TestRunningAppCreateHoldsName(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
@@ -213,8 +200,7 @@ func TestRunningAppCreateHoldsName(t *testing.T) {
 		t.Fatalf("first: %+v", first)
 	}
 
-	// A create that fails while it runs (here the listener check, with no
-	// tcp tables to read) frees its name.
+	// No tcp tables to read, so the listener check fails.
 	procRoot := e.m.cfg.ProcRoot
 	e.m.cfg.ProcRoot = t.TempDir()
 	o := e.op(randomID(), resource.OpAppCreate, machine, appArgs("api", web.port))
@@ -230,8 +216,6 @@ func TestRunningAppCreateHoldsName(t *testing.T) {
 	}
 }
 
-// Simultaneous creates of one name: exactly one succeeds, for terminals
-// and for apps (whose row is written only when the create finishes).
 func TestConcurrentCreatesOneWins(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
@@ -276,7 +260,6 @@ func TestConcurrentCreatesOneWins(t *testing.T) {
 	}
 }
 
-// freeName takes the lowest free number against the names of the kind.
 func TestFreeName(t *testing.T) {
 	parallel(t)
 	st := state.Fresh()
@@ -298,8 +281,6 @@ func TestFreeName(t *testing.T) {
 	}
 }
 
-// Rows that shared a name before the rule load, are served and operate as
-// before; their name stays held.
 func TestExistingDuplicatesKeepWorking(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)

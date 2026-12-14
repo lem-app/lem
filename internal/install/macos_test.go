@@ -29,22 +29,17 @@ import (
 	"github.com/lem-app/lem/internal/release/releasetest"
 )
 
-// The macOS flows, over the fakes, in the Linux lane: the
-// darwin layout and names, the plists rendered with V/lem, run/, the delete
-// set, linger's refusals; update's flows are in macos_update_test.go. The
-// fake user manager has launchd's semantics (installtest Launchd);
-// launchd's own command mapping is TestLaunchd* (canned launchctl output);
+// These run on Linux over a fake user manager with launchd's semantics;
 // launchd itself runs only on the macOS job.
 
 func macMachine(t *testing.T) (*installtest.Machine, *install.Installer) {
 	t.Helper()
-	// The socket path must fit sun_path (100 bytes, checked by preflight),
-	// and macOS's $TMPDIR (/var/folders/xx/.../T/) alone is about 50.
+	// The socket path must fit sun_path (100 bytes), and macOS's $TMPDIR alone is about 50.
 	t.Setenv("TMPDIR", "/tmp")
 	m := installtest.NewMachine(t)
 	m.L.OS = "darwin"
 	m.Sys.Launchd = true
-	// launchd's view: HOME and PATH, no XDG (the shell has none either).
+	// launchd's view: no XDG.
 	delete(m.Env, "XDG_RUNTIME_DIR")
 	m.Sys.Env = map[string]string{"HOME": m.Home, "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"}
 	m.Host.Mounts = "1 0 0:0 / / rw - apfs none rw\n"
@@ -65,9 +60,8 @@ func TestMacInstallNoEnroll(t *testing.T) {
 		t.Fatalf("%v\n%s", err, m.Lines())
 	}
 	la := filepath.Join(m.Home, "Library", "LaunchAgents")
-	// No engine plist before enrollment. On macOS a placed plist is an
-	// enabled one: launchd would start (and respawn) the engine at the next
-	// login. Linux places the unit but enables it only once enrolled.
+	// On macOS a placed plist is an enabled one: launchd would start the engine at
+	// the next login.
 	if _, err := os.Lstat(filepath.Join(la, "gg.lem.engine.plist")); err == nil {
 		t.Fatal("--no-enroll placed gg.lem.engine.plist")
 	}
@@ -91,22 +85,20 @@ func TestMacInstallNoEnroll(t *testing.T) {
 	if !contains(r.Dirs, filepath.Join(m.L.Lib(), "run")) || !contains(r.Dirs, la) || !r.has(filepath.Join(la, "gg.lem.tmux.plist")) {
 		t.Fatalf("record: %+v", r)
 	}
-	// tmux is started, the engine not (no enrollment), nothing about linger.
 	if !m.Sys.Contains("enable --now gg.lem.tmux.plist") || m.Sys.Contains("enable --now gg.lem.engine.plist") || m.Sys.Contains("linger") {
 		t.Fatalf("calls %v", m.Sys.Calls)
 	}
 	if !m.Sys.Contains("verify") || len(m.Sys.VerifyRuntimeDirs) != 1 || m.Sys.VerifyRuntimeDirs[0] != "" {
 		t.Fatalf("verify: %v %v", m.Sys.Calls, m.Sys.VerifyRuntimeDirs)
 	}
-	// macOS 26's wording and macOS 15's, and the pane's name.
+	// macOS 26's wording and macOS 15's.
 	for _, want := range []string{"App Background Activity", "Background Items Added", "Login Items & Extensions"} {
 		if !strings.Contains(m.Lines(), want) {
 			t.Errorf("the background-activity note does not say %q:\n%s", want, m.Lines())
 		}
 	}
 
-	// A repair run: the loaded tmux job is left alone (EnableNow, which on
-	// launchd does nothing for a loaded job), nothing rewritten.
+	// EnableNow does nothing on launchd for a loaded job.
 	before := m.Snapshot()
 	m.Out.Reset()
 	if err := in.Install(ctx, install.InstallOptions{From: macRelease(m, "0.2.0"), NoEnroll: true}); !errors.Is(err, install.ErrEnrollPending) {
@@ -122,10 +114,8 @@ func TestMacInstallNoEnroll(t *testing.T) {
 		}
 	}
 
-	// Uninstall: both jobs booted out, the delete set with the plists and the
-	// socket (only as a socket), run/ and the library gone.
-	// A socket left behind, as a graceful stop of tmux leaves it (a real
-	// one: macOS refuses mknod of a socket to a non-root user).
+	// A real socket, as a graceful stop of tmux leaves it: macOS refuses mknod of
+	// a socket to a non-root user.
 	ln, err := net.Listen("unix", sock)
 	if err != nil {
 		t.Fatal(err)
@@ -158,8 +148,6 @@ func TestMacInstallNoEnroll(t *testing.T) {
 	}
 }
 
-// The socket path goes only as a socket: a file planted there is kept,
-// and so is run/ holding it.
 func TestMacUninstallKeepsANonSocket(t *testing.T) {
 	m, in := macMachine(t)
 	if err := in.Install(ctx, install.InstallOptions{From: macRelease(m, "0.2.0"), NoEnroll: true}); !errors.Is(err, install.ErrEnrollPending) {
@@ -177,20 +165,15 @@ func TestMacUninstallKeepsANonSocket(t *testing.T) {
 	}
 }
 
-// An engine that ran made run/copy, its program-copy FIFO directory, at
-// its start (tmux.DefaultCopyDir), with no record of it: uninstall removes
-// the engine's FIFOs and the directory, so that run/ and the library go
-// too. What the engine does not make there is kept: a regular file, a
-// FIFO of another name, a symlink in copy/'s place (its target is not
-// touched), a copy/ with group bits (the engine refuses it too), and a
-// copy/ whose flock an engine process still holds.
+// The engine makes run/copy at its start with no record of it; what it does
+// not make there must survive uninstall.
 func TestMacUninstallRemovesTheCopyDir(t *testing.T) {
 	const token = "0123456789abcdef"
 	for name, tc := range map[string]struct {
 		plant func(t *testing.T, copyDir string)
-		gone  bool   // the library is gone
-		kept  string // a path that must still exist, relative to the library
-		say   string // what uninstall says of run/copy, if anything
+		gone  bool
+		kept  string
+		say   string
 	}{
 		"empty": {plant: func(t *testing.T, d string) { mkdirAll(t, d) }, gone: true},
 		"fifos": {plant: func(t *testing.T, d string) {
@@ -216,7 +199,7 @@ func TestMacUninstallRemovesTheCopyDir(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, kept: "run/copy"},
-		// Not what the engine accepts (copyLockDir): group bits.
+		// Group bits: not what the engine accepts (copyLockDir).
 		"mode": {plant: func(t *testing.T, d string) {
 			mkdirAll(t, d)
 			mkfifo(t, filepath.Join(d, token))
@@ -224,7 +207,6 @@ func TestMacUninstallRemovesTheCopyDir(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, kept: "run/copy/" + token, say: "it is not the engine's"},
-		// An engine process still runs and holds the directory's flock.
 		"held": {plant: func(t *testing.T, d string) {
 			mkdirAll(t, d)
 			mkfifo(t, filepath.Join(d, token))
@@ -289,10 +271,7 @@ func mkfifo(t *testing.T, p string) {
 	}
 }
 
-// run/ holds the tmux socket, which the engine trusts only in a
-// directory of the user's with mode 0700: a run/ that is group-
-// or other-writable, or a symlink, made by someone else beforehand, is
-// refused, not adopted, and nothing is bootstrapped.
+// The engine trusts the tmux socket only in a 0700 directory of the user's.
 func TestMacRun(t *testing.T) {
 	for name, plant := range map[string]func(run string) error{
 		"0777": func(run string) error {
@@ -331,8 +310,7 @@ func TestMacRun(t *testing.T) {
 			if m.Sys.Contains("enable --now") {
 				t.Fatalf("bootstrapped over a planted run/: %v", m.Sys.Calls)
 			}
-			// Nothing placed either. A plist in ~/Library/LaunchAgents is
-			// loaded at the next login, bootstrapped now or not.
+			// A plist in ~/Library/LaunchAgents is loaded at the next login, bootstrapped now or not.
 			for _, p := range []string{"Library/LaunchAgents/gg.lem.tmux.plist", "Library/LaunchAgents/gg.lem.engine.plist", ".local/lib/lem/current", ".local/bin/lem"} {
 				if _, err := os.Lstat(filepath.Join(m.Home, p)); err == nil {
 					t.Fatalf("a refused run/ (%s) left %s", name, p)
@@ -343,21 +321,18 @@ func TestMacRun(t *testing.T) {
 	}
 }
 
-// With enrollment the engine job is started and health-checked: the fake
-// runs V/lem, which is what the plist names.
+// The fake runs V/lem, which is what the plist names.
 func TestMacInstallEnrolled(t *testing.T) {
 	m, in := macMachine(t)
 	if err := in.Install(ctx, install.InstallOptions{From: macRelease(m, "0.2.0"), CP: cp}); err != nil {
 		t.Fatalf("%v\n%s", err, m.Lines())
 	}
-	// On a fresh Mac the job is not loaded, and is bootstrapped.
 	if !m.Sys.Contains("enable --now gg.lem.engine.plist") || m.Sys.PID("gg.lem.engine.plist") == 0 {
 		t.Fatalf("calls %v", m.Sys.Calls)
 	}
 	if !strings.Contains(m.Lines(), "macOS has no linger") || m.Sys.Contains("linger") {
 		t.Errorf("lifetime text, or a linger call:\n%s\n%v", m.Lines(), m.Sys.Calls)
 	}
-	// The engine's plist, placed now: V/lem and the three variables.
 	engine := m.Read("Library/LaunchAgents/gg.lem.engine.plist")
 	vlem := filepath.Join(m.L.Lib(), "0.2.0", "lem")
 	sock := filepath.Join(m.L.Lib(), "run", "tmux.sock")
@@ -375,9 +350,7 @@ func TestMacInstallEnrolled(t *testing.T) {
 	}
 }
 
-// An enrolled run (after a --no-enroll one, as a user who stops at the
-// consent does) whose engine never becomes healthy takes the engine plist
-// back and boots the job out, so that nothing respawns from the next login.
+// The engine plist goes back, so that nothing respawns from the next login.
 func TestMacUnhealthyEngineLeavesNoPlist(t *testing.T) {
 	m, in := macMachine(t)
 	from := macRelease(m, "0.2.0")
@@ -398,7 +371,6 @@ func TestMacUnhealthyEngineLeavesNoPlist(t *testing.T) {
 	if m.Read("Library/LaunchAgents/gg.lem.tmux.plist") == "" {
 		t.Fatal("the terminal server's plist went too")
 	}
-	// The next run places it again and starts it.
 	m.Sys.Behave = nil
 	if err := in.Install(ctx, install.InstallOptions{From: from}); err != nil {
 		t.Fatalf("%v\n%s", err, m.Lines())
@@ -408,8 +380,6 @@ func TestMacUnhealthyEngineLeavesNoPlist(t *testing.T) {
 	}
 }
 
-// The download step picks the tarball of this platform, so macOS
-// does not inherit a linux/arm64 fetch on a Mac.
 func TestMacFetchPicksTheDarwinTarball(t *testing.T) {
 	m, in := macMachine(t)
 	if err := in.Install(ctx, install.InstallOptions{From: macRelease(m, "0.2.0"), NoEnroll: true}); !errors.Is(err, install.ErrEnrollPending) {
@@ -428,17 +398,12 @@ func TestMacFetchPicksTheDarwinTarball(t *testing.T) {
 	}
 }
 
-// On macOS the "restart pending" note says the change
-// takes effect at the next login, or now with lem update
-// --restart-terminals; nothing is restarted.
 func TestMacTerminalsPendingNote(t *testing.T) {
 	m, in := macMachine(t)
 	from := macRelease(m, "0.2.0")
 	if err := in.Install(ctx, install.InstallOptions{From: from, NoEnroll: true}); !errors.Is(err, install.ErrEnrollPending) {
 		t.Fatal(err)
 	}
-	// A user-edited tmux.conf, replaced on --force: the terminal server's
-	// files changed.
 	if err := os.WriteFile(filepath.Join(m.Home, ".config/lem/tmux.conf"), []byte("set -g mine on\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -456,7 +421,6 @@ func TestMacTerminalsPendingNote(t *testing.T) {
 	}
 }
 
-// What macOS does not have, linger, is refused and changes nothing.
 func TestMacRefusals(t *testing.T) {
 	m, in := macMachine(t)
 	if err := in.Install(ctx, install.InstallOptions{From: macRelease(m, "0.2.0"), NoEnroll: true, EnableLinger: true}); !errors.Is(err, install.ErrNotOnMacOS) {
@@ -482,14 +446,12 @@ func TestMacRefusals(t *testing.T) {
 	if len(m.Sys.Calls) != calls {
 		t.Errorf("a refusal ran %v", m.Sys.Calls[calls:])
 	}
-	// The user's own tmux is not Lem's.
 	in.Env["TMUX"] = "/private/tmp/tmux-501/default,99,0"
 	if err := in.Uninstall(ctx, install.UninstallOptions{Yes: true}); err != nil || len(m.Sys.Transient) != 0 {
 		t.Fatalf("uninstall from the user's own tmux: %v %v", err, m.Sys.Transient)
 	}
 }
 
-// Preflight on macOS.
 func TestMacPreflight(t *testing.T) {
 	try := func(t *testing.T, change func(m *installtest.Machine, in *install.Installer)) (error, *installtest.Machine) {
 		m, in := macMachine(t)
@@ -508,8 +470,7 @@ func TestMacPreflight(t *testing.T) {
 		}, install.ErrEnvironment, "launchd"},
 		"launchd's HOME differs": {func(m *installtest.Machine, _ *install.Installer) { m.Sys.Env["HOME"] = "/Users/other" }, install.ErrEnvironment, "HOME"},
 		"home on SMB": {func(m *installtest.Machine, _ *install.Installer) {
-			// The real path (on macOS /tmp is /private/tmp): preflight
-			// resolves symlinks before it looks a path up.
+			// On macOS /tmp is /private/tmp: preflight resolves symlinks before it looks a path up.
 			real, err := filepath.EvalSymlinks(m.Home)
 			if err != nil {
 				t.Fatal(err)
@@ -537,7 +498,6 @@ func TestMacPreflight(t *testing.T) {
 			}
 		})
 	}
-	// A path of exactly the limit passes the check.
 	m, _ := macMachine(t)
 	if n := len(filepath.Join(m.L.Lib(), "run", "tmux.sock")); n > 100 {
 		t.Skipf("the test's temporary home is too long already (%d)", n)

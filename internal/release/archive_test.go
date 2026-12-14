@@ -56,8 +56,6 @@ func openArchive(t *testing.T, tgz []byte, arch string) (*release.Archive, error
 	return release.OpenArchive(f, arch)
 }
 
-// Every hostile entry is refused before anything is
-// extracted.
 func TestArchiveAllowlist(t *testing.T) {
 	good := append(base("amd64"),
 		TarEntry{Name: "units/", Type: tar.TypeDir, Mode: 0o755},
@@ -112,7 +110,6 @@ func TestArchiveAllowlist(t *testing.T) {
 	}
 }
 
-// 128 MiB + 1 in all is refused; exactly 128 MiB passes.
 func TestArchiveSizeLimit(t *testing.T) {
 	var used int64
 	for _, e := range base("amd64") {
@@ -126,8 +123,7 @@ func TestArchiveSizeLimit(t *testing.T) {
 	}
 }
 
-// bigArchive streams the base entries plus one licence file of n zero
-// bytes to disk (gzip keeps it small) and opens it.
+// gzip keeps it small on disk.
 func bigArchive(t *testing.T, n int64) (*release.Archive, error) {
 	t.Helper()
 	p := filepath.Join(t.TempDir(), "big.tar.gz")
@@ -166,7 +162,6 @@ func (zeros) Read(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// Extract hands over exactly the checked entries, with their hashes.
 func TestArchiveExtract(t *testing.T) {
 	entries := append(base("arm64"), TarEntry{Name: "LICENSE", Body: []byte("agpl")})
 	a, err := openArchive(t, Tarball(entries), "arm64")
@@ -195,9 +190,6 @@ func TestArchiveExtract(t *testing.T) {
 	}
 }
 
-// The copy is hashed while it is made; one
-// byte changed is refused and leaves nothing in staging; once copied, a
-// swapped source changes nothing, because only the copy is read again.
 func TestCopyVerified(t *testing.T) {
 	k := NewKey()
 	src := t.TempDir()
@@ -244,7 +236,6 @@ func TestCopyVerified(t *testing.T) {
 	if err := release.CopyVerified(filepath.Join(src, b.Name), dir, b.Name, want); err != nil {
 		t.Fatal(err)
 	}
-	// The swap: a different, well-formed tarball replaces the source.
 	evil := Tarball(append(base("amd64"), TarEntry{Name: "LICENSE", Body: []byte("swapped")}))
 	if err := os.WriteFile(filepath.Join(src, b.Name), evil, 0o600); err != nil {
 		t.Fatal(err)
@@ -253,17 +244,13 @@ func TestCopyVerified(t *testing.T) {
 	if err != nil || !bytes.Equal(staged, b.Tarball) {
 		t.Fatal("the staged copy is not the verified bytes")
 	}
-	// A second copy into the same name is refused (O_EXCL), not overwritten.
 	if err := release.CopyVerified(filepath.Join(src, b.Name), dir, b.Name, want); err == nil {
 		t.Fatal("an existing staged file was overwritten")
 	}
 }
 
-// The decompressed stream is bounded too, not only the declared entry
-// sizes: PAX extended headers (and GNU long names, which the allowlist's
-// name length keeps to one block) are header data outside the entries.
-// Here every entry is small and allowlisted, and the PAX records alone
-// exceed the bound.
+// PAX extended headers are header data outside the entries: every entry is
+// small and allowlisted, and the PAX records alone exceed the bound.
 func TestArchiveStreamLimit(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "pax.tar.gz")
 	f, err := os.Create(p)

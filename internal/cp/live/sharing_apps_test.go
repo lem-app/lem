@@ -31,11 +31,6 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// Sharing apps between Lem users, the control plane's side, against a fake
-// engine: the version gate, the deployment's gate, Can use, held and
-// Continue sharing, and the app's
-// lifecycle on the machine.
-
 const (
 	app1 = "app_01JDX5Q0Z8K3M4N5P6R7S8T9A1"
 	app2 = "app_01JDX5Q0Z8K3M4N5P6R7S8T9A2"
@@ -43,11 +38,7 @@ const (
 	use  = "app.user"
 )
 
-// appSetup is sharingSetup for apps: Alice's machine reports app1 (port
-// 5173) and app2 (8080) beside its terminals, its engine speaks control
-// versions up to proto (2, 3 or 4), and apps can be shared on the
-// deployment (its frames cross-site, cptest.WithAppSharing) unless
-// appsOff (the harness's same-site frames: terminals only).
+// appsOff gives the harness's same-site frames, where apps cannot be shared.
 func appSetup(t *testing.T, proto int, appsOff bool, opts ...func(*cptest.Setup)) *sworld {
 	t.Helper()
 	gate := cptest.WithAppSharing
@@ -68,8 +59,6 @@ func appSetup(t *testing.T, proto int, appsOff bool, opts ...func(*cptest.Setup)
 	return w
 }
 
-// connect connects the machine's engine speaking control versions up to
-// proto; no snapshot is sent.
 func (w *sworld) connect(proto int) {
 	w.t.Helper()
 	switch proto {
@@ -90,17 +79,14 @@ func (w *sworld) connect(proto int) {
 	}
 }
 
-// reconnect takes the machine offline and connects it again at proto (a
-// downgrade, when below the last), with no snapshot yet.
 func (w *sworld) reconnect(proto int) {
 	w.t.Helper()
 	w.offline()
 	w.connect(proto)
 }
 
-// plantApp makes an active Can use share of app for Bob in the store
-// itself, past the routes' gates: what an engine below 4, or a deployment
-// that stopped sharing apps, may find. held marks it held.
+// Planted in the store past the routes' gates: what an engine below 4, or a
+// deployment that stopped sharing apps, may find.
 func (w *sworld) plantApp(app string, held bool) store.Share {
 	w.t.Helper()
 	ctx, now := w.t.Context(), w.h.Clock.Now()
@@ -126,9 +112,6 @@ func (w *sworld) plantApp(app string, held bool) store.Share {
 	return a
 }
 
-// plantInvitation is Alice's Can use invitation of app in the store
-// itself (bound to email under the session sid, when not ""), and its
-// link token.
 func (w *sworld) plantInvitation(app, email, sid string) (store.Share, string) {
 	w.t.Helper()
 	ref, _ := w.invite(trm3, "terminal.viewer", "") // for the tenant
@@ -144,8 +127,7 @@ func (w *sworld) plantInvitation(app, email, sid string) (store.Share, string) {
 	return s, protocol.EncodeBase64URL(raw)
 }
 
-// give is a confirmed share of resource with b in role, not yet in a
-// snapshot: the caller sends one with every grant it means to keep.
+// The caller sends a snapshot with every grant it means to keep.
 func (w *sworld) give(b *cptest.Browser, resource, role string) wire.ShareView {
 	w.t.Helper()
 	sv, tok := w.invite(resource, role, "")
@@ -157,15 +139,12 @@ func (w *sworld) give(b *cptest.Browser, resource, role string) wire.ShareView {
 	return cptest.Body[wire.ShareResponse](w.t, r, "share.response").Share
 }
 
-// grantOf is the engine's grant for a share the store holds.
 func grantOf(s store.Share) wire.ShareItem {
 	return wire.ShareItem{ID: s.ID, Resource: s.ResourceID, Grantee: wire.ShareGrantee{Kind: "user", Sub: s.GranteeUserID},
 		Role: string(s.Role), NotAfter: s.NotAfter.UnixMilli()}
 }
 
-// repin is b's POST /v1/shares/{id}/repin, the fake engine answering the
-// share.grant it gets with reply (nil: none may reach it; reply returning
-// nil: no answer).
+// reply nil: nothing may reach the engine; reply returning nil: no answer.
 func (w *sworld) repin(b *cptest.Browser, id string, reply func(*wire.ShareGrant) *wire.OperationResult) (*cptest.Response, *wire.ShareGrant) {
 	w.t.Helper()
 	done := make(chan *cptest.Response, 1)
@@ -204,11 +183,7 @@ func (w *sworld) sharedView(b *cptest.Browser, id string) (wire.ShareView, bool)
 	return wire.ShareView{}, false
 }
 
-// ---- the version -----------------------------------------------------------------
-
-// A CP with sharing on offers control version 4 whether or not apps can
-// be shared on it (the deployment's gate decides the routes, never the
-// version), and an engine that speaks 4 negotiates it.
+// The deployment's gate decides the routes, never the version.
 func TestAppSharingNegotiatesV4(t *testing.T) {
 	parallel(t)
 	for _, off := range []bool{false, true} {
@@ -216,8 +191,6 @@ func TestAppSharingNegotiatesV4(t *testing.T) {
 		if w.m.Negotiated != wire.VersionAppSharing {
 			t.Fatalf("apps off %v: negotiated %d", off, w.m.Negotiated)
 		}
-		// me.response says so from the same gate the routes read: the
-		// frames' site (cross-site with WithAppSharing, same-site without).
 		me := cptest.Body[wire.MeResponse](t, w.alice.Do(http.MethodGet, "/v1/me", nil), "me.response")
 		if !me.Sharing || me.AppSharing == off {
 			t.Fatalf("apps off %v: me %+v", off, me)
@@ -228,12 +201,8 @@ func TestAppSharingNegotiatesV4(t *testing.T) {
 	}
 }
 
-// the share.grant the CP builds for an app, a
-// grant or a repin, cannot be encoded for a session below 4, whatever the
-// routes checked before; a terminal's still can from 2. Without the gate
-// (encodeGrant not checking the version) an engine at 2 or 3, which
-// admits an app's guests without any of sharing apps' controls, would be
-// sent one.
+// An engine at 2 or 3 admits an app's guests without any of sharing apps'
+// controls, so it must never be sent an app grant whatever the routes checked.
 func TestAppGrantNeverEncodedBelowV4(t *testing.T) {
 	parallel(t)
 	for _, v := range []int{wire.Version, wire.VersionSharing, wire.VersionDiscovery} {
@@ -256,12 +225,6 @@ func TestAppGrantNeverEncodedBelowV4(t *testing.T) {
 	}
 }
 
-// ---- creating ----------------------------------------------------------------------
-
-// Alice invites Bob to an app with Can use: 7 days by default, at most 90;
-// an app takes Can use only and a terminal never takes it (bad_request);
-// an app the engine did not report is not_found. Creating does not need
-// the engine at 4.
 func TestAppShareCreate(t *testing.T) {
 	parallel(t)
 	w := appSetup(t, wire.VersionAppSharing, false)
@@ -293,14 +256,8 @@ func TestAppShareCreate(t *testing.T) {
 	}
 }
 
-// ---- the deployment's gate ----------------------------------------------------------
-
-// where apps cannot be shared (resource frames
-// same-site with the dashboard), every app route is the uniform not_found
-// of a share or app that does not exist: inviting, confirming, Continue
-// sharing, a guest connection, even to an active share; an email
-// acceptance waits for the owner. Terminals are untouched. Without the
-// gate each of these would act on the app.
+// Where frames are same-site, every app route must be the uniform not_found
+// of a share that does not exist.
 func TestAppsOffIsNotFound(t *testing.T) {
 	parallel(t)
 	w := appSetup(t, wire.VersionAppSharing, true)
@@ -313,8 +270,6 @@ func TestAppsOffIsNotFound(t *testing.T) {
 	}
 	s := w.plantApp(app1, true)
 	w.snap(grantOf(s))
-	// A lease extension (and the re-read after a guest connection is
-	// recorded) refuses an app guest here, even under an active share.
 	if w.h.Core.Hub.GuestStillAllowed(t.Context(), s.ID, w.bobID, w.aliceID, w.m.ID, app1, w.h.Clock.Now()) {
 		t.Fatalf("an app guest's lease extended where apps are not shared")
 	}
@@ -337,9 +292,7 @@ func TestAppsOffIsNotFound(t *testing.T) {
 		}
 	}
 	w.ctl.Quiet(200 * time.Millisecond)
-	// An invitation of app2 addressed to Bob under Alice's session, which
-	// would give access on its acceptance where apps are shared: it waits
-	// for the owner, and nothing reaches the engine.
+	// Would give access on acceptance where apps are shared.
 	em, etok := w.plantInvitation(app2, cptest.Bob.Email, w.alice.Principal().Session.SID)
 	if r, _, _ := w.acceptWith(w.bob, etok, "", nil); shareOf(t, r).State != "accepted" {
 		t.Fatalf("an email acceptance where apps are not shared: %s", r.Body)
@@ -347,23 +300,13 @@ func TestAppsOffIsNotFound(t *testing.T) {
 	if st := w.stored(em.ID); st.State != store.ShareAccepted {
 		t.Fatalf("the email share %+v", st)
 	}
-	// Stopping it still works.
 	if r := w.alice.Do(http.MethodPost, "/v1/shares/"+s.ID+"/revoke", nil); r.Status != http.StatusNoContent {
 		t.Fatalf("Stop sharing: %d %s", r.Status, r.Body)
 	}
 }
 
-// ---- the version gate on the routes ------------------------------------------------
-
-// on an engine at 3, confirming an app share is
-// engine_outdated and nothing reaches the engine (the share stays
-// accepted); an email acceptance gives nothing, and the share waits for
-// the owner; Continue sharing is engine_outdated; a guest connection to an
-// active app share is the uniform not_found. Offline: unavailable, and
-// the share stays accepted. Without the checks of the session's version
-// the engine would be sent an app grant it applies with none of the
-// controls (EncodeOperationAt refusing it is the last guard,
-// TestAppGrantNeverEncodedBelowV4).
+// Without the version checks the engine would be sent an app grant it
+// applies with none of the controls.
 func TestAppShareEngineBelowV4(t *testing.T) {
 	parallel(t)
 	w := appSetup(t, wire.VersionDiscovery, false)
@@ -393,7 +336,6 @@ func TestAppShareEngineBelowV4(t *testing.T) {
 		t.Fatalf("Continue sharing on an engine at 3: %d %s", r.Status, r.Body)
 	}
 
-	// Offline at 4.
 	w4 := appSetup(t, wire.VersionAppSharing, false)
 	sv4, tok4 := w4.invite(app1, use, "")
 	w4.accept(w4.bob, tok4)
@@ -406,11 +348,8 @@ func TestAppShareEngineBelowV4(t *testing.T) {
 	}
 }
 
-// The version gate: reconciling with an engine
-// below 4 revokes every app grant it reports, the CP's or not, and ends
-// that machine's active app shares lost_on_machine; terminal grants are
-// untouched. At 4 the same grant stays. Without it an engine at 3 would
-// keep admitting the app's guests with none of the controls.
+// Without this an engine at 3 would keep admitting the app's guests with
+// none of the controls.
 func TestReconcileBelowV4EndsAppShares(t *testing.T) {
 	parallel(t)
 	w := appSetup(t, wire.VersionDiscovery, false)
@@ -438,13 +377,6 @@ func TestReconcileBelowV4EndsAppShares(t *testing.T) {
 	}
 }
 
-// ---- Can use -----------------------------------------------------------------------
-
-// Bob's guest connection to an app he may use: a guest permit for
-// app.open on exactly that app, with no mode; Alice's view and Bob's show
-// the app's port. A terminal share's ID does not open the app, nor the
-// app share's a terminal. App connections count under
-// guest_connections_per_person.
 func TestAppGuestConnection(t *testing.T) {
 	parallel(t)
 	w := appSetup(t, wire.VersionAppSharing, false, cptest.WithPlans(plan(map[string]string{"guest_connections": "8"})))
@@ -493,18 +425,6 @@ func TestAppGuestConnection(t *testing.T) {
 	}
 }
 
-// ---- held and Continue sharing ---------------------------------------------------
-
-// The engine's held is shown on the active app share to both parties, and
-// goes when the engine stops reporting it. Continue sharing (repin) is
-// the owner's alone: the grantee, another grantee of the app and a
-// stranger get the uniform not_found; the owner needs a fresh
-// re-authentication; conflict unless the share is held (a terminal share,
-// a share not held) and while another repin is in flight; unavailable
-// while the engine refuses, does not answer or is offline. It sends a
-// share.grant with repin and the share's own grant_id, grantee, resource,
-// role and not_after, clears held at once, and is audited (share.updated
-// "repin", by the owner).
 func TestRepin(t *testing.T) {
 	parallel(t)
 	w := appSetup(t, wire.VersionAppSharing, false)
@@ -529,7 +449,6 @@ func TestRepin(t *testing.T) {
 	if v, _ := w.sharedView(w.bob, s.ID); v.Held != wire.HeldListenerChanged {
 		t.Fatalf("Bob's view %+v", v)
 	}
-	// Only the owner.
 	for who, b := range map[string]*cptest.Browser{"Bob": w.bob, "Carol": carol, "a stranger": dave} {
 		r, _ := w.repin(b, s.ID, nil)
 		if ghost, _ := w.repin(b, noShare, nil); r.Status != http.StatusNotFound || !same(r, ghost) {
@@ -542,13 +461,11 @@ func TestRepin(t *testing.T) {
 	if r := w.alice.Do(http.MethodPost, "/v1/shares/"+s.ID+"/repin", map[string]any{"not_after": 1}); r.Status != http.StatusBadRequest {
 		t.Fatalf("a body: %d %s", r.Status, r.Body)
 	}
-	// A fresh re-authentication.
 	w.h.Clock.Advance(11 * time.Minute)
 	if r, _ := w.repin(w.alice, s.ID, nil); r.Status != http.StatusUnauthorized || r.Error() != "reauth_required" {
 		t.Fatalf("Continue sharing without a step-up: %d %s", r.Status, r.Body)
 	}
 	w.alice.StepUp(cptest.Alice.Subject)
-	// The engine refuses, then does not answer: unavailable, still held.
 	if r, _ := w.repin(w.alice, s.ID, failed("unavailable")); r.Status != http.StatusServiceUnavailable {
 		t.Fatalf("refused: %d %s", r.Status, r.Body)
 	}
@@ -559,7 +476,6 @@ func TestRepin(t *testing.T) {
 	if st := w.stored(s.ID); st.Held != store.HeldListenerChanged {
 		t.Fatalf("held cleared without the engine %+v", st)
 	}
-	// One at a time.
 	done := make(chan *cptest.Response, 1)
 	go func() { done <- w.alice.Do(http.MethodPost, "/v1/shares/"+s.ID+"/repin", nil) }()
 	req := cptest.Expect[wire.OperationRequestMsg](t, w.ctl, wait)
@@ -598,7 +514,6 @@ func TestRepin(t *testing.T) {
 	if r, _ := w.repin(w.alice, s.ID, nil); r.Status != http.StatusConflict {
 		t.Fatalf("again, not held: %d %s", r.Status, r.Body)
 	}
-	// The engine's snapshot is the authority again: held, then not.
 	w.snap(held, item(cs), item(ts))
 	if v, _ := w.sharedView(w.bob, s.ID); v.Held == "" {
 		t.Fatalf("held again %+v", v)
@@ -614,12 +529,6 @@ func TestRepin(t *testing.T) {
 	}
 }
 
-// ---- the app's lifecycle ----------------------------------------------------------
-
-// Renaming an app keeps its shares; deleting it (the engine reports it no
-// more, nor its grants) ends them resource_gone; a new app on the same
-// port is a new resource: no share of it, and the old share does not open
-// it.
 func TestAppLifecycle(t *testing.T) {
 	parallel(t)
 	w := appSetup(t, wire.VersionAppSharing, false)
@@ -651,11 +560,7 @@ func TestAppLifecycle(t *testing.T) {
 	}
 }
 
-// ---- presence ---------------------------------------------------------------------
-
-// App connections (mode use) pass through to presence as terminals'
-// attachments do, named for the parties. (Below 4 the socket refuses an
-// app's entry: the version's schema has none.)
+// Below 4 the socket refuses an app's entry: the version's schema has none.
 func TestAppPresence(t *testing.T) {
 	parallel(t)
 	w := appSetup(t, wire.VersionAppSharing, false)
@@ -673,12 +578,6 @@ func TestAppPresence(t *testing.T) {
 	}
 }
 
-// ---- the wrong party, route by route --------------------------------------------
-
-// every share route for an app share answers the wrong party with
-// the uniform not_found of a share that does not exist, byte for byte:
-// the owner's routes to the grantee, another grantee of the same app and
-// a stranger; the grantee's routes to the other grantee and the stranger.
 func TestAppShareRoutesWrongParty(t *testing.T) {
 	parallel(t)
 	w := appSetup(t, wire.VersionAppSharing, false)
@@ -730,7 +629,6 @@ func TestAppShareRoutesWrongParty(t *testing.T) {
 	if st := w.stored(s.ID); st.State != store.ShareActive || st.Held != store.HeldListenerChanged {
 		t.Fatalf("the wrong parties changed it %+v", st)
 	}
-	// Bob may leave his own; the engine's grant is revoked.
 	if r := w.bob.Do(http.MethodPost, "/v1/shares/"+s.ID+"/leave", nil); r.Status != http.StatusNoContent {
 		t.Fatalf("Bob leaves: %d %s", r.Status, r.Body)
 	}
@@ -739,8 +637,6 @@ func TestAppShareRoutesWrongParty(t *testing.T) {
 	}
 }
 
-// Stop sharing an app closes the guest's connection and revokes
-// the grant on the engine, as for a terminal.
 func TestStopSharingAnApp(t *testing.T) {
 	parallel(t)
 	w := appSetup(t, wire.VersionAppSharing, false)

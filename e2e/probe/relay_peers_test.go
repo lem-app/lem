@@ -17,18 +17,9 @@
 
 package probe
 
-// Whom the relay reaches: the shipped template's peer policy, asked one
-// CreatePermission at a time, and the host firewall's rule that keeps the
-// relay off its own host (deploy/host/nftables.nft.template). coturn
-// decides a CreatePermission on the peer address alone, before anything is
-// sent, so a public peer is answered "permitted" on an internal network with
-// no route to it: TestRelayPeerPolicy proves the policy, not that packets
-// would arrive. TestRelayOwnHost does send, to listeners of its own.
-//
-// The requests are built by hand (pion/stun) rather than through pion/turn:
-// pion/turn allocates IPv4 relays only, and sends an IPv4-mapped address
-// (::ffff:a.b.c.d) as IPv4, which is exactly the encoding the template
-// denies separately.
+// coturn decides a CreatePermission on the peer address alone, so a public peer is
+// "permitted" with no route to it: TestRelayPeerPolicy proves the policy, not delivery.
+// Hand-built (pion/stun): pion/turn sends ::ffff:a.b.c.d as IPv4, the very encoding denied.
 
 import (
 	"bytes"
@@ -45,19 +36,16 @@ import (
 	"github.com/pion/stun/v3"
 )
 
-// peerClass is one class of peer address and what the template does with it.
 type peerClass struct {
 	name   string
 	permit bool
 	addrs  []string
 }
 
-// peerClasses, by subtest name. scripts/bundle-test.sh plants the removal of
-// each class's denied-peer-ip line and requires its subtest to fail; the
-// classes coturn refuses by itself (its rows there say which) are instead
-// shown still refused with their lines removed.
+// scripts/bundle-test.sh removes each class's denied-peer-ip line and requires its
+// subtest to fail; classes coturn refuses by itself stay refused with it removed.
 var peerClasses = []peerClass{
-	// Public addresses, a few on each side of every denied IPv4 range.
+	// A few on each side of every denied IPv4 range.
 	{name: "public-ipv4", permit: true, addrs: []string{"1.1.1.1", "8.8.8.8", "9.255.255.255", "11.0.0.0",
 		"100.63.255.255", "100.128.0.0", "126.255.255.255", "128.0.0.0", "169.253.255.255", "169.255.0.0",
 		"172.15.255.255", "172.32.0.0", "192.0.1.0", "192.167.255.255", "192.169.0.0", "198.17.255.255",
@@ -82,8 +70,7 @@ var peerClasses = []peerClass{
 
 	{name: "ipv6-unspecified", addrs: []string{"::"}},
 	{name: "ipv6-loopback", addrs: []string{"::1"}},
-	// The embedded IPv4 is public: only the IPv6 range's own line refuses it
-	// (coturn also checks an embedded IPv4 against the IPv4 lines).
+	// The embedded IPv4 is public: only the IPv6 range's own line refuses it.
 	{name: "ipv4-compatible", addrs: []string{"::1.1.1.1", "::8.8.8.8"}},
 	{name: "ipv4-mapped", addrs: []string{"::ffff:1.1.1.1", "::ffff:8.8.8.8"}},
 	// ::ffff:0:a.b.c.d, which coturn does not reduce to IPv4.
@@ -102,12 +89,6 @@ var peerClasses = []peerClass{
 	{name: "multicast-v6", addrs: []string{"ff02::1"}},
 }
 
-// TestRelayPeerPolicy: a coturn of the pinned image from the shipped
-// template, with only its CHANGE lines filled in, an IPv4 and an IPv6
-// relay address, and no allowed-peer-ip (deploy/test/peers.yaml,
-// scripts/bundle-test.sh): public peers are permitted, every class the
-// template denies is refused (403), whichever family it is, and no TCP
-// allocation is granted.
 func TestRelayPeerPolicy(t *testing.T) {
 	server := os.Getenv("LEM_E2E_PEER_TURN")
 	if server == "" {
@@ -142,10 +123,8 @@ func TestRelayPeerPolicy(t *testing.T) {
 			}
 		})
 	}
-	// RFC 6062 TCP relaying, asked for over TCP as it must be: without
-	// no-tcp-relay coturn would open TCP connections from the relay's
-	// address to any public address (and, past the implicit allowance of
-	// external-ip, to the host's own services).
+	// Without no-tcp-relay coturn would open TCP from the relay's address to any
+	// public address, and past external-ip's implicit allowance to the host's own services.
 	t.Run("no-tcp-relay", func(t *testing.T) {
 		r, code, err := rawAllocate(c, "tcp", 4, 6)
 		if r != nil {
@@ -160,16 +139,9 @@ func TestRelayPeerPolicy(t *testing.T) {
 	})
 }
 
-// TestRelayOwnHost: the relay never reaches its own host except another
-// allocation's relay port. coturn allows external-ip's private part
-// implicitly, and maps a peer equal to its public part to it; on a host
-// without NAT its own address is a public peer. So only the host firewall
-// (deploy/host/nftables.nft.template, the output rules for coturn's uid)
-// stands between a credential and every UDP listener on the host. This runs
-// in coturn's own network namespace (deploy/test/peers.yaml, probe-own),
-// with the template's firewall loaded there, and listens on its own UDP
-// ports: a datagram relayed to the host on any of them, or to coturn's
-// STUN port, must never arrive, and relay-to-relay must still deliver.
+// coturn allows external-ip implicitly and, without NAT, sees its own address as a
+// public peer, so only the host firewall (coturn uid output rules) keeps a credential
+// off every UDP listener on the host. Runs in coturn's own network namespace.
 func TestRelayOwnHost(t *testing.T) {
 	server := os.Getenv("LEM_E2E_OWN_TURN")
 	if server == "" {
@@ -180,8 +152,7 @@ func TestRelayOwnHost(t *testing.T) {
 		t.Fatal("precondition: LEM_E2E_OWN_V4, LEM_E2E_OWN_PUB and LEM_E2E_OWN_V6 (deploy/test/peers.yaml)")
 	}
 	c := selfMinted(t, server, "peerownhostzzzzz", 5*time.Minute)
-	// The host's other listeners: an arbitrary port and the warning
-	// listener's (9201), on each of its addresses.
+	// An arbitrary port and the warning listener's (9201), on each address.
 	got := make(chan string, 64)
 	for _, a := range []string{priv, v6} {
 		for _, port := range []int{40000, 9201} {
@@ -215,8 +186,8 @@ func TestRelayOwnHost(t *testing.T) {
 		r    *rawRelay
 		addr string
 	}{{a4, priv}, {a4, pub}, {b4, pub}, {a6, v6}, {b6, v6}} {
-		// Granted: the private part by coturn's implicit allowance, the
-		// public part mapped to it, the IPv6 address as a public peer.
+		// Granted: the private part by coturn's implicit allowance, the public part mapped
+		// to it, the IPv6 address as a public peer.
 		if code, err := p.r.Permit(p.addr); err != nil || code != 0 {
 			t.Fatalf("a permission to the host's own %s: %d %v (the test's premise: coturn allows it)", p.addr, code, err)
 		}
@@ -227,8 +198,7 @@ func TestRelayOwnHost(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		// coturn's own STUN port: a Binding request it would answer, back
-		// through the relay as a Data indication.
+		// A Binding request coturn would answer, back through the relay as a Data indication.
 		bind, _ := stun.Build(stun.TransactionID, stun.BindingRequest)
 		if err := r.Send(host, 3478, bind.Raw); err != nil {
 			t.Fatal(err)
@@ -263,7 +233,6 @@ func TestRelayOwnHost(t *testing.T) {
 	t.Run("relay-to-relay-v6", func(t *testing.T) { r2r(t, a6, b6) })
 }
 
-// rawRelay is one TURN allocation made with hand-built requests.
 type rawRelay struct {
 	conn         net.Conn
 	stream       bool // TCP: messages are framed by their length
@@ -274,9 +243,7 @@ type rawRelay struct {
 	inbox        []*stun.Message // Data indications read while waiting for a response
 }
 
-// rawAllocate allocates a relay of family 4 or 6 and transport 17 (UDP) or
-// 6 (TCP), over network "udp" or "tcp", with c's credential. A refusal is
-// its error code with a nil error; the relay is nil then.
+// A refusal is its error code with a nil error and a nil relay.
 func rawAllocate(c relayCred, network string, family int, transport byte) (*rawRelay, int, error) {
 	conn, err := net.Dial(network+"4", c.Server)
 	if err != nil {
@@ -327,8 +294,7 @@ func rawAllocate(c relayCred, network string, family int, transport byte) (*rawR
 	return r, 0, nil
 }
 
-// Permit asks for a permission to addr, sent in the family it is written
-// in: 0 when granted, else the error code.
+// Sent in the family addr is written in.
 func (r *rawRelay) Permit(addr string) (int, error) {
 	p, err := newXORPeer(addr, 9)
 	if err != nil {
@@ -341,7 +307,7 @@ func (r *rawRelay) Permit(addr string) (int, error) {
 	return errCode(m), nil
 }
 
-// Send relays data to addr:port (a Send indication: coturn answers none).
+// coturn answers no Send indication.
 func (r *rawRelay) Send(addr string, port int, data []byte) error {
 	p, err := newXORPeer(addr, port)
 	if err != nil {
@@ -355,8 +321,6 @@ func (r *rawRelay) Send(addr string, port int, data []byte) error {
 	return r.write(m.Raw)
 }
 
-// Recv is the next datagram relayed to this allocation (a Data
-// indication): its data and the peer it came from.
 func (r *rawRelay) Recv(timeout time.Duration) ([]byte, string, error) {
 	var m *stun.Message
 	if len(r.inbox) > 0 {
@@ -383,7 +347,7 @@ func (r *rawRelay) Recv(timeout time.Duration) ([]byte, string, error) {
 	return d, from.String(), nil
 }
 
-// Release ends the allocation (a Refresh with lifetime 0).
+// A Refresh with lifetime 0.
 func (r *rawRelay) Release() {
 	_, _ = r.do(stun.MethodRefresh, stun.RawAttribute{Type: stun.AttrLifetime, Value: []byte{0, 0, 0, 0}})
 	r.conn.Close()
@@ -394,7 +358,6 @@ func (r *rawRelay) write(b []byte) error {
 	return err
 }
 
-// read is one STUN message: a datagram, or one length-framed message on TCP.
 func (r *rawRelay) read() ([]byte, error) {
 	if !r.stream {
 		buf := make([]byte, 1500)
@@ -412,9 +375,7 @@ func (r *rawRelay) read() ([]byte, error) {
 	return append(hdr, body...), nil
 }
 
-// do sends one request, authenticated once the realm and nonce are known,
-// and returns the response to it (UDP: sent up to 4 times). Data
-// indications read meanwhile are kept for Recv.
+// UDP: sent up to 4 times. Data indications read meanwhile are kept for Recv.
 func (r *rawRelay) do(method stun.Method, attrs ...stun.Setter) (*stun.Message, error) {
 	setters := append([]stun.Setter{stun.TransactionID, stun.NewType(method, stun.ClassRequest)}, attrs...)
 	if r.nonce != "" {
@@ -456,7 +417,6 @@ func (r *rawRelay) do(method stun.Method, attrs ...stun.Setter) (*stun.Message, 
 	return nil, fmt.Errorf("%s: no answer from %s", method, r.conn.RemoteAddr())
 }
 
-// errCode is a response's error code, 0 for a success response.
 func errCode(m *stun.Message) int {
 	if m.Type.Class != stun.ClassErrorResponse {
 		return 0
@@ -468,15 +428,14 @@ func errCode(m *stun.Message) int {
 	return int(ec.Code)
 }
 
-// xorPeer is an XOR-PEER-ADDRESS, IPv6 when v6 even for an IPv4-mapped
-// address, which pion's XORMappedAddress would send as IPv4.
+// IPv6 when v6 even for an IPv4-mapped address, which pion's XORMappedAddress
+// would send as IPv4.
 type xorPeer struct {
 	ip   net.IP
 	v6   bool
 	port int
 }
 
-// newXORPeer is addr:port, in the family addr is written in.
 func newXORPeer(addr string, port int) (xorPeer, error) {
 	ip := net.ParseIP(addr)
 	if ip == nil {

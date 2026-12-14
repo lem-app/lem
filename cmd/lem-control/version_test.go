@@ -35,8 +35,7 @@ func TestVersion(t *testing.T) {
 	}
 }
 
-// `lem-control schema` prints the newest migration alone, which the deploy
-// scripts compare as a number (deploy/bin/lem-deploy.sh).
+// deploy/bin/lem-deploy.sh compares the output as a number.
 func TestSchema(t *testing.T) {
 	var b bytes.Buffer
 	if !printSchema([]string{"schema"}, &b) || b.String() != strconv.Itoa(store.Latest())+"\n" {

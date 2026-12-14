@@ -33,12 +33,6 @@ import (
 	"github.com/lem-app/lem/internal/cp/store"
 )
 
-// Migration 11 on a version-10 database holding what real ones can: two
-// active machines of one tenant sharing an alias (approval allowed it),
-// a removed machine with an active one's alias, a re-keyed machine (two
-// confirmations), a confirmation whose machine row is gone, and other
-// events. It applies, fills each confirmation's alias from its machine,
-// leaves everything else NULL, and changes no machine.
 func TestMigration11OnVersion10(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "cp.db")
@@ -109,8 +103,7 @@ func TestMigration11OnVersion10(t *testing.T) {
 			t.Fatalf("machine %s after migration 11: %+v %v", m.id, got, err)
 		}
 	}
-	// The duplicates stay, and work: m_1 can be recased, but not take
-	// m_5's name; m_2's own name is m_1's too, so it keeps it only as is.
+	// m_2's own name is m_1's too, so it keeps it only as is.
 	now := time.Unix(1_800_000_000, 0)
 	if _, err := db.RenameMachine(ctx, "m_1", "t_1", "BOX", now, audit.Event{Type: audit.MachineRenamed}); err != nil {
 		t.Fatalf("recasing a duplicate: %v", err)
@@ -120,8 +113,6 @@ func TestMigration11OnVersion10(t *testing.T) {
 	}
 }
 
-// renameWorld is a tenant with three new machines confirmed (box, box 2,
-// studio) by the store's own steps.
 func renameWorld(t *testing.T) (*store.DB, string, time.Time, []store.Machine) {
 	t.Helper()
 	return renameWorldAt(t, filepath.Join(t.TempDir(), "cp.db"))
@@ -167,9 +158,6 @@ func approve(t *testing.T, db *store.DB, id, tenant, user, alias, replaces strin
 		ApproverUserID: user, Alias: alias, ReplacesMachineID: replaces, Now: now}, audit.Event{Type: audit.EnrollmentApproved})
 }
 
-// A rename changes the alias and records machine.renamed with both
-// names; the confirmation keeps the alias it had, and the notice says
-// it, with the name now beside it.
 func TestRenameMachineStore(t *testing.T) {
 	ctx := context.Background()
 	db, tenant, now, ms := renameWorld(t)
@@ -202,11 +190,9 @@ func TestRenameMachineStore(t *testing.T) {
 	if !found {
 		t.Fatalf("no notice for the renamed machine: %+v", ns)
 	}
-	// The same alias: nothing changes, nothing is recorded.
 	if changed, err := db.RenameMachine(ctx, ms[2].ID, tenant, "workstation", now, audit.Event{Type: audit.MachineRenamed}); err != nil || changed {
 		t.Fatalf("same alias: %v %v", changed, err)
 	}
-	// Its own name recased, and taken names.
 	if _, err := db.RenameMachine(ctx, ms[2].ID, tenant, " Workstation ", now, audit.Event{Type: audit.MachineRenamed}); err != nil {
 		t.Fatalf("own name: %v", err)
 	}
@@ -215,7 +201,6 @@ func TestRenameMachineStore(t *testing.T) {
 			t.Fatalf("%q: %v", alias, err)
 		}
 	}
-	// Another tenant, an unknown machine, a removed one: not found.
 	if _, err := db.RenameMachine(ctx, ms[0].ID, "t_other", "x", now, audit.Event{Type: audit.MachineRenamed}); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("another tenant: %v", err)
 	}
@@ -225,15 +210,11 @@ func TestRenameMachineStore(t *testing.T) {
 	if _, err := db.RenameMachine(ctx, ms[1].ID, tenant, "x", now, audit.Event{Type: audit.MachineRenamed}); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("a removed machine: %v", err)
 	}
-	// A removed machine's alias is free.
 	if _, err := db.RenameMachine(ctx, ms[0].ID, tenant, "box 2", now, audit.Event{Type: audit.MachineRenamed}); err != nil {
 		t.Fatalf("a removed machine's alias: %v", err)
 	}
 }
 
-// Approval holds a new machine's alias to the same rule, and the alias of
-// a new machine approved but not yet confirmed is held against renames
-// and other approvals. A replacement keeps its machine's alias.
 func TestApprovalAliasRule(t *testing.T) {
 	ctx := context.Background()
 	db, tenant, now, ms := renameWorld(t)
@@ -258,7 +239,6 @@ func TestApprovalAliasRule(t *testing.T) {
 	if _, err := db.RenameMachine(ctx, ms[0].ID, tenant, "Laptop", later, audit.Event{Type: audit.MachineRenamed}); err != nil {
 		t.Fatalf("after the approval expired: %v", err)
 	}
-	// A replacement keeps the alias of the machine it replaces.
 	if err := approve(t, db, "e_re", tenant, "u_1", ms[2].Alias, ms[2].ID, later); err != nil {
 		t.Fatalf("a replacement: %v", err)
 	}
@@ -267,14 +247,12 @@ func TestApprovalAliasRule(t *testing.T) {
 	if err != nil || re.ID != ms[2].ID || re.Alias != "studio" || re.KeyVersion != 2 {
 		t.Fatalf("re-keyed: %+v %v", re, err)
 	}
-	// Its confirmation records the alias it has then.
 	evs, _ := db.AuditEvents(ctx, audit.MachineKeyReplaced)
 	if len(evs) != 1 || evs[0].Alias != "studio" {
 		t.Fatalf("machine.key_replaced: %+v", evs)
 	}
 }
 
-// Renames and approvals of one alias at once: exactly one gets it.
 func TestConcurrentRenamesOneWins(t *testing.T) {
 	ctx := context.Background()
 	db, tenant, now, ms := renameWorld(t)
@@ -325,10 +303,8 @@ func TestConcurrentRenamesOneWins(t *testing.T) {
 	}
 }
 
-// A machine's stored alias may predate today's label grammar (too long,
-// or with a '#'). Renaming it to a valid name, and re-keying it, still go
-// through: the audit records the old alias as none (NULL) instead of
-// failing the change.
+// A stored alias may predate today's label grammar; the audit records it
+// as NULL instead of failing the change.
 func TestLegacyAliasRenamesAndReKeys(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "cp.db")
@@ -372,8 +348,6 @@ func TestLegacyAliasRenamesAndReKeys(t *testing.T) {
 	}
 }
 
-// Approvals of one alias at once, with no rename among them: exactly one
-// gets it, each time.
 func TestConcurrentApprovalsOneWins(t *testing.T) {
 	ctx := context.Background()
 	db, tenant, now, _ := renameWorld(t)

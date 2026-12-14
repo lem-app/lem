@@ -25,10 +25,7 @@ import (
 	"github.com/lem-app/lem/internal/protocol"
 )
 
-// An app share is schema 3 and always carries its program pin;
-// a terminal share never does. A file that breaks either rule, or an app
-// share's pin in a schema-2 file, loses that share on load: an app share
-// is never served unpinned.
+// A broken file loses that share on load: an app share is never served unpinned.
 func TestAppShareSchema(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	appRef := resource.Ref{Kind: resource.KindApp, ID: resource.NewID(resource.PrefixApp, now)}
@@ -69,8 +66,7 @@ func TestAppShareSchema(t *testing.T) {
 	if b := encode(share(s2, trmRef, protocol.RoleTerminalViewer, nil)); !bytes.Contains(b, []byte(`"schema": 2`)) {
 		t.Fatalf("terminal shares alone: %s", b)
 	}
-	// The same file as schema 2 (what an engine before app sharing reads):
-	// the app share's pin is not schema 2's, so the share is dropped.
+	// An engine before app sharing reads schema 2, whose shares carry no pin.
 	if st := decode(bytes.Replace(b, []byte(`"schema": 3`), []byte(`"schema": 2`), 1)); len(st.Shares) != 1 {
 		t.Fatalf("a schema-2 file's pinned app share was kept: %+v", st.Shares)
 	}

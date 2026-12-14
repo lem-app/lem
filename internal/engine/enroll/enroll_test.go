@@ -39,9 +39,7 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// fakeCP is the control plane's enrollment endpoints, built from the wire
-// types. It verifies the confirm signature over M_confirm rebuilt from its
-// own rows, as the real CP must.
+// Verifies the confirm signature over M_confirm rebuilt from its own rows, as the real CP must.
 type fakeCP struct {
 	t   *testing.T
 	srv *httptest.Server
@@ -56,19 +54,19 @@ type fakeCP struct {
 	approver   wire.Approver
 	tenant     wire.Tenant
 	owner      string
-	ownerReply *wire.Principal // overrides the confirm response's owner
-	rawExch    []byte          // overrides the exchange body
+	ownerReply *wire.Principal
+	rawExch    []byte
 	confirms   []wire.EnrollmentConfirmRequest
 	sigOK      []bool
 	starts     int
 
-	verifyURI      string // overrides the verification URI
-	expiresIn      int    // overrides expires_in
-	exchID         string // overrides the exchange's enrollment_id
-	denyAt         int    // this exchange answers access_denied
-	replaces       string // the exchange's replaces_machine_id
-	confirmKV      uint32 // overrides the confirm response's key_version
-	confirmMachine string // overrides its machine_id
+	verifyURI      string
+	expiresIn      int
+	exchID         string
+	denyAt         int // this exchange answers access_denied
+	replaces       string
+	confirmKV      uint32
+	confirmMachine string
 }
 
 func newFakeCP(t *testing.T) *fakeCP {
@@ -268,9 +266,7 @@ func TestUnattendedEnrollmentPersists(t *testing.T) {
 	}
 }
 
-// A removed machine's state directory (the revoked marker, here with its
-// enrollment.json deleted by hand) is refused before anything is sent or
-// written: the engine would refuse to start in it anyway.
+// The engine would refuse to start in a revoked directory anyway.
 func TestRevokedStateDirectoryIsRefused(t *testing.T) {
 	f := newFakeCP(t)
 	d := testDir(t)
@@ -314,8 +310,6 @@ func TestSlowDownAddsFiveSeconds(t *testing.T) {
 	}
 }
 
-// The expectation check, issuer and email. Each case must leave no
-// machine (no enrollment.json), send a signed reject, and fail.
 func TestExpectationMismatchRejects(t *testing.T) {
 	cases := map[string]func(f *fakeCP, c *Config){
 		"other account":          func(f *fakeCP, c *Config) { f.approver.Email = "bob@example.com" },
@@ -345,7 +339,6 @@ func TestExpectationMismatchRejects(t *testing.T) {
 	}
 }
 
-// Interactive confirmation needs exactly "yes".
 func TestInteractiveNeedsExactlyYes(t *testing.T) {
 	for _, answer := range []string{"y\n", "\n", "no\n", "YES\n", "yes please\n", " yes\n", ""} {
 		f := newFakeCP(t)
@@ -372,8 +365,6 @@ func TestInteractiveNeedsExactlyYes(t *testing.T) {
 	}
 }
 
-// Non-interactive enrollment without both flags refuses to start,
-// before any key is made or anything is sent.
 func TestUnattendedNeedsBothFlags(t *testing.T) {
 	for _, set := range []func(c *Config){
 		func(c *Config) {},
@@ -399,10 +390,6 @@ func TestUnattendedNeedsBothFlags(t *testing.T) {
 	}
 }
 
-// Hostile display text. The wire contract refuses control and bidi
-// characters in the exchange response, so such a response fails the
-// enrollment closed, and Sanitize strips what a looser decoder would let
-// through.
 func TestHostileApproverTextFailsClosed(t *testing.T) {
 	f := newFakeCP(t)
 	f.rawExch = []byte(`{"enrollment_id":"enr_1","approver":{"name":"\u001b[2J\u001b]0;pwn\u0007Mallory\u202e","email":"m@example.com","email_verified":true,"issuer":"https://accounts.google.com"},"tenant":{"id":"t_alice","name":"T"},"owner_user_id":"u_alice"}`)
@@ -418,7 +405,6 @@ func TestHostileApproverTextFailsClosed(t *testing.T) {
 	}
 }
 
-// Issuer and email are shown before the display name.
 func TestShowOrder(t *testing.T) {
 	var out bytes.Buffer
 	c := Config{Out: &out}
@@ -436,7 +422,6 @@ func TestShowOrder(t *testing.T) {
 	}
 }
 
-// The owner pinned is the one displayed and signed.
 func TestConfirmNamingAnotherOwnerIsRefused(t *testing.T) {
 	f := newFakeCP(t)
 	f.ownerReply = &wire.Principal{Iss: f.origin, Sub: "u_mallory", Ten: "t_alice"}
@@ -452,7 +437,6 @@ func TestConfirmNamingAnotherOwnerIsRefused(t *testing.T) {
 	}
 }
 
-// A CP with an untrusted certificate is refused.
 func TestUntrustedCPRefused(t *testing.T) {
 	f := newFakeCP(t)
 	t.Setenv(tlstrust.CAFileEnv, "")
@@ -464,7 +448,6 @@ func TestUntrustedCPRefused(t *testing.T) {
 	if _, err := Run(context.Background(), c); err == nil || f.starts != 0 {
 		t.Fatalf("untrusted CP: %v (starts %d)", err, f.starts)
 	}
-	// With the CA configured the same client succeeds.
 	ca := filepath.Join(t.TempDir(), "ca.pem")
 	if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: f.srv.Certificate().Raw}), 0o600); err != nil {
 		t.Fatal(err)
@@ -475,9 +458,8 @@ func TestUntrustedCPRefused(t *testing.T) {
 	}
 }
 
-// An approving account with no email (the contract is making email
-// optional): a warning, never a placeholder, and unattended enrollment
-// always rejects, even with a matcher that would accept anything.
+// Unattended enrollment always rejects a missing email, even with a matcher
+// that would accept anything.
 func TestApproverWithoutEmail(t *testing.T) {
 	var out bytes.Buffer
 	c := Config{Out: &out, ExpectIssuer: "https://iss.example", ExpectAccount: "a@x.com",
@@ -501,8 +483,6 @@ func TestApproverWithoutEmail(t *testing.T) {
 	}
 }
 
-// The rule itself is the control plane's (internal/cp/enroll/expect); the
-// engine's default is that function.
 func TestDefaultMatcherIsTheSharedRule(t *testing.T) {
 	a := expect.Approver{Issuer: "https://accounts.google.com", Email: "Alice@Example.com", EmailVerified: true}
 	if !expect.Matches(a, "https://accounts.google.com", "alice@example.COM") {
@@ -520,8 +500,6 @@ func unattended(f *fakeCP, d *devstate.Dir, out *bytes.Buffer) Config {
 	return c
 }
 
-// An exchange naming another enrollment than the one started is
-// refused, and nothing is confirmed.
 func TestExchangeForAnotherEnrollmentIsRefused(t *testing.T) {
 	f := newFakeCP(t)
 	f.exchID = "enr_other"
@@ -535,7 +513,6 @@ func TestExchangeForAnotherEnrollmentIsRefused(t *testing.T) {
 	}
 }
 
-// Polling stops when the code expires.
 func TestPollingStopsAtExpiry(t *testing.T) {
 	f := newFakeCP(t)
 	f.expiresIn, f.pending = 1, 1<<30
@@ -550,7 +527,6 @@ func TestPollingStopsAtExpiry(t *testing.T) {
 	}
 }
 
-// access_denied ends polling at once.
 func TestAccessDeniedEndsPolling(t *testing.T) {
 	f := newFakeCP(t)
 	f.pending, f.denyAt = 1<<30, 2
@@ -566,7 +542,6 @@ func TestAccessDeniedEndsPolling(t *testing.T) {
 	}
 }
 
-// Typed-ahead input is flushed before the prompt reads.
 func TestTypedAheadInputIsFlushedBeforeThePrompt(t *testing.T) {
 	f := newFakeCP(t)
 	d := testDir(t)
@@ -582,7 +557,6 @@ func TestTypedAheadInputIsFlushedBeforeThePrompt(t *testing.T) {
 	}
 }
 
-// typedAhead holds input "typed" before the prompt; flush discards it.
 type typedAhead struct {
 	pending string
 	flushed bool
@@ -599,7 +573,6 @@ func (r *typedAhead) Read(p []byte) (int, error) {
 	return n, nil
 }
 
-// A verification link that carries the code is refused (no pre-fill).
 func TestVerificationLinkWithTheCodeIsRefused(t *testing.T) {
 	for _, q := range []string{"/enroll?code=BCDFGHJK", "/enroll/bcdf-ghjk"} {
 		f := newFakeCP(t)
@@ -615,8 +588,6 @@ func TestVerificationLinkWithTheCodeIsRefused(t *testing.T) {
 	}
 }
 
-// key_version is 1 for a new machine; a replacement keeps the replaced
-// machine's ID with key_version 2 or more.
 func TestConfirmKeyVersion(t *testing.T) {
 	cases := []struct {
 		name              string
@@ -642,7 +613,6 @@ func TestConfirmKeyVersion(t *testing.T) {
 		if _, lerr := d.LoadEnrollment(); (lerr == nil) != c.ok {
 			t.Errorf("%s: persisted %v", c.name, lerr == nil)
 		}
-		// Only an enrollment of a new machine writes the first state.json.
 		_, serr := os.Stat(filepath.Join(d.Path(), state.FileName))
 		if want := c.ok && c.replaces == ""; (serr == nil) != want {
 			t.Errorf("%s: state.json written %v, want %v", c.name, serr == nil, want)
@@ -650,12 +620,8 @@ func TestConfirmKeyVersion(t *testing.T) {
 	}
 }
 
-// A new machine's first engine start reports no state loss: enrollment
-// wrote its state (otherwise its first run ends a deleted
-// app's shares lost_on_machine, not resource_gone). A replacement's first
-// start does: the replaced machine's grants are gone (lost_on_machine),
-// and its surviving terminals are adopted. A state.json in
-// the directory before enrollment is kept as it was.
+// Without enrollment's state.json, a new machine's first run would end a deleted
+// app's shares lost_on_machine, not resource_gone.
 func TestFirstStartAfterEnrollment(t *testing.T) {
 	enrolled := func(t *testing.T, replaces string, before []byte) (*devstate.Dir, state.Opened) {
 		t.Helper()
@@ -704,8 +670,6 @@ func TestFirstStartAfterEnrollment(t *testing.T) {
 			t.Fatalf("a kept state reported %+v", op)
 		}
 	})
-	// once enrolled, deleting state.json is state loss, not a
-	// first run, however soon after enrollment.
 	t.Run("deleted after enrollment", func(t *testing.T) {
 		d, _ := enrolled(t, "", nil)
 		if err := os.Remove(filepath.Join(d.Path(), state.FileName)); err != nil {

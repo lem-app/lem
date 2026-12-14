@@ -17,5 +17,4 @@
 
 package live_test
 
-// raceDetector is whether the test binary is built with -race.
 const raceDetector = false

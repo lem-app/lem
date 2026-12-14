@@ -31,7 +31,6 @@ import (
 	"github.com/lem-app/lem/internal/engine/resources/resource"
 )
 
-// recorder wraps a Runner and records every argv.
 type recorder struct {
 	Runner
 	mu   sync.Mutex
@@ -147,8 +146,7 @@ func TestCreateIsIdempotentAndUsesExactTargets(t *testing.T) {
 	}
 }
 
-// With only lem-<id>X present, Stop(<id>) returns nil and the other
-// session keeps running. Without '=' tmux prefix-matches and kills it.
+// Without '=' tmux prefix-matches lem-<id> to lem-<id>X and kills it.
 func TestStopUsesExactTarget(t *testing.T) {
 	s := tmuxtest.Start(t)
 	p := newProv(t, s)
@@ -166,8 +164,6 @@ func TestStopUsesExactTarget(t *testing.T) {
 	}
 }
 
-// The live-pane rule, remain-on-exit on the initial pane only, and the
-// absent-with-same-PID rule.
 func TestLivePaneAndAbsentRules(t *testing.T) {
 	s := tmuxtest.Start(t)
 	p := newProv(t, s)
@@ -179,10 +175,8 @@ func TestLivePaneAndAbsentRules(t *testing.T) {
 	splitPID := panePID(t, s, split)
 	s.Must(t, "send-keys", "-t", l.InitialPane, "exit 7", "Enter")
 	code := waitDead(t, s, l.InitialPane)
-	// Two passes: tmux may mark the pane dead before it has its status,
-	// and Classify then waits one pass (TestClassifyWaitsForReap).
-	// (The manager keeps an exit code once seen; the second pass no longer
-	// has the pane, so it reports none.)
+	// Two passes: tmux may mark the pane dead before it has its status, and Classify
+	// then waits one pass.
 	st := observe(t, p, rec)[id]
 	if st.ExitCode == nil {
 		st = observe(t, p, rec)[id]
@@ -206,7 +200,6 @@ func TestLivePaneAndAbsentRules(t *testing.T) {
 		t.Fatalf("session gone on the same server: %+v", st)
 	}
 
-	// kill-session from inside the shell is also exited, never lost.
 	id2 := newID()
 	l2 := create(t, p, id2)
 	s.Must(t, "send-keys", "-t", l2.InitialPane, s.Bin+" kill-session", "Enter")
@@ -217,8 +210,6 @@ func TestLivePaneAndAbsentRules(t *testing.T) {
 		t.Fatalf("kill-session from inside: %+v", st)
 	}
 
-	// The last live pane exiting leaves a dead initial pane (remain-on-exit):
-	// exited with its code, and the session is then killed.
 	id3 := newID()
 	l3 := create(t, p, id3)
 	s.Must(t, "send-keys", "-t", l3.InitialPane, "exit 4", "Enter")
@@ -235,9 +226,8 @@ func TestLivePaneAndAbsentRules(t *testing.T) {
 	}
 }
 
-// waitDead waits for pane to be dead and returns its exit status, or ""
-// when tmux has not reaped it (seen on tmux 3.3a in the test container:
-// pane_dead 1 with an empty pane_dead_status for seconds).
+// "" when tmux has not reaped it: tmux 3.3a shows pane_dead 1 with an empty
+// pane_dead_status for seconds.
 func waitDead(t *testing.T, s *tmuxtest.Server, pane string) string {
 	t.Helper()
 	var out string
@@ -254,8 +244,6 @@ func waitDead(t *testing.T, s *tmuxtest.Server, pane string) string {
 	return strings.TrimPrefix(out, "1:")
 }
 
-// A pane tmux marks dead before reaping it (no status, no signal yet) is
-// not acted on until a later pass, so its exit code is not lost.
 func TestClassifyWaitsForReap(t *testing.T) {
 	id := newID()
 	l := resource.TerminalLocal{InitialPane: "%0", ServerPID: 1, ServerStart: 1}
@@ -271,8 +259,6 @@ func TestClassifyWaitsForReap(t *testing.T) {
 	}
 }
 
-// The provider part: a new boot ID, or a new server without the session,
-// is lost.
 func TestPositiveEvidenceForLost(t *testing.T) {
 	s := tmuxtest.Start(t)
 	p := newProv(t, s)
@@ -291,9 +277,7 @@ func TestPositiveEvidenceForLost(t *testing.T) {
 	}
 }
 
-// With the server down and a canary ~/.tmux.conf, create is
-// unavailable, starts no server and touches no canary. Without -N the
-// engine's own new-session would start a server that reads ~/.tmux.conf.
+// Without -N the engine's own new-session would start a server that reads ~/.tmux.conf.
 func TestNeverStartsAServer(t *testing.T) {
 	s := tmuxtest.New(t) // not started
 	canary := filepath.Join(s.Dir, "canary")
@@ -327,7 +311,6 @@ func TestNeverStartsAServer(t *testing.T) {
 	}
 }
 
-// unitExecStart reads ExecStart from an embedded unit.
 func unitExecStart(t *testing.T, name string) []string {
 	t.Helper()
 	b, err := Units.ReadFile("units/" + name)
@@ -343,9 +326,6 @@ func unitExecStart(t *testing.T, name string) []string {
 	return nil
 }
 
-// lem-tmux.service's own ExecStart, with a canary ~/.tmux.conf
-// planted before the server starts: the Lem config is used and the canary
-// is never touched.
 func TestUnitUsesLemConfig(t *testing.T) {
 	s := tmuxtest.New(t)
 	runtime := filepath.Join(s.Dir, "run")
@@ -383,8 +363,6 @@ func TestUnitUsesLemConfig(t *testing.T) {
 	}
 }
 
-// The unit files: no PartOf/BindsTo between the engine and lem-tmux,
-// separate RuntimeDirectory, -D in the foreground.
 func TestUnitsAreIndependent(t *testing.T) {
 	engine, _ := Units.ReadFile("units/lem-engine.service")
 	tm, _ := Units.ReadFile("units/lem-tmux.service")
@@ -393,9 +371,8 @@ func TestUnitsAreIndependent(t *testing.T) {
 			t.Fatalf("units must not use %s", bad)
 		}
 	}
-	// RestartPreventExitStatus=3 4: lem engine run's status for a removed
-	// machine (cmd/lem exitRevoked) and for a newer enrollment.json
-	// (exitNewerState), which a restart would only repeat.
+	// 3 and 4: lem engine run's exits for a removed machine and a newer
+	// enrollment.json, which a restart would only repeat.
 	for _, want := range []string{"Wants=lem-tmux.service", "After=lem-tmux.service", "RuntimeDirectory=lem\n", "RuntimeDirectoryMode=0700",
 		"RestartPreventExitStatus=3 4\n", "StartLimitIntervalSec=60\n", "StartLimitBurst=5\n", "Environment=LEM_TMUX_BIN=@TMUX_BIN@\n"} {
 		if !strings.Contains(string(engine), want) {
@@ -428,8 +405,6 @@ func TestUnitsAreIndependent(t *testing.T) {
 	}
 }
 
-// Cwd validation, the resolved path passed to tmux, and the passwd
-// shell.
 func TestCwdValidatedAndResolved(t *testing.T) {
 	s := tmuxtest.Start(t)
 	p := newProv(t, s)
@@ -480,8 +455,6 @@ func TestCwdValidatedAndResolved(t *testing.T) {
 	}
 }
 
-// The shell's source: with $SHELL=/bin/false the session runs the passwd
-// shell.
 func TestShellFromPasswd(t *testing.T) {
 	s := tmuxtest.Start(t)
 	t.Setenv("SHELL", "/bin/false")
@@ -506,8 +479,6 @@ func TestShellFromPasswd(t *testing.T) {
 	}
 }
 
-// The provider part: no systemd --user, or no tmux: unsupported with a
-// reason, and nothing is spawned.
 func TestNoEmulation(t *testing.T) {
 	s := tmuxtest.Start(t)
 	p := newProv(t, s)
@@ -582,7 +553,6 @@ func TestAttachCommand(t *testing.T) {
 	}
 }
 
-// Adoption parses names strictly: only lem-trm_<ULID> is an orphan.
 func TestOrphansAreStrict(t *testing.T) {
 	s := tmuxtest.Start(t)
 	p := newProv(t, s)

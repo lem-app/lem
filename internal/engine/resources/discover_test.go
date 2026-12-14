@@ -87,11 +87,8 @@ func listenTitled(t *testing.T, title string) int {
 	return ln.Addr().(*net.TCPAddr).Port
 }
 
-// ownScan is app.discover's scan, loopback.Discover, over the live rows of
-// this process's own sockets only (loopbacktest.OwnProc): the namespace's
-// whole table lists every test binary's listeners in the container, and a
-// scan sends each of them a GET /. The engine's own request must name the
-// live tables.
+// Only this process's own sockets: the namespace's table lists every test
+// binary's listeners, and a scan sends each of them a GET /.
 func ownScan(t *testing.T) func(context.Context, loopback.DiscoverRequest) ([]loopback.Discovered, bool, error) {
 	return func(ctx context.Context, req loopback.DiscoverRequest) ([]loopback.Discovered, bool, error) {
 		if req.ProcRoot != "/proc" || req.GuardProcRoot != "" {
@@ -102,9 +99,6 @@ func ownScan(t *testing.T) func(context.Context, loopback.DiscoverRequest) ([]lo
 	}
 }
 
-// The owner's app.discover: a sealed answer only the request's key opens,
-// listing the test's own listener with its title, leaving out a port that
-// is already an app; nothing is recorded as an operation.
 func TestAppDiscoverOwner(t *testing.T) {
 	// Serial: its scan sends GET / to every listener of the process, other
 	// tests' apps among them.
@@ -141,7 +135,6 @@ func TestAppDiscoverOwner(t *testing.T) {
 	if _, err := protocol.OpenDiscovery(k, "dk2", b); err == nil {
 		t.Fatal("the answer opened for another operation key")
 	}
-	// Nothing kept: no operation record, and the same key scans again.
 	if o.OpID != "" {
 		t.Errorf("app.discover recorded an operation: %q", o.OpID)
 	}
@@ -160,13 +153,8 @@ func TestAppDiscoverOwner(t *testing.T) {
 	}
 }
 
-// app.discover is the owner's alone. A guest's
-// grant, even one holding a share and the action, a grant for app.create
-// only, a grant for another machine and a target other than this machine
-// are all refused before anything is read; a bad reply_key is refused
-// before anything is read or dialled. The scan (e.discover) is the only
-// thing that reads a table or dials a title server: a refusal never
-// reaches it.
+// The scan (e.discover) is the only thing that reads a table or dials a
+// title server: a refusal never reaches it.
 func TestAppDiscoverRefused(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)

@@ -29,8 +29,6 @@ func envOf(m map[string]string) func(string) (string, bool) {
 	return func(k string) (string, bool) { v, ok := m[k]; return v, ok }
 }
 
-// The control core is no longer optional: without configuration the
-// binary refuses to start instead of serving the upstream server.
 func TestRefusesToStartWithoutConfiguration(t *testing.T) {
 	err := run(context.Background(), envOf(nil), nil, func(http.Handler) { t.Fatal("started") })
 	if err == nil || !strings.Contains(err.Error(), "LEM_CONFIG") {
@@ -42,7 +40,6 @@ func TestRefusesToStartWithoutConfiguration(t *testing.T) {
 	}
 }
 
-// A configuration without signup refuses startup.
 func TestRefusesToStartWithoutSignUp(t *testing.T) {
 	dir := t.TempDir()
 	cfg := filepath.Join(dir, "cp.json")
@@ -59,9 +56,6 @@ func TestRefusesToStartWithoutSignUp(t *testing.T) {
 	}
 }
 
-// With a configuration it serves the core, and nothing of the retired
-// upstream surface (no unauthenticated device registration; no /status,
-// /install, /setup, /firmware, pairing, plugins or single-page app).
 func TestServesTheCoreOnly(t *testing.T) {
 	dir := t.TempDir()
 	cfg := filepath.Join(dir, "cp.json")

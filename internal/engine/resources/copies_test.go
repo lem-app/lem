@@ -34,8 +34,6 @@ import (
 	"github.com/lem-app/lem/internal/protocol"
 )
 
-// typed waits until a pane shows mark-42: the command it was sent ran
-// (for a pane no attachment shows).
 func typed(t *testing.T, e *env, target, cmd, mark string) {
 	t.Helper()
 	e.srv.Must(t, "send-keys", "-t", target, strings.TrimSuffix(cmd, "\r"), "Enter")
@@ -46,10 +44,6 @@ func typed(t *testing.T, e *env, target, cmd, mark string) {
 	}
 }
 
-// an attachment whose SYN said "copy":false starts no watch (no
-// pipe on the session) and is handed no copy, even while
-// another attachment of the terminal takes them; with only it left, the
-// watch ends.
 func TestTerminalProgramCopyDeclined(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
@@ -97,9 +91,7 @@ func TestTerminalProgramCopyDeclined(t *testing.T) {
 	waitWatch(t, e, a, 0)
 }
 
-// a copy is handed on only from a pane the terminal's viewers see:
-// one from a window not shown (status is off, so nothing says it is there)
-// reaches nothing; one from a split in the window shown does.
+// Status is off, so nothing shows the hidden window is there.
 func TestTerminalProgramCopyVisibleOnly(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
@@ -113,8 +105,6 @@ func TestTerminalProgramCopyVisibleOnly(t *testing.T) {
 	pa := "=lem-" + a + ":"
 	hidden := e.srv.Must(t, "new-window", "-d", "-t", pa, "-P", "-F", "#{pane_id}")
 	split := e.srv.Must(t, "split-window", "-d", "-t", pa, "-P", "-F", "#{pane_id}")
-	// An input (as the one that would make them) has the watch list the
-	// panes again: those of the window shown are piped, and only those.
 	if _, err := s.Write([]byte("\r")); err != nil {
 		t.Fatal(err)
 	}
@@ -132,11 +122,6 @@ func TestTerminalProgramCopyVisibleOnly(t *testing.T) {
 	}
 }
 
-// a pane moved out of the terminal's session (join-pane into
-// another terminal's window) keeps the watch's pipe until the watch lists
-// the panes again (at the owner's next input), but a copy it prints
-// meanwhile reaches nothing: the engine hands on only a copy from a pane
-// of the window the terminal shows. Then its pipe is closed.
 func TestTerminalProgramCopySwitchedAway(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
@@ -173,11 +158,6 @@ func TestTerminalProgramCopySwitchedAway(t *testing.T) {
 	}
 }
 
-// The watch reads the panes only for its window after the attachment's
-// input: after a longer spell without any, a copy printed (here by a
-// tmux command, not the attachment) reaches nothing, as the frame would
-// drop it; the attachment's next input continues the panes before it
-// reaches the program, so the copy the program makes on it is handed on.
 func TestTerminalProgramCopyAfterIdle(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
@@ -191,8 +171,8 @@ func TestTerminalProgramCopyAfterIdle(t *testing.T) {
 	out := collect(s)
 	waitClients(t, e, a, 1, 3*time.Second)
 	waitWatch(t, e, a, 1)
-	// The pane prints while the watch reads it (a pane it has not seen
-	// print is paused at its first output after the window).
+	// A pane the watch has not seen print is paused at its first output after
+	// the window.
 	if _, err := s.Write([]byte("echo first-$((40+2))\r")); err != nil {
 		t.Fatal(err)
 	}
@@ -205,8 +185,7 @@ func TestTerminalProgramCopyAfterIdle(t *testing.T) {
 	if out.has(osc("with no input")) || copied(a) != 0 {
 		t.Fatal("a copy was read with no input for longer than the window")
 	}
-	// What the terminal sends of itself (a cursor report, focus, mouse
-	// motion) does not open it: a program that queries would keep it open.
+	// A program that queries would keep it open if these counted.
 	if _, err := s.Write([]byte("\x1b[12;40R\x1b[I\x1b[<35;3;3M")); err != nil {
 		t.Fatal(err)
 	}
@@ -226,17 +205,12 @@ func TestTerminalProgramCopyAfterIdle(t *testing.T) {
 		}
 		time.Sleep(window + 400*time.Millisecond)
 	}
-	// What the pane printed while paused is never handed on later: tmux
-	// continues a pane from now.
+	// tmux continues a pane from now.
 	if out.has(osc("with no input")) || out.has(osc("after a reply")) {
 		t.Fatal("a copy printed while the watch was paused was handed on once it read again")
 	}
 }
 
-// What the terminal sends of itself does not count as the user's input:
-// mouse motion and the wheel, xterm.js's replies to a program's queries
-// and its focus reports. Keys, buttons, pastes, and what could be a key,
-// do.
 func TestUserInput(t *testing.T) {
 	parallel(t)
 	for _, c := range []struct {
@@ -301,8 +275,6 @@ func TestUserInput(t *testing.T) {
 	}
 }
 
-// once the attachment's lease is revoked (its stream closed), no
-// pipe remains on the session and a copy made afterwards reaches nothing.
 func TestTerminalProgramCopyRevoked(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
@@ -327,12 +299,10 @@ func TestTerminalProgramCopyRevoked(t *testing.T) {
 
 func b64s(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
 
-// osc is what the frame receives for a copy of text: the engine's own
-// OSC 52, with the ESC byte (a typed command's echo has only "\033").
+// A typed command's echo has only "\033", never the ESC byte.
 func osc(text string) string { return "\x1b]52;c;" + b64s(text) + "\x07" }
 
-// printfSet is a shell command writing a plain OSC 52 set of text, then a
-// marker the shell computes (so the echo of the command is not it).
+// The marker is computed by the shell, so the command's echo does not match it.
 func printfSet(text, mark string) string {
 	return `printf '\033]52;c;%s\007' ` + b64s(text) + `; echo ` + mark + `-$((40+2))` + "\r"
 }
@@ -344,8 +314,6 @@ func copiedCounter(e *env) func(id string) int {
 	return func(id string) int { mu.Lock(); defer mu.Unlock(); return n[id] }
 }
 
-// waitRunning waits for terminal id's watch to run, its window open or
-// not.
 func waitRunning(t *testing.T, e *env, id string) {
 	t.Helper()
 	if !tmuxtest.Eventually(5*time.Second, func() bool {
@@ -360,8 +328,7 @@ func waitRunning(t *testing.T, e *env, id string) {
 
 func waitWatch(t *testing.T, e *env, id string, n int) {
 	t.Helper()
-	// A watch an attachment's arrival started reads from its start: its
-	// pipes are open then (one started again waits for an input: waitRunning).
+	// One started again waits for an input instead (waitRunning).
 	if !tmuxtest.Eventually(5*time.Second, func() bool {
 		p := e.srv.Pipes(t, "lem-"+id)
 		return (n > 0) == (p > 0) && e.srv.ControlClients(t, "lem-"+id) == 0
@@ -370,12 +337,6 @@ func waitWatch(t *testing.T, e *env, id string, n int) {
 	}
 }
 
-// a program's plain OSC 52 set in a terminal reaches that
-// terminal's attachment, as an OSC 52 in its output, and no other
-// terminal's; a query is never forwarded and never answered; a copy made
-// while nobody is attached is gone, not kept for the next attachment; and
-// after an engine restart (the tmux server lives on) copies flow again
-// through one new client, the old one gone.
 func TestTerminalProgramCopy(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
@@ -404,8 +365,7 @@ func TestTerminalProgramCopy(t *testing.T) {
 		t.Fatal("terminal A's copy reached terminal B's attachment")
 	}
 
-	// A query: nothing forwarded, nothing answered (raw, so a reply is read
-	// as it comes; whatever came back within 2 s, as base64).
+	// Raw, so a reply is read as it comes; whatever came back within 2 s, as base64.
 	cmd := `stty raw -echo; printf '\033]52;c;?\007'; r=$(timeout --foreground 2 dd bs=4096 count=1 2>/dev/null | base64 | tr -d '\n'); stty sane; echo "q[$r]-$((1+1))"` + "\r"
 	if _, err := sa.Write([]byte(cmd)); err != nil {
 		t.Fatal(err)
@@ -430,8 +390,6 @@ func TestTerminalProgramCopy(t *testing.T) {
 		t.Fatal("a query was forwarded to the attachment")
 	}
 
-	// Nobody attached: the watch ends with the last attachment, and a copy
-	// made meanwhile reaches no later one.
 	before := copied(a)
 	_ = sa.Close()
 	waitClients(t, e, a, 0, 3*time.Second)
@@ -447,8 +405,8 @@ func TestTerminalProgramCopy(t *testing.T) {
 	if !tmuxtest.Eventually(5*time.Second, func() bool { return outA2.has("back-2") }) {
 		t.Fatal("no output after re-attaching")
 	}
-	// (The screen tmux redraws on attach shows the typed command, base64
-	// included, so the check is for the sequence itself.)
+	// tmux redraws the typed command, base64 included, on attach, so the check is
+	// for the sequence itself.
 	if outA2.has(osc("while nobody watched")) {
 		t.Fatal("a copy made while nobody was attached reached a later attachment")
 	}
@@ -456,8 +414,6 @@ func TestTerminalProgramCopy(t *testing.T) {
 		t.Fatalf("a copy made while nobody was attached was handed on (%d copies, want %d)", n, before)
 	}
 
-	// Engine restart: the old watches end with the old Manager, the new
-	// one watches again on attach.
 	_ = sa2.Close()
 	e.restart()
 	waitWatch(t, e, a, 0)
@@ -477,7 +433,6 @@ func TestTerminalProgramCopy(t *testing.T) {
 		t.Fatalf("copied %d times", copied(a))
 	}
 
-	// terminal.stop ends the watch with the attachments.
 	if o := e.op("stop", resource.OpTerminalStop, trm(a), `{}`); o.State != resource.OpSucceeded {
 		t.Fatalf("stop: %+v", o)
 	}
@@ -486,8 +441,6 @@ func TestTerminalProgramCopy(t *testing.T) {
 	}
 }
 
-// Every attachment of the terminal gets the copy; and a pane copying in a
-// burst is held to CopyBurst copies (then CopyRate a second).
 func TestTerminalProgramCopyFanOutAndRate(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
@@ -499,7 +452,7 @@ func TestTerminalProgramCopyFanOutAndRate(t *testing.T) {
 	defer s2.Close()
 	o1, o2 := collect(s1), collect(s2)
 	waitClients(t, e, a, 2, 3*time.Second)
-	waitWatch(t, e, a, 1) // one watch for both
+	waitWatch(t, e, a, 1)
 	if _, err := s1.Write([]byte(printfSet("to both", "one"))); err != nil {
 		t.Fatal(err)
 	}
@@ -518,15 +471,13 @@ func TestTerminalProgramCopyFanOutAndRate(t *testing.T) {
 	o1.mu.Lock()
 	inOut := strings.Count(o1.buf.String(), "\x1b]52;c;QUFB\x07")
 	o1.mu.Unlock()
-	// The loop takes well under a second: at most the burst and what the
-	// rate refills meanwhile.
+	// The loop takes well under a second: at most the burst and what the rate
+	// refills meanwhile.
 	if n < 1 || n > CopyBurst+CopyRate || inOut != n {
 		t.Fatalf("a burst of 40 copies handed on %d (in the output %d), want 1 to %d", n, inOut, CopyBurst+CopyRate)
 	}
 }
 
-// tail reads a stream, keeping only its last bytes, and notes whether
-// each wanted string has gone by.
 type tail struct {
 	mu    sync.Mutex
 	last  []byte
@@ -565,13 +516,8 @@ func watchTail(r io.Reader, want ...string) *tail {
 
 func (t *tail) has(w string) bool { t.mu.Lock(); defer t.mu.Unlock(); return t.found[w] }
 
-// A pane printing fast is not held back by the watch, whose reads are
-// rate-limited (tmux pauses the pane for the watch's client instead, and
-// the watch continues it); copies flow again after the flood. Output in
-// about the second after a flood that outran the watch is queued behind
-// what tmux still holds for it and discarded with it, so the copy comes
-// once the pane has settled (a second after the flood), on an input of
-// its own.
+// Output in the second after a flood is queued behind what tmux still holds
+// and discarded with it, so the copy comes once the pane has settled.
 func TestTerminalProgramCopyUnderFlood(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
@@ -598,7 +544,6 @@ func TestTerminalProgramCopyUnderFlood(t *testing.T) {
 	if !tmuxtest.Eventually(10*time.Second, func() bool { return out.has("settle-42") }) {
 		t.Fatal("the pane did not settle")
 	}
-	// The copy is made on an input of its own, as a user's would be.
 	if _, err := s.Write([]byte(printfSet("after the flood", "after"))); err != nil {
 		t.Fatal(err)
 	}

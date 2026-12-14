@@ -17,22 +17,9 @@
 
 package probe
 
-// Sharing between Lem users through the real stack:
-// the control plane's shares, invitations and guest connections, the
-// engine's grants and view attachments, real tmux, real WebRTC. Three
-// accounts (and a fourth): alice owns the machines, bob is the grantee,
-// dave a stranger, erin claims bob's address unverified.
-//
-// One world, one test, its steps in order (the grant made in one step is
-// what the next ones use). A step whose prerequisite was filtered out with
-// -test.run is skipped; one whose prerequisite failed fails. The expiry
-// share is made first and checked last, so its five minutes (the shortest
-// lifetime the API takes) run under the other steps.
-//
-// The unit S-tests (internal/cp/live/sharing_test.go,
-// internal/engine/host/sharing_test.go) plant each attack against fakes;
-// these check that the real pieces, together, hold. Each security
-// assertion was seen to fail with its control removed.
+// One world, its steps in order: a step uses what earlier ones built. The
+// expiry share is made first and checked last, so its five minutes (the
+// shortest lifetime the API takes) run under the other steps.
 
 import (
 	"bytes"
@@ -55,38 +42,33 @@ import (
 const (
 	dave = "dave"
 	erin = "erin"
-	// expiryLifetime is the shortest lifetime a share may have (the
-	// schema's minimum).
+	// The schema's minimum share lifetime, in seconds.
 	expiryLifetime = 300
-	// presenceWithin bounds presence: the owner sees a viewer this soon
-	// after the attachment.
 	presenceWithin = 2 * time.Second
-	// revokedWithin: a revoked guest's streams close this soon.
-	revokedWithin = 5 * time.Second
+	revokedWithin  = 5 * time.Second
 )
 
-// shareWorld is the test's state, built step by step.
 type shareWorld struct {
 	owner, bob, dave, erin *Browser
 	ownerAuth              time.Time // owner's last sign-in or step-up
 	ownerSig, bobSig       *Signal
 	daveSig, erinSig       *Signal
-	a, b                   string // machine IDs
-	t1, t2, tc, tt, te, tb string // terminals (see newShareWorld)
+	a, b                   string
+	t1, t2, tc, tt, te, tb string
 	tm                     string
 	ghostMachine           string
 	erinRefusals           int
 
 	ran, done map[string]bool // steps started, and those that returned (not stopped by Fatal)
 
-	view   wire.ShareView // T1, Can view, bob (accept-confirm)
-	oc     *Conn          // the owner's connection to T1
-	aT1    *Terminal      // the owner's attachment to T1
-	aT2    *Terminal      // and to T2
-	secret string         // what T2 shows, which no viewer of T1 may see
-	bc     *Conn          // bob's guest connection to T1
-	bT     *Terminal      // his view of T1
-	guess  wire.ShareView // the share erin's guessing ends on (guessing)
+	view   wire.ShareView
+	oc     *Conn
+	aT1    *Terminal
+	aT2    *Terminal
+	secret string // what T2 shows, which no viewer of T1 may see
+	bc     *Conn
+	bT     *Terminal
+	guess  wire.ShareView
 
 	exp struct {
 		share    wire.ShareView
@@ -96,7 +78,6 @@ type shareWorld struct {
 	}
 }
 
-// as is b reporting to t.
 func as(t *testing.T, b *Browser) *Browser { c := *b; c.T = t; return &c }
 
 func (w *shareWorld) run(t *testing.T, name string, f func(t *testing.T)) {
@@ -107,9 +88,6 @@ func (w *shareWorld) run(t *testing.T, name string, f func(t *testing.T)) {
 	})
 }
 
-// needs skips a step whose prerequisite did not run and fails one whose
-// prerequisite stopped before building what the step uses (a
-// prerequisite that only reported failures leaves it).
 func (w *shareWorld) needs(t *testing.T, steps ...string) {
 	t.Helper()
 	for _, s := range steps {
@@ -163,10 +141,8 @@ func newShareWorld(t *testing.T) *shareWorld {
 	w.ghostMachine = otherID(t, w.a)
 	w.ownerSig, w.bobSig = w.owner.Signal(), w.bob.Signal()
 	w.daveSig, w.erinSig = w.dave.Signal(), w.erin.Signal()
-	// T1 is shared with bob to view; T2, beside it, never; TC for the caps
-	// and the owner's revocation; TT to type; TE expires; TB is on machine
-	// b, whose engine is offline when its share is revoked; TM is shared by
-	// email, given when bob accepts.
+	// TB is on machine b, whose engine is offline when its share is revoked;
+	// TM is shared by email.
 	for _, x := range []struct {
 		id      *string
 		machine string
@@ -178,8 +154,6 @@ func newShareWorld(t *testing.T) *shareWorld {
 	return w
 }
 
-// stepUp re-authenticates the owner (confirm, "Can type", and an
-// invitation by email need it).
 func (w *shareWorld) stepUp(t *testing.T) {
 	t.Helper()
 	as(t, w.owner).StepUp()
@@ -188,7 +162,6 @@ func (w *shareWorld) stepUp(t *testing.T) {
 
 func mark() string { return strconv.FormatInt(time.Now().UnixNano(), 36) }
 
-// invite is the owner's invitation, which must be made.
 func (w *shareWorld) invite(t *testing.T, machine, resource, role, email string, lifetime int64) (wire.ShareView, string) {
 	t.Helper()
 	st, code, c := as(t, w.owner).Invite(wire.ShareCreateRequest{MachineID: machine, Resource: resource, Role: role, Email: email, Lifetime: lifetime})
@@ -198,15 +171,11 @@ func (w *shareWorld) invite(t *testing.T, machine, resource, role, email string,
 	return c.Share, c.Token
 }
 
-// accept is b's acceptance of an invitation by link, which must succeed and
-// wait for the owner's confirm.
 func accept(t *testing.T, b *Browser, req wire.InvitationRequest) wire.ShareView {
 	t.Helper()
 	return acceptAs(t, b, req, "accepted")
 }
 
-// acceptGiven is b's acceptance of an invitation to b's email, which must
-// give access at once.
 func acceptGiven(t *testing.T, b *Browser, req wire.InvitationRequest) wire.ShareView {
 	t.Helper()
 	s := acceptAs(t, b, req, "active")
@@ -225,7 +194,6 @@ func acceptAs(t *testing.T, b *Browser, req wire.InvitationRequest, want string)
 	return s
 }
 
-// shown is share id as the owner's sharing list shows it.
 func (w *shareWorld) shown(t *testing.T, id string) wire.ShareView {
 	t.Helper()
 	s, ok := Find(as(t, w.owner).Shares(), id)
@@ -235,8 +203,6 @@ func (w *shareWorld) shown(t *testing.T, id string) wire.ShareView {
 	return s
 }
 
-// confirm steps the owner up and confirms the share as her list shows it;
-// it must become active.
 func (w *shareWorld) confirm(t *testing.T, id string) wire.ShareView {
 	t.Helper()
 	w.stepUp(t)
@@ -247,13 +213,11 @@ func (w *shareWorld) confirm(t *testing.T, id string) wire.ShareView {
 	return s
 }
 
-// share is a confirmed share of resource with bob, by link.
 func (w *shareWorld) share(t *testing.T, machine, resource, role string, lifetime int64) wire.ShareView {
 	t.Helper()
 	return w.shareWith(t, w.bob, machine, resource, role, lifetime)
 }
 
-// shareWith is share with another grantee.
 func (w *shareWorld) shareWith(t *testing.T, who *Browser, machine, resource, role string, lifetime int64) wire.ShareView {
 	t.Helper()
 	s, tok := w.invite(t, machine, resource, role, "", lifetime)
@@ -261,7 +225,6 @@ func (w *shareWorld) shareWith(t *testing.T, who *Browser, machine, resource, ro
 	return w.confirm(t, s.ID)
 }
 
-// guest is bob's guest connection under s, which must be made.
 func (w *shareWorld) guest(t *testing.T, s wire.ShareView) *Conn {
 	t.Helper()
 	c, err := w.bobSig.Connect(s.MachineID, s.Resource, ConnOpts{ShareID: s.ID})
@@ -271,8 +234,6 @@ func (w *shareWorld) guest(t *testing.T, s wire.ShareView) *Conn {
 	return c
 }
 
-// raw is one call of b's, its status and exact body; body is a wire
-// request or nil.
 func raw(t *testing.T, b *Browser, method, path string, body any) (int, []byte) {
 	t.Helper()
 	b = as(t, b)
@@ -290,10 +251,8 @@ func raw(t *testing.T, b *Browser, method, path string, body any) (int, []byte) 
 	return b.APIRaw(method, path, enc)
 }
 
-// endBody is the body of POST /v1/shares/{id}/{how} that the owner's
-// screen would send about bob's Can view share: confirm names its terms,
-// revoke and leave are empty. A refusal then has the share to blame, not
-// the body.
+// The body the owner's screen would send, so a refusal has the share to
+// blame, not the body.
 func (w *shareWorld) endBody(how string) any {
 	if how != "confirm" {
 		return nil
@@ -301,8 +260,6 @@ func (w *shareWorld) endBody(how string) any {
 	return &wire.ShareConfirmRequest{GranteeID: w.bob.UserID, Role: RoleViewer, Lifetime: w.view.Lifetime}
 }
 
-// uniform asserts that a call about something real and the same call
-// about something that does not exist get byte-identical 404s.
 func uniform(t *testing.T, what string, call func(id string) (int, []byte), real, ghost string) {
 	t.Helper()
 	sr, br := call(real)
@@ -312,7 +269,6 @@ func uniform(t *testing.T, what string, call func(id string) (int, []byte), real
 	}
 }
 
-// guestCall is POST /v1/connections under a share, raw.
 func guestCall(t *testing.T, b *Browser, machine, resource, share string) (int, []byte) {
 	t.Helper()
 	_, der, _ := newCert()
@@ -320,7 +276,6 @@ func guestCall(t *testing.T, b *Browser, machine, resource, share string) (int, 
 		Resource: resource, FPB: protocol.CertificateFingerprint(der).X5tS256(), Transport: "auto", ShareID: share})
 }
 
-// refused asserts that a SYN on c is reset with the uniform not_found.
 func refused(t *testing.T, c *Conn, what string, syn any) {
 	t.Helper()
 	if err := notFound(c, syn); err != nil {
@@ -328,7 +283,6 @@ func refused(t *testing.T, c *Conn, what string, syn any) {
 	}
 }
 
-// notFound is nil if a SYN on c is reset with the uniform not_found.
 func notFound(c *Conn, syn any) error {
 	st := c.Open(syn, true)
 	_, err := st.Next(10 * time.Second)
@@ -339,10 +293,6 @@ func notFound(c *Conn, syn any) error {
 	return nil
 }
 
-// ---- the steps ------------------------------------------------------------------
-
-// expiry-start: a "Can view" share of TE that lives the shortest lifetime;
-// bob views it. expiry-end checks that it ends then.
 func (w *shareWorld) expiryStart(t *testing.T) {
 	s := w.share(t, w.a, w.te, RoleViewer, expiryLifetime)
 	w.exp.share = s
@@ -361,11 +311,9 @@ func (w *shareWorld) expiryStart(t *testing.T) {
 	go func() { <-c.Dead(); w.exp.died <- time.Now() }()
 }
 
-// strangers: an invitation bound to bob's address is refused to dave
-// (verified, another address) and to erin (bob's address, unverified) at
-// every step, and none of it changes the invitation: an invitation by email
-// gives access when accepted, only ever to its address.
-// (accept-confirm then checks that the engine was sent no grant of T1.)
+// An invitation bound to bob's address is refused to dave (verified,
+// another address) and erin (bob's address, unverified) at every step, and
+// none of it changes the invitation.
 func (w *shareWorld) strangers(t *testing.T) {
 	w.stepUp(t) // an invitation by email needs a fresh sign-in
 	s, tok := w.invite(t, w.a, w.t1, RoleViewer, "bob@lem.test", 0)
@@ -394,8 +342,6 @@ func (w *shareWorld) strangers(t *testing.T) {
 			w.erinRefusals++
 		}
 	}
-	// By ID, an invitation is the uniform not_found to anyone it is not
-	// addressed to.
 	for _, b := range []*Browser{w.dave, w.erin} {
 		uniform(t, b.Sub+"'s lookup by ID", func(id string) (int, []byte) {
 			return raw(t, b, http.MethodPost, "/v1/invitations/lookup", &wire.InvitationRequest{ShareID: id})
@@ -412,9 +358,7 @@ func (w *shareWorld) strangers(t *testing.T) {
 	}
 }
 
-// accept-confirm: bob accepts an invitation by link; nothing is granted
-// until the owner confirms, with a fresh step-up, from her own page; then
-// the engine holds the grant.
+// Nothing is granted until the owner confirms, with a fresh step-up.
 func (w *shareWorld) acceptConfirm(t *testing.T) {
 	s, tok := w.invite(t, w.a, w.t1, RoleViewer, "", 0)
 	ghost := otherID(t, s.ID)
@@ -423,34 +367,27 @@ func (w *shareWorld) acceptConfirm(t *testing.T) {
 		look.Resource != w.t1 || look.MachineAlias == "" || look.Email != "" || look.Addressed {
 		t.Fatalf("bob's lookup: %d %s %+v", st, code, look)
 	}
-	// a link never gives access by itself; the
-	// acceptance waits for the owner.
 	accept(t, w.bob, wire.InvitationRequest{Token: tok})
 	if st, code, _ := as(t, w.dave).Invitation("accept", wire.InvitationRequest{Token: tok}); st != http.StatusNotFound {
 		t.Errorf("dave with the link bob already used: %d %s", st, code)
 	}
-	// Accepted grants nothing: bob's connection is what one under
-	// no share gets.
 	uniform(t, "bob's connection under an accepted, unconfirmed share", func(id string) (int, []byte) {
 		return guestCall(t, w.bob, w.a, w.t1, id)
 	}, s.ID, ghost)
-	// What the owner checks before confirming: the account that accepted.
 	got, _ := Find(as(t, w.owner).Shares(), s.ID)
 	if got.State != "accepted" || got.GranteeID != w.bob.UserID || got.GranteeName != "Bob" || got.GranteeEmail != "bob@lem.test" ||
 		got.GranteeProvider != "Test IdP" || got.GranteeSince == nil {
 		t.Fatalf("the owner's view of the accepted share: %+v", got)
 	}
-	// The engine's grants of T1 (its log), as the owner's operation
-	// permits asked. No step before this one shares T1.
+	// No step before this one shares T1.
 	grant := regexp.MustCompile(`resources: share\.grant op_[0-9A-Z]+ ` + w.t1 + `: succeeded`)
 	grants := func() int { return len(grant.FindAllString(top.Log("a-engine.log"), -1)) }
 	if n := grants(); n != 0 {
 		t.Fatalf("precondition: the engine granted T1 %d times before any confirm", n)
 	}
 
-	// The confirm names what the owner saw: a share that
-	// is not that is conflict, and the engine is sent nothing (counted
-	// below, after the one grant).
+	// A confirm whose terms are not the share's is conflict, and the engine is
+	// sent nothing (counted below, after the one grant).
 	w.stepUp(t)
 	seen := Terms(got)
 	for what, terms := range map[string]wire.ShareConfirmRequest{
@@ -466,8 +403,8 @@ func (w *shareWorld) acceptConfirm(t *testing.T) {
 		t.Fatalf("after the refused confirms: %+v", now)
 	}
 
-	// Two confirms at once (a double click, two tabs): one is the grant,
-	// the other conflict.
+	// Two confirms at once (a double click, two tabs): one grants, the other is
+	// conflict.
 	body, err := wire.Encode(wire.ChanHTTP, &seen)
 	if err != nil {
 		t.Fatal(err)
@@ -526,11 +463,8 @@ func (w *shareWorld) acceptConfirm(t *testing.T) {
 	}
 }
 
-// email-access: an invitation to bob's email gives access
-// when he accepts it, with no confirm: one grant on the engine for two
-// acceptances at once, the owner told who it was, bob connected at once;
-// erin, with bob's address unverified, is refused and gives no access; and
-// Stop sharing ends it at once.
+// By email: acceptance gives access with no confirm, one grant for two
+// acceptances at once; erin, with bob's address unverified, is refused.
 func (w *shareWorld) emailAccess(t *testing.T) {
 	grant := regexp.MustCompile(`resources: share\.grant op_[0-9A-Z]+ ` + w.tm + `: succeeded`)
 	grants := func() int { return len(grant.FindAllString(top.Log("a-engine.log"), -1)) }
@@ -551,9 +485,8 @@ func (w *shareWorld) emailAccess(t *testing.T) {
 		t.Errorf("after erin's acceptance the invitation is %+v", got)
 	}
 
-	// Two acceptances at once (the link and Shared with me, two tabs): one
-	// is the acceptance, and access; the other the not_found of a spent
-	// invitation.
+	// Two acceptances at once (two tabs): one gives access, the other gets a
+	// spent invitation's not_found.
 	type answer struct {
 		st   int
 		body []byte
@@ -599,9 +532,8 @@ func (w *shareWorld) emailAccess(t *testing.T) {
 		t.Errorf("a Can view share's default lifetime from the acceptance: not_after in %s", d)
 	}
 	Eventually(t, 10*time.Second, "the engine's share.grant for TM", func() bool { return grants() >= 1 })
-	// The owner is told, not asked: who accepted, that it is active, and a
-	// notice kept until dismissed (the inviting session is forgotten, so
-	// addressed no longer promises anything).
+	// The inviting session is forgotten, so addressed no longer promises
+	// anything.
 	got, _ := Find(as(t, w.owner).Shares(), s.ID)
 	if got.State != "active" || got.GranteeID != w.bob.UserID || got.GranteeName != "Bob" || got.GranteeEmail != "bob@lem.test" ||
 		got.GranteeProvider != "Test IdP" || got.Email != "bob@lem.test" || !got.JoinedNotice || got.Addressed {
@@ -637,8 +569,6 @@ func (w *shareWorld) emailAccess(t *testing.T) {
 	uniform(t, "bob's connection after Stop sharing", func(id string) (int, []byte) { return guestCall(t, w.bob, w.a, w.tm, id) }, s.ID, ghost)
 }
 
-// view: "Can view" sees the owner's terminal live and nothing else, and
-// changes nothing in it.
 func (w *shareWorld) viewOnly(t *testing.T) {
 	w.needs(t, "accept-confirm")
 	m := mark()
@@ -670,8 +600,6 @@ func (w *shareWorld) viewOnly(t *testing.T) {
 	if w.bc.Created.Mode != "view" {
 		t.Fatalf("a Can view connection's mode %q", w.bc.Created.Mode)
 	}
-	// The SYN's mode must be the permit's: control under Can view is the
-	// uniform refusal.
 	refused(t, w.bc, "a control attachment under Can view", map[string]any{"type": "terminal", "resource": w.t1, "mode": "control", "cols": 80, "rows": 24})
 	w.bT, err = w.bc.OpenTerminalSYN(map[string]any{"type": "terminal", "resource": w.t1, "mode": "view", "cols": 200, "rows": 60, "copy": true})
 	if err != nil {
@@ -679,7 +607,7 @@ func (w *shareWorld) viewOnly(t *testing.T) {
 	}
 	attached := time.Now()
 	// It opens at the window's size, never the SYN's (status off: no line
-	// added), and takes no scroll and no program copies.
+	// added).
 	if w.bT.SYN.Cols != 80 || w.bT.SYN.Rows != 24 {
 		t.Errorf("the view opened at %dx%d, not at the owner's window (80x24)", w.bT.SYN.Cols, w.bT.SYN.Rows)
 	}
@@ -687,13 +615,9 @@ func (w *shareWorld) viewOnly(t *testing.T) {
 		t.Errorf("the view's SYN reply: %+v (want history, no scroll)", w.bT.SYN)
 	}
 	if w.bT.SYN.Copy {
-		// A guest's attachment carries no program copies (checked below,
-		// on the stream itself), and its SYN reply says so.
 		t.Errorf("the view's SYN reply says copy true for a guest, whose attachment never carries them")
 	}
 
-	// Presence: the owner sees bob viewing, and bob sees who is on
-	// the terminal he holds, and only that terminal.
 	seen := func(p wire.PresenceResponse, user, mode, name, resource string) bool {
 		for _, x := range p.AttachedBy {
 			if x.Resource == resource && x.UserID == user && x.Mode == mode && x.Name == name {
@@ -728,30 +652,25 @@ func (w *shareWorld) viewOnly(t *testing.T) {
 			}
 		}
 	}
-	// The join line, inside the terminal, for anyone at it.
-	// (Coalesced: one line may name several events after "Lem: ".)
+	// Coalesced: one line may name several events after "Lem: ".
 	if out, err := w.aT1.Until(`"\"Bob\" joined (viewing)"`, 10*time.Second, func(s string) bool {
 		return strings.Contains(Plain(s), "Lem: ") && strings.Contains(Plain(s), `"Bob" joined (viewing)`)
 	}); err != nil {
 		t.Errorf("the owner's terminal never showed bob joining: %v\n%q", err, Plain(out)[max(0, len(Plain(out))-400):])
 	}
 
-	// Live: the owner's output reaches the viewer.
 	_ = w.aT1.Type("echo live-" + m + "\r")
 	if _, err := w.bT.Expect("live-"+m, 20*time.Second); err != nil {
 		t.Fatalf("bob does not see the owner's output: %v", err)
 	}
 
-	// Cannot type: the owner's shell waits for a line; bob sends a line,
-	// signals, end of input, a resize, a scroll, unknown tags, and tmux's
-	// prefix with the keys that switch sessions, choose a tree or a
-	// client, and enter copy mode. A history request after them proves the
-	// engine handled each (it answers a stream's frames in order); then the
-	// owner types her line, and the shell must read hers.
+	// The owner's shell waits for a line; bob sends input, signals, resizes and
+	// tmux's prefix keys. A history request after them proves the engine handled
+	// each (it answers a stream's frames in order); then the shell must read hers.
 	from := len(w.aT1.Output())
 	_ = w.aT1.Type("echo rd-" + m + "; read -r x; echo \"got-[$x]\"\r")
-	// Her read is waiting (its echo printed, in bob's view too) before he
-	// sends anything: his frames come on another connection.
+	// Her read is waiting before he sends anything: his frames come on another
+	// connection.
 	if _, err := w.bT.Until("rd-"+m, 20*time.Second, func(s string) bool { return strings.Contains(Plain(s), "\nrd-"+m) }); err != nil {
 		t.Fatalf("bob never saw the owner's read start: %v", err)
 	}
@@ -767,10 +686,8 @@ func (w *shareWorld) viewOnly(t *testing.T) {
 			t.Fatalf("bob's frame %v: %v", p, err)
 		}
 	}
-	// tmux's prefix (C-b) and a key, typed: keys that arrive faster than
-	// assume-paste-time are a paste, for which tmux runs no binding. Next
-	// session first (T2, made right after T1), previous, last; the trees
-	// of sessions, windows and clients (each left with q); copy mode.
+	// Keys that arrive faster than tmux's assume-paste-time are a paste, for which
+	// tmux runs no binding. Session switches first (T2 was made right after T1).
 	time.Sleep(500 * time.Millisecond) // apart from the burst above, or the first key is a paste too
 	for _, k := range []byte{')', '(', 'L', 's', 'q', 'w', 'q', 'D', 'q', '[', 'q'} {
 		if k != 'q' {
@@ -786,12 +703,10 @@ func (w *shareWorld) viewOnly(t *testing.T) {
 		t.Fatalf("bob's history request: %v", err)
 	}
 	_ = w.aT1.Type("mine\r")
-	// What the shell printed (not the command line's echo, whose $x the
-	// pattern cannot match).
+	// Not the command line's echo, whose $x the pattern cannot match.
 	got := regexp.MustCompile(`got-\[([^\]$]*)\]`)
 	read := func(s string) []string { return got.FindStringSubmatch(Plain(s[from:])) }
 	if out, err := w.aT1.Until(`"got-[...]"`, 20*time.Second, func(s string) bool { return read(s) != nil }); err != nil {
-		// Her read was interrupted (bob's ^C, ^D) or never got her line.
 		t.Errorf("the owner's read never printed her line (bob's input under Can view reached her shell?): %v %q",
 			err, Plain(out[from:]))
 	} else if r := read(out); r[1] != "mine" {
@@ -808,8 +723,6 @@ func (w *shareWorld) viewOnly(t *testing.T) {
 	} else if p := Plain(out); !regexp.MustCompile(`\n24 80\r*\n1\r*\nsz-`).MatchString(p[strings.LastIndex(p, "stty size"):]) {
 		t.Errorf("after bob's frames the owner's window or files changed (want 24 80, and no /tmp/%s): %q", inject, p[strings.LastIndex(p, "stty size"):])
 	}
-	// Still on T1: the owner's next line reaches bob, and nothing of T2
-	// ever did (no session switch).
 	_ = w.aT1.Type("echo after-" + m + "\r")
 	if _, err := w.bT.Expect("after-"+m, 20*time.Second); err != nil {
 		t.Errorf("bob's view left T1 after his keys: %v", err)
@@ -818,8 +731,7 @@ func (w *shareWorld) viewOnly(t *testing.T) {
 		t.Errorf("bob's view of T1 showed T2's screen")
 	}
 
-	// Program copies (OSC 52): the owner's attachment carries them, the
-	// viewer's never, whatever its SYN asked.
+	// OSC 52 program copies reach the owner's attachment, never the viewer's.
 	_ = w.aT1.Type("printf '\\033]52;c;%s\\a' \"$(printf %s copy-" + m + " | base64)\"; echo osc-" + m + "\r")
 	if _, err := w.aT1.Until("an OSC 52 set", 20*time.Second, func(s string) bool { return strings.Contains(s, "\x1b]52;") }); err != nil {
 		t.Fatalf("precondition: the owner's attachment got no program copy: %v", err)
@@ -831,7 +743,6 @@ func (w *shareWorld) viewOnly(t *testing.T) {
 	if strings.Contains(w.bT.Output(), "\x1b]52;") {
 		t.Errorf("a program copy reached bob's view")
 	}
-	// The scrollback is the viewer's to read, T1's only.
 	if h, err := w.bT.History(1000, 15*time.Second); err != nil {
 		t.Fatal(err)
 	} else if !bytes.Contains(h.Text, []byte("live-"+m)) || bytes.Contains(h.Text, []byte(w.secret)) {
@@ -839,14 +750,12 @@ func (w *shareWorld) viewOnly(t *testing.T) {
 	}
 }
 
-// viewer-alone: with the owner detached, the viewer alone never sizes the
-// owner's window: a loop in the pane prints the
-// window's size while bob is its only ordinary-looking client and sends a
-// resize.
+// With the owner detached, the viewer alone never sizes the window: the pane
+// prints its size while bob, its only client, sends a resize.
 func (w *shareWorld) viewerAlone(t *testing.T) {
 	w.needs(t, "view")
-	// Each line numbered, so a redraw (which repeats old lines) is told
-	// from a line printed after the detach.
+	// Numbered, so a redraw (which repeats old lines) is told from a line printed
+	// after the detach.
 	sz := regexp.MustCompile(`SZ(\d+)=(\d+ \d+)`)
 	last := func(out string) (n int) {
 		for _, x := range sz.FindAllStringSubmatch(Plain(out), -1) {
@@ -880,9 +789,8 @@ func (w *shareWorld) viewerAlone(t *testing.T) {
 	if w.aT1, err2 = w.oc.OpenTerminal(w.t1, 80, 24); err2 != nil {
 		t.Fatal(err2)
 	}
-	// The ^C goes at once, before tmux's client can have made its
-	// terminal raw: the engine starts the PTY raw, so it is input, not
-	// the PTY's SIGINT to the client, which ended the attachment.
+	// The ^C goes before tmux's client can have made its terminal raw: the engine
+	// starts the PTY raw, so it is input, not a SIGINT that ends the attachment.
 	_ = w.aT1.Type("\x03")
 	_ = w.aT1.Type("echo back-" + mark() + "\r")
 	if _, err := w.aT1.Expect("back-", 20*time.Second); err != nil {
@@ -890,16 +798,12 @@ func (w *shareWorld) viewerAlone(t *testing.T) {
 	}
 }
 
-// reach: under his share bob reaches T1 and nothing else, on the machine
-// or through the control plane; dave, a stranger to it, gets the uniform
-// refusal for every call about it.
 func (w *shareWorld) reach(t *testing.T) {
 	w.needs(t, "view")
 	sig := w.ownerSig
 	app := publish(t, sig, w.a)
 	defer sig.Operation(w.a, AppDelete(app))
-	// What the machine holds, beside the shared terminal (the permit's one
-	// resource): each the refusal a terminal that does not exist gets.
+	// Each must get the refusal a terminal that does not exist gets.
 	for _, x := range []struct {
 		what string
 		syn  any
@@ -910,8 +814,6 @@ func (w *shareWorld) reach(t *testing.T) {
 	} {
 		refused(t, w.bc, x.what, x.syn)
 	}
-	// What it does not hold, and the stream types no permit opens: the
-	// baseline the above is compared with.
 	for _, x := range []struct {
 		what string
 		syn  any
@@ -926,8 +828,6 @@ func (w *shareWorld) reach(t *testing.T) {
 			t.Errorf("%s under bob's guest connection: %v, want the uniform not_found", x.what, err)
 		}
 	}
-	// The control plane: no machine action, no other resource, no
-	// re-sharing, each the uniform not_found.
 	if ms := as(t, w.bob).Machines(); len(ms) != 0 {
 		t.Errorf("bob's machine list (his own tenant's: TestSecondAccountGetsUniformNotFound): %+v", ms)
 	}
@@ -965,10 +865,8 @@ func (w *shareWorld) reach(t *testing.T) {
 			return raw(t, w.bob, http.MethodPost, "/v1/shares/"+id+"/"+how, w.endBody(how))
 		}, w.view.ID, ghost)
 	}
-	// His share does not reach another machine or terminal.
 	uniform(t, "bob's connection under the share to machine b", func(id string) (int, []byte) { return guestCall(t, w.bob, w.b, w.tb, id) }, w.view.ID, ghost)
 	uniform(t, "bob's connection under the share to T2", func(id string) (int, []byte) { return guestCall(t, w.bob, w.a, w.t2, id) }, w.view.ID, ghost)
-	// dave, at every call about the active share.
 	for _, how := range []string{"confirm", "revoke", "leave"} {
 		uniform(t, "dave's "+how+" of bob's share", func(id string) (int, []byte) {
 			return raw(t, w.dave, http.MethodPost, "/v1/shares/"+id+"/"+how, w.endBody(how))
@@ -985,15 +883,12 @@ func (w *shareWorld) reach(t *testing.T) {
 		t.Errorf("dave's Shared with me lists bob's share")
 	}
 	if got, _ := Find(as(t, w.owner).Shares(), w.view.ID); got.State != "active" {
-		// Snapshots since the grant (every attach and detach above sends
-		// one) list the grant, or reconciliation would have ended it.
+		// Every attach and detach above sends a snapshot; each must list the grant,
+		// or reconciliation would have ended it.
 		t.Errorf("bob's share after the snapshots: %+v (the engine's inventory does not list the grant?)", got)
 	}
 }
 
-// typist: "Can type" needs the owner's step-up to invite; by email, bob's
-// acceptance gives access, and his input arrives; then he
-// leaves, and his attachment ends.
 func (w *shareWorld) typist(t *testing.T) {
 	w.stepUp(t)
 	s, _ := w.invite(t, w.a, w.tt, RoleTypist, "bob@lem.test", 0)
@@ -1029,8 +924,6 @@ func (w *shareWorld) typist(t *testing.T) {
 		t.Fatalf("bob's input under Can type: %v", err)
 	}
 	refused(t, c, "control of T1 under the Can type share of TT", map[string]any{"type": "terminal", "resource": w.t1, "mode": "control", "cols": 80, "rows": 24})
-	// Leave: his attachment ends at once, he cannot come back, and the
-	// owner's terminal says so.
 	start := time.Now()
 	if st, code := as(t, w.bob).EndShare(s.ID, "leave"); st != http.StatusNoContent {
 		t.Fatalf("leave: %d %s", st, code)
@@ -1051,13 +944,9 @@ func (w *shareWorld) typist(t *testing.T) {
 	oc.Close()
 }
 
-// caps-revoke: one grantee holds at most two attachments to a terminal,
-// over all their guest connections, and at most two guest connections;
-// guests together at most six of its eight attachments (the owner can
-// always attach); the owner's guest connections per terminal are capped (the
-// harness plan's 5: three grantees reach it). Then the owner stops sharing
-// with bob: his connection closes within seconds, a permit minted before
-// cannot be used, and a new one is refused.
+// Caps: per grantee two attachments to a terminal and two guest connections;
+// guests together six of its eight attachments (the owner can always attach);
+// the owner's guest connections per terminal 5 (the harness plan).
 func (w *shareWorld) capsRevoke(t *testing.T) {
 	s := w.share(t, w.a, w.tc, RoleViewer, 0)
 	sd := w.shareWith(t, w.dave, w.a, w.tc, RoleViewer, 0)
@@ -1102,9 +991,8 @@ func (w *shareWorld) capsRevoke(t *testing.T) {
 	if _, err := view(dc2); !isReset(err, "unavailable") {
 		t.Errorf("a grantee's third attachment to one terminal, over two connections: %v, want unavailable", err)
 	}
-	// Six guest attachments now, and the owner's place is kept. (A seventh
-	// guest attachment would need a fourth grantee: each of the three is at
-	// their own cap.)
+	// A seventh guest attachment would need a fourth grantee: each of the three
+	// is at their own cap.
 	views(ec, "erin", 2)
 	oc, err := w.ownerSig.Connect(w.a, w.tc, ConnOpts{})
 	if err != nil {
@@ -1115,12 +1003,10 @@ func (w *shareWorld) capsRevoke(t *testing.T) {
 	if err != nil {
 		t.Errorf("with guests holding six attachments the owner cannot attach: %v", err)
 	}
-	// dave holds two guest connections to TC: a third is his limit.
 	if _, err := w.daveSig.Mint(w.a, w.tc, ConnOpts{ShareID: sd.ID}); !isLimit(err, "guest_connections_per_person") {
 		t.Errorf("a grantee's third guest connection to one terminal: %v, want 429 limit_reached guest_connections_per_person", err)
 	}
-	// Four open; bob's permit, unopened, holds the fifth place (for 10 s);
-	// erin's second connection would be the sixth.
+	// Four open; bob's permit, unopened, holds the fifth place (for 10 s).
 	minted, err := w.bobSig.Mint(w.a, w.tc, ConnOpts{ShareID: s.ID})
 	if err != nil {
 		t.Fatalf("bob's second permit: %v", err)
@@ -1151,15 +1037,12 @@ func (w *shareWorld) capsRevoke(t *testing.T) {
 	if got, _ := Find(as(t, w.bob).Shared(), s.ID); got.State != "revoked" {
 		t.Errorf("bob's view after Stop sharing: %+v", got)
 	}
-	// dave's connections, under his own share, stay.
 	select {
 	case <-dc1.Dead():
 		t.Errorf("Stop sharing with bob closed dave's connection")
 	default:
 	}
-	// The owner's presence drops bob and keeps dave, and her terminal says
-	// he left. (Its line is coalesced, at most one per 2 s, and is per
-	// person: can-type joins, then departures.)
+	// Her terminal's line is coalesced, at most one per 2 s, and per person.
 	Eventually(t, 10*time.Second, "the owner's presence without bob on TC", func() bool {
 		_, p := as(t, w.owner).Presence(w.a, "")
 		dave := false
@@ -1180,7 +1063,6 @@ func (w *shareWorld) capsRevoke(t *testing.T) {
 	}
 }
 
-// isLimit reports a 429 limit_reached naming limit.
 func isLimit(err error, limit string) bool {
 	var ce *CreateError
 	return errors.As(err, &ce) && ce.Status == http.StatusTooManyRequests && ce.Code == "limit_reached" && ce.Limit == limit
@@ -1196,12 +1078,11 @@ func isCreate(err error, status int, code string) bool {
 	return errors.As(err, &ce) && ce.Status == status && ce.Code == code
 }
 
-// online waits until machine is (or is not) online in the owner's list.
 func (w *shareWorld) online(t *testing.T, machine string, want bool) {
 	t.Helper()
 	Eventually(t, 2*time.Minute, fmt.Sprintf("machine %s online=%v", machine, want), func() bool {
-		// Across a control-plane restart it may not listen yet (Raw would
-		// fail the test).
+		// Across a control-plane restart it may not listen yet, and Raw would fail
+		// the test.
 		if resp, err := w.owner.Client.Get(top.CP + "/healthz"); err != nil {
 			return false
 		} else if resp.Body.Close(); resp.StatusCode != http.StatusOK {
@@ -1220,9 +1101,8 @@ func (w *shareWorld) online(t *testing.T, machine string, want bool) {
 	})
 }
 
-// offline-revoke: the owner stops sharing while machine b's engine is
-// offline; when it comes back, no guest connection is ever admitted, the
-// revocation having reached the engine before any could be routed.
+// The revocation must reach the offline engine before any guest connection
+// is routed: when it comes back, none is admitted.
 func (w *shareWorld) offlineRevoke(t *testing.T) {
 	s := w.share(t, w.b, w.tb, RoleViewer, 0)
 	c := w.guest(t, s)
@@ -1236,9 +1116,8 @@ func (w *shareWorld) offlineRevoke(t *testing.T) {
 		t.Fatalf("stop sharing while offline: %d %s", st, code)
 	}
 	top.Ask(t, "start b-engine", 2*time.Minute)
-	// Until the machine is back and its first snapshot reconciled the
-	// control plane answers unavailable; after, every attempt must be
-	// refused, by the control plane or by the engine.
+	// Until the machine is back and its first snapshot reconciled the control
+	// plane answers unavailable; after, every attempt must be refused.
 	deadline := time.Now().Add(2 * time.Minute)
 	refusals := 0
 	for refusals < 2 {
@@ -1256,8 +1135,8 @@ func (w *shareWorld) offlineRevoke(t *testing.T) {
 		case errors.As(err, new(*CreateError)):
 			t.Fatalf("bob's attempt: %v (neither the refusal nor unavailable)", err)
 		case err != nil:
-			// A connection the control plane admitted that did not come
-			// up is refused too (the engine's admission).
+			// A connection the control plane admitted that did not come up is refused
+			// too (the engine's admission).
 			t.Logf("bob's attempt: %v", err)
 			refusals++
 			continue
@@ -1274,8 +1153,6 @@ func (w *shareWorld) offlineRevoke(t *testing.T) {
 	}
 }
 
-// link: a link-only invitation may be accepted by anyone signed in (dave),
-// once; it grants nothing until the owner confirms, and she declines.
 func (w *shareWorld) link(t *testing.T) {
 	s, tok := w.invite(t, w.a, w.t1, RoleViewer, "", 0)
 	ghost := otherID(t, s.ID)
@@ -1315,8 +1192,6 @@ func (w *shareWorld) link(t *testing.T) {
 	}
 }
 
-// guessing: ten refused invitation attempts in ten minutes, and the next
-// is refused even with a valid link.
 func (w *shareWorld) guessing(t *testing.T) {
 	s, tok := w.invite(t, w.a, w.t1, RoleViewer, "", 0)
 	w.guess = s
@@ -1335,9 +1210,8 @@ func (w *shareWorld) guessing(t *testing.T) {
 	accept(t, w.bob, wire.InvitationRequest{Token: tok})
 }
 
-// expiry-end: with the control plane stopped, the engine ends bob's view
-// of TE at the grant's not_after on its own; afterwards the share is
-// expired and refused.
+// With the control plane stopped, the engine ends bob's view at the grant's
+// not_after on its own.
 func (w *shareWorld) expiryEnd(t *testing.T) {
 	w.needs(t, "expiry-start")
 	select {
@@ -1372,9 +1246,6 @@ func (w *shareWorld) expiryEnd(t *testing.T) {
 	}
 }
 
-// reauth: confirm needs a step-up every time, and so does a "Can type"
-// invitation and any invitation by email; the owner's
-// last one is minutes old here.
 func (w *shareWorld) reauth(t *testing.T) {
 	w.needs(t, "guessing")
 	if d := time.Until(w.ownerAuth.Add(65 * time.Second)); d > 0 {
@@ -1396,9 +1267,8 @@ func (w *shareWorld) reauth(t *testing.T) {
 	if w.done["expiry-start"] {
 		ghost := otherID(t, w.exp.share.ID)
 		uniform(t, "bob's connection after the expiry", func(id string) (int, []byte) { return guestCall(t, w.bob, w.a, w.te, id) }, w.exp.share.ID, ghost)
-		// The control plane's sweep (every 5 s) ends it as expired; a
-		// snapshot reconciled first must not have ended it otherwise
-		// (lost_on_machine, before the fix in internal/cp/live/shares.go).
+		// The sweep (every 5 s) ends it as expired; a snapshot reconciled first must
+		// not have ended it as lost_on_machine.
 		var got wire.ShareView
 		deadline := time.Now().Add(15 * time.Second)
 		for got, _ = Find(as(t, w.owner).Shares(), w.exp.share.ID); got.State == "active" && time.Now().Before(deadline); {

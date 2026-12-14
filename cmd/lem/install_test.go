@@ -36,10 +36,8 @@ import (
 	"github.com/lem-app/lem/internal/release/releasetest"
 )
 
-// No test can drive the real system through the production
-// wiring. In a test binary productionDeps and the command runner refuse,
-// so `lem uninstall --yes` changes nothing even with a HOME that holds an
-// installation.
+// In a test binary productionDeps and the command runner refuse, so `lem
+// uninstall --yes` changes nothing even with a HOME that holds an installation.
 func TestProductionWiringRefusesInTests(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -82,7 +80,6 @@ func lemWith(d depsFunc, args ...string) (int, string, string) {
 	return code, out.String(), errb.String()
 }
 
-// The three commands are wired to the installer with their flags.
 func TestInstallCommands(t *testing.T) {
 	m := installtest.NewMachine(t)
 	d := fakeDeps(m)
@@ -116,9 +113,8 @@ func TestInstallCommands(t *testing.T) {
 	}
 }
 
-// lem install's control-plane flags: the binary enrols to the hosted
-// service without --cp (the fake enroller contacts nothing), --cp
-// overrides it, --ca-file needs --cp, --no-enroll takes no enrollment flag.
+// Without --cp the binary enrols to the hosted service; the fake enroller
+// contacts nothing.
 func TestInstallControlPlaneFlags(t *testing.T) {
 	m := installtest.NewMachine(t)
 	if code, out, stderr := lemWith(fakeDeps(m), "install", "--release-dir", m.Release(releasetest.Spec{Version: "0.1.0", Arch: runtime.GOARCH})); code != 0 ||
@@ -155,9 +151,6 @@ func TestInstallControlPlaneFlags(t *testing.T) {
 	}
 }
 
-// Installed, not enrolled (no person at a terminal): exit 3, not a
-// failure; the finishing command on a line of its own, verbatim; pasted,
-// it finishes the install.
 func TestInstallPendingEnrollment(t *testing.T) {
 	m := installtest.NewMachine(t)
 	m.Enroll.NeedsTerm = true
@@ -178,8 +171,6 @@ type declinedEnroller struct{}
 
 func (declinedEnroller) Enroll(context.Context, string) error { return install.ErrEnrollmentDeclined }
 
-// A declined approver is a failure (exit 1) that says what it means,
-// not "one step is left" (exit 3); lem enroll's decline maps to it.
 func TestInstallDeclinedEnrollment(t *testing.T) {
 	m := installtest.NewMachine(t)
 	d := func(in io.Reader, out io.Writer, cmd string) (*installDeps, error) {
@@ -200,9 +191,6 @@ func TestInstallDeclinedEnrollment(t *testing.T) {
 	}
 }
 
-// Given a newer enrollment.json, lem engine run exits 4
-// (in the unit's RestartPreventExitStatus) and rewrites nothing; lem status
-// says to update.
 func TestEngineRunExits4OnANewerEnrollment(t *testing.T) {
 	path := stateHome(t)
 	d, err := devstate.Open(path)
@@ -232,8 +220,6 @@ func TestEngineRunExits4OnANewerEnrollment(t *testing.T) {
 	}
 }
 
-// lem version prints the key IDs and the format lines the
-// release manifest states.
 func TestVersion(t *testing.T) {
 	stateHome(t)
 	code, out, _ := lem(t, "version")
@@ -266,8 +252,6 @@ func TestVersion(t *testing.T) {
 	}
 }
 
-// lem enroll's closing hint names the installed paths, not a
-// foreground lem engine run.
 func TestEnrollHint(t *testing.T) {
 	b, err := os.ReadFile("enroll.go")
 	if err != nil {
@@ -278,10 +262,8 @@ func TestEnrollHint(t *testing.T) {
 	}
 }
 
-// install.sh runs `.staging-…/lem install --release-dir .staging-…`
-// from the library directory. The relative path is made absolute, so the
-// installer recognises its own staging directory: it is not cleaned away
-// before the tarball is copied, and is removed only after the install.
+// Made absolute, the installer recognises its own staging directory and does not
+// clean it away before the tarball is copied.
 func TestRelativeReleaseDir(t *testing.T) {
 	m := installtest.NewMachine(t)
 	staging := filepath.Join(m.L.Lib(), ".staging-abc123")
@@ -303,9 +285,7 @@ func TestRelativeReleaseDir(t *testing.T) {
 	}
 }
 
-// The test helpers that sign releases and fake the system are never
-// part of the shipped binary (their init panics at run time too; this
-// catches it at build time).
+// Their init panics at run time too; this catches it at build time.
 func TestTestHelpersAreNotInTheBinary(t *testing.T) {
 	out, err := exec.Command("go", "list", "-deps", "-f", "{{.ImportPath}}", ".").Output()
 	if err != nil {

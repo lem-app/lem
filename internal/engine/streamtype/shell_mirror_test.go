@@ -6,11 +6,8 @@ import (
 	"testing"
 )
 
-// The test sink is *bytes.Buffer — not *os.File — so newLineMirror's
-// auto-TTY detection leaves color off and the emitted output is the
-// portable prefix+text form. Tests for the TTY/color branch live
-// separately below.
-const pre = "│ " // mirrorPrefix; kept in test for readability
+// A *bytes.Buffer sink is no TTY, so color stays off and output is plain prefix+text.
+const pre = "│ " // mirrorPrefix
 
 func TestLineMirror_StripsANSIAndBuffersLines(t *testing.T) {
 	cases := []struct {
@@ -88,10 +85,7 @@ func TestLineMirror_LongAccumulation(t *testing.T) {
 	}
 }
 
-// TestLineMirror_ColorModeWrapsDim verifies the TTY-output branch:
-// each emitted line is wrapped with SGR-dim + reset. We force-flip
-// the color flag instead of opening a real TTY (which is awkward in
-// unit tests).
+// The color flag is forced rather than opening a real TTY.
 func TestLineMirror_ColorModeWrapsDim(t *testing.T) {
 	var sink bytes.Buffer
 	m := newLineMirror(&sink)

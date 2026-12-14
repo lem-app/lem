@@ -50,8 +50,6 @@ func openApp(e *env, l lease, ref resource.Ref) error {
 	return err
 }
 
-// A SYN naming a resource outside the grant, and one naming a
-// non-existent ID, are refused with byte-identical not_found.
 func TestUniformNotFound(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
@@ -62,7 +60,6 @@ func TestUniformNotFound(t *testing.T) {
 	if resource.CodeOf(outside) != resource.ErrNotFound || !reflect.DeepEqual(outside, missing) || wireJSON(t, outside) != wireJSON(t, missing) {
 		t.Fatalf("not identical: %#v vs %#v", outside, missing)
 	}
-	// The same for an operation.
 	o1 := e.apply(e.grant(trm(a), protocol.ActTerminalStop), "k1", resource.OpTerminalStop, trm(b), `{}`)
 	o2 := e.op("k2", resource.OpTerminalStop, trm(ghost), `{}`)
 	if o1.Error.Code != resource.ErrNotFound || o1.OpID != "" || o2.OpID != "" || o1.Target != nil || o2.Target != nil {
@@ -75,8 +72,6 @@ func TestUniformNotFound(t *testing.T) {
 	}
 }
 
-// A terminal SYN naming an app, and an app SYN naming a terminal,
-// get not_found, even with the action in scope.
 func TestKindCheck(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
@@ -86,14 +81,12 @@ func TestKindCheck(t *testing.T) {
 		t.Fatalf("app.create: %+v", o)
 	}
 	appID := o.Target.ID
-	// Grants that name the resource by the wrong kind.
 	if err := openTerm(e, e.lease(resource.Ref{Kind: resource.KindTerminal, ID: appID}, protocol.ActTerminalAttach), resource.Ref{Kind: resource.KindTerminal, ID: appID}); resource.CodeOf(err) != resource.ErrNotFound {
 		t.Fatalf("terminal SYN naming app_: %v", err)
 	}
 	if err := openApp(e, e.lease(resource.Ref{Kind: resource.KindApp, ID: id}, protocol.ActAppOpen), resource.Ref{Kind: resource.KindApp, ID: id}); resource.CodeOf(err) != resource.ErrNotFound {
 		t.Fatalf("http SYN naming trm_: %v", err)
 	}
-	// The right ref with the other purpose's action.
 	if err := openApp(e, e.lease(app(appID), protocol.ActTerminalAttach), app(appID)); resource.CodeOf(err) != resource.ErrNotFound {
 		t.Fatalf("app open with terminal.attach: %v", err)
 	}
@@ -102,8 +95,6 @@ func TestKindCheck(t *testing.T) {
 	}
 }
 
-// A validly verified lease or grant for a principal other than the
-// owner gets not_found on stream open and for each of the four kinds.
 func TestOwnerOnly(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
@@ -148,8 +139,6 @@ func TestOwnerOnly(t *testing.T) {
 	}
 }
 
-// Step 1: an expired, revoked or old-epoch grant is refused like a
-// missing resource.
 func TestAdmissionLiveness(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
@@ -185,7 +174,6 @@ func TestAdmissionLiveness(t *testing.T) {
 	}
 }
 
-// An app SYN without a resource (or a type) cannot reach anything.
 func TestNoResourceNoHandler(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
@@ -197,7 +185,6 @@ func TestNoResourceNoHandler(t *testing.T) {
 	}
 }
 
-// A mode other than control and view is refused before admission.
 func TestUnknownAttachModeUnsupported(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)

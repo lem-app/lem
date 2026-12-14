@@ -20,19 +20,15 @@ import (
 	"database/sql"
 )
 
-// UnconditionalConsume replaces the atomic consume with an update that
-// matches the row whatever its state, for TestConcurrentConfirm's "index
-// alone" run, and
-// returns a function that restores it. Test only.
+// For TestConcurrentConfirm's "index alone" run.
 func UnconditionalConsume() (restore func()) {
 	saved := consumeEnrollmentSQL
 	consumeEnrollmentSQL = `UPDATE enrollments SET consumed_at = ?, status = 'confirmed' WHERE id = ? AND ? IS NOT NULL`
 	return func() { consumeEnrollmentSQL = saved }
 }
 
-// RaceWorkspace makes the row move between PutWorkspace's read and its
-// write: a write of revision+1 with state, as another writer's would be
-// (an INSERT when none is stored). Returns the restore. Test only.
+// A write of revision+1 between PutWorkspace's read and its write, as
+// another writer's would be (an INSERT when none is stored).
 func RaceWorkspace(state string) (restore func()) {
 	workspaceRace = func(ctx context.Context, tx *sql.Tx, userID string) error {
 		_, err := tx.ExecContext(ctx, `INSERT INTO workspaces (user_id, revision, state, updated_at) VALUES (?, 1, ?, 0)
@@ -42,9 +38,6 @@ func RaceWorkspace(state string) (restore func()) {
 	return func() { workspaceRace = nil }
 }
 
-// RaceShare makes a share move between a transition's read and its write:
-// the owner cancels it, as a concurrent request would. Returns the
-// restore. Test only.
 func RaceShare() (restore func()) {
 	shareRace = func(ctx context.Context, tx *sql.Tx, id string) error {
 		_, err := tx.ExecContext(ctx, `UPDATE shares SET state = 'cancelled', ended_at = 1, token_hash = NULL,
@@ -54,14 +47,10 @@ func RaceShare() (restore func()) {
 	return func() { shareRace = nil }
 }
 
-// ReaderSQL is the read-only handle itself, for the test that writing
-// through it fails.
 func ReaderSQL(r *Reader) *sql.DB { return r.db }
 
-// MachineNoticesSQL is the notices query, for its plan test.
 func MachineNoticesSQL() string { return machineNoticesSQL }
 
-// Migrate runs migrate with a custom history.
 func Migrate(ctx context.Context, db *sql.DB, steps []Migration) error {
 	m := make([]migration, len(steps))
 	for i, s := range steps {
@@ -70,7 +59,6 @@ func Migrate(ctx context.Context, db *sql.DB, steps []Migration) error {
 	return migrate(ctx, db, m)
 }
 
-// Migration mirrors migration for tests.
 type Migration struct {
 	Version int
 	Name    string
@@ -78,7 +66,6 @@ type Migration struct {
 	Shipped string
 }
 
-// Migrations returns the real history.
 func Migrations() []Migration {
 	out := make([]Migration, len(migrations))
 	for i, m := range migrations {

@@ -33,10 +33,8 @@ import (
 	"github.com/lem-app/lem/internal/protocol"
 )
 
-// copyWatcher is an engine stand-in (TestMain, LEM_TEST_COPYWATCH=
-// bin|sock|id|copydir): it runs a program-copy watch of terminal id, with
-// an input every 300 ms (so the window stays open and the pipes read),
-// until it is killed.
+// An engine stand-in (TestMain, LEM_TEST_COPYWATCH=bin|sock|id|copydir). The
+// input every 300 ms keeps the window open and the pipes read.
 func copyWatcher(spec string) int {
 	f := strings.Split(spec, "|")
 	if len(f) != 4 {
@@ -60,8 +58,6 @@ func copyWatcher(spec string) int {
 	return 1
 }
 
-// pipeCats are the PIDs of the processes writing a FIFO in dir: the
-// pipes' cats.
 func pipeCats(dir string) []int {
 	var pids []int
 	procs, _ := filepath.Glob("/proc/[0-9]*")
@@ -75,13 +71,9 @@ func pipeCats(dir string) []int {
 	return pids
 }
 
-// standIn runs an engine stand-in (copyWatcher) with its watch on
-// terminal a, and ends it after delay: "kill", SIGKILL to the engine
-// alone (a crash, the OOM killer); "stop", SIGTERM to the engine's process
-// group (a service manager's stop); "group", SIGINT to it (Ctrl-C at a
-// foreground engine). Its pipes must close once the panes print (each
-// pipe's cat dies writing to a FIFO no one reads; tmux then closes the
-// pipe); it reports whether one outlived the engine for 3 s.
+// way: "kill" SIGKILLs the engine alone (a crash), "stop" SIGTERMs its process
+// group (a service manager), "group" SIGINTs it (Ctrl-C). Its pipes close once
+// the panes print: each cat dies writing to a FIFO no one reads.
 func standIn(t *testing.T, e *env, exe, a, way string, delay time.Duration) (orphan bool) {
 	t.Helper()
 	session := "lem-" + a
@@ -109,8 +101,6 @@ func standIn(t *testing.T, e *env, exe, a, way string, delay time.Duration) (orp
 	return !tmuxtest.Eventually(3*time.Second, func() bool { return e.srv.Pipes(t, session) == 0 })
 }
 
-// The engine dies (SIGKILL) with its window open: its pipes close as the
-// panes print, and the tmux server lives. No control client ever comes.
 func TestTerminalProgramCopyEngineKilled(t *testing.T) {
 	parallel(t)
 	exe, err := os.Executable()
@@ -134,17 +124,7 @@ func TestTerminalProgramCopyEngineKilled(t *testing.T) {
 	}
 }
 
-// The tmux server outlives every way a watch and its pipes end while a
-// pane it reads redraws heavily and a browser's attach client is attached:
-// "end", the watch's context ends (the last attachment left, a typist came,
-// the engine stops); "cat", a pipe's cat is killed (SIGKILL) while the
-// window is open, and the watch then ends; "kill", "stop" and "group", an
-// engine stand-in running a watch is killed, stopped as a service manager
-// stops it, or its process group signalled (standIn). Between them, the
-// user's own tmux: copy mode in and out with a copy, a split and its
-// kill, a window and back, a detach. A pipe that outlives its engine
-// fails it too. Opt-in (LEM_COPY_STRESS=<rounds>): each round takes about
-// two seconds.
+// Opt-in (LEM_COPY_STRESS=<rounds>): each round takes about two seconds.
 func TestTerminalProgramCopyEndsStress(t *testing.T) {
 	parallel(t)
 	n, _ := strconv.Atoi(os.Getenv("LEM_COPY_STRESS"))
@@ -191,7 +171,6 @@ func TestTerminalProgramCopyEndsStress(t *testing.T) {
 	rng := mrand.New(mrand.NewPCG(3, 4))
 	delay := func() time.Duration { return time.Duration(50+rng.IntN(350)) * time.Millisecond }
 	user := func() {
-		// The user's own tmux, as a person at the terminal would.
 		run := func(args ...string) { _, _ = e.srv.Run(args...) }
 		pane, _ := e.srv.Run("display-message", "-p", "-t", pa, "#{pane_id}")
 		run("copy-mode", "-t", pane)
@@ -209,10 +188,8 @@ func TestTerminalProgramCopyEndsStress(t *testing.T) {
 		run("detach-client", "-s", "="+session)
 	}
 	orphans := 0
-	// A provider of its own (another engine's, as the stand-ins are), with
-	// a FIFO directory of its own; a new one each round, as a pane whose
-	// cat was killed ("cat") is left be for copyBackoff by the engine that
-	// saw it.
+	// A new provider and FIFO directory each round: a pane whose cat was killed is
+	// left be for copyBackoff by the engine that saw it.
 	dir := filepath.Join(e.srv.Dir, "inproc", "copy")
 	inProcess := func(i int, way string) {
 		t.Helper()

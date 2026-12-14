@@ -48,7 +48,6 @@ func TestWorkspaceCompareAndSet(t *testing.T) {
 	if err != nil || !ok || w.Revision != 1 {
 		t.Fatalf("first write: %+v %v %v", w, ok, err)
 	}
-	// A stale revision stores nothing and returns what is stored.
 	w, ok, err = db.PutWorkspace(ctx, "u_a", 0, []byte(`{"a":2}`), now)
 	if err != nil || ok || w.Revision != 1 || string(w.State) != `{"a":1}` {
 		t.Fatalf("stale write: %+v %v %v", w, ok, err)
@@ -63,7 +62,6 @@ func TestWorkspaceCompareAndSet(t *testing.T) {
 	if w, err := db.Workspace(ctx, "u_a"); err != nil || w.Revision != 2 || string(w.State) != `{"a":3}` {
 		t.Fatalf("read back: %+v %v", w, err)
 	}
-	// One document per user: B's writes and reads are B's own.
 	if w, err := db.Workspace(ctx, "u_b"); err != nil || w.Revision != 0 {
 		t.Fatalf("B reads A's: %+v %v", w, err)
 	}
@@ -73,14 +71,11 @@ func TestWorkspaceCompareAndSet(t *testing.T) {
 	if w, _ := db.Workspace(ctx, "u_a"); string(w.State) != `{"a":3}` {
 		t.Fatalf("B's write reached A's: %s", w.State)
 	}
-	// Only users have workspaces.
 	if _, _, err := db.PutWorkspace(ctx, "u_nobody", 0, []byte(`{}`), now); err == nil {
 		t.Fatal("a workspace for no user was stored")
 	}
 }
 
-// First writers (revision 0, the INSERT) at once: exactly one is stored,
-// and every other gets the conflict with what it stored, not an error.
 func TestWorkspaceConcurrentFirstWritersOneWins(t *testing.T) {
 	ctx := context.Background()
 	now := time.UnixMilli(1_700_000_000_000)
@@ -115,10 +110,8 @@ func TestWorkspaceConcurrentFirstWritersOneWins(t *testing.T) {
 	}
 }
 
-// The row moving between the read and the write (what the transaction
-// rules out, made to happen inside it): the conditional write finds it, and
-// the writer gets a conflict with what is stored, on both paths: the
-// UPDATE (RowsAffected 0) and the INSERT (the primary key).
+// What the transaction rules out, made to happen inside it, on both paths:
+// the UPDATE (RowsAffected 0) and the INSERT (the primary key).
 func TestWorkspaceWriteThatFindsTheRowMovedConflicts(t *testing.T) {
 	ctx := context.Background()
 	now := time.UnixMilli(1_700_000_000_000)
@@ -143,7 +136,6 @@ func TestWorkspaceWriteThatFindsTheRowMovedConflicts(t *testing.T) {
 	}
 }
 
-// Writers naming the same revision at once: exactly one is stored.
 func TestWorkspaceConcurrentWritersOneWins(t *testing.T) {
 	ctx := context.Background()
 	now := time.UnixMilli(1_700_000_000_000)

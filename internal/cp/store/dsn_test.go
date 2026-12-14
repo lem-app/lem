@@ -25,8 +25,6 @@ import (
 	"github.com/lem-app/lem/internal/cp/audit"
 )
 
-// A '?' or '#' in the database path is part of the file name, never DSN
-// parameters.
 func TestDatabasePathIsNotADSN(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "cp?_pragma=foreign_keys(0)#x.db")
@@ -46,7 +44,6 @@ func TestDatabasePathIsNotADSN(t *testing.T) {
 	}
 }
 
-// Record stamps events with the injected clock.
 func TestRecordUsesTheClock(t *testing.T) {
 	db := open(t, filepath.Join(t.TempDir(), "cp.db"))
 	at := time.Unix(1_900_000_000, 0)

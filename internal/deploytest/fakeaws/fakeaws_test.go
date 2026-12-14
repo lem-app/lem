@@ -27,9 +27,8 @@ import (
 	"golang.org/x/net/dns/dnsmessage"
 )
 
-// The shape of deploy/aws/route53-acme-policy.json, rendered for lem.test
-// (the bundle test checks the real file against lego; this checks the
-// evaluator the fake applies to it).
+// The shape of deploy/aws/route53-acme-policy.json; the bundle test checks the
+// real file against lego, this the evaluator the fake applies.
 const testPolicy = `{
   "Version": "2012-10-17",
   "Statement": [
@@ -108,8 +107,6 @@ func TestPolicyAllowsOnlyChallengeTXT(t *testing.T) {
 	}
 }
 
-// aws:SourceIp: the key works from the CP's address only, and the zone
-// lookup and other zones' changes are not allowed at all.
 func TestPolicySourceIPAndScope(t *testing.T) {
 	p, err := LoadPolicy([]byte(testPolicy))
 	if err != nil {
@@ -229,11 +226,8 @@ func TestDNS(t *testing.T) {
 	}
 }
 
-// The frames on another domain: a static zone whose
-// _acme-challenge is a CNAME into the API's zone. A TXT query of the alias
-// gets the CNAME and the TXT record the API wrote at its target, as a
-// resolver answers (pebble's validation); a CNAME query gets the CNAME alone
-// (lego following it).
+// A TXT query of the alias gets the CNAME and its target's TXT, as a resolver
+// answers (pebble); a CNAME query gets the CNAME alone (lego following it).
 func TestDNSCNAME(t *testing.T) {
 	a, srv := newAPI(t)
 	p, err := LoadPolicy([]byte(strings.Replace(testPolicy, `"_acme-challenge.u.lem.test"`, `"lemhost-test.acme.lem.test"`, 1)))
@@ -265,10 +259,8 @@ func TestDNSCNAME(t *testing.T) {
 	if len(m.Answers) != 2 || m.Answers[1].Body.(*dnsmessage.TXTResource).TXT[0] != "tok" {
 		t.Fatalf("TXT through the CNAME: %+v", m)
 	}
-	// The fake's own behaviour, not a production control: the policy under
-	// test no longer names the frames' challenge name, so the fake refuses
-	// it (in production what keeps lego's key off the frames' zone is the
-	// policy's resource, the dashboard's zone alone).
+	// The fake's own behaviour, not a production control: in production the policy's
+	// resource keeps lego's key off the frames' zone.
 	if got := change(t, srv, "AKIATEST", "UPSERT", "_acme-challenge.lemhost.test.", "TXT"); got == 200 {
 		t.Fatalf("the fake let the key write a name its policy does not list")
 	}

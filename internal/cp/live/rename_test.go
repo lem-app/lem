@@ -56,10 +56,7 @@ func machinesOf(t *testing.T, b *cptest.Browser) map[string]wire.MachineSummary 
 	return out
 }
 
-// The owner renames a connected machine: 204, the list says the new
-// alias, the rename is audited with both names and who, and nothing else
-// happens: its connection, its engine's session and its key are as they
-// were (the engine is never told its alias).
+// Nothing else happens: the engine is never told its alias.
 func TestMachineRename(t *testing.T) {
 	parallel(t)
 	w := setup(t)
@@ -81,7 +78,6 @@ func TestMachineRename(t *testing.T) {
 		evs[0].TenantID != tenant || evs[0].MachineID != w.m.ID || evs[0].SessionSID == "" {
 		t.Fatalf("machine.renamed: %+v", evs)
 	}
-	// Nothing reaches the engine, and the connection stays open.
 	w.ctl.Quiet(300 * time.Millisecond)
 	sig.Quiet(100 * time.Millisecond)
 	m, _ := w.h.Core.DB.MachineByID(context.Background(), w.m.ID)
@@ -89,8 +85,6 @@ func TestMachineRename(t *testing.T) {
 		t.Fatalf("a rename touched the machine's grants: %+v", m)
 	}
 
-	// Its own name, recased: renamed. The same alias again: 204, nothing
-	// recorded.
 	if r := rename(w.b, w.m.ID, " WorkStation "); r.Status != http.StatusNoContent || aliasOf(t, w, w.m.ID) != " WorkStation " {
 		t.Fatalf("recase: %d %s", r.Status, r.Body)
 	}
@@ -102,10 +96,8 @@ func TestMachineRename(t *testing.T) {
 	}
 }
 
-// the machine notices name a machine as it was called when it
-// was added. A rename after the notice does not change what it says: the
-// alias stays the one at the confirmation, and the name now is added
-// beside it, in /v1/me and in /v1/sessions.
+// The alias stays the one at the notice's confirmation; the name now is
+// added beside it.
 func TestRenameKeepsTheNoticeName(t *testing.T) {
 	parallel(t)
 	w := setup(t)
@@ -121,7 +113,6 @@ func TestRenameKeepsTheNoticeName(t *testing.T) {
 	if len(sl.MachineChanges) != 1 || sl.MachineChanges[0].Alias != before || sl.MachineChanges[0].CurrentAlias != "innocent" {
 		t.Fatalf("the machine change after a rename: %+v", sl.MachineChanges)
 	}
-	// Renamed back: the notice says only the name it had.
 	if r := rename(w.b, w.m.ID, before); r.Status != http.StatusNoContent {
 		t.Fatalf("rename back: %d %s", r.Status, r.Body)
 	}
@@ -131,7 +122,6 @@ func TestRenameKeepsTheNoticeName(t *testing.T) {
 	}
 }
 
-// A machine that is offline (never connected) is renamed the same way.
 func TestMachineRenameOffline(t *testing.T) {
 	parallel(t)
 	w := setup(t)
@@ -144,9 +134,6 @@ func TestMachineRenameOffline(t *testing.T) {
 	}
 }
 
-// another account renaming the owner's machine gets the same
-// not_found, byte for byte, as for a machine that does not exist, and the
-// alias, the audit and the engine's session are untouched.
 func TestMachineRenameByAnotherAccount(t *testing.T) {
 	parallel(t)
 	w := setup(t)
@@ -167,8 +154,6 @@ func TestMachineRenameByAnotherAccount(t *testing.T) {
 	w.ctl.Quiet(200 * time.Millisecond)
 }
 
-// A removed machine keeps the name it had: renaming it is the uniform
-// not_found, as for any machine the owner no longer has.
 func TestMachineRenameRevoked(t *testing.T) {
 	parallel(t)
 	w := setup(t)
@@ -185,9 +170,6 @@ func TestMachineRenameRevoked(t *testing.T) {
 	}
 }
 
-// Another of the tenant's active machines' alias, compared case-
-// insensitively and trimmed, is 409 alias_taken and changes nothing; a
-// removed machine's alias is free; another tenant's is free.
 func TestMachineRenameTaken(t *testing.T) {
 	parallel(t)
 	w := setup(t)
@@ -217,10 +199,8 @@ func TestMachineRenameTaken(t *testing.T) {
 	}
 }
 
-// A user's renames are rate-limited with their operations (60 a minute):
-// two names in turn are refused once past it, 429 rate_limited, with the
-// alias unchanged and nothing audited, so they cannot grow the audit
-// without bound. Another user's budget is their own.
+// Renames share the operations' budget (60 a minute), so they cannot grow the
+// audit without bound.
 func TestMachineRenameRateLimited(t *testing.T) {
 	parallel(t)
 	w := setup(t)
@@ -254,7 +234,6 @@ func TestMachineRenameRateLimited(t *testing.T) {
 	}
 }
 
-// Two machines renamed to one alias at once: exactly one gets it.
 func TestMachineRenameConcurrent(t *testing.T) {
 	parallel(t)
 	w := setup(t)
@@ -290,8 +269,7 @@ func TestMachineRenameConcurrent(t *testing.T) {
 	}
 }
 
-// The request: the exact Origin, a session, a label that is not blank;
-// no step-up (a name grants nothing).
+// No step-up: a name grants nothing.
 func TestMachineRenameChecks(t *testing.T) {
 	parallel(t)
 	w := setup(t)
@@ -319,7 +297,6 @@ func TestMachineRenameChecks(t *testing.T) {
 	}
 }
 
-// permitAct is a permit's act and res claims.
 func permitAct(t *testing.T, permit string) string {
 	t.Helper()
 	payload, err := protocol.DecodeBase64URL(strings.Split(permit, ".")[1])
@@ -336,10 +313,6 @@ func permitAct(t *testing.T, permit string) string {
 	return claims.Act + " " + claims.Res
 }
 
-// terminal.rename and app.rename are relayed like any operation, under a
-// permit whose act is the rename and whose resource is the one renamed.
-// another account's rename of the owner's terminal is the
-// uniform not_found, and nothing reaches the engine.
 func TestResourceRenameRelay(t *testing.T) {
 	parallel(t)
 	w := setup(t)

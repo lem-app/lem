@@ -9,8 +9,6 @@ import (
 	"github.com/lem-app/lem/internal/engine/streamtype"
 )
 
-// readySession drives a session through the stream-0 connect handshake
-// and returns the decoded `ready` message the listener emitted.
 func readySession(t *testing.T, access protocol.Access) map[string]interface{} {
 	t.Helper()
 	h := &countingHandler{}
@@ -68,16 +66,13 @@ func TestReadyCarriesAccessWhenSet(t *testing.T) {
 
 func TestReadyOmitsAccessWhenUnset(t *testing.T) {
 	msg := readySession(t, protocol.AccessDefault)
-	// Listeners without per-peer roles (serve shell/files/proxy) must
-	// emit exactly the pre-existing message -- an empty access string on
-	// the wire would be a new, meaningless value for clients to handle.
+	// Listeners without per-peer roles must emit the old message exactly: an
+	// empty access string would be a new, meaningless value for clients.
 	if _, present := msg["access"]; present {
 		t.Errorf("ready included an access field with no role set: %v", msg)
 	}
 }
 
-// typedHandler is a stub that claims one stream type, for asserting what
-// the listener advertises.
 type typedHandler struct{ typ string }
 
 func (h typedHandler) Type() string                                { return h.typ }
@@ -86,12 +81,9 @@ func (h typedHandler) OnSYN(streamtype.Stream, []byte, bool) error { return nil 
 func (h typedHandler) OnDAT(streamtype.Stream, []byte) error       { return nil }
 func (h typedHandler) OnFIN(streamtype.Stream, []byte) error       { return nil }
 
-// TestReadyCapsAreExactlyTheRegisteredHandlers is what lets a listener
-// enforce a per-link scope by choosing the handler set: the caps a
-// connector sees have to be that set and nothing else. Grant a subset
-// and the connector must be told about the subset, so `bitbang connect`
-// fails with "listener does not advertise the 'shell' capability"
-// instead of hanging on a stream nobody will answer.
+// A listener enforces a per-link scope by choosing its handlers, so the caps
+// must be exactly that set: told the subset, a connector fails with a clear
+// error instead of hanging on a stream nobody will answer.
 func TestReadyCapsAreExactlyTheRegisteredHandlers(t *testing.T) {
 	handlers := map[string]streamtype.StreamHandler{
 		"file": typedHandler{"file"},

@@ -28,11 +28,11 @@ func TestPIN_VerifyCorrect(t *testing.T) {
 func TestPIN_VerifyWrong(t *testing.T) {
 	a := New("4815162342")
 	cases := []string{
-		"",                   // empty
-		"4",                  // shorter prefix (would short-circuit with ==)
-		"4815162343",         // off-by-one in last char
-		"4815162342_extra",   // correct PIN as prefix
-		"________________",   // same length, wrong content
+		"",                 // empty
+		"4",                // shorter prefix (would short-circuit with ==)
+		"4815162343",       // off-by-one in last char
+		"4815162342_extra", // correct PIN as prefix
+		"________________", // same length, wrong content
 	}
 	for _, c := range cases {
 		if a.Verify(c) {
@@ -42,9 +42,7 @@ func TestPIN_VerifyWrong(t *testing.T) {
 }
 
 func TestPIN_VerifyNilReceiver(t *testing.T) {
-	// Defensive: calling Verify on nil must not panic, must return
-	// false. Belt-and-suspenders for any code path that constructs a
-	// session with PIN=nil and then forwards an auth attempt anyway.
+	// A session may be built with PIN=nil and still forward an auth attempt.
 	var a *PINAuth
 	if a.Verify("anything") {
 		t.Errorf("Verify on nil PINAuth returned true")
@@ -52,14 +50,8 @@ func TestPIN_VerifyNilReceiver(t *testing.T) {
 }
 
 func TestPIN_NoPlaintextRetained(t *testing.T) {
-	// The original PIN string must not be stored on the struct after
-	// construction — otherwise an attacker with read access to process
-	// memory could recover it. We verify by reflection-free struct
-	// inspection: there is no string-typed field on PINAuth.
+	// Checks nothing at run time: a plaintext `pin string` field on PINAuth would
+	// still pass.
 	a := New("hunter2")
 	_ = a
-	// (Structural: if a future refactor adds a `pin string` field
-	// back, the build still passes but this comment + the field name
-	// shape in pin.go are the signal. The pinHash + set fields are
-	// the only state.)
 }

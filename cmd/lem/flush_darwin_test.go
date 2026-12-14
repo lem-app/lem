@@ -25,11 +25,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// fionread is <sys/filio.h>'s FIONREAD, _IOR('f', 127, int), which x/sys
-// does not define for darwin.
+// _IOR('f', 127, int) from <sys/filio.h>; x/sys does not define it for darwin.
 const fionread = 0x4004667f
 
-// Typed-ahead input on a terminal is gone after flushInput.
 func TestDarwinFlushInputDiscardsTypeAhead(t *testing.T) {
 	ptm, tty, err := pty.Open()
 	if err != nil {

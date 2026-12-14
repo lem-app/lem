@@ -196,10 +196,9 @@ func TestDetachSessionSerializesPTYUse(t *testing.T) {
 	}
 }
 
-// With the default of one session, a shell left open somewhere used to
-// lock the credential holder out of their own listener. The newcomer
-// takes it instead, and the displaced one is named so the caller can end
-// it.
+// A shell left open somewhere must not lock the credential holder out: the
+// newcomer takes the slot, and the displaced one is named so the caller can
+// end it.
 func TestShellAdmissionsDisplaceTheOldest(t *testing.T) {
 	var a shellAdmissions
 
@@ -261,20 +260,9 @@ func TestShellAdmissionsReleaseIsIdempotent(t *testing.T) {
 	}
 }
 
-// A command that exits before its output pump is scheduled must still
-// deliver what it printed.
-//
-// It did not: pipe mode used cmd.StdoutPipe, and Wait -- which runs
-// concurrently with the pump -- closes those pipes on process exit, so
-// anything unread was gone. Go's own documentation says calling Wait
-// before reads complete is incorrect. The visible effect was
-// `bitbang connect URL -- cmd` silently dropping the command's output,
-// and it lost a full 100% of it whenever the pump was even a millisecond
-// late.
-//
-// Repeated because the old failure was a scheduling race that usually
-// went the right way: at roughly one loss in five, fifty rounds make a
-// pass on broken code about a one-in-seventy-thousand event.
+// Wait closes the stdout pipe on exit, which lost output the pump had not
+// read yet. Fifty rounds: the race usually went the right way (one loss in
+// five), so broken code passes about once in seventy thousand.
 func TestPipeModeDeliversOutputOfAFastExitingCommand(t *testing.T) {
 	skipIfWindows(t)
 	const rounds = 50
@@ -292,11 +280,8 @@ func TestPipeModeDeliversOutputOfAFastExitingCommand(t *testing.T) {
 	}
 }
 
-// -- Owner shells are not displaceable by anyone else --
-
-// The rule in one table. A link handed to someone else must not be able
-// to end the operator's own session; everything else displaces as
-// before, including the owner displacing themselves.
+// A link handed to someone else must not be able to end the operator's own
+// session; the owner may still displace themselves.
 func TestShellAdmissionsProtectTheOwner(t *testing.T) {
 	cases := []struct {
 		name                string
@@ -333,8 +318,6 @@ func TestShellAdmissionsProtectTheOwner(t *testing.T) {
 	}
 }
 
-// A guest arriving with the owner ahead of them and a guest behind takes
-// the guest, not the owner, even though the owner is older.
 func TestShellAdmissionsSkipsTheOwnerToFindAVictim(t *testing.T) {
 	var a shellAdmissions
 	owner, _ := a.admit(3, true)
@@ -352,8 +335,6 @@ func TestShellAdmissionsSkipsTheOwnerToFindAVictim(t *testing.T) {
 	}
 }
 
-// Every slot held by the owner and a guest arrives: refused outright
-// rather than admitted-then-over-limit.
 func TestShellAdmissionsRefusesWhenOwnerHoldsEverything(t *testing.T) {
 	var a shellAdmissions
 	a.admit(2, true)
@@ -367,15 +348,12 @@ func TestShellAdmissionsRefusesWhenOwnerHoldsEverything(t *testing.T) {
 		t.Errorf("count = %d, want the owner's two still held", got)
 	}
 
-	// The owner themselves still gets in, taking their own oldest.
 	own, displaced := a.admit(2, true)
 	if own == nil || displaced == nil {
 		t.Fatalf("owner refused: own = %v, displaced = %v", own, displaced)
 	}
 }
 
-// Unlimited means unlimited: protection only matters when something has
-// to give.
 func TestShellAdmissionsProtectionIrrelevantWithoutALimit(t *testing.T) {
 	var a shellAdmissions
 	a.admit(0, true)

@@ -15,12 +15,9 @@
 
 package install_test
 
-// The installer's migration from the pre-v0.1.4 names (legacy.go; delete
-// with it after v0.2). A machine installed by v0.1.3 runs the engine as
-// lem-agent.service (macOS: gg.lem.agent), from a version directory whose
-// units/ holds the old templates. The installer harness installs a real
-// v0.1.3 release (e2e/installer/cases.sh, "legacy"); here legacify turns
-// an installed machine into that layout over the fakes.
+// A v0.1.3 machine runs the engine as lem-agent.service (macOS:
+// gg.lem.agent); legacify turns an installed machine into that layout over
+// the fakes.
 
 import (
 	"crypto/sha256"
@@ -44,7 +41,6 @@ const (
 	legacyPlist = "gg.lem.agent.plist"
 )
 
-// oldNames is what v0.1.3 called the engine in a rendered unit or plist.
 var oldNames = strings.NewReplacer(
 	"Description=Lem Engine", "Description=Lem host agent",
 	" engine run", " agent run",
@@ -53,11 +49,6 @@ var oldNames = strings.NewReplacer(
 	"engine.log", "agent.log",
 )
 
-// legacify gives an installed machine running version v the pre-v0.1.4
-// layout: the engine unit (and v's template) under the old name with the
-// old contents, recorded in install.json as the installer recorded them,
-// the old unit enabled and its engine connected, the new one gone, and the
-// old "stopped itself" marker.
 func legacify(t *testing.T, m *installtest.Machine, v string) (oldName string) {
 	t.Helper()
 	newName, oldName := "lem-engine.service", legacyUnit
@@ -131,7 +122,6 @@ func stateFiles(t *testing.T, m *installtest.Machine) map[string]string {
 	return out
 }
 
-// before reports that call a came before call b.
 func before(calls []string, a, b string) bool {
 	i, j := -1, -1
 	for k, c := range calls {
@@ -145,10 +135,6 @@ func before(calls []string, a, b string) bool {
 	return i >= 0 && j > i
 }
 
-// lem install of v0.1.4 over a v0.1.3 machine: the old unit is stopped,
-// disabled and removed before the new one starts; the enrollment, the
-// state and the terminal server are kept; the old version is no rollback
-// target; uninstall later removes everything.
 func TestLegacyInstallMigrates(t *testing.T) {
 	m := installed(t, "0.1.0")
 	tmuxPID := m.Sys.PID("lem-tmux.service")
@@ -183,7 +169,6 @@ func TestLegacyInstallMigrates(t *testing.T) {
 		t.Fatalf("not said:\n%s", m.Lines())
 	}
 
-	// The pre-v0.1.4 version is previous, and never a rollback target.
 	snap := m.Snapshot()
 	err := m.Installer().Update(ctx, install.UpdateOptions{Rollback: true})
 	if !errors.Is(err, install.ErrNoRollbackTarget) || !strings.Contains(err.Error(), "before v0.1.4") {
@@ -193,8 +178,6 @@ func TestLegacyInstallMigrates(t *testing.T) {
 		t.Fatal("a refused rollback changed the installation")
 	}
 
-	// A further update removes the old version directory, old template
-	// included.
 	if err := m.Installer().Update(ctx, install.UpdateOptions{From: m.Release(spec("0.3.0"))}); err != nil {
 		t.Fatalf("%v\n%s", err, m.Lines())
 	}
@@ -203,9 +186,6 @@ func TestLegacyInstallMigrates(t *testing.T) {
 	}
 }
 
-// lem update (this binary's) over a v0.1.3 machine, without lem install:
-// the new unit is enabled as the old one was, so it starts at the next
-// boot too.
 func TestLegacyUpdateEnables(t *testing.T) {
 	m := installed(t, "0.1.0")
 	legacify(t, m, "0.1.0")
@@ -221,9 +201,7 @@ func TestLegacyUpdateEnables(t *testing.T) {
 	}
 }
 
-// The update's health check fails and the target is from before v0.1.4:
-// no rollback (its units carry the old names); the new version stays,
-// started again, and the record says why.
+// No rollback: a pre-v0.1.4 target's units carry the old names.
 func TestLegacyNoAutomaticRollback(t *testing.T) {
 	m := installed(t, "0.1.0")
 	legacify(t, m, "0.1.0")
@@ -245,9 +223,8 @@ func TestLegacyNoAutomaticRollback(t *testing.T) {
 	}
 }
 
-// A pre-v0.1.4 unit file the user changed is not removed, and left in
-// place it would run the old engine beside the new one: the install is
-// refused, nothing changed, with what to do.
+// Left in place, a changed old unit would run the old engine beside the new
+// one.
 func TestLegacyChangedUnitRefused(t *testing.T) {
 	m := installed(t, "0.1.0")
 	legacify(t, m, "0.1.0")
@@ -266,9 +243,6 @@ func TestLegacyChangedUnitRefused(t *testing.T) {
 	}
 }
 
-// lem uninstall on a machine still in the pre-v0.1.4 layout: the old unit
-// is stopped and removed with the rest, and so is the old version's
-// template.
 func TestLegacyUninstall(t *testing.T) {
 	m := installed(t, "0.1.0")
 	legacify(t, m, "0.1.0")
@@ -285,9 +259,6 @@ func TestLegacyUninstall(t *testing.T) {
 	}
 }
 
-// A move from before v0.1.4 cut short after the old unit was stopped
-// leaves the record that it was on; lem uninstall removes it with the rest
-// (on macOS too).
 func TestLegacyUninstallAfterCutShortMove(t *testing.T) {
 	for _, mac := range []bool{false, true} {
 		var m *installtest.Machine
@@ -324,9 +295,6 @@ func TestLegacyUninstallAfterCutShortMove(t *testing.T) {
 	}
 }
 
-// macOS: the job gg.lem.agent is booted out and its plist removed; the
-// new plist is placed and gg.lem.engine bootstrapped; gg.lem.tmux is not
-// touched.
 func TestMacLegacyInstallMigrates(t *testing.T) {
 	m, in := macInstalled(t, "0.2.0")
 	tmuxPID := m.Sys.PID(tmuxPlist)
@@ -367,9 +335,6 @@ func TestMacLegacyUninstall(t *testing.T) {
 	}
 }
 
-// oneEngine: exactly one engine, the new one: lem-engine.service (macOS:
-// gg.lem.engine, its plist placed) enabled and running version want; the
-// pre-v0.1.4 unit stopped, disabled and its file gone.
 func oneEngine(t *testing.T, m *installtest.Machine, want, what string) {
 	t.Helper()
 	newName, oldName := "lem-engine.service", legacyUnit
@@ -395,11 +360,8 @@ func oneEngine(t *testing.T, m *installtest.Machine, want, what string) {
 	}
 }
 
-// legacyOnRecord is retireLegacy's record in Lib that the old engine was on.
 const legacyOnRecord = "engine-on-before-v0.1.4"
 
-// killAfter is a step hook that fails the n-th step (counting from 1),
-// recording each step's name.
 func killAfter(n int, seen *[]string) func(string) error {
 	return func(step string) error {
 		*seen = append(*seen, step)
@@ -410,11 +372,8 @@ func killAfter(n int, seen *[]string) func(string) error {
 	}
 }
 
-// An update killed after it retired the old
-// unit and before it started the new one, finished by the next lem
-// update. Nothing on disk says the old engine was on any more: the resume
-// derives it (the version it comes from is pre-v0.1.4, the machine is
-// enrolled, and the engine was not off), and starts the new one enabled.
+// Nothing on disk says the old engine was on any more: the resume derives it
+// (pre-v0.1.4 source, enrolled, the engine not off).
 func TestLegacyUpdateResumedAfterRetire(t *testing.T) {
 	m := installed(t, "0.1.0")
 	legacify(t, m, "0.1.0")
@@ -435,12 +394,8 @@ func TestLegacyUpdateResumedAfterRetire(t *testing.T) {
 	oneEngine(t, m, "0.2.0", "lem update after a kill at \"legacy retired\"")
 }
 
-// The migration killed after every step it has, by lem install or by
-// lem update, on Linux and on macOS, then run again (the same command, or
-// the installer, which upgrade.md gives as the recovery) ends with exactly
-// one enabled, running engine.
-// (Short names: macOS's socket path limit counts the test's temporary
-// directory.)
+// Short names: macOS's socket path limit counts the test's temporary
+// directory.
 func TestLegacyKilledRuns(t *testing.T) {
 	type run func(in *install.Installer, from string) error
 	inst := func(in *install.Installer, from string) error {
@@ -484,7 +439,7 @@ func TestLegacyKilledRuns(t *testing.T) {
 					}
 					oneEngine(t, m, want, "uninterrupted")
 					t.Logf("killed after each of %d steps: %s", len(seen), strings.Join(seen, ", "))
-					break // every step boundary was tried
+					break
 				}
 				at := seen[k-1]
 				retired = retired || at == "legacy retired"
@@ -505,14 +460,10 @@ func TestLegacyKilledRuns(t *testing.T) {
 	}
 }
 
-// The same guard on macOS: the old job off in Login Items (its plist placed,
-// not loaded) is off when the update began, and a resume after a kill at
-// "legacy retired" does not turn the new engine on (nothing recorded it
-// as on).
 func TestMacLegacyOffStaysOff(t *testing.T) {
 	m, in := macInstalled(t, "0.2.0")
 	legacify(t, m, "0.2.0")
-	if err := m.Sys.Stop(ctx, legacyPlist); err != nil { // off in Login Items
+	if err := m.Sys.Stop(ctx, legacyPlist); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Remove(lib(m, "agent-stopped-itself")); err != nil { // and not revoked
@@ -537,11 +488,8 @@ func TestMacLegacyOffStaysOff(t *testing.T) {
 	}
 }
 
-// Drop-ins for the old unit are the user's
-// changes to the engine, which lem-engine.service would run without. The
-// install and the update are refused before anything changes, with where
-// to move them. launchd has no drop-ins (a changed plist is
-// TestLegacyChangedUnitRefused's case).
+// Drop-ins for the old unit are the user's changes, which lem-engine.service
+// would run without. launchd has no drop-ins.
 func TestLegacyDropInsRefused(t *testing.T) {
 	m := installed(t, "0.1.0")
 	legacify(t, m, "0.1.0")
@@ -566,7 +514,6 @@ func TestLegacyDropInsRefused(t *testing.T) {
 			t.Fatalf("%s: a refused run changed something: %v", name, m.Sys.Calls)
 		}
 	}
-	// Moved, the installer goes ahead and the drop-ins apply to the engine.
 	if err := os.Rename(dropins, filepath.Join(m.L.UnitDir(), "lem-engine.service.d")); err != nil {
 		t.Fatal(err)
 	}
@@ -576,12 +523,8 @@ func TestLegacyDropInsRefused(t *testing.T) {
 	oneEngine(t, m, "0.2.0", "drop-ins moved")
 }
 
-// On a machine not yet moved, a command typed
-// in a Lem terminal runs under lem-tmux.service, and one the old engine
-// runs under lem-agent.service: both are inside Lem. lem install from the
-// old layout's terminal goes ahead (it never re-runs itself) and its
-// terminal survives the engine's swap; lem uninstall from the old
-// engine's cgroup re-runs outside it.
+// A command typed in a Lem terminal runs under lem-tmux.service, one the old
+// engine runs under lem-agent.service: both are inside Lem.
 func TestLegacyInsideLem(t *testing.T) {
 	m := installed(t, "0.1.0")
 	tmuxPID := m.Sys.PID("lem-tmux.service")
@@ -607,7 +550,6 @@ func TestLegacyInsideLem(t *testing.T) {
 	}
 }
 
-// On macOS, an ancestor that is gg.lem.agent's PID is inside Lem.
 func TestMacLegacyInsideLem(t *testing.T) {
 	m, in := macInstalled(t, "0.2.0")
 	legacify(t, m, "0.2.0")
@@ -621,14 +563,8 @@ func TestMacLegacyInsideLem(t *testing.T) {
 	}
 }
 
-// The machine upgraded before its control
-// plane, as upgrade.md has every machine reachable only through Lem do.
-// The new engine runs but cannot connect (a v0.1.3 control plane does not
-// serve /v1/engine/control); there is no rollback across the rename. The
-// run fails (the installer cannot tell this from a release that cannot
-// connect), names the likely cause, and leaves exactly one engine,
-// enabled and retrying; once the control plane is upgraded it connects,
-// and the installer run again succeeds.
+// A v0.1.3 control plane does not serve /v1/engine/control, and there is no
+// rollback across the rename: one engine stays, enabled and retrying.
 func TestLegacyUpgradedBeforeControlPlane(t *testing.T) {
 	m := installed(t, "0.1.0")
 	legacify(t, m, "0.1.0")
@@ -659,9 +595,6 @@ func TestLegacyUpgradedBeforeControlPlane(t *testing.T) {
 			t.Errorf("lem status (engine pid %d, not connected) does not say it:\n%s", p, status)
 		}
 	}
-	// The control plane is upgraded: the engine connects (the fake's next
-	// start). lem status no longer shows the refusal whose only cause was
-	// that it did not connect, and the installer run again finishes cleanly.
 	cpUpgraded = true
 	if err := m.Sys.Restart(ctx, "lem-engine.service"); err != nil {
 		t.Fatal(err)
@@ -680,8 +613,6 @@ func TestLegacyUpgradedBeforeControlPlane(t *testing.T) {
 		t.Fatalf("the installer again: %v\n%s", err, m.Lines())
 	}
 	oneEngine(t, m, "0.2.0", "after the control plane")
-	// That run found the engine connected and cleared the record: lem
-	// status no longer shows it even without the engine's pid.
 	if status := strings.Join(install.Report(m.L, m.Host, 0), "\n"); strings.Contains(status, stale) {
 		t.Errorf("the installer run again did not clear the record:\n%s", status)
 	}
