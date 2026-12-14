@@ -68,6 +68,9 @@ a real downgrade.
 
 Run every script from inside your own worktree: the checkout id behind image tags, project names
 and `--mine` comes from the directory you run in, not from where the script lives.
+`scripts/e2e-clean.sh` without `--mine` or `--stale` removes every checkout's leftovers: with others
+at work, use `--dry-run` only. `scripts/gate.sh` keeps its logs in `/tmp/lem-gate-<id>.*`: read only
+your own.
 
 ## Debugging a failure
 

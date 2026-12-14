@@ -4,9 +4,20 @@ The resource-frame runtime (`internal/control/web/`) and the dashboard (`web/das
 built from this checkout, against **fakes**: a fake control plane (`fakecp/`, Node, no packages)
 and a fake host (`fakehost/`, Go and pion, with a TURN server and a hostile test app), driven by
 Playwright on Chromium, Firefox and WebKit. It covers the frame-isolation checks that need no real
-engine. How to run it is in [`scripts/runtime-e2e.sh`](../../scripts/runtime-e2e.sh) and
-[`scripts/rt-box.sh`](../../scripts/rt-box.sh); which specs each browser runs is in
-[`tests/playwright.config.ts`](tests/playwright.config.ts).
+engine.
+
+```bash
+scripts/runtime-e2e.sh                                   # every spec on Chromium; Firefox and WebKit the subset in tests/playwright.config.ts
+RT_ALL_ENGINES=1 scripts/runtime-e2e.sh                  # every spec on every engine
+scripts/runtime-e2e.sh --project=chromium -g 'an app URL opened top-level'
+RT_SCREENS=1 scripts/runtime-e2e.sh --project=chromium screens   # screenshots of every page and dialog: out/playwright/screens/
+RT_TERM_RENDERER=dom scripts/runtime-e2e.sh --project=chromium     # WebGL taken away: xterm's DOM renderer throughout
+RT_TERM_RENDERER=webgl scripts/runtime-e2e.sh --project=chromium   # the software GL passed off as a GPU: WebGL throughout
+RT_SHARD=2/4 RT_PROJECT=chromium scripts/runtime-e2e.sh  # Playwright's shard 2 of 4 (CI's matrix)
+RT_SPLIT=8 scripts/runtime-e2e.sh --fully-parallel       # eight runners here, each against a topology of its own
+RT_CPUS=1 RT_ALL_ENGINES=1 RT_PROJECT=webkit scripts/runtime-e2e.sh -g flick --repeat-each=10   # the browsers on one CPU: a loaded CI runner
+scripts/rt-box.sh own-tab-shell keybar                   # the inner loop: in sealed boxes at once
+```
 
 The fakes are not the control plane or the engine. The fake CP signs nothing (permits are
 JWS-shaped, unsigned) and signs in with one redirect; the fake host does not verify permits. The

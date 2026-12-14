@@ -6,7 +6,9 @@
 # A pull request's title is `area: what changed`: one or more lower-case
 # areas of a word or two (ci, control plane, "install, release"), a colon,
 # then the change. The title is the message of its merge commit on main,
-# where the area is what a reader of the history scans for.
+# where the area is what a reader of the history scans for. GitHub's revert
+# button titles a pull request `Revert "<the reverted title>"`: that passes
+# when the reverted title does.
 #
 # Usage:
 #   ./scripts/check-pr-title.sh "TITLE"     (gate.yml passes the pull
@@ -18,8 +20,10 @@
 set -euo pipefail
 
 [ $# = 1 ] || { echo "usage: scripts/check-pr-title.sh \"TITLE\"" >&2; exit 2; }
+t="$1"
+while [[ $t =~ ^Revert\ \"(.*)\"$ ]]; do t="${BASH_REMATCH[1]}"; done
 area='[a-z][a-z0-9/_.-]*( [a-z][a-z0-9/_.-]*)?'
-if grep -qE "^$area(, $area)*: [^[:space:]]" <<<"$1" && [ "$(wc -l <<<"$1")" = 1 ]; then
+if grep -qE "^$area(, $area)*: [^[:space:]]" <<<"$t" && [ "$(wc -l <<<"$1")" = 1 ]; then
   echo "check-pr-title: \"$1\""
   exit 0
 fi
