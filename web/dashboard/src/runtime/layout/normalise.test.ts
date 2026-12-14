@@ -1,21 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
-
-// normalise: whatever decodes comes out passing the control
-// plane's checks; what passes comes out unchanged; one pass reaches the
-// fixed point; and each step as it is stated.
 
 import { describe, expect, it } from 'vitest';
 import {
@@ -47,7 +31,6 @@ describe('normalise: the shared vectors (protocol/vectors/wire/workspace-v2.json
         expect(out, v.id).toBe(d);
         expect(encode(out), v.id).toEqual(v.state);
       } else expect(encode(out), `${v.id} needed a change`).not.toEqual(v.state);
-      // Idempotent, and the second pass changes nothing.
       expect(sameLayout(pass(out, null).layout, out), v.id).toBe(true);
     }
   });
@@ -60,9 +43,8 @@ describe('normalise: the shared vectors (protocol/vectors/wire/workspace-v2.json
   });
 });
 
-// 1500 states: seconds on a loaded runner, so it has its own limit (the
-// default 5 s was passed on CI). The same over deep and wide trees is in
-// normalise-deep.test.ts, a file of its own so the two run at once.
+// 1500 states take seconds on a loaded runner, hence its own timeout. Deep and wide trees
+// are in normalise-deep.test.ts, a separate file so the two run in parallel.
 describe('normalise: any state the schema takes (property)', () => {
   it('passes the checks, is idempotent, and a second pass changes nothing; never throws', () => {
     let n = 0;
@@ -76,10 +58,8 @@ describe('normalise: any state the schema takes (property)', () => {
       const out = normalise(d, null).layout;
       expect(passes(out), `seed ${seed}`).toBe(true);
       expect(normalise(out, null).layout).toBe(out);
-      // Every pane it keeps was one of the input's; at most 50.
       const ids = new Set(st.panes.map((p) => p.id));
       for (const p of out.panes) expect(ids.has(p.id)).toBe(true);
-      // With `stored` the same: deterministic.
       expect(sameLayout(normalise(d, d).layout, normalise(d, d).layout)).toBe(true);
     }
     expect(n).toBeGreaterThan(1200);
@@ -209,8 +189,7 @@ describe('normalise: the steps', () => {
     expect(out.closed).toBe(0);
     expect(out.layout.workspaces).toHaveLength(20);
     expect(out.layout.workspaces[19]?.root).toEqual(split('row', [leaf(pid(19), 5000), leaf(pid(30), 5000)]));
-    // Closed and counted only with no workspace left with room: 50 panes and
-    // 20 empty panes are 70 leaves, fewer than 20 × 8, so that never happens.
+    // No case closes for want of room: 50 panes and 20 empty panes are 70 leaves, under 20 × 8.
   });
 
   it('3. a workspace with no leaf goes, unless none would be left: then the first holds the empty pane', () => {

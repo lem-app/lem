@@ -1,21 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
-
-// GuestOriginTidy as the app shell mounts it: the session
-// user's label, the deployment's origin suffix and port, the list read
-// again, and only where apps are shared.
 
 import { act, cleanup } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -43,7 +27,7 @@ vi.mock('@/session/signout', async (orig) => ({
 }));
 
 const APP = 'app_01JDX5Q0Z8K3M4N5P6R7S8T9VX';
-// The guest (the session user, u_1) had the owner's app open: its origin is recorded.
+// The guest, u_1, had the owner's app open.
 const MINE = { user_id: 'u_1', core: 'g'.repeat(20) };
 const ended = share({
   resource: APP,
@@ -96,9 +80,8 @@ describe('GuestOriginTidy, as wired in the app shell', () => {
       machineId: 'm_owner',
       resourceId: APP,
     });
-    // Never by the owner's ID.
     expect(core).not.toHaveBeenCalledWith(expect.objectContaining({ userId: 'u_owner' }));
-    // Read again from the control plane before anything moved.
+    // The list is read again before anything is cleared.
     expect(shared.mock.calls.length).toBeGreaterThanOrEqual(2);
     expect(readOrigins(localStorage)).toEqual([]);
     expect(pendingClears(localStorage)).toEqual([]);

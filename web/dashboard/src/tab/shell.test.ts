@@ -1,26 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
 
 // @vitest-environment node
-
-/**
- * The shell's course past its frame's mount: a 404 that is not unknown_key
- * ends nothing, no unbounded wait under the lock, a bfcache restore keeps
- * the frame, no clear for a kind never known, the pageshow re-check and no
- * frame once ended.
- */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProblemError } from '@/api/client';
@@ -66,7 +47,6 @@ class MemStorage {
 const notFound = () =>
   new ProblemError({ type: 'about:blank', title: 'Not found', status: 404, code: 'not_found' });
 
-/** A t host of me's own resource, its control plane, and its stores. */
 async function world(me: TabMeResponse = APP) {
   const core = await originCore({
     cpOrigin: CP,
@@ -93,7 +73,7 @@ async function world(me: TabMeResponse = APP) {
 
 type World = Awaited<ReturnType<typeof world>>;
 
-/** A whole open of w's host: start, the dashboard's mint, the land. */
+/** A whole open: start, the dashboard's mint, the land. */
 async function opened(w: World): Promise<void> {
   const url = await startOpen(w.store, {
     cpOrigin: CP,
@@ -188,10 +168,9 @@ describe("a 404 that is not the token route's unknown_key ends nothing", () => {
     expect(storage.getItem(CLEAR_MARK), 'a 404 from the nonce route marked a clear').toBe(null);
     expect((await w.store.current())?.jkt, 'a 404 from the nonce route dropped the key').toBe(cur?.jkt);
     expect(shell.session.ended).toBe(null);
-    // Switched on again: the tab asks again by itself, and lives.
     off.mockRestore();
-    // Its one timer is the next try (at most RECOVER_MS + 20 %); then real
-    // time, since the try signs with WebCrypto under the lock's own bound.
+    // Its one timer is the next try; then real time, since the try signs
+    // with WebCrypto.
     expect(vi.getTimerCount()).toBe(1);
     await vi.advanceTimersToNextTimerAsync();
     vi.useRealTimers();
@@ -247,7 +226,6 @@ describe("a 404 that is not the token route's unknown_key ends nothing", () => {
     expect(shell.screen).toEqual({ s: 'failed', text: FAILED_TEXT.stillUnavailable, openAgain: true });
     expect(vi.getTimerCount(), 'it stopped trying').toBe(1);
     expect(clear).not.toHaveBeenCalled();
-    // Back: live, and the count starts again.
     off.mockRestore();
     await vi.advanceTimersToNextTimerAsync();
     vi.useRealTimers();
@@ -346,8 +324,8 @@ describe('no unbounded wait under the lock', () => {
     const w = await world();
     await opened(w);
     const before = await w.store.current();
-    // A second open of the same host, whose exchange answers only after
-    // the lock was let go (another window may have exchanged since).
+    // Its exchange answers only after the lock was let go, when another
+    // window may have exchanged since.
     const url = await startOpen(w.store, {
       cpOrigin: CP,
       label: w.cfg.label,
@@ -389,7 +367,7 @@ describe('no unbounded wait under the lock', () => {
     expect(await landed).toBeInstanceOf(LockHeldTooLong);
     vi.useRealTimers();
     answer();
-    // The exchange's answer and whatever the let-go holder still does.
+    // Lets the let-go holder finish whatever it still does.
     await new Promise((r) => setTimeout(r, 20));
     expect((await w.store.current())?.jkt, 'a holder let go of the lock made its key current').toBe(
       before?.jkt,
@@ -410,10 +388,9 @@ describe('its terminal and the keys', () => {
     // The page's element with the keys (the stubbed document's).
     const doc = document as unknown as { activeElement: unknown };
     doc.activeElement = null;
-    // The page names another element: the frame's word alone arms nothing.
     host.onKeys?.(true);
     expect(rearm, 'armed while the page named another element').not.toHaveBeenCalled();
-    // Back from another window, the frame named: armed again.
+    // Back from another window, the frame named.
     doc.activeElement = host.el;
     host.onKeys?.(true);
     expect(rearm).toHaveBeenCalledTimes(1);
@@ -444,7 +421,6 @@ describe('its terminal and the keys', () => {
     await check;
     expect(shell.screen.s).toBe('live');
     expect(rearm, 'stranded after the restore until a click').toHaveBeenCalledTimes(1);
-    // The page naming another element: the check arms nothing.
     doc.activeElement = null;
     await shell.shown();
     expect(rearm, 'armed after a restore while the page named another element').toHaveBeenCalledTimes(1);
@@ -529,7 +505,6 @@ describe("an end's clear needs the kind", () => {
   it('a kind that disagrees with the host is not stored', async () => {
     const w = await world();
     await opened(w);
-    // An app's host whose answer names a terminal: refused as a mismatch.
     w.cp.meBody = { ...APP, kind: 'terminal' };
     const { shell } = shellOf(w);
     await shell.run();
@@ -554,7 +529,6 @@ describe('no frame once the session ended', () => {
     const { shell, frameHost } = shellOf(w);
     const running = shell.run();
     await vi.waitFor(() => expect(w.store.setKind).toHaveBeenCalled());
-    // Signed out meanwhile: the token route says so.
     w.cp.end('signed_out');
     await shell.session.refresh();
     release();

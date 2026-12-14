@@ -1,21 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
-
-// The history view's pure parts (term.js): tag 6 against the shared
-// vectors, the SGR-only reading of a page, its CSS, wide characters, and
-// the keys typed while the view has the focus.
 
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -143,8 +127,8 @@ test('keys typed in the view go to the shell as xterm would send them', () => {
     assert.equal(viewKeyBytes(k('ArrowUp'), true), '\x1bOA');
     assert.equal(viewKeyBytes(k('PageDown'), false), '\x1b[6~');
     assert.equal(viewKeyBytes(k('v', { metaKey: true }), false), null);
-    // The paste keys are the browser's (a paste event, cleanPaste): Ctrl+V
-    // off a Mac (on a Mac it is ^V), Shift+Insert.
+    // Paste keys are left to the browser's paste event: Ctrl+V off a Mac (^V on a Mac),
+    // Shift+Insert.
     assert.equal(viewKeyBytes(k('v', { ctrlKey: true, keyCode: 86 }), false), null);
     assert.equal(viewKeyBytes(k('v', { ctrlKey: true, keyCode: 86 }), false, true), '\x16');
     assert.equal(viewKeyBytes(k('Insert', { shiftKey: true }), false), null);

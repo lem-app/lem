@@ -1,28 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
 
-// Activity, for design review: the avatar with and without its dot, the
-// account menu with Activity, and the Activity dialog with both sections,
-// with Recent only (Browser notifications blocked), and with nothing. Not a
-// test. Skipped unless RT_SCREENS=1:
-//
-//   scripts/preview.sh screens-activity
-//
-// Images: activity-<width>-<state>.png under results/screens/preview/
-// (scripts/preview.sh copies them out). The fake CP has no sign-ins,
-// notices or sharing: those answers are replaced in the page.
+// Screenshots for design review, not a test: scripts/preview.sh screens-activity
+// The fake CP has no sign-ins, notices or sharing, so those answers are routed.
 
 import type { Page, Route } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
@@ -97,8 +77,6 @@ async function answers(page: Page, mode: 'empty' | 'recent' | 'busy'): Promise<v
   );
 }
 
-/** The avatar's corner (the sidebar's foot, or the phone's top bar), or the
- * whole window. */
 async function snap(page: Page, name: string, whole: boolean) {
   await page.waitForTimeout(400);
   const vp = page.viewportSize() ?? { width: 1280, height: 800 };
@@ -127,9 +105,7 @@ async function blockedNotifications(page: Page): Promise<void> {
   }, D);
 }
 
-// A sign-in from a browser this one has not listed raises the dot: this
-// browser's record (activity.ts, persist.ts signinsKey) holds only its own
-// session, so the other one in the list is new.
+// The seeded record holds only this browser's session, so the other is new.
 test('activity at 390: a new sign-in raises the dot', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.context().addInitScript(
@@ -147,8 +123,7 @@ test('activity at 390: a new sign-in raises the dot', async ({ page }) => {
   await snap(page, '390-dialog-signin', true);
 });
 
-// On a touch screen a dialog opens with the focus on itself, not a field:
-// no on-screen keyboard comes up.
+// A focused field would raise the on-screen keyboard over the dialog.
 test.describe('on a touch screen', () => {
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
   test('dialog at 390: New terminal opens with no field focused', async ({ page }) => {
@@ -195,7 +170,6 @@ for (const [width, height] of [
     await page.setViewportSize({ width, height });
     await answers(page, 'busy');
     await signIn(page);
-    // Two terminals; the one not shown needs the user, the other is done.
     await open(page, RES.termB);
     await open(page, RES.termA);
     await expect(tab(page, RES.termA)).toHaveAttribute('data-status', 'open');
@@ -212,7 +186,6 @@ for (const [width, height] of [
     await expect(page.getByRole('list', { name: 'Recent' })).toBeVisible();
     await snap(page, `${width}-dialog-both`, true);
     if (width < 768) return;
-    // The sidebar collapsed to its rail: the avatar, with its dot, at its foot.
     await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'Hide sidebar' }).click();
     await expect(page.getByRole('button', { name: 'Show sidebar' })).toBeVisible();

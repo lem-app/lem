@@ -1,29 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
 
-// The history view on the desktop (term.js; tag 6): a
-// wheel at a shell prompt in tmux's screen opens it; it scrolls natively,
-// loads pages ahead, shows the start; mouse selection and the copy keys
-// copy from it across pages; typing, a paste, the wheel past the bottom and
-// Live go back to the live screen; output while it is open makes the next
-// key only go live (or, at its bottom, closes it); an answer outside the
-// rules is refused, and an open left unanswered scrolls the old way; a
-// program that tracks the mouse keeps the wheel; and what the history holds
-// is shown as text, in cell order, nothing more. The
-// fake host plants the history (fakehost/history.go); the phone's side is
-// mobile.spec.ts.
+// The fake host plants the history; the phone's side is in mobile.spec.ts.
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
@@ -54,7 +32,6 @@ async function prompt(page: Page): Promise<{ f: Frame; t0: number }> {
   return { f, t0: Date.now() };
 }
 
-/** The middle of the grid, in page coordinates. */
 async function middle(f: Frame): Promise<{ x: number; y: number }> {
   const frame = await (await f.frameElement()).boundingBox();
   const s = await f.locator('.xterm-screen').boundingBox();
@@ -64,7 +41,7 @@ async function middle(f: Frame): Promise<{ x: number; y: number }> {
 
 const view = (f: Frame) => f.locator('.lem-history');
 
-/** Scrolls the view to its start (in steps, as a wheel would: pages load as it goes). */
+/** Scrolls in steps, as a wheel would, so pages load as it goes. */
 async function toStart(f: Frame): Promise<void> {
   await expect
     .poll(
@@ -92,7 +69,6 @@ test('a wheel at a shell prompt opens the history view: no keys to the shell, na
   const opens = mine(await hostLog('history'), t0).filter((l) => l.op === 1);
   expect(opens.length).toBe(1);
 
-  // Further wheels scroll it, in the page: no request per step.
   const before = mine(await hostLog('history'), t0).length;
   for (let i = 0; i < 10; i++) await page.mouse.wheel(0, -60);
   await expect(view(f).locator('.lem-hl', { hasText: /^history-1500$/ })).toBeVisible();
@@ -107,7 +83,6 @@ test('a wheel at a shell prompt opens the history view: no keys to the shell, na
     await page.screenshot({ path: './results/screens/history-desktop.png' });
   }
 
-  // Down past the bottom: live again.
   await f.evaluate(() => {
     const hv = document.querySelector('.lem-history') as HTMLElement;
     hv.scrollTop = 0;
@@ -173,7 +148,6 @@ test('what the history holds is text: no clipboard write, title, link, report or
   await page.waitForTimeout(300);
   expect(await page.evaluate(() => (window as unknown as { pwned?: number }).pwned), 'a link in the history ran').toBeUndefined();
   expect(await typedSince(t0), 'a report reached the shell').not.toContain('title');
-  // The live screen under it is untouched: still tmux's (alternate) screen.
   expect(await f.evaluate(() => document.querySelector('.lem-test-rows')?.textContent), 'the history drew on the live screen').toContain('alt screen');
 });
 
@@ -206,7 +180,6 @@ test('mouse selection across a page boundary, then the copy key: the lines as sh
   expect(JSON.stringify(await typedSince(t0)), 'the copy key reached the shell').toBe('""');
   await expect(view(f)).toBeVisible();
 
-  // Typed with the focus in the view: live, and the key is the shell's.
   await page.keyboard.press('z');
   await expect(view(f), 'a key typed into the view left it open over the screen').toBeHidden();
   await expect.poll(() => typedSince(t0)).toBe('z');
@@ -230,7 +203,7 @@ test('Live goes back, and says when output came meanwhile, while the view stays 
     return document.elementFromPoint(r.left + 4, r.top + r.height / 2)?.closest('.lem-hl')?.textContent ?? '';
   });
   const before = await shown();
-  // The program draws (1.5 s after "redraw"): under the view, into the live screen.
+  // The program draws 1.5 s after "redraw", into the live screen under the view.
   await expect(live).toHaveClass(/lem-new/, { timeout: 5000 });
   await expect(live).toHaveAttribute('aria-label', 'Live: new output');
   expect(await shown(), 'the view moved with the output').toBe(before);
@@ -255,8 +228,7 @@ test('output while the view was open: at its bottom, the first key only goes liv
   });
   await page.waitForTimeout(100);
   await expect(view(f)).toBeVisible();
-  // Up: what the shell would take as its history (a key that sends ESC,
-  // which only the keydown guard stops; the input sink lets ESC by).
+  // Up sends ESC, which only the keydown guard stops; the input sink lets it by.
   await page.keyboard.press('ArrowUp');
   await expect(view(f)).toBeHidden();
   await expect(f.locator('.lem-test-rows')).toContainText('pick SECRET-XY gamma');
@@ -283,7 +255,7 @@ test('while the view is stale, a paste at the terminal, an IME commit and a phon
     await expect(f.locator('.lem-live')).toHaveClass(/lem-new/, { timeout: 5000 });
   };
 
-  // A paste aimed at xterm's textarea (a menu's, a phone's): no keydown.
+  // A paste aimed at xterm's textarea, as from a menu or a phone: no keydown.
   await staleAgain();
   await f.evaluate(() => {
     const dt = new DataTransfer();
@@ -305,14 +277,13 @@ test('while the view is stale, a paste at the terminal, an IME commit and a phon
   await page.waitForTimeout(300);
   expect(await typedSince(t0), 'an IME commit on a stale view reached the shell').toBe(sent);
 
-  // A phone keyboard's text, with no keydown at all.
+  // A phone keyboard's text comes with no keydown at all.
   await staleAgain();
   await cdp.send('Input.insertText', { text: 'yes' });
   await expect(view(f)).toBeHidden();
   await page.waitForTimeout(300);
   expect(await typedSince(t0), "a keyboard's text on a stale view reached the shell").toBe(sent);
 
-  // Live now: the next key is the shell's.
   await page.waitForTimeout(1100);
   await page.keyboard.press('y');
   await expect.poll(() => typedSince(t0)).toBe(`${sent}y`);
@@ -375,8 +346,8 @@ test('a paste in the view goes to the shell, cleaned, and goes live', async ({ p
   const { f, t0 } = await prompt(page);
   await pressChrome(page);
   await page.evaluate(() => navigator.clipboard.writeText('pasted\x1b[201~x'));
-  // The keys left the pane for the chrome: a wheel reaches it again once it
-  // is pressed (the focus guard's cover).
+  // The keys left the pane for the chrome; the wheel reaches it again only
+  // after a press on the focus guard's cover.
   await activateFrame(page, f);
   const m = await middle(f);
   await page.mouse.move(m.x, m.y);

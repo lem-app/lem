@@ -1,22 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
 
-// Renaming: a terminal from
-// its pane's More menu, an app from its card, a machine from its page. Every
-// place that names it follows without a reload, and nothing reconnects: a
-// frame's origin is its resource's ID, never its name.
+// A frame's origin is its resource's ID, never its name, so a rename must not reconnect.
 
 import { expect, test } from '../lib/fixtures.ts';
 import { RES, activateFrame, cpState, go, open, resourceFrame, signIn, tab, workspace } from '../lib/rt.ts';
@@ -49,10 +34,8 @@ test('a terminal renamed from its pane: the pane, the workspace list and the fra
   await expect(wb.getByRole('group', { name: 'Terminal: build logs on alpha' })).toBeVisible();
   await expect(wb.getByRole('button', { name: 'More: build logs', exact: true })).toBeVisible();
   await expect(wb.locator('iframe[title="Terminal: build logs"]')).toHaveCount(1);
-  // The workspace's entry is named by its pane.
   await expect(page.locator('[data-ws-entry]')).toContainText(['build logs']);
   expect((await cpState()).renames.at(-1)).toMatchObject({ machine: RES.termA.machine, resource: RES.termA.id, from: 'shell', to: 'build logs' });
-  // The same frame and connection: it still answers.
   await expect(tab(page, RES.termA)).toHaveAttribute('data-status', 'open');
   expect(await made()).toBe(before);
   await activateFrame(page, frame);
@@ -104,7 +87,6 @@ test('a machine renamed from its page: the page, its panes and the empty pane’
   await expect(wb.getByRole('button', { name: `${RES.termA.label} on workstation`, exact: true })).toBeVisible();
   await expect(wb.getByTestId('pane-head')).not.toContainText('alpha');
   await expect(wb.getByText('on workstation').first()).toBeVisible();
-  // The list of what there is, in an empty pane beside it.
   await wb.getByRole('button', { name: 'Split right' }).click();
   const list = wb.getByTestId('empty-pane').getByRole('list', { name: 'Terminals and apps' });
   await expect(list.locator(`[data-resource="${RES.termA.id}"]`)).toContainText('workstation');

@@ -1,17 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PresenceResponse } from '@/api/types';
@@ -59,13 +47,11 @@ describe('PresenceStore', () => {
     expect(api.machinePresence).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(PRESENCE_SLOW_MS);
     expect(api.machinePresence).toHaveBeenCalledTimes(2);
-    // Shown: fast.
     const stopFast = s.watch(src, TRM, true);
     await vi.advanceTimersByTimeAsync(0);
     const at = api.machinePresence.mock.calls.length;
     await vi.advanceTimersByTimeAsync(PRESENCE_POLL_MS * 3);
     expect(api.machinePresence.mock.calls.length - at).toBe(3);
-    // Hidden: nothing; shown again: read at once.
     setVisibility('hidden');
     await vi.advanceTimersByTimeAsync(PRESENCE_POLL_MS);
     const hidden = api.machinePresence.mock.calls.length;

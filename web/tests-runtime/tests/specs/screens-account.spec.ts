@@ -1,26 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
 
-// The sidebar and its rail, the account menu closed and open, on Home and
-// on Workspaces, and the phone's top bar, for design review. Not a test.
-// Skipped unless RT_SCREENS=1:
-//
-//   scripts/preview.sh screens-account
-//
-// Images: account-<width>-<state>.png under results/screens/preview/
-// (scripts/preview.sh copies them out).
+// Screenshots for design review, not a test: scripts/preview.sh screens-account
 
 import type { Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
@@ -31,7 +12,6 @@ test.describe.configure({ timeout: 240_000 });
 
 const OUT = './results/screens/preview';
 
-/** The whole window, and (but on a phone) the sidebar's foot. */
 async function snap(page: Page, name: string, phone = false) {
   await page.waitForTimeout(300);
   const vp = page.viewportSize() ?? { width: 1280, height: 800 };

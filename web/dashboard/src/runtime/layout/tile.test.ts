@@ -1,22 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
-
-// The tiling's geometry: rectangles that
-// cover the box with the gaps between them, dividers whose hit area the
-// bodies' padding keeps clear of every frame, drag and key weights that stay
-// within the rules, drop zones, the fit rule and neighbours.
 
 import { describe, expect, it } from 'vitest';
 import { leaf, split, type TreeNode } from './model';
@@ -87,8 +70,7 @@ describe('tile', () => {
     ] as const) {
       const { tiles, dividers } = tile(nested, box, gap, hit);
       const p = pad(gap, hit);
-      // Where a frame may be: each body less its padding on the sides that
-      // border a divider.
+      // A frame may fill its body less the padding on sides that border a divider.
       const frames = tiles.map((t) => {
         const r = bodyOf(t.rect, 0);
         const l = t.inner.left ? p : 0;
@@ -139,10 +121,8 @@ describe('weights', () => {
 
 describe('fit rule and neighbours', () => {
   it('a drag towards one big pane stops at the least and keeps the panes tiled', () => {
-    // Four panes, two columns, on a desktop (1040 px: a 1280 px window less
-    // the sidebar; 912 px: a 1440 px one at 125 % zoom). The report: the
-    // root's divider dragged far right left a column at 10 %, below FIT,
-    // and the fit rule showed one pane at a time.
+    // 1040 px is a 1280 px window less the sidebar; 912 px a 1440 px one at
+    // 125 % zoom. A column dragged below FIT must not drop to one pane at a time.
     const four = split('row', [
       split('column', [leaf('a'), leaf('b')], 5000),
       split('column', [leaf('c'), leaf('d')], 5000),
@@ -157,16 +137,15 @@ describe('fit rule and neighbours', () => {
         for (const t of tile(dragged, all, 8, 8, FIT).tiles) expect(t.rect.w).toBeGreaterThanOrEqual(FIT.w);
       }
     }
-    // Weights saved on a bigger screen: tiled here at FIT at least, the
-    // weights kept; a box too small for the shape shows one at a time.
+    // Weights saved on a bigger screen still tile here at FIT, and are kept.
     const saved = withWeights(four, [], [1000, 9000]);
     const small: Rect = { x: 0, y: 0, w: 912, h: 700 };
     expect(fits(saved, small, 8)).toBe(true);
     for (const t of tile(saved, small, 8, 8, FIT).tiles) expect(t.rect.w).toBeGreaterThanOrEqual(FIT.w);
     expect(saved.kind === 'split' && saved.children.map((c) => c.weight)).toEqual([1000, 9000]);
     expect(fits(saved, { x: 0, y: 0, w: 560, h: 700 }, 8)).toBe(false);
-    // A pane the least raised (10 % drawn at 280 of 1000 px): a drag and a
-    // key step move on from where it is drawn, no jump.
+    // A 10 % pane drawn at its 280 px least: drag and key steps move on from
+    // where it is drawn, with no jump.
     const raised = { index: 0, total: 1000, weights: [1000, 9000], sizes: [280, 720], mins: [280, 280] };
     expect(dragWeights(raised, 20)).toEqual([3000, 7000]);
     expect(keyWeights(raised, 'forward')).toEqual([3300, 6700]);

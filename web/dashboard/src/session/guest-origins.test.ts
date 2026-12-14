@@ -1,17 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ShareItem } from '@/api/types';
@@ -120,7 +108,6 @@ describe('the tidy and another tab: never the origin of a share open now', () =>
     const d = deps({
       now: () => t,
       reread: vi.fn(async () => {
-        // Tab B opens the new share while this read is in flight.
         t = 2000;
         markFramed(localStorage, ENTRY, 1500);
         return [ended];
@@ -132,9 +119,8 @@ describe('the tidy and another tab: never the origin of a share open now', () =>
   });
 
   it("another tab's frame() lands between the check and the move: it goes back to that tab", async () => {
-    // Every storage call of this tab goes to localStorage; the first write
-    // of the pending list is preceded by tab B's frame() (record, mark,
-    // unpend: nothing to unpend yet).
+    // Tab B's frame() (record, mark; nothing to unpend yet) runs just before
+    // this tab's first write of the pending list.
     let fired = false;
     const storage: Storage = Object.create(localStorage, {
       setItem: {

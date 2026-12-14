@@ -1,43 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
 
-// The frames' site. The harness runs the resource frames on lemhost.test, another
-// registrable domain than the dashboard's app.lem.test, as the hosted
-// service runs them on lemhosted.app beside app.lem.gg: on every browser lane
-// (chromium, firefox, webkit). The samesite lane runs this file against a
-// control plane whose frames are under u.lem.test (control-samesite.json),
-// the self-host minimum, where the same checks show what that layout keeps
-// and what it gives up.
-//
-//   - the app's worker registers and controls its frames, cross-site;
-//   - the app's cookie jar, IndexedDB and localStorage survive a reload
-//     and a restart of the browser (a persistent profile, closed and
-//     opened again);
-//   - both hold in the stricter modes a browser can be put in here:
-//     Chromium with third-party cookies blocked, Firefox's strict tracking
-//     protection. Every Chromium and WebKit context of this suite is already
-//     an off-the-record one (no profile on disk). iOS, Safari's and
-//     Firefox's private windows and Brave stay by hand (e2e/README.md).
-//
-// And what the move is for: the dashboard's session cookie never reaches a
-// frame host, app script's request to the dashboard carries no session
-// cookie, and a frame cannot set a cookie the dashboard's host receives.
-// On the same-site layout the last two are known residuals (the dashboard
-// host does receive both): the samesite lane asserts
-// them as residuals, which is also what each security check here would see
-// without the move.
+// Runs on every browser lane with frames on another registrable domain than
+// the dashboard, and on the samesite lane (frames under u.lem.test), where the
+// last two security tests assert known residuals instead.
 
 import { mkdtempSync, rmSync } from 'node:fs';
 import { chromium, firefox, webkit, type Browser, type BrowserContext, type Frame, type Page, type Request } from '@playwright/test';
@@ -51,9 +17,6 @@ import {
 const LAYOUT = CROSS_SITE ? 'cross-site' : 'same-site';
 const SESSION = '__Host-lem_session';
 
-/** The app's own state in its frame: the worker controls the frame, and the
- * test app's cookie login, an IndexedDB value and localStorage, planted
- * (plant) or read back (read). */
 async function workerControls(f: Frame, origin: string): Promise<void> {
   const w = await f.evaluate(async () => ({
     controlled: navigator.serviceWorker.controller !== null,
@@ -108,8 +71,7 @@ async function readState(f: Frame): Promise<{ auth: boolean; local: string | nul
   });
 }
 
-/** Every request of the context, kept for its headers (allHeaders: the
- * cookies the browser actually sent, on every engine). */
+// allHeaders, not headers: only it shows the cookies sent, on every engine.
 function recordRequests(context: BrowserContext): Request[] {
   const all: Request[] = [];
   context.on('request', (r) => all.push(r));
@@ -126,8 +88,6 @@ test(`the layout: the frames' suffix is ${SUFFIX}, and me.response's app_sharing
   await signIn(page);
   expect(CROSS_SITE).toBe(siteOf(SUFFIX) !== 'lem.test');
   const me = (await (await page.request.get(`${D}/v1/me`)).json()) as { sharing?: boolean; app_sharing?: boolean };
-  // Sharing is on in both control configurations; app sharing only where
-  // the frames are on another registrable domain.
   expect(me.sharing).toBe(true);
   expect(me.app_sharing, `app_sharing on a ${LAYOUT} deployment`).toBe(CROSS_SITE ? true : undefined);
   await expect(page.locator('meta[name="lem-origin-suffix"]')).toHaveAttribute('content', SUFFIX);
@@ -146,7 +106,6 @@ test(`a terminal works, and the app's worker registers and controls its frames (
   expect(siteOf(new URL(origin).hostname) !== siteOf(new URL(D).hostname)).toBe(CROSS_SITE);
   const f = await contentFrame(page, app);
   await workerControls(f, origin);
-  // The worker serves the app: its cookie login.
   await plantState(f, 'b4');
   expect((await readState(f)).auth).toBe(true);
 });
@@ -164,10 +123,7 @@ test(`the app's cookie jar, IndexedDB and localStorage survive a reload (${LAYOU
   expect(await readState(f), `${LAYOUT}: after a reload`).toEqual({ auth: true, local: tag, idb: tag });
 });
 
-/** A browser of this lane's engine with the project's own launch options
- * (its prefs, flags and certificate handling), on a profile directory that
- * outlives it: closing it and launching it again on the same directory is
- * a restart. */
+// Relaunching on the same directory is a browser restart.
 async function persistent(browserName: string, dir: string): Promise<BrowserContext> {
   const use = test.info().project.use;
   const type = browserName === 'firefox' ? firefox : browserName === 'webkit' ? webkit : chromium;
@@ -192,31 +148,23 @@ test(`the app's cookie jar and IndexedDB survive a browser restart, and localSto
     const app = await connectApp(page, await machineId(page, 'a'));
     const tag = `restart-${Date.now()}`;
     await plantState(await contentFrame(page, app), tag);
-    // The dashboard's own localStorage, first-party: the control for the
-    // frame's.
+    // First-party: the control for the frame's localStorage.
     await page.evaluate((t) => localStorage.setItem('b6-d', t), tag);
-    // Pages closed and a pause before the browser is: a browser writes
-    // localStorage to disk shortly after the write, not at once.
+    // A browser writes localStorage to disk shortly after the write, not at once.
     await page.close();
     await new Promise((r) => setTimeout(r, 3_000));
     await ctx.close();
 
     ctx = await persistent(browserName, dir);
     page = await firstPage(ctx);
-    // The dashboard's session survived too (a persistent cookie): no sign-in.
     await page.goto(D + '/');
     await expect(accountMenu(page)).toBeVisible({ timeout: 20_000 });
     expect(await page.evaluate(() => localStorage.getItem('b6-d')), "precondition: the dashboard's localStorage survived").toBe(tag);
     await open(page, app);
     const f = await contentFrame(page, app);
     await workerControls(f, await originOf(page, app));
-    // Measured: WebKit keeps a cross-site frame's localStorage for the
-    // browser session only (the dashboard's own, first-party, survives: the
-    // precondition above). The jar, IndexedDB and the worker survive on
-    // every engine. An app that keeps its login in localStorage is signed
-    // out at each restart of Safari once its frames are cross-site
-    // (docs/operations/frame-domain.md). This expectation fails, and says
-    // so, the day WebKit keeps it.
+    // Measured: WebKit keeps a cross-site frame's localStorage for the browser
+    // session only. This fails, and says so, the day WebKit keeps it.
     const local = CROSS_SITE && browserName === 'webkit' ? null : tag;
     if (local === null) test.info().annotations.push({ type: 'storage', description: "WebKit: a cross-site frame's localStorage does not survive a restart" });
     expect(await readState(f), `${LAYOUT}: after the browser restarted`).toEqual({ auth: true, local, idb: tag });
@@ -226,13 +174,9 @@ test(`the app's cookie jar and IndexedDB survive a browser restart, and localSto
   }
 });
 
-// Same-site, the control is the session cookie's being host-only
-// (__Host-, no Domain): a Domain=lem.test session cookie would go to every
-// frame host. The planted cookie on the frames' site shows that this engine
-// reports the cookies of frame-host requests, so such a session cookie
-// would be seen. Cross-site, a cookie of D's host can never domain-match a
-// frame host whatever Lem does, so the test only documents the layout, and
-// is not a security check there.
+// Same-site, the control is the host-only __Host- session cookie; the planted
+// cookie proves this engine reports frame-host request cookies at all.
+// Cross-site this documents the layout only: no control is under test.
 const PLANTED = 'lem_e2e_frame_site';
 test(`the dashboard's session cookie never reaches a frame host (${LAYOUT})`, async ({ page, context }) => {
   test.setTimeout(180_000);
@@ -251,8 +195,6 @@ test(`the dashboard's session cookie never reaches a frame host (${LAYOUT})`, as
   await page.reload();
   await open(page, app);
   await contentFrame(page, app);
-  // Precondition: this engine reports the cookies it sends (a dashboard
-  // request carried the session).
   const dReqs = reqs.filter(onD);
   expect((await Promise.all(dReqs.map(cookieOf))).some((c) => c.includes(`${SESSION}=`)), 'precondition: the headers show cookies').toBe(true);
   const frameReqs = reqs.filter(onFrameHost);
@@ -270,24 +212,18 @@ test(`app script's request to the dashboard ${CROSS_SITE ? 'carries no' : 'carri
   test.setTimeout(180_000);
   await signIn(page);
   expect(await sessionCookie(context), 'precondition: a session').not.toBe('');
-  // The witness: the harness's edge answers /__e2e/session-seen on D's host
-  // with whether the session cookie reached it (e2e/config/nginx.conf.template).
-  // What Playwright reports for a worker-controlled frame's request leaves
-  // its cookies out (measured), so the server side is what is read.
+  // Read server-side (the harness edge answers whether the session cookie
+  // arrived): Playwright leaves cookies out of a worker-controlled frame's request.
   const seen = (p: Page | Frame) =>
     p.evaluate(async (u) => (await fetch(u, { credentials: 'include', cache: 'no-store' })).text(), `${D}/__e2e/session-seen`);
   expect(await seen(page), "precondition: the witness sees the dashboard's own request's cookie").toBe('yes');
   const app = await connectApp(page, await machineId(page, 'a'));
   const f = await contentFrame(page, app);
-  // Credentialed, from the app's own frame (the worker leaves another
-  // origin's requests to the browser).
   const got = await seen(f);
   if (CROSS_SITE) {
     expect(got, "app script's request to the dashboard carried the session").toBe('no');
   } else {
-    // The same-site residual: the Lax cookie goes with a
-    // same-site request, and the control plane's Sec-Fetch-Site rule is what
-    // refuses it (internal/cp/server, browserChecks).
+    // Residual: the control plane's Sec-Fetch-Site rule is what refuses it.
     expect(got, 'same-site: the Lax session cookie goes with the request').toBe('yes');
   }
 });
@@ -300,9 +236,7 @@ test(`a frame ${CROSS_SITE ? 'cannot set' : 'can set'} a cookie the dashboard's 
   const f = await contentFrame(page, app);
   const name = `lemflood${Date.now()}`;
   const dSite = siteOf(new URL(D).hostname);
-  // The browser's own document.cookie setter (Lem's shim keeps the app's
-  // writes in the worker's jar), with Domain= the dashboard's site, and with
-  // the frame's own site: neither may reach the dashboard's host.
+  // The native setter: Lem's shim would keep the write in the worker's jar.
   await f.evaluate(
     ({ n, sites }) => {
       const set = Object.getOwnPropertyDescriptor(Document.prototype, 'cookie')?.set;
@@ -310,7 +244,6 @@ test(`a frame ${CROSS_SITE ? 'cannot set' : 'can set'} a cookie the dashboard's 
     },
     { n: name, sites: [dSite, siteOf(SUFFIX)] },
   );
-  // The next dashboard request, and what the browser holds for the host.
   const mark = reqs.length;
   await page.reload();
   await expect(accountMenu(page)).toBeVisible({ timeout: 20_000 });
@@ -323,9 +256,8 @@ test(`a frame ${CROSS_SITE ? 'cannot set' : 'can set'} a cookie the dashboard's 
       expect(sent, "a frame's cookie reached the dashboard's host").not.toContain(name);
       expect(held.filter((n) => n.startsWith(name)), "the browser holds a frame's cookie for the dashboard").toEqual([]);
     } else {
-      // Cookie flooding: in the same-site layout a frame's
-      // Domain=lem.test cookie goes to the dashboard (which reads only its
-      // own cookie and accepts 1 MB of headers).
+      // Residual cookie flooding: the dashboard reads only its own cookie and
+      // accepts 1 MB of headers.
       expect(sent, 'same-site: a frame sets a cookie the dashboard receives').toContain(`${name}0=1`);
     }
   } finally {
@@ -333,10 +265,6 @@ test(`a frame ${CROSS_SITE ? 'cannot set' : 'can set'} a cookie the dashboard's 
   }
 });
 
-// ---- the stricter modes a browser can be put in here ------------------------------
-
-/** Signs in, opens an app and checks that its worker controls its frames and
- * its storage survives a reload, in a browser launched for one mode. */
 async function appWorksIn(b: Browser | BrowserContext, precondition: (f: Frame) => Promise<void>): Promise<void> {
   const ctx = 'newContext' in b ? await b.newContext(contextOptions()) : b;
   const page = await ctx.newPage();
@@ -359,8 +287,6 @@ function contextOptions() {
   return { ignoreHTTPSErrors: use.ignoreHTTPSErrors ?? false, viewport: use.viewport ?? null };
 }
 
-/** A native third-party cookie the frame tries to set, unpartitioned: none
- * when third-party cookies are blocked. */
 async function thirdPartyCookieRefused(f: Frame): Promise<boolean> {
   return f.evaluate(() => {
     const d = Object.getOwnPropertyDescriptor(Document.prototype, 'cookie');
@@ -372,9 +298,7 @@ async function thirdPartyCookieRefused(f: Frame): Promise<boolean> {
 test(`the app works and keeps its storage in Chromium with third-party cookies blocked (${LAYOUT})`, async ({ browserName }) => {
   test.skip(browserName !== 'chromium', 'a Chromium setting');
   test.setTimeout(180_000);
-  // Chromium with third-party cookies blocked, as Chrome's third-party
-  // cookie phase-out blocks them (the profile's "Block third-party cookies"
-  // setting is not honoured by a Playwright launch: measured).
+  // A flag, not the profile setting: a Playwright launch ignores the latter (measured).
   const launch = test.info().project.use.launchOptions ?? {};
   const b = await chromium.launch({ ...launch, args: [...(launch.args ?? []), '--test-third-party-cookie-phaseout'] });
   try {
@@ -390,8 +314,7 @@ test(`the app works and keeps its storage in Firefox with strict tracking protec
   test.skip(browserName !== 'firefox', 'a Firefox setting');
   test.setTimeout(180_000);
   const launch = test.info().project.use.launchOptions ?? {};
-  // What Firefox's Strict sets (browser.contentblocking.category strict):
-  // Total Cookie Protection (cookieBehavior 5) and tracking protection on.
+  // The prefs Firefox's Strict mode sets.
   const b = await firefox.launch({
     ...launch,
     firefoxUserPrefs: {

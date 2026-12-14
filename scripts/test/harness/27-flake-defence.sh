@@ -1,18 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
-#
-# This file is part of Lem.
-#
-# Lem is free software: you can redistribute it and/or modify it under
-# the terms of the GNU Affero General Public License as published by
-# the Free Software Foundation, either version 3 of the License, or
-# (at your option) any later version.
-#
-# Lem is distributed in the hope that it will be useful, but WITHOUT
-# ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-# or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-# Public License for more details.
 # ---------------------------------------------------------------------------
 # Harness tests, section 27: flake-defence.
 # Sourced by scripts/test/harness-test.sh; not run alone.
@@ -50,15 +38,67 @@ check "ci-paths: every plan prints burn_in" bash -c 'printf "docs/x.md\n" >"$1/f
 
 # scripts/burn-in.sh --plan: the specs and the size.
 bip() { printf '%s\n' "$@" >"$BF/files"; bash scripts/burn-in.sh --plan --files "$BF/files"; }
-check "burn-in --plan: a small spec, ten repeats on one machine an engine" \
-  test "$(bip "$FS/small.spec.ts" docs/x.md | paste -sd' ')" = "specs=specs/small.spec.ts repeat=10 jobs=1 shards=[1]"
-# 60 tests: 480 s a repeat, nine repeats fill six machines of 720 s.
-check "burn-in --plan: a big spec, fewer repeats on six machines" \
-  test "$(bip "$FS/big.spec.ts" | paste -sd' ')" = "specs=specs/big.spec.ts repeat=9 jobs=6 shards=[1,2,3,4,5,6]"
+mx() { # engines, jobs an engine: the matrix line
+  local e i m=""
+  for e in $1; do for ((i = 1; i <= $2; i++)); do m+="${m:+,}{\"engine\":\"$e\",\"shard\":$i}"; done; done
+  echo "matrix={\"include\":[$m]}"
+}
+check "burn-in --plan: a small spec, ten repeats, three jobs (one an engine)" \
+  test "$(bip "$FS/small.spec.ts" docs/x.md | paste -sd' ')" = "specs=specs/small.spec.ts repeat=10 jobs=1 $(mx "chromium webkit firefox" 1)"
+for i in $(seq 1 20); do printf "  test('t%s', () => {});\n" "$i"; done >"$FS/large.spec.ts"
+# 20 tests: 1600 s of ten repeats, five machines of 360 s an engine.
+check "burn-in --plan: a large spec, more machines an engine" \
+  test "$(bip "$FS/large.spec.ts" | paste -sd' ')" = "specs=specs/large.spec.ts repeat=10 jobs=5 $(mx "chromium webkit firefox" 5)"
+# 60 tests: 480 s a repeat, four repeats fill six machines of 360 s.
+check "burn-in --plan: a bigger spec, fewer repeats on six machines" \
+  test "$(bip "$FS/big.spec.ts" | paste -sd' ')" = "specs=specs/big.spec.ts repeat=4 jobs=6 $(mx "chromium webkit firefox" 6)"
 for i in $(seq 1 12); do cp "$FS/big.spec.ts" "$FS/big$i.spec.ts"; done
 check "burn-in --plan: many specs, never fewer than three repeats nor more than six machines" \
   bash -c 'o="$(printf "%s\n" "$1"/big*.spec.ts >"$2/files"; bash scripts/burn-in.sh --plan --files "$2/files")" && grep -qx repeat=3 <<<"$o" && grep -qx jobs=6 <<<"$o"' _ "$FS" "$BF"
-rm -f "$FS"/big[0-9]*.spec.ts
+rm -f "$FS"/big[0-9]*.spec.ts "$FS/large.spec.ts"
+
+# A sweep: the plan against a base, in a real repository of its own.
+BG=/tmp/bg
+bg() { /usr/bin/git -C "$BG" -c user.name=t -c user.email=t@example.invalid "$@" >/dev/null; }
+bgplan() { (cd "$BG" && PATH="/usr/bin:/bin" bash scripts/burn-in.sh --plan HEAD^1 HEAD 2>/dev/null); }
+mkdir -p "$BG/scripts" "$BG/$FS"
+cp scripts/burn-in.sh "$BG/scripts/"
+/usr/bin/git -C "$BG" init -q
+for i in $(seq 1 16); do printf "// spec %s\ntest('a', () => {\n  f(1);\n});\n" "$i" >"$BG/$FS/s$i.spec.ts"; done
+bg add -A && bg commit -qm base
+for i in $(seq 1 16); do sed -i "s|^// spec $i\$|/* spec $i, reworded */\n|" "$BG/$FS/s$i.spec.ts"; done
+bg commit -qam comments
+check "burn-in --plan: a sweep of comment edits over 16 specs: nothing to repeat, no job" \
+  test "$(bgplan | paste -sd' ')" = 'specs= repeat=10 jobs=0 matrix={"include":[]}'
+sed -i 's/f(1)/f(2)/' "$BG/$FS/s7.spec.ts"
+for i in $(seq 1 16); do printf '// once more\n' >>"$BG/$FS/s$i.spec.ts"; done
+bg commit -qam code
+check "burn-in --plan: a sweep with one code change: that spec alone" \
+  test "$(bgplan | sed -n 's/^specs=//p')" = specs/s7.spec.ts
+bg reset -q --hard HEAD~2
+for i in $(seq 1 15); do sed -i "s|^// spec $i\$|// spec $i, reworded|" "$BG/$FS/s$i.spec.ts"; done
+bg commit -qam few
+check "burn-in --plan: comment edits to 15 specs, no sweep: every one repeated" \
+  test "$(bgplan | sed -n 's/^specs=//p' | wc -w)" = 15
+
+# --code-changed: the stripper keeps strings, templates and regexes whole.
+cc() { # old, new (printf formats): 0 when the code differs
+  printf "$1" >"$BF/old.ts"; printf "$2" >"$BF/new.ts"
+  bash scripts/burn-in.sh --code-changed "$BF/old.ts" "$BF/new.ts"
+}
+check "code-changed: a comment and a blank line: no" not cc 'f(1); // a\n' '/* b */\n\nf(1); // c\n'
+check "code-changed: a call: yes" cc 'f(1);\n' 'f(2);\n'
+check "code-changed: // inside a string, the code after it changed: yes" cc 'g("http://a"); f(1);\n' 'g("http://a"); f(2);\n'
+check "code-changed: // inside a regex: yes" cc 'const r = /[//]/; f(1);\n' 'const r = /[//]/; f(2);\n'
+check "code-changed: /* inside a regex, */ in a later comment: yes" cc 'const r = /[/*]+/g;\nf(1);\n// */\n' 'const r = /[/*]+/g;\nf(2);\n// */\n'
+check "code-changed: /* inside a template literal: yes" cc 'const t = `/* ${f(1)} */`;\n' 'const t = `/* ${f(2)} */`;\n'
+check "code-changed: // in a template's text: yes" cc 'const t = `a // b`;\n' 'const t = `a // c`;\n'
+check "code-changed: a template's nested braces, then a comment: no" \
+  not cc 'const t = `${ {a: `${x}`}.a }`; // a\n' 'const t = `${ {a: `${x}`}.a }`; // b\n'
+check "code-changed: a blank line inside a template literal: yes" cc 'const t = `a\nb`;\n' 'const t = `a\n\nb`;\n'
+check "code-changed: a division, then a comment: no" not cc 'const a = b / c / d; // x / y\n' 'const a = b / c / d; // z\n'
+check "code-changed: a regex after return: yes" cc 'function f() { return /a\\/\\/b/; } g(1);\n' 'function f() { return /a\\/\\/b/; } g(2);\n'
+check "code-changed: an unterminated comment counts as changed" cc 'f(1);\n' 'f(1); /* open\n'
 check "burn-in --plan: no spec in the tree: exit 3" bash -c 'printf "%s\n" "$1/gone.spec.ts" >"$2/files"; bash scripts/burn-in.sh --plan --files "$2/files" >/dev/null 2>&1; [ $? = 3 ]' _ "$FS" "$BF"
 check "burn-in: a spec not in the tree is refused" bash -c 'bash scripts/burn-in.sh specs/gone.spec.ts 2>/dev/null; [ $? = 2 ]'
 check "burn-in: a path outside the specs is refused" bash -c 'bash scripts/burn-in.sh ../../../etc/passwd 2>/dev/null; [ $? = 2 ]'
@@ -110,6 +150,8 @@ check "flake-watch.yml: the schedule and a manual run, nothing else" \
   bash -c '[ "$(sed -n "/^on:\$/,/^[a-z]/p" "$1" | grep -E "^  [a-z_]+:" | tr -d " " | paste -sd" ")" = "schedule: workflow_dispatch:" ]' _ "$FW"
 check "burn-in.yml: called by the gate, nothing else" \
   bash -c '[ "$(sed -n "/^on:\$/,/^[a-z]/p" "$1" | grep -E "^  [a-z_]+:" | tr -d " ")" = "workflow_call:" ]' _ "$BW"
+check "burn-in.yml: the matrix is the plan's, and nothing to repeat runs no job" \
+  bash -c 'b="$(sed -n "/^  burn-in:\$/,\$p" "$1")" && grep -qxF "      matrix: \${{ fromJSON(needs.plan.outputs.matrix) }}" <<<"$b" && grep -qxF "    if: needs.plan.outputs.specs != '"''"'" <<<"$b"' _ "$BW"
 check "flake-watch.yml: in no full-green or deploy table, and gate.yml calls it nowhere" \
   bash -c '! grep -q flake-watch scripts/ci-full-green.sh deploy/bin/lem-green .github/workflows/gate.yml .github/workflows/release-check.yml'
 

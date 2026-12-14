@@ -1,21 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
-
-// The Activity dialog and its way in: the account menu's first item and
-// the avatar's dot, Needs you and Recent, Got it as the banner's Dismiss
-// (opening acknowledges nothing), and Browser notifications in each state.
 
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -132,7 +116,7 @@ describe('the Activity dialog', () => {
     expect(rows[1]?.textContent).toContain('Signed in on Browser 2');
     expect(rows[3]?.textContent).toContain(noticeText(changes[29] as MachineNotice));
     expect(sections(d)).toEqual(['Recent']);
-    // All of it before this page loaded: none new.
+    // All of it predates this page load: none new.
     expect(recent.querySelectorAll('[data-fresh="true"]')).toHaveLength(0);
   });
 
@@ -180,16 +164,14 @@ describe('the Activity dialog', () => {
     ).toBe('/settings');
     await within(d).findByRole('list', { name: 'Needs you' });
     expect(api.ackNotices).not.toHaveBeenCalled();
-    // Got it on the older: that one (the cursor's), the newer still waits.
+    // Got it on the older (the cursor's): the newer still waits.
     fireEvent.click(within(rows[1] as HTMLElement).getByRole('button', { name: 'Got it' }));
     await waitFor(() => expect(api.ackNotices).toHaveBeenCalledWith(8));
     await waitFor(() => expect(within(section(d, 'Needs you')).getAllByRole('listitem')).toHaveLength(1));
-    // Got it on the newer: none waits; the banner is gone too.
     fireEvent.click(within(section(d, 'Needs you')).getByRole('button', { name: 'Got it' }));
     await waitFor(() => expect(api.ackNotices).toHaveBeenCalledWith(9));
     await waitFor(() => expect(within(d).queryByRole('list', { name: 'Needs you' })).toBeNull());
     expect(screen.queryByTestId('machine-notices')).toBeNull();
-    // Acknowledged: in Recent now.
     expect(within(section(d, 'Recent')).getAllByRole('listitem')).toHaveLength(2);
   });
 
@@ -211,7 +193,6 @@ describe('the Activity dialog', () => {
     };
     const first = row();
     expect(first.row.textContent).toContain('Bob invited you to build');
-    // No control in the dialog says it answers an invitation.
     const named = within(first.d)
       .queryAllByRole('button')
       .map((b) => b.textContent ?? '');
@@ -221,9 +202,6 @@ describe('the Activity dialog', () => {
     ).toEqual([]);
     const count = within(first.row).getAllByRole('button').length;
     expect(within(first.row).getByRole('button', { name: 'Review' })).toBeTruthy();
-    // Each of the row's controls, pressed on its own: none answers it, and
-    // each opens the invitation's own dialog (who invites; Accept, Decline
-    // and Report there).
     for (let i = 0; i < count; i++) {
       cleanup();
       const { row: r } = row();

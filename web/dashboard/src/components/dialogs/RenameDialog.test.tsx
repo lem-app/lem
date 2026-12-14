@@ -1,17 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
 
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -36,7 +24,6 @@ const LOGS = terminal('t_2', 'logs');
 const WEB = app('a_1', 'web', 5173);
 const ALPHA = machine('m_1', 'alpha', { engine_version: 'lem-0.1.4' });
 
-/** A dialog for `request` on alpha (`m`), listing `items` until a rename ran, then `after`. */
 function setup(
   request: DialogRequest,
   items: InventoryItem[] = [SHELL, LOGS, WEB],

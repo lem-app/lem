@@ -1,23 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
-
-// The workspace as the control plane keeps it (toDoc, adopt): what goes in
-// the document and what is adopted from it; adopted tabs connect only when
-// shown, once the inventory has confirmed them; a narrow screen shows one
-// pane and keeps the layout; two tabs on one resource, each with its own
-// identity, frame and connection. The rail's state stays in this browser.
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppItem, MachineSummary, ResourceListResponse, TerminalItem } from '@/api/types';
@@ -28,7 +10,6 @@ import { forgetWorkspaces, railKey } from './persist';
 import { FULL_NOTICE, Workspaces, WorkspaceFull, type InventoryState, type Tab } from './workspace';
 import { EMPTY_DOC, MAX_TABS, type WorkspaceDoc } from './workspace-doc';
 
-// Every connection made, by the resource it is for.
 const { made } = vi.hoisted(() => ({ made: [] as string[] }));
 vi.mock('./connection', () => ({
   ResourceConnection: class {
@@ -81,13 +62,12 @@ const list = (items: (TerminalItem | AppItem)[]): Loaded<ResourceListResponse> =
   state: 'ok',
   value: { machine_id: 'm_1', state_id: 's', seq: 1, resources: items, unknown: [] },
 });
-/** An inventory read now (after any adoption so far): its stamps are new. */
+/** Stamped now, so it counts as read after any adoption so far. */
 const fresh = (x: Pick<InventoryState, 'machines' | 'resources'>): InventoryState => ({
   ...x,
   machinesRead: stamp(),
   read: Object.fromEntries(Object.keys(x.resources).map((k) => [k, stamp()])),
 });
-/** The inventory, read now: machine `m` (ALPHA) listing `items`. */
 const inv = (items: (TerminalItem | AppItem)[], m: MachineSummary = ALPHA): InventoryState =>
   fresh({
     machines: { state: 'ok', value: [m] },
@@ -107,7 +87,6 @@ const itemOf = (w: Workspaces, id: string) => {
   if (item == null) throw new Error('no item');
   return item;
 };
-/** A page that has adopted `doc`, as one reading it from the control plane. */
 const adopted = (doc: WorkspaceDoc) => {
   const w = page();
   w.adopt(doc);
@@ -115,7 +94,6 @@ const adopted = (doc: WorkspaceDoc) => {
 };
 const tdoc = (id: string) => ({ id, machine_id: 'm_1', kind: 'terminal' as const, ref: `trm_${id}` });
 
-/** A workspace with three tabs, opened in this order: a, the app, c. */
 async function three() {
   const ws = page();
   const a = await ws.open('m_1', 'alpha', A);
@@ -124,7 +102,7 @@ async function three() {
   return { ws, a, b, c };
 }
 
-/** Stored by another page: a, the app, c; split, c left and a right; adopted by a new page. */
+/** Stored by another page: a, the app, c; split, c left and a right. */
 async function keptThree() {
   const { ws, a, c } = await three();
   ws.setLayout('split');
@@ -184,7 +162,6 @@ describe('The workspace document', () => {
     ws.adopt(elsewhere.toDoc());
     expect(ws.snapshot.tabs.map((t) => t.id)).toEqual([fresh, b, c]);
     expect(conn(closedA).close).toHaveBeenCalledWith('user');
-    // A tab this page has keeps its frame and connection.
     expect(ws.snapshot.tabs.find((t) => t.id === b)).toBe(keptB);
     expect(conn(keptB).close).not.toHaveBeenCalled();
     expect(ws.snapshot.tabs[0]).toMatchObject({
@@ -280,12 +257,10 @@ describe('A narrow screen', () => {
     w.setShown(true);
     await flush();
     expect(made).toEqual(['trm_c']);
-    // The tab in the right pane: the focus goes there, the panes stay.
     w.show(ta ?? '');
     await flush();
     expect(w.snapshot).toMatchObject({ layout: 'split', panes: [tc, ta], focus: 1 });
     expect(made).toEqual(['trm_c', 'trm_a']);
-    // A tab in no pane goes into the focused one; the layout stays split.
     w.show(tb ?? '');
     expect(w.toDoc()).toMatchObject({ layout: 'split', panes: [tc, tb], focus: 1 });
   });
@@ -326,7 +301,6 @@ describe('Workspace restore: lazy connect and reconcile', () => {
     await flush();
     expect(idle(w)).toEqual(['offline', 'offline', 'offline']);
     expect(made).toEqual([]);
-    // Back, its list being read: still nothing.
     w.reconcile(
       fresh({ machines: { state: 'ok', value: [ALPHA] }, resources: { m_1: { state: 'loading' } } }),
     );
@@ -345,7 +319,7 @@ describe('Workspace restore: lazy connect and reconcile', () => {
     await flush();
     w.reconcile(inv([], { ...ALPHA, online: false }));
     expect(idle(w)).toEqual([null, 'offline', null]);
-    // Back with an empty list: the app, never connected, goes; the others stay.
+    // The app was never connected, so it goes.
     w.reconcile(inv([]));
     expect(ids(w)).toEqual(['trm_a', 'trm_c']);
     expect(idle(w)).toEqual([null, null]);
@@ -383,9 +357,6 @@ describe('Workspace: two tabs on one resource', () => {
     expect(await ws.open('m_1', 'alpha', APP)).toBe(d);
     expect(ws.snapshot.tabs).toHaveLength(4);
   });
-
-  // Closing one leaves the other, serving: web/tests-runtime's
-  // workspace-kept.spec.ts ("a pane's + opens a second tab onto the app").
 });
 
 describe('A tab adopted after the inventory was read', () => {
@@ -407,12 +378,11 @@ describe('A tab adopted after the inventory was read', () => {
     expect(ids(w)).toEqual(['trm_a', 'trm_new']);
     expect(idle(w)).toEqual(['ready', 'unchecked']);
     expect(asked).toEqual(['m_1']);
-    // That same older read again (any re-render): still kept, not asked again.
+    // The same older read again, as on any re-render.
     w.reconcile(old);
     expect(ids(w)).toEqual(['trm_a', 'trm_new']);
     expect(asked).toEqual(['m_1']);
     expect(w.toDoc().tabs.map((t) => t.ref)).toEqual(['trm_a', 'trm_new']);
-    // A read made after it was adopted, without it: it goes.
     w.reconcile(inv([A]));
     expect(ids(w)).toEqual(['trm_a']);
   });
@@ -426,7 +396,6 @@ describe('A tab adopted after the inventory was read', () => {
     w.adopt({ ...EMPTY_DOC, tabs: [{ id: 'tab_m2m2', machine_id: 'm_2', kind: 'terminal', ref: 'trm_z' }] });
     expect(ids(w)).toEqual(['trm_z']);
     expect(asked).toEqual([null]);
-    // Read again, still not there: it goes.
     w.reconcile(inv([A]));
     expect(ids(w)).toEqual([]);
   });
@@ -440,7 +409,6 @@ describe('A tab adopted after the inventory was read', () => {
     const asked: (string | null)[] = [];
     w.setRefetch((m) => asked.push(m));
     expect(asked).toEqual(['m_1']);
-    // Asked once: neither the same older read nor setting the hook again asks again.
     w.reconcile(old);
     w.setRefetch(null);
     w.setRefetch((m) => asked.push(m));

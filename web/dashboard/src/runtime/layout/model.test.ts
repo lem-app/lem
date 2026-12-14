@@ -1,21 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
-
-// The workspaces model: the tree and the flat cells of
-// version 2, both ways; the dashboard's own copy of the control plane's
-// check, rule for rule against the shared vectors; the derived IDs.
 
 import { describe, expect, it } from 'vitest';
 import { L, col, layoutOf, randomLayout, randomState, rng, row, schemaTakes, vectors } from '@/test-layout';
@@ -98,7 +82,6 @@ describe('checkRule: the control plane’s check, rule for rule', () => {
     const all = vectors();
     expect(all.length).toBeGreaterThan(40);
     for (const v of all) expect(checkRule(v.state), `${v.id}: ${v.note ?? ''}`).toBe(v.rule);
-    // Every rule has a vector.
     expect(new Set(all.map((v) => v.rule))).toEqual(new Set([0, 1, 2, 3, 4, 5, 6, 7]));
   });
 });

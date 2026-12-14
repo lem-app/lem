@@ -1,25 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
-
-// The alpha flow on every engine: sign in, machines, a terminal and an app
-// in their own frames, direct and relay-only, sign out.
 
 import { expect, test } from '../lib/fixtures.ts';
 import { signOut, D, RES, activateFrame, contentFrame, cpState, hostLog, open, originOf, relayOnly, resourceFrame, signIn, tab } from '../lib/rt.ts';
 
-// Every frame's console, for diagnosing an engine.
 test.beforeEach(({ page }) => {
   page.on('pageerror', (e) => console.log(`[pageerror] ${e.message}`));
   page.on('console', (m) => {
@@ -63,7 +47,7 @@ test('an app: documents, cookies in the jar, WebSocket with subprotocol', async 
   });
   expect(who.app).toBe(RES.a1.id);
   expect(who.cookie).toContain(`sid=${RES.a1.id}-session`);
-  // HttpOnly stays out of document.cookie; the other is mirrored.
+  // The HttpOnly session cookie must stay out of document.cookie.
   expect(await f.evaluate(() => document.cookie)).toBe('pref=visible');
   const echo = await f.evaluate(
     () =>

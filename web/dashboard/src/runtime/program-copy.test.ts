@@ -1,17 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
 
 import { beforeEach, describe, expect, it } from 'vitest';
 import { forgetWorkspaces, railKey } from './persist';
@@ -69,11 +57,10 @@ describe('program copy', () => {
     expect(c.known('m_a')).toBe(true);
     expect(c.mode('m_a')).toBe('ask');
     expect(seen).toEqual(['m_a']);
-    // Nothing kept: the workspace stores only what the user chose (or a
-    // question asked); another page learns it from its own SYN reply.
+    // Nothing stored: only a user's choice is kept; another page learns support from its own SYN
+    // reply.
     expect(localStorage.getItem(copyKey('u_1', 'm_a'))).toBeNull();
     expect(new ProgramCopy(localStorage, 'u_1').known('m_a')).toBe(false);
-    // A mode already set is kept.
     c.set('m_b', 'off');
     c.supported('m_b');
     expect(c.mode('m_b')).toBe('off');
@@ -146,7 +133,6 @@ describe('program copy', () => {
     c.pause('m_a', false);
     expect(c.paused('m_a')).toBe(false);
     expect(c.allowed('m_a')).toBe(true);
-    // Ask first after Not now: still no question in this page once back on.
     const d = new ProgramCopy(null, 'u_1');
     d.set('m_a', 'ask');
     d.notNow('m_a');
@@ -155,7 +141,6 @@ describe('program copy', () => {
     d.ask(p);
     expect(d.asking(p)).toBe(false);
     expect(d.mode('m_a')).toBe('ask');
-    // Ask first, no Not now: the question comes again once back on.
     const e = new ProgramCopy(null, 'u_1');
     e.set('m_a', 'ask');
     e.pause('m_a', true);
@@ -174,8 +159,7 @@ describe('program copy', () => {
     c.pause('m_a', false);
     expect(c.off('m_a')).toBe(true);
     expect(c.allowed('m_a')).toBe(false);
-    // Allowed, paused, then a push lowers it (tab.copy): on gives back the
-    // lowered mode, not the one paused.
+    // A push (tab.copy) lowering a paused mode wins over the mode paused.
     c.set('m_b', 'allow');
     c.pause('m_b', true);
     c.lower('m_b', 'ask');
@@ -185,7 +169,6 @@ describe('program copy', () => {
     c.lower('m_b', 'off');
     c.pause('m_b', false);
     expect(c.mode('m_b')).toBe('off');
-    // Never seen: the switch makes no mode.
     c.pause('m_c', true);
     c.pause('m_c', false);
     expect(c.allowed('m_c')).toBe(false);

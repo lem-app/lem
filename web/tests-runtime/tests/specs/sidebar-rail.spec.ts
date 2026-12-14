@@ -1,21 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
-
-// The sidebar collapsed to its rail: one preference of the device's, on
-// every page, kept across a reload; Focus hides it and leaving Focus brings
-// the rail back.
 
 import { expect, test } from '../lib/fixtures.ts';
 import { RES, accountItem, accountMenu, open, signIn, workspace } from '../lib/rt.ts';
@@ -31,7 +15,6 @@ test('the sidebar collapsed to its rail stays so on every page and after a reloa
   await expect(rail.getByRole('link', { name: 'Apps' })).toHaveAttribute('aria-current', 'page');
   await expect(rail.getByRole('link', { name: 'Apps' })).toHaveAttribute('title', 'Apps');
 
-  // Kept across a reload, and on another page.
   await page.reload();
   await expect(rail).toBeVisible();
   await rail.getByRole('link', { name: 'Machines' }).click();
@@ -39,8 +22,6 @@ test('the sidebar collapsed to its rail stays so on every page and after a reloa
   await expect(rail.getByRole('link', { name: 'Machines' })).toHaveAttribute('aria-current', 'page');
   await expect(rail.getByRole('link', { name: 'Apps' })).not.toHaveAttribute('aria-current', 'page');
 
-  // On Workspaces too, its count at the icon; Focus hides the rail, and
-  // leaving Focus brings the rail back, not the sidebar.
   await rail.getByRole('link', { name: /^Workspaces/ }).click();
   await open(page, RES.termA);
   // The count read out as WorkspaceCount has it (its sr-only parts).
@@ -51,7 +32,6 @@ test('the sidebar collapsed to its rail stays so on every page and after a reloa
   await expect(rail).toBeVisible();
   await expect(accountMenu(page)).toBeVisible();
 
-  // Shown again: the sidebar, after a reload too.
   await rail.getByRole('button', { name: 'Show sidebar' }).click();
   await expect(rail).toHaveCount(0);
   await page.reload();

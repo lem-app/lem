@@ -1,32 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
 
-// The menus of the Workspaces view: a pane header's More, the
-// empty pane's More, a workspace entry's menu, the View menu (the sidebar's
-// foot and the hidden sidebar's strip) and the phone bar's menus.
-//
-//   - Seen: every item of an open menu is drawn inside the window, and its
-//     centre and its corners hit-test to the item itself (no pane, header,
-//     divider or frame over it, no ancestor clipping it). Read from the page
-//     as it is: a Playwright click scrolls an overflow-hidden ancestor to
-//     bring an item into view, which is how a click on a clipped item
-//     passed.
-//   - A menu over a hostile app's pane: choosing an item, or an
-//     outside press that closes the menu, reaches no frame;
-//     the menu gives no frame the keys.
-//   - Closing: Escape, an outside press, a change of the panes' rectangles.
+// An item counts as seen only if it is inside the window and its centre and corners hit-test
+// to it, read from the page as it is: a Playwright click scrolls an overflow-hidden ancestor to
+// bring an item into view, which would let a click on a clipped item pass.
 
 import type { Frame, Locator, Page, Route } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
@@ -53,8 +30,7 @@ const head = (page: Page, r: Res) =>
 const more = (page: Page, r: Res) => head(page, r).getByRole('button', { name: /^More:/ });
 const slot = (page: Page, r: Res) => page.getByTestId(`slot-${r.id}`);
 
-/** A browser without the Popover API (Safari before 17, Chrome before 114,
- * Firefox before 125): the menus' portal path. */
+/** Without the Popover API the menus take their portal path. */
 const noPopover = (page: Page) =>
   page.addInitScript(() => {
     delete (HTMLElement.prototype as { showPopover?: unknown }).showPopover;
@@ -66,9 +42,6 @@ async function boxOf(l: Locator) {
   return b;
 }
 
-/** What keeps each item of the open menu from being seen: outside the
- * window, or another element at its centre or near a corner. Read from the
- * page as it is (no ancestor scrolled, no Playwright actionability). */
 function unseen(menu: Locator): Promise<string[]> {
   return menu.evaluate((m) => {
     const name = (e: Element | null): string => {
@@ -117,8 +90,6 @@ function unseen(menu: Locator): Promise<string[]> {
   });
 }
 
-/** Opens the menu of `trigger`, checks it is seen and has the focus, closes
- * it with Escape: the focus back on its button. */
 async function check(page: Page, trigger: Locator, where: string) {
   await trigger.click();
   const menu = page.getByRole('menu');
@@ -132,8 +103,7 @@ async function check(page: Page, trigger: Locator, where: string) {
 
 async function view(page: Page, item: string) {
   await (await accountItem(page, item)).click();
-  // A choice or an on/off keeps the menu open: closed here (Focus, hiding
-  // the sidebar, closed it).
+  // A choice or an on/off keeps the menu open; Focus and hiding the sidebar close it.
   if ((await page.getByRole('menu').count()) > 0) await page.keyboard.press('Escape');
   await expect(page.getByRole('menu')).toHaveCount(0);
 }
@@ -142,11 +112,8 @@ async function split(page: Page, r: Res, how: 'Split right' | 'Split down', then
   await head(page, r).getByRole('button', { name: how }).click();
   await expect(workspace(page).getByTestId('empty-pane')).toBeVisible();
   await open(page, then);
-  // Opened from the machine's page: back on the Workspace its panes are
-  // laid out again once the view has measured its box, which it had as
-  // nothing while hidden (every slot 0 px, its padding aside). On a loaded
-  // runner that came over a second later, after a test had measured a slot
-  // (CI, WebKit). Laid out, and through the settle that follows.
+  // Back on the Workspace the panes are laid out again only once the view has measured its box
+  // (0 px while hidden), which on a loaded runner came over a second later.
   await expect
     .poll(async () => {
       const b = await slot(page, then).boundingBox();
@@ -211,7 +178,6 @@ test.describe('every menu is seen, on top and inside the window', () => {
     await signIn(page, 'u1', '/workspaces');
     await open(page, RES.termA);
     await split(page, RES.termA, 'Split right', RES.a1);
-    // a1 made narrow: the divider stepped right from the keyboard.
     const sep = workspace(page).getByRole('separator', { name: 'Resize panes' });
     await sep.focus();
     for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowRight');
@@ -222,15 +188,13 @@ test.describe('every menu is seen, on top and inside the window', () => {
       await check(page, more(page, RES.a1), `${style}, narrow rightmost`);
       await check(page, more(page, RES.termA), `${style}, leftmost`);
     }
-    // The empty pane's More. Split takes no press within the menus' settle.
+    // Split takes no press within the menus' settle.
     await page.waitForTimeout(SETTLE_MS + 100);
     await head(page, RES.termA).getByRole('button', { name: 'Split down' }).click();
     await expect(workspace(page).getByTestId('empty-pane')).toBeVisible();
     await check(page, workspace(page).getByRole('button', { name: 'More: Empty pane' }), 'the empty pane');
-    // The workspace entry's menu and the account menu at the sidebar's foot.
     await check(page, page.getByRole('button', { name: /^Workspace menu: / }).first(), 'the workspace entry');
     await check(page, accountMenu(page), 'the account menu, the sidebar');
-    // The sidebar collapsed: the rail's account menu.
     await page.getByRole('button', { name: 'Hide sidebar' }).click();
     const strip = page.getByTestId('sidebar-rail');
     await expect(strip).toBeVisible();
@@ -251,7 +215,6 @@ test.describe('every menu is seen, on top and inside the window', () => {
   });
 });
 
-/** Counts every pointer, mouse and touch event the frame's window sees. */
 async function watchPointer(f: Frame): Promise<void> {
   await f.evaluate(() => {
     const w = window as unknown as { __ptr: string[] };
@@ -278,8 +241,7 @@ async function watchPointer(f: Frame): Promise<void> {
 const seen = (f: Frame) => f.evaluate(() => (window as unknown as { __ptr: string[] }).__ptr.slice());
 
 test.describe('a menu over a hostile app', () => {
-  /** termA on the left, the hostile app a1 on the right, given the keys (no
-   * cover of the focus guard's over it). */
+  /** termA on the left, the hostile app a1 on the right, given the keys (no focus guard cover). */
   async function setup(page: Page) {
     await page.setViewportSize({ width: 1440, height: 900 });
     await signIn(page, 'u1', '/workspaces');
@@ -294,9 +256,8 @@ test.describe('a menu over a hostile app', () => {
     return { app, conn };
   }
 
-  /** Nothing reached the app's frames, and no frame has the keys: read a
-   * moment after (the frames' events come from another process), within
-   * the settle that follows a menu's closing. */
+  /** Read a moment after, as the frames' events come from another process, and within the
+   * settle that follows a menu's closing. */
   async function untouched(page: Page, app: Frame, conn: Frame, what: string) {
     await page.waitForTimeout(150);
     expect(await seen(app), `${what} reached the app`).toEqual([]);
@@ -333,7 +294,6 @@ test.describe('a menu over a hostile app', () => {
         return { x: ib.x + ib.width / 2, y: ib.y + ib.height / 2 };
       };
 
-      // Chosen with a click.
       let at = await evenSizes();
       await page.mouse.click(at.x, at.y);
       await expect(menu).toHaveCount(0);
@@ -346,9 +306,8 @@ test.describe('a menu over a hostile app', () => {
       await expect(menu).toHaveCount(0);
       await untouched(page, app, conn, "a double click's second press on the item");
 
-      // An outside press over the app closes the menu, and a second press
-      // right after it lands where the menu's closing uncovered: neither is
-      // the app's.
+      // An outside press over the app closes the menu, and a second press right after lands where
+      // the closing uncovered: neither is the app's.
       await page.waitForTimeout(SETTLE_MS + 100);
       await trigger.click();
       await expect(menu).toBeVisible();
@@ -374,7 +333,6 @@ test.describe('a menu over a hostile app', () => {
   test('a press on a header’s handle right after a menu closed gives its pane no keys; its buttons still work', async ({ page }) => {
     await setup(page);
     const menu = page.getByRole('menu');
-    // Another pane's More: one press closes this menu and opens that one.
     await more(page, RES.a1).click();
     await expect(menu).toHaveAccessibleName(`More: ${RES.a1.label}`);
     await more(page, RES.termA).click();
@@ -425,7 +383,6 @@ test.describe('a menu over a hostile app', () => {
     await page.mouse.down();
     await expect(menu).toHaveCount(0);
     await page.mouse.up();
-    // The window resized: the panes' rectangles change, the menu closes.
     await more(page, RES.a1).click();
     await expect(menu).toBeVisible();
     await page.setViewportSize({ width: 1280, height: 800 });
@@ -473,9 +430,7 @@ test.describe('Menus at /workspace, the old path', () => {
   });
 });
 
-// A share of alpha's shell to Carol, active, and Carol connected: the Share
-// dialog lists it with a More, and full screen shows her in the pill, whose
-// menu stops it. The fake CP serves no shares: these answers are the page's.
+// The fake CP serves no shares: these answers are the page's.
 const json = (route: Route, status: number, body: unknown) =>
   route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 const CAROL_SHARE = {
@@ -517,8 +472,6 @@ async function sharedToCarol(page: Page): Promise<void> {
   );
 }
 
-/** The open menu's place in the document: inside the open modal dialog or
- * the fullscreen element, if either holds its button. */
 const hostOf = (menu: Locator) =>
   menu.evaluate((m) => ({
     inDialog: m.closest('dialog[open]') !== null,
@@ -533,7 +486,6 @@ test.describe('menus in a modal dialog and in full screen', () => {
       await sharedToCarol(page);
       await signIn(page, 'u1', '/workspaces');
 
-      // The Share dialog (a modal <dialog>): its row's More.
       await go(page, `/machines/${RES.termA.machine}`);
       await page.getByRole('list', { name: 'Terminals' }).getByRole('button', { name: `More: ${RES.termA.label}` }).click();
       await page.getByRole('dialog', { name: RES.termA.label }).getByRole('button', { name: 'Share…' }).click();
@@ -550,7 +502,6 @@ test.describe('menus in a modal dialog and in full screen', () => {
       await page.keyboard.press('Escape');
       await expect(d).toHaveCount(0);
 
-      // Full screen: the pill beside Exit, its menu.
       await open(page, RES.termA);
       await more(page, RES.termA).click();
       await page.getByRole('menuitem', { name: 'Full screen' }).click();
@@ -572,10 +523,8 @@ test.describe('menus in a modal dialog and in full screen', () => {
   }
 });
 
-// Dashboard controls that give a frame the keys, where menus open: the
-// phone bar's pane chips (under its menus) and the empty pane's list (under
-// its More). A press while a menu is open only closes it; one within the
-// menu's settle (a double click's second, a press right after) does nothing.
+// A press on a control that gives a frame the keys only closes an open menu; one within the
+// menu's settle does nothing.
 test.describe('controls under a menu take no press within its settle', () => {
   const keysInFrame = (page: Page) => page.evaluate(() => document.activeElement?.tagName === 'IFRAME');
 
@@ -593,9 +542,7 @@ test.describe('controls under a menu take no press within its settle', () => {
     const menu = page.getByRole('menu');
     for (const trigger of [page.getByRole('button', { name: /^Workspace: / }), page.getByRole('button', { name: 'Navigation' })]) {
       await page.waitForTimeout(SETTLE_MS + 100);
-      // While the menu is open, where it does not cover the chip (the
-      // Navigation menu does: its items go to other pages): the tap only
-      // closes it.
+      // Where the menu does not cover the chip (the Navigation menu does), the tap only closes it.
       await trigger.click();
       await expect(menu).toBeVisible();
       if (await page.evaluate((p) => document.elementFromPoint(p.x, p.y)?.closest('[role="menu"]') === null, tap)) {
@@ -637,7 +584,6 @@ test.describe('controls under a menu take no press within its settle', () => {
       await expect(slot(page, RES.a1), `${what} opened the resource`).toHaveCount(0);
       expect(await keysInFrame(page), `${what} gave a frame the keys`).toBe(false);
     };
-    // While the menu is open: the press only closes it.
     await trigger.click();
     await expect(menu).toBeVisible();
     await page.mouse.click(at.x, at.y);
@@ -673,7 +619,6 @@ test.describe('controls under a menu take no press within its settle', () => {
       await expect(heads, `${name} within a menu's settle acted`).toHaveCount(2);
       await expect(workspace(page).getByTestId('empty-pane')).toHaveCount(0);
     }
-    // After the settle Split acts.
     await page.waitForTimeout(SETTLE_MS + 100);
     await head(page, RES.termA).getByRole('button', { name: 'Split down' }).click();
     await expect(workspace(page).getByTestId('empty-pane')).toBeVisible();

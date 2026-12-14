@@ -1,17 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
 
 import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -83,7 +71,6 @@ describe('Reports page', () => {
     expect(await screen.findByText('anonymous visitor')).toBeTruthy();
     expect(screen.getByText('malware')).toBeTruthy();
     expect(screen.getByText('no text')).toBeTruthy();
-    // The reporter's and the subject's emails beside their ids.
     expect(screen.getByText('reporter@example.com')).toBeTruthy();
     expect(screen.getByText('subject@example.com')).toBeTruthy();
     expect(seen).toEqual(['/admin/api/v1/reports?offset=0&limit=50']);

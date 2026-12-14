@@ -1,17 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
 
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -46,15 +34,12 @@ vi.mock('@lem/runtime/lem-label.js', () => ({
   originCore: async () => 'example',
 }));
 
-/** What the dialog controller has open, as JSON. */
 function Current() {
   const { current } = useDialogs();
   return <output data-testid="dialog">{JSON.stringify(current)}</output>;
 }
 const current = (): unknown => JSON.parse(screen.getByTestId('dialog').textContent ?? 'null');
 
-/** The workspace over `machines()` (read at each reload), each listing
- * `items` unless `lists` has its own. */
 function setup(
   items: InventoryItem[] = [SHELL, BUILD, OLD, WEB],
   machines: () => MachineSummary[] = () => [ALPHA],
@@ -63,7 +48,7 @@ function setup(
   const ws = new Workspaces(CFG as unknown as DashboardConfig, {} as never, {} as never, 'u_1', undefined, {
     panes: true,
   });
-  // A stored version 1, as the sync moves it to version 2 (layout/migrate.ts).
+  // Migrated as the sync does it.
   if (stored !== null) {
     const m = migrate(stored);
     ws.adoptLayout(m.layout, m.selected);
@@ -84,7 +69,6 @@ function setup(
   return { ...r, ws };
 }
 
-/** The document the control plane has for u_1, adopted by the next setup. */
 let stored: WorkspaceDoc | null = null;
 
 beforeEach(() => {
@@ -95,8 +79,7 @@ beforeEach(() => {
   history.replaceState(null, '', '/workspace');
 });
 
-/** The workspace u_1 has on the control plane (tab i's ID is `tab_000i`),
- * on ALPHA unless said; panes by tab index. */
+// Panes are given by tab index.
 function keep(
   tabs: { item: InventoryItem; machine?: MachineSummary }[],
   rest: { layout?: WorkspaceDoc['layout']; panes?: [number | null, number | null]; focus?: 0 | 1 } = {},
@@ -135,15 +118,13 @@ describe('Workspace from the control plane', () => {
 });
 
 describe("A pane's another-one-beside button", () => {
-  /** The another-one-beside item of the More menu of the pane of `label`,
-   * or null where it cannot be done (the menu closed again). */
   function besideItem(label: string, name: string): HTMLElement | null {
     fireEvent.click(screen.getByRole('button', { name: `More: ${label}` }));
     const item = screen.queryByRole('menuitem', { name });
     if (item === null) fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
     return item;
   }
-  /** Chooses it, once the inventory says its machine is online. */
+  // Retried: the item appears only once the inventory says the machine is online.
   async function plus(label: string, name: string) {
     await waitFor(() => {
       const item = besideItem(label, name);
@@ -187,7 +168,6 @@ describe("A pane's another-one-beside button", () => {
     const { ws, store } = setup([], () => [ALPHA], lists);
     await open(ws, SHELL);
     await waitFor(() => expect(store.getSnapshot().loading).toBe(false));
-    // Made from another device after the list was read.
     lists[ALPHA.machine_id] = [SHELL, term('trm_9', 'shell 2')];
     await plus('shell', 'New terminal on alpha');
     await waitFor(() => expect(ws.snapshot.tabs.map((t) => t.ref.id)).toEqual(['trm_1', 'trm_8']));
@@ -218,8 +198,7 @@ describe("A pane's another-one-beside button", () => {
   });
 });
 
-/** The workspace as the shell lays it out: the chrome steps aside as
- * useChromeAway says (AppShell). */
+// Wired as AppShell wires it.
 function Shell() {
   const { workspace } = useLem();
   const full = useSyncExternalStore(workspace.subscribe, () => workspace.snapshot.full !== null);
@@ -228,7 +207,7 @@ function Shell() {
 }
 
 describe('Typing on a phone', () => {
-  /** A phone's width (or not), its page 390 x 844, as Android's Chrome sizes it. */
+  // Sized as Android's Chrome sizes the page.
   const phone = (compact = true) => {
     vi.stubGlobal(
       'matchMedia',
@@ -244,7 +223,6 @@ describe('Typing on a phone', () => {
     vi.stubGlobal('visualViewport', vv);
     vi.stubGlobal('innerWidth', 390);
     vi.stubGlobal('innerHeight', 844);
-    /** The keyboard up (or down): the page shrinks by it. */
     return (up: boolean) =>
       act(() => {
         const h = up ? 544 : 844;
@@ -273,11 +251,9 @@ describe('Typing on a phone', () => {
 
   const region = () => screen.getByRole('region', { name: 'Workspace' });
   const hidden = (el: HTMLElement) => classes(el).includes('hidden');
-  /** The chrome over the pane: shown, or stepped aside. */
   const chrome = () => ({ away: region().getAttribute('data-typing') === 'true' });
 
-  // The chrome steps aside CHROME_AWAY_AFTER into typing: on a fake clock,
-  // waiting past it costs no real time.
+  // The chrome steps aside only CHROME_AWAY_AFTER into typing.
   beforeEach(() => {
     fakeClock();
     resetKeyboardState();
@@ -318,7 +294,6 @@ describe('Typing on a phone', () => {
     expect(within(line).getByTestId('guest-marker').textContent).toBe('Shared with you');
     expect(within(line).getByTestId('share-owner').textContent).toBe('Shared by Alice');
     expect(within(line).getByTestId('can-type')).toBeTruthy();
-    // Nothing over the line is hidden: no hidden ancestor up to the region.
     for (let n: HTMLElement | null = line; n !== null && n !== region(); n = n.parentElement) {
       expect(hidden(n), n.className).toBe(false);
     }
@@ -326,9 +301,8 @@ describe('Typing on a phone', () => {
 });
 
 describe("A guest's pane beside the user's own", () => {
-  /** shell, the user's own, and a terminal shared with them, each in a pane. */
   async function both() {
-    // Comfortable panes: their headers have a border, which a guest's tints.
+    // Only comfortable panes have the header border that a guest's tints.
     localStorage.setItem(viewKey('u_1'), JSON.stringify({ style: 'comfortable' }));
     const api = {
       machines: async () => ({ machines: [ALPHA] }),
@@ -340,7 +314,6 @@ describe("A guest's pane beside the user's own", () => {
     const ws = new Workspaces(CFG as unknown as DashboardConfig, {} as never, {} as never, 'u_1', undefined);
     renderSignedIn(<WorkspaceView visible />, { api, lem: { workspace: ws }, sharing });
     const own = await open(ws, SHELL);
-    // An empty pane beside shell, where the share's pane goes.
     act(() => {
       ws.splitPane(own.id, 'right');
     });
@@ -359,7 +332,7 @@ describe("A guest's pane beside the user's own", () => {
         { label: 'theirs', machine: 'their-laptop', owner: 'Alice' },
       );
     });
-    // Both shown, side by side; the keys in neither.
+    // The keys in neither, so no header has the active tone.
     act(() => screen.getByRole('region', { name: 'Workspace' }).focus());
     const head = (pane: string) => {
       const el = screen.getAllByTestId('pane-head').find((h) => h.getAttribute('data-pane') === pane);
@@ -368,7 +341,6 @@ describe("A guest's pane beside the user's own", () => {
     };
     return { ws, own: head(own.id), guest: head(id) };
   }
-  /** The words of the items of a header's More. */
   const more = (h: HTMLElement, label: string) => {
     fireEvent.click(within(h).getByRole('button', { name: `More: ${label}` }));
     const items = within(screen.getByRole('menu', { name: `More: ${label}` }))

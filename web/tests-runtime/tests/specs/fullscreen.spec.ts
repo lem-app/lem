@@ -1,22 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
-
-// Full screen for terminals and apps: the pane fills the viewport with no dashboard chrome, the terminal
-// refits and the shell is told; where the browser offers element fullscreen
-// the workspace goes fullscreen too, with Escape locked to the page where
-// the browser can (Chromium). Screenshots land in results/screens/.
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
@@ -30,7 +13,6 @@ async function noElementFullscreen(page: Page): Promise<void> {
   await page.addInitScript(() => Object.defineProperty(Document.prototype, 'fullscreenEnabled', { get: () => false }));
 }
 
-/** The pane's frame against the viewport, and the terminal's grid in it. */
 async function measure(page: Page, f: Frame | null) {
   const top = await page.evaluate(() => {
     const se = document.scrollingElement ?? document.documentElement;
@@ -54,7 +36,6 @@ async function measure(page: Page, f: Frame | null) {
   return { top, grid };
 }
 
-/** The frame covers the whole viewport, the page does not scroll, and the grid fills the frame. */
 async function expectFills(page: Page, f: Frame | null, what: string): Promise<void> {
   await expect
     .poll(
@@ -110,15 +91,13 @@ for (const [name, size] of Object.entries(SIZES)) {
     await expect.poll(() => lastResizeRows(t0), { message: 'the new size reached the shell' }).toBe(full);
     await page.screenshot({ path: `${SHOTS}/fullscreen-terminal-${name}-full.png` });
 
-    // The keys went back to the terminal (no click), and Escape is the
-    // shell's: it never leaves full screen in the page.
+    // The keys went back to the terminal with no click, and Escape is the shell's.
     t0 = Date.now();
     await page.keyboard.type('ls');
     await page.keyboard.press('Escape');
     await expect.poll(() => typedSince(t0)).toBe('ls\x1b');
     await expect(workspace(page)).toHaveAttribute('data-full', 'page');
 
-    // Rotating the phone (or resizing the window) refits it in full screen too.
     t0 = Date.now();
     await page.setViewportSize({ width: size.height, height: size.width });
     await expectFills(page, f, `full screen at ${name}, rotated`);
@@ -141,7 +120,6 @@ for (const [name, size] of Object.entries(SIZES)) {
 
 test('browser fullscreen with Escape locked to the page (Chromium)', async ({ page, browserName }) => {
   test.skip(browserName !== 'chromium', 'Keyboard Lock is Chromium-only; element fullscreen in headless Firefox and WebKit is not measured here');
-  // Records what the dashboard asks of Keyboard Lock.
   await page.addInitScript(() => {
     const w = window as unknown as { __kb: string[] };
     w.__kb = [];
@@ -167,29 +145,27 @@ test('browser fullscreen with Escape locked to the page (Chromium)', async ({ pa
   await expect(workspace(page)).toHaveAttribute('data-full', 'browser');
   expect(await page.evaluate(() => document.fullscreenElement?.getAttribute('aria-label'))).toBe('Workspace');
   await expect.poll(() => page.evaluate(() => (window as unknown as { __kb: string[] }).__kb)).toEqual(['lock:Escape']);
-  // The frames are untouched: no fullscreen permission is needed for the
-  // terminal, whose parent element is the fullscreen one.
+  // The terminal needs no fullscreen permission: its parent element is the
+  // fullscreen one.
   expect(await page.locator('iframe').getAttribute('allow')).toBe('clipboard-write');
   await expectFills(page, f, 'browser fullscreen');
   await expect.poll(() => lastResizeRows(t0)).toBe((await measure(page, f)).grid?.rows);
   await page.screenshot({ path: `${SHOTS}/fullscreen-terminal-desktop-browser.png` });
 
-  // Escape reaches the shell. (Holding it to leave is the browser's own
-  // UI, which input sent through the DevTools protocol does not reach.)
+  // Holding Escape to leave is the browser's own UI, which input sent through
+  // the DevTools protocol does not reach.
   t0 = Date.now();
   await page.keyboard.press('Escape');
   await expect.poll(() => typedSince(t0)).toBe('\x1b');
   expect(await page.evaluate(() => document.fullscreenElement !== null)).toBe(true);
 
-  // The browser leaves fullscreen (Escape held, F11): Escape is unlocked,
-  // and the pane stays full in the page.
+  // As when the user holds Escape or presses F11.
   await page.evaluate(() => document.exitFullscreen());
   await expect(workspace(page)).toHaveAttribute('data-full', 'page');
   await expect.poll(() => page.evaluate(() => (window as unknown as { __kb: string[] }).__kb)).toEqual(['lock:Escape', 'unlock']);
   await expect(workspace(page).getByTestId('pane-head')).toHaveCount(0);
   await expectFills(page, f, 'after leaving browser fullscreen');
 
-  // In again, and out with the button: both end.
   await page.getByRole('button', { name: 'Exit full screen: shell on alpha' }).click();
   await fullScreen(page, RES.termA);
   await expect(workspace(page)).toHaveAttribute('data-full', 'browser');
@@ -210,7 +186,6 @@ test('an app goes full screen in its own frame, isolation unchanged; leaving the
   await expect(workspace(page)).toHaveAttribute('data-full', /^(page|browser)$/);
   await expectFills(page, null, 'app full screen');
   expect(await attrs(), 'the frame keeps its sandbox and permissions').toEqual(before);
-  // The app is the same live document: full screen moved no frame.
   await contentFrame(page, RES.a1);
   await page.screenshot({ path: `${SHOTS}/fullscreen-app-desktop-full.png` });
   // The window cannot be resized in browser fullscreen: leave that layer
@@ -232,8 +207,6 @@ test('an app goes full screen in its own frame, isolation unchanged; leaving the
   await expect(paneHead(page, RES.a1)).toBeVisible();
 });
 
-// No frame message starts or ends full screen: a frame that posts
-// what such a message might look like changes nothing.
 test('a frame cannot put the dashboard in or out of full screen', async ({ page }) => {
   await page.setViewportSize(SIZES.desktop);
   await signIn(page);
@@ -252,9 +225,8 @@ test('a frame cannot put the dashboard in or out of full screen', async ({ page 
   await page.waitForTimeout(500);
   await expect(workspace(page)).not.toHaveAttribute('data-full', /./);
   await expect(paneHead(page, RES.a1)).toBeVisible();
-  // An app may go fullscreen itself (allow="fullscreen"): that is its own
-  // frame's, and is not the dashboard's full screen.
-  // (Playwright's evaluate counts as a user gesture, so it succeeds.)
+  // An app may go fullscreen itself (allow="fullscreen"); Playwright's
+  // evaluate counts as a user gesture.
   const own = await app.evaluate(() => document.documentElement.requestFullscreen().then(() => true, () => false));
   await page.waitForTimeout(300);
   await expect(workspace(page)).not.toHaveAttribute('data-full', /./);

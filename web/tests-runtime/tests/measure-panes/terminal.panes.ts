@@ -1,28 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
 
-// The real terminal frame (term.js, xterm 6) with the fake host:
-//   - resize messages that reach the engine while a divider between two
-//     terminals is dragged and applied live, against applied once on
-//     release;
-//   - what the frame, xterm and the engine get for Ctrl+Shift+Space and
-//     Ctrl+Space, and what D's own document gets; under navigator.platform
-//     as Linux reports it here, and as macOS and Windows report it (which
-//     changes xterm's and term.js's Mac branches, not the system's keys:
-//     a container has no macOS, Windows or ChromeOS keyboard, IME or
-//     system shortcut).
+// Faking navigator.platform reaches xterm's and term.js's Mac branches only:
+// a container has no macOS or Windows keyboard, IME or system shortcuts.
 
 import { test, type Page } from '@playwright/test';
 import { hostLog, open, RES, signIn } from '../lib/rt.ts';
@@ -37,7 +17,6 @@ async function resizesSince(t: number): Promise<Record<string, unknown>[]> {
 
 test('resize messages: a divider dragged live against applied on release', async ({ page }) => {
   await page.setViewportSize({ width: 1920, height: 1080 });
-  // The frames' warnings and errors, for a connection that fails here.
   page.on('console', (m) => {
     if (m.type() === 'error' || m.type() === 'warning') console.log(`CONSOLE ${m.type()} ${m.location().url.slice(0, 60)}: ${m.text().slice(0, 300)}`);
   });
@@ -52,8 +31,6 @@ test('resize messages: a divider dragged live against applied on release', async
       if (p) p.style.gridTemplateColumns = `minmax(0, ${x}fr) minmax(0, ${y}fr)`;
     }, [a, b] as const);
   const out: Record<string, unknown>[] = [];
-  // Live: the divider follows the pointer, one step per animation frame,
-  // from 50 % to 75 % over about a second.
   {
     const t = Date.now();
     await page.evaluate(async () => {
@@ -69,7 +46,6 @@ test('resize messages: a divider dragged live against applied on release', async
     const r = await resizesSince(t);
     out.push({ mode: 'live, 60 steps over ~1 s, 50 % to 75 %', messages: r.length, perTerminal: count(r), sizes: r });
   }
-  // On release: one change from 75 % back to 50 %.
   {
     const t = Date.now();
     await setCols(50, 50);
@@ -77,8 +53,6 @@ test('resize messages: a divider dragged live against applied on release', async
     const r = await resizesSince(t);
     out.push({ mode: 'on release, 75 % to 50 % at once', messages: r.length, perTerminal: count(r), sizes: r });
   }
-  // The keyboard: four 5 % presses 100 ms apart, live, then the same
-  // applied once 300 ms after the last.
   {
     const t = Date.now();
     for (let i = 1; i <= 4; i++) {
@@ -143,7 +117,6 @@ test('the chord and Ctrl+Space in the terminal frame and in D', async ({ browser
       const events = await f.evaluate(() => (window as unknown as { __keys: unknown[] }).__keys.slice());
       results.push({ key, frameEvents: events, engineGot: stdin });
     }
-    // In D's own document: the keys on D (a click on its top bar).
     await page.evaluate(() => {
       (window as unknown as { __dkeys: unknown[] }).__dkeys = [];
       addEventListener('keydown', (e) => (window as unknown as { __dkeys: unknown[] }).__dkeys.push({ key: e.key, code: e.code, ctrl: e.ctrlKey, shift: e.shiftKey }), true);

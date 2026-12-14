@@ -1,17 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
 
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -27,7 +15,7 @@ import {
 
 afterEach(() => {
   cleanup();
-  // No press left down for the next test (the store is the module's).
+  // The press store is module-wide: leave no press down for the next test.
   fireEvent.pointerUp(window);
 });
 
@@ -116,7 +104,6 @@ describe('MenuButton', () => {
     fireEvent.keyDown(menu, { key: 'Escape' });
     expect(screen.queryByRole('menu')).toBeNull();
     expect(document.activeElement).toBe(b);
-    // ArrowDown on the button opens it.
     fireEvent.keyDown(b, { key: 'ArrowDown' });
     expect(screen.getByRole('menu')).toBeTruthy();
   });

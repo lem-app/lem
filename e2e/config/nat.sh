@@ -2,18 +2,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# This file is part of Lem.
-#
-# Lem is free software: you can redistribute it and/or modify it under
-# the terms of the GNU Affero General Public License as published by
-# the Free Software Foundation, either version 3 of the License, or
-# (at your option) any later version.
-#
-# Lem is distributed in the hope that it will be useful, but WITHOUT
-# ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-# or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-# Public License for more details.
-#
 # Machine c's home router (e2e/README.md, "Machine c"): a NAT between its
 # network (LAN, as a VM's or a home network is) and the topology's (NET,
 # the internet here), where the control plane, coturn and the browsers are.

@@ -1,24 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
 
-// Where the keys go after a change of no act of the user's: another device
-// moves the pane the user is
-// typing in to another workspace. The keys come to the Workspace, the keys
-// line says so, the current workspace stays, and a Tab, Enter typed for the
-// terminal right after presses nothing (HUSH_MS): it would have shown a tab
-// and given its frame the keys.
+// Unhushed, a Tab, Enter typed for the moved terminal would show a tab and
+// give its frame the keys.
 
 import type { Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
@@ -39,7 +23,6 @@ async function stored(page: Page): Promise<StoredV2 | null> {
   return all.u1 ?? null;
 }
 
-/** The page is hidden and shown again: the dashboard reads the workspace again. */
 const shownAgain = (page: Page) =>
   page.evaluate(() => {
     for (const v of ['hidden', 'visible']) {
@@ -51,7 +34,6 @@ const shownAgain = (page: Page) =>
 test('another device moves the pane with the keys away: the keys to the Workspace, said, and Tab, Enter right after press nothing', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await signIn(page, 'u1', '/workspace');
-  // app one left, the terminal right, the keys in the terminal.
   await open(page, RES.a1);
   await workspace(page)
     .getByRole('group', { name: /^App: app one on / })
@@ -62,7 +44,7 @@ test('another device moves the pane with the keys away: the keys to the Workspac
   const term = await resourceFrame(page, RES.termA);
   await expect.poll(() => term.evaluate(() => document.hasFocus())).toBe(true);
 
-  // Another device: the terminal to a workspace of its own; app one alone here.
+  // Another device moves the terminal to a workspace of its own.
   await expect.poll(async () => (await stored(page))?.state.panes.length).toBe(2);
   const s = await stored(page);
   if (s === null) throw new Error('nothing stored');
@@ -86,8 +68,8 @@ test('another device moves the pane with the keys away: the keys to the Workspac
   });
   expect(put.status()).toBe(200);
 
-  // Read again (a read when shown again waits out its spacing): the moment
-  // the terminal's slot is hidden, the user's next keys, meant for it.
+  // A read on being shown waits out its spacing, so retry; the keys go the
+  // moment the slot is hidden.
   const slot = workspace(page).getByTestId(`slot-${RES.termA.id}`);
   let moved = false;
   for (let i = 0; i < 8 && !moved; i++) {
@@ -112,10 +94,9 @@ test('another device moves the pane with the keys away: the keys to the Workspac
   ).not.toBe('IFRAME');
   await expect(page.getByTestId(`cover-${RES.a1.id}`), 'app one was given the keys').toHaveCount(1);
   await expect(workspace(page).getByTestId('keys-line')).toHaveText('Keys: Workspace. "shell" on "alpha" is no longer shown.');
-  // The current workspace is this device's: app one, not the terminal's.
+  // The current workspace stays this device's.
   await expect(workspace(page)).toHaveAttribute('data-layout', 'single');
   await expect(workspace(page).getByTestId(`slot-${RES.a1.id}`)).toBeVisible();
   await expect(slot).toBeHidden();
-  // The keys line goes after a few seconds.
   await expect(workspace(page).getByTestId('keys-line')).toHaveText('', { timeout: 10_000 });
 });

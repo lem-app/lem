@@ -1,20 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
-
-// The migration of a version-1 document: deterministic, idempotent, no tab the user had lost but the ones
-// that could open nothing or repeat a terminal, and always writable.
 
 import { describe, expect, it } from 'vitest';
 import type { WorkspaceStateV1, WorkspaceTabDoc } from '@/api/types';
@@ -25,7 +10,7 @@ import { checkRule, derivedId, encode, leaf, leaves, panesOf, split, type Layout
 import { migrate } from './migrate';
 import { normalise } from './normalise';
 
-/** Tab n: 32 characters, the longest ID the wire takes. */
+// 32 characters: the longest ID the wire takes.
 const tid = (n: number) => `tab_${String(n).padStart(28, '0')}`;
 const tt = (n: number, m = 1): WorkspaceTabDoc => ({
   id: tid(n),
@@ -80,7 +65,6 @@ describe('migrate', () => {
     const none = migrate(v1(tabs, { layout: 'stack', panes: ['', ''] })).layout;
     expect(none.workspaces[0]).toEqual({ id: derivedId(''), root: leaf(null) });
     expect(shape(none)).toEqual([[], [tid(1)], [tid(2)], [tid(3)]]);
-    // The focused pane's tab is this device's selected pane.
     expect(migrate(v1(tabs, { layout: 'split', panes: [tid(1), tid(2)], focus: 1 })).selected).toBe(tid(2));
   });
 
@@ -120,11 +104,10 @@ describe('migrate', () => {
       split('row', [leaf(tid(0), 3333), leaf(tid(1), 3333), leaf(tid(2), 3334)]),
     );
     writable(m.layout);
-    // Within the 32 KiB body cap, so within the 64 KiB keepalive allowance.
+    // The 32 KiB body cap keeps it within the 64 KiB keepalive allowance.
     expect(
       JSON.stringify({ user_id: 'u'.repeat(255), revision: 2 ** 40, state: encode(m.layout) }).length,
     ).toBeLessThan(32 * 1024);
-    // Never loses a tab: every one is a pane, in one leaf.
     const shown = m.layout.workspaces.flatMap((w) => panesOf(w.root));
     expect(new Set(shown)).toEqual(new Set(tabs.map((t) => t.id)));
     for (const w of m.layout.workspaces) expect(leaves(w.root).length).toBeLessThanOrEqual(8);
@@ -138,7 +121,6 @@ describe('migrate', () => {
     );
     expect(m.dropped).toBe(2);
     expect(m.layout.panes.map((p) => p.id)).toEqual([tid(1), tid(3), tid(9)]);
-    // The pane that showed the dropped tab is the empty leaf.
     expect(m.layout.workspaces[0]?.root).toEqual(split('row', [leaf(null, 5000), leaf(tid(3), 5000)]));
     writable(m.layout);
   });
@@ -148,7 +130,6 @@ describe('migrate', () => {
     const a = migrate(doc);
     const b = migrate(structuredClone(doc));
     expect(encode(a.layout)).toEqual(encode(b.layout));
-    // normalise changes nothing here.
     expect(normalise(a.layout).layout).toBe(a.layout);
   });
 });

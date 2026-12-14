@@ -1,20 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
-
-// The access token from the operator's side: the prompt, a wrong paste, a
-// right one, a token that expires mid-session, and Forget token.
 
 import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -37,7 +22,6 @@ const service = {
   },
 };
 
-/** The control plane: accepts `accepted.token` only; records the tokens sent. */
 function controlPlane(accepted: { token: string }, sent: string[]): Fetch {
   return async (_url, init) => {
     const t = new Headers(init.headers).get('Lem-Admin') ?? '';
@@ -58,7 +42,6 @@ function setup(accepted = { token: GOOD }) {
   return { sent, store };
 }
 
-/** Nowhere the operator, a screenshot or a shared link would carry it. */
 function expectNowhere(token: string) {
   expect(location.href).not.toContain(token);
   expect(document.title).not.toContain(token);
@@ -108,7 +91,7 @@ describe('the access token', () => {
     expect(await screen.findByRole('heading', { name: 'Page not found' })).toBeTruthy();
     expect(location.pathname + location.search).toBe('/admin/no-such-page?x=1');
     expect(sessionStorage.getItem(TOKEN_KEY)).toBe(GOOD);
-    // The check, then the shell's own read of the service: the trimmed token both times.
+    // The check, then the shell's own read of the service.
     expect(sent.length).toBeGreaterThanOrEqual(2);
     expect(new Set(sent)).toEqual(new Set([GOOD]));
     expectNowhere(GOOD);

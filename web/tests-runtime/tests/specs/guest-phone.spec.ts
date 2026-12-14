@@ -1,26 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
 
-// A guest's pane on a phone: with the
-// on-screen keyboard up, or in landscape, Lem's mark of someone else's
-// terminal and the owner's name stay on screen, above the frame (never over
-// what the terminal draws), on one line, and the terminal keeps a usable
-// height; in full screen that line is all that is left over the frame. The
-// keyboard is emulated as in keybar.spec.ts: the page's viewport loses its
-// height (Android's Chrome shrinks it so). RT_SCREENS=1 also takes the
-// screens (out/playwright/screens/guest-phone/).
+// The on-screen keyboard is emulated by shrinking the viewport's height, as Android's Chrome does.
 
 import type { Frame, Locator, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
@@ -31,10 +12,8 @@ const T = RES.termA;
 const PHONE = { width: 390, height: 844 };
 /** An on-screen keyboard's height, about an iPhone's. */
 const KB = 300;
-/** Safari's visible page on that phone, portrait, and its keyboard with
- * the suggestions row (keybar.spec.ts): the tightest case, 390 x 328. */
+/** Safari's visible page with its keyboard and suggestions row up: the tightest case. */
 const SAFARI = { width: 390, height: 664 - 336 };
-/** A narrow Android phone. */
 const NARROW = { width: 360, height: 640 };
 /** Full screen's bar may take two lines (never cut) where one is short of
  * room: Exit and the count sit at its end. */
@@ -66,9 +45,8 @@ const keyBar = (f: Frame) => f.getByRole('toolbar', { name: 'Terminal keys' });
 
 type Box = { x: number; y: number; width: number; height: number };
 
-/** Whether the element under el's centre is el or in it: nothing covers it, nothing cuts it there. Its box is read
- * in the same task as the hit, so a layout moving in between (WebKit's scroll to the focused grid) cannot put the
- * point beside it. */
+/** Box and hit test in one task, so a layout moving in between (WebKit's scroll to the focused
+ * grid) cannot put the point beside el. */
 const hitAt = (el: Locator) =>
   el.evaluate((n) => {
     const r = n.getBoundingClientRect();
@@ -76,15 +54,8 @@ const hitAt = (el: Locator) =>
     return at !== null && (at === n || n.contains(at));
   });
 
-/**
- * The layout settles after a resize before el is measured or pressed: el is
- * still for 600 ms. On a phone the chrome steps aside 200 ms after the
- * keyboard comes up (CHROME_AWAY_AFTER), and on WebKit the Workspace then
- * scrolls to the terminal's grid when it has the keys (a guest's pane opens
- * with them), 200 to 420 ms after the resize (measured on this branch; main's
- * grid never had them on WebKit, and nothing scrolled). A box read, or a
- * click aimed, before that lands beside el.
- */
+/** After a resize the chrome steps aside 200 ms later, and WebKit then scrolls to the focused
+ * grid up to about 420 ms after; a box read or click aimed before that lands beside el. */
 async function settled(page: Page, el: Locator): Promise<void> {
   await expect
     .poll(async () => {
@@ -98,14 +69,7 @@ async function settled(page: Page, el: Locator): Promise<void> {
     .toBe(true);
 }
 
-/**
- * The guest's line (the pane head's, or full screen's bar): Lem's mark,
- * "by" and the owner's name, and View only or Can type, each whole on
- * screen and reachable, and above the frame (never over it, where the
- * terminal's own output is drawn); the mark and the name side by side;
- * the line at most `tall` high (one line: a touch target); the frame at
- * least FLOOR high.
- */
+/** The guest's line: each part whole and reachable, above the frame, never over the terminal's output. */
 async function markedAndTall(page: Page, line: Locator, what: string, tall = 44): Promise<void> {
   const marker = line.getByTestId('guest-marker');
   const owner = line.getByTestId('share-owner');
@@ -139,8 +103,7 @@ async function markedAndTall(page: Page, line: Locator, what: string, tall = 44)
   expect(s.height, `${what}: the frame is ${s.height} px high`).toBeGreaterThanOrEqual(FLOOR);
 }
 
-/** Full screen in the page alone, as on an iPhone (Safari there has no
- * element fullscreen; a window in the browser's cannot be resized here). */
+/** In-page full screen, as on an iPhone: Safari there has no element fullscreen. */
 async function fullScreen(page: Page): Promise<Locator> {
   await page.evaluate(() => {
     Element.prototype.requestFullscreen = () => Promise.reject(new Error('no fullscreen on this phone'));
@@ -156,7 +119,6 @@ async function fullScreen(page: Page): Promise<Locator> {
   return bar;
 }
 
-/** Exit full screen: whole on screen, and the element under its centre. */
 async function exitReachable(page: Page, bar: Locator, what: string): Promise<void> {
   const exit = bar.getByTestId('exit-full');
   await expect(exit).toBeVisible();
@@ -175,9 +137,8 @@ test.describe('a guest on a phone', () => {
     await openAsViewer(page);
     const f = await resourceFrame(page, T);
     await expect(f.locator('.lem-test-rows')).toContainText('lem-rt view');
-    // The pane opened with the keys: its grid has them before the resize
-    // (WebKit refuses the grid's focus for up to about 600 ms, term.js
-    // focusGrid), so the page's scroll to it is the resize's (markedAndTall).
+    // WebKit refuses the grid's focus for up to about 600 ms; wait, so the scroll to it happens
+    // before the resize, not during the measurement.
     await expect
       .poll(() => f.evaluate(() => document.activeElement?.classList.contains('xterm-helper-textarea') === true))
       .toBe(true);
@@ -204,10 +165,7 @@ test.describe('a guest on a phone', () => {
     await f.locator('.xterm').tap();
     const rowsDown = await rowsOf(f);
     await keyboardUp(page);
-    // The key bar comes up over the keyboard: the grid refits above it.
     await expect(keyBar(f)).toBeVisible();
-    // Typing in a terminal on a phone: the phone bar steps aside; the pane
-    // head and the guest's line stay, and so does the bar.
     await expect(ws).toHaveAttribute('data-typing', 'true');
     await expect(page.getByTestId('phone-bar')).toHaveCount(0);
     await expect(ws.getByRole('button', { name: `More: ${T.label}`, exact: true })).toBeVisible();
@@ -216,22 +174,17 @@ test.describe('a guest on a phone', () => {
     await markedAndTall(page, line, 'a typist, the keyboard up');
     await expect.poll(() => rowsOf(f), { message: 'the terminal keeps too few rows with the keyboard up' })
       .toBeGreaterThanOrEqual(ROWS);
-    // Safari's visible page with its keyboard up, out of full screen: the
-    // rows left are said.
     await page.setViewportSize(SAFARI);
     await expect(keyBar(f)).toBeVisible();
     await shot(page, browserName, 'type-safari-keyboard');
     await markedAndTall(page, line, 'a typist, Safari\'s keyboard up');
     console.log(`a typist, Safari's keyboard up, out of full screen: ${await rowsOf(f)} rows`);
-    // The keyboard goes down: the chrome is back, and the rows.
     await page.setViewportSize(PHONE);
     await expect(ws).not.toHaveAttribute('data-typing', /./);
     await expect(page.getByTestId('phone-bar')).toBeVisible();
     await expect(keyBar(f)).toBeHidden();
     await expect.poll(() => rowsOf(f)).toBe(rowsDown);
 
-    // Full screen, at Safari's visible page with its keyboard up: only the
-    // guest's line over the frame; who else is here, counted; Exit.
     await page.setViewportSize({ width: PHONE.width, height: 664 });
     const bar = await fullScreen(page);
     await activateFrame(page, f, { tap: true });
@@ -260,10 +213,8 @@ test.describe('a guest on a phone', () => {
     await shot(page, browserName, 'view-full-360');
     await exitReachable(page, bar, 'a viewer in full screen at 360 px');
     await markedAndTall(page, bar, 'a viewer in full screen at 360 px', FULL_TALL);
-    // Exit still works.
     await bar.getByTestId('exit-full').click();
     await expect(bar).toHaveCount(0);
-    // And out of full screen at that width: the pane head's line, one line.
     await markedAndTall(page, workspace(page).getByTestId('shared-line'), 'a viewer at 360 px');
     await shot(page, browserName, 'view-360');
   });

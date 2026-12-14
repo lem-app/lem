@@ -1,27 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
 
-// The largest version-2 workspace document. Built,
-// not estimated: 20 workspaces, 50 panes and every workspace's one empty
-// pane (70 leaves), each tree a chain of alternating splits (L - 1 splits
-// for L leaves, the most the format allows), so 2 x 70 - 20 = 120 cells; every
-// ID at its longest; names of 32 bytes of the character JSON escapes most
-// (a 32-byte name of `"` is 64 bytes in JSON; control characters are
-// refused by the text format). Measured as the dashboard sends it
-// (JSON.stringify) and as the CP's Go encoder writes it back (it also
-// escapes <, > and & as <: 6 bytes each).
+// The largest version-2 document, built: 70 leaves as chains of L - 1 splits (120 cells, the
+// most the format allows), every ID at its longest, names of the character JSON escapes most.
+// Go's encoder, writing it back, also escapes <, > and & as 6 bytes each.
 
 import { test } from '@playwright/test';
 import { record } from './lib.ts';
@@ -38,8 +20,6 @@ interface Cell {
   pane?: string;
 }
 
-/** One workspace's cells for these leaves: a chain of splits alternating
- * direction, each with a leaf and the rest of the chain, in pre-order. */
 function chain(ws: number, leaves: (string | null)[]): Cell[] {
   const out: Cell[] = [];
   const leaf = (pane: string | null, parent: number | undefined, weight: number): Cell => ({
@@ -54,7 +34,7 @@ function chain(ws: number, leaves: (string | null)[]): Cell[] {
   for (let i = 0; i < leaves.length - 1; i++) {
     const at = out.length;
     out.push({ workspace: ws, ...(parent === undefined ? {} : { parent }), weight, split: i % 2 === 0 ? 'column' : 'row' });
-    // Four-digit weights for every child: 1234 and 8766.
+    // Four-digit weights for every child.
     out.push(leaf(leaves[i] ?? null, at, 1234));
     parent = at;
     weight = 8766;
@@ -83,11 +63,10 @@ function maximal(userId: string, nameChar: string): unknown {
     leaves.push(null);
     cells.push(...chain(w, leaves));
   }
-  // chain() numbers parents within the workspace's own cells, as the format says.
   return { user_id: userId, revision: 9007199254740991, state: { v: 2, workspaces, panes, cells } };
 }
 
-/** What Go's encoding/json writes for the same value (HTML escaping on). */
+/** Go's encoding/json length, HTML escaping on. */
 const goLen = (s: string) => Buffer.byteLength(s.replace(/[<>&]/g, (c) => `\\u00${c.charCodeAt(0).toString(16)}`));
 
 test('the largest version-2 document', async ({}, info) => {

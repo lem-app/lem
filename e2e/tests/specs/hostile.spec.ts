@@ -1,23 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
 
-// A hostile app against the real control plane (serve.go), the real
-// worker and frames, and the real engine. Evaluating in
-// the content frame is acting as the app's own script. What reached the
-// app is the test app's own record (/_seen); what the engine admitted is its
-// log.
+// Evaluating in the content frame is acting as the app's own script.
 
 import type { Frame, Page } from '@playwright/test';
 import { test, expect } from '../lib/fixtures.ts';
@@ -33,12 +17,8 @@ const hasCanary = (s: { local: string[]; idb: string[]; caches: string[] }, tag:
 type World = { a1: Res; a2: Res; a3: Res; t: Res };
 let made: World | undefined;
 
-/** Two apps on machine a and one on machine b, and a terminal on a: made
- * once per worker, by the first test that asks, and shared by the rest.
- * Each test's browser context has storage of its own, so sharing them
- * carries nothing between tests; and creating one opens it (a permit and
- * a TURN credential each), which four per test would spend past the
- * user's mint limit (internal/cp/turn, MintsPerUser) within this file. */
+// Shared per worker: four new resources per test would spend past the user's
+// TURN mint limit. Each test's context has its own storage, so nothing carries over.
 async function world(page: Page): Promise<World> {
   if (made !== undefined) return made;
   const ma = await machineId(page, 'a');
@@ -49,7 +29,6 @@ async function world(page: Page): Promise<World> {
 
 const FORGED = 'Zm9yZ2VkZm9yZ2VkZm9yZ2VkZm9yZ2VkZm9yZ2VkZmA';
 
-/** Counts the dashboard's permit requests that carry the forged fp. */
 function watchForged(page: Page): () => number {
   let n = 0;
   page.on('request', (r) => {
@@ -89,8 +68,6 @@ test('app script cannot poison routing so that apps share an origin; each app ha
   expect(new Set(origins).size).toBe(4);
   await open(page, w.a1);
   const a1 = await contentFrame(page, w.a1);
-  // Upstream's routing messages and the magic path are gone: nothing the
-  // app posts moves it to another origin.
   await a1.evaluate(() => {
     for (const m of [{ type: 'bb-navigate', url: '/x', target: 'app.local:8081' }, { type: 'bb-open', url: 'https://evil.test' }]) parent.postMessage(m, '*');
   });
@@ -124,8 +101,8 @@ test('neither another app nor a foreign popup opens a stream through the connect
   const w = await world(page);
   await open(page, w.a1);
   const a1 = await contentFrame(page, w.a1);
-  // The attacker is an app on the other machine, so anything that reaches
-  // machine a's test app came through A1's connection.
+  // The attacker is on the other machine, so anything reaching machine a's
+  // test app came through A1's connection.
   await open(page, w.a3);
   const a3 = await contentFrame(page, w.a3);
   const t0 = Date.now();
@@ -371,8 +348,7 @@ test('Origin: the app own POST and WebSocket reach it rewritten; a foreign or ov
       }),
   );
   expect(ws).toBe('open');
-  // A method-override header makes a GET unsafe: it carries
-  // the page's Origin and is rewritten like a POST.
+  // A method-override header makes a GET unsafe: it carries the Origin.
   const t1 = Date.now();
   await a1.evaluate(() => fetch('/whoami?override', { headers: { 'X-HTTP-Method-Override': 'DELETE' } }));
   const ov = (await seen(a1, t1)).find((s) => s.query === 'override');
@@ -397,13 +373,8 @@ test('a document the app isolates with a CSP sandbox is never attributed: its PO
   expect((await seen(a1, t0)).filter((s) => s.path === '/post-target' && s.query === 'sbx'), "the sandboxed document's POST reached the app").toEqual([]);
 });
 
-// Program copy through the real engine and tmux. tmux keeps set-clipboard off, since with it on tmux answers any
-// pane's OSC 52 query from its paste buffer (what another terminal copied);
-// the engine carries a program's plain OSC 52 set out of tmux itself (a
-// control-mode client of that terminal's session), to that terminal's
-// attachments only. So the copy reaches the frame, which writes nothing and
-// the dashboard asks; a query gets no answer from anything; and once the
-// user allows the machine, the copy that asked reaches the clipboard.
+// tmux keeps set-clipboard off: with it on, tmux answers any pane's OSC 52
+// query from its paste buffer, which may hold another terminal's copy.
 interface Spy {
   writes: { text: string; ok: boolean | null }[];
   copies: string[];
@@ -441,19 +412,15 @@ test('program copy: a plain OSC 52 inside the real tmux reaches the clipboard on
   const t = await createTerminal(page, await machineId(page, 'a'));
   const f = await resourceFrame(page, t);
   const ask = page.getByTestId('copy-ask');
-  // The query, raw so a reply is read as it comes; whatever came back within
-  // 2 s, as base64, between the brackets.
+  // Raw mode so a reply is read as it comes; any reply within 2 s lands between the brackets.
   await typeIn(page, f, `stty raw -echo; printf '\\033]52;c;?\\007'; r=$(timeout --foreground 2 dd bs=4096 count=1 2>/dev/null | base64 | tr -d '\\n'); stty sane; echo "q[$r]-$((1+1))"\r`, /q\[[A-Za-z0-9+/=]*\]-2/);
   expect(/q\[([A-Za-z0-9+/=]*)\]-2/.exec(await f.locator('.lem-test-rows').innerText())?.[1], 'an OSC 52 query was answered').toBe('');
   await expect(ask, 'a query was taken for a copy').toBeHidden();
-  // A plain set: it reaches the frame (the dashboard asks), and nothing is
-  // written while the machine is not allowed.
   await typeIn(page, f, `printf '\\033]52;c;%s\\007' "$(printf %s first-copy | base64)"; echo one-$((40+2))\r`, 'one-42');
   await expect(ask, "the engine did not carry the program's copy out of tmux").toBeVisible();
   await page.waitForTimeout(500);
   expect((await spied(f)).writes, 'a program wrote the clipboard with the machine not allowed').toEqual([]);
-  // Allowed: the copy that asked is written (or, where the browser refuses
-  // a write outside a gesture, offered; the tap writes it).
+  // A browser that refuses a write outside a gesture gets an offer to tap instead.
   await ask.getByRole('button', { name: 'Allow for this machine' }).click();
   await expect(ask).toBeHidden();
   await expect.poll(async () => (await spied(f)).writes.find((w) => w.text === 'first-copy')?.ok ?? null).not.toBeNull();

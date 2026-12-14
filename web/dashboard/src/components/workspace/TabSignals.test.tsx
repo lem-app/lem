@@ -1,22 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
-
-// A terminal tab's signals: the program's title
-// last, in its own style, on the user's own machines only and only while
-// the connection is open; the dashboard's word for its state; the attention
-// dot. (The Notifications switch: shell/ActivityPanel.test.tsx.)
 
 import { act, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -53,7 +36,7 @@ const OPEN = {
   detail: '',
 } as TabSnapshot;
 
-/** The tab button's parts as TabStrip lays them out. */
+// Mirrors TabStrip's layout of the tab button.
 function Probe({ t, active = false, conn = OPEN }: { t: Tab; active?: boolean; conn?: TabSnapshot }) {
   const sig = useTabSignals(t, active, conn);
   return (
@@ -94,17 +77,14 @@ describe('TabSignals', () => {
     expect(title.tagName).toBe('BDI');
     expect(title.textContent).toBe('<img src=x onerror=alert(1)> Lem');
     expect(b.querySelector('img')).toBe(null);
-    // Order: label, machine, then the title, the last of all.
     const order = [...b.querySelectorAll('[data-testid]')].map((e) => e.getAttribute('data-testid'));
     expect(order.indexOf('label')).toBeLessThan(order.indexOf('machine'));
     expect(order.indexOf('machine')).toBeLessThan(order.indexOf('term-title-box'));
     expect(b.lastElementChild?.getAttribute('data-testid')).toBe('term-title-box');
-    // Its own style, which the machine name does not have; in quotation marks.
     const box = screen.getByTestId('term-title-box');
     expect(box.innerHTML).toContain('italic');
     expect(screen.getByTestId('machine').className).not.toContain('italic');
     expect(box.textContent).toBe('“<img src=x onerror=alert(1)> Lem”');
-    // Not in the button's name: hidden, and a description instead.
     expect(box.getAttribute('aria-hidden')).toBe('true');
     expect(b.getAttribute('aria-description')).toBe('Program title: <img src=x onerror=alert(1)> Lem');
   });
@@ -160,12 +140,11 @@ describe('TabSignals', () => {
   });
 });
 
-/** A tab whose connection says `conn` (useConn reads it). */
 function connected(over: Partial<Record<string, unknown>>, conn: TabSnapshot = OPEN): Tab {
   return tab({ conn: { subscribe: () => () => {}, snapshot: conn }, ...over });
 }
 
-/** A pane's header as PaneHeader lays out its name and signals (reads only). */
+// Mirrors PaneHeader's layout; reads signals only, never marks them seen.
 function PaneProbe({ t, conn = OPEN }: { t: Tab; conn?: TabSnapshot }) {
   const sig = useShownSignals(t, conn);
   return (
@@ -183,7 +162,6 @@ function Dot({ tabs }: { tabs: Tab[] }) {
   return useAttention([tabs])[0] === true ? <span data-testid="ws-attention" /> : null;
 }
 
-/** A connection whose state the test changes, as Connection tells its listeners. */
 function liveConn(status: TabSnapshot['status']) {
   const listeners = new Set<() => void>();
   const c = {
@@ -226,7 +204,6 @@ describe('the keeper, the pane header and the workspace dot', () => {
     const s = signalsOf(t.host as object, fakeClock());
     const r = render(<PaneProbe t={t} />);
     act(() => s.take({ v: 1, t: 'title', s: 'prod-db' }));
-    // Where the title sits in the real header: status-panes.spec.ts.
     expect(screen.getByTestId('pane-name').getAttribute('aria-description')).toBe('Program title: prod-db');
     expect(screen.getByTestId('pane-name').textContent).not.toContain('prod-db');
     r.rerender(<PaneProbe t={t} conn={{ ...OPEN, status: 'connecting' } as TabSnapshot} />);
@@ -271,7 +248,7 @@ describe('the keeper, the pane header and the workspace dot', () => {
         <Dot tabs={[t]} />
       </>,
     );
-    // The connection closes; a bell and a state come before any render.
+    // Before any render, so the keeper must read the connection itself.
     act(() => {
       c.set('closed');
       s.take({ v: 1, t: 'bell' });
@@ -280,7 +257,6 @@ describe('the keeper, the pane header and the workspace dot', () => {
     expect(s.snapshot.attention).toBe(false);
     expect(s.snapshot.state).toBe(null);
     expect(screen.queryByTestId('ws-attention')).toBe(null);
-    // Open again: taken as before, at once.
     act(() => {
       c.set('open');
       s.take({ v: 1, t: 'bell' });

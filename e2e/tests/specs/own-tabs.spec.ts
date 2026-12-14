@@ -1,26 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
 
-// Own tabs against the real control plane, the
-// real engines and real browsers: a resource opened from the Workspace in
-// a tab of its own, on its t<core> host under the frames' suffix
-// (lemhost.test, another site than the dashboard, as lemhosted.app is beside
-// app.lem.gg), framing the resource's unchanged a or r origin. Where own
-// tabs are off (the samesite lane: the switch on, the frames same-site, so
-// the site check keeps them off) the dashboard offers none and the routes
-// answer as they did before the feature. The protocol side (the switch off on a cross-site control plane) is the probe's TestOwnTabs.
+// An own tab lives on its t<core> host under the frames' suffix, another site
+// than the dashboard. On the samesite lane the switch is on but the site
+// check keeps own tabs off.
 
 import path from 'node:path';
 import type { BrowserContext, Frame, Locator, Page, Request } from '@playwright/test';
@@ -62,42 +45,28 @@ import {
 
 const OFF = 'own tabs are off on this lane (the samesite lane: frames same-site with the dashboard)';
 
-/** Playwright's WebKit stops with "Assertion error" (no stack, the page
- * closed) when the window the Workspace opens goes from the dashboard's
- * browsing context group into the shell's: in CI every attempt of the tests
- * below that open a tab stopped at that click. A limit of the harness's
- * WebKit, not of the layout; own tabs are not proven on WebKit here (Safari
- * is the manual check's). */
+// A limit of the harness's WebKit, not of the product: every CI attempt
+// stopped at the click that opens the tab. Safari is checked by hand.
 const WEBKIT_SWAP =
   "Playwright's WebKit stops (\"Assertion error\") on the Workspace window's swap into the shell's browsing context group: own tabs are not proven on WebKit";
 
-/** r's tab origin for the signed-in user of page: its own a or r origin,
- * prefix t. */
 async function tabOriginOf(page: Page, r: Res): Promise<string> {
   return (await originOf(page, r)).replace(/^https:\/\/[ar]/, 'https://t');
 }
 
-/** "Open in its own tab" for r, in its pane's More menu in page's
- * Workspace, the menu left open. The item is there once its t label is
- * computed (useTabLabel): the menu is opened again until it is. */
 async function ownTabItem(page: Page, r: Res): Promise<Locator> {
   await showPane(page, r);
   return paneMenuItem(page, r, 'Open in its own tab');
 }
 
-/** The bar is up and the connection open. */
 async function live(p: Page): Promise<void> {
   await expect(p.getByTestId('tab-bar')).toBeVisible({ timeout: 45_000 });
   await expect(p.getByTestId('tab-status')).toHaveAttribute('data-status', 'open', { timeout: 45_000 });
 }
 
-/** Opens r in its own tab from page's Workspace (the pane head's button), as
- * a person does: the window it opens goes to the t host's start, the
- * dashboard's /tab/<label> takes the Workspace's intent and mints, and the
- * land page exchanges the code. Resolves with the tab, live. */
 async function ownTab(page: Page, r: Res): Promise<Page> {
   const item = await ownTabItem(page, r);
-  // Enabled once its t label is computed (useTabLabel).
+  // Enabled only once its t label is computed.
   await expect(item).toBeEnabled({ timeout: 15_000 });
   const opened = page.context().waitForEvent('page');
   await item.click();
@@ -110,15 +79,12 @@ async function ownTab(page: Page, r: Res): Promise<Page> {
   return p;
 }
 
-/** The pane of r in page's Workspace, open in its own tab: Use here, and
- * it is connected there again. */
 async function useHere(page: Page, r: Res): Promise<void> {
   await showPane(page, r);
   await workspace(page).getByTestId('pane-elsewhere').getByRole('button', { name: 'Use here' }).click();
   await expect(tab(page, r)).toHaveAttribute('data-status', 'open', { timeout: 45_000 });
 }
 
-/** Whether page holds a frame of r (its pane's). */
 async function framed(page: Page, r: Res): Promise<boolean> {
   const src = `${await originOf(page, r)}${r.kind === 'terminal' ? '/__bb/term' : '/__bb/start'}`;
   return page.frames().some((f) => f.url() === src);
@@ -126,7 +92,6 @@ async function framed(page: Page, r: Res): Promise<boolean> {
 
 const SCREENS = path.resolve('results/own-tab-screens');
 
-/** r's terminal frame under the tab p. */
 async function termFrame(p: Page, page: Page, r: Res): Promise<Frame> {
   const src = `${await originOf(page, r)}/__bb/term`;
   await expect.poll(() => p.frames().some((f) => f.url() === src), { timeout: 30_000 }).toBe(true);
@@ -137,11 +102,9 @@ async function termFrame(p: Page, page: Page, r: Res): Promise<Frame> {
   return f;
 }
 
-/** A frame of r's app origin's /__bb/clear inside the tab page p, to read
- * the app's storage in the partition the tab's app frame uses (a framed
- * page under this t host: same-site with it, so the app's first-party
- * partition, on every engine). /__bb/clear acts only on its parent's
- * message; this one is sent none. */
+// Framed under the t host, the probe reads the same storage partition as the
+// tab's app frame on every engine. /__bb/clear acts only on its parent's
+// message; this one is sent none.
 async function probeUnderTab(p: Page, origin: string): Promise<Frame> {
   const src = `${origin}/__bb/clear`;
   await p.evaluate((u) => {
@@ -162,7 +125,6 @@ async function probeUnderTab(p: Page, origin: string): Promise<Frame> {
 const hasCanary = (s: { local: string[]; idb: string[]; caches: string[] }, tag: string) =>
   [...s.local, ...s.idb, ...s.caches].some((k) => k === `canary-${tag}`);
 
-/** Every request of a context, kept. */
 function watchRequests(context: BrowserContext): Request[] {
   const all: Request[] = [];
   context.on('request', (r) => all.push(r));
@@ -171,10 +133,7 @@ function watchRequests(context: BrowserContext): Request[] {
 
 const labelHost = (u: string) => /^[ar][a-z2-7]{20}\./.test(new URL(u).hostname);
 
-// ---- sharing (as sharing.spec.ts and sharing-apps.spec.ts do it) -----------
-
-/** The owner invites bob to r by email with role (a sign-in first when the
- * control plane asks); bob accepts and has access at once. */
+// The control plane may ask the owner to sign in again before it invites.
 async function share(owner: Page, grantee: Page, r: Res, role: RegExp): Promise<void> {
   await showPane(owner, r);
   await (await paneMenuItem(owner, r, 'Share…')).click();
@@ -201,7 +160,6 @@ async function share(owner: Page, grantee: Page, r: Res, role: RegExp): Promise<
   await expect(grantee.getByRole('heading', { name: 'You accepted. You have access now.' })).toBeVisible({ timeout: 30_000 });
 }
 
-/** The guest opens r from Shared with me, in his Workspace. */
 async function openShared(grantee: Page, r: Res): Promise<void> {
   await go(grantee, '/shared');
   await grantee.getByRole('list', { name: 'Shared with you' }).getByRole('button', { name: `Open ${r.label}` }).click({ timeout: 30_000 });
@@ -209,16 +167,12 @@ async function openShared(grantee: Page, r: Res): Promise<void> {
   await expect(tab(grantee, r)).toHaveAttribute('data-status', 'open', { timeout: 45_000 });
 }
 
-/** The owner's Stop sharing for r, from its pane's More menu. */
 async function stopSharing(owner: Page, r: Res): Promise<void> {
   await showPane(owner, r);
-  // The pane says it is shared once the owner's page has read the share as
-  // active (its line under the header): Stop sharing is in More from then on.
+  // Stop sharing is in More only once the owner's page has read the share as active.
   await expect(workspace(owner).getByRole('button', { name: `Shared: who has ${r.label}` })).toBeVisible({ timeout: 30_000 });
   await (await paneMenuItem(owner, r, 'Stop sharing')).click();
 }
-
-// ---- own tabs on ------------------------------------------------------------
 
 test.describe('own tabs on (cross-site lanes)', () => {
   test.skip(!OWN_TABS, OFF);
@@ -237,18 +191,13 @@ test.describe('own tabs on (cross-site lanes)', () => {
     const f = await termFrame(p, owner, r);
     const word = uniq('own');
     await typeIn(p, f, `echo ${word}-$((6*7))\r`, `${word}-42`);
-    // Its pane let go of its connection and kept its place (the Open in its
-    // own tab test has the rest). The same shell as the Workspace's: used there again, what the
-    // tab ran is in it.
     await expect(tab(owner, r)).toHaveAttribute('data-status', 'elsewhere', { timeout: 15_000 });
     await useHere(owner, r);
     const mine = await resourceFrame(owner, r);
     await expect(mine.locator('.lem-test-rows')).toContainText(`${word}-42`, { timeout: 20_000 });
-    // While the cover of a bfcache restore's check is up, the page under
-    // it is inert, so keys typed then (the terminal had the focus) never
-    // reach the shell. The live tab holds a peer connection, which keeps it
-    // out of the bfcache, so the restore is the pageshow the shell listens
-    // for, and its check is held at the token route until the keys are in.
+    // Keys typed under the cover of a bfcache restore's check must not reach
+    // the shell. The peer connection keeps the tab out of the bfcache, so a
+    // synthetic pageshow stands in, and its check is held at the token route.
     let release: () => void = () => {};
     const held = new Promise<void>((res) => {
       release = res;
@@ -266,7 +215,7 @@ test.describe('own tabs on (cross-site lanes)', () => {
     release();
     await expect(p.getByTestId('tab-checking')).toBeHidden({ timeout: 20_000 });
     await p.unroute(tokenRoute);
-    // A positive control on the same frame: keys typed now arrive.
+    // Positive control: keys typed now arrive.
     const later = uniq('later');
     await typeIn(p, f, `echo ${later}\r`, later);
     expect(await f.locator('.lem-test-rows').innerText(), 'keys typed under the cover reached the terminal').not.toContain(under);
@@ -283,7 +232,6 @@ test.describe('own tabs on (cross-site lanes)', () => {
     const frame = p.locator(`iframe[title="App: ${r.label}"]`);
     await expect(frame).toHaveAttribute('src', `${await originOf(owner, r)}/__bb/start`);
     let app = await contentFrame(p, r);
-    // The app's own sign-in (a cookie) and storage, then a reload of the tab.
     expect(await app.evaluate(async () => (await fetch('/login', { cache: 'no-store' })).status)).toBe(200);
     await plant(app, 'ote02');
     await p.reload();
@@ -299,9 +247,6 @@ test.describe('own tabs on (cross-site lanes)', () => {
       ws.onmessage = (e) => { res(String(e.data)); ws.close(); };
       ws.onerror = () => res('error');
     })), 'a WebSocket through the tab').toBe('own-tab-echo');
-    // A deep link (a bookmark of the t host) in the same browser: the tab
-    // session this browser holds goes on (no new open), and the armed
-    // interstitial comes before the app sees the path.
     const t0 = Date.now();
     const deep = await p.context().newPage();
     await deep.goto(`${await tabOriginOf(owner, r)}/landed?ote02=1#frag`);
@@ -335,7 +280,6 @@ test.describe('own tabs on (cross-site lanes)', () => {
     await expect(p.getByTestId('tab-shared-mark'), "a guest's tab is not marked shared").toHaveAccessibleName('Shared with you · Can use · by Alice');
     await expect(p.getByTestId('tab-account')).toHaveText('Bob');
     await expect(p.getByTestId('tab-stop-sharing'), "a guest's tab offers Stop sharing").toHaveCount(0);
-    // On his own label, never the owner's.
     const mine = await originOf(owner, r);
     const his = await originOf(grantee, r);
     expect(his, "the guest's app frame is on the owner's label").not.toBe(mine);
@@ -343,8 +287,6 @@ test.describe('own tabs on (cross-site lanes)', () => {
     await plant(app, 'ote03');
     const before = await probeUnderTab(p, his);
     await expectProbeSees(before, 'ote03');
-    // The owner stops sharing: the guest's tab ends, and his copy of the
-    // app's data goes with it.
     await stopSharing(owner, r);
     const ended = p.getByTestId('tab-ended');
     await expect(ended).toHaveAttribute('data-end', 'share_ended', { timeout: 20_000 });
@@ -397,14 +339,12 @@ test.describe('own tabs on (cross-site lanes)', () => {
     await expect(p.locator(`iframe[src="${origin}/__bb/start"]`), "the app's frame outlived the sign-out").toHaveCount(0);
     const after = await storageOf(await probeUnderTab(p, origin));
     expect(hasCanary(after, 'ote05'), `the app's data outlived the sign-out (${JSON.stringify(after)})`).toBe(false);
-    // Reloaded, the signed-out tab is not a way in: no bar, no frame, no
-    // request to the app's origin.
     const n = reqs.length;
     await p.reload();
     await sleep(8000);
     await expect(p.getByTestId('tab-bar'), 'a signed-out tab came back live').toHaveCount(0);
-    // The clear page and its own scripts may load again (a clear is owed
-    // until done); the app's frame (/__bb/start) and the app may not.
+    // The clear page may load again (a clear is owed until done); the app's
+    // frame and the app may not.
     const reached = reqs.slice(n).filter((q) => {
       const u = new URL(q.url());
       if (u.origin !== origin) return false;
@@ -419,7 +359,6 @@ test.describe('own tabs on (cross-site lanes)', () => {
     const r = await createTerminal(owner, a, uniq('copied'));
     const p = await ownTab(owner, r);
     const url = p.url();
-    // A profile signed in to nothing.
     const fresh = await browser.newContext();
     try {
       const reqs = watchRequests(fresh);
@@ -434,8 +373,6 @@ test.describe('own tabs on (cross-site lanes)', () => {
     } finally {
       await fresh.close();
     }
-    // The stranger's own profile, signed in: the dashboard knows no such
-    // resource of his, mints nothing and sends him to no t host.
     const reqs = watchRequests(stranger.context());
     const mints: number[] = [];
     stranger.context().on('response', (res) => {
@@ -448,7 +385,6 @@ test.describe('own tabs on (cross-site lanes)', () => {
     expect(mints.filter((s) => s < 300), "another user minted a code for the owner's tab").toEqual([]);
     expect(reqs.filter((x) => labelHost(x.url())).map((x) => x.url()), "another user's profile reached the owner's resource origin").toEqual([]);
     await expect(q.getByTestId('tab-bar'), "another user's profile came up live").toHaveCount(0);
-    // The owner's tab is untouched.
     await expect(p.getByTestId('tab-status')).toHaveAttribute('data-status', 'open');
   });
 
@@ -458,14 +394,14 @@ test.describe('own tabs on (cross-site lanes)', () => {
     // Machine c is behind NAT: every connection to it is relayed.
     const c = await machineId(owner, 'c');
     const r = await createTerminal(owner, c, uniq('relayt'));
-    // Can view: Can type asks the owner to confirm the risk and sign in
-    // again; the pool is the same for either role.
+    // Can type would ask the owner to confirm and sign in again; the pool is
+    // the same for either role.
     await share(owner, grantee, r, /Can view/);
     const own = relayHandleOf(ids.owner);
     const hisShared = relayHandleOf(ids.grantee, 'shared');
     const hisOwn = relayHandleOf(ids.grantee);
-    // The Workspace's own connection to r is relayed too: what the tab
-    // adds is counted from there, once it holds still.
+    // The Workspace's own connection is relayed too: count what the tab adds
+    // once that holds still.
     const steady = async (h: string) => {
       let last = -1;
       await expect
@@ -478,9 +414,8 @@ test.describe('own tabs on (cross-site lanes)', () => {
         .toBe(true);
       return last;
     };
-    // The tab's allocation is a coturn session made after its click: the
-    // Workspace pane's (let go once the tab opened, perhaps not yet
-    // released) was made before, and does not count.
+    // Only coturn sessions made after the click are the tab's; the pane's,
+    // perhaps not yet released, came before.
     await steady(own);
     const ownSeen = relaySessions(own).seen;
     const p = await ownTab(owner, r);
@@ -496,8 +431,7 @@ test.describe('own tabs on (cross-site lanes)', () => {
     const word = uniq('guest');
     await typeIn(p, await termFrame(p, owner, r), `echo ${word}\r`, word);
     await expect((await termFrame(g, grantee, r)).locator('.lem-test-rows'), "the owner's output in the guest's relayed tab").toContainText(word, { timeout: 20_000 });
-    // The guest's tab is relayed, on his shared handle: so the check below,
-    // that his own pool holds nothing, is about a relayed tab.
+    // Proves the guest's tab is relayed, so the empty own pool below means something.
     await expect
       .poll(() => relayHeldSince(hisShared, hisSeen), { timeout: 20_000, message: "the guest's tab's allocation, a new session on his shared handle" })
       .toBeGreaterThan(0);
@@ -507,13 +441,12 @@ test.describe('own tabs on (cross-site lanes)', () => {
   test("Open in its own tab: a blocked window leaves the pane connected; an opened tab leaves it in place holding no connection and no relay, across a reload, until Use here", async ({ people: { owner, ids } }) => {
     test.skip(test.info().project.name !== 'chromium', 'once, on Chromium');
     test.setTimeout(300_000);
-    // Machine c is behind NAT: the pane's connection is relayed, so letting
-    // it go shows on the owner's relay handle.
+    // Machine c is behind NAT, so letting the pane's connection go shows on
+    // the owner's relay handle.
     const c = await machineId(owner, 'c');
     const r = await createTerminal(owner, c, uniq('moved'));
     const own = relayHandleOf(ids.owner);
-    // A blocked window, as a popup blocker answers: window.open gives null
-    // and no window opens. The pane stays, connected.
+    // A popup blocker's answer: window.open gives null.
     const item = await ownTabItem(owner, r);
     await expect(item).toBeEnabled({ timeout: 15_000 });
     await owner.evaluate(() => {
@@ -525,19 +458,12 @@ test.describe('own tabs on (cross-site lanes)', () => {
     expect(owner.context().pages().length, 'a window opened where it was blocked').toBe(pages);
     await expect(tab(owner, r)).toHaveCount(1);
     await expect(tab(owner, r)).toHaveAttribute('data-status', 'open');
-    // Opened: the tab is live; the pane keeps its place, in the Workspace
-    // and in the stored workspace, and holds no frame, no connection and no
-    // relay allocation.
-    //
-    // The pane's allocations are the ones made after the reload, on the
-    // owner's handle: whatever was held before it (an earlier spec's
-    // allocation, or one a first try of this test left, which coturn keeps
-    // until its lifetime ends) is not the pane's, and is not counted.
+    // Allocations held before the reload (an earlier spec's, or a retry's,
+    // which coturn keeps until its lifetime ends) are not the pane's.
     const prior = relaySessions(own).seen;
     await owner.reload();
     await expect(tab(owner, r)).toHaveAttribute('data-status', 'open', { timeout: 45_000 });
     const paneHeld = () => [...relaySessions(own).held].filter((s) => !prior.has(s));
-    // Its connection's allocations, once they stop changing.
     let pane: string[] = [];
     await expect
       .poll(
@@ -554,7 +480,6 @@ test.describe('own tabs on (cross-site lanes)', () => {
     const p = await ownTab(owner, r);
     await expect(tab(owner, r)).toHaveAttribute('data-status', 'elsewhere', { timeout: 15_000 });
     await expect(workspace(owner).getByRole('button', { name: `Connection: ${r.label}` }), 'a connection chip on a pane with no connection').toHaveCount(0);
-    // More offers Use here now, in Open in its own tab's place.
     await workspace(owner).getByRole('button', { name: `More: ${r.label}`, exact: true }).click();
     await expect(owner.getByRole('menuitem', { name: 'Use here', exact: true })).toBeVisible();
     await expect(owner.getByRole('menuitem', { name: 'Open in its own tab', exact: true })).toHaveCount(0);
@@ -577,32 +502,25 @@ test.describe('own tabs on (cross-site lanes)', () => {
     await sleep(500);
     await owner.screenshot({ path: path.join(SCREENS, 'placeholder-390.png') });
     await owner.setViewportSize({ width: 1280, height: 800 });
-    // A reload connects no second copy.
     await owner.reload();
     await expect(tab(owner, r)).toHaveAttribute('data-status', 'elsewhere', { timeout: 30_000 });
     await sleep(3000);
     expect(await framed(owner, r), 'a reload connected the pane again').toBe(false);
     await expect(tab(owner, r)).toHaveAttribute('data-status', 'elsewhere');
-    // The tab's Workspaces link opens the Workspace, the pane in place, unconnected.
     const back = p.context().waitForEvent('page');
     await p.getByTestId('tab-workspace').click();
     const w = await back;
     await expect(w).toHaveURL(new RegExp(`^${D}/workspace`), { timeout: 30_000 });
     await expect(tab(w, r)).toHaveAttribute('data-status', 'elsewhere', { timeout: 30_000 });
     await w.close();
-    // Use here: the pane is connected again.
     await useHere(owner, r);
     expect(await framed(owner, r)).toBe(true);
     await expect(workspace(owner).getByTestId('pane-elsewhere')).toHaveCount(0);
     await p.close();
   });
 
-  // The field report of 2026-12-08: a guest whose path needs the relay
-  // opened a shared app in its own tab: "Couldn't connect", where his
-  // Workspace connected over the relay. Machine c with its UDP blocked: only
-  // the relay-only fallback (connection.ts, 11) connects, in the Workspace
-  // and in the tab alike. Each tab connection request is logged with its
-  // answer, so a refusal says what it was.
+  // With machine c's UDP blocked only the relay-only fallback connects. Each
+  // tab connection answer is logged, so a refusal says what it was.
   async function ownTabRelayed(page: Page, r: Res, who: string): Promise<{ p: Page; answers: string[] }> {
     const item = await ownTabItem(page, r);
     await expect(item).toBeEnabled({ timeout: 15_000 });
@@ -648,7 +566,7 @@ test.describe('own tabs on (cross-site lanes)', () => {
         await expect
           .poll(async () => status.getAttribute('data-status'), { timeout: 60_000, intervals: [500] })
           .toMatch(/^(open|failed|closed|limited)$/);
-        // Settled: whatever the fallback does next.
+        // Waits out whatever the fallback does next.
         await sleep(20_000);
         const end = await status.getAttribute('data-status');
         console.log(`MEASURE relay-only own tab: ${who}'s own tab ended ${end}; its tab connection answers: ${JSON.stringify(answers)}`);
@@ -670,8 +588,8 @@ test.describe('own tabs on (cross-site lanes)', () => {
     await ask('udp-block c');
     const second = await grantee.context().newPage();
     try {
-      // Each page's fallback replaces its own 'auto' attempt: neither
-      // finds the other's given-up attempt still counted (connection.ts, 14).
+      // Each page's fallback must replace its own 'auto' attempt, not find
+      // the other page's given-up attempt still counted.
       await openShared(grantee, r);
       await expect(tab(grantee, r)).toHaveAttribute('data-path', 'relay');
       await openShared(second, r);
@@ -691,12 +609,8 @@ test.describe('own tabs on (cross-site lanes)', () => {
     await openShared(grantee, r);
     const second = await grantee.context().newPage();
     await openShared(second, r);
-    // A third dashboard page's pane is refused too; the own tab is opened
-    // from that pane, so the two open places stay open whether or not the
-    // pane stays once its tab opens. The third page is another browser's:
-    // the pane is the same in every page of his workspace, and a pane put
-    // in its own tab lets go of its frame in every page of the same browser,
-    // which would free the two places.
+    // The third page is another browser's: in the same browser, a pane put in
+    // its own tab lets go of its frame in every page, freeing the two places.
     const third = await (await browser.newContext()).newPage();
     await signIn(third, 'bob');
     await go(third, '/shared');
@@ -708,9 +622,6 @@ test.describe('own tabs on (cross-site lanes)', () => {
     await expect(down.getByTestId('tab-down-text')).toHaveText(
       'You already have this app open in two places. Close one of them, then reconnect.',
     );
-    // As the text says: one of the two closed (the third page, whose pane
-    // holds nothing, stays), Reconnect connects, and the words go.
-    // His places as the owner's machine presence names them.
     const places = async () => {
       const res = await owner.request.get(`${D}/v1/machines/${a}/presence`, { headers: await asPage(owner) });
       const att = ((await res.json()) as { attached_by: { resource: string; user_id?: string }[] }).attached_by;
@@ -718,9 +629,8 @@ test.describe('own tabs on (cross-site lanes)', () => {
     };
     await expect.poll(places).toBe(2);
     await second.close();
-    // The CP frees the place when it forgets the closed page's connection,
-    // which its engine reports before the presence that drops it (debounced
-    // a second): a Reconnect sooner can still find two.
+    // The place frees only once the engine's debounced presence drops the
+    // closed page: a Reconnect sooner can still find two.
     await expect.poll(places).toBe(1);
     await down.getByRole('button', { name: 'Reconnect' }).click();
     await expect(p.getByTestId('tab-status')).toHaveAttribute('data-status', 'open', { timeout: 45_000 });
@@ -733,8 +643,7 @@ test.describe('own tabs on (cross-site lanes)', () => {
   test("the tab bar's connection state opens the Workspace's Connection dialog: direct on machine a, relayed on machine c; Reconnect and Relay only work, on the tab's own routes", async ({ people: { owner } }) => {
     test.skip(test.info().project.name !== 'chromium', 'the relay path once, on Chromium');
     test.setTimeout(300_000);
-    // What the tab's page asks of the dashboard's origin (D, where the
-    // cookie session lives) while its dialog works: nothing.
+    // The tab's dialog must make no request to D, where the cookie session lives.
     const onD = (p: Page): string[] => {
       const seen: string[] = [];
       p.on('request', (q) => {
@@ -748,17 +657,12 @@ test.describe('own tabs on (cross-site lanes)', () => {
       await expect(d).toBeVisible();
       return d;
     };
-    // Machine a: direct.
     const a = await machineId(owner, 'a');
     const r = await createTerminal(owner, a, uniq('connt'));
     const p = await ownTab(owner, r);
     const fromA = onD(p);
     const status = p.getByTestId('tab-status');
     await expect(status).toHaveText('Connected · direct', { timeout: 30_000 });
-    // Keys while the dialog is open stay out of the terminal: the terminal
-    // has the focus (its shell answers), the dialog opens from the chip, a
-    // word and Escape are typed; the dialog closes and the shell never saw
-    // the word.
     const f = await termFrame(p, owner, r);
     await typeIn(p, f, `echo focus-$((6*7))\r`, 'focus-42');
     await status.click();
@@ -769,21 +673,16 @@ test.describe('own tabs on (cross-site lanes)', () => {
     await expect(p.getByRole('dialog', { name: 'Connection' }), 'Escape left the dialog open').toBeHidden();
     await p.waitForTimeout(1000);
     await expect(f.locator('.lem-test-rows'), 'keys typed into the dialog reached the terminal').not.toContainText(kept);
-    // The dialog gone, the keys are back in the terminal, which had them
-    // when it opened: typing goes on without a click.
     await expect.poll(() => f.evaluate(() => document.hasFocus()), { timeout: 5_000 }).toBe(true);
     await p.keyboard.type(`echo back-$((6*7))\r`);
     await expect(f.locator('.lem-test-rows'), 'typing after the dialog closed did not reach the terminal').toContainText('back-42');
     let d = await dialogOf(p);
     await expect(d.getByTestId('connection-path')).toHaveText('Direct');
     await expect(d).toContainText(`${r.label} on machine-a`);
-    // Relay only: the tab reconnects through the relay.
     await d.getByRole('button', { name: 'Relay only' }).click();
     await expect(d).toBeHidden();
     await expect(status).toHaveText('Connected · relay only', { timeout: 45_000 });
     await typeIn(p, await termFrame(p, owner, r), `echo relay-only-$((6*7))\r`, 'relay-only-42');
-    // Allow direct, then Reconnect: connected again each time, and the shell
-    // still answers.
     d = await dialogOf(p);
     await expect(d.getByTestId('connection-path')).toHaveText('Relay only');
     await d.getByRole('button', { name: 'Allow direct' }).click();
@@ -795,7 +694,6 @@ test.describe('own tabs on (cross-site lanes)', () => {
     await typeIn(p, await termFrame(p, owner, r), `echo again-$((6*7))\r`, 'again-42');
     expect(fromA, "the tab's dialog called the dashboard's cookie origin").toEqual([]);
     await p.close();
-    // Machine c, behind NAT: relayed.
     const c = await machineId(owner, 'c');
     const rc = await createTerminal(owner, c, uniq('connc'));
     const pc = await ownTab(owner, rc);
@@ -816,8 +714,6 @@ test.describe('own tabs on (cross-site lanes)', () => {
     await pc.close();
   });
 });
-
-// ---- own tabs off -----------------------------------------------------------
 
 test.describe('own tabs off (the samesite lane)', () => {
   test.skip(OWN_TABS, 'own tabs are on in this lane');

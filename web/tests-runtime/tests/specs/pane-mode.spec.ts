@@ -1,34 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
 
-// Pane mode: the panes from the keyboard.
-//
-//   - The chord (Ctrl+Shift+Space) in a terminal enters limited pane
-//     mode with that pane selected; nothing reaches the engine; Ctrl+Space
-//     still sends NUL; a view-only guest's terminal enters it too.
-//   - In pane mode no key reaches any frame; an unbound key returns
-//     the keys to the pane they came from; Enter gives them to the selected
-//     pane; entered by a terminal, h then Enter selects nothing.
-//   - Limited pane mode (a terminal can forge focus_out): x, a digit, %, Shift+arrows, z only leave; Up then an
-//     immediate Enter moves no keys; the chord in the dashboard unlocks the
-//     full set.
-//   - The full set: split, zoom, close, move and workspaces.
-//   - A shared pane's status carries its whose mark.
-//   - An app frame's focus_out never enters pane mode, and what is
-//     typed next reaches no terminal; a terminal not holding the keys cannot
-//     enter it either.
+// A terminal can forge focus_out, so pane mode entered from one is limited
+// until the chord is pressed in the dashboard itself.
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
@@ -47,12 +21,12 @@ import {
 import { openAsViewer } from '../lib/viewer.ts';
 
 const CHORD = 'Control+Shift+Space';
-/** Through the layout's settle before a press (Tiling.tsx SETTLE_MS). */
+/** Waits out the layout's settle (Tiling.tsx SETTLE_MS) before a press. */
 const SETTLE_MS = 300;
 /** Limited pane mode's Enter: a pane selected at least this long (runtime/pane-mode.ts ENTER_DWELL_MS). */
 const DWELL_MS = 500;
 
-/** r's pane header (by resource: both terminals are "shell"). */
+/** By resource: both terminals are "shell". */
 const head = (page: Page, r: Res | 'empty') =>
   r === 'empty'
     ? workspace(page).locator('[data-testid="pane-head"][data-pane=""]')
@@ -66,9 +40,8 @@ async function inPaneMode(page: Page, selected: Res | 'empty', level: 'limited' 
   await expect(head(page, selected).getByTestId('pane-status')).toHaveCount(1);
   await expect(status(page)).toHaveCount(1);
   await expect(status(page)).toHaveAttribute('data-level', level);
-  // The keys are the dashboard's: no frame has them.
   expect(await page.evaluate(() => document.activeElement?.tagName), 'a frame has the keys in pane mode').not.toBe('IFRAME');
-  // The ring follows the keys: no pane has it in pane mode.
+  // The ring follows the keys, so no pane has it in pane mode.
   await expect(workspace(page).locator('[data-tone="active"]')).toHaveCount(0);
 }
 
@@ -77,7 +50,6 @@ async function outOfPaneMode(page: Page) {
   await expect(box(page)).not.toHaveAttribute('data-pane-mode', /.+/);
 }
 
-/** What reached r's shell since t0, as the fake host logged it. */
 async function typed(r: Res, t0: number): Promise<string> {
   return (await hostLog('stdin'))
     .filter((l) => l.at >= t0 && l.terminal === r.id)
@@ -85,16 +57,13 @@ async function typed(r: Res, t0: number): Promise<string> {
     .join('');
 }
 
-/** The frame has the keys (its document is focused). */
 const hasKeys = (f: Frame) => expect.poll(() => f.evaluate(() => document.hasFocus()), { timeout: 5000 });
-/** The terminal takes typing: its grid has the keys. */
 const ready = (f: Frame) =>
   expect.poll(() => f.evaluate(() => document.hasFocus() && document.activeElement?.tagName === 'TEXTAREA'), { timeout: 5000 }).toBe(true);
 
 /** A compromised terminal's script (an xterm bug): focus_out at a moment it picks. */
 const forge = (f: Frame) => f.evaluate((d) => parent.postMessage({ v: 1, t: 'focus_out' }, d), D);
 
-/** Records every key event the frame's window sees. */
 async function logKeys(f: Frame): Promise<void> {
   await f.evaluate(() => {
     const w = window as unknown as { __keys: string[] };
@@ -105,7 +74,6 @@ async function logKeys(f: Frame): Promise<void> {
 }
 const keysSeen = (f: Frame) => f.evaluate(() => (window as unknown as { __keys: string[] }).__keys.slice());
 
-/** termA on the left, termB on the right, termA given the keys. */
 async function twoTerminals(page: Page) {
   await page.setViewportSize({ width: 1440, height: 900 });
   await signIn(page, 'u1', '/workspaces');
@@ -132,7 +100,6 @@ const xOf = async (page: Page, r: Res) => {
 
 const currentWs = (page: Page) => page.locator('[data-ws-drop][data-current="true"]').first().getAttribute('data-ws-drop');
 
-/** A second workspace, then back to the first, the keys in termA again. */
 async function secondWorkspace(page: Page, a: Frame): Promise<{ first: string | null; second: string | null }> {
   const first = await currentWs(page);
   await page.getByRole('button', { name: 'New workspace' }).first().click();
@@ -186,8 +153,7 @@ test('in pane mode no key reaches any frame; an unbound key returns the keys to 
   await inPaneMode(page, RES.termA);
   await page.keyboard.press('ArrowRight');
   await inPaneMode(page, RES.termB);
-  // No binding: the keys go back to termA, not to the selected termB, and
-  // the key reaches no one.
+  // An unbound key returns the keys to termA, not to the selected termB.
   await page.keyboard.press('7');
   await outOfPaneMode(page);
   await ready(a);
@@ -294,7 +260,6 @@ test("the chord pressed in the dashboard unlocks the full set; a script's chord 
   const { a } = await twoTerminals(page);
   await forge(a);
   await inPaneMode(page, RES.termA);
-  // A synthetic chord in the dashboard's document: no unlock, it leaves.
   await page.evaluate(() =>
     window.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', code: 'Space', ctrlKey: true, shiftKey: true, bubbles: true })),
   );
@@ -355,7 +320,7 @@ test('the full set: 1-9 go to a workspace; Escape then gives the keys back only 
   await page.keyboard.press('2');
   await expect.poll(() => currentWs(page)).toBe(second);
   await inPaneMode(page, 'empty', 'full');
-  // termA is no longer shown: Escape leaves the keys on the Workspace.
+  // termA is no longer shown, so Escape leaves the keys on the Workspace.
   await page.keyboard.press('Escape');
   await outOfPaneMode(page);
   await page.waitForTimeout(300);
@@ -412,8 +377,7 @@ test("an app frame's focus_out never enters pane mode, and what is typed next re
     }).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['data-pane-mode'], childList: true });
   });
   const t0 = Date.now();
-  // The app's script, in its connection frame's realm (it shares it) and in
-  // its content: focus_out, status and bell to the dashboard.
+  // The app's script shares its connection frame's realm, so it posts from both.
   await conn.evaluate((d) => {
     for (const m of [{ v: 1, t: 'focus_out' }, { v: 1, t: 'status', s: 'blocked' }, { v: 1, t: 'bell' }]) parent.postMessage(m, d);
   }, D);
@@ -447,7 +411,6 @@ test('a terminal without the keys cannot enter pane mode: its focus_out is dropp
   await page.waitForTimeout(300);
   await outOfPaneMode(page);
   await hasKeys(conn).toBe(true);
-  // Given the keys, its focus_out is taken.
   await activate(page, RES.termA);
   await hasKeys(term).toBe(true);
   await forge(term);

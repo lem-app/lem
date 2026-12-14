@@ -1,28 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
 
-// Through the real engine's HTTP handler: long-lived and large responses on
-// one connection, and a tab closed in the middle of one. The first runs on
-// Chromium and Firefox, 10 minutes and 2 GB over the direct path (the
-// relay's max-bps would make 2 GB take half an hour; the relay's transfers
-// are the baseline's).
-//
-// The 10 minutes run with E2E_FULL=1 (pushes to the trunk). Otherwise the
-// stream runs 90 s: past the 60 s idle timeouts of the paths it crosses, and
-// past the 2 GB download beside it (about 70 s direct), so the same
-// assertions hold over both at once, only shorter.
+// Direct path only: the relay's max-bps would make 2 GB take half an hour. The short run's
+// 90 s still outlasts the paths' 60 s idle timeouts and the 2 GB download beside it.
 
 import { test, expect } from '../lib/fixtures.ts';
 import { FULL, contentFrame, download, machineId, open, connectApp, pressChrome, signIn, sseUntil, tab } from '../lib/lem.ts';
@@ -51,7 +31,6 @@ test('a long SSE stream (10 minutes with E2E_FULL=1) and a 2 GB download, at onc
   expect(down.bytes).toBe(2048 * 1024 * 1024);
   expect(down.firstBad, 'a downloaded byte differs from what the app sent').toBe(-1);
   expect(sse).toBe(`tick ${TICKS}`);
-  // The connection is still the one it was, and still serves.
   await expect(tab(page, app)).toHaveAttribute('data-status', 'open');
   expect(await f.evaluate(async () => (await fetch('/whoami?after-stream')).status)).toBe(200);
 });
@@ -67,17 +46,11 @@ test('two tabs on one app; one closed mid-download, the other carries on', async
   await t2.goto(t1.url());
   await open(t2, app);
   const f2 = await contentFrame(t2, app);
-  // The user leaves tab 2 for tab 1. The app origin's worker carries a
-  // request over a connected connection frame, the focused one first
-  // (label-sw pickConnection), and on a tie the one focused last. In a
-  // browser only the tab in front is focused; Playwright keeps every page
-  // focused, so tab 2's frame, given the keys as it opened, would carry tab
-  // 1's download too and take it down as tab 2 closes. A click on tab 2's
-  // dashboard (its chrome, outside the frame) takes the focus out of
-  // tab 2's frame, as going to another tab does in a browser.
+  // The worker routes over the focused connection frame, and Playwright keeps every page
+  // focused, so tab 2's frame would carry tab 1's download and take it down on close.
+  // Pressing tab 2's chrome unfocuses its frame, as switching tabs does in a browser.
   await pressChrome(t2);
   await t1.bringToFront();
-  // Both tabs download; tab 2 is closed once it has read some of it.
   const d1 = download(f1, 300, SEED);
   const partial = await download(f2, 1024, SEED + 1, 20);
   expect(partial.firstBad).toBe(-1);
@@ -90,6 +63,6 @@ test('two tabs on one app; one closed mid-download, the other carries on', async
   expect(r1.firstBad).toBe(-1);
   await expect(tab(t1, app)).toHaveAttribute('data-status', 'open');
   expect(await f1.evaluate(async () => (await fetch('/whoami?after-close')).status)).toBe(200);
-  // And it can do it again: nothing of tab 2's streams holds the engine's side.
+  // Nothing of tab 2's streams may still hold the engine's side.
   expect((await download(f1, 50, SEED + 3)).firstBad).toBe(-1);
 });

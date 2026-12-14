@@ -1,21 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
-
-// Activity while the page is hidden (ActivitySources, lib/hidden-poll.ts):
-// what feeds the notifier is read slowly, so a notification is raised while
-// the user is away, not only once they come back.
 
 import { act, cleanup, fireEvent } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -48,8 +32,6 @@ const unauthenticated = () =>
 
 let users = 0;
 
-/** The shell's activity, with notifications on and the browser's stand-in
- * recording what it shows. */
 function setup(
   over: { sessions?: () => Promise<SessionListResponse>; me?: () => Promise<MeResponse | null> } = {},
 ) {
@@ -151,7 +133,6 @@ describe('how often, and when not', () => {
       shares: start.shares + 1,
       shared: start.shared + 1,
     });
-    // An hour hidden: at most one round a minute.
     await advance(60 * 60_000);
     const hour = s.calls().me - start.me;
     expect(hour).toBeGreaterThanOrEqual(55);
@@ -224,7 +205,6 @@ describe('how often, and when not', () => {
     await hide();
     const start = s.calls();
     await advance(TICK);
-    // A round waiting on its answer: no other round meanwhile.
     expect(s.calls().me).toBe(start.me + 1);
     await advance(10 * TICK);
     expect(s.calls().me).toBe(start.me + 1);
@@ -264,11 +244,10 @@ describe('a signed-out or disabled user', () => {
     await advance(TICK);
     const after = s.calls();
     expect(after.sessions, 'the 401 read').toBe(before.sessions + 1);
-    // Not the reads after it in that round, and none in the next hour.
+    // The rest of that round is skipped too.
     expect(after.shares, 'a read after the 401').toBe(before.shares);
     await advance(60 * 60_000);
     expect(s.calls(), 'reads after a 401 while hidden').toEqual(after);
-    // Shown again: the page's own reads, as before.
     out = false;
     await show();
     await hide();
@@ -322,7 +301,6 @@ describe('a signed-out or disabled user', () => {
     const after = s.calls();
     await advance(6 * 60 * 60_000);
     expect(s.calls(), 'reads after a day hidden').toEqual(after);
-    // Shown and hidden again: the count starts over.
     await show();
     await hide();
     const again = s.calls();

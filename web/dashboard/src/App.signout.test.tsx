@@ -1,19 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
-
-/** Every way a tab ends up signed out forgets what it kept for sharing. */
 
 import { act, cleanup, render, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -48,8 +34,6 @@ const problem = (status: number, code: string) =>
     headers: { 'content-type': 'application/problem+json' },
   });
 
-/** What a tab keeps for sharing: a share being made, an open marker, an
- * invitation's link. */
 function keep() {
   sessionStorage.setItem(
     'lem-share-draft',
@@ -121,7 +105,6 @@ describe('a tab signed out any way forgets what it kept for sharing', () => {
   });
 
   it('no session, the invitation page opened bare: a token kept from before goes, and none is shown', async () => {
-    // Someone else's invitation, kept in this tab before their session lapsed.
     keep();
     history.replaceState(null, '', '/i');
     serve(async () => problem(401, 'unauthenticated'));
@@ -159,7 +142,6 @@ describe('a tab signed out any way forgets what it kept for sharing', () => {
   });
 
   it('a sign-out left unfinished, finished later (the page shown again)', async () => {
-    // The page's own start never ends; later, the browser has no session.
     let calls = 0;
     serve(() =>
       calls++ === 0 ? new Promise<Response>(() => {}) : Promise.resolve(problem(401, 'unauthenticated')),

@@ -1,24 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
 
-// Both machines enrol through the real flow, approved on the dashboard's
-// enrollment page: machine a interactively (its lem enroll prompts on a
-// terminal; the harness types the person's yes after the probe-like check
-// of who approved), machines b and c unattended (--expect-issuer and
-// --expect-account match the approver; c is behind its NAT). Every later
-// spec uses them.
+// Machine a enrols interactively (the harness types its yes), b and c
+// unattended (c behind its NAT). Every later spec uses them.
 
 import { appendFileSync, closeSync, constants, openSync, writeSync } from 'node:fs';
 import { test, expect } from '../lib/fixtures.ts';
@@ -40,8 +24,6 @@ test('the machines enrol: approved on the dashboard showing name and key fingerp
     await page.goto(`${D}/enroll`);
     await page.getByLabel('Code').fill(code);
     await page.getByRole('button', { name: 'Continue' }).click();
-    // What the approval page shows: the machine's name and the key
-    // fingerprint the machine printed.
     await expect(page.getByText('Machine name')).toBeVisible();
     await expect(page.locator('dd').first()).toHaveText(host);
     await expect(page.getByTestId('key-fingerprint')).toHaveText(fingerprint);
@@ -49,16 +31,13 @@ test('the machines enrol: approved on the dashboard showing name and key fingerp
     await page.getByLabel('Name it').fill(MACHINES[m]);
     await page.getByRole('button', { name: 'Approve' }).click();
     if (m === 'a') {
-      // Machine a waits for its person's yes (typed below).
       await expect(page.getByText("Last step: type yes in the machine's terminal.")).toBeVisible();
       await expect(page.getByText(`Waiting for ${MACHINES[m]} to join`)).toBeVisible();
     } else {
-      // b and c answer nobody: the page sees each one join and come online.
       await expect(page.getByText(`${MACHINES[m]} has joined and is online.`)).toBeVisible({ timeout: 120_000 });
       await expect(page.getByRole('button', { name: 'Open machine' })).toBeVisible();
     }
   }
-  // Machine a's person reads who approved, then types yes.
   await expect.poll(() => log('a-enroll.log'), { timeout: 60_000 }).toMatch(/Approved by an account of https:\/\/idp\.lem\.test[\s\S]*alice@lem\.test \(verified\)[\s\S]*Type yes/);
   // O_WRONLY without O_CREAT: the kernel refuses to create-open a FIFO
   // another user owns in a sticky directory (fs.protected_fifos).
@@ -72,7 +51,6 @@ test('the machines enrol: approved on the dashboard showing name and key fingerp
   await expect
     .poll(async () => (await machines(page)).filter((x) => x.online && x.status === 'active').map((x) => x.alias).sort(), { timeout: 120_000 })
     .toEqual([MACHINES.a, MACHINES.b, MACHINES.c]);
-  // The machine list on the dashboard.
   await page.goto(D);
   const list = page.getByRole('list', { name: 'Machines' });
   for (const m of [MACHINES.a, MACHINES.b, MACHINES.c]) await expect(list.getByRole('listitem').filter({ hasText: m })).toContainText('online');

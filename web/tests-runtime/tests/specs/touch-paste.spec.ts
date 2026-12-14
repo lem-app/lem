@@ -1,38 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
 
-// Paste on a touch screen (term.js, "Touch paste"): an empty field lies over
-// the grid, so a long press on a blank cell is the platform's own long press
-// on a field, which opens the system's menu, Paste at one tap; on text a long
-// press selects and the bar offers Copy and Paste; where the platform did not
-// take a long press on a blank cell, the bar offers Paste. Either way the
-// system's Paste arrives as a paste event, into the one paste sink. Run at an
-// iPhone's and an iPad's size and scale, with touch (the frame does not sniff
-// the browser), on Chromium and (by default) WebKit.
-//
-// What this cannot show: the platform's own long press and its menu. The
-// harness's browsers are not iOS Safari or Android Chrome: they draw no
-// callout or toolbar and raise no on-screen keyboard, and here a held touch
-// does not focus a field. So the test focuses the field under the finger
-// where the platform's long press would (platformTakes), and a paste event at
-// a field stands for the user's tap on the system's Paste. What it does show:
-// that the field is under the finger as the touch starts (an empty, opaque,
-// selectable textarea over the whole grid) and out of the way on text, that
-// a tap goes through it to xterm, focus and inputmode (the keyboard as it
-// was), where a paste goes, what closes the menus, and that nothing reads the
-// clipboard. lib/touch.ts says how touches are driven.
+// The harness browsers draw no system menu and do not focus a field on a held touch, so
+// platformTakes stands in for the platform's long press, and a paste event at a field for the
+// user's tap on the system's Paste.
 
 import { devices, type Frame, type Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
@@ -48,11 +19,7 @@ interface Spied {
   copies: string[];
 }
 
-/**
- * From every frame's first script: any clipboard read a page could start
- * (navigator.clipboard.read and readText, execCommand('paste'), a
- * clipboard-read permission query), and what a copy writes.
- */
+/** Records every clipboard read a page could start, and what a copy writes, in every frame. */
 async function spy(page: Page): Promise<void> {
   await page.context().addInitScript(() => {
     const w = window as unknown as { __spied: { reads: string[]; copies: string[] } };
@@ -98,7 +65,7 @@ const spied = (f: Frame) => f.evaluate(() => (window as unknown as { __spied: Sp
 const BAR_FIELD = '.lem-paste';
 const LAYER = '.lem-paste-layer';
 
-/** What the system's Paste does: a paste event, with the text, at a field (the bar's, or the one over the grid). */
+/** Stands for the system's Paste. */
 const systemPaste = (f: Frame, text: string, at = BAR_FIELD) =>
   f.evaluate(
     ({ t, at }) => {
@@ -109,15 +76,8 @@ const systemPaste = (f: Frame, text: string, at = BAR_FIELD) =>
     { t: text, at },
   );
 
-/**
- * What the platform's own long press does to the field under the finger
- * (iOS's text loupe, Android's long press): it gives it the focus, and opens
- * the system's menu, which no engine here draws. The harness's engines do
- * neither on a held touch, so the test does the first.
- */
 const platformTakes = (f: Frame) => f.evaluate((sel) => (document.querySelector(sel) as HTMLTextAreaElement).focus(), LAYER);
 
-/** What is under a point (frame coordinates), as a hit test sees it. */
 const under = (f: Frame, p: Pt) =>
   f.evaluate(({ x, y }) => {
     const e = document.elementFromPoint(x, y);
@@ -145,7 +105,6 @@ const longPressMenu = (f: Frame, p: Pt) =>
     return e.defaultPrevented;
   }, p);
 
-/** termA open at the device's size, its grid focused by a tap. */
 async function shell(page: Page, browserName: string): Promise<{ f: Frame; finger: Finger }> {
   await spy(page);
   await signIn(page);
@@ -201,8 +160,7 @@ for (const [name, device] of [
       await run(page, f, 'alt', 'alt screen');   // bracketed paste on, as a line editor asks
       await keyboardDown(f);
       const at = await blankAfterPrompt(f);
-      // Under the finger before it lands (the platform looks as the touch
-      // starts): an empty, editable, opaque, selectable field over the grid.
+      // The platform looks as the touch starts, so the field must be there before it lands.
       expect(await under(f, at)).toEqual({
         layer: true, tag: 'TEXTAREA', value: '', editable: true, opacity: '1', visibility: 'visible', userSelect: 'text', covers: true,
       });
@@ -250,7 +208,6 @@ for (const [name, device] of [
       await expect.poll(() => typedSince(t)).toBe('hello');
       expect(await focusIs(f), 'the focus did not go back to xterm').toBe('xterm');
 
-      // The menu up, and a key instead: to the shell, as from xterm.
       await finger.fire('start', [at]);
       await page.waitForTimeout(600);
       await platformTakes(f);
@@ -273,7 +230,6 @@ for (const [name, device] of [
         }, { at, data });
       const sent = '\x1b[200~one[201~two\rrm -rf x\x1b[201~';
 
-      // The field over the grid, the system's menu up.
       const at = await blankAfterPrompt(f);
       let t = Date.now();
       await finger.fire('start', [at]);
@@ -287,7 +243,6 @@ for (const [name, device] of [
       expect(await typedSince(t), 'a multi-line insert in the field over the grid was typed, not pasted').toBe(sent);
       expect(await focusIs(f), 'the keyboard came up').toBe('none');
 
-      // The bar's field.
       t = Date.now();
       await finger.press(await blankAfterPrompt(f));
       await expect(pasteField(f)).toBeFocused();
@@ -349,14 +304,11 @@ for (const [name, device] of [
       if (origin === null) throw new Error('the frame has no box');
       const t = Date.now();
 
-      // A tap on the field: the focus is xterm's (the keyboard), not the field's.
       const blank = await blankAfterPrompt(f);
       await page.touchscreen.tap(origin.x + blank.x, origin.y + blank.y);
       await expect.poll(() => focusIs(f), { message: 'a tap did not reach xterm through the field' }).toBe('xterm');
       await keyboardDown(f);
 
-      // The system's menu up, then a tap elsewhere: closed, nothing typed,
-      // the keyboard still down.
       await finger.fire('start', [blank]);
       await page.waitForTimeout(600);
       await platformTakes(f);
@@ -368,7 +320,6 @@ for (const [name, device] of [
       await expect.poll(() => focusIs(f), { message: 'a tap that closes the menu raised the keyboard' }).toBe('none');
       await expect(bar(f)).toBeHidden();
 
-      // Again, then a drag: closed, and it scrolls as ever.
       await finger.fire('start', [blank]);
       await page.waitForTimeout(600);
       await platformTakes(f);
@@ -390,18 +341,15 @@ for (const [name, device] of [
       await keyboardDown(f);
       const at = await blankAfterPrompt(f);
       const t = Date.now();
-      // Held past LONG_PRESS and lifted with the field over the grid not
-      // focused: the platform's long press did not come (lifted first, say).
+      // Lifted with the field over the grid unfocused: the platform's long press did not come.
       await finger.press(at);
 
       await expect(bar(f)).toBeVisible();
       await expect(bar(f).getByRole('button', { name: 'Copy' })).toBeHidden();
       await expect(pasteField(f)).toBeVisible();
       await expect(pasteField(f)).toBeFocused();
-      // The keyboard was down: it stays down.
       await expect(pasteField(f)).toHaveAttribute('inputmode', 'none');
       expect(await selectionDrawn(f), 'a long press on a blank cell selected something').toBe(false);
-      // A 44 pt target, over the finger.
       const r = await f.evaluate(() => {
         const b = document.querySelector('.lem-selbar')?.getBoundingClientRect();
         const p = document.querySelector('.lem-paste')?.getBoundingClientRect();
@@ -409,7 +357,6 @@ for (const [name, device] of [
       });
       expect(r.w).toBeGreaterThanOrEqual(44);
       expect(r.h).toBeGreaterThanOrEqual(44);
-      // Above the finger, or below it on the top row: never under it.
       expect(r.barBottom <= at.y || r.barTop >= at.y, `the bar covers the finger: ${JSON.stringify({ ...r, at })}`).toBe(true);
       expect(r.barLeft).toBeGreaterThanOrEqual(0);
       expect(r.barRight).toBeLessThanOrEqual(r.vw);
@@ -434,8 +381,7 @@ for (const [name, device] of [
       expect((await under(f, word))?.layer, 'no field over text before the press').toBe(true);
       await finger.fire('start', [word]);
       await page.waitForTimeout(600);
-      // The press is the selection's: no field under the finger for the
-      // platform's own long press, and Android's menu cancelled.
+      // On text the press is the selection's: no field under it, and Android's menu cancelled.
       expect((await under(f, word))?.layer, 'the field stayed under a long press on text').toBe(false);
       expect(await longPressMenu(f, word), 'the browser\'s own menu opened over the selection').toBe(true);
       await finger.fire('end', [word]);
@@ -443,7 +389,6 @@ for (const [name, device] of [
       await expect(bar(f)).toBeVisible();
       await expect(f.locator('.lem-handle').first()).toBeVisible();
       expect(await selectionDrawn(f), 'no selection drawn').toBe(true);
-      // In this order: Copy, then Paste.
       const items = await f.evaluate(() =>
         [...(document.querySelector('.lem-selbar')?.children ?? [])]
           .filter((e) => (e as HTMLElement).offsetWidth > 0)
@@ -451,7 +396,6 @@ for (const [name, device] of [
       );
       expect(items).toEqual(['Copy', 'Find', 'Paste']);
       await expect(pasteField(f)).toBeFocused();
-      // The keyboard was up: the field keeps it up.
       await expect(pasteField(f)).toHaveAttribute('inputmode', 'text');
 
       await systemPaste(f, 'hello');
@@ -462,7 +406,6 @@ for (const [name, device] of [
       // (xterm redraws its selection layer on its next frame.)
       await expect.poll(() => selectionDrawn(f), { message: 'the selection stayed after the paste' }).toBe(false);
 
-      // Copy, from the same bar, copies the word and nothing else.
       await f.evaluate(() => {
         (window as unknown as { __spied: Spied }).__spied.copies = [];   // the paste's own DataTransfer
       });
@@ -475,7 +418,6 @@ for (const [name, device] of [
       await page.waitForTimeout(300);
       expect(await typedSince(t), 'selecting or copying typed into the shell').toBe('hello');
 
-      // Find, from the same bar: the find bar opens on the selection.
       await finger.press(await cellOf(f, 'alpha-beta', 3));
       await bar(f).getByRole('button', { name: 'Find' }).click();
       await expect(f.getByRole('textbox', { name: 'Find in terminal' })).toHaveValue('alpha-beta');
@@ -488,14 +430,11 @@ for (const [name, device] of [
       const { f, finger } = await shell(page, browserName);
       await run(page, f, 'pick alpha-beta gamma', 'pick alpha-beta gamma');
       expect(await focusIs(f), 'the tap did not focus xterm').toBe('xterm');
-      // A long press on text: the bar, its Paste focused, the keyboard kept up.
       await finger.press(await cellOf(f, 'alpha-beta', 3));
       await expect(bar(f)).toBeVisible();
       await expect(pasteField(f)).toBeFocused();
       await expect(pasteField(f)).toHaveAttribute('inputmode', 'text');
 
-      // Then a long press on a blank cell, as the bar's Paste has the focus:
-      // the platform's own, on the field over the grid.
       const at = await blankAfterPrompt(f);
       const t = Date.now();
       await finger.fire('start', [at]);
@@ -518,7 +457,6 @@ for (const [name, device] of [
       const ch = g.height / g.rows;
       let t = Date.now();
 
-      // A tap elsewhere: closed, nothing typed, the keyboard still down.
       await finger.press(await blankAfterPrompt(f));
       await expect(pasteField(f)).toBeFocused();
       const elsewhere = await cellOf(f, 'line-190', 2);
@@ -527,8 +465,7 @@ for (const [name, device] of [
       await expect(bar(f)).toBeHidden();
       expect(await focusIs(f), 'a tap that closes the bar raised the keyboard').toBe('none');
 
-      // The paste keys (a hardware keyboard on an iPad): the browser's,
-      // which pastes into the field (the paste event above).
+      // A hardware keyboard's paste keys must reach the browser, which pastes into the field.
       await finger.press(await blankAfterPrompt(f));
       await expect(pasteField(f)).toBeFocused();
       const keys = await f.evaluate(() => {
@@ -542,13 +479,11 @@ for (const [name, device] of [
       expect(keys, 'a paste key was cancelled in the field').toEqual([false, false]);
       await expect(bar(f)).toBeVisible();
 
-      // Escape closes, and sends nothing.
       await page.keyboard.press('Escape');
       await expect(bar(f)).toBeHidden();
       await page.waitForTimeout(300);
       expect(JSON.stringify(await typedSince(t)), 'the bar, a tap or Escape typed something').toBe('""');
 
-      // A key closes it and goes to the shell, as from xterm.
       await finger.press(await blankAfterPrompt(f));
       await expect(pasteField(f)).toBeFocused();
       t = Date.now();
@@ -560,7 +495,6 @@ for (const [name, device] of [
       await expect.poll(() => typedSince(t)).toBe('x\x7f');
       await keyboardDown(f);
 
-      // A drag closes it and scrolls, as ever.
       await finger.press(await blankAfterPrompt(f));
       await expect(bar(f)).toBeVisible();
       t = Date.now();
@@ -581,7 +515,6 @@ for (const [name, device] of [
       }
       let t = Date.now();
       await keyboardDown(f);
-      // One step: the platform's long press on the field over the grid.
       const at = await blankAfterPrompt(f);
       await finger.fire('start', [at]);
       await page.waitForTimeout(600);
@@ -591,7 +524,6 @@ for (const [name, device] of [
       await page.waitForTimeout(300);
       await systemPaste(f, 'in one step', LAYER);
       await expect.poll(() => typedSince(t)).toBe('in one step');
-      // The bar's Paste, where the platform did not take the press.
       t = Date.now();
       await keyboardDown(f);
       await finger.press(await blankAfterPrompt(f));
@@ -610,17 +542,14 @@ for (const [name, device] of [
       const g = await grid(f);
       const ch = g.height / g.rows;
       const x = g.left + g.width / 2;
-      // A drag at tmux's prompt opens the view; the program then draws on
-      // the live screen: the view is stale. (No long press reaches the bar
-      // now, the view being over the grid: the paste stands for one the
-      // system's menu still had open, or a key's.)
+      // The program draws on the live screen after the drag opens the view, so the view is stale.
+      // The paste stands for one a still-open system menu or a key delivers.
       await page.keyboard.type('redraw\r');
       await expect(f.locator('.lem-test-rows')).toContainText('pick alpha-beta gamma');
       const t = Date.now();
       await finger.drag({ x, y: g.top + 3 * ch }, { x, y: g.top + 9 * ch });
       await expect(f.locator('.lem-history')).toBeVisible();
-      // The view is over the field: a touch there is the view's (its native
-      // scrolling, its selection), not the field's.
+      // A touch on the view must be the view's (native scrolling, selection), not the field's.
       expect((await under(f, { x, y: g.top + 6 * ch }))?.layer, 'the field lies over the history view').toBe(false);
       await expect(f.locator('.lem-live')).toHaveClass(/lem-new/, { timeout: 5000 });
       await systemPaste(f, 'pasted-while-stale', field);

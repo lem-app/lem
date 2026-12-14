@@ -1,17 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
 
 import { describe, expect, it, vi } from 'vitest';
 import type { AppItem, TerminalItem } from '@/api/types';
@@ -91,7 +79,7 @@ describe('FullscreenLayer', () => {
 
   it('keyboardLockOf finds lock() and unlock(), or nothing', () => {
     expect(keyboardLockOf({} as Navigator)).toBeNull();
-    // Brave: navigator.keyboard is null, not absent (this threw on load).
+    // Brave: navigator.keyboard is null, not absent.
     expect(keyboardLockOf({ keyboard: null } as unknown as Navigator)).toBeNull();
     expect(keyboardLockOf({ keyboard: { getLayoutMap() {} } } as unknown as Navigator)).toBeNull();
     const kb = keyboard();

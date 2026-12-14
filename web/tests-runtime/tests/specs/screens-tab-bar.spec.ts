@@ -1,32 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
 
-// Named states of the own-tab bar and the Workspace header, at phone,
-// tablet and desktop widths, for design review before tests are written.
-// Not a test: it waits only for what it needs to reach each state, and a
-// state it cannot reach is still pictured as it stands (and said so). Skipped
-// unless RT_SCREENS=1:
-//
-//   scripts/preview.sh                          # every state, one container, no lock
-//   scripts/preview.sh -g guest                 # the states whose name matches
-//   RT_SCREENS=1 scripts/runtime-e2e.sh --project=chromium screens-tab-bar
-//
-// Images: <state>-<width>[-more].png under results/screens/preview/, and a
-// guest's whose mark: its tooltip (-1280-tip) and its panel (-390-mark)
-// (scripts/preview.sh copies them to web/tests-runtime/preview-out/).
-// RT_PREVIEW_WIDTHS (comma-separated) replaces the widths.
+// Screenshots for design review, not a test: a state it cannot reach is still
+// pictured as it stands. Run by scripts/preview.sh.
 
 import type { BrowserContext, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
@@ -45,7 +21,6 @@ const LONG = {
   account_name: 'Bartholomew Fitzgerald-Wolcott',
 };
 
-/** Waits for what a state needs; on a timeout the picture is still taken. */
 async function soft(what: string, wait: () => Promise<unknown>): Promise<void> {
   try {
     await wait();
@@ -54,10 +29,9 @@ async function soft(what: string, wait: () => Promise<unknown>): Promise<void> {
   }
 }
 
-/** No focus ring left on a control a picture closed (More, the mark). */
+// No focus ring left on a control a picture closed.
 const unfocus = (p: Page) => p.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
 
-/** The bar at each width: closed, then with More open where there is one. */
 async function shootBar(p: Page, name: string, { more = true } = {}): Promise<void> {
   for (const width of WIDTHS) {
     await p.setViewportSize({ width, height: heightOf(width) });
@@ -75,8 +49,6 @@ async function shootBar(p: Page, name: string, { more = true } = {}): Promise<vo
   }
 }
 
-/** A guest's whose mark: its hover tooltip at 1280 px (-tip), and the panel
- * a press opens at 390 px (-mark), as a phone's tap does. */
 async function shootMark(p: Page, name: string): Promise<void> {
   const mark = p.getByTestId('tab-shared-mark');
   await p.setViewportSize({ width: 1280, height: heightOf(1280) });
@@ -94,7 +66,6 @@ async function shootMark(p: Page, name: string): Promise<void> {
   await unfocus(p);
 }
 
-/** The Workspace page's header and tab strip at each width. */
 async function shootWorkspace(page: Page, name: string): Promise<void> {
   for (const width of WIDTHS) {
     await page.setViewportSize({ width, height: heightOf(width) });
@@ -103,8 +74,6 @@ async function shootWorkspace(page: Page, name: string): Promise<void> {
   }
 }
 
-/** The tab's own connection request (POST /__lem/tab/connections on the t
- * host): held forever (connecting) or refused (failed). */
 async function holdConnections(context: BrowserContext, how: 'hang' | 'fail'): Promise<void> {
   const t = await tabOf(RES.termA);
   await context.route(`${t}/__lem/tab/connections**`, (r) => {
@@ -128,7 +97,6 @@ test.afterEach(async () => {
 });
 
 test('preview: bar, owner, a terminal', async ({ page, context }) => {
-  // Where the time to a live bar goes, said once.
   const t0 = Date.now();
   const at = (what: string) => console.log(`preview: ${what} at ${((Date.now() - t0) / 1000).toFixed(1)} s`);
   await signIn(page);

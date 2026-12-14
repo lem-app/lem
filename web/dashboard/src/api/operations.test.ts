@@ -1,17 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
 
 import { decodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import { describe, expect, it } from 'vitest';
@@ -28,18 +16,14 @@ import {
 import type { OperationResult, Signaling } from './signaling';
 import type { OperationDoc } from './types';
 
-/**
- * A fake CP and engine: results(doc, n) are the states answered to the n-th
- * request (0-based); a state left out is a result that went nowhere.
- * reopen() announces a new signaling socket, as SignalingSocket does.
- */
+/** results(doc, n): the states answered to the n-th request (0-based); none is a result lost. */
 function harness(
   results: (doc: OperationDoc, n: number) => OperationResult['state'][],
   error?: OperationResult['error'],
   opts: {
     holdSocket?: boolean;
     refuse?: (n: number) => Error | null;
-    /** The ids GET /v1/machines/{id}/resources lists; null: it fails. */
+    /** null: the resource list read fails. */
     listed?: string[] | null;
   } = {},
 ) {
@@ -123,8 +107,7 @@ const tick = (ms = 0) => new Promise((res) => setTimeout(res, ms));
 
 describe('runOperation', () => {
   it('does not send the request until the signaling socket is open', async () => {
-    // Seen on CI: the engine answered before the socket had
-    // opened, the result went nowhere, and the page waited on "Publishing…".
+    // A result that arrives before the socket opens goes nowhere, and the page waits forever.
     const h = harness(() => ['succeeded'], undefined, { holdSocket: true });
     const out = runOperation(h.api, h.signaling, 'm_1', terminalCreate('m_1', 'shell'));
     await new Promise((res) => setTimeout(res, 20));
@@ -190,10 +173,8 @@ describe('runOperation', () => {
   });
 });
 
-// The control plane keeps no result: one routed while the signaling socket
-// was reconnecting, or produced while the engine's control session was down,
-// is lost. The page resends the same bytes under the same key and is
-// answered from the engine's operation log.
+// The CP keeps no result, so a lost one is recovered by resending the same bytes under the
+// same key; the engine answers from its operation log.
 describe('runOperation: a lost result', () => {
   it('the socket reopens before the final result: the same bytes go again, and their answer is the outcome', async () => {
     const h = harness((_doc, n) => (n === 0 ? ['running'] : ['succeeded']));
@@ -220,9 +201,7 @@ describe('runOperation: a lost result', () => {
     expect((await runOperation(h.api, h.signaling, 'm_1', appDelete(APP), undefined, fast)).ok).toBe(true);
     expect(h.requests).toEqual([h.requests[0], h.requests[0], h.requests[0], h.requests[0]]);
     const [t0 = 0, t1 = 0, t2 = 0, t3 = 0] = h.times;
-    // Real timers against Date.now(): a timer may fire a millisecond or two
-    // before the clock shows its full delay (seen on a CI runner: 59 for 60),
-    // so each lower bound allows SLACK.
+    // A real timer can fire a millisecond or two before Date.now() shows its full delay.
     const SLACK = 5;
     expect(t1 - t0).toBeGreaterThanOrEqual(30 - SLACK);
     expect(t2 - t1, 'the second wait doubles').toBeGreaterThanOrEqual(60 - SLACK);
@@ -266,8 +245,7 @@ describe('runOperation: a lost result', () => {
     expect(await runOperation(gone.api, gone.signaling, 'm_1', appDelete(APP), undefined, fast)).toEqual({
       ok: true,
     });
-    // Still listed (the 404 was for something else), or the list cannot
-    // be read (the machine is gone or revoked): not success.
+    // Still listed (the 404 was for something else), or the list unreadable: not success.
     for (const listed of [[APP], null]) {
       const h = harness(() => [], undefined, { refuse: (n) => (n > 0 ? notFound : null), listed });
       await expect(
@@ -321,7 +299,6 @@ describe('runOperation: a lost result', () => {
     await tick(100);
     expect(h.requests).toHaveLength(1);
     expect(h.handlers.size).toBe(0);
-    // Already aborted: not even the first request goes.
     const g = harness(() => ['succeeded']);
     await expect(
       runOperation(g.api, g.signaling, 'm_1', terminalCreate('m_1', 'x'), undefined, { signal: ctl.signal }),
@@ -371,11 +348,8 @@ describe('awaitInventory', () => {
     expect(a.reads()).toBe(3);
   });
 
-  // The engine writes a new terminal as "starting" before tmux and as
-  // "running" after; a snapshot sent in between (its debounce timer fired
-  // then) lists the row half-done. Seen in a chromium e2e lane: the CP
-  // served the row as "starting", the list stopped being read, and the row
-  // never said "running". Likewise "stopping" before "stopped".
+  // The engine writes "starting" before tmux and "running" after, and a snapshot can land in
+  // between; likewise "stopping" before "stopped".
   it('a terminal listed mid-operation ("starting", "stopping"): waits for its final state', async () => {
     const views = (states: string[]) => {
       let n = 0;

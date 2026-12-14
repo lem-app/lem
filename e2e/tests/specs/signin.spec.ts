@@ -1,30 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
-
-// Sign-in with several providers: one button per issuer,
-// the OIDC fake and the fake GitHub; a GitHub account is its own Lem
-// account even with the same verified email (no linking); a GitHub
-// re-authentication rotates the session cookie and keeps the session.
 
 import { test, expect } from '../lib/fixtures.ts';
 import { D, PROVIDERS, machines, me, openSettings, sessionCookie, signIn } from '../lib/lem.ts';
 
-// The harness's control plane is self-hosted (app.lem.test, not the hosted
-// service): the page names no lem.gg Terms and its logo links nowhere. The
-// hosted case is covered by serve_test.go (TestSiteSpliced) and the
-// dashboard's SignedOut.test.tsx.
+// The harness's control plane is self-hosted; the hosted case is covered by
+// unit tests.
 test('the sign-in page offers each provider, and links off-site to nothing when self-hosted', async ({ page }) => {
   await page.goto(D);
   await expect(page.getByRole('link', { name: PROVIDERS.idp })).toHaveAttribute('href', '/auth/login?issuer=idp&return_to=%2F');
@@ -54,7 +35,6 @@ test('sign-in with GitHub is its own account, not linked to the same email at th
   const oMe = await me(o);
   expect(oMe.user.id, 'the same email at two providers became one user').not.toBe(ghMe.user.id);
   expect(oMe.tenant.id, 'the same email at two providers shares a tenant').not.toBe(ghMe.tenant.id);
-  // The GitHub account sees none of the OIDC account's machines.
   expect(await machines(g), "the GitHub account sees another account's machines").toEqual([]);
   await gh.close();
   await oidc.close();
@@ -74,8 +54,7 @@ test('sign out everywhere: the recent sign-ins, then every session of the user e
 
   await openSettings(p1);
   const list = p1.getByRole('list', { name: 'Sessions' });
-  // Both of this test's sessions are listed (another spec may have left
-  // more of bob's: the count is not asserted, so the order does not matter).
+  // Another spec may have left more of bob's sessions, so the count is not asserted.
   await expect(list.getByRole('listitem').first()).toBeVisible();
   await expect(list.getByRole('listitem').filter({ hasText: (await me(p1)).session_id ?? '?' })).toContainText('This session');
   await expect(list.getByRole('listitem').filter({ hasText: (await me(p2)).session_id ?? '?' })).not.toContainText('This session');
@@ -84,7 +63,6 @@ test('sign out everywhere: the recent sign-ins, then every session of the user e
   await p1.getByRole('button', { name: 'Sign out everywhere' }).click();
   const start = Date.now();
   await p1.getByRole('alertdialog', { name: 'Sign out everywhere' }).getByRole('button', { name: 'Sign out of every session' }).click();
-  // This tab runs its own sign-out; the other browser's session is gone too.
   await expect(p1.getByRole('link', { name: PROVIDERS.idp })).toBeVisible({ timeout: 15_000 });
   await expect
     .poll(async () => (await p2.request.get(`${D}/v1/me`)).status(), { timeout: 5_000, message: "bob's other session outlived sign out everywhere" })
@@ -99,8 +77,7 @@ test('a GitHub re-authentication rotates the cookie and keeps the session', asyn
   const before = await sessionCookie(context);
   const sid = (await me(page)).session_id;
   expect(before).not.toBe('');
-  // Where the dashboard's "Confirm it is you" link goes: a round trip to
-  // the same GitHub account (the fake shows its chooser again).
+  // Where the dashboard's "Confirm it is you" link goes.
   await page.goto(`${D}/auth/step-up?return_to=%2Fenroll`);
   await page.locator('button[data-sub="alice-gh"]').click();
   await expect(page).toHaveURL(`${D}/enroll`);
@@ -108,7 +85,6 @@ test('a GitHub re-authentication rotates the cookie and keeps the session', asyn
   const after = await sessionCookie(context);
   expect(after, 'the step-up did not rotate the session cookie').not.toBe(before);
   expect((await me(page)).session_id, 'the step-up kept the session').toBe(sid);
-  // The cookie from before the step-up no longer works anywhere.
   const stale = await playwright.request.newContext({ ignoreHTTPSErrors: true, extraHTTPHeaders: { cookie: `__Host-lem_session=${before}` } });
   expect((await stale.get(`${D}/v1/me`)).status(), 'the pre-step-up cookie still works').toBe(401);
   await stale.dispose();

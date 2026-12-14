@@ -1,17 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
 
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
@@ -119,7 +107,7 @@ describe('Dialog', () => {
     fireEvent(d, new Event('cancel', { cancelable: true }));
     expect(onOpenChange).toHaveBeenCalledWith(false);
     unmount();
-    // A fine pointer: as before, the marked field.
+    // A fine pointer: the marked field takes the focus.
     coarse(false);
     render(
       <Dialog open onOpenChange={() => {}}>

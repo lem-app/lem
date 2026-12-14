@@ -1,21 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
 
-// The transfer tests' byte stream: xorshift32 as little-endian words, the
-// same generator as e2e/testapp/main.go. The browser runs its own copy
-// (a page.evaluate body cannot import), written out in baseline.spec.ts.
+// Must match the generator in e2e/testapp/main.go and the copy written out in
+// baseline.spec.ts (a page.evaluate body cannot import).
 
 import { createHash } from 'node:crypto';
 

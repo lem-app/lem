@@ -1,17 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HttpApi, type Fetch } from '@/api/client';
@@ -20,7 +8,6 @@ import { machine, terminal } from '@/test-layout';
 import { PageSignIn, pageTeardown } from './page';
 import { LOGOUT_KEY, resumeSignOut, signOut, type SignOutDeps } from './signout';
 
-/** A WebSocket the test opens and closes by hand. */
 class FakeWS {
   static readonly OPEN = 1;
   static all: FakeWS[] = [];
@@ -64,8 +51,7 @@ const MISMATCH = JSON.stringify({
   code: 'user_mismatch',
 });
 
-/** The browser's session is another user's: every bound request is refused,
- * but the workspace read, which never answers (it is not under test). */
+/** Every bound request is refused; the workspace read never answers (it is not under test). */
 const foreignCP = (sent: string[]): Fetch => {
   return async (url) => {
     sent.push(url);
@@ -96,8 +82,6 @@ describe("PageSignIn: the session became another user's", () => {
     return { page, sent, told: () => told };
   };
 
-  /** Ended for good: told once; the frames, the sync and the socket (and
-   * its heartbeat) stopped; nothing sent or opened again. */
   const endedForGood = async (p: Awaited<ReturnType<typeof built>>) => {
     expect(p.told(), 'the page was not told').toBe(1);
     expect(p.page.ended).toBe(true);
@@ -138,7 +122,6 @@ describe("PageSignIn: the session became another user's", () => {
     expect(p.page.workspace.signal.aborted).toBe(true);
   });
 
-  /** The sign-out's deps, with the page's own teardown (as App wires it). */
   const signOutDeps = (page: PageSignIn, closed: string[]): SignOutDeps => ({
     storage: localStorage,
     logout: async () => 204,
@@ -156,8 +139,6 @@ describe("PageSignIn: the session became another user's", () => {
     clearOrigin: async () => true,
   });
 
-  /** Signed out here: the socket closed (no heartbeat after), the bound API
-   * sends nothing more, and the page is not told it is someone else's. */
   const signedOutHere = async (p: Awaited<ReturnType<typeof built>>, closed: string[]) => {
     expect(closed).toEqual(['workspace']);
     expect(p.page.ended).toBe(true);

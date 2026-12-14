@@ -1,21 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
-
-// The dashboard's half of a connection choosing its path: a relay-only
-// reconnect refused, the auto fallback to the relay, no network path, and
-// the relay allowance. The harness: test-connection.ts.
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ProblemError } from '@/api/client';
@@ -58,7 +42,6 @@ describe('ResourceConnection: a relay-only reconnect its host refuses (10)', () 
     await flush();
     expect(s.creates.map((c) => c.transport)).toEqual(['auto', 'relay', 'relay']);
     expect(s.conn.snapshot.reconnectsLeft, 'the retry spends nothing').toBe(2);
-    // Refused again: failed, and no third try.
     refuse(s);
     await flush();
     await vi.advanceTimersByTimeAsync(10 * RELAY_RETRY_MS);
@@ -128,7 +111,6 @@ describe('ResourceConnection: a relay-only reconnect its host refuses (10)', () 
       detail: 'Waiting to reconnect.',
       reconnectsLeft: 2,
     });
-    // The wait's check finds the machine online and reconnects (step 9).
     await vi.advanceTimersByTimeAsync(2 * RECHECK_MS);
     await flush();
     expect(s.creates.map((c) => c.transport)).toEqual(['auto', 'relay', 'relay', 'relay']);
@@ -171,8 +153,7 @@ describe("ResourceConnection: an 'auto' attempt not established falls back to th
       reconnectsLeft: 3,
       detail: 'No direct path; trying the relay.',
     });
-    // The frame is told to gather relay candidates only (the offer check's
-    // WebCrypto runs on real time).
+    // The offer check's WebCrypto runs on real time.
     vi.useRealTimers();
     await offer(s);
     expect(offered(s)).toEqual(['relay']);
@@ -183,7 +164,7 @@ describe("ResourceConnection: an 'auto' attempt not established falls back to th
       path: 'relay',
       detail: 'No direct path; relayed.',
     });
-    // Once: the relay-only attempt has no fallback of its own.
+    // The relay-only attempt has no fallback of its own.
     await vi.advanceTimersByTimeAsync(10 * AUTO_FALLBACK_MS);
     expect(s.creates.length).toBe(2);
   });
@@ -196,8 +177,7 @@ describe("ResourceConnection: an 'auto' attempt not established falls back to th
     await flush();
     expect(s.creates[0], 'the first request replaces nothing').not.toHaveProperty('replaces');
     expect(s.creates[1]).toMatchObject({ transport: 'relay', replaces: first });
-    // The user's reconnect of the relay-only attempt, never established:
-    // that one is named in turn, and only once.
+    // The relay-only attempt, never established, is named in turn.
     const second = lastOpen(s);
     void s.conn.reconnect();
     await flush();
@@ -308,8 +288,7 @@ describe('ResourceConnection: no network path (16)', () => {
   const HOST = 'candidate:1 1 udp 2130706431 9b36eaac.local 50000 typ host';
   const SRFLX = 'candidate:2 1 udp 1694498815 198.51.100.4 50000 typ srflx raddr 0.0.0.0 rport 0';
   const RELAY = 'candidate:3 1 udp 16777215 203.0.113.9 50000 typ relay raddr 0.0.0.0 rport 0';
-  /** An attempt that got its offer and answered, then the candidates each
-   * side sent ('' ends a side's). */
+  /** '' ends a side's candidates. */
   const handshake = async (local: string[], remote: string[]) => {
     const s = await connected(base);
     s.signal(base.cid, { type: 'connection.offer', cid: base.cid, sdp: base.offer_sdp, hp: base.proof });

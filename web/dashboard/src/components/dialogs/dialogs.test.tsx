@@ -1,17 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
 
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { useEffect } from 'react';
@@ -29,8 +17,7 @@ vi.mock('@/api/operations', async (importOriginal) => ({
   runOperation: vi.fn(),
   awaitInventory: vi.fn(async () => true),
 }));
-// app.discover's round trip is replaced too: by default the machine does
-// not do it (an older engine), and the dialog is as it was.
+// By default the engine is too old for app.discover.
 vi.mock('@/api/discover', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/discover')>()),
   discoverApps: vi.fn(async () => ({ kind: 'unsupported' })),
@@ -67,8 +54,7 @@ function Open({ request }: { request: DialogRequest }) {
   return null;
 }
 
-/** The dialog for `request`, over machines whose lists hold `before` (by
- * machine ID), and beta's `after` once an operation has run. */
+// Beta's list becomes `after` once an operation has run.
 function setup(
   request: DialogRequest,
   machines: MachineSummary[],
@@ -129,7 +115,6 @@ describe('New terminal', () => {
     expect(name.getAttribute('aria-describedby')).toBe(within(dialog).getByText(said).id);
     const button = within(dialog).getByRole('button', { name: 'Create terminal' }) as HTMLButtonElement;
     expect(button.disabled).toBe(true);
-    // Enter in the field: refused too.
     const form = dialog.querySelector('form');
     if (form === null) throw new Error('no form');
     fireEvent.submit(form);
@@ -139,7 +124,6 @@ describe('New terminal', () => {
     expect(
       within(dialog).getByText('This machine already has a terminal named build 2. Try build 3.'),
     ).toBeTruthy();
-    // On beta no terminal has it.
     fireEvent.change(within(dialog).getByLabelText('Run on'), { target: { value: 'm_b' } });
     expect(within(dialog).queryByText(/already has/)).toBeNull();
     expect(name.getAttribute('aria-invalid')).toBe('false');
@@ -153,7 +137,6 @@ describe('New terminal', () => {
     renderSignedIn(<Open request={{ kind: 'terminal', machineId: 'm_a' }} />, {
       api: {
         machines: async () => ({ machines: [ALPHA] }),
-        // Never answers.
         resources: () => new Promise(() => {}),
       },
     });
@@ -175,9 +158,6 @@ describe('Connect an app', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Connect and open' }));
     return dialog;
   };
-
-  // Connect and open, connected and opened: e2e's baseline.spec.ts (the test
-  // app), on a real engine.
 
   it("asks first when another user's program serves the port; yes sends a new document naming it", async () => {
     const { workspace } = setup({ kind: 'app', machineId: 'm_b' }, [BETA], [NEW_APP]);
@@ -251,7 +231,6 @@ describe('Connect an app: found on this machine (app.discover)', () => {
     const rows = within(list)
       .getAllByRole('button')
       .map((b) => b.textContent);
-    // The owner's own first, each by port, then other users'.
     expect(rows).toEqual([
       'Vite App · 5173 · node',
       '8000 · python3',

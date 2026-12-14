@@ -1,21 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
 
-// A user or machine the control plane does not have: the not-found page.
-// The id is the address's, which anyone can write and send: it is named,
-// in a sentence, only when it has the control plane's id shape.
+// The id comes from the address, which anyone can write and send: it may be
+// shown only when it has the control plane's id shape.
 
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -37,7 +24,6 @@ const service = {
   },
 };
 
-/** The service answers; every user and machine is not found. */
 const controlPlane: Fetch = async (url) => {
   if (/\/(users|machines)\//.test(url)) return new Response('{"error":"not_found"}', { status: 404 });
   return new Response(JSON.stringify(service), { status: 200 });

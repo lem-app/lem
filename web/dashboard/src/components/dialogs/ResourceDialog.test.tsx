@@ -1,17 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
 
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -33,7 +21,6 @@ const docs = (): OperationDoc[] => ran.mock.calls.map((c) => c[3]);
 const SHELL = terminal('t_1', 'shell');
 const ALPHA = machine('m_1', 'alpha');
 
-/** The resource dialog for `ref` on alpha (as `on()` has it at each read), whose list is `items` until an operation ran, then `after`. */
 function setup(
   ref: DialogRequest & { kind: 'resource' },
   items: InventoryItem[],

@@ -1,25 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
-
-// Lem's tab shell: the dashboard build's
-// dist/__lem/tab, served on t<core> hosts by the fake CP's own-tab module
-// (fakecp/tabs.mjs) with the tab API, while the global hooks "own-tab" and
-// "lem-shell" are on. The dashboard's /tab/<label> is its own page
-// (TabOpenPage): with no Workspace intent it asks, and its Open is armed.
-//
-// The interstitial a link's path waits behind, and its armed clicks.
 
 import { expect, test } from '@playwright/test';
 import { RES, U1, U2, hostLog, originOf, setGlobalHooks, signIn } from '../lib/rt.ts';
@@ -36,13 +16,9 @@ test.afterEach(async () => {
 
 test('a link to an app path waits for an armed click; nothing reaches the app before it', async ({ page, context }) => {
   const reqs = watchRequests(context);
-  // The arm is a wait (lib/arming.ts: 1.5 s after the page shows, and
-  // after every press), so presses meant to land before it must not depend
-  // on how fast the machine is: on a loaded one, "at once" came after it
-  // (the double click 840 ms after the first press, armed by then). The
-  // page's clock stops before the shell loads (with the confirm page's
-  // Open pressed once it is armed), so the interstitial's button cannot arm
-  // while the presses below are made and judged; it goes on after.
+  // The arm is a 1.5 s wait, and on a loaded machine "at once" came after it.
+  // The clock is paused before the shell loads, so the interstitial cannot
+  // arm while the early presses are made and judged.
   await context.clock.install();
   await signIn(page);
   const t0 = Date.now();
@@ -53,21 +29,17 @@ test('a link to an app path waits for an armed click; nothing reaches the app be
   const go = card.getByRole('button', { name: 'Open', exact: true });
   for (let i = 0; ; i++) {
     await expect(go).not.toHaveAttribute('aria-disabled', 'true', { timeout: 15_000 });
-    // Ahead of the clock's now: what that runs (the dashboard's timers;
-    // its Open is armed already) is not the shell's, not loaded yet.
+    // Pausing ahead runs only the dashboard's timers: the shell is not loaded yet.
     await context.clock.pauseAt((await p.evaluate(() => Date.now())) + 1000);
     await go.click();
-    // Taken, the card gives way to "Opening in its own tab…". Refused (a
-    // focus the engine delivered as the page was activated starts the
-    // arm's wait again, lib/arming.ts), it stays, and arms again on a
-    // running clock.
+    // A focus the engine delivers as the page activates can restart the arm's
+    // wait and refuse the press; then it arms again on a running clock.
     if (await card.waitFor({ state: 'hidden', timeout: 5_000 }).then(() => true, () => false)) break;
     if (i === 2) throw new Error('the confirm page refused three armed presses');
     await context.clock.resume();
   }
-  // The land page commits. A bounce WebKit never finishes is asked for again
-  // on the dashboard's clock (lib/replace.ts): run it there,
-  // while the shell has not loaded, past each ask (6, 18 and 42 s).
+  // A bounce WebKit never finishes is retried on the dashboard's clock (at 6,
+  // 18 and 42 s), which is paused: run it past each retry.
   for (let i = 0; i < 4; i++) {
     try {
       await p.waitForURL((u) => !u.pathname.startsWith('/tab/'), { timeout: 8_000 });
@@ -76,21 +48,16 @@ test('a link to an app path waits for an armed click; nothing reaches the app be
       if (new URL(p.url()).pathname.startsWith('/tab/')) await context.clock.runFor(12_000);
     }
   }
-  // The shell is this page before the interstitial is judged. A bounce
-  // that never commits leaves the dashboard's "Opening in its own tab…"
-  // here, with nothing of the shell run and nothing asked of the app (run
-  // 49011269997): that is the stall, not a path gone on without the
-  // interstitial. A shell that went on is on its host, and fails below.
+  // A bounce that never commits is a WebKit stall, not a path gone on without
+  // the interstitial: tell the two apart before judging it.
   const tab = await hostOf(RES.a1);
   await expect.poll(() => new URL(p.url()).host, { message: 'precondition: the land page committed (WebKit bug 327297 otherwise)', timeout: 10_000 }).toBe(tab);
   const gate = p.getByTestId('tab-interstitial');
   await expect(gate, "a link's path went on without the interstitial").toBeVisible({ timeout: 30_000 });
   expect(new URL(p.url()).pathname + new URL(p.url()).search + new URL(p.url()).hash, 'the address kept the link').toBe('/');
   await expect(p.getByTestId('tab-path')).toHaveText('/whoami?ts03=1');
-  // Pressed at once, and double-clicked: nothing (forced: Playwright would
-  // otherwise wait for the armed button, aria-disabled until then). Each
-  // while the button is not armed, which the stopped clock keeps so.
-  // By its arm, not its label: a refused press relabels it "Not ready yet".
+  // Forced: Playwright would otherwise wait for the button to arm. Found by its
+  // arm, not its label: a refused press relabels it.
   const open = p.locator('[data-arm="tab-open"]');
   await expect(open).toHaveAccessibleName('Open this page');
   await expect(open, 'precondition: not armed before the press').toHaveAttribute('aria-disabled', 'true');
@@ -103,11 +70,8 @@ test('a link to an app path waits for an armed click; nothing reaches the app be
   await expect(gate, 'the interstitial took a double click before it was armed').toBeVisible({ timeout: 1000 });
   expect(reqs.filter((r) => new URL(r.url()).host === a1), "the app's origin was asked before the click").toEqual([]);
   expect((await hostLog('upstream')).filter((l) => l.at >= t0 && l.app === RES.a1.id), 'the app was reached before the click').toEqual([]);
-  // Armed: one click opens the page, path and query, never the fragment.
-  // Once the refused presses' "Not ready yet" is over: its end is the arm
-  // (lib/arming.ts: one timer for both), and a click begun before it and
-  // ending after counts for nothing. Firefox's click spans the label's end
-  // when timed by the clock alone.
+  // Wait for the refusal label to end, which is the arm: Firefox's click can
+  // span that moment when timed by the clock alone, and then counts for nothing.
   await context.clock.resume();
   await refusalOver(open);
   await open.click();
@@ -115,16 +79,12 @@ test('a link to an app path waits for an armed click; nothing reaches the app be
   await expect.poll(async () => (await hostLog('upstream')).filter((l) => l.at >= t0 && l.app === RES.a1.id).map((l) => l.path), { timeout: 20_000 }).toContain('/whoami?ts03=1');
 });
 
-// The interstitial's bar is the live bar's marks, the role's icon
-// with them: on a phone it keeps the live bar's rules, so a guest with long
-// names still sees whose it is and who they are, and both buttons.
 test("a guest's interstitial on a phone, long names: the whose mark whole, the account and both buttons on the screen", async ({ page, context }) => {
   await guestOf(context, RES.a1, 'app.user', 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9S2');
   await rt('me-names', { role: 'app.user', owner_name: 'Alexandria Montgomery-Featherstonehaugh', resource_label: 'production-billing-dashboard', account_name: 'Bartholomew Fitzgerald-Wolcott' });
   await signIn(page, 'u2');
   const p = await shellAt(context, RES.a1, '/whoami?ts10f=1', U2);
   await expect(p.getByTestId('tab-interstitial')).toBeVisible({ timeout: 30_000 });
-  // Where the user decides: Lem's words, never only the icon mark.
   await expect(p.getByTestId('guest-marker'), "a guest's interstitial is not marked in words").toHaveText('Shared with you');
   await expect(p.getByTestId('tab-shared-mark')).toHaveCount(0);
   const ids = ['guest-marker', 'tab-role-mark', 'tab-resource', 'tab-account'];

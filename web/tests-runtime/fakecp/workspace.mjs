@@ -1,25 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
 
-// The CP's rules beyond the schema for the workspace document
-// (internal/cp/workspace Check), for a state the schema already accepted.
-// rule(state) is 0 when it passes, else the number of the rule that
-// refuses it: version 1's rules are 1; version 2's are the CP's, in
-// its order, so the fake refuses exactly what the CP refuses. The
-// server checks this against protocol/vectors/wire/workspace-v2.json at
-// startup (selfCheck).
+// The CP's workspace rules beyond the schema. Version 2's rule numbers and
+// their order must match internal/cp/workspace Check: the shared vectors
+// compare the number.
 
 function v1Rule(st) {
     const ids = new Set(st.tabs.map((t) => t.id));
@@ -101,12 +85,10 @@ function v2Rule(st) {
     return 0;
 }
 
-/** 0 when the state passes the CP's rules, else the rule that refuses it. */
 export function workspaceRule(st) {
     return st.v === 2 ? v2Rule(st) : v1Rule(st);
 }
 
-/** Throws unless workspaceRule agrees with every case of the shared vectors. */
 export function selfCheck(vectors) {
     const wrong = vectors.cases
         .map((c) => ({ c, got: workspaceRule(JSON.parse(c.json)) }))

@@ -1,30 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
 
-// Screenshots of the dashboard's pages, dialogs and states, for design
-// review. Not a test: it asserts only what it needs to reach each state, and
-// it is skipped unless RT_SCREENS=1 (scripts/runtime-e2e.sh passes it
-// through):
-//
-//   RT_SCREENS=1 scripts/runtime-e2e.sh --project=chromium screens
-//
-// The images land in web/tests-runtime/out/playwright/screens/: each at
-// 1440x900 (-desktop) and 390x844 (-phone), the workspace also at 360x740
-// (-small). States the fakes do not produce (an offline or removed machine,
-// notices, the sign-in list, relay usage, failures) are API answers replaced
-// in the page with page.route; the connections themselves are real.
+// Not a test: screenshots for design review, asserting only what reaching each state needs,
+// skipped unless RT_SCREENS=1. States the fakes do not produce are API answers replaced with
+// page.route; the connections themselves are real.
 
 import type { Page, Route } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
@@ -41,7 +20,6 @@ const VIEWPORTS = {
 } as const;
 type Size = keyof typeof VIEWPORTS;
 
-/** One image per size: the whole page (full), or the viewport (dialogs, the workspace). */
 async function shot(page: Page, name: string, { full = true, sizes = ['desktop', 'phone'] as Size[] } = {}): Promise<void> {
   for (const size of sizes) {
     await page.setViewportSize(VIEWPORTS[size]);
@@ -72,8 +50,7 @@ const NOTICES = [
   { seq: 1, kind: 'rekeyed', machine_id: 'm_01JDX5Q0Z8K3M4N5P6R7S8T9MB', alias: 'beta', at: Date.now() - 3 * day },
 ];
 
-/** What the fake CP does not serve: the sign-ins (with the machine
- * changes) and the relay usage, as the real control plane answers them. */
+/** What the fake CP does not serve, answered as the real control plane does. */
 async function securityAnswers(page: Page): Promise<void> {
   await page.route(`${D}/v1/sessions`, (r) =>
     jsonBody(r, 200, {
@@ -95,7 +72,6 @@ async function securityAnswers(page: Page): Promise<void> {
   );
 }
 
-/** The machine notices on /v1/me. */
 async function withNotices(page: Page): Promise<void> {
   await page.route(`${D}/v1/me`, async (r) => {
     const res = await r.fetch();
@@ -285,10 +261,6 @@ test('screens: dialogs', async ({ page }) => {
   await page.keyboard.press('Escape');
 });
 
-// An offline machine's last reported terminal and app (beta in MIXED):
-// "Machine offline", what they last reported, no Open or Resume, after the
-// online machine's, dimmed. Then alpha too reports offline while its
-// terminal is open: its pane stays as it is.
 test('screens: offline machine', async ({ page }) => {
   await securityAnswers(page);
   await page.route(`${D}/v1/machines`, (r) => jsonBody(r, 200, MIXED));
@@ -329,7 +301,6 @@ test('screens: offline machine', async ({ page }) => {
   await page.waitForTimeout(1000);
   await shot(page, '57-offline-workspace', { full: false });
 
-  // alpha reports offline too; its open terminal keeps its tab and pane.
   await page.unroute(`${D}/v1/machines`);
   const allDown = { machines: MIXED.machines.map((m) => (m.machine_id === 'm_01JDX5Q0Z8K3M4N5P6R7S8T9MA' ? { ...m, online: false, last_seen: Date.now() - 2 * min } : m)) };
   await page.route(`${D}/v1/machines`, (r) => jsonBody(r, 200, allDown));
@@ -362,7 +333,6 @@ test('screens: enrollment', async ({ page }) => {
   await expect(page.getByText("Last step: type yes in the machine's terminal.")).toBeVisible();
   await shot(page, '43-enroll-confirm');
 
-  // The machine joins: the next poll of the list has it, online.
   const joined = { machine_id: 'm_newbox', alias: 'new-box', status: 'active', online: true, key_version: 1 };
   await page.route(`${D}/v1/machines`, (r) => jsonBody(r, 200, { machines: [...MIXED.machines, joined] }));
   await expect(page.getByText('new-box has joined and is online.')).toBeVisible();

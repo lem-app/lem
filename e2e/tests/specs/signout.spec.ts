@@ -1,22 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
-
-// Sign-out against the real control plane and engines: the live terminal is
-// closed by the host within seconds, a second tab is torn down, a tab closed
-// 100 ms after Sign out, another user on the same profile, and the clear
-// frame obeying only D.
 
 import { test, expect } from '../lib/fixtures.ts';
 import {
@@ -37,8 +20,6 @@ test('sign-out: the live terminal is closed by its host within seconds, and the 
   const start = Date.now();
   await signOut(page);
   await expect(page.getByRole('link', { name: 'Sign in with Test IdP' })).toBeVisible({ timeout: 10_000 });
-  // The terminal's attachment on the host ended (the probe suite shows the
-  // host closing on policy.revoke with no browser teardown at all).
   await expect.poll(() => log('b-engine.log').slice(before), { timeout: 10_000, message: 'the attachment outlived sign-out' }).toMatch(
     /Shell exited/,
   );
@@ -47,12 +28,9 @@ test('sign-out: the live terminal is closed by its host within seconds, and the 
   expect((await page.request.get(`${D}/v1/machines`)).status()).toBe(401);
 });
 
-// A signaling blip keeps the terminal (the host keeps it until its
-// lease lapses). The session then ends elsewhere, not by this page's own
-// Sign out (which closes every frame at once, above): the CP has forgotten
-// the connection with its socket, so neither it nor the host is told, and
-// the dashboard's own check of the CP must end it, within one check
-// interval (at most 8 s, +20 %). Nothing reconnects.
+// After the blip the CP has forgotten the connection, so neither it nor the
+// host is told of the logout: only the dashboard's own session check (at most
+// 8 s, +20 %) can end the terminal.
 test('a signaling blip, then the session ends elsewhere: the kept terminal ends within seconds, and nothing reconnects', async ({ page }) => {
   const sig = await holdSignaling(page);
   await signIn(page);
@@ -80,11 +58,9 @@ test('a signaling blip, then the session ends elsewhere: the kept terminal ends 
 type Page = import('@playwright/test').Page;
 type Frame = import('@playwright/test').Frame;
 const keysOf = (p: Page) => p.evaluate((k) => k.map((x) => localStorage.getItem(x)), KEYS);
-/** The kept workspaces (web/dashboard runtime/persist.ts) in D's localStorage. */
 const keptWorkspaces = (p: Page) => p.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('lem.workspace.')));
 const isEmpty = (s: object) => JSON.stringify(s) === JSON.stringify(empty);
 
-/** T1 signed in with the app open and planted; T2 a second tab with it open. */
 async function twoTabs(context: import('@playwright/test').BrowserContext, tag: string) {
   const t1 = await context.newPage();
   await signIn(t1);
@@ -108,9 +84,8 @@ async function signOutTearsDown(t1: Page, t2: Page): Promise<void> {
   await expect(t1.getByRole('link', { name: 'Sign in with Test IdP' })).toBeVisible({ timeout: 10_000 });
 }
 
-/** The strict property: the sign-out's own clear cleared the origin (as T1
- * shows it is signed out, before any retry, which waits 1 s, nothing is
- * pending), and within 5 s, with T2 still open, the origin holds nothing. */
+// Checked before any retry (which waits 1 s) could run: the sign-out's own
+// clear must have done it, with T2 still open.
 async function expectClearedAtSignOut(t1: Page, t2: Page, p: Frame): Promise<void> {
   expect(await keysOf(t1), "the sign-out's own clear left the app origin pending").toEqual([null, null, null]);
   expect(await keptWorkspaces(t1), 'the sign-out left the workspace').toEqual([]);
@@ -120,10 +95,8 @@ async function expectClearedAtSignOut(t1: Page, t2: Page, p: Frame): Promise<voi
 
 test('sign out in one tab tears the other down first, then the app origin holds nothing', async ({ context }) => {
   const { t1, t2, app, c2 } = await twoTabs(context, 'two-tabs');
-  // T2's app keeps writing to every store through what it opened before
-  // sign-out: a held IndexedDB connection, a cache, localStorage. Nothing is
-  // being opened at teardown, so tearing T2 down first must be enough, on
-  // every engine.
+  // Writes only through handles opened before sign-out: nothing is opening at
+  // teardown, so tearing T2 down first must suffice on every engine.
   await c2.evaluate(async () => {
     const db = await new Promise<IDBDatabase>((res, rej) => {
       const r = indexedDB.open('canary-loop', 1);
@@ -147,12 +120,9 @@ test('sign out in one tab tears the other down first, then the app origin holds 
   await expectClearedAtSignOut(t1, t2, await probeSignedOut(context, app));
 });
 
-// On Firefox (Playwright's build, measured), a frame removed while its
-// indexedDB.open is in flight leaves a connection that blocks deleting that
-// database until the frame's tab is closed; a reload does not free it, and
-// the clear page cannot. There, and only there, the origin
-// may stay pending: the user must be told, and once T2 is closed the
-// signed-out page must finish without a reload. Chromium and WebKit: strict.
+// Firefox (measured): a frame removed mid indexedDB.open blocks deleting that
+// database until its tab closes. There only, the origin may stay pending: the
+// user must be told, and closing T2 must let the clear finish without a reload.
 test('an app with IndexedDB opens in flight at sign-out', async ({ context, browserName }) => {
   const { t1, t2, app, c2 } = await twoTabs(context, 'idb-in-flight');
   await c2.evaluate(() => {
@@ -174,9 +144,7 @@ test('an app with IndexedDB opens in flight at sign-out', async ({ context, brow
     return;
   }
   const told = t1.getByText('is still in this browser');
-  // Keys first: D deletes the data before it takes the origin off the list,
-  // so a later sample that still sees data cannot belong to a clear that
-  // has already reported.
+  // Keys first: D deletes the data before it takes the origin off the list.
   const sample = async () => {
     const keys = await keysOf(t1);
     return { keys, held: await storageOf(p) };
@@ -214,8 +182,7 @@ test('an app with IndexedDB opens in flight at sign-out', async ({ context, brow
   if (closedAt === 0) console.log('Firefox: cleared at sign-out');
 });
 
-// After sign-out /v1/me answers 401, so each app's origin is computed
-// while signed in and kept for the probe.
+// After sign-out /v1/me answers 401, so origins are kept from before.
 const origins = new Map<string, string>();
 async function remember(page: import('@playwright/test').Page, app: import('../lib/lem.ts').Res): Promise<void> {
   origins.set(app.id, await originOf(page, app));
@@ -254,11 +221,8 @@ test('the tab closed 100 ms after Sign out: the session is revoked, and the next
   expect(await storageOf(await probeSignedOut(context, app))).toEqual(empty);
 });
 
-// Another user without any sign-out: alice leaves an app origin with data in this
-// profile, and bob signs in from a fresh navigation (the CP revokes alice's
-// session, a different user's, on bob's sign-in). Only the dashboard's
-// user-change rule (App.tsx: other users' recorded origins are cleared
-// before this user's inventory renders) can clear it.
+// No sign-out happens, so only the dashboard's user-change rule can clear
+// alice's origin.
 test("another user on the same profile: the first user's apps are cleared before the inventory renders", async ({ context }) => {
   const p1 = await context.newPage();
   await signIn(p1);
@@ -266,8 +230,7 @@ test("another user on the same profile: the first user's apps are cleared before
   await remember(p1, app);
   await open(p1, app);
   await plant(await contentFrame(p1, app), 'other-user');
-  await p1.close(); // no sign-out
-  // Precondition: the probe sees alice's data, so an empty store cannot pass.
+  await p1.close();
   const before = await probeSignedOut(context, app);
   await expectProbeSees(before, 'other-user');
   await before.page().close();
@@ -275,7 +238,7 @@ test("another user on the same profile: the first user's apps are cleared before
   await p2.goto(`${D}/auth/login?issuer=idp&return_to=%2F`);
   await p2.locator('button[data-sub="bob"]').click();
   await expect(accountMenu(p2)).toBeVisible({ timeout: 20_000 });
-  // The machine list is bob's view: by now the rule has run, or never will.
+  // The rule runs before the inventory renders, so by now it has run or never will.
   await expect(p2.getByRole('heading').first()).toBeVisible();
   const after = await storageOf(await probeSignedOut(context, app));
   expect([...after.local, ...after.caches, ...after.idb]).not.toContain('canary-other-user');
@@ -309,16 +272,10 @@ test('the clear frame obeys only D: another app cannot make it clear', async ({ 
   await expect.poll(async () => (await storageOf(p)).local, { timeout: 10_000 }).not.toContain('canary-clr');
 });
 
-// The pending logout is bound to the session it was written for (me's
-// session_id), and so is the request (?session=). Here the sign-out's
-// request is held back by the network while the same user signs in again
-// from a fresh navigation (a bookmarked sign-in, not the Sign in button,
-// which retries first). Whatever cookie the held request leaves with, the
-// new session survives, in the CP and in this browser: with the cookie it
-// was sent with, as a delayed request on the wire has, it ends the old
-// session and its 204 clears no cookie; with the jar's cookie at the time
-// it leaves (what Chromium does with a request Playwright held), the CP
-// refuses it (409) and ends nothing.
+// The logout is bound to its session (?session=). A fresh navigation signs in,
+// not the Sign in button, which would retry the logout first. Both cookies a
+// held request could leave with are tried: its original one (ends the old
+// session, 204 clears no cookie) and the jar's newer one (409, ends nothing).
 test('a logout held back while the same user signs in again ends the old session, never the new one', async ({ page, context, playwright }) => {
   await signIn(page);
   const cookie = (await context.cookies(D)).find((c) => c.name === '__Host-lem_session');
@@ -336,7 +293,7 @@ test('a logout held back while the same user signs in again ends the old session
       const headers = await route.request().allHeaders();
       await held;
       if (sent.length > 1) return route.abort();
-      // On the wire, a request keeps the cookie it was sent with.
+      // As on the wire: Chromium would resend a held request with the jar's cookie.
       const r = await route.fetch({ headers: { ...headers, cookie: `${cookie.name}=${cookie.value}` } });
       answered = r.status();
       await route.fulfill({ response: r });
@@ -353,19 +310,14 @@ test('a logout held back while the same user signs in again ends the old session
   expect(second, 'a new session').not.toBe(first);
   const newCookie = (await context.cookies(D)).find((c) => c.name === '__Host-lem_session');
   if (!newCookie || newCookie.value === cookie.value) throw new Error('no new session cookie');
-  // The late cookie: a logout for the old session, sent now with the new
-  // session's cookie, ends nothing.
   const late = await fresh.request.post(`${D}/auth/logout?session=${first}`, { headers: { Origin: D } });
   expect(late.status(), 'a logout for the old session was taken for the new one').toBe(409);
   expect((await fresh.request.get(`${D}/v1/machines`, { headers: await asPage(fresh) })).status(), 'the new session was revoked').toBe(200);
-  // The held request arrives with its own cookie: the old session ends.
   release();
   await expect.poll(() => answered, { timeout: 15_000 }).toBe(204);
   const old = await playwright.request.newContext({ ignoreHTTPSErrors: true, extraHTTPHeaders: { cookie: `${cookie.name}=${cookie.value}` } });
   expect((await old.get(`${D}/v1/me`)).status(), 'the old session outlived its logout').toBe(401);
   await old.dispose();
-  // The new session lives, and this browser is still signed in to it: a
-  // bound logout sends no Set-Cookie, so the late 204 cleared nothing.
   const now = await playwright.request.newContext({ ignoreHTTPSErrors: true, extraHTTPHeaders: { cookie: `${cookie.name}=${newCookie.value}` } });
   expect((await now.get(`${D}/v1/machines`, { headers: await asPage(fresh) })).status(), 'the held logout ended the new session').toBe(200);
   await now.dispose();

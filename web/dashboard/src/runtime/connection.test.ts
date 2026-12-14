@@ -1,24 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
-
-// The dashboard's half of a connection, with a fake frame, API
-// and signaling: the offer check (every identity-v1 offer vector) happens
-// before the frame sees the offer; the answer must carry fp_b; fp is taken
-// only while awaited; a frame state never reconnects; host closes reconnect
-// within the cap; a signaling loss keeps the frame and reconnects
-// once signaling and the machine are back.
 
 import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import { describe, expect, it } from 'vitest';
@@ -51,7 +32,7 @@ describe('ResourceConnection', () => {
       s.conn.close();
       return s.posted.find((m) => m.t === 'init');
     };
-    // v0.1.3 drops tag 5: the frame says what it needs instead.
+    // v0.1.3 drops tag 5, so the frame must say what it needs.
     expect(await init('lem-0.1.3')).toMatchObject({ kind: 'terminal', scroll: false });
     // The released v0.1.4 takes it without saying so in its SYN reply.
     expect(await init('lem-0.1.4')).toMatchObject({ scroll: true });
@@ -80,12 +61,10 @@ describe('ResourceConnection', () => {
     expect(s.posted.filter((m) => m.t === 'copy')).toEqual([{ v: 1, t: 'copy', allow: false }]);
     s.frame({ v: 1, t: 'copy_ask' });
     expect(copy.asking(s.conn)).toBe(false);
-    // Allow (the machine's page): the frame is told; Ask first: told again.
     copy.set(base.machine_id, 'allow');
     expect(s.posted.filter((m) => m.t === 'copy').at(-1)).toEqual({ v: 1, t: 'copy', allow: true });
     copy.set(base.machine_id, 'ask');
     expect(s.posted.filter((m) => m.t === 'copy').at(-1)).toEqual({ v: 1, t: 'copy', allow: false });
-    // Another machine's decision is not this frame's.
     const n = s.posted.length;
     copy.set('m_other', 'allow');
     expect(s.posted.length).toBe(n);
@@ -114,7 +93,6 @@ describe('ResourceConnection', () => {
     expect(after[0]).toMatchObject({ t: 'init', copy: true });
     expect(after[0]).not.toHaveProperty('copy_off');
     expect(after[1]).toEqual({ v: 1, t: 'copy', allow: true, paused: true });
-    // A frame asking while paused gets no question.
     s.frame({ v: 1, t: 'copy_ask' });
     expect(copy.asking(s.conn)).toBe(false);
     copy.pause(base.machine_id, false);
@@ -254,12 +232,9 @@ describe('ResourceConnection', () => {
     });
   });
 
-  // The frame (lem-frame.js onPrepare) makes a new certificate per prepare
-  // and reports the fp of its latest prepare only; an fp does not say which
-  // prepare it answers. "Relay only" clicked while the first prepare's fp
-  // was on its way (e2e nat.spec.ts, chromium under load) got a permit for
-  // that fp, then the frame answered with the second certificate: "The
-  // frame answered with another certificate."
+  // The frame makes a new certificate per prepare and reports only its latest
+  // fp, which does not say which prepare it answers. A permit for an earlier
+  // fp fails on the answer's certificate.
   it('a reconnect while a prepare is in flight takes its fp: the permit names the certificate the frame holds', async () => {
     const s = setup(base, { autoFp: false });
     // The frame's certificates, one per prepare it took; it holds the last.
@@ -270,8 +245,7 @@ describe('ResourceConnection', () => {
     s.frame({ v: 1, t: 'ready', build: BUILD });
     await flush();
     expect(s.posted.map((m) => m.t)).toEqual(['init', 'prepare']);
-    // The frame has made the first certificate; its fp is posted but not
-    // yet delivered when the user clicks "Relay only".
+    // The first fp is posted but not yet delivered when "Relay only" is clicked.
     prepare();
     const first = held();
     void s.conn.reconnect('relay');

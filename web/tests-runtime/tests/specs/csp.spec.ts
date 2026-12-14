@@ -1,20 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
-
-// The alpha flow makes no CSP violation and no request off the
-// topology; an injected inline script does not run in the dashboard.
 
 import type { Locator, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
@@ -25,8 +10,7 @@ test('no CSP violation, no external request; injected inline script does not run
   // The engines' own console reports too: WebKit logs some refusals there.
   const refused: string[] = [];
   context.on('console', (m) => {
-    // WebKit's line for Playwright's style probe names no element; the
-    // event collector above still sees any real refused stylesheet.
+    // This WebKit line is Playwright's style probe; the collector still sees a real refusal.
     if (/Content Security Policy|Refused to/i.test(m.text()) && !/^Refused to apply a stylesheet\b/.test(m.text()))
       refused.push(`${m.location().url}: ${m.text()}`);
   });
@@ -51,32 +35,26 @@ test('no CSP violation, no external request; injected inline script does not run
   });
   await page.waitForTimeout(1000);
   expect(await page.evaluate(() => (window as unknown as { __inlineRan?: number }).__inlineRan), 'inline script ran').toBeUndefined();
-  // The collector sees what the policy refused: it would have seen a violation above.
+  // Proves the collector works, so the empty list above means something.
   expect(violations.some((v) => v.directive === 'script-src-attr' || v.directive === 'script-src')).toBe(true);
 });
 
-/** The dashboard document's <style> elements, but Playwright's own probe
- * (rt.ts, watchCsp: WebKit's injected script adds one, which D refuses). */
+/** Leaves out the <style> Playwright's injected script adds on WebKit (D refuses it). */
 async function styleElements(page: Page): Promise<string[]> {
   return page.evaluate(() =>
     [...document.querySelectorAll('style')].map((e) => e.outerHTML.slice(0, 120)).filter((h) => h !== '<style>body {}</style>'),
   );
 }
 
-// The dashboard's dialogs are native <dialog> elements: nothing they mount
-// may inject a <style> element or a style attribute through markup, which
-// D's style-src 'self' refuses.
+// D's style-src 'self' refuses a <style> element or style attribute injected through markup.
 test('every dialog opens with no CSP violation and no style element in the dashboard', async ({ page, context }) => {
   const violations = await watchCsp(context);
   await signIn(page);
   await open(page, RES.termA);
-  // The top bar (Create, Search) is on every page but the Workspaces view:
-  // its dialogs open on the machines page, the terminal's frame still in the
-  // document (in-app navigation keeps it).
+  // The top bar is not on the Workspaces view; in-app navigation keeps the terminal's frame.
   const header = page.getByRole('banner');
   await go(page, '/machines');
   const seen: string[] = [];
-  /** Opens a dialog, checks the document, and closes it with Escape. */
   async function check(name: string, opener: () => Promise<void>, role: 'dialog' | 'alertdialog' = 'dialog'): Promise<Locator> {
     await opener();
     const d = page.getByRole(role, { name, exact: true });
@@ -107,7 +85,6 @@ test('every dialog opens with no CSP violation and no style element in the dashb
   );
   await go(page, '/workspaces');
   await escape(await check('Connection', async () => void (await openConnection(page, RES.termA))));
-  // The pane's More is a menu: open, it adds no style element either.
   const more = workspace(page).getByRole('button', { name: `More: ${RES.termA.label}`, exact: true });
   await more.click();
   await expect(page.getByRole('menu', { name: `More: ${RES.termA.label}` })).toBeVisible();

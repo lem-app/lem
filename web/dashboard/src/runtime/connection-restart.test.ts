@@ -1,20 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
-
-// The dashboard's half of a connection restarting ICE. The harness:
-// test-connection.ts.
 
 import { createPrivateKey, sign } from 'node:crypto';
 import { encodeBase64Url, encodeHostProof, permitHash } from '@lem/runtime/lem-protocol.js';
@@ -49,7 +34,6 @@ describe('ResourceConnection: an ICE restart (17)', () => {
     await flush();
   };
 
-  /** Connected, its offer verified, answered and established. */
   const established = async () => {
     const s = await connected(base);
     s.signal(base.cid, { type: 'connection.offer', cid: base.cid, sdp: base.offer_sdp, hp: base.proof });
@@ -61,8 +45,8 @@ describe('ResourceConnection: an ICE restart (17)', () => {
     return s;
   };
 
-  /** A genuine HP, by the vector's host key, over another fp_H: the host
-   * itself with another certificate. */
+  // A genuine HP by the vector's host key over another fp_H: the real host
+  // with another certificate.
   const signedOffer = async (fpH: Uint8Array): Promise<{ sdp: string; hp: string }> => {
     const keys = identity as unknown as { keys: { device: { seed_hex: string } } };
     const der = Buffer.concat([
@@ -121,7 +105,6 @@ describe('ResourceConnection: an ICE restart (17)', () => {
       await flush();
       expect(s.conn.snapshot.status).toBe('open');
       expect(s.conn.snapshot.reconnecting).toBeUndefined();
-      // Nothing else: no permit, no close to the frame, no recheck after.
       await vi.advanceTimersByTimeAsync(RESTART_TIMEOUT_MS + OPEN_JITTER_MS + LOST_MAX_MS);
       expect(s.creates).toHaveLength(1);
       expect(s.posted.filter((m) => m.t === 'close' || m.t === 'prepare')).toHaveLength(1); // the first prepare
@@ -138,8 +121,8 @@ describe('ResourceConnection: an ICE restart (17)', () => {
       vi.useFakeTimers();
       const s = await established();
       try {
-        // forged: signaling swapped fp_H (HP fails); else the host's key
-        // signed another certificate (HP passes, the pin does not).
+        // forged: signaling swapped fp_H, so HP fails. Else HP passes and
+        // only the pin to the first certificate refuses it.
         const other = forged
           ? { sdp: sdpWith(new Uint8Array(32).fill(0x77)), hp: base.proof }
           : await signedOffer(new Uint8Array(32).fill(0x77));
@@ -156,7 +139,6 @@ describe('ResourceConnection: an ICE restart (17)', () => {
           cid: base.cid,
           code: 'host_identity_check_failed',
         });
-        // The fallback: a new permit for a new certificate, naming the cid.
         expect(s.creates).toHaveLength(2);
         expect(s.creates[1]).toMatchObject({ replaces: base.cid });
         expect(s.posted.filter((m) => m.t === 'close').at(-1)).toMatchObject({ cid: base.cid });
@@ -204,7 +186,7 @@ describe('ResourceConnection: an ICE restart (17)', () => {
   it('an engine that never answers (v0.1.10): no connection.restarting in time is a refusal', async () => {
     vi.useFakeTimers();
     const s = await established();
-    // The check after the refusal at once: its jitter at its least.
+    // Zero jitter, so the check after the refusal runs at once.
     const random = vi.spyOn(Math, 'random').mockReturnValue(0);
     try {
       s.signalingClosed(1006, true);
@@ -215,7 +197,7 @@ describe('ResourceConnection: an ICE restart (17)', () => {
       // flush moved the clock too: the deadline counts from the ask.
       await vi.advanceTimersByTimeAsync(asked + RESTART_ACCEPT_MS - 10 - Date.now());
       expect(s.creates).toHaveLength(1);
-      // Then 9 as before: the machine list, then the reconnect.
+      // Then the usual path: the machine list, then the reconnect.
       await vi.advanceTimersByTimeAsync(10 + OPEN_JITTER_MS + 10);
       expect(s.creates).toHaveLength(2);
       expect(s.creates[1]).toMatchObject({ replaces: base.cid });
@@ -239,7 +221,6 @@ describe('ResourceConnection: an ICE restart (17)', () => {
       expect(s.creates).toHaveLength(1);
       await vi.advanceTimersByTimeAsync(20);
       expect(s.creates).toHaveLength(2);
-      // A late established for the old cid changes nothing.
       s.signal(base.cid, { type: 'connection.established', cid: base.cid });
       expect(s.conn.snapshot.status).toBe('connecting');
     } finally {
@@ -304,7 +285,6 @@ describe('ResourceConnection: an ICE restart (17)', () => {
     expect(restarts(s)).toHaveLength(0);
     expect(types(s).filter((t) => t === 'heartbeat')).toHaveLength(1);
     expect(s.conn.snapshot).toMatchObject({ status: 'open', reconnecting: true });
-    // Back by itself: reconnecting no more.
     s.frame({ v: 1, t: 'state', cid: base.cid, s: 'open', path: 'direct' });
     expect(s.conn.snapshot.reconnecting).toBeUndefined();
     expect(s.creates).toHaveLength(1);
@@ -369,7 +349,7 @@ describe('ResourceConnection: an ICE restart (17)', () => {
     vi.useFakeTimers();
     const s = await established();
     try {
-      // The frame's word long before: no sign of D's.
+      // Only the frame's word, which must not start the bound.
       s.frame({ v: 1, t: 'state', cid: base.cid, s: 'disconnected' });
       await vi.advanceTimersByTimeAsync(RESTART_START_MS + 1000);
       s.signal(base.cid, { type: 'connection.disconnected', cid: base.cid });
@@ -417,7 +397,6 @@ describe('ResourceConnection: an ICE restart (17)', () => {
     expect(s.creates).toHaveLength(1);
     expect(s.posted.at(-1)).toMatchObject({ t: 'close', cid: base.cid });
     expect(s.conn.snapshot.status).toBe('limited');
-    // The frame's late open does not bring it back.
     s.frame({ v: 1, t: 'state', cid: base.cid, s: 'open', path: 'direct' });
     expect(s.conn.snapshot.status).toBe('limited');
     s.conn.close();

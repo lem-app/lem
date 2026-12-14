@@ -1,17 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
 
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -91,8 +79,7 @@ function head(
   });
 }
 
-/** The open page in the window, as another page of this origin: its mark,
- * and the storage event this page hears for it. */
+/** Plays the opened page: sets its mark and fires the storage event this page would hear. */
 function openPageSaysMoved(w: string, storageArea: Storage = localStorage) {
   const key = MOVED_PREFIX + w;
   const newValue = String(Date.now());
@@ -100,12 +87,10 @@ function openPageSaysMoved(w: string, storageArea: Storage = localStorage) {
   window.dispatchEvent(new StorageEvent('storage', { key, newValue, storageArea }));
 }
 
-/** The intent the last window was opened with, as stored. */
 function intentOf(w: string): Record<string, unknown> {
   return JSON.parse(localStorage.getItem(INTENT_PREFIX + w) ?? 'null') as Record<string, unknown>;
 }
 
-/** The pane's More, open: its items' words. */
 function moreItems(name: string): string[] {
   if (screen.queryByRole('menu', { name: `More: ${name}` }) === null)
     fireEvent.click(screen.getByRole('button', { name: `More: ${name}` }));
@@ -114,14 +99,12 @@ function moreItems(name: string): string[] {
     .map((e) => e.textContent ?? '');
 }
 
-/** Open in its own tab, in the pane's More, once there (its label computed). */
 async function ownTabButton(name: string): Promise<HTMLElement> {
   if (screen.queryByRole('menu', { name: `More: ${name}` }) === null)
     fireEvent.click(screen.getByRole('button', { name: `More: ${name}` }));
   return waitFor(() => screen.getByRole('menuitem', { name: 'Open in its own tab' }));
 }
 
-/** Clicks the pane head's own-tab button; the w it opened. */
 async function clickOwnTab(
   name: string,
   open: { mock: { calls: unknown[][] } },
@@ -146,7 +129,6 @@ describe('Open in its own tab, an item of the pane’s More', () => {
   it('the owner’s terminal: writes the intent and opens the shell’s start page, in the click', async () => {
     const open = vi.spyOn(tabNav, 'open').mockImplementation(() => {});
     head(tab(TRM), true);
-    // There once its label is computed; once, beside the terminal's own items.
     const item = await ownTabButton('shell');
     const items = moreItems('shell');
     expect(items.filter((t) => t === 'Open in its own tab')).toHaveLength(1);
@@ -205,11 +187,10 @@ describe('Open in its own tab: the pane lets go of its connection once the tab i
     head(tab(APP, true), true, elsewhere, { close });
     const w = await clickOwnTab('grafana', open);
     expect(w).not.toBe('');
-    // The intent asks for the mark.
     expect(intentOf(w).move).toBe(true);
-    // The window is open; its tab is not yet: the pane stays connected.
+    // The window is open but its tab is not yet: the pane must stay connected.
     expect(elsewhere).not.toHaveBeenCalled();
-    // Another open's mark is not this one's; nor is one in another storage.
+    // Neither another open's mark nor one in another storage counts.
     openPageSaysMoved('AAAAAAAAAAAAAAAAAAAAAA');
     openPageSaysMoved(w, sessionStorage);
     expect(elsewhere).not.toHaveBeenCalled();
@@ -218,7 +199,6 @@ describe('Open in its own tab: the pane lets go of its connection once the tab i
     expect(elsewhere).toHaveBeenCalledWith('tab_1');
     expect(close).not.toHaveBeenCalled();
     expect(localStorage.getItem(MOVED_PREFIX + w)).toBeNull();
-    // Once only.
     openPageSaysMoved(w);
     expect(elsewhere).toHaveBeenCalledTimes(1);
   });
@@ -299,11 +279,8 @@ describe('Safari’s line over an app’s pane', () => {
     line(APP, SAFARI);
     const lineEl = screen.getByTestId('own-tab-safari');
     expect(lineEl.querySelector('p')?.textContent).toBe('Safari signs you out of apps in the Workspace.');
-    // Dismiss is an icon with its name, no word beside it.
     const dismiss = screen.getByRole('button', { name: 'Dismiss' });
     expect(dismiss.textContent).toBe('');
-    // A narrow pane: the line wraps (the buttons under the sentence), the
-    // sentence is never cut.
     expect(lineEl.className).toContain('flex-wrap');
     expect(lineEl.querySelector('p')?.className).not.toMatch(/truncate|line-clamp|overflow-hidden/);
     const btn = screen.getByRole('button', { name: 'Open in its own tab' });
@@ -355,8 +332,6 @@ describe('lowering program copy reaches open tabs', () => {
 
   it('every Ask first and Off is sent again, even one that seems no lower: the page cannot always know a tab’s mode', () => {
     const { lowerTabCopy, copy } = sync(true);
-    // Ask first over Ask first (the default), Off over Off, Ask first over
-    // Off: each sent (the control plane never raises a tab's mode).
     copy.set('m_a', 'ask');
     expect(lowerTabCopy).toHaveBeenLastCalledWith('m_a', 'ask');
     copy.set('m_a', 'off');

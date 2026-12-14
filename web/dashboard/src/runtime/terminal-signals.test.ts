@@ -1,23 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
-//
-// This file is part of Lem.
-//
-// Lem is free software: you can redistribute it and/or modify it under
-// the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Lem is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-// or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-// Public License for more details.
-
-// A terminal's title, status and bell on the dashboard's side: taken from terminal frames only, through the listener's
-// checks and the schema, held to SIGNAL_RATE with the newest value kept, a
-// title cleaned again for the chrome, cleared with its stream, attention
-// only while the tab is not looked at, and a notification never for a
-// shared terminal.
 
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -136,7 +118,6 @@ describe("FrameHost: a terminal's title, status and bell", () => {
 });
 
 describe('chromeTitle: the title as the tab shows it', () => {
-  // Each class to be cleaned, and what stays.
   const cases: [string, string, string][] = [
     ['Hangul fillers', 'aㅤᅟᅠﾠb', 'ab'],
     ['the Braille blank', 'a⠀⠀⠀b', 'ab'],
@@ -163,8 +144,7 @@ describe('chromeTitle: the title as the tab shows it', () => {
       'ビルド: 3/5 — привет, مرحبا (x)',
     ],
     ['printable ASCII but the bar', '~/src $ a+b=c x^y `z` <i> "q"', '~/src $ a+b=c x^y `z` <i> "q"'],
-    // The dashboard draws “ ” and a rule around the title: none of it, or
-    // anything like it, from the program.
+    // The dashboard draws “ ” and a rule around the title: nothing like them from the program.
     [
       "the dashboard's quotation marks and every other quote",
       'foo” “prod-db” «x» ‹y› ‘z’ „w‟ 〝v〞 ＂u',
@@ -173,8 +153,7 @@ describe('chromeTitle: the title as the tab shows it', () => {
     ['vertical bars and what is drawn as one', 'a|bǀc।d॥e‖f¦g∣h│i｜j׀kᛁlⵏmㅣn︱oǁp', 'abcdefghijklmnop'],
     ['a title made to look like two', 'foo” ǀ “prod-db', 'foo prod-db'],
     ['enclosing marks: a circle or keycap on a letter', 'a⃝ b⃣ c⃠', 'a b c'],
-    // No lookbehind: the mark cap is a loop (an older Safari cannot parse a
-    // lookbehind, and the whole dashboard would not load).
+    // The mark cap is a loop, not a lookbehind, which older Safari cannot parse.
     ['marks on a digit, cut to MARKS_MAX; a mark after punctuation dropped', '1́̂̃.́', '1́̂.'],
   ];
 
@@ -241,7 +220,6 @@ describe('SignalStore', () => {
     const hidden = hide();
     let changes = 0;
     s.subscribe(() => changes++);
-    // A bell every 10 ms for 10 s.
     for (let i = 0; i < 1000; i++) {
       s.take({ v: 1, t: 'bell' });
       c.advance(10);
