@@ -23,6 +23,7 @@ import {
   apane,
   col,
   layoutOf,
+  passes,
   pid,
   randomState,
   rng,
@@ -33,28 +34,8 @@ import {
   vectors,
   wid,
 } from '@/test-layout';
-import {
-  checkRule,
-  decode,
-  encode,
-  leaf,
-  leaves,
-  panesOf,
-  sameLayout,
-  split,
-  type Layout,
-  type TreeNode,
-} from './model';
+import { checkRule, decode, encode, leaf, leaves, panesOf, sameLayout, split, type Layout } from './model';
 import { normalise, pass, share } from './normalise';
-
-/** The levels of a tree: a leaf is 1. */
-const depth = (n: TreeNode): number => (n.kind === 'leaf' ? 1 : 1 + Math.max(0, ...n.children.map(depth)));
-
-/** Passes the control plane's checks and the schema. */
-function passes(l: Layout): boolean {
-  const st = encode(l);
-  return checkRule(st) === 0 && schemaTakes(st);
-}
 
 describe('normalise: the shared vectors (protocol/vectors/wire/workspace-v2.json)', () => {
   it('a refused case comes out passing; an accepted one comes out unchanged', () => {
@@ -79,8 +60,9 @@ describe('normalise: the shared vectors (protocol/vectors/wire/workspace-v2.json
   });
 });
 
-// 1500 states a test: seconds on a loaded runner, so each has its own limit
-// (the default 5 s was passed on CI).
+// 1500 states: seconds on a loaded runner, so it has its own limit (the
+// default 5 s was passed on CI). The same over deep and wide trees is in
+// normalise-deep.test.ts, a file of its own so the two run at once.
 describe('normalise: any state the schema takes (property)', () => {
   it('passes the checks, is idempotent, and a second pass changes nothing; never throws', () => {
     let n = 0;
@@ -101,30 +83,6 @@ describe('normalise: any state the schema takes (property)', () => {
       expect(sameLayout(normalise(d, d).layout, normalise(d, d).layout)).toBe(true);
     }
     expect(n).toBeGreaterThan(1200);
-  }, 60_000);
-
-  it('the same over deep and wide trees built from late cells', () => {
-    let n = 0;
-    let deep = 0;
-    let wide = 0;
-    for (let seed = 1; seed <= 1500; seed++) {
-      const st = randomState(rng(seed), true);
-      if (!schemaTakes(st)) continue;
-      n++;
-      const d = decode(st);
-      if (d.workspaces.some((w) => depth(w.root) >= 4)) deep++;
-      if (d.workspaces.some((w) => leaves(w.root).length > 8)) wide++;
-      const once = pass(d, null).layout;
-      expect(sameLayout(pass(once, null).layout, once), `seed ${seed}: a second pass changed it`).toBe(true);
-      const out = normalise(d, null).layout;
-      expect(passes(out), `seed ${seed}`).toBe(true);
-      expect(normalise(out, null).layout).toBe(out);
-    }
-    // Every state the schema takes; and the generator does reach what it is
-    // for: chains four deep, and past the 8-leaf cap (measured: 1303 and 642).
-    expect(n).toBe(1500);
-    expect(deep).toBeGreaterThan(1000);
-    expect(wide).toBeGreaterThan(400);
   }, 60_000);
 });
 

@@ -30,6 +30,7 @@ import { leavePage, toastName } from '@/lib/sharing';
 import { COMPACT_QUERY } from '@/lib/viewport';
 import type { Tab } from '@/runtime/workspace';
 import {
+  fakeClock,
   fakeWorkspace,
   list,
   machine,
@@ -100,9 +101,11 @@ async function render(ui: React.ReactNode, api: ReturnType<typeof fakeApi>, lem 
   const presence = new PresenceStore(api as unknown as Api, 'u_1');
   const toasts = new ToastStore();
   const r = renderSignedIn(ui, { api: api as unknown as Partial<Api>, sharing, presence, toasts, lem });
-  // The first poll's answer lands inside act.
+  // The first poll's answer lands inside act: a task later, on whichever
+  // clock the test runs.
   await act(async () => {
-    await new Promise((res) => setTimeout(res, 0));
+    if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(0);
+    else await new Promise((res) => setTimeout(res, 0));
   });
   return { ...r, sharing, presence, toasts };
 }
@@ -124,7 +127,11 @@ beforeEach(() => {
   history.replaceState(null, '', '/');
   sessionStorage.clear();
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
 
 describe('Share dialog: inviting', () => {
   it('offers Can view (default, 7 days) and Can type (24 hours, at most 30 days), each in one line', async () => {
@@ -1417,6 +1424,9 @@ describe('presence on a shared tab', () => {
   });
 
   it('someone joins or leaves: a note, read out politely', async () => {
+    // Joins and leaves are seen a PRESENCE_POLL_MS apart: on a fake clock
+    // the polls cost no real time.
+    fakeClock();
     const seen: PresenceResponse[] = [
       { online: true, attached_by: [] },
       { online: true, attached_by: [{ resource: TRM, user_id: 'u_2', mode: 'control', name: 'Bob' }] },
@@ -1442,7 +1452,7 @@ describe('presence on a shared tab', () => {
       timeout: 4000,
     });
     await waitFor(() => expect(region.textContent).toContain('"Bob" left "build".'), { timeout: 4000 });
-  }, 10_000);
+  });
 });
 
 describe("the owner's notes and lists", () => {
@@ -1932,6 +1942,8 @@ describe('account age, names in notes and reports of link invitations', () => {
   });
 
   it('names in notes are quoted and cut to 48 characters', async () => {
+    // The join is seen at the second poll: on a fake clock it costs no real time.
+    fakeClock();
     const long = `${'M'.repeat(60)}`;
     const seen: PresenceResponse[] = [
       { online: true, attached_by: [] },
@@ -1969,7 +1981,7 @@ describe('account age, names in notes and reports of link invitations', () => {
     });
     expect(region.textContent).toContain(`"${'M'.repeat(47)}…" joined`);
     expect(region.textContent).not.toContain('M'.repeat(48));
-  }, 10_000);
+  });
 
   it('a link invitation the API will not take a report for: said plainly, and still declined', async () => {
     sessionStorage.setItem('lem-invitation', TOKEN);
