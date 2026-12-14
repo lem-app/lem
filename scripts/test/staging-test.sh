@@ -267,6 +267,15 @@ EOF
 }
 export LEM_ENV="$T/etc/lem.env" LEM_STAGING_STATE="$T/state" LEM_PROMOTE_STATE="$T/promote" LEM_PROMOTE_KEEP="$T/keep"
 
+# shards_of WORKFLOW: the jobs its run holds beside the ones lem-green names.
+shards_of() {
+  case "$1" in
+    go.yml) printf '%s\n' go 'go (tmux 3.8)' 'go (tmux 3.2a)' ;;
+    e2e.yml) printf '%s\n' 'e2e (chromium:1/4)' 'e2e (cut)' ;;
+    runtime-e2e.yml) printf '%s\n' 'runtime-e2e (webkit 1/2)' 'runtime-e2e (firefox 1/2)' ;;
+    bundle.yml) printf '%s\n' 'bundle (part 1)' 'bundle (part 2)' ;;
+  esac
+}
 # api N STATE: commit N's runs (in $T/runs.tsv) and its check runs. STATE:
 # green; red (go.yml failed); pending (e2e.yml running); jobred (every run
 # green, a job of go.yml failed); nopub (no image published).
@@ -280,6 +289,7 @@ api() {
     [ "$st" = pending ] && [ "$wf" = e2e.yml ] && status=in_progress concl=""
     printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t1\n' ".github/workflows/$wf" "$SUITE" "$status" "$concl" "$created" push "$sha" >>"$T/runs.tsv"
     IFS=';' read -ra js <<<"$jobs"
+    mapfile -t -O "${#js[@]}" js < <(shards_of "$wf")
     for j in "${js[@]}"; do
       c=success
       [ "$st" = jobred ] && [ "$j" = "go (tmux 3.2a)" ] && c=failure
@@ -399,24 +409,14 @@ awk -F'\t' -v OFS='\t' -v k="$GO" '$1 == k && $2 == "go (tmux 3.8)" {$3 = "neutr
 check "reused suite: a job of an unknown conclusion is not green" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
 # A matrix skipped whole is never expanded: GitHub lists one job under the
 # unexpanded name (a main run whose runtime-e2e.yml was reused).
-# mskip KEY NAME CONCLUSION: that run's jobs, but its reuse job, replaced by
-# that one job.
+# mskip KEY NAME CONCLUSION: that run's jobs, but its reuse job and its
+# verdict, replaced by that one job.
 RT="$(key_of runtime-e2e.yml)"
 RT_TPL='runtime-e2e (${{ matrix.engine }} ${{ matrix.shard }}/2)'
 mskip() {
-  awk -F'\t' -v k="$1" '$1 != k || $2 ~ /^reuse \/ /' "$T/jobs.tsv" >"$T/jobs.skip"
+  awk -F'\t' -v k="$1" '$1 != k || $2 ~ /^reuse \/ / || $2 ~ / verdict$/' "$T/jobs.tsv" >"$T/jobs.skip"
   printf '%s\t%s\t%s\t5000\n' "$1" "$2" "$3" >>"$T/jobs.skip"
 }
-# Each unexpanded name lem-green knows is its workflow's own job `name:`.
-unexpanded_names_match() {
-  local wf name n=0
-  while IFS='|' read -r wf name; do
-    grep -qxF "    name: $name" "$REPO/.github/workflows/$wf" || return 1
-    n=$((n + 1))
-  done < <(lem_green_unexpanded)
-  [ "$n" -gt 0 ]
-}
-check "unexpanded names: lem-green's are its workflows' own matrix job names" unexpanded_names_match
 mskip "$RT" "$RT_TPL" success
 check "reused suite: an unexpanded matrix job concluding success is not green" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
 mskip "$RT" "$RT_TPL" success
@@ -430,14 +430,9 @@ mskip "$RT" "$RT_TPL" cancelled
 check "reused suite: an unexpanded matrix job cancelled is not green" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
 mskip "$RT" "$RT_TPL" ""
 check "reused suite: an unexpanded matrix job of no conclusion is not green" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
-mskip "$RT" '${{ matrix.name }}' skipped
-check "reused suite: a bare \${{ matrix.name }} skipped stands for none" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
-mskip "$RT" 'runtime-e2e (${{ matrix.x }})' skipped
-check "reused suite: an over-general runtime-e2e (\${{ matrix.x }}) skipped stands for none" \
-  fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
 cp "$T/jobs.tsv" "$T/jobs.skip"
 printf '%s\t%s\tfailure\t5000\n' "$RT" "$RT_TPL" >>"$T/jobs.skip"
-check "reused suite: every listed job green beside its unexpanded matrix job that failed is not green" \
+check "reused suite: every job green beside its unexpanded matrix job that failed is not green" \
   fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
 mskip "$RT" "$RT_TPL" skipped
 awk -F'\t' -v OFS='\t' -v k="$RT" '$1 == k && $2 ~ /^reuse \/ / {$3 = "failure"} {print}' "$T/jobs.skip" >"$T/jobs.x" && mv "$T/jobs.x" "$T/jobs.skip"
@@ -457,19 +452,60 @@ mskip "$RT" "$RT_TPL" skipped
 printf '%s\truntime-e2e (webkit 1/2)\tfailure\t4999\n' "$RT" >>"$T/jobs.skip"
 check "reused suite: a matrix skipped whole beside an attempt of one of its jobs that failed is not green" \
   fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
-mskip "$RT" 'runtime-e2e (${{ matrix.engine }} ${{ matrix.shard }}/4)' skipped
-check "reused suite: an unexpanded name that cannot be the listed jobs stands for none" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
-mskip "$RT" 'bundle (part ${{ matrix.part }})' skipped
-check "reused suite: another job's unexpanded name stands for none of runtime-e2e.yml's" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
 mskip "$E2E" 'e2e (${{ matrix.lanes }})' skipped
 check "reused suite: e2e.yml's matrix skipped whole (suite -) is not green" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
+# Each suite is read by its verdict: one missing, skipped or red is not
+# green, whatever its shards say, and so is a run from before the verdicts.
+# verdict KEY CONCLUSION (- drops it) [SHARDS' CONCLUSION]: that run's verdict, and its shards.
+verdict() {
+  awk -F'\t' -v OFS='\t' -v k="$1" -v c="$2" -v s="${3:-}" '
+    $1 == k && $2 ~ / verdict$/ {if (c == "-") next; $3 = c}
+    $1 == k && s != "" && $2 !~ / verdict$/ && $2 !~ /^reuse \/ / {$3 = s}
+    {print}' "$T/jobs.tsv" >"$T/jobs.v"
+}
+verdict "$GO" success skipped
+check "verdicts: go.yml reused (its shards skipped, its verdict green) on main's first attempt is green" lgx "$T/jobs.v" "$T/runs.tsv"
+verdict "$GO" -
+check "verdicts: go.yml's verdict missing, every shard green, is not green" fails_with lgx "$T/jobs.v" "$T/runs.tsv"
+verdict "$GO" skipped skipped
+check "verdicts: go.yml's verdict skipped with its shards on a proven reuse is not green" fails_with lgx "$T/jobs.v" "$T/runs.tsv"
+verdict "$RT" skipped
+check "verdicts: runtime-e2e.yml's verdict skipped, every shard green, is not green" fails_with lgx "$T/jobs.v" "$T/runs.tsv"
+verdict "$GO" failure
+check "verdicts: go.yml's verdict failed, every shard green, is not green" fails_with lgx "$T/jobs.v" "$T/runs.tsv"
+verdict "$GO" cancelled
+check "verdicts: go.yml's verdict cancelled is not green" fails_with lgx "$T/jobs.v" "$T/runs.tsv"
+verdict "$GO" -
+awk -F'\t' -v OFS='\t' -v k="$GO" '$1 == k && $2 == "go (tmux 3.8)" {$3 = "failure"} {print}' "$T/jobs.v" >"$T/jobs.x" && mv "$T/jobs.x" "$T/jobs.v"
+check "verdicts: a shard of go.yml failed and no verdict (a run from before them) is not green" fails_with lgx "$T/jobs.v" "$T/runs.tsv"
+verdict "$GO" success
+awk -F'\t' -v OFS='\t' -v k="$GO" '$1 == k && $2 == "go (tmux 3.8)" {$3 = "failure"} {print}' "$T/jobs.v" >"$T/jobs.x" && mv "$T/jobs.x" "$T/jobs.v"
+check "verdicts: a shard of go.yml failed beside its verdict green is not green" fails_with lgx "$T/jobs.v" "$T/runs.tsv"
+verdict "$E2E" success skipped
+check "verdicts: e2e.yml's shards skipped beside its verdict green (suite -) is not green" fails_with lgx "$T/jobs.v" "$T/runs.tsv"
+# A schedule or manual run skips the reuse caller job: GitHub records it as
+# one job named `reuse`, which is not a suite job skipped.
+# sched [JOB CONCLUSION]: go.yml's run a schedule's, its reuse job that one skipped job, and JOB so.
+sched() {
+  awk -F'\t' -v OFS='\t' -v k="$GO" -v j="${1:-}" -v c="${2:-}" '
+    $1 == k && $2 ~ /^reuse \/ / {$2 = "reuse"; $3 = "skipped"}
+    $1 == k && j != "" && $2 == j {$3 = c}
+    {print}' "$T/jobs.tsv" >"$T/jobs.s"
+  awk -F'\t' -v OFS='\t' -v k="$GO" '$2 == k {$6 = "schedule"} {print}' "$T/runs.tsv" >"$T/runs.s"
+}
+sched
+check "schedule: go.yml's run with \`reuse\` skipped, every shard and its verdict green, is green" lgx "$T/jobs.s" "$T/runs.s"
+sched "go (tmux 3.8)" skipped
+check "schedule: ... with a shard skipped is not green" fails_with lgx "$T/jobs.s" "$T/runs.s"
+sched "go verdict" skipped
+check "schedule: ... with its verdict skipped is not green" fails_with lgx "$T/jobs.s" "$T/runs.s"
 cp "$T/jobs.tsv" "$T/jobs.rerun"
 printf '%s\tgo (tmux 3.8)\tfailure\t3999\n' "$GO" >>"$T/jobs.rerun"
 check "green rule: a job whose older attempt failed and newest (highest id) passed is green" lgx "$T/jobs.rerun" "$T/runs.tsv"
 printf '%s\tgo (tmux 3.2a)\tfailure\t9999\n' "$GO" >>"$T/jobs.rerun"
 check "green rule: a job whose newest attempt failed is not green" fails_with lgx "$T/jobs.rerun" "$T/runs.tsv"
-grep -v $'\tgo (tmux 3.2a)\t' "$T/jobs.tsv" >"$T/jobs.x" && mv "$T/jobs.x" "$T/jobs.tsv"
-check "green rule: a run green without one of its jobs is not green" fails_with lg "${C[2]}"
+grep -v $'\tgo verdict\t' "$T/jobs.tsv" >"$T/jobs.x" && mv "$T/jobs.x" "$T/jobs.tsv"
+check "green rule: a run green without its verdict is not green" fails_with lg "${C[2]}"
 sed -i 's/\tpush\t/\tpull_request\t/' "$T/runs.tsv"
 check "green rule: a pull request's runs never count" fails_with lg "${C[2]}"
 
@@ -545,8 +581,8 @@ check "no green commit: a commit with no image published is not a candidate" bas
 staging_ready
 # The jobs on two pages: page 1 lacks one job, page 2 holds it (green).
 p1="$(fxurl "$(checks_url "${C[2]}")")"
-jq '{check_runs: [.check_runs[] | select(.name == "go (tmux 3.2a)")]}' "$p1" >"$(fxurl "$(checks_url "${C[2]}")&page=2")"
-jq '{check_runs: [.check_runs[] | select(.name != "go (tmux 3.2a)")]}' "$p1" >"$p1.x" && mv "$p1.x" "$p1"
+jq '{check_runs: [.check_runs[] | select(.name == "go verdict")]}' "$p1" >"$(fxurl "$(checks_url "${C[2]}")&page=2")"
+jq '{check_runs: [.check_runs[] | select(.name != "go verdict")]}' "$p1" >"$p1.x" && mv "$p1.x" "$p1"
 echo "link: <$(checks_url "${C[2]}")&page=2>; rel=\"next\"" >"$p1.headers"
 pull
 check "jobs on a second page (Link: next) are read: commit 2 deployed" deployed 2
