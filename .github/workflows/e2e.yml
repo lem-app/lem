@@ -13,7 +13,9 @@
 #
 # On a pull request and in the merge queue gate.yml calls this workflow,
 # inside the gate's verdict: for a control-plane change (plan `e2e_cp`)
-# without Firefox and WebKit; in the queue for paths where the engines
+# without Firefox and WebKit, and on a pull request (tier fast, the quick
+# signal) its Chromium shards alone, the other lanes left to the queue;
+# in the queue for paths where the engines
 # differ or the engine changes or the suite itself, and on a pull request
 # with the full-ci label (plan `e2e_full`), with them (all_engines). Short
 # and full runs (e2e/README.md): a pull request and the queue run the short
@@ -44,6 +46,10 @@ on:
   # inside the gate's verdict, under the gate's concurrency group.
   workflow_call:
     inputs:
+      tier:
+        description: The plan's tier (scripts/ci-paths.sh); fast runs the Chromium shards alone
+        type: string
+        default: queue
       all_engines:
         description: Firefox and WebKit too, not only the control plane's set
         type: boolean
@@ -69,7 +75,9 @@ jobs:
       # topology up and enrolled, its shard (dealt by measured seconds,
       # scripts/e2e.sh), the egress check. Two lanes on a runner run at once,
       # each on its own topology. Firefox and WebKit are left out of a call
-      # for a control-plane change (all_engines false).
+      # for a control-plane change (all_engines false), and a pull request's
+      # call (tier fast) runs the Chromium shards alone. A push, the
+      # schedule and workflow_dispatch name no tier: every lane.
       matrix:
         lanes:
           - "chromium:1/4"
@@ -87,10 +95,7 @@ jobs:
           - "firefox:1/3 webkit:1/3"
           - "firefox:2/3 webkit:2/3"
           - "firefox:3/3 webkit:3/3"
-        include:
-          - lanes: "samesite:2/3 allowance"
-            guards: true
-        exclude: ${{ fromJSON((github.event_name != 'pull_request' && github.event_name != 'merge_group' || inputs.all_engines) && '[]' || '[{"lanes":"firefox:1/3 webkit:1/3"},{"lanes":"firefox:2/3 webkit:2/3"},{"lanes":"firefox:3/3 webkit:3/3"}]') }}
+        exclude: ${{ fromJSON(inputs.tier == 'fast' && '[{"lanes":"probe:1/4"},{"lanes":"probe:2/4"},{"lanes":"probe:3/4 probe:4/4"},{"lanes":"samesite:1/3"},{"lanes":"samesite:2/3 allowance"},{"lanes":"samesite:3/3"},{"lanes":"cut"},{"lanes":"firefox:1/3 webkit:1/3"},{"lanes":"firefox:2/3 webkit:2/3"},{"lanes":"firefox:3/3 webkit:3/3"}]' || (github.event_name == 'pull_request' || github.event_name == 'merge_group') && !inputs.all_engines && '[{"lanes":"firefox:1/3 webkit:1/3"},{"lanes":"firefox:2/3 webkit:2/3"},{"lanes":"firefox:3/3 webkit:3/3"}]' || '[]') }}
     timeout-minutes: 30
     steps:
       # A replaced queue group's ref is deleted: its run stops here. Only
@@ -173,15 +178,18 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
-      # The harness's own guards, once (beside the shorter lanes).
+      # The harness's own guards, once (beside the shorter lanes; not in a
+      # pull request's call, which leaves that lane to the queue). Named by
+      # the lane, not by a matrix include: GitHub applies includes after the
+      # exclude, so one would bring the excluded lane back.
       - name: Teardown leaves nothing (scripts/e2e-teardown-test.sh)
-        if: matrix.guards == true
+        if: matrix.lanes == 'samesite:2/3 allowance'
         env:
           E2E_OUT: ${{ runner.temp }}/e2e-out
         run: ./scripts/e2e-teardown-test.sh
 
       - name: The clean script's guards (scripts/e2e-clean-test.sh)
-        if: matrix.guards == true
+        if: matrix.lanes == 'samesite:2/3 allowance'
         run: ./scripts/e2e-clean-test.sh
 
       - name: Upload logs

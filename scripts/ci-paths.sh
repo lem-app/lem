@@ -33,12 +33,14 @@
 #                                       # a push to main, the schedule, the full-ci
 #                                       # label; CI_TIER=fast: scripts/gate.sh --all)
 #
-# Prints name=true|false lines (GitHub's $GITHUB_OUTPUT format), and
-# plan_ok=true last; gate.yml's `gate` job refuses a plan without it.
+# Prints name=true|false lines (GitHub's $GITHUB_OUTPUT format), tier=fast
+# or tier=queue, and plan_ok=true last; gate.yml's `gate` job refuses a plan
+# without it.
 #
-# Two tiers. The fast tier is a pull request's (scripts/gate.sh locally):
-# the gate-tier checks below, never a full-tier suite, and for CI itself or
-# a path no suite claims every gate-tier check. The queue tier is the merge
+# Two tiers. The fast tier is a pull request's (scripts/gate.sh locally),
+# the quick signal: the gate-tier checks below in their short form, never a
+# full-tier suite, and for CI itself or a path no suite claims every
+# gate-tier check. The queue tier is the merge
 # queue's, on all an entry would bring to main (its head, the commit that
 # becomes main, against its merge base with main): the
 # gate-tier checks and the full-tier suites the paths reach, everything for
@@ -46,20 +48,25 @@
 # larger: a caller that names no tier gets more, never less.
 #
 # The gate-tier checks:
-#   go          build, vet, unit tests without -race, the harness tests
-#               (where go_full does not run them all with -race added)
-#   harness     the harness tests alone, where neither go nor go_full runs
+#   go          build, vet, unit tests without -race (where go_full does not
+#               run them all with -race added); in the fast tier without the
+#               darwin cross-build, which the queue's Go job runs
+#   harness     the harness tests, a job of their own: wherever go runs, and
+#               where only the checks and hooks they cover changed
 #   go_race_cp  go test -race over the control plane and protocol packages
-#               (where go_full does not run the whole race pass)
+#               (where go_full does not run the whole race pass); the queue
+#               tier's only
 #   dashboard   tsc -b, eslint, prettier, vitest, build
 #   runtime     the browser runtime suite on Chromium, sharded
-#   e2e         the end-to-end smoke lane, where e2e_cp does not run
-#   e2e_cp      the control plane's set: every e2e spec on Chromium and the
-#               protocol suite, both sharded, the allowance, samesite and cut lanes
-#               (the control plane, and the dashboard's sharing, admin and
-#               own-tab code, which only e2e tests against a real one). The
-#               bundle's production header and rate-limit tests stay in the
-#               full tier: its two parts take 18-23 minutes.
+#   e2e         the end-to-end smoke lane: in the fast tier wherever e2e
+#               reads the paths, in the queue where e2e_cp does not run
+#   e2e_cp      the control plane's set (the control plane, and the
+#               dashboard's sharing, admin and own-tab code, which only e2e
+#               tests against a real one): every e2e spec on Chromium,
+#               sharded; in the queue tier also the protocol suite, sharded,
+#               the allowance, samesite and cut lanes. The bundle's
+#               production header and rate-limit tests stay in the full
+#               tier: its two parts take 18-23 minutes.
 # The full tier (in the queue, inside the gate's verdict; on main, every
 # push not proven by the queue's run; some of it nightly too):
 #   risky        paths where the engines differ (the frame runtime, the
@@ -98,20 +105,22 @@ case "$TIER" in fast | queue) ;; *) echo "ci-paths: CI_TIER is '$TIER', not fast
 # The full tier's suites: none of them in the fast tier.
 FULL_KEYS="runtime_full e2e_full go_full bundle installer macos macos_installer"
 
-# Everything of the tier: the smoke lane and the harness tests alone are
-# inside e2e_cp and go (or go_full); in the queue the gate's Go job and the
-# control plane's race pass are inside go_full too.
+# Everything of the tier. In the queue the smoke lane is inside e2e_cp, and
+# the gate's Go job, the harness tests and the control plane's race pass
+# inside go_full. The fast tier has the smoke lane beside e2e_cp's Chromium
+# shards, the harness tests as a job beside go, and no race pass.
 everything() {
   local k
   for k in $KEYS; do
-    if [ "$k" = e2e ] || [ "$k" = harness ] || { [ "$TIER" = queue ] && { [ "$k" = go ] || [ "$k" = go_race_cp ]; }; } ||
-      { [ "$TIER" = fast ] && [[ " $FULL_KEYS " == *" $k "* ]]; }; then
+    if { [ "$TIER" = queue ] && [[ " e2e harness go go_race_cp " == *" $k "* ]]; } ||
+      { [ "$TIER" = fast ] && [[ " go_race_cp $FULL_KEYS " == *" $k "* ]]; }; then
       echo "$k=false"
     else
       echo "$k=true"
     fi
   done
   echo "burn_in=$burn_in"
+  echo "tier=$TIER"
   echo "plan_ok=true"
 }
 
@@ -275,16 +284,18 @@ go_full="$(tf full_if ENGINE GO OWN_GO)"
 e2e_full="$(tf full_if risky E2E OWN_E2E)"
 e2e_cp="$(tf h CP)"
 if [ "$e2e_full" = true ]; then e2e_cp=true; fi
+# The fast tier's e2e_cp is the Chromium shards alone: the smoke lane too.
 smoke=false
-if [ "$e2e_cp" = false ] && h E2E; then smoke=true; fi
+if h E2E && { [ "$e2e_cp" = false ] || [ "$TIER" = fast ]; }; then smoke=true; fi
+# The race pass is the queue's proof; a pull request does without it.
 race_cp=false
-if [ "$go_full" = false ] && h CP_GO; then race_cp=true; fi
+if [ "$TIER" = queue ] && [ "$go_full" = false ] && h CP_GO; then race_cp=true; fi
 # go_full's job runs every step of the gate's Go job (the harness tests
 # too) and adds -race: running both builds and tests the module twice.
 gate_go=false
 if [ "$go_full" = false ] && h GO; then gate_go=true; fi
 harness=false
-if ! h GO && h HARNESS; then harness=true; fi
+if [ "$go_full" = false ] && { h GO || h HARNESS; }; then harness=true; fi
 
 echo "go=$gate_go"
 echo "go_race_cp=$race_cp"
@@ -303,4 +314,5 @@ echo "macos=$(tf full_if ENGINE MACOS OWN_MACOS)"
 echo "macos_installer=$(tf full_if ENGINE MACOS_INSTALLER OWN_MACOS_INSTALLER)"
 echo "full=false"
 echo "burn_in=$burn_in"
+echo "tier=$TIER"
 echo "plan_ok=true"
