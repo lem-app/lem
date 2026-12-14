@@ -11,18 +11,19 @@
 # topology's egress check last. Every test must pass; the skips are named
 # in e2e/README.md, and e2e/known-failing.txt is empty.
 #
-# On a pull request gate.yml calls this workflow, inside the gate's verdict:
-# for a control-plane change (plan `e2e_cp`) without Firefox and WebKit;
-# for paths where the engines differ or the engine changes, the suite itself
-# or the full-ci label (plan `e2e_full`) with them (all_engines). Short and
-# full runs (e2e/README.md): a pull request runs the short one, the same
-# assertions with the long SSE stream at 90 s instead of 10 minutes and 10 MB
-# through the relay instead of 100 MB; pushes to the trunk, the schedule and
-# workflow_dispatch run the full one (E2E_FULL=1). No test is skipped in
-# either.
-# Unlike the other full-tier suites, main does not reuse a pull request's
-# run of this one (reuse.yml): the pull request ran the short form, so
-# main's full run is evidence the pull request did not give.
+# On a pull request and in the merge queue gate.yml calls this workflow,
+# inside the gate's verdict: for a control-plane change (plan `e2e_cp`)
+# without Firefox and WebKit; in the queue for paths where the engines
+# differ or the engine changes or the suite itself, and on a pull request
+# with the full-ci label (plan `e2e_full`), with them (all_engines). Short
+# and full runs (e2e/README.md): a pull request and the queue run the short
+# one, the same assertions with the long SSE stream at 90 s instead of 10
+# minutes and 10 MB through the relay instead of 100 MB; pushes to the
+# trunk, the schedule and workflow_dispatch run the full one (E2E_FULL=1).
+# No test is skipped in either.
+# Unlike the other full-tier suites, main does not reuse the queue's run of
+# this one (reuse.yml): the queue ran the short form, so main's full run is
+# evidence the queue did not give.
 #
 # Under CI a failed Playwright test is retried once, and a test that passed
 # only on retry fails the run, named in the job summary
@@ -38,8 +39,8 @@ on:
   schedule:
     - cron: "47 2 * * *"
   workflow_dispatch:
-  # gate.yml, on a pull request whose plan needs it: inside the gate's
-  # verdict, under the gate's concurrency group.
+  # gate.yml, in the queue or on a pull request whose plan needs it:
+  # inside the gate's verdict, under the gate's concurrency group.
   workflow_call:
     inputs:
       all_engines:
@@ -84,17 +85,19 @@ jobs:
         include:
           - lanes: "samesite:2/3 allowance"
             guards: true
-        exclude: ${{ fromJSON((github.event_name != 'pull_request' || inputs.all_engines) && '[]' || '[{"lanes":"firefox:1/3 webkit:1/3"},{"lanes":"firefox:2/3 webkit:2/3"},{"lanes":"firefox:3/3 webkit:3/3"}]') }}
+        exclude: ${{ fromJSON((github.event_name != 'pull_request' && github.event_name != 'merge_group' || inputs.all_engines) && '[]' || '[{"lanes":"firefox:1/3 webkit:1/3"},{"lanes":"firefox:2/3 webkit:2/3"},{"lanes":"firefox:3/3 webkit:3/3"}]') }}
     timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Run the end-to-end harness (scripts/e2e.sh, these lanes)
         env:
           E2E_OUT: ${{ runner.temp }}/e2e-out
           E2E_LANES: ${{ matrix.lanes }}
-          E2E_FULL: ${{ github.event_name != 'pull_request' && '1' || '' }}
+          E2E_FULL: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' && '1' || '' }}
         run: ./scripts/e2e.sh
 
       # Tests that passed only on their retry, from each suite's

@@ -1,17 +1,19 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# On a push to main, whether a full-tier suite already passed on the very
-# files of this commit: on the pull request it merges, in gate.yml's run
-# whose tested tree (its plan job's artifact gate-tested-tree-<tree>) is
-# this commit's tree (scripts/ci-reuse.sh: the proof, and why it fails
-# closed). Each full-tier workflow calls it first on a push, and runs its
-# jobs unless the output `proven` is exactly true: a failed, cancelled or
-# skipped check runs them, and so does a re-run. A pull request that ran the
-# gate only, a fork's, a merge after main moved, a merge that changes CI
-# itself, the schedule and workflow_dispatch run them.
+# On a push to main, whether a full-tier suite already passed on this very
+# commit: in the merge queue's gate.yml run whose head is this commit, the
+# run of the push that put it on main (scripts/ci-reuse.sh: the proof, and
+# why it fails closed). Each full-tier workflow calls it first on a push,
+# and runs its jobs unless the output `proven` is exactly true: a failed,
+# cancelled or skipped check runs them, and so does a re-run. A queue run
+# that did not run the suite, a push that did not come from the queue, a
+# push that changes CI itself, the schedule and workflow_dispatch run them.
 # release-check.yml's full-green checks the same proof itself for a commit
 # whose run skipped a suite.
+#
+# The job's name still says "pull request": scripts/ci-full-green.sh and
+# the hosts' deploy/bin/lem-green find it by that name.
 
 name: Reuse
 
@@ -24,7 +26,7 @@ on:
         required: true
     outputs:
       proven:
-        description: true only when the suite's result on the pull request stands for this commit
+        description: true only when the suite's result in the merge queue stands for this commit
         value: ${{ jobs.reuse.outputs.proven }}
 
 permissions:
@@ -38,7 +40,6 @@ jobs:
     permissions:
       contents: read
       actions: read
-      pull-requests: read
     outputs:
       proven: ${{ steps.check.outputs.proven }}
     steps:
@@ -49,7 +50,7 @@ jobs:
           sparse-checkout: scripts/ci-reuse.sh
           sparse-checkout-cone-mode: false
 
-      - name: The suite's result on the pull request, for this tree (scripts/ci-reuse.sh)
+      - name: The suite's result in the merge queue, for this commit (scripts/ci-reuse.sh)
         id: check
         env:
           GH_TOKEN: ${{ github.token }}

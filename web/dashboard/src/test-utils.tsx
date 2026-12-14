@@ -34,6 +34,26 @@ import { PaneHeader, type PaneActions } from '@/components/workspace/PaneHeader'
 import type { BesideAction } from '@/components/workspace/Panes';
 import type { Tab } from '@/runtime/workspace';
 
+/**
+ * Fake timers that waitFor and findBy step as well. Testing Library
+ * advances a fake clock only when it sees Jest's (a global `jest` and a
+ * faked setTimeout); otherwise it polls on the faked setInterval, which
+ * never fires, and its own timeout never comes. Lending it a `jest` that
+ * steps vitest's clock makes a wait cost no real time and still fail at its
+ * timeout. Undo with vi.useRealTimers() and vi.unstubAllGlobals().
+ */
+export function fakeClock(
+  toFake: NonNullable<Parameters<typeof vi.useFakeTimers>[0]>['toFake'] = [
+    'setTimeout',
+    'clearTimeout',
+    'setInterval',
+    'clearInterval',
+  ],
+): void {
+  vi.useFakeTimers({ toFake });
+  vi.stubGlobal('jest', { advanceTimersByTime: (ms: number) => vi.advanceTimersByTime(ms) });
+}
+
 export function machine(id: string, alias: string, over: Partial<MachineSummary> = {}): MachineSummary {
   return { machine_id: id, alias, status: 'active', online: true, key_version: 1, ...over };
 }

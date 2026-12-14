@@ -58,7 +58,11 @@ one worktree and one scratch folder each.
 ## Pull requests
 
 - Title `area: what changed`. Write the body and labels when opening: a later edit re-runs the gate.
+- A pull request runs the fast tier. `gh pr merge N --merge` puts it in the merge queue, which runs
+  the full tier on the very commit that becomes main; main reuses that result. The `full-ci` label
+  runs the full tier on the pull request too, before it is queued.
 - Merge only on a green `gate`; green unit suites are not evidence.
 - The wire format, permits, frame isolation, the focus guard, the engine, sign-in, CI and releases
   get an independent review and the full tier (the `full-ci` label where the paths do not ask for
-  it). Layout and copy changes get one test and `scripts/preview.sh` screenshots.
+  it: a full run on the pull request before it is queued). Layout and copy changes get one test
+  and `scripts/preview.sh` screenshots.
