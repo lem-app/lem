@@ -339,6 +339,19 @@ export async function go(page: Page, path: string): Promise<void> {
     history.pushState(null, '', p);
     dispatchEvent(new PopStateEvent('popstate'));
   }, path);
+  // Until the new page is drawn. Chromium sends a press to an out-of-process
+  // frame by the regions it last drew, not by the DOM: a click on the new
+  // page's button, at a point where the Workspaces view last drew a
+  // terminal, went to that hidden terminal. A person presses what they see;
+  // three frames: the change committed, drawn, and its regions the browser's.
+  await page.evaluate(
+    () =>
+      new Promise<void>((done) => {
+        let n = 0;
+        const tick = () => (++n >= 3 ? done() : requestAnimationFrame(tick));
+        requestAnimationFrame(tick);
+      }),
+  );
 }
 
 /** A screenshot of the whole page: the page scrolls inside its own scroller
