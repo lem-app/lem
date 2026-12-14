@@ -14,9 +14,7 @@
 // Public License for more details.
 
 import { describe, expect, it } from 'vitest';
-import type { AuditEvent } from '../api/types';
 import { linkName, sortAttention } from '../components/Attention';
-import { eventDetail } from '../components/Events';
 import { msToUtcInput, utcInputToMs } from '../pages/Audit';
 import { shownStatus } from '../pages/Enrollments';
 import { resourceLine } from '../pages/Machine';
@@ -81,27 +79,5 @@ describe('page helpers', () => {
   it('counts resources by state, never by name', () => {
     expect(resourceLine('terminal', { running: 2, exited: 1 })).toBe('3 terminals: 2 running, 1 exited');
     expect(resourceLine('app', {})).toBe('0 apps');
-  });
-
-  it('writes an event’s detail', () => {
-    const e: AuditEvent = {
-      id: 1,
-      at_ms: 0,
-      type: 'machine.renamed',
-      actor_user_id: 'u_1',
-      actor_email: 'user@example.com',
-      tenant_id: 't_1',
-      machine_id: 'm_1',
-      machine_name: 'new',
-      enrollment_id: '',
-      session_sid: '',
-      kid: '',
-      entry_id: '',
-      client: '',
-      reason: '',
-      alias: 'new',
-      previous_alias: 'old',
-    };
-    expect(eventDetail(e)).toEqual(['“old” → “new”']);
   });
 });

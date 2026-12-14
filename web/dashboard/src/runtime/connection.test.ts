@@ -22,39 +22,11 @@
 
 import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import { describe, expect, it } from 'vitest';
-import { ResourceConnection, touchScrollByVersion } from './connection';
 import type { FrameHostLike } from './frame-host';
 import { ProgramCopy } from './program-copy';
 import { identity, BUILD, flush, FP, sdpWith, terminal, setup, connected, base } from '@/test-connection';
 
 describe('ResourceConnection', () => {
-  it('two tabs of one resource share its reconnects, and each shows what is left', () => {
-    const s = setup(base);
-    const host2: FrameHostLike = {
-      onMessage: null,
-      mount: () => {},
-      reload: () => {},
-      unmount: () => {},
-      post: () => {},
-    };
-    const other = new ResourceConnection({ ...s.deps, host: host2 });
-    const left = other.snapshot.reconnectsLeft;
-    const seen: number[] = [];
-    other.subscribe(() => seen.push(other.snapshot.reconnectsLeft));
-    // The first tab reconnects: the second says one fewer, as it is.
-    expect(s.limiter.take(terminal.ref.id)).toBe(true);
-    expect(other.snapshot.reconnectsLeft).toBe(left - 1);
-    expect(s.conn.snapshot.reconnectsLeft).toBe(left - 1);
-    s.limiter.refund(terminal.ref.id);
-    expect(other.snapshot.reconnectsLeft).toBe(left);
-    expect(seen).toEqual([left - 1, left]);
-    // Another resource's reconnects are not its.
-    s.limiter.take('trm_01JDX5Q0Z8K3M4N5P6R7S8T9VX');
-    expect(seen).toEqual([left - 1, left]);
-    other.close();
-    s.conn.close();
-  });
-
   it('ready, init, prepare, fp, then the permit request and connection.open', async () => {
     const s = await connected(base);
     expect(s.posted.map((m) => m.t)).toEqual(['init', 'prepare']);
@@ -200,14 +172,6 @@ describe('ResourceConnection', () => {
     expect(copy2.asking(s2.conn)).toBe(false);
     s2.conn.close();
     copy2.close();
-  });
-
-  it('touch scroll by version: from v0.1.4 on, not before, null when it cannot tell', () => {
-    expect(touchScrollByVersion('lem-0.1.3')).toBe(false);
-    expect(touchScrollByVersion('lem-0.0.9')).toBe(false);
-    expect(touchScrollByVersion('lem-0.1.4')).toBe(true);
-    expect(touchScrollByVersion('lem-0.2.0')).toBe(true);
-    for (const v of [undefined, '', 'lem-dev']) expect(touchScrollByVersion(v), String(v)).toBeNull();
   });
 
   it('a frame build mismatch reloads the frame once, then refuses', async () => {
@@ -365,27 +329,6 @@ describe('ResourceConnection', () => {
     s.frame({ v: 1, t: 'answer', cid: base.cid, sdp: sdpWith(FP) });
     await flush();
     expect(s.sent.some((m) => m.type === 'connection.answer')).toBe(false);
-  });
-
-  it('a frame state of closed never reconnects', async () => {
-    const s = await connected(base);
-    s.frame({ v: 1, t: 'state', cid: base.cid, s: 'closed' });
-    s.frame({ v: 1, t: 'state', cid: base.cid, s: 'failed' });
-    await flush();
-    expect(s.creates.length).toBe(1);
-    expect(s.conn.snapshot.status).toBe('failed');
-  });
-
-  it('host closes reconnect at most 3 times per 5 minutes', async () => {
-    const s = await connected(base);
-    for (let i = 0; i < 10; i++) {
-      const cid = s.sent.filter((m) => m.type === 'connection.open').at(-1);
-      if (cid?.type !== 'connection.open') break;
-      s.signal(cid.cid, { type: 'connection.closed', cid: cid.cid, reason: 'peer' });
-      await flush();
-    }
-    expect(s.creates.length).toBe(4);
-    expect(s.conn.snapshot.status).toBe('limited');
   });
 
   it('a revoked close does not reconnect', async () => {

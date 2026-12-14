@@ -30,20 +30,17 @@ import (
 	"github.com/lem-app/lem/internal/protocol"
 )
 
-// File names inside the state directory.
 const (
 	FileName    = "state.json"
 	tmpName     = "state.json.tmp"
 	JournalName = "journal.log"
 )
 
-// Degraded reasons, as hello.degraded reports them.
 const (
 	DegradedNewerSchema = "newer_schema"
 	DegradedStateLost   = "state_lost"
 )
 
-// DefaultDir is $XDG_STATE_HOME/lem, else ~/.local/state/lem.
 func DefaultDir() (string, error) {
 	if d := os.Getenv("XDG_STATE_HOME"); d != "" && filepath.IsAbs(d) {
 		return filepath.Join(d, "lem"), nil
@@ -55,10 +52,7 @@ func DefaultDir() (string, error) {
 	return filepath.Join(home, ".local", "state", "lem"), nil
 }
 
-// CheckDir is the start-up check: the engine refuses euid 0, and
-// a state directory that is not a real directory owned by euid. A missing
-// directory is created 0700; an owned one is set to 0700. The caller exits
-// non-zero on error.
+// The engine refuses euid 0 and a state directory that is not a real directory owned by euid.
 func CheckDir(dir string, euid int) error {
 	if euid == 0 {
 		return fmt.Errorf("state: refusing to run as root")
@@ -86,38 +80,27 @@ func CheckDir(dir string, euid int) error {
 	return nil
 }
 
-// Opened reports what Open found.
 type Opened struct {
-	Degraded    string  // "" or DegradedNewerSchema
-	Lost        bool    // key material present, state missing or corrupt: adopt, report state_lost
-	CorruptPath string  // where a corrupt file was moved
-	Quarantined []error // rows kept on disk but not served
+	Degraded    string
+	Lost        bool
+	CorruptPath string
+	Quarantined []error
 }
 
-// Store owns state.json. Reads are lock-free snapshots; Update serialises
-// writers, writes atomically and swaps the in-memory copy only after the
-// rename succeeded.
+// The in-memory copy is swapped only after the rename succeeded.
 type Store struct {
 	dir      string
 	mu       sync.Mutex
 	cur      atomic.Pointer[State]
 	degraded string
-	storedID string // a newer schema's own state_id, if well-formed
+	storedID string
 
-	// rename is os.Rename; tests replace it to fail.
 	rename func(oldpath, newpath string) error
-	// cpNow is control-plane time (SetCPClock), or nil.
-	cpNow atomic.Pointer[func() (time.Time, bool)]
+	cpNow  atomic.Pointer[func() (time.Time, bool)]
 }
 
-// SetCPClock gives the store control-plane time (PermitVerifier.CPNow):
-// with it, every write drops the shares and tombstones past their
-// not_after (State.PruneExpired).
 func (s *Store) SetCPClock(now func() (time.Time, bool)) { s.cpNow.Store(&now) }
 
-// Open reads dir/state.json. dir must have passed CheckDir.
-// keyMaterial says whether enrollment key material exists: a missing or
-// corrupt state with key material is state loss.
 func Open(dir string, keyMaterial bool, now time.Time) (*Store, Opened, error) {
 	s := &Store{dir: dir, rename: os.Rename}
 	var op Opened
@@ -133,8 +116,7 @@ func Open(dir string, keyMaterial bool, now time.Time) (*Store, Opened, error) {
 	schema, storedID, perr := peek(b)
 	if perr == nil && schema > SchemaVersion {
 		s.storedID = storedID
-		// Never renamed, never rewritten: a newer engine's state stays as it
-		// was for when that engine runs again.
+		// Never renamed, never rewritten: a newer engine's state stays as it was for that engine.
 		s.degraded = DegradedNewerSchema
 		op.Degraded = DegradedNewerSchema
 		return s, op, nil
@@ -155,16 +137,8 @@ func Open(dir string, keyMaterial bool, now time.Time) (*Store, Opened, error) {
 	return s, op, nil
 }
 
-// Create writes a fresh state.json (schema 1, a new state_id, nothing in
-// it) into dir unless a file of that name is already there, and reports
-// whether it wrote one; an existing file is not read or touched. dir must
-// have passed CheckDir or devstate.Open.
-//
-// Enrollment of a new machine calls it before it writes enrollment.json,
-// so that the engine's first start finds a state and does not report
-// state_lost for that run. Open is unchanged:
-// once enrolled, a missing state.json is state loss, whoever removed it.
-// A first run is never inferred from the file's absence.
+// Written before enrollment.json, so the first start does not report state_lost. Once enrolled,
+// a missing state.json is state loss: a first run is never inferred from absence.
 func Create(dir string) (bool, error) {
 	if _, err := os.Lstat(filepath.Join(dir, FileName)); !os.IsNotExist(err) {
 		return false, err
@@ -184,25 +158,17 @@ func (s *Store) start(st *State) error {
 	return nil
 }
 
-// Dir is the state directory.
 func (s *Store) Dir() string { return s.dir }
 
-// StoredStateID is the state_id of a newer-schema file, peeked without a
-// full parse; "" when not degraded or not a well-formed id16.
 func (s *Store) StoredStateID() string { return s.storedID }
 
-// Degraded is "" or DegradedNewerSchema.
 func (s *Store) Degraded() string { return s.degraded }
 
-// ErrUnavailable is returned by every write while degraded.
 var ErrUnavailable = resource.Errorf(resource.ErrStateUnavailable, "engine state is unavailable", "newer schema")
 
-// Snapshot returns the current state. It must not be modified; nil while
-// degraded.
+// It must not be modified.
 func (s *Store) Snapshot() *State { return s.cur.Load() }
 
-// Update applies fn to a copy of the state and persists it. fn's error
-// aborts with nothing written.
 func (s *Store) Update(fn func(*State) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -228,9 +194,7 @@ func (s *Store) Update(fn func(*State) error) error {
 	return nil
 }
 
-// write is the durable sequence: open the temp file O_NOFOLLOW, fchmod 0600
-// (it may have existed with another mode), write, fsync, rename, fsync
-// the directory.
+// fchmod: the temp file may already exist with another mode.
 func (s *Store) write(st *State) error {
 	b, err := st.Marshal()
 	if err != nil {
@@ -274,8 +238,7 @@ func syncDir(dir string) error {
 	return nil
 }
 
-// PolicyEpochMax implements protocol.PolicyState. While degraded nothing
-// is accepted, so the epoch reads as the maximum.
+// While degraded nothing is accepted, so the epoch reads as the maximum.
 func (s *Store) PolicyEpochMax() uint64 {
 	st := s.cur.Load()
 	if st == nil {
@@ -284,7 +247,6 @@ func (s *Store) PolicyEpochMax() uint64 {
 	return st.PolicyEpochMax
 }
 
-// Revoked implements protocol.PolicyState.
 func (s *Store) Revoked(permitID string) bool {
 	st := s.cur.Load()
 	if st == nil {
@@ -300,8 +262,6 @@ func (s *Store) Revoked(permitID string) bool {
 
 var _ protocol.PolicyState = (*Store)(nil)
 
-// RaiseEpoch persists hello_ack.policy_epoch: it only ever raises
-// policy_epoch_max.
 func (s *Store) RaiseEpoch(epoch uint64) error {
 	if epoch <= s.PolicyEpochMax() {
 		return nil
@@ -314,9 +274,7 @@ func (s *Store) RaiseEpoch(epoch uint64) error {
 	})
 }
 
-// Share implements protocol.ShareStore: the share with this ID, from
-// memory and without blocking (the verifier calls it with a lease's lock
-// held). While degraded there are none.
+// From memory, never blocking: the verifier calls it with a lease's lock held.
 func (s *Store) Share(id string) (protocol.Share, bool) {
 	st := s.cur.Load()
 	if st == nil {
@@ -328,19 +286,12 @@ func (s *Store) Share(id string) (protocol.Share, bool) {
 	return protocol.Share{}, false
 }
 
-// RevokeShares persists policy.revoke's grants: each named
-// share is deleted and its ID kept as a tombstone for
-// protocol.ShareTombstoneRetention of CP time from receipt, so that no
-// share.grant can add it again; an ID the engine does not hold is
-// tombstoned too, so that a revocation that arrives before its share.grant
-// still wins. Tombstones and shares past their not_after are pruned on the
-// same write. Call PermitVerifier.PolicyChanged afterwards.
+// An ID the engine does not hold is tombstoned too, so a revocation that arrives before
+// its share.grant still wins.
 func (s *Store) RevokeShares(ids []string, cpNow time.Time) error {
 	return s.Update(func(st *State) error { st.RevokeShares(ids, cpNow); return nil })
 }
 
-// RevokeShares is Store.RevokeShares on st, for a caller that writes it
-// in its own Update.
 func (st *State) RevokeShares(ids []string, cpNow time.Time) {
 	until := cpNow.Add(protocol.ShareTombstoneRetention)
 	keptT := st.ShareTombstones[:0]
@@ -382,9 +333,6 @@ next:
 	}
 }
 
-// Revoke persists policy.revoke: it raises the epoch and keeps each permit
-// ID for protocol.RevocationRetention of CP time from receipt,
-// pruning entries whose not_after has passed.
 func (s *Store) Revoke(epoch uint64, permitIDs []string, cpNow time.Time) error {
 	return s.Update(func(st *State) error {
 		if epoch > st.PolicyEpochMax {

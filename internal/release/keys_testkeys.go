@@ -17,13 +17,9 @@
 
 package release
 
-// pinnedKeys of a TEST build: the test key A whose unencrypted secret key
-// is internal/release/testdata/minisign/test-a.key (made with real
-// minisign, testdata/minisign-gen). Release builds never set lem_testkeys
-// (release-build.sh refuses it), and this set never holds the
-// production key.
+// Release builds never set lem_testkeys (release-build.sh refuses it).
 var pinnedKeys = [...]string{
-	"RWQrkqTID9xELZEFL+SE1sj7tUmHwyrB+aDU+1FzGpih0S1hSMhfJIYn", // test key A, 2D44DC0FC8A4922B
+	"RWQrkqTID9xELZEFL+SE1sj7tUmHwyrB+aDU+1FzGpih0S1hSMhfJIYn",
 }
 
 const testKeysBuild = true

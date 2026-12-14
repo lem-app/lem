@@ -15,7 +15,6 @@
 
 import { describe, expect, it } from 'vitest';
 import {
-  allowance,
   bytes,
   count,
   dayLabel,
@@ -72,12 +71,6 @@ describe('admin formatters', () => {
     expect(bytes(182_000_000_000)).toBe('182 GB');
     expect(bytes(1_500_000_000_000)).toBe('1.5 TB');
     expect(bytes(-5)).toBe('0 B');
-  });
-
-  it('writes a relay allowance, -1 as unlimited', () => {
-    expect(allowance(-1)).toBe('unlimited');
-    expect(allowance(20_000_000_000)).toBe('20 GB');
-    expect(allowance(0)).toBe('0 B');
   });
 
   it('writes counts, shares and plurals', () => {

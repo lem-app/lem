@@ -25,18 +25,6 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// mergeInventory applies a snapshot to the stored view:
-//
-//   - a snapshot never deletes anything: it replaces the view;
-//   - on a changed state_id, resources of the previous view absent from the
-//     new snapshot become unknown, until the owner dismisses them;
-//   - an ID that reappears under the new state_id is the same resource:
-//     the new fields win, it is shown recovered, and its unknown entry is
-//     cleared;
-//   - under the same state_id, a snapshot older than the stored one is
-//     ignored.
-//
-// It reports false for a stale snapshot.
 func mergeInventory(prev *store.Inventory, snap *wire.InventorySnapshot) (items []wire.InventoryItem, unknown []wire.Ref, ok bool, err error) {
 	// Never nil: an empty snapshot is stored as [], not null.
 	items = append(make([]wire.InventoryItem, 0, len(snap.Resources)), snap.Resources...)
@@ -90,9 +78,6 @@ func mergeInventory(prev *store.Inventory, snap *wire.InventorySnapshot) (items 
 	return items, unknown, true, nil
 }
 
-// intake stores a snapshot, reconciles a version-2 engine's grants with
-// the control plane's shares, and acknowledges its seq.
-// The ack carries seq and nothing else: inventory flows one way.
 func (h *Hub) intake(ctx context.Context, a *engineSession, snap *wire.InventorySnapshot) {
 	var prev *store.Inventory
 	inv, err := h.db.InventoryOf(ctx, a.machineID)
@@ -125,11 +110,8 @@ func (h *Hub) intake(ctx context.Context, a *engineSession, snap *wire.Inventory
 	a.p.send(&wire.InventoryAck{Envelope: env(), Seq: snap.Seq})
 }
 
-// resourceKind returns the inventory kind of a resource on a machine, or
-// "" if the stored view does not list it: the CP checks the resource is
-// on that machine before it mints a permit for it. A view
-// that cannot be read is an error, not an absence: the dashboard takes a
-// not_found for a resent stop or delete as a sign the resource is gone.
+// A view that cannot be read is an error, not an absence: the dashboard takes a not_found
+// for a resent stop or delete as a sign the resource is gone.
 func (h *Hub) resourceKind(ctx context.Context, machineID, resourceID string) (string, error) {
 	items, err := h.inventoryItems(ctx, machineID)
 	if err != nil {
@@ -143,8 +125,6 @@ func (h *Hub) resourceKind(ctx context.Context, machineID, resourceID string) (s
 	return "", nil
 }
 
-// inventoryItems is the machine's stored view (none before its first
-// snapshot).
 func (h *Hub) inventoryItems(ctx context.Context, machineID string) ([]wire.InventoryItem, error) {
 	inv, err := h.db.InventoryOf(ctx, machineID)
 	if errors.Is(err, store.ErrNotFound) {

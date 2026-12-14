@@ -35,14 +35,8 @@ import (
 	"github.com/pion/turn/v4"
 )
 
-// The upstream every app resource reaches: a hostile test app. Its pages are
-// plain; the specs act as the app's own script by evaluating in its frame.
-// The port it claims to listen on is the one the fake inventory gives it.
 const appPort = 8080
 
-// While set (test API /app?never-image=1), the app's root page holds an image
-// whose response never ends: its headers come, its body never does, so the
-// document never fires load (an app with a stuck image or a camera stream).
 var neverImage atomic.Bool
 
 const neverImagePath = "/never-ends.png"
@@ -92,8 +86,6 @@ func testApp(app string) http.Handler {
 		w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
 		page(w, "XFO", "")
 	})
-	// Untrusted HTML the app isolates with a CSP sandbox (an upload, a
-	// notebook output): it asks for a full referrer and posts to the app.
 	mux.HandleFunc("/sandboxed", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Security-Policy", "sandbox allow-scripts allow-forms")
 		page(w, "Sandboxed", `<meta name=referrer content=unsafe-url>`+
@@ -129,7 +121,6 @@ func (s *session) serveHTTP(id uint32, st *stream) {
 		"cookie": req.Header.Get("Cookie"), "origin": req.Header.Get("Origin"), "sent_origin": sentOrigin,
 		"referer": req.Header.Get("Referer"), "sent_referer": sentReferer})
 	if path == neverImagePath {
-		// Headers, and then nothing: no body, no FIN, ever.
 		meta, _ := json.Marshal(map[string]any{"status": 200, "headers": map[string]any{"Content-Type": "image/png"}})
 		s.send(id, flagSYN, meta)
 		return
@@ -149,7 +140,6 @@ func (s *session) serveHTTP(id uint32, st *stream) {
 	s.sendBody(id, rec.Body.Bytes(), nil)
 }
 
-// WebSocket echo: [type byte][message], pieces with MORE, FIN {code, reason}.
 func (s *session) wsData(id uint32, st *stream, flags uint16, payload []byte) {
 	if flags&flagFIN != 0 {
 		b, _ := json.Marshal(map[string]any{"code": 1000, "reason": "bye"})
@@ -172,29 +162,9 @@ func (s *session) wsData(id uint32, st *stream, flags uint16, payload []byte) {
 	}
 }
 
-// The fake shell: echo, on "hostile" hostile output, on "mouse" mouse
-// tracking on (X10 presses and releases, SGR-encoded), as a TUI such as herdr
-// turns it on, on "lines" 200 numbered lines (scrollback to scroll), on
-// "ruler" a 120-column ruler and an 80-column box (screenshots), and on
-// "alt" the alternate screen with no mouse tracking, as tmux's attach client
-// shows a shell (its pane's history is history.go's), on "fullscreen" a
-// full-screen program in that pane (no history: tag 5), on "histbad" an
-// answer outside the rules to the next history open, on "histlate" the
-// next open answered after the one that follows it, on "more" two
-// lines of output, on "redraw" a line that the program draws over 1.5 s
-// later (other text in the same cells, as a full-screen program would),
-// on "appcursor" the application cursor mode (DECCKM) on, as a
-// full-screen program sets it ("normcursor" turns it off), on "flood"
-// output as fast as the frame's credit allows, until ^C (flood.go; "glyphs"
-// a paced flood of new glyphs, "glyphburst <tag>" a burst of them at
-// once), and on "reports" every query xterm might answer (reports.go).
-// Every input is logged, so a terminal that answered a title report would
-// show it; a mouse report is logged and not echoed. A scroll
-// (tag 5, what the engine hands tmux) is logged as "scroll".
 func (s *session) termWrite(id uint32, text string) {
 	s.historyWrote(id, text)
-	// In DATs of at most 16 KiB of output each, as the engine sends them
-	// (a frame drops one over the SWSP chunk size).
+	// At most 16 KiB per DAT, as the engine sends them: a frame drops one over the SWSP chunk size.
 	for off := 0; off < len(text) || off == 0; off += 16384 {
 		end := min(off+16384, len(text))
 		s.send(id, 0, append([]byte{1}, text[off:end]...))
@@ -210,22 +180,13 @@ const hostileOutput = "\x1b]8;;javascript:window.top.pwned=1\x07js-link\x1b]8;;\
 	"\x1b[?2004h" + // bracketed paste on
 	"hostile done\r\n$ "
 
-// osc52 is a program's copy (OSC 52) of text to the clipboard.
 func osc52(text string) string {
 	return "\x1b]52;c;" + base64.StdEncoding.EncodeToString([]byte(text)) + "\x07"
 }
 
-// copyLater is past the frame's window after the user's input (term.js
-// PROGRAM_COPY.window, 3 s): a write then is a background job's.
+// Past term.js PROGRAM_COPY.window (3 s): a write then is a background job's.
 const copyLater = 4500 * time.Millisecond
 
-// copyOutput is what the program-copy commands print (term.js, OSC 52):
-// "copy" one write, "copy2" two; "copylater" one after copyLater,
-// "copysoon" one after 1.5 s (inside the window: a focus test);
-// "copyquery" a read; "copybad" writes the frame must drop (not base64,
-// not UTF-8, primary only, empty); "copybig" one over 100 KB; "copyesc"
-// text with escapes, controls and a bidi override in it; "copyburst" five
-// at once.
 func copyOutput(cmd string) (out, later string, after time.Duration, ok bool) {
 	switch cmd {
 	case "copy":
@@ -256,11 +217,8 @@ func copyOutput(cmd string) (out, later string, after time.Duration, ok bool) {
 
 const mouseOutput = "\x1b[?1000h\x1b[?1006hmouse on\r\n$ "
 
-// altOutput turns bracketed paste on, as a shell's line editor does.
 const altOutput = "\x1b[?1049h\x1b[?2004h\x1b[Halt screen\r\n$ "
 
-// rulerOutput is a 120-column ruler and a box 80 columns wide, for
-// screenshots: how many columns a phone shows.
 func rulerOutput() string {
 	var b strings.Builder
 	for i := 1; i <= 120; i++ {
@@ -299,26 +257,21 @@ func (s *session) termData(id uint32, st *stream, flags uint16, payload []byte) 
 		historyResized(st, int(payload[3])|int(payload[4])<<8)
 		return
 	}
-	if payload[0] == wire.TagHistory { // the history view (history.go)
+	if payload[0] == wire.TagHistory {
 		s.historyRequest(id, st, payload)
 		return
 	}
 	if payload[0] == 5 && len(payload) == 3 { // scroll: lines i16 LE
 		logbook.add("scroll", map[string]any{"machine": s.c.m.id, "terminal": s.claims.Res,
 			"lines": int(int16(uint16(payload[1]) | uint16(payload[2])<<8))})
-		// tmux's redraw, as the page sees it: output after the scroll at
-		// once (cursor saved and restored, so nothing shows), faster than
-		// any engine, so the frame's own bound is what is measured. The
-		// frame decides whether to send it at all (term.js, touchScroll).
 		s.termWrite(id, "\x1b7\x1b8")
 		return
 	}
-	if payload[0] != 0 { // signals
+	if payload[0] != 0 {
 		return
 	}
 	in := payload[1:]
 	logbook.add("stdin", map[string]any{"machine": s.c.m.id, "terminal": s.claims.Res, "data": string(in)})
-	// A ^C stops a flood (flood.go), as it stops yes.
 	if strings.Contains(string(in), "\x03") && s.stopFlood(id) {
 		st.body.Reset()
 		return
@@ -326,7 +279,6 @@ func (s *session) termData(id uint32, st *stream, flags uint16, payload []byte) 
 	if strings.HasPrefix(string(in), "\x1b[<") || strings.HasPrefix(string(in), "\x1b[M") {
 		return
 	}
-	// The terminal's answer to a query (reports.go): logged, not typed.
 	if isReply(string(in)) {
 		return
 	}
@@ -423,8 +375,6 @@ func (s *session) termData(id uint32, st *stream, flags uint16, payload []byte) 
 	s.termWrite(id, echo)
 }
 
-// ---- process ------------------------------------------------------------------
-
 const crockford = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 
 func ulid() string {
@@ -516,11 +466,8 @@ func main() {
 	log.Fatal(http.ListenAndServe(":8091", mux))
 }
 
-// The engine's Origin rule: the
-// resource's own origin, computed from the permit's user and the machine,
-// is rewritten to the upstream's; an unsafe request or WebSocket open whose
-// Origin is present and anything else ("null" included) is refused. A
-// same-origin Referer has its origin rewritten. headers is edited in place.
+// Mirrors the engine's Origin rule: on an unsafe request or WebSocket open, a present Origin other
+// than the resource's own ("null" included) is refused.
 func (s *session) originAllowed(headers map[string]any, unsafe bool) bool {
 	own, err := protocol.OriginHost(s.c.cfg.cpOrigin, s.claims.Sub, s.c.m.id, s.claims.Res, env("ORIGIN_SUFFIX", "u.lem.test"))
 	if err != nil {

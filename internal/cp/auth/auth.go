@@ -13,19 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Package auth is sign-in and sessions:
-// OIDC Authorization Code with PKCE, state and nonce, the CP as a
-// confidential client; a server-side session behind a __Host- cookie;
-// idle and absolute lifetimes; step-up re-authentication, whose freshness
-// is the time of Lem's own last callback for the session;
-// sign-out that revokes the session server-side before anything else.
-//
-// Libraries: golang.org/x/oauth2 (BSD-3-Clause) for the authorization
-// request, PKCE and the code exchange, and github.com/coreos/go-oidc/v3
-// (Apache-2.0) for discovery, the provider's keys and id_token signature,
-// issuer, audience and expiry checks. Both are widely used and maintained;
-// Apache-2.0 is permissive and compatible with the AGPL. Lem runs its own
-// claim checks on top (idtoken.go), so a library default never decides alone.
 package auth
 
 import (
@@ -54,36 +41,21 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// Cookie names. The __Host- prefix makes the browser refuse
-// them unless Secure, Path=/ and host-only.
+// The __Host- prefix makes the browser refuse these unless Secure, Path=/ and host-only.
 const (
 	SessionCookie = "__Host-lem_session"
 	PreauthCookie = "__Host-lem_preauth"
 )
 
-// Lifetimes and limits.
 const (
-	// StepUpMaxAge is the default re-authentication window: how recent the
-	// session's last successful callback (its sign-in or a later step-up)
-	// must be to approve or replace a machine. The
-	// configuration may shorten it (config.ReauthWindow).
-	StepUpMaxAge = config.DefaultReauthWindow
-	// LoginAttemptLifetime is the preauth row's lifetime.
-	LoginAttemptLifetime = 10 * time.Minute
-	// MaxLoginAttemptsPerNet caps live preauth rows per IPv4 address or
-	// IPv6 /64.
+	StepUpMaxAge           = config.DefaultReauthWindow
+	LoginAttemptLifetime   = 10 * time.Minute
 	MaxLoginAttemptsPerNet = 20
-	// touchEvery throttles the idle-expiry write.
-	touchEvery = time.Minute
+	touchEvery             = time.Minute
 )
 
-// Principal is an authenticated browser request: the user, their personal
-// tenant and the session.
-//
-// Only Authenticate makes a Principal that is Authenticated: the proof
-// field is unexported and records the user, tenant and sid it was made
-// for, so a Principal built from request input, or one whose fields were
-// changed afterwards, authorises nothing.
+// Only Authenticate makes an Authenticated Principal: the unexported proof binds user,
+// tenant and sid, so one built from request input or altered later authorises nothing.
 type Principal struct {
 	User    store.User
 	Tenant  store.Tenant
@@ -94,47 +66,29 @@ type Principal struct {
 
 type proof struct{ userID, tenantID, sid string }
 
-// Authenticated reports whether Authenticate made p and its identity
-// fields are still the ones it was made with.
 func (p Principal) Authenticated() bool {
 	return p.proof != nil && p.User.ID != "" && p.proof.userID == p.User.ID &&
 		p.proof.tenantID == p.Tenant.ID && p.proof.sid == p.Session.SID
 }
 
-// ErrUnauthenticated means no live session.
 var ErrUnauthenticated = errors.New("auth: no live session")
 
-// SessionAuthenticator turns a request's session cookie into a principal.
-// The next task's signaling WSS and POST /v1/connections use it.
 type SessionAuthenticator interface {
 	Authenticate(r *http.Request) (Principal, error)
 }
 
-// RevocationListener hears about revoked sessions, to send
-// policy.revoke{permit_ids} for that session's connections.
-// It is called after the revocation is committed.
 type RevocationListener func(ctx context.Context, s store.Session)
 
-// Options configure a Service.
 type Options struct {
-	Config *config.Config
-	DB     *store.DB
-	// HTTPClient is the base for reaching providers (its transport is kept);
-	// nil means a fresh one. Either way the Service adds a deadline and a
-	// body cap (client.go).
-	HTTPClient *http.Client
-	// ProviderTimeout bounds each provider call; 0 means ProviderTimeout.
-	ProviderTimeout time.Duration
-	// Now is the wall clock; nil means time.Now.
-	Now func() time.Time
-	// OnSessionRevoked, if set, is called after a session is revoked.
-	OnSessionRevoked RevocationListener
-	// LatestEngineVersion is me.response's latest_engine_version: a release
-	// version vX.Y.Z, or "" for none (server.LatestEngineVersion).
+	Config              *config.Config
+	DB                  *store.DB
+	HTTPClient          *http.Client
+	ProviderTimeout     time.Duration
+	Now                 func() time.Time
+	OnSessionRevoked    RevocationListener
 	LatestEngineVersion string
 }
 
-// Service is sign-in, sessions and step-up.
 type Service struct {
 	cfg       *config.Config
 	db        *store.DB
@@ -146,9 +100,8 @@ type Service struct {
 	mu        sync.Mutex
 	providers map[string]*provider
 
-	// libVerify is the OIDC library's id_token check (signature, iss, aud,
-	// exp). A variable so that a test can swap in a permissive stub and show
-	// that Lem's own checks refuse each bad token by themselves.
+	// A variable so a test can swap in a permissive stub and show that Lem's own checks
+	// refuse each bad token by themselves.
 	libVerify func(ctx context.Context, p *provider, raw string) error
 }
 
@@ -157,14 +110,13 @@ var _ SessionAuthenticator = (*Service)(nil)
 type provider struct {
 	iss              config.Issuer
 	oauth            oauth2.Config
-	verifier         *oidc.IDTokenVerifier // OIDC issuers only
+	verifier         *oidc.IDTokenVerifier
 	issParamRequired bool
 }
 
 func (p *provider) github() bool { return p.iss.Kind == config.KindGitHub }
 
-// New returns a Service. Providers are discovered on first use, so an
-// unreachable provider makes its sign-in fail, not the server's start.
+// Providers are discovered on first use, so an unreachable one fails its sign-in, not the server's start.
 func New(o Options) *Service {
 	s := &Service{
 		cfg:       o.Config,
@@ -197,7 +149,6 @@ func (s *Service) provider(ctx context.Context, slug string) (*provider, error) 
 		return nil, fmt.Errorf("auth: unknown issuer %q", slug)
 	}
 	if iss.Kind == config.KindGitHub {
-		// No discovery: the endpoints are fixed (github.com) or configured.
 		p = &provider{iss: iss, oauth: gitHubOAuth(iss, s.cfg.RedirectURI(slug))}
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -243,8 +194,6 @@ func (s *Service) provider(ctx context.Context, slug string) (*provider, error) 
 	return p, nil
 }
 
-// ---- cookies ---------------------------------------------------------------
-
 func setCookie(w http.ResponseWriter, name, value string, maxAge time.Duration) {
 	http.SetCookie(w, &http.Cookie{
 		Name: name, Value: value, Path: "/", Secure: true, HttpOnly: true,
@@ -267,9 +216,6 @@ func cookieValue(r *http.Request, name string) (string, bool) {
 	return c.Value, true
 }
 
-// ---- sessions --------------------------------------------------------------
-
-// Authenticate implements SessionAuthenticator.
 func (s *Service) Authenticate(r *http.Request) (Principal, error) {
 	v, ok := cookieValue(r, SessionCookie)
 	if !ok {
@@ -302,15 +248,6 @@ func (s *Service) Authenticate(r *http.Request) (Principal, error) {
 	return Principal{User: u, Tenant: t, Session: sess, proof: &proof{u.ID, t.ID, sess.SID}}, nil
 }
 
-// SessionPrincipal is the principal of user's session sid, as Authenticate
-// would make it for a request carrying that session's cookie, while the
-// session is live now (not signed out, revoked or past either expiry) and
-// the user active; ErrUnauthenticated otherwise. No request is
-// authenticated by it: it is for the control plane carrying out what
-// that session asked for earlier and recorded, and only that. Its one
-// caller is an email invitation's acceptance, which gives access under
-// the owner's session that made the invitation. It never
-// touches the session (a later request of the owner's does).
 func (s *Service) SessionPrincipal(ctx context.Context, sid, user string) (Principal, error) {
 	if sid == "" || user == "" {
 		return Principal{}, ErrUnauthenticated
@@ -339,27 +276,18 @@ func (s *Service) SessionPrincipal(ctx context.Context, sid, user string) (Princ
 	return Principal{User: u, Tenant: t, Session: sess, proof: &proof{u.ID, t.ID, sess.SID}}, nil
 }
 
-// StepUpFresh reports whether the session's last successful callback, its
-// sign-in or a later step-up, was within StepUpMaxAge. The
-// provider's auth_time plays no part: a stale or absent one neither blocks
-// nor grants, since the round trip proves the same thing whatever it says
-// (that this browser can complete a sign-in at that issuer for that
-// identity now). LastAuthAt is the CP's own clock, so no leeway applies.
+// The provider's auth_time plays no part: the round trip itself proves a fresh sign-in.
 func (s *Service) StepUpFresh(sess store.Session) bool {
 	age := s.now().Sub(sess.LastAuthAt)
-	// age >= 0: a last callback in the future (the clock stepped back) is
-	// not fresh, or it would stay fresh for as long as the clock error.
+	// A last callback in the future (the clock stepped back) is not fresh, or it would stay
+	// fresh for as long as the clock error.
 	return age >= 0 && age <= s.cfg.ReauthWindow
 }
 
-// StepUpURL is where a browser goes to re-authenticate.
 func StepUpURL(returnTo string) string {
 	return "/auth/step-up?return_to=" + url.QueryEscape(SafeReturnTo(returnTo))
 }
 
-// ---- handlers --------------------------------------------------------------
-
-// Login handles GET /auth/login?issuer=<slug>&return_to=<path>.
 func (s *Service) Login(w http.ResponseWriter, r *http.Request) {
 	slug := r.URL.Query().Get("issuer")
 	if slug == "" && len(s.cfg.Issuers) == 1 {
@@ -372,8 +300,6 @@ func (s *Service) Login(w http.ResponseWriter, r *http.Request) {
 	s.startAuthorization(w, r, slug, SafeReturnTo(r.URL.Query().Get("return_to")), "")
 }
 
-// StepUp handles GET /auth/step-up?return_to=<path> for a signed-in user:
-// a new authorization request with max_age=0 at the user's own issuer.
 func (s *Service) StepUp(w http.ResponseWriter, r *http.Request, p Principal) {
 	slug := ""
 	for _, iss := range s.cfg.Issuers {
@@ -419,8 +345,7 @@ func (s *Service) startAuthorization(w http.ResponseWriter, r *http.Request, slu
 		httpx.Internal(w, r, err)
 		return
 	}
-	// PKCE S256 for every issuer. A nonce and max_age=0 are OIDC's; GitHub
-	// has neither (its round trip is a plain one).
+	// A nonce and max_age=0 are OIDC's; GitHub has neither.
 	opts := []oauth2.AuthCodeOption{oauth2.S256ChallengeOption(verifier)}
 	if !p.github() {
 		opts = append(opts, oidc.Nonce(nonce))
@@ -432,7 +357,6 @@ func (s *Service) startAuthorization(w http.ResponseWriter, r *http.Request, slu
 	http.Redirect(w, r, p.oauth.AuthCodeURL(state, opts...), http.StatusFound)
 }
 
-// Callback handles GET /auth/callback/{slug}: the provider's redirect.
 func (s *Service) Callback(w http.ResponseWriter, r *http.Request) {
 	slug := r.PathValue("slug")
 	ctx, now := r.Context(), s.now()
@@ -466,8 +390,7 @@ func (s *Service) Callback(w http.ResponseWriter, r *http.Request) {
 		failType = audit.StepUpFailed
 	}
 	q := r.URL.Query()
-	// The callback path names the issuer the attempt was started for
-	// (one redirect_uri per issuer against mix-up).
+	// One redirect_uri per issuer, against mix-up.
 	if a.IssuerSlug != slug {
 		fail(failType, "issuer.path", "", a.StepUpSID)
 		return
@@ -486,8 +409,7 @@ func (s *Service) Callback(w http.ResponseWriter, r *http.Request) {
 		httpx.Problem(w, "unavailable")
 		return
 	}
-	// RFC 9207: an iss parameter must equal the issuer, and is required
-	// when the provider advertises it.
+	// RFC 9207: an iss parameter must equal the issuer, and is required when the provider advertises it.
 	if iss, present := q["iss"]; present {
 		if len(iss) != 1 || iss[0] != p.iss.URL {
 			fail(failType, "issuer.param", "", a.StepUpSID)
@@ -521,11 +443,7 @@ func (s *Service) Callback(w http.ResponseWriter, r *http.Request) {
 	s.finishLogin(w, r, a, claims, ipAddr, fail)
 }
 
-// sanitiseClaims applies the wire contract's display-text rule to what a
-// provider said (C0, C1, bidi and invisible characters stripped, length
-// capped): provider text is sanitised, never refused. An email that this
-// changes is no longer the address the provider verified, so it is not
-// verified.
+// An email the sanitising changes is no longer the address the provider verified, so it is not verified.
 func sanitiseClaims(c idClaims) idClaims {
 	email := wire.SanitizeText(c.Email, 254)
 	if email != c.Email {
@@ -536,8 +454,6 @@ func sanitiseClaims(c idClaims) idClaims {
 	return c
 }
 
-// oidcIdentity exchanges the code (with the PKCE verifier and the client
-// secret) and validates the id_token: the library's checks, then Lem's own.
 func (s *Service) oidcIdentity(ctx context.Context, p *provider, code string, a store.LoginAttempt, now time.Time) (idClaims, error) {
 	tok, err := p.oauth.Exchange(context.WithValue(ctx, oauth2.HTTPClient, s.client), code,
 		oauth2.VerifierOption(a.PKCEVerifier))
@@ -564,24 +480,17 @@ func (s *Service) oidcIdentity(ctx context.Context, p *provider, code string, a 
 func (s *Service) finishLogin(w http.ResponseWriter, r *http.Request, a store.LoginAttempt, c idClaims, ip string,
 	fail func(audit.Type, string, string, string)) {
 	ctx, now := r.Context(), s.now()
-	iss, _ := s.cfg.Issuer(a.IssuerSlug) // the callback path's issuer, checked in Callback
-	// The sign-up gate: checked on every sign-in, inside
-	// the transaction that would create the user, so a refusal writes no
-	// user, tenant or binding. A refusal changes no cookie either: a session
-	// the browser holds stays as it was.
+	iss, _ := s.cfg.Issuer(a.IssuerSlug)
+	// Inside the transaction that would create the user, so a refusal writes nothing and changes no cookie.
 	u, _, _, err := s.db.SignInUser(ctx, store.Identity{
 		Issuer: c.Issuer, Subject: c.Subject, Email: c.Email, EmailVerified: c.EmailVerified, DisplayName: c.Name,
 	}, store.Admission{Open: s.cfg.SignUp == config.SignUpOpen, EmailTrusted: iss.EmailVerifiedTrusted},
 		token.NewID("u", now), token.NewID("t", now), "Personal", now)
 	if errors.Is(err, store.ErrNotInvited) {
-		// Bounded: the store keeps the newest audit.MaxSignUpRefusals.
 		if err := s.db.RecordSignUpRefused(ctx, audit.Event{Type: audit.SignUpRefused, Reason: "not_invited", ClientIP: ip},
 			audit.MaxSignUpRefusals); err != nil {
 			slog.Error("cp: audit", "err", err)
 		}
-		// The (iss, sub) is what the operator copies into `admin allow`
-		// (also how the owner bootstraps). No email: an
-		// email entry is the operator's own knowledge.
 		slog.Info("cp: sign-up refused, no allowlist entry; to admit it: lem-control admin allow PROVIDER ISSUER SUBJECT",
 			"provider", iss.Slug, "issuer", c.Issuer, "subject", c.Subject, "email_verified", c.EmailVerified)
 		noAccess(w, iss.DisplayName, false)
@@ -598,10 +507,8 @@ func (s *Service) finishLogin(w http.ResponseWriter, r *http.Request, a store.Lo
 		noAccess(w, iss.DisplayName, true)
 		return
 	}
-	// A sign-in always gets a new session cookie. A live session
-	// the browser still presents is revoked only if it belongs to someone
-	// else: revoking the same user's would let any site that can send the
-	// browser through the provider end that user's connections.
+	// A presented live session is revoked only if it is someone else's: revoking the same user's
+	// would let any site that can send the browser through the provider end that user's connections.
 	if old, ok := cookieValue(r, SessionCookie); ok {
 		prev, err := s.db.LiveSession(ctx, token.HashString(old), now)
 		switch {
@@ -637,12 +544,9 @@ func (s *Service) finishLogin(w http.ResponseWriter, r *http.Request, a store.Lo
 	http.Redirect(w, r, a.ReturnTo, http.StatusFound)
 }
 
-// noAccess is the page a refused sign-in ends on: plain HTML, with no
-// script, style or other origin, and nothing of the provider's answer.
+// No script, style or other origin, and nothing of the provider's answer.
 func noAccess(w http.ResponseWriter, provider string, disabled bool) {
 	p := html.EscapeString(provider)
-	// Only signup "allowlist" refuses a sign-up ("open" admits any identity
-	// a provider signs in), so the page says what is true of an allowlist.
 	title, body := "No access yet", "This Lem only admits accounts its operator has allowed, and the "+p+
 		" account you signed in with is not one of them. Nothing was created for it. If you expected access, "+
 		"ask the person who runs this Lem to allow your account, then sign in again."
@@ -662,9 +566,8 @@ func noAccess(w http.ResponseWriter, provider string, disabled bool) {
 func (s *Service) finishStepUp(w http.ResponseWriter, r *http.Request, a store.LoginAttempt, c idClaims, ip string,
 	fail func(audit.Type, string, string, string)) {
 	ctx, now := r.Context(), s.now()
-	// The step-up must come back to the session that asked for it, for the
-	// same (iss, sub). Its freshness is this callback's time; the
-	// provider's auth_time is recorded for display and audit only.
+	// The step-up must return to the session that asked, for the same (iss, sub). Its freshness
+	// is this callback's time; the provider's auth_time is for display and audit only.
 	p, err := s.Authenticate(r)
 	if err != nil || p.Session.SID != a.StepUpSID {
 		fail(audit.StepUpFailed, "session", "", a.StepUpSID)
@@ -674,9 +577,6 @@ func (s *Service) finishStepUp(w http.ResponseWriter, r *http.Request, a store.L
 		fail(audit.StepUpFailed, "identity_mismatch", p.User.ID, a.StepUpSID)
 		return
 	}
-	// The audit says whether the provider reported a fresh authentication:
-	// an issuer that ignores max_age=0 (or never asks again, as GitHub)
-	// shows here, without being refused.
 	reason := "auth_time.fresh"
 	switch {
 	case c.AuthTime == nil:
@@ -684,8 +584,7 @@ func (s *Service) finishStepUp(w http.ResponseWriter, r *http.Request, a store.L
 	case now.Sub(*c.AuthTime) > s.cfg.ReauthWindow:
 		reason = "auth_time.stale"
 	}
-	// The session keeps its sid (leases are tied to it) but gets a new
-	// cookie value: a privilege change rotates the bearer.
+	// Same sid (leases are tied to it), new cookie value: a privilege change rotates the bearer.
 	value := token.Secret()
 	if err := s.db.StepUpSession(ctx, a.StepUpSID, token.HashString(value), c.AuthTime, now, audit.Event{
 		Type: audit.StepUpSucceeded, ActorID: p.User.ID, SessionSID: a.StepUpSID, ClientIP: ip, Reason: reason,
@@ -697,16 +596,8 @@ func (s *Service) finishStepUp(w http.ResponseWriter, r *http.Request, a store.L
 	http.Redirect(w, r, a.ReturnTo, http.StatusFound)
 }
 
-// Logout handles POST /auth/logout (the caller has checked Origin). It
-// revokes the session server-side first, then clears the cookie; it is
-// idempotent, so a re-sent logout succeeds.
-//
-// ?session= names the session the logout is for (me.response's session_id):
-// when the cookie's live session is another one, a sign-in happened since the
-// logout was decided, and nothing is revoked (409 conflict). A bound logout
-// never sends the clearing Set-Cookie. The cookie a request carries is the
-// one in the jar when it leaves, so without this a delayed or retried logout
-// could end the newer session.
+// A ?session= other than the cookie's live session means a sign-in happened since the logout
+// was decided: nothing is revoked (409), or a delayed or retried logout could end the newer session.
 func (s *Service) Logout(w http.ResponseWriter, r *http.Request) {
 	ipAddr, _ := httpx.ClientAddr(r, s.cfg.TrustProxyHeaders)
 	q := r.URL.Query()
@@ -733,10 +624,8 @@ func (s *Service) Logout(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	// A bound logout clears no cookie: the request's cookie may no longer
-	// be the browser's (a sign-in since, while it was in flight), and a
-	// Set-Cookie would end the newer sign-in in that browser. The cookie it
-	// carried is revoked, so whatever stays of it in the jar is inert.
+	// No Set-Cookie: the request's cookie may no longer be the browser's, and clearing it would
+	// end a newer sign-in. The cookie it carried is revoked, so what stays of it is inert.
 	if !bound {
 		clearCookie(w, SessionCookie)
 	}
@@ -759,9 +648,6 @@ func (s *Service) revoke(ctx context.Context, tokenHash []byte, now time.Time, i
 	return nil
 }
 
-// SweepSessions ends the sessions that have expired or whose user is
-// disabled, and tells the revocation listener of each. It returns how
-// many ended.
 func (s *Service) SweepSessions(ctx context.Context) (int, error) {
 	ended, err := s.db.EndStaleSessions(ctx, s.now())
 	if err != nil {
@@ -775,7 +661,6 @@ func (s *Service) SweepSessions(ctx context.Context) (int, error) {
 	return len(ended), nil
 }
 
-// Me handles GET /v1/me (me.response).
 func (s *Service) Me(w http.ResponseWriter, r *http.Request, p Principal) {
 	email := p.User.Email
 	if len(email) < 3 {
@@ -787,42 +672,24 @@ func (s *Service) Me(w http.ResponseWriter, r *http.Request, p Principal) {
 		return
 	}
 	httpx.Reply(w, r, http.StatusOK, "me.response", wire.MeResponse{
-		User:        wire.MeUser{ID: p.User.ID, Issuer: p.User.Issuer, Email: email, Name: p.User.Name()},
-		Tenant:      wire.Tenant{ID: p.Tenant.ID, Name: p.Tenant.Name},
-		StepUpFresh: s.StepUpFresh(p.Session),
-		CPOrigin:    s.cfg.PublicOrigin,
-		SessionID:   SessionDiscriminator(p.Session.SID),
-		Notices:     notices,
-		NoticesMore: more,
-		// The release this control plane is: display only. Updating stays
-		// the owner's lem update on the machine.
+		User:                wire.MeUser{ID: p.User.ID, Issuer: p.User.Issuer, Email: email, Name: p.User.Name()},
+		Tenant:              wire.Tenant{ID: p.Tenant.ID, Name: p.Tenant.Name},
+		StepUpFresh:         s.StepUpFresh(p.Session),
+		CPOrigin:            s.cfg.PublicOrigin,
+		SessionID:           SessionDiscriminator(p.Session.SID),
+		Notices:             notices,
+		NoticesMore:         more,
 		LatestEngineVersion: s.latest,
-		// Whether the sharing routes exist, so the dashboard
-		// need not probe them; absent with sharing off.
-		Sharing: s.cfg.Sharing.Enabled,
-		// Whether sharing apps may be on: sharing on, and the frames on
-		// another registrable domain than the dashboard.
-		// Absent on a same-site deployment, which shares terminals only.
-		AppSharing: s.cfg.AppSharing(),
-		// Whether resources open in their own tab: on, and
-		// the frames cross-site with the dashboard.
-		OwnTab: s.cfg.OwnTabs(),
-		// Always true: workspaces and panes are the only Workspace view, and
-		// LEM_PANES is retired. Kept for a dashboard loaded before that,
-		// which keeps version 1 without it and would then refuse a stored
-		// version 2.
+		Sharing:             s.cfg.Sharing.Enabled,
+		AppSharing:          s.cfg.AppSharing(),
+		OwnTab:              s.cfg.OwnTabs(),
+		// Always true: a dashboard loaded before panes became the only view would refuse a stored version 2 without it.
 		Panes: true,
 	})
 }
 
-// SessionDiscriminator is me.response's session_id: what tells one sign-in
-// session of a user from another (the dashboard binds a pending logout to
-// it). It is sd_ and a truncated hash of the session's SID
-// under a domain tag: stable for the session (a step-up keeps the SID) and
-// different across sessions. The SID is what the session's permits carry,
-// so anyone holding one can compute it: it is not a secret. It is never
-// the cookie nor derived from it, and nothing looks a session up by it, so
-// it is useless as a credential.
+// Not a secret (anyone holding a permit's SID can compute it), never derived from the cookie,
+// and nothing looks a session up by it.
 var discriminatorFormat = regexp.MustCompile(`^sd_[A-Za-z0-9_-]{20}$`)
 
 func SessionDiscriminator(sid string) string {

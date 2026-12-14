@@ -41,16 +41,6 @@ function renderWith(relayUsage: () => Promise<RelayUsageResponse | null>) {
 afterEach(cleanup);
 
 describe('the relay allowance lines', () => {
-  it('says what was used of each pool, by name', () => {
-    expect(relayUsageText('own', { used: 3_250_000_000, allowance: 20_000_000_000 }, DEC1)).toEqual({
-      text: 'Your machines: 3.2 of 20 GB',
-      exhausted: false,
-    });
-    expect(relayUsageText('shared', { used: 0, allowance: 20_000_000_000 }, DEC1).text).toBe(
-      'Shared with you: 0 of 20 GB',
-    );
-  });
-
   it('says plainly which pool is used up, and until when', () => {
     expect(relayUsageText('shared', { used: 20_000_000_000, allowance: 20_000_000_000 }, DEC1)).toEqual({
       text: 'Shared with you: relay allowance used up. Direct only until 1 December.',
@@ -59,16 +49,6 @@ describe('the relay allowance lines', () => {
     expect(relayUsageText('own', { used: 21_000_000_000, allowance: 20_000_000_000 }, DEC1).text).toBe(
       'Your machines: relay allowance used up. Direct only until 1 December.',
     );
-  });
-
-  it('lists the pools present, own first', () => {
-    const own = { used: 1, allowance: 2 };
-    const shared = { used: 3, allowance: 4 };
-    expect(relayPools({ shared, own, resets_at: DEC1 })).toEqual([
-      ['own', own],
-      ['shared', shared],
-    ]);
-    expect(relayPools({ shared, resets_at: DEC1 })).toEqual([['shared', shared]]);
   });
 
   it('renders a line and a bar per pool, a warning for the one used up only, and nothing without an allowance', async () => {

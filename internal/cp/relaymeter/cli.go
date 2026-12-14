@@ -23,24 +23,16 @@ import (
 	"time"
 )
 
-// CLI ends coturn sessions over coturn's telnet CLI (cli, cli-password;
-// 127.0.0.1:5766 by default, in coturn's network namespace, which only the
-// meter shares). coturn 4.19.2 (turn_admin_server.c) greets, asks
-// "Enter password: ", and after each command prints the cursor "> ". It
-// runs whatever one read delivers as one command, so each line is sent
-// only after the previous answer. "cs <session>" ends a session
-// ("Forceful shutdown"); its final usage is logged before "closed".
+// coturn runs whatever one read delivers as one command, so each line is sent
+// only after the previous answer's "> " prompt.
 type CLI struct {
 	Addr     string
 	Password string
-	Timeout  time.Duration // per exchange; 0 = 5 s
+	Timeout  time.Duration
 }
 
-// Check logs in and out, ending nothing: the CLI answers, and takes the
-// password.
 func (c *CLI) Check() error { return c.run(nil) }
 
-// Cancel ends each session, in one login.
 func (c *CLI) Cancel(sessions []string) error {
 	if len(sessions) == 0 {
 		return nil
@@ -80,7 +72,6 @@ func (c *CLI) run(sessions []string) error {
 	return nil
 }
 
-// prompter reads coturn's telnet output, dropping telnet commands.
 type prompter struct {
 	c   net.Conn
 	to  time.Duration
@@ -93,8 +84,6 @@ func (p *prompter) send(line string) error {
 	return err
 }
 
-// until reads until the text read so far ends with want (ignoring
-// trailing blanks other than want's own), then forgets it.
 func (p *prompter) until(want string) error {
 	_ = p.c.SetReadDeadline(time.Now().Add(p.to))
 	chunk := make([]byte, 4096)
@@ -114,8 +103,8 @@ func (p *prompter) until(want string) error {
 	}
 }
 
-// stripTelnet drops IAC sequences (RFC 854): IAC IAC is a literal 0xff,
-// IAC SB … IAC SE a subnegotiation, IAC <verb> <option> a negotiation.
+// RFC 854: IAC IAC is a literal 0xff, IAC SB … IAC SE a subnegotiation,
+// IAC <verb> <option> a negotiation.
 func stripTelnet(b []byte) []byte {
 	const iac, sb, se = 0xff, 0xfa, 0xf0
 	out := make([]byte, 0, len(b))
@@ -137,7 +126,7 @@ func stripTelnet(b []byte) []byte {
 				return out
 			}
 			i += 2 + j + 1
-		case v >= 0xfb && v <= 0xfe: // WILL, WONT, DO, DONT <option>
+		case v >= 0xfb && v <= 0xfe:
 			i += 2
 		default:
 			i++

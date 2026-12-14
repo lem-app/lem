@@ -32,45 +32,12 @@ import (
 	"github.com/lem-app/lem/internal/protocol"
 )
 
-// Shares (migration 14): one terminal shared with one Lem user; from
-// migration 16 also one app (role app.user).
-// A share starts as an invitation (invited), is bound to the signed-in
-// user who accepts it (accepted), and is access only once the
-// owner confirms that user and the engine acknowledges share.grant
-// (active). Every other state is final, and every end is final: sharing
-// again is a new invitation.
-//
-//	invited ──Accept──► accepted ──Activate──► active ──► revoked | left | expired | ended
-//	   │                   │
-//	   ├─DeclineInvitation─► declined ◄─DeclineAcceptance, Leave─┤
-//	   ├─Cancel, Revoke────► cancelled ◄─Cancel, Revoke──────────┘
-//	   ├─Sweep (7 days)────► invite_expired ◄─Sweep──────────────┘
-//	   └─End───────────────► ended ◄─End─────────────────────────┘
-//
-// Every transition is a compare-and-set on the state it starts from, and
-// writes its audit event in the same transaction. Two
-// errors tell its refusals apart for the caller:
-//
-//   - ErrNotFound: no such share, or one the actor is not a party to
-//     (another owner's, another grantee's, an invitation the actor holds
-//     no proof for). The caller answers it as the uniform not_found.
-//   - ErrConflict: the share exists and the actor may act on it, but it is
-//     not in a state the transition starts from (already accepted,
-//     cancelled, an invitation past its expiry that Sweep has not reached
-//     yet, ...).
-//
-// The engine's own grant list is the authority. The CP
-// never grants from this table alone: Activate records what the engine
-// acknowledged, and when an active share ends here its grant is marked
-// revoke_pending until the engine's inventory no longer lists it, so that
-// the hub sends policy.revoke until it does (RevokePendingForMachine,
-// ClearRevokePending).
+// Every transition is a compare-and-set on its starting state and writes its audit event in the
+// same transaction. The engine's grant list is the authority: an active share ended here stays
+// revoke_pending until the engine's inventory no longer lists it.
 
-// ShareState is a share's place in its lifecycle.
 type ShareState string
 
-// The states. invited and accepted are pending; active is granted on the
-// machine; the rest are final.
 const (
 	ShareInvited       ShareState = "invited"
 	ShareAccepted      ShareState = "accepted"
@@ -84,20 +51,17 @@ const (
 	ShareEnded         ShareState = "ended"
 )
 
-// Pending reports invited or accepted: an invitation not yet access.
 func (s ShareState) Pending() bool { return s == ShareInvited || s == ShareAccepted }
 
-// Final reports a state no transition leaves.
 func (s ShareState) Final() bool { return !s.Pending() && s != ShareActive }
 
-// The reasons a share is ended (state ended), as its end_reason.
 const (
-	EndResourceGone    = "resource_gone"    // the terminal exited or was stopped, the app was deleted
-	EndMachineRemoved  = "machine_removed"  // the machine was removed for good
-	EndLostOnMachine   = "lost_on_machine"  // the engine does not hold a grant the CP holds active (reconciliation)
-	EndOwnerDisabled   = "owner_disabled"   // the owner's account was disabled
-	EndGranteeDisabled = "grantee_disabled" // the grantee's account was disabled
-	EndSharingOff      = "sharing_off"      // the operator turned sharing off
+	EndResourceGone    = "resource_gone"
+	EndMachineRemoved  = "machine_removed"
+	EndLostOnMachine   = "lost_on_machine"
+	EndOwnerDisabled   = "owner_disabled"
+	EndGranteeDisabled = "grantee_disabled"
+	EndSharingOff      = "sharing_off"
 )
 
 var endReasons = map[string]bool{
@@ -105,58 +69,36 @@ var endReasons = map[string]bool{
 	EndOwnerDisabled: true, EndGranteeDisabled: true, EndSharingOff: true,
 }
 
-// Share limits and retention that are fixed rules, not plan limits.
 const (
-	// InvitationLifetime is how long an invitation lives, invited or
-	// accepted: the owner confirms within it or it expires.
-	InvitationLifetime = 7 * 24 * time.Hour
-	// InviteEmailRetention is how long after a share ended its invitation
-	// address is kept (ScrubInviteEmails).
-	InviteEmailRetention = 30 * 24 * time.Hour
-	// SharedEndedShown is how long a grantee's ended shares stay in
-	// ListGranteeShares.
-	SharedEndedShown = 14 * 24 * time.Hour
-	// MaxInvitationsShown is how many invitations addressed to a user's
-	// email ListGranteeShares returns: the newest; older ones are dropped.
-	MaxInvitationsShown = 20
-	// MaxInvitationsPerOwner is how many of those may come from one owner.
+	InvitationLifetime     = 7 * 24 * time.Hour
+	InviteEmailRetention   = 30 * 24 * time.Hour
+	SharedEndedShown       = 14 * 24 * time.Hour
+	MaxInvitationsShown    = 20
 	MaxInvitationsPerOwner = 3
-	// PersonShownAfterEnd is how long after a share ended its owner still
-	// sees who the grantee was (name, provider); after it, only the ID.
-	PersonShownAfterEnd = 30 * 24 * time.Hour
-	// MaxSharesListed bounds ListOwnerShares and a grantee's own shares in
-	// ListGranteeShares: the newest.
-	MaxSharesListed = 500
-	// Unlimited is the limit value that does not limit (as
-	// entitlements.Unlimited).
+	PersonShownAfterEnd    = 30 * 24 * time.Hour
+	MaxSharesListed        = 500
+	// Must equal entitlements.Unlimited.
 	Unlimited int64 = -1
 )
 
-// ShareMaxLifetime is each role's longest grant: Can type 30 days, Can
-// view and Can use 90. The engine enforces the
-// same maxima.
+// Must match the engine's maxima.
 var ShareMaxLifetime = map[protocol.Role]time.Duration{
 	protocol.RoleTerminalViewer: protocol.MaxShareLifetime,
 	protocol.RoleTerminalTypist: 30 * 24 * time.Hour,
 	protocol.RoleAppUser:        protocol.MaxShareLifetime,
 }
 
-// DefaultShareLifetime is each role's default grant: Can type 24 hours,
-// Can view and Can use 7 days.
 var DefaultShareLifetime = map[protocol.Role]time.Duration{
 	protocol.RoleTerminalViewer: 7 * 24 * time.Hour,
 	protocol.RoleTerminalTypist: 24 * time.Hour,
 	protocol.RoleAppUser:        7 * 24 * time.Hour,
 }
 
-// The resource kinds a share names.
 const (
 	KindTerminal = "terminal"
 	KindApp      = "app"
 )
 
-// shareKind is a kind's ID grammar and the roles it takes: the role goes
-// with the kind, as the table's CHECK pairs them.
 type shareKind struct {
 	id    *regexp.Regexp
 	roles map[protocol.Role]bool
@@ -167,104 +109,66 @@ var shareKinds = map[string]shareKind{
 	KindApp:      {appIDRE, map[protocol.Role]bool{protocol.RoleAppUser: true}},
 }
 
-// HeldListenerChanged is an active app share's Held while its engine
-// reports that another program serves the app's port (the wire's held).
 const HeldListenerChanged = "listener_changed"
 
-// Share refusals besides ErrNotFound and ErrConflict.
 var (
-	// ErrBadShare is a share or a transition's input outside the rules.
-	ErrBadShare = errors.New("store: not a valid share")
-	// ErrInvitationMismatch is an acceptance by someone the invitation is
-	// not for: bound to another address, or the user is its owner
-	// (invitation_mismatch, 403).
+	ErrBadShare           = errors.New("store: not a valid share")
 	ErrInvitationMismatch = errors.New("store: the invitation is for someone else")
-	// ErrLimitReached is an invitation past one of the owner's limits
-	// (limit_reached, 429).
-	ErrLimitReached = errors.New("store: limit reached")
+	ErrLimitReached       = errors.New("store: limit reached")
 )
 
-// The limits a LimitError names: the entitlements' keys
-// (internal/cp/entitlements.Keys), as limit_reached names them.
 const (
 	LimitInvitationsPerDay  = "invitations_per_day"
 	LimitInvitationsPending = "invitations_pending"
 	LimitPeoplePerResource  = "people_per_resource"
 )
 
-// LimitActiveShares is the owner's active shares, counted by Activate.
 const LimitActiveShares = "shares"
 
-// LimitError is ErrLimitReached naming the limit (errors.Is sees
-// ErrLimitReached through it).
 type LimitError struct{ Limit string }
 
 func (e *LimitError) Error() string        { return "store: limit reached: " + e.Limit }
 func (e *LimitError) Is(target error) bool { return target == ErrLimitReached }
 
-// Share is one share as the CP holds it.
 type Share struct {
-	ID           string // shr_ and a ULID
-	OwnerUserID  string
-	TenantID     string // the machine's tenant (the owner's personal one)
-	MachineID    string
-	ResourceID   string // trm_… or app_…
-	ResourceKind string // KindTerminal or KindApp
-	Role         protocol.Role
-	State        ShareState
-	// Lifetime is how long the grant lives once confirmed (whole seconds).
-	Lifetime time.Duration
-	// InviteEmail is the lower-cased address the invitation is bound to;
-	// "" for a link-only invitation, and once scrubbed (ScrubInviteEmails).
-	InviteEmail string
-	// InviteSID is, for an email-bound invitation, the owner's session it
-	// was made in (signed in again just before): its acceptance is given
-	// under that session while it is live. "" for a
-	// link-only invitation, once the share left accepted (it is read only
-	// right after the acceptance), and once scrubbed with the address.
-	InviteSID string
-	// OwnerNoticeAt is when the share was given on its acceptance, while
-	// the owner has not dismissed the notice of it; nil for
-	// a share the owner confirmed, and once dismissed.
-	OwnerNoticeAt *time.Time
-	// GranteeUserID is the user who accepted (or declined) it; "" before.
+	ID              string
+	OwnerUserID     string
+	TenantID        string
+	MachineID       string
+	ResourceID      string
+	ResourceKind    string
+	Role            protocol.Role
+	State           ShareState
+	Lifetime        time.Duration
+	InviteEmail     string
+	InviteSID       string
+	OwnerNoticeAt   *time.Time
 	GranteeUserID   string
 	CreatedAt       time.Time
 	InviteExpiresAt time.Time
 	AcceptedAt      *time.Time
 	GrantedAt       *time.Time
-	NotAfter        *time.Time // CP time; set once active
-	EndedAt         *time.Time // set in every final state
-	EndReason       string     // set in state ended only
-	// RevokePending: the share ended while the engine held its grant, and
-	// the engine has not yet reported it gone.
-	RevokePending bool
-	// Held is HeldListenerChanged while the share is an active app share
-	// whose engine reports its grant held; "" otherwise.
-	// Every change of state clears it.
-	Held string
+	NotAfter        *time.Time
+	EndedAt         *time.Time
+	EndReason       string
+	RevokePending   bool
+	Held            string
 }
 
-// From is where a request that changes a share came from, for its audit
-// event: the client's address and the session. Both are optional.
 type From struct {
 	ClientIP   string
 	SessionSID string
 }
 
-// InvitationLimits are the owner's limits CreateInvitation applies in its
-// own transaction, as entitlements.For reads them:
 // Unlimited (-1) does not limit, and 0 refuses every invitation.
 type InvitationLimits struct {
-	PerDay            int64 // invitations created in the last 24 hours
-	Pending           int64 // invited and accepted
-	PeoplePerResource int64 // people invited to or holding the resource
+	PerDay            int64
+	Pending           int64
+	PeoplePerResource int64
 }
 
-// NoInvitationLimits limits nothing (self-hosted, no plans block).
 var NoInvitationLimits = InvitationLimits{PerDay: Unlimited, Pending: Unlimited, PeoplePerResource: Unlimited}
 
-// reached reports whether n already uses up limit.
 func reached(limit, n int64) bool { return limit != Unlimited && n >= limit }
 
 var (
@@ -324,16 +228,12 @@ func shareByID(ctx context.Context, q queryer, id string) (Share, error) {
 	return scanShare(q.QueryRowContext(ctx, `SELECT `+shareCols+` FROM shares WHERE id = ?`, id))
 }
 
-// ShareByID returns the share with this ID, in any state. It checks no
-// party: the caller decides who may see it.
+// It checks no party: the caller decides who may see it.
 func (d *DB) ShareByID(ctx context.Context, id string) (Share, error) {
 	return shareByID(ctx, d.db, id)
 }
 
-// ShareByTokenHash returns the invitation whose link token hashes to
-// tokenHash, only while it is invited and unexpired at now: a spent link
-// (accepted, declined, cancelled, expired, ended) resolves nothing,
-// ErrNotFound as for a token that never existed.
+// A spent link resolves nothing: ErrNotFound, as for a token that never existed.
 func (d *DB) ShareByTokenHash(ctx context.Context, tokenHash []byte, now time.Time) (Share, error) {
 	if len(tokenHash) != 32 {
 		return Share{}, ErrNotFound
@@ -342,10 +242,7 @@ func (d *DB) ShareByTokenHash(ctx context.Context, tokenHash []byte, now time.Ti
 		WHERE token_hash = ? AND state = 'invited' AND invite_expires_at > ?`, tokenHash, unix(now)))
 }
 
-// NormalizeEmail is how an invitation address is stored and compared:
-// lower-cased (Unicode simple lower case, no provider-specific folding).
-// It returns "" for anything that is not 3 to 254 bytes of
-// UTF-8 with one or more @ and no space or control character.
+// Unicode simple lower case, no provider-specific folding.
 func NormalizeEmail(email string) string {
 	e := strings.ToLower(email)
 	if len(e) < 3 || len(e) > 254 || !utf8.ValidString(e) || !strings.Contains(e, "@") {
@@ -359,7 +256,6 @@ func NormalizeEmail(email string) string {
 	return e
 }
 
-// validInvitation checks s as CreateInvitation takes it.
 func validInvitation(s Share, tokenHash []byte) error {
 	max, ok := ShareMaxLifetime[s.Role]
 	kind, known := shareKinds[s.ResourceKind]
@@ -388,21 +284,8 @@ func validInvitation(s Share, tokenHash []byte) error {
 	return nil
 }
 
-// CreateInvitation stores a new invitation and records share.invited (the
-// owner as actor, the role as reason), in one transaction. s carries the
-// ID, owner, tenant, machine, resource (KindTerminal with a terminal role,
-// or KindApp with app.user), role, lifetime, creation time and, for an
-// email-bound invitation, the address
-// (stored lower-cased) and the owner's session it is made in (InviteSID;
-// optional); every other field is set here: state invited,
-// InviteExpiresAt CreatedAt + InvitationLifetime. tokenHash is the SHA-256
-// of the link token (32 random bytes): the token itself is never stored.
-//
-// Refusals: ErrBadShare (s outside the rules), ErrNotFound (the machine
-// is not the owner's active machine in that tenant), ErrLimitReached (one
-// of lim, counted in this transaction so two invitations at once cannot
-// both pass a limit only one fits), ErrConflict (the ID or the token hash
-// is taken).
+// The link token itself is never stored. Limits are counted in this transaction, so two
+// invitations at once cannot both pass a limit only one fits.
 func (d *DB) CreateInvitation(ctx context.Context, s Share, tokenHash []byte, lim InvitationLimits, from From) (Share, error) {
 	if err := validInvitation(s, tokenHash); err != nil {
 		return Share{}, err
@@ -433,8 +316,7 @@ func (d *DB) CreateInvitation(ctx context.Context, s Share, tokenHash []byte, li
 		if err != nil {
 			return err
 		}
-		// When several are reached, the one the owner can act on first:
-		// a pending invitation cancelled frees a place at once.
+		// When several are reached, the one the owner can act on first.
 		switch {
 		case reached(lim.Pending, pending):
 			return &LimitError{Limit: LimitInvitationsPending}
@@ -461,39 +343,31 @@ func (d *DB) CreateInvitation(ctx context.Context, s Share, tokenHash []byte, li
 	return s, nil
 }
 
-// shareEvent is the audit event of a share's transition.
 func shareEvent(s Share, t audit.Type, actor, reason string, from From) audit.Event {
 	return audit.Event{Type: t, ActorID: actor, TenantID: s.TenantID, MachineID: s.MachineID, GrantID: s.ID,
 		GranteeID: s.GranteeUserID, ResourceID: s.ResourceID, Reason: reason, ClientIP: from.ClientIP,
 		SessionSID: from.SessionSID}
 }
 
-// change is one transition of one share.
 type change struct {
 	to            ShareState
 	event         audit.Type
 	actor, reason string
-	grantee       string    // binds the grantee when set
-	acceptedAt    time.Time // set when not zero
-	grantedAt     time.Time // set when not zero
-	notAfter      time.Time // set when not zero
+	grantee       string
+	acceptedAt    time.Time
+	grantedAt     time.Time
+	notAfter      time.Time
 	endReason     string
 	revokePending bool
-	noticeAt      time.Time // owner_notice_at, set when not zero
+	noticeAt      time.Time
 }
 
 func nullTime(t time.Time) sql.NullInt64 {
 	return sql.NullInt64{Int64: unix(t), Valid: !t.IsZero()}
 }
 
-// apply moves s, as read in tx, to c.to: a compare-and-set on s's state,
-// then the audit event. The link token goes with every transition (no
-// transition leads to invited), and ended_at is set exactly in a final
-// state. The inviting session (invite_sid) is kept only into accepted,
-// where giveOnAccept reads it once; any other state clears it. Held goes
-// with every transition: only an active share is ever held, and none
-// enters active held.
-// ErrConflict if the state moved since s was read.
+// No transition leads to invited, so the link token always goes. The inviting session is kept
+// only into accepted, where giveOnAccept reads it once.
 func apply(ctx context.Context, tx *sql.Tx, s Share, c change, now time.Time, from From) (Share, error) {
 	var ended sql.NullInt64
 	if c.to.Final() {
@@ -520,8 +394,7 @@ func apply(ctx context.Context, tx *sql.Tx, s Share, c change, now time.Time, fr
 	return out, nil
 }
 
-// shareRace, set by tests only, runs between a transition's read of the
-// share and its write, as another writer's change would land there.
+// Set by tests only: runs between a transition's read and its write.
 var shareRace func(ctx context.Context, tx *sql.Tx, id string) error
 
 func raced(ctx context.Context, tx *sql.Tx, id string) error {
@@ -531,14 +404,10 @@ func raced(ctx context.Context, tx *sql.Tx, id string) error {
 	return shareRace(ctx, tx, id)
 }
 
-// transition reads the share in a transaction, lets decide choose the
-// change (or refuse), and applies it.
 func (d *DB) transition(ctx context.Context, id string, now time.Time, from From, decide func(s Share) (change, error)) (Share, error) {
 	return d.transitionTx(ctx, id, now, from, func(_ *sql.Tx, s Share) (change, error) { return decide(s) })
 }
 
-// transitionTx is transition with decide given the transaction, to count
-// what it decides by in it.
 func (d *DB) transitionTx(ctx context.Context, id string, now time.Time, from From,
 	decide func(tx *sql.Tx, s Share) (change, error)) (Share, error) {
 	var out Share
@@ -563,14 +432,8 @@ func (d *DB) transitionTx(ctx context.Context, id string, now time.Time, from Fr
 	return out, nil
 }
 
-// invitationProof checks that user may act on the invitation s as its
-// invitee: with its link (tokenHash, the link token's hash), or, for an
-// invitation bound to an address, without it. Either way, an invitation
-// bound to an address is only for a user whose verified email at an
-// email-trusted provider (verifiedEmail; "" if none) is that address, and
-// never for its owner. Without the link, an invitation the user is not
-// shown (link-only, or another address) is ErrNotFound; with it, one for
-// someone else is ErrInvitationMismatch.
+// An address-bound invitation is only for a user whose email a trusted provider verified as
+// that address, and never for its owner.
 func invitationProof(s Share, withLink bool, user, verifiedEmail string) error {
 	if s.OwnerUserID == user {
 		return ErrInvitationMismatch
@@ -586,8 +449,6 @@ func invitationProof(s Share, withLink bool, user, verifiedEmail string) error {
 	return nil
 }
 
-// tokenMatches reports whether the invitation row id holds tokenHash
-// (compared in constant time; a spent link holds none).
 func tokenMatches(ctx context.Context, q queryer, id string, tokenHash []byte) (bool, error) {
 	var stored []byte
 	err := q.QueryRowContext(ctx, `SELECT token_hash FROM shares WHERE id = ?`, id).Scan(&stored)
@@ -600,9 +461,6 @@ func tokenMatches(ctx context.Context, q queryer, id string, tokenHash []byte) (
 	return len(stored) == 32 && subtle.ConstantTimeCompare(stored, tokenHash) == 1, nil
 }
 
-// inviteeTransition is Accept's and DeclineInvitation's common part: the
-// invitation must be invited and unexpired at now, and the user must hold
-// the proof invitationProof asks for.
 func (d *DB) inviteeTransition(ctx context.Context, id string, tokenHash []byte, user, verifiedEmail string,
 	now time.Time, from From, c change) (Share, error) {
 	if user == "" {
@@ -643,33 +501,18 @@ func (d *DB) inviteeTransition(ctx context.Context, id string, tokenHash []byte,
 	return out, nil
 }
 
-// Accept binds the invitation to user: accepted, the
-// grantee set, the link spent, accepted_at now, share.accepted recorded.
-// Nothing is granted: the owner confirms (Activate). tokenHash is the
-// link token's hash when the user came with the link, nil when they
-// accept an invitation addressed to them (ListGranteeShares); see
-// invitationProof for who may. verifiedEmail is the user's email only if
-// an email-trusted provider verified it, else "".
-//
-// Refusals: ErrNotFound (no such invitation, a wrong or spent link, or
-// one the user is not shown), ErrInvitationMismatch (for another address,
-// or the user's own), ErrConflict (not invited any more, or past its
-// expiry).
+// Nothing is granted: the owner confirms (Activate).
 func (d *DB) Accept(ctx context.Context, id string, tokenHash []byte, user, verifiedEmail string, now time.Time, from From) (Share, error) {
 	return d.inviteeTransition(ctx, id, tokenHash, user, verifiedEmail, now, from,
 		change{to: ShareAccepted, event: audit.ShareAccepted, acceptedAt: now})
 }
 
-// DeclineInvitation is the invitee's Decline: declined,
-// the link spent, the decliner recorded as the grantee (so that the
-// share is theirs to report and shows in their history). The same proof
-// and refusals as Accept.
+// The decliner is recorded as the grantee, so the share is theirs to report.
 func (d *DB) DeclineInvitation(ctx context.Context, id string, tokenHash []byte, user, verifiedEmail string, now time.Time, from From) (Share, error) {
 	return d.inviteeTransition(ctx, id, tokenHash, user, verifiedEmail, now, from,
 		change{to: ShareDeclined, event: audit.ShareDeclined})
 }
 
-// ownerOnly refuses anyone but s's owner as ErrNotFound.
 func ownerOnly(s Share, owner string) error {
 	if owner == "" || s.OwnerUserID != owner {
 		return ErrNotFound
@@ -677,9 +520,6 @@ func ownerOnly(s Share, owner string) error {
 	return nil
 }
 
-// DeclineAcceptance is the owner's Decline on the confirm screen: an
-// accepted share becomes declined (share.declined, the owner as actor).
-// ErrNotFound for anyone but the owner; ErrConflict unless accepted.
 func (d *DB) DeclineAcceptance(ctx context.Context, id, owner string, now time.Time, from From) (Share, error) {
 	return d.transition(ctx, id, now, from, func(s Share) (change, error) {
 		if err := ownerOnly(s, owner); err != nil {
@@ -692,14 +532,8 @@ func (d *DB) DeclineAcceptance(ctx context.Context, id, owner string, now time.T
 	})
 }
 
-// StopSharing is the owner's end of a share from her list, decided in one
-// transaction by the state it is in then: an accepted share is declined
-// (share.declined), an active one revoked with its grant pending
-// revocation (share.revoked), an invited one cancelled (share.cancelled).
-// Deciding on a state read before (accepted, say) would let a confirm
-// that activates the share in between turn the decline into a conflict,
-// answered as done while the share stays active. ErrNotFound for anyone
-// but the owner; ErrConflict once final.
+// Decided by the state in this transaction: deciding on an earlier read would let a confirm in
+// between turn the decline into a conflict, answered as done while the share stays active.
 func (d *DB) StopSharing(ctx context.Context, id, owner string, now time.Time, from From) (Share, error) {
 	return d.transition(ctx, id, now, from, func(s Share) (change, error) {
 		if err := ownerOnly(s, owner); err != nil {
@@ -712,9 +546,6 @@ func (d *DB) StopSharing(ctx context.Context, id, owner string, now time.Time, f
 	})
 }
 
-// Cancel is the owner withdrawing an invitation, invited or accepted:
-// cancelled (share.cancelled). ErrNotFound for anyone but the owner;
-// ErrConflict from any other state.
 func (d *DB) Cancel(ctx context.Context, id, owner string, now time.Time, from From) (Share, error) {
 	return d.transition(ctx, id, now, from, func(s Share) (change, error) {
 		if err := ownerOnly(s, owner); err != nil {
@@ -727,56 +558,28 @@ func (d *DB) Cancel(ctx context.Context, id, owner string, now time.Time, from F
 	})
 }
 
-// ShareTerms is what the owner confirms: the account that
-// accepted, the role and the grant's lifetime, as the confirm screen
-// showed them.
 type ShareTerms struct {
 	GranteeUserID string
 	Role          protocol.Role
 	Lifetime      time.Duration
 }
 
-// Terms is s's terms as they stand.
 func (s Share) Terms() ShareTerms {
 	return ShareTerms{GranteeUserID: s.GranteeUserID, Role: s.Role, Lifetime: s.Lifetime}
 }
 
-// Activate records the owner's confirmation once the engine acknowledged
-// share.grant: an accepted share becomes active, granted
-// at grantedAt until notAfter (CP time), share.granted recorded with the
-// role. The share must still have the terms the engine was sent (terms:
-// grantee, role, lifetime), read in this transaction (ErrConflict
-// otherwise). notAfter must be after grantedAt and at most the share's
-// lifetime after it (ErrBadShare); the invitation must not have expired at
-// grantedAt (ErrConflict, as for any state but accepted). ErrNotFound for
-// anyone but the owner. ErrLimitReached (LimitActiveShares) when the
-// owner holds activeLimit active shares already, counted in this
-// transaction, so that confirms of two shares at once cannot both pass a
-// limit only one fits (Unlimited: none).
-//
-// A refusal after the engine acknowledged the grant leaves the engine
-// holding a grant the CP does not: the caller sends policy.revoke for it.
+// The limit is counted in this transaction, so two confirms at once cannot both pass it. A refusal
+// after the engine acknowledged leaves it holding a grant: the caller sends policy.revoke.
 func (d *DB) Activate(ctx context.Context, id, owner string, terms ShareTerms, grantedAt, notAfter time.Time,
 	activeLimit int64, from From) (Share, error) {
 	return d.ActivateOnAccept(ctx, id, owner, terms, grantedAt, notAfter, activeLimit, from, OnAccept{})
 }
 
-// OnAccept is what an activation given on an email invitation's
-// acceptance checks besides Activate's rules, in the same
-// transaction: Holds reports whether a user holds the invitation's address
-// as the binding compares it (a verified email at a provider trusted for
-// email); the activation is refused (ErrConflict) unless the grantee is
-// the one active user that does. Two accounts with the address (two
-// providers, or a former holder) make "that address's account" ambiguous,
-// and the owner's confirm, which shows which account it is, decides. The
-// zero value is the owner's confirm: no such check, and no notice.
+// Two accounts holding the address make it ambiguous, so the owner's confirm decides.
 type OnAccept struct {
 	Holds func(User) bool
 }
 
-// ActivateOnAccept is Activate for a share given on its acceptance (on's
-// Holds set): the sole-holder check above, the audit reason
-// "<role>.on_accept", and the owner's notice raised (owner_notice_at).
 func (d *DB) ActivateOnAccept(ctx context.Context, id, owner string, terms ShareTerms, grantedAt, notAfter time.Time,
 	activeLimit int64, from From, on OnAccept) (Share, error) {
 	return d.transitionTx(ctx, id, grantedAt, from, func(tx *sql.Tx, s Share) (change, error) {
@@ -814,15 +617,11 @@ func (d *DB) ActivateOnAccept(ctx context.Context, id, owner string, terms Share
 	})
 }
 
-// EmailHolders is the active users that hold email as holds compares it,
-// by ID.
 func (d *DB) EmailHolders(ctx context.Context, email string, holds func(User) bool) ([]string, error) {
 	return emailHolders(ctx, d.db, email, holds)
 }
 
-// emailHolders reads the candidates in SQL (the address in ASCII case, and
-// every stored address with a character outside printable ASCII, which
-// SQLite's lower() does not fold as Go's does) and lets holds decide each.
+// SQLite's lower() folds ASCII only, so every non-ASCII address is a candidate and holds decides.
 func emailHolders(ctx context.Context, q rowsQueryer, email string, holds func(User) bool) ([]string, error) {
 	if email == "" {
 		return nil, nil
@@ -848,9 +647,6 @@ func emailHolders(ctx context.Context, q rowsQueryer, email string, holds func(U
 	return out, rows.Err()
 }
 
-// DismissShareNotice clears the owner's notice that share id was given on
-// its acceptance. ErrNotFound for anyone but its owner,
-// and for a share that has none.
 func (d *DB) DismissShareNotice(ctx context.Context, id, owner string) error {
 	res, err := d.db.ExecContext(ctx, `UPDATE shares SET owner_notice_at = NULL
 		WHERE id = ? AND owner_user_id = ? AND owner_notice_at IS NOT NULL`, id, owner)
@@ -866,9 +662,6 @@ func (d *DB) DismissShareNotice(ctx context.Context, id, owner string) error {
 	return nil
 }
 
-// revokeChange is the owner's (or the CP's) end of s: an active share is
-// revoked with its grant pending revocation on the engine, a pending one
-// cancelled.
 func revokeChange(s Share, actor, reason string) (change, error) {
 	switch {
 	case s.State == ShareActive:
@@ -879,12 +672,6 @@ func revokeChange(s Share, actor, reason string) (change, error) {
 	return change{}, ErrConflict
 }
 
-// Revoke is the owner's Stop sharing: an active share is
-// revoked (share.revoked) and its grant marked revoke_pending, so that the
-// hub sends policy.revoke now or when the machine reconnects; an invited
-// or accepted one is cancelled (share.cancelled). ErrNotFound for anyone
-// but the owner; ErrConflict once final (the caller treats a repeat as
-// done).
 func (d *DB) Revoke(ctx context.Context, id, owner string, now time.Time, from From) (Share, error) {
 	return d.transition(ctx, id, now, from, func(s Share) (change, error) {
 		if err := ownerOnly(s, owner); err != nil {
@@ -894,10 +681,6 @@ func (d *DB) Revoke(ctx context.Context, id, owner string, now time.Time, from F
 	})
 }
 
-// Leave is the grantee's Leave: an active share becomes
-// left (share.left) with its grant pending revocation; an accepted one
-// declined (share.declined). ErrNotFound for anyone but the grantee;
-// ErrConflict from any other state.
 func (d *DB) Leave(ctx context.Context, id, grantee string, now time.Time, from From) (Share, error) {
 	return d.transition(ctx, id, now, from, func(s Share) (change, error) {
 		if grantee == "" || s.GranteeUserID != grantee {
@@ -913,10 +696,7 @@ func (d *DB) Leave(ctx context.Context, id, grantee string, now time.Time, from 
 	})
 }
 
-// endChange ends s for reason: ended, share.ended with the reason, no
-// actor (the CP's own doing). An active share's grant is marked
-// revoke_pending, except when the engine cannot hold it any more: the
-// machine is removed (it never reconnects) or the engine lost it.
+// Not revoke_pending when the engine can no longer hold the grant: machine removed or grant lost.
 func endChange(s Share, reason string) (change, error) {
 	if !s.State.Pending() && s.State != ShareActive {
 		return change{}, ErrConflict
@@ -925,9 +705,6 @@ func endChange(s Share, reason string) (change, error) {
 	return change{to: ShareEnded, event: audit.ShareEnded, reason: reason, endReason: reason, revokePending: pending}, nil
 }
 
-// End ends one share, pending or active, for reason (one of the End…
-// reasons): its resource is gone, sharing was turned off, ... ErrBadShare
-// for an unknown reason; ErrConflict once final.
 func (d *DB) End(ctx context.Context, id, reason string, now time.Time, from From) (Share, error) {
 	if !endReasons[reason] {
 		return Share{}, fmt.Errorf("%w: end reason %q", ErrBadShare, reason)
@@ -935,8 +712,6 @@ func (d *DB) End(ctx context.Context, id, reason string, now time.Time, from Fro
 	return d.transition(ctx, id, now, from, func(s Share) (change, error) { return endChange(s, reason) })
 }
 
-// applyAll applies decide to each share query selects, in one
-// transaction, and returns those that changed.
 func (d *DB) applyAll(ctx context.Context, now time.Time, from From, decide func(s Share) (change, bool),
 	query string, args ...any) ([]Share, error) {
 	var out []Share
@@ -965,12 +740,6 @@ func (d *DB) applyAll(ctx context.Context, now time.Time, from From, decide func
 	return out, nil
 }
 
-// Sweep expires what is due at now, and returns the shares it changed so
-// that the hub can act on them: an invitation (invited, or accepted and
-// not confirmed) at its InviteExpiresAt becomes invite_expired; an active
-// share at its NotAfter becomes expired, its grant pending revocation
-// (the engine also ends it on its own at not_after). Each records
-// share.expired with the state reached as reason.
 func (d *DB) Sweep(ctx context.Context, now time.Time) ([]Share, error) {
 	return d.applyAll(ctx, now, From{}, func(s Share) (change, bool) {
 		if s.State == ShareActive {
@@ -982,10 +751,6 @@ func (d *DB) Sweep(ctx context.Context, now time.Time) ([]Share, error) {
 		ORDER BY 1`, unix(now), unix(now))
 }
 
-// ScrubInviteEmails forgets the address of every invitation that ended
-// InviteEmailRetention or longer before now (30 days after the
-// invitation ended), and the session it was made
-// in with it, and returns how many. A pending or active share keeps both.
 func (d *DB) ScrubInviteEmails(ctx context.Context, now time.Time) (int64, error) {
 	res, err := d.db.ExecContext(ctx, `UPDATE shares SET invite_email = NULL, invite_sid = NULL
 		WHERE invite_email IS NOT NULL AND ended_at IS NOT NULL AND ended_at <= ?`, unix(now.Add(-InviteEmailRetention)))
@@ -995,10 +760,6 @@ func (d *DB) ScrubInviteEmails(ctx context.Context, now time.Time) (int64, error
 	return res.RowsAffected()
 }
 
-// EndSharesForMachine ends every pending and active share on the machine
-// for reason (EndMachineRemoved when it is removed for good: its grants
-// are then not marked revoke_pending, as it never reconnects), and
-// returns them.
 func (d *DB) EndSharesForMachine(ctx context.Context, machineID, reason string, now time.Time, from From) ([]Share, error) {
 	if !endReasons[reason] {
 		return nil, fmt.Errorf("%w: end reason %q", ErrBadShare, reason)
@@ -1010,11 +771,7 @@ func (d *DB) EndSharesForMachine(ctx context.Context, machineID, reason string, 
 		machineID)
 }
 
-// RevokeSharesOfGrantee ends the shares a disabled user holds or accepted:
-// active ones are revoked with their grants pending revocation, accepted ones cancelled, each with the
-// reason grantee_disabled and no actor. Invitations addressed to the
-// user's email are not theirs until accepted, and stay. It returns the
-// shares it changed.
+// Invitations addressed to the user's email are not theirs until accepted, and stay.
 func (d *DB) RevokeSharesOfGrantee(ctx context.Context, userID string, now time.Time, from From) ([]Share, error) {
 	return d.applyAll(ctx, now, from, func(s Share) (change, bool) {
 		c, err := revokeChange(s, "", EndGranteeDisabled)
@@ -1022,30 +779,22 @@ func (d *DB) RevokeSharesOfGrantee(ctx context.Context, userID string, now time.
 	}, `SELECT `+shareCols+` FROM shares WHERE grantee_user_id = ? AND state IN ('accepted', 'active') ORDER BY id`, userID)
 }
 
-// ActiveSharesOfOwner returns the owner's active shares: what the hub
-// suspends while the owner is disabled (no state change:
-// it refuses their permits and revokes their grants on the engines).
 func (d *DB) ActiveSharesOfOwner(ctx context.Context, owner string) ([]Share, error) {
 	return queryShares(ctx, d.db, `SELECT `+shareCols+` FROM shares WHERE owner_user_id = ? AND state = 'active'
 		ORDER BY id`, owner)
 }
 
-// ActiveSharesForMachine returns the machine's active shares: what
-// reconciliation on hello compares with the engine's grants.
 func (d *DB) ActiveSharesForMachine(ctx context.Context, machineID string) ([]Share, error) {
 	return queryShares(ctx, d.db, `SELECT `+shareCols+` FROM shares WHERE machine_id = ? AND state = 'active'
 		ORDER BY id`, machineID)
 }
 
-// RevokePendingForMachine returns the machine's shares whose grants the
-// engine has not yet reported gone: their IDs go in policy.revoke grants.
 func (d *DB) RevokePendingForMachine(ctx context.Context, machineID string) ([]Share, error) {
 	return queryShares(ctx, d.db, `SELECT `+shareCols+` FROM shares WHERE machine_id = ? AND revoke_pending = 1
 		ORDER BY id`, machineID)
 }
 
-// MaxIDsPerCall bounds the IDs ClearRevokePending and MarkLostOnMachine
-// take at once (policy.revoke carries at most 1000).
+// policy.revoke carries at most 1000.
 const MaxIDsPerCall = 1000
 
 func idList(ids []string) (string, []any, error) {
@@ -1059,9 +808,6 @@ func idList(ids []string) (string, []any, error) {
 	return strings.TrimSuffix(strings.Repeat("?,", len(ids)), ","), args, nil
 }
 
-// ClearRevokePending clears revoke_pending on the named shares of the
-// machine, once its engine's inventory no longer lists them, and returns
-// how many it cleared. A share of another machine is never touched.
 func (d *DB) ClearRevokePending(ctx context.Context, machineID string, ids []string) (int64, error) {
 	if len(ids) == 0 {
 		return 0, nil
@@ -1078,21 +824,13 @@ func (d *DB) ClearRevokePending(ctx context.Context, machineID string, ids []str
 	return res.RowsAffected()
 }
 
-// MarkLostOnMachine ends the named active shares of the machine as
-// lost_on_machine: the CP holds them active, its engine does not (a
-// replaced machine, lost state, a restored database).
-// Nothing is pending revocation: the engine has no such grant. Shares of
-// another machine, or not active, are left alone. It returns those it
-// ended.
+// Nothing is pending revocation: the engine has no such grant.
 func (d *DB) MarkLostOnMachine(ctx context.Context, machineID string, ids []string, now time.Time) ([]Share, error) {
 	return d.EndActiveOnMachine(ctx, machineID, ids, EndLostOnMachine, now)
 }
 
-// EndActiveOnMachine is MarkLostOnMachine for reason: lost_on_machine, or
-// resource_gone when the engine's inventory no longer lists the share's
-// resource (an app deleted). The engine holds no such grant
-// either way; for resource_gone the grant is still marked revoke_pending,
-// so that its ID is sent once more and tombstoned on the engine.
+// For resource_gone the grant is still marked revoke_pending, so its ID is sent once more and
+// tombstoned on the engine.
 func (d *DB) EndActiveOnMachine(ctx context.Context, machineID string, ids []string, reason string, now time.Time) ([]Share, error) {
 	if len(ids) == 0 {
 		return nil, nil
@@ -1111,10 +849,6 @@ func (d *DB) EndActiveOnMachine(ctx context.Context, machineID string, ids []str
 		append([]any{machineID}, args...)...)
 }
 
-// SetShareHeld records what the machine's engine reports of an active app
-// share's grant: held is HeldListenerChanged, or "" when
-// the grant is not held. Only an active app share of that machine is
-// changed, and only when the value differs; it reports whether it was.
 // No audit event: held is the engine's report, not anyone's act.
 func (d *DB) SetShareHeld(ctx context.Context, machineID, id, held string) (bool, error) {
 	if held != "" && held != HeldListenerChanged {
@@ -1129,14 +863,8 @@ func (d *DB) SetShareHeld(ctx context.Context, machineID, id, held string) (bool
 	return n > 0, err
 }
 
-// Repinned records the owner's Continue sharing of an active app share
-// once its engine pinned the program that serves the port now
-// (share.grant with repin): with clearHeld, held is cleared at once,
-// without waiting for the engine's next snapshot (the caller passes false
-// when a snapshot reported it held since the repin was sent, and the
-// engine's word stands); share.updated is recorded with the reason
-// "repin" and the owner as actor either way. ErrNotFound for anyone but
-// the owner; ErrConflict unless the share is an active app share.
+// The caller passes clearHeld false when a snapshot reported it held since the repin was sent:
+// the engine's word stands.
 func (d *DB) Repinned(ctx context.Context, id, owner string, now time.Time, from From, clearHeld bool) (Share, error) {
 	var out Share
 	err := d.tx(ctx, func(tx *sql.Tx) error {
@@ -1166,23 +894,12 @@ func (d *DB) Repinned(ctx context.Context, id, owner string, now time.Time, from
 	return out, nil
 }
 
-// ListOwnerShares returns the shares owner made, in every state (history
-// included), newest first, at most MaxSharesListed.
 func (d *DB) ListOwnerShares(ctx context.Context, owner string) ([]Share, error) {
 	return queryShares(ctx, d.db, `SELECT `+shareCols+` FROM shares WHERE owner_user_id = ?
 		ORDER BY created_at DESC, id DESC LIMIT ?`, owner, MaxSharesListed)
 }
 
-// ListGranteeShares is Shared with me, newest
-// first: the shares user accepted or holds, those of theirs that ended
-// in the last SharedEndedShown (at most MaxSharesListed in all), and the
-// newest MaxInvitationsShown invitations addressed to verifiedEmail,
-// still invited and unexpired at now and not the user's own, at most
-// MaxInvitationsPerOwner of them from any one owner, so that one owner
-// cannot crowd out the others. invitations is how many such
-// invitations there are in all, shown or not. verifiedEmail is the user's
-// email only if an email-trusted provider verified it; "" lists no
-// invitations.
+// At most MaxInvitationsPerOwner from any one owner, so one owner cannot crowd out the others.
 func (d *DB) ListGranteeShares(ctx context.Context, user, verifiedEmail string, now time.Time) (shares []Share, invitations int64, err error) {
 	own, err := queryShares(ctx, d.db, `SELECT `+shareCols+` FROM shares WHERE grantee_user_id = ?
 		AND (state IN ('accepted', 'active') OR ended_at >= ?) ORDER BY created_at DESC, id DESC LIMIT ?`,
@@ -1230,27 +947,20 @@ func countPending(ctx context.Context, q queryer, owner string) (int64, error) {
 
 func countPeople(ctx context.Context, q queryer, machineID, resourceID string) (int64, error) {
 	var n int64
-	// A person is a grantee, else the address an invitation is bound to,
-	// else the invitation itself (a link-only one, whoever takes it).
 	err := q.QueryRowContext(ctx, `SELECT count(DISTINCT coalesce('u:' || grantee_user_id, 'e:' || invite_email,
 		'i:' || id)) FROM shares WHERE machine_id = ? AND resource_id = ? AND state IN ('invited', 'accepted', 'active')`,
 		machineID, resourceID).Scan(&n)
 	return n, err
 }
 
-// CountInvitationsSince is how many invitations owner created at or
-// after since (the plans' invitations-a-day limit).
 func (d *DB) CountInvitationsSince(ctx context.Context, owner string, since time.Time) (int64, error) {
 	return countInvitationsSince(ctx, d.db, owner, since)
 }
 
-// CountPendingInvitations is how many of owner's invitations are pending
-// (invited or accepted).
 func (d *DB) CountPendingInvitations(ctx context.Context, owner string) (int64, error) {
 	return countPending(ctx, d.db, owner)
 }
 
-// CountActiveShares is how many of owner's shares are active.
 func (d *DB) CountActiveShares(ctx context.Context, owner string) (int64, error) {
 	return countActive(ctx, d.db, owner)
 }
@@ -1262,22 +972,15 @@ func countActive(ctx context.Context, q queryer, owner string) (int64, error) {
 	return n, err
 }
 
-// CountPeopleOnResource is how many people are invited to or hold the
-// resource on the machine (invited, accepted or active), each counted
-// once: a grantee by user, an email-bound invitation by its address, a
-// link-only invitation as one.
 func (d *DB) CountPeopleOnResource(ctx context.Context, machineID, resourceID string) (int64, error) {
 	return countPeople(ctx, d.db, machineID, resourceID)
 }
 
-// ShareCounts is a user's active shares, both ways.
 type ShareCounts struct {
-	OwnedActive    int64 // shares the user made, active
-	ReceivedActive int64 // shares the user holds, active
+	OwnedActive    int64
+	ReceivedActive int64
 }
 
-// ShareCountsForUser is the user's active shares made and held (the admin
-// pages).
 func (d *DB) ShareCountsForUser(ctx context.Context, user string) (ShareCounts, error) {
 	var c ShareCounts
 	err := d.db.QueryRowContext(ctx, `SELECT
@@ -1287,17 +990,8 @@ func (d *DB) ShareCountsForUser(ctx context.Context, user string) (ShareCounts, 
 	return c, err
 }
 
-// ShareReportable reports whether user may report the share grantID: it
-// exists and the
-// user is its owner, its grantee (who accepted or declined it), or, while
-// it is invited, its invitee: the one it is addressed to (verifiedEmail,
-// as for Accept; "" for none), or, while it is also unexpired at now, one
-// holding its link (tokenHash, the link token's hash; nil for none) who
-// could accept it with that link (invitationProof: never its owner, and
-// for an invitation bound to an address only that address). Anyone else,
-// and a link that is wrong, spent, expired or another invitation's, gets
-// false, exactly as for a share that does not exist. The link is compared
-// with the stored hash in constant time, and nothing is spent.
+// Anyone else, and a wrong or spent link, gets false exactly as for a share that does not
+// exist. Nothing is spent.
 func (d *DB) ShareReportable(ctx context.Context, grantID, user, verifiedEmail string, tokenHash []byte, now time.Time) (bool, error) {
 	if user == "" || !protocol.ValidShareID(grantID) {
 		return false, nil

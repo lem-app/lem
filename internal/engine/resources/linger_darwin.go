@@ -17,7 +17,5 @@
 
 package resources
 
-// lingerEnabled is always false on darwin: a LaunchAgent runs only while
-// its user is logged in to the GUI, and nothing per user outlives a logout.
-// The dashboard's "stops at logout" notice then shows.
+// A LaunchAgent runs only while its user is logged in to the GUI.
 func lingerEnabled() bool { return false }

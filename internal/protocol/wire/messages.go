@@ -22,64 +22,44 @@ import (
 	"strconv"
 )
 
-// The Go side of schema.json. Every type here is registered for its
-// channel and message name in codec.go, and TestTypesMatchSchema checks
-// member names, optionality and nesting against the schema.
-//
-// Message types cannot be filled by plain encoding/json: UnmarshalJSON
-// returns ErrUseDecode (directly, or promoted from the envelope), because
-// encoding/json matches members case-insensitively and accepts unknown
-// ones and any version. Use Decode. Binary values
-// are base64url strings, IDs are strings in the ratified formats, and
-// times are Unix milliseconds.
-//
-// Optional members are pointers, or strings with omitempty whose schema
-// minimum length is at least 1, so "absent" and "present" never blur.
+// UnmarshalJSON returns ErrUseDecode because encoding/json matches members
+// case-insensitively and accepts unknown ones; use Decode. Optional members are
+// pointers or omitempty strings with a minimum length, so absent and present never blur.
 
-// Envelope opens every control and signaling message.
 type Envelope struct {
 	V    int    `json:"v"`
 	Type string `json:"type"`
 	ID   string `json:"id"`
 }
 
-// FrameEnvelope opens every postMessage between the dashboard and a frame.
 type FrameEnvelope struct {
 	V int    `json:"v"`
 	T string `json:"t"`
 }
 
-// ---- shared shapes ----
-
-// Ref names a resource, or the machine itself for *.create.
 type Ref struct {
 	Kind string `json:"kind"`
 	ID   string `json:"id"`
 }
 
-// ICEServer is one STUN/TURN server. TURN credentials are minted by the
-// CP for one connection.
 type ICEServer struct {
 	URLs       []string `json:"urls"`
 	Username   string   `json:"username,omitempty"`
 	Credential string   `json:"credential,omitempty"`
 }
 
-// Anchor is one permit-signing key of a control session.
 type Anchor struct {
 	Kid string `json:"kid"`
 	Pub string `json:"pub"`
 }
 
-// Principal is {iss, sub, ten}.
 type Principal struct {
 	Iss string `json:"iss"`
 	Sub string `json:"sub"`
 	Ten string `json:"ten"`
 }
 
-// OpError is an operation's error as it may leave the engine: Detail never does.
-// Listener is set for foreign_listener only.
+// Detail never leaves the engine.
 type OpError struct {
 	Code      string      `json:"code"`
 	Message   string      `json:"message"`
@@ -87,8 +67,6 @@ type OpError struct {
 	Listener  *OpListener `json:"listener,omitempty"`
 }
 
-// OpListener is the listener found on an app's port: a UID with its user
-// name when one exists, or none (a connect succeeded with no listener row).
 type OpListener struct {
 	None bool
 	UID  uint32
@@ -122,16 +100,12 @@ func (l *OpListener) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-// Upstream is an app's upstream as inventory shows it.
 type Upstream struct {
 	Kind   string `json:"kind"`
 	Port   int    `json:"port"`
 	Family string `json:"family"`
 }
 
-// InventoryItem is the allowlist of what an inventory reports per resource. The schema admits a terminal
-// item or an app item, never a mixture; the terminal-only and app-only
-// members are therefore optional here.
 type InventoryItem struct {
 	Ref            Ref       `json:"ref"`
 	Label          string    `json:"label"`
@@ -148,7 +122,6 @@ type InventoryItem struct {
 	Reachability   string    `json:"reachability,omitempty"`
 }
 
-// Capability is one provider's capabilities in hello.
 type Capability struct {
 	Provider  string   `json:"provider"`
 	Available bool     `json:"available"`
@@ -157,14 +130,11 @@ type Capability struct {
 	Has       []string `json:"has"`
 }
 
-// Hints are the engine's self-description at enrollment start, display only.
 type Hints struct {
 	Hostname      string `json:"hostname,omitempty"`
 	OS            string `json:"os,omitempty"`
 	EngineVersion string `json:"engine_version,omitempty"`
 }
-
-// ---- control channel (engine <-> CP) ----
 
 type AuthChallenge struct {
 	Envelope
@@ -203,11 +173,9 @@ type HelloAck struct {
 	ServerTime   int64  `json:"server_time"`
 	PolicyEpoch  uint64 `json:"policy_epoch"`
 	OriginSuffix string `json:"origin_suffix"`
-	OriginPort   int    `json:"origin_port,omitempty"` // 0: absent (443)
+	OriginPort   int    `json:"origin_port,omitempty"`
 }
 
-// EngineNotice reports something the owner should see; Value's unit is
-// given by Code (cp_clock_regression: milliseconds).
 type EngineNotice struct {
 	Envelope
 	Code  string `json:"code"`
@@ -225,37 +193,27 @@ type Heartbeat struct {
 
 type InventorySnapshot struct {
 	Envelope
-	StateID   string          `json:"state_id"`
-	Seq       uint64          `json:"seq"`
-	Resources []InventoryItem `json:"resources"`
-	// From v2 (VersionSharing): the engine's shares, and who is attached
-	// to each terminal. Absent means none.
-	Grants     []ShareItem  `json:"grants,omitempty"`
-	AttachedBy []Attachment `json:"attached_by,omitempty"`
+	StateID    string          `json:"state_id"`
+	Seq        uint64          `json:"seq"`
+	Resources  []InventoryItem `json:"resources"`
+	Grants     []ShareItem     `json:"grants,omitempty"`
+	AttachedBy []Attachment    `json:"attached_by,omitempty"`
 }
 
-// ShareItem is one engine-held share in inventory.snapshot (v2).
 type ShareItem struct {
 	ID       string       `json:"id"`
 	Resource string       `json:"resource"`
 	Grantee  ShareGrantee `json:"grantee"`
 	Role     string       `json:"role"`
 	NotAfter int64        `json:"not_after"`
-	// Held is HeldListenerChanged while the app's port is served by a
-	// program other than the one pinned for guests (v4 only, an app grant
-	// only); empty when the grant is not held.
-	Held string `json:"held,omitempty"`
+	Held     string       `json:"held,omitempty"`
 }
 
-// ShareGrantee is a share's grantee: a Lem user, by user ID.
 type ShareGrantee struct {
 	Kind string `json:"kind"`
 	Sub  string `json:"sub"`
 }
 
-// Attachment is one live attachment to a terminal in inventory.snapshot
-// (v2): who (a user ID, the owner included) and how (control or view);
-// from v4 also one connection using an app, mode ModeUse.
 type Attachment struct {
 	Resource string `json:"resource"`
 	Sub      string `json:"sub"`
@@ -267,19 +225,14 @@ type InventoryAck struct {
 	Seq uint64 `json:"seq"`
 }
 
-// OperationRequestMsg carries the operation document's exact bytes
-// (base64url) and its permit. Decode the bytes only through
-// protocol.PermitVerifier.ForOperationRequest.
+// Decode the bytes only through protocol.PermitVerifier.ForOperationRequest.
 type OperationRequestMsg struct {
 	Envelope
 	Request string `json:"request"`
 	Permit  string `json:"permit"`
 }
 
-// OperationResult is the engine's result. RequestID echoes the
-// operation.request envelope id; Key is absent when the request was
-// refused before its key was known; Reason is the permit audit code, which
-// the CP never relays.
+// Reason is the permit audit code, which the CP never relays.
 type OperationResult struct {
 	Envelope
 	RequestID string   `json:"request_id"`
@@ -289,16 +242,14 @@ type OperationResult struct {
 	Target    *Ref     `json:"target,omitempty"`
 	Error     *OpError `json:"error,omitempty"`
 	Reason    string   `json:"reason,omitempty"`
-	// Sealed is a succeeded app.discover's answer, sealed to the request's
-	// reply_key (protocol.SealDiscovery): from VersionDiscovery only.
-	Sealed string `json:"sealed,omitempty"`
+	Sealed    string   `json:"sealed,omitempty"`
 }
 
 type PolicyRevoke struct {
 	Envelope
 	Epoch     uint64   `json:"epoch"`
 	PermitIDs []string `json:"permit_ids"`
-	Grants    []string `json:"grants,omitempty"` // v2: shares to delete
+	Grants    []string `json:"grants,omitempty"`
 }
 
 type LeaseExtend struct {
@@ -314,7 +265,6 @@ type ConnectionRequest struct {
 	ICEServers []ICEServer `json:"ice_servers"`
 }
 
-// ConnectionOffer is the host's offer; the same shape on both channels.
 type ConnectionOffer struct {
 	Envelope
 	CID string `json:"cid"`
@@ -322,21 +272,18 @@ type ConnectionOffer struct {
 	HP  string `json:"hp"`
 }
 
-// ConnectionAnswer is the browser's answer; the same shape on both channels.
 type ConnectionAnswer struct {
 	Envelope
 	CID string `json:"cid"`
 	SDP string `json:"sdp"`
 }
 
-// ConnectionICE is a trickled candidate; the same shape on both channels.
 type ConnectionICE struct {
 	Envelope
 	CID       string `json:"cid"`
 	Candidate string `json:"candidate"`
 }
 
-// EngineConnectionError is the host's refusal, with its audit reason.
 type EngineConnectionError struct {
 	Envelope
 	CID    string `json:"cid"`
@@ -344,13 +291,11 @@ type EngineConnectionError struct {
 	Reason string `json:"reason"`
 }
 
-// ConnectionEstablished is the same shape on both channels.
 type ConnectionEstablished struct {
 	Envelope
 	CID string `json:"cid"`
 }
 
-// ConnectionClosed is the same shape on both channels.
 type ConnectionClosed struct {
 	Envelope
 	CID    string `json:"cid"`
@@ -363,40 +308,28 @@ type Disconnect struct {
 	Reason string `json:"reason"`
 }
 
-// ---- signaling channel (browser <-> CP) ----
-
 type ConnectionOpen struct {
 	Envelope
 	CID string `json:"cid"`
 }
 
-// BrowserConnectionError is what the browser sees: no reason.
-// ConnectionRestart is the CP's control message that restarts an
-// established connection's ICE with fresh servers (v5).
 type ConnectionRestart struct {
 	Envelope
 	CID        string      `json:"cid"`
 	ICEServers []ICEServer `json:"ice_servers"`
 }
 
-// BrowserConnectionRestart is the dashboard's signaling request for an ICE
-// restart of a connection it opened.
 type BrowserConnectionRestart struct {
 	Envelope
 	CID string `json:"cid"`
 }
 
-// ConnectionRestarting is the CP's answer to an accepted restart: the
-// browser's fresh ICE servers.
 type ConnectionRestarting struct {
 	Envelope
 	CID        string      `json:"cid"`
 	ICEServers []ICEServer `json:"ice_servers"`
 }
 
-// ConnectionDisconnected is the host's word that an established
-// connection's ICE went disconnected; the same shape on both channels (v5
-// on the control channel).
 type ConnectionDisconnected struct {
 	Envelope
 	CID string `json:"cid"`
@@ -414,7 +347,6 @@ type ConnectionClientError struct {
 	Code string `json:"code"`
 }
 
-// BrowserOperationResult is the engine's result as relayed to the session.
 type BrowserOperationResult struct {
 	Envelope
 	MachineID string   `json:"machine_id"`
@@ -423,12 +355,8 @@ type BrowserOperationResult struct {
 	State     string   `json:"state"`
 	Target    *Ref     `json:"target,omitempty"`
 	Error     *OpError `json:"error,omitempty"`
-	// Sealed is relayed as the engine sent it, on an app.discover's
-	// result only: the CP cannot read it.
-	Sealed string `json:"sealed,omitempty"`
+	Sealed    string   `json:"sealed,omitempty"`
 }
-
-// ---- HTTP bodies ----
 
 type EnrollmentStartRequest struct {
 	DevicePub string `json:"device_pub"`
@@ -451,7 +379,7 @@ type EnrollmentExchangeRequest struct {
 
 type Approver struct {
 	Name          string `json:"name"`
-	Email         string `json:"email,omitempty"` // absent when the provider sent none
+	Email         string `json:"email,omitempty"`
 	EmailVerified bool   `json:"email_verified"`
 	Issuer        string `json:"issuer"`
 }
@@ -499,25 +427,18 @@ type EnrollmentApproveRequest struct {
 	UserCode          string `json:"user_code"`
 	EnrollmentID      string `json:"enrollment_id"`
 	TenantID          string `json:"tenant_id"`
-	Alias             string `json:"alias,omitempty"`               // a new machine only
-	ReplacesMachineID string `json:"replaces_machine_id,omitempty"` // a replacement only
+	Alias             string `json:"alias,omitempty"`
+	ReplacesMachineID string `json:"replaces_machine_id,omitempty"`
 }
 
-// ConnectionCreateRequest is POST /v1/connections. UserID is the user the
-// page was built for (refused unless the session's: 403 user_mismatch).
 type ConnectionCreateRequest struct {
 	UserID    string `json:"user_id"`
 	MachineID string `json:"machine_id"`
 	Resource  string `json:"resource"`
 	FPB       string `json:"fp_b"`
 	Transport string `json:"transport"`
-	// ShareID names the share a guest connects under:
-	// present exactly for another user's terminal shared with the user.
-	ShareID string `json:"share_id,omitempty"`
-	// Replaces is the cid of an attempt this page gave up before it
-	// connected: the CP forgets it before counting, only if it is the
-	// caller's own and never established (schema.json).
-	Replaces string `json:"replaces,omitempty"`
+	ShareID   string `json:"share_id,omitempty"`
+	Replaces  string `json:"replaces,omitempty"`
 }
 
 type HostKey struct {
@@ -530,129 +451,85 @@ type ConnectionCreateResponse struct {
 	Permit     string      `json:"permit"`
 	HostKey    HostKey     `json:"host_key"`
 	ICEServers []ICEServer `json:"ice_servers"`
-	// Relay says why ice_servers has no relay: "exhausted" (the user's
-	// allowance is used up) or "unavailable" (the meter fails closed).
-	Relay string `json:"relay,omitempty"`
-	// Mode is a guest connection's stream mode, "view" (Can view) or
-	// "control" (Can type); absent on the owner's.
-	Mode string `json:"mode,omitempty"`
+	Relay      string      `json:"relay,omitempty"`
+	Mode       string      `json:"mode,omitempty"`
 }
 
-// ---- sharing ----
-
-// ShareView is one share as its owner or its grantee sees it (the
-// schema's share_item). Names and emails are as the CP knows them.
 type ShareView struct {
-	ID            string `json:"id"`
-	MachineID     string `json:"machine_id"`
-	MachineAlias  string `json:"machine_alias,omitempty"`
-	Resource      string `json:"resource"` // a terminal's or an app's ID
-	ResourceLabel string `json:"resource_label,omitempty"`
-	// Upstream is an app share's port and family while the app is in the
-	// machine's inventory, to the owner, and to the grantee only while the
-	// share is active: the guest's frame init.
+	ID              string         `json:"id"`
+	MachineID       string         `json:"machine_id"`
+	MachineAlias    string         `json:"machine_alias,omitempty"`
+	Resource        string         `json:"resource"`
+	ResourceLabel   string         `json:"resource_label,omitempty"`
 	Upstream        *FrameUpstream `json:"upstream,omitempty"`
 	Role            string         `json:"role"`
 	State           string         `json:"state"`
-	Lifetime        int64          `json:"lifetime"` // seconds
+	Lifetime        int64          `json:"lifetime"`
 	CreatedAt       int64          `json:"created_at"`
 	InviteExpiresAt int64          `json:"invite_expires_at"`
-	// Email is the address an invitation is bound to: the owner's view only.
-	Email string `json:"email,omitempty"`
-	// Addressed: the invitation's acceptance will give access with no
-	// confirm: bound to an address, under a session the
-	// control plane kept. Either side.
-	Addressed bool `json:"addressed,omitempty"`
-	// JoinedNotice: the owner's notice that this active share was given on
-	// its acceptance, until dismissed. The owner's view only.
-	JoinedNotice    bool   `json:"joined_notice,omitempty"`
-	OwnerID         string `json:"owner_id"`
-	OwnerName       string `json:"owner_name"`
-	OwnerEmail      string `json:"owner_email,omitempty"`
-	OwnerProvider   string `json:"owner_provider"`
-	GranteeID       string `json:"grantee_id,omitempty"`
-	GranteeName     string `json:"grantee_name,omitempty"`
-	GranteeEmail    string `json:"grantee_email,omitempty"`
-	GranteeProvider string `json:"grantee_provider,omitempty"`
-	GranteeSince    *int64 `json:"grantee_since,omitempty"`
-	NotAfter        *int64 `json:"not_after,omitempty"`
-	// Held is HeldListenerChanged on an active app share while its engine
-	// reports the grant held; to both parties.
-	Held      string `json:"held,omitempty"`
-	EndedAt   *int64 `json:"ended_at,omitempty"`
-	EndReason string `json:"end_reason,omitempty"`
+	Email           string         `json:"email,omitempty"`
+	Addressed       bool           `json:"addressed,omitempty"`
+	JoinedNotice    bool           `json:"joined_notice,omitempty"`
+	OwnerID         string         `json:"owner_id"`
+	OwnerName       string         `json:"owner_name"`
+	OwnerEmail      string         `json:"owner_email,omitempty"`
+	OwnerProvider   string         `json:"owner_provider"`
+	GranteeID       string         `json:"grantee_id,omitempty"`
+	GranteeName     string         `json:"grantee_name,omitempty"`
+	GranteeEmail    string         `json:"grantee_email,omitempty"`
+	GranteeProvider string         `json:"grantee_provider,omitempty"`
+	GranteeSince    *int64         `json:"grantee_since,omitempty"`
+	NotAfter        *int64         `json:"not_after,omitempty"`
+	Held            string         `json:"held,omitempty"`
+	EndedAt         *int64         `json:"ended_at,omitempty"`
+	EndReason       string         `json:"end_reason,omitempty"`
 }
 
-// ShareCreateRequest is POST /v1/shares: the owner invites someone to a
-// terminal or an app, by verified email or (Email empty) by link only.
-// Resource and Role pair by kind (the schema's variants): a terminal with
-// terminal.viewer or terminal.typist, an app with app.user.
 type ShareCreateRequest struct {
 	MachineID string `json:"machine_id"`
 	Resource  string `json:"resource"`
 	Role      string `json:"role"`
-	Lifetime  int64  `json:"lifetime,omitempty"` // seconds; 0: the role's default
+	Lifetime  int64  `json:"lifetime,omitempty"`
 	Email     string `json:"email,omitempty"`
 }
 
-// ShareCreateResponse is POST /v1/shares's 201: the invitation and its
-// link token, shown this once.
 type ShareCreateResponse struct {
 	Share ShareView `json:"share"`
 	Token string    `json:"token"`
 }
 
-// ShareResponse is one share after a call that read or changed it.
 type ShareResponse struct {
 	Share ShareView `json:"share"`
 }
 
-// ShareListResponse is GET /v1/shares: the owner's sharing list.
 type ShareListResponse struct {
 	Shares []ShareView `json:"shares"`
 }
 
-// SharedListResponse is GET /v1/shared: Shared with me. InvitationsTotal
-// is how many invitations are addressed to the user's email, of which
-// Shares holds at most 20 (and at most 3 of any one owner).
 type SharedListResponse struct {
 	Shares           []ShareView `json:"shares"`
 	InvitationsTotal int64       `json:"invitations_total"`
 }
 
-// ShareConfirmRequest is POST /v1/shares/{id}/confirm: what the owner's
-// screen showed, which the share must still be: the
-// account that accepted, the role and the lifetime in seconds.
 type ShareConfirmRequest struct {
 	GranteeID string `json:"grantee_id"`
 	Role      string `json:"role"`
 	Lifetime  int64  `json:"lifetime"`
 }
 
-// ShareRevokeRequest is the empty body of POST /v1/shares/{id}/revoke.
 type ShareRevokeRequest struct{}
 
-// ShareLeaveRequest is the empty body of POST /v1/shares/{id}/leave.
 type ShareLeaveRequest struct{}
 
-// ShareDismissRequest is the empty body of POST /v1/shares/{id}/dismiss.
 type ShareDismissRequest struct{}
 
-// ShareRepinRequest is the empty body of POST /v1/shares/{id}/repin: the
-// owner's Continue sharing for a held app share.
 type ShareRepinRequest struct{}
 
-// InvitationRequest names an invitation by its link token or by its ID
-// (exactly one): POST /v1/invitations/lookup, accept, decline.
 type InvitationRequest struct {
 	Token   string `json:"token,omitempty"`
 	ShareID string `json:"share_id,omitempty"`
 }
 
-// PresenceItem is one attachment to a terminal (mode control or view) or
-// one connection using an app (mode ModeUse): who, and how. UserID and
-// Name are absent for an attachment the CP cannot name: a user who is
-// neither the owner nor the grantee of an active share of that resource.
 type PresenceItem struct {
 	Resource string `json:"resource"`
 	UserID   string `json:"user_id,omitempty"`
@@ -660,19 +537,12 @@ type PresenceItem struct {
 	Name     string `json:"name,omitempty"`
 }
 
-// PresenceResponse is who is attached to a machine's terminals now.
 type PresenceResponse struct {
 	Online     bool           `json:"online"`
 	AttachedBy []PresenceItem `json:"attached_by"`
-	// Shares is, on GET /__lem/tab/presence for the owner's own tab only,
-	// the active shares of the tab's one resource; absent
-	// on every other answer, a guest's tab's included.
-	Shares []TabShare `json:"shares,omitempty"`
+	Shares     []TabShare     `json:"shares,omitempty"`
 }
 
-// TabShare is one active share of the owner's tab's resource: what the
-// owner's Stop sharing names (POST /__lem/tab/shares/{share_id}/revoke),
-// and grantee_id, which presence entries' user_id ties to it.
 type TabShare struct {
 	ID          string `json:"id"`
 	GranteeID   string `json:"grantee_id"`
@@ -681,10 +551,6 @@ type TabShare struct {
 	State       string `json:"state"`
 }
 
-// ReportCreateRequest is POST /v1/reports: a party to a share reports it.
-// Token is an invitation's link token, as InvitationRequest's: the
-// standing of someone who opened a link invitation and has not accepted
-// or declined it.
 type ReportCreateRequest struct {
 	ShareID string `json:"share_id"`
 	Reason  string `json:"reason"`
@@ -692,15 +558,10 @@ type ReportCreateRequest struct {
 	Token   string `json:"token,omitempty"`
 }
 
-// ReportCreateResponse is POST /v1/reports's 201: the stored report's ID.
 type ReportCreateResponse struct {
 	ID string `json:"id"`
 }
 
-// ---- own tabs ----
-
-// TabCreateRequest is POST /v1/tabs: the dashboard mints a code for one
-// resource's own tab. Binding is the open's b, OpenID its i.
 type TabCreateRequest struct {
 	UserID    string `json:"user_id"`
 	MachineID string `json:"machine_id"`
@@ -711,36 +572,29 @@ type TabCreateRequest struct {
 	OpenID    string `json:"open_id"`
 }
 
-// TabCreateResponse is POST /v1/tabs's 201: the landing URL the CP built.
 type TabCreateResponse struct {
 	URL string `json:"url"`
 }
 
-// TabCopyRequest is POST /v1/tabs/copy: the owner lowered program copy
-// for a machine; it never raises a tab's mode.
 type TabCopyRequest struct {
 	MachineID string `json:"machine_id"`
 	Copy      string `json:"copy"`
 }
 
-// TabResolveResponse is GET /v1/tabs/resolve/{label}: the resource a t
-// label names for the signed-in user.
 type TabResolveResponse struct {
 	MachineID string `json:"machine_id"`
 	Resource  string `json:"resource"`
 	ShareID   string `json:"share_id,omitempty"`
 }
 
-// TabNonceRequest is the empty body of POST /__lem/tab/nonce.
 type TabNonceRequest struct{}
 
-// TabNonceResponse is a nonce for one signed request at the host.
 type TabNonceResponse struct {
 	Nonce string `json:"nonce"`
 }
 
-// TabJWK is the tab key's public JWK. D must be absent; the schema lets
-// it through so that the exchange refuses it and spends the code.
+// D must be absent; the schema lets it through so that the exchange refuses it
+// and spends the code.
 type TabJWK struct {
 	Kty    string   `json:"kty"`
 	Crv    string   `json:"crv"`
@@ -751,8 +605,6 @@ type TabJWK struct {
 	KeyOps []string `json:"key_ops,omitempty"`
 }
 
-// TabSessionRequest is POST /__lem/tab/session: the exchange, or with
-// Code alone the burn of a code this browser did not start.
 type TabSessionRequest struct {
 	Code string  `json:"code"`
 	O    string  `json:"o,omitempty"`
@@ -760,15 +612,12 @@ type TabSessionRequest struct {
 	Sig  string  `json:"sig,omitempty"`
 }
 
-// TabTokenRequest is POST /__lem/tab/token.
 type TabTokenRequest struct {
 	Nonce string `json:"nonce"`
 	JKT   string `json:"jkt"`
 	Sig   string `json:"sig"`
 }
 
-// The states of tab.token.response: TabLive with a token, or why the tab
-// session ended, or TabRekeyed for a key it held before.
 const (
 	TabLive       = "live"
 	TabSignedOut  = "signed_out"
@@ -779,14 +628,12 @@ const (
 	TabRekeyed    = "rekeyed"
 )
 
-// TabTokenResponse is a read token (State TabLive), or why there is none.
 type TabTokenResponse struct {
 	State     string `json:"state"`
 	Token     string `json:"token,omitempty"`
 	ExpiresIn int    `json:"expires_in,omitempty"`
 }
 
-// TabMeResponse is GET /__lem/tab/me: the frame's init and the bar.
 type TabMeResponse struct {
 	UserID        string         `json:"user_id"`
 	OwnerID       string         `json:"owner_id"`
@@ -805,54 +652,43 @@ type TabMeResponse struct {
 	Copy          string         `json:"copy"`
 }
 
-// TabConnectionCreateRequest is POST /__lem/tab/connections: the rest of
-// connection.create comes from the tab session.
 type TabConnectionCreateRequest struct {
 	FPB       string `json:"fp_b"`
 	Transport string `json:"transport"`
-	// Replaces is ConnectionCreateRequest's, signed after transport.
-	Replaces string `json:"replaces,omitempty"`
-	Nonce    string `json:"nonce"`
-	JKT      string `json:"jkt"`
-	Sig      string `json:"sig"`
+	Replaces  string `json:"replaces,omitempty"`
+	Nonce     string `json:"nonce"`
+	JKT       string `json:"jkt"`
+	Sig       string `json:"sig"`
 }
 
-// TabRevokeRequest is POST /__lem/tab/shares/{share_id}/revoke.
 type TabRevokeRequest struct {
 	Nonce string `json:"nonce"`
 	JKT   string `json:"jkt"`
 	Sig   string `json:"sig"`
 }
 
-// TabChallenge is the CP's first frame on a tab's signaling socket.
 type TabChallenge struct {
 	Envelope
 	Nonce string `json:"nonce"`
 }
 
-// TabAuth is the shell's answer to TabChallenge.
 type TabAuth struct {
 	Envelope
 	JKT string `json:"jkt"`
 	Sig string `json:"sig"`
 }
 
-// TabCopy lowers an open tab's program-copy mode.
 type TabCopy struct {
 	Envelope
 	Copy string `json:"copy"`
 }
 
-// RelayUsageResponse is a user's relay this month, per pool:
-// Own for their own machines, Shared for what is shared with them; a pool
-// whose allowance is unlimited is absent.
 type RelayUsageResponse struct {
 	Own      *RelayPoolUsage `json:"own,omitempty"`
 	Shared   *RelayPoolUsage `json:"shared,omitempty"`
 	ResetsAt int64           `json:"resets_at"`
 }
 
-// RelayPoolUsage is one pool's relayed bytes this month and its allowance.
 type RelayPoolUsage struct {
 	Used      int64 `json:"used"`
 	Allowance int64 `json:"allowance"`
@@ -868,18 +704,15 @@ type OperationCreateResponse struct {
 }
 
 type MachineSummary struct {
-	MachineID  string `json:"machine_id"`
-	Alias      string `json:"alias"`
-	Status     string `json:"status"`
-	Online     bool   `json:"online"`
-	KeyVersion uint32 `json:"key_version"`
-	LastSeen   *int64 `json:"last_seen,omitempty"`
-	// EngineVersion is the engine_version of the machine's last hello:
-	// display text, absent before one.
+	MachineID     string `json:"machine_id"`
+	Alias         string `json:"alias"`
+	Status        string `json:"status"`
+	Online        bool   `json:"online"`
+	KeyVersion    uint32 `json:"key_version"`
+	LastSeen      *int64 `json:"last_seen,omitempty"`
 	EngineVersion string `json:"engine_version,omitempty"`
 }
 
-// MeUser is the signed-in user as GET /v1/me shows it.
 type MeUser struct {
 	ID     string `json:"id"`
 	Issuer string `json:"issuer"`
@@ -887,50 +720,29 @@ type MeUser struct {
 	Name   string `json:"name"`
 }
 
-// MeResponse is GET /v1/me: the dashboard's view of who is signed in.
 type MeResponse struct {
-	User        MeUser `json:"user"`
-	Tenant      Tenant `json:"tenant"`
-	StepUpFresh bool   `json:"step_up_fresh"`
-	CPOrigin    string `json:"cp_origin"`
-	SessionID   string `json:"session_id,omitempty"`
-	// Notices are the machines added or re-keyed in the last 14 days and
-	// after the user last acknowledged them, newest first.
-	Notices []MachineNotice `json:"notices,omitempty"`
-	// NoticesMore says there were more than the notices returned (the
-	// newest); the banner shows a count with a plus.
-	NoticesMore bool `json:"notices_more,omitempty"`
-	// LatestEngineVersion is the release this control plane was built as
-	// (vX.Y.Z), whose engine is therefore released: the dashboard compares
-	// machines' engine versions with it. Absent for any other build.
-	LatestEngineVersion string `json:"latest_engine_version,omitempty"`
-	// Sharing is true when sharing between users is on:
-	// the sharing routes exist. Absent when it is off.
-	Sharing bool `json:"sharing,omitempty"`
-	// AppSharing is true when apps can be shared too:
-	// sharing is on and the deployment's resource frames are cross-site
-	// with its dashboard. Absent otherwise; never without Sharing.
-	AppSharing bool `json:"app_sharing,omitempty"`
-	// OwnTab is true when resources can be opened in their own tab.
-	// Absent otherwise.
-	OwnTab bool `json:"own_tab,omitempty"`
-	// Panes is always true: the dashboard writes version-2 workspace
-	// documents. Kept for a dashboard loaded before LEM_PANES
-	// was retired, which would otherwise keep version 1.
+	User                MeUser          `json:"user"`
+	Tenant              Tenant          `json:"tenant"`
+	StepUpFresh         bool            `json:"step_up_fresh"`
+	CPOrigin            string          `json:"cp_origin"`
+	SessionID           string          `json:"session_id,omitempty"`
+	Notices             []MachineNotice `json:"notices,omitempty"`
+	NoticesMore         bool            `json:"notices_more,omitempty"`
+	LatestEngineVersion string          `json:"latest_engine_version,omitempty"`
+	Sharing             bool            `json:"sharing,omitempty"`
+	AppSharing          bool            `json:"app_sharing,omitempty"`
+	OwnTab              bool            `json:"own_tab,omitempty"`
+	// Kept for a dashboard loaded before LEM_PANES was retired, which would otherwise
+	// keep version 1.
 	Panes bool `json:"panes,omitempty"`
 }
 
-// NoticeAckRequest is POST /v1/notices/ack: the user acknowledges the
-// machine notices through the newest one they were shown, by its seq.
 type NoticeAckRequest struct {
 	Seq uint64 `json:"seq"`
 }
 
-// WorkspaceTab is one tab of the user's workspace: its own ID (made by
-// the dashboard, so one app can have two tabs) and the resource it shows.
-// MachineID and Ref are checked for format only: a connection is
-// authorised when it is asked for, so naming another user's resource here
-// gains nothing.
+// Checked for format only: a connection is authorised when asked for, so naming
+// another user's resource here gains nothing.
 type WorkspaceTab struct {
 	ID        string `json:"id"`
 	MachineID string `json:"machine_id"`
@@ -938,45 +750,28 @@ type WorkspaceTab struct {
 	Ref       string `json:"ref"`
 }
 
-// WorkspaceState is the user's workspace document, the same on every
-// device, in version V. Version 1: its tabs in order, the layout, the tab in
-// each pane ("" for none) and the pane tabs open in. Version 2
-// is V2 alone, and the version-1 fields are then unset. No names: the
-// dashboard takes them from the inventory.
 type WorkspaceState struct {
 	V      int            `json:"v"`
 	Tabs   []WorkspaceTab `json:"tabs"`
 	Layout string         `json:"layout"`
 	Panes  []string       `json:"panes"`
 	Focus  int            `json:"focus"`
-	// V2 is the version-2 document, set exactly when V is 2. Its panes
-	// member shares version 1's name, so the two are encoded apart
-	// (MarshalJSON).
+	// Its panes member shares version 1's name, so the two are encoded apart (MarshalJSON).
 	V2 *WorkspaceStateV2 `json:"-"`
 }
 
-// WorkspaceStateV2 is version 2 of the workspace document:
-// the user's workspaces in order, every pane (one resource view, a
-// version-1 tab's successor) and each workspace's split tree as flat cells,
-// grouped by workspace and in pre-order, which keeps the document four
-// levels deep. The CP checks the rules the schema cannot say.
 type WorkspaceStateV2 struct {
 	Workspaces []WorkspaceItem `json:"workspaces"`
 	Panes      []WorkspacePane `json:"panes"`
 	Cells      []WorkspaceCell `json:"cells"`
 }
 
-// WorkspaceItem is one workspace of version 2: its own ID and its name,
-// at most 32 bytes ("" for none: the dashboard labels it by its panes).
 type WorkspaceItem struct {
 	ID   string `json:"id"`
 	Name string `json:"name,omitempty"`
 }
 
-// WorkspacePane is one pane of version 2: its own ID, the resource it
-// shows and, for another user's resource, the share it is reached through.
-// None of it grants anything: a connection is authorised when it is asked
-// for, the share's machine and resource included.
+// None of it grants anything: a connection is authorised when it is asked for.
 type WorkspacePane struct {
 	ID        string `json:"id"`
 	MachineID string `json:"machine_id"`
@@ -985,10 +780,6 @@ type WorkspacePane struct {
 	ShareID   string `json:"share_id,omitempty"`
 }
 
-// WorkspaceCell is one node of a workspace's tree: a split (Split set), a
-// leaf showing a pane (Pane set) or the empty pane (neither). Parent is the
-// position of its parent among its workspace's cells, nil for the root;
-// Weight its share of the parent in ten-thousandths.
 type WorkspaceCell struct {
 	Workspace int    `json:"workspace"`
 	Parent    *int   `json:"parent,omitempty"`
@@ -997,19 +788,14 @@ type WorkspaceCell struct {
 	Pane      string `json:"pane,omitempty"`
 }
 
-// workspaceV1 is WorkspaceState's version-1 encoding: its own members, no
-// methods.
 type workspaceV1 WorkspaceState
 
-// workspaceV2 is the version-2 encoding: v, then the document's members.
 type workspaceV2 struct {
 	V int `json:"v"`
 	WorkspaceStateV2
 }
 
-// MarshalJSON writes the version V names: version 2 from V2 alone (an
-// empty pane list as [], never null), any other from the version-1 fields.
-// Encode then checks the result against the contract as for every message.
+// An empty pane list is [], never null.
 func (s WorkspaceState) MarshalJSON() ([]byte, error) {
 	if s.V != 2 {
 		return json.Marshal(workspaceV1(s))
@@ -1024,9 +810,6 @@ func (s WorkspaceState) MarshalJSON() ([]byte, error) {
 	return json.Marshal(workspaceV2{V: 2, WorkspaceStateV2: d})
 }
 
-// UnmarshalJSON reads either version, by v. It is reached only through
-// Decode (after the contract's check) and the CP's own stored documents,
-// which it wrote after that check.
 func (s *WorkspaceState) UnmarshalJSON(b []byte) error {
 	var head struct {
 		V int `json:"v"`
@@ -1050,31 +833,22 @@ func (s *WorkspaceState) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-// WorkspaceResponse is GET /v1/workspace: the session's user, and the
-// stored revision and state (revision 0 and an empty state when there is
-// none).
 type WorkspaceResponse struct {
 	UserID   string         `json:"user_id"`
 	Revision uint64         `json:"revision"`
 	State    WorkspaceState `json:"state"`
 }
 
-// WorkspacePutRequest is PUT /v1/workspace: the user the dashboard writes
-// for (refused unless the session's), the whole state, and the revision the
-// dashboard last read or wrote.
 type WorkspacePutRequest struct {
 	UserID   string         `json:"user_id"`
 	Revision uint64         `json:"revision"`
 	State    WorkspaceState `json:"state"`
 }
 
-// WorkspacePutResponse is PUT /v1/workspace's 200: the stored revision.
 type WorkspacePutResponse struct {
 	Revision uint64 `json:"revision"`
 }
 
-// WorkspaceConflict is PUT /v1/workspace's 409: the conflict problem with
-// the stored revision and state as extension members (RFC 9457).
 type WorkspaceConflict struct {
 	Type     string         `json:"type"`
 	Title    string         `json:"title"`
@@ -1085,33 +859,24 @@ type WorkspaceConflict struct {
 	State    WorkspaceState `json:"state"`
 }
 
-// MachineNotice is one banner line: machine X approved (added) or
-// re-keyed at, from the approving browser's network.
 type MachineNotice struct {
-	// Seq orders confirmations exactly (two in one second are two seqs);
-	// the acknowledgement names the newest one shown.
-	Seq       uint64 `json:"seq"`
-	Kind      string `json:"kind"`
-	MachineID string `json:"machine_id"`
-	// Alias is the machine's alias at the confirmation; CurrentAlias its
-	// alias now, set only when it was renamed since.
+	Seq          uint64 `json:"seq"`
+	Kind         string `json:"kind"`
+	MachineID    string `json:"machine_id"`
 	Alias        string `json:"alias"`
 	CurrentAlias string `json:"current_alias,omitempty"`
 	At           int64  `json:"at"`
 	Network      string `json:"network,omitempty"`
 }
 
-// SessionListResponse is GET /v1/sessions: the user's live sign-ins.
 type SessionListResponse struct {
-	Provider string        `json:"provider"`
-	Sessions []SessionInfo `json:"sessions"`
-	// MachineChanges are the machines added or re-keyed in the last 90
-	// days, acknowledged or not, newest first: the banner's history.
+	Provider           string          `json:"provider"`
+	Sessions           []SessionInfo   `json:"sessions"`
 	MachineChanges     []MachineNotice `json:"machine_changes,omitempty"`
 	MachineChangesMore bool            `json:"machine_changes_more,omitempty"`
 }
 
-// SessionInfo is one live session, by its sd_ discriminator, never its sid.
+// By its sd_ discriminator, never its sid.
 type SessionInfo struct {
 	SessionID  string `json:"session_id"`
 	SignedInAt int64  `json:"signed_in_at"`
@@ -1120,7 +885,6 @@ type SessionInfo struct {
 	Current    bool   `json:"current"`
 }
 
-// LogoutAllRequest is the empty body of POST /auth/logout-all.
 type LogoutAllRequest struct{}
 
 type MachineListResponse struct {
@@ -1135,41 +899,25 @@ type ResourceListResponse struct {
 	Unknown   []Ref           `json:"unknown"`
 }
 
-// MachineRevokeRequest is the empty body of POST /v1/machines/{id}/revoke.
 type MachineRevokeRequest struct{}
 
-// MachineRenameRequest is POST /v1/machines/{id}/rename: the new alias.
 type MachineRenameRequest struct {
 	Alias string `json:"alias"`
 }
 
-// LogoutRequest is the empty body of POST /auth/logout.
 type LogoutRequest struct{}
 
-// Problem is the RFC 9457 error body. Use NewProblem: it fixes title and
-// status by code, so two refusals with the same code are byte-identical.
 type Problem struct {
-	Type   string `json:"type"`
-	Title  string `json:"title"`
-	Status int    `json:"status"`
-	Code   string `json:"code"`
-	// Contact is the deployment's abuse mailbox, on a report a limit
-	// turned away only (POST /v1/reports, rate_limited).
+	Type    string `json:"type"`
+	Title   string `json:"title"`
+	Status  int    `json:"status"`
+	Code    string `json:"code"`
 	Contact string `json:"contact,omitempty"`
-	// Limit names which limit a limit_reached refusal hit (the
-	// entitlements' key, or guest_connections_per_person); absent on
-	// every other problem.
-	Limit string `json:"limit,omitempty"`
-	// Scope is ScopeNetwork on a rate_limited refusal of a t host's API
-	// whose limit is the client's wider network's, shared with others;
-	// absent on every other problem.
-	Scope string `json:"scope,omitempty"`
+	Limit   string `json:"limit,omitempty"`
+	Scope   string `json:"scope,omitempty"`
 }
 
-// ScopeNetwork is Problem.Scope's one value.
 const ScopeNetwork = "network"
-
-// ---- frame postMessage (dashboard <-> resource frame) ----
 
 type FrameUpstream struct {
 	Port   int    `json:"port"`
@@ -1186,39 +934,25 @@ type FrameInit struct {
 	Scroll     *bool          `json:"scroll,omitempty"`
 	Copy       *bool          `json:"copy,omitempty"`
 	CopyOff    *bool          `json:"copy_off,omitempty"`
-	// Path is an app's first path and query in its own tab;
-	// "" is /.
-	Path string `json:"path,omitempty"`
+	Path       string         `json:"path,omitempty"`
 }
 
-// FrameCopy is D's decision on program copy (OSC 52) for the machine.
 type FrameCopy struct {
 	FrameEnvelope
-	Allow bool  `json:"allow"`
-	Off   *bool `json:"off,omitempty"`
-	// Paused: an own tab's Program copy switch is off;
-	// Allow and Off are the mode underneath.
+	Allow  bool  `json:"allow"`
+	Off    *bool `json:"off,omitempty"`
 	Paused *bool `json:"paused,omitempty"`
 }
 
-// FrameKeys is a terminal frame's word that its window took the keys or
-// lost them.
 type FrameKeys struct {
 	FrameEnvelope
 	Has bool `json:"has"`
 }
 
-// FrameFocusOut is a terminal frame's word that the user pressed the
-// pane-mode chord there. It carries nothing; D takes
-// it only from a terminal frame holding the keys by D's give.
 type FrameFocusOut struct{ FrameEnvelope }
 
-// FrameCopySupported is a terminal frame's word that the engine carries
-// program copies (its SYN reply said so).
 type FrameCopySupported struct{ FrameEnvelope }
 
-// FrameViewSize is a view frame's word of the size it draws the owner's
-// window at: display only.
 type FrameViewSize struct {
 	FrameEnvelope
 	CID  string `json:"cid"`
@@ -1226,43 +960,29 @@ type FrameViewSize struct {
 	Rows int    `json:"rows"`
 }
 
-// FrameStreamEnd is a view frame's word that its terminal stream ended:
-// "refused" before the engine's SYN reply, "ended" after.
 type FrameStreamEnd struct {
 	FrameEnvelope
 	CID    string `json:"cid"`
 	Reason string `json:"reason"`
 }
 
-// FrameContent is an app frame's word of whether its content frame has shown
-// a document yet: "loading", "loaded" or "failed". Display only, and nothing
-// of the app's.
 type FrameContent struct {
 	FrameEnvelope
 	S string `json:"s"`
 }
 
-// FrameTitle is a terminal frame's word of the title its program set (OSC 0
-// or 2), cleaned to the text format and at most 120 bytes: display only.
-// Empty: no title.
 type FrameTitle struct {
 	FrameEnvelope
 	S string `json:"s"`
 }
 
-// FrameBell is a terminal frame's word that its program rang the bell:
-// display only.
 type FrameBell struct{ FrameEnvelope }
 
-// FrameStatus is a terminal frame's word of its program's state (OSC 7501's
-// root record, docs/protocol/terminal-status.md): "none", "idle",
-// "working", "blocked", "done" or "error". Display only.
 type FrameStatus struct {
 	FrameEnvelope
 	S string `json:"s"`
 }
 
-// FrameCopyAsk is a terminal frame's request that D ask the user.
 type FrameCopyAsk struct{ FrameEnvelope }
 
 type FramePrepare struct{ FrameEnvelope }
@@ -1276,7 +996,6 @@ type FrameOffer struct {
 	Mode       string      `json:"mode,omitempty"`
 }
 
-// FrameRestart is D's ICE restart of the frame's open connection: the host's new offer, with the fresh servers.
 type FrameRestart struct {
 	FrameEnvelope
 	CID        string      `json:"cid"`
@@ -1321,16 +1040,12 @@ type FrameState struct {
 
 type FrameClear struct{ FrameEnvelope }
 
-// FrameFocus is D giving the frame the keys.
 type FrameFocus struct{ FrameEnvelope }
 
 type FrameCleared struct{ FrameEnvelope }
 
 type FrameClearFailed struct{ FrameEnvelope }
 
-// ---- operation documents ----
-
-// TerminalCreateArgs etc. are the args member per kind.
 type TerminalCreateArgs struct {
 	Label string `json:"label"`
 	Cols  int    `json:"cols"`
@@ -1345,15 +1060,12 @@ type AppCreateArgs struct {
 	ListenerUID *ListenerUID `json:"listener_uid,omitempty"`
 }
 
-// EmptyArgs is the args of terminal.stop and app.delete.
 type EmptyArgs struct{}
 
-// RenameArgs is the args of terminal.rename and app.rename: the new name.
 type RenameArgs struct {
 	Label string `json:"label"`
 }
 
-// ListenerUID is a UID, or "none": no listener row may exist.
 type ListenerUID struct {
 	None bool
 	UID  uint32
@@ -1421,8 +1133,6 @@ type AppRename struct {
 	Args   RenameArgs `json:"args"`
 }
 
-// AppDiscover is the app.discover operation document: the
-// owner asks which loopback ports the machine could serve now.
 type AppDiscover struct {
 	Key    string          `json:"key"`
 	Kind   string          `json:"kind"`
@@ -1430,13 +1140,10 @@ type AppDiscover struct {
 	Args   AppDiscoverArgs `json:"args"`
 }
 
-// AppDiscoverArgs carries the key the answer is sealed to: an uncompressed
-// P-256 public key, base64url, made by the dashboard for this request.
 type AppDiscoverArgs struct {
 	ReplyKey string `json:"reply_key"`
 }
 
-// ShareGrant is the share.grant operation document.
 type ShareGrant struct {
 	Key    string         `json:"key"`
 	Kind   string         `json:"kind"`
@@ -1444,18 +1151,13 @@ type ShareGrant struct {
 	Args   ShareGrantArgs `json:"args"`
 }
 
-// ShareGrantArgs are share.grant's args. NotAfter is Unix milliseconds,
-// CP time.
 type ShareGrantArgs struct {
 	GrantID  string       `json:"grant_id"`
 	Grantee  ShareGrantee `json:"grantee"`
 	Role     string       `json:"role"`
 	NotAfter int64        `json:"not_after"`
 	Display  string       `json:"display,omitempty"`
-	// Repin (v4, an app grant only) is the owner's Continue sharing: pin
-	// the program that serves the app's port now for the guests of a share
-	// the engine holds with these same values.
-	Repin bool `json:"repin,omitempty"`
+	Repin    bool         `json:"repin,omitempty"`
 }
 
 var _ json.Marshaler = ListenerUID{}

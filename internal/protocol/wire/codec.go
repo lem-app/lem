@@ -13,16 +13,8 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Package wire is the message contract between the control plane, the host
-// engine, the dashboard and the resource frames: Go types with explicit
-// JSON encodings, strict decoders and size caps for every message that
-// crosses a boundary. The contract
-// itself is schema.json; docs/protocol/messages.md is generated from it.
-//
-// Decoding is strict everywhere: one JSON object, valid UTF-8, at most four
-// levels deep, no member duplicated even under ASCII case folding, no
-// unknown member, no unknown message type, canonical non-negative integers,
-// and every value within its caps. It has no network code.
+// Decoding is strict everywhere: no member duplicated even under ASCII case
+// folding, no unknown member or type, canonical integers, every value within its caps.
 package wire
 
 import (
@@ -36,7 +28,6 @@ import (
 	"github.com/lem-app/lem/internal/protocol"
 )
 
-// Channel names.
 const (
 	ChanControl   = "control"
 	ChanSignaling = "signaling"
@@ -45,83 +36,46 @@ const (
 	ChanOperation = "operation"
 )
 
-// Version is the first version of every enveloped channel, and the only
-// one of the signaling and frame channels: a message with a v the channel
-// does not define is refused (control: close 4002).
 const Version = 1
 
-// The control channel's versions (catalogue, "Versions and upgrades"):
-// hello lists those the engine speaks, hello_ack names the one chosen, and
-// after it both ends send only that version's types and members, with v
-// equal to it. auth.*, hello and hello_ack are frozen at 1.
+// auth.*, hello and hello_ack are frozen at 1.
 const (
-	// VersionSharing adds sharing between Lem users: the
-	// share.grant operation, policy.revoke grants, the inventory's grants
-	// and attached_by, and guest permits (pv 2, terminal.view).
-	VersionSharing = 2
-	// VersionDiscovery adds app discovery: the
-	// app.discover operation and operation.result sealed, its answer
-	// sealed to a key the dashboard made, which the CP relays without
-	// reading. Versions are cumulative: a session at 3 has sharing's too.
+	VersionSharing   = 2
 	VersionDiscovery = 3
-	// VersionAppSharing adds sharing apps between Lem users:
-	// share.grant on an app (app.user) and its repin, the
-	// inventory's held grants and app presence (attached_by mode use), and
-	// app guest permits. Engines at 2 and 3 accept an app grant without the
-	// controls sharing an app needs, so the CP sends app
-	// grants and mints app guest permits only on a session at 4, and an
-	// engine refuses both on any other.
+	// Engines at 2 and 3 accept an app grant without the controls sharing an app
+	// needs, so app grants and app guest permits go only to a session at 4.
 	VersionAppSharing = 4
-	// VersionRestart adds the ICE restart: connection.restart,
-	// which restarts an established connection's ICE with fresh servers,
-	// and connection.disconnected, the host's word that its ICE went
-	// disconnected. Versions are cumulative, so the CP offers it only where
-	// it offers sharing's.
-	VersionRestart = 5
-	// MaxVersion is the newest control-channel version this code defines.
-	MaxVersion = VersionRestart
+	VersionRestart    = 5
+	MaxVersion        = VersionRestart
 )
 
-// Values of the app-sharing members (VersionAppSharing).
 const (
-	// HeldListenerChanged is a grant's held, in inventory.snapshot and
-	// share_item: a program other than the one pinned for guests serves
-	// the app's port, and the guests' requests are refused.
 	HeldListenerChanged = "listener_changed"
-	// ModeUse is an app connection's mode in attached_by and presence.
-	ModeUse = "use"
-	// AppChangedText is the fixed body of the 502 a guest's HTTP request
-	// gets while its grant is held, and the message of the reset a guest's
-	// WebSocket SYN gets then (catalogue, "Sharing apps").
-	AppChangedText = "app changed"
+	ModeUse             = "use"
+	AppChangedText      = "app changed"
 )
 
-// Close codes of the control channel. The
-// signaling channel has its own four (Signaling* below, and its table in
-// the catalogue): the same numbers with their own meanings, its 4003 in
-// particular being another user than the session's, not CloseVersion.
+// The signaling channel reuses these numbers with its own meanings.
 const (
-	CloseReauth     = 4000 // session ended by the CP (24 h, anchor change); authenticate again
-	CloseAuthFailed = 4001 // any authentication failure, unknown machine included
-	CloseProtocol   = 4002 // oversize, malformed, unknown type or member, other v
+	CloseReauth     = 4000
+	CloseAuthFailed = 4001
+	CloseProtocol   = 4002
 	CloseVersion    = 4003 // no common version: the engine retries on its normal backoff, never resetting it
-	CloseSuperseded = 4009 // a newer session of the same machine
-	CloseRevoked    = 4010 // the machine is revoked: stop retrying
+	CloseSuperseded = 4009
+	CloseRevoked    = 4010
 )
 
-// Close codes of the signaling channel (catalogue, "Signaling close codes").
 const (
-	SignalingReconnect    = 4000 // the CP is restarting, or the socket fell behind
-	SignalingSessionEnded = 4001 // sign-out, expiry, revocation: sign in again
-	SignalingProtocol     = 4002 // a contract violation or the message rate, or an upgrade naming no user
-	SignalingUserMismatch = 4003 // the upgrade named another user than the session's
+	SignalingReconnect    = 4000
+	SignalingSessionEnded = 4001
+	SignalingProtocol     = 4002
+	SignalingUserMismatch = 4003
 )
 
 type key struct{ channel, name string }
 
-// registry maps every schema message to its Go type.
 var registry = map[key]reflect.Type{}
-var names = map[key]string{} // channel + Go type name -> message name
+var names = map[key]string{}
 
 func reg(channel, name string, v any) {
 	t := reflect.TypeOf(v)
@@ -223,22 +177,12 @@ func init() {
 	}
 }
 
-// Validate checks raw against the contract and returns the message name.
-// For the http channel the caller names the body it expects (name); for
-// enveloped channels the discriminator names it and name must be "".
 func Validate(channel, name string, raw []byte) (string, error) {
 	return validateAt(channel, name, raw, 0)
 }
 
-// ValidateOperationAt validates an operation document at version, the
-// control version of the session that carries it (operation.request), and
-// returns its kind. An operation document has no v of its own: Validate
-// checks it at MaxVersion, so it answers only whether some version accepts
-// it. ValidateOperationAt also refuses what that session's version does
-// not define: share.grant below VersionSharing, app.discover below
-// VersionDiscovery, and an app share.grant (or its repin) below
-// VersionAppSharing. The CP checks a document with it before it sends one
-// (EncodeOperationAt), and the engine when it receives one.
+// Validate checks an operation document at MaxVersion; this also refuses what the
+// carrying session's version does not define.
 func ValidateOperationAt(raw []byte, version int) (string, error) {
 	if version < Version || version > MaxVersion {
 		return "", errAt(ChanOperation, "no control version %d", version)
@@ -246,8 +190,6 @@ func ValidateOperationAt(raw []byte, version int) (string, error) {
 	return validateAt(ChanOperation, "", raw, version)
 }
 
-// DecodeOperationAt is Decode for an operation document carried on a
-// session of version (ValidateOperationAt).
 func DecodeOperationAt(raw []byte, version int) (any, error) {
 	if _, err := ValidateOperationAt(raw, version); err != nil {
 		return nil, err
@@ -255,10 +197,6 @@ func DecodeOperationAt(raw []byte, version int) (any, error) {
 	return Decode(ChanOperation, "", raw)
 }
 
-// EncodeOperationAt is Encode for an operation document that a session of
-// version will carry: a document that version does not define is refused,
-// so the CP cannot build an app share.grant for an engine below
-// VersionAppSharing.
 func EncodeOperationAt(version int, doc any) ([]byte, error) {
 	b, err := Encode(ChanOperation, doc)
 	if err != nil {
@@ -270,8 +208,6 @@ func EncodeOperationAt(version int, doc any) ([]byte, error) {
 	return b, nil
 }
 
-// validateAt is Validate; at, when not 0, is the version an operation
-// document is checked at.
 func validateAt(channel, name string, raw []byte, at int) (string, error) {
 	c, ok := theSchema.Channel(channel)
 	if !ok {
@@ -321,9 +257,6 @@ func validateAt(channel, name string, raw []byte, at int) (string, error) {
 	if m.MaxBytes > 0 && len(raw) > m.MaxBytes {
 		return "", errAt(disc, "message of %d bytes over the %d cap", len(raw), m.MaxBytes)
 	}
-	// v, if well-formed, gates the members of later versions; the envelope's
-	// own spec refuses a v the channel does not define. A frozen message is
-	// always version 1.
 	v := MaxVersion
 	if at != 0 {
 		v = at
@@ -342,8 +275,6 @@ func validateAt(channel, name string, raw []byte, at int) (string, error) {
 	return disc, theSchema.checkMessage(base, m, doc, disc, v)
 }
 
-// Decode validates raw and decodes it into the message's Go type, returned
-// as a pointer (for example *AuthChallenge). See Validate for name.
 func Decode(channel, name string, raw []byte) (any, error) {
 	n, err := Validate(channel, name, raw)
 	if err != nil {
@@ -357,9 +288,7 @@ func Decode(channel, name string, raw []byte) (any, error) {
 	if len(raw) == 0 {
 		return v.Interface(), nil
 	}
-	// The message has passed the strict reader and the schema, so its
-	// members are exactly the type's, by exact name. They are assigned one
-	// by one: the type itself refuses encoding/json (ErrUseDecode).
+	// Assigned one by one: the type itself refuses encoding/json (ErrUseDecode).
 	doc, err := protocol.ParseStrictObject(raw)
 	if err != nil {
 		return nil, errAt(n, "%v", err)
@@ -370,8 +299,6 @@ func Decode(channel, name string, raw []byte) (any, error) {
 	return v.Interface(), nil
 }
 
-// fill sets the exported fields of struct value sv from members by their
-// json names, descending into embedded structs (the envelope).
 func fill(sv reflect.Value, doc map[string]json.RawMessage) error {
 	t := sv.Type()
 	for i := 0; i < t.NumField(); i++ {
@@ -394,7 +321,6 @@ func fill(sv reflect.Value, doc map[string]json.RawMessage) error {
 	return nil
 }
 
-// ErrUseDecode is what encoding/json gets from every message type.
 var ErrUseDecode = errors.New("wire: message types are decoded with wire.Decode, not encoding/json")
 
 func (*Envelope) UnmarshalJSON([]byte) error      { return ErrUseDecode }
@@ -463,22 +389,14 @@ func (*AppRename) UnmarshalJSON([]byte) error                  { return ErrUseDe
 func (*ShareGrant) UnmarshalJSON([]byte) error                 { return ErrUseDecode }
 func (*AppDiscover) UnmarshalJSON([]byte) error                { return ErrUseDecode }
 
-// The ICE rule of the contract: every candidate belongs to the single data
-// m-line of the offer (BUNDLE, one data channel section).
 const (
 	ICEMid        = "0"
 	ICEMLineIndex = 0
 )
 
-// Encode fills the envelope (v and the discriminator) of msg, a message
-// value or pointer of a registered type, marshals it and validates the
-// result: a sender cannot emit what a receiver would refuse. v is Version;
-// EncodeV sends another of the control channel's.
+// A sender cannot emit what a receiver would refuse.
 func Encode(channel string, msg any) ([]byte, error) { return EncodeV(channel, Version, msg) }
 
-// EncodeV is Encode with envelope v set to version: the version a control
-// session negotiated, for every message after hello_ack. A frozen message
-// is always sent as version 1.
 func EncodeV(channel string, version int, msg any) ([]byte, error) {
 	rv := reflect.ValueOf(msg)
 	if rv.Kind() == reflect.Pointer {
@@ -520,12 +438,6 @@ func EncodeV(channel string, version int, msg any) ([]byte, error) {
 	return b, nil
 }
 
-// CheckVersion checks the v of a decoded control-channel message against
-// its session: a frozen message (auth.*, hello, hello_ack) and every
-// message before hello_ack are version 1; after hello_ack, every other
-// message is the negotiated version (0 means not negotiated yet). Validate
-// only knows the versions the channel defines; this knows the session's,
-// and anything else is a protocol violation (4002).
 func CheckVersion(msg any, negotiated int) error {
 	rv := reflect.ValueOf(msg)
 	if rv.Kind() == reflect.Pointer {
@@ -571,9 +483,8 @@ func (d *AppRename) setEnvelope(string)      { d.Kind = "app.rename" }
 func (d *ShareGrant) setEnvelope(string)     { d.Kind = "share.grant" }
 func (d *AppDiscover) setEnvelope(string)    { d.Kind = "app.discover" }
 
-// NewProblem returns the problem body for a code. Title and status are
-// fixed by code, so an unknown resource and one the caller may not see get
-// identical bytes: there is no "forbidden" for resources.
+// Title and status are fixed by code, so an unknown resource and a forbidden one
+// get identical bytes.
 func NewProblem(code string) (Problem, error) {
 	p, ok := problems[code]
 	if !ok {
@@ -597,26 +508,21 @@ func init() {
 		{"conflict", "Conflict", 409},
 		{"too_large", "Request too large", 413},
 		{"rate_limited", "Too many requests", 429},
-		{"unavailable", "Unavailable", 503},                 // an outage: retry later
-		{"not_reported", "Not reported yet", 409},           // the machine has sent no inventory yet
-		{"relay_exhausted", "Relay allowance used up", 403}, // a relay-only connection, the month's allowance spent
-		{"internal", "Internal error", 500},                 // a bug: retrying will not help
+		{"unavailable", "Unavailable", 503},
+		{"not_reported", "Not reported yet", 409},
+		{"relay_exhausted", "Relay allowance used up", 403},
+		{"internal", "Internal error", 500},
 		{"authorization_pending", "Authorization pending", 400},
 		{"slow_down", "Slow down", 400},
 		{"expired_token", "Expired", 400},
 		{"access_denied", "Denied", 400},
-		{"user_mismatch", "Not this user", 403}, // a dashboard request (Lem-User, or a body's user_id) for another user than the session's
-		{"alias_taken", "Name taken", 409},      // another of the tenant's active machines has that alias
-		// Sharing: an invitation for another address, or the
-		// user's own; past one of the owner's limits; a
-		// machine whose engine does not speak sharing's control version.
+		{"user_mismatch", "Not this user", 403},
+		{"alias_taken", "Name taken", 409},
 		{"invitation_mismatch", "Invitation for someone else", 403},
 		{"limit_reached", "Limit reached", 429},
 		{"engine_outdated", "Engine update needed", 409},
-		// Own tabs: a t host's token route, for a key no tab
-		// session at that host holds, distinct from the uniform not_found
-		// (own tabs switched off, a signature that does not verify), so the
-		// shell clears its partition only for a key truly unknown.
+		// Distinct from the uniform not_found so the shell clears its partition only for
+		// a key truly unknown.
 		{"unknown_key", "Unknown key", 404},
 	} {
 		problems[p.code] = Problem{Type: "about:blank", Title: p.title, Status: p.status, Code: p.code}

@@ -22,22 +22,8 @@ import (
 	"strings"
 )
 
-// Unit rendering, frozen at v0.1.0. The
-// templates are data from the signed tarball; any binary renders any
-// release's templates with exactly two placeholders in exactly two
-// contexts:
-//
-//   - @LEM_BIN@ or @TMUX_BIN@ as a whole word of an ExecStart= line,
-//     rendered as a double-quoted word;
-//   - as the whole value of an Environment=NAME= assignment, rendered as
-//     the double-quoted assignment "NAME=value";
-//
-// and never in tmux.conf. In both contexts % is doubled (a systemd
-// specifier); in ExecStart $ is doubled too (variable expansion). A path
-// with a double quote, a backslash or a control character is refused
-// rather than escaped further. Any other @NAME@ token, or a placeholder
-// anywhere else (a comment, WorkingDirectory=, tmux.conf, part of a word),
-// refuses the template, so nothing is switched.
+// Frozen at v0.1.0: any binary must render any release's templates. % is doubled (a systemd specifier),
+// and $ too in ExecStart; a path that would need more escaping is refused, as is a placeholder anywhere else.
 
 const (
 	phLem  = "@LEM_BIN@"
@@ -49,11 +35,8 @@ var (
 	envNameRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 )
 
-// templateNames are the three files a release's units/ holds, in the
-// order they are placed.
 var templateNames = []string{unitTmux, unitEngine, tmuxConf}
 
-// renderValues are the absolute paths the placeholders stand for.
 type renderValues struct {
 	LemBin, TmuxBin string
 }
@@ -73,7 +56,6 @@ func templateErr(name string, line int, format string, args ...any) error {
 		"this release's unit templates break the frozen placeholder rules; nothing was changed. Report it, and stay on the installed version")
 }
 
-// checkPath refuses a value the two contexts cannot carry safely.
 func checkPath(p string) error {
 	if !filepath.IsAbs(p) {
 		return fmt.Errorf("%q is not an absolute path", p)
@@ -89,7 +71,6 @@ func checkPath(p string) error {
 	return nil
 }
 
-// render substitutes the placeholders in the template name.
 func render(name string, tmpl []byte, v renderValues) ([]byte, error) {
 	for _, p := range []string{v.LemBin, v.TmuxBin} {
 		if err := checkPath(p); err != nil {

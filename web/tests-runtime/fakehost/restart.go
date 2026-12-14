@@ -15,34 +15,8 @@
 
 package main
 
-// The ICE restart, as the engine does it
-// (internal/engine/host/restart.go): control connection.restart (v5) on an
-// established connection restarts its ICE with the fresh servers, the same
-// certificate and transport policy, a new offer with the same fp_H and a
-// fresh HP; the answer's fp_B must be cnf; then stream-0 session.ping, and
-// connection.established only once its session.pong comes back with the
-// same n. Machine alpha speaks control versions 1-5; beta speaks 1 only, as
-// an engine from before the restart (v0.1.10 and earlier speak up to 4),
-// which the fake CP then refuses a restart for, as the CP does.
-//
-// Test API (:8091/restart):
-//   ?do=disconnected  every established connection says connection.disconnected
-//                     as the engine does on ICE disconnected
-//   ?do=cut           a path cut (cut.go): every UDP socket of the fake's ICE
-//                     open now goes silent both ways, for good; an
-//                     established connection's ICE goes disconnected and
-//                     says so (connection.disconnected), and only a restart,
-//                     which gathers anew, brings a path back
-//   ?ice=late         a restart round's candidates are sent lateICEDelay
-//                     after they were gathered (?ice=now after): they reach a
-//                     frame after the restart's offer is in place
-//   ?pong=ignore      session.pong is not taken: no restart is ever
-//                     established (the frame's DTLS gone, Firefox's case)
-//   ?pong=take        back to taking it
-//   ?offer=other-fp   a restart's offer names another certificate's fp_H,
-//                     with a genuine HP over it: the host's own key, another
-//                     identity (refused however well signed)
-//   ?offer=same       back to the connection's own
+// beta speaks control version 1 only, as an engine from before the restart, so the fake CP
+// refuses it a restart.
 
 import (
 	"crypto/ed25519"
@@ -64,10 +38,8 @@ import (
 
 const alphaID = "m_01JDX5Q0Z8K3M4N5P6R7S8T9MA"
 
-// lateICEDelay is how late ?ice=late sends a restart round's candidates.
 const lateICEDelay = 800 * time.Millisecond
 
-// protoOf is the control versions a machine's fake engine speaks.
 func protoOf(machineID string) []int {
 	if machineID == alphaID {
 		return []int{1, 2, 3, 4, 5}
@@ -128,8 +100,6 @@ func restartAPI(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// restart is connection.restart: only an established connection with no
-// restart in flight (the engine's refusal ends the connection).
 func (s *session) restart(list []any) {
 	s.mu.Lock()
 	ok := s.estab && !s.closed && !s.restarting
@@ -175,7 +145,6 @@ func (s *session) restart(list []any) {
 
 var fpLine = regexp.MustCompile(`a=fingerprint:sha-256 [0-9A-Fa-f:]+`)
 
-// sendOffer sends an offer with a fresh HP over its fp_H.
 func (s *session) sendOffer(sdp string) {
 	m := s.c.m
 	fpH, err := protocol.ParseSDPFingerprint(sdp)
@@ -195,8 +164,6 @@ func (s *session) sendOffer(sdp string) {
 	s.c.send(map[string]any{"type": "connection.offer", "cid": s.cid, "sdp": sdp, "hp": base64.RawURLEncoding.EncodeToString(sig)})
 }
 
-// restartAnswered is the restart's answer, taken (fp_B is cnf, checked by
-// answer): the round trip's ping goes, and SCTP carries it once a path does.
 func (s *session) restartAnswered() {
 	var b [16]byte
 	_, _ = rand.Read(b[:])
@@ -208,8 +175,6 @@ func (s *session) restartAnswered() {
 	s.sendControlFin(map[string]any{"type": "session.ping", "n": n})
 }
 
-// pong is a stream-0 session.pong: the restart is established when it
-// echoes the ping, and the peer's certificate is still cnf.
 func (s *session) pong(n string) {
 	if ignorePong.Load() {
 		logbook.add("restarts", map[string]any{"machine": s.c.m.id, "cid": s.cid, "phase": "pong-ignored"})
@@ -234,7 +199,6 @@ func (s *session) pong(n string) {
 	s.c.send(map[string]any{"type": "connection.established", "cid": s.cid})
 }
 
-// iceServers is a control message's ice_servers.
 func iceServers(list []any) []webrtc.ICEServer {
 	var out []webrtc.ICEServer
 	for _, x := range list {
@@ -252,9 +216,6 @@ func iceServers(list []any) []webrtc.ICEServer {
 	return out
 }
 
-// disconnected is the engine's connection.disconnected: an established
-// connection's ICE went disconnected, on an engine at control version 5,
-// at most once in 5 s, never during a restart.
 func (s *session) disconnected() {
 	s.mu.Lock()
 	ok := s.estab && !s.closed && !s.restarting && time.Since(s.saidDown) >= 5*time.Second

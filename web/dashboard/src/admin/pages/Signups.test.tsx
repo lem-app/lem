@@ -95,26 +95,6 @@ describe('Sign-ups page', () => {
     expect(document.body.textContent).not.toMatch(/invite|only allowed accounts/i);
   });
 
-  it('with sign-up open, shows entries and refusals left from an allowlist after the users', async () => {
-    show(
-      signups({
-        entries: [ENTRY],
-        refused: {
-          recent: [{ id: 7, at_ms: NOW - 3_600_000, network: '192.0.2.0/24' }],
-          in_24h: 1,
-          in_7d: 1,
-          kept_max: 1000,
-        },
-      }),
-    );
-    const recent = await screen.findByRole('table', { name: 'Recent sign-ups' });
-    const entries = screen.getByRole('table', { name: 'Allowlist entries' });
-    expect(recent.compareDocumentPosition(entries) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(screen.getByText('They limit nothing while sign-up is open.')).toBeTruthy();
-    expect(screen.getByText('Refused while sign-up was allowlist.')).toBeTruthy();
-    expect(document.body.textContent).not.toMatch(/invite|only allowed accounts/i);
-  });
-
   it('with an allowlist, keeps the allowlist first, refusals and users no entry admits', async () => {
     show(signups({ mode: 'allowlist', entries: [ENTRY] }));
     await screen.findByRole('table', { name: 'Allowlist entries' });

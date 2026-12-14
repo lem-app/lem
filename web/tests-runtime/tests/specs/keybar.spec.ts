@@ -91,7 +91,19 @@ async function keyboardUp(page: Page, s: Size): Promise<void> {
   const typing = s.viewport.width < 768
     && (await ws.getAttribute('data-full')) === null
     && (await page.evaluate(() => document.activeElement?.tagName === 'IFRAME'));
-  if (typing) await expect(ws).toHaveAttribute('data-typing', 'true');
+  if (typing) {
+    await expect(ws).toHaveAttribute('data-typing', 'true');
+    // The chrome steps aside, the panes' box grows, and the tiling lays the
+    // focused frame out to its foot once it has measured that box, which a
+    // loaded WebKit does late: still frames are not yet the final ones.
+    await expect
+      .poll(() => page.evaluate(() => {
+        const f = document.activeElement?.getBoundingClientRect();
+        const p = document.querySelector('[data-testid="panes"]')?.getBoundingClientRect();
+        return f !== undefined && p !== undefined && Math.abs(p.bottom - f.bottom) <= 2;
+      }))
+      .toBe(true);
+  }
   // The tiling lays the panes out again as the phone bar steps aside: a key
   // is pressed once the frames are still.
   const rects = () => page.evaluate(() => [...document.querySelectorAll('iframe')].map((f) => JSON.stringify(f.getBoundingClientRect())).join());
@@ -105,6 +117,9 @@ async function keyboardUp(page: Page, s: Size): Promise<void> {
       return seen.every((x) => x === seen[0]);
     })
     .toBe(true);
+  // Through the tiling's settle after that layout no frame takes the
+  // pointer: a press then lands on the dashboard and takes the focus away.
+  await expect(ws.getByTestId('panes')).not.toHaveAttribute('data-settling', 'true');
 }
 const keyboardDown = (page: Page, s: Size) => page.setViewportSize(s.viewport);
 

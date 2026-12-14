@@ -20,23 +20,11 @@ import (
 	"time"
 )
 
-// RelayFallbackAfter is how long an end of a relay-only connection waits
-// for a relay candidate over UDP before it gathers over TCP and TLS
-// instead. A UDP allocation takes two round trips to the
-// relay; this leaves room for a few retransmissions. The browser's
-// resource frame waits as long (lem-frame.js RELAY_FALLBACK_MS).
+// The browser's resource frame waits as long (lem-frame.js RELAY_FALLBACK_MS).
 const RelayFallbackAfter = 2 * time.Second
 
-// RelayTiers splits a relay-only connection's ICE servers in the order an
-// end gathers on them: first the turn: URLs over UDP, then,
-// only if they gave no relay candidate within RelayFallbackAfter, the
-// turn:?transport=tcp and turns: ones. coturn's user-quota counts every
-// allocation, and an end allocates once per TURN URL it is given, so
-// offering both at once cost each end two (Chromium three); in tiers it
-// costs one, and a network that blocks UDP still reaches the relay over
-// TLS. STUN entries go into both tiers (a relay-only end gathers no
-// server-reflexive candidate anyway). ok is false when either tier has no
-// TURN URL: then the servers are used as they are, all at once.
+// coturn's user-quota counts every allocation, and an end allocates once per TURN URL it is given:
+// offered at once they cost each end two (Chromium three); in tiers, one.
 func RelayTiers(servers []ICEServer) (first, fallback []ICEServer, ok bool) {
 	var udpN, otherN int
 	for _, s := range servers {
@@ -70,9 +58,6 @@ func RelayTiers(servers []ICEServer) (first, fallback []ICEServer, ok bool) {
 	return first, fallback, true
 }
 
-// RelayURLTier is an ICE server URL's tier: 0 for stun: and stuns:, 1 for
-// turn: over UDP (transport=udp, or no transport, which is UDP), 2 for
-// turn: over TCP and for turns:.
 func RelayURLTier(u string) int {
 	scheme, rest, _ := strings.Cut(strings.ToLower(u), ":")
 	switch scheme {

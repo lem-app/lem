@@ -20,28 +20,21 @@ import (
 	"path/filepath"
 )
 
-// Layout is where everything goes. It is computed by
-// LayoutFrom from environment values main passes in; nothing in this
-// package reads the environment or resolves HOME itself, so
-// a test's layout is a temporary directory and nothing else.
+// Nothing in this package reads the environment or resolves HOME itself.
 type Layout struct {
-	Home       string // $HOME
-	ConfigHome string // effective $XDG_CONFIG_HOME
-	StateHome  string // effective $XDG_STATE_HOME
-	DataHome   string // effective $XDG_DATA_HOME
-	CacheHome  string // effective $XDG_CACHE_HOME
-	RuntimeDir string // $XDG_RUNTIME_DIR, "" if unset
+	Home       string
+	ConfigHome string
+	StateHome  string
+	DataHome   string
+	CacheHome  string
+	RuntimeDir string
 
-	// OS is runtime.GOOS, set by main: "darwin" is macOS under launchd;
-	// anything else, "" included, is Linux under
-	// systemd --user, exactly as before.
+	// Anything but "darwin", "" included, is Linux under systemd --user.
 	OS string
 }
 
-// darwin reports a macOS layout.
 func (l Layout) darwin() bool { return l.OS == "darwin" }
 
-// goos is the release platform of this layout.
 func (l Layout) goos() string {
 	if l.darwin() {
 		return "darwin"
@@ -49,10 +42,6 @@ func (l Layout) goos() string {
 	return "linux"
 }
 
-// LayoutFrom computes the layout from environment values (HOME and the
-// XDG_* variables), with the XDG rules: an unset or relative value means
-// the default under HOME. It is used for the shell's environment and for
-// the user manager's alike, so the two can be compared.
 func LayoutFrom(env map[string]string) Layout {
 	home := env["HOME"]
 	xdg := func(name, def string) string {
@@ -74,8 +63,7 @@ func LayoutFrom(env map[string]string) Layout {
 	return l
 }
 
-// Fixed names. They are the code's, and the uninstaller computes
-// its delete set from them, never from install.json alone.
+// The uninstaller computes its delete set from these, never from install.json alone.
 const (
 	unitEngine   = "lem-engine.service"
 	unitTmux     = "lem-tmux.service"
@@ -87,25 +75,18 @@ const (
 	previousLink = "previous"
 	stagingMark  = ".lem-staging"
 
-	// macOS: the two LaunchAgents' files (their
-	// labels are the names without .plist), the tmux socket's directory
-	// inside the library, and the socket. Frozen at the first darwin
-	// release, like the systemd unit names.
+	// Frozen at the first darwin release, like the systemd unit names.
 	plistEngine = EngineLabel + ".plist"
 	plistTmux   = "gg.lem.tmux.plist"
 	runDir      = "run"
 	tmuxSock    = "tmux.sock"
-	// copyFIFODir is the engine's directory for its program-copy FIFOs,
-	// run/copy (tmux.DefaultCopyDir on darwin): the engine makes it at
-	// its start, so it is in no record.
+	// The engine makes it at its start, so it is in no record.
 	copyFIFODir = "copy"
 	engineLog   = "engine.log"
-	// maxSockPath bounds the socket's path: sun_path is 104 bytes on
-	// macOS, and tmux needs its terminating NUL.
+	// sun_path is 104 bytes on macOS, and tmux needs its terminating NUL.
 	maxSockPath = 100
 )
 
-// engineUnit and tmuxUnit are the supervisor's file names for the two jobs.
 func (l Layout) engineUnit() string {
 	if l.darwin() {
 		return plistEngine
@@ -120,8 +101,6 @@ func (l Layout) tmuxUnit() string {
 	return unitTmux
 }
 
-// templateNames are the three files a release's units/ holds for this
-// platform, in the order they are placed.
 func (l Layout) templateNames() []string {
 	if l.darwin() {
 		return darwinTemplateNames
@@ -131,25 +110,17 @@ func (l Layout) templateNames() []string {
 
 var darwinTemplateNames = []string{plistTmux, plistEngine, tmuxConf}
 
-// RunDir is ~/.local/lib/lem/run (0700), the tmux socket's directory on
-// macOS, created and recorded by the installer: macOS has no
-// XDG_RUNTIME_DIR, and $TMPDIR is cleaned of unaccessed files.
+// macOS has no XDG_RUNTIME_DIR, and $TMPDIR is cleaned of unaccessed files.
 func (l Layout) RunDir() string { return filepath.Join(l.Lib(), runDir) }
 
-// TmuxSock is the tmux socket on macOS, rendered into both plists.
 func (l Layout) TmuxSock() string { return filepath.Join(l.RunDir(), tmuxSock) }
 
-// EngineLog is the engine's own log file on macOS (it rotates it itself).
 func (l Layout) EngineLog() string { return filepath.Join(l.StateDir(), engineLog) }
 
-// Lib is ~/.local/lib/lem (0700): version directories, current, previous,
-// install.json, .lock and .staging-*.
 func (l Layout) Lib() string { return filepath.Join(l.Home, ".local", "lib", "lem") }
 
-// BinDir is ~/.local/bin, where the lem symlink goes.
 func (l Layout) BinDir() string { return filepath.Join(l.Home, ".local", "bin") }
 
-// UnitDir is $XDG_CONFIG_HOME/systemd/user; on macOS ~/Library/LaunchAgents.
 func (l Layout) UnitDir() string {
 	if l.darwin() {
 		return filepath.Join(l.Home, "Library", "LaunchAgents")
@@ -157,18 +128,13 @@ func (l Layout) UnitDir() string {
 	return filepath.Join(l.ConfigHome, "systemd", "user")
 }
 
-// ConfDir is $XDG_CONFIG_HOME/lem (tmux.conf, ca.pem).
 func (l Layout) ConfDir() string { return filepath.Join(l.ConfigHome, "lem") }
 
-// StateDir is $XDG_STATE_HOME/lem, the engine's. The installer reads it
-// (status.json, schemas, cp_origin) and never writes there; only
-// uninstall --purge-state renames it.
+// The installer never writes here; only uninstall --purge-state renames it.
 func (l Layout) StateDir() string { return filepath.Join(l.StateHome, "lem") }
 
-// CurrentBin is the path the units run: current/lem.
 func (l Layout) CurrentBin() string { return filepath.Join(l.Lib(), currentLink, "lem") }
 
-// check refuses a layout the installer cannot keep inside HOME.
 func (l Layout) check() error {
 	if !filepath.IsAbs(l.Home) || l.Home == "/" {
 		return refuse(ErrLayout, fmt.Sprintf("HOME is %q", l.Home), "set HOME to your home directory")
@@ -180,9 +146,7 @@ func (l Layout) check() error {
 	return nil
 }
 
-// createdDirs are the directories the installer may create, outermost
-// first, and so the only ones uninstall may remove (when recorded as
-// created and empty).
+// The only directories uninstall may remove (when recorded as created and empty).
 func (l Layout) createdDirs() []string {
 	var out []string
 	seen := map[string]bool{}

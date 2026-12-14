@@ -36,30 +36,17 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// Sharing between Lem users. The engine holds the shares
-// (state.json, schema 2) and is the authority for them: the owner's
-// share.grant operation adds or renews one, policy.revoke's grants delete
-// them, and a share ends with its resource (state.PruneShares) and at its
-// not_after (the verifier's lease timer). A non-owner is admitted to a
-// stream only through a share found here, by the verifier and again by
-// admitGrant (admission step 2).
+// The engine is the authority for shares: a non-owner is admitted only through a share found here.
 
-// Role maxima: fixed safety rules, enforced by the engine
-// as well as the CP. not_after is at most this far after the share.grant
-// that sets it, in CP time.
+// Fixed safety rules, enforced by the engine as well as the CP.
 var maxShareLife = map[protocol.Role]time.Duration{
 	protocol.RoleTerminalViewer: protocol.MaxShareLifetime,
 	protocol.RoleTerminalTypist: 30 * 24 * time.Hour,
 	protocol.RoleAppUser:        protocol.MaxShareLifetime,
 }
 
-// Share implements protocol.ShareStore (VerifierConfig.Shares).
 func (m *Manager) Share(id string) (protocol.Share, bool) { return m.cfg.Store.Share(id) }
 
-// OnSharesChanged sets f, called after every write that changed the
-// shares (a grant, a renewal, a revocation, a resource that ended). The
-// engine sets it to PermitVerifier.PolicyChanged, so that a lease the new
-// list no longer admits closes at once and the others re-arm their timers.
 func (m *Manager) OnSharesChanged(f func()) {
 	m.shMu.Lock()
 	m.sharesChanged = f
@@ -76,8 +63,6 @@ func (m *Manager) sharesDidChange() {
 	}
 }
 
-// RevokeShares persists policy.revoke's grants (state.RevokeShares) and
-// then closes what they admitted (OnSharesChanged).
 func (m *Manager) RevokeShares(ids []string, cpNow time.Time) error {
 	err := m.update(func(st *state.State) error {
 		st.RevokeShares(ids, cpNow)
@@ -89,8 +74,6 @@ func (m *Manager) RevokeShares(ids []string, cpNow time.Time) error {
 	return err
 }
 
-// shareItems is inventory.snapshot's grants (v2), with held (v4; the
-// control session drops it below).
 func (m *Manager) shareItems(st *state.State) []wire.ShareItem {
 	out := make([]wire.ShareItem, 0, len(st.Shares))
 	for _, s := range st.Shares {
@@ -104,11 +87,7 @@ func (m *Manager) shareItems(st *state.State) []wire.ShareItem {
 	return out
 }
 
-// guestAdmitted is admission step 2 for a non-owner: the grant came through a share (Via, set only by the
-// verifier on a guest connection lease), the principal is a user of the
-// owner's issuer and tenant other than the owner, and the share, read
-// again here, admits this subject, target and connection action now in CP
-// time. Operations are never admitted this way: their grants carry no Via.
+// Operations are never admitted this way: their grants carry no Via.
 func (m *Manager) guestAdmitted(g protocol.Grant, act protocol.Action, target resource.Ref) bool {
 	o := m.cfg.Owner
 	if g.Via == "" || g.Principal.Issuer != o.Issuer || g.Principal.Tenant != o.Tenant || g.Principal.Subject == o.Subject {
@@ -117,9 +96,7 @@ func (m *Manager) guestAdmitted(g protocol.Grant, act protocol.Action, target re
 	switch act {
 	case protocol.ActTerminalAttach, protocol.ActTerminalView:
 	case protocol.ActAppOpen:
-		// An app's guest only on a session at version 4,
-		// as the verifier also requires: below it, the controls sharing an
-		// app needs are not the session's contract.
+		// Below version 4 an app's guest is refused here too, not only by the verifier.
 		if !m.appSharing() {
 			return false
 		}
@@ -131,15 +108,6 @@ func (m *Manager) guestAdmitted(g protocol.Grant, act protocol.Action, target re
 	return ok && nowOK && sh.Admits(g.Principal.Subject, target, act, now)
 }
 
-// shareGrant is share.grant, called with opMu held
-// once the owner's grant, the idempotency key and the target (existing and
-// active) were admitted; it ends the section. One write checks the rest,
-// adds or renews the share and records the operation, so there is nothing
-// for a write-ahead to cover. Refused, as invalid_argument and recorded so
-// that a resend of the key gets the same answer: a grantee that is the
-// owner; a role of another kind than the target; not_after not after now
-// or past the role's longest; an ID that is a tombstone, or held with
-// another grantee, resource or role. too_large past MaxShares.
 func (m *Manager) shareGrant(op resource.Operation, g protocol.Grant, a *wire.ShareGrantArgs, rawArgs json.RawMessage, refuse func(*resource.Error) Outcome) Outcome {
 	invalid := func(msg string) Outcome {
 		return refuse(resource.Errorf(resource.ErrInvalidArgument, msg, ""))
@@ -168,12 +136,8 @@ func (m *Manager) shareGrant(op resource.Operation, g protocol.Grant, a *wire.Sh
 	case a.Repin && op.Target.Kind != resource.KindApp:
 		return invalid("repin is an app share's only")
 	}
-	// An app share pins, for its guests, the program serving the app's port
-	// now: taken for a new share and a repin, kept by a
-	// renewal. An app that is not running, or whose program cannot be
-	// told, is not shared: unavailable, retryable and not recorded, so a
-	// resend once it runs is answered afresh. Nothing is drawn inside an
-	// app, so display is not kept.
+	// No pin, no share: an app not running, or whose program cannot be told, is refused unavailable
+	// and not recorded, so a resend once it runs is answered afresh.
 	display := a.Display
 	var pin *state.ProgramPin
 	if op.Target.Kind == resource.KindApp {
@@ -200,7 +164,6 @@ func (m *Manager) shareGrant(op resource.Operation, g protocol.Grant, a *wire.Sh
 			conflict = true
 			return resource.Errorf(resource.ErrInvalidArgument, "share revoked", a.GrantID)
 		}
-		// Expired shares go on any share write; they admit nothing already.
 		kept := st.Shares[:0]
 		for _, s := range st.Shares {
 			if s.NotAfter.After(now) || s.ID == a.GrantID {
@@ -211,9 +174,7 @@ func (m *Manager) shareGrant(op resource.Operation, g protocol.Grant, a *wire.Sh
 		i := st.FindShare(a.GrantID)
 		switch {
 		case a.Repin:
-			// The owner's Continue sharing: only a share held with exactly
-			// these values, whose not_after it never changes; anything else
-			// changes nothing (it must not add or renew a share).
+			// Continue sharing must never add or renew a share.
 			if i < 0 || st.Shares[i].Grantee != a.Grantee.Sub || st.Shares[i].Resource != op.Target ||
 				st.Shares[i].Role != role || !st.Shares[i].NotAfter.Equal(notAfter) || st.Shares[i].Program == nil {
 				conflict = true
@@ -232,7 +193,7 @@ func (m *Manager) shareGrant(op resource.Operation, g protocol.Grant, a *wire.Sh
 			}
 		default:
 			if op.Target.Kind == resource.KindApp && pin == nil {
-				// Gone since it was read: never an app share without a pin.
+				// never an app share without a pin
 				return resource.Errorf(resource.ErrUnavailable, "the share changed: send it again", "")
 			}
 			if len(st.Shares) >= state.MaxShares {
@@ -257,7 +218,6 @@ func (m *Manager) shareGrant(op resource.Operation, g protocol.Grant, a *wire.Sh
 		return Outcome{Key: op.Key, State: resource.OpFailed, Error: resource.AsError(err)}
 	}
 	if repinned {
-		// The new pin admits what serves the port now: the hold clears.
 		m.setHeld(a.GrantID, op.Target.ID, false)
 	}
 	m.journalOp(done, rawArgs)
@@ -265,9 +225,6 @@ func (m *Manager) shareGrant(op resource.Operation, g protocol.Grant, a *wire.Sh
 	return outcomeOf(done)
 }
 
-// presence is one live attachment to a terminal: who (a user ID, the
-// owner's included) and how (control or view). For a guest, the share's
-// role and display name, for the one-line notice in the session.
 type presence struct {
 	sub, mode string
 	guest     bool
@@ -275,7 +232,6 @@ type presence struct {
 	display   string
 }
 
-// attachedBy is inventory.snapshot's attached_by (v2), in a stable order.
 func (m *Manager) attachedBy() []wire.Attachment {
 	m.attMu.Lock()
 	defer m.attMu.Unlock()
@@ -299,8 +255,6 @@ func (m *Manager) attachedBy() []wire.Attachment {
 			out = append(out, wire.Attachment{Resource: id, Sub: p.sub, Mode: p.mode})
 		}
 	}
-	// Apps (v4; the control session drops them below): one entry per
-	// connection using one.
 	for _, a := range m.appAttachedLocked() {
 		if len(out) == 1024 {
 			return out
@@ -310,7 +264,6 @@ func (m *Manager) attachedBy() []wire.Attachment {
 	return out
 }
 
-// shareDisplay is the display name a share carries, or "".
 func (m *Manager) shareDisplay(id string) string {
 	st := m.cfg.Store.Snapshot()
 	if st == nil {
@@ -322,34 +275,11 @@ func (m *Manager) shareDisplay(id string) string {
 	return ""
 }
 
-// announceTimeout bounds the one tmux call of a join or leave line.
 const announceTimeout = 2 * time.Second
 
-// Join lines (a person at the machine sees who is there
-// too). Lines are about people, never attachments: one guest may hold
-// several attachments (MaxGuestStreams), a typist may also open view
-// ones, and two people may show the same name (every unnamed guest is
-// Someone; a grantee chooses their own). So what a line says of a guest
-// is derived from their live attachments in m.who, keyed by subject, and
-// compared with what the owner was last told:
-//
-//   - `"Bob" joined (viewing)`: present, after being gone;
-//   - `"Bob" joined (can type)`: holds a can-type attachment, after
-//     holding none, whether he was gone or viewing;
-//   - `"Bob" now viewing`: views, after being shown able to type; also
-//     after a can-type join in the same line, for one who gained and lost
-//     a can-type attachment between two lines;
-//   - `"Bob" left`: his last attachment closed. Also for one who came and
-//     went between two lines;
-//   - `"Bob" left (could type)`: the same, for one not shown able to type
-//     who held a can-type attachment since the last line (he joined to
-//     type, or a viewer gained one, and left before a line showed it).
-//
-// So the owner is never left believing that someone who can type cannot,
-// nor that someone present has left.
+// Lines are about people, not attachments, compared with what the owner was last told, so the
+// owner never believes someone who can type cannot, nor that someone present has left.
 
-// level is what a guest can do in a terminal, from their live
-// attachments: nothing (gone), view, or type (a control attachment).
 type level int
 
 const (
@@ -358,7 +288,6 @@ const (
 	typing
 )
 
-// levelLocked is sub's level in terminal id now; attMu held.
 func (m *Manager) levelLocked(id, sub string) level {
 	l := gone
 	for _, p := range m.who[id] {
@@ -373,12 +302,8 @@ func (m *Manager) levelLocked(id, sub string) level {
 	return l
 }
 
-// shownName is how a line names a guest. A display name is the guest's
-// own words: it is quoted, with no quote of its own, so that a name such
-// as `Bob left, Carol joined (can type)` cannot pass for the line's own
-// text. The provider keeps every letter and
-// digit and may drop the rest (tmux's notifyText), so a name with neither
-// would show as "": it is Someone, as is no name.
+// Quoted, so a name like `Bob left, Carol joined (can type)` cannot pass for the line's own text;
+// one that would show empty is Someone.
 func shownName(display string) string {
 	d := strings.ReplaceAll(display, `"`, "")
 	if !strings.ContainsFunc(d, isLetterOrDigit) {
@@ -390,11 +315,8 @@ func shownName(display string) string {
 	return `"` + d + `"`
 }
 
-// announceLocked records, with attMu held and m.who already changed, that
-// guest who's attachments to terminal id changed: attached, or released.
-// Under attMu, so that a line (takeNoteLine, which reads m.who under the
-// same lock) sees every change it is told of, and is told of every change
-// it sees. Best effort: a failed line changes no access.
+// Under attMu, so a line reading m.who sees every change it is told of. Best effort: a failed
+// line changes no access.
 func (m *Manager) announceLocked(id string, who presence, attached bool) {
 	n, ok := m.terminals.(provider.TerminalNotifier)
 	if !ok || !who.guest {
@@ -416,11 +338,8 @@ func (m *Manager) announceLocked(id string, who presence, attached bool) {
 	m.armLocked(id, n, q)
 }
 
-// copyPausedText is the line a terminal shows as its first typist joins
-// (pauseCopies), after the join.
 const copyPausedText = "program copy is paused while someone else can type here"
 
-// notice queues text, a notice of terminal id's next line, once.
 func (m *Manager) notice(id string, n provider.TerminalNotifier, text string) {
 	m.noteMu.Lock()
 	defer m.noteMu.Unlock()
@@ -431,7 +350,6 @@ func (m *Manager) notice(id string, n provider.TerminalNotifier, text string) {
 	m.armLocked(id, n, q)
 }
 
-// queueLocked is terminal id's queue; noteMu held.
 func (m *Manager) queueLocked(id string) *noteQueue {
 	q := m.notes[id]
 	if q == nil {
@@ -441,9 +359,7 @@ func (m *Manager) queueLocked(id string) *noteQueue {
 	return q
 }
 
-// armLocked schedules q's line; noteMu held. Coalesced: at most one line per terminal every announceGap, carrying what
-// changed since, so a guest who opens and closes streams in a loop cannot
-// flood the owner's screen.
+// Coalesced, so a guest opening and closing streams in a loop cannot flood the owner's screen.
 func (m *Manager) armLocked(id string, n provider.TerminalNotifier, q *noteQueue) {
 	if q.armed || m.hooks.holdNotes {
 		return
@@ -453,15 +369,7 @@ func (m *Manager) armLocked(id string, n provider.TerminalNotifier, q *noteQueue
 	time.AfterFunc(max(wait, 0), func() { m.flushNotes(id, n) })
 }
 
-// announceGap is the least time between two join lines in one terminal.
-// A line names every can-type join, first, as there are at most as many
-// as guest attachments; then at most maxNamedDepartures departures,
-// counting the rest, so that, with ordinary names, an 80-column line
-// still shows what follows (`Lem: "Dave" joined (can type), "Alice" left,
-// "Carol" left, 3 more left` is 70 columns; tmux cuts a line at the
-// client's width); and viewers while the line has room for
-// maxAnnounceLines entries, counting the rest. maxAnnounceName is the
-// characters of a name it shows.
+// tmux cuts a line at the client's width; these keep an 80-column line showing what follows.
 var announceGap = 2 * time.Second
 
 const (
@@ -470,43 +378,34 @@ const (
 	maxAnnounceName    = 40
 )
 
-// noteQueue is one terminal's join lines: what the owner was last told,
-// and what changed since.
 type noteQueue struct {
-	shown   map[string]level   // each guest the last lines showed present, by subject
-	changed map[string]*change // guests whose attachments changed since, by subject
-	order   []string           // changed's subjects, in the order of their first change
-	notices []string           // notices not yet shown, in order
-	armed   bool               // a line is scheduled
-	last    time.Time          // the last line
+	shown   map[string]level
+	changed map[string]*change
+	order   []string
+	notices []string
+	armed   bool
+	last    time.Time
 }
 
-// change is one guest's since the last line: the name to show (from
-// their latest attachment's share), and whether they attached a can-type
-// attachment.
 type change struct {
 	name    string
 	sawType bool
 }
 
-// noteKind orders a line's entries.
 type noteKind int
 
 const (
-	noteTyping noteKind = iota // a can-type join
-	noteLeft                   // a departure
-	noteNotice                 // a notice
-	noteOther                  // a viewer's join, a typist now viewing
+	noteTyping noteKind = iota
+	noteLeft
+	noteNotice
+	noteOther
 )
 
-// noteItem is one entry of a line.
 type noteItem struct {
 	kind noteKind
 	text string
 }
 
-// personItems is what a line says of one guest who was shown at prev and
-// is at cur now; sawType: they attached a can-type attachment since.
 func personItems(name string, prev, cur level, sawType bool) []noteItem {
 	if cur == gone {
 		if sawType && prev != typing {
@@ -529,13 +428,8 @@ func personItems(name string, prev, cur level, sawType bool) []noteItem {
 	return out
 }
 
-// noteLine is the line for items. tmux cuts a line at the client's width,
-// so the order is what an owner must not miss. Every can-type join first:
-// a hidden one is the dangerous direction, and two departures with
-// 40-character names alone take more than 80 columns. Then departures, at most maxNamedDepartures named (an owner
-// must never miss that someone left, and "…, 4 more" can hide it); the notices (the copy pause, about a can-type join); viewers while
-// the line has room; and last the counts, of departures and viewers not
-// named. No entry is ever dropped: each is named or counted.
+// tmux cuts a line at the client's width, so can-type joins come first, then departures. No entry
+// is dropped: each is named or counted.
 func noteLine(items []noteItem) string {
 	var by [noteOther + 1][]string
 	for _, it := range items {
@@ -557,8 +451,6 @@ func noteLine(items []noteItem) string {
 	return strings.Join(parts, ", ")
 }
 
-// takeNoteLine is terminal id's next line, from what changed since the
-// last; what it says is recorded as shown.
 func (m *Manager) takeNoteLine(id string) string {
 	m.attMu.Lock()
 	defer m.attMu.Unlock()
@@ -587,7 +479,6 @@ func (m *Manager) takeNoteLine(id string) string {
 	return noteLine(items)
 }
 
-// flushNotes shows a terminal's next line.
 func (m *Manager) flushNotes(id string, n provider.TerminalNotifier) {
 	text := m.takeNoteLine(id)
 	if text == "" || m.isClosed() {
@@ -599,15 +490,12 @@ func (m *Manager) flushNotes(id string, n provider.TerminalNotifier) {
 	switch {
 	case err == nil:
 	case errors.Is(err, tmux.ErrNoNotify):
-		// The same on every join on this tmux: said once a process.
 		noNotifyOnce.Do(func() { log.Printf("resources: no join lines: %v", err) })
 	default:
 		log.Printf("resources: %s: join line: %v", id, err)
 	}
 }
 
-// noNotifyOnce: a tmux with no display-message -c is logged once.
 var noNotifyOnce sync.Once
 
-// isLetterOrDigit: what every provider shows of a display name.
 func isLetterOrDigit(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }

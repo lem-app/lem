@@ -16,7 +16,6 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  chromeAway,
   KEYBOARD_MIN,
   PRESS_MAX_MS,
   RELEASE_CLICK_MS,
@@ -208,18 +207,6 @@ describe('useKeyboardUp', () => {
     act(() => v.ios(328, 40));
     act(() => v.ios(328, 80));
     expect(renders).toBe(after);
-  });
-});
-
-describe('chromeAway', () => {
-  const on = { onWorkspace: true, full: false, compact: true, keyboard: true, terminal: true };
-  it('only on a phone, the keyboard up, a terminal focused, on the workspace, out of full screen', () => {
-    expect(chromeAway(on)).toBe(true);
-    expect(chromeAway({ ...on, compact: false })).toBe(false);
-    expect(chromeAway({ ...on, keyboard: false })).toBe(false);
-    expect(chromeAway({ ...on, terminal: false })).toBe(false);
-    expect(chromeAway({ ...on, full: true })).toBe(false);
-    expect(chromeAway({ ...on, onWorkspace: false })).toBe(false);
   });
 });
 

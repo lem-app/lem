@@ -26,38 +26,22 @@ import (
 	"time"
 )
 
-// Runner executes one tmux client command against Lem's server: every
-// command carries -N, the context bounds it, and stdout and stderr both come
-// back so that a reachable server can be told from an unreachable one.
 type Runner interface {
-	// Run executes tmux with ClientArgs(sock) followed by args. stdout is
-	// returned even when the command fails.
 	Run(ctx context.Context, args ...string) (stdout string, err error)
-	// RunTail is Run for a command whose output can be large: it keeps
-	// only the last max bytes of stdout (cut says some were dropped).
 	RunTail(ctx context.Context, max int, args ...string) (stdout []byte, cut bool, err error)
-	// Version runs `tmux -V`.
 	Version(ctx context.Context) (string, error)
 }
 
-// ClientArgs is the preamble of every tmux command the engine issues,
-// attach clients included:
-//
-//   - -N: never start a server. Without it an absent server would be
-//     started by the engine's own command, read ~/.tmux.conf and live in
-//     the engine's cgroup.
-//   - -u: the client assumes UTF-8, so format output is not sanitised by
-//     the locale (see the output formats in parse.go).
-//   - -S: Lem's private socket, never the user's default server.
+// -N: never start a server (it would read ~/.tmux.conf and live in the engine's cgroup).
+// -u: assume UTF-8, so format output is not sanitised by the locale.
 func ClientArgs(sock string) []string { return []string{"-N", "-u", "-S", sock} }
 
-// CmdError is a tmux command that ran and failed, or never completed.
 type CmdError struct {
 	Args     []string
 	Stderr   string
 	Exit     int
 	TimedOut bool
-	Err      error // the exec error when tmux could not be run at all
+	Err      error
 }
 
 func (e *CmdError) Error() string {
@@ -76,10 +60,7 @@ func (e *CmdError) Error() string {
 	return fmt.Sprintf("tmux %s: exit %d", name, e.Exit)
 }
 
-// Unreachable reports whether err means the server could not be reached:
-// no socket (ENOENT), a stale socket (ECONNREFUSED), a timeout, EAGAIN, or
-// tmux not runnable at all. Every such error is transient: it never ends a
-// terminal.
+// Transient: never ends a terminal.
 func Unreachable(err error) bool {
 	var ce *CmdError
 	if !errors.As(err, &ce) {
@@ -96,18 +77,16 @@ func Unreachable(err error) bool {
 		strings.Contains(s, "Resource temporarily unavailable")
 }
 
-// stderrIs reports whether err is a CmdError whose stderr starts with p.
 func stderrIs(err error, p string) bool {
 	var ce *CmdError
 	return errors.As(err, &ce) && strings.HasPrefix(ce.Stderr, p)
 }
 
-// ExecRunner runs the real tmux binary.
 type ExecRunner struct {
-	Bin     string        // absolute path of tmux
-	Sock    string        // Lem's socket
-	Timeout time.Duration // per command; 0 means 5 s
-	Env     []string      // nil inherits the engine's environment
+	Bin     string
+	Sock    string
+	Timeout time.Duration
+	Env     []string
 }
 
 func (r *ExecRunner) timeout() time.Duration {
@@ -117,13 +96,11 @@ func (r *ExecRunner) timeout() time.Duration {
 	return 5 * time.Second
 }
 
-// Run implements Runner.
 func (r *ExecRunner) Run(ctx context.Context, args ...string) (string, error) {
 	full := append(ClientArgs(r.Sock), args...)
 	return r.exec(ctx, args, full)
 }
 
-// RunTail implements Runner.
 func (r *ExecRunner) RunTail(ctx context.Context, max int, args ...string) ([]byte, bool, error) {
 	t := &tailWriter{max: max}
 	err := r.execTo(ctx, args, append(ClientArgs(r.Sock), args...), t)
@@ -131,8 +108,6 @@ func (r *ExecRunner) RunTail(ctx context.Context, max int, args ...string) ([]by
 	return b, cut, err
 }
 
-// tailWriter keeps the last max bytes written to it, holding at most
-// 2*max at any time.
 type tailWriter struct {
 	max int
 	buf []byte
@@ -161,7 +136,6 @@ func (t *tailWriter) bytes() ([]byte, bool) {
 	return t.buf, t.cut
 }
 
-// Version implements Runner.
 func (r *ExecRunner) Version(ctx context.Context) (string, error) {
 	return r.exec(ctx, []string{"-V"}, []string{"-V"})
 }
@@ -172,7 +146,6 @@ func (r *ExecRunner) exec(ctx context.Context, args, full []string) (string, err
 	return strings.TrimRight(stdout.String(), "\n"), err
 }
 
-// execTo runs tmux with stdout to w; stderr is kept for the CmdError.
 func (r *ExecRunner) execTo(ctx context.Context, args, full []string, w io.Writer) error {
 	ctx, cancel := context.WithTimeout(ctx, r.timeout())
 	defer cancel()

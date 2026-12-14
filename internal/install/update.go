@@ -26,15 +26,14 @@ import (
 	"github.com/lem-app/lem/internal/release"
 )
 
-// UpdateOptions are `lem update`'s flags.
 type UpdateOptions struct {
-	From               string // --from DIR
-	Version            string // --version vX.Y.Z: the release in DIR must be this one
-	Check              bool   // --check: report DIR's release against the installed one
-	Rollback           bool   // --rollback: back to previous
-	AllowDowngrade     bool   // --allow-downgrade (and an interactive yes)
-	AcceptFormatChange bool   // --accept-format-change
-	RestartTerminals   bool   // --restart-terminals (and a yes when interactive)
+	From               string
+	Version            string
+	Check              bool
+	Rollback           bool
+	AllowDowngrade     bool
+	AcceptFormatChange bool
+	RestartTerminals   bool
 }
 
 type updateFlags struct {
@@ -42,24 +41,13 @@ type updateFlags struct {
 	ca                                                    []byte
 }
 
-// Update is `lem update`, entirely in the installed (old)
-// binary under its lock: verify with its pinned keys, the downgrade rule,
-// the format-change consent, stage V/, render and verify V's units, switch
-// current, place the units, restart the engine, health-check, and roll
-// back automatically on failure.
-//
-// On macOS the sequence is the same through the launchd Systemd: the
-// engine's plist is re-rendered (it names V/lem) and placed, and
-// the engine's "restart" is a bootout, waited for, then a bootstrap; the
-// tmux job is never restarted without --restart-terminals.
 func (in *Installer) Update(ctx context.Context, opt UpdateOptions) error {
 	if opt.Rollback {
 		return in.rollbackCmd(ctx)
 	}
 	fetched := opt.From == ""
 	if fetched && opt.RestartTerminals && !opt.Check && in.insideLem(ctx) {
-		// The re-run outside this terminal fetches for itself: a download
-		// made here would be removed before the transient unit reads it.
+		// The re-run fetches for itself: a download made here would be removed before it reads it.
 		if opt.AllowDowngrade {
 			return refuse(ErrDowngrade, "a downgrade needs an interactive yes, which a re-run outside this terminal cannot give", "run the downgrade without --restart-terminals")
 		}
@@ -73,10 +61,8 @@ func (in *Installer) Update(ctx context.Context, opt UpdateOptions) error {
 		return in.reRun(ctx, "Restarting the terminal server ends every terminal, this one included.", args)
 	}
 	if fetched {
-		// Preflight and the lock first, then the fetch inside the session:
-		// no download for a machine
-		// preflight refuses, and no other run's cleanStaging can remove
-		// this run's staging directory while it downloads.
+		// Preflight and the lock before the fetch: no download for a machine preflight refuses, and
+		// no other run's cleanStaging can remove this staging directory while it downloads.
 		f, err := in.preflight(ctx, "")
 		if err != nil {
 			return err
@@ -136,9 +122,6 @@ func (in *Installer) Update(ctx context.Context, opt UpdateOptions) error {
 	return s.finishFromDir(rel, opt, f)
 }
 
-// finishFromDir is the update under the lock, from the verified release in
-// opt.From: leftover staging cleaned (opt.From kept), an interrupted run
-// finished, then the update itself.
 func (s *session) finishFromDir(rel *release.Release, opt UpdateOptions, f *facts) error {
 	if err := s.legacyCheck(); err != nil {
 		return err
@@ -161,7 +144,6 @@ func absPath(p string) string {
 	return p
 }
 
-// check is --check: the release in DIR against the installed one.
 func (in *Installer) check(rel *release.Release) error {
 	cur := ""
 	if d, err := openDir(in.Layout.Lib()); err == nil {
@@ -182,17 +164,8 @@ func orNone(s string) string {
 	return s
 }
 
-// formatChanges lists the persisted engine files whose schema differs
-// between the installed release and the new one, counting a file
-// as present when it exists, cannot be read, or the machine is enrolled:
-// an enrolled engine writes every file it owns on its first start, inside
-// the health window, so a state.json absent now is written in the new
-// schema before the rollback's floor reads it. A machine never enrolled has
-// none of
-// them, so a first install (or
-// one resumed with a newer release) needs no consent. install.json is not
-// among them: the old binary, which runs the whole update and its
-// rollback, writes it itself.
+// A file counts as present when it exists, cannot be read, or the machine is enrolled: an
+// enrolled engine writes every file inside the health window, before the rollback's floor reads it.
 func (in *Installer) formatChanges(old, new *release.Manifest) []string {
 	_, enrolled, err := in.diskSchema("enrollment.json")
 	enrolled = enrolled || err != nil
@@ -210,7 +183,6 @@ func (in *Installer) formatChanges(old, new *release.Manifest) []string {
 	return out
 }
 
-// update moves the installation from current to rel.
 func (s *session) update(rel *release.Release, from string, f *facts, fl updateFlags) error {
 	in := s.in
 	cur, err := s.versionLink(currentLink)
@@ -229,7 +201,7 @@ func (s *session) update(rel *release.Release, from string, f *facts, fl updateF
 	switch c := rel.Manifest.Version.Compare(curMan.Version); {
 	case c == 0 && sum(curRaw) == sum(rel.Raw):
 		in.say("version %s is already installed", v)
-		if err := s.clearSettledLegacyResult(); err != nil { // legacy.go: delete after v0.2
+		if err := s.clearSettledLegacyResult(); err != nil {
 			return err
 		}
 		if fl.restartTerminals {
@@ -247,9 +219,7 @@ func (s *session) update(rel *release.Release, from string, f *facts, fl updateF
 		if !in.Prompt.Interactive() {
 			return refuse(ErrDowngrade, "--allow-downgrade needs an interactive yes", "run it from a terminal")
 		}
-		// As the rollback floor: an older release that cannot read the
-		// files on disk (a state.json that holds a share, for one from
-		// before sharing) would run degraded, so it is not offered.
+		// An older release that cannot read the files on disk would run degraded: not offered.
 		if err := s.readsDisk(ErrDowngrade, rel.Manifest, "the downgrade"); err != nil {
 			return err
 		}
@@ -284,9 +254,7 @@ func (s *session) update(rel *release.Release, from string, f *facts, fl updateF
 	}
 	oldConnected, engineOff := in.connected(engine), s.engineOff(engine)
 	if s.legacyPresent() {
-		// The running engine is the pre-v0.1.4 unit (legacy.go; delete after
-		// v0.2): its connection is the one the new engine must match, and
-		// on macOS its job is the one that may be off in Login Items.
+		// The running engine is the old unit: its connection is the one the new engine must match.
 		old, err := in.Systemd.Show(s.ctx, in.Layout.legacyEngineUnit())
 		if err != nil {
 			return err
@@ -294,10 +262,8 @@ func (s *session) update(rel *release.Release, from string, f *facts, fl updateF
 		oldConnected, engineOff = in.connected(old), s.legacyOff(old)
 	}
 	if downgrade && !s.legacyPresent() && engine.ActiveState == "active" {
-		// The running engine may have written a share since the check
-		// before the prompt: as the rollback does, stop it, so that nothing
-		// writes, and read the disk again. Refused, it starts again as it
-		// was; the downgrade restarts it onto the older release otherwise.
+		// The running engine may have written a share since the check: stop it so nothing writes,
+		// and read the disk again.
 		unit := in.Layout.engineUnit()
 		if err := in.Systemd.Stop(s.ctx, unit); err != nil {
 			return fmt.Errorf("install: stopping %s for the downgrade: %w", unit, err)
@@ -357,8 +323,6 @@ func (s *session) update(rel *release.Release, from string, f *facts, fl updateF
 	return s.finishUpdate(f, fl.restartTerminals, fl.force)
 }
 
-// finishUpdate places the new units, restarts the engine and checks health;
-// on failure it rolls back. It also finishes an interrupted update.
 func (s *session) finishUpdate(f *facts, restartTerminals, force bool) error {
 	in := s.in
 	p := s.rec.Pending
@@ -372,11 +336,7 @@ func (s *session) finishUpdate(f *facts, restartTerminals, force bool) error {
 	if err := in.step("placed"); err != nil {
 		return err
 	}
-	// Over a version from before v0.1.4 the running engine is the old unit:
-	// it goes now, and the new unit starts in its place (legacy.go; removes
-	// the pre-v0.1.4 names, delete after v0.2). A run killed after it
-	// stopped the old unit left a record in Lib that it was on, which
-	// retireLegacy reads, with or without the old unit file.
+	// A run killed after stopping the old unit left a record in Lib that retireLegacy reads.
 	legacyOn, _, err := s.retireLegacy()
 	if err != nil {
 		return err
@@ -396,30 +356,25 @@ func (s *session) finishUpdate(f *facts, restartTerminals, force bool) error {
 	}
 	enabled := u.UnitFileState == "enabled" || u.ActiveState == "active" || u.ActiveState == "failed" || u.ActiveState == "activating" || legacyOn
 	if in.Layout.darwin() {
-		// On macOS a placed engine plist is the enabled engine (it is placed
-		// only once the machine is enrolled), and placeUnits has just
-		// re-rendered it to name p.To's lem. launchd's "restart" is a
-		// bootout, waited for, then a bootstrap that reads it. An engine
-		// turned off in Login Items (p.EngineOff, read before this run
-		// touched the job) is left off, with the plist updated.
+		// An engine turned off in Login Items (read before this run touched the job) is left off,
+		// with the plist updated.
 		enabled = s.enginePlistPlaced()
 	}
 	off := enabled && p.EngineOff
 	if enabled && !off {
-		// Start limits apply to manual starts too: an old engine that hit
-		// its limit would make the restart onto the fix fail.
+		// Start limits apply to manual starts too: an old engine that hit its limit would make the
+		// restart onto the fix fail.
 		_ = in.Systemd.ResetFailed(s.ctx, engineUnit)
 		s.engineStarting()
 		start := in.Systemd.Restart
 		if legacyOn && !in.Layout.darwin() {
-			// The new unit replaces a pre-v0.1.4 one that was enabled: enable
-			// it too, so that it also starts at the next boot (legacy.go).
+			// Enable it too, so it also starts at the next boot.
 			start = in.Systemd.EnableNow
 		}
 		if err := start(s.ctx, engineUnit); err != nil {
 			return s.rollback(f, "restarting "+engineUnit+" failed: "+err.Error(), false)
 		}
-		s.forgetLegacyOn() // legacy.go: the new engine has started
+		s.forgetLegacyOn()
 		p.Step = stepRestarted
 		if err := s.save(); err != nil {
 			return err
@@ -437,7 +392,7 @@ func (s *session) finishUpdate(f *facts, restartTerminals, force bool) error {
 			return s.rollback(f, reasonOf(err), false)
 		}
 	}
-	s.forgetLegacyOn() // legacy.go: started above, or left off on purpose
+	s.forgetLegacyOn()
 	if p.PrevBefore != "" && p.PrevBefore != p.From && p.PrevBefore != p.To && !s.rec.failed(p.PrevBefore) {
 		if err := s.removeVersion(p.PrevBefore); err != nil {
 			return err
@@ -453,8 +408,7 @@ func (s *session) finishUpdate(f *facts, restartTerminals, force bool) error {
 	}
 	in.say("updated from %s to %s", p.From, p.To)
 	if off {
-		// Off in Login Items: the user's choice stands. The plist
-		// names p.To's lem, which is what runs once it is turned on.
+		// Off in Login Items: the user's choice stands.
 		s.darwinEngineOff(p.To)
 	}
 	if pl.terminalsPending() {
@@ -463,17 +417,11 @@ func (s *session) finishUpdate(f *facts, restartTerminals, force bool) error {
 	return nil
 }
 
-// enginePlistPlaced reports a gg.lem.engine.plist in ~/Library/LaunchAgents
-// (macOS): the engine is enabled.
 func (s *session) enginePlistPlaced() bool {
 	_, err := os.Lstat(filepath.Join(s.in.Layout.UnitDir(), plistEngine))
 	return err == nil
 }
 
-// restartTerminals restarts lem-tmux.service only with --restart-terminals
-// and a yes (when interactive); otherwise it says a restart is pending. On
-// macOS the restart is a bootout of gg.lem.tmux, waited for, and a
-// bootstrap of the placed plist.
 func (s *session) restartTerminals(flag bool) error {
 	in := s.in
 	if !flag {
@@ -493,7 +441,6 @@ func (s *session) restartTerminals(flag bool) error {
 	return in.Systemd.Restart(s.ctx, in.Layout.tmuxUnit())
 }
 
-// pruneUnits keeps, for each placed file, only its current content's hash.
 func (s *session) pruneUnits() {
 	for _, p := range []string{
 		filepath.Join(s.in.Layout.UnitDir(), s.in.Layout.engineUnit()), filepath.Join(s.in.Layout.UnitDir(), s.in.Layout.tmuxUnit()),
@@ -518,20 +465,8 @@ func reasonOf(err error) string {
 	return err.Error()
 }
 
-// rollback is the rollback sequence, in this (old) binary: stop the
-// engine, so nothing migrates a file after the next step; check the floor
-// on the files now on disk; mark the failed version and switch back;
-// re-render the previous version's own templates over the files the update
-// wrote; reset-failed, start and health-check the rollback too.
-//
-// On macOS the same five steps: (1) bootout gg.lem.engine,
-// waited for; (2) the floor; (3) mark V failed, switch current back; (4)
-// re-render the previous version's plist, which names its own lem; (5)
-// bootstrap and health-check. With no engine plist placed (never enrolled)
-// there is no engine to start, as there was none to restart; nor with the
-// engine off in Login Items when the operation began (pending.EngineOff).
-// Only a --rollback can be both off and here: a failed update rolls back
-// only an engine it started.
+// Stop the engine first so nothing migrates a file after the floor check. Only a --rollback
+// can find the engine off in Login Items: a failed update rolls back only an engine it started.
 func (s *session) rollback(f *facts, reason string, manual bool) error {
 	in := s.in
 	p := s.rec.Pending
@@ -552,14 +487,8 @@ func (s *session) rollback(f *facts, reason string, manual bool) error {
 		fix := fmt.Sprintf("the data is safe and %s stays current. If it cannot connect and this machine is reachable only through Lem, someone with local or SSH access must install a fixed release", failed)
 		s.rec.Result = fmt.Sprintf("update to %s failed (%s); cannot roll back across a format change; the fix is a newer release", failed, reason)
 		if s.legacyVersion(target) {
-			// legacy.go (delete after v0.2): the update from a version from
-			// before v0.1.4. One that only did not connect is, most likely, a
-			// machine upgraded before its control plane, as upgrade.md has
-			// every machine reachable only through Lem do: its engine dials
-			// /v1/engine/control, which a v0.1.3 control plane does not serve.
-			// It is still an error (the installer cannot tell that from a
-			// release that cannot connect, and a 0 would tell a script the
-			// machine is healthy), named with its likely cause.
+			// Still an error: the installer cannot tell a control plane without /v1/engine/control from a
+			// release that cannot connect, and 0 would tell a script the machine is healthy.
 			s.rec.Result = fmt.Sprintf("update to %s failed (%s); cannot roll back across the rename to Lem Engine (v0.1.4); the fix is a newer release", failed, reason)
 			what = s.rec.Result
 			if strings.Contains(reason, reasonNotConnected) {
@@ -581,7 +510,7 @@ func (s *session) rollback(f *facts, reason string, manual bool) error {
 			startErr = in.Systemd.Start(s.ctx, engineUnit)
 		}
 		if startErr == nil {
-			s.forgetLegacyOn() // legacy.go: started, or left off on purpose
+			s.forgetLegacyOn()
 		}
 		if what == "" {
 			what = s.rec.Result + " (" + reasonOf(err) + ")"
@@ -660,14 +589,10 @@ func (s *session) rollback(f *facts, reason string, manual bool) error {
 	return refuse(ErrUnhealthy, s.rec.Result, fmt.Sprintf("version %s is kept in %s for diagnosis", failed, s.lib.join(failed)))
 }
 
-// floor is the rollback floor, read from disk after the engine is stopped:
-// a target whose manifest does not read the schema of a persisted
-// file now on disk is refused, and so is a persisted file that exists but
-// cannot be read (fail closed). Unknown kinds are not this binary's
-// business.
+// A persisted file that exists but cannot be read is refused (fail closed).
 func (s *session) floor(target string) error {
 	if s.legacyVersion(target) {
-		return legacyNoRollback(ErrRollbackFloor, target) // legacy.go: delete after v0.2
+		return legacyNoRollback(ErrRollbackFloor, target)
 	}
 	m, _, err := s.storedRelease(target)
 	if err != nil {
@@ -676,14 +601,8 @@ func (s *session) floor(target string) error {
 	return s.readsDisk(ErrRollbackFloor, m, "the rollback")
 }
 
-// readsDisk refuses (as kind) a release m that does not read the schema of
-// every persisted file on disk, or install.json's. What m reads of a kind
-// is its `format <kind>` line or, if larger, its `format <kind>reads` line
-// (release.Manifest.Reads): an engine that shares writes state.json
-// schema 2 while its manifest declares `format state 1` and `format
-// statereads 2`, so a rollback onto it, or from one
-// sharing release to another, reads a shared state; one onto a release
-// from before sharing (v0.1.6 and older: no statereads line) does not.
+// A sharing engine writes state schema 2 while declaring `format state 1` and
+// `format statereads 2`, so the reads line decides.
 func (s *session) readsDisk(kind error, m *release.Manifest, what string) error {
 	target := m.Version.String()
 	for _, k := range stateKinds {
@@ -704,9 +623,7 @@ func (s *session) readsDisk(kind error, m *release.Manifest, what string) error 
 	return nil
 }
 
-// rollbackCmd is `lem update --rollback`: previous, after re-checking its
-// stored files against their recorded hashes (not the signature: its key
-// may no longer be trusted).
+// Not the signature: its key may no longer be trusted.
 func (in *Installer) rollbackCmd(ctx context.Context) error {
 	f, err := in.preflight(ctx, "")
 	if err != nil {
@@ -732,7 +649,7 @@ func (in *Installer) rollbackCmd(ctx context.Context) error {
 		return refuse(ErrNoRollbackTarget, "there is no previous version to roll back to", "install the version you want with lem install --from DIR --allow-downgrade")
 	}
 	if s.legacyVersion(prev) {
-		return legacyNoRollback(ErrNoRollbackTarget, prev) // legacy.go: delete after v0.2
+		return legacyNoRollback(ErrNoRollbackTarget, prev)
 	}
 	if err := s.checkVersion(prev); err != nil {
 		return err
@@ -748,8 +665,6 @@ func (in *Installer) rollbackCmd(ctx context.Context) error {
 	return s.rollback(f, "requested with --rollback", true)
 }
 
-// checkVersion re-checks a version directory against the record: its
-// manifest and every installed file present with a recorded hash.
 func (s *session) checkVersion(v string) error {
 	if _, _, err := s.storedRelease(v); err != nil {
 		return err

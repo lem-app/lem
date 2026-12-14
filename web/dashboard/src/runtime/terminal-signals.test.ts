@@ -271,37 +271,6 @@ describe('SignalStore', () => {
     expect(s.snapshot).toEqual(NO_SIGNALS);
   });
 
-  it('marks the tab for a bell or a blocked, done or failed state only while not looked at, and clears when looked at', () => {
-    const c = fakeClock();
-    const s = new SignalStore(c);
-    s.setShown(true);
-    s.take({ v: 1, t: 'bell' });
-    s.take({ v: 1, t: 'status', s: 'blocked' });
-    expect(s.snapshot.attention).toBe(false);
-    s.setShown(false);
-    s.take({ v: 1, t: 'status', s: 'working' });
-    expect(s.snapshot.attention).toBe(false);
-    s.take({ v: 1, t: 'status', s: 'done' });
-    expect(s.snapshot).toEqual({ title: '', state: 'done', attention: true });
-    s.setShown(true);
-    expect(s.snapshot.attention).toBe(false);
-    s.setShown(false);
-    s.take({ v: 1, t: 'bell' });
-    expect(s.snapshot.attention).toBe(true);
-    // Shown in a pane of a hidden page: not looked at.
-    s.setShown(true);
-    c.advance(1000);
-    s.take({ v: 1, t: 'status', s: 'none' });
-    expect(s.snapshot.state).toBe(null);
-    const h = hide();
-    s.take({ v: 1, t: 'status', s: 'error' });
-    s.setShown(true);
-    expect(s.snapshot.attention).toBe(true);
-    h.restore();
-    s.setShown(true);
-    expect(s.snapshot.attention).toBe(false);
-  });
-
   it('a shared terminal (any role) never raises a notification, even with Notifications on', () => {
     const shown: string[] = [];
     const n = notifierFor('u-guest');

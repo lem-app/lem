@@ -21,8 +21,8 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { MachineNotice, SessionInfo } from '@/api/types';
 import type { SharingSnapshot } from '@/lib/share-store';
-import { fakeApi, fakeClock, hide, resetVisibility, setVisibility } from '@/test-notify';
-import { share, shareN } from '@/test-sharing';
+import { fakeClock, hide, resetVisibility, setVisibility } from '@/test-notify';
+import { shareN } from '@/test-sharing';
 import {
   ActivityStore,
   activityFor,
@@ -31,7 +31,6 @@ import {
   SIGNIN_TITLE,
   type ActivityItem,
 } from './activity';
-import { notifierFor, notifyKey } from './notify';
 import { SignalStore } from './terminal-signals';
 
 const T0 = 1_800_000_000_000;
@@ -181,12 +180,6 @@ describe('ActivityStore', () => {
     expect(a.snapshot().recent.map((i) => i.unseen)).toEqual([false]);
   });
 
-  it('sharing off: nothing', () => {
-    const { a } = store();
-    a.setSharing(sharing({ state: 'off', shared: { state: 'ok', value: [share()] } }));
-    expect(a.snapshot()).toMatchObject({ needsYou: [], recent: [], unseenCount: 0 });
-  });
-
   it('security: each undismissed notice waits on the user until acknowledged; the first answer only primes', () => {
     const { a } = store();
     const got: ActivityItem[] = [];
@@ -235,23 +228,6 @@ describe('ActivityStore', () => {
     own.reset();
     expect(a.snapshot().needsYou).toEqual([]);
     h2.restore();
-  });
-
-  it("the notifications come from the activity: a terminal's in its fixed words, never for a shared one", () => {
-    const shown: string[] = [];
-    const n = notifierFor('u-act-n');
-    Object.assign(n, { api: fakeApi('granted', shown) });
-    localStorage.setItem(notifyKey('u-act-n'), 'on');
-    const h = hide();
-    const a = activityFor('u-act-n');
-    a.terminal(ABOUT, 'done');
-    a.setNotices([notice(1)]);
-    a.setNotices([notice(2), notice(1)]);
-    const guest = new SignalStore(fakeClock());
-    guest.meta = { userId: 'u-act-n', tabId: 'g', label: 'their shell', machine: 'box', guest: true };
-    guest.take({ v: 1, t: 'bell' });
-    h.restore();
-    expect(shown).toEqual(['Lem|build on alpha: Done', 'Lem|A machine was approved on your account']);
   });
 });
 

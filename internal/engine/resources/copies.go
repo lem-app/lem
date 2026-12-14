@@ -26,67 +26,34 @@ import (
 	"github.com/lem-app/lem/internal/engine/resources/provider"
 )
 
-// Program copy, the engine's part. While a terminal has at
-// least one admitted attachment that takes copies (its SYN did not say
-// "copy":false), the provider watches its panes for OSC 52 sets
-// (provider.TerminalCopies: tmux's pipe-pane); each set from a pane in
-// the session's current window is handed to those attachments of that
-// terminal and to nothing else, as an OSC 52 in their output
-// (attach.Stream.Copy), where the frame's own rules decide whether
-// anything is written. With no such attachment there is no watch, so a
-// copy made then goes nowhere: nothing is kept for later. The watch reads
-// the panes only around those attachments' input (copyInput,
-// provider.CopyInput; an attachment's arrival counts as one), as the
-// frame takes a copy only then. No watch runs
-// while a guest who can type is attached (pauseCopies).
+// Copies go only to that terminal's attachments that take copies; with none there is no
+// watch, and nothing is kept for later. No watch runs while a guest who can type is
+// attached (pauseCopies).
 const (
-	// CopyRate and CopyBurst bound the copies handed on per terminal: a
-	// token bucket of CopyBurst, refilled at CopyRate a second. The frame
-	// writes at most one every 250 ms; a pane that copies faster only
-	// loses copies, and never fills the live stream (each copy is at most
-	// osc52.MaxPayload bytes, so at most about 550 KB a second).
+	// The frame writes at most one every 250 ms; a faster pane only loses copies and never
+	// fills the live stream.
 	CopyRate  = 4
 	CopyBurst = 4
 
-	// copyRetry and copyRetryMax: a watch that ends while attachments
-	// remain (the session was switched away, tmux restarted) is started
-	// again after copyRetry, doubling to copyRetryMax.
 	copyRetry    = 2 * time.Second
 	copyRetryMax = 30 * time.Second
 
-	// copyLogEvery: a watch that keeps ending is logged once in this long.
 	copyLogEvery = 10 * time.Minute
 
-	// copyVisibleTimeout bounds the check of a copy's pane (one tmux call).
 	copyVisibleTimeout = 2 * time.Second
 )
 
-// copyResumeDelay is how long the watch stays paused after the last
-// typist of a terminal detached (resumeCopies): a typist who reconnects
-// (a page reload, a network change) within it costs no watch stop and
-// start. A typist who comes back within it keeps the pause. It only
-// decides when startWatchLocked runs again, whatever the watch reads with
-// (tmux pipe-pane pipes today), and that start opens no input window: the
-// watch reads from the next input of an attachment that takes copies.
+// A typist who reconnects within it costs no watch stop and start.
 var copyResumeDelay = 3 * time.Second
 
-// copyWatch is one terminal's watch and the attachments it hands to.
 type copyWatch struct {
-	sinks map[*attach.Stream]struct{}
-	// cancel ends the running watch; nil while none runs (paused: a
-	// guest who can type is attached, pauseCopies).
+	sinks  map[*attach.Stream]struct{}
 	cancel context.CancelFunc
 	tokens float64
 	last   time.Time
-	// in is the running watch's ear for input (provider.CopyInput), or
-	// nil between runs.
-	in provider.CopyInput
+	in     provider.CopyInput
 }
 
-// copyInput tells terminal id's watch of input an attachment that takes
-// copies is about to write (attach.Stream.SetInput), unless it is only
-// what the user did not do (userInput). It may wait briefly
-// (provider.CopyInput).
 func (m *Manager) copyInput(id string, p []byte) {
 	if !userInput(p) {
 		return
@@ -102,14 +69,8 @@ func (m *Manager) copyInput(id string, p []byte) {
 	}
 }
 
-// userInput reports whether p, an attachment's input, holds anything but
-// what the terminal sends of itself: mouse reports of motion or the wheel,
-// and its replies to a program's queries and its focus reports. The frame
-// counts only the user's own acts as input (term.js: a key, a button
-// pressed or released, a finger lifted), and a program that queries
-// (cursor position, device attributes, modes, colours) would otherwise
-// keep the watch reading for as long as it runs. What could be a key is
-// counted.
+// The frame counts only the user's own acts as input; a program that queries the terminal
+// would otherwise keep the watch reading for as long as it runs. What could be a key counts.
 func userInput(p []byte) bool {
 	for len(p) > 0 {
 		n := notUserInput(p)
@@ -121,17 +82,7 @@ func userInput(p []byte) bool {
 	return false
 }
 
-// notUserInput is the length of the sequence at the start of p if xterm.js
-// sends it of itself, and 0 otherwise:
-//   - a mouse report of motion (b&32) or the wheel (b&64), SGR
-//     (ESC [ < b ; x ; y M|m) or default (ESC [ M b x y, each +32);
-//   - a CSI reply: cursor position (ESC [ r ; c R, ESC [ ? r ; c R; not
-//     ESC [ 1 ; m R, which is also F3 with modifier m), status (ESC [ 0 n),
-//     device attributes (ESC [ ? ... c, ESC [ > ... c), a mode's state
-//     (ESC [ ? ... $ y, ESC [ ... $ y), window reports (ESC [ ... t), and
-//     focus in and out (ESC [ I, ESC [ O);
-//   - an OSC or DCS reply (colours, ESC ] ... BEL or ST; settings and the
-//     terminal's name, ESC P ... ST), whole.
+// ESC [ 1 ; m R is not skipped as a cursor report: it is also F3 with modifier m.
 func notUserInput(p []byte) int {
 	if len(p) < 3 || p[0] != 0x1b {
 		return 0
@@ -152,7 +103,6 @@ func notUserInput(p []byte) int {
 		}
 		return 0
 	}
-	// CSI: a private marker, parameters, intermediates, a final byte.
 	i, lead := 2, byte(0)
 	if c := p[i]; c == '<' || c == '?' || c == '>' || c == '=' {
 		lead = c
@@ -208,8 +158,6 @@ func notUserInput(p []byte) int {
 	return n
 }
 
-// stringReply is the length of the OSC or DCS string at the start of p,
-// ended by BEL (OSC) or ST, if p holds it whole; 0 otherwise.
 func stringReply(p []byte) int {
 	for i := 2; i < len(p) && i < 4096; i++ {
 		switch {
@@ -227,8 +175,6 @@ func stringReply(p []byte) int {
 	return 0
 }
 
-// addCopySink adds an admitted, registered attachment of terminal id, and
-// starts the terminal's watch if it is the first.
 func (m *Manager) addCopySink(id string, s *attach.Stream) {
 	tc, ok := m.terminals.(provider.TerminalCopies)
 	if !ok {
@@ -248,12 +194,6 @@ func (m *Manager) addCopySink(id string, s *attach.Stream) {
 	m.startWatchLocked(tc, id, w, true)
 }
 
-// startWatchLocked starts terminal id's watch unless it runs, the
-// terminal has a typist (pauseCopies), or the manager is closing. cpMu is
-// held. arrival: an attachment's arrival starts it, which counts as that
-// attachment's input (the watch reads the panes for CopyInputWindow from
-// its start); any other start (copyResumeDelay after the last typist left)
-// waits for an input.
 func (m *Manager) startWatchLocked(tc provider.TerminalCopies, id string, w *copyWatch, arrival bool) {
 	if w.cancel != nil || m.typists[id] > 0 || m.resuming[id] != nil || m.cpClosed {
 		return
@@ -267,9 +207,8 @@ func (m *Manager) startWatchLocked(tc provider.TerminalCopies, id string, w *cop
 	}()
 }
 
-// stopWatchLocked ends terminal id's running watch, if any. cpMu is held:
-// a copy is handed on only under cpMu with its run's context live
-// (deliverCopy), so none of this run's is handed on after this.
+// A copy is handed on only under cpMu with its run live (deliverCopy), so none of this
+// run's is handed on after this.
 func stopWatchLocked(w *copyWatch) {
 	if w.cancel != nil {
 		w.cancel()
@@ -277,7 +216,6 @@ func stopWatchLocked(w *copyWatch) {
 	}
 }
 
-// removeCopySink removes an attachment; the last one ends the watch.
 func (m *Manager) removeCopySink(id string, s *attach.Stream) {
 	m.cpMu.Lock()
 	defer m.cpMu.Unlock()
@@ -292,12 +230,8 @@ func (m *Manager) removeCopySink(id string, s *attach.Stream) {
 	}
 }
 
-// pauseCopies counts a guest attachment that can type in terminal id and
-// ends its watch while there is one: the typist's input is not the owner's, and the watch
-// reads the panes around every input of the owner's, so with someone else
-// typing, a copy the owner's keystroke let through could be the typist's
-// program's. It reports whether this is the first typist. resumeCopies
-// undoes it.
+// With someone else typing, a copy the owner's keystroke let through could come from
+// the typist's program.
 func (m *Manager) pauseCopies(id string) bool {
 	m.cpMu.Lock()
 	defer m.cpMu.Unlock()
@@ -306,8 +240,6 @@ func (m *Manager) pauseCopies(id string) bool {
 		return false
 	}
 	if t := m.resuming[id]; t != nil {
-		// Back within copyResumeDelay: the watch was never started again,
-		// and the pause is not said again.
 		t.Stop()
 		delete(m.resuming, id)
 		return false
@@ -318,9 +250,6 @@ func (m *Manager) pauseCopies(id string) bool {
 	return true
 }
 
-// resumeCopies: a typist of terminal id has detached; copyResumeDelay
-// after the last one, unless a typist is back by then, the watch starts
-// again if any attachment takes copies.
 func (m *Manager) resumeCopies(id string) {
 	m.cpMu.Lock()
 	defer m.cpMu.Unlock()
@@ -333,21 +262,17 @@ func (m *Manager) resumeCopies(id string) {
 		m.cpMu.Lock()
 		defer m.cpMu.Unlock()
 		if m.resuming[id] != t {
-			return // a typist came back (pauseCopies), or Close
+			return
 		}
 		delete(m.resuming, id)
 		tc, ok := m.terminals.(provider.TerminalCopies)
 		if w := m.copies[id]; ok && w != nil {
-			m.startWatchLocked(tc, id, w, false) // reads from the next input
+			m.startWatchLocked(tc, id, w, false)
 		}
 	})
 	m.resuming[id] = t
 }
 
-// runCopyWatch runs terminal id's watch until ctx ends, starting it again
-// (copyRetry, doubling to copyRetryMax) when it ends. Only the first run,
-// and only if an attachment's arrival started it, reads from its start; a
-// run started again reads from the next input.
 func (m *Manager) runCopyWatch(ctx context.Context, tc provider.TerminalCopies, id string, w *copyWatch, arrival bool) {
 	wait := copyRetry
 	var logged time.Time
@@ -356,7 +281,7 @@ func (m *Manager) runCopyWatch(ctx context.Context, tc provider.TerminalCopies, 
 		t0 := time.Now()
 		err := tc.WatchCopies(ctx, id, func(in provider.CopyInput) {
 			m.cpMu.Lock()
-			live := ctx.Err() == nil // not a run that was stopped
+			live := ctx.Err() == nil
 			if live {
 				w.in = in
 			}
@@ -378,9 +303,6 @@ func (m *Manager) runCopyWatch(ctx context.Context, tc provider.TerminalCopies, 
 		if time.Since(t0) > copyRetryMax {
 			wait = copyRetry
 		}
-		// One line per copyLogEvery per watch: a watch that keeps ending
-		// (a stalled client's write deadline, tmux restarting) does not
-		// fill the journal.
 		if now := time.Now(); logged.IsZero() || now.Sub(logged) >= copyLogEvery {
 			log.Printf("resources: program copy watch on %s ended: %v; again in %v (%d more ends not logged)", id, err, wait, quiet)
 			logged, quiet = now, 0
@@ -396,11 +318,7 @@ func (m *Manager) runCopyWatch(ctx context.Context, tc provider.TerminalCopies, 
 	}
 }
 
-// deliverCopy hands one set to the terminal's attachments, within the
-// terminal's rate, if the pane that wrote it is one they see (the
-// session's current window; one tmux call, so at most CopyRate a second).
-// It runs on the watch's goroutine and never blocks on an attachment (Copy
-// only appends to what the attachment's reader reads).
+// Runs on the watch's goroutine: it must never block on an attachment.
 func (m *Manager) deliverCopy(ctx context.Context, tc provider.TerminalCopies, id string, w *copyWatch, pane string, b64 []byte) {
 	if _, ok := osc52.Text(b64); !ok {
 		return
@@ -421,18 +339,14 @@ func (m *Manager) deliverCopy(ctx context.Context, tc provider.TerminalCopies, i
 	}
 	w.tokens--
 	m.cpMu.Unlock()
-	// A copy from a pane no viewer sees (another window, or behind a
-	// zoom) is dropped. Should the window change between the copy and
-	// this check, the copy is judged by the window shown at the check.
+	// Should the window change since the copy, it is judged by the window shown now.
 	vctx, cancel := context.WithTimeout(ctx, copyVisibleTimeout)
 	visible, err := tc.PaneVisible(vctx, id, pane)
 	cancel()
 	if err != nil || !visible {
 		return
 	}
-	// Handed on under cpMu, with this run live: once pauseCopies has
-	// stopped it (a typist attached), nothing of it reaches anyone. Copy
-	// only appends to what the attachment's reader reads.
+	// Under cpMu with this run live: once pauseCopies stopped it, nothing of it reaches anyone.
 	seq := osc52.Set(b64)
 	m.cpMu.Lock()
 	if m.copies[id] != w || ctx.Err() != nil {
@@ -448,7 +362,6 @@ func (m *Manager) deliverCopy(ctx context.Context, tc provider.TerminalCopies, i
 	}
 }
 
-// closeCopies ends every watch (Close) and waits, bounded, for them.
 func (m *Manager) closeCopies(d time.Duration) {
 	m.cpMu.Lock()
 	m.cpClosed = true
@@ -470,7 +383,6 @@ func (m *Manager) closeCopies(d time.Duration) {
 	}
 }
 
-// CopyWatches is the number of terminals being watched for copies.
 func (m *Manager) CopyWatches() int {
 	m.cpMu.Lock()
 	defer m.cpMu.Unlock()

@@ -28,17 +28,14 @@ import (
 	"github.com/lem-app/lem/internal/protocol"
 )
 
-// allowedAlgs are the id_token signature algorithms accepted.
 var allowedAlgs = map[string]bool{"RS256": true, "ES256": true, "EdDSA": true}
 
-// claimError carries a fixed reason code for the audit log.
 type claimError struct{ reason string }
 
 func (e *claimError) Error() string { return "id_token rejected: " + e.reason }
 
 func refuse(reason string) error { return &claimError{reason: reason} }
 
-// reasonOf returns the audit reason for a sign-in failure.
 func reasonOf(err error) string {
 	var ce *claimError
 	if errors.As(err, &ce) {
@@ -47,7 +44,6 @@ func reasonOf(err error) string {
 	return "error"
 }
 
-// idClaims is what sign-in takes from a validated id_token.
 type idClaims struct {
 	Issuer        string
 	Subject       string
@@ -57,7 +53,6 @@ type idClaims struct {
 	AuthTime      *time.Time
 }
 
-// tokenExpect is what the id_token must match.
 type tokenExpect struct {
 	Issuer    string
 	ClientID  string
@@ -65,14 +60,10 @@ type tokenExpect struct {
 	Now       time.Time
 }
 
-// clockLeeway allows for clock skew between the CP and the provider on iat.
 const clockLeeway = time.Minute
 
-// checkIDToken is Lem's own validation of an id_token, run in addition to
-// the OIDC library's. It decodes the token
-// itself and relies on nothing the library decided, so a test can replace the
-// library with a stub that accepts anything and still see every bad token
-// refused. The signature is the library's job and is not checked here.
+// Lem's own validation, in addition to the OIDC library's, relying on nothing the
+// library decided. The signature is the library's job and is not checked here.
 func checkIDToken(raw string, want tokenExpect) (idClaims, error) {
 	parts := strings.Split(raw, ".")
 	if len(parts) != 3 || parts[2] == "" {
@@ -88,7 +79,6 @@ func checkIDToken(raw string, want tokenExpect) (idClaims, error) {
 	if err := json.Unmarshal(hb, &header); err != nil {
 		return idClaims{}, refuse("id_token.shape")
 	}
-	// 1. alg
 	if !allowedAlgs[header.Alg] {
 		return idClaims{}, refuse("id_token.alg")
 	}
@@ -103,13 +93,10 @@ func checkIDToken(raw string, want tokenExpect) (idClaims, error) {
 		return idClaims{}, refuse("id_token.shape")
 	}
 
-	// 2. iss, exactly.
 	iss, ok := str(c, "iss")
 	if !ok || iss != want.Issuer {
 		return idClaims{}, refuse("id_token.iss")
 	}
-	// 3. aud contains client_id; azp == client_id when aud has several
-	// values (and whenever azp is present at all).
 	aud, ok := audience(c["aud"])
 	if !ok || !contains(aud, want.ClientID) {
 		return idClaims{}, refuse("id_token.aud")
@@ -121,7 +108,6 @@ func checkIDToken(raw string, want tokenExpect) (idClaims, error) {
 	if (len(aud) > 1 || hasAzp) && azp != want.ClientID {
 		return idClaims{}, refuse("id_token.azp")
 	}
-	// 4. exp, iat and sub are present (and exp is in the future).
 	exp, ok := numericDate(c["exp"])
 	if !ok {
 		return idClaims{}, refuse("id_token.exp")
@@ -137,14 +123,11 @@ func checkIDToken(raw string, want tokenExpect) (idClaims, error) {
 	if !ok || sub == "" || len(sub) > 255 {
 		return idClaims{}, refuse("id_token.sub")
 	}
-	// 5. nonce matches the one this attempt sent.
 	nonce, ok := str(c, "nonce")
 	if !ok || subtle.ConstantTimeCompare(token.HashString(nonce), want.NonceHash) != 1 {
 		return idClaims{}, refuse("id_token.nonce")
 	}
-	// auth_time, when present, is kept for display and audit only
-	// (neither its absence nor its age refuses anything). A
-	// malformed one is still refused, as any malformed NumericDate is.
+	// auth_time is kept for display only; a malformed one is still refused.
 	out := idClaims{Issuer: iss, Subject: sub}
 	if _, present := c["auth_time"]; present {
 		at, ok := numericDate(c["auth_time"])
@@ -162,7 +145,7 @@ func checkIDToken(raw string, want tokenExpect) (idClaims, error) {
 		}
 	}
 	out.Name, _ = str(c, "name")
-	return out, nil // sanitised by sanitiseClaims, for every issuer kind
+	return out, nil
 }
 
 func str(c map[string]json.RawMessage, name string) (string, bool) {
@@ -201,8 +184,6 @@ func contains(list []string, v string) bool {
 	return false
 }
 
-// numericDate reads an RFC 7519 NumericDate: a JSON number of seconds,
-// finite and positive. A string, null or missing claim is refused.
 func numericDate(raw json.RawMessage) (time.Time, bool) {
 	// A JSON number starts with a digit (a sign would make it negative);
 	// json.Number would also take a quoted string.

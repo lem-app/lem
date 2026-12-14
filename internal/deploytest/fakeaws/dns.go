@@ -27,27 +27,16 @@ import (
 	"golang.org/x/net/dns/dnsmessage"
 )
 
-// DNS is the zone's authoritative server, and the only resolver of the
-// bundle test's world: no upstream, so a name outside the zone does not
-// exist. It answers A (static records and wildcards), TXT (the record sets
-// the API wrote), CNAME (static records; a query of another type gets the
-// target's records after the CNAME, as a resolver answers), SOA and NS at
-// the apex, whose one name server is itself.
+// No upstream: a name outside the served zones does not exist.
 type DNS struct {
-	Zone *Zone
-	// Static: other zones it serves the same way, which the API does not
-	// write (a domain whose DNS is elsewhere: the frames' own, its
-	// _acme-challenge a CNAME into Zone).
+	Zone   *Zone
 	Static []*Zone
-	SelfIP string // the address of ns.<apex>
-	// Views: for a query from one client address, other A records (the
-	// bundle test: pebble validates HTTP-01 at the address that stands in
-	// for the TURN host's published port 80).
+	SelfIP string
+	// pebble validates HTTP-01 at the address that stands in for the TURN host's port 80.
 	Views map[string]map[string]string
 	Log   func(event string, fields map[string]any)
 }
 
-// Answer builds the reply to one query message from client.
 func (d *DNS) Answer(req []byte, client string) ([]byte, error) {
 	var p dnsmessage.Parser
 	h, err := p.Start(req)
@@ -120,7 +109,6 @@ func (d *DNS) a(name, ip string) rr {
 	}
 }
 
-// ZoneOf is the served zone name is in (the closest apex), or nil.
 func (d *DNS) ZoneOf(name string) *Zone {
 	var best *Zone
 	for _, z := range append([]*Zone{d.Zone}, d.Static...) {
@@ -141,8 +129,6 @@ func (d *DNS) resolve(name string, t dnsmessage.Type, client string) (dnsmessage
 			return b.CNAMEResource(d.hdr(name, dnsmessage.TypeCNAME, 5), dnsmessage.CNAMEResource{CNAME: dnsmessage.MustNewName(target + ".")})
 		}
 		if t == dnsmessage.TypeCNAME || d.ZoneOf(target) == nil || d.ZoneOf(target).CNAME(target) != "" {
-			// The alias alone: asked for, or its target outside what this
-			// server serves, or a chain (none in the world: one step only).
 			return dnsmessage.RCodeSuccess, []rr{cname}, nil, nil
 		}
 		rcode, answers, authority, extra := d.resolve(target, t, client)
@@ -183,7 +169,6 @@ func (d *DNS) resolve(name string, t dnsmessage.Type, client string) (dnsmessage
 	}
 }
 
-// ServeUDP answers queries on conn until it is closed.
 func (d *DNS) ServeUDP(conn net.PacketConn) error {
 	buf := make([]byte, 1500)
 	for {
@@ -197,7 +182,6 @@ func (d *DNS) ServeUDP(conn net.PacketConn) error {
 	}
 }
 
-// ServeTCP answers length-prefixed queries on every connection l accepts.
 func (d *DNS) ServeTCP(l net.Listener) error {
 	for {
 		c, err := l.Accept()
@@ -231,7 +215,6 @@ func (d *DNS) ServeTCP(l net.Listener) error {
 	}
 }
 
-// hostOf is an address without its port.
 func hostOf(a net.Addr) string {
 	h, _, err := net.SplitHostPort(a.String())
 	if err != nil {

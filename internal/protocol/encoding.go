@@ -24,15 +24,6 @@ import (
 	"strings"
 )
 
-// Signed-layout primitives:
-//
-//	D(s)     = ASCII(s) || 0x00
-//	str16(s) = u16be(len) || ASCII(s), s matching ^[\x21-\x7e]{1,255}$
-//	F32(x)   = exactly 32 bytes
-//	fp(x)    = 0x01 (sha-256) || F32(x)
-//	u32be    = fixed 4 bytes
-
-// FieldError reports which input of an encoder or parser was refused.
 type FieldError struct {
 	Field  string
 	Reason string
@@ -44,11 +35,8 @@ func fieldErr(field, format string, args ...any) error {
 	return &FieldError{Field: field, Reason: fmt.Sprintf(format, args...)}
 }
 
-// fpAlgSHA256 is the fp() algorithm byte for sha-256, the only one defined.
 const fpAlgSHA256 = 0x01
 
-// validStr16 reports whether s may be encoded with str16: 1 to 255 bytes,
-// each in 0x21..0x7e (printable ASCII, no space).
 func validStr16(s string) bool {
 	if len(s) < 1 || len(s) > 255 {
 		return false
@@ -81,18 +69,12 @@ func appendFP(dst []byte, fp Fingerprint) []byte {
 	return append(dst, fp[:]...)
 }
 
-// strictB64 decodes unpadded base64url and refuses non-zero trailing bits.
 var strictB64 = base64.RawURLEncoding.Strict()
 
-// ErrBase64 is returned for any input that is not strict unpadded base64url.
 var ErrBase64 = errors.New("protocol: not strict unpadded base64url")
 
-// DecodeBase64URL decodes s as base64url without padding.
-// It refuses padding, any character outside A-Z a-z 0-9 - _, an impossible
-// length and non-zero trailing bits.
-//
-// The explicit alphabet scan matters: encoding/base64 silently skips CR and
-// LF even in Strict mode, so without it "AA\nAA" would decode.
+// The explicit alphabet scan matters: encoding/base64 skips CR and LF even in
+// Strict mode, so "AA\nAA" would decode.
 func DecodeBase64URL(s string) ([]byte, error) {
 	for i := 0; i < len(s); i++ {
 		if !isB64URLChar(s[i]) {
@@ -106,7 +88,6 @@ func DecodeBase64URL(s string) ([]byte, error) {
 	return b, nil
 }
 
-// decodeBase64URLN decodes s and requires exactly n bytes.
 func decodeBase64URLN(s string, n int) ([]byte, error) {
 	b, err := DecodeBase64URL(s)
 	if err != nil {
@@ -118,29 +99,20 @@ func decodeBase64URLN(s string, n int) ([]byte, error) {
 	return b, nil
 }
 
-// EncodeBase64URL encodes b as base64url without padding.
 func EncodeBase64URL(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
 
 func isB64URLChar(c byte) bool {
 	return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_'
 }
 
-// originRE is the ASCII serialization of an https origin: lower-case
-// scheme and host, an optional explicit non-default port, nothing after.
-// A host is a dotted name of LDH labels of at most 63 characters (which
-// also covers dotted IPv4). IPv6 literals are not accepted: a grammar Go
-// and the browser could apply identically would be loose, and a CP origin
-// has no need for one.
+// No IPv6 literals: a grammar Go and the browser could apply identically
+// would be loose.
 var originRE = regexp.MustCompile(
 	`^https://` +
 		`[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*` +
 		`(?::(?:[1-9][0-9]{0,4}))?$`)
 
-// ValidateOrigin checks that s is a control-plane origin as signed
-// messages require it: the ASCII origin serialization with no
-// trailing slash. Only https is accepted (the CP is reached over TLS only), the
-// scheme and host must already be lower case, and an explicit :443 is
-// refused because the serialization omits the default port.
+// An explicit :443 is refused: the serialization omits the default port.
 func ValidateOrigin(s string) error {
 	if !validStr16(s) || !originRE.MatchString(s) {
 		return fieldErr("cp_origin", "not a serialized https origin")
@@ -157,8 +129,6 @@ func ValidateOrigin(s string) error {
 	return nil
 }
 
-// lastColonPort returns the index of the colon that introduces the port,
-// or -1 when there is no port.
 func lastColonPort(s string) int {
 	if i := strings.LastIndexByte(s, ':'); i >= len("https://") {
 		return i

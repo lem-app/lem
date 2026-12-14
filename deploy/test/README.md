@@ -107,10 +107,16 @@ the source-built fallback image serves; backup and restore (below).
 **Plants.** For every security-relevant setting the test plants the defect in a container (a
 changed copy of the file, a compose override, a changed copy of a host script), sees that one check
 fail, restores it and sees it pass; the table is printed at the end and written to
-`deploy/test/out/plants.txt`. `BUNDLE_SKIP_PLANTS=1` runs the checks alone. One check is not
-run before its plant: the 95-second idle WebSocket, whose restore puts back the same nginx
-files the run before would see (it runs planted, failing when nginx closes the socket, and
-restored).
+`deploy/test/out/plants.txt`. `BUNDLE_SKIP_PLANTS=1` runs the checks alone. A slow check whose
+restore puts back exactly what a run before the plant would see (the probe's checks of nginx and
+coturn, the peer classes, renewal) runs planted and restored only: its row says "before not run".
+Plants that each start from a fresh copy of what they change (nginx's files, coturn's template)
+are restored once for a group: each planted check is still seen on its own, and the group's
+restored checks share one probe run of the test they read. Within each half, sections that share
+no stack, file or address run at the same time (the script says which and why); their rows and
+logs (`plants-<lane>.txt`, `plants-<lane>.log`, `lane-<lane>.log`) join the rest when they end.
+Every waiting step waits for the thing itself (nginx serving, coturn's log saying it has started,
+fakeaws answering), not for a fixed time.
 
 **Backup and restore.** A snapshot of the running CP's data (lem-control frozen; the database, its
 WAL, the permit key: what a Lightsail snapshot holds) and a `lem-backup` tar; after them a session
@@ -162,9 +168,9 @@ scripts/e2e-clean.sh --mine --yes            # what a kept or killed run left
 
 CI (`bundle.yml`) runs `BUNDLE_PART=1` and `BUNDLE_PART=2` as two jobs at once. Each builds the
 images and brings up the world and both stacks, then runs its half: 1 the release image, nginx,
-the terminator, container hardening, secrets, the admin dashboard, sign-up, Route 53 and coturn; 2
-the self-check, the byte stop, renewal, CAA, the restore gate, the failure signal, and backup and
-restore. The two halves together run exactly what one `scripts/bundle-test.sh` runs.
+the terminator, container hardening, secrets, the admin dashboard, sign-up, the CP's self-check,
+Route 53 and coturn; 2 the TURN host's self-check, the byte stop, renewal, CAA, the restore gate,
+the failure signal, and backup and restore. The two halves together run exactly what one `scripts/bundle-test.sh` runs.
 
 Images: `lem-e2e/b<name>:dev-<checkout id>`, built with Lem's builder (`scripts/lib/build.sh`);
 the pinned images are pulled. Output: `deploy/test/out` (`$BUNDLE_OUT`).

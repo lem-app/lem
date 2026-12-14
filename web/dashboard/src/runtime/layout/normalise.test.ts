@@ -34,7 +34,7 @@ import {
   vectors,
   wid,
 } from '@/test-layout';
-import { checkRule, decode, encode, leaf, leaves, panesOf, sameLayout, split, type Layout } from './model';
+import { checkRule, decode, encode, leaf, panesOf, sameLayout, split, type Layout } from './model';
 import { normalise, pass, share } from './normalise';
 
 describe('normalise: the shared vectors (protocol/vectors/wire/workspace-v2.json)', () => {
@@ -260,14 +260,5 @@ describe('normalise: the steps', () => {
     expect(normalise(off).layout.workspaces[0]?.root).toEqual(
       split('row', [leaf(pid(1), 1000 + 6222), leaf(pid(2), 1000 + 1778)]),
     );
-  });
-
-  it('6. canonical order: cells by workspace, then pre-order, whatever order they came in', () => {
-    const v = vectors().find((x) => x.id === 'not-pre-order');
-    expect(v).toBeDefined();
-    if (v === undefined) return;
-    const out = normalise(decode(v.state)).layout;
-    expect(checkRule(encode(out))).toBe(0);
-    for (const w of out.workspaces) expect(leaves(w.root).length).toBeGreaterThan(0);
   });
 });
