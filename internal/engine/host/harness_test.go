@@ -41,6 +41,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -590,6 +591,22 @@ var testCA struct {
 	err  error
 }
 
+// harnesses bounds how many of this package's tests run at once, at one
+// for every eight CPUs and at least two. Many tests prove that something
+// does not happen with a fixed wait (no redial, no ended connection, no
+// input reaching the shell); a busy machine stretches when a control
+// would act, and a removed control could then act just after the wait.
+// At this bound each test has CPUs to spare, as on a 4-core runner.
+var harnesses = make(chan struct{}, max(2, runtime.NumCPU()/8))
+
+// parallel is t.Parallel within the bound of harnesses.
+func parallel(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	harnesses <- struct{}{}
+	t.Cleanup(func() { <-harnesses })
+}
+
 func TestMain(m *testing.M) {
 	code := m.Run()
 	if testCA.dir != "" {
@@ -936,6 +953,10 @@ type harness struct {
 	engine *Engine
 	stop   func()
 
+	// runReturned waits up to d for the engine's Run to return by itself,
+	// and gives what it returned.
+	runReturned func(d time.Duration) (returned bool, err error)
+
 	mu       sync.Mutex
 	sess     *cpSession
 	browsers map[string]*browser
@@ -1064,14 +1085,23 @@ func (h *harness) start() {
 	h.engine = a
 	h.mu.Unlock()
 	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- a.Run(ctx) }()
+	exited := make(chan struct{})
+	var runErr error
+	go func() { runErr = a.Run(ctx); close(exited) }()
+	h.runReturned = func(d time.Duration) (bool, error) {
+		select {
+		case <-exited:
+			return true, runErr
+		case <-time.After(d):
+			return false, nil
+		}
+	}
 	var once sync.Once
 	h.stop = func() {
 		once.Do(func() {
 			cancel()
 			select {
-			case <-done:
+			case <-exited:
 			case <-time.After(waitLong):
 				t.Error("engine did not stop")
 			}

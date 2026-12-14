@@ -126,7 +126,7 @@ func relayPermit(c *protocol.ConnectionClaims) { c.Transport = protocol.Transpor
 // TCP, the host allocates over UDP alone: one allocation, not one per URL,
 // so a relay-only user holds twice the panes under coturn's user-quota.
 func TestRelayOnlyAllocatesOverUDPAlone(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	udpURL, udpAllocs := countingTURN(t, false)
 	tcpURL, tcpAllocs := countingTURN(t, true)
 	h := newHarness(t, harnessOpts{hooks: hooks{relayFallbackAfter: 2 * time.Second}})
@@ -147,7 +147,7 @@ func TestRelayOnlyAllocatesOverUDPAlone(t *testing.T) {
 // TCP (and TLS) URLs after RelayFallbackAfter and still connects, over the
 // relay; only one offer leaves, the fallback's.
 func TestRelayOnlyFallsBackToTCPWhenUDPIsBlocked(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	tcpURL, tcpAllocs := countingTURN(t, true)
 	var gmu sync.Mutex
 	var gathered []string
@@ -200,7 +200,7 @@ func TestRelayOnlyFallsBackToTCPWhenUDPIsBlocked(t *testing.T) {
 // Auto keeps every URL at once: tiers are for relay only (the host of an
 // auto connection gets STUN only from the control plane anyway).
 func TestAutoGathersOnEveryURL(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	udpURL, _ := countingTURN(t, false)
 	tcpURL, tcpAllocs := countingTURN(t, true)
 	var relays atomic.Int32
@@ -228,7 +228,7 @@ func TestAutoGathersOnEveryURL(t *testing.T) {
 // a revoke still closes its connection at once, and another connection's
 // offer still leaves at once.
 func TestRelayTierWaitDoesNotHoldTheControlChannel(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	tcpURL, _ := countingTURN(t, true)
 	h := newHarness(t, harnessOpts{})
 	a := h.establish(browserOpts{res: trmA})
@@ -255,7 +255,7 @@ func TestRelayTierWaitDoesNotHoldTheControlChannel(t *testing.T) {
 // ends the connection there: no TCP or TLS allocation is made and no offer
 // leaves for the ended lease.
 func TestRelayTierWaitEndsWithTheLease(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	tcpURL, tcpAllocs := countingTURN(t, true)
 	// watch is held, so the gathering goroutine sees the lease's end
 	// first: the reason must still be the lease's.
@@ -364,7 +364,7 @@ func countingUDPTURN(t *testing.T) (addr string, allocs, ended *atomic.Int32) {
 // measured: the retired PeerConnection kept open for its grace, and closed
 // at once.
 func TestRelayTierLateUDPAllocationIsReleased(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	for _, c := range []struct {
 		name  string
 		grace time.Duration
@@ -400,7 +400,7 @@ func TestRelayTierLateUDPAllocationIsReleased(t *testing.T) {
 // answer to the STUN Binding over UDP); the restart gathers over TCP within
 // the one restart (one offer) and is established again, relayed.
 func TestRestartChoosesTheTierAgain(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	udpURL, _ := countingTURN(t, false)
 	tcpURL, tcpAllocs := countingTURN(t, true)
 	h := newHarness(t, harnessOpts{cp: restartCP, hooks: hooks{relayFallbackAfter: 500 * time.Millisecond}})
@@ -431,7 +431,7 @@ func TestRestartChoosesTheTierAgain(t *testing.T) {
 }
 
 func TestTurnHostPort(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	for u, want := range map[string]string{
 		"turn:turn.example.org:3478?transport=udp": "turn.example.org:3478",
 		"turn:turn.example.org":                    "turn.example.org:3478",
@@ -449,7 +449,7 @@ func TestTurnHostPort(t *testing.T) {
 // the offer's write and that goroutine running again is taken, at the
 // start and at a restart; an answer with no offer begun is still refused.
 func TestAnswerRightAfterTheOfferIsTaken(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	var h *harness
 	var hold atomic.Bool
 	wait := func() {

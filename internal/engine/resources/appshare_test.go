@@ -32,6 +32,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"golang.org/x/sys/unix"
 
 	"github.com/lem-app/lem/internal/engine/resources/internal/loopback"
 	"github.com/lem-app/lem/internal/engine/resources/internal/tmuxtest"
@@ -90,7 +91,7 @@ func reservePort(t *testing.T) (port, fd int) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := syscall.SetsockoptInt(fd, syscall.SOL_SOCKET, syscall.SO_REUSEPORT, 1); err != nil {
+	if err := syscall.SetsockoptInt(fd, syscall.SOL_SOCKET, unix.SO_REUSEPORT, 1); err != nil {
 		_ = syscall.Close(fd)
 		t.Fatal(err)
 	}
@@ -110,7 +111,7 @@ func reservePort(t *testing.T) (port, fd int) {
 var reusePort = net.ListenConfig{Control: func(_, _ string, c syscall.RawConn) error {
 	var serr error
 	if err := c.Control(func(fd uintptr) {
-		serr = syscall.SetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_REUSEPORT, 1)
+		serr = syscall.SetsockoptInt(int(fd), syscall.SOL_SOCKET, unix.SO_REUSEPORT, 1)
 	}); err != nil {
 		return err
 	}
@@ -291,7 +292,7 @@ func (e *env) held(shareID string) string {
 // does the owner's repin, which requires the share's exact values and
 // changes nothing else. One resolve per listening socket.
 func TestAppShareProgramPin(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	e := newEnv(t)
 	web := newPortApp(t)
 	id := e.createApp(web.port)
@@ -419,7 +420,7 @@ func (e *env) seq() uint64 { snap, _ := e.m.Snapshot(); return snap.Seq }
 // so no pin is ever taken later at a guest's dial; once it runs, the grant
 // pins its program.
 func TestAppSharePinFailsClosed(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	e := newEnv(t)
 	web := newPortApp(t)
 	id := e.createApp(web.port)
@@ -481,7 +482,7 @@ func TestAppSharePinFailsClosed(t *testing.T) {
 // held grant is still refused within the second. Without the limit (the
 // control removed), every request reads the tables.
 func TestAppProgramCheckRate(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	for _, removed := range []bool{false, true} {
 		e := newEnv(t)
 		web := newPortApp(t)
@@ -530,7 +531,7 @@ func TestAppProgramCheckRate(t *testing.T) {
 // owner's opened, and the guest's own are reused; with one pool per app
 // (the control removed) they do.
 func TestAppPoolsPerPrincipal(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	for _, removed := range []bool{false, true} {
 		e := newEnv(t)
 		web := newPortApp(t)
@@ -578,7 +579,7 @@ func fieldsOf(s string) []string { return strings.Fields(s) }
 // response, WebSocket and upload on the engine's side, whatever the lease
 // says, and leave the owner's; without that control, they stay open.
 func TestAppShareEndClosesGuestStreams(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	for _, tc := range []struct {
 		name    string
 		removed bool
@@ -679,7 +680,7 @@ func TestAppShareEndClosesGuestStreams(t *testing.T) {
 // A held grant's guest WebSockets to the old program are closed; the
 // owner's stay.
 func TestHeldClosesGuestWebSockets(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	e := newEnv(t)
 	web := newPortApp(t)
 	id := e.createApp(web.port)
@@ -735,7 +736,7 @@ func TestHeldClosesGuestWebSockets(t *testing.T) {
 // version 4; below it, as if the app did not exist. The owner is not
 // affected. share.grant on an app below 4 is invalid_argument.
 func TestAppGuestOnlyAtVersionFour(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	e := newEnv(t)
 	web := newPortApp(t)
 	id := e.createApp(web.port)
@@ -770,7 +771,7 @@ func TestAppGuestOnlyAtVersionFour(t *testing.T) {
 // own clock and served too. With one limit per app (the control removed),
 // the second is still refused "app changed".
 func TestAppProgramCheckRatePerShare(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	for _, removed := range []bool{false, true} {
 		e := newEnv(t)
 		web := newPortApp(t)
@@ -816,7 +817,7 @@ func TestAppProgramCheckRatePerShare(t *testing.T) {
 // connection with a stream admitted, the owner's included, until its
 // lease ends; each change bumps inventory_seq.
 func TestAppPresence(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	e := newEnv(t)
 	web := newPortApp(t)
 	id := e.createApp(web.port)
@@ -862,7 +863,7 @@ func TestAppPresence(t *testing.T) {
 // must name the target (inScope), whatever the share admits. Each refusal
 // has a positive of the same shape beside it.
 func TestAppGuestStreamNeedsItsShare(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	const shrC = "shr_01JDX5Q0Z8K3M4N5P6R7S8T9SC"
 	e := newEnv(t)
 	x, y := e.createApp(newPortApp(t).port), e.createApp(newPortApp(t).port)

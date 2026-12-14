@@ -168,7 +168,7 @@ func TestAppDiscoverOwner(t *testing.T) {
 // thing that reads a table or dials a title server: a refusal never
 // reaches it.
 func TestAppDiscoverRefused(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	e := newEnv(t)
 	var scans atomic.Int32
 	scan := ownScan(t)

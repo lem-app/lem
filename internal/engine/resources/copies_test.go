@@ -51,7 +51,7 @@ func typed(t *testing.T, e *env, target, cmd, mark string) {
 // another attachment of the terminal takes them; with only it left, the
 // watch ends.
 func TestTerminalProgramCopyDeclined(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	e := newEnv(t)
 	copied := copiedCounter(e)
 	a := e.createTerminal("a")
@@ -101,7 +101,7 @@ func TestTerminalProgramCopyDeclined(t *testing.T) {
 // one from a window not shown (status is off, so nothing says it is there)
 // reaches nothing; one from a split in the window shown does.
 func TestTerminalProgramCopyVisibleOnly(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	e := newEnv(t)
 	copied := copiedCounter(e)
 	a := e.createTerminal("a")
@@ -138,7 +138,7 @@ func TestTerminalProgramCopyVisibleOnly(t *testing.T) {
 // meanwhile reaches nothing: the engine hands on only a copy from a pane
 // of the window the terminal shows. Then its pipe is closed.
 func TestTerminalProgramCopySwitchedAway(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	e := newEnv(t)
 	copied := copiedCounter(e)
 	a := e.createTerminal("a")
@@ -179,7 +179,7 @@ func TestTerminalProgramCopySwitchedAway(t *testing.T) {
 // drop it; the attachment's next input continues the panes before it
 // reaches the program, so the copy the program makes on it is handed on.
 func TestTerminalProgramCopyAfterIdle(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	e := newEnv(t)
 	const window = 600 * time.Millisecond
 	e.copyWindow = window
@@ -238,7 +238,7 @@ func TestTerminalProgramCopyAfterIdle(t *testing.T) {
 // and its focus reports. Keys, buttons, pastes, and what could be a key,
 // do.
 func TestUserInput(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	for _, c := range []struct {
 		in   string
 		want bool
@@ -304,7 +304,7 @@ func TestUserInput(t *testing.T) {
 // once the attachment's lease is revoked (its stream closed), no
 // pipe remains on the session and a copy made afterwards reaches nothing.
 func TestTerminalProgramCopyRevoked(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	e := newEnv(t)
 	copied := copiedCounter(e)
 	a := e.createTerminal("a")
@@ -377,7 +377,7 @@ func waitWatch(t *testing.T, e *env, id string, n int) {
 // after an engine restart (the tmux server lives on) copies flow again
 // through one new client, the old one gone.
 func TestTerminalProgramCopy(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	e := newEnv(t)
 	copied := copiedCounter(e)
 	a := e.createTerminal("a")
@@ -489,7 +489,7 @@ func TestTerminalProgramCopy(t *testing.T) {
 // Every attachment of the terminal gets the copy; and a pane copying in a
 // burst is held to CopyBurst copies (then CopyRate a second).
 func TestTerminalProgramCopyFanOutAndRate(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	e := newEnv(t)
 	copied := copiedCounter(e)
 	a := e.createTerminal("a")
@@ -573,7 +573,7 @@ func (t *tail) has(w string) bool { t.mu.Lock(); defer t.mu.Unlock(); return t.f
 // once the pane has settled (a second after the flood), on an input of
 // its own.
 func TestTerminalProgramCopyUnderFlood(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	e := newEnv(t)
 	a := e.createTerminal("a")
 	s, _ := e.attach(a)

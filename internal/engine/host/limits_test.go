@@ -48,7 +48,7 @@ func resetOf(b *browser, stream uint32) swsp.StreamReset {
 // together get no more streams than it allows; and a terminal connection is
 // outside it, so a full app budget refuses no terminal stream.
 func TestEngineBudgetSpansAppConnectionsAndSparesTerminals(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	budget := session.NewBudget(3, session.EngineMaxQueuedBytes)
 	h := newHarness(t, harnessOpts{hooks: hooks{engineStreams: budget}})
 	b1 := h.establish(browserOpts{res: appA})
@@ -75,7 +75,7 @@ func TestEngineBudgetSpansAppConnectionsAndSparesTerminals(t *testing.T) {
 // Every connection to one resource shares its budget: an app open in many
 // tabs exhausts only itself.
 func TestResourceBudgetSpansItsConnections(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	rb := session.NewBudget(2, session.ResourceMaxQueuedBytes) // only appA connects
 	h := newHarness(t, harnessOpts{hooks: hooks{resourceBudget: func() *session.Budget { return rb }}})
 	b1 := h.establish(browserOpts{res: appA})
@@ -104,7 +104,7 @@ func closeConn(h *harness, cid string) {
 // The per-resource budgets are only those of resources connected now: an
 // entry goes with its resource's last connection.
 func TestResourceBudgetGoesWithItsLastConnection(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	h := newHarness(t, harnessOpts{})
 	b1 := h.establish(browserOpts{res: appA})
 	b2 := h.establish(browserOpts{res: appA})

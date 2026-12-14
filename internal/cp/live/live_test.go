@@ -58,12 +58,13 @@ type world struct {
 // they add little throughput and wait on each other: at 128 at once the
 // package took as long as at 16, and each test seven times as long, past
 // the harness's 2 s waits for an answer. Under the race detector each
-// allocation is slower still, and 16 at once missed those waits too.
+// allocation is slower still: 16 at once missed those waits, and so, once
+// on a busy machine, did 4.
 var harnesses = make(chan struct{}, harnessBound())
 
 func harnessBound() int {
 	if raceDetector {
-		return 4
+		return 2
 	}
 	return max(4, runtime.NumCPU()/8)
 }

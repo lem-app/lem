@@ -94,7 +94,7 @@ func (e *env) createApp(port int) string {
 // transport is left for a deleted app (40 cycles, 6 openers during each
 // delete).
 func TestDeleteRacesStreamOpen(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	e := newEnv(t)
 	web := newWebApp(t)
 	for cycle := 0; cycle < 40; cycle++ {
@@ -147,7 +147,7 @@ func TestDeleteRacesStreamOpen(t *testing.T) {
 // Deterministically: a stream admitted before app.delete and
 // registered after it is refused, and creates no transport.
 func TestAdmittedBeforeDeleteRegisteredAfter(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	e := newEnv(t)
 	web := newWebApp(t)
 	id := e.createApp(web.port)
@@ -180,7 +180,7 @@ func TestAdmittedBeforeDeleteRegisteredAfter(t *testing.T) {
 // verifier's Replay hook. A different request under the key, or a stop
 // for the gone resource under a new key, is still not_found.
 func TestResendAfterSuccess(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	e := newEnv(t)
 	web := newWebApp(t)
 	tid, aid := e.createTerminal("t"), e.createApp(web.port)
@@ -225,7 +225,7 @@ func TestResendAfterSuccess(t *testing.T) {
 
 // 1,500 refused creates leave state.json bounded and write time flat.
 func TestRefusedOperationsAreBounded(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	e := newEnv(t)
 	writeTime := func(n int) time.Duration {
 		start := time.Now()
@@ -269,7 +269,7 @@ func TestRefusedOperationsAreBounded(t *testing.T) {
 // One admitted app open per request does not write one journal line
 // per request; refusals are always journalled.
 func TestAppOpenJournalledOncePerLease(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	e := newEnv(t)
 	web := newWebApp(t)
 	id := e.createApp(web.port)
@@ -297,7 +297,7 @@ func TestAppOpenJournalledOncePerLease(t *testing.T) {
 // A degraded engine reports the stored state_id, the same on every
 // hello.
 func TestDegradedHelloIsStable(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	e := newEnv(t)
 	stored := e.m.cfg.Store.Snapshot().StateID
 	_ = os.WriteFile(filepath.Join(e.dir, state.FileName), []byte(fmt.Sprintf(`{"schema":4,"state_id":%q,"resources":{}}`, stored)), 0o600)
@@ -316,7 +316,7 @@ func TestDegradedHelloIsStable(t *testing.T) {
 
 // The public entry points accept only the verifier's values.
 func TestOnlyVerifierValues(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	e := newEnv(t)
 	web := newWebApp(t)
 	tid, aid := e.createTerminal("t"), e.createApp(web.port)
@@ -378,7 +378,7 @@ func (ve *verifierEnv) connect(t *testing.T, res resource.Ref, act protocol.Acti
 // Revocation and lease end close app streams and their
 // WebSockets, with the verifier's real lease.
 func TestAppStreamsCloseOnRevocationAndLeaseEnd(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	e := newEnv(t)
 	web := newWebApp(t)
 	id := e.createApp(web.port)
@@ -428,7 +428,7 @@ func TestAppStreamsCloseOnRevocationAndLeaseEnd(t *testing.T) {
 // origin passes a same-origin check; another app's origin, another
 // user's, or anything in the request cannot stand in for it.
 func TestOriginComputedFromLeaseResource(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	e := newEnv(t)
 	web := newWebApp(t)
 	a, b := e.createApp(web.port), e.createApp(web.port)
@@ -481,7 +481,7 @@ func TestOriginComputedFromLeaseResource(t *testing.T) {
 
 // A grant for another machine is not_found.
 func TestGrantForAnotherMachine(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	e := newEnv(t)
 	id := e.createTerminal("t")
 	l := e.lease(trm(id), protocol.ActTerminalAttach)
@@ -500,7 +500,7 @@ func TestGrantForAnotherMachine(t *testing.T) {
 // (tmux down at start), terminal operations are refused as reconciling;
 // app operations, which need no tmux, run.
 func TestReadyGate(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	e := newEnv(t)
 	web := newWebApp(t)
 	e.m.hooks.afterNewSession = func() error { return errKilled }
@@ -530,7 +530,7 @@ func TestReadyGate(t *testing.T) {
 // Idempotency is scoped to the principal: the same key from another
 // principal is another operation.
 func TestIdempotencyIsPerPrincipal(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	st := state.Fresh()
 	st.Operations = []resource.Operation{{ID: "op_a", Principal: "https://cp.example|u_a", Key: "K"}}
 	if findByKey(st, "https://cp.example|u_b", "K") != nil {
@@ -550,7 +550,7 @@ func TestIdempotencyIsPerPrincipal(t *testing.T) {
 // OperationReplay matches the request hash, the target, the
 // key and the finished state, not just the key.
 func TestOperationReplayClauses(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	e := newEnv(t)
 	id := e.createTerminal("t")
 	raw, _ := doc(t, "RK", resource.OpTerminalStop, trm(id), `{}`)
@@ -577,7 +577,7 @@ func TestOperationReplayClauses(t *testing.T) {
 // Attachments opened while Close runs neither race its
 // WaitGroup nor outlive it.
 func TestCloseVsAttach(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	e := newEnv(t)
 	id := e.createTerminal("t")
 	var wg sync.WaitGroup
@@ -609,7 +609,7 @@ func TestCloseVsAttach(t *testing.T) {
 
 // The resource cap refuses a create with too_large.
 func TestMaxResources(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	e := newEnv(t)
 	e.maxRes = 2
 	e.restart()
@@ -623,7 +623,7 @@ func TestMaxResources(t *testing.T) {
 // Close waits for the attachments' releases, and nothing is written
 // after it.
 func TestCloseWaitsForReleases(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	e := newEnv(t)
 	id := e.createTerminal("t")
 	// A slow release (a loaded machine) must still finish before Close
@@ -653,7 +653,7 @@ func TestCloseWaitsForReleases(t *testing.T) {
 // bounded. An attach client that is never reaped (on macOS one hung in its
 // exit) must not keep a revoked engine from exiting.
 func TestCloseDoesNotWaitForeverForARelease(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	e := newEnv(t)
 	id := e.createTerminal("t")
 	never, entered := make(chan struct{}), make(chan time.Time, 1)
@@ -684,7 +684,7 @@ func TestCloseDoesNotWaitForeverForARelease(t *testing.T) {
 
 // Finished operations and ended terminals are kept 30 days, then pruned.
 func TestEndedTerminalsAndFinishedOperationsKept30Days(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	now := time.Now().UTC()
 	day := 24 * time.Hour
 	at := func(d time.Duration) *time.Time { x := now.Add(-d); return &x }

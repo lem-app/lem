@@ -65,7 +65,7 @@ func loadOriginVectors(t *testing.T) originVectors {
 // rule's input) equals every full-origin vector, which the browser's
 // resourceOrigin also equals.
 func TestAppOriginVectors(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	v := loadOriginVectors(t)
 	if len(v.Origins) < 4 {
 		t.Fatalf("only %d origin vectors", len(v.Origins))
@@ -95,7 +95,7 @@ func TestAppOriginVectors(t *testing.T) {
 }
 
 func TestOriginsValidate(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	for _, o := range []Origins{{Port: 443}, {Port: -1}, {Port: 65536}, {Suffix: "U.lem.test"}, {Suffix: ".u.lem.test"}, {Suffix: "u.lem.test:8443"}} {
 		if o.validate() == nil {
 			t.Errorf("%+v accepted", o)
@@ -107,7 +107,7 @@ func TestOriginsValidate(t *testing.T) {
 // configuration every Origin is foreign; after SetOrigins the app's own
 // origin is rewritten and passes.
 func TestSetOriginsReachesTheOriginRule(t *testing.T) {
-	t.Parallel()
+	parallel(t)
 	e := newEnv(t)
 	if err := e.m.SetOrigins(Origins{}); err != nil { // as before the first hello_ack
 		t.Fatal(err)
