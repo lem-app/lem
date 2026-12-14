@@ -65,10 +65,11 @@ the build, copy and `docker load` above for those builds only; releases are depl
 
 1. The image is loaded on the instance (above: the tar's SHA-256 checked first) and the id
    `docker load` printed there recorded.
-2. A snapshot, named for the release with hyphens (`lem-cp-pre-v0-1-3` for v0.1.3, as every
-   upgrade so far):
+2. A snapshot, named for the release with hyphens (`lem-cp-pre-v0-1-3` for v0.1.3):
    `aws lightsail create-instance-snapshot --instance-name lem-cp --instance-snapshot-name lem-cp-pre-v0-1-3 --tags key=project,value=lem`;
-   wait until `get-instance-snapshot` says `available` (about a minute and a half).
+   wait until `get-instance-snapshot` says `available`. Self-hosted: a `lem-backup` copy
+   ([`backup-restore.md`](backup-restore.md)). A release that migrates the database cannot be
+   rolled back without it.
 3. On the CP instance, keep a copy of the variables file (`sudo cp -p /etc/lem/lem.env
    /etc/lem/lem.env.pre-v0.1.3`), bring the bundle to the same tag if it changed (`git archive … |
    tar`, as in [`deploy.md`](deploy.md) "Provisioning"; keep `/etc/lem` as it is; check `git diff
@@ -141,13 +142,11 @@ v0.1.4 control plane do not talk to each other, nor a v0.1.4 machine and a v0.1.
 So the order matters: a machine reachable only through Lem must be upgraded while it can still be
 reached, that is before the control plane.
 
-**0. Copy the database.** The release migrates it (step 3), and there is no image-swap rollback
-after that. Take the pre-upgrade snapshot ("Upgrading lem-control", step 2; self-hosted: a
-`lem-backup` copy, [`backup-restore.md`](backup-restore.md)).
+**0. Copy the database** ("Upgrading lem-control" step 2). The release migrates it (step 3), and
+there is no image-swap rollback after that.
 
-**1. Publish v0.1.4.** Nothing updates by itself, and `lem update` on v0.1.3 refuses this release:
-it stops with "this release uses a newer manifest format than this lem can read; install it by hand
-as its release notes say" and changes nothing. The way up is the installer.
+**1. Publish v0.1.4.** `lem update` on v0.1.3 refuses this release ("a newer manifest format") and
+changes nothing. The way up is the installer.
 
 **2. Machines reachable only through Lem, with the control plane still on v0.1.3.** On each, open a
 Lem terminal and run the installer:
@@ -159,18 +158,13 @@ curl -fsSL https://lem.gg/install.sh | sh
 (Self-hosted: the same `install.sh` line you installed with; a machine already enrolled stays
 enrolled where it is, so `--cp` is not needed.) What you see:
 
-- The terminal's connection drops, and the machine shows offline: the installer has replaced the
-  engine (`lem-agent.service` is stopped, disabled and removed, `lem-engine.service` enabled and
-  started; macOS: `gg.lem.agent` booted out, `gg.lem.engine` bootstrapped), and the new engine
-  dials `/v1/engine/control`, which a v0.1.3 control plane does not serve. The terminal server
-  and the installer keep running.
-- After about a minute the installer ends with an error and exit status 1: "update to 0.1.4: version
-  0.1.4 is not healthy after 1m0s: Lem Engine did not connect to the control plane, and the version
-  before it was connected; there is no rollback across the rename to Lem Engine (v0.1.4). The likely
-  cause: the control plane has not been upgraded to v0.1.4 yet; the engine is installed and will
-  connect when it is", then install.sh's "lem install failed (status 1)". **This is expected.** The
-  engine stays installed, enabled and running, and retries with its backoff (up to every 60 s).
-  You read this in the same terminal after step 3: it is still open.
+- The terminal's connection drops and the machine shows offline: the new engine dials
+  `/v1/engine/control`, which a v0.1.3 control plane does not serve. The terminal server and the
+  installer keep running.
+- After about a minute the installer ends with exit status 1, "version 0.1.4 is not healthy after
+  1m0s: … the control plane has not been upgraded to v0.1.4 yet; the engine is installed and will
+  connect when it is". **This is expected.** The engine stays installed and retries (up to every
+  60 s). You read this in the same terminal after step 3: it is still open.
 
 **3. Deploy the control plane** ("Upgrading lem-control"). v0.1.3 refuses
 the migrated database, so going back is restoring the copy from step 0 ("Rolling back", after a new
@@ -201,18 +195,13 @@ console). While the control plane is still on v0.1.3, install new machines with
 `curl -fsSL https://lem.gg/install.sh | sh -s -- --version v0.1.3 --cp https://<your control plane>`
 (or `LEM_VERSION=v0.1.3`) and upgrade them with the rest.
 
-What the installer does on each machine:
+What to do by hand on a machine:
 
-- before it changes anything, it refuses, and says what to do, if you edited `lem-agent.service`
-  yourself (move it aside) or added drop-ins in `~/.config/systemd/user/lem-agent.service.d/`
-  (move them to `lem-engine.service.d/`, so that they still apply);
-- it keeps the enrollment, the device key and the engine's state, so the machine keeps its name and
-  its place in the dashboard;
-- it leaves the terminal server and every open terminal running, with nothing to restart;
-- on macOS, "Background Items Added" (macOS 26: "App Background Activity") appears again, for the
-  new job `gg.lem.engine`. An engine you had turned off in Login Items is started (the switch
-  belonged to `gg.lem.agent`): turn `lem` off there again if you want it off.
-  `~/.local/state/lem/agent.log` is the old log: delete it when you like.
+- if you edited `lem-agent.service` yourself, move it aside, and move drop-ins in
+  `~/.config/systemd/user/lem-agent.service.d/` to `lem-engine.service.d/`: the installer refuses
+  until you have;
+- on macOS, an engine you had turned off in Login Items is started again (the switch belonged to
+  `gg.lem.agent`): turn `lem` off there again if you want it off.
 
 Afterwards v0.1.3 is not a rollback target: `lem update --rollback` refuses it. Until the installer
 has run, the old unit may start the new binary with the old command (after a reboot in the middle
@@ -244,24 +233,6 @@ to 3.6, and every terminal with it. The upgrade ends those clients.
   again on the new server by itself (its FIFOs are in the engine's own runtime directory, which a
   `lem-tmux` restart leaves alone).
 
-## Migration 13: entitlements and abuse reports
-
-The first release with entitlements and abuse reports runs **migration 13** when `lem-control` starts. Take the snapshot of step 2 ("Upgrading lem-control") before
-deploying it: **a control plane from before migration 13 refuses the migrated database**
-(`ErrNewerSchema`), so rolling back means restoring that pre-upgrade snapshot ("Rolling back",
-after a new migration ran), and the limits set and reports kept since are lost with it. Nothing to
-change in `lem.env`, `control.json` or nginx; users see no change (the relay allowance stays
-`LEM_TURN_ALLOWANCE`). `sudo /opt/lem/deploy/bin/lem-admin help` lists the new commands.
-
-## Migration 14: shares and the report hold
-
-The first release with sharing's control-plane store runs **migration 14** when
-`lem-control` starts. As with migration 13, take the snapshot of step 2 first: **a control plane
-from before migration 14 refuses the migrated database** (`ErrNewerSchema`), so rolling back is
-restoring that snapshot, and the shares and holds made since are lost with it. Sharing stays off
-until `LEM_SHARING=on` (or `sharing.enabled`) is set, and that needs `LEM_PLANS` `free` or
-`unlimited` and `LEM_ABUSE_CONTACT` ([`deploy.md`](deploy.md), "Limits and abuse reports"). The new command is `lem-admin hold-report`.
-
 ## The relay's peer list
 
 A TURN host set up from v0.1.10 or earlier refuses every IPv4 peer (the template's
@@ -274,12 +245,8 @@ of your own: change that line to `denied-peer-ip=::1-::ffff:ffff` and restart it
 [`coturn.md`](coturn.md) "Checking it" does, with `-e 1.1.1.1`: the permission is granted.
 
 The first release after v0.1.10 also adds the host firewall's rules that keep the relay off its own
-host, and checks for them ([`coturn.md`](coturn.md)). Until `provision.sh` has run, the rules loaded
-are the ones installed before, older than the new bundle's template: the self-check then only warns
-("run provision.sh") and stops nothing, and `lem-up` refuses and leaves a running coturn as it is.
-The self-check stops coturn only when the loaded rules are neither the template's nor the installed
-ones. Stopping the self-check's timer for the upgrade keeps even a self-check that reads a half
-extracted bundle out of the way. On the TURN host, in this order:
+host ([`coturn.md`](coturn.md)). The self-check's timer is stopped for the upgrade so that a
+self-check reading a half-extracted bundle cannot stop coturn. On the TURN host, in this order:
 
 1. **Check `LEM_TURN_DENIED_PEERS` and `LEM_TURN_ALLOWED_PEERS`** in `/etc/lem/lem.env`. coturn's
    entrypoint now refuses a range coturn would read as unbounded or as matching nothing: an end at
@@ -309,12 +276,6 @@ extracted bundle out of the way. On the TURN host, in this order:
    `sudo systemctl reload-or-restart lem-nftables` first, and look again. Check as [`coturn.md`](coturn.md) "Checking it" does, with
    `-e 1.1.1.1`, and read coturn's log. `journalctl -t lem | grep 'FIREWALL STOP'` prints nothing
    from this window.
-
-## The plans block (LEM_PLANS)
-
-Leave `LEM_PLANS` unset and nothing is limited. The hosted deployment adds `LEM_PLANS=free`
-before `lem-up`; a self-hosted one may add `free` or `unlimited`. Set `LEM_ABUSE_CONTACT` to your
-abuse mailbox.
 
 ## The monthly image bumps (pins.env)
 

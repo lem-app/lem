@@ -52,23 +52,10 @@ listener on the server's own addresses. The bundle's host firewall
 ([`deploy/host/nftables.nft.template`](../../deploy/host/nftables.nft.template), `output`) drops
 coturn's relayed traffic to the host's own addresses except UDP to the relay port range; a server
 set up without it needs the same rule. `lem-selfcheck status` compares the loaded chain with the one
-the last `provision.sh` installed (`/etc/lem/nftables.nft`) and the bundle's template:
-
-- **The loaded chain is neither the template's nor the installed one** (a flushed ruleset, a failed
-  load at boot, an edit with `nft`), **or it is the installed one but that is not an earlier Lem
-  template's** (an empty chain, a rule the template lacks): `lem-up` refuses to start coturn and stops a running one. The
-  self-check (2 minutes after boot, then every 5 minutes) stops coturn, warns (the relay's health check goes
-  red), and starts it again once the template's rules are loaded, unless the byte stop holds.
-- **The installed chain is loaded, but the template differs, and the installed chain is an earlier
-  Lem template's** (its rules all the template's, with the output hook and the metadata rule: a new
-  bundle extracted, `provision.sh` not yet run, also when the installed file predates the own-host
-  rules): the self-check warns,
-  "run provision.sh", and neither stops nor starts coturn. `lem-up` refuses to start coturn and
-  leaves a running one as it is. coturn then runs on the rules it ran on before the upgrade.
-- **The template's chain is loaded, but the installed file differs** (a reboot would load that one):
-  everything runs, and the self-check warns.
-
-The next `provision.sh` writes `/etc/lem/nftables.nft` again and loads it.
+the last `provision.sh` installed and the bundle's template. When the loaded rules are not Lem's, the
+self-check stops coturn and warns (the relay's health check goes red) until they are loaded again
+(`sudo systemctl reload-or-restart lem-nftables`); when a new bundle's template differs from what
+is installed, it warns "run provision.sh", and `provision.sh` installs and loads it.
 
 Those rules cover only the host's own addresses. A public address of the host's that is neither on
 its interface nor `external-ip`'s public part (a second IPv4 address routed to it, or an IPv6
