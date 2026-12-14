@@ -471,7 +471,8 @@ request exactly as the owner's: from loopback, with no header naming the guest.
   share is 409 `engine_outdated` (503 `unavailable` while the machine is offline) and the share stays
   `accepted`; a guest's `connection.create.request` for the app is the uniform `not_found`. When such a
   session authenticates, the CP revokes every active app share's grant of that machine before the
-  session is routable, and reconciliation ends them `lost_on_machine`.
+  session is routable, and reconciliation ends them `lost_on_machine`. Reconciliation with a session
+  below v4 revokes every app grant the engine reports, whatever the CP holds.
 - An engine at v4 or later refuses, on a session below it, an app `share.grant` (`scope`) and an app
   guest permit (`principal`), and ends the app guest leases admitted before the session changed.
 - The deployment's own gate is `me.response` `app_sharing` (frames cross-site with the dashboard).
@@ -545,6 +546,9 @@ the `t` origin (from the request's Host), then:
 | `connect` | the nonce, `fp_b`, `transport`, and `replaces` when the body has it |
 | `socket` | the nonce of the socket's `tab.challenge` |
 | `revoke` | the nonce, `share_id` |
+
+Every signed field is checked against its format before it is signed or verified, so no field can
+hold LF.
 
 A nonce is spent by any request that presents it, whether the signature verifies or not, and is good
 60 s at its own host only. A `jwk` is taken only as `EC` `P-256`, on the curve, with no `d`. A code's
