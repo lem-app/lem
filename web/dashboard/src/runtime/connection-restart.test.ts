@@ -21,6 +21,7 @@ import { encodeBase64Url, encodeHostProof, permitHash } from '@lem/runtime/lem-p
 import { describe, expect, it, vi } from 'vitest';
 import type { SignalingOut } from '@/api/types';
 import {
+  AUTO_FALLBACK_MS,
   LOST_MAX_MS,
   OPEN_JITTER_MS,
   HINT_MAX_MS,
@@ -454,5 +455,90 @@ describe('ResourceConnection: an ICE restart (17)', () => {
     await flush();
     expect(restarts(s)).toHaveLength(0);
     s.conn.close();
+  });
+
+  // 11 and 17 together: an 'auto' attempt with a relay keeps its fallback
+  // until the host said established and the frame open; a restart begun
+  // before the frame's open must not lose that open.
+  describe('the fallback across a restart', () => {
+    /** Connected with a relay handed out, its offer answered and the host's
+     * established in, the frame not yet open. */
+    const establishedNotOpen = async () => {
+      const s = await connected(base, { relay: true });
+      s.signal(base.cid, { type: 'connection.offer', cid: base.cid, sdp: base.offer_sdp, hp: base.proof });
+      await settle();
+      s.frame({ v: 1, t: 'answer', cid: base.cid, sdp: sdpWith(FP) });
+      s.signal(base.cid, { type: 'connection.established', cid: base.cid });
+      await flush();
+      return s;
+    };
+    const open = (s: Awaited<ReturnType<typeof establishedNotOpen>>) =>
+      s.frame({ v: 1, t: 'state', cid: base.cid, s: 'open', path: 'direct' });
+
+    it('hard: the frame opens during the restart, which then completes: no fallback, one permit, open', async () => {
+      vi.useFakeTimers();
+      const s = await establishedNotOpen();
+      try {
+        s.signalingClosed(1006, true);
+        s.signalingOpened();
+        await flush();
+        expect(restarts(s)).toHaveLength(1);
+        open(s);
+        s.signal(base.cid, { type: 'connection.restarting', cid: base.cid, ice_servers: FRESH });
+        s.signal(base.cid, { type: 'connection.established', cid: base.cid });
+        await vi.advanceTimersByTimeAsync(2 * AUTO_FALLBACK_MS);
+        expect(s.creates).toHaveLength(1);
+        expect(s.conn.snapshot.status).toBe('open');
+      } finally {
+        s.conn.close();
+        vi.useRealTimers();
+      }
+    });
+
+    it('soft: the frame opens while the ask waits, which is then refused: no fallback, one permit, open', async () => {
+      for (const answer of ['refused', 'none'] as const) {
+        vi.useFakeTimers();
+        const s = await establishedNotOpen();
+        try {
+          window.dispatchEvent(new Event('offline'));
+          window.dispatchEvent(new Event('online'));
+          await flush();
+          expect(restarts(s), answer).toHaveLength(1);
+          open(s);
+          if (answer === 'refused')
+            s.signal(base.cid, { type: 'connection.error', cid: base.cid, code: 'rejected' });
+          await vi.advanceTimersByTimeAsync(2 * AUTO_FALLBACK_MS);
+          expect(s.creates, answer).toHaveLength(1);
+          expect(s.conn.snapshot.status, answer).toBe('open');
+        } finally {
+          s.conn.close();
+          vi.useRealTimers();
+        }
+      }
+    });
+
+    it('open first, then a restart, then its established: no fallback, one permit, open', async () => {
+      vi.useFakeTimers();
+      const s = await connected(base, { relay: true });
+      try {
+        s.signal(base.cid, { type: 'connection.offer', cid: base.cid, sdp: base.offer_sdp, hp: base.proof });
+        await settle();
+        s.frame({ v: 1, t: 'answer', cid: base.cid, sdp: sdpWith(FP) });
+        open(s as Awaited<ReturnType<typeof establishedNotOpen>>);
+        s.signal(base.cid, { type: 'connection.established', cid: base.cid });
+        s.signalingClosed(1006, true);
+        s.signalingOpened();
+        await flush();
+        expect(restarts(s)).toHaveLength(1);
+        s.signal(base.cid, { type: 'connection.restarting', cid: base.cid, ice_servers: FRESH });
+        s.signal(base.cid, { type: 'connection.established', cid: base.cid });
+        await vi.advanceTimersByTimeAsync(2 * AUTO_FALLBACK_MS);
+        expect(s.creates).toHaveLength(1);
+        expect(s.conn.snapshot.status).toBe('open');
+      } finally {
+        s.conn.close();
+        vi.useRealTimers();
+      }
+    });
   });
 });

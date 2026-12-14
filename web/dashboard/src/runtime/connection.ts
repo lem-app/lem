@@ -16,6 +16,8 @@
 // The dashboard decides; the frame only executes. No frame message requests a permit, reconnects
 // or restarts: app script can forge them, so a frame's word is display only. The host's offer is
 // verified before the frame sees it, and the frame's answer must carry the permit's fp_b.
+// The relay fallback stops only on the CP's established and the frame's open together: an
+// established connection whose data channel never opens has nothing else to end it.
 
 import {
   bytesEqual,
@@ -166,6 +168,7 @@ interface Attempt {
   retry: boolean;
   transport: Transport;
   fallback: ReturnType<typeof setTimeout> | null;
+  opened: boolean;
   established: boolean;
   view: boolean;
   viewEnd: 'refused' | 'ended' | null;
@@ -512,6 +515,7 @@ export class ResourceConnection {
         retry: isReconnect && !retry && transport === 'relay',
         transport,
         fallback: null,
+        opened: false,
         established: false,
         view: 'mode' in mode,
         viewEnd: null,
@@ -652,8 +656,7 @@ export class ResourceConnection {
       case 'connection.established':
         a.established = true;
         this.firstSign = null;
-        if (a.fallback !== null) clearTimeout(a.fallback);
-        a.fallback = null;
+        if (a.opened) this.stopFallback(a);
         return;
       case 'connection.closed': {
         const revoked = m.reason === 'revoked';
@@ -689,6 +692,11 @@ export class ResourceConnection {
       revoked: true,
       ...(a?.view === true ? { viewEnd: a.viewEnd ?? 'ended' } : {}),
     });
+  }
+
+  private stopFallback(a: Attempt): void {
+    if (a.fallback !== null) clearTimeout(a.fallback);
+    a.fallback = null;
   }
 
   private fallBack(a: Attempt): void {
@@ -800,6 +808,7 @@ export class ResourceConnection {
         clearTimeout(r.timer);
         a.restart = null;
         this.firstSign = null;
+        if (a.opened) this.stopFallback(a);
         this.stopWaiting();
         this.set({
           status: 'open',
@@ -1091,7 +1100,14 @@ export class ResourceConnection {
           }
           return;
         }
-        if (m.s === 'open' && a.restart !== null) {
+        if (m.s === 'open') {
+          // Taken during a restart too: one may begin before the frame's first open, which it never
+          // sends again.
+          a.opened = true;
+          if (a.established) this.stopFallback(a);
+        }
+        const restarting = a.restart !== null && !(a.restart.soft && a.restart.phase === 'asking');
+        if (m.s === 'open' && restarting) {
           this.set({ path: m.path ?? null });
           return;
         }
