@@ -45,6 +45,8 @@ jobs:
         run: ./scripts/check-terms.sh
       - name: No pointers into a decision log (scripts/check-citations.sh)
         run: ./scripts/check-citations.sh
+      - name: The runbooks name what the tree has (scripts/check-doc-refs.sh)
+        run: ./scripts/check-doc-refs.sh
 
       # Tested once, in the runtime suite's image; the e2e suite runs the same file.
       - name: The two retry-reporter.ts copies are identical

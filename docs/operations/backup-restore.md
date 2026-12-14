@@ -38,11 +38,11 @@ age -d -i ~/.age/lem.key "lem-$d.tar.age" | tar -tf - >/dev/null && echo "the co
 ssh ubuntu@"$HOST" sudo shred -u "/root/lem-$d.tar"
 ```
 
-**What a restore loses.** Everything after the snapshot: sign-ins (everyone signs in again anyway,
-step 3), machines enrolled since (they get 4001 and enroll again), and **removals and key
+**What a restore loses.** Everything after the snapshot: sign-ins (the restore signs everyone
+out anyway), machines enrolled since (they get 4001 and enroll again), and **removals and key
 replacements made since**: the restored database still trusts those machines' keys. Nothing records
-them off the host, so the operator re-applies the ones they know of (step 5) and, after every
-restore, asks each user to re-check their machine list.
+them off the host, so the operator names the ones they know of to `lem-restore` (step 2) and, after
+every restore, asks each user to re-check their machine list.
 
 ## The weekly copy (every Sunday, after the maintenance window)
 
@@ -140,14 +140,13 @@ gone). About 30 minutes.
    `cat /etc/lem/RESTORE-IN-PROGRESS` and `sudo docker ps` (no Lem container running), and copy the
    secrets in again if any was rotated after the snapshot ([`deploy.md`](deploy.md) "Secrets").
 
-2.-6. **Run the restore**, naming every machine removed or re-keyed since the snapshot:
+2. **Run the restore**, naming every machine removed or re-keyed since the snapshot:
 
    ```sh
    sudo /opt/lem/deploy/bin/lem-restore --revoke-machine m_01... --revoke-machine m_01... --yes
    ```
 
-   It makes a fresh permit key, checks the database, signs everyone out, raises every epoch,
-   removes the named machines, reopens the gate and runs `lem-up`.
+   It replaces the permit key, signs everyone out, removes the named machines and starts the stack.
 
 3. **Move the static IP** and open the firewall: the CP's three rules, exactly those of
    [`lightsail.md`](lightsail.md) step 4 (`put-instance-public-ports` replaces every rule):
@@ -227,9 +226,9 @@ address and the CP's `LEM_TURN_REPORT_FROM`), the health checks, the compose pro
    `aws lightsail delete-alarm --alarm-name OLD-network-out`). Then change `OLD` to `NEW` everywhere
    the runbooks name the instance ([`lightsail.md`](lightsail.md), this page, [`deploy.md`](deploy.md)).
 
-## The drill (step 10, then quarterly)
+## The drill (after the first deployment, then quarterly)
 
-1. Steps 1-2 of the restore with the newest automatic snapshot, with `NEW=lem-cp-drill` (the
+1. Step 1 of the restore with the newest automatic snapshot, with `NEW=lem-cp-drill` (the
    instance, its alarm `lem-cp-drill-network-out`), and **without** moving the static IP or
    touching production's DNS. The first creation is **without** `--user-data`, to see barrier 1
    alone on the real image (this is the check of `lem-gate.service`'s ordering after cloud-init):
