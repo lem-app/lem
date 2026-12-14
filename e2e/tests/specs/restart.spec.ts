@@ -2,7 +2,7 @@
 // Copyright (c) 2025 Lem
 
 import { test, expect } from '../lib/fixtures.ts';
-import { ask, bothOnline, createTerminal, machineId, open, permitRequests, reconnectsLeft, resourceFrame, signIn, tab, typeIn } from '../lib/lem.ts';
+import { ask, allOnline, createTerminal, machineId, open, permitRequests, reconnectsLeft, resourceFrame, signIn, tab, typeIn } from '../lib/lem.ts';
 
 test('the control plane stops and starts: the open terminal works throughout, reconnects without a click, same shell', async ({ page }) => {
   test.setTimeout(300_000);
@@ -32,5 +32,5 @@ test('the control plane stops and starts: the open terminal works throughout, re
   await typeIn(page, await resourceFrame(page, t), 'echo after-$BLIP\r', `after-${mark}-${pid}`);
   expect(permits, 'one reconnect, not one per signaling attempt').toHaveLength(1);
   expect(await reconnectsLeft(page, t), 'one reconnect spent').toBe(2);
-  await bothOnline(page);
+  await allOnline(page);
 });

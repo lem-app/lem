@@ -124,13 +124,19 @@ export async function ask(action: string, timeoutMs = 120_000): Promise<void> {
   if (res !== 'ok') throw new Error(`harness: ${action}: ${res}`);
 }
 
-export async function bothOnline(page: Page, timeout = 120_000): Promise<void> {
+/** Every machine, by name: after a control-plane restart each engine redials on its own backoff,
+ * and the next spec may pick any of them. */
+export async function allOnline(page: Page, timeout = 120_000): Promise<void> {
+  const want: string[] = Object.values(MACHINES);
   await expect
-    .poll(async () => (await machines(page).catch(() => [])).filter((m) => m.status === 'active' && m.online).length, {
-      timeout,
-      message: 'both machines online again',
-    })
-    .toBeGreaterThanOrEqual(2);
+    .poll(
+      async () => {
+        const online = (await machines(page).catch(() => [])).filter((m) => m.status === 'active' && m.online).map((m) => m.alias);
+        return want.filter((a) => online.includes(a));
+      },
+      { timeout, message: 'every machine online again' },
+    )
+    .toEqual(want);
 }
 
 /** A network blip with the CP up; install before the page loads. drop() closes the
