@@ -13,10 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Relay: the meter, the month to date, its
-// projection and the budget, twelve months of totals, and users by bytes.
-// Bytes, never money: the budget is the figure that matters.
-
 import { Alert, Badge, Card, Label, Select } from '@/components/ui/card';
 import { Progress } from '@/components/ui/progress';
 import type { Relay } from '../api/types';
@@ -38,14 +34,12 @@ const METER: Record<
   off: { label: 'Off', variant: 'muted' },
 };
 
-/** Over at 100%, near at 80% of the allowance. */
 export function shareBadge(share: number): 'over' | 'near' | null {
   if (share >= 1) return 'over';
   if (share >= 0.8) return 'near';
   return null;
 }
 
-/** A relay pool's name. */
 export const POOL: Record<Relay['users'][number]['pool'], string> = {
   own: 'Own machines',
   shared: 'Shared with them',

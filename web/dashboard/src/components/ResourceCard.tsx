@@ -13,17 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * A terminal or an app as a card:
- * icon, name, "<machine> · Web app" or "· Terminal", its state, and the
- * open action, a button named "Open <label>" (app) or "Resume <label>"
- * (terminal) whose hit area covers the card. "More: <label>" opens the
- * resource dialog. One that cannot be opened (a terminal not running, an
- * app not connected, its machine offline) shows why, and does not open.
- * One whose machine is offline is dimmed, and says what it last reported
- * (lib/resource-status.ts).
- */
-
 import { AppWindowIcon, DotsThreeIcon, TerminalWindowIcon } from '@phosphor-icons/react';
 import type { AppItem, InventoryItem, MachineSummary } from '@/api/types';
 import { useLem } from '@/app-context';
@@ -36,7 +25,6 @@ import { Badge } from '@/components/ui/card';
 import { canOpen, openInWorkspace } from '@/lib/open-resource';
 import { machineUp, resourceStatus } from '@/lib/resource-status';
 
-/** An app's loopback address: 127.0.0.1:port, or [::1]:port. */
 export function loopback(item: Pick<AppItem, 'upstream'>): string {
   return `${item.upstream.family === 'v6' ? '[::1]' : '127.0.0.1'}:${item.upstream.port}`;
 }
@@ -59,7 +47,6 @@ export function ResourceCard({
   const up = machineUp(machine);
   const verb = terminal ? 'Resume' : 'Open';
   const { owned } = useSharing();
-  // An app's shares are in the list only where apps are shared.
   const shared =
     owned.state === 'ok' &&
     owned.value.some(
@@ -120,8 +107,6 @@ export function ResourceCard({
           {status.detail !== undefined && (
             <span className="block truncate pl-3.5 first-letter:uppercase">{status.detail}</span>
           )}
-          {/* Its own line: on a narrow card the state reads whole, and the
-              address is what gives way. */}
           {'upstream' in item && <code className="block truncate pl-3.5 font-mono">{loopback(item)}</code>}
         </div>
         <Button
@@ -140,7 +125,6 @@ export function ResourceCard({
   );
 }
 
-/** Cards as a list named `label` ("Apps", "Terminals"). */
 export function ResourceGrid({
   label,
   entries,

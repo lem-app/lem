@@ -13,11 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * A workspace tab's connection, in ConnectionDetails, shared with
- * an own tab's bar. The dialog closes when its tab does.
- */
-
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import { useLem } from '@/app-context';
 import { keysBack, struckSince } from '@/runtime/focus-guard';
@@ -29,13 +24,11 @@ export function ConnectionDialog({ request, close }: DialogProps<'connection'>) 
   const tab = useSyncExternalStore(workspace.subscribe, () =>
     workspace.snapshot.tabs.find((t) => t.id === request.tabId),
   );
-  // Its tab closed (or never was): nothing to show.
   useEffect(() => {
     if (tab === undefined) close();
   }, [tab, close]);
-  // Opened from a pane whose frame had the keys by D's give: they go back to
-  // it, by D's give, once the dialog has closed, unless it was
-  // struck meanwhile (an app grabbing while the dialog was open).
+  // Keys given to the pane's frame go back to it once the dialog has closed, unless it was struck
+  // meanwhile (an app grabbing while the dialog was open).
   const mark = request.keys?.struck ?? null;
   const id = request.tabId;
   const done = useCallback(() => {

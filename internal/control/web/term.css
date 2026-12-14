@@ -16,26 +16,19 @@
  */
 
 html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
-/* The margin is an inset, not padding: the fit addon sizes the grid to this
-   element's computed height and width, which with padding (border-box)
-   include the padding, and the last row ran 4px past the frame. */
+/*
+ * An inset, not padding: the fit addon counts padding in the element's size, and the last row ran
+ * past the frame.
+ */
 #terminal { position: absolute; inset: 4px; }
-/* Touch is term.js's: one finger scrolls the terminal, two pinch its font.
-   The page under it neither pans, zooms nor double-tap zooms. */
 #terminal { touch-action: none; }
-/* iOS: no callout of its own on a long press, which is term.js's selection
-   and bar (xterm.css already makes the grid unselectable), but for the paste
-   field over the grid (below). */
 #terminal { -webkit-touch-callout: none; }
 
-/* Touch paste (term.js, pasteLayer): on a touch screen, an empty field over
-   the whole grid, so a long press on a blank cell is the platform's own long
-   press on a field, with its menu and Paste. Drawn as nothing (no text,
-   background or caret to see) but opaque, at full size and on screen:
-   WebKit gives no menu to a transparent, clipped or tiny field. 16 px: iOS
-   zooms the page into a focused field set any smaller. z-index 4: over the
-   grid's rows, under everything of term.js's over the grid (the history
-   view's 5 and up), as no stacking context lies between them. */
+/*
+ * WebKit gives no menu to a transparent, clipped or tiny field, so it is drawn as nothing but
+ * opaque and
+ * full size. 16 px: iOS zooms into a focused field set any smaller.
+ */
 .lem-paste-layer { display: none; }
 @media (pointer: coarse) {
     .xterm .lem-paste-layer {
@@ -49,9 +42,6 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000;
     }
 }
 
-/* Touch selection and paste (term.js): the bar with Copy and Paste, the
-   handles at the ends, and a passing note. Fixed in the frame, above the
-   grid. */
 [hidden] { display: none !important; }
 .lem-selbar {
     position: fixed; z-index: 11; display: flex;
@@ -63,10 +53,7 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000;
     font: 16px -apple-system, system-ui, sans-serif; color: #fff; background: none;
     border: 0; padding: 10px 18px; min-width: 64px; min-height: 44px;
 }
-/* Paste: an editable field drawn as the button beside Copy, so the system's
-   own menu, and its Paste, opens on it (term.js, pasteField). It never holds
-   text; no caret shows. Lit while it has the focus: the next tap is the
-   system's menu. */
+/* An editable field drawn as a button, so the system's own menu and its Paste open on it. */
 .lem-selbar .lem-paste {
     box-sizing: border-box; width: 88px; height: 44px; margin: 0; padding: 12px 8px;
     font: 16px/20px -apple-system, system-ui, sans-serif; color: #fff; text-align: center;
@@ -91,7 +78,6 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000;
     background: #2a2a2a; color: #eee; border-radius: 6px; text-align: center;
     font: 13px -apple-system, system-ui, sans-serif; pointer-events: none;
 }
-/* A program's copy the browser would not write outside a gesture: Copy writes it. */
 .lem-copy-offer {
     position: fixed; left: 8px; right: 8px; bottom: 52px; z-index: 13; padding: 4px 4px 4px 12px;
     display: flex; align-items: center; justify-content: space-between; gap: 8px;
@@ -103,23 +89,10 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000;
     font: 600 13px -apple-system, system-ui, sans-serif; color: #fff; background: #3d6fd6;
     border: 0; border-radius: 4px; padding: 8px 14px; min-height: 36px; cursor: pointer;
 }
-/* A link in a view (term.js): its whole target, and Cancel or Open. */
 .lem-link-offer .lem-link-target { word-break: break-all; font-family: Menlo, Monaco, "DejaVu Sans Mono", monospace; }
 .lem-link-offer > span:last-child { display: flex; flex: none; gap: 4px; }
 .lem-copy-offer button.lem-quiet { background: transparent; border: 1px solid #555; }
 
-/* The key bar (keybar.js): the keys a phone's keyboard lacks, in one flat
-   strip just above the on-screen keyboard (keybar.js sets its bottom and
-   ends #terminal above it), scrolling sideways with no scrollbar. Plain
-   labels on the strip, evenly spaced: no key has a box, border or raised
-   background. The strip shows 40 px (a hairline at its top); each key's
-   tap area is the element's whole 44 px, its top 4 px transparent over
-   nothing (the terminal ends above the element). Pressed: a faint wash
-   behind the label. ctrl and alt: armed, the label in the accent colour;
-   locked, the accent colour and an underline (told apart without colour
-   too, with aria-pressed). A state changes colours and the underline
-   only, never a size. Nothing in it is selectable or has a callout, and
-   a touch on it pans it sideways or presses a key, nothing else. */
 .lem-keybar {
     position: fixed; left: 0; right: 0; bottom: 0; z-index: 14; display: flex; align-items: stretch;
     box-sizing: border-box; height: 44px; padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left);
@@ -133,7 +106,6 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000;
     scrollbar-width: none; touch-action: pan-x;
 }
 .lem-keys::-webkit-scrollbar { display: none; }
-/* The label sits in the visible strip (below the 4 px), centred. */
 .lem-key {
     flex: none; box-sizing: border-box; min-width: 40px; height: 44px; margin: 0; padding: 4px 6px 0;
     border: 0; border-radius: 0; background: none; color: #a8a8a8;
@@ -148,15 +120,12 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000;
 .lem-key.lem-down { color: #fff; background: linear-gradient(to bottom, transparent 8px, rgba(255, 255, 255, 0.08) 8px, rgba(255, 255, 255, 0.08) 40px, transparent 40px); }
 .lem-key[data-state="armed"] { color: #4c9aff; }
 .lem-key[data-state="locked"] { color: #4c9aff; text-decoration-color: #4c9aff; }
-/* Held (keybar.js): find's field has the focus, and the keys do nothing. */
 .lem-keybar.lem-held .lem-keys .lem-key { opacity: 0.35; }
-/* Hide keyboard: an icon at the right end, after a hairline. */
 .lem-key.lem-hide {
     display: flex; align-items: center; justify-content: center; min-width: 44px; padding: 4px 0 0;
     color: #a8a8a8; background: linear-gradient(#2a2a2a, #2a2a2a) left 14px / 1px 20px no-repeat;
 }
 .lem-key.lem-hide.lem-down { color: #fff; }
-/* A tablet: the same strip, the labels a little roomier, left-aligned. */
 @media (min-width: 600px) {
     .lem-key { min-width: 50px; padding: 4px 12px 0; font-size: 16px; }
     .lem-key.lem-arrow { min-width: 46px; }
@@ -164,16 +133,11 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000;
     .lem-key.lem-group { margin-left: 14px; }
     .lem-key.lem-hide { min-width: 52px; }
 }
-/* What sits at the frame's bottom moves up over the bar. */
 body.lem-keybar-on .lem-note { bottom: calc(12px + var(--lem-keybar-space, 0px)); }
 body.lem-keybar-on .lem-copy-offer { bottom: calc(52px + var(--lem-keybar-space, 0px)); }
 body.lem-keybar-on .lem-live { bottom: calc(12px + var(--lem-keybar-space, 0px)); }
 
-/* The history view (term.js): the pane's history as text over the grid, in
-   its box and type (term.js sets them), scrolling natively. column-reverse
-   starts it at the bottom and keeps what is shown in place as older pages go
-   in above. Its text is selectable, by mouse and by a long press (the
-   platform's own selection and Copy). */
+/* column-reverse starts at the bottom and keeps what is shown in place as older pages go in above. */
 .lem-history {
     position: fixed; z-index: 5; display: flex; flex-direction: column-reverse;
     overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain;
@@ -185,9 +149,7 @@ body.lem-keybar-on .lem-live { bottom: calc(12px + var(--lem-keybar-space, 0px))
 }
 .lem-history::-webkit-scrollbar { display: none; }
 .lem-history-lines { flex: none; }
-/* Cells in order, as xterm shows them: no bidi reordering by the browser
-   (what the history holds is drawn as the terminal drew it, and copied in
-   the order shown). */
+/* No bidi reordering: drawn and copied in the order the terminal drew it. */
 .lem-hl { min-height: var(--lem-row); direction: ltr; unicode-bidi: isolate-override; }
 /* A wide character takes two cells, whatever the fallback font's advance. */
 .lem-w { display: inline-block; width: calc(2 * var(--lem-cell)); text-align: center; }
@@ -196,7 +158,6 @@ body.lem-keybar-on .lem-live { bottom: calc(12px + var(--lem-keybar-space, 0px))
     font: 12px -apple-system, system-ui, sans-serif;
     -webkit-user-select: none; user-select: none;
 }
-/* Back to the live screen; a dot when output came meanwhile. */
 .lem-live {
     position: fixed; right: 12px; bottom: 12px; z-index: 13; display: flex; align-items: center; gap: 6px;
     min-height: 36px; padding: 0 14px; border: 1px solid #555; border-radius: 18px;
@@ -207,9 +168,7 @@ body.lem-keybar-on .lem-live { bottom: calc(12px + var(--lem-keybar-space, 0px))
     content: ''; width: 8px; height: 8px; border-radius: 50%; background: #4c9aff;
 }
 
-/* Find (term.js): a bar at the grid's top right, over everything of the
-   grid's but the notes. 16 px: iOS zooms the page into a focused field set
-   any smaller. */
+/* 16 px: iOS zooms into a focused field set any smaller. */
 .lem-find {
     position: fixed; top: 8px; right: 8px; z-index: 12; display: flex; flex-wrap: wrap; align-items: center;
     gap: 2px; max-width: calc(100% - 16px); box-sizing: border-box; padding: 4px;
@@ -233,8 +192,6 @@ body.lem-keybar-on .lem-live { bottom: calc(12px + var(--lem-keybar-space, 0px))
     .lem-find button { min-width: 44px; height: 44px; }
     .lem-find input { height: 40px; }
 }
-/* The bell (term.js): a brief wash over the grid. With reduced motion, a
-   faint edge only. */
 #terminal.lem-bell::after {
     content: ''; position: absolute; inset: 0; z-index: 6; pointer-events: none;
     background: rgba(255, 255, 255, 0.14);
@@ -243,11 +200,7 @@ body.lem-keybar-on .lem-live { bottom: calc(12px + var(--lem-keybar-space, 0px))
     #terminal.lem-bell::after { background: none; box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.35); }
 }
 
-/* View mode (term.js): the owner's window, whole, at the size
-   the engine gives, centred in the pane; the pane around it is hatched, so
-   the unused area reads as not part of the terminal. The grid scrolls only
-   by xterm's own wheel handling (programmatic), with no scrollbar over the
-   grid (xterm 6's is drawn over its last columns). */
+/* No scrollbar over the grid: xterm 6 draws its own over the last columns. */
 body.lem-view #terminal {
     display: flex; align-items: center; justify-content: center;
     background: repeating-linear-gradient(135deg, #0a0a0a 0 6px, #171717 6px 12px);

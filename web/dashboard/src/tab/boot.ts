@@ -13,11 +13,8 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * The shell's first act: main.tsx imports this module before
- * any other, so the address is / before anything else of the shell runs or
- * asks anything of the network. What it was is kept here, in memory only.
- */
+// Imported first by main.tsx: the address is / before anything else of the shell runs or asks the
+// network.
 
 import { captureAddress, type Landing } from './address';
 

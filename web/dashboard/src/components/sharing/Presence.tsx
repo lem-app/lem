@@ -13,15 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * Who is in a shared terminal, wherever its tab is, at all times: a line under the pane head, a pill
- * beside Exit full screen (a guest's full screen keeps the line instead),
- * a mark on the tab chip, and a note when someone joins or leaves. On the owner's side each name is a menu with Stop
- * sharing. Presence is read through lib/presence-store.ts: fast while the
- * tab is shown, slowly while it is open but not, never while the page is
- * hidden; an unshared terminal costs no request.
- */
-
 import {
   CursorClickIcon,
   EyeIcon,
@@ -51,12 +42,9 @@ import { ContinueSharing } from './OwnerShares';
 
 export interface Presence {
   online: boolean;
-  /** Who is connected, the user themselves left out. */
   people: PresenceEntry[];
 }
 
-/** Whether a tab's terminal or app is the user's own with an active share
- * (an app's only where apps are shared: the list holds none otherwise). */
 export function useSharedByMe(tab: Pick<Tab, 'machineId' | 'ref' | 'guest'>): boolean {
   const { owned } = useSharing();
   if (tab.guest !== undefined || owned.state !== 'ok') return false;
@@ -65,38 +53,29 @@ export function useSharedByMe(tab: Pick<Tab, 'machineId' | 'ref' | 'guest'>): bo
   );
 }
 
-/** Where a tab's presence is read: a guest's share, the owner's machine
- * for a terminal they share, else nowhere. */
 function sourceOf(tab: Pick<Tab, 'machineId' | 'guest'>, mine: boolean): PresenceSource | null {
   if (tab.guest !== undefined) return { kind: 'share', shareId: tab.guest.shareId };
   return mine ? { kind: 'machine', machineId: tab.machineId } : null;
 }
 
-/** Who is connected to the tab's terminal, read fast while `shown` and
- * slowly while not; null until read, and for a terminal not shared. */
 export function usePresence(tab: Pick<Tab, 'machineId' | 'ref' | 'guest'>, shown: boolean): Presence | null {
   const mine = useSharedByMe(tab);
   return usePresenceOf(sourceOf(tab, mine), tab.ref.id, shown);
 }
 
-/** A connected person's name, as text to render (never markup). */
 export function personName(e: PresenceEntry): string {
   return e.name === undefined || plain(e.name) === '' ? 'Someone' : plain(e.name);
 }
 
-/** "owner", "can type", "viewing" or, in an app, "using". */
 export function roleWord(e: PresenceEntry, ownerId: string | undefined): string {
   if (ownerId !== undefined && e.user_id === ownerId) return 'owner';
   return e.mode === 'control' ? 'can type' : e.mode === 'use' ? 'using' : 'viewing';
 }
 
-/** Whether anyone but the owner can type: the presence turns amber. */
 export function someoneTypes(p: Presence | null, ownerId: string | undefined): boolean {
   return p !== null && p.people.some((e) => e.mode === 'control' && e.user_id !== ownerId);
 }
 
-/** Stop sharing with this person: the owner's active shares whose grantee
- * it is. */
 function stopItems(e: PresenceEntry, shares: readonly ShareItem[], stop: (s: ShareItem) => void): MenuItem[] {
   if (e.user_id === undefined) return [];
   return shares
@@ -108,8 +87,6 @@ function stopItems(e: PresenceEntry, shares: readonly ShareItem[], stop: (s: Sha
     }));
 }
 
-/** "Bob (can type), Carol (viewing)": names as untrusted text; on the
- * owner's side each with its Stop sharing. */
 function People({
   p,
   ownerId,
@@ -133,7 +110,7 @@ function People({
         const label = (
           <>
             <Text value={personName(e)} className="max-w-40" />
-            {/* The space kept: a flex item's leading space is otherwise dropped. */}
+            {/* whitespace-pre: a flex item's leading space is otherwise dropped. */}
             <span className="whitespace-pre text-muted-foreground">{` (${roleWord(e, ownerId)})`}</span>
           </>
         );
@@ -163,13 +140,7 @@ function People({
   );
 }
 
-/**
- * A view's size beside View only: "· 132×50", the owner's window in cells,
- * as the view frame said (view_size). Two numbers and fixed characters
- * only. Its width is that of the widest size, so the line does not move as
- * the size changes, and it is there (empty) before the first. Its tooltip
- * names no one: fixed words only.
- */
+// Two numbers and fixed characters only; its tooltip names no one.
 export function ViewSize({
   size,
   className,
@@ -200,12 +171,6 @@ export function ViewSize({
 
 type Guest = NonNullable<Tab['guest']>;
 
-/**
- * Who shared it, in full: the owner's name, provider and email as the
- * control plane gives them, and what the user may do. Opened from the
- * owner's name on a compact line (a title cannot be read on a touch
- * screen).
- */
 function OwnerDetails({
   g,
   view,
@@ -259,14 +224,6 @@ function OwnerDetails({
   );
 }
 
-/**
- * A guest's side of the line: Lem's mark, whose terminal it is, View only
- * or Can type, and a view's size. Compact (a phone, a short viewport, the
- * keyboard up): smaller, "by" and the owner's name (a button: who it is,
- * in full), no provider or email. Short of room the size goes first, then
- * the name is cut; the mark and the badge are never cut, the line wraps
- * instead (GuestRow).
- */
 function GuestParts({ tab, compact }: { tab: Tab; compact: boolean }) {
   const conn = useConn(tab);
   const [details, setDetails] = useState(false);
@@ -330,8 +287,6 @@ function GuestParts({ tab, compact }: { tab: Tab; compact: boolean }) {
       {conn.view === true && (
         <ViewSize
           size={conn.viewSize}
-          // First to give way, far more than the name; left out where it
-          // could not show whole on one line (back on a second line).
           className={cn(
             compact &&
               'min-w-0 shrink-[100] overflow-hidden text-ellipsis text-[11px] @max-[24rem]:hidden @max-[18rem]:inline-block',
@@ -342,8 +297,6 @@ function GuestParts({ tab, compact }: { tab: Tab; compact: boolean }) {
   );
 }
 
-/** The compact guest line's row: one line while it fits, two (never cut)
- * when even the mark, a short name and the badge do not. */
 function GuestRow({ tab }: { tab: Tab }) {
   return (
     <div className="@container min-w-0 flex-1">
@@ -354,12 +307,6 @@ function GuestRow({ tab }: { tab: Tab }) {
   );
 }
 
-/**
- * Full screen for a guest: the pane head's line alone, over the frame
- * (never over the terminal's own output), then who else is connected (a
- * count where there is little room) and Exit full screen, which nothing
- * on the line can push out.
- */
 export function GuestBar({ tab, exit }: { tab: Tab; exit: ReactNode }) {
   const compact = useCompact();
   return (
@@ -383,8 +330,6 @@ export function GuestBar({ tab, exit }: { tab: Tab; exit: ReactNode }) {
   );
 }
 
-/** The line under a shared terminal's or app's pane head; nothing for any
- * other tab. */
 export function SharedLine({ tab, shown }: { tab: Tab; shown: boolean }) {
   const dialogs = useDialogs();
   const { session } = useLem();
@@ -396,8 +341,6 @@ export function SharedLine({ tab, shown }: { tab: Tab; shown: boolean }) {
   if (g === undefined && !mine) return null;
   const ownerId = g === undefined ? session.user.id : g.ownerId;
   const typing = someoneTypes(p, ownerId);
-  // A guest's line, compact: one line, no one else's names (the tab chip
-  // counts them), so the terminal keeps its rows.
   const oneLine = g !== undefined && compact;
   return (
     <div
@@ -426,18 +369,11 @@ export function SharedLine({ tab, shown }: { tab: Tab; shown: boolean }) {
         </button>
       )}
       {p !== null && !oneLine && <People p={p} ownerId={ownerId} shares={g === undefined ? shares : []} />}
-      {/* Its own row (w-full), under the rest, compact or not. */}
       <HeldNotice tab={tab} mine={mine} />
     </div>
   );
 }
 
-/**
- * Full screen hides the pane head: who is connected shows here instead,
- * beside Exit full screen, whenever anyone else is. Amber while someone
- * who can type is; on the owner's side it opens Stop sharing. count: a
- * guest's, where there is little room: how many, the names read out.
- */
 export function PresencePill({ tab, count = false }: { tab: Tab; count?: boolean }) {
   const { session } = useLem();
   const mine = useSharedByMe(tab);
@@ -447,13 +383,11 @@ export function PresencePill({ tab, count = false }: { tab: Tab; count?: boolean
   const g = tab.guest;
   if (p === null || p.people.length === 0) return null;
   const ownerId = g === undefined ? session.user.id : g.ownerId;
-  // Someone who can type is named first: the one that matters most.
   const first = p.people.find((e) => roleWord(e, ownerId) === 'can type') ?? p.people[0];
   if (first === undefined) return null;
   const typing = someoneTypes(p, ownerId);
   const more = p.people.length - 1;
   const text = `${personName(first)} · ${roleWord(first, ownerId)}`;
-  // Never cut off: how many more.
   const plus = more > 0 && <span className="shrink-0">+{more}</span>;
   const all = p.people.map((e) => `${personName(e)} (${roleWord(e, ownerId)})`).join(', ');
   const tone = typing
@@ -516,10 +450,6 @@ export function PresencePill({ tab, count = false }: { tab: Tab; count?: boolean
   );
 }
 
-/**
- * Says who joined or left a shared terminal of an open tab: a note, read
- * out politely ("Bob Smith joined shell (can type).").
- */
 export function PresenceAnnouncer() {
   const store = usePresenceStore();
   const { workspace, session } = useLem();
@@ -552,16 +482,12 @@ export function PresenceAnnouncer() {
   return null;
 }
 
-/** The pill's place beside Exit full screen, for the user's own shared
- * terminal (a guest's full screen has its GuestBar instead). */
 export function FullPresence({ tab }: { tab: Tab | null }) {
   if (tab === null || tab.guest !== undefined) return null;
   return <PresencePill tab={tab} />;
 }
 
-/** Lem's own mark of a terminal or app shared with the user: fixed words,
- * never the owner's (their name or the resource's can say anything).
- * children: Lem's own marks after the words (the own tab's role). */
+// Fixed words, never the owner's: their name or the resource's can say anything.
 export function GuestMarker({ className, children }: { className?: string; children?: ReactNode }) {
   return (
     <span
@@ -578,7 +504,6 @@ export function GuestMarker({ className, children }: { className?: string; child
   );
 }
 
-/** The share a guest tab opens, as Shared with me last read it. */
 function useGuestShare(tab: Pick<Tab, 'guest'>): ShareItem | undefined {
   const { shared } = useSharing();
   const id = tab.guest?.shareId;
@@ -586,11 +511,6 @@ function useGuestShare(tab: Pick<Tab, 'guest'>): ShareItem | undefined {
   return shared.value.find((s) => s.id === id);
 }
 
-/**
- * A held app's line. The owner: why it is paused for
- * their guests, and Continue sharing. A guest: who it waits for. Nothing
- * for an app that is not held, or a terminal.
- */
 function HeldNotice({ tab, mine }: { tab: Tab; mine: boolean }) {
   const { owned } = useSharing();
   const guestShare = useGuestShare(tab);
@@ -607,7 +527,6 @@ function HeldNotice({ tab, mine }: { tab: Tab; mine: boolean }) {
   );
   const first = held[0];
   if (first === undefined) return null;
-  // The port as this tab's inventory item has it (when the share has no upstream).
   const port = tab.item !== null && 'upstream' in tab.item ? tab.item.upstream.port : undefined;
   return (
     <div className="flex w-full flex-wrap items-center gap-x-2 gap-y-1" data-testid="held-owner">

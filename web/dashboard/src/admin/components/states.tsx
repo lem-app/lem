@@ -13,10 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Loading, empty, error and not-found: the
-// frame renders at once with skeletons; an empty list says what would be
-// there; a failure says what failed and what to try.
-
 import type { ReactNode } from 'react';
 import { NotFoundPage } from '@/components/NotFound';
 import { Button } from '@/components/ui/button';
@@ -48,7 +44,6 @@ export function SkeletonTiles({ n = 4 }: { n?: number }) {
   );
 }
 
-/** A list with nothing in it: what would be here, and why it is empty. */
 export function Empty({ children, action }: { children: ReactNode; action?: ReactNode }) {
   return (
     <div className="flex flex-col items-center gap-3 px-6 py-10 text-center text-sm text-muted-foreground">
@@ -58,7 +53,6 @@ export function Empty({ children, action }: { children: ReactNode; action?: Reac
   );
 }
 
-/** A failed read, with Try again. */
 export function ErrorAlert({ error, what, onRetry }: { error: unknown; what: string; onRetry?: () => void }) {
   return (
     <Alert variant="destructive">
@@ -78,18 +72,14 @@ export function isNotFound(error: unknown): boolean {
   return error instanceof AdminError && error.kind === 'not_found';
 }
 
-/** The control plane's ids (token.NewID): the prefix, then a ULID in
- * upper-case Crockford base32. */
+// Must match the control plane's ids (token.NewID): prefix, then an upper-case Crockford ULID.
 const ID_RE: Record<'user' | 'machine', RegExp> = {
   user: /^u_[0-7][0-9A-HJKMNP-TV-Z]{25}$/,
   machine: /^m_[0-7][0-9A-HJKMNP-TV-Z]{25}$/,
 };
 
-/** The not-found page, as the dashboard's (lem.gg's 404): its title, what
- * was not found, and a way back. The id comes from the address, which
- * anyone can write: it is named, in a sentence, only when it has the shape
- * of one of the control plane's ids; anything else (long text, bidi
- * controls, words) is not shown at all. */
+// The id comes from the address, which anyone can write: it is shown only when it has the
+// shape of a control-plane id (never long text, bidi controls or words).
 export function NotFoundCard({
   title,
   what,

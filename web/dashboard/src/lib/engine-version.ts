@@ -13,31 +13,16 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * A machine's engine version against the latest release.
- * Display only: an engine is updated by its owner
- * on the machine (lem update, or the installer before v0.1.4:
- * engine-features.ts, engineUpdateWay), never by Lem.
- *
- * A release version is X.Y.Z, or X.Y.Z-rc.N for a pre-release
- * (scripts/release/package.sh). The engine's hello says it as "lem-X.Y.Z",
- * the control plane's latest_engine_version as "vX.Y.Z". Anything else
- * (lem-dev, a commit, empty, absent) does not parse, and a comparison with
- * it is "unknown", never "behind".
- */
-
 export interface Version {
   major: number;
   minor: number;
   patch: number;
-  /** The N of -rc.N; absent for a release. */
   rc?: number;
 }
 
 const VERSION_RE =
   /^(?:lem-|v)?(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(?:-rc\.([1-9][0-9]{0,8}))?$/;
 
-/** The release version `s` names, or null if it names none. */
 export function parseVersion(s: string | undefined): Version | null {
   const m = s === undefined ? null : VERSION_RE.exec(s);
   if (m === null) return null;
@@ -46,8 +31,7 @@ export function parseVersion(s: string | undefined): Version | null {
   return v;
 }
 
-/** Negative if a is older than b, 0 if the same, positive if newer
- * (SemVer: a pre-release is older than its release). */
+// SemVer: a pre-release is older than its release.
 export function compareVersions(a: Version, b: Version): number {
   return (
     a.major - b.major ||
@@ -57,7 +41,6 @@ export function compareVersions(a: Version, b: Version): number {
   );
 }
 
-/** vX.Y.Z, or vX.Y.Z-rc.N. */
 export function formatVersion(v: Version): string {
   return `v${v.major}.${v.minor}.${v.patch}${v.rc !== undefined ? `-rc.${v.rc}` : ''}`;
 }
@@ -73,8 +56,6 @@ export function engineStanding(engine: string | undefined, latest: string | unde
   return compareVersions(a, l) < 0 ? 'behind' : 'current';
 }
 
-/** How an engine version is shown: vX.Y.Z when it parses, the engine's own
- * text otherwise (rendered as text), null when there is none. */
 export function engineVersionText(engine: string | undefined): string | null {
   if (engine === undefined || engine === '') return null;
   const v = parseVersion(engine);

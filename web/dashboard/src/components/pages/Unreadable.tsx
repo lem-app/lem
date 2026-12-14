@@ -17,8 +17,6 @@ import { Button } from '@/components/ui/button';
 import { Alert } from '@/components/ui/card';
 import { useInventory } from '@/lib/inventory';
 
-/** The machines whose lists could not be read, one line each: never
- * silently left out of a page that lists every machine's resources. */
 export function Unreadable() {
   const inv = useInventory();
   if (inv.unreadable.length === 0) return null;

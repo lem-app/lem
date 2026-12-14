@@ -13,20 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * "Open in its own tab" in the dashboard's chrome: the
- * Workspace pane's head (the owner's and a guest's), the resource's Details,
- * and Safari's line over an app's pane. Each writes the intent and opens
- * the shell's start page in the click (lib/own-tab.ts). Where the resource
- * has a pane, the pane keeps its place and lets go of its connection once
- * the tab's code is minted (watchMoved, Workspace.elsewhere), until Use
- * here. Only where the control plane offers own tabs
- * (me.response own_tab); nowhere else.
- *
- * Also here: lowering program copy for a machine tells its open tabs
- * (POST /v1/tabs/copy), and the Yours mark.
- */
-
 import { ArrowSquareOutIcon, XIcon } from '@phosphor-icons/react';
 import { useEffect, useReducer, useState, useSyncExternalStore } from 'react';
 import type { ResourceRef } from '@/api/types';
@@ -37,21 +23,14 @@ import { pageStorage } from '@/runtime/persist';
 
 export const OWN_TAB = 'Open in its own tab';
 
-/** What opening an app in its own tab costs, where it can still be
- * declined (the confirm page, Details): null for a terminal. The menu item
- * is its label only. */
 export function ownTabCost(kind: ResourceRef['kind']): string | null {
   return kind === 'app' ? 'You sign in to the app once more there.' : null;
 }
 
-/** Computed t labels, so a click can open its window at once. Keyed by
- * the control plane's origin, the user, the machine and the resource: a
- * sign-in as another user in the same page load computes its own label,
- * never one of the user before. */
+// Keyed by the CP origin, the user, the machine and the resource: a sign-in as another user in the
+// same page load never reuses the previous user's label.
 const labels = new Map<string, string>();
 
-/** The resource's t label for the signed-in user, once computed (async,
- * first render null); null where own tabs are off. */
 export function useTabLabel(machineId: string, resourceId: string): string | null {
   const { cfg, session } = useLem();
   const on = session.own_tab === true;
@@ -74,10 +53,6 @@ export function useTabLabel(machineId: string, resourceId: string): string | nul
   return on ? (labels.get(key) ?? null) : null;
 }
 
-/** Opens the resource in its own tab now, in the click; false until its
- * label is known, or where own tabs are off. From a pane, moved lets the
- * pane go once the tab is opened (Workspace.elsewhere), and never when it
- * is not. */
 export function useOpenOwnTab(
   machineId: string,
   resourceId: string,
@@ -89,11 +64,6 @@ export function useOpenOwnTab(
   return () => openOwnTab(pageStorage(), label, session.user.id, cfg, Date.now(), moved);
 }
 
-/** The resource's Details: the same, as a button. As the pane head's,
- * while the resource has a pane in this page's Workspace: once the tab's
- * code is minted its panes keep their place and let go of their
- * connections (Workspace.elsewhere); with none there is nothing to let go,
- * and no mark is asked for. */
 export function OwnTabButton({
   machineId,
   resource,
@@ -127,16 +97,10 @@ export function OwnTabButton({
   );
 }
 
-/** Safari's line, in its words. */
 export const SAFARI_LINE = 'Safari signs you out of apps in the Workspace.';
 
-/**
- * Safari's line over an app's pane, once per app: WebKit
- * keeps a cross-site frame's storage for one session only, so the app's
- * sign-in goes at every restart; at top level it stays. Display only.
- * The sentence keeps its own width and the buttons wrap under it where the
- * pane is too narrow for one row (a phone), never squeezing it.
- */
+// WebKit keeps a cross-site frame's storage for one session only, so the app's sign-in goes at
+// every restart; at top level it stays.
 export function SafariLine({
   machineId,
   resource,
@@ -146,7 +110,6 @@ export function SafariLine({
   machineId: string;
   resource: ResourceRef;
   browser?: string;
-  /** Lets the pane go once the tab is opened, as the head's button does. */
   moved?: () => void;
 }) {
   const { session } = useLem();
@@ -183,15 +146,8 @@ export function SafariLine({
   );
 }
 
-/**
- * Setting a machine's program copy to Ask first or Off in this page sets it
- * in this session's open tabs of that machine too.
- * Every Ask first and Off is sent, even one that seems no lower: this page
- * cannot always know the mode a tab was opened with (another page, storage
- * refused), and the control plane never raises a tab's mode. Allowed is
- * never sent: a raise reaches only tabs opened after it, and the contract
- * takes no allow.
- */
+// Every Ask first and Off is sent, even one that seems no lower: this page cannot always know a
+// tab's mode, and the CP never raises it. Allowed is never sent: the contract takes no allow.
 export function OwnTabCopySync() {
   const { workspace, api, session } = useLem();
   const on = session.own_tab === true;

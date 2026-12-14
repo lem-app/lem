@@ -13,9 +13,8 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The admin bundle's entry (admin.html, vite.admin.config.ts). Nothing
-// outside src/admin imports this tree, so the user dashboard's bundle
-// carries none of it (scripts/check-admin-bundle.mjs).
+// Nothing outside src/admin imports this tree, so the user dashboard's bundle carries none of it
+// (scripts/check-admin-bundle.mjs).
 
 import { createRoot } from 'react-dom/client';
 import { IconDefaults } from '@/lib/icons';

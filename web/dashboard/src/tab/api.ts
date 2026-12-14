@@ -13,15 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * The tab API on the shell's own t host (see
- * docs/protocol/messages.md "Own tabs"): same-origin requests only, no
- * cookie (none is sent or read), every body checked against the wire
- * contract both ways, as the dashboard's API does. A read token goes in
- * Authorization: LemTab <token>; everything that creates access carries a
- * fresh signature instead (tab/session.ts makes them).
- */
-
 import { ProblemError, type Fetch } from '@/api/client';
 import type {
   ConnectionCreateResponse,
@@ -39,16 +30,12 @@ import type {
 import { decodeHttp, encodeHttp } from '@/api/wire';
 
 export const TAB_API = '/__lem/tab';
-/** Every request, its answer's body included, is cut after this long: a
- * hung one (a half-open connection on a phone) would otherwise hold the
- * Web Lock it is sent under, and every window of this host behind it. */
+// A hung request (a half-open connection on a phone) would hold the Web Lock it runs under, and
+// every window of this host behind it.
 export const TAB_FETCH_MS = 10_000;
 const MAX_BODY = 64 * 1024;
-/** The longest wait a Retry-After is taken for: past it, an hour. */
 const MAX_RETRY_S = 3600;
 
-/** A limit (429 rate_limited), with its Retry-After in seconds when the
- * answer gave a usable one. */
 export class TabLimited extends ProblemError {
   constructor(
     problem: Problem,
@@ -58,8 +45,6 @@ export class TabLimited extends ProblemError {
   }
 }
 
-/** Retry-After as delta-seconds or an HTTP date (RFC 9110); null for
- * anything else. */
 export function retryAfter(h: Pick<Headers, 'get'>, now = Date.now()): number | null {
   const v = h.get('Retry-After')?.trim() ?? '';
   if (/^\d{1,9}$/.test(v)) return Math.min(Number(v), MAX_RETRY_S);
@@ -69,10 +54,8 @@ export function retryAfter(h: Pick<Headers, 'get'>, now = Date.now()): number | 
   return Math.min(Math.max(0, Math.ceil((at - now) / 1000)), MAX_RETRY_S);
 }
 
-/** What the shell asks of the tab API; tests use a fake. */
 export interface TabApiLike {
   nonce(): Promise<TabNonceResponse>;
-  /** The exchange; or, with the code alone, its burn (not_found either way). */
   session(req: TabSessionRequest): Promise<TabTokenResponse>;
   token(req: TabTokenRequest): Promise<TabTokenResponse>;
   me(token: string): Promise<TabMeResponse>;
@@ -109,8 +92,7 @@ export class TabApi implements TabApiLike {
     let res: Response;
     let text: string;
     try {
-      // The signal ends a body still coming in too; a fetch that ignored
-      // it is raced all the same.
+      // A fetch that ignores the signal is raced all the same.
       const stopped = new Promise<never>((_, reject) => {
         cut.signal.addEventListener('abort', () => reject(new Error(`no answer from ${path}`)), {
           once: true,

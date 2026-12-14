@@ -13,43 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * Activity: what waits on the user and what happened while they were away
- * (runtime/activity.ts), opened from the account menu's first item, or a
- * notification's click. A modal dialog (the top layer, over every frame);
- * full screen on a phone. Top to bottom:
- *
- *   Needs you  what is unresolved, newest first, each with its action: a
- *              terminal that needs input or failed (the row opens it); an
- *              invitation (Review: its own dialog, where who invites is
- *              shown and Accept, Decline and Report are; never answered
- *              here); someone who accepted the user's invitation
- *              (Review); a machine approved or re-keyed (its page; Got it,
- *              the banner's acknowledgement through that one; Not you?).
- *   Recent     what happened, newest first, RECENT_MAX at most: terminals
- *              done or rung, access given, joined or ended, machine changes
- *              already acknowledged, and sign-ins, these two read afresh
- *              each time it opens (GET /v1/sessions). Those new since it was
- *              last opened carry the dot; opening it sees them (and the
- *              Shared with me count's seenAt moves with it).
- *   footer     Browser notifications on or off (runtime/notify.ts: the
- *              browser's permission asked in the user's click; not there
- *              where the browser has none; off and not switchable where it
- *              blocks them), and All security activity (Settings &
- *              security, which has the whole of both security lists and
- *              Sign out everywhere).
- *
- * With nothing in either: "Nothing new." Opening it acknowledges no machine
- * notice: only Got it (here) or Dismiss (the banner) does, by the same
- * request, and either clears both.
- *
- * ActivitySources feeds the activity from what the shell already reads
- * (the share lists, the machine notices), reads those and the sign-ins
- * slowly while the page is hidden (lib/hidden-poll.ts: a notification is
- * raised only while the user is away), and opens this dialog when a
- * notification's click asks.
- */
-
 import {
   ArrowRightIcon,
   BellSimpleIcon,
@@ -82,7 +45,6 @@ import { activityFor, type ActivityItem, type ActivitySnapshot } from '@/runtime
 import { keysToTab, notifierFor } from '@/runtime/notify';
 import { useDialogs, type DialogProps } from './controller';
 
-/** Rows of Recent at most. */
 export const RECENT_MAX = 20;
 
 function useActivity(): ActivitySnapshot {
@@ -90,15 +52,10 @@ function useActivity(): ActivitySnapshot {
   return useSyncExternalStore(store.subscribe, store.snapshot);
 }
 
-/** What the account menu's dot counts: Needs you, and Recent's new items. */
 export function useUnseen(): number {
   return useActivity().unseenCount;
 }
 
-/** Feeds the user's activity from the shell's share lists and machine
- * notices, and opens the dialog for a notification's click. While the page
- * is hidden, the sources of its notifications (the notices, the sign-ins,
- * the share lists) are read slowly (lib/hidden-poll.ts). */
 export function ActivitySources() {
   const { api, session, machineNotices } = useLem();
   const store = activityFor(session.user.id);
@@ -108,9 +65,6 @@ export function ActivitySources() {
   const dialogs = useDialogs();
   useEffect(() => store.setSharing(sharing), [store, sharing]);
   useEffect(() => store.setNotices(notices), [store, notices]);
-  // The sign-ins, for the dot: at the shell's start, and when the tab is
-  // shown or focused again, at most every REFRESH_MS (as the notices are);
-  // while it is hidden, slowly, with the other sources.
   useEffect(() => {
     let live = true;
     let last = -Infinity;
@@ -159,9 +113,6 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-/** One row: the new dot (a seen row keeps its room), the kind's icon, one
- * line and at most a muted second, and at the right the time or the actions
- * (below the text on a phone). `onOpen`: the text opens what it is about. */
 function Row({
   fresh,
   icon,
@@ -269,7 +220,6 @@ const SHARING_ICON: Partial<Record<ActivityItem['kind'], Icon>> = {
   ended: UsersThreeIcon,
 };
 
-/** What a row of the activity does: opens what it is about. */
 function useGo(close: () => void): (i: ActivityItem) => void {
   const { workspace } = useLem();
   const dialogs = useDialogs();
@@ -278,8 +228,7 @@ function useGo(close: () => void): (i: ActivityItem) => void {
     switch (t.kind) {
       case 'tab':
         close();
-        // Its tab shown, the keys on the tab's own button, never in its
-        // frame (as a notification's click: notify.ts keysToTab).
+        // The keys go to the tab's own button, never into its frame.
         workspace.show(t.tabId);
         workspace.dropKeys();
         navigate('/workspace');
@@ -317,7 +266,6 @@ function useGo(close: () => void): (i: ActivityItem) => void {
   };
 }
 
-/** A machine notice's Got it (the acknowledgement through it) and Not you?. */
 function NoticeAnswers({ notice, close }: { notice: MachineNotice; close: () => void }) {
   const { ackThrough } = useNotices();
   const [busy, setBusy] = useState(false);
@@ -399,9 +347,8 @@ function NeedsYou({ items, close }: { items: readonly ActivityItem[]; close: () 
             detail={i.detail}
             at={i.at}
             onOpen={() => go(i)}
-            // An invitation is answered only in its own dialog, which shows
-            // who invites (name, address, provider) and has Report: never
-            // here.
+            // An invitation is answered only in its own dialog, which shows who invites and has
+            // Report.
             actions={
               i.kind === 'invited' || i.kind === 'accepted' ? (
                 <Button size="xs" variant="outline" onClick={() => go(i)}>
@@ -493,8 +440,6 @@ export function ActivityDialog({ close }: DialogProps<'activity'>) {
   const a = useActivity();
   const { notices } = useNotices();
   const [list] = useLoad(() => api.sessions(), 'activity');
-  // What was new at the open keeps its dot while the dialog is open; the
-  // open itself sees it (and the Shared with me count's seenAt moves too).
   const [at] = useState(() => {
     const s = store.snapshot();
     return {
@@ -506,7 +451,6 @@ export function ActivityDialog({ close }: DialogProps<'activity'>) {
     sharing?.markSeen();
     store.opened();
   }, [store, sharing]);
-  // Every sign-in listed here is seen (recorded): its dot is this open's.
   useEffect(() => {
     if (list.state === 'ok') store.setSessions(list.value.sessions, true);
   }, [store, list]);

@@ -17,7 +17,6 @@ import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 
 const CROCKFORD = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 
-/** A ULID (envelope ids): 48-bit time, 80 random bits, Crockford base32. */
 export function ulid(now: number = Date.now()): string {
   let t = now;
   let time = '';
@@ -31,7 +30,6 @@ export function ulid(now: number = Date.now()): string {
   return time + r;
 }
 
-/** An operation idempotency key: 16 random bytes, base64url (str16). */
 export function opKey(): string {
   return encodeBase64Url(crypto.getRandomValues(new Uint8Array(16)));
 }

@@ -13,16 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * A folded part of a list, under the live part: removed machines ("Removed"),
- * stopped terminals and apps ("Stopped"). A button with aria-expanded names
- * it and its count; it is closed until opened, and nothing at all when
- * empty. Whether it is open is this browser's, per user and per fold (every
- * list's "Stopped" opens together), kept as the rail's state is
- * (runtime/persist.ts: removed at sign-out). Where storage is refused, this
- * page remembers it.
- */
-
 import { CaretRightIcon } from '@phosphor-icons/react';
 import { useCallback, useId, useSyncExternalStore, type ReactNode } from 'react';
 import { useLem } from '@/app-context';
@@ -38,8 +28,6 @@ const subscribe = (fn: () => void): (() => void) => {
   return () => listeners.delete(fn);
 };
 
-/** Whether the fold is open, and the function that opens or closes it
- * (every list showing that fold follows). */
 export function useOpen(fold: Fold): [boolean, (open: boolean) => void] {
   const user = useLem().session.user.id;
   const key = openKey(user, fold);
@@ -66,7 +54,6 @@ export function Collapsible({
   className,
 }: {
   fold: Fold;
-  /** The button's words: "Removed", "Stopped". */
   label: string;
   count: number;
   children: ReactNode;

@@ -13,25 +13,9 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * Operations: the dashboard builds one
- * JSON document, sends its exact bytes base64url-encoded in
- * POST /v1/operations, and hears the engine's results as signaling
- * operation.result for the document's key (the socket is opened first).
- *
- * The control plane relays a result to the sockets the session has open
- * when it arrives and keeps nothing; the engine drops a result it produces
- * while its own control session is down. So until the final result
- * arrives, the same bytes are sent again under the same key whenever a
- * signaling socket reopens and after `resendMs` without one (then twice
- * that, and no longer), never two requests within `minGapMs`: a
- * transport-level resend, which the CP signs with a fresh permit and the
- * engine answers from its operation log.
- *
- * A retry is not a resend: the listener-owner approval re-submits
- * app.create as a new document with a new key and listener_uid set to the
- * UID the engine reported.
- */
+// The CP keeps no result and the engine drops one produced while its control session is down,
+// so the same bytes are resent under the same key until the final result; the engine answers a
+// resend from its operation log. A retry after an approval is a new document with a new key.
 
 import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import { opKey } from '@/lib/ids';
@@ -43,15 +27,11 @@ import { encodeOperation } from './wire';
 export type OperationOutcome = { ok: true; target?: Target } | { ok: false; error: OpError };
 
 export interface OperationTiming {
-  /** No final result this long after the start: the operation is reported lost. */
   timeoutMs: number;
-  /** No final result this long after the last request or result: sent
-   * again. Each later such wait is twice this (10, 20, 20… s): a longer
-   * one would leave a final result lost after about 30 s unrecovered
-   * before the 60 s deadline. */
+  // Each later wait is twice this, capped (10, 20, 20 s): a longer one would leave a lost final
+  // result unrecovered before the 60 s deadline.
   resendMs: number;
-  /** Requests are at least this far apart: a resend due sooner is put off.
-   * Each costs one of the user's operations a minute. */
+  // Each request costs one of the user's operations a minute.
   minGapMs: number;
 }
 
@@ -60,13 +40,11 @@ export const OPERATION_TIMING: OperationTiming = { timeoutMs: 60_000, resendMs: 
 const ONE_READ = { tries: 1, delayMs: 0 };
 
 export interface OperationOptions {
-  /** Aborted at sign-out: nothing is sent after it, so a document is never
-   * sent under another sign-in's cookie. */
+  // Nothing is sent after it aborts, so a document never goes under another sign-in's cookie.
   signal?: AbortSignal;
   timing?: OperationTiming;
 }
 
-/** Runs one operation to its final result. */
 export async function runOperation(
   api: Api,
   signaling: Signaling,
@@ -80,9 +58,9 @@ export async function runOperation(
   if (signal?.aborted) throw new Error('the operation was cancelled');
   return new Promise<OperationOutcome>((resolve, reject) => {
     let done = false;
-    let opened = false; // the first socket is open: any later open is a reopen
-    let sending = false; // a request is in flight
-    let again = false; // a resend fell due while one was
+    let opened = false;
+    let sending = false;
+    let again = false;
     let lastPost = 0;
     let quietMs = timing.resendMs;
     let quiet: ReturnType<typeof setTimeout> | undefined;
@@ -124,20 +102,17 @@ export async function runOperation(
     async function refused(e: unknown): Promise<void> {
       if (!(e instanceof ProblemError)) return; // a network blip: the next trigger sends again
       if (e.problem.code === 'unauthenticated') {
-        finish(() => reject(e)); // signed out
+        finish(() => reject(e));
         return;
       }
-      // A stop or delete whose resource has left the CP's view gets
-      // not_found, but so does a machine gone, revoked or unreadable: it is
-      // done only if the machine's list, read now, shows it.
+      // not_found also means the machine is gone, revoked or unreadable: done only if the machine's
+      // list, read now, shows it.
       if (
         removes &&
         e.problem.code === 'not_found' &&
         (await awaitInventory(api, machineId, doc, undefined, ONE_READ))
       )
         finish(() => resolve({ ok: true }));
-      // Anything else (the machine offline, a rate limit): the next
-      // reopen or quiet period sends again.
     }
     function resend(): void {
       if (done || !opened) return;
@@ -178,8 +153,7 @@ export async function runOperation(
       }),
       signaling.onOpen(resend),
     );
-    // The first request waits for an open socket: a result routed before
-    // one is open goes nowhere. Its failure is the operation's.
+    // Waits for an open socket: a result routed before one is open goes nowhere.
     sending = true;
     signaling
       .ready()
@@ -191,20 +165,8 @@ export async function runOperation(
   });
 }
 
-/**
- * Waits until the machine's inventory, as the CP has it, reflects a
- * finished operation: the engine sends its snapshot after the result
- * (debounced, about a second), so a list read at once is stale. A created
- * resource must be listed; a deleted app gone; a stopped terminal no
- * longer running; a renamed one listed with its new label (or gone). Resolves true once it does, false after `tries` reads
- * without it: the caller must then not present the list as current.
- *
- * A terminal still "starting" or "stopping" is not the result yet: the
- * engine writes that state ahead of tmux and the final one after it, and a
- * snapshot its debounce timer sends in between lists the row half-done.
- * The list the caller then shows would keep that state, as nothing reads
- * it again (the e2e createTerminal stall on chromium).
- */
+// The engine sends its snapshot about a second after the result, so a list read at once is stale.
+// A terminal still starting or stopping is a half-done snapshot, not the result.
 export async function awaitInventory(
   api: Pick<Api, 'resources'>,
   machineId: string,
@@ -248,9 +210,6 @@ export function terminalStop(terminalId: string): OperationDoc {
   return { kind: 'terminal.stop', key: opKey(), target: { kind: 'terminal', id: terminalId }, args: {} };
 }
 
-/** app.create; listenerUid is set only when the owner approved another UID;
- * addr only when the owner picked a port app.discover listed (the address
- * it reported), else the engine chooses. */
 export function appCreate(
   machineId: string,
   label: string,
@@ -271,15 +230,12 @@ export function appDelete(appId: string): OperationDoc {
   return { kind: 'app.delete', key: opKey(), target: { kind: 'app', id: appId }, args: {} };
 }
 
-/** terminal.rename or app.rename: only
- * the label changes. */
 export function resourceRename(ref: { kind: 'terminal' | 'app'; id: string }, label: string): OperationDoc {
   return ref.kind === 'terminal'
     ? { kind: 'terminal.rename', key: opKey(), target: { kind: 'terminal', id: ref.id }, args: { label } }
     : { kind: 'app.rename', key: opKey(), target: { kind: 'app', id: ref.id }, args: { label } };
 }
 
-/** The approval the owner is asked for when the port is served by another UID. */
 export type ListenerApproval = { uid: number; user?: string } | 'none';
 
 export function listenerApproval(error: OpError): ListenerApproval | null {

@@ -13,13 +13,8 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// A popover in the spirit of shadcn/ui's Popover, but without Radix (Lem's
-// pages are served with style-src 'self', and Radix's popper writes inline
-// styles). Its button keeps the open state; this draws the panel, hung
-// below the button's box, the bar's height down. While it is open a clear
-// backdrop covers the page, so the press that closes it does nothing else:
-// no focus moves, and nothing beneath it acts, a frame's content included.
-// Escape and the page losing the focus close it too.
+// No Radix: its popper writes inline styles, which style-src 'self' forbids.
+// A clear backdrop takes the closing press, so nothing beneath it acts, a frame's content included.
 
 import { useEffect, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
@@ -36,9 +31,7 @@ export function Popover({
 }: {
   open: boolean;
   onClose: () => void;
-  /** Which of the button's edges the panel lines up with. */
   align?: 'start' | 'end';
-  /** Its name, as a named group (it takes no focus, so it is no dialog). */
   label?: string;
   className?: string;
   testId: string;

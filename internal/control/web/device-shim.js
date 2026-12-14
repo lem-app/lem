@@ -1,74 +1,19 @@
-/**
- * The app shim
- *
- * Injected ahead of every app document in an app origin, by the label worker
- * (label-sw.js), before the page's own scripts.
- *
- * What it does:
- *   1. The document.cookie mirror of the worker's cookie jar.
- *   2. Sync XHR forced to async (a sync XHR bypasses the service worker, so it
- *      could never reach the app).
- *   3. Links and window.open: a same-origin link or
- *      popup meant for a new tab opens in this frame instead, because an app
- *      URL opened top-level gets the refusal page; a cross-origin link is
- *      retargeted to _blank with noopener, since the connection frame's
- *      frame-src 'self' keeps this frame on the app's origin anyway.
- *   4. The label worker kept in place: a page's own worker registration is a
- *      no-op, and unregistering ours is refused.
- *
- * No frame message may open a URL, and the dashboard shows no frame-supplied
- * location.
- *
- * None of this is a security boundary. App script can undo any of it, and
- * nothing it gains by doing so reaches past its own origin.
- */
+// None of this is a security boundary: app script can undo any of it and gains nothing past its own
+// origin.
+// No frame message may open a URL.
 
 (function() {
-    // Only in a device origin's content frame. A label host serves this file
-    // to nothing else, but a copy loaded anywhere else has nothing to do.
     if (window.parent === window) return;
 
-    // -- Cookie sync ---------------------------------------------------------
-    //
-    // The service worker's jar is the truth about cookies: it is what goes out
-    // on requests to the device, and it is persisted. document.cookie is a
-    // mirror, kept so app code that reads cookies directly -- a CSRF token, a
-    // preference -- sees current values. Three things write the mirror: the
-    // jar the service worker hands this file in its preamble, X-BB-Set-Cookie on
-    // each fetch or XHR response, and a broadcast from the service worker
-    // whenever the jar changes, which is what keeps other tabs current.
-    //
-    // One rule makes that safe: a mirror never writes back. The setter further
-    // down forwards writes to the jar, because the app writing document.cookie
-    // is a real change the jar has to hear about -- but mirror writes go round
-    // it, to the native setter.
-    //
-    // They used not to. The broadcast wrote each cookie as name=value;path=...
-    // with no expiry, that went through the forwarding setter, and the service
-    // worker stored it -- so after any Set-Cookie, every cookie in the jar, not
-    // only the one just set, came back without an expiry and never expired
-    // again. A device that logged someone out by letting a session cookie lapse
-    // went on receiving it.
-    //
-    // The mirror is kept here, in this page, and document.cookie reads it --
-    // never the browser's own document.cookie. That one holds whatever any
-    // page on bitba.ng set with Domain=bitba.ng ("cookie tossing"): another
-    // device's page could plant a value there for this device's page to read.
-    // What this page reads comes only from this device's jar and this page's
-    // own writes. (WebKit also refuses document.cookie in a label frame until
-    // the label host has been visited top-level, which it never is; the mirror
-    // was first kept here for that.)
-    //
-    // name -> { value, path, expires }. The mirror is a convenience for app
-    // code that reads cookies itself; requests carry the jar's cookies
-    // whatever happens here.
+    // The worker's jar is the truth. document.cookie reads this mirror, never the browser's own,
+    // which another
+    // device's page could plant through a parent Domain (cookie tossing). A mirror write must never
+    // go back to
+    // the jar: forwarding them once stripped every cookie's expiry.
 
     var nativeCookie = Object.getOwnPropertyDescriptor(Document.prototype, 'cookie');
     var shadow = {};
 
-    // Whether document.cookie below reads the mirror. Where it can't be
-    // installed, document.cookie stays native and the mirror is written there,
-    // as it always was before.
     var overridden = false;
 
     function shadowSet(str) {
@@ -102,18 +47,14 @@
         return out.join('; ');
     }
 
-    // Write the mirror without forwarding. Where the forwarding accessor could
-    // not be installed, document.cookie is native, so the mirror goes there.
     function mirrorCookie(str) {
         if (overridden) shadowSet(str);
         else document.cookie = str;
     }
 
-    // The worker renames device-set Set-Cookie headers to X-BB-Set-Cookie (a
-    // worker can't put Set-Cookie on a response it builds). We mirror them
-    // into document.cookie *synchronously in the same .then chain / event-loop
-    // tick* as the response arrives -- guaranteeing app code that reads
-    // document.cookie immediately after a fetch/XHR sees the fresh value.
+    // A worker cannot put Set-Cookie on a response it builds, hence X-BB-Set-Cookie. Mirrored in
+    // the same tick,
+    // so app code reading document.cookie right after the response sees the new value.
     function applyCookieHeader(headerValue) {
         if (!headerValue) return;
         try {
@@ -124,10 +65,7 @@
         } catch (e) {}
     }
 
-    // Forward the app's own writes to the worker so the jar hears app-side
-    // changes (preferences, JS-set tokens), and answer reads from the mirror.
-    // Installed before anything fills the mirror, so mirrorCookie knows where
-    // to write.
+    // Installed before anything fills the mirror, so mirrorCookie knows where to write.
     try {
         if (nativeCookie && nativeCookie.configurable) {
             Object.defineProperty(document, 'cookie', {
@@ -145,24 +83,20 @@
         }
     } catch (e) {}
 
-    // The jar as it stood when this page was served, from the worker's
-    // preamble. Written with mirrorCookie, so none of it echoes back.
+    // Written with mirrorCookie, so none of it echoes back to the jar.
     var initial = window.__bbCookies;
     if (initial && initial.length) {
         for (var ci = 0; ci < initial.length; ci++) mirrorCookie(initial[ci]);
     }
 
-    // The broadcast. A BroadcastChannel is per origin, so only this device's
-    // pages hear it. Expiry is carried through, so the mirror is faithful as
-    // well as harmless.
+    // A BroadcastChannel is per origin, so only this device's pages hear it.
     try {
         var cookieChannel = new BroadcastChannel('bitbang-cookies');
         cookieChannel.onmessage = function(event) {
             var d = event.data || {};
             if (d.jarKey !== window.__bbJarKey) return;
-            // Strings ready to write (mirrorStrings in label-sw.js). A
-            // worker from before that sent the jar's objects instead, and
-            // can still be the one running for a moment after a deploy.
+            // A worker from before mirrorStrings sends the jar's objects, and can still be running
+            // for a moment after a deploy.
             var cookies = d.cookies || [];
             for (var i = 0; i < cookies.length; i++) {
                 var c = cookies[i];
@@ -176,12 +110,9 @@
         };
     } catch (e) {}
 
-    // -- Patch XMLHttpRequest ------------------------------------------------
-
-    // Wrap the constructor so our readystatechange listener registers before
-    // any app code can attach its own. Listeners fire in registration order,
-    // so ours runs first -- document.cookie is fresh by the time the app's
-    // handler reads it.
+    // Listeners fire in registration order, so wrapping the constructor puts our readystatechange
+    // first and the
+    // cookie is fresh by the time the app's handler reads it.
     var OrigXHR = window.XMLHttpRequest;
     function WrappedXHR() {
         var xhr = new OrigXHR();
@@ -202,23 +133,17 @@
 
     var origOpen = OrigXHR.prototype.open;
     OrigXHR.prototype.open = function(method, url) {
-        // Force async=true. Sync XHR bypasses the service worker entirely
-        // (per spec), so it can never reach the WebRTC data channel. Most
-        // apps (including jQuery with async:false) handle async responses
-        // via callbacks and work fine either way.
+        // A sync XHR bypasses the service worker, so it could never reach the device.
         if (arguments.length > 2 && arguments[2] === false) {
             arguments[2] = true;
         }
         return origOpen.apply(this, arguments);
     };
 
-    // -- Patch fetch ---------------------------------------------------------
-
     var origFetch = window.fetch;
     if (origFetch) {
         window.fetch = function(input, init) {
-            // Our .then runs before the caller's, so document.cookie is
-            // synced before any app handler sees the response.
+            // Our .then runs before the caller's, so document.cookie is synced first.
             return origFetch.call(this, input, init).then(function(response) {
                 applyCookieHeader(response.headers.get('X-BB-Set-Cookie'));
                 return response;
@@ -226,15 +151,9 @@
         };
     }
 
-    // -- Keep the label worker -----------------------------------------------
-    //
-    // An app that registers a worker of its own would fail anyway -- a label
-    // host serves no script but ours, so the browser rejects the registration
-    // -- but an app may treat that failure as fatal. It is told it worked, and
-    // gets the label worker's registration. Unregistering the label worker,
-    // a routine "clear out stale workers" at app startup, is refused the same
-    // way: without it, nothing on this origin reaches the device until the
-    // connection frame registers it again.
+    // A label host serves no script but ours. A page's own registration is reported as success with
+    // ours, and
+    // unregistering ours is refused: without it nothing on this origin reaches the device.
     if (navigator.serviceWorker) {
         navigator.serviceWorker.register = function(scriptURL) {
             console.log('[BitBang] Ignored a service worker registration from the device page:', scriptURL);
@@ -253,8 +172,6 @@
             return origUnregister.apply(this, arguments);
         };
     }
-
-    // -- Links and popups -----------------------------------------------------
 
     function samePath(href) {
         try {
@@ -275,11 +192,9 @@
         }
         var path = samePath(url === undefined || url === '' ? 'about:blank' : url);
         if (path === null) {
-            // Elsewhere: an ordinary new window, without an opener.
             return origWindowOpen.call(window, url, '_blank', 'noopener,noreferrer');
         }
-        // This app in a new tab would be a top-level load, which gets the
-        // refusal page: open it here instead.
+        // This app opened top-level gets the refusal page: open it here instead.
         location.assign(path);
         return null;
     };
@@ -299,8 +214,7 @@
         if (!a || a.hasAttribute('download')) return;
         var path = samePath(a.href);
         if (path === null) {
-            // Cross-origin: never into this frame (frame-src 'self' would
-            // refuse it), so into a new tab with no opener.
+            // Never into this frame, which frame-src 'self' would refuse.
             a.target = '_blank';
             a.rel = 'noopener noreferrer';
             return;
@@ -314,8 +228,7 @@
         location.assign(path);
     }
 
-    // Bubble phase, on window: after the app's own handlers, so an app that
-    // handles the click itself (and prevents the default) is left alone.
+    // Bubble phase, on window: an app that handles the click itself is left alone.
     window.addEventListener('click', onLinkActivate);
     window.addEventListener('auxclick', onLinkActivate);
 })();

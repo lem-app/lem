@@ -13,10 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The overview's "Needs attention": one
-// row per condition, worst first, each with its icon and its level as a
-// word (never colour alone) and a link to the page that explains it.
-
 import { ArrowRightIcon, InfoIcon, WarningCircleIcon, WarningIcon, type Icon } from '@phosphor-icons/react';
 import { Alert } from '@/components/ui/card';
 import { cn } from '@/lib/utils';
@@ -25,7 +21,6 @@ import { Link } from './bits';
 
 const RANK: Record<AttentionLevel, number> = { critical: 0, warning: 1, info: 2 };
 
-/** Worst first; within a level, the server's order. */
 export function sortAttention(items: readonly Attention[]): Attention[] {
   return items
     .map((a, i) => ({ a, i }))
@@ -39,7 +34,6 @@ const LOOK: Record<AttentionLevel, { icon: Icon; word: string; tone: string }> =
   info: { icon: InfoIcon, word: 'Info', tone: 'text-secondary-foreground' },
 };
 
-/** The page a link names, as the navigation calls it ("Relay"). */
 export function linkName(link: string): string {
   const seg = link.replace(/^\/admin\/?/, '').split(/[/?]/)[0] ?? '';
   const names: Record<string, string> = {
