@@ -43,19 +43,24 @@
 # internal/control/web/lem-protocol.js and lem-wire.js are tested with
 # `node --test` against the same protocol/ vector files as the Go code.
 #
-# The Go build cache outlives the run on a developer machine: a Docker volume
-# of this checkout's (lem-go-cache-<checkout id>, labelled like its images),
-# mounted on $GOCACHE, so a run compiles only what changed since the last.
-# The cache is an input to later runs, and a run's tests can write to it.
-# That is safe because the only code that can write to it is code this
-# checkout has already run, and the only readers are this checkout's later
-# test runs: nothing that ships reads it. scripts/release-build.sh builds in
-# its own image, mounting no cache or volume, and CI (GITHUB_ACTIONS=true)
-# mounts no volume, so its runs start from a cold cache as they always did.
-# A run empties the cache first when it has grown past LEM_GO_CACHE_MAX_MB
-# (default 8192); Go also drops entries unused for five days. The run prints
-# the volume's name; `docker volume rm <name>` removes it. The module cache
-# stays in the image, in the layer that changes only with go.mod and go.sum.
+# The inner loop (a test selection, below) keeps the Go build cache between
+# runs on a developer machine: a Docker volume of this checkout's
+# (lem-go-cache-<checkout id>, labelled like its images), mounted on
+# $GOCACHE, so a run compiles only what changed since the last. A run's
+# tests can write anything into that volume, and a later run would link it,
+# so its result is a convenience for the developer, never evidence: no
+# gate reads it, nothing that ships is built from it
+# (scripts/release-build.sh mounts no cache or volume), and it is never
+# mounted on CI (GITHUB_ACTIONS=true). The full run (no selection; what
+# scripts/gate.sh and CI call), and the LEM_GO_TEST_RACE=cp and
+# LEM_GO_TEST_TMUX modes, mount no such volume: their cache lives in the
+# container and goes with it, so whatever an earlier run (of an untrusted
+# branch, say) left behind cannot turn their result green. The inner loop
+# empties the volume first when it has grown past LEM_GO_CACHE_MAX_MB
+# (default 8192); Go also drops entries unused for five days. Each inner
+# loop prints `docker volume rm lem-go-cache-<checkout id>`, which removes
+# it. The module cache stays in the image, in the layer that changes only
+# with go.mod and go.sum.
 #
 # Usage:
 # internal/protocol (permit verification, leases, shared state) and the
@@ -76,9 +81,10 @@
 #   scripts/go-test.sh              # go build, go vet, darwin cross-checks, node --test, go test -race (protocol, cp, engine), go test
 #   scripts/go-test.sh -v           # the same; extra arguments go to `go test`
 #   scripts/go-test.sh -run Foo ./internal/cp/
-#                                   # the inner loop: a test selection (-run, or a package
-#                                   # path) runs go build and `go test` of the selection only,
-#                                   # and says what it skipped; ./... when no package is named
+#                                   # the inner loop: with -run or a package path, builds and
+#                                   # runs only that selection, and says what it skipped;
+#                                   # ./... when no package is named. ./... alone is no
+#                                   # selection: the full run.
 #   LEM_GO_TEST_RACE=0 scripts/go-test.sh
 #                                   # the pull-request gate (scripts/gate.sh, gate.yml): the
 #                                   # same, without the race-detector pass (about 8 of its 13
@@ -119,20 +125,28 @@ CONTAINER="lem-go-test-$$"
 SCRATCH=(--tmpfs /tmp:rw,exec,nosuid,nodev,size=4g)
 
 # A test selection among the arguments makes the run the inner loop (above).
+# ./... names the whole module, which is no selection: it is dropped, as
+# the full run tests the whole module anyway.
 SELECT=0
 PKGS=0
+args=()
 for a in "$@"; do
   case "$a" in
+    ./... | github.com/lem-app/lem/...) continue ;;
     -run | -run=* | -test.run | -test.run=*) SELECT=1 ;;
     . | ./* | ../* | github.com/lem-app/lem | github.com/lem-app/lem/*) SELECT=1 PKGS=1 ;;
   esac
+  args+=("$a")
 done
+set -- ${args[@]+"${args[@]}"}
 
-# The build cache (above): a volume of this checkout's, except on CI.
+# The build cache (above): a volume of this checkout's for the inner loop
+# off CI; in the container, for this run alone, otherwise.
 CACHE=()
+CACHE_VOLUME=
 CACHE_MAX_MB="${LEM_GO_CACHE_MAX_MB:-8192}"
 case "$CACHE_MAX_MB" in '' | *[!0-9]*) echo "LEM_GO_CACHE_MAX_MB is a number of MB, not $CACHE_MAX_MB" >&2; exit 2 ;; esac
-if [ "${GITHUB_ACTIONS:-}" != true ]; then
+if [ "$SELECT" = 1 ] && [ -z "$TMUX_RELEASE" ] && [ "$RACE" != cp ] && [ "${GITHUB_ACTIONS:-}" != true ]; then
   CACHE_VOLUME="lem-go-cache-$LEM_CHECKOUT_ID"
   docker volume create --label "$LEM_LABEL=go-test" --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" \
     "$CACHE_VOLUME" >/dev/null
@@ -145,10 +159,10 @@ if [ "${GITHUB_ACTIONS:-}" != true ]; then
   fi
   CACHE=(--mount "type=volume,src=$CACHE_VOLUME,dst=/home/lem/.cache/go-build")
 fi
-# Run first in every container: the bound on the cache.
-PRELUDE='s="$(du -sm "$GOCACHE" | cut -f1)"
-  if [ "${s:-0}" -gt "$CACHE_MAX_MB" ]; then echo "==> build cache $s MB, over $CACHE_MAX_MB MB: emptied"; go clean -cache
-  else echo "==> build cache $s MB (bound $CACHE_MAX_MB MB)"; fi
+# Run first in the inner loop's container: the bound on the volume.
+PRELUDE='if [ -n "$CACHE_VOLUME" ]; then s="$(du -sm "$GOCACHE" | cut -f1)"
+  if [ "${s:-0}" -gt "$CACHE_MAX_MB" ]; then echo "==> build cache $s MB, over $CACHE_MAX_MB MB: emptied (docker volume rm $CACHE_VOLUME removes it)"; go clean -cache
+  else echo "==> build cache $s MB in volume $CACHE_VOLUME (bound $CACHE_MAX_MB MB)"; fi; fi
 '
 IIDFILE="$(mktemp)"
 
@@ -169,7 +183,7 @@ cleanup() {
   docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
   docker network rm "$NETWORK" >/dev/null 2>&1 || true
   lem_checkout_footprint
-  [ -z "${CACHE_VOLUME:-}" ] || echo "==> this checkout's Go build cache: volume $CACHE_VOLUME; remove it with: docker volume rm $CACHE_VOLUME"
+  [ -z "$CACHE_VOLUME" ] || echo "==> the inner loop's Go build cache: volume $CACHE_VOLUME; remove it with: docker volume rm $CACHE_VOLUME"
 }
 trap cleanup EXIT
 trap 'exit 143' INT TERM HUP
@@ -184,9 +198,9 @@ if [ -n "$TMUX_RELEASE" ]; then
     --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" \
     --network "$NETWORK" \
     --security-opt no-new-privileges \
-    "${SCRATCH[@]}" "${CACHE[@]}" --env CACHE_MAX_MB="$CACHE_MAX_MB" \
+    "${SCRATCH[@]}" \
     "$IMAGE_ID" \
-    sh -c "$PRELUDE"'set -e
+    sh -c 'set -e
       echo "==> $(tmux -V)"
       echo "==> go vet ./internal/engine/resources/..."; go vet ./internal/engine/resources/...
       echo "==> go test -race ./internal/engine/resources/internal/tmux/..."
@@ -202,9 +216,9 @@ if [ "$RACE" = cp ]; then
     --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" \
     --network "$NETWORK" \
     --security-opt no-new-privileges \
-    "${SCRATCH[@]}" "${CACHE[@]}" --env CACHE_MAX_MB="$CACHE_MAX_MB" \
+    "${SCRATCH[@]}" \
     "$IMAGE_ID" \
-    sh -c "$PRELUDE"'set -e
+    sh -c 'set -e
       echo "==> go test -race ./internal/protocol/... ./internal/cp/... (LEM_GO_TEST_RACE=cp)"
       go test -race -count=1 "$@" ./internal/protocol/... ./internal/cp/...' \
     go-test "$@"
@@ -221,7 +235,7 @@ if [ "$SELECT" = 1 ]; then
     --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" \
     --network "$NETWORK" \
     --security-opt no-new-privileges \
-    "${SCRATCH[@]}" "${CACHE[@]}" --env CACHE_MAX_MB="$CACHE_MAX_MB" \
+    "${SCRATCH[@]}" "${CACHE[@]}" --env CACHE_MAX_MB="$CACHE_MAX_MB" --env CACHE_VOLUME="$CACHE_VOLUME" \
     "$IMAGE_ID" \
     sh -c "$PRELUDE"'set -e
       echo "==> inner loop (a test selection): skipped gofmt, go vet, darwin/arm64, node --test, the race and test-key passes; run without a selection for all"
@@ -240,10 +254,10 @@ docker run --rm --name "$CONTAINER" --label "$LEM_LABEL=go-test" \
   --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" \
   --network "$NETWORK" \
   --security-opt no-new-privileges \
-  "${SCRATCH[@]}" "${CACHE[@]}" --env CACHE_MAX_MB="$CACHE_MAX_MB" \
+  "${SCRATCH[@]}" \
   --env RACE="$RACE" \
   "$IMAGE_ID" \
-  sh -c "$PRELUDE"'set -e
+  sh -c 'set -e
     echo "==> gofmt -l (installer)"; out="$(gofmt -l cmd/lem internal/release internal/install)"; echo "$out"; test -z "$out"
     echo "==> go build ./..."; go build ./...
     echo "==> go vet ./...";   go vet ./...
@@ -252,17 +266,14 @@ docker run --rm --name "$CONTAINER" --label "$LEM_LABEL=go-test" \
     GOOS=darwin GOARCH=arm64 go build ./...
     darwin="./cmd/lem/... ./internal/engine/... ./internal/install/... ./internal/release/..."
     GOOS=darwin GOARCH=arm64 go vet $darwin
-    # One go command a package, run together rather than one after another;
-    # a single command over all of them refuses two test packages of one
-    # name (there are two main).
-    tc="$(mktemp -d)"; n=0; pids=""
-    for p in $(GOOS=darwin GOARCH=arm64 go list -f "{{if or .TestGoFiles .XTestGoFiles}}{{.ImportPath}}{{end}}" $darwin); do
-      n=$((n + 1))
-      GOOS=darwin GOARCH=arm64 go test -c -o "$tc/$n.test" "$p" &
-      pids="$pids $!"
-    done
-    for pid in $pids; do wait "$pid"; done
-    rm -rf "$tc"; echo "darwin/arm64 test binaries linked: $n packages"
+    # One go command a package, as many at once as there are CPUs, rather
+    # than one after another; a single command over all of them refuses two
+    # test packages of one name (there are two main). Each binary goes as
+    # soon as it links: they are written to /tmp, which is memory.
+    tc="$(mktemp -d)"
+    GOOS=darwin GOARCH=arm64 go list -f "{{if or .TestGoFiles .XTestGoFiles}}{{.ImportPath}}{{end}}" $darwin >"$tc/pkgs"
+    GOOS=darwin GOARCH=arm64 xargs -P "$(nproc)" -n 1 sh -c '\''o="$0/$(echo "$1" | tr / _).test"; go test -c -o "$o" "$1" && rm -f "$o"'\'' "$tc" <"$tc/pkgs"
+    echo "darwin/arm64 test binaries linked: $(grep -c . "$tc/pkgs") packages"; rm -rf "$tc"
     echo "==> node --test (internal/control/web/test: protocol, wire, labels, frame, worker)"
     node --test "internal/control/web/test/*.test.mjs"
     if [ "$RACE" = 1 ]; then
