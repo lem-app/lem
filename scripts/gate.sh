@@ -24,19 +24,21 @@
 #   dashboard  the dashboard image's check (tsc -b, eslint, prettier, vitest,
 #              build, the dashboard rules), with no network
 #   go         scripts/go-test.sh without the race pass (LEM_GO_TEST_RACE=0),
-#              for a control-plane change then the race pass over the control
-#              plane and protocol packages (=cp), then scripts/harness-test.sh;
+#              with the darwin cross-build (CI's pull requests leave that to
+#              the queue); with --full, for a control-plane change, then the
+#              race pass over the control plane and protocol packages (=cp);
 #              also where CI runs go.yml's job in its place (go_full)
-#   harness    scripts/harness-test.sh alone, when only the checks and hooks
-#              it covers changed (where go runs, go runs it)
+#   harness    scripts/harness-test.sh, wherever go runs, and when only the
+#              checks and hooks it covers changed
 #   runtime    the runtime suite, every spec on Chromium, on CI's topology
 #              (scripts/runtime-e2e.sh), split by test between a runner per
 #              four cores, up to 32, each against fakes of its own
 #              (GATE_RT_SPLIT overrides; CI uses four machines of two)
 #   e2e        the end-to-end smoke lane (E2E_LANES=smoke)
-#   e2e_cp     for a control-plane change instead: e2e.yml's control-plane
-#              set, every e2e spec on Chromium and the protocol suite in
-#              shards, the allowance, samesite and cut lanes, each topology at once
+#   e2e_cp     for a control-plane change: every e2e spec on Chromium in
+#              shards; with --full, in place of the smoke lane, e2e.yml's
+#              control-plane set (the protocol suite in shards, the
+#              allowance, samesite and cut lanes too), each topology at once
 #
 #   scripts/gate.sh              # what the change needs on a pull request
 #   scripts/gate.sh --all        # every check above, whatever changed (not
@@ -82,9 +84,12 @@ cd "$REPO_ROOT"
 # shellcheck source=lib/build.sh
 . "$REPO_ROOT/scripts/lib/build.sh"
 
-# The control plane's e2e set, e2e.yml's without Firefox and WebKit, in fewer
-# shards (each lane:i/n a topology of its own, all at once on this machine).
-E2E_CP_LANES="chromium:1/2 chromium:2/2 probe:1/2 probe:2/2 samesite:1/2 samesite:2/2 allowance cut"
+# The control plane's e2e set, e2e.yml's for the tier, in fewer shards (each
+# lane:i/n a topology of its own, all at once on this machine): a pull
+# request's the Chromium shards, the queue's every lane but Firefox and
+# WebKit.
+E2E_CP_LANES_FAST="chromium:1/2 chromium:2/2"
+E2E_CP_LANES_QUEUE="chromium:1/2 chromium:2/2 probe:1/2 probe:2/2 samesite:1/2 samesite:2/2 allowance cut"
 
 run_check() {
   # The harness tests' seam (scripts/test/harness-test.sh): a fake check, a
@@ -103,16 +108,17 @@ run_check() {
     # The race pass after the rest here (CI runs it as a job of its own).
     go)
       LEM_GO_TEST_RACE=0 scripts/go-test.sh &&
-        { [ "$RACE" != cp ] || LEM_GO_TEST_RACE=cp scripts/go-test.sh; } &&
-        scripts/harness-test.sh
+        { [ "$RACE" != cp ] || LEM_GO_TEST_RACE=cp scripts/go-test.sh; }
       ;;
     harness) scripts/harness-test.sh ;;
-    # By test (--fully-parallel), not by file as CI's four machines split
-    # it: with many runners here, the largest spec files would otherwise
-    # set the wall time.
+    # By test (--fully-parallel), as CI splits it: with many runners here,
+    # the largest spec files would otherwise set the wall time.
     runtime) RT_PROJECT=chromium RT_SPLIT="${GATE_RT_SPLIT:-$(lem_runners)}" RT_OUT="$LOGS/runtime-out" scripts/runtime-e2e.sh --fully-parallel ;;
     e2e) E2E_LANES=smoke E2E_OUT="$LOGS/e2e-out" scripts/e2e.sh ;;
-    e2e_cp) E2E_LANES="$E2E_CP_LANES" E2E_OUT="$LOGS/e2e-cp-out" scripts/e2e.sh ;;
+    e2e_cp)
+      local lanes="$E2E_CP_LANES_FAST"
+      [ "$TIER" = queue ] && lanes="$E2E_CP_LANES_QUEUE"
+      E2E_LANES="$lanes" E2E_OUT="$LOGS/e2e-cp-out" scripts/e2e.sh ;;
     # --quick's two (the files and specs from its plan, in the environment).
     dev)
       local -a f
@@ -200,7 +206,7 @@ quick_plan() {
 
 # One check, as its own process group's leader (started below with setsid).
 if [ "${1:-}" = --check ]; then
-  LOGS="$3" RACE="$4"
+  LOGS="$3" RACE="$4" TIER="${5:-fast}"
   run_check "$2"
   exit
 fi
@@ -239,7 +245,7 @@ if [ "${1:-}" = --quick ]; then
   grep '^skip ' <<<"$qp" | sed 's/^skip /==> quick leaves to scripts\/gate.sh: /'
   [ "${#checks[@]}" -gt 0 ] || echo "==> quick: no dashboard or runtime path changed"
   [ "$dry" = 1 ] && exit 0
-  RACE=0
+  RACE=0 tier=fast
 else
   all=0 dry=0 tier=fast
   for a in "$@"; do
@@ -255,8 +261,8 @@ else
   if [ "$all" = 1 ]; then plan="$(CI_FULL=1 CI_TIER=fast scripts/ci-paths.sh)"; else plan="$(CI_TIER="$tier" scripts/ci-paths.sh)"; fi || exit 1
   grep -qx 'plan_ok=true' <<<"$plan" || { echo "gate: scripts/ci-paths.sh gave no plan" >&2; exit 1; }
   # Where the full tier's Go job stands in for the gate's on CI (go_full),
-  # the full tier is not run here: go runs instead.
-  grep -qx 'go_full=true' <<<"$plan" && plan+=$'\ngo=true'
+  # the full tier is not run here: go and the harness tests run instead.
+  grep -qx 'go_full=true' <<<"$plan" && plan+=$'\ngo=true\nharness=true'
   need() { grep -qx "$1=true" <<<"$plan" && { [ -z "${GATE_ONLY:-}" ] || grep -qw -- "$1" <<<"$GATE_ONLY"; }; }
 
   checks=()
@@ -308,7 +314,7 @@ for c in "${checks[@]}"; do
   echo "==> $c (log: $LOGS/$c.log)"
   # Not a group leader (no job control), so setsid makes this pid the
   # leader of a new group without forking: kill -- -pid reaches it all.
-  setsid bash "$REPO_ROOT/scripts/gate.sh" --check "$c" "$LOGS" "$RACE" >"$LOGS/$c.log" 2>&1 </dev/null &
+  setsid bash "$REPO_ROOT/scripts/gate.sh" --check "$c" "$LOGS" "$RACE" "$tier" >"$LOGS/$c.log" 2>&1 </dev/null &
   pids+=("$!")
 done
 for i in "${!pids[@]}"; do

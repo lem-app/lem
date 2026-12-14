@@ -6,7 +6,7 @@
 # not run it (a push to main the queue's run did not prove, the schedule).
 # Each engine in two shards
 # (scripts/runtime-e2e.sh, RT_PROJECT and RT_SHARD), each on its own runner
-# and split there between two Playwright runners (RT_SPLIT), each with fakes
+# and split there by test between two Playwright runners (RT_SPLIT), each with fakes
 # of its own: four parts an engine on two of the account's few concurrent
 # jobs, so the slowest engine is done in about 11 minutes. In the merge
 # queue gate.yml calls this workflow when its plan says `runtime_full`
@@ -79,7 +79,8 @@ jobs:
           RT_PROJECT: ${{ matrix.engine }}
           RT_SHARD: ${{ matrix.shard }}/2
           RT_SPLIT: "2"
-        run: ./scripts/runtime-e2e.sh
+        # By test, not by file (gate.yml's runtime job says why).
+        run: ./scripts/runtime-e2e.sh --fully-parallel
 
       # Tests that passed only on their retry, from the suite's
       # results/retried.txt.

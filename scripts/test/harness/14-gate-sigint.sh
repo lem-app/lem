@@ -39,13 +39,13 @@ GATE_TEST_CHECK="$GT/check" GATE_LOGS="$GT/logs" bash scripts/gate.sh --all >"$G
 gp=$!
 set +m
 n=0
-until [ "$(ls "$GT"/started-* 2>/dev/null | wc -l)" -ge 4 ] || [ "$n" -ge 100 ]; do sleep 0.1; n=$((n + 1)); done
-check "gate: four checks started (dashboard go runtime e2e_cp)" test "$(ls "$GT"/started-* 2>/dev/null | wc -l)" = 4
+until [ "$(ls "$GT"/started-* 2>/dev/null | wc -l)" -ge 6 ] || [ "$n" -ge 100 ]; do sleep 0.1; n=$((n + 1)); done
+check "gate: six checks started (dashboard go harness runtime e2e e2e_cp)" test "$(ls "$GT"/started-* 2>/dev/null | wc -l)" = 6
 kill -INT "$gp"
 n=0
 while kill -0 "$gp" 2>/dev/null && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
 check "gate: Ctrl-C ends it" bash -c '! kill -0 "$1" 2>/dev/null' _ "$gp"
-check "gate: every check got the stop and ran its teardown before gate.sh exited" test "$(ls "$GT"/cleaned-* 2>/dev/null | wc -l)" = 4
+check "gate: every check got the stop and ran its teardown before gate.sh exited" test "$(ls "$GT"/cleaned-* 2>/dev/null | wc -l)" = 6
 alive=0
 for f in "$GT"/child-*; do kill -0 "$(cat "$f")" 2>/dev/null && alive=$((alive + 1)); done
 check "gate: nothing a check started is left running" test "$alive" = 0

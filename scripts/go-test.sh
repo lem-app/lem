@@ -66,10 +66,14 @@
 #                                   # same, without the race-detector pass (about 8 of its 13
 #                                   # minutes on CI); every package still runs once, without
 #                                   # -race. The race pass runs on main, nightly and full-ci.
+#   LEM_GO_TEST_DARWIN=0 LEM_GO_TEST_RACE=0 scripts/go-test.sh
+#                                   # a pull request's Go job (gate.yml's fast tier): also
+#                                   # without the darwin cross-build (about a minute), which
+#                                   # the merge queue's Go job (gate.yml's or go.yml's) runs
 #   LEM_GO_TEST_RACE=cp scripts/go-test.sh
 #                                   # only the race pass over the control plane and protocol
-#                                   # packages (about 5 minutes on CI): the gate runs it for a
-#                                   # control-plane change, as a job beside the one above
+#                                   # packages (about 5 minutes on CI): the merge queue runs it
+#                                   # for a control-plane change, as a job beside the one above
 #   LEM_GO_TEST_TMUX=3.8a scripts/go-test.sh
 #                                   # the tmux provider's and the engine's terminal and
 #                                   # sharing tests only, on that tmux release built from its
@@ -90,6 +94,8 @@ cd "$REPO_ROOT"
 TMUX_RELEASE="${LEM_GO_TEST_TMUX:-}"
 RACE="${LEM_GO_TEST_RACE:-1}"
 case "$RACE" in 0 | 1 | cp) ;; *) echo "LEM_GO_TEST_RACE is 0, 1 or cp, not $RACE" >&2; exit 2 ;; esac
+DARWIN="${LEM_GO_TEST_DARWIN:-1}"
+case "$DARWIN" in 0 | 1) ;; *) echo "LEM_GO_TEST_DARWIN is 0 or 1, not $DARWIN" >&2; exit 2 ;; esac
 case "$TMUX_RELEASE" in
   "") IMAGE="${LEM_GO_TEST_IMAGE:-lem-go-test:local-$LEM_CHECKOUT_ID}" ;;
   3.2a|3.7a|3.8|3.8a) IMAGE="${LEM_GO_TEST_IMAGE:-lem-go-test:local-$LEM_CHECKOUT_ID-tmux$TMUX_RELEASE}" ;;
@@ -170,12 +176,14 @@ docker run --rm --name "$CONTAINER" --label "$LEM_LABEL=go-test" \
   --security-opt no-new-privileges \
   "${SCRATCH[@]}" \
   --env RACE="$RACE" \
+  --env DARWIN="$DARWIN" \
   "$IMAGE_ID" \
   sh -c 'set -e
     echo "==> gofmt -l (installer)"; out="$(gofmt -l cmd/lem internal/release internal/install)"; echo "$out"; test -z "$out"
     echo "==> go build ./..."; go build ./...
     echo "==> go vet ./...";   go vet ./...
     go vet -tags lem_testkeys ./internal/release/... ./cmd/lem/...
+    if [ "$DARWIN" = 1 ]; then
     echo "==> darwin/arm64: go build, go vet, go test -c"
     GOOS=darwin GOARCH=arm64 go build ./...
     darwin="./cmd/lem/... ./internal/engine/... ./internal/install/... ./internal/release/..."
@@ -185,6 +193,9 @@ docker run --rm --name "$CONTAINER" --label "$LEM_LABEL=go-test" \
       GOOS=darwin GOARCH=arm64 go test -c -o "$tc/t.test" "$p"; n=$((n + 1))
     done
     rm -rf "$tc"; echo "darwin/arm64 test binaries linked: $n packages"
+    else
+      echo "==> darwin/arm64: skipped (LEM_GO_TEST_DARWIN=0, a pull request: the merge queue runs it)"
+    fi
     echo "==> node --test (internal/control/web/test: protocol, wire, labels, frame, worker)"
     node --test "internal/control/web/test/*.test.mjs"
     if [ "$RACE" = 1 ]; then

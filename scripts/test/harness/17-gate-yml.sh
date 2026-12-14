@@ -107,6 +107,13 @@ pr_label() { local p; p="$(plan_step pull_request true '' '')" && [[ " $p " == *
 check "gate.yml plan step: the full-ci label: the full tier, everything" pr_label
 gq checkout -q "$GQ_HEAD"
 check "gate.yml plan step: workflow_dispatch: everything" bash -c '[[ " $1 " == *" go_full "* && " $1 " == *" full "* ]]' _ "$(plan_step workflow_dispatch false '' '')"
+# The plan's tier, which the e2e call and the Go job read: fast only for a
+# pull request without the full-ci label.
+step_tier() { plan_step "$@" >/dev/null && sed -n 's/^tier=//p' /tmp/gq-out; }
+check "gate.yml plan step: a pull request's tier is fast" test "$(step_tier pull_request false '' '')" = fast
+check "gate.yml plan step: the queue's tier is queue" test "$(step_tier merge_group false refs/heads/main "$GQ_HEAD")" = queue
+check "gate.yml plan step: the full-ci label's tier is queue" test "$(step_tier pull_request true '' '')" = queue
+check "gate.yml plan step: workflow_dispatch's tier is queue" test "$(step_tier workflow_dispatch false '' '')" = queue
 check "gate.yml plan step: the queue's head not the commit checked out: fails, no plan" not plan_step merge_group false refs/heads/main "$GQ_FIRST"
 check "gate.yml plan step: no base branch named: fails" not plan_step merge_group false '' "$GQ_HEAD"
 check "gate.yml plan step: a base branch not fetched (no merge base): fails" not plan_step merge_group false refs/heads/release "$GQ_HEAD"
@@ -138,3 +145,91 @@ NT=/tmp/nt
 rm -rf /tmp/nt && cp -r .github/workflows "$NT"
 awk '/^ +persist-credentials: false$/ && !d {d = 1; next} {print}' .github/workflows/go.yml >"$NT/go.yml"
 check "workflows: a go.yml checkout keeping its token fails the check" not no_token "$NT"
+
+
+# ---- the pull-request tier is the quick signal; the queue keeps the rest ----
+# e2e.yml's matrix, its exclude evaluated for each caller: a pull request's
+# call (tier fast) runs the Chromium shards alone; the queue's, main's push
+# and the full-ci label's run exactly the lanes they ran before, under the
+# same job names (scripts/ci-full-green.sh lists main's).
+E2Y=.github/workflows/e2e.yml
+e2e_matrix() { # file: the lanes its matrix lists, one a line
+  awk '/^        lanes:$/ {l = 1; next}
+    l && /^          - "/ {sub(/^          - "/, ""); sub(/"$/, ""); print; next}
+    l && !/^ *#/ {l = 0}' "$1"
+}
+e2e_lanes() { # file tier event all_engines: the lanes that run, one a line; fails on an exclude of another shape
+  local y="$1" expr a b want ex
+  expr="$(sed -n 's/^        exclude: \${{ \(.*\) }}$/\1/p' "$y")"
+  a="${expr#"fromJSON(inputs.tier == 'fast' && '"}"
+  a="${a%%"'"*}"
+  b="${expr#*"!inputs.all_engines && '"}"
+  b="${b%%"'"*}"
+  want="fromJSON(inputs.tier == 'fast' && '$a' || (github.event_name == 'pull_request' || github.event_name == 'merge_group') && !inputs.all_engines && '$b' || '[]')"
+  [ -n "$expr" ] && [ "$expr" = "$want" ] || return 1
+  # A matrix include is applied after the exclude and would add a lane back.
+  ! grep -q '^        include:' "$y" || return 1
+  if [ "$2" = fast ]; then
+    ex="$a"
+  elif { [ "$3" = pull_request ] || [ "$3" = merge_group ]; } && [ "$4" != true ]; then
+    ex="$b"
+  else
+    ex='[]'
+  fi
+  jq -r '.[].lanes' <<<"$ex" >/tmp/e2e-ex || return 1
+  e2e_matrix "$y" | grep -vxF -f /tmp/e2e-ex
+}
+E2E_EVERY="$(sed -n 's/^e2e\.yml|-|//p' scripts/ci-full-green.sh | tr ';' '\n' | sed 's/^e2e (//; s/)$//')"
+E2E_QUEUE_CP="$(grep -v '^firefox' <<<"$E2E_EVERY")"
+E2E_FAST="$(printf 'chromium:%s/4\n' 1 2 3 4)"
+check "e2e.yml: the matrix is main's lanes, as scripts/ci-full-green.sh names them" test "$(e2e_matrix "$E2Y")" = "$E2E_EVERY"
+check "e2e.yml: the queue's control-plane set has 11 lanes, the probe, samesite, allowance and cut lanes in it" \
+  bash -c '[ "$(wc -l <<<"$1")" = 11 ] && grep -q "^probe:1/4$" <<<"$1" && grep -q "^samesite:2/3 allowance$" <<<"$1" && grep -qx cut <<<"$1"' _ "$E2E_QUEUE_CP"
+check "e2e.yml: the queue's control-plane call: every lane but Firefox and WebKit" test "$(e2e_lanes "$E2Y" queue merge_group false)" = "$E2E_QUEUE_CP"
+check "e2e.yml: the queue's call with all engines: every lane" test "$(e2e_lanes "$E2Y" queue merge_group true)" = "$E2E_EVERY"
+check "e2e.yml: the full-ci label's call: every lane" test "$(e2e_lanes "$E2Y" queue pull_request true)" = "$E2E_EVERY"
+check "e2e.yml: a push to main (no tier): every lane" test "$(e2e_lanes "$E2Y" "" push "")" = "$E2E_EVERY"
+check "e2e.yml: the schedule (no tier): every lane" test "$(e2e_lanes "$E2Y" "" schedule "")" = "$E2E_EVERY"
+check "e2e.yml: a call naming no tier is the queue's" test "$(e2e_lanes "$E2Y" "" merge_group false)" = "$E2E_QUEUE_CP"
+check "e2e.yml: a pull request's call (tier fast): the Chromium shards alone" test "$(e2e_lanes "$E2Y" fast pull_request false)" = "$E2E_FAST"
+check "e2e.yml: the tier input defaults to the queue's" bash -c 'grep -A3 "^      tier:$" "$1" | grep -qx "        default: queue"' _ "$E2Y"
+check "e2e.yml: the harness guards run on a lane the queue runs" bash -c '[ "$(grep -c "^        if: matrix.lanes == '"'"'samesite:2/3 allowance'"'"'$" "$1")" = 2 ]' _ "$E2Y"
+EP=/tmp/e2y
+mkdir -p "$EP"
+eplant() { sed "$2" "$E2Y" >"$EP/$1.yml"; ! cmp -s "$E2Y" "$EP/$1.yml"; }
+q_cp_ok() { [ "$(e2e_lanes "$1" queue merge_group false)" = "$E2E_QUEUE_CP" ] && [ "$(e2e_lanes "$1" "" push "")" = "$E2E_EVERY" ]; }
+eplant cut_queue 's/!inputs.all_engines \&\& '"'"'\[/!inputs.all_engines \&\& '"'"'[{"lanes":"cut"},/'
+check "e2e.yml guard: the queue dropping the cut lane fails" not q_cp_ok "$EP/cut_queue.yml"
+eplant fast_queue "s/inputs.tier == 'fast'/inputs.tier != 'fast'/"
+check "e2e.yml guard: the fast list applied to the queue fails" not q_cp_ok "$EP/fast_queue.yml"
+awk '/^        exclude:/ {print "        include:"; print "          - lanes: \"samesite:2/3 allowance\""; print "            guards: true"} {print}' "$E2Y" >"$EP/include.yml"
+check "e2e.yml guard: a matrix include (it adds an excluded lane back) fails" not e2e_lanes "$EP/include.yml" fast pull_request false
+eplant lane_gone '/^          - "samesite:3\/3"$/d'
+check "e2e.yml guard: a lane gone from the matrix fails" not test "$(e2e_matrix "$EP/lane_gone.yml")" = "$E2E_EVERY"
+gate_e2e_tier() { sed -n '/^  e2e:$/,/^  [^ ]/p' "$1" | grep -qxF '      tier: ${{ needs.plan.outputs.tier }}' && grep -qxF '      tier: ${{ steps.paths.outputs.tier }}' "$1"; }
+check "gate.yml: the e2e call passes the plan's tier" gate_e2e_tier "$GY"
+
+# gate.yml's Go job: no harness step (the harness job runs beside it), the
+# darwin cross-build skipped in the fast tier only; go.yml's job, the
+# queue's for the engine, keeps both.
+gate_go_job() { awk '/^  go:$/ {p = 1; print; next} p && /^  [^ ]/ {exit} p' "$1"; }
+go_job_ok() {
+  local j
+  j="$(gate_go_job "$1")"
+  [ -n "$j" ] && ! grep -q 'harness-test.sh' <<<"$j" &&
+    grep -qxF "          LEM_GO_TEST_DARWIN: \${{ needs.plan.outputs.tier == 'fast' && '0' || '1' }}" <<<"$j" &&
+    grep -qxF "    if: needs.plan.outputs.harness == 'true'" "$1"
+}
+check "gate.yml: the go job has no harness step, and skips darwin in the fast tier only" go_job_ok "$GY"
+sed "s/needs.plan.outputs.tier == 'fast' \&\& '0' || '1'/'0'/" "$GY" >"$GP/darwin.yml"
+check "gate.yml guard: darwin skipped in the queue too fails" not go_job_ok "$GP/darwin.yml"
+sed '/^          LEM_GO_TEST_DARWIN:/a\      - run: ./scripts/harness-test.sh' "$GY" >"$GP/go_harness.yml"
+check "gate.yml guard: the harness step back in the go job fails" not go_job_ok "$GP/go_harness.yml"
+check "go.yml: its go job keeps the harness tests" grep -qxF '        run: ./scripts/harness-test.sh' .github/workflows/go.yml
+check "go.yml: its go job sets no darwin skip" not grep -q LEM_GO_TEST_DARWIN .github/workflows/go.yml
+check "go-test.sh: the darwin cross-build runs unless LEM_GO_TEST_DARWIN=0" grep -qxF 'DARWIN="${LEM_GO_TEST_DARWIN:-1}"' scripts/go-test.sh
+check "gate.sh: the local gate keeps the darwin cross-build" not grep -q LEM_GO_TEST_DARWIN scripts/gate.sh
+
+# The runtime's Chromium shards and the full tier's engines split by test.
+check "gate.yml: the runtime job splits by test" bash -c '[ "$(sed -n "/^  runtime:$/,/^  [^ ]/p" "$1" | grep -c "run: ./scripts/runtime-e2e.sh --fully-parallel$")" = 1 ]' _ "$GY"
+check "runtime-e2e.yml: its shards split by test" grep -qx '        run: ./scripts/runtime-e2e.sh --fully-parallel' .github/workflows/runtime-e2e.yml
