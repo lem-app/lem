@@ -35,7 +35,7 @@ import {
   writeIntent,
 } from '@/lib/own-tab';
 import { SharingStore } from '@/lib/share-store';
-import { app, list, machine, renderSignedIn, terminal } from '@/test-utils';
+import { app, fakeClock, list, machine, renderSignedIn, terminal } from '@/test-utils';
 import { HOSTILE, share } from '@/test-sharing';
 
 const CORE = 'abcdefghijklmnopqrst';
@@ -76,6 +76,8 @@ const session = (ownTab = true): MeResponse => ({
 let replace: MockInstance<(url: string, stuck?: () => void) => void>;
 
 beforeEach(() => {
+  // Each Open waits ARM_MS: on a fake clock the waits cost no real time.
+  fakeClock();
   localStorage.clear();
   sessionStorage.clear();
   replace = vi.spyOn(tabNav, 'replace').mockImplementation(() => {});
@@ -86,6 +88,8 @@ afterEach(() => {
   cleanup();
   resetTabOpen();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 /** The page load: the shell's bounce to /tab/<label> with `hash`. */
@@ -128,7 +132,7 @@ function page(opts: {
   return { ...r, resolveTab, createTab, sharing };
 }
 
-const armed = () => act(() => new Promise((r) => setTimeout(r, ARM_MS + 100)));
+const armed = () => act(() => vi.advanceTimersByTimeAsync(ARM_MS + 100));
 /** By its arm, not its label: a refused press says "Not ready yet" a moment. */
 const openButton = (): HTMLElement => {
   const b = document.querySelector<HTMLElement>('[data-arm="open"]');
@@ -589,17 +593,22 @@ describe('/tab/<label>: the confirm page', () => {
     const said = () => openButton().querySelector('[data-said]')?.getAttribute('data-said');
     for (const restart of [() => {}, () => fireEvent.focus(window)]) {
       restart();
-      await act(() => new Promise((r) => setTimeout(r, 1000)));
+      await act(() => vi.advanceTimersByTimeAsync(1000));
       click(openButton());
       await act(async () => {});
       expect(createTab, 'Open took a click 1.0 s after the wait began').not.toHaveBeenCalled();
-      // It says so, and is not armed while it does; when it arms it says Open.
+      // It says so, and is not armed while it does, to the end of the wait
+      // the refusal started again; when it arms it says Open.
       expect(said()).toBe('refused');
       expect(openButton().getAttribute('aria-disabled')).toBe('true');
-      await waitFor(() => expect(said()).toBe('label'), { timeout: 3000 });
+      await act(() => vi.advanceTimersByTimeAsync(ARM_MS - 1));
+      expect(said()).toBe('refused');
+      expect(openButton().getAttribute('aria-disabled')).toBe('true');
+      await act(() => vi.advanceTimersByTimeAsync(1));
+      expect(said()).toBe('label');
       expect(openButton().getAttribute('aria-disabled'), 'Open said Open while not armed').toBe('false');
     }
-  }, 15_000);
+  });
 
   it('Enter on Open, once armed, opens', async () => {
     arrive(`#i=${I}&b=${B}`);

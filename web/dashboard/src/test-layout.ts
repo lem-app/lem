@@ -26,6 +26,8 @@ import { validate } from '@lem/runtime/lem-wire.js';
 import type { WorkspaceCellDoc, WorkspaceStateV2 } from '@/api/types';
 import { SCHEMA } from '@/api/wire';
 import {
+  checkRule,
+  encode,
   leaf,
   leaves as leavesOf,
   split,
@@ -108,6 +110,12 @@ export function schemaTakes(state: WorkspaceStateV2): boolean {
   } catch {
     return false;
   }
+}
+
+/** Passes the control plane's checks and the schema. */
+export function passes(l: Layout): boolean {
+  const st = encode(l);
+  return checkRule(st) === 0 && schemaTakes(st);
 }
 
 /** The shared vectors of workspace_state version 2. */
