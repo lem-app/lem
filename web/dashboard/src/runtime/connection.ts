@@ -57,15 +57,17 @@
  *      too, and fails about RELAY_RETRY_MS later. Never a frame's message.
  *      A permit the retry is refused as rate_limited or unavailable goes
  *      back to waiting, as in 9.
- *  11. an 'auto' attempt its host has not reported established within
- *      AUTO_FALLBACK_MS is replaced, once, by a relay-only one, when the
+ *  11. an 'auto' attempt its host has not reported established, and its
+ *      frame open, within AUTO_FALLBACK_MS is replaced, once, by a relay-only one, when the
  *      CP handed out a relay: on 'auto' the host has no relay of its own
  *      so a host whose UDP does not reach the relay is
  *      reached only that way (the v0.1.0 field report: a VM behind NAT).
  *      It spends no reconnect. Later automatic reconnects (8, 9) of the
  *      connection go relay-only at once; the user's own reconnect tries
- *      'auto' again. Only the dashboard's timer and the CP's
- *      connection.established decide; a frame's state never does.
+ *      'auto' again. Only the dashboard's timer, the CP's
+ *      connection.established and the frame's open together decide: a
+ *      connection established whose data channel never opens has nothing
+ *      else to end it; a frame's open alone never does.
  *  12. the relay allowance: when the CP hands out
  *      no relay because the user's monthly allowance is used up, or the
  *      relay meter is not reporting, the permit says so (relay) and the
@@ -356,8 +358,11 @@ interface Attempt {
   retry: boolean;
   /** What this attempt asked for: the user's choice, or relay after 11. */
   transport: Transport;
-  /** 11: the fallback's timer, until the host reports established. */
+  /** 11: the fallback's timer, until the host reports established and the
+   * frame says open. */
   fallback: ReturnType<typeof setTimeout> | null;
+  /** The frame said open. */
+  opened: boolean;
   /** The CP said connection.established: never replaced (14). */
   established: boolean;
   /** The frame was offered a view (offerMode). */
@@ -781,6 +786,7 @@ export class ResourceConnection {
         retry: isReconnect && !retry && transport === 'relay',
         transport,
         fallback: null,
+        opened: false,
         established: false,
         view: 'mode' in mode,
         viewEnd: null,
@@ -930,8 +936,7 @@ export class ResourceConnection {
       case 'connection.established':
         a.established = true;
         this.firstSign = null;
-        if (a.fallback !== null) clearTimeout(a.fallback);
-        a.fallback = null;
+        if (a.opened) this.stopFallback(a);
         return;
       case 'connection.closed': {
         const revoked = m.reason === 'revoked';
@@ -974,7 +979,12 @@ export class ResourceConnection {
     });
   }
 
-  /** 11. The 'auto' attempt was not established in time: the relay, once,
+  private stopFallback(a: Attempt): void {
+    if (a.fallback !== null) clearTimeout(a.fallback);
+    a.fallback = null;
+  }
+
+  /** 11. The 'auto' attempt was not established and open in time: the relay, once,
    * spending no reconnect. Not while signaling is lost: 9 reconnects then,
    * and not after a view's end. */
   private fallBack(a: Attempt): void {
@@ -1096,6 +1106,7 @@ export class ResourceConnection {
         clearTimeout(r.timer);
         a.restart = null;
         this.firstSign = null;
+        if (a.opened) this.stopFallback(a);
         // The connection is the CP's again on this socket: no wait of 9.
         this.stopWaiting();
         this.set({
@@ -1425,7 +1436,15 @@ export class ResourceConnection {
           }
           return;
         }
-        if (m.s === 'open' && a.restart !== null) {
+        if (m.s === 'open') {
+          // 11: open, during a restart too (one may begin before the
+          // frame's first open, which it never says again).
+          a.opened = true;
+          if (a.established) this.stopFallback(a);
+        }
+        // A soft ask the CP has not taken is no restart yet.
+        const restarting = a.restart !== null && !(a.restart.soft && a.restart.phase === 'asking');
+        if (m.s === 'open' && restarting) {
           // The path is back; the restart is done only when the CP says.
           this.set({ path: m.path ?? null });
           return;
