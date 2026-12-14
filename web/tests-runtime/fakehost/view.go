@@ -168,8 +168,8 @@ func viewAPI(w http.ResponseWriter, r *http.Request) {
 		line := strings.Repeat("lag ", 19) + "\r\n"
 		for _, v := range views {
 			v.s.termWrite(v.id, strings.Repeat(line, 1<<20/len(line)))
-			v.s.send(v.id, 0, wire.EncodeSize(61, 21))
-			v.s.send(v.id, flagFIN, nil)
+			// On the FIN itself: in a frame of its own, xterm can reach it before the FIN arrives.
+			v.s.send(v.id, flagFIN, wire.EncodeSize(61, 21))
 		}
 	case "link":
 		for _, v := range views {

@@ -290,7 +290,7 @@ test('a size parsed after its stream ended is not applied', async ({ page }) => 
   const posts = await watchPosts(page);
   const f = await viewer(page);
   await expect.poll(async () => checkShapes(await posts()).sizes).toEqual([[100, 30]]);
-  // A backlog, then a tag 7, then FIN: the size is parsed after the end.
+  // A backlog, then a tag 7 on the FIN: the size is parsed after the end.
   await owner('do=lag-end');
   await expect(f.locator('.lem-test-rows')).toContainText('[session ended]', { timeout: 20_000 });
   await expect.poll(async () => checkShapes(await posts()).ends).toEqual(['ended']);

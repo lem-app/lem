@@ -15,6 +15,9 @@ import {
   activate,
   contentFrame,
   go,
+  held,
+  holdable,
+  menusSettled,
   open,
   resourceFrame,
   signIn,
@@ -243,6 +246,7 @@ const seen = (f: Frame) => f.evaluate(() => (window as unknown as { __ptr: strin
 test.describe('a menu over a hostile app', () => {
   /** termA on the left, the hostile app a1 on the right, given the keys (no focus guard cover). */
   async function setup(page: Page) {
+    await holdable(page);
     await page.setViewportSize({ width: 1440, height: 900 });
     await signIn(page, 'u1', '/workspaces');
     await open(page, RES.termA);
@@ -295,31 +299,37 @@ test.describe('a menu over a hostile app', () => {
       };
 
       let at = await evenSizes();
-      await page.mouse.click(at.x, at.y);
-      await expect(menu).toHaveCount(0);
-      await untouched(page, app, conn, 'choosing the item over it');
+      await held(page, async () => {
+        await page.mouse.click(at.x, at.y);
+        await expect(menu).toHaveCount(0);
+        await untouched(page, app, conn, 'choosing the item over it');
+      });
       await expect(trigger).toBeFocused();
 
       // Chosen with a double click: its second press lands where the menu was.
       at = await evenSizes();
-      await page.mouse.dblclick(at.x, at.y);
-      await expect(menu).toHaveCount(0);
-      await untouched(page, app, conn, "a double click's second press on the item");
+      await held(page, async () => {
+        await page.mouse.dblclick(at.x, at.y);
+        await expect(menu).toHaveCount(0);
+        await untouched(page, app, conn, "a double click's second press on the item");
+      });
 
       // An outside press over the app closes the menu, and a second press right after lands where
       // the closing uncovered: neither is the app's.
-      await page.waitForTimeout(SETTLE_MS + 100);
+      await menusSettled(page);
       await trigger.click();
       await expect(menu).toBeVisible();
       const mb = await boxOf(menu);
       const p = { x: s.x + s.width / 2, y: Math.max(mb.y + mb.height + 40, s.y + s.height * 0.75) };
-      await page.mouse.click(p.x, p.y);
-      await expect(menu).toHaveCount(0);
-      await page.mouse.click(p.x, p.y);
-      await untouched(page, app, conn, 'the press that closed the menu, or the next');
+      await held(page, async () => {
+        await page.mouse.click(p.x, p.y);
+        await expect(menu).toHaveCount(0);
+        await page.mouse.click(p.x, p.y);
+        await untouched(page, app, conn, 'the press that closed the menu, or the next');
+      });
 
       // Not vacuous: after the settle that same point is the app's.
-      await page.waitForTimeout(SETTLE_MS + 200);
+      await menusSettled(page);
       await activate(page, RES.a1);
       await expect
         .poll(async () => {
@@ -339,37 +349,42 @@ test.describe('a menu over a hostile app', () => {
     await expect(menu).toHaveAccessibleName(`More: ${RES.termA.label}`);
     // A press on termA's handle within the settle: not a press on it.
     const n = await boxOf(head(page, RES.termA).getByTestId('pane-name'));
-    await page.keyboard.press('Escape');
-    await page.mouse.click(n.x + n.width / 2, n.y + n.height / 2);
-    await expect(menu).toHaveCount(0);
-    await page.waitForTimeout(SETTLE_MS + 100);
-    await expect(slot(page, RES.termA), "a press on a header within the menu's settle gave its pane the keys").not.toHaveAttribute(
+    await held(page, async () => {
+      await page.keyboard.press('Escape');
+      await page.mouse.click(n.x + n.width / 2, n.y + n.height / 2);
+      await expect(menu).toHaveCount(0);
+      await page.waitForTimeout(SETTLE_MS + 100);
+      await expect(slot(page, RES.termA), "a press on a header within the menu's settle gave its pane the keys").not.toHaveAttribute(
+        'data-keys',
+        'true',
+      );
+    });
+    // After it, the same press is the user's: termA gets the keys.
+    await menusSettled(page);
+    await expect(slot(page, RES.termA), "a press on a header within the menu's settle gave its pane the keys after it").not.toHaveAttribute(
       'data-keys',
       'true',
     );
-    // After it, the same press is the user's: termA gets the keys.
     await page.mouse.click(n.x + n.width / 2, n.y + n.height / 2);
     await expect(slot(page, RES.termA)).toHaveAttribute('data-keys', 'true');
   });
 
   test('a menu opened from the keys during the settle takes the pointer, though its header does not', async ({ page }) => {
     await setup(page);
-    // A change: the settle starts; a press held down in the dashboard (the
-    // sidebar's blank) keeps it going.
     const sep = workspace(page).getByRole('separator', { name: 'Resize panes' });
     await sep.focus();
-    await page.keyboard.press('ArrowRight');
-    await page.mouse.move(120, 600);
-    await page.mouse.down();
-    await expect(head(page, RES.a1)).toHaveAttribute('data-inert', 'true');
-    await more(page, RES.a1).focus();
-    await page.keyboard.press('ArrowDown');
-    const menu = page.getByRole('menu');
-    await expect(menu).toBeVisible();
-    await expect(head(page, RES.a1)).toHaveAttribute('data-inert', 'true');
-    expect(await unseen(menu), 'the menu, opened within the settle').toEqual([]);
-    await page.keyboard.press('Escape');
-    await page.mouse.up();
+    await held(page, async () => {
+      // A change: the settle starts.
+      await page.keyboard.press('ArrowRight');
+      await expect(head(page, RES.a1)).toHaveAttribute('data-inert', 'true');
+      await more(page, RES.a1).focus();
+      await page.keyboard.press('ArrowDown');
+      const menu = page.getByRole('menu');
+      await expect(menu).toBeVisible();
+      await expect(head(page, RES.a1)).toHaveAttribute('data-inert', 'true');
+      expect(await unseen(menu), 'the menu, opened within the settle').toEqual([]);
+      await page.keyboard.press('Escape');
+    });
   });
 
   test('a menu closes on an outside press and on a change of the panes’ rectangles', async ({ page }) => {
@@ -392,6 +407,7 @@ test.describe('a menu over a hostile app', () => {
 
 test.describe('Menus at /workspace, the old path', () => {
   test('pressing outside to close the menu over a hostile app, and the press right after, reach no frame', async ({ page }) => {
+    await holdable(page);
     await page.setViewportSize({ width: 1440, height: 900 });
     await signIn(page, 'u1', '/workspace');
     await open(page, RES.a1);
@@ -408,18 +424,20 @@ test.describe('Menus at /workspace, the old path', () => {
     expect(await unseen(menu)).toEqual([]);
     const mb = await boxOf(menu);
     const p = { x: s.x + s.width / 2, y: Math.max(mb.y + mb.height + 40, s.y + s.height * 0.75) };
-    await page.mouse.click(p.x, p.y);
-    await expect(menu).toHaveCount(0);
-    await page.mouse.click(p.x, p.y);
-    await page.waitForTimeout(150);
-    expect(await seen(app), 'the press that closed the menu, or the next, reached the app').toEqual([]);
-    expect(await seen(conn), "the press that closed the menu, or the next, reached the app's frame").toEqual([]);
-    expect(
-      await page.evaluate(() => document.activeElement?.tagName),
-      'the press that closed the menu, or the next, gave a frame the keys',
-    ).not.toBe('IFRAME');
+    await held(page, async () => {
+      await page.mouse.click(p.x, p.y);
+      await expect(menu).toHaveCount(0);
+      await page.mouse.click(p.x, p.y);
+      await page.waitForTimeout(150);
+      expect(await seen(app), 'the press that closed the menu, or the next, reached the app').toEqual([]);
+      expect(await seen(conn), "the press that closed the menu, or the next, reached the app's frame").toEqual([]);
+      expect(
+        await page.evaluate(() => document.activeElement?.tagName),
+        'the press that closed the menu, or the next, gave a frame the keys',
+      ).not.toBe('IFRAME');
+    });
     // Not vacuous: after the settle that same point is the app's.
-    await page.waitForTimeout(SETTLE_MS + 200);
+    await menusSettled(page);
     await activate(page, RES.a1);
     await expect
       .poll(async () => {
@@ -529,6 +547,7 @@ test.describe('controls under a menu take no press within its settle', () => {
   const keysInFrame = (page: Page) => page.evaluate(() => document.activeElement?.tagName === 'IFRAME');
 
   test('the phone bar’s pane chips: a tap that closes its menu, or right after, shows no pane and gives no frame the keys', async ({ page }) => {
+    await holdable(page);
     await page.setViewportSize({ width: 1440, height: 900 });
     await signIn(page, 'u1', '/workspaces');
     await open(page, RES.termA);
@@ -553,19 +572,22 @@ test.describe('controls under a menu take no press within its settle', () => {
       // Right after it closed (Escape): where a double tap's second lands.
       await trigger.click();
       await expect(menu).toBeVisible();
-      await page.keyboard.press('Escape');
-      await page.mouse.click(tap.x, tap.y);
-      await page.waitForTimeout(200);
-      await expect(chip, "a tap on a chip within a menu's settle showed its pane").toHaveAttribute('aria-pressed', 'false');
-      expect(await keysInFrame(page), "a tap on a chip within a menu's settle gave a frame the keys").toBe(false);
+      await held(page, async () => {
+        await page.keyboard.press('Escape');
+        await page.mouse.click(tap.x, tap.y);
+        await page.waitForTimeout(200);
+        await expect(chip, "a tap on a chip within a menu's settle showed its pane").toHaveAttribute('aria-pressed', 'false');
+        expect(await keysInFrame(page), "a tap on a chip within a menu's settle gave a frame the keys").toBe(false);
+      });
     }
     // After the settle the same tap is the user's: the pane is shown.
-    await page.waitForTimeout(SETTLE_MS + 100);
+    await menusSettled(page);
     await page.mouse.click(tap.x, tap.y);
     await expect(chip).toHaveAttribute('aria-pressed', 'true');
   });
 
   test('the empty pane’s list: a press that closes its More, or right after, opens nothing and gives no frame the keys', async ({ page }) => {
+    await holdable(page);
     await page.setViewportSize({ width: 1440, height: 900 });
     await signIn(page, 'u1', '/workspaces');
     await open(page, RES.termA);
@@ -593,16 +615,21 @@ test.describe('controls under a menu take no press within its settle', () => {
     // Right after it closed (Escape): where a double click's second lands.
     await trigger.click();
     await expect(menu).toBeVisible();
-    await page.keyboard.press('Escape');
-    await page.mouse.click(at.x, at.y);
-    await nothingOpened("a press on the empty pane's list within a menu's settle");
+    await held(page, async () => {
+      await page.keyboard.press('Escape');
+      await page.mouse.click(at.x, at.y);
+      await nothingOpened("a press on the empty pane's list within a menu's settle");
+    });
     await expect(empty).toBeVisible();
     // After the settle the same press is the user's: a1 opens here.
+    await menusSettled(page);
+    await expect(slot(page, RES.a1), "a press on the empty pane's list within a menu's settle opened the resource after it").toHaveCount(0);
     await page.mouse.click(at.x, at.y);
     await expect(slot(page, RES.a1)).toHaveCount(1);
   });
 
   test('a header’s Split and Zoom take no press within a menu’s settle', async ({ page }) => {
+    await holdable(page);
     await page.setViewportSize({ width: 1440, height: 900 });
     await signIn(page, 'u1', '/workspaces');
     await open(page, RES.termA);
@@ -613,13 +640,17 @@ test.describe('controls under a menu take no press within its settle', () => {
       const b = await boxOf(head(page, RES.termA).getByRole('button', { name }));
       await more(page, RES.a1).click();
       await expect(page.getByRole('menu')).toBeVisible();
-      await page.keyboard.press('Escape');
-      await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
-      await page.waitForTimeout(400);
-      await expect(heads, `${name} within a menu's settle acted`).toHaveCount(2);
-      await expect(workspace(page).getByTestId('empty-pane')).toHaveCount(0);
+      await held(page, async () => {
+        await page.keyboard.press('Escape');
+        await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+        await page.waitForTimeout(400);
+        await expect(heads, `${name} within a menu's settle acted`).toHaveCount(2);
+        await expect(workspace(page).getByTestId('empty-pane')).toHaveCount(0);
+      });
     }
-    await page.waitForTimeout(SETTLE_MS + 100);
+    await menusSettled(page);
+    await expect(heads, "Split or Zoom within a menu's settle acted after it").toHaveCount(2);
+    await expect(workspace(page).getByTestId('empty-pane')).toHaveCount(0);
     await head(page, RES.termA).getByRole('button', { name: 'Split down' }).click();
     await expect(workspace(page).getByTestId('empty-pane')).toBeVisible();
   });
