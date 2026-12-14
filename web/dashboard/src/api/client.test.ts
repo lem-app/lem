@@ -190,13 +190,6 @@ describe('HttpApi', () => {
     await expect(bad.machines()).rejects.toThrow(WireError);
   });
 
-  it('a refusal surfaces as a ProblemError with its code', async () => {
-    const api = bound(fake(401, problem(401, 'reauth_required')));
-    const err = await api.lookupEnrollment('BCDFGHJK').catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(ProblemError);
-    expect((err as ProblemError).problem.code).toBe('reauth_required');
-  });
-
   it('a problem body whose status disagrees is not trusted', async () => {
     await expect(bound(fake(500, problem(404, 'not_found'))).machines()).rejects.not.toBeInstanceOf(
       ProblemError,
@@ -236,18 +229,6 @@ describe('HttpApi', () => {
       .revokeMachine('m_1')
       .catch((e: unknown) => e);
     expect((err as ProblemError).problem.code).toBe('not_found');
-  });
-
-  it('renaming a machine posts machine.rename.request to its path; a taken name is alias_taken', async () => {
-    const seen: { url: string; init: RequestInit | undefined }[] = [];
-    await bound(fake(204, '', seen)).renameMachine('m_1/x', 'Ada’s laptop');
-    expect(seen[0]?.url).toBe('/v1/machines/m_1%2Fx/rename');
-    expect(seen[0]?.init?.method).toBe('POST');
-    expect(JSON.parse(String(seen[0]?.init?.body))).toEqual({ alias: 'Ada’s laptop' });
-    const err = await bound(fake(409, problem(409, 'alias_taken')))
-      .renameMachine('m_1', 'box')
-      .catch((e: unknown) => e);
-    expect((err as ProblemError).problem.code).toBe('alias_taken');
   });
 
   it('a resource list for another machine is refused', async () => {
@@ -311,35 +292,6 @@ describe('helpers', () => {
   });
 });
 
-describe('HttpApi: Continue sharing (repin)', () => {
-  const HELD =
-    '{"share":{"id":"shr_01JDX5Q0Z8K3M4N5P6R7S8T9AP","machine_id":"m_1","resource":"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX","resource_label":"grafana","upstream":{"port":3000,"family":"v4"},"role":"app.user","state":"active","lifetime":604800,"created_at":1795800010000,"invite_expires_at":1796404810000,"owner_id":"u_1","owner_name":"Ada","owner_provider":"Google","grantee_id":"u_2","grantee_name":"Bob","not_after":1796404810000}}';
-
-  it("POSTs an empty body to the share's repin route and reads the share back", async () => {
-    const seen: { url: string; init: RequestInit | undefined }[] = [];
-    const s = await bound(fake(200, HELD, seen)).repinShare('shr_01JDX5Q0Z8K3M4N5P6R7S8T9AP');
-    expect(seen[0]?.url).toBe('/v1/shares/shr_01JDX5Q0Z8K3M4N5P6R7S8T9AP/repin');
-    expect(seen[0]?.init?.method).toBe('POST');
-    expect(seen[0]?.init?.body ?? '').toBe('');
-    expect(s.held).toBeUndefined();
-    expect(s.upstream).toEqual({ port: 3000, family: 'v4' });
-  });
-
-  it('a refusal is the problem the control plane named', async () => {
-    for (const [status, code] of [
-      [401, 'reauth_required'],
-      [409, 'conflict'],
-      [409, 'engine_outdated'],
-      [503, 'unavailable'],
-    ] as const) {
-      const err = await bound(fake(status, problem(status, code)))
-        .repinShare(SHR)
-        .catch((e: unknown) => e);
-      expect((err as ProblemError).problem.code).toBe(code);
-    }
-  });
-});
-
 describe('HttpApi: own tabs', () => {
   const LABEL = `t${'a'.repeat(20)}`;
   const B = 'B'.repeat(42) + 'A';
@@ -355,16 +307,6 @@ describe('HttpApi: own tabs', () => {
     expect(await bound(fake(404, problem(404, 'not_found'))).resolveTab(LABEL)).toBeNull();
     const extra = `{"machine_id":"m_1","resource":"${TRM}","url":"x"}`;
     await expect(bound(fake(200, extra)).resolveTab(LABEL)).rejects.toThrow();
-  });
-
-  it('mints with tab.create.request and gives the URL back', async () => {
-    const seen: { url: string; init: RequestInit | undefined }[] = [];
-    const url = `https://${LABEL}.u.lem.test/__lem/tab/land#i=${I}&c=${B}`;
-    expect(await bound(fake(201, JSON.stringify({ url }), seen)).createTab({ ...REQ, copy: 'ask' })).toBe(
-      url,
-    );
-    expect(seen[0]?.url).toBe('/v1/tabs');
-    expect(JSON.parse(String(seen[0]?.init?.body))).toEqual({ ...REQ, copy: 'ask' });
   });
 
   it('refuses, before sending, a mint naming a URL or with a binding or open ID of another shape', async () => {

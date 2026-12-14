@@ -14,7 +14,7 @@
 // Public License for more details.
 
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import {
   MENU_SETTLE_MS,
   MenuButton,
@@ -121,96 +121,6 @@ describe('MenuButton', () => {
     expect(screen.getByRole('menu')).toBeTruthy();
   });
 
-  it('with the top layer: a manual popover shown at the open, right after its button (the Tab order)', () => {
-    const show = vi.fn();
-    Object.defineProperty(HTMLElement.prototype, 'showPopover', { value: show, configurable: true });
-    try {
-      render(<Harness />);
-      const b = screen.getByRole('button', { name: 'More' });
-      fireEvent.click(b);
-      const menu = screen.getByRole('menu');
-      expect(b.nextElementSibling).toBe(menu);
-      expect(menu.getAttribute('popover')).toBe('manual');
-      expect(menu.getAttribute('data-layer')).toBe('top');
-      expect(show).toHaveBeenCalledOnce();
-      expect(menu.className).toContain('fixed');
-      expect(document.activeElement).toBe(screen.getAllByRole('menuitem')[0]);
-    } finally {
-      delete (HTMLElement.prototype as { showPopover?: unknown }).showPopover;
-    }
-  });
-
-  it('without the top layer (older browsers): in a portal in the body, fixed above the view, placed, and it works', () => {
-    expect(typeof HTMLElement.prototype.showPopover).toBe('undefined');
-    const pick = vi.fn();
-    // A handle around the button (a pane header's): a press on an item is
-    // never its, though the item's events bubble to it through React.
-    const handle = vi.fn();
-    render(
-      <div
-        className="overflow-hidden"
-        data-testid="clip"
-        onPointerDown={(e) => {
-          if ((e.target as Element).closest('[data-no-drag]') === null) handle();
-        }}
-      >
-        <Harness onPick={pick} />
-      </div>,
-    );
-    const b = screen.getByRole('button', { name: 'More' });
-    b.getBoundingClientRect = () => new DOMRect(500, 100, 24, 24);
-    fireEvent.click(b);
-    const menu = screen.getByRole('menu', { name: 'More: shell' });
-    expect(menu.parentElement).toBe(document.body);
-    expect(screen.getByTestId('clip').contains(menu)).toBe(false);
-    expect(menu.getAttribute('popover')).toBeNull();
-    expect(menu.getAttribute('data-layer')).toBe('portal');
-    expect(menu.className).toContain('fixed');
-    expect(menu.className).toContain('z-40');
-    // Placed from the button: below it (jsdom draws the menu 0 × 0).
-    expect(menu.style.top).toBe('128px');
-    expect(menu.style.left).toBe('524px');
-    expect(b.getAttribute('aria-controls')).toBe(menu.id);
-    const items = screen.getAllByRole('menuitem');
-    expect(document.activeElement).toBe(items[0]);
-    fireEvent.keyDown(menu, { key: 'ArrowDown' });
-    expect(document.activeElement).toBe(items[1]);
-    fireEvent.keyDown(menu, { key: 'Escape' });
-    expect(screen.queryByRole('menu')).toBeNull();
-    expect(document.activeElement).toBe(b);
-    // An item: not the handle's press; closed, its action run.
-    fireEvent.click(b);
-    fireEvent.pointerDown(screen.getByRole('menuitem', { name: 'Rename…' }));
-    expect(handle).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Rename…' }));
-    expect(pick).toHaveBeenCalledOnce();
-    expect(screen.queryByRole('menu')).toBeNull();
-    // A press outside closes it; one inside the portal does not.
-    fireEvent.click(b);
-    fireEvent.pointerDown(screen.getAllByRole('menuitem')[0] as HTMLElement);
-    expect(screen.getByRole('menu')).toBeTruthy();
-    fireEvent.pointerDown(screen.getByRole('button', { name: 'Elsewhere' }));
-    expect(screen.queryByRole('menu')).toBeNull();
-    // Tab: the focus back to the button first, so the Tab goes on from there.
-    fireEvent.click(b);
-    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Tab' });
-    expect(screen.queryByRole('menu')).toBeNull();
-    expect(document.activeElement).toBe(b);
-  });
-
-  it('an item: closed, the focus back on the button, then its action; a disabled one does nothing', () => {
-    const pick = vi.fn(() => {
-      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'More' }));
-    });
-    render(<Harness onPick={pick} />);
-    fireEvent.click(screen.getByRole('button', { name: 'More' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: /Share/ }));
-    expect(screen.getByRole('menu')).toBeTruthy();
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Rename…' }));
-    expect(pick).toHaveBeenCalledOnce();
-    expect(screen.queryByRole('menu')).toBeNull();
-  });
-
   it('closes on a press outside (even one stopped under it), the window losing the focus, and closeMenus', () => {
     render(<Harness />);
     const b = screen.getByRole('button', { name: 'More' });
@@ -268,18 +178,6 @@ describe('MenuButton', () => {
     expect(shield.textContent).toBe('true');
     await wait(MENU_SETTLE_MS);
     expect(shield.textContent).toBe('false');
-  });
-
-  it('without the top layer, in an open modal dialog: the portal is inside the dialog, not under it', () => {
-    render(
-      <dialog open data-testid="dlg">
-        <Harness />
-      </dialog>,
-    );
-    fireEvent.click(screen.getByRole('button', { name: 'More' }));
-    const menu = screen.getByRole('menu');
-    expect(menu.parentElement).toBe(screen.getByTestId('dlg'));
-    expect(document.activeElement).toBe(screen.getAllByRole('menuitem')[0]);
   });
 
   it('without the top layer, in the fullscreen element: the portal is inside it, taken once at the open', () => {

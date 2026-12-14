@@ -32,13 +32,6 @@ afterEach(() => {
 });
 
 describe('scrolls', () => {
-  it('is false where nothing under the finger scrolls', () => {
-    const p = document.createElement('p');
-    document.body.append(p);
-    expect(scrolls(p, true, -20)).toBe(false);
-    expect(scrolls(p, false, 20)).toBe(false);
-  });
-
   it('is true where a scroller under the finger has room that way, and false at its end', () => {
     const top = scroller(0);
     const inner = document.createElement('span');

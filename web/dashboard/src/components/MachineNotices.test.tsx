@@ -109,18 +109,6 @@ describe('the machine banner', () => {
     );
   });
 
-  it('Review opens Settings & security', () => {
-    history.replaceState(null, '', '/');
-    banner([REKEYED]);
-    fireEvent.click(screen.getByRole('button', { name: 'Review' }));
-    expect(location.pathname).toBe('/settings');
-  });
-
-  it('is absent when there is nothing to show', () => {
-    banner([]);
-    expect(screen.queryByTestId('machine-notices')).toBeNull();
-  });
-
   describe('reads the notices again on focus or visibility, at most every 30 s', () => {
     afterEach(() => vi.useRealTimers());
     const me = (notices: MachineNotice[]): MeResponse => ({

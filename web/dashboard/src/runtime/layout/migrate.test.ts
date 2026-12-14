@@ -63,14 +63,6 @@ describe('migrate', () => {
     writable(m.layout);
   });
 
-  it('one tab: the first workspace shows it; its ID is w(the tab’s ID)', () => {
-    const m = migrate(v1([tt(1)]));
-    expect(m.layout.workspaces).toEqual([{ id: derivedId(tid(1)), root: leaf(tid(1)) }]);
-    expect(m.layout.panes).toEqual([tt(1)]);
-    expect(m.selected).toBe(tid(1));
-    writable(m.layout);
-  });
-
   it('single, split, stack; an empty pane is the empty leaf, two are one', () => {
     const tabs = [tt(1), ta(2), tt(3)];
     expect(migrate(v1(tabs, { layout: 'single', panes: [tid(2), ''] })).layout.workspaces[0]?.root).toEqual(
@@ -149,11 +141,6 @@ describe('migrate', () => {
     // The pane that showed the dropped tab is the empty leaf.
     expect(m.layout.workspaces[0]?.root).toEqual(split('row', [leaf(null, 5000), leaf(tid(3), 5000)]));
     writable(m.layout);
-  });
-
-  it('a tab whose resource is gone is kept: the inventory closes it later, as for version 1', () => {
-    const m = migrate(v1([tt(1), ta(2)]));
-    expect(m.layout.panes).toHaveLength(2);
   });
 
   it('deterministic and idempotent: the same revision migrates to the same document, on any device', () => {

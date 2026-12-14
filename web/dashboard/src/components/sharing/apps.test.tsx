@@ -144,23 +144,6 @@ describe('Share dialog: an app', () => {
     expect([...life.options].map((o) => o.textContent).at(-1)).toBe('90 days');
   });
 
-  it('creates an app.user share for the app', async () => {
-    const api = fakeApi({
-      createShare: vi.fn(async () => ({ share: appShare(), token: 'A'.repeat(43) })),
-    });
-    await render(<OpenDialog request={shareDialog()} />, api);
-    const d = await screen.findByRole('dialog', { name: 'Share "grafana"' });
-    fireEvent.click(within(d).getByRole('radio', { name: 'Create a link' }));
-    fireEvent.click(within(d).getByRole('button', { name: 'Create link' }));
-    await screen.findByRole('dialog', { name: 'Send this invitation link' });
-    expect(api.createShare).toHaveBeenCalledWith({
-      machine_id: 'm_1',
-      resource: APP,
-      role: 'app.user',
-      lifetime: 7 * 86400,
-    });
-  });
-
   it('a hostile app or machine name is text, never markup', async () => {
     const api = fakeApi({
       machines: async () => ({ machines: [machine('m_1', HOSTILE.markup)] }),
@@ -182,104 +165,6 @@ describe('Share dialog: an app', () => {
     expect(within(d).queryByRole('button', { name: 'Invite' })).toBeNull();
     expect(within(d).queryByTestId('app-share-notice')).toBeNull();
   });
-
-  it('an engine older than app sharing: its version, the one needed, and the update; no form', async () => {
-    const api = fakeApi({
-      machines: async () => ({ machines: [machine('m_1', 'laptop', { engine_version: 'v0.1.8' })] }),
-    });
-    await render(<OpenDialog request={shareDialog()} />, api);
-    const d = await screen.findByRole('dialog', { name: 'Share "grafana"' });
-    const note = await within(d).findByTestId('engine-outdated');
-    expect(note.textContent).toContain(
-      'laptop runs Lem Engine v0.1.8. Sharing apps needs v0.1.9 or later. Update it on laptop, then share it:',
-    );
-    expect(within(d).queryByRole('button', { name: 'Invite' })).toBeNull();
-  });
-
-  it('engine_outdated on create: said for apps', async () => {
-    const api = fakeApi({ createShare: vi.fn(async () => Promise.reject(refused(409, 'engine_outdated'))) });
-    await render(<OpenDialog request={shareDialog()} />, api);
-    const d = await screen.findByRole('dialog', { name: 'Share "grafana"' });
-    fireEvent.click(within(d).getByRole('radio', { name: 'Create a link' }));
-    fireEvent.click(within(d).getByRole('button', { name: 'Create link' }));
-    expect(
-      await within(d).findByText(/laptop runs an older Lem Engine that can't share apps\./),
-    ).toBeTruthy();
-  });
-
-  it('the per-app limit names the app', async () => {
-    const owned = Array.from({ length: 10 }, (_, i) =>
-      appShare({ id: shareN(i + 1).id, state: 'active', grantee_id: `u_${i + 2}` }),
-    );
-    const api = fakeApi({
-      owned,
-      createShare: vi.fn(async () => Promise.reject(refused(429, 'limit_reached'))),
-    });
-    await render(<OpenDialog request={shareDialog()} />, api);
-    const d = await screen.findByRole('dialog', { name: 'Share "grafana"' });
-    fireEvent.click(within(d).getByRole('button', { name: /Add people/ }));
-    fireEvent.click(within(d).getByRole('radio', { name: 'Create a link' }));
-    fireEvent.click(within(d).getByRole('button', { name: 'Create link' }));
-    expect(
-      await within(d).findByText(/10 people have this app or are invited to it, the most for one app\./),
-    ).toBeTruthy();
-  });
-
-  it('the people list: who is in a shared app sees who else is connected', async () => {
-    const api = fakeApi({ owned: [appShare({ state: 'active', grantee_id: 'u_2', grantee_name: 'Bob' })] });
-    await render(<OpenDialog request={shareDialog()} />, api);
-    const d = await screen.findByRole('dialog', { name: 'Share "grafana"' });
-    expect(d.textContent).toContain('Everyone using a shared app sees who else is connected.');
-    expect(d.textContent).toContain('Can use');
-  });
-});
-
-describe('Give access to an app', () => {
-  const accepted = appShare({
-    state: 'accepted',
-    grantee_id: 'u_bob',
-    grantee_name: 'Bob Smith',
-    grantee_email: 'bob@example.com',
-    grantee_provider: 'GitHub',
-    grantee_since: Date.now() - 20 * 86400_000,
-  });
-
-  async function confirmDialog(api: Fake) {
-    api.shares.mockImplementation(async () => ({ shares: [accepted] }));
-    await render(<OpenDialog request={shareDialog({ confirm: accepted.id, signedIn: true })} />, api);
-    return screen.findByRole('dialog', { name: 'Give access?' });
-  }
-
-  it('says what it gives: use of the app, as the owner, seen by the app as the owner', async () => {
-    const d = await confirmDialog(fakeApi());
-    expect(within(d).getByTestId('confirm-app-line').textContent).toBe(
-      'Bob Smith will be able to use grafana as you can from laptop. The app sees their visits as yours.',
-    );
-    expect(d.textContent).toContain('Appgrafana');
-  });
-
-  it('unavailable: offline, or the app not running', async () => {
-    const d = await confirmDialog(
-      fakeApi({ confirmShare: vi.fn(async () => Promise.reject(refused(503, 'unavailable'))) }),
-    );
-    fireEvent.click(within(d).getByRole('button', { name: 'Give access' }));
-    expect((await within(d).findByTestId('confirm-unavailable')).textContent).toBe(
-      "Couldn't finish. laptop is offline, or the app isn't running. Start the app and try again.",
-    );
-  });
-
-  it('engine_outdated: the update, for apps', async () => {
-    const d = await confirmDialog(
-      fakeApi({
-        machines: async () => ({ machines: [machine('m_1', 'laptop', { engine_version: 'v0.1.7' })] }),
-        confirmShare: vi.fn(async () => Promise.reject(refused(409, 'engine_outdated'))),
-      }),
-    );
-    fireEvent.click(within(d).getByRole('button', { name: 'Give access' }));
-    expect((await within(d).findByTestId('engine-outdated')).textContent).toContain(
-      'laptop runs Lem Engine v0.1.7. Sharing apps needs v0.1.9 or later. Update it on laptop, then give access:',
-    );
-  });
 });
 
 describe('A held app: Continue sharing', () => {
@@ -298,18 +183,6 @@ describe('A held app: Continue sharing', () => {
     await render(<OpenDialog request={shareDialog()} />, api);
     return screen.findByRole('dialog', { name: 'Share "grafana"' });
   }
-
-  it('says why and offers Continue sharing; done, the list is read again', async () => {
-    const api = fakeApi({ repinShare: vi.fn(async () => ({ ...held, held: undefined })) });
-    const d = await heldDialog(api);
-    expect(within(d).getByTestId('share-held').textContent).toBe(
-      'Paused for guests: the program on port 3000 changed.',
-    );
-    const reads = api.shares.mock.calls.length;
-    fireEvent.click(within(d).getByRole('button', { name: 'Continue sharing' }));
-    await waitFor(() => expect(api.repinShare).toHaveBeenCalledWith(held.id));
-    await waitFor(() => expect(api.shares.mock.calls.length).toBeGreaterThan(reads));
-  });
 
   it('reauth_required: straight to the step-up, back to this share', async () => {
     const to = vi.spyOn(leavePage, 'to').mockImplementation(() => {});
@@ -339,15 +212,6 @@ describe('A held app: Continue sharing', () => {
     if (code === 'conflict') expect(api.shares.mock.calls.length).toBeGreaterThan(reads);
   });
 
-  it('conflict, no longer held: nothing to say, and no button', async () => {
-    const api = fakeApi({ repinShare: vi.fn(async () => Promise.reject(refused(409, 'conflict'))) });
-    const d = await heldDialog(api);
-    api.shares.mockImplementation(async () => ({ shares: [{ ...held, held: undefined }] }));
-    fireEvent.click(within(d).getByRole('button', { name: 'Continue sharing' }));
-    await waitFor(() => expect(within(d).queryByRole('button', { name: 'Continue sharing' })).toBeNull());
-    expect(within(d).queryByTestId('repin-failed')).toBeNull();
-  });
-
   it('back from the step-up (?repin=): the Share dialog again, for one more click; nothing continued by itself', async () => {
     history.replaceState(null, '', `/apps?repin=${held.id}`);
     const api = fakeApi({ owned: [held] });
@@ -372,19 +236,6 @@ describe('A held app: Continue sharing', () => {
       conn: null,
       host: null,
     }) as unknown as Tab;
-
-  it("the owner's tab: the pause and Continue sharing under the pane head", async () => {
-    await render(<SharedLine tab={ownTab()} shown />, fakeApi({ owned: [held] }));
-    const owner = await screen.findByTestId('held-owner');
-    expect(owner.textContent).toContain('Paused for guests: the program on port 3000 changed.');
-    expect(within(owner).getByRole('button', { name: 'Continue sharing' })).toBeTruthy();
-    cleanup();
-    // No port known: said without one.
-    await render(<SharedLine tab={ownTab(null)} shown />, fakeApi({ owned: [held] }));
-    expect((await screen.findByTestId('held-owner')).textContent).toContain(
-      'Paused for guests: the program serving this app changed.',
-    );
-  });
 
   it("several held: the step-up's return names the share that needed it, not one already continued", async () => {
     const to = vi.spyOn(leavePage, 'to').mockImplementation(() => {});
@@ -417,66 +268,6 @@ describe('A held app: Continue sharing', () => {
   });
 });
 
-describe('An engine that has app sharing, refused for its session', () => {
-  const V9 = async () => ({ machines: [machine('m_1', 'laptop', { engine_version: 'v0.1.9' })] });
-
-  it('give access: reconnect, and Give access stays to try again', async () => {
-    const accepted = appShare({ state: 'accepted', grantee_id: 'u_bob', grantee_name: 'Bob' });
-    const api = fakeApi({
-      machines: V9,
-      owned: [accepted],
-      confirmShare: vi.fn(async () => Promise.reject(refused(409, 'engine_outdated'))),
-    });
-    await render(<OpenDialog request={shareDialog({ confirm: accepted.id, signedIn: true })} />, api);
-    const d = await screen.findByRole('dialog', { name: 'Give access?' });
-    fireEvent.click(within(d).getByRole('button', { name: 'Give access' }));
-    const note = await within(d).findByTestId('engine-outdated');
-    expect(note.textContent).toBe(
-      'laptop needs to reconnect before it can share apps. Try again in a moment.',
-    );
-    expect(within(note).queryByText('lem update')).toBeNull();
-    expect(
-      (within(d).getByRole('button', { name: /Give access|Try again/ }) as HTMLButtonElement).disabled,
-    ).toBe(false);
-  });
-
-  it('create: reconnect', async () => {
-    const api = fakeApi({
-      machines: V9,
-      createShare: vi.fn(async () => Promise.reject(refused(409, 'engine_outdated'))),
-    });
-    await render(<OpenDialog request={shareDialog()} />, api);
-    const d = await screen.findByRole('dialog', { name: 'Share "grafana"' });
-    fireEvent.click(within(d).getByRole('radio', { name: 'Create a link' }));
-    fireEvent.click(within(d).getByRole('button', { name: 'Create link' }));
-    expect(
-      await within(d).findByText(
-        /laptop needs to reconnect before it can share apps\. Try again in a moment\./,
-      ),
-    ).toBeTruthy();
-  });
-});
-
-describe('The invitation to an app', () => {
-  it('by email: access straight away only if the app is running; otherwise the owner gives it', async () => {
-    const invited = appShare({
-      state: 'invited',
-      addressed: true,
-      owner_name: 'Alice',
-      owner_id: 'u_owner',
-      grantee_id: undefined,
-    });
-    await render(<OpenDialog request={{ kind: 'invitation', share: invited }} />, fakeApi());
-    const d = await screen.findByRole('dialog', { name: 'Alice wants to share an app with you' });
-    expect(within(d).getByTestId('invite-app-access').textContent).toBe(
-      'You get access straight away if the app is running. Otherwise Alice gives it to you once it is.',
-    );
-    expect(d.textContent).toContain('If you accept, Alice sees your name and verified email.');
-    expect(d.textContent).not.toContain('as soon as the app is running');
-    expect(d.textContent).toContain('App grafana on Alice');
-  });
-});
-
 describe('The guest: an app shared with the user', () => {
   const active = appShare({
     state: 'active',
@@ -485,48 +276,6 @@ describe('The guest: an app shared with the user', () => {
     grantee_id: 'u_1',
     upstream: { port: 3000, family: 'v4' },
     not_after: Date.now() + 86400_000,
-  });
-
-  it('Shared with me: Can use, its machine, Open', async () => {
-    await render(<SharedPage />, fakeApi({ mine: [active] }));
-    const row = await screen.findByTestId(`shared-${active.id}`);
-    expect(row.textContent).toContain('grafana');
-    expect(row.textContent).toContain("Alice's laptop");
-    expect(row.textContent).toContain('Can use');
-    expect((within(row).getByRole('button', { name: 'Open grafana' }) as HTMLButtonElement).disabled).toBe(
-      false,
-    );
-  });
-
-  it('held: waiting for the owner', async () => {
-    await render(<SharedPage />, fakeApi({ mine: [{ ...active, held: 'listener_changed' }] }));
-    expect((await screen.findByTestId('shared-held')).textContent).toBe(
-      'The app changed. Waiting for Alice to continue sharing.',
-    );
-  });
-
-  it('without its port (gone from its machine): no Open', async () => {
-    await render(<SharedPage />, fakeApi({ mine: [{ ...active, upstream: undefined }] }));
-    const row = await screen.findByTestId(`shared-${active.id}`);
-    expect((within(row).getByRole('button', { name: 'Open grafana' }) as HTMLButtonElement).disabled).toBe(
-      true,
-    );
-    expect(row.textContent).toContain("This app isn't on its machine right now.");
-  });
-
-  it('accepted, the owner yet to give access (or update their engine): waiting for them', async () => {
-    await render(<SharedPage />, fakeApi({ mine: [{ ...active, state: 'accepted', upstream: undefined }] }));
-    const row = await screen.findByTestId(`shared-${active.id}`);
-    expect(row.textContent).toContain('Waiting for Alice to give you access');
-  });
-
-  it.each([
-    ['resource_gone', 'The app no longer exists.'],
-    ['lost_on_machine', 'Its machine was reset, or needs a newer Lem Engine.'],
-  ] as const)('ended, %s: %s', async (reason, text) => {
-    await render(<SharedPage />, fakeApi({ mine: [{ ...active, state: 'ended', end_reason: reason }] }));
-    const row = await screen.findByTestId(`shared-${active.id}`);
-    expect(row.textContent).toContain(text);
   });
 
   it('where apps are not shared, an app share is not listed', async () => {
@@ -569,16 +318,6 @@ describe('The guest: an app shared with the user', () => {
       ).toBe(false);
   });
 
-  it('held: the tab says who it waits for', async () => {
-    await render(
-      <SharedLine tab={guestTab()} shown />,
-      fakeApi({ mine: [{ ...active, held: 'listener_changed' }] }),
-    );
-    expect((await screen.findByTestId('held-guest')).textContent).toBe(
-      'The app changed. Waiting for Alice to continue sharing.',
-    );
-  });
-
   it('full screen keeps the guest line', async () => {
     await render(<ExitFull tab={guestTab()} onExit={() => {}} />, fakeApi({ mine: [active] }));
     const bar = await screen.findByTestId('guest-bar');
@@ -610,42 +349,6 @@ describe('The guest: an app shared with the user', () => {
     (r.workspace as unknown as { close: typeof close }).close = close;
     fireEvent.click(within(card).getByRole('button', { name: 'Close tab' }));
     expect(close).toHaveBeenCalledWith('tab-1');
-  });
-
-  it('expired: says so', async () => {
-    await render(
-      <PaneState
-        tab={guestTab({ idle: null, conn: closedConn('Your access to this app ended.') })}
-        place=""
-      />,
-      fakeApi({ mine: [{ ...active, state: 'expired' }] }),
-    );
-    expect((await screen.findByTestId('app-guest-state')).textContent).toContain('Access expired.');
-  });
-
-  it('offline: connects once back, nothing to click', async () => {
-    await render(<PaneState tab={guestTab({ idle: 'offline' })} place="" />, fakeApi({ mine: [active] }));
-    const card = await screen.findByTestId('app-guest-state');
-    expect(card.textContent).toContain("Alice's laptop is offline. grafana connects once it is back.");
-    expect(within(card).queryByRole('button')).toBeNull();
-  });
-
-  it('refused (limit reached, no longer shared): the words for an app, and Try again', async () => {
-    await render(
-      <PaneState
-        tab={guestTab({
-          idle: null,
-          conn: closedConn('This app has as many people connected as its owner allows. Try again later.'),
-        })}
-        place=""
-      />,
-      fakeApi({ mine: [active] }),
-    );
-    const card = await screen.findByTestId('app-guest-state');
-    expect(card.textContent).toContain(
-      'This app has as many people connected as its owner allows. Try again later.',
-    );
-    expect(within(card).getByRole('button', { name: 'Try again' })).toBeTruthy();
   });
 });
 

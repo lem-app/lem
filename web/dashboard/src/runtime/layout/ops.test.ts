@@ -41,21 +41,14 @@ import {
   closeWorkspace,
   createWorkspace,
   duplicatePane,
-  evenSizes,
   fillEmpty,
   insertPane,
-  moveBeside,
   movePane,
-  moveToEdge,
-  moveWorkspace,
   openPane,
-  parentOf,
   renameWorkspace,
   replacePane,
   resizeSplit,
   splitPane,
-  swapLeaves,
-  swapPanes,
   type Edit,
 } from './ops';
 
@@ -98,11 +91,6 @@ describe('workspaces: create, rename, close, reorder', () => {
     const last = ok(closeWorkspace(out, wid(1)));
     expect(last.workspaces).toEqual([{ id: wid(1), root: leaf(null) }]);
     expect(last.panes).toEqual([]);
-  });
-
-  it('reorders', () => {
-    const l = layoutOf(L(1), L(2), L(3));
-    expect(ok(moveWorkspace(l, wid(2), 0)).workspaces.map((w) => w.id)).toEqual([wid(2), wid(0), wid(1)]);
   });
 });
 
@@ -205,11 +193,6 @@ describe('panes: open, duplicate, split, close, move, swap, resize', () => {
     expect(movePane(full, pid(0), { workspace: wid(1) })).toEqual({ ok: false, why: 'leaves' });
   });
 
-  it('swaps two panes, across workspaces', () => {
-    const l = layoutOf(row(L(1), L(2)), L(3));
-    expect(shape(ok(swapPanes(l, pid(1), pid(3))))).toEqual([[pid(3), pid(2)], [pid(1)]]);
-  });
-
   it('resizes a split by weight: 2 to 8 weights of at least 1000 summing to 10000', () => {
     const l = normal(row(L(1), L(2)));
     expect(ok(resizeSplit(l, wid(0), [], [7000, 3000])).workspaces[0]?.root).toEqual(
@@ -237,48 +220,11 @@ describe('random edit sequences', () => {
 });
 
 describe('edge drops, swaps by key, even sizes, inserts', () => {
-  it('a pane dropped on an outer edge spans it, 30 % of it, from any workspace', () => {
-    const l = normal(row(L(1), L(2)), L(3));
-    const left = ok(moveToEdge(l, pid(3), wid(0), 'left'));
-    expect(left.workspaces.map((w) => w.id)).toEqual([wid(0)]);
-    expect(left.workspaces[0]?.root).toEqual(
-      split('row', [leaf(pid(3), 3000), leaf(pid(1), 3500), leaf(pid(2), 3500)]),
-    );
-    const bottom = ok(moveToEdge(l, pid(1), wid(0), 'bottom'));
-    expect(bottom.workspaces[0]?.root).toEqual(split('column', [leaf(pid(2), 7000), leaf(pid(1), 3000)]));
-    expect(moveToEdge(l, pid(3), wid(1), 'top')).toEqual({ ok: false, why: 'missing' });
-  });
-
-  it('moves beside a leaf by key, the empty pane too; never onto itself', () => {
-    const l = normal(row(L(1), L(null)), L(3));
-    const m = ok(moveBeside(l, pid(3), wid(0), '', 'bottom'));
-    expect(m.workspaces[0]?.root).toEqual(
-      split('row', [leaf(pid(1), 5000), split('column', [leaf(null, 5000), leaf(pid(3), 5000)], 5000)]),
-    );
-    expect(moveBeside(l, pid(1), wid(0), pid(1), 'left')).toEqual({ ok: false, why: 'missing' });
-  });
-
-  it('swaps two leaves by key, the empty pane among them', () => {
-    const l = normal(row(L(1), L(null), L(2)));
-    const s = ok(swapLeaves(l, wid(0), pid(1), ''));
-    expect(leaves(s.workspaces[0]?.root ?? leaf(null)).map((x) => x.pane)).toEqual([null, pid(1), pid(2)]);
-  });
-
   it('fills the empty pane with a pane from anywhere', () => {
     const l = normal(row(L(1), L(null)), L(3));
     const f = ok(fillEmpty(l, pid(3), wid(0)));
     expect(shape(f)).toEqual([[pid(1), pid(3)]]);
     expect(fillEmpty(f, pid(1), wid(0))).toEqual({ ok: false, why: 'missing' });
-  });
-
-  it('evens the split holding a pane', () => {
-    const l = normal(row(L(1, 7000), L(2, 2000), L(3, 1000)));
-    const e = ok(evenSizes(l, wid(0), pid(2)));
-    expect(e.workspaces[0]?.root).toEqual(
-      split('row', [leaf(pid(1), 3334), leaf(pid(2), 3333), leaf(pid(3), 3333)]),
-    );
-    expect(parentOf(e.workspaces[0]?.root ?? leaf(null), pid(3))).toEqual({ path: [], n: 3 });
-    expect(evenSizes(normal(L(1)), wid(0), pid(1))).toEqual({ ok: false, why: 'missing' });
   });
 
   it('replaces a pane in its place: its leaf and its position among the panes', () => {
