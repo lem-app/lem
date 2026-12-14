@@ -62,6 +62,64 @@ check "gate.yml guard: queue runs in a pull request's group fails" plant queue_p
 check "gate.yml guard: the merge_group trigger dropped fails" plant no_queue '/^  merge_group:$/d'
 check "gate.yml guard: runs that do not cancel each other fail" plant cancel 's/^  cancel-in-progress: true$/  cancel-in-progress: false/'
 
+# ---- gate.yml: a rebuilt queue group's run cancels the one it replaces ----
+# GitHub rebuilds a later entry's group on a new ref when an entry ahead
+# leaves; the old run's jobs once kept most runners busy for nothing. Each
+# job but plan and gate is in a group keyed by the plan's `supersede` (the
+# pull request and base branch, from the ref), a group per run without one.
+# The step is run as written: one key per pull request and base branch,
+# none for another ref, and a ref the queue deleted stops the run.
+GS=/tmp/gs
+gs() { /usr/bin/git -C "$GS" -c user.name=t -c user.email=t@example.invalid "$@" >/dev/null; }
+rm -rf "$GS" /tmp/gs-origin.git && mkdir -p "$GS"
+/usr/bin/git init -q --bare /tmp/gs-origin.git
+gs init -q && gs commit -q --allow-empty -m x && gs remote add origin /tmp/gs-origin.git
+GS_A=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa GS_B=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+for r in main/pr-12-$GS_A main/pr-12-$GS_B main/pr-13-$GS_A main/pr-x-$GS_A release/1/pr-12-$GS_A; do
+  gs push -q origin "HEAD:refs/heads/gh-readonly-queue/$r"
+done
+supersede_key() { # STEP-SCRIPT BASE REF: the key, empty for none; fails as the step fails
+  (cd "$GS" && : >/tmp/gs-out && GITHUB_REF="refs/heads/gh-readonly-queue/$3" QUEUE_BASE_REF="refs/heads/$2" \
+    GITHUB_OUTPUT=/tmp/gs-out PATH=/usr/bin:/bin bash "$1" >/dev/null 2>&1) || return 1
+  sed -n 's/^key=//p' /tmp/gs-out
+}
+queue_groups_ok() {
+  local y="$1" s=/tmp/gs-step.sh j jobs a b c d n=0
+  awk '/^        id: supersede$/ {p = 1} p && /^        run: \|$/ {r = 1; next} r && /^$/ {exit} r {sub(/^          /, ""); print}' "$y" >"$s"
+  grep -qxF '      supersede: ${{ steps.supersede.outputs.key }}' "$y" || return 1
+  grep -qxF "        if: github.event_name == 'merge_group'" <<<"$(sed -n '/^        id: supersede$/,/^        run:/p' "$y")" || return 1
+  # Every job but plan and gate: its own group, the key or the run id.
+  jobs="$(sed -n '/^jobs:$/,$p' "$y" | sed -n 's/^  \([a-z0-9-]*\):$/\1/p' | grep -vxE 'plan|gate')"
+  for j in $jobs; do
+    n=$((n + 1))
+    if [ "$j" = runtime ]; then
+      a="      group: \${{ format('gate-job:runtime-{1}:{0}', needs.plan.outputs.supersede || github.run_id, matrix.shard) }}"
+    else
+      a="      group: \${{ format('gate-job:$j:{0}', needs.plan.outputs.supersede || github.run_id) }}"
+    fi
+    [ "$(sed -n "/^  $j:\$/,/^  [a-z0-9-]*:\$/p" "$y" | grep -A2 -x '    concurrency:')" = "$(printf '    concurrency:\n%s\n      cancel-in-progress: true' "$a")" ] || return 1
+  done
+  [ "$n" -ge 14 ] && [ "$(grep -c "^      group: \${{ format('gate-job:" "$y")" = "$n" ] || return 1
+  a="$(supersede_key "$s" main "main/pr-12-$GS_A")" && b="$(supersede_key "$s" main "main/pr-12-$GS_B")" || return 1
+  c="$(supersede_key "$s" main "main/pr-13-$GS_A")" && d="$(supersede_key "$s" release/1 "release/1/pr-12-$GS_A")" || return 1
+  # Rebuilt for the same pull request: the same key; another pull request
+  # or another base branch: another.
+  [ -n "$a" ] && [ "$a" = "$b" ] && [ "$a" != "$c" ] && [ -n "$c" ] && [ "$a" != "$d" ] && [ -n "$d" ] || return 1
+  # Not a queue ref for this base: no key, a group per run.
+  [ -z "$(supersede_key "$s" main "release/1/pr-12-$GS_A")" ] && [ -z "$(supersede_key "$s" main "main/pr-x-$GS_A")" ] || return 1
+  # The queue deleted the ref: the run stops.
+  ! supersede_key "$s" main "main/pr-14-$GS_A" >/dev/null
+}
+check "gate.yml: in the queue, a rebuilt group's run cancels the jobs of the run it replaces" queue_groups_ok "$GY"
+plantq() { sed "$2" "$GY" >"$GP/$1.yml"; cmp -s "$GY" "$GP/$1.yml" && return 1; ! queue_groups_ok "$GP/$1.yml"; }
+check "gate.yml queue guard: a job without the group fails" plantq no_group "/^      group: \${{ format('gate-job:bundle:/,+1d;/^  bundle:\$/,/^    if:/{/^    concurrency:\$/d}"
+check "gate.yml queue guard: a group shared across pull requests fails" plantq shared "s/needs.plan.outputs.supersede || github.run_id) }}/'queue') }}/"
+check "gate.yml queue guard: a key without the pull request fails" plantq no_pr 's/^            echo "key=pr-\${BASH_REMATCH\[2\]}:\$b"/            echo "key=$b"/'
+check "gate.yml queue guard: a key without the base branch fails" plantq no_base 's/^            echo "key=pr-\${BASH_REMATCH\[2\]}:\$b"/            echo "key=pr-${BASH_REMATCH[2]}"/'
+check "gate.yml queue guard: a deleted ref that does not stop the run fails" plantq gone 's/^            exit 1$/            true/'
+check "gate.yml queue guard: the shards sharing one group fails" plantq shards "s/'gate-job:runtime-{1}:{0}', needs.plan.outputs.supersede || github.run_id, matrix.shard/'gate-job:runtime:{0}', needs.plan.outputs.supersede || github.run_id/"
+check "gate.yml queue guard: jobs that do not cancel the old run's fail" plantq nocancel "0,/^      cancel-in-progress: true\$/s//      cancel-in-progress: false/"
+
 
 # ---- gate.yml's plan step, run as written: the tier for each event ----
 # The step's script, taken from gate.yml, in a repository whose history is a
