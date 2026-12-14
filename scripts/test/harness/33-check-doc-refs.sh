@@ -60,8 +60,8 @@ var doc = "migrate"'
 	fs.String("cp", "", "")
 	_ = "force"
 }'
-  plant cmd/lem/legacy.go 'const legacyCommand = "agent"
-// a retired unit, named but not defined: "lem-agent.service"'
+  plant cmd/lem/legacy.go 'const legacyCommand = "relic"
+// a retired unit, named but not defined: "lem-relic.service"'
   plant install.sh '# --channel: named in a comment only
 case "$1" in
 --version) ;;
@@ -77,7 +77,7 @@ sudo docker compose -f /opt/lem/deploy/control/compose.yaml restart control
 docker compose -p "$P" restart whatever
 lem-admin allow google x@example.org
 lem-admin entitle u_1 relay=1GB --note why
-lem status && lem update [--rollback] && lem agent run
+lem status && lem update [--rollback] && lem relic run
 curl -fsSL https://lem.gg/install.sh | sh -s -- --version v1.0.0 \
   --cp https://cp.example
 systemctl is-active lem-stack; systemctl --user status lem-engine.service
@@ -91,7 +91,7 @@ launchctl print gui/$(id -u)/gg.lem.engine
 
 `docker logs lem-cp-control-1`, `ghcr.io/lem-app/lem-control@sha256:...`, `deploy/bin/lem-*` and
 `/opt/lem/deploy/bin/lem-*`, and look-alikes it leaves alone: `/etc/docker/daemon.json`, `usermod
--aG lem-admin ubuntu`, `lem-cp-pre-v0-1-3`, `lem-cp-restored-2`, `gg.lem.agent`, Ubuntu'"'"'s
+-aG lem-admin ubuntu`, `lem-cp-pre-v0-1-3`, `lem-cp-restored-2`, `gg.lem.relic`, Ubuntu'"'"'s
 `nftables.service`, a lone `--whatever`, and `lem-cp`.'
 }
 docrefs_tree
@@ -136,8 +136,8 @@ lem update --tilde'
 dangling "a flag in an indented block" "lem --indent: no such flag" \
   '
     lem update --indent'
-dangling "a unit systemctl names that is only a string in Go" "lem-agent.service: no unit file" \
-  '`systemctl --user restart lem-agent`'
+dangling "a unit systemctl names that is only a string in Go" "lem-relic.service: no unit file" \
+  '`systemctl --user restart lem-relic`'
 dangling "a timer systemctl names that does not exist" "lem-gone.timer: no unit file" \
   '`sudo systemctl restart lem-gone.timer`'
 dangling "a unit journalctl -u names that does not exist" "lem-gone.service: no unit file" \
