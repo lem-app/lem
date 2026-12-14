@@ -12,17 +12,12 @@ On the commit to deploy, in a checkout (never on an instance):
 scripts/go-test.sh && scripts/e2e.sh && scripts/bundle-test.sh
 ```
 
-`scripts/bundle-test.sh` runs the same compose files, scripts, images and configuration templates
-the instances will run. A coturn bump also re-runs the credential-expiry measurement
-(`E2E_CONTROL_CONFIG=control-ttl1m.json LEM_E2E_TURN_MEASURE=12 E2E_LANES=probe scripts/e2e.sh`,
-[`coturn.md`](coturn.md)).
+A coturn bump also re-runs the credential-expiry measurement
+([`coturn.md`](coturn.md), "Sessions longer than the credential").
 
 ## Getting an image onto the instance
 
-Releases ship no image: a release carries the signed, reproducible control-plane tarball
-`lem-control_V_linux_amd64.tar.gz` (the binary, the dashboard build, the frame runtime). The image
-is made from that tarball on the workstation, after the whole release has verified against the key
-set the release's own commit pins, and carried over as a tar:
+Releases ship no image: it is built from the signed release on the workstation and carried over as a tar:
 
 ```sh
 git checkout v0.1.0                              # a clean checkout of the release's tag
@@ -42,24 +37,12 @@ rm /tmp/lem-control-v0.1.0.tar.gz
 ```
 
 **Which identity to compare.** Not the image id: Docker's classic image store and its containerd
-image store (Docker 29's default on a fresh install) give the same image different ids (built as `sha256:d5b0…` on the workstation, loaded as
-`sha256:1580…` on the instance, where the workstation's id does not exist). The operator checks
-the tar's SHA-256, which `lem-build-image` printed, on the instance before `docker load`, and pins
-the id `docker load` prints there; the label check ties that id to the release (the manifest hash
-the verification checked). Whether `lem-build-image` could print an id that is the same in both
-stores (an OCI export, the manifest digest) is **not verified**: this repository's tests run on the
-classic store only, and nothing here relies on it.
+image store (Docker 29's default on a fresh install) give the same image different ids. Check
+the tar's SHA-256, which `lem-build-image` printed, on the instance before `docker load`, and pin
+the id `docker load` prints there; the label check ties that id to the release.
 
-`--release` builds `deploy/control/Dockerfile.release`: `lem-release verify -pinned` over the whole
-directory (the manifest and `install.sh` signed by a pinned key with the release's trusted comments,
-every file with its signed size and hash, every engine tarball pinning that key), then the release's
-own `lem-control` and `share/` copied into the image, unchanged; the image's labels and
-`/usr/share/doc/lem-control/RELEASE` record the version, commit and manifest hash. An unsigned,
-wrongly signed or altered release fails the build and nothing is written; so does a release not
-signed by the release key (`7203A5CFE7822481`, [`docs/release/README.md`](../release/README.md)), and a checkout that is
-not the release's commit, or whose tag `vX.Y.Z` (fetched: `git fetch --tags`) names another commit.
-Both modes build for `linux/amd64` (the instances'), whatever the workstation is: an arm64 laptop
-needs no emulation, since nothing runs inside the target image while it is built.
+The build fails on a checkout that is not the release's commit, or whose tag `vX.Y.Z` (fetched:
+`git fetch --tags`) names another commit.
 
 **The release notes record** the tag and commit, the manifest's SHA-256 (or "built from source at
 <commit>, not from the signed release"), the tar's SHA-256, and the id `docker load` printed on the
@@ -68,8 +51,7 @@ instance: the `LEM_CONTROL_IMAGE` in force.
 **The fallback**, for a test build:
 `deploy/bin/lem-build-image /tmp/lem-control-<commit>.tar.gz` (no `--release`) builds lem-control
 from source (`deploy/control/Dockerfile`). It wants a tagged checkout; an untagged, clean commit
-needs `LEM_ALLOW_UNTAGGED=1`. That image is **not the signed artifact**: another, unsigned build of the
-binary and the dashboard, labelled `org.lem.release.signed="no: built from source"`. When it is
+needs `LEM_ALLOW_UNTAGGED=1`. That image is **not the signed artifact**. When it is
 deployed, the release notes say "lem-control image built from source at <commit>, not from the
 signed release". It is carried over and loaded the same way: the tar's SHA-256, then the id
 `docker load` prints.
@@ -78,9 +60,6 @@ signed release". It is carried over and loaded the same way: the tar's SHA-256, 
 itself, and production takes a commit staging ran with `lem-promote`, which pulls the signed
 development image by digest, backs up, switches and checks ([`staging.md`](staging.md)). It replaces
 the build, copy and `docker load` above for those builds only; releases are deployed as above.
-
-Compose refuses to start an image id that is not loaded (`pull_policy: missing` cannot pull an
-id), so a wrong `LEM_CONTROL_IMAGE` fails at `lem-up`, never silently.
 
 ## Upgrading lem-control
 
@@ -97,11 +76,7 @@ id), so a wrong `LEM_CONTROL_IMAGE` fails at `lem-up`, never silently.
    release deleted), set `LEM_CONTROL_IMAGE=sha256:…` in `/etc/lem/lem.env`, and `sudo
    /opt/lem/deploy/bin/lem-up`. Compare the new `deploy/lem.env.example` with the old one: a new
    variable is absent from a `lem.env` made earlier, and takes its default there.
-   Compose recreates `control`, and `nginx` when its configuration changed (v0.1.3 did both;
-   `lem-up` then restarts `control` once more, to read the rendered `control.json`). Its
-   `stop_grace_period` (30 s) lets `Hub.Close` send 4000 to every socket and the HTTP server
-   drain. Every open tab reconnects once, without a click; terminals keep working
-   meanwhile.
+   Every open tab reconnects once, without a click; terminals keep working meanwhile.
 4. Check: `curl https://app.example.org/healthz`, `docker logs --since 5m lem-cp-control-1` (no error;
    the `control core ready` line shows the same `kid` as before: an upgrade never changes the key),
    a sign-in and a terminal.
@@ -110,9 +85,7 @@ id), so a wrong `LEM_CONTROL_IMAGE` fails at `lem-up`, never silently.
    runs the lem-control image) load the same tar there (the SHA-256 checked first), set its
    `LEM_CONTROL_IMAGE` to the id `docker load` printed **there**, and `sudo
    /opt/lem/deploy/host/provision.sh` (it lists anything missing), then `sudo
-   /opt/lem/deploy/bin/lem-up`. Compose recreates `meter`, and `coturn` only if its configuration
-   changed (every relayed tab then reconnects once). While the meter restarts the CP gets no report
-   for a few seconds, far under the 60 s after which it fails closed. Check as deploy.md "The relay
+   /opt/lem/deploy/bin/lem-up`. If coturn is recreated, every relayed tab reconnects once. Check as deploy.md "The relay
    allowance" step 3 does. Do both hosts in one window.
 
 The CP upgrades first; engines may lag one release, except across v0.1.4 (below).
@@ -199,12 +172,7 @@ enrolled where it is, so `--cp` is not needed.) What you see:
   engine stays installed, enabled and running, and retries with its backoff (up to every 60 s).
   You read this in the same terminal after step 3: it is still open.
 
-The installer does not exit 0 here because it cannot tell an old control plane from a release that
-cannot connect, and a 0 would tell a script that the machine is healthy.
-
-**3. Deploy the control plane** ("Upgrading lem-control"). Migration 12 renames
-`machines.agent_version` to `engine_version` and `enrollments.hint_agent_version` to
-`hint_engine_version`, and the audit reason `agent_rejected` to `engine_rejected`; v0.1.3 refuses
+**3. Deploy the control plane** ("Upgrading lem-control"). v0.1.3 refuses
 the migrated database, so going back is restoring the copy from step 0 ("Rolling back", after a new
 migration ran). Nothing to change in `lem.env`, `control.json` or nginx (it proxies `/v1/` by
 prefix). Then:
@@ -259,14 +227,9 @@ of an upgrade, say): that works, and the engine's log says to run the installer 
 
 ## Machines that ran v0.1.5 or v0.1.6: tmux control clients
 
-v0.1.5 and v0.1.6 read program copies through a tmux control-mode client, one per watched
-terminal. Later engines attach no tmux client at all (they read through `pipe-pane`),
-because control clients crash tmux 3.2 to 3.6, and every terminal with it.
+v0.1.5 and v0.1.6 read program copies through a tmux control-mode client, which crashes tmux 3.2
+to 3.6, and every terminal with it. The upgrade ends those clients.
 
-- **The upgrade ends the old clients.** The engine's restart stops `lem-engine.service`, and
-  systemd ends every process in its cgroup (no `KillMode=` is set, so `control-group`), the
-  clients and v0.1.6's keepers included. On macOS, v0.1.6's keeper ends its client itself once
-  the engine is gone (the engine's end of a pipe it holds closes).
 - **What can stay behind** is tmux's own record of a client whose output broke under v0.1.5 (no
   keeper): tmux keeps it until the server stops, and on tmux before 3.7 it can still be the
   client one of those crashes needs. The engine never detaches or kills one (on those versions
@@ -283,31 +246,26 @@ because control clients crash tmux 3.2 to 3.6, and every terminal with it.
 
 ## Migration 13: entitlements and abuse reports
 
-The first release with entitlements and abuse reports runs **migration 13** when `lem-control` starts. It adds
-`users.plan` (every existing user gets `free`), the `entitlement_overrides` table and the `reports`
-table; it changes no existing row. Take the snapshot of step 2 ("Upgrading lem-control") before
+The first release with entitlements and abuse reports runs **migration 13** when `lem-control` starts. Take the snapshot of step 2 ("Upgrading lem-control") before
 deploying it: **a control plane from before migration 13 refuses the migrated database**
 (`ErrNewerSchema`), so rolling back means restoring that pre-upgrade snapshot ("Rolling back",
 after a new migration ran), and the limits set and reports kept since are lost with it. Nothing to
 change in `lem.env`, `control.json` or nginx; users see no change (the relay allowance stays
-`LEM_TURN_ALLOWANCE`). The new commands are in [`deploy.md`](deploy.md), "Limits and abuse reports".
+`LEM_TURN_ALLOWANCE`). `sudo /opt/lem/deploy/bin/lem-admin help` lists the new commands.
 
 ## Migration 14: shares and the report hold
 
 The first release with sharing's control-plane store runs **migration 14** when
-`lem-control` starts. It adds the `shares` table, the audit table's `grant_id`, `grantee_user_id`
-and `resource_id` columns, and `reports.held` (every existing report gets `0`, not held); it
-changes no existing row. As with migration 13, take the snapshot of step 2 first: **a control plane
+`lem-control` starts. As with migration 13, take the snapshot of step 2 first: **a control plane
 from before migration 14 refuses the migrated database** (`ErrNewerSchema`), so rolling back is
 restoring that snapshot, and the shares and holds made since are lost with it. Sharing stays off
 until `LEM_SHARING=on` (or `sharing.enabled`) is set, and that needs `LEM_PLANS` `free` or
-`unlimited` and `LEM_ABUSE_CONTACT` ([`deploy.md`](deploy.md), "Limits and abuse reports"). The new command, `lem-admin hold-report`, is
-there too.
+`unlimited` and `LEM_ABUSE_CONTACT` ([`deploy.md`](deploy.md), "Limits and abuse reports"). The new command is `lem-admin hold-report`.
 
 ## The relay's peer list
 
 A TURN host set up from v0.1.10 or earlier refuses every IPv4 peer (the template's
-`denied-peer-ip=::-::ffff:ffff` line; [`coturn.md`](coturn.md), "Checking it"), so a connection
+`denied-peer-ip=::-::ffff:ffff` line), so a connection
 relays only when both ends relay. **Update the template and restart coturn:** bring the TURN
 host's bundle to a release with the fix (as in "Upgrading lem-control" step 5), then `sudo docker
 restart lem-turn-coturn-1`, unless the byte stop holds. `lem-up` alone does not restart coturn for
@@ -334,11 +292,8 @@ extracted bundle out of the way. On the TURN host, in this order:
 3. `sudo cp -p /etc/lem/lem.env /etc/lem/lem.env.pre-<tag>`. Extract the bundle and load the image
    ("Upgrading lem-control" step 5: the SHA-256 first, and `LEM_CONTROL_IMAGE` if a relay allowance
    is set).
-4. `sudo /opt/lem/deploy/host/provision.sh`: it installs the new firewall file, reloads
-   `lem-nftables` (whenever what is loaded is not that file, so a run again after a failure loads
-   it too), reserves the relay ports from the kernel's ephemeral ports, and starts
-   `lem-selfcheck.timer` again (`enable --now`), so the timer runs again only once the rules are
-   loaded.
+4. `sudo /opt/lem/deploy/host/provision.sh`: it loads the new firewall rules and only then starts
+   `lem-selfcheck.timer` again.
 5. **Confirm the rules are loaded and the check agrees:** `sudo nft list chain inet lem_host output`
    shows the 169.254.169.254 rule and four `fib daddr type local` rules for `meta skuid 64534`,
    **and** `sudo /opt/lem/deploy/bin/lem-selfcheck status` says `host firewall: ok (compared in a
@@ -355,17 +310,11 @@ extracted bundle out of the way. On the TURN host, in this order:
    `-e 1.1.1.1`, and read coturn's log. `journalctl -t lem | grep 'FIREWALL STOP'` prints nothing
    from this window.
 
-With this order the relay is down for one restart (step 7): it runs on the old rules until step 4,
-as before, and never without the rules after that.
-
 ## The plans block (LEM_PLANS)
 
-From the release that introduced it, the bundle reads `LEM_PLANS` from `lem.env`. It has no
-default. Leave it unset and `control.json` keeps no `plans` block, as before: nothing is limited,
-and `lem-control` logs a warning at every start. The hosted deployment adds `LEM_PLANS=free`
-before `lem-up`; a self-hosted one may add `free` or `unlimited`. Any other value makes `lem-up`
-refuse. The same release reads `LEM_ABUSE_CONTACT`, the mailbox every refused abuse report names;
-set it to your abuse mailbox. [`deploy.md`](deploy.md), "Limits and abuse reports", has the blocks each value writes.
+Leave `LEM_PLANS` unset and nothing is limited. The hosted deployment adds `LEM_PLANS=free`
+before `lem-up`; a self-hosted one may add `free` or `unlimited`. Set `LEM_ABUSE_CONTACT` to your
+abuse mailbox.
 
 ## The monthly image bumps (pins.env)
 
@@ -374,11 +323,10 @@ Every month, and within 7 days of a CVE in coturn, nginx or the Go toolchain:
 1. In a checkout, update each line of `deploy/pins.env` (and `deploy/test/test-pins.env`): the
    new version tag and its index digest, from
    `docker buildx imagetools inspect <repository>:<tag>` (the `Digest:` line). Dependabot cannot see
-   these lines (they are not `FROM` literals), so this is by hand. The Go, Node and Debian lines
+   these lines, so this is by hand. The Go, Node and Debian lines
    rebuild lem-control: that is a lem-control release.
 2. The gates above, then commit.
-3. On each instance, the bundle at the new commit, then `sudo /opt/lem/deploy/bin/lem-up`. Compose
-   recreates only the containers whose image changed. A coturn restart ends every relayed session
+3. On each instance, the bundle at the new commit, then `sudo /opt/lem/deploy/bin/lem-up`. A coturn restart ends every relayed session
    (the dashboard reconnects); an nginx restart drops connections for a second.
 4. lego's image is used from the next `lem-renew` on; nothing to restart.
 

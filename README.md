@@ -112,40 +112,9 @@ What is different on a Mac:
 - **A self-hosted control plane with a private CA** needs a server certificate macOS accepts, and
   the CA in your keychain ([self-hosting](./docs/operations/self-host.md#macs-and-a-private-ca)).
 
-## Layout
-
-```
-cmd/lem/            the engine
-cmd/lem-control/    the control plane (one static binary)
-internal/engine/    engine packages (part forked from bitbang-cli)
-internal/cp/        control plane: OIDC sign-in, sessions, enrollment, permits, signaling, TURN
-internal/control/web/  browser runtime for resource frames (forked from bitbang-server)
-internal/protocol/  identity, permit and wire protocol
-web/dashboard/      the dashboard (React, TypeScript, Tailwind)
-web/tests-runtime/  browser-runtime suite against fakes (Playwright)
-e2e/                end-to-end harness: the merge gate
-protocol/           test vectors shared by Go and JavaScript
-deploy/coturn/      TURN server template
-docs/               protocol, operations, releases
-```
-
 ## Building and testing
 
-Everything builds and runs in Docker. Nothing builds or runs on the host.
-
-```bash
-scripts/go-test.sh          # Go: build, vet, node --test, go test (with -race on the race-clean packages)
-id="$(docker build -q --label org.lem.harness=dashboard -f web/dashboard/Dockerfile -t lem-dashboard:local .)" \
-  && docker run --rm --network none "$id"   # dashboard: tsc -b, eslint, prettier, vitest, build
-scripts/runtime-e2e.sh      # browser runtime against fakes
-scripts/gate.sh             # what the pull-request gate runs for the paths you changed
-scripts/e2e.sh              # end-to-end harness, six lanes in parallel
-scripts/check-license-headers.sh
-scripts/e2e-clean.sh        # remove every image, container and cache the harnesses created
-```
-
-See [`e2e/README.md`](./e2e/README.md) for the topology, what the gate proves and what it does
-not, and its disk use.
+Everything builds and runs in Docker: see [CONTRIBUTING.md](./CONTRIBUTING.md#checks).
 
 ## Documentation
 
@@ -158,8 +127,7 @@ not, and its disk use.
 ## Contributing
 
 See [CONTRIBUTING.md](./CONTRIBUTING.md). Contributors sign the [CLA](./CLA.md) once, through
-the CLA Assistant link on their first pull request, so Lem can keep offering commercial licences. New source
-files need the SPDX header ([CONTRIBUTING.md](./CONTRIBUTING.md#rules-for-changes)).
+the CLA Assistant link on their first pull request, so Lem can keep offering commercial licences.
 
 ## License
 

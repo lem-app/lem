@@ -94,7 +94,6 @@ e2e/installer/make-releases.sh	lem-agent\.service	the legacy release: v0.1.3 bui
 docs/protocol/messages.md	agent\?: string	session.list's member: the sign-in's browser (generated)
 AGENTS.md	(coding agents|Several agents)	coding agents working on this repository, not the engine
 *	AGENTS\.md	the agent instructions file's conventional name
-e2e/README.md	(Several agents|agents at once|Each agent|worktrees/agent-\*|the agent or|next agent)	coding agents working on this repository, and their worktrees' names
 scripts/test/harness/22-worktrees.sh	(Several agents|worktrees/agent-[*ab])	coding agents' worktrees, as the harness tests plant them
 # History, kept as written.
 THIRD_PARTY_NOTICES.md	internal/agent/	provenance: a removed vendored copy's paths as they were

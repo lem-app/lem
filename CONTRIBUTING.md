@@ -41,13 +41,6 @@ Before we can merge your first pull request, you sign the [Lem CLA](./CLA.md), o
 ([blake@lem.gg](mailto:blake@lem.gg)). That is only possible if the maintainer can license the
 whole codebase, your contributions included.
 
-**What it grants.** You keep the copyright in your work. You give the project maintainer,
-and people who receive Lem from the maintainer, a permanent licence to use, change, sublicense and
-distribute your contribution, and a licence to any of your patents it needs. Sublicensing is what lets your
-code ship under the AGPL and under a commercial licence. You also confirm the work is yours to
-contribute. The agreement is adapted from the Apache Software Foundation's Individual CLA, which
-many projects use.
-
 **How.** When you open your first pull request, [CLA Assistant](https://cla-assistant.io) comments
 on it with a link. Follow it, sign in with GitHub and accept. The `license/cla` check turns green,
 and your later pull requests pass without asking again. CLA Assistant checks
@@ -79,25 +72,13 @@ git checkout -b fix/short-description
 scripts/go-test.sh        # proves the setup works: Go build, vet and tests in Docker
 ```
 
-The layout is in the [README](./README.md#layout).
+The layout is in [AGENTS.md](./AGENTS.md#layout).
 
 ## Rules for changes
 
-[AGENTS.md](./AGENTS.md) holds the project's rules for people and AI assistants alike. The ones
-that most often matter:
+[AGENTS.md](./AGENTS.md) holds the project's rules for people and AI assistants alike. Also:
 
-- **License headers.** Every new `.go`, `.ts`, `.tsx`, `.js`, `.jsx` and script file starts with
-  the AGPL SPDX header; copy it from `cmd/lem/main.go`. A shebang stays on line 1. Files imported
-  from BitBang keep their MIT licence, and vendored files listed in `third_party/vendored.sha256`
-  keep theirs: never add an AGPL header to them.
-- **Security controls.** Every control has a test that fails without it: plant the attack, watch
-  the test fail, then add the control.
-- **Go:** `gofmt`, `go vet` clean.
-- **TypeScript:** `strict`, no `any` without a comment saying why, no `!` non-null assertion
-  without a reason. `pnpm`, never npm or yarn. Type-check with `tsc -b`, not a bare
-  `tsc --noEmit`.
-- **Dashboard UI:** Tailwind and the shadcn/ui components in `web/dashboard/src/components/ui`; no
-  hand-written CSS files, and no external origins in the build.
+- **TypeScript:** `pnpm`, never npm or yarn.
 - **Tests** for new code.
 
 ## Checks
@@ -105,8 +86,8 @@ that most often matter:
 Run what your change touches. All of these run in containers.
 
 ```bash
+scripts/gate.sh                     # what the pull-request gate runs for the paths you changed
 scripts/check-license-headers.sh
-scripts/go-test.sh                  # Go: build, vet, node --test, go test (-race where race-clean)
 scripts/go-test.sh -run TestFoo -v  # extra arguments go to `go test`
 
 # Dashboard: tsc -b, eslint, prettier --check, vitest, build, with no network
@@ -116,11 +97,6 @@ id="$(docker build -q --label org.lem.harness=dashboard -f web/dashboard/Dockerf
 scripts/runtime-e2e.sh              # browser runtime against fakes
 E2E_LANES=chromium scripts/e2e.sh   # one lane of the end-to-end gate
 ```
-
-- Go changes: `scripts/go-test.sh`.
-- `web/dashboard/`: the dashboard check.
-- `internal/control/web/` (the browser runtime): `scripts/runtime-e2e.sh`.
-- The engine, the runtime or the control plane: also one e2e lane, as above.
 
 **The end-to-end harness is the merge gate.** Green unit suites are not evidence that the system
 works. CI runs the lanes your change reaches on your pull request, and every lane of
@@ -147,9 +123,3 @@ affects in the same pull request.
 
 Everyone taking part in Lem follows the [Code of Conduct](./CODE_OF_CONDUCT.md) (Contributor
 Covenant 2.1). Report problems to **blake@lem.gg**.
-
-## License
-
-Lem is licensed under [AGPL-3.0-or-later](./LICENSE). Your contributions are distributed under
-it, and under the [CLA](./CLA.md) the maintainer may also license them commercially. See the
-[License FAQ](./AGPL-FAQ.md).

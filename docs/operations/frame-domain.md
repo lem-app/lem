@@ -11,16 +11,9 @@ the other:
   someone else's.
 - **Cross-site** (`app.example.org` and `*.example-frames.net`): two registrable domains. Neither
   residual exists. **Sharing apps with other people, and opening resources in their own tab, need
-  this**, and the control plane turns them on only then: `/v1/me` says `app_sharing: true` only
-  when sharing is on *and* the dashboard's registrable domain differs from a frame host's, both by
-  the whole Public Suffix List and by its ICANN section alone: two names split only by a
-  private-section entry (two customers of one dynamic-DNS provider, say) count as one site,
-  because a browser with an older list sees them so. An IP address, `localhost` or a single-label
-  name is never cross-site.
+  this**, and the control plane turns them on only then.
 
-A deployment on one domain keeps working as it is, with app sharing and own tabs off; `lem-control`
-logs `cp: sharing apps is off: the resource frames are on the dashboard's site` at start when
-sharing is on. Nothing else changes. The rest of this page is for moving the frames to a domain of
+A deployment on one domain keeps working as it is, with app sharing and own tabs off. The rest of this page is for moving the frames to a domain of
 their own. The examples move them from `*.u.example.org` to `*.example-frames.net`; put your own
 names in their place.
 
@@ -169,12 +162,6 @@ sudo /opt/lem/deploy/bin/lem-renew                          # a certificate for 
 sudo /opt/lem/deploy/bin/lem-selfcheck                      # no warning
 ```
 
-`lem-renew --move` issues a new certificate because the names changed; it names exactly
-`LEM_APP_HOST` and `*.LEM_ORIGIN_SUFFIX` (`LEGO_FORCE_CERT_DOMAINS`), never the suffix left
-behind. `lem-up` refuses to start nginx and `lem-control` on a certificate that does not name
-both (or when it cannot check: no `openssl`), and `lem-selfcheck` warns about one. `lem-renew`
-reloads nginx only onto a certificate that covers the names nginx serves.
-
 Check, from the workstation:
 
 ```sh
@@ -240,6 +227,4 @@ again, because the old origins' data is still in browsers.
 `LEM_ORIGIN_ACME_CNAME` names a name of the shape `<label>.acme.<zone>` in the zone lego's DNS
 provider already writes (the dashboard's), used for nothing else, with the frames' CAA in place as
 above. Without it, lego writes `_acme-challenge.<suffix>` itself, which works only when your DNS
-provider's credentials can reach the frames' zone too. The bundle test
-(`scripts/bundle-test.sh`) runs this layout, the rollback and the move again
-(`deploy/test/README.md`).
+provider's credentials can reach the frames' zone too.
