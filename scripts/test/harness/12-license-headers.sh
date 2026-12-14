@@ -1,18 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
-#
-# This file is part of Lem.
-#
-# Lem is free software: you can redistribute it and/or modify it under
-# the terms of the GNU Affero General Public License as published by
-# the Free Software Foundation, either version 3 of the License, or
-# (at your option) any later version.
-#
-# Lem is distributed in the hope that it will be useful, but WITHOUT
-# ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-# or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-# Public License for more details.
 # ---------------------------------------------------------------------------
 # Harness tests, section 12: license-headers.
 # Sourced by scripts/test/harness-test.sh; not run alone.
@@ -28,9 +16,15 @@ cp scripts/check-license-headers.sh "$H/scripts/"
 hgit() { (cd "$H" && PATH=/usr/bin:/bin git "$@") >/dev/null 2>&1; }
 headers() { (cd "$H" && PATH=/usr/bin:/bin bash scripts/check-license-headers.sh) >/dev/null 2>&1; }
 printf '// Copyright (c) upstream, MIT\npackage up\n' >"$H/$up"
-printf '// SPDX-License-Identifier: AGPL-3.0-or-later\npackage lem\n' >"$H/lem.go"
+short='// SPDX-License-Identifier: AGPL-3.0-or-later\n// Copyright (c) 2025 Lem\n'
+printf "$short\npackage lem\n" >"$H/lem.go"
 hgit init -q && hgit add -A
 check "license headers: Lem's file with it, the BitBang-derived one without, pass" headers
+printf "$short//\n// This file is part of %s.\n//\n// Lem is free software: see the GNU Affero General Public License.\n\npackage lem\n" Lem >"$H/lem.go"
+check "license headers: the long notice fails" not headers
+printf '// SPDX-License-Identifier: AGPL-3.0-or-later\npackage lem\n' >"$H/lem.go"
+check "license headers: the SPDX line without the copyright line fails" not headers
+printf "$short\npackage lem\n" >"$H/lem.go"
 printf '// SPDX-License-Identifier: AGPL-3.0-or-later\npackage up\n' >"$H/$up"
 check "license headers: an AGPL header on a BitBang-derived file fails" not headers
 printf 'package lem\n' >"$H/lem.go"
