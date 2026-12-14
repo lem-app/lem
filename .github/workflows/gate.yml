@@ -37,8 +37,9 @@
 #     (WebKit, Firefox), e2e.yml with Firefox and WebKit, go.yml (-race,
 #     tmux), bundle.yml, installer.yml, macos.yml, macos-installer.yml;
 #   - on a pull request that adds or edits runtime specs (`burn_in`):
-#     burn-in.yml, those specs alone, every test ten times on each engine
-#     with no retry, so a flaky new test is caught before the queue.
+#     burn-in.yml, those specs alone (of a sweep over many, those whose
+#     code changed), every test ten times on each engine with no retry, so
+#     a flaky new test is caught before the queue.
 # A browser test that passes only on its retry fails a pull request's run;
 # in the queue it is reported, not fatal (the plan's retried_pass, from
 # scripts/retried-pass.sh, passed down to every browser suite).

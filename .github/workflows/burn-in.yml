@@ -10,12 +10,11 @@
 # when its plan says `burn_in` (scripts/ci-paths.sh: a pull request's
 # changed spec in the tree), and its result is part of the gate's verdict.
 #
-# Cost: the plan (scripts/burn-in.sh --plan) sizes the run to at most about
-# six minutes of tests a machine, plus about two of build. A spec of five
-# tests: three jobs (one an engine), about 15 runner-minutes; of ten tests:
-# six jobs, about 35; the biggest (focus-guard, 26 tests): nine jobs, about
-# 75, eight minutes of wall time. Never more than six jobs an engine,
-# eighteen in all.
+# Cost: the plan (scripts/burn-in.sh --plan) gives each engine as many
+# machines as keep each to about three minutes of tests, plus about two of
+# build, up to six. A spec of up to four tests: three jobs (one an
+# engine); the biggest (focus-guard, 26 tests): eighteen. A sweep over many
+# specs repeats only those whose code changed; comments alone: no job.
 
 name: Burn-in
 
@@ -34,7 +33,7 @@ jobs:
       specs: ${{ steps.plan.outputs.specs }}
       repeat: ${{ steps.plan.outputs.repeat }}
       jobs: ${{ steps.plan.outputs.jobs }}
-      shards: ${{ steps.plan.outputs.shards }}
+      matrix: ${{ steps.plan.outputs.matrix }}
     steps:
       # A replaced queue group's ref is deleted: its run stops here. Only
       # "no such ref" (2) stops it; a failed lookup goes on, a live run too.
@@ -65,14 +64,13 @@ jobs:
   burn-in:
     name: burn-in (${{ matrix.engine }} ${{ matrix.shard }}/${{ needs.plan.outputs.jobs }})
     needs: plan
+    if: needs.plan.outputs.specs != ''
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
-      matrix:
-        engine: [chromium, webkit, firefox]
-        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
-    # About six minutes of tests and two of build; the margin is for a spec
-    # slower than the plan's estimate.
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    # About three minutes of tests and two of build; the margin is for a
+    # spec slower than the plan's estimate.
     timeout-minutes: 25
     steps:
       # A replaced queue group's ref is deleted: its run stops here. Only

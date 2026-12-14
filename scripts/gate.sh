@@ -281,7 +281,12 @@ else
     bp="$(scripts/burn-in.sh --plan "${paths[@]}")" || { echo "gate: scripts/burn-in.sh --plan gave no specs" >&2; exit 1; }
     GATE_BURN_IN_SPECS="$(sed -n 's/^specs=//p' <<<"$bp")" GATE_BURN_IN_REPEAT="$(sed -n 's/^repeat=//p' <<<"$bp")"
     export GATE_BURN_IN_SPECS GATE_BURN_IN_REPEAT
-    echo "==> burn-in: $GATE_BURN_IN_SPECS, each test x$GATE_BURN_IN_REPEAT on chromium, webkit and firefox, no retry"
+    if [ -n "$GATE_BURN_IN_SPECS" ]; then
+      echo "==> burn-in: $GATE_BURN_IN_SPECS, each test x$GATE_BURN_IN_REPEAT on chromium, webkit and firefox, no retry"
+    else
+      checks=("${checks[@]/burn_in/}")
+      mapfile -t checks < <(printf '%s\n' "${checks[@]}" | grep .)
+    fi
   fi
   RACE=0
   grep -qx 'go_race_cp=true' <<<"$plan" && RACE=cp
