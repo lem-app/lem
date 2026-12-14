@@ -487,6 +487,42 @@ describe('the invitation page', () => {
     role: 'terminal.viewer',
   });
 
+  it('shows who shares what, and before the answers what the owner and others will see', async () => {
+    sessionStorage.setItem('lem-invitation', TOKEN);
+    const api = fakeApi({ lookupInvitation: vi.fn(async () => invite) });
+    await render(<InvitationPage />, api);
+    expect(
+      await screen.findByRole('heading', { name: 'Alice Martin wants to share a terminal with you' }),
+    ).toBeTruthy();
+    expect(api.lookupInvitation).toHaveBeenCalledWith({ token: TOKEN });
+    const main = document.body;
+    expect(main.textContent).toContain('alice@example.com');
+    expect(main.textContent).toContain('Signed in with Google');
+    expect(main.textContent).toContain(
+      "You see everything in this terminal, including earlier output. You can't type in it.",
+    );
+    expect(main.textContent).toContain('7 days, starting when Alice Martin gives access');
+    expect(main.textContent).toContain('Accept by');
+    const note = screen.getByText(/sees your name and verified email/);
+    const accept = screen.getByRole('button', { name: 'Accept' });
+    // The note comes before the buttons, in reading order.
+    expect(note.compareDocumentPosition(accept) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(main.textContent).toContain('anyone else on this terminal see your name');
+    expect(main.textContent).toContain('If you decline, Alice Martin sees that you declined, and your name.');
+  });
+
+  it('Can type says whose commands they run as, and that a sign-in comes first', async () => {
+    sessionStorage.setItem('lem-invitation', TOKEN);
+    const api = fakeApi({
+      lookupInvitation: vi.fn(async () => ({ ...invite, role: 'terminal.typist' as const })),
+    });
+    await render(<InvitationPage />, api);
+    await screen.findByRole('button', { name: 'Accept' });
+    expect(document.body.textContent).toContain(
+      "You can type in this terminal. Commands you run act as Alice Martin on laptop. You'll sign in again before you type.",
+    );
+  });
+
   it('Accept: what happens next, and the link is forgotten', async () => {
     sessionStorage.setItem('lem-invitation', TOKEN);
     const api = fakeApi({

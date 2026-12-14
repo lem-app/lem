@@ -281,6 +281,28 @@ describe('the presence panel', () => {
     expect(shell.stopSharing).toHaveBeenCalledWith(SHARE_BOB.id);
   });
 
+  it('stops only the share tied to the line pressed, named as the CP names its grantee', async () => {
+    const carol: TabShare = {
+      id: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9S3',
+      grantee_id: CAROL,
+      role: 'app.user',
+      state: 'active',
+    };
+    const shell = await panel(
+      me({ owner_id: OWNER }),
+      presenceOf(OWNER, [
+        { user_id: BOB, name: 'Bob' },
+        { user_id: CAROL, name: 'Carol' },
+      ]),
+      [SHARE_BOB, carol],
+    );
+    act(() => vi.advanceTimersByTime(ARM_MS));
+    // An absent grantee_name: "Unnamed account", as the dashboard's granteeName.
+    press(screen.getByRole('button', { name: 'Stop sharing with Unnamed account' }));
+    expect(shell.stopSharing, "another line's share was stopped").toHaveBeenCalledTimes(1);
+    expect(shell.stopSharing).toHaveBeenCalledWith(carol.id);
+  });
+
   it("marks the owner's line by owner_id, and no other line", async () => {
     await panel(
       me({ user_id: BOB, owner_id: OWNER, share_id: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9S1', role: 'app.user' }),
