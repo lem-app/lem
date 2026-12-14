@@ -49,6 +49,19 @@ case "$1 ${2:-}" in
     echo "deps: digest: $d size: 1234"
     [ -z "${FAKE_MOVE:-}" ] || echo "${!#} sha256:$(printf '9%.0s' {1..64})" >>"$D/registry" ;;
   "buildx bake") exit 1 ;;
+  "buildx build")
+    # As BuildKit: every FROM of the file is resolved, whatever the target,
+    # so a global ARG with no default that a FROM names must be given.
+    f= given=" "
+    while [ $# -gt 0 ]; do
+      case "$1" in --file) f="$2"; shift ;; --build-arg) given="$given$2 " ;; esac
+      shift
+    done
+    [ -f "$f" ] || { echo "ERROR: no Dockerfile $f" >&2; exit 1; }
+    for a in $(awk 'toupper($1) == "FROM" {exit} toupper($1) == "ARG" && $2 !~ /=/ {print $2}' "$f"); do
+      grep -q "^FROM \${$a}" "$f" || continue
+      [[ "$given" == *" $a="?* ]] || { echo "ERROR: failed to solve: base name (\${$a}) should not be blank" >&2; exit 1; }
+    done ;;
   "compose "*) case "$*" in *"build --print"*) cat "$D/def" ;; esac ;;
 esac
 exit 0
@@ -294,6 +307,16 @@ check "deps: the publisher builds, pushes and signs only the image not signed ye
 check "deps: ... signs the digest its push gave, bound to the hash" \
   bash -c 'grep -qx "cosign sign --yes -a lem-deps-hash=[0-9a-f]\{64\} $2@$(cat "$3")" "$1"' _ "$D/calls" "$REPO_DEPS" "$D/pushed"
 check "deps: ... and checks its signature as a job does" bash -c 'tail -1 "$1" | grep -q "^cosign verify --certificate-identity $2 .* -a lem-deps-hash=[0-9a-f]\{64\} "' _ "$D/calls" "$GOOD_ID"
+# Planted: a Dockerfile whose other stages start from a global ARG with no
+# default (e2e's coturn stage): the publisher passes deploy/pins.env's value.
+pub_setup
+he="$(h_of $E2E go-deps)"
+sed -i "/lem-deps-hash=$he\$/d" "$D/signatures"
+: >"$D/calls"
+out="$(deps_run COSIGN="$D/cosign" -- lem_deps_publish 2>&1)" && ok "deps: the publisher builds a stage of a Dockerfile with a global ARG it does not hash" ||
+  bad "deps: the publisher builds a stage of a Dockerfile with a global ARG it does not hash"
+check "deps: ... passing deploy/pins.env's value for it" \
+  bash -c 'grep "^docker buildx build .*--target go-deps --file .*e2e/images/Dockerfile" "$1" | grep -qF -- "--build-arg COTURN_IMAGE=$2"' _ "$D/calls" "$(sed -n 's/^COTURN_IMAGE=//p' "$TREE/deploy/pins.env")"
 # Planted: a cosign that ignores -a on verify.
 pub_setup
 out="$(deps_run COSIGN="$D/cosign" FAKE_IGNORE_A=1 -- lem_deps_publish 2>&1)" && bad "deps: a cosign that ignores -a fails the publisher" ||
@@ -395,5 +418,9 @@ check "deps: the job that writes them runs only for main of this repository" \
   bash -c 'awk "/^  deps:/ {f = 1} f && /^    if:/ {print; exit}" "$1" | grep -qF "github.repository == '"'"'lem-app/lem'"'"' && github.event_name == '"'"'push'"'"' && github.ref == '"'"'refs/heads/main'"'"'"' _ "$W/publish-main.yml"
 check "deps: the deps job queues behind another main run's, one group for all commits" \
   bash -c 'awk "/^  deps:/ {f = 1; next} /^  [a-z]/ {f = 0} f" "$1" | tr -d "\n" | grep -qE "concurrency: +group: publish-main-deps +cancel-in-progress: false"' _ "$W/publish-main.yml"
+check "deps: the deps job cannot turn publish-main.yml's run red, nor hold up the publish job" \
+  bash -c 'job() { awk -v j="  $1:" "\$0 == j {f = 1; next} /^  [a-z]/ {f = 0} f" "$2"; }
+    job deps "$1" | grep -qx "    continue-on-error: true" && ! job publish "$1" | grep -q "continue-on-error\|needs:" &&
+    job deps "$1" | grep -q "::error::"' _ "$W/publish-main.yml"
 check "deps: lem_deps_publish runs from publish-main.yml alone" \
   bash -c '[ "$(grep -l lem_deps_publish "$1"/*.yml | xargs -n1 basename)" = publish-main.yml ]' _ "$W"
