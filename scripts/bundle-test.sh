@@ -45,28 +45,30 @@
 #
 #   scripts/bundle-test.sh
 #   BUNDLE_SKIP_PLANTS=1 scripts/bundle-test.sh   # the checks without the plants
-#   BUNDLE_PART=1 scripts/bundle-test.sh          # one half (CI runs 1 and 2 at once)
+#   BUNDLE_PART=1 scripts/bundle-test.sh          # one part (CI runs 1 to 5 at once)
 #
-# BUNDLE_PART: "all" (the default) runs everything. 1 or 2 runs the common
+# BUNDLE_PART: "all" (the default) runs everything. 1 to 5 runs the common
 # start (images, the world, certificates, both stacks, containment,
-# hardening, secrets, the main probe run) and then one half of what
-# follows: 1 the release image, nginx, the terminator, container hardening,
-# secrets, the admin dashboard, sign-up, the CP's self-check, Route 53 and
-# coturn; 2 the TURN host's self-check, the byte stop, renewal, CAA, the
-# restore gate, the failure signal, backup and restore. Within each half,
-# sections that share nothing run at the same time (lane, below).
-# Neither half needs anything the other does (each section starts from a
-# known state), so 1 and 2 together run every check and plant "all" runs.
+# hardening, secrets, the main probe run) and then one part of what
+# follows: 1 the release image, nginx's TLS and headers, the CP's
+# self-check, Route 53, coturn's entrypoint and peer policy, the host
+# firewall; 3 coturn's plants, the terminator, container hardening, secrets,
+# the admin dashboard, sign-up; 2 the TURN host's self-check, the byte stop,
+# renewal, CAA; 5 the frames' domain, the restore gate; 4 the failure
+# signal, backup and restore. Within each part, sections that share nothing
+# run at the same time (lane, below). No part needs anything another does
+# (each section starts from a known state), so 1 to 5 together run every
+# check and plant "all" runs, each once.
 # ---------------------------------------------------------------------------
 
 set -euo pipefail
 
 PART="${BUNDLE_PART:-all}"
 case "$PART" in
-  all | 1 | 2) ;;
-  *) echo "bundle: BUNDLE_PART is all, 1 or 2, not '$PART'" >&2; exit 2 ;;
+  all | 1 | 2 | 3 | 4 | 5) ;;
+  *) echo "bundle: BUNDLE_PART is all or 1 to 5, not '$PART'" >&2; exit 2 ;;
 esac
-# part N: this run includes half N.
+# part N: this run includes part N.
 part() { [ "$PART" = all ] || [ "$PART" = "$1" ]; }
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
@@ -120,7 +122,7 @@ CPC=(docker compose --project-name "$CP" --project-directory deploy/control --fi
   --file deploy/test/cp.yaml --env-file deploy/pins.env --env-file "$STAGE/cp.env")
 TURNC=(docker compose --project-name "$TURN" --project-directory deploy/turn --file deploy/turn/compose.yaml
   --file deploy/test/turn.yaml --env-file deploy/pins.env --env-file "$STAGE/turn.env")
-# The template's own coturn, half 1's last check (deploy/test/peers.yaml).
+# The template's own coturn, part 1's last check (deploy/test/peers.yaml).
 PEERS="$P-peers"
 PEERSC=(docker compose --project-name "$PEERS" --file deploy/test/peers.yaml --env-file deploy/pins.env)
 
@@ -250,8 +252,8 @@ docker buildx build --builder "$LEM_BUILDER" --progress "${LEM_BUILD_PROGRESS:-q
   --build-arg GO_IMAGE="$GO_IMAGE" --build-arg NODE_IMAGE="$NODE_IMAGE" \
   --file deploy/test/release.Dockerfile --output "type=local,dest=$REL" . >"$OUT/release-build.log" 2>&1 &
 LANE_PID[release]=$!
-# The source-built lem-control image (profile build) is the fallback half 1
-# checks (c_fallback); half 2 never runs it, so does not build it.
+# The source-built lem-control image (profile build) is the fallback part 1
+# checks (c_fallback); no other part runs it, so none builds it.
 profiles=(--profile machines --profile run --profile tools)
 part 1 && profiles+=(--profile build)
 IMAGES="$(lem_compose_build "${WORLDC[@]}" "${profiles[@]}")"
@@ -1150,8 +1152,8 @@ lane_join() {
   [ "$st" = 0 ] || fail "lane $1 failed (lane-$1.log)"
 }
 
-# ==== half 1 (BUNDLE_PART=1): the release image, nginx, the terminator, hardening, secrets,
-# the admin dashboard, sign-up, the CP's self-check, Route 53, coturn ========================
+# ==== parts 1 and 3: the release image, nginx, the terminator, hardening, secrets, the admin
+# dashboard, sign-up, the CP's self-check, Route 53, coturn ===================================
 if part 1; then
 say "plants: the host scripts"
 plant "host scripts executable" "every deploy/bin/lem-* +x, on disk and in git" "lem-acme-account without +x" p_exec r_exec c_exec
@@ -1177,11 +1179,11 @@ else
   row "release image: the signed bits" "lem-control version, manifest label, admin pages; the CP runs it" "-" "FAIL"
 fi
 
-# ---- beside the rest of half 1: what uses none of its stacks ---------------------------------------
+# ---- beside the rest of part 1 (and 3): what uses none of their stacks -------------------------
 # The release plants (lem-build-image on the ceremony tree), coturn's
 # entrypoint (the pinned coturn image, run alone) and coturn's peer policy
 # and the host firewall (deploy/test/peers.yaml: a project and a network
-# of their own) run in the background while the rest of half 1 works on
+# of their own) run in the background while the rest of parts 1 and 3 work on
 # the world, CP and TURN stacks: none of them uses those stacks, the
 # probe's address, the toolbox or a file the rest changes.
 lane_b1() {
@@ -1657,6 +1659,10 @@ PLANT_NO_BEFORE=1 plant "slow headers cut at 10 s" "TestBundleHeaderTimeout" "cl
 p_pageload() { nginx_plant 's|limit_conn lem_h2 512;|limit_conn lem_h2 64;|' templates/lem.conf.template; }
 c_pageload() { check_probe pageload '^TestBundlePageLoad$' TestBundlePageLoad; }
 PLANT_NO_BEFORE=1 plant "a page load is never refused" "TestBundlePageLoad (dashboard + 10 frames, x2)" "limit_conn lem_h2 64 (round 1's limit)" p_pageload nginx_restore c_pageload
+
+fi # part 1
+
+if part 3; then
 
 # ---- coturn and the TURN host, beside the CP's sections ----------------------------------------------
 # coturn's plants, its port floor and the host firewall's checks use the
@@ -2256,6 +2262,10 @@ render_cp || fail "lem-control back on no plans block"
 
 lane_join t1
 
+fi # part 3
+
+if part 1; then
+
 # ---- the self-check on the CP: /healthz while a warning holds, the relay's STUN ----------------------
 SELFCHECK=deploy/bin/lem-selfcheck
 warn_cp() { setenv "$STAGE/cp.env" LEM_DISK_WARN_PCT 0; cp_x "$SELFCHECK"; }
@@ -2357,18 +2367,44 @@ plant "Route 53: no zone listing" "ListHostedZonesByName: 403" "ListHostedZonesB
 
 lane_join b1
 
-fi # half 1
+fi # part 1
 
-# ==== half 2 (BUNDLE_PART=2): the TURN host's self-check, the byte stop, renewal, CAA, the restore
-# gate, the failure signal, backup and restore =====================================================
-if part 2; then
-
-# ---- the self-check on the TURN host, its warning signals and the byte stop ---------------------------
-# (The CP's self-check checks run in half 1, which is shorter.)
-SELFCHECK=deploy/bin/lem-selfcheck
+# ==== parts 2, 5 and 4: the TURN host's self-check, the byte stop, renewal, CAA, the frames' domain,
+# the restore gate, the failure signal, backup and restore =========================================
 # A TCP connection was made (a stopped container's address times out rather
 # than refusing, so the exit status alone cannot tell).
 port_open() { [ "$(tb curl -s -o /dev/null --connect-timeout 2 --max-time 3 -w '%{time_connect}' "telnet://$1" </dev/null 2>/dev/null)" != 0.000000 ]; }
+
+# ---- the restore gate at boot (lem-gate-boot) ----------------------------
+# A snapshot booted on another instance: a new instance id, then the boot's
+# gate check, then Docker starting the containers by their restart
+# policy: they must not start (their gate mount is gone) until lem-restore.
+GATEBOOT=deploy/bin/lem-gate-boot
+IDN=1
+new_instance() { IDN=$((IDN + 1)); echo "i-bundle-$RUN-$IDN" >"$STAGE/cp-instance-id"; }
+boot_gate() { # the boot: lem-gate.service, then Docker's restarts
+  cp_x "$GATEBOOT" >/dev/null 2>&1
+  "${CPC[@]}" restart --timeout 2 nginx control >/dev/null 2>&1 || true
+  sleep 2
+}
+cp_down() {
+  local s
+  for s in nginx control; do [ "$(docker inspect --format '{{.State.Running}}' "$CP-$s-1" 2>/dev/null)" = true ] && return 1; done
+  return 0
+}
+# gate_open: the gate opened on the current instance (what lem-restore's
+# last step does), and the stack up.
+gate_open() {
+  cp_x bash -c '. deploy/bin/lem-common.sh && lem_load && lem_gate_reopen' || return 1
+  "${CPC[@]}" up --detach nginx control >/dev/null 2>&1
+  wait_healthz
+}
+
+if part 2; then
+
+# ---- the self-check on the TURN host, its warning signals and the byte stop ---------------------------
+# (The CP's self-check checks run in part 1.)
+SELFCHECK=deploy/bin/lem-selfcheck
 
 # ---- renewal: a reload when, and only when, the certificate changed ----------------------------------------
 RENEW=deploy/bin/lem-renew
@@ -2950,6 +2986,10 @@ c_fresh_restore_fails() {
 p_fresh_restore_fails() { bin_plant lem-renew '  set +e' && RENEW="$PLANT_BIN/lem-renew"; }
 PLANT_NO_BEFORE=1 plant "renewal: --fresh's restore failing" "compose fails in the trap: NOT back message, exit != 0" "lem-renew's trap without set +e" p_fresh_restore_fails r_fresh c_fresh_restore_fails
 
+fi # part 2
+
+if part 5; then
+
 # ---- the frames' domain: the rollback and the move (docs/operations/frame-domain.md) -----------
 # The world's frames are on lemhost.test, another zone, its _acme-challenge
 # a CNAME into lem.test (LEM_ORIGIN_ACME_CNAME). The runbook's rollback
@@ -3065,30 +3105,6 @@ if out="$(c_owned 2>&1)"; then row "origin suffix owned (lem.env)" "LEM_ORIGIN_S
 else fail "LEM_ORIGIN_SUFFIX_OWNED: $out"; row "origin suffix owned (lem.env)" "LEM_ORIGIN_SUFFIX_OWNED=yes renders origin_suffix_owned" "-" "FAIL"; fi
 
 
-# ---- the restore gate at boot (lem-gate-boot) ----------------------------
-# A snapshot booted on another instance: a new instance id, then the boot's
-# gate check, then Docker starting the containers by their restart
-# policy: they must not start (their gate mount is gone) until lem-restore.
-GATEBOOT=deploy/bin/lem-gate-boot
-IDN=1
-new_instance() { IDN=$((IDN + 1)); echo "i-bundle-$RUN-$IDN" >"$STAGE/cp-instance-id"; }
-boot_gate() { # the boot: lem-gate.service, then Docker's restarts
-  cp_x "$GATEBOOT" >/dev/null 2>&1
-  "${CPC[@]}" restart --timeout 2 nginx control >/dev/null 2>&1 || true
-  sleep 2
-}
-cp_down() {
-  local s
-  for s in nginx control; do [ "$(docker inspect --format '{{.State.Running}}' "$CP-$s-1" 2>/dev/null)" = true ] && return 1; done
-  return 0
-}
-# gate_open: the gate opened on the current instance (what lem-restore's
-# last step does), and the stack up.
-gate_open() {
-  cp_x bash -c '. deploy/bin/lem-common.sh && lem_load && lem_gate_reopen' || return 1
-  "${CPC[@]}" up --detach nginx control >/dev/null 2>&1
-  wait_healthz
-}
 c_gate() {
   # From a known state: the gate open on this instance, the stack up.
   gate_open >/dev/null 2>&1 || return 1
@@ -3164,7 +3180,13 @@ fi
 plant "--same-instance skips no restore" "a new instance: --same-instance refused" "the metadata id never compared" p_same r_same c_same_refuses
 gate_open >/dev/null 2>&1 || fail "the stack did not come back after the --same-instance checks"
 
+fi # part 5
+
+if part 2; then
 lane_join t2
+fi # part 2
+
+if part 4; then
 
 # ---- a self-check that cannot run pages (OnFailure=, lem-signal-failure) ---------------------------
 SIGNAL=deploy/bin/lem-signal-failure
@@ -3322,7 +3344,7 @@ restore_plant "restore: epochs raised by 1000" epochs raise-epochs 'admin raise-
 restore_plant "restore: known removals re-applied" removed-machine revoke-machine ''
 restore_plant "restore: a fresh permit key" kid new-permit-key 'admin new-permit-key'
 
-fi # half 2
+fi # part 4
 
 say "done"
 [ "$rc" = 0 ] && say "bundle test: every check passed" || say "bundle test: FAILED (see $RESULTS and $OUT)"

@@ -271,8 +271,8 @@ export LEM_ENV="$T/etc/lem.env" LEM_STAGING_STATE="$T/state" LEM_PROMOTE_STATE="
 shards_of() {
   case "$1" in
     go.yml) printf '%s\n' go 'go (tmux 3.8)' 'go (tmux 3.2a)' ;;
-    e2e.yml) printf '%s\n' 'e2e (chromium:1/4)' 'e2e (cut)' ;;
-    runtime-e2e.yml) printf '%s\n' 'runtime-e2e (webkit 1/2)' 'runtime-e2e (firefox 1/2)' ;;
+    e2e.yml) printf '%s\n' 'e2e (chromium:1/6)' 'e2e (cut)' ;;
+    runtime-e2e.yml) printf '%s\n' 'runtime-e2e (webkit 1/6)' 'runtime-e2e (firefox 1/4)' ;;
     bundle.yml) printf '%s\n' 'bundle (part 1)' 'bundle (part 2)' ;;
   esac
 }
@@ -389,7 +389,7 @@ skip() {
 }
 skip "$GO" go "go (tmux 3.8)" "go (tmux 3.2a)"
 check "reused suite: go.yml skipped on main's first attempt, every other attempt green, is green" lgx "$T/jobs.skip" "$T/runs.tsv"
-skip "$E2E" "e2e (chromium:1/4)"
+skip "$E2E" "e2e (chromium:1/6)"
 check "reused suite: a skipped job of e2e.yml (suite -: never reused) is not green" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
 skip "$DASH" dashboard
 check "reused suite: dashboard.yml skipped (suite -) is not green" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
@@ -412,7 +412,7 @@ check "reused suite: a job of an unknown conclusion is not green" fails_with lgx
 # mskip KEY NAME CONCLUSION: that run's jobs, but its reuse job and its
 # verdict, replaced by that one job.
 RT="$(key_of runtime-e2e.yml)"
-RT_TPL='runtime-e2e (${{ matrix.engine }} ${{ matrix.shard }}/2)'
+RT_TPL='runtime-e2e (${{ matrix.part }})'
 mskip() {
   awk -F'\t' -v k="$1" '$1 != k || $2 ~ /^reuse \/ / || $2 ~ / verdict$/' "$T/jobs.tsv" >"$T/jobs.skip"
   printf '%s\t%s\t%s\t5000\n' "$1" "$2" "$3" >>"$T/jobs.skip"
@@ -449,7 +449,7 @@ check "reused suite: a matrix skipped whole in run attempt 2 is not green" fails
 mskip "$RT" "$RT_TPL" failure
 check "reused suite: an unexpanded matrix job that failed is not green" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
 mskip "$RT" "$RT_TPL" skipped
-printf '%s\truntime-e2e (webkit 1/2)\tfailure\t4999\n' "$RT" >>"$T/jobs.skip"
+printf '%s\truntime-e2e (webkit 1/6)\tfailure\t4999\n' "$RT" >>"$T/jobs.skip"
 check "reused suite: a matrix skipped whole beside an attempt of one of its jobs that failed is not green" \
   fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
 mskip "$E2E" 'e2e (${{ matrix.lanes }})' skipped

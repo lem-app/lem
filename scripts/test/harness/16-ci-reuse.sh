@@ -62,8 +62,8 @@ cr_refs() { # id conclusion, then "ref sha" pairs: the run object with its refer
   fx "repos/$CR_REPO/actions/runs/$id" "{\"id\":$id,\"conclusion\":\"$c\",\"referenced_workflows\":[$(IFS=,; echo "${w[*]}")]}"
 }
 cr_tree() { fx "repos/$CR_REPO/actions/runs/$1/artifacts?per_page=100" "{\"artifacts\":[$(for t in "${@:2}"; do printf '{"name":"gate-tested-tree-%s"},' "$t"; done | sed 's/,$//')]}"; }
-CR_FULL='plan;license-headers;go (gate);gate;runtime (chromium 1/4);runtime (chromium 2/4);runtime (chromium 3/4);runtime (chromium 4/4);runtime-full / runtime-e2e (webkit 1/2);runtime-full / runtime-e2e (webkit 2/2);runtime-full / runtime-e2e (firefox 1/2);runtime-full / runtime-e2e (firefox 2/2);go-full / go;go-full / go (tmux 3.8);go-full / go (tmux 3.2a);bundle / bundle (part 1);bundle / bundle (part 2);installer / installer (debian12);installer / installer (ubuntu2204);installer / installer (alma9);installer / release pipeline;runtime-full / runtime-e2e verdict;go-full / go verdict;bundle / bundle verdict;installer / installer verdict;macos-installer / macos-installer verdict;macos / darwin unit tests (macos-15 arm64);macos-installer / test releases with the darwin tarball (ubuntu);macos-installer / install, both LaunchAgents, uninstall (macos-15 arm64);'"macos-installer / curl | sh, update over HTTPS, rollback, uninstall (macos-15 arm64, release-verify's steps)"
-CR_GATEONLY='plan;license-headers;go (gate);gate;runtime (chromium 1/4);runtime (chromium 2/4);runtime (chromium 3/4);runtime (chromium 4/4)'
+CR_FULL='plan;license-headers;go (gate);gate;runtime (chromium 1/8);runtime (chromium 2/8);runtime (chromium 3/8);runtime (chromium 4/8);runtime (chromium 5/8);runtime (chromium 6/8);runtime (chromium 7/8);runtime (chromium 8/8);runtime-full / runtime-e2e (webkit 1/6);runtime-full / runtime-e2e (webkit 2/6);runtime-full / runtime-e2e (webkit 3/6);runtime-full / runtime-e2e (webkit 4/6);runtime-full / runtime-e2e (webkit 5/6);runtime-full / runtime-e2e (webkit 6/6);runtime-full / runtime-e2e (firefox 1/4);runtime-full / runtime-e2e (firefox 2/4);runtime-full / runtime-e2e (firefox 3/4);runtime-full / runtime-e2e (firefox 4/4);go-full / go;go-full / go -race (control plane, protocol);go-full / go -race (engine, installer);go-full / go (harness tests);go-full / go (tmux 3.8);go-full / go (tmux 3.2a);bundle / bundle (part 1);bundle / bundle (part 2);bundle / bundle (part 3);bundle / bundle (part 4);bundle / bundle (part 5);installer / installer (debian12);installer / installer (ubuntu2204);installer / installer (alma9);installer / release pipeline;runtime-full / runtime-e2e verdict;go-full / go verdict;bundle / bundle verdict;installer / installer verdict;macos-installer / macos-installer verdict;macos / darwin unit tests (macos-15 arm64);macos-installer / test releases with the darwin tarball (ubuntu);macos-installer / install, both LaunchAgents, uninstall (macos-15 arm64);'"macos-installer / curl | sh, update over HTTPS, rollback, uninstall (macos-15 arm64, release-verify's steps)"
+CR_GATEONLY='plan;license-headers;go (gate);gate;runtime (chromium 1/8);runtime (chromium 2/8);runtime (chromium 3/8);runtime (chromium 4/8);runtime (chromium 5/8);runtime (chromium 6/8);runtime (chromium 7/8);runtime (chromium 8/8)'
 cr_jobs() { # id, the green job names joined by ';' (the others skipped), [all job names]
   local green="$2" j c
   fx "repos/$CR_REPO/actions/runs/$1/jobs?filter=latest&per_page=100" "$(
@@ -254,7 +254,7 @@ cr_jobs 101 "$CR_FULL" "${CR_FULL/;go-full \/ go verdict/}"
 cr_conclude 'go-full / go (tmux 3.8)' failure
 check "ci-reuse: a shard failed and no verdict (a run from before them): runs" unproven go
 cr_jobs 101 "$CR_FULL"
-cr_conclude 'runtime (chromium 2/4)' failure
+cr_conclude 'runtime (chromium 7/8)' failure
 check "ci-reuse: one of gate.yml's own Chromium shards failed beside runtime's verdict green: runs" unproven runtime
 cr_base
 # Past 100 jobs: --paginate's second page holds the suite.
@@ -314,8 +314,8 @@ fg_suite_of() { bash scripts/ci-full-green.sh --want | awk -F'|' -v w="$1" '$1 =
 fg_shards() { # workflow: the jobs its run holds beside the ones the table names
   case "$1" in
     go.yml) printf '%s\n' go 'go (tmux 3.8)' 'go (tmux 3.2a)' ;;
-    e2e.yml) printf '%s\n' 'e2e (chromium:1/4)' 'e2e (cut)' ;;
-    runtime-e2e.yml) printf '%s\n' 'runtime-e2e (webkit 1/2)' 'runtime-e2e (firefox 1/2)' ;;
+    e2e.yml) printf '%s\n' 'e2e (chromium:1/6)' 'e2e (cut)' ;;
+    runtime-e2e.yml) printf '%s\n' 'runtime-e2e (webkit 1/6)' 'runtime-e2e (firefox 1/4)' ;;
     bundle.yml) printf '%s\n' 'bundle (part 1)' 'bundle (part 2)' ;;
   esac
 }
@@ -407,7 +407,7 @@ check "full-green: no runs on main: refused" not green_full
 # every attempt: its reuse job green, that one job skipped, its verdict
 # green; the other reused workflows ran (each beside its reuse job, green).
 RT_ID="$(fg_id runtime-e2e.yml)"
-RT_TPL='runtime-e2e (${{ matrix.engine }} ${{ matrix.shard }}/2)'
+RT_TPL='runtime-e2e (${{ matrix.part }})'
 RT_RJ='reuse / tested on its pull request? (runtime)'
 RT_V="runtime-e2e verdict${FT}success"
 fg_mskip() { # name, conclusion, [reuse job row]: runtime-e2e.yml's run is its reuse job, that one job and its verdict
@@ -430,7 +430,7 @@ fg_base
 { printf '%s\n' "$RT_RJ${FT}success" "$RT_TPL${FT}failure" "$RT_V"; fg_shards runtime-e2e.yml | sed 's/$/\tsuccess/'; } | fg_rows "$RT_ID"
 check "full-green: every job green beside its unexpanded matrix job that failed: refused" not green_full
 fg_base
-{ printf '%s\n' "$RT_RJ${FT}success" "$RT_TPL${FT}skipped" "runtime-e2e (webkit 1/2)${FT}cancelled" "$RT_V"; } | fg_rows "$RT_ID"
+{ printf '%s\n' "$RT_RJ${FT}success" "$RT_TPL${FT}skipped" "runtime-e2e (webkit 1/6)${FT}cancelled" "$RT_V"; } | fg_rows "$RT_ID"
 check "full-green: a matrix skipped whole beside one of its jobs cancelled: refused, though proven" not green_full
 fg_base
 fg_mskip "$RT_TPL" skipped ''
@@ -452,7 +452,7 @@ check "full-green: go skipped with no reuse job: refused, though proven" not gre
 # In the six reused workflows and gate.yml's runtime job, nothing may
 # depend on the event outside this allowlist: the reuse job's own `if`
 # (once, in the reuse job), runtime-e2e's Chromium exclusion on a pull
-# request and in the queue (gate.yml's `runtime (chromium n/4)` runs every
+# request and in the queue (gate.yml's `runtime (chromium n/8)` runs every
 # Chromium spec there), RT_ALL_ENGINES, a constant "1" on every event,
 # the queue's liveness check, and runtime-e2e's step deciding what a pass
 # only on retry does (scripts/retried-pass.sh): reported, not fatal, both
@@ -484,7 +484,7 @@ event_free() { # the workflows directory
     grep -vE '^[[:space:]]*#' <<<"$body" |
       grep -E 'github\.(event|ref|base_ref|head_ref)|GITHUB_(EVENT|REF|BASE_REF|HEAD_REF)|E2E_FULL|RT_ALL_ENGINES|inputs\.' |
       grep -vxF "    if: github.event_name == 'push'" |
-      grep -vxF "        exclude: \${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '[{\"engine\":\"chromium\"}]' || '[]') }}" |
+      grep -vxF "        exclude: \${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '[{\"part\":\"chromium 1/5\"},{\"part\":\"chromium 2/5\"},{\"part\":\"chromium 3/5\"},{\"part\":\"chromium 4/5\"},{\"part\":\"chromium 5/5\"}]' || '[]') }}" |
       grep -vxF '          RT_ALL_ENGINES: "1"' | grep -q . && bad=1
   done
   [ "$bad" = 0 ]
@@ -505,7 +505,7 @@ plant gate.yml '          RT_SPLIT: "2"' '          RT_ALL_ENGINES: ${{ github.e
 check "reused suites: an event-dependent env in gate.yml's runtime job fails the guard" not event_free "$WFT"
 plant runtime-e2e.yml '          RT_SPLIT: "2"' '          EVENT: ${{ github.event_name }}'
 check "reused suites: runtime-e2e's run step reading the event, as the decision step does, fails the guard" not event_free "$WFT"
-plant runtime-e2e.yml '          WHAT: ${{ matrix.engine }} ${{ matrix.shard }}/2' '          REF: ${{ github.ref }}'
+plant runtime-e2e.yml '          WHAT: ${{ matrix.part }}' '          REF: ${{ github.ref }}'
 check "reused suites: another step reading the ref fails the guard" not event_free "$WFT"
 plant macos.yml '    steps:' '      - run: test "$GITHUB_EVENT_NAME" = push || exit 0'
 check "reused suites: a step reading GITHUB_EVENT_NAME in macos.yml fails the guard" not event_free "$WFT"

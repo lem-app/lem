@@ -4,11 +4,9 @@
 # Browser runtime harness (web/tests-runtime), the full tier: every spec on
 # WebKit and Firefox (RT_ALL_ENGINES=1), and on Chromium where the gate did
 # not run it (a push to main the queue's run did not prove, the schedule).
-# Each engine in two shards
-# (scripts/runtime-e2e.sh, RT_PROJECT and RT_SHARD), each on its own runner
-# and split there by test between two Playwright runners (RT_SPLIT), each with fakes
-# of its own: four parts an engine on two of the account's few concurrent
-# jobs, so the slowest engine is done in about 11 minutes. In the merge
+# Each engine in shards (scripts/runtime-e2e.sh, RT_PROJECT and RT_SHARD),
+# each on its own runner and split there by test between two Playwright
+# runners (RT_SPLIT), each with fakes of its own. In the merge
 # queue gate.yml calls this workflow when its plan says `runtime_full`
 # (paths where the engines differ, the engine, the suite itself;
 # scripts/ci-paths.sh), and on a pull request with the full-ci label; its
@@ -56,21 +54,32 @@ jobs:
       suite: runtime
 
   runtime-e2e:
-    name: runtime-e2e (${{ matrix.engine }} ${{ matrix.shard }}/2)
+    name: runtime-e2e (${{ matrix.part }})
     needs: reuse
     if: ${{ !cancelled() && needs.reuse.outputs.proven != 'true' }}
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        engine: [webkit, firefox, chromium]
-        shard: [1, 2]
+        part:
+          - "webkit 1/6"
+          - "webkit 2/6"
+          - "webkit 3/6"
+          - "webkit 4/6"
+          - "webkit 5/6"
+          - "webkit 6/6"
+          - "firefox 1/4"
+          - "firefox 2/4"
+          - "firefox 3/4"
+          - "firefox 4/4"
+          - "chromium 1/5"
+          - "chromium 2/5"
+          - "chromium 3/5"
+          - "chromium 4/5"
+          - "chromium 5/5"
         # On a pull request and in the queue Chromium is the gate's, so no
-        # runner is started for it here (the account's concurrent jobs are
-        # few, and the gate shares them).
-        exclude: ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '[{"engine":"chromium"}]' || '[]') }}
-    # About 6 to 9 minutes of tests per part, plus the build; the margin is
-    # for two browsers sharing one runner.
+        # runner is started for it here.
+        exclude: ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '[{"part":"chromium 1/5"},{"part":"chromium 2/5"},{"part":"chromium 3/5"},{"part":"chromium 4/5"},{"part":"chromium 5/5"}]' || '[]') }}
     timeout-minutes: 30
     steps:
       # A replaced queue group's ref is deleted: its run stops here. Only
@@ -98,12 +107,21 @@ jobs:
           GIVEN: ${{ inputs.retried_pass }}
         run: scripts/retried-pass.sh | tee -a "$GITHUB_OUTPUT"
 
+      - name: The engine and shard of this part
+        id: part
+        shell: bash
+        env:
+          PART: ${{ matrix.part }}
+        run: |
+          [[ "$PART" =~ ^(chromium|firefox|webkit)\ ([1-9][0-9]*/[1-9][0-9]*)$ ]]
+          printf 'engine=%s\nshard=%s\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" | tee -a "$GITHUB_OUTPUT"
+
       - name: Run the runtime harness (scripts/runtime-e2e.sh)
         env:
           RT_OUT: ${{ runner.temp }}/rt-out
           RT_ALL_ENGINES: "1"
-          RT_PROJECT: ${{ matrix.engine }}
-          RT_SHARD: ${{ matrix.shard }}/2
+          RT_PROJECT: ${{ steps.part.outputs.engine }}
+          RT_SHARD: ${{ steps.part.outputs.shard }}
           RT_SPLIT: "2"
           LEM_RETRIED_PASS: ${{ steps.retried.outputs.retried_pass }}
         # By test, not by file (gate.yml's runtime job says why).
@@ -115,7 +133,7 @@ jobs:
         if: always()
         env:
           RT_OUT: ${{ runner.temp }}/rt-out
-          WHAT: ${{ matrix.engine }} ${{ matrix.shard }}/2
+          WHAT: ${{ matrix.part }}
           LEM_RETRIED_PASS: ${{ steps.retried.outputs.retried_pass }}
         run: |
           f="$RT_OUT/playwright/retried.txt"
@@ -134,7 +152,7 @@ jobs:
         if: always() && steps.retried.outputs.retried_pass == 'report'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: retried-tests-runtime-${{ matrix.engine }}-${{ matrix.shard }}-${{ github.run_attempt }}
+          name: retried-tests-runtime-${{ steps.part.outputs.engine }}-${{ strategy.job-index }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/rt-out/playwright*/retried.json
           retention-days: 14
           if-no-files-found: ignore
@@ -143,7 +161,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: runtime-e2e-${{ matrix.engine }}-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: runtime-e2e-${{ steps.part.outputs.engine }}-${{ strategy.job-index }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/rt-out
           retention-days: 14
           if-no-files-found: warn

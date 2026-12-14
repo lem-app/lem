@@ -51,7 +51,7 @@ svplant() { # file, sed script
   rm -rf "$SVD" && cp -r .github/workflows "$SVD" && sed -i "$2" "$SVD/$1"
   ! cmp -s ".github/workflows/$1" "$SVD/$1" && ! verdicts_ok "$SVD" 2>/dev/null
 }
-check "suite verdicts guard: a job missing from go.yml's verdict's needs fails" svplant go.yml 's/^    needs: \[reuse, go, go-tmux, go-tmux-32a\]$/    needs: [reuse, go, go-tmux]/'
+check "suite verdicts guard: a job missing from go.yml's verdict's needs fails" svplant go.yml 's/^    needs: \[reuse, go, go-race-cp, go-race-engine, go-harness, go-tmux, go-tmux-32a\]$/    needs: [reuse, go, go-race-cp, go-harness, go-tmux, go-tmux-32a]/'
 check "suite verdicts guard: a new job in bundle.yml its verdict does not need fails" svplant bundle.yml '/^  verdict:$/i\  extra:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: true\n'
 check "suite verdicts guard: a new job with a capital in its id that bundle.yml's verdict does not need fails" svplant bundle.yml '/^  verdict:$/i\  Extra:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: true\n'
 check "suite verdicts guard: the verdict on !cancelled() fails" svplant installer.yml 's/^    if: always()$/    if: ${{ !cancelled() }}/'
@@ -105,7 +105,7 @@ check "suite verdicts: a step that passes on any result mix holding success fail
 # proof (ci-reuse.sh) read each suite by its verdict, never by its shards,
 # so a shard count can change without stalling a host that judges the new
 # commit with its own older table. ci-reuse.sh keeps gate.yml's own
-# `runtime (chromium n/4)` beside runtime's verdict: in the queue they run
+# `runtime (chromium n/8)` beside runtime's verdict: in the queue they run
 # the Chromium specs, outside every verdict.
 SV_CALLERS="runtime:runtime-full:runtime-e2e go:go-full:go bundle:bundle:bundle installer:installer:installer macos_installer:macos-installer:macos-installer"
 sv_reuse_jobs() { # ci-reuse.sh, suite: its jobs_of
@@ -123,7 +123,7 @@ sv_tables_ok() { # lem-green, ci-full-green.sh, ci-reuse.sh
     IFS=: read -r suite caller wf <<<"$e"
     got="$(sv_reuse_jobs "$3" "$suite")"
     want="$caller / $wf verdict"
-    [ "$suite" != runtime ] || want="$(printf 'runtime (chromium %s/4)\n' 1 2 3 4)"$'\n'"$want"
+    [ "$suite" != runtime ] || want="$(printf 'runtime (chromium %s/8)\n' 1 2 3 4 5 6 7 8)"$'\n'"$want"
     [ "$got" = "$want" ] || { echo "$3: $suite reads \"$got\", not its verdict" >&2; return 1; }
   done
 }
@@ -146,10 +146,10 @@ check "suite verdicts guard: ci-reuse.sh reading an installer shard for its verd
 # The checkers name no shard, so the jobs each suite runs are pinned here:
 # a job, lane or shard added or dropped fails until this list changes with
 # it. Each `k/N` set in the names is whole, 1 to N.
-SV_PINNED='go.yml|go;go (tmux 3.2a);go (tmux 3.8);go verdict;reuse
-e2e.yml|e2e (chromium:1/4);e2e (chromium:2/4);e2e (chromium:3/4);e2e (chromium:4/4);e2e (cut);e2e (firefox:1/3 webkit:1/3);e2e (firefox:2/3 webkit:2/3);e2e (firefox:3/3 webkit:3/3);e2e (probe:1/4);e2e (probe:2/4);e2e (probe:3/4 probe:4/4);e2e (samesite:1/3);e2e (samesite:2/3 allowance);e2e (samesite:3/3);e2e verdict
-runtime-e2e.yml|reuse;runtime-e2e (chromium 1/2);runtime-e2e (chromium 2/2);runtime-e2e (firefox 1/2);runtime-e2e (firefox 2/2);runtime-e2e verdict;runtime-e2e (webkit 1/2);runtime-e2e (webkit 2/2)
-bundle.yml|bundle (part 1);bundle (part 2);bundle verdict;reuse
+SV_PINNED='go.yml|go;go (harness tests);go (tmux 3.2a);go (tmux 3.8);go -race (control plane, protocol);go -race (engine, installer);go verdict;reuse
+e2e.yml|e2e (chromium:1/6);e2e (chromium:2/6);e2e (chromium:3/6);e2e (chromium:4/6);e2e (chromium:5/6);e2e (chromium:6/6);e2e (cut);e2e (firefox:1/3 webkit:1/3);e2e (firefox:2/3 webkit:2/3);e2e (firefox:3/3 webkit:3/3);e2e (probe:1/4);e2e (probe:2/4);e2e (probe:3/4 probe:4/4);e2e (samesite:1/3);e2e (samesite:2/3 allowance);e2e (samesite:3/3);e2e verdict
+runtime-e2e.yml|reuse;runtime-e2e (chromium 1/5);runtime-e2e (chromium 2/5);runtime-e2e (chromium 3/5);runtime-e2e (chromium 4/5);runtime-e2e (chromium 5/5);runtime-e2e (firefox 1/4);runtime-e2e (firefox 2/4);runtime-e2e (firefox 3/4);runtime-e2e (firefox 4/4);runtime-e2e verdict;runtime-e2e (webkit 1/6);runtime-e2e (webkit 2/6);runtime-e2e (webkit 3/6);runtime-e2e (webkit 4/6);runtime-e2e (webkit 5/6);runtime-e2e (webkit 6/6)
+bundle.yml|bundle (part 1);bundle (part 2);bundle (part 3);bundle (part 4);bundle (part 5);bundle verdict;reuse
 installer.yml|installer (alma9);installer (debian12);installer (ubuntu2204);installer verdict;release pipeline;reuse
 macos.yml|darwin unit tests (macos-15 arm64);reuse
 macos-installer.yml|curl | sh, update over HTTPS, rollback, uninstall (macos-15 arm64, release-verify'"'"'s steps);install, both LaunchAgents, uninstall (macos-15 arm64);macos-installer verdict;reuse;test releases with the darwin tarball (ubuntu)'
@@ -189,7 +189,7 @@ sv_expand() { # workflow file: every job's name as main's push run expands it, o
 # run as excluding nothing).
 SV_EXCLUDES="$(cat <<'EXCLUDES'
 e2e.yml|exclude: ${{ fromJSON(inputs.tier == 'fast' && '[{"lanes":"probe:1/4"},{"lanes":"probe:2/4"},{"lanes":"probe:3/4 probe:4/4"},{"lanes":"samesite:1/3"},{"lanes":"samesite:2/3 allowance"},{"lanes":"samesite:3/3"},{"lanes":"cut"},{"lanes":"firefox:1/3 webkit:1/3"},{"lanes":"firefox:2/3 webkit:2/3"},{"lanes":"firefox:3/3 webkit:3/3"}]' || (github.event_name == 'pull_request' || github.event_name == 'merge_group') && !inputs.all_engines && '[{"lanes":"firefox:1/3 webkit:1/3"},{"lanes":"firefox:2/3 webkit:2/3"},{"lanes":"firefox:3/3 webkit:3/3"}]' || '[]') }}
-runtime-e2e.yml|exclude: ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '[{"engine":"chromium"}]' || '[]') }}
+runtime-e2e.yml|exclude: ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '[{"part":"chromium 1/5"},{"part":"chromium 2/5"},{"part":"chromium 3/5"},{"part":"chromium 4/5"},{"part":"chromium 5/5"}]' || '[]') }}
 EXCLUDES
 )"
 sv_pinned_ok() { # the workflows directory
@@ -209,16 +209,74 @@ sv_pinned_ok() { # the workflows directory
   done <<<"$SV_PINNED"
 }
 check "suite verdicts: each suite workflow's jobs are the pinned list, every shard set whole" sv_pinned_ok .github/workflows
+sv_gate_runtime_ok() { # gate.yml, ci-reuse.sh
+  local want
+  want="$(sv_expand "$1" | grep '^runtime (chromium ')"
+  [ -n "$want" ] && ! grep -q UNREADABLE <<<"$(sv_expand "$1")" && [ "$(sv_reuse_jobs "$2" runtime | grep -v ' / ')" = "$want" ]
+}
+check "suite verdicts: ci-reuse.sh reads every runtime shard gate.yml runs, and no other" sv_gate_runtime_ok .github/workflows/gate.yml scripts/ci-reuse.sh
+sed 's/^        shard: \[1, 2, 3, 4, 5, 6, 7, 8\]$/        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9]/; s#^    name: runtime (chromium ${{ matrix.shard }}/8)$#    name: runtime (chromium ${{ matrix.shard }}/9)#' .github/workflows/gate.yml >/tmp/sv-gate.yml
+sv_gate_plant() { ! cmp -s .github/workflows/gate.yml /tmp/sv-gate.yml && ! sv_gate_runtime_ok /tmp/sv-gate.yml scripts/ci-reuse.sh; }
+check "suite verdicts guard: a runtime shard added to gate.yml and not to ci-reuse.sh fails" sv_gate_plant
 svpplant() { # file, sed script
   rm -rf "$SVD" && cp -r .github/workflows "$SVD" && sed -i "$2" "$SVD/$1"
   ! cmp -s ".github/workflows/$1" "$SVD/$1" && ! sv_pinned_ok "$SVD" 2>/dev/null
 }
-check "suite verdicts guard: a runtime-e2e shard dropped fails" svpplant runtime-e2e.yml 's/^        shard: \[1, 2\]$/        shard: [1]/'
+check "suite verdicts guard: a runtime-e2e shard dropped fails" svpplant runtime-e2e.yml '/^          - "webkit 6\/6"$/d'
+check "suite verdicts guard: a runtime-e2e shard renumbered fails" svpplant runtime-e2e.yml 's/^          - "firefox 4\/4"$/          - "firefox 4\/5"/'
 check "suite verdicts guard: an e2e lane dropped fails" svpplant e2e.yml '/^          - "cut"$/d'
 check "suite verdicts guard: go (tmux 3.2a) removed from go.yml fails" \
-  svpplant go.yml '/^  go-tmux-32a:$/,/^  verdict:$/{/^  verdict:$/!d}; s/^    needs: \[reuse, go, go-tmux, go-tmux-32a\]$/    needs: [reuse, go, go-tmux]/'
+  svpplant go.yml '/^  go-tmux-32a:$/,/^  verdict:$/{/^  verdict:$/!d}; s/^    needs: \[reuse, go, go-race-cp, go-race-engine, go-harness, go-tmux, go-tmux-32a\]$/    needs: [reuse, go, go-race-cp, go-race-engine, go-harness, go-tmux]/'
 check "suite verdicts guard: an installer distro added fails" svpplant installer.yml 's/^        distro: \[debian12, ubuntu2204, alma9\]$/        distro: [debian12, ubuntu2204, alma9, debian13]/'
 check "suite verdicts guard: runtime-e2e.yml's exclude rewritten to drop a shard on main fails" \
-  svpplant runtime-e2e.yml "s/ || '\[\]') }}\$/ || '[{\"shard\":2}]') }}/"
+  svpplant runtime-e2e.yml "s/ || '\[\]') }}\$/ || '[{\"part\":\"webkit 6\/6\"}]') }}/"
 check "suite verdicts guard: an exclude expression in bundle.yml, pinned nowhere, fails" \
-  svpplant bundle.yml "s/^        part: \[1, 2\]\$/        part: [1, 2]\n        exclude: \${{ fromJSON('[]') }}/"
+  svpplant bundle.yml "s/^        part: \[1, 2, 3, 4, 5\]\$/        part: [1, 2, 3, 4, 5]\n        exclude: \${{ fromJSON('[]') }}/"
+
+RT_PART="$(grep -o 'part=("--shard=$((RT_SPLIT [^"]*"' scripts/runtime-e2e.sh)"
+sv_rt_cover() { # split; stdin: "<engine> i/n" a job: each engine's Playwright shards, every one once
+  local e s i k="$1" shard_i shard_n RT_SPLIT part
+  while read -r e s; do
+    shard_i="${s%/*}" shard_n="${s#*/}" RT_SPLIT="$k"
+    for ((i = 1; i <= k; i++)); do eval "$RT_PART)"; echo "$e ${part[0]#--shard=}"; done
+  done | awk '{split($2, p, "/"); if ($1 in n && n[$1] != p[2]) bad = 1; n[$1] = p[2]; c[$1 " " p[1]]++; t[$1]++; if (p[1] < 1 || p[1] > p[2]) bad = 1}
+    END {for (e in t) {if (t[e] != n[e]) bad = 1; for (i = 1; i <= n[e]; i++) if (c[e " " i] != 1) bad = 1}; exit bad}'
+}
+sv_rt_jobs() { sv_expand "$1" | sed -nE 's/^runtime(-e2e)? \((chromium|firefox|webkit) ([0-9]+\/[0-9]+)\)$/\2 \3/p'; }
+sv_rt_split() { sed -nE 's/^          RT_SPLIT: "([0-9]+)"$/\1/p' "$1" | sort -u; }
+sv_rt_ok() { # workflow file
+  local k
+  k="$(sv_rt_split "$1")"
+  [ -n "$RT_PART" ] && [[ "$k" =~ ^[1-9]$ ]] && [ -n "$(sv_rt_jobs "$1")" ] && sv_rt_jobs "$1" | sv_rt_cover "$k"
+}
+check "suite verdicts: gate.yml's runtime shards run each Chromium test once" sv_rt_ok .github/workflows/gate.yml
+check "suite verdicts: runtime-e2e.yml's shards run each test once on each engine" sv_rt_ok .github/workflows/runtime-e2e.yml
+sv_rt_bad() { ! printf '%s\n' "$@" | sv_rt_cover 2; }
+check "suite verdicts guard: an engine's shard missing fails the cover" sv_rt_bad "webkit 1/3" "webkit 2/3"
+check "suite verdicts guard: an engine's shard twice fails the cover" sv_rt_bad "webkit 1/2" "webkit 2/2" "webkit 2/2"
+check "suite verdicts guard: two counts for one engine fail the cover" sv_rt_bad "webkit 1/2" "webkit 2/3" "webkit 3/3"
+
+sv_bundle_ok() { # bundle-test.sh, bundle.yml
+  local labels accepted jobs
+  grep -qxF 'part() { [ "$PART" = all ] || [ "$PART" = "$1" ]; }' "$1" || return 1
+  labels="$(awk '/^# ==== parts 1 and 3/ {on = 1; next} !on {next} /^say "done"$/ {done = 1; exit}
+    /^if part [0-9]+; then$/ {if (cur != "") bad = 1; cur = $3; sub(/;$/, "", cur); print cur; next}
+    /^fi # part [0-9]+$/ {if ($4 != cur) bad = 1; cur = ""; next}
+    cur == "" && !/^$/ && !/^#/ && !/^  / && !/^}$/ && !/^[A-Za-z_][A-Za-z0-9_]*\(\) \{/ && !/^[A-Z_][A-Z0-9_]*=[^ ]*$/ {bad = 1}
+    END {if (!on || !done || cur != "") bad = 1; exit bad}' "$1" | sort -nu)" || return 1
+  accepted="$(sed -nE 's/^  all \| ([0-9 |]+)\) ;;$/\1/p' "$1" | tr -d ' ' | tr '|' '\n' | sort -nu)"
+  jobs="$(sed -nE 's/^        part: \[(.*)\]$/\1/p' "$2" | tr -d ' ' | tr ',' '\n' | sort -nu)"
+  [ -n "$labels" ] && [ "$labels" = "$accepted" ] && [ "$labels" = "$jobs" ] && [ "$labels" = "$(seq 1 "$(wc -l <<<"$labels")")" ]
+}
+check "suite verdicts: bundle.yml's parts run every check of bundle-test.sh once" sv_bundle_ok scripts/bundle-test.sh .github/workflows/bundle.yml
+SVB=/tmp/sv-bundle
+sv_bplant() { # which (1 bundle-test.sh, 2 bundle.yml), sed script
+  local f=(scripts/bundle-test.sh .github/workflows/bundle.yml) i="$(($1 - 1))"
+  mkdir -p "$SVB" && sed "$2" "${f[$i]}" >"$SVB/x" && ! cmp -s "${f[$i]}" "$SVB/x" || return 1
+  f[i]="$SVB/x"
+  ! sv_bundle_ok "${f[@]}"
+}
+check "suite verdicts guard: a part bundle.yml does not run fails" sv_bplant 2 's/^        part: \[1, 2, 3, 4, 5\]$/        part: [1, 2, 3, 4]/'
+check "suite verdicts guard: a block of a part bundle-test.sh does not accept fails" sv_bplant 1 's/^if part 5; then$/if part 6; then/; s/^fi # part 5$/fi # part 6/'
+check "suite verdicts guard: a check outside every part fails" sv_bplant 1 's/^fi # part 5$/fi # part 5\nplant "x" "y" "z" p_x r_x c_x/'
+check "suite verdicts guard: a part's block closed as another's fails" sv_bplant 1 's/^fi # part 3$/fi # part 1/'

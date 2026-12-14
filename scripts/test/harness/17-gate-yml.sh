@@ -256,9 +256,9 @@ e2e_lanes() { # file tier event all_engines: the lanes that run, one a line; fai
 }
 E2E_EVERY="$(e2e_matrix "$E2Y")"
 E2E_QUEUE_CP="$(grep -v '^firefox' <<<"$E2E_EVERY")"
-E2E_FAST="$(printf 'chromium:%s/4\n' 1 2 3 4)"
-check "e2e.yml: the queue's control-plane set has 11 lanes, the probe, samesite, allowance and cut lanes in it" \
-  bash -c '[ "$(wc -l <<<"$1")" = 11 ] && grep -q "^probe:1/4$" <<<"$1" && grep -q "^samesite:2/3 allowance$" <<<"$1" && grep -qx cut <<<"$1"' _ "$E2E_QUEUE_CP"
+E2E_FAST="$(printf 'chromium:%s/6\n' 1 2 3 4 5 6)"
+check "e2e.yml: the queue's control-plane set has 13 lanes, the probe, samesite, allowance and cut lanes in it" \
+  bash -c '[ "$(wc -l <<<"$1")" = 13 ] && grep -q "^probe:1/4$" <<<"$1" && grep -q "^samesite:2/3 allowance$" <<<"$1" && grep -qx cut <<<"$1"' _ "$E2E_QUEUE_CP"
 check "e2e.yml: the queue's control-plane call: every lane but Firefox and WebKit" test "$(e2e_lanes "$E2Y" queue merge_group false)" = "$E2E_QUEUE_CP"
 check "e2e.yml: the queue's call with all engines: every lane" test "$(e2e_lanes "$E2Y" queue merge_group true)" = "$E2E_EVERY"
 check "e2e.yml: the full-ci label's call: every lane" test "$(e2e_lanes "$E2Y" queue pull_request true)" = "$E2E_EVERY"
@@ -299,7 +299,20 @@ sed "s/needs.plan.outputs.tier == 'fast' \&\& '0' || '1'/'0'/" "$GY" >"$GP/darwi
 check "gate.yml guard: darwin skipped in the queue too fails" not go_job_ok "$GP/darwin.yml"
 sed '/^          LEM_GO_TEST_DARWIN:/a\      - run: ./scripts/harness-test.sh' "$GY" >"$GP/go_harness.yml"
 check "gate.yml guard: the harness step back in the go job fails" not go_job_ok "$GP/go_harness.yml"
-check "go.yml: its go job keeps the harness tests" grep -qxF '        run: ./scripts/harness-test.sh' .github/workflows/go.yml
+go_yml_jobs() { # go.yml: each job's id and its run lines
+  awk '/^  [a-z0-9-]+:$/ {j = $1} /^        run: / {sub(/^        run: /, ""); print j " " $0}' "$1"
+}
+go_yml_ok() {
+  local r
+  r="$(go_yml_jobs "$1")"
+  grep -qxF 'go-harness: ./scripts/harness-test.sh' <<<"$r" &&
+    grep -qxF 'go: LEM_GO_TEST_RACE=0 ./scripts/go-test.sh' <<<"$r" &&
+    grep -qxF 'go-race-cp: LEM_GO_TEST_RACE=cp ./scripts/go-test.sh' <<<"$r" &&
+    grep -qxF 'go-race-engine: LEM_GO_TEST_RACE=engine ./scripts/go-test.sh' <<<"$r"
+}
+check "go.yml: the harness tests, the Go job without -race, and the race pass's two halves, each a job" go_yml_ok .github/workflows/go.yml
+sed '/^  go-race-engine:$/,/^  go-harness:$/{/LEM_GO_TEST_RACE=engine/d}' .github/workflows/go.yml >"$GP/go_race.yml"
+check "go.yml guard: the engine's race pass dropped fails" not go_yml_ok "$GP/go_race.yml"
 check "go.yml: its go job sets no darwin skip" not grep -q LEM_GO_TEST_DARWIN .github/workflows/go.yml
 check "go-test.sh: the darwin cross-build runs unless LEM_GO_TEST_DARWIN=0" grep -qxF 'DARWIN="${LEM_GO_TEST_DARWIN:-1}"' scripts/go-test.sh
 check "gate.sh: the local gate keeps the darwin cross-build" not grep -q LEM_GO_TEST_DARWIN scripts/gate.sh

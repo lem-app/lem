@@ -86,6 +86,10 @@
 #                                   # only the race pass over the control plane and protocol
 #                                   # packages (about 5 minutes on CI): the merge queue runs it
 #                                   # for a control-plane change, as a job beside the one above
+#   LEM_GO_TEST_RACE=engine scripts/go-test.sh
+#                                   # only the race pass over the rest of the full run's race
+#                                   # packages (the engine, cmd/lem, the installer and release
+#                                   # code): go.yml runs it beside LEM_GO_TEST_RACE=cp and =0
 #   LEM_GO_TEST_TMUX=3.8a scripts/go-test.sh
 #                                   # the tmux provider's and the engine's terminal and
 #                                   # sharing tests only, on that tmux release built from its
@@ -105,7 +109,9 @@ cd "$REPO_ROOT"
 # ID just built, so a build elsewhere moving a tag cannot change what runs.
 TMUX_RELEASE="${LEM_GO_TEST_TMUX:-}"
 RACE="${LEM_GO_TEST_RACE:-1}"
-case "$RACE" in 0 | 1 | cp) ;; *) echo "LEM_GO_TEST_RACE is 0, 1 or cp, not $RACE" >&2; exit 2 ;; esac
+case "$RACE" in 0 | 1 | cp | engine) ;; *) echo "LEM_GO_TEST_RACE is 0, 1, cp or engine, not $RACE" >&2; exit 2 ;; esac
+RACE_CP="./internal/protocol/... ./internal/cp/..."
+RACE_ENGINE="./internal/engine/resources/... ./internal/engine/devstate/... ./internal/engine/display/... ./internal/engine/enroll/... ./internal/engine/host/... ./internal/engine/session/... ./cmd/lem/... ./internal/release/... ./internal/install/..."
 DARWIN="${LEM_GO_TEST_DARWIN:-1}"
 case "$DARWIN" in 0 | 1) ;; *) echo "LEM_GO_TEST_DARWIN is 0 or 1, not $DARWIN" >&2; exit 2 ;; esac
 case "$TMUX_RELEASE" in
@@ -140,7 +146,7 @@ CACHE=()
 CACHE_VOLUME=
 CACHE_MAX_MB="${LEM_GO_CACHE_MAX_MB:-8192}"
 case "$CACHE_MAX_MB" in '' | *[!0-9]*) echo "LEM_GO_CACHE_MAX_MB is a number of MB, not $CACHE_MAX_MB" >&2; exit 2 ;; esac
-if [ "$SELECT" = 1 ] && [ -z "$TMUX_RELEASE" ] && [ "$RACE" != cp ] && [ "${GITHUB_ACTIONS:-}" != true ]; then
+if [ "$SELECT" = 1 ] && [ -z "$TMUX_RELEASE" ] && [ "$RACE" != cp ] && [ "$RACE" != engine ] && [ "${GITHUB_ACTIONS:-}" != true ]; then
   CACHE_VOLUME="lem-go-cache-$LEM_CHECKOUT_ID"
   docker volume create --label "$LEM_LABEL=go-test" --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" \
     "$CACHE_VOLUME" >/dev/null
@@ -206,16 +212,19 @@ if [ -n "$TMUX_RELEASE" ]; then
   exit 0
 fi
 
-if [ "$RACE" = cp ]; then
+if [ "$RACE" = cp ] || [ "$RACE" = engine ]; then
+  if [ "$RACE" = cp ]; then RACE_PKGS="$RACE_CP"; else RACE_PKGS="$RACE_ENGINE"; fi
   docker run --rm --name "$CONTAINER" --label "$LEM_LABEL=go-test" \
     --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" \
     --network "$NETWORK" \
     --security-opt no-new-privileges \
     "${SCRATCH[@]}" \
+    --env RACE="$RACE" \
+    --env RACE_PKGS="$RACE_PKGS" \
     "$IMAGE_ID" \
     sh -c 'set -e
-      echo "==> go test -race ./internal/protocol/... ./internal/cp/... (LEM_GO_TEST_RACE=cp)"
-      go test -race -count=1 "$@" ./internal/protocol/... ./internal/cp/...' \
+      echo "==> go test -race $RACE_PKGS (LEM_GO_TEST_RACE=$RACE)"
+      go test -race -count=1 "$@" $RACE_PKGS' \
     go-test "$@"
   exit 0
 fi
@@ -252,6 +261,7 @@ docker run --rm --name "$CONTAINER" --label "$LEM_LABEL=go-test" \
   "${SCRATCH[@]}" \
   --env RACE="$RACE" \
   --env DARWIN="$DARWIN" \
+  --env RACE_PKGS="$RACE_CP $RACE_ENGINE" \
   "$IMAGE_ID" \
   sh -c 'set -e
     echo "==> gofmt -l (installer)"; out="$(gofmt -l cmd/lem internal/release internal/install)"; echo "$out"; test -z "$out"
@@ -278,10 +288,7 @@ docker run --rm --name "$CONTAINER" --label "$LEM_LABEL=go-test" \
     node --test "internal/control/web/test/*.test.mjs"
     if [ "$RACE" = 1 ]; then
     echo "==> go test -race ./internal/protocol/... ./internal/cp/... and the engine"
-    go test -race -count=1 "$@" ./internal/protocol/... ./internal/cp/... ./internal/engine/resources/... \
-      ./internal/engine/devstate/... ./internal/engine/display/... ./internal/engine/enroll/... \
-      ./internal/engine/host/... ./internal/engine/session/... ./cmd/lem/... \
-      ./internal/release/... ./internal/install/...
+    go test -race -count=1 "$@" $RACE_PKGS
     else
       echo "==> go test -race: skipped (LEM_GO_TEST_RACE=0, the pull-request gate)"
     fi

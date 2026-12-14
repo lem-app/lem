@@ -11,8 +11,8 @@
 # the bundle end to end, plants every security-relevant defect and sees its
 # check fail, and tears it all down. No `continue-on-error`.
 #
-# Two jobs at once, BUNDLE_PART=1 and 2: each builds the images and brings
-# up the world and both stacks (a few minutes), then runs one half of the
+# Five jobs at once, BUNDLE_PART=1 to 5: each builds the images and brings
+# up the world and both stacks (a few minutes), then runs one part of the
 # checks and plants (scripts/bundle-test.sh's header says which). Together
 # they run everything `scripts/bundle-test.sh` runs in one.
 
@@ -59,12 +59,10 @@ jobs:
     if: ${{ !cancelled() && needs.reuse.outputs.proven != 'true' }}
     runs-on: ubuntu-24.04
     strategy:
-      # Both halves run to the end: one failing says nothing about the other.
+      # Every part runs to the end: one failing says nothing about another.
       fail-fast: false
       matrix:
-        part: [1, 2]
-    # About 12 minutes each: the image builds on a cold runner, the world
-    # and both stacks, then one half of the checks and plants.
+        part: [1, 2, 3, 4, 5]
     timeout-minutes: 45
     steps:
       # A replaced queue group's ref is deleted: its run stops here. Only
