@@ -2,79 +2,18 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# ---------------------------------------------------------------------------
-# The end-to-end harness, start to finish (see e2e/README.md).
+# The end-to-end harness (e2e/README.md): builds this checkout's images once
+# (the only step with network), then runs the lanes in parallel, each on its
+# own project and /24.
 #
-# A full run builds every image from this checkout once (the only step with
-# network access), then runs six lanes at once, each on its own topology
-# (its own project name and free /24, so lanes and checkouts never meet):
-#   chromium: enroll, browsers (Chromium), revoke, egress
-#   firefox:  enroll, browsers (Firefox), egress
-#   webkit:   enroll, browsers (WebKit), egress
-#   probe:    the protocol suite (it enrols the machines itself), egress
-#   allowance: the relay allowance's suite (TestRelayAllowance*) against a
-#             control plane with a 50 MB allowance
-#             (E2E_CONTROL_CONFIG=control-allowance.json), egress
-#   samesite: enroll, browsers (frame-site, hostile and signout on
-#             Chromium), the protocol suite, egress, against a control plane
-#             whose frames are same-site with the dashboard
-#             (control-samesite.json, u.lem.test: production's layout until
-#             the frames' move, and the self-host minimum)
-# Every other lane's frames are under lemhost.test, another registrable
-# domain than the dashboard's app.lem.test.
-#   cut:      enroll, the cut specs on Chromium (machine c's media path cut
-#             at its router, the ICE restart), egress: a topology
-#             of their own, apart from the relay specs' accounting
-#   smoke:    enroll, the smoke set of the browser suite on Chromium
-#             (E2E_SMOKE_SPECS, default baseline signin workspace), egress:
-#             the pull-request gate (gate.yml, scripts/gate.sh); not part of
-#             the default set of lanes
-# E2E_LANES picks lanes ("chromium probe", say).
-#
-# One lane, or a single topology with E2E_PHASES / E2E_PROJECTS set:
-#   1. bring up e2e/compose.yaml on its internal network;
-#   2. check containment: the network is internal, nothing is published,
-#      privileged, host-networked or bind-mounted; allow the fake providers'
-#      users with `lem-control admin allow` in the control container, as an
-#      operator does (the control plane runs signup "allowlist");
-#   3. run the phases in order, answering their requests to act on the
-#      topology (restart a container) from a fixed list:
-#        enroll    Playwright: both machines enrol, approved on the dashboard
-#        browsers  Playwright: the browser suite on E2E_PROJECTS
-#        probe     the protocol suite (e2e/probe), all but the egress check
-#        revoke    Playwright: a machine is removed and enrols again
-#        egress    the probe's TestZZEgress over everything the lane did; last
-#   4. copy logs to e2e/out/ (or $E2E_OUT; per lane in a subdirectory), then
-#      tear down containers, network and volumes, whatever happened.
-#
-# Exits non-zero on any failure. E2E_PHASES (default "enroll browsers probe
-# revoke egress") and E2E_PROJECTS (default "chromium firefox webkit")
-# select a single-topology run; PW_ARGS are extra arguments for the browsers
-# phase only; extra script arguments go to the probe phase's test binary:
+#   scripts/e2e.sh                                  # every default lane
+#   E2E_LANES="chromium probe:1/2" scripts/e2e.sh   # some lanes, or shards
 #   E2E_PHASES="enroll probe" scripts/e2e.sh -test.run 'TestTerminals'
-# E2E_CONTROL_CONFIG=control-ttl1m.json runs the control plane with 1-minute
-# TURN credentials (the TURN expiry measurement). E2E_SUFFIX names the
-# frames' suffix the suites expect (lemhost.test by default; u.lem.test with
-# control-samesite.json).
-# E2E_FULL=1 is the full run (e2e.yml on pushes to the trunk): the long
-# 10-minute stream and 100 MB through the relay, where the default (pull
-# requests, local runs) streams 90 s and relays 10 MB. Same assertions either
-# way (e2e/README.md, "Short and full runs"). Under CI the browser suites
-# retry a failed test once (e2e/tests/playwright.config.ts); a test that
-# passes only on its retry fails its lane unless LEM_RETRIED_PASS is exactly
-# `report` (the merge queue, main's push runs: tests/lib/retry-reporter.ts).
 #
-# Images: lem-e2e/<name>:dev-<checkout id> (scripts/lib/build.sh; E2E_TAG
-# overrides), this checkout's alone, so checkouts running at once never run
-# each other's code. Their IDs are taken from the build's own metadata
-# (E2E_IMAGES, handed to the lanes), and before `up`, before every phase and
-# on every phase's runner the run checks that the tags still name those IDs
-# and that every container runs them; if not, it aborts rather than let
-# compose recreate the topology from other images.
-#
-# The output directory (E2E_OUT, default e2e/out) is deleted before a run
-# only if these scripts made it (lem_fresh_out in scripts/lib/build.sh).
-# ---------------------------------------------------------------------------
+# Extra arguments go to the probe's test binary, PW_ARGS to Playwright.
+# Before `up`, every phase and every runner, the run checks that the tags still
+# name the image IDs it built and that every container runs them, so compose
+# never recreates the topology from another checkout's images.
 
 set -euo pipefail
 
@@ -82,14 +21,12 @@ REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
 # shellcheck source=lib/build.sh
 . "$REPO_ROOT/scripts/lib/build.sh"
-# The image pins the deployment bundle uses too: coturn.
 set -a
 # shellcheck source=../deploy/pins.env
 . "$REPO_ROOT/deploy/pins.env"
 set +a
 
-# The project name says which checkout (scripts/e2e-clean.sh --mine finds a
-# killed run's leftovers by it) and which run.
+# scripts/e2e-clean.sh --mine finds a killed run's leftovers by the checkout id.
 export E2E_PROJECT="${E2E_PROJECT:-lem-e2e-$LEM_CHECKOUT_ID-$(od -An -N3 -tx1 /dev/urandom | tr -d ' \n')}"
 export E2E_TAG="${E2E_TAG:-dev-$LEM_CHECKOUT_ID}"
 OUT="${E2E_OUT:-$REPO_ROOT/e2e/out}"
@@ -101,13 +38,7 @@ started=$SECONDS
 
 say() { printf '==> %s\n' "$*"; }
 
-# Shards (a lane:i/n, E2E_SHARD=i/n): measured seconds (one topology per
-# lane) to deal them by. The protocol suite's tests per lane
-# (PROBE_SECONDS_<lane>, else PROBE_SECONDS) and the browser suite's spec
-# files (SPEC_SECONDS_<lane>, else SPEC_SECONDS, Chromium's). Anything not
-# listed, a new test or spec, counts as 60. A spec of SPEC_SPLIT_<lane> is
-# dealt test by test (name:line): each its own seconds where listed, else its
-# spec's over its tests.
+# Measured seconds per test or spec, to deal shards by; an unlisted one counts 60.
 PROBE_SECONDS="TestSharingApps=332 TestSharing=316 TestApp=180 TestRelayQuotaPerUser=77 TestBehindNAT=44 TestControlChannelBlipKeepsTheTerminal=31 TestRelayPoolsApart=13 TestRelayEgressPerUser=11 TestTerminals=4 TestRelayAllowanceCut=4 TestControlChannelCannotBeTakenOver=4 TestTerminalSurvivesEngineRestart=3 TestProxyTargetCannotBeChosen=3 TestPeerConnectionReachesOnlyItsOwnApp=3 TestForeignOriginIsRefusedByTheEngine=2 TestTURNCredentials=62 TestSignOutClosesLiveTerminals=1 TestTURNExpiry=0 TestSignIn=0 TestSecondAccountGetsUniformNotFound=0 TestRelayAllowanceMeterDown=0 TestRelayAbandoned=0 TestOwnTabs=0 TestOtherIDIsNeverTheSameID=0 TestEnrollmentAndMachinesOnline=0 TestCoturn=0 TestBundleTerminatorIdle=0 TestBundleTerminator=0 TestBundleSignUp=0 TestBundleRestored=0 TestBundleRelayDeniesInward=0 TestBundleRateLimit=0 TestBundlePageLoad=0 TestBundleHealthz=0 TestBundleHeaderTimeout=0 TestBundleHeaders=0 TestBundleConnLimitH2=0 TestBundleConnLimit=0 TestBundleBeforeSnapshot=0 TestAppDiscover=0 TestBundleTLS=0"
 PROBE_SECONDS_samesite="TestSharing=314 TestApp=184 TestRelayQuotaPerUser=77 TestBehindNAT=43 TestControlChannelBlipKeepsTheTerminal=16 TestRelayPoolsApart=13 TestRelayEgressPerUser=11 TestTerminals=4 TestControlChannelCannotBeTakenOver=4 TestProxyTargetCannotBeChosen=3 TestPeerConnectionReachesOnlyItsOwnApp=3 TestTerminalSurvivesEngineRestart=2 TestSharingApps=2 TestForeignOriginIsRefusedByTheEngine=2 TestTURNCredentials=62 TestSignOutClosesLiveTerminals=1 TestTURNExpiry=0 TestSignIn=0 TestSecondAccountGetsUniformNotFound=0 TestRelayAllowanceMeterDown=0 TestRelayAllowanceCut=0 TestRelayAbandoned=0 TestOwnTabs=0 TestOtherIDIsNeverTheSameID=0 TestEnrollmentAndMachinesOnline=0 TestCoturn=0 TestBundleTLS=0 TestBundleTerminatorIdle=0 TestBundleTerminator=0 TestBundleSignUp=0 TestBundleRestored=0 TestBundleRelayDeniesInward=0 TestBundleRateLimit=0 TestBundlePageLoad=0 TestBundleHealthz=0 TestBundleHeaderTimeout=0 TestBundleHeaders=0 TestBundleConnLimitH2=0 TestBundleConnLimit=0 TestBundleBeforeSnapshot=0 TestAppDiscover=0"
 SPEC_SECONDS="own-tabs=417 baseline=195 long=115 hostile=100 sharing-apps=94 relay=79 signout=49 nat=46 frame-site=44 sharing=43 mobile=42 workspace=33 admin=16 restart=11 signin=7 signup=4 own-tabs:548=125 own-tabs:441=51 own-tabs:582=51 own-tabs:391=48 own-tabs:643=42 own-tabs:300=18 own-tabs:324=17 own-tabs:603=16 own-tabs:181=13 own-tabs:224=13 own-tabs:356=13 own-tabs:271=12 own-tabs:721=0"
@@ -116,10 +47,8 @@ SPEC_SECONDS_webkit="baseline=217 hostile=136 relay=95 signout=72 sharing-apps=6
 SPEC_SECONDS_samesite="hostile=99 signout=47 frame-site=45 own-tabs=8 sharing-apps=8"
 SPEC_SPLIT_chromium="own-tabs"
 
-# deal I N WEIGHTS: of the items on stdin (one a line), shard I of N's, one a
-# line: dealt heaviest first (by name on a tie, so every runner deals the
-# same) to the shard with the fewest seconds so far. Every item is in
-# exactly one shard; an empty shard fails.
+# deal I N WEIGHTS: shard I of N of the items on stdin. Ties break by name so
+# every runner deals the same.
 deal() {
   awk -v i="$1" -v n="$2" -v w="$3" '
     BEGIN { m = split(w, kv, " "); for (k = 1; k <= m; k++) { split(kv[k], p, "="); sec[p[1]] = p[2] } }
@@ -139,10 +68,8 @@ deal() {
     }'
 }
 
-# deal_check N WEIGHTS: of the items on stdin, every one of N shards is
-# dealt (none empty), and together they hold every item exactly once. Each
-# shard runs it before taking its own: a deal that dropped or repeated an
-# item would fail every shard, not pass one short.
+# Each shard checks the whole deal before taking its own: a deal that dropped
+# or repeated an item fails every shard rather than passing one short.
 deal_check() {
   local n="$1" w="$2" items k got all=""
   items="$(sed '/^$/d' | sort -u)"
@@ -156,12 +83,8 @@ deal_check() {
   fi
 }
 
-# spec_list LOG [SPLIT]: the spec files (each name without .spec.ts) in
-# Playwright's --list output, and for a spec named in SPLIT each of its tests'
-# lines instead (name:line). Every line between "Listing tests:" and "Total:
-# T tests in F files" must be "  [project] › name.spec.ts:line:col › title",
-# and the lines and files read must be T and F: a line it cannot read fails,
-# never drops a spec.
+# spec_list LOG [SPLIT]: specs in Playwright's --list output, the SPLIT ones
+# as name:line. A line it cannot read fails rather than dropping a spec.
 spec_list() {
   local line on=0 n=0 total="" re='^  \[[^]]+\] › ([a-z0-9-]+)\.spec\.ts:([0-9]+):[0-9]+ › '
   local -A seen=() items=()
@@ -193,8 +116,6 @@ spec_list() {
 
 spec_args() { sed -E 's#^([a-z0-9-]+)(:[0-9]+)?$#specs/\1.spec.ts\2#'; }
 
-# The protocol suite's shard i of n: an anchored -test.run of e2e/probe's
-# tests (all but TestZZEgress, the egress phase's).
 probe_shard() {
   local tests w got
   tests="$( (grep -ho '^func Test[A-Za-z0-9_]*' "$REPO_ROOT"/e2e/probe/*_test.go || true) | sed 's/^func //' | (grep -vx TestZZEgress || true) | sort -u)"
@@ -205,22 +126,12 @@ probe_shard() {
   printf '^(%s)$\n' "$(paste -sd'|' <<<"$got")"
 }
 
-# A /24 under 172.30.0.0/16 that no Docker network on this host uses (the
-# networks of other projects are only read, never touched), no other run
-# has reserved (a run picking at once, in any checkout), nor any given as
-# arguments (the lanes of this run): lem_pick_subnet in lib/build.sh. A
-# failed listing would make every /24 look free: it fails the run.
 pick_subnet() { lem_pick_subnet e2e "$@"; }
 if [ -z "${E2E_NET:-}" ]; then E2E_NET="$(pick_subnet)" || exit 1; fi
-# Machine c's network behind its router (compose.yaml, nat): another /24.
 if [ -z "${E2E_LAN:-}" ]; then E2E_LAN="$(pick_subnet "$E2E_NET")" || exit 1; fi
 export E2E_NET E2E_LAN
-# Own tabs are on where the control plane's configuration turns
-# them on and its frames are on another site than the dashboard's
-# (app.lem.test): control.json. The samesite lane turns the switch on with
-# frames same-site, the allowance lane leaves it off: both off. The suites
-# (TestOwnTabs, own-tabs.spec.ts) expect what this says. Computed by each
-# lane's own run, from its own configuration and suffix.
+# Own tabs need the switch on and frames on another site than app.lem.test;
+# the suites expect what this says.
 own_tabs_of() {
   local cfg="$REPO_ROOT/e2e/config/${E2E_CONTROL_CONFIG:-control.json}" site
   site="$(awk -F. '{ print $(NF-1) "." $NF }' <<<"${E2E_SUFFIX:-lemhost.test}")"
@@ -230,14 +141,11 @@ E2E_OWN_TABS="$(own_tabs_of)"
 export E2E_OWN_TABS
 COMPOSE=(docker compose --file e2e/compose.yaml --project-name "$E2E_PROJECT")
 
-# A watcher outside this script's process group and process tree: if the
-# script dies without tearing down (SIGKILL, a killed CI step, a lost
-# terminal), it does, once the script's PID is gone. After a normal exit
-# it finds nothing to remove.
+# Tears the topology down if the script dies without doing so (SIGKILL, a
+# killed CI step). Forked twice under setsid, so a kill of this script's
+# process group or tree does not reach it.
 start_reaper() {
   local pid=$$ project="$E2E_PROJECT"
-  # Forked twice, so it is not this script's descendant either: a kill of
-  # the script's process tree (a CI runner, a supervisor) does not reach it.
   (
     setsid bash -c '
       trap "" INT TERM HUP
@@ -262,11 +170,7 @@ cleanup() {
   exit "$rc"
 }
 
-# Containment, checked on what Docker actually created rather than on what
-# compose.yaml says. A machine's engine and app containers join its tmux
-# container's namespaces (network mode container:<id>). Machine c's router
-# (nat) and its one-shot route (c-route) are the only containers with a
-# capability added, NET_ADMIN alone.
+# Containment, checked on what Docker created rather than on compose.yaml.
 check_containment() {
   local net="${E2E_PROJECT}_e2e" lan="${E2E_PROJECT}_lan" bad=0 id name ids n
   for n in "$net" "$lan"; do
@@ -275,7 +179,6 @@ check_containment() {
       bad=1
     fi
   done
-  # A failed or empty listing fails the check: it must not pass unchecked.
   ids="$("${COMPOSE[@]}" ps --all --quiet)" && [ -n "$ids" ] ||
     { echo "containment: cannot list the containers of $E2E_PROJECT" >&2; return 1; }
   for id in $ids; do
@@ -302,8 +205,6 @@ check_containment() {
   return "$bad"
 }
 
-# coturn listens again and the relay meter's last report was acknowledged
-# (`restart coturn`), within 30 s; how long it took is said.
 turn_back() {
   local i
   for i in $(seq 1 60); do
@@ -318,8 +219,7 @@ turn_back() {
   return 1
 }
 
-# The probe asks for actions by writing <logs>/ctl/<id>.req; only these
-# are carried out, and the answer is <id>.done.
+# The probe asks for actions in <logs>/ctl/<id>.req; only those listed here run.
 serve_requests() {
   local req id action res how out
   while [ "$(docker inspect --format '{{.State.Running}}' "$RUNNER" 2>/dev/null)" = "true" ]; do
@@ -333,18 +233,11 @@ serve_requests() {
           say "asked: $action"
           if "${COMPOSE[@]}" ${action} >/dev/null 2>&1; then res=ok; else res="failed"; fi ;;
         "udp-block c" | "udp-open c")
-          # Machine c's UDP out (config/nat.sh): blocked, it reaches coturn
-          # over TCP only.
           say "asked: $action"
           if "${COMPOSE[@]}" exec -T nat sh /usr/local/bin/nat.sh udp "$([ "${action% c}" = udp-block ] && echo blocked || echo open)" >/dev/null 2>&1; then
             res=ok
           else res="failed"; fi ;;
         "cut c" | "outage c" | "uncut c" | "direct c" | "nodirect c")
-          # Machine c's media path cut both ways at its router, and back
-          # (config/nat.sh cut; its control channel is untouched): cut, the
-          # flows to coturn and the browsers open now die and new ones pass
-          # (a network change); outage, nothing passes to coturn. direct: a
-          # direct path between machine c and the browsers, and none again.
           say "asked: $action"
           case "$action" in
             "cut c") how="cut on" ;;
@@ -359,14 +252,10 @@ serve_requests() {
           else res="failed"; fi
           say "$out" ;;
         "restart coturn")
-          # coturn restarted, every allocation with it; then the relay meter,
-          # which runs in coturn's network namespace and loses it with the
-          # old container (the cut lane only: no relay accounting runs there).
-          # Answered only once coturn listens again (UDP 3478, TCP 443, read
-          # in their shared network namespace) and the meter has had a
-          # report acknowledged since (its status file, removed first, says
-          # ok): a restart asked before then would meet a relay not back yet,
-          # which is not what the spec is about.
+          # The meter shares coturn's network namespace and loses it with the
+          # old container, so it restarts too. The cut lane only: no relay
+          # accounting runs there. Answered once both are back, or the spec
+          # would meet a relay not up yet.
           say "asked: $action"
           if [ "${E2E_LANE:-}" = cut ] &&
             "${COMPOSE[@]}" exec -T meter rm -f /var/lib/lem-control/meter-status &&
@@ -374,39 +263,30 @@ serve_requests() {
             "${COMPOSE[@]}" restart meter >/dev/null 2>&1 &&
             turn_back; then res=ok; else res="failed"; fi ;;
         "dump control meter")
-          # The control plane's and the relay meter's logs so far, into the
-          # logs volume (/logs/control-meter.log), for a spec to keep as its
-          # evidence: the suites see only the logs volume.
+          # The suites see only the logs volume.
           say "asked: $action"
           if "${COMPOSE[@]}" logs --no-color --timestamps control meter 2>&1 |
             "${COMPOSE[@]}" exec -T dns sh -c 'cat >/logs/control-meter.log.tmp && mv /logs/control-meter.log.tmp /logs/control-meter.log'; then
             res=ok
           else res="failed"; fi ;;
         "reenrol b-engine")
-          # A removed machine enrols again: its state directory moved aside,
-          # as ErrRevoked tells the user, then the engine's container restarts
-          # and machine-engine.sh runs lem enroll.
+          # The state directory moved aside, as ErrRevoked tells the user.
           say "asked: $action"
           if "${COMPOSE[@]}" exec -T b-engine sh -c 'mv "$XDG_STATE_HOME/lem" "$XDG_STATE_HOME/lem.removed"' &&
             "${COMPOSE[@]}" restart b-engine >/dev/null 2>&1; then res=ok; else res="failed"; fi ;;
         *) res="refused: not on the list" ;;
       esac
-      # Written under another name and renamed: the probe reads the answer
-      # as soon as <id>.done exists, and `echo >file` creates it empty first.
+      # Renamed into place: the probe reads <id>.done as soon as it exists.
       "${COMPOSE[@]}" exec -T dns sh -c 'echo "$1" >"/logs/ctl/$2.done.tmp" && mv "/logs/ctl/$2.done.tmp" "/logs/ctl/$2.done" && rm -f "/logs/ctl/$3"' sh "$res" "$id" "$req"
     done
     sleep 1
   done
 }
 
-# The output directory: deleted only if these scripts made it (lib/build.sh).
 OUT="$(lem_fresh_out "$OUT" "$REPO_ROOT/e2e/out")" || exit 1
 
-# The images, once per run, under this checkout's tags, with Lem's builder;
-# then what the rebuild left dangling goes, and the cache is kept bounded.
-# The IDs are recorded for check_images from the build's own metadata
-# (lem_compose_build), not read back from the tags; an image the topology
-# names that the build did not make is recorded as not built.
+# IDs come from the build's own metadata, not read back from the tags, which
+# another build may move.
 build_images() {
   local refs r
   say "building images (lem-e2e/*:$E2E_TAG, builder $LEM_BUILDER)"
@@ -421,16 +301,12 @@ build_images() {
   printf '%s\n' "$E2E_IMAGES" | sed 's/^/==> image /'
 }
 
-# A lane run on its own with E2E_SKIP_BUILD and no record: the tags as they
-# are now (one checkout, one harness run at a time).
 record_images() {
   E2E_IMAGES="$(lem_image_ids $("${COMPOSE[@]}" --profile run config --images | sort -u))"
   export E2E_IMAGES
   printf '%s\n' "$E2E_IMAGES" | sed 's/^/==> image /'
 }
 
-# The guard: the tags still name the IDs this run built, and every container
-# of the topology runs them. Never a silent "Recreate" from other images.
 check_images() {
   if ! lem_check_images "$E2E_IMAGES" "$E2E_PROJECT"; then
     echo "e2e: ABORTING before $1: the images changed under this run (another build moved lem-e2e/*:$E2E_TAG?), and compose would recreate the topology from them" >&2
@@ -438,8 +314,6 @@ check_images() {
   fi
 }
 
-# The full run: images once, then the lanes, each this script again on its
-# own topology, in parallel; a lane's output is $OUT/<lane>.log and $OUT/<lane>/.
 run_lanes() {
   local l nets=() pids=() names=() net lan phases i rc=0
   [ "${LEM_RETRIED_PASS:-}" != report ] || say "a test that passes only on its retry is reported, not fatal (the merge queue, main)"
@@ -448,7 +322,6 @@ run_lanes() {
   trap 'kill "${pids[@]}" 2>/dev/null; wait' INT TERM
   local tok shard name
   for tok in $LANES; do
-    # lane:i/n is shard i of n of that lane, on a topology of its own.
     l="${tok%%:*}" shard="" name="$tok"
     if [ "$tok" != "$l" ]; then
       shard="${tok#*:}"
@@ -460,10 +333,9 @@ run_lanes() {
       name="$l-${shard%/*}"
     fi
     case "$l" in
-      # A machine's removal runs once, in the first shard.
+      # Removal runs once, in the first shard: spec_shard deals it the lightest.
       chromium)
         phases="enroll browsers egress"
-        # The first shard, which deal() gives the lightest share.
         if [ -z "$shard" ] || [ "${shard%/*}" = 1 ]; then phases="enroll browsers revoke egress"; fi
         ;;
       firefox | webkit) phases="enroll browsers egress" ;;
@@ -475,20 +347,15 @@ run_lanes() {
     local projects="$l" pw="${PW_ARGS:-}"
     if [ "$l" = smoke ]; then
       projects=chromium
-      # Every spec named must exist: Playwright would run the others and
-      # drop a renamed one without a word.
+      # Playwright drops a renamed spec without a word.
       for s in ${E2E_SMOKE_SPECS:-baseline signin workspace}; do
         [ -f "$REPO_ROOT/e2e/tests/specs/$s.spec.ts" ] || { echo "e2e: smoke spec e2e/tests/specs/$s.spec.ts does not exist" >&2; return 1; }
         pw="${pw:+$pw }specs/$s.spec.ts"
       done
     fi
-    # The allowance lane: its own control configuration and probe tests.
-    # The samesite lane: frames under u.lem.test, same-site with the
-    # dashboard (the self-host minimum); every other lane's are under
-    # lemhost.test, another registrable domain.
     local cfg="${E2E_CONTROL_CONFIG:-}" run="" suffix="${E2E_SUFFIX:-}"
-    # Its control plane leaves own tabs off on a cross-site layout: TestOwnTabs
-    # checks the switch there (the samesite lane checks the site gate).
+    # The allowance lane leaves own tabs off on a cross-site layout, so
+    # TestOwnTabs checks the switch there; samesite checks the site gate.
     if [ "$l" = allowance ]; then cfg=control-allowance.json run='^(TestRelayAllowance.*|TestOwnTabs)$'; fi
     if [ "$l" = samesite ]; then cfg=control-samesite.json suffix=u.lem.test; fi
     net="$(pick_subnet "${nets[@]}")"
@@ -524,8 +391,6 @@ elif [ -z "${E2E_IMAGES:-}" ]; then
 fi
 
 trap cleanup EXIT
-# A lane stopped by the full run, or a run interrupted, still tears its
-# topology down (EXIT runs on these); one killed outright, by the reaper.
 trap 'exit 143' INT TERM HUP
 start_reaper
 
@@ -536,13 +401,9 @@ check_images up
 say "checking containment"
 check_containment
 
-# The control plane runs signup "allowlist" (e2e/config/control.json): the
-# fake providers' users are allowed through the real admin command, beside
-# the running server, as an operator does. carol at the
-# OIDC fake is left out, and bob-gh's address is unverified at the fake
-# GitHub, so that entry admits nobody: e2e/tests/specs/signup.spec.ts.
-# dave, a stranger to alice's shares, is allowed by his address; erin, whose
-# address is unverified, by her subject (e2e/probe/probe_sharing_test.go).
+# carol is left out on purpose, and bob's GitHub address is unverified so that
+# entry admits nobody (signup.spec.ts). erin is allowed by subject because her
+# address is unverified (probe_sharing_test.go).
 say "allowing the harness's users (lem-control admin allow)"
 for entry in "idp alice@lem.test" "idp bob@lem.test" "github alice@lem.test" "github bob@lem.test" \
   "idp dave@lem.test" "idp https://idp.lem.test erin"; do
@@ -553,7 +414,6 @@ for entry in "idp alice@lem.test" "idp bob@lem.test" "github alice@lem.test" "gi
   fi
 done
 
-# One phase: a runner container, the requests it makes, its exit status.
 phase() {
   local name="$1" code
   shift
@@ -563,11 +423,8 @@ phase() {
   "${COMPOSE[@]}" run --detach --name "$RUNNER" "$@" >/dev/null 2>"$OUT/run-$name.err" ||
     { cat "$OUT/run-$name.err" >&2; exit 1; }
   cat "$OUT/run-$name.err" >&2
-  # The runner just made is checked too: a tag moved between the check
-  # above and `run` would give a runner of other code.
+  # A tag moved between the check above and `run` would give a runner of other code.
   check_images "phase $name (its runner)"
-  # The guard above should make this unreachable: compose recreating any
-  # container would leave the phase testing a topology it did not enrol.
   if grep -q Recreate "$OUT/run-$name.err"; then
     echo "e2e: ABORTING: compose recreated containers of the topology for phase $name" >&2
     exit 1
@@ -580,17 +437,13 @@ phase() {
   grep -E -- '--- (PASS|FAIL|SKIP)|^(PASS|FAIL)$|✘|[0-9]+ (passed|failed|flaky|skipped)|^PASSED ONLY ON RETRY:' "$OUT/$name.log" | tail -80 || true
   say "phase $name: exit $code"
   [ "$code" = "0" ] || rc=1
-  # Where a pass only on retry is not fatal, a lost record fails the lane.
   if [ "$1" = playwright ] && ! lem_retried_record_ok "$copied" "$OUT/playwright-$name" "$OUT/$name.log"; then rc=1; fi
 }
 
 rc=0
 projects=()
 for p in $PROJECTS; do projects+=(--project="$p"); done
-# A shard (E2E_SHARD=i/n, from a lane:i/n): shard i of n of the protocol
-# suite's tests and of the spec files this lane's project runs (listed by
-# Playwright), each dealt by deal(). No --pass-with-no-tests anywhere: an
-# empty shard fails.
+# No --pass-with-no-tests anywhere: an empty shard fails.
 pw_shard=() probe_run="${E2E_PROBE_RUN:-}"
 if [ -n "${E2E_SHARD:-}" ] && [[ " $PHASES " == *" probe "* ]]; then
   [ -z "$probe_run" ] || { echo "e2e: E2E_SHARD and E2E_PROBE_RUN together: the shard would not hold" >&2; exit 2; }
@@ -605,8 +458,8 @@ spec_shard() {
   [ -n "$specs" ] || { echo "e2e: Playwright listed no spec for ${PROJECTS}" >&2; exit 1; }
   w="SPEC_SECONDS_${E2E_LANE:-}"
   deal_check "$n" "${!w:-$SPEC_SECONDS}" <<<"$specs" || exit 1
-  # From the other end: a lane with both suites gives its heaviest protocol
-  # shard the lightest browser shard.
+  # Dealt from the other end: a lane's heaviest probe shard gets its lightest
+  # browser shard.
   got="$(deal "$((n + 1 - i))" "$n" "${!w:-$SPEC_SECONDS}" <<<"$specs")" || exit 1
   mapfile -t pw_shard < <(spec_args <<<"$got")
   say "browser shard $E2E_SHARD: ${pw_shard[*]}"
@@ -620,11 +473,10 @@ for ph in $PHASES; do
       ;;
     probe) phase probe probe -test.v -test.timeout 45m -test.skip '^TestZZEgress$' ${probe_run:+-test.run "$probe_run"} "$@" ;;
     revoke) phase revoke playwright pnpm exec playwright test --project=revoke ;;
-    # Last: what every earlier phase of this topology asked the resolvers.
+    # Last: it checks what every earlier phase asked the resolvers.
     egress) phase egress probe -test.v -test.run '^TestZZEgress$' ;;
     *) echo "e2e: unknown phase $ph" >&2; rc=1 ;;
   esac
-  # A failed enrolment leaves nothing for the rest to test.
   if [ "$ph" = enroll ] && [ "$rc" != 0 ]; then break; fi
 done
 exit "$rc"

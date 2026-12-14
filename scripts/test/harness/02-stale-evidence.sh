@@ -1,12 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
-# ---------------------------------------------------------------------------
-# Harness tests, section 2: stale-evidence.
 # Sourced by scripts/test/harness-test.sh; not run alone.
-# ---------------------------------------------------------------------------
 
-# ---- 2. --stale's evidence --------------------------------------------------
 G=/tmp/gone
 mkdir -p "$G/parent" "$G/nogit" "$G/withgit/.git" "$G/locked/wt" "$G/pathlocked"
 chmod 000 "$G/locked" "$G/pathlocked"

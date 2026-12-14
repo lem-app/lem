@@ -2,101 +2,37 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# ---------------------------------------------------------------------------
-# Build, vet and test the Go module (engine + control plane) inside Docker.
+# Build, vet and test the Go module in Docker; nothing builds or runs on the host.
 #
-# The Go code is never built or run on the host. The image is built with
-# network access (module download only); the tests then run in a container
-# attached to a fresh `--internal` Docker network: it has a NIC but no route
-# out, so nothing under test can reach bitba.ng or anything else.
+# The tests run on a fresh `--internal` network: a NIC but no route out. Not
+# `--network none`: the pion e2e tests in internal/engine/client need a
+# non-loopback interface to gather ICE candidates, and time out without one.
 #
-# Why `--internal` and not `--network none`: the pion in-process e2e tests in
-# internal/engine/client need a non-loopback interface to gather ICE
-# candidates. Under `--network none` (loopback only) those 14 tests time out
-# after ~15 s each. That is expected, not a regression.
+# /tmp is a tmpfs: the installer and SQLite fsync every write, and on a disk
+# shared with other checkouts' runs each fsync waits on theirs. The build's
+# scratch lands there too: t.TempDir follows GOTMPDIR.
 #
-# The container gets no bind mounts, no Docker socket, no --privileged and no
-# host network. The tests run as an unprivileged user, with tmux installed,
-# so the permission and tmux share tests run instead of skipping.
+# The inner loop (a test selection) keeps the Go build cache in a volume of
+# this checkout's, lem-go-cache-<checkout id>. A run's tests can write anything
+# into it and a later run would link it, so its result is never evidence: the
+# full run, the race and tmux modes, CI and release builds mount no such volume.
 #
-# /tmp, where the tests' temporary directories live, is a tmpfs: the
-# installer and the control plane's SQLite fsync every write, as they must,
-# and on a disk shared with other checkouts' runs each fsync waits on the
-# others (internal/install alone took over 10 minutes on a busy machine,
-# 10 seconds on tmpfs). Durability is not what those tests check. The build's
-# scratch (the linked test binaries) is there too: t.TempDir follows
-# GOTMPDIR, so the two cannot be split that way.
+# Only RACE_CP and RACE_ENGINE run under -race: the rest of the module,
+# imported upstream code, is not race-clean.
 #
-# The image also carries a Node binary (no npm packages): the browser modules
-# internal/control/web/lem-protocol.js and lem-wire.js are tested with
-# `node --test` against the same protocol/ vector files as the Go code.
+# The darwin/arm64 build, vet and test link keep Linux-only code out of the
+# engine, installer and release code; macos.yml runs their tests natively.
 #
-# The inner loop (a test selection, below) keeps the Go build cache between
-# runs on a developer machine: a Docker volume of this checkout's
-# (lem-go-cache-<checkout id>, labelled like its images), mounted on
-# $GOCACHE, so a run compiles only what changed since the last. A run's
-# tests can write anything into that volume, and a later run would link it,
-# so its result is a convenience for the developer, never evidence: no
-# gate reads it, nothing that ships is built from it
-# (scripts/release-build.sh mounts no cache or volume), and it is never
-# mounted on CI (GITHUB_ACTIONS=true). The full run (no selection; what
-# scripts/gate.sh and CI call), and the LEM_GO_TEST_RACE=cp and
-# LEM_GO_TEST_TMUX modes, mount no such volume: their cache lives in the
-# container and goes with it, so whatever an earlier run (of an untrusted
-# branch, say) left behind cannot turn their result green. The inner loop
-# empties the volume first when it has grown past LEM_GO_CACHE_MAX_MB
-# (default 8192); Go also drops entries unused for five days. Each inner
-# loop prints `docker volume rm lem-go-cache-<checkout id>`, which removes
-# it. The module cache stays in the image, in the layer that changes only
-# with go.mod and go.sum.
-#
-# Usage:
-# internal/protocol (permit verification, leases, shared state) and the
-# control core, internal/cp (sessions, enrollment, the database), and the
-# engine's resource side, internal/engine/resources (tmux, state, app
-# upstreams), and the engine's transport and identity side
-# (internal/engine/devstate, enroll, host, the SWSP session it drives,
-# and cmd/lem), and the installer (internal/release, internal/install)
-# also run under the race detector; the rest of the module,
-# imported upstream code, has not been made race-clean and is not run with
-# -race here.
-#
-# The engine, the installer and the release code are also built, vetted and
-# linked as test binaries for darwin/arm64, so Linux-only
-# code cannot creep back in; their darwin tests run natively on the macOS
-# job (.github/workflows/macos.yml).
-#
-#   scripts/go-test.sh              # go build, go vet, darwin cross-checks, node --test, go test -race (protocol, cp, engine), go test
+#   scripts/go-test.sh              # the full run
 #   scripts/go-test.sh -v           # the same; extra arguments go to `go test`
 #   scripts/go-test.sh -run Foo ./internal/cp/
-#                                   # the inner loop: with -run or a package path, builds and
-#                                   # runs only that selection, and says what it skipped;
-#                                   # ./... when no package is named. ./... alone is no
-#                                   # selection: the full run.
-#   LEM_GO_TEST_RACE=0 scripts/go-test.sh
-#                                   # the pull-request gate (scripts/gate.sh, gate.yml): the
-#                                   # same, without the race-detector pass (about 8 of its 13
-#                                   # minutes on CI); every package still runs once, without
-#                                   # -race. The race pass runs on main, nightly and full-ci.
-#   LEM_GO_TEST_DARWIN=0 LEM_GO_TEST_RACE=0 scripts/go-test.sh
-#                                   # a pull request's Go job (gate.yml's fast tier): also
-#                                   # without the darwin cross-build (about a minute), which
-#                                   # the merge queue's Go job (gate.yml's or go.yml's) runs
-#   LEM_GO_TEST_RACE=cp scripts/go-test.sh
-#                                   # only the race pass over the control plane and protocol
-#                                   # packages (about 5 minutes on CI): the merge queue runs it
-#                                   # for a control-plane change, as a job beside the one above
-#   LEM_GO_TEST_RACE=engine scripts/go-test.sh
-#                                   # only the race pass over the rest of the full run's race
-#                                   # packages (the engine, cmd/lem, the installer and release
-#                                   # code): go.yml runs it beside LEM_GO_TEST_RACE=cp and =0
-#   LEM_GO_TEST_TMUX=3.8a scripts/go-test.sh
-#                                   # the tmux provider's and the engine's terminal and
-#                                   # sharing tests only, on that tmux release built from its
-#                                   # pinned tarball (docker/go.Dockerfile TMUX): 3.8a the
-#                                   # newest supported (the view guard's copy-mode rewraps
-#                                   # need a 3.7+ server), 3.2a the oldest (Ubuntu 22.04's)
-# ---------------------------------------------------------------------------
+#                                   # the inner loop: builds and runs only that selection
+#                                   # (./... when no package is named; ./... alone is the full run)
+#   LEM_GO_TEST_RACE=0 scripts/go-test.sh     # without the race pass
+#   LEM_GO_TEST_DARWIN=0 scripts/go-test.sh   # without the darwin cross-build
+#   LEM_GO_TEST_RACE=cp scripts/go-test.sh    # only the race pass over RACE_CP (=engine: RACE_ENGINE)
+#   LEM_GO_TEST_TMUX=3.8a scripts/go-test.sh  # only the tmux and terminal-sharing tests, on that
+#                                             # tmux release (docker/go.Dockerfile TMUX); 3.2a the oldest
 
 set -euo pipefail
 
@@ -105,8 +41,8 @@ cd "$REPO_ROOT"
 # shellcheck source=lib/build.sh
 . "$REPO_ROOT/scripts/lib/build.sh"
 
-# This checkout's tag (scripts/lib/build.sh); the run uses the image by the
-# ID just built, so a build elsewhere moving a tag cannot change what runs.
+# The run uses the image by the ID just built: a build elsewhere moving the tag
+# cannot change what runs.
 TMUX_RELEASE="${LEM_GO_TEST_TMUX:-}"
 RACE="${LEM_GO_TEST_RACE:-1}"
 case "$RACE" in 0 | 1 | cp | engine) ;; *) echo "LEM_GO_TEST_RACE is 0, 1, cp or engine, not $RACE" >&2; exit 2 ;; esac
@@ -121,12 +57,9 @@ case "$TMUX_RELEASE" in
 esac
 NETWORK="lem-go-test-$$"
 CONTAINER="lem-go-test-$$"
-# The tests' /tmp in memory (see above).
 SCRATCH=(--tmpfs /tmp:rw,exec,nosuid,nodev,size=4g)
 
-# A test selection among the arguments makes the run the inner loop (above).
-# ./... names the whole module, which is no selection: it is dropped, as
-# the full run tests the whole module anyway.
+# ./... names the whole module, which is no selection.
 SELECT=0
 PKGS=0
 args=()
@@ -140,8 +73,6 @@ for a in "$@"; do
 done
 set -- ${args[@]+"${args[@]}"}
 
-# The build cache (above): a volume of this checkout's for the inner loop
-# off CI; in the container, for this run alone, otherwise.
 CACHE=()
 CACHE_VOLUME=
 CACHE_MAX_MB="${LEM_GO_CACHE_MAX_MB:-8192}"
@@ -150,8 +81,8 @@ if [ "$SELECT" = 1 ] && [ -z "$TMUX_RELEASE" ] && [ "$RACE" != cp ] && [ "$RACE"
   CACHE_VOLUME="lem-go-cache-$LEM_CHECKOUT_ID"
   docker volume create --label "$LEM_LABEL=go-test" --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" \
     "$CACHE_VOLUME" >/dev/null
-  # An existing volume of that name that is not this checkout's is refused:
-  # its contents would become this run's compiled code.
+# A volume of that name that is not this checkout's would become this run's
+# compiled code.
   owner="$(docker volume inspect --format "{{index .Labels \"$LEM_CHECKOUT_LABEL\"}}" "$CACHE_VOLUME")"
   if [ "$owner" != "$LEM_CHECKOUT" ]; then
     echo "lem: volume $CACHE_VOLUME is not this checkout's (label $LEM_CHECKOUT_LABEL=$owner); remove it" >&2
@@ -159,7 +90,6 @@ if [ "$SELECT" = 1 ] && [ -z "$TMUX_RELEASE" ] && [ "$RACE" != cp ] && [ "$RACE"
   fi
   CACHE=(--mount "type=volume,src=$CACHE_VOLUME,dst=/home/lem/.cache/go-build")
 fi
-# Run first in the inner loop's container: the bound on the volume.
 PRELUDE='if [ -n "$CACHE_VOLUME" ]; then s="$(du -sm "$GOCACHE" | cut -f1)"
   if [ "${s:-0}" -gt "$CACHE_MAX_MB" ]; then echo "==> build cache $s MB, over $CACHE_MAX_MB MB: emptied (docker volume rm $CACHE_VOLUME removes it)"; go clean -cache
   else echo "==> build cache $s MB in volume $CACHE_VOLUME (bound $CACHE_MAX_MB MB)"; fi; fi
@@ -177,9 +107,6 @@ rm -f "$IIDFILE"
 lem_after_build
 echo "==> image $IMAGE $IMAGE_ID"
 
-# The container and network are this run's, named and labelled for it, and
-# go on any exit (an interrupted run included); scripts/e2e-clean.sh finds
-# any a killed run left by the label.
 cleanup() {
   docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
   docker network rm "$NETWORK" >/dev/null 2>&1 || true
@@ -193,8 +120,6 @@ docker network create --internal --label "$LEM_LABEL=go-test" \
   --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" "$NETWORK" >/dev/null
 
 if [ -n "$TMUX_RELEASE" ]; then
-  # The tmux provider whole, and the engine's terminal and sharing tests
-  # (view attachments, guests, typists), under the race detector.
   docker run --rm --name "$CONTAINER" --label "$LEM_LABEL=go-test" \
     --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" \
     --network "$NETWORK" \
@@ -230,10 +155,8 @@ if [ "$RACE" = cp ] || [ "$RACE" = engine ]; then
 fi
 
 if [ "$SELECT" = 1 ]; then
-  # The inner loop: what the selection needs and nothing else. The test
-  # result cache stays off (-count=1): it cannot see inputs read outside the
-  # test process, such as the JavaScript node runs for TestGoAndJSAgree, so
-  # a cached pass could hide a failure.
+  # -count=1: the test cache cannot see inputs read outside the test process,
+  # such as the JavaScript node runs for TestGoAndJSAgree.
   [ "$PKGS" = 1 ] || set -- "$@" ./...
   docker run --rm --name "$CONTAINER" --label "$LEM_LABEL=go-test" \
     --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" \
@@ -249,10 +172,7 @@ if [ "$SELECT" = 1 ]; then
   exit 0
 fi
 
-# Each step prints its name so a failure in CI says which gate went red.
-# Extra script arguments (flags without a test selection, such as -v)
-# become `go test` arguments ("$@" inside sh -c) of the race pass and the
-# full pass. The test-key pass keeps its own: a `-tags` there would replace
+# The test-key pass keeps its own arguments: a `-tags` there would replace
 # lem_testkeys.
 docker run --rm --name "$CONTAINER" --label "$LEM_LABEL=go-test" \
   --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" \

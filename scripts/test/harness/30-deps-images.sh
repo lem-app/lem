@@ -1,26 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
-#
-# This file is part of Lem.
-#
-# Lem is free software: you can redistribute it and/or modify it under
-# the terms of the GNU Affero General Public License as published by
-# the Free Software Foundation, either version 3 of the License, or
-# (at your option) any later version.
-#
-# Lem is distributed in the hope that it will be useful, but WITHOUT
-# ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-# or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
-# Public License for more details.
-# ---------------------------------------------------------------------------
-# Harness tests, section 30: the CI dependency images (scripts/lib/build.sh,
-# lem_deps_*): the hash of their inputs, and a job's trust in them, against
-# a fake registry (docker), cosign and curl.
 # Sourced by scripts/test/harness-test.sh; not run alone.
-# ---------------------------------------------------------------------------
 
-# ---- 30. dependency images ----------------------------------------------------
 D=/work/deps-fake
 DB="$D/bin"
 DRT="$D/runner-temp"
@@ -202,7 +184,6 @@ deps_tree
 sed -i 's|^COPY go.mod go.sum ./$|ADD go.mod ./|' "$TREE/$E2E"
 check "deps: ADD is refused" fails h_of $E2E go-deps
 
-# Trust.
 expect_ctx() { printf -- '--build-context\n%s=docker-image://%s@%s' "$1" "$REPO_DEPS" "$2"; }
 deps_reset
 publish $E2E go-deps $DG1

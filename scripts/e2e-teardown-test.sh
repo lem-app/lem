@@ -2,17 +2,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# ---------------------------------------------------------------------------
-# scripts/e2e.sh leaves nothing behind however it ends. For each way a run
-# can die mid-phase, this starts a one-topology run in a scratch project,
-# waits until its runner container is up (a phase is running), ends it that
-# way, and checks that within the bound no container, volume or network
-# carries the project's label:
-#   TERM   the run's own EXIT trap tears down (a stopped CI step, a lane
-#          stopped by the full run)
-#   KILL   the run cannot react; its reaper tears down once its PID is gone
-# Exits non-zero if anything is left. Builds the images like a run.
-# ---------------------------------------------------------------------------
+# scripts/e2e.sh leaves nothing behind however it ends: a run killed
+# mid-phase with TERM (its EXIT trap) or KILL (its reaper) must leave no
+# container, volume or network of its project.
 
 set -uo pipefail
 
@@ -20,16 +12,12 @@ REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
 # shellcheck source=lib/build.sh
 . "$REPO_ROOT/scripts/lib/build.sh"
-# Made (and marked) as e2e.sh makes its output directories, so a later run
-# may delete it (lem_out_dir in lib/build.sh).
-# The base first, as an output directory of its own (marked), so a later
-# e2e.sh run on it may empty it.
+# The base marked first, so a later e2e.sh run may empty it.
 lem_out_dir "${E2E_OUT:-$REPO_ROOT/e2e/out}" >/dev/null || exit 1
 OUT="$(lem_out_dir "${E2E_OUT:-$REPO_ROOT/e2e/out}/teardown-test")" || exit 1
 rc=0
 
-# How many objects carry the project's label; "?" if a listing fails, which
-# never reads as "none left".
+# "?" if a listing fails, which never reads as "none left".
 left() {
   local label="label=com.docker.compose.project=$1" c v n
   c="$(docker ps -aq --filter "$label")" && v="$(docker volume ls -q --filter "$label")" &&
@@ -38,12 +26,11 @@ left() {
 }
 
 for sig in TERM KILL; do
-  # Named for this checkout, as e2e.sh names its runs (e2e-clean.sh --mine).
+  # Named as e2e.sh names its runs, so e2e-clean.sh --mine finds it.
   project="lem-e2e-$LEM_CHECKOUT_ID-td$(od -An -N2 -tx1 /dev/urandom | tr -d ' \n')"
   E2E_PROJECT="$project" E2E_PHASES=enroll E2E_PROJECTS=chromium E2E_OUT="$OUT/$sig" \
     bash scripts/e2e.sh >"$OUT/$sig.log" 2>&1 &
   pid=$!
-  # The enroll phase's runner container is the sign that a phase is running.
   for _ in $(seq 1 900); do
     docker inspect "$project-run" >/dev/null 2>&1 && break
     kill -0 "$pid" 2>/dev/null || break

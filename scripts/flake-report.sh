@@ -2,25 +2,13 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# ---------------------------------------------------------------------------
-# One report from many Playwright runs: every test that did not pass at its
-# first attempt in each of them, by engine, out of how many runs.
+# One report from many Playwright JSON reports: every test that did not pass
+# at its first attempt, by engine, out of how many runs. A retry is not a run.
 #
 #   scripts/flake-report.sh [--title <t>] [--json <file>] <results.json>...
 #
-# Each argument is a run's JSON report (the runtime suite's
-# results/results.json; runtime-e2e.sh copies it to playwright/ and
-# playwright-2/ in its output). A test repeated (--repeat-each, or the same
-# spec in several runs) is one run each time; a retry is not a run. For each
-# test and engine with a failure: runs, failures (first attempts that
-# failed), passed_on_retry (of those, passed at the retry: a flake the gate
-# fails on) and failed (no attempt passed). Prints a Markdown table (the job
-# summary's) under the title; --json writes the rows as a JSON list, sorted,
-# with every run's count (a test and engine with no failure is left out).
 # Exits 1 if any test failed at its first attempt, 0 if none did, 2 if a
-# report cannot be read. Runs where jq is (the CI runner, the harness tests'
-# container).
-# ---------------------------------------------------------------------------
+# report cannot be read.
 
 set -euo pipefail
 shopt -s inherit_errexit
@@ -37,8 +25,7 @@ while [ "$#" -gt 0 ]; do
 done
 [ "$#" -gt 0 ] || { echo "flake-report: name the results.json files" >&2; exit 2; }
 
-# A test's name: the spec file, its describes and title, as the list
-# reporter prints them. Its engine: the project.
+# A test's name as the list reporter prints it.
 # shellcheck disable=SC2016
 prog='
 def tests(p):

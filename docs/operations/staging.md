@@ -82,8 +82,7 @@ default is the hosted service's.
 Unhealthy, and the record proves no migration can have run, it reverts by itself. Otherwise production stays on the new commit, DOWN, and it prints the two ways on: fix forward
 through staging (`lem-promote --fix-forward`), or restore the backup
 ([`backup-restore.md`](backup-restore.md)) with the kept `lem.env` and bundle. A promotion cut short
-(a reboot) is finished or put back by the next `lem-promote`, which first copies its kept files to
-those names. A snapshot of the host before a promotion that migrates is still wise
+(a reboot) is finished or put back by the next `lem-promote`. A snapshot of the host before a promotion that migrates is still wise
 ([`upgrade.md`](upgrade.md) step 2).
 
 The relay meter on the TURN instance runs the lem-control image too. After a promotion, `lem-promote`

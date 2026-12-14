@@ -1,12 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
-# ---------------------------------------------------------------------------
-# Harness tests, section 7: coturn-log.
 # Sourced by scripts/test/harness-test.sh; not run alone.
-# ---------------------------------------------------------------------------
 
-# ---- the relay meter's coturn log: bounded by size ----
 # lem_rotate_coturn_log, as lem-selfcheck runs it every 5 minutes: over the
 # bound, turn.log becomes turn.log.1 (the previous one goes) and coturn is
 # told to reopen; under it, nothing moves. coturn is not running here.

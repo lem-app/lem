@@ -110,8 +110,8 @@ curl -sS -o /dev/null -w '%{http_code}\n' $r --http1.1 -H "Cookie: x=$(head -c 7
 openssl s_client -connect "$CP_IP:443" -servername nothing.example.org </dev/null 2>&1 | grep -c 'BEGIN CERTIFICATE'   # 0
 ```
 
-**The sign-up gate check** (with `LEM_SIGNUP=allowlist`; the hosted service now runs `open`, a public
-alpha, where any account is admitted and this check does not apply). In a browser with the hosts
+**The sign-up gate check** (with `LEM_SIGNUP=allowlist`; with `open` any account is admitted and
+this check does not apply). In a browser with the hosts
 entry, sign in at `https://app.example.org` with an account that is *not* allowed (a second Google
 account). It must end on "No access yet", and on the CP instance `sudo
 /opt/lem/deploy/bin/lem-admin list` must show no new user (a refused sign-in writes no row; the
@@ -120,8 +120,8 @@ docker logs lem-cp-control-1 2>&1 | grep -i refused`. Then sign in as the owner:
 `lem-admin list` shows the entry bound to the owner's subject.
 
 Then the relay: run [`coturn.md`](coturn.md)'s checks against `turn.example.org`. When all of this
-holds, publish the `app` and `*.u` records ([`lightsail.md`](lightsail.md) step 9), then create the
-health checks and alarms (steps 10-11).
+holds, publish the `app` and `*.u` records ([`lightsail.md`](lightsail.md) step 9), then the
+health checks and their alarms (step 10) and the snapshots (step 11).
 
 ## Everyday operations
 
@@ -133,8 +133,8 @@ shows everything.
 
 **Logs.** `sudo docker logs lem-cp-control-1`, `lem-cp-nginx-1` (JSON lines, no query strings),
 `lem-turn-coturn-1`; the host scripts log to the journal under the tag `lem`:
-`journalctl -t lem --since today`. Retention: 20 MB × 10 files per container, about 14 days at the
-alpha's volume (`json-file` rotates by size only).
+`journalctl -t lem --since today`. Retention: 20 MB × 10 files per container (`json-file` rotates by
+size only).
 
 **Restarts.** `sudo docker compose -p lem-cp restart control` (or run `lem-up` after a change): every
 open tab reconnects once, without a click, if it is over within a lease. Never
@@ -195,18 +195,13 @@ first, `sudo cp -p /etc/lem/lem.env /etc/lem/lem.env.pre-<version>`).
 
 2. CP instance: in `/etc/lem/lem.env` set `LEM_TURN_ALLOWANCE=7GB` and `LEM_TURN_REPORT_FROM=` the
    TURN instance's static IPv4; update the bundle to the release, then `sudo
-   /opt/lem/deploy/bin/lem-up` (it renders `control.json` with the allowance and `ttl: 1m`,
-   restarts `control`, and recreates `nginx` with the report path). Check:
+   /opt/lem/deploy/bin/lem-up`. Check (lem-control and the meter log to stderr: hence `2>&1`):
 
    ```sh
    curl -sS -o /dev/null -w '%{http_code}\n' -X POST https://app.example.org/v1/relay/report   # 403: not from the TURN address
-   sudo grep -E '"(ttl|allowance)"' /etc/lem/control/control.json                       # "1m", "7GB"
+   sudo grep -E '"allowance"' /etc/lem/control/control.json                             # "7GB"
    sudo docker logs --since 2m lem-cp-control-1 2>&1 | grep 'relay: fail closed'         # expected until step 3
    ```
-
-   (`lem-up` prints `lem-cp-control-1 Restarting`: it restarts `control` to read the new
-   `control.json`. lem-control, and so the meter, log to stderr: hence `2>&1` before every
-   `grep` of their `docker logs`.)
 
 3. TURN instance: load the same lem-control image as the CP's (`docker load`, the tar's SHA-256
    checked as in [`upgrade.md`](upgrade.md)); in `/etc/lem/lem.env` set `LEM_CONTROL_IMAGE=` to the
@@ -348,7 +343,7 @@ The mail: the `lem-turn-tls` health check's alarm (coturn stopped, so TCP 443 re
 instance:
 
 ```sh
-sudo /opt/lem/deploy/bin/lem-selfcheck status   # this month: 1800 GB of 1800 GB; byte stop: holding (hosted: LEM_BYTE_STOP_GB=1800)
+sudo /opt/lem/deploy/bin/lem-selfcheck status   # this month (<month>): 1800 GB of 1800 GB; byte stop: holding
 journalctl -t lem | grep 'BYTE STOP'              # when, and the count
 sudo docker logs lem-turn-coturn-1 2>&1 | grep 'allocation new' | sed -n 's/.*username=<[0-9]*:\([a-z2-7]*\)>.*/\1/p' | sort | uniq -c | sort -rn | head
 ```

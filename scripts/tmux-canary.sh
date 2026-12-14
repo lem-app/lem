@@ -2,26 +2,13 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# ---------------------------------------------------------------------------
-# The tmux canary: is the view guard's audit table (viewerAudit,
-# internal/engine/resources/internal/tmux/viewaudit.go) still the truth?
-#
-# 1. docker/tmux-canary.Dockerfile, built with network access (the only
-#    step that has any), downloads the source of every tmux release from 3.2
-#    and of master and lists the commands each marks CMD_READONLY
-#    (scripts/tmux-readonly.sh) in readonly.txt. Output only, no image.
-# 2. TestViewerAuditCanary, in the go-test image (scripts/go-test.sh's, by
-#    the ID just built) with no network, compares readonly.txt with the
-#    table: it fails when tmux has released a version that is not in it
-#    (view attachments are refused on it until then), when a release's set
-#    differs, or when master's differs from the newest, and says what to
-#    audit.
-#
-# Run weekly and by hand (.github/workflows/tmux-canary.yml), not as a merge
-# gate: its answer changes when tmux releases, not when a pull request does.
+# The tmux canary: is the view guard's audit table (viewaudit.go) still the
+# truth for every tmux release and master? The sources are fetched in a build
+# (the only step with network); TestViewerAuditCanary compares them with no
+# network. Weekly, not a merge gate: its answer changes when tmux releases,
+# not when a pull request does.
 #
 #   scripts/tmux-canary.sh
-# ---------------------------------------------------------------------------
 
 set -euo pipefail
 
@@ -43,8 +30,7 @@ trap 'exit 143' INT TERM HUP
 
 lem_builder
 echo "==> tmux sources: CMD_READONLY per release and master (network: this build only)"
-# GH_TOKEN (CI's token), if set, only lifts the API rate limit for the
-# release list; it is a build secret, in no layer.
+# GH_TOKEN only lifts the API rate limit; a build secret, in no layer.
 secret=()
 if [ -n "${GH_TOKEN:-}" ]; then secret=(--secret id=github_token,env=GH_TOKEN); fi
 docker buildx build --builder "$LEM_BUILDER" --build-arg STAMP="$(date -u +%Y%m%dT%H%M%S)" \

@@ -2,26 +2,14 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# ---------------------------------------------------------------------------
-# The repository keeps no decision log and no review or requirement ids:
-# code, tests and the documents for people are the record. This check fails
-# on, in a tracked text file: a decision-record id, a path into the removed
-# decision-record folders, the old security-assertion tags, and a section
-# sign before a number unless the same line names the external standard or
-# licence it cites (RFC 8489 §6, OIDC Core §2, AGPL §13).
+# Code, tests and documents are the record: fails on a decision-record id, a
+# path into decision-record folders, a security-assertion tag, or a section
+# sign whose line names no external standard (RFC 8489 §6). Only unambiguous
+# forms: shorter ids collide with real names (tmux's M-1, P-256). The patterns
+# are built from pieces so this file does not match itself.
 #
-# Only the unambiguous forms: shorter ids collide with real names (tmux's
-# M-1, the P-256 curve). The patterns are built from pieces so this file
-# does not match itself. There is no allowlist.
-#
-# Usage:
-#   ./scripts/check-citations.sh        the repository's tracked files
-#   ./scripts/check-citations.sh DIR    every file under DIR (the harness
-#                                       test's planted tree)
-#
-# Exits 0 when nothing is found, 1 otherwise. In GitHub Actions it also
-# emits ::error annotations.
-# ---------------------------------------------------------------------------
+#   scripts/check-citations.sh        the repository's tracked files
+#   scripts/check-citations.sh DIR    every file under DIR
 
 set -euo pipefail
 

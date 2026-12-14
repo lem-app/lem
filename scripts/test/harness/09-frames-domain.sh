@@ -1,12 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
-# ---------------------------------------------------------------------------
-# Harness tests, section 9: frames-domain.
 # Sourced by scripts/test/harness-test.sh; not run alone.
-# ---------------------------------------------------------------------------
 
-# ---- 9. the frames' domain: lem.env checks ----------
 # LEM_ORIGIN_ACME_CNAME: lego's key may replace the whole TXT set at that
 # name, so only a name kept for the challenge is taken.
 cname() { # VALUE: lem_check_acme_cname's verdict, with the hosted names around it

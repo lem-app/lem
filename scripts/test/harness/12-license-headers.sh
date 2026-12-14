@@ -1,12 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
-# ---------------------------------------------------------------------------
-# Harness tests, section 12: license-headers.
 # Sourced by scripts/test/harness-test.sh; not run alone.
-# ---------------------------------------------------------------------------
 
-# ---- 12. licence headers: a BitBang-derived file keeps its own ---------------------------
 not() { ! "$@"; }
 H=/tmp/ht/headers
 rm -rf "$H"

@@ -1,12 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
-# ---------------------------------------------------------------------------
-# Harness tests, section 14: gate-sigint.
 # Sourced by scripts/test/harness-test.sh; not run alone.
-# ---------------------------------------------------------------------------
 
-# ---- 14. scripts/gate.sh: Ctrl-C stops every check and its teardown runs
 # A fake check (gate.sh's test seam): it starts a "harness" child that
 # ignores TERM, as compose would outlive a signal to its parent alone, and
 # on TERM tears it down (KILL) and records it.

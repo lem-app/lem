@@ -261,10 +261,10 @@ Envelope: `kind` (the message name), beside the message's own members.
 
 | Code | Meaning |
 |---|---|
-| 4000 | Re-authenticate: session limit (24 h) or a changed anchor set |
+| 4000 | Reconnect and authenticate again: the session's age limit, a changed anchor set, the CP restarting, or a socket that fell behind |
 | 4001 | Any authentication failure, unknown machine included |
 | 4002 | Protocol: oversize, malformed, unknown type or member, other `v` |
-| 4003 | No common version. The engine retries on its normal backoff (1 s doubling to 60 s, ±20 %) and a 4003 session never resets that backoff, so it settles at one attempt a minute |
+| 4003 | No common version. The engine retries on its normal backoff, which a 4003 session never resets |
 | 4009 | Superseded by a newer session of the same machine |
 | 4010 | Machine revoked: the engine stops retrying |
 
@@ -275,217 +275,171 @@ instead: 401 `unauthenticated`, 403 `forbidden_origin`, or 429 `rate_limited` (8
 
 | Code | Meaning | The dashboard |
 |---|---|---|
-| 4000 | The CP is restarting, or this socket fell behind (its send queue filled) | Reconnects with backoff. The connections this socket opened are no longer extended and end within their lease (300 s); the dashboard keeps each meanwhile and reconnects it once signaling and its machine are back, or takes an established one back on its new socket by an ICE restart ("ICE restart" below) |
+| 4000 | The CP is restarting, or this socket fell behind | Reconnects with backoff. Its connections are no longer extended and end within their lease (300 s); the dashboard reconnects each once signaling and its machine are back, or takes an established one back by an ICE restart |
 | 4001 | The session ended: sign-out, expiry, revocation or a disabled user | Does not reconnect; ends its connections at once; signs in again |
-| 4002 | Protocol: oversize, malformed, unknown type or member, other `v`, or over 1200 messages a minute; or an upgrade naming no `user` (closed at once) | Does not reconnect automatically: it is a bug. Ends its connections at once |
-| 4003 | The upgrade's `user` is not the session's user: the browser signed in as someone else in another tab (closed at once) | Does not reconnect; ends the page's sign-in, saying so |
+| 4002 | Protocol: oversize, malformed, unknown type or member, other `v`, or over 1,200 messages a minute; or an upgrade naming no `user` | Does not reconnect: it is a bug. Ends its connections at once |
+| 4003 | The upgrade's `user` is not the session's user (another tab signed in as someone else) | Does not reconnect; ends the page's sign-in, saying so |
 
 ## The page's user (dashboard requests)
 
-The session cookie is the browser's, shared by every tab, while a dashboard page is built for the
-user it loaded as. So every cookie-authenticated request names that user, and the CP refuses it
-unless it is the session's user:
+The session cookie is shared by every tab, while a page is built for the user it loaded as, so
+every cookie-authenticated request names that user and the CP refuses it unless it is the
+session's user:
 
-- an HTTP request sends the header `Lem-User: <user id>`; a WebSocket upgrade (`/v1/signaling`),
-  whose headers a browser cannot set, sends `?user=<user id>`;
-- checked after the Origin rule and the session (401 first), before the route's handler: another
-  user is 403 `user_mismatch`, none (absent, empty or repeated) is 400 `bad_request`; on an
-  upgrade, the socket is closed at once with 4003 or 4002 instead;
-- exempt: `GET /v1/me` alone, from which the page learns its user. `POST /auth/logout` is bound by
-  its `?session=` instead; the sign-in, callback and step-up navigations and the engine routes carry
-  no such header;
-- `user_mismatch` from any request ends the page's sign-in: the dashboard tries nothing again.
-  `workspace.put.request` and `connection.create.request` also name the user in their body.
+- HTTP sends the header `Lem-User: <user id>`; the `/v1/signaling` upgrade, whose headers a
+  browser cannot set, sends `?user=<user id>`.
+- Checked after the Origin rule and the session (401 first), before the route's handler: another
+  user is 403 `user_mismatch`, none (absent, empty or repeated) is 400 `bad_request`; on an upgrade
+  the socket is closed at once with 4003 or 4002 instead.
+- Exempt: `GET /v1/me`, from which the page learns its user. `POST /auth/logout` is bound by its
+  `?session=` instead; navigations and engine routes carry no such header.
+- `user_mismatch` ends the page's sign-in: the dashboard tries nothing again.
 
-## Versions and upgrades (control channel)
+## Versions (control channel)
 
-The control channel is the one hop across which the two ends upgrade independently: self-hosted
-engines upgrade apart from the CP. The dashboard and frames are served by the CP itself.
+Self-hosted engines upgrade apart from the CP, so this is the one hop that negotiates a version.
 
-- `auth.challenge`, `auth.response`, `auth.ok`, `hello` and `hello_ack` are **frozen at v1 forever**
-  on `/v1/engine/control`: every version of either end sends and accepts them exactly as defined
-  here, with `v: 1`. `hello_ack` is included because it is sent before the chosen version takes
-  effect. The freeze takes effect at v0.1.4, the first release that serves the channel at this
-  endpoint (`hello_ack` gained `origin_suffix` and `origin_port` before any release).
-- A change to the frozen messages themselves cannot be negotiated, since `hello` carries the
-  negotiation: it moves the channel to a new endpoint and retires the old one. v0.1.4 did that when
-  it renamed their members, and `v` stayed 1: the freeze holds per endpoint, v1 at
-  `/v1/engine/control` has only ever meant the renamed messages, and a 2 would buy nothing (no engine
-  speaks the old ones there, and `hello.proto` holds 1 forever). An engine that
-  dials a retired endpoint gets 410 Gone on the upgrade request, before any message, and retries
-  on its normal backoff, never reset.
-- `hello.proto` lists every version the engine speaks (1 to 8 of them) and always contains 1.
-- `hello_ack.proto` is the version the CP chose from that list. From then on both ends send only
-  that version's message types and members, with `v` equal to it. Anything else is still refused
-  (4002), because both ends know what they agreed.
-- No common version: the CP closes with 4003 instead of sending `hello_ack`. An engine given a
-  `hello_ack.proto` it did not list also closes with 4003. Neither reconnects faster than the normal
-  backoff.
+- `auth.challenge`, `auth.response`, `auth.ok`, `hello`, `hello_ack`
+  are **frozen at v1 forever** on `/v1/engine/control`: every release of either end sends and
+  accepts them exactly as defined here. They carry the negotiation, so a change to them moves the
+  channel to a new endpoint; a retired endpoint answers the upgrade 410 Gone, and the engine
+  retries on its normal backoff, never reset.
+- `hello.proto` lists every version the engine speaks; `hello_ack.proto` is the one the CP chose.
+  From then on both ends send only that version's messages and members, with `v` equal to it.
+  No common version: the CP closes 4003 instead of `hello_ack`, and an engine given a version it did
+  not list closes 4003 too.
 - A change is a new version, never a tolerated unknown member or a new `hello.capabilities` value.
-  A member marked "from vN" exists only in messages of version N and later: in an earlier one it is
-  refused like an unknown member, so an end never sends it on a session that did not choose N.
-- The versions: **1**, everything not marked otherwise; **2**, sharing between Lem users:
-  `policy.revoke.grants`, `inventory.snapshot.grants` and `attached_by`, the `share.grant`
-  operation and guest permits (`pv` 2, `grt`, `terminal.view`), which the CP sends and mints only on
-  a session that chose 2; **3**, app discovery: `operation.result.sealed`, which
-  carries the answer of the `app.discover` operation sealed to the `reply_key` its document named.
-  The CP sends `app.discover` only on a session that chose 3 (else the dashboard's request is 409
-  `engine_outdated`), and the engine refuses it on any other; **4**, sharing apps:
-  `share.grant` on an app (role `app.user`) and its `repin`, `inventory.snapshot.grants[].held`,
-  `attached_by` entries for apps (mode `use`), and guest permits for apps (`app.open` under `grt`);
-  see "Sharing apps" below; **5**, the ICE restart: `connection.restart` and
-  `connection.disconnected`, see "ICE restart" below. Versions are cumulative, so the CP offers 3
-  only where it offers 2, 4 only where it offers 3, and 5 only where it offers 4, with sharing on
-  (whether the deployment has `app_sharing` or not): offering 5 without sharing would admit
-  sharing's messages too.
+  What is marked "from vN" is refused, like an unknown member, in a message of an earlier version.
+- Versions are cumulative: the CP offers 2 to 5 together, and only with sharing on, since offering
+  any of them alone would admit sharing's messages too.
 - An operation document carries no `v`: it is checked at the version of the session that carries
-  it (`wire.ValidateOperationAt`, `DecodeOperationAt`, `EncodeOperationAt`), so a message or member
-  marked "from vN" is refused in a document for a session below N. Checked without a session
-  (`wire.Validate`) a document is taken at the newest version.
+  it (`wire.ValidateOperationAt`), and without one (`wire.Validate`) at the newest.
+
+| Version | For | Marked "from vN" |
+|---|---|---|
+| 2 | sharing between Lem users | `inventory.snapshot.grants`, `inventory.snapshot.attached_by`, `policy.revoke.grants`, operation `share.grant` |
+| 3 | app discovery | `operation.result.sealed`, operation `app.discover` |
+| 4 | sharing apps | `inventory.snapshot.grants[].held`, `inventory.snapshot.attached_by[]` as {resource: `app_id`, sub: `str16`, mode: `"use"`}, `share.grant.target` |
+| 5 | the ICE restart | control `connection.restart`, control `connection.disconnected` |
+
+Version 2 also brings guest permits (`pv` 2, `grt`, `terminal.view`) and version 4 app guest
+permits (`app.open` under `grt`): the CP sends what a version adds, and mints those permits, only on
+a session that chose it; a request that needs a later one is 409 `engine_outdated`.
 
 ## Routing rules (control plane)
 
-- The CP relays a host's `connection.offer`, `connection.ice`, `connection.error`,
-  `connection.established` and `connection.closed` only for a `cid` it assigned to **that machine**,
-  and only to the signaling session that opened it. A browser's `connection.answer`,
-  `connection.ice` and `connection.client_error` are relayed only for that session's own `cid`s.
-  A host's `connection.disconnected` goes, like them, only to the socket that
-  holds the `cid`, and a restart moves a `cid` to another socket only under "ICE restart" below.
-- A host's `operation.result` is routed by (machine, `request_id`) to the request, then by
-  (machine, key) to the session that requested it. The relayed form carries `machine_id` and `key`
-  and never `reason`, which stays in the CP's audit, as does `connection.error.reason`. The CP
-  never copies a `reason` into `error.message` or any other relayed text. A refusal without `key`
-  is relayed with the key the CP returned in `202 {key}` for that request.
+- The CP relays a host's connection messages only for a `cid` it assigned to **that machine**, and
+  only to the signaling socket that holds it; a browser's only for that session's own `cid`s.
+- A host's `operation.result` is routed by (machine, `request_id`) to the request, then by (machine,
+  key) to the session that asked. `reason` (and `connection.error.reason`) stays in the CP's audit:
+  the CP never copies it into any relayed text. A refusal without `key` is relayed with the key the
+  CP returned in `202 {key}`.
 - A result goes to the session's sockets open when it arrives and is not kept. A browser that may
-  have missed one (its socket reopened, or no final result came) sends the same
-  `operation.create.request` again: the same document bytes, so the same key. The CP signs it
-  with a fresh permit and the engine answers from its operation log. A final
-  result for a key ends the session's other routes for that key on that machine. A key-less
-  final result ends only its own route, and is not relayed while the session holds another
-  route for that machine and key.
+  have missed one sends the same `operation.create.request` again: the same bytes, so the same key,
+  answered from the engine's operation log. A final result for a key ends the session's other
+  routes for that key on that machine.
 - The CP checks that `hello.machine_id` is the machine that authenticated, and parses an operation
-  document with the operation channel's schema before minting its permit. It relays the document's
-  bytes unchanged.
+  document with the operation channel's schema before minting its permit; it relays the bytes
+  unchanged.
 
 ## ICE restart
 
-An established connection's ICE path can be replaced without a new connection: the DTLS and SCTP
-associations, the data channel and its streams stay, so nothing in flight is lost and no permit
-is spent. The host stays the only offerer.
+An established connection's ICE path is replaced without a new connection: DTLS, SCTP and the data
+channel stay, nothing in flight is lost and no permit is spent. The host stays the only offerer.
 
-- The dashboard sends signaling `connection.restart {cid}` on the socket it has now, possibly a new
-  one. A signaling socket that closes leaves its established connections with the CP, not
-  extended and relayed nothing, until their lease lapses or a restart takes them back; every
-  revocation still finds them.
-- The CP takes a connection back only for the same user, sign-in session and tab session and key
-  (none for the dashboard's), from a socket that is the connection's own or from one whose own
-  socket closed; established and within its lease; with no restart in flight (10 s) and none in
-  the last 5 s; on an engine session at version 5. It then checks again everything a lease
-  extension checks; a connection that fails it is revoked on its host. Anything else is answered
-  with the uniform `connection.error {code: rejected}`, the same as for an unknown `cid`.
-- Accepted, the CP mints fresh ICE servers for the connection's own pool and transport, charged
-  as a new connection's (a relay-only connection with no relay to give is refused), extends the
-  lease, answers `connection.restarting {cid, ice_servers}`, and sends the host
-  `connection.restart {cid, ice_servers}` with the host's share of them, as on `connection.request`.
-- The host restarts only a connection it holds established whose lease grants now, with no restart
-  in flight and none in the last 5 s; any refusal ends the connection. It keeps its certificate and
-  its ICE transport policy (relay only stays relay only), and sends a new `connection.offer` with the
-  same fp_H and a fresh `hp`. The dashboard checks fp_H is unchanged and `hp` again; the host takes
-  one `connection.answer` whose fp_B is `cnf`, and ends the connection on any other.
+- The dashboard sends `connection.restart {cid}` on the signaling socket it has now. A socket that
+  closes leaves its connections with the CP, not extended, until their lease lapses or a restart
+  takes them back; revocation still finds them.
+- The CP takes one back only for the same user, sign-in, tab session and key, from the connection's
+  own socket or one whose socket closed; established, within its lease, no restart in flight (10 s)
+  and none in the last 5 s, on an engine session at v5. It re-checks what a lease extension
+  checks and revokes on the host a connection that fails. Anything else gets the uniform
+  `connection.error {code: rejected}`, as an unknown `cid` does.
+- Accepted, the CP mints fresh ICE servers charged as a new connection's (relay only with no relay to
+  give is refused), extends the lease, answers `connection.restarting` and sends the host
+  `connection.restart`.
+- The host paces restarts a second shorter (9 s, 4 s), so it never refuses one the CP accepted; any
+  refusal ends the connection. It keeps its certificate and transport policy, and sends a new
+  `connection.offer` with the same fp_H and a fresh `hp`. The dashboard checks both; the host takes
+  one `connection.answer` whose fp_B is `cnf` and ends the connection on any other.
 - The offer, the answer and up to 100 candidates each way are counted again from each restart.
-- Once it took the answer, the host sends stream-0 `session.ping`. When its `session.pong` comes
-  back, the host checks again that the peer's certificate is `cnf` and, for relay only, that the
-  selected pair is relayed, and only then sends `connection.established`. ICE alone never does.
-- The host sends `connection.disconnected {cid}` when an established connection's ICE goes
-  disconnected, at most once per connection in 5 s and never during a restart; the CP relays it
-  as signaling `connection.disconnected`, at most once per connection in 5 s. It ends nothing.
+- The host then sends stream-0 `session.ping`; on its `session.pong` it checks again that the
+  peer's certificate is `cnf` and, for relay only, that the selected pair is relayed, and only then
+  sends `connection.established`. ICE alone never does.
+- `connection.disconnected` is at most once per connection in 5 s, never during a restart, and ends
+  nothing.
 
 ## Display text
 
-The `text`, `label` and `path` formats refuse C0, DEL and C1 controls, bidi controls, the line and
-paragraph separators, invisible characters (soft hyphen, zero-width space, ZWNJ, ZWJ, word joiner
-and invisible operators, U+180E, the BOM), tag characters and noncharacters. `label` and `path`
-also refuse `#`, and `path` refuses `;`.
+The `text`, `label` and `path` formats refuse U+0000–U+001F, U+007F–U+009F, U+00AD, U+061C, U+180E, U+200B–U+200F, U+2028–U+202E, U+2060–U+2064, U+2066–U+2069, U+FDD0–U+FDEF, U+FEFF, U+E0000–U+E007F and the last two code points of every plane. `label` and `path` also refuse `#`; `path`
+refuses `;` and must start with `/`.
 
-- **Text a user types** (labels, aliases) is refused when it breaks the rule. The dashboard says why.
-- **Text from an identity provider** (approver and tenant names, emails) is **sanitised by the CP**:
-  refused characters are stripped (`wire.SanitizeText`), never refused. A name with ZWNJ (Persian)
-  or a ZWJ emoji must not break enrollment or sign-in.
-- LATER: a narrower rule, with ZWJ only between two emoji, tags only in a run after U+1F3F4, and ZWNJ
-  only after a letter of a joining script. The alpha keeps the strict rule.
+- **Text a user types** (labels, aliases) is refused when it breaks the rule.
+- **Text from an identity provider** (names, emails) is stripped of those characters by the CP
+  (`wire.SanitizeText`), never refused, so a name with ZWNJ or a ZWJ emoji cannot break
+  enrollment or sign-in.
 
 ## ICE candidates
 
-Every candidate belongs to the single data m-line of the offer (BUNDLE, one data channel section).
-A receiver adds it with `sdpMid: "0"` and `sdpMLineIndex: 0` (`wire.ICEMid`, `wire.ICEMLineIndex`,
-`iceCandidateInit` in `lem-wire.js`). `candidate` is the attribute value without `a=`; an empty one
-marks the end of candidates. Receivers accept at most 100 per `cid`.
+Every candidate belongs to the offer's single data m-line (BUNDLE): a receiver adds it with
+`sdpMid: "0"` and `sdpMLineIndex: 0`. `candidate` is the attribute value without `a=`; an empty one
+ends the candidates. Receivers accept at most 100 per `cid`.
 
 ## Data-plane frames (not seen by the control plane)
 
-These travel inside the DTLS data channel between the host and the resource frame, so no
-contract channel above carries them and the control plane never sees or relays them.
+These travel inside the DTLS data channel between the host and the resource frame.
 
 | Name | Direction | When | Fields |
 |---|---|---|---|
 | `session.hello` | host→frame | the first stream-0 frame of a connection (an SWSP control frame, SYN\|FIN), sent only after the host's post-DTLS certificate check passes | `type` `"session.hello"`; `cid` `id16` |
 | `session.ping` | host→frame | in an ICE restart, once the host took the restart's answer: an SWSP control frame, SYN\|FIN | `type` `"session.ping"`; `n` 16 random bytes, base64url |
-| `session.pong` | frame→host | the answer to `session.ping`, in the frame's open phase only; the host takes one whose `n` is the restart's and sends `connection.established` then | `type` `"session.pong"`; `n` as received |
+| `session.pong` | frame→host | the answer to `session.ping`; the host takes one whose `n` is the restart's | `type` `"session.pong"`; `n` as received |
 
-The browser sends nothing on the data channel before it has received `session.hello` with its own
-`cid`, and closes the connection if the first frame is anything else. A peer that speaks first
-gets one stream-0 frame, `{"type":"error","message":"protocol: frame before session.hello"}`,
-and the host closes the connection 250 ms later; nothing that peer sent is read.
+The browser sends nothing before `session.hello` with its own `cid`, and closes the connection if
+the first frame is anything else. A peer that speaks first gets one stream-0 frame,
+`{"type":"error","message":"protocol: frame before session.hello"}`, and is closed 250 ms later;
+nothing it sent is read.
 
-Stream limits: a connection holds at most 64 open streams and 16 MiB of received
-data not yet taken (1 MiB per stream, its window); all connections to one resource together at
-most 128 streams and 16 MiB; app connections of one host together at most 512 streams, and while
-they hold 64 MiB no new app stream is admitted; past 128 MiB a frame is refused unless its stream
-holds under 64 KiB. Terminal connections are outside the host-wide limits. A SYN beyond a limit
-is reset `{code: "busy", message: "busy"}` before admission; a frame beyond a byte limit
-resets its stream with the same `busy`. The reset names no limit.
+Stream limits, so no peer can hold the host's memory or descriptors: a connection at most 64 open
+streams and 16 MiB received and not yet taken (1 MiB per stream, its window); one resource's
+connections together 128 streams and 16 MiB; one host's app connections 512 streams, no new app
+stream while they hold 64 MiB, and past 128 MiB a frame only for a stream holding under 64 KiB.
+Terminal connections are outside the host-wide limits, so no app can refuse a terminal anything.
+A SYN past a limit is reset `{code: "busy", message: "busy"}` before admission, and a frame past a
+byte limit resets its stream the same way: the reset names no limit.
 
 ### Terminal stream
 
-SYN `{"type":"terminal","resource":<trm_ id>,"mode":"control"|"view","cols","rows"[,"copy":false]}`;
-`"copy":false` declines the terminal's program copies (the browser has them Off for the machine):
-the engine starts no watch for that attachment and hands it no copy. Absent (or true), the attachment
-takes them; any other value is refused `invalid_argument`; an engine without program copy (v0.1.4 and
-older) ignores the member. The engine's SYN reply says what it takes beyond tags 0 to 4:
-`{"scroll":true}` tag 5, `"history":true` tag 6, `"copy":true` it carries program copies (an OSC 52
-set in tag 1), whatever this attachment asked; an engine that takes none replies empty
-(v0.1.4 takes tag 5 without saying so: the dashboard's `init` `scroll`). `"mode":"view"` (control
-version 2) is a read-only attachment: the engine passes only tag 6 from the frame
-(tags 0, 4, 5 and any other are dropped); it opens the attachment at the window's own size, never
-the SYN's, and its reply carries that size, `"cols","rows"`, for the frame to draw at. When the
-window's size changes, the engine resizes the view's PTY itself and first sends tag 7 with the new
-size; the frame redraws at it and sends nothing back. The frame opens a view stream when the
-dashboard's `offer` for the connection says `"mode":"view"`. DAT payloads start with a tag
-byte; integers are little-endian.
+SYN `{"type":"terminal","resource":<trm_ id>,"mode":"control"|"view","cols","rows"[,"copy":false]}`.
+`"copy":false` declines the program's copies (OSC 52): the engine starts no watch and hands this
+attachment none; absent or true takes them, any other value is `invalid_argument`. The engine's SYN
+reply says what it takes beyond tags 0 to 4: `"scroll":true` tag 5 (never on a view),
+`"history":true` tag 6, `"copy":true` it carries program copies; empty, none of them.
+`"mode":"view"` (control v2) is read-only: the engine passes only tag 6 from the frame and drops
+every other, opens at the window's own size (never the SYN's) and replies `"cols","rows"`, and on
+a window resize sends tag 7 before resizing the view. DAT payloads start with a tag byte;
+integers are little-endian.
 
 | Tag | Direction | Payload |
 |---|---|---|
 | 0 stdin | frame→engine | the bytes typed |
-| 1 stdout, 2 stderr | engine→frame | the attach client's output |
+| 1 stdout | engine→frame | the attach client's output (the frame takes 2, stderr, alike; the engine sends none) |
 | 4 resize | frame→engine | cols u16, rows u16 (clamped to 2..1000) |
-| 5 scroll | frame→engine | lines i16: > 0 back into the pane's history (tmux copy mode), < 0 forward, 0 the live screen; a pane in its alternate screen gets Up or Down keys |
+| 5 scroll | frame→engine | lines i16: > 0 back into the pane's history, < 0 forward, 0 the live screen |
 | 6 history | frame→engine | exactly 12 bytes: op u8 (1 open, 2 page, 3 close), snap u32, from u32, lines u16 (1..1000; 0 for close) |
 | 6 history | engine→frame | op u8, snap u32, total u32, from u32, count u16, flags u8 (1 alternate screen, 2 unavailable, 4 gone, 8 cut), then count lines ended by `\n`; at most 32 KiB in all |
-| 7 size | engine→frame | view streams only: exactly 5 bytes, cols u16, rows u16 (each 2..1000): the window's new size |
+| 7 size | engine→frame | view streams only: exactly 5 bytes, cols u16, rows u16 (each 2..1000) |
 
-Tag 6 is the history view's: open takes a snapshot of the active pane's history and screen
-(`capture-pane -p -e -J`), page reads it a page at a time from the newest line back (from counts
-the lines already read), close drops it. The text is SGR and characters only, and each answer
-starts from the default attributes. Answers come in request order, one DAT each; close has none.
-Vectors: `protocol/vectors/wire/terminal-history.json` and, for tag 7,
-`protocol/vectors/wire/terminal-size.json`.
+Tag 6: open snapshots the active pane's history and screen, page reads it from the newest line
+back (from counts the lines already read), close drops it. Text is SGR and characters only, each
+answer starting from the default attributes; answers come in request order, one DAT each, none for
+close. Vectors: `protocol/vectors/wire/terminal-history.json`, `terminal-size.json`.
 
 ## App discovery's sealed answer (not readable by the control plane)
 
-`app.discover` travels as every operation does, through the CP, but its answer must not be
-readable there: the machine's listening ports, their owners and process names are the owner's.
-The dashboard makes a P-256 key pair for each request (WebCrypto, private key
-not extractable) and sends the public key as `args.reply_key`. The engine answers in
+`app.discover` travels through the CP as every operation does, but the machine's listening ports,
+their owners and process names are the owner's. The dashboard makes a P-256 key pair per request
+(private key not extractable) and sends the public key as `args.reply_key`; the engine answers in
 `operation.result.sealed`:
 
 ```
@@ -494,231 +448,144 @@ okm    = HKDF-SHA256(Z, salt = E ‖ R, info = "lem-app-discover-v1" ‖ 0x00 �
 sealed = E ‖ AES-256-GCM(okm[0:32], nonce = okm[32:44], plaintext, no associated data)
 ```
 
-`key` is the document's idempotency key, so an answer opens only for the request it answers.
-The plaintext is one `app_discovery` value (Types), validated against the schema after it opens:
-at most 200 listeners, the engine user's own first, each the port, the address `app.create`
-would pin, whether another user listens (with that UID and user name when it is one user) and,
-for the engine's user's own listeners only, a process name and the page title its `GET /`
-answered (fetched through the dial guard, bounded, made plain). The title is text
-a local program chose: it is shown as text, never as markup or a link. The CP relays `sealed`
-only on the result of the `app.discover` it relayed, to the session that asked, and keeps nothing
-of it; the engine records no operation for it and keeps no answer. Vectors:
-`protocol/app-discover-v1-vectors.json`.
+`key` is the document's idempotency key, so an answer opens only for the request it answers. The
+plaintext is one `app_discovery` (Types), validated after it opens. A title is text a local program
+chose: shown as text, never as markup or a link. The CP relays `sealed` only on the result of the
+`app.discover` it relayed, to the session that asked, and keeps nothing of it; the engine keeps no
+answer. Vectors: `protocol/app-discover-v1-vectors.json`.
 
-`app.discover` is not read-only. Listing reads the listener tables only. Titles make one HTTP
-`GET /` to each of the owner's own listeners not on the engine's skip list, each time the
-dialog is opened or refreshed, and a listener that serves one client only (`nc -l`, a debugger
-waiting for its client) can be used up by it.
+The seal keeps the list from a passive or curious control plane (relay, logs, database), not from
+an active compromised one, which holds the permit key and can ask with its own `reply_key` or seal a
+forged list. The answer is not padded: the CP sees its size and timing.
 
-The seal keeps the list from a passive or curious control plane (relay, logs, database). It does
-not protect against an active, compromised one, which holds the permit signing key: it can mint
-its own `app.discover` with its own `reply_key`, or seal a forged list to the page (a
-compromised CP has full owner authority). The answer is not padded, so the CP sees its size and
-timing.
+## Sharing apps (control v4)
 
-## Sharing apps (control version 4)
+A user shares one app with another Lem user, role `app.user` ("Can use", action `app.open`), through
+the same grants, invitations, confirm, revocation and expiry as terminals. The app sees a guest's
+request exactly as the owner's: from loopback, with no header naming the guest.
 
-A user shares one app with another Lem user, role `app.user` ("Can use", action `app.open`), as
-terminals are shared: the same grant store, invitations, confirm, revocation and expiry.
-The app sees every guest request exactly as the owner's: from loopback, with no header naming the
-guest.
+**The version gate.** Engines at v2 and v3 accept an app grant without the controls below, so:
 
-**The version gate**. Engines at control versions 2 and 3 (from v0.1.7)
-accept a `share.grant` on an app and admit its guests without any of the controls below, so:
+- The CP sends an app `share.grant` (grant or `repin`) and mints an app guest permit only on a
+  session at v4 or later (`wire.EncodeOperationAt` refuses one below). Below it, confirming an app
+  share is 409 `engine_outdated` (503 `unavailable` while the machine is offline) and the share stays
+  `accepted`; a guest's `connection.create.request` for the app is the uniform `not_found`. When such a
+  session authenticates, the CP revokes every active app share's grant of that machine before the
+  session is routable, and reconciliation ends them `lost_on_machine`. Reconciliation with a session
+  below v4 revokes every app grant the engine reports, whatever the CP holds.
+- An engine at v4 or later refuses, on a session below it, an app `share.grant` (`scope`) and an app
+  guest permit (`principal`), and ends the app guest leases admitted before the session changed.
+- The deployment's own gate is `me.response` `app_sharing` (frames cross-site with the dashboard).
+  It decides the routes, never the version. Off, app shares stay listed but give no access.
 
-- The CP sends `share.grant` on an `app_` target (a grant or a `repin`) and mints a guest permit for
-  an app only on a session that negotiated 4. It builds the document with
-  `wire.EncodeOperationAt(session version, …)`, which refuses an app grant below 4. On a machine
-  whose session is below 4, confirming an app share is 409 `engine_outdated` (503 `unavailable`
-  while the machine is offline), an acceptance gives nothing, and the share stays `accepted`;
-  `share.repin.request` is `engine_outdated`; a guest's `connection.create.request` for the app is
-  the uniform `not_found`, and a guest permit minted for one engine session is sent to no other.
-  When a session below 4 authenticates, the CP revokes (`policy.revoke` `grants`) every active app
-  share's grant of that machine before the session is routable.
-- An engine at 4 refuses, on a session below 4, an app `share.grant` (permit refused, `scope`) and an
-  app guest permit (`principal`), and ends the app guest leases admitted before the session changed
-  (`protocol.Session.AppSharing`).
-- Reconciliation with a session below 4 revokes (`policy.revoke` `grants`) every app grant the
-  engine reports, whatever the CP holds, and an active app share of that machine ends
-  `lost_on_machine`: no such engine should hold one, and none of its guests could be admitted.
-- The deployment's own gate is `me.response` `app_sharing` (its resource frames cross-site with the
-  dashboard). It decides the routes, never the version: a CP with sharing on
-  offers 4 either way. With the gate off, app shares stay listed (an active one stays `active`), but
-  give no access: no grant, repin or guest permit is made for an app.
+**`share.grant` on an app.** `not_after` at most 90 days after the operation; `display` is not
+sent. With the grant the engine pins, for guests only, the program serving the app's port (a hash of
+its executable path, working directory and arguments, never sent anywhere). Nothing listening, or a
+program it cannot tell, refuses the grant `unavailable` and records nothing. A renewal keeps its pin.
 
-**`share.grant` on an app.** Target `{"kind":"app","id":<app_ id>}`, role `app.user` only;
-`not_after` at most 90 days after the operation, CP time; `display` is not sent (an engine ignores
-it: nothing is drawn inside an app). With the grant the engine pins, for guests only, the program
-that serves the app's port: a hash of the listening process's executable path, working directory
-and arguments, kept with the grant in the engine's state and never sent anywhere. An app must be
-running to be shared: when nothing of its listener UID listens on the port, or the program serving
-it cannot be told, the engine refuses the grant `unavailable` (retryable; nothing is recorded, so
-a resend once the app runs is answered afresh). No pin is taken later. The CP's `503 unavailable`
-on `share.confirm.request` and `share.repin.request` therefore means the machine is offline or the
-app is not running. A renewal keeps its pin and needs no running app. A listener of another user,
-or an app pinned `none`, has no readable process: no program pin, the listener UID pin alone.
+**`repin`** (`args.repin: true`, app grants only) is the owner's Continue sharing. It must name a share
+the engine holds with the same `grant_id`, grantee, resource, role and `not_after`, else
+`invalid_argument` and nothing changes, so a repin never adds, renews or shortens a share. It pins the
+program serving the port now and clears `held`. Only the owner's operation repins; `false` is not a
+value.
 
-**`repin`** (`args.repin: true`, an app grant only) is the owner's Continue sharing
-(`share.repin.request`). It names a share the engine holds, with the same `grant_id`, grantee,
-resource, role and `not_after`; anything else (no such share, a tombstone, any value changed) is
-`invalid_argument` and changes nothing, so a repin never adds, renews or shortens a share. It pins
-the program that serves the port now and clears `held`; with the app not running it is refused
-`unavailable`, as a grant, and the old pin stays. Only
-the owner's operation does it: no control message can. `false` is not a value: a
-plain grant or renewal omits the member.
+**`held`** (`listener_changed`) is set while a guest's dial found the port served by another program than the
+pinned one, or could not tell: guests fail closed. It clears when the pinned program serves again or
+on a `repin`. A held grant stays active for the owner.
 
-**`held`.** `inventory.snapshot` `grants[].held` is `"listener_changed"` while a guest's dial found
-the port served by a program other than the pinned one, or could not tell (a resolve that failed or
-ran past discovery's bounds: guests fail closed). It clears by itself once the pinned program
-serves the port again, or with a `repin`. A change bumps `inventory_seq` (debounced 1 s, as every
-change). Only an app grant is ever held, and a held grant is still active: the owner's own requests
-are untouched. The CP shows it on the active share's `share_item.held`, to both parties.
+**App streams**, on an engine at v4:
 
-**Presence.** `attached_by` lists each connection that has had a stream to an app admitted, the
-owner's included, as `{"resource":<app_ id>,"sub":<user ID>,"mode":"use"}`, until its lease
-ends: one entry per connection, never per request. `presence.response` passes them on as for
-terminals. Disconnecting one person is `policy.revoke` `permit_ids`, as for terminals.
-
-**App streams** (the data plane; an engine at 4 on every session unless said):
-
-- A guest's request while the grant is held: an HTTP stream gets `502` with
-  `Content-Type: text/plain; charset=utf-8` and the body `app changed`; a WebSocket SYN is reset
-  `{code: "unavailable", message: "app changed"}` (`wire.AppChangedText`). Open WebSockets of the old
-  program ended with it.
-- The methods `CONNECT`, `TRACE` and `TRACK` are refused for everyone: the SYN is reset
-  `invalid_argument`. Browsers cannot send them (Fetch's forbidden methods).
-- Every request header whose name starts with `Lem-` (any case) is removed from every app request,
-  whoever sent it, as `X-Lem-*`, `Forwarded`, `X-Forwarded-*` and `X-Real-IP` already are. No header
-  names the guest.
-- Upstream connections are pooled per app and per principal: a guest's request never rides a
-  connection opened for the owner or another guest.
-- Guest limits, inside the stream limits above (guest streams count in those too): all guests of
-  one app together at most 96 of its 128 streams, so the owner keeps 32; one guest at most 64 on
-  one app; guests' app streams on one engine at most 256 of its 512; and while guests' received
-  bytes not yet taken reach 32 MiB, across apps, no new guest app stream is admitted. A SYN past
-  one is reset `busy` before admission; the reset names no limit.
-
-**Browser ↔ CP.** `share.create.request` pairs an `app_` resource with `app.user` (the variants);
-`share.confirm.request` and `share_role` take `app.user`; `share_item.resource` is a terminal's or
-an app's ID, with `upstream` and `held` for an app; `presence.response` has app entries with mode
-`use`; a guest's `connection.create.request` names the app share's `share_id` and its answer has no
-`mode`; `share.repin.request` is Continue sharing; `me.response` `app_sharing` says whether apps can
-be shared at all. The problem codes are the sharing routes' own: nothing new.
+- A guest's request while held: HTTP gets `502` with the plain-text body `app changed`; a WebSocket SYN is
+  reset `{code: "unavailable", message: "app changed"}`.
+- `CONNECT`, `TRACE` and `TRACK` are reset `invalid_argument` for everyone.
+- Every request header named `Lem-*`, `X-Lem-*`, `Forwarded`, `X-Forwarded-*` or `X-Real-IP` (any
+  case) is removed, whoever sent it.
+- Upstream connections are pooled per app and per principal: a guest's request never rides one
+  opened for anyone else.
+- Guests' limits, inside the stream limits above: all guests of an app at most 96 of its 128 streams,
+  so the owner keeps the rest; one guest at most 64 on one app; guests on one engine at most 256 of its
+  512, and no new guest app stream while guests hold 32 MiB. Past one, the SYN is reset `busy`.
 
 ## Own tabs
 
 A resource opens in its own browser tab under Lem's bar: a shell on a third label kind,
-`t<core>.<suffix>[:port]` (the resource's own core, prefix `t`), framing the resource's unchanged
-`a` or `r` origin. Only the CP knows `t` hosts: its Host regex is `^[art][a-z2-7]{20}\.<suffix>$`;
-`lem-label.js` keeps `[ar]`, since no frame runs on a `t` host, and the engine never sees one.
-Nothing changes for the engine or the control channel.
+`t<core>.<suffix>[:port]`, framing the resource's unchanged `a` or `r` origin. Only the CP knows `t`
+hosts (Host `^[art][a-z2-7]{20}\.<suffix>$`); frames and the engine never see one. Own tabs are on only
+where the deployment enables them and its frames are cross-site with its dashboard (`me.response`
+`own_tab`); elsewhere every route below is the uniform `not_found` and a `t` document the refusal page.
 
-**Where it is on.** Only where the deployment turns own tabs on (`LEM_OWN_TABS=1`, or `own_tabs`
-`enabled` in the configuration file) and its resource frames are cross-site with its dashboard
-(the site check app sharing uses): `me.response` then has `own_tab: true`. Anywhere else the
-dashboard routes below and every `t` host API route are the uniform `not_found`, and a `t` host
-document gets the refusal page.
+**Dashboard routes** (cookie, `Origin`, `Lem-User`): `POST /v1/tabs` mints a code, `POST /v1/tabs/copy`
+lowers open tabs' program copy, `GET /v1/tabs/resolve/{label}` names a `t` label's resource.
 
-**Dashboard routes** (cookie, `Origin`, `Lem-User`, as every dashboard route): `POST /v1/tabs`
-(`tab.create.request`) mints a code; `POST /v1/tabs/copy` (`tab.copy.request`) lowers open tabs'
-program copy; `GET /v1/tabs/resolve/{label}` (`tab.resolve.response`) names the resource of a `t`
-label for the signed-in user.
-
-**The `t` host.** No cookie is read or set there. A top-level document request
-(`Sec-Fetch-Dest: document`, `Sec-Fetch-Mode: navigate`) on any path gets the shell; the shell's
-own files are under `/__lem/tab/`; nothing else is served. The API is under `/__lem/tab/`: every
-route requires `Sec-Fetch-Site: same-origin` exactly (the socket's upgrade alone may omit the
-header, never send another value), and on `POST` and the upgrade an `Origin` equal to the
-request's own `t` origin; it sends no CORS header, and answers with the API headers
-(`Cache-Control: no-store`, `nosniff`, `Cross-Origin-Resource-Policy: same-origin`,
-`Referrer-Policy: no-referrer`).
+**The `t` host** reads and sets no cookie. A top-level `GET` or `HEAD` navigation (`Sec-Fetch-Dest:
+document`, `Sec-Fetch-Mode: navigate`, no `Service-Worker`) on any path gets the shell; its files and
+API are under `/__lem/tab/`; nothing else is served. Every API route requires `Sec-Fetch-Site:
+same-origin` exactly (only the socket's upgrade may omit it), and `POST` and the upgrade an `Origin`
+equal to the request's own `t` origin; there is no CORS.
 
 | Route | Body | Answer | Requires |
 |---|---|---|---|
 | `POST /__lem/tab/nonce` | `tab.nonce.request` | `tab.nonce.response` | the caps |
 | `POST /__lem/tab/session` | `tab.session.request` | `tab.token.response` | code, `o`, signature `session` |
 | `POST /__lem/tab/token` | `tab.token.request` | `tab.token.response` | signature `token` |
-| `GET /__lem/tab/me` | | `tab.me.response`, `owner_id` the resource's owner | read token |
+| `GET /__lem/tab/me` | | `tab.me.response` | read token |
 | `GET /__lem/tab/presence` | | `presence.response`, this resource only; `shares` in the owner's own tab only | read token |
 | `POST /__lem/tab/connections` | `tab.connection.create.request` | `connection.create.response` | signature `connect` |
 | `GET /__lem/tab/signaling` | the signaling channel | | signature `socket` (`tab.auth`) |
 | `POST /__lem/tab/shares/{share_id}/revoke` | `tab.revoke.request` | 204 | the owner's tab session, signature `revoke` |
 
-**The key and its signatures.** Each open makes an ECDSA P-256 key the browser cannot export; `jkt`
-is its RFC 7638 thumbprint (SHA-256, base64url). A signature is the 64-byte IEEE P1363 form
-(`r ‖ s`); DER and any other length are refused. A signed string is UTF-8, fields joined by LF with
-no trailing LF, `lem-tab/1 <purpose>` LF `<the t origin, from the request's Host>` LF and then:
+**Signatures.** Each open makes a non-exportable ECDSA P-256 key; `jkt` is its RFC 7638 thumbprint
+(SHA-256, base64url). A signature is the 64-byte IEEE P1363 form (`r ‖ s`); DER and other lengths are
+refused. The signed string is UTF-8, fields joined by LF with no trailing LF: `lem-tab/1 <purpose>`,
+the `t` origin (from the request's Host), then:
 
 | Purpose | Fields |
 |---|---|
-| `session` | `base64url(SHA-256(the code's 32 bytes))`, the code decoded from base64url |
+| `session` | `base64url(SHA-256(the code's 32 bytes))` |
 | `token` | the nonce |
-| `connect` | the nonce, `fp_b`, `transport` |
+| `connect` | the nonce, `fp_b`, `transport`, and `replaces` when the body has it |
 | `socket` | the nonce of the socket's `tab.challenge` |
 | `revoke` | the nonce, `share_id` |
 
-Every signed field is checked against its format first (no field can hold LF). A nonce is spent
-by any request that presents it, whether or not the signature verifies, and is good 60 s at the
-host it was issued for only. A `jwk` is taken only with `kty` `EC`, `crv` `P-256`, a point on the
-curve and no `d`. The binding a code carries is `base64url(SHA-256(o ‖ jkt))`, `o` the open's 32
-secret bytes and `jkt` the thumbprint's 32 bytes.
+Every signed field is checked against its format before it is signed or verified, so no field can
+hold LF.
 
-**Answers.** A key no tab session at the host has held, or a signature that does not verify, is the
-uniform `not_found`; a nonce that is spent, expired, forged or another host's is 409 `conflict`
-(ask for a new one); a missing or expired read token is 401 `unauthenticated`; past the caps, 429
-`rate_limited`, with `scope` `network` when the cap is the wider network's (the shell says "too many
-requests from your network"). A key the tab session held before a later open re-keyed it gets
-`tab.token.response` `rekeyed` and no power. The caps:
+A nonce is spent by any request that presents it, whether the signature verifies or not, and is good
+60 s at its own host only. A `jwk` is taken only as `EC` `P-256`, on the curve, with no `d`. A code's
+binding is `base64url(SHA-256(o ‖ jkt))`, `o` the open's 32 secret bytes, `jkt` the thumbprint's 32.
 
-- 120 requests a minute per client address (per /64 for IPv6) and 600 per wider network (IPv4
-  /24, IPv6 /48), over the nonce route and every signed route; an address at its own cap is
-  refused before its network is charged. Counted are only requests that passed the
-  `Sec-Fetch-Site` and `Origin` checks, and exchanges naming a code that exists. Each table holds
-  100,000 keys: with the address table full the network's cap alone decides; with the network
-  table full, the networks it does not hold share 6,000 a minute, which one of them can spend.
-- 600 nonces per wider network presented and not yet expired; past it that network's nonces are
-  409 `conflict` until its own expire.
-- 240 reads (`me`, `presence`) a minute per tab session and 60 per read token. The shell asks each
-  window its own token, polls `presence` every 2 s while shown (30 a minute) and reads `me` at load
-  and after a refresh.
-- 20 codes per user remembered at once (spent and expired ones too, for a minute after their
-  expiry); a code's exchange refusals are audited twice at most (its first, and `spent` once).
-- 4 live read tokens per tab session (a fifth ends the oldest); 64 live tab sessions per sign-in
-  (a 65th ends the least recently used, `replaced`).
+**Answers.** An unknown key is 404 `unknown_key` on the token route and the uniform `not_found` on
+the others, as is a signature that does not verify; a spent, expired, forged or other host's nonce is
+409 `conflict`; a missing or expired read token is 401 `unauthenticated`; past a cap, 429
+`rate_limited`, `scope` `network` when the cap is the wider network's. A key a later open replaced gets
+`tab.token.response` `rekeyed` on the token route and no power anywhere. The caps:
 
-Every 429 of the tab API, and the socket's 503, carries `Retry-After` (60 s for a rate, 5 s for
-sockets awaiting `tab.auth`). The shell reconnects its socket with jittered backoff spread over
-several seconds, and asks for a nonce only when it is about to sign. A refused upgrade shows the
-page no status, so `scope` reaches the shell only on `fetch` answers.
+- 120 requests a minute per client address (IPv6 /64) and 600 per wider network (IPv4 /24, IPv6
+  /48), over the nonce and signed routes, counting only requests past the fetch checks; an address at
+  its cap is refused before its network is charged. Each table holds 100,000 keys; with the network
+  table full, the networks it does not hold share 6,000 a minute.
+- 600 live nonces per wider network.
+- 240 reads a minute per tab session, 60 per read token.
+- 20 codes per user at once; 4 live read tokens per tab session (another ends the oldest); 64 tab
+  sessions per sign-in (a 65th ends the least recently used, `replaced`).
 
-**The tab's signaling socket** (`GET /__lem/tab/signaling`). The CP sends `tab.challenge` first;
-the shell answers `tab.auth` within 5 s. Then the socket carries the signaling channel's
-connection messages and heartbeat for connections made under its tab session with its key only,
-and `tab.copy`; never `operation.result`. Its close codes are the signaling channel's: 4000 when a
-later open re-keyed the tab session (reconnect with the current key) or the CP restarts; 4001 when
-the tab session ended (ask `/__lem/tab/token` why); 4002 for no `tab.auth` in 5 s, a bad one, a
-ninth socket of one tab session (counted once `tab.auth` names it: the upgrade carries no
-credential), a socket past 64 of one sign-in's tab sessions together, or a contract violation.
-Before the upgrade it answers 404 `not_found` for anything but a `t` host with own tabs on, 403
-`forbidden_origin` for another `Origin` or `Sec-Fetch-Site`, 429 `rate_limited` past the caps or
-while 4 sockets of the client address (16 of its wider network: `scope` `network`) wait for their
-`tab.auth`, and 503 `unavailable` while 4,096 tab sockets in all do.
+Every 429 of the tab API, and the socket's 503, carries `Retry-After`.
 
-**Endings.** A tab session ends with its sign-in (`signed_out`, written in the transaction that
-revokes the sign-in; `expired` at its idle or absolute expiry), its share (`share_ended`), its
-machine (`gone`) or a 65th tab session of the sign-in (`replaced`). A resource no longer in its
-machine's inventory, or an owner who lost the machine, answers `gone` without ending the row. A
-sign-out also turns the sign-in's rows ended `replaced` or `gone` into `signed_out`.
-Ending one revokes its read tokens and its connections (`policy.revoke`) and closes its sockets at
-once. Ended rows are kept 30 days, so a tab loaded later learns why.
+**The tab's signaling socket.** The CP sends `tab.challenge`; the shell answers `tab.auth` within 5 s.
+The socket then carries the signaling connection messages and heartbeat for its own tab session's
+connections under its key, and `tab.copy`; never `operation.result`. It closes 4000 when a later open
+re-keyed the tab session or the CP restarts, 4001 when the tab session ended, 4002 for no or a bad
+`tab.auth`, past 8 sockets of one tab session or 64 of one sign-in's, or a contract violation.
+Before the upgrade: 404 `not_found` without own tabs, 403 `forbidden_origin` for another `Origin` or
+`Sec-Fetch-Site`, 429 past the caps or while 4 sockets of the address (16 of its network) await
+`tab.auth`, and 503 `unavailable` while 4,096 in all do.
 
-**Frames.** `init.path` is an app frame's first path and query in its own tab, under the pattern
-above; a terminal's `init` never has one.
+**Endings.** A tab session ends with its sign-in (`signed_out`, or `expired`), its share (`share_ended`), its machine
+(`gone`) or a 65th tab session (`replaced`); a sign-out turns the sign-in's `replaced` and `gone` rows into `signed_out`.
+Ending one revokes its read tokens and connections and closes its sockets at once. Ended rows are kept
+30 days, so a tab loaded later learns why.
 
-## Decoding
+## Frames
 
-- Go: only `wire.Decode` fills a message type. `encoding/json` into one returns `ErrUseDecode`,
-  because it matches members case-insensitively and ignores unknown ones and the version.
-- Browser: `validateText` for text (signaling, HTTP), and `acceptFrameEvent` for every `message`
-  event. The latter checks `event.source`, `event.origin`, that no ports were transferred, and then
-  the schema.
+Every `message` event is taken only from the expected window and origin, with no ports transferred,
+and then checked against the schema (`acceptFrameEvent` in `lem-wire.js`).

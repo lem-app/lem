@@ -1,37 +1,14 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# ---------------------------------------------------------------------------
-# Sourced by the harness scripts (e2e.sh, runtime-e2e.sh, go-test.sh,
-# e2e-clean.sh). How Lem's images are built without filling the disk:
-#
-# - one BuildKit builder of Lem's own, LEM_BUILDER (default "lem", the
-#   docker-container driver), so its cache is Lem's alone: BuildKit's
-#   garbage collection keeps it under LEM_BUILD_CACHE_MAX (default 12 GiB),
-#   and after every build the scripts prune it to that bound, on that
-#   builder only. Nothing here prunes the default builder, other builders,
-#   or anything not Lem's (no `docker builder prune`, no `system prune`);
-# - per-checkout image tags (lem-e2e/*:dev-<id>, lem-rt-*:local-<id>,
-#   lem-go-test:local-<id>, <id> = LEM_CHECKOUT_ID below), shared by every
-#   lane and run of one checkout and by no other checkout, so a build in
-#   another worktree can never change what this one runs. Each image is
-#   labelled org.lem.harness=<suite> and org.lem.checkout=<checkout path>; a
-#   rebuild replaces the checkout's images (the previous ones are left
-#   dangling, and the scripts remove the dangling images carrying the harness
-#   label, and only those). Layers are shared between checkouts (one image
-#   store, one builder cache), so another checkout's images cost only the
-#   layers that differ. No per-run tags.
-# - on a GitHub Actions runner, the daemon's own builder (the docker driver)
-#   instead, below.
-# ---------------------------------------------------------------------------
+# Lem's images are built on a BuildKit builder of Lem's own (LEM_BUILDER),
+# whose cache is pruned to LEM_BUILD_CACHE_MAX; nothing here prunes another
+# builder or anything not Lem's. Image tags are per checkout, so a build in
+# another worktree can never change what this one runs. No per-run tags.
 
-# A runner keeps no build cache past its job, so Lem's builder would only
-# cost it: every image built in its container is exported and loaded into
-# the daemon (25-40 s a job), for a cache thrown away minutes later. The
-# daemon's own builder writes straight into its image store. Only where
-# LEM_BUILDER is not set, and not for a release's assets (LEM_BUILDER_OWN=1,
-# scripts/release-build.sh and release-publish.sh): those must come from the
-# same BuildKit on CI as on the maintainer's machine.
+# A runner keeps no build cache past its job, so Lem's builder would only add
+# the export into the daemon. A release's assets (LEM_BUILDER_OWN=1) must come
+# from the same BuildKit on CI as on the maintainer's machine.
 LEM_BUILDER_DAEMON=0
 if [ -z "${LEM_BUILDER:-}" ] && [ "${GITHUB_ACTIONS:-}" = true ] && [ "${LEM_BUILDER_OWN:-}" != 1 ]; then
   LEM_BUILDER=default
@@ -42,19 +19,12 @@ LEM_BUILD_CACHE_MAX="${LEM_BUILD_CACHE_MAX:-12884901888}" # 12 GiB
 LEM_LABEL=org.lem.harness
 LEM_CHECKOUT_LABEL=org.lem.checkout
 
-# The checkout the script runs from, and its id: the first 8 hex digits of
-# the SHA-256 of its absolute path. Stable for a checkout, so a rebuild
-# replaces its images instead of adding to them; different for every
-# worktree and clone: `git rev-parse --show-toplevel` is the worktree's own
-# directory, never the main checkout's or the common git directory
-# (harness-test.sh section 22). Images of a checkout that no longer exists
-# are found by their org.lem.checkout label (scripts/e2e-clean.sh --stale).
+# The id is of the worktree's own path, never the main checkout's: a rebuild
+# replaces this checkout's images and no other's.
 LEM_CHECKOUT="${REPO_ROOT:-$(git rev-parse --show-toplevel)}"
 LEM_CHECKOUT_ID="$(printf '%s' "$LEM_CHECKOUT" | sha256sum | cut -c1-8)"
 export LEM_CHECKOUT LEM_CHECKOUT_ID
 
-# lem_image_ids prints "<ref> <image ID>" for each image reference given
-# ("-" for one that does not exist): the record lem_check_images checks.
 lem_image_ids() {
   local r
   for r in "$@"; do
@@ -62,13 +32,10 @@ lem_image_ids() {
   done
 }
 
-# lem_check_images RECORD PROJECT fails, saying what moved, unless every
-# reference in RECORD (lem_image_ids's lines) still names the image ID
-# recorded after this run's build, and every container of compose project
-# PROJECT runs, by ID, the image recorded for the reference it was made
-# from. Run before every `docker compose up` and `run`: compose recreates
-# containers whose image ID changed behind their tag, so a moved tag would
-# otherwise silently replace the topology with other code.
+# lem_check_images RECORD PROJECT: run before every `docker compose up` and
+# `run`. Compose recreates containers whose image ID changed behind their
+# tag, so a moved tag would otherwise silently replace the topology with
+# other code.
 lem_check_images() {
   local record="$1" project="$2" ref id now ids c name cref cid want bad=0
   while read -r ref id; do
@@ -100,11 +67,8 @@ lem_check_images() {
   return "$bad"
 }
 
-# lem_used_subnets prints the subnets of every Docker network, one a line.
-# Networks are inspected one at a time: one removed since the listing (other
-# runs tear theirs down) is skipped, once a fresh listing confirms it gone.
-# A listing that fails, or an inspect that fails for a network still
-# listed, fails it: a missed subnet could be picked again.
+# A failed listing, or a failed inspect of a network still listed, fails:
+# a missed subnet could be picked again.
 lem_used_subnets() {
   local nets n s left out=""
   nets="$(docker network ls -q --no-trunc)" || { echo "lem: docker network ls failed" >&2; return 1; }
@@ -123,21 +87,12 @@ lem_used_subnets() {
   tr ' ' '\n' <<<"$out" | grep . || true
 }
 
-# Subnets. An e2e or runtime topology (and the bundle test's) takes a /24 under
-# 172.30.0.0/16 that no Docker network uses. A /24 picked is used only once
-# compose makes its network, minutes later (after the build), so runs that
-# pick in that window, in this checkout or another, could pick the same one.
-# So the pick is made under a lock for the whole host and recorded as a
-# reservation in LEM_SUBNET_DIR (a file named for the /24, holding the pid of
-# the script that picked it, $$), which other picks skip while that process
-# lives; one whose process is gone is dropped. The runtime suite's
-# topologies (scripts/runtime-e2e.sh) pick theirs here too.
+# A /24 picked is used only once compose makes its network, minutes later, so
+# concurrent runs (any checkout) could pick the same one: the pick is made
+# under a host-wide lock and reserved in LEM_SUBNET_DIR by the picker's pid.
 LEM_SUBNET_DIR="${LEM_SUBNET_DIR:-/tmp/lem-subnets-$(id -u)}"
 
-# lem_pick_subnet WHAT [PREFIX...] prints 172.30.N, for a /24 no Docker
-# network uses, no live run has reserved and no PREFIX names (the ones this
-# run picked already), and reserves it for this script ($$). WHAT names the
-# caller in its errors. Fails if none is free or Docker cannot say.
+# lem_pick_subnet WHAT [PREFIX...] prints 172.30.N, a free /24 not among PREFIX.
 lem_pick_subnet() (
   what="$1"
   shift
@@ -167,7 +122,6 @@ lem_pick_subnet() (
     echo "$what: a Docker network holds all of 172.30.0.0/16; no /24 under it is free" >&2
     exit 1
   fi
-  # Every /24 from 30 to 229, from a random start.
   start=$((RANDOM % 200))
   for i in $(seq 0 199); do
     n=$(((start + i) % 200 + 30))
@@ -180,13 +134,8 @@ lem_pick_subnet() (
   exit 1
 )
 
-# lem_compose_build COMPOSE-COMMAND... builds what `<compose> build` would
-# (compose's own bake definition, from `build --print`) on Lem's builder,
-# and prints "<tag> <image ID>" for every tag, the IDs taken from the
-# build's own metadata, not from the tags afterwards. Fails if a tag no
-# longer names the ID its build produced (another build of this checkout
-# moved it already) or if the build fails. LEM_BAKE_PROGRESS: bake's
-# --progress (default auto).
+# lem_compose_build COMPOSE-COMMAND... prints "<tag> <image ID>", the IDs from
+# the build's own metadata, not from the tags afterwards.
 lem_compose_build() {
   local def meta rc=0 rows tag id now
   def="$(mktemp)"
@@ -203,7 +152,6 @@ lem_compose_build() {
     rm -f "$def" "$meta"
     return 1
   fi
-  # One row per target: "<tag,tag...> <config digest> <manifest digest>".
   rows="$(awk '
     /^  "[^"]+": \{/ { if (t != "") print t, c, m; t = "-"; c = "-"; m = "-" }
     /^    "image.name": "/ { t = $0; sub(/^[^:]*: "/, "", t); sub(/",?$/, "", t) }
@@ -220,8 +168,6 @@ lem_compose_build() {
     else echo "lem: the image built as $tag ($c) is not in the image store" >&2; rc=1; continue
     fi
     for tag in ${tag//,/ }; do
-      # The metadata names images in full (docker.io/lem-e2e/x:t); compose
-      # and the record use the short form.
       case "$tag" in
         docker.io/library/*) tag="${tag#docker.io/library/}" ;;
         docker.io/*) tag="${tag#docker.io/}" ;;
@@ -237,13 +183,9 @@ lem_compose_build() {
   return "$rc"
 }
 
-# ---------------------------------------------------------------------------
-# Dependency images. On a GitHub Actions runner (the daemon's builder, never
-# a release build) each stage of LEM_DEPS_SPECS comes prebuilt: main's
-# publish-main.yml pushes it to LEM_DEPS_REPO as deps-<lem_deps_hash> and
-# signs it keyless. A job uses one only by the digest whose signature names
-# that workflow on main of this repository; otherwise it builds the stage.
-# ---------------------------------------------------------------------------
+# On a runner (the daemon's builder, never a release build) each stage of
+# LEM_DEPS_SPECS may come prebuilt from publish-main.yml, used only by a digest
+# whose keyless signature names that workflow on main of this repository.
 LEM_DEPS_REPO=ghcr.io/lem-app/lem-ci-deps
 LEM_DEPS_IDENTITY=https://github.com/lem-app/lem/.github/workflows/publish-main.yml@refs/heads/main
 # "<Dockerfile> <stage> [ARG=value...]", the build arguments as the job passes them.
@@ -257,8 +199,6 @@ e2e/images/Dockerfile go-deps
 e2e/images/Dockerfile dash-deps
 e2e/images/Dockerfile playwright-deps'
 
-# lem_deps_stage FILE STAGE prints stage STAGE of Dockerfile FILE, one
-# instruction a line: comments and blank lines dropped, continuations joined.
 lem_deps_stage() {
   awk -v want="$2" '
     /^[ \t]*#/ { next }
@@ -272,11 +212,9 @@ lem_deps_stage() {
     }' "$1"
 }
 
-# lem_deps_hash FILE STAGE [ARG=value...] prints the SHA-256 of everything
-# stage STAGE of FILE (relative to the checkout) is built from: its text and
-# that of the stages it uses, the build arguments, and each file it copies.
-# Fails, saying why, unless every image it starts from or copies from is
-# pinned by digest, it copies regular files only, and has no ADD or mount.
+# lem_deps_hash FILE STAGE [ARG=value...]: the hash covers every input of the
+# stage, so it fails unless every image is pinned by digest, only regular
+# files are copied, and there is no ADD or mount.
 lem_deps_hash() {
   local file="$1" stage="$2" root="$LEM_CHECKOUT" stages todo seen=" " s text line img src i all given=" " a ign
   shift 2
@@ -339,7 +277,6 @@ lem_deps_hash() {
   printf '%s' "$all" | sha256sum | cut -c1-64
 }
 
-# lem_deps_platform prints the platform this machine builds for.
 lem_deps_platform() {
   local m
   m="$(uname -m)"
@@ -347,15 +284,12 @@ lem_deps_platform() {
   printf 'linux/%s\n' "$m"
 }
 
-# lem_deps_digest REF prints the digest the registry gives for REF.
 lem_deps_digest() {
   local d
   d="$(docker buildx imagetools inspect "$1" --format '{{json .Manifest}}' 2>/dev/null | jq -r .digest 2>/dev/null)" &&
     [[ "$d" =~ ^sha256:[0-9a-f]{64}$ ]] && printf '%s\n' "$d"
 }
 
-# lem_deps_verify COSIGN DIGEST HASH succeeds only if LEM_DEPS_REPO@DIGEST
-# is signed for HASH by publish-main.yml on a push to main of this repository.
 lem_deps_verify() {
   "$1" verify \
     --certificate-identity "$LEM_DEPS_IDENTITY" \
@@ -367,16 +301,12 @@ lem_deps_verify() {
     "$LEM_DEPS_REPO@$2" >/dev/null 2>&1
 }
 
-# lem_deps_enforces COSIGN DIGEST succeeds only if COSIGN refuses DIGEST
-# for a hash it was not signed for: a cosign that ignored -a would let any
-# digest main signed stand for any hash.
+# A cosign that ignored -a would let any digest main signed stand for any hash.
 LEM_DEPS_NOHASH=0000000000000000000000000000000000000000000000000000000000000000
 lem_deps_enforces() {
   ! lem_deps_verify "$1" "$2" "$LEM_DEPS_NOHASH"
 }
 
-# lem_deps_cosign prints the path of deploy/pins.env's cosign, downloaded
-# once a job and checked against the pinned SHA-256 at every use.
 lem_deps_cosign() {
   local pins="$LEM_CHECKOUT/deploy/pins.env" v sum bin
   v="$(sed -n 's/^COSIGN_VERSION=\(v[0-9][0-9.]*\)$/\1/p' "$pins" 2>/dev/null)"
@@ -392,10 +322,6 @@ lem_deps_cosign() {
   printf '%s\n' "$bin"
 }
 
-# lem_deps_image FILE STAGE [ARG=value...] prints LEM_DEPS_REPO@DIGEST for
-# the stage's published image, pulled by that digest after its signature is
-# verified, or fails (the job builds the stage itself). Only on a runner
-# with the daemon's builder: never on a developer's machine or for a release.
 lem_deps_image() {
   [ "${GITHUB_ACTIONS:-}" = true ] && [ "$LEM_BUILDER_DAEMON" = 1 ] && [ "${LEM_BUILDER_OWN:-}" != 1 ] || return 1
   local h digest cosign
@@ -403,7 +329,6 @@ lem_deps_image() {
   digest="$(lem_deps_digest "$LEM_DEPS_REPO:deps-$h")" || { echo "==> deps: $1 $2: none published; building it" >&2; return 1; }
   cosign="$(lem_deps_cosign)" || { echo "==> deps: no verified cosign; building $1 $2" >&2; return 1; }
   lem_deps_verify "$cosign" "$digest" "$h" || { echo "==> deps: $LEM_DEPS_REPO@$digest is not signed by main; building $1 $2" >&2; return 1; }
-  # Once a job: this cosign must refuse a hash the signature does not carry.
   if [ ! -e "$RUNNER_TEMP/lem-deps-enforced" ]; then
     lem_deps_enforces "$cosign" "$digest" || { echo "==> deps: cosign ignores the signed hash; building $1 $2" >&2; return 1; }
     : >"$RUNNER_TEMP/lem-deps-enforced"
@@ -413,9 +338,6 @@ lem_deps_image() {
   printf '%s@%s\n' "$LEM_DEPS_REPO" "$digest"
 }
 
-# lem_deps_contexts FILE [ARG=value...] prints `docker buildx build`
-# arguments, one a line, that put each published dependency stage of FILE
-# built with exactly these arguments in place of building it.
 lem_deps_contexts() {
   local file="$1" f stage args ref
   shift
@@ -427,8 +349,6 @@ lem_deps_contexts() {
   done <<<"$LEM_DEPS_SPECS"
 }
 
-# lem_deps_bake_sets DEF prints the `docker buildx bake --set` arguments
-# that do the same for every target of the bake definition DEF.
 lem_deps_bake_sets() {
   [ "${GITHUB_ACTIONS:-}" = true ] && [ "$LEM_BUILDER_DAEMON" = 1 ] && [ "${LEM_BUILDER_OWN:-}" != 1 ] || return 0
   local t ctx df f c
@@ -441,7 +361,6 @@ lem_deps_bake_sets() {
       f="${f#"$(realpath -m -- "$LEM_CHECKOUT")/"}"
       printf '%s %s\n' "$f" "$t"
     done | sort | while read -r f t; do
-      # One verification a Dockerfile, for all its targets.
       if [ "$f" != "${last:-}" ]; then
         mapfile -t c < <(lem_deps_contexts "$f")
         last="$f"
@@ -452,8 +371,6 @@ lem_deps_bake_sets() {
     done
 }
 
-# lem_deps_publish (publish-main.yml only) builds, pushes and signs, with
-# COSIGN, each image of LEM_DEPS_SPECS that is not published and signed yet.
 lem_deps_publish() {
   local f stage args h ref digest seen=" " a out v
   local -a ba
@@ -472,8 +389,8 @@ lem_deps_publish() {
     ba=()
     for a in $args; do ba+=(--build-arg "$a"); done
     # BuildKit resolves every FROM, whatever the target: a global ARG with no
-    # default (e2e's COTURN_IMAGE) gets deploy/pins.env's value, else scratch.
-    # The hash refuses it in the stages built, so it cannot change them.
+    # default gets deploy/pins.env's value, else scratch. The hash refuses it
+    # in the stages built, so it cannot change them.
     for a in $(awk 'toupper($1) == "FROM" {exit} toupper($1) == "ARG" && $2 !~ /=/ {print $2}' "$LEM_CHECKOUT/$f"); do
       [[ " $args " == *" $a="* ]] && continue
       v="$(sed -n "s/^$a=//p" "$LEM_CHECKOUT/deploy/pins.env" 2>/dev/null | tail -1)"
@@ -496,11 +413,8 @@ lem_deps_publish() {
   done <<<"$LEM_DEPS_SPECS"
 }
 
-# lem_runners prints how many browser runners a local run of the runtime
-# suite starts at once: a quarter of the machine's cores (each runner is a
-# browser beside its fakes, and other checkouts' suites share the
-# machine), 1 to 32. Past 32 the wall time is set by the slowest single
-# tests, not by how many runners split the rest.
+# A quarter of the cores, 1 to 32: past 32 the wall time is set by the
+# slowest single tests.
 lem_runners() {
   local n
   n="$(nproc 2>/dev/null || echo 4)"
@@ -510,8 +424,6 @@ lem_runners() {
   echo "$n"
 }
 
-# lem_checkout_footprint prints one line: the images of this checkout (label
-# org.lem.checkout=<its path>), their nominal size, and how to remove them.
 lem_checkout_footprint() {
   local ids size
   ids="$(docker image ls --filter "label=$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" --format '{{.ID}}' 2>/dev/null | sort -u)" || return 0
@@ -519,13 +431,9 @@ lem_checkout_footprint() {
   echo "==> this checkout's images: $(grep -c . <<<"$ids") ($size GB nominal, shared layers counted in each); remove them with: scripts/e2e-clean.sh --mine --yes"
 }
 
-# lem_retried_record_ok COPIED DIR LOG: with LEM_RETRIED_PASS=report (the
-# merge queue, main's push runs) a test that passed only on its retry does
-# not fail the run, so its record (retry-reporter.ts's retried.json) is all
-# that names it. Fails unless the runner's results were copied out (COPIED,
-# docker cp's status, is 0) and DIR/retried.json holds a row for each
-# `PASSED ONLY ON RETRY:` line of the runner's output LOG. Strict, it
-# always succeeds: the run already fails for such a test.
+# lem_retried_record_ok COPIED DIR LOG: with LEM_RETRIED_PASS=report a test
+# that passed only on retry does not fail the run, so its retried.json record
+# is all that names it.
 lem_retried_record_ok() {
   [ "${LEM_RETRIED_PASS:-}" = report ] || return 0
   local copied="$1" dir="$2" log="$3" n m j
@@ -547,10 +455,7 @@ lem_retried_record_ok() {
 }
 
 # lem_checkout_gone PATH succeeds only on positive evidence that the checkout
-# at PATH no longer exists: PATH is absolute, and either its parent is a
-# searchable directory in which PATH does not exist, or PATH is a
-# searchable directory without .git. Exit 1: it exists; 2: cannot tell
-# (parent missing or unsearchable, PATH unsearchable, relative).
+# is gone. Exit 1: it exists; 2: cannot tell.
 lem_checkout_gone() {
   local p="$1" parent
   case "$p" in /?*) ;; *) return 2 ;; esac
@@ -566,22 +471,13 @@ lem_checkout_gone() {
   return 2
 }
 
-# ---------------------------------------------------------------------------
-# Output directories. The scripts delete their output directory before a run
-# (E2E_OUT, RT_OUT may point anywhere), so:
-#   - the path, resolved (symlinks too), must be strictly inside this checkout
-#     or a temporary directory (/tmp, $TMPDIR, $RUNNER_TEMP), and must not
-#     be the checkout, $HOME, or a parent of either;
-#   - a directory is deleted only if it carries the marker LEM_OUT_MARKER,
-#     which these functions write into the output directory itself (never
-#     into parents they create); an unmarked directory is refused, never
-#     deleted (an empty one is adopted; the scripts' own default directory,
-#     if unmarked, is moved aside instead, see lem_fresh_out). Deletion
-#     stays on one file system.
-# ---------------------------------------------------------------------------
+# Output directories are deleted before a run and may point anywhere, so a
+# path must be inside this checkout or a temporary directory and not hold the
+# checkout or HOME, and a directory is deleted only if it carries
+# LEM_OUT_MARKER. Parents created are never marked, so they are never emptied
+# with whatever was put in them since.
 LEM_OUT_MARKER=.lem-harness-out
 
-# lem_out_check PATH prints PATH resolved, or fails saying why it is refused.
 lem_out_check() {
   local p r root ok=0 home checkout
   p="$1"
@@ -600,7 +496,7 @@ lem_out_check() {
     return 1
   fi
   # The only check that stops a marked directory being emptied when it is
-  # the checkout, HOME, or holds either (harness-test.sh's cases).
+  # the checkout, HOME, or holds either.
   for root in "$checkout" "$home"; do
     if [ "$r" = "$root" ]; then
       echo "lem: refusing output directory $p ($r): it is $root" >&2
@@ -614,10 +510,6 @@ lem_out_check() {
   printf '%s\n' "$r"
 }
 
-# lem_out_dir PATH makes PATH (checked as above) exist and prints it
-# resolved. Deletes nothing. Only PATH itself is marked: parents it creates
-# stay unmarked, so they are never emptied later with whatever has been put
-# in them since (an empty one may still be adopted).
 lem_out_dir() {
   local r
   r="$(lem_out_check "$1")" || return 1
@@ -641,13 +533,8 @@ lem_out_dir() {
   printf '%s\n' "$r"
 }
 
-# lem_fresh_out PATH [DEFAULT] empties PATH for a run: checked as above,
-# deleted only if it carries the marker, then made again (marked). Prints it
-# resolved. DEFAULT is the script's default output directory (gitignored,
-# inside the checkout): if PATH is that directory and it exists unmarked and
-# not empty (an older harness's output), it is renamed to
-# <PATH>.old-<timestamp> beside it, never deleted, and the run goes on. Any
-# other unmarked directory is refused.
+# lem_fresh_out PATH [DEFAULT]: an unmarked, non-empty DEFAULT (an older
+# harness's output) is moved aside, never deleted.
 lem_fresh_out() {
   local r entries old
   r="$(lem_out_check "$1")" || return 1
@@ -663,19 +550,14 @@ lem_fresh_out() {
   fi
   r="$(lem_out_dir "$r")" || return 1
   [ -f "$r/$LEM_OUT_MARKER" ] || { echo "lem: $r lost its marker" >&2; return 1; }
-  # --one-file-system: never across into another mount below it.
   rm -rf --one-file-system -- "$r" || return 1
   lem_out_dir "$r"
 }
 
-# lem_builder creates Lem's builder if it does not exist yet.
-# The mark a builder created here carries (an environment variable of its
-# BuildKit container): LEM_BUILDER comes from the environment, so nothing
-# prunes or removes a builder without it.
+# LEM_BUILDER comes from the environment, so nothing prunes or removes a
+# builder without this mark.
 LEM_BUILDER_MARK=LEM_HARNESS_BUILDER=1
 
-# lem_builder_is_ours succeeds if $1 (default LEM_BUILDER) is a
-# docker-container builder these scripts created.
 lem_builder_is_ours() {
   local name="${1:-$LEM_BUILDER}"
   [ "$(docker buildx inspect "$name" 2>/dev/null | awk '/^Driver:/ {print $2; exit}')" = docker-container ] || return 1
@@ -683,8 +565,6 @@ lem_builder_is_ours() {
     grep -qx "$LEM_BUILDER_MARK"
 }
 
-# lem_builder creates Lem's builder if it does not exist yet, and refuses a
-# builder of that name that is not Lem's.
 lem_builder() {
   if [ "$LEM_BUILDER_DAEMON" = 1 ]; then
     [ "$(docker buildx inspect "$LEM_BUILDER" 2>/dev/null | awk '/^Driver:/ {print $2; exit}')" = docker ] && return 0
@@ -712,8 +592,6 @@ EOF
   return "$rc"
 }
 
-# lem_after_build removes the dangling images a rebuild left (Lem's label
-# only) and prunes Lem's builder to its bound.
 lem_after_build() {
   docker image prune --force --filter "label=$LEM_LABEL" >/dev/null 2>&1 || true
   lem_builder_is_ours || return 0
@@ -721,7 +599,6 @@ lem_after_build() {
     docker buildx prune --builder "$LEM_BUILDER" --force --keep-storage "$LEM_BUILD_CACHE_MAX" >/dev/null 2>&1 || true
 }
 
-# lem_footprint prints the disk Lem's images and its builder's cache take.
 lem_footprint() {
   local images cache
   images="$(docker image ls --filter "label=$LEM_LABEL" --format '{{.ID}}' | sort -u |
@@ -730,15 +607,12 @@ lem_footprint() {
   echo "lem images: ${images:-0} GB (sum of image sizes, shared base layers counted in each); builder $LEM_BUILDER cache: ${cache:-0}"
 }
 
-# lem_teardown_project removes everything Docker holds for compose project
-# $1, by its label, so it works whatever state the run (or the compose
-# file's interpolation) is in: compose's own down by project name, then
-# whatever still carries the label. Fails if anything is left.
+# lem_teardown_project goes by the project label, so it works whatever state
+# the run or the compose file's interpolation is in.
 lem_teardown_project() {
   local p="$1" label="label=com.docker.compose.project=$1" c v n left
   docker compose --project-name "$p" down --volumes --remove-orphans --timeout 5 >/dev/null 2>&1
-  # Each listing is by this project's exact label; one that fails is a
-  # failed teardown, never "nothing left".
+  # A listing that fails is a failed teardown, never "nothing left".
   c="$(docker ps -aq --filter "$label")" && v="$(docker volume ls -q --filter "$label")" &&
     n="$(docker network ls -q --filter "$label")" ||
     { echo "lem: docker listing failed while tearing down $p" >&2; return 1; }

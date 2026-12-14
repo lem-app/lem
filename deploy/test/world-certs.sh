@@ -2,13 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# The bundle test's throwaway PKI for the world around the bundle (never
-# for the bundle itself: its certificates are lego's, from pebble): one CA,
-# a leaf for the fake IdP's TLS front (idp.<zone>) and one for pebble's ACME
-# endpoint (pebble.<zone>). The CA key is deleted once both are signed.
-# scripts/bundle-test.sh later appends pebble's root to /certs/ca.crt, which
-# the engines and the probe trust. Also makes the shared logs directory, as
-# e2e/config/gen-certs.sh does.
+# The bundle test's throwaway PKI for the world around the bundle, never for
+# the bundle itself. The CA key is deleted once both leaves are signed.
 set -eu
 : "${ZONE:?}"
 cd /certs

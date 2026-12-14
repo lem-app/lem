@@ -2,7 +2,7 @@
 
 Read-only pages about what the control plane holds, for the person who runs it: who signed up,
 who is stuck, who relays how much, which engine versions are out, what happened to a user or a
-machine. They change nothing; every change stays a `lem-control admin` command on the host
+machine. They change nothing; every change stays a `lem-admin` command on the host
 ([`deploy.md`](deploy.md), "Everyday operations").
 
 There is no public address, no sign-in and no port. lem-control serves the pages on a Unix
@@ -17,8 +17,8 @@ On the CP instance, in `/etc/lem/lem.env`:
 
 ```sh
 LEM_ADMIN_DASHBOARD=on
-# Display only: the relay page's monthly budget line, the TURN instance's LEM_BYTE_STOP_GB
-# (hosted: 1800GB). Empty: no budget line.
+# Display only: the relay page's monthly budget line, the TURN instance's LEM_BYTE_STOP_GB.
+# Empty: no budget line.
 LEM_ADMIN_RELAY_BUDGET=1800GB
 ```
 
@@ -73,12 +73,6 @@ curl -H "Lem-Admin: $(ssh ubuntu@<CP_IP> cat /var/lib/lem/admin/admin.token)" ht
 | the API answers 401 to `curl` | the request lacks the current token in `Lem-Admin` |
 | `https://app.example.org/admin/` answers 404 | as designed: the public name never serves the admin pages |
 | "the UI is not installed" | the lem-control image predates the admin pages (a release without `share/admin`): the API still answers; upgrade ([`upgrade.md`](upgrade.md)) |
-
-## Self-hosting
-
-Set
-`LEM_ADMIN_RELAY_BUDGET` to your relay's `LEM_BYTE_STOP_GB` (`900GB` for the example's), or leave
-it empty.
 
 ## The residual risk: your own laptop
 

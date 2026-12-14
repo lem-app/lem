@@ -2,25 +2,13 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# ---------------------------------------------------------------------------
-# LEM_RETRIED_PASS=report makes a browser test that passes only on its retry
-# not fatal (retry-reporter.ts). Only scripts/retried-pass.sh decides it, in
-# the workflows; everything between carries it unchanged. This check fails
-# on any line of the tree naming the variable that is not one of the forms
-# below, in its file: a compose file that sets it instead of passing it
-# through, a Playwright config, a Dockerfile or a script that sets it, a
-# workflow that takes it from elsewhere than the step that ran the script.
-# Not read: prose (Markdown), comment lines, the harness tests and the
-# reporter's own test (tests/meta/, run as the image is built), which set
-# it for their planted runs, and this file.
+# LEM_RETRIED_PASS=report makes a browser test that passes only on retry not
+# fatal. Only scripts/retried-pass.sh decides it, in the workflows; everything
+# between carries it unchanged. Fails on any other form that names it. The
+# harness tests and tests/meta/ set it for their planted runs.
 #
-# Usage:
-#   ./scripts/check-retried-pass.sh        the repository's tracked files
-#   ./scripts/check-retried-pass.sh DIR    every file under DIR (the harness
-#                                          test's planted tree)
-#
-# Exits 0 when every line is an allowed form, 1 otherwise.
-# ---------------------------------------------------------------------------
+#   scripts/check-retried-pass.sh        the repository's tracked files
+#   scripts/check-retried-pass.sh DIR    every file under DIR
 
 set -euo pipefail
 
@@ -33,9 +21,8 @@ else
   files="$(git ls-files)"
 fi
 
-# The lines that set it or read it in another way than a shell's
-# $LEM_RETRIED_PASS or ${LEM_RETRIED_PASS:-}, by file: a fixed line each
-# (grep -x -F). Everywhere else only those reads may name it.
+# The lines, by file, that may set it: a fixed line each. Elsewhere only a
+# shell's plain read may name it.
 allowed() { # path
   case "$1" in
     web/tests-runtime/compose.yaml | e2e/compose.yaml)
@@ -56,10 +43,8 @@ while IFS= read -r f; do
   grep -Iq "$NAME" "$f" 2>/dev/null || continue
   ok="$(allowed "$f")"
   while IFS=: read -r n line; do
-    # A comment line (shell, YAML, TypeScript) says, it sets nothing.
     [[ "$line" =~ ^[[:space:]]*(#|//) ]] && continue
     if [ -n "$ok" ] && grep -qxF -- "$line" <<<"$ok"; then continue; fi
-    # A shell's plain read sets nothing.
     rest="${line//\$\{$NAME:-\}/}"
     rest="${rest//\$\{$NAME\}/}"
     rest="${rest//\$$NAME/}"

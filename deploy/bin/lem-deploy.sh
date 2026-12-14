@@ -1,64 +1,32 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# ---------------------------------------------------------------------------
-# Deploying a development build of main (docs/operations/staging.md):
-# sourced by lem-staging-pull (the staging instance, every 5 minutes) and
-# lem-promote (production, by a person), after lem-common.sh and lem_load,
-# so that both take the same steps: production runs the code path staging
-# ran first.
+# Deploying a development build of main, sourced by lem-staging-pull and
+# lem-promote so both take the same steps: production runs the code path
+# staging ran first.
 #
-#   - which commit: main's, with the full tier green on it (lem-green:
-#     release-check's table; a suite main's first attempt skipped by reuse
-#     counts, never one of e2e, dashboard or the licence headers), read from GitHub's public API with no
-#     token, each answer kept with its ETag so an unchanged one is asked
-#     with If-None-Match; later than the one running, decided from main's
-#     history fetched with git (content addressed), not the API (lem-promote
-#     also checks there that it is on main; staging relies on the signature
-#     below, bound to a push to refs/heads/main, and on that descent);
-#   - which image: ghcr.io/lem-app/lem-control:main-<commit>, resolved to
-#     its digest, verified with cosign (pinned in deploy/pins.env): signed
-#     by .github/workflows/publish-main.yml on refs/heads/main of
-#     lem-app/lem, for that very commit, on a push; then pulled by digest,
-#     and its revision label checked;
-#   - which bundle: the same commit's tree, fetched with git (content
-#     addressed: the tree is the commit's, or the fetch fails), made the
-#     whole of /opt/lem;
-#   - the switch: refused on an instance already unhealthy or short of
-#     disk; a backup (lem-backup, checked) when the image may migrate the
-#     database (lem-promote: always); the variables file and the bundle
-#     kept; a record of the switch written and read back BEFORE anything
-#     changes; the bundle, then LEM_CONTROL_IMAGE, then lem-up; then the
-#     checks the operators make (lem-control running with no restart, its
-#     "listening" line, its own /healthz).
-#   - unhealthy, or cut short (a reboot runs lem-up from lem.env): the image
-#     is swapped back only on positive evidence that no migration ran: the
-#     record intact and saying both images hold the same migrations, or
-#     lem.env still naming the previous image (it was never switched).
-#     Every other case stays as it is and says DOWN (never an image swap
-#     across a migration: docs/operations/upgrade.md, "Rolling back").
+#   - which commit: main's, full tier green (lem-green), later than the one
+#     running, decided from main's history fetched with git (content
+#     addressed), not from what an API says; lem-promote checks it is on main,
+#     staging leans on the signature (bound to a push to refs/heads/main) and
+#     on descent instead;
+#   - which image: main-<commit>'s digest, verified with the pinned cosign as
+#     signed by publish-main.yml on refs/heads/main for that very commit;
+#   - the switch: a record written and read back BEFORE anything changes;
+#   - unhealthy or cut short: the image is swapped back only on positive
+#     evidence that no migration ran. Every other case stays as it is and
+#     says DOWN: never an image swap across a migration.
 #
-# Settings: production's are fixed here. The test seams (LEM_GITHUB_API,
-# LEM_REGISTRY, LEM_GIT_URL, LEM_COSIGN, LEM_COSIGN_DIR, LEM_COSIGN_URL,
-# LEM_STAGING_MARKER, LEM_TEST_CLOCK, LEM_TEST_FULL, LEM_TEST_CRASH) are read
-# only in the harness (LEM_TEST=1 and not root); anywhere else they are
-# ignored. Others, from lem.env or the environment:
-#   LEM_DEPLOY_DIR       this command's state (lem-staging-pull and lem-promote set it)
-#   LEM_OPT              the bundle to switch (default: LEM_BUNDLE, /opt/lem)
-#   LEM_HEALTH_TIMEOUT   seconds lem-control has to become healthy (default 120)
-#   LEM_DEPLOY_MIN_FREE_MB  no switch below this much free disk (default 2048)
-# ---------------------------------------------------------------------------
+# The test seams (LEM_GITHUB_API, LEM_REGISTRY, LEM_GIT_URL, LEM_COSIGN, ...)
+# are read only under LEM_TEST=1 and not root; anywhere else they are
+# ignored.
 
 LEM_REPO=lem-app/lem
 LEM_DEV_IMAGE=ghcr.io/lem-app/lem-control
 LEM_DEV_WORKFLOW=.github/workflows/publish-main.yml
-# The certificate cosign checks: this workflow file, on main, of this
-# repository, by GitHub's OIDC issuer.
 LEM_DEV_IDENTITY="https://github.com/$LEM_REPO/$LEM_DEV_WORKFLOW@refs/heads/main"
 LEM_DEV_ISSUER=https://token.actions.githubusercontent.com
 
-# lem_test_mode: the harness (scripts/test/staging-test.sh): LEM_TEST=1, as a
-# user other than root. Production runs these scripts as root.
 lem_test_mode() { [ "${LEM_TEST:-}" = 1 ] && [ "$(id -u)" != 0 ]; }
 if lem_test_mode; then
   LEM_GITHUB_API="${LEM_GITHUB_API:-https://api.github.com}"
@@ -78,7 +46,6 @@ else
 fi
 LEM_OPT="${LEM_OPT:-$LEM_BUNDLE}"
 LEM_HEALTH_TIMEOUT="${LEM_HEALTH_TIMEOUT:-120}"
-# How long a healthy lem-control is watched for a restart before it counts.
 LEM_HEALTH_SETTLE="${LEM_HEALTH_SETTLE:-15}"
 LEM_DEPLOY_MIN_FREE_MB="${LEM_DEPLOY_MIN_FREE_MB:-2048}"
 [[ "$LEM_DEPLOY_MIN_FREE_MB" =~ ^[0-9]{1,7}$ ]] || LEM_DEPLOY_MIN_FREE_MB=2048
@@ -89,7 +56,6 @@ LEM_DEPLOY_OVER_DOWN=0
 # shellcheck source=lem-green
 . "$(dirname "${BASH_SOURCE[0]}")/lem-green"
 
-# The clock: the test's file when set.
 lem_now() {
   if [ -n "${LEM_TEST_CLOCK:-}" ]; then cat "$LEM_TEST_CLOCK"; else date -u +%s; fi
 }
@@ -102,8 +68,6 @@ lem_sleep() {
 }
 lem_iso() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ; }
 
-# lem_test_crash POINT: the harness's power cut (LEM_TEST_CRASH=POINT): the
-# command dies here, at once, as it would.
 lem_test_crash() {
   if [ "${LEM_TEST_CRASH:-}" = "$1" ] && lem_test_mode; then
     kill -KILL "$$"
@@ -111,8 +75,8 @@ lem_test_crash() {
   fi
 }
 
-# lem_write FILE: stdin becomes FILE, whole or not at all: written beside it,
-# flushed to disk, renamed over it. Fails on any error (a full disk).
+# lem_write FILE: stdin becomes FILE, whole or not at all. Fails on any error
+# (a full disk).
 lem_write() {
   local part="$1.part" dest="$1.part"
   # The harness's full disk: the write goes to /dev/full (ENOSPC).
@@ -121,7 +85,6 @@ lem_write() {
   sync -- "$part" 2>/dev/null && mv -f "$part" "$1" && sync -- "$(dirname "$1")" 2>/dev/null
 }
 
-# lem_deploy_tools: what the steps need on the host.
 lem_deploy_tools() {
   local t
   for t in curl jq git flock tar sha256sum docker timeout cmp; do
@@ -129,12 +92,9 @@ lem_deploy_tools() {
   done
 }
 
-# ---- which instance this is ----------------------------------------------------
 # Two independent marks say "staging": lem.env's own LEM_STAGING=on line
-# (lem_env_get reads the file, never the environment), and the marker file
-# LEM_STAGING_MARKER, made by hand on the staging host only
-# (docs/operations/staging.md): root's, written by nobody else, naming
-# LEM_APP_HOST. lem-staging-pull needs both; lem-promote refuses either.
+# (never the environment) and the marker file, root's, naming LEM_APP_HOST.
+# lem-staging-pull needs both; lem-promote refuses either.
 lem_staging_marked() { # prints why not
   local m="$LEM_STAGING_MARKER"
   [ -f "$m" ] && [ ! -L "$m" ] || { echo "there is no staging marker $m"; return 1; }
@@ -149,12 +109,9 @@ lem_staging_marked() { # prints why not
 }
 lem_staging_marker_present() { [ -e "$LEM_STAGING_MARKER" ] || [ -L "$LEM_STAGING_MARKER" ]; }
 
-# ---- GitHub's API, without a token ----------------------------------------
-# Unauthenticated, GitHub allows 60 requests an hour from one address (a 304
-# counts too). Each answer is kept with its ETag; asking again sends
-# If-None-Match, and an unchanged answer comes back 304 with no body. A
-# refusal for the limit (403, 429) fails the run; the next one tries again.
-# lem_header FILE NAME: the value of the response header NAME (any case).
+# Unauthenticated, GitHub allows 60 requests an hour from one address, 304s
+# included. Each answer is kept with its ETag and asked again with
+# If-None-Match.
 lem_header() { tr -d '\r' <"$1" | sed -n "s/^$2: *//Ip" | tail -1; }
 lem_api_key() { printf '%s' "$1" | sha256sum | cut -c1-32; }
 lem_api() { # PATH below the API root; prints the body
@@ -205,8 +162,6 @@ lem_api() { # PATH below the API root; prints the body
       ;;
   esac
 }
-# lem_api_all PATH JQ: JQ over every page of PATH (its Link header's next,
-# on the same API), at most 10.
 lem_api_all() {
   local p="$1" n=0 link next
   while [ "$n" -lt 10 ]; do
@@ -221,18 +176,11 @@ lem_api_all() {
   echo "GitHub's API has more than 10 pages for $1" >&2
   return 1
 }
-# lem_api_expire: answers not asked for a week are dropped.
 lem_api_expire() { find "$LEM_DEPLOY_DIR/http" -type f -mtime +7 -delete 2>/dev/null || true; }
 
-# The runs of main's workflows as lem-green reads them, keyed by check
-# suite: path, check suite, status, conclusion, created, event, commit, attempt.
 LEM_JQ_RUNS='.workflow_runs[] | [.path, (.check_suite_id | tostring), .status, (.conclusion // "-"), .created_at, .event, .head_sha, (.run_attempt // "-" | tostring)] | @tsv'
-# The jobs on a commit (its check runs, every attempt of each job), keyed by
-# check suite, with each check run's id (the newest attempt's is the highest).
 LEM_JQ_CHECKS='.check_runs[] | [(.check_suite.id | tostring), .name, (.conclusion // "-"), (.id | tostring)] | @tsv'
 
-# lem_commit_green SHA RUNS.tsv: lem-green's rule on SHA, its jobs read from
-# the commit's check runs (every page). Prints why not, on failure.
 lem_commit_green() {
   local jobs rc=0
   jobs="$(mktemp)"
@@ -246,11 +194,9 @@ lem_commit_green() {
   return "$rc"
 }
 
-# ---- main's history, by git ----------------------------------------------------
-# A bare clone of main's commits only (--filter=tree:0: no trees, no files),
-# kept and fetched again each time: whether a commit is on main, and whether
-# one is later than another, decided from objects checked against their
-# names, not from what an API says.
+# A bare clone of main's commits only (no trees): whether a commit is on main
+# or later than another is decided from objects checked against their names,
+# not from what an API says.
 lem_history() {
   local g="$LEM_DEPLOY_DIR/history.git"
   if [ -d "$g" ] && [ "$(git -C "$g" config --get remote.origin.url 2>/dev/null)" = "$LEM_GIT_URL" ]; then
@@ -266,7 +212,6 @@ lem_history_has() { # SHA: the commit is in the clone (fetched by name if need b
   git -C "$g" -c gc.auto=0 fetch -q --no-tags origin "+$1:refs/lem/$1" >/dev/null 2>&1
   [ "$(git -C "$g" rev-parse -q --verify "$1^{commit}" 2>/dev/null)" = "$1" ]
 }
-# lem_on_main SHA: 0 on main (main's head or behind it), 1 not, 2 cannot tell.
 lem_on_main() {
   local rc=0
   lem_history || { echo "could not fetch main's history from $LEM_GIT_URL"; return 2; }
@@ -278,8 +223,6 @@ lem_on_main() {
     *) echo "could not tell whether $1 is on main"; return 2 ;;
   esac
 }
-# lem_descends OLD NEW: 0 NEW is a later commit than OLD (OLD is one of its
-# ancestors), 1 not (the same, older, or another line), 2 cannot tell.
 lem_descends() {
   local rc=0
   [ "$1" != "$2" ] || return 1
@@ -289,9 +232,7 @@ lem_descends() {
   case "$rc" in 0) return 0 ;; 1) return 1 ;; *) return 2 ;; esac
 }
 
-# ---- the image -------------------------------------------------------------
-# lem_image_digest SHA prints the digest the tag main-SHA names now.
-# Returns 3 when there is no such tag (yet).
+# lem_image_digest SHA: returns 3 when there is no such tag (yet).
 lem_image_digest() {
   local tok hdr code d repo="${LEM_DEV_IMAGE#*/}"
   tok="$(curl -fsS --max-time 30 "$LEM_REGISTRY/token?scope=repository:$repo:pull&service=${LEM_DEV_IMAGE%%/*}" | jq -r .token)" ||
@@ -312,8 +253,6 @@ lem_image_digest() {
   echo "$d"
 }
 
-# lem_image_commit REF prints the commit REF is labelled with
-# (org.opencontainers.image.revision), or fails saying so.
 lem_image_commit() {
   local rev
   rev="$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$1" 2>/dev/null)"
@@ -321,9 +260,8 @@ lem_image_commit() {
   echo "$rev"
 }
 
-# lem_cosign prints the pinned cosign (deploy/pins.env), installing it the
-# first time: downloaded from the project's release, kept only if its
-# SHA-256 is the pinned one.
+# lem_cosign: downloaded the first time, kept only if its SHA-256 is the
+# pinned one.
 lem_cosign() {
   if [ -n "${LEM_COSIGN:-}" ] && lem_test_mode; then echo "$LEM_COSIGN"; return 0; fi
   local v sum bin
@@ -349,10 +287,9 @@ lem_cosign() {
   echo "$bin"
 }
 
-# lem_verify_image REF SHA: REF (repository@digest) carries a signature
-# from publish-main.yml on refs/heads/main of lem-app/lem, made on a push of
-# commit SHA. Keyless: Sigstore's root (fetched and cached by cosign)
-# vouches for the certificate GitHub's OIDC token obtained; no token here.
+# lem_verify_image REF SHA: keyless: Sigstore's root vouches for the
+# certificate GitHub's OIDC token obtained, which names publish-main.yml on
+# refs/heads/main, a push of commit SHA.
 lem_verify_image() {
   local cosign out
   cosign="$(lem_cosign)" || { echo "$cosign"; return 1; }
@@ -370,9 +307,8 @@ lem_verify_image() {
   fi
 }
 
-# lem_image_schema REF prints the newest migration the image holds
-# (`lem-control schema`), or "unknown" (an image from before that command,
-# or one that does not answer within a minute).
+# lem_image_schema REF: "unknown" from an image without the schema command,
+# or one that does not answer within a minute.
 lem_image_schema() {
   local s name="lem-schema-$$-$RANDOM"
   s="$(timeout 60 docker run --rm --name "$name" --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
@@ -381,8 +317,7 @@ lem_image_schema() {
   if [[ "$s" =~ ^[0-9]{1,6}$ ]]; then echo "$s"; else echo unknown; fi
 }
 
-# lem_prune_images REF...: every local image of LEM_DEV_IMAGE but the ones
-# named is removed, by ID (never forced, never a prune).
+# lem_prune_images REF...: by ID, never forced, never a prune.
 lem_prune_images() {
   local r id keep=" "
   for r in "$@"; do
@@ -395,9 +330,7 @@ lem_prune_images() {
   done
 }
 
-# ---- the bundle --------------------------------------------------------------
-# lem_fetch_tree SHA DIR: the commit's tree into DIR, by git: the objects are
-# checked against their names, so the tree is that commit's or nothing.
+# lem_fetch_tree SHA DIR: by git, so the tree is that commit's or nothing.
 lem_fetch_tree() {
   local g rc=0
   g="$(mktemp -d)"
@@ -412,9 +345,8 @@ lem_fetch_tree() {
   return "$rc"
 }
 
-# lem_sync_tree SRC DST: DST becomes exactly SRC. Each file is replaced, not
-# rewritten in place (a running script keeps its own copy), and what SRC
-# lacks is removed.
+# lem_sync_tree SRC DST: each file is replaced, not rewritten in place: a
+# running script keeps its own copy.
 lem_sync_tree() {
   local p
   [ -d "$1" ] && [ -d "$2" ] && [ "$(readlink -f "$2")" != / ] || { echo "cannot sync $1 over $2"; return 1; }
@@ -424,8 +356,6 @@ lem_sync_tree() {
   done < <(cd "$2" && find . -mindepth 1 -depth -print)
 }
 
-# lem_env_set KEY VALUE: in lem.env, KEY's line becomes KEY=VALUE (added if
-# absent), the file replaced whole, still lem.env's format, and read back.
 lem_env_set() {
   local tmp="$LEM_ENV.new"
   awk -v k="$1" -v v="$2" '
@@ -439,13 +369,10 @@ lem_env_set() {
   [ "$(lem_env_get "$1")" = "$2" ]
 }
 
-# lem_env_get KEY: KEY's value in lem.env as written.
 lem_env_get() { sed -n "s/^$1=//p" "$LEM_ENV" | tail -1 | sed 's/^"\(.*\)"$/\1/'; }
 
-# lem_backup_ok FILE: lem-backup's tar, not empty, holding the database.
 lem_backup_ok() { [ -s "$1" ] && tar -tf "$1" 2>/dev/null | grep -qxE '(\./)?control\.db'; }
 
-# lem_free_ok: room on the disks a switch writes to, or why not.
 lem_free_ok() {
   local d avail
   for d in "$LEM_DEPLOY_DIR" "$LEM_OPT" "$(docker info --format '{{.DockerRootDir}}' 2>/dev/null)"; do
@@ -457,14 +384,9 @@ lem_free_ok() {
   done
 }
 
-# ---- health ------------------------------------------------------------------
-# lem_health_once IMAGE: lem-control's own health, apart from the host's:
-# its container runs IMAGE, has not restarted, logged that it listens, and
-# its /healthz answers 200 when asked from nginx's container on the plain
-# HTTP hop (http://control:8082, past the self-check's gate). Then
-# https://LEM_APP_HOST/healthz through nginx: 200, or 503 "warning", which is
-# the host self-check's flag (lem-selfcheck status), not lem-control's.
-# Prints why not; 2 = will not get better by waiting.
+# lem_health_once IMAGE: lem-control's own health, apart from the host's;
+# 503 "warning" through nginx is the host self-check's flag, not
+# lem-control's. Prints why not; 2 = will not get better by waiting.
 lem_health_once() {
   local id running restarts image started code body
   id="$(lem_compose ps --all --quiet control 2>/dev/null | head -1)"
@@ -486,8 +408,6 @@ lem_health_once() {
   rm -f "$body"
   [ "$code" = 200 ] || { echo "https://$LEM_APP_HOST/healthz (through nginx) answered $code"; return 1; }
 }
-# lem_healthy IMAGE: lem_health_once, then still so after LEM_HEALTH_SETTLE
-# seconds; waits up to LEM_HEALTH_TIMEOUT seconds. Prints why not.
 lem_healthy() {
   local deadline why rc
   deadline=$(($(lem_now) + LEM_HEALTH_TIMEOUT))
@@ -508,12 +428,8 @@ lem_healthy() {
   done
 }
 
-# ---- the record of a switch ------------------------------------------------------
-# SAVE/switching, written and read back before anything changes, removed
-# when the switch is done: the commit, the new image, the previous one, and
-# whether the new image may migrate the database (no: both images hold the
-# same migrations, both known). "end=ok" closes it: a record cut short is
-# not intact.
+# The record of a switch: removed when the switch is done. "end=ok" closes
+# it, so a record cut short is not intact.
 LEM_RECORD_RE="^commit=([0-9a-f]{40})"$'\n'"image=([^[:space:]]+)"$'\n'"previous=([^[:space:]]+)"$'\n'"migrates=(no|yes|maybe)"$'\n'"end=ok$"
 lem_record_read() { # SAVE: sets R_COMMIT R_IMAGE R_PREVIOUS R_MIGRATES; fails unless intact
   local c
@@ -537,15 +453,10 @@ lem_record_left() { # SAVE: the switch stays as it is (DOWN); kept for the opera
     lem_say "could not move $1/switching aside: the next run will find it again"
 }
 
-# ---- the switch ----------------------------------------------------------------
-# lem_deploy SHA REF SAVE BACKUP: switch this instance to commit SHA's image
-# REF (repository@digest) and tree. SAVE is a directory for the kept
-# lem.env and bundle and the record of the switch; BACKUP the lem-backup
-# file: "always:<path>" (lem-promote) or "migration:<path>" (only when the
-# image may migrate the database). With LEM_DRY_RUN=1 it prints each step
-# and changes nothing. Returns 0 healthy, 1 refused or failed before the
-# switch (nothing changed), and lem_deploy_revert's codes after it.
 lem_step() { if [ "$LEM_DRY_RUN" = 1 ]; then echo "would: $*"; else lem_say "$*"; fi; }
+# lem_deploy SHA REF SAVE BACKUP, BACKUP "always:<path>" or "migration:<path>".
+# Returns 0 healthy, 1 refused or failed before the switch (nothing changed),
+# and lem_deploy_revert's codes after it.
 lem_deploy() {
   local sha="$1" ref="$2" save="$3" backup="$4" prev rev new_s prev_s migrates tree why
   prev="$(lem_env_get LEM_CONTROL_IMAGE)"
@@ -645,10 +556,8 @@ lem_deploy() {
   lem_deploy_revert "$save"
 }
 
-# lem_deploy_resume SAVE: a switch was cut short (its record is still
-# there). Prints the commit it was for ("unknown" if the record is not
-# intact). If lem.env names the new image, the switch is finished (lem-up,
-# idempotent) and checked: healthy, done (0). Otherwise lem_deploy_revert.
+# lem_deploy_resume SAVE: a switch was cut short. If lem.env names the new
+# image it is finished (lem-up is idempotent); otherwise lem_deploy_revert.
 lem_deploy_resume() {
   local save="$1"
   if ! lem_record_read "$save"; then
@@ -669,15 +578,12 @@ lem_deploy_resume() {
   lem_deploy_revert "$save" >&2
 }
 
-# lem_deploy_revert SAVE: after a failed or unhealthy switch, or one cut
-# short. The image goes back only on positive evidence that no migration
-# ran: the record intact, and either lem.env still names the previous image
-# (never switched: the bundle goes back, nothing else) or the record says
-# both images hold the same migrations. Anything else stays as it is,
-# DOWN, said loudly. Returns 3 the bundle put back (the image was never
-# switched), healthy; 4 the image and bundle put back, healthy; 5 left as it
-# is (DOWN); 6 put back, or tried to, and unhealthy (the record stays if the
-# files could not be put back: the next run tries again).
+# lem_deploy_revert SAVE: the image goes back only on positive evidence that
+# no migration ran: the record intact, and either lem.env still names the
+# previous image or the record says both images hold the same migrations.
+# Anything else stays as it is, DOWN. Returns 3 the bundle put back (the image
+# never switched), healthy; 4 the image and bundle put back, healthy; 5 left
+# as it is (DOWN); 6 put back, or tried to, and unhealthy.
 lem_deploy_revert() {
   local save="$1" cur mode tree why
   if ! lem_record_read "$save"; then

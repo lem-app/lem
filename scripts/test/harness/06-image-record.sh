@@ -1,12 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
-# ---------------------------------------------------------------------------
-# Harness tests, section 6: image-record.
 # Sourced by scripts/test/harness-test.sh; not run alone.
-# ---------------------------------------------------------------------------
 
-# ---- 6. the image record comes from the build -------------------------------
 fake_reset
 cat >"$FAKE/metadata" <<'EOF'
 {
@@ -34,7 +30,6 @@ check "build: IDs from the metadata (config digest, or manifest digest), every t
   test "$rec" = "$(printf 'lem-e2e/machine:t sha256:cfg1\nlem-e2e/dns:t sha256:man2\nlem-e2e/dns:u sha256:man2')"
 printf 'lem-e2e/machine:t sha256:other\nlem-e2e/dns:t sha256:man2\nlem-e2e/dns:u sha256:man2\n' >"$FAKE/tagmap"
 check "build: a tag moved right after the build fails it" bash -c '. scripts/lib/build.sh; ! lem_compose_build docker compose -f x >/dev/null 2>&1'
-# The runner check: a container made from a moved tag fails the guard.
 fake_reset
 printf 'c1\n' >"$FAKE/ps_ids"
 printf 'c1 /p-run lem-e2e/playwright:t sha256:old\n' >"$FAKE/containers"

@@ -2,24 +2,14 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# ---------------------------------------------------------------------------
-# Fetches the retried-tests records (retried-tests-* artifacts) of the runs
-# where a pass only on retry is reported, not fatal (scripts/retried-pass.sh):
-# the Gate's merge_group runs, and the browser suites' pushes to main.
-# flake-watch.yml's report job; scripts/retried-report.sh lists them.
+# Fetches the retried-tests-* artifacts of the runs where a pass only on
+# retry is reported, not fatal, for scripts/retried-report.sh.
 #
 #   REPO=<owner/name> GH_TOKEN=... scripts/retried-collect.sh <dest>
 #
-# The window is the last 48 hours, twice the nightly interval: a run still
-# going at one night's listing, a later attempt of a run, or a late cron
-# start is inside the next night's window. Only completed runs are
-# collected (one still going is the next night's), each run once (by id; a
-# run's artifacts hold every attempt's, each named with its attempt).
-# Writes <dest>/runs.txt (id and attempt, one run a line) and
-# <dest>/runs/<id>/<artifact>/. Fails closed: any listing or download that
-# fails, or an answer that is not what was asked for, exits non-zero.
-# NOW (a date(1) time) moves the clock, for the harness tests.
-# ---------------------------------------------------------------------------
+# The window is 48 hours, twice the nightly interval, so a run still going, a
+# later attempt or a late cron start falls in the next night's window. Fails
+# closed. NOW (a date(1) time) moves the clock, for the harness tests.
 
 set -euo pipefail
 shopt -s inherit_errexit
@@ -46,7 +36,7 @@ if [ -n "$listed" ] && grep -vqE '^[0-9]+ [0-9]+$' <<<"$listed"; then
   echo "retried-collect: a run listing that is not ids and attempts" >&2
   exit 1
 fi
-# One line a run: its newest attempt.
+# A run's artifacts hold every attempt's: one line a run.
 : >"$dest/runs.txt"
 [ -z "$listed" ] || sort -k1,1n -k2,2nr <<<"$listed" | awk '!seen[$1]++' >"$dest/runs.txt"
 

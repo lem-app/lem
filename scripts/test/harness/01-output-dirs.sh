@@ -1,12 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
-# ---------------------------------------------------------------------------
-# Harness tests, section 1: output-dirs.
 # Sourced by scripts/test/harness-test.sh; not run alone.
-# ---------------------------------------------------------------------------
 
-# ---- 1. output directories --------------------------------------------------
 T=/tmp/ht
 mkdir -p "$T"
 # A sentinel in each place a refused value names: it must survive.

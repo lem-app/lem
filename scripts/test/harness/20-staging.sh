@@ -1,16 +1,12 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
-# ---------------------------------------------------------------------------
-# Harness tests, section 20: staging.
 # Sourced by scripts/test/harness-test.sh; not run alone.
-# ---------------------------------------------------------------------------
 
-# ---- 20. staging and promotion: lem-staging-pull, lem-promote, lem-deploy.sh, lem-green
-# (Kept last: a section added before it renumbers this line only.)
-# Their own fakes, PATH and fixture repository (scripts/test/staging-test.sh).
-# lem-green's table is ci-full-green.sh's (release-check), the suite column
-# included: a workflow marked - there is never counted skipped by staging.
+# lem-staging-pull, lem-promote and lem-deploy.sh have their own fakes and
+# fixture in scripts/test/staging-test.sh.
+# lem-green's table is ci-full-green.sh's, the suite column included: a
+# workflow marked - there is never counted skipped by staging.
 green_tables_match() { diff <(bash "$1" want) <(bash scripts/ci-full-green.sh --want) >/dev/null; }
 check "lem-green: its workflows, suites and jobs are release-check's (scripts/ci-full-green.sh --want)" \
   green_tables_match deploy/bin/lem-green
