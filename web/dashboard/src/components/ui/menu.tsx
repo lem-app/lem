@@ -66,6 +66,7 @@ function listen(): void {
 }
 
 function checkSettle(): void {
+  if (typeof window === 'undefined') return;
   window.clearTimeout(settleTimer);
   if (!menusSettling) return;
   const quiet = performance.now() - Math.max(menusClosedAt, pressEndedAt);
