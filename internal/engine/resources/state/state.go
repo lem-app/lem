@@ -13,15 +13,8 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Package state is the engine's durable state: one atomic,
-// 0600 state.json in a 0700 directory, holding resources, operations, the
-// inventory sequence, the policy epoch and revocations, and a 0600
-// journal.log beside it.
-//
-// The schema is read before anything else and a newer schema is never
-// rewritten or renamed: the engine runs degraded. A corrupt file is renamed
-// aside and a fresh state with a new state_id begins. A row that fails
-// validation is quarantined: kept on disk byte for byte, not served.
+// A newer schema is never rewritten or renamed (the engine runs degraded); a corrupt file is
+// renamed aside; a row that fails validation is kept on disk byte for byte, never served.
 package state
 
 import (
@@ -38,26 +31,12 @@ import (
 	"github.com/lem-app/lem/internal/protocol"
 )
 
-// SchemaVersion is the newest state.json schema this binary reads and
-// writes. Schema 2 adds shares and share tombstones; a
-// state holding neither is still written as schema 1, so an engine that
-// predates sharing reads it as before. One that holds shares stops such an
-// engine (it runs degraded, newer_schema, and rewrites nothing) instead of
-// letting it read a state whose shares it would not enforce or keep.
-// Schema 3 adds an app share's program pin; it is written
-// only while the engine holds a share of an app, so that an engine at
-// schema 2 (v0.1.7 and v0.1.8, which would admit an app's guests without
-// the pin) never reads one.
+// Schemas 2 (shares) and 3 (app program pins) are written only while needed, so an older engine
+// that would not enforce them runs degraded instead of reading them.
 const SchemaVersion = SchemaAppShares
 
-// ReleaseSchema is the state schema a release's manifest declares (format
-// state): the one every engine writes, schema 1. Schema 2
-// is written only once the engine holds a share, which needs a control
-// plane with sharing on and the owner's confirmation; the rollback floor
-// reads the schema on disk, so a rollback across a written share is
-// refused as for any format change, while an update to this release asks
-// no consent for a format most machines never write (and a
-// non-interactive update, curl | sh, still goes through).
+// Every engine writes schema 1 until it holds a share, so an update to this release asks no
+// format consent and curl | sh still goes through.
 const ReleaseSchema = schemaBase
 
 const (
@@ -66,45 +45,29 @@ const (
 	SchemaAppShares = 3
 )
 
-// MaxShares bounds the shares one engine holds (the inventory's grants).
 const MaxShares = 256
 
-// MaxShareTombstones bounds the revoked share IDs one engine keeps. A
-// tombstone lives protocol.ShareTombstoneRetention (minutes); past the
-// bound, those that expire first go first, so state.json stays small
-// whatever policy.revoke sends.
+// Past the bound, those that expire first go first, so state.json stays small whatever policy.revoke sends.
 const MaxShareTombstones = 4096
 
-// Share is one share the engine holds: the authority for
-// a non-owner's admission. NotAfter and CreatedAt are CP time.
 type Share struct {
 	ID        string        `json:"id"`
 	Resource  resource.Ref  `json:"resource"`
-	Grantee   string        `json:"grantee"` // a Lem user ID
+	Grantee   string        `json:"grantee"`
 	Role      protocol.Role `json:"role"`
 	NotAfter  time.Time     `json:"not_after"`
 	Display   string        `json:"display,omitempty"`
 	OpID      string        `json:"op_id"`
 	CreatedAt time.Time     `json:"created_at"`
-	// Program is an app share's program pin (schema 3), never sent
-	// anywhere; nil on a terminal share.
-	Program *ProgramPin `json:"program,omitempty"`
+	Program   *ProgramPin   `json:"program,omitempty"`
 }
 
-// Program pin states. There is no pending pin: an app
-// share is granted only with its program pinned (or the UID pin alone).
 const (
-	// PinUID: the app's listener is another user's, or the app is pinned
-	// "none": no program can be read, and the UID pin alone holds.
-	PinUID = "uid"
-	// PinProgram: the program is pinned (Salt, Hash).
+	PinUID     = "uid"
 	PinProgram = "program"
 )
 
-// ProgramPin is what an app share's guests may be served by: Hash is
-// SHA-256(Salt ‖ the program's digest, loopback.ProgramDigest), both
-// base64url, so the state holds nothing from which the program's
-// arguments could be read back.
+// Salted hash, so the state holds nothing from which the program's arguments could be read back.
 type ProgramPin struct {
 	State string `json:"state"`
 	Salt  string `json:"salt,omitempty"`
@@ -126,39 +89,29 @@ func (p *ProgramPin) valid() bool {
 	return false
 }
 
-// Protocol is the share as the verifier reads it.
 func (s Share) Protocol() protocol.Share {
 	return protocol.Share{ID: s.ID, Subject: s.Grantee, Resource: s.Resource, Role: s.Role, NotAfter: s.NotAfter}
 }
 
-// ShareTombstone keeps a revoked share's ID until NotAfter (CP time), so
-// that it is never added again.
 type ShareTombstone struct {
 	ID       string    `json:"id"`
 	NotAfter time.Time `json:"not_after"`
 }
 
-// validShare is the load-time check of one share: a row that fails it is
-// dropped, never served (a share grants access; dropping one only takes
-// access away).
+// Dropped, never served: dropping a share only takes access away.
 func validShare(s Share) bool {
 	kind, ok := protocol.RoleKind(s.Role)
-	// An app share always carries its program pin, and only it does: an
-	// app share without one (an engine at schema 2 could only have been
-	// sent it by a control plane that should not have) is dropped, never
-	// served unpinned.
+	// An app share without its program pin is dropped, never served unpinned.
 	return protocol.ValidShareID(s.ID) && ok && s.Resource.Kind == kind && resource.ValidRef(s.Resource) &&
 		s.Grantee != "" && len(s.Grantee) <= 255 && !s.NotAfter.IsZero() &&
 		(kind == resource.KindApp) == (s.Program != nil) && (s.Program == nil || s.Program.valid())
 }
 
-// Revoked is one persisted revocation; NotAfter is in CP time.
 type Revoked struct {
 	PermitID string    `json:"permit_id"`
 	NotAfter time.Time `json:"not_after"`
 }
 
-// TerminalRecord is a terminal row's kind-specific part.
 type TerminalRecord struct {
 	Spec    resource.TerminalSpec   `json:"spec"`
 	Status  resource.TerminalStatus `json:"status"`
@@ -166,52 +119,43 @@ type TerminalRecord struct {
 	EndedAt *time.Time              `json:"ended_at,omitempty"`
 }
 
-// AppRecord is an app row's kind-specific part.
 type AppRecord struct {
 	Spec         resource.AppSpec         `json:"spec"`
 	Pin          resource.ListenerPin     `json:"listener_uid"`
 	Reachability resource.AppReachability `json:"reachability"`
 }
 
-// Resource is one resource row: the envelope plus exactly one kind part.
 type Resource struct {
 	resource.Meta
 	Terminal *TerminalRecord `json:"terminal,omitempty"`
 	App      *AppRecord      `json:"app,omitempty"`
 }
 
-// State is the decoded state.json.
 type State struct {
-	Schema         int
-	StateID        string
-	InventorySeq   uint64
-	PolicyEpochMax uint64
-	Revoked        []Revoked
-	Resources      []Resource           // valid rows
-	Quarantined    []json.RawMessage    // rows that failed Validate, kept verbatim
-	Operations     []resource.Operation // the journal of operations, 30 days
-	// Shares and ShareTombstones (schema 2): every write keeps only the
-	// shares whose resource is present and, for a terminal, not ended
-	// (an ended resource's shares end with it).
+	Schema          int
+	StateID         string
+	InventorySeq    uint64
+	PolicyEpochMax  uint64
+	Revoked         []Revoked
+	Resources       []Resource
+	Quarantined     []json.RawMessage
+	Operations      []resource.Operation
 	Shares          []Share
 	ShareTombstones []ShareTombstone
 }
 
-// file is the on-disk shape.
 type file struct {
-	Schema         int                  `json:"schema"`
-	StateID        string               `json:"state_id"`
-	InventorySeq   uint64               `json:"inventory_seq"`
-	PolicyEpochMax uint64               `json:"policy_epoch_max"`
-	Revoked        []Revoked            `json:"revoked"`
-	Resources      []json.RawMessage    `json:"resources"`
-	Operations     []resource.Operation `json:"operations"`
-	// Schema 2 only.
-	Shares          []Share          `json:"shares,omitempty"`
-	ShareTombstones []ShareTombstone `json:"share_tombstones,omitempty"`
+	Schema          int                  `json:"schema"`
+	StateID         string               `json:"state_id"`
+	InventorySeq    uint64               `json:"inventory_seq"`
+	PolicyEpochMax  uint64               `json:"policy_epoch_max"`
+	Revoked         []Revoked            `json:"revoked"`
+	Resources       []json.RawMessage    `json:"resources"`
+	Operations      []resource.Operation `json:"operations"`
+	Shares          []Share              `json:"shares,omitempty"`
+	ShareTombstones []ShareTombstone     `json:"share_tombstones,omitempty"`
 }
 
-// NewStateID returns 128 random bits, base64url (the wire id16 format).
 func NewStateID() string {
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {
@@ -220,14 +164,10 @@ func NewStateID() string {
 	return base64.RawURLEncoding.EncodeToString(b[:])
 }
 
-// Fresh is a new, empty state with a new state_id.
 func Fresh() *State {
 	return &State{Schema: schemaBase, StateID: NewStateID(), Revoked: []Revoked{}, Operations: []resource.Operation{}}
 }
 
-// Marshal encodes st as state.json: schema 3 if it holds a share of an
-// app, else 2 if it holds shares or share tombstones, else schema 1
-// (SchemaVersion).
 func (st *State) Marshal() ([]byte, error) {
 	schema := schemaBase
 	if len(st.Shares) > 0 || len(st.ShareTombstones) > 0 {
@@ -258,9 +198,7 @@ func (st *State) Marshal() ([]byte, error) {
 	return json.MarshalIndent(f, "", " ")
 }
 
-// Clone deep-copies st field by field (no encoding round trip: every
-// write clones, so its cost matters). Quarantined rows are
-// never modified in place and are shared.
+// No encoding round trip: every write clones. Quarantined rows are never modified in place, so they are shared.
 func (st *State) Clone() *State {
 	c := *st
 	c.Revoked = append([]Revoked{}, st.Revoked...)
@@ -307,16 +245,12 @@ func clonePtr[T any](p *T) *T {
 	return &v
 }
 
-// PeekSchema decodes only {"schema": N}. Every other member is skipped
-// unread, so a newer schema with incompatible members is still recognised.
+// Every other member is skipped unread, so a newer schema is still recognised.
 func PeekSchema(b []byte) (int, error) {
 	n, _, err := peek(b)
 	return n, err
 }
 
-// peek decodes only "schema" and "state_id". The state_id of a newer
-// schema is reported only if it is a well-formed id16 string; it is as
-// safe to read as the schema number.
 func peek(b []byte) (int, string, error) {
 	var p struct {
 		Schema  *int            `json:"schema"`
@@ -335,11 +269,6 @@ func peek(b []byte) (int, string, error) {
 	return *p.Schema, id, nil
 }
 
-// Decode decodes a schema-1, 2 or 3 state.json strictly. Rows that fail
-// to decode or Validate are returned in Quarantined with their errors in
-// bad; a share that fails validShare, repeats an ID or carries a program
-// pin below schema 3, is dropped with its error in bad. A file that is not
-// such a state at all is an error (corrupt), schema-1 with shares included.
 func Decode(b []byte) (*State, []error, error) {
 	var f file
 	dec := json.NewDecoder(bytes.NewReader(b))
@@ -411,9 +340,6 @@ func validStateID(s string) bool {
 	return err == nil && len(b) == 16
 }
 
-// Validate checks one row on load: a well-formed ID of its kind, a
-// valid label, exactly the kind part its kind has, and, for an app, the
-// resolver's Validate.
 func Validate(r Resource) error {
 	if !resource.ValidRef(r.Ref) {
 		return fmt.Errorf("bad ref %+v", r.Ref)
@@ -449,8 +375,6 @@ func Validate(r Resource) error {
 	return nil
 }
 
-// QuarantinedRef best-effort reads the ref of a quarantined row, so that
-// app.delete can remove it (quarantined -> app.delete).
 func QuarantinedRef(raw json.RawMessage) (resource.Ref, bool) {
 	var r struct {
 		Ref resource.Ref `json:"ref"`
@@ -461,7 +385,6 @@ func QuarantinedRef(raw json.RawMessage) (resource.Ref, bool) {
 	return r.Ref, true
 }
 
-// FindShare returns the index of the share with id, or -1.
 func (st *State) FindShare(id string) int {
 	for i := range st.Shares {
 		if st.Shares[i].ID == id {
@@ -471,8 +394,6 @@ func (st *State) FindShare(id string) int {
 	return -1
 }
 
-// Tombstoned reports whether id is a revoked share's, kept until its
-// tombstone's not_after.
 func (st *State) Tombstoned(id string) bool {
 	for _, t := range st.ShareTombstones {
 		if t.ID == id {
@@ -482,9 +403,6 @@ func (st *State) Tombstoned(id string) bool {
 	return false
 }
 
-// PruneExpired drops the shares and tombstones whose not_after has passed
-// at cpNow. Store.Update runs it on every write once CP time is known, so
-// state.json goes back to schema 1 when nothing is held any more.
 func (st *State) PruneExpired(cpNow time.Time) {
 	if len(st.ShareTombstones) > 0 {
 		kept := st.ShareTombstones[:0]
@@ -512,7 +430,6 @@ func (st *State) PruneExpired(cpNow time.Time) {
 	}
 }
 
-// boundTombstones keeps the MaxShareTombstones that expire last.
 func (st *State) boundTombstones() {
 	if len(st.ShareTombstones) <= MaxShareTombstones {
 		return
@@ -523,10 +440,6 @@ func (st *State) boundTombstones() {
 	st.ShareTombstones = st.ShareTombstones[:MaxShareTombstones]
 }
 
-// PruneShares keeps only the shares whose resource is present, of the
-// share's kind and, for a terminal, not ended. Store.Update
-// runs it on every write, so a share never outlives its resource in
-// state.json.
 func (st *State) PruneShares() {
 	if len(st.Shares) == 0 {
 		return
@@ -545,7 +458,6 @@ func (st *State) PruneShares() {
 	st.Shares = kept
 }
 
-// Find returns the index of the row with id, or -1.
 func (st *State) Find(id string) int {
 	for i := range st.Resources {
 		if st.Resources[i].Ref.ID == id {
@@ -555,10 +467,7 @@ func (st *State) Find(id string) int {
 	return -1
 }
 
-// CapOperations bounds the operation log by count, beside the 30-day
-// retention: the oldest refused operations beyond maxRefused go first,
-// then the oldest finished ones beyond maxFinished. Unfinished operations
-// are never dropped. Operations are appended in creation order.
+// Unfinished operations are never dropped.
 func (st *State) CapOperations(maxFinished, maxRefused int) {
 	finished, refused := 0, 0
 	for _, op := range st.Operations {
@@ -592,7 +501,6 @@ func (st *State) CapOperations(maxFinished, maxRefused int) {
 	st.Operations = kept
 }
 
-// FindOp returns the operation with id, or nil.
 func (st *State) FindOp(id string) *resource.Operation {
 	for i := range st.Operations {
 		if st.Operations[i].ID == id {

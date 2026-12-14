@@ -50,6 +50,7 @@ func (h *harness) results(id string, n int) []*wire.OperationResult {
 // permit's rqh before parsing, the façade gets the verified document, and
 // each state change is relayed with request_id and key and no reason.
 func TestOperationIsVerifiedAndRelayed(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOpts{})
 	permit := h.cp.opPermit(t, []byte(createDoc), "key-1", protocol.ActTerminalCreate, testMachine, nil)
 	id := h.operation(createDoc, permit)
@@ -76,6 +77,7 @@ func TestOperationIsVerifiedAndRelayed(t *testing.T) {
 // reason, no key before the document was verified, and nothing reaches
 // the façade.
 func TestOperationRefusals(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOpts{})
 	stopDoc := `{"key":"key-2","kind":"terminal.stop","target":{"kind":"terminal","id":"` + trmA + `"},"args":{}}`
 	revoked := h.cp.opPermit(t, []byte(stopDoc), "key-2", protocol.ActTerminalStop, trmA, nil)

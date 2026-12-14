@@ -25,8 +25,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// templates reads version v's units/ as it was written (each file's hash
-// recorded), the signed data any binary renders.
 func (s *session) templates(v string) (map[string][]byte, error) {
 	vd, err := s.lib.sub(v)
 	if err != nil {
@@ -52,7 +50,6 @@ func (s *session) templates(v string) (map[string][]byte, error) {
 	return out, nil
 }
 
-// renderAll renders the three templates with lem at lemBin.
 func renderAll(tmpls map[string][]byte, lemBin, tmux string) (map[string][]byte, error) {
 	out := map[string][]byte{}
 	for _, n := range templateNames {
@@ -65,11 +62,7 @@ func renderAll(tmpls map[string][]byte, lemBin, tmux string) (map[string][]byte,
 	return out, nil
 }
 
-// renderUnits renders version v's templates for this machine: on Linux
-// with lem at lemBin; on macOS the plists, whose engine
-// always runs V/lem itself (launchd reports the path it was given, so the
-// health check needs the version in it), with the socket, tmux.conf and
-// the engine's log at their fixed places.
+// launchd reports the path it was given, so the health check needs the version in it.
 func (s *session) renderUnits(tmpls map[string][]byte, v, lemBin, tmux string) (map[string][]byte, error) {
 	l := s.in.Layout
 	if !l.darwin() {
@@ -90,9 +83,6 @@ func (s *session) renderUnits(tmpls map[string][]byte, v, lemBin, tmux string) (
 	return out, nil
 }
 
-// verifyPlists is verifyUnits on macOS: the rendered plists under their
-// real names in the scratch directory, plutil -lint on both (through
-// Systemd.Verify), then the Go check of each (checkPlist).
 func (s *session) verifyPlists(st *staging, v, tmux string) error {
 	tmpls, err := s.templates(v)
 	if err != nil {
@@ -132,12 +122,8 @@ func (s *session) verifyPlists(st *staging, v, tmux string) error {
 	return nil
 }
 
-// verifyUnits renders version v's units into a scratch directory under
-// their real names and runs systemd-analyze --user verify on both together,
-// before anything is switched; a refusal changes nothing. The
-// scratch copy runs V/lem, which exists, where the placed copy runs
-// current/lem, which does not point at V yet: verify checks that the
-// executable exists.
+// The scratch copy runs V/lem, which exists; verify checks the executable exists, and
+// current/lem does not point at V yet.
 func (s *session) verifyUnits(st *staging, v, tmux string) error {
 	if s.in.Layout.darwin() {
 		return s.verifyPlists(st, v, tmux)
@@ -168,9 +154,8 @@ func (s *session) verifyUnits(st *staging, v, tmux string) error {
 		}
 		paths = append(paths, rd.join(n))
 	}
-	// The verifier's own runtime directory, empty and private: never the
-	// user manager's (systemd 249 rebinds $XDG_RUNTIME_DIR/systemd/private,
-	// cutting the running user manager off). Removed by name afterwards.
+	// Never the user manager's runtime directory: systemd 249 rebinds
+	// $XDG_RUNTIME_DIR/systemd/private, cutting the running user manager off.
 	if err := rd.mkdir(verifyRuntime); err != nil {
 		return err
 	}
@@ -185,13 +170,9 @@ func (s *session) verifyUnits(st *staging, v, tmux string) error {
 	return nil
 }
 
-// verifyRuntime is the verifier's runtime directory inside render/.
 const verifyRuntime = "runtime"
 
-// removeVerifyRuntime removes, by name only, what systemd-analyze --user
-// verify leaves in its runtime directory (systemd/, and systemd/private as
-// a socket on systemd 249 and on RHEL 9's 252), then the directory itself.
-// Anything else in it is left, and so is the directory.
+// By name only; anything else is left, and with it the directory.
 func removeVerifyRuntime(rd *dir) error {
 	rt, err := rd.sub(verifyRuntime)
 	if err != nil {
@@ -215,23 +196,14 @@ func removeVerifyRuntime(rd *dir) error {
 	return nil
 }
 
-// placed says which of the three files changed on disk.
 type placed map[string]bool
 
 func (p placed) any() bool {
 	return p[unitEngine] || p[unitTmux] || p[tmuxConf] || p[plistEngine] || p[plistTmux]
 }
 
-// terminalsPending: a changed lem-tmux.service (gg.lem.tmux.plist) or
-// tmux.conf is placed but the running server is left alone.
 func (p placed) terminalsPending() bool { return p[unitTmux] || p[tmuxConf] || p[plistTmux] }
 
-// placeUnits renders version v's templates for this machine (current/lem,
-// the resolved tmux) and puts them in place: the two units in
-// $XDG_CONFIG_HOME/systemd/user, tmux.conf in $XDG_CONFIG_HOME/lem. A file
-// that is ours (a recorded hash, or the rendering of the version being
-// replaced) is replaced; a user-edited one is reported and kept unless
-// force. The caller runs daemon-reload.
 func (s *session) placeUnits(v, tmux, otherVersion string, force bool) (placed, error) {
 	tmpls, err := s.templates(v)
 	if err != nil {
@@ -268,14 +240,9 @@ func (s *session) placeUnits(v, tmux, otherVersion string, force bool) (placed, 
 	out := placed{}
 	names := s.in.Layout.templateNames()
 	if s.in.Layout.darwin() {
-		// The engine's plist is placed by startEngine, once the machine is
-		// enrolled: on macOS a placed plist is an enabled one, which launchd
-		// starts at the next login, where on
-		// Linux the engine unit is placed but enabled only then.
+		// On macOS a placed plist is an enabled one, started at the next login, so it waits for enrollment.
 		names = []string{plistTmux, tmuxConf}
 		if s.enginePlistPlaced() {
-			// Once placed it is re-rendered with the rest: it names V/lem,
-			// so an update or a rollback changes it.
 			names = []string{plistTmux, plistEngine, tmuxConf}
 		}
 	}
@@ -293,9 +260,6 @@ func (s *session) placeUnits(v, tmux, otherVersion string, force bool) (placed, 
 	return out, nil
 }
 
-// placeEnginePlist renders version v's gg.lem.engine.plist and puts it in
-// ~/Library/LaunchAgents (macOS only): the step that enables the engine,
-// taken once the machine is enrolled. It reports whether it wrote.
 func (s *session) placeEnginePlist(v, tmux string) (bool, error) {
 	tmpls, err := s.templates(v)
 	if err != nil {
@@ -313,8 +277,6 @@ func (s *session) placeEnginePlist(v, tmux string) (bool, error) {
 	return s.put(d, plistEngine, r[plistEngine], 0o644, keep, nil)
 }
 
-// unplace removes a LaunchAgent plist this installer wrote (its recorded
-// hash only), after a failure that must not leave it to the next login.
 func (s *session) unplace(name string) {
 	d, err := openDir(s.in.Layout.UnitDir())
 	if err != nil {
@@ -326,13 +288,11 @@ func (s *session) unplace(name string) {
 	}
 }
 
-// diff is a small line diff for reporting a user-edited file.
 func diff(a, b []byte) string {
 	x, y := strings.Split(string(a), "\n"), strings.Split(string(b), "\n")
 	if len(x) > 400 || len(y) > 400 {
 		return "  (too long to show)"
 	}
-	// Longest common subsequence table.
 	lcs := make([][]int, len(x)+1)
 	for i := range lcs {
 		lcs[i] = make([]int, len(y)+1)

@@ -27,22 +27,17 @@ import (
 	"github.com/lem-app/lem/internal/release"
 )
 
-// InstallOptions are `lem install`'s flags.
 type InstallOptions struct {
-	From               string // the release directory (--from DIR; install.sh passes its staging directory)
-	CP                 string // --cp: the control plane to enrol to (empty: the Installer's DefaultCP)
-	NoEnroll           bool   // --no-enroll: install, but do not enrol (the engine stays stopped)
-	CAFile             string // --ca-file: a private CA, copied to $XDG_CONFIG_HOME/lem/ca.pem
-	EnableLinger       bool   // --enable-linger
-	AcceptFormatChange bool   // --accept-format-change (an install over an older version)
-	AllowDowngrade     bool   // --allow-downgrade (and an interactive yes)
-	Force              bool   // --force: replace user-edited units (after a yes)
+	From               string
+	CP                 string
+	NoEnroll           bool
+	CAFile             string
+	EnableLinger       bool
+	AcceptFormatChange bool
+	AllowDowngrade     bool
+	Force              bool
 }
 
-// Install is `lem install`. Re-running it verifies every
-// recorded file, repairs missing ones, reports changed ones and restarts
-// nothing unchanged; a run that stopped at enrollment resumes there; over
-// an older installed version it is an update.
 func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
 	if in.Layout.darwin() && opt.EnableLinger {
 		return refuse(ErrNotOnMacOS, "--enable-linger: macOS has no linger. "+noGUILogin,
@@ -102,25 +97,19 @@ func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
 		}
 	}
 	engineUnitChanged := false
-	// macOS: whether this run places gg.lem.tmux.plist where there was none,
-	// so that a failed bootstrap takes back only a plist this run placed,
-	// also on a repair or an update.
+	// So a failed bootstrap takes back only a plist this run placed.
 	tmuxPlistFresh := false
 	if in.Layout.darwin() {
 		_, err := os.Lstat(filepath.Join(in.Layout.UnitDir(), plistTmux))
 		tmuxPlistFresh = errors.Is(err, os.ErrNotExist)
 	}
 	if cur != "" && cur != v {
-		// Over another installed version this is an update, and then
-		// the rest of the install: a run that stopped at enrollment is
-		// resumed with whatever release is newest by then.
 		if err := s.update(rel, opt.From, f, updateFlags{
 			allowDowngrade: opt.AllowDowngrade, acceptFormat: opt.AcceptFormatChange, ca: ca, force: force,
 		}); err != nil {
 			return err
 		}
 	} else {
-		// A fresh install, or a repair of the installed version.
 		st, err := s.stage(rel, opt.From)
 		if err != nil {
 			return err
@@ -132,12 +121,8 @@ func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
 		err = s.verifyUnits(st, v, f.tmux)
 		st.remove()
 		if err == nil && in.Layout.darwin() {
-			// The socket's directory, made and checked before anything is
-			// placed: on macOS a plist in ~/Library/LaunchAgents is loaded at
-			// the next login whether this run bootstraps it or not, so a
-			// refusal here must leave none.
-			// launchd creates no directory (RuntimeDirectory= on Linux), and
-			// tmux does not create the parent of -S.
+			// Before anything is placed: a plist in ~/Library/LaunchAgents loads at the next login anyway, so
+			// a refusal must leave none. launchd creates no directory, and tmux does not create -S's parent.
 			err = s.makeRunDir()
 		}
 		if err != nil {
@@ -174,15 +159,13 @@ func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
 		return err
 	}
 	if in.Layout.darwin() && cur == "" {
-		// macOS 26 titles the notification "App Background Activity",
-		// macOS 15 "Background Items Added": the text names both.
+		// macOS 26 titles it "App Background Activity", macOS 15 "Background Items Added".
 		in.say("macOS may now notify you that Lem can run in the background (\"App Background Activity\", or \"Background Items Added\" before macOS 26): Lem's LaunchAgents appear in System Settings > General > Login Items & Extensions as \"tmux\" and, once the machine is enrolled, \"lem\". Turning them off there stops Lem; lem update and lem install leave \"lem\" off.")
 	}
 	if err := in.Systemd.EnableNow(ctx, in.Layout.tmuxUnit()); err != nil {
 		if tmuxPlistFresh {
-			// A placed plist loads at the next login: a run that placed it
-			// and could not start it takes it back. One that was
-			// there before this run is left: it is not this run's to remove.
+			// A placed plist loads at the next login: one this run placed and could not start is taken back;
+			// one there before is not this run's to remove.
 			s.unplace(plistTmux)
 		}
 		return err
@@ -193,8 +176,6 @@ func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
 	if err := s.enrollStep(opt); err != nil {
 		return err
 	}
-	// A machine installed before v0.1.4 (legacy.go): the old engine unit goes
-	// just before the new one starts. After an update it is already gone.
 	if _, _, err := s.retireLegacy(); err != nil {
 		return err
 	}
@@ -202,11 +183,11 @@ func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
 	if err != nil {
 		return err
 	}
-	s.forgetLegacyOn() // legacy.go: the new engine has started (or is off in Login Items)
+	s.forgetLegacyOn()
 	if err := s.lingerStep(opt.EnableLinger); err != nil {
 		return err
 	}
-	if err := s.clearSettledLegacyResult(); err != nil { // legacy.go: delete after v0.2
+	if err := s.clearSettledLegacyResult(); err != nil {
 		return err
 	}
 	s.removeFromDir(opt.From)
@@ -220,8 +201,6 @@ func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
 	return nil
 }
 
-// binLink points ~/.local/bin/lem at current/lem, unless something else is
-// there: then it says so and leaves it.
 func (s *session) binLink() error {
 	bd, err := s.dirAt(s.in.Layout.BinDir())
 	if err != nil {
@@ -236,7 +215,6 @@ func (s *session) binLink() error {
 	return err
 }
 
-// readCA reads --ca-file: PEM with at least one certificate.
 func readCA(path string) ([]byte, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -252,9 +230,7 @@ func readCA(path string) ([]byte, error) {
 	return b, nil
 }
 
-// putCA copies --ca-file to $XDG_CONFIG_HOME/lem/ca.pem, which the engine
-// reads when present (LEM_CA_FILE, when set, wins). A ca.pem the installer
-// did not write is not replaced.
+// A ca.pem the installer did not write is not replaced.
 func (s *session) putCA(ca []byte) error {
 	if ca == nil {
 		return nil
@@ -268,15 +244,7 @@ func (s *session) putCA(ca []byte) error {
 	return err
 }
 
-// enrollStep: already enrolled, show it and go on (an
-// existing enrollment always wins over the default; a different --cp was
-// refused by the preflight); --no-enroll stops here; else run the enroll
-// flow to --cp, or to the default control plane (said first, on one line),
-// or to one typed at a prompt when there is no default. Without a person
-// at a terminal and without --expect-issuer and --expect-account, or when
-// the enrollment does not complete, it stops here (ErrEnrollPending): Lem
-// is installed, and the one command that finishes it is printed, with
-// absolute paths, so that it works pasted into this same shell.
+// An existing enrollment always wins over the default control plane.
 func (s *session) enrollStep(opt InstallOptions) error {
 	in := s.in
 	have, err := in.enrolledTo()
@@ -320,8 +288,7 @@ func (s *session) enrollStep(opt InstallOptions) error {
 		return refuse(ErrEnrollPending, "Lem is installed. One step is left: enrolling this machine to "+cp+
 			" needs you at a terminal to confirm who approved it, and there is none here.", finish)
 	case errors.Is(err, ErrEnrollmentDeclined):
-		// Not "one step left": someone approved this machine's code, and
-		// the account was refused here.
+		// Not "one step left": the code was approved and the account refused here.
 		return refuse(ErrEnrollFailed, "Nothing was enrolled: the account that approved this machine's code was not accepted here.",
 			"If you did not approve the code yourself, someone else saw it: do not try again until you know who.\n"+
 				"Lem stays installed. To enrol later (with a new code), run in a terminal:\n\n    "+s.resumeCommand(opt, explicit)+"\n")
@@ -332,10 +299,8 @@ func (s *session) enrollStep(opt InstallOptions) error {
 	return s.in.step("enrolled")
 }
 
-// stagingGone: the printed resume command names install.sh's staging
-// directory, which a later lem install or install.sh run removes as a
-// leftover. Then the way on is the install line again (it fetches and
-// verifies the release afresh), not a bare "no such directory".
+// A later run may remove the staging directory the resume command names; then the way on is the
+// install line again.
 func (in *Installer) stagingGone(opt InstallOptions) error {
 	if filepath.Dir(opt.From) != in.Layout.Lib() || !stagingRE.MatchString(filepath.Base(opt.From)) {
 		return nil
@@ -351,11 +316,7 @@ func (in *Installer) stagingGone(opt InstallOptions) error {
 		"run the install line again, which fetches and verifies the release afresh:\n\n    "+line+"\n")
 }
 
-// resumeCommand is the one command that finishes this install, verbatim:
-// this version's lem by absolute path (~/.local/bin may not be on PATH
-// yet), the same release directory (install.sh's staging directory stays
-// until then), and the flags that still matter. cp is the explicit --cp to
-// repeat ("" for the default).
+// lem by absolute path: ~/.local/bin may not be on PATH yet.
 func (s *session) resumeCommand(opt InstallOptions, cp string) string {
 	c := shellQuote(s.in.Layout.CurrentBin()) + " install --from " + shellQuote(opt.From)
 	if cp != "" {
@@ -367,7 +328,6 @@ func (s *session) resumeCommand(opt InstallOptions, cp string) string {
 	return c
 }
 
-// shellQuote quotes s for a POSIX shell when it needs it.
 func shellQuote(s string) string {
 	if s != "" && strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_./:=@%+-") == "" {
 		return s
@@ -375,7 +335,6 @@ func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-// defaultCPHint names the default control plane for a hint.
 func defaultCPHint(def string) string {
 	if def == "" {
 		return "nothing: add --cp https://<control plane>"
@@ -383,16 +342,8 @@ func defaultCPHint(def string) string {
 	return def
 }
 
-// startEngine: enable and start the engine (or restart it if
-// its unit changed), then the health check. A running, unchanged engine on
-// this version is left alone. On macOS this is also where the engine's
-// plist is placed (an enabled LaunchAgent); a fresh install whose
-// engine does not start or become healthy boots it out and takes the plist
-// back, so that nothing respawns from the next login. "Fresh" is a plist
-// this run placed where there was none: also the enrolled run after a
-// --no-enroll one. An engine whose plist was there and whose job is not
-// loaded is off in Login Items (engineOff): its plist is brought up to
-// date and it is left off, which off reports.
+// A fresh install whose engine fails to start or become healthy is booted out and its plist taken
+// back, so nothing respawns at login. A plist present with its job unloaded is off in Login Items.
 func (s *session) startEngine(v, tmux string, unitChanged bool) (off bool, err error) {
 	if !s.in.Layout.darwin() {
 		return false, s.startEngineUnit(v, unitChanged)
@@ -441,9 +392,7 @@ func (s *session) startEngineUnit(v string, unitChanged bool) error {
 		}
 	}
 	if in.Layout.darwin() && u.LoadState == "loaded" && u.ActiveState != "active" {
-		// launchd: a loaded job between respawns (ThrottleInterval) keeps
-		// the plist it was bootstrapped with; bootout and bootstrap read
-		// the placed one and start it now.
+		// A loaded launchd job between respawns keeps the plist it was bootstrapped with.
 		err = in.Systemd.Restart(s.ctx, in.Layout.engineUnit())
 	} else if u.ActiveState == "active" {
 		err = in.Systemd.Restart(s.ctx, s.in.Layout.engineUnit())
@@ -463,14 +412,8 @@ func (s *session) startEngineUnit(v string, unitChanged bool) error {
 	return s.health(v, false)
 }
 
-// LingerQuestion is the linger step's question. Yes is the recommended
-// answer (an empty answer), as the usual install is on a server reached
-// over SSH; without a terminal the answer is still no.
 const LingerQuestion = "Keep Lem running when you're not logged in? Recommended for servers (runs loginctl enable-linger)"
 
-// lingerStep: linger only with consent. macOS has no
-// linger: the step says what that means instead, and asks
-// nothing.
 func (s *session) lingerStep(flag bool) error {
 	in := s.in
 	if in.Layout.darwin() {
@@ -504,13 +447,7 @@ func (s *session) lingerStep(flag bool) error {
 	return nil
 }
 
-// adoptBootstrapDirs records as the installer's the directories install.sh
-// made before handing over: ~/.local, ~/.local/lib and
-// the library itself, listed one per line in the marker of its staging
-// directory. Only when from is a marked staging directory directly in the
-// library, and only those exact paths: a line naming anything else is
-// ignored. Uninstall then removes them when they are empty (rmdir), as it
-// does the directories lem install made itself; nothing else changes.
+// Only from a marked staging directory directly in the library, and only those exact paths.
 func (s *session) adoptBootstrapDirs(from string) error {
 	if from == "" || filepath.Dir(existingReal(from)) != existingReal(s.lib.path) || !stagingRE.MatchString(filepath.Base(from)) {
 		return nil
@@ -547,8 +484,6 @@ func (s *session) adoptBootstrapDirs(from string) error {
 	return nil
 }
 
-// removeFromDir removes the release directory this run came from if it is
-// install.sh's marked staging directory (by fixed names).
 func (s *session) removeFromDir(from string) {
 	from = existingReal(from)
 	if filepath.Dir(from) != existingReal(s.lib.path) || !stagingRE.MatchString(filepath.Base(from)) {
@@ -563,9 +498,6 @@ func (s *session) removeFromDir(from string) {
 	}
 }
 
-// resume finishes an interrupted update or rollback: an update that
-// had switched current runs the pending health check (restarting the engine
-// on the new version first); one that had not is dropped.
 func (s *session) resume(f *facts) error {
 	p := s.rec.Pending
 	if p == nil {
@@ -580,8 +512,7 @@ func (s *session) resume(f *facts) error {
 	if err != nil {
 		return err
 	}
-	// The link is the truth, not the recorded step: a run killed between
-	// renaming current and saving the step has switched.
+	// The link is the truth: a run killed between renaming current and saving the step has switched.
 	if cur != p.To {
 		s.rec.Pending = nil
 		if err := s.save(); err != nil {

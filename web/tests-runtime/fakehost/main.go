@@ -13,26 +13,8 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Command fakehost is a test double of the engine for the browser
-// runtime harness (web/tests-runtime). It is NOT the engine: it speaks the
-// wire contract's connection messages on a control socket to the fake
-// control plane, makes pion peer connections the way the engine
-// does (relay-only when the permit says so, M_host signed with a device
-// key, fp_B checked against the permit's cnf before SetRemoteDescription and
-// again after DTLS), speaks Lem's stream-0 handshake (session.hello, connect,
-// ready) and serves, per stream:
-//
-//   - http/websocket: a hostile test app in process (testapp.go);
-//   - terminal: a fake shell that echoes, prints hostile escapes on
-//     "hostile", turns mouse tracking on on "mouse", prints 200 lines on
-//     "lines", goes to the alternate screen on "alt" and turns the
-//     application cursor mode on on "appcursor" (off on "normcursor").
-//
-// It runs a TURN server too, for relay-only tests. Every SYN, upstream
-// request and terminal input is logged and served on a test API (:8091) so
-// specs can assert what reached "the host". The permit is not verified: the
-// fake control plane mints unsigned ones; permit verification is
-// internal/protocol's, tested there.
+// A test double of the engine, NOT the engine: the permit is not verified (the fake control plane mints
+// unsigned ones); permit verification is tested in internal/protocol.
 package main
 
 import (
@@ -64,7 +46,6 @@ const (
 	window   = 1 << 20
 )
 
-// machine is one fake machine: an ID and a device key.
 type machine struct {
 	id   string
 	priv ed25519.PrivateKey
@@ -78,8 +59,6 @@ func newMachine(id string) machine {
 func (m machine) pub() string {
 	return base64.RawURLEncoding.EncodeToString(m.priv.Public().(ed25519.PublicKey))
 }
-
-// ---- logs, served on the test API -------------------------------------------
 
 type logs struct {
 	mu    sync.Mutex
@@ -101,14 +80,12 @@ func (l *logs) get(kind string) []map[string]any {
 
 var logbook = &logs{lines: map[string][]map[string]any{}}
 
-// ---- the control socket -----------------------------------------------------
-
 type control struct {
 	m    machine
 	cfg  config
 	mu   sync.Mutex
 	ws   *websocket.Conn
-	conn map[string]*session // by cid
+	conn map[string]*session
 }
 
 type config struct {
@@ -210,7 +187,6 @@ func (c *control) all() []*session {
 	return out
 }
 
-// claims is what the fake reads from the (unsigned) permit.
 type claims struct {
 	Sub string `json:"sub"`
 	JTI string `json:"jti"`
@@ -264,8 +240,6 @@ func (c *control) request(msg map[string]any) {
 	if relay {
 		cfg.ICETransportPolicy = webrtc.ICETransportPolicyRelay
 	}
-	// The network the fake's ICE uses: the standard one, with a cut
-	// (cut.go).
 	n, err := newCutNet()
 	if err != nil {
 		reject("lease")
@@ -273,7 +247,7 @@ func (c *control) request(msg map[string]any) {
 	}
 	se := webrtc.SettingEngine{}
 	se.SetNet(n)
-	se.SetICEMulticastDNSMode(ice.MulticastDNSModeDisabled) // as the engine
+	se.SetICEMulticastDNSMode(ice.MulticastDNSModeDisabled)
 	pc, err := webrtc.NewAPI(webrtc.WithSettingEngine(se)).NewPeerConnection(cfg)
 	if err != nil {
 		reject("lease")
@@ -286,27 +260,23 @@ func (c *control) request(msg map[string]any) {
 	s.start()
 }
 
-// ---- one connection -----------------------------------------------------------
-
 type session struct {
-	c       *control
-	cid     string
-	pc      *webrtc.PeerConnection
-	claims  claims
-	relay   bool
-	permit  string
-	dc      *webrtc.DataChannel
-	mu      sync.Mutex
-	streams map[uint32]*stream
-	hello   bool
-	closed  bool
-	estab   bool
-	// An ICE restart in flight (restart.go): its answer not yet taken, or
-	// its session.ping not yet answered.
+	c          *control
+	cid        string
+	pc         *webrtc.PeerConnection
+	claims     claims
+	relay      bool
+	permit     string
+	dc         *webrtc.DataChannel
+	mu         sync.Mutex
+	streams    map[uint32]*stream
+	hello      bool
+	closed     bool
+	estab      bool
 	restarting bool
 	pingN      string
-	saidDown   time.Time // the last connection.disconnected
-	cred    credits // the frame's credit on each stream (flood.go)
+	saidDown   time.Time
+	cred       credits
 }
 
 func (s *session) start() {
@@ -318,9 +288,7 @@ func (s *session) start() {
 	}
 	s.dc = dc
 	s.pc.OnICECandidate(func(cand *webrtc.ICECandidate) {
-		// ?ice=late (restart.go): a restart round's candidates go
-		// lateICE after they were gathered (pion's callbacks run in
-		// order, so they stay in order).
+		// pion's callbacks run in order, so delayed candidates stay in order.
 		s.mu.Lock()
 		late := s.restarting && lateICE.Load()
 		s.mu.Unlock()
@@ -338,9 +306,6 @@ func (s *session) start() {
 		logbook.add("host-candidates", map[string]any{"machine": m.id, "cid": s.cid, "candidate": c})
 		s.c.send(map[string]any{"type": "connection.ice", "cid": s.cid, "candidate": c})
 	})
-	// As the engine (internal/engine/host): an established connection's ICE
-	// going disconnected is said to the control plane (v5 only, at most once
-	// in 5 s, never during a restart).
 	s.pc.OnICEConnectionStateChange(func(st webrtc.ICEConnectionState) {
 		if st == webrtc.ICEConnectionStateDisconnected {
 			s.disconnected()
@@ -349,16 +314,14 @@ func (s *session) start() {
 	s.pc.OnConnectionStateChange(func(st webrtc.PeerConnectionState) {
 		switch st {
 		case webrtc.PeerConnectionStateConnected:
-			// Once: after a restart only the round trip says it is done
-			// (restart.go), never the ICE state.
+			// After a restart only the round trip says it is done, never the ICE state.
 			s.mu.Lock()
 			again := s.estab
 			s.mu.Unlock()
 			if again {
 				return
 			}
-			// After DTLS: the peer certificate is the one the
-			// permit names, independently of pion's own check.
+			// After DTLS the peer certificate is checked against the permit, independently of pion's own check.
 			der := s.pc.SCTP().Transport().GetRemoteCertificate()
 			sum := sha256.Sum256(der)
 			if base64.RawURLEncoding.EncodeToString(sum[:]) != s.claims.Cnf.X5t {
@@ -406,7 +369,6 @@ func (s *session) start() {
 	s.c.send(map[string]any{"type": "connection.offer", "cid": s.cid, "sdp": sdp, "hp": base64.RawURLEncoding.EncodeToString(sig)})
 }
 
-// The answer: fp_B must be the permit's cnf before SetRemoteDescription.
 func (s *session) answer(sdp string) {
 	fp, err := protocol.ParseSDPFingerprint(sdp)
 	if err != nil || fp.X5tS256() != s.claims.Cnf.X5t {
@@ -454,8 +416,6 @@ func (s *session) close(reason string) {
 	}
 }
 
-// ---- SWSP ---------------------------------------------------------------------
-
 func frameBytes(id uint32, flags uint16, payload []byte) []byte {
 	b := make([]byte, 8+len(payload))
 	binary.LittleEndian.PutUint32(b[0:], id)
@@ -477,14 +437,11 @@ func (s *session) sendControl(v map[string]any) {
 	s.send(0, flagSYN, b)
 }
 
-// sendControlFin is a stream-0 control frame with SYN|FIN, as the engine
-// sends session.hello and session.ping.
 func (s *session) sendControlFin(v map[string]any) {
 	b, _ := json.Marshal(v)
 	s.send(0, flagSYN|flagFIN, b)
 }
 
-// sendBody sends a body as DAT frames of at most 16 KiB, then FIN.
 func (s *session) sendBody(id uint32, body []byte, fin []byte) {
 	for len(body) > 0 {
 		n := min(len(body), 16384)
@@ -500,8 +457,8 @@ type stream struct {
 	body     bytes.Buffer
 	received int
 	acked    int
-	rx       []byte // a websocket message's pieces
-	view     bool   // a terminal opened with mode "view" (view.go)
+	rx       []byte
+	view     bool
 }
 
 func (s *session) frame(b []byte) {
@@ -526,7 +483,6 @@ func (s *session) frame(b []byte) {
 		if str(msg, "type") == "session.pong" {
 			s.pong(str(msg, "n"))
 		}
-		// The frame's credit (flood.go).
 		if str(msg, "type") == "window_update" {
 			sid, _ := msg["stream_id"].(float64)
 			max, _ := msg["max_bytes"].(float64)
@@ -576,9 +532,7 @@ func (s *session) frame(b []byte) {
 	}
 }
 
-// open admits a SYN against the permit (the fake's stand-in for the engine's
-// admission): the stream's resource must be the permit's, with the matching
-// kind and action. Every SYN is logged first, admitted or not.
+// Every SYN is logged first, admitted or not.
 func (s *session) open(id uint32, st *stream, fin bool) {
 	res := str(st.syn, "resource")
 	headers, _ := st.syn["headers"].(map[string]any)
@@ -589,8 +543,6 @@ func (s *session) open(id uint32, st *stream, fin bool) {
 	line := map[string]any{"machine": s.c.m.id, "cid": s.cid, "type": st.kind, "resource": res,
 		"pathname": str(st.syn, "pathname"), "method": str(st.syn, "method"), "headers": sent, "permit_res": s.claims.Res,
 		"cols": st.syn["cols"], "rows": st.syn["rows"], "mode": st.syn["mode"]}
-	// A terminal SYN's copy member, only when it has one (copy:false: the
-	// browser declines program copies; absent: it takes them).
 	if v, ok := st.syn["copy"]; ok {
 		line["copy"] = v
 	}
@@ -632,11 +584,7 @@ func (s *session) open(id uint32, st *stream, fin bool) {
 			s.openView(id, st)
 			return
 		}
-		// alpha's engine says it takes tags 5 and 6 (the history view,
-		// history.go) and carries program copies; beta's SYN reply is
-		// empty, as v0.1.3's and the released v0.1.4's are: the frame then
-		// goes by the engine's version (the fake CP's engine: hook), and
-		// scrolls with tag 5.
+		// beta's SYN reply is empty, as v0.1.3's and v0.1.4's are, so the frame goes by the engine's version.
 		var reply []byte
 		if s.c.m.id == "m_01JDX5Q0Z8K3M4N5P6R7S8T9MA" {
 			reply = []byte(`{"scroll":true,"history":true,"copy":true}`)

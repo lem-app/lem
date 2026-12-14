@@ -13,45 +13,49 @@ RT_SCREENS=1 scripts/runtime-e2e.sh --project=chromium screens   # screenshots o
 RT_TERM_RENDERER=dom scripts/runtime-e2e.sh --project=chromium     # WebGL taken away: xterm's DOM renderer throughout
 RT_TERM_RENDERER=webgl scripts/runtime-e2e.sh --project=chromium   # the software GL passed off as a GPU: WebGL throughout
 RT_SHARD=2/4 RT_PROJECT=chromium scripts/runtime-e2e.sh  # Playwright's shard 2 of 4 (CI's matrix)
-RT_SPLIT=2 scripts/runtime-e2e.sh                        # two runners here, each against fakes of its own
+RT_SPLIT=8 scripts/runtime-e2e.sh --fully-parallel       # eight runners here, each against a topology of its own
 RT_CPUS=1 RT_ALL_ENGINES=1 RT_PROJECT=webkit scripts/runtime-e2e.sh -g flick --repeat-each=10   # the browsers on one CPU: a loaded CI runner
-scripts/rt-box.sh own-tab-shell keybar                   # the inner loop: in sealed boxes at once, no lock (Boxes)
+scripts/rt-box.sh own-tab-shell keybar                   # the inner loop: in sealed boxes at once (Boxes)
 ```
 
-Its own compose project (`lem-rt`), internal network (`172.30.232.0/24`) and images, so it never
-collides with `e2e/` and `scripts/e2e.sh`. No published ports, no bind mounts, certificates made
-per run; images are built with network access, the run has none. Output in `out/`. The images are
-the checkout's own (`lem-rt-<name>:local-<checkout id>`, checked before the run to be the IDs just
-built); the project and subnet are fixed, so runs from several checkouts take turns through a
-lock file and a check on the Docker daemon (`e2e/README.md`, Disk, says what each covers).
+Each run has compose projects of its own (`lem-rt-<checkout id>-<random>-<i>`, a topology each), an
+internal network each on a /24 picked under `172.30.0.0/16` as the e2e harness picks its own
+(`RT_NET`; the addresses below are within it), and the checkout's own images, so runs from any
+number of checkouts go at once and never meet `e2e/` and `scripts/e2e.sh`. No published ports, no
+bind mounts, certificates made per run; images are built with network access, the run has none.
+Output in `out/`. The images (`lem-rt-<name>:local-<checkout id>`) are built once a run and
+checked before each step to be the IDs just built.
 
 | Service | What |
 |---|---|
 | `fakecp` (.10) | `app.lem.test` (dashboard, API, signaling), `a…`/`r…`.`u.lem.test` (label hosts with the control plane's headers), `t…`/`x…`.`u.lem.test` (a fixture playing a tab shell), `evil.test` and `evil.u.lem.test` (hostile pages); control channel for the host on :8090; logs and hooks under `/__rt/` |
 | `fakehost` (.20) | machines alpha (`m_01JDX5Q0Z8K3M4N5P6R7S8T9MA`) and beta (`…MB`), IDs in the form the CP mints: pion peers that prove the host as the engine does (relay-only, `M_host`, `fp_B` against `cnf`, post-DTLS check, stream-0 handshake), the hostile test app, a fake shell, TURN on :3478; logs on :8091 |
 | `playwright` (.30) | the specs (`tests/specs/`) |
-| `dns2` (.3), `fakecp2` (.11), `fakehost2` (.21), `playwright2` (.31) | the second pair (`RT_SPLIT=2`, profile `shard2`), the same images: its resolver sends every name to `fakecp2` |
 
 **Shards.** The specs run one at a time against one pair of fakes: they read the fakes' logs and
 set hooks that hold for the whole fake (`/__rt/global-hooks`, the workspace reset at each sign-in,
 the fake host's test API), so no two tests can share a pair; sharding gives each runner its own
 pair. `RT_SHARD=i/n` is Playwright's `--shard` (by spec file), one per CI matrix job, each on
-its own machine. `RT_SPLIT=2` (the default under `CI` when `RT_SHARD` is not set)
-runs a second pair beside the first and splits this run's specs between two runners, each
-serial against its own pair. The second runner's output lines start `[2] `; its results are in
-`out/playwright-2/`, and its retried tests are added to `out/playwright/retried.txt`. A runner
-with no test fails: with one runner Playwright's own rule does it, and with two, where either half
-may be empty, the run sums the tests both ran and fails on zero.
+its own machine. `RT_SPLIT=k` (2 under `CI` when `RT_SHARD` is not set) starts k topologies and
+splits this run's specs between k runners, each serial against its own. Runner i's output lines
+start `[i] ` from the second; its results are in `out/playwright-<i>/`, and its retried tests are
+added to `out/playwright/retried.txt`. A runner with no test fails: with one runner Playwright's
+own rule does it, and with several, where a part may be empty, the run sums the tests they ran and
+fails on zero. `scripts/gate.sh` runs every Chromium spec this way with a runner per four cores (up
+to 32), split by test (`--fully-parallel`).
 
-**Boxes** (`scripts/rt-box.sh`, the inner loop; CI and the gate keep `runtime-e2e.sh`). A box is
+**Boxes** (`scripts/rt-box.sh`, the inner loop; CI and the gate keep `runtime-e2e.sh`, whose
+topology a box does not reproduce, below). A box is
 this topology in one container (the Dockerfile's target `box`, `config/box-entry.sh`): resolver,
 fake CP, fake host and runner, each box talking only to its own fakes, on an `--internal` network
-of its run's (one a run: Docker's address pools hold about 30 networks a host), so it takes no
-lock and never waits for another checkout. `--shards N` (default 8) runs N boxes at once and splits
+of its run's (one a run, however many boxes: Docker's address pools hold about 30 networks a
+host). `--shards N` (default a box per four cores, up to 32) runs N boxes at once and splits
 the tests between them by test (`--fully-parallel --shard`), each box serial against its own
 fakes; it fails if a box fails, runs no test, or the boxes run fewer tests than Playwright lists.
 Containers and networks are named per checkout and per run and removed on exit. In a box the
-browser, the fakes and TURN share one address. On Chromium and WebKit every spec runs there (the
+browser, the fakes and TURN share one address, so the direct and relayed paths never cross
+hosts as they do in the topology, and the fake CP runs as root on the Playwright image's Node. On
+Chromium and WebKit every spec runs there (the
 full Chromium set passed); a spec that asserts on the path's addresses would go in the script's
 `BOX_REFUSED`. Firefox makes no WebRTC connection that way, so `--project firefox` is refused:
 its specs run on `runtime-e2e.sh`. `scripts/gate.sh --quick` runs `scripts/dev.sh` and a box run on the specs

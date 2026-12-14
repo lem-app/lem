@@ -13,11 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Package httpx holds the control plane's HTTP body helpers, which speak
-// the wire contract (internal/protocol/wire, docs/protocol/messages.md):
-// requests are decoded with wire.Decode, responses are checked against the
-// contract before they are sent, and every error is a wire.Problem. It also
-// holds the client-address rule the rate limits use.
 package httpx
 
 import (
@@ -34,12 +29,9 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// MaxBody is the largest request body any control-plane endpoint takes:
-// the wire contract's 4 KiB cap on every HTTP request body.
 const MaxBody = 4 << 10
 
-// Reply sends v as the wire body name, after checking it against the
-// contract: a response the contract would refuse is never sent.
+// A response the contract would refuse is never sent.
 func Reply(w http.ResponseWriter, r *http.Request, status int, name string, v any) {
 	b, err := json.Marshal(v)
 	if err == nil {
@@ -58,7 +50,6 @@ func writeBody(w http.ResponseWriter, status int, b []byte) {
 	_, _ = w.Write(b)
 }
 
-// Problem writes the wire problem body for code, with its fixed status.
 func Problem(w http.ResponseWriter, code string) {
 	p, err := wire.NewProblem(code)
 	if err != nil {
@@ -71,9 +62,6 @@ func Problem(w http.ResponseWriter, code string) {
 	_, _ = w.Write(b)
 }
 
-// ProblemContact is Problem naming the deployment's abuse mailbox
-// (contact "": none, and the body is Problem's): a report a limit turned
-// away tells the reporter where to write instead.
 func ProblemContact(w http.ResponseWriter, code, contact string) {
 	p, err := wire.NewProblem(code)
 	if err != nil {
@@ -87,9 +75,7 @@ func ProblemContact(w http.ResponseWriter, code, contact string) {
 	_, _ = w.Write(b)
 }
 
-// LimitReached is limit_reached naming the limit hit (problem limit): an
-// entitlements key, or another fixed limit the schema lists. Only for a
-// limit that is the caller's, or whose name tells the caller nothing
+// Only for a limit that is the caller's, or whose name tells the caller nothing
 // about anyone else.
 func LimitReached(w http.ResponseWriter, limit string) {
 	p, err := wire.NewProblem("limit_reached")
@@ -104,9 +90,6 @@ func LimitReached(w http.ResponseWriter, limit string) {
 	_, _ = w.Write(b)
 }
 
-// RateLimitedNetwork is rate_limited with scope network: the limit hit is
-// the client's wider network's (IPv4 /24, IPv6 /48), which others in it
-// share, not its own address's.
 func RateLimitedNetwork(w http.ResponseWriter) {
 	p, err := wire.NewProblem("rate_limited")
 	if err != nil {
@@ -120,25 +103,17 @@ func RateLimitedNetwork(w http.ResponseWriter) {
 	_, _ = w.Write(b)
 }
 
-// NotFound is the one response for unknown and forbidden resources.
 func NotFound(w http.ResponseWriter) { Problem(w, "not_found") }
 
-// Internal logs err and answers 500 internal without detail.
 func Internal(w http.ResponseWriter, r *http.Request, err error) {
 	slog.Error("cp: internal error", "method", r.Method, "path", r.URL.Path, "err", err)
 	Problem(w, "internal")
 }
 
-// Decode reads the request body as the wire body name (Content-Type
-// application/json, at most MaxBody bytes) and returns the decoded value,
-// a pointer to the wire type. On failure it has answered and returns false.
 func Decode(w http.ResponseWriter, r *http.Request, name string) (any, bool) {
 	return DecodeLimit(w, r, name, MaxBody)
 }
 
-// DecodeLimit is Decode for a body that may be larger than MaxBody: at
-// most limit bytes are read, before anything is parsed (413 too_large past
-// it).
 func DecodeLimit(w http.ResponseWriter, r *http.Request, name string, limit int64) (any, bool) {
 	mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || mt != "application/json" {
@@ -163,7 +138,6 @@ func DecodeLimit(w http.ResponseWriter, r *http.Request, name string, limit int6
 	return v, true
 }
 
-// EmptyBody reads a body the contract says is empty (auth.logout.request).
 func EmptyBody(w http.ResponseWriter, r *http.Request, name string) bool {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, MaxBody))
 	if err == nil {
@@ -176,8 +150,6 @@ func EmptyBody(w http.ResponseWriter, r *http.Request, name string) bool {
 	return true
 }
 
-// Network returns the network an address is shown as: the IPv4 /24 or the
-// IPv6 /48 (the approval page's start_network). "" if ip does not parse.
 func Network(ip string, v4Bits, v6Bits int) string {
 	a, err := netip.ParseAddr(ip)
 	if err != nil {
@@ -194,13 +166,8 @@ func Network(ip string, v4Bits, v6Bits int) string {
 	return p.String()
 }
 
-// ClientAddr returns the request's client address and its rate-limit key:
-// the IPv4 address, or the IPv6 /64. With trustProxy, the
-// X-Real-IP header (as upstream's handler.clientIP) wins; enable it only
-// behind a proxy that overwrites the header (nginx:
-// `proxy_set_header X-Real-IP $remote_addr`; Caddy's reverse_proxy passes a
-// client-supplied X-Real-IP through unless told otherwise). Without it,
-// every client behind a proxy shares the proxy's bucket.
+// Enable trustProxy only behind a proxy that overwrites X-Real-IP (Caddy passes a
+// client-supplied one through unless told otherwise).
 func ClientAddr(r *http.Request, trustProxy bool) (ip, key string) {
 	raw := r.RemoteAddr
 	if host, _, err := net.SplitHostPort(raw); err == nil {
@@ -226,8 +193,6 @@ func ClientAddr(r *http.Request, trustProxy bool) (ip, key string) {
 	return a.String(), p.String()
 }
 
-// IsUpgrade reports a WebSocket handshake, or an attempt at one: an Upgrade
-// header naming websocket or a Connection header naming upgrade.
 func IsUpgrade(r *http.Request) bool {
 	for _, v := range r.Header.Values("Upgrade") {
 		for _, tok := range strings.Split(v, ",") {

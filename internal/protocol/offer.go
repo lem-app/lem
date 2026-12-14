@@ -17,16 +17,9 @@ package protocol
 
 import "errors"
 
-// ErrHostProof is returned for every offer the browser-side check refuses.
 var ErrHostProof = errors.New("protocol: host identity check failed")
 
-// OfferCheck is what the browser's top page holds when a connection.offer
-// arrives: its own request's values, the
-// permit and host_key from POST /v1/connections, and the offer itself.
-// HostKey and Proof are base64url as they arrive in JSON.
-//
-// The browser runs lem-protocol.js verifyOffer; this is the same check in
-// Go, for a Go connector and for proving the two agree on every vector.
+// The same check as lem-protocol.js verifyOffer; must stay in step with it.
 type OfferCheck struct {
 	CPOrigin   string
 	CID        string
@@ -38,9 +31,7 @@ type OfferCheck struct {
 	OfferSDP   string
 }
 
-// VerifyOffer extracts fp_H from the offer by the strict grammar and
-// verifies HP over M_host rebuilt from the browser's own values. Only on
-// success may the frame call setRemoteDescription.
+// Only on success may the frame call setRemoteDescription.
 func VerifyOffer(c OfferCheck) (Fingerprint, error) {
 	if !compactShape(c.Permit) {
 		return Fingerprint{}, ErrHostProof
@@ -71,9 +62,8 @@ func VerifyOffer(c OfferCheck) (Fingerprint, error) {
 	return fpH, nil
 }
 
-// compactShape: three non-empty segments of base64url characters. The
-// browser hashes the permit, it does not verify it, but anything else is
-// not a permit the host could have accepted.
+// The browser hashes the permit without verifying it, but anything else is not
+// a permit the host could have accepted.
 func compactShape(s string) bool {
 	segs, n := 0, 0
 	for i := 0; i < len(s); i++ {

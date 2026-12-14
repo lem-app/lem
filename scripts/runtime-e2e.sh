@@ -26,23 +26,32 @@
 # RT_SHARD=<i>/<n> runs Playwright's shard i of n (by spec file), so n
 # runners split the suite, each with its own topology.
 #
-# RT_SPLIT=2 splits this run's specs (or its RT_SHARD) between two runners on
-# one machine, each against fakes of its own (the compose profile shard2):
-# within a runner the specs stay serial, as they read their fakes' logs and
-# set hooks that hold for the whole fake. It is the default under CI when
-# RT_SHARD is not set (one job running a whole engine), 1 otherwise. The
-# second runner's output lines start "[2] ", its results go to playwright-2/
-# in the output, and its retried tests are added to playwright/retried.txt.
+# RT_SPLIT=<k> splits this run's specs (or its RT_SHARD) between k runners
+# on one machine, each against a topology of its own (its own compose
+# project, network, fakes): within a runner the specs stay serial, as they
+# read their fakes' logs and set hooks that hold for the whole fake. It is
+# 2 under CI when RT_SHARD is not set (one job running a whole engine), 1
+# otherwise; scripts/gate.sh sets it from the machine's cores. Runner i's
+# output lines start "[i] " (from the second), its results go to
+# playwright-<i>/ in the output (the first's to playwright/), and every
+# runner's retried tests are added to playwright/retried.txt.
 #
-# Its own compose project (lem-rt), network and subnet (172.30.232.0/24):
-# it never touches the e2e harness. Those are fixed, so runs from several
-# checkouts take turns (a lock file, RT_LOCK, and a check on the daemon:
-# see below for what each covers); the images are each checkout's own
-# (lem-rt-<name>:local-<checkout id>, or RT_TAG), their IDs taken from the
-# build and checked before `up`, the suite and on its runner. Images are
-# built with network access; the run itself has none. Output:
+# Each run has its own compose projects (lem-rt-<checkout id>-<random>-<i>,
+# or RT_COMPOSE_PROJECT in place of the stem), and each topology a /24 of
+# its own under 172.30.0.0/16 (lem_pick_subnet in lib/build.sh, reserved
+# for this script while it lives), so runs from several checkouts go at
+# once and never touch each other or the e2e harness. The subnets are
+# given, not drawn from Docker's address pools, so k topologies do not use
+# up the pools other harnesses draw from; with no /24 free the run fails,
+# saying so. The images are each checkout's own (lem-rt-<name>:local-
+# <checkout id>, or RT_TAG), built once a run, their IDs taken from the
+# build and checked before `up`, the suite and on each runner: a run of the
+# same checkout that builds meanwhile moves the tags (every build makes new
+# IDs), and this one aborts rather than run code it did not build. Images
+# are built with network access; the run itself has none. Output:
 # web/tests-runtime/out/ (or $RT_OUT; deleted before a run only if these
-# scripts made it, see lem_fresh_out in lib/build.sh).
+# scripts made it, see lem_fresh_out in lib/build.sh). A run killed
+# outright (SIGKILL) leaves its projects: scripts/e2e-clean.sh --mine.
 # ---------------------------------------------------------------------------
 
 set -euo pipefail
@@ -52,20 +61,19 @@ cd "$REPO_ROOT"
 # shellcheck source=lib/build.sh
 . "$REPO_ROOT/scripts/lib/build.sh"
 
-PROJECT=lem-rt
-# This checkout's tags (scripts/lib/build.sh), and the lock that lets one
-# lem-rt topology run at a time (below, for its limits).
+# This checkout's tags (scripts/lib/build.sh); this run's projects.
 export RT_TAG="${RT_TAG:-local-$LEM_CHECKOUT_ID}"
-LOCK="${RT_LOCK:-/tmp/lem-rt-$(id -u).lock}"
-RT_WAIT="${RT_WAIT:-3600}"
-COMPOSE=(docker compose --file web/tests-runtime/compose.yaml --project-name "$PROJECT")
-RUNNER="$PROJECT-playwright-run"
-RUNNER2="$PROJECT-playwright-run-2"
+PROJECT="${RT_COMPOSE_PROJECT:-lem-rt-$LEM_CHECKOUT_ID-$(od -An -N3 -tx1 /dev/urandom | tr -d ' \n')}"
+# scripts/e2e-clean.sh knows Lem's projects by this shape.
+[[ "$PROJECT" =~ ^lem-rt-[a-z0-9-]+$ ]] || { echo "runtime-e2e: RT_COMPOSE_PROJECT is lem-rt-<lower-case letters, digits, dashes>, not $PROJECT" >&2; exit 2; }
 OUT="${RT_OUT:-$REPO_ROOT/web/tests-runtime/out}"
 if [ -z "${RT_SPLIT:-}" ]; then
   if [ -n "${CI:-}" ] && [ -z "${RT_SHARD:-}" ]; then RT_SPLIT=2; else RT_SPLIT=1; fi
 fi
-case "$RT_SPLIT" in 1 | 2) ;; *) echo "runtime-e2e: RT_SPLIT is 1 or 2, not $RT_SPLIT" >&2; exit 2 ;; esac
+# A /24 each, out of the 200 lem_pick_subnet deals from: 64 leaves the
+# rest for other runs.
+[[ "$RT_SPLIT" =~ ^[1-9][0-9]*$ ]] && [ "$RT_SPLIT" -le 64 ] ||
+  { echo "runtime-e2e: RT_SPLIT is 1 to 64, not $RT_SPLIT" >&2; exit 2; }
 shard_i=1 shard_n=1
 if [ -n "${RT_SHARD:-}" ]; then
   if ! [[ "$RT_SHARD" =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] || [ "${BASH_REMATCH[1]}" -gt "${BASH_REMATCH[2]}" ]; then
@@ -77,41 +85,58 @@ fi
 # Playwright's arguments ahead of the caller's.
 pw=()
 [ -n "${RT_PROJECT:-}" ] && pw+=("--project=$RT_PROJECT")
-# Every profile, for the logs and the teardown: what a sharded run (or a
-# killed one) left goes too.
-ALL=(--profile run --profile shard2)
+TOPOS=$(seq 1 "$RT_SPLIT")
 
 say() { printf '==> %s\n' "$*"; }
 
+# Topology i: its project, its subnet (NETS[i]), its runner, its output.
+NETS=()
+project_of() { echo "$PROJECT-$1"; }
+runner_of() { echo "$PROJECT-$1-run"; }
+results_of() { if [ "$1" = 1 ]; then echo "$OUT/playwright"; else echo "$OUT/playwright-$1"; fi; }
+compose_log_of() { if [ "$1" = 1 ]; then echo "$OUT/compose.log"; else echo "$OUT/compose-$1.log"; fi; }
+# rt I COMPOSE-ARGS...: docker compose on topology I.
+rt() {
+  local i="$1"
+  shift
+  RT_NET="${NETS[$i]}" docker compose --file web/tests-runtime/compose.yaml --project-name "$(project_of "$i")" "$@"
+}
+
+started_up=0
+# The background `up`s: the teardown waits for them all, or a topology
+# finishing its `up` after its teardown would be left running.
+pids=()
 cleanup() {
-  local rc=$?
+  local rc=$? i
   set +e
-  if [ "$RT_SPLIT" = 2 ]; then
-    "${COMPOSE[@]}" "${ALL[@]}" logs --no-color fakecp fakehost fakecp2 fakehost2 >"$OUT/compose.log" 2>&1
-  else
-    "${COMPOSE[@]}" --profile run logs --no-color fakecp fakehost >"$OUT/compose.log" 2>&1
-  fi
-  docker cp "$RUNNER:/rt/tests/results" "$OUT/playwright" >/dev/null 2>&1
-  if [ "$RT_SPLIT" = 2 ] && docker cp "$RUNNER2:/rt/tests/results" "$OUT/playwright-2" >/dev/null 2>&1; then
+  [ "${#pids[@]}" = 0 ] || wait "${pids[@]}" 2>/dev/null
+  if [ "$started_up" = 1 ]; then
+    for i in $TOPOS; do
+      rt "$i" --profile run logs --no-color fakecp fakehost >"$(compose_log_of "$i")" 2>&1
+      docker cp "$(runner_of "$i"):/rt/tests/results" "$(results_of "$i")" >/dev/null 2>&1
+    done
     # One list of retried tests for the run (the CI job summary reads it).
-    if [ -s "$OUT/playwright-2/retried.txt" ]; then
+    for i in $TOPOS; do
+      [ "$i" != 1 ] && [ -s "$OUT/playwright-$i/retried.txt" ] || continue
       mkdir -p "$OUT/playwright"
-      cat "$OUT/playwright-2/retried.txt" >>"$OUT/playwright/retried.txt"
-    fi
+      cat "$OUT/playwright-$i/retried.txt" >>"$OUT/playwright/retried.txt"
+    done
   fi
-  docker rm -f "$RUNNER" "$RUNNER2" >/dev/null 2>&1
-  "${COMPOSE[@]}" "${ALL[@]}" down --volumes --remove-orphans --timeout 5 >/dev/null 2>&1
+  # By the projects' labels: the runners (compose run) carry them too.
+  for i in $TOPOS; do lem_teardown_project "$(project_of "$i")" & done
+  wait
   lem_checkout_footprint
   exit "$rc"
 }
 
 check_containment() {
-  local net="${PROJECT}_rt" id ids
+  local i="$1" project net id ids
+  project="$(project_of "$i")"
+  net="${project}_rt"
   [ "$(docker network inspect --format '{{.Internal}}' "$net")" = "true" ] || { echo "containment: $net is not internal" >&2; return 1; }
   # A failed or empty listing fails the check: it must not pass unchecked.
-  # Both pairs' (profile shard2), whichever run.
-  ids="$("${COMPOSE[@]}" "${ALL[@]}" ps --all --quiet)" && [ -n "$ids" ] ||
-    { echo "containment: cannot list the containers of $PROJECT" >&2; return 1; }
+  ids="$(rt "$i" --profile run ps --all --quiet)" && [ -n "$ids" ] ||
+    { echo "containment: cannot list the containers of $project" >&2; return 1; }
   for id in $ids; do
     docker inspect --format '{{.Name}} {{.HostConfig.Privileged}} {{.HostConfig.NetworkMode}} {{len .HostConfig.PortBindings}} {{range .Mounts}}{{.Type}} {{end}}' "$id" | {
       read -r name privileged mode ports mounts || true
@@ -125,105 +150,94 @@ check_containment() {
 # The output directory: deleted only if these scripts made it (lib/build.sh).
 OUT="$(lem_fresh_out "$OUT" "$REPO_ROOT/web/tests-runtime/out")" || exit 1
 
+# Each topology's /24, reserved for this script ($$) until it exits.
+for i in $TOPOS; do
+  NETS[i]="$(lem_pick_subnet runtime-e2e "${NETS[@]}")" ||
+    { echo "runtime-e2e: no /24 under 172.30.0.0/16 for topology $i of $RT_SPLIT. Runs killed outright leave their topologies holding theirs: run scripts/e2e-clean.sh --mine (and --stale) to free them, or lower RT_SPLIT" >&2; exit 1; }
+done
+trap cleanup EXIT
+# Stopped (scripts/gate.sh's Ctrl-C, a CI cancel): the teardown still runs.
+trap 'exit 143' INT TERM HUP
+
 say "building images (lem-rt-*:$RT_TAG, builder $LEM_BUILDER)"
 lem_builder
 # The IDs come from the build's own metadata (lem_compose_build); an image
 # the topology names that the build did not make is recorded as not built.
-RT_IMAGES="$(LEM_BAKE_PROGRESS=quiet lem_compose_build "${COMPOSE[@]}" --profile run)"
-refs="$("${COMPOSE[@]}" --profile run config --images)"
+# Every topology runs the same images, built once.
+RT_IMAGES="$(LEM_BAKE_PROGRESS=quiet lem_compose_build rt 1 --profile run)"
+refs="$(rt 1 --profile run config --images)"
 for r in $(sort -u <<<"$refs"); do
   awk -v r="$r" '$1 == r {f = 1} END {exit !f}' <<<"$RT_IMAGES" || RT_IMAGES="$RT_IMAGES"$'\n'"$r -"
 done
 lem_after_build
 printf '%s\n' "$RT_IMAGES" | sed 's/^/==> image /'
 
-# The topology's project, network and addresses are fixed: one run at a
-# time, whichever checkout it is from. Two guards:
-#  - a file lock (RT_LOCK, default /tmp/lem-rt-<uid>.lock), held until the
-#    script exits, its cleanup included, waited for at most RT_WAIT s. It
-#    covers the runs of one user that share /tmp; another user's, or a
-#    sandbox's with its own /tmp, on the same Docker daemon do not see it;
-#  - so, on the daemon: while a lem-rt container of another checkout is
-#    running (another user's, a sandbox's, or an older script that takes no
-#    lock), this run waits (RT_WAIT s) and never tears it down. A failed
-#    listing counts as running. A window remains between this check and
-#    `up` in which a run that does not see the lock can start.
-if [ "$LOCK" != none ]; then
-  lem_take_lock "$LOCK" "$RT_WAIT" "another runtime run on this host" ||
-    { echo "runtime-e2e: no lock (RT_LOCK=none relies on the daemon-side check alone; see docker ps --filter label=com.docker.compose.project=$PROJECT)" >&2; exit 1; }
-fi
-foreign_running() { lem_foreign_running "$PROJECT" "$REPO_ROOT/web/tests-runtime"; }
-waited=0
-while foreign_running; do
-  [ "$waited" = 0 ] && say "waiting for another checkout's running $PROJECT topology to end (up to $RT_WAIT s)"
-  if [ "$waited" -ge "$RT_WAIT" ]; then
-    echo "runtime-e2e: another checkout's $PROJECT topology is still running (or Docker cannot list it); refusing to tear it down. End it in that checkout (scripts/e2e-clean.sh --mine)" >&2
-    exit 1
-  fi
-  sleep 10
-  waited=$((waited + 10))
-done
-# What is left is this checkout's own (a killed run's): it goes.
-"${COMPOSE[@]}" "${ALL[@]}" down --volumes --remove-orphans --timeout 5 >/dev/null 2>&1 || true
-docker rm -f "$RUNNER" "$RUNNER2" >/dev/null 2>&1 || true
-trap cleanup EXIT
-# Stopped (scripts/gate.sh's Ctrl-C, a CI cancel): the teardown still runs.
-trap 'exit 143' INT TERM HUP
-
 # The guard, as in scripts/e2e.sh: the tags still name the IDs just built,
-# and the containers run them.
+# and every topology's containers run them.
 check_images() {
-  if ! lem_check_images "$RT_IMAGES" "$PROJECT"; then
-    echo "runtime-e2e: ABORTING before $1: the images changed under this run (another build moved lem-rt-*:$RT_TAG?)" >&2
-    exit 1
-  fi
+  local i
+  for i in $TOPOS; do
+    if ! lem_check_images "$RT_IMAGES" "$(project_of "$i")"; then
+      echo "runtime-e2e: ABORTING before $1: the images changed under this run (another build moved lem-rt-*:$RT_TAG?)" >&2
+      exit 1
+    fi
+  done
 }
 
-say "starting (shard: $shard_i/$shard_n; runners: $RT_SPLIT)"
+say "starting $PROJECT (shard: $shard_i/$shard_n; runners: $RT_SPLIT; subnets: ${NETS[*]/%/.0/24})"
 check_images up
-if [ "$RT_SPLIT" = 2 ]; then
-  "${COMPOSE[@]}" "${ALL[@]}" up --detach --quiet-pull fakecp fakehost fakecp2 fakehost2
-else
-  "${COMPOSE[@]}" up --detach --quiet-pull fakecp fakehost
-fi
-check_containment
+started_up=1
+for i in $TOPOS; do
+  rt "$i" up --detach --quiet-pull fakecp fakehost &
+  pids+=("$!")
+done
+# Every `up` returns before the run goes on or fails.
+up_failed=0
+for p in "${pids[@]}"; do wait "$p" || up_failed=1; done
+pids=()
+[ "$up_failed" = 0 ] || { echo "runtime-e2e: a topology did not start" >&2; exit 1; }
+for i in $TOPOS; do check_containment "$i"; done
 
 say "running the suite"
 check_images "the suite"
-# Detached, so the runner itself is checked against the record before its
-# output is followed; its exit status is the script's.
-if [ "$RT_SPLIT" = 1 ]; then
-  # A shard that holds no test fails (Playwright's "No tests found").
-  [ "$shard_n" -gt 1 ] && pw+=("--shard=$shard_i/$shard_n")
-  "${COMPOSE[@]}" run --detach --name "$RUNNER" playwright pnpm exec playwright test "${pw[@]}" "$@" >/dev/null
-  check_images "the suite (its runner)"
-  docker logs --follow "$RUNNER" 2>&1 || true
-  code="$(docker wait "$RUNNER")"
-  exit "$code"
-fi
-# Two runners, each against its own fakes (already up: --no-deps, so the
-# two runs start nothing of each other's): shard i of n becomes shards 2i-1
-# and 2i of 2n. Playwright splits the specs by file, so one half may hold
-# no test (--pass-with-no-tests); the run fails below unless the two ran at
-# least one test between them.
-"${COMPOSE[@]}" "${ALL[@]}" run --detach --no-deps --name "$RUNNER" playwright \
-  pnpm exec playwright test "${pw[@]}" --shard=$((2 * shard_i - 1))/$((2 * shard_n)) --pass-with-no-tests "$@" >/dev/null
-"${COMPOSE[@]}" "${ALL[@]}" run --detach --no-deps --name "$RUNNER2" playwright2 \
-  pnpm exec playwright test "${pw[@]}" --shard=$((2 * shard_i))/$((2 * shard_n)) --pass-with-no-tests "$@" >/dev/null
+# Detached, so each runner is checked against the record before its output
+# is followed; their exit statuses are the script's. Already up, so
+# --no-deps: no runner starts anything. With one runner, a shard that holds
+# no test fails (Playwright's "No tests found"). With k, shard i of n
+# becomes shards k(i-1)+1 to ki of kn; Playwright splits the specs by file
+# (by test with --fully-parallel), so a part may hold no test
+# (--pass-with-no-tests), and the run fails below unless the runners ran
+# at least one test between them.
+for i in $TOPOS; do
+  part=()
+  if [ "$RT_SPLIT" = 1 ]; then
+    [ "$shard_n" -gt 1 ] && part=("--shard=$shard_i/$shard_n")
+  else
+    part=("--shard=$((RT_SPLIT * (shard_i - 1) + i))/$((RT_SPLIT * shard_n))" --pass-with-no-tests)
+  fi
+  rt "$i" --profile run run --detach --no-deps --name "$(runner_of "$i")" playwright \
+    pnpm exec playwright test "${pw[@]}" "${part[@]}" "$@" >/dev/null
+done
 check_images "the suite (its runners)"
-docker logs --follow "$RUNNER" 2>&1 &
-docker logs --follow "$RUNNER2" 2>&1 | sed -u 's/^/[2] /' &
+for i in $TOPOS; do
+  if [ "$i" = 1 ]; then
+    docker logs --follow "$(runner_of 1)" 2>&1 &
+  else
+    docker logs --follow "$(runner_of "$i")" 2>&1 | sed -u "s/^/[$i] /" &
+  fi
+done
 wait || true
-code1="$(docker wait "$RUNNER")"
-code2="$(docker wait "$RUNNER2")"
-# --pass-with-no-tests must not let an empty half pass alone: the tests the
-# two runners ran, from Playwright's own "Running N tests" line.
-ran="$(for r in "$RUNNER" "$RUNNER2"; do docker logs "$r" 2>&1; done |
+codes=()
+for i in $TOPOS; do codes+=("$(docker wait "$(runner_of "$i")")"); done
+[ "$RT_SPLIT" = 1 ] && exit "${codes[0]}"
+# --pass-with-no-tests must not let empty parts pass alone: the tests the
+# runners ran, from Playwright's own "Running N tests" line.
+ran="$(for i in $TOPOS; do docker logs "$(runner_of "$i")" 2>&1; done |
   sed -nE 's/^Running ([0-9]+) tests? using.*/\1/p' | awk '{ n += $1 } END { print n + 0 }')"
-say "tests run by the two runners: $ran"
+say "tests run by the $RT_SPLIT runners: $ran"
 if [ "$ran" = 0 ]; then
-  echo "runtime-e2e: neither runner ran a test (shard $shard_i/$shard_n)" >&2
+  echo "runtime-e2e: no runner ran a test (shard $shard_i/$shard_n)" >&2
   exit 1
 fi
-[ "$code1" = 0 ] || exit "$code1"
-exit "$code2"
+for c in "${codes[@]}"; do [ "$c" = 0 ] || exit "$c"; done
+exit 0

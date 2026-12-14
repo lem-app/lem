@@ -58,10 +58,10 @@ case "$key" in
   ps)
     case "$all" in
       *'{{.Names}}'*) out ps ;;
-      *working_dir*) out ps_wd ;;
       *) out ps_ids ;;
     esac ;;
   volume_ls) case "$all" in *-q*) ;; *) out volumes ;; esac ;;
+  volume_inspect) out volume_checkout ;;
   network_ls)
     case "$all" in
       *"label=org.lem.harness"*) out hnetworks ;;

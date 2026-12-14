@@ -24,34 +24,12 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// restartable reports whether the session negotiated the ICE restart's
-// version: the only sessions sent connection.restart.
 func (a *engineSession) restartable() bool { return a.proto >= wire.VersionRestart }
 
-// restart is signaling connection.restart: the
-// dashboard asks for an ICE restart of an established connection, on the
-// socket it has now. The connection is taken back on b only for the same
-// user, sign-in session and tab session and key, and only after
-// every check of the lease's extension passes again, against the engine
-// session the restart goes to; the asker gets fresh ICE servers for
-// the connection's own pool and transport, charged as a new connection's
-// and within the connection's restart budget, and the host is
-// sent connection.restart. Everything else is the uniform
-// connection.error, the same for an unknown cid; a connection no longer
-// allowed is revoked on its host too.
-//
-// A socket takes a connection from itself, from a socket that is gone,
-// or from one that no longer answers: when the holder still looks open
-// (a network change can leave the control plane a half-open socket for
-// up to Idle), and only once every identity check passed, the holder is
-// pinged (probeHolder). A holder that answers is a live page and keeps
-// its connection (a duplicated tab copies its tab key: this is what
-// stops it from taking its twin's); one that does not is closed, its
-// established connections become orphans, and the restart is decided
-// again.
+// A holder that answers the probe is a live page and keeps its connection: a
+// duplicated tab copies its tab key, and this stops it taking its twin's.
 func (h *Hub) restart(ctx context.Context, b *browserSession, cid string) {
-	// The browser gets one uniform refusal; the log keeps the reason, as a
-	// fixed code (logRestart).
+	// One uniform refusal for the browser; the log keeps the reason.
 	refuse := func(reason string) {
 		logRestart(cid, "refused", reason)
 		b.p.send(&wire.BrowserConnectionError{Envelope: env(), CID: cid, Code: "rejected"})
@@ -67,10 +45,8 @@ func (h *Hub) restart(ctx context.Context, b *browserSession, cid string) {
 			return
 		}
 		if holder == nil {
-			break // taken: restarting is set
+			break
 		}
-		// One probe of a holder at a time: an asker that finds one under
-		// way shares its result.
 		silent := h.probeHolder(holder, pr, start)
 		if f := h.restartProbed.Load(); f != nil {
 			(*f)(start)
@@ -87,7 +63,6 @@ func (h *Hub) restart(ctx context.Context, b *browserSession, cid string) {
 		refuse("engine_version")
 		return
 	}
-	// What the lease's extension checks, now, against a.
 	if !h.stillAllowed(ctx, c, a) {
 		if h.forgetIf(c) {
 			h.revokePermits(c.machineID, []string{c.jti})
@@ -95,8 +70,7 @@ func (h *Hub) restart(ctx context.Context, b *browserSession, cid string) {
 		refuse("not_allowed")
 		return
 	}
-	// The connection's own restart budget: its servers are minted
-	// below, and a restart passes none of the limits a new connection does.
+	// A restart passes none of a new connection's limits, hence its own budget.
 	if !h.restartsConn.Allow(cid, now) {
 		h.restartRefused(c)
 		refuse("budget")
@@ -111,18 +85,11 @@ func (h *Hub) restart(ctx context.Context, b *browserSession, cid string) {
 	if f := h.restartChecked.Load(); f != nil {
 		(*f)()
 	}
-	// Taken back, and its messages queued, under the lock browserGone
-	// makes an orphan under: an asking socket that closed during the
-	// checks above (the database, the servers' minting) has had its
-	// browserGone already, which found nothing of its own, so it takes
-	// nothing back and extends nothing; one that closes after this
-	// finds the connection its own and makes it an orphan again. enqueue,
-	// not send: closing a slow peer writes to its socket, never under h.mu.
+	// Under the lock browserGone orphans under, so an asker that closed during the
+	// checks takes nothing back. enqueue, not send: closing a slow peer writes to
+	// its socket, never under h.mu.
 	h.mu.Lock()
 	if h.conns[cid] != c || b.p.closed() {
-		// Ended meanwhile (a revocation found it), or the asker is gone:
-		// nothing to take back, and c stays as it was (an orphan, if it
-		// was one).
 		c.restarting = false
 		h.mu.Unlock()
 		refuse("ended")
@@ -147,19 +114,7 @@ func (h *Hub) restart(ctx context.Context, b *browserSession, cid string) {
 	}
 }
 
-// logRestart is the one line a restart leaves in the control plane's log
-// at each outcome: the connection's ID and a fixed code, nothing a person
-// wrote and no address. accepted and established are Info: the restart budget
-// bounds them (six per connection in 5 minutes). A refusal is Debug: a socket can ask
-// for restarts of unknown or too recent cids as fast as its message limit
-// lets it (MessagesPerMinute), and each would be a line. The asker's
-// refusal stays uniform; the code says to the operator which check
-// refused it: gate (unknown, another principal, not established,
-// lapsed, in flight or too soon, or a holder that answered a probe
-// lately), holder_live (the holder answered this probe), engine_version
-// (no engine session, or one below v5), not_allowed (the lease's checks),
-// budget, relay (the relay allowance), ended (a revocation found it meanwhile, or the asker
-// closed). "established" is the round trip done (the engine's word).
+// A refusal is Debug: a socket can ask as fast as its message limit allows.
 func logRestart(cid, outcome, reason string) {
 	if reason == "" {
 		slog.Info("cp: restart", "cid", cid, "outcome", outcome)
@@ -168,33 +123,19 @@ func logRestart(cid, outcome, reason string) {
 	slog.Debug("cp: restart", "cid", cid, "outcome", outcome, "reason", reason)
 }
 
-// holderProbe is one probe of a socket that holds a connection a restart
-// asks for (restart): done is closed when it is decided; answered then
-// says whether the socket answered.
 type holderProbe struct {
 	done     chan struct{}
 	answered bool
 }
 
-// restartGate is the asker and timing checks under the lock. It returns a nil connection
-// when the restart is refused; the connection and a nil holder when it is
-// taken (restarting set, the replaces window open); and the connection
-// with its holder and the holder's probe when only the holder's silence
-// can give it to b: start says the caller is to run that probe. The
-// identity checks come first, so that no other principal can make the
-// control plane ping anyone's socket. After one probe (probed), a holder
-// that still looks live is a live page: refused, and no probe is
-// registered that would never run. A holder that answered a probe in the
-// last RestartProbeCooldown is not probed again: refused at once.
+// Identity checks come first, so no other principal can make the control
+// plane ping anyone's socket.
 func (h *Hub) restartGate(b *browserSession, cid string, probed bool) (*conn, *browserSession, *holderProbe, bool) {
 	tabID, jkt := b.tabOf()
 	now := time.Now()
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	c := h.conns[cid]
-	// The same user, session, tab session and key, as open's
-	// predicate; established and within its lease, with no restart in
-	// flight and none in the last RestartEvery.
 	ok := c != nil && c.browser != nil && c.established &&
 		c.sid == b.p0.Session.SID && c.userID == b.p0.User.ID && c.tabID == tabID && c.jkt == jkt &&
 		now.Sub(c.extended) < h.t.Lease &&
@@ -213,23 +154,17 @@ func (h *Hub) restartGate(b *browserSession, cid string, probed bool) (*conn, *b
 		holder.probe = &holderProbe{done: make(chan struct{})}
 		return c, holder, holder.probe, true
 	}
-	// A guest's connection taken back from a gone socket holds a place
-	// again: only within the limits open checks (orphans hold none).
+	// A guest's connection taken back holds a place again, so it must pass open's limits.
 	if c.browser != b && h.guestOpenRefused(c) {
 		return nil, nil, nil, false
 	}
-	c.restarting, c.restartAt = true, now // held while it is decided
+	c.restarting, c.restartAt = true, now
 	c.replaceUntil = now.Add(RestartInFlight + RestartEvery)
 	return c, nil, nil, false
 }
 
-// probeHolder runs (start) or awaits a probe of holder, and reports
-// whether the holder was found silent. A silent holder is closed (4000)
-// and its established connections are orphans from then on, as when its
-// socket closes; while the probe runs its connections are not extended
-// (extendLeases). The wait is RestartProbe, plus at most a second for the
-// ping's write; the silent holder's close runs apart, so that a write
-// stuck on its dead path never adds to it.
+// The silent holder's close runs apart, so a write stuck on its dead path
+// never adds to the wait.
 func (h *Hub) probeHolder(holder *browserSession, pr *holderProbe, start bool) bool {
 	if !start {
 		<-pr.done
@@ -256,7 +191,6 @@ func (h *Hub) probeHolder(holder *browserSession, pr *holderProbe, start bool) b
 	return !answered
 }
 
-// restartProbe is how long a holder has to answer the probe's ping.
 func (h *Hub) restartProbe() time.Duration {
 	if h.t.RestartProbe > 0 {
 		return h.t.RestartProbe
@@ -264,23 +198,16 @@ func (h *Hub) restartProbe() time.Duration {
 	return RestartProbe
 }
 
-// restartRefused ends a restart held while it was decided: restartAt
-// stays, so the next is still RestartEvery away. The replaces window
-// stays open (until connection.established or its 15 s): the asker's
-// fallback is a full reconnect naming this connection in replaces, which
-// must end it (a v4 engine, the budget, the relay). A connection taken
-// from another socket is an orphan by then, which replaces ends anyway.
+// The replaces window stays open: the asker falls back to a full reconnect
+// naming this connection, which must end it.
 func (h *Hub) restartRefused(c *conn) {
 	h.mu.Lock()
 	c.restarting = false
 	h.mu.Unlock()
 }
 
-// queueRestart hands connection.restart to b's restart worker, so that
-// the socket's read loop goes on reading (its pongs included) while a
-// probe waits: two sockets asking for each other's connections each still
-// answer the other's ping. One restart at a time per socket, in order; a
-// socket with restartQueue waiting gets the uniform refusal.
+// The read loop keeps reading pongs while a probe waits: two sockets asking
+// for each other's connections each still answer the other's ping.
 func (h *Hub) queueRestart(ctx context.Context, b *browserSession, cid string) {
 	b.restartOnce.Do(func() {
 		b.restarts = make(chan string, restartQueue)
@@ -302,10 +229,8 @@ func (h *Hub) queueRestart(ctx context.Context, b *browserSession, cid string) {
 	}
 }
 
-// restartQueue bounds the restarts one socket has waiting.
 const restartQueue = 32
 
-// forgetIf forgets c if it is still the record of its cid, and says so.
 func (h *Hub) forgetIf(c *conn) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -316,12 +241,6 @@ func (h *Hub) forgetIf(c *conn) bool {
 	return true
 }
 
-// restartICE mints a restart's ICE servers as a new connection's are:
-// the relay allowance of the connection's own pool (the
-// guest's shared pool for a connection under a share, the user's own
-// otherwise) decides, and the credentials are charged to it. A relay-only
-// connection with no relay to give is refused; any other gets STUN alone
-// then. false: refused.
 func (h *Hub) restartICE(ctx context.Context, c *conn) ([]wire.ICEServer, bool) {
 	pool := turn.Own
 	if c.shareID != "" {
@@ -338,9 +257,6 @@ func (h *Hub) restartICE(ctx context.Context, c *conn) ([]wire.ICEServer, bool) 
 	return ice, true
 }
 
-// disconnected relays the host's connection.disconnected to the socket
-// that holds the connection, an established one, at most once in
-// DisconnectedEvery; an orphan's goes nowhere.
 func (h *Hub) disconnected(a *engineSession, cid string) {
 	now := time.Now()
 	h.mu.Lock()

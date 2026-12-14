@@ -15,12 +15,7 @@
 
 package main
 
-// A path cut, as a network change on the machine's side:
-// every UDP socket the fake host's ICE holds at the cut (host and server-
-// reflexive candidates, and relay allocations over UDP) goes silent both
-// ways, for good, so ICE truly goes disconnected at both ends. Sockets
-// opened after it (an ICE restart gathers anew) work: a restart truly
-// re-establishes a path. GET :8091/restart?do=cut.
+// Sockets open at a cut go silent both ways for good; ones opened later (an ICE restart) work.
 
 import (
 	"net"
@@ -31,20 +26,16 @@ import (
 )
 
 var (
-	// sockGen counts cuts: a socket made in generation g is dead once
-	// cutAt >= g.
 	sockGen atomic.Int64
 	cutAt   = func() *atomic.Int64 { v := &atomic.Int64{}; v.Store(-1); return v }()
 )
 
-// cutPath silences every socket open now.
 func cutPath() {
 	cutAt.Store(sockGen.Add(1) - 1)
 }
 
 func deadGen(g int64) bool { return g <= cutAt.Load() }
 
-// cutNet is the standard network with its UDP sockets cuttable.
 type cutNet struct{ *stdnet.Net }
 
 func newCutNet() (transport.Net, error) {

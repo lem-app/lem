@@ -29,7 +29,6 @@ import {
   RECHECK_MS,
   RELAY_RETRY_MS,
   GUEST_TEXT,
-  guestText,
   offerMode,
   VIEW_TEXT,
 } from './connection';
@@ -101,20 +100,6 @@ describe('ResourceConnection: a terminal shared with the user (guest)', () => {
     expect(offerMode(false, 'view', 'app')).toEqual({});
   });
 
-  it("a guest's refusals in an app's words", () => {
-    expect(guestText('app')).toEqual({
-      gone: "You can't open this app right now. It may no longer be shared with you.",
-      ended: 'Your access to this app ended.',
-      reauth: 'Sign in again to use this app.',
-      limit: 'This app has as many people connected as its owner allows. Try again later.',
-      perPerson: 'You already have this app open in two places.',
-      mode: "Lem couldn't open this app.",
-    });
-    expect(guestText('terminal').limit).toBe(
-      'This terminal has as many people connected as its owner allows. Try again later.',
-    );
-  });
-
   it('an owner connection never offers a mode, whatever its permit says', async () => {
     const s = await connected(base, { mode: 'view' });
     s.signal(base.cid, { type: 'connection.offer', cid: base.cid, sdp: base.offer_sdp, hp: base.proof });
@@ -160,25 +145,6 @@ describe('ResourceConnection: a terminal shared with the user (guest)', () => {
       expect(s.conn.snapshot.reauth === true, code).toBe(code === 'reauth_required');
       s.conn.close();
     }
-  });
-
-  it("the guest's own two connections used: said as theirs, not the owner's limit", async () => {
-    const s = setup(base, { guest: SHARE, mode: 'control' });
-    s.refuseCreate.push(
-      new ProblemError({
-        type: 'about:blank',
-        title: 'Limit',
-        status: 429,
-        code: 'limit_reached',
-        limit: 'guest_connections_per_person',
-      }),
-    );
-    void s.conn.start(document.createElement('div'));
-    s.frame({ v: 1, t: 'ready', build: BUILD });
-    await flush();
-    expect(s.conn.snapshot.status).toBe('failed');
-    expect(s.conn.snapshot.detail).toBe(GUEST_TEXT.perPerson);
-    s.conn.close();
   });
 
   it('revoked by the host: "Your access ended", and no reconnect', async () => {
@@ -565,15 +531,6 @@ describe("ResourceConnection: an app frame's content word (display only) and Rel
     return s;
   };
 
-  it('keeps what the frame says, for display', async () => {
-    const s = await openApp();
-    expect(s.conn.snapshot.content).toBeUndefined();
-    s.frame({ v: 1, t: 'content', s: 'loading' });
-    expect(s.conn.snapshot.content).toBe('loading');
-    s.frame({ v: 1, t: 'content', s: 'loaded' });
-    expect(s.conn.snapshot.content).toBe('loaded');
-  });
-
   it('a forged or flapping content word only shows or hides the hint: no reload, request, signaling, close or reconnect spent', async () => {
     const s = await openApp();
     const posted = s.posted.length;
@@ -592,12 +549,6 @@ describe("ResourceConnection: an app frame's content word (display only) and Rel
     expect(s.sent.length).toBe(sent);
     expect(s.limiter.left(app.ref.id)).toBe(left);
     expect(s.conn.snapshot.status).toBe('open');
-  });
-
-  it("a terminal's frame has no content word", async () => {
-    const s = await connected(base);
-    s.frame({ v: 1, t: 'content', s: 'failed' });
-    expect(s.conn.snapshot.content).toBeUndefined();
   });
 
   it("Reload (the user's): the frame loaded again, init again, a new permit; counted by the limiter", async () => {

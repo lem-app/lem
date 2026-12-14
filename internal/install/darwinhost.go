@@ -25,15 +25,9 @@ import (
 	"strings"
 )
 
-// The parsers of DarwinHost (host_darwin.go), untagged so that the Linux
-// lanes test them: the sysctl and getfsstat calls themselves are the only
-// darwin-only code.
+// Untagged so the Linux lanes test these parsers; only the sysctl and getfsstat calls are darwin-only.
 
-// mountinfoLines renders getfsstat's mounts (mount point, type) as
-// /proc/self/mountinfo lines, so that the one tested parser
-// (parseMountinfo) and fsTypeOf serve both platforms. Only the fields
-// parseMountinfo reads carry meaning: the mount point (octal-escaped as
-// the kernel escapes it) and the file-system type.
+// Rendered as mountinfo lines so one tested parser serves both platforms.
 func mountinfoLines(ms []mount) []byte {
 	esc := strings.NewReplacer(" ", `\040`, "\t", `\011`, "\n", `\012`, `\`, `\134`)
 	var b bytes.Buffer
@@ -47,7 +41,6 @@ func mountinfoLines(ms []mount) []byte {
 	return b.Bytes()
 }
 
-// cString is a NUL-terminated byte array as a string.
 func cString(b []byte) string {
 	if i := bytes.IndexByte(b, 0); i >= 0 {
 		b = b[:i]
@@ -57,9 +50,7 @@ func cString(b []byte) string {
 
 var errProcargs = errors.New("kern.procargs2 holds no executable path")
 
-// parseProcargs2 reads the executable path from a kern.procargs2 buffer:
-// a 32-bit argc, then the path exactly as it was given to execve (launchd
-// does not resolve a symlink in it), NUL-terminated.
+// launchd does not resolve a symlink in the path.
 func parseProcargs2(b []byte) (string, error) {
 	if len(b) < 5 {
 		return "", errProcargs
@@ -79,7 +70,5 @@ func parseProcargs2(b []byte) (string, error) {
 	return p, nil
 }
 
-// darwinNetworkFS are getfsstat's file-system types on which a home may be
-// shared between hosts (the names are XNU's and the FUSE ports', not
-// measured on a runner, which has no network mount).
+// XNU's and the FUSE ports' names, not measured: a runner has no network mount.
 var darwinNetworkFS = regexp.MustCompile(`^(nfs|smbfs|afpfs|webdav|ftp|cifs|macfuse|osxfuse|fusefs|fuse.*)$`)

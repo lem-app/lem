@@ -28,13 +28,10 @@ import (
 	"strings"
 )
 
-// facts is what preflight found and the rest of the run uses.
 type facts struct {
-	tmux string // absolute path, version >= 3.2, rendered into both units
+	tmux string
 }
 
-// preflight checks the machine and changes nothing. cp is
-// the control plane the caller will enrol to ("" when not enrolling).
 func (in *Installer) preflight(ctx context.Context, cp string) (*facts, error) {
 	if in.EUID == 0 {
 		return nil, refuse(ErrRoot, "lem install refuses to run as root: Lem installs for one user, in that user's home",
@@ -76,7 +73,6 @@ func (in *Installer) preflight(ctx context.Context, cp string) (*facts, error) {
 	return f, nil
 }
 
-// checkControlPlane refuses enrolling to cp a machine enrolled elsewhere.
 func (in *Installer) checkControlPlane(cp string) error {
 	if cp != "" {
 		have, err := in.enrolledTo()
@@ -91,15 +87,9 @@ func (in *Installer) checkControlPlane(cp string) error {
 	return nil
 }
 
-// noGUILogin is the macOS rule, said where it refuses.
 const noGUILogin = "Lem on macOS runs as LaunchAgents in your GUI login session (gui/<uid>), and this user has none: " +
 	"it runs while you are logged in to this Mac (a locked screen is fine), and not after a logout or a reboot until you log in again"
 
-// preflightDarwin is preflight on macOS: the
-// gui/<uid> domain exists (the user is logged in to the GUI, whatever
-// session this shell is); launchd's HOME and XDG view agrees with this
-// shell's; local file systems (getfsstat); tmux 3.2 or later; the socket
-// path fits sun_path; the name check; the control plane.
 func (in *Installer) preflightDarwin(ctx context.Context, cp string) (*facts, error) {
 	state, err := in.Systemd.IsSystemRunning(ctx)
 	if err != nil || state != launchdRunning {
@@ -135,9 +125,7 @@ func (in *Installer) preflightDarwin(ctx context.Context, cp string) (*facts, er
 	return f, nil
 }
 
-// compareEnvDarwin is compareEnv against what launchd gives a LaunchAgent:
-// HOME from the account and no XDG variable unless launchctl setenv set
-// one, so a shell that sets XDG_STATE_HOME or XDG_CONFIG_HOME is refused.
+// launchd gives a LaunchAgent HOME from the account and no XDG variable unless launchctl setenv set one.
 func compareEnvDarwin(shell, launchd Layout) error {
 	err := compareEnv(shell, launchd)
 	var r *Refusal
@@ -153,9 +141,7 @@ func isSocket(p string) bool {
 	return err == nil && fi.Mode()&os.ModeSocket != 0
 }
 
-// compareEnv stops on any difference between the shell's and the
-// manager's HOME and XDG directories: enroll and the unit must open the
-// same state directory.
+// enroll and the unit must open the same state directory.
 func compareEnv(shell, manager Layout) error {
 	var diffs []string
 	for _, c := range []struct{ name, a, b string }{
@@ -177,12 +163,8 @@ func compareEnv(shell, manager Layout) error {
 		"make them agree (set them in ~/.config/environment.d/ or unset them in your shell profile), log in again, and rerun")
 }
 
-// networkFS are file-system types (from /proc/self/mountinfo) on which a
-// home may be shared between hosts.
 var networkFS = regexp.MustCompile(`^(nfs[0-9]*|cifs|smb3?|smbfs|afs|ceph|glusterfs|lustre|gpfs|beegfs|ocfs2|gfs2|9p|fuse\.(sshfs|rclone|s3fs|gcsfuse|glusterfs|cephfs|davfs2?|smbnetfs|curlftpfs))$`)
 
-// checkLocalFS refuses a network file system under HOME or any directory
-// the installer writes or the engine keeps state in.
 func (in *Installer) checkLocalFS() error {
 	mi, err := in.Host.Mountinfo()
 	if err != nil {
@@ -203,7 +185,6 @@ func (in *Installer) checkLocalFS() error {
 	return nil
 }
 
-// existingReal resolves p, or its nearest existing parent, to a real path.
 func existingReal(p string) string {
 	for q := p; ; q = filepath.Dir(q) {
 		if r, err := filepath.EvalSymlinks(q); err == nil {
@@ -218,7 +199,6 @@ func existingReal(p string) string {
 
 type mount struct{ point, fstype string }
 
-// parseMountinfo reads mount points (octal-escaped) and file-system types.
 func parseMountinfo(b []byte) []mount {
 	var out []mount
 	sc := bufio.NewScanner(bytes.NewReader(b))
@@ -255,8 +235,7 @@ func unescapeMount(s string) string {
 	return b.String()
 }
 
-// fsTypeOf is the type of the mount with the longest mount point holding p
-// (the last one listed wins a tie: it is mounted over the others).
+// The last one listed wins a tie: it is mounted over the others.
 func fsTypeOf(mounts []mount, p string) string {
 	best, fs := -1, ""
 	for _, m := range mounts {
@@ -267,7 +246,6 @@ func fsTypeOf(mounts []mount, p string) string {
 	return fs
 }
 
-// lookPath finds an executable name on a PATH value (absolute entries only).
 func lookPath(name, path string) string {
 	for _, d := range filepath.SplitList(path) {
 		if !filepath.IsAbs(d) {
@@ -283,8 +261,7 @@ func lookPath(name, path string) string {
 
 var tmuxVersionRE = regexp.MustCompile(`([0-9]+)\.([0-9]+)`)
 
-// findTmux resolves tmux once to an absolute path and checks >= 3.2 by
-// running that path.
+// Checked by running the resolved path, the one the units use.
 func (in *Installer) findTmux(ctx context.Context) (string, error) {
 	hint := in.packageHint("tmux")
 	p := lookPath("tmux", in.Env["PATH"])
@@ -307,7 +284,6 @@ func (in *Installer) findTmux(ctx context.Context) (string, error) {
 	return p, nil
 }
 
-// packageHint is the distribution's command to install pkg.
 func (in *Installer) packageHint(pkg string) string {
 	if in.Layout.darwin() {
 		return "install it with Homebrew: brew install " + pkg + " (then rerun; Homebrew's bin directory must be on your PATH)"
@@ -337,9 +313,7 @@ func (in *Installer) packageHint(pkg string) string {
 	return "install " + pkg + " 3.2 or later with your distribution's package manager, then rerun"
 }
 
-// nameCheck warns when another lem is on the shell's or the manager's PATH
-// (the Lem editor ships one): units use absolute paths, but a user typing
-// lem gets whichever comes first.
+// The Lem editor ships a lem too.
 func (in *Installer) nameCheck(managerPath string) {
 	ours := in.Layout.BinDir()
 	manager := "the user manager"
@@ -356,11 +330,7 @@ func (in *Installer) nameCheck(managerPath string) {
 	}
 }
 
-// pathNote is said last, after an install: when ~/.local/bin is not on the
-// invoking shell's PATH, `lem` is not found in that shell, so it gives the
-// absolute path and the exact line that makes `lem` work there. (Many
-// distributions' ~/.profile add ~/.local/bin at the next login once it
-// exists; the installer never edits shell profiles.)
+// The installer never edits shell profiles.
 func (in *Installer) pathNote() {
 	ours := in.Layout.BinDir()
 	if strings.Contains(":"+in.Env["PATH"]+":", ":"+ours+":") {
@@ -370,11 +340,6 @@ func (in *Installer) pathNote() {
 		ours, filepath.Join(ours, "lem"), ours)
 }
 
-// insideLem reports whether this process runs in lem-tmux.service or
-// lem-engine.service (a command typed in a Lem terminal), or in
-// lem-agent.service, the engine on a machine not yet moved from before
-// v0.1.4 (legacy.go; delete after v0.2); on macOS
-// insideLemDarwin (macos.go).
 func (in *Installer) insideLem(ctx context.Context) bool {
 	if in.Layout.darwin() {
 		return in.insideLemDarwin(ctx)

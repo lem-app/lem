@@ -45,6 +45,7 @@ import (
 // lem-protocol.js would), answer, DTLS, the certificate check,
 // session.hello first, an admitted terminal stream, data both ways.
 func TestConnectTerminalEndToEnd(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOpts{})
 	b := h.establish(browserOpts{res: trmA})
 	resp, reset := b.open(1, terminalSYN(trmA))
@@ -90,6 +91,7 @@ func TestConnectTerminalEndToEnd(t *testing.T) {
 // certificate check is still running, so a session attached before the
 // check would answer instead.
 func TestStreamBeforeCertificateCheckIsNotAdmitted(t *testing.T) {
+	parallel(t)
 	release := make(chan struct{})
 	h := newHarness(t, harnessOpts{hooks: hooks{beforeCertCheck: func() { <-release }}})
 	b := h.newBrowser(browserOpts{res: trmA, onOpen: func(b *browser) {
@@ -110,6 +112,7 @@ func TestStreamBeforeCertificateCheckIsNotAdmitted(t *testing.T) {
 // The fork's runtime sends connect the moment the data channel opens; under
 // the rule that is a protocol error, and it is reported, not hung on.
 func TestFrameBeforeSessionHelloClosesLoudly(t *testing.T) {
+	parallel(t)
 	// The short stall keeps the order fixed: connect leaves before the
 	// host could have sent session.hello.
 	h := newHarness(t, harnessOpts{hooks: hooks{beforeCertCheck: func() { time.Sleep(200 * time.Millisecond) }}})
@@ -142,6 +145,7 @@ func expectEarlyFrameRefusal(t *testing.T, h *harness, b *browser) {
 // the host would close it. Every check runs before SetRemoteDescription, so
 // even a 3 s stall right after it cannot fail the connection.
 func TestHandshakeOrderingSurvivesAStallAfterSetRemote(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOpts{hooks: hooks{afterSetRemote: func() { time.Sleep(3 * time.Second) }}})
 	b := h.establish(browserOpts{res: trmA})
 	if _, reset := b.open(1, terminalSYN(trmA)); reset != nil {
@@ -153,6 +157,7 @@ func TestHandshakeOrderingSurvivesAStallAfterSetRemote(t *testing.T) {
 // PeerConnection and gathers no candidate; only connection.error leaves,
 // with the reason for the CP's audit.
 func TestInvalidPermitCreatesNoPeerConnection(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOpts{})
 	_, der, _ := newCertificateDER()
 	fp := protocol.CertificateFingerprint(der)
@@ -219,6 +224,7 @@ func TestInvalidPermitCreatesNoPeerConnection(t *testing.T) {
 // A replayed permit, whether resent for its own cid or after a
 // connection used it, is refused (the jti/cid cache).
 func TestReplayedPermitIsRefused(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOpts{})
 	b := h.establish(browserOpts{res: trmA})
 	h.request(b.cid, b.permit, "", nil)
@@ -233,6 +239,7 @@ func TestReplayedPermitIsRefused(t *testing.T) {
 // The answer's fingerprint
 // must be the permit's cnf, checked before SetRemoteDescription.
 func TestAnswerFingerprintNotThePermitsIsRefusedBeforeSetRemote(t *testing.T) {
+	parallel(t)
 	_, otherDER, _ := newCertificateDER()
 	other := protocol.CertificateFingerprint(otherDER)
 	cases := map[string]browserOpts{
@@ -263,6 +270,7 @@ func TestAnswerFingerprintNotThePermitsIsRefusedBeforeSetRemote(t *testing.T) {
 // with pion's own fingerprint check disabled by the test hook, only the
 // post-DTLS check stands, and it must close the connection.
 func TestPeerCertificateMismatchAfterDTLSCloses(t *testing.T) {
+	parallel(t)
 	_, permitDER, _ := newCertificateDER()
 	cnf := protocol.CertificateFingerprint(permitDER)
 	h := newHarness(t, harnessOpts{hooks: hooks{disablePionFingerprintCheck: true}})
@@ -285,6 +293,7 @@ func TestPeerCertificateMismatchAfterDTLSCloses(t *testing.T) {
 // lem-protocol.js mirrors: signaling replacing fp_H in the offer makes the
 // browser abort before answering.
 func TestSubstitutedHostFingerprintAbortsTheBrowser(t *testing.T) {
+	parallel(t)
 	_, der, _ := newCertificateDER()
 	other := protocol.CertificateFingerprint(der)
 	h := newHarness(t, harnessOpts{})
@@ -303,6 +312,7 @@ func TestSubstitutedHostFingerprintAbortsTheBrowser(t *testing.T) {
 // action; anything else gets the same not_found reset bytes. view mode is
 // unsupported in the alpha, and a provider's step-6 code passes through.
 func TestStreamAdmission(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOpts{cp: sharingCP}) // view mode needs version 2 (TestSharingDarkOnVersionOneSession)
 	b := h.establish(browserOpts{res: trmA})
 	refused := []string{
@@ -382,6 +392,7 @@ func TestStreamAdmission(t *testing.T) {
 // is the resource side's), the subprotocol back, [type][message] both
 // ways, and the upstream's close code in the FIN.
 func TestAppPermitAdmitsHTTPAndWebSocket(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOpts{})
 	b := h.establish(browserOpts{res: appA})
 
@@ -461,6 +472,7 @@ func TestAppPermitAdmitsHTTPAndWebSocket(t *testing.T) {
 
 // The ICE cap: more than 100 candidates for one cid closes it.
 func TestICECandidateCap(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOpts{})
 	b := h.newBrowser(browserOpts{res: trmA, noAnswer: true})
 	h.expect(func(v any) bool { m, ok := v.(*wire.ConnectionOffer); return ok && m.CID == b.cid }, "offer")
@@ -475,6 +487,7 @@ func TestICECandidateCap(t *testing.T) {
 // trn=relay in the permit while the request says auto: pion gathers
 // relay candidates only, and no host or srflx candidate leaves the host.
 func TestSignedRelayTransportGathersRelayOnly(t *testing.T) {
+	parallel(t)
 	var gathered []string
 	var gmu sync.Mutex
 	var count atomic.Int32
@@ -511,6 +524,7 @@ func TestSignedRelayTransportGathersRelayOnly(t *testing.T) {
 // The filter on its own (tested alone): a non-relay
 // candidate under trn=relay never leaves, even if pion produced one.
 func TestRelayFilterDropsNonRelayCandidates(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOpts{})
 	hc := &hostConn{a: h.engine, cid: rand16(), relay: true, offerSent: true}
 	hc.onLocalCandidate(nil, &webrtc.ICECandidate{Typ: webrtc.ICECandidateTypeHost, Protocol: webrtc.ICEProtocolUDP, Address: "192.0.2.1", Port: 9, Component: 1, Foundation: "1"})
@@ -548,6 +562,7 @@ func itoa(i int) string {
 // checks the engine's host candidates, and the engine learns the
 // browser's address as peer-reflexive. The connection is direct.
 func TestBrowserMDNSHostCandidatesConnectDirectly(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOpts{})
 	var hidden atomic.Int32
 	hide := func(c string) string {
@@ -600,6 +615,7 @@ func TestBrowserMDNSHostCandidatesConnectDirectly(t *testing.T) {
 // such a socket can be opened here and is seen; then the engine's
 // connection, with no browser behind it, opens sockets and none of them.
 func TestEngineOpensNoMDNSSocket(t *testing.T) {
+	// Serial: it reads the process's sockets, which other tests' engines add to.
 	if _, err := os.Stat("/proc/self/net/udp"); err != nil {
 		t.Skip("reads the process's sockets from /proc")
 	}
@@ -670,6 +686,7 @@ func defaultPeerConnectionOpensMDNS(t *testing.T) bool {
 // open on the machine. Its PeerConnection here is the only one in the
 // process: the request comes with no browser behind it.
 func TestEngineOpensNoTCPListener(t *testing.T) {
+	// Serial: it reads the process's sockets, which other tests' engines add to.
 	if _, err := os.Stat("/proc/self/net/tcp"); err != nil {
 		t.Skip("reads the process's sockets from /proc")
 	}

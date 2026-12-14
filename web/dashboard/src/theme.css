@@ -17,6 +17,12 @@
 
 @import 'tailwindcss';
 
+/* Tests are not part of any build, so a class named only in one must not reach the shipped CSS. */
+@source not './**/*.test.ts';
+@source not './**/*.test.tsx';
+@source not './test-*.ts';
+@source not './test-*.tsx';
+
 /* The tab shell takes this file alone: its CSP has no font-src, so it draws in the system face. */
 
 /* The orange accent is never small text on cream: too little contrast. */

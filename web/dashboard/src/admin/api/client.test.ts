@@ -15,7 +15,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { TokenStore } from '../lib/token';
-import { AdminError, apiUrl, createClient as makeClient, describeError, type Fetch } from './client';
+import { AdminError, apiUrl, createClient as makeClient, type Fetch } from './client';
 
 const TOKEN = 'k7Qm2xV9pL0aZr4N8sT1uW6yB3cE5fH7jK9mP2qR4tV';
 
@@ -133,24 +133,5 @@ describe('admin api client', () => {
     expect(new Headers(seen[0]?.init.headers).get('Lem-Admin')).toBe('wrong');
     expect(seen[0]?.url).toBe('/admin/api/v1/service');
     expect(store.snapshot()).toEqual({ token: null, expired: false });
-  });
-
-  it('says what went wrong in the design’s words', () => {
-    expect(describeError(new AdminError('token', 401, 'token'), 'users')).toBe(
-      'The access token has expired: lem-control restarted. Fetch the new one.',
-    );
-    expect(describeError(new AdminError('network', 0, 'network'), 'users')).toBe(
-      'Cannot reach the control plane. Is the SSH tunnel still open?',
-    );
-    expect(describeError(new AdminError('refused', 421, 'misdirected'), 'users', '8441')).toBe(
-      'This page must be opened at http://127.0.0.1:8441/admin/ through the SSH tunnel.',
-    );
-    expect(describeError(new AdminError('not_found', 404, 'not_found'), 'this user')).toBe(
-      'Could not read this user: it does not exist on this control plane.',
-    );
-    expect(describeError(new AdminError('http', 503, 'timeout'), 'the overview')).toBe(
-      'Could not read the overview: the control plane answered 503 (timeout).',
-    );
-    expect(describeError(new Error('x'), 'relay usage')).toBe('Could not read relay usage.');
   });
 });

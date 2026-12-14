@@ -26,30 +26,16 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// What Lem does itself for an account whose security is the provider's: sign
-// out everywhere, the list of recent sign-ins, and a notice on every session
-// for every machine added or re-keyed.
-
 const (
-	// NoticeWindow is how long a machine added or re-keyed is shown.
-	NoticeWindow = 14 * 24 * time.Hour
-	// MaxNotices and MaxSessionsListed cap what is returned (the wire
-	// contract's max_items).
+	NoticeWindow      = 14 * 24 * time.Hour
 	MaxNotices        = 20
 	MaxSessionsListed = 100
-	// HistoryWindow and MaxHistory bound the sign-ins page's list of
-	// machine changes, which an acknowledgement does not shorten.
-	HistoryWindow = 90 * 24 * time.Hour
-	MaxHistory    = 50
+	HistoryWindow     = 90 * 24 * time.Hour
+	MaxHistory        = 50
 )
 
-// LogoutAll handles POST /auth/logout-all for a signed-in user (the router
-// has checked Origin and the empty body): every session of the user is
-// revoked, this one included, and the revocation listener ends each one's
-// connections and closes its signaling sockets (4001). No cookie is
-// cleared: the one this request carried is revoked, hence inert, and a
-// Set-Cookie could end a sign-in this browser made meanwhile (as for a
-// bound logout). The dashboard then runs its own sign-out.
+// No cookie is cleared: the one this request carried is revoked, and a Set-Cookie could end
+// a sign-in this browser made meanwhile.
 func (s *Service) LogoutAll(w http.ResponseWriter, r *http.Request, p Principal) {
 	if !p.Authenticated() {
 		httpx.Problem(w, "unauthenticated")
@@ -72,9 +58,6 @@ func (s *Service) LogoutAll(w http.ResponseWriter, r *http.Request, p Principal)
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// Sessions handles GET /v1/sessions (session.list.response): the user's
-// live sessions by their public sd_ discriminator, never the sid, with
-// "this session" marked. There is no per-session revoke.
 func (s *Service) Sessions(w http.ResponseWriter, r *http.Request, p Principal) {
 	list, err := s.db.LiveSessionsOfUser(r.Context(), p.User.ID, s.now(), MaxSessionsListed)
 	if err != nil {
@@ -100,7 +83,6 @@ func (s *Service) Sessions(w http.ResponseWriter, r *http.Request, p Principal) 
 	httpx.Reply(w, r, http.StatusOK, "session.list.response", out)
 }
 
-// providerName is the display name of the issuer a user signed in with.
 func (s *Service) providerName(issuer string) string {
 	for _, iss := range s.cfg.Issuers {
 		if iss.URL == issuer {
@@ -110,13 +92,8 @@ func (s *Service) providerName(issuer string) string {
 	return "Unknown provider"
 }
 
-// AckNotices handles POST /v1/notices/ack (notice.ack.request; the router
-// has checked Origin): the user dismissed the banner, whose newest notice
-// was seq (an audit event id: two confirmations in one second are still two
-// cursors). The store bounds seq by the newest confirmation the tenant has,
-// so an acknowledgement cannot hide a machine added after it (a huge seq
-// would otherwise silence every later notice), and only ever moves it
-// forward. The history on the sign-ins page is unchanged.
+// The store bounds seq by the tenant's newest confirmation, so a huge seq cannot silence
+// every later notice.
 func (s *Service) AckNotices(w http.ResponseWriter, r *http.Request, p Principal) {
 	v, ok := httpx.Decode(w, r, "notice.ack.request")
 	if !ok {
@@ -136,12 +113,6 @@ func (s *Service) AckNotices(w http.ResponseWriter, r *http.Request, p Principal
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// notices are me.response's banner lines: the tenant's machines added or
-// re-keyed within NoticeWindow and after the user's acknowledged cursor,
-// newest first, with the network their approval came from. When there are
-// more than MaxNotices, the newest are returned and more is true: the
-// banner says so, and an acknowledgement through the newest covers the
-// older ones too (the history keeps them).
 func (s *Service) notices(ctx context.Context, p Principal) (out []wire.MachineNotice, more bool, err error) {
 	seen, err := s.db.NoticesSeen(ctx, p.User.ID)
 	if err != nil {
@@ -150,9 +121,6 @@ func (s *Service) notices(ctx context.Context, p Principal) (out []wire.MachineN
 	return s.machineChanges(ctx, p.Tenant.ID, s.now().Add(-NoticeWindow), seen, MaxNotices)
 }
 
-// machineChanges are the tenant's machines added or re-keyed at or after
-// since and after the cursor afterSeq, newest first, at most limit; more
-// says whether there were others.
 func (s *Service) machineChanges(ctx context.Context, tenantID string, since time.Time, afterSeq int64, limit int) ([]wire.MachineNotice, bool, error) {
 	ns, err := s.db.MachineNotices(ctx, tenantID, since, afterSeq, limit+1)
 	if err != nil {
@@ -168,7 +136,6 @@ func (s *Service) machineChanges(ctx context.Context, tenantID string, since tim
 		if n.Rekeyed {
 			kind = "rekeyed"
 		}
-		// The name it had then; and, if it was renamed since, its name now.
 		now := ""
 		if n.CurrentAlias != n.Alias {
 			now = n.CurrentAlias

@@ -15,27 +15,7 @@
 
 package host
 
-// The SWSP v4 framing of the three stream types onto the resource side,
-// as the browser runtime speaks it
-// (internal/control/web/term.js and connection.js):
-//
-//	terminal   SYN  {type:"terminal", resource, mode:"control"|"view", cols, rows[, copy]}
-//	           DAT  in:  [0 stdin | 4 resize (cols u16 LE, rows u16 LE)][bytes]
-//	                out: [1 stdout][bytes]; on a view stream also
-//	                     [7 size (cols u16 LE, rows u16 LE)], wire.TagSize
-//	           FIN  either way ends the attachment; ours carries the exit trailer
-//	http       SYN  {type:"http", resource, method, pathname, headers, contentLength?}
-//	           DAT* the request body, FIN its end (SYN|FIN: no body)
-//	           SYN  {status, headers} back, DAT* the response body, FIN
-//	websocket  SYN  {type:"websocket", resource, pathname, headers:{cookie, origin, sec-websocket-protocol}}
-//	           SYN  {protocol} back once the upstream accepted
-//	           DAT  [0 text | 1 binary][message], pieces with MORE
-//	           FIN  {code, reason} back when the upstream closed
-//
-// The Origin rule is the resource side's (loopback.Upstream): the SYN's
-// origin header is passed to it unchanged. Nothing here rewrites,
-// synthesises or drops Origin, and nothing here reaches anything but the
-// one upstream the resource side bound the stream to.
+// The SYN's Origin header reaches the resource side unchanged: nothing here may rewrite, add or drop it.
 
 import (
 	"bytes"
@@ -61,56 +41,35 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// openTimeout bounds the resource side's attach or dial for one stream.
 const openTimeout = 15 * time.Second
 
-// A terminal's size in cells, at SYN (the resource side refuses anything
-// else) and on every resize.
 const (
 	minTermCells = 2
 	maxTermCells = 1000
 )
 
-// Terminal DAT tags (the fork's shell framing).
 const (
 	tagStdin  byte = 0
 	tagStdout byte = 1
 	tagResize byte = 4
-	// tagScroll is Lem's own: [5][lines i16 LE], a touch screen's drag at
-	// a shell prompt (term.js). lines > 0 goes back into the terminal's
-	// history, < 0 forward, 0 back to the live screen. An engine
-	// without it ignores the tag.
+	// [5][lines i16 LE]: > 0 back into history, < 0 forward, 0 back to the live screen.
 	tagScroll byte = 5
 )
 
-// synReply is a terminal's SYN reply, so the page knows what the engine
-// takes: scroll, tag 5 (an engine from before it, v0.1.3 and older,
-// replies with an empty SYN, and the page says so instead of sending drags
-// into nothing); history, tag 6 (wire.TagHistory, the history view: a
-// page not told so scrolls with tag 5, as on v0.1.4); copy, the engine
-// carries the terminal's program copies, whether or not this
-// attachment asked for them (the dashboard then offers the machine's
-// setting). Nothing set: an empty reply.
+// Engines v0.1.3 and older reply with an empty SYN; the page reads a missing member as unsupported.
 type synReply struct {
 	Scroll  bool `json:"scroll,omitempty"`
 	History bool `json:"history,omitempty"`
 	Copy    bool `json:"copy,omitempty"`
-	// Cols and Rows, on a view stream, are the size the attachment opened
-	// at (the window's, never the SYN's), for the frame to draw at.
+	// The size the view attachment opened at: the window's, never the SYN's.
 	Cols uint16 `json:"cols,omitempty"`
 	Rows uint16 `json:"rows,omitempty"`
 }
 
-// terminalSizer is a TerminalStream that knows its PTY's size at open
-// (resources.TerminalStream does).
 type terminalSizer interface {
 	Size() (cols, rows uint16)
 }
 
-// terminalFollower is a view TerminalStream whose PTY follows the window's
-// size (resources.TerminalStream): WatchSize sets
-// what it tells of each new size, before the PTY takes it, and returns the
-// size it has now.
 type terminalFollower interface {
 	WatchSize(f func(cols, rows uint16)) (cols, rows uint16)
 }
@@ -123,36 +82,28 @@ func (r synReply) bytes() []byte {
 	return b
 }
 
-// terminalCopier is a TerminalStream that says whether the engine carries
-// the terminal's program copies to it (resources.TerminalStream: on a tmux
-// of 3.2 or later, and never to a guest's attachment).
 type terminalCopier interface {
 	CarriesCopies() bool
 }
 
-// terminalScroller is a TerminalStream that can scroll its terminal's
-// history (resources.TerminalStream does, through the tmux provider).
 type terminalScroller interface {
 	Scroll(lines int)
 }
 
-// reset ends s in both directions with a fixed refusal.
 func reset(s streamtype.Stream, r *session.Refusal) {
 	if rs, ok := s.(session.Resetter); ok {
 		rs.Reset(r.Code, r.Message)
 	}
 }
 
-// ---- terminal ----------------------------------------------------------------
-
 type terminalHandler struct {
 	hc   *hostConn
 	ref  protocol.Ref
-	mode AttachMode // the SYN's, as admitted (router.go)
+	mode AttachMode
 
 	mu   sync.Mutex
 	ts   TerminalStream
-	hist *historyServer // tag 6, where the stream can read history
+	hist *historyServer
 }
 
 var _ streamtype.ResetHandler = (*terminalHandler)(nil)
@@ -173,9 +124,7 @@ func (h *terminalHandler) OnSYN(s streamtype.Stream, payload []byte, final bool)
 			return &session.Refusal{Code: "invalid_argument", Message: stepSixMessages["invalid_argument"]}
 		}
 	}
-	// "copy":false: this attachment declines program copies (its browser
-	// has them Off for the machine), so it adds no watch. Absent or true:
-	// it takes them, as every attachment did before the member.
+	// Absent means true, as before the member existed.
 	copies := true
 	if raw, ok := m["copy"]; ok {
 		switch string(bytes.TrimSpace(raw)) {
@@ -186,8 +135,7 @@ func (h *terminalHandler) OnSYN(s streamtype.Stream, payload []byte, final bool)
 			return &session.Refusal{Code: "invalid_argument", Message: stepSixMessages["invalid_argument"]}
 		}
 	}
-	// Out of range becomes 0, which the resource side refuses as
-	// invalid_argument (cols and rows are 2 to 1000).
+	// Out of range becomes 0, which the resource side refuses as invalid_argument.
 	clamp := func(n int) uint16 {
 		if n < 0 || n > 65535 {
 			return 0
@@ -205,8 +153,7 @@ func (h *terminalHandler) OnSYN(s streamtype.Stream, payload []byte, final bool)
 	if _, ok := ts.(terminalScroller); ok && h.mode != AttachView {
 		reply.Scroll = true
 	}
-	// History (tag 6) only reads (capture-pane): a viewer may read the
-	// scrollback too.
+	// History only reads, so a viewer may read the scrollback too.
 	if _, ok := ts.(terminalScroller); ok {
 		if hi, ok := ts.(terminalHistorian); ok && hi.HasHistory() {
 			reply.History = true
@@ -216,8 +163,7 @@ func (h *terminalHandler) OnSYN(s streamtype.Stream, payload []byte, final bool)
 	if c, ok := ts.(terminalCopier); ok && c.CarriesCopies() {
 		reply.Copy = true
 	}
-	// A view stream's size: the reply's, then tag 7 for each change, never
-	// before the reply (synSent). The frame sends nothing back for it.
+	// Tag 7 only after the reply (synSent).
 	synSent := make(chan struct{})
 	if fo, ok := ts.(terminalFollower); ok && h.mode == AttachView {
 		reply.Cols, reply.Rows = fo.WatchSize(func(cols, rows uint16) {
@@ -245,9 +191,6 @@ func (h *terminalHandler) OnSYN(s streamtype.Stream, payload []byte, final bool)
 	return nil
 }
 
-// pump copies terminal output to the stream; when the attachment ends
-// (the client exited, FIN, reset, lease end, revocation, terminal.stop) it
-// sends FIN with the exit trailer.
 func (h *terminalHandler) pump(s streamtype.Stream, ts TerminalStream) {
 	buf := make([]byte, swsp.MaxChunkSize)
 	buf[0] = tagStdout
@@ -279,7 +222,6 @@ func (h *terminalHandler) history() *historyServer {
 	return h.hist
 }
 
-// closeHistory ends tag 6 on this stream and frees its snapshot.
 func (h *terminalHandler) closeHistory() {
 	h.mu.Lock()
 	hs := h.hist
@@ -296,9 +238,7 @@ func (h *terminalHandler) OnDAT(_ streamtype.Stream, p []byte) error {
 		return nil
 	}
 	if h.mode == AttachView && !h.hc.a.cfg.hooks.noViewFilter {
-		// Layer 3 of three: on a view stream only history,
-		// which reads, passes; input, signals, resize, scroll and any tag
-		// added later are dropped here, whatever the layers below do.
+		// Layer 3 of three: a view stream passes history only; every other tag, including future ones, is dropped.
 		if p[0] != wire.TagHistory {
 			return nil
 		}
@@ -308,21 +248,16 @@ func (h *terminalHandler) OnDAT(_ streamtype.Stream, p []byte) error {
 		_, _ = ts.Write(p[1:])
 	case tagResize:
 		if len(p) >= 5 {
-			// Clamped to the SYN's bounds: a resize must not size the PTY
-			// (and tmux's window) past what a SYN may ask for.
+			// Clamped to the SYN's bounds: a resize must not size the PTY (and tmux's window) past what a SYN may ask.
 			ts.Resize(clampCells(binary.LittleEndian.Uint16(p[1:3])), clampCells(binary.LittleEndian.Uint16(p[3:5])))
 		}
 	case tagScroll:
-		// Run here, in this stream's order: input after a scroll reaches
-		// the pane after it (the frame's "back to the live screen" comes
-		// before the keys typed into the shell).
+		// In stream order: a scroll back to the live screen must reach the pane before the keys typed after it.
 		if sc, ok := ts.(terminalScroller); ok && len(p) == 3 {
 			sc.Scroll(int(int16(binary.LittleEndian.Uint16(p[1:3]))))
 		}
 	case wire.TagHistory:
-		// Only on a stream that said history in its SYN reply, so only
-		// for the terminal this stream was admitted to (terminal.attach),
-		// and only a request inside the rules (wire.DecodeHistoryRequest).
+		// Only on a stream whose SYN reply offered history, so only for its admitted terminal.
 		if r, err := wire.DecodeHistoryRequest(p); err == nil {
 			if hs := h.history(); hs != nil {
 				hs.request(r)
@@ -336,9 +271,7 @@ func clampCells(n uint16) uint16 {
 	return min(max(n, minTermCells), maxTermCells)
 }
 
-// OnFIN: a FIN from the browser ends the attachment (FIN → reset):
-// the attach client gets SIGHUP; the shell and
-// its tmux session stay.
+// A browser FIN ends only the attachment: the client gets SIGHUP; the shell and its tmux session stay.
 func (h *terminalHandler) OnFIN(streamtype.Stream, []byte) error {
 	h.closeHistory()
 	if ts := h.stream(); ts != nil {
@@ -353,8 +286,6 @@ func (h *terminalHandler) OnReset(streamtype.Stream, string, string) {
 		_ = ts.Close()
 	}
 }
-
-// ---- http ---------------------------------------------------------------------
 
 type httpHandler struct {
 	hc  *hostConn
@@ -371,8 +302,6 @@ var _ streamtype.ResetHandler = (*httpHandler)(nil)
 func (h *httpHandler) Type() string           { return "http" }
 func (h *httpHandler) OnConnect(string) error { return nil }
 
-// httpSYN is the request open. headers values are strings, as the runtime
-// sends them (connection.js filterRequestHeaders).
 type httpSYN struct {
 	Method        string            `json:"method"`
 	Pathname      string            `json:"pathname"`
@@ -382,8 +311,6 @@ type httpSYN struct {
 
 var errBadRequest = &session.Refusal{Code: "invalid_argument", Message: "invalid argument"}
 
-// requestTarget parses a SYN pathname: an absolute path with an optional
-// query, nothing else (no scheme, host or fragment).
 func requestTarget(p string) (*url.URL, bool) {
 	if p == "" || p[0] != '/' || strings.HasPrefix(p, "//") || strings.ContainsAny(p, " \t\r\n#") {
 		return nil, false
@@ -416,7 +343,6 @@ func (h *httpHandler) OnSYN(s streamtype.Stream, payload []byte, final bool) err
 		syn.Method = http.MethodGet
 	}
 	target, ok := requestTarget(syn.Pathname)
-	// CONNECT, TRACE and TRACK are refused for everyone.
 	if !ok || !validMethod(syn.Method) || resources.RefusedMethod(syn.Method) {
 		return errBadRequest
 	}
@@ -424,8 +350,7 @@ func (h *httpHandler) OnSYN(s streamtype.Stream, payload []byte, final bool) err
 	up, err := h.hc.a.cfg.Resources.OpenAppStream(octx, h.hc.lease, h.ref)
 	ocancel()
 	if resource.IsAppChanged(err) {
-		// A guest whose grant is held gets a fixed page, not a reset, so
-		// the frame shows it.
+		// A held guest gets a fixed page, not a reset, so the frame can show it.
 		appChanged(s)
 		return nil
 	}
@@ -461,7 +386,7 @@ func (h *httpHandler) OnSYN(s streamtype.Stream, payload []byte, final bool) err
 	case syn.ContentLength != nil && *syn.ContentLength >= 0:
 		req.ContentLength = *syn.ContentLength
 	default:
-		req.ContentLength = -1 // chunked
+		req.ContentLength = -1
 	}
 	h.mu.Lock()
 	h.up, h.cancel = up, cancel
@@ -470,8 +395,6 @@ func (h *httpHandler) OnSYN(s streamtype.Stream, payload []byte, final bool) err
 	return nil
 }
 
-// hopByHop are the RFC 9110 connection-specific response headers,
-// which belong to the engine's own HTTP connection to the upstream.
 var hopByHop = map[string]bool{"Connection": true, "Proxy-Connection": true, "Keep-Alive": true,
 	"Proxy-Authenticate": true, "Te": true, "Trailer": true, "Transfer-Encoding": true, "Upgrade": true}
 
@@ -484,11 +407,8 @@ func (h *httpHandler) roundTrip(s streamtype.Stream, up AppUpstream, req *http.R
 			_ = pr.CloseWithError(err)
 		}
 		if req.Context().Err() != nil {
-			return // reset by the browser or the engine
+			return
 		}
-		// The Origin rule's refusal is a 403; anything that means the
-		// upstream could not be reached or is not the approved listener is
-		// a 502. The body is fixed text.
 		status, text := http.StatusBadGateway, "upstream unavailable"
 		switch {
 		case resource.IsAppChanged(err):
@@ -543,14 +463,10 @@ func (h *httpHandler) roundTrip(s streamtype.Stream, up AppUpstream, req *http.R
 	}
 }
 
-// appChanged is a held guest's answer to an HTTP request: 502, text/plain,
-// the fixed body wire.AppChangedText.
 func appChanged(s streamtype.Stream) {
 	sendResponse(s, http.StatusBadGateway, map[string]any{"Content-Type": "text/plain; charset=utf-8"}, []byte(wire.AppChangedText))
 }
 
-// sendResponse sends a whole response: SYN with the metadata, the body,
-// FIN.
 func sendResponse(s streamtype.Stream, status int, headers map[string]any, body []byte) {
 	meta, _ := json.Marshal(map[string]any{"status": status, "headers": headers})
 	if s.WriteSYN(meta) != nil {
@@ -570,9 +486,7 @@ func (h *httpHandler) pipe() *io.PipeWriter {
 
 func (h *httpHandler) OnDAT(_ streamtype.Stream, p []byte) error {
 	if pw := h.pipe(); pw != nil {
-		// An upstream that answered without reading the whole body closed
-		// the pipe; the rest is dropped (the flow-control credit is still
-		// returned).
+		// An upstream that answered without reading the whole body closed the pipe; the rest is dropped.
 		_, _ = pw.Write(p)
 	}
 	return nil
@@ -600,8 +514,6 @@ func (h *httpHandler) OnReset(streamtype.Stream, string, string) {
 	}
 }
 
-// ---- websocket ----------------------------------------------------------------
-
 type wsHandler struct {
 	hc  *hostConn
 	ref protocol.Ref
@@ -611,7 +523,7 @@ type wsHandler struct {
 	conn *websocket.Conn
 
 	writeMu sync.Mutex
-	writer  io.WriteCloser // the message being written, between MORE pieces
+	writer  io.WriteCloser
 }
 
 var (
@@ -652,8 +564,7 @@ func (h *wsHandler) OnSYN(s streamtype.Stream, payload []byte, _ bool) error {
 	h.mu.Lock()
 	h.up, h.conn = up, conn
 	h.mu.Unlock()
-	// Only a subprotocol the browser offered is echoed: neither the upstream
-	// nor gorilla's dialer checks that the one chosen was offered.
+	// Echo only an offered subprotocol: neither the upstream nor gorilla's dialer checks it.
 	info, _ := json.Marshal(map[string]string{"protocol": offeredOnly(conn.Subprotocol(), syn.Headers)})
 	if s.WriteSYN(info) != nil {
 		_ = up.Close()
@@ -663,8 +574,6 @@ func (h *wsHandler) OnSYN(s streamtype.Stream, payload []byte, _ bool) error {
 	return nil
 }
 
-// offeredOnly is chosen if it is one of the sec-websocket-protocol values
-// offered in the SYN's headers, and "" otherwise.
 func offeredOnly(chosen string, headers map[string]string) string {
 	if chosen == "" {
 		return ""
@@ -682,9 +591,6 @@ func offeredOnly(chosen string, headers map[string]string) string {
 	return ""
 }
 
-// pump relays upstream messages as [type][message] pieces of at most one
-// SWSP chunk, every piece but the last with MORE, then FIN {code, reason}
-// when the upstream closes.
 func (h *wsHandler) pump(s streamtype.Stream, up AppUpstream, conn *websocket.Conn) {
 	defer up.Close()
 	code, reason := websocket.CloseAbnormalClosure, ""
@@ -734,8 +640,6 @@ func writeMessage(s streamtype.Stream, mt int, r io.Reader, buf []byte) error {
 
 func (h *wsHandler) OnDAT(s streamtype.Stream, p []byte) error { return h.OnFragment(s, p, false) }
 
-// OnFragment writes one browser message to the upstream as it arrives,
-// piece by piece: the first carries the type byte.
 func (h *wsHandler) OnFragment(_ streamtype.Stream, p []byte, more bool) error {
 	h.mu.Lock()
 	conn := h.conn
@@ -756,7 +660,7 @@ func (h *wsHandler) OnFragment(_ streamtype.Stream, p []byte, more bool) error {
 		}
 		w, err := conn.NextWriter(mt)
 		if err != nil {
-			return nil // the upstream is gone; pump sends the FIN
+			return nil
 		}
 		h.writer, data = w, p[1:]
 	}
@@ -772,7 +676,6 @@ func (h *wsHandler) OnFragment(_ streamtype.Stream, p []byte, more bool) error {
 	return nil
 }
 
-// OnFIN: the browser closed its socket; close the upstream's.
 func (h *wsHandler) OnFIN(streamtype.Stream, []byte) error {
 	h.mu.Lock()
 	up, conn := h.up, h.conn

@@ -35,22 +35,15 @@ import (
 	"github.com/lem-app/lem/internal/install"
 )
 
-// geteuid is os.Geteuid; a test replaces it to start the engine as root.
 var geteuid = os.Geteuid
 
-// runEngine is `lem engine run`. The start-up order is fixed (the resources package
-// doc): the state directory is checked,
-// the identity is loaded, state.json is opened, the resource side is built
-// (restart reconciliation runs here), and only then is the permit
-// verifier made, over state.json as its policy state, the resource side's
-// ResourceExists and its Replay hook, and the control channel run.
+// The start-up order matters: state directory checked, identity loaded, state.json
+// opened, resource side built (restart reconciliation), and only then the permit verifier.
 func runEngine(stderr io.Writer) int {
-	// On darwin, the engine's own log file first; elsewhere
-	// nothing.
 	defer startEngineLog(stderr)()
 	logger := log.New(stderr, "lem: ", log.LstdFlags)
-	// pion's turns: client trusts the system pool only: the private CA
-	// joins it before anything loads it.
+	// pion's turns: client trusts only the system pool: the private CA must join it
+	// before anything loads that pool.
 	what, err := tlstrust.ExportToSystemPool()
 	if err != nil {
 		say(logger, "%s: %v", tlstrust.CAFileEnv, err)
@@ -62,8 +55,7 @@ func runEngine(stderr io.Writer) int {
 		say(logger, "%v", err)
 		return 1
 	}
-	// Refuse root and a directory that is not ours, and fix its mode,
-	// before anything in it is read.
+	// Refuse root and a foreign directory, and fix its mode, before anything in it is read.
 	if err := state.CheckDir(path, geteuid()); err != nil {
 		say(logger, "%v", err)
 		return 1
@@ -73,8 +65,8 @@ func runEngine(stderr io.Writer) int {
 		say(logger, "%v", err)
 		return 1
 	}
-	// A machine its owner removed stays stopped: a supervisor restarting
-	// it must not authenticate into 4010 again (RestartPreventExitStatus=3).
+	// A removed machine stays stopped: a supervisor restarting it must not authenticate
+	// into 4010 again (RestartPreventExitStatus=3).
 	if revoked, err := dir.Revoked(); err != nil {
 		say(logger, "%v", err)
 		return 1
@@ -93,8 +85,7 @@ func runEngine(stderr io.Writer) int {
 		return 1
 	}
 	if errors.Is(err, devstate.ErrNewerSchema) {
-		// Nothing was written; status 4 is in the unit's
-		// RestartPreventExitStatus, so this does not crash-loop.
+		// Status 4 is in the unit's RestartPreventExitStatus, so this does not crash-loop.
 		say(logger, "%v", err)
 		return exitNewerState
 	}
@@ -102,8 +93,7 @@ func runEngine(stderr io.Writer) int {
 		say(logger, "%v", err)
 		return 1
 	}
-	// Enrolled, so key material is present: a missing or corrupt
-	// state.json is state loss.
+	// Enrolled, so key material is present: a missing or corrupt state.json is state loss.
 	store, opened, err := state.Open(path, true, time.Now())
 	if err != nil {
 		say(logger, "state: %v", err)
@@ -112,8 +102,7 @@ func runEngine(stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	// The resource side needs CP time (operation grants expire in it),
-	// which the verifier keeps; the verifier needs the resource side.
+	// The resource side needs CP time, which the verifier keeps; the verifier needs the resource side.
 	var engine atomic.Pointer[host.Engine]
 	journal := state.OpenJournal(path)
 	defer journal.Close()
@@ -168,22 +157,12 @@ func runEngine(stderr io.Writer) int {
 	return 0
 }
 
-// exitRevoked is lem engine run's status when the machine was removed by
-// its owner, so a supervisor can be told not to restart it.
+// The unit's RestartPreventExitStatus names this status.
 const exitRevoked = 3
 
-// stopRevokedJob runs after lem engine run decided on exit status 3.
-// launchd has no
-// RestartPreventExitStatus: KeepAlive respawned a revoked engine every 30 s,
-// each run logging, without end. Started by launchd as gg.lem.engine (its
-// XPC_SERVICE_NAME), the engine boots its own job out (selfBootout), after
-// recording in Lib that it stopped itself, so that lem enroll, install and
-// update start it again while a job the user turned off in Login Items
-// stays off (install.StoppedItself). It does so only with the revoked
-// record on disk: without it the health check could not tell a revocation
-// from a crash, and launchd's respawning is the safe default. Run by hand,
-// or under systemd (selfBootout nil, RestartPreventExitStatus=3), it does
-// nothing.
+// launchd has no RestartPreventExitStatus: KeepAlive would respawn a revoked engine forever,
+// so the engine boots its own job out, only with the revoked record on disk (without it a
+// revocation cannot be told from a crash, and respawning is the safe default).
 func stopRevokedJob(stderr io.Writer) {
 	if selfBootout == nil || os.Getenv("XPC_SERVICE_NAME") != install.EngineLabel {
 		return
@@ -206,13 +185,12 @@ func stopRevokedJob(stderr io.Writer) {
 		return
 	}
 	if err := selfBootout(install.EngineLabel, stderr); err != nil {
-		_ = install.ClearStoppedItself(l) // still loaded
+		_ = install.ClearStoppedItself(l)
 		keep("bootout", err)
 	}
 }
 
-// exitNewerState is lem engine run's status when a newer engine wrote
-// enrollment.json; the unit does not restart it.
+// The unit does not restart on this status.
 const exitNewerState = 4
 
 func runStatus(stdout, stderr io.Writer) int {
@@ -221,8 +199,6 @@ func runStatus(stdout, stderr io.Writer) int {
 		sayTo(stderr, "%v\n", err)
 		return 1
 	}
-	// The installation, read only (status only reports an
-	// interrupted update, it never runs the pending health check).
 	pid := 0
 	if st, err := dir.LoadStatus(); err == nil {
 		pid = st.PID
@@ -271,8 +247,7 @@ func runStatus(stdout, stderr io.Writer) int {
 	if control != devstate.ControlStopped && control != devstate.ControlRevoked && !running {
 		control = "not running (last state " + st.Control + ")"
 	}
-	// status.json keeps the last engine's PID after it is gone (unloaded,
-	// stopped, revoked): say so rather than show it as the engine.
+	// status.json keeps the last engine's PID after it is gone: say so rather than show it as the engine.
 	engineLine := fmt.Sprintf("pid %d", st.PID)
 	if !running {
 		engineLine = fmt.Sprintf("not running (pid %d was the last run's)", st.PID)
@@ -284,7 +259,6 @@ func runStatus(stdout, stderr io.Writer) int {
 	return 0
 }
 
-// alive reports whether a process with this PID exists.
 func alive(pid int) bool {
 	if pid <= 0 {
 		return false

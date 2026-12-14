@@ -27,35 +27,28 @@ import (
 	"github.com/lem-app/lem/internal/protocol"
 )
 
-// ConnectionRequest is what a browser may choose about a connection
-// permit: which of the machine's resources, the action, its certificate
-// and the transport. Everything else comes from the decision.
+// All a browser may choose; everything else comes from the decision.
 type ConnectionRequest struct {
 	Resource  string
-	Action    protocol.Action // terminal.attach or app.open
+	Action    protocol.Action
 	BrowserFP protocol.Fingerprint
 	Transport protocol.Transport // "" means auto
 }
 
-// OperationRequest is what a browser may choose about an operation permit:
-// the resource, the action, the idempotency key and the exact request bytes
-// the engine will receive.
 type OperationRequest struct {
 	Resource string
-	Action   protocol.Action // terminal.create, terminal.stop, terminal.rename, app.create, app.delete, app.rename, app.discover
+	Action   protocol.Action
 	OpKey    string
 	Request  []byte
 }
 
-// Issued is a minted permit and the ids the CP tracks it by.
 type Issued struct {
 	Permit    string
 	PermitID  string // jti
-	CID       string // connection permits only
+	CID       string
 	ExpiresAt time.Time
 }
 
-// ErrNotAllowed means the decision does not cover the permit asked for.
 var ErrNotAllowed = errors.New("signing: decision does not allow this permit")
 
 var (
@@ -63,22 +56,15 @@ var (
 	opActions   = map[protocol.Action]bool{
 		protocol.ActTerminalCreate: true, protocol.ActTerminalStop: true, protocol.ActTerminalRename: true,
 		protocol.ActAppCreate: true, protocol.ActAppDelete: true, protocol.ActAppRename: true,
-		// The owner's app discovery: it grants nothing,
-		// and is minted under the same decision as app.create
-		// (MachineOperate).
+		// It grants nothing, and is minted under the same decision as app.create.
 		protocol.ActAppDiscover: true,
-		// The owner's confirmation of a share: minted by
-		// the control plane itself after a fresh re-authentication (the
-		// confirm's, or the email invitation's whose acceptance gives
-		// access under the session that made it), never from a
-		// document a page sent (live.grantShare).
+		// Minted by the control plane itself after a fresh re-authentication, never from a document a page sent.
 		protocol.ActShareGrant: true,
 	}
 )
 
-// common builds the shared claims from the decision and the principal. The
-// principal must come from authentication, the decision must have been made
-// for it, and its session must still be live now.
+// The principal must come from authentication, the decision must have been made for it,
+// and its session must still be live.
 func (s *FileSigner) common(ctx context.Context, p auth.Principal, t authz.Target, a authz.Action, now time.Time) (protocol.PermitClaims, error) {
 	m := t.Machine
 	switch {
@@ -102,7 +88,6 @@ func (s *FileSigner) common(ctx context.Context, p auth.Principal, t authz.Targe
 	}, nil
 }
 
-// IssueConnection implements Service.
 func (s *FileSigner) IssueConnection(ctx context.Context, p auth.Principal, t authz.Target, req ConnectionRequest, now time.Time) (Issued, error) {
 	c, err := s.common(ctx, p, t, authz.MachineConnect, now)
 	if err != nil {
@@ -128,11 +113,6 @@ func (s *FileSigner) IssueConnection(ctx context.Context, p auth.Principal, t au
 		ExpiresAt: now.Add(protocol.ConnPermitLifetime)}, nil
 }
 
-// IssueGuestConnection implements Service: a guest permit, pv 2, for a
-// ShareConnect decision. sub and sid are the grantee's,
-// ten is the machine's tenant (the owner's), grt the share, and act one of
-// the share's role's actions on exactly the share's resource. Every other
-// claim follows the owner's permit.
 func (s *FileSigner) IssueGuestConnection(ctx context.Context, p auth.Principal, t authz.Target, req ConnectionRequest, now time.Time) (Issued, error) {
 	m, sh := t.Machine, t.Share
 	switch {
@@ -147,8 +127,7 @@ func (s *FileSigner) IssueGuestConnection(ctx context.Context, p auth.Principal,
 		return Issued{}, ErrNotAllowed
 	case req.Action != protocol.ActTerminalView && req.Action != protocol.ActTerminalAttach &&
 		req.Action != protocol.ActAppOpen:
-		// app.open is Can use's: RoleAllows ties it to
-		// app.user, which the store keeps to app shares.
+		// app.open is Can use's: RoleAllows ties it to app.user, which the store keeps to app shares.
 		return Issued{}, ErrNotAllowed
 	}
 	sess, err := s.keys.LiveSessionBySID(ctx, p.Session.SID, now)
@@ -182,7 +161,6 @@ func (s *FileSigner) IssueGuestConnection(ctx context.Context, p auth.Principal,
 		ExpiresAt: now.Add(protocol.ConnPermitLifetime)}, nil
 }
 
-// IssueOperation implements Service.
 func (s *FileSigner) IssueOperation(ctx context.Context, p auth.Principal, t authz.Target, req OperationRequest, now time.Time) (Issued, error) {
 	c, err := s.common(ctx, p, t, authz.MachineOperate, now)
 	if err != nil {

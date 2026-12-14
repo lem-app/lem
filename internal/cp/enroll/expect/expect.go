@@ -13,25 +13,17 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Package expect is the non-interactive enrollment rule:
-// --expect-issuer and --expect-account against the approver the control
-// plane reports. It has no dependencies, so the engine can import it
-// without the control plane's.
+// No dependencies, so the engine can import it without the control plane's.
 package expect
 
 import "strings"
 
-// Approver is what the exchange reported.
 type Approver struct {
 	Issuer        string
 	Email         string
 	EmailVerified bool
 }
 
-// Matches reports whether the approver satisfies both expectations: the
-// issuer equal exactly, and a verified email equal case-insensitively
-// (ASCII folding). Both expectations are required; an unverified email
-// never matches.
 func Matches(a Approver, expectIssuer, expectAccount string) bool {
 	if expectIssuer == "" || expectAccount == "" {
 		return false

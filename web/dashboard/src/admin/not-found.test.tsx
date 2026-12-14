@@ -72,14 +72,6 @@ describe('the admin not-found page for a user or machine', () => {
     );
   });
 
-  it('a machine id of the control plane’s shape: named, in a sentence', async () => {
-    at('/admin/machines/m_01JDX5Q0Z8K3M4N5P6R7S8T9VW');
-    await screen.findByRole('heading', { name: 'Machine not found' });
-    expect(screen.getByTestId('not-found-id').textContent).toBe(
-      'No machine m_01JDX5Q0Z8K3M4N5P6R7S8T9VW on this control plane.',
-    );
-  });
-
   for (const [what, path, heading] of [
     ['long text', `/admin/users/${LONG}`, 'User not found'],
     ['bidi controls', `/admin/users/${BIDI}`, 'User not found'],

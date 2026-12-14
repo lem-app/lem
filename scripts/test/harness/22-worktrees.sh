@@ -68,10 +68,11 @@ lem-e2e-$idA-aa1111-smoke-control-1|exited|lem-e2e-$idA-aa1111-smoke|$A/e2e||e2e
 lem-e2e-$idB-bb2222-smoke-control-1|exited|lem-e2e-$idB-bb2222-smoke|$B/e2e||e2e
 lem-e2e-$idM-cc3333-smoke-control-1|exited|lem-e2e-$idM-cc3333-smoke|$M/e2e||e2e
 lem-rt-dns-1|exited|lem-rt|$B/web/tests-runtime||runtime
+lem-rt-$idA-dd4444-1-dns-1|exited|lem-rt-$idA-dd4444-1|$A/web/tests-runtime||runtime
 lem-go-test-11|exited|||$A|go-test
 lem-go-test-22|exited|||$B|go-test
 FIX
-  printf '%s\n' "lem-e2e-$idA-aa1111-smoke" "lem-e2e-$idB-bb2222-smoke" "lem-e2e-$idM-cc3333-smoke" lem-rt >"$FAKE/volumes"
+  printf '%s\n' "lem-e2e-$idA-aa1111-smoke" "lem-e2e-$idB-bb2222-smoke" "lem-e2e-$idM-cc3333-smoke" lem-rt "lem-rt-$idA-dd4444-1" "lem-rt-$idB-ee5555-2" >"$FAKE/volumes"
   cp "$FAKE/volumes" "$FAKE/networks"
   printf '%s\n' "lem-go-test-11|$A" "lem-go-test-22|$B" >"$FAKE/hnetworks"
   printf 'sha256:aa\nsha256:bb\nsha256:mm\n' >"$FAKE/image_ids"
@@ -89,8 +90,8 @@ clean_in() {
 # The names of a checkout's leftovers, for the checks below.
 names_of() {
   case "$1" in
-    A) printf '%s\n' "lem-e2e-$idA-aa1111-smoke" lem-go-test-11 "lem-e2e/control:dev-$idA" "lem-dashboard:local-$idA" ;;
-    B) printf '%s\n' "lem-e2e-$idB-bb2222-smoke" lem-rt lem-go-test-22 "lem-e2e/control:dev-$idB" "lem-rt-dns:local-$idB" ;;
+    A) printf '%s\n' "lem-e2e-$idA-aa1111-smoke" "lem-rt-$idA-dd4444-1" lem-go-test-11 "lem-e2e/control:dev-$idA" "lem-dashboard:local-$idA" ;;
+    B) printf '%s\n' "lem-e2e-$idB-bb2222-smoke" lem-rt "lem-rt-$idB-ee5555-2" lem-go-test-22 "lem-e2e/control:dev-$idB" "lem-rt-dns:local-$idB" ;;
     M) printf '%s\n' "lem-e2e-$idM-cc3333-smoke" "lem-e2e/control:dev-$idM" ;;
   esac
 }
@@ -134,7 +135,7 @@ fi
 wt_fixture
 clean_in "$A" --mine --yes >/dev/null
 check "worktrees: --mine --yes in a worktree removes its own, nothing of the other's" \
-  bash -c 'r="$(grep "^REMOVAL" "$1/calls")" && grep -qF -- "$4" <<<"$r" && ! grep -qF -- "$2" <<<"$r" && ! grep -qF -- "$3" <<<"$r" && ! grep -q "lem-rt\|lem-go-test-22" <<<"$r"' \
+  bash -c 'r="$(grep "^REMOVAL" "$1/calls")" && grep -qF -- "lem-rt-$4-dd4444-1" <<<"$r" && ! grep -qF -- "$2" <<<"$r" && ! grep -qF -- "$3" <<<"$r" && ! grep -qE "lem-rt( |\$)|lem-rt-$2|lem-go-test-22" <<<"$r"' \
   _ "$FAKE" "$idB" "$idM" "$idA"
 
 # A worktree removed: its leftovers are stale, nothing of the others is.

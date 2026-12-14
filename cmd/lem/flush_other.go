@@ -19,11 +19,7 @@ package main
 
 import "os"
 
-// flushInput does nothing off Linux and darwin: the engine runs on Linux
-// (and WSL2) and macOS; another platform needs its own flush before it
-// ships.
+// The engine ships for Linux, WSL2 and macOS only; another platform needs its own flush first.
 func flushInput(*os.File) {}
 
-// sameTerminal is unknown off Linux: stdin and stdout are not used as the
-// console, and the controlling terminal is (openConsole).
 func sameTerminal(_, _ *os.File) bool { return false }

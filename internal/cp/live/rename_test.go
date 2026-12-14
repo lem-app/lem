@@ -61,6 +61,7 @@ func machinesOf(t *testing.T, b *cptest.Browser) map[string]wire.MachineSummary 
 // happens: its connection, its engine's session and its key are as they
 // were (the engine is never told its alias).
 func TestMachineRename(t *testing.T) {
+	parallel(t)
 	w := setup(t)
 	sig := w.b.Signal()
 	establish(t, w, sig)
@@ -106,6 +107,7 @@ func TestMachineRename(t *testing.T) {
 // alias stays the one at the confirmation, and the name now is added
 // beside it, in /v1/me and in /v1/sessions.
 func TestRenameKeepsTheNoticeName(t *testing.T) {
+	parallel(t)
 	w := setup(t)
 	before := aliasOf(t, w, w.m.ID)
 	if r := rename(w.b, w.m.ID, "innocent"); r.Status != http.StatusNoContent {
@@ -131,6 +133,7 @@ func TestRenameKeepsTheNoticeName(t *testing.T) {
 
 // A machine that is offline (never connected) is renamed the same way.
 func TestMachineRenameOffline(t *testing.T) {
+	parallel(t)
 	w := setup(t)
 	off := cptest.EnrollMachine(t, w.b, w.h.NewEngine("192.0.2.11"))
 	if got := machinesOf(t, w.b)[off.ID]; got.Online {
@@ -145,6 +148,7 @@ func TestMachineRenameOffline(t *testing.T) {
 // not_found, byte for byte, as for a machine that does not exist, and the
 // alias, the audit and the engine's session are untouched.
 func TestMachineRenameByAnotherAccount(t *testing.T) {
+	parallel(t)
 	w := setup(t)
 	before := aliasOf(t, w, w.m.ID)
 	bob := w.h.NewBrowser()
@@ -166,6 +170,7 @@ func TestMachineRenameByAnotherAccount(t *testing.T) {
 // A removed machine keeps the name it had: renaming it is the uniform
 // not_found, as for any machine the owner no longer has.
 func TestMachineRenameRevoked(t *testing.T) {
+	parallel(t)
 	w := setup(t)
 	before := aliasOf(t, w, w.m.ID)
 	if r := w.b.Do(http.MethodPost, revokePath(w.m.ID), nil); r.Status != http.StatusNoContent {
@@ -184,6 +189,7 @@ func TestMachineRenameRevoked(t *testing.T) {
 // insensitively and trimmed, is 409 alias_taken and changes nothing; a
 // removed machine's alias is free; another tenant's is free.
 func TestMachineRenameTaken(t *testing.T) {
+	parallel(t)
 	w := setup(t)
 	other := cptest.EnrollMachine(t, w.b, w.h.NewEngine("192.0.2.12"))
 	otherAlias := aliasOf(t, w, other.ID)
@@ -216,6 +222,7 @@ func TestMachineRenameTaken(t *testing.T) {
 // alias unchanged and nothing audited, so they cannot grow the audit
 // without bound. Another user's budget is their own.
 func TestMachineRenameRateLimited(t *testing.T) {
+	parallel(t)
 	w := setup(t)
 	ok, limited := 0, false
 	for i := 0; i < 200 && !limited; i++ {
@@ -249,6 +256,7 @@ func TestMachineRenameRateLimited(t *testing.T) {
 
 // Two machines renamed to one alias at once: exactly one gets it.
 func TestMachineRenameConcurrent(t *testing.T) {
+	parallel(t)
 	w := setup(t)
 	ids := []string{w.m.ID}
 	for _, ip := range []string{"192.0.2.14", "192.0.2.15", "192.0.2.16"} {
@@ -285,6 +293,7 @@ func TestMachineRenameConcurrent(t *testing.T) {
 // The request: the exact Origin, a session, a label that is not blank;
 // no step-up (a name grants nothing).
 func TestMachineRenameChecks(t *testing.T) {
+	parallel(t)
 	w := setup(t)
 	before := aliasOf(t, w, w.m.ID)
 	if r := w.b.DoHeader(http.MethodPost, renamePath(w.m.ID), map[string]string{"alias": "x"}, http.Header{}); r.Status != http.StatusForbidden || r.Error() != "forbidden_origin" {
@@ -332,6 +341,7 @@ func permitAct(t *testing.T, permit string) string {
 // another account's rename of the owner's terminal is the
 // uniform not_found, and nothing reaches the engine.
 func TestResourceRenameRelay(t *testing.T) {
+	parallel(t)
 	w := setup(t)
 	const app = "app_01JDX5Q0Z8K3M4N5P6R7S8T9A1"
 	published := true

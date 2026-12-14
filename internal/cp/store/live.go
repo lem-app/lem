@@ -26,18 +26,12 @@ import (
 	"github.com/lem-app/lem/internal/cp/audit"
 )
 
-// Continuity is how an engine's presented continuity token compared with
-// the machine's.
 type Continuity int
 
 const (
-	// ContinuityCurrent: the token was cur.
 	ContinuityCurrent Continuity = iota
-	// ContinuityPending: the token was pending (persisted, ack lost);
-	// pending became cur.
 	ContinuityPending
-	// ContinuityMismatch: any other token, or none. The session is still
-	// accepted; the caller raises machine.clone_or_rollback.
+	// The session is still accepted; the caller raises machine.clone_or_rollback.
 	ContinuityMismatch
 )
 
@@ -45,10 +39,7 @@ func equalHash(a, b []byte) bool {
 	return len(a) > 0 && len(a) == len(b) && subtle.ConstantTimeCompare(a, b) == 1
 }
 
-// RotateContinuity compares the presented token's hash with the machine's
-// cur and pending, then stores nextHash as the new pending, persisted
-// before the caller sends it. On a pending match, cur
-// moves to the old pending first.
+// nextHash is persisted as pending before the caller sends it.
 func (d *DB) RotateContinuity(ctx context.Context, machineID string, presentedHash, nextHash []byte) (Continuity, error) {
 	var out Continuity
 	err := d.tx(ctx, func(tx *sql.Tx) error {
@@ -76,38 +67,28 @@ func (d *DB) RotateContinuity(ctx context.Context, machineID string, presentedHa
 	return out, err
 }
 
-// AckContinuity makes the acknowledged pending token cur. It changes
-// nothing unless pending is still pendingHash.
 func (d *DB) AckContinuity(ctx context.Context, machineID string, pendingHash []byte) error {
 	_, err := d.db.ExecContext(ctx, `UPDATE machines SET continuity_cur_hash = continuity_pending_hash,
 		continuity_pending_hash = NULL WHERE id = ? AND continuity_pending_hash = ?`, machineID, pendingHash)
 	return err
 }
 
-// RecordHello records the machine's hello: its engine was connected at now
-// and runs engineVersion (the hello's engine_version, which the wire contract
-// checked: printable ASCII, 1 to 64 bytes). The version is display text for
-// the dashboard, never acted on.
+// The version is display text, never acted on.
 func (d *DB) RecordHello(ctx context.Context, machineID, engineVersion string, now time.Time) error {
 	_, err := d.db.ExecContext(ctx, `UPDATE machines SET last_seen_at = ?, engine_version = ? WHERE id = ?`,
 		unix(now), engineVersion, machineID)
 	return err
 }
 
-// TouchMachine records that the machine's engine was connected at now.
 func (d *DB) TouchMachine(ctx context.Context, machineID string, now time.Time) error {
 	_, err := d.db.ExecContext(ctx, `UPDATE machines SET last_seen_at = ? WHERE id = ?`, unix(now), machineID)
 	return err
 }
 
-// RecordAt records an audit event stamped with at.
 func (d *DB) RecordAt(ctx context.Context, at time.Time, e audit.Event) error {
 	return insertAudit(ctx, d.db, at, e)
 }
 
-// Inventory is the control plane's cached view of one machine. Resources
-// and Unknown are JSON arrays, already admitted by the wire
-// contract (inventory_item and resource_ref).
 type Inventory struct {
 	MachineID string
 	StateID   string
@@ -117,8 +98,6 @@ type Inventory struct {
 	UpdatedAt time.Time
 }
 
-// InventoryOf returns a machine's view, or ErrNotFound before its first
-// snapshot.
 func (d *DB) InventoryOf(ctx context.Context, machineID string) (Inventory, error) {
 	var inv Inventory
 	var updated int64
@@ -132,7 +111,6 @@ func (d *DB) InventoryOf(ctx context.Context, machineID string) (Inventory, erro
 	return inv, err
 }
 
-// PutInventory stores a machine's view.
 func (d *DB) PutInventory(ctx context.Context, inv Inventory) error {
 	if !bytes.HasPrefix(inv.Resources, []byte("[")) || !bytes.HasPrefix(inv.Unknown, []byte("[")) {
 		return errors.New("store: inventory lists must be JSON arrays")

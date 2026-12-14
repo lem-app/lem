@@ -13,25 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Command lem-control is Lem's control plane: OIDC sign-in, tenants,
-// device enrollment, permit signing, the engine control channel, browser
-// signaling, TURN credentials, and the dashboard and resource-frame
-// runtime (internal/cp).
-//
-// It is configured by LEM_CONFIG (a JSON file) and LEM_* variables; see
-// internal/cp/config and its example.json. Every setting must be valid or
-// it does not start. It serves plain HTTP on the listen address, behind a
-// TLS terminator that passes Host and, if trust_proxy_headers is set,
-// overwrites X-Real-IP.
-//
-// `lem-control admin <command>` runs one of the operator's commands on
-// this host instead (sign-up allowlist, restore steps; internal/cp/admin).
-// `lem-control relay-meter` is the relay meter, run beside coturn on the
-// TURN host when a relay allowance is set (internal/cp/relaymeter).
-// `lem-control stun-probe HOST:PORT` sends one STUN binding request and
-// says whether it was answered (internal/cp/stunprobe; deploy/bin/lem-up
-// and lem-selfcheck run it).
-// `lem-control schema` prints the newest database migration it holds.
 package main
 
 import (
@@ -60,15 +41,11 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	// `lem-control admin …`: the operator's commands on this host, against
-	// the same configuration and database (internal/cp/admin).
 	if len(os.Args) > 1 && os.Args[1] == "admin" {
 		code := admin.Main(ctx, os.Args[2:], os.LookupEnv, os.ReadFile, os.Stdout, os.Stderr, nil)
 		stop()
 		os.Exit(code)
 	}
-	// `lem-control relay-meter …`: the relay meter, beside coturn on the
-	// TURN host (internal/cp/relaymeter).
 	if len(os.Args) > 1 && os.Args[1] == "relay-meter-key" {
 		stop()
 		os.Exit(relaymeter.KeyMain(os.Stdin, os.Stdout, os.Stderr))
@@ -78,8 +55,6 @@ func main() {
 		stop()
 		os.Exit(code)
 	}
-	// `lem-control stun-probe …`: the STUN server answers from this host
-	// (internal/cp/stunprobe). It reads no configuration.
 	if len(os.Args) > 1 && os.Args[1] == "stun-probe" {
 		code := stunprobe.Main(ctx, os.Args[2:], os.Stdout, os.Stderr, nil)
 		stop()
@@ -91,11 +66,8 @@ func main() {
 	}
 }
 
-// shutdownGrace bounds a graceful shutdown.
 const shutdownGrace = 10 * time.Second
 
-// run loads the configuration, starts the core and serves until ctx ends.
-// ready, if set, receives the bound handler instead of a listener (tests).
 func run(ctx context.Context, env config.Env, environ []string, ready func(http.Handler)) error {
 	for _, name := range config.Unrecognised(environ) {
 		slog.Warn("lem-control: unrecognised LEM_ variable ignored; misspelt?", "name", name)
@@ -134,11 +106,10 @@ func run(ctx context.Context, env config.Env, environ []string, ready func(http.
 		Addr:              cfg.Listen,
 		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
-		// WebSockets are long-lived, so no read or write timeout; idle
-		// keep-alive connections are bounded.
+		// WebSockets are long-lived: no read or write timeout.
 		IdleTimeout: 120 * time.Second,
-		// Accept 1 MB of headers, so a cookie flood on the
-		// shared registrable domain cannot break the dashboard.
+		// 1 MB of headers, so a cookie flood on the shared registrable domain
+		// cannot break the dashboard.
 		MaxHeaderBytes: 1 << 20,
 	}
 	errc := make(chan error, 1)
@@ -182,10 +153,8 @@ func (w *statusWriter) WriteHeader(code int) {
 	w.ResponseWriter.WriteHeader(code)
 }
 
-// Unwrap lets http.ResponseController reach the underlying writer.
 func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
-// Hijack lets the WebSocket upgrader take the connection.
 func (w *statusWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	h, ok := w.ResponseWriter.(http.Hijacker)
 	if !ok {
@@ -195,9 +164,7 @@ func (w *statusWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	return h.Hijack()
 }
 
-// logRequests logs method, host, path (never the query: sign-in callbacks
-// carry codes there), status and duration, at debug level; nothing of the
-// body, headers or cookies.
+// Never the query: sign-in callbacks carry codes there.
 func logRequests(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()

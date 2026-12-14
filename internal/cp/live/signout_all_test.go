@@ -29,6 +29,7 @@ import (
 // within 5 s: the permit is revoked on the host and the other browser's
 // signaling closes with 4001. Another user's connection is untouched.
 func TestSignOutEverywhere(t *testing.T) {
+	parallel(t)
 	w := setup(t)
 	sig := w.b.Signal()
 	cr := establish(t, w, sig)

@@ -15,31 +15,8 @@
 
 package protocol
 
-// Permits are compact JWS with EdDSA (RFC 8037), signed by the CP and verified
-// by the host.
-//
-// Why a minimal strict implementation and not a JWT library such as
-// golang-jwt/jwt/v5: the library would contribute only base64url and the
-// Ed25519 call, both standard library, while each of these would still need Lem
-// code around it or would have to be switched off:
-//
-//   - duplicate members: encoding/json (which golang-jwt uses) keeps the
-//     last of duplicate header parameters or claims, so a second "aud" or
-//     "kid" would pass unnoticed;
-//   - claim types: its NumericDate decodes through json.Number, which also
-//     accepts a JSON string such as "exp":"1795800060", and fractions;
-//   - time: it validates against time.Now unless given WithTimeFunc, while
-//     permits are checked in CP time on the monotonic clock;
-//   - the header allowlist, typ, the single-string aud, pv and the
-//     resource grammar are Lem's anyway, and nothing may rely on library
-//     defaults.
-//
-// So the token is parsed here: exactly three strict base64url segments, a
-// header that is exactly {alg, typ, kid} with alg pinned to "EdDSA", strict
-// Ed25519 over the exact received bytes, and claims read by name and type
-// with every member required and no other allowed. Nothing is inferred from
-// the token about how to verify it except kid, which is looked up in the
-// current session's anchors.
+// Parsed here, not by a JWT library: encoding/json keeps the last of duplicate members, its
+// NumericDate accepts strings and fractions, and permits are checked in CP time, not time.Now.
 
 import (
 	"bytes"
@@ -49,32 +26,22 @@ import (
 	"time"
 )
 
-// Header typ values.
 const (
-	TypConnection = "lem-conn+jwt"
-	TypOperation  = "lem-op+jwt"
-	algEdDSA      = "EdDSA"
-	// AudiencePrefix precedes the machine ID in aud.
+	TypConnection  = "lem-conn+jwt"
+	TypOperation   = "lem-op+jwt"
+	algEdDSA       = "EdDSA"
 	AudiencePrefix = "lem:machine:"
-	// PermitVersion is the pv of the owner's permits, connection and
-	// operation alike.
-	PermitVersion = 1
-	// PermitVersionGuest is the pv of a guest permit: the owner's connection
-	// permit plus grt, the share that admits a Lem user who is not the owner,
-	// and the action terminal.view. An engine that predates it refuses pv 2
-	// outright, so no guest permit can be read as an owner's.
+	PermitVersion  = 1
+	// An engine that predates pv 2 refuses it outright, so no guest permit can be read as an owner's.
 	PermitVersionGuest = 2
 )
 
-// Message size limits. Enforcing them on whole messages is the transport's job;
-// the verifier refuses evidence longer than MaxPermitBytes.
 const (
 	MaxConnectionRequestBytes = 16 << 10
 	MaxEnvelopeBytes          = 256 << 10
 	MaxPermitBytes            = MaxConnectionRequestBytes
 )
 
-// Transport is the signed trn claim.
 type Transport string
 
 const (
@@ -82,46 +49,39 @@ const (
 	TransportRelay Transport = "relay"
 )
 
-// Reason is the code a host reports to the CP for audit when it rejects a
-// permit. The browser and the requester only ever see the uniform "rejected" /
-// not_found.
+// The browser and the requester only ever see the uniform "rejected" / not_found.
 type Reason string
 
 const (
-	ReasonSize      Reason = "size"      // evidence too long
-	ReasonMalformed Reason = "malformed" // not three strict base64url segments
-	ReasonHeader    Reason = "header"    // members, alg, typ or kid
-	ReasonSignature Reason = "signature" // Ed25519 over the received bytes
-	ReasonClaims    Reason = "claims"    // a claim missing, extra or mistyped
-	ReasonBinding   Reason = "binding"   // iss, aud, ten, mkv, cid or trn
-	ReasonTime      Reason = "time"      // nbf/exp in CP time
-	ReasonEpoch     Reason = "epoch"     // pev below the policy epoch
-	ReasonRevoked   Reason = "revoked"   // jti on the revoked list
-	ReasonReplay    Reason = "replay"    // jti already used
-	ReasonScope     Reason = "scope"     // res/act grammar
-	ReasonResource  Reason = "resource"  // no such resource
-	ReasonPrincipal Reason = "principal" // not admitted for this principal
-	ReasonOperation Reason = "operation" // opk / rqh
-	ReasonLease     Reason = "lease"     // a lease step: deadline, fp_B, certificate
+	ReasonSize      Reason = "size"
+	ReasonMalformed Reason = "malformed"
+	ReasonHeader    Reason = "header"
+	ReasonSignature Reason = "signature"
+	ReasonClaims    Reason = "claims"
+	ReasonBinding   Reason = "binding"
+	ReasonTime      Reason = "time"
+	ReasonEpoch     Reason = "epoch"
+	ReasonRevoked   Reason = "revoked"
+	ReasonReplay    Reason = "replay"
+	ReasonScope     Reason = "scope"
+	ReasonResource  Reason = "resource"
+	ReasonPrincipal Reason = "principal"
+	ReasonOperation Reason = "operation"
+	ReasonLease     Reason = "lease"
 )
 
-// RejectError is every error the permit code returns.
 type RejectError struct {
 	Reason Reason
 	Detail string // for the local journal; never sent to the browser
 }
 
-// Error names the reason only, so an error forwarded as is (for example in
-// connection.error) leaks nothing more; Detail is for the local journal.
+// The reason only, so an error forwarded as is leaks nothing more.
 func (e *RejectError) Error() string { return "permit rejected: " + string(e.Reason) }
 
 func reject(r Reason, detail string) *RejectError { return &RejectError{Reason: r, Detail: detail} }
 
 func rejectErr(r Reason, err error) *RejectError { return &RejectError{Reason: r, Detail: err.Error()} }
 
-// PermitClaims are the claims both permit types carry. Res and Act are the
-// permit's single resource and single action: a permit names exactly
-// one resource.
 type PermitClaims struct {
 	Issuer      string `json:"iss"`
 	Audience    string `json:"aud"`
@@ -138,13 +98,10 @@ type PermitClaims struct {
 	Version     uint64 `json:"pv"`
 }
 
-// Confirmation is cnf: the browser certificate the permit is bound to.
 type Confirmation struct {
 	X5tS256 string `json:"x5t#S256"`
 }
 
-// ConnectionClaims are a connection permit's claims. Grant is grt: required in
-// a guest permit (pv 2), absent from the owner's (pv 1).
 type ConnectionClaims struct {
 	PermitClaims
 	SessionID    string       `json:"sid"`
@@ -154,15 +111,12 @@ type ConnectionClaims struct {
 	Grant        string       `json:"grt,omitempty"`
 }
 
-// OperationClaims are an operation permit's claims. RequestHash is
-// base64url of the 32-byte RequestHash.
 type OperationClaims struct {
 	PermitClaims
 	OpKey       string `json:"opk"`
 	RequestHash string `json:"rqh"`
 }
 
-// MachineID returns aud without its prefix, or "" if aud lacks it.
 func (c PermitClaims) MachineID() string {
 	id, ok := strings.CutPrefix(c.Audience, AudiencePrefix)
 	if !ok {
@@ -171,10 +125,6 @@ func (c PermitClaims) MachineID() string {
 	return id
 }
 
-// Validate checks everything about a connection permit that does not
-// depend on the host's state or the time: what the CP checks before
-// signing, and what the host checks after parsing (claims, lifetime and
-// scope, less the clock and resource existence).
 func (c ConnectionClaims) Validate() error {
 	if err := c.validateClaims(); err != nil {
 		return err
@@ -188,7 +138,6 @@ func (c ConnectionClaims) Validate() error {
 	return nil
 }
 
-// Validate is the operation-permit counterpart of ConnectionClaims.Validate.
 func (c OperationClaims) Validate() error {
 	if err := c.validateClaims(); err != nil {
 		return err
@@ -269,24 +218,18 @@ func (c PermitClaims) validateClaims() *RejectError {
 	return nil
 }
 
-// validateLifetime is the structural half of the time check: iat <= nbf < exp
-// and exp - iat within the permit type's bound.
 func (c PermitClaims) validateLifetime(max time.Duration) *RejectError {
 	if c.IssuedAt > c.NotBefore || c.NotBefore >= c.Expires {
 		return reject(ReasonTime, "need iat <= nbf < exp")
 	}
-	// Compare in whole seconds: exp - iat can reach 2^53, and multiplying
-	// it into a Duration would overflow int64 and wrap negative.
+	// Compare in whole seconds: exp - iat can reach 2^53, and multiplying it into a Duration
+	// would overflow int64 and wrap negative.
 	if c.Expires-c.IssuedAt > int64(max/time.Second) {
 		return reject(ReasonTime, "exp - iat exceeds the permit lifetime")
 	}
 	return nil
 }
 
-// scope applies the single-resource grammar. The action decides the kind, and
-// the resource must be an exact ID of that kind: trm_ or app_ followed by an
-// upper-case Crockford ULID, or, for the two *.create operations and
-// app.discover, exactly this permit's machine ID.
 func (c PermitClaims) scope(typ string) (Scope, *RejectError) {
 	var kind Kind
 	switch typ {
@@ -308,7 +251,6 @@ func (c PermitClaims) scope(typ string) (Scope, *RejectError) {
 		case ActAppDelete, ActAppRename:
 			kind = KindApp
 		case ActShareGrant:
-			// The shared resource: a terminal or an app.
 			switch {
 			case strings.HasPrefix(c.Resource, "trm_"):
 				kind = KindTerminal
@@ -336,8 +278,6 @@ func (c PermitClaims) scope(typ string) (Scope, *RejectError) {
 	return Scope{Resource: Ref{Kind: kind, ID: c.Resource}, Actions: []Action{c.Action}}, nil
 }
 
-// validResourceID: "trm_" or "app_" and a 26-character ULID in canonical
-// upper-case Crockford base32, first character 0-7.
 func validResourceID(kind Kind, id string) bool {
 	var prefix string
 	switch kind {
@@ -362,8 +302,7 @@ func validResourceID(kind Kind, id string) bool {
 
 const crockford = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 
-// validRandomID: a 22-character random ID (jti, cid, sid) is base64url of
-// exactly 16 bytes, so its last character carries no stray bits.
+// Exactly 16 bytes, so the last character carries no stray bits.
 func validRandomID(s string) bool {
 	if len(s) != 22 {
 		return false
@@ -372,11 +311,8 @@ func validRandomID(s string) bool {
 	return err == nil
 }
 
-// AnchorSet is the permit-signing keys of one control session, by kid.
 type AnchorSet struct{ keys map[string]ed25519.PublicKey }
 
-// NewAnchorSet validates and copies the anchors from auth.ok. Each kid must
-// be 1-255 printable ASCII and each key a strict Ed25519 public key.
 func NewAnchorSet(anchors map[string][]byte) (*AnchorSet, error) {
 	if len(anchors) == 0 {
 		return nil, fieldErr("permit_anchors", "empty")
@@ -408,9 +344,7 @@ type jwsHeader struct {
 	Kid string `json:"kid"`
 }
 
-// SignConnectionPermit is the CP's signer. It sets iat = nbf = now and
-// exp = now + ConnPermitLifetime itself, overwriting whatever c holds, then
-// validates c and signs it with key under kid.
+// Sets iat, nbf and exp itself, overwriting whatever c holds.
 func SignConnectionPermit(c ConnectionClaims, now time.Time, kid string, key ed25519.PrivateKey) (string, error) {
 	c.PermitClaims.setTimes(now, ConnPermitLifetime)
 	if err := c.Validate(); err != nil {
@@ -419,8 +353,6 @@ func SignConnectionPermit(c ConnectionClaims, now time.Time, kid string, key ed2
 	return signJWS(TypConnection, kid, key, c)
 }
 
-// SignOperationPermit is SignConnectionPermit for operation permits, with
-// exp = now + OpPermitLifetime.
 func SignOperationPermit(c OperationClaims, now time.Time, kid string, key ed25519.PrivateKey) (string, error) {
 	c.PermitClaims.setTimes(now, OpPermitLifetime)
 	if err := c.Validate(); err != nil {
@@ -454,13 +386,11 @@ func signJWS(typ, kid string, key ed25519.PrivateKey, claims any) (string, error
 	return input + "." + EncodeBase64URL(ed25519.Sign(key, []byte(input))), nil
 }
 
-// verifiedJWS is a token whose structure, header and signature passed.
 type verifiedJWS struct {
 	payload []byte
 	hash    [32]byte
 }
 
-// verifyJWS checks size, form and signature of a token of the expected typ.
 func verifyJWS(evidence []byte, typ string, anchors *AnchorSet) (verifiedJWS, *RejectError) {
 	if len(evidence) == 0 || len(evidence) > MaxPermitBytes {
 		return verifiedJWS{}, reject(ReasonSize, "permit length out of range")
@@ -476,8 +406,7 @@ func verifyJWS(evidence []byte, typ string, anchors *AnchorSet) (verifiedJWS, *R
 		return verifiedJWS{}, reject(ReasonMalformed, "segment is not strict base64url")
 	}
 
-	// The header is exactly {alg, typ, kid}; nothing else (jku, jwk,
-	// x5u, x5c, crit, ...) and no duplicates.
+	// Exactly {alg, typ, kid}: nothing else (jku, jwk, x5u, x5c, crit, ...) and no duplicates.
 	hm, err := strictObject(hdr)
 	if err != nil {
 		return verifiedJWS{}, rejectErr(ReasonHeader, err)
@@ -506,7 +435,6 @@ func verifyJWS(evidence []byte, typ string, anchors *AnchorSet) (verifiedJWS, *R
 	return verifiedJWS{payload: payload, hash: PermitHash(evidence)}, nil
 }
 
-// readCommon reads the shared claims by name and type.
 func readCommon(c *claimSet) PermitClaims {
 	return PermitClaims{
 		Issuer:      c.str("iss"),
@@ -525,8 +453,6 @@ func readCommon(c *claimSet) PermitClaims {
 	}
 }
 
-// parseConnectionClaims decodes a verified payload: every claim present,
-// with its type, and no other claim.
 func parseConnectionClaims(payload []byte) (ConnectionClaims, *RejectError) {
 	m, err := strictObject(payload)
 	if err != nil {
@@ -555,7 +481,6 @@ func parseConnectionClaims(payload []byte) (ConnectionClaims, *RejectError) {
 	return c, nil
 }
 
-// parseOperationClaims is parseConnectionClaims for operation permits.
 func parseOperationClaims(payload []byte) (OperationClaims, *RejectError) {
 	m, err := strictObject(payload)
 	if err != nil {

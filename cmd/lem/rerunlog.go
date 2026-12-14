@@ -22,20 +22,14 @@ import (
 	"time"
 )
 
-// The detached re-run's logs on macOS (supervisor_darwin.go), in
-// ~/Library/Logs, where nothing else of Lem's removes them. Kept here,
-// without a build tag, so the Linux lane tests the pruning too.
+// macOS re-run logs live in ~/Library/Logs, where nothing else removes them.
+// No build tag, so the Linux lane tests the pruning too.
 
-// reRunLogRE is the name of a re-run's log (install.Layout.ReRunLog).
+// Must match install.Layout.ReRunLog.
 var reRunLogRE = regexp.MustCompile(`^lem-[a-z]+-[0-9]+\.log$`)
 
-// reRunLogAge: re-run logs older than this are removed by the next re-run,
-// so they do not pile up.
 const reRunLogAge = 30 * 24 * time.Hour
 
-// pruneReRunLogs removes, from dir, regular files named as re-run logs
-// whose last change is older than reRunLogAge. Anything else is left (a
-// symlink, another name, a directory); an error only means a log stays.
 func pruneReRunLogs(dir string, now time.Time) {
 	ents, err := os.ReadDir(dir)
 	if err != nil {

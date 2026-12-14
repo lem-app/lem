@@ -28,36 +28,25 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// The release's own file names, in a release directory (--from DIR) and in
-// each installed version directory.
 const (
 	ManifestName  = "lem-release.txt"
 	SignatureName = "lem-release.txt.minisig"
 )
 
-// Errors for the tarball.
 var (
-	// ErrNoTarball: the manifest lists no engine tarball for this
-	// architecture.
-	ErrNoTarball = errors.New("release: this release has no engine tarball for this machine's architecture")
-	// ErrUnsupportedArch: Lem releases are for linux/amd64 and linux/arm64.
+	ErrNoTarball       = errors.New("release: this release has no engine tarball for this machine's architecture")
 	ErrUnsupportedArch = errors.New("release: Lem releases exist for Linux amd64 and arm64 only")
-	// ErrHash: a file's size or SHA-256 differs from its manifest line.
-	ErrHash = errors.New("release: a release file does not match the signed manifest")
+	ErrHash            = errors.New("release: a release file does not match the signed manifest")
 )
 
-// Release is a manifest whose signature has passed, with the exact bytes
-// that were verified (written into the version directory as they are).
 type Release struct {
 	Manifest  *Manifest
-	Raw       []byte // lem-release.txt
-	Signature []byte // lem-release.txt.minisig
-	KeyID     string // the pinned key that signed it
+	Raw       []byte
+	Signature []byte
+	KeyID     string
 }
 
-// Verify checks sig over the exact manifest bytes against ks and only then
-// parses them, and requires grammar v2 and the trusted comment
-// "lem-release v2 <version>".
+// Parsed only after the signature passes.
 func Verify(ks KeySet, manifest, sig []byte) (*Release, error) {
 	if len(manifest) > MaxManifest {
 		return nil, fmt.Errorf("%w: larger than %d bytes", ErrManifest, MaxManifest)
@@ -84,8 +73,6 @@ func Verify(ks KeySet, manifest, sig []byte) (*Release, error) {
 	}, nil
 }
 
-// ReadDir reads the manifest and its signature from a release directory
-// (--from DIR), bounded in size, and verifies them.
 func ReadDir(ks KeySet, dir string) (*Release, error) {
 	m, err := readBounded(filepath.Join(dir, ManifestName), MaxManifest)
 	if err != nil {
@@ -98,8 +85,6 @@ func ReadDir(ks KeySet, dir string) (*Release, error) {
 	return Verify(ks, m, s)
 }
 
-// readBounded reads at most max bytes of a regular file; a larger file, a
-// FIFO or a device is refused.
 func readBounded(path string, max int64) ([]byte, error) {
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
 	if err != nil {
@@ -119,8 +104,6 @@ func readBounded(path string, max int64) ([]byte, error) {
 	return b, nil
 }
 
-// TarballName is the Linux engine tarball's name for version v and a
-// GOARCH.
 func TarballName(v Version, arch string) (string, error) {
 	switch arch {
 	case "amd64", "arm64":
@@ -129,8 +112,6 @@ func TarballName(v Version, arch string) (string, error) {
 	return "", fmt.Errorf("%w (this is %s)", ErrUnsupportedArch, arch)
 }
 
-// TarballNameFor is the engine tarball's name for version v, a GOOS and a
-// GOARCH. linux is TarballName; darwin is arm64 only (Apple silicon).
 func TarballNameFor(v Version, goos, arch string) (string, error) {
 	switch goos {
 	case "linux":
@@ -144,14 +125,11 @@ func TarballNameFor(v Version, goos, arch string) (string, error) {
 	return "", fmt.Errorf("%w (this is %s/%s)", ErrUnsupportedArch, goos, arch)
 }
 
-// Tarball selects this architecture's Linux tarball by its computed name.
 func (r *Release) Tarball(arch string) (File, error) {
 	return r.TarballFor("linux", arch)
 }
 
-// TarballFor selects the tarball for a GOOS and a GOARCH by its computed
-// name. A Linux updater never computes a darwin name, so a darwin line in a
-// manifest is invisible to it.
+// A Linux updater never computes a darwin name, so a darwin line is invisible to it.
 func (r *Release) TarballFor(goos, arch string) (File, error) {
 	name, err := TarballNameFor(r.Manifest.Version, goos, arch)
 	if err != nil {
@@ -164,12 +142,7 @@ func (r *Release) TarballFor(goos, arch string) (File, error) {
 	return f, nil
 }
 
-// CopyVerified copies the file at src into the directory dst (an open
-// directory) under name, hashing while it copies, and refuses unless the
-// size and SHA-256 equal want's. The source is opened exactly once and
-// never again: from here on only the copy is used. name is created
-// exclusively and without following a symlink; on a refusal the partial
-// copy is removed.
+// The source is opened once; only the copy is used after.
 func CopyVerified(src string, dst *os.File, name string, want File) (err error) {
 	in, err := os.OpenFile(src, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
 	if err != nil {

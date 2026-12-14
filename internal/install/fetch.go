@@ -32,27 +32,16 @@ import (
 	"github.com/lem-app/lem/internal/release"
 )
 
-// Fetching a release for `lem update` without --from. The
-// installed binary is every later release's updater, so this is the path
-// v0.1.0 updates by. It is install.sh's hand-over done in Go: the manifest
-// and its signature first, each bounded while it downloads, verified with
-// this binary's pinned keys before anything else is fetched; then only the
-// one tarball the verified manifest names for this architecture, bounded by
-// its signed size. https only, redirects too. The files land in a fresh
-// marked staging directory in the library (.staging-<random>, as
-// install.sh's), from which the update then runs exactly as with --from:
-// it verifies again and copies while hashing. The directory is removed by
-// its fixed names afterwards, whatever the outcome.
+// Bounded while it downloads, https only (redirects too); the tarball bounded by its signed
+// size. The update then verifies again from the staging directory as with --from.
 
-// ReleasesURL is where releases are published.
 const ReleasesURL = "https://github.com/lem-app/lem/releases"
 
 const (
 	maxRedirects     = 5
-	maxSignatureSize = 4 << 10 // release's own bound on a .minisig file
+	maxSignatureSize = 4 << 10
 )
 
-// httpsOnly is c with redirects bounded and kept on https.
 func httpsOnly(c *http.Client) *http.Client {
 	cc := *c
 	cc.CheckRedirect = func(req *http.Request, via []*http.Request) error {
@@ -67,11 +56,8 @@ func httpsOnly(c *http.Client) *http.Client {
 	return &cc
 }
 
-// releaseBase is the directory URL the release's files are fetched from:
-// the mirror in Download, or GitHub's latest or named release.
 func (in *Installer) releaseBase(version string) (string, error) {
-	// The version is parsed before it goes into a URL: nothing but X.Y.Z[-rc.N]
-	// reaches a request.
+	// Nothing but X.Y.Z[-rc.N] reaches a URL.
 	var want string
 	if v := strings.TrimPrefix(version, "v"); v != "" {
 		pv, err := release.ParseVersion(v)
@@ -96,8 +82,6 @@ func (in *Installer) releaseBase(version string) (string, error) {
 	return strings.TrimSuffix(base, "/"), nil
 }
 
-// get downloads base/name into d under name: at most max bytes, refused
-// while it downloads beyond that, over TLS only.
 func get(ctx context.Context, c *http.Client, base, name string, max int64, d *dir) (err error) {
 	src := base + "/" + name
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, src, nil)
@@ -140,10 +124,6 @@ func get(ctx context.Context, c *http.Client, base, name string, max int64, d *d
 	return nil
 }
 
-// fetch downloads the release version ("" for the latest) into a new
-// marked staging directory in the library and returns it, and the function
-// that removes it again. With manifestOnly, only the manifest and its
-// signature are fetched (and verified), as --check needs.
 func (in *Installer) fetch(ctx context.Context, version string, manifestOnly bool) (string, func(), error) {
 	nop := func() {}
 	if in.HTTP == nil {
@@ -190,8 +170,7 @@ func (in *Installer) fetch(ctx context.Context, version string, manifestOnly boo
 		cleanup()
 		return "", nop, err
 	}
-	// The marker first, so a leftover is recognisable (and removed by the
-	// next run).
+	// The marker first, so a leftover is recognisable and removed by the next run.
 	if err := d.writeAtomic(stagingMark, nil, 0o600); err != nil {
 		return fail(err)
 	}

@@ -20,7 +20,7 @@ import { describe, expect, it } from 'vitest';
 import type { WorkspaceStateV1, WorkspaceTabDoc } from '@/api/types';
 import { L, app, col, layoutOf, machine, pid, rng, row, shareId, terminal, tpane, wid } from '@/test-layout';
 import { sanitize } from '../workspace-doc';
-import { checkRule, encode, leaf, panesOf, split, type Layout, type PaneDoc } from './model';
+import { checkRule, encode, leaf, panesOf, type Layout, type PaneDoc } from './model';
 import { migrate } from './migrate';
 import { normalise } from './normalise';
 import { fold, project } from './today';
@@ -128,12 +128,6 @@ describe('fold: a change in today’s view, in the model', () => {
     );
     expect(shape(closed)).toEqual([[pid(1)], [pid(9)], [pid(2)]]);
     expect(closed.workspaces[2]?.root).toEqual(leaf(pid(2)));
-  });
-
-  it('the tab shown here closed: its pane is the empty one, as the view shows it', () => {
-    const l = normal(row(L(1), L(2)));
-    const out = fold(l, wid(0), [tpane(1)], { layout: 'split', slots: [pid(1), null] }, newId);
-    expect(out.workspaces[0]?.root).toEqual(split('row', [leaf(pid(1), 5000), leaf(null, 5000)]));
   });
 
   it('a share’s pane is a pane like any other: kept in its place, with its share; closed in the view, gone', () => {

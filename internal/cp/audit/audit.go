@@ -13,18 +13,8 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Package audit defines the control plane's audit events: a closed set of
-// event types, each recorded with identifiers and a fixed reason code only.
-// An event has no field that can carry a payload or a secret, and Validate
-// refuses anything outside the identifier grammar, so a token or a display
-// name cannot reach the log by mistake. The one user-typed text is a
-// machine's alias, in its own two fields and only there (Alias,
-// PreviousAlias), held to the wire label grammar: a machine confirmed or
-// renamed records the name it had then, so the machine notices and the
-// trail say what the owner saw at the time, whatever it is called later.
-//
-// The store implements Recorder; the next task's control channel records
-// the machine events listed here through the same interface.
+// Events carry identifiers and fixed reason codes only, so a token or display
+// name cannot reach the log; the alias fields are the one user-typed text.
 package audit
 
 import (
@@ -35,113 +25,67 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// Type is an audit event type.
 type Type string
 
-// Every event type, listed so the set stays closed.
 const (
 	UserCreated          Type = "user.created"
 	SignInSucceeded      Type = "session.created"
 	SignInFailed         Type = "session.sign_in_failed"
 	StepUpSucceeded      Type = "session.step_up"
 	StepUpFailed         Type = "session.step_up_failed"
-	SessionRevoked       Type = "session.revoked" // sign-out
+	SessionRevoked       Type = "session.revoked"
 	EnrollmentStarted    Type = "enrollment.started"
 	EnrollmentApproved   Type = "enrollment.approved"
-	EnrollmentDenied     Type = "enrollment.denied" // the engine's reject: notifies the approver
+	EnrollmentDenied     Type = "enrollment.denied"
 	EnrollmentCodeLocked Type = "enrollment.user_code_locked"
-	EnrollmentCodeFlood  Type = "enrollment.user_code_flood" // global wrong-code limit passed: alert, slowdown
-	EnrollmentStartFlood Type = "enrollment.start_flood"     // global start limit passed: alert, slowdown
+	EnrollmentCodeFlood  Type = "enrollment.user_code_flood"
+	EnrollmentStartFlood Type = "enrollment.start_flood"
 	EnrollmentBadConfirm Type = "enrollment.confirm_refused"
 	MachineEnrolled      Type = "machine.enrolled"
-	MachineKeyReplaced   Type = "machine.key_replaced" // "authorised by NAME, not by the old key"
+	MachineKeyReplaced   Type = "machine.key_replaced"
 	MachineRevoked       Type = "machine.revoked"
-	MachineRenamed       Type = "machine.renamed"           // Alias the new name, PreviousAlias the old
+	MachineRenamed       Type = "machine.renamed"
 	MachineCloneAlert    Type = "machine.clone_or_rollback" // an alert only: the machine is never suspended
 	MachineDuplicate     Type = "machine.duplicate_session"
 	MachineAuthFailed    Type = "machine.auth_failed"
 	SigningKeyActivated  Type = "signing_key.activated"
-	SigningKeyWithdrawn  Type = "signing_key.withdrawn"   // epoch raised on every machine
-	PermitRejectedByHost Type = "permit.rejected_by_host" // Reason: the host's reason code
+	SigningKeyWithdrawn  Type = "signing_key.withdrawn"
+	PermitRejectedByHost Type = "permit.rejected_by_host"
 	ConnectionClientErr  Type = "connection.client_error"
 
-	// The sign-up allowlist and the operator's commands.
-	// Entries are named by Entry; an email never reaches the audit table.
-	AllowlistAdded   Type = "allowlist.added"      // `admin allow`; Reason "email" or "subject"
-	AllowlistRemoved Type = "allowlist.removed"    // `admin disallow`
-	AllowlistBound   Type = "allowlist.bound"      // an email entry's first match, bound to that (iss, sub)
-	SignUpRefused    Type = "signup.refused"       // a sign-in no entry matches; kept to the newest MaxSignUpRefusals
-	UserDisabled     Type = "user.disabled"        // `admin disallow`
-	UserEnabled      Type = "user.enabled"         // a disabled user matched by an entry again
-	EpochRaised      Type = "machine.epoch_raised" // `admin raise-epochs`, one per machine
+	// An email never reaches the audit table.
+	AllowlistAdded   Type = "allowlist.added"
+	AllowlistRemoved Type = "allowlist.removed"
+	AllowlistBound   Type = "allowlist.bound"
+	SignUpRefused    Type = "signup.refused"
+	UserDisabled     Type = "user.disabled"
+	UserEnabled      Type = "user.enabled"
+	EpochRaised      Type = "machine.epoch_raised"
 
-	NoticesAcknowledged Type = "user.notices_acknowledged" // the machine-notices banner dismissed
+	NoticesAcknowledged Type = "user.notices_acknowledged"
 
-	// The user whose limits changed is ActorID, as for user.disabled; the
-	// Reason is what was set, as code formatted it: "<key>=<value>" for an
-	// override ("relay=20GB"), "<key>.cleared" when one is removed,
-	// "plan=<plan>" for a plan. The operator's note stays in the row.
-	EntitlementSet Type = "entitlement.set" // `admin entitle`
-	// A report stored: its reporter, if a user, is ActorID; its category
-	// the Reason. Its text never reaches the audit table.
+	EntitlementSet Type = "entitlement.set"
 	ReportReceived Type = "report.received"
-	// The operator placed or lifted a legal hold on a report (`admin
-	// hold-report`), in the transaction that changes it:
-	// Reason "on=<report id>" or "off=<report id>". No actor: the operator
-	// is not a Lem user.
-	ReportHeld Type = "report.held"
-	// The operator read account data on the admin dashboard: Reason is
-	// the view, the subject is in its
-	// usual column (a user's tenant, a machine, an enrollment, an entry).
-	// No actor: the operator is not a Lem user.
-	AdminViewed Type = "admin.viewed"
+	ReportHeld     Type = "report.held"
+	AdminViewed    Type = "admin.viewed"
 
-	// A share's lifecycle, one event per state change, in
-	// the transaction that makes it (internal/cp/store). Each names the
-	// grant (GrantID), its resource (ResourceID), its machine and the
-	// owner's tenant, and the grantee (GranteeID) once there is one. The
-	// actor is whoever acted (the owner, the grantee or invitee), none for
-	// what the control plane did on its own (expiry, a machine removed).
-	// Reason is the role for invited and granted ("<role>.on_accept" for a
-	// grant given on an email invitation's acceptance, with
-	// the owner as actor and the inviting session), the end reason for
-	// ended (resource_gone, machine_removed, lost_on_machine, ...), the
-	// state reached for expired (invite_expired, expired), and why for a
-	// revocation or cancellation the CP made (grantee_disabled).
-	ShareInvited   Type = "share.invited"
-	ShareAccepted  Type = "share.accepted"
-	ShareDeclined  Type = "share.declined"
-	ShareCancelled Type = "share.cancelled"
-	ShareGranted   Type = "share.granted"
-	ShareRevoked   Type = "share.revoked"
-	ShareLeft      Type = "share.left"
-	ShareExpired   Type = "share.expired"
-	ShareEnded     Type = "share.ended"
-	// An active share changed without changing who may use what: Reason
-	// "repin", the owner's Continue sharing of a held app share, with the
-	// owner as actor.
-	ShareUpdated Type = "share.updated"
-	// A grantee's connection under a share: the grantee is the actor.
-	ShareConnected Type = "share.connected"
-	// Refused invitation attempts (a link or ID that resolves nothing, an
-	// invitation for someone else), at most two per user per
-	// InvitationFailureWindow: the window's first, and the one that
-	// reaches the limit. The user is the actor; Reason is the refusal and
-	// the count in the window so far, "not_found=1",
-	// "invitation_mismatch=10".
+	ShareInvited           Type = "share.invited"
+	ShareAccepted          Type = "share.accepted"
+	ShareDeclined          Type = "share.declined"
+	ShareCancelled         Type = "share.cancelled"
+	ShareGranted           Type = "share.granted"
+	ShareRevoked           Type = "share.revoked"
+	ShareLeft              Type = "share.left"
+	ShareExpired           Type = "share.expired"
+	ShareEnded             Type = "share.ended"
+	ShareUpdated           Type = "share.updated"
+	ShareConnected         Type = "share.connected"
 	ShareInvitationRefused Type = "share.invitation_refused"
-	// A resource opened in its own tab: one per successful
-	// exchange, with the user as actor, the parent session, machine,
-	// resource, the share (GrantID) for a guest, and the network.
-	TabOpened Type = "tab.opened"
-	// A refused exchange: Reason spent, expired, binding, signature,
-	// access or no_record; actor and session are the code's. No path,
-	// code, secret, binding, key or token is ever recorded.
-	TabExchangeRefused Type = "tab.exchange_refused"
+	TabOpened              Type = "tab.opened"
+	TabExchangeRefused     Type = "tab.exchange_refused"
 )
 
-// MaxSignUpRefusals is how many signup.refused events the store keeps: any
-// account at a provider can cause one, so the oldest go.
+// Any account at a provider can cause one, so the oldest go.
 const MaxSignUpRefusals = 1000
 
 var known = map[Type]bool{
@@ -160,10 +104,8 @@ var known = map[Type]bool{
 	ShareInvitationRefused: true, ShareUpdated: true, TabOpened: true, TabExchangeRefused: true,
 }
 
-// Known reports whether t is one of the closed set of types.
 func Known(t Type) bool { return known[t] }
 
-// Types returns every known type, in no particular order.
 func Types() []Type {
 	out := make([]Type, 0, len(known))
 	for t := range known {
@@ -172,42 +114,32 @@ func Types() []Type {
 	return out
 }
 
-// Event is one audit record. Every field but Type is optional. IDs are the
-// CP's own identifiers; Reason is a fixed code chosen by the caller, never
-// text from a request; ClientIP is the request's address.
+// Reason is a fixed code chosen by the caller, never text from a request.
 type Event struct {
-	Type       Type
-	ActorID    string // the user who acted (or approved)
-	TenantID   string
-	MachineID  string
-	Enrollment string
-	SessionSID string // the session's sid, never its cookie
-	KID        string // a permit-signing key id
-	Entry      string // a sign-up allowlist entry's id
-	ClientIP   string
-	Reason     string
-	// Alias is the machine's alias at the event (machine.enrolled,
-	// machine.key_replaced, machine.renamed: the new one); PreviousAlias
-	// the one a rename replaced. Wire labels, never other text.
+	Type          Type
+	ActorID       string
+	TenantID      string
+	MachineID     string
+	Enrollment    string
+	SessionSID    string // the session's sid, never its cookie
+	KID           string
+	Entry         string
+	ClientIP      string
+	Reason        string
 	Alias         string
 	PreviousAlias string
-	// The share events' grant (shr_…), its grantee's user ID and its
-	// resource (trm_…): identifiers, as the other IDs.
-	GrantID    string
-	GranteeID  string
-	ResourceID string
+	GrantID       string
+	GranteeID     string
+	ResourceID    string
 }
 
 var (
 	idRE = regexp.MustCompile(`^[\x21-\x7e]{1,255}$`)
-	// A reason is a fixed code, optionally with one setting's value the
-	// code formatted (entitlement.set's "relay=20GB"): letters and digits
-	// only after the "=", so no request text fits. At most 64 bytes.
+	// Letters and digits only after the "=", so no request text fits.
 	reasonRE = regexp.MustCompile(`^[a-z0-9_.]+(=[A-Za-z0-9]+)?$`)
 	ipRE     = regexp.MustCompile(`^[0-9a-fA-F:.]{1,45}(/[0-9]{1,3})?$`)
 )
 
-// Validate refuses unknown types and any field outside its grammar.
 func (e Event) Validate() error {
 	if !known[e.Type] {
 		return fmt.Errorf("audit: unknown event type %q", e.Type)
@@ -235,12 +167,8 @@ func (e Event) Validate() error {
 	return nil
 }
 
-// RecordableAlias returns alias when Validate accepts it (a wire label),
-// else "". A machine's stored alias may predate today's label grammar (too
-// long, or a character labels no longer allow); an event that records
-// such an alias as the one a machine had records no alias (NULL) instead
-// of failing, so that the re-key or the rename to a valid name that
-// carries it still goes through.
+// A stored alias may predate today's label grammar; recording none instead of
+// failing lets the re-key or rename that carries it go through.
 func RecordableAlias(alias string) string {
 	if wire.ValidLabel(alias) != nil {
 		return ""
@@ -248,7 +176,6 @@ func RecordableAlias(alias string) string {
 	return alias
 }
 
-// Recorder records audit events.
 type Recorder interface {
 	Record(ctx context.Context, e Event) error
 }

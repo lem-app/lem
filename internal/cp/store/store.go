@@ -13,14 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Package store is the control plane's SQLite database: versioned,
-// forward-only migrations and the typed queries the handlers use.
-//
-// Driver: modernc.org/sqlite (BSD-3-Clause), a translation of SQLite to Go.
-// It needs no cgo, so lem-control stays one static binary that cross-builds
-// for every target; the fork already links it (internal/control/metrics),
-// so it adds no module. The cgo alternative (mattn/go-sqlite3, MIT) would
-// need a C toolchain per target and a libc at run time.
+// modernc.org/sqlite needs no cgo, so lem-control stays one static binary.
 package store
 
 import (
@@ -34,37 +27,32 @@ import (
 	"strings"
 	"time"
 
-	"modernc.org/sqlite" // registers "sqlite"
+	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
 
 	"github.com/lem-app/lem/internal/cp/audit"
 )
 
-// Errors the queries return. ErrNotFound covers both "absent" and "not
-// visible in this state" so callers cannot tell them apart by accident.
+// ErrNotFound covers both "absent" and "not visible in this state" so callers
+// cannot tell them apart by accident.
 var (
-	ErrNotFound       = errors.New("store: not found")
-	ErrConflict       = errors.New("store: state changed")
-	ErrKeyKnown       = errors.New("store: device key already recorded")
-	ErrTooManyPending = errors.New("store: too many pending")
-	ErrCodeTaken      = errors.New("store: user code collision")
-	ErrKeyWithdrawn   = errors.New("store: signing key was withdrawn")
-	ErrNotInvited     = errors.New("store: no allowlist entry admits this identity")
-	// ErrApproverInactive: the enrollment's approver was disabled since.
+	ErrNotFound         = errors.New("store: not found")
+	ErrConflict         = errors.New("store: state changed")
+	ErrKeyKnown         = errors.New("store: device key already recorded")
+	ErrTooManyPending   = errors.New("store: too many pending")
+	ErrCodeTaken        = errors.New("store: user code collision")
+	ErrKeyWithdrawn     = errors.New("store: signing key was withdrawn")
+	ErrNotInvited       = errors.New("store: no allowlist entry admits this identity")
 	ErrApproverInactive = errors.New("store: the approver is no longer active")
 )
 
-// DB is the control plane's database.
 type DB struct {
 	db  *sql.DB
 	now func() time.Time
 }
 
-// SetClock sets the clock Record stamps events with. Call it before use.
 func (d *DB) SetClock(now func() time.Time) { d.now = now }
 
-// Open opens (creating it, mode 0600, if absent) and migrates the database
-// at path, which must be absolute.
 func Open(ctx context.Context, path string) (*DB, error) {
 	if !filepath.IsAbs(path) {
 		return nil, fmt.Errorf("store: path %q is not absolute", path)
@@ -89,9 +77,8 @@ func Open(ctx context.Context, path string) (*DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("store: open %s: %w", path, err)
 	}
-	// Another process may be opening the same file (lem-control admin beside
-	// the server): switching a new file to WAL is not covered by the busy
-	// timeout, so a busy first contact is retried, for a few seconds.
+	// Switching a new file to WAL is not covered by the busy timeout, and another
+	// process may be opening it, so a busy first contact is retried.
 	for attempt := 0; ; attempt++ {
 		err = migrate(ctx, db, migrations)
 		if err == nil {
@@ -116,7 +103,6 @@ const (
 	openRetryEvery = 100 * time.Millisecond
 )
 
-// isBusy reports SQLITE_BUSY or SQLITE_LOCKED, extended codes included.
 func isBusy(err error) bool {
 	var se *sqlite.Error
 	if !errors.As(err, &se) {
@@ -126,13 +112,10 @@ func isBusy(err error) bool {
 	return c == sqlite3.SQLITE_BUSY || c == sqlite3.SQLITE_LOCKED
 }
 
-// Close closes the database.
 func (d *DB) Close() error { return d.db.Close() }
 
-// SQL exposes the handle to tests in other packages.
 func (d *DB) SQL() *sql.DB { return d.db }
 
-// SchemaVersion is the highest applied migration.
 func (d *DB) SchemaVersion(ctx context.Context) (int, error) {
 	var v sql.NullInt64
 	err := d.db.QueryRowContext(ctx, `SELECT max(version) FROM schema_migrations`).Scan(&v)
@@ -155,7 +138,6 @@ func (d *DB) tx(ctx context.Context, f func(*sql.Tx) error) error {
 	return tx.Commit()
 }
 
-// isUniqueViolation reports a UNIQUE or PRIMARY KEY constraint failure.
 func isUniqueViolation(err error) bool {
 	var se *sqlite.Error
 	if !errors.As(err, &se) {
@@ -179,9 +161,6 @@ func nullUnix(n sql.NullInt64) *time.Time {
 
 func nullStr(s string) sql.NullString { return sql.NullString{String: s, Valid: s != ""} }
 
-// ---- audit -----------------------------------------------------------------
-
-// Record implements audit.Recorder.
 func (d *DB) Record(ctx context.Context, e audit.Event) error {
 	return insertAudit(ctx, d.db, d.now(), e)
 }
@@ -203,15 +182,12 @@ func insertAudit(ctx context.Context, ex execer, at time.Time, e audit.Event) er
 	return nil
 }
 
-// AuditRecord is a stored audit event.
 type AuditRecord struct {
 	ID int64
 	At time.Time
 	audit.Event
 }
 
-// AuditEvents returns the events of one type (all types when typ is
-// empty), oldest first.
 func (d *DB) AuditEvents(ctx context.Context, typ audit.Type) ([]AuditRecord, error) {
 	rows, err := d.db.QueryContext(ctx, `SELECT id, at, type,
 		coalesce(actor_user_id,''), coalesce(tenant_id,''), coalesce(machine_id,''),
@@ -239,23 +215,18 @@ func (d *DB) AuditEvents(ctx context.Context, typ audit.Type) ([]AuditRecord, er
 	return out, rows.Err()
 }
 
-// ---- users and tenants -----------------------------------------------------
-
-// User is one person, identified by (Issuer, Subject). The
-// email and name are display only and never link accounts.
+// The email and name are display only and never link accounts.
 type User struct {
 	ID            string
 	Issuer        string
 	Subject       string
 	Email         string
-	EmailVerified bool // as the issuer asserted it
+	EmailVerified bool
 	DisplayName   string
 	Status        string
 	CreatedAt     time.Time
 }
 
-// Name is the name shown for the user: the provider's name, else the
-// email, else a fixed text (the wire contract requires a name).
 func (u User) Name() string {
 	switch {
 	case u.DisplayName != "":
@@ -266,10 +237,8 @@ func (u User) Name() string {
 	return "Unnamed account"
 }
 
-// Active reports whether the user may act.
 func (u User) Active() bool { return u.Status == "active" }
 
-// Tenant is a tenant. In the alpha every tenant is a user's personal one.
 type Tenant struct {
 	ID         string
 	Kind       string
@@ -277,7 +246,6 @@ type Tenant struct {
 	PersonalOf string
 }
 
-// Identity is what sign-in learned from a validated id_token.
 type Identity struct {
 	Issuer        string
 	Subject       string
@@ -286,11 +254,7 @@ type Identity struct {
 	DisplayName   string
 }
 
-// SignInUser admits the identity (Admission), then finds the user for
-// (iss, sub) or creates it with its personal tenant and owner membership,
-// and refreshes the display fields, all in one transaction. created reports
-// a new user. An identity the allowlist refuses gets ErrNotInvited and the
-// transaction writes nothing: no user, no tenant, no binding.
+// An identity the allowlist refuses writes nothing: no user, no tenant, no binding.
 func (d *DB) SignInUser(ctx context.Context, id Identity, adm Admission, newUserID, newTenantID, tenantName string, now time.Time) (u User, t Tenant, created bool, err error) {
 	err = d.tx(ctx, func(tx *sql.Tx) error {
 		entry, bound, err := admit(ctx, tx, id, adm, now)
@@ -368,7 +332,6 @@ func userByID(ctx context.Context, q queryer, id string) (User, error) {
 	return scanUser(q.QueryRowContext(ctx, `SELECT `+userCols+` FROM users WHERE id = ?`, id))
 }
 
-// UserByID returns a user.
 func (d *DB) UserByID(ctx context.Context, id string) (User, error) { return userByID(ctx, d.db, id) }
 
 func personalTenant(ctx context.Context, q queryer, userID string) (Tenant, error) {
@@ -381,12 +344,10 @@ func personalTenant(ctx context.Context, q queryer, userID string) (Tenant, erro
 	return t, err
 }
 
-// PersonalTenant returns the user's personal tenant.
 func (d *DB) PersonalTenant(ctx context.Context, userID string) (Tenant, error) {
 	return personalTenant(ctx, d.db, userID)
 }
 
-// TenantByID returns a tenant.
 func (d *DB) TenantByID(ctx context.Context, id string) (Tenant, error) {
 	var t Tenant
 	err := d.db.QueryRowContext(ctx, `SELECT id, kind, name, personal_of FROM tenants WHERE id = ?`,
@@ -397,7 +358,6 @@ func (d *DB) TenantByID(ctx context.Context, id string) (Tenant, error) {
 	return t, err
 }
 
-// Role returns the user's role in the tenant, or ErrNotFound.
 func (d *DB) Role(ctx context.Context, tenantID, userID string) (string, error) {
 	var role string
 	err := d.db.QueryRowContext(ctx, `SELECT role FROM memberships WHERE tenant_id = ? AND user_id = ?`,
@@ -408,10 +368,6 @@ func (d *DB) Role(ctx context.Context, tenantID, userID string) (string, error) 
 	return role, err
 }
 
-// ---- sign-in attempts ------------------------------------------------------
-
-// LoginAttempt is the server side of one authorization request: the
-// preauth row.
 type LoginAttempt struct {
 	CookieHash   []byte
 	StateHash    []byte
@@ -419,14 +375,12 @@ type LoginAttempt struct {
 	PKCEVerifier string
 	IssuerSlug   string
 	ReturnTo     string
-	StepUpSID    string // set for a step-up: the session it re-authenticates
+	StepUpSID    string
 	ClientNet    string
 	CreatedAt    time.Time
 	ExpiresAt    time.Time
 }
 
-// CreateLoginAttempt stores a sign-in attempt unless the client's network
-// already has maxLive unexpired ones. Expired attempts are pruned first.
 func (d *DB) CreateLoginAttempt(ctx context.Context, a LoginAttempt, maxLive int) error {
 	return d.tx(ctx, func(tx *sql.Tx) error {
 		now := unix(a.CreatedAt)
@@ -450,8 +404,7 @@ func (d *DB) CreateLoginAttempt(ctx context.Context, a LoginAttempt, maxLive int
 	})
 }
 
-// ConsumeLoginAttempt deletes and returns the attempt for this preauth
-// cookie: single use whatever the outcome. An expired one is ErrNotFound.
+// Single use whatever the outcome.
 func (d *DB) ConsumeLoginAttempt(ctx context.Context, cookieHash []byte, now time.Time) (LoginAttempt, error) {
 	var a LoginAttempt
 	var created, expires int64
@@ -473,31 +426,20 @@ func (d *DB) ConsumeLoginAttempt(ctx context.Context, cookieHash []byte, now tim
 	return a, nil
 }
 
-// ---- sessions --------------------------------------------------------------
-
-// Session is a sign-in session. The cookie value itself is never stored;
-// SID is the independent random id that permits carry.
+// The cookie value itself is never stored; SID is the independent id permits carry.
 type Session struct {
-	SID    string
-	UserID string
-	// AuthTime is the provider's auth_time from the last callback, nil when
-	// it sent none: display and audit only.
-	AuthTime *time.Time
-	// LastAuthAt is the time of the session's last successful callback, its
-	// sign-in or a later step-up: what re-authentication freshness counts
-	// from.
+	SID              string
+	UserID           string
+	AuthTime         *time.Time
 	LastAuthAt       time.Time
 	CreatedAt        time.Time
 	LastSeenAt       time.Time
 	IdleExpiresAt    time.Time
 	AbsoluteExpireAt time.Time
-	// CreatedNetwork is the sign-in's IPv4 /24 or IPv6 /48, and CreatedAgent
-	// a browser and OS summary; both "" when unknown.
-	CreatedNetwork string
-	CreatedAgent   string
+	CreatedNetwork   string
+	CreatedAgent     string
 }
 
-// CreateSession stores a new session under the hash of its cookie.
 func (d *DB) CreateSession(ctx context.Context, tokenHash []byte, s Session, e audit.Event) error {
 	return d.tx(ctx, func(tx *sql.Tx) error {
 		var authTime sql.NullInt64
@@ -537,24 +479,18 @@ func scanSession(row rowScanner) (Session, error) {
 	return s, nil
 }
 
-// LiveSession returns the session for this cookie hash if it is neither
-// revoked nor past either expiry.
 func (d *DB) LiveSession(ctx context.Context, tokenHash []byte, now time.Time) (Session, error) {
 	return scanSession(d.db.QueryRowContext(ctx, `SELECT `+sessionCols+` FROM sessions
 		WHERE token_hash = ? AND revoked_at IS NULL AND idle_expires_at > ? AND absolute_expires_at > ?`,
 		tokenHash, unix(now), unix(now)))
 }
 
-// LiveSessionBySID is LiveSession by sid, for the control channel's lease
-// checks.
 func (d *DB) LiveSessionBySID(ctx context.Context, sid string, now time.Time) (Session, error) {
 	return scanSession(d.db.QueryRowContext(ctx, `SELECT `+sessionCols+` FROM sessions
 		WHERE sid = ? AND revoked_at IS NULL AND idle_expires_at > ? AND absolute_expires_at > ?`,
 		sid, unix(now), unix(now)))
 }
 
-// TouchSession records activity: the idle expiry moves to now+idle, capped
-// by the absolute expiry.
 func (d *DB) TouchSession(ctx context.Context, sid string, now time.Time, idle time.Duration) error {
 	_, err := d.db.ExecContext(ctx, `UPDATE sessions SET last_seen_at = ?,
 		idle_expires_at = min(?, absolute_expires_at) WHERE sid = ? AND revoked_at IS NULL`,
@@ -562,11 +498,7 @@ func (d *DB) TouchSession(ctx context.Context, sid string, now time.Time, idle t
 	return err
 }
 
-// StepUpSession records a successful step-up on a live session, in one
-// transaction: the callback's time (what freshness counts from), the
-// provider's auth_time if it sent one (display and audit only), and a new
-// cookie hash, so the cookie the session had before stops working (the sid
-// is kept: leases are tied to it).
+// A new cookie hash stops the old cookie; the sid is kept because leases are tied to it.
 func (d *DB) StepUpSession(ctx context.Context, sid string, newTokenHash []byte, authTime *time.Time, now time.Time, e audit.Event) error {
 	return d.tx(ctx, func(tx *sql.Tx) error {
 		var at sql.NullInt64
@@ -585,8 +517,6 @@ func (d *DB) StepUpSession(ctx context.Context, sid string, newTokenHash []byte,
 	})
 }
 
-// EndStaleSessions marks revoked every session past either expiry, or
-// whose user is disabled, and returns them, each with an audit record.
 func (d *DB) EndStaleSessions(ctx context.Context, now time.Time) ([]Session, error) {
 	var out []Session
 	err := d.tx(ctx, func(tx *sql.Tx) error {
@@ -626,8 +556,6 @@ func (d *DB) EndStaleSessions(ctx context.Context, now time.Time) ([]Session, er
 	return out, err
 }
 
-// RevokeSession revokes the session for this cookie hash and returns it.
-// Revoking an already revoked or unknown session returns ErrNotFound.
 func (d *DB) RevokeSession(ctx context.Context, tokenHash []byte, now time.Time, e audit.Event) (Session, error) {
 	var s Session
 	err := d.tx(ctx, func(tx *sql.Tx) error {
@@ -646,8 +574,6 @@ func (d *DB) RevokeSession(ctx context.Context, tokenHash []byte, now time.Time,
 	return s, err
 }
 
-// LiveSessionsOfUser lists the user's live sessions, newest first, at most
-// limit (the recent sign-ins).
 func (d *DB) LiveSessionsOfUser(ctx context.Context, userID string, now time.Time, limit int) ([]Session, error) {
 	rows, err := d.db.QueryContext(ctx, `SELECT `+sessionCols+` FROM sessions
 		WHERE user_id = ? AND revoked_at IS NULL AND idle_expires_at > ? AND absolute_expires_at > ?
@@ -667,9 +593,6 @@ func (d *DB) LiveSessionsOfUser(ctx context.Context, userID string, now time.Tim
 	return out, rows.Err()
 }
 
-// RevokeUserSessions revokes every unrevoked session of the user (sign out
-// everywhere), each with its audit event e, in one
-// transaction, and returns them.
 func (d *DB) RevokeUserSessions(ctx context.Context, userID string, now time.Time, e audit.Event) ([]Session, error) {
 	var out []Session
 	err := d.tx(ctx, func(tx *sql.Tx) error {
@@ -703,10 +626,6 @@ func (d *DB) RevokeUserSessions(ctx context.Context, userID string, now time.Tim
 	return out, err
 }
 
-// ---- machines --------------------------------------------------------------
-
-// Machine is an enrolled machine. Continuity tokens are kept
-// as hashes.
 type Machine struct {
 	ID                    string
 	TenantID              string
@@ -722,9 +641,7 @@ type Machine struct {
 	EnrolledAt            time.Time
 	RevokedAt             *time.Time
 	LastSeenAt            *time.Time
-	// EngineVersion is the engine_version of the machine's last hello
-	// (printable ASCII, at most 64 bytes): display text only. "" before one.
-	EngineVersion string
+	EngineVersion         string
 }
 
 const machineCols = `id, tenant_id, owner_user_id, alias, public_key, key_version, status, policy_epoch,
@@ -749,9 +666,6 @@ func scanMachine(row rowScanner) (Machine, error) {
 	return m, nil
 }
 
-// MachineDirectory looks machines up; the control channel
-// authenticates an engine through it (by machine_id, then
-// the signature with the current key).
 type MachineDirectory interface {
 	MachineByID(ctx context.Context, id string) (Machine, error)
 	MachineByPublicKey(ctx context.Context, pub []byte) (Machine, error)
@@ -763,17 +677,14 @@ var (
 	_ audit.Recorder   = (*DB)(nil)
 )
 
-// MachineByID returns a machine in any status.
 func (d *DB) MachineByID(ctx context.Context, id string) (Machine, error) {
 	return scanMachine(d.db.QueryRowContext(ctx, `SELECT `+machineCols+` FROM machines WHERE id = ?`, id))
 }
 
-// MachineByPublicKey returns the machine whose current key this is.
 func (d *DB) MachineByPublicKey(ctx context.Context, pub []byte) (Machine, error) {
 	return scanMachine(d.db.QueryRowContext(ctx, `SELECT `+machineCols+` FROM machines WHERE public_key = ?`, pub))
 }
 
-// MachinesByTenant lists a tenant's machines, oldest first.
 func (d *DB) MachinesByTenant(ctx context.Context, tenantID string) ([]Machine, error) {
 	rows, err := d.db.QueryContext(ctx, `SELECT `+machineCols+` FROM machines WHERE tenant_id = ?
 		ORDER BY enrolled_at, id`, tenantID)
@@ -792,12 +703,8 @@ func (d *DB) MachinesByTenant(ctx context.Context, tenantID string) ([]Machine, 
 	return out, rows.Err()
 }
 
-// RevokeMachine removes a machine for good: status
-// revoked, its policy epoch raised (every grant on it is void), its
-// continuity tokens cleared, and the audit event, in one transaction. Its
-// keys stay recorded, so they are refused at authentication (4010 with a
-// valid signature) and at any later enrollment start. It reports whether
-// the machine was active: revoking a revoked machine changes nothing.
+// Its keys stay recorded, so they are refused at authentication and at any later
+// enrollment start.
 func (d *DB) RevokeMachine(ctx context.Context, id string, now time.Time, ev audit.Event) (changed bool, err error) {
 	err = d.tx(ctx, func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx, `UPDATE machines SET status = 'revoked', revoked_at = ?,
@@ -817,26 +724,16 @@ func (d *DB) RevokeMachine(ctx context.Context, id string, now time.Time, ev aud
 	return changed, err
 }
 
-// ErrAliasTaken is returned when another of the tenant's machines holds
-// the alias asked for (sameAlias).
 var ErrAliasTaken = errors.New("store: alias taken")
 
-// SameAlias reports whether two aliases are the same name: equal under
-// Unicode simple case folding once leading and trailing white space is
-// trimmed, the rule the engine applies to terminal and app names.
+// The rule the engine applies to terminal and app names.
 func SameAlias(a, b string) bool {
 	return strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b))
 }
 
-// aliasHolder returns the ID of what holds alias's name in the tenant, or
-// "": an active machine other than except, or a new machine approved and
-// not yet confirmed (its approval chose the alias, and confirming it
-// inserts the machine without another look). A removed machine holds no
-// name, and neither does a replacement's enrollment (the machine it
-// replaces keeps its own alias). Run it in the transaction that writes
-// the alias: every writing transaction takes the database's write lock at
-// BEGIN (_txlock=immediate), so the check and the write are one step for
-// every other writer. Duplicates made before the rule are left alone.
+// An approved, unconfirmed new machine holds its name too: confirming inserts it
+// without another look. Run it in the transaction that writes the alias: _txlock=immediate
+// makes the check and the write one step for every other writer.
 func aliasHolder(ctx context.Context, tx *sql.Tx, tenantID, alias, except string, now time.Time) (string, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT id, alias FROM machines WHERE tenant_id = ? AND status = 'active' AND id != ?
 		UNION ALL SELECT id, alias FROM enrollments WHERE tenant_id = ? AND status = 'approved'
@@ -858,13 +755,6 @@ func aliasHolder(ctx context.Context, tx *sql.Tx, tenantID, alias, except string
 	return "", rows.Err()
 }
 
-// RenameMachine sets an active machine's alias (POST /v1/machines/{id}/
-// rename) and records ev (machine.renamed, with the old and the new
-// alias), in one transaction. The machine must be active and in tenantID
-// (ErrNotFound otherwise, as for an unknown one). Another's alias is
-// ErrAliasTaken; the machine's own, recased or respaced, is not. It
-// reports whether the alias changed: the same alias, byte for byte,
-// changes nothing and records nothing.
 func (d *DB) RenameMachine(ctx context.Context, id, tenantID, alias string, now time.Time, ev audit.Event) (changed bool, err error) {
 	err = d.tx(ctx, func(tx *sql.Tx) error {
 		var old string
@@ -901,23 +791,18 @@ func (d *DB) RenameMachine(ctx context.Context, id, tenantID, alias string, now 
 	return changed, err
 }
 
-// MachineNotice is a machine added to a tenant, or re-keyed (a
-// replacement), as the audit recorded its confirmation.
 type MachineNotice struct {
-	Seq          int64 // the confirmation's audit event id: the acknowledgement cursor
+	Seq          int64
 	MachineID    string
-	Alias        string // the machine's alias at the confirmation (migration 11)
-	CurrentAlias string // the machine's alias now
+	Alias        string
+	CurrentAlias string
 	At           time.Time
 	Rekeyed      bool
-	ApproverIP   string // the approving request's address; "" if unknown
+	ApproverIP   string
 }
 
-// machineNoticesSQL reads only the window: the outer rows through
-// audit_events_tenant_type_at (migration 5), and each correlated lookup by
-// its type and time there too, so /v1/me never walks a tenant's whole audit
-// history. A confirmation's events share its transaction's time; the
-// approval came before it.
+// Reads only the window through audit_events_tenant_type_at, so /v1/me never walks
+// a tenant's whole audit history.
 var machineNoticesSQL = `SELECT c.id, c.machine_id, coalesce(c.alias, m.alias), m.alias, c.at,
 	EXISTS (SELECT 1 FROM audit_events k WHERE k.tenant_id = c.tenant_id
 		AND k.type = 'machine.key_replaced' AND k.at = c.at AND k.enrollment_id = c.enrollment_id),
@@ -928,11 +813,6 @@ var machineNoticesSQL = `SELECT c.id, c.machine_id, coalesce(c.alias, m.alias), 
 	WHERE c.tenant_id = ? AND c.type = 'machine.enrolled' AND c.at >= ? AND c.id > ?
 	ORDER BY c.at DESC, c.id DESC LIMIT ?`
 
-// MachineNotices returns the tenant's machines confirmed (enrolled or
-// re-keyed) at or after since and with an audit id after afterSeq, newest
-// first, at most limit, each with the address its approval came from. A
-// replacement records machine.enrolled and machine.key_replaced for one
-// enrollment; it is one notice.
 func (d *DB) MachineNotices(ctx context.Context, tenantID string, since time.Time, afterSeq int64, limit int) ([]MachineNotice, error) {
 	rows, err := d.db.QueryContext(ctx, machineNoticesSQL, tenantID, unix(since), afterSeq, limit)
 	if err != nil {
@@ -952,8 +832,6 @@ func (d *DB) MachineNotices(ctx context.Context, tenantID string, since time.Tim
 	return out, rows.Err()
 }
 
-// NoticesSeen is the cursor through which the user acknowledged the
-// machine notices (migration 8): a machine.enrolled audit id, 0 if never.
 func (d *DB) NoticesSeen(ctx context.Context, userID string) (int64, error) {
 	var seq int64
 	err := d.db.QueryRowContext(ctx, `SELECT notices_seen_id FROM users WHERE id = ?`, userID).Scan(&seq)
@@ -963,12 +841,8 @@ func (d *DB) NoticesSeen(ctx context.Context, userID string) (int64, error) {
 	return seq, err
 }
 
-// AckNotices records that the user acknowledged the machine notices of
-// their tenant through seq. seq is bounded by the newest machine.enrolled
-// event the tenant has now, so an acknowledgement never covers a
-// confirmation that did not exist yet, whatever the client sent. It only
-// moves forward: a delayed acknowledgement from another tab changes
-// nothing. ev is recorded, in the same transaction, only when it moved.
+// seq is bounded by the newest confirmation, so an acknowledgement never covers one
+// that did not exist yet; it only moves forward.
 func (d *DB) AckNotices(ctx context.Context, userID, tenantID string, seq int64, now time.Time, ev audit.Event) error {
 	return d.tx(ctx, func(tx *sql.Tx) error {
 		var newest int64
@@ -990,16 +864,12 @@ func (d *DB) AckNotices(ctx context.Context, userID, tenantID string, seq int64,
 	})
 }
 
-// KeyEverRecorded reports whether any machine ever held pub.
 func (d *DB) KeyEverRecorded(ctx context.Context, pub []byte) (bool, error) {
 	var n int
 	err := d.db.QueryRowContext(ctx, `SELECT count(*) FROM machine_keys WHERE public_key = ?`, pub).Scan(&n)
 	return n > 0, err
 }
 
-// ---- enrollments -----------------------------------------------------------
-
-// Enrollment states.
 const (
 	EnrollPending   = "pending"
 	EnrollApproved  = "approved"
@@ -1007,7 +877,6 @@ const (
 	EnrollDenied    = "denied"
 )
 
-// Enrollment is one device-code enrollment.
 type Enrollment struct {
 	ID                string
 	DeviceCodeHash    []byte
@@ -1057,10 +926,7 @@ func scanEnrollment(row *sql.Row) (Enrollment, error) {
 	return e, nil
 }
 
-// CreateEnrollment stores a started enrollment. It refuses a device key
-// that any machine ever held (ErrKeyKnown) and a network that already has
-// maxPending unexpired pending enrollments (ErrTooManyPending), and reports
-// a user-code collision as ErrCodeTaken so the caller can draw again.
+// ErrCodeTaken lets the caller draw again.
 func (d *DB) CreateEnrollment(ctx context.Context, e Enrollment, maxPending int, ev audit.Event) error {
 	return d.tx(ctx, func(tx *sql.Tx) error {
 		var n int
@@ -1099,28 +965,20 @@ func (d *DB) CreateEnrollment(ctx context.Context, e Enrollment, maxPending int,
 	})
 }
 
-// PendingEnrollmentByUserCode returns the pending, unexpired enrollment
-// with this user code hash.
 func (d *DB) PendingEnrollmentByUserCode(ctx context.Context, userCodeHash []byte, now time.Time) (Enrollment, error) {
 	return scanEnrollment(d.db.QueryRowContext(ctx, `SELECT `+enrollCols+` FROM enrollments
 		WHERE user_code_hash = ? AND status = 'pending' AND expires_at > ?`, userCodeHash, unix(now)))
 }
 
-// EnrollmentByDeviceCode returns the enrollment for a device code hash, in
-// any state.
 func (d *DB) EnrollmentByDeviceCode(ctx context.Context, deviceCodeHash []byte) (Enrollment, error) {
 	return scanEnrollment(d.db.QueryRowContext(ctx, `SELECT `+enrollCols+` FROM enrollments
 		WHERE device_code_hash = ?`, deviceCodeHash))
 }
 
-// EnrollmentRetention is how long an expired enrollment is kept before the
-// sweep deletes it: long enough to read it back in an
-// investigation, short enough that a start flood cannot grow the table, or
-// the user-code collision check, without bound.
+// Short enough that a start flood cannot grow the table, or the user-code
+// collision check, without bound.
 const EnrollmentRetention = 24 * time.Hour
 
-// PruneEnrollments deletes enrollments that expired more than
-// EnrollmentRetention before now, except one a machine was enrolled from.
 func (d *DB) PruneEnrollments(ctx context.Context, now time.Time) (int64, error) {
 	res, err := d.db.ExecContext(ctx, `DELETE FROM enrollments WHERE expires_at < ?
 		AND id NOT IN (SELECT enrollment_id FROM machines)`, unix(now.Add(-EnrollmentRetention)))
@@ -1130,15 +988,12 @@ func (d *DB) PruneEnrollments(ctx context.Context, now time.Time) (int64, error)
 	return res.RowsAffected()
 }
 
-// RecordPoll stores the time of an exchange poll and the interval the
-// engine must now keep.
 func (d *DB) RecordPoll(ctx context.Context, id string, now time.Time, interval time.Duration) error {
 	_, err := d.db.ExecContext(ctx, `UPDATE enrollments SET last_poll_at = ?, poll_interval = ? WHERE id = ?`,
 		unix(now), int64(interval/time.Second), id)
 	return err
 }
 
-// Approval is what an approver decided.
 type Approval struct {
 	EnrollmentID      string
 	TenantID          string
@@ -1148,11 +1003,6 @@ type Approval struct {
 	Now               time.Time
 }
 
-// ApproveEnrollment moves a pending, unexpired enrollment to approved.
-// Anything else is ErrConflict. A new machine's alias must be free in the
-// tenant (aliasHolder: no active machine and no other approved new
-// machine has it), else ErrAliasTaken; a replacement keeps the alias of
-// the machine it replaces and is not checked.
 func (d *DB) ApproveEnrollment(ctx context.Context, a Approval, ev audit.Event) error {
 	return d.tx(ctx, func(tx *sql.Tx) error {
 		if a.ReplacesMachineID == "" {
@@ -1179,7 +1029,6 @@ func (d *DB) ApproveEnrollment(ctx context.Context, a Approval, ev audit.Event) 
 	})
 }
 
-// DenyEnrollment marks an unconsumed enrollment denied.
 func (d *DB) DenyEnrollment(ctx context.Context, id string, now time.Time, ev audit.Event) error {
 	return d.tx(ctx, func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx, `UPDATE enrollments SET status = 'denied', consumed_at = ?
@@ -1194,25 +1043,18 @@ func (d *DB) DenyEnrollment(ctx context.Context, id string, now time.Time, ev au
 	})
 }
 
-// consumeEnrollmentSQL is the atomic consume. A variable only so
-// that TestConcurrentConfirm can replace it with an unconditional update and show
-// that the unique key alone still yields one machine.
+// A variable only so that TestConcurrentConfirm can replace it and show that the
+// unique key alone still yields one machine.
 var consumeEnrollmentSQL = `UPDATE enrollments SET consumed_at = ?, status = 'confirmed'
 	WHERE id = ? AND status = 'approved' AND consumed_at IS NULL AND expires_at > ?`
 
-// Confirmation is the input of ConfirmEnrollment.
 type Confirmation struct {
 	EnrollmentID   string
-	NewMachineID   string // used when the enrollment replaces nothing
-	ContinuityHash []byte // hash of the continuity token returned to the engine
+	NewMachineID   string
+	ContinuityHash []byte
 	Now            time.Time
 }
 
-// ConfirmEnrollment is the only step that creates a machine. In one
-// transaction it consumes the approved enrollment (exactly one row must
-// change) and either inserts the machine or, for a replacement,
-// records the new key at key_version+1, marks the old key replaced, resets
-// the continuity tokens to the new one and raises the machine's epoch.
 func (d *DB) ConfirmEnrollment(ctx context.Context, c Confirmation, evs ...audit.Event) (Machine, error) {
 	var m Machine
 	err := d.tx(ctx, func(tx *sql.Tx) error {
@@ -1228,8 +1070,8 @@ func (d *DB) ConfirmEnrollment(ctx context.Context, c Confirmation, evs ...audit
 		if err != nil {
 			return err
 		}
-		// An approval stands only while its approver may act: one made before
-		// `admin disallow` is not confirmed after it. Checked here, in the consuming transaction.
+		// An approval made before `admin disallow` is not confirmed after it; checked in
+		// the consuming transaction.
 		var active bool
 		if err := tx.QueryRowContext(ctx, `SELECT status = 'active' FROM users WHERE id = ?`,
 			e.ApproverUserID).Scan(&active); err != nil || !active {
@@ -1279,10 +1121,7 @@ func (d *DB) ConfirmEnrollment(ctx context.Context, c Confirmation, evs ...audit
 		if err != nil {
 			return err
 		}
-		// The alias it has now, at its confirmation: what the machine
-		// notices name it by, whatever it is renamed to later. A
-		// re-keyed machine's alias may predate the label grammar: it is
-		// recorded as none (the notice then shows the current alias)
+		// A re-keyed machine's alias may predate the label grammar: recorded as none
 		// rather than failing the re-key.
 		for _, ev := range evs {
 			ev.MachineID, ev.Alias = id, audit.RecordableAlias(m.Alias)
@@ -1298,9 +1137,6 @@ func (d *DB) ConfirmEnrollment(ctx context.Context, c Confirmation, evs ...audit
 	return m, err
 }
 
-// ---- signing keys ----------------------------------------------------------
-
-// SigningKey is permit-signing key metadata; the private key is in a file.
 type SigningKey struct {
 	KID         string
 	PublicKey   []byte
@@ -1309,7 +1145,6 @@ type SigningKey struct {
 	WithdrawnAt *time.Time
 }
 
-// SigningKeys returns every key ever recorded, oldest first.
 func (d *DB) SigningKeys(ctx context.Context) ([]SigningKey, error) {
 	rows, err := d.db.QueryContext(ctx, `SELECT kid, public_key, state, created_at, withdrawn_at
 		FROM signing_keys ORDER BY created_at, kid`)
@@ -1331,11 +1166,7 @@ func (d *DB) SigningKeys(ctx context.Context) ([]SigningKey, error) {
 	return out, rows.Err()
 }
 
-// ActivateSigningKey makes kid the one active permit-signing key. A kid
-// recorded as withdrawn is refused (ErrKeyWithdrawn). Any other key still
-// active is withdrawn, and then every machine's epoch is raised, in the
-// same transaction.
-// It returns the kids it withdrew.
+// Withdrawing a key raises every machine's epoch in the same transaction.
 func (d *DB) ActivateSigningKey(ctx context.Context, kid string, pub []byte, now time.Time) ([]string, error) {
 	var withdrawn []string
 	err := d.tx(ctx, func(tx *sql.Tx) error {

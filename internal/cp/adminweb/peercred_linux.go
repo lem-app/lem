@@ -22,7 +22,6 @@ import (
 	"syscall"
 )
 
-// peerUID is the uid of the process at the other end of c (SO_PEERCRED).
 func peerUID(c *net.UnixConn) (uint32, bool) {
 	raw, err := c.SyscallConn()
 	if err != nil {

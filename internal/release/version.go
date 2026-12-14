@@ -22,18 +22,13 @@ import (
 	"strconv"
 )
 
-// Version is a release version, X.Y.Z or X.Y.Z-rc.N. Its
-// String is also the name of the version directory ~/.local/lib/lem/V/.
 type Version struct {
 	Major, Minor, Patch uint32
-	RC                  uint32 // 0 for a release; N for -rc.N (N >= 1)
+	RC                  uint32
 }
 
-// versionRE is the only version form: decimal without leading zeros,
-// at most nine digits per number, and the optional -rc.N prerelease.
 var versionRE = regexp.MustCompile(`^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(?:-rc\.([1-9][0-9]{0,8}))?$`)
 
-// ParseVersion parses X.Y.Z or X.Y.Z-rc.N, without a leading v.
 func ParseVersion(s string) (Version, error) {
 	m := versionRE.FindStringSubmatch(s)
 	if m == nil {
@@ -43,14 +38,13 @@ func ParseVersion(s string) (Version, error) {
 		if s == "" {
 			return 0
 		}
-		v, _ := strconv.ParseUint(s, 10, 32) // at most nine digits
+		v, _ := strconv.ParseUint(s, 10, 32)
 		return uint32(v)
 	}
 	return Version{Major: n(m[1]), Minor: n(m[2]), Patch: n(m[3]), RC: n(m[4])}, nil
 }
 
-// IsVersionDir reports whether name is a version directory's name. The
-// uninstaller computes its delete set from names of this form only.
+// The uninstaller computes its delete set from names of this form only.
 func IsVersionDir(name string) bool { return versionRE.MatchString(name) }
 
 func (v Version) String() string {
@@ -61,7 +55,6 @@ func (v Version) String() string {
 	return s
 }
 
-// Compare orders versions by SemVer 2.0: X.Y.Z-rc.N comes before X.Y.Z.
 func (v Version) Compare(w Version) int {
 	if c := cmp.Compare(v.Major, w.Major); c != 0 {
 		return c

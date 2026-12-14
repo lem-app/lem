@@ -13,31 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Package admin is `lem-control admin`: the operator's commands on the
-// control-plane host. They read the same
-// configuration as the server (LEM_CONFIG) and act on its database file
-// directly, beside the running server (`docker compose exec control
-// lem-control admin …`) or with it stopped (a restore). There is no network
-// admin API: whoever can run this can already read and write the database.
-//
-//	allow <provider> <email>              admit a verified email at that provider (bound to the
-//	                                      account of its first sign-in)
-//	allow <provider> <issuer> <subject>   admit one account, as a refused sign-in logged it;
-//	                                      the only way to re-enable a disallowed account
-//	disallow <provider> <email>           remove the entry, and disable the account it admitted
-//	disallow <provider> <issuer> <subject>
-//	list                                  the entries, and the users no entry admits
-//	revoke-sessions --all                 end every sign-in session (restore)
-//	raise-epochs --by N                   raise every machine's policy epoch by N (restore)
-//	revoke-machine <machine-id>           remove a machine for good (restore)
-//	new-permit-key                        replace the permit-signing key file (restore)
-//	check                                 the database's integrity check (restore, drill)
-//	entitle <user-id> [<key>=<value> --note <why> | <key>=default | plan=<plan>]
-//	                                      show a user's limits, or change one
-//	reports [--since <when>] [--limit <n>]  the abuse reports
-//	hold-report <report-id> on|off        the operator's legal hold on a report
-//
-// <provider> is an issuer's slug in the configuration.
 package admin
 
 import (
@@ -65,7 +40,6 @@ import (
 	"github.com/lem-app/lem/internal/cp/token"
 )
 
-// Usage is the commands' synopsis.
 var Usage = `usage: lem-control admin <command>
 
   allow <provider> <email>              admit the account that signs in at <provider> with this
@@ -99,18 +73,14 @@ var Usage = `usage: lem-control admin <command>
 (u_…), as list shows it. The keys: ` + entitlements.KeyNames() + `.
 `
 
-// MaxEpochRaise bounds raise-epochs --by; a restore raises by 1000.
 const MaxEpochRaise = 1_000_000
 
-// Exit codes.
 const (
 	ExitOK    = 0
 	ExitError = 1
 	ExitUsage = 2
 )
 
-// Main runs one command and returns its exit code. env and readFile load the
-// configuration as the server does; now is the clock (nil: time.Now).
 func Main(ctx context.Context, args []string, env config.Env, readFile func(string) ([]byte, error),
 	stdout, stderr io.Writer, now func() time.Time) int {
 	if now == nil {
@@ -134,7 +104,6 @@ func Main(ctx context.Context, args []string, env config.Env, readFile func(stri
 		return ExitError
 	}
 	if err == nil {
-		// As the server: a plans block it cannot apply stops every command.
 		err = entitlements.CheckConfig(cfg)
 	}
 	if err != nil {
@@ -181,9 +150,8 @@ type run struct {
 }
 
 type command struct {
-	arity func(n int) bool
-	run   func(c *run, ctx context.Context, args []string) error
-	// existing: the database must exist already (check).
+	arity    func(n int) bool
+	run      func(c *run, ctx context.Context, args []string) error
 	existing bool
 }
 
@@ -202,18 +170,13 @@ var commands = map[string]command{
 }
 
 var (
-	// subjectRE is an OIDC sub: up to 255 ASCII characters (Core §2), here
-	// without spaces, so that the log line it is copied from is unambiguous.
-	subjectRE = regexp.MustCompile(`^[\x21-\x7e]{1,255}$`)
-	// emailRE is an ASCII address with one @ and a dotted domain. Anything
-	// else (an internationalised address, say) takes the (iss, sub) form.
+	// No spaces, so the log line it is copied from is unambiguous.
+	subjectRE   = regexp.MustCompile(`^[\x21-\x7e]{1,255}$`)
 	emailRE     = regexp.MustCompile(`^[A-Za-z0-9.!#$%&'*+/=?^_{|}~-]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$`)
 	machineIDRE = regexp.MustCompile(`^m_[0-9A-Z]{26}$`)
 	userIDRE    = regexp.MustCompile(`^u_[0-9A-Z]{26}$`)
 )
 
-// identity is the <provider> <email> or <provider> <issuer> <subject> of
-// allow and disallow.
 type identity struct {
 	iss            config.Issuer
 	email, subject string
@@ -281,7 +244,6 @@ func (c *run) allow(ctx context.Context, args []string) error {
 	return nil
 }
 
-// disallowLine is the command that disallows one account by its (iss, sub).
 func disallowLine(slug string, u store.User) string {
 	return "lem-control admin disallow " + slug + " " + u.Issuer + " " + u.Subject
 }
@@ -305,8 +267,6 @@ func (c *run) disallow(ctx context.Context, args []string) error {
 	case d.UserID != "":
 		fmt.Fprintf(c.out, "user %s was already disabled\n", d.UserID)
 	case len(d.SameEmail) > 0:
-		// The address belongs to accounts admitted another way (by their
-		// (iss, sub)): this disabled none of them.
 		fmt.Fprintf(c.out, "no account was bound to %s, but these accounts at %s show the address and were "+
 			"not disallowed; to disallow one, run its line:\n", id.email, id.iss.Slug)
 		for _, u := range d.SameEmail {
@@ -393,9 +353,8 @@ func (c *run) raiseEpochs(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	// Another process cannot reach the running server's live side: a
-	// connected engine keeps the epoch it was given at authentication until
-	// it next connects.
+	// Another process cannot reach the running server: a connected engine keeps
+	// its epoch until it next connects.
 	fmt.Fprintf(c.out, "raised the policy epoch of %d machines by %d. A running control plane does not tell "+
 		"connected engines: each takes the new epoch at its next connect, and connections open now keep "+
 		"running. This is a restore step, meant to run with the server stopped\n", n, by)
@@ -424,23 +383,15 @@ func (c *run) revokeMachine(ctx context.Context, args []string) error {
 		fmt.Fprintf(c.out, "machine %s was already removed\n", id)
 		return nil
 	}
-	// Another process cannot reach the running server's live side: its
-	// lease check ends the machine's connections (within about 2 minutes),
-	// and its control channel is refused at the next connect (a restore
-	// runs this with the server stopped; on a live one, the dashboard's
-	// Remove acts at once).
+	// Another process cannot reach the running server: its lease check ends the
+	// machine's connections within about 2 minutes.
 	fmt.Fprintf(c.out, "removed machine %s (%s); its key is refused from now on. A running control plane "+
 		"ends its connections within about 2 minutes and refuses it at its next connect\n", id, m.Alias)
 	return nil
 }
 
-// newPermitKey replaces the permit-signing key file with a fresh key: written
-// beside the old one, mode 0600, then renamed over it, so a crash leaves one
-// whole file and the old key is not kept. The running server keeps the key it
-// loaded; the next start activates the new one, which withdraws the old key
-// and raises every machine's epoch by 1. A missing file is written too: once
-// the database has recorded a key, the server refuses to start without one
-// rather than generate it.
+// Written beside the old key and renamed over it, so a crash leaves one whole file.
+// The server refuses to start without a key once the database has recorded one.
 func (c *run) newPermitKey(_ context.Context, _ []string) error {
 	path := c.cfg.PermitKeyFile
 	tmp := path + ".new"
@@ -469,7 +420,6 @@ func (c *run) newPermitKey(_ context.Context, _ []string) error {
 	return nil
 }
 
-// kidOfFile is the kid of the Ed25519 key in a PKCS#8 PEM file.
 func kidOfFile(path string) (string, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -490,8 +440,6 @@ func kidOfFile(path string) (string, error) {
 	return signing.KIDOf(priv.Public().(ed25519.PublicKey)), nil
 }
 
-// check runs SQLite's integrity check on the database (the restore
-// drill's step 2) and fails unless it answers exactly "ok".
 func (c *run) check(ctx context.Context, _ []string) error {
 	rows, err := c.db.SQL().QueryContext(ctx, `PRAGMA integrity_check`)
 	if err != nil {

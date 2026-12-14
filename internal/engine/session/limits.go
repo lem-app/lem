@@ -17,128 +17,71 @@ package session
 
 import "sync"
 
-// What one peer, one resource and an engine's app peers together may
-// hold at once. Without them one connection could open
-// streams without end, each admitted, each dialling its upstream and each
-// queueing up to a full receive window (1 MiB): hostile script in an app's
-// own origin shares that connection, and could exhaust the host. The
-// resource budget makes that app's tabs exhaust only that app; terminals are
-// outside the engine-wide one, so no app can refuse a terminal anything.
+// Without these one connection could open streams without end, each queueing a full window, and
+// hostile script in an app's origin shares it. Terminals are outside the engine-wide budget, so
+// no app can refuse a terminal anything.
 const (
-	// MaxStreams is the open streams of one session; a SYN beyond it is
-	// reset "busy" before admission, so it costs no provider work.
-	MaxStreams = 64
-	// MaxQueuedBytes is what one session may hold received and not yet
-	// taken by its handlers, over all its streams: 16 full windows. A frame
-	// beyond it resets its stream "busy".
-	MaxQueuedBytes = 16 << 20
-	// ResourceMaxStreams and ResourceMaxQueuedBytes bound every session of
-	// one resource together (its tabs): two full sessions' streams, one
-	// session's bytes. A SYN or a frame beyond them is refused as the
-	// session limits are.
+	// Reset busy before admission, so it costs no provider work.
+	MaxStreams             = 64
+	MaxQueuedBytes         = 16 << 20
 	ResourceMaxStreams     = 2 * MaxStreams
 	ResourceMaxQueuedBytes = MaxQueuedBytes
-	// EngineMaxStreams is the open streams of every app session of one
-	// engine: eight full sessions. Each holds an upstream connection, so
-	// this keeps the engine at half of the usual 1024 descriptors
-	// (RLIMIT_NOFILE's default soft limit), the rest for its control
-	// channel, peers, terminals, tmux and state.
-	EngineMaxStreams = 512
-	// EngineMaxQueuedBytes: while every app session together holds this much
-	// queued, a new app stream is refused.
+	// Half of the usual 1024 RLIMIT_NOFILE soft limit: each stream holds an upstream connection.
+	EngineMaxStreams     = 512
 	EngineMaxQueuedBytes = 64 << 20
-	// EngineHardQueuedBytes is the ceiling on what every app session holds
-	// together: a frame of an admitted app stream that would take the total
-	// past it is refused (its stream reset busy), unless the stream holds
-	// less than StreamFloorBytes, which every admitted stream may always
-	// queue. App input is therefore at most EngineHardQueuedBytes plus
-	// EngineMaxStreams floors: 128 MiB + 512 × 64 KiB = 160 MiB.
+	// App input is then at most 128 MiB + 512 × 64 KiB floors = 160 MiB.
 	EngineHardQueuedBytes = 128 << 20
-	// StreamFloorBytes is two full frames: enough for a request's headers
-	// and a first piece of its body, so an admitted stream is never starved
-	// outright by other apps' input.
+	// So an admitted stream is never starved outright by other apps' input.
 	StreamFloorBytes = 64 << 10
 )
 
-// Guest limits: a guest's app streams count in the limits
-// above and, besides, in these, so that guests can refuse each other but
-// never the owner his reserve. Fixed, like the limits above.
+// Guests can refuse each other but never the owner his reserve.
 const (
-	// GuestAppMaxStreams is the streams every guest of one app may hold
-	// together: the owner keeps ResourceMaxStreams less this, 32.
 	GuestAppMaxStreams = 96
-	// GuestAppMaxQueuedBytes is what every guest of one app may hold
-	// received and not yet taken: three quarters of the app's
-	// ResourceMaxQueuedBytes, so guests' frames can never fill the app's
-	// own bytes and refuse the owner's.
+	// Three quarters, so guests' frames can never fill the app's own bytes and refuse the owner's.
 	GuestAppMaxQueuedBytes = ResourceMaxQueuedBytes / 4 * 3
-	// GuestPersonMaxStreams is one guest's streams on one app, over all his
-	// connections to it.
-	GuestPersonMaxStreams = 64
-	// GuestEngineMaxStreams is every guest's app streams on one engine: the
-	// owner keeps EngineMaxStreams less this, 256.
-	GuestEngineMaxStreams = 256
-	// GuestEngineMaxQueuedBytes: while guests hold this much received and
-	// not yet taken, across apps, no new guest app stream is admitted; and a
-	// guest's frame that would take them past it is refused unless its
-	// stream holds under StreamFloorBytes. Guests together then hold at most
-	// 32 MiB plus GuestEngineMaxStreams floors (48 MiB), under the engine's
-	// EngineMaxQueuedBytes, so they can never close the owner's new app
-	// streams.
+	GuestPersonMaxStreams  = 64
+	GuestEngineMaxStreams  = 256
+	// Guests then hold at most 32 MiB plus 48 MiB of floors, under EngineMaxQueuedBytes, so they
+	// can never close the owner's new app streams.
 	GuestEngineMaxQueuedBytes = 32 << 20
 )
 
-// noByteLimit is the bytes of a budget that limits streams only.
 const noByteLimit = 1 << 62
 
-// NewGuestAppBudget is the budget every guest connection to one app
-// shares: GuestAppMaxStreams, GuestAppMaxQueuedBytes.
 func NewGuestAppBudget() *Budget { return NewBudget(GuestAppMaxStreams, GuestAppMaxQueuedBytes) }
 
-// NewGuestPersonBudget is the budget one guest's connections to one app
-// share: GuestPersonMaxStreams.
 func NewGuestPersonBudget() *Budget { return NewBudget(GuestPersonMaxStreams, noByteLimit) }
 
-// NewGuestEngineBudget is the budget every guest app connection of one
-// engine shares: GuestEngineMaxStreams, GuestEngineMaxQueuedBytes.
 func NewGuestEngineBudget() *Budget {
 	b := NewBudget(GuestEngineMaxStreams, GuestEngineMaxQueuedBytes)
 	b.hardBytes, b.floor = GuestEngineMaxQueuedBytes, StreamFloorBytes
 	return b
 }
 
-// BusyCode and BusyMessage are the fixed reset of a stream refused for a
-// limit; they say nothing of which limit, or of other peers.
+// They say nothing of which limit, or of other peers.
 const (
 	BusyCode    = "busy"
 	BusyMessage = "busy"
 )
 
-// Budget counts streams and queued bytes against limits: one per session,
-// one per resource (Session.Resource), one for an engine's app sessions
-// (Session.Engine).
 type Budget struct {
 	mu                   sync.Mutex
 	streams, bytes       int
 	maxStreams, maxBytes int
-	// hardBytes, if set, is the engine-wide ceiling on queued bytes that a
-	// frame may not pass unless its stream holds under floor.
-	hardBytes, floor int
+	hardBytes, floor     int
 }
 
-// NewBudget returns a budget of maxStreams streams and maxBytes bytes.
 func NewBudget(maxStreams, maxBytes int) *Budget {
 	return &Budget{maxStreams: maxStreams, maxBytes: maxBytes}
 }
 
-// NewEngineBudget is the budget an engine's app sessions share.
 func NewEngineBudget() *Budget {
 	b := NewBudget(EngineMaxStreams, EngineMaxQueuedBytes)
 	b.hardBytes, b.floor = EngineHardQueuedBytes, StreamFloorBytes
 	return b
 }
 
-// NewResourceBudget is the budget the sessions of one resource share.
 func NewResourceBudget() *Budget { return NewBudget(ResourceMaxStreams, ResourceMaxQueuedBytes) }
 
 func (b *Budget) takeStream() bool {
@@ -163,8 +106,6 @@ func (b *Budget) giveStream() {
 	b.mu.Unlock()
 }
 
-// admits takes a stream slot if there is one and the budget's bytes are
-// under their limit (the engine-wide check of a new stream).
 func (b *Budget) admits() bool {
 	if b == nil {
 		return true
@@ -178,9 +119,7 @@ func (b *Budget) admits() bool {
 	return true
 }
 
-// addBytes counts n bytes of a stream that already holds held: always under
-// the budget's floor, else only while the total stays within hardBytes (the
-// engine-wide count; maxBytes gates new streams, not frames).
+// maxBytes gates new streams, not frames; frames pass hardBytes only under the floor.
 func (b *Budget) addBytes(n, held int) bool {
 	if b == nil || n == 0 {
 		return true
@@ -216,16 +155,12 @@ func (b *Budget) giveBytes(n int) {
 	b.mu.Unlock()
 }
 
-// Held reports the streams and bytes held now.
 func (b *Budget) Held() (streams, bytes int) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.streams, b.bytes
 }
 
-// guestBytes takes n bytes of a guest budget for a stream already holding
-// held: past its hard ceiling with a floor (the engine's guest budget) as
-// addBytes, else within its bytes as takeBytes.
 func (b *Budget) guestBytes(n, held int) bool {
 	if b != nil && b.hardBytes > 0 {
 		return b.addBytes(n, held)
@@ -233,13 +168,6 @@ func (b *Budget) guestBytes(n, held int) bool {
 	return b.takeBytes(n)
 }
 
-// budgets is a stream's: its session's, its resource's and, for an app,
-// the engine's (nil ones are unlimited); for a guest's app stream also the
-// guest budgets. Session and resource limits refuse streams
-// and frames; the engine's refuses new streams over its soft limits, and
-// frames only over its hard ceiling and past the stream floor. A guest
-// budget refuses new streams over its streams or bytes, and frames over its
-// bytes (the engine's guest budget: past its ceiling and the floor).
 type budgets struct {
 	session, resource, engine *Budget
 	guest                     []*Budget
@@ -281,7 +209,6 @@ func (p budgets) giveStream() {
 	}
 }
 
-// takeBytes takes n bytes for a stream already holding held.
 func (p budgets) takeBytes(n, held int) bool {
 	if !p.session.takeBytes(n) {
 		return false

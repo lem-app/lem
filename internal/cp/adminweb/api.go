@@ -39,8 +39,6 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// Source is what the admin pages read: queries only. store.Reader, a
-// read-only handle, implements it.
 type Source interface {
 	Overview(ctx context.Context, now, since time.Time, month string, allowance adminview.Allowances) (adminview.Overview, error)
 	Versions(ctx context.Context) ([]adminview.VersionCount, error)
@@ -61,28 +59,20 @@ type Source interface {
 
 var _ Source = (*store.Reader)(nil)
 
-// View is one read of account data: its name (the audit reason) and its
-// subject, in the column audit gives it.
 type View struct {
 	Name       string
 	TenantID   string
 	MachineID  string
 	Enrollment string
 	Entry      string
-	// Report is the abuse report whose text was revealed.
-	Report string
-	// Peer is the uid of the operator's login on the server (SO_PEERCRED
-	// through `ssh -L`), set by the handler from the request; "" unknown.
+	Report     string
+	// SO_PEERCRED through `ssh -L`; "" unknown.
 	Peer string
 }
 
-// reportInReason is a report id the audit reason can carry as its value.
 var reportInReason = regexp.MustCompile(`^[A-Za-z0-9]{1,40}$`)
 
-// Reason is the admin.viewed event's reason, in the audit's grammar
-// (`^[a-z0-9_.]+(=[A-Za-z0-9]+)?$`, at most 64 bytes): the view, then
-// the operator's uid (`user.uid1000`), then for a revealed report its id
-// when the grammar can carry it (`report.uid1000=01JE…`).
+// The audit's grammar: ^[a-z0-9_.]+(=[A-Za-z0-9]+)?$, at most 64 bytes.
 func (v View) Reason() string {
 	s := v.Name
 	if v.Peer != "" {
@@ -94,13 +84,11 @@ func (v View) Reason() string {
 	return s
 }
 
-// ViewRecorder records an admin.viewed event, and nothing else.
 type ViewRecorder interface {
 	RecordView(ctx context.Context, v View) error
 }
 
-// AuditViews is the ViewRecorder over the audit table: the event's type is
-// fixed here, so a handler holding it cannot record anything else.
+// The event's type is fixed here, so a handler holding it cannot record anything else.
 func AuditViews(rec audit.Recorder) ViewRecorder { return auditViews{rec} }
 
 type auditViews struct{ rec audit.Recorder }
@@ -110,7 +98,6 @@ func (a auditViews) RecordView(ctx context.Context, v View) error {
 		MachineID: v.MachineID, Enrollment: v.Enrollment, Entry: v.Entry})
 }
 
-// LiveCounts is the live side in numbers.
 type LiveCounts struct {
 	Engines     int `json:"engines"`
 	Browsers    int `json:"browsers"`
@@ -119,17 +106,15 @@ type LiveCounts struct {
 	Operations  int `json:"operations"`
 }
 
-// RelayState is the relay ledger's state as last evaluated.
 type RelayState struct {
 	Enabled         bool
-	Allowance       int64 // the plan's own (users' own machines)
-	SharedAllowance int64 // the plan's shared (what is shared with them)
+	Allowance       int64
+	SharedAllowance int64
 	FailClosed      string
 	Alert           string
 	LastReport      time.Time
 }
 
-// Live is what the pages read of the running server: counts only.
 type Live interface {
 	Counts() LiveCounts
 	OnlineMachines() []string
@@ -137,43 +122,30 @@ type Live interface {
 	Relay() RelayState
 }
 
-// Options configure Handler.
 type Options struct {
-	Source  Source
-	Views   ViewRecorder
-	Live    Live
-	Config  *config.Config
-	Version string
-	Commit  string
-	// LatestEngineVersion is "vX.Y.Z" for a release build, else "".
+	Source              Source
+	Views               ViewRecorder
+	Live                Live
+	Config              *config.Config
+	Version             string
+	Commit              string
 	LatestEngineVersion string
 	Started             time.Time
 	UIDir               string
-	Now                 func() time.Time // nil: time.Now
-	// Timeout bounds each request's reads; 0: DefaultTimeout.
-	Timeout time.Duration
+	Now                 func() time.Time
+	Timeout             time.Duration
 }
 
-// DefaultTimeout bounds an admin request's database reads.
 const DefaultTimeout = 3 * time.Second
 
-// ViewWindow is how long the same view of the same subject is recorded
-// once.
 const ViewWindow = 10 * time.Minute
 
-// CommandPrefix is how the operator runs `lem-control admin` on the
-// bundle's host (docs/operations/deploy.md).
 const CommandPrefix = "sudo /opt/lem/deploy/bin/lem-admin"
 
-// commandArg is an argument a copyable command may carry: none of a
-// shell's metacharacters, quotes, spaces or line breaks.
 var commandArg = regexp.MustCompile(`^[A-Za-z0-9._:@/+=-]+$`)
 
-// Command is the line the operator copies to run `lem-admin sub args…`
-// on the host, each argument in single quotes; "" when any argument has a
-// character outside commandArg (an OIDC subject or issuer is the
-// provider's text), so that no page ever offers a line a shell would read
-// as more than one command. The pages then say why there is none.
+// "" when any argument falls outside commandArg (an OIDC subject is the provider's text),
+// so no page offers a line a shell would read as more than one command.
 func Command(sub string, args ...string) string {
 	out := CommandPrefix + " " + sub
 	for _, a := range args {
@@ -185,8 +157,6 @@ func Command(sub string, args ...string) string {
 	return out
 }
 
-// Handler serves the API and the UI under /admin/. It registers GET
-// routes only.
 type Handler struct {
 	o   Options
 	mux *http.ServeMux
@@ -196,7 +166,6 @@ type Handler struct {
 	viewed map[string]time.Time
 }
 
-// New returns the handler.
 func New(o Options) (*Handler, error) {
 	if o.Now == nil {
 		o.Now = time.Now
@@ -234,8 +203,6 @@ func New(o Options) (*Handler, error) {
 	return h, nil
 }
 
-// ServeHTTP serves a request the door let through. Every route is a GET
-// pattern, so the mux answers any other method 405 (and HEAD as GET).
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	SecurityHeaders(w.Header())
 	h.mux.ServeHTTP(w, r)
@@ -259,7 +226,6 @@ func apiError(w http.ResponseWriter, status int, code string) {
 	_, _ = w.Write([]byte(`{"error":"` + code + `"}` + "\n"))
 }
 
-// api runs f under the request deadline and writes its result as JSON.
 func (h *Handler) api(f func(http.ResponseWriter, *http.Request) (any, error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), h.o.Timeout)
@@ -293,9 +259,7 @@ func (h *Handler) api(f func(http.ResponseWriter, *http.Request) (any, error)) h
 	}
 }
 
-// record records a view, once per ViewWindow for the same view and
-// subject. A failure to record fails the request: a view of user data is
-// never served unaccounted for.
+// A failure to record fails the request: a view of user data is never served unaccounted for.
 func (h *Handler) record(ctx context.Context, v View) error {
 	v.Peer = Peer(ctx)
 	key := v.Name + "\x00" + v.TenantID + "\x00" + v.MachineID + "\x00" + v.Enrollment + "\x00" + v.Entry + "\x00" +
@@ -324,27 +288,17 @@ func (h *Handler) record(ctx context.Context, v View) error {
 	return nil
 }
 
-// ---- helpers ----------------------------------------------------------------
-
 func ms(t time.Time) adminview.Ms { return t.UnixMilli() }
 
 var (
-	idRE    = regexp.MustCompile(`^[\x21-\x7e]{1,255}$`)
-	monthRE = regexp.MustCompile(`^[0-9]{4}-(0[1-9]|1[0-2])$`)
-	// searchRE refuses a control or format character in a search.
+	idRE     = regexp.MustCompile(`^[\x21-\x7e]{1,255}$`)
+	monthRE  = regexp.MustCompile(`^[0-9]{4}-(0[1-9]|1[0-2])$`)
 	searchRE = regexp.MustCompile(`^[^\p{Cc}\p{Cf}]+$`)
 	verRE    = regexp.MustCompile(`^(?:lem-|v)?(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(?:-rc\.([1-9][0-9]{0,8}))?$`)
 )
 
-// maxSearch bounds a list's search text, in bytes: an address's longest.
 const maxSearch = 320
 
-// searchable reports whether s is what a list's text search takes: 1 to
-// maxSearch bytes of valid UTF-8, with no control or format character, no
-// character the display-text rule refuses (wire.ForbiddenText: bidirectional
-// controls, separators, invisibles) and no white space but, if spaces (the
-// Machines list's search: names have them), U+0020. The Users list's email
-// search takes no space: an address has none.
 func searchable(s string, spaces bool) bool {
 	if s == "" || len(s) > maxSearch || !utf8.ValidString(s) || !searchRE.MatchString(s) {
 		return false
@@ -357,8 +311,7 @@ func searchable(s string, spaces bool) bool {
 	return true
 }
 
-// behind reports an engine version strictly older than latest, both
-// release versions (web/dashboard/src/lib/engine-version.ts's rule).
+// Must agree with web/dashboard/src/lib/engine-version.ts.
 func behind(engine, latest string) bool {
 	a, b := verRE.FindStringSubmatch(engine), verRE.FindStringSubmatch(latest)
 	if a == nil || b == nil {
@@ -375,13 +328,12 @@ func behind(engine, latest string) bool {
 
 func rcNum(s string, i int) int {
 	if i == 4 && s == "" {
-		return 1 << 30 // a release is newer than its pre-releases
+		return 1 << 30
 	}
 	n, _ := strconv.Atoi(s)
 	return n
 }
 
-// network is an address's /24 (IPv4) or /48 (IPv6); "" when it is none.
 func network(addr string) string {
 	if p, err := netip.ParsePrefix(addr); err == nil {
 		addr = p.Addr().String()
@@ -399,9 +351,7 @@ func network(addr string) string {
 	return p.String()
 }
 
-// networks shows each event's address as its network: no page shows a
-// person's address. And it shows the machine's
-// names, now and at the event, as names are shown (shownName).
+// No page shows a person's address, only its network.
 func networks(es []adminview.AuditEvent) []adminview.AuditEvent {
 	for i := range es {
 		es[i].Client = network(es[i].Client)
@@ -411,9 +361,7 @@ func networks(es []adminview.AuditEvent) []adminview.AuditEvent {
 	return es
 }
 
-// networkOf shows an enrollment's start as its network: the store keeps
-// the rate limit's key there, which may be the address itself. And it
-// shows its machines' names as names are shown (shownName).
+// The store keeps the rate limit's key here, which may be the address itself.
 func networkOf(e *adminview.EnrollmentRow) *adminview.EnrollmentRow {
 	if e != nil {
 		e.Network = network(e.Network)
@@ -479,7 +427,6 @@ func order(r *http.Request) (bool, error) {
 	return o != "asc", err
 }
 
-// Paged is a list page.
 type Paged[T any] struct {
 	NowMs  adminview.Ms `json:"now_ms"`
 	Items  []T          `json:"items"`
@@ -488,9 +435,6 @@ type Paged[T any] struct {
 	Limit  int          `json:"limit"`
 }
 
-// ---- overview ---------------------------------------------------------------
-
-// Attention is one condition the overview lists first.
 type Attention struct {
 	Level string `json:"level"`
 	Code  string `json:"code"`
@@ -499,14 +443,12 @@ type Attention struct {
 	Link  string `json:"link"`
 }
 
-// Meter is the relay meter's state.
 type Meter struct {
 	State        string        `json:"state"`
 	Reason       string        `json:"reason"`
 	LastReportMs *adminview.Ms `json:"last_report_ms"`
 }
 
-// Service is the control plane itself.
 type Service struct {
 	PublicOrigin        string       `json:"public_origin"`
 	Version             string       `json:"version"`
@@ -521,8 +463,7 @@ func (h *Handler) service() Service {
 		LatestEngineVersion: h.o.LatestEngineVersion, StartedMs: ms(h.o.Started), Signup: h.o.Config.SignUp}
 }
 
-// serviceInfo is the shell's banner on every page: the service, no account
-// data, so not an audited view.
+// No account data, so not an audited view.
 func (h *Handler) serviceInfo(_ http.ResponseWriter, _ *http.Request) (any, error) {
 	return map[string]any{"now_ms": ms(h.o.Now()), "service": h.service()}, nil
 }
@@ -547,8 +488,6 @@ func (h *Handler) meter() Meter {
 	return m
 }
 
-// projection is month-to-date bytes extended to the whole month, or nil in
-// the month's first day (too little to extend).
 func projection(now time.Time, bytes int64) *int64 {
 	now = now.UTC()
 	start := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
@@ -569,8 +508,6 @@ func (h *Handler) budget() *int64 {
 	return &b
 }
 
-// securityTypes are the events the Security group and the overview's
-// security condition count.
 var securityTypes = []string{
 	string(audit.EnrollmentCodeLocked), string(audit.EnrollmentCodeFlood), string(audit.EnrollmentStartFlood),
 	string(audit.EnrollmentBadConfirm), string(audit.MachineCloneAlert), string(audit.MachineDuplicate),
@@ -662,8 +599,6 @@ func (h *Handler) overview(_ http.ResponseWriter, r *http.Request) (any, error) 
 	if n := o.EventCounts[string(audit.SignInFailed)]; n > 0 {
 		add("info", "sign_in_failed", plural(n, "sign-in", "sign-ins")+" failed "+words, n, "/admin/audit?type=session.sign_in_failed")
 	}
-	// Only an allowlist refuses sign-ups or waits on an entry: with sign-up
-	// open, neither says anything the operator can act on.
 	if h.o.Config.SignUp == config.SignUpAllowlist {
 		if n := o.EventCounts[string(audit.SignUpRefused)]; n > 0 {
 			add("info", "signups_refused", plural(n, "sign-up was", "sign-ups were")+" refused "+words+": someone may be waiting to be allowed", n, "/admin/signups")
@@ -719,8 +654,6 @@ func (h *Handler) overview(_ http.ResponseWriter, r *http.Request) (any, error) 
 		"events_truncated": o.Truncated,
 	}, nil
 }
-
-// ---- users ------------------------------------------------------------------
 
 func (h *Handler) users(_ http.ResponseWriter, r *http.Request) (any, error) {
 	q := r.URL.Query()
@@ -793,7 +726,7 @@ func (h *Handler) user(_ http.ResponseWriter, r *http.Request) (any, error) {
 	rs := h.o.Live.Relay()
 	limits, relayOwn, relayShared := h.limits(d.Overrides)
 	if !rs.Enabled {
-		relayOwn, relayShared = entitlements.Unlimited, entitlements.Unlimited // no meter: nothing is counted against them
+		relayOwn, relayShared = entitlements.Unlimited, entitlements.Unlimited
 	}
 	return map[string]any{
 		"now_ms":           ms(now),
@@ -811,8 +744,6 @@ func (h *Handler) user(_ http.ResponseWriter, r *http.Request) (any, error) {
 		"events":    networks(d.Events),
 	}, nil
 }
-
-// ---- machines ---------------------------------------------------------------
 
 func (h *Handler) machines(_ http.ResponseWriter, r *http.Request) (any, error) {
 	var mq adminview.MachineQuery
@@ -928,8 +859,6 @@ func (h *Handler) machine(_ http.ResponseWriter, r *http.Request) (any, error) {
 	}, nil
 }
 
-// ---- enrollments ------------------------------------------------------------
-
 func (h *Handler) enrollments(_ http.ResponseWriter, r *http.Request) (any, error) {
 	var eq adminview.EnrollmentQuery
 	var err error
@@ -960,9 +889,6 @@ func (h *Handler) enrollments(_ http.ResponseWriter, r *http.Request) (any, erro
 		int64(store.EnrollmentRetention / time.Second)}, nil
 }
 
-// ---- sign-ups ---------------------------------------------------------------
-
-// Provider is a configured sign-in provider, without its secret.
 type Provider struct {
 	Slug         string `json:"slug"`
 	DisplayName  string `json:"display_name"`
@@ -1037,8 +963,6 @@ func (h *Handler) entryEmail(_ http.ResponseWriter, r *http.Request) (any, error
 	return map[string]any{"now_ms": ms(h.o.Now()), "email": e}, nil
 }
 
-// ---- relay ------------------------------------------------------------------
-
 func (h *Handler) relay(_ http.ResponseWriter, r *http.Request) (any, error) {
 	now := h.o.Now().UTC()
 	month := r.URL.Query().Get("month")
@@ -1082,9 +1006,6 @@ func (h *Handler) relay(_ http.ResponseWriter, r *http.Request) (any, error) {
 	}, nil
 }
 
-// ---- audit ------------------------------------------------------------------
-
-// Group is a named set of audit types.
 type Group struct {
 	ID    string `json:"id"`
 	Label string `json:"label"`
@@ -1180,9 +1101,6 @@ func (h *Handler) audit(_ http.ResponseWriter, r *http.Request) (any, error) {
 	if err := h.record(r.Context(), View{Name: "audit"}); err != nil {
 		return nil, err
 	}
-	// The log is a list: an address as its network; the machine's name now
-	// (machine_name), not its names at the event (those on the user's and
-	// machine's pages).
 	for i := range networks(items) {
 		items[i].Alias, items[i].PreviousAlias = "", ""
 	}
@@ -1199,9 +1117,6 @@ func (h *Handler) audit(_ http.ResponseWriter, r *http.Request) (any, error) {
 	return map[string]any{"now_ms": ms(h.o.Now()), "items": items, "next_before": next, "types": types, "groups": groups}, nil
 }
 
-// ---- system -----------------------------------------------------------------
-
-// Redacted is what the System page says it never shows.
 var Redacted = []string{
 	"sign-in provider client secrets",
 	"the TURN shared secret and the relay meter's key",
@@ -1237,19 +1152,18 @@ func (h *Handler) system(_ http.ResponseWriter, r *http.Request) (any, error) {
 		"now_ms":  ms(h.o.Now()),
 		"service": h.service(),
 		"config": map[string]any{
-			"public_origin":        c.PublicOrigin,
-			"origin_suffix":        c.OriginSuffix,
-			"origin_port":          c.OriginPort,
-			"signup":               c.SignUp,
-			"session_idle_s":       int64(c.SessionIdle / time.Second),
-			"session_absolute_s":   int64(c.SessionAbsolute / time.Second),
-			"reauth_window_s":      int64(c.ReauthWindow / time.Second),
-			"trust_proxy_headers":  c.TrustProxyHeaders,
-			"log_level":            c.LogLevel,
-			"turn_urls":            urls,
-			"turn_ttl_s":           int64(c.TURN.TTL / time.Second),
-			"turn_allowance_bytes": c.TURN.Allowance,
-			// the shared pool's: unset, the same as the own
+			"public_origin":               c.PublicOrigin,
+			"origin_suffix":               c.OriginSuffix,
+			"origin_port":                 c.OriginPort,
+			"signup":                      c.SignUp,
+			"session_idle_s":              int64(c.SessionIdle / time.Second),
+			"session_absolute_s":          int64(c.SessionAbsolute / time.Second),
+			"reauth_window_s":             int64(c.ReauthWindow / time.Second),
+			"trust_proxy_headers":         c.TrustProxyHeaders,
+			"log_level":                   c.LogLevel,
+			"turn_urls":                   urls,
+			"turn_ttl_s":                  int64(c.TURN.TTL / time.Second),
+			"turn_allowance_bytes":        c.TURN.Allowance,
 			"turn_shared_allowance_bytes": sharedAllowance(c.TURN),
 			"relay_budget_bytes":          h.budget(),
 			"providers":                   h.providers(),
@@ -1261,10 +1175,6 @@ func (h *Handler) system(_ http.ResponseWriter, r *http.Request) (any, error) {
 	}, nil
 }
 
-// ---- entitlements and reports -----------------------------------------------
-
-// planRelay is the plan's relay allowances the store compares usage with:
-// Unlimited when the deployment does not meter relay.
 func (h *Handler) planRelay(rs RelayState) adminview.Allowances {
 	if !rs.Enabled {
 		return adminview.Allowances{Own: entitlements.Unlimited, Shared: entitlements.Unlimited}
@@ -1273,9 +1183,7 @@ func (h *Handler) planRelay(rs RelayState) adminview.Allowances {
 	return adminview.Allowances{Own: e.RelayBytes, Shared: e.SharedRelayBytes}
 }
 
-// freePlan is the free plan's limits in this deployment, as
-// entitlements.New computes them, without its lookup (which reads through
-// the writable database).
+// Not entitlements.New: its lookup reads through the writable database.
 func (h *Handler) freePlan() entitlements.Entitlements {
 	relay := entitlements.Unlimited
 	if h.o.Config.TURN.Allowance > 0 {
@@ -1288,7 +1196,6 @@ func (h *Handler) freePlan() entitlements.Entitlements {
 	return e
 }
 
-// Limit is one of a user's limits, as `lem-control admin entitle` shows it.
 type Limit struct {
 	Key        string        `json:"key"`
 	Doc        string        `json:"doc"`
@@ -1298,10 +1205,7 @@ type Limit struct {
 	Note       string        `json:"note"`
 }
 
-// limits resolves a user's limits as entitlements.Lookup does: the plan's
-// (a plan this release does not know has the free plan's), then each
-// override of a known key with a value it takes. It returns them key by
-// key and the user's two relay allowances, own and shared.
+// Must resolve as entitlements.Lookup does: a plan this release does not know gets the free plan's limits.
 func (h *Handler) limits(overrides []adminview.Override) ([]Limit, int64, int64) {
 	e := h.freePlan()
 	relay, shared := e.RelayBytes, e.SharedRelayBytes
@@ -1360,20 +1264,13 @@ func (h *Handler) reportText(_ http.ResponseWriter, r *http.Request) (any, error
 	return map[string]any{"now_ms": ms(h.o.Now()), "text": printable(text)}, nil
 }
 
-// printable keeps a reporter's words as given but for what could disguise
-// them on the page: every character the wire's display-text rule refuses
-// (controls, bidirectional controls, line and paragraph separators,
-// invisible characters, tags, noncharacters; wire.ForbiddenText) but
-// newline and tab, each shown as U+FFFD, as is invalid UTF-8.
+// Every character the display-text rule refuses, newline and tab included, shows as U+FFFD,
+// so nothing can disguise a reporter's words.
 func printable(s string) string { return replaced(s, "\n\t") }
 
-// shownName is a machine's name as a page shows it, now or at an event: a
-// stored name may predate today's label grammar (audit.go), so it is made
-// printable as a report's text is, a newline and a tab replaced too.
+// A stored name may predate today's label grammar.
 func shownName(s string) string { return replaced(s, "") }
 
-// replaced is s with each character the display-text rule refuses but
-// those in keep, and invalid UTF-8, as U+FFFD.
 func replaced(s, keep string) string {
 	return strings.Map(func(r rune) rune {
 		if wire.ForbiddenText(r) && !strings.ContainsRune(keep, r) {
@@ -1383,8 +1280,6 @@ func replaced(s, keep string) string {
 	}, strings.ToValidUTF8(s, "\uFFFD"))
 }
 
-// sharedAllowance is the deployment's allowance for what is shared with
-// users: its own setting, or, unset, the own allowance.
 func sharedAllowance(t config.TURN) int64 {
 	if t.Allowance > 0 && t.SharedAllowance > 0 {
 		return t.SharedAllowance

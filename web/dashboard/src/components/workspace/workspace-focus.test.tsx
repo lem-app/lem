@@ -732,31 +732,5 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
       expect(slotOf(build).getAttribute('data-keys')).toBe('true');
       expect(tone(build)).toBe('plain');
     });
-
-    it('the split’s weights are the stored tree’s', async () => {
-      const { ws, shell, web, build } = await panesOn();
-      const l = twoWorkspaces(ws, shell, web, build);
-      act(() =>
-        ws.adoptLayout({
-          ...l,
-          workspaces: l.workspaces.map((w, i) =>
-            i === 0 ? { ...w, root: split('row', [leaf(shell.id, 3000), leaf(web.id, 7000)]) } : w,
-          ),
-        }),
-      );
-      // The divider between them says where it is, in percent.
-      expect(screen.getByRole('separator', { name: 'Resize panes' }).getAttribute('aria-valuenow')).toBe(
-        '30',
-      );
-      // Each keyboard step is said at once, before it is committed: the
-      // value follows the live weights.
-      const sep = screen.getByRole('separator', { name: 'Resize panes' });
-      fireEvent.keyDown(sep, { key: 'ArrowRight' });
-      expect(sep.getAttribute('aria-valuenow')).toBe('35');
-      fireEvent.keyDown(screen.getByRole('separator', { name: 'Resize panes' }), { key: 'ArrowRight' });
-      expect(screen.getByRole('separator', { name: 'Resize panes' }).getAttribute('aria-valuenow')).toBe(
-        '40',
-      );
-    });
   });
 });

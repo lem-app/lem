@@ -13,24 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Package serve serves the browser's code: the
-// dashboard's static build at the control-plane origin (D), and the
-// resource-frame runtime on label hosts, a<core> for apps and r<core> for
-// terminals, under the configured suffix. Each role gets its own security
-// headers. A top-level navigation to a label host, an unknown label path
-// and a worker script anywhere but the one worker path get the refusal page.
-//
-// The runtime files are read once at start. The ones that carry the
-// placeholders __BB_BUILD__, __LEM_PUBLIC_ORIGIN__, __LEM_ORIGIN_SUFFIX__
-// and __LEM_ORIGIN_PORT__ (lem-config.js, the entry pages) get the build
-// stamp and the configured values spliced in: the runtime never derives
-// them from location. The dashboard's index.html gets the same values (its
-// meta tags), so that D and the frames agree on the build,
-// __LEM_PROVIDERS__, the sign-in choices, and
-// __LEM_INSTALL__, the command that adds a machine (InstallCommand), and
-// __LEM_SITE__, the landing site on the hosted service only (Site), and
-// __LEM_STAGING__, what a staging deployment runs (StagingMeta), empty
-// everywhere else.
+// The runtime never derives the configured origins from location: they are spliced in at start.
 package serve
 
 import (
@@ -54,54 +37,40 @@ import (
 	"github.com/lem-app/lem/internal/protocol"
 )
 
-// Reserved path prefixes on label hosts: always answered here, never by
-// an app.
+// Always answered here, never by an app.
 const (
 	PagePrefix    = "/__bb/"
 	RuntimePrefix = "/__bitbang__/"
 	WorkerPath    = RuntimePrefix + "label-sw.js"
 )
 
-// Options configure the server.
 type Options struct {
-	PublicOrigin string // D
-	Suffix       string // origin_suffix
-	Port         int    // origin port, 0 for the default
-	DashboardDir string // the dashboard build; "" = none
-	RuntimeDir   string // the runtime (internal/control/web); "" = none
-	// Providers are the sign-in choices, in order, spliced into the
-	// dashboard's index.html: no endpoint serves them.
-	Providers []Provider
-	// OwnTab is the own-tab deployment switch: when set, a
-	// resource frame also admits its own tab shell, t<own core>, as its
-	// parent (spliced as __LEM_OWN_TAB__ "on"), and frame-ancestors on
-	// /__bb/start, /__bb/clear and /__bb/term name it. Unset, what is served
-	// is what it was before own tabs. The server sets it from config.OwnTabs().
-	OwnTab bool
-	// Staging is index.html's lem-staging value (StagingMeta): "" except on
-	// a staging deployment.
-	Staging string
+	PublicOrigin string
+	Suffix       string
+	Port         int
+	DashboardDir string
+	RuntimeDir   string
+	Providers    []Provider
+	OwnTab       bool
+	Staging      string
 }
 
-// Provider is one sign-in choice: its issuer slug and display name.
 type Provider struct {
 	Slug string `json:"slug"`
 	Name string `json:"name"`
 }
 
-// Server serves both.
 type Server struct {
 	o       Options
 	build   string
-	runtime map[string][]byte // path below the runtime dir → spliced content
+	runtime map[string][]byte
 	dashCSP string
-	frameD  string // the dashboard origin, as frame-ancestors names it
+	frameD  string
 	splice  *strings.Replacer
 }
 
 var runtimeExt = map[string]bool{".js": true, ".css": true, ".html": true, ".png": true, ".svg": true, ".woff2": true}
 
-// New reads the runtime and checks the dashboard directory.
 func New(o Options) (*Server, error) {
 	s := &Server{o: o, runtime: map[string][]byte{}, frameD: o.PublicOrigin}
 	if o.RuntimeDir != "" {
@@ -173,9 +142,7 @@ func (s *Server) loadRuntime() error {
 	return nil
 }
 
-// replacer splices the build stamp and the configuration. Every value is
-// validated configuration (an https origin, an LDH suffix, a port number,
-// hex), so none needs escaping in HTML or a JS string.
+// Every value is validated configuration, so none needs escaping in HTML or a JS string.
 func (s *Server) replacer() *strings.Replacer {
 	port := ""
 	if s.o.Port != 0 {
@@ -192,23 +159,14 @@ func (s *Server) replacer() *strings.Replacer {
 		"__LEM_SITE__", Site(s.o.PublicOrigin), "__LEM_STAGING__", html.EscapeString(s.o.Staging))
 }
 
-// InstallScriptURL is where Lem's signed bootstrap is published (install.sh's
-// own header gives the same URL).
+// Must match the URL in install.sh's own header.
 const InstallScriptURL = "https://lem.gg/install.sh"
 
-// HostedOrigin is the control plane the installer enrols a machine to when
-// it is given no --cp (the engine's enroll.DefaultCPOrigin).
+// Must match the engine's enroll.DefaultCPOrigin.
 const HostedOrigin = "https://app.lem.gg"
 
-// HostedSite is the hosted service's landing site, whose Terms and Privacy
-// Policy apply to signing in to HostedOrigin.
 const HostedSite = "https://lem.gg"
 
-// Site is the landing site the sign-in page links to (its logo, the Terms
-// and the Privacy Policy): HostedSite on the hosted service, and none on a
-// self-hosted control plane, where lem.gg's terms do not apply. It is
-// spliced into index.html (__LEM_SITE__), so the dashboard build names no
-// origin but its own.
 func Site(publicOrigin string) string {
 	if publicOrigin == HostedOrigin {
 		return HostedSite
@@ -216,13 +174,7 @@ func Site(publicOrigin string) string {
 	return ""
 }
 
-// StagingMeta is index.html's lem-staging value on a staging deployment
-// (docs/operations/staging.md): the commit of main it runs, the image's
-// registry digest (each "unknown" when not known) and when this process
-// started, in UTC, space-separated. The dashboard shows "Staging" when it is
-// set, and lem-promote reads it to see what staging has run, and since when.
-// Nothing in it is secret: the commit is public source, the image a public
-// one built from it.
+// lem-promote reads it. Nothing in it is secret.
 func StagingMeta(commit, image string, started time.Time) string {
 	if commit == "" {
 		commit = "unknown"
@@ -233,10 +185,6 @@ func StagingMeta(commit, image string, started time.Time) string {
 	return commit + " " + image + " " + started.UTC().Format(time.RFC3339)
 }
 
-// InstallCommand is the command the dashboard shows for adding a machine to
-// this control plane: the bootstrap, with --cp unless this is the hosted
-// service. It is spliced into index.html (__LEM_INSTALL__), so the dashboard
-// build names no origin but its own.
 func InstallCommand(publicOrigin string) string {
 	cmd := "curl -fsSL " + InstallScriptURL + " | sh"
 	if publicOrigin != HostedOrigin {
@@ -245,9 +193,7 @@ func InstallCommand(publicOrigin string) string {
 	return cmd
 }
 
-// providersAttr is the provider list as an HTML attribute value: JSON, then
-// HTML-escaped, since a display name is any printable ASCII (a quote or an
-// angle bracket included). It is meant for index.html's meta tag only.
+// HTML-escaped: a display name may hold quotes and angle brackets.
 func providersAttr(ps []Provider) string {
 	if ps == nil {
 		ps = []Provider{}
@@ -256,12 +202,8 @@ func providersAttr(ps []Provider) string {
 	return html.EscapeString(string(b))
 }
 
-// Build is the runtime's build stamp.
 func (s *Server) Build() string { return s.build }
 
-// Refusal is the static page for anything a label host does not serve:
-// top-level navigations, unknown paths, foreign hosts. It runs no script
-// and cannot be framed.
 func Refusal(w http.ResponseWriter) {
 	h := w.Header()
 	h.Set("Content-Type", "text/html; charset=utf-8")
@@ -281,8 +223,7 @@ func contentType(name string) string {
 	return "application/octet-stream"
 }
 
-// Label serves a label host. prefix is "a" or "r" (the host's first
-// character, already matched against the Host regex by the caller).
+// The caller has already matched the host against the Host regex.
 func (s *Server) Label(w http.ResponseWriter, r *http.Request, prefix string) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		Refusal(w)
@@ -304,8 +245,6 @@ func (s *Server) Label(w http.ResponseWriter, r *http.Request, prefix string) {
 		s.page(w, r, "term.html", "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "+
 			"font-src 'self'; frame-src 'none'; worker-src 'none'; frame-ancestors "+ancestors, false)
 	case prefix == "a" && !strings.HasPrefix(p, PagePrefix):
-		// /__bb/start, and any app path a frame reaches before the worker
-		// controls the origin: the connection frame's start page.
 		s.page(w, r, "label-start.html", "script-src 'self'; frame-src 'self'; frame-ancestors "+ancestors, true)
 	case prefix == "a" && p == PagePrefix+"start":
 		s.page(w, r, "label-start.html", "script-src 'self'; frame-src 'self'; frame-ancestors "+ancestors, true)
@@ -314,11 +253,6 @@ func (s *Server) Label(w http.ResponseWriter, r *http.Request, prefix string) {
 	}
 }
 
-// frameAncestors is what frame-ancestors names on a label host's entry
-// pages: the dashboard and, with own tabs on, exactly this
-// host's own tab shell, https://t<own core>.<suffix>[:port], its first
-// letter swapped to t. A host that is not an a or r label under the suffix
-// gets the dashboard alone.
 func (s *Server) frameAncestors(host string) string {
 	if !s.o.OwnTab {
 		return s.frameD
@@ -327,8 +261,7 @@ func (s *Server) frameAncestors(host string) string {
 	if i := strings.LastIndexByte(name, ':'); i >= 0 {
 		name = name[:i]
 	}
-	// a or r only, said here too: a t host is never a frame origin, whatever
-	// the label grammar comes to accept.
+	// A t host is never a frame origin, whatever the label grammar comes to accept.
 	if !protocol.IsOriginHost(name, s.o.Suffix) || (name[0] != 'a' && name[0] != 'r') {
 		return s.frameD
 	}
@@ -339,9 +272,7 @@ func (s *Server) frameAncestors(host string) string {
 	return s.frameD + " https://t" + name[1:] + port
 }
 
-// page serves an entry document. A top-level navigation (or a request with
-// no Fetch Metadata, failing closed) gets the refusal page: the
-// pages exist only inside the dashboard's frames.
+// No Fetch Metadata fails closed to the refusal page: the pages exist only inside the dashboard's frames.
 func (s *Server) page(w http.ResponseWriter, r *http.Request, file, csp string, start bool) {
 	if r.Header.Get("Sec-Fetch-Dest") != "iframe" {
 		Refusal(w)
@@ -364,10 +295,7 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request, file, csp string, 
 	_, _ = w.Write(b)
 }
 
-// The runtime files each role loads (an r host serves its page and the
-// terminal's assets only). Each
-// list is the closure of its pages' scripts, styles and module imports;
-// a file on no list is never served, whatever is in the runtime directory.
+// A file on no list is never served, whatever is in the runtime directory.
 var (
 	sharedFiles = []string{"connection.js", "lem-config.js", "lem-frame.js", "lem-label.js", "lem-protocol.js",
 		"lem-wire.js", "lem-wire-frame.js"}
@@ -376,8 +304,6 @@ var (
 			"ws-shim.js"}, sharedFiles...)),
 		"r": fileSet(append([]string{"term.js", "keybar.js", "term.css"}, sharedFiles...)),
 	}
-	// rVendor is the terminal's third-party code, served under vendor/ to r
-	// hosts only.
 	rVendor = []string{"vendor/xterm-6.0.0/", "vendor/addon-fit-0.11.0/", "vendor/addon-webgl-0.19.0/",
 		"vendor/addon-search-0.16.0/", "vendor/addon-web-links-0.12.0/", "vendor/addon-unicode-graphemes-0.4.0/"}
 )
@@ -390,7 +316,6 @@ func fileSet(names []string) map[string]bool {
 	return m
 }
 
-// allowed reports whether a role serves a runtime file.
 func allowed(prefix, name string) bool {
 	if roleFiles[prefix][name] {
 		return true
@@ -405,7 +330,6 @@ func allowed(prefix, name string) bool {
 	return false
 }
 
-// runtimeFile serves one runtime file to the role allowed to load it.
 func (s *Server) runtimeFile(w http.ResponseWriter, r *http.Request, prefix, name string) {
 	b, ok := s.runtime[name]
 	if !ok || !allowed(prefix, name) || r.URL.RawQuery != "" && name == "label-sw.js" {
@@ -417,13 +341,11 @@ func (s *Server) runtimeFile(w http.ResponseWriter, r *http.Request, prefix, nam
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Cross-Origin-Resource-Policy", "same-origin")
 	if name == "label-sw.js" {
-		// The worker lives under /__bitbang__/ but controls the whole
-		// label origin: its scope is /.
+		// The worker lives under /__bitbang__/ but controls the whole label origin: its scope is /.
 		h.Set("Service-Worker-Allowed", "/")
 	}
-	h.Set("Cache-Control", "no-cache") // build-stamped content under fixed names
-	// The own-tab switch changes what is spliced: its own
-	// validator, so a browser never keeps the other setting's files.
+	h.Set("Cache-Control", "no-cache")
+	// Its own validator, so a browser never keeps the other own-tab setting's files.
 	etag := `"` + s.build + `"`
 	if s.o.OwnTab {
 		etag = `"` + s.build + `-t"`
@@ -436,21 +358,13 @@ func (s *Server) runtimeFile(w http.ResponseWriter, r *http.Request, prefix, nam
 	_, _ = w.Write(b)
 }
 
-// TabDir is where the tab shell's build is in the dashboard's: its
-// document, TabDocument, and the files it loads, served on t
-// hosts only, under the same path. The control plane serves nothing else
-// of the dashboard there, and D never serves these (/__lem/ is the API's
-// on the public host).
+// D never serves these (/__lem/ is the API's on the public host).
 const (
 	TabDir      = "__lem/tab"
 	TabDocument = "tab.html"
 )
 
-// TabShell serves the tab shell's document to a top-level
-// navigation of a t host: origin is the host's own origin and frame the
-// one a or r origin it may frame ("" frames nothing, 'none'). The caller
-// checked Sec-Fetch-Dest document and Sec-Fetch-Mode navigate. It is
-// spliced as the dashboard's index.html is.
+// The caller checked Sec-Fetch-Dest document and Sec-Fetch-Mode navigate.
 func (s *Server) TabShell(w http.ResponseWriter, r *http.Request, origin, frame string) {
 	if s.o.DashboardDir == "" {
 		Refusal(w)
@@ -484,11 +398,7 @@ func (s *Server) TabShell(w http.ResponseWriter, r *http.Request, origin, frame 
 	_, _ = w.Write(b)
 }
 
-// TabFile serves one file of the tab shell's build (name below TabDir) to
-// a t host: never its document, which only TabShell serves, nothing
-// outside TabDir, and nothing a browser could render as a document of the
-// t origin (HTML, SVG, XML); each answer carries a CSP that runs nothing
-// and lets nothing frame it besides. Anything else gets the refusal page.
+// Never HTML, SVG or XML: nothing a browser could render as a document of the t origin.
 func (s *Server) TabFile(w http.ResponseWriter, r *http.Request, name string) {
 	clean := path.Clean("/" + name)
 	if s.o.DashboardDir == "" || clean == "/" || clean == "/"+TabDocument || strings.Contains(clean, "..") ||
@@ -517,16 +427,11 @@ func (s *Server) TabFile(w http.ResponseWriter, r *http.Request, name string) {
 	http.ServeContent(w, r, "", fi.ModTime(), bytes.NewReader(b))
 }
 
-// tabDocumentExt are the extensions TabFile never serves: what a browser
-// renders as a document.
 var tabDocumentExt = map[string]bool{".html": true, ".htm": true, ".xhtml": true, ".shtml": true, ".svg": true,
 	".svgz": true, ".xml": true, ".xsl": true, ".xslt": true, ".mht": true, ".mhtml": true, ".pdf": true}
 
-// dashPermissions is D's Permissions-Policy; the tab shell adds
-// clipboard-read=().
 const dashPermissions = "camera=(), microphone=(), geolocation=(), usb=(), serial=(), hid=(), payment=()"
 
-// DashboardHeaders sets D's security headers.
 func (s *Server) DashboardHeaders(h http.Header) {
 	h.Set("Content-Security-Policy", s.dashCSP)
 	h.Set("Cross-Origin-Opener-Policy", "same-origin")
@@ -536,9 +441,6 @@ func (s *Server) DashboardHeaders(h http.Header) {
 	h.Set("Permissions-Policy", dashPermissions)
 }
 
-// Dashboard serves the dashboard build: hashed assets immutable, every
-// other file and the entry document no-cache, and the entry document for
-// any path without an extension (client-side routes such as /enroll).
 func (s *Server) Dashboard(w http.ResponseWriter, r *http.Request) {
 	s.DashboardHeaders(w.Header())
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {

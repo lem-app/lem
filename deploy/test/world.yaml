@@ -197,7 +197,7 @@ services:
     build: { <<: *e2e-image, target: probe }
     image: lem-e2e/bprobe:${BUNDLE_TAG:?}
     profiles: [run]
-    environment:
+    environment: &probe-env
       LEM_E2E_BUNDLE: "1"
       LEM_E2E_CP: https://app.lem.test
       LEM_E2E_SUFFIX: lemhost.test
@@ -209,6 +209,16 @@ services:
       SSL_CERT_FILE: /certs/ca.crt
     volumes: ["certs:/certs:ro", "logs:/logs"]
     networks: { world: { ipv4_address: "${BUNDLE_NET}.50" } }
+
+  # The same probe at an address of its own, for a section that runs while
+  # another probes (scripts/bundle-test.sh's lanes). Built as probe.
+  probe2:
+    <<: *common
+    image: lem-e2e/bprobe:${BUNDLE_TAG:?}
+    profiles: [run]
+    environment: *probe-env
+    volumes: ["certs:/certs:ro", "logs:/logs"]
+    networks: { world: { ipv4_address: "${BUNDLE_NET}.51" } }
 
   # Built, never run: the production lem-control image, from
   # deploy/control/Dockerfile and deploy/pins.env's base images.
