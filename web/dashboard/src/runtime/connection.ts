@@ -1106,6 +1106,7 @@ export class ResourceConnection {
         clearTimeout(r.timer);
         a.restart = null;
         this.firstSign = null;
+        if (a.opened) this.stopFallback(a);
         // The connection is the CP's again on this socket: no wait of 9.
         this.stopWaiting();
         this.set({
@@ -1435,14 +1436,20 @@ export class ResourceConnection {
           }
           return;
         }
-        if (m.s === 'open' && a.restart !== null) {
+        if (m.s === 'open') {
+          // 11: open, during a restart too (one may begin before the
+          // frame's first open, which it never says again).
+          a.opened = true;
+          if (a.established) this.stopFallback(a);
+        }
+        // A soft ask the CP has not taken is no restart yet.
+        const restarting = a.restart !== null && !(a.restart.soft && a.restart.phase === 'asking');
+        if (m.s === 'open' && restarting) {
           // The path is back; the restart is done only when the CP says.
           this.set({ path: m.path ?? null });
           return;
         }
         if (m.s === 'open') {
-          a.opened = true;
-          if (a.established) this.stopFallback(a);
           this.set({
             reconnecting: undefined,
             status: 'open',
