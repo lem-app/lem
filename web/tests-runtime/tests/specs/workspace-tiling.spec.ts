@@ -8,6 +8,8 @@ import {
   activate,
   activateFrame,
   contentFrame,
+  held,
+  holdable,
   hostLog,
   open,
   resourceFrame,
@@ -57,6 +59,7 @@ const seen = (f: Frame) => f.evaluate(() => (window as unknown as { __ptr: strin
 // a1 is given the keys, so no focus-guard cover sits over it: only the drag's
 // cover is between the hostile app and the pointer.
 async function setup(page: Page, size = { width: 1440, height: 900 }) {
+  await holdable(page);
   await page.setViewportSize(size);
   await signIn(page, 'u1', '/workspaces');
   await expect(page).toHaveURL(/\/workspaces$/);
@@ -248,16 +251,19 @@ test.describe('the settle', () => {
     const { app } = await setup(page);
     const h = await boxOf(page, head(page, RES.termA).getByTestId('pane-name'));
     const a = await boxOf(page, slot(page, RES.a1));
-    // termA dropped on a1's centre: they swap; a1 is now on the left.
-    await drag(page, { x: h.x + h.width / 2, y: h.y + h.height / 2 }, [{ x: a.x + a.width / 2, y: a.y + a.height / 2 }]);
-    const moved = await boxOf(page, slot(page, RES.a1));
-    expect(moved.x).toBeLessThan(a.x);
-    await page.mouse.click(moved.x + moved.width / 2, moved.y + moved.height / 2);
-    expect(
-      (await seen(app)).filter((t) => t === 'pointerdown' || t === 'click'),
-      'a click within the settle reached the app moved under it',
-    ).toEqual([]);
-    await page.waitForTimeout(SETTLE_MS + 200);
+    const moved = await held(page, async () => {
+      // termA dropped on a1's centre: they swap; a1 is now on the left.
+      await drag(page, { x: h.x + h.width / 2, y: h.y + h.height / 2 }, [{ x: a.x + a.width / 2, y: a.y + a.height / 2 }]);
+      const moved = await boxOf(page, slot(page, RES.a1));
+      expect(moved.x).toBeLessThan(a.x);
+      await page.mouse.click(moved.x + moved.width / 2, moved.y + moved.height / 2);
+      expect(
+        (await seen(app)).filter((t) => t === 'pointerdown' || t === 'click'),
+        'a click within the settle reached the app moved under it',
+      ).toEqual([]);
+      return moved;
+    });
+    await expect(workspace(page).getByTestId('panes')).not.toHaveAttribute('data-settling', 'true');
     await activate(page, RES.a1);
     // The pane takes the pointer a moment after the cover goes; on Chromium a
     // single click sent at once can be lost, so retry.
@@ -276,15 +282,18 @@ test.describe('the settle', () => {
     // The steps bring a1's header under where the user is about to click.
     const sep = workspace(page).getByTestId('divider');
     await sep.focus();
-    for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowRight');
-    await expect(sep).toHaveAttribute('aria-valuenow', '65');
-    const n = await boxOf(page, head(page, RES.a1).getByTestId('pane-name'));
-    await page.mouse.click(n.x + n.width / 2, n.y + n.height / 2);
-    await page.waitForTimeout(400);
-    await expect(slot(page, RES.a1), 'the click within the settle gave the pane moved under it the keys').not.toHaveAttribute(
-      'data-keys',
-      'true',
-    );
+    const n = await held(page, async () => {
+      for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowRight');
+      await expect(sep).toHaveAttribute('aria-valuenow', '65');
+      const n = await boxOf(page, head(page, RES.a1).getByTestId('pane-name'));
+      await page.mouse.click(n.x + n.width / 2, n.y + n.height / 2);
+      await page.waitForTimeout(400);
+      await expect(slot(page, RES.a1), 'the click within the settle gave the pane moved under it the keys').not.toHaveAttribute(
+        'data-keys',
+        'true',
+      );
+      return n;
+    });
     await expect(page.getByTestId(`cover-${RES.a1.id}`)).toHaveCount(1);
     await expect(workspace(page).getByTestId('panes')).not.toHaveAttribute('data-settling', 'true');
     await expect(head(page, RES.a1)).not.toHaveAttribute('data-inert', 'true');
@@ -296,14 +305,16 @@ test.describe('the settle', () => {
     const { app } = await setup(page);
     const before = await boxOf(page, slot(page, RES.a1));
     await workspace(page).getByTestId('divider').focus();
-    await page.keyboard.press('Home');
-    await expect.poll(async () => (await boxOf(page, slot(page, RES.a1))).x).toBeLessThan(before.x);
-    const now = await boxOf(page, slot(page, RES.a1));
-    await page.mouse.click(now.x + 20, now.y + now.height / 2);
-    expect(
-      (await seen(app)).filter((t) => t === 'pointerdown' || t === 'click'),
-      'a click within the settle reached the app',
-    ).toEqual([]);
+    await held(page, async () => {
+      await page.keyboard.press('Home');
+      await expect.poll(async () => (await boxOf(page, slot(page, RES.a1))).x).toBeLessThan(before.x);
+      const now = await boxOf(page, slot(page, RES.a1));
+      await page.mouse.click(now.x + 20, now.y + now.height / 2);
+      expect(
+        (await seen(app)).filter((t) => t === 'pointerdown' || t === 'click'),
+        'a click within the settle reached the app',
+      ).toEqual([]);
+    });
   });
 });
 

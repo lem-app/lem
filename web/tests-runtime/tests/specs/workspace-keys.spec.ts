@@ -6,7 +6,7 @@
 
 import type { Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, RES, U1, activate, open, resourceFrame, signIn, workspace } from '../lib/rt.ts';
+import { D, RES, U1, activate, held, holdable, open, resourceFrame, signIn, workspace } from '../lib/rt.ts';
 
 interface StoredV2 {
   revision: number;
@@ -32,6 +32,7 @@ const shownAgain = (page: Page) =>
   });
 
 test('another device moves the pane with the keys away: the keys to the Workspace, said, and Tab, Enter right after press nothing', async ({ page }) => {
+  await holdable(page);
   await page.setViewportSize({ width: 1440, height: 900 });
   await signIn(page, 'u1', '/workspace');
   await open(page, RES.a1);
@@ -50,43 +51,44 @@ test('another device moves the pane with the keys away: the keys to the Workspac
   if (s === null) throw new Error('nothing stored');
   const pane = (ref: string) => s.state.panes.find((p) => p.ref === ref)?.id ?? '';
   const here = s.state.workspaces[0]?.id ?? '';
-  const put = await page.request.put(`${D}/v1/workspace`, {
-    headers: { Origin: D, 'Lem-User': U1 },
-    data: {
-      user_id: U1,
-      revision: s.revision,
-      state: {
-        v: 2,
-        workspaces: [{ id: here }, { id: 'work_moved01' }],
-        panes: s.state.panes,
-        cells: [
-          { workspace: 0, weight: 10000, pane: pane(RES.a1.id) },
-          { workspace: 1, weight: 10000, pane: pane(RES.termA.id) },
-        ],
-      },
-    },
-  });
-  expect(put.status()).toBe(200);
-
-  // A read on being shown waits out its spacing, so retry; the keys go the
-  // moment the slot is hidden.
   const slot = workspace(page).getByTestId(`slot-${RES.termA.id}`);
-  let moved = false;
-  for (let i = 0; i < 8 && !moved; i++) {
-    await shownAgain(page);
-    moved = await page
-      .waitForFunction((id) => document.querySelector(`[data-testid="slot-${id}"]`)?.classList.contains('hidden') === true, RES.termA.id, {
-        polling: 'raf',
-        timeout: 2500,
-      })
-      .then(() => true)
-      .catch(() => false);
-  }
-  expect(moved, 'the other device’s document was never read').toBe(true);
-  await page.keyboard.press('Tab');
-  await page.keyboard.press('Enter');
-  await page.keyboard.press('Space');
+  await held(page, async () => {
+    const put = await page.request.put(`${D}/v1/workspace`, {
+      headers: { Origin: D, 'Lem-User': U1 },
+      data: {
+        user_id: U1,
+        revision: s.revision,
+        state: {
+          v: 2,
+          workspaces: [{ id: here }, { id: 'work_moved01' }],
+          panes: s.state.panes,
+          cells: [
+            { workspace: 0, weight: 10000, pane: pane(RES.a1.id) },
+            { workspace: 1, weight: 10000, pane: pane(RES.termA.id) },
+          ],
+        },
+      },
+    });
+    expect(put.status()).toBe(200);
 
+    // A read on being shown waits out its spacing, so retry; the keys go the
+    // moment the slot is hidden.
+    let moved = false;
+    for (let i = 0; i < 8 && !moved; i++) {
+      await shownAgain(page);
+      moved = await page
+        .waitForFunction((id) => document.querySelector(`[data-testid="slot-${id}"]`)?.classList.contains('hidden') === true, RES.termA.id, {
+          polling: 'raf',
+          timeout: 2500,
+        })
+        .then(() => true)
+        .catch(() => false);
+    }
+    expect(moved, 'the other device’s document was never read').toBe(true);
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Space');
+  });
   await page.waitForTimeout(1000);
   expect(
     await page.evaluate(() => document.activeElement?.tagName),

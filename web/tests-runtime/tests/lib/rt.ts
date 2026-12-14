@@ -339,8 +339,50 @@ export async function contentFrame(page: Page, r: Res): Promise<Frame> {
   await expect.poll(() => conn.childFrames().length, { timeout: 20_000 }).toBeGreaterThan(0);
   const f = conn.childFrames()[0];
   if (!f) throw new Error('no content frame');
-  await expect.poll(() => f.evaluate(() => document.getElementById('app')?.textContent ?? '')).toBe(r.id);
+  await expect(f.locator('#app')).toHaveText(r.id);
   return f;
+}
+
+type Holds = { __rtHold: (on: boolean) => void };
+
+/** Before the page loads: lets held() stop the dashboard's performance.now(), the clock its
+ * settles and hushes are timed by. */
+export async function holdable(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    if (window !== window.top) return;
+    const real = performance.now.bind(performance);
+    let lost = 0;
+    let at: number | null = null;
+    Object.defineProperty(performance, 'now', { configurable: true, value: () => at ?? real() - lost });
+    (window as unknown as Holds).__rtHold = (on) => {
+      if (on && at === null) at = real() - lost;
+      else if (!on && at !== null) {
+        lost = real() - at;
+        at = null;
+      }
+    };
+  });
+}
+
+/** Runs fn with the dashboard's clock stopped (holdable): a settle or hush begun meanwhile lasts
+ * until fn ends, however slow the runner, and runs its full length from then. */
+export async function held<T>(page: Page, fn: () => Promise<T>): Promise<T> {
+  const hold = (on: boolean) => page.evaluate((h) => (window as unknown as Holds).__rtHold(h), on);
+  await hold(true);
+  let out: T;
+  try {
+    out = await fn();
+  } catch (e) {
+    await hold(false).catch(() => {});
+    throw e;
+  }
+  await hold(false);
+  return out;
+}
+
+/** Until no menu's settle shields a frame. */
+export async function menusSettled(page: Page): Promise<void> {
+  await expect(page.locator('[data-menu-off]')).toHaveCount(0);
 }
 
 /** In the same-site layout a top-level page on the resource's origin shares
