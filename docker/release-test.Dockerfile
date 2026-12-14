@@ -1,18 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# The release pipeline's tests (scripts/release-test.sh runs this image;
-# the tests are scripts/test/release-test.sh): reproducibility,
-# the ceremony's guards, the verification gate before
-# publication with a THROWAWAY key generated in the container, and
-# release-publish.sh against a fake `gh`. Never the production key, never
-# a real release, no network when it runs.
-#
-# Build context: the repository root, narrowed by the .dockerignore beside
-# this file. The network is used only while it builds (apt, go mod).
+# A THROWAWAY key generated in the container: never the production key,
+# never a real release, no network when it runs.
 
-# golang:1.27-bookworm, the digest docker/release.Dockerfile pins, so the
-# test builds with the release builder's toolchain, git and GNU tar.
+# The digest docker/release.Dockerfile pins, so the test builds with the
+# release builder's toolchain, git and GNU tar.
 FROM golang:1.27-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34
 RUN apt-get update -qq \
  && apt-get install -y -qq --no-install-recommends minisign >/dev/null \

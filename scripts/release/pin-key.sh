@@ -2,22 +2,15 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# ---------------------------------------------------------------------------
-# Replaces the release key a file pins with another, for TEST releases and
-# test trees only (never a production release: package.sh honours it only
-# for a lem_testkeys build, and release-build.sh refuses any build tag).
+# Replaces the release key a file pins, for TEST releases and test trees only:
+# package.sh honours it only for a lem_testkeys build, and release-build.sh
+# refuses any build tag.
 #
 #   pin-key.sh install-sh FILE KEY   install.sh's one pinned-key line
-#   pin-key.sh tree DIR KEY          DIR's install.sh and the binary's
-#                                    production set (internal/release/
-#                                    keys_production.go): a ceremony tree
-#                                    of the throwaway key KEY
+#   pin-key.sh tree DIR KEY          DIR's install.sh and keys_production.go
 #
-# KEY is a minisign public key as `minisign -P` prints it. Whatever key the
-# file pins now (none, or the production key) is replaced. It fails closed:
-# a file without exactly one pinned-key line (install.sh) or one key set
-# (keys_production.go) is refused, and the result is checked.
-# ---------------------------------------------------------------------------
+# KEY is a minisign public key as `minisign -P` prints it. Fails closed: a
+# file without exactly one pinned-key line or key set is refused.
 
 set -euo pipefail
 

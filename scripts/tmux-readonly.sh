@@ -2,14 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# ---------------------------------------------------------------------------
-# tmux-readonly.sh DIR: prints, one line each and sorted, "name alias" (alias
-# "-" if none) of every tmux command whose cmd_entry in DIR/cmd-*.c is
-# marked CMD_READONLY: the commands tmux runs for a read-only client, which
-# is what the view guard's audit table (viewaudit.go) records per version.
-# Used by docker/tmux-canary.Dockerfile on tmux's release and master
-# sources; it reads the source as text and runs none of it.
-# ---------------------------------------------------------------------------
+# tmux-readonly.sh DIR: "name alias" of every tmux command in DIR/cmd-*.c
+# marked CMD_READONLY, sorted. Reads the source as text and runs none of it.
 set -eu
 dir="$1"
 ls "$dir"/cmd-*.c >/dev/null

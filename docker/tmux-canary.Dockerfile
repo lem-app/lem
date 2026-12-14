@@ -1,23 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# The tmux canary's fetch stage (scripts/tmux-canary.sh,
-# .github/workflows/tmux-canary.yml): downloads the source of every tmux
-# release from 3.2 on (GitHub's release list) and of master, and writes, for
-# each, the commands its cmd-*.c marks CMD_READONLY (scripts/tmux-readonly.sh)
-# to readonly.txt, with the newest release on a "latest" line. Output only,
-# no image is kept:
-#
-#   docker buildx build --builder lem --build-arg STAMP="$(date -u +%s)" \
-#     --file docker/tmux-canary.Dockerfile --output type=local,dest=DIR .
-#
-# The network is used only here, while it builds; the comparison with the
-# view guard's audit table (viewaudit.go, TestViewerAuditCanary) then runs
-# with none. STAMP makes every run fetch again instead of reusing a cached
-# answer. A release whose tarball cannot be fetched fails the build. The
-# optional github_token secret (CI's token) only lifts the API's rate limit
-# for the release list; it is mounted for that one step and kept in no
-# layer.
+# The tmux canary's fetch stage (scripts/tmux-canary.sh); the comparison
+# then runs with no network. STAMP makes every run fetch again instead of
+# reusing a cached answer. The optional github_token secret only lifts the
+# API's rate limit; it is mounted for that one step and kept in no layer.
 FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS fetch
 RUN apt-get update -qq \
  && apt-get install -y -qq --no-install-recommends ca-certificates curl jq >/dev/null \

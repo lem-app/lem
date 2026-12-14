@@ -1,12 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
-# ---------------------------------------------------------------------------
-# Harness tests, section 21: reserved-ports.
 # Sourced by scripts/test/harness-test.sh; not run alone.
-# ---------------------------------------------------------------------------
 
-# ---- the relay host's reserved ports: merged, never replaced ----
 # lem_reserved_ports_merge, as provision.sh runs it on the TURN host: the
 # relay range is always in the result (else a host socket could be given a
 # relay port as its ephemeral port, which the host firewall lets the relay

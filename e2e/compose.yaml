@@ -1,17 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# The end-to-end topology (e2e/README.md). Run it through scripts/e2e.sh,
-# which picks a project name and a free /24 for each topology (E2E_PROJECT,
-# E2E_NET), builds the images from this checkout once under its own tags
-# (lem-e2e/<name>:$E2E_TAG, dev-<checkout id>: shared by every lane and run
-# of this checkout, by no other), brings this up, runs the suites and tears
-# everything down (containers, network, volumes).
-#
-# Containment: one `internal` network (no route out), no published ports,
-# no bind mounts, no Docker socket, no --privileged, no host networking.
-# Every container resolves through dns or dns-engine, which have no upstream
-# and log every query. Certificates are made fresh by `certs` every run.
+# Run through scripts/e2e.sh. Containment: internal networks only, no
+# published ports, no bind mounts, no Docker socket, no --privileged, no host
+# networking; dns and dns-engine have no upstream and log every query.
 
 networks:
   e2e:
@@ -19,8 +11,7 @@ networks:
     ipam:
       config:
         - subnet: ${E2E_NET:?}.0/24
-  # Machine c's own network, behind its router (nat): a VM's or a home
-  # network. Internal too; private, so coturn refuses it as a peer.
+  # Private, so coturn refuses it as a peer.
   lan:
     internal: true
     ipam:
@@ -30,37 +21,26 @@ networks:
 volumes:
   certs: {}
   logs: {}
-  # Each machine's $XDG_RUNTIME_DIR, shared by its tmux and engine
-  # containers as one user session's %t is shared by its units.
   a-run: { driver_opts: { type: tmpfs, device: tmpfs, o: "uid=10001,gid=10001,mode=0700" } }
   b-run: { driver_opts: { type: tmpfs, device: tmpfs, o: "uid=10001,gid=10001,mode=0700" } }
   c-run: { driver_opts: { type: tmpfs, device: tmpfs, o: "uid=10001,gid=10001,mode=0700" } }
-  # The admin dashboard's socket directory, shared by the
-  # control plane and the Playwright container as the bundle shares
-  # /run/lem-admin with the host's SSH user. No port: admin.spec.ts forwards
-  # 127.0.0.1:8445 to the socket, as `ssh -L` does.
+  # No port: admin.spec.ts forwards to the socket, as `ssh -L` does.
   admin-sock: { driver_opts: { type: tmpfs, device: tmpfs, o: "uid=10001,gid=10001,mode=0750" } }
 
 x-image: &image
   context: ..
   dockerfile: e2e/images/Dockerfile
-  # Every Lem harness image carries them: the scripts remove only what does,
-  # and a checkout's images by its path (scripts/e2e-clean.sh --mine, --stale).
+  # The clean-up scripts remove only images that carry these labels.
   labels: { org.lem.harness: e2e, org.lem.checkout: "${LEM_CHECKOUT:-}" }
-  # The pinned coturn image (deploy/pins.env, which scripts/e2e.sh reads).
   args: { COTURN_IMAGE: "${COTURN_IMAGE:?from deploy/pins.env, read by scripts/e2e.sh}" }
 
-# coturn's static-auth-secret, the control plane's turn.secret
-# (config/control*.json) and the probe's, which mints another user's
-# credential to show that one user's full quota leaves the next alone.
+# Must match turn.secret in config/control*.json.
 x-turn-secret: &turn-secret e2e-turn-secret-not-a-real-one-0123456789
-# coturn's cli-password, which only the relay meter uses.
 x-cli-password: &cli-password e2e-coturn-cli-password-not-a-real-one
 
 x-common: &common
   dns: [ "${E2E_NET}.2" ]
-  # No search domains: Docker would otherwise copy the host's into every
-  # container, and each unqualified miss would be retried under them.
+  # Docker would otherwise copy the host's search domains in.
   dns_search: [ "." ]
   security_opt: [ "no-new-privileges:true" ]
   init: true
@@ -68,17 +48,13 @@ x-common: &common
 x-net: &net
   NET: ${E2E_NET}
 
-# A machine is three containers: its tmux server (lem-tmux.service), its
-# engine (lem-engine.service) and the test app, sharing one network and PID
-# namespace and one runtime directory, as processes of one user session do.
-# The tmux container owns the namespaces, so restarting the engine's
-# container leaves the shells (and the app) running.
+# The tmux container owns the machine's namespaces, so restarting the
+# engine's container leaves the shells (and the app) running.
 x-machine-tmux: &machine-tmux
   <<: *common
-  # Built once, by a-tmux: two services building one tag would leave it
+  # Built by a-tmux alone: two services building one tag would leave it
   # naming whichever build loaded last, not the ID the build recorded.
   image: lem-e2e/machine:${E2E_TAG:?}
-  # The machine's containers share this one's /etc/resolv.conf.
   dns: [ "${E2E_NET}.3" ]
   command: [ "lem-e2e-userd", "lem-tmux.service" ]
   depends_on:
@@ -97,7 +73,6 @@ services:
     network_mode: none
     volumes: [ "certs:/certs", "logs:/logs" ]
 
-  # The browsers' and the probe's resolver: *.lem.test is the edge.
   dns:
     <<: *common
     build: { <<: *image, target: dns }
@@ -107,8 +82,7 @@ services:
     depends_on: { certs: { condition: service_completed_successfully } }
     networks: { e2e: { ipv4_address: "${E2E_NET}.2" } }
 
-  # The engines' resolver: *.lem.test is edge-engine, so the harness can cut
-  # the engines' control channel alone (restart edge-engine).
+  # A separate edge, so the harness can cut the engines' control channel alone.
   dns-engine:
     <<: *common
     image: lem-e2e/dns:${E2E_TAG:?}
@@ -149,21 +123,12 @@ services:
     build: { <<: *image, target: coturn }
     image: lem-e2e/coturn:${E2E_TAG:?}
     environment: { <<: *net, TURN_SECRET: *turn-secret, TURN_CLI_PASSWORD: *cli-password }
-    # turns: on 443, as in production, bound by coturn's non-root user.
     sysctls: { net.ipv4.ip_unprivileged_port_start: 443 }
-    # logs: coturn's log file, which the probe and the specs read.
     volumes: [ "certs:/certs:ro", "logs:/logs" ]
     depends_on: { certs: { condition: service_completed_successfully } }
     networks: { e2e: { ipv4_address: "${E2E_NET}.12" } }
 
-  # The relay meter: the control image's
-  # `lem-control relay-meter`, in coturn's network namespace as on the TURN
-  # host, reading coturn's log from the logs volume (read only), reporting
-  # to the control plane through the edge, which passes the report path
-  # from coturn's address only, and ending sessions over coturn's CLI on
-  # their shared loopback. It derives its report key from the TURN secret
-  # into a file of its own container (the deployment's operator does that on
-  # the workstation), and never keeps the secret.
+  # Never keeps the TURN secret: it derives its report key and unsets it.
   meter:
     image: lem-e2e/control:${E2E_TAG:?}
     init: true
@@ -185,11 +150,9 @@ services:
     volumes: [ "certs:/certs:ro", "logs:/logs:ro" ]
     depends_on: { coturn: { condition: service_started }, edge: { condition: service_started }, control: { condition: service_started } }
 
-  # The users: alice owns the machines; bob is the grantee of her shares
-  # and dave a stranger to them (probe_sharing_test.go); carol has
-  # no allowlist entry (signup.spec.ts); erin is admitted by subject and
-  # claims bob's address unverified, which no invitation bound to it may
-  # accept.
+  # alice owns the machines; bob is the grantee of her shares and dave a
+  # stranger to them; carol has no allowlist entry; erin claims bob's
+  # address unverified, which no invitation bound to it may accept.
   idp:
     <<: *common
     build: { <<: *image, target: fakeoidc }
@@ -206,10 +169,8 @@ services:
          {"sub":"erin","email":"bob@lem.test","email_verified":false,"name":"Erin"}]
     networks: { e2e: { ipv4_address: "${E2E_NET}.14" } }
 
-  # The fake GitHub: the same binary in its github mode, at
-  # https://github.lem.test behind the edge. Its accounts are GitHub
-  # accounts: a numeric id, a login, and addresses (alice-gh's primary one
-  # is Alice's, verified, so the same person is two Lem accounts).
+  # alice-gh's primary address is Alice's, verified: one person, two Lem
+  # accounts.
   github:
     <<: *common
     image: lem-e2e/fakeoidc:${E2E_TAG:?}
@@ -223,7 +184,6 @@ services:
     depends_on: { idp: { condition: service_started } }
     networks: { e2e: { ipv4_address: "${E2E_NET}.15" } }
 
-  # ---- machine a: enrolled interactively ------------------------------------
   a-tmux:
     <<: *machine-tmux
     build: { <<: *image, target: machine }
@@ -243,11 +203,9 @@ services:
     network_mode: service:a-tmux
     pid: service:a-tmux
     command: [ "testapp" ]
-    # 8081: another loopback service, which no page may choose as a target.
     environment: { PORTS: "8080,8081", LISTEN_HOST: "127.0.0.1" }
     depends_on: { a-tmux: { condition: service_started } }
 
-  # ---- machine b: enrolled unattended ----------------------------------------
   b-tmux:
     <<: *machine-tmux
     hostname: machine-b
@@ -271,18 +229,13 @@ services:
     network_mode: service:b-tmux
     pid: service:b-tmux
     command: [ "testapp" ]
-    # 8082: a port no spec connects by typing it, for app discovery's spec
-    # (baseline.spec.ts), which picks it from Connect an app's list.
+    # 8082: a port no spec types, for app discovery's spec to pick.
     environment: { PORTS: "8080,8082", LISTEN_HOST: "127.0.0.1" }
     depends_on: { b-tmux: { condition: service_started } }
 
-  # ---- machine c: behind a NAT, out of the browsers' reach --------------------
-  # A VM behind NAT: its router masquerades its network and
-  # carries nothing between it and the browsers or the probe, so every
-  # connection to it is relayed; `udp-block c` also stops its UDP (TCP out
-  # only). Enrolled unattended, as b. The router and c-route are the only
-  # containers with a capability added (NET_ADMIN), which scripts/e2e.sh
-  # checks.
+  # Machine c is behind NAT and out of the browsers' reach, so every
+  # connection to it is relayed. nat and c-route are the only containers
+  # with a capability added, which scripts/e2e.sh checks.
   nat:
     <<: *common
     build: { <<: *image, target: nat }
@@ -302,7 +255,6 @@ services:
       certs: { condition: service_completed_successfully }
       dns-engine: { condition: service_started }
       nat: { condition: service_started }
-  # One-shot, root in c's network namespace: its default route is the router.
   c-route:
     image: lem-e2e/nat:${E2E_TAG:?}
     init: true
@@ -333,7 +285,6 @@ services:
     environment: { PORTS: "8080", LISTEN_HOST: "127.0.0.1" }
     depends_on: { c-tmux: { condition: service_started } }
 
-  # ---- the suites ---------------------------------------------------------------
   playwright:
     <<: *common
     build: { <<: *image, target: playwright }
@@ -342,22 +293,13 @@ services:
     shm_size: 1gb
     environment:
       CI: ${CI:-}
-      # report: a test that passes only on retry does not fail the run (retry-reporter.ts).
       LEM_RETRIED_PASS: ${LEM_RETRIED_PASS:-}
-      # 1: the long stream's 10 minutes and 100 MB relayed; else shorter (e2e/README.md).
       E2E_FULL: ${E2E_FULL:-}
-      # The relay specs count their user's allocations by relay handle.
       LEM_E2E_TURN_SECRET: *turn-secret
-      # The resource origins' suffix the control plane serves (its
-      # control*.json): lemhost.test, cross-site with app.lem.test, unless the
-      # lane runs the same-site layout (scripts/e2e.sh, the samesite lane).
+      # Must match the control plane's configuration (scripts/e2e.sh).
       LEM_E2E_SUFFIX: ${E2E_SUFFIX:-lemhost.test}
-      # 1 where the control plane has own tabs on (scripts/e2e.sh: its
-      # configuration's switch, and frames cross-site), else 0.
       LEM_E2E_OWN_TABS: ${E2E_OWN_TABS:-0}
-    # Read-write: the enrolment FIFO and the harness requests are there.
-    # admin-sock: the admin dashboard's socket (admin.spec.ts), read-only
-    # (connecting to a socket needs no write to its directory).
+    # logs read-write: the enrolment FIFO and the harness requests are there.
     volumes: [ "certs:/certs:ro", "logs:/logs", "admin-sock:/run/lem-admin:ro" ]
     depends_on:
       a-engine: { condition: service_started }
@@ -375,20 +317,13 @@ services:
     image: lem-e2e/probe:${E2E_TAG:?}
     profiles: [ "run" ]
     environment:
-      # 1: TestApp relays 100 MB each way; else 10 MB (e2e/README.md).
       E2E_FULL: ${E2E_FULL:-}
-      # Minutes of the TURN credential-expiry measurement (TestTURNExpiry),
-      # run with E2E_CONTROL_CONFIG=control-ttl1m.json; empty skips it.
+      # Needs E2E_CONTROL_CONFIG=control-ttl1m.json; empty skips it.
       LEM_E2E_TURN_MEASURE: ${LEM_E2E_TURN_MEASURE:-}
-      # Minutes of the abandoned-allocation measurement (TestTURNAbandoned);
-      # empty skips it.
       LEM_E2E_TURN_ABANDON: ${LEM_E2E_TURN_ABANDON:-}
       LEM_E2E_TURN_SECRET: *turn-secret
-      # The coturn the topology runs, whose version its log must show.
       LEM_E2E_COTURN_IMAGE: ${COTURN_IMAGE:?}
-      # pion's turns: client verifies coturn's certificate (the run's CA).
       SSL_CERT_FILE: /certs/ca.crt
-      # As the playwright service's.
       LEM_E2E_SUFFIX: ${E2E_SUFFIX:-lemhost.test}
       LEM_E2E_OWN_TABS: ${E2E_OWN_TABS:-0}
     volumes: [ "certs:/certs:ro", "logs:/logs" ]

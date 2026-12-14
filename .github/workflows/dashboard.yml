@@ -1,14 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# Gate for the dashboard (web/dashboard), the app's top page: install
-# from the lockfile, then type check (tsc --build: the tsconfig is solution-style), lint, format, unit
-# tests, build. The dashboard imports internal/control/web's protocol
-# modules and internal/protocol/wire/schema.json as they are, so a change to
-# either is checked here too.
-#
-# On main; a pull request runs the same steps in gate.yml (job dashboard)
-# when it touches the dashboard or what it imports (scripts/ci-paths.sh).
+# Pull requests run the same steps in gate.yml.
 # No `continue-on-error`: a red gate must be red.
 
 name: Dashboard
@@ -41,8 +34,7 @@ jobs:
         with:
           package_json_file: web/dashboard/package.json
 
-      # Node 26, as the runtime modules' tests run under (docker/go.Dockerfile):
-      # WebCrypto Ed25519 is needed by the offer-check tests.
+      # The offer-check tests need WebCrypto Ed25519.
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -73,11 +65,7 @@ jobs:
         if: '!cancelled()'
         run: pnpm run build
 
-      # The dashboard rules (scripts/check-rules.mjs): no hand-written
-      # CSS, a reason on any disabled `any` or `!` rule, tsc -b only, and no
-      # external origin in dist (the allowed strings load nothing), each
-      # first shown to fail on a planted tree. dist must exist
-      # here, or the origins check would not run.
+      # Without dist the origins check would not run.
       - name: Dashboard rules (scripts/check-rules.mjs)
         if: '!cancelled()'
         run: |

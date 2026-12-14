@@ -1,49 +1,25 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# The installer and the release pipeline:
-#
-# - installer: scripts/installer-test.sh on each distribution of the floor
-#   (Debian 12, Ubuntu 22.04, AlmaLinux 9). It builds the purpose-built
-#   image (docker/installer-test.Dockerfile: TEST releases from the real
-#   pipeline, signed by test key A) and runs install.sh, lem install, update,
-#   rollback and uninstall against a real systemd --user, with systemd as
-#   PID 1 in a container that has no network and is never privileged; the
-#   guard's own test runs first.
-# - release: scripts/release-test.sh: reproducibility, the ceremony's
-#   guards, the tarballs as built, the verification gate
-#   and release-publish.sh with a throwaway key and a fake gh.
-#
 # No `continue-on-error`: a red gate must be red.
 
 name: Installer
 
-# The full tier (gate.yml says what each run gets): every push to main
-# the queue's run did not prove, the merge queue when its paths need it
-# (scripts/ci-paths.sh, output `installer`), and a pull request with the full-ci
-# label: gate.yml calls it then, and its result is part of the gate's
-# verdict.
-#
 on:
   push:
     branches: [main]
   workflow_dispatch:
-  # gate.yml, in the queue or on a pull request whose plan needs this
-  # suite: inside the gate's verdict, under the gate's concurrency group.
   workflow_call:
 
-# No concurrency group: every push to main gets its own run (none is
-# replaced by a newer one), and a call runs under gate.yml's.
+# No concurrency group: no push run may replace another; a call runs under
+# gate.yml's.
 
 permissions:
   contents: read
 
 jobs:
-  # On a push to main, first: did this suite pass on this very commit, in
-  # the merge queue's run that put it on main (reuse.yml,
-  # scripts/ci-reuse.sh)? Its jobs run unless that is proven (a failed or
-  # skipped check runs them); gate.yml's call, the schedule and
-  # workflow_dispatch skip the check and run them.
+  # The jobs run unless the queue's run that put this commit on main is
+  # proven to have passed this suite.
   reuse:
     if: github.event_name == 'push'
     permissions:
@@ -62,8 +38,6 @@ jobs:
       fail-fast: false
       matrix:
         distro: [debian12, ubuntu2204, alma9]
-    # The image build (five test releases through the pipeline) and about
-    # ten health-checked installer runs, each with its 20-second window.
     timeout-minutes: 45
     steps:
       # A replaced queue group's ref is deleted: its run stops here. Only
@@ -79,8 +53,7 @@ jobs:
         with:
           persist-credentials: false
 
-      # install.sh's own controls, without systemd: they run
-      # even where systemd cannot boot in a container.
+      # Runs even where systemd cannot boot in a container.
       - name: install.sh, bootstrap only (scripts/installer-test.sh --bootstrap-only)
         env:
           LEM_INSTALLER_OUT: ${{ runner.temp }}/installer-out-bootstrap
@@ -126,9 +99,8 @@ jobs:
       - name: Release pipeline tests (scripts/release-test.sh)
         run: ./scripts/release-test.sh
 
-  # The suite's one result, under a name no re-shard changes: green when
-  # every job passed, or when reuse.yml proved the suite on main's first
-  # attempt and every job was skipped for it, as lem-green counts a reuse.
+  # Under a name no re-shard changes. A proven reuse counts on the first
+  # attempt only, as lem-green counts one.
   verdict:
     name: installer verdict
     if: always()

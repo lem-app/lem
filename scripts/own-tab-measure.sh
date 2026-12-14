@@ -2,24 +2,15 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# ---------------------------------------------------------------------------
-# The own-tab browser measurements (web/tests-runtime/tests/measure/),
-# on Chromium, Firefox and WebKit. Not part of the merge gate: they measure
-# browsers against static fixture pages, not Lem code.
+# The own-tab browser measurements (web/tests-runtime/tests/measure/). Not
+# part of the merge gate: they measure browsers against static fixture pages,
+# not Lem code.
 #
 #   scripts/own-tab-measure.sh                       # every measurement, every engine
 #   scripts/own-tab-measure.sh --project=webkit
 #
-# One container from the runtime harness's Playwright image (its own tag,
-# lem-rt-measure:local-<checkout id>, run by the ID just built), on a fresh
-# --internal network of its own (no route out; not --network none, where
-# WebKit resolves no name: GLib asks with AI_ADDRCONFIG, which wants an
-# interface besides loopback). The fixture server runs in the test process
-# on 127.0.0.1:443 under the fixture's names (/etc/hosts), with a
-# certificate made in the container. No bind mounts, no published ports. Output:
-# web/tests-runtime/measure-out/ (or $RT_MEASURE_OUT; deleted before a run
-# only if these scripts made it, see lem_fresh_out in lib/build.sh).
-# ---------------------------------------------------------------------------
+# An --internal network, not --network none: there WebKit resolves no name,
+# as GLib asks with AI_ADDRCONFIG, which wants an interface besides loopback.
 
 set -euo pipefail
 

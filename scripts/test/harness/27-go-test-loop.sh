@@ -1,12 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
-# ---------------------------------------------------------------------------
-# Harness tests, section 27: go-test-loop.
 # Sourced by scripts/test/harness-test.sh; not run alone.
-# ---------------------------------------------------------------------------
 
-# ---- 27. scripts/go-test.sh: the full run, the inner loop, the build cache ------
 # Against the fake docker: what the test container is asked to run.
 gorun() { # arguments to go-test.sh; the docker calls go to $FAKE/calls
   fake_reset

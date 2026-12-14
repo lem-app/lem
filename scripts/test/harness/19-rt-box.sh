@@ -1,12 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
-# ---------------------------------------------------------------------------
-# Harness tests, section 19: rt-box.
 # Sourced by scripts/test/harness-test.sh; not run alone.
-# ---------------------------------------------------------------------------
 
-# ---- 19. scripts/rt-box.sh: which spec files a filter names, and refusals ------
 # spec_files and refused_why, from the script itself, over a planted tree.
 eval "$(sed -n '/^spec_files() {/,/^}/p; /^refused_why() {/,/^}/p' scripts/rt-box.sh)"
 SPEC_DIR=/tmp/rb/specs

@@ -2,20 +2,15 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# ---------------------------------------------------------------------------
-# Registers this instance's ACME account at LEM_ACME_SERVER (once; again
-# is harmless) and prints the accounts lego holds, with their URIs: what the
-# CAA records' accounturi pins, so the CAA records can be
-# published before the first certificate is asked for
-# (docs/operations/lightsail.md, step 9). Run it once with the staging
-# server and once with the production server in lem.env. `--print` lists
-# only, and registers nothing. `--route53-batch` prints the Route 53 change
-# batch that creates the CAA record sets of the zone LEM_AWS_HOSTED_ZONE_ID:
-# every name, or, with the frames on another domain (LEM_ORIGIN_ACME_CNAME
-# set: another zone), the dashboard's only; `--route53-batch-origin` then
-# prints the frames' (LEM_ORIGIN_SUFFIX's), for their own zone
-# (docs/operations/frame-domain.md).
-# ---------------------------------------------------------------------------
+# Registers this instance's ACME account (again is harmless) and prints the
+# account URIs and the CAA records that pin them, so the CAA records can be
+# published before the first certificate is asked for.
+#
+#   lem-acme-account [--print | --route53-batch | --route53-batch-origin]
+#
+# --route53-batch covers every name, or with the frames in another zone
+# (LEM_ORIGIN_ACME_CNAME set) the dashboard's only; --route53-batch-origin
+# then covers the frames'.
 set -euo pipefail
 # shellcheck source=lem-common.sh
 . "$(dirname "$(readlink -f "$0")")/lem-common.sh"
@@ -25,7 +20,7 @@ if ! lem_gate_open; then
   exit 0
 fi
 # The TURN compose file interpolates the relay's addresses for every
-# service, lego's included: fill them as lem-renew and lem-up do.
+# service, lego's included.
 lem_turn_addresses
 mode="${1:-register}"
 case "$mode" in
@@ -36,12 +31,7 @@ if [ "$mode" = register ]; then
   lem_compose --profile acme run --rm --no-deps lego accounts register >&2 ||
     lem_say "acme-account: register failed or the account exists already; listing"
 fi
-# Every account lego holds (staging and production), by the URI its
-# account file records, and the CAA values that pin this instance's names
-# to them: what docs/operations/lightsail.md step 8 publishes, never typed
-# by hand.
-# lego 5 writes registration.accountURL in accounts/<server>/<email>/account.json
-# (lego 4 wrote "uri"; both are read).
+# lego 5 writes accountURL, lego 4 wrote uri: both are read.
 uris="$(lem_compose --progress quiet --profile acme run --rm --no-deps -T --entrypoint sh lego -c \
   'find /data/accounts -name account.json -exec grep -hoE "\"(accountURL|uri)\": *\"[^\"]*\"" {} + 2>/dev/null' |
   sed -E 's/^"(accountURL|uri)": *"(.*)"$/\2/' | grep '^https://' | sort -u)"
@@ -63,7 +53,6 @@ if [ "$mode" = register ] || [ "$mode" = --print ]; then
   printf '%s' "$lines"
   exit 0
 fi
-# Which names this batch creates: one zone's.
 zone_names="$(sed -n 's/^CAA \([^ ]*\) .*/\1/p' <<<"$lines" | sort -u)"
 if [ "$LEM_ROLE" = cp ] && [ -n "${LEM_ORIGIN_ACME_CNAME:-}" ]; then
   if [ "$mode" = --route53-batch ]; then
@@ -74,9 +63,8 @@ if [ "$LEM_ROLE" = cp ] && [ -n "${LEM_ORIGIN_ACME_CNAME:-}" ]; then
 elif [ "$mode" = --route53-batch-origin ]; then
   lem_die "acme-account: --route53-batch-origin is for frames in another zone (LEM_ORIGIN_ACME_CNAME set); --route53-batch covers every name"
 fi
-# The Route 53 change batch that CREATEs this instance's CAA record sets,
-# one per name with every value in it: CREATE fails if the set exists, so
-# nothing is replaced. The values hold no backslash; their quotes are escaped.
+# CREATE fails if the set exists, so nothing is replaced. The values hold no
+# backslash; their quotes are escaped.
 q='"'
 first=1
 printf '{"Changes":['

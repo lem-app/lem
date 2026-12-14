@@ -1,12 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
-# ---------------------------------------------------------------------------
-# Harness tests, section 10: host-guard.
 # Sourced by scripts/test/harness-test.sh; not run alone.
-# ---------------------------------------------------------------------------
 
-# ---- 10. the host guard: Claude Code's PreToolUse hook -----------------------------------
 # Each line: the verdict (block: exit 2, allow: exit 0), then the command
 # line as typed. HOME is /home/t here; the working directory /work/repo.
 # A refusal is exit 2 with the guard's own reason (bash's own exit 2, a

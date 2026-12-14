@@ -2,32 +2,17 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# ---------------------------------------------------------------------------
-# Issues or renews this instance's certificate with lego, and reloads the
-# one service that serves it, only if the certificate changed. Run twice
-# a day by lem-renew.timer, and once by hand before the
-# first lem-up.
+# Issues or renews this instance's certificate with lego, and reloads the one
+# service that serves it, only if the certificate changed.
 #
 #   lem-renew [--fresh] [--move] [lego run flags, e.g. --renew-force]
-#   --fresh: issue anew from another CA (staging, then production), below.
-#   --move:  the CP's names in lem.env changed since lem-up (the frames'
-#            move or its rollback): issue for them anyway, reload nothing;
-#            lem-up must follow (docs/operations/frame-domain.md).
-#   Exits non-zero when lego fails, or when the new certificate and key are
-#   not a pair, and then reloads nothing.
+#   --fresh: issue anew from another CA (staging, then production).
+#   --move:  the CP's names in lem.env changed since lem-up: issue anyway,
+#            reload nothing; lem-up must follow.
 #
-#   CP:   app host and *.suffix, DNS-01 through Route 53 (the scoped key);
-#         a change reloads nginx (SIGHUP: new workers, old WebSockets kept),
-#         only onto a certificate that covers the names nginx serves.
-#   TURN: the relay's name, HTTP-01 on port 80; a change sends coturn
-#         SIGUSR2, which reloads its certificate without dropping sessions.
-#
-# lego renews when about a third of the certificate's lifetime is left, or
-# when the CA's renewal information (ARI) says so; otherwise it changes
-# nothing. lego never gets the Docker socket: this script, on the host,
-# signals the server. Does nothing while the restore gate is absent (a
-# drill must never race production's renewals).
-# ---------------------------------------------------------------------------
+# lego never gets the Docker socket: this script signals the server. Does
+# nothing while the restore gate is absent: a drill must never race
+# production's renewals.
 set -euo pipefail
 # shellcheck source=lem-common.sh
 . "$(dirname "$(readlink -f "$0")")/lem-common.sh"
@@ -39,21 +24,15 @@ if ! lem_gate_open; then
 fi
 lem_turn_addresses
 
-# One lem-renew at a time: the timer never runs during a hand-run --fresh.
 install -d -m 0700 "$LEM_STATE_DIR"
 exec 9>"$LEM_STATE_DIR/lem-renew.lock"
 flock -n 9 || lem_die "renew: another lem-renew is running ($LEM_STATE_DIR/lem-renew.lock); nothing done, try again when it ends"
 
-# --fresh: a new certificate from a CA that did not issue the present one
-# (staging, then production: lightsail.md step 8). lego would send the
-# present certificate as ARI's `replaces`, which the other CA refuses ("did
-# not match a known issuer"), and may first sleep at random. So this
-# instance's certificate files are moved aside to certificates.replaced/,
-# lego issues as for a first certificate, and unless that ends with a new
-# certificate in place, the EXIT trap moves them back and checks they are
-# back (lego failing, the run killed or hung up on). Nothing here deletes a
-# certificate: certificates.replaced/ is removed only after the new one is
-# in place and parses; one left by an earlier run is put back first.
+# --fresh: lego would send the present certificate as ARI's `replaces`, which
+# another CA refuses, so the present files are moved aside to
+# certificates.replaced/ and the EXIT trap moves them back unless a new
+# certificate ends up in place. Nothing here deletes a certificate before
+# its replacement is in place and parses.
 fresh=""
 move=""
 while :; do
@@ -65,15 +44,10 @@ while :; do
   shift
 done
 
-# The names nginx serves against lem.env's, which lego issues for. nginx
-# keeps the names its container was created
-# with, at every reload and restart, until lem-up recreates it. While they
-# differ (lem.env edited: the frames' move or its rollback, half done), a new
-# certificate would reach nginx at its next reload or restart (the timer's
-# own reload, an OOM restart) without the names it serves, and every frame
-# would fail TLS. So nothing is issued then unless by hand, with --move,
-# and lem-up next. No nginx container yet (the first certificate): nothing
-# to compare.
+# nginx keeps the names its container was created with until lem-up
+# recreates it. While they differ from lem.env's, a new certificate would
+# reach nginx at its next reload or restart without the names it serves, and
+# every frame would fail TLS: so nothing is issued then unless --move.
 changed=""
 served_host=""
 served_suffix=""
@@ -95,31 +69,23 @@ cert_ok() { # this instance's certificate and its key are in place, and the cert
   [ "$(certs_sh 'if [ -s "/data/certificates/$1.key" ]; then echo yes; fi' 2>/dev/null || true)" = yes ] || return 1
   if command -v openssl >/dev/null 2>&1; then openssl x509 -noout <<<"$c" 2>/dev/null; fi
 }
-# certificates.replaced/ back into certificates/, where it lacks the
-# certificate. The .crt moves last: "a .crt is in place" then means the
-# whole set is, and an interrupted restore stays a leftover (keyed on the
-# .crt) that the next --fresh puts back.
+# The .crt moves last: "a .crt is in place" then means the whole set is, and
+# an interrupted restore stays a leftover the next --fresh puts back.
 fresh_restore() {
   certs_sh 'cd /data && if [ ! -e "certificates/$1.crt" ] && [ -e "certificates.replaced/$1.crt" ]; then
       for f in certificates.replaced/"$1".*; do case "$f" in */"$1".crt) ;; *) mv -f "$f" certificates/ ;; esac; done
       mv -f "certificates.replaced/$1.crt" certificates/; rmdir certificates.replaced 2>/dev/null; fi; true'
 }
-# lego_gone: no lego `run` container of this project is left. `compose run`
-# returns on a signal while its container is still up (it ends and is
-# removed about a second later), so the trap waits for it before touching
-# lego's data directory: the restore never runs beside the interrupted
-# lego (in the bundle test, whose lego has a fixed address, it could not
-# even start: "Address already in use"). By labels, not lem_compose, so
-# that it works when compose itself fails. The flock means any such
-# container is this run's.
+# `compose run` returns on a signal while its container is still up, so the
+# trap waits for it before touching lego's data directory. By labels, not
+# lem_compose, so it works when compose itself fails; the flock means any
+# such container is this run's.
 lego_gone() {
   local ids i
   for i in $(seq 1 60); do
     ids="$(docker ps -aq --filter "label=com.docker.compose.project=$LEM_PROJECT" \
       --filter "label=com.docker.compose.service=lego" --filter "label=com.docker.compose.oneoff=True")" || return 1
     [ -n "$ids" ] || return 0
-    # It had the signal too: a stop waits for it (SIGKILL after 10 s);
-    # --rm's auto-removal then follows.
     if [ "$i" = 1 ]; then docker stop $ids >/dev/null 2>&1; fi
     sleep 0.5
   done
@@ -131,8 +97,7 @@ fresh_done=""
 had_cert="" # a certificate was in place when --fresh began
 fresh_on_exit() {
   local code=$?
-  # Nothing ends the restore early: no signal (a second Ctrl-C), and no
-  # failing command under set -e (the check and the message always run).
+  # Nothing ends the restore early: no second signal, no set -e.
   trap '' HUP INT TERM
   set +e
   { [ -n "$fresh" ] && [ -z "$fresh_done" ]; } || return 0
@@ -152,8 +117,7 @@ fresh_on_exit() {
 
 digest() { { lem_cert_cat || true; } | sha256sum | cut -d' ' -f1; }
 if [ -n "$fresh" ]; then
-  # An earlier --fresh that ended before its restore (killed with no trap,
-  # the host down): its certificate goes back first.
+  # An earlier --fresh killed before its restore.
   fresh_restore # a leftover first
   left="$(certs_sh 'cd /data && if [ -e "certificates.replaced/$1.crt" ]; then echo yes; else echo no; fi')"
   [ "$left" = no ] ||
@@ -171,11 +135,8 @@ if [ -n "$fresh" ]; then
   lem_say "renew: --fresh: the present certificate moved aside (certificates.replaced/)"
 fi
 args=(--profile acme run --rm --no-deps)
-# HTTP-01 needs lego's port 80 published (run does not publish by default).
 if [ "$LEM_ROLE" = turn ]; then args+=(--service-ports); fi
 lego_args=()
-# A DNS provider other than Route 53 (self-hosters): its credentials, as
-# lego's dotenv file, 0600 uid 64101, mounted with the other lego secrets.
 if [ "$LEM_ROLE" = cp ] && [ -f "$LEM_ETC/secrets/lego/lego.env" ]; then lego_args+=(--env-file /run/secrets/lego.env); fi
 st=0
 lem_compose "${args[@]}" lego run ${lego_args[@]+"${lego_args[@]}"} "$@" || st=$?
@@ -184,7 +145,6 @@ after="$(digest)"
 empty="$(printf '' | sha256sum | cut -d' ' -f1)"
 { [ "$after" != "$empty" ] && cert_ok; } || lem_die "renew: lego finished but there is no certificate"
 if [ -n "$fresh" ]; then
-  # The new certificate is in place and parses: only now is the old one dropped.
   fresh_done=1
   certs_sh 'rm -rf /data/certificates.replaced'
 fi
@@ -194,10 +154,8 @@ if [ "$before" = "$after" ]; then
   exit 0
 fi
 lem_say "renew: a new certificate ($(lem_cert_cat | openssl x509 -noout -enddate 2>/dev/null || echo 'end date unknown'))"
-# The certificate and the key lego left are a pair: the same public key.
-# A mismatched pair is never loaded: nginx would refuse it at its next
-# start, and coturn's TLS would fail. The running service keeps the pair
-# it has in memory. The key is read as lego's user and compared on the host.
+# A mismatched pair is never loaded: nginx would refuse it at its next start,
+# and coturn's TLS would fail.
 pair_ok() {
   local c k
   c="$(lem_cert_cat | openssl x509 -noout -pubkey 2>/dev/null)" || return 1
@@ -207,10 +165,8 @@ pair_ok() {
 pair_ok || lem_die "renew: the new certificate and key in lego's certificates/ ($(lem_cert_name).crt, $(lem_cert_name).key) do not match: nothing reloaded, the running service keeps its previous pair; do not restart it, run lem-renew --renew-force"
 if [ "$LEM_ROLE" = cp ]; then
   if lem_running nginx; then
-    # Only onto a certificate that covers what nginx serves (above): nginx
-    # keeps the previous one in memory otherwise. Its names read again:
-    # nginx may have been created since the run began (a lem-up beside the
-    # first issuance; the lock is lem-renew's alone).
+    # Names read again: nginx may have been created since the run began (the
+    # lock is lem-renew's alone).
     served_host="$(lem_nginx_env LEM_APP_HOST || true)"
     served_suffix="$(lem_nginx_env LEM_ORIGIN_SUFFIX || true)"
     reload=1

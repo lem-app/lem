@@ -2,21 +2,17 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# ---------------------------------------------------------------------------
-# `lem-control admin` on the CP instance, in a one-off
-# container of the server's image, as its user (never root, which could
-# leave root-owned -wal/-shm files), with no network, beside the running
-# server or with it stopped:
+# `lem-control admin` in a one-off container of the server's image, as its
+# user: root could leave root-owned -wal/-shm files.
 #
 #   lem-admin allow google owner@example.org
 #   lem-admin allow github https://github.com 1234567
 #   lem-admin disallow google someone@example.org
 #   lem-admin list
-#   lem-admin entitle u_... relay=20GB --note "why"   (a user's limits)
-#   lem-admin reports                                  (abuse reports)
+#   lem-admin entitle u_... relay=20GB --note "why"
+#   lem-admin reports
 #   lem-admin check | new-permit-key | revoke-sessions --all |
-#             raise-epochs --by 1000 | revoke-machine m_...   (restore steps)
-# ---------------------------------------------------------------------------
+#             raise-epochs --by 1000 | revoke-machine m_...
 set -euo pipefail
 # shellcheck source=lem-common.sh
 . "$(dirname "$(readlink -f "$0")")/lem-common.sh"

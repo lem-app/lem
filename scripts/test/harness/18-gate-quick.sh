@@ -1,12 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
-# ---------------------------------------------------------------------------
-# Harness tests, section 18: gate-quick.
 # Sourced by scripts/test/harness-test.sh; not run alone.
-# ---------------------------------------------------------------------------
 
-# ---- 18. scripts/gate.sh --quick: the runtime specs a change reaches -----------
 # A planted tree: specs, the libs they import (one through another), and
 # dashboard files, in the repository gate.sh runs in.
 QS=web/tests-runtime/tests/specs QL=web/tests-runtime/tests/lib

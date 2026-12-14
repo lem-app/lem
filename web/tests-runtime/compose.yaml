@@ -1,18 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# The browser runtime harness (web/tests-runtime/README.md): the real
-# resource-frame runtime and dashboard, against a fake control plane and a
-# fake host, driven by Playwright. Run it through scripts/runtime-e2e.sh,
-# which names the project (one a topology, per run) and gives the subnet
-# (RT_NET, the first three octets of a /24 no other network uses), so runs
-# from any number of checkouts go at once and never meet the end-to-end
-# harness (e2e/, scripts/e2e.sh). Containment as there: one `internal`
-# network, no published ports, no bind mounts, no Docker socket, no
-# --privileged, no host networking; certificates are made per run.
-#
-# A split run (RT_SPLIT=k) is k of these topologies, each with its own
-# runner, never one network holding several.
+# Run through scripts/runtime-e2e.sh. Containment: one `internal` network,
+# no published ports, no bind mounts, no Docker socket, no --privileged, no
+# host networking. A split run is that many topologies, never one network
+# holding several.
 
 networks:
   rt:
@@ -27,10 +19,7 @@ volumes:
 x-image: &image
   context: ../..
   dockerfile: web/tests-runtime/images/Dockerfile
-  # Every Lem harness image carries them: the scripts remove only what does,
-  # and a checkout's images by its path (scripts/e2e-clean.sh --mine, --stale).
-  # The tags are the checkout's own (RT_TAG, local-<checkout id>: see
-  # scripts/lib/build.sh), so a build in another checkout never moves them.
+  # The clean-up scripts remove only images that carry these labels.
   labels: { org.lem.harness: runtime, org.lem.checkout: "${LEM_CHECKOUT:-}" }
 
 x-common: &common

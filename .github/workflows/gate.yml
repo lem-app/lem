@@ -1,73 +1,20 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# The gate: one verdict, the `gate` job, the one check to require, on a
-# pull request and in the merge queue. The plan (scripts/ci-paths.sh) says
-# what the change needs; it fails closed (a path no suite claims, or CI
-# itself, runs everything of the tier):
-#   - a pull request runs the fast tier, the quick signal, on its merge
-#     commit against its base: the gate-tier checks below in their short
-#     form, no full-tier suite; with the full-ci label, everything (a full
-#     run before queueing, when asked for);
-#   - the merge queue runs the queue tier on each entry's head, the very
-#     commit that becomes main, against where it leaves main (the merge
-#     base of the head with main): every pull request of the group up to
-#     that entry, so the entry that is merged last holds every suite an
-#     earlier one needed. The gate-tier checks and the full-tier suites
-#     the paths reach.
-# Then, all at once:
-#   - always: licence headers, vocabulary, the retry-reporter copies;
-#   - the dashboard check (tsc -b, eslint, prettier, vitest, build, the
-#     dashboard rules of scripts/check-rules.mjs);
-#   - Go: build, vet, darwin cross-checks (the queue's only), node --test,
-#     every package's tests once (go.yml's job instead when the full
-#     tier's Go runs: the same steps with -race added, the harness tests
-#     too); beside it the harness scripts' tests, a job of their own (also
-#     when only the checks and hooks they cover changed); in the queue,
-#     for a control-plane change, go test -race over the control plane and
-#     protocol packages, a job of its own;
-#   - the browser runtime suite, every spec on Chromium, in eight shards
-#     (scripts/runtime-e2e.sh, RT_SHARD), each split by test between two
-#     Playwright runners (RT_SPLIT), each with its own fakes;
-#   - the end-to-end smoke lane (enrolment, the smoke set on Chromium, the
-#     egress check), and for a control-plane change e2e.yml's control-plane
-#     set: every e2e spec on Chromium, sharded; in the queue, in place of
-#     the smoke lane, also the protocol suite, sharded, the allowance,
-#     samesite and cut lanes;
-#   - the full tier, called here when the plan says so (in the queue: paths
-#     where the engines differ or the engine changes, a suite's own paths;
-#     on a pull request only with the full-ci label): runtime-e2e.yml
-#     (WebKit, Firefox), e2e.yml with Firefox and WebKit, go.yml (-race,
-#     tmux), bundle.yml, installer.yml, macos.yml, macos-installer.yml;
-#   - on a pull request that adds or edits runtime specs (`burn_in`):
-#     burn-in.yml, those specs alone (of a sweep over many, those whose
-#     code changed), every test ten times on each engine with no retry, so
-#     a flaky new test is caught before the queue.
-# A browser test that passes only on its retry fails a pull request's run;
-# in the queue it is reported, not fatal (the plan's retried_pass, from
-# scripts/retried-pass.sh, passed down to every browser suite).
-# `gate` checks each job against the plan: one the plan asked for must
-# have passed, one it did not must have been skipped, and a missing or
-# malformed plan fails it.
+# The one check to require, on a pull request and in the merge queue. The
+# plan (scripts/ci-paths.sh) fails closed: a path no suite claims, or CI
+# itself, runs everything of the tier. `gate` checks each job against the
+# plan: one asked for must have passed, one not asked for must have been
+# skipped, and a missing or malformed plan fails it.
 #
-# The plan job records the tree the run tests (artifact
-# gate-tested-tree-<tree>). The queue fast-forwards main to the very commit
-# its run tested, so main's push run of that commit skips each full-tier
-# suite the queue's run passed (reuse.yml, scripts/ci-reuse.sh;
-# release-check.yml checks the same proof). The proof rests on GitHub's
-# record of the run (event merge_group, head_sha the commit, its
-# referenced_workflows at it) and of the push (the queue's), the artifact
-# only cross-checks it. Not reused: the e2e suite (main runs its full
-# form), and any push that changes .github/ or scripts/.
+# Main's push run of the queue's commit reuses the full-tier suites this run
+# passed (reuse.yml). The proof rests on GitHub's record of the run; the
+# tested-tree artifact only cross-checks it.
 #
-# Every pull_request event this workflow takes runs the whole gate, the
-# verdict job named `gate` every time: an edit or a label too. A newer run
-# on the head may be the one GitHub reads, so no run may test less. One
-# concurrency group per pull request: a newer event's run cancels the older
-# one, whose `gate` sees its cancelled jobs and is red (green only if every
-# job it asked for had already passed). Each queue run has a group of its
-# own: none cancels another, nor a pull request's.
-# scripts/gate.sh runs this gate locally.
+# Every pull_request event runs the whole gate, an edit or a label too: a
+# newer run on the head may be the one GitHub reads, so no run may test less.
+# A newer event's run cancels the older one, whose `gate` then sees its
+# cancelled jobs and is red. Queue runs never cancel one another.
 #
 # No `continue-on-error`: a red gate must be red.
 
@@ -125,10 +72,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # A pull request: the merge commit and its first parent, the base
-          # it merges into. The queue: the head's whole history (the plan
-          # fetches the base branch itself). A string: a bare 0 is false in
-          # an expression, so `&& 0 || 2` would give 2.
+          # Quoted: a bare 0 is false in an expression, so `&& 0 || 2` gives 2.
           fetch-depth: ${{ github.event_name == 'merge_group' && '0' || '2' }}
           persist-credentials: false
 
@@ -145,13 +89,11 @@ jobs:
           if [ "$EVENT" = pull_request ] && [ "$FULL_LABEL" != true ]; then
             CI_TIER=fast scripts/ci-paths.sh HEAD^1 HEAD | tee -a "$GITHUB_OUTPUT"
           elif [ "$EVENT" = merge_group ]; then
-            # From the head's merge base with the base branch, not the
-            # event's base_sha (the previous entry's head): everything this
-            # entry would bring to main, every earlier entry included.
+            # The merge base with the base branch, not the event's base_sha
+            # (the previous entry's head): every earlier entry included.
             [[ "$QUEUE_HEAD" =~ ^[0-9a-f]{40}$ && "$QUEUE_BASE_REF" =~ ^refs/heads/[A-Za-z0-9._/-]+$ ]]
             [ "$(git rev-parse HEAD)" = "$QUEUE_HEAD" ]
-            # The checkout fetches the queue's ref alone: the base branch's
-            # tip is fetched here (a public repository, no token needed).
+            # The checkout fetches the queue's ref alone.
             b="${QUEUE_BASE_REF#refs/heads/}"
             git fetch --no-tags origin "+refs/heads/$b:refs/remotes/origin/$b"
             base="$(git merge-base HEAD "refs/remotes/origin/$b")"
@@ -159,16 +101,12 @@ jobs:
             git merge-base --is-ancestor "$base" "$QUEUE_HEAD"
             CI_TIER=queue scripts/ci-paths.sh "$base" "$QUEUE_HEAD" | tee -a "$GITHUB_OUTPUT"
           elif [ "$EVENT" = pull_request ]; then
-            # The full-ci label: everything, and the burn-in of the specs
-            # the pull request changes.
             CI_FULL=1 scripts/ci-paths.sh HEAD^1 HEAD | tee -a "$GITHUB_OUTPUT"
           else
             CI_FULL=1 scripts/ci-paths.sh | tee -a "$GITHUB_OUTPUT"
           fi
 
-      # A browser test that passes only on its retry: reported, not fatal,
-      # in the queue; the run fails for it on a pull request. Decided here
-      # alone, from the event (scripts/retried-pass.sh), and passed down.
+      # Decided here alone and passed down to every browser suite.
       - name: What a pass only on retry does (scripts/retried-pass.sh)
         id: retried
         shell: bash
@@ -177,12 +115,8 @@ jobs:
           REF: ${{ github.ref }}
         run: scripts/retried-pass.sh | tee -a "$GITHUB_OUTPUT"
 
-      # The tree this run tests: every job checks out the same commit (a
-      # pull request's refs/pull/N/merge as it was when the run started, the
-      # queue's group head). Recorded as an artifact's name, which the API
-      # lists: main's push run of the queue's commit reuses this run's
-      # full-tier suites (reuse.yml, scripts/ci-reuse.sh), and
-      # release-check.yml checks it.
+      # An artifact's name, because the API lists names: reuse.yml and
+      # release-check.yml read it.
       - name: The tree under test
         id: tree
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
@@ -225,8 +159,6 @@ jobs:
           persist-credentials: false
       - name: Check SPDX license headers
         run: ./scripts/check-license-headers.sh
-      # An applied migration's pins (shipped checksums, statement hashes)
-      # that were there at the merge base are neither modified nor removed.
       - name: Migration pins (scripts/check-migration-pins.sh)
         run: ./scripts/check-migration-pins.sh
       - name: Check Lem's vocabulary (scripts/check-terms.sh)
@@ -287,12 +219,8 @@ jobs:
       - name: Build
         if: '!cancelled()'
         run: pnpm run build
-      # The dashboard rules (scripts/check-rules.mjs): no hand-written
-      # CSS, a reason on any disabled `any` or `!` rule, tsc -b only, and no
-      # external origin in dist (the allowed strings load nothing), each
-      # first shown to fail on a planted tree. dist must exist
-      # here, or the origins check would not run; so must the runtime and
-      # e2e suites, or no test import from them would be found.
+      # Without dist the origins check would not run; without the runtime
+      # and e2e suites no test import from them would be found.
       - name: Dashboard rules (scripts/check-rules.mjs)
         if: '!cancelled()'
         run: |
@@ -301,9 +229,7 @@ jobs:
           node scripts/check-rules.mjs --self-test
           node scripts/check-rules.mjs
 
-  # Not where go-full runs: its go job is this one with the race pass and
-  # the harness tests. Here the harness tests are a job of their own, so
-  # the two run at once.
+  # The harness tests are a job of their own here, so the two run at once.
   go:
     name: go (gate)
     needs: plan
@@ -323,18 +249,14 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # No race pass here: go-race-cp's for a control-plane change in the
-      # queue, the whole of it go.yml's. A pull request skips the darwin
-      # cross-build too: every Go change's queue run has it, here or in
-      # go.yml.
+      # The race pass is go-race-cp's and go.yml's. A pull request skips the
+      # darwin cross-build: every Go change's queue run has it.
       - name: Build, vet and test in Docker (scripts/go-test.sh)
         env:
           LEM_GO_TEST_RACE: "0"
           LEM_GO_TEST_DARWIN: ${{ needs.plan.outputs.tier == 'fast' && '0' || '1' }}
         run: ./scripts/go-test.sh
 
-  # Wherever go runs, and where only the checks and hooks the harness tests
-  # cover changed.
   harness:
     name: harness tests
     needs: plan
@@ -357,7 +279,6 @@ jobs:
       - name: Harness script tests (scripts/harness-test.sh)
         run: ./scripts/harness-test.sh
 
-  # The queue's only: a pull request's quick signal does without it.
   go-race-cp:
     name: go -race (control plane, protocol)
     needs: plan
@@ -410,11 +331,9 @@ jobs:
           RT_OUT: ${{ runner.temp }}/rt-out
           RT_PROJECT: chromium
           RT_SHARD: ${{ matrix.shard }}/8
-          # Two runners per shard, each with fakes of its own: sixteen parts.
-          # Split by test (--fully-parallel), not by file: the largest spec
-          # files would otherwise set the wall time. No test relies on one
-          # before it: each empties the workspaces and undoes the hooks it
-          # set (and a retry already runs a test alone).
+          # Split by test, not by file: the largest spec files would
+          # otherwise set the wall time. Safe because each test empties the
+          # workspaces and undoes the hooks it set.
           RT_SPLIT: "2"
           LEM_RETRIED_PASS: ${{ needs.plan.outputs.retried_pass }}
         run: ./scripts/runtime-e2e.sh --fully-parallel
@@ -435,7 +354,6 @@ jobs:
           else
             echo "no test needed a retry"
           fi
-      # The retried tests' rows, for the nightly list of them.
       - name: Upload the retried tests' record
         if: always() && needs.plan.outputs.retried_pass == 'report'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -511,9 +429,6 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # The control plane's e2e set (e2e_cp: on a pull request its Chromium
-  # shards, in the queue every lane but Firefox and WebKit), or every lane
-  # (e2e_full).
   e2e:
     needs: plan
     if: needs.plan.outputs.e2e_cp == 'true'
@@ -573,15 +488,13 @@ jobs:
       actions: read
     uses: ./.github/workflows/macos-installer.yml
 
-  # The runtime specs a pull request adds or edits, repeated (burn_in).
   burn-in:
     needs: plan
     if: needs.plan.outputs.burn_in == 'true'
     uses: ./.github/workflows/burn-in.yml
 
-  # The one check to require. It always runs and always reports, under the
-  # one name: `always()`, not `!cancelled()`, since a skipped required check
-  # counts as passed, and a cancelled run's gate must see its cancelled jobs.
+  # `always()`, not `!cancelled()`: a skipped required check counts as
+  # passed, and a cancelled run's gate must see its cancelled jobs.
   gate:
     name: gate
     if: always()

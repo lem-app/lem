@@ -1,66 +1,28 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# The installer half of the macOS CI, separate from macos.yml (the engine
-# runtime's darwin tests):
-#
-# - release (ubuntu): the TEST releases v0.1.0 and v0.2.0 through the real
-#   pipeline (scripts/release/package.sh, docker/macos-test-release.
-#   Dockerfile): lem_testkeys builds listing the darwin/arm64 tarball,
-#   signed by test key A. A release build lists it too since the darwin gate opened (DARWIN_IN_RELEASE=1).
-# - macos (macos-15 arm64): checks the image property the lane rests on
-#   (the job's shell is in the console user's gui/<uid> session), writes
-#   the guard's boot-bound marker, runs the installer's
-#   darwin tests natively, serves the releases over HTTPS on 127.0.0.1 and
-#   runs e2e/macos/install-test.sh: install.sh's macOS refusals, install.sh
-#   -> lem install --no-enroll with gg.lem.tmux running and no engine plist,
-#   a repair run, an update of that machine (install.sh of v0.2.0), lem
-#   uninstall typed in a Lem terminal (the detached re-run), install and
-#   uninstall again at once; then, with the fixture's enrollment, lem
-#   install starting gg.lem.engine next to it, then the updates: a
-#   forced-unhealthy lem update rolled back, the update again, lem status,
-#   lem update --rollback, --restart-terminals, lem uninstall; then
-#   e2e/macos/legacy-test.sh: a Mac installed by v0.1.3 (built from its
-#   published source as legacy-0.0.3) upgraded by install.sh of v0.2.0.
-# - shipped (macos-15 arm64, a fresh VM): release-verify.yml's macOS steps
-#   (e2e/macos/shipped-test.sh) over the same test releases: install.sh
-#   piped from curl, no quarantine and the ad-hoc signature on what it
-#   installed, lem status, lem update fetching v0.2.0 over HTTPS, --rollback,
-#   lem uninstall. So release-verify's macOS job has run before the darwin
-#   gate opens.
-#
-# The VM is disposable: the job uses sudo (the marker) and drives launchd as
-# the runner user, which it may only do on a GitHub-hosted runner (checked
-# first, and again by install-test.sh). No `continue-on-error`.
+# The VM is disposable: the jobs use sudo, change the System keychain and
+# drive launchd as the runner user, which they may only do on a GitHub-hosted
+# runner (checked first, and again by the e2e/macos scripts). No
+# `continue-on-error`.
 
 name: macOS installer
 
-# The full tier (gate.yml says what each run gets): every push to main
-# the queue's run did not prove, the merge queue when its paths need it
-# (scripts/ci-paths.sh, output `macos_installer`), and a pull request with the full-ci
-# label: gate.yml calls it then, and its result is part of the gate's
-# verdict.
-#
 on:
   push:
     branches: [main]
   workflow_dispatch:
-  # gate.yml, in the queue or on a pull request whose plan needs this
-  # suite: inside the gate's verdict, under the gate's concurrency group.
   workflow_call:
 
-# No concurrency group: every push to main gets its own run (none is
-# replaced by a newer one), and a call runs under gate.yml's.
+# No concurrency group: no push run may replace another; a call runs under
+# gate.yml's.
 
 permissions:
   contents: read
 
 jobs:
-  # On a push to main, first: did this suite pass on this very commit, in
-  # the merge queue's run that put it on main (reuse.yml,
-  # scripts/ci-reuse.sh)? Its jobs run unless that is proven (a failed or
-  # skipped check runs them); gate.yml's call, the schedule and
-  # workflow_dispatch skip the check and run them.
+  # The jobs run unless the queue's run that put this commit on main is
+  # proven to have passed this suite.
   reuse:
     if: github.event_name == 'push'
     permissions:
@@ -101,8 +63,7 @@ jobs:
         with:
           # Named by the run alone: re-running only a failed macOS job keeps
           # this job's upload from the earlier attempt, so the attempt's
-          # number would name an artifact that does not exist. A re-run of
-          # this job replaces it (overwrite), from the run's same commit.
+          # number would name an artifact that does not exist.
           name: macos-test-releases-${{ github.run_id }}
           overwrite: true
           path: ${{ runner.temp }}/releases
@@ -216,9 +177,7 @@ jobs:
           LEM_FIXTURE: ${{ runner.temp }}/fixture
         run: bash e2e/macos/install-test.sh "$RUNNER_TEMP/releases"
 
-      # The move from before v0.1.4 (delete after v0.2, with
-      # internal/install/legacy.go): a Mac installed by v0.1.3, built from
-      # its published source, upgraded by this tree's install.sh.
+      # Delete after v0.2, with internal/install/legacy.go.
       - name: a v0.1.3 Mac upgraded by install.sh (e2e/macos/legacy-test.sh)
         env:
           CURL_CA_BUNDLE: ${{ runner.temp }}/tls/ca.crt
@@ -247,11 +206,8 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # release-verify.yml's macOS job, run now
-  # against the test releases so that every step of it has run before the
-  # darwin gate opens: a fresh VM, `curl … | sh` of install.sh, lem update
-  # fetching the newer release over HTTPS (Go's TLS, so the test CA is put
-  # in the System keychain of this disposable VM), --rollback, uninstall.
+  # release-verify.yml's macOS steps against the test releases, so every
+  # one of them has run before a real release needs it.
   shipped:
     name: curl | sh, update over HTTPS, rollback, uninstall (macos-15 arm64, release-verify's steps)
     needs: release
@@ -307,8 +263,8 @@ jobs:
       - name: Serve them over HTTPS on 127.0.0.1:8443; trust the test CA (System keychain, this VM only)
         run: |
           set -eu
-          # The server built with the releases (no Go on this VM, as on the
-          # owner's Mac); artifacts lose the executable bit.
+          # No Go on this VM, as on a user's Mac; artifacts lose the
+          # executable bit.
           install -m 0755 "$RUNNER_TEMP/releases/fixture-darwin-arm64" "$RUNNER_TEMP/fixture"
           mkdir -p "$RUNNER_TEMP/tls"
           "$RUNNER_TEMP/fixture" gen-cert -dir "$RUNNER_TEMP/tls"
@@ -336,9 +292,6 @@ jobs:
             --version 0.1.0 --mirror https://127.0.0.1:8443/v0.1.0 --keys "$keys" --test-build \
             --update-mirror https://127.0.0.1:8443/v0.2.0 --update-version 0.2.0
 
-      # release-verify's own path (no --update-mirror): lem update --check
-      # and --version of the installed release, here against the mirror in
-      # place of GitHub.
       - name: curl | sh of v0.1.0, lem update --check and --version v0.1.0, uninstall (release-verify's path)
         env:
           CURL_CA_BUNDLE: ${{ runner.temp }}/tls/ca.crt
@@ -358,9 +311,8 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # The suite's one result, under a name no re-shard changes: green when
-  # every job passed, or when reuse.yml proved the suite on main's first
-  # attempt and every job was skipped for it, as lem-green counts a reuse.
+  # Under a name no re-shard changes. A proven reuse counts on the first
+  # attempt only, as lem-green counts one.
   verdict:
     name: macos-installer verdict
     if: always()

@@ -2,28 +2,14 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# ---------------------------------------------------------------------------
-# The restore, steps 2-6, on a CP instance whose data directory
-# came from a snapshot (or, with --from, from lem-backup's tar), with
-# lem-control not running: the instance booted with the restore gate
-# removed (lem-gate-boot, on a new instance id; and the restore launch
-# script, deploy/host/restore-user-data.yaml), and the secrets were copied
-# in by SSH (docs/operations/backup-restore.md, step 1).
+# The restore, steps 2-6 of docs/operations/backup-restore.md, on a CP
+# instance whose data came from a snapshot (or --from, lem-backup's tar), with
+# lem-control stopped by the restore gate.
 #
 #   lem-restore [--from backup.tar] [--revoke-machine m_...]... --yes
 #
-#   2. a fresh permit-signing key (lem-control admin new-permit-key): the
-#      next start withdraws whatever key the snapshot held;
-#      then the database's integrity check;
-#   3. revoke-sessions --all;
-#   4. raise-epochs --by 1000: the restored epochs may be below what the
-#      machines have seen since the snapshot, and engines refuse those;
-#   5. revoke-machine for every removal or key replacement made after the
-#      snapshot that the owner knows of (the restored database has the old
-#      key);
-#   6. the gate opened and the stack started (lem-up). Then move the static
-#      IP to this instance, by hand (docs/operations/backup-restore.md).
-# ---------------------------------------------------------------------------
+# raise-epochs: the restored epochs may be below what the machines have seen
+# since the snapshot, and engines refuse those.
 set -euo pipefail
 # shellcheck source=lem-common.sh
 . "$(dirname "$(readlink -f "$0")")/lem-common.sh"
@@ -68,8 +54,8 @@ for m in ${revoke[@]+"${revoke[@]}"}; do
 done
 
 lem_say "restore 6: opening the restore gate and starting the stack"
-# Opened on this instance: its id is recorded, so lem-gate-boot leaves the
-# gate open at the next boot here, and closes it on any other instance.
+# Opened here, this instance's id is recorded: lem-gate-boot keeps the gate
+# open on the next boot here and closes it on any other instance.
 lem_gate_reopen
 "$LEM_BUNDLE/deploy/bin/lem-up"
 cat >&2 <<EOF

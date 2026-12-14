@@ -2,19 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# ---------------------------------------------------------------------------
-# The weekly maintenance window (lem-maintenance.timer, at
-# LEM_MAINTENANCE_CALENDAR): reboots the instance if an unattended update
-# asked for it (/var/run/reboot-required), and only then. Unattended
-# upgrades never reboot by themselves. A CP reboot makes
-# every open tab reconnect once; the stack comes back by its restart
-# policies and lem-stack.service.
-#
-# On a TURN instance with the relay meter it first rotates coturn's log
-# the previous week's file goes, the current one
-# is renamed turn.log.1, and coturn, sent SIGHUP, opens a new turn.log. The
-# meter drains the renamed file before it moves to the new one.
-# ---------------------------------------------------------------------------
+# The weekly maintenance window: reboots only if an unattended update asked
+# for it. A CP reboot makes every open tab reconnect once.
 set -euo pipefail
 # shellcheck source=lem-common.sh
 . "$(dirname "$(readlink -f "$0")")/lem-common.sh"

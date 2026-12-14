@@ -2,39 +2,23 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# ---------------------------------------------------------------------------
-# Verify every tracked source file carries the AGPL SPDX license header: the
-# SPDX line, then the copyright line, in the file's comment syntax, and no more.
+# Every tracked source file carries the AGPL header: the SPDX line, then the
+# copyright line, in the file's comment syntax, and no more.
 #
-# Usage:
-#   ./scripts/check-license-headers.sh
-#
-# Exits 0 when every checked file has the header, 1 otherwise (a missing
-# header, or the long notice the header replaced). In GitHub
-# Actions it also emits ::error annotations so offending files are flagged
-# inline on the pull request diff.
-# ---------------------------------------------------------------------------
+#   scripts/check-license-headers.sh
 
 set -euo pipefail
 
-# Run from the repository root regardless of where the script was invoked.
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
 
 readonly SPDX_TAG='SPDX-License-Identifier: AGPL-3.0-or-later'
 
-# How many leading lines to scan. Generous enough to allow a shebang, a
-# coding declaration, or a short banner comment above the SPDX line.
 readonly HEADER_SCAN_LINES=20
 
-# Source extensions that require a header.
 readonly -a SOURCE_GLOBS=('*.py' '*.ts' '*.tsx' '*.js' '*.jsx' '*.go')
 
-# --- Exclusions: generated / vendored trees --------------------------------
-# `git ls-files` already skips anything gitignored (node_modules/, dist/,
-# .venv/ are all gitignored here), so these are belt-and-braces: they keep the
-# script honest if it is ever pointed at a dirty tree or those paths get
-# accidentally tracked.
+# `git ls-files` skips gitignored trees already; these cover a dirty tree.
 readonly -a EXCLUDE_DIRS=(
   'node_modules'
   'dist'
@@ -43,9 +27,7 @@ readonly -a EXCLUDE_DIRS=(
   '__pycache__'
 )
 
-# --- Exclusions: build/tooling configuration -------------------------------
-# Config files do not need license headers. These are tool configuration, not product source.
-# This is a category exemption, not an allowlist of mistakes.
+# Tool configuration, not product source.
 readonly -a EXCLUDE_FILE_GLOBS=(
   '*.config.js'
   '*.config.cjs'
@@ -54,13 +36,9 @@ readonly -a EXCLUDE_FILE_GLOBS=(
   '*.config.mts'
 )
 
-# --- Allowlist: pre-existing violations ------------------------------------
-# Real source files that are missing the header, grandfathered in. NEW files
-# without a header still fail. Every entry here is a bug to be fixed, not a
-# permanent exemption: remove the line as soon as the header is added. Empty.
+# Source files missing the header; each entry is a bug to fix. Empty.
 readonly -a ALLOWLIST=()
 
-# Emit a GitHub Actions annotation when running in CI, otherwise stay quiet.
 annotate_error() {
   local file="$1" title="${2:-Missing license header}" msg="${3:-"$1 is missing '$SPDX_TAG'"}"
   if [[ -n "${GITHUB_ACTIONS:-}" ]]; then
@@ -68,7 +46,6 @@ annotate_error() {
   fi
 }
 
-# True when $1 lives under any excluded directory, at any depth.
 is_excluded_dir() {
   local path="$1" dir
   for dir in "${EXCLUDE_DIRS[@]}"; do
@@ -79,7 +56,6 @@ is_excluded_dir() {
   return 1
 }
 
-# True when $1 matches an excluded (config-file) glob.
 is_excluded_file() {
   local path="$1" glob
   for glob in "${EXCLUDE_FILE_GLOBS[@]}"; do
@@ -91,7 +67,6 @@ is_excluded_file() {
   return 1
 }
 
-# True when $1 is grandfathered in.
 is_allowlisted() {
   local path="$1" entry
   for entry in "${ALLOWLIST[@]}"; do
@@ -100,15 +75,12 @@ is_allowlisted() {
   return 1
 }
 
-# True when $1 carries the SPDX tag in its first $HEADER_SCAN_LINES lines.
 has_header() {
   head -n "$HEADER_SCAN_LINES" -- "$1" 2>/dev/null | grep -qF -- "$SPDX_TAG"
 }
 
-# Prints the form of $1's header: "short" (the SPDX line, then the copyright
-# line with the same comment prefix), "long" (the licence's prose follows it:
-# the full text lives in LICENSE, so one copy per file only drifts), or
-# "missing".
+# Prints "short", "missing", or "long" (the licence's prose follows the
+# header: the full text lives in LICENSE, so a copy per file only drifts).
 header_form() {
   head -n "$((HEADER_SCAN_LINES + 20))" -- "$1" 2>/dev/null | awk -v tag="$SPDX_TAG" -v scan="$HEADER_SCAN_LINES" '
     function done(form) { print form; found = 1; exit }
@@ -127,10 +99,8 @@ header_form() {
   '
 }
 
-# --- Exemption: files derived from BitBang (MIT) ----------------------------
-# Lem is a fork of BitBang. These files are derived from it, keep its MIT
-# licence (THIRD_PARTY_NOTICES.md) and must NOT gain an AGPL header. A file
-# not listed here is Lem's and needs the header.
+# Derived from BitBang: they keep its MIT licence and must NOT gain an AGPL
+# header. A file not listed here is Lem's and needs the header.
 readonly -a BITBANG_DERIVED=(
   'internal/control/web/connection.js'
   'internal/control/web/device-shim.js'
@@ -167,13 +137,9 @@ load_imported() {
   for path in "${BITBANG_DERIVED[@]}"; do IMPORTED["$path"]=1; done
 }
 
-# --- Exemption: vendored third-party files ---------------------------------
-# Files copied verbatim from a third-party package (xterm.js, say) keep their
-# own licence (THIRD_PARTY_NOTICES.md section 3) and must NOT gain an AGPL
-# header. The list is third_party/vendored.sha256, which pins each file's
-# content: a listed file is exempt only while it matches its hash, and a
-# mismatch fails the gate. An edited vendored file, or a new file beside
-# them, therefore gets no exemption until a reviewed manifest change says so.
+# Vendored files keep their own licence and must NOT gain an AGPL header. A
+# listed file is exempt only while it matches its pinned hash, so an edited
+# vendored file, or a new one beside them, needs a reviewed manifest change.
 readonly VENDORED_MANIFEST='third_party/vendored.sha256'
 # Trees holding only vendored files: every file in them must be listed.
 readonly VENDORED_TREES=('internal/control/web/vendor')
@@ -209,8 +175,7 @@ main() {
     return 1
   fi
 
-  # Every file in a vendored tree is listed (and so pinned): nothing rides
-  # along unpinned beside the vendored files (a source map, a worker).
+  # Nothing rides along unpinned beside the vendored files (a source map, a worker).
   local -a unlisted=()
   while IFS= read -r -d '' file; do
     [[ -n "${VENDORED[$file]:-}" ]] || unlisted+=("$file")
@@ -239,8 +204,7 @@ main() {
 
     if is_allowlisted "$file"; then
       skipped=$((skipped + 1))
-      # Keep the allowlist from rotting: tell maintainers when an entry is no
-      # longer needed. A warning, not a failure, so a fix PR is never blocked.
+      # A warning, not a failure, so a fix is never blocked.
       if has_header "$file"; then
         printf 'notice: %s now has a license header - remove it from ALLOWLIST in %s\n' \
           "$file" "${BASH_SOURCE[0]}" >&2

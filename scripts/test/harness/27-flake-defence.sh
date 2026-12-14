@@ -1,12 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
-# ---------------------------------------------------------------------------
-# Harness tests, section 27: flake-defence.
 # Sourced by scripts/test/harness-test.sh; not run alone.
-# ---------------------------------------------------------------------------
 
-# ---- 27. the burn-in of changed specs, and the nightly flake report ----
 # A planted tree: two specs, one of them big, and a lib.
 FS=web/tests-runtime/tests/specs FL=web/tests-runtime/tests/lib
 mkdir -p "$FS" "$FL"
@@ -112,7 +108,6 @@ check "gate --dry-run: a changed spec: the burn-in, named" \
 printf 'docs/x.md\n' >"$BF/gate-docs"
 check "gate --dry-run: no spec changed: no burn-in" bash -c '! bash scripts/gate.sh --dry-run --files "$1" | grep -q burn' _ "$BF/gate-docs"
 
-# ---- gate.yml: every job but the plan's own is in the verdict ----
 # A job the verdict does not name could fail and leave the gate green; one
 # missing from its needs would not even be waited for.
 verdict_whole() { # gate.yml
@@ -137,7 +132,6 @@ check "gate.yml guard: burn-in out of the verdict's needs fails" vplant needs 's
 check "gate.yml guard: burn-in on another key fails" vplant key "s/^    if: needs.plan.outputs.burn_in == 'true'/    if: needs.plan.outputs.runtime == 'true'/"
 check "gate.yml guard: the plan's burn_in output dropped fails" vplant out '/^      burn_in: /d'
 
-# ---- the new workflows: read-only, pinned, outside every gate ----
 FW=.github/workflows/flake-watch.yml BW=.github/workflows/burn-in.yml
 pinned() { ! grep -E '^\s*(- )?uses: ' "$1" | grep -vE 'uses: (\./\.github/workflows/[a-z-]+\.yml|[a-z-]+/[a-z-]+@[0-9a-f]{40} # v[0-9.]+)$' | grep -q .; }
 for f in "$FW" "$BW"; do
@@ -155,7 +149,6 @@ check "burn-in.yml: the matrix is the plan's, and nothing to repeat runs no job"
 check "flake-watch.yml: in no full-green or deploy table, and gate.yml calls it nowhere" \
   bash -c '! grep -q flake-watch scripts/ci-full-green.sh deploy/bin/lem-green .github/workflows/gate.yml .github/workflows/release-check.yml'
 
-# ---- scripts/flake-report.sh: one report from many runs ----
 # Two runs of one spec on WebKit and one on Chromium, with a describe: a
 # flake, a steady failure, a skipped test, a clean one.
 fr_run() { # engine, then the statuses of tests a, b, c, d

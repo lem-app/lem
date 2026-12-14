@@ -1,12 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
-# ---------------------------------------------------------------------------
-# Harness tests, section 23: subnet-reservations.
 # Sourced by scripts/test/harness-test.sh; not run alone.
-# ---------------------------------------------------------------------------
 
-# ---- 23. lem_pick_subnet: runs picking at once never get the same /24 -------
 # e2e.sh's and bundle-test.sh's pick (lib/build.sh), with the fake docker
 # (no network in use unless planted) and a reservation directory of its own.
 SN=/tmp/sn

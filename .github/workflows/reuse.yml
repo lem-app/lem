@@ -1,16 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# On a push to main, whether a full-tier suite already passed on this very
-# commit: in the merge queue's gate.yml run whose head is this commit, the
-# run of the push that put it on main (scripts/ci-reuse.sh: the proof, and
-# why it fails closed). Each full-tier workflow calls it first on a push,
-# and runs its jobs unless the output `proven` is exactly true: a failed,
-# cancelled or skipped check runs them, and so does a re-run. A queue run
-# that did not run the suite, a push that did not come from the queue, a
-# push that changes CI itself, the schedule and workflow_dispatch run them.
-# release-check.yml's full-green checks the same proof itself for a commit
-# whose run skipped a suite.
+# Whether a full-tier suite already passed on this very commit in the merge
+# queue's run (scripts/ci-reuse.sh: the proof, and why it fails closed).
+# Callers run their jobs unless `proven` is exactly true.
 #
 # The job's name still says "pull request": scripts/ci-full-green.sh and
 # the hosts' deploy/bin/lem-green find it by that name.
@@ -69,6 +62,5 @@ jobs:
           fi
           printf '%s\n' "$out"
           { echo "### $SUITE on $SHA"; echo; printf '%s\n' "$out" | sed 's/^/- /'; } >>"$GITHUB_STEP_SUMMARY"
-          # The output is the contract alone, and last: true only on an
-          # exact proven=true line.
+          # True only on an exact proven=true line.
           if grep -qx 'proven=true' <<<"$out"; then echo proven=true; else echo proven=false; fi >>"$GITHUB_OUTPUT"
