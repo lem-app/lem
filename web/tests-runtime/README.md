@@ -35,7 +35,8 @@ checked before each step to be the IDs just built.
 **Shards.** The specs run one at a time against one pair of fakes: they read the fakes' logs and
 set hooks that hold for the whole fake (`/__rt/global-hooks`, the workspace reset at each sign-in,
 the fake host's test API), so no two tests can share a pair; sharding gives each runner its own
-pair. `RT_SHARD=i/n` is Playwright's `--shard` (by spec file), one per CI matrix job, each on
+pair. `RT_SHARD=i/n` is Playwright's `--shard` (by spec file, or by test with `--fully-parallel`,
+as CI runs it), one per CI matrix job, each on
 its own machine. `RT_SPLIT=k` (2 under `CI` when `RT_SHARD` is not set) starts k topologies and
 splits this run's specs between k runners, each serial against its own. Runner i's output lines
 start `[i] ` from the second; its results are in `out/playwright-<i>/`, and its retried tests are

@@ -23,7 +23,8 @@
 #   scripts/runtime-e2e.sh --project=chromium hostile-app
 #
 # For CI's matrix (and anyone): RT_PROJECT=<engine> adds --project=<engine>;
-# RT_SHARD=<i>/<n> runs Playwright's shard i of n (by spec file), so n
+# RT_SHARD=<i>/<n> runs Playwright's shard i of n (by spec file, or by test
+# with --fully-parallel, as CI runs it), so n
 # runners split the suite, each with its own topology.
 #
 # RT_SPLIT=<k> splits this run's specs (or its RT_SHARD) between k runners
