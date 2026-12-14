@@ -157,7 +157,8 @@ LABELS=(--label "$LEM_LABEL=runtime" --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT"
 IIDFILE="$(mktemp)"
 started=$SECONDS
 lem_builder
-docker buildx build --builder "$LEM_BUILDER" --load --progress "${LEM_BAKE_PROGRESS:-quiet}" "${LABELS[@]}" \
+mapfile -t DEPS < <(lem_deps_contexts web/tests-runtime/images/Dockerfile)
+docker buildx build --builder "$LEM_BUILDER" --load --progress "${LEM_BAKE_PROGRESS:-quiet}" "${LABELS[@]}" "${DEPS[@]}" \
   --iidfile "$IIDFILE" --target box --file web/tests-runtime/images/Dockerfile --tag "$IMAGE" . >/dev/null
 IMAGE_ID="$(cat "$IIDFILE")"
 rm -f "$IIDFILE"
