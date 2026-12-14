@@ -22,9 +22,7 @@ import (
 	"testing"
 )
 
-// TestCommittedVectorsAreGenerated: the files in protocol/ are exactly
-// what this generator writes. A hand edit, or a generator change without
-// regenerating, fails here.
+// A hand edit, or a generator change without regenerating, fails here.
 func TestCommittedVectorsAreGenerated(t *testing.T) {
 	files, err := generate()
 	if err != nil {

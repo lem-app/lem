@@ -15,13 +15,6 @@
 
 package host
 
-// The test harness: a fake control plane speaking the wire contract over a
-// TLS WebSocket (its certificate trusted through LEM_CA_FILE, as the real
-// dialer verifies it), a fake monotonic clock, a fake resource side, and
-// an in-process pion peer standing in for the browser's runtime frame. It
-// follows the shape of the fork's connector harness (upstream
-// internal/engine/client/e2e_harness_test.go).
-
 import (
 	"bytes"
 	"context"
@@ -82,8 +75,6 @@ func rand32() []byte {
 	return b
 }
 
-// ---- fake monotonic clock ----
-
 type fakeClock struct {
 	mu     sync.Mutex
 	now    time.Duration
@@ -119,7 +110,6 @@ func (c *fakeClock) AfterFunc(d time.Duration, f func()) func() bool {
 	}
 }
 
-// Advance moves the clock and runs every timer that fell due.
 func (c *fakeClock) Advance(d time.Duration) {
 	c.mu.Lock()
 	c.now += d
@@ -148,8 +138,6 @@ func (c *fakeClock) fire() {
 	}
 }
 
-// ---- fake resource side ----
-
 type openCall struct {
 	ref  protocol.Ref
 	kind string
@@ -158,30 +146,25 @@ type openCall struct {
 	rows uint16
 }
 
-// fakeResources is the resource side over a real state.Store (the policy
-// state, as in the engine), with in-memory resources: terminals that echo
-// their input as output, and an app whose upstream is an httptest server
-// (HTTP and a WebSocket echo at /ws) that records what reached it.
 type fakeResources struct {
-	mu        sync.Mutex
-	store     *state.Store
-	exists    map[protocol.Ref]bool
-	opens     []openCall
-	ops       []protocol.VerifiedOperation
-	openErr   error
-	items     []wire.InventoryItem
-	seq       uint64
-	stateID   string
-	suffix    string
-	port      int
-	changed   chan struct{}
-	opsDone   chan protocol.VerifiedOperation
-	block     chan struct{} // ApplyOperation waits on it when set
-	up        *fakeUpstreamServer
-	resizes   [][2]uint16
-	terms     []*echoTerminal // every terminal opened, in order
-	originErr error           // what SetOrigins answers, as the resource side refusing hello_ack's configuration
-	// The share list (Sharer), and what the snapshot reports for v2.
+	mu            sync.Mutex
+	store         *state.Store
+	exists        map[protocol.Ref]bool
+	opens         []openCall
+	ops           []protocol.VerifiedOperation
+	openErr       error
+	items         []wire.InventoryItem
+	seq           uint64
+	stateID       string
+	suffix        string
+	port          int
+	changed       chan struct{}
+	opsDone       chan protocol.VerifiedOperation
+	block         chan struct{} // ApplyOperation waits on it when set
+	up            *fakeUpstreamServer
+	resizes       [][2]uint16
+	terms         []*echoTerminal // every terminal opened, in order
+	originErr     error           // what SetOrigins answers, as the resource side refusing hello_ack's configuration
 	shares        map[string]protocol.Share
 	revokedShares []string
 	sharesChanged func()
@@ -244,8 +227,6 @@ func (r *fakeResources) OnSharesChanged(f func()) {
 	r.sharesChanged = f
 }
 
-// setShare adds or replaces a share and tells the verifier, as a
-// share.grant's write would.
 func (r *fakeResources) setShare(s protocol.Share) {
 	r.mu.Lock()
 	r.shares[s.ID] = s
@@ -355,8 +336,7 @@ func (r *fakeResources) openCount() int {
 	return len(r.opens)
 }
 
-// echoTerminal is a terminal whose output is its input. As a view
-// attachment it opens at 97x31 and follows the sizes follow gives it.
+// As a view attachment it opens at 97x31.
 type echoTerminal struct {
 	r      *fakeResources
 	out    chan []byte
@@ -375,7 +355,6 @@ func (e *echoTerminal) WatchSize(f func(cols, rows uint16)) (uint16, uint16) {
 	return 97, 31
 }
 
-// follow is the resource side's Follow: the window changed size.
 func (e *echoTerminal) follow(cols, rows uint16) {
 	e.sizeMu.Lock()
 	f := e.sink
@@ -417,9 +396,6 @@ func (e *echoTerminal) Close() error          { e.closed.Do(func() { close(e.don
 func (e *echoTerminal) Done() <-chan struct{} { return e.done }
 func (e *echoTerminal) Exit() []byte          { return []byte(`{"exit_code":0}`) }
 
-// fakeUpstreamServer is the app: GET /hello answers "hello", POST /echo
-// echoes the body, /ws is a WebSocket echo that reports the Origin it saw.
-// Every request's Origin is recorded.
 type fakeUpstreamServer struct {
 	srv     *httptest.Server
 	mu      sync.Mutex
@@ -470,9 +446,8 @@ func (f *fakeUpstreamServer) seen() []string {
 	return append([]string(nil), f.origins...)
 }
 
-// fakeUpstream is one app stream's upstream: it forwards to the server and
-// is closed with its lease. Origin passes through unchanged (the real
-// upstream's Origin rule is tested in internal/engine/resources).
+// Origin passes through unchanged: the real upstream's Origin rule is tested
+// in internal/engine/resources.
 type fakeUpstream struct {
 	f    *fakeUpstreamServer
 	ctx  context.Context
@@ -526,8 +501,6 @@ func (u *fakeUpstream) DialWebSocket(ctx context.Context, path, query string, h 
 func (u *fakeUpstream) Done() <-chan struct{} { return u.ctx.Done() }
 func (u *fakeUpstream) Close() error          { u.stop(); return nil }
 
-// ---- fake control plane ----
-
 type fakeCP struct {
 	t        *testing.T
 	srv      *httptest.Server
@@ -579,11 +552,9 @@ func newFakeCP(t *testing.T, device ed25519.PublicKey) *fakeCP {
 	return cp
 }
 
-// testCA is the CA file LEM_CA_FILE names for the whole test process.
-// Every httptest TLS server presents the same built-in certificate, so one
-// file trusts every fake control plane, and the variable is set once
-// rather than per test: tests that change the environment cannot run in
-// parallel, and every engine reads it at each dial.
+// Every httptest TLS server presents the same certificate, so one file
+// trusts every fake control plane. Set once: tests that change the
+// environment cannot run in parallel, and every engine reads it at each dial.
 var testCA struct {
 	once sync.Once
 	dir  string
@@ -591,15 +562,11 @@ var testCA struct {
 	err  error
 }
 
-// harnesses bounds how many of this package's tests run at once, at one
-// for every eight CPUs and at least two. Many tests prove that something
-// does not happen with a fixed wait (no redial, no ended connection, no
-// input reaching the shell); a busy machine stretches when a control
-// would act, and a removed control could then act just after the wait.
-// At this bound each test has CPUs to spare, as on a 4-core runner.
+// Many tests prove something does not happen with a fixed wait; on a busy
+// machine a removed control could act just after it. At one for every eight
+// CPUs each test has CPUs to spare.
 var harnesses = make(chan struct{}, max(2, runtime.NumCPU()/8))
 
-// parallel is t.Parallel within the bound of harnesses.
 func parallel(t *testing.T) {
 	t.Helper()
 	t.Parallel()
@@ -833,9 +800,8 @@ func (s *cpSession) sendRaw(typ int, b []byte) {
 	_ = s.ws.WriteMessage(typ, b)
 }
 
-// close runs the close handshake: the close frame, then the peer's reply,
-// then the socket. Closing the socket at once could reset the connection
-// and discard what the engine has not read yet (the close frame included).
+// Closing the socket at once could reset the connection and discard what the
+// engine has not read yet (the close frame included).
 func (s *cpSession) close(code int) { s.closeWith(code, "") }
 
 func (s *cpSession) closeWith(code int, text string) {
@@ -870,8 +836,6 @@ func (cp *fakeCP) cpNow() time.Time {
 	return time.Now().Add(cp.serverSkew)
 }
 
-// connPermit mints a connection permit for resource res bound to the
-// certificate fingerprint fp; mut changes claims before signing.
 func (cp *fakeCP) connPermit(t *testing.T, fp protocol.Fingerprint, res string, mut func(*protocol.ConnectionClaims)) (permit, cid, jti string) {
 	t.Helper()
 	act := protocol.ActTerminalAttach
@@ -900,7 +864,6 @@ func (cp *fakeCP) connPermit(t *testing.T, fp protocol.Fingerprint, res string, 
 	return p, c.CID, c.PermitID
 }
 
-// opPermit mints an operation permit for the request document doc.
 func (cp *fakeCP) opPermit(t *testing.T, doc []byte, key string, act protocol.Action, res string, mut func(*protocol.OperationClaims)) string {
 	t.Helper()
 	cp.mu.Lock()
@@ -924,8 +887,6 @@ func (cp *fakeCP) opPermit(t *testing.T, doc []byte, key string, act protocol.Ac
 	}
 	return p
 }
-
-// ---- harness ----
 
 type harnessOpts struct {
 	fakeClock   bool
@@ -953,8 +914,6 @@ type harness struct {
 	engine *Engine
 	stop   func()
 
-	// runReturned waits up to d for the engine's Run to return by itself,
-	// and gives what it returned.
 	runReturned func(d time.Duration) (returned bool, err error)
 
 	mu       sync.Mutex
@@ -1014,15 +973,12 @@ func newHarness(t *testing.T, o harnessOpts) *harness {
 	return h
 }
 
-// start runs an engine from what is on disk, as `lem engine run` would.
 func (h *harness) start() {
 	t := h.t
 	enr, err := h.dir.LoadEnrollment()
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The policy state is the resource side's state.json, reopened on each
-	// start as the engine does.
 	store, _, err := state.Open(h.dir.Path(), true, time.Now())
 	if err != nil {
 		t.Fatal(err)
@@ -1113,16 +1069,11 @@ func (h *harness) start() {
 	}
 }
 
-// restart stops the engine and starts a new one from the same state
-// directory, as a process restart would.
 func (h *harness) restart() {
 	h.stop()
 	h.start()
 }
 
-// nextSession waits for the engine's next authenticated session and routes
-// its messages: offers and candidates to the browser of their cid,
-// everything into the log and the events channel.
 func (h *harness) nextSession() *cpSession {
 	h.t.Helper()
 	select {
@@ -1219,7 +1170,7 @@ func (h *harness) expect(match func(any) bool, what string) any {
 	}
 }
 
-// find polls the log (it does not consume events) for a message.
+// Polls the log; unlike expect, it consumes no events.
 func (h *harness) find(match func(any) bool, what string) any {
 	h.t.Helper()
 	deadline := time.Now().Add(waitLong)
@@ -1254,8 +1205,6 @@ func (h *harness) expectClosed(cid string) *wire.ConnectionClosed {
 	}, "connection.closed for "+cid).(*wire.ConnectionClosed)
 }
 
-// waitClosed polls the log until the engine reported cid's end, and returns
-// that report ("closed:<reason>" or "error:<reason>").
 func (h *harness) waitClosed(cid string) string {
 	h.t.Helper()
 	deadline := time.Now().Add(waitLong)
@@ -1279,7 +1228,6 @@ func (h *harness) expectEstablished(cid string) {
 	}, "connection.established for "+cid)
 }
 
-// sent returns every engine message logged so far for cid, by type name.
 func (h *harness) sent(cid string) []string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -1318,21 +1266,18 @@ func (h *harness) request(cid, permit, transport string, ice []wire.ICEServer) {
 	h.session().send(&wire.ConnectionRequest{Envelope: env(), CID: cid, Permit: permit, Transport: transport, ICEServers: ice})
 }
 
-// ---- browser stand-in ----
-
 type browserOpts struct {
-	res          string
-	transport    string // the unsigned request's transport
-	permitMut    func(*protocol.ConnectionClaims)
-	permitFP     *protocol.Fingerprint // cnf other than this browser's certificate
-	mangleAnswer func(string) string   // signaling rewrites the answer
-	mangleOffer  func(string) string   // signaling rewrites the offer
-	onOpen       func(b *browser)      // runs at data channel open, before anything else
-	ice          []wire.ICEServer      // given to the host in connection.request
-	browserICE   []webrtc.ICEServer    // the browser's own
-	noAnswer     bool                  // never answer
-	relayOnly    bool                  // the browser gathers relay only
-	// mangleCandidate rewrites each candidate the browser trickles.
+	res             string
+	transport       string // the unsigned request's transport
+	permitMut       func(*protocol.ConnectionClaims)
+	permitFP        *protocol.Fingerprint // cnf other than this browser's certificate
+	mangleAnswer    func(string) string   // signaling rewrites the answer
+	mangleOffer     func(string) string   // signaling rewrites the offer
+	onOpen          func(b *browser)      // runs at data channel open, before anything else
+	ice             []wire.ICEServer      // given to the host in connection.request
+	browserICE      []webrtc.ICEServer    // the browser's own
+	noAnswer        bool                  // never answer
+	relayOnly       bool                  // the browser gathers relay only
 	mangleCandidate func(string) string
 }
 
@@ -1360,9 +1305,6 @@ type browser struct {
 	answers int
 }
 
-// newBrowser makes the frame's certificate and peer connection, mints the
-// permit for it and sends connection.request. The offer, answer and
-// candidates then flow through the fake CP.
 func (h *harness) newBrowser(o browserOpts) *browser {
 	t := h.t
 	t.Helper()
@@ -1436,8 +1378,8 @@ func mustCert(t *testing.T) (webrtc.Certificate, []byte) {
 	return cert, der
 }
 
-// onOffer handles the offer in the browser: HP verified over M_host built
-// from the browser's own values before setRemoteDescription.
+// HP is verified over M_host built from the browser's own values before
+// setRemoteDescription.
 func (b *browser) onOffer(m *wire.ConnectionOffer) {
 	h := b.h
 	sdp := m.SDP
@@ -1458,8 +1400,7 @@ func (b *browser) onOffer(m *wire.ConnectionOffer) {
 	b.answer(sdp)
 }
 
-// answer applies the offer and sends the answer (for noAnswer browsers, a
-// test calls it itself, late).
+// For noAnswer browsers a test calls it itself, late.
 func (b *browser) answer(sdp string) {
 	h := b.h
 	if err := b.pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeOffer, SDP: sdp}); err != nil {
@@ -1558,8 +1499,6 @@ func controlType(f swsp.Frame) string {
 	return m.Type
 }
 
-// handshake checks that the first stream-0 frame is session.hello for this
-// cid, then runs the SWSP connect/ready exchange.
 func (b *browser) handshake() {
 	t := b.h.t
 	t.Helper()
@@ -1583,8 +1522,6 @@ func (b *browser) connect() {
 	b.send(0, swsp.FlagSYN, connect)
 }
 
-// open sends a SYN and returns the host's answer on that stream, or the
-// stream_reset it got instead.
 func (b *browser) open(stream uint32, syn string) (resp swsp.Frame, reset *swsp.StreamReset) {
 	b.h.t.Helper()
 	b.send(stream, swsp.FlagSYN, []byte(syn))
@@ -1607,7 +1544,6 @@ func terminalSYN(res string) string {
 	return fmt.Sprintf(`{"type":"terminal","resource":%q,"mode":"control","cols":80,"rows":24}`, res)
 }
 
-// establish runs a browser to an admitted session.
 func (h *harness) establish(o browserOpts) *browser {
 	h.t.Helper()
 	b := h.newBrowser(o)
@@ -1616,10 +1552,7 @@ func (h *harness) establish(o browserOpts) *browser {
 	return b
 }
 
-// ---- TURN ----
-
-// startTURN runs an in-process pion TURN server on loopback and returns its
-// URL (user lem, password lempass).
+// User lem, password lempass.
 func startTURN(t *testing.T) string {
 	t.Helper()
 	udp, err := net.ListenPacket("udp4", "127.0.0.1:0")
@@ -1648,8 +1581,6 @@ func startTURN(t *testing.T) string {
 	return fmt.Sprintf("turn:127.0.0.1:%d?transport=udp", udp.LocalAddr().(*net.UDPAddr).Port)
 }
 
-// nextOn is the next frame on stream, skipping other streams' frames and
-// stream-0 control (window updates).
 func (b *browser) nextOn(stream uint32) swsp.Frame {
 	b.h.t.Helper()
 	for {
@@ -1664,8 +1595,6 @@ type responseMeta struct {
 	Headers map[string]any `json:"headers"`
 }
 
-// response reads one HTTP response on stream: the SYN's metadata, then the
-// body to FIN.
 func (b *browser) response(stream uint32) (responseMeta, string) {
 	b.h.t.Helper()
 	var meta responseMeta
@@ -1685,7 +1614,6 @@ func (b *browser) response(stream uint32) (responseMeta, string) {
 	}
 }
 
-// waitFor polls cond until it holds, or fails the test after waitLong.
 func waitFor(t *testing.T, cond func() bool, what string) {
 	t.Helper()
 	deadline := time.Now().Add(waitLong)

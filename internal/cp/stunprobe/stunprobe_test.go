@@ -29,8 +29,7 @@ import (
 	"github.com/pion/turn/v4"
 )
 
-// stunServer runs pion's TURN server on loopback, which answers binding
-// requests as coturn does, and returns its port.
+// pion's TURN server answers binding requests as coturn does.
 func stunServer(t *testing.T) uint16 {
 	t.Helper()
 	udp, err := net.ListenPacket("udp4", "127.0.0.1:0")
@@ -54,10 +53,8 @@ func stunServer(t *testing.T) uint16 {
 	return uint16(udp.LocalAddr().(*net.UDPAddr).Port)
 }
 
-// silent is a UDP socket on 127.0.0.1 that reads and never answers.
 func silent(t *testing.T) uint16 { return silentAt(t, "127.0.0.1:0") }
 
-// silentAt is silent at addr.
 func silentAt(t *testing.T, addr string) uint16 {
 	t.Helper()
 	c, err := net.ListenPacket("udp4", addr)
@@ -94,7 +91,6 @@ func run(t *testing.T, arg string, lookup Lookup) (int, string) {
 	return code, out.String() + errOut.String()
 }
 
-// A STUN server that answers: 0, and the address it saw.
 func TestAnsweringServerSucceeds(t *testing.T) {
 	port := stunServer(t)
 	code, out := run(t, fmt.Sprintf("stun.lem.test:%d", port), loopback)
@@ -103,8 +99,6 @@ func TestAnsweringServerSucceeds(t *testing.T) {
 	}
 }
 
-// A name that resolves to an address where nothing answers STUN: 3, with
-// the address, within the probe's bound.
 func TestNoAnswer(t *testing.T) {
 	port := silent(t)
 	start := time.Now()
@@ -125,8 +119,8 @@ func TestBadArgumentsAreUsageErrors(t *testing.T) {
 	}
 }
 
-// IPv4 first: under the cap of maxAddrs, the IPv4 address that answers is
-// kept over the IPv6 ones listed before it.
+// Under the cap of maxAddrs, the IPv4 address that answers is kept over the
+// IPv6 ones listed before it.
 func TestIPv4First(t *testing.T) {
 	port := stunServer(t)
 	var as []netip.Addr
@@ -141,9 +135,7 @@ func TestIPv4First(t *testing.T) {
 	}
 }
 
-// A name whose first two addresses are silent and whose third answers: an
-// answer, at once, within Main's budget. Tried one after another, the two
-// silent ones would use 7 s of the 5.
+// Tried one after another, the two silent ones would use 7 s of Main's 5.
 func TestSilentAddressesFirst(t *testing.T) {
 	port := stunServer(t)
 	silentAt(t, fmt.Sprintf("127.0.0.2:%d", port))
@@ -161,8 +153,6 @@ func TestSilentAddressesFirst(t *testing.T) {
 	}
 }
 
-// Only a name with no address reads as one that does not resolve; a lookup
-// that failed (a resolver timing out, SERVFAIL) says so instead.
 func TestLookupFailure(t *testing.T) {
 	for _, c := range []struct {
 		err   error
@@ -191,8 +181,6 @@ func header(typ uint16, length int, tx [12]byte) []byte {
 	return b
 }
 
-// The answer's checks: another transaction, a request, a bad length and an
-// error answer are not a success; XOR-MAPPED-ADDRESS decodes.
 func TestParse(t *testing.T) {
 	tx := [12]byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}
 	other := [12]byte{9}
@@ -219,8 +207,7 @@ func TestParse(t *testing.T) {
 	}
 }
 
-// An IPv6 XOR-MAPPED-ADDRESS: the address XORed with the cookie and the
-// transaction ID (RFC 8489 §14.2).
+// XORed with the cookie and the transaction ID (RFC 8489 §14.2).
 func TestParseIPv6(t *testing.T) {
 	tx := [12]byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}
 	want := netip.MustParseAddrPort("[2001:db8::7]:4242")
@@ -238,8 +225,6 @@ func TestParseIPv6(t *testing.T) {
 	}
 }
 
-// Truncated or malformed attributes are skipped, never read past: a
-// success with no address it can name.
 func TestParseTruncated(t *testing.T) {
 	tx := [12]byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}
 	for name, attr := range map[string][]byte{
@@ -257,7 +242,6 @@ func TestParseTruncated(t *testing.T) {
 	}
 }
 
-// parse never panics, whatever arrives on the socket.
 func FuzzParse(f *testing.F) {
 	tx := [12]byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}
 	f.Add(header(bindingSuccess, 0, tx))

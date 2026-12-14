@@ -32,7 +32,6 @@ import (
 
 func renameArgs(label string) string { return fmt.Sprintf(`{"label":%q}`, label) }
 
-// rename runs terminal.rename (or app.rename for an app ref) under a new key.
 func (e *env) rename(ref resource.Ref, label string) Outcome {
 	e.t.Helper()
 	kind := resource.OpTerminalRename
@@ -52,10 +51,6 @@ func wantRenamed(t *testing.T, e *env, o Outcome, id, label string) {
 	}
 }
 
-// A rename changes the label and updated_at and nothing else: the tmux
-// session, its local facts, the creation time and the state stay; the
-// inventory reports the new name under a new seq, and the rename is
-// journalled.
 func TestRenameTerminal(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
@@ -87,8 +82,7 @@ func TestRenameTerminal(t *testing.T) {
 	}
 }
 
-// Its own name is free for it: the same label, a change of case, outer
-// spaces. The exact same label changes nothing, not even updated_at.
+// The exact same label changes nothing, not even updated_at.
 func TestRenameOwnName(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
@@ -105,9 +99,7 @@ func TestRenameOwnName(t *testing.T) {
 	wantRenamed(t, e, e.rename(trm(id), "shell"), id, "shell")
 }
 
-// Another terminal's name is name_taken, in any case and spacing, and
-// changes nothing; a resend of the refused key is the same refusal. An
-// app's name is free for a terminal, and a terminal's for an app.
+// An app's name is free for a terminal, and a terminal's for an app.
 func TestRenameNameTaken(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
@@ -139,11 +131,9 @@ func TestRenameNameTaken(t *testing.T) {
 		t.Fatalf("app.create: %+v", ao2)
 	}
 	wantTaken(t, e.rename(*ao2.Target, "Shell"), "This machine already has an app named Shell.")
-	// The freed name is free.
 	wantRenamed(t, e, e.rename(trm(a), "other"), a, "other")
 }
 
-// A blank or malformed label is invalid_argument before anything runs.
 func TestRenameInvalidLabel(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
@@ -168,9 +158,6 @@ func TestRenameInvalidLabel(t *testing.T) {
 	}
 }
 
-// A stopped, exited or recovered terminal still holds a name and can be
-// renamed; renamed, its old name is free. A quarantined row, an unknown
-// ID and a ref of the other kind are not_found.
 func TestRenameStates(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
@@ -209,14 +196,11 @@ func TestRenameStates(t *testing.T) {
 			t.Fatalf("rename %s: %+v %+v", ref.ID, o, o.Error)
 		}
 	}
-	// app.rename on a terminal's ID: not_found.
 	if o := e.op(randomID(), resource.OpAppRename, app(id), renameArgs("x")); o.State != resource.OpFailed || o.Error.Code != resource.ErrNotFound {
 		t.Fatalf("app.rename of a terminal: %+v %+v", o, o.Error)
 	}
 }
 
-// An app's rename leaves its route alone: the same upstream, reachability
-// and origin, and a stream opened before it still serves.
 func TestRenameApp(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
@@ -249,9 +233,6 @@ func TestRenameApp(t *testing.T) {
 	}
 }
 
-// A terminal attached while it is renamed stays attached: the stream
-// carries bytes both ways after the rename, and the tmux client is the
-// same one.
 func TestRenameKeepsStream(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
@@ -277,8 +258,7 @@ func TestRenameKeepsStream(t *testing.T) {
 	}
 }
 
-// Creates and renames of one name at once, terminals and apps alike:
-// exactly one gets it (run under -race).
+// Exactly one gets the name; meant to run under -race.
 func TestConcurrentRenameAndCreate(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
@@ -352,10 +332,6 @@ func TestConcurrentRenameAndCreate(t *testing.T) {
 	}
 }
 
-// a rename needs a grant for exactly that action on exactly that
-// resource. A grant for terminal.stop (or attach, or app.rename) on the
-// terminal, or for terminal.rename on another terminal, is not_found, and
-// renames nothing.
 func TestRenameNeedsItsOwnGrant(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
@@ -382,14 +358,9 @@ func TestRenameNeedsItsOwnGrant(t *testing.T) {
 	}
 }
 
-// through the verifier, an operation permit binds the document's
-// kind, target and bytes. A rename document under a permit for
-// terminal.stop is refused, as is a stop document under a rename permit,
-// and a rename permit's hash does not cover another label (app.rename
-// cannot name a terminal at all: the permit grammar refuses it, vector
-// op-app-rename-on-terminal). A stopped
-// terminal can be renamed through it (VerifierConfig.Named); without
-// Named, item 8 refuses it as a stop would be.
+// app.rename cannot name a terminal at all: the permit grammar refuses it
+// (vector op-app-rename-on-terminal). A stopped terminal can be renamed only
+// with VerifierConfig.Named; without it, item 8 refuses it as a stop would be.
 func TestRenameThroughTheVerifier(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
@@ -437,9 +408,8 @@ func TestRenameThroughTheVerifier(t *testing.T) {
 	}
 }
 
-// An app.create still running holds its name (m.creating): a rename of
-// another app to that name, recased, is name_taken while it runs, and the
-// create then gets the name. A terminal may take it: names are per kind.
+// An app.create still running holds its name (m.creating). A terminal may
+// take it: names are per kind.
 func TestRenameWhileAppCreateRuns(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
@@ -476,9 +446,6 @@ func TestRenameWhileAppCreateRuns(t *testing.T) {
 	}
 }
 
-// A rename of a resource another operation is running on is busy, naming
-// that operation, and changes nothing; once it has finished the rename
-// goes through.
 func TestRenameWhileBusy(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
@@ -522,6 +489,5 @@ func TestRenameWhileBusy(t *testing.T) {
 			t.Fatalf("%s: %+v; busy named %q", c.kind, first, o.Error.ActiveOp)
 		}
 	}
-	// The stopped terminal can be renamed now.
 	wantRenamed(t, e, e.rename(trm(term), "renamed"), term, "renamed")
 }

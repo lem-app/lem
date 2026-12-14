@@ -27,13 +27,9 @@ import (
 
 var anIPv4 = regexp.MustCompile(`\b\d{1,3}(\.\d{1,3}){3}\b`)
 
-// A deployment whose STUN does not answer: the engine logged nothing for
-// its failed connections. Now each one that never establishes leaves one
-// line: why it ended, ICE's state, the servers it was given and the
-// candidates of each type on each side, counts only, never an address.
-// The "no path" hint only when both sides ended their candidates: a
-// connection closed while the browser was still gathering (the tab
-// closed, Try again) says nothing of a path.
+// Counts only, never an address. "no path" only when both sides ended their
+// candidates: a connection closed mid-gathering (tab closed, Try again) says nothing
+// of a path.
 func TestUnestablishedConnectionIsLogged(t *testing.T) {
 	parallel(t)
 	const hint = "no STUN or relay candidate on either side, so no path unless both ends share a network"
@@ -46,13 +42,11 @@ func TestUnestablishedConnectionIsLogged(t *testing.T) {
 			h := newHarness(t, harnessOpts{fakeClock: true, logTo: &logs})
 			b := h.newBrowser(browserOpts{res: trmA, noAnswer: true})
 			h.expect(func(v any) bool { m, ok := v.(*wire.ConnectionOffer); return ok && m.CID == b.cid }, "offer")
-			// The engine's gathering complete: its end of candidates.
 			h.expect(func(v any) bool {
 				m, ok := v.(*wire.ConnectionICE)
 				return ok && m.CID == b.cid && m.Candidate == ""
 			}, "the engine's end of candidates")
-			// The browser's one candidate: a host one, at an address that must
-			// not reach the log.
+			// An address that must not reach the log.
 			h.session().send(&wire.ConnectionICE{Envelope: env(), CID: b.cid, Candidate: "candidate:1 1 udp 2130706431 192.0.2.77 50000 typ host"})
 			if c.browserEnds {
 				h.session().send(&wire.ConnectionICE{Envelope: env(), CID: b.cid, Candidate: ""})

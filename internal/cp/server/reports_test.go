@@ -32,8 +32,6 @@ import (
 	"github.com/lem-app/lem/internal/cp/store"
 )
 
-// syncBuffer is a log sink the core's goroutines may write while the test
-// reads it.
 type syncBuffer struct {
 	mu sync.Mutex
 	b  bytes.Buffer
@@ -51,10 +49,7 @@ func (s *syncBuffer) String() string {
 	return s.b.String()
 }
 
-// a control plane started without a plans block says at start that
-// sharing and publishing are not limited, so a hosted configuration that
-// lost its block does not run unlimited unnoticed; with one, it says
-// nothing of the kind.
+// So that a hosted configuration that lost its plans block does not run unlimited unnoticed.
 func TestNoPlansWarns(t *testing.T) {
 	var logs syncBuffer
 	prev := slog.Default()
@@ -72,10 +67,6 @@ func TestNoPlansWarns(t *testing.T) {
 	}
 }
 
-// A report is kept a year: Core.PruneReports, which Run
-// calls every ReportPruneInterval, deletes it once it is older, and not
-// before. The core's intake files reports; with no grants yet, one naming
-// a grant is refused.
 func TestReportRetention(t *testing.T) {
 	ctx := context.Background()
 	h := cptest.New(t)

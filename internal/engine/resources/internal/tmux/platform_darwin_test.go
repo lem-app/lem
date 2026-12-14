@@ -28,8 +28,6 @@ import (
 	"testing"
 )
 
-// The account comes from `id -P`, and agrees with Directory Services and
-// os/user.
 func TestDarwinLookupAccount(t *testing.T) {
 	uid := uint32(os.Getuid())
 	a, err := LookupAccount(context.Background(), uid)
@@ -152,8 +150,6 @@ func TestDarwinDefaultSocket(t *testing.T) {
 	}
 }
 
-// launchd is the supervisor: no systemd --user, and terminals are still
-// supported when tmux is.
 func TestDarwinSupervisor(t *testing.T) {
 	t.Setenv("XDG_RUNTIME_DIR", "")
 	p := New(Config{Runner: fakeVersion("tmux 3.8")})
@@ -162,10 +158,8 @@ func TestDarwinSupervisor(t *testing.T) {
 	}
 }
 
-// TestDarwinDefaultCopyDir pins the copy FIFO directory to copy/ beside the
-// socket, ~/.local/lib/lem/run/copy: lem uninstall removes it there
-// (install.copyFIFODir, internal/install/uninstall.go removeCopyFIFOs). A
-// change here must change that too.
+// lem uninstall removes the copy FIFOs there (install.copyFIFODir): a change
+// here must change that too.
 func TestDarwinDefaultCopyDir(t *testing.T) {
 	sock := "/Users/u/.local/lib/lem/run/tmux.sock"
 	if got, want := DefaultCopyDir(sock), filepath.Join(filepath.Dir(sock), "copy"); got != want {

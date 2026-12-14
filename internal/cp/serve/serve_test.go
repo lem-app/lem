@@ -46,7 +46,6 @@ func write(t *testing.T, dir string, files map[string]string) {
 	}
 }
 
-// serving starts a harness that serves a fixture runtime and dashboard.
 func serving(t *testing.T) *cptest.Harness {
 	rt, dash := t.TempDir(), t.TempDir()
 	write(t, rt, map[string]string{
@@ -120,9 +119,7 @@ func labelHosts(t *testing.T) (app, term string) {
 	return app, term
 }
 
-// The sign-in choices are spliced into index.html, one per
-// configured issuer, in order, with each display name escaped: a name is any
-// printable ASCII, and must not end the attribute.
+// A display name is any printable ASCII and must not end the attribute.
 func TestProvidersSpliced(t *testing.T) {
 	rt, dash := t.TempDir(), t.TempDir()
 	write(t, rt, map[string]string{"lem-config.js": "//"})
@@ -140,9 +137,6 @@ func TestProvidersSpliced(t *testing.T) {
 	}
 }
 
-// The command that adds a machine is spliced into index.html: the dashboard
-// build names no origin but its own. A control plane other than the hosted
-// one is named with --cp; the hosted one is the installer's default.
 func TestInstallCommandSpliced(t *testing.T) {
 	rt, dash := t.TempDir(), t.TempDir()
 	write(t, rt, map[string]string{"lem-config.js": "//"})
@@ -161,10 +155,6 @@ func TestInstallCommandSpliced(t *testing.T) {
 	}
 }
 
-// Staging (docs/operations/staging.md): production's index.html names
-// nothing; a staging deployment's names the commit and image it runs and
-// when it started, which the dashboard shows as "Staging" and lem-promote
-// reads.
 func TestStagingSpliced(t *testing.T) {
 	rt, dash := t.TempDir(), t.TempDir()
 	write(t, rt, map[string]string{"lem-config.js": "//"})
@@ -219,8 +209,6 @@ func TestHeadersPerRole(t *testing.T) {
 	if r := get(t, h, cptest.Host, "/enroll", nil); r.status != 200 || !strings.Contains(r.body, "dashboard") {
 		t.Errorf("client route: %d %q", r.status, r.body)
 	}
-	// The dashboard's entry document gets the same configuration and build
-	// stamp as the frames; its assets are served as built.
 	cfgD := get(t, h, cptest.Host, "/", nil)
 	if strings.Contains(cfgD.body, "__") || !strings.Contains(cfgD.body, `content="u.lem.test"`) ||
 		!strings.Contains(cfgD.body, `content="`+h.Core.Serve.Build()+`"`) {
@@ -254,10 +242,8 @@ func TestHeadersPerRole(t *testing.T) {
 	}
 }
 
-// The dashboard's Permissions-Policy is exactly this list. A feature it
-// turns off cannot be given to any frame the dashboard holds, whatever the
-// frame's allow attribute says, so dropping one of these lets every
-// resource frame ask for it.
+// A feature the dashboard's policy turns off cannot be given to any frame
+// it holds, so dropping one lets every resource frame ask for it.
 func TestDashboardPermissionsPolicyIsExact(t *testing.T) {
 	h := serving(t)
 	want := []string{"camera=()", "microphone=()", "geolocation=()", "usb=()", "serial=()", "hid=()", "payment=()"}
@@ -278,7 +264,6 @@ func TestDashboardPermissionsPolicyIsExact(t *testing.T) {
 	}
 }
 
-// Host and label confusion.
 func TestLabelHostRules(t *testing.T) {
 	h := serving(t)
 	app, term := labelHosts(t)
@@ -335,7 +320,6 @@ func TestLabelHostRules(t *testing.T) {
 	refused("a label with a port", get(t, h, app+":8443", "/__bb/start", iframe))
 	refused("an unknown host", get(t, h, "evil.test", "/", nil))
 	refused("the API on a label host", get(t, h, app, "/v1/me", nil))
-	// Lem's worker, allowed to control the whole label origin from its path.
 	if w := get(t, h, app, "/__bitbang__/label-sw.js", http.Header{"Service-Worker": {"script"}}); w.status != 200 ||
 		w.h.Get("Service-Worker-Allowed") != "/" {
 		t.Errorf("Lem's worker: %d %v", w.status, w.h)
@@ -343,12 +327,9 @@ func TestLabelHostRules(t *testing.T) {
 	if r := get(t, h, app, "/__bitbang__/connection.js", nil); r.h.Get("Service-Worker-Allowed") != "" {
 		t.Errorf("another runtime file carries Service-Worker-Allowed")
 	}
-	// An app frame reaching the network before the worker gets the start
-	// page, framed only.
 	if r := get(t, h, app, "/inbox", iframe); r.status != 200 || !strings.Contains(r.body, "start") {
 		t.Errorf("app path in a frame: %d", r.status)
 	}
-	// The label regex is exact, and upper case is folded.
 	if r := get(t, h, strings.ToUpper(app[:1])+app[1:], "/__bb/start", iframe); r.status != 200 {
 		t.Errorf("upper-case host: %d", r.status)
 	}
@@ -357,7 +338,6 @@ func TestLabelHostRules(t *testing.T) {
 	}
 }
 
-// The cookie-recovery page clears only on its own POST.
 func TestClearCookies(t *testing.T) {
 	h := serving(t)
 	if r := get(t, h, cptest.Host, "/__lem/clear-cookies", nil); r.status != 200 || r.h.Get("Clear-Site-Data") != "" {
@@ -373,10 +353,6 @@ func TestClearCookies(t *testing.T) {
 	}
 }
 
-// With own tabs on, the entry pages a frame lives in name
-// exactly one more ancestor, the frame's own tab shell (its host with the
-// prefix swapped to t, at the configured port), and the runtime is told
-// (__LEM_OWN_TAB__). Off, the headers are exactly as before own tabs.
 func TestOwnTabFrameAncestors(t *testing.T) {
 	app, term := labelHosts(t)
 	rt := t.TempDir()
@@ -438,8 +414,8 @@ func TestOwnTabFrameAncestors(t *testing.T) {
 	if got := config(on); got != "export const OWN_TAB='on';" {
 		t.Errorf("own tabs on, lem-config.js %q", got)
 	}
-	// The switch's files have their own validator: a browser that cached
-	// one setting's never revalidates them as the other's.
+	// A browser that cached one setting's files must never revalidate them as
+	// the other's.
 	etag := func(s *serve.Server) string {
 		r := httptest.NewRequest(http.MethodGet, "https://"+app+"/__bitbang__/lem-config.js", nil)
 		w := httptest.NewRecorder()
@@ -456,13 +432,11 @@ func TestOwnTabFrameAncestors(t *testing.T) {
 	if sw.Code != http.StatusOK {
 		t.Errorf("own tabs on revalidated the off files: %d", sw.Code)
 	}
-	// A host that is not an a or r label under the suffix names no shell.
 	for _, host := range []string{"t" + app[1:], "evil.test", app + ".evil.test", strings.Replace(app, ".u.lem.test", ".x.lem.test", 1)} {
 		if got := label(on, "a", host, "/__bb/start").Header().Get("Content-Security-Policy"); strings.Contains(got, "https://t") {
 			t.Errorf("%s named a tab shell: %q", host, got)
 		}
 	}
-	// The configured port is the shell's port too.
 	withPort := serveAt(true, 8443)
 	want := "script-src 'self'; frame-ancestors " + cptest.Origin + " https://t" + app[1:] + ":8443"
 	if got := label(withPort, "a", app+":8443", "/__bb/clear").Header().Get("Content-Security-Policy"); got != want {

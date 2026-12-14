@@ -37,7 +37,6 @@ import (
 	"github.com/lem-app/lem/internal/engine/resources/internal/loopback/loopbacktest"
 )
 
-// procRow is one /proc/net/tcp* row with its inode.
 type procRow struct {
 	ap    string
 	st    uint8
@@ -45,7 +44,6 @@ type procRow struct {
 	inode uint64
 }
 
-// writeTables writes <root>/net/tcp and tcp6 with the rows' inodes.
 func writeTables(t *testing.T, root string, v4, v6 []procRow) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Join(root, "net"), 0o700); err != nil {
@@ -64,8 +62,6 @@ func writeTables(t *testing.T, root string, v4, v6 []procRow) {
 	}
 }
 
-// fakeProcess writes <root>/<pid> with a status of uid, a comm and fd
-// links to the given socket inodes.
 func fakeProcess(t *testing.T, root string, pid int, uid uint32, comm string, inodes ...uint64) {
 	t.Helper()
 	dir := filepath.Join(root, strconv.Itoa(pid))
@@ -95,10 +91,6 @@ func byPort(ds []Discovered) map[uint16]Discovered {
 	return m
 }
 
-// The listing over a fixture /proc: only what a dial to 127.0.0.1 or ::1
-// would find a listener for, with app.create's address precedence, the
-// owner of each, process names for the engine's user's own listeners
-// only, apps and the engine's own sockets left out.
 func TestDiscoverProcFixture(t *testing.T) {
 	root := t.TempDir()
 	writeTables(t, root, []procRow{
@@ -151,7 +143,6 @@ func TestDiscoverProcFixture(t *testing.T) {
 	}
 }
 
-// The listing is capped at MaxDiscovered, lowest ports kept, and says so.
 func TestDiscoverCap(t *testing.T) {
 	root := t.TempDir()
 	var rows []procRow
@@ -165,8 +156,7 @@ func TestDiscoverCap(t *testing.T) {
 	}
 }
 
-// A table that does not parse, or cannot be read, fails the scan, as it
-// fails the guard: never an answer from a partial view.
+// Never an answer from a partial view, as the guard.
 func TestDiscoverFailsClosed(t *testing.T) {
 	root := t.TempDir()
 	writeTables(t, root, []procRow{{"127.0.0.1:3000", stListen, me, 1}}, nil)
@@ -183,8 +173,6 @@ func TestDiscoverFailsClosed(t *testing.T) {
 	}
 }
 
-// Over the recorded darwin tables (pcblist_n), as the runner user: the
-// same listing rules apply, and names are left out off darwin.
 func TestDiscoverPcblistFixtures(t *testing.T) {
 	for _, f := range pcblistFixtures {
 		tb, err := ParsePcblist(fixture(t, f.name, f.sha256))
@@ -222,11 +210,9 @@ func TestDiscoverPcblistFixtures(t *testing.T) {
 	}
 }
 
-// ---- page titles: real sockets, the live tables (/proc on Linux, the
-// kernel's pcblist_n on darwin, which the macOS CI job runs). A scan with
-// titles reads loopbacktest.OwnProc on Linux, the live rows of this
-// process's own sockets: the namespace's whole table would send GET / to
-// every other test binary's listeners in the same container ----
+// A scan with titles reads loopbacktest.OwnProc on Linux, this process's own
+// sockets: the namespace's whole table would send GET / to every other test
+// binary's listeners in the same container.
 
 func needProc(t *testing.T) {
 	t.Helper()
@@ -238,9 +224,6 @@ func needProc(t *testing.T) {
 	}
 }
 
-// Live: the test's own listener is listed with this process's name (Linux
-// comm, darwin p_comm: both "loopback.test"), and left out when this
-// process is the engine (its sockets are the engine's own).
 func TestDiscoverLiveNameAndSelf(t *testing.T) {
 	needProc(t)
 	s := serve(t, answer("200 OK", "<title>t</title>"))
@@ -257,8 +240,6 @@ func TestDiscoverLiveNameAndSelf(t *testing.T) {
 	}
 }
 
-// server is a loopback listener that counts its accepts and answers each
-// connection with handle.
 type server struct {
 	ln      net.Listener
 	accepts atomic.Int32
@@ -292,7 +273,6 @@ func serve(t *testing.T, handle func(c net.Conn, s *server)) *server {
 
 func (s *server) port() uint16 { return uint16(s.ln.Addr().(*net.TCPAddr).Port) }
 
-// readRequest records the request's head.
 func readRequest(c net.Conn, s *server) {
 	_ = c.SetReadDeadline(time.Now().Add(3 * time.Second))
 	r := bufio.NewReader(c)
@@ -316,8 +296,6 @@ func answer(status, body string) func(net.Conn, *server) {
 	}
 }
 
-// discoverTitles runs Discover with titles over the real tables and
-// returns the entry for port p.
 func discoverTitles(t *testing.T, req DiscoverRequest, p uint16) (Discovered, time.Duration) {
 	t.Helper()
 	req.EngineUID, req.Titles = me, true
@@ -333,9 +311,6 @@ func discoverTitles(t *testing.T, req DiscoverRequest, p uint16) (Discovered, ti
 	return d, time.Since(start)
 }
 
-// One fixed GET / per own port, with a fixed header set, and its first
-// <title> made plain: markup stays text, controls and bidi overrides go,
-// whitespace collapses, 80 characters at most.
 func TestDiscoverTitle(t *testing.T) {
 	needProc(t)
 	long := strings.Repeat("x", 200)
@@ -359,9 +334,7 @@ func TestDiscoverTitle(t *testing.T) {
 	}
 }
 
-// another user's listener is never connected to before the owner
-// approves it: listed without a title, and it sees no connection. Two
-// controls hold this end to end (the scan's Foreign skip and the guard's
+// Two controls hold this end to end (the scan's Foreign skip and the guard's
 // pin); TestDiscoverTitleSkipsForeignRows tests the skip alone.
 func TestDiscoverNeverDialsAForeignListener(t *testing.T) {
 	s := serve(t, answer("200 OK", "<title>secret</title>"))
@@ -374,10 +347,8 @@ func TestDiscoverNeverDialsAForeignListener(t *testing.T) {
 	}
 }
 
-// the title fetch dials through the dial guard, which re-reads the
-// tables at dial time: a listener that is the engine user's when scanned
-// and another user's when dialled (the guard's tables say so) sees no
-// connection. A second dialer, or a guard not consulted, fails this.
+// A listener that is the engine user's when scanned and another user's when
+// dialled: a second dialer, or a guard not consulted, fails this.
 func TestDiscoverTitleDialsThroughTheGuard(t *testing.T) {
 	needProc(t)
 	s := serve(t, answer("200 OK", "<title>secret</title>"))
@@ -390,8 +361,6 @@ func TestDiscoverTitleDialsThroughTheGuard(t *testing.T) {
 	}
 }
 
-// No redirect is followed: a 3xx gives no title, and its target sees no
-// connection.
 func TestDiscoverTitleFollowsNoRedirect(t *testing.T) {
 	needProc(t)
 	target := serve(t, answer("200 OK", "<title>target</title>"))
@@ -406,9 +375,6 @@ func TestDiscoverTitleFollowsNoRedirect(t *testing.T) {
 	}
 }
 
-// Bounds: a server that never answers and one that streams forever cost
-// at most the per-port timeout; neither gives a title or fails the scan,
-// and a port that is not HTTP is listed without one.
 func TestDiscoverTitleBounds(t *testing.T) {
 	needProc(t)
 	stop := make(chan struct{})
@@ -436,7 +402,6 @@ func TestDiscoverTitleBounds(t *testing.T) {
 			t.Errorf("port %d: title %q after %s", s.port(), d.Title, took)
 		}
 	}
-	// The per-port bound: the silent server alone costs about TitleTimeout.
 	start := time.Now()
 	newTitleFetch(me, "/proc").titles(context.Background(), []Discovered{{Port: silent.port(), Addr: loop4}}, [][]Socket{nil})
 	if took := time.Since(start); took > TitleTimeout+500*time.Millisecond {
@@ -453,8 +418,8 @@ func TestCleanTitle(t *testing.T) {
 		strings.Repeat("é", 100):      strings.Repeat("é", 60), // 120 bytes
 		"":                            "",
 		"\u00a0":                      "",
-		// Blank fillers and format characters: a title of only these is
-		// none, never a blank one.
+		// Blank fillers and format characters: a title of only these is none, never
+		// a blank one.
 		"\u3164":             "",
 		"\u115f\u1160":       "",
 		"\uffa0":             "",
@@ -474,12 +439,7 @@ func TestCleanTitle(t *testing.T) {
 	}
 }
 
-// ---- the order of the cut, the skip list, the bounds, the
-// after-read check and the user-name budget ----
-
-// The owner's own listeners are never cut for another user's: 201 other
-// listeners at lower ports than one own listener still list the own one,
-// first, and cut the other user's.
+// 201 other listeners at lower ports than one own listener.
 func TestDiscoverKeepsOwnListenersFirst(t *testing.T) {
 	root := t.TempDir()
 	var rows []procRow
@@ -505,8 +465,6 @@ func TestDiscoverKeepsOwnListenersFirst(t *testing.T) {
 	}
 }
 
-// recordDials is a titleFetch dialer that records each port and connects
-// nothing.
 func recordDials() (func(context.Context, netip.AddrPort) (net.Conn, error), func() []uint16) {
 	var mu sync.Mutex
 	var ports []uint16
@@ -522,8 +480,7 @@ func recordDials() (func(context.Context, netip.AddrPort) (net.Conn, error), fun
 		}
 }
 
-// The skip list: one table, and every port and process name on it is
-// listed but never sent the request. A courtesy, not a control.
+// A courtesy, not a control.
 func TestDiscoverTitleSkipList(t *testing.T) {
 	ports := map[uint16]bool{}
 	procs := map[string]bool{}
@@ -561,9 +518,7 @@ func TestDiscoverTitleSkipList(t *testing.T) {
 	}
 }
 
-// the Foreign skip on its own, without the guard behind it: a
-// dialer that would connect anything is never asked for another user's
-// row.
+// The Foreign skip on its own, without the guard behind it.
 func TestDiscoverTitleSkipsForeignRows(t *testing.T) {
 	f := newTitleFetch(me, "/proc")
 	var dialled func() []uint16
@@ -576,8 +531,6 @@ func TestDiscoverTitleSkipsForeignRows(t *testing.T) {
 	}
 }
 
-// The read cap: a title past TitleReadMax bytes of answer is never read,
-// and one just inside it is.
 func TestDiscoverTitleReadCap(t *testing.T) {
 	needProc(t)
 	late := serve(t, answer("200 OK", strings.Repeat(" ", TitleReadMax)+"<title>late</title>"))
@@ -591,7 +544,6 @@ func TestDiscoverTitleReadCap(t *testing.T) {
 	}
 }
 
-// silentServers starts n listeners that accept and never answer.
 func silentServers(t *testing.T, n int) []Discovered {
 	t.Helper()
 	stop := make(chan struct{})
@@ -609,9 +561,8 @@ func plainDial(ctx context.Context, ap netip.AddrPort) (net.Conn, error) {
 	return d.DialContext(ctx, "tcp", ap.String())
 }
 
-// The overall deadline ends the fetch, whatever the per-port timeout:
-// nine silent listeners, eight at once, each allowed 3 s, end at the
-// 300 ms deadline (without it: about 6 s).
+// Nine silent listeners, eight at once, each allowed 3 s, end at the 300 ms
+// deadline (without it: about 6 s).
 func TestDiscoverTitleDeadline(t *testing.T) {
 	ds := silentServers(t, TitleConcurrency+1)
 	f := newTitleFetch(me, "/proc")
@@ -627,7 +578,6 @@ func TestDiscoverTitleDeadline(t *testing.T) {
 	}
 }
 
-// countedConn runs done once when closed.
 type countedConn struct {
 	net.Conn
 	once sync.Once
@@ -639,8 +589,6 @@ func (c *countedConn) Close() error {
 	return c.Conn.Close()
 }
 
-// At most TitleConcurrency connections at once: twenty silent listeners,
-// the connections open together counted at the dialer.
 func TestDiscoverTitleConcurrency(t *testing.T) {
 	ds := silentServers(t, 20)
 	var open, most atomic.Int32
@@ -666,9 +614,6 @@ func TestDiscoverTitleConcurrency(t *testing.T) {
 	}
 }
 
-// After the answer, the port's row is read again: the title is kept only
-// while the listener is still the engine user's alone and the same
-// socket (inode) the scan saw.
 func TestDiscoverTitleRechecksTheListener(t *testing.T) {
 	s := serve(t, answer("200 OK", "<title>mine</title>"))
 	ap := fmt.Sprintf("127.0.0.1:%d", s.port())
@@ -701,9 +646,7 @@ func TestDiscoverTitleRechecksTheListener(t *testing.T) {
 	}
 }
 
-// User-name lookups are bounded: a lookup that blocks (network NSS down)
-// leaves the other user's entry with its UID and no name, within the
-// budget, never holding the scan.
+// A lookup that blocks (network NSS down) must not hold the scan.
 func TestDiscoverUserLookupBounded(t *testing.T) {
 	release := make(chan struct{})
 	var calls atomic.Int32
@@ -748,7 +691,6 @@ func TestDiscoverUserLookupBounded(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("a blocked user lookup held the scan")
 	}
-	// One lookup per UID at most, and none past the budget.
 	if n := calls.Load(); n > 3 {
 		t.Errorf("%d lookups for 3 users", n)
 	}

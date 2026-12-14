@@ -20,10 +20,8 @@ import (
 	"testing"
 )
 
-// FuzzDecode: arbitrary bytes on every channel. Decoding must not panic,
-// whatever it accepts must decode into its Go type and re-encode to bytes
-// that are themselves accepted as the same message, and those bytes must
-// decode to an equal value.
+// Decoding must not panic; whatever it accepts must re-encode to bytes
+// accepted as the same message, which decode to an equal value.
 func FuzzDecode(f *testing.F) {
 	for _, ch := range Contract().Channels {
 		for _, c := range loadCases(f, ch.Name) {

@@ -17,7 +17,6 @@ package reports
 
 import "time"
 
-// HeldKeys is every key the intake's limiters hold now.
 func (in *Intake) HeldKeys(now time.Time) []string {
 	var out []string
 	for _, w := range []interface{ Keys(time.Time) []string }{in.reporter, in.network, in.overflow, in.subject, in.all,
@@ -27,5 +26,4 @@ func (in *Intake) HeldKeys(now time.Time) []string {
 	return out
 }
 
-// HeldNetworks is how many networks the network limiter holds now.
 func (in *Intake) HeldNetworks(now time.Time) int { return len(in.network.Keys(now)) }

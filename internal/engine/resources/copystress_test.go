@@ -38,10 +38,8 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// copyWatcher is an engine stand-in (TestMain, LEM_TEST_COPYWATCH=
-// bin|sock|id|copydir): it runs a program-copy watch of terminal id, with
-// an input every 300 ms (so the window stays open and the pipes read),
-// until it is killed.
+// An engine stand-in (TestMain, LEM_TEST_COPYWATCH=bin|sock|id|copydir). The
+// input every 300 ms keeps the window open and the pipes read.
 func copyWatcher(spec string) int {
 	f := strings.Split(spec, "|")
 	if len(f) != 4 {
@@ -65,13 +63,9 @@ func copyWatcher(spec string) int {
 	return 1
 }
 
-// standIn runs an engine stand-in (copyWatcher) with its watch on
-// terminal a, and ends it after delay: "kill", SIGKILL to the engine
-// alone (a crash, the OOM killer); "stop", SIGTERM to the engine's process
-// group (a service manager's stop); "group", SIGINT to it (Ctrl-C at a
-// foreground engine). Its pipes must close once the panes print (each
-// pipe's cat dies writing to a FIFO no one reads; tmux then closes the
-// pipe); it reports whether one outlived the engine for 3 s.
+// way: "kill" SIGKILLs the engine alone (a crash), "stop" SIGTERMs its process
+// group (a service manager), "group" SIGINTs it (Ctrl-C). Its pipes close once
+// the panes print: each cat dies writing to a FIFO no one reads.
 func standIn(t *testing.T, e *env, exe, a, way string, delay time.Duration) (orphan bool) {
 	t.Helper()
 	session := "lem-" + a
@@ -99,8 +93,6 @@ func standIn(t *testing.T, e *env, exe, a, way string, delay time.Duration) (orp
 	return !tmuxtest.Eventually(3*time.Second, func() bool { return e.srv.Pipes(t, session) == 0 })
 }
 
-// The engine dies (SIGKILL) with its window open: its pipes close as the
-// panes print, and the tmux server lives. No control client ever comes.
 func TestTerminalProgramCopyEngineKilled(t *testing.T) {
 	parallel(t)
 	exe, err := os.Executable()

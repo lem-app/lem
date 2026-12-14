@@ -24,9 +24,7 @@ import (
 	"testing"
 )
 
-// TestHistoryVectors: the decoders accept exactly the vectors marked ok,
-// with the fields they name, and encode them back byte for byte. The frame
-// (internal/control/web/test/term.test.mjs) checks the same file.
+// internal/control/web/test/term.test.mjs checks the same vector file.
 func TestHistoryVectors(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join(root, "protocol", "vectors", "wire", "terminal-history.json"))
 	if err != nil {

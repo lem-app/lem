@@ -56,9 +56,8 @@ func TestNetwork(t *testing.T) {
 	}
 }
 
-// a reporter's words are shown with every character the wire's
-// display-text rule refuses replaced, newlines and tabs kept: nothing
-// invisible, reordering or line-breaking can disguise them.
+// Newlines and tabs kept: nothing invisible, reordering or line-breaking can
+// disguise a reporter's words.
 func TestPrintable(t *testing.T) {
 	in := "a\u200bb\u200cc\u200dd\u2060e\u2064f\ufeffg\u00adh\U000E0041i\u2028j\u2029k\u202el\u2066m\u001bn\u007fo\u0085p\ufdd0q\n\tr\xffs"
 	want := "a\ufffdb\ufffdc\ufffdd\ufffde\ufffdf\ufffdg\ufffdh\ufffdi\ufffdj\ufffdk\ufffdl\ufffdm\ufffdn\ufffdo\ufffdp\ufffdq\n\tr\ufffds"
@@ -70,8 +69,7 @@ func TestPrintable(t *testing.T) {
 	}
 }
 
-// a copyable command never carries an argument a shell could
-// read as code: such an argument means no command at all; every other
+// An argument a shell could read as code means no command at all; every other
 // argument is single-quoted.
 func TestCommand(t *testing.T) {
 	if got, want := Command("disallow", "idp", "https://idp.lem.test", "alice@x.test"),

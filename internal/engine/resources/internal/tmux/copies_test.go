@@ -39,11 +39,10 @@ import (
 
 func b64(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
 
-// copies collects a watch's emits and holds its CopyInput.
 type copies struct {
 	mu    sync.Mutex
 	got   []string
-	panes map[string]string // base64 -> the pane named
+	panes map[string]string
 	in    provider.CopyInput
 }
 
@@ -53,8 +52,6 @@ func (c *copies) started(in provider.CopyInput) {
 	c.in = in
 }
 
-// input tells the watch of a user's input, as the engine does before it
-// writes one.
 func (c *copies) input() {
 	c.mu.Lock()
 	in := c.in
@@ -87,9 +84,6 @@ func (c *copies) list() []string {
 	return slices.Clone(c.got)
 }
 
-// watch starts a watch of id, and gives it an input (as the engine does
-// when an attachment's arrival starts it); stop ends it and returns its
-// error.
 func watch(t *testing.T, p *testProv, id string, got *copies) (stop func() error) {
 	t.Helper()
 	stop = watchNoInput(t, p, id, got)
@@ -97,7 +91,6 @@ func watch(t *testing.T, p *testProv, id string, got *copies) (stop func() error
 	return stop
 }
 
-// watchNoInput starts a watch of id and gives it no input.
 func watchNoInput(t *testing.T, p *testProv, id string, got *copies) (stop func() error) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -128,7 +121,6 @@ func printf(t *testing.T, s *tmuxtest.Server, target, text string) {
 	s.Must(t, "send-keys", "-t", target, "printf '\\033]52;c;%s\\007' "+b64(text), "Enter")
 }
 
-// panePipe is pane's pipe-pane flag and the engine's token on it.
 func panePipe(t *testing.T, s *tmuxtest.Server, pane string) (bool, string) {
 	t.Helper()
 	f := strings.Fields(s.Must(t, "display-message", "-p", "-t", pane, "#{pane_pipe} #{@lem-copy}"))
@@ -142,12 +134,8 @@ func panePipe(t *testing.T, s *tmuxtest.Server, pane string) (bool, string) {
 	return f[0] == "1", tok
 }
 
-// the pipe's command is fixed but for the FIFO's path, which may
-// hold nothing the shell or tmux would read (tmux expands formats in a
-// pipe's command); it writes only to a FIFO and never waits for a reader;
-// the open checks and opens in one tmux command (never over a pipe there
-// already), the close closes only a pipe that still carries the watch's
-// token; no pane's name, title or output goes into any of them.
+// The pipe's command interpolates only the FIFO path: tmux expands formats
+// in it, so no pane name, title or output may reach it.
 func TestCopyCommands(t *testing.T) {
 	const fifo, tok = "/run/user/1000/lem/copy/0123456789abcdef", "0123456789abcdef"
 	if got, want := copyCommand(fifo), "[ -p "+fifo+" ] && exec 3<>"+fifo+" >"+fifo+" && exec 3<&- && exec cat"; got != want {
@@ -182,18 +170,11 @@ func TestCopyCommands(t *testing.T) {
 	}
 }
 
-// the pipe's command, run by the shell as tmux runs it (sh -c,
-// the pane's output on its stdin), never waits for a FIFO's reader: with
-// no reader (the engine dead between its open and the shell's), it is
-// gone at its first write, so tmux never holds a pane's output for a
-// writer that waits; with the engine's read end there, the bytes reach
-// it, and its end is EOF; and with the FIFO gone (removed before tmux ran
-// a late open), it writes nothing and makes no file. No tmux is needed:
-// this runs on the macOS runner too (the FIFO's read-write open is the
-// platform's).
+// A pipe command that blocked on a FIFO with no reader would make tmux hold
+// the pane's output; it must die at its first write instead.
 func TestCopyCommandNeverWaits(t *testing.T) {
-	// tmux runs it with /bin/sh; every other shell there is tried too
-	// (macOS's /bin/sh is bash 3.2, Debian's dash).
+	// tmux runs it with /bin/sh; other shells are tried because macOS's /bin/sh
+	// is bash 3.2 and Debian's is dash.
 	seen := map[string]bool{}
 	for _, sh := range []string{"/bin/sh", "/bin/bash", "/bin/dash", "/bin/zsh", "/bin/ksh", "/bin/busybox"} {
 		real, err := filepath.EvalSymlinks(sh)
@@ -230,7 +211,6 @@ func copyCommandNeverWaits(t *testing.T, sh string) {
 		case <-done:
 			return true
 		case <-time.After(d):
-			// Where it waits, for the failure's message.
 			ps, _ := exec.Command("ps", "-A", "-o", "pid,ppid,stat,wchan,command").Output()
 			for _, l := range strings.Split(string(ps), "\n") {
 				if strings.Contains(l, dir) || strings.Contains(l, fmt.Sprint(cmd.Process.Pid)) {
@@ -245,7 +225,6 @@ func copyCommandNeverWaits(t *testing.T, sh string) {
 			return false
 		}
 	}
-	// No reader: gone at the first write.
 	nobody := filepath.Join(dir, "nobody")
 	if err := syscall.Mkfifo(nobody, 0o600); err != nil {
 		t.Fatal(err)
@@ -257,7 +236,6 @@ func copyCommandNeverWaits(t *testing.T, sh string) {
 		t.Fatal("with no reader, the pipe's command waits (tmux would hold the pane's output without bound)")
 	}
 	_ = in.Close()
-	// The engine's read end, held before the command runs (as openPipe).
 	fifo := filepath.Join(dir, "engine")
 	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
 		t.Fatal(err)
@@ -298,7 +276,6 @@ func copyCommandNeverWaits(t *testing.T, sh string) {
 	if !exited(cmd, 3*time.Second) {
 		t.Fatal("the pipe's command did not end with its input")
 	}
-	// The FIFO gone: nothing written, no file made.
 	gone := filepath.Join(dir, "gone")
 	cmd, in = helper(gone)
 	_, _ = in.Write([]byte("pane output\n"))
@@ -311,11 +288,6 @@ func copyCommandNeverWaits(t *testing.T, sh string) {
 	}
 }
 
-// the FIFOs' directory is the engine's runtime directory's copy/,
-// both made where missing; each must be a real directory of the engine's
-// user (the FIFOs' own 0700 exactly, its parent writable by no one else),
-// or the watch is refused; a path the pipe's command could not hold whole
-// carries no copies at all. The first watch that passes empties it.
 func TestCopyDir(t *testing.T) {
 	base := filepath.Join(t.TempDir(), "run")
 	dir := filepath.Join(base, "copy")
@@ -330,8 +302,8 @@ func TestCopyDir(t *testing.T) {
 			t.Fatalf("%s: %v %v", d, fi, err)
 		}
 	}
-	// What an earlier engine left is emptied by the first watch of this
-	// one, and never again (another watch's FIFOs are there then).
+	// Only the first watch empties the directory: later, it holds other
+	// watches' live FIFOs.
 	for _, p2 := range []*Provider{New(p.cfg), p} {
 		if err := os.WriteFile(filepath.Join(dir, "stale"), nil, 0o600); err != nil {
 			t.Fatal(err)
@@ -392,12 +364,8 @@ func TestCopyDir(t *testing.T) {
 	}
 }
 
-// The FIFOs' directory is made again whenever it is gone: removed
-// between two watches (systemd removes a unit's runtime directory when it
-// stops) or under a running one (whose next open then fails, so the
-// engine starts another), and a watch that failed on it (here: a file
-// where the directory goes) is not remembered: once it is right again,
-// copies come.
+// systemd removes a unit's runtime directory when it stops, so the FIFO
+// directory must be made again, and a failure on it must not be cached.
 func TestCopyDirRecovers(t *testing.T) {
 	s := tmuxtest.Start(t)
 	p := newProv(t, s)
@@ -424,7 +392,6 @@ func TestCopyDirRecovers(t *testing.T) {
 		t.Fatal(err)
 	}
 	works("after the directory was removed between watches")
-	// Removed under a running watch: its next open fails, and it ends.
 	var got copies
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -446,7 +413,6 @@ func TestCopyDirRecovers(t *testing.T) {
 		t.Fatal("a watch whose directory went did not end")
 	}
 	works("after the directory was removed under a watch")
-	// A failure is not kept.
 	if err := os.RemoveAll(base); err != nil {
 		t.Fatal(err)
 	}
@@ -462,11 +428,6 @@ func TestCopyDirRecovers(t *testing.T) {
 	works("after a failure")
 }
 
-// Against the real tmux, with set-clipboard off: a set from the initial
-// pane and from a split reaches the watch; one from a window not shown,
-// a query, and another session's set do not; tmux keeps no buffer; no
-// control client ever attaches; and the pipes are closed, and the FIFOs
-// and tokens gone, once the watch ends.
 func TestWatchCopies(t *testing.T) {
 	s := tmuxtest.Start(t)
 	p := newProv(t, s)
@@ -482,7 +443,7 @@ func TestWatchCopies(t *testing.T) {
 	printf(t, s, pa, "from the initial pane")
 	split := s.Must(t, "split-window", "-t", pa, "-P", "-F", "#{pane_id}")
 	win := s.Must(t, "new-window", "-d", "-t", pa, "-P", "-F", "#{pane_id}")
-	got.input() // the panes are listed again: the split is piped
+	got.input()
 	time.Sleep(copyRefresh + 200*time.Millisecond)
 	printf(t, s, split, "from a split")
 	printf(t, s, win, "from a window not shown")
@@ -525,12 +486,6 @@ func TestWatchCopies(t *testing.T) {
 	}
 }
 
-// the watch reads the panes only for its window after an input:
-// not from its start without one (a watch started again, after a typist
-// left or after it failed, waits for the user); once the window has
-// passed, the pipes are closed, and a set printed then reaches nothing,
-// not even once the window opens again. An input opens them before it
-// returns, so a set the program writes on it is read.
 func TestWatchCopiesGate(t *testing.T) {
 	s := tmuxtest.Start(t)
 	p := newProv(t, s)
@@ -578,14 +533,11 @@ func TestWatchCopiesGate(t *testing.T) {
 	}
 }
 
-// failingClose is a Runner on which the watch's close never happens (a
-// tmux command client that hangs, or a server that runs it late): the
-// close fails, and tmux keeps the pipe.
 type failingClose struct {
 	Runner
 	mu     sync.Mutex
 	fails  int
-	passes bool // the closes run again
+	passes bool
 }
 
 func (r *failingClose) Run(ctx context.Context, args ...string) (string, error) {
@@ -609,11 +561,6 @@ func (r *failingClose) pass(on bool) {
 	r.passes = on
 }
 
-// the gate holds at the engine, whatever tmux does with a close:
-// with every close failing, the pipe stays open in tmux past the window,
-// yet a set printed then reaches nothing; the engine ends the pipe's
-// reader itself (its cat then dies at the pane's next output, and tmux
-// closes the pipe), and the watch's end leaves no reader, FIFO or token.
 func TestWatchCopiesCloseFails(t *testing.T) {
 	s := tmuxtest.Start(t)
 	p := newProv(t, s)
@@ -639,14 +586,12 @@ func TestWatchCopiesCloseFails(t *testing.T) {
 	if got.has(b64("after the window, the pipe still open")) {
 		t.Fatal("a copy was handed on after the window, from a pipe whose close failed")
 	}
-	// The reader was ended: the cat dies at the pane's next output.
 	if !tmuxtest.Eventually(5*time.Second, func() bool {
 		s.Must(t, "send-keys", "-t", pa, "echo x", "Enter")
 		return s.Pipes(t, "lem-"+a) == 0
 	}) {
 		t.Fatal("a pipe whose close failed outlived its reader")
 	}
-	// The window again, every close failing; then the watch ends.
 	got.input()
 	if !tmuxtest.Eventually(3*time.Second, func() bool { return s.Pipes(t, "lem-"+a) == 1 }) {
 		t.Fatal("no pipe on the next input")
@@ -677,12 +622,8 @@ func TestWatchCopiesCloseFails(t *testing.T) {
 	}
 }
 
-// a pane the user pipes keeps the user's pipe: the watch never
-// replaces it, never closes it (not at the window's end, not at the
-// watch's), and reads no copy from that pane; the other panes are read.
-// A pipe the user puts over the watch's own, the watch's close leaves be,
-// and its token comes off the pane at once, so the engine's sweep never
-// takes the user's pipe for an earlier engine's.
+// The watch's token must come off a pane the user re-pipes at once, or the
+// sweep would take the user's pipe for an earlier engine's and close it.
 func TestWatchCopiesUserPipe(t *testing.T) {
 	s := tmuxtest.Start(t)
 	p := newProv(t, s)
@@ -713,7 +654,6 @@ func TestWatchCopiesUserPipe(t *testing.T) {
 	if !userSees(out, "after-the-window") {
 		t.Fatal("the window's end closed the user's pipe")
 	}
-	// The user pipes the split over the watch's own pipe.
 	got.input()
 	if !tmuxtest.Eventually(3*time.Second, func() bool { pipe, tok := panePipe(t, s, split); return pipe && tok != "" }) {
 		t.Fatal("no engine pipe on the split")
@@ -748,10 +688,8 @@ func TestWatchCopiesUserPipe(t *testing.T) {
 	}
 }
 
-// the open is guarded in tmux itself, in one command with the
-// check: on a pane that has a pipe by then (the user's, opened between the
-// engine's list and its open), it opens nothing, marks nothing and prints
-// nothing, and the user's pipe goes on.
+// The check and the open run as one tmux command, so a user pipe opened
+// between the engine's list and its open is never replaced.
 func TestCopyOpenGuard(t *testing.T) {
 	s := tmuxtest.Start(t)
 	p := newProv(t, s)
@@ -778,10 +716,6 @@ func TestCopyOpenGuard(t *testing.T) {
 	}
 }
 
-// A user's own `pipe-pane -o` in a pane the engine pipes closes the
-// engine's pipe (that is what -o does with a pipe there): the engine then
-// leaves the pane be, inputs and all, so the user's second `pipe-pane -o`
-// opens theirs, which the engine never touches.
 func TestWatchCopiesUserToggle(t *testing.T) {
 	s := tmuxtest.Start(t)
 	p := newProv(t, s)
@@ -799,7 +733,7 @@ func TestWatchCopiesUserToggle(t *testing.T) {
 	if !tmuxtest.Eventually(3*time.Second, func() bool { pipe, tok := panePipe(t, s, pane); return !pipe && tok == "" }) {
 		t.Fatal("-o did not close the engine's pipe, or its token stayed")
 	}
-	for range 3 { // the user types: the panes are listed again
+	for range 3 {
 		got.input()
 		time.Sleep(copyRefresh + 150*time.Millisecond)
 	}
@@ -815,11 +749,6 @@ func TestWatchCopiesUserToggle(t *testing.T) {
 	}
 }
 
-// An earlier engine's pipe (its token on the pane, held by no live watch
-// of this engine: the engine died with its window open) is closed by the
-// next watch, which opens its own; and by the engine's sweep at every
-// Observe, watch or none. A token on a pane with no pipe is taken off.
-// What the FIFO directory holds that no live watch does is removed.
 func TestWatchCopiesClosesOrphans(t *testing.T) {
 	s := tmuxtest.Start(t)
 	p := newProv(t, s)
@@ -840,8 +769,6 @@ func TestWatchCopiesClosesOrphans(t *testing.T) {
 		t.Fatal("the orphan pipe was left open")
 	}
 	_ = stop()
-	// The sweep: an orphan pipe, a stale token on a pane with no pipe, and
-	// a stale FIFO.
 	split := s.Must(t, "split-window", "-d", "-t", pa, "-P", "-F", "#{pane_id}")
 	s.Must(t, "pipe-pane", "-O", "-t", pane, "cat >>"+orphan)
 	s.Must(t, "set-option", "-p", "-t", pane, copyMarker, "fedcba9876543210")
@@ -863,10 +790,6 @@ func TestWatchCopiesClosesOrphans(t *testing.T) {
 	}
 }
 
-// Two terminals whose sessions show the same window (link-window): each
-// watch leaves the other's pipe be (its token is a live watch's of this
-// engine, not an earlier engine's), so the one that piped the pane goes
-// on reading it.
 func TestWatchCopiesLinkedWindow(t *testing.T) {
 	s := tmuxtest.Start(t)
 	p := newProv(t, s)
@@ -899,11 +822,6 @@ func TestWatchCopiesLinkedWindow(t *testing.T) {
 	}
 }
 
-// only the panes of the window the session shows are piped: a
-// pane in another window never gets one (with many windows, no pane of the
-// one shown waits behind them), and a copy printed there is not read. A
-// window chosen (an input: the panes are listed again) is piped, and the
-// one left is not.
 func TestWatchCopiesHiddenWindow(t *testing.T) {
 	s := tmuxtest.Start(t)
 	p := newProv(t, s)
@@ -942,11 +860,6 @@ func TestWatchCopiesHiddenWindow(t *testing.T) {
 	}
 }
 
-// a piped pane moved out of the window shown, to another
-// session (move-window, join-pane), loses the watch's pipe once the
-// panes are listed again (an input), and its copies do not reach the
-// watch. (Until then, the engine drops a copy from a pane not in the
-// window shown: PaneVisible, TestTerminalProgramCopySwitchedAway.)
 func TestWatchCopiesSwitchedAway(t *testing.T) {
 	for _, how := range []string{"move-window", "join-pane"} {
 		t.Run(how, func(t *testing.T) {
@@ -964,7 +877,6 @@ func TestWatchCopiesSwitchedAway(t *testing.T) {
 			}
 			if how == "move-window" {
 				s.Must(t, "break-pane", "-d", "-s", moved, "-t", pa+"5")
-				// Its own window, now in b's session, shown there.
 				s.Must(t, "move-window", "-s", pa+"5", "-t", pb+"5")
 				s.Must(t, "select-window", "-t", pb+"5")
 			} else {
@@ -983,10 +895,8 @@ func TestWatchCopiesSwitchedAway(t *testing.T) {
 	}
 }
 
-// A control-mode client on Lem's server (one an older engine left, or the
-// user's own) is said once in the log, at the engine's first Observe, and
-// left be: the engine never detaches one (on tmux before 3.7 that can
-// crash the server itself).
+// Detaching a control client can crash tmux before 3.7, so the engine only
+// logs one.
 func TestControlClientsLogged(t *testing.T) {
 	s := tmuxtest.Start(t)
 	p := newProv(t, s)
@@ -1030,8 +940,6 @@ type writerFunc func([]byte) (int, error)
 
 func (f writerFunc) Write(b []byte) (int, error) { return f(b) }
 
-// Program copy is gated on tmux 3.2 and later, the versions measured
-// (3.2a to 3.8).
 func TestCopiesVersion(t *testing.T) {
 	for v, want := range map[string]bool{
 		"tmux 3.1c": false, "tmux 2.9a": false, "tmux 3.2": true, "tmux 3.2a": true,
@@ -1050,7 +958,6 @@ func TestCopiesVersion(t *testing.T) {
 	}
 }
 
-// fixedVersion is a Runner that only answers -V.
 type fixedVersion string
 
 func (v fixedVersion) Run(context.Context, ...string) (string, error) {
@@ -1061,7 +968,6 @@ func (v fixedVersion) RunTail(context.Context, int, ...string) ([]byte, bool, er
 }
 func (v fixedVersion) Version(context.Context) (string, error) { return string(v), nil }
 
-// A watch on a terminal that is gone ends at once, with an error.
 func TestWatchCopiesNoSession(t *testing.T) {
 	s := tmuxtest.Start(t)
 	p := newProv(t, s)
@@ -1072,10 +978,6 @@ func TestWatchCopiesNoSession(t *testing.T) {
 	}
 }
 
-// a copy is handed on only from a pane the terminal's viewers see:
-// the session's current window, not hidden by another pane's zoom. The
-// check is one list-panes with a fixed argv, and takes only a pane ID in
-// tmux's own form.
 func TestPaneVisible(t *testing.T) {
 	if got, want := visibleArgs("trm_X"), []string{"list-panes", "-t", "=lem-trm_X:", "-F", "#{pane_id} #{pane_active} #{window_zoomed_flag}"}; !slices.Equal(got, want) {
 		t.Fatalf("argv %q", got)
@@ -1120,10 +1022,6 @@ func TestPaneVisible(t *testing.T) {
 	}
 }
 
-// An attachment is told "copy": true only if a copy can come: the tmux
-// version alone is not enough, the FIFO directory must be usable too
-// (none, as with XDG_RUNTIME_DIR unset; a path a pipe's command cannot
-// hold, as a macOS home with a space; a relative one).
 func TestCopiesSupportedNeedsCopyDir(t *testing.T) {
 	s := tmuxtest.Start(t)
 	ctx := context.Background()
@@ -1150,8 +1048,6 @@ func TestCopiesSupportedNeedsCopyDir(t *testing.T) {
 	}
 }
 
-// failingUnmark is a Runner on which taking an ended pipe's token off its
-// pane fails while fail is set (a tmux command client that hangs).
 type failingUnmark struct {
 	Runner
 	mu    sync.Mutex
@@ -1178,10 +1074,6 @@ func (r *failingUnmark) set(fail bool) (fails int) {
 	return r.fails
 }
 
-// the user pipes a pane over the engine's pipe, and taking the
-// engine's token off that pane fails: the token stays live, so no sweep
-// takes the user's pipe (which carries it) for an earlier engine's and
-// closes it; the sweep tries again, and lets the token go once it is off.
 func TestWatchCopiesUnmarkFails(t *testing.T) {
 	s := tmuxtest.Start(t)
 	p := newProv(t, s)
@@ -1234,9 +1126,6 @@ func TestWatchCopiesUnmarkFails(t *testing.T) {
 	}
 }
 
-// The helper process of the copy directory's lock tests: another engine
-// process of the same user, holding the copy directory until its stdin
-// closes, or saying it was refused.
 func TestCopyDirLockHelper(t *testing.T) {
 	dir := os.Getenv("LEM_COPY_LOCK_HELPER")
 	if dir == "" {
@@ -1251,12 +1140,6 @@ func TestCopyDirLockHelper(t *testing.T) {
 	_, _ = io.Copy(io.Discard, os.Stdin)
 }
 
-// two engine processes of one user share Lem's tmux server and
-// the copy directory; one runs program copy, and the other leaves it be:
-// it tells its attachments "copy": false, starts no watch, and its sweep
-// neither removes the holder's FIFOs nor closes its pipes. Once the
-// holder's process has ended, the other takes over (and its sweep closes
-// what the ended one left).
 func TestCopyDirOneEngine(t *testing.T) {
 	s := tmuxtest.Start(t)
 	ctx := context.Background()
@@ -1265,7 +1148,6 @@ func TestCopyDirOneEngine(t *testing.T) {
 	if got != "held" {
 		t.Fatalf("the other engine process: %q", got)
 	}
-	// The holder's live pipe and FIFO, as its watch would have them.
 	p := newProv(t, s)
 	a := newID()
 	create(t, p, a)
@@ -1301,7 +1183,6 @@ func TestCopyDirOneEngine(t *testing.T) {
 	if _, err := os.Lstat(fifo); err != nil {
 		t.Fatalf("the second engine process's sweep removed the holder's FIFO: %v", err)
 	}
-	// The holder ends: the lock goes with its process.
 	holderEnd()
 	if !tmuxtest.Eventually(3*time.Second, func() bool { return p.CopiesSupported(ctx) }) {
 		t.Fatal("the holder ended, and the other engine process did not take over")
@@ -1314,8 +1195,6 @@ func TestCopyDirOneEngine(t *testing.T) {
 	}
 }
 
-// lockHelper starts TestCopyDirLockHelper on dir in a process of its own:
-// "held" (stop ends it, letting the lock go) or "refused".
 func lockHelper(t *testing.T, dir string) (got string, stop func()) {
 	t.Helper()
 	cmd := exec.Command(os.Args[0], "-test.run", "^TestCopyDirLockHelper$", "-test.v")
@@ -1364,12 +1243,8 @@ func lockHelper(t *testing.T, dir string) (got string, stop func()) {
 	return "", stop
 }
 
-// the copy directory's lock, with no tmux (so the macOS runner
-// runs it too: flock on a directory): another process holding it refuses
-// this one; its end lets this one take it; and a directory removed and
-// made again under the holder is locked again, so a second process is
-// still refused (the lock on the removed directory's inode would hold
-// nothing).
+// No tmux needed, so the macOS runner runs it too. The directory is removed
+// and made again under the holder: a lock on the old inode would hold nothing.
 func TestCopyLockDir(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "run", "copy")
 	p := New(Config{Runner: &ExecRunner{Bin: "tmux"}, Sock: "/nonexistent/sock", CopyDir: dir})
@@ -1390,7 +1265,6 @@ func TestCopyLockDir(t *testing.T) {
 	if got, _ := lockHelper(t, dir); got != "refused" {
 		t.Fatalf("a second process %s the directory this one holds", got)
 	}
-	// Removed and made again under the holder (a new inode).
 	if err := os.RemoveAll(dir); err != nil {
 		t.Fatal(err)
 	}
@@ -1421,7 +1295,6 @@ func TestWatchCopiesUnblockedUnmarks(t *testing.T) {
 	if !tmuxtest.Eventually(3*time.Second, func() bool { pipe, tok := panePipe(t, s, pane); return pipe && tok != "" }) {
 		t.Fatal("no engine pipe")
 	}
-	// The window ends, the close fails, and the engine ends the reader.
 	if !tmuxtest.Eventually(window+3*time.Second, func() bool { return p.copyLiveCount() == 0 }) {
 		t.Fatal("the reader was not ended")
 	}
@@ -1440,8 +1313,6 @@ func TestWatchCopiesUnblockedUnmarks(t *testing.T) {
 	}
 }
 
-// With no usable copy directory the process runs no watch, but an earlier
-// engine's pipe and token are still its sweep's to close and take off.
 func TestSweepWithoutCopyDir(t *testing.T) {
 	s := tmuxtest.Start(t)
 	p := newProv(t, s)
@@ -1465,9 +1336,8 @@ func TestSweepWithoutCopyDir(t *testing.T) {
 	}
 }
 
-// TestCopyFIFOShape pins the copy FIFOs' names: lem uninstall removes from
-// run/copy only FIFOs of exactly this shape (install.copyFIFORE,
-// internal/install/uninstall.go). A change here must change that too.
+// lem uninstall removes from run/copy only FIFOs of exactly this shape
+// (install.copyFIFORE); a change here must change that too.
 func TestCopyFIFOShape(t *testing.T) {
 	for range 100 {
 		tok, err := newCopyToken()

@@ -29,8 +29,6 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// Unknown API paths, and known ones with another method, answer with the
-// problem body.
 func TestUnknownAPIPathsGetTheProblemBody(t *testing.T) {
 	h := cptest.New(t)
 	b, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
@@ -44,8 +42,7 @@ func TestUnknownAPIPathsGetTheProblemBody(t *testing.T) {
 	}
 }
 
-// An approver whose provider sent no email is shown without one, never with
-// a placeholder (contract change: approver.email optional).
+// Never a placeholder: approver.email is optional in the contract.
 func TestApproverWithoutEmail(t *testing.T) {
 	h := cptest.New(t)
 	h.IdP.Set(func(s *oidctest.Settings) {
@@ -69,8 +66,6 @@ func TestApproverWithoutEmail(t *testing.T) {
 	}
 }
 
-// GET /v1/me answers with its contract body; GET /v1/session is gone
-// (me.response is the one "who is signed in").
 func TestMeAnswersAndSessionRouteIsGone(t *testing.T) {
 	h := cptest.New(t)
 	b, tenant, user := signedIn(t, h, "idp", cptest.Alice.Subject)
@@ -87,10 +82,8 @@ func TestMeAnswersAndSessionRouteIsGone(t *testing.T) {
 	}
 }
 
-// me.response's session_id (the dashboard's pending-logout binding) is
-// stable for a session, step-up included, differs across sessions of the
-// same user, is neither the SID permits carry nor in the cookie, and
-// cannot be used to look a session up or to authenticate.
+// session_id binds a pending logout: stable across step-up, never the SID permits
+// carry, and no use for looking a session up or authenticating.
 func TestMeSessionID(t *testing.T) {
 	h := cptest.New(t)
 	b, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
@@ -121,7 +114,6 @@ func TestMeSessionID(t *testing.T) {
 	if _, err := h.Core.DB.LiveSessionBySID(context.Background(), first, time.Now()); err == nil {
 		t.Fatal("a session was found by its session_id")
 	}
-	// As a cookie it authenticates nothing.
 	forged := h.NewBrowser()
 	forged.Jar["__Host-lem_session"] = first
 	if r := forged.Do(http.MethodGet, "/v1/me", nil); r.Status != http.StatusUnauthorized {
@@ -129,10 +121,8 @@ func TestMeSessionID(t *testing.T) {
 	}
 }
 
-// A logout bound to a session (?session=, me.response's session_id) ends
-// the cookie's session only if it is that one: after a sign-in of the same
-// user in the same browser, a late logout for the old session is refused
-// and the new session lives.
+// A late logout for an old session must not end a newer sign-in in the same
+// browser.
 func TestLogoutBoundToItsSession(t *testing.T) {
 	h := cptest.New(t)
 	b, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
@@ -160,8 +150,7 @@ func TestLogoutBoundToItsSession(t *testing.T) {
 	if st, _, _ := b.Me(); st != http.StatusOK {
 		t.Fatalf("a malformed logout ended the session: %d", st)
 	}
-	// The matching logout revokes, and sends no Set-Cookie: a newer
-	// sign-in in the browser meanwhile would keep its cookie.
+	// No Set-Cookie: a newer sign-in in the browser meanwhile would keep its cookie.
 	if r := b.Do(http.MethodPost, "/auth/logout?session="+second, nil); r.Status != http.StatusNoContent ||
 		len(r.Header.Values("Set-Cookie")) != 0 {
 		t.Fatalf("a logout for the current session: %d %s %v", r.Status, r.Body, r.Header.Values("Set-Cookie"))
@@ -169,13 +158,12 @@ func TestLogoutBoundToItsSession(t *testing.T) {
 	if st, _, _ := b.Me(); st != http.StatusUnauthorized {
 		t.Fatalf("still signed in: %d", st)
 	}
-	// Signed out, a bound logout still succeeds: it is idempotent.
+	// Idempotent: succeeds when already signed out.
 	if r := b.Do(http.MethodPost, "/auth/logout?session="+second, nil); r.Status != http.StatusNoContent {
 		t.Fatalf("again: %d %s", r.Status, r.Body)
 	}
 }
 
-// A replacement sends no alias; one that does is refused by the contract.
 func TestReplacementTakesNoAlias(t *testing.T) {
 	h := cptest.New(t)
 	b, tenant, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
@@ -186,7 +174,6 @@ func TestReplacementTakesNoAlias(t *testing.T) {
 	}
 }
 
-// Expired enrollments are pruned after the retention, except a machine's.
 func TestPruneEnrollments(t *testing.T) {
 	h := cptest.New(t)
 	b, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)

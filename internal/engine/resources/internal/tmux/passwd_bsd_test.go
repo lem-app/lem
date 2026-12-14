@@ -22,8 +22,6 @@ import (
 	"time"
 )
 
-// `id -P` as recorded on macOS: the
-// runner user, and a second user with zsh.
 func TestParseMasterPasswd(t *testing.T) {
 	a, err := parseMasterPasswd([]byte("runner:********:501:20::0:0:Anka:/Users/runner:/bin/bash\n"), 501)
 	if err != nil || a != (Account{UID: 501, Home: "/Users/runner", Shell: "/bin/bash"}) {
@@ -75,9 +73,6 @@ func TestParseMasterPasswd(t *testing.T) {
 	}
 }
 
-// lookupAccountBSD: id -P first; when it fails or prints no entry for the
-// uid, the home from the user database by uid, with /bin/zsh; when both
-// fail, an error. Every path is bounded by ctx.
 func TestLookupAccountBSD(t *testing.T) {
 	const good = "runner:********:501:20::0:0:Anka:/Users/runner:/bin/bash\n"
 	idOut := func(s string, err error) func(context.Context) ([]byte, error) {
@@ -113,7 +108,6 @@ func TestLookupAccountBSD(t *testing.T) {
 			t.Errorf("%s: accepted %+v", name, a)
 		}
 	}
-	// A hung directory: the lookup gives up with ctx.
 	hang := make(chan struct{})
 	defer close(hang)
 	short, cancel := context.WithTimeout(ctx, 50*time.Millisecond)

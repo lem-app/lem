@@ -25,10 +25,6 @@ import (
 	"github.com/lem-app/lem/internal/cp/cptest"
 )
 
-// SessionPrincipal is a user's own live session and
-// nothing else: another user's session ID, an unknown one, an empty one,
-// and a session signed out are ErrUnauthenticated; the user's live session
-// is the principal Authenticate makes for its cookie.
 func TestSessionPrincipal(t *testing.T) {
 	h := cptest.New(t)
 	alice, bob := h.NewBrowser(), h.NewBrowser()
@@ -59,12 +55,9 @@ func TestSessionPrincipal(t *testing.T) {
 	}
 }
 
-// SessionPrincipal's own checks, each alone:
-// a user disabled with the session left live (status only, so that the
-// session lookup cannot be what refuses), and a session past its idle
-// expiry, and one in use past its absolute expiry, are ErrUnauthenticated.
-// On the acceptance path the signer and authz check again; here nothing
-// else does, so removing a check of SessionPrincipal's fails this test.
+// Each check alone (disabled by status only, so the session lookup cannot refuse):
+// on the acceptance path the signer and authz check again, so only here does
+// removing one of SessionPrincipal's checks fail.
 func TestSessionPrincipalRefusals(t *testing.T) {
 	t.Run("disabled", func(t *testing.T) {
 		h := cptest.New(t)

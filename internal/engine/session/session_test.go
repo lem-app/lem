@@ -11,10 +11,7 @@ import (
 	"github.com/lem-app/lem/internal/engine/streamtype"
 )
 
-// countingHandler is a minimal StreamHandler stub used to detect whether
-// the session dispatched a SYN/DAT/FIN to a real handler. If any of these
-// counters increments without the session being marked ready, the ready
-// gate is broken.
+// If a counter moves while the session is not ready, the ready gate is broken.
 type countingHandler struct {
 	mu       sync.Mutex
 	onSYN    int
@@ -49,9 +46,6 @@ func (h *countingHandler) OnFIN(_ streamtype.Stream, _ []byte) error {
 	return nil
 }
 
-// newTestSession constructs a Session without touching webrtc — the
-// sendFrame field is replaced with a capturing function. handler is
-// the type="http" stub; tests inspect it after sending frames.
 func newTestSession(t *testing.T, handler streamtype.StreamHandler) (
 	sess *Session,
 	captured *atomic.Int64,
@@ -89,7 +83,6 @@ func TestSYNBeforeConnect_Rejected(t *testing.T) {
 	h := &countingHandler{}
 	sess, sent := newTestSession(t, h)
 
-	// Skip connect entirely. Send a SYN on stream 1.
 	syn := protocol.BuildFrame(1, protocol.FlagSYN, []byte(`{"type":"http"}`))
 	sess.HandleMessage(syn)
 
@@ -98,9 +91,8 @@ func TestSYNBeforeConnect_Rejected(t *testing.T) {
 	}
 	waitFor(t, func() bool { return sent.Load() > 0 })
 
-	// Belt-and-suspenders: a DAT on a stream never opened must also
-	// be dropped silently. (handler-nil short-circuit already handles
-	// it, but ready=false is the explicit gate.)
+	// A DAT on a stream never opened must be dropped too; ready=false is the
+	// explicit gate, not the nil-handler short-circuit.
 	dat := protocol.BuildFrame(1, protocol.FlagDAT, []byte("hello"))
 	sess.HandleMessage(dat)
 	if h.onDAT != 0 {

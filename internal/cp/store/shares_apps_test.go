@@ -30,20 +30,15 @@ import (
 	"github.com/lem-app/lem/internal/protocol"
 )
 
-// Sharing apps in the store (migration 16).
-
 const (
 	app1 = "app_01JDX5Q0Z8K3M4N5P6R7S8T9A1"
 	app2 = "app_01JDX5Q0Z8K3M4N5P6R7S8T9A2"
 )
 
-// shareColsV15 is every column the shares table had at schema 15, in its
-// order.
 const shareColsV15 = `id, owner_user_id, tenant_id, machine_id, resource_id, resource_kind, role, state, lifetime,
 	invite_email, token_hash, grantee_user_id, created_at, invite_expires_at, accepted_at, granted_at, not_after,
 	ended_at, end_reason, revoke_pending, invite_sid, owner_notice_at`
 
-// dump reads every row of query as its values, and the column names.
 func dump(t *testing.T, db *sql.DB, query string) ([]string, [][]any) {
 	t.Helper()
 	rows, err := db.Query(query)
@@ -73,12 +68,9 @@ func dump(t *testing.T, db *sql.DB, query string) ([]string, [][]any) {
 	return cols, out
 }
 
-// Migration 16 on a version-15 database holding terminal shares in
-// every state, with every optional column used: every row keeps every
-// value, byte for byte, with no held; the table keeps its indexes (the ten
-// named ones and the two of its keys) exactly; no foreign key breaks; and
-// the store reads every row. Then the new CHECKs: an app takes app.user
-// only, a terminal never app.user, and only an active app share is held.
+// Every row keeps every value byte for byte, the table keeps its indexes
+// (the ten named ones and the two of its keys) exactly, and no foreign key
+// breaks.
 func TestMigration16KeepsEveryShare(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "cp.db")
@@ -204,7 +196,6 @@ func TestMigration16KeepsEveryShare(t *testing.T) {
 		}
 	}
 
-	// The new CHECKs.
 	refused := func(name, q string, args ...any) {
 		t.Helper()
 		if _, err := db.SQL().Exec(q, args...); err == nil {
@@ -228,16 +219,12 @@ func TestMigration16KeepsEveryShare(t *testing.T) {
 	refused("a held share that is not active", `UPDATE shares SET state = 'revoked', ended_at = 60 WHERE id = ?`, active)
 }
 
-// appShare is an app invitation in the store's world.
 func (w *shareWorld) appShare(app string, role protocol.Role) store.Share {
 	s := w.share("m_0", app, role, bobMail)
 	s.ResourceKind, s.Lifetime = store.KindApp, store.DefaultShareLifetime[protocol.RoleAppUser]
 	return s
 }
 
-// An app is shared with Can use only, and Can use goes on an app only;
-// the kind is the ID's; Can use lives 7 days by
-// default and at most 90.
 func TestAppInvitationRules(t *testing.T) {
 	ctx := context.Background()
 	w := newShareWorld(t)
@@ -274,7 +261,6 @@ func TestAppInvitationRules(t *testing.T) {
 	}
 }
 
-// activeApp takes an app invitation for bob through accept and confirm.
 func (w *shareWorld) activeApp(t *testing.T, app string) store.Share {
 	t.Helper()
 	ctx := context.Background()
@@ -295,11 +281,6 @@ func (w *shareWorld) activeApp(t *testing.T, app string) store.Share {
 	return a
 }
 
-// Held is the engine's word on an active app share only: set and cleared
-// by SetShareHeld (a terminal share, one of another machine and one that
-// is not active are untouched), gone with any change of state; Repinned
-// clears it for the owner only, records share.updated "repin", and
-// refuses a terminal share.
 func TestShareHeld(t *testing.T) {
 	ctx := context.Background()
 	w := newShareWorld(t)
@@ -322,7 +303,6 @@ func TestShareHeld(t *testing.T) {
 	if _, err := w.db.SetShareHeld(ctx, "m_0", a.ID, "anything"); !errors.Is(err, store.ErrBadShare) {
 		t.Fatalf("another value: %v", err)
 	}
-	// The owner's repin: not the grantee's, not on a terminal share.
 	if _, err := w.db.Repinned(ctx, a.ID, bob, w.now, store.From{}, true); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("the grantee repins: %v", err)
 	}
@@ -342,7 +322,6 @@ func TestShareHeld(t *testing.T) {
 		ev[len(ev)-1].ActorID != owner {
 		t.Fatalf("the repin's audit %+v", ev[len(ev)-1])
 	}
-	// Any change of state clears it.
 	if _, err := w.db.SetShareHeld(ctx, "m_0", a.ID, store.HeldListenerChanged); err != nil {
 		t.Fatal(err)
 	}

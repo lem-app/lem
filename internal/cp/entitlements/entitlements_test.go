@@ -57,8 +57,6 @@ func override(t *testing.T, db *store.DB, uid, key string, v int64) {
 	}
 }
 
-// metered is the hosted deployment's configuration: a plans block with
-// the free figures, and the relay allowance.
 func metered(allowance int64) *config.Config {
 	c := &config.Config{Plans: map[string]map[string]string{"free": entitlements.FreePlan(0).PlanValues()}}
 	c.TURN.Allowance = allowance
@@ -74,8 +72,6 @@ func newLookup(t *testing.T, db *store.DB, cfg *config.Config) *entitlements.Loo
 	return l
 }
 
-// The free plan's values are one typed field each, and every entitlement
-// row has a key.
 func TestFreePlanIsTheTable(t *testing.T) {
 	want := entitlements.Entitlements{
 		Plan:                     "free",
@@ -100,7 +96,6 @@ func TestFreePlanIsTheTable(t *testing.T) {
 	if got := entitlements.FreePlan(7_000_000_000); got != want {
 		t.Fatalf("free plan\n got %+v\nwant %+v", got, want)
 	}
-	// One key per field but Plan, each setting its own field.
 	n := reflect.TypeOf(want).NumField() - 1
 	if len(entitlements.Keys) != n {
 		t.Fatalf("%d keys for %d limits", len(entitlements.Keys), n)
@@ -114,9 +109,6 @@ func TestFreePlanIsTheTable(t *testing.T) {
 	}
 }
 
-// An override replaces its one limit for its one user; the plan's values
-// stand for every other key and every other user. Removing it restores the
-// plan's.
 func TestOverridePrecedence(t *testing.T) {
 	ctx := context.Background()
 	db := openDB(t)
@@ -141,7 +133,6 @@ func TestOverridePrecedence(t *testing.T) {
 	if b, err := l.For(ctx, "u_B"); err != nil || b != entitlements.FreePlan(50_000_000) {
 		t.Fatalf("another user: %+v %v", b, err)
 	}
-	// ForUsers resolves the same way, and leaves out who does not exist.
 	m, err := l.ForUsers(ctx, []string{"u_A", "u_B", "u_nobody"})
 	if err != nil || len(m) != 2 || m["u_A"] != a || m["u_B"] != entitlements.FreePlan(50_000_000) {
 		t.Fatalf("ForUsers %+v %v", m, err)
@@ -155,8 +146,6 @@ func TestOverridePrecedence(t *testing.T) {
 	}
 }
 
-// a plan this release does not know gets the free plan's limits
-// (fails closed), overrides still apply over it, and the stored name is kept.
 func TestUnknownPlanFailsClosedToFree(t *testing.T) {
 	ctx := context.Background()
 	db := openDB(t)
@@ -184,10 +173,8 @@ func TestUnknownPlanFailsClosedToFree(t *testing.T) {
 	}
 }
 
-// a row the code cannot apply changes nothing: a key this release does not
-// know is ignored, and a value its key does not take (written by hand: the
-// admin command refuses it) leaves the plan's value. The table refuses
-// values below -1.
+// A value its key does not take can only be written by hand: the admin
+// command refuses it.
 func TestRowsTheCodeCannotApply(t *testing.T) {
 	ctx := context.Background()
 	db := openDB(t)
@@ -217,7 +204,6 @@ func TestRowsTheCodeCannotApply(t *testing.T) {
 	}
 }
 
-// What the operator writes, per kind, and what is refused.
 func TestParseAndFormat(t *testing.T) {
 	k := func(name string) entitlements.Key {
 		key, ok := entitlements.KeyByName(name)

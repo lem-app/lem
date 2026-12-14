@@ -46,9 +46,6 @@ func (h *harness) results(id string, n int) []*wire.OperationResult {
 	return out
 }
 
-// The request bytes are verified against the
-// permit's rqh before parsing, the façade gets the verified document, and
-// each state change is relayed with request_id and key and no reason.
 func TestOperationIsVerifiedAndRelayed(t *testing.T) {
 	parallel(t)
 	h := newHarness(t, harnessOpts{})
@@ -63,8 +60,6 @@ func TestOperationIsVerifiedAndRelayed(t *testing.T) {
 	if rs[0].State != "running" || rs[1].State != "succeeded" {
 		t.Fatalf("states %s, %s", rs[0].State, rs[1].State)
 	}
-	// The façade gets the sealed VerifiedOperation: the exact bytes the
-	// permit's rqh covers (its idempotency key) and the verifier's parse.
 	op := <-h.res.opsDone
 	d := op.Document()
 	if !op.Valid() || d.Key != "key-1" || d.Kind != protocol.ActTerminalCreate || d.Target != (protocol.Ref{Kind: protocol.KindMachine, ID: testMachine}) ||
@@ -73,9 +68,6 @@ func TestOperationIsVerifiedAndRelayed(t *testing.T) {
 	}
 }
 
-// Refused requests: one uniform not_found error, the audit code only in
-// reason, no key before the document was verified, and nothing reaches
-// the façade.
 func TestOperationRefusals(t *testing.T) {
 	parallel(t)
 	h := newHarness(t, harnessOpts{})

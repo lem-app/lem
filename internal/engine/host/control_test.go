@@ -45,8 +45,6 @@ func waitUntil(t *testing.T, what string, cond func() bool) {
 	}
 }
 
-// When the ack reaches the CP, the new continuity
-// token is already on disk.
 func TestContinuityTokenIsDurableBeforeTheAck(t *testing.T) {
 	parallel(t)
 	checked := make(chan bool, 8)
@@ -62,9 +60,6 @@ func TestContinuityTokenIsDurableBeforeTheAck(t *testing.T) {
 	}
 }
 
-// No durable write, no ack: with the state directory unwritable the engine
-// never acknowledges, the CP's cur stays valid, and once the directory is
-// writable again the engine authenticates with no clone alert.
 func TestNoAckWithoutADurableWrite(t *testing.T) {
 	parallel(t)
 	acks := make(chan struct{}, 8)
@@ -95,8 +90,6 @@ func TestNoAckWithoutADurableWrite(t *testing.T) {
 	}
 }
 
-// The misfire test, engine half: the engine persisted the token, its
-// ack was lost, it reconnects with the pending token: no alert.
 func TestAckLostReconnectRaisesNoAlert(t *testing.T) {
 	parallel(t)
 	h := newHarness(t, harnessOpts{cp: func(cp *fakeCP) { cp.dropAck = true }})
@@ -110,10 +103,8 @@ func TestAckLostReconnectRaisesNoAlert(t *testing.T) {
 	}
 }
 
-// Clone half: a copy of the state directory authenticates and acks
-// while the original is offline; the original then returns with the
-// superseded token and the CP raises its alert. The engine's part is that
-// each rotation is persisted and the latest token is what it presents.
+// The engine's part of the clone alert: each rotation is persisted, and the
+// latest token is what it presents.
 func TestCloneThenOriginalReturnRaisesAnAlert(t *testing.T) {
 	parallel(t)
 	h := newHarness(t, harnessOpts{})
@@ -150,8 +141,6 @@ func TestCloneThenOriginalReturnRaisesAnAlert(t *testing.T) {
 	}
 }
 
-// A hello_ack naming a version the engine did not offer is
-// answered with 4003, and a 4003 session never resets the backoff.
 func TestVersionMismatchCloses4003AndNeverResetsBackoff(t *testing.T) {
 	parallel(t)
 	h := newHarness(t, harnessOpts{noSession: true, backoffMin: 20 * time.Millisecond, backoffMax: 320 * time.Millisecond,
@@ -173,10 +162,6 @@ func TestVersionMismatchCloses4003AndNeverResetsBackoff(t *testing.T) {
 	}
 }
 
-// Anything refused (oversize, malformed,
-// unknown type or member, another v, binary, a message the CP never
-// sends) closes the session with disconnect{4002} and close 4002, and the
-// engine reconnects.
 func TestProtocolViolationsClose4002(t *testing.T) {
 	parallel(t)
 	h := newHarness(t, harnessOpts{})
@@ -229,8 +214,6 @@ func mustEncode(t *testing.T, msg any) []byte {
 	return b
 }
 
-// A revoked machine (4010) stops retrying; Run returns ErrRevoked
-// and status.json says so.
 func TestRevoked4010StopsRetrying(t *testing.T) {
 	parallel(t)
 	h := newHarness(t, harnessOpts{noSession: true, cp: func(cp *fakeCP) { cp.authClose = wire.CloseRevoked }})
@@ -252,15 +235,12 @@ func TestRevoked4010StopsRetrying(t *testing.T) {
 	}
 }
 
-// 4001 (any authentication failure) is retried on the backoff.
 func TestAuthFailure4001IsRetried(t *testing.T) {
 	parallel(t)
 	h := newHarness(t, harnessOpts{noSession: true, cp: func(cp *fakeCP) { cp.authClose = wire.CloseAuthFailed }})
 	waitUntil(t, "three dials", func() bool { return h.cp.dials.Load() >= 3 })
 }
 
-// A control plane whose certificate is not trusted is never
-// authenticated to.
 func TestUntrustedControlPlaneIsRefused(t *testing.T) {
 	// Serial: it empties LEM_CA_FILE, which every engine reads at its dial.
 	h := newHarness(t, harnessOpts{noSession: true, cp: func(cp *fakeCP) { cp.t.Setenv(tlstrust.CAFileEnv, "") }})
@@ -274,10 +254,8 @@ func TestUntrustedControlPlaneIsRefused(t *testing.T) {
 	}
 }
 
-// One-way inventory: a snapshot follows hello, and another follows a
-// change at once: Changed is already debounced (the resources manager's
-// 1 s), and a second debounce here put an attach 2 s from the owner's
-// presence bound.
+// Changed is already debounced (the resources manager's 1 s); a second debounce
+// here put an attach 2 s from the owner's presence bound.
 func TestInventorySnapshots(t *testing.T) {
 	parallel(t)
 	h := newHarness(t, harnessOpts{})
@@ -304,8 +282,6 @@ func TestInventorySnapshots(t *testing.T) {
 	h.barrier()
 }
 
-// Only kids from the current session's anchors are accepted. A
-// permit signed under the previous session's anchor is refused.
 func TestKidFromPreviousSessionIsRefused(t *testing.T) {
 	parallel(t)
 	h := newHarness(t, harnessOpts{cp: func(cp *fakeCP) { cp.rotateAnchors = true }})
@@ -319,7 +295,6 @@ func TestKidFromPreviousSessionIsRefused(t *testing.T) {
 	}
 }
 
-// Run stops cleanly on cancel and records it.
 func TestRunStopsOnCancel(t *testing.T) {
 	parallel(t)
 	h := newHarness(t, harnessOpts{})
@@ -330,9 +305,7 @@ func TestRunStopsOnCancel(t *testing.T) {
 	}
 }
 
-// hello_ack's origin configuration, refused by the resource side
-// (port 443, an upper-case suffix, ...), closes the session with 4002: no
-// app stream may run with an origin rule it could not set.
+// No app stream may run with an origin rule the resource side could not set.
 func TestRefusedOriginConfigurationCloses4002(t *testing.T) {
 	parallel(t)
 	h := newHarness(t, harnessOpts{noSession: true, res: func(r *fakeResources) { r.originErr = errors.New("origin port 443 refused") }})
@@ -348,9 +321,8 @@ func TestRefusedOriginConfigurationCloses4002(t *testing.T) {
 	h.expect(func(v any) bool { d, ok := v.(*wire.Disconnect); return ok && d.Code == wire.CloseProtocol }, "disconnect 4002")
 }
 
-// The only way in is connection.request with a permit: the signaling
-// messages of the transport Lem forked from (request, pair_request), bare
-// or in Lem's envelope, close the session with 4002 and start nothing.
+// The signaling messages of the transport Lem forked from (request,
+// pair_request), bare or in Lem's envelope.
 func TestLegacyConnectionMessagesClose4002(t *testing.T) {
 	parallel(t)
 	h := newHarness(t, harnessOpts{})
@@ -379,9 +351,6 @@ func TestLegacyConnectionMessagesClose4002(t *testing.T) {
 	}
 }
 
-// inventory.ack changes nothing: the inventory goes one way, so whatever
-// seq the control plane acknowledges, the engine sends no snapshot in
-// answer and its state on disk is untouched.
 func TestInventoryAckChangesNothing(t *testing.T) {
 	parallel(t)
 	h := newHarness(t, harnessOpts{})
@@ -412,10 +381,8 @@ func TestInventoryAckChangesNothing(t *testing.T) {
 	}
 }
 
-// The engine waits 30 s for hello_ack and no longer. CP time is anchored
-// at its receipt and server_time is stamped at its send, so the wait
-// bounds how far behind CP time can be; a later hello_ack ends the
-// session instead.
+// CP time is anchored at hello_ack's receipt, so the 30 s wait bounds how far
+// behind CP time can be.
 func TestLateHelloAckEndsTheSession(t *testing.T) {
 	parallel(t)
 	waited := make(chan time.Duration, 1)

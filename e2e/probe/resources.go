@@ -29,50 +29,39 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// ---- operations ----------------------------------------------------------------
-
-// TerminalCreate is the operation document for a new terminal.
 func TerminalCreate(machineID, label string) *wire.TerminalCreate {
 	return &wire.TerminalCreate{Key: ULID(), Kind: "terminal.create", Target: wire.Ref{Kind: "machine", ID: machineID},
 		Args: wire.TerminalCreateArgs{Label: label, Cols: 80, Rows: 24}}
 }
 
-// TerminalStop stops one.
 func TerminalStop(id string) *wire.TerminalStop {
 	return &wire.TerminalStop{Key: ULID(), Kind: "terminal.stop", Target: wire.Ref{Kind: "terminal", ID: id}, Args: wire.EmptyArgs{}}
 }
 
-// AppCreate publishes a loopback port.
 func AppCreate(machineID, label string, port int) *wire.AppCreate {
 	return &wire.AppCreate{Key: ULID(), Kind: "app.create", Target: wire.Ref{Kind: "machine", ID: machineID},
 		Args: wire.AppCreateArgs{Label: label, Port: port}}
 }
 
-// TerminalRename renames one.
 func TerminalRename(id, label string) *wire.TerminalRename {
 	return &wire.TerminalRename{Key: ULID(), Kind: "terminal.rename", Target: wire.Ref{Kind: "terminal", ID: id},
 		Args: wire.RenameArgs{Label: label}}
 }
 
-// AppDelete removes an app route.
 func AppDelete(id string) *wire.AppDelete {
 	return &wire.AppDelete{Key: ULID(), Kind: "app.delete", Target: wire.Ref{Kind: "app", ID: id}, Args: wire.EmptyArgs{}}
 }
 
-// ---- terminal ------------------------------------------------------------------
-
-// Terminal is one attachment, framed as term.js frames it.
+// Terminal is framed as term.js frames it.
 type Terminal struct {
 	*Stream
 	out  bytes.Buffer
 	fin  []byte
 	hist []wire.HistoryAnswer
-	// SYN is the host's SYN reply: what the engine takes on this stream
-	// (scroll, history, copy) and, on a view stream, the size it opened at.
-	SYN SynReply
+	SYN  SynReply
 }
 
-// SynReply is a terminal's SYN reply (internal/engine/host synReply).
+// SynReply mirrors internal/engine/host synReply.
 type SynReply struct {
 	Scroll  bool   `json:"scroll"`
 	History bool   `json:"history"`
@@ -81,18 +70,14 @@ type SynReply struct {
 	Rows    uint16 `json:"rows"`
 }
 
-// OpenTerminal attaches to a terminal and waits for the host's SYN.
 func (c *Conn) OpenTerminal(id string, cols, rows int) (*Terminal, error) {
 	return c.OpenTerminalSYN(map[string]any{"type": "terminal", "resource": id, "mode": "control", "cols": cols, "rows": rows})
 }
 
-// OpenTerminalMode attaches in mode ("control" or "view").
 func (c *Conn) OpenTerminalMode(id, mode string, cols, rows int) (*Terminal, error) {
 	return c.OpenTerminalSYN(map[string]any{"type": "terminal", "resource": id, "mode": mode, "cols": cols, "rows": rows})
 }
 
-// OpenTerminalSYN attaches with the SYN given and waits for the host's
-// SYN (or its reset, a *ResetError).
 func (c *Conn) OpenTerminalSYN(syn map[string]any) (*Terminal, error) {
 	st := c.Open(syn, false)
 	f, err := st.Next(20 * time.Second)
@@ -111,11 +96,9 @@ func (c *Conn) OpenTerminalSYN(syn map[string]any) (*Terminal, error) {
 	return t, nil
 }
 
-// Output is everything the terminal has shown on this stream so far.
 func (t *Terminal) Output() string { return t.out.String() }
 
-// take files one frame: output (tags 1, 2), a history answer (tag 6), or
-// the host's FIN.
+// Tags 1 and 2 are output, tag 6 a history answer.
 func (t *Terminal) take(f swsp.Frame) {
 	if len(f.Payload) > 0 && !f.IsSYN() {
 		switch f.Payload[0] {
@@ -132,10 +115,8 @@ func (t *Terminal) take(f swsp.Frame) {
 	}
 }
 
-// History asks for the newest lines of a new snapshot of the pane's
-// history and screen (tag 6, open) and returns the answer, reading the
-// output that arrives meanwhile. The host answers a stream's requests in
-// order, after every frame sent before them on the stream.
+// The host answers a stream's requests in order, after every frame sent
+// before them, so output arriving meanwhile is read too.
 func (t *Terminal) History(lines uint16, d time.Duration) (wire.HistoryAnswer, error) {
 	n := len(t.hist)
 	if err := t.Send(swsp.FlagDAT, wire.EncodeHistoryRequest(wire.HistoryRequest{Op: wire.HistoryOpen, Lines: lines})); err != nil {
@@ -159,10 +140,8 @@ func (t *Terminal) History(lines uint16, d time.Duration) (wire.HistoryAnswer, e
 	return t.hist[n], nil
 }
 
-// Type sends input.
 func (t *Terminal) Type(s string) error { return t.Send(swsp.FlagDAT, append([]byte{0}, s...)) }
 
-// Resize sends a resize.
 func (t *Terminal) Resize(cols, rows uint16) error {
 	b := []byte{4, 0, 0, 0, 0}
 	binary.LittleEndian.PutUint16(b[1:3], cols)
@@ -170,16 +149,12 @@ func (t *Terminal) Resize(cols, rows uint16) error {
 	return t.Send(swsp.FlagDAT, b)
 }
 
-// Detach sends FIN: the attachment ends, the session stays.
 func (t *Terminal) Detach() error { return t.Send(swsp.FlagFIN, nil) }
 
-// Expect reads output until it contains want; it returns all output read.
 func (t *Terminal) Expect(want string, d time.Duration) (string, error) {
 	return t.Until(fmt.Sprintf("%q", want), d, func(out string) bool { return strings.Contains(out, want) })
 }
 
-// Until reads output until cond holds of all of it; it returns all output
-// read.
 func (t *Terminal) Until(what string, d time.Duration, cond func(string) bool) (string, error) {
 	deadline := time.Now().Add(d)
 	for !cond(t.out.String()) {
@@ -199,7 +174,6 @@ func (t *Terminal) Until(what string, d time.Duration, cond func(string) bool) (
 	return t.out.String(), nil
 }
 
-// Ended waits for the host's FIN (or reset, or the connection's end).
 func (t *Terminal) Ended(d time.Duration) error {
 	deadline := time.Now().Add(d)
 	for {
@@ -217,17 +191,13 @@ func (t *Terminal) Ended(d time.Duration) error {
 	}
 }
 
-// ---- http ----------------------------------------------------------------------
-
-// Response is one HTTP response over a stream.
 type Response struct {
 	Status  int
 	Headers map[string]any
-	Body    io.Reader // the body as it arrives; read it to the end
+	Body    io.Reader
 	st      *Stream
 }
 
-// Header is one response header (a list joined by ", ").
 func (r *Response) Header(name string) string {
 	for k, v := range r.Headers {
 		if strings.EqualFold(k, name) {
@@ -246,7 +216,6 @@ func (r *Response) Header(name string) string {
 	return ""
 }
 
-// SetCookies is the response's Set-Cookie values.
 func (r *Response) SetCookies() []string {
 	for k, v := range r.Headers {
 		if strings.EqualFold(k, "Set-Cookie") {
@@ -265,7 +234,6 @@ func (r *Response) SetCookies() []string {
 	return nil
 }
 
-// ReadAll reads the body to FIN.
 func (r *Response) ReadAll() ([]byte, error) { return io.ReadAll(r.Body) }
 
 type bodyReader struct {
@@ -293,9 +261,7 @@ func (b *bodyReader) Read(p []byte) (int, error) {
 	return n, nil
 }
 
-// HTTP sends one request as connection.js does: the SYN {type, resource,
-// method, pathname, headers, contentLength?}, the body in DAT frames,
-// FIN; and returns the response once its SYN arrived.
+// HTTP sends as connection.js does.
 func (c *Conn) HTTP(app, method, path string, headers map[string]string, body io.Reader, length int64) (*Response, error) {
 	syn := map[string]any{"type": "http", "resource": app, "method": method, "pathname": path, "headers": headers}
 	if headers == nil {
@@ -345,7 +311,6 @@ func (c *Conn) HTTP(app, method, path string, headers map[string]string, body io
 	return r, nil
 }
 
-// Get is a GET with no body, read to the end.
 func (c *Conn) Get(app, path string, headers map[string]string) (*Response, []byte, error) {
 	r, err := c.HTTP(app, "GET", path, headers, nil, 0)
 	if err != nil {
@@ -355,17 +320,12 @@ func (c *Conn) Get(app, path string, headers map[string]string) (*Response, []by
 	return r, b, err
 }
 
-// ---- websocket -----------------------------------------------------------------
-
-// WebSocket is one app WebSocket over a stream.
 type WebSocket struct {
 	*Stream
 	Protocol string
 	msg      []byte
 }
 
-// OpenWebSocket sends the open as connection.js does and waits for the
-// host's SYN (accepted) or its reset (refused).
 func (c *Conn) OpenWebSocket(app, path string, headers map[string]string) (*WebSocket, error) {
 	if headers == nil {
 		headers = map[string]string{}
@@ -385,11 +345,8 @@ func (c *Conn) OpenWebSocket(app, path string, headers map[string]string) (*WebS
 	return &WebSocket{Stream: st, Protocol: info.Protocol}, nil
 }
 
-// SendText sends one text message.
 func (w *WebSocket) SendText(s string) error { return w.Send(swsp.FlagDAT, append([]byte{0}, s...)) }
 
-// Recv returns the next whole message (type byte stripped), or the close
-// payload {code, reason} with closed true.
 func (w *WebSocket) Recv(d time.Duration) (msg []byte, closed bool, err error) {
 	deadline := time.Now().Add(d)
 	for {
@@ -412,5 +369,4 @@ func (w *WebSocket) Recv(d time.Duration) (msg []byte, closed bool, err error) {
 	}
 }
 
-// Close sends FIN.
 func (w *WebSocket) Close() error { return w.Send(swsp.FlagFIN, nil) }

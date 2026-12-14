@@ -23,15 +23,9 @@ import (
 	"time"
 )
 
-// Machine c is a VM behind NAT that the browser cannot reach (e2e/README.md,
-// "Machine c"): the protocol level of the first field report of v0.1.0. On
-// 'auto' the machine gets STUN only (live/browser.go
-// hostICE), so the one relayed path is the browser's relay to the machine's
-// server-reflexive address: it works while the machine's UDP reaches the
-// relay, and cannot while it does not (TCP out only). relay only works in
-// both; the dashboard falls back to it (web/dashboard connection.ts, 11).
-// This file sorts after probe_test.go: its connections come after the
-// relay quota measurements.
+// On 'auto' the machine gets STUN only, so the one relayed path is the
+// browser's relay to the machine's reflexive address. Sorts after
+// probe_test.go so its connections follow the relay quota measurements.
 func TestBehindNAT(t *testing.T) {
 	if os.Getenv("LEM_E2E_BUNDLE") != "" {
 		t.Skip("the bundle's world has no machine c")
@@ -78,13 +72,9 @@ func TestBehindNAT(t *testing.T) {
 			}
 			switch {
 			case udp == "open" && (auto.err != nil || auto.path != "relay"):
-				// The browser's relay reaches a machine behind
-				// NAT whose UDP reaches the relay.
 				t.Fatalf("auto to machine c behind NAT: %v over %q", auto.err, auto.path)
 			case udp == "blocked" && auto.err == nil:
-				// The machine has no relay of its own on auto: nothing can
-				// reach it. If this connects, the design changed; update
-				// the dashboard's fallback.
+				// If this connects, the design changed: update the dashboard's fallback.
 				t.Fatalf("auto to machine c with its UDP blocked connected over %q", auto.path)
 			}
 		})

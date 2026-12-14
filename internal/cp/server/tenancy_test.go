@@ -27,17 +27,12 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// Cross-tenant access at the CP: another tenant's machine and
-// a nonexistent one get the identical response; another tenant cannot be
-// approved into; a list shows only one's own machines.
 func TestCrossTenantAccess(t *testing.T) {
 	h := cptest.New(t)
 	alice, aliceTenant, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
 	bob, bobTenant, _ := signedIn(t, h, "idp", cptest.Bob.Subject)
 	c := cptest.Enroll(t, alice, h.NewEngine("192.0.2.1"), nil)
 
-	// Naming another tenant's machine (as the one to replace) answers
-	// exactly like naming a machine that does not exist.
 	probe := h.NewEngine("192.0.2.3").Start()
 	theirs := bob.Approve(probe.UserCode, bobTenant, map[string]string{"replaces_machine_id": c.MachineID})
 	missing := bob.Approve(probe.UserCode, bobTenant, map[string]string{"replaces_machine_id": "m_01NOSUCHMACHINE0000000000"})
@@ -52,20 +47,17 @@ func TestCrossTenantAccess(t *testing.T) {
 		t.Fatalf("Alice sees %v", mine.Machines)
 	}
 
-	// Approving into another tenant answers exactly like a nonexistent one.
 	s := h.NewEngine("192.0.2.2").Start()
 	into := bob.Approve(s.UserCode, aliceTenant, nil)
 	none := bob.Approve(s.UserCode, "t_01NOSUCHTENANT00000000000", nil)
 	if into.Status != http.StatusNotFound || into.Status != none.Status || !bytes.Equal(into.Body, none.Body) {
 		t.Fatalf("approve into Alice's tenant %d %q vs missing %d %q", into.Status, into.Body, none.Status, none.Body)
 	}
-	// The enrollment is still pending, and Bob can approve into his own.
 	if resp := bob.Approve(s.UserCode, bobTenant, nil); resp.Status != http.StatusNoContent {
 		t.Fatalf("Bob into his own tenant: %d", resp.Status)
 	}
 }
 
-// A disabled user's session stops working.
 func TestDisabledUser(t *testing.T) {
 	h := cptest.New(t)
 	b, _, id := signedIn(t, h, "idp", cptest.Alice.Subject)
@@ -76,16 +68,12 @@ func TestDisabledUser(t *testing.T) {
 		t.Fatalf("disabled user's session: %d", st)
 	}
 	b2 := h.NewBrowser()
-	// The "No access" page, and no session.
 	if resp := b2.Callback(b2.Authorize(b2.StartLogin("idp", ""), cptest.Alice.Subject)); resp.Status != http.StatusForbidden ||
 		b2.Jar[auth.SessionCookie] != "" {
 		t.Fatalf("disabled user signed in: %d", resp.Status)
 	}
 }
 
-// Secrets the CP only compares are stored as hashes: after a full sign-in
-// and enrollment, no raw cookie, code or token appears anywhere in the
-// database.
 func TestNoRawSecretsInTheDatabase(t *testing.T) {
 	h := cptest.New(t)
 	b := h.NewBrowser()

@@ -65,30 +65,25 @@ func pipeFiles(t *testing.T) (r, w *os.File) {
 	return r, w
 }
 
-// Where the questions are asked and the answers read. stdin is read only when stdin and stdout are a terminal; otherwise
-// only the controlling terminal; without one, nothing.
 func TestConsoleSource(t *testing.T) {
 	_, slave := newPTY(t)
 	r, w := pipeFiles(t)
 	noTTY := func() (*os.File, error) { return nil, errors.New("ENXIO") }
 
-	// 1. stdin and stdout are a terminal: they are used, /dev/tty is not opened.
 	opened := false
 	c := openConsole(slave, slave, func() (*os.File, error) { opened = true; return nil, errors.New("x") })
 	if !c.interactive || source(c) != io.Reader(slave) || opened {
 		t.Fatalf("a terminal on stdin and stdout: interactive %v, opened /dev/tty %v", c.interactive, opened)
 	}
 
-	// 2. stdin a pipe (curl | sh), a controlling terminal: questions and
-	// answers on it.
 	_, tty := newPTY(t)
 	c = openConsole(r, w, func() (*os.File, error) { return tty, nil })
 	if !c.interactive || source(c) != io.Reader(tty) || c.out != io.Writer(tty) || c.tty != tty {
 		t.Fatal("piped stdin with a controlling terminal: not asked on /dev/tty")
 	}
 
-	// 3. No controlling terminal (CI, ssh without -t, setsid): nothing is
-	// read, not even stdin.
+	// No controlling terminal (CI, ssh without -t, setsid): nothing is read, not
+	// even stdin.
 	stdin := strings.NewReader("yes\n")
 	c = openConsole(stdin, w, noTTY)
 	if c.interactive {
@@ -98,8 +93,6 @@ func TestConsoleSource(t *testing.T) {
 		t.Fatal("without a terminal the answers came from stdin")
 	}
 
-	// 4. /dev/tty that is not a terminal (a file in its place): refused,
-	// and closed.
 	f, err := os.CreateTemp(t.TempDir(), "tty")
 	if err != nil {
 		t.Fatal(err)
@@ -112,22 +105,20 @@ func TestConsoleSource(t *testing.T) {
 		t.Fatal("the rejected /dev/tty was left open")
 	}
 
-	// 5. stdin a terminal but stdout redirected, and no controlling
-	// terminal: not interactive (the person would not see the approver).
+	// stdin a terminal but stdout redirected, no controlling terminal: not
+	// interactive, as the person would not see the approver.
 	if c := openConsole(slave, w, noTTY); c.interactive {
 		t.Fatal("a terminal on stdin only counted as a console")
 	}
 
-	// 6. stdin one terminal, stdout another: not that pair; the
-	// controlling terminal, or nothing.
 	_, other := newPTY(t)
 	opened = false
 	if c := openConsole(slave, other, func() (*os.File, error) { opened = true; return nil, errors.New("ENXIO") }); c.interactive || !opened {
 		t.Fatal("two different terminals on stdin and stdout counted as one console")
 	}
 
-	// 7. lem update and lem uninstall never reach the controlling terminal
-	// (a script's </dev/null still means no); lem install does.
+	// lem update and uninstall never reach the controlling terminal: a script's
+	// </dev/null still means no.
 	if ttyOpenerFor("update") != nil || ttyOpenerFor("uninstall") != nil || ttyOpenerFor("install") == nil {
 		t.Fatal("which commands may ask on /dev/tty")
 	}
@@ -142,7 +133,6 @@ func TestConsoleSource(t *testing.T) {
 	}
 }
 
-// source is the reader a console's answers come from.
 func source(c *console) io.Reader {
 	if a, ok := c.in.(*answerReader); ok {
 		return a.r
@@ -150,10 +140,8 @@ func source(c *console) io.Reader {
 	return c.in
 }
 
-// an installer question (linger, downgrade, a format change) asked
-// on the terminal discards what was typed before it: a "y" typed
-// ahead (a second yes at the consent, a key pressed during the download)
-// does not answer it unread.
+// A "y" typed ahead (a second yes at the consent, a key pressed during the
+// download) must not answer a later question unread.
 func TestQuestionsDiscardTypeAhead(t *testing.T) {
 	for _, typed := range []string{"n", "y"} {
 		master, tty := newPTY(t)
@@ -181,8 +169,6 @@ func TestQuestionsDiscardTypeAhead(t *testing.T) {
 			t.Fatalf("typed ahead y, then %q at the question: answered %v (%v)", typed, yes, err)
 		}
 	}
-	// The same for a question whose default is yes (linger): an "n" typed
-	// ahead does not answer it, nor does a stray Enter.
 	for _, c := range []struct {
 		ahead, typed string
 		want         bool
@@ -230,9 +216,6 @@ func (r *lineByLine) Read(b []byte) (int, error) {
 	return n, nil
 }
 
-// ConfirmDefaultYes (the linger question): Enter is yes, n or no is no,
-// anything else asks once more and is then no; a closed input or no
-// terminal is no, never an assumed yes.
 func TestConfirmDefaultYes(t *testing.T) {
 	for _, c := range []struct {
 		input string
@@ -265,21 +248,17 @@ func TestConfirmDefaultYes(t *testing.T) {
 			t.Errorf("%q: re-asked without saying why:\n%s", c.input, out.String())
 		}
 	}
-	// without a terminal the default is not taken: no.
 	var out strings.Builder
 	p := &termPrompter{in: bufio.NewReader(strings.NewReader("\n")), out: &out, interactive: false}
 	if yes, err := p.ConfirmDefaultYes("Keep Lem running?"); yes || err != nil || out.Len() != 0 {
 		t.Fatalf("non-interactive answered %v (%v), printed %q", yes, err, out.String())
 	}
-	// Confirm keeps its default of no.
 	p = &termPrompter{in: bufio.NewReader(strings.NewReader("\n")), out: &out, interactive: true}
 	if yes, _ := p.Confirm("Replace unit files you changed with the release's?"); yes || !strings.Contains(out.String(), "[y/N] ") {
 		t.Fatalf("Confirm: Enter answered %v:\n%s", yes, out.String())
 	}
 }
 
-// Ctrl-C while a question waits on the terminal ends the process at
-// once (status 130); a cancellation while nothing is asked does not.
 func TestInterruptAtAQuestion(t *testing.T) {
 	_, tty := newPTY(t)
 	c := newConsole(tty, tty, tty, func() {})
@@ -311,8 +290,6 @@ func TestInterruptAtAQuestion(t *testing.T) {
 	}
 }
 
-// fakeEnrollCP answers the enrollment endpoints: approved at once by
-// a@example.com; it records the device's decision.
 type fakeEnrollCP struct {
 	srv       *httptest.Server
 	mu        sync.Mutex
@@ -385,8 +362,7 @@ func (f *fakeEnrollCP) got() ([]string, int) {
 	return append([]string(nil), f.decisions...), f.started
 }
 
-// person types answer on the terminal once the consent question is on it;
-// the returned function is what the terminal showed so far.
+// The returned function is what the terminal showed so far.
 func person(t *testing.T, master *os.File, answer string) func() string {
 	t.Helper()
 	var seen bytes.Buffer
@@ -417,8 +393,6 @@ func person(t *testing.T, master *os.File, answer string) func() string {
 	}
 }
 
-// lemEnrollOn runs lem enroll with stdin, and openTTY as the controlling
-// terminal.
 func lemEnrollOn(t *testing.T, stdin io.Reader, openTTY func() (*os.File, error), args ...string) (int, string, string) {
 	t.Helper()
 	saved := ttyOpener
@@ -429,9 +403,8 @@ func lemEnrollOn(t *testing.T, stdin io.Reader, openTTY func() (*os.File, error)
 	return code, out.String(), errb.String()
 }
 
-// under `curl … | sh` (or `printf yes | lem enroll`) the consent
-// is answered on the controlling terminal only: "yes" piped into stdin
-// never confirms the approver; the person at the terminal does.
+// Under `curl … | sh`, "yes" piped into stdin must never confirm the approver;
+// only the person at the controlling terminal does.
 func TestConsentIsNeverReadFromPipedStdin(t *testing.T) {
 	path := stateHome(t)
 	cp := newFakeEnrollCP(t)
@@ -446,8 +419,6 @@ func TestConsentIsNeverReadFromPipedStdin(t *testing.T) {
 		t.Fatal("enrolled though the person typed no")
 	}
 
-	// The same flow, the person types yes on the terminal: enrolled, and
-	// the hint works verbatim.
 	path = stateHome(t)
 	cp = newFakeEnrollCP(t)
 	master, tty = newPTY(t)
@@ -469,9 +440,6 @@ func TestConsentIsNeverReadFromPipedStdin(t *testing.T) {
 	}
 }
 
-// no terminal at all (CI, ssh without -t, setsid): whatever stdin
-// holds, enrollment does not start without --expect-issuer and
-// --expect-account: no key, no request to the control plane.
 func TestConsentNeedsATerminalOrTheExpectFlags(t *testing.T) {
 	path := stateHome(t)
 	cp := newFakeEnrollCP(t)
@@ -482,7 +450,6 @@ func TestConsentNeedsATerminalOrTheExpectFlags(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(path, devstate.KeyFile)); err == nil {
 		t.Fatal("a key was made without a terminal")
 	}
-	// A "terminal" that is a regular file: the same.
 	f, err := os.CreateTemp(t.TempDir(), "tty")
 	if err != nil {
 		t.Fatal(err)
@@ -495,8 +462,6 @@ func TestConsentNeedsATerminalOrTheExpectFlags(t *testing.T) {
 	}
 }
 
-// After lem enroll, the next step works verbatim: on an installed machine
-// (its engine unit is in place), start that unit.
 func TestAfterEnrollHint(t *testing.T) {
 	home := t.TempDir()
 	l := install.LayoutFrom(map[string]string{"HOME": home})

@@ -29,12 +29,8 @@ import (
 	"testing"
 )
 
-// Nothing below main reads the environment, resolves HOME or
-// executes a command. The installer packages' non-test sources must not
-// import os/exec or os/user, nor use the environment through os, syscall
-// or golang.org/x/sys/unix under any import name (Getenv, LookupEnv,
-// Environ, Setenv, Unsetenv, Clearenv, ExpandEnv, UserHomeDir). A planted
-// os.Getenv, or unix.Getenv, makes this fail.
+// A planted os.Getenv, or unix.Getenv under any import name, must fail this:
+// nothing below main reads the environment, resolves HOME or executes a command.
 func TestNoEnvironmentOrExecBelowMain(t *testing.T) {
 	banned := map[string]bool{"Getenv": true, "LookupEnv": true, "Environ": true, "UserHomeDir": true, "Setenv": true,
 		"Unsetenv": true, "Clearenv": true, "ExpandEnv": true}
@@ -106,8 +102,6 @@ func TestLayoutFrom(t *testing.T) {
 	}
 }
 
-// The frozen placeholder contexts. Every rule refuses a template
-// that breaks it, before anything is switched.
 func TestRender(t *testing.T) {
 	v := renderValues{LemBin: "/home/u/.local/lib/lem/current/lem", TmuxBin: "/opt/my tmux/100%/$x/tmux"}
 	out, err := render(unitEngine, []byte("[Service]\nExecStart=@LEM_BIN@ engine run\nEnvironment=LEM_TMUX_BIN=@TMUX_BIN@\n"), v)
@@ -146,7 +140,6 @@ func TestRender(t *testing.T) {
 			t.Errorf("path %q: %v", bad, err)
 		}
 	}
-	// A template without placeholders is passed through unchanged.
 	if out, err := render(tmuxConf, []byte("set -g @plugin 'x'\n"), v); err != nil || string(out) != "set -g @plugin 'x'\n" {
 		t.Fatalf("tmux.conf: %q %v", out, err)
 	}
@@ -163,7 +156,6 @@ func (f *fakeRunner) Run(_ context.Context, argv []string) ([]byte, []byte, int,
 	return []byte(f.out), []byte(f.errOut), f.code, nil
 }
 
-// The systemctl adapter: the commands it runs and how it reads them.
 func TestSystemctlAdapter(t *testing.T) {
 	ctx := context.Background()
 	r := &fakeRunner{out: "degraded\n", code: 1}

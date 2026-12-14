@@ -205,9 +205,7 @@ func readAll(m *memStream) []byte {
 
 const set = "\x1b]52;c;QUFB\x07"
 
-// A copy goes in at once at a ground point, and waits for one otherwise:
-// it never lands inside an escape sequence or a UTF-8 character tmux
-// wrote, even when tmux's write is split across reads.
+// Even when tmux's write is split across reads.
 func TestCopyAtGround(t *testing.T) {
 	m := newMemStream()
 	now := time.Now()
@@ -235,8 +233,6 @@ func TestCopyAtGround(t *testing.T) {
 	}
 }
 
-// nothing is kept for later: a copy held longer than CopyHold is
-// dropped, a closed attachment takes none, and closing drops a held one.
 func TestCopyNotKept(t *testing.T) {
 	m := newMemStream()
 	_ = m.WriteDAT([]byte("\x01\x1b[")) // mid-sequence
@@ -259,7 +255,6 @@ func TestCopyNotKept(t *testing.T) {
 	}
 }
 
-// A reader that is behind gets no copy (it would only add to what waits).
 func TestCopyDroppedWhenBehind(t *testing.T) {
 	m := newMemStream()
 	_ = m.WriteDAT(append([]byte{tagStdout}, bytes.Repeat([]byte("x"), CopyMaxBuffered)...))
@@ -268,8 +263,6 @@ func TestCopyDroppedWhenBehind(t *testing.T) {
 	}
 }
 
-// tuiBytes is a redraw as a TUI writes one: cursor addressing, 256-colour
-// SGR every 8 cells, text.
 func tuiBytes(n int) []byte {
 	var b bytes.Buffer
 	for row := 0; b.Len() < n; row++ {
@@ -281,8 +274,6 @@ func tuiBytes(n int) []byte {
 	return b.Bytes()
 }
 
-// BenchmarkVTFeed: what following the output for a copy's insertion point
-// costs every attachment, per byte of tmux's output.
 func BenchmarkVTFeed(b *testing.B) {
 	p := tuiBytes(64 << 10)
 	var v vt

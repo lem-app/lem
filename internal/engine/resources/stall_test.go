@@ -27,13 +27,9 @@ import (
 	"github.com/lem-app/lem/internal/protocol"
 )
 
-// Terminal stage 1a (term.js, Flow control): a frame grants output credit
-// back only as xterm parses, so a hidden or slow frame stops reading its
-// attachment, and the engine's pump stops reading that attachment's PTY.
-// Real tmux: a viewer whose attachment is never read (a stream out of
-// credit) stalls neither the shell nor the owner. The owner sees a flood
-// through to its end, ^C interrupts an endless one at once, and the
-// stalled viewer, read again, is redrawn up to date.
+// A frame grants output credit back only as xterm parses, so a hidden frame
+// stops reading its attachment and the pump stops reading that PTY; the
+// shell and owner must not stall with it.
 func TestTerminalStalledViewerStallsNoOne(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
@@ -53,14 +49,14 @@ func TestTerminalStalledViewerStallsNoOne(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer v.Close()
-	// The viewer is never read until the end: its PTY fills, and its tmux
-	// client blocks writing to it.
+	// Never read until the end: its PTY fills, and its tmux client blocks
+	// writing to it.
 	if !tmuxtest.Eventually(5*time.Second, func() bool { return e.srv.Clients(t, sa) == 2 }) {
 		t.Fatal("the viewer never attached")
 	}
 
-	// A finite flood, far past what a PTY and a tmux client buffer, then a
-	// mark the command line itself does not show.
+	// Far past what a PTY and a tmux client buffer; the mark is computed so the
+	// command line itself does not show it.
 	if _, err := own.Write([]byte("yes flood | head -n 300000; echo MARK-$((6*7))\r")); err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +64,6 @@ func TestTerminalStalledViewerStallsNoOne(t *testing.T) {
 		t.Fatal("the owner never saw the flood end while a viewer was stalled")
 	}
 
-	// An endless one, and ^C: the shell gets it at once.
 	if _, err := own.Write([]byte("yes endless\r")); err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +80,6 @@ func TestTerminalStalledViewerStallsNoOne(t *testing.T) {
 	}
 	t.Logf("^C to the shell's next command, a viewer stalled: %v", time.Since(start))
 
-	// The viewer, read again, is redrawn as the screen is now.
 	seen := collect(v)
 	if !tmuxtest.Eventually(15*time.Second, func() bool { return seen.has("STOP-5") }) {
 		t.Fatal("the stalled viewer, read again, never caught up")

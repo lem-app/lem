@@ -27,14 +27,8 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// Sharing apps, the engine's transport side: control version
-// 4, the guest limits, the held guest's answers, and the methods no app
-// stream carries.
-
-// appSharingCP has the fake control plane answer hello with version 4.
 func appSharingCP(cp *fakeCP) { cp.helloAckProto = wire.VersionAppSharing }
 
-// shareApp gives the guest a "Can use" share of appA.
 func (h *harness) shareApp(life time.Duration) {
 	h.res.setShare(protocol.Share{ID: shareID, Subject: guestSub, Resource: protocol.Ref{Kind: protocol.KindApp, ID: appA},
 		Role: protocol.RoleAppUser, NotAfter: h.cp.cpNow().Add(life)})
@@ -44,8 +38,7 @@ func appHTTPSYN(method, path string) string {
 	return fmt.Sprintf(`{"type":"http","resource":%q,"method":%q,"pathname":%q}`, appA, method, path)
 }
 
-// get sends a GET of path on stream (SYN|FIN: no body) and reads the
-// response: status, Content-Type and body.
+// SYN|FIN: a GET has no body.
 func (b *browser) get(stream uint32, path string) (int, string, string) {
 	b.h.t.Helper()
 	b.send(stream, swsp.FlagSYN|swsp.FlagFIN, []byte(appHTTPSYN("GET", path)))
@@ -54,9 +47,6 @@ func (b *browser) get(stream uint32, path string) (int, string, string) {
 	return meta.Status, ct, body
 }
 
-// The engine offers version 4 (and 5), and a guest of an app is admitted
-// only on a session at it; at 3 the guest permit for a share the engine
-// holds admits nothing, and the owner is unaffected.
 func TestAppGuestNeedsVersionFour(t *testing.T) {
 	parallel(t)
 	h := newHarness(t, harnessOpts{cp: appSharingCP})
@@ -87,8 +77,6 @@ func TestAppGuestNeedsVersionFour(t *testing.T) {
 	}
 }
 
-// Below v4, a snapshot carries neither a grant's held nor an app's
-// attached_by entries (mode use); at v4 it carries both.
 func TestSnapshotBelowVersionFour(t *testing.T) {
 	parallel(t)
 	grants := []wire.ShareItem{{ID: shareID, Resource: appA, Grantee: wire.ShareGrantee{Kind: "user", Sub: guestSub},
@@ -111,9 +99,6 @@ func TestSnapshotBelowVersionFour(t *testing.T) {
 	}
 }
 
-// A guest whose grant is held gets, for an HTTP request, a
-// 502 text/plain "app changed", and for a WebSocket a reset unavailable
-// "app changed".
 func TestHeldGuestAnswers(t *testing.T) {
 	parallel(t)
 	h := newHarness(t, harnessOpts{cp: appSharingCP})
@@ -131,8 +116,6 @@ func TestHeldGuestAnswers(t *testing.T) {
 	}
 }
 
-// CONNECT, TRACE and TRACK are reset invalid_argument for
-// everyone, in any letter case, before the resource side is asked.
 func TestRefusedMethodsAreReset(t *testing.T) {
 	parallel(t)
 	h := newHarness(t, harnessOpts{cp: appSharingCP})
@@ -151,10 +134,7 @@ func TestRefusedMethodsAreReset(t *testing.T) {
 	}
 }
 
-// A guest's app connection counts in the
-// guest budgets besides the owner's, so a guest at his limit is refused
-// busy while the owner, on the same app, is not. Without the guest
-// budgets the guest's stream is admitted (the control removed).
+// Fails without the guest budgets: the guest's third stream is admitted.
 func TestGuestBudgetsWired(t *testing.T) {
 	parallel(t)
 	for _, removed := range []bool{false, true} {

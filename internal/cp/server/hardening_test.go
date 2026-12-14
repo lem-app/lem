@@ -32,7 +32,6 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// withLimits sets enrollment limits and counts slowdowns.
 func withLimits(l enroll.Limits, slowed *atomic.Int64) func(*cptest.Setup) {
 	return func(s *cptest.Setup) {
 		s.Server.Enroll = enroll.Options{Limits: &l, Sleep: func(context.Context, time.Duration) { slowed.Add(1) }}
@@ -48,7 +47,6 @@ func auditCount(t *testing.T, h *cptest.Harness, typ audit.Type) int {
 	return len(evs)
 }
 
-// One user rotating sessions cannot lock approval for everyone.
 func TestGlobalCodeLockoutBySessionRotation(t *testing.T) {
 	h := cptest.New(t)
 	victim, vt, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
@@ -64,7 +62,6 @@ func TestGlobalCodeLockoutBySessionRotation(t *testing.T) {
 	}
 }
 
-// The wrong-code count is per user, so a new session does not reset it.
 func TestCodeFailuresArePerUser(t *testing.T) {
 	h := cptest.New(t)
 	b, _, _ := signedIn(t, h, "idp", cptest.Bob.Subject)
@@ -78,8 +75,6 @@ func TestCodeFailuresArePerUser(t *testing.T) {
 	}
 }
 
-// Past the global wrong-code count, the CP alerts once and slows
-// lookups down, and a correct code still works.
 func TestGlobalCodeLimitAlertsAndSlows(t *testing.T) {
 	var slowed atomic.Int64
 	l := enroll.DefaultLimits
@@ -110,7 +105,6 @@ func TestGlobalCodeLimitAlertsAndSlows(t *testing.T) {
 	}
 }
 
-// Many /64s cannot refuse an honest start.
 func TestGlobalStartLockoutFromManyNets(t *testing.T) {
 	h := cptest.New(t)
 	for n := 0; n < enroll.StartsGlobalPerHour/enroll.StartsPerNetPerHour; n++ {
@@ -121,7 +115,6 @@ func TestGlobalStartLockoutFromManyNets(t *testing.T) {
 	if r := h.NewEngine("192.0.2.99").StartWith(mustKey(t)); r.Status != http.StatusCreated {
 		t.Fatalf("honest start refused: %d %s", r.Status, r.Body)
 	}
-	// The /48 they came from is limited as a whole; another /48 is not.
 	if r := h.NewEngine("2001:db8:0:ffff::1").StartWith(mustKey(t)); r.Status != http.StatusTooManyRequests {
 		t.Fatalf("the flooding /48: %d", r.Status)
 	}
@@ -130,8 +123,6 @@ func TestGlobalStartLockoutFromManyNets(t *testing.T) {
 	}
 }
 
-// The global start count takes well-formed starts only, alerts once
-// and slows, never refuses.
 func TestGlobalStartLimitAlertsAndSlows(t *testing.T) {
 	var slowed atomic.Int64
 	l := enroll.DefaultLimits
@@ -156,8 +147,6 @@ func TestGlobalStartLimitAlertsAndSlows(t *testing.T) {
 	}
 }
 
-// A WebSocket upgrade on a cookie route needs the exact Origin, even as
-// a GET and without Fetch Metadata.
 func TestUpgradeNeedsOrigin(t *testing.T) {
 	h := cptest.New(t)
 	b, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
@@ -181,7 +170,6 @@ func TestUpgradeNeedsOrigin(t *testing.T) {
 	}
 }
 
-// X-Real-IP is ignored unless the operator trusts the proxy.
 func TestProxyHeaderIgnoredByDefault(t *testing.T) {
 	h := cptest.New(t, func(s *cptest.Setup) { s.Config.TrustProxyHeaders = false })
 	for i := 0; i < enroll.StartsPerNetPerHour; i++ {
@@ -192,7 +180,6 @@ func TestProxyHeaderIgnoredByDefault(t *testing.T) {
 	}
 }
 
-// The hint grammar at start (the wire contract's hints).
 func TestHintGrammar(t *testing.T) {
 	h := cptest.New(t)
 	for i, hints := range []map[string]string{
@@ -208,7 +195,6 @@ func TestHintGrammar(t *testing.T) {
 	}
 }
 
-// Aliases a user types are validated strictly (the contract's label).
 func TestAliasRule(t *testing.T) {
 	h := cptest.New(t)
 	b, tenant, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
@@ -223,8 +209,6 @@ func TestAliasRule(t *testing.T) {
 	}
 }
 
-// Confirm re-checks that the machine being replaced is still active in
-// the tenant; and the engine is shown the alias the machine keeps.
 func TestReplacementRecheckedAtConfirm(t *testing.T) {
 	h := cptest.New(t)
 	b, tenant, user := signedIn(t, h, "idp", cptest.Alice.Subject)
@@ -252,7 +236,6 @@ func TestReplacementRecheckedAtConfirm(t *testing.T) {
 	}
 }
 
-// The approval page sees the start network, not the address.
 func TestLookupShowsTheNetwork(t *testing.T) {
 	h := cptest.New(t)
 	b, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)

@@ -38,7 +38,6 @@ const (
 	wsMach = "m_01JDX5Q0Z8K3M4N5P6R7S8T9MC"
 )
 
-// split is a valid two-pane workspace: a terminal and two tabs of one app.
 func split() wire.WorkspaceState {
 	return wire.WorkspaceState{V: 1, Tabs: []wire.WorkspaceTab{
 		{ID: "tab_term0001", MachineID: wsMach, Kind: "terminal", Ref: wsTerm},
@@ -47,7 +46,6 @@ func split() wire.WorkspaceState {
 	}, Layout: "split", Panes: []string{"tab_term0001", "tab_app00002"}, Focus: 1}
 }
 
-// wsClient is a signed-in browser and its user's ID.
 type wsClient struct {
 	*cptest.Browser
 	user string
@@ -59,7 +57,6 @@ func wsSignedIn(t *testing.T, h *cptest.Harness, sub string) wsClient {
 	return wsClient{b, user}
 }
 
-// getWorkspace reads the document, which names the session's user.
 func getWorkspace(t *testing.T, b wsClient) wire.WorkspaceResponse {
 	t.Helper()
 	got := cptest.Body[wire.WorkspaceResponse](t, b.Do(http.MethodGet, "/v1/workspace", nil), "workspace.response")
@@ -69,7 +66,6 @@ func getWorkspace(t *testing.T, b wsClient) wire.WorkspaceResponse {
 	return got
 }
 
-// putWorkspace writes for the client's own user.
 func putWorkspace(b wsClient, rev uint64, st wire.WorkspaceState) *cptest.Response {
 	return b.Do(http.MethodPut, "/v1/workspace", map[string]any{"user_id": b.user, "revision": rev, "state": st})
 }
@@ -94,8 +90,6 @@ func TestWorkspaceSignedOutRefused(t *testing.T) {
 	}
 }
 
-// One document per user: B reads its own (empty), and B's write lands on
-// B's only, whatever revision B names.
 func TestWorkspaceIsPerUser(t *testing.T) {
 	h := cptest.New(t)
 	a := wsSignedIn(t, h, cptest.Alice.Subject)
@@ -104,8 +98,7 @@ func TestWorkspaceIsPerUser(t *testing.T) {
 	if got := getWorkspace(t, b); got.Revision != 0 || len(got.State.Tabs) != 0 {
 		t.Fatalf("Bob read Alice's workspace: %+v", got)
 	}
-	// Alice's revision is 1; Bob naming it writes Bob's first, or conflicts
-	// with Bob's own: never Alice's.
+	// Alice's revision is 1; Bob naming it writes Bob's first or conflicts with Bob's own, never Alice's.
 	r := putWorkspace(b, 1, workspace.Empty())
 	if r.Status != http.StatusConflict || bytes.Contains(r.Body, []byte("tab_term0001")) {
 		t.Fatalf("Bob's write naming Alice's revision: %d %s", r.Status, r.Body)
@@ -116,7 +109,6 @@ func TestWorkspaceIsPerUser(t *testing.T) {
 	}
 }
 
-// A stale revision stores nothing: 409 conflict, with what is stored.
 func TestWorkspaceStaleRevisionConflicts(t *testing.T) {
 	h := cptest.New(t)
 	a := wsSignedIn(t, h, cptest.Alice.Subject)
@@ -137,7 +129,6 @@ func TestWorkspaceStaleRevisionConflicts(t *testing.T) {
 	}
 }
 
-// Refused bodies leave the stored document as it was.
 func TestWorkspaceRefusesBadBodies(t *testing.T) {
 	h := cptest.New(t)
 	a := wsSignedIn(t, h, cptest.Alice.Subject)
@@ -188,7 +179,6 @@ func TestWorkspaceRefusesBadBodies(t *testing.T) {
 			t.Errorf("%s: %d %s", name, r.Status, r.Body)
 		}
 	}
-	// Not JSON by its type either.
 	if r := a.DoHeader(http.MethodPut, "/v1/workspace", []byte(`{`+u+`"revision":1,"state":{"v":1,"tabs":[],`+ok+`}}`),
 		http.Header{"Origin": {cptest.Origin}, "Content-Type": {"text/plain"}}); r.Status != http.StatusBadRequest {
 		t.Errorf("text/plain: %d %s", r.Status, r.Body)
@@ -198,8 +188,6 @@ func TestWorkspaceRefusesBadBodies(t *testing.T) {
 	}
 }
 
-// PUT changes state: the exact-Origin rule guards it, as every cookie
-// route that does.
 func TestWorkspaceWriteNeedsTheOrigin(t *testing.T) {
 	h := cptest.New(t)
 	a := wsSignedIn(t, h, cptest.Alice.Subject)
@@ -214,7 +202,6 @@ func TestWorkspaceWriteNeedsTheOrigin(t *testing.T) {
 			t.Fatalf("%s: %d %s", name, r.Status, r.Body)
 		}
 	}
-	// A cross-site read is refused too (Fetch Metadata).
 	if r := a.DoHeader(http.MethodGet, "/v1/workspace", nil, http.Header{"Sec-Fetch-Site": {"cross-site"}}); r.Status != http.StatusForbidden {
 		t.Fatalf("cross-site GET: %d %s", r.Status, r.Body)
 	}
@@ -223,8 +210,6 @@ func TestWorkspaceWriteNeedsTheOrigin(t *testing.T) {
 	}
 }
 
-// Stored writes are limited per user: 60 a minute, then 429 and nothing
-// stored, and the other user is unaffected.
 func TestWorkspaceWritesRateLimited(t *testing.T) {
 	h := cptest.New(t)
 	a := wsSignedIn(t, h, cptest.Alice.Subject)
@@ -244,10 +229,8 @@ func TestWorkspaceWritesRateLimited(t *testing.T) {
 	mustPut(t, a, rev, workspace.Empty())
 }
 
-// Writes refused as stale cost no stored write: the dashboard's merge loop
-// never uses up the budget. Every attempt still counts against the looser
-// AttemptsPerMinute, so refused writes are bounded too: past it, 429 even
-// for a write that would store, and nothing is stored.
+// Stale writes cost no stored write, so the dashboard's merge loop never uses up
+// the budget; every attempt still counts against the looser AttemptsPerMinute.
 func TestWorkspaceRefusedWritesBounded(t *testing.T) {
 	h := cptest.New(t)
 	a := wsSignedIn(t, h, cptest.Alice.Subject)
@@ -258,15 +241,12 @@ func TestWorkspaceRefusedWritesBounded(t *testing.T) {
 			t.Fatalf("stale writes used the stored-write budget: %d %s", r.Status, r.Body)
 		}
 	}
-	// The conflicts used none of the 60: 58 more writes store (59 of 60).
 	for range workspace.WritesPerMinute - 2 {
 		rev = mustPut(t, a, rev, split())
 	}
 	if 1+stale+workspace.WritesPerMinute-2 != workspace.AttemptsPerMinute {
 		t.Fatal("the attempts do not add up to the limit")
 	}
-	// Every attempt spent: the next is refused, though one stored write is
-	// left in the budget.
 	if r := putWorkspace(a, rev, workspace.Empty()); r.Status != http.StatusTooManyRequests || r.Error() != "rate_limited" {
 		t.Fatalf("attempt %d in a minute: %d %s", workspace.AttemptsPerMinute+1, r.Status, r.Body)
 	}
@@ -275,10 +255,8 @@ func TestWorkspaceRefusedWritesBounded(t *testing.T) {
 	}
 }
 
-// The write names the user it is for: anyone but the session's user is
-// refused, 403 user_mismatch, and nothing is stored for either user, even
-// with the right revision. (A page left open as Bob after the browser's
-// session became Alice's must not write Bob's workspace over Alice's.)
+// A page left open as Bob after the browser's session became Alice's must not
+// write Bob's workspace over Alice's.
 func TestWorkspaceWriteForAnotherUserRefused(t *testing.T) {
 	h := cptest.New(t)
 	a := wsSignedIn(t, h, cptest.Alice.Subject)
@@ -308,10 +286,8 @@ func TestWorkspaceWriteForAnotherUserRefused(t *testing.T) {
 	}
 }
 
-// The document names resources by ID, checked for format only: a tab
-// naming another user's machine and resource is stored, and gains nothing.
-// Opening it asks POST /v1/connections, which refuses it exactly as an
-// unknown machine.
+// IDs are checked for format only, so the forged tab is stored; POST
+// /v1/connections refuses it as an unknown machine.
 func TestWorkspaceForgedTabGainsNothing(t *testing.T) {
 	h := cptest.New(t, cptest.WithFastTiming)
 	a := h.NewBrowser()
@@ -337,8 +313,6 @@ func TestWorkspaceForgedTabGainsNothing(t *testing.T) {
 	ctl.Quiet(300 * time.Millisecond) // nothing reached the host
 }
 
-// pad puts spaces before body's last byte (its closing brace) until it is
-// n bytes long: the same document, only longer.
 func pad(body []byte, n int) []byte {
 	if len(body) > n {
 		panic(fmt.Sprintf("a body of %d bytes padded to %d", len(body), n))
@@ -348,9 +322,7 @@ func pad(body []byte, n int) []byte {
 	return append(out, body[len(body)-1])
 }
 
-// v2Case is a case of protocol/vectors/wire/workspace-v2.json: a
-// version-2 state the schema accepts and the workspace rule that refuses
-// it (0: none).
+// rule 0: none refuses it.
 type v2Case struct {
 	ID   string `json:"id"`
 	Rule int    `json:"rule"`
@@ -376,13 +348,10 @@ func v2Cases(t *testing.T) map[string]v2Case {
 	return out
 }
 
-// putRaw is a write of a state given as JSON text, for the client's own
-// user.
 func putRaw(b wsClient, rev uint64, state string) []byte {
 	return []byte(fmt.Sprintf(`{"user_id":%q,"revision":%d,"state":%s}`, b.user, rev, state))
 }
 
-// v2State decodes a vector's state as the CP's contract does.
 func v2State(t *testing.T, c v2Case) wire.WorkspaceState {
 	t.Helper()
 	v, err := wire.Decode(wire.ChanHTTP, "workspace.put.request", []byte(`{"user_id":"u","revision":0,"state":`+c.JSON+`}`))
@@ -392,9 +361,6 @@ func v2State(t *testing.T, c v2Case) wire.WorkspaceState {
 	return v.(*wire.WorkspacePutRequest).State
 }
 
-// Version 2 is accepted, stored and read back as written,
-// on every device, in the 409 too; a version-1 write replaces it, and a
-// version-2 one the version 1 again.
 func TestWorkspaceVersion2RoundTrip(t *testing.T) {
 	h := cptest.New(t)
 	a := wsSignedIn(t, h, cptest.Alice.Subject)
@@ -408,7 +374,6 @@ func TestWorkspaceVersion2RoundTrip(t *testing.T) {
 	if got.Revision != 1 || !reflect.DeepEqual(got.State, want) {
 		t.Fatalf("read back: %+v", got)
 	}
-	// What is answered is the document as sent.
 	if r := a.Do(http.MethodGet, "/v1/workspace", nil); !bytes.Contains(r.Body, []byte(`"state":`+base.JSON+`}`)) {
 		t.Fatalf("the stored document differs from the one sent: %s", r.Body)
 	}
@@ -436,10 +401,7 @@ func TestWorkspaceVersion2RoundTrip(t *testing.T) {
 	}
 }
 
-// Every workspace rule holds at the endpoint: each case of
-// the shared vectors that breaks one is refused with 400, and nothing is
-// stored; each that breaks none is stored. Which rule refuses which case is
-// internal/cp/workspace's test; this one is that Put applies Check.
+// Which rule refuses which case is internal/cp/workspace's test; this one is that Put applies Check.
 func TestWorkspaceVersion2ChecksRefuse(t *testing.T) {
 	h := cptest.New(t)
 	a := wsSignedIn(t, h, cptest.Alice.Subject)
@@ -467,9 +429,6 @@ func TestWorkspaceVersion2ChecksRefuse(t *testing.T) {
 	}
 }
 
-// The body cap is 32 KiB: the schema-maximal
-// version-2 document, over 16 KiB, is stored; the same padded to 32 KiB
-// exactly is stored; one byte more is 413, and nothing is stored.
 func TestWorkspaceVersion2BodyCap(t *testing.T) {
 	h := cptest.New(t)
 	a := wsSignedIn(t, h, cptest.Alice.Subject)

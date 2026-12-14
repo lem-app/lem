@@ -195,20 +195,9 @@ func TestDetachSessionSerializesPTYUse(t *testing.T) {
 	}
 }
 
-// A command that exits before its output pump is scheduled must still
-// deliver what it printed.
-//
-// It did not: pipe mode used cmd.StdoutPipe, and Wait -- which runs
-// concurrently with the pump -- closes those pipes on process exit, so
-// anything unread was gone. Go's own documentation says calling Wait
-// before reads complete is incorrect. The visible effect was
-// `bitbang connect URL -- cmd` silently dropping the command's output,
-// and it lost a full 100% of it whenever the pump was even a millisecond
-// late.
-//
-// Repeated because the old failure was a scheduling race that usually
-// went the right way: at roughly one loss in five, fifty rounds make a
-// pass on broken code about a one-in-seventy-thousand event.
+// Wait closes the stdout pipe on exit, which lost output the pump had not
+// read yet. Fifty rounds: the race usually went the right way (one loss in
+// five), so broken code passes about once in seventy thousand.
 func TestPipeModeDeliversOutputOfAFastExitingCommand(t *testing.T) {
 	skipIfWindows(t)
 	const rounds = 50
@@ -225,5 +214,3 @@ func TestPipeModeDeliversOutputOfAFastExitingCommand(t *testing.T) {
 		}
 	}
 }
-
-// -- Owner shells are not displaceable by anyone else --

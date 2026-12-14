@@ -23,9 +23,8 @@ import (
 	"testing"
 )
 
-// The shape of deploy/aws/route53-acme-policy.json, rendered for lem.test
-// (the bundle test checks the real file against lego; this checks the
-// evaluator the fake applies to it).
+// The shape of deploy/aws/route53-acme-policy.json; the bundle test checks the
+// real file against lego, this the evaluator the fake applies.
 const testPolicy = `{
   "Version": "2012-10-17",
   "Statement": [
@@ -104,8 +103,6 @@ func TestPolicyAllowsOnlyChallengeTXT(t *testing.T) {
 	}
 }
 
-// aws:SourceIp: the key works from the CP's address only, and the zone
-// lookup and other zones' changes are not allowed at all.
 func TestPolicySourceIPAndScope(t *testing.T) {
 	p, err := LoadPolicy([]byte(testPolicy))
 	if err != nil {

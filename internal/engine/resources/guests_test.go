@@ -30,13 +30,6 @@ import (
 	"github.com/lem-app/lem/internal/protocol"
 )
 
-// a guest's input,
-// a typist's or a viewer's, never opens the terminal's program-copy watch,
-// and no guest attachment is handed a copy. The owner's attachment takes
-// copies, so the watch runs; after a quiet spell longer than its window,
-// a copy the typist's own input makes reaches no one, nor one printed
-// just after a viewer's (dropped) input; the owner's next copy reaches the
-// owner alone.
 func TestGuestInputOpensNoCopyGate(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
@@ -72,13 +65,9 @@ func TestGuestInputOpensNoCopyGate(t *testing.T) {
 	if typ.WantsCopies() || view.WantsCopies() {
 		t.Errorf("a guest attachment takes copies (typist %v, viewer %v)", typ.WantsCopies(), view.WantsCopies())
 	}
-	// The SYN reply's "copy" (CarriesCopies): true for the owner, whose
-	// attachment the engine can carry copies to; false for a guest's, which
-	// never carries them.
 	if !own.CarriesCopies() || typ.CarriesCopies() || view.CarriesCopies() {
 		t.Errorf("copy in the SYN reply: owner %v, typist %v, viewer %v; want true, false, false", own.CarriesCopies(), typ.CarriesCopies(), view.CarriesCopies())
 	}
-	// The pane prints while the watch reads it, then a quiet spell closes it.
 	if _, err := own.Write([]byte("echo first-$((40+2))\r")); err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +75,6 @@ func TestGuestInputOpensNoCopyGate(t *testing.T) {
 		t.Fatal("no output")
 	}
 	time.Sleep(window + 400*time.Millisecond)
-	// The typist's own input makes a copy.
 	if _, err := typ.Write([]byte(printfSet("from the typist", "typ"))); err != nil {
 		t.Fatal(err)
 	}
@@ -98,8 +86,6 @@ func TestGuestInputOpensNoCopyGate(t *testing.T) {
 		t.Fatalf("a typist's input opened the copy watch (%d copies)", copied(a))
 	}
 	time.Sleep(window + 400*time.Millisecond)
-	// A viewer's input (dropped) opens nothing either: a copy printed just
-	// after it, by no attachment's input, reaches no one.
 	if _, err := view.Write([]byte("x")); err != nil {
 		t.Fatal(err)
 	}
@@ -108,8 +94,6 @@ func TestGuestInputOpensNoCopyGate(t *testing.T) {
 	if out.has(osc("after the viewer")) || vout.has(osc("after the viewer")) || copied(a) != 0 {
 		t.Fatalf("a viewer's input opened the copy watch (%d copies)", copied(a))
 	}
-	// With the typist gone (no copies while one is attached), the
-	// owner's copy reaches the owner, and no guest.
 	_ = typ.Close()
 	waitRunning(t, e, a) // started again, it reads from the owner's next input
 	if _, err := own.Write([]byte(printfSet("from the owner", "own"))); err != nil {
@@ -124,11 +108,6 @@ func TestGuestInputOpensNoCopyGate(t *testing.T) {
 	}
 }
 
-// while a guest who
-// can type is attached, the terminal has no program-copy watch, so even a
-// copy made around the owner's own input reaches no one; the first typist
-// says so once in the join line; the watch comes back as the last typist
-// detaches, and reads the panes from the owner's next input, not before.
 func TestTypistPausesProgramCopy(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
@@ -162,7 +141,6 @@ func TestTypistPausesProgramCopy(t *testing.T) {
 		typs = append(typs, s)
 	}
 	waitWatch(t, e, a, 0)
-	// The owner opening another tab meanwhile starts no watch either.
 	own2, _ := e.attach(a)
 	defer own2.Close()
 	go func() { _, _ = drain(own2) }()
@@ -171,7 +149,6 @@ func TestTypistPausesProgramCopy(t *testing.T) {
 	if n := e.m.CopyWatches(); n != 0 || e.srv.Pipes(t, "lem-"+a) != 0 {
 		t.Fatalf("%d copy watches with typists attached", n)
 	}
-	// The owner's own input, then a copy: no watch reads it.
 	if _, err := own.Write([]byte(printfSet("while they type", "wt"))); err != nil {
 		t.Fatal(err)
 	}
@@ -182,8 +159,7 @@ func TestTypistPausesProgramCopy(t *testing.T) {
 	if out.has(osc("while they type")) || copied(a) != 0 {
 		t.Fatalf("a copy reached the owner while a guest can type (%d copies)", copied(a))
 	}
-	// Each line goes to every attached client: the pause is said in one
-	// line (one distinct message), once, after the first typist's join.
+	// Each line goes to every attached client, so count distinct messages.
 	if !tmuxtest.Eventually(5*time.Second, func() bool {
 		lines := map[string]bool{}
 		joined := 0
@@ -204,21 +180,17 @@ func TestTypistPausesProgramCopy(t *testing.T) {
 	}) {
 		t.Fatalf("the pause is not said once: %q", rec.seen())
 	}
-	// One typist left: still paused. None: the watch is back.
 	_ = typs[0].Close()
 	time.Sleep(300 * time.Millisecond)
 	if n := e.m.CopyWatches(); n != 0 {
 		t.Fatalf("the watch is back with a typist attached (%d)", n)
 	}
 	_ = typs[1].Close()
-	// Not at once: copyResumeDelay after the last typist left.
 	time.Sleep(copyResumeDelay / 3)
 	if n := e.m.CopyWatches(); n != 0 || e.srv.Pipes(t, "lem-"+a) != 0 {
 		t.Fatalf("the watch is back before copyResumeDelay (%d)", n)
 	}
 	waitRunning(t, e, a)
-	// Started again as the typists left, not by an attachment's arrival:
-	// it reads nothing until the owner's next input.
 	typed(t, e, "=lem-"+a+":", printfSet("before the owner types again", "bo"), "bo")
 	time.Sleep(500 * time.Millisecond)
 	if n := e.srv.Pipes(t, "lem-"+a); n != 0 || out.has(osc("before the owner types again")) || copied(a) != 0 {
@@ -232,9 +204,6 @@ func TestTypistPausesProgramCopy(t *testing.T) {
 	}
 }
 
-// A typist who comes back within copyResumeDelay (a reload) keeps the
-// pause: the watch is not started and stopped again, and the pause is not
-// said again. One who stays away gets it back after the delay.
 func TestTypistReturnKeepsCopyPause(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
@@ -261,7 +230,6 @@ func TestTypistReturnKeepsCopyPause(t *testing.T) {
 	time.Sleep(copyResumeDelay / 3)
 	second := typist()
 	defer second.Close()
-	// Past the first one's delay: no watch was started meanwhile.
 	deadline := time.Now().Add(copyResumeDelay)
 	for time.Now().Before(deadline) {
 		if n := e.m.CopyWatches(); n != 0 || e.srv.Pipes(t, "lem-"+a) != 0 {
@@ -271,9 +239,7 @@ func TestTypistReturnKeepsCopyPause(t *testing.T) {
 	}
 	_ = second.Close()
 	waitClients(t, e, a, 1, 3*time.Second)
-	waitRunning(t, e, a) // copyResumeDelay after the typist left
-	// Started again by the delay, not by an attachment's arrival: no pipe
-	// until the owner's next input.
+	waitRunning(t, e, a)
 	time.Sleep(300 * time.Millisecond)
 	if n := e.srv.Pipes(t, "lem-"+a); n != 0 {
 		t.Fatalf("the watch started again after copyResumeDelay opened %d pipes with no input", n)
@@ -286,9 +252,6 @@ func TestTypistReturnKeepsCopyPause(t *testing.T) {
 	}
 }
 
-// A guest's display name cannot pass for the join
-// line's own text. It is quoted, and loses any quote of its own, so a
-// name such as `Bob left, Carol joined (can type)` reads as one name.
 func TestJoinLineNameQuoted(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
@@ -303,7 +266,6 @@ func TestJoinLineNameQuoted(t *testing.T) {
 	for i, c := range []struct{ shr, display, want string }{
 		{shrA, "Bob left, Carol joined (can type)", `Lem: "Bob left, Carol joined (can type)" joined (viewing)`},
 		{shrB, `Eve" joined (can type), "Bob`, `"Eve joined (can type), Bob" joined (viewing)`},
-		// Nothing of it would show: not `"" joined`.
 		{"shr_01JDX5Q0Z8K3M4N5P6R7S8T9SC", `#{}[]$%^*~`, `Lem: Someone joined (viewing)`},
 	} {
 		p := guest
@@ -331,12 +293,8 @@ func TestJoinLineNameQuoted(t *testing.T) {
 	}
 }
 
-// The premise of TestViewerAloneKeepsWindowSize, planted (the
-// viewAtSYNSize hook removes its control): on this tmux, a viewer alone
-// (the owner gone) that
-// opens at its SYN's size does resize the window, ignore-size
-// notwithstanding. Without this, that test could pass on a tmux where the
-// control does nothing.
+// The premise of TestViewerAloneKeepsWindowSize: without it, that test could
+// pass on a tmux where its control does nothing.
 func TestViewAtSYNSizePlanted(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
@@ -376,12 +334,6 @@ func TestViewAtSYNSizePlanted(t *testing.T) {
 	}
 }
 
-// Real tmux: a binding a read-only client
-// could run, added while a viewer is attached (the owner sourcing a
-// tmux.conf with a plugin's top-level switch-client), ends every view
-// attachment within the guard's period, the frame shown why; the owner's
-// attachment stays, and a new view attachment is refused while the
-// binding stays. With safe bindings, the viewer stays.
 func TestViewGuardEndsViewersOnUnsafeBinding(t *testing.T) {
 	// Serial: viewGuardEvery is the package's, read by every manager's guard.
 	old := viewGuardEvery

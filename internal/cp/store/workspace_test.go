@@ -32,10 +32,8 @@ func workspaceUser(t *testing.T, db *store.DB, sub, userID, tenantID string, now
 	}
 }
 
-// The row moving between the read and the write (what the transaction
-// rules out, made to happen inside it): the conditional write finds it, and
-// the writer gets a conflict with what is stored, on both paths: the
-// UPDATE (RowsAffected 0) and the INSERT (the primary key).
+// What the transaction rules out, made to happen inside it, on both paths:
+// the UPDATE (RowsAffected 0) and the INSERT (the primary key).
 func TestWorkspaceWriteThatFindsTheRowMovedConflicts(t *testing.T) {
 	ctx := context.Background()
 	now := time.UnixMilli(1_700_000_000_000)

@@ -21,8 +21,6 @@ import (
 	"testing"
 )
 
-// A '?' or '#' in the database path is part of the file name, never DSN
-// parameters.
 func TestDatabasePathIsNotADSN(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "cp?_pragma=foreign_keys(0)#x.db")
