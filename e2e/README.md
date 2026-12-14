@@ -396,15 +396,9 @@ they build, so the disk they use plateaus:
   and only those. `go-test.sh` runs its image by the ID it just built, and
   so do the dashboard checks of `gate.sh` and `dev.sh` (tag `lem-dashboard:local-<id>`, labelled like
   the rest).
-  The runtime harness's project, network and addresses are fixed
-  (`lem-rt`, `172.30.232.0/24`), so its runs take turns: through a lock file
-  (`/tmp/lem-rt-<uid>.lock`, `RT_LOCK`, waited for at most `RT_WAIT`
-  seconds, default 3600), which covers one user's runs that share `/tmp`;
-  and, for runs that do not see that file (another user, a sandbox with its
-  own `/tmp`, an older script), a check on the Docker daemon: while a
-  `lem-rt` container of another checkout is running, or Docker cannot list
-  them, the run waits and never tears it down. A short window remains
-  between that check and `up`.
+  The runtime harness's projects are per run (`lem-rt-<id>-<random>-<i>`, a
+  topology each) and each takes a /24 picked as the e2e topologies' are, so
+  its runs, from any checkout, go at once.
 - **Build cache** lives in Lem's own BuildKit builder, `lem` (the
   docker-container driver; `LEM_BUILDER`), created on first use. Its
   garbage collection keeps it under 12 GiB (`LEM_BUILD_CACHE_MAX`), and
@@ -423,17 +417,17 @@ cache 7.2 GB after a cold build, then about 80 MB more per source change,
 capped at 12 GiB; each further checkout that runs the harness adds its own
 set of images, of which only the layers that differ from the others' take
 disk. [`scripts/e2e-clean.sh`](../scripts/e2e-clean.sh) removes all of
-it (every `lem-e2e-*` and `lem-rt` project, every Lem-tagged image of every
+it (every `lem-e2e-*` and `lem-rt-*` project, every Lem-tagged image of every
 checkout, the older shared and per-run tags, the `lem` builder with its
 cache) and nothing else. It prints exactly what it will remove and acts only
 after a typed `yes`, or with `--yes`; `--dry-run` only lists. It refuses
 while anything of a harness is live, naming which checkout each running
-container belongs to (a running container of a `lem-e2e-*` or `lem-rt`
+container belongs to (a running container of a `lem-e2e-*` or `lem-rt-*`
 project or with the harness label, a build running on the `lem` builder),
 unless given `--force`. Two narrower modes never touch the builder or
 another checkout's things, and refuse only while their own are live:
 
-- `--mine`: this checkout's compose projects (`lem-e2e-<id>-*`, or any whose
+- `--mine`: this checkout's compose projects (`lem-e2e-<id>-*`, `lem-rt-<id>-*`, or any whose
   containers were made from its `e2e/` or `web/tests-runtime/`), go-test's
   container and network, and the images labelled with its path. Safe while
   other checkouts run.
@@ -471,21 +465,18 @@ conflict.
 Each agent works in a git worktree of its own (`.claude/worktrees/agent-*`).
 A worktree is a checkout of its own here: its id is its own directory's
 (`git rev-parse --show-toplevel`), never the main checkout's, so its image
-tags, `lem-e2e-<id>-*` projects and labels are its own, and `--mine` in one
+tags, `lem-e2e-<id>-*` and `lem-rt-<id>-*` projects and labels are its own, and `--mine` in one
 worktree never chooses another's (harness tests, section 22). Run every
 script from inside your own worktree: the id comes from the directory you
 run in, not from where the script lives. `scripts/gate.sh` prints its
 checkout and id first and keeps its logs in `/tmp/lem-gate-<id>.*`: read
 only your own. What concurrent gates still share:
 
-- the runtime suite (`lem-rt`, one fixed project and subnet): its runs take
-  turns on the lock, so a gate that needs it can wait behind several others
-  (up to `RT_WAIT`). For specs alone, `scripts/rt-box.sh` (no lock) or
-  `scripts/gate.sh --quick`;
 - the `lem` builder and its 12 GiB cache: builds run side by side, and the
   prune after each build keeps the cache to its bound for all of them;
 - the machine itself: every e2e topology takes CPU, memory and two /24s
-  under 172.30.0.0/16. The /24s are reserved when picked
+  under 172.30.0.0/16, every runtime topology one (the gate starts a
+  runtime topology per four cores, up to 32). The /24s are reserved when picked
   (`lem_pick_subnet`, `/tmp/lem-subnets-<uid>/`), so runs picking at once
   never take the same one.
 

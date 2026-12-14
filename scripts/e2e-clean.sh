@@ -19,7 +19,7 @@
 # installer-test.sh, release-test.sh) keep on this machine, and nothing else.
 #
 # By default, everything, from every checkout:
-#   - every compose project named lem-e2e-* or lem-rt: containers, volumes,
+#   - every compose project named lem-e2e-* or lem-rt(-*): containers, volumes,
 #     networks (by their compose label), and go-test.sh's container and
 #     network (label org.lem.harness);
 #   - images by their exact Lem tags (lem-e2e/*, the older lem-e2e-*:local,
@@ -33,11 +33,12 @@
 #     any other builder is kept.
 # The next run rebuilds from scratch. It refuses, unless given --force, while
 # anything of a harness is live, this checkout's or another's: a running
-# container of a lem-e2e-* or lem-rt project, or one labelled org.lem.harness
+# container of a lem-e2e-* or lem-rt(-*) project, or one labelled org.lem.harness
 # (go-test.sh, a dev container); or a build running on the lem builder.
 #
 # --mine: only this checkout's: its compose projects (lem-e2e-<checkout id>-*,
-# or any whose containers were made from its e2e/ or web/tests-runtime/),
+# lem-rt-<checkout id>-*, or any whose containers were made from its e2e/ or
+# web/tests-runtime/),
 # go-test.sh's container and network, and its images (label
 # org.lem.checkout=<this checkout's path>). Never the builder, never another
 # checkout's. Refuses only while this checkout's own harness is live.
@@ -90,7 +91,9 @@ for a in "$@"; do
   esac
 done
 
-harness='^(lem-e2e-[a-z0-9-]+|lem-rt)$'
+# lem-rt alone: the fixed project of the runtime harness before its runs
+# got projects of their own.
+harness='^(lem-e2e-[a-z0-9-]+|lem-rt|lem-rt-[a-z0-9-]+)$'
 # Lem's tags (lem-e2e/*, lem-e2e-*, lem-rt-*, lem-go-test, ...): images go by
 # these exact tags, never by ID, so a Lem image someone also tagged with a
 # name of their own keeps that tag and the image. An untagged image is
@@ -171,7 +174,7 @@ projects="$(printf '%s\n%s\n%s\n' "$(cut -d'|' -f3 <<<"$all_containers")" "$volu
   grep -E "$harness" | sort -u | while read -r p; do
   if [ "$mode" = all ]; then echo "$p"; continue; fi
   for id in $scope_ids; do
-    case "$p" in "lem-e2e-$id-"*) echo "$p"; continue 2 ;; esac
+    case "$p" in "lem-e2e-$id-"* | "lem-rt-$id-"*) echo "$p"; continue 2 ;; esac
   done
   awk -F'|' -v p="$p" '$3 == p {print $4}' <<<"$all_containers" | sort -u | while read -r co; do
     in_scope "$co" && { echo "$p"; break; }
@@ -269,8 +272,8 @@ fi
 
 refuse_if_live() {
   # Scoped (--mine, --stale): another checkout's running container in a
-  # chosen project (lem-rt is one name for every checkout) refuses even with
-  # --force.
+  # chosen project (the older runtime harness's lem-rt was one name for
+  # every checkout) refuses even with --force.
   if live_now && [ "$mode" != all ] && grep -q 'ANOTHER CHECKOUT\|checkout unknown' <<<"$live_containers"; then
     echo "e2e-clean: a chosen project has running containers of another checkout; refusing, even with --force." >&2
     printf '%s\n' "$live_containers" | sed 's/^/  /' >&2

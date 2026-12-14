@@ -81,8 +81,8 @@ CMD ["pnpm", "exec", "playwright", "test"]
 
 # --- a box (scripts/rt-box.sh, scripts/preview.sh): the fakes, the dashboard
 # and the runner in one container with its own resolver, on a network of its
-# own, so a run never waits for the lem-rt topology's lock; not part of the
-# merge gate. The entry scripts last: a change to them rebuilds nothing else -
+# own; not part of the merge gate. The entry scripts last: a change to them
+# rebuilds nothing else -
 FROM playwright AS box
 RUN apt-get update -qq \
  && apt-get install -y -qq --no-install-recommends dnsmasq-base >/dev/null \

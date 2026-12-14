@@ -58,7 +58,6 @@ case "$key" in
   ps)
     case "$all" in
       *'{{.Names}}'*) out ps ;;
-      *working_dir*) out ps_wd ;;
       *) out ps_ids ;;
     esac ;;
   volume_ls) case "$all" in *-q*) ;; *) out volumes ;; esac ;;
