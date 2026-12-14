@@ -13,19 +13,8 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * Stopping a terminal or deleting an app (operations terminal.stop and
- * app.delete), and renaming either (terminal.rename, app.rename), for the
- * resource and rename dialogs: the operation runs to its final
- * result, the machine's list is read until it shows the change
- * (awaitInventory), and the shared inventory is refreshed.
- *
- * While the list is read again, and when the machine never reported the
- * change, the machine's page says so (useListNotice): the dialog has closed
- * by then, and a list that still shows the terminal running must not pass
- * for current. The notice goes once the list shows the change, or on
- * Refresh.
- */
+// The dialog has closed by the time the list is read again: a list that still shows the
+// terminal running must not pass for current, so the machine's page says so.
 
 import { useCallback, useContext, useSyncExternalStore } from 'react';
 import { awaitInventory, runOperation } from '@/api/operations';
@@ -36,14 +25,10 @@ import { InventoryContext, useInventory, type InventoryStore } from '@/lib/inven
 import type { CreateDeps } from './create';
 
 export type OperateOutcome =
-  | { ok: true; fresh: boolean }
-  /** code: the engine's error code, when it answered (not for a lost one). */
-  | { ok: false; message: string; code?: OpError['code'] };
+  { ok: true; fresh: boolean } | { ok: false; message: string; code?: OpError['code'] };
 
-/** What a machine's page says about its list after an operation. */
 type ListNotice = { state: 'refreshing' } | { state: 'stale'; doc: OperationDoc };
 
-/** Per shell (per InventoryStore): each machine's notice. */
 class Notices {
   private map = new Map<string, ListNotice>();
   private readonly listeners = new Set<() => void>();
@@ -74,7 +59,6 @@ function notices(store: InventoryStore | null): Notices {
   return n;
 }
 
-/** Whether `list` shows what `doc` did (awaitInventory's test, on one read). */
 export function shows(doc: OperationDoc, list: readonly InventoryItem[]): boolean {
   if (doc.kind === 'terminal.rename' || doc.kind === 'app.rename') {
     const r = list.find((x) => x.ref.id === doc.target.id);
@@ -89,7 +73,6 @@ export function shows(doc: OperationDoc, list: readonly InventoryItem[]): boolea
   );
 }
 
-/** Runs a terminal.stop, app.delete or rename, then reads the machine's list until it shows it. */
 export async function operate(
   deps: CreateDeps,
   machineId: string,
@@ -113,7 +96,6 @@ export async function operate(
   }
 }
 
-/** operate with this sign-in's API, socket and inventory; it keeps the machine's notice. */
 export function useOperate(): (machineId: string, doc: OperationDoc) => Promise<OperateOutcome> {
   const { api, signaling, workspace } = useLem();
   const { reloadMachine } = useInventory();
@@ -135,11 +117,6 @@ export function useOperate(): (machineId: string, doc: OperationDoc) => Promise<
   );
 }
 
-/**
- * The machine's list notice: 'refreshing' while an operation's change is
- * awaited, 'stale' while the list shown still lacks it. `clear` drops it
- * (Refresh).
- */
 export function useListNotice(machineId: string): {
   notice: 'refreshing' | 'stale' | null;
   clear: () => void;
@@ -150,7 +127,6 @@ export function useListNotice(machineId: string): {
   const clear = useCallback(() => n.set(machineId, null), [n, machineId]);
   if (notice === undefined) return { notice: null, clear };
   if (notice.state === 'refreshing') return { notice: 'refreshing', clear };
-  // A list read since shows the change: nothing to say.
   if (r?.state === 'ok' && shows(notice.doc, r.value.resources)) return { notice: null, clear };
   return { notice: 'stale', clear };
 }

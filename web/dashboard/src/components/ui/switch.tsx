@@ -13,9 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// shadcn/ui's Switch (new-york style) without Radix: a button with the
-// switch role, checked or not, in Lem's brand tokens (index.css).
-
 import type { ComponentProps } from 'react';
 import { cn } from '@/lib/utils';
 

@@ -13,9 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/** Home (/): what to pick up (terminals on online machines only), the apps,
- * the machines. */
-
 import { PlusIcon } from '@phosphor-icons/react';
 import type { TerminalItem } from '@/api/types';
 import { PageHeader } from '@/components/brand';
@@ -30,11 +27,8 @@ import { ResourceList } from './ResourceList';
 import { Section, SeeAll } from './Section';
 import { Unreadable } from './Unreadable';
 
-/** How many cards Continue working and Your apps show. */
 export const HOME_CARDS = 3;
 
-/** Those not stopped first, then most recently attached first (never
- * attached last), then the most recently changed. */
 export function recentTerminals(
   terminals: readonly InventoryEntry<TerminalItem>[],
   n = HOME_CARDS,

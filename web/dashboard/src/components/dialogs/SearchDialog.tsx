@@ -13,16 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * Search (⌘K / Ctrl+K): every
- * terminal, app and machine in the inventory, and the pages, filtered as
- * you type. A combobox and its listbox: ArrowUp / ArrowDown move, Enter or
- * a click opens. A terminal or app opens in the workspace (one that cannot
- * open, its machine offline among the reasons, goes to its machine's page);
- * a machine or a page is gone to. Those of offline machines come last,
- * dimmed.
- */
-
 import {
   AppWindowIcon,
   GearSixIcon,
@@ -56,9 +46,7 @@ interface Entry {
   icon: Icon;
   label: string;
   detail: string;
-  /** A resource on a machine that is not up: shown dimmed. */
   dim?: boolean;
-  /** What the query is matched against, lower case. */
   text: string;
   target: Target;
 }
@@ -78,7 +66,6 @@ function entry(e: Omit<Entry, 'text'>): Entry {
   return { ...e, text: `${e.label} ${e.detail}`.toLowerCase() };
 }
 
-/** Every entry, in group order, for the inventory as it is. */
 function useEntries(): { entries: Entry[]; loading: boolean; machines: number } {
   const inv = useInventory();
   return useMemo(() => {
@@ -134,7 +121,6 @@ function useEntries(): { entries: Entry[]; loading: boolean; machines: number } 
   }, [inv]);
 }
 
-/** Every word of the query is in the entry's name or detail. */
 export function matches(e: Pick<Entry, 'text'>, query: string): boolean {
   return query
     .toLowerCase()
@@ -156,7 +142,6 @@ export function SearchDialog({ close }: DialogProps<'search'>) {
   const current = index >= 0 ? shown[index] : undefined;
   const id = (i: number) => `${optionId}-${i}`;
 
-  // The active option stays in view.
   useEffect(() => {
     if (index < 0) return;
     const el = listRef.current?.ownerDocument.getElementById(`${optionId}-${index}`);

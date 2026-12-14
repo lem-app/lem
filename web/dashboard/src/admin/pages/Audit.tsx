@@ -13,10 +13,8 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The audit log: newest first, 50 a page, by
-// event id. Admin views are hidden unless their group is chosen, so reading
-// the log does not fill it with its own reads. Filters live in the URL
-// (ids, types, times: never an email); times are typed and shown in UTC.
+// Admin views are hidden unless their group is chosen, so reading the log does not fill it
+// with its own reads. Filters live in the URL: never an email.
 
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
@@ -27,14 +25,12 @@ import { Empty, ErrorAlert, SkeletonRows } from '../components/states';
 import { useResource } from '../lib/resource';
 import { useQuery } from '../router';
 
-/** A datetime-local value read as UTC ("2026-12-03T00:00" → ms); null if empty or bad. */
 export function utcInputToMs(v: string): number | null {
   if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/.test(v)) return null;
   const ms = Date.parse(`${v.length === 16 ? `${v}:00` : v}Z`);
   return Number.isNaN(ms) ? null : ms;
 }
 
-/** ms as a datetime-local value in UTC ("2026-12-03T00:00"). */
 export function msToUtcInput(ms: number | null): string {
   if (ms === null || !Number.isFinite(ms)) return '';
   return new Date(ms).toISOString().slice(0, 16);
@@ -57,7 +53,6 @@ export function AuditPage() {
   const since = numParam(q, 'since_ms');
   const until = numParam(q, 'until_ms');
   const before = numParam(q, 'before');
-  // The `before` of each newer page seen, for Newer.
   const [newer, setNewer] = useState<(number | null)[]>([]);
   const params = {
     group,

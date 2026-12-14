@@ -13,9 +13,8 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// shadcn/ui's Progress (new-york style) without Radix, in Lem's brand tokens.
-// The fill's width is set through React's style prop (CSSOM, which
-// style-src 'self' allows), never a style attribute in markup.
+// The fill's width goes through the style prop (CSSOM), which style-src 'self' allows; never a
+// style attribute in markup.
 
 import type { ComponentProps } from 'react';
 import { cn } from '@/lib/utils';

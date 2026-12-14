@@ -13,17 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * The account menu: the signed-in user as one button (the sidebar's foot:
- * avatar, name and email; the phone's bars and the sidebar's rail: the
- * avatar alone), opening Activity (first: the Activity dialog,
- * dialogs/ActivityDialog.tsx), Settings & security, the Workspaces view's
- * pane style and Focus (with `view`), and Sign out, last. While anything
- * waits on the user or is new (the activity's unseenCount), the brand dot
- * is on the avatar, wherever it is, and by Activity, and the button's name
- * says how many.
- */
-
 import { BellSimpleIcon, CaretUpDownIcon, GearSixIcon, SignOutIcon } from '@phosphor-icons/react';
 import { useLem } from '@/app-context';
 import { useUnseen } from '@/components/dialogs/ActivityDialog';
@@ -65,11 +54,8 @@ export function AccountMenu({
   view = false,
   className,
 }: {
-  /** The avatar alone. */
   compact?: boolean;
-  /** The Workspaces view's pane style and Focus too. */
   view?: boolean;
-  /** The wrapper's classes (its width in a row; hidden at a width). */
   className?: string;
 }) {
   const lem = useLem();
@@ -134,7 +120,6 @@ export function AccountMenu({
       {!compact && (
         <>
           <span className="flex min-w-0 flex-1 flex-col leading-tight">
-            {/* One text, "Name (email)", shown on two lines. */}
             <span className="truncate text-sm font-medium">
               {user.name}
               {user.email !== undefined && <span className="sr-only"> (</span>}

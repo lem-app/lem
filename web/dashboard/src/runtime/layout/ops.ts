@@ -13,17 +13,8 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * The edits as pure functions of the model, for the tiling controls: create, rename, close and
- * reorder a workspace; open a resource; duplicate an own app; split, close,
- * move and swap a pane; resize a split by weight. Each refuses what the caps
- * refuse (and says why), so no edit needs normalise's overflow branch, and
- * each ends in normalise, so what it gives always passes the control
- * plane's checks (no sequence of edits reaches the refused-write banner).
- *
- * A pane is named by its ID; the empty pane by its workspace (there is at
- * most one); a split by its path, the child indices from the root.
- */
+// Each edit refuses what the caps refuse and ends in normalise, so no edit reaches normalise's
+// overflow branch or the refused-write banner.
 
 import { validateType } from '@lem/runtime/lem-wire.js';
 import { SCHEMA } from '@/api/wire';
@@ -50,16 +41,6 @@ import {
 } from './model';
 import { normalise, pruneLeaves, share } from './normalise';
 
-/**
- *   workspaces  20 workspaces already (New workspace is disabled)
- *   panes       50 panes already (today's notice)
- *   leaves      the workspace has 8 leaves (Split is disabled)
- *   empty       the workspace has its empty pane (Split is disabled)
- *   duplicate   only the user's own app may be in two panes
- *   name        not a name the wire takes (32 bytes of text at most)
- *   weights     not 2..8 weights of at least 1000 summing to 10000
- *   missing     no such workspace, pane or split
- */
 export type Refusal =
   'workspaces' | 'panes' | 'leaves' | 'empty' | 'duplicate' | 'name' | 'weights' | 'missing';
 
@@ -70,7 +51,6 @@ const no = (why: Refusal): Edit => ({ ok: false, why });
 
 const indexOf = (l: Layout, id: string): number => l.workspaces.findIndex((w) => w.id === id);
 
-/** Whether a workspace may be split: fewer than 8 leaves, and no empty pane. */
 export function canSplit(w: Item): Refusal | null {
   const ls = leaves(w.root);
   if (ls.length >= MAX_LEAVES) return 'leaves';
@@ -78,7 +58,6 @@ export function canSplit(w: Item): Refusal | null {
   return null;
 }
 
-/** New workspace: after `after` (a workspace ID; first if null), holding the empty pane. */
 export function createWorkspace(l: Layout, id: string, after: string | null): Edit {
   if (l.workspaces.length >= MAX_WORKSPACES) return no('workspaces');
   if (l.workspaces.some((w) => w.id === id) || l.panes.some((p) => p.id === id)) return no('missing');
@@ -88,7 +67,6 @@ export function createWorkspace(l: Layout, id: string, after: string | null): Ed
   return done(l, { ...l, workspaces });
 }
 
-/** Rename: '' names it after its panes again. At most 32 bytes of text. */
 export function renameWorkspace(l: Layout, id: string, name: string): Edit {
   const i = indexOf(l, id);
   const w = l.workspaces[i];
@@ -105,7 +83,6 @@ export function renameWorkspace(l: Layout, id: string, name: string): Edit {
   return done(l, { ...l, workspaces: l.workspaces.map((x, j) => (j === i ? next : x)) });
 }
 
-/** Close workspace: its panes close with it. The only one keeps the empty pane (Close all panes). */
 export function closeWorkspace(l: Layout, id: string): Edit {
   const w = l.workspaces[indexOf(l, id)];
   if (w === undefined) return no('missing');
@@ -115,7 +92,6 @@ export function closeWorkspace(l: Layout, id: string): Edit {
   return done(l, { panes, workspaces: l.workspaces.filter((x) => x.id !== id) });
 }
 
-/** Moves a workspace to position `to` in the strip. */
 export function moveWorkspace(l: Layout, id: string, to: number): Edit {
   const i = indexOf(l, id);
   const w = l.workspaces[i];
@@ -125,8 +101,6 @@ export function moveWorkspace(l: Layout, id: string, to: number): Edit {
   return done(l, { ...l, workspaces });
 }
 
-/** The pane already showing `p`'s resource: a terminal, a
- * shared resource, or the same own app (an open shows it, Duplicate makes another). */
 export function paneFor(l: Layout, p: Omit<PaneDoc, 'id'>): PaneDoc | undefined {
   const probe = { ...p, id: '' } as PaneDoc;
   const keys = new Set(paneKeys(probe));
@@ -140,12 +114,6 @@ export function paneFor(l: Layout, p: Omit<PaneDoc, 'id'>): PaneDoc | undefined 
 export type Opened =
   { ok: true; layout: Layout; pane: string; workspace: string } | { ok: false; why: Refusal };
 
-/**
- * Opens a resource: its pane if it has one; else a new pane that
- * fills `into`'s empty pane if it has one, else a new workspace (named
- * `newWorkspace`) after `into`. Refused at 50 panes, or at 20 workspaces when
- * one is needed.
- */
 export function openPane(l: Layout, p: PaneDoc, into: string, newWorkspace: string): Opened {
   const had = paneFor(l, p);
   if (had !== undefined) {
@@ -155,7 +123,6 @@ export function openPane(l: Layout, p: PaneDoc, into: string, newWorkspace: stri
   return place(l, p, into, newWorkspace);
 }
 
-/** Duplicate (today's + on an app): another pane on the user's own app. */
 export function duplicatePane(
   l: Layout,
   paneId: string,
@@ -207,10 +174,6 @@ export type Side = 'left' | 'right' | 'top' | 'bottom';
 const dirOf = (s: Side): Dir => (s === 'left' || s === 'right' ? 'row' : 'column');
 const before = (s: Side): boolean => s === 'left' || s === 'top';
 
-/**
- * Split: an empty pane beside `paneId` on `side`, halving its place. Refused
- * at 8 leaves and while the workspace has its empty pane.
- */
 export function splitPane(l: Layout, paneId: string, side: Side): Edit {
   const i = workspaceOf(l, paneId);
   const w = l.workspaces[i];
@@ -221,8 +184,6 @@ export function splitPane(l: Layout, paneId: string, side: Side): Edit {
   return done(l, { ...l, workspaces: l.workspaces.map((x, j) => (j === i ? { ...x, root } : x)) });
 }
 
-/** Close a pane: its leaf goes, and the split it was in closes up. A
- * workspace left with no leaf goes, unless it is the only one. */
 export function closePane(l: Layout, paneId: string): Edit {
   if (!l.panes.some((p) => p.id === paneId)) return no('missing');
   return done(l, {
@@ -231,7 +192,6 @@ export function closePane(l: Layout, paneId: string): Edit {
   });
 }
 
-/** Close a workspace's empty pane. */
 export function closeEmpty(l: Layout, workspace: string): Edit {
   const i = indexOf(l, workspace);
   const w = l.workspaces[i];
@@ -240,11 +200,6 @@ export function closeEmpty(l: Layout, workspace: string): Edit {
   return done(l, { ...l, workspaces: l.workspaces.map((x, j) => (j === i ? { ...x, root } : x)) });
 }
 
-/**
- * Move a pane: to another workspace (as a child of its root, a leaf root
- * becoming a row), or beside a pane on one of its sides (the drop on an
- * edge). Refused when the target workspace has 8 leaves.
- */
 export function movePane(
   l: Layout,
   paneId: string,
@@ -275,7 +230,6 @@ export function movePane(
   return done(l, { ...l, workspaces: lifted.map((w, j) => (j === target ? { ...w, root } : w)) });
 }
 
-/** Swap two panes' places (the drop on a pane's centre), in any workspaces. */
 export function swapPanes(l: Layout, a: string, b: string): Edit {
   if (workspaceOf(l, a) < 0 || workspaceOf(l, b) < 0 || a === b) return no('missing');
   const swap = (x: { pane: string | null }) => (x.pane === a ? b : x.pane === b ? a : x.pane);
@@ -288,8 +242,6 @@ export function swapPanes(l: Layout, a: string, b: string): Edit {
   });
 }
 
-/** Resize: the split at `path` in `workspace` gets `weights` (the divider's
- * release): 2 to 8 of them, one per child, each at least 1000, summing to 10000. */
 export function resizeSplit(l: Layout, workspace: string, path: number[], weights: number[]): Edit {
   const i = indexOf(l, workspace);
   const w = l.workspaces[i];
@@ -309,7 +261,6 @@ export function resizeSplit(l: Layout, workspace: string, path: number[], weight
   return done(l, { ...l, workspaces: l.workspaces.map((x, j) => (j === i ? { ...x, root } : x)) });
 }
 
-/** The node at `path` (child indices from the root). */
 export function at(root: TreeNode, path: number[]): TreeNode | undefined {
   let n: TreeNode | undefined = root;
   for (const k of path) n = n?.kind === 'split' ? n.children[k] : undefined;
@@ -327,23 +278,10 @@ function mapLeaves(n: TreeNode, f: (x: TreeNode & { kind: 'leaf' }) => TreeNode)
   return n.kind === 'leaf' ? f(n) : { ...n, children: n.children.map((c) => mapLeaves(c, f)) };
 }
 
-/**
- * A leaf's key in a workspace: its pane's ID, or '' for the empty pane (at
- * most one per workspace), as the tiling view names its leaves.
- */
 export const keyOf = (x: { pane: string | null }): string => x.pane ?? '';
 
-/** The share of the whole edge a pane dropped on a workspace's outer edge
- * gets. */
 export const EDGE_WEIGHT = 3000;
 
-/**
- * Along a workspace's outer edge: `paneId` (from any workspace) spans its
- * full height (left, right) or width (top, bottom), EDGE_WEIGHT of it, and
- * the rest of the tree the remainder. Refused when the workspace has
- * 8 leaves and the pane is not one of them, or when it is the pane's only
- * leaf (nothing to span beside).
- */
 export function moveToEdge(l: Layout, paneId: string, workspace: string, side: Side): Edit {
   const from = workspaceOf(l, paneId);
   const target = indexOf(l, workspace);
@@ -359,11 +297,6 @@ export function moveToEdge(l: Layout, paneId: string, workspace: string, side: S
   return done(l, { ...l, workspaces: lifted.map((w, j) => (j === target ? { ...w, root } : w)) });
 }
 
-/**
- * Beside a leaf of `workspace` by key ('' its empty pane) on `side`: the drop
- * on a pane's edge. `paneId` may come from any workspace; refused when the
- * workspace has 8 leaves and it is not one of them, or onto itself.
- */
 export function moveBeside(l: Layout, paneId: string, workspace: string, key: string, side: Side): Edit {
   const from = workspaceOf(l, paneId);
   const target = indexOf(l, workspace);
@@ -378,12 +311,6 @@ export function moveBeside(l: Layout, paneId: string, workspace: string, key: st
   return done(l, { ...l, workspaces: lifted.map((w, j) => (j === target ? { ...w, root } : w)) });
 }
 
-/**
- * `p` in the place of the pane `oldId`: its leaf, its position among the
- * panes; the old pane gone. A share's pane that gives way to another share of
- * the same resource: one pane per shared resource,
- * where the user had it.
- */
 export function replacePane(l: Layout, oldId: string, p: PaneDoc): Edit {
   const at = l.panes.findIndex((x) => x.id === oldId);
   if (at < 0 || workspaceOf(l, oldId) < 0) return no('missing');
@@ -397,8 +324,6 @@ export function replacePane(l: Layout, oldId: string, p: PaneDoc): Edit {
   });
 }
 
-/** The path of the split holding the leaf `key` ('' the empty pane) in
- * `root`, and how many children it has; null for a root leaf. */
 export function parentOf(root: TreeNode, key: string): { path: number[]; n: number } | null {
   const walk = (n: TreeNode, path: number[]): { path: number[]; n: number } | null => {
     if (n.kind === 'leaf') return null;
@@ -412,8 +337,6 @@ export function parentOf(root: TreeNode, key: string): { path: number[]; n: numb
   return walk(root, []);
 }
 
-/** Even sizes: the split holding `key` in `workspace` gets equal weights
- * (the pane menu's Even sizes; no double click anywhere). */
 export function evenSizes(l: Layout, workspace: string, key: string): Edit {
   const w = l.workspaces[indexOf(l, workspace)];
   const p = w === undefined ? null : parentOf(w.root, key);
@@ -421,8 +344,6 @@ export function evenSizes(l: Layout, workspace: string, key: string): Edit {
   return resizeSplit(l, workspace, p.path, share(Array.from({ length: p.n }, () => 1)));
 }
 
-/** Swap two leaves of one workspace by key ('' the empty pane): the drop on
- * a pane's centre, and Move left, right, up, down onto a neighbour. */
 export function swapLeaves(l: Layout, workspace: string, a: string, b: string): Edit {
   const i = indexOf(l, workspace);
   const w = l.workspaces[i];
@@ -437,8 +358,6 @@ export function swapLeaves(l: Layout, workspace: string, a: string, b: string): 
   return done(l, { ...l, workspaces: l.workspaces.map((x, j) => (j === i ? { ...x, root } : x)) });
 }
 
-/** `paneId` (from any workspace) into `workspace`'s empty pane: the drop on
- * the empty pane, and a move to a workspace that has one. */
 export function fillEmpty(l: Layout, paneId: string, workspace: string): Edit {
   const target = indexOf(l, workspace);
   const t = l.workspaces[target];
@@ -451,12 +370,6 @@ export function fillEmpty(l: Layout, paneId: string, workspace: string): Edit {
   return done(l, { ...l, workspaces: lifted.map((w, j) => (j === target ? { ...w, root } : w)) });
 }
 
-/**
- * A new pane placed where a drop put it (a resource dragged in): beside
- * the leaf `beside` ('' the empty pane) on `side`, or along `workspace`'s
- * outer `edge`. Refused at 50 panes or when the workspace has 8 leaves; the
- * caller then opens it as an open does.
- */
 export function insertPane(
   l: Layout,
   p: PaneDoc,
@@ -486,10 +399,6 @@ export function insertPane(
   });
 }
 
-/** `pane` (null: the empty pane) beside the leaf of `target` (null: the
- * empty pane) on `side`: within its parent when that runs the same way, else
- * in a new split of the two in its place; the target's share halved between
- * them. */
 function besideLeaf(root: TreeNode, target: string | null, pane: string | null, side: Side): TreeNode {
   const dir = dirOf(side);
   const walk = (n: TreeNode): TreeNode => {

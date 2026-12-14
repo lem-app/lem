@@ -13,29 +13,15 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * What a tab does with its session's end:
- *
- *   signed_out    clears the app's tab storage: a<core>/__bb/clear framed
- *                 (same-site, so it reaches the tab's partition), cleared
- *                 awaited; then "Signed out of Lem"
- *   share_ended   clears, as the Workspace does for a share
- *   unknown       clears: a key no tab session has held; it cannot tell
- *                 why, so it takes the safe side
- *   expired, gone, replaced, rekeyed, none   never clear
- *
- * A clear owed is marked first, in this origin's localStorage, and the mark
- * goes only once the app's clear page said cleared: a tab closed or
- * reloaded half way clears at its next load, before any frame. A terminal
- * holds nothing to clear (its frame keeps a font size only).
- */
+// unknown clears: a key no tab session has held, so it cannot tell why and takes the safe side.
+// The mark is written first and goes only once cleared, so a tab closed half way clears at its next
+// load.
 
 import { clearOriginInFrame } from '@/session/signout';
 import type { End } from './session';
 
 export const CLEAR_MARK = 'lem.tab.clear.v1';
 
-/** Whether this end clears the app's tab storage. */
 export function endClears(e: End): boolean {
   return e.state === 'signed_out' || e.state === 'share_ended' || e.state === 'unknown';
 }
@@ -64,10 +50,6 @@ export function clearPaid(storage: Storage | null): void {
   }
 }
 
-/**
- * Clears the app's storage under this tab (core: this host's), the mark
- * kept until it did. Resolves whether it cleared.
- */
 export async function clearApp(
   storage: Storage | null,
   core: string,

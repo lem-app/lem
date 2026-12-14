@@ -13,14 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * A connection's dialog, the Workspace's and an own tab's alike: its state, path, detail and reconnects left, live;
- * `Reconnect (n)` and `Relay only` / `Allow direct`. Either action closes
- * the dialog, so the pane or the tab shows what follows. It reads the
- * connection's own snapshot and calls only its reconnect: nothing here
- * reaches the control plane but through that connection's own API (the
- * dashboard's, or the tab's signed routes).
- */
+// Nothing here reaches the control plane but through the connection's own API.
 
 import { ArrowClockwiseIcon } from '@phosphor-icons/react';
 import type { Transport } from '@/api/types';
@@ -45,7 +38,6 @@ import {
 import type { Tab } from '@/runtime/workspace';
 import { cn } from '@/lib/utils';
 
-/** The path in words, with the user's choice when there is none. */
 function pathText(s: TabSnapshot): string {
   const p = pathWord(s);
   if (p !== null) return p.charAt(0).toUpperCase() + p.slice(1);
@@ -56,15 +48,12 @@ export function ConnectionDetails({
   tab,
   close,
 }: {
-  /** The connection (null: not connected yet, idle saying why), and what
-   * it is to: its resource's name and its machine's. */
   tab: Pick<Tab, 'conn' | 'idle' | 'label' | 'machineAlias'>;
   close: () => void;
 }) {
   const s = useConn(tab);
   const relayOnly = s.transport === 'relay';
   const spent = s.reconnectsLeft === 0;
-  // The same calls the pane's buttons made: no transport keeps the one chosen.
   const conn = tab.conn;
   const reconnect = (transport?: Transport) => {
     close();
@@ -105,7 +94,6 @@ export function ConnectionDetails({
           browser and the machine, and the machine&apos;s identity is checked.
         </p>
       </DialogBody>
-      {/* A tab not connected yet connects when shown: nothing to reconnect. */}
       <DialogFooter className={cn(conn === null && 'hidden')}>
         <Button
           variant="outline"

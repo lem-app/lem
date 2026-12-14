@@ -13,26 +13,15 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The admin pages' one chart: a single-series
-// bar chart in SVG, no library and nothing fetched. One colour (foreground
-// at 80%), the latest bar in brand orange as the one highlight, no legend
-// (the title names the series). Bars have 4-unit rounded tops on a
-// baseline and a 2-unit gap; axis text is HTML (it does not scale with the
-// drawing): first and last labels only. Every column is a hover and focus
-// target taller than its bar, with a tooltip; the chart has role="img", an
-// aria-label with the total and the peak, and Show table.
-
 import { useId, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
 export interface Bar {
-  /** The column's short label ("3 Dec"). */
   label: string;
   value: number;
 }
 
-/** The chart's accessible name: what it shows, the total and the peak. */
 export function chartLabel(title: string, bars: readonly Bar[], fmt: (v: number) => string): string {
   if (bars.length === 0) return `${title}: no data`;
   let total = 0;
@@ -45,8 +34,6 @@ export function chartLabel(title: string, bars: readonly Bar[], fmt: (v: number)
   return `${title}: ${fmt(total)} in total, peak ${fmt(peak.value)} on ${peak.label}`;
 }
 
-/** The bars' geometry in a W×H drawing: each bar's x, width, y and height.
- * Exported for the tests. */
 export function layout(values: readonly number[], w: number, h: number, gap = 2) {
   const n = values.length;
   const max = Math.max(0, ...values);
@@ -58,7 +45,6 @@ export function layout(values: readonly number[], w: number, h: number, gap = 2)
   });
 }
 
-/** A bar with a rounded top (radius r) and a square foot on the baseline. */
 function barPath(x: number, y: number, w: number, h: number, r: number): string {
   if (h <= 0) return '';
   const rr = Math.min(r, w / 2, h);
@@ -77,9 +63,7 @@ export function AdminBars({
 }: {
   title: string;
   bars: Bar[];
-  /** A value as text, unit included: "4 new users", "182 GB". */
   format: (v: number) => string;
-  /** A column's tooltip; default "<label> · <format(value)>". */
   tooltip?: (b: Bar) => string;
   className?: string;
 }) {
@@ -116,7 +100,6 @@ export function AdminBars({
           ))}
           <line x1="0" x2={W} y1={H + 0.5} y2={H + 0.5} className="stroke-border" strokeWidth="1" />
         </svg>
-        {/* The hover and focus targets: each column, full height. */}
         <div className="absolute inset-0 flex" onMouseLeave={() => setActive(null)}>
           {bars.map((b, i) => (
             <button
@@ -174,8 +157,6 @@ export function AdminBars({
   );
 }
 
-/** The same marks across: one row per item, each a button (the Machines
- * page filters by version with it). */
 export function AdminHBars({
   title,
   rows,
@@ -189,7 +170,6 @@ export function AdminHBars({
   format: (v: number) => string;
   selected?: string | null;
   onSelect?: (key: string) => void;
-  /** A note after a row's value ("latest"). */
   mark?: (key: string) => string | null;
 }) {
   const max = Math.max(0, ...rows.map((r) => r.value));

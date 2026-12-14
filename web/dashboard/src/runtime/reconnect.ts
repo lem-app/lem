@@ -13,11 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * The reconnect cap: at most 3 reconnects per
- * resource per 5 minutes, enforced here, in the dashboard, which is the only
- * party that decides to connect. The first connection is not a reconnect.
- */
+// Enforced here: the dashboard is the only party that decides to connect.
 export const RECONNECT_LIMIT = 3;
 export const RECONNECT_WINDOW_MS = 5 * 60 * 1000;
 
@@ -37,8 +33,6 @@ export class ReconnectLimiter {
     return list;
   }
 
-  /** Told of every reconnect taken or given back, by resource: two tabs of
-   * one resource share its reconnects, and each shows what is left. */
   onChange(fn: (resourceId: string) => void): () => void {
     this.watchers.add(fn);
     return () => this.watchers.delete(fn);
@@ -48,7 +42,6 @@ export class ReconnectLimiter {
     for (const fn of [...this.watchers]) fn(resourceId);
   }
 
-  /** Takes one reconnect for the resource, or says no. */
   take(resourceId: string): boolean {
     const list = this.recent(resourceId);
     if (list.length >= RECONNECT_LIMIT) return false;
@@ -57,8 +50,7 @@ export class ReconnectLimiter {
     return true;
   }
 
-  /** Gives back the last reconnect taken: one the CP refused before it
-   * issued a permit (rate_limited, unavailable) was not spent. */
+  // One the CP refused before issuing a permit (rate_limited, unavailable) was not spent.
   refund(resourceId: string): void {
     this.recent(resourceId).pop();
     this.changed(resourceId);

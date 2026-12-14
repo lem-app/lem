@@ -71,7 +71,6 @@ web/dashboard/src/runtime/focus-guard.ts	userAgent	navigator.userAgent: only Chr
 web/tests-runtime/tests/specs/own-tab.spec.ts	(userAgent|user agent)	Playwright's userAgent: Safari's own-tab line on a phone, measured in Chromium
 internal/control/web/term.js	(userAgent|a user agent|the user agent)	navigator.userAgent: telling an Apple device by it where navigator.platform is empty (the software-GL rule)
 internal/control/web/test/term.test.mjs	(userAgent|user agent)	navigator.userAgent: the software-GL rule's tests
-web/dashboard/src/components/ui/dialog.tsx	the user agent	the browser, as CSS calls it
 deploy/nginx/nginx.conf	\$http_user_agent	nginx's User-Agent variable in the access log
 *	Origin-Agent-Cluster	an HTTP response header
 *	originAgentCluster	the DOM's window property for that header

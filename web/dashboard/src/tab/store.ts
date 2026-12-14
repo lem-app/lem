@@ -13,24 +13,8 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * The shell's own IndexedDB, lem-tab, on its t origin, which no other
- * origin can read or write:
- *
- *   pending   one record per open in flight, under its open ID i: the
- *             open's key, its public JWK and jkt, the secret o, the path
- *             the open started from (in memory otherwise, never sent but as
- *             init.path after the interstitial's click) and the time. At
- *             most 16, each gone when used or after 300 s.
- *   current   the key an exchange made current, {key, jkt, since}, and the
- *             resource's kind once read; replaced by the next exchange,
- *             which keeps the kind: a t host frames one resource only, so
- *             a kind read under any key of it holds for every later one
- *             (an end's clear needs it, shell.ts).
- *
- * The key and the current record go together: losing the database loses
- * both, and the tab then simply opens again.
- */
+// A t host frames one resource only, so a kind read under any key of it holds for every later one
+// (an end's clear needs it).
 
 import type { TabJwk } from '@/api/types';
 
@@ -44,8 +28,6 @@ export interface PendingOpen {
   jwk: TabJwk;
   jkt: string;
   o: string;
-  /** The path and query this open started from, for the interstitial;
-   * null: the front page. */
   path: string | null;
   time: number;
 }
@@ -54,28 +36,19 @@ export interface CurrentKey {
   key: CryptoKey;
   jkt: string;
   since: number;
-  /** What the tab session opens, once read (me): the clear needs it. */
   kind?: 'terminal' | 'app';
 }
 
 export interface TabStore {
-  /** Keeps an open's record, dropping expired ones and the oldest past 16. */
   putPending(p: PendingOpen, now: number): Promise<void>;
-  /** The record of open i, removed; null when there is none or it expired. */
   takePending(i: string, now: number): Promise<PendingOpen | null>;
-  /** The newest live record's path (a start after a sign-in reuses it). */
   newestPath(now: number): Promise<string | null>;
   current(): Promise<CurrentKey | null>;
-  /** Makes c the current record, replacing the one before (whose kind it
-   * keeps when c has none). */
   setCurrent(c: CurrentKey): Promise<void>;
-  /** Notes the kind on the current record, if it is still jkt's. */
   setKind(jkt: string, kind: 'terminal' | 'app'): Promise<void>;
-  /** Removes the current record, if it is still jkt's. */
   dropCurrent(jkt: string): Promise<void>;
 }
 
-/** Which pending records to keep: the live ones, the newest 16. */
 export function keepPending(list: readonly PendingOpen[], now: number): PendingOpen[] {
   return list
     .filter((p) => now - p.time >= 0 && now - p.time < PENDING_MS)
@@ -83,7 +56,6 @@ export function keepPending(list: readonly PendingOpen[], now: number): PendingO
     .slice(0, MAX_PENDING);
 }
 
-/** In memory: the tests', and the shape of the real one. */
 export class MemoryTabStore implements TabStore {
   pending = new Map<string, PendingOpen>();
   cur: CurrentKey | null = null;
@@ -138,7 +110,6 @@ function done(tx: IDBTransaction): Promise<void> {
   });
 }
 
-/** lem-tab in this origin's IndexedDB. */
 export class IdbTabStore implements TabStore {
   private db: Promise<IDBDatabase> | null = null;
 

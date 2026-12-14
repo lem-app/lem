@@ -13,19 +13,8 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * Report a share or an invitation to the people who run this Lem service:
- * why, and optionally what happened. The report names the other party.
- * When the intake turns it away
- * (rate_limited), the deployment's abuse contact, if it gave one, is shown
- * as a mailto: link built from the encoded address.
- *
- * A report does not stop anything by itself, so the dialog offers, checked,
- * to also end the share (stop sharing, leave, withdraw or decline). The
- * report is sent first, then the share is ended; a report that fails does
- * not keep the share going when the box is checked, and the dialog says
- * how each went.
- */
+// The report is sent first, then the share is ended; a report that fails does not keep the share
+// going when the box is checked.
 
 import { CircleNotchIcon, FlagIcon } from '@phosphor-icons/react';
 import { useId, useState, type FormEvent } from 'react';
@@ -59,19 +48,13 @@ import { Text, useStepFocus } from './bits';
 
 const MAX_TEXT = 4000;
 
-/** Why a report did not go: too many (rate_limited), not taken for a link
- * invitation (not_found: the invitee is not a party until the API takes
- * the link as proof), or another failure. */
 type Refused =
   { busy: true; contact: string | null } | { unfiled: true; contact: string | null } | { text: string };
 
-/** An invitation by link the user has not accepted: the API does not take
- * a report for it yet (the user is no party to it). */
 function linkInvitation(share: ShareItem, side: 'owner' | 'grantee'): boolean {
   return side === 'grantee' && share.state === 'invited' && share.email === undefined;
 }
 
-/** What the report can also do to the share, and what that is called. */
 export interface Also {
   label: string;
   done: string;
@@ -125,7 +108,6 @@ export function alsoOf(share: ShareItem, side: 'owner' | 'grantee', token?: stri
   }
 }
 
-/** How the share's ending went: done, or why not. */
 type Ended = { ok: true } | { ok: false; text: string };
 
 export function ReportDialog({ request, close }: DialogProps<'report'>) {
@@ -143,8 +125,6 @@ export function ReportDialog({ request, close }: DialogProps<'report'>) {
   const [refused, setRefused] = useState<Refused | null>(null);
   const [ended, setEnded] = useState<Ended | null>(null);
   const other = side === 'owner' ? granteeName(share) : ownerName(share);
-  // Done: the report went, or the share was dealt with (a report that
-  // failed while the box was checked does not hold the share open).
   const finished = sent || ended !== null;
   const doneRef = useStepFocus<HTMLButtonElement>(finished ? 'done' : 'form');
 

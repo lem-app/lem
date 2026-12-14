@@ -21,7 +21,6 @@ import type { InventoryEntry } from '@/lib/inventory';
 import { splitStopped } from '@/lib/resource-status';
 import { Empty } from './Section';
 
-/** Placeholder cards while the lists are first read. */
 export function CardsLoading({ label, count = 3 }: { label: string; count?: number }) {
   return (
     <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3" role="status" aria-label={`Loading ${label}`}>
@@ -32,9 +31,6 @@ export function CardsLoading({ label, count = 3 }: { label: string; count?: numb
   );
 }
 
-/** Cards as the list named `label`, the stopped ones folded under it
- * ("Stopped", the list "Stopped terminals") unless `fold` is false (a
- * search: every match in sight); placeholders while `loading`, or `empty`. */
 export function ResourceList({
   label,
   entries,

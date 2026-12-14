@@ -13,23 +13,17 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The admin access token. lem-control makes a new one each time it starts
-// and writes it where only the lem-admin group reads it; every API request
-// carries it as `Lem-Admin: <token>`, which keeps other programs on the
-// operator's computer (that can reach the forwarded port) out.
-//
-// It lives in memory and in this tab's sessionStorage, nowhere else: never
-// in a URL, a title, the page's text or a log.
+// Held in memory and this tab's sessionStorage only: never in a URL, a title, the page's text or a
+// log.
 
 import { useSyncExternalStore } from 'react';
 
 export const TOKEN_KEY = 'lem-admin-token';
 
-/** Why the prompt shows: no token yet, or the stored one was refused. */
 export type TokenState = { token: string | null; expired: boolean };
 
-/** A token as lem-control writes it is base64url; anything outside
- * printable ASCII cannot be one, nor be sent as a header. */
+// lem-control writes base64url; anything outside printable ASCII cannot be one, nor be sent as a
+// header.
 export function plausibleToken(t: string): boolean {
   return /^[\x21-\x7e]{1,512}$/.test(t);
 }
@@ -70,7 +64,6 @@ export class TokenStore {
     this.update({ token, expired: false });
   }
 
-  /** Forgets the token. `expired`: the control plane refused it. */
   clear(expired = false): void {
     try {
       this.storage?.removeItem(TOKEN_KEY);
@@ -80,8 +73,7 @@ export class TokenStore {
     this.update({ token: null, expired });
   }
 
-  /** The control plane refused `token`: forget it, unless a newer one has
-   * been pasted meanwhile. */
+  // Unless a newer token has been pasted meanwhile.
   refused(token: string): void {
     if (this.state.token === token) this.clear(true);
   }
@@ -100,7 +92,6 @@ function sessionStore(): Storage | null {
   }
 }
 
-/** The page's one store. */
 export const tokens = new TokenStore(sessionStore());
 
 export function useTokenState(store: TokenStore): TokenState {

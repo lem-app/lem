@@ -13,8 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The tab shell's entry (tab.html). boot is imported first:
-// the address is / before anything else of the shell runs.
+// boot first: the address is / before anything else of the shell runs.
 import { landing } from './boot';
 import { createRoot } from 'react-dom/client';
 import { IconDefaults } from '@/lib/icons';
@@ -38,13 +37,11 @@ try {
   cfg = null;
 }
 
-/** Workspaces on the dashboard: /workspaces once that route
- * exists; until then the Workspace route, which the bar's ?m=&r= query
- * reaches unread. */
+// Until /workspaces exists; the bar's ?m=&r= query reaches the Workspace route unread.
 const WORKSPACES_PATH = '/workspace';
 
-/** What the shell cannot run without: a key that cannot be exported, its
- * store, and the lock that orders exchanges. No fallback. */
+// No fallback: without a non-exportable key, its store and the exchange lock, the shell does not
+// run.
 const able =
   typeof crypto !== 'undefined' &&
   typeof crypto.subtle !== 'undefined' &&
@@ -78,8 +75,7 @@ if (cfg === null || !able) {
     locks: navigator.locks,
     storage: storage(),
     go: (url) => location.replace(url),
-    // Asked again while the page stays: the bounce to the dashboard
-    // crosses browsing context groups (lib/replace.ts).
+    // Asked again while the page stays: the bounce crosses browsing context groups.
     bounce: (url, stuck) => replaceUntilGone(url, { gaveUp: stuck }),
   });
   // A page the bfcache gives back asks again before it shows anything.

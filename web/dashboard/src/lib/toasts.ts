@@ -13,36 +13,20 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * Short-lived notes in the corner of the signed-in shell: someone joined or
- * left a shared terminal, someone accepted an invitation, access was given,
- * a share was stopped. Each is also read out (the region is aria-live
- * polite). A note with an action stays longer; any can be dismissed. The
- * text is built by the caller from names already cleaned (lib/sharing.ts
- * plain), and rendered as text only.
- */
-
 import { createContext, useCallback, useContext, useSyncExternalStore } from 'react';
 
 export interface Toast {
   id: number;
   text: string;
-  /** warning: someone who can type joined. */
   tone?: 'default' | 'warning';
   action?: { label: string; run: () => void };
-  /** Stays until dismissed. */
   sticky?: boolean;
-  /** At most one note with this key at a time: another is not shown while
-   * it is. */
   key?: string;
-  /** With key: this note takes the place of the one up with that key. */
   replace?: boolean;
 }
 
-/** How long a note stays; one with an action, longer. */
 export const TOAST_MS = 6_000;
 export const TOAST_ACTION_MS = 12_000;
-/** At most this many at once; the oldest goes. */
 const MAX = 4;
 
 export class ToastStore {
@@ -63,7 +47,6 @@ export class ToastStore {
     for (const fn of this.listeners) fn();
   }
 
-  /** Shows a note; returns its ID. */
   show = (t: Omit<Toast, 'id'>): number => {
     const same = t.key === undefined ? undefined : this.list.find((x) => x.key === t.key);
     if (same !== undefined) {
@@ -111,7 +94,6 @@ export function useToasts(): readonly Toast[] {
   );
 }
 
-/** Shows a note; nothing where no store is provided. */
 export function useToast(): (t: Omit<Toast, 'id'>) => void {
   const store = useContext(ToastContext);
   return useCallback((t: Omit<Toast, 'id'>) => void store?.show(t), [store]);

@@ -13,9 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Enrollments: what the control plane still
-// keeps. The network, never the address; no hostname; no code. The
-// approver's email and the machine's name beside their ids.
+// The network, never the address; no hostname; no code.
 
 import { XIcon } from '@phosphor-icons/react';
 import { Button } from '@/components/ui/button';
@@ -31,7 +29,6 @@ import { useQuery } from '../router';
 
 const STATUSES = ['pending', 'approved', 'confirmed', 'denied'] as const;
 
-/** The status shown: Expired when a pending or approved one passed its expiry. */
 export function shownStatus(e: Pick<EnrollmentRow, 'status' | 'expired'>): string {
   return e.expired && (e.status === 'pending' || e.status === 'approved') ? 'expired' : e.status;
 }

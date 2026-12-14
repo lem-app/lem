@@ -13,21 +13,9 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * The two ways this build keeps the user's workspace document, which
- * runtime/workspace-sync.ts reads and writes with:
- *
- *   V1  version 1: a stored version 2 is a later version,
- *       never adopted, merged into or written over (WorkspaceSync's later).
- *   V2  version 2, what every page keeps (session/page.ts):
- *       a stored version 1 is migrated
- *       and the migration written; a stored version 2 is untrusted
- *       input, decoded and normalised before it is shown or merged.
- *       Nothing is written that fails the dashboard's own check (the control
- *       plane's rules, rule 7 by resource, and the wire contract with its
- *       32 KiB cap): such a write is a bug, never sent, and the page says so
- *       (the refused-write banner).
- */
+// V1: a stored version 2 is a later version, never adopted, merged into or written over.
+// V2: a stored version 2 is untrusted input, decoded and normalised before it is shown or merged;
+// a write that fails the dashboard's own check is a bug, never sent.
 
 import type { WorkspaceState } from '@/api/types';
 import { SCHEMA } from '@/api/wire';
@@ -38,28 +26,19 @@ import { checkRule, decode, distinctPanes, encode, sameLayout, type Layout } fro
 import { normalise } from './layout/normalise';
 import { EMPTY_DOC, lostInMerge, mergeDocs, sameDoc, sanitize, type WorkspaceDoc } from './workspace-doc';
 
-/** What is stored, as this page keeps it. */
 export interface Stored<D> {
   doc: D;
-  /** What is stored is not `doc` as written: written over (the migration
-   * of a version 1, a version 2 normalise changed). */
   rewrite: boolean;
-  /** The pane the migration selected on this device. */
   selected?: string | null;
 }
 
 export interface DocFormat<D> {
   readonly version: 1 | 2;
-  /** The document of a user with none stored (revision 0). */
   readonly empty: D;
-  /** What is stored, as this page keeps it; null for a later version. */
   read(state: WorkspaceState, revision: number): Stored<D> | null;
   same(a: D, b: D): boolean;
-  /** This page's change since `base` made again on `remote`; `lost`, the
-   * panes or tabs opened here that did not fit. */
   merge(base: D, local: D, remote: D): { doc: D; lost: number };
   wire(d: D): WorkspaceState;
-  /** Whether `d` may be written: false is this build's bug. */
   writable(d: D, userId: string, revision: number): boolean;
 }
 
@@ -76,7 +55,6 @@ export const V1: DocFormat<WorkspaceDoc> = {
   writable: () => true,
 };
 
-/** A user with no stored document: one workspace, holding the empty pane. */
 const EMPTY_LAYOUT: Layout = migrate(EMPTY_DOC).layout;
 
 export const V2: DocFormat<Layout> = {

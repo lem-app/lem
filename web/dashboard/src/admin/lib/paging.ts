@@ -13,9 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// A list page's state, read from its query string: sort, order, offset.
-// Anything malformed falls back to the default rather than
-// reaching the API.
+// Anything malformed falls back to the default rather than reaching the API.
 
 import type { Order, Sort } from '../components/DataTable';
 
@@ -37,12 +35,10 @@ export function sortOf(q: URLSearchParams, allowed: readonly string[], fallback:
   };
 }
 
-/** One of `allowed`, or null. */
 export function oneOf<T extends string>(v: string | null, allowed: readonly T[]): T | null {
   return v !== null && (allowed as readonly string[]).includes(v) ? (v as T) : null;
 }
 
-/** The query keys a sort writes: none for the default. */
 export function sortQuery(s: Sort, fallback: Sort): { sort: string | null; order: string | null } {
   return s.key === fallback.key && s.order === fallback.order
     ? { sort: null, order: null }

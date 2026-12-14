@@ -13,23 +13,8 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * Notifications for terminals that need the user: off
- * unless the user turned them on with the Notifications control, in this
- * browser (per user, in localStorage under lem.workspace, so removed at
- * sign-out). The browser's permission is asked only in that click
- * (turnOn), never on load or on a terminal's word. A notification is raised
- * for a new activity item (activity.ts onNew), only while the user is away
- * (the page hidden, or its window without the focus): a terminal of the
- * user's own (never a shared one: terminal-signals.ts), an invitation
- * waiting, someone who accepted one of theirs, a machine approved or
- * re-keyed. At most one per tab (or item)
- * every NOTIFY_RATE.perTab and NOTIFY_RATE.max in any NOTIFY_RATE.per in
- * all. Its words are the dashboard's: "Lem", then for a terminal the tab's
- * label and machine name (the dashboard's own, never the program's title)
- * and a fixed word for why; for the others fixed words only. Nothing of a
- * terminal's output is in it.
- */
+// The permission is asked only in the user's click (turnOn), never on load or on a terminal's word.
+// Words are the dashboard's own names and fixed words, never a program's title or output.
 
 function pageStorage(): Storage | null {
   try {
@@ -45,7 +30,6 @@ export const notifyKey = (userId: string): string => NOTIFY_KEY + userId;
 
 export type Attention = 'bell' | 'blocked' | 'done' | 'error';
 
-/** The fixed word for why (the chip words, and the bell). */
 export const ATTENTION_WORD: Record<Attention, string> = {
   bell: 'Bell',
   blocked: 'Needs you',
@@ -55,7 +39,6 @@ export const ATTENTION_WORD: Record<Attention, string> = {
 
 export const NOTIFY_RATE = Object.freeze({ perTab: 30_000, max: 3, per: 60_000 });
 
-/** The browser's Notification, or a test's stand-in. */
 export interface NotificationApi {
   readonly permission: NotificationPermission;
   requestPermission(): Promise<NotificationPermission>;
@@ -64,14 +47,12 @@ export interface NotificationApi {
 
 export type NotifyState = 'unsupported' | 'off' | 'on' | 'blocked';
 
-/** Who a notification is about: the tab's own label and machine name. */
 export interface NotifyAbout {
   tabId: string;
   label: string;
   machine: string;
 }
 
-/** A notification's text: fixed words and the dashboard's own names. */
 export function notificationText(about: NotifyAbout, why: Attention): { title: string; body: string } {
   return { title: 'Lem', body: `${about.label} on ${about.machine}: ${ATTENTION_WORD[why]}` };
 }
@@ -88,7 +69,6 @@ export class Notifier {
   private readonly api: NotificationApi | null;
   private readonly now: () => number;
   private readonly listeners = new Set<() => void>();
-  /** Where storage is refused: this page's choice. */
   private memo = false;
   private readonly lastFor = new Map<string, number>();
   private readonly shownAt: number[] = [];
@@ -123,7 +103,6 @@ export class Notifier {
     }
   }
 
-  /** On only with both the user's choice here and the browser's grant. */
   get state(): NotifyState {
     if (this.api === null) return 'unsupported';
     if (this.api.permission === 'denied') return 'blocked';
@@ -141,8 +120,6 @@ export class Notifier {
     for (const fn of this.listeners) fn();
   }
 
-  /** The user's click on Notifications: the browser is asked here, in the
-   * click, and only here. */
   async turnOn(): Promise<NotifyState> {
     if (this.api === null) return 'unsupported';
     let p = this.api.permission;
@@ -163,22 +140,12 @@ export class Notifier {
     this.changed();
   }
 
-  /** A terminal of the user's needs them: a notification if they turned
-   * them on, the user is away, and the rate allows. */
   show(about: NotifyAbout, why: Attention): boolean {
     return this.raise(`term:${about.tabId}`, notificationText(about, why), `lem-${about.tabId}`, () =>
       keysToTab(about.tabId),
     );
   }
 
-  /**
-   * A new activity item (activity.ts onNew): a terminal's as show; an
-   * invitation waiting, an acceptance, a machine approved or re-keyed, or a
-   * new sign-in, in fixed words
-   * (accountText), its click bringing the dashboard forward with the keys
-   * off whatever had them, and the Activity dialog opened (`open`). Nothing
-   * for any other kind.
-   */
   notify(item: NotifyItem, open: () => void): boolean {
     if (item.about !== undefined && item.why !== undefined) return this.show(item.about, item.why);
     const text = accountText(item.kind);
@@ -189,10 +156,6 @@ export class Notifier {
     });
   }
 
-  /** A notification, if they are on, the user is away (the page hidden, or
-   * its window without the focus), and the rate allows: at most one per
-   * `key` every NOTIFY_RATE.perTab, NOTIFY_RATE.max in any NOTIFY_RATE.per
-   * in all. */
   private raise(
     key: string,
     text: { title: string; body: string },
@@ -211,34 +174,27 @@ export class Notifier {
     try {
       const n = new this.api(text.title, { body: text.body, tag });
       n.onclick = () => {
-        // The keys to the dashboard first, never back to a frame: the window
-        // coming back would return them to whichever terminal had them, and
-        // the user's next keys (a "y" and Enter for the one this names)
-        // would land there. For a terminal the named tab's own button takes
-        // them; a click or Enter on it shows the tab and gives that
-        // terminal the keys.
+        // Keys to the dashboard first, never back to a frame: the returning window would hand them
+        // to the
+        // terminal that had them, and the user's next "y" and Enter would land there.
         onClick();
         window.focus();
         onClick();
         n.close();
       };
     } catch {
-      // A browser that shows them only from a service worker (Chrome on
-      // Android): none.
+      // Chrome on Android shows notifications only from a service worker.
       return false;
     }
     return true;
   }
 }
 
-/** The user is away from the page: it is hidden, or its window does not
- * have the focus. */
 function away(): boolean {
   if (typeof document === 'undefined') return true;
   return document.visibilityState === 'hidden' || !document.hasFocus();
 }
 
-/** What notify needs of an activity item (activity.ts ActivityItem). */
 export interface NotifyItem {
   id: string;
   kind: string;
@@ -246,8 +202,6 @@ export interface NotifyItem {
   why?: Attention;
 }
 
-/** The fixed words of an account notification; null: none for the kind.
- * No name, label or other text of anyone's is in them. */
 export function accountText(kind: string): { title: string; body: string } | null {
   switch (kind) {
     case 'invited':
@@ -265,17 +219,8 @@ export function accountText(kind: string): { title: string; body: string } | nul
   }
 }
 
-/**
- * After a notification's click: the keys in the dashboard, on the named
- * tab's own button (data-tab-select: its pane's name in the pane's
- * header; a pane's slot carries
- * data-tab too, and its buttons type into the terminal) if it is in the
- * page, else off whatever had them (a frame included). Never in a frame.
- * Enter on that button is the user's own act, and the focus guard's hush
- * applies to it as to any other. The tiling's settle is about the pointer
- * and does not need to: that Enter is bound to the button's own tab, not to
- * a place on the screen.
- */
+// Never into a frame. A pane's slot carries data-tab too and its buttons type into the terminal,
+// hence data-tab-select.
 export function keysToTab(tabId: string): void {
   if (typeof document === 'undefined') return;
   for (const b of document.querySelectorAll<HTMLElement>('button[data-tab-select]')) {
@@ -290,7 +235,6 @@ export function keysToTab(tabId: string): void {
 
 const notifiers = new Map<string, Notifier>();
 
-/** This page's notifier for the user. */
 export function notifierFor(userId: string): Notifier {
   let n = notifiers.get(userId);
   if (n === undefined) {

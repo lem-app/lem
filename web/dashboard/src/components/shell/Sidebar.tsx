@@ -13,15 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * The sidebar (md and up): the logo and Hide sidebar, the
- * main navigation, and, pinned to the bottom, relay usage and the account
- * menu (Activity, Settings & security; with the Workspaces view on, the
- * pane style and Focus; Sign out). Hidden, the rail (SidebarRail) takes
- * its place on every page. Below md neither is displayed, so their account
- * menu is never a second visible one (the top bar has that one).
- */
-
 import {
   AppWindowIcon,
   HardDrivesIcon,
@@ -52,8 +43,6 @@ import { cn } from '@/lib/utils';
 import { AccountMenu } from './AccountMenu';
 import { NavLink, NewCount, RailLink, WorkspaceCount } from './nav';
 
-/** The sidebar collapsed to its rail, or the rail expanded to the sidebar:
- * one preference of this device's (view-prefs.ts), on every page. */
 function SidebarToggle({ show }: { show: boolean }) {
   const [, set] = useViewPrefs();
   const label = show ? 'Show sidebar' : 'Hide sidebar';
@@ -71,7 +60,6 @@ function SidebarToggle({ show }: { show: boolean }) {
   );
 }
 
-/** Where the main navigation's links go, and which is current. */
 function useNav(route: Route) {
   const snap = useSharing();
   return {
@@ -82,12 +70,6 @@ function useNav(route: Route) {
   };
 }
 
-/**
- * The sidebar collapsed (md and up, on every page): a rail of the main
- * navigation's icons, each with its name as a tooltip and to a screen
- * reader, the current one marked, a count small at its corner; Show sidebar
- * at the top, the account menu as the avatar at the bottom.
- */
 export function SidebarRail({
   route,
   workspaces,
@@ -146,10 +128,6 @@ export function SidebarRail({
   );
 }
 
-/** Relay usage, a bar per pool (your machines, shared with you);
- * nothing when the deployment sets no allowance or it cannot be read. A
- * pool used up: a warning, and until when
- * its connections are direct only. */
 function RelayMeter() {
   const u = useRelayUsage();
   if (u === null) return null;
@@ -200,7 +178,6 @@ export function Sidebar({
   const machines = route.name === 'machines' || route.name === 'machine' || route.name === 'enroll';
   const snap = useSharing();
   const sharing = snap.state === 'on';
-  // The view is Workspaces, and its list is here.
   const list = LIST_MOUNT === 'sidebar';
   return (
     <aside

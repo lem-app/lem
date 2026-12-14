@@ -13,22 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * A pane's header in the tiling, the empty pane, and
- * the chrome around the panes on a phone.
- *
- * The header is one line above the pane: the kind's icon, the name and the
- * machine (always, in every style), the connection, then Split right, Split
- * down and Zoom; everything else in More. It is a group named "Terminal:
- * shell on nas", its title a button that gives the pane the keys (Enter), and
- * the handle that moves the pane (a press and a drag on it: Tiling.tsx). A
- * terminal's pane has its signals after the connection (TabSignals.tsx): the
- * program's state and the attention dot, then, on the user's own machines
- * only, the program's title, last and giving way first. A share's pane has
- * its second line (SharedLine) under it; the header's height is measured, so
- * the body starts below whatever it holds.
- */
-
 import {
   AppWindowIcon,
   ArrowsInSimpleIcon,
@@ -96,41 +80,29 @@ import {
 import { captureMarks, startsGesture } from './tiling/drag';
 import { workspaceLabel } from './WorkspaceList';
 
-/** How a pane's header and frame are drawn among the panes shown. */
 export type PaneTone = 'active' | 'dim' | 'plain' | 'selected';
 
-/** Pane mode's status in the selected pane's header (Tiling.tsx). */
 export interface PaneStatus {
   text: string;
-  /** The pane, for a screen reader. */
   name: string;
-  /** A share's pane: its whose mark goes with the status. */
   guest: boolean;
   level: 'limited' | 'full';
 }
 
-/** What a header does to its pane (Tiling.tsx gives them). */
 export interface PaneActions {
-  /** Split to `side` is allowed (8 leaves, one empty pane; and the
-   * box still fits the tree, the fit rule). */
   canSplit: (side: Side) => boolean;
   split: (side: Side) => void;
   zoomed: boolean;
-  /** Null where there is nothing to zoom (one pane). */
   zoom: (() => void) | null;
   close: () => void;
-  /** Even sizes, where the pane is in a split. */
   even: (() => void) | null;
-  /** Move left, right, up, down, where each can. */
   nudge: Partial<Record<Side, () => void>>;
-  /** Move to another workspace, by label; and to a new one. */
   moveTo: { label: string; run: () => void }[];
   moveNew: (() => void) | null;
   full: (() => void) | null;
   beside: BesideAction | null;
 }
 
-/** Whether a press on `target` is the handle's (not one of its buttons). */
 export const onHandle = (target: EventTarget | null): boolean =>
   target instanceof Element && target.closest('[data-no-drag]') === null;
 
@@ -158,10 +130,6 @@ function ConnChip({ tab, small }: { tab: Tab; small: boolean }) {
   );
 }
 
-/** A pane's name (the button that gives its frame the keys, on Enter; a
- * notification's click puts the keys on it: data-tab-select, notify.ts),
- * its connection, and its terminal's signals: the state and the dot, then
- * the program's title, last, in the room left over (TabSignals.tsx). */
 function PaneName({
   tab,
   small,
@@ -172,7 +140,6 @@ function PaneName({
   tab: Tab;
   small: boolean;
   compact: boolean;
-  /** Another pane has the keys: the name in the muted ink. */
   dim: boolean;
   onEnter: () => void;
 }) {
@@ -209,7 +176,6 @@ function PaneIcon({ tab }: { tab: Tab | null }) {
   return <Icon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />;
 }
 
-/** The pane's connection state for the tests (as the tab strip's tab had it). */
 function StatusMark({ tab }: { tab: Tab }) {
   const s = useConn(tab);
   return <span hidden data-testid={`tab-${tab.ref.id}`} data-status={s.status} data-path={s.path ?? ''} />;
@@ -226,7 +192,6 @@ function Tiny({
   icon: typeof XIcon;
   run: () => void;
   disabled?: boolean;
-  /** Comfortable and wide: the label shown beside the icon. */
   words: boolean;
 }) {
   return (
@@ -246,7 +211,6 @@ function Tiny({
   );
 }
 
-/** The pane's More: everything but Split and Zoom. */
 function moreItems(tab: Tab | null, a: PaneActions, resource: MenuItem[], ownTab: MenuItem[]): MenuItem[] {
   const nudges: [Side, string, typeof XIcon][] = [
     ['left', 'Move left', ArrowLeftIcon],
@@ -293,7 +257,6 @@ function moreItems(tab: Tab | null, a: PaneActions, resource: MenuItem[], ownTab
   ];
 }
 
-/** The resource's part of More (usePaneMenu), as a hook needs a tab. */
 function TabMenu({ tab, a, label, small }: { tab: Tab; a: PaneActions; label: string; small: boolean }) {
   const { more, ownTab } = usePaneMenu(tab);
   const own: MenuItem[] =
@@ -315,9 +278,6 @@ function TabMenu({ tab, a, label, small }: { tab: Tab; a: PaneActions; label: st
   );
 }
 
-/** A tab's lines under its header: a share's (SharedLine) and Safari's own-tab
- * line. Not the header's handle: a press on them is their buttons' own, and
- * starts no drag and gives the frame no keys (onHandle). */
 function TabLines({ tab, shown }: { tab: Tab; shown: boolean }) {
   const { moved } = usePaneMenu(tab);
   return (
@@ -346,30 +306,21 @@ export function PaneHeader({
   inert = false,
   paneStatus = null,
 }: {
-  /** Null: the empty pane. */
   tab: Tab | null;
   a: PaneActions;
   style: CSSProperties;
   compact: boolean;
   narrow: boolean;
   keyed: boolean;
-  /** How it is drawn among the panes shown: 'active' the one with the keys,
-   * 'dim' another while one has them, 'plain' alone or none has them. */
   tone: PaneTone;
   tried: boolean;
   shown: boolean;
-  /** The pane's width (px): what the buttons show. */
   width: number;
-  /** A press on the handle (not a button). */
   onPress: (e: ReactPointerEvent<HTMLDivElement>) => void;
-  /** Enter on the title: the pane's frame gets the keys. */
   onEnter: () => void;
   onHeight: (h: number) => void;
-  /** Focus: the button that ends it, in the top-right pane's header. */
   exitFocus: (() => void) | null;
-  /** Takes no pointer (the settle): neither the header nor its buttons. */
   inert?: boolean;
-  /** Pane mode, this pane selected: its status in place of the buttons. */
   paneStatus?: PaneStatus | null;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -408,10 +359,7 @@ export function PaneHeader({
             : tab?.guest !== undefined
               ? 'border-sky-500'
               : 'border-border'),
-        // Among panes, the others' headers sit a tone down; compact's always do.
         tone === 'dim' || (compact && tone !== 'active' && tone !== 'selected') ? 'bg-subtle' : 'bg-surface',
-        // Selected in pane mode: a quieter mark than the keys' ring, which
-        // stays with the keys' holder.
         tone === 'selected' && 'outline-1 -outline-offset-1 outline-dashed outline-muted-foreground',
         tone === 'dim' ? 'text-muted-foreground' : 'text-foreground',
         tried && 'ring-2 ring-amber-500 ring-inset',
@@ -422,7 +370,6 @@ export function PaneHeader({
       data-inert={inert ? 'true' : undefined}
       onPointerDown={(e) => {
         if (!startsGesture(e) || !onHandle(e.target)) return;
-        // The keys stay where they are; no text is selected.
         e.preventDefault();
         onPress(e);
       }}
@@ -520,7 +467,6 @@ export function PaneHeader({
   );
 }
 
-/** Opens `item` here: its pane if it has one, else this empty pane. */
 function useOpenHere(): (machine: MachineSummary, item: InventoryItem) => void {
   const { workspace } = useLem();
   return (machine, item) => {
@@ -531,11 +477,6 @@ function useOpenHere(): (machine: MachineSummary, item: InventoryItem) => void {
   };
 }
 
-/**
- * The empty pane: a search field over one flat list of the user's
- * terminals and apps, then New terminal. A click opens one here; a drag
- * takes it onto another pane's edge (Tiling.tsx, onDrag).
- */
 export function EmptyPane({
   style,
   compact,
@@ -555,7 +496,6 @@ export function EmptyPane({
     <div
       className={cn(
         'absolute flex flex-col items-center overflow-y-auto bg-surface p-4',
-        // One card with its header: the same border, a hairline between.
         !compact && 'rounded-b-lg border border-border',
       )}
       style={style}
@@ -593,7 +533,7 @@ export function EmptyPane({
                     onDrag(e, machine, item);
                   }}
                   onClick={(e) => {
-                    // A press is the drag's (Tiling.tsx opens on a click); Enter clicks.
+                    // Only a keyboard click (detail 0) opens here: a pointer press is the drag's.
                     if (e.detail === 0) open(machine, item);
                   }}
                   data-resource={item.ref.id}
@@ -634,12 +574,6 @@ const NAV: { label: string; path: string; icon: typeof XIcon }[] = [
   { label: 'Settings & security', path: '/settings', icon: GearSixIcon },
 ];
 
-/**
- * A phone: the navigation and the workspace as menus ("Workspace:
- * label"), and under them a chip per pane of the current workspace, the one
- * shown marked, one not shown whose terminal needs the user with the
- * attention dot. One pane shows at a time; nothing here edits the tree.
- */
 export function PhoneBar({
   tiles,
   menus = true,
@@ -647,7 +581,6 @@ export function PhoneBar({
 }: {
   tiles: Tiles;
   menus?: boolean;
-  /** The layout's settle: the chips take no tap. */
   settling?: boolean;
 }) {
   const lem = useLem();
@@ -655,7 +588,6 @@ export function PhoneBar({
   const tabs = useSyncExternalStore(workspace.subscribe, () => workspace.snapshot.tabs);
   const label = workspaceLabel(tiles.current, tabs);
   const keys = leaves(tiles.current.root).map(keyOf);
-  // A pane not shown whose terminal needs the user: the dot on its chip.
   const attention = useAttention(keys.map((k) => tabs.filter((x) => x.id === k)));
   return (
     <div className="flex min-w-0 flex-col gap-1.5 pb-1.5" data-testid="phone-bar">
@@ -724,9 +656,9 @@ export function PhoneBar({
                     : 'border-border text-muted-foreground',
                 )}
                 onClick={() => {
-                  // A tap within a menu's settle or the layout's: a
-                  // double tap's second on a menu item over the chips, or a
-                  // chip a change just moved here. It would give a frame the keys.
+                  // A tap within a menu's or the layout's settle would give a frame the keys: a
+                  // double tap's second,
+                  // or a chip a change just moved here.
                   const chipLive = !settling && menusSettled();
                   if (!chipLive) return;
                   if (t === undefined) workspace.select('');

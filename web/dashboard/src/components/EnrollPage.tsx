@@ -13,19 +13,8 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * Enrollment approval: enter the code the machine shows,
- * see what it is (hints, the key fingerprint, the network it started from)
- * and what approving grants, then approve with a recent sign-in (step-up:
- * the CP says whether the sign-in is fresh enough, else /auth/step-up). The replaced machine,
- * if any, is chosen here from the list, never taken from the URL. The code
- * is never kept: after a step-up it is typed again.
- *
- * The page starts with the command that installs Lem, shown before any
- * step-up, since a code comes only after it has run. After the approval it
- * waits for the machine to join (the person types yes there) by polling the
- * machine list. Once it has joined: what next, a terminal or an app on it.
- */
+// The replaced machine is chosen here, never taken from the URL. The code is never kept: after a
+// step-up it is typed again.
 
 import {
   AppWindowIcon,
@@ -59,15 +48,10 @@ type Phase =
   | { name: 'review'; code: string; found: EnrollmentLookupResponse }
   | { name: 'done'; alias: string; joining: Joining };
 
-/** What the approval should bring online: a new machine, or the replaced
- * machine with a newer key. `before` is the list at the time of approving. */
 export type Joining =
   | { kind: 'new'; alias: string; before: MachineSummary[] }
   | { kind: 'replaces'; machineId: string; keyVersion: number };
 
-/** The machine the approval brought online, if it is there yet. A new
- * machine is an id that was not listed before, by the approved name, or the
- * only new one. A replacement keeps its id and gets a newer key. */
 export function joinedMachine(j: Joining, now: MachineSummary[]): MachineSummary | undefined {
   if (j.kind === 'replaces') {
     const m = now.find((x) => x.machine_id === j.machineId);
@@ -81,21 +65,16 @@ export function joinedMachine(j: Joining, now: MachineSummary[]): MachineSummary
   return m?.online === true ? m : undefined;
 }
 
-/** After "You already have a machine named X.": what to do instead. */
 const PICK_ANOTHER = 'Name it something else, or choose the machine it replaces.';
 
-/** How often, and how many times, the done step asks for the machine list. */
 export const JOIN_POLL_MS = 2_000;
-export const JOIN_POLLS = 150; // 5 minutes
+export const JOIN_POLLS = 150;
 
 type JoinState = { name: 'waiting' } | { name: 'connected'; machine: MachineSummary } | { name: 'timeout' };
 
-/** Polls the machine list until the approved machine is online, the polls
- * run out, or the page goes away. */
 function useJoining(api: Api, joining: Joining | null): JoinState {
   const [state, setState] = useState<JoinState>({ name: 'waiting' });
   useEffect(() => {
-    // The page reaches the done step once, and never leaves it.
     if (joining === null) return;
     const ctl = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -173,7 +152,6 @@ export function EnrollPage() {
     setError(null);
     setBusy(true);
     try {
-      // The list as it was before approving, to tell the new machine from it.
       const before =
         machines.state === 'ok'
           ? machines.value.machines
@@ -185,9 +163,7 @@ export function EnrollPage() {
         user_code: phase.code,
         enrollment_id: phase.found.enrollment_id,
         tenant_id: session.tenant.id,
-        // A new machine is named here; a replacement keeps the name of the
-        // machine it replaces, and the contract takes one or
-        // the other, never both.
+        // The contract takes a new alias or replaces_machine_id, never both.
         ...(replaces === '' ? { alias: alias.trim() } : { replaces_machine_id: replaces }),
       });
       const old = before.find((m) => m.machine_id === replaces);
@@ -213,9 +189,8 @@ export function EnrollPage() {
     machines.state === 'ok'
       ? (machines.value.machines.find((m) => m.machine_id === replaces)?.alias ?? '')
       : '';
-  // A new machine takes no name another of the user's machines has (the
-  // control plane answers alias_taken): said here first. Nor one over the
-  // wire's 64 bytes, which the field's maxLength (UTF-16 units) lets by.
+  // The field's maxLength counts UTF-16 units, so names over the wire's 64 bytes are refused here
+  // too.
   const taken =
     replaces === '' && machines.state === 'ok'
       ? machineNameTaken(alias, machineNames(machines.value.machines, ''))
@@ -404,7 +379,6 @@ export function EnrollPage() {
   );
 }
 
-/** The first step: the command to run on the new machine, if the CP gave one. */
 function RunLem({ command }: { command: string | null }) {
   const lemEnroll = <code className="whitespace-nowrap font-mono text-[13px]">lem enroll</code>;
   return (
@@ -429,8 +403,6 @@ function RunLem({ command }: { command: string | null }) {
   );
 }
 
-/** After the approval: the last step on the machine, then the machine and
- * what to do on it. */
 function Done({ alias, join }: { alias: string; join: JoinState }) {
   const name = alias === '' ? 'the machine' : alias;
   return (
@@ -490,9 +462,6 @@ function Done({ alias, join }: { alias: string; join: JoinState }) {
   );
 }
 
-/** The machine has joined: a terminal or an app on it, in the dialogs
- * preset to it. The shared inventory is read first if it does not have the
- * machine online yet, so the dialog can offer it. */
 function WhatNext({ machine }: { machine: MachineSummary }) {
   const dialogs = useDialogs();
   const inv = useInventory();
@@ -546,8 +515,6 @@ function Point({ children }: { children: ReactNode }) {
   );
 }
 
-/** The flow's steps: 0 the command and the code (and the step-up before
- * it), 1 checking and approving, 2 the yes on the machine; 3 is all done. */
 const STEPS = ['Get a code', 'Verify', 'Confirm on the machine'] as const;
 
 function Steps({ current }: { current: number }) {

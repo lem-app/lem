@@ -13,8 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/** A tab's connection, in words and tones, for the workspace and its dialog. */
-
 import { useRef, useSyncExternalStore, type MouseEvent } from 'react';
 import type { Tone } from '@/components/brand';
 import { useDialogs } from '@/components/dialogs/controller';
@@ -24,22 +22,12 @@ import { endText, isOver, plain, stateText, toastName } from '@/lib/sharing';
 import { GUEST_TEXT, VIEW_TEXT, type ConnSnapshot, type ConnStatus } from '@/runtime/connection';
 import type { Idle, Tab } from '@/runtime/workspace';
 
-/**
- * A tab's status: its connection's, or, for a tab kept from an earlier page
- * and not connected yet (Idle in runtime/workspace.ts), 'idle' ("not
- * connected yet": it connects when shown) or 'offline' (its machine is
- * offline, as lib/resource-status.ts says it: it connects when shown once
- * the machine is back); 'elsewhere' for a tab open in its own tab, which
- * holds no connection until Use here. It is the tab's
- * data-status.
- */
 export type TabStatus = ConnStatus | 'idle' | 'offline' | 'elsewhere';
 
 export interface TabSnapshot extends Omit<ConnSnapshot, 'status'> {
   status: TabStatus;
 }
 
-/** What a tab not connected yet says, by why. */
 export const IDLE_DETAIL: Record<Idle, string> = {
   unchecked: 'Not connected yet: it connects when shown.',
   ready: 'Not connected yet: it connects when shown.',
@@ -68,7 +56,6 @@ function idleSnapshot(why: Idle): TabSnapshot {
   };
 }
 
-/** The state of a tab open in its own tab, in words. */
 export const ELSEWHERE_TEXT = 'In its own tab';
 
 const ELSEWHERE: TabSnapshot = {
@@ -81,7 +68,6 @@ const ELSEWHERE: TabSnapshot = {
 
 const noSubscription = () => () => {};
 
-/** The tab's connection, or why it has none yet; re-renders when it changes. */
 export function useConn(tab: Pick<Tab, 'conn' | 'idle' | 'elsewhere'>): TabSnapshot {
   const { conn, idle, elsewhere } = tab;
   return useSyncExternalStore(conn === null ? noSubscription : (fn) => conn.subscribe(fn), () =>
@@ -103,12 +89,10 @@ export const STATUS_TEXT: Record<TabStatus, string> = {
   elsewhere: 'in its own tab',
 };
 
-/** An open connection whose path is being brought back (an ICE restart):
- * its frame and terminal stay, so it is still 'open'. */
+// An ICE restart keeps its frame and terminal, so it is still 'open'.
 export const reconnecting = (s: TabSnapshot): boolean => s.status === 'open' && s.reconnecting === true;
 
 export function tone(s: TabSnapshot): Tone {
-  // A sign-in the share needs is a step to take, not a failure.
   if (s.reauth === true) return 'amber';
   if (reconnecting(s)) return 'amber';
   switch (s.status) {
@@ -129,15 +113,12 @@ export function tone(s: TabSnapshot): Tone {
 
 export const connecting = (s: TabSnapshot): boolean => s.status === 'loading' || s.status === 'connecting';
 
-/** The path as a word: "direct", "relayed", "relay only", or null while
- * there is none. */
 export function pathWord(s: TabSnapshot): string | null {
   if (s.path === null) return null;
   if (s.path === 'direct') return 'direct';
   return s.transport === 'relay' ? 'relay only' : 'relayed';
 }
 
-/** The state as a short phrase: "Connected · direct", "Connecting…". */
 export function statusLabel(s: TabSnapshot): string {
   if (reconnecting(s)) return 'Reconnecting…';
   if (s.status === 'open') {
@@ -156,11 +137,6 @@ export function statusLabel(s: TabSnapshot): string {
   return 'Reload needed';
 }
 
-/** A guest's view that ended, as its tab says it: what happened, why when
- * the dashboard's own control-plane state says (its Shared with me list,
- * or a revoke on the connection), and whether Try again makes sense. Fixed
- * words, and the share's own (lib/sharing.ts), never the frame's or the
- * engine's. */
 export interface ViewEnd {
   title: string;
   why: string | null;
@@ -172,8 +148,7 @@ export function viewEndText(
   share: ShareItem | undefined,
   revoked: boolean,
 ): ViewEnd {
-  // A share that is over, or a revoke, outranks the engine's refusal: Try
-  // again only while the share can still be used.
+  // A share that is over, or a revoke, outranks the engine's refusal.
   if (share !== undefined && isOver(share))
     return { title: VIEW_TEXT.ended, why: overText(share), again: false };
   if (revoked) return { title: VIEW_TEXT.ended, why: GUEST_TEXT.ended, again: false };
@@ -181,8 +156,7 @@ export function viewEndText(
   return { title: VIEW_TEXT.ended, why: null, again: true };
 }
 
-/** Why the share is over. The owner's name, when it is there, quoted and
- * bounded (toastName), so it cannot read as the dashboard's own words. */
+// The owner's name is quoted and bounded so it cannot read as the dashboard's own words.
 export function overText(share: ShareItem): string {
   const why = endText(share, 'grantee');
   if (why !== null) return why;
@@ -193,8 +167,6 @@ export function overText(share: ShareItem): string {
   return `${stateText(share, 'grantee')}.`;
 }
 
-/** The state as a sentence fragment: "Connected directly", "Connected
- * through the relay (relay only)", "Connecting…". */
 export function connWords(s: TabSnapshot): string {
   if (s.status !== 'open' || reconnecting(s)) return statusLabel(s);
   if (s.path === 'direct') return 'Connected directly';
@@ -212,15 +184,9 @@ export const chipTone: Record<Tone, string> = {
   grey: 'border-border bg-subtle text-secondary-foreground',
 };
 
-/**
- * A press on a pane's connection status opens its Connection dialog. The
- * pane's frame had the keys by the dashboard's give just before (the
- * guard's grant, read at pointerdown, before the press moves them to the
- * button; not merely holding them): the dialog
- * gives them back as it closes, so typing goes on without a click, unless
- * the frame was struck meanwhile (ConnectionDialog). From the keyboard (a
- * click with no detail) the frame had none.
- */
+// The frame had the keys only if the guard's grant held at pointerdown, before the press moved them
+// to the button.
+// A keyboard click (detail 0) had none.
 export function useConnectionOpen(tab: Tab): {
   onPointerDown: () => void;
   onClick: (e: MouseEvent) => void;
