@@ -18,7 +18,8 @@
 # The guards of scripts/e2e-clean.sh, each with E2E_CLEAN_NOOP=1 so that even
 # a broken guard removes nothing:
 #   1. a running container of a lem-e2e-* project (as another checkout's
-#      live topology would be): refused, even with --yes;
+#      live topology would be): refused, even with --yes; and a runtime
+#      project this checkout left (lem-rt-<checkout id>-*): --mine lists it;
 #   2. a build running on the lem builder: refused, even with --yes;
 #   3. nothing live but no --yes and no terminal: refused;
 #   4. a container of a project that is not Lem's is never listed;
@@ -62,6 +63,7 @@ suffix="$(od -An -N3 -tx1 /dev/urandom | tr -d ' \n')"
 base='alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc'
 buildkit='moby/buildkit:buildx-stable-1'
 fake="lem-e2e-cleantest$suffix"
+rtfake="lem-rt-$LEM_CHECKOUT_ID-cleantest$suffix-1"
 other="notlem-cleantest$suffix"
 rc=0
 pass() { echo "clean-test: $1: ok"; }
@@ -80,6 +82,7 @@ chmod +x "$shim/docker"
 
 cleanup() {
   docker rm -f "$fake-c" "$other-c" >/dev/null 2>&1
+  docker volume rm "$rtfake-v" >/dev/null 2>&1
   [ -n "${build:-}" ] && kill "$build" 2>/dev/null
   # No recursive delete: the one file, then the empty directory.
   rm -f "$shim/docker" && rmdir "$shim"
@@ -92,6 +95,12 @@ out="$(clean --yes)"
 code=$?
 if [ "$code" -ne 0 ] && grep -q refusing <<<"$out" && grep -q "$fake-c" <<<"$out"; then pass "live harness container refused"; else fail "live harness container refused"; fi
 docker rm -f "$fake-c" >/dev/null 2>&1
+# 1b. A runtime topology this checkout left (a volume of its project, named
+# per run, no container): --mine lists it.
+docker volume create --label "com.docker.compose.project=$rtfake" "$rtfake-v" >/dev/null
+out="$(clean --mine --dry-run)"
+if grep -qxF "  $rtfake" <<<"$out"; then pass "--mine lists this checkout's runtime project"; else fail "--mine lists this checkout's runtime project"; fi
+docker volume rm "$rtfake-v" >/dev/null 2>&1
 
 # 4. A project that is not Lem's is never listed: a container of an image
 # that is not Lem's (BuildKit's own, there once the builder runs).

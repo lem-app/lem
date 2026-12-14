@@ -15,7 +15,7 @@
 # Public License for more details.
 #
 # ---------------------------------------------------------------------------
-# Runtime specs in sealed boxes, for the inner loop: no lock, no queue.
+# Runtime specs in sealed boxes, for the inner loop.
 #
 #   scripts/rt-box.sh own-tab-shell                    # the named specs, on Chromium
 #   scripts/rt-box.sh --shards 8 own-tab-shell keybar
@@ -28,7 +28,8 @@
 # (the runtime harness Dockerfile's target box, config/box-entry.sh), on an
 # --internal network (no route out while the tests run; images are built
 # with network access, as everywhere). N boxes run at once
-# (--shards, default RT_BOX_SHARDS or 8, at most one per test), each with
+# (--shards, default RT_BOX_SHARDS or a box per four cores up to 32:
+# lem_runners in lib/build.sh; at most one per test), each with
 # fakes of its own, and the tests are split between them (Playwright's
 # --shard with --fully-parallel: by test, not by file, so one spec spreads
 # over every box; within a box the tests stay serial, as the specs need).
@@ -74,10 +75,11 @@ cd "$REPO_ROOT"
 # in boxes. In a box the browser, the fakes and TURN share one address, so a
 # spec that asserts on the path's addresses goes here.
 BOX_REFUSED=()
-# The default number of boxes: the knee measured on a 128-core host (this
-# script's PR). No test ran slower at 2 x 16 boxes than alone; past 8, a
-# spec or two gain little, and the full set's boxes go uneven.
-DEFAULT_SHARDS=8
+# The default number of boxes. Measured on a 128-core host, the whole
+# Chromium set took 439 s in 8 boxes and 204 s in 32, the slowest box then
+# set by one long test; boxes share one network, so their number takes
+# nothing from Docker's address pools.
+DEFAULT_SHARDS="$(lem_runners)"
 
 usage() {
   echo "usage: scripts/rt-box.sh [--shards N] [--project chromium|webkit] [-g pattern] [spec ...] [-- playwright args]" >&2
