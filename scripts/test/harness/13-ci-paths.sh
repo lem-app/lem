@@ -168,5 +168,23 @@ check "ci-paths queue: a test beside the frame runtime it tests runs the full ti
 check "ci-paths fast: a test beside a dashboard page is the page's plan" bash -c '[ "$1" = "$2" ]' _ \
   "$(fplan web/dashboard/src/test-utils.tsx web/dashboard/src/components/MachineView.tsx)" "$(fplan web/dashboard/src/components/MachineView.tsx)"
 check "ci-paths: a test file beside an unknown path still runs everything" is_all web/dashboard/src/test-utils.tsx newdir/x
+# DASH_TEST_ONLY and check-rules.mjs's TEST_ONLY_ERE (a POSIX ERE, which
+# JavaScript reads the same) give each path the same verdict.
+TO_ERE="$(sed -n "s/^const TEST_ONLY_ERE = '\(.*\)';\$/\1/p" web/dashboard/scripts/check-rules.mjs | sed 's/\\\\/\\/g')"
+check "ci-paths: check-rules.mjs's TEST_ONLY_ERE is found" test -n "$TO_ERE"
+same_verdict() {
+  local rules=no planner=no
+  if [[ "${1#web/dashboard/}" =~ $TO_ERE ]]; then rules=yes; fi
+  if [ "$(plan "$1")" = "dashboard plan_ok " ] || [ "$(fplan "$1")" = "dashboard plan_ok " ]; then planner=yes; fi
+  [ "$rules" = "$planner" ]
+}
+for f in src/App.test.tsx src/a/b/c.test.ts src/test-utils.tsx src/test-x.ts src/test-.ts src/x/test-y.ts src/x.test.js \
+  src/x.test.ts.snap src/x.test src/test-utils.css src/xtest-a.ts src/lib/a.ts src/runtime/a.test.tsx src/a.test.tsx/b.ts \
+  src/a.spec.ts; do
+  check "ci-paths: the planner and check-rules agree on web/dashboard/$f" same_verdict "web/dashboard/$f"
+done
+for k in harness dashboard; do
+  check "ci-paths: check-rules.mjs runs $k" has "$k" web/dashboard/scripts/check-rules.mjs
+done
 bad_tier() { ! CI_TIER=slow bash scripts/ci-paths.sh --files "$CP/files" 2>/dev/null | grep -q plan_ok; }
 check "ci-paths: an unknown tier fails, with no plan" bad_tier

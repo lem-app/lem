@@ -216,6 +216,8 @@ while IFS= read -r f; do
   for v in $CLASSES; do
     if [[ $f =~ ${!v} ]]; then hit[$v]=1; fi
   done
+  # Its test-only pattern is compared with DASH_TEST_ONLY by the harness tests.
+  if [ "$f" = web/dashboard/scripts/check-rules.mjs ]; then hit[HARNESS]=1; fi
   # Read by no suite, and not known to be inert: run everything.
   if [ "$claimed" = 0 ]; then all=1; fi
 done <<<"$files"

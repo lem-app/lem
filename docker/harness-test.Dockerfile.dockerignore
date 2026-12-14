@@ -7,3 +7,4 @@
 !deploy/bin/
 !.claude/settings.json
 !.github/workflows/
+!web/dashboard/scripts/check-rules.mjs

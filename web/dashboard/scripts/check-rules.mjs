@@ -31,24 +31,29 @@
 //      The allowed strings load nothing: XML namespaces,
 //      React's error-message links, Tailwind's licence comment, and the
 //      `https://a${core}` template that builds app origins.
-//   5. testonly: no file but a test-only one imports a test-only file
-//      (TEST_ONLY: the *.test.ts(x) files and the src/test-*.ts(x) helpers),
-//      and no source outside them globs or builds an import path at run
-//      time, which could reach one. So no build reaches them: CI plans the
-//      dashboard check alone for a change to them (scripts/ci-paths.sh),
-//      and a build that could import one would be skipping the suites that
-//      test what it ships.
+//   5. testonly: no build reaches a test-only file (TEST_ONLY: the
+//      *.test.ts(x) files and the src/test-*.ts(x) helpers). CI plans the
+//      dashboard check alone for a change to them (scripts/ci-paths.sh), so
+//      a build that read one would ship what no other suite tested. No other
+//      file of the dashboard (its configs, entries and scripts included),
+//      of web/tests-runtime or of e2e imports one; no CSS imports one; each
+//      Tailwind entry excludes them from its sources (TAILWIND_NOT), or a
+//      class named only in a test would reach the shipped CSS; no source
+//      globs or builds an import path, and no vite config lists a
+//      directory, either of which could reach one; nothing under src is a
+//      symbolic link, which could make one of them another file.
 //
 // Plain Node, no dependencies.
 
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
   rmSync,
-  statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -59,14 +64,24 @@ const SKIP_DIRS = new Set(['node_modules', 'dist', 'dist-admin', '.git']);
 const ORIGINS_ALLOWED = new Set(['www.w3.org', 'react.dev', 'tailwindcss.com', 'a']);
 const OFF_RULES = ['@typescript-eslint/no-explicit-any', '@typescript-eslint/no-non-null-assertion'];
 
-// Keep in step with DASH_TEST_ONLY in scripts/ci-paths.sh.
-const TEST_ONLY = /^src\/(?:[^/]+\/)*[^/]+\.test\.tsx?$|^src\/test-[^/]+\.tsx?$/;
+// The same pattern as DASH_TEST_ONLY in scripts/ci-paths.sh, from the
+// dashboard's root: written as a POSIX ERE (which JavaScript reads the same)
+// so that scripts/test/harness/13-ci-paths.sh can compare the two.
+const TEST_ONLY_ERE = '^src/(([^/]+/)*[^/]+\\.test\\.tsx?|test-[^/]+\\.tsx?)$';
+const TEST_ONLY = new RegExp(TEST_ONLY_ERE);
+// TEST_ONLY as Tailwind source globs, from an entry in src/.
+const TAILWIND_NOT = ['./**/*.test.ts', './**/*.test.tsx', './test-*.ts', './test-*.tsx'];
+// The trees beside the dashboard whose code must not import its tests.
+const OUTSIDE = ['../tests-runtime', '../../e2e'];
 
 function walk(dir, root = dir, out = []) {
   if (!existsSync(dir)) return out;
   for (const name of readdirSync(dir)) {
     const p = join(dir, name);
-    if (statSync(p).isDirectory()) {
+    // A symbolic link is not followed (testonly refuses one under src).
+    const st = lstatSync(p);
+    if (st.isSymbolicLink()) continue;
+    if (st.isDirectory()) {
       if (!SKIP_DIRS.has(name)) walk(p, root, out);
     } else out.push(relative(root, p));
   }
@@ -150,12 +165,41 @@ function testOnly(p) {
   return ['.ts', '.tsx'].some((ext) => TEST_ONLY.test(stem + ext));
 }
 
+// Every path under dir that is a symbolic link, from dir; never followed.
+function links(dir, out = [], at = dir) {
+  if (!existsSync(dir)) return out;
+  for (const name of readdirSync(dir)) {
+    const p = join(dir, name);
+    const st = lstatSync(p);
+    if (st.isSymbolicLink()) out.push(relative(at, p));
+    else if (st.isDirectory()) links(p, out, at);
+  }
+  return out;
+}
+
 export function checkTestOnly(root) {
   const failures = [];
   const specs = /\b(?:from|import|require|URL)\s*\(?\s*(['"`])([^'"`]+)\1/g;
+  const cssRefs = /@(import|plugin|config|reference|source)\s+(?!not\s)(['"])([^'"]+)\2/g;
+  const lists = /\breaddir|\bglob(Sync)?\s*\(|fast-glob|tinyglobby|import\.meta\.glob/;
   for (const f of walk(root)) {
-    if (!/\.(ts|tsx|js|jsx|mjs|cjs|html)$/.test(f) || f.startsWith('scripts/') || TEST_ONLY.test(f)) continue;
+    // This file's own planted defects (selfTest) are strings, not imports.
+    if (f === 'scripts/check-rules.mjs' || TEST_ONLY.test(f)) continue;
     const text = readFileSync(join(root, f), 'utf8');
+    if (f.endsWith('.css')) {
+      for (const m of text.matchAll(cssRefs)) {
+        const t = target(f, m[3] ?? '');
+        if (t !== '' && testOnly(t)) failures.push(`${f}: @${m[1]} of ${m[3]}, a test-only file`);
+      }
+      if (/@import\s+(['"])tailwindcss\1/.test(text)) {
+        if (dirname(f) !== 'src') failures.push(`${f}: a Tailwind entry outside src/ (TAILWIND_NOT's base)`);
+        for (const g of TAILWIND_NOT)
+          if (!new RegExp(`@source\\s+not\\s+(['"])${g.replace(/[.*]/g, '\\$&')}\\1\\s*;`).test(text))
+            failures.push(`${f}: no \`@source not '${g}';\`: a class named only in a test would ship`);
+      }
+      continue;
+    }
+    if (!/\.(ts|tsx|js|jsx|mjs|cjs|html)$/.test(f)) continue;
     for (const m of text.matchAll(specs)) {
       const t = target(f, m[2] ?? '');
       if (t !== '' && testOnly(t)) failures.push(`${f} imports ${m[2]}, a test-only file`);
@@ -166,7 +210,19 @@ export function checkTestOnly(root) {
     }
     if (f.startsWith('src/') && /import\.meta\.glob|\bimport\s*\(\s*(?!['"])/.test(text))
       failures.push(`${f} globs or builds an import path, which could reach a test-only file`);
+    if (/^vite[^/]*\.config\.[cm]?[jt]s$/.test(f) && lists.test(text))
+      failures.push(`${f} lists a directory or globs, which could make a test-only file an input`);
   }
+  for (const l of links(join(root, 'src'))) failures.push(`src/${l} is a symbolic link`);
+  for (const dir of OUTSIDE)
+    for (const f of walk(join(root, dir))) {
+      if (!/\.(ts|tsx|js|jsx|mjs|cjs)$/.test(f)) continue;
+      for (const m of readFileSync(join(root, dir, f), 'utf8').matchAll(specs)) {
+        const at = (m[2] ?? '').indexOf('dashboard/src/');
+        if (at >= 0 && testOnly(m[2].slice(at + 'dashboard/'.length)))
+          failures.push(`${join(dir, f)} imports ${m[2]}, a test-only file of the dashboard`);
+      }
+    }
   return failures;
 }
 
@@ -186,22 +242,34 @@ function run(root) {
     process.exit(1);
   }
   const dist = existsSync(join(root, 'dist')) ? '' : ' (no dist: origins not checked)';
-  console.log(`check-rules: ok (css, disable, tsc, origins, testonly)${dist}`);
+  const gone = OUTSIDE.filter((d) => !existsSync(join(root, d)));
+  const outside = gone.length === 0 ? '' : ` (no ${gone.join(', ')}: not checked for test imports)`;
+  console.log(`check-rules: ok (css, disable, tsc, origins, testonly)${dist}${outside}`);
 }
 
 // Each check passes on a clean planted tree and fails on its planted defect.
 function selfTest() {
+  // A repository in a temporary directory: the dashboard at web/dashboard,
+  // the root the paths below start from. A { link } value is a symbolic link.
   const plant = (files) => {
-    const root = mkdtempSync(join(tmpdir(), 'check-rules-'));
+    const root = join(mkdtempSync(join(tmpdir(), 'check-rules-')), 'web', 'dashboard');
     for (const [p, text] of Object.entries(files)) {
       mkdirSync(dirname(join(root, p)), { recursive: true });
-      writeFileSync(join(root, p), text);
+      if (typeof text === 'string') writeFileSync(join(root, p), text);
+      else symlinkSync(text.link, join(root, p));
     }
     return root;
   };
+  const unplant = (root) => rmSync(join(root, '..', '..'), { recursive: true });
+  const theme = [
+    "@import 'tailwindcss';",
+    ...TAILWIND_NOT.map((g) => `@source not '${g}';`),
+    "@source '../../../internal/control/web';",
+    '',
+  ].join('\n');
   const clean = {
-    'src/index.css': "@import 'tailwindcss';\n",
-    'src/theme.css': "@import 'tailwindcss';\n",
+    'src/index.css': "@import './theme.css';\n",
+    'src/theme.css': theme,
     'src/a.ts': [
       '// eslint-disable-next-line react-hooks/exhaustive-deps',
       '// eslint-disable-next-line @typescript-eslint/no-explicit-any -- the library types it so',
@@ -217,6 +285,10 @@ function selfTest() {
     'src/lib/a.ts': "export { b } from './b';\n",
     'src/lib/a.test.ts': "import { r } from '@/test-utils';\nimport.meta.glob('/src/**');\n",
     'src/test-utils.tsx': "import { a } from '@/lib/a';\nimport { f } from './test-fake';\n",
+    'vite.config.ts': 'const here = (p) => fileURLToPath(new URL(p, import.meta.url));\n',
+    'scripts/build.mjs': "import { x } from '../src/lib/a.ts';\n",
+    '../tests-runtime/tests/lib/rt.ts': "import { a } from '../../../dashboard/src/lib/a';\n",
+    '../../e2e/tests/lib/lem.ts': '// the dashboard (web/dashboard/src/test-utils.tsx) does the same\n',
   };
   const cases = [
     ['css', { 'src/extra.css': '.x { color: red }\n' }],
@@ -238,6 +310,25 @@ function selfTest() {
     ['testonly', { 'tab.html': '<script type="module" src="/src/test-utils.tsx"></script>\n' }],
     ['testonly', { 'src/lib/b.ts': "const all = import.meta.glob('/src/**/*.tsx');\n" }],
     ['testonly', { 'src/lib/b.ts': 'const m = await import(`./pages/${name}.tsx`);\n' }],
+    ['testonly', { 'src/theme.css': theme.replace("@source not './test-*.tsx';", '') }],
+    ['testonly', { 'src/theme.css': theme.replace("@source not './**/*.test.ts';", '') }],
+    ['testonly', { 'src/theme.css': theme.replace(/@source not .*\n/g, '') }],
+    ['testonly', { 'src/lib/x.css': theme }],
+    ['testonly', { 'src/index.css': "@import './theme.css';\n@plugin './test-plugin.ts';\n" }],
+    ['testonly', { 'src/index.css': "@import './theme.css';\n@source './lib/a.test.tsx';\n" }],
+    ['testonly', { 'scripts/build.mjs': "import { x } from '../src/test-utils.tsx';\n" }],
+    ['testonly', { 'vite.config.ts': "const input = readdirSync('src').map((f) => `src/${f}`);\n" }],
+    ['testonly', { 'vite.tab.config.ts': "const input = globSync('src/**/*.tsx');\n" }],
+    ['testonly', { 'src/lib/c.ts': { link: '../test-utils.tsx' } }],
+    ['testonly', { 'src/pages': { link: '..' } }],
+    [
+      'testonly',
+      { '../tests-runtime/tests/lib/rt.ts': "import { f } from '../../../dashboard/src/test-ui';\n" },
+    ],
+    [
+      'testonly',
+      { '../../e2e/tests/lib/lem.ts': "import { m } from '../../../web/dashboard/src/x.test';\n" },
+    ],
   ];
   const failed = [];
   const root = plant(clean);
@@ -245,12 +336,12 @@ function selfTest() {
     const got = fn(root);
     if (got.length > 0) failed.push(`${name} fails on the clean tree: ${got.join('; ')}`);
   }
-  rmSync(root, { recursive: true });
+  unplant(root);
   for (const [name, defect] of cases) {
     const r = plant({ ...clean, ...defect });
     const fn = CHECKS[name];
     if (!fn || fn(r).length === 0) failed.push(`${name} passes ${JSON.stringify(defect)}`);
-    rmSync(r, { recursive: true });
+    unplant(r);
   }
   if (failed.length > 0) {
     console.error('check-rules --self-test: FAIL');
