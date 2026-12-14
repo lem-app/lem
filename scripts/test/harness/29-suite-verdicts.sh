@@ -185,6 +185,13 @@ sv_expand() { # workflow file: every job's name as main's push run expands it, o
     mx && !/^        / {mx = 0}
     END {flush()}' "$1" | sort
 }
+# Each matrix exclude expression, as written (sv_expand reads main's push
+# run as excluding nothing).
+SV_EXCLUDES="$(cat <<'EXCLUDES'
+e2e.yml|exclude: ${{ fromJSON(inputs.tier == 'fast' && '[{"lanes":"probe:1/4"},{"lanes":"probe:2/4"},{"lanes":"probe:3/4 probe:4/4"},{"lanes":"samesite:1/3"},{"lanes":"samesite:2/3 allowance"},{"lanes":"samesite:3/3"},{"lanes":"cut"},{"lanes":"firefox:1/3 webkit:1/3"},{"lanes":"firefox:2/3 webkit:2/3"},{"lanes":"firefox:3/3 webkit:3/3"}]' || (github.event_name == 'pull_request' || github.event_name == 'merge_group') && !inputs.all_engines && '[{"lanes":"firefox:1/3 webkit:1/3"},{"lanes":"firefox:2/3 webkit:2/3"},{"lanes":"firefox:3/3 webkit:3/3"}]' || '[]') }}
+runtime-e2e.yml|exclude: ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '[{"engine":"chromium"}]' || '[]') }}
+EXCLUDES
+)"
 sv_pinned_ok() { # the workflows directory
   local wf want got
   while IFS='|' read -r wf want; do
@@ -195,7 +202,11 @@ sv_pinned_ok() { # the workflows directory
       awk '{n[$1 " " $3]++; if ($2 < 1 || $2 > $3) bad = 1} END {for (k in n) {split(k, a, " "); if (n[k] != a[2]) bad = 1}; exit bad}' ||
       { echo "$wf: a shard set is not whole" >&2; return 1; }
   done <<<"$SV_PINNED"
-  [ "$(cut -d'|' -f1 <<<"$SV_PINNED" | sort | tr '\n' ' ')" = "$(tr ' ' '\n' <<<"$SV_FILES macos.yml" | sort | tr '\n' ' ')" ]
+  [ "$(cut -d'|' -f1 <<<"$SV_PINNED" | sort | tr '\n' ' ')" = "$(tr ' ' '\n' <<<"$SV_FILES macos.yml" | sort | tr '\n' ' ')" ] || return 1
+  while IFS='|' read -r wf want; do
+    [ "$(grep -E '^ *exclude:' "$1/$wf" | sed 's/^ *//')" = "$(awk -v w="$wf" 'index($0, w "|") == 1 {print substr($0, length(w) + 2)}' <<<"$SV_EXCLUDES")" ] ||
+      { echo "$wf: its matrix exclude is not the pinned one" >&2; return 1; }
+  done <<<"$SV_PINNED"
 }
 check "suite verdicts: each suite workflow's jobs are the pinned list, every shard set whole" sv_pinned_ok .github/workflows
 svpplant() { # file, sed script
@@ -207,3 +218,7 @@ check "suite verdicts guard: an e2e lane dropped fails" svpplant e2e.yml '/^    
 check "suite verdicts guard: go (tmux 3.2a) removed from go.yml fails" \
   svpplant go.yml '/^  go-tmux-32a:$/,/^  verdict:$/{/^  verdict:$/!d}; s/^    needs: \[reuse, go, go-tmux, go-tmux-32a\]$/    needs: [reuse, go, go-tmux]/'
 check "suite verdicts guard: an installer distro added fails" svpplant installer.yml 's/^        distro: \[debian12, ubuntu2204, alma9\]$/        distro: [debian12, ubuntu2204, alma9, debian13]/'
+check "suite verdicts guard: runtime-e2e.yml's exclude rewritten to drop a shard on main fails" \
+  svpplant runtime-e2e.yml "s/ || '\[\]') }}\$/ || '[{\"shard\":2}]') }}/"
+check "suite verdicts guard: an exclude expression in bundle.yml, pinned nowhere, fails" \
+  svpplant bundle.yml "s/^        part: \[1, 2\]\$/        part: [1, 2]\n        exclude: \${{ fromJSON('[]') }}/"
