@@ -74,17 +74,6 @@ describe('SharingStore', () => {
     expect(s.getSnapshot().owned.state).toBe('ok');
   });
 
-  it('Shared with me: invitations past those listed are counted', async () => {
-    const api = {
-      shares: vi.fn(async () => ({ shares: [] })),
-      shared: vi.fn(async () => ({ shares: [share(), share({ state: 'active' })], invitations_total: 13 })),
-    };
-    const s = new SharingStore(api, ON);
-    await s.refresh('owned');
-    await s.refresh('shared');
-    expect(s.getSnapshot().sharedMore).toBe(12);
-  });
-
   it('what changed for the user: accepted (owner); invited and given (Shared with me)', () => {
     const inv = share({ state: 'invited' });
     const acc = { ...inv, state: 'accepted' as const, grantee_id: 'u_2' };

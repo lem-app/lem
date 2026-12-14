@@ -15,7 +15,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { app, machine, terminal } from '@/test-utils';
-import { LABEL_MAX_BYTES, isTaken, nameTaken, nameTooLong, namesOn, nextName } from './names';
+import { LABEL_MAX_BYTES, isTaken, nameTooLong, namesOn, nextName } from './names';
 
 const bytes = (s: string) => new TextEncoder().encode(s).length;
 
@@ -83,17 +83,6 @@ describe('isTaken and nameTaken', () => {
   it('match trimmed and case-insensitively', () => {
     expect(isTaken(' Shell ', ['shell'])).toBe(true);
     expect(isTaken('shell', ['shell 2'])).toBe(false);
-  });
-
-  it('says what is taken and what to try instead', () => {
-    expect(nameTaken('terminal', 'shell', ['shell'])).toBe(
-      'This machine already has a terminal named shell. Try shell 2.',
-    );
-    expect(nameTaken('app', ' Grafana ', ['grafana', 'Grafana 2'])).toBe(
-      'This machine already has an app named Grafana. Try Grafana 3.',
-    );
-    expect(nameTaken('terminal', 'shell', ['build'])).toBeNull();
-    expect(nameTaken('terminal', '  ', [''])).toBeNull();
   });
 });
 

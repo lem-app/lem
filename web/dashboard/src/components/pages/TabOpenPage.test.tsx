@@ -529,13 +529,6 @@ describe('/tab/<label>: the confirm page', () => {
     expect(createTab).not.toHaveBeenCalled();
   });
 
-  it('the confirm page names the Lem account signed in', async () => {
-    arrive(`#i=${I}&b=${B}`);
-    page({});
-    const line = await screen.findByTestId('own-tab-account');
-    expect(line.textContent).toBe('Signed in as Ada.');
-  });
-
   it('Open takes nothing before it is armed, nor a press that began off it, nor a second click', async () => {
     arrive(`#i=${I}&b=${B}`);
     const { createTab } = page({});

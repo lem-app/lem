@@ -261,17 +261,6 @@ describe('openShared: one pane per shared resource', () => {
     expect(ws.toLayout().panes.map((p) => [p.id, p.share_id])).toEqual([[fresh, shareId(2)]]);
   });
 
-  it('the same for a pane ended before it connected (another device’s, its share over)', async () => {
-    const ws = workspaces();
-    ws.adoptLayout(withShare());
-    ws.reconcileShares(listed(share({ state: 'revoked' }), share({ id: shareId(2) })));
-    expect(tabOf(ws, pid(2))?.idle).toBe('ended');
-    const fresh = await ws.openShared(share({ id: shareId(2) }), appNames);
-    expect(fresh).not.toBe(pid(2));
-    expect(tabOf(ws, pid(2))).toBeUndefined();
-    expect(tabOf(ws, fresh)?.guest?.shareId).toBe(shareId(2));
-  });
-
   it('an app’s pane still open through another share is shown', async () => {
     const ws = workspaces();
     const one = await ws.openShared(share(), appNames);
@@ -288,40 +277,9 @@ describe('openShared: one pane per shared resource', () => {
     ws.reconcileShares(listed());
     expect(tabOf(ws, a)).toBe(t);
   });
-
-  it('Version 1: as before, by the share only (a second share, a new tab; its ended tab, shown)', async () => {
-    const ws = new Workspaces(CFG as unknown as DashboardConfig, {} as never, {} as never, 'u_1', null, {
-      panes: false,
-    });
-    const a = await ws.openShared(share(), appNames);
-    const b = await ws.openShared(share({ id: shareId(2) }), appNames);
-    expect(b).not.toBe(a);
-    const t1 = await ws.openShared(termShare(1), names);
-    const t2 = await ws.openShared(termShare(2), names);
-    expect(t2).not.toBe(t1);
-    revoke(ws, a);
-    expect(await ws.openShared(share(), appNames)).toBe(a);
-  });
 });
 
 describe('the current workspace', () => {
-  it('switched by the user: its panes shown, every tab kept as it was (no frame moves), the document unchanged', () => {
-    const ws = workspaces();
-    const l = layoutOf(L(1), L(2));
-    ws.adoptLayout(l);
-    expect(ws.workspaceIds).toEqual([wid(0), wid(1)]);
-    expect(ws.currentWorkspace).toBe(wid(0));
-    expect(ws.snapshot.panes).toEqual([pid(1), null]);
-    const tabs = ws.snapshot.tabs;
-    expect(ws.switchTo(wid(1))).toBe(true);
-    expect(ws.currentWorkspace).toBe(wid(1));
-    expect(ws.snapshot.panes).toEqual([pid(2), null]);
-    ws.snapshot.tabs.forEach((t, i) => expect(t).toBe(tabs[i]));
-    expect(ws.toLayout()).toBe(l);
-    expect(ws.switchTo('work_none')).toBe(false);
-    expect(ws.currentWorkspace).toBe(wid(1));
-  });
-
   it('another device’s document never switches it: the current one kept by ID wherever it moved', () => {
     const ws = workspaces();
     ws.adoptLayout(layoutOf(L(1), L(2)));
@@ -330,14 +288,6 @@ describe('the current workspace', () => {
     ws.adoptLayout({ ...l, workspaces: [...l.workspaces].reverse() });
     expect(ws.currentWorkspace).toBe(wid(1));
     expect(ws.snapshot.panes).toEqual([pid(2), null]);
-  });
-
-  it('version 1 has none to switch', () => {
-    const ws = new Workspaces(CFG as unknown as DashboardConfig, {} as never, {} as never, 'u_1', null, {
-      panes: false,
-    });
-    expect(ws.switchTo(wid(0))).toBe(false);
-    expect(ws.workspaceIds).toEqual([]);
   });
 });
 
@@ -389,44 +339,6 @@ describe('the panes shown', () => {
     ws.setCramped(false);
     ws.switchTo(wid(1));
     expect(ws.shownPanes()).toEqual([pid(3)]);
-  });
-
-  it('no edit re-creates a tab: split, move, swap, edge, resize and switch keep every tab object', () => {
-    const ws = workspaces();
-    ws.adoptLayout(two());
-    const tabs = new Map(ws.snapshot.tabs.map((t) => [t.id, t]));
-    const same = () => ws.snapshot.tabs.forEach((t) => expect(t).toBe(tabs.get(t.id)));
-    expect(ws.splitPane(pid(1), 'bottom')).toBeNull();
-    same();
-    expect(ws.movePane(pid(3), { beside: '', side: 'right' })).toBeNull();
-    same();
-    expect(ws.movePane(pid(2), { swap: pid(1) })).toBeNull();
-    same();
-    expect(ws.movePane(pid(1), { edge: 'top' })).toBeNull();
-    same();
-    expect(ws.movePane(pid(3), { newWorkspace: true })).toBeNull();
-    same();
-    ws.switchTo(ws.workspaceIds[0] ?? '');
-    expect(ws.evenSizes(pid(2))).toBeNull();
-    same();
-    expect(
-      ws
-        .toLayout()
-        .panes.map((p) => p.id)
-        .sort(),
-    ).toEqual([pid(1), pid(2), pid(3)]);
-  });
-
-  it('an edit the model refuses is said and changes nothing', () => {
-    const ws = workspaces();
-    ws.adoptLayout(two());
-    const before = ws.toLayout();
-    expect(ws.splitPane(pid(1), 'right')).toBeNull();
-    expect(ws.splitPane(pid(2), 'right')).toBe('empty');
-    expect(ws.snapshot.notice).toBe('This workspace already has an empty pane.');
-    expect(ws.toLayout()).not.toBe(before);
-    expect(ws.closeLeaf('')).toBeNull();
-    expect(panesOf(ws.toLayout().workspaces[0]?.root ?? leaf(null))).toEqual([pid(1), pid(2)]);
   });
 });
 

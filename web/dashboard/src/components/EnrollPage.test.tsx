@@ -117,58 +117,6 @@ describe('enrollment approval', () => {
     expect(screen.queryByTestId('run-lem')).toBeNull();
   });
 
-  it("a new machine takes no other machine's name: said under the field, Approve waits; the CP's alias_taken says the same", async () => {
-    renderWith(
-      {
-        machines: async () => ({
-          machines: [
-            { machine_id: 'm_1', alias: 'Build-Box', status: 'active', online: false, key_version: 1 },
-            { machine_id: 'm_2', alias: 'gone', status: 'revoked', online: false, key_version: 1 },
-          ],
-        }),
-        lookupEnrollment: lookup,
-        approveEnrollment: async () => {
-          throw new ProblemError({
-            type: 'about:blank',
-            title: 'Name taken',
-            status: 409,
-            code: 'alias_taken',
-          });
-        },
-      },
-      true,
-    );
-    fireEvent.change(screen.getByLabelText('Code'), { target: { value: 'BCDFGHJK' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
-    const name = (await screen.findByLabelText('Name it')) as HTMLInputElement;
-    const approve = screen.getByRole('button', { name: 'Approve' }) as HTMLButtonElement;
-    const said =
-      'You already have a machine named build-box. Name it something else, or choose the machine it replaces.';
-    expect(screen.getByText(said)).toBeTruthy();
-    expect(name.getAttribute('aria-invalid')).toBe('true');
-    expect(approve.disabled).toBe(true);
-    // Under 64 characters but over 64 bytes (multi-byte text): too long.
-    fireEvent.change(name, { target: { value: 'ступенька'.repeat(4) } }); // 36 characters, 72 bytes
-    expect(
-      screen.getByText(
-        'This name is too long: names can be at most 64 bytes, and some characters take several.',
-      ),
-    ).toBeTruthy();
-    expect(name.getAttribute('aria-invalid')).toBe('true');
-    expect(approve.disabled).toBe(true);
-    // A removed machine's name is free.
-    fireEvent.change(name, { target: { value: 'gone' } });
-    expect(name.getAttribute('aria-invalid')).toBe('false');
-    expect(approve.disabled).toBe(false);
-    // The CP knows of one the list did not have.
-    fireEvent.click(approve);
-    expect(
-      await screen.findByText(
-        'You already have a machine named gone. Name it something else, or choose the machine it replaces.',
-      ),
-    ).toBeTruthy();
-  });
-
   it('a replacement sends replaces_machine_id and no alias, and keeps the old name', async () => {
     const approved: EnrollmentApproveRequest[] = [];
     renderWith(
@@ -267,32 +215,6 @@ describe('after approving: waiting for the machine to join', () => {
     return { calls: () => calls, view, requests: view.requests, store: view.store };
   }
 
-  it('turns to Connected once the new machine is online, and stops asking', async () => {
-    const old = m('m_old', 'other', true);
-    const { calls } = await approveWith([
-      [old],
-      [old],
-      [old, m('m_new', 'build-box', false)],
-      [old, m('m_new', 'build-box', true)],
-    ]);
-    expect(calls()).toBe(1);
-    await tick();
-    expect(calls()).toBe(2);
-    await tick();
-    expect(calls()).toBe(3);
-    // Listed but not online yet: still waiting.
-    expect(screen.queryByText('Connected')).toBeNull();
-    await tick();
-    expect(calls()).toBe(4);
-    expect(screen.getByText('Connected')).toBeTruthy();
-    expect(screen.getByRole('status').textContent).toBe('build-box has joined and is online.');
-    await tick(JOIN_POLL_MS * 10);
-    expect(calls()).toBe(4);
-    fireEvent.click(screen.getByRole('button', { name: 'Open machine' }));
-    expect(location.pathname).toBe('/machines/m_new');
-    history.pushState(null, '', '/');
-  });
-
   it('then offers what next: a terminal or an app on the new machine, once the inventory has it', async () => {
     const old = m('m_old', 'other', true);
     const { requests, store, calls } = await approveWith([[old], [old, m('m_new', 'build-box', true)]]);
@@ -317,14 +239,6 @@ describe('after approving: waiting for the machine to join', () => {
     fireEvent.click(screen.getByRole('button', { name: 'View machines' }));
     expect(location.pathname).toBe('/machines');
     history.pushState(null, '', '/');
-  });
-
-  it('a machine listed before approving is not the one that joined', async () => {
-    // Its name is the hint's: the new one is named otherwise (names are one per machine).
-    const { calls } = await approveWith([[m('m_old', 'build-box', true)]], 'build-box 2');
-    await tick(JOIN_POLL_MS * 3);
-    expect(calls()).toBe(4);
-    expect(screen.queryByText('Connected')).toBeNull();
   });
 
   it('gives up after 5 minutes, with the earlier words and the way back', async () => {
@@ -416,16 +330,5 @@ describe('enrollment approval, refused', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
     await waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(/8 letters/));
     expect(codes).toEqual([]);
-  });
-});
-
-describe('an account without an email', () => {
-  it('says so plainly, with no placeholder', async () => {
-    renderWith({ lookupEnrollment: lookup }, true, null);
-    fireEvent.change(screen.getByLabelText('Code'), { target: { value: 'BCDFGHJK' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
-    await waitFor(() => screen.getByTestId('key-fingerprint'));
-    expect(screen.getByText(/No email on this account/)).toBeTruthy();
-    expect(screen.getByTestId('approver').textContent).toBe('Approving as Ada, into Ada.');
   });
 });

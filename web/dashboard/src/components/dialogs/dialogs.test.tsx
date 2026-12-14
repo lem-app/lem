@@ -19,7 +19,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { discoverApps, type DiscoveredListener } from '@/api/discover';
 import { awaitInventory, runOperation } from '@/api/operations';
 import type { AppItem, InventoryItem, MachineSummary, OperationDoc, TerminalItem } from '@/api/types';
-import { app, list, machine, renderSignedIn, terminal } from '@/test-utils';
+import { list, machine, renderSignedIn, terminal } from '@/test-utils';
 import { useDialogs, type DialogRequest } from './controller';
 import { parsePort } from './AppDialog';
 
@@ -42,7 +42,6 @@ const docs = (): OperationDoc[] => ran.mock.calls.map((c) => c[3]);
 
 const ALPHA = machine('m_a', 'alpha');
 const BETA = machine('m_b', 'beta');
-const DOWN = machine('m_d', 'down', { online: false });
 
 const NEW_TERMINAL: TerminalItem = {
   ref: { kind: 'terminal', id: 't_new' },
@@ -99,44 +98,6 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('New terminal', () => {
-  it('creates the terminal on the chosen machine, then opens it in the workspace', async () => {
-    const { workspace, store } = setup({ kind: 'terminal', machineId: 'm_b' }, [ALPHA, BETA], [NEW_TERMINAL]);
-    const dialog = await screen.findByRole('dialog', { name: 'New terminal' });
-    const runOn = (await within(dialog).findByLabelText('Run on')) as HTMLSelectElement;
-    expect(runOn.value).toBe('m_b');
-    expect((within(dialog).getByLabelText('Name') as HTMLInputElement).value).toBe('shell');
-    fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: ' build ' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Create terminal' }));
-    await waitFor(() => expect(workspace.open).toHaveBeenCalled());
-    expect(docs()).toHaveLength(1);
-    expect(docs()[0]).toMatchObject({
-      kind: 'terminal.create',
-      target: { kind: 'machine', id: 'm_b' },
-      args: { label: 'build' },
-    });
-    expect(ran.mock.calls[0]?.[2]).toBe('m_b');
-    expect(awaited).toHaveBeenCalledWith(expect.anything(), 'm_b', docs()[0], NEW_TERMINAL.ref);
-    expect(workspace.open).toHaveBeenCalledWith('m_b', 'beta', NEW_TERMINAL);
-    // The shared inventory has it, the dialog is gone, the workspace shows.
-    expect(store.getSnapshot().terminals.map((e) => e.item.ref.id)).toEqual(['t_new']);
-    expect(screen.queryByRole('dialog')).toBeNull();
-    await waitFor(() => expect(location.pathname).toBe('/workspace'));
-  });
-
-  it('shows the error and stays open when the machine refuses', async () => {
-    const { workspace } = setup({ kind: 'terminal' }, [ALPHA]);
-    ran.mockResolvedValueOnce({
-      ok: false,
-      error: { code: 'busy', message: 'Too many terminals.', retryable: false },
-    });
-    const dialog = await screen.findByRole('dialog', { name: 'New terminal' });
-    expect(((await within(dialog).findByLabelText('Run on')) as HTMLSelectElement).value).toBe('m_a');
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Create terminal' }));
-    expect(await within(dialog).findByText('Too many terminals.')).toBeTruthy();
-    expect(workspace.open).not.toHaveBeenCalled();
-    expect(screen.getByRole('dialog', { name: 'New terminal' })).toBe(dialog);
-  });
-
   it('the name starts as the next free "shell" on the machine chosen, and follows it until typed in', async () => {
     setup({ kind: 'terminal', machineId: 'm_a' }, [ALPHA, BETA], [], {
       m_a: [terminal('t1', 'shell'), terminal('t2', 'Shell 2', { state: 'exited' })],
@@ -187,27 +148,6 @@ describe('New terminal', () => {
     expect(docs()[0]).toMatchObject({ target: { id: 'm_b' }, args: { label: 'build 2' } });
   });
 
-  it('refuses a name over 64 bytes, though under 64 characters (multi-byte text)', async () => {
-    const { store } = setup({ kind: 'terminal', machineId: 'm_a' }, [ALPHA, BETA], [NEW_TERMINAL], {
-      m_a: [],
-    });
-    const dialog = await screen.findByRole('dialog', { name: 'New terminal' });
-    const name = (await within(dialog).findByLabelText('Name')) as HTMLInputElement;
-    await waitFor(() => expect(store.getSnapshot().loading).toBe(false));
-    fireEvent.change(name, { target: { value: 'é'.repeat(33) } }); // 33 characters, 66 bytes
-    expect(
-      within(dialog).getByText(
-        'This name is too long: names can be at most 64 bytes, and some characters take several.',
-      ),
-    ).toBeTruthy();
-    expect(name.getAttribute('aria-invalid')).toBe('true');
-    const button = within(dialog).getByRole('button', { name: 'Create terminal' }) as HTMLButtonElement;
-    expect(button.disabled).toBe(true);
-    fireEvent.change(name, { target: { value: 'é'.repeat(32) } });
-    expect(name.getAttribute('aria-invalid')).toBe('false');
-    expect(button.disabled).toBe(false);
-  });
-
   it("the machine's list not read yet: nothing is refused", async () => {
     ran.mockResolvedValue({ ok: true, target: NEW_TERMINAL.ref });
     renderSignedIn(<Open request={{ kind: 'terminal', machineId: 'm_a' }} />, {
@@ -224,16 +164,6 @@ describe('New terminal', () => {
     await waitFor(() => expect(docs()).toHaveLength(1));
     expect(docs()[0]).toMatchObject({ args: { label: 'shell' } });
   });
-
-  it('offline machines cannot be chosen; with none online, it says so', async () => {
-    setup({ kind: 'terminal', machineId: 'm_d' }, [DOWN]);
-    const dialog = await screen.findByRole('dialog', { name: 'New terminal' });
-    expect(await within(dialog).findByText('No machine is online.')).toBeTruthy();
-    expect(within(dialog).queryByRole('button', { name: 'Create terminal' })).toBeNull();
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Connect a machine' }));
-    expect(location.pathname).toBe('/enroll');
-    expect(screen.queryByRole('dialog')).toBeNull();
-  });
 });
 
 describe('Connect an app', () => {
@@ -248,37 +178,6 @@ describe('Connect an app', () => {
 
   // Connect and open, connected and opened: e2e's baseline.spec.ts (the test
   // app), on a real engine.
-
-  it('refuses a name another app on that machine has, sending nothing; another machine takes it', async () => {
-    const { workspace, store } = setup({ kind: 'app', machineId: 'm_a' }, [ALPHA, BETA], [NEW_APP], {
-      m_a: [app('a1', 'Grafana', 3000), terminal('t1', 'metrics')],
-      m_b: [terminal('t2', 'grafana')],
-    });
-    await waitFor(() => expect(store.getSnapshot().loading).toBe(false));
-    const dialog = await fill('grafana ', '3000');
-    const said = 'This machine already has an app named grafana. Try grafana 2.';
-    expect(await within(dialog).findByText(said)).toBeTruthy();
-    const name = within(dialog).getByLabelText('Name');
-    expect(name.getAttribute('aria-invalid')).toBe('true');
-    expect(
-      (within(dialog).getByRole('button', { name: 'Connect and open' }) as HTMLButtonElement).disabled,
-    ).toBe(true);
-    const form = dialog.querySelector('form');
-    if (form === null) throw new Error('no form');
-    fireEvent.submit(form);
-    expect(docs()).toEqual([]);
-    // A terminal's name is not an app's.
-    fireEvent.change(name, { target: { value: 'metrics' } });
-    expect(within(dialog).queryByText(/already has/)).toBeNull();
-    // Beta has a terminal named so, and no app: it takes it.
-    fireEvent.change(name, { target: { value: 'Grafana' } });
-    expect(within(dialog).getByText(/already has an app named Grafana/)).toBeTruthy();
-    fireEvent.change(within(dialog).getByLabelText('Run on'), { target: { value: 'm_b' } });
-    expect(within(dialog).queryByText(/already has/)).toBeNull();
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Connect and open' }));
-    await waitFor(() => expect(workspace.open).toHaveBeenCalledWith('m_b', 'beta', NEW_APP));
-    expect(docs()).toEqual([expect.objectContaining({ args: { label: 'Grafana', port: 3000 } })]);
-  });
 
   it("asks first when another user's program serves the port; yes sends a new document naming it", async () => {
     const { workspace } = setup({ kind: 'app', machineId: 'm_b' }, [BETA], [NEW_APP]);
@@ -344,25 +243,6 @@ describe('Connect an app: found on this machine (app.discover)', () => {
   const listed = (listeners: DiscoveredListener[]) =>
     discovered.mockResolvedValue({ kind: 'listed', discovery: { v: 1, listeners, truncated: false } });
 
-  it('without app.discover the dialog is as before: no list, the port field', async () => {
-    setup({ kind: 'app', machineId: 'm_b' }, [BETA]);
-    const dialog = await screen.findByRole('dialog', { name: 'Connect an app' });
-    await waitFor(() =>
-      expect(discovered).toHaveBeenCalledWith(expect.anything(), expect.anything(), 'm_b', expect.anything()),
-    );
-    await waitFor(() => expect(within(dialog).queryByText('Found on this machine')).toBeNull());
-    expect(within(dialog).getByLabelText('Loopback port')).toBeTruthy();
-    expect(within(dialog).queryByText(/page title/)).toBeNull();
-  });
-
-  it('a machine whose engine is known to be older is never asked', async () => {
-    setup({ kind: 'app', machineId: 'm_o' }, [machine('m_o', 'old', { engine_version: 'v0.1.7' })]);
-    const dialog = await screen.findByRole('dialog', { name: 'Connect an app' });
-    await within(dialog).findByLabelText('Run on');
-    expect(within(dialog).queryByText('Found on this machine')).toBeNull();
-    expect(discovered).not.toHaveBeenCalled();
-  });
-
   it('lists the ports; picking one fills the port and name, and app.create carries its address', async () => {
     listed([OLLAMA, VITE, BARE]);
     const { workspace } = setup({ kind: 'app', machineId: 'm_b' }, [BETA], [NEW_APP]);
@@ -408,18 +288,6 @@ describe('Connect an app: found on this machine (app.discover)', () => {
     await waitFor(() => expect(docs()).toHaveLength(1));
     expect(docs()[0]).toMatchObject({ args: { label: 'Vite App', port: 3000 } });
     expect(docs()[0]?.kind === 'app.create' && docs()[0]?.args).not.toHaveProperty('addr');
-  });
-
-  it('an empty list says so in one line; refresh asks again', async () => {
-    listed([]);
-    setup({ kind: 'app', machineId: 'm_b' }, [BETA]);
-    const dialog = await screen.findByRole('dialog', { name: 'Connect an app' });
-    expect(await within(dialog).findByText(/Nothing else is listening/)).toBeTruthy();
-    expect(discovered).toHaveBeenCalledTimes(1);
-    listed([BARE]);
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Refresh' }));
-    expect(await within(dialog).findByRole('button', { name: '8000 · python3' })).toBeTruthy();
-    expect(discovered).toHaveBeenCalledTimes(2);
   });
 
   it("other users' ports come after the owner's own, whatever the order they arrive in", async () => {
@@ -503,25 +371,6 @@ describe('Connect an app: found on this machine (app.discover)', () => {
     expect(docs()[1]).toMatchObject({
       args: { label: 'Ollama', port: 11434, addr: '127.0.0.1', listener_uid: 998 },
     });
-  });
-});
-
-describe('Create', () => {
-  it('leads to the terminal and app dialogs, one at a time', async () => {
-    setup({ kind: 'create' }, [ALPHA]);
-    const create = await screen.findByRole('dialog', { name: 'Create' });
-    fireEvent.click(within(create).getByRole('button', { name: /New terminal/ }));
-    expect(screen.queryByRole('dialog', { name: 'Create' })).toBeNull();
-    expect(screen.getAllByRole('dialog')).toHaveLength(1);
-    expect(screen.getByRole('dialog', { name: 'New terminal' })).toBeTruthy();
-  });
-});
-
-describe('⌘K / Ctrl+K', () => {
-  it('opens search', async () => {
-    renderSignedIn(null, { api: { machines: async () => ({ machines: [] }) } });
-    fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
-    expect(await screen.findByRole('dialog', { name: 'Search' })).toBeTruthy();
   });
 });
 

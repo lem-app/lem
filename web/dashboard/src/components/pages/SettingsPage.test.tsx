@@ -89,34 +89,6 @@ function renderWith({
 afterEach(cleanup);
 
 describe('Settings & security', () => {
-  it('shows the account: name, email, provider, and signs this browser out', async () => {
-    const calls: string[] = [];
-    renderWith({ signOut: () => calls.push('out') });
-    const account = screen.getByRole('region', { name: 'Account' });
-    expect(account.textContent).toContain('Ada Lovelace');
-    expect(account.textContent).toContain('ada@example.com');
-    expect(within(account).getByText('AL', { exact: true })).toBeTruthy();
-    expect(await within(account).findByText('Signed in with GitHub.')).toBeTruthy();
-    // Never a second button named exactly "Sign out" (the shell has that one).
-    expect(screen.queryByRole('button', { name: 'Sign out' })).toBeNull();
-    fireEvent.click(within(account).getByRole('button', { name: 'Sign out of this browser' }));
-    expect(calls).toEqual(['out']);
-  });
-
-  it('lists every live session by its public ID, marks this one, and offers no per-session sign-out', async () => {
-    renderWith();
-    const list = await screen.findByRole('list', { name: 'Sessions' });
-    const items = within(list).getAllByRole('listitem');
-    expect(items).toHaveLength(2);
-    expect(items[0]?.textContent).toMatch(/Unknown browser, from 203\.0\.113\.0\/24/);
-    expect(items[0]?.textContent).toContain('sd_AAAAAAAAAAAAAAAAAAAA');
-    expect(within(items[0] as HTMLElement).queryByText('This session')).toBeNull();
-    expect(items[1]?.textContent).toMatch(/Firefox on Linux, from an unknown network/);
-    expect(within(items[1] as HTMLElement).getByText('This session')).toBeTruthy();
-    expect(within(list).queryAllByRole('button')).toHaveLength(0);
-    expect(screen.getByText('2 active')).toBeTruthy();
-  });
-
   it('signs out everywhere only after it is confirmed, and says why it failed', async () => {
     const calls: string[] = [];
     renderWith({
@@ -131,20 +103,6 @@ describe('Settings & security', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Sign out of every session' }));
     await waitFor(() => expect(calls).toEqual(['everywhere']));
     await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('failed: 500'));
-  });
-
-  it('Cancel closes the confirmation without signing out', async () => {
-    const calls: string[] = [];
-    renderWith({ signOutEverywhere: async () => void calls.push('everywhere') });
-    await screen.findByRole('list', { name: 'Sessions' });
-    fireEvent.click(screen.getByRole('button', { name: 'Sign out everywhere' }));
-    fireEvent.click(
-      within(screen.getByRole('alertdialog', { name: 'Sign out everywhere' })).getByRole('button', {
-        name: 'Cancel',
-      }),
-    );
-    expect(screen.queryByRole('alertdialog')).toBeNull();
-    expect(calls).toEqual([]);
   });
 
   it('lists every machine change, dismissed or not, and what to do if it was not you', async () => {

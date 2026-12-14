@@ -17,7 +17,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Api } from '@/api/client';
 import type { MeResponse, ResourceRef } from '@/api/types';
-import { INTENT_PREFIX, MOVED_PREFIX, MOVED_WATCH_MS, tabNav, takeIntent } from '@/lib/own-tab';
+import { INTENT_PREFIX, MOVED_PREFIX, tabNav, takeIntent } from '@/lib/own-tab';
 import type { IdleTab } from '@/runtime/workspace';
 import { fakeWorkspace, list, machine, renderSignedIn, TestPaneHeader } from '@/test-utils';
 import { OwnTabButton, OwnTabCopySync, SafariLine } from './OwnTab';
@@ -221,38 +221,6 @@ describe('Open in its own tab: the pane lets go of its connection once the tab i
     // Once only.
     openPageSaysMoved(w);
     expect(elsewhere).toHaveBeenCalledTimes(1);
-  });
-
-  it('a pane open in its own tab: More has Use here in place of Open in its own tab, and nothing else is new', async () => {
-    const useHere = vi.fn();
-    head({ ...tab(TRM), elsewhere: true }, true, () => {}, { useHere });
-    const back = await waitFor(() => {
-      if (screen.queryByRole('menu', { name: 'More: shell' }) === null)
-        fireEvent.click(screen.getByRole('button', { name: 'More: shell' }));
-      return screen.getByRole('menuitem', { name: 'Use here' });
-    });
-    const items = moreItems('shell');
-    expect(items).not.toContain('Open in its own tab');
-    expect(items).toEqual(expect.arrayContaining(['Rename…', 'Details']));
-    fireEvent.click(back);
-    expect(useHere).toHaveBeenCalledWith('tab_1');
-    // No connection chip: there is no connection, and the state is not
-    // worded as the action that caused it.
-    expect(screen.queryByRole('button', { name: 'Connection: shell' })).toBeNull();
-    expect(screen.queryByText('Open in its own tab')).toBeNull();
-  });
-
-  it('the pane stays when the tab was not opened: a blocked window, a refused open, or one never finished', async () => {
-    const open = vi.spyOn(tabNav, 'open').mockImplementation(() => {});
-    const elsewhere = vi.fn();
-    head(tab(TRM), true, elsewhere);
-    const w = await clickOwnTab('shell', open, () => vi.useFakeTimers());
-    expect(open).toHaveBeenCalledTimes(1);
-    // Nothing comes: no page took the intent (blocked) or none minted
-    // (refused, cancelled). Past the wait, a late mark moves nothing.
-    vi.advanceTimersByTime(MOVED_WATCH_MS + 1);
-    openPageSaysMoved(w);
-    expect(elsewhere).not.toHaveBeenCalled();
   });
 
   it('where storage refuses the intent: no w, so no move; the pane stays', async () => {

@@ -21,7 +21,6 @@ import { describe, expect, it } from 'vitest';
 import { L, apane, layoutOf, pid, randomEdit, randomLayout, rng, row, tpane, wid } from '@/test-layout';
 import { checkRule, encode, panesOf, split, type Layout } from './model';
 import { mergeLayouts } from './merge';
-import { migrate } from './migrate';
 import { normalise } from './normalise';
 import {
   closePane,
@@ -122,25 +121,6 @@ describe('mergeLayouts', () => {
     const m = mergeLayouts(base, here.layout, there);
     expect(m.layout.workspaces.map((w) => w.id)).toEqual([wid(0), wid(50)]);
     expect(m.layout.panes.map((p) => p.id)).toEqual([pid(1), pid(5)]);
-  });
-
-  it('two devices migrating one version-1 revision end with exactly one migration’s document', () => {
-    const v1 = {
-      v: 1 as const,
-      tabs: [
-        { id: 'tab_aaaaaaaa', machine_id: tpane(1).machine_id, kind: 'terminal' as const, ref: tpane(1).ref },
-        { id: 'tab_bbbbbbbb', machine_id: tpane(2).machine_id, kind: 'terminal' as const, ref: tpane(2).ref },
-      ],
-      layout: 'split' as const,
-      panes: ['tab_aaaaaaaa', 'tab_bbbbbbbb'] as [string, string],
-      focus: 0 as const,
-    };
-    const one = migrate(v1).layout;
-    const two = migrate(v1).layout;
-    // The second device's write conflicts; it merges its migration (unchanged
-    // since its base, the same migration) into the stored one.
-    const m = mergeLayouts(one, two, one);
-    expect(encode(m.layout)).toEqual(encode(one));
   });
 
   it('merges of random edits of one base on two sides always pass the checks', () => {

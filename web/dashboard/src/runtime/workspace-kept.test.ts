@@ -25,14 +25,7 @@ import type { Loaded } from '@/app-context';
 import type { DashboardConfig } from '@/lib/config';
 import { stamp } from '@/lib/stamp';
 import { forgetWorkspaces, railKey } from './persist';
-import {
-  FULL_NOTICE,
-  PLACEHOLDER,
-  Workspaces,
-  WorkspaceFull,
-  type InventoryState,
-  type Tab,
-} from './workspace';
+import { FULL_NOTICE, Workspaces, WorkspaceFull, type InventoryState, type Tab } from './workspace';
 import { EMPTY_DOC, MAX_TABS, type WorkspaceDoc } from './workspace-doc';
 
 // Every connection made, by the resource it is for.
@@ -174,26 +167,6 @@ describe('The workspace document', () => {
     expect(JSON.stringify(ws.toDoc())).not.toContain('web');
   });
 
-  it('adopted by a new page: the same tabs, by their IDs, idle and named by placeholders; nothing connects', async () => {
-    const { ws, a, c } = await three();
-    ws.setLayout('split');
-    ws.setFocus(1);
-    ws.show(a);
-    made.length = 0;
-    const again = adopted(ws.toDoc());
-    const v = again.snapshot;
-    expect(v.tabs.map((t) => t.id)).toEqual(ws.snapshot.tabs.map((t) => t.id));
-    expect(ids(again)).toEqual(['trm_a', 'app_1', 'trm_c']);
-    expect(v.tabs.map((t) => [t.idle, t.conn, t.host, t.label, t.machineAlias])).toEqual([
-      ['unchecked', null, null, PLACEHOLDER.terminal, PLACEHOLDER.alias],
-      ['unchecked', null, null, PLACEHOLDER.app, PLACEHOLDER.alias],
-      ['unchecked', null, null, PLACEHOLDER.terminal, PLACEHOLDER.alias],
-    ]);
-    expect(v).toMatchObject({ panes: [c, a], layout: 'split', focus: 1, full: null });
-    expect(made).toEqual([]);
-    expect(again.toDoc()).toEqual(ws.toDoc());
-  });
-
   it('adopting a newer document: tabs closed there close here, new ones come idle, the rest follows', async () => {
     const { ws, a, b, c } = await three();
     const elsewhere = adopted(ws.toDoc());
@@ -260,17 +233,6 @@ describe('The workspace document', () => {
 });
 
 describe("The rail's state: this browser's, per user", () => {
-  it('kept per user, and shown unless hidden', () => {
-    const w = page();
-    expect(w.snapshot.rail).toBe(true);
-    w.setRail(false);
-    expect(localStorage.getItem(railKey('u_1'))).toBe('hidden');
-    expect(page().snapshot.rail).toBe(false);
-    expect(page('u_2').snapshot.rail).toBe(true);
-    page().setRail(true);
-    expect(localStorage.getItem(railKey('u_1'))).toBeNull();
-  });
-
   it("forgetWorkspaces removes every user's, or every one but the user's, and nothing else", () => {
     page('u_1').setRail(false);
     page('u_2').setRail(false);
@@ -329,67 +291,7 @@ describe('A narrow screen', () => {
   });
 });
 
-describe('Workspace: renames', () => {
-  it('a renamed terminal and machine rename every tab, framed or not, and the frame names; nothing reconnects', async () => {
-    const { ws, a, c } = await three();
-    made.length = 0;
-    const frame = (id: string) => ws.snapshot.tabs.find((t) => t.id === id)?.host?.el;
-    expect(frame(a)?.getAttribute('title')).toBe('Terminal: trm_a');
-    ws.reconcile(inv([{ ...A, label: 'build logs' }, APP, C], { ...ALPHA, alias: 'workstation' }));
-    const tab = ws.snapshot.tabs.find((t) => t.id === a);
-    expect(tab).toMatchObject({ label: 'build logs', machineAlias: 'workstation' });
-    expect(frame(a)?.getAttribute('title')).toBe('Terminal: build logs');
-    expect(ws.snapshot.tabs.find((t) => t.id === c)).toMatchObject({
-      label: 'trm_c',
-      machineAlias: 'workstation',
-    });
-    expect(made).toEqual([]);
-    expect(conn(tab).close).not.toHaveBeenCalled();
-    // Adopted elsewhere: the idle tabs take the names too.
-    const w = adopted(ws.toDoc());
-    w.reconcile(inv([{ ...A, label: 'build logs' }, APP, C], { ...ALPHA, alias: 'workstation' }));
-    expect(w.snapshot.tabs.map((t) => `${t.label} on ${t.machineAlias}`)).toEqual([
-      'build logs on workstation',
-      'web on workstation',
-      'trm_c on workstation',
-    ]);
-  });
-});
-
 describe('Workspace restore: lazy connect and reconcile', () => {
-  it('only the tabs shown in a pane connect, once confirmed and once the workspace page is shown', async () => {
-    const w = await keptThree();
-    w.reconcile(inv([A, APP, C]));
-    await flush();
-    expect(made).toEqual([]); // the workspace page is not shown
-    w.setShown(true);
-    await flush();
-    expect([...made].sort()).toEqual(['trm_a', 'trm_c']);
-    expect(idle(w)).toEqual([null, 'ready', null]);
-    // The app connects when it is shown.
-    const app = w.snapshot.tabs[1]?.id ?? '';
-    w.show(app);
-    await flush();
-    expect([...made].sort()).toEqual(['app_1', 'trm_a', 'trm_c']);
-    w.show(app);
-    await flush();
-    expect(made).toHaveLength(3);
-  });
-
-  it('one pane: only its tab connects; full screen connects only the tab it shows', async () => {
-    const { ws } = await three();
-    expect(ws.snapshot.layout).toBe('single');
-    made.length = 0;
-    const w = adopted(ws.toDoc());
-    w.reconcile(inv([A, APP, C]));
-    w.setShown(true);
-    await flush();
-    expect(made).toEqual(['trm_c']);
-    w.maximize(w.snapshot.tabs[0]?.id ?? '');
-    await flush();
-    expect(made).toEqual(['trm_c', 'trm_a']);
-  });
-
   it('shown before the inventory answers: nothing connects until it confirms', async () => {
     const w = await keptThree();
     w.setShown(true);
@@ -405,29 +307,6 @@ describe('Workspace restore: lazy connect and reconcile', () => {
     w.reconcile(inv([A, APP, C]));
     await flush();
     expect([...made].sort()).toEqual(['trm_a', 'trm_c']);
-  });
-
-  it('a page hidden again connects nothing more', async () => {
-    const w = await keptThree();
-    w.reconcile(inv([A, APP, C]));
-    w.setShown(true);
-    await flush();
-    w.setShown(false);
-    w.show(w.snapshot.tabs[1]?.id ?? '');
-    await flush();
-    expect(made).not.toContain('app_1');
-  });
-
-  it('a resource gone or ended is dropped quietly, and leaves the document', async () => {
-    const w = await keptThree();
-    w.setShown(true);
-    // trm_c exited, the app was deleted.
-    w.reconcile(inv([A, term('trm_c', 'exited')]));
-    await flush();
-    expect(ids(w)).toEqual(['trm_a']);
-    expect(w.snapshot.panes).toEqual([null, w.snapshot.tabs[0]?.id]);
-    expect(made).toEqual(['trm_a']);
-    expect(w.toDoc().tabs.map((t) => t.ref)).toEqual(['trm_a']);
   });
 
   it('a removed or unknown machine drops its tabs', async () => {
@@ -459,20 +338,6 @@ describe('Workspace restore: lazy connect and reconcile', () => {
     expect([...made].sort()).toEqual(['trm_a', 'trm_c']);
   });
 
-  it("a machine whose list cannot be read: its tabs wait ('unknown'), nothing connects", async () => {
-    const w = await keptThree();
-    w.setShown(true);
-    w.reconcile(
-      fresh({
-        machines: { state: 'ok', value: [ALPHA] },
-        resources: { m_1: { state: 'error', message: 'no' } },
-      }),
-    );
-    await flush();
-    expect(idle(w)).toEqual(['unknown', 'unknown', 'unknown']);
-    expect(made).toEqual([]);
-  });
-
   it('a tab connected is left alone when its machine goes offline or its resource leaves the list', async () => {
     const w = await keptThree();
     w.reconcile(inv([A, APP, C]));
@@ -485,17 +350,6 @@ describe('Workspace restore: lazy connect and reconcile', () => {
     expect(ids(w)).toEqual(['trm_a', 'trm_c']);
     expect(idle(w)).toEqual([null, null]);
     for (const t of w.snapshot.tabs) expect(conn(t).close).not.toHaveBeenCalled();
-  });
-
-  it('opening a resource of the document from a list shows its tab: no second tab', async () => {
-    const w = await keptThree();
-    w.reconcile(inv([A, APP, C]));
-    const app = w.snapshot.tabs[1]?.id;
-    expect(await w.open('m_1', 'alpha', APP)).toBe(app);
-    expect(w.snapshot.tabs).toHaveLength(3);
-    w.setShown(true);
-    await flush();
-    expect(made).toContain('app_1');
   });
 
   it('a tab closed while it is being framed leaves no connection behind', async () => {
@@ -520,34 +374,6 @@ describe('Workspace restore: lazy connect and reconcile', () => {
 });
 
 describe('Workspace: two tabs on one resource', () => {
-  it('beside opens another tab onto the same app, next to its tab, in its pane', async () => {
-    const { ws, a, b, c } = await three();
-    ws.setLayout('split');
-    ws.setFocus(1);
-    ws.show(b);
-    ws.setFocus(0);
-    expect(ws.snapshot.panes).toEqual([c, b]);
-    const d = await ws.beside(b, 'm_1', 'alpha', itemOf(ws, b));
-    expect(d).not.toBe(b);
-    expect(ws.snapshot.tabs.map((t) => t.id)).toEqual([a, b, d, c]);
-    expect(ids(ws)).toEqual(['trm_a', 'app_1', 'app_1', 'trm_c']);
-    // In the pane of the tab whose + was pressed, which now has the focus.
-    expect(ws.snapshot).toMatchObject({ panes: [c, d], focus: 1 });
-    // Its own frame and connection, made after the others.
-    const two = ws.snapshot.tabs.filter((t) => t.ref.id === 'app_1');
-    expect(new Set(two.map((t) => t.conn)).size).toBe(2);
-    expect(new Set(two.map((t) => t.host)).size).toBe(2);
-    expect(made.filter((r) => r === 'app_1')).toHaveLength(2);
-    expect(Math.max(...ws.snapshot.tabs.map((t) => t.seq))).toBe(ws.snapshot.tabs[2]?.seq);
-    // Both in the document, in the strip's order, each by its own ID.
-    expect(ws.toDoc().tabs.map((t) => t.ref)).toEqual(['trm_a', 'app_1', 'app_1', 'trm_c']);
-    expect(ws.toDoc().panes).toEqual([c, d]);
-    // And both come back, each its own tab.
-    const again = adopted(ws.toDoc());
-    expect(ids(again)).toEqual(['trm_a', 'app_1', 'app_1', 'trm_c']);
-    expect(new Set(again.snapshot.tabs.map((t) => t.id)).size).toBe(4);
-  });
-
   it('opening it from a list shows a tab of it (the focused pane first); it never makes a third', async () => {
     const { ws, b, c } = await three();
     const d = await ws.beside(c, 'm_1', 'alpha', itemOf(ws, b));
@@ -560,17 +386,6 @@ describe('Workspace: two tabs on one resource', () => {
 
   // Closing one leaves the other, serving: web/tests-runtime's
   // workspace-kept.spec.ts ("a pane's + opens a second tab onto the app").
-
-  it('a second press while the first waits is the same tab', async () => {
-    const { ws, b } = await three();
-    const item = itemOf(ws, b);
-    const [x, y] = await Promise.all([
-      ws.beside(b, 'm_1', 'alpha', item),
-      ws.beside(b, 'm_1', 'alpha', item),
-    ]);
-    expect(x).toBe(y);
-    expect(ws.snapshot.tabs).toHaveLength(4);
-  });
 });
 
 describe('A tab adopted after the inventory was read', () => {

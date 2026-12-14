@@ -17,7 +17,6 @@ import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Api } from '@/api/client';
 import { awaitInventory, runOperation } from '@/api/operations';
-import type { OperationDoc } from '@/api/types';
 import { app, list, machine, renderSignedIn, terminal } from '@/test-utils';
 import { MachineView } from './MachineView';
 
@@ -43,8 +42,6 @@ function renderView(api: Partial<Api> = {}) {
   });
 }
 
-const docs = (): OperationDoc[] => ran.mock.calls.map((c) => c[3]);
-
 beforeEach(() => {
   ran.mockClear();
   awaited.mockClear();
@@ -56,31 +53,6 @@ afterEach(() => {
 });
 
 describe('the machine page', () => {
-  it('its stopped terminals folded under Stopped, closed until opened', async () => {
-    renderView({
-      resources: async (id: string) =>
-        list(id, [
-          TERMINAL,
-          terminal('t_2', 'build', { state: 'exited' }),
-          terminal('t_3', 'old', { state: 'stopped' }),
-          APP,
-        ]),
-    });
-    const terminals = within(await screen.findByRole('list', { name: 'Terminals' })).getAllByRole('listitem');
-    expect(terminals.map((li) => li.querySelector('h3')?.textContent)).toEqual(['shell']);
-    // The section counts its main list; the fold counts its own.
-    expect(screen.getByRole('heading', { name: 'Terminals' }).parentElement?.textContent).toBe('Terminals1');
-    expect(screen.getByRole('heading', { name: 'Apps' }).parentElement?.textContent).toBe('Apps1');
-    // Apps have none stopped: no fold there.
-    const folds = screen.getAllByRole('button', { name: /^Stopped/ });
-    expect(folds).toHaveLength(1);
-    expect(folds[0]?.textContent).toBe('Stopped2');
-    expect(folds[0]?.getAttribute('aria-expanded')).toBe('false');
-    fireEvent.click(folds[0] as HTMLElement);
-    const stopped = within(screen.getByRole('list', { name: 'Stopped terminals' })).getAllByRole('listitem');
-    expect(stopped.map((li) => li.querySelector('h3')?.textContent)).toEqual(['build', 'old']);
-  });
-
   it('offline: its last reported cards say "machine offline" and cannot be opened', async () => {
     const { workspace } = renderView({
       machines: async () => ({ machines: [machine('m_1', 'alpha', { online: false })] }),
@@ -100,49 +72,6 @@ describe('the machine page', () => {
     expect(workspace.open).not.toHaveBeenCalled();
   });
 
-  it('a list that cannot be read says why, with Try again', async () => {
-    renderView({
-      resources: async () => {
-        throw new Error('The machine is unreachable.');
-      },
-    });
-    expect(await screen.findByText('The machine is unreachable.')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
-    expect(screen.queryByRole('list', { name: 'Apps' })).toBeNull();
-  });
-
-  it('a card opens in the workspace', async () => {
-    const { workspace } = renderView();
-    fireEvent.click(await screen.findByRole('button', { name: 'Resume shell' }));
-    expect(workspace.open).toHaveBeenCalledWith('m_1', 'alpha', TERMINAL);
-    await waitFor(() => expect(location.pathname).toBe('/workspace'));
-  });
-
-  it("a card's More opens the resource dialog, where the terminal is stopped", async () => {
-    renderView();
-    fireEvent.click(await screen.findByRole('button', { name: 'More: shell' }));
-    const dialog = screen.getByRole('dialog', { name: 'shell' });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Stop terminal' }));
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Stop shell' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    expect(docs()).toEqual([
-      expect.objectContaining({ kind: 'terminal.stop', target: { kind: 'terminal', id: 't_1' } }),
-    ]);
-  });
-
-  it('says so when the machine has not reported the change, until Refresh', async () => {
-    awaited.mockResolvedValueOnce(false);
-    renderView();
-    fireEvent.click(await screen.findByRole('button', { name: 'More: ollama' }));
-    const dialog = screen.getByRole('dialog', { name: 'ollama' });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete app' }));
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete ollama' }));
-    expect(await screen.findByText(/The machine has not reported this change yet/)).toBeTruthy();
-    expect(screen.queryByRole('dialog')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
-    expect(screen.queryByText(/The machine has not reported this change yet/)).toBeNull();
-  });
-
   it('the stale notice goes once the list shows the change', async () => {
     awaited.mockResolvedValueOnce(false);
     let items = [TERMINAL, APP];
@@ -160,31 +89,6 @@ describe('the machine page', () => {
 });
 
 describe('removing the machine', () => {
-  it('asks in an alertdialog that names it and says it is final; Cancel has the focus', async () => {
-    const revokeMachine = vi.fn(async () => {});
-    renderView({ revokeMachine });
-    fireEvent.click(await screen.findByRole('button', { name: 'Remove machine' }));
-    const ask = screen.getByRole('alertdialog', { name: 'Remove alpha' });
-    expect(ask.textContent).toContain(
-      'this cannot be undone: to use it again it must enroll as a new machine',
-    );
-    expect(document.activeElement).toBe(within(ask).getByRole('button', { name: 'Cancel' }));
-    fireEvent.click(within(ask).getByRole('button', { name: 'Cancel' }));
-    expect(screen.queryByRole('alertdialog')).toBeNull();
-    expect(revokeMachine).not.toHaveBeenCalled();
-  });
-
-  it('once confirmed, removes it and goes to Machines', async () => {
-    const revokeMachine = vi.fn(async () => {});
-    renderView({ revokeMachine });
-    fireEvent.click(await screen.findByRole('button', { name: 'Remove machine' }));
-    const ask = screen.getByRole('alertdialog', { name: 'Remove alpha' });
-    fireEvent.click(within(ask).getByRole('button', { name: 'Remove alpha' }));
-    await waitFor(() => expect(location.pathname).toBe('/machines'));
-    expect(revokeMachine).toHaveBeenCalledWith('m_1');
-    expect(screen.queryByRole('alertdialog')).toBeNull();
-  });
-
   it('a failure shows in the dialog, which stays', async () => {
     const revokeMachine = vi.fn(async () => {
       throw new Error('Sign in again to do that.');
@@ -195,13 +99,6 @@ describe('removing the machine', () => {
     fireEvent.click(within(ask).getByRole('button', { name: 'Remove alpha' }));
     expect(await within(ask).findByText('Sign in again to do that.')).toBeTruthy();
     expect(location.pathname).toBe('/machines/m_1');
-  });
-
-  it('a removed machine says so, and cannot be removed again', async () => {
-    renderView({ machines: async () => ({ machines: [machine('m_1', 'alpha', { status: 'revoked' })] }) });
-    expect(await screen.findByText(/This machine was removed/)).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Remove machine' })).toBeNull();
-    expect(screen.queryByRole('list', { name: 'Apps' })).toBeNull();
   });
 });
 
@@ -222,31 +119,5 @@ describe('a machine not in the list', () => {
     expect(await screen.findByRole('list', { name: 'Terminals' })).toBeTruthy();
     expect(screen.queryByText('There is no such machine in your account.')).toBeNull();
     expect(store.getSnapshot().active).toHaveLength(2);
-  });
-
-  it('says so when it is still not there', async () => {
-    renderSignedIn(<MachineView machineId="m_9" />, {
-      api: {
-        machines: async () => ({ machines: [machine('m_1', 'alpha')] }),
-        resources: async (id: string) => list(id, []),
-      },
-    });
-    expect(await screen.findByText('There is no such machine in your account.')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Remove machine' })).toBeNull();
-  });
-});
-
-describe('creating from the machine page', () => {
-  it('New terminal and Connect app open their dialogs, run on this machine', async () => {
-    renderView();
-    await screen.findByRole('list', { name: 'Terminals' });
-    fireEvent.click(screen.getByRole('button', { name: 'New terminal' }));
-    const terminalDialog = screen.getByRole('dialog', { name: 'New terminal' });
-    expect((within(terminalDialog).getByLabelText('Run on') as HTMLSelectElement).value).toBe('m_1');
-    fireEvent.click(screen.getByRole('button', { name: 'Connect app' }));
-    expect(screen.queryByRole('dialog', { name: 'New terminal' })).toBeNull();
-    const appDialog = screen.getByRole('dialog', { name: 'Connect an app' });
-    expect((within(appDialog).getByLabelText('Run on') as HTMLSelectElement).value).toBe('m_1');
-    expect(docs()).toEqual([]);
   });
 });

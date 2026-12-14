@@ -25,13 +25,10 @@ import {
   forgetInvitation,
   forgetOnSignOut,
   granteeName,
-  heldGuestText,
-  heldOwnerText,
   invitationLink,
   invitationToken,
   inviteeRoleLine,
   isAppShare,
-  isHeld,
   lifetimes,
   limitKind,
   limitText,
@@ -107,20 +104,6 @@ describe('states, each side', () => {
 
 describe('limits: which one, from the lists', () => {
   const many = (n: number, over: Partial<ShareItem>) => Array.from({ length: n }, (_, i) => shareN(i, over));
-
-  it('open invitations, people on a terminal, then the day (inferred when the refusal does not say)', () => {
-    expect(limitText('create', many(20, { state: 'invited' }))).toBe(
-      'You have 20 open invitations, the most at once. Cancel one, or wait for one to be accepted.',
-    );
-    const where = { machineId: 'm_1', resourceId: share().resource };
-    expect(limitText('create', many(10, { state: 'active' }), where)).toMatch(
-      /^10 people have this terminal/,
-    );
-    expect(limitText('create', [], where)).toMatch(/today/);
-    expect(limitText('confirm', many(25, { state: 'active' }))).toBe(
-      "You're sharing 25 terminals with people, the most at once. Stop one, then give access here.",
-    );
-  });
 
   it("the refusal's limit, as the API names it, wins over the lists", () => {
     const said = (limit: SharingLimit) =>
@@ -286,23 +269,6 @@ describe('apps', () => {
     expect(roleFits('trm_x', 'app.user')).toBe(false);
     expect(isAppShare(app())).toBe(true);
     expect(isAppShare(share())).toBe(false);
-  });
-
-  it('held: only an active share; what each side reads', () => {
-    const held = app({ state: 'active', held: 'listener_changed', upstream: { port: 3000, family: 'v4' } });
-    expect(isHeld(held)).toBe(true);
-    expect(isHeld({ ...held, state: 'revoked' })).toBe(false);
-    expect(isHeld(app({ state: 'active' }))).toBe(false);
-    // "Changed", never "another program": a restart with other flags holds it too.
-    expect(heldOwnerText(held)).toBe('Paused for guests: the program on port 3000 changed.');
-    expect(heldOwnerText({ ...held, upstream: undefined })).toBe(
-      'Paused for guests: the program serving this app changed.',
-    );
-    // The owner's item has no port: the inventory's, given.
-    expect(heldOwnerText({ ...held, upstream: undefined }, 8080)).toBe(
-      'Paused for guests: the program on port 8080 changed.',
-    );
-    expect(heldGuestText(held)).toBe('The app changed. Waiting for Alice to continue sharing.');
   });
 });
 

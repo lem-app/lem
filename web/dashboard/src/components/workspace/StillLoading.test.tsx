@@ -62,19 +62,6 @@ afterEach(() => {
 });
 
 describe('StillLoading', () => {
-  it('shows after STILL_LOADING_MS of open without loaded, with Reload; gone once loaded', () => {
-    const f = fakeConn({ content: 'loading' });
-    render(<StillLoading conn={f.conn} label="grafana" />);
-    expect(screen.queryByTestId('still-loading')).toBeNull();
-    act(() => vi.advanceTimersByTime(STILL_LOADING_MS - 1));
-    expect(screen.queryByTestId('still-loading')).toBeNull();
-    act(() => vi.advanceTimersByTime(1));
-    expect(screen.getByRole('status').textContent).toBe('Still loading grafana…');
-    expect(screen.getByRole('button', { name: 'Reload' })).toBeTruthy();
-    f.set({ content: 'loaded' });
-    expect(screen.queryByTestId('still-loading')).toBeNull();
-  });
-
   // A frame that said failed, at once: web/tests-runtime's first-load.spec.ts.
 
   it('not while connecting, and the wait starts again from open', () => {

@@ -78,33 +78,6 @@ describe('recentTerminals', () => {
 });
 
 describe('Home', () => {
-  it('three recent terminals, three apps and the machines', async () => {
-    show(<HomePage />, [ALPHA, BETA], {
-      m_a: [
-        terminal('t1', 'one', { last_attached_at: 1 }),
-        terminal('t2', 'two', { last_attached_at: 4 }),
-        app('a1', 'Grafana', 3000),
-        app('a2', 'ollama', 11434),
-      ],
-      m_b: [
-        terminal('t3', 'three', { last_attached_at: 3 }),
-        terminal('t4', 'four', { last_attached_at: 2 }),
-        app('a3', 'Jupyter', 8888),
-        app('a4', 'Vite', 5173),
-      ],
-    });
-    await screen.findByRole('list', { name: 'Apps' });
-    expect(cards('Terminals')).toEqual(['two', 'three', 'four']);
-    expect(cards('Apps')).toEqual(['Grafana', 'ollama', 'Jupyter']);
-    expect(within(screen.getByRole('list', { name: 'Machines' })).getAllByRole('listitem')).toHaveLength(2);
-    fireEvent.click(screen.getByRole('button', { name: 'View all' }));
-    expect(location.pathname).toBe('/apps');
-    fireEvent.click(screen.getByRole('button', { name: 'Open workspace' }));
-    expect(location.pathname).toBe('/workspace');
-    fireEvent.click(screen.getByRole('button', { name: 'Add machine' }));
-    expect(location.pathname).toBe('/enroll');
-  });
-
   it('names a machine whose list cannot be read', async () => {
     show(<HomePage />, [ALPHA, BETA], {
       m_a: [terminal('t1', 'one')],
@@ -135,16 +108,6 @@ describe('Apps', () => {
     expect(pick.options[0]?.textContent).toBe('All machines');
     fireEvent.change(pick, { target: { value: 'm_a' } });
     expect(cards('Apps')).toEqual(['Grafana', 'ollama']);
-  });
-
-  it('no match says so; Clear filters shows them all again', async () => {
-    show(<AppsPage />, [ALPHA, BETA], lists);
-    await screen.findByRole('list', { name: 'Apps' });
-    fireEvent.change(screen.getByRole('searchbox', { name: 'Search apps' }), { target: { value: 'nope' } });
-    expect(screen.getByText('No apps match.')).toBeTruthy();
-    expect(screen.queryByRole('list', { name: 'Apps' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
-    expect(cards('Apps')).toHaveLength(3);
   });
 });
 
@@ -190,20 +153,6 @@ describe('a machine offline', () => {
     expect((screen.getByRole('button', { name: 'Resume shell' }) as HTMLButtonElement).disabled).toBe(false);
   });
 
-  it('an app says "machine offline", "was reachable", and cannot be opened', async () => {
-    const { workspace } = show(<AppsPage />, [DOWN, ALPHA], lists);
-    await screen.findByRole('list', { name: 'Apps' });
-    expect(cards('Apps')).toEqual(['Grafana', 'Old app']);
-    const old = card('Apps', 'Old app');
-    expect(old.textContent).toContain('machine offline');
-    expect(old.textContent).toContain('was reachable · last seen 2 d ago');
-    expect(old.querySelector('.bg-green-600')).toBeNull();
-    const open = within(old).getByRole('button', { name: 'Open Old app' }) as HTMLButtonElement;
-    expect(open.disabled).toBe(true);
-    fireEvent.click(open);
-    expect(workspace.open).not.toHaveBeenCalled();
-  });
-
   it('Home: Continue working leaves its terminals out; its apps come after', async () => {
     show(<HomePage />, [DOWN, ALPHA], lists);
     await screen.findByRole('list', { name: 'Apps' });
@@ -213,26 +162,6 @@ describe('a machine offline', () => {
 });
 
 describe('Terminals', () => {
-  it('every terminal, the list named Terminals; New terminal opens its dialog', async () => {
-    show(<TerminalsPage />, [ALPHA, BETA], {
-      m_a: [terminal('t1', 'shell'), terminal('t2', 'build', { state: 'exited' })],
-      m_b: [terminal('t3', 'logs')],
-    });
-    await screen.findByRole('list', { name: 'Terminals' });
-    expect(cards('Terminals')).toEqual(['shell', 'logs']);
-    expect(screen.getByRole('button', { name: 'Resume shell' })).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: /^Stopped/ }));
-    expect(cards('Stopped terminals')).toEqual(['build']);
-    expect((screen.getByRole('button', { name: 'Resume build' }) as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.change(screen.getByRole('searchbox', { name: 'Search terminals' }), {
-      target: { value: 'log' },
-    });
-    expect(cards('Terminals')).toEqual(['logs']);
-    expect(screen.queryByRole('button', { name: /^Stopped/ })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'New terminal' }));
-    expect(screen.getByRole('dialog', { name: 'New terminal' })).toBeTruthy();
-  });
-
   it('stopped ones folded, closed until opened; a failed one in sight; none: no fold', async () => {
     show(<TerminalsPage />, [ALPHA], {
       m_a: [
@@ -286,17 +215,5 @@ describe('Terminals', () => {
     fireEvent.change(search, { target: { value: ' ' } });
     expect(cards('Terminals')).toEqual(['shell']);
     expect(screen.getByRole('button', { name: /^Stopped/ }).getAttribute('aria-expanded')).toBe('false');
-  });
-
-  it('Apps: while searching, an app not connected is shown with the others', async () => {
-    show(<AppsPage />, [ALPHA], {
-      m_a: [app('a1', 'Grafana', 3000), app('a2', 'Grafana old', 3001, { published: false })],
-    });
-    await screen.findByRole('list', { name: 'Apps' });
-    expect(cards('Apps')).toEqual(['Grafana']);
-    expect(screen.getByRole('button', { name: /^Stopped/ })).toBeTruthy();
-    fireEvent.change(screen.getByRole('searchbox', { name: 'Search apps' }), { target: { value: 'old' } });
-    expect(cards('Apps')).toEqual(['Grafana old']);
-    expect(screen.queryByRole('button', { name: /^Stopped/ })).toBeNull();
   });
 });

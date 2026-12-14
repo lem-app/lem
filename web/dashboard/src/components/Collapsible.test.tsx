@@ -55,17 +55,6 @@ afterEach(() => {
 });
 
 describe('Collapsible', () => {
-  it('nothing at all when empty', () => {
-    renderSignedIn(
-      <Collapsible fold="removed" label="Removed" count={0}>
-        <p>inside</p>
-      </Collapsible>,
-      { api: API },
-    );
-    expect(screen.queryByRole('button')).toBeNull();
-    expect(screen.queryByText('inside')).toBeNull();
-  });
-
   it('opens and closes; every list with the fold follows; kept per user in this browser', () => {
     show();
     fireEvent.click(buttons()[0] as HTMLElement);

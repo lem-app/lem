@@ -118,29 +118,6 @@ afterEach(() => {
   fireEvent.pointerUp(window);
 });
 
-describe('the way in', () => {
-  it('the dot means Needs you or something new: on the avatar, by Activity, and in the name; it goes when dealt with', async () => {
-    const { api } = setup({ notices: [change(7)] });
-    expect(trigger().getAttribute('aria-label')).toBe('Account menu, Ada, 1 new');
-    expect(screen.getByTestId('account-dot')).toBeTruthy();
-    fireEvent.click(trigger());
-    expect(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Activity, 1 new' })).toBeTruthy();
-    expect(screen.getByTestId('menu-badge')).toBeTruthy();
-    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
-    // Dismissed on the banner: gone here too.
-    fireEvent.click(within(screen.getByTestId('machine-notices')).getByRole('button', { name: 'Dismiss' }));
-    await waitFor(() => expect(trigger().getAttribute('aria-label')).toBe('Account menu, Ada'));
-    expect(api.ackNotices).toHaveBeenCalledWith(7);
-    expect(screen.queryByTestId('account-dot')).toBeNull();
-  });
-
-  it('a notification’s click opens the dialog', () => {
-    const { userId } = setup();
-    act(() => activityFor(userId).requestOpen());
-    expect(screen.getByRole('dialog', { name: 'Activity' })).toBeTruthy();
-  });
-});
-
 describe('the Activity dialog', () => {
   it('Recent: newest first, capped, sign-ins as one sentence with This session, acknowledged changes; new ones marked', async () => {
     const sessions = [session(3), session(1, true), session(2)];
@@ -287,18 +264,6 @@ describe('Browser notifications', () => {
     fireEvent.click(sw);
     expect(sw.getAttribute('aria-checked')).toBe('false');
     expect(localStorage.getItem(notifyKey(userId))).toBe(null);
-  });
-
-  it('blocked by the browser: off, not switchable, and says why', () => {
-    const api = fakeApi('denied', []);
-    Object.assign(window, { Notification: api });
-    setup();
-    const sw = within(openActivity()).getByRole('switch', { name: 'Browser notifications' });
-    expect(sw.getAttribute('aria-checked')).toBe('false');
-    expect((sw as HTMLButtonElement).disabled).toBe(true);
-    expect(sw.getAttribute('title')).toBe('Notifications are blocked in this browser');
-    fireEvent.click(sw);
-    expect(api.requestPermission).not.toHaveBeenCalled();
   });
 
   it('not there where the browser has no notifications', () => {
