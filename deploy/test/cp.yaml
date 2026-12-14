@@ -90,6 +90,9 @@ services:
       LEGO_CA_CERTIFICATES: /certs/world-ca.crt
       LEGO_NO_RANDOM_SLEEP: "true"
       AWS_ENDPOINT_URL_ROUTE_53: http://fakeaws.lem.test:8080
+      # lego checks the challenge record every second, not every 4 (its
+      # default): fakeaws answers at once, so the rest was waiting.
+      AWS_POLLING_INTERVAL: "1"
     volumes:
       - { type: volume, source: lego-secrets, target: /run/secrets, read_only: true }
       - { type: volume, source: lego-data, target: /data }
