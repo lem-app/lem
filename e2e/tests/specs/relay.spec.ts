@@ -8,7 +8,7 @@
 import { test, expect } from '../lib/fixtures.ts';
 import {
   ask,
-  bothOnline,
+  allOnline,
   createTerminal,
   log,
   machineId,
@@ -160,5 +160,5 @@ test('a control-plane restart with two relay-only tabs: both reconnect over the 
     await page.waitForTimeout(30_000);
     console.log(`coturn record: control restarted at ${restartAt}; ${permits.length} reconnects; coturn after it:\n${record().join('\n')}`);
   }
-  await bothOnline(page);
+  await allOnline(page);
 });
