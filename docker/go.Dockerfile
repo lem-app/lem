@@ -66,12 +66,17 @@ RUN set -e; apt-get update -qq; \
 # LEM_REQUIRE_NODE turns TestGoAndJSAgree's skip-without-node into a failure.
 ENV GOTOOLCHAIN=local \
     GOFLAGS=-mod=readonly \
+    GOCACHE=/home/lem/.cache/go-build \
     LEM_REQUIRE_NODE=1
 
 # Everything from here, the module cache and build cache included, belongs
 # to the test user ($GOPATH, /go, is world-writable in the golang image).
 USER lem
 WORKDIR /src
+
+# The build cache's directory, owned by the test user, so the volume
+# scripts/go-test.sh mounts on it starts with that owner when it is new.
+RUN mkdir -p /home/lem/.cache/go-build
 
 # Module download first, as its own cacheable layer. `go mod verify` checks
 # the downloaded modules against go.sum.
@@ -102,9 +107,10 @@ COPY --chown=lem:lem deploy/turn/coturn-entrypoint.sh ./deploy/turn/coturn-entry
 # TestProductionBuildPinsNoTestKey).
 COPY --chown=lem:lem lem-release.pub README.md ./
 
-# Fail the image build early if the module does not compile. Test binaries
-# are not run here: this step has network access.
-RUN go build ./...
+# No compiled output in the image: a build here would put a layer of the
+# build cache behind every source change, rebuilt from cold and loaded into
+# the daemon each time. The tests build in the container, into the build
+# cache scripts/go-test.sh mounts on $GOCACHE.
 
 # From here on, nothing may come from the network.
 ENV GOPROXY=off

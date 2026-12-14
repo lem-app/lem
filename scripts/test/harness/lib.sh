@@ -62,6 +62,7 @@ case "$key" in
       *) out ps_ids ;;
     esac ;;
   volume_ls) case "$all" in *-q*) ;; *) out volumes ;; esac ;;
+  volume_inspect) out volume_checkout ;;
   network_ls)
     case "$all" in
       *"label=org.lem.harness"*) out hnetworks ;;
