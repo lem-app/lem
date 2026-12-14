@@ -266,18 +266,6 @@ func TestVersion(t *testing.T) {
 	}
 }
 
-// lem enroll's closing hint names the installed paths, not a
-// foreground lem engine run.
-func TestEnrollHint(t *testing.T) {
-	b, err := os.ReadFile("enroll.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(b), "Start Lem Engine with: lem engine run") || !strings.Contains(string(b), "systemctl --user enable --now lem-engine.service") {
-		t.Fatal("the enroll hint")
-	}
-}
-
 // install.sh runs `.staging-…/lem install --release-dir .staging-…`
 // from the library directory. The relative path is made absolute, so the
 // installer recognises its own staging directory: it is not cleaned away

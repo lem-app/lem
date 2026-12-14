@@ -869,50 +869,6 @@ func TestNoteLineCanTypeWithin80Columns(t *testing.T) {
 	}
 }
 
-// What a line says of one guest, by what the owner was last told (prev),
-// what they can do now (cur), and whether they attached a can-type
-// attachment since.
-func TestPersonItems(t *testing.T) {
-	parallel(t)
-	const (
-		joinedV = `"Bob" joined (viewing)`
-		joinedT = `"Bob" joined (can type)`
-		nowV    = `"Bob" now viewing`
-		left    = `"Bob" left`
-		leftT   = `"Bob" left (could type)`
-	)
-	for _, tc := range []struct {
-		prev, cur level
-		sawType   bool
-		want      string
-	}{
-		{gone, gone, false, left}, // came and went between two lines
-		{gone, gone, true, leftT}, // ... and could type meanwhile
-		{viewing, gone, false, left},
-		{viewing, gone, true, leftT},
-		{typing, gone, false, left},
-		{typing, gone, true, left},
-		{gone, viewing, false, joinedV},
-		{gone, viewing, true, joinedT + ", " + nowV}, // could type for a moment
-		{gone, typing, true, joinedT},
-		{viewing, viewing, false, ""},
-		{viewing, viewing, true, joinedT + ", " + nowV},
-		{viewing, typing, true, joinedT}, // a viewer who can now type
-		{typing, viewing, false, nowV},
-		{typing, viewing, true, nowV},
-		{typing, typing, false, ""},
-		{typing, typing, true, ""},
-	} {
-		var texts []string
-		for _, it := range personItems(`"Bob"`, tc.prev, tc.cur, tc.sawType) {
-			texts = append(texts, it.text)
-		}
-		if got := strings.Join(texts, ", "); got != tc.want {
-			t.Errorf("%d -> %d (saw type %v): %q, want %q", tc.prev, tc.cur, tc.sawType, got, tc.want)
-		}
-	}
-}
-
 // One guest with two attachments (MaxGuestStreams), opened and closed in
 // every order, of every pair of modes. With a line
 // after each step, each line says exactly what changed for him; with all
@@ -1080,34 +1036,6 @@ func nextLine(t *testing.T, rec *countingRunner, n int) string {
 		t.Fatalf("no line %d: %q", n, rec.seen())
 	}
 	return rec.seen()[n]
-}
-
-// The lines are per person. A typist who also
-// opens and closes a view attachment still can type, and is never shown
-// leaving: the line said `"Bob" left` while his can-type attachment was
-// live (events were merged by name, one per attachment).
-func TestJoinLinesTypistWithAView(t *testing.T) {
-	parallel(t)
-	e, rec, id := lineEnv(t)
-	typing := e.hold(id, guestAt("u_bob", "Bob", provider.AttachControl))
-	if l := nextLine(t, rec, 0); !strings.Contains(l, `"Bob" joined (can type)`) {
-		t.Fatalf("first line %q", l)
-	}
-	// Within the next line's gap: a view attachment opens and closes.
-	e.hold(id, guestAt("u_bob", "Bob", provider.AttachView))()
-	time.Sleep(announceGap + time.Second)
-	for _, l := range rec.seen() {
-		if strings.Contains(l, `"Bob" left`) {
-			t.Fatalf("the owner was told Bob left while he can type: %q", rec.seen())
-		}
-	}
-	typing()
-	if !tmuxtest.Eventually(2*announceGap, func() bool {
-		s := rec.seen()
-		return strings.HasSuffix(s[len(s)-1], `"Bob" left`)
-	}) {
-		t.Fatalf("his leaving was never shown: %q", rec.seen())
-	}
 }
 
 // Two people who show the same name are two

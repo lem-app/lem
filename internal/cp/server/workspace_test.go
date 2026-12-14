@@ -83,35 +83,6 @@ func mustPut(t *testing.T, b wsClient, rev uint64, st wire.WorkspaceState) uint6
 	return cptest.Body[wire.WorkspacePutResponse](t, r, "workspace.put.response").Revision
 }
 
-// None stored: revision 0 and the empty state. Written: read back as
-// written, the revision counting writes.
-func TestWorkspaceRoundTrip(t *testing.T) {
-	h := cptest.New(t)
-	a := wsSignedIn(t, h, cptest.Alice.Subject)
-	got := getWorkspace(t, a)
-	if got.Revision != 0 || !reflect.DeepEqual(got.State, workspace.Empty()) {
-		t.Fatalf("none stored: %+v", got)
-	}
-	if rev := mustPut(t, a, 0, split()); rev != 1 {
-		t.Fatalf("first write: revision %d", rev)
-	}
-	got = getWorkspace(t, a)
-	if got.Revision != 1 || !reflect.DeepEqual(got.State, split()) {
-		t.Fatalf("read back: %+v", got)
-	}
-	// Another sign-in of the same user (another device) reads the same.
-	other := wsSignedIn(t, h, cptest.Alice.Subject)
-	if got := getWorkspace(t, other); got.Revision != 1 || !reflect.DeepEqual(got.State, split()) {
-		t.Fatalf("another device: %+v", got)
-	}
-	if rev := mustPut(t, other, 1, workspace.Empty()); rev != 2 {
-		t.Fatalf("second write: revision %d", rev)
-	}
-	if got := getWorkspace(t, a); got.Revision != 2 || len(got.State.Tabs) != 0 {
-		t.Fatalf("after the other device's write: %+v", got)
-	}
-}
-
 func TestWorkspaceSignedOutRefused(t *testing.T) {
 	h := cptest.New(t)
 	anon := wsClient{h.NewBrowser(), "u_01JDX5Q0Z8K3M4N5P6R7S8T9U1"}

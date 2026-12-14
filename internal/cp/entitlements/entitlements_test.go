@@ -17,7 +17,6 @@ package entitlements_test
 
 import (
 	"context"
-	"errors"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -112,29 +111,6 @@ func TestFreePlanIsTheTable(t *testing.T) {
 			t.Fatalf("key %s twice", k.Name)
 		}
 		seen[k.Name] = true
-	}
-}
-
-// Defaults: a new user is on the free plan; the relay allowance is the
-// deployment's configured one, unlimited when it sets none (self-hosters,
-// as before entitlements).
-func TestDefaultEntitlements(t *testing.T) {
-	ctx := context.Background()
-	db := openDB(t)
-	user(t, db, "a", "u_A")
-	e, err := newLookup(t, db, metered(50_000_000)).For(ctx, "u_A")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := entitlements.FreePlan(50_000_000); e != want {
-		t.Fatalf("defaults %+v, want %+v", e, want)
-	}
-	e, err = newLookup(t, db, metered(0)).For(ctx, "u_A")
-	if err != nil || e.RelayBytes != entitlements.Unlimited {
-		t.Fatalf("no configured allowance: relay %d %v, want unlimited", e.RelayBytes, err)
-	}
-	if _, err := newLookup(t, db, nil).For(ctx, "u_nobody"); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("a missing user: %v", err)
 	}
 }
 

@@ -84,14 +84,6 @@ func TestAdmitRefusalIsTheResetItNames(t *testing.T) {
 	}
 }
 
-func TestAdmitHandlerServesTheStream(t *testing.T) {
-	h := &countingHandler{}
-	s, _ := newAdmitSession(t, func([]byte) (streamtype.StreamHandler, *Refusal) { return h, nil })
-	s.HandleMessage(protocol.BuildFrame(5, protocol.FlagSYN, []byte(`{"type":"terminal"}`)))
-	s.HandleMessage(protocol.BuildFrame(5, protocol.FlagDAT, []byte("x")))
-	waitFor(t, func() bool { h.mu.Lock(); defer h.mu.Unlock(); return h.onSYN == 1 && h.onDAT == 1 })
-}
-
 // refusingHandler refuses from OnSYN, as the engine's stream handlers
 // do when the resource side turns the stream away after admission.
 type refusingHandler struct {

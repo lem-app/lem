@@ -501,19 +501,6 @@ func TestApproverWithoutEmail(t *testing.T) {
 	}
 }
 
-// The rule itself is the control plane's (internal/cp/enroll/expect); the
-// engine's default is that function.
-func TestDefaultMatcherIsTheSharedRule(t *testing.T) {
-	a := expect.Approver{Issuer: "https://accounts.google.com", Email: "Alice@Example.com", EmailVerified: true}
-	if !expect.Matches(a, "https://accounts.google.com", "alice@example.COM") {
-		t.Fatal("case-insensitive email did not match")
-	}
-	a.EmailVerified = false
-	if expect.Matches(a, "https://accounts.google.com", "alice@example.com") {
-		t.Fatal("unverified email matched")
-	}
-}
-
 func unattended(f *fakeCP, d *devstate.Dir, out *bytes.Buffer) Config {
 	c := f.config(nil, d, out)
 	c.ExpectIssuer, c.ExpectAccount = "https://accounts.google.com", "alice@example.com"

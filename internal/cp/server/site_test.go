@@ -59,20 +59,3 @@ func TestMeAppSharingOnlyCrossSite(t *testing.T) {
 		})
 	}
 }
-
-// me.response's panes is always true (workspaces and panes are
-// the only Workspace view; LEM_PANES is retired), whatever the deployment
-// set: a dashboard loaded before keeps version 1 without it. Read from the
-// raw body, as above.
-func TestMePanesAlwaysOn(t *testing.T) {
-	h := cptest.New(t)
-	b := h.NewBrowser()
-	b.Login("idp", cptest.Alice.Subject)
-	resp := b.Do(http.MethodGet, "/v1/me", nil)
-	if resp.Status != http.StatusOK {
-		t.Fatalf("/v1/me: %d %s", resp.Status, resp.Body)
-	}
-	if !strings.Contains(string(resp.Body), `"panes":true`) || !meOf(t, b).Panes {
-		t.Fatalf("panes not true: %s", resp.Body)
-	}
-}

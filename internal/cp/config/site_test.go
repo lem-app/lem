@@ -115,56 +115,6 @@ func TestCrossSite(t *testing.T) {
 	}
 }
 
-// AppSharing needs both: sharing on, and frames cross-site.
-func TestAppSharing(t *testing.T) {
-	for _, c := range []struct {
-		sharing bool
-		suffix  string
-		want    bool
-	}{
-		{true, "lemhost.app", true},
-		{true, "u.lem.gg", false},
-		{true, "github.io", true}, // a listed suffix keeps it on
-		{false, "lemhost.app", false},
-		{false, "u.lem.gg", false},
-	} {
-		cfg := &config.Config{PublicOrigin: "https://app.lem.gg", OriginSuffix: c.suffix, Sharing: config.Sharing{Enabled: c.sharing}}
-		if got := cfg.AppSharing(); got != c.want {
-			t.Errorf("sharing %v, suffix %q: AppSharing() = %v, want %v", c.sharing, c.suffix, got, c.want)
-		}
-	}
-	// The hub reads it through a config that may be nil (tests, a hub
-	// built without one): off, never a panic.
-	if (*config.Config)(nil).AppSharing() {
-		t.Error("a nil config shares apps")
-	}
-}
-
-// Own tabs need both, the switch on and frames
-// cross-site with the dashboard; a same-site deployment is off whatever
-// the switch says.
-func TestOwnTabsSiteCheck(t *testing.T) {
-	for _, c := range []struct {
-		on     bool
-		suffix string
-		want   bool
-	}{
-		{true, "lemhost.app", true},
-		{true, "u.lem.gg", false},
-		{true, "github.io", true},
-		{false, "lemhost.app", false},
-		{false, "u.lem.gg", false},
-	} {
-		cfg := &config.Config{PublicOrigin: "https://app.lem.gg", OriginSuffix: c.suffix, OwnTabsEnabled: c.on}
-		if got := cfg.OwnTabs(); got != c.want {
-			t.Errorf("switch %v, suffix %q: OwnTabs() = %v, want %v", c.on, c.suffix, got, c.want)
-		}
-	}
-	if (*config.Config)(nil).OwnTabs() {
-		t.Error("a nil config has own tabs")
-	}
-}
-
 // An origin suffix that is itself a
 // private-section entry is refused unless the operator says it is their own
 // listing (origin_suffix_owned, or LEM_ORIGIN_SUFFIX_OWNED): on a

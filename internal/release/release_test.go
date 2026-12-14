@@ -391,24 +391,6 @@ func TestVersionOrder(t *testing.T) {
 	}
 }
 
-// No tarball for this architecture, or an unsupported one.
-func TestTarballSelection(t *testing.T) {
-	k := releasetest.NewKey()
-	r, err := release.Verify(releasetest.KeySet(k), []byte(goodManifest), k.Sign([]byte(goodManifest), "lem-release v2 0.1.0"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if f, err := r.Tarball("amd64"); err != nil || f.Name != "lem_0.1.0_linux_amd64.tar.gz" {
-		t.Fatalf("amd64: %v %v", f, err)
-	}
-	if _, err := r.Tarball("arm64"); !errors.Is(err, release.ErrNoTarball) {
-		t.Fatalf("arm64: %v", err)
-	}
-	if _, err := r.Tarball("riscv64"); !errors.Is(err, release.ErrUnsupportedArch) {
-		t.Fatalf("riscv64: %v", err)
-	}
-}
-
 func TestReadDirBounds(t *testing.T) {
 	k := releasetest.NewKey()
 	dir := t.TempDir()

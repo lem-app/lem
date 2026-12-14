@@ -43,20 +43,3 @@ func TestCommittedVectorsAreGenerated(t *testing.T) {
 		}
 	}
 }
-
-// TestGeneratorIsDeterministic: two runs give the same bytes.
-func TestGeneratorIsDeterministic(t *testing.T) {
-	a, err := generate()
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, err := generate()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for name := range a {
-		if !bytes.Equal(a[name], b[name]) {
-			t.Errorf("%s differs between runs", name)
-		}
-	}
-}

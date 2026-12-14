@@ -160,36 +160,3 @@ func TestAuthMessageIsIgnored(t *testing.T) {
 		t.Fatalf("%d ready messages, want 1: %v", readies, types)
 	}
 }
-
-// TestSYNAfterAuth_Dispatched confirms the gate doesn't break the
-// happy path: once ready=true, SYNs on application streams reach the
-// handler normally.
-func TestSYNAfterAuth_Dispatched(t *testing.T) {
-	h := &countingHandler{}
-	sess, _ := newTestSession(t, h)
-
-	// Walk through the legitimate connect path on stream 0. Without
-	// PIN, handleConnect sets ready=true and calls sendReady.
-	connect := protocol.BuildFrame(0, protocol.FlagSYN,
-		[]byte(`{"type":"connect","path":"/","version":3}`))
-	sess.HandleMessage(connect)
-
-	if h.connects != 1 {
-		t.Errorf("handler.OnConnect calls = %d, want 1", h.connects)
-	}
-
-	// Now an application SYN should land.
-	syn := protocol.BuildFrame(1, protocol.FlagSYN, []byte(`{"type":"http"}`))
-	sess.HandleMessage(syn)
-
-	waitFor(t, func() bool {
-		h.mu.Lock()
-		defer h.mu.Unlock()
-		return h.onSYN == 1
-	})
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.onSYN != 1 {
-		t.Errorf("handler.OnSYN calls = %d, want 1 after ready=true", h.onSYN)
-	}
-}

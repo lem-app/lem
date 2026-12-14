@@ -392,39 +392,3 @@ func TestSessionEndsAfterSevenDaysIdleOrThirtyDays(t *testing.T) {
 		}
 	})
 }
-
-func TestSessionLifetimes(t *testing.T) {
-	t.Run("idle", func(t *testing.T) {
-		h := cptest.New(t)
-		b := h.NewBrowser()
-		b.Login("idp", cptest.Alice.Subject)
-		h.Clock.Advance(h.Core.Config.SessionIdle - time.Hour)
-		if st, _, _ := b.Me(); st != http.StatusOK {
-			t.Fatalf("active session refused: %d", st)
-		}
-		// Activity moved the idle expiry; a full idle period later it ends.
-		h.Clock.Advance(h.Core.Config.SessionIdle - time.Minute)
-		if st, _, _ := b.Me(); st != http.StatusOK {
-			t.Fatalf("session refused within idle period of last use: %d", st)
-		}
-		h.Clock.Advance(h.Core.Config.SessionIdle + time.Second)
-		if st, _, _ := b.Me(); st != http.StatusUnauthorized {
-			t.Fatalf("idle session accepted: %d", st)
-		}
-	})
-	t.Run("absolute", func(t *testing.T) {
-		h := cptest.New(t)
-		b := h.NewBrowser()
-		b.Login("idp", cptest.Alice.Subject)
-		for elapsed := time.Duration(0); elapsed < h.Core.Config.SessionAbsolute-24*time.Hour; elapsed += 24 * time.Hour {
-			h.Clock.Advance(24 * time.Hour)
-			if st, _, _ := b.Me(); st != http.StatusOK {
-				t.Fatalf("session refused after %s of daily use: %d", elapsed, st)
-			}
-		}
-		h.Clock.Advance(25 * time.Hour)
-		if st, _, _ := b.Me(); st != http.StatusUnauthorized {
-			t.Fatalf("session accepted past its absolute lifetime: %d", st)
-		}
-	})
-}

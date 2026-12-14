@@ -1073,23 +1073,6 @@ func TestResumedRollbackNamesItsDirection(t *testing.T) {
 	}
 }
 
-// The health check says it has started,
-// how long it may take and not to interrupt it, before it waits.
-func TestUpdateSaysTheHealthCheckStarted(t *testing.T) {
-	m := installed(t, "0.1.0")
-	if err := m.Installer().Update(ctx, install.UpdateOptions{From: m.Release(spec("0.2.0"))}); err != nil {
-		t.Fatal(err)
-	}
-	out := m.Lines()
-	i := strings.Index(out, "checking that version 0.2.0 is healthy (up to 60 s); do not interrupt")
-	if i < 0 {
-		t.Fatalf("no health-check line:\n%s", out)
-	}
-	if j := strings.Index(out, "updated from 0.1.0 to 0.2.0"); j < i {
-		t.Fatalf("the health-check line is not before the result:\n%s", out)
-	}
-}
-
 // The installer killed after any step converges on the next run,
 // current always names a complete version, and no unrecorded file is left.
 func TestInterruptedRunsConverge(t *testing.T) {

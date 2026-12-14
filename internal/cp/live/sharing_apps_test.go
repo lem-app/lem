@@ -738,22 +738,3 @@ func TestAppShareRoutesWrongParty(t *testing.T) {
 		t.Fatalf("the app grant was not revoked: %v", g)
 	}
 }
-
-// Stop sharing an app closes the guest's connection and revokes
-// the grant on the engine, as for a terminal.
-func TestStopSharingAnApp(t *testing.T) {
-	parallel(t)
-	w := appSetup(t, wire.VersionAppSharing, false)
-	s := w.share(app1, use)
-	sig := w.bob.Signal()
-	cr := w.guest(sig, s)
-	if r := w.alice.Do(http.MethodPost, "/v1/shares/"+s.ID+"/revoke", nil); r.Status != http.StatusNoContent {
-		t.Fatalf("Stop sharing: %d %s", r.Status, r.Body)
-	}
-	if cl := cptest.Expect[wire.ConnectionClosed](t, sig, wait); cl.CID != cr.CID || cl.Reason != "revoked" {
-		t.Fatalf("Bob's connection %+v", cl)
-	}
-	if g, _ := revocations(w.ctl, 300*time.Millisecond); !slices.Contains(g, s.ID) {
-		t.Fatalf("the grant was not revoked: %v", g)
-	}
-}

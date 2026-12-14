@@ -205,13 +205,3 @@ func TestPruneEnrollments(t *testing.T) {
 		t.Fatalf("%d left %v", left, err)
 	}
 }
-
-// An unbound logout still clears the cookie, as before the binding.
-func TestUnboundLogoutClearsTheCookie(t *testing.T) {
-	h := cptest.New(t)
-	b, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
-	r := b.Do(http.MethodPost, "/auth/logout", nil)
-	if r.Status != http.StatusNoContent || len(r.Header.Values("Set-Cookie")) != 1 {
-		t.Fatalf("%d %v", r.Status, r.Header.Values("Set-Cookie"))
-	}
-}

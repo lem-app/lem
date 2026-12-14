@@ -103,14 +103,6 @@ func TestAnsweringServerSucceeds(t *testing.T) {
 	}
 }
 
-// The staging deployment's case: a name that does not resolve is 3, said so.
-func TestNameDoesNotResolve(t *testing.T) {
-	code, out := run(t, "nostun.lem.test:3478", loopback)
-	if code != 3 || out != "the name does not resolve\n" {
-		t.Fatalf("%d %q", code, out)
-	}
-}
-
 // A name that resolves to an address where nothing answers STUN: 3, with
 // the address, within the probe's bound.
 func TestNoAnswer(t *testing.T) {

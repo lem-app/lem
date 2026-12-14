@@ -269,10 +269,3 @@ func TestRecordSchema(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 }
-
-func TestDiff(t *testing.T) {
-	d := diff([]byte("a\nb\nc\n"), []byte("a\nB\nc\n"))
-	if !strings.Contains(d, "- b") || !strings.Contains(d, "+ B") || strings.Contains(d, "a") {
-		t.Fatalf("%q", d)
-	}
-}

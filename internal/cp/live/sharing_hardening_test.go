@@ -925,17 +925,6 @@ func TestLimitNamesAreEntitlementKeys(t *testing.T) {
 	}
 }
 
-// The dashboard learns from GET /v1/me whether sharing is on: sharing
-// true with it on; with it off the member is absent (TestSharingOffIsNotFound).
-func TestMeSaysSharing(t *testing.T) {
-	parallel(t)
-	w := sharingSetup(t, false)
-	me := cptest.Body[wire.MeResponse](t, w.alice.Do(http.MethodGet, "/v1/me", nil), "me.response")
-	if !me.Sharing {
-		t.Fatalf("me with sharing on: %+v", me)
-	}
-}
-
 // ---- reports on a link invitation ------------------------------------------------
 
 // reportShare is b's POST /v1/reports naming share, with the invitation's

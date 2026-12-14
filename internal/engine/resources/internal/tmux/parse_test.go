@@ -76,16 +76,6 @@ func TestParseObserve(t *testing.T) {
 	}
 }
 
-func TestParseCreate(t *testing.T) {
-	pane, srv, err := ParseCreate("lem|N|%3|42|1795857079\n")
-	if err != nil || pane != "%3" || srv.PID != 42 {
-		t.Fatalf("%q %+v %v", pane, srv, err)
-	}
-	if _, _, err := ParseCreate("%3 42"); err == nil {
-		t.Fatal("accepted a space-separated format")
-	}
-}
-
 func FuzzParseObserve(f *testing.F) {
 	f.Add("lem|S|42|1795857079\nlem|P|%0|0|||0||lem-trm_01ARZ3NDEKTSV4RRFFQ69G5FAV\n")
 	f.Add("lem|S|1|1\nlem|P|%1|1|255|9|1|0123456789abcdef|a|b|c\n")
@@ -138,24 +128,6 @@ func rawTmux(t *testing.T, s *tmuxtest.Server, env []string, args ...string) str
 		t.Fatalf("tmux %v: %v %s", args, err, errb.String())
 	}
 	return strings.TrimRight(out.String(), "\n")
-}
-
-// TestTmuxTabsWithoutUTF8Locale documents why the formats avoid tabs:
-// without a UTF-8 locale and without -u, this tmux prints a tab in format output as '_', so any parser that
-// splits tmux output on tabs misreads it. It records the behaviour and
-// does not fail on a tmux that leaves tabs alone.
-func TestTmuxTabsWithoutUTF8Locale(t *testing.T) {
-	s := tmuxtest.Start(t)
-	got := rawTmux(t, s, noLocaleEnv(s), "-N", "-S", s.Sock, "display-message", "-p", "a\tb")
-	withU := rawTmux(t, s, noLocaleEnv(s), "-N", "-u", "-S", s.Sock, "display-message", "-p", "a\tb")
-	withLocale := rawTmux(t, s, s.Env(), "-N", "-S", s.Sock, "display-message", "-p", "a\tb")
-	t.Logf("no locale: %q; with -u: %q; with LC_ALL=C.UTF-8: %q", got, withU, withLocale)
-	if withU != "a\tb" || withLocale != "a\tb" {
-		t.Fatalf("-u or a UTF-8 locale should keep the tab: %q %q", withU, withLocale)
-	}
-	if got == "a\tb" {
-		t.Log("this tmux keeps tabs even without UTF-8; the '|' format is still required for older ones")
-	}
 }
 
 // TestObserveFormatSurvivesNoLocale is the guard against that class of

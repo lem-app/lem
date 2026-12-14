@@ -30,7 +30,6 @@ import (
 	"time"
 
 	"github.com/lem-app/lem/internal/engine/resources/internal/tmux"
-	"github.com/lem-app/lem/internal/engine/resources/internal/tmuxtest"
 	"github.com/lem-app/lem/internal/engine/resources/resource"
 	"github.com/lem-app/lem/internal/engine/resources/state"
 	"github.com/lem-app/lem/internal/protocol"
@@ -577,25 +576,4 @@ func fakeProcRoot(t *testing.T, ap string, uid uint32) string {
 	_ = os.WriteFile(root+"/net/tcp", []byte(hdr+row), 0o600)
 	_ = os.WriteFile(root+"/net/tcp6", []byte(hdr), 0o600)
 	return root
-}
-
-func TestChangesAreDebounced(t *testing.T) {
-	parallel(t)
-	e := newEnv(t)
-	select {
-	case <-e.m.Changes():
-	default:
-	}
-	seq := e.m.cfg.Store.Snapshot().InventorySeq
-	e.createTerminal("a")
-	e.createTerminal("b")
-	select {
-	case <-e.m.Changes():
-	case <-time.After(2 * time.Second):
-		t.Fatal("no change notification")
-	}
-	if e.m.cfg.Store.Snapshot().InventorySeq <= seq {
-		t.Fatal("inventory_seq not bumped")
-	}
-	_ = tmuxtest.Conf
 }

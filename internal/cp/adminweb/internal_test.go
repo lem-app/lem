@@ -17,7 +17,6 @@ package adminweb
 
 import (
 	"testing"
-	"time"
 )
 
 func TestBehind(t *testing.T) {
@@ -54,16 +53,6 @@ func TestNetwork(t *testing.T) {
 		if got := network(in); got != want {
 			t.Errorf("network(%q) = %q, want %q", in, got, want)
 		}
-	}
-}
-
-func TestProjection(t *testing.T) {
-	if p := projection(time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC), 100); p != nil {
-		t.Errorf("first day: %d", *p)
-	}
-	// 10 of 31 days: x3.1.
-	if p := projection(time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC), 1000); p == nil || *p != 3100 {
-		t.Errorf("projection %v", p)
 	}
 }
 

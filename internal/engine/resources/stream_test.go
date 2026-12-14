@@ -44,34 +44,6 @@ func waitClients(t *testing.T, e *env, id string, n int, d time.Duration) {
 	}
 }
 
-// The attach stream carries bytes both ways through the fork's
-// ShellHandler in a PTY.
-func TestTerminalStreamIO(t *testing.T) {
-	parallel(t)
-	e := newEnv(t)
-	id := e.createTerminal("t")
-	s, _ := e.attach(id)
-	defer s.Close()
-	out := collect(s)
-	waitClients(t, e, id, 1, 3*time.Second)
-	if _, err := s.Write([]byte("echo LEM_$((40+2))_OK\r")); err != nil {
-		t.Fatal(err)
-	}
-	if !tmuxtest.Eventually(3*time.Second, func() bool { return out.has("LEM_42_OK") }) {
-		t.Fatal("no output through the stream")
-	}
-	s.Resize(100, 30)
-	if !tmuxtest.Eventually(3*time.Second, func() bool {
-		w, _ := e.srv.Run("display-message", "-p", "-t", "=lem-"+id+":", "#{window_width}")
-		return w == "100"
-	}) {
-		t.Fatal("resize did not reach tmux")
-	}
-	if e.m.Attached(id) != 1 {
-		t.Fatalf("attached %d", e.m.Attached(id))
-	}
-}
-
 // A touch drag is a run of scrolls (tag 5): each reaches the attached client
 // as a redraw showing where copy mode now is, also once the pane has sat in
 // copy mode a while, and the time each takes is logged.

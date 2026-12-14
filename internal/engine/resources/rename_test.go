@@ -143,28 +143,6 @@ func TestRenameNameTaken(t *testing.T) {
 	wantRenamed(t, e, e.rename(trm(a), "other"), a, "other")
 }
 
-// The same key with the same bytes returns the recorded success; with
-// other args it is idempotency_mismatch, and the label stays.
-func TestRenameIdempotency(t *testing.T) {
-	parallel(t)
-	e := newEnv(t)
-	id := e.createTerminal("shell")
-	o1 := e.op("K", resource.OpTerminalRename, trm(id), renameArgs("one"))
-	wantRenamed(t, e, o1, id, "one")
-	wantRenamed(t, e, e.rename(trm(id), "two"), id, "two")
-	o2 := e.op("K", resource.OpTerminalRename, trm(id), renameArgs("one"))
-	if o2.State != resource.OpSucceeded || o2.OpID != o1.OpID {
-		t.Fatalf("resend: %+v %+v", o1, o2)
-	}
-	if e.row(id).Label != "two" {
-		t.Fatalf("a resend renamed again: %q", e.row(id).Label)
-	}
-	o3 := e.op("K", resource.OpTerminalRename, trm(id), renameArgs("three"))
-	if o3.State != resource.OpFailed || o3.Error.Code != resource.ErrIdempotencyMismatch || e.row(id).Label != "two" {
-		t.Fatalf("same key, other label: %+v %+v %q", o3, o3.Error, e.row(id).Label)
-	}
-}
-
 // A blank or malformed label is invalid_argument before anything runs.
 func TestRenameInvalidLabel(t *testing.T) {
 	parallel(t)

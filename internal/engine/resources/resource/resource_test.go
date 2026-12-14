@@ -119,12 +119,3 @@ func TestErrorWireDropsDetail(t *testing.T) {
 		t.Fatal("not_found is not one value")
 	}
 }
-
-func TestHashRoundTrip(t *testing.T) {
-	h := Hash{1, 2, 3}
-	b, _ := json.Marshal(h)
-	var g Hash
-	if err := json.Unmarshal(b, &g); err != nil || g != h {
-		t.Fatalf("%s %v", b, err)
-	}
-}

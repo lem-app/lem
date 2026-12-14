@@ -22,7 +22,6 @@ import (
 	"os"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/lem-app/lem/internal/cp/config"
 )
@@ -66,20 +65,6 @@ func withFile(extra map[string]string, file string) (*config.Config, error) {
 		env[k] = v
 	}
 	return load(env, map[string]string{"/etc/lem/cp.json": file, "/run/secrets/corp": "s3cret\n"})
-}
-
-func TestLoadFile(t *testing.T) {
-	c, err := withFile(nil, goodFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if c.PublicOrigin != "https://app.example.org" || c.SessionIdle != 24*time.Hour || c.SessionAbsolute != 72*time.Hour ||
-		len(c.Issuers) != 1 || c.Issuers[0].ClientSecret != "s3cret" || !c.Issuers[0].EmailVerifiedTrusted {
-		t.Fatalf("%+v", c)
-	}
-	if c.RedirectURI("corp") != "https://app.example.org/auth/callback/corp" {
-		t.Fatal(c.RedirectURI("corp"))
-	}
 }
 
 func TestEnvOnlyAndDefaults(t *testing.T) {

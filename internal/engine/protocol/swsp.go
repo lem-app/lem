@@ -2,7 +2,6 @@ package protocol
 
 import (
 	"encoding/binary"
-	"encoding/json"
 	"fmt"
 )
 
@@ -48,16 +47,6 @@ type Frame struct {
 	StreamID uint32
 	Flags    uint16
 	Payload  []byte
-}
-
-// v2 clients omit Type; a missing type is "http".
-type Request struct {
-	Type          string            `json:"type,omitempty"`
-	Method        string            `json:"method"`
-	Pathname      string            `json:"pathname"`
-	ContentType   string            `json:"contentType,omitempty"`
-	ContentLength int               `json:"contentLength,omitempty"`
-	Headers       map[string]string `json:"headers,omitempty"`
 }
 
 type Response struct {
@@ -142,16 +131,4 @@ func NegotiateSWSPVersion(peerVersion int) int {
 		return SWSPVersion
 	}
 	return peerVersion
-}
-
-func (f Frame) ParseRequest() (Request, error) {
-	return ParseRequest(f.Payload)
-}
-
-func ParseRequest(payload []byte) (Request, error) {
-	var req Request
-	if err := json.Unmarshal(payload, &req); err != nil {
-		return req, fmt.Errorf("parse request: %w", err)
-	}
-	return req, nil
 }

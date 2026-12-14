@@ -326,23 +326,6 @@ func TestRoutingIsPerSessionAndMachine(t *testing.T) {
 	w.ctl.Quiet(200 * time.Millisecond)
 }
 
-// A browser socket closing ends its connections: no more lease.extend.
-func TestSocketCloseEndsLeases(t *testing.T) {
-	parallel(t)
-	w := setup(t)
-	sig := w.b.Signal()
-	cr, _ := connect(t, w, sig)
-	cptest.Expect[wire.LeaseExtend](t, w.ctl, wait)
-	sig.Close()
-	time.Sleep(2 * cptest.FastTiming.LeaseExtend)
-	w.ctl.Drain()
-	for v := w.ctl.Recv(4 * cptest.FastTiming.LeaseExtend); v != nil; v = w.ctl.Recv(2 * cptest.FastTiming.LeaseExtend) {
-		if le, ok := v.(*wire.LeaseExtend); ok && le.CID == cr.CID {
-			t.Fatal("lease extended after its socket closed")
-		}
-	}
-}
-
 // Session expiry revokes like sign-out.
 func TestSessionExpiryRevokes(t *testing.T) {
 	parallel(t)

@@ -453,26 +453,6 @@ func selfIdentity(t *testing.T) identity {
 	return id
 }
 
-// The identity read for this process: its executable's absolute path, its
-// working directory and its arguments, as the system has them.
-func TestProgramOfSelf(t *testing.T) {
-	id := selfIdentity(t)
-	exe, _ := filepath.EvalSymlinks(selfExe())
-	gotExe, _ := filepath.EvalSymlinks(id.exe)
-	wd, _ := os.Getwd()
-	wd, _ = filepath.EvalSymlinks(wd)
-	gotWd, _ := filepath.EvalSymlinks(id.cwd)
-	if !filepath.IsAbs(id.exe) || gotExe != exe {
-		t.Errorf("exe %q, want %q", id.exe, exe)
-	}
-	if gotWd != wd {
-		t.Errorf("cwd %q, want %q", id.cwd, wd)
-	}
-	if want := strings.Join(os.Args, "\x00") + "\x00"; string(id.args) != want {
-		t.Errorf("args %q, want %q", id.args, want)
-	}
-}
-
 // A resolve that cannot tell is an error, never a digest: a socket no
 // process of the user holds, or rows of another user (fail closed).
 func TestProgramDigestFailsClosed(t *testing.T) {

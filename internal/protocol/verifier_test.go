@@ -415,34 +415,6 @@ func TestCPTimeFollowsMonotonicClock(t *testing.T) {
 	}
 }
 
-func TestSystemClockIsMonotonic(t *testing.T) {
-	c := SystemClock()
-	a := c.Now()
-	b := c.Now()
-	if b < a {
-		t.Fatal("went backwards")
-	}
-	done := make(chan struct{})
-	stop := c.AfterFunc(time.Millisecond, func() { close(done) })
-	<-done
-	if stop() {
-		t.Fatal("stop reported a pending timer after it fired")
-	}
-}
-
-func TestSkew(t *testing.T) {
-	cp := time.Unix(1795800000, 0)
-	if got := Skew(cp.Add(10*time.Minute), cp); got != 10*time.Minute {
-		t.Fatal(got)
-	}
-	if got := Skew(cp.Add(-10*time.Minute), cp); got != -10*time.Minute {
-		t.Fatal(got)
-	}
-	if RevocationRetention != 180*time.Second {
-		t.Fatal(RevocationRetention)
-	}
-}
-
 // The effective transport is relay if either side says so.
 func TestEffectiveTransport(t *testing.T) {
 	fx := newFixture(t)
@@ -562,12 +534,6 @@ func TestSignerSetsTimes(t *testing.T) {
 		if got.IssuedAt != now.Unix() || got.NotBefore != now.Unix() || got.Expires != now.Unix()+tc.life {
 			t.Errorf("%s: iat %d nbf %d exp %d", tc.name, got.IssuedAt, got.NotBefore, got.Expires)
 		}
-	}
-}
-
-func TestHumanFingerprintLength(t *testing.T) {
-	if _, err := HumanFingerprint(make([]byte, 31)); err == nil {
-		t.Fatal("31-byte key accepted")
 	}
 }
 

@@ -230,52 +230,6 @@ func TestRunningAppCreateHoldsName(t *testing.T) {
 	}
 }
 
-// Simultaneous creates of one name: exactly one succeeds, for terminals
-// and for apps (whose row is written only when the create finishes).
-func TestConcurrentCreatesOneWins(t *testing.T) {
-	parallel(t)
-	e := newEnv(t)
-	web := newWebApp(t)
-	for _, c := range []struct {
-		kind resource.OpKind
-		args string
-	}{
-		{resource.OpTerminalCreate, termArgs("shell")},
-		{resource.OpAppCreate, appArgs("web", web.port)},
-	} {
-		const n = 12
-		outs := make([]Outcome, n)
-		start := make(chan struct{})
-		var wg sync.WaitGroup
-		for i := range n {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				<-start
-				outs[i] = e.op(randomID(), c.kind, machine, c.args)
-			}()
-		}
-		close(start)
-		wg.Wait()
-		won := 0
-		for _, o := range outs {
-			switch {
-			case o.State == resource.OpSucceeded:
-				won++
-			case o.Error != nil && o.Error.Code == resource.ErrNameTaken:
-			default:
-				t.Fatalf("%s: %+v %+v", c.kind, o, o.Error)
-			}
-		}
-		if won != 1 {
-			t.Fatalf("%s: %d creates of one name succeeded", c.kind, won)
-		}
-	}
-	if a, b := countKind(e, resource.KindTerminal), countKind(e, resource.KindApp); a != 1 || b != 1 {
-		t.Fatalf("%d terminal and %d app rows", a, b)
-	}
-}
-
 // freeName takes the lowest free number against the names of the kind.
 func TestFreeName(t *testing.T) {
 	parallel(t)

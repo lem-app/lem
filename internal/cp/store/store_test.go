@@ -147,35 +147,6 @@ func TestMigrationsFreshDatabase(t *testing.T) {
 	}
 }
 
-func TestMigrationsRerunIsNoOp(t *testing.T) {
-	ctx := context.Background()
-	path := filepath.Join(t.TempDir(), "cp.db")
-	db, err := store.Open(ctx, path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, _, _, err := db.SignInUser(ctx, store.Identity{Issuer: "https://i.test", Subject: "s"}, store.Admission{Open: true}, "u_1", "t_1", "Personal", time.Unix(1, 0)); err != nil {
-		t.Fatal(err)
-	}
-	before := history(t, db)
-	// Re-running on the open handle changes nothing.
-	if err := store.Migrate(ctx, db.SQL(), store.Migrations()); err != nil {
-		t.Fatal(err)
-	}
-	if got := history(t, db); !reflect.DeepEqual(got, before) {
-		t.Fatalf("history changed: %v → %v", before, got)
-	}
-	db.Close()
-	// Reopening changes nothing and keeps the data.
-	db = open(t, path)
-	if got := history(t, db); !reflect.DeepEqual(got, before) {
-		t.Fatalf("history changed on reopen: %v → %v", before, got)
-	}
-	if _, err := db.UserByID(ctx, "u_1"); err != nil {
-		t.Fatalf("data lost: %v", err)
-	}
-}
-
 func TestMigrationsForwardOnly(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "cp.db")

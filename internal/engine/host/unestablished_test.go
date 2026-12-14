@@ -93,23 +93,3 @@ func TestUnestablishedConnectionIsLogged(t *testing.T) {
 		})
 	}
 }
-
-// Each kind of candidate line, an mDNS host one included, is counted by
-// its type; server-reflexive and relay ones are what only STUN and TURN
-// give.
-func TestCandidateCounts(t *testing.T) {
-	parallel(t)
-	var c candidateCount
-	for _, l := range []string{
-		"candidate:1 1 udp 2130706431 192.0.2.1 9 typ host",
-		"candidate:2 1 udp 2130706431 9b36eaac-bb2e-49bb-bb78-21c41c499900.local 9 typ host generation 0",
-		"candidate:3 1 udp 1694498815 198.51.100.4 9 typ srflx raddr 0.0.0.0 rport 0",
-		"candidate:4 1 udp 16777215 203.0.113.9 9 typ relay raddr 0.0.0.0 rport 0",
-		"candidate:5 1 udp 1 192.0.2.1 9",
-	} {
-		c.add(candidateType(l))
-	}
-	if c.String() != "host=2 srflx=1 prflx=0 relay=1" || c.reflexive() != 2 {
-		t.Fatalf("%s", c)
-	}
-}

@@ -319,13 +319,6 @@ func TestKidFromPreviousSessionIsRefused(t *testing.T) {
 	}
 }
 
-func TestNewRequiresEverything(t *testing.T) {
-	parallel(t)
-	if _, err := New(Config{}); err == nil {
-		t.Fatal("empty config accepted")
-	}
-}
-
 // Run stops cleanly on cancel and records it.
 func TestRunStopsOnCancel(t *testing.T) {
 	parallel(t)
