@@ -682,7 +682,7 @@ test.describe('own tabs on (cross-site lanes)', () => {
     }
   });
 
-  test("a guest's third place is refused, and his tab says why and what to do; closing one, Reconnect connects", async ({ people: { owner, grantee }, browser }) => {
+  test("a guest's third place is refused, and his tab says why and what to do; closing one, Reconnect connects", async ({ people: { owner, grantee, ids }, browser }) => {
     test.skip(test.info().project.name !== 'chromium', 'once, on Chromium');
     test.setTimeout(300_000);
     const a = await machineId(owner, 'a');
@@ -710,7 +710,18 @@ test.describe('own tabs on (cross-site lanes)', () => {
     );
     // As the text says: one of the two closed (the third page, whose pane
     // holds nothing, stays), Reconnect connects, and the words go.
+    // His places as the owner's machine presence names them.
+    const places = async () => {
+      const res = await owner.request.get(`${D}/v1/machines/${a}/presence`, { headers: await asPage(owner) });
+      const att = ((await res.json()) as { attached_by: { resource: string; user_id?: string }[] }).attached_by;
+      return att.filter((x) => x.resource === r.id && x.user_id === ids.grantee).length;
+    };
+    await expect.poll(places).toBe(2);
     await second.close();
+    // The CP frees the place when it forgets the closed page's connection,
+    // which its engine reports before the presence that drops it (debounced
+    // a second): a Reconnect sooner can still find two.
+    await expect.poll(places).toBe(1);
     await down.getByRole('button', { name: 'Reconnect' }).click();
     await expect(p.getByTestId('tab-status')).toHaveAttribute('data-status', 'open', { timeout: 45_000 });
     await expect(down).toHaveCount(0);
