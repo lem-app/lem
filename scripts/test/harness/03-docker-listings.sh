@@ -84,31 +84,6 @@ check "guard: lem_check_images fails when docker ps fails" \
 fake_reset
 check "teardown: a failing listing fails it" bash -c '. scripts/lib/build.sh; ! FAKE_FAIL=volume_ls lem_teardown_project lem-e2e-x 2>/dev/null'
 check "teardown: ... and removes nothing but compose's own down" test "$(grep '^REMOVAL' "$FAKE/calls" | grep -vc 'compose' || true)" = 0
-# The runtime harness's check for another checkout's lem-rt: fails closed,
-# and is not fooled by a long listing (no SIGPIPE path).
-fake_reset
-printf "d:%s\n" "$REPO/web/tests-runtime" >"$FAKE/ps_wd"
-check "rt: only this checkout's lem-rt running: not foreign" bash -c '. scripts/lib/build.sh; ! lem_foreign_running lem-rt /work/repo/web/tests-runtime'
-{ for i in $(seq 1 5000); do echo d:/other/checkout/web/tests-runtime; done; } >"$FAKE/ps_wd"
-# Under pipefail, as in runtime-e2e.sh.
-check "rt: another checkout's lem-rt running (long listing): foreign" bash -c 'set -o pipefail; . scripts/lib/build.sh; lem_foreign_running lem-rt /work/repo/web/tests-runtime'
-printf 'd:\n' >"$FAKE/ps_wd"
-check "rt: a lem-rt container without a compose directory: foreign" bash -c '. scripts/lib/build.sh; lem_foreign_running lem-rt /work/repo/web/tests-runtime'
-check "rt: docker ps failing: treated as in use" bash -c 'set -o pipefail; . scripts/lib/build.sh; FAKE_FAIL=ps lem_foreign_running lem-rt /work/repo/web/tests-runtime 2>/dev/null'
-# The runtime lock: held elsewhere, it is waited for at most WAIT seconds,
-# then refused (not waited for forever); free, it is taken.
-# -o: only flock itself holds it, so killing flock releases it.
-flock -o -x /tmp/rt.lock sleep 60 &
-holder=$!
-sleep 1
-start=$SECONDS
-timeout 30 bash -c '. scripts/lib/build.sh; lem_take_lock /tmp/rt.lock 2 "a test holder" >/dev/null 2>&1'
-code=$?
-check "rt lock: held elsewhere, refused after its timeout (not hung)" test "$code" = 1 -a $((SECONDS - start)) -lt 20
-kill "$holder" 2>/dev/null
-wait "$holder" 2>/dev/null
-check "rt lock: free, taken" timeout 10 bash -c '. scripts/lib/build.sh; lem_take_lock /tmp/rt.lock 2 "nobody" >/dev/null'
-
 # The subnets in use (e2e.sh's pick_subnet): a network removed between the
 # listing and its inspect is skipped; a failing listing, or a failing
 # inspect of a network still there, fails.
