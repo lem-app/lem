@@ -53,6 +53,10 @@ export const VIEW_SHARE = {
 export interface Viewer {
   /** The guest's permit requests so far (each named the share). */
   permits(): number;
+  /** The requests after the first that are not the dashboard's relay-only
+   * replacement of the one before (its fallback when an 'auto' attempt is
+   * not established in AUTO_FALLBACK_MS, as on a loaded machine). */
+  strays(): number;
   /** From now on the permit says control (a Can type share's). */
   control(): void;
   /** From now on Shared with me says the share is in this state. */
@@ -62,7 +66,7 @@ export interface Viewer {
 /** The control plane's sharing answers, for a guest of termA. */
 export async function asViewer(page: Page): Promise<Viewer> {
   let mode: 'view' | 'control' = 'view';
-  let n = 0;
+  const made: { transport: unknown; replaces: unknown; cid?: unknown }[] = [];
   let share: Record<string, unknown> = VIEW_SHARE;
   await page.route(`${D}/v1/me`, async (r) => {
     const res = await r.fetch();
@@ -77,14 +81,17 @@ export async function asViewer(page: Page): Promise<Viewer> {
   await page.route(`${D}/v1/connections`, async (r) => {
     const body = JSON.parse(r.request().postData() ?? '{}') as Record<string, unknown>;
     expect(body.share_id, "the guest's permit request names the share").toBe(SHARE_ID);
-    n++;
+    const p: (typeof made)[number] = { transport: body.transport, replaces: body.replaces };
+    made.push(p);
     delete body.share_id;
     const res = await r.fetch({ postData: JSON.stringify(body) });
     const out = (await res.json()) as Record<string, unknown>;
+    p.cid = out.cid;
     return json(r, res.status(), res.ok() ? { ...out, mode } : out);
   });
   return {
-    permits: () => n,
+    permits: () => made.length,
+    strays: () => made.slice(1).filter((p, i) => p.transport !== 'relay' || p.replaces !== made[i]?.cid).length,
     control: () => {
       mode = 'control';
     },
