@@ -52,7 +52,8 @@ check "lem-green: every lane of e2e.yml's matrix is a job of the green table" e2
 # job-level `needs:`, `if:` and `uses:`): a reusable one (suite not -) has
 # its reuse job (push only, reuse.yml, its own suite) and every other job
 # exactly the reuse condition on `needs: reuse`, or, chained, exactly
-# success of one such job; a `-` one has no job condition at all.
+# success of one such job; a `-` one has no job condition at all. The
+# suite's verdict job alone runs always() (its needs: section 29).
 REUSE_IF="\${{ !cancelled() && needs.reuse.outputs.proven != 'true' }}"
 wf_jobs() { # FILE: id, needs, number of if lines, if, uses (0x1f between: not whitespace, so an empty field stays), a job a line
   awk 'function out() {if (id != "") print id "\037" nd "\037" n "\037" cond "\037" us}
@@ -70,7 +71,9 @@ skip_only_by_reuse() { # the workflows directory
     f="$d/$wf"
     [ -f "$f" ] && [ -n "$(wf_jobs "$f")" ] || return 1
     if [ "$suite" = - ]; then
-      while IFS=$'\037' read -r id nd n cond us; do [ "$n" = 0 ] || return 1; done < <(wf_jobs "$f")
+      while IFS=$'\037' read -r id nd n cond us; do
+        [ "$n" = 0 ] || { [ "$id" = verdict ] && [ "$n" = 1 ] && [ "$cond" = "always()" ]; } || return 1
+      done < <(wf_jobs "$f")
       continue
     fi
     direct=" "
@@ -80,7 +83,9 @@ skip_only_by_reuse() { # the workflows directory
     [ "$direct" != " " ] || return 1
     while IFS=$'\037' read -r id nd n cond us; do
       [ "$n" = 1 ] || return 1
-      if [ "$id" = reuse ]; then
+      if [ "$id" = verdict ]; then
+        [ "$cond" = "always()" ] || return 1
+      elif [ "$id" = reuse ]; then
         [ "$cond" = "github.event_name == 'push'" ] && [ "$us" = ./.github/workflows/reuse.yml ] && [ -z "$nd" ] || return 1
         awk '/^  reuse:$/ {p = 1; next} p && /^  [^ ]/ {p = 0} p' "$f" | grep -qx "      suite: $suite" || return 1
       elif [ "$nd" = reuse ]; then
@@ -117,5 +122,9 @@ check "skip guard: a job condition in dashboard.yml (suite -) fails" \
   skip_plant dashboard.yml "/^    name: dashboard\$/a\\    if: github.ref == 'refs/heads/main'"
 check "skip guard: \`if: false\` on e2e.yml's job (suite -) fails" \
   skip_plant e2e.yml '/^    name: e2e (/a\    if: false'
+check "skip guard: the verdict job in go.yml on another condition fails" \
+  skip_plant go.yml 's/^    if: always()$/    if: ${{ !cancelled() }}/'
+check "skip guard: the verdict job in e2e.yml (suite -) on another condition fails" \
+  skip_plant e2e.yml 's/^    if: always()$/    if: false/'
 rm -rf "$SK"
 if bash scripts/test/staging-test.sh; then ok "staging and promotion scripts"; else bad "staging and promotion scripts"; fi
