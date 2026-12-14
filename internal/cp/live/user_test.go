@@ -37,6 +37,7 @@ import (
 // request naming the session's own user is served as before; one naming
 // no user is a bad request.
 func TestConnectionForAnotherUserRefused(t *testing.T) {
+	parallel(t)
 	w := setup(t, withTURN)
 	_, _, alice := w.b.Me()
 	bobB := w.h.NewBrowser()

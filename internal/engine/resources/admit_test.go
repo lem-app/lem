@@ -53,6 +53,7 @@ func openApp(e *env, l lease, ref resource.Ref) error {
 // A SYN naming a resource outside the grant, and one naming a
 // non-existent ID, are refused with byte-identical not_found.
 func TestUniformNotFound(t *testing.T) {
+	parallel(t)
 	e := newEnv(t)
 	a, b := e.createTerminal("a"), e.createTerminal("b")
 	outside := openTerm(e, e.lease(trm(a), protocol.ActTerminalAttach), trm(b))
@@ -77,6 +78,7 @@ func TestUniformNotFound(t *testing.T) {
 // A terminal SYN naming an app, and an app SYN naming a terminal,
 // get not_found, even with the action in scope.
 func TestKindCheck(t *testing.T) {
+	parallel(t)
 	e := newEnv(t)
 	id := e.createTerminal("t")
 	o := e.op("k", resource.OpAppCreate, machine, `{"label":"a","port":1}`)
@@ -103,6 +105,7 @@ func TestKindCheck(t *testing.T) {
 // A validly verified lease or grant for a principal other than the
 // owner gets not_found on stream open and for each of the four kinds.
 func TestOwnerOnly(t *testing.T) {
+	parallel(t)
 	e := newEnv(t)
 	id := e.createTerminal("t")
 	o := e.op("ka", resource.OpAppCreate, machine, `{"label":"a","port":1}`)
@@ -148,6 +151,7 @@ func TestOwnerOnly(t *testing.T) {
 // Step 1: an expired, revoked or old-epoch grant is refused like a
 // missing resource.
 func TestAdmissionLiveness(t *testing.T) {
+	parallel(t)
 	e := newEnv(t)
 	id := e.createTerminal("t")
 	g := e.grant(trm(id), protocol.ActTerminalStop)
@@ -183,6 +187,7 @@ func TestAdmissionLiveness(t *testing.T) {
 
 // An app SYN without a resource (or a type) cannot reach anything.
 func TestNoResourceNoHandler(t *testing.T) {
+	parallel(t)
 	e := newEnv(t)
 	if err := openApp(e, e.lease(resource.Ref{}, protocol.ActAppOpen), resource.Ref{}); resource.CodeOf(err) != resource.ErrNotFound {
 		t.Fatalf("no resource: %v", err)
@@ -194,6 +199,7 @@ func TestNoResourceNoHandler(t *testing.T) {
 
 // A mode other than control and view is refused before admission.
 func TestUnknownAttachModeUnsupported(t *testing.T) {
+	parallel(t)
 	e := newEnv(t)
 	id := e.createTerminal("t")
 	_, err := e.m.openTerminal(context.Background(), e.lease(trm(id), protocol.ActTerminalAttach), trm(id), provider.AttachMode("admin"), 80, 24)

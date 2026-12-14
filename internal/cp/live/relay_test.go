@@ -157,6 +157,7 @@ func (a *alive) tick(d time.Duration, usage ...relay.Use) relay.Answer {
 // names the user's handle; another user is unaffected; the usage endpoint
 // says so, with the next month's start. A new month starts again.
 func TestRelayAllowanceExhausted(t *testing.T) {
+	parallel(t)
 	w := setup(t, withAllowance)
 	m := &alive{t: t, h: w.h}
 	if n, note, p := relayOf(t, w, "auto"); n != 1 || note != "" || p != "" {
@@ -214,6 +215,7 @@ func TestRelayAllowanceExhausted(t *testing.T) {
 // over its exact bytes, and never with an Origin, Fetch Metadata or a
 // cookie (a browser's request); a refused report is no sign of life.
 func TestRelayReportRefused(t *testing.T) {
+	parallel(t)
 	w := setup(t, withAllowance)
 	relayOf(t, w, "auto") // records alice's handle
 	h := handleFor(w)
@@ -256,6 +258,7 @@ func TestRelayReportRefused(t *testing.T) {
 // a report behind its stream, counts nothing and keeps nothing alive;
 // another boot's seq 1 counts.
 func TestRelayReportReplay(t *testing.T) {
+	parallel(t)
 	w := setup(t, withAllowance)
 	relayOf(t, w, "auto")
 	h := handleFor(w)
@@ -291,6 +294,7 @@ func TestRelayReportReplay(t *testing.T) {
 // previous report; and usage of a handle no mint recorded is charged to no
 // one.
 func TestRelayReportClamp(t *testing.T) {
+	parallel(t)
 	w := setup(t, withAllowance)
 	relayOf(t, w, "auto")
 	h := handleFor(w)
@@ -331,6 +335,7 @@ func TestRelayReportClamp(t *testing.T) {
 // unmapped in 5 minutes. A relay-only connection is refused unavailable;
 // an auto one goes STUN only, saying "unavailable". Each clears.
 func TestRelayFailClosed(t *testing.T) {
+	parallel(t)
 	t.Run("stale", func(t *testing.T) {
 		w := setup(t, withAllowance)
 		// Grace: no report yet, within StartGrace of the start.
@@ -434,6 +439,7 @@ func TestRelayFailClosed(t *testing.T) {
 // is recorded, so its usage reaches its user; the TTL is capped under an
 // allowance.
 func TestRelayMintRecordsHandle(t *testing.T) {
+	parallel(t)
 	w := setup(t, withAllowance)
 	n, _, _ := relayOf(t, w, "auto")
 	if n != 1 {
@@ -453,6 +459,7 @@ func TestRelayMintRecordsHandle(t *testing.T) {
 
 // Without an allowance there is no meter: no route, and relay as before.
 func TestRelayNoAllowance(t *testing.T) {
+	parallel(t)
 	w := setup(t, withTURN)
 	if r := send(t, w.h, meterReport{rep: relay.Report{CoturnBoot: bootA, Seq: 1}}); r.Error() != "not_found" {
 		t.Fatalf("report without an allowance: %d %s", r.Status, r.Body)
@@ -481,6 +488,7 @@ func TestRelayNoAllowance(t *testing.T) {
 // the plan's, the deployment's. Another user keeps the deployment's
 // allowance throughout. Overrides are set with the real admin command.
 func TestRelayAllowanceFollowsEntitlement(t *testing.T) {
+	parallel(t)
 	w := setup(t, withAllowance)
 	m := &alive{t: t, h: w.h}
 	_, _, alice := w.b.Me()
@@ -595,6 +603,7 @@ func breakEntitlements(t *testing.T, w *world) (restore func()) {
 // lookup does not return (a row the foreign key should have prevented):
 // with no allowance to read, nothing of that handle may relay.
 func TestRelayOverEndsAHandleWithoutAUser(t *testing.T) {
+	parallel(t)
 	w := setup(t, withAllowance)
 	m := &alive{t: t, h: w.h}
 	ctx := context.Background()
@@ -621,6 +630,7 @@ func TestRelayOverEndsAHandleWithoutAUser(t *testing.T) {
 // permit or handle, auto and relay-only alike; the usage line fails too.
 // Once the lookup works again, relay is minted as before.
 func TestRelayRefusedWhenTheLookupFails(t *testing.T) {
+	parallel(t)
 	w := setup(t, withAllowance)
 	restore := breakEntitlements(t, w)
 	for _, transport := range []string{"auto", "relay"} {
@@ -646,6 +656,7 @@ func TestRelayRefusedWhenTheLookupFails(t *testing.T) {
 // duplicate, which carries nothing); were its unmapped bytes dropped with
 // the failed answer, an unmapped flood would never close relay.
 func TestRelayReportCountedWhenTheOverListFails(t *testing.T) {
+	parallel(t)
 	w := setup(t, withAllowance)
 	// A minted handle: the over-list reads its user's entitlements.
 	if n, _, _ := relayOf(t, w, "auto"); n != 1 {

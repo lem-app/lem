@@ -26,6 +26,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -41,6 +42,22 @@ import (
 	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
+
+// harnesses bounds how many of this package's tests run at once, at one
+// for every eight CPUs and at least two. Many tests prove that something
+// does not happen with a fixed wait (no redial, no ended connection, no
+// input reaching the shell); a busy machine stretches when a control
+// would act, and a removed control could then act just after the wait.
+// At this bound each test has CPUs to spare, as on a 4-core runner.
+var harnesses = make(chan struct{}, max(2, runtime.NumCPU()/8))
+
+// parallel is t.Parallel within the bound of harnesses.
+func parallel(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	harnesses <- struct{}{}
+	t.Cleanup(func() { <-harnesses })
+}
 
 const machineID = "m_test"
 

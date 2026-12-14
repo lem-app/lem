@@ -29,6 +29,7 @@ import (
 // check (LeaseExtend: 120 s in production, shortened here), with a
 // policy.revoke to the host.
 func TestDisallowEndsConnections(t *testing.T) {
+	parallel(t)
 	w := setup(t)
 	sig := w.b.Signal()
 	cr := establish(t, w, sig)

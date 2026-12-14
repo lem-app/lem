@@ -95,6 +95,7 @@ func timing(f func(*live.Timing)) func(*cptest.Setup) {
 // The host keeps its connections across control sessions, so the CP
 // keeps extending them after a reconnect, and the browser hears nothing.
 func TestEngineReconnectKeepsConnections(t *testing.T) {
+	parallel(t)
 	check := func(t *testing.T, w *world, sig *cptest.Socket, cid string) {
 		eventually(t, "offline", func() bool { return !w.h.Core.Hub.Online(w.m.ID) })
 		ctl := w.m.Connect(t, w.h)
@@ -137,6 +138,7 @@ func TestEngineReconnectKeepsConnections(t *testing.T) {
 // A revocation decided while the engine is reconnecting reaches it
 // right after its next hello_ack.
 func TestRevocationDuringReconnectReachesTheEngine(t *testing.T) {
+	parallel(t)
 	w := setup(t)
 	sig := w.b.Signal()
 	cr := establish(t, w, sig)
@@ -155,6 +157,7 @@ func TestRevocationDuringReconnectReachesTheEngine(t *testing.T) {
 // When no session comes back, the browser is told once the lease has
 // lapsed (the host has ended the connection by then), not before.
 func TestLeaseLapseIsTheFailure(t *testing.T) {
+	parallel(t)
 	w := setup(t)
 	sig := w.b.Signal()
 	establish(t, w, sig)
@@ -170,6 +173,7 @@ func TestLeaseLapseIsTheFailure(t *testing.T) {
 // signaling path: its browser gets connection.error, and the permit is
 // revoked on the host when the machine is back.
 func TestDisconnectEndsHandshakes(t *testing.T) {
+	parallel(t)
 	w := setup(t)
 	sig := w.b.Signal()
 	cr, _ := connect(t, w, sig)
@@ -184,6 +188,7 @@ func TestDisconnectEndsHandshakes(t *testing.T) {
 // A session that authenticates and never acks does not evict the live
 // one, which keeps routing.
 func TestUnackedSessionDoesNotEvict(t *testing.T) {
+	parallel(t)
 	w := setup(t)
 	s, ch := challenge(t, w)
 	s.Send(w.m.AuthResponse(t, ch, w.m.A.Priv))
@@ -218,6 +223,7 @@ func pinger(t *testing.T, s *cptest.Socket) {
 // Pings do not extend any wait of the handshake, and the whole
 // handshake has its own bound.
 func TestPingsDoNotHoldTheHandshakeOpen(t *testing.T) {
+	parallel(t)
 	ft := cptest.FastTiming
 	closes := func(t *testing.T, s *cptest.Socket, within time.Duration, want int) {
 		t.Helper()
@@ -260,6 +266,7 @@ func TestPingsDoNotHoldTheHandshakeOpen(t *testing.T) {
 
 // Handshakes are limited per /48 as well as per /64, and in all.
 func TestHandshakeLimits(t *testing.T) {
+	parallel(t)
 	t.Run("per /48", func(t *testing.T) {
 		w := enrolled(t)
 		for i := 0; i < live.AuthsPerWidePerMin; i++ {
@@ -311,6 +318,7 @@ func TestHandshakeLimits(t *testing.T) {
 // and to no other, not even another session of the same user; a result
 // naming another key goes nowhere; the route lasts until a final state.
 func TestOperationResultsReachOnlyTheRequester(t *testing.T) {
+	parallel(t)
 	w := setup(t)
 	sig := w.b.Signal()
 	again := w.h.NewBrowser()
@@ -349,6 +357,7 @@ func TestOperationResultsReachOnlyTheRequester(t *testing.T) {
 // Until continuity.ack every engine message is dropped; none of
 // them counts as the ack.
 func TestMessagesBeforeTheAckAreDropped(t *testing.T) {
+	parallel(t)
 	w := enrolled(t)
 	s, ch := challenge(t, w)
 	s.Send(w.m.AuthResponse(t, ch, w.m.A.Priv))
@@ -369,6 +378,7 @@ func TestMessagesBeforeTheAckAreDropped(t *testing.T) {
 // The lease check runs on its own, not only on sign-out: a
 // change the CP was not told about stops extension and revokes.
 func TestLeasesAreRechecked(t *testing.T) {
+	parallel(t)
 	for name, stmt := range map[string]string{
 		"user disabled":      `UPDATE users SET status = 'disabled'`,
 		"no longer an owner": `DELETE FROM memberships`,
@@ -391,6 +401,7 @@ func TestLeasesAreRechecked(t *testing.T) {
 
 // A cid not opened within the handshake deadline is gone.
 func TestUnopenedConnectionExpires(t *testing.T) {
+	parallel(t)
 	w := setup(t, timing(func(tm *live.Timing) { tm.Handshake = 300 * time.Millisecond }))
 	cr := cptest.Body[wire.ConnectionCreateResponse](t, w.b.Connections(w.m.ID, trm, "auto"), "connection.create.response")
 	sig := w.b.Signal()
@@ -404,6 +415,7 @@ func TestUnopenedConnectionExpires(t *testing.T) {
 
 // An engine over the message rate is closed with 4002.
 func TestEngineMessageRate(t *testing.T) {
+	parallel(t)
 	w := setup(t)
 	for i := 0; i <= live.MessagesPerMinute; i++ {
 		w.ctl.Send(&wire.Heartbeat{Envelope: cptest.Env(), TS: 1})
@@ -416,6 +428,7 @@ func TestEngineMessageRate(t *testing.T) {
 // At most 8 signaling sockets per session; another session is
 // not affected.
 func TestSocketsPerSession(t *testing.T) {
+	parallel(t)
 	w := setup(t)
 	for i := 0; i < live.SocketsPerSession; i++ {
 		w.b.Signal()
@@ -431,6 +444,7 @@ func TestSocketsPerSession(t *testing.T) {
 
 // One offer and one answer per connection are relayed.
 func TestOneOfferOneAnswer(t *testing.T) {
+	parallel(t)
 	w := setup(t)
 	sig := w.b.Signal()
 	cr, _ := connect(t, w, sig)
@@ -450,6 +464,7 @@ func TestOneOfferOneAnswer(t *testing.T) {
 // sends a terminal's title or screen text with an item ends its session,
 // and the text is stored nowhere.
 func TestInventoryCarriesNoTerminalTitleOrText(t *testing.T) {
+	parallel(t)
 	for _, member := range []string{"title", "text"} {
 		t.Run(member, func(t *testing.T) {
 			w := setup(t)
@@ -473,6 +488,7 @@ func TestInventoryCarriesNoTerminalTitleOrText(t *testing.T) {
 // Text the engine supplies is format-checked on intake; a label or an
 // error message with a bidi or control character is a protocol error.
 func TestEngineTextIsChecked(t *testing.T) {
+	parallel(t)
 	t.Run("inventory label", func(t *testing.T) {
 		w := setup(t)
 		b, err := wire.Encode(wire.ChanControl, &wire.InventorySnapshot{Envelope: cptest.Env(), StateID: w.m.StateID, Seq: 2,

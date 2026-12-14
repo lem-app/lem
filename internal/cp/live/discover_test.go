@@ -70,6 +70,7 @@ func postOp(b *cptest.Browser, machineID string, doc []byte) *cptest.Response {
 // unchanged and a permit for app.discover on the machine; the sealed
 // answer comes back to the requester as sent.
 func TestAppDiscoverRelay(t *testing.T) {
+	parallel(t)
 	w := discoverWorld(t, []int{wire.Version, wire.VersionSharing, wire.VersionDiscovery})
 	if w.m.Negotiated != wire.VersionDiscovery {
 		t.Fatalf("negotiated %d", w.m.Negotiated)
@@ -96,6 +97,7 @@ func TestAppDiscoverRelay(t *testing.T) {
 // sealed is relayed on app.discover's result only: an engine that
 // puts one on another operation's result has it dropped.
 func TestSealedOnlyOnAppDiscover(t *testing.T) {
+	parallel(t)
 	w := discoverWorld(t, []int{wire.Version, wire.VersionSharing, wire.VersionDiscovery})
 	sig := w.b.Signal()
 	doc := []byte(`{"key":"op-1","kind":"terminal.create","target":{"kind":"machine","id":"` + w.m.ID + `"},"args":{"label":"b","cols":80,"rows":24}}`)
@@ -116,6 +118,7 @@ func TestSealedOnlyOnAppDiscover(t *testing.T) {
 // as for an unknown machine, and a target other than the machine is
 // refused before anything is sent.
 func TestAppDiscoverRefusals(t *testing.T) {
+	parallel(t)
 	for name, proto := range map[string][]int{"v2 engine": {wire.Version, wire.VersionSharing}, "v1 engine": nil} {
 		w := discoverWorld(t, proto)
 		if r := postOp(w.b, w.m.ID, discoverDoc(t, "dk-1", w.m.ID)); r.Status != http.StatusConflict || r.Error() != "engine_outdated" {
@@ -152,6 +155,7 @@ func TestAppDiscoverRefusals(t *testing.T) {
 // not_found, as for a machine that does not exist, and nothing reaches the
 // engine. The engine refuses it too (resources.TestAppDiscoverRefused).
 func TestAppDiscoverGuestWithShare(t *testing.T) {
+	parallel(t)
 	h := cptest.New(t, cptest.WithFastTiming, cptest.WithSharing)
 	w := &sworld{t: t, h: h, alice: h.NewBrowser(), bob: h.NewBrowser()}
 	w.alice.Login("idp", cptest.Alice.Subject)

@@ -349,6 +349,7 @@ func refusals(t *testing.T, w *sworld) []string {
 // is the uniform not_found, me.response has no own_tab, and a t host
 // document gets the refusal page.
 func TestTabsOffIsNotFound(t *testing.T) {
+	parallel(t)
 	for name, opts := range map[string][]func(*cptest.Setup){
 		"switch off": nil,
 		"same-site":  {func(s *cptest.Setup) { s.Config.OwnTabsEnabled = true }},
@@ -406,6 +407,7 @@ func TestTabsOffIsNotFound(t *testing.T) {
 // POST /v1/tabs authorises as POST
 // /v1/connections and answers only the land URL it builds.
 func TestTabMint(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	op := mint(t, w.alice, w.aliceID, w.m.ID, trm, "", "allow")
 	want := tabHostFor(t, w.aliceID, w.m.ID, trm)
@@ -483,6 +485,7 @@ func TestTabMint(t *testing.T) {
 // Where apps cannot be shared (frames same-site), own tabs
 // are off altogether, an owner's app included.
 func TestTabMintSameSiteApp(t *testing.T) {
+	parallel(t)
 	w := appSetup(t, wire.VersionAppSharing, true, func(s *cptest.Setup) { s.Config.OwnTabsEnabled = true })
 	if r, _ := tryMint(t, w.alice, w.aliceID, w.m.ID, app1, "", ""); r.Error() != "not_found" {
 		t.Fatalf("same-site mint %d", r.Status)
@@ -510,6 +513,7 @@ func with(m map[string]any, k string, v any) map[string]any {
 // who burns each code as it is minted is held to the same 20, so no one
 // user can fill the global bound and lock every other user out.
 func TestTabCodesPerUser(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	for i := 0; i < live.TabCodesPerUser; i++ {
 		op := mint(t, w.alice, w.aliceID, w.m.ID, trm, "", "")
@@ -537,6 +541,7 @@ func TestTabCodesPerUser(t *testing.T) {
 // not_found, spends the code, and is audited with its reason; a burn of a
 // code that never existed answers the same and audits nothing.
 func TestTabExchangeRefusals(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	type attempt struct {
 		name   string
@@ -686,6 +691,7 @@ func TestTabExchangeRefusals(t *testing.T) {
 // record of it and burns it; the minter's own exchange of it then fails.
 // A code is bound to its minter's sign-in, not to whoever exchanges it.
 func TestTabCodeOfAnotherBrowser(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	mallory := mint(t, w.alice, w.aliceID, w.m.ID, trm, "", "")
 	// The victim's shell has no record of Mallory's open: it burns the
@@ -709,6 +715,7 @@ func TestTabCodeOfAnotherBrowser(t *testing.T) {
 // One tab.opened per exchange, naming no secret; no audit
 // row holds a code, o, binding, key or token.
 func TestTabAuditHoldsNoSecret(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	op := mint(t, w.alice, w.aliceID, w.m.ID, trm, "", "")
 	c := land(t, w.h, op)
@@ -742,6 +749,7 @@ func TestTabAuditHoldsNoSecret(t *testing.T) {
 // Power needs a fresh signature by the current key over a
 // nonce of this host, for this purpose; a read token reads only.
 func TestTabSignedRoutes(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	c := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
 	other := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm2, "", ""))
@@ -878,6 +886,7 @@ func TestTabSignedRoutes(t *testing.T) {
 // same-origin (absent included) and, on a POST, an Origin other than its
 // own.
 func TestTabFetchChecks(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	c := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
 	for name, hdr := range map[string]http.Header{
@@ -925,6 +934,7 @@ func mergeHdr(a, b http.Header) http.Header {
 // No cookie is a credential on a t host: a live
 // dashboard session's cookie gives nothing there, and nothing sets one.
 func TestTabNoCookie(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	c := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
 	c.token = ""
@@ -950,6 +960,7 @@ func TestTabNoCookie(t *testing.T) {
 // tab.auth; none within 5 s, a nonce of the nonce route or of another
 // socket, or another key's signature closes it 4002.
 func TestTabSocketAuth(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	c := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
 	for name, sig := range map[string]func(s *cptest.Socket, ch *wire.TabChallenge) string{
@@ -1001,6 +1012,7 @@ func TestTabSocketAuth(t *testing.T) {
 // socket under its key, never on the dashboard's, nor the reverse; and its
 // lease ends with the tab socket that opened it.
 func TestTabConnectionsStayInTheirTab(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	c := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
 	other := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm2, "", ""))
@@ -1042,6 +1054,7 @@ func TestTabConnectionsStayInTheirTab(t *testing.T) {
 // transaction: its token route says signed_out (never expired, even past
 // the expiry), its socket closes 4001 and its connection is revoked.
 func TestTabEndsWithSignOut(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	c := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
 	s := c.socket()
@@ -1077,6 +1090,7 @@ func TestTabEndsWithSignOut(t *testing.T) {
 // An expired parent is seen at the call, before the
 // sweep, as expired; after the sweep it is recorded expired.
 func TestTabEndsWithExpiry(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	c := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
 	w.h.Clock.Advance(w.h.Core.Config.SessionIdle + time.Second)
@@ -1095,6 +1109,7 @@ func TestTabEndsWithExpiry(t *testing.T) {
 // day ends with its parent's idle expiry, counted from the parent's own
 // last use.
 func TestTabUseDoesNotExtendTheParentSession(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	c := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
 	idle := w.alice.Principal().Session.IdleExpiresAt
@@ -1113,6 +1128,7 @@ func TestTabUseDoesNotExtendTheParentSession(t *testing.T) {
 // A guest's tab ends at the share's not_after, seen at the call, before
 // any sweep ends the share.
 func TestGuestTabEndsAtTheSharesExpiry(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	sv := w.give(w.bob, trm, "terminal.viewer")
 	w.snap(item(sv))
@@ -1143,6 +1159,7 @@ func TestGuestTabEndsAtTheSharesExpiry(t *testing.T) {
 // so is every other signed route's unknown key; with the switch off every
 // route is not_found (TestTabsOffIsNotFound).
 func TestTabUnknownKey(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	c := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
 	other := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm2, "", ""))
@@ -1182,6 +1199,7 @@ func TestTabUnknownKey(t *testing.T) {
 // what it opened (socket, connection, token) ends at once; nothing is
 // ever unknown while the row exists.
 func TestTabRekey(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	first := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
 	s1 := first.socket()
@@ -1226,6 +1244,7 @@ func TestTabRekey(t *testing.T) {
 
 // A fifth read token replaces the oldest.
 func TestTabTokensPerSession(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	c := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
 	first := c.token
@@ -1246,6 +1265,7 @@ func TestTabTokensPerSession(t *testing.T) {
 // A tab session holds at most 8 sockets; a ninth closes 4002
 // once its tab.auth names the tab session, and the eight keep working.
 func TestTabSocketsPerTab(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	c := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
 	var socks []*cptest.Socket
@@ -1264,6 +1284,7 @@ func TestTabSocketsPerTab(t *testing.T) {
 // signatures gets 429 for that address only; the tab still works from its
 // own address.
 func TestTabFloodFromOneAddress(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	c := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
 	flood := &tabClient{t: t, h: w.h, host: c.host, key: newTabKey(t), ip: "203.0.113.66"}
@@ -1304,6 +1325,7 @@ func TestTabFloodFromOneAddress(t *testing.T) {
 // said; /v1/tabs/copy lowers the owner's open tabs and tells their
 // sockets, and never raises.
 func TestTabCopy(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	s := w.share(trm2, "terminal.typist")
 	g := land(t, w.h, mint(t, w.bob, w.bobID, w.m.ID, trm2, s.ID, "allow"))
@@ -1354,6 +1376,7 @@ func TestTabCopy(t *testing.T) {
 // stop sharing, nor can a tab stop another resource's share; the owner's
 // Stop sharing from the tab ends the guest's tab session.
 func TestTabPresenceAndStopSharing(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	s1 := w.give(w.bob, trm, "terminal.viewer")
 	s2 := w.give(w.bob, trm2, "terminal.viewer")
@@ -1419,6 +1442,7 @@ func TestTabPresenceAndStopSharing(t *testing.T) {
 // tab another resource's. tab.me names the owner in both, as the
 // Workspace's guest view knows it.
 func TestTabOwnerSharesAndMark(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	// On the same resource: a share Alice ended and an invitation nobody
 	// has accepted. Neither is listed.
@@ -1496,6 +1520,7 @@ func TestTabOwnerSharesAndMark(t *testing.T) {
 // people-per-resource limit): the owner's presence still answers, with
 // the first TabSharesMax by share ID, so that a poll never fails.
 func TestTabOwnerSharesCapped(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	s1 := w.give(w.bob, trm, "terminal.viewer")
 	// TabSharesMax more, after s1's by ID: ULIDs of now start 01[A-Y].
@@ -1531,6 +1556,7 @@ func TestTabOwnerSharesCapped(t *testing.T) {
 // owner's tab gets no shares to offer Stop sharing on, even while shares
 // made before sharing was switched off are still active in the store.
 func TestTabOwnerSharesNeedSharing(t *testing.T) {
+	parallel(t)
 	h := cptest.New(t, cptest.WithFastTiming, withOwnTabs)
 	w := &sworld{t: t, h: h, alice: h.NewBrowser(), bob: h.NewBrowser()}
 	w.alice.Login("idp", cptest.Alice.Subject)
@@ -1558,6 +1584,7 @@ func TestTabOwnerSharesNeedSharing(t *testing.T) {
 // signed-in user's own or of a share they hold; another user's label, a
 // malformed one, or an ended share's is the uniform not_found.
 func TestTabResolve(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	label := func(userID, resource string) string {
 		return strings.SplitN(tabHostFor(t, userID, w.m.ID, resource), ".", 2)[0]
@@ -1590,6 +1617,7 @@ func TestTabResolve(t *testing.T) {
 // tab.me gives the bar's names as the CP knows them, and a guest's role
 // and owner; an app's upstream.
 func TestTabMe(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	c := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, app1, "", "allow"))
 	me := cptest.Body[wire.TabMeResponse](t, c.do(http.MethodGet, "/__lem/tab/me", nil, nil), "tab.me.response")
@@ -1640,6 +1668,7 @@ func withDashboard(t *testing.T) func(*cptest.Setup) {
 // of the runtime, the worker or /__bb/; and a and r hosts still refuse a
 // top-level document.
 func TestTabHostRouting(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t, withDashboard(t))
 	host := tabHostFor(t, w.aliceID, w.m.ID, trm)
 	c := &tabClient{t: t, h: w.h, host: host, key: newTabKey(t), ip: "198.51.100.7"}
@@ -1743,6 +1772,7 @@ const (
 // a cookie or none, and on a t host no open ever made. Its answer says
 // nothing of a label's existence, and sets no cookie.
 func TestTabHostIconSaysNothing(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t, withDashboard(t))
 	host := tabHostFor(t, w.aliceID, w.m.ID, trm)
 	opened := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))

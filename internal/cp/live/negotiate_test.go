@@ -27,6 +27,7 @@ import (
 // contract makes every hello list 1, so with a v1-only control plane the
 // "none" case is reached only by a future engine that drops 1.
 func TestNegotiate(t *testing.T) {
+	t.Parallel()
 	if v, ok := negotiate(SupportedProto, []int{1}); !ok || v != 1 {
 		t.Fatal(v, ok)
 	}
@@ -67,6 +68,7 @@ func stored(state string, seq uint64, res []wire.InventoryItem, unknown []wire.R
 // absent resources unknown; a reappearing ID is the same resource, shown
 // recovered, its unknown entry cleared; a stale seq is ignored.
 func TestMergeInventory(t *testing.T) {
+	t.Parallel()
 	prev := stored("S1", 5, items("trm_A", "trm_B"), nil)
 	if _, _, ok, _ := mergeInventory(prev, &wire.InventorySnapshot{StateID: "S1", Seq: 4, Resources: items("trm_A")}); ok {
 		t.Fatal("stale snapshot applied")
