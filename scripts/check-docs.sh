@@ -8,11 +8,12 @@
 #   - each scripts/... or deploy/bin/... it names is a file (an executable
 #     one for a command) or a directory;
 #   - in a command (fenced, in backquotes, continued with \): each option
-#     after such a script is one its code parses, unless its code hands its
-#     arguments on to another program and has no refusal of unknown
-#     options; nothing after a lone -- is checked (it goes elsewhere); each
-#     NAME=value before the script is read by code, not only named in a
-#     comment or a document;
+#     after such a script is one its own argument handling accepts, or, for
+#     a script that hands its arguments on, one the program receiving them
+#     takes; nothing after a lone -- is checked; each NAME=value before the
+#     script is read by the script or code it runs;
+#   - each word in code of a variable family the scripts take from the
+#     environment (LEM_, RT_, E2E_, ...) is read by some code;
 #   - each relative link resolves, its #anchor to a heading of the target
 #     (GitHub's slugs, repeated headings numbered);
 #   - each path in backquotes that starts at a top-level entry of the
@@ -71,30 +72,50 @@ exists() {
 executable() {
   if [ "$DIR_MODE" = 1 ]; then [ -x "$1" ]; else [ "$(git ls-files -s -- "$1" | cut -c1-6)" = 100755 ]; fi
 }
-# Lines of code, comment lines dropped.
-code_lines() { grep -vE '^[[:space:]]*(#|//|/\*|\*)' || true; }
-# NAME is read by code: a shell expansion, Go's Getenv or LookupEnv, a
-# process.env member, in a file that is no document.
-read_by_code() {
-  local re="\\\$\\{?$1([^A-Za-z0-9_]|\$)|Getenv\\(\"$1\"\\)|LookupEnv\\(\"$1\"\\)|env\\.$1([^A-Za-z0-9_]|\$)|env\\[['\"]$1['\"]\\]"
+# Lines of code, comment lines dropped (a line opening with * is a case
+# arm, not a comment, unless it is a block comment's).
+code_lines() { grep -vE '^[[:space:]]*(#|//|/\*|\*([[:space:]]|/|$))' || true; }
+# NAME is in code: a line that is no comment, in a file that is no
+# document or text (a shell expansion, a Go or TS string, a template's
+# @NAME@, lem.env's key). With paths, only in those (files or directories).
+read_by_code() { # NAME [path ...]
+  local name="$1"
+  shift
+  local re="(^|[^A-Za-z0-9_])$name([^A-Za-z0-9_]|\$)"
   if [ "$DIR_MODE" = 1 ]; then
-    grep -rhE --exclude='*.md' --exclude='*.txt' -- "$re" . 2>/dev/null
+    grep -rhE --exclude='*.md' --exclude='*.txt' -- "$re" "${@:-.}" 2>/dev/null
   else
-    git grep -h -I -E -e "$re" -- ':!*.md' ':!*.txt' 2>/dev/null
+    git grep -h -I -E -e "$re" -- "${@:-.}" ':!*.md' ':!*.txt' 2>/dev/null
   fi | code_lines | grep -q .
 }
-# The options a script's code parses: case patterns and comparisons with
-# its arguments, comment lines left out.
-parsed_options() {
-  code_lines <"$1" | grep -oE \
-    -e "(^|[[:space:]|(])[\"']?--?[A-Za-z][A-Za-z0-9._-]*(=?\\*)?[\"']?[[:space:]]*[|)]" \
-    -e "!?==?[[:space:]]*[\"']?--?[A-Za-z][A-Za-z0-9._-]*" |
-    grep -oE -- '--?[A-Za-z][A-Za-z0-9._-]*' | sort -u || true
+# What a script reaches: itself, and the directories of the repository
+# paths its code names (the compose file, the specs and probe it runs, the
+# library it sources).
+reach() {
+  echo "$1"
+  # What it sources, by name beside it.
+  code_lines <"$1" | grep -E '^[[:space:]]*(\.|source)[[:space:]]' | grep -oE '[A-Za-z0-9_.-]+\.sh' |
+    while IFS= read -r f; do [ ! -f "$(dirname "$1")/$f" ] || echo "$(dirname "$1")/$f"; done || true
+  code_lines <"$1" | grep -oE '[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)+/?' |
+    while IFS= read -r p; do
+      p="${p#./}"
+      grep -qxF -- "${p%%/*}" <<<"$tops" || continue
+      case "$p" in */) echo "${p%/}" ;; *) [ -d "$p" ] && echo "$p" || dirname "$p" ;; esac
+    done | sort -u || true
 }
-# The script hands its arguments on ("$@" outside a function of its own, not
-# a loop over them) and refuses no unknown option.
+# The options a script's own argument handling accepts: the patterns of a
+# case arm (a line opening with them, or a one-line case on an argument),
+# and comparisons of its first argument.
+parsed_options() {
+  {
+    code_lines <"$1" | grep -oE "^[[:space:]]*[\"']?[A-Za-z0-9_*=.-]+[\"']?([[:space:]]*\\|[[:space:]]*[\"']?[A-Za-z0-9_*=.-]+[\"']?)*[[:space:]]*\)" | tr '|' '\n'
+    code_lines <"$1" | grep -oE "case \"?\\\$\\{?(1|@|a|arg|w)(:-[^}]*)?\\}?\"? in [^)]*\)" | sed 's/.* in //' | tr '|' '\n'
+    code_lines <"$1" | grep -oE "\"\\\$\\{?1(:-[^}]*)?\\}?\" !?==? [\"']?--?[A-Za-z][A-Za-z0-9._-]*"
+  } | grep -oE -- "(^|[[:space:]\"'])--?[A-Za-z][A-Za-z0-9._-]*" | grep -oE -- '--?[A-Za-z][A-Za-z0-9._-]*' | sort -u || true
+}
+# The script hands its arguments on: "$@" outside a function of its own, not
+# a loop over them, not kept as a list of its own (files=("$@")).
 forwards() {
-  code_lines <"$1" | grep -E '^[[:space:]]*-?\*[[:space:]]*\)' | grep -qiE 'unknown|usage' && return 1
   awk '
     /^[[:space:]]*#/ { next }
     infn { if ($0 ~ "^" ind "}") infn = 0; next }
@@ -103,8 +124,41 @@ forwards() {
       match($0, /^[[:space:]]*/); ind = substr($0, 1, RLENGTH); infn = 1; next
     }
     /for [A-Za-z_]+ in "\$@"/ { next }
+    /[A-Za-z_]+=\("\$@"\)/ { next }
     /"\$@"|"\$\{@\}"/ { found = 1 }
     END { exit !found }' "$1"
+}
+# Where a forwarding script's arguments go, by the program its code (or a
+# script it hands them to) runs, and that program's options. A program not
+# known here takes any.
+PLAYWRIGHT_OPTS='-c --config -g --grep --grep-invert --project --repeat-each --retries -j --workers --fully-parallel --shard --headed --debug --trace --list --reporter --timeout --global-timeout -u --update-snapshots -x --max-failures --last-failed --only-changed --pass-with-no-tests --forbid-only --quiet --output --ui --no-deps --fail-on-flaky-tests --ignore-snapshots --tsconfig'
+GOTEST_OPTS='-run -skip -v -count -race -timeout -short -bench -benchmem -benchtime -cover -coverprofile -covermode -coverpkg -cpu -failfast -json -list -parallel -shuffle -tags -p -x -vet -fullpath'
+forwarded_options() { # script: the options its arguments' program takes, or "any"
+  local text
+  text="$(code_lines <"$1")"
+  # Through the scripts it hands them to, a few hops deep.
+  local f cur="$text" hop next
+  for hop in 1 2 3; do
+    next=""
+    for f in $(grep -E '"\$@"' <<<"$cur" | grep -oE '[A-Za-z0-9_.-]+\.sh' | sort -u || true); do
+      f="$(files | grep -E "(^|/)$f\$" | head -1 || true)"
+      [ -z "$f" ] || [ ! -f "$f" ] || next="$next"$'\n'"$(code_lines <"$f")"
+    done
+    [ -n "$next" ] || break
+    text="$text$next"
+    cur="$next"
+  done
+  local known=0 out=""
+  grep -qE 'playwright test' <<<"$text" && { known=1; out="$out $PLAYWRIGHT_OPTS"; }
+  grep -qE 'go test' <<<"$text" && { known=1; out="$out $GOTEST_OPTS -test.*"; }
+  grep -qE -- '-test\.(v|run|timeout)' <<<"$text" && { known=1; out="$out -test.*"; }
+  [ "$known" = 1 ] && tr ' ' '\n' <<<"$out" | grep . || echo any
+}
+# A command, not a file sourced (deploy/bin/*.sh, scripts/lib/, the harness
+# sections).
+is_command() {
+  case "$1" in deploy/bin/*.sh | scripts/lib/* | scripts/test/harness/*) return 1 ;; scripts/*.sh | deploy/bin/*) return 0 ;; esac
+  return 1
 }
 # The repository path a command word names, or nothing.
 script_of() { # word, document's directory
@@ -122,11 +176,20 @@ script_of() { # word, document's directory
 }
 
 tops="$(files | cut -d/ -f1 | sort -u)"
+# The families of variables the scripts take from the environment (LEM_,
+# RT_, E2E_, ...): a prefix three or more names read with a default share. A word of such a family in a
+# document's code must be read by some code.
+families="$(files | grep -E '^(scripts/|deploy/bin/)' | while IFS= read -r f; do [ -f "$f" ] && code_lines <"$f"; done |
+  grep -oE '\$\{[A-Z][A-Z0-9]*_[A-Z0-9_]*[A-Z0-9]:?-' | sed -E 's/^\$\{//; s/:?-$//' | sort -u |
+  sed -E 's/^([A-Z][A-Z0-9]*_).*/\1/' | uniq -c | awk '$1 >= 3 { print $2 }' | paste -sd'|' || true)"
 pubkey="$(sed -n 2p lem-release.pub 2>/dev/null || true)"
 pubid="$(sed -n '1s/.* //p' lem-release.pub 2>/dev/null || true)"
 
 n=0
+declare -A said=()
 fail() { # file, line, message
+  [ -z "${said["$1:$2: $3"]:-}" ] || return 0
+  said["$1:$2: $3"]=1
   n=$((n + 1))
   echo "$1:$2: $3" >&2
   [ -z "${GITHUB_ACTIONS:-}" ] || printf '::error file=%s,line=%s,title=Document names what is not there::%s (scripts/check-docs.sh)\n' "$1" "$2" "$3"
@@ -202,7 +265,7 @@ md() { # mode, file
         next
       }
       r = spans($0, 0)
-      if (MODE == "prose") print NR ":" r
+      if (MODE == "prose") print NR ": " r
     }' "$2"
 }
 
@@ -235,13 +298,15 @@ words() {
   }'
 }
 
-check_command() { # doc, line, then the command's words
-  local doc="$1" ln="$2" dir w script="" env=()
+check_command() { # doc, line, after a cd (1 or 0), then the command's words
+  local doc="$1" ln="$2" cdseen="$3" dir w script="" env=()
   dir="$(dirname "$doc")"
-  shift 2
+  shift 3
   while [ $# -gt 0 ]; do
     w="$1"
     shift
+    # After a cd, a relative path is the cd's, not the document's.
+    case "$cdseen:$w" in 1:./* | 1:../*) return 0 ;; esac
     script="$(script_of "$w" "$dir")"
     [ -z "$script" ] || break
     case "$w" in
@@ -250,20 +315,29 @@ check_command() { # doc, line, then the command's words
       *) env=() ;;
     esac
   done
-  [ -n "$script" ] && [ -f "$script" ] || return 0
+  [ -n "$script" ] || return 0
+  exists "$script" || { fail "$doc" "$ln" "$script does not exist"; return 0; }
+  [ -f "$script" ] || return 0
+  is_command "$script" && { executable "$script" || fail "$doc" "$ln" "$script is not executable"; }
+  local r
+  r="$(reach "$script")"
   for w in ${env[@]+"${env[@]}"}; do
-    read_by_code "$w" || fail "$doc" "$ln" "$w: no code reads it"
+    # shellcheck disable=SC2086
+    read_by_code "$w" $r || fail "$doc" "$ln" "$w: neither $script nor what it runs reads it"
   done
-  local opts fwd=0
+  local opts fwd=""
   opts="$(parsed_options "$script")"
-  forwards "$script" && fwd=1
+  forwards "$script" && fwd="$(forwarded_options "$script")"
   for w in "$@"; do
     case "$w" in
       --) break ;;
       --[A-Za-z]* | -[A-Za-z]*)
         w="${w%%=*}"
-        grep -qxF -- "$w" <<<"$opts" || [ "$fwd" = 1 ] ||
-          fail "$doc" "$ln" "$script parses no option $w"
+        grep -qxF -- "$w" <<<"$opts" && continue
+        [ "$fwd" = any ] && continue
+        grep -qxF -- "$w" <<<"$fwd" && continue
+        case "$w" in -test.*) grep -qxF -- '-test.*' <<<"$fwd" && continue ;; esac
+        fail "$doc" "$ln" "$script parses no option $w${fwd:+, nor does the program it hands its arguments to}"
         ;;
     esac
   done
@@ -272,18 +346,18 @@ check_command() { # doc, line, then the command's words
 while IFS= read -r doc; do
   dir="$(dirname "$doc")"
 
-  # Every scripts/... and deploy/bin/... named anywhere in the document.
+  # Every scripts/... and deploy/bin/... named in the prose (code: below).
   while IFS=: read -r ln w; do
     w="$(sed -E 's/[.,:;)]+$//' <<<"$w")"
     case "$w" in *'<'* | *'*'* | *'$'*) continue ;; esac
     p="$(script_of "$w" "$dir")"
     if exists "$p" || { [ "${w#../}" = "$w" ] && [ -e "$dir/$p" ]; }; then
-      # A command, not a file sourced (deploy/bin/*.sh, scripts/lib/, the harness sections).
-      [ ! -f "$p" ] || case "$p" in deploy/bin/*.sh | scripts/lib/* | scripts/test/harness/*) ;; scripts/*.sh | deploy/bin/*) executable "$p" || fail "$doc" "$ln" "$p is not executable" ;; esac
+      [ ! -f "$p" ] || ! is_command "$p" || executable "$p" || fail "$doc" "$ln" "$p is not executable"
     else
       fail "$doc" "$ln" "$w does not exist"
     fi
-  done < <(grep -n -o -E '(^|[^[:alnum:]_./-])(\.\.?/)*(scripts|deploy/bin)/[[:alnum:]_./-]*[[:alnum:]_/-]' "$doc" |
+  done < <(md prose "$doc" | grep -o -E '^[0-9]+:|(^|[^[:alnum:]_./-])(\.\.?/)*(scripts|deploy/bin)/[[:alnum:]_./-]*[[:alnum:]_/-]' |
+    awk '/^[0-9]+:$/ { n = $0; next } { print n $0 }' |
     sed -E 's/^([0-9]+):[^.sd]?/\1:/' || true)
 
   while IFS=$'\t' read -r pat why; do
@@ -297,12 +371,20 @@ while IFS= read -r doc; do
   while IFS=$'\t' read -r ln text; do
     case "$text" in
       *scripts/* | *deploy/bin/*)
+        cdseen=0
         while IFS= read -r cmd; do
           IFS=$'\037' read -r -a ws <<<"$cmd" || true
-          [ "${#ws[@]}" -gt 0 ] && check_command "$doc" "$ln" "${ws[@]}"
+          [ "${#ws[@]}" -gt 0 ] || continue
+          check_command "$doc" "$ln" "$cdseen" "${ws[@]}"
+          [ "${ws[0]}" != cd ] || cdseen=1
         done < <(words <<<"$text")
         ;;
     esac
+    if [ -n "$families" ]; then
+      for w in $(grep -oE "(^|[^A-Za-z0-9_])($families)[A-Z0-9_]*[A-Z0-9]" <<<"$text" | grep -oE '[A-Z][A-Z0-9_]*$' | sort -u || true); do
+        read_by_code "$w" || fail "$doc" "$ln" "$w: no code reads it"
+      done
+    fi
     case "$text" in
       */*)
         p="${text#./}"
