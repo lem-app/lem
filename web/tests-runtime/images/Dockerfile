@@ -7,11 +7,13 @@
 # images are built; the harness runs on an internal network.
 
 # Same pins as docker/go.Dockerfile and e2e/images/Dockerfile.
-FROM golang:1.27-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS go-build
+FROM golang:1.27-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS go-deps
 ENV GOTOOLCHAIN=local GOFLAGS=-mod=readonly CGO_ENABLED=0
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download && go mod verify
+
+FROM go-deps AS go-build
 COPY internal ./internal
 COPY web/tests-runtime/fakehost ./web/tests-runtime/fakehost
 RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build \
@@ -24,11 +26,13 @@ USER 10001:10001
 CMD ["fakehost"]
 
 # --- the dashboard ----------------------------------------------------------
-FROM node:26-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS dash-build
+FROM node:26-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS dash-deps
 RUN npm install -g --silent pnpm@10.34.9
 WORKDIR /src/web/dashboard
 COPY web/dashboard/package.json web/dashboard/pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile --silent
+
+FROM dash-deps AS dash-build
 WORKDIR /src
 COPY internal/control/web ./internal/control/web
 COPY internal/protocol/wire/schema.json ./internal/protocol/wire/schema.json
@@ -57,7 +61,7 @@ COPY web/tests-runtime/config/gen-certs.sh /usr/local/bin/gen-certs.sh
 CMD ["gen-certs.sh"]
 
 # --- Playwright: the runner and its browsers --------------------------------
-FROM mcr.microsoft.com/playwright:v1.65.0-noble@sha256:9beb546099e11f52d62e505537914870e01a67e0e6b00ae41da4775324e73dbe AS playwright
+FROM mcr.microsoft.com/playwright:v1.65.0-noble@sha256:9beb546099e11f52d62e505537914870e01a67e0e6b00ae41da4775324e73dbe AS playwright-deps
 RUN apt-get update -qq \
  && apt-get install -y -qq --no-install-recommends libnss3-tools >/dev/null \
  && rm -rf /var/lib/apt/lists/* \
@@ -65,6 +69,8 @@ RUN apt-get update -qq \
 WORKDIR /rt/tests
 COPY web/tests-runtime/tests/package.json web/tests-runtime/tests/pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile --silent
+
+FROM playwright-deps AS playwright
 # The label derivation, for computing resource origins in the specs.
 COPY internal/control/web/lem-label.js internal/control/web/lem-protocol.js /rt/runtime/
 COPY web/tests-runtime/config/playwright-entry.sh /usr/local/bin/playwright-entry.sh

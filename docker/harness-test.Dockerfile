@@ -43,6 +43,16 @@ COPY --chown=10001:10001 deploy/bin /work/repo/deploy/bin
 COPY --chown=10001:10001 web/dashboard/scripts/check-rules.mjs /work/repo/web/dashboard/scripts/check-rules.mjs
 # The host guard hook's wiring (scripts/hooks/host-guard.sh).
 COPY --chown=10001:10001 .claude/settings.json /work/repo/.claude/settings.json
+# The test Dockerfiles and what their dependency stages copy, for the
+# dependency images' hash and trust (section 29). Outside the repository's tree.
+COPY --chown=10001:10001 docker/go.Dockerfile /work/deps/docker/go.Dockerfile
+COPY --chown=10001:10001 web/tests-runtime/images/Dockerfile /work/deps/web/tests-runtime/images/Dockerfile
+COPY --chown=10001:10001 e2e/images/Dockerfile /work/deps/e2e/images/Dockerfile
+COPY --chown=10001:10001 go.mod go.sum /work/deps/
+COPY --chown=10001:10001 web/dashboard/package.json web/dashboard/pnpm-lock.yaml /work/deps/web/dashboard/
+COPY --chown=10001:10001 web/tests-runtime/tests/package.json web/tests-runtime/tests/pnpm-lock.yaml /work/deps/web/tests-runtime/tests/
+COPY --chown=10001:10001 e2e/tests/package.json e2e/tests/pnpm-lock.yaml /work/deps/e2e/tests/
+COPY --chown=10001:10001 deploy/pins.env /work/deps/deploy/pins.env
 USER 10001:10001
 ENV HOME=/home/t LEM_HARNESS_TEST_CONTAINER=1
 WORKDIR /work/repo
