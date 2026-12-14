@@ -22,8 +22,9 @@
 FROM node:26-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS node
 
 # golang:1.27-bookworm (Go 1.27.4), pinned by digest. With GOTOOLCHAIN=local,
-# go.mod's go line must not name a newer Go than this.
-FROM golang:1.27-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34
+# go.mod's go line must not name a newer Go than this. go-deps is everything
+# that depends on no source file: CI pulls it prebuilt (scripts/lib/build.sh).
+FROM golang:1.27-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS go-deps
 
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 
@@ -83,6 +84,7 @@ RUN mkdir -p /home/lem/.cache/go-build
 COPY --chown=lem:lem go.mod go.sum ./
 RUN go mod download && go mod verify
 
+FROM go-deps
 COPY --chown=lem:lem cmd ./cmd
 COPY --chown=lem:lem internal ./internal
 # The shared protocol test vectors, read by the Go and the JavaScript tests.
