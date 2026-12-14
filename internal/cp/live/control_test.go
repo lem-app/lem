@@ -50,6 +50,7 @@ func challenge(t *testing.T, w *world) (*cptest.Socket, *wire.AuthChallenge) {
 // a wrong key version are each 4001; a revoked machine with a valid
 // signature is 4010.
 func TestAuthenticationFailures(t *testing.T) {
+	parallel(t)
 	t.Run("replayed auth.response", func(t *testing.T) {
 		w := enrolled(t)
 		s1, ch1 := challenge(t, w)
@@ -131,6 +132,7 @@ func TestAuthenticationFailures(t *testing.T) {
 // nothing (the misfire test); a session that never acks is closed and was
 // never routable.
 func TestTokenContinuityAcrossReconnects(t *testing.T) {
+	parallel(t)
 	w := enrolled(t)
 	ctl := w.m.Connect(t, w.h)
 	ctl.Close()
@@ -170,6 +172,7 @@ func TestTokenContinuityAcrossReconnects(t *testing.T) {
 // machine.duplicate_session and the older is closed 4009; a half-open old
 // socket raises nothing.
 func TestDuplicateSessions(t *testing.T) {
+	parallel(t)
 	t.Run("both alive", func(t *testing.T) {
 		w := enrolled(t)
 		first := w.m.Connect(t, w.h)
@@ -214,6 +217,7 @@ func TestDuplicateSessions(t *testing.T) {
 // earlier closed with 4009, and only an earlier session that answers its
 // ping may raise machine.duplicate_session.
 func TestSessionOrderIsTheHandshakes(t *testing.T) {
+	parallel(t)
 	for name, halfOpen := range map[string]bool{"both alive": false, "earlier half-open": true} {
 		t.Run(name, func(t *testing.T) {
 			w := enrolled(t)
@@ -283,6 +287,7 @@ func engineVersion(t *testing.T, w *world) string {
 // Oversized, unknown, wrong-version and out-of-place messages close the
 // session with 4002.
 func TestProtocolViolations(t *testing.T) {
+	parallel(t)
 	cases := map[string]func(w *world, s *cptest.Socket){
 		"oversized": func(w *world, s *cptest.Socket) {
 			s.SendRaw([]byte(`{"v":1,"type":"heartbeat","id":"` + cptest.Env().ID + `","ts":1,"pad":"` + strings.Repeat("x", 300<<10) + `"}`))
@@ -330,6 +335,7 @@ func TestProtocolViolations(t *testing.T) {
 // Unauthenticated sockets cannot evict, block or impersonate an enrolled
 // machine's session.
 func TestUnauthenticatedSocketsCannotEvict(t *testing.T) {
+	parallel(t)
 	w := enrolled(t)
 	ctl := w.m.Connect(t, w.h)
 	// Many sockets from another address that never answer, and one that
@@ -369,6 +375,7 @@ func TestUnauthenticatedSocketsCannotEvict(t *testing.T) {
 // The signaling socket is a cookie route: it needs the session and the
 // exact Origin, and its own message caps.
 func TestSignalingSocketRules(t *testing.T) {
+	parallel(t)
 	w := setup(t)
 	for name, hdr := range map[string]http.Header{"no Origin": {}, "app origin": {"Origin": {cptest.AppOrigin}}} {
 		if _, resp, err := w.b.DialSignal(hdr); err == nil || resp == nil || resp.StatusCode != http.StatusForbidden {

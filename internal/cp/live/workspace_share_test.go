@@ -33,6 +33,7 @@ import (
 // not_found as with a share that does not exist; nothing reaches the
 // engine. Bob's own connection with it works, so the share is live.
 func TestWorkspaceForeignShareGainsNothing(t *testing.T) {
+	parallel(t)
 	w := sharingSetup(t, false)
 	act := w.give(w.bob, trm, "terminal.viewer")
 	w.snap(item(act))
@@ -65,6 +66,7 @@ func TestWorkspaceForeignShareGainsNothing(t *testing.T) {
 // each is refused, and nothing is stored. One pane through either share is
 // stored.
 func TestWorkspaceTwoPanesOnOneSharedAppThroughTwoSharesRefused(t *testing.T) {
+	parallel(t)
 	w := appSetup(t, wire.VersionAppSharing, false)
 	one, two := w.give(w.bob, app1, use), w.give(w.bob, app1, use)
 	w.snap(item(one), item(two))

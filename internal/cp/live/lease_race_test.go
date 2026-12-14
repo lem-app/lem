@@ -30,6 +30,7 @@ import (
 // and the send is never sent the extension. The race is made certain by
 // reconnecting the engine inside the hook between check and send.
 func TestLeaseExtendRace(t *testing.T) {
+	parallel(t)
 	for _, tc := range []struct {
 		name    string
 		setup   func(t *testing.T) (*sworld, wire.ShareView)

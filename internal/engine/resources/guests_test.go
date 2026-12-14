@@ -38,6 +38,7 @@ import (
 // just after a viewer's (dropped) input; the owner's next copy reaches the
 // owner alone.
 func TestGuestInputOpensNoCopyGate(t *testing.T) {
+	parallel(t)
 	e := newEnv(t)
 	const window = 600 * time.Millisecond
 	e.copyWindow = window
@@ -129,6 +130,7 @@ func TestGuestInputOpensNoCopyGate(t *testing.T) {
 // says so once in the join line; the watch comes back as the last typist
 // detaches, and reads the panes from the owner's next input, not before.
 func TestTypistPausesProgramCopy(t *testing.T) {
+	parallel(t)
 	e := newEnv(t)
 	rec := &countingRunner{Runner: e.runner}
 	e.runner = rec
@@ -234,6 +236,7 @@ func TestTypistPausesProgramCopy(t *testing.T) {
 // pause: the watch is not started and stopped again, and the pause is not
 // said again. One who stays away gets it back after the delay.
 func TestTypistReturnKeepsCopyPause(t *testing.T) {
+	parallel(t)
 	e := newEnv(t)
 	a := e.createTerminal("a")
 	own, _ := e.attach(a)
@@ -287,6 +290,7 @@ func TestTypistReturnKeepsCopyPause(t *testing.T) {
 // line's own text. It is quoted, and loses any quote of its own, so a
 // name such as `Bob left, Carol joined (can type)` reads as one name.
 func TestJoinLineNameQuoted(t *testing.T) {
+	parallel(t)
 	e := newEnv(t)
 	rec := &countingRunner{Runner: e.runner}
 	e.runner = rec
@@ -334,6 +338,7 @@ func TestJoinLineNameQuoted(t *testing.T) {
 // notwithstanding. Without this, that test could pass on a tmux where the
 // control does nothing.
 func TestViewAtSYNSizePlanted(t *testing.T) {
+	parallel(t)
 	e := newEnv(t)
 	e.m.hooks.viewAtSYNSize = true
 	a := e.createTerminal("a")
@@ -378,6 +383,7 @@ func TestViewAtSYNSizePlanted(t *testing.T) {
 // attachment stays, and a new view attachment is refused while the
 // binding stays. With safe bindings, the viewer stays.
 func TestViewGuardEndsViewersOnUnsafeBinding(t *testing.T) {
+	// Serial: viewGuardEvery is the package's, read by every manager's guard.
 	old := viewGuardEvery
 	viewGuardEvery = 200 * time.Millisecond
 	t.Cleanup(func() { viewGuardEvery = old })

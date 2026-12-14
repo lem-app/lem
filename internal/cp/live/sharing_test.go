@@ -299,6 +299,7 @@ func same(a, b *cptest.Response) bool { return a.Status == b.Status && bytes.Equ
 // naming a share, is the uniform not_found an unknown path gets, byte for
 // byte.
 func TestSharingOffIsNotFound(t *testing.T) {
+	parallel(t)
 	h := cptest.New(t, cptest.WithFastTiming)
 	b := h.NewBrowser()
 	b.Login("idp", cptest.Alice.Subject)
@@ -357,6 +358,7 @@ func TestSharingOffIsNotFound(t *testing.T) {
 // connection closed, the grant revoked on the engine, revoke_pending
 // cleared once the engine no longer lists it).
 func TestShareFlow(t *testing.T) {
+	parallel(t)
 	w := sharingSetup(t, false)
 	if w.m.Negotiated != wire.VersionSharing {
 		t.Fatalf("negotiated %d", w.m.Negotiated)
@@ -486,6 +488,7 @@ func slowLeases(s *cptest.Setup) {
 // check) and the grant is revoked, as for Stop sharing; Alice cannot
 // leave it, and Bob cannot revoke it.
 func TestShareLeave(t *testing.T) {
+	parallel(t)
 	w := sharingSetup(t, false, slowLeases)
 	s := w.share(trm, "terminal.viewer")
 	sig := w.bob.Signal()
@@ -516,6 +519,7 @@ func TestShareLeave(t *testing.T) {
 // does not have ends the share (resource_gone); an engine that does not
 // answer while offline is unavailable.
 func TestShareConfirmEngineAnswers(t *testing.T) {
+	parallel(t)
 	w := sharingSetup(t, false)
 	sv, tok := w.invite(trm, "terminal.viewer", "")
 	w.accept(w.bob, tok)
@@ -556,6 +560,7 @@ func TestShareConfirmEngineAnswers(t *testing.T) {
 // /v1/operations: only the control plane's own confirmation mints its
 // permit.
 func TestShareGrantNotAPageOperation(t *testing.T) {
+	parallel(t)
 	w := sharingSetup(t, false)
 	doc := `{"key":"op-1","kind":"share.grant","target":{"kind":"terminal","id":"` + trm + `"},"args":{"grant_id":"` +
 		noShare + `","grantee":{"kind":"user","sub":"` + w.bobID + `"},"role":"terminal.typist","not_after":` +
@@ -578,6 +583,7 @@ func strconvMs(t time.Time) string {
 // revoked share, and Carol's under Bob's share, is the uniform not_found
 // a nonexistent machine gets, byte for byte, and mints nothing.
 func TestGuestConnectionRefusedUniformly(t *testing.T) {
+	parallel(t)
 	w := sharingSetup(t, false)
 	carol := w.h.NewBrowser()
 	carol.Login("idp", cptest.Carol.Subject)
@@ -633,6 +639,7 @@ func TestGuestConnectionRefusedUniformly(t *testing.T) {
 // the presence of or connects as its owner (POST /v1/connections without
 // share_id) to nothing: each is the not_found a nonexistent machine gets.
 func TestGranteeHasNoMachineActions(t *testing.T) {
+	parallel(t)
 	w := sharingSetup(t, false)
 	s := w.share(trm, "terminal.typist")
 	stop := protocol.EncodeBase64URL([]byte(`{"key":"op-1","kind":"terminal.stop","target":{"kind":"terminal","id":"` + trm + `"},"args":{}}`))
@@ -680,6 +687,7 @@ func TestGranteeHasNoMachineActions(t *testing.T) {
 // (invitation_mismatch); by ID only with that binding. A link invitation
 // accepted by Carol grants nothing until Alice confirms her.
 func TestInvitationEmailBinding(t *testing.T) {
+	parallel(t)
 	w := sharingSetup(t, false)
 	bound, tok := w.invite(trm, "terminal.viewer", "BOB@example.test")
 	if bound.Email != cptest.Bob.Email {
@@ -736,6 +744,7 @@ func TestInvitationEmailBinding(t *testing.T) {
 // in ten minutes refuse the eleventh even with a valid token
 // (rate_limited). The token is stored only hashed (TestShareFlow).
 func TestInvitationTokenLimits(t *testing.T) {
+	parallel(t)
 	w := sharingSetup(t, false)
 	_, tok := w.invite(trm, "terminal.viewer", "")
 	w.accept(w.bob, tok)
@@ -773,6 +782,7 @@ func TestInvitationTokenLimits(t *testing.T) {
 // page built for another user is user_mismatch; after a step-up it goes
 // through.
 func TestShareStepUp(t *testing.T) {
+	parallel(t)
 	w := sharingSetup(t, false)
 	sv, tok := w.invite(trm, "terminal.viewer", "")
 	w.accept(w.bob, tok)
@@ -806,6 +816,7 @@ func TestShareStepUp(t *testing.T) {
 // is terminal.attach and the mode control; and the connection closes
 // once the session's authentication is 12 hours old.
 func TestTypistNeedsRecentAuth(t *testing.T) {
+	parallel(t)
 	w := sharingSetup(t, false)
 	s := w.shareFor(trm, "terminal.typist", 7*24*time.Hour)
 	w.h.Clock.Advance(6 * time.Hour)
@@ -835,6 +846,7 @@ func TestTypistNeedsRecentAuth(t *testing.T) {
 // before any lease is extended or connection routed, and guest
 // connections wait for its first snapshot.
 func TestRevokeWhileOfflineSentFirst(t *testing.T) {
+	parallel(t)
 	w := sharingSetup(t, false)
 	s := w.share(trm, "terminal.viewer")
 	other := w.share(trm2, "terminal.viewer")
@@ -886,6 +898,7 @@ func TestRevokeWhileOfflineSentFirst(t *testing.T) {
 // disabled, his shares are revoked (grantee_disabled) and their grants
 // too. Blocking between users is not built.
 func TestDisabledAccountsEndShares(t *testing.T) {
+	parallel(t)
 	t.Run("owner", func(t *testing.T) {
 		w := sharingSetup(t, false)
 		s := w.share(trm, "terminal.viewer")
@@ -932,6 +945,7 @@ func TestDisabledAccountsEndShares(t *testing.T) {
 // confirmed within the grace is not marked lost by a snapshot that may
 // predate it.
 func TestReconcileWithEngine(t *testing.T) {
+	parallel(t)
 	w := sharingSetup(t, false)
 	s := w.share(trm, "terminal.viewer")
 	w.snap() // within the grace: the snapshot may predate the grant
@@ -975,6 +989,7 @@ func TestReconcileWithEngine(t *testing.T) {
 // TestSharing: with the control plane restarted across an expiry, the
 // engine's first snapshot came before the first sweep.)
 func TestReconcileLeavesExpiryToTheSweep(t *testing.T) {
+	parallel(t)
 	w := sharingSetup(t, false, func(s *cptest.Setup) {
 		tm := *s.Server.Timing
 		tm.ShareSweep = time.Hour // the snapshot comes first
@@ -1006,6 +1021,7 @@ func plan(over map[string]string) map[string]string {
 // 11th person on a terminal, the 21st pending invitation, and the 21st
 // invitation in a day are limit_reached.
 func TestInvitationLimits(t *testing.T) {
+	parallel(t)
 	w := sharingSetup(t, false, cptest.WithPlans(entitlements.FreePlan(0).PlanValues()))
 	var first wire.ShareView
 	for i := range 10 {
@@ -1037,6 +1053,7 @@ func TestInvitationLimits(t *testing.T) {
 // the owner's active-shares limit is counted at confirm, and the
 // guest-connections limit per terminal at connection.
 func TestShareAndGuestLimits(t *testing.T) {
+	parallel(t)
 	w := sharingSetup(t, false, cptest.WithPlans(plan(map[string]string{"shares": "1", "guest_connections": "1"})))
 	s := w.share(trm, "terminal.viewer")
 	sv, tok := w.invite(trm2, "terminal.viewer", "")
@@ -1061,6 +1078,7 @@ func TestShareAndGuestLimits(t *testing.T) {
 // connection is not_found even under an active share, and no version-2
 // member (policy.revoke grants) is ever sent to it.
 func TestOldEngine(t *testing.T) {
+	parallel(t)
 	w := sharingSetup(t, true)
 	if w.m.Negotiated != wire.Version {
 		t.Fatalf("negotiated %d", w.m.Negotiated)
@@ -1093,6 +1111,7 @@ func TestOldEngine(t *testing.T) {
 // is bad_request, and one past the intake's limits is rate_limited naming
 // the deployment's abuse contact.
 func TestShareReports(t *testing.T) {
+	parallel(t)
 	w := sharingSetup(t, false)
 	s := w.share(trm, "terminal.viewer")
 	r := w.bob.Do(http.MethodPost, "/v1/reports", map[string]string{"share_id": s.ID, "reason": "spam", "text": "x"})
