@@ -56,9 +56,7 @@
 # concurrency group per pull request: a newer event's run cancels the older
 # one, whose `gate` sees its cancelled jobs and is red (green only if every
 # job it asked for had already passed). Each queue run has a group of its
-# own: none cancels another, nor a pull request's. In the queue each job
-# also has a group per pull request (the plan's `supersede`): a rebuilt
-# group's run cancels the jobs of the run it replaces.
+# own: none cancels another, nor a pull request's.
 # scripts/gate.sh runs this gate locally.
 #
 # No `continue-on-error`: a red gate must be red.
@@ -102,8 +100,14 @@ jobs:
       full: ${{ steps.paths.outputs.full }}
       plan_ok: ${{ steps.paths.outputs.plan_ok }}
       tree: ${{ steps.tree.outputs.tree }}
-      supersede: ${{ steps.supersede.outputs.key }}
     steps:
+      # A replaced queue group's ref is deleted: its run stops here. Only
+      # "no such ref" (2) stops it; a failed lookup goes on, a live run too.
+      - name: This queue group is still live
+        if: github.event_name == 'merge_group'
+        shell: bash
+        run: |
+          rc=0; git ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_REF" >/dev/null || rc=$?; [ "$rc" != 2 ] || { echo "::error::$GITHUB_REF is gone: this queue group was replaced"; exit 1; }
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -171,45 +175,19 @@ jobs:
           overwrite: true
           if-no-files-found: error
 
-      # In the queue, the key of each job's concurrency group: the pull
-      # request and its base branch, from the group's ref
-      # (gh-readonly-queue/<base>/pr-<N>-<base sha>). When an entry ahead
-      # leaves, GitHub rebuilds the group on a new ref and starts a new run,
-      # whose jobs then cancel the old run's. Expressions cannot cut a
-      # string, so the plan does. Last of the plan, so a run whose ref the
-      # queue has already deleted stops here and cannot cancel the new run's
-      # jobs. No key (any other event, an unknown ref): a group per run.
-      - name: The queue entry this run is for
-        id: supersede
-        if: github.event_name == 'merge_group'
-        shell: bash
-        env:
-          QUEUE_BASE_REF: ${{ github.event.merge_group.base_ref }}
-        run: |
-          set -euo pipefail
-          b="${QUEUE_BASE_REF#refs/heads/}"
-          # The ref's match last: BASH_REMATCH is the last =~'s.
-          if [[ "$b" =~ ^[A-Za-z0-9._/-]+$ && "$GITHUB_REF" =~ ^refs/heads/gh-readonly-queue/(.+)/pr-([0-9]+)-[0-9a-f]{40}$ && "${BASH_REMATCH[1]}" == "$b" ]]; then
-            echo "key=pr-${BASH_REMATCH[2]}:$b" | tee -a "$GITHUB_OUTPUT"
-          else
-            echo "::warning::$GITHUB_REF is not a queue ref for $b: this run's jobs get a group of their own"
-          fi
-          rc=0
-          git ls-remote --exit-code origin "$GITHUB_REF" >/dev/null || rc=$?
-          if [ "$rc" = 2 ]; then
-            echo "::error::$GITHUB_REF is gone: the queue replaced or dropped this group"
-            exit 1
-          fi
-
   license-headers:
     name: license-headers
     needs: plan
-    concurrency:
-      group: ${{ format('gate-job:license-headers:{0}', needs.plan.outputs.supersede || github.run_id) }}
-      cancel-in-progress: true
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
+      # A replaced queue group's ref is deleted: its run stops here. Only
+      # "no such ref" (2) stops it; a failed lookup goes on, a live run too.
+      - name: This queue group is still live
+        if: github.event_name == 'merge_group'
+        shell: bash
+        run: |
+          rc=0; git ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_REF" >/dev/null || rc=$?; [ "$rc" != 2 ] || { echo "::error::$GITHUB_REF is gone: this queue group was replaced"; exit 1; }
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -231,9 +209,6 @@ jobs:
   dashboard:
     name: dashboard
     needs: plan
-    concurrency:
-      group: ${{ format('gate-job:dashboard:{0}', needs.plan.outputs.supersede || github.run_id) }}
-      cancel-in-progress: true
     if: needs.plan.outputs.dashboard == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -241,6 +216,13 @@ jobs:
       run:
         working-directory: web/dashboard
     steps:
+      # A replaced queue group's ref is deleted: its run stops here. Only
+      # "no such ref" (2) stops it; a failed lookup goes on, a live run too.
+      - name: This queue group is still live
+        if: github.event_name == 'merge_group'
+        shell: bash
+        run: |
+          rc=0; git ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_REF" >/dev/null || rc=$?; [ "$rc" != 2 ] || { echo "::error::$GITHUB_REF is gone: this queue group was replaced"; exit 1; }
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -288,13 +270,17 @@ jobs:
   go:
     name: go (gate)
     needs: plan
-    concurrency:
-      group: ${{ format('gate-job:go:{0}', needs.plan.outputs.supersede || github.run_id) }}
-      cancel-in-progress: true
     if: needs.plan.outputs.go == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
+      # A replaced queue group's ref is deleted: its run stops here. Only
+      # "no such ref" (2) stops it; a failed lookup goes on, a live run too.
+      - name: This queue group is still live
+        if: github.event_name == 'merge_group'
+        shell: bash
+        run: |
+          rc=0; git ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_REF" >/dev/null || rc=$?; [ "$rc" != 2 ] || { echo "::error::$GITHUB_REF is gone: this queue group was replaced"; exit 1; }
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -314,13 +300,17 @@ jobs:
   harness:
     name: harness tests
     needs: plan
-    concurrency:
-      group: ${{ format('gate-job:harness:{0}', needs.plan.outputs.supersede || github.run_id) }}
-      cancel-in-progress: true
     if: needs.plan.outputs.harness == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
+      # A replaced queue group's ref is deleted: its run stops here. Only
+      # "no such ref" (2) stops it; a failed lookup goes on, a live run too.
+      - name: This queue group is still live
+        if: github.event_name == 'merge_group'
+        shell: bash
+        run: |
+          rc=0; git ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_REF" >/dev/null || rc=$?; [ "$rc" != 2 ] || { echo "::error::$GITHUB_REF is gone: this queue group was replaced"; exit 1; }
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -331,13 +321,17 @@ jobs:
   go-race-cp:
     name: go -race (control plane, protocol)
     needs: plan
-    concurrency:
-      group: ${{ format('gate-job:go-race-cp:{0}', needs.plan.outputs.supersede || github.run_id) }}
-      cancel-in-progress: true
     if: needs.plan.outputs.go_race_cp == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
+      # A replaced queue group's ref is deleted: its run stops here. Only
+      # "no such ref" (2) stops it; a failed lookup goes on, a live run too.
+      - name: This queue group is still live
+        if: github.event_name == 'merge_group'
+        shell: bash
+        run: |
+          rc=0; git ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_REF" >/dev/null || rc=$?; [ "$rc" != 2 ] || { echo "::error::$GITHUB_REF is gone: this queue group was replaced"; exit 1; }
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -350,9 +344,6 @@ jobs:
   runtime:
     name: runtime (chromium ${{ matrix.shard }}/4)
     needs: plan
-    concurrency:
-      group: ${{ format('gate-job:runtime-{1}:{0}', needs.plan.outputs.supersede || github.run_id, matrix.shard) }}
-      cancel-in-progress: true
     if: needs.plan.outputs.runtime == 'true'
     runs-on: ubuntu-24.04
     strategy:
@@ -361,6 +352,13 @@ jobs:
         shard: [1, 2, 3, 4]
     timeout-minutes: 20
     steps:
+      # A replaced queue group's ref is deleted: its run stops here. Only
+      # "no such ref" (2) stops it; a failed lookup goes on, a live run too.
+      - name: This queue group is still live
+        if: github.event_name == 'merge_group'
+        shell: bash
+        run: |
+          rc=0; git ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_REF" >/dev/null || rc=$?; [ "$rc" != 2 ] || { echo "::error::$GITHUB_REF is gone: this queue group was replaced"; exit 1; }
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -399,13 +397,17 @@ jobs:
   e2e-smoke:
     name: e2e (smoke)
     needs: plan
-    concurrency:
-      group: ${{ format('gate-job:e2e-smoke:{0}', needs.plan.outputs.supersede || github.run_id) }}
-      cancel-in-progress: true
     if: needs.plan.outputs.e2e == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
+      # A replaced queue group's ref is deleted: its run stops here. Only
+      # "no such ref" (2) stops it; a failed lookup goes on, a live run too.
+      - name: This queue group is still live
+        if: github.event_name == 'merge_group'
+        shell: bash
+        run: |
+          rc=0; git ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_REF" >/dev/null || rc=$?; [ "$rc" != 2 ] || { echo "::error::$GITHUB_REF is gone: this queue group was replaced"; exit 1; }
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -441,9 +443,6 @@ jobs:
   # The control plane's e2e set (e2e_cp), or every lane (e2e_full).
   e2e:
     needs: plan
-    concurrency:
-      group: ${{ format('gate-job:e2e:{0}', needs.plan.outputs.supersede || github.run_id) }}
-      cancel-in-progress: true
     if: needs.plan.outputs.e2e_cp == 'true'
     uses: ./.github/workflows/e2e.yml
     with:
@@ -451,9 +450,6 @@ jobs:
 
   runtime-full:
     needs: plan
-    concurrency:
-      group: ${{ format('gate-job:runtime-full:{0}', needs.plan.outputs.supersede || github.run_id) }}
-      cancel-in-progress: true
     if: needs.plan.outputs.runtime_full == 'true'
     permissions:
       contents: read
@@ -462,9 +458,6 @@ jobs:
 
   go-full:
     needs: plan
-    concurrency:
-      group: ${{ format('gate-job:go-full:{0}', needs.plan.outputs.supersede || github.run_id) }}
-      cancel-in-progress: true
     if: needs.plan.outputs.go_full == 'true'
     permissions:
       contents: read
@@ -473,9 +466,6 @@ jobs:
 
   bundle:
     needs: plan
-    concurrency:
-      group: ${{ format('gate-job:bundle:{0}', needs.plan.outputs.supersede || github.run_id) }}
-      cancel-in-progress: true
     if: needs.plan.outputs.bundle == 'true'
     permissions:
       contents: read
@@ -484,9 +474,6 @@ jobs:
 
   installer:
     needs: plan
-    concurrency:
-      group: ${{ format('gate-job:installer:{0}', needs.plan.outputs.supersede || github.run_id) }}
-      cancel-in-progress: true
     if: needs.plan.outputs.installer == 'true'
     permissions:
       contents: read
@@ -495,9 +482,6 @@ jobs:
 
   macos:
     needs: plan
-    concurrency:
-      group: ${{ format('gate-job:macos:{0}', needs.plan.outputs.supersede || github.run_id) }}
-      cancel-in-progress: true
     if: needs.plan.outputs.macos == 'true'
     permissions:
       contents: read
@@ -506,9 +490,6 @@ jobs:
 
   macos-installer:
     needs: plan
-    concurrency:
-      group: ${{ format('gate-job:macos-installer:{0}', needs.plan.outputs.supersede || github.run_id) }}
-      cancel-in-progress: true
     if: needs.plan.outputs.macos_installer == 'true'
     permissions:
       contents: read
