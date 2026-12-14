@@ -13,45 +13,12 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * Armed buttons (the copy question, the own-tab confirm page): a button
- * takes nothing until ARM_MS after the later of the page becoming visible
- * and focused and the last press anywhere (a pointer press or a key). A
- * click counts only when its press began on that button while armed; a
- * key's click, only when the Enter or Space that made it went down on that
- * button while armed. So a site that opens the page under a double-click,
- * or under keys pressed again and again, lands nothing on it.
- *
- * A click with no press at all (detail
- * 0, and no Enter or Space went down: assistive technology's activation,
- * which presses nothing) is taken once the button is armed. Such a click
- * cannot come from another site: the dashboard is never framed
- * (frame-ancestors 'none', COOP same-origin), and a key pressed before the
- * button armed disarms it and is not the press that counts.
- *
- * What the page shows is part of the wait: when `shown` changes (names or a
- * role arriving after the page appeared), the button disarms and the wait
- * starts again, so a click aimed at the page before cannot land on what it
- * became. It disarms in a layout effect, in the same commit as the new
- * content: a passive effect runs a frame or more later, and a press in
- * that gap would count on content shown for less than the wait.
- *
- * A press it does not take says so: the button's label reads NOT_READY
- * until the button arms, so a person whose press was too early sees why
- * nothing happened and presses again once it says its label. The refusal
- * starts the wait again (it changes what the page shows), and the wait's
- * end both arms the button and gives it its label back, in one state
- * update from one timer: the label never says NOT_READY on an armed button
- * nor its own label on a refused, unarmed one. (Two timers, one arming at
- * 800 ms and one ending the label at 1500 ms, let an armed button say
- * NOT_READY, then disarmed it again under its own label.) The relabel moves
- * nothing: say() stacks both labels in one grid
- * cell, the unused one invisible and aria-hidden, so the button keeps its
- * width in either and no button beside it slides under the pointer.
- *
- * Mark each armed button with data-arm="<name>", wrap its onClick in
- * guard(name, run), and its label in say(name, label).
- */
+// A button takes nothing until ARM_MS after the page is visible, focused and quiet, and only a
+// press begun on it while armed counts:
+// a site that opens the page under repeated clicks or keys lands nothing. A click with no press
+// (assistive technology) is taken
+// once armed: the dashboard is never framed. Arm and label change in one update from one timer,
+// never two.
 
 import {
   createElement,
@@ -63,18 +30,14 @@ import {
   type ReactNode,
 } from 'react';
 
-/** The one wait, for every way the button disarms (a refusal included). */
 export const ARM_MS = 1500;
 export const NOT_READY = 'Not ready yet';
 
-/** The page is shown and has the focus: the wait can start. */
 const ready = (): boolean => document.visibilityState === 'visible' && document.hasFocus();
 
 const armOf = (el: Element | null): string | null =>
   el?.closest('[data-arm]')?.getAttribute('data-arm') ?? null;
 
-/** Armed, and the button whose press was refused since it last armed: one
- * state, so the label and the arm change in the same render. */
 type Arm = { armed: boolean; refused: string | null };
 
 export function useArming(shown = ''): {
@@ -83,17 +46,14 @@ export function useArming(shown = ''): {
   say: (name: string, label: ReactNode) => ReactNode;
 } {
   const [{ armed, refused }, setArm] = useState<Arm>({ armed: false, refused: null });
-  // The same, for the listeners (no render between a press and its click).
   const armedNow = useRef(false);
-  /** The armed button a pointer press began on, if armed as it began. */
   const pressed = useRef<string | null>(null);
-  /** The armed button an Enter or Space went down on, if armed then. */
   const keyed = useRef<string | null>(null);
-  /** Disarms and starts the wait again: the effect's own, for guard. */
   const restart = useRef<() => void>(() => {});
   useLayoutEffect(() => {
-    // What the page shows changed (or it first showed): a press begun
-    // before counts for nothing on what the page is now.
+    // Disarmed in a layout effect, in the same commit as the new content: a press in a passive
+    // effect's gap
+    // would count on content shown for less than the wait.
     pressed.current = null;
     keyed.current = null;
     let timer = 0;
@@ -101,10 +61,9 @@ export function useArming(shown = ''): {
       armedNow.current = false;
       setArm((a) => (a.armed ? { ...a, armed: false } : a));
       window.clearTimeout(timer);
-      if (!ready()) return; // focus or visibility starts it again
+      if (!ready()) return;
       timer = window.setTimeout(() => {
         armedNow.current = true;
-        // The one place it arms; a refusal's label ends with it.
         setArm({ armed: true, refused: null });
       }, ARM_MS);
     };
@@ -139,9 +98,8 @@ export function useArming(shown = ''): {
   }, [shown]);
   const guard = useCallback(
     (name: string, run: () => void) => (e: MouseEvent) => {
-      // detail 0: a click no pointer made (a key's, or assistive
-      // technology's, which presses nothing): the key's press, else armed
-      // (the stated deviation above).
+      // detail 0: a click no pointer made (a key's, or assistive technology's): the key's press,
+      // else armed.
       const ok =
         e.detail === 0
           ? keyed.current === name || (keyed.current === null && armedNow.current)
@@ -162,7 +120,8 @@ export function useArming(shown = ''): {
   const say = useCallback(
     (name: string, label: ReactNode): ReactNode => {
       const no = refused === name;
-      // Both in one cell: the cell is as wide as the wider, whichever shows.
+      // Both labels in one cell, so the button keeps its width and nothing beside it slides under
+      // the pointer.
       const cell = (hidden: boolean, text: ReactNode, key: string) =>
         createElement(
           'span',

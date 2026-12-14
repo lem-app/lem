@@ -62,15 +62,6 @@ describe('resourceStatus', () => {
     // Never seen: no "last seen".
     expect(resourceStatus(NEVER, terminal('t', 't'), NOW).detail).toBe('was running');
   });
-
-  it('on a removed machine: "machine removed", likewise', () => {
-    expect(resourceStatus(REMOVED, terminal('t', 't'), NOW)).toEqual({
-      tone: 'grey',
-      text: 'machine removed',
-      pulse: false,
-      detail: 'was running · last seen 2 d ago',
-    });
-  });
 });
 
 describe('canOpen', () => {

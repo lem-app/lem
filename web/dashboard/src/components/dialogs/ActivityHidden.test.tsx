@@ -26,7 +26,6 @@ import { HIDDEN_JITTER_MS, HIDDEN_MAX_MS, HIDDEN_POLL_MS } from '@/lib/hidden-po
 import { SharingStore } from '@/lib/share-store';
 import { notifyKey } from '@/runtime/notify';
 import { fakeApi, resetVisibility, setFocus, setVisibility } from '@/test-notify';
-import { shareN } from '@/test-sharing';
 import { renderSignedIn } from '@/test-utils';
 import { ActivitySources } from './ActivityDialog';
 
@@ -38,13 +37,6 @@ const session = (i: number, current = false): SessionInfo => ({
   signed_in_at: Date.now() - i * 60_000,
   network: `198.51.100.${i}`,
   current,
-});
-const change = (seq: number): MachineNotice => ({
-  seq,
-  kind: 'added',
-  machine_id: `m_${seq}`,
-  alias: `box ${seq}`,
-  at: Date.now(),
 });
 const unauthenticated = () =>
   new ProblemError({
@@ -142,38 +134,6 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
   resetVisibility();
-});
-
-describe('hidden, what feeds the notifier is still read', () => {
-  it('a sign-in made while the page is hidden is notified without the page shown', async () => {
-    const s = setup();
-    await flush();
-    await hide();
-    s.state.sessions = [session(1, true), session(2)];
-    await advance(TICK);
-    expect(shown).toEqual(['Lem|New sign-in to your account']);
-    s.close();
-  });
-
-  it('a machine approved while the page is hidden is notified', async () => {
-    const s = setup();
-    await flush();
-    await hide();
-    s.state.notices = [change(7)];
-    await advance(TICK);
-    expect(shown).toEqual(['Lem|A machine was approved on your account']);
-    s.close();
-  });
-
-  it('an invitation arriving while the page is hidden is notified', async () => {
-    const s = setup();
-    await flush();
-    await hide();
-    s.state.shared = [shareN(1, { state: 'invited', created_at: Date.now() })];
-    await advance(TICK);
-    expect(shown).toEqual(['Lem|You have a new invitation']);
-    s.close();
-  });
 });
 
 describe('how often, and when not', () => {

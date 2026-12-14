@@ -13,29 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Package entitlements is the one lookup of a user's limits: every
-// per-user limit, for shares and publications alike, and the user's own
-// relay allowance are read through For, so that an operator's override or
-// a future plan changes them without a release. Fixed safety rules no plan
-// changes are not here.
-//
-// A user's limits are the plan's (users.plan; "free" is the only plan this
-// release knows, and a plan it does not know gets the free plan's limits),
-// then each override of entitlement_overrides, one limit for one user,
-// set with `lem-control admin entitle`.
-//
-// The free plan's values come from the deployment: control.json's "plans"
-// block names every limit of plans.free (the hosted service sets FreePlan's
-// figures);
-// a deployment with no plans block enforces no sharing or publishing limit
-// (Unconfigured: "self-hosted means unlimited"). With a plans block, a
-// plan this release does not know gets the configured free plan's limits,
-// never unlimited. The relay allowances are never in the plans block: they
-// stay what the deployment configures (control.json turn.allowance,
-// LEM_TURN_ALLOWANCE in the bundle, for the user's own machines; and
-// turn.shared_allowance, LEM_TURN_SHARED_ALLOWANCE, for what is shared with
-// the user, by default the same): without turn.allowance,
-// relay is unlimited and unmetered, as before.
 package entitlements
 
 import (
@@ -51,71 +28,50 @@ import (
 	"github.com/lem-app/lem/internal/cp/store"
 )
 
-// Unlimited is a count or byte limit that does not limit.
 const Unlimited int64 = -1
 
-// Free is the only plan this release knows.
 const Free = "free"
 
-// MaxGrantDays is the fixed "longest grant at the engine":
-// no plan or override lets a publication live longer.
 const MaxGrantDays = 90
 
-// maxBytes keeps a byte limit within the wire's u53.
+// The wire's u53.
 const maxBytes = int64(1) << 53
 
-// Entitlements are one user's limits, typed. A count or a byte limit is
-// Unlimited or at least 0 (0 allows none: an operator suspends a user's
-// publishing by setting Publications to 0).
+// 0 allows none: an operator suspends a user's publishing by setting Publications to 0.
 type Entitlements struct {
-	// Plan is the user's plan as stored; one this release does not know
-	// has the free plan's limits.
 	Plan string
 
-	// Shares.
-	InvitationsPerDay  int64 // invitations created, per owner per day
-	PendingInvitations int64 // pending invitations sent, per owner
-	ActiveShares       int64 // per owner
-	PeoplePerResource  int64 // people per shared resource
-	GuestConnections   int64 // guest connections at once, per resource
+	InvitationsPerDay  int64
+	PendingInvitations int64
+	ActiveShares       int64
+	PeoplePerResource  int64
+	GuestConnections   int64
 
-	// Publications.
-	Publications             int64         // active publications
-	PublicationCreatesPerDay int64         // per user per day
-	PublicationMaxLifetime   time.Duration // the longest a publication may be set to live
-	VisitorsPerPublication   int64         // visitors at once, carried in the grant
-	VisitorsPerEngine        int64         // visitors at once, per engine
-	VisitorRelayBytes        int64         // visitor relay per user per UTC month, its own pool
-	PeoplePerPublication     int64         // "specific people"
-	WarningPage              bool          // on for link and public publications
-	CustomHostnames          int64         // not enforced yet
-	APIAccess                bool          // API and webhook access, not enforced yet
+	Publications             int64
+	PublicationCreatesPerDay int64
+	PublicationMaxLifetime   time.Duration
+	VisitorsPerPublication   int64
+	VisitorsPerEngine        int64
+	VisitorRelayBytes        int64 // per user per UTC month, its own pool
+	PeoplePerPublication     int64
+	WarningPage              bool
+	CustomHostnames          int64 // not enforced yet
+	APIAccess                bool  // not enforced yet
 
-	// Both.
-	RelayBytes int64 // the user's own relay per UTC month
-	// SharedRelayBytes is the user's relay per UTC month for what is shared
-	// with them: its own pool, so that a shared app
-	// cannot spend what the user's own machines need.
+	RelayBytes int64 // per UTC month
+	// Its own pool, so that a shared app cannot spend what the user's own machines need.
 	SharedRelayBytes int64
 }
 
-// Kind is how a key's value is written and checked.
 type Kind int
 
 const (
-	// Count is a whole number, or unlimited.
 	Count Kind = iota
-	// Bytes is a byte count (a whole number of MB or GB allowed), or
-	// unlimited.
 	Bytes
-	// Days is a whole number of days, 0 to MaxGrantDays.
 	Days
-	// Switch is on or off.
 	Switch
 )
 
-// Key is one overridable limit: its name in entitlement_overrides and in
-// `admin entitle`, and the field it sets.
 type Key struct {
 	Name string
 	Kind Kind
@@ -133,7 +89,6 @@ func key(name string, kind Kind, doc string, f func(*Entitlements) *int64) Key {
 	return Key{Name: name, Kind: kind, Doc: doc, get: g, set: s}
 }
 
-// Keys are every overridable limit.
 var Keys = []Key{
 	key("invitations_per_day", Count, "invitations created per day",
 		func(e *Entitlements) *int64 { return &e.InvitationsPerDay }),
@@ -170,8 +125,6 @@ var Keys = []Key{
 		func(e *Entitlements) *int64 { return &e.SharedRelayBytes }),
 }
 
-// IsRelay reports whether k is one of the relay allowances: set by the
-// deployment (turn.allowance, turn.shared_allowance), never by a plan.
 func (k Key) IsRelay() bool { return k.Name == relayKey || k.Name == sharedRelayKey }
 
 func boolInt(b bool) int64 {
@@ -181,7 +134,6 @@ func boolInt(b bool) int64 {
 	return 0
 }
 
-// KeyByName returns the key called name.
 func KeyByName(name string) (Key, bool) {
 	for _, k := range Keys {
 		if k.Name == name {
@@ -191,10 +143,8 @@ func KeyByName(name string) (Key, bool) {
 	return Key{}, false
 }
 
-// Get is e's value of k, as an override stores it.
 func (k Key) Get(e Entitlements) int64 { return k.get(&e) }
 
-// Valid reports whether v is a value k takes.
 func (k Key) Valid(v int64) bool {
 	switch k.Kind {
 	case Count:
@@ -209,9 +159,6 @@ func (k Key) Valid(v int64) bool {
 	return false
 }
 
-// Parse reads a value of k as the operator writes it: "unlimited" or a
-// whole number for a count; "unlimited", 0 or a byte count (bytes, or a
-// whole number of MB or GB) for bytes; a whole number of days; on or off.
 func (k Key) Parse(s string) (int64, error) {
 	bad := func(what string) error { return fmt.Errorf("%s=%q: %s takes %s", k.Name, s, k.Name, what) }
 	switch k.Kind {
@@ -254,7 +201,6 @@ func (k Key) Parse(s string) (int64, error) {
 	return 0, bad("nothing")
 }
 
-// Format writes v as Parse reads it.
 func (k Key) Format(v int64) string {
 	switch {
 	case k.Kind == Switch && v == 1:
@@ -273,13 +219,6 @@ func (k Key) Format(v int64) string {
 	return strconv.FormatInt(v, 10)
 }
 
-// FreePlan is the free plan's figures, the ones the hosted
-// deployment's plans block sets (internal/cp/config/example.json), with
-// the user's own relay at relay (Unlimited when the deployment sets no
-// allowance), and the relay for what is shared with the user the same
-// (New sets it to turn.shared_allowance when the deployment sets one). A
-// deployment's own free plan is its plans block's, or Unconfigured without
-// one (New).
 func FreePlan(relay int64) Entitlements {
 	return Entitlements{
 		Plan:               Free,
@@ -305,13 +244,6 @@ func FreePlan(relay int64) Entitlements {
 	}
 }
 
-// Unconfigured is the free plan of a deployment with no plans block
-// ("self-hosted means unlimited"): every count and byte
-// limit of sharing and publishing Unlimited, a publication's lifetime the
-// engine's longest grant (MaxGrantDays, a fixed rule no plan lifts), and
-// the two switches as on the hosted plan (the warning page on, API access
-// off: they are safety defaults, not quantities). relay is the user's own
-// relay allowance and that for what is shared with them, as for FreePlan.
 func Unconfigured(relay int64) Entitlements {
 	return Entitlements{
 		Plan:               Free,
@@ -337,9 +269,6 @@ func Unconfigured(relay int64) Entitlements {
 	}
 }
 
-// PlanValues is e written as a plans block's plan: every key but the relay
-// allowances, each value as the block takes it ("20", "unlimited", "5GB",
-// "30", "on").
 func (e Entitlements) PlanValues() map[string]string {
 	out := make(map[string]string, len(Keys)-2)
 	for _, k := range Keys {
@@ -354,20 +283,14 @@ func (e Entitlements) PlanValues() map[string]string {
 	return out
 }
 
-// KnownPlan reports whether this release knows plan.
 func KnownPlan(plan string) bool { return plan == Free }
 
-// relayKey and sharedRelayKey are the keys a plans block may not name: the
-// relay allowances stay turn.allowance and turn.shared_allowance, with
-// their own fail-closed meter.
+// The relay allowances stay the deployment's turn settings, with their own fail-closed meter.
 const (
 	relayKey       = "relay"
 	sharedRelayKey = "relay_shared"
 )
 
-// parsePlan reads one plan of the plans block onto the deployment's relay
-// allowances (relay, shared): every key but the relay allowances named,
-// each value one its key takes, nothing else.
 func parsePlan(name string, values map[string]string, relay, shared int64) (Entitlements, error) {
 	e := Unconfigured(relay)
 	e.SharedRelayBytes = shared
@@ -404,10 +327,6 @@ func parsePlan(name string, values map[string]string, relay, shared int64) (Enti
 	return e, nil
 }
 
-// freeOf is the deployment's free plan: the plans block's, or
-// Unconfigured without one. The relay for what is shared with a user is
-// turn.shared_allowance, or, when the deployment sets none, the same as
-// the user's own (turn.allowance).
 func freeOf(cfg *config.Config) (Entitlements, error) {
 	relay, shared := Unlimited, Unlimited
 	if cfg != nil && cfg.TURN.Allowance > 0 {
@@ -433,27 +352,18 @@ func freeOf(cfg *config.Config) (Entitlements, error) {
 	return parsePlan(Free, free, relay, shared)
 }
 
-// CheckConfig refuses a plans block this release cannot apply (a key it
-// does not know or that is missing, relay, a value its key does not take,
-// a plan other than free): the control plane, and every admin command,
-// stop on it at start-up rather than run with limits other than those
-// written.
+// Refused at start-up rather than run with limits other than those written.
 func CheckConfig(cfg *config.Config) error {
 	_, err := freeOf(cfg)
 	return err
 }
 
-// Lookup reads users' entitlements.
 type Lookup struct {
 	db         *store.DB
 	free       Entitlements
 	configured bool
 }
 
-// New returns the lookup of a deployment: the free plan is the plans
-// block's, or Unconfigured without one; its relay allowance is the
-// configured turn.allowance, Unlimited when that is absent. An error is
-// CheckConfig's.
 func New(db *store.DB, cfg *config.Config) (*Lookup, error) {
 	free, err := freeOf(cfg)
 	if err != nil {
@@ -462,20 +372,14 @@ func New(db *store.DB, cfg *config.Config) (*Lookup, error) {
 	return &Lookup{db: db, free: free, configured: cfg != nil && cfg.Plans != nil}, nil
 }
 
-// Configured reports whether the deployment configures plans; without,
-// sharing and publishing are not limited.
 func (l *Lookup) Configured() bool { return l.configured }
 
-// Plan returns the limits of plan, before any override: the free plan's
-// for a plan this release does not know.
 func (l *Lookup) Plan(plan string) Entitlements {
 	e := l.free // the only plan; an unknown one fails closed to it
 	e.Plan = plan
 	return e
 }
 
-// For is userID's entitlements. store.ErrNotFound if there is no such
-// user.
 func (l *Lookup) For(ctx context.Context, userID string) (Entitlements, error) {
 	rows, err := l.db.UserEntitlementRows(ctx, userID)
 	if err != nil {
@@ -484,8 +388,6 @@ func (l *Lookup) For(ctx context.Context, userID string) (Entitlements, error) {
 	return l.resolve(rows), nil
 }
 
-// ForUsers is the entitlements of each user in ids that exists, by ID, in
-// two reads whatever their number.
 func (l *Lookup) ForUsers(ctx context.Context, ids []string) (map[string]Entitlements, error) {
 	m, err := l.db.EntitlementRowsOf(ctx, ids)
 	if err != nil {
@@ -498,11 +400,8 @@ func (l *Lookup) ForUsers(ctx context.Context, ids []string) (map[string]Entitle
 	return out, nil
 }
 
-// resolve applies the overrides to the plan's limits. An override of a key
-// this release does not know is ignored (a later release's); one whose
-// value its key does not take (written by hand: the admin command and the
-// table's check refuse it) is ignored with a warning, and the plan's value
-// stands.
+// An override of a key this release does not know is a later release's and ignored; one with
+// a value its key does not take is ignored with a warning, and the plan's value stands.
 func (l *Lookup) resolve(rows store.EntitlementRows) Entitlements {
 	e := l.Plan(rows.Plan)
 	for _, o := range rows.Overrides {
@@ -520,14 +419,12 @@ func (l *Lookup) resolve(rows store.EntitlementRows) Entitlements {
 	return e
 }
 
-// Source is where a user's value of a key comes from, for the operator.
 type Source struct {
 	Key      Key
 	Value    int64
-	Override *store.EntitlementOverride // nil: the plan's
+	Override *store.EntitlementOverride
 }
 
-// Explain is userID's entitlements key by key, each with its source.
 func (l *Lookup) Explain(ctx context.Context, userID string) (Entitlements, []Source, error) {
 	rows, err := l.db.UserEntitlementRows(ctx, userID)
 	if err != nil {
@@ -547,7 +444,6 @@ func (l *Lookup) Explain(ctx context.Context, userID string) (Entitlements, []So
 	return e, out, nil
 }
 
-// KeyNames is the keys' names, for a usage line.
 func KeyNames() string {
 	n := make([]string, len(Keys))
 	for i, k := range Keys {

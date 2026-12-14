@@ -13,10 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// "Run on": the machine a new terminal or app goes on, for the terminal and
-// app dialogs. Only an online machine can take one: offline ones are listed,
-// but cannot be chosen.
-
 import { PlusIcon, WifiSlashIcon } from '@phosphor-icons/react';
 import { useState } from 'react';
 import type { MachineSummary } from '@/api/types';
@@ -26,12 +22,9 @@ import { useInventory } from '@/lib/inventory';
 import { navigate } from '@/lib/router';
 
 export interface RunOn {
-  /** Loading, failed, or the machines to offer. */
   state: 'loading' | 'error' | 'ok';
   error: string;
-  /** Active machines, online or not. */
   machines: MachineSummary[];
-  /** The machine chosen: the preset one if online, else the first online. */
   machine: MachineSummary | undefined;
   choose: (machineId: string) => void;
 }
@@ -70,7 +63,6 @@ export function RunOnField({ runOn, disabled }: { runOn: RunOn; disabled?: boole
   );
 }
 
-/** Instead of the form: the machines are loading, unreadable, or none is online. */
 export function RunOnUnavailable({ runOn, onLeave }: { runOn: RunOn; onLeave: () => void }) {
   const { reload } = useInventory();
   if (runOn.state === 'loading')

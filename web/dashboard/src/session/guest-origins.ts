@@ -13,21 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * When an app shared with the user ends, the dashboard
- * clears that one origin as sign-out does, once no tab
- * frames it. Tidiness, not a control: the guest's browser is his.
- *
- * The guest's frame of a shared app is on his own label (core over the
- * control plane, his user ID, the owner's machine and the app), recorded
- * in lem.origins.v1 like his own apps (Workspace.frame), so sign-out
- * clears it with the rest. Here an ended share's entry moves from the
- * recorded list to the pending one and is cleared while no tab holds
- * frames (whenNoFrames); one that cannot be cleared now stays pending, and
- * a later load clears it (clearOnLoad). Opened again through a new share,
- * the frame takes it off the pending list (unpend), as for any origin.
- * Nothing moves while another share of the same app is still open.
- */
+// Tidiness, not a control: the guest's browser is his.
 
 import type { ShareItem } from '@/api/types';
 import { isAppShare, isOver } from '@/lib/sharing';
@@ -37,12 +23,8 @@ import { CLEAR_KEY, clearPending, pendingClears, unpend, whenNoFrames } from './
 export interface GuestTidyDeps {
   storage: Storage;
   cpOrigin: string;
-  /** The signed-in user: the guest. */
   userId: string;
-  /** lem-label.js originCore. */
   core: (ids: { cpOrigin: string; userId: string; machineId: string; resourceId: string }) => Promise<string>;
-  /** Shared with me, read again from the control plane now; null when it
-   * could not be (then nothing moves this pass). */
   reread: () => Promise<readonly ShareItem[] | null>;
   clearOrigin: (e: OriginEntry) => Promise<boolean>;
   gate?: (run: () => Promise<void>) => Promise<boolean>;
@@ -52,25 +34,15 @@ export interface GuestTidyDeps {
 const same = (a: OriginEntry, b: OriginEntry) => a.user_id === b.user_id && a.core === b.core;
 const where = (s: ShareItem) => `${s.machine_id} ${s.resource}`;
 
-/** The apps of `shared` with an ended share and no open one. */
 function endedApps(shared: readonly ShareItem[]): string[] {
   const apps = shared.filter(isAppShare);
   const open = new Set(apps.filter((s) => !isOver(s)).map(where));
   return [...new Set(apps.filter((s) => isOver(s) && !open.has(where(s))).map(where))];
 }
 
-/**
- * The origins of the app shares in `shared` (Shared with me) that are
- * over, with no open share of the same app: moved to pending and cleared,
- * gated. Resolves once the pass is done (or skipped by the gate).
- *
- * `shared` may be a poll old, and another tab may have opened a new share
- * of the same app since. So nothing moves on it alone: the list is read
- * again, and an app open in that fresh list stays; and an origin framed by
- * any tab after that read was asked for stays too (markFramed), whatever
- * the list says. Between the two, an open that the fresh list does not
- * show began after it was asked for, and is caught by its frame time.
- */
+// `shared` may be a poll old and another tab may have opened a new share since: the list is read
+// again,
+// and an origin framed by any tab after that read was asked for stays (markFramed).
 export async function tidyEndedAppShares(deps: GuestTidyDeps, shared: readonly ShareItem[]): Promise<void> {
   const now = deps.now ?? Date.now;
   const originOf = async (w: string): Promise<OriginEntry> => {
@@ -79,8 +51,6 @@ export async function tidyEndedAppShares(deps: GuestTidyDeps, shared: readonly S
     return { user_id: deps.userId, core };
   };
   const recordedNow = (e: OriginEntry) => readOrigins(deps.storage).some((r) => same(r, e));
-  // Only what this browser framed (an origin never recorded has nothing):
-  // with none, the list is not read again.
   const candidates: { w: string; e: OriginEntry }[] = [];
   for (const w of endedApps(shared)) {
     const e = await originOf(w);
@@ -90,27 +60,23 @@ export async function tidyEndedAppShares(deps: GuestTidyDeps, shared: readonly S
   const asked = now();
   const fresh = await deps.reread();
   if (fresh === null) return;
-  // Every active share is in the list (only invitations past the first
-  // page are left out, and none opens anything): an app absent from it is
-  // open through none.
+  // Every active share is in the list (only invitations past the first page are left out): an app
+  // absent from it is open through none.
   const open = new Set(fresh.filter((s) => isAppShare(s) && !isOver(s)).map(where));
-  // From here to the move nothing is awaited in this tab: no share of it
-  // open in the fresh list, still recorded, and not framed since `asked`.
+  // From here to the move nothing is awaited in this tab.
   const moving = candidates
     .filter(({ w, e }) => !open.has(w) && recordedNow(e) && framedAt(deps.storage, e) < asked)
     .map(({ e }) => e);
   if (moving.length === 0) return;
   const pending = pendingClears(deps.storage);
   for (const e of moving) if (!pending.some((p) => same(p, e))) pending.push(e);
-  // Pending first: an entry is never on neither list, so a sign-out in
-  // between still clears it.
+  // Pending first: an entry is never on neither list, so a sign-out in between still clears it.
   writeOrigins(deps.storage, pending, CLEAR_KEY);
   writeOrigins(
     deps.storage,
     readOrigins(deps.storage).filter((r) => !moving.some((m) => same(m, r))),
   );
-  // Another tab's frame() (record, mark, unpend) can land between the
-  // check and the writes: one marked since goes back to it.
+  // Another tab's frame() can land between the check and the writes: one marked since goes back.
   const back = moving.filter((e) => framedAt(deps.storage, e) >= asked);
   for (const e of back) {
     recordOrigin(deps.storage, e);

@@ -29,28 +29,24 @@ import (
 	"time"
 )
 
-// Zone is one hosted zone: its static A records (name → address, a name
-// may be a "*." wildcard) and the record sets the API writes.
 type Zone struct {
-	ID   string // without the /hostedzone/ prefix
-	Apex string // lower case, no trailing dot
+	ID   string
+	Apex string
 
 	mu      sync.Mutex
 	a       map[string]string
-	cname   map[string]string // static CNAME records: name → target
-	rrsets  map[string]*RRSet // key: name + "|" + type
+	cname   map[string]string
+	rrsets  map[string]*RRSet
 	changes int
 }
 
-// RRSet is one record set written through the API.
 type RRSet struct {
-	Name   string // lower case, no trailing dot
+	Name   string
 	Type   string
 	TTL    int64
 	Values []string
 }
 
-// NewZone is an empty zone with the given static A records.
 func NewZone(id, apex string, a map[string]string) *Zone {
 	z := &Zone{ID: id, Apex: strings.TrimSuffix(strings.ToLower(apex), "."), a: map[string]string{}, cname: map[string]string{},
 		rrsets: map[string]*RRSet{}}
@@ -60,7 +56,6 @@ func NewZone(id, apex string, a map[string]string) *Zone {
 	return z
 }
 
-// TXT returns the TXT values written for name.
 func (z *Zone) TXT(name string) []string {
 	z.mu.Lock()
 	defer z.mu.Unlock()
@@ -70,8 +65,6 @@ func (z *Zone) TXT(name string) []string {
 	return nil
 }
 
-// A returns the address for name: an exact record, else the closest
-// wildcard above it, else "".
 func (z *Zone) A(name string) string {
 	name = canonical(name)
 	z.mu.Lock()
@@ -88,28 +81,24 @@ func (z *Zone) A(name string) string {
 	return ""
 }
 
-// SetCNAME adds a static CNAME record: name is an alias of target.
 func (z *Zone) SetCNAME(name, target string) {
 	z.mu.Lock()
 	defer z.mu.Unlock()
 	z.cname[canonical(name)] = canonical(target)
 }
 
-// CNAME returns the target name is an alias of, or "".
 func (z *Zone) CNAME(name string) string {
 	z.mu.Lock()
 	defer z.mu.Unlock()
 	return z.cname[canonical(name)]
 }
 
-// SetA adds a static A record (a "*." wildcard allowed).
 func (z *Zone) SetA(name, ip string) {
 	z.mu.Lock()
 	defer z.mu.Unlock()
 	z.a[canonical(name)] = ip
 }
 
-// InZone reports whether name is the apex or below it.
 func (z *Zone) InZone(name string) bool {
 	name = canonical(name)
 	return name == z.Apex || strings.HasSuffix(name, "."+z.Apex)
@@ -117,12 +106,10 @@ func (z *Zone) InZone(name string) bool {
 
 func canonical(name string) string { return strings.TrimSuffix(strings.ToLower(name), ".") }
 
-// API is the Route 53 REST API (version 2013-04-01), the calls lego's
-// route53 provider makes, each decided by the IAM policy first.
 type API struct {
 	Zone      *Zone
 	Policy    *Policy
-	AccessKey string // the only access key id accepted
+	AccessKey string
 	Log       func(event string, fields map[string]any)
 }
 
@@ -231,9 +218,6 @@ func (a *API) hostedZone() hostedZone {
 	return hostedZone{ID: "/hostedzone/" + a.Zone.ID, Name: a.Zone.Apex + ".", CallerReference: "lem-bundle-test", ResourceRecordSetCount: 2}
 }
 
-// allowed evaluates the policy, with the caller's address as aws:SourceIp;
-// on a deny it answers AccessDenied, as Route 53 does, and says so in the
-// log.
 func (a *API) allowed(w http.ResponseWriter, r *http.Request, req Request) bool {
 	if req.Context == nil {
 		req.Context = map[string][]string{}

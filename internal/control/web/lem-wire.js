@@ -13,25 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * The browser side of the wire contract (internal/protocol/wire/schema.json,
- * docs/protocol/messages.md), dependency-free.
- *
- *  - parseStrictJSON: JSON text to plain values, refusing what the Go
- *    decoder refuses: duplicate members (also under ASCII case folding),
- *    anything but canonical non-negative integers, lone surrogates, more
- *    than four levels of nesting, trailing data, a top level that is not an
- *    object.
- *  - validate / validateText: a value or a text against a channel of a
- *    contract. The dashboard passes the full schema.json (bundled at build
- *    time); frames use FRAME_CONTRACT, generated from it.
- *  - validateFrameMessage: the schema allowlist for one
- *    postMessage value. Listeners still check event.source, event.origin
- *    and event.ports themselves.
- *
- * Every refusal throws WireError. Go (internal/protocol/wire) and this
- * module agree on every vector in protocol/vectors/wire/ (TestGoAndJSAgreeWire).
- */
+// Must agree with Go (internal/protocol/wire) on every vector in protocol/vectors/wire/.
 
 import { decodeBase64Url, validateOrigin, ProtocolError } from './lem-protocol.js';
 import { FRAME_CONTRACT } from './lem-wire-frame.js';
@@ -49,12 +31,8 @@ export class WireError extends Error {
 const fail = (path, reason) => { throw new WireError(path, reason); };
 const MAX_SAFE = 9007199254740991;
 
-// ---------------------------------------------------------------------------
-// Strict JSON
-
 const asciiFold = (s) => s.replace(/[A-Z]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 32));
 
-/** Parses JSON text strictly; the result's objects have a null prototype. */
 export function parseStrictJSON(text, maxDepth = 4) {
     if (typeof text !== 'string') fail('json', 'not text');
     let i = 0;
@@ -66,7 +44,7 @@ export function parseStrictJSON(text, maxDepth = 4) {
         }
     };
     const str = () => {
-        i++; // opening quote
+        i++;
         let out = '';
         for (;;) {
             if (i >= text.length) fail('json', 'unterminated string');
@@ -172,9 +150,6 @@ export function parseStrictJSON(text, maxDepth = 4) {
     return v;
 }
 
-// ---------------------------------------------------------------------------
-// Validation
-
 function utf8Length(s) {
     let n = 0;
     for (let i = 0; i < s.length; i++) {
@@ -192,10 +167,7 @@ function utf8Length(s) {
     return n;
 }
 
-// C0, DEL, C1, bidi controls, line and paragraph separators, invisible
-// characters (soft hyphen, zero-width space and joiners, word joiner and
-// invisible operators, Mongolian vowel separator, BOM, tag characters) and
-// noncharacters: exactly Go's forbiddenText.
+// Exactly Go's forbiddenText.
 function forbiddenText(cp) {
     return cp < 0x20 || cp === 0x7f || (cp >= 0x80 && cp <= 0x9f) ||
         cp === 0x061c || cp === 0x200e || cp === 0x200f || (cp >= 0x202a && cp <= 0x202e) ||
@@ -205,13 +177,7 @@ function forbiddenText(cp) {
         (cp >= 0xfdd0 && cp <= 0xfdef) || (cp & 0xfffe) === 0xfffe;
 }
 
-/**
- * Text from elsewhere made to fit the text format, as Go's SanitizeText:
- * every character forbiddenText refuses is dropped (a lone surrogate too),
- * and the rest is cut at a character boundary to at most maxBytes of UTF-8.
- * A terminal's title (term.js titleText) and the dashboard's copy of it
- * (runtime/terminal-signals.ts) both go through it. It may return ''.
- */
+// As Go's SanitizeText.
 export function sanitizeText(s, maxBytes) {
     let out = '';
     let n = 0;
@@ -226,15 +192,9 @@ export function sanitizeText(s, maxBytes) {
     return out;
 }
 
-// init.path's rule is the frame contract's own: the app
-// variant's pattern and length, which Go's validator holds to as well.
 const APP_PATH = FRAME_CONTRACT.channels.frame.messages.init.variants
     .find((x) => x.fields.kind.const === 'app').fields.path;
 
-/**
- * Why s is not an app path (init.path, the frame contract's pattern), or
- * null.
- */
 export function appPathError(s) {
     if (typeof s !== 'string') return 'app path: not a string';
     if (s.length > APP_PATH.max_len) return `app path: over ${APP_PATH.max_len} bytes`;
@@ -242,15 +202,7 @@ export function appPathError(s) {
     return null;
 }
 
-/**
- * The content frame's first document: init's path, which
- * only the tab shell sends (lem-frame.js) and the contract's pattern already
- * held (appPathError), checked once more as a browser will resolve it against origin
- * (the frame's own): that origin, no fragment, exactly the path and query
- * given (a path the URL parser rewrites, as an empty query or a character it
- * encodes, is not opened), none of Lem's. Anything else, and no path at all,
- * is the front page, '/'.
- */
+// A path the URL parser would rewrite is not opened; anything refused opens '/'.
 export function appFirstPath(path, origin) {
     if (path === undefined || appPathError(path) !== null) return '/';
     let u;
@@ -310,8 +262,6 @@ function check(contract, spec, v, path) {
     if (spec.one_of) {
         let n = 0;
         for (const alt of spec.one_of) {
-            // An alternative of a later version than the message's is never
-            // matched (schema since on a one_of alternative).
             if (alt !== null && typeof alt === 'object' && alt.since !== undefined &&
                 contract.version !== undefined && alt.since > contract.version) continue;
             try { check(contract, alt, v, path); n++; } catch (e) { if (!(e instanceof WireError)) throw e; }
@@ -356,8 +306,8 @@ function check(contract, spec, v, path) {
             if (!Array.isArray(v) || (Object.getPrototypeOf(v) !== Array.prototype)) fail(path, 'not an array');
             const max = spec.max_items ?? Infinity;
             if (v.length < (spec.min_items ?? 0) || v.length > max) fail(path, `${v.length} items out of range`);
-            // By index, refusing holes: forEach skips them, and a structured
-            // clone can carry a sparse array.
+            // By index, refusing holes: forEach skips them, and a structured clone can carry a
+            // sparse array.
             for (let i = 0; i < v.length; i++) {
                 if (!(i in v)) fail(`${path}[${i}]`, 'hole in a sparse array');
                 check(contract, spec.items, v[i], `${path}[${i}]`);
@@ -370,7 +320,6 @@ function check(contract, spec, v, path) {
     }
 }
 
-// The message's members, with exactly one variant when it has variants.
 function checkMessage(contract, base, m, v, path) {
     const fields = Object.assign(Object.create(null), base, m.fields);
     if (!m.variants) return checkMembers(contract, fields, m.optional ?? [], v, path);
@@ -400,7 +349,6 @@ function checkMembers(contract, fields, optional, v, path) {
             if (optional.includes(k)) continue;
             fail(`${path}.${k}`, 'missing');
         }
-        // A member of a later version than the message's (schema since).
         if (spec !== null && typeof spec === 'object' && spec.since !== undefined &&
             contract.version !== undefined && spec.since > contract.version) {
             fail(`${path}.${k}`, `a member of version ${spec.since}`);
@@ -409,24 +357,12 @@ function checkMembers(contract, fields, optional, v, path) {
     }
 }
 
-// The version a message's members are checked against: its envelope v
-// when that is an integer (the envelope's own spec refuses one the channel
-// does not define), else the version the caller names (an operation
-// document's, that of the session carrying it), else no gating. The
-// contract is wrapped, not changed.
 function versioned(contract, value, version) {
     const v = Object.prototype.hasOwnProperty.call(value, 'v') ? value.v : version;
     // The contract is frozen: its version is shadowed, not assigned.
     return Object.create(contract, { version: { value: Number.isInteger(v) ? v : undefined } });
 }
 
-/**
- * Validates a parsed value against a channel. For the http channel, name
- * is the body expected; for enveloped channels the discriminator names the
- * message and name is null. version, optional, is the control version an
- * operation document is checked at (the session's that carries it; it has
- * no v of its own): without it, no version gating. Returns the message name.
- */
 export function validate(contract, channel, name, value, version) {
     const c = contract.channels[channel];
     if (c === undefined) fail(channel, 'unknown channel');
@@ -445,9 +381,7 @@ export function validate(contract, channel, name, value, version) {
     if (!Object.prototype.hasOwnProperty.call(c.messages, t)) fail(`${channel}.${d}`, `unknown message type ${JSON.stringify(t)}`);
     const m = c.messages[t];
     const ctx = versioned(contract, value, version);
-    // auth.*, hello and hello_ack are always version 1 (schema frozen).
     if (m.frozen && ctx.version !== undefined && ctx.version !== 1) fail(`${t}.v`, 'frozen at version 1');
-    // A message of a later version than this one (schema since).
     if (m.since !== undefined && ctx.version !== undefined && m.since > ctx.version) fail(t, `a message of version ${m.since}`);
     const base = Object.assign(Object.create(null), { [d]: { type: 'string', min_len: 1 } });
     for (const [k, s] of Object.entries(c.envelope.members)) if (k !== d) base[k] = s;
@@ -455,11 +389,6 @@ export function validate(contract, channel, name, value, version) {
     return t;
 }
 
-/**
- * Validates a parsed value against one named type of the contract (for a
- * value that is not a channel message, such as app.discover's opened
- * answer, app_discovery). Returns the type name.
- */
 export function validateType(contract, typeName, value) {
     if (typeof typeName !== 'string' || !Object.prototype.hasOwnProperty.call(contract.types, typeName)) {
         fail(String(typeName), 'unknown type');
@@ -468,10 +397,6 @@ export function validateType(contract, typeName, value) {
     return typeName;
 }
 
-/**
- * Validates message text: size caps, strict parse, then validate (version
- * as there).
- */
 export function validateText(contract, channel, name, text, version) {
     const c = contract.channels[channel];
     if (c === undefined) fail(channel, 'unknown channel');
@@ -495,26 +420,16 @@ export function validateText(contract, channel, name, text, version) {
     return got;
 }
 
-/**
- * The allowlist for one postMessage value: the frame contract,
- * then the message cap measured on its JSON form. Validation follows only
- * the schema's own shapes, so a hostile, deeply nested value is refused at
- * its first unexpected member without being walked. Returns the message
- * type (t). Throws WireError otherwise.
- */
+// Follows only the schema's own shapes, so a hostile, deeply nested value is refused at its first
+// unexpected member without being walked.
 export function validateFrameMessage(value) {
     const t = validate(FRAME_CONTRACT, 'frame', null, value);
     if (utf8Length(JSON.stringify(value)) > FRAME_CONTRACT.channels.frame.max_bytes) fail('frame', 'message over the cap');
     return t;
 }
 
-/**
- * The whole check for a message event, so no listener can
- * forget a part: the sender is exactly the expected window, from exactly
- * the expected origin, with no transferred ports (no frame message carries
- * any), and the value passes validateFrameMessage. Both expectations come
- * from configuration, never from the message. Returns the message type.
- */
+// The whole check in one place so no listener can forget a part. The expectations come from
+// configuration, never from the message.
 export function acceptFrameEvent(event, { source, origin }) {
     if (source === undefined || source === null || typeof origin !== 'string') fail('frame', 'no expected source and origin');
     if (event.source !== source) fail('frame', 'unexpected source');
@@ -523,10 +438,6 @@ export function acceptFrameEvent(event, { source, origin }) {
     return validateFrameMessage(event.data);
 }
 
-/**
- * The contract's ICE rule: every candidate belongs to the single data
- * m-line. Returns the RTCIceCandidateInit to pass to addIceCandidate.
- */
 export function iceCandidateInit(candidate) {
     return { candidate, sdpMid: '0', sdpMLineIndex: 0 };
 }

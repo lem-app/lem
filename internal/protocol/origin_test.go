@@ -44,16 +44,15 @@ type originVectors struct {
 		Host string `json:"host"`
 		OK   bool   `json:"ok"`
 	} `json:"hosts"`
-	// TabHosts are resources' own tab (t) hosts: CP is what the control plane's
-	// regex (IsOriginHost) must say.
+	// CP is what the control plane's regex (IsOriginHost) must say.
 	TabHosts []struct {
 		Host string `json:"host"`
 		CP   bool   `json:"cp"`
 	} `json:"tab_hosts"`
 }
 
-// TestOriginVectors: the Go side (lem-label.test.mjs is the
-// browser side, gen-origin-vectors.mjs the independent generator).
+// lem-label.test.mjs is the browser side, gen-origin-vectors.mjs the
+// independent generator.
 func TestOriginVectors(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join(vectorDir, "vectors", "origin-v1.json"))
 	if err != nil {

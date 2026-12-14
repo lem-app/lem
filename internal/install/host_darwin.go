@@ -25,10 +25,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// DarwinHost is Host on macOS, read only: the mounts from
-// getfsstat(2), a process's executable from the kern.procargs2 sysctl.
-// macOS has no cgroups and no os-release: SelfCgroup and OSRelease are
-// empty, and the installer asks neither on darwin.
 type DarwinHost struct{}
 
 func (DarwinHost) Mountinfo() ([]byte, error) {
@@ -54,12 +50,9 @@ func (DarwinHost) OSRelease() ([]byte, error) { return nil, nil }
 
 var _ Ancestry = DarwinHost{}
 
-// maxAncestors bounds the walk up the process tree (a loop in what
-// kern.proc reports would otherwise not end).
+// A loop in what kern.proc reports would otherwise not end.
 const maxAncestors = 64
 
-// Ancestors walks kern.proc.pid's e_ppid from this process up to launchd:
-// the parent first, PID 1 not included (Ancestry).
 func (DarwinHost) Ancestors() ([]int, error) {
 	var out []int
 	pid := os.Getpid()
@@ -78,18 +71,10 @@ func (DarwinHost) Ancestors() ([]int, error) {
 	return nil, fmt.Errorf("kern.proc: more than %d ancestors", maxAncestors)
 }
 
-// noDev is NODEV, kern.proc's e_tdev for a process with no controlling
-// terminal.
 const noDev = -1
 
-// Detached: this process leads its own session (getsid(0) is its PID), has
-// no controlling terminal (e_tdev is NODEV), and none of its stdin, stdout
-// and stderr is a pipe or a socket, as the setsid re-run has them
-// (/dev/null and a log file). A command typed in a pane is not: the pane's
-// shell leads its session, which has the pane's terminal. The descriptor
-// check keeps out a terminal-less session leader whose output is a pipe
-// into something the bootout ends (a tmux job's run-shell, say): it would
-// survive the signals and die of SIGPIPE at its next write.
+// A command typed in a pane leads a session that has the pane's terminal. The descriptor check
+// keeps out a terminal-less leader writing to a pipe the bootout ends: it would die of SIGPIPE.
 func (DarwinHost) Detached() bool {
 	pid := os.Getpid()
 	sid, err := unix.Getsid(0)
@@ -109,12 +94,8 @@ func (DarwinHost) Detached() bool {
 	return err == nil && kp.Eproc.Tdev == noDev
 }
 
-// Exe is the path pid was executed as (kern.procargs2), with symlinks in
-// it resolved now, as /proc/<pid>/exe reads on Linux. launchd reports the
-// path it was given unresolved, so this is the version a job runs only
-// because the LaunchAgent names V/lem itself, never current/lem: a
-// link that moved since the exec would otherwise name the new version.
-// Another user's process gives EINVAL.
+// launchd reports the path unresolved: it names the version only because the LaunchAgent
+// names V/lem itself, never current/lem.
 func (DarwinHost) Exe(pid int) (string, error) {
 	b, err := unix.SysctlRaw("kern.procargs2", pid)
 	if err != nil {

@@ -27,8 +27,7 @@ import (
 	"github.com/lem-app/lem/internal/release/releasetest"
 )
 
-// engineTarball is an engine tarball whose lem holds the literal binPin, as
-// a build pinning that key does.
+// lem holds the literal binPin, as a build pinning that key does.
 func engineTarball(arch, binPin string) []byte {
 	tmpl := releasetest.DefaultTemplates()
 	return releasetest.Tarball([]releasetest.TarEntry{
@@ -39,25 +38,18 @@ func engineTarball(arch, binPin string) []byte {
 	})
 }
 
-// signedDir is a complete release directory signed by k, with install.sh
-// pinning pin and both engine binaries pinning pin too.
 func signedDir(t *testing.T, k *releasetest.Key, pin string) string {
 	return signedDirPins(t, k, pin, pin, pin)
 }
 
-// signedDirPins is signedDir with each architecture's binary pinning its
-// own literal.
 func signedDirPins(t *testing.T, k *releasetest.Key, pin, amd64Pin, arm64Pin string) string {
 	return signedDirScript(t, k, amd64Pin, arm64Pin, installScript(pin, "no"))
 }
 
-// installScript is a minimal install.sh pinning pin, with its
-// macos_builds line set to macos and the one guard line that reads it.
 func installScript(pin, macos string) string {
 	return "#!/bin/sh\nmain() {\n\trelease_key='" + pin + "'\n\tmacos_builds=" + macos + "\n" + darwinGuardLine + "\n}\nmain \"$@\"\n"
 }
 
-// signedDirScript is signedDirPins with this install.sh.
 func signedDirScript(t *testing.T, k *releasetest.Key, amd64Pin, arm64Pin, script string) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -102,11 +94,9 @@ func pubFile(t *testing.T, k *releasetest.Key) string {
 	return p
 }
 
-// The verification gate: release-publish.sh and the
-// release workflows publish nothing this refuses.
+// release-publish.sh and the release workflows publish nothing this refuses.
 func TestVerifyRefusesWhatMustNotBePublished(t *testing.T) {
-	// The Linux release, with the darwin gate closed whatever its compiled
-	// state: TestDarwinGate* test the gate in both states.
+	// Closed whatever the compiled state: TestDarwinGate* cover both states.
 	released := false
 	k, other := releasetest.NewKey(), releasetest.NewKey()
 	good := signedDir(t, k, k.Public())
@@ -154,13 +144,12 @@ func TestVerifyRefusesWhatMustNotBePublished(t *testing.T) {
 			t.Errorf("%s: %v (want %v)", name, err, c.want)
 		}
 	}
-	// install.sh pinning another key, or none, though signed by k.
 	for name, pin := range map[string]string{"another key": other.Public(), "no key": ""} {
 		if err := verifyGate(released, []string{"-pub", pubFile(t, k), signedDir(t, k, pin)}, &out); err == nil {
 			t.Errorf("install.sh pinning %s was accepted", name)
 		}
 	}
-	// What the shipped binaries pin, every architecture, statically.
+	// Statically, in every architecture's binary.
 	for name, pins := range map[string][2]string{
 		"the arm64 lem pins another key":       {k.Public(), other.Public()},
 		"the amd64 lem pins no key":            {"", k.Public()},
@@ -172,13 +161,10 @@ func TestVerifyRefusesWhatMustNotBePublished(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	// Verified with the wrong public key.
 	if err := verifyGate(released, []string{"-pub", pubFile(t, other), good}, &out); !errors.Is(err, release.ErrUnknownKey) {
 		t.Errorf("wrong key: %v", err)
 	}
-	// The production set (the key in lem-release.pub): a release
-	// signed by any other key, a throwaway one here, is refused, and so is
-	// one with no signature at all.
+	// The production key set: any other signer, a throwaway one here, is refused.
 	if !release.TestKeysBuild() {
 		if len(release.Pinned().IDs()) != 1 {
 			t.Fatalf("a production build pins %v, not the one release key", release.Pinned().IDs())
@@ -194,7 +180,6 @@ func TestVerifyRefusesWhatMustNotBePublished(t *testing.T) {
 	}
 }
 
-// The literal the gate refuses is test key A's, as keys_testkeys.go pins it.
 func TestTestKeyALiteral(t *testing.T) {
 	k, err := releasetest.LoadMinisignKey("../../testdata/minisign/test-a.key")
 	if err != nil {
@@ -209,8 +194,7 @@ func TestTestKeyALiteral(t *testing.T) {
 	}
 }
 
-// The units/ template check and the installer's archive check run before
-// anything is signed.
+// Checked before anything is signed.
 func TestManifestChecksTheTarballs(t *testing.T) {
 	units := t.TempDir()
 	tmpl := releasetest.DefaultTemplates()

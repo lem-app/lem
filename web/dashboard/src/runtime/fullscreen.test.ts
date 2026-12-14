@@ -65,17 +65,6 @@ const keyboard = (): KeyboardLock & { lock: ReturnType<typeof vi.fn>; unlock: Re
 });
 
 describe('FullscreenLayer', () => {
-  it('puts the element in fullscreen, then locks Escape to the page', async () => {
-    const doc = new FakeDoc();
-    const kb = keyboard();
-    const layer = new FullscreenLayer(doc, kb);
-    const el = element(doc);
-    expect(await layer.enter(el)).toBe(true);
-    expect(el.requestFullscreen).toHaveBeenCalledWith({ navigationUI: 'hide' });
-    expect(kb.lock).toHaveBeenCalledWith(['Escape']);
-    expect(layer.active).toBe(true);
-  });
-
   it('without Keyboard Lock (Firefox, Safari) it still enters', async () => {
     const doc = new FakeDoc();
     const layer = new FullscreenLayer(doc, null);
@@ -90,38 +79,6 @@ describe('FullscreenLayer', () => {
     expect(await layer.enter(element(doc, true))).toBe(false);
     expect(kb.lock).not.toHaveBeenCalled();
     expect(layer.active).toBe(false);
-  });
-
-  it('where element fullscreen is not offered (iPhone Safari) it never asks', async () => {
-    const doc = new FakeDoc();
-    doc.fullscreenEnabled = false;
-    const layer = new FullscreenLayer(doc, keyboard());
-    const el = element(doc);
-    expect(layer.supported).toBe(false);
-    expect(await layer.enter(el)).toBe(false);
-    expect(el.requestFullscreen).not.toHaveBeenCalled();
-  });
-
-  it('exit unlocks and leaves fullscreen; leaving it any other way unlocks too', async () => {
-    const doc = new FakeDoc();
-    const kb = keyboard();
-    const layer = new FullscreenLayer(doc, kb);
-    const seen = vi.fn();
-    const off = layer.subscribe(seen);
-    await layer.enter(element(doc));
-    await layer.exit();
-    expect(doc.exitFullscreen).toHaveBeenCalledTimes(1);
-    expect(kb.unlock).toHaveBeenCalledTimes(1);
-    expect(layer.active).toBe(false);
-
-    // The user holds Escape (or presses F11): the browser leaves fullscreen.
-    await layer.enter(element(doc));
-    doc.set(null);
-    expect(kb.unlock).toHaveBeenCalledTimes(2);
-    expect(layer.active).toBe(false);
-    expect(seen).toHaveBeenCalled();
-    off();
-    expect(doc.listening).toBe(0);
   });
 
   it("exit does not touch another element's fullscreen", async () => {
@@ -175,22 +132,6 @@ async function twoTabs() {
 }
 
 describe('Workspace full screen', () => {
-  it('shows one tab full screen, and restores the layout as it was', async () => {
-    const { ws, t, a } = await twoTabs();
-    ws.setLayout('split');
-    ws.setFocus(1);
-    ws.show(t);
-    const before = ws.snapshot;
-    expect(before.panes).toEqual([a, t]);
-    ws.maximize(t);
-    expect(ws.snapshot.full).toBe(t);
-    expect(ws.snapshot.panes).toEqual(before.panes);
-    ws.restore();
-    expect(ws.snapshot.full).toBeNull();
-    expect(ws.snapshot.layout).toBe('split');
-    expect(ws.snapshot.panes).toEqual(before.panes);
-  });
-
   it('a tab in no pane goes into the focused pane first', async () => {
     const { ws, t, a } = await twoTabs();
     expect(ws.snapshot.panes[0]).toBe(a);

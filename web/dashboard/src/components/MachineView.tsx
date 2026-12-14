@@ -13,15 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * A machine's page (/machines/:id):
- * its alias (Rename, by the rename dialog) and state, its apps and
- * terminals as cards (each one's More
- * opens the resource dialog, where it is stopped or deleted), and, at the
- * bottom, Remove machine, confirmed in an alertdialog named "Remove
- * <alias>".
- */
-
 import {
   ArrowCircleUpIcon,
   ArrowLeftIcon,
@@ -62,11 +53,6 @@ import { ProgramCopySetting } from './ProgramCopySetting';
 const isTerminal = (r: InventoryItem): r is TerminalItem => r.ref.kind === 'terminal';
 const isApp = (r: InventoryItem): r is AppItem => r.ref.kind === 'app';
 
-/**
- * Removing a machine is final: the question names it, and
- * says so. A live session suffices: containment stays one
- * click away.
- */
 function RemoveMachineDialog({
   machineId,
   alias,
@@ -122,12 +108,7 @@ function RemoveMachineDialog({
   );
 }
 
-/**
- * The machine's engine is older than the latest release: how its owner
- * updates it (lib/engine-features.ts, engineUpdateWay: lem update, or for
- * an engine from before v0.1.4 the installer). Only an instruction: Lem
- * never updates an engine itself, and the control plane cannot ask one to.
- */
+// Only an instruction: the control plane cannot ask an engine to update itself.
 function EngineUpdate({
   alias,
   from,
@@ -179,8 +160,8 @@ export function MachineView({ machineId }: { machineId: string }) {
   const machine = inv.machine(machineId);
   const alias = machine?.alias ?? machineId;
   const revoked = machine?.status === 'revoked';
-  // Not in the list: perhaps enrolled since it was read. It is read once
-  // more before the page says there is no such machine.
+  // Perhaps enrolled since the list was read: read once more before saying there is no such
+  // machine.
   const [lookedUp, setLookedUp] = useState(false);
   const listed = inv.machines.state === 'ok';
   const { reload } = inv;
@@ -213,7 +194,6 @@ export function MachineView({ machineId }: { machineId: string }) {
   const apps = entries(resources.filter(isApp));
   const terminals = entries(resources.filter(isTerminal));
   const loading = present && (machine === undefined || res === undefined || res.state === 'loading');
-  // A section's count is its main list's: the Stopped fold counts its own.
   const live = (es: readonly { item: InventoryItem }[]) => es.filter((e) => !stopped(e.item)).length;
 
   return (

@@ -31,7 +31,6 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// enrolled is a signed-in owner and an enrolled machine, not connected.
 func enrolled(t *testing.T, opts ...func(*cptest.Setup)) *world {
 	t.Helper()
 	opts = append([]func(*cptest.Setup){cptest.WithFastTiming}, opts...)
@@ -46,9 +45,6 @@ func challenge(t *testing.T, w *world) (*cptest.Socket, *wire.AuthChallenge) {
 	return s, cptest.Expect[wire.AuthChallenge](t, s, wait)
 }
 
-// A replayed or stale challenge, an unknown machine, another key and
-// a wrong key version are each 4001; a revoked machine with a valid
-// signature is 4010.
 func TestAuthenticationFailures(t *testing.T) {
 	parallel(t)
 	t.Run("replayed auth.response", func(t *testing.T) {
@@ -127,10 +123,6 @@ func TestAuthenticationFailures(t *testing.T) {
 	})
 }
 
-// Continuity: a mismatch is accepted and alerted; an engine that
-// persisted the token but whose ack was lost reconnects with it and raises
-// nothing (the misfire test); a session that never acks is closed and was
-// never routable.
 func TestTokenContinuityAcrossReconnects(t *testing.T) {
 	parallel(t)
 	w := enrolled(t)
@@ -138,7 +130,6 @@ func TestTokenContinuityAcrossReconnects(t *testing.T) {
 	ctl.Close()
 	eventually(t, "offline", func() bool { return !w.h.Core.Hub.Online(w.m.ID) })
 
-	// Persisted, ack lost: the new token is pending, then accepted.
 	s, ch := challenge(t, w)
 	s.Send(w.m.AuthResponse(t, ch, w.m.A.Priv))
 	ok := cptest.Expect[wire.AuthOK](t, s, wait)
@@ -156,8 +147,6 @@ func TestTokenContinuityAcrossReconnects(t *testing.T) {
 	ctl.Close()
 	eventually(t, "offline", func() bool { return !w.h.Core.Hub.Online(w.m.ID) })
 
-	// A clone acked meanwhile: the original returns with a superseded
-	// token. Accepted, and alerted.
 	stale := *w.m
 	clone := w.m.Connect(t, w.h)
 	clone.Close()
@@ -168,9 +157,6 @@ func TestTokenContinuityAcrossReconnects(t *testing.T) {
 	}
 }
 
-// Two live engines with one key, both answering pings, raise
-// machine.duplicate_session and the older is closed 4009; a half-open old
-// socket raises nothing.
 func TestDuplicateSessions(t *testing.T) {
 	parallel(t)
 	t.Run("both alive", func(t *testing.T) {
@@ -186,8 +172,6 @@ func TestDuplicateSessions(t *testing.T) {
 	})
 	t.Run("half-open old socket", func(t *testing.T) {
 		w := enrolled(t)
-		// The first session completes the handshake, then stops reading:
-		// it no longer answers pings.
 		s := w.h.DialControl(w.m.A.IP, false)
 		s.Resume()
 		ch := cptest.Expect[wire.AuthChallenge](t, s, wait)
@@ -199,8 +183,8 @@ func TestDuplicateSessions(t *testing.T) {
 		cptest.Expect[wire.HelloAck](t, s, wait)
 		s.Freeze()
 		w.m.Connect(t, w.h)
-		// The alert would be recorded before the close: once the old
-		// socket has its 4009, the outcome is final.
+		// The alert would be recorded before the close: once the old socket has its
+		// 4009, the outcome is final.
 		if code := s.CloseCode(wait); code != wire.CloseSuperseded {
 			t.Fatalf("half-open session close %d", code)
 		}
@@ -210,12 +194,8 @@ func TestDuplicateSessions(t *testing.T) {
 	})
 }
 
-// Which session is the newer is the order of the handshakes, not
-// the order in which they reach attach. The earlier session is held
-// between its hello_ack and its attach (as a slow database write would
-// hold it) while a later one completes; the later one must be kept, the
-// earlier closed with 4009, and only an earlier session that answers its
-// ping may raise machine.duplicate_session.
+// The earlier session is held between its hello_ack and its attach (as a
+// slow database write would hold it) while a later one completes.
 func TestSessionOrderIsTheHandshakes(t *testing.T) {
 	parallel(t)
 	for name, halfOpen := range map[string]bool{"both alive": false, "earlier half-open": true} {
@@ -231,8 +211,6 @@ func TestSessionOrderIsTheHandshakes(t *testing.T) {
 					<-release
 				}
 			})
-			// The earlier engine runs an older version; it must not
-			// overwrite the later one's in the machine's record.
 			w.m.EngineVersion = "lem-0.1.3"
 			earlier := w.m.Connect(t, w.h)
 			select {
@@ -265,8 +243,8 @@ func TestSessionOrderIsTheHandshakes(t *testing.T) {
 			if n := audits(t, w, audit.MachineDuplicate); n != want {
 				t.Errorf("%d duplicate alerts, want %d (half-open earlier session: %v)", n, want, halfOpen)
 			}
-			// Once the earlier session's handler has ended, anything it
-			// would write has been written.
+			// Once the earlier session's handler has ended, anything it would write has
+			// been written.
 			eventually(t, "the earlier handler ended", func() bool { return w.h.Core.Hub.LiveSockets() == 1 })
 			if v := engineVersion(t, w); v != "lem-0.1.4" {
 				t.Errorf("the superseded session overwrote the engine version: %q", v)
@@ -284,8 +262,6 @@ func engineVersion(t *testing.T, w *world) string {
 	return m.EngineVersion
 }
 
-// Oversized, unknown, wrong-version and out-of-place messages close the
-// session with 4002.
 func TestProtocolViolations(t *testing.T) {
 	parallel(t)
 	cases := map[string]func(w *world, s *cptest.Socket){
@@ -332,14 +308,10 @@ func TestProtocolViolations(t *testing.T) {
 	})
 }
 
-// Unauthenticated sockets cannot evict, block or impersonate an enrolled
-// machine's session.
 func TestUnauthenticatedSocketsCannotEvict(t *testing.T) {
 	parallel(t)
 	w := enrolled(t)
 	ctl := w.m.Connect(t, w.h)
-	// Many sockets from another address that never answer, and one that
-	// claims the machine with a bad signature.
 	var idle []*cptest.Socket
 	for i := 0; i < 12; i++ {
 		idle = append(idle, w.h.DialControl("198.51.100.1", true))
@@ -360,7 +332,6 @@ func TestUnauthenticatedSocketsCannotEvict(t *testing.T) {
 	for _, s := range idle {
 		s.Close()
 	}
-	// The retired upstream endpoints are not served at all.
 	for _, p := range []string{"/ws/device/AAAAAAAAAAAAAAAAAAAAAA", "/ws/client/AAAAAAAAAAAAAAAAAAAAAA", "/ws/pair",
 		"/status", "/install", "/setup/", "/firmware/x"} {
 		if _, resp, err := w.b.DialSignalPath(p, http.Header{"Origin": {cptest.Origin}}); err == nil || (resp != nil && resp.StatusCode == http.StatusSwitchingProtocols) {
@@ -372,8 +343,6 @@ func TestUnauthenticatedSocketsCannotEvict(t *testing.T) {
 	}
 }
 
-// The signaling socket is a cookie route: it needs the session and the
-// exact Origin, and its own message caps.
 func TestSignalingSocketRules(t *testing.T) {
 	parallel(t)
 	w := setup(t)

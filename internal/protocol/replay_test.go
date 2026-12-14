@@ -22,14 +22,13 @@ import (
 	"time"
 )
 
-// opHost is a verifier with one anchor and a programmable Replay hook.
 type opHost struct {
 	v      *PermitVerifier
 	key    ed25519.PrivateKey
 	now    time.Time
 	owner  Principal
 	exists map[Ref]bool
-	named  map[Ref]bool // VerifierConfig.Named, when newNamedOpHost made it
+	named  map[Ref]bool
 	calls  int
 }
 
@@ -38,7 +37,6 @@ func newOpHost(t *testing.T, replay func(*opHost) OperationReplay) *opHost {
 	return newHost(t, replay, false)
 }
 
-// newNamedOpHost also sets VerifierConfig.Named, answered from h.named.
 func newNamedOpHost(t *testing.T) *opHost {
 	t.Helper()
 	return newHost(t, nil, true)
@@ -95,9 +93,6 @@ const stopped = "trm_01ARZ3NDEKTSV4RRFFQ69G5FAV"
 
 var stopReq = []byte(`{"key":"K","kind":"terminal.stop","target":{"kind":"terminal","id":"` + stopped + `"},"args":{}}`)
 
-// The values a consumer can require are made only by the verifier: a
-// zero VerifiedOperation is not valid, and a nil or zero ConnectionLease
-// grants nothing and is already done.
 func TestSealedValues(t *testing.T) {
 	if (VerifiedOperation{}).Valid() {
 		t.Fatal("zero VerifiedOperation is valid")
@@ -128,8 +123,6 @@ func TestSealedValues(t *testing.T) {
 	}
 }
 
-// A resend of a finished terminal.stop on a resource that no longer
-// exists passes item 8 only through Replay, and only as an exact replay.
 func TestOperationReplay(t *testing.T) {
 	ref := Ref{Kind: KindTerminal, ID: stopped}
 	want := RequestHash(stopReq)
@@ -162,11 +155,6 @@ func TestOperationReplay(t *testing.T) {
 	}
 }
 
-// VerifierConfig.Named widens item 8 for terminal.rename and
-// app.rename only. A resource that holds a name but is not active (a
-// stopped terminal; an app the engine has stopped serving) still refuses
-// terminal.stop and app.delete with ReasonResource, while its rename
-// passes.
 func TestNamedOnlyForRenames(t *testing.T) {
 	const appID = "app_01ARZ3NDEKTSV4RRFFQ69G5FAV"
 	h := newNamedOpHost(t)

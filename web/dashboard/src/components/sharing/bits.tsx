@@ -13,12 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * Small parts the sharing screens share: text from another person (Text),
- * the role and state badges, and a person's identity as the control plane
- * knows it.
- */
-
 import {
   CursorClickIcon,
   EyeIcon,
@@ -33,13 +27,8 @@ import { Badge, Card } from '@/components/ui/card';
 import { accountAge, isOver, isPending, plain, ROLE_LABEL } from '@/lib/sharing';
 import { cn } from '@/lib/utils';
 
-/**
- * Text that came from another person or their identity provider: a React
- * text node only, its control and bidi characters removed (plain), isolated
- * from the text around it (<bdi>: a right-to-left name does not reorder the
- * sentence it sits in), and cut with an ellipsis where it is too long, the
- * whole of it in the title.
- */
+// Another person's text: a React text node only, control and bidi characters removed, isolated in
+// <bdi> so a right-to-left name does not reorder the sentence around it.
 export function Text({
   value,
   className,
@@ -63,8 +52,8 @@ export function Text({
   );
 }
 
-/** Each role's icon. A Record, so a new role is a compile error here, never
- * an icon that claims more than the role gives. */
+// A Record, so a new role is a compile error here, never an icon that claims more than the role
+// gives.
 export const ROLE_ICON: Record<ShareRole, Icon> = {
   'terminal.viewer': EyeIcon,
   'terminal.typist': KeyboardIcon,
@@ -81,7 +70,6 @@ export function RoleBadge({ role, className }: { role: ShareRole; className?: st
   );
 }
 
-/** The state as a badge's colour: waiting (amber), active (green), over (grey). */
 export function stateVariant(s: ShareItem): 'warning' | 'success' | 'muted' | 'outline' {
   if (s.state === 'accepted') return 'warning';
   if (s.state === 'active') return 'success';
@@ -89,7 +77,6 @@ export function stateVariant(s: ShareItem): 'warning' | 'success' | 'muted' | 'o
   return 'muted';
 }
 
-/** Badge text for a state, short. */
 export function stateWord(s: ShareItem): string {
   switch (s.state) {
     case 'invited':
@@ -103,12 +90,7 @@ export function stateWord(s: ShareItem): string {
   }
 }
 
-/**
- * Who a person is, as the control plane knows them: the name, the email
- * their provider verified or, plainly, that there is none, the provider,
- * and how long the account has existed (a new account is said so). On the
- * confirm screen this is the owner's only check on who accepted a link.
- */
+// On the confirm screen this is the owner's only check on who accepted a link.
 export function Identity({
   name,
   email,
@@ -159,7 +141,6 @@ export function Identity({
   );
 }
 
-/** A titled group of rows with its count; nothing when empty. */
 export function Group({
   title,
   count,
@@ -188,13 +169,6 @@ export function Group({
   );
 }
 
-/**
- * The focus for a dialog that changes its step: the dialog focuses its
- * first control only when it opens (ui/dialog.tsx), and the control that
- * had the focus goes with the step before. Each new step moves the focus
- * to the element the ref is on (a heading with tabIndex -1, or the step's
- * main control), so the step is read out and the keyboard starts there.
- */
 export function useStepFocus<T extends HTMLElement>(step: string): RefObject<T | null> {
   const ref = useRef<T>(null);
   const first = useRef(true);

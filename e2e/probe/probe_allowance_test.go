@@ -17,12 +17,8 @@
 
 package probe
 
-// The relay allowance end to end: the real
-// meter beside the pinned coturn, reading its log, reporting through the
-// edge, ending sessions over coturn's CLI. These run in scripts/e2e.sh's
-// allowance lane, whose control plane sets a 50 MB allowance
-// (e2e/config/control-allowance.json); elsewhere (20 GB) they skip. The
-// lane runs only these, in this order: the second needs alice over.
+// Run only in scripts/e2e.sh's allowance lane (50 MB, control-allowance.json),
+// in this order: the second needs alice over. Elsewhere (20 GB) they skip.
 
 import (
 	"bytes"
@@ -41,7 +37,7 @@ import (
 
 const laneAllowance = 50_000_000
 
-// relayUsage is the user's own pool's usage line (their own machines).
+// The user's own pool (their own machines).
 func relayUsage(t *testing.T, b *Browser) wire.RelayPoolUsage {
 	t.Helper()
 	var u wire.RelayUsageResponse
@@ -70,8 +66,6 @@ func needAllowanceLane(t *testing.T) {
 	}
 }
 
-// relayNote creates a connection for transport and returns its TURN URL
-// count, its relay note and the refusal code.
 func relayNote(t *testing.T, b *Browser, machine, resource, transport string) (int, string, string) {
 	t.Helper()
 	_, der, _ := newCert()
@@ -90,13 +84,7 @@ func relayNote(t *testing.T, b *Browser, machine, resource, transport string) (i
 	return n, cr.Relay, ""
 }
 
-// On the 50 MB lane: a relayed download that
-// takes its user over the allowance is cut within 15 s of the CP counting
-// it, by the meter's cs over coturn's CLI; from then on the user gets no
-// relay (an auto connection says "exhausted" and opens direct; relay only
-// is refused relay_exhausted), and a session the user's credential opens
-// anyway is ended on sight. nginx passes the report path only from the
-// TURN address.
+// Cut within 15 s of the CP counting it, by the meter's cs over coturn's CLI.
 func TestRelayAllowanceCut(t *testing.T) {
 	needAllowanceLane(t)
 	b := aliceFor(t)
@@ -107,8 +95,7 @@ func TestRelayAllowanceCut(t *testing.T) {
 		t.Fatalf("precondition: alice used %d of %d already", u.Used, laneAllowance)
 	}
 
-	// the report path is the TURN host's only; the edge refuses
-	// the probe's address before the CP sees a byte.
+	// The edge refuses the probe's address before the CP sees a byte.
 	st, body := b.Raw(http.MethodPost, top.CP+"/v1/relay/report", []byte(`{}`), http.Header{"Content-Type": {"application/json"}})
 	if st.StatusCode != http.StatusForbidden || bytes.Contains(body, []byte(`"code"`)) {
 		t.Fatalf("the report path from the probe's address: %d %s, want nginx's 403", st.StatusCode, body)
@@ -122,11 +109,9 @@ func TestRelayAllowanceCut(t *testing.T) {
 	if p, _ := c.Path(); p != "relay" {
 		t.Fatalf("path %q", p)
 	}
-	// 60 MiB down, relayed at both ends: about 4 bytes counted per byte
-	// moved, so the allowance falls after about 12 MB, in about 25 s.
-	// moved counts the download's bytes as they arrive: a session coturn
-	// ends stops them at once, while the probe's ICE takes another 25-30 s
-	// to call the connection failed.
+	// Relayed at both ends, about 4 bytes count per byte moved: the allowance falls
+	// after about 12 MB. moved stops at once when coturn ends the session, while ICE
+	// takes another 25-30 s to call it failed.
 	var moved atomic.Int64
 	go func() {
 		r, err := c.HTTP(app, "GET", "/download?mb=60&seed=7", nil, nil, 0)
@@ -150,7 +135,6 @@ func TestRelayAllowanceCut(t *testing.T) {
 		}
 		return false
 	})
-	// within 15 s of the CP counting her over, nothing more moves.
 	var stalled time.Time
 	last, lastAt := moved.Load(), time.Now()
 	for time.Since(over) < 30*time.Second {
@@ -182,7 +166,6 @@ func TestRelayAllowanceCut(t *testing.T) {
 		t.Fatal("the relayed connection was not seen to fail within a minute of its relay ending")
 	}
 
-	// From now on: no relay for alice; direct still opens.
 	n, note, code := relayNote(t, b, m, app, "auto")
 	if code != "" || n != 0 || note != "exhausted" {
 		t.Fatalf("over the allowance an auto connection: %d TURN urls, relay %q, refusal %q", n, note, code)
@@ -196,9 +179,8 @@ func TestRelayAllowanceCut(t *testing.T) {
 	}
 	direct.Close()
 
-	// A credential of alice's minted while she was under, used now: coturn
-	// still grants it (its expiry is checked once), and the meter ends the
-	// session on sight.
+	// coturn checks a credential's expiry once, so it still grants this one; the meter
+	// must end the session on sight.
 	cred := selfMinted(t, "turn.test:3478", cpturn.Handle(os.Getenv("LEM_E2E_TURN_SECRET"), world.aliceID), time.Minute)
 	a, err := allocate(cred)
 	if err != nil {
@@ -215,11 +197,7 @@ func TestRelayAllowanceCut(t *testing.T) {
 	})
 }
 
-// The meter stopped, the CP fails closed once no
-// report has come for StaleAfter: every connection is direct only, saying
-// "unavailable", relay only is refused; the meter back, the CP opens again
-// within an interval or two. (Alice is over by now: open, she is
-// "exhausted", which shows the CP is reading reports.) A few connection
+// Alice is over by now, so "exhausted" when open shows the CP reads reports. A few
 // requests at fixed times, not a poll: the CP caps them per resource.
 func TestRelayAllowanceMeterDown(t *testing.T) {
 	needAllowanceLane(t)

@@ -24,32 +24,16 @@ import (
 	"strings"
 )
 
-// What the release pipeline (internal/release/cmd/lem-release) needs
-// beyond what an installer does: writing a manifest, the frozen licence
-// file naming, the install.sh signature and the key install.sh pins. The
-// installer never calls these.
-
-// InstallScriptName is the bootstrap's asset name.
 const InstallScriptName = "install.sh"
 
-// InstallScriptSignatureName is its signature, for `minisign -Vm install.sh`.
 const InstallScriptSignatureName = "install.sh.minisig"
 
-// installScriptCommentFmt is install.sh.minisig's trusted comment.
 const installScriptCommentFmt = "lem install.sh v1 %s"
 
-// InstallScriptComment is the trusted comment install.sh.minisig must
-// carry for version v; the signing ceremony passes it to minisign -t.
 func InstallScriptComment(v Version) string { return fmt.Sprintf(installScriptCommentFmt, v) }
 
-// ManifestComment is the trusted comment lem-release.txt.minisig must
-// carry; the signing ceremony passes it to minisign -t.
 func ManifestComment(v Version) string { return fmt.Sprintf(trustedCommentFmt, v) }
 
-// VerifyDetached checks a minisign signature over msg against ks, as the
-// installer checks the manifest's (prehashed ED only, pinned key ID, both
-// signatures), and returns the trusted comment and the key ID. It
-// interprets nothing of msg.
 func VerifyDetached(ks KeySet, msg, sig []byte) (trustedComment, keyID string, err error) {
 	tc, k, err := ks.verifySignature(msg, sig)
 	if err != nil {
@@ -58,16 +42,12 @@ func VerifyDetached(ks KeySet, msg, sig []byte) (trustedComment, keyID string, e
 	return tc, k.IDString(), nil
 }
 
-// Literal is the key as minisign prints it after -P, and as a binary pins
-// it (the string literal in keys_production.go): base64 of "Ed" || ID ||
-// key.
 func (k PublicKey) Literal() string {
 	b := make([]byte, 0, 42)
 	b = append(append(append(b, 'E', 'd'), k.ID[:]...), k.Key[:]...)
 	return base64.StdEncoding.EncodeToString(b)
 }
 
-// Literals are the set's keys as Literal prints them.
 func (ks KeySet) Literals() []string {
 	out := make([]string, len(ks.keys))
 	for i, k := range ks.keys {
@@ -76,10 +56,7 @@ func (ks KeySet) Literals() []string {
 	return out
 }
 
-// Encode writes m in the v2 grammar, the format lines and the file
-// lines in the order given. The result is parsed back with ParseManifest
-// and must give m again, so the pipeline can only write what every
-// installer reads.
+// Parsed back and must give m again, so the pipeline can only write what every installer reads.
 func (m *Manifest) Encode() ([]byte, error) {
 	var b bytes.Buffer
 	fmt.Fprintf(&b, "lem-release v2\nversion %s\ncommit %s\ndate %s\n", m.Version, m.Commit, m.Date)
@@ -111,19 +88,11 @@ func (m *Manifest) Encode() ([]byte, error) {
 	return out, nil
 }
 
-// ErrLicenseName: a Go module path has no licence file name the frozen
-// archive allowlist accepts.
 var ErrLicenseName = errors.New("release: no allowlisted licence file name for this module")
 
 var licenseUnsafe = regexp.MustCompile(`[^a-z0-9._-]`)
 
-// LicenseName is the file name, under licenses/ in every engine tarball, of
-// the licence of the Go module at path. FROZEN at v0.1.0, like the
-// allowlist pattern licenses/[a-z0-9][a-z0-9._-]{0,127} it must satisfy:
-// the path is lower-cased, every "/" becomes "_", and any other character
-// outside [a-z0-9._-] becomes "-". "go" is the Go toolchain's own licence
-// (the standard library and runtime linked into every binary). A name that
-// would not match the pattern is refused, never shortened.
+// FROZEN at v0.1.0 with the archive allowlist: a name that would not match is refused, never shortened.
 func LicenseName(module string) (string, error) {
 	if module == "" || strings.ContainsAny(module, "\x00\n") {
 		return "", fmt.Errorf("%w: %q", ErrLicenseName, module)
@@ -138,9 +107,6 @@ func LicenseName(module string) (string, error) {
 
 var installKeyRE = regexp.MustCompile(`^\trelease_key='([A-Za-z0-9+/=]*)'$`)
 
-// InstallScriptKey returns the release key install.sh pins: the one line
-// `<tab>release_key='<base64>'`, which must occur exactly once. An empty
-// key (a development copy, or a fork's) is returned as "".
 func InstallScriptKey(script []byte) (string, error) {
 	found, key := 0, ""
 	for _, l := range strings.Split(string(script), "\n") {

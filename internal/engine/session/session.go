@@ -1,10 +1,3 @@
-// Package session manages the per-WebRTC-peer lifecycle of a SWSP session.
-//
-// One Session per accepted peer. Owns the data channel. Handles stream-0
-// control messages (connect, auth_required, auth, auth_result, ready,
-// error) directly. Dispatches stream-1+ SYN to a registered StreamHandler
-// based on the SYN payload's `type` field; routes subsequent DAT/FIN
-// frames to the same handler.
 package session
 
 import (
@@ -16,106 +9,48 @@ import (
 
 	"github.com/pion/webrtc/v4"
 
-	"github.com/lem-app/lem/internal/engine/auth"
 	"github.com/lem-app/lem/internal/engine/protocol"
 	"github.com/lem-app/lem/internal/engine/streamtype"
 )
 
-// Session owns a single peer's data channel and routes SWSP frames to the
-// appropriate StreamHandler.
 type Session struct {
 	DC      *webrtc.DataChannel
-	PIN     *auth.PINAuth
 	Verbose bool
 
-	// Access is the access level this peer was granted at answer
-	// verification time ("control" or "view" for bitbang share; "" for
-	// listeners without per-peer roles). Set once before the data channel
-	// opens, never after. Non-empty values are advertised additively on
-	// the `ready` message so clients can adapt (e.g. stop transmitting
-	// input in view mode); enforcement lives in the handlers, not here.
-	Access protocol.Access
-
-	// handlers is the set of registered StreamHandlers, keyed by their
-	// Type() string. Populated once at session creation; not modified
-	// after the data channel opens.
 	handlers map[string]streamtype.StreamHandler
 
-	// OnReady, if set, is invoked exactly once when the session completes
-	// its handshake (connect with no PIN, or a verified auth). Used by the
-	// listener to release the session's unauthenticated-slot reservation.
-	OnReady func()
-
-	// Admit, if set, decides every SYN on streams 1 and up before any
-	// handler sees it, in place of the dispatch on the SYN's type (admission against
-	// the connection's grant). It returns
-	// the handler that serves this one stream, or a refusal that is sent
-	// as the stream's reset. It runs on the data channel's receive path,
-	// so it must not block.
+	// Runs on the data channel's receive path, so it must not block.
 	Admit func(syn []byte) (streamtype.StreamHandler, *Refusal)
 
-	// Stream budgets, set before the data channel opens. Each session
-	// has its own budget (MaxStreams, MaxQueuedBytes). Resource, if set, is
-	// the budget every session of the connection's one resource shares
-	// (ResourceMaxStreams, ResourceMaxQueuedBytes): a resource open in many
-	// tabs can exhaust only itself. Engine, if set, is the engine-wide budget
-	// of app sessions (EngineMaxStreams, EngineMaxQueuedBytes): it counts
-	// their streams and queued bytes, and refuses only a new stream, never
-	// a frame of one admitted. Terminal sessions are given none, so app
-	// traffic can never refuse a terminal's stream or its input.
+	// Terminal sessions get no Engine budget, so app traffic can never refuse a terminal's stream or
+	// input; a resource open in many tabs can exhaust only itself.
 	Resource *Budget
 	Engine   *Budget
-	// Guest, set for a guest's app connection, is the
-	// guest budgets its streams count in too: every guest of the app's, this
-	// guest's on the app, and every guest of the engine's. They keep the
-	// owner's reserves; like Engine, a new stream past one is refused busy.
-	Guest  []*Budget
-	budget *Budget
+	Guest    []*Budget
+	budget   *Budget
 
-	// State set during the stream-0 connect handshake.
-	mu            sync.Mutex
-	connectPath   string
-	authenticated bool
-	ready         bool
-	// negotiatedVersion is fixed by the first accepted connect message.
-	// Later connect messages may update the path, but cannot change the
-	// transport semantics of an established data channel.
+	mu          sync.Mutex
+	connectPath string
+	ready       bool
+	// Later connects may change the path, never an established channel's transport semantics.
 	negotiatedVersion int
-	// authFails counts wrong PIN attempts on this session. After
-	// maxAuthFails the data channel is closed, forcing a fresh WebRTC
-	// handshake to make further guesses (rate-limits brute-force).
-	authFails int
 
-	// streams owns the independently queued and flow-controlled state for
-	// every application stream. HandleMessage never waits for a worker.
+	// HandleMessage never waits for a worker.
 	streams map[uint32]*streamState
 	closed  bool
 	done    chan struct{}
 	close   sync.Once
 
-	// video, if set, negotiates a secondary video PeerConnection with the
-	// browser over stream-0 control frames (relayed to an external media
-	// helper). videoStarted guards the one-shot handshake kickoff. Both
-	// guarded by mu.
+	// video and videoStarted are guarded by mu.
 	video        VideoBridge
 	videoStarted bool
 
-	// sendFrame is the function used to write a SWSP frame onto the
-	// data channel. Field rather than method so unit tests can swap in
-	// a capturing implementation without setting up a real WebRTC
-	// peer. Production wiring (New) points it at the default DC-backed
-	// implementation; nothing outside this package should reassign it
-	// in production code.
 	sendFrame func(streamID uint32, flags uint16, payload []byte) error
 }
 
-// New creates a Session bound to the given data channel. The handlers
-// list is the set of StreamHandlers to dispatch to based on SYN type.
-// Each handler's Type() must be unique within the session.
-func New(dc *webrtc.DataChannel, pin *auth.PINAuth, verbose bool, handlers ...streamtype.StreamHandler) *Session {
+func New(dc *webrtc.DataChannel, verbose bool, handlers ...streamtype.StreamHandler) *Session {
 	s := &Session{
 		DC:       dc,
-		PIN:      pin,
 		Verbose:  verbose,
 		handlers: make(map[string]streamtype.StreamHandler, len(handlers)),
 		streams:  make(map[uint32]*streamState),
@@ -129,9 +64,6 @@ func New(dc *webrtc.DataChannel, pin *auth.PINAuth, verbose bool, handlers ...st
 	return s
 }
 
-// dcSend is the default sendFrame implementation: writes to the
-// underlying data channel if it's open, otherwise reports an error.
-// Tests override Session.sendFrame; production never does.
 func (s *Session) dcSend(streamID uint32, flags uint16, payload []byte) error {
 	if err := protocol.ValidateFramePayload(payload); err != nil {
 		return err
@@ -142,8 +74,6 @@ func (s *Session) dcSend(streamID uint32, flags uint16, payload []byte) error {
 	return s.DC.Send(protocol.BuildFrame(streamID, flags, payload))
 }
 
-// HandleMessage parses a SWSP frame and routes it. Wire this to
-// dc.OnMessage at peer setup time.
 func (s *Session) HandleMessage(data []byte) {
 	s.mu.Lock()
 	closed := s.closed
@@ -166,10 +96,7 @@ func (s *Session) HandleMessage(data []byte) {
 }
 
 func (s *Session) handleStreamFrame(frame protocol.Frame) {
-	// SECURITY: gate every non-stream-0 SYN on a completed handshake.
-	// Without this check, an attacker who has the WebRTC channel up
-	// (post bidirectional-verify) but has not sent `connect` / `auth`
-	// can open application streams directly — bypassing PIN.
+	// SECURITY: no application stream before connect has set up the handlers.
 	s.mu.Lock()
 	ready := s.ready
 	st := s.streams[frame.StreamID]
@@ -195,9 +122,7 @@ func (s *Session) handleStreamFrame(frame protocol.Frame) {
 		return
 	}
 
-	// The stream limits come before admission, so a SYN over them
-	// costs no provider work and no upstream connection.
-	// The slots are the stream's until stopNow.
+	// Limits before admission, so a SYN over them costs no provider work or upstream connection.
 	slots := budgets{session: s.budget, resource: s.Resource, engine: s.Engine, guest: s.Guest}
 	if !slots.takeStream() {
 		s.rejectStream(frame.StreamID, BusyCode, BusyMessage)
@@ -226,23 +151,15 @@ func (s *Session) handleStreamFrame(frame protocol.Frame) {
 	go s.runStream(st)
 }
 
-// Refusal is how Admit turns a SYN away: the code and message of the
-// stream reset. A handler may also return one (from OnSYN, OnDAT or
-// OnFIN): the stream is then reset with exactly this code and message,
-// never with the generic handler_error and the error's own text.
+// A handler's Refusal resets with exactly its code and message, never handler_error and the error's text.
 type Refusal struct{ Code, Message string }
 
 func (r *Refusal) Error() string { return "stream refused: " + r.Code }
 
-// Resetter is implemented by the Stream a handler is given: Reset ends the
-// stream in both directions with a stream_reset of exactly code and
-// message, from any goroutine (a handler's own pump goroutine refuses or
-// abandons its stream this way).
 type Resetter interface {
 	Reset(code, message string)
 }
 
-// dispatch picks the handler for a new stream, or refuses the stream.
 func (s *Session) dispatch(frame protocol.Frame) (streamtype.StreamHandler, bool) {
 	if s.Admit != nil {
 		handler, refusal := s.Admit(frame.Payload)
@@ -256,8 +173,7 @@ func (s *Session) dispatch(frame protocol.Frame) (streamtype.StreamHandler, bool
 		return handler, true
 	}
 
-	// Peek at the type. SYNs without an explicit type default to "http"
-	// for backwards-compatibility with v2 wire format during transition.
+	// An untyped SYN is "http", for the v2 wire format.
 	var peek struct {
 		Type string `json:"type"`
 	}
@@ -349,9 +265,6 @@ func (s *Session) processStreamFrame(st *streamState, stream *streamCtx, frame p
 	return nil
 }
 
-// sendStreamError sends a single-frame error response (SYN+FIN) on the
-// given stream, with a JSON body that looks like a 500 HTTP response.
-// Used when no handler claims the stream.
 func (s *Session) sendStreamError(streamID uint32, message string) {
 	errBody := map[string]interface{}{
 		"status": 500,
@@ -365,7 +278,6 @@ func (s *Session) sendStreamError(streamID uint32, message string) {
 	_ = s.sendFrame(streamID, protocol.FlagFIN, nil)
 }
 
-// streamCtx is the per-stream context handed to handlers.
 type streamCtx struct {
 	id      uint32
 	session *Session
@@ -395,8 +307,6 @@ func (s *streamCtx) SendRaw(flags uint16, payload []byte) error {
 	return s.session.sendStreamFrame(s.id, flags, payload)
 }
 
-// Reset implements Resetter: the stream is failed locally (the handler's
-// OnReset runs) and the peer gets a stream_reset with code and message.
 func (s *streamCtx) Reset(code, message string) {
 	s.session.mu.Lock()
 	st := s.session.streams[s.id]
@@ -413,7 +323,6 @@ func (s *streamCtx) BufferedAmount() uint64 {
 	return s.session.DC.BufferedAmount()
 }
 
-// Compile-time check.
 var (
 	_ streamtype.Stream = (*streamCtx)(nil)
 	_ Resetter          = (*streamCtx)(nil)

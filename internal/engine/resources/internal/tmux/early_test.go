@@ -30,24 +30,11 @@ import (
 	"github.com/lem-app/lem/internal/engine/resources/provider"
 )
 
-// An attachment's first moments. tmux's attach
-// client makes its terminal raw only once it runs. On a PTY still in the
-// default cooked mode, a ^C, ^Z, ^\ or ^D sent at once was the line
-// discipline's SIGINT, SIGTSTP, SIGQUIT or end of file to the client, and
-// the attachment ended (the engine logged "signal=interrupt"): an owner's
-// reconnecting tab with a key held, or a grantee's first keys. Sent before
-// the client runs, the four bytes reach the pane as input on a control
-// attachment and nowhere on a view one, and both attachments stay.
-//
-// Deterministic: the client starts half a second late (a shell sleeps,
-// then execs it on the same PTY), and the keys are written at once, so
-// they always arrive before it has run. On a cooked PTY the ^C is the
-// waiting shell's SIGINT, and the attachment ends every time.
-//
-// tmux before 3.3 (3.2a, Ubuntu 22.04's) discards its terminal's unread
-// input as it makes it raw: there the keys reach the pane only because
-// they are held until the client's first output (HoldInput); without the
-// hold the pane's input is empty every time.
+// tmux's attach client makes its terminal raw only once it runs: on a cooked
+// PTY a ^C sent at once is the client's SIGINT and the attachment ends. The
+// client starts half a second late so the keys always arrive before it runs.
+// tmux before 3.3 discards unread input as it goes raw: the keys reach the
+// pane there only because HoldInput holds them until the client's first output.
 func TestEarlyControlKeysAreInput(t *testing.T) {
 	keys := []byte{0x03, 0x1a, 0x1c, 0x04}
 	s := tmuxtest.Start(t)
@@ -55,7 +42,6 @@ func TestEarlyControlKeysAreInput(t *testing.T) {
 	for _, mode := range []provider.AttachMode{provider.AttachControl, provider.AttachView} {
 		id := newID()
 		create(t, p, id)
-		// The pane records its input byte for byte.
 		in := filepath.Join(s.Dir, id+".in")
 		s.Must(t, "respawn-pane", "-k", "-t", exact(id)+":", "stty raw -echo; exec cat > "+in)
 		if !tmuxtest.Eventually(5*time.Second, func() bool {
@@ -83,7 +69,6 @@ func TestEarlyControlKeysAreInput(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: open: %v", mode, err)
 		}
-		// At once: before the client has run.
 		if _, err := st.Write(keys); err != nil {
 			t.Fatalf("%s: write: %v", mode, err)
 		}

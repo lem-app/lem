@@ -17,13 +17,8 @@
 
 package probe
 
-// The deployment bundle's checks (scripts/bundle-test.sh,
-// deploy/test/): the production compose files, nginx, coturn and
-// control.json, brought up in containers with a throwaway CA, Let's
-// Encrypt's test server and a fake Route 53. They run only when
-// LEM_E2E_BUNDLE is set; scripts/e2e.sh never sets it. Each security check
-// is named so that the bundle test can plant the defect it guards against
-// and see that one check fail (scripts/bundle-test.sh, the plant table).
+// Run only when LEM_E2E_BUNDLE is set (scripts/bundle-test.sh). Each security check
+// is named so the bundle test can plant its defect and see that one check fail.
 
 import (
 	"context"
@@ -56,12 +51,10 @@ func bundleOnly(t *testing.T) {
 	}
 }
 
-// bundleHost is the dashboard's host name; bundleLabel a resource origin's.
 func bundleHost() string  { u, _ := url.Parse(top.CP); return u.Hostname() }
 func bundleLabel() string { return "aaaaaaaaaaaaaaaaaaaaa." + top.Suffix }
 
-// client is a TLS client trusting the run's CA, over HTTP/1.1 or HTTP/2,
-// following no redirect.
+// Trusts the run's CA and follows no redirect.
 func bundleClient(t *testing.T, h2 bool) *http.Client {
 	tc := top.TLSConfig(t)
 	tr := &http.Transport{TLSClientConfig: tc, ForceAttemptHTTP2: h2, MaxIdleConnsPerHost: 16}
@@ -95,20 +88,13 @@ func bundleGet(t *testing.T, c *http.Client, rawurl, host string, hdr http.Heade
 	return resp, body
 }
 
-// bundleTURN is the relay's name: coturn's turns: on TCP 443.
 func bundleTURN() string { return "turn." + strings.TrimPrefix(bundleHost(), "app.") }
 
-// TestBundleTLS: the terminator's certificate is the issued one, for the
-// dashboard and the label wildcard; a name it does not serve gets no
-// certificate at all; the key exchange and the certificate key of every
-// TLS endpoint in the bundle (nginx's two kinds of names, coturn's
-// turns:), and the protocol versions each accepts.
 func TestBundleTLS(t *testing.T) {
 	bundleOnly(t)
 	addr := net.JoinHostPort(bundleHost(), "443")
-	// curves: none means Go's default (X25519MLKEM768 first). Go ignores
-	// their order and sends one key share, for the first of its own order
-	// that is listed (the hybrid with an X25519 one beside it).
+	// Go ignores the curves' order and sends one key share, for the first of its own
+	// order that is listed.
 	dialTo := func(host, name string, min, max uint16, curves ...tls.CurveID) (*tls.Conn, error) {
 		tc := top.TLSConfig(t)
 		tc.ServerName, tc.MinVersion, tc.MaxVersion = name, min, max
@@ -117,8 +103,6 @@ func TestBundleTLS(t *testing.T) {
 		return tls.DialWithDialer(d, "tcp", net.JoinHostPort(host, "443"), tc)
 	}
 	dial := func(name string, min, max uint16) (*tls.Conn, error) { return dialTo(bundleHost(), name, min, max) }
-	// Every TLS endpoint: the dashboard's name and a label host on nginx,
-	// and coturn's turns:.
 	type endpoint struct{ host, name string }
 	app, label, turn := endpoint{bundleHost(), bundleHost()}, endpoint{bundleHost(), bundleLabel()}, endpoint{bundleTURN(), bundleTURN()}
 	t.Run("issued-certificate", func(t *testing.T) {
@@ -138,9 +122,8 @@ func TestBundleTLS(t *testing.T) {
 		}
 	})
 	t.Run("reject-unknown-name", func(t *testing.T) {
-		// Whether any certificate is presented at all, valid for the name or
-		// not: without ssl_reject_handshake nginx would hand out the
-		// dashboard's certificate to whoever asks for another name.
+		// Without ssl_reject_handshake nginx would hand the dashboard's certificate to
+		// whoever asks for another name.
 		tc := &tls.Config{ServerName: "nobody-serves-this." + strings.TrimPrefix(bundleHost(), "app."),
 			InsecureSkipVerify: true, MinVersion: tls.VersionTLS12} // the point is to see what is presented
 		c, err := tls.DialWithDialer(&net.Dialer{Timeout: 10 * time.Second}, "tcp", addr, tc)
@@ -150,9 +133,7 @@ func TestBundleTLS(t *testing.T) {
 			t.Fatalf("a name nginx does not serve got a handshake (certificate %s): ssl_reject_handshake is missing", cn)
 		}
 	})
-	// (a) A client that offers the hybrid (Go's default) gets it, over TLS
-	// 1.3: on nginx, ssl_ecdh_curve's first tuple; on coturn, OpenSSL's
-	// default list.
+	// Hybrid: nginx's ssl_ecdh_curve first tuple; coturn's OpenSSL default list.
 	hybrid := func(t *testing.T, e endpoint) {
 		c, err := dialTo(e.host, e.name, tls.VersionTLS12, 0)
 		if err != nil {
@@ -167,10 +148,8 @@ func TestBundleTLS(t *testing.T) {
 	}
 	t.Run("hybrid", func(t *testing.T) { hybrid(t, app); hybrid(t, label) })
 	t.Run("hybrid-turn", func(t *testing.T) { hybrid(t, turn) })
-	// (b) A classical client (no hybrid) that supports P-384 gets P-384
-	// from nginx, though its one key share is for X25519 or P-256:
-	// ssl_ecdh_curve's second tuple, by a HelloRetryRequest. coturn sets
-	// no preference; the log line says what such a client gets there.
+	// nginx gives P-384 by a HelloRetryRequest though the key share is X25519 or
+	// P-256; coturn sets no preference, so its result is only logged.
 	t.Run("classical-p384", func(t *testing.T) {
 		for _, curves := range [][]tls.CurveID{
 			{tls.X25519, tls.CurveP256, tls.CurveP384}, // an X25519 key share
@@ -192,9 +171,8 @@ func TestBundleTLS(t *testing.T) {
 			c.Close()
 		}
 	})
-	// (c) Every endpoint's certificate key is ECDSA P-384 (LEGO_KEY_TYPE).
-	// coturn's in its own subtest, so that the key type plant shows coturn
-	// took the renewed certificate (SIGUSR2), not only nginx.
+	// coturn in its own subtest, so the key type plant shows coturn took the renewed
+	// certificate (SIGUSR2), not only nginx.
 	keyType := func(t *testing.T, e endpoint) {
 		c, err := dialTo(e.host, e.name, tls.VersionTLS12, 0)
 		if err != nil {
@@ -213,8 +191,7 @@ func TestBundleTLS(t *testing.T) {
 	}
 	t.Run("key-type", func(t *testing.T) { keyType(t, app); keyType(t, label) })
 	t.Run("key-type-turn", func(t *testing.T) { keyType(t, turn) })
-	// (d) nginx: TLS 1.2 and 1.3, nothing older; 1.2 stays for Route 53's
-	// HTTPS check.
+	// 1.2 stays for Route 53's HTTPS check.
 	t.Run("protocols", func(t *testing.T) {
 		if c, err := dial(bundleHost(), tls.VersionTLS10, tls.VersionTLS11); err == nil {
 			c.Close()
@@ -228,9 +205,7 @@ func TestBundleTLS(t *testing.T) {
 			c.Close()
 		}
 	})
-	// (d) coturn's turns:: TLS 1.2 and 1.3, nothing older (coturn's default
-	// minimum and OpenSSL's security level). 1.2 is a compatibility pin, not
-	// a control: browsers' TURN-over-TLS is not measured.
+	// 1.2 on coturn is a compatibility pin, not a control.
 	t.Run("protocols-turn", func(t *testing.T) {
 		if c, err := dialTo(turn.host, turn.name, tls.VersionTLS10, tls.VersionTLS11); err == nil {
 			v := c.ConnectionState().Version
@@ -247,9 +222,6 @@ func TestBundleTLS(t *testing.T) {
 	})
 }
 
-// TestBundleHeaders: what the terminator adds to responses (HSTS on the
-// dashboard and the label hosts, nothing else), the port-80 redirect for
-// the dashboard's name only, and no version in Server.
 func TestBundleHeaders(t *testing.T) {
 	bundleOnly(t)
 	c := bundleClient(t, false)
@@ -303,9 +275,8 @@ func TestBundleHeaders(t *testing.T) {
 			t.Fatalf("port 80 answered a host other than the dashboard's: %d", resp.StatusCode)
 		}
 	})
-	// The relay meter's report path, from anywhere but the TURN address
-	// (LEM_TURN_REPORT_FROM): nginx's own 403, before the CP sees a byte.
-	// Without the restriction the CP answers (here, with no allowance, its not_found).
+	// nginx's own 403 from anywhere but LEM_TURN_REPORT_FROM; without the restriction
+	// the CP would answer (not_found, with no allowance).
 	t.Run("relay-report-turn-only", func(t *testing.T) {
 		req, _ := http.NewRequest(http.MethodPost, top.CP+"/v1/relay/report", strings.NewReader("{}"))
 		req.Header.Set("Content-Type", "application/json")
@@ -319,15 +290,13 @@ func TestBundleHeaders(t *testing.T) {
 			t.Fatalf("the relay report path from the probe's address: %d %.200s, want nginx's 403", resp.StatusCode, body)
 		}
 	})
-	// A request whose query the access log must not show (the bundle test
-	// greps nginx's log for the mark).
+	// The bundle test greps nginx's access log for this mark.
 	t.Run("query-mark", func(t *testing.T) {
 		bundleGet(t, c, top.CP+"/auth/callback/"+top.IdPSlug+"?code=LEMQUERYMARK&state=LEMQUERYMARK", "", nil)
 	})
 }
 
-// TestBundleHealthz reads /healthz: LEM_E2E_HEALTHZ says what to expect
-// (200, or 503 while the self-check holds a warning).
+// LEM_E2E_HEALTHZ says what to expect (200, or 503 while the self-check warns).
 func TestBundleHealthz(t *testing.T) {
 	bundleOnly(t)
 	want := os.Getenv("LEM_E2E_HEALTHZ")
@@ -340,9 +309,6 @@ func TestBundleHealthz(t *testing.T) {
 	}
 }
 
-// TestBundleSignUp: signup "allowlist" with the production control.json:
-// an identity nobody allowed is refused and gets no session (the manual check before DNS is published,
-// automated).
 func TestBundleSignUp(t *testing.T) {
 	bundleOnly(t)
 	b := NewBrowser(t, top)
@@ -363,10 +329,7 @@ func TestBundleSignUp(t *testing.T) {
 	}
 }
 
-// TestBundleRelayDeniesInward: the production coturn configuration refuses
-// relaying to private, loopback and link-local peers (the metadata service
-// included), whatever credential is used; a public peer, and a peer it
-// allows, still work.
+// Refused whatever credential is used, the metadata service included.
 func TestBundleRelayDeniesInward(t *testing.T) {
 	bundleOnly(t)
 	c := selfMinted(t, "turn."+strings.TrimPrefix(bundleHost(), "app.")+":3478", "bundleprobezzzzz", 5*time.Minute)
@@ -393,17 +356,14 @@ func TestBundleRelayDeniesInward(t *testing.T) {
 			t.Fatalf("a relay to an allowed peer (%s) failed: %v", mine.IP, err)
 		}
 	})
-	// A public peer, outside the run's allowed-peer-ip (its /24): coturn
-	// grants the permission on the address alone (the network has no route
-	// to it). denied-peer-ip=::-::ffff:ffff refused every IPv4 peer here.
+	// Outside the allowed /24: coturn grants the permission on the address alone (no
+	// route exists). denied-peer-ip=::-::ffff:ffff once refused every IPv4 peer here.
 	t.Run("public-peer", func(t *testing.T) {
 		if _, err := a.relay.WriteTo([]byte("x"), &net.UDPAddr{IP: net.IPv4(1, 1, 1, 1), Port: 9}); err != nil {
 			t.Errorf("a relay to the public peer 1.1.1.1 was refused: %v", err)
 		}
 	})
 }
-
-// ---- the terminator, with an echo backend in lem-control's place -----------
 
 func echoOnly(t *testing.T) {
 	t.Helper()
@@ -433,7 +393,6 @@ func echoGet(t *testing.T, c *http.Client, rawurl, host string, hdr http.Header)
 	return resp, r
 }
 
-// myIP is this container's address towards the terminator.
 func myIP(t *testing.T) string {
 	c, err := net.Dial("udp4", net.JoinHostPort(bundleHost(), "443"))
 	if err != nil {
@@ -443,8 +402,6 @@ func myIP(t *testing.T) string {
 	return c.LocalAddr().(*net.UDPAddr).IP.String()
 }
 
-// TestBundleTerminator: the terminator's header rules, request side, checked on
-// what reaches the backend.
 func TestBundleTerminator(t *testing.T) {
 	echoOnly(t)
 	h1 := bundleClient(t, false)
@@ -491,8 +448,8 @@ func TestBundleTerminator(t *testing.T) {
 					len(big), resp.ProtoMajor, resp.StatusCode, r.CookieLen)
 			}
 		})
-		// Nearly the 1 MB lem-control accepts, on two lines: what
-		// large_client_header_buffers 2 1m must still pass.
+		// Nearly the 1 MB lem-control accepts, on two lines: large_client_header_buffers
+		// 2 1m must still pass.
 		t.Run(strings.Replace(name, "cookie", "headers", 1), func(t *testing.T) {
 			pad := strings.Repeat("p", 300<<10)
 			resp, r := echoGet(t, bundleClient(t, h2), top.CP+"/v1/x", "", http.Header{"Cookie": {big}, "X-Lem-Pad": {pad}})
@@ -521,11 +478,8 @@ func TestBundleTerminator(t *testing.T) {
 	})
 }
 
-// TestBundleTerminatorIdle: a WebSocket through the terminator stays open
-// past 90 s of silence (engines' control channels and signaling sockets).
-// A read is pending throughout, so a terminator that closes the socket
-// earlier (nginx's default proxy_read_timeout, 60 s) fails the test when it
-// does, not at 95 s.
+// A read is pending throughout, so a terminator that closes earlier (nginx's
+// default proxy_read_timeout, 60 s) fails the test then, not at 95 s.
 func TestBundleTerminatorIdle(t *testing.T) {
 	echoOnly(t)
 	d := websocket.Dialer{TLSClientConfig: top.TLSConfig(t), HandshakeTimeout: 10 * time.Second}
@@ -562,9 +516,7 @@ func TestBundleTerminatorIdle(t *testing.T) {
 	}
 }
 
-// TestBundleConnLimit: one address holds at most 64 HTTP/1.1 connections
-// at once (limit_conn lem_h1): 80 WebSockets from here, through the
-// terminator to the echo backend, some refused, most accepted.
+// limit_conn lem_h1 allows 64: of 80 WebSockets some are refused, most accepted.
 func TestBundleConnLimit(t *testing.T) {
 	echoOnly(t)
 	d := websocket.Dialer{TLSClientConfig: top.TLSConfig(t), HandshakeTimeout: 10 * time.Second}
@@ -593,12 +545,9 @@ func TestBundleConnLimit(t *testing.T) {
 	time.Sleep(2 * time.Second)
 }
 
-// h2Transport sends every request to the dashboard's address over HTTP/2,
-// with the request's own Host as :authority: what a browser does when it
-// coalesces the dashboard and every label host onto the connection it
-// opened for the dashboard (one certificate, one address). Where a browser
-// queues requests past the server's 128 streams, this client may open a
-// second connection: more at once than a browser, never less.
+// The request's Host as :authority, as a browser coalescing label hosts onto the
+// dashboard's connection. Past 128 streams this may open a second connection: more
+// at once than a browser, never less.
 func h2Transport(t *testing.T) *http.Transport {
 	t.Helper()
 	tr := &http.Transport{TLSClientConfig: top.TLSConfig(t), ForceAttemptHTTP2: true, MaxIdleConnsPerHost: 8}
@@ -606,8 +555,6 @@ func h2Transport(t *testing.T) *http.Transport {
 	return tr
 }
 
-// h2Get is one GET to the dashboard's address with Host host over tr; it
-// fails the test if the answer did not come over HTTP/2.
 func h2Get(t *testing.T, tr *http.Transport, host, p string, hdr http.Header) (int, []byte, error) {
 	req, _ := http.NewRequest(http.MethodGet, "https://"+bundleHost()+p, nil)
 	req.Host = host
@@ -626,10 +573,8 @@ func h2Get(t *testing.T, tr *http.Transport, host, p string, hdr http.Header) (i
 	return resp.StatusCode, body, err
 }
 
-// TestBundleConnLimitH2: one address holds at most 512 HTTP/2 requests at
-// once (limit_conn lem_h2): five connections of 128 held requests each
-// (the echo backend answers /__echo_hold after 8 s), some refused, at
-// least 500 accepted. /v1/ has no rate limit, so a 429 is limit_conn's.
+// limit_conn lem_h2 allows 512; /__echo_hold answers after 8 s. /v1/ has no rate
+// limit, so a 429 is limit_conn's.
 func TestBundleConnLimitH2(t *testing.T) {
 	echoOnly(t)
 	var ok, refused, other atomic.Int64
@@ -666,8 +611,6 @@ func TestBundleConnLimitH2(t *testing.T) {
 	}
 }
 
-// pageRef: a same-origin reference in an HTML or JavaScript file, as a
-// browser would fetch it: src/href, static and dynamic imports, CSS url().
 var pageRef = regexp.MustCompile(`(?:src|href)="([^"#?]+)"|(?:from|import)\s*\(?\s*["']([^"'?#]+)["']|url\(\s*["']?([^"')?#]+)["']?\s*\)`)
 
 type pageFile struct {
@@ -675,15 +618,9 @@ type pageFile struct {
 	sw               bool
 }
 
-// TestBundlePageLoad: what one person's browser does when it restores the
-// dashboard with ten frames open (five terminals, five apps), and then
-// reloads it all, from one address through the production nginx: every
-// file of the dashboard and of each frame's closure, the API calls of the
-// first render, over HTTP/2 to the dashboard's address with each host as
-// :authority (h2Transport), each round all at
-// once, and eight signaling WebSockets (HTTP/1.1, the CP's most per session) held throughout. No
-// request may get 429 or 503 (limit_conn
-// counts every HTTP/2 request). The numbers are logged.
+// Ten frames restored then reloaded from one address, over HTTP/2 with each host as
+// :authority, plus eight signaling WebSockets held throughout. No 429 or 503:
+// limit_conn counts every HTTP/2 request.
 func TestBundlePageLoad(t *testing.T) {
 	bundleOnly(t)
 	if os.Getenv("LEM_E2E_ECHO") != "" {
@@ -710,13 +647,12 @@ func TestBundlePageLoad(t *testing.T) {
 			hdr.Set("Cookie", strings.Join(cookie, "; "))
 		}
 		if f.host == bundleHost() && strings.HasPrefix(f.path, "/v1/") && f.path != "/v1/me" {
-			hdr.Set(UserHeader, b.UserID) // as the dashboard names its user
+			hdr.Set(UserHeader, b.UserID)
 		}
 		return h2Get(t, tr, f.host, f.path, hdr)
 	}
-	// The closure of each entry document, discovered once, one request at a
-	// time: only what answered 200 then is loaded in the rounds (a string
-	// in minified code that merely looks like a path is dropped).
+	// Discovered once, one request at a time: only what answered 200 is loaded in the
+	// rounds, since minified strings can merely look like paths.
 	dests := map[string]string{".js": "script", ".mjs": "script", ".css": "style", ".woff2": "font", ".woff": "font",
 		".ttf": "font", ".png": "image", ".svg": "image", ".ico": "image"}
 	closure := func(entry pageFile) []pageFile {
@@ -765,7 +701,6 @@ func TestBundlePageLoad(t *testing.T) {
 		pageFile{host: bundleHost(), path: "/v1/machines", dest: "empty"})
 	for i := 0; i < 5; i++ {
 		files = append(files, closure(pageFile{host: label('r', i), path: "/__bb/term", dest: "iframe"})...)
-		// The start page, then the worker it registers, with its imports.
 		files = append(files, closure(pageFile{host: label('a', i), path: "/__bb/start", dest: "iframe"})...)
 		files = append(files, closure(pageFile{host: label('a', i), path: "/__bitbang__/label-sw.js", dest: "script", sw: true})...)
 	}
@@ -827,8 +762,7 @@ func TestBundlePageLoad(t *testing.T) {
 	time.Sleep(20 * time.Second) // let the rate-limit bucket refill for what follows
 }
 
-// TestBundleHeaderTimeout: a client that sends its request headers slowly
-// is cut off after client_header_timeout (10 s), not nginx's default 60 s.
+// client_header_timeout is 10 s, not nginx's default 60 s.
 func TestBundleHeaderTimeout(t *testing.T) {
 	bundleOnly(t)
 	tc := top.TLSConfig(t)
@@ -849,7 +783,6 @@ func TestBundleHeaderTimeout(t *testing.T) {
 	}
 }
 
-// TestBundleRateLimit: the static paths are rate limited per address.
 func TestBundleRateLimit(t *testing.T) {
 	bundleOnly(t)
 	c := bundleClient(t, false)
@@ -887,8 +820,6 @@ func TestBundleRateLimit(t *testing.T) {
 	time.Sleep(25 * time.Second) // let the bucket refill for what follows
 }
 
-// ---- backup and restore ----------------------------------------
-
 type bundleWorld struct {
 	AliceID  string            `json:"alice_id"`
 	Session  string            `json:"session"`
@@ -897,10 +828,8 @@ type bundleWorld struct {
 
 func bundleWorldFile() string { return filepath.Join(top.Logs, "bundle-world.json") }
 
-// TestBundleBeforeSnapshot: alice signs in (session S1, kept for later),
-// both machines are enrolled, and the harness takes the snapshot. After
-// it, S1 signs out and machine b is removed: what a restore from that
-// snapshot must not bring back.
+// After the snapshot S1 signs out and machine b is removed: what a restore must
+// not bring back.
 func TestBundleBeforeSnapshot(t *testing.T) {
 	bundleOnly(t)
 	setup(t)
@@ -938,8 +867,6 @@ func TestBundleBeforeSnapshot(t *testing.T) {
 	})
 }
 
-// TestBundleRestored: after a restore from the snapshot (lem-restore),
-// each of the restore's steps is seen to have taken, and the data came back.
 func TestBundleRestored(t *testing.T) {
 	bundleOnly(t)
 	raw, err := os.ReadFile(bundleWorldFile())
@@ -995,10 +922,8 @@ func TestBundleRestored(t *testing.T) {
 		// The engine may take a few seconds to send its inventory again.
 		deadline := time.Now().Add(90 * time.Second)
 		for time.Now().Before(deadline) {
-			// A name per attempt: machine a's terminals outlive the restores
-			// (every run of this check, and an attempt whose result was lost,
-			// leaves one holding its name), and the engine refuses a taken
-			// name (name_taken), which is not what this check is about.
+			// A fresh name per attempt: earlier runs' terminals outlive restores and the engine
+			// refuses a taken name, which is not what this check is about.
 			r, st, code := sig.Operation(w.Machines["a"], TerminalCreate(w.Machines["a"], "restored-"+ULID()[20:]))
 			if r != nil && r.State == "succeeded" && r.Target != nil {
 				listed(t, b, w.Machines["a"], r.Target.ID)
@@ -1024,7 +949,6 @@ func TestBundleRestored(t *testing.T) {
 			}
 			what := fmt.Sprintf("%+v", r)
 			if r != nil && r.Error != nil {
-				// The engine's code names the cause (not_found below the epoch).
 				what = r.State + ", " + r.Error.Code + ": " + r.Error.Message
 			}
 			lastErr = fmt.Errorf("terminal.create: %s (%d %s)", what, st, code)

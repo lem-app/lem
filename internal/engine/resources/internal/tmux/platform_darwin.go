@@ -31,24 +31,11 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// The darwin side of the host: launchd runs the tmux
-// server as the gg.lem.tmux LaunchAgent, the plist names the socket, and
-// the account comes from Directory Services. The parsers and rules are in
-// passwd_bsd.go and sockdir.go, where the Linux lanes test them.
-
-// supervisorRunning is Config.Supervisor's default. launchd is always the
-// supervisor, and the -N rule (ClientArgs) already keeps the engine from
-// starting a server of its own, which is what the systemd check guards on
-// Linux.
+// launchd is always the supervisor, and -N already keeps the engine from starting a server.
 func supervisorRunning() error { return nil }
 
-// DefaultSocket is gg.lem.tmux's socket, which the engine plist passes as
-// LEM_TMUX_SOCK (~/.local/lib/lem/run/tmux.sock): there is no
-// XDG_RUNTIME_DIR on macOS. It is "" (terminals unavailable) when the
-// variable is unset, or when the path fails checkSocketDir: its directory
-// is not this user's own, or is writable by others. The directory's
-// symlinks are resolved once, here, and the resolved path is the one
-// checked and used, so no symlink in an ancestor can be re-pointed later.
+// macOS has no XDG_RUNTIME_DIR: the plist passes LEM_TMUX_SOCK. Symlinks are resolved once and the
+// resolved path is checked and used, so no ancestor can be re-pointed later.
 func DefaultSocket() string {
 	s := os.Getenv("LEM_TMUX_SOCK")
 	if s == "" {
@@ -70,10 +57,6 @@ func DefaultSocket() string {
 	return s
 }
 
-// DefaultCopyDir is the copy watches' FIFO directory on darwin: copy/ in
-// the socket's directory, ~/.local/lib/lem/run, which the installer made
-// 0700 and checkSocketDir checked (DefaultSocket), and from which launchd
-// removes nothing. "" without a socket.
 func DefaultCopyDir(sock string) string {
 	if sock == "" {
 		return ""
@@ -81,7 +64,6 @@ func DefaultCopyDir(sock string) string {
 	return filepath.Join(filepath.Dir(sock), "copy")
 }
 
-// ReadBootID returns kern.bootsessionuuid.
 func ReadBootID() (string, error) {
 	s, err := unix.Sysctl("kern.bootsessionuuid")
 	if err != nil {
@@ -90,10 +72,7 @@ func ReadBootID() (string, error) {
 	return parseBootSessionUUID(s)
 }
 
-// LookupAccount reads uid's entry with `id -P <uid>`: macOS has no getent,
-// its users are not in /etc/passwd, and os/user has no shell. If that
-// fails, the home directory comes from os/user by uid and the shell is
-// /bin/zsh (lookupAccountBSD). id -P has 5 s, the whole lookup 10 s.
+// macOS has no getent, its users are not in /etc/passwd, and os/user has no shell.
 func LookupAccount(ctx context.Context, uid uint32) (Account, error) {
 	id := strconv.FormatUint(uint64(uid), 10)
 	idP := func(ctx context.Context) ([]byte, error) {

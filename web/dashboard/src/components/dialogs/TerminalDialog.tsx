@@ -13,13 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * New terminal: on which machine, its name; created, it opens in the
- * workspace. The name starts as the next free "shell" on the machine chosen
- * (lib/names.ts), and follows the machine until it is typed in. A name
- * another terminal on that machine has is refused here, with one to try.
- */
-
 import { CircleNotchIcon, PlusIcon } from '@phosphor-icons/react';
 import { useState, type FormEvent } from 'react';
 import { terminalCreate } from '@/api/operations';
@@ -42,7 +35,6 @@ import { useCreateResource } from './create';
 import { RunOnField, RunOnUnavailable, useRunOn } from './run-on';
 import { useLive } from './use-live';
 
-/** A new terminal's name, numbered when taken ("shell 2"). */
 const DEFAULT_NAME = 'shell';
 
 export function TerminalDialog({ request, close }: DialogProps<'terminal'>) {
@@ -50,7 +42,6 @@ export function TerminalDialog({ request, close }: DialogProps<'terminal'>) {
   const create = useCreateResource();
   const runOn = useRunOn(request.machineId);
   const inv = useInventory();
-  // Null until typed in: the default, for the machine chosen.
   const [typed, setTyped] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -69,7 +60,6 @@ export function TerminalDialog({ request, close }: DialogProps<'terminal'>) {
     setBusy(true);
     setError(null);
     const out = await create(machine.machine_id, terminalCreate(machine.machine_id, label.trim()));
-    // Closed meanwhile: it was made, and shows in the lists; nothing opens.
     if (!live.current) return;
     setBusy(false);
     if (out.kind === 'created') {

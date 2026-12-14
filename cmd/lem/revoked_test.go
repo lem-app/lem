@@ -28,7 +28,6 @@ import (
 	"github.com/lem-app/lem/internal/install"
 )
 
-// bootouts replaces selfBootout for the test and records each call.
 func bootouts(t *testing.T, err error) *[]string {
 	t.Helper()
 	var calls []string
@@ -41,10 +40,6 @@ func bootouts(t *testing.T, err error) *[]string {
 	return &calls
 }
 
-// Through lem engine run itself: the
-// revoked engine boots its own job out only on exit status 3, only when
-// launchd started it as the installer's engine label, and only with the
-// revoked record on disk; it records first that it stopped itself.
 func TestRevokedEngineBootsItsJobOutOnlyUnderItsLabel(t *testing.T) {
 	path := stateHome(t)
 	l := layoutFrom(environment())
@@ -57,7 +52,6 @@ func TestRevokedEngineBootsItsJobOutOnlyUnderItsLabel(t *testing.T) {
 	}
 	calls := bootouts(t, nil)
 
-	// Not revoked (not enrolled: exit 1), under the label: nothing.
 	t.Setenv("XPC_SERVICE_NAME", install.EngineLabel)
 	if code, _, _ := lem(t, "engine", "run"); code == exitRevoked || len(*calls) != 0 || install.StoppedItself(l) {
 		t.Fatalf("exit %d, bootouts %q, marker %v", code, *calls, install.StoppedItself(l))
@@ -72,16 +66,12 @@ func TestRevokedEngineBootsItsJobOutOnlyUnderItsLabel(t *testing.T) {
 			t.Fatalf("XPC_SERVICE_NAME=%q: exit %d, bootouts %q", v, code, *calls)
 		}
 	}
-	// Revoked, launchd's gg.lem.engine: one bootout of that label, marker first.
 	t.Setenv("XPC_SERVICE_NAME", install.EngineLabel)
 	if code, _, _ := lem(t, "engine", "run"); code != exitRevoked || !slices.Equal(*calls, []string{install.EngineLabel}) || !install.StoppedItself(l) {
 		t.Fatalf("exit %d, bootouts %q, marker %v", code, *calls, install.StoppedItself(l))
 	}
 }
 
-// A failed bootout leaves no marker (the job is still loaded), and
-// without the revoked record there is no bootout at all: launchd's
-// respawning is what the health check reads then.
 func TestRevokedEngineKeepsRespawningWhenItCannotStopCleanly(t *testing.T) {
 	path := stateHome(t)
 	l := layoutFrom(environment())
@@ -100,7 +90,6 @@ func TestRevokedEngineKeepsRespawningWhenItCannotStopCleanly(t *testing.T) {
 	if code, _, stderr := lem(t, "engine", "run"); code != exitRevoked || len(*calls) != 1 || install.StoppedItself(l) || !strings.Contains(stderr, "keeps restarting") {
 		t.Fatalf("exit %d, bootouts %q, marker %v, stderr %q", code, *calls, install.StoppedItself(l), stderr)
 	}
-	// No Lib (the marker cannot be written): no bootout.
 	if err := os.RemoveAll(l.Lib()); err != nil {
 		t.Fatal(err)
 	}
@@ -108,8 +97,8 @@ func TestRevokedEngineKeepsRespawningWhenItCannotStopCleanly(t *testing.T) {
 	if code, _, _ := lem(t, "engine", "run"); code != exitRevoked || len(*calls) != 0 {
 		t.Fatalf("exit %d, bootouts %q", code, *calls)
 	}
-	// No revoked record (its write failed after a 4010, so Run returned
-	// exit 3 without one): stopRevokedJob checks the record itself.
+	// Run can return exit 3 without the record when its write failed after a
+	// 4010, so stopRevokedJob must check the record itself.
 	if err := os.MkdirAll(l.Lib(), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -122,9 +111,6 @@ func TestRevokedEngineKeepsRespawningWhenItCannotStopCleanly(t *testing.T) {
 	}
 }
 
-// After re-enrolment, lem enroll starts a job the revoked engine booted
-// out itself, and leaves alone one that is off without the marker (the
-// user turned Lem off in Login Items).
 func TestAfterEnrollStartsOnlyAJobThatStoppedItself(t *testing.T) {
 	home := t.TempDir()
 	l := install.Layout{OS: "darwin", Home: home, ConfigHome: filepath.Join(home, ".config"), StateHome: filepath.Join(home, ".local", "state")}
@@ -142,11 +128,10 @@ func TestAfterEnrollStartsOnlyAJobThatStoppedItself(t *testing.T) {
 	t.Cleanup(func() { startEngineJob = saved })
 	startEngineJob = func(install.Layout) error { started++; return startErr }
 
-	// Off without the marker: not started.
+	// Off without the marker means the user turned Lem off in Login Items.
 	if out := afterEnroll(l); started != 0 || strings.HasPrefix(out, "Started") {
 		t.Fatalf("started %d: %q", started, out)
 	}
-	// Stopped itself, the start fails: the marker stays for install/update.
 	if err := install.MarkStoppedItself(l); err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +140,6 @@ func TestAfterEnrollStartsOnlyAJobThatStoppedItself(t *testing.T) {
 		!strings.Contains(out, "turned off in System Settings > General > Login Items & Extensions") {
 		t.Fatalf("started %d, marker %v: %q", started, install.StoppedItself(l), out)
 	}
-	// Stopped itself: started, marker cleared.
 	startErr = nil
 	if out := afterEnroll(l); started != 2 || install.StoppedItself(l) || !strings.HasPrefix(out, "Started Lem Engine") {
 		t.Fatalf("started %d, marker %v: %q", started, install.StoppedItself(l), out)

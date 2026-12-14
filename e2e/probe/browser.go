@@ -13,18 +13,10 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Package probe is the end-to-end harness's protocol-level client: a
-// stand-in for the dashboard and a resource frame that speaks the wire
-// contract (internal/protocol/wire) to the real control plane and, over
-// WebRTC, SWSP to the real engine. It signs in through the fake OIDC
-// provider, approves enrollments, runs operations, opens connections with
-// the host-proof check, and drives terminal, HTTP and
-// WebSocket streams the way internal/control/web's runtime frames them.
-//
-// It is what a hostile app script can do too (it holds the frame's own
-// certificate and permit), so the protocol-level security specs use it to
-// plant attacks the browser runtime would never send. The tests are in
-// probe_test.go (build tag e2e), run in the harness's probe container.
+// Package probe is the end-to-end harness's protocol-level client, standing
+// in for the dashboard and a resource frame. It holds the frame's own
+// certificate and permit, so specs use it to plant attacks a hostile app
+// script could send but the browser runtime never would.
 package probe
 
 import (
@@ -46,7 +38,6 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// Topology is what the probe needs to know about the harness.
 type Topology struct {
 	CP      string // the control plane's origin, https://app.lem.test
 	Suffix  string // the resource-origin suffix, lemhost.test (cross-site, the default) or u.lem.test
@@ -56,7 +47,6 @@ type Topology struct {
 	Logs    string // the shared log volume
 }
 
-// FromEnv reads the topology from LEM_E2E_* with the harness's defaults.
 func FromEnv() Topology {
 	get := func(k, d string) string {
 		if v := os.Getenv(k); v != "" {
@@ -71,7 +61,6 @@ func FromEnv() Topology {
 	}
 }
 
-// TLSConfig trusts the run's CA only.
 func (tp Topology) TLSConfig(t testing.TB) *tls.Config {
 	pem, err := os.ReadFile(tp.CAFile)
 	if err != nil {
@@ -84,21 +73,17 @@ func (tp Topology) TLSConfig(t testing.TB) *tls.Config {
 	return &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
 }
 
-// Browser is one browser profile: a cookie jar on the control plane's
-// origin and the headers a browser sends (Origin, Fetch Metadata).
 type Browser struct {
 	T      testing.TB
 	Top    Topology
 	Client *http.Client
 	Jar    *cookiejar.Jar
-	Sub    string // the user signed in, if any
-	// UserID is the signed-in user's ID as /v1/me gave it at sign-in: the
-	// user the dashboard's page is built for, which its connection
-	// requests name.
+	Sub    string
+	// UserID is the user the dashboard's page is built for, which its
+	// connection requests name.
 	UserID string
 }
 
-// NewBrowser is an empty profile.
 func NewBrowser(t testing.TB, tp Topology) *Browser {
 	jar, _ := cookiejar.New(nil)
 	return &Browser{T: t, Top: tp, Jar: jar, Client: &http.Client{
@@ -108,12 +93,8 @@ func NewBrowser(t testing.TB, tp Topology) *Browser {
 	}}
 }
 
-// UserHeader names the user a dashboard request's page was built for.
 const UserHeader = "Lem-User"
 
-// Raw sends one request to an absolute URL with hdr added, and, to the
-// control plane, Lem-User naming b.UserID (the page's user) unless hdr
-// has one.
 func (b *Browser) Raw(method, u string, body []byte, hdr http.Header) (*http.Response, []byte) {
 	b.T.Helper()
 	req, err := http.NewRequest(method, u, bytes.NewReader(body))
@@ -137,15 +118,12 @@ func (b *Browser) Raw(method, u string, body []byte, hdr http.Header) (*http.Res
 	return resp, raw
 }
 
-// navigate is a top-level navigation the user made on this origin.
 func (b *Browser) navigate(u, site string) *http.Response {
 	b.T.Helper()
 	resp, _ := b.Raw(http.MethodGet, u, nil, http.Header{"Sec-Fetch-Site": {site}, "Sec-Fetch-Mode": {"navigate"}, "Sec-Fetch-Dest": {"document"}})
 	return resp
 }
 
-// signIn follows a /auth/login or /auth/step-up redirect through the fake
-// provider as sub, back to the callback.
 func (b *Browser) signIn(start *http.Response, sub string) {
 	b.T.Helper()
 	if start.StatusCode != http.StatusFound {
@@ -171,7 +149,6 @@ func (b *Browser) signIn(start *http.Response, sub string) {
 	}
 }
 
-// Login signs sub in.
 func (b *Browser) Login(sub string) {
 	b.T.Helper()
 	b.signIn(b.navigate(b.Top.CP+"/auth/login?issuer="+url.QueryEscape(b.Top.IdPSlug), "none"), sub)
@@ -182,23 +159,17 @@ func (b *Browser) Login(sub string) {
 	b.Sub, b.UserID = sub, me.User.ID
 }
 
-// StepUp re-authenticates the session (approval needs a fresh one).
 func (b *Browser) StepUp() {
 	b.T.Helper()
 	b.signIn(b.navigate(b.Top.CP+"/auth/step-up?return_to=/", "same-origin"), b.Sub)
 }
 
-// API sends a wire-contract HTTP body from this origin's page (a fetch
-// with Origin and Sec-Fetch-Site: same-origin) and decodes the response
-// named want through the contract. It returns the status and, for an
-// error, the problem code.
 func (b *Browser) API(method, path string, req any, want string, out any) (int, string) {
 	b.T.Helper()
 	st, p := b.APIProblem(method, path, req, want, out)
 	return st, p.Code
 }
 
-// APIProblem is API with the whole problem of an error.
 func (b *Browser) APIProblem(method, path string, req any, want string, out any) (int, wire.Problem) {
 	b.T.Helper()
 	var body []byte
@@ -233,8 +204,7 @@ func (b *Browser) APIProblem(method, path string, req any, want string, out any)
 	return resp.StatusCode, wire.Problem{}
 }
 
-// APIRaw is API without decoding: the status and the exact body bytes
-// (the uniform-404 checks compare them).
+// The uniform-404 checks compare the exact bytes.
 func (b *Browser) APIRaw(method, path string, body []byte) (int, []byte) {
 	b.T.Helper()
 	hdr := http.Header{"Sec-Fetch-Site": {"same-origin"}, "Origin": {b.Top.CP}, "Content-Type": {"application/json"}}
@@ -242,20 +212,17 @@ func (b *Browser) APIRaw(method, path string, body []byte) (int, []byte) {
 	return resp.StatusCode, raw
 }
 
-// copyInto stores the decoded *T into out (a *T): wire types refuse
-// encoding/json (ErrUseDecode), so this is a plain assignment.
+// Wire types refuse encoding/json (ErrUseDecode), hence a plain assignment.
 func copyInto(out, v any) {
 	reflect.ValueOf(out).Elem().Set(reflect.ValueOf(v).Elem())
 }
 
-// Me is GET /v1/me.
 func (b *Browser) Me() (int, wire.MeResponse) {
 	var me wire.MeResponse
 	st, _ := b.API(http.MethodGet, "/v1/me", nil, "me.response", &me)
 	return st, me
 }
 
-// Machines is GET /v1/machines.
 func (b *Browser) Machines() []wire.MachineSummary {
 	b.T.Helper()
 	var ml wire.MachineListResponse
@@ -265,26 +232,22 @@ func (b *Browser) Machines() []wire.MachineSummary {
 	return ml.Machines
 }
 
-// Resources is GET /v1/machines/{id}/resources.
 func (b *Browser) Resources(machineID string) (int, wire.ResourceListResponse) {
 	var rl wire.ResourceListResponse
 	st, _ := b.API(http.MethodGet, "/v1/machines/"+url.PathEscape(machineID)+"/resources", nil, "resource.list.response", &rl)
 	return st, rl
 }
 
-// Logout is POST /auth/logout, as the dashboard sends it.
 func (b *Browser) Logout() int {
 	b.T.Helper()
 	resp, _ := b.Raw(http.MethodPost, b.Top.CP+"/auth/logout", nil, http.Header{"Origin": {b.Top.CP}, "Sec-Fetch-Site": {"same-origin"}})
 	return resp.StatusCode
 }
 
-// ULID is a fresh envelope id.
 func ULID() string { return token.ULID(time.Now()) }
 
 func env() wire.Envelope { return wire.Envelope{ID: ULID()} }
 
-// Eventually polls cond every 250 ms for up to d.
 func Eventually(t testing.TB, d time.Duration, what string, cond func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(d)

@@ -13,18 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * The signaling WebSocket: one per dashboard tab, on cp_origin,
- * cookie-authenticated. Messages are validated against the signaling channel
- * both ways; connection messages are routed by cid to the connection that
- * opened it, operation results by key. A socket that closes while an
- * operation waits or a connection is registered is opened again, and every
- * open and close is announced: the control plane keeps no result, so the
- * operation resends its document over the new socket (api/operations.ts);
- * it keeps no connection either, so a connection reconnects once signaling
- * and its machine are back (runtime/connection.ts).
- */
-
 import { ulid } from '@/lib/ids';
 import type { SignalingIn, SignalingOut } from './types';
 import { decodeSignaling, encodeSignaling } from './wire';
@@ -32,62 +20,36 @@ import { decodeSignaling, encodeSignaling } from './wire';
 export type CidMessage = Extract<SignalingIn, { cid: string }>;
 export type OperationResult = Extract<SignalingIn, { type: 'operation.result' }>;
 
-/** What a connection needs from signaling; a fake implements it in tests. */
 export interface Signaling {
-  /** Resolves once the socket is open: nothing routed to this session
-   * before then reaches it, and the control plane does not replay. */
+  // Nothing routed to this session before the socket opens reaches it; the CP does not replay.
   ready(): Promise<void>;
   send(msg: SignalingOut): Promise<void>;
   onCid(cid: string, fn: (m: CidMessage) => void): () => void;
   onOperation(key: string, fn: (m: OperationResult) => void): () => void;
-  /** fn runs each time a socket opens: whatever was routed to this session
-   * while none was open is lost. */
   onOpen(fn: () => void): () => void;
-  /** fn runs each time the current socket closes (or an attempt to open one
-   * fails), with its close code and whether a socket will be opened again
-   * (reopensAfter). Nothing is synthesised for the connections: each decides
-   * for itself (runtime/connection.ts). */
   onClose(fn: (code: number, reopens: boolean) => void): () => void;
 }
 
 export const SIGNALING_PATH = '/v1/signaling';
 
-/** A tab shell's socket, on its own t host. */
 export interface TabSocketOptions {
-  /** wss://<the t host>/__lem/tab/signaling */
   url: string;
-  /** Signs the socket's challenge with the tab session's current key. */
   auth: (nonce: string) => Promise<{ jkt: string; sig: string }>;
-  /** The owner lowered program copy (tab.copy); the shell only lowers. */
   onCopy: (copy: 'off' | 'ask') => void;
 }
 const HEARTBEAT_MS = 25_000;
-/** The first reopen waits about this long (±20 %), each next one twice as
- * long, at most REOPEN_MAX_MS. The wait starts over only once a socket has
- * delivered a message or stayed open STABLE_MS: one that the CP accepts
- * and closes at once (it is restarting, the socket fell behind) does not
- * reset it. */
+// The backoff restarts only once a socket delivered a message or stayed open STABLE_MS: one the
+// CP accepts and closes at once (restarting, fell behind) does not reset it.
 export const REOPEN_MS = 500;
 const REOPEN_MAX_MS = 8_000;
 export const STABLE_MS = 5_000;
-/** The closes after which a socket is opened again: 4000 (the CP restarts,
- * or the socket fell behind), 1001 and 1006 (the network, a refused
- * upgrade). Never after 4001 (signed out), 4002 (a contract violation:
- * a bug, wire catalogue; a tab's socket: TAB_AUTH_TRIES) or 4003
- * (USER_MISMATCH). */
+// Never after 4001 (signed out), 4002 (contract violation or failed tab auth) or 4003 (user
+// mismatch).
 const REOPEN_AFTER = new Set([1001, 1006, 4000]);
-/** A tab's socket refused at its auth (the CP's 4002 when tab.auth came
- * late or did not verify, say because the Web Lock was held up; or the
- * shell's own close when it could not answer the challenge) is opened
- * again too, at the same backoff, this many times in a row at most: then
- * the connection says signaling closed and the bar offers Reconnect.
- * A socket that stays open STABLE_MS starts the
- * count over. */
+// A tab socket refused at its auth (tab.auth late or unverified) is retried at the same backoff,
+// at most this many times in a row.
 export const TAB_AUTH_TRIES = 3;
-/** The CP's close of a socket that broke the contract or failed its auth. */
 const CONTRACT = 4002;
-/** The close of an upgrade whose ?user= is not the session's user: the
- * browser signed in as someone else in another tab. */
 export const USER_MISMATCH = 4003;
 
 export class SignalingSocket implements Signaling {
@@ -104,17 +66,11 @@ export class SignalingSocket implements Signaling {
   private readonly onUserMismatch: () => void;
 
   private readonly tab: TabSocketOptions | null;
-  /** A tab socket's refused auths in a row. */
   private authFails = 0;
 
-  /** origin: the control plane's. user: the user this page was built for,
-   * named in ?user= on every upgrade (a browser cannot set a WebSocket's
-   * headers); the control plane closes one naming another user than the
-   * session's with USER_MISMATCH, which ends the page (onForeign) and is
-   * never reopened. Or a tab shell's socket: no cookie and
-   * no user; a socket is its tab session's only once it answered the
-   * control plane's tab.challenge with tab.auth, and nothing is sent or
-   * taken before. */
+  // The user goes in ?user= because a browser cannot set a WebSocket's headers; a mismatch closes
+  // with USER_MISMATCH and is never reopened. A tab socket is its session's only after answering
+  // tab.challenge: nothing is sent or taken before.
   constructor(origin: string, user: string, onForeign: () => void);
   constructor(tab: TabSocketOptions);
   constructor(a: string | TabSocketOptions, user = '', onForeign: () => void = () => {}) {
@@ -133,10 +89,8 @@ export class SignalingSocket implements Signaling {
     if (this.shut) return Promise.reject(new Error('signaling closed'));
     if (this.ws && this.ws.readyState === WebSocket.OPEN) return Promise.resolve(this.ws);
     if (this.opening) return this.opening;
-    // Each socket's handlers act only on what that socket set up: an old
-    // socket that finishes closing after a new one was started leaves the
-    // new one's attempt, heartbeat and reopen alone, and says nothing to
-    // the connections.
+    // Each socket's handlers act only on what that socket set up: an old socket closing after a new
+    // one started leaves the new one alone.
     let mine: Promise<WebSocket> | null = null;
     mine = new Promise<WebSocket>((resolve, reject) => {
       const ws = new WebSocket(this.url);
@@ -155,12 +109,10 @@ export class SignalingSocket implements Signaling {
         resolve(ws);
         for (const fn of [...this.opens]) fn();
       };
-      // A tab's socket is open only once it answered its challenge.
       let authed = this.tab === null;
       let challenged = false;
       ws.onopen = () => {
         if (this.shut) {
-          // Closed while this one was opening: it is never used.
           settled();
           reject(new Error('signaling closed'));
           ws.close();
@@ -177,7 +129,7 @@ export class SignalingSocket implements Signaling {
         heartbeat = null;
         settled();
         if (openedAt !== null) {
-          if (this.ws !== ws) return; // superseded: a newer socket is current
+          if (this.ws !== ws) return;
           this.ws = null;
           if (Date.now() - openedAt >= STABLE_MS) {
             this.reopenMs = REOPEN_MS;
@@ -188,15 +140,13 @@ export class SignalingSocket implements Signaling {
           this.authFails++;
         reject(new Error('signaling closed'));
         if (e.code === USER_MISMATCH) {
-          // The page's sign-in has ended: nothing is reopened, and the
-          // page closes its connections before they hear of this close.
+          // The page closes its connections before they hear of this close.
           this.shut = true;
           this.onUserMismatch();
         }
         const reopens = !this.shut && this.reopensAfter(e.code, !authed);
-        // The connections are not ended here: the host keeps each until its
-        // lease lapses, and each connection
-        // decides what a close means for it.
+        // Not ended here: the host keeps each until its lease lapses, and each decides what a close
+        // means.
         for (const fn of [...this.closes]) fn(e.code, reopens);
         this.reopen(reopens);
       };
@@ -206,7 +156,7 @@ export class SignalingSocket implements Signaling {
         try {
           m = decodeSignaling(e.data);
         } catch {
-          return; // refused by the contract: dropped
+          return;
         }
         const tab = this.tab;
         if (tab !== null && !authed) {
@@ -230,7 +180,6 @@ export class SignalingSocket implements Signaling {
         this.reopenMs = REOPEN_MS;
         if (m.type === 'tab.challenge') return;
         if (m.type === 'tab.copy') {
-          // A tab's socket only; the dashboard's takes none.
           tab?.onCopy(m.copy);
           return;
         }
@@ -242,28 +191,22 @@ export class SignalingSocket implements Signaling {
     return mine;
   }
 
-  /** Something still needs a socket: an operation waiting for its result,
-   * or a connection (which reconnects once signaling is back). */
   private needed(): boolean {
     return this.byKey.size > 0 || this.byCid.size > 0;
   }
 
-  /** Whether a socket closed with code is opened again (while one is
-   * needed); refused: a tab's socket that never got past its auth. */
   private reopensAfter(code: number, refused: boolean): boolean {
     if (REOPEN_AFTER.has(code)) return true;
     return this.tab !== null && (refused || code === CONTRACT) && this.authFails <= TAB_AUTH_TRIES;
   }
 
-  /** Opens a socket again after a close (a failed attempt closes too),
-   * while one is needed. */
   private reopen(reopens: boolean): void {
     if (this.shut || !reopens || !this.needed() || this.reopenTimer !== null) return;
     this.reopenTimer = setTimeout(
       () => {
         this.reopenTimer = null;
         if (this.shut || !this.needed()) return;
-        this.connect().catch(() => {}); // its close schedules the next attempt
+        this.connect().catch(() => {});
       },
       this.reopenMs * (0.8 + 0.4 * Math.random()),
     );
@@ -307,8 +250,6 @@ export class SignalingSocket implements Signaling {
     };
   }
 
-  /** Closes the socket for good (the page's sign-in has ended): nothing
-   * opens one again, and its heartbeat stops. */
   close(): void {
     this.shut = true;
     if (this.reopenTimer !== null) clearTimeout(this.reopenTimer);

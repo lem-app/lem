@@ -12,7 +12,7 @@
 # check fail, and tears it all down. No `continue-on-error`.
 #
 # Two jobs at once, BUNDLE_PART=1 and 2: each builds the images and brings
-# up the world and both stacks (about 6 minutes), then runs one half of the
+# up the world and both stacks (a few minutes), then runs one half of the
 # checks and plants (scripts/bundle-test.sh's header says which). Together
 # they run everything `scripts/bundle-test.sh` runs in one.
 
@@ -63,10 +63,18 @@ jobs:
       fail-fast: false
       matrix:
         part: [1, 2]
-    # About 20 minutes each: the image builds on a cold runner, the world
+    # About 12 minutes each: the image builds on a cold runner, the world
     # and both stacks, then one half of the checks and plants.
     timeout-minutes: 45
     steps:
+      # A replaced queue group's ref is deleted: its run stops here. Only
+      # "no such ref" (2) stops it; a failed lookup goes on, a live run too.
+      - name: This queue group is still live
+        if: github.event_name == 'merge_group'
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: |
+          rc=0; GIT_TERMINAL_PROMPT=0 git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_REF" >/dev/null || rc=$?; [ "$rc" != 2 ] || { echo "::error::$GITHUB_REF is gone: this queue group was replaced"; exit 1; }
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

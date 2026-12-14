@@ -39,9 +39,6 @@ func TestRelayURLTier(t *testing.T) {
 	}
 }
 
-// The control plane's servers as production configures them
-// (docs/operations/coturn.md): STUN alone, then turn: over UDP and turns:
-// on 443 under one credential.
 func TestRelayTiersSplitsProduction(t *testing.T) {
 	servers := []ICEServer{
 		{URLs: []string{"stun:turn.example.org:3478"}},
@@ -65,7 +62,6 @@ func TestRelayTiersSplitsProduction(t *testing.T) {
 	}
 }
 
-// One tier alone is not split: the servers are used as they are.
 func TestRelayTiersNeedsBoth(t *testing.T) {
 	for _, servers := range [][]ICEServer{
 		nil,

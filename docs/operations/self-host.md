@@ -11,7 +11,7 @@ The read-only admin pages work the same way, with your own SSH user: [`admin-das
   the relay (512 MB). Ubuntu 24.04 if you want `deploy/host/provision.sh` to set them up; any
   distribution with Docker Engine and the compose plugin otherwise (do its steps by hand: Docker
   with `deploy/host/daemon.json`, the nftables table from `deploy/host/nftables.nft.template`, the
-  units in `deploy/host/systemd/`, the directories of [`deploy.md`](deploy.md) "What runs where").
+  units in `deploy/host/systemd/`, the directories `deploy/host/provision.sh` creates).
   Open inbound: CP TCP 80, 443; relay TCP 80, 443, UDP 3478, UDP 49160-49999 (and 9201 if you use
   an external TCP check). Running the relay on the control plane's host is not what this bundle
   does: coturn and nginx both want 443, and a TURN compromise there would become a control-plane
@@ -26,65 +26,15 @@ The read-only admin pages work the same way, with your own SSH user: [`admin-das
 
 ## What you change in `/etc/lem/lem.env`
 
-Start from [`deploy/lem.env.example`](../../deploy/lem.env.example); the lines marked `SELF-HOST`:
-
-| Variable | Set to |
-|---|---|
-| `LEM_ROLE` | `cp` on the control-plane host, `turn` on the relay host |
-| `LEM_APP_HOST`, `LEM_ORIGIN_SUFFIX`, `LEM_TURN_HOST` | your three names. A suffix under the dashboard's domain (`u.example.org`) runs terminals and your own apps; sharing apps with other people needs a domain of its own ([`frame-domain.md`](frame-domain.md)) |
-| `LEM_ORIGIN_ACME_CNAME` | empty, or with the suffix on a domain of its own, the name in your dashboard's zone that `_acme-challenge.<suffix>` is a CNAME to, shaped `<label>.acme.<zone>` and used for nothing else ([`frame-domain.md`](frame-domain.md)) |
-| `LEM_ORIGIN_SUFFIX_OWNED` | `yes` only if `LEM_ORIGIN_SUFFIX` is your own entry in the public suffix list's private section; empty otherwise ([`frame-domain.md`](frame-domain.md)) |
-| `LEM_ACME_EMAIL`, `LEM_ACME_SERVER` | your address; staging first, then `https://acme-v02.api.letsencrypt.org/directory`, and after that switch `sudo /opt/lem/deploy/bin/lem-renew --fresh` once (a plain renewal keeps the staging certificate, which is not due; a forced one sends it to production as the certificate to replace, which production refuses) |
-| `LEM_MAINTENANCE_CALENDAR` | your weekly reboot window, in your time zone |
-| `LEM_SIGNUP` | `allowlist` (you `allow` each person) or `open` (anyone your provider signs in) |
-| `LEM_PROVIDERS` | any of `google`, `github`, `oidc`, in button order |
-| `LEM_GOOGLE_CLIENT_ID` / `LEM_GITHUB_CLIENT_ID` | for those providers |
-| `LEM_OIDC_SLUG`, `LEM_OIDC_ISSUER`, `LEM_OIDC_CLIENT_ID`, `LEM_OIDC_DISPLAY_NAME`, `LEM_OIDC_EMAIL_TRUSTED` | for `oidc`: the issuer URL exactly as its `iss`; trusted only if its `email_verified` is the provider's own check (never a single-tenant Entra issuer) |
-| `LEM_ACME_DNS` | your DNS provider's lego code (`cloudflare`, `hetzner`, `ovh`, ...); `route53` with `LEM_AWS_HOSTED_ZONE_ID` if you use Route 53 |
-| `LEM_TURN_PUBLIC_IP`, `LEM_TURN_PRIVATE_IP` | the relay's addresses, unless the host has AWS-style instance metadata (the same address twice when there is no NAT) |
-| `LEM_TURN_TOTAL_QUOTA` | 16 × the relay handles you expect active at once, at least 96 (a person has two handles, their own machines' and what is shared with them, so up to 32 allocations; below 96 coturn starts with a warning, below 48 it is refused) and at most 840 |
-| `LEM_TURN_DENIED_PEERS` | your own networks that the template's private ranges do not already cover |
-| `LEM_PRIVATE_DROP` | your provider's private network, whose traffic between your hosts its firewall does not filter, or empty. **Never** your LAN, your router's range or Tailscale's 100.64.0.0/10: the host drops new connections from these ranges on its external interface, so LAN clients, NAT loopback through the router and Tailscale peers would lose the dashboard |
-| `LEM_BYTE_STOP_GB` | your relay's monthly transfer allowance, or a cost you accept; the self-check stops coturn there |
-| `LEM_ADMIN_DASHBOARD` | `on` for the read-only admin pages on a Unix socket, reached by `ssh -L` ([`admin-dashboard.md`](admin-dashboard.md)); `off` (the default) for none |
-| `LEM_ADMIN_RELAY_BUDGET` | display only: your relay's `LEM_BYTE_STOP_GB` as `900GB`, the admin pages' relay budget line, or empty |
-| `LEM_SHARING` | `on` to let users share a terminal with another Lem user; `off` (the default). On needs `LEM_PLANS` `free` or `unlimited` and `LEM_ABUSE_CONTACT` set |
-| `LEM_OWN_TABS` | `on` to let a terminal or app open in a browser tab of its own; `off` (the default). It takes effect only with the frames on a domain of their own ([`frame-domain.md`](frame-domain.md)): under the dashboard's domain they stay off and `lem-render` warns. A guest's tab needs `LEM_SHARING=on` too |
-| `LEM_PANES` | Retired: workspaces and panes are the only Workspace view. Any value is accepted and ignored; remove it from `lem.env` when convenient |
-| `LEM_PLANS` | no default: `free` for the hosted service's sharing limits, `unlimited` for none, or empty for no `plans` block (below) |
-| `LEM_ABUSE_CONTACT` | your abuse mailbox, an email address that every refused abuse report names, or empty |
-| `LEM_TURN_ALLOWANCE` | each user's relayed bytes per month (the hosted service's `7GB`), on both instances, or empty for no per-user limit. Set, the relay host also runs the relay meter and needs `LEM_CONTROL_IMAGE` and a CLI password, and the CP needs `LEM_TURN_REPORT_FROM` ([`deploy.md`](deploy.md), "The relay allowance") |
-| `LEM_TURN_SHARED_ALLOWANCE` | each user's relayed bytes per month to what others shared with them, metered apart from their own machines'; empty for the same as `LEM_TURN_ALLOWANCE`. CP only, and only with `LEM_TURN_ALLOWANCE` set. To cut one user's relay, set both `relay=` and `relay_shared=` for them (`lem-admin entitle`) |
-
-Sharing limits are `LEM_PLANS`, which has no default (the block's publishing keys limit nothing). `free` gives every user the
-hosted service's free plan through `control.json`'s `plans` block; the hosted
-deployment sets it. `unlimited` writes a block that limits nothing. Empty writes no block: nothing
-is limited and `lem-control` logs a warning at every start. Any other value is refused. Relay is
-`LEM_TURN_ALLOWANCE`'s either way. A deployment that turns sharing on (`LEM_SHARING=on`) must choose `free` or
-`unlimited` and set `LEM_ABUSE_CONTACT`: the bundle and `lem-control` refuse sharing without them. The block, its
-keys, and how to recover from one `lem-control` refuses are in [`deploy.md`](deploy.md), "Limits
-and abuse reports".
-
-Nothing else in the bundle names `lem.gg`: every name in nginx's template, `control.json`, coturn's
-configuration and lego's is filled in from these variables, and a value that does not check out
-stops the scripts before anything starts.
+Start from [`deploy/lem.env.example`](../../deploy/lem.env.example) and change the lines marked
+`SELF-HOST`. After switching `LEM_ACME_SERVER` from staging to
+`https://acme-v02.api.letsencrypt.org/directory`, run `sudo /opt/lem/deploy/bin/lem-renew --fresh`
+once (a plain renewal keeps the staging certificate, which is not due; a forced one sends it to
+production as the certificate to replace, which production refuses). Limits, abuse reports and how
+to recover from a `plans` block `lem-control` refuses: [`deploy.md`](deploy.md), "Limits and abuse
+reports".
 
 ## Relay and STUN: what each is for, and what happens without them
-
-A terminal or app is a peer-to-peer connection (WebRTC) between the browser and the machine. The
-control plane hands both ends the servers in `control.json`'s `turn.urls`; the bundle renders three,
-all at `LEM_TURN_HOST`, all coturn on the relay host:
-
-- **STUN** (`stun:` on UDP 3478): each end asks it which public address it is seen from, and offers
-  that address to the other end. A direct connection between two ends behind NAT needs it. One
-  small packet each way per connection.
-- **Relay** (`turn:` on UDP 3478, `turns:` on TCP 443): carries the encrypted bytes when no direct
-  path exists (UDP blocked, a NAT that maps each destination apart, or Relay only). It costs
-  transfer, bounded by `LEM_BYTE_STOP_GB`.
-
-Without STUN neither end learns a public address. A connection then works only where the two ends
-reach each other at their own addresses: on the same network (LAN, VPN), or a machine with a public
-address and its UDP open. Anything else fails. Without the relay as well, nothing falls back.
 
 A browser on the same network as a machine reaches the engine's own address directly. If that
 machine's firewall drops unsolicited inbound UDP, such connections go through the relay instead,
@@ -93,18 +43,14 @@ network.
 
 **The bundle needs the relay host**, for STUN as much as for relay: `LEM_TURN_HOST` must resolve to
 it, coturn must run there, and UDP 3478 must be open to it. When it does not answer, `lem-up` on the
-control plane says so (`WARNING: STUN at …`), `lem-selfcheck` logs a notice (`NOTICE: STUN at …`,
-`journalctl -t lem`) every 5 minutes until it answers, and the dashboard says "No network path to
-this machine." for a connection that got no STUN or relay candidate on either side. Neither changes
-`/healthz`, which stays the control plane's own health: the byte stop (`LEM_BYTE_STOP_GB`) stops
+control plane says so (`WARNING: STUN at …`) and `lem-selfcheck` logs a notice (`NOTICE: STUN at …`,
+`journalctl -t lem`) every 5 minutes until it answers. Neither changes
+`/healthz`: the byte stop (`LEM_BYTE_STOP_GB`) stops
 coturn on purpose, and takes STUN with it until the month ends.
 
-**`lem-control` accepts a STUN-only list**, with no relay and no TURN secret, for example
-`"turn": {"urls": ["stun:stun.example.org:3478"]}`, on any STUN server, yours or a public one (it
-sees both ends' public addresses at every connection). Both ends get that URL; Relay only is
-refused, and nothing falls back to a relay. The bundle does not render this yet: `lem-up` writes
-`control.json` from `lem.env` at every start, so a hand edit does not last. A connection without a
-path costs no relay; it simply fails.
+**`lem-control` accepts a STUN-only list** (`"turn": {"urls": ["stun:stun.example.org:3478"]}`), but
+the bundle does not render one: `lem-up` writes `control.json` from `lem.env` at every start, so a
+hand edit does not last.
 
 ## Secrets
 
@@ -169,17 +115,6 @@ usage and name the host in a subject alternative name, or the engine does not co
 ```sh
 security add-trusted-cert -r trustRoot -k ~/Library/Keychains/login.keychain-db ca.pem
 ```
-
-## Startup refusals
-
-`lem-control` refuses to start, and says why, rather than guess. The ones that catch people:
-
-- a setting given both in `control.json` and in the environment with different values;
-- a secret given more than once (a value and a file, say);
-- an issuer URL that is not `https` with a host and no query or fragment;
-- no `signup` mode;
-- a frames' suffix that is a public suffix (see `LEM_ORIGIN_SUFFIX_OWNED` above);
-- sharing on without `LEM_PLANS` and `LEM_ABUSE_CONTACT`.
 
 ## Backups
 

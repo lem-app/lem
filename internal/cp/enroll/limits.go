@@ -25,25 +25,19 @@ import (
 	"github.com/lem-app/lem/internal/cp/ratelimit"
 )
 
-// Limits are the enrollment rate limits.
-//
-// Only the per-requester limits ever refuse: per IPv4 address, IPv6 /64
-// and IPv6 /48 for starts, per user for wrong user codes
-// (per session could be reset by signing in again). The global
-// limits never refuse anyone: past them the CP raises an audit alert, once
-// per window, and slows every request of that kind by Slowdown, so one
-// actor cannot close enrollment for everyone.
+// Only the per-requester limits refuse (per user, not per session: signing in
+// again would reset it). Global limits alert and slow down, so one actor
+// cannot close enrollment for everyone.
 type Limits struct {
-	StartsPerNet        int // per IPv4 address or IPv6 /64, per hour
-	StartsPerWideNet    int // per IPv6 /48, per hour
-	StartsGlobal        int // well-formed starts per hour before the alert and slowdown
+	StartsPerNet        int
+	StartsPerWideNet    int
+	StartsGlobal        int
 	MaxPendingPerNet    int
-	CodeFailuresPerUser int // wrong user codes per user per CodeFailureWindow
-	CodeFailuresGlobal  int // wrong user codes per CodeFailureWindow before the alert and slowdown
+	CodeFailuresPerUser int
+	CodeFailuresGlobal  int
 	Slowdown            time.Duration
 }
 
-// DefaultLimits are the production values.
 var DefaultLimits = Limits{
 	StartsPerNet:        StartsPerNetPerHour,
 	StartsPerWideNet:    100,
@@ -54,17 +48,10 @@ var DefaultLimits = Limits{
 	Slowdown:            time.Second,
 }
 
-// Options are New's optional inputs.
 type Options struct {
-	// Limits replaces DefaultLimits when non-nil.
-	Limits *Limits
-	// OnMachineChanged hears of a machine whose key or epoch changed (a
-	// re-enrollment that replaced it), so live sessions holding
-	// the old key end and the new epoch is pushed.
+	Limits           *Limits
 	OnMachineChanged func(ctx context.Context, machineID string)
-	// Sleep waits for the slowdown; nil waits on the wall clock, returning
-	// early if the request ends.
-	Sleep func(ctx context.Context, d time.Duration)
+	Sleep            func(ctx context.Context, d time.Duration)
 }
 
 func sleepCtx(ctx context.Context, d time.Duration) {
@@ -76,7 +63,6 @@ func sleepCtx(ctx context.Context, d time.Duration) {
 	}
 }
 
-// flood is a global counter that alerts and slows down, never refuses.
 type flood struct {
 	w     *ratelimit.Window
 	alert audit.Type
@@ -89,11 +75,8 @@ func newFlood(limit int, per time.Duration, alert audit.Type) *flood {
 	return &flood{w: ratelimit.New(limit, per), alert: alert}
 }
 
-// over reports whether the global count is past its limit now.
 func (f *flood) over(now time.Time) bool { return f.w.Exceeded("all", now) }
 
-// add counts one event and, the first time in a window that the limit is
-// passed, records the alert.
 func (f *flood) add(ctx context.Context, rec audit.Recorder, now time.Time) {
 	if f.w.Add("all", now) <= f.w.Limit {
 		return

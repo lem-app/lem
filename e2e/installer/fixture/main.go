@@ -13,25 +13,14 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Command lem-installer-fixture is the installer harness's helper
-// (docker/installer-test.Dockerfile). It exists only in that image:
+// Command lem-installer-fixture is the installer harness's helper; it exists
+// only in docker/installer-test.Dockerfile's image:
 //
-//	lem-installer-fixture enroll
-//	    as the throwaway user: write a valid enrollment (a fresh device key,
-//	    enrollment.json naming an unreachable control plane) into
-//	    $XDG_STATE_HOME/lem, as `lem enroll` would leave it, so that
-//	    `lem install` starts the engine. The engine
-//	    then retries the control plane forever and stays active, which is
-//	    what the health check of a machine that was not connected needs.
-//	lem-installer-fixture serve -root DIR -addr ADDR -cert F -key F -log F
-//	    an HTTPS static file server for install.sh's downloads (the
-//	    container has no route out), logging every request. It is also the
-//	    harness's control plane for enrollment (https://localhost:8443,
-//	    /v1/enrollments...): every enrollment is approved at once by
-//	    approver@lem-installer-test.invalid, and the device's decision is
-//	    logged as "enroll decision accept|reject".
-//	lem-installer-fixture gen-cert -dir DIR
-//	    a test CA and a certificate for 127.0.0.1 signed by it.
+//	enroll    write a valid enrollment naming an unreachable control plane,
+//	          so `lem install` starts an engine that retries forever
+//	serve     HTTPS file server for install.sh (the container has no route
+//	          out) and an enrollment control plane that approves at once
+//	gen-cert  a test CA and a certificate for 127.0.0.1
 package main
 
 import (
@@ -147,10 +136,8 @@ func serve(args []string) error {
 		l.Printf("%s %s %s", r.Method, scheme, r.URL.Path)
 		switch {
 		case strings.HasPrefix(r.URL.Path, "/endless/"):
-			// A body of unannounced size that never ends: no Content-Length,
-			// chunked (a download must be bounded while it runs).
-			// It stops at 256 MiB and logs how much the client took, so
-			// a test sees whether the download was bounded while it ran.
+			// Never ends and has no Content-Length: a download must be bounded while
+			// it runs. Stops at 256 MiB and logs how much the client took.
 			w.Header().Set("Content-Type", "application/octet-stream")
 			buf := make([]byte, 64<<10)
 			served := 0
@@ -168,12 +155,10 @@ func serve(args []string) error {
 		case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/v1/enrollments"):
 			enrollCP(w, r, l)
 		case strings.HasPrefix(r.URL.Path, "/v1/"):
-			// The rest of the control plane is not here: an enrolled
-			// engine gets "unavailable" and retries, as it does while
-			// the control plane is down.
+			// An enrolled engine gets "unavailable" and retries, as while the control
+			// plane is down.
 			w.WriteHeader(http.StatusServiceUnavailable)
 		case strings.HasPrefix(r.URL.Path, "/redirect-http/") && *plain != "":
-			// An https→http redirect, to the same file over plain HTTP.
 			http.Redirect(w, r, "http://"+*plain+strings.TrimPrefix(r.URL.Path, "/redirect-http"), http.StatusFound)
 		default:
 			files.ServeHTTP(w, r)
@@ -189,13 +174,9 @@ func serve(args []string) error {
 	return srv.ListenAndServeTLS(*cert, *key)
 }
 
-// harnessCP is the control plane origin the harness enrols to (the
-// certificate names localhost).
+// The certificate names localhost.
 const harnessCP = "https://localhost:8443"
 
-// enrollCP answers the engine's enrollment requests as a
-// control plane would once a person approved the code: start, the
-// exchange (approved at once), and the confirm, whose decision it logs.
 func enrollCP(w http.ResponseWriter, r *http.Request, l *log.Logger) {
 	reply := func(code int, v any) {
 		b, err := wire.Encode(wire.ChanHTTP, v)
@@ -276,9 +257,8 @@ func genCert(args []string) error {
 	if err != nil {
 		return err
 	}
-	// The leaf lives under a year: macOS's trust evaluation (which Go's
-	// crypto/x509 uses on darwin, for lem update in the macOS jobs) refuses
-	// a TLS server certificate valid for more than 825 days.
+	// macOS's trust evaluation (used by Go on darwin) refuses a server
+	// certificate valid for more than 825 days.
 	leaf := &x509.Certificate{
 		SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: "127.0.0.1"},
 		NotBefore: now, NotAfter: now.Add(365 * 24 * time.Hour),

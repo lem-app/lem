@@ -19,5 +19,4 @@ package adminweb
 
 import "net"
 
-// peerUID is unknown off Linux: the dashboard's socket is a Linux host's.
 func peerUID(*net.UnixConn) (uint32, bool) { return 0, false }

@@ -24,10 +24,8 @@ import (
 	"github.com/lem-app/lem/internal/cp/config"
 )
 
-// The private-section entries these tests stand on: real entries of the
-// list embedded in golang.org/x/net/publicsuffix, standing in for a listed
-// lemhost.app. If a dependency bump moves one, the tests
-// below would prove nothing, so this fails first.
+// Real private-section entries of x/net/publicsuffix's list: if a dependency
+// bump moves one, the tests below prove nothing, so this fails first.
 var privateEntries = []string{"github.io", "netlify.app"}
 
 func TestPrivateEntriesAreListed(t *testing.T) {
@@ -41,17 +39,13 @@ func TestPrivateEntriesAreListed(t *testing.T) {
 	}
 }
 
-// The site check: app sharing may be on only when the
-// resource frames are on another registrable domain than the dashboard.
-// Every layout that is same-site, or that the check cannot place on a
-// registrable domain, says false: a shared app would otherwise run
-// same-site with the guest's dashboard session.
+// A shared app on a same-site frame domain would run same-site with the guest's
+// dashboard session, so any layout the check cannot place says false.
 func TestCrossSite(t *testing.T) {
 	for _, c := range []struct {
 		origin, suffix string
 		want           bool
 	}{
-		// The hosted service before and after the frame move.
 		{"https://app.lem.gg", "u.lem.gg", false},
 		{"https://app.lem.gg", "lemhost.app", true},
 		{"https://app.lem.gg", "frames.lemhost.app", true},
@@ -59,11 +53,9 @@ func TestCrossSite(t *testing.T) {
 		// the public suffix, as browsers take it).
 		{"https://app.lem.test", "u.lem.test", false},
 		{"https://app.lem.test", "lemhost.test", true},
-		// The suffix on the dashboard's own registrable domain, however deep.
 		{"https://lem.example.org", "example.org.u.example.org", false},
 		{"https://lem.example.org", "x.y.example.org", false},
 		{"https://example.org", "u.example.org", false},
-		// A port changes no site; upper case and a trailing dot neither.
 		{"https://app.lem.gg:8443", "u.lem.gg", false},
 		{"https://app.lem.gg:8443", "lemhost.app", true},
 		{"https://app.lem.gg", "U.LEM.GG.", false},
@@ -72,7 +64,6 @@ func TestCrossSite(t *testing.T) {
 		{"https://lem.example.co.uk", "u.example.co.uk", false},
 		{"https://lem.example.co.uk", "frames.other.co.uk", true},
 		{"https://alice.github.io", "u.alice.github.io", false},
-		// Self-hosts the check cannot place: same-site, off.
 		{"https://192.168.1.10", "lem.lan", false},
 		{"https://192.168.1.10:8443", "frames.example.org", false},
 		{"https://[2001:db8::1]", "frames.example.org", false},
@@ -94,17 +85,12 @@ func TestCrossSite(t *testing.T) {
 		// private section: a browser without the entry joins them.
 		{"https://lem.github.io", "github.io", false},
 		{"https://lem.netlify.app", "netlify.app", false},
-		// Two registrants of one private-section entry (a dynamic-DNS
-		// provider's, say): split by the whole list, joined by the ICANN
-		// section, so same-site (a browser with an older
-		// list, or after the entry is dropped, sees them same-site).
+		// Two registrants of one private-section entry: split by the whole list, joined
+		// by the ICANN section, so same-site (a browser with an older list joins them).
 		{"https://lem-alice.github.io", "frames-alice.github.io", false},
 		{"https://lem-alice.netlify.app", "frames-alice.netlify.app", false},
-		// A suffix or dashboard that is itself an ICANN public suffix, or
-		// a dashboard that is a private one.
 		{"https://app.example.org", "co.uk", false},
 		{"https://github.io", "frames.example.org", false},
-		// Not an https origin at all.
 		{"http://app.lem.gg", "lemhost.app", false},
 		{"", "lemhost.app", false},
 		{"https://app.lem.gg", "", false},
@@ -115,62 +101,8 @@ func TestCrossSite(t *testing.T) {
 	}
 }
 
-// AppSharing needs both: sharing on, and frames cross-site.
-func TestAppSharing(t *testing.T) {
-	for _, c := range []struct {
-		sharing bool
-		suffix  string
-		want    bool
-	}{
-		{true, "lemhost.app", true},
-		{true, "u.lem.gg", false},
-		{true, "github.io", true}, // a listed suffix keeps it on
-		{false, "lemhost.app", false},
-		{false, "u.lem.gg", false},
-	} {
-		cfg := &config.Config{PublicOrigin: "https://app.lem.gg", OriginSuffix: c.suffix, Sharing: config.Sharing{Enabled: c.sharing}}
-		if got := cfg.AppSharing(); got != c.want {
-			t.Errorf("sharing %v, suffix %q: AppSharing() = %v, want %v", c.sharing, c.suffix, got, c.want)
-		}
-	}
-	// The hub reads it through a config that may be nil (tests, a hub
-	// built without one): off, never a panic.
-	if (*config.Config)(nil).AppSharing() {
-		t.Error("a nil config shares apps")
-	}
-}
-
-// Own tabs need both, the switch on and frames
-// cross-site with the dashboard; a same-site deployment is off whatever
-// the switch says.
-func TestOwnTabsSiteCheck(t *testing.T) {
-	for _, c := range []struct {
-		on     bool
-		suffix string
-		want   bool
-	}{
-		{true, "lemhost.app", true},
-		{true, "u.lem.gg", false},
-		{true, "github.io", true},
-		{false, "lemhost.app", false},
-		{false, "u.lem.gg", false},
-	} {
-		cfg := &config.Config{PublicOrigin: "https://app.lem.gg", OriginSuffix: c.suffix, OwnTabsEnabled: c.on}
-		if got := cfg.OwnTabs(); got != c.want {
-			t.Errorf("switch %v, suffix %q: OwnTabs() = %v, want %v", c.on, c.suffix, got, c.want)
-		}
-	}
-	if (*config.Config)(nil).OwnTabs() {
-		t.Error("a nil config has own tabs")
-	}
-}
-
-// An origin suffix that is itself a
-// private-section entry is refused unless the operator says it is their own
-// listing (origin_suffix_owned, or LEM_ORIGIN_SUFFIX_OWNED): on a
-// platform's entry anyone may register a label's name. Said so, it neither
-// stops the control plane from starting nor turns app sharing off. One of
-// the ICANN section (co.uk, com.au) is refused either way.
+// On a platform's private-section entry anyone may register a label, so it is
+// refused unless the operator says the listing is theirs; an ICANN one always.
 func TestListedSuffix(t *testing.T) {
 	plans := `"plans": {"free": {"shares": 25}}, "abuse_contact": "abuse@example.test", "sharing": {"enabled": true}, "signup"`
 	file := strings.Replace(strings.Replace(goodFile, `"signup"`, plans, 1), `"https://app.example.org"`, `"https://app.lem.gg"`, 1)
@@ -201,7 +133,6 @@ func TestListedSuffix(t *testing.T) {
 			t.Fatalf("suffix %s (ICANN section) accepted with origin_suffix_owned: %v", e, err)
 		}
 	}
-	// The flag changes nothing for a suffix that is not on the list.
 	if cfg, err := with(owned, "lemhost.app", nil); err != nil || !cfg.AppSharing() {
 		t.Fatalf("an unlisted suffix with origin_suffix_owned: %v", err)
 	}

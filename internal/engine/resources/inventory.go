@@ -20,23 +20,17 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// Snapshot is the inventory.snapshot body (the envelope is filled by
-// wire.Encode). ok is false while degraded: send none.
 func (m *Manager) Snapshot() (wire.InventorySnapshot, bool) {
 	st := m.cfg.Store.Snapshot()
 	if st == nil {
 		return wire.InventorySnapshot{}, false
 	}
-	// grants and attached_by are v2 members: the engine's control session
-	// drops them on a version 1 session.
 	return wire.InventorySnapshot{StateID: st.StateID, Seq: st.InventorySeq, Resources: m.items(st),
 		Grants: m.shareItems(st), AttachedBy: m.attachedBy()}, true
 }
 
-// items is the InventoryItem allowlist, built field by field: nothing
-// outside it (cwd, tmux names, PIDs, pins, addresses beyond the port and
-// family, error detail) can leave the engine. Quarantined rows are not
-// served.
+// An allowlist built field by field: nothing else (cwd, tmux names, PIDs, pins, addresses)
+// may leave the engine.
 func (m *Manager) items(st *state.State) []wire.InventoryItem {
 	out := make([]wire.InventoryItem, 0, len(st.Resources))
 	for _, r := range st.Resources {

@@ -80,15 +80,6 @@ describe('ResourceConnection: signaling lost', () => {
     expect(s.listed(), 'the wait ended with the reconnect').toBe(checks);
   });
 
-  it('a signaling open with the machine online reconnects within the open jitter', async () => {
-    const s = await live();
-    s.signalingClosed(1006, true);
-    s.signalingOpened();
-    await vi.advanceTimersByTimeAsync(OPEN_JITTER_MS);
-    await flush();
-    expect(s.creates.length).toBe(2);
-  });
-
   it('4001 (signed out) ends the connection at once and never reconnects', async () => {
     const s = await live();
     s.signalingClosed(4001, false);

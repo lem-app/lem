@@ -23,11 +23,8 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// `lem-control admin disallow`, run beside the server
-// in another process (it cannot reach the hub), makes the user's next
-// request unauthenticated and ends their connections at the next lease
-// check (LeaseExtend: 120 s in production, shortened here), with a
-// policy.revoke to the host.
+// The admin command runs in another process and cannot reach the hub: the
+// next lease check (LeaseExtend, shortened here) ends the connections.
 func TestDisallowEndsConnections(t *testing.T) {
 	parallel(t)
 	w := setup(t)

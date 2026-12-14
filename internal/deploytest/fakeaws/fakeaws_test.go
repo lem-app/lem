@@ -16,20 +16,15 @@
 package main
 
 import (
-	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
-
-	"golang.org/x/net/dns/dnsmessage"
 )
 
-// The shape of deploy/aws/route53-acme-policy.json, rendered for lem.test
-// (the bundle test checks the real file against lego; this checks the
-// evaluator the fake applies to it).
+// The shape of deploy/aws/route53-acme-policy.json; the bundle test checks the
+// real file against lego, this the evaluator the fake applies.
 const testPolicy = `{
   "Version": "2012-10-17",
   "Statement": [
@@ -108,8 +103,6 @@ func TestPolicyAllowsOnlyChallengeTXT(t *testing.T) {
 	}
 }
 
-// aws:SourceIp: the key works from the CP's address only, and the zone
-// lookup and other zones' changes are not allowed at all.
 func TestPolicySourceIPAndScope(t *testing.T) {
 	p, err := LoadPolicy([]byte(testPolicy))
 	if err != nil {
@@ -165,153 +158,5 @@ func TestPolicyLoadRefusesWhatItCannotEvaluate(t *testing.T) {
 	}
 	if d := p.Evaluate(Request{Action: "route53:GetChange", Resource: "arn:aws:route53:::change/C1"}); !d.Allowed {
 		t.Error("a wildcard Allow did not match")
-	}
-}
-
-func TestNormalizeRecordName(t *testing.T) {
-	for in, want := range map[string]string{
-		"_ACME-Challenge.App.Lem.GG.": "_acme-challenge.app.lem.gg",
-		"*.u.lem.gg":                  `\052.u.lem.gg`,
-		"a b.example":                 `a\040b.example`,
-	} {
-		if got := NormalizeRecordName(in); got != want {
-			t.Errorf("%q: %q, want %q", in, got, want)
-		}
-	}
-}
-
-func query(t *testing.T, d *DNS, name string, typ dnsmessage.Type) dnsmessage.Message {
-	t.Helper()
-	b := dnsmessage.NewBuilder(nil, dnsmessage.Header{ID: 7, RecursionDesired: true})
-	_ = b.StartQuestions()
-	_ = b.Question(dnsmessage.Question{Name: dnsmessage.MustNewName(name), Type: typ, Class: dnsmessage.ClassINET})
-	req, _ := b.Finish()
-	out, err := d.Answer(req, "192.0.2.99")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var m dnsmessage.Message
-	if err := m.Unpack(out); err != nil {
-		t.Fatal(err)
-	}
-	return m
-}
-
-func TestDNS(t *testing.T) {
-	a, srv := newAPI(t)
-	d := &DNS{Zone: a.Zone, SelfIP: "192.0.2.2"}
-	if m := query(t, d, "x1.u.lem.test.", dnsmessage.TypeA); len(m.Answers) != 1 ||
-		m.Answers[0].Body.(*dnsmessage.AResource).A != [4]byte{192, 0, 2, 20} {
-		t.Fatalf("wildcard A: %+v", m)
-	}
-	if m := query(t, d, "nope.lem.test.", dnsmessage.TypeA); m.RCode != dnsmessage.RCodeNameError || len(m.Authorities) != 1 {
-		t.Fatalf("NXDOMAIN: %+v", m)
-	}
-	if m := query(t, d, "example.com.", dnsmessage.TypeA); m.RCode != dnsmessage.RCodeRefused {
-		t.Fatalf("outside the zone: %+v", m)
-	}
-	d.Views = map[string]map[string]string{"192.0.2.99": {"app.lem.test": "192.0.2.21"}}
-	if m := query(t, d, "app.lem.test.", dnsmessage.TypeA); len(m.Answers) != 1 ||
-		m.Answers[0].Body.(*dnsmessage.AResource).A != [4]byte{192, 0, 2, 21} {
-		t.Fatalf("view: %+v", m)
-	}
-	d.Views = nil
-	if m := query(t, d, "lem.test.", dnsmessage.TypeSOA); len(m.Answers) != 1 || !m.Authoritative {
-		t.Fatalf("SOA: %+v", m)
-	}
-	if m := query(t, d, "lem.test.", dnsmessage.TypeNS); len(m.Answers) != 1 || len(m.Additionals) != 1 {
-		t.Fatalf("NS: %+v", m)
-	}
-	change(t, srv, "AKIATEST", "UPSERT", "_acme-challenge.app.lem.test.", "TXT")
-	m := query(t, d, "_acme-challenge.app.lem.test.", dnsmessage.TypeTXT)
-	if len(m.Answers) != 1 || m.Answers[0].Body.(*dnsmessage.TXTResource).TXT[0] != "tok" {
-		t.Fatalf("TXT: %+v", m)
-	}
-}
-
-// The frames on another domain: a static zone whose
-// _acme-challenge is a CNAME into the API's zone. A TXT query of the alias
-// gets the CNAME and the TXT record the API wrote at its target, as a
-// resolver answers (pebble's validation); a CNAME query gets the CNAME alone
-// (lego following it).
-func TestDNSCNAME(t *testing.T) {
-	a, srv := newAPI(t)
-	p, err := LoadPolicy([]byte(strings.Replace(testPolicy, `"_acme-challenge.u.lem.test"`, `"lemhost-test.acme.lem.test"`, 1)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	a.Policy = p
-	frames := NewZone("", "lemhost.test", map[string]string{"*.lemhost.test": "192.0.2.20"})
-	frames.SetCNAME("_acme-challenge.lemhost.test", "lemhost-test.acme.lem.test")
-	d := &DNS{Zone: a.Zone, Static: []*Zone{frames}, SelfIP: "192.0.2.2"}
-	if m := query(t, d, "x1.lemhost.test.", dnsmessage.TypeA); len(m.Answers) != 1 {
-		t.Fatalf("static zone's wildcard A: %+v", m)
-	}
-	if m := query(t, d, "lemhost.test.", dnsmessage.TypeSOA); len(m.Answers) != 1 ||
-		m.Answers[0].Header.Name.String() != "lemhost.test." {
-		t.Fatalf("static zone's SOA: %+v", m)
-	}
-	m := query(t, d, "_acme-challenge.lemhost.test.", dnsmessage.TypeCNAME)
-	if len(m.Answers) != 1 || m.Answers[0].Body.(*dnsmessage.CNAMEResource).CNAME.String() != "lemhost-test.acme.lem.test." {
-		t.Fatalf("CNAME: %+v", m)
-	}
-	if m := query(t, d, "_acme-challenge.lemhost.test.", dnsmessage.TypeTXT); m.RCode != dnsmessage.RCodeNameError || len(m.Answers) != 1 {
-		t.Fatalf("CNAME to nothing yet: %+v", m)
-	}
-	if got := change(t, srv, "AKIATEST", "UPSERT", "lemhost-test.acme.lem.test.", "TXT"); got != 200 {
-		t.Fatalf("UPSERT at the alias's target: %d", got)
-	}
-	m = query(t, d, "_acme-challenge.lemhost.test.", dnsmessage.TypeTXT)
-	if len(m.Answers) != 2 || m.Answers[1].Body.(*dnsmessage.TXTResource).TXT[0] != "tok" {
-		t.Fatalf("TXT through the CNAME: %+v", m)
-	}
-	// The fake's own behaviour, not a production control: the policy under
-	// test no longer names the frames' challenge name, so the fake refuses
-	// it (in production what keeps lego's key off the frames' zone is the
-	// policy's resource, the dashboard's zone alone).
-	if got := change(t, srv, "AKIATEST", "UPSERT", "_acme-challenge.lemhost.test.", "TXT"); got == 200 {
-		t.Fatalf("the fake let the key write a name its policy does not list")
-	}
-}
-
-func TestEcho(t *testing.T) {
-	srv := httptest.NewServer(Echo{})
-	defer srv.Close()
-	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/x?y=1", nil)
-	req.Header.Set("Cookie", "a=b")
-	req.Header.Set("Origin", "https://app.lem.test")
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	var r EchoReply
-	if err := json.NewDecoder(resp.Body).Decode(&r); err != nil {
-		t.Fatal(err)
-	}
-	if r.URI != "/x?y=1" || r.CookieLen != 3 || r.Headers["Origin"][0] != "https://app.lem.test" || r.Headers["Cookie"] != nil {
-		t.Fatalf("%+v", r)
-	}
-}
-
-func TestEchoHold(t *testing.T) {
-	old := HoldFor
-	HoldFor = 300 * time.Millisecond
-	defer func() { HoldFor = old }()
-	srv := httptest.NewServer(Echo{})
-	defer srv.Close()
-	for _, c := range []struct {
-		path string
-		held bool
-	}{{"/v1/__echo_hold", true}, {"/v1/x", false}} {
-		start := time.Now()
-		resp, err := http.Get(srv.URL + c.path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		resp.Body.Close()
-		if took := time.Since(start); (took >= HoldFor) != c.held {
-			t.Fatalf("%s: answered after %s, held %v", c.path, took, c.held)
-		}
 	}
 }

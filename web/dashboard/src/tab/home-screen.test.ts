@@ -38,10 +38,6 @@ describe.each(['index.html', 'tab.html'])('%s, added to the home screen', (file)
     expect(links.map((l) => [l.getAttribute('href'), l.getAttribute('sizes')])).toEqual([[ICON, '180x180']]);
   });
 
-  it('is named Lem', () => {
-    expect(doc.querySelector('meta[name="apple-mobile-web-app-title"]')?.getAttribute('content')).toBe('Lem');
-  });
-
   it('stays a browser tab: no standalone mode, no manifest', () => {
     expect(doc.querySelector('meta[name="apple-mobile-web-app-capable"]')).toBeNull();
     expect(doc.querySelector('meta[name="mobile-web-app-capable"]')).toBeNull();

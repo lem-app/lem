@@ -25,21 +25,16 @@ import (
 	"syscall"
 )
 
-// tailer follows coturn's log file by name across rotation: the rotation
-// renames the file to <path>.1 and sends coturn SIGHUP, and coturn opens a
-// new file under the name (ns_turn_utils.c:578-591). The tailer keeps the
-// old file open, drains it to its end, and only then moves to the new one,
-// so no line is lost between the rename and coturn's reopen.
+// Rotation renames the file to <path>.1 and SIGHUPs coturn, which reopens the name;
+// the old file is drained to its end first so no line is lost.
 type tailer struct {
 	path    string
 	f       *os.File
 	ino     uint64
-	off     int64 // the end of the last whole line returned
+	off     int64
 	partial []byte
-	missing bool // the log file does not exist (the status warns)
-	// onEOF, if set (tests), runs at each end of file before the rotation
-	// check: where coturn's last write to the old file can land.
-	onEOF func()
+	missing bool
+	onEOF   func()
 }
 
 func inode(fi fs.FileInfo) uint64 {
@@ -49,9 +44,6 @@ func inode(fi fs.FileInfo) uint64 {
 	return 0
 }
 
-// open resumes at off in the file whose inode is ino: the current file, or
-// the one rotated away (<path>.1), drained first. Without either it starts
-// at the beginning of the current file.
 func (t *tailer) open(ino uint64, off int64) error {
 	if ino != 0 {
 		for _, p := range []string{t.path, t.path + ".1"} {
@@ -92,14 +84,11 @@ func (t *tailer) openCurrent() error {
 	return nil
 }
 
-// next calls fn with each whole line now available and the offset just
-// after it, following a rotation once the old file is drained. It stops
-// early if fn returns false.
 func (t *tailer) next(fn func(line string, ino uint64, end int64) bool) error {
 	if t.f == nil {
 		if err := t.openCurrent(); err != nil {
 			if errors.Is(err, fs.ErrNotExist) {
-				t.missing = true // nothing is metered: the status warns
+				t.missing = true
 				return nil
 			}
 			return err
@@ -128,7 +117,6 @@ func (t *tailer) next(fn func(line string, ino uint64, end int64) bool) error {
 			}
 		}
 		if len(t.partial) > 1<<20 {
-			// No newline in 1 MiB: not coturn's log. Skip it.
 			t.off += int64(len(t.partial))
 			t.partial = nil
 		}
@@ -138,10 +126,8 @@ func (t *tailer) next(fn func(line string, ino uint64, end int64) bool) error {
 		if err != nil && !errors.Is(err, io.EOF) {
 			return err
 		}
-		// At the end: rotated away? coturn may still have written its last
-		// lines to the old file between our read and the stat, so the old
-		// file is read to its end once more after the new one is seen, and
-		// only then left.
+		// coturn may still have written its last lines to the old file between our read
+		// and the stat, so the old file is read to its end once more.
 		if t.onEOF != nil {
 			t.onEOF()
 		}

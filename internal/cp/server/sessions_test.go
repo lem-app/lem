@@ -32,8 +32,7 @@ import (
 
 const firefoxLinux = "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0"
 
-// signInAs signs sub in at issuer with a User-Agent on the callback, as a
-// browser sends it.
+// With a User-Agent on the callback, as a browser sends it.
 func signInAs(t *testing.T, h *cptest.Harness, issuer, sub, ua string) *cptest.Browser {
 	t.Helper()
 	b := h.NewBrowser()
@@ -50,9 +49,7 @@ func sessionsOf(t *testing.T, b *cptest.Browser) (wire.SessionListResponse, []by
 	return cptest.Body[wire.SessionListResponse](t, resp, "session.list.response"), resp.Body
 }
 
-// The list of recent sign-ins: the user's live sessions
-// only, by the public sd_ discriminator (never the sid permits carry), with
-// "this session" marked, the sign-in's network and a browser summary.
+// Listed by the public sd_ discriminator, never the sid permits carry.
 func TestSessionList(t *testing.T) {
 	h := cptest.New(t)
 	a1 := signInAs(t, h, "idp", cptest.Alice.Subject, firefoxLinux)
@@ -68,7 +65,6 @@ func TestSessionList(t *testing.T) {
 	if list.Provider != "IdP" || len(list.Sessions) != 2 {
 		t.Fatalf("Alice's list %+v (want her two live sessions only)", list)
 	}
-	// Newest first; this session marked; its network and browser.
 	newest, mine := list.Sessions[0], list.Sessions[1]
 	if newest.Current || !mine.Current || newest.SessionID != meOf(t, a2).SessionID || mine.SessionID != meOf(t, a1).SessionID {
 		t.Fatalf("list %+v", list.Sessions)
@@ -77,7 +73,6 @@ func TestSessionList(t *testing.T) {
 		mine.SignedInAt != h.Clock.Now().Add(-time.Minute).UnixMilli() {
 		t.Fatalf("details %+v", list.Sessions)
 	}
-	// No sid in the answer, nor any part of a cookie.
 	for _, b := range []*cptest.Browser{a1, a2, bob} {
 		sid := b.Principal().Session.SID
 		if bytes.Contains(raw, []byte(sid)) {
@@ -93,15 +88,13 @@ func TestSessionList(t *testing.T) {
 	if r := h.NewBrowser().Do(http.MethodGet, "/v1/sessions", nil); r.Error() != "unauthenticated" {
 		t.Fatalf("signed out: %d", r.Status)
 	}
-	// Read-only: a POST is not routed.
 	if r := a1.Do(http.MethodPost, "/v1/sessions", nil); r.Status != http.StatusNotFound && r.Status != http.StatusMethodNotAllowed {
 		t.Fatalf("POST /v1/sessions: %d", r.Status)
 	}
 }
 
-// A sign-in keeps only a summary of the browser's User-Agent ("Firefox on
-// Linux"): the string itself, which can single a browser out, is stored
-// nowhere.
+// The User-Agent string itself can single a browser out, so only a summary is
+// stored.
 func TestSignInStoresOnlyABrowserSummary(t *testing.T) {
 	h := cptest.New(t)
 	const marker = "lem-ua-marker/7.3"
@@ -118,14 +111,12 @@ func TestSignInStoresOnlyABrowserSummary(t *testing.T) {
 	}
 }
 
-// The HTTP side of logout-all (internal/cp/live has the connections): it
-// revokes every session of the user, needs the exact Origin and an empty
-// body, sends no Set-Cookie, and leaves another user's sessions alone.
+// internal/cp/live covers the connections side.
 func TestLogoutAllChecks(t *testing.T) {
 	h := cptest.New(t)
 	a1, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
 	a2, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
-	ag, _, _ := signedIn(t, h, "gh", cptest.AliceGH.Login) // another account, same person
+	ag, _, _ := signedIn(t, h, "gh", cptest.AliceGH.Login)
 	bob, _, _ := signedIn(t, h, "idp", cptest.Bob.Subject)
 	for name, hdr := range map[string]http.Header{
 		"no Origin":    {},
@@ -161,15 +152,11 @@ func TestLogoutAllChecks(t *testing.T) {
 	if len(evs) != 2 || evs[0].Reason != "sign_out_everywhere" {
 		t.Fatalf("audit %+v", evs)
 	}
-	// Signed out, it is unauthenticated (and a second one changes nothing).
 	if r := a1.Do(http.MethodPost, "/auth/logout-all", nil); r.Error() != "unauthenticated" {
 		t.Fatalf("again: %d %s", r.Status, r.Body)
 	}
 }
 
-// An approval and a replacement each raise the banner on another live
-// session of the owner (me.response's notices), with the network the
-// approval came from; another tenant sees nothing; after 14 days it is gone.
 func TestMachineNotices(t *testing.T) {
 	h := cptest.New(t)
 	approver, tenant, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
@@ -178,7 +165,7 @@ func TestMachineNotices(t *testing.T) {
 	if n := meOf(t, other).Notices; len(n) != 0 {
 		t.Fatalf("notices before anything: %+v", n)
 	}
-	// The approval comes from 198.51.100.7 (the harness trusts X-Real-IP).
+	// The harness trusts X-Real-IP.
 	engine := h.NewEngine("192.0.2.80")
 	s := engine.Start()
 	eid := cptest.Body[wire.EnrollmentLookupResponse](t, approver.Lookup(s.UserCode), "enrollment.lookup.response").EnrollmentID
@@ -188,7 +175,6 @@ func TestMachineNotices(t *testing.T) {
 	if resp.Status != http.StatusNoContent {
 		t.Fatalf("approve: %d %s", resp.Status, resp.Body)
 	}
-	// Approved but not yet confirmed: no machine, no notice.
 	if n := meOf(t, other).Notices; len(n) != 0 {
 		t.Fatalf("a notice before the machine exists: %+v", n)
 	}
@@ -200,7 +186,6 @@ func TestMachineNotices(t *testing.T) {
 		n[0].Network != "198.51.100.0/24" || n[0].At != h.Clock.Now().UnixMilli() {
 		t.Fatalf("no banner for the added machine on another session: %+v", n)
 	}
-	// A replacement of that machine.
 	h.Clock.Advance(time.Hour)
 	approver.StepUp(cptest.Alice.Subject)
 	cptest.Enroll(t, approver, h.NewEngine("192.0.2.81"), map[string]string{"replaces_machine_id": m.MachineID})
@@ -211,8 +196,7 @@ func TestMachineNotices(t *testing.T) {
 	if n := meOf(t, bob).Notices; len(n) != 0 {
 		t.Fatalf("another tenant sees the notices: %+v", n)
 	}
-	// Fourteen days after the replacement, both are gone (seen from a new
-	// session: the old ones have expired by then).
+	// Seen from a new session: the old ones have expired by then.
 	h.Clock.Advance(auth.NoticeWindow + time.Second)
 	later, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
 	if n := meOf(t, later).Notices; len(n) != 0 {
@@ -220,13 +204,11 @@ func TestMachineNotices(t *testing.T) {
 	}
 }
 
-// ack dismisses the banner through the notice with the given seq, from b.
 func ack(b *cptest.Browser, seq uint64) *cptest.Response {
 	return b.Do(http.MethodPost, "/v1/notices/ack", map[string]uint64{"seq": seq})
 }
 
-// enrollAs enrolls a new machine for b's user (a fresh step-up first) and
-// returns its id. The fake clock does not move.
+// The fake clock does not move.
 func enrollAs(t *testing.T, h *cptest.Harness, b *cptest.Browser, sub string) string {
 	t.Helper()
 	b.StepUp(sub)
@@ -241,13 +223,8 @@ func noticeIDs(n []wire.MachineNotice) []string {
 	return out
 }
 
-// Dismissing the banner is per user, on the server:
-// it holds on every session of the user, a new one included, and needs a
-// live session, the exact Origin and a well-formed body. It acknowledges up
-// to the seq of the newest notice shown: a machine confirmed after it shows
-// again, in the same second too; a seq beyond the tenant's newest
-// confirmation covers no more than that; another user's acknowledgement
-// hides nothing of Alice's. The sign-ins page keeps the whole history.
+// Acknowledges up to the seq of the newest notice shown: a machine confirmed after
+// it shows again, in the same second too.
 func TestNoticeAck(t *testing.T) {
 	h := cptest.New(t)
 	approver, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
@@ -283,8 +260,6 @@ func TestNoticeAck(t *testing.T) {
 		t.Fatalf("a refused acknowledgement hid the notice: %+v", n)
 	}
 
-	// Dismissed from one session: gone from every session of Alice's, a
-	// new one included; still in the history.
 	if r := ack(other, firstSeq); r.Status != http.StatusNoContent {
 		t.Fatalf("ack: %d %s", r.Status, r.Body)
 	}
@@ -302,8 +277,7 @@ func TestNoticeAck(t *testing.T) {
 		t.Fatalf("audit %+v", evs)
 	}
 
-	// Two machines confirmed in one second are two notices; dismissing the
-	// banner that showed only the first leaves the second.
+	// Two machines confirmed in one second are two notices.
 	h.Clock.Advance(time.Minute)
 	second := enrollAs(t, h, approver, cptest.Alice.Subject)
 	n = meOf(t, later).Notices
@@ -312,8 +286,8 @@ func TestNoticeAck(t *testing.T) {
 	}
 	shown := n[0]
 	third := enrollAs(t, h, approver, cptest.Alice.Subject)
-	// An enrollment moves the fake clock on a few seconds: the third
-	// machine's confirmation is put in the second's second directly.
+	// An enrollment moves the fake clock on a few seconds, so the third machine's
+	// confirmation is put in the second's second directly.
 	if _, err := h.Core.DB.SQL().Exec(`UPDATE audit_events SET at = ? WHERE type = 'machine.enrolled' AND machine_id = ?`,
 		shown.At/1000, third); err != nil {
 		t.Fatal(err)
@@ -339,7 +313,6 @@ func TestNoticeAck(t *testing.T) {
 		t.Fatalf("a late acknowledgement was recorded: %+v", evs)
 	}
 
-	// A seq beyond the tenant's newest confirmation covers no more.
 	if r := ack(other, 1<<53-1); r.Status != http.StatusNoContent {
 		t.Fatalf("huge ack: %d", r.Status)
 	}
@@ -352,8 +325,6 @@ func TestNoticeAck(t *testing.T) {
 		t.Fatalf("an acknowledgement naming a future seq hid a later machine: %+v", n)
 	}
 
-	// Per user: Bob acknowledges his own machine, confirmed after Alice's
-	// fourth, through its seq; Alice's notice stays.
 	h.Clock.Advance(time.Minute)
 	bobs := enrollAs(t, h, bob, cptest.Bob.Subject)
 	bn := meOf(t, bob).Notices
@@ -374,9 +345,7 @@ func TestNoticeAck(t *testing.T) {
 	}
 }
 
-// More notices than the banner carries: the newest MaxNotices, notices_more
-// set; dismissing through the newest clears them all (the banner said
-// "20+"), and the history keeps every one.
+// The banner said "20+", so dismissing through the newest clears them all.
 func TestNoticesTruncated(t *testing.T) {
 	h := cptest.New(t)
 	alice, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)

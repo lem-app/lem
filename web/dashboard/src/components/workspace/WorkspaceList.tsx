@@ -13,24 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * The workspace list: every
- * workspace in order, its label and a small picture of its layout, the
- * current one marked, then New workspace. One component, mounted where
- * workspace-list-mount.ts says: in the sidebar (a column), as tabs above the
- * panes (a row), or, the sidebar hidden, as a strip of numbers. In every
- * mount an entry switches on a click, takes a pane dropped on it (the panes'
- * drag, tiling/drag.ts), is dragged to reorder, and has Rename… and Close in
- * its menu. An entry whose workspace holds a terminal that needs the user
- * (its bell, or blocked, done or failed while not looked at) has the
- * attention dot (TabSignals.tsx), and "needs you" in its name, so a pane not
- * shown is not missed.
- *
- * Reordering is a drag like every other: pointer capture on the
- * entry, every slot without the pointer from the press, the cover from the
- * first move (Tiling draws it), the document held back (hold 'drag').
- */
-
 import {
   DotsThreeIcon,
   PlusIcon,
@@ -71,8 +53,6 @@ import {
 
 export type ListMount = 'sidebar' | 'toolbar' | 'strip';
 
-/** A workspace's label: its name, else its first pane's name and
- * "+n" for the rest, else New workspace. */
 export function workspaceLabel(w: Item, tabs: readonly Tab[]): string {
   if (w.name !== undefined && w.name !== '') return w.name;
   const ps = panesOf(w.root);
@@ -82,7 +62,6 @@ export function workspaceLabel(w: Item, tabs: readonly Tab[]): string {
   return ps.length > 1 ? `${name} +${ps.length - 1}` : name;
 }
 
-/** A small picture of a workspace's layout. */
 export function Thumb({ w, current, className }: { w: Item; current: boolean; className?: string }) {
   const { tiles } = tile(w.root, { x: 0, y: 0, w: 28, h: 18 }, 2);
   return (
@@ -103,7 +82,6 @@ export function Thumb({ w, current, className }: { w: Item; current: boolean; cl
 
 const bytes = (s: string): number => new TextEncoder().encode(s).length;
 
-/** Rename… and Close's dialogs, and the menu that opens them. */
 function useEntryMenu(): {
   itemsFor: (w: Item, i: number, n: number, mount: ListMount) => MenuItem[];
   dialogs: ReactNode;
@@ -236,7 +214,6 @@ function useEntryMenu(): {
   return { itemsFor, dialogs };
 }
 
-/** An entry's reorder drag: the index it would land at, while one is under way. */
 interface Reorder {
   id: string;
   to: number;
@@ -246,16 +223,13 @@ export function WorkspaceList({ mount, className }: { mount: ListMount; classNam
   const { workspace } = useLem();
   const view = useSyncExternalStore(workspace.subscribe, () => workspace.snapshot);
   const t = view.tiles;
-  // An entry is marked only while the Workspaces view is the page shown.
   const onView = useRoute().name === 'workspace';
   const drop = useDropWorkspace();
   const { itemsFor, dialogs } = useEntryMenu();
   const [reorder, setReorder] = useState<Reorder | null>(null);
   const list = useRef<HTMLOListElement>(null);
-  // The reorder under way from this list: given up if the list goes.
   const gesture = useRef<(() => void) | null>(null);
   useEffect(() => () => gesture.current?.(), []);
-  // Which workspaces hold a terminal that needs the user: its entry's dot.
   const attention = useAttention(
     (t?.workspaces ?? []).map((w) => {
       const ids = panesOf(w.root);
@@ -269,8 +243,6 @@ export function WorkspaceList({ mount, className }: { mount: ListMount; classNam
     workspace.switchTo(id);
     navigate(WORKSPACES_PATH);
   };
-  // Where a drag along the list would put the entry: before the first entry
-  // whose middle is past the pointer.
   const indexAt = (x: number, y: number): number => {
     const els = list.current?.querySelectorAll<HTMLElement>('[data-ws-entry]') ?? [];
     let i = 0;

@@ -1,52 +1,16 @@
-/**
- * The label worker: the app origin's service worker
- *
- * The service worker of one app origin, https://a<core>.<suffix>/. It serves
- * exactly one app -- whichever this origin is -- so there is no session to
- * find: every request from an app document goes to a connection frame of this
- * origin (app-frame.js, at /__bb/start), which carries it over the data
- * channel. Paths are the app's own, unprefixed.
- *
- * Rules (each tested in web/tests-runtime):
- *   - a navigation whose destination is document always goes to the
- *     network, which answers with the refusal page;
- *   - /__bb/* and /__bitbang__/* are reserved: answered from the
- *     network, never proxied to the app, never from Cache;
- *   - an unattributed frame navigation is GET only, with
- *     no cookies and no Origin, and its Set-Cookie is not kept; an
- *     attributed unsafe request carries the page's real origin (set by the
- *     connection frame), which the engine rewrites to the upstream's;
- *   - the keepalive is carried;
- *   - a cross-origin Location becomes an "open in a new tab" page, and a
- *     Location naming the upstream's literal address becomes a path;
- *   - on activation the worker unregisters itself unless its scope is
- *     the origin's root; it serves no runtime code from Cache;
- *   - wipe: on sign-out the jar is dropped and the worker stops
- *     answering.
- */
-
-// BUILD is spliced in by the server as this file is served (see
-// handler.buildStamp). Every asset in a given deploy carries the same
-// value, so a page whose copy differs from ours is running older code.
+// Spliced in as this file is served; a page whose BUILD differs runs older code.
 const BUILD = '__BB_BUILD__';
 
 console.log('[label-sw] booted', BUILD);
 
-// What this worker shares with the connection frame (UPLOAD_CREDIT). At the
-// top, as importScripts has to be: a worker can only import while it first
-// runs.
+// At the top: a worker can only importScripts while it first runs.
 importScripts('/__bitbang__/runtime-common.js');
 
-// The dashboard origin, spliced in by the control plane as it serves this
-// file, as it stamps BUILD. The only origin that may frame
-// anything here, with this one between. Never derived from the first dot.
+// Spliced in as this file is served: the only origin that may frame anything here. Never derived
+// from the first dot.
 const CP_ORIGIN = '__LEM_PUBLIC_ORIGIN__';
 
-// Where the control plane serves resources in their own
-// tab (OWN_TAB "on", spliced as the rest), this app's own tab shell,
-// https://t<own core>.<suffix>[:port], may frame it too: this worker's host
-// with the prefix swapped to t, and only for an a<core> host under the
-// configured suffix. Never from a message; null otherwise.
+// Never from a message, and only for an a<core> host under the configured suffix.
 const OWN_TAB = '__LEM_OWN_TAB__';
 const ORIGIN_SUFFIX = '__LEM_ORIGIN_SUFFIX__';
 const TAB_ORIGIN = (() => {
@@ -55,13 +19,11 @@ const TAB_ORIGIN = (() => {
     if (!/^a[a-z2-7]{20}$/.test(host.slice(0, 21)) || host.slice(21) !== '.' + ORIGIN_SUFFIX.toLowerCase()) return null;
     return `https://t${self.location.host.toLowerCase().slice(1)}`;
 })();
-// The ancestors of every document this worker builds: 'self', the dashboard,
-// and the tab shell where own tabs are on.
 const FRAME_ANCESTORS = `frame-ancestors 'self' ${CP_ORIGIN}${TAB_ORIGIN ? ` ${TAB_ORIGIN}` : ''}`;
 
 self.addEventListener('install', () => self.skipWaiting());
-// A worker registered at any scope but the origin's root (an app
-// registering /__bitbang__/label-sw.js at /x/) removes itself.
+// A worker registered at any scope but the origin's root (an app registering label-sw.js at /x/)
+// removes itself.
 self.addEventListener('activate', (event) => event.waitUntil((async () => {
     if (self.registration.scope !== self.location.origin + '/') {
         await self.registration.unregister();
@@ -70,44 +32,22 @@ self.addEventListener('activate', (event) => event.waitUntil((async () => {
     await self.clients.claim();
 })()));
 
-// The connection frame's document. Never an app path.
 const START_PATH = '/__bb/start';
 
-// Reserved for Lem: answered from the network, never
-// proxied to the app. Without it, the dashboard's framed /__bb/clear would
-// be an unattributed GET the app could answer with a forged "cleared".
-// Apps that use these paths are shadowed.
+// Without this, the dashboard's framed /__bb/clear would be an unattributed GET the app could
+// answer
+// with a forged "cleared". Apps that use these paths are shadowed.
 function isReserved(pathname) {
     return pathname === '/__bb' || pathname.startsWith('/__bb/') || pathname.startsWith('/__bitbang__/');
 }
 
-// Set by wipe (sign-out): the jar is gone and nothing more
-// is answered from the app.
 let wiped = false;
 
-// -- Persisted maps ----------------------------------------------------------
-//
-// A Map kept in the Cache API, so SW idle-termination (Chrome ~30s) doesn't
-// lose it. Here only the cookie jar uses one; the helper is sw.js's, kept
-// whole because its ordering rules are subtle and already right.
-//
-// Every save writes a FULL snapshot, so two saves landing out of order would
-// revert the whole table, not just lose one entry. So the writes are chained,
-// each taking its snapshot when its turn comes: the last write is of the
-// latest table, never an older one.
-//
-// The chain starts behind the load. Nothing stops a save while the map is
-// still loading -- rememberClientSession doesn't wait, and on a cold start it
-// is often first -- and a snapshot taken then would write a table missing
-// everything persisted. For the same reason the load doesn't overwrite an
-// entry set while it ran: that entry is newer than the persisted one.
-//
-// revive and forSave are per entry, and return undefined to drop it. Pruning
-// stays with the callers: what to evict is a judgment about what entries
-// mean, and it differs in kind between the three.
-//
-// save returns the write, for keepAlive() -- an unawaited cache.put is dropped
-// outright if the SW is terminated first.
+// Every save writes a full snapshot, so writes are chained, each taking its snapshot when its turn
+// comes.
+// The chain starts behind the load, and the load never overwrites an entry set while it ran. save
+// returns
+// the write for keepAlive(): an unawaited cache.put is dropped if the worker is terminated first.
 function persistedMap(cacheName, key, { revive = (v) => v, forSave = (v) => v } = {}) {
     const map = new Map();
     const ready = (async () => {
@@ -145,69 +85,35 @@ function persistedMap(cacheName, key, { revive = (v) => v, forSave = (v) => v } 
     return { map, ready, save };
 }
 
-// -- Messages from pages -------------------------------------------------------
-//
-// The whole vocabulary of the page <-> worker channel. Pages post to the
-// worker; replies go back on the MessagePort the page sent, if any. Every
-// sender is a page of this origin -- nothing else can reach this worker -- and
-// so could be device script; nothing here trusts what it is told beyond this
-// one device.
-//
-//   get_build         page -> worker   reply on port: build { build }
-//   started           app-frame.js     {}, after a valid init: sweep session
-//                                      cookies if this is the only frame
-//   alive             app-frame.js     {}, every minute (sweepSessionCookies)
-//   get_cookies       app-frame.js     { path }; reply on port: { cookies }
-//                                      (no type)
-//   cookie_write      device-shim.js   { value }
-//   keepalive         connection.js    {}, while a proxied request is open
-//   wipe              clear.js         {}, sign-out; reply on port: { wiped }
-//
-// And the other direction, worker -> connection.js: connection_state, asked
-// on a port before choosing a connection frame (pickConnection), and for each
-// request it proxies (proxyToDevice): proxy_request, then on that request's
-// own port upload_chunk / upload_end, proxy_consumed { bytes } and
-// proxy_cancel from the worker, and proxy_headers, proxy_chunk, proxy_end,
-// proxy_error and upload_credit { max } back from connection.js.
+// Every sender is a page of this origin and could be app script: trust nothing beyond this one app.
 
-// How long one keepalive holds the worker. connection.js sends one at most
-// every 10s while data is moving (SW_KEEPALIVE_MS there), so 25s leaves room
-// for a late one -- a hidden tab's timers can run late -- while staying well
-// under Chrome's 5-minute cap on any single event.
+// connection.js sends one at most every 10s; 25s leaves room for a late one while staying well
+// under
+// Chrome's 5-minute cap on a single event.
 const KEEPALIVE_HOLD_MS = 25000;
 
-// Fixed, never taken from a client: a page of this origin must not be able
-// to turn the jar off.
+// Fixed, never taken from a client: a page of this origin must not be able to turn the jar off.
 const config = { debug: false, noCookieJar: false };
 
-// The cookie jar's one partition. The jar used to be keyed by uid:target,
-// one partition per device, because every device shared bitba.ng's origin;
-// this origin is one device's, so the browser does the partitioning. The key
-// stays, constant, because the shim's broadcast listener filters on it.
+// Constant, but the shim's broadcast listener filters on it.
 const JAR_KEY = 'device';
 
 self.addEventListener('message', async (event) => {
     const type = event.data?.type;
-    // A response this worker streams is fed over a MessagePort, and port
-    // traffic is not an event: nothing else tells the browser the worker is
-    // busy. Firefox stops it inside 45s of quiet and the response ends short,
-    // as if complete (keepWorkerAlive in connection.js has the measurements).
-    // Each keepalive holds the worker a little longer than the gap to the
-    // next, so the holds overlap. Before any await: waitUntil is only
-    // accepted while the event is being dispatched.
+    // Port traffic is not an event: Firefox stops a quiet worker within 45s and the response ends
+    // short.
+    // Before any await: waitUntil is only accepted while the event is dispatched.
     if (type === 'keepalive') {
         event.waitUntil(new Promise(r => setTimeout(r, KEEPALIVE_HOLD_MS)));
         return;
     }
-    // Answered on the port the page supplied, so it works before we
-    // control the page (a claim may not have landed yet).
+    // Answered on the page's own port, so it works before a claim has landed.
     if (type === 'get_build') {
         event.ports[0]?.postMessage({ type: 'build', build: BUILD });
         return;
     }
     if (type === 'wipe') {
-        // Any page of this origin can send it, which
-        // only signs this app out of itself.
+        // Any page of this origin can send it, which only signs this app out of itself.
         wiped = true;
         cookieJar.clear();
         sandboxed.clear();
@@ -218,14 +124,13 @@ self.addEventListener('message', async (event) => {
     }
     if (wiped) return;
     if (type === 'claim') {
-        // The connection frame, left uncontrolled by Firefox when this
-        // worker declined its navigation, asks to be claimed.
+        // Firefox leaves the connection frame uncontrolled when this worker declined its
+        // navigation.
         event.waitUntil(self.clients.claim());
         return;
     }
     if (type === 'started') {
-        // Only after the connection frame accepted an init,
-        // never on the navigation to /__bb/start.
+        // Only after the connection frame accepted an init, never on the navigation to /__bb/start.
         const id = event.source?.id;
         if (typeof id === 'string') keepAlive(event, sweepSessionCookies(id));
         return;
@@ -235,9 +140,6 @@ self.addEventListener('message', async (event) => {
         return;
     }
     if (type === 'get_cookies') {
-        // ws-shim asks for the Cookie header for a WebSocket's path. The jar
-        // is canonical: document.cookie can be stale, since Set-Cookie is
-        // stripped from responses.
         const port = event.ports?.[0];
         if (!port) return;
         await cookieJarReady;
@@ -246,41 +148,21 @@ self.addEventListener('message', async (event) => {
         return;
     }
     if (type === 'cookie_write') {
-        // App code wrote document.cookie. Mirror into the jar so the next
-        // outbound request includes it.
         if (typeof event.data.value !== 'string') return;
         await cookieJarReady;
         keepAlive(event, storeCookies(event.data.value));
     }
 });
 
-// Flow between this worker and connection.js, per proxied request (see
-// proxyToDevice).
-//
-// UPLOAD_CREDIT (runtime-common.js): how much of a request body may be
-// handed over beyond what connection.js has sent on. connection.js raises
-// the limit with upload_credit.
-//
-// CONSUMED_REPORT_BYTES: how much of a response the reader takes before it is
-// reported back as consumed. connection.js returns credit to the device a
-// half window (512 KiB) at a time, so this only has to be well under that.
-//
-// BUFFERED_BODY_PIECE: the size a body that had to be read whole (no
-// Request.body: Firefox) is handed over in, and the largest piece of a
-// streamed one.
+// CONSUMED_REPORT_BYTES must stay well under the half window (512 KiB) connection.js returns at a
+// time.
+// BUFFERED_BODY_PIECE also slices bodies read whole where there is no Request.body (Firefox).
 const CONSUMED_REPORT_BYTES = 64 * 1024;
 const BUFFERED_BODY_PIECE = 256 * 1024;
 
-// -- Cookie jar (persisted to Cache API) -------------------------------------
-
-// JAR_KEY -> [cookie], one partition: this origin is one device's. Loaded on
-// worker startup; cookieJarReady is awaited before a request is sent, so the
-// first one carries its cookies.
-//
-// Data only, in storage every script here can read and write
-// (device-origins.md, "Cookies"): HttpOnly keeps a cookie out of the
-// document.cookie mirror, but not out of reach of device script. What reaches
-// the page from here goes through jsonForScript.
+// cookieJarReady is awaited before a request is sent, so the first one carries its cookies.
+// HttpOnly keeps a cookie out of the mirror, not out of app script's reach; what reaches a page
+// goes through jsonForScript.
 const {
     map: cookieJar, ready: cookieJarReady, save: saveCookieJar,
 } = persistedMap('bitbang-cookies', '/__bitbang__/cookie-jar', {
@@ -288,9 +170,7 @@ const {
     forSave: unexpiredCookies,
 });
 
-// A bound on the jar. Without one it only ever grew: entries leave when a
-// cookie's own expiry passes, and a session cookie (expires === null) has
-// none. The oldest go first.
+// A session cookie never expires, so without a bound the jar only grows. The oldest go first.
 const MAX_JAR_COOKIES = 500;
 
 function pruneCookieJar() {
@@ -300,17 +180,8 @@ function pruneCookieJar() {
     return true;
 }
 
-// Discard session cookies when this device no longer has a tab open.
-//
-// Session cookies are the ones a browser drops at the end of a browsing
-// session, and this is the equivalent moment: the last tab on this device is
-// gone. Cookies with an explicit expiry survive, exactly as they would in a
-// normal browser, so "remember me" still works.
-//
-// Called when a connection frame starts, finds no other, and none has been
-// alive for a while (sweepSessionCookies) -- never on a page going away: a
-// refresh is a page going away and a new one starting, and dropping then
-// would log people out on every reload.
+// Only when a frame starts and none has been alive for a while, never on a page going away:
+// a reload would otherwise log people out.
 function dropSessionCookies() {
     let changed = false;
     for (const [key, cookies] of [...cookieJar]) {
@@ -326,14 +197,9 @@ function dropSessionCookies() {
     return changed;
 }
 
-// One partition as it comes out of the cache, normalized rather than trusted.
-//
-// The persisted shape has already changed once (httpOnly was added), and a
-// partial or corrupt write is possible. Without this, a non-array value makes
-// every later jar.filter/findIndex throw -- inside the response handler,
-// where an uncaught throw can leave the request promise unsettled and hang
-// the fetch. One bad entry would break cookies permanently until the user
-// cleared site data.
+// Normalized, not trusted: a corrupt or old-shape entry would throw inside the response handler and
+// hang
+// the fetch, breaking cookies until site data is cleared.
 function reviveCookies(cookies) {
     if (!Array.isArray(cookies)) return undefined;
     const clean = [];
@@ -347,46 +213,30 @@ function reviveCookies(cookies) {
             httpOnly: !!c.httpOnly,
         });
     }
-    // Expired ones are dropped on the way in as well as on the way out, or
-    // the two sides disagree and an expired cookie is resurrected on restart.
+    // Dropped on the way in too, or an expired cookie is resurrected on restart.
     return unexpiredCookies(clean);
 }
 
-// One partition without its expired cookies; undefined if that leaves none.
 function unexpiredCookies(cookies) {
     const now = Date.now();
     const valid = cookies.filter(c => c.expires === null || c.expires > now);
     return valid.length > 0 ? valid : undefined;
 }
 
-// Hold the service worker alive until an async persistence write settles.
-// Chrome terminates an idle SW ~30s after the last event; without this a
-// cache.put issued while responding can simply never run, silently
-// reverting the persisted jar to an older state.
-//
-// Takes a FetchEvent or an ExtendableMessageEvent.
+// Chrome terminates an idle worker about 30s after the last event; an unawaited cache.put may never
+// run.
 function keepAlive(event, promise) {
     try {
         if (typeof event?.waitUntil === 'function') event.waitUntil(promise);
     } catch (e) {
-        // waitUntil throws if the event is no longer active. The write is
-        // already in flight either way; losing the keepalive is not fatal.
+        // waitUntil throws once the event is no longer active; the write is in flight either way.
     }
     return promise;
 }
 
-// Browsers cap cookie lifetime at 400 days (RFC 6265bis; Chrome 104+).
-// The jar clamps to the same ceiling so it is never MORE permissive than
-// the browser the app would be talking to directly -- a proxy whose cookies
-// outlive the origin's own rules is a bug, not a feature.
-//
-// This also contains a real bug class: servers that put an absolute Unix
-// timestamp in Max-Age, which is defined as a relative duration in seconds.
-// Frigate does exactly this -- it sends Max-Age=<the JWT's own exp claim>,
-// so Date.now() + maxAge*1000 lands ~57 years out. Unclamped, the jar keeps
-// replaying a token that actually died 24 hours in and never expires it,
-// producing an authenticated-looking session that 401s on every request and
-// does not self-heal across reloads.
+// The browsers' 400-day ceiling: never more permissive than the browser. Also contains servers that
+// send
+// an absolute timestamp as Max-Age, which would otherwise land decades out.
 const MAX_COOKIE_LIFETIME_MS = 400 * 24 * 60 * 60 * 1000;
 
 function parseCookie(setCookieStr) {
@@ -398,36 +248,17 @@ function parseCookie(setCookieStr) {
     const cookie = {
         name: nameValue.substring(0, eqIdx),
         value: nameValue.substring(eqIdx + 1),
-        // KNOWN DIVERGENCE FROM RFC 6265 §5.1.4 -- deliberate, do not
-        // "fix" casually. The spec's default-path is the directory of the
-        // request URI (a Set-Cookie with no Path from /app/x defaults to
-        // /app); we default to "/" instead, because parseCookie has no
-        // access to the request path.
-        //
-        // Consequences, both currently latent:
-        //   - Over-sharing: a cookie scoped to /app/ is sent to every path
-        //     of this origin. Contained -- the origin is one device's (one
-        //     LAN host's, for the CLI), so it cannot cross hosts or devices,
-        //     only paths on one host.
-        //   - Dedupe collision: storeCookies keys on (name, path), so two
-        //     same-named cookies legitimately scoped to /a/ and /b/ both
-        //     land at "/" and clobber each other.
-        //
-        // Left alone on purpose: correcting it NARROWS cookie scope, which
-        // can only break apps that work today, and there is no coverage
-        // against real apps to catch that. No observed misbehaviour, so it
-        // stays until an actual bug points here. If you do fix it, thread the request path in from
-        // storeCookies' caller and expect to retest every proxied app.
+        // Deliberately not RFC 6265's default-path (there is no request path here): "/" over-shares
+        // within this
+        // one origin. Correcting it narrows scope and can break apps that work; retest every
+        // proxied app if you do.
         path: '/',
         expires: null,
-        // Tracked so the jar can keep HttpOnly cookies out of the
-        // document.cookie mirror. See "HttpOnly invariant" below.
         httpOnly: false,
     };
 
     for (const attr of attrs) {
-        // Split on the FIRST '=' only. attr.split('=') would truncate any
-        // attribute value that itself contains '=' (e.g. Path=/a=b).
+        // Split on the first '=' only: an attribute value can contain '='.
         const eq = attr.indexOf('=');
         const k = (eq < 0 ? attr : attr.slice(0, eq)).trim();
         const v = eq < 0 ? undefined : attr.slice(eq + 1).trim();
@@ -445,8 +276,7 @@ function parseCookie(setCookieStr) {
         }
     }
 
-    // Clamp to the browser's 400-day ceiling. Applied after the attribute
-    // loop so it covers both Max-Age and Expires.
+    // After the attribute loop, so it covers both Max-Age and Expires.
     if (cookie.expires !== null) {
         const ceiling = Date.now() + MAX_COOKIE_LIFETIME_MS;
         if (cookie.expires > ceiling) cookie.expires = ceiling;
@@ -454,34 +284,13 @@ function parseCookie(setCookieStr) {
     return cookie;
 }
 
-// -- HttpOnly invariant ------------------------------------------------------
-//
-// HttpOnly cookies live ONLY in the SW jar. They are attached to outbound
-// requests (getCookieHeader, and the WebSocket upgrade via the get_cookies
-// message) but are never written into document.cookie by any of the three
-// mirror paths: the per-response X-BB-Set-Cookie header, the parse-time
-// cookieSync injection, and the cross-tab BroadcastChannel.
-//
-// Rationale: the mirror exists so app code can read values it legitimately
-// reads (CSRF tokens and the like). App code by definition never reads an
-// HttpOnly cookie, so mirroring one buys nothing -- and costs the protection,
-// because the browser ignores the HttpOnly attribute on a document.cookie
-// write, turning a protected session token into a JS-readable one. For a
-// proxied app that means XSS could exfiltrate a session it could not have
-// touched on the origin site.
-//
-// Note: jars persisted before this flag existed have httpOnly === undefined
-// (falsy), so their cookies keep mirroring until the app re-issues them.
+// HttpOnly cookies live only in the jar and are never mirrored: the browser ignores HttpOnly on a
+// document.cookie write, so mirroring would make a session token readable by XSS.
 function isMirrorable(cookie) {
     return !cookie.httpOnly;
 }
 
-// The jar's cookies as device-shim.js writes them into document.cookie:
-// unexpired, HttpOnly left out (the invariant above), each a
-// "name=value;path=...[;expires=...]" string. Both of the worker's mirror
-// sources use it, the preamble's window.__bbCookies and the BroadcastChannel,
-// so the shim writes one form whichever told it. The expiry goes with each:
-// without it every mirrored cookie would be a session one.
+// The expiry goes with each: without it every mirrored cookie becomes a session one.
 function mirrorStrings() {
     const now = Date.now();
     return (cookieJar.get(JAR_KEY) || [])
@@ -490,24 +299,11 @@ function mirrorStrings() {
             + (c.expires !== null ? ';expires=' + new Date(c.expires).toUTCString() : ''));
 }
 
-// Serialize a value for embedding inside an inline <script> element.
-//
-// JSON.stringify alone is NOT safe here. It produces a valid JS literal but
-// does not escape "<", and the HTML parser terminates a script block at the
-// first "</script" sequence regardless of JS string context. A cookie whose
-// value contains "</script><img src=x onerror=...>" would therefore close
-// the shim's script tag and inject arbitrary markup into the device page.
-//
-// That path is reachable: app code writing document.cookie is mirrored into
-// the jar via the cookie_write message, and the jar is replayed into every
-// subsequent HTML navigation by cookieSync. So an XSS inside a proxied app
-// could otherwise escalate into persistent injection into every later page
-// of the app -- and persist across sessions, because the jar lives in the
-// Cache API. (Device script can write the jar directly too; it stays within
-// its own device's pages either way.)
-//
-// Escaping "<" closes both "</script" and "<!--". U+2028/U+2029 are escaped
-// because they are literal line terminators in JS source.
+// JSON.stringify alone is not safe in an inline <script>: a cookie value containing "</script>"
+// would end
+// the tag and inject markup into every later page. Escaping < closes </script and <!--; U+2028 and
+// U+2029
+// are line terminators in JS source.
 function jsonForScript(value) {
     return JSON.stringify(value)
         .replace(/</g, '\\u003c')
@@ -515,8 +311,6 @@ function jsonForScript(value) {
         .replace(/\u2029/g, '\\u2029');
 }
 
-// Returns the persistence promise so callers can keepAlive() it. Always
-// returns a promise, including on the no-op path.
 function storeCookies(setCookieHeaders) {
     if (!setCookieHeaders) return Promise.resolve();
     const headers = Array.isArray(setCookieHeaders) ? setCookieHeaders : [setCookieHeaders];
@@ -563,8 +357,6 @@ function getCookieHeader(requestPath) {
             pruned = true;
         }
     }
-    // Persist the prune. Previously this read path mutated the in-memory jar
-    // and left the cache untouched, so the two drifted apart.
     if (pruned) saveCookieJar();
 
     if (valid.length === 0) return null;
@@ -572,9 +364,6 @@ function getCookieHeader(requestPath) {
     return valid.map(c => `${c.name}=${c.value}`).join('; ');
 }
 
-// -- Fetch handler -----------------------------------------------------------
-
-// The destinations a frame navigation can have.
 const FRAME_DESTINATIONS = new Set(['iframe', 'frame', 'object', 'embed']);
 
 self.addEventListener('fetch', (event) => {
@@ -582,23 +371,15 @@ self.addEventListener('fetch', (event) => {
     const url = new URL(req.url);
     if (url.origin !== self.location.origin) return;
 
-    // Top level: a link opened in a new tab, a page busting out of its
-    // frame, another site or another app opening this origin. This origin is
-    // only ever framed: the network answers with the refusal page, whatever
-    // the path, and never with the app rendered with this jar's cookies.
-    // Left to the browser's own network fetch rather than answered with
-    // fetch(req): Chromium sends a worker's re-fetch of a
-    // navigation with Sec-Fetch-Dest: empty (measured in web/tests-runtime),
-    // so the control plane could not tell it from a frame navigation and
-    // answered with the start page instead of the refusal page.
+    // Top level: always the network's refusal page, never the app with this jar. Not fetch(req):
+    // Chromium
+    // re-fetches a navigation with Sec-Fetch-Dest: empty, which the control plane answers with the
+    // start page.
     if (req.mode === 'navigate' && req.destination === 'document') return;
 
-    // Lem's own paths, from the network, never proxied and never from Cache.
-    // Not answered at all, navigations included: the browser's own fetch
-    // carries Sec-Fetch-Dest: iframe, which the control plane requires of an
-    // entry page; a worker's fetch(req) would carry `empty` and be refused
-    // (internal/cp/serve page()). Firefox leaves a page this worker declined
-    // uncontrolled; the start page asks for a claim (the `claim` message).
+    // Left to the browser: its fetch carries Sec-Fetch-Dest: iframe, which entry pages require; a
+    // worker's
+    // fetch(req) would carry empty and be refused.
     if (isReserved(url.pathname)) return;
 
     if (wiped) {
@@ -618,45 +399,15 @@ self.addEventListener('fetch', (event) => {
         return;
     }
 
-    // A subresource. Its client is a page of this origin, or it would not be
-    // ours to handle: a fetch is handled by the requesting page's worker, so
-    // another site's request for a URL here never reaches this one.
+    // Its client is a page of this origin: another site's request is handled by that site's worker.
     event.respondWith(proxyToDevice(event, true));
 });
 
-// attributable says whether a frame navigation came from this origin's own
-// pages. Any page that knows the label can make the browser navigate a frame
-// here -- an iframe of its own, a form with a target -- and frame-ancestors
-// only stops the response from rendering, after the request has gone. So the
-// worker decides before anything reaches the device (device-origins.md,
-// property 7).
-//
-// Evidence, strongest first:
-//   - clientId: the page that started the navigation, if the browser says
-//     (Chromium does; Firefox gives navigations an empty one). A client this
-//     worker can see is a page of this origin.
-//   - referrer: same-origin. Label responses carry Referrer-Policy:
-//     same-origin, and so do device pages (proxyToDevice sets it), so this
-//     origin's own navigations name it. Another site's carry that site, or
-//     nothing.
-//   - a clientId the browser gave that is not a client of this worker
-//     (another origin, or an opaque-origin document: CSP sandbox) means
-//     the initiator is known and foreign: the referrer is not consulted.
-//   - a referrer is evidence only if it names a window this worker
-//     controls right now, and never a document this worker served with a
-//     CSP `sandbox` lacking allow-same-origin (an app's isolated untrusted
-//     HTML: its origin is opaque, its Origin would be null, and on Firefox,
-//     with no clientId, it could otherwise set an unsafe-url referrer and be
-//     attributed, cookies and all). RESIDUAL: such a document that trims its
-//     referrer to the origin while a page of the app at `/` is open is still
-//     attributed on Firefox, which trims it so (measured): such a
-//     document gets `form-action 'none'` added, so that is a GET only.
-//   - neither: a navigation that suppressed its referrer (rel=noreferrer,
-//     a no-referrer policy) and has no client: not attributed. The caller
-//     then allows it only as a GET, with no cookies and no Origin, and keeps
-//     none of its Set-Cookie. Firefox gives navigations an empty clientId,
-//     so an app that suppresses same-origin referrers appears logged out
-//     there.
+// Any page that knows the label can navigate a frame here, and frame-ancestors stops only the
+// rendering,
+// after the request has gone. A foreign clientId means the referrer is not consulted; a referrer
+// counts only
+// if it names a window this worker controls, never a sandboxed (opaque-origin) document it served.
 async function attributable(event) {
     const req = event.request;
     if (event.clientId) {
@@ -680,9 +431,7 @@ async function attributable(event) {
     });
 }
 
-// Documents this worker served with a CSP sandbox that lacks
-// allow-same-origin: never attributed by a referrer naming them. Kept with
-// the jar, so a worker restart between serving and the request keeps it.
+// Kept with the jar, so a worker restart between serving and the request keeps it.
 const {
     map: sandboxed, ready: sandboxedReady, save: saveSandboxed,
 } = persistedMap('bitbang-cookies', '/__bitbang__/sandboxed');
@@ -711,13 +460,8 @@ function rememberSandboxed(event, url) {
     keepAlive(event, saveSandboxed());
 }
 
-// Session cookies end with the device's last tab -- but a reload is a tab
-// ending and another starting, and must not log anyone out. So "the last tab
-// closed" is measured, not inferred: connection frames say they are alive
-// every ALIVE_EVERY_MS (connection.js), and the time is kept here. A frame
-// starting with no other open, more than SESSION_GAP_MS after the last sign
-// of one, is a new session. A reload, or a tab closed and reopened within a
-// few minutes, keeps them -- as a browser restoring its session would.
+// The last tab closing is measured, not inferred: a reload, or a reopen within SESSION_GAP_MS,
+// keeps session cookies.
 const SESSION_GAP_MS = 5 * 60 * 1000;
 const ALIVE_CACHE = 'bitbang-cookies';
 const ALIVE_KEY = '/__bitbang__/alive';
@@ -748,12 +492,6 @@ async function sweepSessionCookies(clientId) {
     await noteAlive();
 }
 
-// pickConnection finds the connection frame to carry a request: this origin's
-// window clients at /__bb/start, asked whether they are connected. Two tabs on
-// one link have two, both the same device at the same access level. A
-// connected one is preferred over one reconnecting or waiting on a PIN, then
-// the focused one, then a visible one -- most likely the tab the request came
-// from, since the worker can't see which frame holds which.
 async function pickConnection() {
     const all = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     const frames = all.filter(c => {
@@ -772,9 +510,6 @@ async function pickConnection() {
     return best;
 }
 
-// What a connection frame says of itself: whether it is connected. A frame
-// that doesn't answer -- a content frame that loaded the start page and did
-// not start, or one mid-reload -- counts as not.
 function askState(client) {
     return new Promise((resolve) => {
         const none = { connected: false };
@@ -793,15 +528,8 @@ function askState(client) {
     });
 }
 
-// The response headers that decide where an app document may be framed.
-// The app's own, written for an app at its own address, almost always say
-// "not framed by anyone but me" (X-Frame-Options: SAMEORIGIN, frame-ancestors
-// 'self'). Here the page is framed by the connection frame and the
-// dashboard, so they would blank it. They are replaced by this origin's own
-// rule, listing each ancestor: the connection frame ('self') and the
-// dashboard or the tab shell (FRAME_ANCESTORS). The rest of the app's CSP
-// stands, so its own XSS defences do; the shim is admitted into it by
-// admitShim.
+// The app's own framing rules would blank it here, so they are replaced by this origin's ancestors.
+// The rest of the app's CSP stands, so its XSS defences do.
 function reframe(headers, admit) {
     for (const k of Object.keys(headers)) {
         const kl = k.toLowerCase();
@@ -819,16 +547,11 @@ function reframe(headers, admit) {
     return [FRAME_ANCESTORS];
 }
 
-// The shim's way into an app's CSP (through the app's nonce,
-// else through a hash). `admit` is { nonce, hash, urls }: nonce is the one
-// the preamble's tags carry (the app's own, if its policy has one), hash the
-// preamble's inline script, urls the two shim scripts. In each policy that
-// restricts scripts, the effective directive (script-src-elem, else
-// script-src, else default-src) gets what it lacks: the hash, unless it
-// already allows inline script without hashes or nonces (adding one would
-// switch 'unsafe-inline' off), and the two exact shim URLs. Nothing of the
-// app's own is widened. A 'strict-dynamic' policy without a nonce ignores
-// host sources: the shim then does not load.
+// Nothing of the app's own is widened. No hash where inline script is already allowed without
+// hashes or
+// nonces: adding one would switch 'unsafe-inline' off. 'strict-dynamic' without a nonce ignores
+// host
+// sources, so the shim then does not load.
 function admitShim(directives, admit) {
     const idx = ['script-src-elem', 'script-src', 'default-src']
         .map((name) => directives.findIndex((d) => d.toLowerCase().split(/\s+/)[0] === name))
@@ -847,9 +570,7 @@ function admitShim(directives, admit) {
     return out;
 }
 
-// The app's script nonce, if its CSP has one: the preamble's tags then
-// carry it. A nonce is admitted only in the plain base64 alphabet, since it
-// is written into an attribute.
+// Plain base64 only: it is written into an attribute.
 function appNonce(headers) {
     for (const k of Object.keys(headers)) {
         if (k.toLowerCase() !== 'content-security-policy') continue;
@@ -860,13 +581,8 @@ function appNonce(headers) {
     return null;
 }
 
-// Where a response's Location goes. A Location naming the
-// upstream's literal address (the app redirecting to its own LAN URL) is
-// rewritten to a path in this origin. One naming any other origin is
-// returned as `external`, and a navigation then gets the "open in a new
-// tab" page instead of a redirect: frame-src 'self' would refuse it anyway,
-// and this way the user can still follow it. Relative and same-origin
-// locations stand.
+// Another origin gets the new-tab page instead of a redirect: frame-src 'self' would refuse it
+// anyway.
 function locationRule(headers, upstream) {
     const key = Object.keys(headers).find((k) => k.toLowerCase() === 'location');
     if (key === undefined) return { external: null };
@@ -885,7 +601,7 @@ function escapeHTML(s) {
     return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 }
 
-// The "open in a new tab" page. No script; the link only for http(s).
+// No script; the link only for http(s).
 function newTabPage(target) {
     let link = '';
     try {
@@ -893,7 +609,7 @@ function newTabPage(target) {
         if (u.protocol === 'https:' || u.protocol === 'http:') {
             link = `<p><a href="${escapeHTML(u.href)}" target="_blank" rel="noopener noreferrer">Open ${escapeHTML(u.origin)} in a new tab</a></p>`;
         }
-    } catch { /* not a URL: text only */ }
+    } catch {  }
     const body = '<!DOCTYPE html><meta charset="utf-8"><title>Leaving the app</title>'
         + '<p>The app sent you to another site, which cannot open inside Lem:</p>'
         + `<p><code>${escapeHTML(target)}</code></p>` + link;
@@ -915,27 +631,12 @@ async function sha256Base64(text) {
     return btoa(bin);
 }
 
-/**
- * Proxy a request through a connection frame's data channel. The path is the
- * device's own; connection.js puts a proxied app's target back on.
- */
-// Hand a request to a connection frame, which sends it over its data channel,
-// and build the response from what comes back on a MessageChannel port. The
-// pieces, in the order a request meets them, are below this function:
-//   readUnstreamableBody   a body this browser can't stream, read whole
-//   deviceRequestHeaders   the request's headers, with the jar's cookies
-//   UploadCredit, sendBody the body, as fast as connection.js allows
-//   keepSetCookies         a response's cookies, into the jar and the mirror
-//   pagePreamble           the scripts put in front of a device page
-//   deviceResponseHeaders  the response's headers, reframed
-//   PulledBody             the response body, as the reader pulls it
 async function proxyToDevice(event, attributed) {
     const request = event.request;
     const url = new URL(request.url);
     const devicePath = url.pathname;
 
-    // includeUncontrolled because Chrome may drop worker->client control
-    // after idle, with the page still alive and its connection working.
+    // includeUncontrolled: Chrome may drop control after idle while the page is still alive.
     const connection = await pickConnection();
     if (config.debug) console.log(`[label-sw] ${request.method} ${devicePath} -> connection: ${!!connection}`);
     if (!connection) {
@@ -948,10 +649,6 @@ async function proxyToDevice(event, attributed) {
     const hasBody = request.method !== 'GET' && request.method !== 'HEAD';
     const bufferedBody = hasBody ? await readUnstreamableBody(request) : null;
 
-    // Buffering has one upside: the exact size is known, so the listener can
-    // send a real Content-Length instead of chunked encoding. The streaming
-    // path has to fall back to the header, which browsers do not expose to a
-    // service worker -- so it is usually absent and the request goes chunked.
     const contentLength = bufferedBody !== null ? bufferedBody.byteLength : parseInt(
         request.headers.get('content-length') ||
         request.headers.get('x-file-size') ||
@@ -970,9 +667,8 @@ async function proxyToDevice(event, attributed) {
 
     const upload = new UploadCredit();
 
-    // The handler goes on the port before the body is sent, so an answer the
-    // device gives while the upload is still going -- a 413, a reset -- is
-    // acted on rather than queued behind a loop that only ends with the body.
+    // On the port before the body is sent, so an answer during the upload (a 413, a reset) is acted
+    // on.
     const response = new Promise((resolve) => {
         const body = new PulledBody(port);
         let resolved = false;
@@ -990,14 +686,11 @@ async function proxyToDevice(event, attributed) {
             } else if (type === 'proxy_headers') {
                 clearTimeout(timeout);
                 resolved = true;
-                // Kept only from an attributed response: an
-                // unattributed one must not plant cookies in this app's jar.
+                // Only from an attributed response: an unattributed one must not plant cookies in
+                // this app's jar.
                 if (!config.noCookieJar && attributed) keepSetCookies(event, headers);
                 else dropSetCookies(headers);
 
-                // A navigation sent elsewhere gets the new-tab page; a
-                // Location naming the upstream's literal address becomes a
-                // path. Relative locations resolve against this origin.
                 const { external } = locationRule(headers, upstream);
                 if (external !== null && request.mode === 'navigate') {
                     body.cancelQuietly();
@@ -1005,11 +698,8 @@ async function proxyToDevice(event, attributed) {
                     return;
                 }
 
-                // A download is a navigation too, so without the attachment
-                // check a saved .html file would come out with our script
-                // tags in front of it. The CLI's file browser hands its
-                // downloads to the browser this way, and other devices' apps
-                // can do the same.
+                // Attachments get no preamble: a saved .html would otherwise come out with our
+                // script tags in it.
                 const ct = headers?.['Content-Type'] || headers?.['content-type'] || '';
                 const disposition = headers?.['Content-Disposition']
                     || headers?.['content-disposition'] || '';
@@ -1027,26 +717,19 @@ async function proxyToDevice(event, attributed) {
                     urls: SHIM_SCRIPTS.map((p) => self.location.origin + p),
                 } : null;
                 if (html && hasHeader(headers, 'cross-origin-embedder-policy')) {
-                    // Unsupported. The frame channel has no
-                    // message to tell the dashboard; logged only.
                     console.warn('[label-sw] app wants cross-origin isolation, which Lem does not support');
                 }
 
-                // 204/304 responses must not have a body per spec
                 const nullBodyStatus = (status === 204 || status === 304);
                 const encoding = nullBodyStatus ? null : takeContentEncoding(headers);
                 const stream = encoding
                     ? prepend(body.stream(null).pipeThrough(new DecompressionStream(encoding)), preamble)
                     : body.stream(preamble);
                 const outHeaders = deviceResponseHeaders(headers, isNav, admit);
-                // A document the app sandboxes without
-                // allow-same-origin submits no form. Without Lem its POST
-                // would carry Origin: null and no SameSite cookies; here it
-                // would be refused as unattributed -- unless it trimmed its
-                // referrer to the bare origin (Firefox does, measured)
-                // while a page of the app sits at /, which the
-                // referrer rule cannot tell apart. An added policy only
-                // restricts, so the app's own policy stands.
+                // A document sandboxed without allow-same-origin can, on Firefox, trim its referrer
+                // to the bare origin
+                // and be attributed; form-action 'none' keeps it to GET. An added policy only
+                // restricts.
                 if (sealed) outHeaders.append('Content-Security-Policy', "form-action 'none'");
                 resolve(new Response(nullBodyStatus ? null : stream, { status, headers: outHeaders }));
             } else if (type === 'proxy_chunk') {
@@ -1066,26 +749,18 @@ async function proxyToDevice(event, attributed) {
     return response;
 }
 
-// Request.body is not available everywhere: Firefox does not support it in
-// any version, Samsung Internet gained it in 20, Chrome in 105. Without a
-// fallback the body was simply never sent -- the request went out empty and
-// the server rejected it, which looked like a login failure rather than a
-// missing body. Buffer it in that case; there is no streaming option there.
-// null when the body can be streamed.
+// Firefox has no Request.body: without buffering, the body was silently never sent.
 async function readUnstreamableBody(request) {
     if (request.body) return null;
     try {
         return new Uint8Array(await request.arrayBuffer());
     } catch (e) {
-        // Nothing readable. Send an empty body rather than hanging: the
-        // request still has to be completed or the page waits forever.
+        // An empty body rather than leaving the page waiting forever.
         return new Uint8Array(0);
     }
 }
 
-// The request's headers as the app gets them. The browser's Cookie header
-// (if any) is never this app's; the jar's cookies go instead, and only on an
-// attributed request. Origin is the connection frame's to set.
+// The browser's Cookie header is never this app's: the jar's go instead, and only when attributed.
 async function deviceRequestHeaders(request, devicePath, attributed) {
     const headers = Object.fromEntries(request.headers);
     delete headers['cookie'];
@@ -1096,29 +771,22 @@ async function deviceRequestHeaders(request, devicePath, attributed) {
         const cookies = getCookieHeader(devicePath);
         if (cookies) headers['cookie'] = cookies;
     }
-    // A same-origin referrer goes on as Referer, which the engine rewrites to
-    // the upstream's origin; any other is dropped (the app's pages carry
-    // Referrer-Policy: same-origin anyway).
     try {
         if (attributed && request.referrer && new URL(request.referrer).origin === self.location.origin) {
             headers['referer'] = request.referrer;
         }
-    } catch { /* not a URL: none */ }
+    } catch {  }
     return headers;
 }
 
-// How much of a request body this worker may hand over beyond what
-// connection.js has put on the data channel. It starts at UPLOAD_CREDIT and
-// connection.js raises it (upload_credit) as pieces go out. Before, the whole
-// body was read as fast as it could be and queued in the page, so an upload
-// over a slow link sat in the tab's memory.
+// Without the credit the whole body was read at once and queued in the page.
 class UploadCredit {
     constructor() {
         this.allowed = UPLOAD_CREDIT;
         this.sent = 0;
-        this.waiter = null;      // a take() waiting for credit
-        this.stopped = false;    // the device refused it, or the channel went
-        this.reader = null;      // the body's reader, cancelled on stop
+        this.waiter = null;
+        this.stopped = false;
+        this.reader = null;
     }
 
     raise(max) {
@@ -1139,8 +807,6 @@ class UploadCredit {
         w?.();
     }
 
-    // Resolves true once `bytes` may be handed over, false if the upload was
-    // stopped while waiting.
     async take(bytes) {
         while (!this.stopped && this.sent >= this.allowed) {
             await new Promise((r) => { this.waiter = r; });
@@ -1151,8 +817,6 @@ class UploadCredit {
     }
 }
 
-// Hand the request's body to connection.js, a piece at a time as the credit
-// allows, then upload_end.
 async function sendBody(request, bufferedBody, port, upload) {
     const post = async (piece) => {
         if (!(await upload.take(piece.byteLength))) return false;
@@ -1160,9 +824,9 @@ async function sendBody(request, bufferedBody, port, upload) {
         return true;
     };
     if (bufferedBody !== null) {
-        // Already all in memory (no Request.body here), so slicing it buys
-        // nothing in this worker -- but it keeps connection.js to the same
-        // credit as a streamed body. Copies, since each is transferred.
+        // Already in memory, but sliced to keep connection.js on the same credit as a streamed
+        // body.
+        // Copies, since each is transferred.
         for (let off = 0; off < bufferedBody.byteLength; off += BUFFERED_BODY_PIECE) {
             if (!(await post(bufferedBody.slice(off, off + BUFFERED_BODY_PIECE)))) break;
         }
@@ -1170,11 +834,9 @@ async function sendBody(request, bufferedBody, port, upload) {
         const reader = request.body.getReader();
         upload.reader = reader;
         try {
-            // A browser may hand the whole body over as one chunk (WebKit
-            // does, for a Blob): cut it to the credit's pieces too. Handed
-            // over whole, it bypassed the credit, and connection.js, which
-            // counts progress per piece, saw none while it sent tens of
-            // megabytes over a slow link and gave up after 30 s.
+            // WebKit can hand a Blob body over as one chunk: cut it to the credit's pieces, or it
+            // bypasses the credit
+            // and connection.js gives up.
             read: while (!upload.stopped) {
                 const { done, value } = await reader.read();
                 if (done) break;
@@ -1187,7 +849,6 @@ async function sendBody(request, bufferedBody, port, upload) {
                 }
             }
         } catch (e) {
-            // Cancelled by upload.stop(), or the page went away.
         } finally {
             try { reader.releaseLock(); } catch (e) {}
         }
@@ -1195,7 +856,6 @@ async function sendBody(request, bufferedBody, port, upload) {
     if (!upload.stopped) port.postMessage({ type: 'upload_end' });
 }
 
-// Set-Cookie off `headers`, kept nowhere.
 function dropSetCookies(headers) {
     for (const k of Object.keys(headers || {})) {
         if (k.toLowerCase() === 'set-cookie') delete headers[k];
@@ -1206,31 +866,19 @@ function hasHeader(headers, name) {
     return Object.keys(headers || {}).some((k) => k.toLowerCase() === name);
 }
 
-// A response's Set-Cookie: into the jar, and to the pages' document.cookie
-// mirrors. Takes Set-Cookie off `headers`, since a page can't see it anyway.
 function keepSetCookies(event, headers) {
     const setCookie = headers?.['Set-Cookie'] || headers?.['set-cookie'];
     if (!setCookie) return;
-    // keepAlive: the jar write is async and the SW can be terminated the
-    // moment this response is done streaming.
+    // The worker can be terminated the moment this response is done streaming.
     keepAlive(event, storeCookies(setCookie));
-    // Surface cookies via a custom header so device-shim can sync them into
-    // document.cookie *synchronously* in the same Promise/event chain as the
-    // response, before app code's handler runs. JSON-encoded so multiple
-    // Set-Cookie values round-trip through a single header without ambiguity
-    // from comma joins.
-    //
-    // Strip Domain= so the browser scopes the cookie to the current document
-    // origin (this label) instead of silently refusing the write when the
-    // upstream's Domain attribute (e.g. octoprint.local, 192.168.1.10)
-    // doesn't match -- or, worse, writing it for the parent domain.
+    // A custom header so device-shim syncs document.cookie before the app's handler runs; JSON so
+    // values survive
+    // comma joins. Domain= is stripped so the cookie scopes to this label instead of being refused
+    // or set for a parent.
     const stripCookieAttrs = (s) => s.split(';')
         .map(p => p.trim())
         .filter(p => !p.toLowerCase().startsWith('domain='))
         .join('; ');
-    // HttpOnly cookies are withheld from the mirror entirely (see "HttpOnly
-    // invariant"). They are already in the jar, so outbound requests still
-    // carry them.
     const isHttpOnlyHeader = (s) => s.split(';').slice(1)
         .some(p => p.trim().toLowerCase() === 'httponly');
     const list = (Array.isArray(setCookie) ? setCookie : [setCookie])
@@ -1239,17 +887,9 @@ function keepSetCookies(event, headers) {
     if (list.length > 0) {
         headers['X-BB-Set-Cookie'] = JSON.stringify(list);
     }
-    // Cross-tab fallback: another tab won't see X-BB-Set-Cookie (different
-    // fetch). The broadcast keeps its document.cookie eventually consistent.
-    // A BroadcastChannel is per origin, so it reaches this device's pages
-    // only.
-    //
-    // It reaches the tab that made this request as well, and carries the
-    // whole jar rather than what just changed. Both are harmless only because
-    // the page writes what it receives straight to the native cookie setter,
-    // never through the one that forwards to this jar -- see the cookie
-    // section of device-shim.js. When it went through that one, every cookie
-    // here came back without its expiry.
+    // Harmless only because the shim writes broadcasts to the native setter, never the forwarding
+    // one:
+    // otherwise every cookie loses its expiry.
     const bc = new BroadcastChannel('bitbang-cookies');
     bc.postMessage({ jarKey: JAR_KEY, cookies: mirrorStrings() });
     bc.close();
@@ -1257,13 +897,9 @@ function keepSetCookies(event, headers) {
     delete headers['set-cookie'];
 }
 
-// What goes in front of an app document: the jar's cookies, for
-// device-shim.js to mirror into document.cookie as it starts, then the two
-// shims, which replace XMLHttpRequest, popups and window.WebSocket and so
-// must precede the page's own script. The tags carry the app's nonce when
-// it has one; otherwise admitShim adds the inline script's hash and the two
-// URLs to its CSP. An unattributed document mirrors no
-// cookies.
+// The shims replace XMLHttpRequest, popups and WebSocket, so they must precede the page's own
+// script.
+// An unattributed document mirrors no cookies.
 const SHIM_SCRIPTS = ['/__bitbang__/device-shim.js', '/__bitbang__/ws-shim.js'];
 
 function preambleScript(attributed) {
@@ -1279,14 +915,9 @@ function pagePreamble(nonce, script) {
         + '<script src="/__bitbang__/ws-shim.js"' + n + '></script>';
 }
 
-// A compressed response's encoding, taken off `headers` along with its
-// Content-Length (the length of the compressed bytes), since this worker hands
-// the page the decompressed body. A Response built here is never decoded by
-// the browser: Content-Encoding on it is only a label, and the page would get
-// the gzip bytes (measured on Chromium, Firefox and WebKit). Device firmware
-// often sends its UI files gzipped.
-// null for an encoding there is no DecompressionStream for; such a response
-// passes as before.
+// The browser never decodes a Response built here, so the page would get the compressed bytes:
+// decompress
+// here. With no DecompressionStream for the encoding, it passes as it is.
 function takeContentEncoding(headers) {
     if (!headers || typeof DecompressionStream !== 'function') return null;
     const key = Object.keys(headers).find(k => k.toLowerCase() === 'content-encoding');
@@ -1300,8 +931,6 @@ function takeContentEncoding(headers) {
     return encoding;
 }
 
-// `stream` with `preamble` (a string) in front, if there is one. Pulled, so the
-// reader still sets the pace for what is behind it.
 function prepend(stream, preamble) {
     if (!preamble) return stream;
     const reader = stream.getReader();
@@ -1321,27 +950,20 @@ function prepend(stream, preamble) {
     }, { highWaterMark: 0 });
 }
 
-// The app's response headers, as the browser gets them.
 function deviceResponseHeaders(headers, isNav, admit) {
-    // CORS headers for fonts with crossorigin attributes. Only this origin's
-    // own pages ever see a response from here (a request is handled by the
-    // requesting page's worker), so this opens nothing to other sites.
+    // Only this origin's own pages see a response from here, so this opens nothing to other sites.
     if (!headers['access-control-allow-origin']) {
         headers['access-control-allow-origin'] = '*';
     }
 
-    // Where this response may be framed: the app's own rule out, this
-    // origin's in (reframe), and the shim admitted into the app's CSP.
     const ours = reframe(headers, admit);
     const out = new Headers();
     for (const [k, v] of Object.entries(headers)) {
-        try { out.set(k, Array.isArray(v) ? v.join(', ') : String(v)); } catch (e) { /* forbidden or malformed */ }
+        try { out.set(k, Array.isArray(v) ? v.join(', ') : String(v)); } catch (e) {  }
     }
     for (const csp of ours) out.append('Content-Security-Policy', csp);
-    // A document of this origin names it in the referrer of the navigations
-    // it starts, which is how the worker knows them for its own
-    // (attributable). A page's own meta tag or rel=noreferrer can still
-    // suppress it; that falls back to GET-only.
+    // This origin's documents must name it in their navigations' referrer: that is how attributable
+    // knows them.
     if (isNav) {
         out.set('Referrer-Policy', 'same-origin');
         out.set('Origin-Agent-Cluster', '?1');
@@ -1349,26 +971,20 @@ function deviceResponseHeaders(headers, isNav, admit) {
     return out;
 }
 
-// A response body that is pulled, not pushed. Chunks wait here until the
-// reader asks for one, and each one handed over is reported back as consumed
-// (proxy_consumed), which is the credit a v4 session returns to the device.
-// So a reader that stops -- a paused download, a slow disk, a page that reads
-// at its own pace -- stops the device instead of filling this worker. Before,
-// every chunk was enqueued the moment it came, and the stream's queue held
-// whatever the reader had not taken.
+// Pulled, not pushed, and each chunk taken is reported as consumed, so a stalled reader stops the
+// device
+// instead of filling this worker.
 class PulledBody {
     constructor(port) {
         this.port = port;
-        this.pending = [];       // arrived, not yet taken by the reader
-        this.ended = false;      // proxy_end arrived
-        this.waiting = null;     // resolves the reader's outstanding pull
-        this.unreported = 0;     // consumed bytes not yet reported
-        this.controller = null;  // once stream() has been asked for
+        this.pending = [];
+        this.ended = false;
+        this.waiting = null;
+        this.unreported = 0;
+        this.controller = null;
     }
 
-    // The ReadableStream to answer with, `preamble` (a string) first if
-    // given. With a high-water mark of 0, pull is called only when the
-    // reader wants a chunk.
+    // High-water mark 0: pull runs only when the reader wants a chunk.
     stream(preamble) {
         const body = this;
         return new ReadableStream({
@@ -1380,9 +996,6 @@ class PulledBody {
                 if (body.give(controller)) return;
                 return new Promise((r) => { body.waiting = r; });
             },
-            // The reader is gone: a download cancelled in the browser, a
-            // media element done with a range. connection.js stops the device
-            // sending the rest (in a v4 session; v3 cannot).
             cancel() {
                 body.pending.length = 0;
                 body.port.postMessage({ type: 'proxy_cancel' });
@@ -1400,15 +1013,11 @@ class PulledBody {
         this.answerPull();
     }
 
-    // The response is replaced (the new-tab page) before any stream was
-    // handed out; the rest of it is not wanted.
     cancelQuietly() {
         this.pending.length = 0;
         this.port.postMessage({ type: 'proxy_cancel' });
     }
 
-    // The request failed. A stream already handed out errors; the reader's
-    // outstanding pull is let go first.
     fail(message) {
         this.pending.length = 0;
         if (this.waiting) { const w = this.waiting; this.waiting = null; w(); }
@@ -1422,9 +1031,8 @@ class PulledBody {
         }
     }
 
-    // Hand the reader one chunk if there is one, or close if that was all of
-    // them. Reported at once when nothing is left behind it, so the last
-    // credit before a lull is never held back.
+    // Reported at once when nothing is left behind it, so the last credit before a lull is never
+    // held back.
     give(controller) {
         if (this.pending.length > 0) {
             const chunk = this.pending.shift();

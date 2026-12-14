@@ -13,22 +13,9 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * The tab's address: always /. The shell's first act, before
- * any request, is to read what it was loaded at and replace it with /, so
- * a reload, back and forward and a session restore all load /. What it
- * found is kept in memory only:
- *
- *   /__lem/tab/start#w=…      an open; only w is read
- *   /__lem/tab/land#i=…&c=…   the landing of an open; only i and c
- *   / with no query (a fragment alone or none), and any other path under
- *   /__lem/, /__bb or /__bitbang__   the front page
- *   anything else             its path and query, for the interstitial;
- *                             never the fragment
- *
- * Fragment members are taken only when they are exactly the page's own,
- * each once and of its format; anything else is as if none came.
- */
+// The shell's first act, before any request: the address becomes /, so a reload, history and a
+// session restore all load /.
+// A fragment is never kept.
 
 import { validateType } from '@lem/runtime/lem-wire.js';
 import { SCHEMA } from '@/api/wire';
@@ -42,8 +29,6 @@ export type Landing =
 export const START_PATH = '/__lem/tab/start';
 export const LAND_PATH = '/__lem/tab/land';
 
-/** The members of a fragment, if they are exactly `names`, each once and of
- * its wire type; null otherwise. */
 function members(hash: string, names: Record<string, string>): Record<string, string> | null {
   if (!hash.startsWith('#') || hash.length > 512) return null;
   const out: Record<string, string> = {};
@@ -64,8 +49,6 @@ function members(hash: string, names: Record<string, string>): Record<string, st
   return Object.keys(out).length === Object.keys(names).length ? out : null;
 }
 
-/** The one well-formed c member of a fragment that is otherwise not the
- * CP's, for its burn; null when there is none or more than one. */
 function loneCode(hash: string): string | null {
   if (!hash.startsWith('#') || hash.length > 512) return null;
   const cs = hash
@@ -83,25 +66,19 @@ function loneCode(hash: string): string | null {
   }
 }
 
-/** What the shell was loaded at. */
 export function readAddress(loc: Pick<Location, 'pathname' | 'search' | 'hash'>): Landing {
   const p = loc.pathname;
   if (p === START_PATH) return { kind: 'start', w: members(loc.hash, { w: 'id16' })?.w ?? null };
   if (p === LAND_PATH) {
     const m = members(loc.hash, { i: 'id16', c: 'b64_32' });
-    // A fragment not exactly the CP's opens nothing; a code still found in
-    // it is burnt, so it is dead at once wherever it came from.
+    // A code found in a fragment not exactly the CP's is still burnt, so it is dead at once.
     return { kind: 'land', i: m?.i ?? null, c: m?.c ?? loneCode(loc.hash) };
   }
   if (/^\/(?:__lem(?:\/|$)|__bb|__bitbang__(?:\/|$))/i.test(p)) return { kind: 'front' };
-  // A fragment is never kept (it is the page's own business): / with one
-  // alone is the front page, no interstitial.
   if (p === '/' && loc.search === '') return { kind: 'front' };
   return { kind: 'deep', path: p + loc.search };
 }
 
-/** Reads the address, then makes it / with nothing after it, before
- * anything else runs. */
 export function captureAddress(
   loc: Pick<Location, 'pathname' | 'search' | 'hash'>,
   hist: Pick<History, 'replaceState'>,

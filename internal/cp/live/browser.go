@@ -32,28 +32,19 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// browserSession is one dashboard tab's signaling socket.
 type browserSession struct {
 	p    *peer
-	p0   auth.Principal // the session that opened it (a tab's: its parent)
+	p0   auth.Principal
 	msgs *ratelimit.Window
-	// tab is a tab's socket's tab session and key; nil on the
-	// dashboard's.
-	tab *tabSocket
-	// probe is the restart's probe of this socket under way (restart.go),
-	// nil when none; under the hub's lock.
+	tab  *tabSocket
+	// Under the hub's lock.
 	probe *holderProbe
-	// answered is when this socket last answered a restart's probe: it is
-	// not probed again for RestartProbeCooldown (under the hub's lock).
-	answered time.Time
-	// restarts feeds the socket's restart worker (queueRestart), started
-	// once.
+	// Under the hub's lock.
+	answered    time.Time
 	restartOnce sync.Once
 	restarts    chan string
 }
 
-// tabOf is the tab session and key a socket belongs to, "" for the
-// dashboard's.
 func (b *browserSession) tabOf() (id, jkt string) {
 	if b.tab == nil {
 		return "", ""
@@ -61,18 +52,12 @@ func (b *browserSession) tabOf() (id, jkt string) {
 	return b.tab.id, b.tab.jkt
 }
 
-// signaling is GET /v1/signaling, registered through HandleCookie, so the
-// exact-Origin rule for upgrades already applied; the upgrader checks
-// Origin again rather than trusting every Origin.
+// The upgrader checks Origin again rather than trusting every Origin.
 func (h *Hub) signaling(originAllowed func(*http.Request) bool) func(http.ResponseWriter, *http.Request, auth.Principal) {
 	up := websocket.Upgrader{ReadBufferSize: 4096, WriteBufferSize: 4096, CheckOrigin: originAllowed}
 	return func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
-		// The socket is registered before the upgrade answers: the page
-		// takes an open socket as one that hears what is routed to its
-		// session, and sends its operations then (web/dashboard
-		// api/signaling.ts ready()), so the hub routes to it from the
-		// moment the 101 can reach the page. What is routed meanwhile
-		// queues on the peer.
+		// Registered before the upgrade answers: the page sends its operations as soon as the socket
+		// opens, so the hub must route to it from the moment the 101 can reach the page.
 		b := &browserSession{p: pendingPeer(wire.ChanSignaling, maxSignalingBytes, true), p0: p,
 			msgs: ratelimit.New(MessagesPerMinute, time.Minute)}
 		switch h.addBrowser(b) {
@@ -101,8 +86,7 @@ func (h *Hub) signaling(originAllowed func(*http.Request) bool) func(http.Respon
 		defer h.leave(b.p)
 		defer h.browserGone(b)
 		ctx := context.WithoutCancel(r.Context())
-		// A sign-out that ran before this socket was registered did not
-		// see it: check again now that SessionRevoked would.
+		// A sign-out that ran before this socket was registered did not see it: check again.
 		if _, err := h.db.LiveSessionBySID(ctx, p.Session.SID, h.now()); err != nil {
 			b.p.close(wire.SignalingSessionEnded, "session ended")
 			return
@@ -135,9 +119,6 @@ const (
 	browserClosing
 )
 
-// addBrowser registers b, a socket about to be upgraded, unless its session
-// already has SocketsPerSession or the hub is closing (then b is not
-// registered, and the caller upgrades it only to close it).
 func (h *Hub) addBrowser(b *browserSession) browserEntry {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -157,8 +138,6 @@ func (h *Hub) addBrowser(b *browserSession) browserEntry {
 	return browserAdded
 }
 
-// dropBrowser unregisters b, whose upgrade failed: it has no socket and
-// opened no connection.
 func (h *Hub) dropBrowser(b *browserSession) {
 	h.mu.Lock()
 	delete(h.browsers, b)
@@ -166,19 +145,13 @@ func (h *Hub) dropBrowser(b *browserSession) {
 	h.leave(b.p)
 }
 
-// browserGone forgets a closed socket. Its connections are not extended
-// again, so their hosts end them within the lease.
-// Those in their handshake are forgotten, and their permits revoked on
-// their engines: one whose answer was sent may still complete without
-// signaling, and a connection the hub no longer holds is one no
-// revocation (sign-out, a disabled user, a tab session's end) would find,
-// nor any guest limit count. Established ones are kept as orphans, which
-// only a restart takes back, and every revocation
-// finds.
+// Handshaking connections are forgotten and their permits revoked: a sent answer may still
+// complete without signaling, where no revocation would find it. Established ones stay as
+// orphans, which every revocation finds.
 func (h *Hub) browserGone(b *browserSession) {
 	b.p.close(wire.SignalingReconnect, "signaling closed")
 	b.p.drain()
-	revoke := map[string][]string{} // machine ID → the forgotten handshakes' permit IDs
+	revoke := map[string][]string{}
 	h.mu.Lock()
 	delete(h.browsers, b)
 	for cid, c := range h.conns {
@@ -197,7 +170,6 @@ func (h *Hub) browserGone(b *browserSession) {
 	}
 }
 
-// mine returns the connection cid if this socket holds it (conn.holder).
 func (h *Hub) mine(b *browserSession, cid string) *conn {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -208,7 +180,6 @@ func (h *Hub) mine(b *browserSession, cid string) *conn {
 	return c
 }
 
-// browserMessage handles one message; false closes the socket.
 func (h *Hub) browserMessage(ctx context.Context, b *browserSession, v any) bool {
 	switch m := v.(type) {
 	case *wire.Heartbeat:
@@ -239,15 +210,10 @@ func (h *Hub) browserMessage(ctx context.Context, b *browserSession, v any) bool
 	return true
 }
 
-// open binds a connection to the socket that opens it, and sends its one
-// connection.request. The cid must have been created by the
-// same session, not yet opened, and its machine must be online; anything
-// else gets the uniform refusal.
 func (h *Hub) open(b *browserSession, cid string) {
 	h.mu.Lock()
 	c := h.conns[cid]
-	// A tab's connection opens only on a socket of its tab session under
-	// the key that made it, and the dashboard's only on the dashboard's.
+	// A tab's connection opens only on a socket of its tab session under the key that made it.
 	tabID, jkt := b.tabOf()
 	ok := c != nil && c.browser == nil && c.sid == b.p0.Session.SID && c.userID == b.p0.User.ID &&
 		c.tabID == tabID && c.jkt == jkt
@@ -258,7 +224,7 @@ func (h *Hub) open(b *browserSession, cid string) {
 	}
 	if ok {
 		c.browser = b
-		c.extended = time.Now() // the host's lease starts with the request
+		c.extended = time.Now()
 	}
 	h.mu.Unlock()
 	if limited {
@@ -276,18 +242,12 @@ func (h *Hub) open(b *browserSession, cid string) {
 		return
 	}
 	h.mu.Lock()
-	c.permit = "" // sent exactly once
+	c.permit = ""
 	h.mu.Unlock()
 }
 
-// guestRoutable reports whether c, a guest connection (any other is), may
-// still be sent to its machine: only to the engine session its permit was
-// minted for, still routable and reconciled, at sharing's version and, for
-// an app, at sharing apps'. A session that replaced it,
-// at any version, gets no permit minted for another: an engine downgraded
-// between the mint and the open would be handed an app guest permit it
-// admits without sharing apps' controls, before its first snapshot's
-// reconciliation revokes the grant. h.mu is held.
+// A session that replaced the one the permit was minted for gets nothing: a downgraded engine
+// would admit an app guest permit without sharing apps' controls.
 func (h *Hub) guestRoutable(c *conn) bool {
 	if c.shareID == "" {
 		return true
@@ -297,13 +257,8 @@ func (h *Hub) guestRoutable(c *conn) bool {
 		(!appID(c.resource) || a.appSharing())
 }
 
-// hostICE is what the host gets of a connection's ICE servers:
-// all of them for a relay-only connection, the STUN entries alone
-// otherwise. coturn's user-quota counts every allocation, and an auto
-// connection that goes direct would hold the host's for its whole life;
-// without them the browser's relay still reaches a host behind any NAT
-// (TURN permissions are per IP). Only a host whose UDP is blocked needs
-// its own relay, and its user chooses relay only.
+// STUN only, unless relay-only: coturn's user-quota counts every allocation and a direct
+// connection would hold the host's for its life; the browser's relay reaches a host behind any NAT.
 func hostICE(ice []wire.ICEServer, transport string) []wire.ICEServer {
 	if transport == "relay" {
 		return ice

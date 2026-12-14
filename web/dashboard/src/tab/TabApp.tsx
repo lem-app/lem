@@ -13,12 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * The tab shell's page: the Lem bar over the one
- * frame, the interstitial, the end screens and the refusals. Every name is
- * the control plane's (tab.me), set as text, never markup and never a
- * frame's.
- */
+// Every name is the control plane's, set as text, never markup and never a frame's.
 
 import { ArrowSquareOutIcon, DotsThreeIcon, UsersIcon, UsersThreeIcon } from '@phosphor-icons/react';
 import {
@@ -54,7 +49,6 @@ import type { ProgramCopy } from '@/runtime/program-copy';
 import type { End } from './session';
 import { accountName, machineAlias, resourceName, type Screen, type TabShell } from './shell';
 
-/** The bar's role words. */
 export const ROLE_WORD: Record<ShareRole, string> = {
   'terminal.viewer': 'View only',
   'terminal.typist': 'Can type',
@@ -73,7 +67,6 @@ export const REFUSED_TEXT = {
   config: "This address isn't set up for Lem.",
 } as const;
 
-/** What each end says. */
 export function endWords(
   e: End,
   kind: 'terminal' | 'app' | null,
@@ -127,8 +120,6 @@ function Centered({ children }: { children: ReactNode }) {
   );
 }
 
-/** The page where the shell cannot run at all (Web Locks, WebCrypto,
- * IndexedDB), or is not on a tab host. */
 export function Refusal({ text, workspace }: { text: string; workspace: string | null }) {
   return (
     <Centered>
@@ -138,8 +129,7 @@ export function Refusal({ text, workspace }: { text: string; workspace: string |
   );
 }
 
-/** The bar's way back: Workspaces, showing this resource's
- * pane. Only shows: the dashboard opens nothing from it. */
+// Only shows: the dashboard opens nothing from it.
 export function workspacesHref(base: string, me: Pick<TabMeResponse, 'machine_id' | 'resource'>): string {
   const q = new URLSearchParams({ m: me.machine_id, r: me.resource });
   return `${base}?${q.toString()}`;
@@ -158,14 +148,8 @@ function WorkspaceLink({ href, className }: { href: string; className?: string }
 
 export function TabApp({ shell, workspace }: { shell: TabShell; workspace: string }) {
   const screen: Screen = useSyncExternalStore(shell.subscribe, shell.getScreen);
-  // A page the bfcache gave back, asking whether its session lives: what
-  // it shows stays mounted in its place (its frame, its connection),
-  // covered and taking nothing until the answer.
   const checking = (screen.s === 'live' || screen.s === 'interstitial') && screen.checking === true;
-  // The page under the cover takes nothing: no focus, keys or clicks (a
-  // focused Open the cover hides, or keys typed into the terminal).
-  // Always this one wrapper, so the cover's coming and going never
-  // remounts the page; `contents` gives it no box of its own.
+  // Always this one wrapper, so the cover's coming and going never remounts the page.
   return (
     <>
       <div className="contents" inert={checking} data-testid="tab-page">
@@ -176,14 +160,8 @@ export function TabApp({ shell, workspace }: { shell: TabShell; workspace: strin
   );
 }
 
-/**
- * The cover over a page the bfcache gave back. It takes the focus as it
- * shows: inert alone left a focused frame (the terminal) taking keys in
- * Chromium, the frame keeping the focus its inert owner
- * no longer could. Taken in a layout effect, in the commit that shows it.
- * As it goes, the focus goes back where it was, if that is still there and
- * no longer inert (after the commit, which drops the page's inert).
- */
+// Takes the focus as it shows: inert alone left a focused frame taking keys in Chromium.
+// Taken in a layout effect, in the commit that shows it.
 function Cover() {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -271,7 +249,6 @@ function Page({ shell, workspace, screen }: { shell: TabShell; workspace: string
   }
 }
 
-/** After a limit: Try again, taking nothing before the Retry-After's time. */
 function TryAgain({ at, run }: { at: number; run: () => void }) {
   const [ready, setReady] = useState(() => Date.now() >= at);
   useEffect(() => {
@@ -286,7 +263,6 @@ function TryAgain({ at, run }: { at: number; run: () => void }) {
   );
 }
 
-/** An app path from a link, before anything connects. */
 export function Interstitial({
   me,
   path,
@@ -296,7 +272,7 @@ export function Interstitial({
   path: string;
   choose: (open: boolean) => void;
 }) {
-  // What it shows is part of the wait: a change disarms it (lib/arming.ts).
+  // What it shows is part of the wait: a change disarms it.
   const { armed, guard, say } = useArming(`${resourceName(me)}\n${path}`);
   const [done, setDone] = useState(false);
   const once = (open: boolean) => () => {
@@ -306,8 +282,6 @@ export function Interstitial({
   };
   return (
     <div className="flex h-dvh flex-col">
-      {/* The bar's own marks: Lem's, whose it is, and the
-          account, before anything of the resource shows. */}
       <header
         className="flex h-8 shrink-0 items-center gap-1 border-b border-border bg-background px-2 pt-[env(safe-area-inset-top)] text-xs sm:gap-2"
         data-testid="tab-interstitial-bar"
@@ -355,24 +329,15 @@ export function Interstitial({
   );
 }
 
-/**
- * The bar's left-hand marks: Lem's logo, and for a share the whose
- * mark (shrink-0), then each name another person chose in its own box
- * that truncates, so none can push a mark of Lem's aside. live: the
- * live bar's, where the whose mark is the icon mark (SharedMark), its words
- * a hover or a tap away; else (the interstitial, where the user decides)
- * Lem's fixed words "Shared with you", and the owner's name from sm up.
- */
+// Each name another person chose sits in its own truncating box, so none can push a mark of Lem's
+// aside.
 function Marks({ me, live }: { me: TabMeResponse; live?: Pick<TabShell, 'frame' | 'giveKeys'> }) {
   const guest = me.share_id !== undefined;
   const owner = plain(me.owner_name ?? '');
-  // A guest's role, as an icon in the whose mark.
   const role = guest ? knownRole(me.role) : undefined;
   return (
     <>
       <LemLogo className="h-3.5 shrink-0" />
-      {/* The user's own: no mark, as in the Workspace. A share: Lem's own
-          mark, then the owner's name outside it. */}
       {guest && live !== undefined && <SharedMark me={me} owner={owner} role={role} keys={live} />}
       {guest && live === undefined && (
         <GuestMarker>{role !== undefined && <RoleMark role={role} />}</GuestMarker>
@@ -385,11 +350,9 @@ function Marks({ me, live }: { me: TabMeResponse; live?: Pick<TabShell, 'frame' 
           by {owner}
         </span>
       )}
-      {/* Never cut to nothing: it says which resource. */}
       <span className="min-w-12 max-w-64 truncate font-medium" data-testid="tab-resource">
         {resourceName(me)}
       </span>
-      {/* The role's words are in the mark's name, tooltip and panel. */}
       {live !== undefined && (
         <span
           className="hidden min-w-0 max-w-40 truncate text-muted-foreground sm:inline"
@@ -402,8 +365,6 @@ function Marks({ me, live }: { me: TabMeResponse; live?: Pick<TabShell, 'frame' 
   );
 }
 
-/** A role Lem has words and an icon for; any other (a newer control
- * plane's) is no role here, never "undefined". */
 function knownRole(role: string | undefined): ShareRole | undefined {
   return role !== undefined && isRole(role) ? role : undefined;
 }
@@ -411,30 +372,19 @@ function isRole(role: string): role is ShareRole {
   return Object.hasOwn(ROLE_WORD, role);
 }
 
-/** " · <the role's words>", or nothing for no role Lem knows. */
 function roleSuffix(role: string | undefined): string {
   const r = knownRole(role);
   return r === undefined ? '' : ` · ${ROLE_WORD[r]}`;
 }
 
-/** The shared mark's name: Lem's words and the role first, the owner's
- * name, another person's words, last, so it can never push them out. */
+// The owner's name, another person's words, last, so it can never push Lem's words out.
 function sharedWords(owner: string, role: ShareRole | undefined): string {
   return `Shared with you${roleSuffix(role)}${owner === '' ? '' : ` · by ${owner}`}`;
 }
 
-/** The shared mark's look: the Workspace's guest mark, its words gone; the
- * button the pill, its press area the bar's height. */
 const SHARED_MARK =
   'relative inline-flex h-5 shrink-0 items-center gap-1 rounded-full border border-sky-300 bg-sky-50 px-1.5 text-sky-950 transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring before:absolute before:inset-x-0 before:-inset-y-[7px] before:content-[""]';
 
-/**
- * A guest's whose mark in the live bar, at every width: a tinted
- * pill of icons, the people and the role's, a button named by the words
- * in full ("Shared with you by Ann · View only"). Hover or keyboard focus
- * shows the words; a press (a phone has no hover) opens a panel with them
- * in full, closed as More's is, the keys back to the frame after.
- */
 function SharedMark({
   me,
   owner,
@@ -449,8 +399,6 @@ function SharedMark({
   const { open, close, press } = useBarPanel(keys);
   const words = sharedWords(owner, role);
   const RoleIcon = role === undefined ? undefined : ROLE_ICON[role];
-  // The tooltip, one line: Lem's words and the role never cut; the
-  // owner's name in its own box, cut to what is left.
   const lemPart = (
     <span key="lem" className="shrink-0">
       Shared with you
@@ -526,9 +474,6 @@ function SharedMark({
   );
 }
 
-/** A guest's role as an icon in the interstitial's "Shared with you"
- * (the Workspace's: an eye, a keyboard, a pointer), named by its words;
- * below sm only. */
 function RoleMark({ role }: { role: ShareRole }) {
   const Icon = ROLE_ICON[role];
   return (
@@ -543,11 +488,8 @@ function RoleMark({ role }: { role: ShareRole }) {
   );
 }
 
-/** The account's width on a phone, the same in the live bar and the
- * interstitial, a guest's or not: 64 px. */
 const ACCOUNT_CAP = 'max-sm:max-w-16';
 
-/** The signed-in account, in its own box. */
 function Account({ me, className }: { me: TabMeResponse; className?: string }) {
   return (
     <span className={cn('max-w-32 shrink-0 truncate', className)} data-testid="tab-account">
@@ -572,8 +514,8 @@ function Live({
   const area = useRef<HTMLDivElement>(null);
   const kb = useKeyboardViewport();
   useEffect(() => {
-    // Once per connection, whatever mounts this again: a second start
-    // would post init (an app's path with it) and connect again.
+    // Once per connection: a second start would post init (an app's path with it) and connect
+    // again.
     if (area.current === null || started.has(conn)) return;
     started.add(conn);
     void conn.start(area.current);
@@ -626,15 +568,9 @@ function Bar({
   );
   const down = snap.status !== 'open' && !connecting(snap);
   const [dialog, setDialog] = useState(false);
-  // Whether the frame had the keys at the press that opened the dialog
-  // (read at pointerdown, before the press moves them to the button): they
-  // go back to it as the dialog closes, so typing goes on without a click
-  // (focus-guard.ts keysBack). Never while it is open.
+  // Read at pointerdown, before the press moves the keys to the button.
   const had = useRef(false);
   const keys = useRef(false);
-  // A page the bfcache gave back asks first whether its session lives:
-  // the dialog goes as the cover comes, so the cover is what shows,
-  // and it does not come back after.
   const checking = useSyncExternalStore(shell.subscribe, () => {
     const s = shell.getScreen();
     return (s.s === 'live' || s.s === 'interstitial') && s.checking === true;
@@ -647,13 +583,10 @@ function Bar({
     copy !== null && me.kind === 'terminal' ? !copy.off(me.machine_id) : false,
   );
   const source = presenceSource(me);
-  // The connection's words in the status's title too (Detail shows them
-  // while it is not open), as the Workspace's chip has them.
   const title = snap.detail !== '' ? `${statusLabel(snap)}. ${snap.detail}` : statusLabel(snap);
   const path = snap.status === 'open' && !reconnecting(snap) ? pathWord(snap) : null;
   const shared = me.share_id !== undefined;
   const ownerName = plain(me.owner_name ?? '');
-  // The people besides the user: on a phone in More, a count on its button.
   const people = usePresenceOf(source, me.resource, true)?.people ?? [];
   return (
     <header
@@ -661,32 +594,18 @@ function Bar({
       data-testid="tab-bar"
     >
       <Marks me={me} live={shell} />
-      {/* Another person's words (their name), quoted and cut, in their own
-          box outside Lem's right-hand group. */}
       <PresenceNote source={source} resource={me.resource} />
-      {/* One row at every width. Below sm: the chip says the path
-          alone (a guest's, its dot), the account is cut shorter (never
-          hidden), and Workspaces and the people here move into More. The
-          group shrinks no further than its parts (the chip to its dot), so
-          nothing in it leaves the screen; the resource's name gives way
-          first, to its minimum. */}
       <span className="ml-auto flex items-center gap-1 sm:shrink-0 sm:gap-2" data-testid="tab-bar-right">
         <PresenceIndicator me={me} shell={shell} />
-        {/* The connection's state, as the Workspace's chip: a button that
-            opens the same Connection dialog. */}
         <button
           type="button"
           aria-haspopup="dialog"
           className={cn(
             'inline-flex min-w-0 shrink items-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-0.5 font-medium max-sm:max-w-32 transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
             chipTone[tone(snap)],
-            // A guest's phone row: the dot alone, no pill; the button the
-            // bar's height, its press area 34 px wide (the 18 px padding
-            // box and 8 px each side) reaching into the gaps beside it.
             shared &&
               'max-sm:relative max-sm:h-8 max-sm:w-5 max-sm:shrink-0 max-sm:justify-center max-sm:rounded-md max-sm:border-transparent max-sm:bg-transparent max-sm:p-0 max-sm:before:absolute max-sm:before:inset-y-0 max-sm:before:-inset-x-2 max-sm:before:content-[""]',
           )}
-          // Its words for a reader wherever it shows its dot alone.
           aria-label={shared ? statusLabel(snap) : undefined}
           data-testid="tab-status"
           data-status={snap.status}
@@ -702,8 +621,6 @@ function Bar({
           }}
         >
           <Dot tone={tone(snap)} pulse={connecting(snap)} />
-          {/* On a phone the path alone ("Direct"): the words are the same
-              text at every width, the prefix hidden below sm. */}
           {path === null ? (
             <span className={cn('truncate', shared && 'max-sm:sr-only')}>{statusLabel(snap)}</span>
           ) : (
@@ -734,7 +651,6 @@ function Bar({
             }}
           />
         )}
-        {/* Below sm the tab's body says it is down, with its own Reconnect. */}
         {down && (
           <Button
             size="xs"
@@ -784,7 +700,6 @@ function Bar({
               set={(on) => shell.programCopy(on)}
             />
           )}
-          {/* The bar's link, in More on a phone. */}
           <Button asChild size="xs" variant="ghost" className="justify-start sm:hidden">
             <a
               href={workspacesHref(workspace, me)}
@@ -804,18 +719,9 @@ function Bar({
 
 const noSubscription = () => () => {};
 
-/** More's Workspaces link opens the dashboard with no opener. */
 const MORE_REL = 'noopener noreferrer';
 
-/**
- * The bar's More: an icon button and the panel it opens under it, at the
- * right, attached to the bar (a Popover: the press that closes it never
- * lands in the frame), the keys back as it closes (useBarPanel).
- * hideWide: nothing in it from sm up (no Program copy row there), so
- * no button either. people: how many others are here (a count on the
- * button, and in its name, on a phone, where the presence button is in
- * More).
- */
+// A Popover: the press that closes it never lands in the frame.
 function More({
   children,
   hideWide,
@@ -839,8 +745,7 @@ function More({
         {...press}
       >
         <DotsThreeIcon aria-hidden="true" />
-        {/* How many others are here, on a phone: a count, not a dot, so it
-            never reads as the connection's dot beside it. */}
+        {/* A count, not a dot, so it never reads as the connection's dot beside it. */}
         {people > 0 && (
           <span
             aria-hidden="true"
@@ -858,13 +763,8 @@ function More({
   );
 }
 
-/**
- * A bar button that opens a panel under it (More, the shared mark): its
- * open state, and its press. If the frame had the keys at the pointer
- * press that opened it, they go back to it as the panel closes, as after
- * the Connection dialog, unless the user went to a field;
- * never after a press from the keyboard.
- */
+// The keys go back to the frame only if it had them at the pointer press that opened the panel;
+// never after a keyboard press.
 function useBarPanel(keys: Pick<TabShell, 'frame' | 'giveKeys'>) {
   const [open, setOpen] = useState(false);
   const had = useRef(false);
@@ -897,26 +797,15 @@ function useBarPanel(keys: Pick<TabShell, 'frame' | 'giveKeys'>) {
   return { open, close, press };
 }
 
-/** The two-places limit's next step, after the connection's own words. */
 export const PER_PERSON_STEP = 'Close one of them, then reconnect.';
 
-/**
- * What a tab that is not connected says in its body: the connection's own
- * words (the driver's, as the Workspace shows them), with the next step
- * where there is one; the Workspace's "<name> is not connected." when the
- * connection said nothing. Fixed words, never a problem's code.
- */
+// Fixed words, never a problem's code.
 export function downText(snap: Pick<ConnSnapshot, 'detail'>, me: TabMeResponse): string {
   if (snap.detail === guestText(me.kind).perPerson) return `${snap.detail} ${PER_PERSON_STEP}`;
   if (snap.detail !== '') return snap.detail;
   return `${resourceName(me)} is not connected.`;
 }
 
-/**
- * While the connection is on its way, what it says ("No direct path; trying
- * the relay."), on a line of its own under the bar: it wraps on a narrow
- * screen, and the bar keeps its one line. Once it has failed, Down says it.
- */
 function Detail({ conn }: { conn: ResourceConnection }) {
   const snap = useSyncExternalStore(
     (fn) => conn.subscribe(fn),
@@ -934,12 +823,6 @@ function Detail({ conn }: { conn: ResourceConnection }) {
   );
 }
 
-/**
- * A tab that is not connected and not on its way (refused, failed, closed):
- * over its blank body, centred, what happened and what to do, with the
- * bar's Reconnect (Reload page for a runtime out of date). Gone the moment
- * the connection opens.
- */
 function Down({ conn, me }: { conn: ResourceConnection; me: TabMeResponse }) {
   const snap = useSyncExternalStore(
     (fn) => conn.subscribe(fn),
@@ -974,11 +857,6 @@ function Down({ conn, me }: { conn: ResourceConnection; me: TabMeResponse }) {
   );
 }
 
-/**
- * The owner's Stop sharing on a person's line, armed first,
- * through the tab API's signed revoke. On a line only where the owner's
- * tab's presence names that person's share (`shares`).
- */
 export function StopSharing({ who, stop }: { who: string; stop: () => Promise<void> }) {
   const { armed, guard, say } = useArming(who);
   const [state, setState] = useState<'idle' | 'busy' | 'failed'>('idle');
@@ -1007,9 +885,6 @@ export function StopSharing({ who, stop }: { who: string; stop: () => Promise<vo
   );
 }
 
-/** Program copy for this tab: on while programs here may copy (Allowed
- * or Ask first), off once paused here. None while the machine is Off in this
- * page (at open, or lowered since): there is nothing to give back. */
 function ProgramCopySwitch({
   copy,
   machineId,
@@ -1035,10 +910,6 @@ function ProgramCopySwitch({
   );
 }
 
-/** The people besides the user, a dot while anyone is in, and the
- * panel with each by name and mode. A join or a leave shows a short note. */
-/** A share's grantee as the CP names them; unnamed, as the dashboard's
- * granteeName says of an empty name. */
 export function shareName(s: Pick<TabShare, 'grantee_name'>): string {
   return (s.grantee_name !== undefined && plain(s.grantee_name)) || 'Unnamed account';
 }
@@ -1082,8 +953,6 @@ function PresenceIndicator({
   );
 }
 
-/** Each person by name and mode, with the owner's Stop sharing on a
- * guest's line: the bar's presence panel, and More on a phone. */
 function PresenceLines({
   me,
   shell,
@@ -1095,8 +964,6 @@ function PresenceLines({
 }) {
   const shares = useSyncExternalStore(shell.subscribeShares, shell.getShares);
   return people.map((e, i) => {
-    // The owner's tab only (a guest's has no shares): this line's own
-    // share, tied by its grantee as the Workspace ties them.
     const share =
       me.share_id === undefined && e.user_id !== undefined
         ? shares.find((s) => s.grantee_id === e.user_id)
@@ -1117,22 +984,17 @@ function PresenceLines({
   });
 }
 
-/** Whose presence the tab reads: its share's, or the owner's machine's. */
 function presenceSource(me: TabMeResponse) {
   return me.share_id !== undefined
     ? { kind: 'share' as const, shareId: me.share_id }
     : { kind: 'machine' as const, machineId: me.machine_id };
 }
 
-/** A person as a note names them: their own words quoted and cut to
- * 48 characters (toastName, as the Workspace's notes), so the note's other
- * words stay Lem's; Lem's "Someone" for no name. */
+// Their own words quoted and cut, so the note's other words stay Lem's.
 export function noteName(e: PresenceEntry): string {
   return e.name === undefined || plain(e.name) === '' ? 'Someone' : toastName(e.name);
 }
 
-/** The join or leave note, outside the right-hand group: the name in a box
- * that truncates, Lem's word after it in one that does not. */
 function PresenceNote({
   source,
   resource,
@@ -1157,7 +1019,6 @@ function PresenceNote({
   );
 }
 
-/** "Bob joined" / "Bob left" for a few seconds after the list changes. */
 function useJoinNote(people: PresenceEntry[] | null): { who: string; what: string } | null {
   const before = useRef<PresenceEntry[] | null>(null);
   const [note, setNote] = useState<{ who: string; what: string } | null>(null);
@@ -1182,7 +1043,6 @@ function useJoinNote(people: PresenceEntry[] | null): { who: string; what: strin
     setNote(text);
     const t = setTimeout(() => setNote(null), 4000);
     return () => clearTimeout(t);
-    // The list is its ids.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ids]);
   return note;

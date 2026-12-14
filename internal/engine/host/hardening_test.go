@@ -15,9 +15,6 @@
 
 package host
 
-// Tests of the backoff rule, of no raw control-plane text in logs or
-// status, and of transport controls tested nowhere else.
-
 import (
 	"bytes"
 	"errors"
@@ -60,10 +57,8 @@ func noControl(t *testing.T, what, s string) {
 	}
 }
 
-// backoffDelays closes n sessions, each after act, and returns the
-// reconnect delay the engine chose after each (before jitter). Asserting on
-// the chosen delays, not on dial timing, keeps the test independent of how
-// long the fsynced status and enrollment writes take under load.
+// Asserting on the chosen delays (before jitter), not on dial timing, keeps the
+// test independent of how long the fsynced writes take under load.
 func backoffDelays(t *testing.T, n int, act func(h *harness, s *cpSession)) []time.Duration {
 	var mu sync.Mutex
 	var delays []time.Duration
@@ -93,8 +88,6 @@ func sameDelays(got, want []time.Duration) bool {
 	return true
 }
 
-// A control plane that closes right after hello_ack is backed off
-// from, not redialled at the minimum forever.
 func TestBackoffIsNotResetByShortSessions(t *testing.T) {
 	parallel(t)
 	got := backoffDelays(t, 5, func(_ *harness, s *cpSession) { s.close(wire.CloseReauth) })
@@ -105,7 +98,6 @@ func TestBackoffIsNotResetByShortSessions(t *testing.T) {
 	}
 }
 
-// A session that stayed up for healthySession resets the backoff.
 func TestBackoffIsResetByAHealthySession(t *testing.T) {
 	parallel(t)
 	got := backoffDelays(t, 5, func(h *harness, s *cpSession) {
@@ -122,8 +114,6 @@ func TestBackoffIsResetByAHealthySession(t *testing.T) {
 	}
 }
 
-// 4009 (a clone and its original superseding each other) and 4002
-// never reset it, however long the session lived.
 func TestBackoffIsNotResetBySupersedeOrProtocolCloses(t *testing.T) {
 	parallel(t)
 	for _, code := range []int{wire.CloseSuperseded, wire.CloseProtocol} {
@@ -137,8 +127,6 @@ func TestBackoffIsNotResetBySupersedeOrProtocolCloses(t *testing.T) {
 	}
 }
 
-// A close reason with escape sequences reaches neither the log nor
-// status.json raw.
 func TestCloseReasonIsSanitisedInStatusAndLog(t *testing.T) {
 	parallel(t)
 	var logs syncBuffer
@@ -158,8 +146,8 @@ func TestCloseReasonIsSanitisedInStatusAndLog(t *testing.T) {
 	noControl(t, "the engine log", logs.String())
 }
 
-// A permit header member name (read before the signature check) and a
-// SYN's resource ID (from the peer) are logged sanitised.
+// The permit header member is read before the signature check and the SYN's
+// resource ID comes from the peer: both are attacker text.
 func TestPermitAndSYNTextIsSanitisedInLogs(t *testing.T) {
 	parallel(t)
 	var logs syncBuffer
@@ -179,8 +167,6 @@ func TestPermitAndSYNTextIsSanitisedInLogs(t *testing.T) {
 	noControl(t, "the engine log", logs.String())
 }
 
-// disconnect{4010} followed by an ordinary close is still a
-// revocation, and it is durable: the engine will not start again.
 func TestDisconnect4010ThenPlainCloseIsARevocation(t *testing.T) {
 	parallel(t)
 	h := newHarness(t, harnessOpts{noSession: true, cp: func(cp *fakeCP) {
@@ -200,7 +186,6 @@ func TestDisconnect4010ThenPlainCloseIsARevocation(t *testing.T) {
 	}
 }
 
-// A revoke that cannot be persisted closes every connection.
 func TestUnpersistableRevokeClosesEverything(t *testing.T) {
 	parallel(t)
 	h := newHarness(t, harnessOpts{})
@@ -218,11 +203,8 @@ func TestUnpersistableRevokeClosesEverything(t *testing.T) {
 	}
 }
 
-// A revocation persisted after verification still stops the
-// operation. The re-read itself is the resource side's (AdmitOp;
-// internal/engine/resources); here the transport must hand the operation
-// over only after verification and relay the refusal, with no running
-// state and no key-less success.
+// The re-read itself is the resource side's (AdmitOp); here the transport must
+// hand the operation over only after verification and relay the refusal.
 func TestOperationRereadsPolicyBeforeRunning(t *testing.T) {
 	parallel(t)
 	var store atomic.Pointer[state.Store]
@@ -239,8 +221,6 @@ func TestOperationRereadsPolicyBeforeRunning(t *testing.T) {
 	}
 }
 
-// The offer is the first message for a cid, even when candidates
-// are gathered before it leaves.
 func TestOfferIsTheFirstMessageForItsCID(t *testing.T) {
 	parallel(t)
 	h := newHarness(t, harnessOpts{hooks: hooks{beforeOffer: func() { time.Sleep(300 * time.Millisecond) }}})
@@ -250,8 +230,6 @@ func TestOfferIsTheFirstMessageForItsCID(t *testing.T) {
 	}
 }
 
-// The selected pair is checked; a connection that must be relayed
-// but is not closes before it is established.
 func TestSelectedPairMustBeRelayedWhenRequired(t *testing.T) {
 	parallel(t)
 	h := newHarness(t, harnessOpts{hooks: hooks{requireRelayPair: true}})
@@ -282,8 +260,6 @@ func TestConnectionCap(t *testing.T) {
 	}
 }
 
-// An offer that does not carry the certificate the permit was
-// bound to is never sent.
 func TestOfferMustCarryTheBoundCertificate(t *testing.T) {
 	parallel(t)
 	h := newHarness(t, harnessOpts{hooks: hooks{bindOtherFingerprint: true}})
@@ -298,8 +274,6 @@ func TestOfferMustCarryTheBoundCertificate(t *testing.T) {
 	}
 }
 
-// Operations in flight are bounded; one over the bound is refused
-// busy, retryably.
 func TestOperationsAreBounded(t *testing.T) {
 	parallel(t)
 	h := newHarness(t, harnessOpts{hooks: hooks{maxOperations: 1}})
@@ -322,7 +296,6 @@ func TestOperationsAreBounded(t *testing.T) {
 	<-h.res.opsDone
 }
 
-// Sixteen operations run at once; the seventeenth is refused busy.
 func TestSeventeenthOperationInFlightIsBusy(t *testing.T) {
 	parallel(t)
 	h := newHarness(t, harnessOpts{})

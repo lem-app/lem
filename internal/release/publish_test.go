@@ -26,9 +26,8 @@ import (
 	"github.com/lem-app/lem/internal/release/releasetest"
 )
 
-// The licence naming function is frozen with the allowlist: these
-// names are what every v0.1.0 updater
-// accepts, so a change here is a change of the frozen contract.
+// These names are what every v0.1.0 updater accepts: a change here is a
+// change of the frozen contract.
 func TestLicenseNameIsFrozen(t *testing.T) {
 	long := "github.com/x/" + strings.Repeat("y", 100)
 	for in, want := range map[string]string{
@@ -57,8 +56,6 @@ func TestLicenseNameIsFrozen(t *testing.T) {
 	}
 }
 
-// The pipeline writes manifests only through Encode, which refuses what
-// the v1 parser would refuse (a name off the grammar, a duplicate).
 func TestManifestEncode(t *testing.T) {
 	v, _ := release.ParseVersion("0.1.0")
 	m := &release.Manifest{
@@ -97,8 +94,6 @@ func TestManifestEncode(t *testing.T) {
 	}
 }
 
-// The verification job and release-publish.sh: a detached signature is
-// accepted only from a pinned key, prehashed, with both signatures intact.
 func TestVerifyDetached(t *testing.T) {
 	k, other := releasetest.NewKey(), releasetest.NewKey()
 	ks := releasetest.KeySet(k)
@@ -146,9 +141,7 @@ func TestInstallScriptKey(t *testing.T) {
 	}
 }
 
-// install.sh pins exactly the production key set, as keys.go does: the
-// same single key. The release build
-// checks the same on the binary it ships.
+// The release build checks the same on the binary it ships.
 func TestInstallScriptPinsTheProductionKey(t *testing.T) {
 	script, err := os.ReadFile("../../install.sh")
 	if err != nil {

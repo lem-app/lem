@@ -24,11 +24,7 @@ import (
 	"github.com/lem-app/lem/internal/cp/entitlements"
 )
 
-// The allowance for what is shared with a user is its own
-// limit: by default the same size as the user's own (turn.allowance), or
-// turn.shared_allowance; unlimited without turn.allowance, as the own one
-// is; each override changes its own pool only. A shared_allowance without
-// an allowance is refused: nothing would meter it.
+// A shared_allowance without an allowance is refused: nothing would meter it.
 func TestSharedRelayAllowance(t *testing.T) {
 	ctx := context.Background()
 	for _, c := range []struct {

@@ -13,23 +13,13 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * A terminal's or an app's status: the one rule every view uses (cards, the
- * workspace rail, search, the resource dialog). It depends on the machine
- * as well as the item: the control plane answers an offline machine's last reported list, so what an
- * item says is current only while its machine is active and online.
- * Otherwise its status is "machine offline" (grey, still), and what it last
- * reported is the secondary text: "was running · last seen 2 d ago".
- *
- * The words are lower case in the text, capitalised by style where shown
- * first.
- */
+// The control plane answers an offline machine's last reported list, so an item's own state is
+// current only while its machine is up.
 
 import type { AppItem, InventoryItem, MachineSummary, TerminalItem } from '@/api/types';
 import type { Tone } from '@/components/brand';
 import { since } from '@/lib/utils';
 
-/** What of a machine the rule reads. */
 export type MachineState = Pick<MachineSummary, 'status' | 'online' | 'last_seen'>;
 
 export const TERMINAL_TONE: Record<TerminalItem['state'], Tone> = {
@@ -50,20 +40,15 @@ export const REACHABILITY: Record<AppItem['reachability'], string> = {
 
 export interface ResourceStatus {
   tone: Tone;
-  /** The state: "running", "reachable", "machine offline", … */
   text: string;
   pulse: boolean;
-  /** Only when its machine is not up: what the item last reported, and when
-   * the machine was last seen ("was running · last seen 2 d ago"). */
   detail?: string;
 }
 
-/** The machine can take a new open: active and online. */
 export function machineUp(m: Pick<MachineSummary, 'status' | 'online'>): boolean {
   return m.status === 'active' && m.online;
 }
 
-/** The item's own state, as it last reported it. */
 function reported(item: InventoryItem): ResourceStatus {
   if ('state' in item)
     return {
@@ -79,7 +64,6 @@ function reported(item: InventoryItem): ResourceStatus {
   };
 }
 
-/** The status line's dot and words, and, for a machine not up, what it last reported. */
 export function resourceStatus(machine: MachineState, item: InventoryItem, now?: number): ResourceStatus {
   const own = reported(item);
   if (machineUp(machine)) return own;
@@ -93,28 +77,18 @@ export function resourceStatus(machine: MachineState, item: InventoryItem, now?:
   };
 }
 
-/** Entries on a machine that is up first, the others after; otherwise in
- * the order given. */
 export function upFirst<T extends { machine: Pick<MachineSummary, 'status' | 'online'> }>(
   entries: readonly T[],
 ): T[] {
   return [...entries].sort((a, b) => Number(!machineUp(a.machine)) - Number(!machineUp(b.machine)));
 }
 
-/** Terminal states that are over and folded away. A failed one is over too,
- * but stays in sight. */
 const ENDED: ReadonlySet<TerminalItem['state']> = new Set(['stopped', 'exited', 'lost']);
 
-/** The item has stopped, by its own state: a terminal that stopped, exited
- * or was lost, or an app not connected. Lists fold these under "Stopped"
- * (components/Collapsible.tsx). A failed terminal is not folded (a failure
- * stays in sight), a terminal starting or stopping has not stopped yet, and
- * an item on an offline machine is judged by what it last reported. */
 export function stopped(item: InventoryItem): boolean {
   return 'state' in item ? ENDED.has(item.state) : !item.published;
 }
 
-/** The entries not stopped, and the stopped ones, each in the order given. */
 export function splitStopped<T extends { item: InventoryItem }>(
   entries: readonly T[],
 ): { live: T[]; stopped: T[] } {

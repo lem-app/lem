@@ -23,47 +23,25 @@ import (
 	"strings"
 )
 
-// Fingerprint is the SHA-256 of a DTLS certificate's DER encoding: the
-// value of an SDP a=fingerprint:sha-256 line and of a permit's
-// cnf.x5t#S256.
 type Fingerprint [32]byte
 
-// CertificateFingerprint hashes a certificate's DER bytes.
 func CertificateFingerprint(der []byte) Fingerprint { return sha256.Sum256(der) }
 
-// X5tS256 is the permit's cnf encoding of f: base64url without padding.
 func (f Fingerprint) X5tS256() string { return EncodeBase64URL(f[:]) }
 
-// Equal compares in constant time.
 func (f Fingerprint) Equal(g Fingerprint) bool { return subtle.ConstantTimeCompare(f[:], g[:]) == 1 }
 
-// ErrSDPFingerprint is returned for every SDP the fingerprint grammar rejects.
 var ErrSDPFingerprint = errors.New("protocol: SDP fingerprint rejected")
 
 const (
 	sdpFPPrefix = "a=fingerprint:"
 	sdpFPHash   = "sha-256"
-	sdpFPHexLen = 32*3 - 1 // HH(:HH){31}
+	sdpFPHexLen = 32*3 - 1
 )
 
-// ParseSDPFingerprint applies the fingerprint grammar to a whole SDP:
-//
-//  1. split on LF and strip one trailing CR from each line; any other CR
-//     rejects the SDP;
-//  2. a line is a fingerprint line if, with every byte outside 0x21-0x7e
-//     removed and A-Z folded to a-z, it starts with "a=fingerprint", at
-//     session or media level alike. This catches the lookalikes some SDP
-//     parsers honour (" a=fingerprint:", "a =...", "a=fingerprint :", a
-//     no-break space in front), so they reject instead of being ignored;
-//  3. every fingerprint line must be exactly "a=fingerprint:sha-256 <hex>",
-//     with the prefix and "sha-256" in any case, <hex> HH(:HH){31}, and no
-//     other whitespace;
-//  4. there must be at least one, and all must carry the same value.
-//
-// Case folding is ASCII-only on purpose: Unicode folding (strings.EqualFold)
-// would accept "\u017fha-256" (U+017F LATIN SMALL LETTER LONG S folds to
-// s), which the browser's parser does not, and the two sides must agree
-// byte for byte.
+// Lookalike lines some SDP parsers honour (" a=fingerprint:", "a =...") reject
+// instead of being ignored. Folding is ASCII-only: Unicode folding would accept
+// "ſha-256", which the browser's parser does not.
 func ParseSDPFingerprint(sdp string) (Fingerprint, error) {
 	var fp Fingerprint
 	found := false
@@ -93,13 +71,10 @@ func ParseSDPFingerprint(sdp string) (Fingerprint, error) {
 	return fp, nil
 }
 
-// sdpFPLike is what rule 2 looks for after normalisation.
 const sdpFPLike = "a=fingerprint"
 
-// fingerprintLike reports whether line, with every byte outside 0x21-0x7e
-// dropped and A-Z folded, starts with "a=fingerprint". Dropping bytes (not
-// characters) is what the browser module does with UTF-16 code units: in
-// both, only ASCII survives, so the two agree.
+// Dropping bytes, not characters, matches what the browser module does with UTF-16
+// code units: in both only ASCII survives.
 func fingerprintLike(line string) bool {
 	n := 0
 	for i := 0; i < len(line) && n < len(sdpFPLike); i++ {
@@ -115,8 +90,7 @@ func fingerprintLike(line string) bool {
 	return n == len(sdpFPLike)
 }
 
-// parseFingerprintValue parses "<hash> <hex>". The hex digits must be all
-// upper case or all lower case: a mixed-case value is in neither case.
+// A mixed-case value is in neither case.
 func parseFingerprintValue(s string) (Fingerprint, bool) {
 	var fp Fingerprint
 	if len(s) != len(sdpFPHash)+1+sdpFPHexLen {
@@ -158,7 +132,6 @@ func hexNibble(c byte) (v byte, upper, lower, ok bool) {
 	return 0, false, false, false
 }
 
-// asciiEqualFold compares a and b, folding only A-Z to a-z.
 func asciiEqualFold(a, b string) bool {
 	if len(a) != len(b) {
 		return false
@@ -180,9 +153,6 @@ func asciiLower(c byte) byte {
 
 var humanB32 = base32.StdEncoding.WithPadding(base32.NoPadding)
 
-// HumanFingerprint is the key fingerprint shown to people: the first
-// 20 characters of the unpadded upper-case RFC 4648 base32 of
-// SHA-256(raw public key), as XXXX-XXXX-XXXX-XXXX-XXXX.
 func HumanFingerprint(pub []byte) (string, error) {
 	if len(pub) != 32 {
 		return "", fieldErr("public_key", "must be 32 bytes")

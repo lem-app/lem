@@ -31,22 +31,8 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// MaxNoteBytes bounds an override's --note.
 const MaxNoteBytes = 200
 
-// entitle shows a user's limits, or changes one:
-//
-//	entitle <user-id>
-//	entitle <user-id> <key>=<value> --note <why>
-//	entitle <user-id> <key>=default
-//	entitle <user-id> plan=<plan>
-//
-// Every change is audited as entitlement.set, in the transaction that makes
-// it, with what was set ("relay=20GB", "relay.cleared", "plan=free"); the
-// note stays in the override's row. A running control plane reads a user's
-// entitlements at each decision, so a change applies from the user's next
-// connection (and, for relay, at the meter's next report for relayed sessions
-// open now).
 func (c *run) entitle(ctx context.Context, args []string) error {
 	uid := args[0]
 	if !userIDRE.MatchString(uid) {
@@ -128,8 +114,6 @@ func (c *run) entitle(ctx context.Context, args []string) error {
 	return nil
 }
 
-// enforcedNote says when a changed limit does not act in this deployment
-// or this release, so that the operator is not misled by a stored value.
 func (c *run) enforcedNote(k entitlements.Key) {
 	switch {
 	case k.IsRelay() && c.cfg.TURN.Allowance <= 0:
@@ -202,21 +186,14 @@ func (c *run) showEntitlements(ctx context.Context, ents *entitlements.Lookup, u
 	return nil
 }
 
-// printable is stored text made safe to print on the operator's terminal:
-// line breaks become spaces, and C0, C1, bidi and invisible characters
-// (escape sequences among them) are dropped, as the wire's display text.
+// Drops C0, C1, bidi and invisible characters, so stored text cannot drive the operator's terminal.
 func printable(s string) string {
 	s = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ", "\t", " ").Replace(s)
 	return wire.SanitizeText(s, len(s))
 }
 
-// DefaultReportsListed is how many reports `admin reports` lists without
-// --limit.
 const DefaultReportsListed = 100
 
-// reportsArgs reads `reports [--since <when>] [--limit <n>]`: when is an
-// RFC 3339 time or a whole number of days back ("7d"); n is 1 to
-// store.MaxReportsListed.
 func (c *run) reportsArgs(args []string) (since time.Time, limit int, err error) {
 	limit = DefaultReportsListed
 	seen := map[string]bool{}
@@ -254,12 +231,7 @@ func (c *run) reportsArgs(args []string) (since time.Time, limit int, err error)
 	return since, limit, nil
 }
 
-// reports lists abuse reports: the newest --limit (default
-// DefaultReportsListed) made since --since (default: all), printed oldest
-// first, so the newest are never the ones cut and the list reads in time
-// order. A report's text comes from anyone, an anonymous visitor included:
-// it is printed only through printable, so that it cannot drive the
-// operator's terminal.
+// A report's text comes from anyone, an anonymous visitor included: print it only through printable.
 func (c *run) reports(ctx context.Context, args []string) error {
 	since, limit, err := c.reportsArgs(args)
 	if err != nil {
@@ -301,9 +273,6 @@ func (c *run) reports(ctx context.Context, args []string) error {
 
 var reportIDRE = regexp.MustCompile(store.ReportIDPattern)
 
-// holdReport places or lifts the operator's legal hold on a report:
-// `hold-report <report-id> on|off`. A held report is
-// never pruned; `reports` marks it held.
 func (c *run) holdReport(ctx context.Context, args []string) error {
 	id, v := args[0], args[1]
 	if !reportIDRE.MatchString(id) {

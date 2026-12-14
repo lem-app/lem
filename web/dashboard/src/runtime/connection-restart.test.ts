@@ -204,12 +204,16 @@ describe('ResourceConnection: an ICE restart (17)', () => {
   it('an engine that never answers (v0.1.10): no connection.restarting in time is a refusal', async () => {
     vi.useFakeTimers();
     const s = await established();
+    // The check after the refusal at once: its jitter at its least.
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0);
     try {
       s.signalingClosed(1006, true);
       s.signalingOpened();
+      const asked = Date.now();
       await flush();
       expect(restarts(s)).toHaveLength(1);
-      await vi.advanceTimersByTimeAsync(RESTART_ACCEPT_MS - 10);
+      // flush moved the clock too: the deadline counts from the ask.
+      await vi.advanceTimersByTimeAsync(asked + RESTART_ACCEPT_MS - 10 - Date.now());
       expect(s.creates).toHaveLength(1);
       // Then 9 as before: the machine list, then the reconnect.
       await vi.advanceTimersByTimeAsync(10 + OPEN_JITTER_MS + 10);
@@ -217,6 +221,7 @@ describe('ResourceConnection: an ICE restart (17)', () => {
       expect(s.creates[1]).toMatchObject({ replaces: base.cid });
       expect(restarts(s)).toHaveLength(1);
     } finally {
+      random.mockRestore();
       s.conn.close();
       vi.useRealTimers();
     }

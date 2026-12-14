@@ -23,10 +23,8 @@ import (
 	"testing"
 )
 
-// outcome is what an implementation produced for one vector: whether it
-// accepted, and its output in the vector's encoding. The browser module
-// computes the same map (internal/control/web/test/vectors.mjs), and
-// TestGoAndJSAgree compares the two.
+// The browser module computes the same map (internal/control/web/test/vectors.mjs),
+// and TestGoAndJSAgree compares the two.
 type outcome struct {
 	OK    bool   `json:"ok"`
 	Value string `json:"value"`
@@ -125,7 +123,6 @@ type offerCase struct {
 	Fingerprint string `json:"fingerprint_hex"`
 }
 
-// The top-level members of identity-v1-vectors.json this test consumes.
 // A new section fails TestIdentityVectorSections until a test reads it.
 var identitySections = []string{
 	"$comment", "version", "roles", "keys", "normalization",
@@ -151,8 +148,7 @@ func TestIdentityVectorSections(t *testing.T) {
 	}
 }
 
-// expectedIdentity is the file's expectation for every case, keyed
-// "section/id". Rejected cases have an empty value.
+// Rejected cases have an empty value.
 func expectedIdentity(f *identityFile) map[string]outcome {
 	m := map[string]outcome{}
 	put := func(sec, id string, ok bool, v string) {
@@ -206,8 +202,6 @@ func expectedIdentity(f *identityFile) map[string]outcome {
 	return m
 }
 
-// computeIdentity runs this package over every input. browserOnly limits
-// it to the cases the browser module implements.
 func computeIdentity(t testing.TB, f *identityFile, browserOnly bool) map[string]outcome {
 	m := map[string]outcome{}
 	res := func(sec, id string, v string, err error) {
@@ -225,8 +219,7 @@ func computeIdentity(t testing.TB, f *identityFile, browserOnly bool) map[string
 		res("str16", c.ID, hex.EncodeToString(b), err)
 	}
 	for _, c := range f.Base64URL {
-		// The decoder alone decides. The encoder is checked separately, on
-		// accepted inputs only, so it cannot mask a lax decoder.
+		// The encoder is checked separately, on accepted inputs only, so it cannot mask a lax decoder.
 		b, err := DecodeBase64URL(c.Input)
 		if err == nil && EncodeBase64URL(b) != c.Input {
 			t.Errorf("base64url/%s: encoder does not reproduce %q", c.ID, c.Input)
@@ -309,9 +302,7 @@ func hasRole(roles []string, r string) bool {
 	return false
 }
 
-// encodeMessage builds a layout from vector fields. A field the Go type
-// cannot hold (wrong length, u32 overflow) is an encoding failure, as it
-// is in every implementation.
+// A field the Go type cannot hold is an encoding failure, as in every implementation.
 func encodeMessage(c messageCase) ([]byte, error) {
 	str := func(k string) (string, error) {
 		var s string
@@ -396,8 +387,6 @@ func TestIdentityVectors(t *testing.T) {
 	}
 }
 
-// TestMessageSignatures: each accepted layout's deterministic signature is
-// the device key's, and verifies strictly.
 func TestMessageSignatures(t *testing.T) {
 	f := loadIdentity(t)
 	priv := ed25519.NewKeyFromSeed(unhex(t, f.Keys.Device.Seed))
@@ -421,8 +410,6 @@ func TestMessageSignatures(t *testing.T) {
 	}
 }
 
-// TestSmallOrderList: the y-values the browser module blocks are exactly
-// those of the eight small-order points, as this package decides.
 func TestSmallOrderList(t *testing.T) {
 	f := loadIdentity(t)
 	if len(f.Ed25519.SmallOrderY) != 5 {

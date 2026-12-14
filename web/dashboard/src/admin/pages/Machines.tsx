@@ -13,13 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Machines: the engine versions in the field,
-// then every machine by id, with its name (the owner's own words) and its
-// owner's email. Search by id
-// prefix or owner id (in the URL), or by a part of the name or the owner's
-// email, which stays in this component's state and never reaches the
-// address bar.
-
 import { XIcon } from '@phosphor-icons/react';
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
@@ -91,7 +84,7 @@ function columns(now: number): Column<MachineRow>[] {
 
 export function MachinesPage() {
   const [q, setQ] = useQuery();
-  // A part of a name or an owner's email: held here, never in the address bar.
+  // Held here, never in the address bar: it may be an email.
   const [search, setSearch] = useState('');
   const sort = sortOf(q, SORTS, DEFAULT_SORT);
   const offset = offsetOf(q);

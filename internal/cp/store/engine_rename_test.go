@@ -26,12 +26,8 @@ import (
 	"github.com/lem-app/lem/internal/cp/store"
 )
 
-// Migration 12 on a version-11 database holding what production can: a
-// machine with a version and one without, an enrollment with a version
-// hint and one without, and audit events with the old refusal reason, with
-// other reasons, and the old reason on another type. Every value survives
-// under the new column names; only enrollment.denied's 'agent_rejected'
-// becomes 'engine_rejected'; nothing else changes.
+// Seeded with what production can hold: only enrollment.denied's
+// 'agent_rejected' becomes 'engine_rejected'; the same reason on another type does not.
 func TestMigration12EngineRename(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "cp.db")
@@ -108,7 +104,6 @@ func TestMigration12EngineRename(t *testing.T) {
 			t.Errorf("event %d: %s %q, want %s %q", i, e.Type, e.Reason, events[i].typ, want[i])
 		}
 	}
-	// A hello after the step writes the renamed column.
 	if err := db.RecordHello(ctx, "m_2", "lem-0.1.4", time.Unix(3000, 0)); err != nil {
 		t.Fatal(err)
 	}

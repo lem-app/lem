@@ -28,10 +28,8 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// A result that arrives while the requesting session has no socket open
-// is not kept. The page recovers it by resending the same document under
-// the same key: these tests pin what that needs from
-// the control plane.
+// A result that arrives while its session has no socket open is not kept: the
+// page recovers it by resending the same document under the same key.
 
 const opTarget = `,"target":{"kind":"terminal","id":"` + trm + `"},"args":{}}`
 
@@ -39,7 +37,6 @@ func stopDoc(key string) []byte {
 	return []byte(`{"key":"` + key + `","kind":"terminal.stop"` + opTarget)
 }
 
-// post sends doc as b and returns the operation.request the engine got.
 func post(t *testing.T, w *world, b *cptest.Browser, doc []byte) *wire.OperationRequestMsg {
 	t.Helper()
 	r := b.Do(http.MethodPost, "/v1/operations", map[string]string{"machine_id": w.m.ID, "request": protocol.EncodeBase64URL(doc)})
@@ -54,7 +51,6 @@ func engineResult(w *world, req *wire.OperationRequestMsg, key, state string) {
 		OpID: "op_01JDX5Q0Z8K3M4N5P6R7S8T9A0", State: state, Target: &wire.Ref{Kind: "terminal", ID: trm}})
 }
 
-// closeSignal closes s and waits until the hub has stopped serving it.
 func closeSignal(t *testing.T, w *world, s *cptest.Socket) {
 	t.Helper()
 	before := w.h.Core.Hub.LiveSockets()
@@ -62,9 +58,6 @@ func closeSignal(t *testing.T, w *world, s *cptest.Socket) {
 	eventually(t, "the socket gone", func() bool { return w.h.Core.Hub.LiveSockets() < before })
 }
 
-// The browser's socket drops between the request and the final result,
-// which goes nowhere. The page reconnects and resends: the engine gets the
-// same bytes under a fresh permit, and its answer reaches the new socket.
 func TestResendAfterSignalingReconnect(t *testing.T) {
 	parallel(t)
 	w := setup(t)
@@ -75,8 +68,8 @@ func TestResendAfterSignalingReconnect(t *testing.T) {
 	cptest.Expect[wire.BrowserOperationResult](t, sig, wait)
 	closeSignal(t, w, sig)
 	engineResult(w, first, "op-r", "succeeded") // lost: no socket open
-	// The hub has taken the lost result (a final result ends its route)
-	// before the new socket opens; otherwise it could still land there.
+	// A final result ends its route; until the hub has taken the lost one, it
+	// could still land on the new socket.
 	eventually(t, "the lost result taken", func() bool { return w.h.Core.Hub.OpRoutes() == 0 })
 
 	again := w.b.Signal()
@@ -89,17 +82,15 @@ func TestResendAfterSignalingReconnect(t *testing.T) {
 	if jti(t, resend.Permit) == jti(t, first.Permit) {
 		t.Fatal("the resend reused the spent permit")
 	}
-	engineResult(w, resend, "op-r", "succeeded") // the engine, from its log
+	engineResult(w, resend, "op-r", "succeeded")
 	if r := cptest.Expect[wire.BrowserOperationResult](t, again, wait); r.Key != "op-r" || r.State != "succeeded" ||
 		r.Target == nil || r.Target.ID != trm {
 		t.Fatalf("result %+v", r)
 	}
 }
 
-// A socket the page sees open hears what is routed to its session from
-// then on: the page sends its operations once the socket opens, and the
-// control plane keeps no result. The hub registers the socket before the
-// upgrade answers, so a handler slow to start serving it loses nothing.
+// The hub registers the socket before the upgrade answers, so a handler slow
+// to start serving it loses nothing.
 func TestOpenSocketHearsResultsAtOnce(t *testing.T) {
 	parallel(t)
 	w := setup(t)
@@ -112,9 +103,6 @@ func TestOpenSocketHearsResultsAtOnce(t *testing.T) {
 	}
 }
 
-// A resend while the operation still runs is answered "running"; the
-// first request's final result then reaches the new socket, and ends the
-// resend's route with it, so nothing more is relayed for the key.
 func TestResendWhileRunning(t *testing.T) {
 	parallel(t)
 	w := setup(t)
@@ -136,9 +124,6 @@ func TestResendWhileRunning(t *testing.T) {
 	again.Quiet(300 * time.Millisecond)
 }
 
-// Isolation: another account cannot resend someone's document (the
-// uniform not_found, and nothing reaches the host), and neither it nor
-// another session of the same account hears the results of a resend.
 func TestResendIsolation(t *testing.T) {
 	parallel(t)
 	w := setup(t)
@@ -172,11 +157,9 @@ func TestResendIsolation(t *testing.T) {
 	bsig.Quiet(10 * time.Millisecond)
 }
 
-// The bound: a session holds at most OpsPerSession routes. With no resend
-// among them the oldest goes (it might never get a final result: the engine
-// drops results produced with no control session up), and its permit is
-// revoked on the host, since sign-out would no longer find it. Another
-// session's routes are not touched.
+// The oldest goes because it might never get a final result (the engine drops
+// results produced with no control session up); its permit is revoked on the
+// host, since sign-out would no longer find it.
 func TestOperationRoutesPerSessionAreBounded(t *testing.T) {
 	parallel(t)
 	w := setup(t)
@@ -206,8 +189,7 @@ func TestOperationRoutesPerSessionAreBounded(t *testing.T) {
 	}
 }
 
-// Past the cap a resend's route goes before any first route: the engine
-// pushes an operation's final result to its first request's route.
+// The engine pushes an operation's final result to its first request's route.
 func TestRouteCapKeepsTheFirstRoute(t *testing.T) {
 	parallel(t)
 	w := setup(t)
@@ -226,9 +208,8 @@ func TestRouteCapKeepsTheFirstRoute(t *testing.T) {
 	}
 }
 
-// With every slot busy the engine refuses a resend before it
-// reads the key. That refusal speaks for the resend only: it is not
-// relayed, and the first request's route still carries the outcome.
+// The engine refuses a resend before it reads the key when every slot is busy;
+// that refusal speaks for the resend only.
 func TestKeylessRefusalOfAResendIsNotTheOutcome(t *testing.T) {
 	parallel(t)
 	w := setup(t)
@@ -246,8 +227,6 @@ func TestKeylessRefusalOfAResendIsNotTheOutcome(t *testing.T) {
 	}
 }
 
-// ... while a key-less refusal of a lone request is its outcome, relayed
-// under the key the CP returned.
 func TestKeylessRefusalOfALoneRequestIsRelayed(t *testing.T) {
 	parallel(t)
 	w := setup(t)
@@ -260,8 +239,6 @@ func TestKeylessRefusalOfALoneRequestIsRelayed(t *testing.T) {
 	}
 }
 
-// A request that could not be queued for the engine leaves no route, and
-// drops none of the session's others to make room for itself.
 func TestUnsentRequestLeavesNoRoute(t *testing.T) {
 	parallel(t)
 	w := setup(t)

@@ -25,67 +25,31 @@ import (
 	"time"
 )
 
-// The manifest lem-release.txt, grammar v2, frozen at v0.1.4:
-//
-//	lem-release v2
-//	version X.Y.Z
-//	commit <40 lower-case hex>
-//	date YYYY-MM-DD
-//	format <kind> <n>                       zero or more
-//	file <64 lower-case hex> <size> <name>  one or more
-//
-// ASCII, LF line ends (the last line too), single spaces, at most 16 KiB.
-// The first four lines appear once each, in this order; every format line
-// comes before the first file line. Kinds are any [a-z]+, unique: a binary
-// applies the rollback floor only to kinds it knows (a kind ending in
-// ReadsSuffix is what a release reads of another, Reads). File names match
-// fileNameRE and are unique. Any other line type is a new manifest
-// version, lem-release v3, which this parser refuses (ErrManifestVersion).
-//
-// v2 has v1's lines exactly. The header changed at v0.1.4 because the
-// release's contents did: the engine was renamed (Lem Engine), and with it
-// the archive's unit templates and a placeholder (archive.go, plist.go),
-// which a v1 updater cannot place. A v1 updater (v0.1.0 to v0.1.3) refuses
-// a v2 manifest before it changes anything, in ErrManifestVersion's own
-// words: install it by hand, which is the installer (install.sh).
+// Grammar v2, frozen at v0.1.4: any other line type is v3, which this parser refuses. A binary applies the
+// rollback floor only to kinds it knows.
 
-// MaxManifest is the manifest's size limit.
 const MaxManifest = 16 << 10
 
-// Errors for a manifest that does not parse.
 var (
-	// ErrManifest: the manifest breaks the grammar.
-	ErrManifest = errors.New("release: the release manifest is malformed")
-	// ErrManifestVersion: a later manifest version (lem-release v3, ...).
+	ErrManifest        = errors.New("release: the release manifest is malformed")
 	ErrManifestVersion = errors.New("release: this release uses a newer manifest format than this lem can read; install it by hand as its release notes say")
-	// ErrManifestOld: a v1 manifest, a release from before v0.1.4, offered
-	// for installing (removes the pre-v0.1.4 names; delete after v0.2). Its
-	// archive holds the old unit templates, which this lem does not place.
-	ErrManifestOld = errors.New("release: this release predates v0.1.4 (lem-release v1); this lem installs v0.1.4 and later only")
+	ErrManifestOld     = errors.New("release: this release predates v0.1.4 (lem-release v1); this lem installs v0.1.4 and later only")
 )
 
-// ManifestGrammar is the grammar this lem writes and verifies.
 const ManifestGrammar = 2
 
-// File is one file line.
 type File struct {
 	Name   string
 	Size   int64
 	SHA256 [32]byte
 }
 
-// Format is one format line: release V reads and writes schema N of the
-// persisted file of this kind.
 type Format struct {
 	Kind   string
 	Schema int
 }
 
-// Manifest is a parsed lem-release manifest.
 type Manifest struct {
-	// Grammar is the header's version: 2, or 1 in the manifest the installer
-	// stored for a version installed before v0.1.4 (removes the pre-v0.1.4
-	// names; delete after v0.2). Verify accepts only ManifestGrammar.
 	Grammar int
 	Version Version
 	Commit  string
@@ -108,11 +72,7 @@ func manifestErr(line int, format string, args ...any) error {
 	return fmt.Errorf("%w: line %d: %s", ErrManifest, line, fmt.Sprintf(format, args...))
 }
 
-// ParseManifest parses b by the v2 grammar, or by v1 (the same lines under
-// another header) so that the installer can read the manifest it stored
-// for a version installed before v0.1.4. Callers parse only bytes whose
-// signature has passed (Verify, which accepts v2 only), or bytes the
-// installer stored and recorded the hash of itself.
+// Callers parse only bytes whose signature passed, or bytes the installer stored and hashed itself.
 func ParseManifest(b []byte) (*Manifest, error) {
 	if len(b) > MaxManifest {
 		return nil, fmt.Errorf("%w: larger than %d bytes", ErrManifest, MaxManifest)
@@ -199,7 +159,6 @@ func ParseManifest(b []byte) (*Manifest, error) {
 	return m, nil
 }
 
-// Schema returns the schema this release declares for kind, if any.
 func (m *Manifest) Schema(kind string) (int, bool) {
 	for _, f := range m.Formats {
 		if f.Kind == kind {
@@ -209,20 +168,9 @@ func (m *Manifest) Schema(kind string) (int, bool) {
 	return 0, false
 }
 
-// ReadsSuffix makes a format kind that states what a release reads beyond
-// what it declares: `format statereads 2` says this release also reads
-// state.json up to schema 2, while `format state 1` stays the schema it
-// writes on a machine that uses nothing newer, the one the format-change
-// consent compares. It is a format line with a kind of its own, so the
-// signature covers it, and an updater from before it (v0.1.4 to v0.1.6),
-// which applies the floor and the consent only to kinds it knows, ignores
-// it: such an updater still refuses a rollback onto a release that does
-// not declare the schema on disk, and still updates forward.
+// A kind of its own, so the signature covers it and updaters before it (v0.1.4 to v0.1.6) ignore it.
 const ReadsSuffix = "reads"
 
-// Reads returns the newest schema of kind this release reads: its
-// `format <kind>` line's or, if larger, its `format <kind>reads` line's.
-// The rollback floor compares the schema on disk with it.
 func (m *Manifest) Reads(kind string) (int, bool) {
 	n, ok := m.Schema(kind)
 	if r, rok := m.Schema(kind + ReadsSuffix); rok && (!ok || r > n) {
@@ -231,7 +179,6 @@ func (m *Manifest) Reads(kind string) (int, bool) {
 	return n, ok
 }
 
-// File returns the file line for name.
 func (m *Manifest) File(name string) (File, bool) {
 	for _, f := range m.Files {
 		if f.Name == name {

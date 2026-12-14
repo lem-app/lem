@@ -30,20 +30,13 @@ import (
 	"github.com/lem-app/lem/internal/release"
 )
 
-// UninstallOptions are `lem uninstall`'s flags.
 type UninstallOptions struct {
-	Yes           bool // --yes: the confirmation, for a non-interactive run
-	PurgeState    bool // --purge-state: rename the state directory aside (a second confirmation)
-	DisableLinger bool // --disable-linger: only if this installer enabled it
+	Yes           bool
+	PurgeState    bool
+	DisableLinger bool
 }
 
-// Uninstall is `lem uninstall`. It stops and disables both
-// units, then deletes only paths in a set the code computes (the fixed
-// names, and inside version directories only allowlisted names),
-// intersected with install.json, and only those that are ours. It never
-// deletes a directory recursively; a directory goes only if empty and
-// recorded as made here. The state directory is kept, or with
-// --purge-state renamed, never deleted.
+// Never deletes recursively; the state directory is kept, or renamed with --purge-state, never deleted.
 func (in *Installer) Uninstall(ctx context.Context, opt UninstallOptions) error {
 	if in.EUID == 0 {
 		return refuse(ErrRoot, "lem uninstall refuses to run as root", "run it as the user Lem is installed for")
@@ -114,9 +107,6 @@ func (in *Installer) Uninstall(ctx context.Context, opt UninstallOptions) error 
 
 	units := []string{in.Layout.engineUnit(), in.Layout.tmuxUnit()}
 	if s.legacyPresent() {
-		// A machine installed before v0.1.4 that the installer never ran on
-		// since (legacy.go; delete after v0.2): its engine unit has the old
-		// name.
 		units = append([]string{in.Layout.legacyEngineUnit()}, units...)
 	}
 	for _, u := range units {
@@ -159,8 +149,6 @@ func (in *Installer) Uninstall(ctx context.Context, opt UninstallOptions) error 
 	return in.purge(purge)
 }
 
-// removeAll deletes the computed set ∩ install.json ∩ ours, then the
-// record, the lock and the recorded empty directories, deepest first.
 func (s *session) removeAll() (kept int, err error) {
 	in, l := s.in, s.in.Layout
 	count := func(k bool, err error) error {
@@ -169,7 +157,6 @@ func (s *session) removeAll() (kept int, err error) {
 		}
 		return err
 	}
-	// ~/.local/bin/lem: only a symlink into the library directory.
 	if bd, err := openDir(l.BinDir()); err == nil {
 		err = count(s.removeLink(bd, "lem", func(t string) bool { return isUnder(t, l.Lib()) }))
 		bd.close()
@@ -179,7 +166,7 @@ func (s *session) removeAll() (kept int, err error) {
 	}
 	for _, f := range []struct{ dir, name string }{
 		{l.UnitDir(), l.engineUnit()}, {l.UnitDir(), l.tmuxUnit()}, {l.ConfDir(), tmuxConf}, {l.ConfDir(), caFile},
-		{l.UnitDir(), l.legacyEngineUnit()}, // legacy.go: the pre-v0.1.4 name, delete after v0.2
+		{l.UnitDir(), l.legacyEngineUnit()},
 	} {
 		d, err := openDir(f.dir)
 		if err != nil {
@@ -196,10 +183,7 @@ func (s *session) removeAll() (kept int, err error) {
 			return kept, err
 		}
 	}
-	// macOS: the tmux socket, only if it is a socket (tmux made it, so it
-	// has no recorded hash; a graceful stop leaves it behind), and the
-	// engine's copy FIFO directory (removeCopyFIFOs). run/ itself goes
-	// with the recorded directories below, if empty.
+	// tmux made the socket, so it has no recorded hash: removed only if it is a socket.
 	if l.darwin() {
 		if rd, err := s.lib.sub(runDir); err == nil {
 			if st, ok, _ := rd.lstat(tmuxSock); ok && st.Mode&unix.S_IFMT == unix.S_IFSOCK {
@@ -247,20 +231,16 @@ func (s *session) removeAll() (kept int, err error) {
 	if st, ok, _ := s.lib.lstat(lockName); ok && st.Mode&unix.S_IFMT == unix.S_IFREG && st.Size == 0 {
 		_ = s.lib.unlink(lockName)
 	}
-	s.removeLegacyMarker() // legacy.go: the pre-v0.1.4 marker, delete after v0.2
-	s.forgetLegacyOn()     // legacy.go: a move from before v0.1.4 cut short, delete after v0.2
-	// The engine's own marker: it wrote it, so it has no recorded hash.
+	s.removeLegacyMarker()
+	s.forgetLegacyOn()
+	// The engine wrote it, so it has no recorded hash.
 	if st, ok, _ := s.lib.lstat(stoppedName); ok && st.Mode&unix.S_IFMT == unix.S_IFREG {
 		if err := s.lib.unlink(stoppedName); err != nil {
 			return kept, err
 		}
 	}
-	// Recorded directories, deepest first, only if empty. A directory
-	// inside the library is reached from the library's descriptor one
-	// component at a time without following a symlink (a hostile record
-	// naming Lib/x/y with Lib/x a symlink to HOME reaches nothing outside);
-	// anything else must be exactly one of the layout's computed
-	// directories.
+	// Reached from the library's descriptor one component at a time without following a symlink,
+	// so a hostile record naming Lib/x/y with Lib/x a symlink to HOME reaches nothing outside.
 	computed := l.createdDirs()
 	dirs := slices.Clone(s.rec.Dirs)
 	slices.SortFunc(dirs, func(a, b string) int { return len(b) - len(a) })
@@ -289,24 +269,15 @@ func (s *session) removeAll() (kept int, err error) {
 	return kept, nil
 }
 
-// copyFIFORE is the name the engine gives a copy FIFO: a 16-hex-digit
-// token (tmux newCopyToken; TestCopyFIFOShape pins it there).
+// Must stay in step with tmux newCopyToken (TestCopyFIFOShape).
 var copyFIFORE = regexp.MustCompile(`^[0-9a-f]{16}$`)
 
-// removeCopyFIFOs removes run/copy, the directory the engine makes at its
-// start for its program-copy FIFOs (darwin): the FIFOs in it named as the
-// engine names them, then the directory if that left it empty. Without
-// this, every uninstall after an engine ran keeps run/ and the library.
-// A symlink there is not followed, and anything else in it is kept (and
-// with it the directory and the library, which removeAll then reports).
-// The directory must be what the engine itself accepts (copyLockDir): a
-// directory of this user with no group or other bits. The jobs are booted
-// out by now; an engine process that still runs (one started by hand)
-// holds the directory's flock, and then nothing in it is touched.
+// An engine still running (started by hand) holds the directory's flock, and then nothing is
+// touched. A symlink is not followed, and anything unexpected is kept.
 func (s *session) removeCopyFIFOs(rd *dir) error {
 	cd, err := rd.sub(copyFIFODir)
 	if err != nil {
-		return nil // none, or not a real directory: left as it is
+		return nil
 	}
 	defer cd.close()
 	var st unix.Stat_t
@@ -342,8 +313,6 @@ func (s *session) removeCopyFIFOs(rd *dir) error {
 	return nil
 }
 
-// walk opens rel (a relative directory path inside the library) from the
-// library's descriptor, never following a symlink; nil if it cannot.
 func (s *session) walk(rel string) *dir {
 	d, err := s.lib.sub(".")
 	if err != nil {
@@ -363,8 +332,6 @@ func (s *session) walk(rel string) *dir {
 	return d
 }
 
-// purge renames the state directory to lem.purged-<UTC time> beside it and
-// prints the path; it deletes nothing.
 func (in *Installer) purge(yes bool) error {
 	if !yes {
 		return nil
@@ -398,9 +365,7 @@ func (in *Installer) purge(yes bool) error {
 	return nil
 }
 
-// reRun asks its question (if any) here, then re-runs the command in a
-// transient unit outside lem-tmux.service and lem-engine.service, so that
-// stopping them does not kill it half-way.
+// In a transient unit outside lem-tmux and lem-engine, so stopping them does not kill it half-way.
 func (in *Installer) reRun(ctx context.Context, warning string, args []string) error {
 	if warning != "" {
 		in.say("%s", warning)
@@ -414,9 +379,7 @@ func (in *Installer) reRun(ctx context.Context, warning string, args []string) e
 	}
 	unit := fmt.Sprintf("lem-%s-%d", args[0], in.Clock.Now().Unix())
 	if in.Layout.darwin() {
-		// macOS: no transient unit; the command is re-run
-		// in its own session (setsid), its output to a log file. launchd
-		// kills only the stopped job's process group, so it survives.
+		// launchd kills only the stopped job's process group, so the setsid re-run survives.
 		log := in.Layout.ReRunLog(unit)
 		if err := in.Systemd.RunTransient(ctx, unit, append([]string{in.Self}, args...)); err != nil {
 			return fmt.Errorf("install: the re-run outside this terminal: %w", err)

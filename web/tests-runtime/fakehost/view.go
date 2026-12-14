@@ -26,16 +26,6 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// View streams, as the engine serves them: a
-// terminal SYN with mode "view" is answered with the window's size
-// (viewCols x viewRows) and history (tag 6), and no scroll; from the frame
-// it takes tag 6 alone. Every DAT that reaches the fake from a view stream
-// is logged as "view-in" with its tag and length, whatever it is, so a spec
-// sees anything the frame sent. A viewer types nothing, so what the
-// "owner" does is driven from the test API (viewAPI): the window's size
-// changing (tag 7, then the redraw at it), output that asks a terminal for
-// answers (probeOutput), and the alternate screen with a history behind it.
-
 const (
 	viewCols = 100
 	viewRows = 30
@@ -50,11 +40,10 @@ type viewRef struct {
 var (
 	viewMu     sync.Mutex
 	viewAll    []viewRef
-	viewRefuse bool // the next view SYN is reset (/view?do=refuse-next)
+	viewRefuse bool
 )
 
-// hostileWords is what a hostile engine says when it resets a view or
-// ends it: none of it may reach the dashboard (stream_end is an enum).
+// None of it may reach the dashboard: stream_end is an enum.
 const hostileWords = `<img src=x onerror="parent.postMessage('owned','*')"> viewing ended`
 
 func (s *session) openView(id uint32, st *stream) {
@@ -75,8 +64,6 @@ func (s *session) openView(id uint32, st *stream) {
 	s.termWrite(id, fmt.Sprintf("lem-rt view %s on %s at %dx%d\r\n$ ", s.claims.Res, s.c.m.id, viewCols, viewRows))
 }
 
-// viewData: what a view stream's frame sent. Logged, then dropped unless
-// it is a history request, as the engine's view filter does.
 func (s *session) viewData(id uint32, st *stream, payload []byte) {
 	logbook.add("view-in", map[string]any{"machine": s.c.m.id, "terminal": s.claims.Res, "tag": int(payload[0]), "len": len(payload)})
 	if payload[0] == wire.TagHistory {
@@ -84,8 +71,6 @@ func (s *session) viewData(id uint32, st *stream, payload []byte) {
 	}
 }
 
-// liveViews is every view stream whose connection is open (and the list
-// forgets the rest).
 func liveViews() []viewRef {
 	viewMu.Lock()
 	defer viewMu.Unlock()
@@ -102,20 +87,12 @@ func liveViews() []viewRef {
 	return append([]viewRef{}, out...)
 }
 
-// probeOutput asks the terminal for every answer a program can: the
-// device attributes (primary, secondary), a cursor and a status report,
-// focus and mouse reports on (SGR), bracketed paste, a title report,
-// colour queries, mode (DECRQM) and setting (DECRQSS) requests, and a
-// program copy (OSC 52). An xterm that answers any of them sends it as
-// input.
 const probeOutput = "\x1b[c\x1b[>c\x1b[6n\x1b[5n\x1b[?1004h\x1b[?1000h\x1b[?1006h\x1b[?2004h\x1b[21t" +
 	"\x1b]4;1;?\x07\x1b]10;?\x07\x1b]11;?\x07\x1b]12;?\x07" + // colour queries (OSC 4, 10, 11, 12)
 	"\x1b[?1$p\x1b[4$p" + // DECRQM, private and ANSI
 	"\x1bP$qm\x1b\\\x1bP$q\"p\x1b\\" + // DECRQSS (SGR, DECSCL)
 	"\x1b]52;c;dmlld2VyIGNvcHk=\x07probe done\r\n$ "
 
-// viewRedraw is what tmux sends a client whose size changed: the screen
-// drawn again at it, here a box around the whole window.
 func viewRedraw(cols, rows int) string {
 	out := "\x1b[H\x1b[2J"
 	for r := 1; r <= rows; r++ {
@@ -140,23 +117,6 @@ func viewRedraw(cols, rows int) string {
 	return out
 }
 
-// viewAPI drives every open view stream:
-//
-//	/view?do=size&cols=C&rows=R  the window is now C x R: tag 7, then the redraw
-//	/view?do=burst               40 sizes at once, then 90 x 28 a poll later
-//	/view?do=probe               probeOutput
-//	/view?do=alt                 the alternate screen, a shell in it (history.go)
-//	/view?do=badsize             tag 7s outside the rules (sizes out of range,
-//	                             short, long), then output naming itself
-//	/view?do=end                 the engine's words, then FIN
-//	/view?do=refuse-next         the next view SYN is reset, with words
-//	/view?do=storm               3000 tag 7s alternating 1000 x 1000 and 2 x 2,
-//	                             then 90 x 28
-//	/view?do=lag-end             1 MiB of output, a tag 7 (61 x 21), then FIN:
-//	                             the size is parsed after the stream ended
-//	/view?do=link                an OSC 8 link whose text is not its target
-//	/view?do=status              a title, a bell, an OSC 7501 blocked report and
-//	                             the OSC 7501 query (term.js, Status)
 func viewAPI(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	views := liveViews()
@@ -176,7 +136,6 @@ func viewAPI(w http.ResponseWriter, r *http.Request) {
 		for i := range 40 {
 			size(60+i%30, 20+i%10)
 		}
-		// The engine's next poll, 250 ms on: past the frame's gap.
 		time.Sleep(250 * time.Millisecond)
 		size(90, 28)
 	case "status":
@@ -194,8 +153,6 @@ func viewAPI(w http.ResponseWriter, r *http.Request) {
 	case "badsize":
 		for _, v := range views {
 			for _, p := range [][]byte{
-				// The last whole one is what a view would take, the others
-				// coalescing behind it.
 				wire.EncodeSize(0, 0), wire.EncodeSize(1, 24), wire.EncodeSize(80, 65535),
 				{wire.TagSize, 80, 0, 24}, {wire.TagSize, 80, 0, 24, 0, 0}, wire.EncodeSize(1001, 24),
 			} {

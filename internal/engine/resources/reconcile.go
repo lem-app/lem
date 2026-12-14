@@ -25,11 +25,7 @@ import (
 	"github.com/lem-app/lem/internal/engine/resources/state"
 )
 
-// Reconcile is one reconciler pass: restart reconciliation of
-// operations if it has not completed yet, then one Observe of the
-// terminals, one probe per app, adoption of orphans after state loss, and
-// retention. It never restarts a terminal and never kills a session with a
-// live pane (that rule is the provider's Classify).
+// It never restarts a terminal and never kills a session with a live pane.
 func (m *Manager) Reconcile(ctx context.Context) {
 	m.reconcileMu.Lock()
 	defer m.reconcileMu.Unlock()
@@ -98,8 +94,6 @@ func (m *Manager) Reconcile(ctx context.Context) {
 		}
 		for _, a := range adopted {
 			if st.Find(a.Ref.ID) < 0 && len(st.Resources) < resource.MaxResources {
-				// Named in this write, against the names held now, those
-				// adopted before it included (names.go).
 				a.Label = freeName(st, resource.KindTerminal, "recovered")
 				st.Resources = append(st.Resources, a)
 			}
@@ -112,7 +106,6 @@ func (m *Manager) Reconcile(ctx context.Context) {
 	}
 }
 
-// applyStatus applies an observation to a running terminal row.
 func applyStatus(r *state.Resource, s resource.TerminalStatus, now time.Time) {
 	t := &r.Terminal.Status
 	t.Unavailable = false
@@ -127,8 +120,6 @@ func applyStatus(r *state.Resource, s resource.TerminalStatus, now time.Time) {
 	}
 }
 
-// prune drops finished operations and ended terminals after 30 days
-// (decision 9).
 func prune(st *state.State, now time.Time) {
 	cut := now.Add(-resource.Retention)
 	ops := st.Operations[:0]
@@ -148,12 +139,7 @@ func prune(st *state.State, now time.Time) {
 	st.CapOperations(resource.MaxFinishedOps, resource.MaxRefusedOps)
 }
 
-// reconcileOps is the restart rule for operations, before any new operation is
-// accepted: running operations whose target state was reached succeed,
-// others fail interrupted (a starting row becomes failed); queued ones
-// fail interrupted and are not re-run. App operations are settled without
-// tmux; terminal operations only once tmux answers for every one of them
-// (termsOK false: the pass is retried, and terminal operations wait).
+// Queued operations fail interrupted and are never re-run; terminal operations wait until tmux answers for all.
 func (m *Manager) reconcileOps(ctx context.Context) (appsOK, termsOK bool) {
 	st := m.cfg.Store.Snapshot()
 	type result struct {
@@ -175,7 +161,7 @@ func (m *Manager) reconcileOps(ctx context.Context) (appsOK, termsOK bool) {
 			case resource.CodeOf(err) == resource.ErrNotFound:
 				results[op.ID] = result{ok: op.Kind == resource.OpTerminalStop}
 			default:
-				termsOK = false // unavailable: ask again on the next pass
+				termsOK = false
 			}
 		}
 	}

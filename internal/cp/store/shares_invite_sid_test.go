@@ -29,9 +29,7 @@ import (
 	"github.com/lem-app/lem/internal/protocol"
 )
 
-// An email invitation keeps the owner's session it was made in: stored with the address, refused without one (a link invitation
-// has nobody's session to give under), refused by the table itself
-// without an address, and forgotten with the address.
+// A link invitation has nobody's session to give under.
 func TestShareInviteSID(t *testing.T) {
 	ctx := context.Background()
 	w := newShareWorld(t)
@@ -64,8 +62,6 @@ func TestShareInviteSID(t *testing.T) {
 	}
 }
 
-// Migration 15 on a version-14 database holding shares: they keep every
-// value and have no session.
 func TestMigration15OnVersion14(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "cp.db")
@@ -97,14 +93,6 @@ func TestMigration15OnVersion14(t *testing.T) {
 	}
 }
 
-// A share given on its acceptance
-// (ActivateOnAccept): only for the one active holder of the address (a
-// second holder makes it ErrConflict, the share still accepted); the
-// grant audited as "<role>.on_accept"; the inviting session cleared once
-// the share is active; and the owner's notice raised, kept across
-// reads until DismissShareNotice, which only the owner can do and which
-// stays done. A share the owner confirmed (Activate) has no notice, and
-// its session is cleared too, as for one that ended before activation.
 func TestShareGivenOnAccept(t *testing.T) {
 	ctx := context.Background()
 	w := newShareWorld(t)
@@ -136,8 +124,6 @@ func TestShareGivenOnAccept(t *testing.T) {
 	if s, _ := w.db.ShareByID(ctx, acc.ID); s.State != store.ShareAccepted || s.OwnerNoticeAt != nil {
 		t.Fatalf("after the refusal %+v", s)
 	}
-	// One active holder: given, with the notice, the session cleared, the
-	// reason of its own.
 	if _, err := w.db.SQL().Exec(`UPDATE users SET status = 'disabled' WHERE id = ?`, carol); err != nil {
 		t.Fatal(err)
 	}
@@ -164,13 +150,11 @@ func TestShareGivenOnAccept(t *testing.T) {
 	if err := w.db.DismissShareNotice(ctx, act.ID, owner); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("a second dismiss: %v", err)
 	}
-	// The owner's confirm: no notice, the session cleared.
 	acc2 := accept()
 	conf, err := w.db.Activate(ctx, acc2.ID, owner, acc2.Terms(), w.now, w.now.Add(time.Hour), store.Unlimited, store.From{})
 	if err != nil || conf.OwnerNoticeAt != nil || conf.InviteSID != "" {
 		t.Fatalf("confirmed %+v %v", conf, err)
 	}
-	// Ended before activation: the session goes with it.
 	acc3 := accept()
 	if _, err := w.db.Revoke(ctx, acc3.ID, owner, w.now, store.From{}); err != nil {
 		t.Fatal(err)

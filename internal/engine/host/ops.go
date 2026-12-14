@@ -24,13 +24,8 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// onOperation handles operation.request. The
-// exact request bytes are hashed and the permit verified against that hash
-// by VerifyOperationRequest before anything parses them; the resource side
-// then acts only on the VerifiedOperation, which carries those same bytes
-// (idempotency keys on their RequestHash) and the strictly decoded
-// document. A refused permit or document gets not_found with no key, and
-// the refusal code only in the audit-only reason member.
+// The permit is verified against the hash of the exact request bytes before anything parses them.
+// Every refusal answers not_found; the real code goes only to the audit-only reason.
 func (a *Engine) onOperation(m *wire.OperationRequestMsg, version int) {
 	refuse := func(err error) {
 		r := wire.OperationResult{RequestID: m.ID, State: "failed", Error: resource.NotFound().Wire(), Reason: string(protocol.ReasonMalformed)}
@@ -59,8 +54,6 @@ func (a *Engine) onOperation(m *wire.OperationRequestMsg, version int) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	// The resource side re-reads the policy state, checks the principal,
-	// the scope and the resource, and runs it.
 	final := a.cfg.Resources.ApplyOperation(ctx, op, version, m.ID, func(r wire.OperationResult) {
 		r.Envelope = env()
 		a.send(&r)

@@ -30,17 +30,7 @@ import (
 	"time"
 )
 
-// GitHub is a fake of GitHub's sign-in for a GitHub App, for tests only:
-// the web flow's authorize page, which signs in a configured account
-// without a password, and token endpoint (client
-// secret, redirect URI, single-use codes, PKCE S256), and the three REST
-// calls the control plane makes: GET /api/user, GET /api/user/emails and
-// DELETE /api/applications/{client_id}/token. Its endpoints are
-//
-//	<base>/login/oauth/authorize, <base>/login/oauth/access_token, <base>/api
-//
-// so a control plane points a github issuer with issuer URL <base> at them.
-// Like Provider it must never front real accounts.
+// Tests only: it must never front real accounts.
 type GitHub struct {
 	clientID     string
 	clientSecret string
@@ -49,15 +39,15 @@ type GitHub struct {
 	users     map[int64]GitHubUser
 	order     []int64
 	codes     map[string]ghGrant
-	tokens    map[string]int64 // live access token → account id
+	tokens    map[string]int64
 	revoked   map[string]bool
-	lastToken url.Values // the last token request's form
-	failPath  string     // an API path that refuses every token
+	lastToken url.Values
+	failPath  string
 	stall     map[string]time.Duration
 	now       func() time.Time
 }
 
-// GitHubUser is an account. Login may change; ID never does.
+// Login may change; ID never does.
 type GitHubUser struct {
 	ID     int64         `json:"id"`
 	Login  string        `json:"login"`
@@ -65,7 +55,6 @@ type GitHubUser struct {
 	Emails []GitHubEmail `json:"emails"`
 }
 
-// GitHubEmail is one of an account's addresses, as /user/emails lists it.
 type GitHubEmail struct {
 	Email    string `json:"email"`
 	Primary  bool   `json:"primary"`
@@ -79,7 +68,6 @@ type ghGrant struct {
 	expires     time.Time
 }
 
-// NewGitHub returns the fake for one app.
 func NewGitHub(clientID, clientSecret string, users ...GitHubUser) *GitHub {
 	g := &GitHub{clientID: clientID, clientSecret: clientSecret, users: map[int64]GitHubUser{},
 		codes: map[string]ghGrant{}, tokens: map[string]int64{}, revoked: map[string]bool{}, now: time.Now}
@@ -89,8 +77,6 @@ func NewGitHub(clientID, clientSecret string, users ...GitHubUser) *GitHub {
 	return g
 }
 
-// AddUser adds an account or replaces the one with the same ID (a rename,
-// a new primary address).
 func (g *GitHub) AddUser(u GitHubUser) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -100,15 +86,12 @@ func (g *GitHub) AddUser(u GitHubUser) {
 	g.users[u.ID] = u
 }
 
-// SetClock replaces the wall clock (code expiry).
 func (g *GitHub) SetClock(now func() time.Time) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.now = now
 }
 
-// Issued returns every access token the fake ever issued, and whether
-// each is still live (not revoked).
 func (g *GitHub) Issued() map[string]bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -122,7 +105,6 @@ func (g *GitHub) Issued() map[string]bool {
 	return out
 }
 
-// Stall delays every answer on path by d (a stalled GitHub).
 func (g *GitHub) Stall(path string, d time.Duration) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -132,21 +114,18 @@ func (g *GitHub) Stall(path string, d time.Duration) {
 	g.stall[path] = d
 }
 
-// FailPath makes one API path refuse every token (401).
 func (g *GitHub) FailPath(path string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.failPath = path
 }
 
-// LastTokenRequest is the form of the last token request.
 func (g *GitHub) LastTokenRequest() url.Values {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return g.lastToken
 }
 
-// Handler serves the fake's endpoints.
 func (g *GitHub) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /login/oauth/authorize", g.authorize)
@@ -178,9 +157,6 @@ var ghChooser = template.Must(template.New("c").Parse(`<!doctype html>
 {{end}}{{range .Users}}<button name="login" value="{{.Login}}" data-sub="{{.Login}}">{{.Name}} ({{.Login}})</button>
 {{end}}</form>`))
 
-// authorize signs in the account named by login (GitHub's parameter;
-// login_hint is accepted too, for the tests' shared helper), the only one
-// if there is one, or shows a chooser.
 func (g *GitHub) authorize(w http.ResponseWriter, r *http.Request) {
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, "bad request", http.StatusBadRequest)
@@ -240,8 +216,7 @@ func (g *GitHub) authorize(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, ru.String(), http.StatusFound)
 }
 
-// token answers as GitHub does: HTTP 200 whatever happened, an error member
-// on failure, JSON when asked for it and a form otherwise.
+// As GitHub does: HTTP 200 whatever happened, with an error member on failure.
 func (g *GitHub) token(w http.ResponseWriter, r *http.Request) {
 	reply := func(v map[string]any) {
 		if strings.Contains(r.Header.Get("Accept"), "application/json") {
@@ -264,7 +239,7 @@ func (g *GitHub) token(w http.ResponseWriter, r *http.Request) {
 	g.mu.Lock()
 	g.lastToken = f
 	gr, ok := g.codes[code]
-	delete(g.codes, code) // single use
+	delete(g.codes, code)
 	now := g.now()
 	g.mu.Unlock()
 	if f.Get("client_id") != g.clientID || subtle.ConstantTimeCompare([]byte(f.Get("client_secret")), []byte(g.clientSecret)) != 1 {
@@ -335,8 +310,6 @@ func (g *GitHub) emails(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(out)
 }
 
-// revoke is DELETE /applications/{client_id}/token: basic auth as the app,
-// {"access_token": ...} in the body, 204.
 func (g *GitHub) revoke(w http.ResponseWriter, r *http.Request) {
 	id, secret, ok := r.BasicAuth()
 	if !ok || id != g.clientID || r.PathValue("client_id") != g.clientID ||
@@ -365,21 +338,17 @@ func (g *GitHub) revoke(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// GitHubServer is the fake on an httptest TLS server.
 type GitHubServer struct {
 	*GitHub
 	TLS *httptest.Server
 }
 
-// NewGitHubServer starts the fake on https://127.0.0.1:<port>.
 func NewGitHubServer(clientID, clientSecret string, users ...GitHubUser) *GitHubServer {
 	g := NewGitHub(clientID, clientSecret, users...)
 	ts := httptest.NewTLSServer(g.Handler())
 	return &GitHubServer{GitHub: g, TLS: ts}
 }
 
-// URL is the fake's base: the issuer URL a control plane configures.
 func (s *GitHubServer) URL() string { return s.TLS.URL }
 
-// Close stops the server.
 func (s *GitHubServer) Close() { s.TLS.Close() }

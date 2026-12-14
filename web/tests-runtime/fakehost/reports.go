@@ -17,19 +17,15 @@ package main
 
 import "regexp"
 
-// reportsOutput is what "reports" prints: every query a program can make of
-// the terminal that xterm.js might answer by typing (term.js's header,
-// Escape-sequence answers), with text of the program's own in the ones that
-// carry any (EVIL), and a title set first, so an answer that echoed either
-// would show it. The frame's answers arrive as stdin, logged; the spec
-// (terminal.spec.ts) holds them to the allowed shapes.
+// Every query xterm.js might answer by typing, with the program's own text where one carries any;
+// the spec holds the answers to the allowed shapes.
 const reportsOutput = "\x1b]2;EVIL-TITLE\x07" + // a title, for a title report to echo
 	"\x1b[c" + // DA1
 	"\x1b[>c" + // DA2
 	"\x1b[5n" + // DSR: status
 	"\x1b[6n" + // CPR
 	"\x1b[?6n" + // DECXCPR
-	"\x1b[?2026$p" + // DECRQM: synchronized output (new in xterm 6)
+	"\x1b[?2026$p" + // DECRQM: synchronized output
 	"\x1b[4$p" + // DECRQM: an ANSI mode
 	"\x1bP$qm\x1b\\" + // DECRQSS: SGR
 	"\x1bP$qEVIL-RQSS\x1b\\" + // DECRQSS: a setting of the program's own text
@@ -43,20 +39,15 @@ const reportsOutput = "\x1b]2;EVIL-TITLE\x07" + // a title, for a title report t
 	"\x1b[>q" + // XTVERSION
 	"\x1b[>0q" + // XTVERSION, explicit
 	"\x1b[?u" + // kitty keyboard: query flags
-	"\x1bP+q544e\x1b\\" + // XTGETTCAP: TN (the terminal's name)
+	"\x1bP+q544e\x1b\\" + // XTGETTCAP: TN
 	"\x1b[=c" + // DA3: the unit id
 	"\x05" + // ENQ: the answerback
 	"\x1b[?996n" + // the colour scheme report
 	"\x1bP$qEVIL\x1b\\" +
 	"reports done\r\n$ "
 
-// replyRE is what an answer of the terminal's looks like (a CSI report, a
-// DCS or an OSC string): logged as stdin, never part of a typed command.
 var replyRE = regexp.MustCompile(`^\x1b(\[[?>=]?[0-9;]*\$?[a-zA-Z]|P[^\x1b]*\x1b\\|\][^\x07\x1b]*(\x07|\x1b\\))$`)
 
-// isReply says whether stdin is an answer from the terminal, not typed: a
-// CSI report ends in c, n, R, y or t; a DCS or OSC string is whole. A typed
-// key's sequence (an arrow, ESC[1;5D) ends in another letter and is typed.
 func isReply(in string) bool {
 	if !replyRE.MatchString(in) {
 		return false

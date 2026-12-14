@@ -74,6 +74,13 @@
 #   bundle, installer (with the release pipeline), macos, macos_installer
 #   full         everything of the tier (CI_FULL, CI's own paths, or a path
 #                no suite claims)
+# And burn_in: the runtime specs the change adds or edits, alone, repeated on
+# every engine with no retry (scripts/burn-in.sh), so a new or edited test
+# that fails one run in ten never reaches the queue. A pull request's: the
+# fast tier, and CI_FULL when the paths are given (the full-ci label); never
+# the queue's, nor a plan with no change to read (CI_FULL alone). It follows
+# the paths whatever else the plan holds, everything included. Only a spec
+# that is in the tree counts: a deleted one has nothing to repeat.
 # A browser path brings the runtime and e2e tiers, an engine path every
 # suite it reaches, and each suite runs whenever what only it tests changes.
 # ---------------------------------------------------------------------------
@@ -104,10 +111,29 @@ everything() {
       echo "$k=true"
     fi
   done
+  echo "burn_in=$burn_in"
   echo "plan_ok=true"
 }
 
+# The specs burn_in repeats (scripts/burn-in.sh lists the same).
+BURN_IN_SPEC='^web/tests-runtime/tests/specs/.+\.spec\.ts$'
+burn_in=false
+burn_in_from() { # the paths, one a line
+  local f
+  [ "$TIER" = fast ] || [ "${CI_FULL:-}" = 1 ] || return 0
+  while IFS= read -r f; do
+    if [[ $f =~ $BURN_IN_SPEC ]] && [ -f "$f" ]; then burn_in=true; fi
+  done <<<"$1"
+}
+
 if [ "${CI_FULL:-}" = 1 ]; then
+  # An assignment, so a failed listing fails the plan.
+  case "${1:-}" in
+    --files) files="$(cat "$2")" ;;
+    "") files="" ;;
+    *) files="$(git diff --name-only --no-renames "$1" "$2")" ;;
+  esac
+  burn_in_from "$files"
   everything
   exit 0
 fi
@@ -123,6 +149,7 @@ else
     git ls-files --others --exclude-standard
   )"
 fi
+burn_in_from "$files"
 
 # CI itself and the harnesses' own code: everything. Every script under
 # scripts/ is a harness's or CI's, but those SCRIPTS_CLAIMED names.
@@ -131,6 +158,11 @@ SCRIPTS_CLAIMED='^scripts/((release-build|release-publish|installer-plant)\.sh$|
 # The checks and hooks the harness tests cover (scripts/test/harness-test.sh and its sections
 # runs each against planted trees): those tests and the licence headers.
 HARNESS_ONLY='^(scripts/check-[^/]+\.sh$|scripts/hooks/|\.claude/)'
+# What carries LEM_RETRIED_PASS into the browser suites' runners and what
+# reads it there (whether a pass only on retry fails the run): the full
+# tier of both browser suites, as the shared reporter is both's, and the
+# harness tests (section 28 checks what they hold).
+RETRY_SWITCH='^(web/tests-runtime/compose\.yaml|e2e/compose\.yaml|(web/tests-runtime|e2e)/tests/(lib/retry-reporter|playwright\.config)\.ts|web/tests-runtime/tests/meta/)'
 # Inert: read by no check. Markdown is inert but where the loop names it.
 INERT='(^|/)\.gitignore$|^docs/assets/'
 
@@ -175,7 +207,7 @@ SUITES="GO DASH RUNTIME E2E BUNDLE INSTALLER MACOS MACOS_INSTALLER"
 CLASSES="ENGINE BROWSER CP CP_GO OWN_RUNTIME OWN_E2E OWN_GO OWN_BUNDLE OWN_INSTALLER OWN_MACOS OWN_MACOS_INSTALLER"
 
 # A regex bash cannot compile would match nothing: refuse it instead.
-for v in CI_SELF SCRIPTS_CLAIMED HARNESS_ONLY INERT DASH_TEST_ONLY $SUITES $CLASSES; do
+for v in CI_SELF SCRIPTS_CLAIMED HARNESS_ONLY RETRY_SWITCH INERT DASH_TEST_ONLY $SUITES $CLASSES; do
   rc=0
   [[ "" =~ ${!v} ]] || rc=$?
   [ "$rc" -le 1 ] || { echo "ci-paths: $v is not a valid regex" >&2; exit 2; }
@@ -208,6 +240,7 @@ while IFS= read -r f; do
     hit[DASH]=1
     continue
   fi
+  if [[ $f =~ $RETRY_SWITCH ]]; then hit[RUNTIME]=1 hit[OWN_RUNTIME]=1 hit[E2E]=1 hit[OWN_E2E]=1 hit[HARNESS]=1; fi
   claimed=0
   for v in $SUITES; do
     if [[ $f =~ ${!v} ]]; then
@@ -269,4 +302,5 @@ echo "installer=$(tf full_if ENGINE INSTALLER OWN_INSTALLER)"
 echo "macos=$(tf full_if ENGINE MACOS OWN_MACOS)"
 echo "macos_installer=$(tf full_if ENGINE MACOS_INSTALLER OWN_MACOS_INSTALLER)"
 echo "full=false"
+echo "burn_in=$burn_in"
 echo "plan_ok=true"

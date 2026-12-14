@@ -13,8 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// shadcn/ui's Separator without Radix: decorative unless told otherwise.
-
 import type { ComponentProps } from 'react';
 import { cn } from '@/lib/utils';
 

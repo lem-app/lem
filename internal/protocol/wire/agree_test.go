@@ -23,9 +23,8 @@ import (
 	"testing"
 )
 
-// TestGoAndJSAgreeWire runs lem-wire.js over every wire vector and
-// compares its decision with this package's, case by case (not with the
-// files' expectations). In the Docker test image node is required.
+// Compares with this package's decision case by case, not with the files'
+// expectations. In the Docker test image node is required.
 func TestGoAndJSAgreeWire(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {

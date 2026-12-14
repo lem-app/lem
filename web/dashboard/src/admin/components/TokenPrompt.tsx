@@ -13,11 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// The access-token prompt: shown while no token is held, and when the
-// control plane refuses the one held (lem-control restarted). A pasted
-// token is checked against the service before it is kept; the page the
-// operator asked for (the URL is unchanged) shows once it is accepted.
-
 import { KeyIcon } from '@phosphor-icons/react';
 import { useRef, useState } from 'react';
 import { CommandBox, LemLogo } from '@/components/brand';
@@ -34,8 +29,8 @@ export const EXPIRED_TOKEN = 'The access token has expired: lem-control restarte
 
 export function TokenPrompt({ store, expired }: { store: TokenStore; expired: boolean }) {
   const api = useApi();
-  // Uncontrolled: React would mirror a controlled value into the input's
-  // value attribute, putting the token in the page's HTML.
+  // Uncontrolled: React would mirror a controlled value into the value attribute, putting
+  // the token in the page's HTML.
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);

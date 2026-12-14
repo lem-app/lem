@@ -13,9 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// A user: the one page with an email and a
-// name, for answering a support request. Each read is audited on the
-// server. Commands are shown for copying, never run.
+// Commands are shown for copying, never run.
 
 import { ArrowLeftIcon } from '@phosphor-icons/react';
 import type { ReactNode } from 'react';
@@ -89,7 +87,6 @@ function sessionColumns(now: number): Column<SessionRow>[] {
   ];
 }
 
-/** Every limit as it applies to this user; the operator's overrides marked. */
 function LimitsSection({ d }: { d: UserDetail }) {
   const overridden = d.limits.filter((l) => l.overridden).length;
   return (
@@ -135,7 +132,6 @@ function LimitsSection({ d }: { d: UserDetail }) {
   );
 }
 
-/** One relay pool's latest month against its allowance (-1 unlimited). */
 function RelayPoolLine({ name, used, limit }: { name: string; used: number; limit: number }) {
   if (limit < 0)
     return (
@@ -162,8 +158,6 @@ function RelayPoolLine({ name, used, limit }: { name: string; used: number; limi
   );
 }
 
-/** The user's relay: two pools, their own machines and what is shared with
- * them, each with its allowance. */
 function RelaySection({ d }: { d: UserDetail }) {
   const r = d.relay;
   const latest = r.months[r.months.length - 1];
@@ -293,7 +287,6 @@ export function UserPage({ id }: { id: string }) {
                 ['Created', <FullTime ms={d.user.created_ms} now={d.now_ms} />],
                 ['Tenant', <Id id={d.user.tenant_id} full />],
                 ['Plan', <Badge variant="outline">{d.user.plan}</Badge>],
-                // With sign-up open, an entry is shown only if one exists.
                 ...(d.signup === 'open' && d.allow_entries.length === 0
                   ? []
                   : [['Allowlist', <AllowEntries d={d} />] satisfies [string, ReactNode]]),

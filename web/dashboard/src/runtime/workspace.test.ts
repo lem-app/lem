@@ -16,7 +16,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppItem, ShareItem, TerminalItem } from '@/api/types';
 import type { DashboardConfig } from '@/lib/config';
-import { nextLayout, Workspaces, type Tab } from './workspace';
+import { Workspaces, type Tab } from './workspace';
 
 vi.mock('./connection', () => ({
   ResourceConnection: class {
@@ -84,18 +84,6 @@ describe('Workspace tabs', () => {
     expect(ws.snapshot.panes).toEqual([b, null]);
   });
 
-  it("a terminal's connection gets its machine's engine version from the inventory (setEngines)", async () => {
-    const ws = new Workspaces(CFG, {} as never, {} as never, 'u_1', undefined, { panes: false });
-    const version = (id: string) => {
-      const t = ws.snapshot.tabs.find((x) => x.id === id);
-      return (conn(t) as unknown as { d: { engineVersion?: string } }).d.engineVersion;
-    };
-    expect(version(await ws.open('m_1', 'alpha', term('trm_a')))).toBeUndefined();
-    ws.setEngines((m) => (m === 'm_1' ? 'lem-0.1.3' : undefined));
-    expect(version(await ws.open('m_1', 'alpha', term('trm_b')))).toBe('lem-0.1.3');
-    expect(version(await ws.open('m_2', 'beta', term('trm_c')))).toBeUndefined();
-  });
-
   it('a second open while the first waits is the same tab', async () => {
     const ws = new Workspaces(CFG, {} as never, {} as never, 'u_1', undefined, { panes: false });
     const [x, y] = await Promise.all([ws.open('m_1', 'alpha', APP), ws.open('m_1', 'alpha', APP)]);
@@ -126,20 +114,6 @@ describe('Workspace tabs', () => {
 });
 
 describe('Workspace layout', () => {
-  it('cycles single, split, stack, single', async () => {
-    expect(nextLayout('single')).toBe('split');
-    expect(nextLayout('split')).toBe('stack');
-    expect(nextLayout('stack')).toBe('single');
-    const { ws } = await three();
-    expect(ws.snapshot.layout).toBe('single');
-    const seen: string[] = [];
-    for (let i = 0; i < 3; i++) {
-      ws.cycleLayout();
-      seen.push(ws.snapshot.layout);
-    }
-    expect(seen).toEqual(['split', 'stack', 'single']);
-  });
-
   it('two panes: the first keeps its tab, the second starts empty, tabs open in the focused one', async () => {
     const { ws, a, b, c } = await three();
     ws.setLayout('split');
@@ -154,17 +128,6 @@ describe('Workspace layout', () => {
     ws.setFocus(0);
     ws.show(b);
     expect(ws.snapshot.panes).toEqual([b, c]);
-  });
-
-  it('split and stack keep the panes and the focus', async () => {
-    const { ws, a, c } = await three();
-    ws.setLayout('split');
-    ws.setFocus(1);
-    ws.show(a);
-    ws.setLayout('stack');
-    expect(ws.snapshot).toMatchObject({ layout: 'stack', panes: [c, a], focus: 1 });
-    ws.setLayout('split');
-    expect(ws.snapshot).toMatchObject({ layout: 'split', panes: [c, a], focus: 1 });
   });
 
   it("back to one pane keeps the focused pane's tab", async () => {

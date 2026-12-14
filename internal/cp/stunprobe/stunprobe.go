@@ -13,17 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Package stunprobe sends one STUN binding request (RFC 8489 §6) and reads
-// the answer: `lem-control stun-probe HOST:PORT`, the operator's check that
-// the STUN server the control plane hands out answers from the control
-// plane's host (deploy/bin/lem-up and lem-selfcheck run it). Without a STUN
-// answer neither end of a connection learns its public address, so no
-// terminal or app connects from outside the machine's own network, while
-// /healthz, sign-in and the engines' control channel all look healthy.
-//
-// The request is the 20-byte header alone (no attribute, no credential):
-// what a browser sends to a stun: URL. Nothing here is a dependency of its
-// own; the tests answer with pion's server.
 package stunprobe
 
 import (
@@ -51,20 +40,14 @@ const (
 	headerLen            = 20
 )
 
-// Timeout bounds one probe, the name's lookup included.
 const Timeout = 5 * time.Second
 
-// maxAddrs bounds the addresses one name is tried at.
 const maxAddrs = 4
 
-// ErrNoName: the server's name has no address (NXDOMAIN, or no A or AAAA).
 var ErrNoName = errors.New("the name does not resolve")
 
-// ErrLookup: the lookup itself failed (a resolver that timed out, refused
-// or failed): nothing is known of the name.
 var ErrLookup = errors.New("the name could not be looked up")
 
-// NoAnswerError: no address of the server answered the request in time.
 type NoAnswerError struct{ Addrs []netip.Addr }
 
 func (e *NoAnswerError) Error() string {
@@ -75,23 +58,15 @@ func (e *NoAnswerError) Error() string {
 	return "no answer from " + strings.Join(s, ", ")
 }
 
-// ErrRefused: the server answered the binding request with an error.
 var ErrRefused = errors.New("the server answered with an error")
 
-// Result is a binding answer.
 type Result struct {
-	Server netip.AddrPort // the address that answered
-	Mapped netip.AddrPort // this host as the server saw it; zero when the answer named none
+	Server netip.AddrPort
+	Mapped netip.AddrPort
 }
 
-// Lookup resolves a host name; nil is the system resolver.
 type Lookup func(ctx context.Context, host string) ([]netip.Addr, error)
 
-// Probe resolves hostport's host and sends a binding request to its
-// addresses (at most maxAddrs, IPv4 ones kept first), all at once, until
-// one answers, all have failed, or ctx ends: a silent address does not use
-// up the others' time. Each address gets the request three times
-// (RFC 8489 §6.2.1's 500 ms, doubling: 3.5 s in all, inside Timeout).
 func Probe(ctx context.Context, hostport string, lookup Lookup) (Result, error) {
 	host, port, err := splitHostPort(hostport)
 	if err != nil {
@@ -113,8 +88,7 @@ func Probe(ctx context.Context, hostport string, lookup Lookup) (Result, error) 
 	for i, a := range addrs {
 		addrs[i] = a.Unmap()
 	}
-	// IPv4 first: the relay's coturn listens on its IPv4 address, so under
-	// the cap the IPv4 ones are kept.
+	// IPv4 first: the relay's coturn listens on its IPv4 address.
 	slices.SortStableFunc(addrs, func(a, b netip.Addr) int {
 		switch {
 		case a.Is4() == b.Is4():
@@ -128,7 +102,7 @@ func Probe(ctx context.Context, hostport string, lookup Lookup) (Result, error) 
 		addrs = addrs[:maxAddrs]
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	defer cancel() // the first answer ends the others
+	defer cancel()
 	type outcome struct {
 		r   Result
 		err error
@@ -166,14 +140,12 @@ func splitHostPort(hostport string) (string, uint16, error) {
 	return host, uint16(n), nil
 }
 
-// probeOne sends the request to one address, again at 500 ms and 1.5 s.
 func probeOne(ctx context.Context, to netip.AddrPort) (Result, error) {
 	c, err := net.DialUDP("udp", nil, net.UDPAddrFromAddrPort(to))
 	if err != nil {
 		return Result{}, err
 	}
 	defer c.Close()
-	// ctx ending (another address answered) ends the read at once.
 	stop := context.AfterFunc(ctx, func() { _ = c.SetReadDeadline(time.Now()) })
 	defer stop()
 	var tx [12]byte
@@ -204,9 +176,9 @@ func probeOne(ctx context.Context, to netip.AddrPort) (Result, error) {
 			if err != nil {
 				var ne net.Error
 				if errors.As(err, &ne) && ne.Timeout() {
-					break // send again
+					break
 				}
-				return Result{}, err // refused (ICMP), unreachable
+				return Result{}, err
 			}
 			mapped, ok, isErr := parse(buf[:n], tx)
 			if isErr {
@@ -223,9 +195,6 @@ func probeOne(ctx context.Context, to netip.AddrPort) (Result, error) {
 	return Result{}, context.DeadlineExceeded
 }
 
-// parse reads a binding answer to transaction tx: ok for a success, with
-// the mapped address when it names one; isErr for an error answer. Anything
-// else (another transaction, not STUN) is neither.
 func parse(b []byte, tx [12]byte) (mapped netip.AddrPort, ok, isErr bool) {
 	if len(b) < headerLen || binary.BigEndian.Uint32(b[4:]) != magicCookie || [12]byte(b[8:20]) != tx {
 		return netip.AddrPort{}, false, false
@@ -264,8 +233,6 @@ func parse(b []byte, tx [12]byte) (mapped netip.AddrPort, ok, isErr bool) {
 	return plain, true, false
 }
 
-// address decodes a (XOR-)MAPPED-ADDRESS value; key is the cookie and
-// transaction ID for the XOR form, nil for the plain one.
 func address(v, key []byte) (netip.AddrPort, bool) {
 	if len(v) < 4 {
 		return netip.AddrPort{}, false
@@ -296,10 +263,6 @@ func address(v, key []byte) (netip.AddrPort, bool) {
 	return netip.AddrPortFrom(a, port), true
 }
 
-// Main is `lem-control stun-probe HOST:PORT`. 0: an answer came, and it
-// prints which address answered and this host's address as the server saw
-// it. 3: none did, and it prints why on one line of fixed words and
-// addresses (the self-check quotes it). 2: a usage error.
 func Main(ctx context.Context, args []string, stdout, stderr io.Writer, lookup Lookup) int {
 	if len(args) != 1 {
 		fmt.Fprintln(stderr, "usage: lem-control stun-probe HOST:PORT")

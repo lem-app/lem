@@ -24,15 +24,13 @@ import (
 	"time"
 )
 
-// lcResult is one canned answer of a command.
 type lcResult struct {
 	out, errOut string
 	code        int
 }
 
-// lcRunner answers launchctl, id and plutil from scripts: each command
-// line (argv joined by spaces) has a queue of answers; the last one
-// repeats. Anything unscripted is exit 127.
+// Each argv line has a queue of answers; the last one repeats. Anything
+// unscripted is exit 127.
 type lcRunner struct {
 	answers map[string][]lcResult
 	calls   []string
@@ -54,7 +52,6 @@ func (r *lcRunner) Run(_ context.Context, argv []string) ([]byte, []byte, int, e
 	return []byte(res.out), []byte(res.errOut), res.code, nil
 }
 
-// lcClock is a fake clock: Sleep advances it.
 type lcClock struct{ now time.Time }
 
 func (c *lcClock) Now() time.Time { return c.now }
@@ -124,7 +121,6 @@ func TestLaunchdEnvironment(t *testing.T) {
 			t.Fatalf("%s=%q in %v", k, env[k], env)
 		}
 	}
-	// The account's line must be this uid's, ten fields, an absolute home.
 	for _, bad := range []string{
 		"u:*:502:20::0:0:U:/Users/u:/bin/zsh\n",      // another uid
 		"u:*:501:20:U:/Users/u:/bin/zsh\n",           // the 7-field passwd form
@@ -140,9 +136,8 @@ func TestLaunchdEnvironment(t *testing.T) {
 	}
 }
 
-// EnableNow bootstraps only a job that is not loaded. On a
-// loaded gg.lem.tmux it does nothing: a second bootstrap fails (exit 5),
-// and a restart would end every terminal.
+// On a loaded job a second bootstrap fails (exit 5), and a restart would end
+// every terminal.
 func TestLaunchdEnableNow(t *testing.T) {
 	ctx := context.Background()
 	l, r, _ := newLC()
@@ -172,7 +167,6 @@ func TestLaunchdEnableNow(t *testing.T) {
 	if err := l.EnableNow(ctx, "gg.lem.tmux.plist"); err == nil || ran(r, lc+" bootstrap gui/501 "+unitDir+"/gg.lem.tmux.plist") != 0 {
 		t.Fatalf("print exit 1: %v %v", err, r.calls)
 	}
-	// A bootstrap that fails is an error that says why.
 	l, r, _ = newLC()
 	r.on(lc+" print "+tmuxTgt, lcResult{code: 113})
 	r.on(lc+" bootstrap gui/501 "+unitDir+"/gg.lem.tmux.plist", lcResult{code: 5, errOut: "Bootstrap failed: 5: Input/output error"})
@@ -181,9 +175,8 @@ func TestLaunchdEnableNow(t *testing.T) {
 	}
 }
 
-// Bootout is asynchronous, so Stop polls print
-// until it exits 113, and Restart bootstraps only after that. Without the
-// poll the bootstrap would come while the job is still loaded (exit 5).
+// Bootout is asynchronous: without the poll for exit 113 the bootstrap would
+// come while the job is still loaded (exit 5).
 func TestLaunchdStopWaitsForTheJobToGo(t *testing.T) {
 	ctx := context.Background()
 	l, r, c := newLC()
@@ -222,7 +215,6 @@ func TestLaunchdStopWaitsForTheJobToGo(t *testing.T) {
 		t.Fatalf("gave up after %s", c.now.Sub(start))
 	}
 
-	// bootout failing otherwise, and print failing during the poll, fail.
 	l, r, _ = newLC()
 	r.on(lc+" bootout "+engineTgt, lcResult{code: 1})
 	if err := l.DisableNow(ctx, "gg.lem.engine.plist"); err == nil {
@@ -252,7 +244,6 @@ func TestLaunchdStart(t *testing.T) {
 	}
 }
 
-// Only the two Lem labels, from their plist names.
 func TestLaunchdLabels(t *testing.T) {
 	l, r, _ := newLC()
 	for _, u := range []string{"lem-engine.service", "gg.lem.engine", "gg.lem.engine.plist/../x.plist", "com.apple.x.plist", "gg.lem.Engine.plist", "gg.lem.a b.plist"} {
@@ -271,8 +262,6 @@ const listOut = "PID\tStatus\tLabel\n" +
 	"-\t3\tgg.lem.engine\n" +
 	"412\t-9\tcom.apple.other\n"
 
-// The table form of launchctl list, read
-// narrowly; a changed format fails closed.
 func TestParseLaunchctlList(t *testing.T) {
 	for _, c := range []struct {
 		out, label       string
@@ -351,9 +340,6 @@ func TestLaunchdRest(t *testing.T) {
 	}
 }
 
-// A bootstrap refused because the job is
-// turned off for this user (Login Items) says so; print-disabled is read
-// only then, and an unknown answer adds nothing.
 func TestLaunchdBootstrapSaysDisabled(t *testing.T) {
 	ctx := context.Background()
 	boot := lc + " bootstrap gui/501 " + unitDir + "/gg.lem.engine.plist"

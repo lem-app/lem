@@ -13,13 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Sign-ups: the mode and the providers, then by
-// mode. Open: the newest users and the disabled ones, then refusals and
-// allowlist entries left from an allowlist, if any. Allowlist: the entries
-// (an email entry's address hidden until Show email, one audited read per
-// entry), refused sign-ups, and users no entry admits. A bound entry's user
-// shows with their email; the entry's own address (perhaps never a user's)
-// only on Show email.
+// An email entry's own address stays hidden until Show email: one audited read per entry.
 
 import { EyeIcon } from '@phosphor-icons/react';
 import { useState, type ReactNode } from 'react';
@@ -46,7 +40,6 @@ import { useApi, useResource } from '../lib/resource';
 
 type Entry = Signups['entries'][number];
 
-/** Show email: one entry's address, read when asked. */
 function RevealEmail({ id }: { id: string }) {
   const api = useApi();
   const [state, setState] = useState<{ email: string } | { error: string } | 'loading' | null>(null);
@@ -77,7 +70,7 @@ function RevealEmail({ id }: { id: string }) {
   );
 }
 
-/** With sign-up open an entry never used is nobody waiting: no warning. */
+// With sign-up open an entry never used is nobody waiting: no warning.
 function entryColumns(now: number, open: boolean): Column<Entry>[] {
   return [
     { key: 'id', header: 'Entry', cell: (e) => <Id id={e.id} /> },
@@ -201,8 +194,6 @@ function Entries({ d, title, description }: { d: Signups; title: string; descrip
   );
 }
 
-/** Sign-up open: who signed up and who is disabled first; refusals and
- * allowlist entries, left from an allowlist, only when there are any. */
 function OpenSignups({ d }: { d: Signups }) {
   return (
     <>

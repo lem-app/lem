@@ -20,21 +20,17 @@ import (
 	"fmt"
 )
 
-// StatusFile is written by `lem engine run` on every control-channel state
-// change and read by `lem status`. It is a report, not state: nothing
-// reads it back to decide anything.
+// A report, not state: nothing reads it back to decide anything.
 const StatusFile = "status.json"
 
-// Control-channel states in Status.Control.
 const (
 	ControlConnecting   = "connecting"
 	ControlConnected    = "connected"
 	ControlDisconnected = "disconnected"
-	ControlRevoked      = "revoked" // 4010: the engine stopped retrying
-	ControlStopped      = "stopped" // the engine exited
+	ControlRevoked      = "revoked"
+	ControlStopped      = "stopped"
 )
 
-// Status is status.json.
 type Status struct {
 	PID         int    `json:"pid"`
 	Control     string `json:"control"`
@@ -43,7 +39,6 @@ type Status struct {
 	Connections int    `json:"connections"`
 }
 
-// SaveStatus writes status.json.
 func (d *Dir) SaveStatus(s Status) error {
 	b, err := json.Marshal(s)
 	if err != nil {
@@ -52,9 +47,7 @@ func (d *Dir) SaveStatus(s Status) error {
 	return d.WriteFile(StatusFile, b)
 }
 
-// LoadStatus reads status.json; ErrNotExist when the engine never ran. It
-// is lenient: status.json has no schema and is a report,
-// so members another engine version writes are ignored, not refused.
+// Lenient: members another engine version writes are ignored, not refused.
 func (d *Dir) LoadStatus() (*Status, error) {
 	b, err := d.ReadFile(StatusFile, 16<<10)
 	if err != nil {

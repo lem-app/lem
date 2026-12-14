@@ -32,13 +32,8 @@ import (
 	"github.com/lem-app/lem/internal/cp/store"
 )
 
-// `lem-control admin entitle` shows a user's limits and
-// where each comes from; sets, replaces and removes one override, with a
-// note, each audited as entitlement.set; sets a plan this release knows;
-// and refuses everything else without writing.
 func TestEntitle(t *testing.T) {
 	ctx := context.Background()
-	// The hosted deployment's plans block.
 	h := cptest.New(t, cptest.WithPlans(entitlements.FreePlan(0).PlanValues()))
 	a := h.NewBrowser()
 	a.Login("idp", cptest.Alice.Subject)
@@ -143,8 +138,7 @@ func TestEntitle(t *testing.T) {
 		t.Fatalf("a refused command was audited: %d events", n)
 	}
 
-	// A plan this release does not know, as a later release may have
-	// written it, shows as such.
+	// A plan a later release may have written.
 	if _, err := h.Core.DB.SQL().Exec(`UPDATE users SET plan = 'pro' WHERE id = ?`, alice); err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +152,6 @@ func TestEntitle(t *testing.T) {
 	if all := audits(t, h, audit.EntitlementSet); len(all) != len(evs)+1 || all[len(all)-1].Reason != "plan=free" {
 		t.Fatalf("plan change audited as %+v", all[len(evs):])
 	}
-	// Every kind of value reaches the trail as the command printed it.
 	for _, c := range [][2]string{{"relay=unlimited", "relay=unlimited"}, {"relay=0", "relay=0"},
 		{"relay=500MB", "relay=500MB"}, {"publication_days=90", "publication_days=90d"}, {"api_access=on", "api_access=on"}} {
 		h.MustAdmin("entitle", alice, c[0], "--note", "trail")
@@ -168,9 +161,6 @@ func TestEntitle(t *testing.T) {
 	}
 }
 
-// Without a plans block (a self-hosted deployment) `entitle` shows sharing
-// and publishing unlimited and says why; a plans block the release cannot
-// apply stops every admin command, as it stops the server.
 func TestEntitlePlans(t *testing.T) {
 	h := cptest.New(t)
 	a := h.NewBrowser()
@@ -199,9 +189,6 @@ func TestEntitlePlans(t *testing.T) {
 	}
 }
 
-// `admin reports --since --limit`: the newest <n> since <when>, printed
-// oldest first, with a line saying when some were left out; bad flags are
-// usage errors.
 func TestReportsSinceLimit(t *testing.T) {
 	ctx := context.Background()
 	h := cptest.New(t)
@@ -250,11 +237,9 @@ func TestReportsSinceLimit(t *testing.T) {
 	}
 }
 
-// a report's text and grant come from anyone, an anonymous visitor
-// included, and `admin reports` prints them on the operator's terminal:
-// escape sequences, other control characters, bidi overrides and line
-// breaks are not printed, so a report cannot drive the terminal or forge a
-// line of the listing.
+// Report text comes from anyone and is printed on the operator's terminal:
+// escapes, control characters, bidi overrides and line breaks must not
+// drive it or forge a listing line.
 func TestReportsCommand(t *testing.T) {
 	ctx := context.Background()
 	h := cptest.New(t)
@@ -299,9 +284,6 @@ func TestReportsCommand(t *testing.T) {
 	}
 }
 
-// `admin hold-report <id> on|off` places and lifts the legal hold, which
-// `reports` shows; an unknown report is an error, a bad id or value a
-// usage error.
 func TestHoldReport(t *testing.T) {
 	ctx := context.Background()
 	h := cptest.New(t)
@@ -328,8 +310,7 @@ func TestHoldReport(t *testing.T) {
 	if out := h.MustAdmin("hold-report", id, "off"); !strings.Contains(out, "lifted") {
 		t.Fatalf("lift: %s", out)
 	}
-	// each change is audited as report.held, in the change's
-	// transaction; a repeat that changes nothing records nothing.
+	// A repeat that changes nothing records nothing.
 	evs, err := h.Core.DB.AuditEvents(ctx, audit.ReportHeld)
 	if err != nil {
 		t.Fatal(err)

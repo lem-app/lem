@@ -1,77 +1,6 @@
 # Running Lem: the deployment bundle and its runbook
 
-The bundle in [`deploy/`](../../deploy) runs Lem's control plane and relay on two small instances; the hosted service and self-hosters run the same bundle ([`self-host.md`](self-host.md)). This page is the
-operator's runbook: what is where, provisioning, the first start, everyday operations, and what to
-do when an alarm mails. Its companions:
-
-- [`lightsail.md`](lightsail.md): every AWS resource, and the commands that create it;
-- [`backup-restore.md`](backup-restore.md): snapshots, the restore and the drill;
-- [`upgrade.md`](upgrade.md): upgrades, rollback, the monthly image bumps;
-- [`coturn.md`](coturn.md): what the relay's settings mean, and their measurements;
-- [`admin-dashboard.md`](admin-dashboard.md): the read-only admin pages, through an SSH forward.
-
-## What runs where
-
-| Instance | Container | Image | User | Network | Reads |
-|---|---|---|---|---|---|
-| CP | `nginx` | `NGINX_IMAGE` (pins.env) | 64101 | `public` (80, 443 published; no outbound NAT), `edge` | `deploy/nginx`, lego's certificates |
-| CP | `control` | `LEM_CONTROL_IMAGE` (lem.env) | 10001 | `edge` (internal), `outbound` | `/etc/lem/control/control.json`, `/etc/lem/secrets/control/*`, `/var/lib/lem/control`; makes `/var/lib/lem/admin/admin.sock` and `admin.token` with the admin dashboard on |
-| CP | `lego` (run by the timer) | `LEGO_IMAGE` | 64101 | `acme` | `/etc/lem/secrets/lego/aws-credentials`, `/var/lib/lem/lego` |
-| CP | `admin` (on demand) | `LEM_CONTROL_IMAGE` | 10001 | none | as `control` |
-| TURN | `coturn` | `COTURN_IMAGE` | 64534 | host (UDP 3478, TCP 443, UDP 49160-49999) | `deploy/turn`, `deploy/coturn`, `/etc/lem/secrets/turn/turn-secret`, lego's certificates |
-| TURN | `meter` (with `LEM_TURN_ALLOWANCE`) | `LEM_CONTROL_IMAGE` (lem.env) | 64534 | host (no listener; coturn's CLI on 127.0.0.1:5766, HTTPS out to the CP) | `/var/log/lem-coturn` (read-only), `/var/lib/lem/meter`, `/etc/lem/secrets/turn/turn-meter-key` and `turn-cli-password` (never the TURN secret) |
-| TURN | `warn` | `NGINX_IMAGE` | 64101 | `public` (9201 published) | `deploy/nginx` |
-| TURN | `lego` (run by the timer) | `LEGO_IMAGE` | 64534 | `acme` (80 published while it runs) | `/var/lib/lem/lego` |
-
-Every container: read-only root, every capability dropped, `no-new-privileges`, a memory and a
-process limit, `json-file` logs rotated at 20 MB × 10, restarted unless stopped. One exception:
-coturn keeps `NET_BIND_SERVICE` (its image's `turnserver` carries it as a file capability and the
-kernel will not execute it otherwise; it binds 443 with it); `NET_RAW` and every other capability
-are dropped. nginx binds 80 and 443 as uid 64101 because its own network namespace's
-`ip_unprivileged_port_start` is 80. No host networking but coturn's, no Docker socket in any
-container, no secret in a compose file or an image. lem-control listens on 8082 inside its own
-network namespace, reachable only from nginx over `edge`. The uids are dedicated (10001, 64101,
-64534): `provision.sh` refuses a host with an account holding one of them, so no host process owns
-a secret by accident.
-
-On the host: the bundle at `/opt/lem` (a `git archive` of the release tag), configuration in
-`/etc/lem` (root's), data in `/var/lib/lem`. Docker runs with `live-restore`; the host's nftables
-table `inet lem_host` drops new inbound connections from the provider's private network
-(`LEM_PRIVATE_DROP`; on Lightsail, 172.26.0.0/16) on the external interface, any
-container's traffic to the instance metadata service, and coturn's (uid 64534, host networking).
-
-| Host path | Mode, owner | What |
-|---|---|---|
-| `/etc/lem/lem.env` | 0600 root | the variables file ([`deploy/lem.env.example`](../../deploy/lem.env.example)) |
-| `/etc/lem/enabled/` | 0755 root | the restore gate: absent while a restore runs ([`backup-restore.md`](backup-restore.md)) |
-| `/etc/lem/instance-id` | 0644 root | the instance the gate was last opened on; a different one at boot closes it |
-| `/etc/lem/control/control.json` | 0644 root | rendered by `lem-up` from `deploy/control/control.json.template`; no secret in it |
-| `/etc/lem/secrets/control/` | 0700 10001 | `turn-secret`, `google-client-secret`, `github-client-secret` (each 0600 10001) |
-| `/etc/lem/secrets/lego/` | 0700 64101 | `aws-credentials` (0600 64101) |
-| `/etc/lem/secrets/turn/` | 0700 64534 | `turn-secret` (0600 64534), TURN instance; with a relay allowance also `turn-cli-password` and `turn-meter-key` (each 0600 64534) |
-| `/var/log/lem-coturn/` | 0750 64534 | TURN with a relay allowance: coturn's `turn.log` and the previous `turn.log.1`, which the meter reads; rotated weekly and whenever `turn.log` passes 200 MB (`LEM_COTURN_LOG_MAX_MB`), so at most about 400 MB |
-| `/var/lib/lem/meter/` | 0700 64534 | TURN with a relay allowance: the meter's `state.json` and `status` |
-| `/var/lib/lem/control/` | 0700 10001 | `control.db` (+ `-wal`, `-shm`), `permit-signing.key` (0600, made at the first start) |
-| `/var/lib/lem/lego/` | 0700 64101 (CP) or 64534 (TURN) | the ACME account key, `certificates/cp.*` or `turn.*` |
-| `/var/lib/lem/selfcheck/` | 0700 root | the self-check's state: this month's byte count, the byte stop's marker |
-| `/var/lib/lem/admin/` | 2750 10001, group `lem-admin` (off: 0700 root) | CP: the admin dashboard's socket `admin.sock` (0660) and access token `admin.token` (0640), both made by lem-control at each start when `LEM_ADMIN_DASHBOARD=on`; the directory made by provisioning and set by `lem-up` (on disk, not `/run`: Docker restarts lem-control after a reboot before `lem-up` runs) ([`admin-dashboard.md`](admin-dashboard.md)) |
-
-The host scripts, all in `deploy/bin/` and all reading `/etc/lem/lem.env` first (they refuse a
-value that does not check out):
-
-| Script | When | What |
-|---|---|---|
-| `lem-up` | boot (`lem-stack.service`), and after any change to lem.env or the bundle | renders `control.json`, sets `/var/lib/lem/admin` (and makes the `lem-admin` group, with the admin dashboard on), starts the stack; TURN: reads the addresses from the instance metadata |
-| `lem-renew` | twice a day (`lem-renew.timer`), and by hand | lego; reloads nginx (SIGHUP) or coturn (SIGUSR2) only if the certificate changed |
-| `lem-gate-boot` | every boot, before Docker (`lem-gate.service`) | closes the restore gate on a new instance id; by hand, `--same-instance` reopens a gate closed on its own instance (the metadata service must name the recorded id: [`backup-restore.md`](backup-restore.md)) |
-| `lem-selfcheck` | every 5 min (`lem-selfcheck.timer`) | warnings to the health checks; CP: a notice in the journal, never a warning, when the relay's STUN does not answer from this host (`lem-control stun-probe`); TURN: the firewall stop (coturn stopped while the loaded rules for it are neither the template's nor the installed ones: [`coturn.md`](coturn.md)) and the byte stop, enforced before the metadata is asked; with a relay allowance, the meter's status and coturn's log size |
-| `lem-signal-failure` | when the self-check fails (`OnFailure=`) | raises the warning signal (503, or the listener closed), so a dead self-check pages |
-| `lem-maintenance` | weekly window (`lem-maintenance.timer`) | reboots if, and only if, an update asked for it; TURN with a relay allowance: rotates coturn's log first |
-| `lem-admin` | by hand, CP | `lem-control admin …` (allowlist, limits, abuse reports, restore steps) |
-| `lem-backup`, `lem-restore` | by hand, CP | [`backup-restore.md`](backup-restore.md) |
-| `lem-acme-account` | once per ACME server | registers the account; `--print` the CAA values, `--route53-batch` the change batch |
-| `lem-render` | by `lem-up`; `iam-policy` by hand | the rendered `control.json` and IAM policy |
-| `lem-build-image` | on the workstation | `--release DIR`: the lem-control image from the signed release, verified; without it, the source-built fallback ([`upgrade.md`](upgrade.md)) |
+The bundle in [`deploy/`](../../deploy) runs Lem's control plane and relay on two small instances; the hosted service and self-hosters run the same bundle ([`self-host.md`](self-host.md)).
 
 ## Secrets
 
@@ -119,31 +48,14 @@ unset s
    `LEM_TURN_PUBLIC_IP`/`LEM_TURN_PRIVATE_IP` empty (TURN: they come from the instance metadata).
    `LEM_PRIVATE_DROP=172.26.0.0/16` is Lightsail's private network.
 
-2. `ssh ubuntu@HOST sudo /opt/lem/deploy/host/provision.sh`. It refuses, and changes nothing,
-   if a host account holds uid 10001, 64101 or 64534, if Ubuntu's `docker.io` is installed, or if
-   an `/etc/docker/daemon.json` exists that differs from the bundle's (merge its four settings by
-   hand, or `LEM_FORCE_DAEMON_JSON=1`). Otherwise it installs Docker from Docker's repository (key
-   fingerprint checked), writes `daemon.json`, configures unattended upgrades without reboots,
-   stops and masks `fwupd` and `multipathd` and purges `update-notifier-common` (each ran the
-   first, swapless 512 MB TURN instance out of memory, or could; never fails on their absence),
-   installs the nftables table (never through Ubuntu's `nftables.service`, whose
-   `/etc/nftables.conf` flushes the whole ruleset, Docker's included: do not enable it), makes the
-   directories (above), records this instance's id and opens the restore gate (first run only),
-   and installs and enables the units. It changes one host sysctl, on the TURN instance only:
-   `net.ipv4.ip_unprivileged_port_start = 443` (`/etc/sysctl.d/60-lem-turn.conf`, applied at
-   once), so that coturn binds 443 with no capability in effect; the CP gets none.
-   It starts no Lem container. Run
-   it again at any time; it changes only what differs, and ends with the list of what is still
-   missing.
+2. `ssh ubuntu@HOST sudo /opt/lem/deploy/host/provision.sh`. Never enable Ubuntu's
+   `nftables.service`: its `/etc/nftables.conf` flushes the whole ruleset, Docker's included. Run
+   it again at any time; it ends with the list of what is still missing.
 3. Copy the secrets in (above), and on the CP instance load the image
    ([`upgrade.md`](upgrade.md) "Getting an image onto the instance") and set `LEM_CONTROL_IMAGE`.
-4. Certificates: [`lightsail.md`](lightsail.md) steps 7 and 8 (CAA first, staging, then
-   production: after switching `LEM_ACME_SERVER` to production, `lem-renew --fresh`, never
-   `--renew-force`, which hands production the staging certificate to replace and is refused).
+4. Certificates: [`lightsail.md`](lightsail.md) steps 7 and 8.
 
-No swap file: each container's memory limit (CP 192 + 512 MB with
-lego's 256 only while it runs; TURN 256 + 32 MB, plus the meter's 64 MB with a relay allowance and
-lego's 192 while it runs) keeps the hosts inside their 1 GB each.
+No swap file: each container's memory limit keeps the hosts inside their 1 GB each.
 
 ## First start, before DNS is published
 
@@ -155,22 +67,19 @@ sudo /opt/lem/deploy/bin/lem-up
 sudo /opt/lem/deploy/bin/lem-admin list                              # one entry, not yet bound
 ```
 
-**What `systemctl` shows.** `lem-stack.service` is `Type=oneshot` with `RemainAfterExit=yes`;
-`provision.sh` enables it for the next boot but does not start it. After a hand-run `lem-up`,
-`systemctl is-active lem-stack` says `inactive` while the containers run: expected. After a boot it
-says `active` (it ran `lem-up` once and exited, `active (exited)` in `systemctl status`), or
-`failed` if that `lem-up` failed (`journalctl -b -u lem-stack`). It is no health check: the
-containers (`sudo docker ps`) and `/healthz` are. Once it is active, `systemctl start lem-stack` does
-nothing, so after any change run `lem-up` itself (or `systemctl restart lem-stack`). The first
-reboot of each instance has not been observed yet; check this then.
+**What `systemctl` shows.** After a hand-run `lem-up`, `systemctl is-active lem-stack` says
+`inactive` while the containers run: expected (`Type=oneshot`, enabled for the next boot only).
+After a boot it says `active (exited)`, or `failed` if that `lem-up` failed (`journalctl -b -u
+lem-stack`). It is no health check: the containers (`sudo docker ps`) and `/healthz` are. Once it
+is active, `systemctl start lem-stack` does nothing, so after any change run `lem-up` itself (or
+`systemctl restart lem-stack`).
 
-On both instances: `getent passwd 10001 64101 64534` prints nothing (provision.sh checked it). On the TURN instance: `sudo /opt/lem/deploy/bin/lem-up`, then `sudo ss -ulpn` and `sudo ss -tlpn`:
+On the TURN instance: `sudo /opt/lem/deploy/bin/lem-up`, then `sudo ss -ulpn` and `sudo ss -tlpn`:
 only coturn's sockets on 3478, 443 and the relay range, sshd, and Docker's 9201.
 coturn always allows its own address as a peer, so the host firewall's
 output rules are what keep relay clients off these listeners: `sudo nft list chain inet lem_host
-output` shows the 169.254.169.254 rule and four `fib daddr type local` rules for uid 64534 (without
-them `lem-up` does not start coturn and the self-check warns, and stops coturn unless the rules
-loaded are the installed ones: [`coturn.md`](coturn.md)), `sudo /opt/lem/deploy/bin/lem-selfcheck
+output` shows the 169.254.169.254 rule and four `fib daddr type local` rules for uid 64534
+([`coturn.md`](coturn.md)), `sudo /opt/lem/deploy/bin/lem-selfcheck
 status` says `host firewall: ok`, and `sysctl
 net.ipv4.ip_local_reserved_ports` shows the relay range, 49160-49999. Also on the TURN instance:
 
@@ -233,33 +142,14 @@ open tab reconnects once, without a click, if it is over within a lease. Never
 
 ### The relay allowance
 
-With `LEM_TURN_ALLOWANCE` set (the hosted service: **`7GB`**, on **both** instances; `lem.env.example`
-leaves it empty, for self-hosters), each user may
-relay that many bytes per UTC month: the user's own data, each byte the relay delivers counted
-once, whether one end or both are relayed (a relayed 1 GB download counts about 1 GB). UDP that
-strangers send at the relay ports is charged to no one. The TURN
-instance runs the relay meter (`meter`, the lem-control image, `lem-control relay-meter`) beside
-coturn: it reads coturn's log, reports each user's bytes to the CP every 10 s over HTTPS
-(`/v1/relay/report`, signed with K_m, a key derived from the TURN secret, passed by nginx from
-`LEM_TURN_REPORT_FROM` only), and ends a user's relayed sessions over coturn's CLI once the CP says
-the user is over. Over the allowance a user's connections are direct only; the dashboard says
-"Direct only: relay allowance for your machines used up" and when it resets. Usage: the
-dashboard's sidebar and Settings & security show each allowance, "Your machines: 3.2 of 7 GB".
+The hosted service sets `LEM_TURN_ALLOWANCE=7GB` on **both** instances; `lem.env.example`
+leaves it empty, for self-hosters.
 
-**Two allowances per user.** A user's connections to what others shared with them
-(a guest's terminal or app) are metered apart, under a second relay handle and a second
-allowance, `LEM_TURN_SHARED_ALLOWANCE` (CP only; empty, the hosted service's choice, is the same
-size as `LEM_TURN_ALLOWANCE`). The control plane picks the allowance from the connection's
-authorisation, never from the client. A shared app that harvests its guest's TURN credentials can
-spend only the guest's shared allowance and quota: the guest's own machines still relay. Used up,
-the shared allowance makes connections through shares direct only ("relay allowance for what is
-shared with you used up"); the other is unaffected, and the reverse. Each is a user override:
-`relay=` for their own machines, `relay_shared=` for what is shared with them. **To restrict a
+**Two allowances per user**: `relay=` for their own machines, `relay_shared=` for what is shared
+with them (`LEM_TURN_SHARED_ALLOWANCE`, CP only; empty, the hosted service's choice, is the same
+size as `LEM_TURN_ALLOWANCE`). **To restrict a
 user, set both**: `relay=0` alone leaves them relaying through anything a second account shares
-with them, at the shared allowance. (The update that brought the two pools copied every `relay`
-override there was to `relay_shared`, the note starting "migration 18, from relay:".) A person
-holds up to 2 × `user-quota` allocations, so `total-quota` should be at least 96 (the shipped 160
-is); coturn's entrypoint logs a warning at every start below 96, and still refuses below 48.
+with them, at the shared allowance.
 
 The shared allowance's default, the own one's size, gives an account a second allowance once
 anyone shares with it: two accounts sharing with each other relay 4 × the allowance a month, not
@@ -267,27 +157,13 @@ anyone shares with it: two accounts sharing with each other relay 4 × the allow
 projection sums both pools.
 
 **Restart coturn once after the CP update that brings the two pools** (`sudo docker compose -p
-lem-turn restart coturn` on the TURN instance, after the CP is up). coturn checks a credential
-only at a session's first allocation and keeps an allocation for as long as it is refreshed, so an
-allocation made before the update under a guest's one handle, which is now their own machines'
-handle, keeps holding that quota and is charged to their own allowance until it ends. A shared app
-that harvested a guest's credentials before the update could keep such allocations alive
-indefinitely. The restart drops every allocation; connections reconnect and get credentials under
-the right handle.
+lem-turn restart coturn` on the TURN instance, after the CP is up): coturn checks a credential
+only at a session's first allocation, so an allocation made before the update stays charged to the
+guest's own allowance until it ends. The restart drops every allocation.
 
-**Fail closed.** The CP refuses relay to everyone (connections go direct only; "relay is
-unavailable right now") when no report has arrived for 60 s, or when over 50 MB of relayed usage
-the meter could not attribute (a session whose allocation it did not see) was reported in 5
-minutes; its log says why at Warn (`relay: fail closed`). The meter ends every relayed session once
-its reports have gone unacknowledged for 60 s. Both clear by themselves.
-
-**Alerts, not refusals.** Five or more relay-only credentials minted in 5 minutes with no
-allocation reported is only an alert (`relay: alert` at Warn): a meter blind to allocations and a
-user whose relay-only connections never reach the offer look alike, and one user must not be able
-to turn relay off for everyone. The TURN self-check warns (the warning listener closes:
-`lem-turn-warning`) while the meter's status is not `ok`: that alert, a CP that fails closed, a
-coturn CLI that refuses the meter (a rotated password not loaded by both `coturn` and `meter`),
-coturn's log file missing, or a status file over 2 minutes old (the meter is down).
+**Fail closed.** The CP refuses relay to everyone (`relay: fail closed` at Warn) when no report has
+arrived for 60 s, or when over 50 MB of unattributed relayed usage was reported in 5 minutes. It
+clears by itself.
 
 **Keep the TURN instance on IPv4 only** for the CP: nginx passes reports from
 `LEM_TURN_REPORT_FROM`, a single IPv4 address. If either instance gets an AAAA record or an IPv6
@@ -394,48 +270,8 @@ unknown-handle reports at Warn.
 
 ### Limits and abuse reports
 
-Every user has a plan (`free`, the only one). The relay allowance of the free plan is
-`LEM_TURN_ALLOWANCE`, as above; its other limits are for sharing (behind `LEM_SHARING`).
-The block also holds the keys of publishing, which will not be built (`publications`, `publication_creates_per_day`,
-`publication_days`, `visitors_per_publication`, `visitors_per_engine`, `visitor_relay`,
-`people_per_publication`, `warning_page`, `custom_hostnames`, `api_access`): they are still
-required and checked, and nothing enforces them. They come from the **`plans` block** of
-`control.json`:
-
-- **No `plans` block: sharing is not limited.** This is what an unset `LEM_PLANS`
-  gives (below), as before this release: every count is `unlimited`, `publication_days` is 90
-  (the engine's longest grant), the warning page is on and API access off. `lem-admin entitle`
-  says "this deployment configures no plans". Relay is still metered by `LEM_TURN_ALLOWANCE` alone.
-- **A `plans` block** sets the free plan's limits. It must hold `free` (the only plan this release
-  knows; another name is refused), and `free` must hold every key but `relay` (which stays
-  `turn.allowance`; a `relay` key is refused), each in the syntax `entitle` takes (below; a count
-  may be a JSON number). A user whose stored plan is one this release does not know gets the free
-  plan's limits, never unlimited. An unknown key, a missing key, a key written twice (in any case)
-  or a bad value stops `lem-control` and every `lem-admin` command at start, with the reason.
-- **Without a `plans` block, `lem-control` logs a warning at every start** ("no plans block in the
-  configuration: sharing and publishing are not limited"; publishing is withdrawn, so this means
-  sharing), so a hosted `control.json` that lost its block does not go unnoticed.
-- **Sharing needs explicit choices.** A deployment that turns sharing on (the bundle's
-  `LEM_SHARING=on`, which renders `"sharing": {"enabled": true}`; `sharing.enabled` or
-  `LEM_SHARING_ENABLED` by hand) must set `LEM_PLANS` to `free` or `unlimited` and `LEM_ABUSE_CONTACT`
-  to its abuse mailbox: `lem-render` and `lem-up` refuse to go on otherwise, and `lem-control` refuses
-  to start with sharing on and no `plans` block or no `abuse_contact`, each naming what to set.
-- **Own tabs are off by default** (a terminal or app opened in a browser tab of its own,
-  under a `t` label host, outside the Workspace). The bundle's `LEM_OWN_TABS=on` in `lem.env` turns
-  them on: `lem-render` writes `"own_tabs": {"enabled": true}` into `control.json`, and `lem-up`
-  installs it and restarts `lem-control`; `off` (the default) or unset writes nothing, and any other
-  value (`1`, `true`) is refused, naming the variable. By hand, `own_tabs.enabled` in
-  `control.json`, or `lem-control`'s own `LEM_OWN_TABS=1` (a boolean, read from `lem-control`'s
-  environment, which the bundle does not pass). They take effect only where the resource frames are
-  on another site than the dashboard (`origin_suffix` on another registrable domain, the check app
-  sharing uses): on a same-site deployment they stay off and `lem-control` logs so at start, and
-  `lem-render` (so `lem-up`) warns when `LEM_ORIGIN_SUFFIX` is the dashboard's parent domain or under
-  it, as sharing apps is only logged, not refused. Off, `POST /v1/tabs` and
-  every `/__lem/tab/` route answer `not_found` and a `t` host gets the refusal page. No edge change:
-  `t` hosts are label hosts, already under the wildcard certificate and DNS name, and the edge already
-  strips `Cookie` there. A guest's tab needs sharing on too.
-- **`LEM_PANES` is retired** (workspaces and panes are the only Workspace view): any
-  value in `lem.env`, and `panes` in `control.json`, is accepted and ignored; both may be removed.
+The bundle writes the `plans` block of `control.json` from `LEM_PLANS` in `lem.env`. **The hosted deployment sets
+`LEM_PLANS=free`.**
 
 **Recovering from a bad block.** While the block is refused, `lem-control` does not start and no
 `lem-admin` command runs: each prints the reason (`config: plans.free.shares ...`) and exits.
@@ -443,100 +279,10 @@ Correct `LEM_PLANS` in `lem.env` (or, for a hand-edited `control.json`, the bloc
 `sudo /opt/lem/deploy/bin/lem-up`, which renders `control.json` again and restarts `lem-control`;
 `lem-admin` works again at once. Nothing in the database depends on the block.
 
-The bundle writes the block from `LEM_PLANS` in `lem.env`, which has no default: `free` writes
-the free plan below; `unlimited` writes a block in which every limit
-is `unlimited` (`publication_days` 90, the warning page on, API access off); unset or empty writes
-no block. Any other value is refused by `lem-render` and `lem-up`. A test (`TestBundlePlans` in
-`internal/cp/entitlements`) checks both blocks against lem-control's own figures. **The hosted deployment sets
-`LEM_PLANS=free`.** The block `free` writes, at the top level, is the one in
-`internal/cp/config/example.json`:
-
-```json
-"plans": {
-  "free": {
-    "invitations_per_day": 20, "invitations_pending": 20, "shares": 25,
-    "people_per_resource": 10, "guest_connections": 8, "publications": 3,
-    "publication_creates_per_day": 20, "publication_days": 30,
-    "visitors_per_publication": 20, "visitors_per_engine": 50, "visitor_relay": "5GB",
-    "people_per_publication": 10, "warning_page": "on", "custom_hostnames": 1, "api_access": "off"
-  }
-}
-```
-
 The operator changes one limit for one user with an **override**, which a running control
 plane reads at the user's next connection (for relay, also at the meter's next report, which ends
 relayed sessions over a lowered allowance within about 10 s). `<user-id>` is the `u_…` id that
-`lem-admin list` shows.
-
-```sh
-sudo /opt/lem/deploy/bin/lem-admin entitle u_01J…                                   # the plan, every limit, and where each comes from
-sudo /opt/lem/deploy/bin/lem-admin entitle u_01J… relay=20GB --note "conference demo"  # an override; the note is required
-sudo /opt/lem/deploy/bin/lem-admin entitle u_01J… relay=default                     # remove it: the plan's value again
-sudo /opt/lem/deploy/bin/lem-admin entitle u_01J… relay_shared=20GB --note "demo"     # what is shared with them: its own allowance
-sudo /opt/lem/deploy/bin/lem-admin entitle u_01J… plan=free                         # set the plan
-```
-
-Values: a whole number or `unlimited` for counts; `unlimited`, `0` or bytes (`500MB`, `7GB`) for
-`relay` and `visitor_relay`; whole days, at most 90 (the engine's longest grant), for
-`publication_days`; `on` or `off` for `warning_page` and `api_access`. `relay=0` turns relay off for
-that user (direct only); `relay=unlimited` removes their limit and their usage line. Without
-`LEM_TURN_ALLOWANCE` nothing is metered, and a relay override does nothing (the command says so).
-These commands come with migration 13: a control plane from before it refuses the migrated
-database, so rolling that upgrade back is restoring the snapshot taken before it
-([`upgrade.md`](upgrade.md), "Migration 13"). `lem-admin help` lists the keys. Each change is recorded in the audit table as
-`entitlement.set`, with the user and what was set (`relay=20GB`, `relay.cleared`, `plan=free`);
-the note stays in `entitlement_overrides`.
-
-**Abuse reports** (from Lem users) are kept in the database for a year (the control plane
-deletes older ones every hour) and read with `lem-admin
-reports`:
-
-```sh
-sudo /opt/lem/deploy/bin/lem-admin reports                          # the newest 100
-sudo /opt/lem/deploy/bin/lem-admin reports --since 7d               # made in the last 7 days (newest 100 of them)
-sudo /opt/lem/deploy/bin/lem-admin reports --since 2026-01-01T00:00:00Z --limit 1000
-```
-
-`--since` takes a number of days (`7d`) or an RFC 3339 time; `--limit` is 1 to 1000 (default 100).
-The list holds the newest `--limit` reports made since `--since`, printed oldest first, and its last
-line says when older ones were left out. Each report: id, time, category, reporter (`anonymous` for
-one not signed in), the user or grant reported, and the reporter's text, printed with control and
-bidi characters removed. The categories are `phishing`, `malware`, `csam`, `copyright`, `spam` (an
-unwanted invitation or share), `impersonation` (someone posing as another person or as Lem),
-`harassment` (abuse aimed at the reporter) and `other`.
-
-A report under a legal hold is never deleted, whatever its age, until the hold is lifted:
-
-```sh
-sudo /opt/lem/deploy/bin/lem-admin hold-report <report-id> on       # kept past the year; listed as "held"
-sudo /opt/lem/deploy/bin/lem-admin hold-report <report-id> off      # the year applies again
-```
-
-Each change of a hold is audited (`report.held`, reason `on=<report-id>` or `off=<report-id>`),
-in the same transaction. The hold column comes with migration 14, as do sharing's tables; a `csam` report is never deleted
-either way. A report from that release on has an id of `rpt` and a ULID, no separator
-(`rpt01JDX5Q0Z8K3M4N5P6R7S8T9RP`).
-
-Every report is filed through one intake with in-memory limits (a restart forgets them; the intake
-holds no IP address, only the reporter's /24 or /48): **10 an hour** per reporting user, **20 an
-hour** per source network, **20 a day** naming one user or one grant, and **500 a day** for the
-deployment. A report over a limit is refused and not stored; so is one naming a grant that does not
-exist. Every refusal names the abuse mailbox, `LEM_ABUSE_CONTACT` in `lem.env` (`abuse_contact` in
-`control.json`), so the reporter can write there
-instead.
-
-`csam` reports are limited apart, so that nobody can fill a limit to keep one out: the shared daily
-cap and the per-subject limit never refuse one. Only the reporter's own network (**3 a day**) and the
-reporting user (**3 a day**), besides the hourly limits above, do. Past **1,000** `csam` reports in a
-day, each is still stored, with its text cut to 280 bytes (the subjects and the time are kept).
-
-The network limits hold at most 10,000 networks each and never forget a live one to make room.
-While the hourly one is full, anonymous reports from the networks it does not hold share **100 an
-hour**, and a signed-in reporter is held by their own limit. The control plane logs once a day when
-the table fills or the `csam` ceiling is reached.
-
-This release has no way to file a report yet (sharing brings the report action); the list is
-empty until then.
+`lem-admin list` shows. `lem-admin help` lists the keys.
 
 The control plane logs new reports as a warning, at most once an hour, with the count since the last
 line, and once a day if the daily cap is reached:
@@ -571,119 +317,29 @@ quotas anyway.
 Credentials minted with the old secret before the restart stop working at once (coturn checks the
 key at each new allocation); the dashboard reconnects with new ones.
 
-### TLS: post-quantum key exchange and P-384 keys
+### TLS
 
-What the bundle sets: nginx prefers the hybrid
-X25519MLKEM768, then P-384, then X25519 and P-256, and keeps TLS 1.2 for Route 53's HTTPS check;
-coturn's `turns:` keeps TLS 1.2-1.3 with OpenSSL's default groups (the hybrid first); both
-certificates get P-384 keys. **This bundle includes v0.1.4's control plane: deploy it only once
-v0.1.4 is live.** Do the CP first, the TURN host separately at a quiet time (a coturn restart ends
-every relayed session).
+**Before restarting nginx on a new bundle**, test the new configuration: `nginx -t` in a one-off container with
+exactly the compose files and variables `lem-up` uses (the running nginx is untouched):
 
-From the workstation, an `openssl` of 3.5 or later knows the group names. Without one, the pinned
-coturn image's (OpenSSL 3.5.7), in a checkout: `. deploy/pins.env; ossl() { docker run --rm -i
---entrypoint openssl "$COTURN_IMAGE" "$@"; }`, then `ossl` for `openssl` below.
+```sh
+sudo bash -c '. /opt/lem/deploy/bin/lem-common.sh && lem_load && lem_compose run --rm --no-deps -T nginx nginx -t -c /etc/lem-nginx/nginx.conf'
+#   nginx: configuration file /etc/lem-nginx/nginx.conf test is successful
+```
 
-**The CP instance.**
+Anything else: stop here, the running nginx still serves the old configuration.
 
-1. **Baseline**, from the workstation, kept for step 5:
+**A key type change.** lego does not re-issue for a key type change alone, so force one renewal:
 
-   ```sh
-   for h in app.example.org aaaaaaaaaaaaaaaaaaaaa.u.example.org; do
-     echo | openssl s_client -connect app.example.org:443 -servername "$h" -showcerts 2>/dev/null | grep -E '^ *[0-9] s:|^ +i:|a:PKEY'
-   done | tee tls-before.txt      # the leaf: a:PKEY id-ecPublicKey, 256 (bit); i: Let's Encrypt, CN = E<n>
-   curl -sS https://app.example.org/healthz                                     # ok
-   ```
+```sh
+sudo /opt/lem/deploy/bin/lem-renew --renew-force   # must end "a new certificate (...)" and "nginx reloaded"
+```
 
-2. **The image.** On the CP instance, the running nginx must be the pinned one (OpenSSL 3.5.9;
-   an older OpenSSL refuses the new `ssl_ecdh_curve` line):
-
-   ```sh
-   . /opt/lem/deploy/pins.env
-   [ "$(sudo docker inspect --format '{{.Config.Image}}' lem-cp-nginx-1)" = "$NGINX_IMAGE" ] && echo pinned
-   ```
-
-   Then bring the bundle to the new commit (as [`upgrade.md`](upgrade.md) step 3 does).
-3. **Test the new configuration** before anything loads it: `nginx -t` in a one-off container with
-   exactly the compose files and variables `lem-up` uses (the image renders the templates first; the
-   running nginx is untouched):
-
-   ```sh
-   sudo bash -c '. /opt/lem/deploy/bin/lem-common.sh && lem_load && lem_compose run --rm --no-deps -T nginx nginx -t -c /etc/lem-nginx/nginx.conf'
-   #   nginx: configuration file /etc/lem-nginx/nginx.conf test is successful
-   ```
-
-   Anything else: stop here, the running nginx still serves the old configuration. The bundle
-   test runs this command and sees it refuse an unknown group. Then `sudo /opt/lem/deploy/bin/lem-up`
-   (it recreates nginx only when its compose service changed, which this change does not; nginx and
-   coturn read their configuration by bind mount, so `lem-up` does not reload it).
-4. **Restart nginx** (connections drop for a second; tabs reconnect), then check at once:
-
-   ```sh
-   sudo docker compose -p lem-cp restart nginx
-   curl -sS https://app.example.org/healthz                                                    # ok
-   echo | openssl s_client -connect app.example.org:443 -servername app.example.org 2>&1 | grep 'Negotiated TLS1.3 group'
-   #   Negotiated TLS1.3 group: X25519MLKEM768
-   echo | openssl s_client -connect app.example.org:443 -servername app.example.org -groups X25519:secp384r1 2>&1 | grep 'Peer Temp Key'
-   #   Peer Temp Key: ECDH, secp384r1, 384 bits   (a classical client: P-384, by HelloRetryRequest)
-   ```
-
-   And in a browser: open `https://app.example.org` in Chrome, DevTools, Security: the connection is
-   TLS 1.3 with X25519MLKEM768. (Browsers meet the new group order only now; the bundle test replays
-   Go's handshakes, not a browser's.) **Rollback:** put the previous bundle's
-   `deploy/nginx/templates/lem.conf.template` back and restart nginx.
-5. **The key.** lego does not re-issue for a key type change alone, so force one renewal:
-
-   ```sh
-   sudo /opt/lem/deploy/bin/lem-renew --renew-force   # must end "a new certificate (...)" and "nginx reloaded"
-   ```
-
-   It uses the existing ACME account (its key keeps its type; CAA binds the account, not the key
-   type) and the same CA, so ARI's `replaces` is accepted; not `--fresh`, which is for a change of
-   CA. lem-renew reloads only a matching pair: if the new key and certificate do not match it says
-   so, exits non-zero and leaves the running nginx on its previous pair (do not restart nginx then;
-   run it again). The reload is a SIGHUP: WebSockets are kept. Then, from the workstation, the
-   baseline again:
-
-   ```sh
-   for h in app.example.org aaaaaaaaaaaaaaaaaaaaa.u.example.org; do
-     echo | openssl s_client -connect app.example.org:443 -servername "$h" -showcerts 2>/dev/null | grep -E '^ *[0-9] s:|^ +i:|a:PKEY'
-   done | tee tls-after.txt; diff tls-before.txt tls-after.txt
-   #   the leaf's a:PKEY now 384 (bit), for both names; its issuer still Let's Encrypt's ECDSA
-   #   intermediate (CN = E<n>); the chain above it unchanged in kind
-   ```
-
-   and on the instance, that the files lego left are a pair (the same digest twice):
-
-   ```sh
-   sudo sh -c 'openssl x509 -noout -pubkey -in /var/lib/lem/lego/certificates/cp.crt | sha256sum; openssl pkey -pubout -in /var/lib/lem/lego/certificates/cp.key | sha256sum'
-   ```
-
-   Watch the `lem-app-https` alarm for at least 5 minutes. Route 53's checker offers TLS 1.2 or
-   older (its documentation), and with a P-384 certificate a TLS 1.2 client must list P-384. If the
-   check turns red now and nothing else explains it, that is the reason, and it is a false alarm,
-   not an outage: no DNS record uses the health check (it only feeds the alarm), and browsers and
-   engines are served. **Rollback:** `EC256` back in `deploy/control/compose.yaml` and another forced
-   renewal. Mind Let's Encrypt's limit of 5 certificates for the same names a week: this step, a
-   rollback and its retry use three.
-
-**The TURN instance**, at a quiet time:
-
-1. Bring the bundle to the new commit, `sudo /opt/lem/deploy/bin/lem-up`, then
-   `sudo docker compose -p lem-turn restart coturn` (it ends every relayed session; the dashboard
-   reconnects). From the workstation:
-
-   ```sh
-   echo | openssl s_client -connect turn.example.org:443 -servername turn.example.org 2>&1 | grep 'Negotiated TLS1.3 group'
-   #   Negotiated TLS1.3 group: X25519MLKEM768
-   ```
-
-   **Rollback:** the previous bundle's `deploy/coturn/turnserver.conf`, restart coturn.
-2. `sudo /opt/lem/deploy/bin/lem-renew --renew-force` (must end "a new certificate (...)" and
-   "coturn reloaded its certificate"; SIGUSR2 keeps sessions), then the same checks: the leaf
-   `a:PKEY` 384 (bit) and the issuer's kind unchanged (`-showcerts` before and after, on
-   `turn.example.org:443`), and the pair on the instance (`turn.crt`, `turn.key` under
-   `/var/lib/lem/lego/certificates`). Rollback: `EC256` in `deploy/turn/compose.yaml`, forced renewal.
+Route 53's checker offers TLS 1.2 or
+older (its documentation), and with a P-384 certificate a TLS 1.2 client must list P-384. If the
+`lem-app-https` check turns red now and nothing else explains it, that is the reason, and it is a false alarm,
+not an outage: no DNS record uses the health check (it only feeds the alarm), and browsers and
+engines are served.
 
 ### The byte stop tripped
 
@@ -732,12 +388,3 @@ TURN instance"), with `sudo /opt/lem/deploy/bin/lem-selfcheck seed <GB>`.
 
 An alarm you cannot explain within a day: take a manual snapshot of `lem-cp` and stop the
 instance's public traffic (`put-instance-public-ports` with SSH only) before investigating further.
-
-## The bundle test
-
-`scripts/bundle-test.sh` runs both production compose files, the bundle's scripts and its
-configuration in containers, with no route out, against fakes (a throwaway CA, Let's Encrypt's test
-server, a Route 53 that enforces the rendered IAM policy, the fake OIDC provider), and for every
-security-relevant setting plants the defect and sees its check fail. [`deploy/test/README.md`](../../deploy/test/README.md)
-lists what it proves and what only a real instance can show (provisioning, nftables, the systemd
-units and their ordering, CAA, AWS itself: the drill and the first start above check them).

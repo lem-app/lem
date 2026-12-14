@@ -1,16 +1,5 @@
 # Lem License FAQ
 
-## Table of Contents
-
-- [General Questions](#general-questions)
-- [Using Lem](#using-lem)
-- [Modifying Lem](#modifying-lem)
-- [Distributing Lem](#distributing-lem)
-- [Commercial Use](#commercial-use)
-- [Contributing](#contributing)
-
----
-
 ## General Questions
 
 ### What license is Lem under?
@@ -238,14 +227,8 @@ We can offer:
 
 **You do.** You keep the copyright in your contributions.
 
-Before your first pull request is merged you sign the [Contributor License Agreement](./CLA.md),
-adapted from the Apache Software Foundation's Individual CLA. You sign once, through the CLA
-Assistant link on your first pull request. Under it you:
-- grant the maintainer and recipients of Lem a permanent copyright licence to your contribution,
-  including the right to sublicense it, and a licence to any of your patents it needs
-- confirm the contribution is yours to give
-
-See [CONTRIBUTING.md](./CONTRIBUTING.md#contributor-license-agreement) for how to sign.
+Before your first pull request is merged you sign the [Contributor License Agreement](./CLA.md):
+see [CONTRIBUTING.md](./CONTRIBUTING.md#contributor-license-agreement) for how.
 
 ### Why a CLA and not just a sign-off (DCO)?
 
@@ -308,17 +291,6 @@ AGPL is internationally recognized, but:
 ### I have a specific licensing question
 
 We're happy to help! Contact us at: blake@lem.gg
-
-### Do you offer commercial licenses?
-
-**Yes!** If AGPL doesn't work for your use case, we can provide:
-
-- Proprietary/dual-licensing
-- OEM and embedded licenses
-- Custom licensing terms
-- Enterprise support agreements
-
-Contact: blake@lem.gg
 
 ### Where can I read the full license?
 

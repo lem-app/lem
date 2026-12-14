@@ -13,13 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * Sign-out bookkeeping: every app origin this profile framed, as
- * {user_id, core}, in the dashboard's own localStorage. Sign-out clears each
- * one; a load for another user clears the other users' entries first.
- * Terminal origins store nothing and are not recorded.
- */
-
 export const ORIGINS_KEY = 'lem.origins.v1';
 
 export interface OriginEntry {
@@ -59,12 +52,8 @@ export function recordOrigin(storage: Storage, entry: OriginEntry): void {
   }
 }
 
-/**
- * When each recorded origin was last framed, by any tab of this profile
- * (ms): an app share's tidy (guest-origins.ts) never moves an origin framed
- * after the list it judged by was asked for. Same storage, same lifetime as
- * the recorded list: sign-out removes it.
- */
+// An app share's tidy never moves an origin framed after the list it judged by was asked for.
+// Sign-out removes it with the recorded list.
 export const FRAMED_KEY = 'lem.origins-framed.v1';
 
 const framedKey = (e: OriginEntry) => `${e.user_id} ${e.core}`;
@@ -88,7 +77,6 @@ export function markFramed(storage: Storage, entry: OriginEntry, at: number = Da
   storage.setItem(FRAMED_KEY, JSON.stringify(m));
 }
 
-/** When `entry` was last framed; 0 if never (or not known). */
 export function framedAt(storage: Storage, entry: OriginEntry): number {
   return readFramed(storage)[framedKey(entry)] ?? 0;
 }

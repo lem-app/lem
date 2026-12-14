@@ -27,52 +27,31 @@ import (
 	"github.com/lem-app/lem/internal/cp/audit"
 )
 
-// Abuse reports (migration 13): one table for
-// reports from Lem users and from anonymous visitors, read by the operator
-// with lem-control admin reports. Reports arrive through
-// internal/cp/reports, which applies the intake limits; the report actions
-// and the report form that call it come with sharing and publishing.
-
-// ReportReasons are the categories a report takes: phishing, malware,
-// csam, copyright, other, and the three a report on an invitation or a
-// share adds: spam, an
-// unwanted invitation; impersonation, someone posing as another person
-// or as Lem; harassment, abuse aimed at the reporter. The code checks them
-// (AddReport), not the table, so that a category is added without
-// rebuilding it.
+// Checked in code, not by the table, so a category is added without rebuilding it.
 var ReportReasons = []string{"phishing", "malware", "csam", "copyright", "spam", "impersonation", "harassment", "other"}
 
-// MaxReportText is the most bytes of a report's text.
 const MaxReportText = 4000
 
-// ReportRetention is how long a report is kept (1 year); PruneReports
-// removes older ones.
 const ReportRetention = 365 * 24 * time.Hour
 
-// MaxReportsListed bounds one ReportsPage.
 const MaxReportsListed = 1000
 
-// Report is one abuse report.
 type Report struct {
-	ID             string // rpt and a ULID (ReportIDPattern)
+	ID             string
 	CreatedAt      time.Time
-	ReporterUserID string // "" for an anonymous visitor
-	SubjectUserID  string // a user reported, or ""
-	SubjectGrantID string // a grant reported (a share or a publication), or ""
-	Reason         string // one of ReportReasons
-	Text           string // the reporter's words, as given; may be empty
-	// Held is the operator's legal hold: a held report
-	// is never pruned. AddReport ignores it; SetReportHold sets it.
-	Held bool
+	ReporterUserID string
+	SubjectUserID  string
+	SubjectGrantID string
+	Reason         string
+	Text           string
+	Held           bool
 }
 
-// ReportIDPattern is a report's ID: rpt and an upper-case Crockford ULID,
-// letters and digits only, so that an audit reason can name it.
+// Letters and digits only, so that an audit reason can name it.
 const ReportIDPattern = `^rpt[0-9A-HJKMNP-TV-Z]{26}$`
 
 var reportIDRE = regexp.MustCompile(ReportIDPattern)
 
-// ErrBadReport is AddReport's refusal of a report outside its rules.
 var ErrBadReport = errors.New("store: not a valid report")
 
 var grantIDRE = regexp.MustCompile(`^[\x21-\x7e]{1,255}$`)
@@ -86,9 +65,6 @@ func validReason(r string) bool {
 	return false
 }
 
-// Validate is AddReport's check of r, without the database: an ID and a
-// time, a subject, a grant that is an identifier, a known reason, and text
-// of valid UTF-8 within MaxReportText. Its refusals wrap ErrBadReport.
 func (r Report) Validate() error {
 	switch {
 	case r.ID == "" || r.CreatedAt.IsZero():
@@ -109,11 +85,7 @@ func (r Report) Validate() error {
 	return nil
 }
 
-// AddReport stores r and records report.received with it, in one
-// transaction: the reporter as the actor (none for an anonymous visitor)
-// and the reason as the event's reason. Its text is kept as given, valid
-// UTF-8 of at most MaxReportText bytes, and is never part of the audit
-// event; whoever shows it makes it printable.
+// The text is never part of the audit event; whoever shows it makes it printable.
 func (d *DB) AddReport(ctx context.Context, r Report) error {
 	if err := r.Validate(); err != nil {
 		return err
@@ -133,7 +105,6 @@ func (d *DB) AddReport(ctx context.Context, r Report) error {
 const reportCols = `id, created_at, coalesce(reporter_user_id, ''), coalesce(subject_user_id, ''),
 	coalesce(subject_grant_id, ''), reason, text, held`
 
-// Reports returns every report, oldest first.
 func (d *DB) Reports(ctx context.Context) ([]Report, error) {
 	rows, err := d.db.QueryContext(ctx, `SELECT `+reportCols+` FROM reports ORDER BY created_at, id`)
 	if err != nil {
@@ -142,10 +113,7 @@ func (d *DB) Reports(ctx context.Context) ([]Report, error) {
 	return scanReports(rows)
 }
 
-// ReportsPage returns the newest limit reports made at or after since
-// (the zero time: all), oldest first among them, and how many reports
-// match in all: a listing cut at limit drops the oldest, never the newest.
-// limit is 1 to MaxReportsListed.
+// A listing cut at limit drops the oldest, never the newest.
 func (d *DB) ReportsPage(ctx context.Context, since time.Time, limit int) (rs []Report, matching int, err error) {
 	if limit < 1 || limit > MaxReportsListed {
 		return nil, 0, fmt.Errorf("store: report limit %d out of 1-%d", limit, MaxReportsListed)
@@ -166,18 +134,10 @@ func (d *DB) ReportsPage(ctx context.Context, since time.Time, limit int) (rs []
 	return rs, matching, err
 }
 
-// ReasonCSAM is the report category that is never pruned (PruneReports)
-// and has its own intake allowance (internal/cp/reports).
 const ReasonCSAM = "csam"
 
-// PruneReports deletes the reports made before before (ReportRetention)
-// and returns how many went. A report's audit event
-// (report.received) stays: it carries no report text.
-//
-// A csam report is never deleted here: it is kept a year from
-// the report to NCMEC, not from its own arrival, and the table does not
-// record that report; only the operator removes one. Neither is a held
-// report (SetReportHold, the operator's legal hold), whatever its age.
+// A csam report is kept a year from the report to NCMEC, which the table does
+// not record, so only the operator removes one.
 func (d *DB) PruneReports(ctx context.Context, before time.Time) (int64, error) {
 	res, err := d.db.ExecContext(ctx, `DELETE FROM reports WHERE created_at < ? AND reason <> ? AND held = 0`,
 		unix(before), ReasonCSAM)
@@ -187,11 +147,6 @@ func (d *DB) PruneReports(ctx context.Context, before time.Time) (int64, error) 
 	return res.RowsAffected()
 }
 
-// SetReportHold places (held true) or lifts the operator's legal hold on
-// a report, and reports whether that changed anything. A change records
-// report.held (Reason "on=<id>" or "off=<id>") at now in the same
-// transaction; no change records nothing. ErrNotFound if there is no
-// such report.
 func (d *DB) SetReportHold(ctx context.Context, id string, held bool, now time.Time) (changed bool, err error) {
 	err = d.tx(ctx, func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx, `UPDATE reports SET held = ? WHERE id = ? AND held <> ?`, held, id, held)

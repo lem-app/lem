@@ -13,22 +13,11 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-/**
- * app.discover: which loopback ports a machine could
- * serve as an app now, asked only when the owner opens Connect an app or
- * presses refresh. The answer travels through the control plane, which
- * must not read it: each request carries a fresh P-256 public key
- * (reply_key), the engine seals its answer to it, and only this page,
- * holding the non-extractable private key, opens it. Nothing is kept.
- *
- *   Z      = ECDH(r, E)
- *   okm    = HKDF-SHA256(Z, salt = E ‖ R, info = "lem-app-discover-v1" ‖ 0x00 ‖ key, 44 bytes)
- *   answer = AES-256-GCM-Open(okm[:32], nonce okm[32:44], sealed[65:])
- *
- * The opened answer is checked against the contract (app_discovery) before
- * it is given a type. Its titles are text a local program chose: the
- * dialog renders them as text only.
- */
+// The control plane relays the answer and must not read it: the engine seals it to this request's
+// non-extractable P-256 key. okm = HKDF-SHA256(ECDH(r, E), salt E ‖ R, info "lem-app-discover-v1" ‖
+// 0x00 ‖ key, 44);
+// AES-256-GCM with okm[:32], nonce okm[32:44]. Titles are a local program's text: render as text
+// only.
 
 import { decodeBase64Url, encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import { parseStrictJSON, validateType } from '@lem/runtime/lem-wire.js';
@@ -38,7 +27,6 @@ import type { OperationResult, Signaling } from './signaling';
 import type { OperationDoc, ProblemCode } from './types';
 import { encodeOperation, SCHEMA } from './wire';
 
-/** One port the machine could serve (schema discovered_listener). */
 export interface DiscoveredListener {
   port: number;
   addr: '127.0.0.1' | '::1';
@@ -49,7 +37,6 @@ export interface DiscoveredListener {
   title?: string;
 }
 
-/** app.discover's answer (schema app_discovery). */
 export interface AppDiscovery {
   v: 1;
   listeners: DiscoveredListener[];
@@ -57,15 +44,11 @@ export interface AppDiscovery {
 }
 
 export type DiscoverOutcome =
-  | { kind: 'listed'; discovery: AppDiscovery }
-  /** The engine or the control plane does not do app.discover: the dialog
-   * is shown as before, with the port field alone. */
-  | { kind: 'unsupported' }
-  | { kind: 'error'; message: string };
+  { kind: 'listed'; discovery: AppDiscovery } | { kind: 'unsupported' } | { kind: 'error'; message: string };
 
 export const DISCOVER_INFO = 'lem-app-discover-v1';
 const P256_LEN = 65;
-/** wire.MaxDiscoveryBytes: the opened answer's cap. */
+// Must match wire.MaxDiscoveryBytes.
 const MAX_ANSWER_BYTES = 56 << 10;
 const DISCOVER_TIMEOUT_MS = 20_000;
 
@@ -82,7 +65,6 @@ function concat(a: Uint8Array, b: Uint8Array): Uint8Array<ArrayBuffer> {
   return out;
 }
 
-/** A fresh key pair for one request: the private key cannot be exported. */
 export async function discoverKeyPair(): Promise<{ privateKey: CryptoKey; publicRaw: Uint8Array }> {
   const s = subtle();
   if (s === null) throw new Error('this browser has no Web Crypto here');
@@ -91,8 +73,6 @@ export async function discoverKeyPair(): Promise<{ privateKey: CryptoKey; public
   return { privateKey: pair.privateKey, publicRaw };
 }
 
-/** Opens a sealed answer with the request's private key; throws when it
- * does not open (another key, another operation key, a changed byte). */
 export async function openDiscovery(
   privateKey: CryptoKey,
   publicRaw: Uint8Array,
@@ -115,7 +95,6 @@ export async function openDiscovery(
   return new Uint8Array(await s.decrypt({ name: 'AES-GCM', iv: okm.slice(32, 44) }, aes, ct));
 }
 
-/** The opened bytes as a checked AppDiscovery; throws WireError or Error. */
 export function decodeDiscovery(plain: Uint8Array): AppDiscovery {
   if (plain.length > MAX_ANSWER_BYTES) throw new Error('the answer is over its cap');
   const text = new TextDecoder('utf-8', { fatal: true }).decode(plain);
@@ -133,21 +112,12 @@ export function appDiscover(machineId: string, replyKey: string): OperationDoc {
   };
 }
 
-/** The refusals that mean the machine or its control plane has no app.discover. */
 const UNSUPPORTED: ReadonlySet<ProblemCode> = new Set<ProblemCode>([
   'engine_outdated',
   'bad_request',
   'not_found',
 ]);
 
-/**
- * Asks the machine once. A refusal of the request itself is 'unsupported'
- * when it means app.discover is not there (engine_outdated: the session
- * has no app discovery; bad_request: a control plane older than
- * app.discover, which does not know the kind; not_found) and an error
- * otherwise, never retried: the owner presses refresh. Nothing is sent
- * after `signal` aborts.
- */
 export async function discoverApps(
   api: Api,
   signaling: Signaling,
@@ -171,7 +141,7 @@ export async function discoverApps(
     const result = new Promise<OperationResult | null>((resolve) => {
       settle = resolve;
     });
-    // Subscribed before the request is sent: a result routed before is lost.
+    // Subscribed before the request is sent: a result routed earlier is lost.
     off = signaling.onOperation(doc.key, (m) => {
       if (m.machine_id === machineId && (m.state === 'succeeded' || m.state === 'failed')) settle(m);
     });

@@ -15,19 +15,15 @@
 
 import { useSyncExternalStore } from 'react';
 
-/** The dashboard's routes. The control plane serves index.html for each. */
 export type Route =
   | { name: 'home' }
   | { name: 'apps' }
   | { name: 'terminals' }
-  /** The workspace; `plural`: at /workspaces, the view's path,
-   * where /workspace redirects. */
   | { name: 'workspace'; plural?: true }
   | { name: 'machines' }
   | { name: 'machine'; machineId: string }
   | { name: 'enroll' }
   | { name: 'settings' }
-  /** Shared with me (only while sharing is on). */
   | { name: 'shared' }
   /** An invitation's link (/i#<token>; the token never reaches a server). */
   | { name: 'invitation' }
@@ -66,11 +62,8 @@ export function parseRoute(path: string): Route {
   return { name: 'not-found' };
 }
 
-/** The Workspaces view's path, where /workspace redirects. */
 export const WORKSPACES_PATH = '/workspaces';
 
-/** Puts the address bar on the view's path, in place (no history entry):
- * /workspace (a link kept from before) becomes /workspaces. True if it did. */
 export function canonicalWorkspace(): boolean {
   const want = WORKSPACES_PATH;
   if (location.pathname === want || PAGES[location.pathname]?.name !== 'workspace') return false;
@@ -79,7 +72,6 @@ export function canonicalWorkspace(): boolean {
   return true;
 }
 
-/** A machine's page. */
 export function machinePath(machineId: string): string {
   return `/machines/${encodeURIComponent(machineId)}`;
 }

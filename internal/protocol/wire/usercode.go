@@ -20,15 +20,11 @@ import (
 	"strings"
 )
 
-// UserCodeAlphabet is RFC 8628 §6.1's consonants.
+// RFC 8628's consonants.
 const UserCodeAlphabet = "BCDFGHJKLMNPQRSTVWXZ"
 
-// ErrUserCode is returned for input that is not a user code.
 var ErrUserCode = errors.New("wire: not a user code")
 
-// NormalizeUserCode turns what a person typed into the wire form: A-Z
-// upper-cased (ASCII only), ASCII dashes and spaces removed, then exactly
-// eight characters of UserCodeAlphabet.
 func NormalizeUserCode(input string) (string, error) {
 	var b strings.Builder
 	for i := 0; i < len(input); i++ {
@@ -50,7 +46,6 @@ func NormalizeUserCode(input string) (string, error) {
 	return b.String(), nil
 }
 
-// FormatUserCode shows a normalised code as XXXX-XXXX.
 func FormatUserCode(code string) string {
 	if len(code) != 8 {
 		return code

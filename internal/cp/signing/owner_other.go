@@ -21,6 +21,5 @@ import "io/fs"
 
 const noFollow = 0
 
-// ownedBySelf fails closed where file ownership cannot be read: the control
-// plane runs on Unix.
+// Fails closed where file ownership cannot be read: the control plane runs on Unix.
 func ownedBySelf(fs.FileInfo) bool { return false }
