@@ -290,12 +290,17 @@ lem_deps_stage() {
 # Fails, saying why, unless every image it starts from or copies from is
 # pinned by digest, it copies regular files only, and has no ADD or mount.
 lem_deps_hash() {
-  local file="$1" stage="$2" root="$LEM_CHECKOUT" stages todo seen=" " s text line img src i all
+  local file="$1" stage="$2" root="$LEM_CHECKOUT" stages todo seen=" " s text line img src i all given=" " a ign
   shift 2
   local -a w
   [ -f "$root/$file" ] || { echo "lem: deps: no $file" >&2; return 1; }
+  for a in "$@"; do given="$given${a%%=*} "; done
   stages=" $(awk 'toupper($1) == "FROM" && toupper($(NF - 1)) == "AS" {printf "%s ", $NF}' "$root/$file")"
-  all="lem-deps 1"$'\n'"args $*"$'\n'
+  # The .dockerignore BuildKit reads: the Dockerfile's own, else the context's.
+  ign="$root/$file.dockerignore"
+  [ -f "$ign" ] || ign="$root/.dockerignore"
+  all="lem-deps 1"$'\n'"platform $(lem_deps_platform)"$'\n'"args $*"$'\n'
+  all="${all}dockerignore $([ -f "$ign" ] && sha256sum <"$ign" | cut -c1-64)"$'\n'
   todo="$stage"
   while [ -n "$todo" ]; do
     s="${todo%% *}"
@@ -326,6 +331,11 @@ lem_deps_hash() {
               all="${all}file $src $(sha256sum <"$root/$src" | cut -c1-64)"$'\n'
             done
           fi ;;
+        ARG)
+          for ((i = 1; i < ${#w[@]}; i++)); do
+            [[ "$given" == *" ${w[i]%%=*} "* ]] ||
+              { echo "lem: deps: $file stage $s: ARG ${w[i]%%=*} is not among the given values" >&2; return 1; }
+          done ;;
         ADD | ONBUILD) echo "lem: deps: $file stage $s: no ${w[0]}" >&2; return 1 ;;
         RUN) [[ "$line" != *--mount* ]] || { echo "lem: deps: $file stage $s: no RUN --mount" >&2; return 1; } ;;
       esac
@@ -341,6 +351,14 @@ lem_deps_hash() {
   printf '%s' "$all" | sha256sum | cut -c1-64
 }
 
+# lem_deps_platform prints the platform this machine builds for.
+lem_deps_platform() {
+  local m
+  m="$(uname -m)"
+  case "$m" in x86_64) m=amd64 ;; aarch64) m=arm64 ;; esac
+  printf 'linux/%s\n' "$m"
+}
+
 # lem_deps_digest REF prints the digest the registry gives for REF.
 lem_deps_digest() {
   local d
@@ -348,8 +366,8 @@ lem_deps_digest() {
     [[ "$d" =~ ^sha256:[0-9a-f]{64}$ ]] && printf '%s\n' "$d"
 }
 
-# lem_deps_verify COSIGN DIGEST succeeds only if LEM_DEPS_REPO@DIGEST is
-# signed by publish-main.yml on a push to main of this repository.
+# lem_deps_verify COSIGN DIGEST HASH succeeds only if LEM_DEPS_REPO@DIGEST
+# is signed for HASH by publish-main.yml on a push to main of this repository.
 lem_deps_verify() {
   "$1" verify \
     --certificate-identity "$LEM_DEPS_IDENTITY" \
@@ -357,6 +375,7 @@ lem_deps_verify() {
     --certificate-github-workflow-repository lem-app/lem \
     --certificate-github-workflow-ref refs/heads/main \
     --certificate-github-workflow-trigger push \
+    -a "lem-deps-hash=$3" \
     "$LEM_DEPS_REPO@$2" >/dev/null 2>&1
 }
 
@@ -387,7 +406,7 @@ lem_deps_image() {
   h="$(lem_deps_hash "$@")" || return 1
   digest="$(lem_deps_digest "$LEM_DEPS_REPO:deps-$h")" || { echo "==> deps: $1 $2: none published; building it" >&2; return 1; }
   cosign="$(lem_deps_cosign)" || { echo "==> deps: no verified cosign; building $1 $2" >&2; return 1; }
-  lem_deps_verify "$cosign" "$digest" || { echo "==> deps: $LEM_DEPS_REPO@$digest is not signed by main; building $1 $2" >&2; return 1; }
+  lem_deps_verify "$cosign" "$digest" "$h" || { echo "==> deps: $LEM_DEPS_REPO@$digest is not signed by main; building $1 $2" >&2; return 1; }
   docker pull -q "$LEM_DEPS_REPO@$digest" >/dev/null 2>&1 || { echo "==> deps: pull failed; building $1 $2" >&2; return 1; }
   echo "==> deps: $1 $2 from $LEM_DEPS_REPO@$digest" >&2
   printf '%s@%s\n' "$LEM_DEPS_REPO" "$digest"
@@ -415,6 +434,8 @@ lem_deps_bake_sets() {
   jq -r '.target // {} | to_entries[] | "\(.key)\t\(.value.context // ".")\t\(.value.dockerfile // "Dockerfile")"' "$1" 2>/dev/null |
     while IFS=$'\t' read -r t ctx df; do
       case "$df" in /*) f="$df" ;; *) f="$ctx/$df" ;; esac
+      # Built from another context, the stages' files would be other files.
+      [ "$(realpath -m -- "$ctx")" = "$(realpath -m -- "$LEM_CHECKOUT")" ] || continue
       f="$(realpath -m -- "$f")"
       f="${f#"$(realpath -m -- "$LEM_CHECKOUT")/"}"
       printf '%s %s\n' "$f" "$t"
@@ -433,7 +454,7 @@ lem_deps_bake_sets() {
 # lem_deps_publish (publish-main.yml only) builds, pushes and signs, with
 # COSIGN, each image of LEM_DEPS_SPECS that is not published and signed yet.
 lem_deps_publish() {
-  local f stage args h ref digest seen=" " a
+  local f stage args h ref digest seen=" " a out
   local -a ba
   while read -r f stage args; do
     # shellcheck disable=SC2086
@@ -441,7 +462,7 @@ lem_deps_publish() {
     case "$seen" in *" $h "*) continue ;; esac
     seen="$seen$h "
     ref="$LEM_DEPS_REPO:deps-$h"
-    if digest="$(lem_deps_digest "$ref")" && lem_deps_verify "$COSIGN" "$digest"; then
+    if digest="$(lem_deps_digest "$ref")" && lem_deps_verify "$COSIGN" "$digest" "$h"; then
       echo "==> $f $stage ($args): $ref published and signed"
       continue
     fi
@@ -451,10 +472,12 @@ lem_deps_publish() {
       --label org.opencontainers.image.source=https://github.com/lem-app/lem \
       --label "org.opencontainers.image.description=CI dependency layers of $f $stage; not a release" \
       --target "$stage" --file "$f" --tag "$ref" . || return 1
-    docker push -q "$ref" >/dev/null || return 1
-    digest="$(lem_deps_digest "$ref")" || return 1
-    "$COSIGN" sign --yes "$LEM_DEPS_REPO@$digest" || return 1
-    lem_deps_verify "$COSIGN" "$digest" || { echo "lem: deps: $LEM_DEPS_REPO@$digest does not verify" >&2; return 1; }
+    out="$(docker push "$ref")" || return 1
+    digest="$(sed -n 's/.*digest: \(sha256:[0-9a-f]\{64\}\).*/\1/p' <<<"$out" | tail -1)"
+    [ -n "$digest" ] && [ "$(lem_deps_digest "$ref")" = "$digest" ] ||
+      { echo "lem: deps: $ref does not name the digest its push gave (${digest:-none})" >&2; return 1; }
+    "$COSIGN" sign --yes -a "lem-deps-hash=$h" "$LEM_DEPS_REPO@$digest" || return 1
+    lem_deps_verify "$COSIGN" "$digest" "$h" || { echo "lem: deps: $LEM_DEPS_REPO@$digest does not verify" >&2; return 1; }
     docker image rm "$ref" >/dev/null 2>&1 || true
     echo "==> $f $stage ($args): pushed and signed $LEM_DEPS_REPO@$digest"
   done <<<"$LEM_DEPS_SPECS"

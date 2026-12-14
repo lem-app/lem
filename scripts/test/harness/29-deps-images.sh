@@ -42,9 +42,12 @@ case "$1 ${2:-}" in
     [ -n "$d" ] || { echo "ERROR: $4: not found" >&2; exit 1; }
     printf '{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"%s"}\n' "$d" ;;
   "pull -q") grep -qxF -- "$3" "$D/pullable" 2>/dev/null || exit 1 ;;
-  "push -q")
-    d="sha256:$(printf '%s' "$3$RANDOM" | sha256sum | cut -c1-64)"
-    echo "$3 $d" >>"$D/registry" ;;
+  "push "*)
+    d="sha256:$(printf '%s' "${!#}$RANDOM" | sha256sum | cut -c1-64)"
+    echo "${!#} $d" >>"$D/registry"
+    echo "$d" >"$D/pushed"
+    echo "deps: digest: $d size: 1234"
+    [ -z "${FAKE_MOVE:-}" ] || echo "${!#} sha256:$(printf '9%.0s' {1..64})" >>"$D/registry" ;;
   "buildx bake") exit 1 ;;
   "compose "*) case "$*" in *"build --print"*) cat "$D/def" ;; esac ;;
 esac
@@ -58,7 +61,7 @@ D=/work/deps-fake
 echo "cosign $*" >>"$D/calls"
 op="$1"
 shift
-id=- iss=- repo=- ref=- trig=-
+id=- iss=- repo=- ref=- trig=- ann=-
 while [ $# -gt 1 ]; do
   case "$1" in
     --certificate-identity) id="$2"; shift 2 ;;
@@ -66,21 +69,23 @@ while [ $# -gt 1 ]; do
     --certificate-github-workflow-repository) repo="$2"; shift 2 ;;
     --certificate-github-workflow-ref) ref="$2"; shift 2 ;;
     --certificate-github-workflow-trigger) trig="$2"; shift 2 ;;
+    -a) ann="$2"; shift 2 ;;
     *) shift ;;
   esac
 done
 if [ "$op" = sign ]; then
-  echo "$1 https://github.com/lem-app/lem/.github/workflows/publish-main.yml@refs/heads/main https://token.actions.githubusercontent.com lem-app/lem refs/heads/main push" >>"$D/signatures"
+  echo "$1 https://github.com/lem-app/lem/.github/workflows/publish-main.yml@refs/heads/main https://token.actions.githubusercontent.com lem-app/lem refs/heads/main push $ann" >>"$D/signatures"
   exit 0
 fi
 [ "$op" = verify ] || exit 1
-while read -r si sid siss srepo sref strig; do
+while read -r si sid siss srepo sref strig sann; do
   [ "$si" = "$1" ] || continue
   [ "$id" = - ] || [ "$id" = "$sid" ] || continue
   [ "$iss" = - ] || [ "$iss" = "$siss" ] || continue
   [ "$repo" = - ] || [ "$repo" = "$srepo" ] || continue
   [ "$ref" = - ] || [ "$ref" = "$sref" ] || continue
   [ "$trig" = - ] || [ "$trig" = "$strig" ] || continue
+  [ "$ann" = - ] || [ "$ann" = "$sann" ] || continue
   exit 0
 done <"$D/signatures"
 exit 1
@@ -134,7 +139,7 @@ publish() {
   echo "$REPO_DEPS@$3" >>"$D/pullable"
   shift 3
   [ "${1:-}" = unsigned ] && return 0
-  echo "$REPO_DEPS@$(tail -1 "$D/registry" | cut -d' ' -f2) ${1:-$GOOD_ID} ${2:-$GH_ISS} ${3:-lem-app/lem} ${4:-refs/heads/main} ${5:-push}" >>"$D/signatures"
+  echo "$REPO_DEPS@$(tail -1 "$D/registry" | cut -d' ' -f2) ${1:-$GOOD_ID} ${2:-$GH_ISS} ${3:-lem-app/lem} ${4:-refs/heads/main} ${5:-push} ${6:-lem-deps-hash=$h}" >>"$D/signatures"
 }
 DG1=sha256:1111111111111111111111111111111111111111111111111111111111111111
 DG2=sha256:2222222222222222222222222222222222222222222222222222222222222222
@@ -149,8 +154,8 @@ hashes="$(while read -r f s a; do
 done <<<"$(specs)")"
 check "deps: every dependency stage hashes (pinned bases, named files only)" \
   bash -c '! grep -q FAIL <<<"$1" && [ "$(grep -cE "^[0-9a-f]{64}$" <<<"$1")" = 9 ]' _ "$hashes"
-check "deps: the runtime and e2e suites share their Go and dashboard stages" \
-  bash -c '[ "$(sort -u <<<"$1" | grep -c .)" = 7 ]' _ "$hashes"
+check "deps: each spec is an image of its own (each Dockerfile's .dockerignore differs)" \
+  bash -c '[ "$(sort -u <<<"$1" | grep -c .)" = 9 ]' _ "$hashes"
 h_pw="$(h_of $E2E playwright-deps)"
 h_rtpw="$(h_of $RTF playwright-deps)"
 h_go="$(h_of $E2E go-deps)"
@@ -217,8 +222,8 @@ deps_reset
 h="$(h_of $E2E go-deps)"
 echo "$REPO_DEPS:deps-$h $DG1" >>"$D/registry"
 echo "$REPO_DEPS@$DG1" >>"$D/pullable"
-echo "$REPO_DEPS:deps-$h $GOOD_ID $GH_ISS lem-app/lem refs/heads/main push" >>"$D/signatures"
-echo "$REPO_DEPS@$DG2 $GOOD_ID $GH_ISS lem-app/lem refs/heads/main push" >>"$D/signatures"
+echo "$REPO_DEPS:deps-$h $GOOD_ID $GH_ISS lem-app/lem refs/heads/main push lem-deps-hash=$h" >>"$D/signatures"
+echo "$REPO_DEPS@$DG2 $GOOD_ID $GH_ISS lem-app/lem refs/heads/main push lem-deps-hash=$h" >>"$D/signatures"
 check "deps: a tag is never trusted by its name (only the digest it names, signed)" test -z "$(deps_run -- lem_deps_contexts $E2E)"
 # Planted: the environment names another registry and identity.
 deps_reset
@@ -260,34 +265,116 @@ printf '{"target":{"control":{"context":"%s","dockerfile":"e2e/images/Dockerfile
   "$TREE" "$TREE" "$TREE" >"$D/def"
 deps_run -- lem_compose_build docker compose >/dev/null
 bake="$(grep '^docker buildx bake' "$D/calls")"
-for t in control playwright; do
-  check "deps: the compose build's $t target takes the published stages" \
-    bash -c '[[ "$1" == *"--set $2.contexts.go-deps=docker-image://$3@$4"* && "$1" == *"--set $2.contexts.playwright-deps=docker-image://$3@$5"* ]]' \
-    _ "$bake" "$t" "$REPO_DEPS" "$DG1" "$DG2"
-done
-check "deps: ... and the runtime suite's target the shared Go stage, not e2e's Playwright stage" \
-  bash -c '[[ "$1" == *"--set rt.contexts.go-deps="* && "$1" != *"--set rt.contexts.playwright-deps="* ]]' _ "$bake"
+check "deps: the compose build's control target takes the published stages" \
+  bash -c '[[ "$1" == *"--set control.contexts.go-deps=docker-image://$2@$3"* && "$1" == *"--set control.contexts.playwright-deps=docker-image://$2@$4"* ]]' \
+  _ "$bake" "$REPO_DEPS" "$DG1" "$DG2"
+check "deps: ... a target whose context is not the checkout root none" bash -c '[[ "$1" != *"--set playwright."* ]]' _ "$bake"
+check "deps: ... and another Dockerfile's target none of them" bash -c '[[ "$1" != *"--set rt."* ]]' _ "$bake"
 
 # The publisher: signed already, nothing; otherwise built, pushed, signed.
-deps_reset
-while read -r f s a; do
-  [ -n "$f" ] || continue
-  # shellcheck disable=SC2086
-  h="$(h_of "$f" "$s" $a)"
-  grep -q "deps-$h " "$D/registry" && continue
-  echo "$REPO_DEPS:deps-$h sha256:$(printf '%s' "$h" | sha256sum | cut -c1-64)" >>"$D/registry"
-done <<<"$(specs)"
-sed 's/^\([^ ]*\):deps-[0-9a-f]* \(.*\)$/\1@\2 '"${GOOD_ID//\//\\/}"' '"${GH_ISS//\//\\/}"' lem-app\/lem refs\/heads\/main push/' "$D/registry" |
-  tail -n +2 >"$D/signatures"
+pub_setup() { # every image published and signed for its hash, but the first
+  deps_reset
+  local f s a h d n=0
+  while read -r f s a; do
+    [ -n "$f" ] || continue
+    # shellcheck disable=SC2086
+    h="$(h_of "$f" "$s" $a)"
+    grep -q "deps-$h " "$D/registry" && continue
+    d="sha256:$(printf '%s' "$h" | sha256sum | cut -c1-64)"
+    echo "$REPO_DEPS:deps-$h $d" >>"$D/registry"
+    n=$((n + 1))
+    [ "$n" = 1 ] && continue
+    echo "$REPO_DEPS@$d $GOOD_ID $GH_ISS lem-app/lem refs/heads/main push lem-deps-hash=$h" >>"$D/signatures"
+  done <<<"$(specs)"
+}
+pub_count() { [ "$(grep -c "^docker buildx build" "$D/calls")/$(grep -c "^docker push" "$D/calls")/$(grep -c "^cosign sign" "$D/calls")" = "$1" ]; }
+pub_setup
 deps_run COSIGN="$D/cosign" -- lem_deps_publish >/dev/null
-check "deps: the publisher builds, pushes and signs only the image not signed yet" \
-  bash -c '[ "$(grep -c "^docker buildx build" "$1")" = 1 ] && [ "$(grep -c "^docker push" "$1")" = 1 ] && [ "$(grep -c "^cosign sign" "$1")" = 1 ]' _ "$D/calls"
-check "deps: ... and checks its signature as a job does" bash -c 'tail -1 "$1" | grep -q "^cosign verify --certificate-identity $2 "' _ "$D/calls" "$GOOD_ID"
+check "deps: the publisher builds, pushes and signs only the image not signed yet" pub_count 1/1/1
+check "deps: ... signs the digest its push gave, bound to the hash" \
+  bash -c 'grep -qx "cosign sign --yes -a lem-deps-hash=[0-9a-f]\{64\} $2@$(cat "$3")" "$1"' _ "$D/calls" "$REPO_DEPS" "$D/pushed"
+check "deps: ... and checks its signature as a job does" bash -c 'tail -1 "$1" | grep -q "^cosign verify --certificate-identity $2 .* -a lem-deps-hash=[0-9a-f]\{64\} "' _ "$D/calls" "$GOOD_ID"
+# Planted: the tag moves between the push and the signature.
+pub_setup
+out="$(deps_run COSIGN="$D/cosign" FAKE_MOVE=1 -- lem_deps_publish 2>&1)" && bad "deps: a tag that moves after the push fails the publisher" ||
+  ok "deps: a tag that moves after the push fails the publisher"
+check "deps: ... before anything is signed" bash -c '! grep -q "^cosign sign" "$1"' _ "$D/calls"
+# Planted: hash B's tag on a digest main signed for hash A.
+pub_setup
+hb="$(h_of $E2E playwright-deps)"
+ha="$(h_of $E2E go-deps)"
+db="$(awk -v r="$REPO_DEPS:deps-$hb" '$1 == r {print $2}' "$D/registry")"
+sed -i "s|^$REPO_DEPS@$db .*|$REPO_DEPS@$db $GOOD_ID $GH_ISS lem-app/lem refs/heads/main push lem-deps-hash=$ha|" "$D/signatures"
+grep -q "lem-deps-hash=$hb" "$D/signatures" && bad "deps: setup of the planted cross-hash signature"
+: >"$D/calls"
+deps_run COSIGN="$D/cosign" -- lem_deps_publish >/dev/null
+check "deps: the publisher does not take another hash's signed digest as published" pub_count 2/2/2
+deps_reset
+publish $E2E go-deps $DG1 "$GOOD_ID" "$GH_ISS" lem-app/lem refs/heads/main push "lem-deps-hash=$(h_of $E2E dash-deps)"
+check "deps: a digest main signed for another hash is refused" test -z "$(deps_run -- lem_deps_contexts $E2E)"
+deps_reset
+publish $E2E go-deps $DG1 "$GOOD_ID" "$GH_ISS" lem-app/lem refs/heads/main push -
+check "deps: a digest main signed with no hash (lem-control's) is refused" test -z "$(deps_run -- lem_deps_contexts $E2E)"
+
+# Exact build arguments: each tmux variant matches only its own.
+deps_reset
+for v in "" 3.8a 3.2a; do
+  h="$(h_of docker/go.Dockerfile go-deps "TMUX=$v")"
+  d="sha256:$(printf '%s' "v$v" | sha256sum | cut -c1-64)"
+  echo "$REPO_DEPS:deps-$h $d" >>"$D/registry"
+  echo "$REPO_DEPS@$d" >>"$D/pullable"
+  echo "$REPO_DEPS@$d $GOOD_ID $GH_ISS lem-app/lem refs/heads/main push lem-deps-hash=$h" >>"$D/signatures"
+done
+for v in "" 3.8a 3.2a; do
+  out="$(deps_run -- lem_deps_contexts docker/go.Dockerfile "TMUX=$v")"
+  check "deps: TMUX=$v takes its own image only" test "$out" = "$(expect_ctx go-deps "sha256:$(printf '%s' "v$v" | sha256sum | cut -c1-64)")"
+done
+check "deps: no build arguments take none of the tmux images" test -z "$(deps_run -- lem_deps_contexts docker/go.Dockerfile)"
+# Planted: a build argument in a hashed stage that the job does not pass.
+deps_tree
+sed -i 's|^RUN go mod download && go mod verify$|ARG GOFLAGS_EXTRA\nRUN go mod download \&\& go mod verify|' "$TREE/$E2E"
+check "deps: a stage's ARG not among the given values is refused" fails h_of $E2E go-deps
+deps_tree
+sed -i '0,/^FROM /s//ARG BASE_X=1\nFROM /' "$TREE/$E2E"
+sed -i 's|^RUN go mod download && go mod verify$|ARG BASE_X\nRUN go mod download \&\& go mod verify|' "$TREE/$E2E"
+check "deps: a global ARG a stage imports is refused unless given" fails h_of $E2E go-deps
+check "deps: ... and hashed by its given value" bash -c '[ -n "$1" ] && [ "$1" != "$2" ]' _ "$(h_of $E2E go-deps BASE_X=1)" "$(h_of $E2E go-deps BASE_X=2)"
+
+# The build's .dockerignore and platform are inputs.
+deps_tree
+echo '!secret' >>"$TREE/e2e/images/Dockerfile.dockerignore"
+check "deps: the Dockerfile's .dockerignore is an input" test "$(h_of $E2E go-deps)" != "$h_go"
+deps_tree
+mkdir -p "$D/arm"
+other=aarch64
+[ "$(uname -m)" != aarch64 ] || other=x86_64
+printf '#!/bin/sh\n[ "$1" = -m ] && echo %s || exec /bin/uname "$@"\n' "$other" >"$D/arm/uname"
+chmod +x "$D/arm/uname"
+check "deps: the build platform is an input" test "$(PATH="$D/arm:$PATH" h_of $E2E go-deps)" != "$h_go"
+
+# Planted: what a dependency stage may not do.
+plant() { # name, sed expression on the e2e go-deps stage's COPY line
+  deps_tree
+  ln -s go.sum "$TREE/go.sum.link"
+  # Each source exists, so only the rule on its form refuses it.
+  mkdir -p "$TREE/etc"
+  for f in 'go.*' -go.sum etc/passwd ../go.sum; do cp "$TREE/go.sum" "$TREE/$f"; done
+  sed -i "s|^COPY go.mod go.sum ./\$|$2|" "$TREE/$E2E"
+  check "deps: refused: $1" fails h_of $E2E go-deps
+}
+plant "RUN --mount" 'RUN --mount=type=cache,target=/x true'
+plant "a symlink" 'COPY go.sum.link ./'
+plant "a glob" 'COPY go.* ./'
+plant "an absolute source" 'COPY /etc/passwd ./'
+plant "a .. source" 'COPY ../go.sum ./'
+plant "a source starting with -" 'COPY -go.sum ./'
+plant "COPY --from an unpinned image" 'COPY --from=alpine:3 /bin/sh /x'
+plant "ONBUILD" 'ONBUILD RUN true'
 
 # The workflows: only publish-main.yml may write packages, on a push to main.
 W="$REPO/.github/workflows"
-check "deps: no workflow but publish-main.yml grants packages: write" \
-  bash -c '[ "$(grep -l "packages:[[:space:]]*write" "$1"/*.yml | xargs -n1 basename | sort -u)" = publish-main.yml ]' _ "$W"
+check "deps: no workflow but publish-main.yml grants packages: write (or write-all)" \
+  bash -c '[ "$(grep -lE "packages:[[:space:]]*write|write-all" "$1"/*.yml | xargs -n1 basename | sort -u)" = publish-main.yml ] && ! grep -q write-all "$1/publish-main.yml"' _ "$W"
 check "deps: publish-main.yml runs on a push to main only" \
   bash -c '[ "$(awk "/^on:/ {f = 1; next} /^[^ #]/ {f = 0} f && NF" "$1")" = "$(printf "  push:\n    branches: [main]")" ]' _ "$W/publish-main.yml"
 check "deps: the job that writes them runs only for main of this repository" \

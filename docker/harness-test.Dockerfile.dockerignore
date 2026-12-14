@@ -16,8 +16,11 @@
 !e2e/tests/lib/retry-reporter.ts
 !web/dashboard/scripts/check-rules.mjs
 !docker/go.Dockerfile
+!docker/go.Dockerfile.dockerignore
 !web/tests-runtime/images/Dockerfile
+!web/tests-runtime/images/Dockerfile.dockerignore
 !e2e/images/Dockerfile
+!e2e/images/Dockerfile.dockerignore
 !go.mod
 !go.sum
 !web/dashboard/package.json

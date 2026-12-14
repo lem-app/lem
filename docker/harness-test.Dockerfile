@@ -45,9 +45,9 @@ COPY --chown=10001:10001 web/dashboard/scripts/check-rules.mjs /work/repo/web/da
 COPY --chown=10001:10001 .claude/settings.json /work/repo/.claude/settings.json
 # The test Dockerfiles and what their dependency stages copy, for the
 # dependency images' hash and trust (section 29). Outside the repository's tree.
-COPY --chown=10001:10001 docker/go.Dockerfile /work/deps/docker/go.Dockerfile
-COPY --chown=10001:10001 web/tests-runtime/images/Dockerfile /work/deps/web/tests-runtime/images/Dockerfile
-COPY --chown=10001:10001 e2e/images/Dockerfile /work/deps/e2e/images/Dockerfile
+COPY --chown=10001:10001 docker/go.Dockerfile docker/go.Dockerfile.dockerignore /work/deps/docker/
+COPY --chown=10001:10001 web/tests-runtime/images/Dockerfile web/tests-runtime/images/Dockerfile.dockerignore /work/deps/web/tests-runtime/images/
+COPY --chown=10001:10001 e2e/images/Dockerfile e2e/images/Dockerfile.dockerignore /work/deps/e2e/images/
 COPY --chown=10001:10001 go.mod go.sum /work/deps/
 COPY --chown=10001:10001 web/dashboard/package.json web/dashboard/pnpm-lock.yaml /work/deps/web/dashboard/
 COPY --chown=10001:10001 web/tests-runtime/tests/package.json web/tests-runtime/tests/pnpm-lock.yaml /work/deps/web/tests-runtime/tests/
