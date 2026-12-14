@@ -28,28 +28,17 @@ import (
 	"regexp"
 )
 
-// Archive limits.
 const (
-	// MaxArchive bounds the sum of the entries' sizes: 128 MiB.
 	MaxArchive = 128 << 20
-	// MaxTarball bounds the compressed tarball.
 	MaxTarball = 128 << 20
-	// maxEntries bounds the entry count (a header bomb).
 	maxEntries = 1024
-	// maxStream bounds the decompressed stream, headers and padding included.
-	maxStream = MaxArchive + maxEntries*3*512
+	maxStream  = MaxArchive + maxEntries*3*512
 )
 
-// ErrArchive wraps every archive refusal.
 var ErrArchive = errors.New("release: the release archive is not acceptable")
 
-// The archive allowlist, frozen at v0.1.4 as patterns (frozen at v0.1.0
-// until v0.1.4 renamed the engine unit, with the manifest's header,
-// lem-release v2, which an older updater refuses): fixed
-// names, plus one licence file per name at depth 1 under licenses/, so a new
-// Go module's licence passes an old updater. Only regular files; the two
-// directory entries units/ and licenses/ are tolerated and ignored (the
-// installer creates directories itself).
+// Frozen at v0.1.4: an older updater must accept every newer release's archive. One licence file per name
+// under licenses/ lets a new Go module's licence pass an old updater.
 var (
 	allowedFiles = map[string]bool{
 		"lem":                      true,
@@ -62,14 +51,10 @@ var (
 	}
 	allowedDirs   = map[string]bool{"units/": true, "licenses/": true}
 	licenseFileRE = regexp.MustCompile(`^licenses/[a-z0-9][a-z0-9._-]{0,127}$`)
-	// requiredFiles must be present: what the installer uses.
 	requiredFiles = []string{"lem", "units/lem-engine.service", "units/lem-tmux.service", "units/tmux.conf"}
 )
 
-// The darwin tarball's allowlist: the two LaunchAgent
-// templates in place of the two systemd units; the rest, the licence
-// pattern and the tolerated directories are the Linux rules. It is frozen
-// at v0.1.4, as the Linux set is.
+// Frozen at v0.1.4, as the Linux set is.
 var (
 	allowedDarwinFiles = map[string]bool{
 		"lem":                       true,
@@ -83,15 +68,11 @@ var (
 	requiredDarwinFiles = []string{"lem", "units/gg.lem.engine.plist", "units/gg.lem.tmux.plist", "units/tmux.conf"}
 )
 
-// Allowed reports whether name is on the archive allowlist. The
-// uninstaller uses the same rule to compute what it may delete inside a
-// version directory.
+// The uninstaller uses the same rule for what it may delete in a version directory.
 func Allowed(name string) bool {
 	return allowedFiles[name] || licenseFileRE.MatchString(name)
 }
 
-// AllowedFor is Allowed for a GOOS: linux is Allowed, darwin the darwin
-// set; any other GOOS has no allowlist.
 func AllowedFor(goos, name string) bool {
 	switch goos {
 	case "linux":
@@ -102,15 +83,13 @@ func AllowedFor(goos, name string) bool {
 	return false
 }
 
-// Entry is one allowlisted regular file.
 type Entry struct {
 	Name   string
-	Mode   os.FileMode // 0755 for lem, 0644 for the rest (what the installer writes)
+	Mode   os.FileMode
 	Size   int64
 	SHA256 [32]byte
 }
 
-// Archive is a checked tarball: its entries in archive order.
 type Archive struct {
 	f       *os.File
 	goos    string
@@ -122,19 +101,11 @@ func archiveErr(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", ErrArchive, fmt.Sprintf(format, args...))
 }
 
-// OpenArchive checks the staged tarball f (the hashed copy, never the
-// source) in full before anything is extracted: every entry is an
-// allowlisted regular file, or one of the two tolerated directories, with
-// mode at most 0755, no link, device, absolute path or "..", no name twice,
-// at most 128 MiB in all, the required files present, and lem an ELF
-// executable for arch.
+// f is the staged, hashed copy, never the source, and is checked in full before anything is extracted.
 func OpenArchive(f *os.File, arch string) (*Archive, error) {
 	return OpenArchiveFor(f, "linux", arch)
 }
 
-// OpenArchiveFor is OpenArchive for a GOOS: linux is OpenArchive; darwin
-// checks the darwin allowlist and requires lem to be a 64-bit Mach-O
-// executable for arm64.
 func OpenArchiveFor(f *os.File, goos, arch string) (*Archive, error) {
 	if goos != "linux" && goos != "darwin" {
 		return nil, archiveErr("no allowlist for %s", goos)
@@ -146,11 +117,7 @@ func OpenArchiveFor(f *os.File, goos, arch string) (*Archive, error) {
 	return a, nil
 }
 
-// Extract walks the archive again and hands each entry, with the size and
-// hash found by OpenArchive, to fn with a reader of exactly its content.
-// fn must check the content against Entry.SHA256 before it commits it (the
-// installer writes to a temporary name, hashes, then renames). A second
-// walk that differs from the first in any entry is refused.
+// fn must check the content against Entry.SHA256 before committing it. A second walk that differs is refused.
 func (a *Archive) Extract(fn func(e Entry, r io.Reader) error) error {
 	return a.walk(fn)
 }
@@ -255,7 +222,6 @@ func (a *Archive) walk(fn func(Entry, io.Reader) error) error {
 	return nil
 }
 
-// checkHeader is the per-entry allowlist.
 func checkHeader(goos string, h *tar.Header) error {
 	name := h.Name
 	switch h.Typeflag {
@@ -286,8 +252,6 @@ func checkHeader(goos string, h *tar.Header) error {
 	return nil
 }
 
-// checkELF reads the ELF header of lem: a 64-bit little-endian executable
-// for arch: an amd64 tarball for arm64 is refused.
 func checkELF(r io.Reader, arch string) error {
 	var hdr [20]byte
 	if _, err := io.ReadFull(r, hdr[:]); err != nil {
@@ -303,8 +267,6 @@ func checkELF(r io.Reader, arch string) error {
 	return nil
 }
 
-// checkMachO reads the Mach-O header of a darwin lem: MH_MAGIC_64
-// (little-endian), CPU_TYPE_ARM64 and MH_EXECUTE. darwin is arm64 only.
 func checkMachO(r io.Reader, arch string) error {
 	var hdr [16]byte
 	if _, err := io.ReadFull(r, hdr[:]); err != nil {
@@ -337,7 +299,6 @@ func (h *hashingReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// limitedReader fails once more than n bytes are read, and remembers it.
 type limitedReader struct {
 	r    io.Reader
 	n    int64

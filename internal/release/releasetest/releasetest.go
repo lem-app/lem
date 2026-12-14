@@ -13,13 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Package releasetest makes signed test releases for Go tests: a minisign
-// signer, test keys, tarballs with any entries, and release directories as
-// `lem update --from DIR` reads them.
-//
-// It signs with test keys only, and it refuses to exist outside a test
-// binary: its init panics unless testing.Testing(), so a production
-// binary that imported it by mistake would not start.
+// Its init panics outside a test binary, so a production binary that imported it would not start.
 package releasetest
 
 import (
@@ -49,13 +43,11 @@ func init() {
 	}
 }
 
-// Key is a minisign signing key.
 type Key struct {
 	ID   [8]byte
 	Priv ed25519.PrivateKey
 }
 
-// NewKey makes a random key.
 func NewKey() *Key {
 	_, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -66,8 +58,6 @@ func NewKey() *Key {
 	return k
 }
 
-// LoadMinisignKey reads an unencrypted minisign secret key file (minisign
-// -G -W), such as internal/release/testdata/minisign/test-a.key.
 func LoadMinisignKey(path string) (*Key, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -86,8 +76,8 @@ func LoadMinisignKey(path string) (*Key, error) {
 	}
 	k := &Key{Priv: ed25519.PrivateKey(bytes.Clone(raw[62:126]))}
 	copy(k.ID[:], raw[54:62])
-	// minisign 0.11 -W leaves the checksum zero for an unencrypted key;
-	// otherwise it is BLAKE2b-256(sig_alg || key ID || secret key).
+	// minisign 0.11 -W leaves the checksum zero for an unencrypted key; otherwise it is
+	// BLAKE2b-256(sig_alg || key ID || secret key).
 	chk := blake2b.Sum256(append(append([]byte("Ed"), raw[54:62]...), raw[62:126]...))
 	if !bytes.Equal(raw[126:158], make([]byte, 32)) && !bytes.Equal(chk[:], raw[126:158]) {
 		return nil, fmt.Errorf("%s: checksum mismatch", path)
@@ -98,18 +88,15 @@ func LoadMinisignKey(path string) (*Key, error) {
 	return k, nil
 }
 
-// Public is the minisign public-key string.
 func (k *Key) Public() string {
 	b := append(append([]byte("Ed"), k.ID[:]...), k.Priv.Public().(ed25519.PublicKey)...)
 	return base64.StdEncoding.EncodeToString(b)
 }
 
-// IDString is the key ID as minisign prints it.
 func (k *Key) IDString() string {
 	return fmt.Sprintf("%016X", binary.LittleEndian.Uint64(k.ID[:]))
 }
 
-// KeySet is a set holding this key and others.
 func KeySet(keys ...*Key) release.KeySet {
 	var s []string
 	for _, k := range keys {
@@ -122,13 +109,11 @@ func KeySet(keys ...*Key) release.KeySet {
 	return ks
 }
 
-// Sign makes a prehashed (ED) minisign signature file over msg.
 func (k *Key) Sign(msg []byte, trustedComment string) []byte {
 	h := blake2b.Sum512(msg)
 	return k.sign("ED", h[:], trustedComment)
 }
 
-// SignLegacy makes a legacy (Ed) signature over the raw message.
 func (k *Key) SignLegacy(msg []byte, trustedComment string) []byte {
 	return k.sign("Ed", msg, trustedComment)
 }
@@ -143,8 +128,6 @@ func (k *Key) sign(alg string, signed []byte, tc string) []byte {
 		base64.StdEncoding.EncodeToString(global) + "\n")
 }
 
-// ELF returns the start of a 64-bit little-endian ELF executable for
-// arch, padded with marker: enough for the archive's architecture check.
 func ELF(arch, marker string) []byte {
 	machine := map[string]uint16{"amd64": 62, "arm64": 183}[arch]
 	h := make([]byte, 64)
@@ -155,9 +138,6 @@ func ELF(arch, marker string) []byte {
 	return append(h, marker...)
 }
 
-// MachO is a minimal 64-bit Mach-O executable header for darwin/arm64
-// (MH_MAGIC_64, CPU_TYPE_ARM64, MH_EXECUTE), then marker; cpu overrides
-// the CPU type when non-zero (an x86_64 binary is 0x01000007).
 func MachO(cpu uint32, marker string) []byte {
 	if cpu == 0 {
 		cpu = 0x0100000c
@@ -169,17 +149,15 @@ func MachO(cpu uint32, marker string) []byte {
 	return append(h, marker...)
 }
 
-// TarEntry is one archive entry.
 type TarEntry struct {
 	Name     string
 	Body     []byte
-	Mode     int64 // default 0644, 0755 for lem
-	Type     byte  // default tar.TypeReg
+	Mode     int64
+	Type     byte
 	Linkname string
-	Size     int64 // if non-zero, the header's size (for oversize headers)
+	Size     int64
 }
 
-// Tarball gzips a tar of the entries, in order.
 func Tarball(entries []TarEntry) []byte {
 	var buf bytes.Buffer
 	zw := gzip.NewWriter(&buf)
@@ -215,14 +193,10 @@ func Tarball(entries []TarEntry) []byte {
 	return buf.Bytes()
 }
 
-// Templates are unit templates a test release carries. The zero value is
-// replaced by Default's.
 type Templates struct {
 	Engine, Tmux, Conf string
 }
 
-// DefaultTemplates are minimal valid templates in the frozen placeholder
-// contexts.
 func DefaultTemplates() Templates {
 	return Templates{
 		Engine: "[Unit]\nDescription=Lem Engine\nWants=lem-tmux.service\nAfter=lem-tmux.service\nStartLimitIntervalSec=60\nStartLimitBurst=5\n\n[Service]\nExecStart=@LEM_BIN@ engine run\nEnvironment=LEM_TMUX_BIN=@TMUX_BIN@\nRestart=on-failure\nRestartPreventExitStatus=3 4\n\n[Install]\nWantedBy=default.target\n",
@@ -231,8 +205,6 @@ func DefaultTemplates() Templates {
 	}
 }
 
-// DarwinTemplates are minimal LaunchAgent templates in the frozen plist
-// context: each placeholder the whole text of a <string>.
 func DarwinTemplates() Templates {
 	const head = `<?xml version="1.0" encoding="UTF-8"?>` + "\n" +
 		`<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">` + "\n"
@@ -249,35 +221,28 @@ func DarwinTemplates() Templates {
 	}
 }
 
-// Spec describes a test release.
 type Spec struct {
-	Version   string // X.Y.Z
-	OS        string // "" (linux) or darwin: a darwin/arm64 tarball with plists
-	Arch      string // default amd64 (arm64 for darwin)
-	Commit    string
-	Date      string
-	Formats   []release.Format // default enrollment 1, install 1, state 1
-	Templates Templates
-	Binary    []byte     // lem's content; default ELF(arch, "lem "+Version)
-	Extra     []TarEntry // more archive entries (licences, or hostile ones)
-	Entries   []TarEntry // if set, the whole archive instead
-	// Manifest, if set, replaces the generated manifest bytes (signed as
-	// they are).
-	Manifest []byte
-	// TrustedComment overrides "lem-release v2 <version>".
+	Version        string
+	OS             string
+	Arch           string
+	Commit         string
+	Date           string
+	Formats        []release.Format
+	Templates      Templates
+	Binary         []byte
+	Extra          []TarEntry
+	Entries        []TarEntry
+	Manifest       []byte
 	TrustedComment string
 }
 
-// Built is a written release directory.
 type Built struct {
 	Dir      string
 	Manifest []byte
 	Tarball  []byte
-	Name     string // tarball name
+	Name     string
 }
 
-// Write builds spec's tarball and manifest, signs it with k and writes the
-// three files into dir.
 func Write(dir string, k *Key, spec Spec) (*Built, error) {
 	darwin := spec.OS == "darwin"
 	goos, engineName, tmuxName, d := "linux", "units/lem-engine.service", "units/lem-tmux.service", DefaultTemplates()

@@ -13,12 +13,8 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Package display is the engine's one rule for text that came from the
-// control plane, or from a peer through it, before it is printed, logged,
-// or stored to be printed later (status.json): enrollment details, error
-// texts that may echo member names or close reasons, permit refusal
-// details, resource IDs from a SYN. Nothing raw from outside reaches a
-// terminal or a log line.
+// Text from the control plane, or a peer through it, passes through here before it is
+// printed, logged or stored: nothing raw from outside reaches a terminal or a log line.
 package display
 
 import (
@@ -29,14 +25,8 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// MaxLine bounds one cleaned string in a log line or an error report.
 const MaxLine = 1024
 
-// Sanitize prepares text for a terminal: escape sequences are removed
-// whole (CSI, OSC, DCS, APC, PM, and any other ESC-introduced sequence, in
-// their 7-bit and 8-bit forms), then every character the wire display-text
-// rule refuses is dropped (C0, DEL, C1, bidi controls, separators,
-// invisible and tag characters), and the result is cut to maxBytes.
 func Sanitize(s string, maxBytes int) string {
 	var b strings.Builder
 	rs := []rune(s)
@@ -44,7 +34,6 @@ func Sanitize(s string, maxBytes int) string {
 		r := rs[i]
 		switch {
 		case r == 0x1b && i+1 < len(rs) && rs[i+1] == '[', r == 0x9b:
-			// CSI: parameters and intermediates, then one final byte.
 			if r == 0x1b {
 				i++
 			}
@@ -55,7 +44,6 @@ func Sanitize(s string, maxBytes int) string {
 				i++
 			}
 		case r == 0x1b && i+1 < len(rs) && (rs[i+1] == ']' || rs[i+1] == 'P' || rs[i+1] == '_' || rs[i+1] == '^'), r == 0x9d, r == 0x90:
-			// OSC, DCS, APC, PM: up to BEL or ST (ESC \ or 0x9c).
 			if r == 0x1b {
 				i++
 			}
@@ -70,7 +58,6 @@ func Sanitize(s string, maxBytes int) string {
 				}
 			}
 		case r == 0x1b:
-			// Any other escape: ESC and the character it introduces.
 			if i+1 < len(rs) {
 				i++
 			}
@@ -81,10 +68,8 @@ func Sanitize(s string, maxBytes int) string {
 	return wire.SanitizeText(b.String(), maxBytes)
 }
 
-// Line is Sanitize with the log-line bound.
 func Line(s string) string { return Sanitize(s, MaxLine) }
 
-// Error is an error's text, sanitised; "" for nil.
 func Error(err error) string {
 	if err == nil {
 		return ""
@@ -92,8 +77,6 @@ func Error(err error) string {
 	return Line(err.Error())
 }
 
-// Clean returns err with its text sanitised, keeping it for errors.Is and
-// errors.As.
 func Clean(err error) error {
 	if err == nil {
 		return nil
@@ -109,11 +92,8 @@ type cleaned struct {
 func (c *cleaned) Error() string { return c.text }
 func (c *cleaned) Unwrap() error { return c.err }
 
-// Sprintf is fmt.Sprintf with Args applied, except that an argument
-// formatted with %T keeps its type: the verb becomes %s and the argument
-// its type's name, which is the program's own text (Args alone would turn
-// it into a string first, and every %T into "string"). Explicit argument
-// indexes (%[1]d) are left to Args as they are.
+// %T keeps its type's name: Args alone would stringify the argument first, and every %T
+// would print "string".
 func Sprintf(format string, args ...any) string {
 	types := map[int]bool{}
 	var out strings.Builder
@@ -158,12 +138,7 @@ func Sprintf(format string, args ...any) string {
 	return fmt.Sprintf(out.String(), clean...)
 }
 
-// Args sanitises every log argument that is not a number or a boolean:
-// errors through Error, everything else as the text fmt would print for
-// it (fmt.Sprint) through Line. Named string types (protocol.Reason,
-// Action), Stringers and structs therefore cannot carry a control
-// character into a log however callers change. Numbers, durations and
-// booleans pass unchanged, so their verbs (%d, %x, %v) still apply.
+// Named string types, Stringers and structs must not carry a control character into a log.
 func Args(args []any) []any {
 	out := make([]any, len(args))
 	for i, a := range args {

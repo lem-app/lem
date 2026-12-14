@@ -38,28 +38,18 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// TerminalStream is an admitted terminal attachment (OpenTerminalStream).
 type TerminalStream = attach.Stream
 
-// AppUpstream is an admitted app stream's upstream (OpenAppStream).
 type AppUpstream = loopback.Upstream
 
-// Units holds the unit and tmux.conf templates the installer places
-// (internal/tmux/units): lem-tmux.service, lem-engine.service, tmux.conf.
 var Units = tmux.Units
 
-// Config is what main supplies (see the package doc for the wiring). The
-// providers are built from it: they are internal, so the Manager is the
-// only way to reach a terminal or an app upstream.
 type Config struct {
-	MachineID string             // enrollment machine_id
-	Owner     protocol.Principal // pinned at enrollment; Verifier.Owner(); Issuer is cp_origin
-	// CPNow is control-plane time (PermitVerifier.CPNow): operation grants
-	// expire in CP time (Grant.NotAfter).
+	MachineID string
+	Owner     protocol.Principal
+	// Operation grants expire in CP time.
 	CPNow func() (time.Time, bool)
-	// AppSharing is whether the control session negotiated sharing apps,
-	// version 4 (PermitVerifier.AppSharing): without it no guest is
-	// admitted to an app here either. Unset: never.
+	// Without it no guest is admitted to an app. Unset: never.
 	AppSharing func() bool
 
 	Store   *state.Store
@@ -67,75 +57,61 @@ type Config struct {
 	Journal *state.Journal
 
 	EngineUID uint32
-	TmuxBin   string // "" means the tmux found on PATH
-	TmuxSock  string // "" means tmux.DefaultSocket(): %t/lem-tmux/tmux.sock (lem-tmux.service), on darwin $LEM_TMUX_SOCK
-	ProcRoot  string // "/proc" when empty
+	TmuxBin   string
+	TmuxSock  string
+	ProcRoot  string
 
-	// Origins is the engine's configuration of resource origins, from which each app's own origin is computed for the Origin
-	// rule.
 	Origins Origins
 
-	ReconcileInterval time.Duration // 30 s
-	Debounce          time.Duration // 1 s
-	MaxAttachments    int           // 8 per terminal
+	ReconcileInterval time.Duration
+	Debounce          time.Duration
+	MaxAttachments    int
 	Now               func() time.Time
 
-	// Set by tests in this package only.
 	terminals    provider.TerminalProvider
 	apps         provider.UpstreamResolver
 	maxResources int
-	// selfPID is the process whose sockets app.discover leaves out: the
-	// engine's own (os.Getpid()) when 0, none when negative.
-	selfPID int
-	// discover is app.discover's scan: loopback.Discover when nil. Tests
-	// count its calls (the scan is every table read and title dial).
-	discover func(context.Context, loopback.DiscoverRequest) ([]loopback.Discovered, bool, error)
+	selfPID      int
+	discover     func(context.Context, loopback.DiscoverRequest) ([]loopback.Discovered, bool, error)
 }
 
-// Manager is the façade. All methods are safe for concurrent use.
 type Manager struct {
 	cfg       Config
 	terminals provider.TerminalProvider
 	apps      provider.UpstreamResolver
 
-	// opMu orders operation bookkeeping: idempotency lookup, the busy
-	// check and the first persist happen under it. Never held while
+	// Idempotency lookup, busy check and first persist happen under opMu; never held while
 	// waiting on a provider.
 	opMu       sync.Mutex
-	active     map[string]string // resource id -> active op id
-	creating   map[string]string // app id -> label, while its app.create runs (names.go)
-	appsReady  bool              // restart reconciliation of app operations done
-	termsReady bool              // ... and of terminal operations (needs tmux)
-	adopt      bool              // state was lost: adopt orphans
+	active     map[string]string
+	creating   map[string]string
+	appsReady  bool
+	termsReady bool
+	adopt      bool
 
 	attMu    sync.Mutex
-	attached map[string]int // terminal id -> live attachments
-	attWG    sync.WaitGroup // one per live attachment, until its release ran
+	attached map[string]int
+	attWG    sync.WaitGroup
 
-	// bgWG is one per inventory_seq write in flight outside an operation
-	// (bumpSeq): Close waits for them, so nothing is written after it.
+	// Close waits for these, so nothing is written after it.
 	bgWG sync.WaitGroup
 
-	strMu   sync.Mutex
-	streams map[string]map[*liveStream]struct{} // resource id -> open streams
-	trans   map[transKey]*http.Transport        // (app, principal) -> transport
-	gone    map[string]bool                     // stopped terminals and deleted apps: no new stream
-	closed  bool
-	// closeWait bounds Close's wait for the attachments' releases.
+	strMu     sync.Mutex
+	streams   map[string]map[*liveStream]struct{}
+	trans     map[transKey]*http.Transport
+	gone      map[string]bool
+	closed    bool
 	closeWait time.Duration
 
-	// Program copy (copies.go): one watch per terminal with attachments.
-	cpMu    sync.Mutex
-	copies  map[string]*copyWatch
-	typists map[string]int // guest "Can type" attachments: no watch while any
-	// resuming: the last typist detached; the watch starts when the timer
-	// fires (copyResumeDelay), not before.
+	cpMu     sync.Mutex
+	copies   map[string]*copyWatch
+	typists  map[string]int
 	resuming map[string]*time.Timer
 	cpClosed bool
 	cpWG     sync.WaitGroup
 
 	jMu       sync.Mutex
-	seenOpens map[string]bool // permit|resource whose app.open admission is journalled
+	seenOpens map[string]bool
 
 	notifyMu sync.Mutex
 	timer    *time.Timer
@@ -145,41 +121,28 @@ type Manager struct {
 	kick        chan struct{}
 
 	origMu  sync.Mutex
-	origins Origins // SetOrigins; starts as Config.Origins
+	origins Origins
 
 	shMu          sync.Mutex
-	sharesChanged func() // OnSharesChanged
+	sharesChanged func()
 
-	// who is each terminal's live attachments (presence),
-	// under attMu: terminal id -> attachment -> who and how.
 	who    map[string]map[uint64]presence
 	whoSeq uint64
 
-	// views is every open view attachment, and viewGuard whether the
-	// guard that checks the bindings while there is one runs (views.go).
-	viewMu    sync.Mutex
-	views     map[*attach.Stream]struct{}
-	viewGuard bool
-	// viewTerms is each terminal's open view attachments, which follow
-	// its window's size while there are any (followViews, views.go).
-	viewTerms map[string]map[*attach.Stream]struct{}
-	// The guard and the followers run in viewWG; Close sets viewDone (no
-	// more start) and cancels viewCtx, then waits for them (stopViews).
+	viewMu     sync.Mutex
+	views      map[*attach.Stream]struct{}
+	viewGuard  bool
+	viewTerms  map[string]map[*attach.Stream]struct{}
 	viewDone   bool
 	viewWG     sync.WaitGroup
 	viewCtx    context.Context
 	viewCancel context.CancelFunc
 
-	// notes is each terminal's join lines: what was shown, what changed
-	// since (shares.go). Under noteMu; taken after attMu when both are.
+	// Taken after attMu when both are held.
 	noteMu sync.Mutex
 	notes  map[string]*noteQueue
 
-	// Sharing apps (appshare.go). appWho is each app's connections that
-	// have had a stream admitted (presence), under attMu. held is each held
-	// grant's app, and checked each (app, share)'s last program check at a
-	// guest's stream open, under pinMu. progs is each app's recent program
-	// resolves, under resolveMu, which also orders the resolves.
+	// appWho under attMu; held and checked under pinMu; progs under resolveMu, which also orders resolves.
 	appWho    map[string]map[lease]appUse
 	pinMu     sync.Mutex
 	held      map[string]string
@@ -190,58 +153,45 @@ type Manager struct {
 	hooks hooks
 }
 
-// hooks are fault-injection points for tests. A hook that returns an
-// error aborts ApplyOperation as if the engine had been killed there.
 type hooks struct {
 	beforeNewSession func() error
 	afterNewSession  func() error
-	running          func(resource.OpKind) // called while an operation is active
-	afterAdmitApp    func()                // between admission and registration of an app stream
-	release          func()                // at the start of an attachment's release
-	copied           func(id string)       // after a program copy was handed to a terminal's attachments
-	noViewStream     bool                  // a view attachment without layer 1 (each layer alone)
-	viewAtSYNSize    bool                  // a view attachment opens at its SYN's size (the control removed)
-	noViewGuard      bool                  // no check of the bindings while a view attachment is open (the control removed)
-	noViewFollow     bool                  // a view attachment keeps the size it opened at (the control removed)
-	holdNotes        bool                  // no join line is scheduled: the test takes them (takeNoteLine)
+	running          func(resource.OpKind)
+	afterAdmitApp    func()
+	release          func()
+	copied           func(id string)
+	noViewStream     bool
+	viewAtSYNSize    bool
+	noViewGuard      bool
+	noViewFollow     bool
+	holdNotes        bool
 
-	// resolveProgram replaces loopback.ProgramDigest (tests count the
-	// scans, or make one fail).
 	resolveProgram func(t loopback.Tables, root string, uid uint32, rows []loopback.Socket) ([32]byte, error)
-	onePool        bool   // every principal's requests share one pool per app (the control removed)
-	noProgramPin   bool   // guests are never checked against the program pin (the control removed)
-	noRevokeClose  bool   // a revoked share's open guest streams are left to the verifier (the control removed)
-	everyCheck     bool   // every guest stream open checks the program (the rate limit removed)
-	appRateKey     bool   // the stream-open check's rate limit is per app, not per share (the control removed)
-	onTables       func() // at each read of the tables for a program check (tests count them)
+	onePool        bool
+	noProgramPin   bool
+	noRevokeClose  bool
+	everyCheck     bool
+	appRateKey     bool
+	onTables       func()
 }
 
-// closeWait is Manager.closeWait: well past the 3 s ShellHandler.Close
-// takes at most to kill an attach client.
+// Well past the 3 s ShellHandler.Close takes at most to kill an attach client.
 const closeWait = 10 * time.Second
 
 var errKilled = errors.New("resources: killed (test hook)")
 
-// errClosed is returned by every write after Close.
 var errClosed = resource.Errorf(resource.ErrUnavailable, "engine is shutting down", "")
 
-// liveStream is one open stream: how to close it, and, for a guest's, the
-// share it was admitted through (via) and the guest's user ID.
 type liveStream struct {
 	close    func()
 	via, sub string
 }
 
-// transKey is an app's upstream pool for one principal: a guest's request never rides a connection opened for the owner or
-// another guest, so an app that authenticates the TCP connection (NTLM,
-// Negotiate) cannot serve a guest on the owner's. via is a guest's share.
+// Per principal: an app that authenticates the TCP connection (NTLM, Negotiate) must never
+// serve a guest on the owner's connection.
 type transKey struct{ app, sub, via string }
 
-// New builds the providers and the manager, and runs restart
-// reconciliation and, after state loss, adoption, before it
-// accepts any operation. If tmux is unreachable now, terminal operations
-// are refused as unavailable until Run's reconciler completes the pass;
-// app operations need no tmux.
+// With tmux unreachable, terminal operations are refused until Run's reconciler completes the pass.
 func New(ctx context.Context, cfg Config) (*Manager, error) {
 	if cfg.Store == nil || cfg.CPNow == nil || cfg.MachineID == "" {
 		return nil, fmt.Errorf("resources: Store, CPNow and MachineID are required")
@@ -327,7 +277,7 @@ func newTmux(ctx context.Context, cfg Config) (*tmux.Provider, error) {
 	bin := cfg.TmuxBin
 	if bin == "" {
 		if bin, err = exec.LookPath("tmux"); err != nil {
-			bin = "tmux" // Capabilities then reports "tmux >= 3.2 not found"
+			bin = "tmux"
 		}
 	}
 	sock := cfg.TmuxSock
@@ -337,8 +287,6 @@ func newTmux(ctx context.Context, cfg Config) (*tmux.Provider, error) {
 	return tmux.New(tmux.Config{Runner: &tmux.ExecRunner{Bin: bin, Sock: sock}, Bin: bin, Sock: sock, User: acct}), nil
 }
 
-// Run reconciles every ReconcileInterval and after each operation, and
-// prunes the journal daily, until ctx ends.
 func (m *Manager) Run(ctx context.Context) {
 	t := time.NewTicker(m.cfg.ReconcileInterval)
 	defer t.Stop()
@@ -362,9 +310,6 @@ func (m *Manager) Run(ctx context.Context) {
 	}
 }
 
-// pruneExpiredShares writes the state once a share or tombstone it holds
-// has passed its not_after, so that the write drops it (Store.Update,
-// State.PruneExpired) with no other change to wait for.
 func (m *Manager) pruneExpiredShares() {
 	now, ok := m.cfg.CPNow()
 	st := m.cfg.Store.Snapshot()
@@ -389,7 +334,6 @@ func (m *Manager) pruneExpiredShares() {
 	m.endRevokedGuests()
 }
 
-// Changes fires (debounced) when the inventory changed; send Snapshot.
 func (m *Manager) Changes() <-chan struct{} { return m.changes }
 
 func (m *Manager) notify() {
@@ -422,9 +366,6 @@ func (m *Manager) isClosed() bool {
 	return m.closed
 }
 
-// update wraps Store.Update: if the inventory the control plane would see
-// changed, inventory_seq is bumped in the same write and a snapshot is
-// scheduled. After Close nothing is written.
 func (m *Manager) update(fn func(*state.State) error) error {
 	if m.isClosed() {
 		return errClosed
@@ -435,8 +376,7 @@ func (m *Manager) update(fn func(*state.State) error) error {
 		if err := fn(st); err != nil {
 			return err
 		}
-		// Store.Update prunes the shares of an ended resource after fn;
-		// do it here too, so that this write's comparison sees it.
+		// Store.Update prunes ended resources' shares after fn; do it here too so this write's comparison sees it.
 		st.PruneShares()
 		sharesChanged = !reflect.DeepEqual(beforeShares, append([]state.Share(nil), st.Shares...))
 		if sharesChanged || !reflect.DeepEqual(before, m.items(st)) {
@@ -464,19 +404,14 @@ func (m *Manager) journal(e state.Entry) {
 	}
 }
 
-// Hello is what hello needs from the resource side.
 type Hello struct {
 	StateID      string
 	InventorySeq uint64
-	Degraded     string // "", "state_lost" or "newer_schema"
+	Degraded     string
 	Capabilities []wire.Capability
 }
 
-// Hello returns hello's resource fields. While degraded by a newer schema
-// the state_id is the stored one, peeked without a full parse, so every
-// reconnect reports the same lineage; if the stored one is
-// not a well-formed id16, a sentinel derived from the machine ID is used,
-// equally stable.
+// While degraded, the stored state_id (or a stable sentinel) keeps every reconnect on the same lineage.
 func (m *Manager) Hello(ctx context.Context) Hello {
 	h := Hello{Capabilities: []wire.Capability{
 		m.terminals.Capabilities(ctx).Wire(),
@@ -499,17 +434,12 @@ func (m *Manager) Hello(ctx context.Context) Hello {
 	return h
 }
 
-// sentinelStateID is a stable id16 for a degraded engine whose stored
-// state_id cannot be read: SHA-256(D("lem-degraded-state-id-v1") ‖
-// machine_id), first 16 bytes.
 func sentinelStateID(machineID string) string {
 	sum := sha256.Sum256(append([]byte("lem-degraded-state-id-v1\x00"), machineID...))
 	return base64.RawURLEncoding.EncodeToString(sum[:16])
 }
 
-// hostCapabilities reports linger: without it the engine and every
-// shell stop at logout, and the dashboard says so. On darwin it is never
-// set, which is the truth: macOS has no per-user linger.
+// Never set on darwin, which is true: macOS has no per-user linger.
 func hostCapabilities() provider.Capabilities {
 	c := provider.Capabilities{Provider: "host", Available: true, Has: map[provider.Capability]bool{}}
 	if lingerEnabled() {
@@ -518,21 +448,13 @@ func hostCapabilities() provider.Capabilities {
 	return c
 }
 
-// HelloAck persists hello_ack.policy_epoch; it only ever raises it. Call
-// PermitVerifier.PolicyChanged afterwards.
 func (m *Manager) HelloAck(epoch uint64) error { return m.cfg.Store.RaiseEpoch(epoch) }
 
-// PolicyRevoke persists policy.revoke. Call PermitVerifier.PolicyChanged
-// afterwards: the verifier then closes the revoked leases, and with them
-// every stream opened under them.
 func (m *Manager) PolicyRevoke(epoch uint64, permitIDs []string, cpNow time.Time) error {
 	return m.cfg.Store.Revoke(epoch, permitIDs, cpNow)
 }
 
-// ResourceExists is VerifierConfig.Resources: ref names an existing,
-// active resource of its kind. While degraded nothing can be known, so it
-// answers for any well-formed ID and the stream open then fails
-// state_unavailable.
+// While degraded nothing is known: any well-formed ID passes and the stream open fails state_unavailable.
 func (m *Manager) ResourceExists(ref protocol.Ref) bool {
 	st := m.cfg.Store.Snapshot()
 	if st == nil {
@@ -542,10 +464,6 @@ func (m *Manager) ResourceExists(ref protocol.Ref) bool {
 	return i >= 0 && st.Resources[i].Ref.Kind == ref.Kind && active(st.Resources[i])
 }
 
-// ResourceNamed is VerifierConfig.Named: ref names a resource of its kind
-// in any state, one that holds a name (a stopped or exited terminal
-// included; a quarantined row is not one). While degraded it answers as
-// ResourceExists, and the rename then fails state_unavailable.
 func (m *Manager) ResourceNamed(ref protocol.Ref) bool {
 	st := m.cfg.Store.Snapshot()
 	if st == nil {
@@ -555,11 +473,6 @@ func (m *Manager) ResourceNamed(ref protocol.Ref) bool {
 	return i >= 0 && st.Resources[i].Ref.Kind == ref.Kind
 }
 
-// OperationReplay is VerifierConfig.Replay: true only when the
-// enrolled owner p resends exactly a finished operation it made, with
-// the same key, the same RequestHash and the same target, so that the
-// verifier lets the resend through to ApplyOperation, which returns the
-// existing operation. The verifier still refuses anything else.
 func (m *Manager) OperationReplay(p protocol.Principal, opKey string, reqHash [32]byte, res protocol.Ref) bool {
 	st := m.cfg.Store.Snapshot()
 	if st == nil || p != m.cfg.Owner {
@@ -569,7 +482,6 @@ func (m *Manager) OperationReplay(p protocol.Principal, opKey string, reqHash [3
 	return op != nil && op.State.Finished() && op.RequestHash == resource.Hash(reqHash) && op.Target == res
 }
 
-// findByKey is the idempotency lookup: (principal, key) is unique.
 func findByKey(st *state.State, principal, key string) *resource.Operation {
 	for i := range st.Operations {
 		if st.Operations[i].Principal == principal && st.Operations[i].Key == key {
@@ -579,7 +491,6 @@ func findByKey(st *state.State, principal, key string) *resource.Operation {
 	return nil
 }
 
-// active: a terminal that is not ended, or any app row.
 func active(r state.Resource) bool {
 	if r.Terminal != nil {
 		return !r.Terminal.Status.State.Ended()
@@ -587,18 +498,12 @@ func active(r state.Resource) bool {
 	return r.App != nil
 }
 
-// register adds a stream to its resource. It refuses (ok false) a
-// resource that has been stopped or deleted, or a closed manager: the
-// caller then closes the new stream. This, with closeStreams marking the
-// resource gone under the same lock, closes the window in which a stream
-// admitted before app.delete was registered after it.
+// With closeStreams marking the resource gone under the same lock, a stream admitted before
+// app.delete can never register after it.
 func (m *Manager) register(id string, close func()) (unregister func(), ok bool) {
 	return m.registerGuest(id, "", "", close)
 }
 
-// registerGuest is register for a stream admitted through share via (""
-// for the owner's) to the guest sub: revocation and a held grant close it
-// (appshare.go).
 func (m *Manager) registerGuest(id, via, sub string, close func()) (unregister func(), ok bool) {
 	ls := &liveStream{close: close, via: via, sub: sub}
 	m.strMu.Lock()
@@ -620,9 +525,6 @@ func (m *Manager) registerGuest(id, via, sub string, close func()) (unregister f
 	}, true
 }
 
-// closeStreams ends every stream on a resource. gone marks the resource
-// so that no stream can be registered on it again (terminal.stop,
-// app.delete).
 func (m *Manager) closeStreams(id string, gone bool) {
 	m.strMu.Lock()
 	if gone {
@@ -633,7 +535,7 @@ func (m *Manager) closeStreams(id string, gone bool) {
 		fs = append(fs, ls.close)
 	}
 	if gone {
-		delete(m.streams, id) // no stream can be registered on it again
+		delete(m.streams, id)
 	}
 	for k, t := range m.trans {
 		if k.app == id {
@@ -653,10 +555,6 @@ func (m *Manager) closeStreams(id string, gone bool) {
 	wg.Wait()
 }
 
-// transport returns the transport of key, the app's pool for one
-// principal, or ok false for a deleted app (no transport is re-created for
-// it). g is its guard when it is made: a guest's carries the program check
-// (Guard.Program), which reads the share's pin at each dial.
 func (m *Manager) transport(key transKey, g loopback.Guard) (*http.Transport, bool) {
 	if m.hooks.onePool {
 		key = transKey{app: key.app}
@@ -674,7 +572,6 @@ func (m *Manager) transport(key transKey, g loopback.Guard) (*http.Transport, bo
 	return t, true
 }
 
-// hasTransport reports whether any pool of app id is held (tests).
 func (m *Manager) hasTransport(id string) bool {
 	m.strMu.Lock()
 	defer m.strMu.Unlock()
@@ -686,15 +583,13 @@ func (m *Manager) hasTransport(id string) bool {
 	return false
 }
 
-// Close ends every stream, waits until every attachment's release has run
-// (each writes state), and refuses every later write.
 func (m *Manager) Close() {
 	m.strMu.Lock()
 	if m.closed {
 		m.strMu.Unlock()
 		return
 	}
-	m.closed = true // from here: no stream registers, nothing is written
+	m.closed = true
 	var fs []func()
 	for _, set := range m.streams {
 		for ls := range set {
@@ -714,10 +609,7 @@ func (m *Manager) Close() {
 	wg.Wait()
 	m.stopViews()
 	m.closeCopies(m.closeWait)
-	// Bounded: an attach client that cannot
-	// be reaped must not keep a revoked engine from exiting. Every stream is
-	// closed and every client killed by now, and update refuses a release's
-	// write once closed is set.
+	// Bounded: an attach client that cannot be reaped must not keep a revoked engine from exiting.
 	released := make(chan struct{})
 	go func() { m.attWG.Wait(); m.bgWG.Wait(); close(released) }()
 	select {

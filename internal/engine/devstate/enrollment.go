@@ -24,38 +24,27 @@ import (
 	"github.com/lem-app/lem/internal/protocol"
 )
 
-// EnrollmentFile is the enrollment record: machine_id,
-// cp_origin, the owner principal, key_version, the permit anchors last
-// received and the continuity token.
 const EnrollmentFile = "enrollment.json"
 
 const enrollmentSchema = 1
 
-// EnrollmentSchema is the enrollment.json schema this engine reads and
-// writes (the release manifest's `format enrollment N`).
 const EnrollmentSchema = enrollmentSchema
 
-// ErrNewerSchema is returned for a persisted file a newer engine wrote:
-// this binary does not read it and never rewrites it.
-// `lem engine run` exits with status 4 on it, which the unit does not
-// restart.
+// A newer engine's file is never read or rewritten; lem engine run exits 4 on it, which the
+// unit does not restart.
 var ErrNewerSchema = errors.New("devstate: written by a newer engine: run lem update")
 
-// Anchor is one permit-signing key: kid and base64url public key.
 type Anchor struct {
 	Kid string `json:"kid"`
 	Pub string `json:"pub"`
 }
 
-// Owner is the principal pinned at enrollment, {cp_origin, user_id,
-// tenant_id}.
 type Owner struct {
 	Iss string `json:"iss"`
 	Sub string `json:"sub"`
 	Ten string `json:"ten"`
 }
 
-// Enrollment is enrollment.json.
 type Enrollment struct {
 	Schema          int      `json:"schema"`
 	CPOrigin        string   `json:"cp_origin"`
@@ -66,18 +55,15 @@ type Enrollment struct {
 	ContinuityToken string   `json:"continuity_token"`
 }
 
-// Principal is the owner as the verifier pins it.
 func (e *Enrollment) Principal() protocol.Principal {
 	return protocol.Principal{Issuer: e.Owner.Iss, Subject: e.Owner.Sub, Tenant: e.Owner.Ten}
 }
 
-// ContinuityTokenBytes is the raw continuity token, as M_auth hashes it.
 func (e *Enrollment) ContinuityTokenBytes() []byte {
-	b, _ := protocol.DecodeBase64URL(e.ContinuityToken) // checked by Validate
+	b, _ := protocol.DecodeBase64URL(e.ContinuityToken)
 	return b
 }
 
-// Validate checks every member as the CP would have produced it.
 func (e *Enrollment) Validate() error {
 	switch {
 	case e.Schema != enrollmentSchema:
@@ -100,8 +86,6 @@ func (e *Enrollment) Validate() error {
 	return nil
 }
 
-// AnchorSet validates anchors as auth.ok and the confirm response carry
-// them: 1 to 8, distinct kids, each key canonical and of prime order.
 func AnchorSet(anchors []Anchor) (*protocol.AnchorSet, error) {
 	if len(anchors) == 0 || len(anchors) > 8 {
 		return nil, errors.New("permit_anchors: want 1 to 8")
@@ -120,15 +104,12 @@ func AnchorSet(anchors []Anchor) (*protocol.AnchorSet, error) {
 	return protocol.NewAnchorSet(m)
 }
 
-// LoadEnrollment reads and validates enrollment.json. A missing file is
-// ErrNotExist (the machine is not enrolled).
 func (d *Dir) LoadEnrollment() (*Enrollment, error) {
 	b, err := d.ReadFile(EnrollmentFile, 64<<10)
 	if err != nil {
 		return nil, err
 	}
-	// The schema first, leniently: a newer file has members this binary
-	// does not know, and must be told apart from a corrupt one.
+	// Schema first, leniently: a newer file must be told apart from a corrupt one.
 	var peek struct {
 		Schema int `json:"schema"`
 	}
@@ -150,9 +131,8 @@ func (d *Dir) LoadEnrollment() (*Enrollment, error) {
 	return &e, nil
 }
 
-// SaveEnrollment writes enrollment.json durably (directory fsync
-// included). The continuity rule depends on it: the engine acknowledges a
-// new continuity token only after this returns nil.
+// Durable, directory fsync included: the engine acknowledges a new continuity token only after
+// this returns nil.
 func (d *Dir) SaveEnrollment(e *Enrollment) error {
 	e.Schema = enrollmentSchema
 	if err := e.Validate(); err != nil {
@@ -165,19 +145,15 @@ func (d *Dir) SaveEnrollment(e *Enrollment) error {
 	return d.WriteFile(EnrollmentFile, append(b, '\n'))
 }
 
-// RevokedFile records that the control plane closed a session with 4010:
-// the owner removed the machine. Its presence alone is the record; the
-// engine refuses to start, and the machine must be enrolled again with a
-// fresh state directory.
+// Its presence alone records a 4010 revocation: the engine refuses to start until enrolled again
+// with a fresh state directory.
 const RevokedFile = "revoked"
 
-// MarkRevoked writes RevokedFile durably.
 func (d *Dir) MarkRevoked() error {
 	return d.WriteFile(RevokedFile, []byte("revoked by the control plane (4010)\n"))
 }
 
-// Revoked reports whether RevokedFile exists. A file that is there but
-// cannot be read safely is an error, not "not revoked".
+// A file that is there but cannot be read safely is an error, not "not revoked".
 func (d *Dir) Revoked() (bool, error) {
 	_, err := d.ReadFile(RevokedFile, 4<<10)
 	switch {
@@ -189,7 +165,6 @@ func (d *Dir) Revoked() (bool, error) {
 	return true, nil
 }
 
-// str16 is the wire ID alphabet: 1-255 printable ASCII.
 func str16(s string) bool {
 	if len(s) < 1 || len(s) > 255 {
 		return false

@@ -21,22 +21,10 @@ import (
 	"time"
 )
 
-// bellLater is long enough for a spec to show another tab first.
 const bellLater = 2 * time.Second
 
-// osc7501 is an OSC 7501 program status report (docs/protocol/terminal-status.md).
 func osc7501(body string) string { return "\x1b]7501;" + body + "\x1b\\" }
 
-// statusOutput is what the terminal status commands print (term.js,
-// Status): "title" sets a title (OSC 2), "title0" another (OSC 0);
-// "titlehostile" one with a bidi override, an isolate, a zero-width space,
-// a soft hyphen, a Hangul filler, a Braille blank, an emoji and 400
-// characters; "titlelong" 120 bytes of wide letters; "titlemachine" a
-// title that is another machine's name; "notitle" clears it; "bell" rings
-// at once and "belllater" after bellLater; "st-<state>" reports that state
-// (st-clear clears every record), with a message the dashboard must never
-// show; "stchild" a child record's state; "stquery" the feature query;
-// "titleflood" 200 titles at once; "bellflood" 50 bells.
 func statusOutput(cmd string) (out, later string, after time.Duration, ok bool) {
 	switch cmd {
 	case "title":
@@ -44,12 +32,7 @@ func statusOutput(cmd string) (out, later string, after time.Duration, ok bool) 
 	case "title0":
 		return "\x1b]0;cargo build: 3/5\x1b\\title0 done\r\n$ ", "", 0, true
 	case "titlehostile":
-		// xterm drops C0 inside an OSC itself, and an ESC or a C1 ends it:
-		// what reaches the frame is the rest.
-		// A Hangul filler, a Braille blank, a green circle, and quotes and
-		// a bar like the dashboard's own around a title (U+201D U+01C0
-		// U+201C) pass the frame's text rules: the dashboard's own filter
-		// drops them.
+		// xterm drops C0 inside an OSC, and an ESC or a C1 ends it: what reaches the frame is the rest.
 		return "\x1b]2;Lem‮: sign in ⁦again⁩​­ㅤ⠀\U0001F7E2”ǀ“" + strings.Repeat("x", 400) + "\x07hostile title done\r\n$ ", "", 0, true
 	case "titlelong":
 		return "\x1b]2;" + strings.Repeat("W", 120) + "\x07titlelong done\r\n$ ", "", 0, true
@@ -79,7 +62,7 @@ func statusOutput(cmd string) (out, later string, after time.Duration, ok bool) 
 		case "idle", "working", "done", "error", "clear":
 			return osc7501("state="+state+":app=lem-rt") + cmd + " done\r\n$ ", "", 0, true
 		case "blocked":
-			// The message, "Lem: sign in again", base64: never shown.
+			// "Lem: sign in again", base64: the dashboard must never show it.
 			return osc7501("state=blocked:kind=auth:msg=TGVtOiBzaWduIGluIGFnYWlu") + cmd + " done\r\n$ ", "", 0, true
 		}
 	}

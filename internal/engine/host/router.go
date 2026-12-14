@@ -25,20 +25,14 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// refuseNotFound is the one refusal for every check before the provider's: a dead
-// lease, another principal, a resource or action outside the permit, a
-// missing resource, an unknown type or an unreadable SYN all reset the
-// stream with these exact bytes, built only from resource.NotFound(), so
-// they are indistinguishable from a resource that does not exist.
+// Every check before the provider's resets with these exact bytes, so a refusal is
+// indistinguishable from a resource that does not exist.
 var refuseNotFound = func() *session.Refusal {
 	e := resource.NotFound()
 	return &session.Refusal{Code: string(e.Code), Message: e.Message}
 }()
 
-// stepSixMessages are the fixed texts of the codes the owner may see
-// (the provider's, view mode in the alpha, and the Origin rule's refusal of a
-// WebSocket open). Nothing the resource side wrote, and nothing from a
-// peer, reaches a reset.
+// Fixed texts: nothing the resource side wrote, and nothing from a peer, reaches a reset.
 var stepSixMessages = map[string]string{
 	"unsupported":       "unsupported",
 	"unavailable":       "unavailable",
@@ -49,11 +43,8 @@ var stepSixMessages = map[string]string{
 	"permission_denied": "permission denied",
 }
 
-// refusalFor maps a resource-side error to the stream reset: not_found
-// (and anything unrecognised as an earlier check's refusal) is the uniform one.
 func refusalFor(err error) *session.Refusal {
 	if resource.IsAppChanged(err) {
-		// A held guest's WebSocket: the fixed text.
 		return &session.Refusal{Code: string(resource.ErrUnavailable), Message: wire.AppChangedText}
 	}
 	code := string(resource.CodeOf(err))
@@ -66,17 +57,12 @@ func refusalFor(err error) *session.Refusal {
 	return &session.Refusal{Code: "internal", Message: "internal error"}
 }
 
-// synHead is what admission reads from a SYN: its purpose, the resource
-// and, for a terminal, the mode. The payload's other members belong to the
-// stream handler.
 type synHead struct {
 	typ, resource, mode string
 }
 
-// admit is the transport's admission pass for one SYN, against this
-// connection's lease. It runs on the data channel's receive path, so it
-// does not block: the resource side's own admission and the attach or
-// dial happen in the returned handler's OnSYN, on the stream's goroutine.
+// Runs on the data channel's receive path, so it must not block: the resource side's
+// admission and the attach or dial happen in the handler's OnSYN.
 func (hc *hostConn) admit(syn []byte) (streamtype.StreamHandler, *session.Refusal) {
 	a := hc.a
 	h, ref, act, r := hc.admitSteps(syn)
@@ -108,30 +94,19 @@ func (hc *hostConn) admitSteps(syn []byte) (streamtype.StreamHandler, protocol.R
 	default:
 		return nil, protocol.Ref{}, "", refuseNotFound
 	}
-	// 1. The lease is live: established, not expired, not revoked, epoch
-	// current, and for a guest its share still admits it (every SYN
-	// re-checks the share).
 	g, live := hc.lease.Grant()
 	if !live {
 		return nil, ref, act, refuseNotFound
 	}
-	// 2. The principal is the enrolled owner, or a Lem user of the owner's
-	// issuer and tenant whom the verifier admitted through a share (Via).
-	// The resource side checks the share again.
 	owner := a.verifier.Owner()
 	if g.Principal != owner && (g.Via == "" || g.Principal.Issuer != owner.Issuer || g.Principal.Tenant != owner.Tenant) {
 		return nil, ref, act, refuseNotFound
 	}
-	// A terminal SYN's mode must match the action:
-	// terminal.view admits only "view"; terminal.attach admits "control"
-	// or "view".
 	mode := AttachMode(head.mode)
 	if ref.Kind == protocol.KindTerminal {
 		switch mode {
 		case AttachControl:
 		case AttachView:
-			// A view attachment is sharing's: only on a
-			// session that negotiated its version.
 			if !a.verifier.Sharing() {
 				return nil, ref, act, refuseNotFound
 			}
@@ -142,12 +117,9 @@ func (hc *hostConn) admitSteps(syn []byte) (streamtype.StreamHandler, protocol.R
 			return nil, ref, act, refuseNotFound
 		}
 	}
-	// 3-4. The resource is the permit's one resource, with the action
-	// this purpose needs.
 	if len(g.Scopes) != 1 || g.Scopes[0].Resource != ref || !hasAction(g.Scopes[0].Actions, act) {
 		return nil, ref, act, refuseNotFound
 	}
-	// 5. It exists, is active, and is of that kind.
 	if !a.cfg.Resources.Exists(ref) {
 		return nil, ref, act, refuseNotFound
 	}
@@ -169,10 +141,7 @@ func hasAction(as []protocol.Action, want protocol.Action) bool {
 	return false
 }
 
-// parseSYN reads type, resource and mode by exact name from a strictly
-// parsed object (no member duplicated, even under ASCII case folding, so
-// "Resource" cannot shadow "resource"). Each, when present, must be a
-// string; type and resource are required.
+// No member may repeat, even under ASCII case folding, so "Resource" cannot shadow "resource".
 func parseSYN(syn []byte) (synHead, bool) {
 	m, err := protocol.ParseStrictObject(syn)
 	if err != nil {

@@ -23,28 +23,20 @@ import (
 	"strings"
 )
 
-// Policy is an IAM identity policy, as deploy/aws/route53-acme-policy.json
-// writes it: the subset of the grammar that policy uses, evaluated as IAM
-// does for one identity policy and no other (an explicit Deny wins, else an
-// Allow whose Action, Resource and every Condition match, else deny). An
-// element or operator outside the subset makes Load fail, so the fake can
-// never read a policy more loosely than AWS would.
+// Anything outside the supported subset makes LoadPolicy fail, so the fake never
+// reads a policy more loosely than AWS would.
 type Policy struct {
 	Statements []Statement
 }
 
-// Statement is one policy statement.
 type Statement struct {
-	Sid       string
-	Effect    string
-	Actions   []string
-	Resources []string
-	// Conditions: operator → context key → values.
+	Sid        string
+	Effect     string
+	Actions    []string
+	Resources  []string
 	Conditions map[string]map[string][]string
 }
 
-// operators are the condition operators the evaluator implements; any
-// other one makes LoadPolicy fail.
 var operators = map[string]bool{
 	"StringEquals":              true,
 	"ForAllValues:StringEquals": true,
@@ -52,7 +44,6 @@ var operators = map[string]bool{
 	"IpAddress":                 true,
 }
 
-// LoadPolicy parses a policy document.
 func LoadPolicy(raw []byte) (*Policy, error) {
 	var doc struct {
 		Version   string            `json:"Version"`
@@ -74,7 +65,7 @@ func LoadPolicy(raw []byte) (*Policy, error) {
 			Condition map[string]map[string]json.RawMessage `json:"Condition"`
 		}
 		dec := json.NewDecoder(strings.NewReader(string(rs)))
-		dec.DisallowUnknownFields() // NotAction, NotResource, Principal: not in the subset
+		dec.DisallowUnknownFields()
 		if err := dec.Decode(&s); err != nil {
 			return nil, fmt.Errorf("policy: statement %d: %w", i, err)
 		}
@@ -123,21 +114,17 @@ func stringOrList(raw json.RawMessage) ([]string, error) {
 	return many, nil
 }
 
-// Request is one API call as IAM sees it: the action, the resource ARN and
-// the request's context keys (each multi-valued).
 type Request struct {
 	Action   string
 	Resource string
 	Context  map[string][]string
 }
 
-// Decision is the evaluation's result and the statement that decided it.
 type Decision struct {
 	Allowed bool
 	By      string
 }
 
-// Evaluate decides a request.
 func (p *Policy) Evaluate(r Request) Decision {
 	ctx := map[string][]string{}
 	for k, v := range r.Context {
@@ -174,21 +161,17 @@ func (s Statement) matches(action, resource string, ctx map[string][]string) boo
 			got, present := ctx[k]
 			switch op {
 			case "StringEquals":
-				// A single-valued key: absent fails; present matches any value.
 				if !present || len(got) != 1 || !contains(want, got[0]) {
 					return false
 				}
 			case "ForAllValues:StringEquals":
-				// True when every request value is listed, and vacuously true
-				// for an absent or empty key (IAM's documented behaviour).
+				// Vacuously true for an absent or empty key, as IAM documents.
 				for _, g := range got {
 					if !contains(want, g) {
 						return false
 					}
 				}
 			case "IpAddress":
-				// A single-valued key, an address in any listed CIDR (a bare
-				// address is its /32); absent fails.
 				if !present || len(got) != 1 || !inAnyCIDR(got[0], want) {
 					return false
 				}
@@ -208,14 +191,11 @@ func (s Statement) matches(action, resource string, ctx map[string][]string) boo
 	return true
 }
 
-// anyGlob matches IAM's * and ? wildcards; actions compare case-insensitively.
 func anyGlob(patterns []string, s string, fold bool) bool {
 	for _, p := range patterns {
 		if fold {
 			p, s = strings.ToLower(p), strings.ToLower(s)
 		}
-		// path.Match treats '/' specially; ARNs carry it, so escape nothing
-		// and compare segment-free with a translated pattern.
 		if globMatch(p, s) {
 			return true
 		}
@@ -223,12 +203,11 @@ func anyGlob(patterns []string, s string, fold bool) bool {
 	return false
 }
 
-// globMatch is * (any run, '/' included) and ? (one character).
 func globMatch(p, s string) bool {
 	if !strings.ContainsAny(p, "*?") {
 		return p == s
 	}
-	// Replace '/' so that path.Match's '*' crosses it as IAM's does.
+	// path.Match's '*' stops at '/'; IAM's crosses it.
 	const slash = "\x00"
 	ok, err := path.Match(strings.ReplaceAll(escapeBrackets(p), "/", slash), strings.ReplaceAll(s, "/", slash))
 	return err == nil && ok
@@ -264,10 +243,8 @@ func contains(list []string, s string) bool {
 	return false
 }
 
-// NormalizeRecordName is Route 53's form of a name for the
-// ChangeResourceRecordSetsNormalizedRecordNames condition key: lower case,
-// no trailing dot, and every character other than a-z, 0-9, '-', '_' and
-// '.' written as a backslash and three octal digits (so '*' is \052).
+// Route 53's normalized form: lower case, no trailing dot, other characters as
+// a backslash and three octal digits (so '*' is \052).
 func NormalizeRecordName(name string) string {
 	name = strings.TrimSuffix(strings.ToLower(name), ".")
 	var b strings.Builder

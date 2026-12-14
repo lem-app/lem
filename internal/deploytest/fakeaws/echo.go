@@ -26,18 +26,11 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-// Echo stands in for lem-control behind the production nginx (the bundle
-// test's terminator checks): it answers every request with
-// what reached it, so a check can see what the terminator passed, changed,
-// added or dropped. A Cookie is reported by length and digest only. A
-// WebSocket upgrade is accepted and then left silent, echoing only what the
-// client sends, so an idle connection shows the terminator's read timeout.
+// A WebSocket upgrade is left silent, so an idle connection shows the terminator's read timeout.
 type Echo struct{}
 
-// HoldFor is how long a /__echo_hold request is held.
 var HoldFor = 8 * time.Second
 
-// EchoReply is the JSON body of every plain response.
 type EchoReply struct {
 	Method       string              `json:"method"`
 	Host         string              `json:"host"`
@@ -72,8 +65,6 @@ func (Echo) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	// A path ending in /__echo_hold is answered after HoldFor, so a check
-	// can keep many requests in flight at once (the per-address limit).
 	if strings.HasSuffix(r.URL.Path, "/__echo_hold") {
 		select {
 		case <-time.After(HoldFor):

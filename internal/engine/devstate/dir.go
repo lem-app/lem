@@ -13,15 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Package devstate is the engine's identity half of the state directory:
-// the directory itself, the durable write
-// sequence, the Ed25519 device key (identity.key), the enrollment record
-// (enrollment.json), the persisted policy state and the status file that
-// `lem status` reads.
-//
-// The directory is $XDG_STATE_HOME/lem (default ~/.local/state/lem), mode
-// 0700, owned by the engine's UID. The engine never runs as root and never
-// touches ~/.lem.
 package devstate
 
 import (
@@ -33,12 +24,9 @@ import (
 	"syscall"
 )
 
-// ErrRoot is returned when the engine is run as root.
 var ErrRoot = errors.New("devstate: the engine refuses to run as root")
 
-// DefaultPath returns $XDG_STATE_HOME/lem, or ~/.local/state/lem when
-// XDG_STATE_HOME is unset or not absolute (the XDG rule: relative values
-// are ignored).
+// A relative XDG_STATE_HOME is ignored, per the XDG rule.
 func DefaultPath() (string, error) {
 	if x := os.Getenv("XDG_STATE_HOME"); x != "" && filepath.IsAbs(x) {
 		return filepath.Join(x, "lem"), nil
@@ -50,17 +38,12 @@ func DefaultPath() (string, error) {
 	return filepath.Join(home, ".local", "state", "lem"), nil
 }
 
-// Dir is an opened, checked state directory.
 type Dir struct {
 	path string
-	// syncDir fsyncs the directory after a rename. A field so that a test
-	// can observe that it ran; production always uses fsyncDir.
+	// A field only so a test can see it ran.
 	syncDir func(path string) error
 }
 
-// Open creates the directory (0700) if it does not exist and checks it:
-// a real directory (not a symlink), owned by the effective UID, with no
-// group or other permission bits. The effective UID must not be 0.
 func Open(path string) (*Dir, error) {
 	if os.Geteuid() == 0 {
 		return nil, ErrRoot
@@ -90,7 +73,6 @@ func Open(path string) (*Dir, error) {
 	return &Dir{path: path, syncDir: fsyncDir}, nil
 }
 
-// Path is the directory's path.
 func (d *Dir) Path() string { return d.path }
 
 func (d *Dir) file(name string) string { return filepath.Join(d.path, name) }
@@ -106,11 +88,7 @@ func checkOwner(path string, fi os.FileInfo) error {
 	return nil
 }
 
-// WriteFile replaces name with data by a durable sequence:
-// open name.tmp with O_CREAT|O_TRUNC|O_WRONLY|O_NOFOLLOW and mode 0600,
-// fchmod 0600 (the temporary file may have existed with another mode),
-// write, fsync, rename over name, then fsync the directory. Only when it
-// returns nil is the new content durable.
+// fchmod because name.tmp may already exist with another mode.
 func (d *Dir) WriteFile(name string, data []byte) error {
 	tmp := d.file(name + ".tmp")
 	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY|syscall.O_NOFOLLOW, 0o600)
@@ -150,16 +128,11 @@ func fsyncDir(path string) error {
 	return f.Sync()
 }
 
-// ErrNotExist reports a state file that is absent.
 var ErrNotExist = os.ErrNotExist
 
-// ReadFile reads name, refusing a symlink, anything but a regular file
-// owned by the engine's UID, a file with group or other permission bits
-// (it may hold key material), and more than max bytes.
 func (d *Dir) ReadFile(name string, max int64) ([]byte, error) {
 	path := d.file(name)
-	// O_NONBLOCK: a FIFO planted in the directory opens at once and is
-	// refused below, instead of blocking the engine's start.
+	// O_NONBLOCK: a planted FIFO must not block the engine's start; it is refused below.
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
@@ -188,7 +161,6 @@ func (d *Dir) ReadFile(name string, max int64) ([]byte, error) {
 	return b, nil
 }
 
-// Remove deletes name if it exists.
 func (d *Dir) Remove(name string) error {
 	if err := os.Remove(d.file(name)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("devstate: %w", err)

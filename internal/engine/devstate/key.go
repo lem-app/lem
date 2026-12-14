@@ -25,21 +25,14 @@ import (
 	"github.com/lem-app/lem/internal/protocol"
 )
 
-// KeyFile holds the device key: PKCS#8 in a PEM "PRIVATE KEY" block,
-// mode 0600, checked on every load.
 const KeyFile = "identity.key"
 
-// DeviceKey is the machine's Ed25519 credential. There is no
-// bearer secret beside it and it never expires.
 type DeviceKey struct {
 	priv ed25519.PrivateKey
 	pub  [32]byte
 }
 
-// GenerateKey makes a new device key. The public key is checked as the CP
-// will check it at enrollment: canonical and of prime order.
-// A key derived from a clamped scalar always is; the check is the same one
-// every party applies, so a broken generator fails here first.
+// Checked as the CP checks it at enrollment, so a broken generator fails here first.
 func GenerateKey() (*DeviceKey, error) {
 	_, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -61,19 +54,15 @@ func newDeviceKey(priv ed25519.PrivateKey) (*DeviceKey, error) {
 	return k, nil
 }
 
-// Public is the raw 32-byte public key.
 func (k *DeviceKey) Public() [32]byte { return k.pub }
 
-// Sign is Ed25519 over msg, one of the protocol's signed layouts.
 func (k *DeviceKey) Sign(msg []byte) []byte { return ed25519.Sign(k.priv, msg) }
 
-// Fingerprint is the human fingerprint shown at enrollment.
 func (k *DeviceKey) Fingerprint() string {
 	fp, _ := protocol.HumanFingerprint(k.pub[:]) // 32 bytes, cannot fail
 	return fp
 }
 
-// SaveKey writes identity.key durably, mode 0600.
 func (d *Dir) SaveKey(k *DeviceKey) error {
 	der, err := x509.MarshalPKCS8PrivateKey(k.priv)
 	if err != nil {
@@ -82,10 +71,6 @@ func (d *Dir) SaveKey(k *DeviceKey) error {
 	return d.WriteFile(KeyFile, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
 }
 
-// LoadKey reads identity.key. It refuses a file with any group or other
-// permission bit (0644 included), a symlink, a file owned by another UID,
-// anything but exactly one PKCS#8 Ed25519 key, and a public key that is
-// not of prime order.
 func (d *Dir) LoadKey() (*DeviceKey, error) {
 	b, err := d.ReadFile(KeyFile, 4<<10)
 	if err != nil {

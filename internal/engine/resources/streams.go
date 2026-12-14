@@ -29,9 +29,7 @@ import (
 	"github.com/lem-app/lem/internal/protocol"
 )
 
-// lease is what the stream paths read from a lease. The public methods
-// take *protocol.ConnectionLease, which only the verifier can make live;
-// the tests in this package drive these paths directly.
+// Only the verifier can make a live *protocol.ConnectionLease; this lets the package tests drive these paths.
 type lease interface {
 	Grant() (protocol.Grant, bool)
 	Done() <-chan struct{}
@@ -42,8 +40,7 @@ func (m *Manager) logAdmission(g protocol.Grant, act protocol.Action, ref resour
 	if err != nil {
 		outcome = string(resource.CodeOf(err))
 	}
-	// Every refusal is journalled; an admitted app open, which is one per
-	// HTTP request, only once per permit and resource.
+	// An admitted app open is one per HTTP request, so it is journalled once per permit and resource.
 	if err == nil && act == protocol.ActAppOpen {
 		key := g.PermitID + "|" + ref.ID
 		m.jMu.Lock()
@@ -63,36 +60,20 @@ func (m *Manager) logAdmission(g protocol.Grant, act protocol.Action, ref resour
 		Resource: ref.ID, Action: string(act), Outcome: outcome})
 }
 
-// historyTimeout bounds one read of a terminal's history (one tmux call;
-// 10000 lines take tens of milliseconds).
 const historyTimeout = 3 * time.Second
 
-// scrollTimeout bounds one scroll of a terminal's history (one tmux call).
 const scrollTimeout = 2 * time.Second
 
-// OpenTerminalStream admits a "terminal" SYN and attaches to the
-// terminal: admission steps 1-6, then the attach. l must be the
-// verifier's lease for this connection. cols and rows are the SYN's
-// (2..1000). The stream is closed by the engine when the lease ends or is
-// revoked and when the terminal is stopped; the caller closes it on FIN or
-// reset. copies says whether the attachment takes the terminal's program
-// copies (its SYN did not say "copy":false): the terminal is watched for
-// them only while at least one of its attachments does (copies.go).
 func (m *Manager) OpenTerminalStream(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref, mode provider.AttachMode, cols, rows uint16, copies bool) (*TerminalStream, error) {
 	return m.openTerminalCopies(ctx, l, ref, mode, cols, rows, copies)
 }
 
-// openTerminal is an attachment that takes copies, as a SYN without the
-// copy member is.
 func (m *Manager) openTerminal(ctx context.Context, l lease, ref protocol.Ref, mode provider.AttachMode, cols, rows uint16) (*attach.Stream, error) {
 	return m.openTerminalCopies(ctx, l, ref, mode, cols, rows, true)
 }
 
 func (m *Manager) openTerminalCopies(ctx context.Context, l lease, ref protocol.Ref, mode provider.AttachMode, cols, rows uint16, copies bool) (*attach.Stream, error) {
 	g, live := l.Grant()
-	// The action the mode needs: control needs
-	// terminal.attach; view is admitted by terminal.view or
-	// terminal.attach. Any other mode is refused here.
 	act := protocol.ActTerminalAttach
 	switch mode {
 	case provider.AttachControl:
@@ -116,9 +97,7 @@ func (m *Manager) openTerminalCopies(ctx context.Context, l lease, ref protocol.
 	}
 	guest := g.Principal != m.cfg.Owner
 	if guest {
-		// A guest never takes the owner's program copies in phase 1
-		// (off until the grantee allows them, which needs the dashboard's
-		// per-owner prompt).
+		// A guest never takes the owner's program copies.
 		copies = false
 	}
 	who := presence{sub: g.Principal.Subject, mode: string(mode), guest: guest}
@@ -128,27 +107,23 @@ func (m *Manager) openTerminalCopies(ctx context.Context, l lease, ref protocol.
 		}
 		who.display = m.shareDisplay(g.Via)
 	}
-	// The attachment cap first (acquire checks it again as it counts): a
-	// SYN it refuses runs no tmux work, so no one can make the engine
-	// harden and read the bindings, or the window's size, at will.
+	// The cap first: a SYN it refuses runs no tmux work, so no one can make the engine harden and read the
+	// bindings at will.
 	if m.capped(ref.ID, who) {
 		return nil, resource.Errorf(resource.ErrUnavailable, "terminal attachment refused", attachLimitMsg)
 	}
-	// 6. The provider can attach it.
 	cmd, err := m.terminals.Attach(ctx, ref.ID, mode)
 	if err != nil {
 		return nil, resource.AsError(err)
 	}
 	if mode == provider.AttachView && cmd.Cols != 0 && cmd.Rows != 0 && !m.hooks.viewAtSYNSize {
-		// A viewer opens at the window's own size, never its SYN's: tmux
-		// sizes the window by it whenever no ordinary client is attached.
+		// A viewer opens at the window's own size, never its SYN's: tmux sizes the window by it when no ordinary
+		// client is attached.
 		cols, rows = cmd.Cols, cmd.Rows
 	}
 	open := attach.Open
 	if mode == provider.AttachView && !m.hooks.noViewStream {
-		// Layer 1 of three: the stream drops input,
-		// signals, resizes and scrolls. tmux's read-only client (Attach)
-		// and the host's stream handler are the other two.
+		// Layer 1 of three: the stream drops input, signals, resizes and scrolls.
 		open = attach.OpenView
 	}
 	s, err := open(cmd, cols, rows, m.acquire(ref.ID, who))
@@ -162,8 +137,6 @@ func (m *Manager) openTerminalCopies(ctx context.Context, l lease, ref protocol.
 	if sc, ok := m.terminals.(provider.TerminalScroller); ok && mode != provider.AttachView {
 		id := ref.ID
 		s.SetScroll(func(lines int) {
-			// A failed scroll changes nothing the user cannot retry with
-			// the next drag; it is not the stream's error.
 			ctx, cancel := context.WithTimeout(context.Background(), scrollTimeout)
 			defer cancel()
 			_ = sc.Scroll(ctx, id, lines)
@@ -179,12 +152,9 @@ func (m *Manager) openTerminalCopies(ctx context.Context, l lease, ref protocol.
 		})
 	}
 	if tc, ok := m.terminals.(provider.TerminalCopies); ok {
-		// A guest's attachment never carries the copies (above), so its
-		// SYN reply says "copy":false: a frame that trusted true would
-		// offer a feature that never works.
+		// So its SYN reply says "copy":false: a frame that trusted true would offer a feature that never works.
 		s.SetCopies(!guest && tc.CopiesSupported(ctx), copies)
 		if s.WantsCopies() {
-			// The watch reads the panes around this attachment's input.
 			id := ref.ID
 			s.SetInput(func(p []byte) { m.copyInput(id, p) })
 		}
@@ -194,14 +164,9 @@ func (m *Manager) openTerminalCopies(ctx context.Context, l lease, ref protocol.
 		_ = s.Close()
 		return nil, resource.NotFound()
 	}
-	// Program copy: this attachment, admitted and registered, now takes
-	// the terminal's copies (copies.go), unless it declined them; it stops
-	// as it closes.
 	if s.WantsCopies() {
 		m.addCopySink(ref.ID, s)
 	}
-	// A view attachment: the bindings are checked again while it is open
-	// (views.go).
 	if mode == provider.AttachView {
 		m.addView(ref.ID, s)
 	}
@@ -218,11 +183,7 @@ func (m *Manager) openTerminalCopies(ctx context.Context, l lease, ref protocol.
 	return s, nil
 }
 
-// MaxGuestStreams is the attachments one guest, a person whatever their
-// connections, may hold on one terminal at once, and OwnerReserve the
-// attachments of each terminal no guest may take, so that guests, however
-// many, never lock the owner out of the MaxAttachments cap (per person, as
-// one guest's three connections could take all six guest slots).
+// Per person, so guests, however many, never lock the owner out of the MaxAttachments cap.
 const (
 	MaxGuestStreams = 2
 	OwnerReserve    = 2
@@ -230,11 +191,6 @@ const (
 
 const attachLimitMsg = "attachment limit reached"
 
-// capped reports whether terminal id is at its attachment cap for who:
-// MaxAttachments in all; for a guest also MaxAttachments less
-// OwnerReserve for all guests together, and MaxGuestStreams for this
-// guest (by subject). openTerminalCopies asks it before any tmux work;
-// acquire asks again (cappedLocked) as it counts.
 func (m *Manager) capped(id string, who presence) bool {
 	m.attMu.Lock()
 	defer m.attMu.Unlock()
@@ -260,15 +216,9 @@ func (m *Manager) cappedLocked(id string, who presence) bool {
 	return guests >= m.cfg.MaxAttachments-OwnerReserve || mine >= MaxGuestStreams
 }
 
-// acquire is the attachment cap. Each change is
-// reflected in the inventory, with who attached and how (presence);
-// Close waits for every release. A guest's attach and
-// release are also shown in the session itself, as a tmux message line
-// (announceLocked, per person, coalesced).
 func (m *Manager) acquire(id string, who presence) func() (func(), string) {
 	return func() (func(), string) {
-		// The closed check and attWG.Add share the lock under which Close
-		// sets closed before it waits, so no Add can race Close's Wait.
+		// The closed check and attWG.Add share the lock under which Close sets closed, so no Add races Close's Wait.
 		m.strMu.Lock()
 		if m.closed {
 			m.strMu.Unlock()
@@ -291,9 +241,7 @@ func (m *Manager) acquire(id string, who presence) func() (func(), string) {
 		m.who[id][key] = who
 		m.announceLocked(id, who, true)
 		m.attMu.Unlock()
-		// A guest who can type pauses the terminal's program copy until
-		// the last one detaches (pauseCopies): before this attachment
-		// exists for its holder, so before any of its input.
+		// Paused before this attachment exists for its holder, so before any of its input.
 		typist := who.guest && who.mode == string(provider.AttachControl)
 		first := typist && m.pauseCopies(id)
 		m.touchAttached(id, true)
@@ -323,9 +271,6 @@ func (m *Manager) acquire(id string, who presence) func() (func(), string) {
 	}
 }
 
-// touchAttached records an attach (last_attached_at) or a detach. Both
-// change the inventory's live attachments (the count and attached_by), so
-// inventory_seq is bumped in the same write and a snapshot scheduled.
 func (m *Manager) touchAttached(id string, attaching bool) {
 	if m.isClosed() {
 		return
@@ -344,21 +289,14 @@ func (m *Manager) touchAttached(id string, attaching bool) {
 	}
 }
 
-// Attached is the live attachment count of a terminal.
 func (m *Manager) Attached(id string) int {
 	m.attMu.Lock()
 	defer m.attMu.Unlock()
 	return m.attached[id]
 }
 
-// OpenAppStream admits an "http" or "websocket" SYN (a SYN without a type
-// is http) and binds it to the app's fixed upstream: admission steps
-// 1-6, then the upstream's rules. l must be the verifier's lease for this connection.
-// clientIP, when valid, becomes X-Forwarded-For. The app's own origin for
-// the Origin rule is computed here, from the configuration, the lease's
-// principal and its single resource; nothing in the stream open feeds it.
-// The stream is closed by the engine when the lease ends or is revoked and
-// when the app is deleted.
+// The app's own origin for the Origin rule is computed here from configuration and the lease; nothing in
+// the stream open feeds it.
 func (m *Manager) OpenAppStream(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref, clientIP netip.Addr) (*AppUpstream, error) {
 	return m.openApp(ctx, l, ref, clientIP)
 }
@@ -370,7 +308,6 @@ func (m *Manager) openApp(ctx context.Context, l lease, ref protocol.Ref, client
 	if err != nil {
 		return nil, err
 	}
-	// 6. The resolver can resolve it.
 	t, err := m.apps.Resolve(ctx, r.App.Spec.Upstream)
 	if err != nil {
 		return nil, resource.AsError(err)
@@ -383,9 +320,7 @@ func (m *Manager) openApp(ctx context.Context, l lease, ref protocol.Ref, client
 		m.hooks.afterAdmitApp()
 	}
 	guard := loopback.Guard{Target: t.Addr, Pin: r.App.Pin, ProcRoot: m.cfg.ProcRoot}
-	// A guest (admitted through a share, Via) is served only by the program
-	// the share pinned, checked now and at each dial of his own pool; the
-	// owner's requests are never checked against it.
+	// A guest is served only by the program the share pinned, checked now and at each dial; the owner never is.
 	guest := g.Principal != m.cfg.Owner
 	if guest {
 		if guard, err = m.guestGuard(g, ref.ID, guard); err != nil {
@@ -418,8 +353,6 @@ func (m *Manager) openApp(ctx context.Context, l lease, ref protocol.Ref, client
 	return u, nil
 }
 
-// cpLive reports whether an operation grant is still within NotAfter, in
-// CP time.
 func (m *Manager) cpLive(g protocol.Grant) bool {
 	now, ok := m.cfg.CPNow()
 	return ok && now.Before(g.NotAfter)
