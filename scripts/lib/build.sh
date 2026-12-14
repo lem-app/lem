@@ -455,7 +455,7 @@ lem_deps_bake_sets() {
 # lem_deps_publish (publish-main.yml only) builds, pushes and signs, with
 # COSIGN, each image of LEM_DEPS_SPECS that is not published and signed yet.
 lem_deps_publish() {
-  local f stage args h ref digest seen=" " a out
+  local f stage args h ref digest seen=" " a out v
   local -a ba
   while read -r f stage args; do
     # shellcheck disable=SC2086
@@ -471,10 +471,18 @@ lem_deps_publish() {
     fi
     ba=()
     for a in $args; do ba+=(--build-arg "$a"); done
+    # BuildKit resolves every FROM, whatever the target: a global ARG with no
+    # default (e2e's COTURN_IMAGE) gets deploy/pins.env's value, else scratch.
+    # The hash refuses it in the stages built, so it cannot change them.
+    for a in $(awk 'toupper($1) == "FROM" {exit} toupper($1) == "ARG" && $2 !~ /=/ {print $2}' "$LEM_CHECKOUT/$f"); do
+      [[ " $args " == *" $a="* ]] && continue
+      v="$(sed -n "s/^$a=//p" "$LEM_CHECKOUT/deploy/pins.env" 2>/dev/null | tail -1)"
+      ba+=(--build-arg "$a=${v:-scratch}")
+    done
     docker buildx build --builder "$LEM_BUILDER" --load --provenance=false --sbom=false "${ba[@]}" \
       --label org.opencontainers.image.source=https://github.com/lem-app/lem \
       --label "org.opencontainers.image.description=CI dependency layers of $f $stage; not a release" \
-      --target "$stage" --file "$f" --tag "$ref" . || return 1
+      --target "$stage" --file "$LEM_CHECKOUT/$f" --tag "$ref" "$LEM_CHECKOUT" || return 1
     out="$(docker push "$ref")" || return 1
     digest="$(sed -n 's/.*digest: \(sha256:[0-9a-f]\{64\}\).*/\1/p' <<<"$out" | tail -1)"
     [ -n "$digest" ] && [ "$(lem_deps_digest "$ref")" = "$digest" ] ||

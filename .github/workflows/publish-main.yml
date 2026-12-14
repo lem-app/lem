@@ -146,6 +146,9 @@ jobs:
   deps:
     name: publish the CI dependency images
     if: github.repository == 'lem-app/lem' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # An optimisation for CI: its failure must not make the run red, which
+    # staging reads (deploy/bin/lem-staging-pull).
+    continue-on-error: true
     # One group for every commit: two runs would build and push one tag at once.
     concurrency:
       group: publish-main-deps
@@ -180,4 +183,6 @@ jobs:
         run: printf '%s' "$TOKEN" | docker login ghcr.io --username "$ACTOR" --password-stdin
 
       - name: Build, push and sign what is not published yet
-        run: bash -c 'set -euo pipefail; . scripts/lib/build.sh; lem_deps_publish'
+        run: |
+          bash -c 'set -euo pipefail; . scripts/lib/build.sh; lem_deps_publish' ||
+            { echo "::error::CI dependency images not published; jobs build their dependency stages until a later run publishes them"; exit 1; }
