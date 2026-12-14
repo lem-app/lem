@@ -504,6 +504,12 @@ func TestSignerSetsTimes(t *testing.T) {
 	}
 }
 
+func TestHumanFingerprintLength(t *testing.T) {
+	if _, err := HumanFingerprint(make([]byte, 31)); err == nil {
+		t.Fatal("31-byte key accepted")
+	}
+}
+
 func TestLifetimeOverflowRefused(t *testing.T) {
 	c := PermitClaims{IssuedAt: 1795800000, NotBefore: 1795800000, Expires: 1795800000 + 9223372037}
 	for _, max := range []time.Duration{MaxConnPermitLifetime, MaxOpPermitLifetime} {
