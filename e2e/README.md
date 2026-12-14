@@ -117,7 +117,7 @@ through the relay each way (direct transfers stay 100 MB). The assertions
 are the same in both: only durations and sizes depend on `E2E_FULL`, never
 which tests or assertions run.
 
-CI runs the short run on pull requests and the full run on every push to
+CI runs the short run on pull requests and in the merge queue, and the full run on every push to
 the trunk and on `workflow_dispatch` (`.github/workflows/e2e.yml`), so a
 regression only the soak finds is caught on the trunk, before a release.
 

@@ -27,15 +27,28 @@
 #                                       # staged, unstaged and untracked changes
 #   scripts/ci-paths.sh <base> <head>   # git diff --name-only --no-renames <base> <head>
 #   scripts/ci-paths.sh --files <file>  # the paths listed in <file>, one a line
-#   CI_FULL=1 scripts/ci-paths.sh ...   # everything (a push to main, the
-#                                       # schedule, the full-ci label)
+#   CI_TIER=fast scripts/ci-paths.sh ...  # a pull request's tier (below)
+#   CI_TIER=queue scripts/ci-paths.sh ... # the merge queue's (the default)
+#   CI_FULL=1 scripts/ci-paths.sh ...   # everything of the tier (CI_TIER=queue:
+#                                       # a push to main, the schedule, the full-ci
+#                                       # label; CI_TIER=fast: scripts/gate.sh --all)
 #
 # Prints name=true|false lines (GitHub's $GITHUB_OUTPUT format), and
 # plan_ok=true last; gate.yml's `gate` job refuses a plan without it.
 #
-# The gate, on every pull request (scripts/gate.sh locally):
+# Two tiers. The fast tier is a pull request's (scripts/gate.sh locally):
+# the gate-tier checks below, never a full-tier suite, and for CI itself or
+# a path no suite claims every gate-tier check. The queue tier is the merge
+# queue's, on all an entry would bring to main (its head, the commit that
+# becomes main, against its merge base with main): the
+# gate-tier checks and the full-tier suites the paths reach, everything for
+# CI itself or a path no suite claims. The default is the queue's, the
+# larger: a caller that names no tier gets more, never less.
+#
+# The gate-tier checks:
 #   go          build, vet, unit tests without -race, the harness tests
-#   harness     the harness tests alone, where go does not run
+#               (where go_full does not run them all with -race added)
+#   harness     the harness tests alone, where neither go nor go_full runs
 #   go_race_cp  go test -race over the control plane and protocol packages
 #               (where go_full does not run the whole race pass)
 #   dashboard   tsc -b, eslint, prettier, vitest, build
@@ -47,8 +60,8 @@
 #               own-tab code, which only e2e tests against a real one). The
 #               bundle's production header and rate-limit tests stay in the
 #               full tier: its two parts take 18-23 minutes.
-# The full tier (on a pull request, inside the gate's verdict; on main, every
-# push; some of it nightly too):
+# The full tier (in the queue, inside the gate's verdict; on main, every
+# push not proven by the queue's run; some of it nightly too):
 #   risky        paths where the engines differ (the frame runtime, the
 #                dashboard's frame hosting, focus, dialogs, own-tab shell,
 #                panes, viewport, touch, popups, its entries, build and
@@ -56,9 +69,11 @@
 #                its installer, Go's dependencies)
 #   runtime_full WebKit and Firefox runtime shards
 #   e2e_full     e2e_cp, and the Firefox and WebKit lanes
-#   go_full      go -race over every race-clean package, the tmux jobs
+#   go_full      go's job with -race over every race-clean package, the
+#                harness tests, the tmux jobs
 #   bundle, installer (with the release pipeline), macos, macos_installer
-#   full         everything (CI_FULL, CI's own paths, or a path no suite claims)
+#   full         everything of the tier (CI_FULL, CI's own paths, or a path
+#                no suite claims)
 # A browser path brings the runtime and e2e tiers, an engine path every
 # suite it reaches, and each suite runs whenever what only it tests changes.
 # ---------------------------------------------------------------------------
@@ -71,12 +86,23 @@ cd "$REPO_ROOT"
 
 KEYS="go go_race_cp harness dashboard runtime e2e e2e_cp risky runtime_full e2e_full go_full bundle installer macos macos_installer full"
 
-# Everything: the smoke lane, the control plane's race pass and the harness
-# tests alone are inside e2e_cp, go_full and go.
+TIER="${CI_TIER:-queue}"
+case "$TIER" in fast | queue) ;; *) echo "ci-paths: CI_TIER is '$TIER', not fast or queue" >&2; exit 2 ;; esac
+# The full tier's suites: none of them in the fast tier.
+FULL_KEYS="runtime_full e2e_full go_full bundle installer macos macos_installer"
+
+# Everything of the tier: the smoke lane and the harness tests alone are
+# inside e2e_cp and go (or go_full); in the queue the gate's Go job and the
+# control plane's race pass are inside go_full too.
 everything() {
   local k
   for k in $KEYS; do
-    case "$k" in e2e | go_race_cp | harness) echo "$k=false" ;; *) echo "$k=true" ;; esac
+    if [ "$k" = e2e ] || [ "$k" = harness ] || { [ "$TIER" = queue ] && { [ "$k" = go ] || [ "$k" = go_race_cp ]; }; } ||
+      { [ "$TIER" = fast ] && [[ " $FULL_KEYS " == *" $k "* ]]; }; then
+      echo "$k=false"
+    else
+      echo "$k=true"
+    fi
   done
   echo "plan_ok=true"
 }
@@ -190,9 +216,12 @@ fi
 h() { [ -n "${hit[$1]:-}" ]; }
 tf() { if "$@"; then echo true; else echo false; fi; }
 risky() { h ENGINE || h BROWSER; }
-full_if() { # <class: ENGINE or risky> <suite> <own paths>
+full_if_paths() { # <class: ENGINE or risky> <suite> <own paths>
   if [ "$1" = risky ]; then risky && h "$2" || h "$3"; else h "$1" && h "$2" || h "$3"; fi
 }
+# The fast tier asks for no full-tier suite: each key below is false there,
+# and the gate-tier checks they would fold in come back.
+full_if() { [ "$TIER" = queue ] && full_if_paths "$@"; }
 go_full="$(tf full_if ENGINE GO OWN_GO)"
 e2e_full="$(tf full_if risky E2E OWN_E2E)"
 e2e_cp="$(tf h CP)"
@@ -201,10 +230,14 @@ smoke=false
 if [ "$e2e_cp" = false ] && h E2E; then smoke=true; fi
 race_cp=false
 if [ "$go_full" = false ] && h CP_GO; then race_cp=true; fi
+# go_full's job runs every step of the gate's Go job (the harness tests
+# too) and adds -race: running both builds and tests the module twice.
+gate_go=false
+if [ "$go_full" = false ] && h GO; then gate_go=true; fi
 harness=false
 if ! h GO && h HARNESS; then harness=true; fi
 
-echo "go=$(tf h GO)"
+echo "go=$gate_go"
 echo "go_race_cp=$race_cp"
 echo "harness=$harness"
 echo "dashboard=$(tf h DASH)"

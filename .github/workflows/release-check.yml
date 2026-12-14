@@ -23,8 +23,8 @@
 # the dashboard, the licence headers), each green. Runs are matched by
 # workflow file and jobs by name within that run, so no pull request's run
 # counts (scripts/ci-full-green.sh). A suite main's push run skipped
-# because the pull request that merged the commit had already run it green
-# on the same tree (reuse.yml) counts only if that proof holds here,
+# because the merge queue's run had already run it green on that very
+# commit (reuse.yml) counts only if that proof holds here,
 # checked again from the API by the same script (scripts/ci-reuse.sh), and
 # no attempt of its jobs ran on main and failed; a skip alone counts for
 # nothing. A tag pushed before
@@ -78,7 +78,6 @@ jobs:
     permissions:
       contents: read
       actions: read
-      pull-requests: read
     steps:
       - name: Checkout (scripts/ci-full-green.sh, scripts/ci-reuse.sh)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -90,7 +89,7 @@ jobs:
           sparse-checkout-cone-mode: false
 
       # The table of workflows and their jobs, and the check of a suite main
-      # skipped on its pull request's proof, are in the script (tested in
+      # skipped on the queue's proof, are in the script (tested in
       # scripts/test/harness-test.sh section 16).
       - name: On main, each workflow's run on it green with every job it must hold (scripts/ci-full-green.sh)
         env:

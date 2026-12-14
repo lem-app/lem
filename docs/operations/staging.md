@@ -91,8 +91,8 @@ run:
    decided by git from main's history (a clone of its commits only), never from the API: staging
    never goes back.
 
-   **A suite main skipped by reuse.** Since `reuse.yml`, main's push run skips a suite whose pull
-   request ran it green on the same tree. A job the table lists may then be `skipped` and still
+   **A suite main skipped by reuse.** Since `reuse.yml`, main's push run skips a suite the merge
+   queue's run passed on that very commit. A job the table lists may then be `skipped` and still
    count, only when all of these hold, and refused otherwise (an API error, an unknown conclusion,
    a missing job, an attempt that is not 1):
    1. the workflow's suite in the table is not `-`: `e2e.yml`, `dashboard.yml` and `ci.yml` must
@@ -119,7 +119,7 @@ run:
    at all. Without that guard, a later `if: false` on a suite would make a never-run suite count.
 
    What this trusts: main's own run decided the skip, with `reuse.yml`. Staging does not prove again
-   that the pull request's run stands for this tree; it has no token, and does not copy
+   that the queue's run stands for this commit; it has no token, and does not copy
    `scripts/ci-reuse.sh`. That independent proof stays `release-check.yml`'s, which every tagged
    release still passes. Promotion applies the same rule as staging.
 4. Resolves `main-<commit>` to its digest, and verifies the signature as above for that commit. A

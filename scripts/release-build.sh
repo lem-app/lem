@@ -123,6 +123,8 @@ if [ "${LEM_RELEASE_GUARDS_ONLY:-}" = 1 ]; then
 fi
 
 # ---- the build ---------------------------------------------------------------------
+# Lem's own builder on CI too (lib/build.sh): the same BuildKit as a local build.
+LEM_BUILDER_OWN=1
 # shellcheck source=lib/build.sh
 . "$REPO_ROOT/scripts/lib/build.sh"
 avail="$(df -Pk / | awk 'NR == 2 {print int($4 / 1048576)}')"

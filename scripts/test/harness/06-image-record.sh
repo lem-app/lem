@@ -54,3 +54,16 @@ printf 'lem-e2e/playwright:t sha256:new\n' >"$FAKE/tagmap"
 check "guard: a runner of another image fails it" \
   bash -c '. scripts/lib/build.sh; ! lem_check_images "lem-e2e/playwright:t sha256:new" p 2>/dev/null'
 
+# The builder: the daemon's own on a GitHub runner, Lem's everywhere else
+# and for a release's assets.
+builder_of() { env -u LEM_BUILDER "$@" bash -c '. scripts/lib/build.sh; echo "$LEM_BUILDER $LEM_BUILDER_DAEMON"'; }
+check "build: on a GitHub runner, the daemon's own builder" test "$(builder_of GITHUB_ACTIONS=true)" = "default 1"
+check "build: off a runner, Lem's builder" test "$(builder_of GITHUB_ACTIONS=)" = "lem 0"
+check "build: a release's assets keep Lem's builder on a runner" test "$(builder_of GITHUB_ACTIONS=true LEM_BUILDER_OWN=1)" = "lem 0"
+check "build: a LEM_BUILDER set wins on a runner" test "$(GITHUB_ACTIONS=true LEM_BUILDER=x bash -c '. scripts/lib/build.sh; echo "$LEM_BUILDER $LEM_BUILDER_DAEMON"')" = "x 0"
+check "build: the daemon's builder refused when docker cannot show it is the docker driver" \
+  bash -c 'unset LEM_BUILDER; GITHUB_ACTIONS=true; . scripts/lib/build.sh; ! lem_builder 2>/dev/null'
+for f in scripts/release-build.sh scripts/release-publish.sh scripts/e2e-clean-test.sh; do
+  check "build: $f keeps Lem's builder (LEM_BUILDER_OWN=1 before lib/build.sh)" \
+    bash -c 'awk "/LEM_BUILDER_OWN=1\$/ {o = NR} /\\. \"\\\$REPO_ROOT\\/scripts\\/lib\\/build.sh\"/ {b = NR} END {exit !(o && b && o < b)}" "$1"' _ "$f"
+done

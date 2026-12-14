@@ -3,15 +3,16 @@
 #
 # Browser runtime harness (web/tests-runtime), the full tier: every spec on
 # WebKit and Firefox (RT_ALL_ENGINES=1), and on Chromium where the gate did
-# not run it (a push to main, the schedule). Each engine in two shards
+# not run it (a push to main the queue's run did not prove, the schedule).
+# Each engine in two shards
 # (scripts/runtime-e2e.sh, RT_PROJECT and RT_SHARD), each on its own runner
 # and split there between two Playwright runners (RT_SPLIT), each with fakes
 # of its own: four parts an engine on two of the account's few concurrent
-# jobs, so the slowest engine is done in about 11 minutes. On a pull request
-# gate.yml calls this workflow when its plan says `runtime_full` (the
-# full-ci label, or paths where the engines differ, the engine, the suite
-# itself; scripts/ci-paths.sh), and its result is part of the gate's
-# verdict. Under CI a failed test is retried once, and a test that passed
+# jobs, so the slowest engine is done in about 11 minutes. In the merge
+# queue gate.yml calls this workflow when its plan says `runtime_full`
+# (paths where the engines differ, the engine, the suite itself;
+# scripts/ci-paths.sh), and on a pull request with the full-ci label; its
+# result is part of the gate's verdict. Under CI a failed test is retried once, and a test that passed
 # only on retry fails the run, named in the job summary
 # (web/tests-runtime/tests/lib/retry-reporter.ts).
 
@@ -23,8 +24,8 @@ on:
   schedule:
     - cron: "23 2 * * *"
   workflow_dispatch:
-  # gate.yml, on a pull request whose plan needs this suite: inside the
-  # gate's verdict, under the gate's concurrency group.
+  # gate.yml, in the queue or on a pull request whose plan needs this
+  # suite: inside the gate's verdict, under the gate's concurrency group.
   workflow_call:
 
 # No concurrency group: every push to main gets its own run (none is
@@ -34,17 +35,16 @@ permissions:
   contents: read
 
 jobs:
-  # On a push to main, first: did this suite pass on these very files, on
-  # the pull request this commit merges (reuse.yml, scripts/ci-reuse.sh)?
-  # Its jobs run unless that is proven (a failed or skipped check runs
-  # them); a pull request's call, the schedule and workflow_dispatch skip
-  # the check and run them.
+  # On a push to main, first: did this suite pass on this very commit, in
+  # the merge queue's run that put it on main (reuse.yml,
+  # scripts/ci-reuse.sh)? Its jobs run unless that is proven (a failed or
+  # skipped check runs them); gate.yml's call, the schedule and
+  # workflow_dispatch skip the check and run them.
   reuse:
     if: github.event_name == 'push'
     permissions:
       contents: read
       actions: read
-      pull-requests: read
     uses: ./.github/workflows/reuse.yml
     with:
       suite: runtime
@@ -59,16 +59,18 @@ jobs:
       matrix:
         engine: [webkit, firefox, chromium]
         shard: [1, 2]
-        # On a pull request Chromium is the gate's, so no runner is started
-        # for it here (the account's concurrent jobs are few, and the gate
-        # shares them).
-        exclude: ${{ fromJSON(github.event_name == 'pull_request' && '[{"engine":"chromium"}]' || '[]') }}
+        # On a pull request and in the queue Chromium is the gate's, so no
+        # runner is started for it here (the account's concurrent jobs are
+        # few, and the gate shares them).
+        exclude: ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '[{"engine":"chromium"}]' || '[]') }}
     # About 6 to 9 minutes of tests per part, plus the build; the margin is
     # for two browsers sharing one runner.
     timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Run the runtime harness (scripts/runtime-e2e.sh)
         env:
