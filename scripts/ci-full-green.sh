@@ -95,7 +95,7 @@ while IFS='|' read -r wf suite jobs; do
   for j in "${wanted[@]}"; do
     awk -F'\t' -v j="$j" '$1 == j && $2 == "success" {f = 1} END {exit !f}' <<<"$got" || short+=("$j")
   done
-  mapfile -t skips < <(awk -F'\t' -v r="$rj" '$2 == "skipped" && $1 != r {print $1}' <<<"$got")
+  mapfile -t skips < <(awk -F'\t' -v r="$rj" '$2 == "skipped" && $1 != r && $1 != "reuse" {print $1}' <<<"$got")
   [ "${#short[@]}" = 0 ] && [ "${#skips[@]}" = 0 ] && continue
   refuse() {
     for j in "${short[@]}" "${skips[@]}"; do echo "full-green: $wf run $id has no green job \"$j\"" >&2; done

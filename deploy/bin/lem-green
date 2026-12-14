@@ -30,7 +30,8 @@
 #   4. the run's reuse job, `reuse / tested on its pull request? (<suite>)`,
 #      succeeded (its newest attempt).
 # A suite is read by its verdict job, which never counts skipped. Any job of
-# the run skipped, but its reuse job, takes the four clauses; any job whose
+# the run skipped, but its reuse job (`reuse` when a schedule or manual run
+# skips its caller), takes the four clauses; any job whose
 # newest attempt ended other than success or skipped makes the run not
 # green, and so does a matrix job never expanded (its name still holds
 # `${{`) that ended, in any attempt, other than skipped.
@@ -161,7 +162,7 @@ lem_green_judge() {
           ;;
       esac
     done
-    mapfile -t skipped < <(awk -F'\t' -v r="$rj" '$2 == "skipped" && $1 != r {print $1}' <<<"$newest")
+    mapfile -t skipped < <(awk -F'\t' -v r="$rj" '$2 == "skipped" && $1 != r && $1 != "reuse" {print $1}' <<<"$newest")
     [ "${#skipped[@]}" != 0 ] || continue
     # Skipped by main's run (reuse.yml): counted only on the four clauses.
     why=""

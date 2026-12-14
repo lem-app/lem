@@ -142,3 +142,68 @@ check "suite verdicts guard: ci-full-green.sh reading a shard beside bundle.yml'
   svtplant 2 's/^bundle\.yml|bundle|bundle verdict$/bundle.yml|bundle|bundle verdict;bundle (part 1)/'
 check "suite verdicts guard: ci-reuse.sh reading an installer shard for its verdict fails" \
   svtplant 3 "s|'installer / installer verdict'|'installer / installer (debian12)'|"
+
+# The checkers name no shard, so the jobs each suite runs are pinned here:
+# a job, lane or shard added or dropped fails until this list changes with
+# it. Each `k/N` set in the names is whole, 1 to N.
+SV_PINNED='go.yml|go;go (tmux 3.2a);go (tmux 3.8);go verdict;reuse
+e2e.yml|e2e (chromium:1/4);e2e (chromium:2/4);e2e (chromium:3/4);e2e (chromium:4/4);e2e (cut);e2e (firefox:1/3 webkit:1/3);e2e (firefox:2/3 webkit:2/3);e2e (firefox:3/3 webkit:3/3);e2e (probe:1/4);e2e (probe:2/4);e2e (probe:3/4 probe:4/4);e2e (samesite:1/3);e2e (samesite:2/3 allowance);e2e (samesite:3/3);e2e verdict
+runtime-e2e.yml|reuse;runtime-e2e (chromium 1/2);runtime-e2e (chromium 2/2);runtime-e2e (firefox 1/2);runtime-e2e (firefox 2/2);runtime-e2e verdict;runtime-e2e (webkit 1/2);runtime-e2e (webkit 2/2)
+bundle.yml|bundle (part 1);bundle (part 2);bundle verdict;reuse
+installer.yml|installer (alma9);installer (debian12);installer (ubuntu2204);installer verdict;release pipeline;reuse
+macos.yml|darwin unit tests (macos-15 arm64);reuse
+macos-installer.yml|curl | sh, update over HTTPS, rollback, uninstall (macos-15 arm64, release-verify'"'"'s steps);install, both LaunchAgents, uninstall (macos-15 arm64);macos-installer verdict;reuse;test releases with the darwin tarball (ubuntu)'
+sv_expand() { # workflow file: every job's name as main's push run expands it, one a line, sorted; UNREADABLE for a matrix this cannot read
+  awk '
+    function flush(   i, k, n, m, cur, nxt, v, nv, j) {
+      if (id == "") return
+      if (nm == "") nm = id
+      n = 1; cur[1] = nm
+      for (k = 1; k <= nk; k++) {
+        m = 0; nv = split(vals[k], v, "\034")
+        if (nv == 0) {print "UNREADABLE"; return}
+        for (i = 1; i <= n; i++) for (j = 1; j <= nv; j++) {s = cur[i]; gsub("\\$\\{\\{ matrix\\." keys[k] " \\}\\}", v[j], s); nxt[++m] = s}
+        n = m; for (i = 1; i <= n; i++) cur[i] = nxt[i]
+      }
+      for (i = 1; i <= n; i++) print (index(cur[i], "${{") ? "UNREADABLE" : cur[i])
+    }
+    /^jobs:$/ {j = 1; next}
+    !j {next}
+    /^[^ #]/ {flush(); id = ""; j = 0; next}
+    /^  [A-Za-z0-9_-]+:$/ {flush(); id = substr($0, 3, length($0) - 3); nm = ""; nk = 0; mx = 0; next}
+    /^    name: / {nm = substr($0, 11); next}
+    /^      matrix:$/ {mx = 1; next}
+    mx && /^ *#/ {next}
+    mx && /^        [a-z_]+: \[.*\]$/ {
+      k = $0; sub(/^ +/, "", k); sub(/:.*/, "", k); v = $0; sub(/^[^[]*\[/, "", v); sub(/\]$/, "", v); gsub(/, */, "\034", v)
+      keys[++nk] = k; vals[nk] = v; next}
+    mx && /^        exclude: \$\{\{ .* \}\}$/ {next}
+    mx && /^        (include|exclude):/ {print "UNREADABLE"; next}
+    mx && /^        [a-z_]+:$/ {k = $0; sub(/^ +/, "", k); sub(/:$/, "", k); keys[++nk] = k; vals[nk] = ""; next}
+    mx && /^          - / {v = substr($0, 13); gsub(/^"|"$/, "", v); vals[nk] = (vals[nk] == "" ? v : vals[nk] "\034" v); next}
+    mx && /^        / {print "UNREADABLE"; next}
+    mx && !/^        / {mx = 0}
+    END {flush()}' "$1" | sort
+}
+sv_pinned_ok() { # the workflows directory
+  local wf want got
+  while IFS='|' read -r wf want; do
+    got="$(sv_expand "$1/$wf")"
+    [ "$got" = "$(tr ';' '\n' <<<"$want" | sort)" ] || { echo "$wf: its jobs are not the pinned list" >&2; return 1; }
+    # Every k/N set whole: for each prefix and N, k runs 1 to N.
+    { grep -oE '[a-z]+[: ][0-9]+/[0-9]+' <<<"$got" || true; } | sed -E 's/[: ]/ /; s#/# #' | sort -u |
+      awk '{n[$1 " " $3]++; if ($2 < 1 || $2 > $3) bad = 1} END {for (k in n) {split(k, a, " "); if (n[k] != a[2]) bad = 1}; exit bad}' ||
+      { echo "$wf: a shard set is not whole" >&2; return 1; }
+  done <<<"$SV_PINNED"
+  [ "$(cut -d'|' -f1 <<<"$SV_PINNED" | sort | tr '\n' ' ')" = "$(tr ' ' '\n' <<<"$SV_FILES macos.yml" | sort | tr '\n' ' ')" ]
+}
+check "suite verdicts: each suite workflow's jobs are the pinned list, every shard set whole" sv_pinned_ok .github/workflows
+svpplant() { # file, sed script
+  rm -rf "$SVD" && cp -r .github/workflows "$SVD" && sed -i "$2" "$SVD/$1"
+  ! cmp -s ".github/workflows/$1" "$SVD/$1" && ! sv_pinned_ok "$SVD" 2>/dev/null
+}
+check "suite verdicts guard: a runtime-e2e shard dropped fails" svpplant runtime-e2e.yml 's/^        shard: \[1, 2\]$/        shard: [1]/'
+check "suite verdicts guard: an e2e lane dropped fails" svpplant e2e.yml '/^          - "cut"$/d'
+check "suite verdicts guard: go (tmux 3.2a) removed from go.yml fails" \
+  svpplant go.yml '/^  go-tmux-32a:$/,/^  verdict:$/{/^  verdict:$/!d}; s/^    needs: \[reuse, go, go-tmux, go-tmux-32a\]$/    needs: [reuse, go, go-tmux]/'
+check "suite verdicts guard: an installer distro added fails" svpplant installer.yml 's/^        distro: \[debian12, ubuntu2204, alma9\]$/        distro: [debian12, ubuntu2204, alma9, debian13]/'

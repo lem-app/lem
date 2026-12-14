@@ -380,6 +380,21 @@ check "full-green: a shard of go failed and no verdict (a run from before them):
 fg_base
 { fg_wf go.yml | sed "s/\$/${FT}success/"; fg_shards go.yml | sed "s/\$/${FT}success/; s/^go (tmux 3\.8)${FT}success\$/go (tmux 3.8)${FT}failure/"; printf 'reuse / tested on its pull request? (go)\tsuccess\n'; } | fg_rows "$(fg_id go.yml)"
 check "full-green: a shard of go failed beside its verdict green: refused" not green_full
+# A schedule run: its reuse caller job skipped, recorded as one job `reuse`.
+fg_sched() { # [shards' conclusion] [verdict's conclusion]: go.yml's run a schedule's
+  { fg_wf go.yml | sed "s/\$/${FT}${2:-success}/"; fg_shards go.yml | sed "s/\$/${FT}${1:-success}/"; printf 'reuse\tskipped\n'; } | fg_rows "$(fg_id go.yml)"
+  local f="$CRF/$(fxp "repos/$CR_REPO/actions/runs?head_sha=$CR_SHA&per_page=100")"
+  jq -c --argjson id "$(fg_id go.yml)" '.workflow_runs |= map(if .id == $id then .event = "schedule" else . end)' "$f" >"$f.x" && mv "$f.x" "$f"
+}
+fg_base
+fg_sched
+check "full-green: go's schedule run, \`reuse\` skipped, every shard and its verdict green: passes" green_full
+fg_base
+fg_sched skipped
+check "full-green: ... with its shards skipped: refused, though proven" not green_full
+fg_base
+fg_sched success skipped
+check "full-green: ... with its verdict skipped: refused" not green_full
 fg_base
 fx "repos/$CR_REPO/compare/main...$CR_SHA" '{"status":"ahead"}'
 check "full-green: a commit not on main: refused" not green_full

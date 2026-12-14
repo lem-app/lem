@@ -483,6 +483,22 @@ awk -F'\t' -v OFS='\t' -v k="$GO" '$1 == k && $2 == "go (tmux 3.8)" {$3 = "failu
 check "verdicts: a shard of go.yml failed beside its verdict green is not green" fails_with lgx "$T/jobs.v" "$T/runs.tsv"
 verdict "$E2E" success skipped
 check "verdicts: e2e.yml's shards skipped beside its verdict green (suite -) is not green" fails_with lgx "$T/jobs.v" "$T/runs.tsv"
+# A schedule or manual run skips the reuse caller job: GitHub records it as
+# one job named `reuse`, which is not a suite job skipped.
+# sched [JOB CONCLUSION]: go.yml's run a schedule's, its reuse job that one skipped job, and JOB so.
+sched() {
+  awk -F'\t' -v OFS='\t' -v k="$GO" -v j="${1:-}" -v c="${2:-}" '
+    $1 == k && $2 ~ /^reuse \/ / {$2 = "reuse"; $3 = "skipped"}
+    $1 == k && j != "" && $2 == j {$3 = c}
+    {print}' "$T/jobs.tsv" >"$T/jobs.s"
+  awk -F'\t' -v OFS='\t' -v k="$GO" '$2 == k {$6 = "schedule"} {print}' "$T/runs.tsv" >"$T/runs.s"
+}
+sched
+check "schedule: go.yml's run with \`reuse\` skipped, every shard and its verdict green, is green" lgx "$T/jobs.s" "$T/runs.s"
+sched "go (tmux 3.8)" skipped
+check "schedule: ... with a shard skipped is not green" fails_with lgx "$T/jobs.s" "$T/runs.s"
+sched "go verdict" skipped
+check "schedule: ... with its verdict skipped is not green" fails_with lgx "$T/jobs.s" "$T/runs.s"
 cp "$T/jobs.tsv" "$T/jobs.rerun"
 printf '%s\tgo (tmux 3.8)\tfailure\t3999\n' "$GO" >>"$T/jobs.rerun"
 check "green rule: a job whose older attempt failed and newest (highest id) passed is green" lgx "$T/jobs.rerun" "$T/runs.tsv"
