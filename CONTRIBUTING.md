@@ -4,27 +4,10 @@ Bug reports, fixes, docs and features are welcome. For anything bigger than a sm
 issue first so we can agree on the approach before you write the code. Questions and chat go to
 [Discord](https://discord.gg/xY4XXKJDZZ).
 
-## Reporting bugs
+## Issues
 
-Open an [issue](https://github.com/lem-app/lem/issues/new/choose) with the bug template. Include:
-
-- the output of `lem version` (or the commit, if you built from source)
-- your OS (Linux distribution or macOS version, and CPU architecture) and, for anything in the
-  browser, the browser and its version
-- the steps that reproduce it, what you expected, and what happened
-- relevant logs: engine output, control-plane output or the browser console. Redact tokens,
-  cookies, permits and keys.
-
-Lem supports Linux (amd64, arm64) and Apple-silicon Macs with macOS 15 or later. Windows is not
-supported.
-
+Open an [issue](https://github.com/lem-app/lem/issues/new/choose) with the bug or feature template.
 Security vulnerabilities do not go in issues: see [SECURITY.md](./SECURITY.md).
-
-## Feature requests
-
-Search the existing issues first, then open one with the feature template. Describe the problem
-you are trying to solve before the solution you have in mind. Check what Lem does not do yet in the
-README.
 
 ## Your first contribution
 
@@ -51,19 +34,10 @@ blake@lem.gg if you have questions.
 
 ## Development setup
 
-Everything builds and runs in Docker. Never build or run Lem's code, its dependencies or an
-installer on your host: no `go build`, `go test`, `pnpm install` or `node` there. The scripts
-build images and run in containers, without bind-mounting your home directory.
-
-You need:
-
-- Docker with Compose and buildx
-- Git
-- disk space for the harness images and build cache (see [`e2e/README.md`](./e2e/README.md))
-
-You do not need Go, Node or pnpm installed.
-
-Fork [lem-app/lem](https://github.com/lem-app/lem) on GitHub, then:
+Everything builds and runs in Docker, through the scripts; nothing of the repository runs on your
+host ([AGENTS.md](./AGENTS.md#run-things-in-containers)). You need Docker with Compose and buildx,
+Git, and disk space for the harness images. Fork [lem-app/lem](https://github.com/lem-app/lem),
+then:
 
 ```bash
 git clone https://github.com/<your-username>/lem.git
@@ -72,52 +46,24 @@ git checkout -b fix/short-description
 scripts/go-test.sh        # proves the setup works: Go build, vet and tests in Docker
 ```
 
-The layout is in [AGENTS.md](./AGENTS.md#layout).
-
-## Rules for changes
-
-[AGENTS.md](./AGENTS.md) holds the project's rules for people and AI assistants alike. Also:
-
-- **TypeScript:** `pnpm`, never npm or yarn.
-- **Tests** for new code.
+[AGENTS.md](./AGENTS.md) holds the layout and the project's rules for people and AI assistants
+alike. New code comes with tests.
 
 ## Checks
 
-Run what your change touches. All of these run in containers.
-
-```bash
-scripts/gate.sh                     # what the pull-request gate runs for the paths you changed
-scripts/check-license-headers.sh
-scripts/go-test.sh -run TestFoo -v  # extra arguments go to `go test`
-
-# Dashboard: tsc -b, eslint, prettier --check, vitest, build, with no network
-id="$(docker build -q --label org.lem.harness=dashboard -f web/dashboard/Dockerfile -t lem-dashboard:local .)" \
-  && docker run --rm --network none "$id"
-
-scripts/runtime-e2e.sh              # browser runtime against fakes
-E2E_LANES=chromium scripts/e2e.sh   # one lane of the end-to-end gate
-```
-
-**The end-to-end harness is the merge gate.** Green unit suites are not evidence that the system
-works. CI runs the lanes your change reaches on your pull request, and every lane of
-`scripts/e2e.sh` it needs (Chromium, Firefox, WebKit and the Go probe, among others) in the merge
-queue before it lands on main, so you do not need to run them all locally. See
-[`e2e/README.md`](./e2e/README.md) for what it proves.
-
-The harnesses use a lot of disk. Check `df -h /` first. Afterwards, `scripts/e2e-clean.sh --mine`
-removes this checkout's containers, networks and images. Never run a global prune
-(`docker system prune` and the like): the scripts clean up only what they created.
+`scripts/gate.sh` runs what the pull-request gate runs for your change; the other scripts are in
+[AGENTS.md](./AGENTS.md#run-things-in-containers). CI runs the rest in the merge queue. Afterwards,
+`scripts/e2e-clean.sh --mine` removes what this checkout left in Docker.
 
 ## Pull requests
 
-1. Push your branch to your fork and open a pull request against `main`.
-2. Fill in the template: what changed and why, the linked issue, and what you ran to test it.
+1. Push your branch to your fork and open a pull request against `main`, titled
+   `area: what changed` (for example `terminal: paste on Ctrl+V`).
+2. Fill in the template.
 3. Sign the CLA if CLA Assistant asks.
-4. CI must pass, and a maintainer reviews it. Expect questions and requested changes.
+4. CI must pass, and a maintainer reviews it.
 
-Keep a pull request to one change. Write commit messages that say what changed in the summary
-line (for example `Terminal: paste on Ctrl+V`) and why in the body. Update the docs a change
-affects in the same pull request.
+Keep a pull request to one change, and update the docs it affects in it.
 
 ## Code of conduct
 

@@ -1,7 +1,7 @@
 # The bundle test
 
-`scripts/bundle-test.sh` (CI: `.github/workflows/bundle.yml`) tests the deployment bundle itself;
-what it brings up and proves, in order, is in the script's header. The topology is
+`scripts/bundle-test.sh` tests the deployment bundle itself; what it brings up and proves, in
+order, is in the script's header. The topology is
 [`world.yaml`](world.yaml), [`cp.yaml`](cp.yaml), [`turn.yaml`](turn.yaml) and
 [`peers.yaml`](peers.yaml).
 

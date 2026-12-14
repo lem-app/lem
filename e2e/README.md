@@ -7,39 +7,22 @@ and the variables that pick them are in [`scripts/e2e.sh`](../scripts/e2e.sh);
 the topology is [`compose.yaml`](compose.yaml).
 
 ```bash
-scripts/e2e.sh                                          # everything (six lanes, short run); non-zero on any failure
-E2E_FULL=1 scripts/e2e.sh                               # the full run, as on pushes to the trunk
-E2E_LANES="chromium probe" scripts/e2e.sh               # some lanes
-E2E_LANES="chromium:2/4 probe:1/3" scripts/e2e.sh       # shards (lane:i/n), each its own topology:
-                                                        # Playwright's shard of the browser suite and a
-                                                        # share of the probe's tests (every test in one
-                                                        # shard); the first Chromium shard does the revoke
-E2E_PHASES="enroll browsers" E2E_PROJECTS=chromium scripts/e2e.sh   # one topology: some phases, one browser
-PW_ARGS="-g 'whatever the app registers'" E2E_PHASES="enroll browsers" E2E_PROJECTS=chromium scripts/e2e.sh   # PW_ARGS: browsers phase only
-E2E_PHASES="probe" scripts/e2e.sh -test.run 'TestTerminals'         # extra arguments go to the probe
+E2E_LANES="chromium:2/4 probe:1/3" scripts/e2e.sh       # shards (lane:i/n), each its own topology
 E2E_CONTROL_CONFIG=control-ttl1m.json LEM_E2E_TURN_MEASURE=1 E2E_PHASES="probe" \
-  scripts/e2e.sh -test.run TestTURNExpiry                           # 1-minute TURN credentials
+  scripts/e2e.sh -test.run TestTURNExpiry               # 1-minute TURN credentials
 LEM_E2E_TURN_ABANDON=1 E2E_PHASES="probe" \
-  scripts/e2e.sh -test.run TestRelayAbandoned                       # abandoned allocations, ~15 min
+  scripts/e2e.sh -test.run TestRelayAbandoned           # abandoned allocations, ~15 min
 ```
 
 ### Short and full runs
 
-Two tests are long only for their durations and sizes: the 10-minute SSE
-stream (`long`) and the test app's 100 MB each way through the relay
-(`baseline`, and the probe's `TestApp`), which at the harness relay's
-~0.5 MB/s takes about 7 minutes per lane. **`E2E_FULL=1`** runs them at
-those sizes; without it, the default, that stream runs 90 s (past the
-60 s idle timeouts it crosses, beside the same 2 GB download) and 10 MB go
-through the relay each way (direct transfers stay 100 MB). The assertions
-are the same in both: only durations and sizes depend on `E2E_FULL`, never
-which tests or assertions run.
+Two tests are long only for their durations and sizes: the SSE stream (`long`) and the test app's
+transfer through the relay (`baseline`, and the probe's `TestApp`), which at the harness relay's
+~0.5 MB/s takes about 7 minutes a lane at the full size. `E2E_FULL=1` runs them at full size; the
+default shortens them. Only durations and sizes depend on it, never which tests or assertions run.
 
-**Retries.** With `CI` set, the Playwright suites, this one and
-`web/tests-runtime`, retry a failed test once; locally there are no retries.
-A test that passed only on its retry fails the run
-([`tests/lib/retry-reporter.ts`](tests/lib/retry-reporter.ts)); in the merge
-queue and on main's push runs it is reported instead, not fatal.
+Under CI the Playwright suites retry a failed test once; one that passes only on its retry fails
+the run except in the merge queue and on main ([`tests/lib/retry-reporter.ts`](tests/lib/retry-reporter.ts)).
 
 ### Machines
 
@@ -83,21 +66,11 @@ a real downgrade.
 
 ## Disk
 
-Per-checkout images are not removed by anything automatic: before a worktree
-is removed, run `scripts/e2e-clean.sh --mine --yes` in it, and `--stale`
-clears what removed worktrees left. `scripts/e2e-clean.sh` without `--mine` or
-`--stale` removes every checkout's leftovers: with others at work, use
-`--dry-run` only.
-
-Run every script from inside your own worktree: the checkout id behind image
-tags, project names and `--mine` comes from the directory you run in, not
-from where the script lives. `scripts/gate.sh` keeps its logs in
-`/tmp/lem-gate-<id>.*`: read only your own.
-
-The harness tests are one file per section in `scripts/test/harness/`
-(`NN-<name>.sh`, shared fakes and helpers in `lib.sh`). A new guard goes in a
-new numbered file, not appended to an existing one, so pull requests adding
-guards do not conflict.
+Run every script from inside your own worktree: the checkout id behind image tags, project names
+and `--mine` comes from the directory you run in, not from where the script lives.
+`scripts/e2e-clean.sh` without `--mine` or `--stale` removes every checkout's leftovers: with others
+at work, use `--dry-run` only. `scripts/gate.sh` keeps its logs in `/tmp/lem-gate-<id>.*`: read only
+your own.
 
 ## Debugging a failure
 

@@ -1,14 +1,6 @@
-# Tests expected to FAIL today, each with the defect it waits on.
-#
-# The run passes only if exactly these fail, each on an assertion (not a
-# timeout).
-# When a fix makes one pass, the run fails until its line is removed here, in
-# the same change. Never add a line to make a red run green: only a new
-# security test, written to fail before its fix lands, belongs here.
+# Tests expected to FAIL today, each with the defect it waits on
+# (tests/lib/ratchet-reporter.ts holds the run to exactly these).
+# Never add a line to make a red run green: only a new security test,
+# written to fail before its fix lands, belongs here.
 #
 # Format: <defect> <project> › <describe> › <title>
-#
-# Empty: the eight entries this list held (listener eviction, TURN lifetime,
-# minting and rate limit, proxy target bypass, frame messages and routing,
-# peer-connection exposure) are re-expressed for the new flow and pass; see
-# e2e/README.md.
