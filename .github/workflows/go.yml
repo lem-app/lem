@@ -94,10 +94,6 @@ jobs:
   # refusals run against a real server that needs
   # them.
   go-tmux:
-    # The name stays "go (tmux 3.8)" for every 3.8 patch release: the
-    # full-tier rule finds the job by it (scripts/ci-full-green.sh,
-    # scripts/ci-reuse.sh and the staging host's deploy/bin/lem-green), so a
-    # new name would have to change all of them at once.
     name: go (tmux 3.8)
     needs: reuse
     if: ${{ !cancelled() && needs.reuse.outputs.proven != 'true' }}

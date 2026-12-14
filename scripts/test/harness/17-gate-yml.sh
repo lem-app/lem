@@ -226,7 +226,7 @@ check "gate.yml: ... and the guard catches it" falsy_caught
 # e2e.yml's matrix, its exclude evaluated for each caller: a pull request's
 # call (tier fast) runs the Chromium shards alone; the queue's, main's push
 # and the full-ci label's run exactly the lanes they ran before, under the
-# same job names (scripts/ci-full-green.sh lists main's).
+# same job names.
 E2Y=.github/workflows/e2e.yml
 e2e_matrix() { # file: the lanes its matrix lists, one a line
   awk '/^        lanes:$/ {l = 1; next}
@@ -254,10 +254,9 @@ e2e_lanes() { # file tier event all_engines: the lanes that run, one a line; fai
   jq -r '.[].lanes' <<<"$ex" >/tmp/e2e-ex || return 1
   e2e_matrix "$y" | grep -vxF -f /tmp/e2e-ex
 }
-E2E_EVERY="$(sed -n 's/^e2e\.yml|-|//p' scripts/ci-full-green.sh | tr ';' '\n' | sed 's/^e2e (//; s/)$//')"
+E2E_EVERY="$(e2e_matrix "$E2Y")"
 E2E_QUEUE_CP="$(grep -v '^firefox' <<<"$E2E_EVERY")"
 E2E_FAST="$(printf 'chromium:%s/4\n' 1 2 3 4)"
-check "e2e.yml: the matrix is main's lanes, as scripts/ci-full-green.sh names them" test "$(e2e_matrix "$E2Y")" = "$E2E_EVERY"
 check "e2e.yml: the queue's control-plane set has 11 lanes, the probe, samesite, allowance and cut lanes in it" \
   bash -c '[ "$(wc -l <<<"$1")" = 11 ] && grep -q "^probe:1/4$" <<<"$1" && grep -q "^samesite:2/3 allowance$" <<<"$1" && grep -qx cut <<<"$1"' _ "$E2E_QUEUE_CP"
 check "e2e.yml: the queue's control-plane call: every lane but Firefox and WebKit" test "$(e2e_lanes "$E2Y" queue merge_group false)" = "$E2E_QUEUE_CP"

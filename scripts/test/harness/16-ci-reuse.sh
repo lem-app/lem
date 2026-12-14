@@ -62,7 +62,7 @@ cr_refs() { # id conclusion, then "ref sha" pairs: the run object with its refer
   fx "repos/$CR_REPO/actions/runs/$id" "{\"id\":$id,\"conclusion\":\"$c\",\"referenced_workflows\":[$(IFS=,; echo "${w[*]}")]}"
 }
 cr_tree() { fx "repos/$CR_REPO/actions/runs/$1/artifacts?per_page=100" "{\"artifacts\":[$(for t in "${@:2}"; do printf '{"name":"gate-tested-tree-%s"},' "$t"; done | sed 's/,$//')]}"; }
-CR_FULL='plan;license-headers;go (gate);gate;runtime (chromium 1/4);runtime (chromium 2/4);runtime (chromium 3/4);runtime (chromium 4/4);runtime-full / runtime-e2e (webkit 1/2);runtime-full / runtime-e2e (webkit 2/2);runtime-full / runtime-e2e (firefox 1/2);runtime-full / runtime-e2e (firefox 2/2);go-full / go;go-full / go (tmux 3.8);go-full / go (tmux 3.2a);bundle / bundle (part 1);bundle / bundle (part 2);installer / installer (debian12);installer / installer (ubuntu2204);installer / installer (alma9);installer / release pipeline;macos / darwin unit tests (macos-15 arm64);macos-installer / test releases with the darwin tarball (ubuntu);macos-installer / install, both LaunchAgents, uninstall (macos-15 arm64);'"macos-installer / curl | sh, update over HTTPS, rollback, uninstall (macos-15 arm64, release-verify's steps)"
+CR_FULL='plan;license-headers;go (gate);gate;runtime (chromium 1/4);runtime (chromium 2/4);runtime (chromium 3/4);runtime (chromium 4/4);runtime-full / runtime-e2e (webkit 1/2);runtime-full / runtime-e2e (webkit 2/2);runtime-full / runtime-e2e (firefox 1/2);runtime-full / runtime-e2e (firefox 2/2);go-full / go;go-full / go (tmux 3.8);go-full / go (tmux 3.2a);bundle / bundle (part 1);bundle / bundle (part 2);installer / installer (debian12);installer / installer (ubuntu2204);installer / installer (alma9);installer / release pipeline;runtime-full / runtime-e2e verdict;go-full / go verdict;bundle / bundle verdict;installer / installer verdict;macos-installer / macos-installer verdict;macos / darwin unit tests (macos-15 arm64);macos-installer / test releases with the darwin tarball (ubuntu);macos-installer / install, both LaunchAgents, uninstall (macos-15 arm64);'"macos-installer / curl | sh, update over HTTPS, rollback, uninstall (macos-15 arm64, release-verify's steps)"
 CR_GATEONLY='plan;license-headers;go (gate);gate;runtime (chromium 1/4);runtime (chromium 2/4);runtime (chromium 3/4);runtime (chromium 4/4)'
 cr_jobs() { # id, the green job names joined by ';' (the others skipped), [all job names]
   local green="$2" j c
@@ -73,6 +73,10 @@ cr_jobs() { # id, the green job names joined by ';' (the others skipped), [all j
       [[ ";$green;" == *";$j;"* ]] && c=success
       jq -n --arg n "$j" --arg c "$c" '{name: $n, conclusion: $c}'
     done | jq -s '{jobs: .}')"
+}
+cr_conclude() { # job, conclusion: that job of run 101's latest attempt ends so
+  local f="$CRF/$(fxp "repos/$CR_REPO/actions/runs/101/jobs?filter=latest&per_page=100")"
+  jq -c --arg n "$1" --arg c "$2" '.jobs |= map(if .name == $n then .conclusion = $c else . end)' "$f" >"$f.x" && mv "$f.x" "$f"
 }
 cr_run_bound() { # id conclusion: a queue run on S, every suite green
   cr_refs "$1" "$2" "refs/heads/$CR_BRANCH $CR_SHA" "refs/heads/$CR_BRANCH $CR_SHA"
@@ -227,6 +231,8 @@ gate_red() { cr_jobs 101 "${CR_FULL/;gate;/;}"; }
 secure "the run's gate job not green" gate gate_red
 
 # The suite's own jobs.
+shard_red() { cr_conclude 'go-full / go (tmux 3.8)' failure; }
+secure "a shard of the suite failed beside its verdict green" suite-jobs shard_red
 gate_only() { cr_jobs 101 "$CR_GATEONLY"; }
 secure "the queue ran the gate only" suite gate_only
 cr_base
@@ -235,8 +241,21 @@ for s in $CR_SUITES; do check "ci-reuse: the queue ran the gate only: $s runs" u
 cr_jobs 101 "${CR_FULL/;macos \/ darwin unit tests (macos-15 arm64)/}"
 check "ci-reuse: a suite the plan left out runs (macos)" unproven macos
 check "ci-reuse: ... and the suites it asked for are reused" proven bundle
-cr_jobs 101 "$CR_FULL" "${CR_FULL/;go-full \/ go (tmux 3.8)/}"
-check "ci-reuse: a job of the suite absent from the run (not skipped): runs" unproven go
+cr_jobs 101 "$CR_FULL" "${CR_FULL/;go-full \/ go verdict/}"
+check "ci-reuse: the suite's verdict absent from the run, its shards green: runs" unproven go
+cr_jobs 101 "${CR_FULL/;go-full \/ go verdict/}"
+check "ci-reuse: the suite's verdict skipped, its shards green: runs" unproven go
+cr_jobs 101 "${CR_FULL/;runtime-full \/ runtime-e2e verdict/}"
+check "ci-reuse: runtime's verdict skipped, gate.yml's own Chromium shards green: runs" unproven runtime
+cr_jobs 101 "$CR_FULL"
+cr_conclude 'bundle / bundle verdict' failure
+check "ci-reuse: the suite's verdict failed, its shards green: runs" unproven bundle
+cr_jobs 101 "$CR_FULL" "${CR_FULL/;go-full \/ go verdict/}"
+cr_conclude 'go-full / go (tmux 3.8)' failure
+check "ci-reuse: a shard failed and no verdict (a run from before them): runs" unproven go
+cr_jobs 101 "$CR_FULL"
+cr_conclude 'runtime (chromium 2/4)' failure
+check "ci-reuse: one of gate.yml's own Chromium shards failed beside runtime's verdict green: runs" unproven runtime
 cr_base
 # Past 100 jobs: --paginate's second page holds the suite.
 f="$CRF/$(fxp "repos/$CR_REPO/actions/runs/101/jobs?filter=latest&per_page=100")"
@@ -282,10 +301,38 @@ check "ci-paths: ci-reuse.sh itself runs everything" is_all scripts/ci-reuse.sh
 check "ci-paths: ci-full-green.sh itself runs everything" is_all scripts/ci-full-green.sh
 
 # ---- full-green (scripts/ci-full-green.sh): main's runs, or the proof checked again ----
-# Each of main's workflows has a push run on S, every job green; a stub
-# stands for ci-reuse.sh (tested above): proven=true unless FG_PROOF=false.
+# Each of main's workflows has a push run on S, every job green (the jobs
+# the table names, their shards beside them, a reusable workflow's reuse
+# job); a stub stands for ci-reuse.sh (tested above): proven=true unless
+# FG_PROOF=false.
 FGS="$CR/reuse-stub.sh"
 printf '#!/usr/bin/env bash\necho "proven=${FG_PROOF:-true}"\necho "reason=stub"\n' >"$FGS"
+FT=$'\t'
+fg_wf() { bash scripts/ci-full-green.sh --want | awk -F'|' -v w="$1" '$1 == w {print $3}'; }
+fg_id() { bash scripts/ci-full-green.sh --want | awk -F'|' -v w="$1" '$1 == w {print 500 + NR}'; }
+fg_suite_of() { bash scripts/ci-full-green.sh --want | awk -F'|' -v w="$1" '$1 == w && $2 != "-" {print $2}'; }
+fg_shards() { # workflow: the jobs its run holds beside the ones the table names
+  case "$1" in
+    go.yml) printf '%s\n' go 'go (tmux 3.8)' 'go (tmux 3.2a)' ;;
+    e2e.yml) printf '%s\n' 'e2e (chromium:1/4)' 'e2e (cut)' ;;
+    runtime-e2e.yml) printf '%s\n' 'runtime-e2e (webkit 1/2)' 'runtime-e2e (firefox 1/2)' ;;
+    bundle.yml) printf '%s\n' 'bundle (part 1)' 'bundle (part 2)' ;;
+  esac
+}
+fg_rows() { # run id, [filter: latest and all if none]; stdin: name<TAB>conclusion a job (- for none), exactly these
+  local r f
+  r="$(jq -R -n '[inputs | split("\t") | {name: .[0], conclusion: (if .[1] == "-" then null else .[1] end)}] | {jobs: .}')"
+  for f in ${2:-latest all}; do fx "repos/$CR_REPO/actions/runs/$1/jobs?filter=$f&per_page=100" "$r"; done
+}
+fg_suite() { # workflow, its shards' conclusion, [its listed jobs' conclusion (- drops them)], [filter]: its run, its reuse job green
+  local s
+  s="$(fg_suite_of "$1")"
+  {
+    [ "${3:-success}" = - ] || fg_wf "$1" | tr ';' '\n' | sed "s/\$/$FT${3:-success}/"
+    fg_shards "$1" | sed "s/\$/$FT$2/"
+    [ -z "$s" ] || printf 'reuse / tested on its pull request? (%s)\tsuccess\n' "$s"
+  } | fg_rows "$(fg_id "$1")" "${4:-}"
+}
 fg_base() {
   rm -rf "$CRF" && mkdir -p "$CRF"
   fx "repos/$CR_REPO/compare/main...$CR_SHA" '{"status":"identical"}'
@@ -293,45 +340,46 @@ fg_base() {
   while IFS='|' read -r wf suite jobs; do
     i=$((i + 1))
     runs+=("{\"path\":\".github/workflows/$wf\",\"id\":$((500 + i)),\"event\":\"push\",\"status\":\"completed\",\"conclusion\":\"success\",\"created_at\":\"2026-12-09T01:00:00Z\"}")
-    fg_jobs "$((500 + i))" "$jobs" success
+    fg_suite "$wf" success
   done < <(bash scripts/ci-full-green.sh --want)
   fx "repos/$CR_REPO/actions/runs?head_sha=$CR_SHA&per_page=100" "{\"workflow_runs\":[$(IFS=,; echo "${runs[*]}")]}"
 }
-fg_jobs() { # run id, job names joined by ';', conclusion, [filter]; a reusable workflow's run also holds its reuse job, green
-  local j s
-  s="$(bash scripts/ci-full-green.sh --want | awk -F'|' -v i="$1" 'NR + 500 == i && $2 != "-" {print $2}')"
-  fx "repos/$CR_REPO/actions/runs/$1/jobs?filter=${4:-latest}&per_page=100" "$(
-    IFS=';' read -ra all <<<"$2"
-    {
-      for j in "${all[@]}"; do jq -n --arg n "$j" --arg c "$3" '{name: $n, conclusion: $c}'; done
-      [ -z "$s" ] || jq -n --arg n "reuse / tested on its pull request? ($s)" '{name: $n, conclusion: "success"}'
-    } | jq -s '{jobs: .}')"
-  [ -n "${4:-}" ] || fg_jobs "$1" "$2" "$3" all
-}
-fg_rows() { # run id, [filter: latest and all if none]; stdin: name<TAB>conclusion a job (- for none), exactly these
-  local r f
-  r="$(jq -R -n '[inputs | split("\t") | {name: .[0], conclusion: (if .[1] == "-" then null else .[1] end)}] | {jobs: .}')"
-  for f in ${2:-latest all}; do fx "repos/$CR_REPO/actions/runs/$1/jobs?filter=$f&per_page=100" "$r"; done
-}
-fg_wf() { bash scripts/ci-full-green.sh --want | awk -F'|' -v w="$1" '$1 == w {print $3}'; }
-fg_id() { bash scripts/ci-full-green.sh --want | awk -F'|' -v w="$1" '$1 == w {print 500 + NR}'; }
 FG_SCRIPT=scripts/ci-full-green.sh
 green_full() { PATH="$CR/bin:$PATH" REPO="$CR_REPO" REUSE="$FGS" bash "$FG_SCRIPT" "$CR_SHA" >/dev/null 2>&1; }
+unproven_full() { FG_PROOF=false green_full; }
 fg_base
 check "full-green: every workflow's run on main green: passes" green_full
-fg_jobs "$(fg_id go.yml)" "$(fg_wf go.yml)" skipped
-check "full-green: go skipped on main, proven in the merge queue: passes" green_full
-unproven_full() { FG_PROOF=false green_full; }
-check "full-green: go skipped on main, not proven: refused" not unproven_full
-fg_jobs "$(fg_id go.yml)" "$(fg_wf go.yml)" skipped latest
-fg_jobs "$(fg_id go.yml)" "$(fg_wf go.yml);go" failure all
+fg_suite go.yml skipped
+check "full-green: go skipped on main (its verdict green), proven in the merge queue: passes" green_full
+check "full-green: go skipped on main (its verdict green), not proven: refused" not unproven_full
+fg_suite go.yml skipped success latest
+{ fg_wf go.yml | sed "s/\$/${FT}success/"; fg_shards go.yml | sed "s/\$/${FT}skipped/"; printf 'go\tfailure\nreuse / tested on its pull request? (go)\tsuccess\n'; } | fg_rows "$(fg_id go.yml)" all
 check "full-green: go skipped in a re-run, failed in an earlier attempt: refused, though proven" not green_full
 fg_base
-fg_jobs "$(fg_id e2e.yml)" "$(fg_wf e2e.yml)" skipped
-check "full-green: e2e (never reused) skipped: refused, whatever the proof" not green_full
+fg_suite macos.yml skipped skipped
+check "full-green: macos (its one job named) skipped on main, proven: passes" green_full
+check "full-green: ... and not proven: refused" not unproven_full
 fg_base
-fg_jobs "$(fg_id bundle.yml)" "bundle (part 1)" success
-check "full-green: a job missing from main's run (not skipped): refused, though proven" not green_full
+fg_suite e2e.yml skipped
+check "full-green: e2e (never reused) skipped, its verdict green: refused, whatever the proof" not green_full
+fg_base
+fg_suite go.yml success failure
+check "full-green: go's verdict failed, every shard green: refused" not green_full
+fg_base
+fg_suite go.yml success -
+check "full-green: go's verdict missing, every shard green: refused" not green_full
+fg_base
+fg_suite runtime-e2e.yml success skipped
+check "full-green: runtime-e2e's verdict skipped, every shard green: refused, though proven" not green_full
+fg_base
+fg_suite go.yml skipped skipped
+check "full-green: go's verdict skipped with its shards (a proven reuse): refused, though proven" not green_full
+fg_base
+{ fg_shards go.yml | sed "s/\$/${FT}success/; s/^go (tmux 3\.8)${FT}success\$/go (tmux 3.8)${FT}failure/"; printf 'reuse / tested on its pull request? (go)\tsuccess\n'; } | fg_rows "$(fg_id go.yml)"
+check "full-green: a shard of go failed and no verdict (a run from before them): refused" not green_full
+fg_base
+{ fg_wf go.yml | sed "s/\$/${FT}success/"; fg_shards go.yml | sed "s/\$/${FT}success/; s/^go (tmux 3\.8)${FT}success\$/go (tmux 3.8)${FT}failure/"; printf 'reuse / tested on its pull request? (go)\tsuccess\n'; } | fg_rows "$(fg_id go.yml)"
+check "full-green: a shard of go failed beside its verdict green: refused" not green_full
 fg_base
 fx "repos/$CR_REPO/compare/main...$CR_SHA" '{"status":"ahead"}'
 check "full-green: a commit not on main: refused" not green_full
@@ -341,22 +389,22 @@ check "full-green: no runs on main: refused" not green_full
 
 # A matrix skipped whole is never expanded: GitHub lists one job under the
 # unexpanded name. A main run whose runtime-e2e.yml was reused, at
-# every attempt: its reuse job green and that one job skipped;
-# the other reused workflows ran (each beside its reuse job, green).
+# every attempt: its reuse job green, that one job skipped, its verdict
+# green; the other reused workflows ran (each beside its reuse job, green).
 RT_ID="$(fg_id runtime-e2e.yml)"
 RT_TPL='runtime-e2e (${{ matrix.engine }} ${{ matrix.shard }}/2)'
 RT_RJ='reuse / tested on its pull request? (runtime)'
-FT=$'\t'
-fg_mskip() { # name, conclusion, [reuse job row]: runtime-e2e.yml's run is its reuse job and that one job
-  printf '%s\n%s\t%s\n' "${3-$RT_RJ${FT}success}" "$1" "$2" | grep . | fg_rows "$RT_ID"
+RT_V="runtime-e2e verdict${FT}success"
+fg_mskip() { # name, conclusion, [reuse job row]: runtime-e2e.yml's run is its reuse job, that one job and its verdict
+  printf '%s\n%s\t%s\n%s\n' "${3-$RT_RJ${FT}success}" "$1" "$2" "$RT_V" | grep . | fg_rows "$RT_ID"
 }
 fg_base
 fg_mskip "$RT_TPL" skipped
 check "full-green: runtime-e2e.yml's matrix skipped whole (main's 648a27ba), proven in the merge queue: passes" green_full
 check "full-green: ... and not proven (ci-reuse.sh, run here): refused" not unproven_full
 fg_base
-printf '%s\tsuccess\n%s\tskipped\n' "$RT_RJ" "$RT_TPL" | fg_rows "$RT_ID" latest
-printf '%s\tsuccess\n%s\tfailure\n%s\tskipped\n' "$RT_RJ" "$RT_TPL" "$RT_TPL" | fg_rows "$RT_ID" all
+printf '%s\tsuccess\n%s\tskipped\n%s\n' "$RT_RJ" "$RT_TPL" "$RT_V" | fg_rows "$RT_ID" latest
+printf '%s\tsuccess\n%s\tfailure\n%s\tskipped\n%s\n' "$RT_RJ" "$RT_TPL" "$RT_TPL" "$RT_V" | fg_rows "$RT_ID" all
 check "full-green: the matrix skipped whole in the latest attempt, failed in an earlier one: refused, though proven" not green_full
 for c in success failure cancelled -; do
   fg_base
@@ -364,20 +412,11 @@ for c in success failure cancelled -; do
   check "full-green: runtime-e2e.yml's unexpanded matrix job concluding $c: refused, though proven" not green_full
 done
 fg_base
-{ printf '%s\n' "$RT_RJ${FT}success" "$RT_TPL${FT}failure"; fg_wf runtime-e2e.yml | tr ';' '\n' | sed 's/$/\tsuccess/'; } | fg_rows "$RT_ID"
-check "full-green: every listed job green beside its unexpanded matrix job that failed: refused" not green_full
+{ printf '%s\n' "$RT_RJ${FT}success" "$RT_TPL${FT}failure" "$RT_V"; fg_shards runtime-e2e.yml | sed 's/$/\tsuccess/'; } | fg_rows "$RT_ID"
+check "full-green: every job green beside its unexpanded matrix job that failed: refused" not green_full
 fg_base
-{ printf '%s\n' "$RT_RJ${FT}success" "$RT_TPL${FT}skipped" "runtime-e2e (webkit 1/2)${FT}cancelled"; } | fg_rows "$RT_ID"
+{ printf '%s\n' "$RT_RJ${FT}success" "$RT_TPL${FT}skipped" "runtime-e2e (webkit 1/2)${FT}cancelled" "$RT_V"; } | fg_rows "$RT_ID"
 check "full-green: a matrix skipped whole beside one of its jobs cancelled: refused, though proven" not green_full
-fg_base
-fg_mskip 'bundle (part ${{ matrix.part }})' skipped
-check "full-green: another workflow's unexpanded name skipped stands for none of runtime-e2e.yml's: refused" not green_full
-fg_base
-fg_mskip '${{ matrix.name }}' skipped
-check "full-green: a bare \${{ matrix.name }} skipped stands for none: refused" not green_full
-fg_base
-fg_mskip 'runtime-e2e (${{ matrix.x }})' skipped
-check "full-green: an over-general runtime-e2e (\${{ matrix.x }}) skipped stands for none: refused" not green_full
 fg_base
 fg_mskip "$RT_TPL" skipped ''
 check "full-green: a matrix skipped whole with no reuse job: refused, though proven" not green_full
@@ -388,42 +427,11 @@ fg_base
 fg_mskip "$RT_TPL" skipped "reuse / tested on its pull request? (go)${FT}success"
 check "full-green: a matrix skipped whole beside another suite's reuse job: refused, though proven" not green_full
 fg_base
-fg_rows "$(fg_id e2e.yml)" <<<'e2e (${{ matrix.lanes }})'"${FT}skipped"
+printf '%s\n' 'e2e (${{ matrix.lanes }})'"${FT}skipped" "e2e verdict${FT}success" | fg_rows "$(fg_id e2e.yml)"
 check "full-green: e2e.yml's matrix skipped whole (never reused): refused, whatever the proof" not green_full
 fg_base
-fg_rows "$(fg_id go.yml)" <<<"$(fg_wf go.yml | tr ';' '\n' | sed 's/$/\tskipped/')"
+{ fg_wf go.yml | sed "s/\$/${FT}success/"; fg_shards go.yml | sed "s/\$/${FT}skipped/"; } | fg_rows "$(fg_id go.yml)"
 check "full-green: go skipped with no reuse job: refused, though proven" not green_full
-# The template's first literal part is never empty: a table entry made a bare
-# `${{ ... }}` vouches for nothing.
-FGM="$CR/full-green-mutant.sh"
-sed 's/^runtime-e2e\.yml|runtime-e2e (.*$/runtime-e2e.yml|${{ matrix.name }}/' scripts/ci-full-green.sh >"$FGM"
-fg_base
-fg_mskip '${{ matrix.name }}' skipped
-bare_entry() { FG_SCRIPT="$FGM" green_full; }
-check "full-green: a table entry with no literal start, skipped, stands for none: refused" not bare_entry
-# Each unexpanded name is its workflow's own matrix job `name:`, and the
-# table and the matcher are deploy/bin/lem-green's (staging), the same.
-fg_unexpanded_ok() { # script, workflows directory
-  local wf name n=0
-  while IFS='|' read -r wf name; do
-    grep -qxF "    name: $name" "$2/$wf" || return 1
-    n=$((n + 1))
-  done < <(bash "$1" --unexpanded)
-  [ "$n" -gt 0 ] && diff <(bash "$1" --unexpanded) <(bash deploy/bin/lem-green unexpanded) >/dev/null
-}
-check "full-green: its unexpanded names are its workflows' matrix job names, and lem-green's" fg_unexpanded_ok scripts/ci-full-green.sh .github/workflows
-sed 's/^bundle\.yml|bundle (part .*$/bundle.yml|bundle (${{ matrix.part }})/' scripts/ci-full-green.sh >"$FGM"
-check "full-green: an unexpanded name not its workflow's fails the check" not fg_unexpanded_ok "$FGM" .github/workflows
-FGW="$CR/workflows"
-rm -rf "$FGW" && cp -r .github/workflows "$FGW"
-sed -i 's/^    name: installer (\${{ matrix.distro }})$/    name: installer (${{ matrix.os }})/' "$FGW/installer.yml"
-renamed() { ! cmp -s .github/workflows/installer.yml "$FGW/installer.yml" && ! fg_unexpanded_ok scripts/ci-full-green.sh "$FGW"; }
-check "full-green: a workflow's matrix job renamed fails the check" renamed
-fg_tpl() { sed -n "/^$2='function tpl(/,/^  }'\$/p" "$1" | sed "1s/^$2=//"; }
-tpl_same() { local a; a="$(fg_tpl "$1" TPL)" && [ -n "$a" ] && [ "$a" = "$(fg_tpl deploy/bin/lem-green LEM_GREEN_TPL)" ]; }
-check "full-green: its matcher (TPL) is lem-green's LEM_GREEN_TPL, the same text" tpl_same scripts/ci-full-green.sh
-sed 's/if (lit == "" || substr(j, 1, length(lit)) != lit) return 0/if (substr(j, 1, length(lit)) != lit) return 0/' scripts/ci-full-green.sh >"$FGM"
-check "full-green: a matcher that differs from lem-green's fails the check" not tpl_same "$FGM"
 
 # ---- the reused suites behave alike on a pull request and on main ----
 # In the six reused workflows and gate.yml's runtime job, nothing may

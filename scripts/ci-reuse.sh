@@ -33,8 +33,9 @@
 #      (referenced_workflows) to that branch at <sha>. The queue fast-
 #      forwards main to the very commit it tested, so the sha, not only the
 #      tree, is the one main holds.
-#   4. That run completed with success, its `gate` job green, every job of
-#      the suite green, and exactly one gate-tested-tree-<tree> artifact
+#   4. That run completed with success, its `gate` job green, the jobs
+#      jobs_of names green, every other job of the workflows they come from
+#      green or skipped, and exactly one gate-tested-tree-<tree> artifact
 #      (the plan job's record, a cross-check), naming <sha>'s tree.
 # release-check.yml's full-green (scripts/ci-full-green.sh) runs this same
 # check itself.
@@ -57,18 +58,12 @@ jobs_of() {
   case "$1" in
     runtime)
       printf '%s\n' 'runtime (chromium 1/4)' 'runtime (chromium 2/4)' 'runtime (chromium 3/4)' 'runtime (chromium 4/4)' \
-        'runtime-full / runtime-e2e (webkit 1/2)' 'runtime-full / runtime-e2e (webkit 2/2)' \
-        'runtime-full / runtime-e2e (firefox 1/2)' 'runtime-full / runtime-e2e (firefox 2/2)' ;;
-    go) printf '%s\n' 'go-full / go' 'go-full / go (tmux 3.8)' 'go-full / go (tmux 3.2a)' ;;
-    bundle) printf '%s\n' 'bundle / bundle (part 1)' 'bundle / bundle (part 2)' ;;
-    installer)
-      printf '%s\n' 'installer / installer (debian12)' 'installer / installer (ubuntu2204)' \
-        'installer / installer (alma9)' 'installer / release pipeline' ;;
+        'runtime-full / runtime-e2e verdict' ;;
+    go) printf '%s\n' 'go-full / go verdict' ;;
+    bundle) printf '%s\n' 'bundle / bundle verdict' ;;
+    installer) printf '%s\n' 'installer / installer verdict' ;;
     macos) printf '%s\n' 'macos / darwin unit tests (macos-15 arm64)' ;;
-    macos_installer)
-      printf '%s\n' 'macos-installer / test releases with the darwin tarball (ubuntu)' \
-        'macos-installer / install, both LaunchAgents, uninstall (macos-15 arm64)' \
-        "macos-installer / curl | sh, update over HTTPS, rollback, uninstall (macos-15 arm64, release-verify's steps)" ;;
+    macos_installer) printf '%s\n' 'macos-installer / macos-installer verdict' ;;
     *) return 1 ;;
   esac
 }
@@ -142,6 +137,7 @@ green() { awk -F'\t' -v j="$1" '$1 == j && $2 == "success" {f = 1} END {exit !f}
 green gate || no "run $run: its gate job is not green"  # check:gate
 mapfile -t want < <(jobs_of "$SUITE")
 for w in "${want[@]}"; do green "$w" || no "run $run: \"$w\" is not green (the plan did not ask for $SUITE, or it failed)"; done  # check:suite
+for w in "${want[@]}"; do [[ "$w" != *" / "* ]] || ! awk -F'\t' -v p="${w%% / *} / " 'index($1, p) == 1 && $2 != "success" && $2 != "skipped" {f = 1} END {exit !f}' <<<"$got" || no "run $run: a job of ${w%% / *} ended neither green nor skipped"; done  # check:suite-jobs
 t="$(api --paginate "repos/$REPO/actions/runs/$run/artifacts?per_page=100")" || no "no artifact list for run $run: $(apierr)"
 mapfile -t trees < <(jq -r '.artifacts[].name' <<<"$t" 2>/dev/null | grep '^gate-tested-tree-')
 [ "${#trees[@]}" = 1 ] && [ "${trees[0]}" = "gate-tested-tree-$tree" ] || no "run $run recorded ${trees[*]:-no tested tree}, not gate-tested-tree-$tree alone"  # check:artifact
