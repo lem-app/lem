@@ -113,3 +113,12 @@ rc=0
 gofull GO_LINK_FAIL=1 || rc=$?
 check "go-test: a failing darwin link fails the run, before any test" \
   bash -c '[ "$1" != 0 ] && grep -q "link failed: example/bad" /tmp/gorun.out && ! grep -q "^go test -count=1" /tmp/gocalls' _ "$rc"
+gorace() { gofull LEM_GO_TEST_RACE="$1" && sed -n 's/^go test -race -count=1 //p' /tmp/gocalls | tr ' ' '\n' | sort; }
+GO_RACE_ALL="./cmd/lem/... ./internal/cp/... ./internal/engine/devstate/... ./internal/engine/display/... ./internal/engine/enroll/... ./internal/engine/host/... ./internal/engine/resources/... ./internal/engine/session/... ./internal/install/... ./internal/protocol/... ./internal/release/..."
+race_split_ok() {
+  local all cp engine
+  all="$(gorace 1)" && cp="$(gorace cp)" && engine="$(gorace engine)" || return 1
+  [ "$all" = "$(tr ' ' '\n' <<<"$GO_RACE_ALL" | sort)" ] && [ -n "$cp" ] && [ -n "$engine" ] &&
+    [ -z "$(comm -12 <(echo "$cp") <(echo "$engine"))" ] && [ "$(sort <<<"$cp"$'\n'"$engine")" = "$all" ]
+}
+check "go-test: LEM_GO_TEST_RACE=cp and =engine split the full run's race pass, each package once" race_split_ok

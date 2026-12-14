@@ -4,12 +4,13 @@
 # Go gate for the module at the repository root (the engine and the control
 # plane).
 #
-# The job runs scripts/go-test.sh, the same command contributors run
+# The jobs run scripts/go-test.sh, the same command contributors run
 # locally: it builds docker/go.Dockerfile (module download is the only step
 # with network access), then runs `go build`, `go vet`, the browser module's
-# `node --test`, `go test -race` for internal/protocol and internal/cp, and `go test` in a
-# container on an `--internal` Docker network, so nothing under test can
-# reach the internet. Go is deliberately not installed on the runner itself.
+# `node --test` and `go test`, and beside it `go test -race` (LEM_GO_TEST_RACE
+# cp and engine, together the full run's race pass), in a container on an
+# `--internal` Docker network, so nothing under test can reach the internet.
+# Go is deliberately not installed on the runner itself.
 #
 # The full tier: every push to main the queue's run did not prove, the
 # schedule, the merge queue when its paths need it (scripts/ci-paths.sh,
@@ -18,8 +19,8 @@
 # part of the gate's verdict.
 # A pull request's Go gate is otherwise gate.yml's: the same script without
 # the race pass (LEM_GO_TEST_RACE=0). Where this workflow runs, gate.yml
-# skips that job, so the go job here keeps every step it has (the harness
-# tests included).
+# skips that job, its harness job and its race job, so the jobs here hold
+# every step of theirs.
 #
 # No `continue-on-error`: a red gate must be red.
 
@@ -61,8 +62,6 @@ jobs:
     needs: reuse
     if: ${{ !cancelled() && needs.reuse.outputs.proven != 'true' }}
     runs-on: ubuntu-24.04
-    # Image build plus a full test run is a few minutes; the handler and
-    # pion e2e packages account for most of it.
     timeout-minutes: 20
     steps:
       # A replaced queue group's ref is deleted: its run stops here. Only
@@ -78,13 +77,78 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Build, vet and test in Docker (scripts/go-test.sh)
-        run: ./scripts/go-test.sh
+      - name: Build, vet and test in Docker, the race pass in the jobs beside it (scripts/go-test.sh)
+        run: LEM_GO_TEST_RACE=0 ./scripts/go-test.sh
 
-      # The harness scripts' own guards (output directories, --stale, Docker
-      # listings failing closed), in a container against a fake docker.
+  go-race-cp:
+    name: go -race (control plane, protocol)
+    needs: reuse
+    if: ${{ !cancelled() && needs.reuse.outputs.proven != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      # A replaced queue group's ref is deleted: its run stops here. Only
+      # "no such ref" (2) stops it; a failed lookup goes on, a live run too.
+      - name: This queue group is still live
+        if: github.event_name == 'merge_group'
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: |
+          rc=0; GIT_TERMINAL_PROMPT=0 git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_REF" >/dev/null || rc=$?; [ "$rc" != 2 ] || { echo "::error::$GITHUB_REF is gone: this queue group was replaced"; exit 1; }
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: go test -race over internal/cp and internal/protocol (scripts/go-test.sh)
+        run: LEM_GO_TEST_RACE=cp ./scripts/go-test.sh
+
+  go-race-engine:
+    name: go -race (engine, installer)
+    needs: reuse
+    if: ${{ !cancelled() && needs.reuse.outputs.proven != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      # A replaced queue group's ref is deleted: its run stops here. Only
+      # "no such ref" (2) stops it; a failed lookup goes on, a live run too.
+      - name: This queue group is still live
+        if: github.event_name == 'merge_group'
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: |
+          rc=0; GIT_TERMINAL_PROMPT=0 git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_REF" >/dev/null || rc=$?; [ "$rc" != 2 ] || { echo "::error::$GITHUB_REF is gone: this queue group was replaced"; exit 1; }
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: go test -race over the engine, cmd/lem, the installer and release code (scripts/go-test.sh)
+        run: LEM_GO_TEST_RACE=engine ./scripts/go-test.sh
+
+  # The harness scripts' own guards (output directories, --stale, Docker
+  # listings failing closed), in a container against a fake docker.
+  go-harness:
+    name: go (harness tests)
+    needs: reuse
+    if: ${{ !cancelled() && needs.reuse.outputs.proven != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      # A replaced queue group's ref is deleted: its run stops here. Only
+      # "no such ref" (2) stops it; a failed lookup goes on, a live run too.
+      - name: This queue group is still live
+        if: github.event_name == 'merge_group'
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: |
+          rc=0; GIT_TERMINAL_PROMPT=0 git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_REF" >/dev/null || rc=$?; [ "$rc" != 2 ] || { echo "::error::$GITHUB_REF is gone: this queue group was replaced"; exit 1; }
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
       - name: Harness script tests (scripts/harness-test.sh)
-        if: '!cancelled()'
         run: ./scripts/harness-test.sh
 
   # The tmux provider and the engine's terminal and sharing tests on tmux
@@ -146,7 +210,7 @@ jobs:
   verdict:
     name: go verdict
     if: always()
-    needs: [reuse, go, go-tmux, go-tmux-32a]
+    needs: [reuse, go, go-race-cp, go-race-engine, go-harness, go-tmux, go-tmux-32a]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}

@@ -26,7 +26,7 @@
 #     when only the checks and hooks they cover changed); in the queue,
 #     for a control-plane change, go test -race over the control plane and
 #     protocol packages, a job of its own;
-#   - the browser runtime suite, every spec on Chromium, in four shards
+#   - the browser runtime suite, every spec on Chromium, in eight shards
 #     (scripts/runtime-e2e.sh, RT_SHARD), each split by test between two
 #     Playwright runners (RT_SPLIT), each with its own fakes;
 #   - the end-to-end smoke lane (enrolment, the smoke set on Chromium, the
@@ -383,14 +383,14 @@ jobs:
         run: ./scripts/go-test.sh
 
   runtime:
-    name: runtime (chromium ${{ matrix.shard }}/4)
+    name: runtime (chromium ${{ matrix.shard }}/8)
     needs: plan
     if: needs.plan.outputs.runtime == 'true'
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     timeout-minutes: 20
     steps:
       # A replaced queue group's ref is deleted: its run stops here. Only
@@ -409,9 +409,8 @@ jobs:
         env:
           RT_OUT: ${{ runner.temp }}/rt-out
           RT_PROJECT: chromium
-          RT_SHARD: ${{ matrix.shard }}/4
-          # Two runners per shard, each with fakes of its own: eight parts,
-          # so no runner holds Playwright's heaviest quarter (8 min alone).
+          RT_SHARD: ${{ matrix.shard }}/8
+          # Two runners per shard, each with fakes of its own: sixteen parts.
           # Split by test (--fully-parallel), not by file: the largest spec
           # files would otherwise set the wall time. No test relies on one
           # before it: each empties the workspaces and undoes the hooks it
@@ -423,7 +422,7 @@ jobs:
         if: always()
         env:
           RT_OUT: ${{ runner.temp }}/rt-out
-          WHAT: chromium ${{ matrix.shard }}/4
+          WHAT: chromium ${{ matrix.shard }}/8
           LEM_RETRIED_PASS: ${{ needs.plan.outputs.retried_pass }}
         run: |
           f="$RT_OUT/playwright/retried.txt"

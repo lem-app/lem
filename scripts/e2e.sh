@@ -101,15 +101,20 @@ started=$SECONDS
 
 say() { printf '==> %s\n' "$*"; }
 
-# Shards (a lane:i/n, E2E_SHARD=i/n): measured seconds (2026-12-09, one
-# topology per lane) to deal them by. The protocol suite's tests per lane
+# Shards (a lane:i/n, E2E_SHARD=i/n): measured seconds (one topology per
+# lane) to deal them by. The protocol suite's tests per lane
 # (PROBE_SECONDS_<lane>, else PROBE_SECONDS) and the browser suite's spec
 # files (SPEC_SECONDS_<lane>, else SPEC_SECONDS, Chromium's). Anything not
-# listed, a new test or spec, counts as 60.
+# listed, a new test or spec, counts as 60. A spec of SPEC_SPLIT_<lane> is
+# dealt test by test (name:line): each its own seconds where listed, else its
+# spec's over its tests.
 PROBE_SECONDS="TestSharingApps=332 TestSharing=316 TestApp=180 TestRelayQuotaPerUser=77 TestBehindNAT=44 TestControlChannelBlipKeepsTheTerminal=31 TestRelayPoolsApart=13 TestRelayEgressPerUser=11 TestTerminals=4 TestRelayAllowanceCut=4 TestControlChannelCannotBeTakenOver=4 TestTerminalSurvivesEngineRestart=3 TestProxyTargetCannotBeChosen=3 TestPeerConnectionReachesOnlyItsOwnApp=3 TestForeignOriginIsRefusedByTheEngine=2 TestTURNCredentials=62 TestSignOutClosesLiveTerminals=1 TestTURNExpiry=0 TestSignIn=0 TestSecondAccountGetsUniformNotFound=0 TestRelayAllowanceMeterDown=0 TestRelayAbandoned=0 TestOwnTabs=0 TestOtherIDIsNeverTheSameID=0 TestEnrollmentAndMachinesOnline=0 TestCoturn=0 TestBundleTerminatorIdle=0 TestBundleTerminator=0 TestBundleSignUp=0 TestBundleRestored=0 TestBundleRelayDeniesInward=0 TestBundleRateLimit=0 TestBundlePageLoad=0 TestBundleHealthz=0 TestBundleHeaderTimeout=0 TestBundleHeaders=0 TestBundleConnLimitH2=0 TestBundleConnLimit=0 TestBundleBeforeSnapshot=0 TestAppDiscover=0 TestBundleTLS=0"
 PROBE_SECONDS_samesite="TestSharing=314 TestApp=184 TestRelayQuotaPerUser=77 TestBehindNAT=43 TestControlChannelBlipKeepsTheTerminal=16 TestRelayPoolsApart=13 TestRelayEgressPerUser=11 TestTerminals=4 TestControlChannelCannotBeTakenOver=4 TestProxyTargetCannotBeChosen=3 TestPeerConnectionReachesOnlyItsOwnApp=3 TestTerminalSurvivesEngineRestart=2 TestSharingApps=2 TestForeignOriginIsRefusedByTheEngine=2 TestTURNCredentials=62 TestSignOutClosesLiveTerminals=1 TestTURNExpiry=0 TestSignIn=0 TestSecondAccountGetsUniformNotFound=0 TestRelayAllowanceMeterDown=0 TestRelayAllowanceCut=0 TestRelayAbandoned=0 TestOwnTabs=0 TestOtherIDIsNeverTheSameID=0 TestEnrollmentAndMachinesOnline=0 TestCoturn=0 TestBundleTLS=0 TestBundleTerminatorIdle=0 TestBundleTerminator=0 TestBundleSignUp=0 TestBundleRestored=0 TestBundleRelayDeniesInward=0 TestBundleRateLimit=0 TestBundlePageLoad=0 TestBundleHealthz=0 TestBundleHeaderTimeout=0 TestBundleHeaders=0 TestBundleConnLimitH2=0 TestBundleConnLimit=0 TestBundleBeforeSnapshot=0 TestAppDiscover=0"
-SPEC_SECONDS="own-tabs=345 baseline=120 hostile=102 sharing-apps=83 relay=52 signout=51 frame-site=46 nat=42 mobile=40 sharing=40 workspace=33 long=21 admin=17 restart=12 signin=7 signup=4"
+SPEC_SECONDS="own-tabs=417 baseline=195 long=115 hostile=100 sharing-apps=94 relay=79 signout=49 nat=46 frame-site=44 sharing=43 mobile=42 workspace=33 admin=16 restart=11 signin=7 signup=4 own-tabs:548=125 own-tabs:441=51 own-tabs:582=51 own-tabs:391=48 own-tabs:643=42 own-tabs:300=18 own-tabs:324=17 own-tabs:603=16 own-tabs:181=13 own-tabs:224=13 own-tabs:356=13 own-tabs:271=12 own-tabs:721=0"
+SPEC_SECONDS_firefox="baseline=193 own-tabs=133 long=119 hostile=106 relay=88 signout=64 sharing-apps=56 nat=52 frame-site=50 workspace=31 signin=14 restart=12 signup=9"
+SPEC_SECONDS_webkit="baseline=217 hostile=136 relay=95 signout=72 sharing-apps=60 frame-site=53 nat=52 workspace=41 long=24 restart=16 signin=14 signup=9 own-tabs=0"
 SPEC_SECONDS_samesite="hostile=99 signout=47 frame-site=45 own-tabs=8 sharing-apps=8"
+SPEC_SPLIT_chromium="own-tabs"
 
 # deal I N WEIGHTS: of the items on stdin (one a line), shard I of N's, one a
 # line: dealt heaviest first (by name on a tie, so every runner deals the
@@ -118,8 +123,9 @@ SPEC_SECONDS_samesite="hostile=99 signout=47 frame-site=45 own-tabs=8 sharing-ap
 deal() {
   awk -v i="$1" -v n="$2" -v w="$3" '
     BEGIN { m = split(w, kv, " "); for (k = 1; k <= m; k++) { split(kv[k], p, "="); sec[p[1]] = p[2] } }
-    NF { c++; t[c] = $0; s[c] = ($0 in sec) ? sec[$0] : 60 }
+    NF { c++; t[c] = $0; b = $0; sub(/:.*/, "", b); f[c] = b; per[b]++ }
     END {
+      for (a = 1; a <= c; a++) s[a] = (t[a] in sec) ? sec[t[a]] : ((f[a] in sec) ? sec[f[a]] : 60) / (t[a] == f[a] ? 1 : per[f[a]])
       for (a = 1; a <= c; a++) for (b = a + 1; b <= c; b++)
         if (s[b] > s[a] || (s[b] == s[a] && t[b] < t[a])) { x = t[a]; t[a] = t[b]; t[b] = x; y = s[a]; s[a] = s[b]; s[b] = y }
       for (k = 1; k <= n; k++) load[k] = 0
@@ -150,14 +156,15 @@ deal_check() {
   fi
 }
 
-# spec_list LOG: the spec files (each name without .spec.ts) in Playwright's
-# --list output. Every line between "Listing tests:" and "Total: T tests in
-# F files" must be "  [project] › name.spec.ts:line:col › title", and the
-# lines and files read must be T and F: a line it cannot read fails, never
-# drops a spec.
+# spec_list LOG [SPLIT]: the spec files (each name without .spec.ts) in
+# Playwright's --list output, and for a spec named in SPLIT each of its tests'
+# lines instead (name:line). Every line between "Listing tests:" and "Total:
+# T tests in F files" must be "  [project] › name.spec.ts:line:col › title",
+# and the lines and files read must be T and F: a line it cannot read fails,
+# never drops a spec.
 spec_list() {
-  local line on=0 n=0 total="" re='^  \[[^]]+\] › ([a-z0-9-]+)\.spec\.ts:[0-9]+:[0-9]+ › '
-  local -A seen=()
+  local line on=0 n=0 total="" re='^  \[[^]]+\] › ([a-z0-9-]+)\.spec\.ts:([0-9]+):[0-9]+ › '
+  local -A seen=() items=()
   while IFS= read -r line; do
     if [ "$on" = 0 ]; then
       [ "$line" != "Listing tests:" ] || on=1
@@ -169,6 +176,7 @@ spec_list() {
     fi
     if [[ $line =~ $re ]]; then
       seen[${BASH_REMATCH[1]}]=1
+      if [[ " ${2:-} " == *" ${BASH_REMATCH[1]} "* ]]; then items[${BASH_REMATCH[1]}:${BASH_REMATCH[2]}]=1; else items[${BASH_REMATCH[1]}]=1; fi
       n=$((n + 1))
       continue
     fi
@@ -180,8 +188,10 @@ spec_list() {
     echo "e2e: read $n tests in ${#seen[@]} files from Playwright's list, which says ${total% *} in ${total#* }" >&2
     return 1
   fi
-  printf '%s\n' "${!seen[@]}" | sort
+  printf '%s\n' "${!items[@]}" | sort
 }
+
+spec_args() { sed -E 's#^([a-z0-9-]+)(:[0-9]+)?$#specs/\1.spec.ts\2#'; }
 
 # The protocol suite's shard i of n: an anchored -test.run of e2e/probe's
 # tests (all but TestZZEgress, the egress phase's).
@@ -588,16 +598,17 @@ if [ -n "${E2E_SHARD:-}" ] && [[ " $PHASES " == *" probe "* ]]; then
   say "probe shard $E2E_SHARD: $probe_run"
 fi
 spec_shard() {
-  local i="${E2E_SHARD%/*}" n="${E2E_SHARD#*/}" specs w got
+  local i="${E2E_SHARD%/*}" n="${E2E_SHARD#*/}" specs w got split
   phase list playwright pnpm exec playwright test --list "${projects[@]}"
-  specs="$(spec_list "$OUT/list.log")" || exit 1
+  split="SPEC_SPLIT_${E2E_LANE:-}"
+  specs="$(spec_list "$OUT/list.log" "${!split:-}")" || exit 1
   [ -n "$specs" ] || { echo "e2e: Playwright listed no spec for ${PROJECTS}" >&2; exit 1; }
   w="SPEC_SECONDS_${E2E_LANE:-}"
   deal_check "$n" "${!w:-$SPEC_SECONDS}" <<<"$specs" || exit 1
   # From the other end: a lane with both suites gives its heaviest protocol
   # shard the lightest browser shard.
   got="$(deal "$((n + 1 - i))" "$n" "${!w:-$SPEC_SECONDS}" <<<"$specs")" || exit 1
-  mapfile -t pw_shard < <(sed 's#.*#specs/&.spec.ts#' <<<"$got")
+  mapfile -t pw_shard < <(spec_args <<<"$got")
   say "browser shard $E2E_SHARD: ${pw_shard[*]}"
 }
 for ph in $PHASES; do

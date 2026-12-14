@@ -37,7 +37,7 @@ not here:
 
 ```sh
 scripts/bundle-test.sh                       # everything, in one run
-BUNDLE_PART=1 scripts/bundle-test.sh         # the common start, then one half (1 or 2)
+BUNDLE_PART=1 scripts/bundle-test.sh         # the common start, then one part (1 to 5)
 BUNDLE_SKIP_PLANTS=1 scripts/bundle-test.sh  # the checks only
 BUNDLE_KEEP=1 scripts/bundle-test.sh         # leave the projects up on exit, to debug
 scripts/e2e-clean.sh --mine --yes            # what a kept or killed run left

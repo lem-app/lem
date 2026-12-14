@@ -71,19 +71,21 @@ jobs:
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
-      # Each runner about 10 minutes or less: the images (about 2), the
-      # topology up and enrolled, its shard (dealt by measured seconds,
-      # scripts/e2e.sh), the egress check. Two lanes on a runner run at once,
+      # Each runner: the images (about 2 minutes), the topology up and
+      # enrolled, its shard (dealt by measured seconds, scripts/e2e.sh), the
+      # egress check. Two lanes on a runner run at once,
       # each on its own topology. Firefox and WebKit are left out of a call
       # for a control-plane change (all_engines false), and a pull request's
       # call (tier fast) runs the Chromium shards alone. A push, the
       # schedule and workflow_dispatch name no tier: every lane.
       matrix:
         lanes:
-          - "chromium:1/4"
-          - "chromium:2/4"
-          - "chromium:3/4"
-          - "chromium:4/4"
+          - "chromium:1/6"
+          - "chromium:2/6"
+          - "chromium:3/6"
+          - "chromium:4/6"
+          - "chromium:5/6"
+          - "chromium:6/6"
           - "probe:1/4"
           - "probe:2/4"
           - "probe:3/4 probe:4/4"

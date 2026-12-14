@@ -8,7 +8,7 @@
 
 # ---- 15. scripts/e2e.sh's shards drop nothing -----
 # deal, deal_check and spec_list, from the script itself.
-eval "$(sed -n '/^deal() {/,/^}/p; /^deal_check() {/,/^}/p; /^spec_list() {/,/^}/p' scripts/e2e.sh)"
+eval "$(sed -n '/^deal() {/,/^}/p; /^deal_check() {/,/^}/p; /^spec_list() {/,/^}/p; /^spec_args() {/p' scripts/e2e.sh)"
 ITEMS="$(printf 'T%02d\n' $(seq 1 41))"
 W="T01=332 T02=316 T03=180 T04=77"
 dealt() { deal_check "$1" "$W" <<<"$ITEMS"; }
@@ -42,3 +42,26 @@ check "e2e shards: fewer tests read than Playwright's Total fails" unread "$SL/s
 grep -v '^Total' "$SL/good" >"$SL/nototal"
 check "e2e shards: a list with no Total line fails" unread "$SL/nototal"
 
+{
+  echo 'Listing tests:'
+  echo '  [chromium] › admin.spec.ts:140:1 › every admin page loads'
+  echo '  [chromium] › own-tabs.spec.ts:10:3 › the owner opens a terminal in its own tab'
+  echo '  [chromium] › own-tabs.spec.ts:30:5 › an app the relay reaches (owner)'
+  echo '  [chromium] › own-tabs.spec.ts:30:5 › an app the relay reaches (guest)'
+  echo '  [chromium] › own-tabs.spec.ts:52:3 › a guest opens it in his own tab'
+  echo 'Total: 5 tests in 2 files'
+} >"$SL/split"
+listed() { [ "$(spec_list "$SL/split" ${2:+"$2"} | tr '\n' ' ')" = "$1" ]; }
+check "e2e shards: a split spec listed test by test, the others whole" listed "admin own-tabs:10 own-tabs:30 own-tabs:52 " own-tabs
+check "e2e shards: no split named: every spec whole" listed "admin own-tabs "
+split_dealt() { local n; for n in 1 2 3 4; do deal_check "$n" "own-tabs=300 admin=100" <<<"$(spec_list "$SL/split" own-tabs)" || return 1; done; }
+check "e2e shards: a spec's tests dealt across shards hold each exactly once" split_dealt
+split_weight() { [ "$(deal 1 4 "own-tabs=300 admin=100" <<<"$(spec_list "$SL/split" own-tabs)")" = admin ]; }
+check "e2e shards: each test of a split spec weighs its spec's seconds over its tests" split_weight
+split_own() { [ "$(deal 1 4 "own-tabs=300 admin=100 own-tabs:52=500" <<<"$(spec_list "$SL/split" own-tabs)")" = own-tabs:52 ]; }
+check "e2e shards: a split spec's test listed by its line weighs its own seconds" split_own
+args_ok() { [ "$(printf 'admin\nown-tabs:30\n' | spec_args | tr '\n' ' ')" = "specs/admin.spec.ts specs/own-tabs.spec.ts:30 " ]; }
+check "e2e shards: Playwright's arguments, a file or a file:line" args_ok
+sed '/:52:/d' "$SL/split" >"$SL/split-short"
+check "e2e shards: a split spec's test not read fails, not dropped" unread "$SL/split-short"
+check "e2e shards: the Chromium lane deals own-tabs test by test" grep -qx 'SPEC_SPLIT_chromium="own-tabs"' scripts/e2e.sh

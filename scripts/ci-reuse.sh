@@ -57,8 +57,8 @@ GH="${GH:-gh}"
 jobs_of() {
   case "$1" in
     runtime)
-      printf '%s\n' 'runtime (chromium 1/4)' 'runtime (chromium 2/4)' 'runtime (chromium 3/4)' 'runtime (chromium 4/4)' \
-        'runtime-full / runtime-e2e verdict' ;;
+      printf 'runtime (chromium %s/8)\n' 1 2 3 4 5 6 7 8
+      printf '%s\n' 'runtime-full / runtime-e2e verdict' ;;
     go) printf '%s\n' 'go-full / go verdict' ;;
     bundle) printf '%s\n' 'bundle / bundle verdict' ;;
     installer) printf '%s\n' 'installer / installer verdict' ;;
