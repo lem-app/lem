@@ -8,7 +8,7 @@
 #
 # For each workflow: the newest successful run on the commit from main's own
 # triggers (never a pull request's), and in it every job named, its latest
-# attempt green.
+# attempt green. That the commit is main's is the caller's to show.
 #
 # A job skipped by main's run (reuse.yml found its pull request had run it
 # green on the same tree) counts only when all hold:

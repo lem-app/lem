@@ -87,6 +87,8 @@ else
   fi
   if [ -e "$LEM_STATE_DIR/stopped-$month" ]; then
     lem_say "the byte stop holds for $month: coturn stays stopped (docs/operations/deploy.md, \"The byte stop tripped\")"
+    # The meter still runs: its reports keep the control plane from failing
+    # closed for users it can still reach direct.
     lem_compose --profile meter up --detach --remove-orphans warn "${meter[@]}"
   else
     lem_compose --profile meter up --detach --remove-orphans coturn warn "${meter[@]}"

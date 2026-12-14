@@ -134,7 +134,7 @@ fi
 others="$(cut -d'|' -f3 <<<"$chosen" | tr ' ' '\n' | grep . | grep -vE "$lem_tag" | sort -u)"
 
 # LEM_BUILDER comes from the environment: only a builder these scripts
-# created is removed.
+# created is removed, and only by the full clean (never --mine or --stale).
 builder=""
 not_ours=""
 if [ "$mode" = all ] && docker buildx inspect "$LEM_BUILDER" >/dev/null 2>&1; then

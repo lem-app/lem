@@ -7,7 +7,9 @@
 #
 #   - which commit: main's, full tier green (lem-green), later than the one
 #     running, decided from main's history fetched with git (content
-#     addressed), not from what an API says;
+#     addressed), not from what an API says; lem-promote checks it is on main,
+#     staging leans on the signature (bound to a push to refs/heads/main) and
+#     on descent instead;
 #   - which image: main-<commit>'s digest, verified with the pinned cosign as
 #     signed by publish-main.yml on refs/heads/main for that very commit;
 #   - the switch: a record written and read back BEFORE anything changes;

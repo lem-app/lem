@@ -367,7 +367,8 @@ lem_running() {
 
 # lem_turn_addresses: a rebuilt instance has a new private address, so this
 # runs at every start. The last good metadata answer is kept for this boot: a
-# metadata blip then costs nothing.
+# metadata blip then costs nothing, and a rebuilt instance never reuses an
+# old one (new instance id).
 lem_turn_addresses() {
   [ "$LEM_ROLE" = turn ] || return 0
   local cache="$LEM_STATE_DIR/turn-addresses" id
@@ -413,7 +414,8 @@ lem_render_template() {
 # the socket gets the group), so the SSH logins in lem-admin can connect and
 # no other host user can. Off: 0700 root. On persistent storage, not /run:
 # after a reboot Docker restarts lem-control before lem-up runs, and the bind
-# mount's source must still be there.
+# mount's source must still be there. A socket or token left from before a
+# reboot is harmless: lem-control replaces both when it starts.
 LEM_ADMIN_DIR="${LEM_ADMIN_DIR:-/var/lib/lem/admin}"
 LEM_ADMIN_GROUP=lem-admin
 lem_admin_dir() {

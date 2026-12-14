@@ -10,7 +10,8 @@
 #
 # Only runs from main's own triggers count, never a pull request's. A suite
 # main skipped because the queue ran it counts only if ci-reuse.sh, run here,
-# proves it again. Exit 0: green; 1: not; 2: usage.
+# proves it again. The reuse job's name is mirrored on the hosts (lem-green):
+# do not rename it. Exit 0: green; 1: not; 2: usage.
 
 set -uo pipefail
 
