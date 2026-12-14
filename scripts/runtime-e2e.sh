@@ -92,8 +92,15 @@ cleanup() {
   else
     "${COMPOSE[@]}" --profile run logs --no-color fakecp fakehost >"$OUT/compose.log" 2>&1
   fi
-  docker cp "$RUNNER:/rt/tests/results" "$OUT/playwright" >/dev/null 2>&1
-  if [ "$RT_SPLIT" = 2 ] && docker cp "$RUNNER2:/rt/tests/results" "$OUT/playwright-2" >/dev/null 2>&1; then
+  local copied1=0 copied2=0
+  docker cp "$RUNNER:/rt/tests/results" "$OUT/playwright" >/dev/null 2>&1 || copied1=$?
+  # Where a pass only on retry is not fatal, a lost record fails the run.
+  if [ "$rc" = 0 ]; then lem_retried_record_ok "$copied1" "$OUT/playwright" <(docker logs "$RUNNER" 2>&1) || rc=1; fi
+  if [ "$RT_SPLIT" = 2 ]; then
+    docker cp "$RUNNER2:/rt/tests/results" "$OUT/playwright-2" >/dev/null 2>&1 || copied2=$?
+    if [ "$rc" = 0 ]; then lem_retried_record_ok "$copied2" "$OUT/playwright-2" <(docker logs "$RUNNER2" 2>&1) || rc=1; fi
+  fi
+  if [ "$RT_SPLIT" = 2 ] && [ "$copied2" = 0 ]; then
     # One list of retried tests for the run (the CI job summary reads it).
     if [ -s "$OUT/playwright-2/retried.txt" ]; then
       mkdir -p "$OUT/playwright"
@@ -183,7 +190,7 @@ check_images() {
 say "starting (shard: $shard_i/$shard_n; runners: $RT_SPLIT)"
 # Read by lib/retry-reporter.ts in the runners: exactly `report` (the merge
 # queue, main's push runs) names a pass only on retry without failing the run.
-[ "${LEM_RETRIED_PASS:-}" != report ] || say "a test that passes only on its retry is reported, not fatal (LEM_RETRIED_PASS=report)"
+[ "${LEM_RETRIED_PASS:-}" != report ] || say "a test that passes only on its retry is reported, not fatal (the merge queue, main)"
 check_images up
 if [ "$RT_SPLIT" = 2 ]; then
   "${COMPOSE[@]}" "${ALL[@]}" up --detach --quiet-pull fakecp fakehost fakecp2 fakehost2

@@ -22,6 +22,8 @@
 # The reporter's own behaviour under the switch is tested where Playwright
 # is, as the runtime image is built (web/tests-runtime/tests/meta/run.sh);
 # here: who may turn the switch on.
+# (section 12 defines not; this one may run alone)
+declare -F not >/dev/null || not() { ! "$@"; }
 
 # scripts/retried-pass.sh, for every event: `report` only in the queue (as
 # the gate says) and on a push to main.
@@ -85,13 +87,13 @@ wiring_ok() { # the workflows directory
   local d="$1" f n
   for f in "$d"/*.yml; do
     case "$(basename "$f")" in gate.yml | e2e.yml | runtime-e2e.yml) ;;
-      *) ! grep -qE 'LEM_RETRIED_PASS|retried_pass|run: .*retried-pass\.sh' "$f" || { echo "$f: names the switch" >&2; return 1; } ;;
+      *) ! grep -qE 'LEM_RETRIED_PASS|retried_pass|run: (\./)?scripts/retried-pass\.sh' "$f" || { echo "$f: names the switch" >&2; return 1; } ;;
     esac
   done
   for f in gate.yml e2e.yml runtime-e2e.yml; do
     f="$d/$f"
     # One step decides, from the event and the ref, with the script.
-    [ "$(grep -c 'run: .*retried-pass\.sh' "$f")" = 1 ] && [ "$(grep -cx '        id: retried' "$f")" = 1 ] || { echo "$f: not one step running retried-pass.sh" >&2; return 1; }
+    [ "$(grep -c 'run: scripts/retried-pass\.sh' "$f")" = 1 ] && [ "$(grep -cx '        id: retried' "$f")" = 1 ] || { echo "$f: not one step running retried-pass.sh" >&2; return 1; }
     awk '/^        id: retried$/ {p = 1} p {print} p && /^        run: / {exit}' "$f" >"$RQ/step"
     grep -qxF '          EVENT: ${{ github.event_name }}' "$RQ/step" && grep -qxF '          REF: ${{ github.ref }}' "$RQ/step" &&
       grep -qxF '        run: scripts/retried-pass.sh | tee -a "$GITHUB_OUTPUT"' "$RQ/step" || { echo "$f: the step does not run the script on the event and ref" >&2; return 1; }
@@ -140,19 +142,178 @@ check "wiring guard: a dispatch input that carries the word fails" wplant dispat
 check "wiring guard: a job reporting on a word other than exactly report fails" wplant ne gate.yml "s/if: always() \&\& needs.plan.outputs.retried_pass == 'report'/if: always() \&\& needs.plan.outputs.retried_pass != 'strict'/"
 
 # The reporter: both copies the same file, reading the switch exactly.
-RR=/work/reporters
-check "retry-reporter.ts: the two copies are identical" cmp -s "$RR/tests-runtime.ts" "$RR/e2e.ts"
-printf '// a drift\n' | cat "$RR/e2e.ts" - >"$RQ/e2e-drift.ts"
-check "retry-reporter.ts guard: a drifted copy fails the comparison" not cmp -s "$RR/tests-runtime.ts" "$RQ/e2e-drift.ts"
+CA=/work/carriers
+RR="$CA/web/tests-runtime/tests/lib/retry-reporter.ts" RE="$CA/e2e/tests/lib/retry-reporter.ts"
+check "retry-reporter.ts: the two copies are identical" cmp -s "$RR" "$RE"
+printf '// a drift\n' | cat "$RE" - >"$RQ/e2e-drift.ts"
+check "retry-reporter.ts guard: a drifted copy fails the comparison" not cmp -s "$RR" "$RQ/e2e-drift.ts"
 reporter_switch() { # the reporter
   [ "$(grep -c 'LEM_RETRIED_PASS' "$1")" -ge 1 ] &&
     [ "$(grep -c 'process\.env\.LEM_RETRIED_PASS' "$1")" = 1 ] &&
     grep -qxF "const REPORT_ONLY = process.env.LEM_RETRIED_PASS === 'report';" "$1" &&
     grep -qxF "    return REPORT_ONLY ? undefined : { status: 'failed' };" "$1"
 }
-check "retry-reporter.ts: on only for exactly report, read in one place" reporter_switch "$RR/tests-runtime.ts"
-sed "s/process.env.LEM_RETRIED_PASS === 'report'/!!process.env.LEM_RETRIED_PASS/" "$RR/tests-runtime.ts" >"$RQ/loose.ts"
+check "retry-reporter.ts: on only for exactly report, read in one place" reporter_switch "$RR"
+sed "s/process.env.LEM_RETRIED_PASS === 'report'/!!process.env.LEM_RETRIED_PASS/" "$RR" >"$RQ/loose.ts"
 check "retry-reporter.ts guard: any non-empty value read as on fails" not reporter_switch "$RQ/loose.ts"
+
+# scripts/check-retried-pass.sh: between the step that decides and the
+# reporter, everything only passes the switch through. The real carriers
+# (compose files, Playwright configs, reporters), workflows and scripts.
+CT=/tmp/ct
+carrier_tree() {
+  rm -rf "$CT" && mkdir -p "$CT/.github" && cp -r "$CA/." "$CT/" && cp -r .github/workflows "$CT/.github/" && cp -r scripts "$CT/"
+}
+carrier_tree
+check "check-retried-pass: the compose files, Playwright configs, reporters, workflows and scripts as they are pass" bash scripts/check-retried-pass.sh "$CT"
+check "check-retried-pass: both compose files pass it through, nothing else" \
+  bash -c '[ "$(grep -h LEM_RETRIED_PASS "$1/web/tests-runtime/compose.yaml" "$1/e2e/compose.yaml" | grep -v "^ *#" | sort -u)" = "      LEM_RETRIED_PASS: \${LEM_RETRIED_PASS:-}" ]' _ "$CA"
+check "check-retried-pass: no Playwright config names it" bash -c '! grep -q LEM_RETRIED_PASS "$1/web/tests-runtime/tests/playwright.config.ts" "$1/e2e/tests/playwright.config.ts"' _ "$CA"
+crp_plant() { # file in the tree, sed (or, with a third argument, a line appended)
+  carrier_tree
+  if [ "$#" -gt 2 ]; then mkdir -p "$(dirname "$CT/$1")" && printf '%s\n' "$3" >>"$CT/$1"; else sed -i "$2" "$CT/$1"; fi
+  ! bash scripts/check-retried-pass.sh "$CT" >/dev/null 2>&1
+}
+check "check-retried-pass guard: a literal report in the runtime compose file fails" crp_plant web/tests-runtime/compose.yaml 's/LEM_RETRIED_PASS: ${LEM_RETRIED_PASS:-}/LEM_RETRIED_PASS: report/'
+check "check-retried-pass guard: a literal report in the e2e compose file fails" crp_plant e2e/compose.yaml 's/LEM_RETRIED_PASS: ${LEM_RETRIED_PASS:-}/LEM_RETRIED_PASS: report/'
+check "check-retried-pass guard: a default of report in a compose file fails" crp_plant e2e/compose.yaml 's/LEM_RETRIED_PASS: ${LEM_RETRIED_PASS:-}/LEM_RETRIED_PASS: ${LEM_RETRIED_PASS:-report}/'
+check "check-retried-pass guard: the list form in a compose file fails" crp_plant web/tests-runtime/compose.yaml 's/^      LEM_RETRIED_PASS: .*/      - LEM_RETRIED_PASS=report/'
+check "check-retried-pass guard: a Playwright config setting it fails" crp_plant web/tests-runtime/tests/playwright.config.ts x "process.env.LEM_RETRIED_PASS = 'report';"
+check "check-retried-pass guard: a Playwright config reading it fails" crp_plant e2e/tests/playwright.config.ts x "const r = process.env.LEM_RETRIED_PASS;"
+check "check-retried-pass guard: a Dockerfile setting it fails" crp_plant web/tests-runtime/images/Dockerfile x "ENV LEM_RETRIED_PASS=report"
+check "check-retried-pass guard: a lane script setting it fails" crp_plant scripts/e2e.sh x "export LEM_RETRIED_PASS=report"
+check "check-retried-pass guard: a lane script reading it with a default of report fails" crp_plant scripts/runtime-e2e.sh x '[ "${LEM_RETRIED_PASS:-report}" = report ]'
+check "check-retried-pass guard: a workflow setting report fails" crp_plant .github/workflows/runtime-e2e.yml 's/LEM_RETRIED_PASS: ${{ steps.retried.outputs.retried_pass }}/LEM_RETRIED_PASS: report/'
+check "check-retried-pass guard: a workflow that names no step of its own fails" crp_plant .github/workflows/burn-in.yml x "          LEM_RETRIED_PASS: \${{ steps.retried.outputs.retried_pass }}"
+carrier_tree
+printf '%s\n' "Set LEM_RETRIED_PASS=report in the queue." >"$CT/docs.md"
+printf '%s\n' '# LEM_RETRIED_PASS=report: a comment' 'echo "$LEM_RETRIED_PASS ${LEM_RETRIED_PASS:-}"' >"$CT/scripts/reads.sh"
+check "check-retried-pass: prose, comments and a shell's plain reads pass" bash scripts/check-retried-pass.sh "$CT"
+rm -rf "$CT"
+
+# scripts/ci-paths.sh: a change to what carries the switch plans both browser
+# suites' full tier in the queue, and the harness tests.
+sw_plan() { # tier, path: the true keys
+  printf '%s\n' "$2" >"$RQ/files"
+  CI_TIER="$1" bash scripts/ci-paths.sh --files "$RQ/files" | sed -n 's/=true$//p' | sort | paste -sd' '
+}
+sw_full() { local p; p=" $(sw_plan queue "$1") "; [[ "$p" == *" runtime_full "* && "$p" == *" e2e_full "* && "$p" == *" harness "* ]]; }
+sw_fast() { local p; p=" $(sw_plan fast "$1") "; [[ "$p" == *" runtime "* && ( "$p" == *" e2e "* || "$p" == *" e2e_cp "* ) && "$p" == *" harness "* ]]; }
+for f in web/tests-runtime/compose.yaml e2e/compose.yaml web/tests-runtime/tests/lib/retry-reporter.ts e2e/tests/lib/retry-reporter.ts \
+  web/tests-runtime/tests/playwright.config.ts e2e/tests/playwright.config.ts web/tests-runtime/tests/meta/run.sh; do
+  check "ci-paths queue: $f plans both browser suites' full tier and the harness tests" sw_full "$f"
+  check "ci-paths fast: $f plans both browser suites and the harness tests" sw_fast "$f"
+done
+check "ci-paths: a spec alone is not a carrier (no e2e full tier)" bash -c '[[ " $1 " != *" e2e_full "* ]]' _ "$(sw_plan queue web/tests-runtime/tests/specs/x.spec.ts)"
+sed 's/^RETRY_SWITCH=.*/RETRY_SWITCH='"'"'^$'"'"'/' scripts/ci-paths.sh >"$RQ/ci-paths.sh"
+check "ci-paths guard: without the carriers' class, the runtime compose file plans no e2e full tier" \
+  bash -c '[[ " $(printf "web/tests-runtime/compose.yaml\n" >"$1/files"; CI_TIER=queue bash "$1/ci-paths.sh" --files "$1/files" | sed -n "s/=true\$//p" | paste -sd" ") " != *" e2e_full "* ]]' _ "$RQ"
+
+# lem_retried_record_ok (scripts/lib/build.sh): with the switch on, a lane
+# whose record is lost fails; strict, nothing changes.
+RL=/tmp/rl
+rm -rf "$RL" && mkdir -p "$RL/ok" "$RL/none" "$RL/cut" "$RL/short"
+printf '%s\n' 'Running 3 tests' 'PASSED ONLY ON RETRY: [webkit] › a.spec.ts › a (attempt 1: x)' 'PASSED ONLY ON RETRY: [webkit] › b.spec.ts › b (attempt 1: y)' >"$RL/flaky.log"
+printf '%s\n' 'Running 3 tests' '  3 passed' >"$RL/clean.log"
+printf '[\n {"test":"a.spec.ts › a","engine":"webkit","runs":1,"passed_on_retry":1,"failed":0,"failures":1},\n {"test":"b.spec.ts › b","engine":"webkit","runs":1,"passed_on_retry":1,"failed":0,"failures":1}\n]\n' >"$RL/ok/retried.json"
+head -c 60 "$RL/ok/retried.json" >"$RL/cut/retried.json"
+printf '[{"test":"a.spec.ts › a","engine":"webkit","runs":1,"passed_on_retry":1,"failed":0,"failures":1}]\n' >"$RL/short/retried.json"
+rec() { # switch, copied, dir, log
+  LEM_RETRIED_PASS="$1" bash -c '. scripts/lib/build.sh; lem_retried_record_ok "$@" 2>/dev/null' _ "$2" "$RL/$3" "$RL/$4"
+}
+check "record: on, copied, every retried test recorded: ok" rec report 0 ok flaky.log
+check "record: on, no retry and no record: ok" rec report 0 none clean.log
+check "record: on, the results not copied out: fails" not rec report 1 ok flaky.log
+check "record: on, no record where the output names retried tests: fails" not rec report 0 none flaky.log
+check "record: on, a record cut short: fails" not rec report 0 cut flaky.log
+check "record: on, a record missing a test: fails" not rec report 0 short flaky.log
+check "record: strict, the results not copied out: unchanged (the run already fails for a retry)" rec '' 1 none flaky.log
+check "record: any other value, no record: unchanged" rec Report 0 none flaky.log
+# The lanes call it on their copies, which no longer pass whatever happens.
+lanes_wired() {
+  grep -qF 'docker cp "$RUNNER:/e2e/tests/results" "$OUT/playwright-$name" >/dev/null 2>&1 || copied=$?' scripts/e2e.sh &&
+    grep -qF 'if [ "$1" = playwright ] && ! lem_retried_record_ok "$copied" "$OUT/playwright-$name" "$OUT/$name.log"; then rc=1; fi' scripts/e2e.sh &&
+    ! grep -qE 'docker cp "\$RUNNER:/e2e/tests/results".*\|\| true' scripts/e2e.sh &&
+    grep -qF 'docker cp "$RUNNER:/rt/tests/results" "$OUT/playwright" >/dev/null 2>&1 || copied1=$?' scripts/runtime-e2e.sh &&
+    grep -qF 'lem_retried_record_ok "$copied1" "$OUT/playwright" <(docker logs "$RUNNER" 2>&1) || rc=1' scripts/runtime-e2e.sh &&
+    grep -qF 'lem_retried_record_ok "$copied2" "$OUT/playwright-2" <(docker logs "$RUNNER2" 2>&1) || rc=1' scripts/runtime-e2e.sh
+}
+check "lanes: e2e.sh and runtime-e2e.sh fail a lane whose record is lost, with the switch on" lanes_wired
+rm -rf "$RL"
+
+# scripts/retried-collect.sh, against a fake gh answering from fixtures.
+GF=/tmp/gf GB=/tmp/gb
+rm -rf "$GF" "$GB" && mkdir -p "$GF" "$GB"
+cat >"$GB/gh" <<'EOF'
+#!/usr/bin/env bash
+F=/tmp/gf
+echo "$*" >>"$F/calls"
+if [ "$1" = api ]; then
+  url="$3" jqx="$5"
+  case "$url" in
+    */workflows/*/runs\?*) k="runs-$(sed -E 's#.*/workflows/([a-z0-9-]+)\.yml/runs\?event=([a-z_]+).*#\1-\2#' <<<"$url")" ;;
+    */runs/*/artifacts\?*) k="artifacts-$(sed -E 's#.*/runs/([0-9]+)/artifacts.*#\1#' <<<"$url")" ;;
+    *) exit 3 ;;
+  esac
+  for x in ${GH_FAIL:-}; do [ "$x" = "$k" ] && { echo "fake gh: $k fails" >&2; exit 1; }; done
+  [ -f "$F/$k.json" ] || { echo '{"workflow_runs":[],"artifacts":[]}' | jq -r "$jqx"; exit 0; }
+  exec jq -r "$jqx" "$F/$k.json"
+fi
+if [ "$1" = run ] && [ "$2" = download ]; then
+  id="$3" name="$7" dir="$9"
+  for x in ${GH_FAIL:-}; do [ "$x" = "download-$name" ] && exit 1; done
+  [ -f "$F/rec-$id-$name.json" ] || exit 1
+  mkdir -p "$dir/playwright" && cp "$F/rec-$id-$name.json" "$dir/playwright/retried.json"
+  exit 0
+fi
+exit 3
+EOF
+chmod +x "$GB/gh"
+run_json() { # event, then "id attempt status" triples
+  local e="$1" first=1
+  shift
+  printf '{"workflow_runs":['
+  while [ "$#" -gt 0 ]; do
+    [ "$first" = 1 ] || printf ','
+    first=0
+    printf '{"id":%s,"run_attempt":%s,"status":"%s","event":"%s","head_branch":"%s"}' "$1" "$2" "$3" "$e" "$([ "$e" = push ] && echo main || echo gh-readonly-queue/main/pr-1)"
+    shift 3
+  done
+  printf ']}\n'
+}
+# The queue: run 11 completed (attempt 2: a re-run), 12 still going; main:
+# runtime run 21 completed, and run 11 again in another listing.
+run_json merge_group 11 2 completed 12 1 in_progress >"$GF/runs-gate-merge_group.json"
+run_json push 21 1 completed 11 1 completed >"$GF/runs-runtime-e2e-push.json"
+printf '{"artifacts":[{"name":"retried-tests-runtime-webkit-1-1","expired":false},{"name":"retried-tests-runtime-webkit-1-2","expired":false},{"name":"gate-tested-tree-x","expired":false},{"name":"retried-tests-old-1","expired":true}]}\n' >"$GF/artifacts-11.json"
+printf '{"artifacts":[{"name":"retried-tests-runtime-chromium-1-1","expired":false}]}\n' >"$GF/artifacts-21.json"
+printf '{"artifacts":[{"name":"retried-tests-e2e-smoke-1","expired":false}]}\n' >"$GF/artifacts-12.json"
+r1='{"test":"a.spec.ts › a","engine":"webkit","runs":1,"passed_on_retry":1,"failed":0,"failures":1}'
+for n in retried-tests-runtime-webkit-1-1 retried-tests-runtime-webkit-1-2; do echo "[$r1]" >"$GF/rec-11-$n.json"; done
+echo '[{"test":"b.spec.ts › b","engine":"chromium","runs":1,"passed_on_retry":1,"failed":0,"failures":1}]' >"$GF/rec-21-retried-tests-runtime-chromium-1-1.json"
+echo "[$r1]" >"$GF/rec-12-retried-tests-e2e-smoke-1.json"
+collect() { # GH_FAIL keys: the collector's status
+  rm -rf "$GB/out" "$GF/calls"
+  PATH="$GB:$PATH" REPO=lem-app/lem NOW='2026-12-13T04:07:00Z' GH_FAIL="$1" bash scripts/retried-collect.sh "$GB/out" >/dev/null 2>&1
+}
+check "retried-collect: the fixtures collect" collect ''
+check "retried-collect: completed runs only, each once by id, its newest attempt" test "$(paste -sd, "$GB/out/runs.txt")" = "11 2,21 1"
+check "retried-collect: the window is the last 48 hours, completed runs, from the queue and main's pushes" \
+  bash -c 'grep -qF "repos/lem-app/lem/actions/workflows/gate.yml/runs?event=merge_group&status=completed&created=%3E%3D2026-12-11T04:07:00Z&per_page=100" "$1" &&
+    grep -qF "workflows/runtime-e2e.yml/runs?event=push&status=completed&created=%3E%3D2026-12-11T04:07:00Z&per_page=100&branch=main" "$1" &&
+    grep -qF "workflows/e2e.yml/runs?event=push&status=completed&created=%3E%3D2026-12-11T04:07:00Z&per_page=100&branch=main" "$1"' _ "$GF/calls"
+check "retried-collect: every attempt's record of a run, nothing expired or of another kind" \
+  test "$(cd "$GB/out/runs" && find . -name retried.json | sort | paste -sd' ')" = "./11/retried-tests-runtime-webkit-1-1/playwright/retried.json ./11/retried-tests-runtime-webkit-1-2/playwright/retried.json ./21/retried-tests-runtime-chromium-1-1/playwright/retried.json"
+check "retried-collect: a run still going is left for the next night's overlapping window" not grep -q 'runs/12/artifacts' "$GF/calls"
+check "retried-collect: ... and the list from what was collected names the tests" \
+  bash -c 'bash scripts/retried-report.sh "$1/out/runs" | grep -qxF "| a.spec.ts › a | webkit | 2 | 11 |"' _ "$GB"
+check "retried-collect: a failed run listing fails it (fail closed)" not collect runs-e2e-push
+check "retried-collect: a failed queue listing fails it" not collect runs-gate-merge_group
+check "retried-collect: a failed artifact listing fails it, not skips the run" not collect artifacts-21
+check "retried-collect: a failed download fails it" not collect download-retried-tests-runtime-webkit-1-2
+printf '{"workflow_runs":[{"id":"1; rm -rf /","run_attempt":1,"status":"completed","event":"merge_group"}]}\n' >"$GF/runs-gate-merge_group.json"
+check "retried-collect: a listing that is not ids fails it" not collect ''
+rm -rf "$GF" "$GB"
 
 # scripts/retried-report.sh: the queue's and main's records, one list.
 RD=/tmp/rd
@@ -180,8 +341,8 @@ watch_perms() {
     [ "$(grep -cE '^ +actions: ' "$1")" = 1 ]
 }
 check "flake-watch.yml: the report job alone has actions: read, and nothing more" watch_perms "$FW"
-check "flake-watch.yml: it lists the Gate's merge_group runs and the suites' pushes to main" \
-  bash -c 'grep -qF "runs gate.yml merge_group" "$1" && grep -qF "runs runtime-e2e.yml push main" "$1" && grep -qF "runs e2e.yml push main" "$1" && grep -qF "scripts/retried-report.sh" "$1"' _ "$FW"
+check "flake-watch.yml: the collector's failure fails the run, and nothing in the step hides a status" \
+  bash -c 'st="$(sed -n "/^      - name: Retried in the queue and on main/,/^      - name: /p" "$1")" && grep -qxF "          if ! bash scripts/retried-collect.sh \"\$DEST\"; then" <<<"$st" && grep -qF "scripts/retried-report.sh" <<<"$st" && ! grep -qE "mapfile|< <\\(|\\|\\| true" <<<"$st"' _ "$FW"
 sed 's/^      actions: read$/      actions: write/' "$FW" >"$RQ/fw.yml"
 check "flake-watch.yml guard: actions: write fails" not watch_perms "$RQ/fw.yml"
 rm -rf "$RQ" "$WQ" "$RD"

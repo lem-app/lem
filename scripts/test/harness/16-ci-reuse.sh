@@ -455,6 +455,14 @@ event_free() { # the workflows directory
       [ -n "$body" ] || return 1
     else
       body="$(cat "$d/$f")"
+      # runtime-e2e's decision step, alone: its own lines, from its id to its run.
+      if [ "$f" = runtime-e2e.yml ]; then
+        body="$(awk -v want='        run: scripts/retried-pass.sh | tee -a "$GITHUB_OUTPUT"' '
+          /^        id: retried$/ {s = 1; next}
+          s && /^        run: / {s = 0; if ($0 != want) print "a decision step that is not retried-pass.sh: github.event"; next}
+          !s {print}
+          END {if (s) print "a decision step with no run: github.event"}' <<<"$body")"
+      fi
       [ "$(grep -cxF "    if: github.event_name == 'push'" <<<"$body")" = 1 ] || bad=1
       grep -A1 -x '  reuse:' <<<"$body" | grep -qxF "    if: github.event_name == 'push'" || bad=1
     fi
@@ -462,9 +470,7 @@ event_free() { # the workflows directory
       grep -E 'github\.(event|ref|base_ref|head_ref)|GITHUB_(EVENT|REF|BASE_REF|HEAD_REF)|E2E_FULL|RT_ALL_ENGINES|inputs\.' |
       grep -vxF "    if: github.event_name == 'push'" |
       grep -vxF "        exclude: \${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '[{\"engine\":\"chromium\"}]' || '[]') }}" |
-      grep -vxF '          RT_ALL_ENGINES: "1"' |
-      { if [ "$f" = runtime-e2e.yml ]; then grep -vxF -e '          EVENT: ${{ github.event_name }}' -e '          REF: ${{ github.ref }}' -e '          GIVEN: ${{ inputs.retried_pass }}'; else cat; fi; } |
-      grep -q . && bad=1
+      grep -vxF '          RT_ALL_ENGINES: "1"' | grep -q . && bad=1
   done
   [ "$bad" = 0 ]
 }
@@ -482,6 +488,10 @@ plant go.yml '    steps:' '    env: { E2E_FULL: "${{ github.ref == '"'"'refs/hea
 check "reused suites: a value from github.ref in go.yml fails the guard" not event_free "$WFT"
 plant gate.yml '          RT_SPLIT: "2"' '          RT_ALL_ENGINES: ${{ github.event_name }}'
 check "reused suites: an event-dependent env in gate.yml's runtime job fails the guard" not event_free "$WFT"
+plant runtime-e2e.yml '          RT_SPLIT: "2"' '          EVENT: ${{ github.event_name }}'
+check "reused suites: runtime-e2e's run step reading the event, as the decision step does, fails the guard" not event_free "$WFT"
+plant runtime-e2e.yml '          WHAT: ${{ matrix.engine }} ${{ matrix.shard }}/2' '          REF: ${{ github.ref }}'
+check "reused suites: another step reading the ref fails the guard" not event_free "$WFT"
 plant macos.yml '    steps:' '      - run: test "$GITHUB_EVENT_NAME" = push || exit 0'
 check "reused suites: a step reading GITHUB_EVENT_NAME in macos.yml fails the guard" not event_free "$WFT"
 

@@ -83,7 +83,7 @@ export default class RetryReporter implements Reporter {
   async onEnd(): Promise<{ status?: FullResult['status'] } | undefined> {
     if (this.retried.length === 0) return undefined;
     const lines = this.retried.map((r) => `PASSED ONLY ON RETRY: ${r}`);
-    const verdict = REPORT_ONLY ? 'reported, the run does not fail for it (LEM_RETRIED_PASS=report)' : 'the run fails';
+    const verdict = REPORT_ONLY ? 'reported, the run does not fail for it (the merge queue, main)' : 'the run fails';
     process.stdout.write(['', `── ${lines.length} test(s) passed only on retry: ${verdict} ──`, ...lines].join('\n') + '\n');
     try {
       mkdirSync(DIR, { recursive: true });

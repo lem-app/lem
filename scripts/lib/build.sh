@@ -286,6 +286,33 @@ lem_checkout_footprint() {
   echo "==> this checkout's images: $(grep -c . <<<"$ids") ($size GB nominal, shared layers counted in each); remove them with: scripts/e2e-clean.sh --mine --yes"
 }
 
+# lem_retried_record_ok COPIED DIR LOG: with LEM_RETRIED_PASS=report (the
+# merge queue, main's push runs) a test that passed only on its retry does
+# not fail the run, so its record (retry-reporter.ts's retried.json) is all
+# that names it. Fails unless the runner's results were copied out (COPIED,
+# docker cp's status, is 0) and DIR/retried.json holds a row for each
+# `PASSED ONLY ON RETRY:` line of the runner's output LOG. Strict, it
+# always succeeds: the run already fails for such a test.
+lem_retried_record_ok() {
+  [ "${LEM_RETRIED_PASS:-}" = report ] || return 0
+  local copied="$1" dir="$2" log="$3" n m j
+  if [ "$copied" != 0 ]; then
+    echo "lem: the runner's results were not copied out: a pass only on retry would go unrecorded" >&2
+    return 1
+  fi
+  n="$(grep -c '^PASSED ONLY ON RETRY:' "$log" 2>/dev/null)" || n=0
+  [ "$n" -gt 0 ] || return 0
+  j="$dir/retried.json"
+  m=-1
+  if [ -s "$j" ] && [ "$(head -c 1 "$j")" = '[' ] && [ "$(tr -d ' \n' <"$j" | tail -c 1)" = ']' ]; then
+    m="$(grep -o '"passed_on_retry"' "$j" | wc -l)"
+  fi
+  if [ "$m" != "$n" ]; then
+    echo "lem: $n test(s) passed only on retry, and $j does not record them" >&2
+    return 1
+  fi
+}
+
 # lem_checkout_gone PATH succeeds only on positive evidence that the checkout
 # at PATH no longer exists: PATH is absolute, and either its parent is a
 # searchable directory in which PATH does not exist, or PATH is a

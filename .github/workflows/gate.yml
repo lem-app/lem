@@ -209,6 +209,8 @@ jobs:
         run: ./scripts/check-citations.sh
       - name: The two retry-reporter.ts copies are identical
         run: cmp e2e/tests/lib/retry-reporter.ts web/tests-runtime/tests/lib/retry-reporter.ts
+      - name: The retry switch passed through unchanged, set by no file (scripts/check-retried-pass.sh)
+        run: ./scripts/check-retried-pass.sh
 
   dashboard:
     name: dashboard
