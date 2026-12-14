@@ -580,7 +580,10 @@ func TestEngineOpensNoMDNSSocket(t *testing.T) {
 	_, der, _ := newCertificateDER()
 	permit, cid, _ := h.cp.connPermit(t, protocol.CertificateFingerprint(der), trmA, nil)
 	h.request(cid, permit, "", nil)
-	h.expect(func(v any) bool { m, ok := v.(*wire.ConnectionOffer); return ok && m.CID == cid }, "offer")
+	// Gathering runs on after the offer leaves; its end-of-candidates comes once
+	// every socket it opens is open.
+	h.expect(func(v any) bool { m, ok := v.(*wire.ConnectionICE); return ok && m.CID == cid && m.Candidate == "" },
+		"the end of the engine's candidates")
 	opened := 0
 	for inode, s := range procSockets(t) {
 		if _, ok := before[inode]; ok || !s.udp() {

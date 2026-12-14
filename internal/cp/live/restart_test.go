@@ -1101,6 +1101,11 @@ func TestRestartLogHoldsOnlyTheCIDAndAFixedCode(t *testing.T) {
 	w.refusedRestart(bobs, cid, "Bob asks for Alice's connection")
 	askRestart(sig, cid)
 	w.restarted(sig, cid)
+	// The accepted line is written after the messages leave, so it can follow
+	// them. A socket's asks run one after another: the answer to a second ask
+	// means the first has finished, its line included.
+	askRestart(sig, cid)
+	w.refusedRestart(sig, cid, "a second ask while the restart is in flight")
 
 	codes := map[string]bool{"gate": true, "holder_live": true, "engine_version": true, "not_allowed": true,
 		"budget": true, "relay": true, "ended": true}
@@ -1131,8 +1136,8 @@ func TestRestartLogHoldsOnlyTheCIDAndAFixedCode(t *testing.T) {
 			}
 		}
 	}
-	if outcomes["refused"] != 1 || outcomes["accepted"] != 1 {
-		t.Fatalf("restart lines by outcome %v, want one refused and one accepted", outcomes)
+	if outcomes["refused"] != 2 || outcomes["accepted"] != 1 {
+		t.Fatalf("restart lines by outcome %v, want two refused and one accepted", outcomes)
 	}
 }
 
