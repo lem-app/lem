@@ -26,6 +26,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/lem-app/lem/internal/protocol"
@@ -40,6 +41,23 @@ func historyAlone(t *testing.T) {
 	t.Parallel()
 	historyMu.Lock()
 	t.Cleanup(historyMu.Unlock)
+}
+
+// The gaps between captures run on the bubble's clock. The slot pools are
+// replaced by the bubble's own: a send on a channel made outside it is not
+// durably blocking, so the clock would never pass a full pool.
+func historyBubble(t *testing.T, f func(t *testing.T)) {
+	synctest.Test(t, func(t *testing.T) {
+		slots, guestSlots := historySlots, guestHistorySlots
+		historySlots, guestHistorySlots = make(chan struct{}, cap(slots)), make(chan struct{}, cap(guestSlots))
+		t.Cleanup(func() { historySlots, guestHistorySlots = slots, guestSlots })
+		for _, turn := range []*captureTurn{&historyEngine, &guestHistoryEngine} {
+			turn.Lock()
+			turn.next = time.Time{}
+			turn.Unlock()
+		}
+		f(t)
+	})
 }
 
 type historyTerminal struct {
@@ -173,56 +191,60 @@ func TestHistorySYNReply(t *testing.T) {
 
 func TestHistoryPages(t *testing.T) {
 	historyAlone(t)
-	ts := newHistoryTerminal(numbered(2500))
-	h, s := histConn(t, ts)
-	ask(t, h, wire.HistoryRequest{Op: wire.HistoryOpen, Lines: 200})
-	a := answers(t, s, 1, false)[0]
-	if a.Op != wire.HistoryOpen || a.Snap == 0 || a.Total != 2500 || a.From != 0 || a.Count != 200 || a.Flags != 0 {
-		t.Fatalf("open: %+v", a)
-	}
-	pages := [][]byte{a.Text}
-	from := uint32(a.Count)
-	for i := 0; from < a.Total; i++ {
-		ask(t, h, wire.HistoryRequest{Op: wire.HistoryPage, Snap: a.Snap, From: from, Lines: 1000})
-		p := answers(t, s, i+2, false)[i+1]
-		if p.Op != wire.HistoryPage || p.From != from || p.Count == 0 || p.Snap != a.Snap {
-			t.Fatalf("page %d: %+v", i, p)
+	historyBubble(t, func(t *testing.T) {
+		ts := newHistoryTerminal(numbered(2500))
+		h, s := histConn(t, ts)
+		ask(t, h, wire.HistoryRequest{Op: wire.HistoryOpen, Lines: 200})
+		a := answers(t, s, 1, false)[0]
+		if a.Op != wire.HistoryOpen || a.Snap == 0 || a.Total != 2500 || a.From != 0 || a.Count != 200 || a.Flags != 0 {
+			t.Fatalf("open: %+v", a)
 		}
-		pages = append([][]byte{p.Text}, pages...)
-		from += uint32(p.Count)
-	}
-	if got := string(bytes.Join(pages, nil)); got != numbered(2500) {
-		t.Fatalf("the pages are not the history: %d bytes", len(got))
-	}
-	if n := ts.calls.Load(); n != 1 {
-		t.Fatalf("%d history reads for one open and its pages", n)
-	}
+		pages := [][]byte{a.Text}
+		from := uint32(a.Count)
+		for i := 0; from < a.Total; i++ {
+			ask(t, h, wire.HistoryRequest{Op: wire.HistoryPage, Snap: a.Snap, From: from, Lines: 1000})
+			p := answers(t, s, i+2, false)[i+1]
+			if p.Op != wire.HistoryPage || p.From != from || p.Count == 0 || p.Snap != a.Snap {
+				t.Fatalf("page %d: %+v", i, p)
+			}
+			pages = append([][]byte{p.Text}, pages...)
+			from += uint32(p.Count)
+		}
+		if got := string(bytes.Join(pages, nil)); got != numbered(2500) {
+			t.Fatalf("the pages are not the history: %d bytes", len(got))
+		}
+		if n := ts.calls.Load(); n != 1 {
+			t.Fatalf("%d history reads for one open and its pages", n)
+		}
+	})
 }
 
 // Each answer starts from the default attributes: the state its first line
 // inherits comes first.
 func TestHistorySGRCarried(t *testing.T) {
 	historyAlone(t)
-	ts := newHistoryTerminal("\x1b[1;38;5;208mone\ntwo\x1b[22;48;2;1;2;3m\nthree\n\x1b[0mfour\n")
-	h, s := histConn(t, ts)
-	ask(t, h, wire.HistoryRequest{Op: wire.HistoryOpen, Lines: 1})
-	a := answers(t, s, 1, false)[0]
-	// 22 ended the bold; the colours go on to the end.
-	want := []string{
-		"\x1b[0;38;5;208;48;2;1;2;3m\x1b[0mfour\n",
-		"\x1b[0;38;5;208;48;2;1;2;3mthree\n",
-		"\x1b[0;1;38;5;208mtwo\x1b[22;48;2;1;2;3m\n",
-		"\x1b[1;38;5;208mone\n",
-	}
-	if string(a.Text) != want[0] {
-		t.Fatalf("newest: %q, want %q", a.Text, want[0])
-	}
-	for i := 1; i < len(want); i++ {
-		ask(t, h, wire.HistoryRequest{Op: wire.HistoryPage, Snap: a.Snap, From: uint32(i), Lines: 1})
-		if p := answers(t, s, i+1, false)[i]; string(p.Text) != want[i] {
-			t.Fatalf("from %d: %q, want %q", i, p.Text, want[i])
+	historyBubble(t, func(t *testing.T) {
+		ts := newHistoryTerminal("\x1b[1;38;5;208mone\ntwo\x1b[22;48;2;1;2;3m\nthree\n\x1b[0mfour\n")
+		h, s := histConn(t, ts)
+		ask(t, h, wire.HistoryRequest{Op: wire.HistoryOpen, Lines: 1})
+		a := answers(t, s, 1, false)[0]
+		// 22 ended the bold; the colours go on to the end.
+		want := []string{
+			"\x1b[0;38;5;208;48;2;1;2;3m\x1b[0mfour\n",
+			"\x1b[0;38;5;208;48;2;1;2;3mthree\n",
+			"\x1b[0;1;38;5;208mtwo\x1b[22;48;2;1;2;3m\n",
+			"\x1b[1;38;5;208mone\n",
 		}
-	}
+		if string(a.Text) != want[0] {
+			t.Fatalf("newest: %q, want %q", a.Text, want[0])
+		}
+		for i := 1; i < len(want); i++ {
+			ask(t, h, wire.HistoryRequest{Op: wire.HistoryPage, Snap: a.Snap, From: uint32(i), Lines: 1})
+			if p := answers(t, s, i+1, false)[i]; string(p.Text) != want[i] {
+				t.Fatalf("from %d: %q, want %q", i, p.Text, want[i])
+			}
+		}
+	})
 }
 
 func TestSGRState(t *testing.T) {
@@ -249,95 +271,100 @@ func TestSGRState(t *testing.T) {
 
 func TestHistoryAnswerBounds(t *testing.T) {
 	historyAlone(t)
-	long := strings.Repeat("\x1b[31m中x", 20000) + "\n"
-	ts := newHistoryTerminal("a\n" + long + strings.Repeat("y", 30000) + "\n")
-	h, s := histConn(t, ts)
-	ask(t, h, wire.HistoryRequest{Op: wire.HistoryOpen, Lines: 1000})
-	a := answers(t, s, 1, false)[0]
-	if a.Count != 1 || len(wire.EncodeHistoryAnswer(a)) > wire.MaxHistoryAnswer {
-		t.Fatalf("open %+v (%d bytes)", a.Count, len(a.Text))
-	}
-	ask(t, h, wire.HistoryRequest{Op: wire.HistoryPage, Snap: a.Snap, From: 1, Lines: 1000})
-	p := answers(t, s, 2, false)[1]
-	if p.Count != 1 || len(wire.EncodeHistoryAnswer(p)) > wire.MaxHistoryAnswer || !bytes.HasSuffix(p.Text, []byte("\x1b[0m…\n")) {
-		t.Fatalf("the long line: count %d, %d bytes, ends %q", p.Count, len(p.Text), p.Text[max(0, len(p.Text)-12):])
-	}
-	body := bytes.TrimSuffix(p.Text, []byte("\x1b[0m…\n"))
-	if !utf8Valid(body) || bytes.Count(body, []byte{0x1b}) != len(sgrRE.FindAll(body, -1)) {
-		t.Fatalf("the cut split a character or an escape: %q", body[len(body)-12:])
-	}
+	historyBubble(t, func(t *testing.T) {
+		long := strings.Repeat("\x1b[31m中x", 20000) + "\n"
+		ts := newHistoryTerminal("a\n" + long + strings.Repeat("y", 30000) + "\n")
+		h, s := histConn(t, ts)
+		ask(t, h, wire.HistoryRequest{Op: wire.HistoryOpen, Lines: 1000})
+		a := answers(t, s, 1, false)[0]
+		if a.Count != 1 || len(wire.EncodeHistoryAnswer(a)) > wire.MaxHistoryAnswer {
+			t.Fatalf("open %+v (%d bytes)", a.Count, len(a.Text))
+		}
+		ask(t, h, wire.HistoryRequest{Op: wire.HistoryPage, Snap: a.Snap, From: 1, Lines: 1000})
+		p := answers(t, s, 2, false)[1]
+		if p.Count != 1 || len(wire.EncodeHistoryAnswer(p)) > wire.MaxHistoryAnswer || !bytes.HasSuffix(p.Text, []byte("\x1b[0m…\n")) {
+			t.Fatalf("the long line: count %d, %d bytes, ends %q", p.Count, len(p.Text), p.Text[max(0, len(p.Text)-12):])
+		}
+		body := bytes.TrimSuffix(p.Text, []byte("\x1b[0m…\n"))
+		if !utf8Valid(body) || bytes.Count(body, []byte{0x1b}) != len(sgrRE.FindAll(body, -1)) {
+			t.Fatalf("the cut split a character or an escape: %q", body[len(body)-12:])
+		}
 
-	old := historyMaxLines
-	historyMaxLines = 100
-	t.Cleanup(func() { historyMaxLines = old })
-	ts2 := newHistoryTerminal(numbered(250))
-	h2, s2 := histConn(t, ts2)
-	ask(t, h2, wire.HistoryRequest{Op: wire.HistoryOpen, Lines: 10})
-	b := answers(t, s2, 1, false)[0]
-	if b.Total != 100 || b.Flags != wire.HistoryCut || !bytes.HasSuffix(b.Text, []byte("line 250\n")) {
-		t.Fatalf("over historyMaxLines: %+v", b)
-	}
+		old := historyMaxLines
+		historyMaxLines = 100
+		t.Cleanup(func() { historyMaxLines = old })
+		ts2 := newHistoryTerminal(numbered(250))
+		h2, s2 := histConn(t, ts2)
+		ask(t, h2, wire.HistoryRequest{Op: wire.HistoryOpen, Lines: 10})
+		b := answers(t, s2, 1, false)[0]
+		if b.Total != 100 || b.Flags != wire.HistoryCut || !bytes.HasSuffix(b.Text, []byte("line 250\n")) {
+			t.Fatalf("over historyMaxLines: %+v", b)
+		}
+	})
 }
 
 func TestHistoryEngineRate(t *testing.T) {
-	// Serial: it measures the time between reads, which load from other
-	// tests skews.
-	old := historyEngineGap
-	historyEngineGap = 100 * time.Millisecond
-	t.Cleanup(func() { historyEngineGap = old })
-	var terms []*historyTerminal
-	var conns []*terminalHandler
-	for range 5 {
-		tt := newHistoryTerminal("a\n")
-		terms = append(terms, tt)
-		h, _ := histConn(t, tt)
-		conns = append(conns, h)
-	}
-	for _, h := range conns {
-		ask(t, h, wire.HistoryRequest{Op: wire.HistoryOpen, Lines: 1})
-	}
-	var at []time.Time
-	deadline := time.Now().Add(5 * time.Second)
-	for len(at) < 5 && time.Now().Before(deadline) {
-		time.Sleep(20 * time.Millisecond)
-		at = at[:0]
-		for _, tt := range terms {
-			tt.hmu.Lock()
-			at = append(at, tt.at...)
-			tt.hmu.Unlock()
+	historyAlone(t)
+	historyBubble(t, func(t *testing.T) {
+		old := historyEngineGap
+		historyEngineGap = 100 * time.Millisecond
+		t.Cleanup(func() { historyEngineGap = old })
+		var terms []*historyTerminal
+		var conns []*terminalHandler
+		for range 5 {
+			tt := newHistoryTerminal("a\n")
+			terms = append(terms, tt)
+			h, _ := histConn(t, tt)
+			conns = append(conns, h)
 		}
-	}
-	if len(at) != 5 {
-		t.Fatalf("%d reads, want 5", len(at))
-	}
-	slices.SortFunc(at, func(a, b time.Time) int { return a.Compare(b) })
-	for i := 1; i < len(at); i++ {
-		if d := at[i].Sub(at[i-1]); d < historyEngineGap-5*time.Millisecond {
-			t.Fatalf("engine-wide reads %v apart, under %v", d, historyEngineGap)
+		for _, h := range conns {
+			ask(t, h, wire.HistoryRequest{Op: wire.HistoryOpen, Lines: 1})
 		}
-	}
+		var at []time.Time
+		deadline := time.Now().Add(5 * time.Second)
+		for len(at) < 5 && time.Now().Before(deadline) {
+			time.Sleep(20 * time.Millisecond)
+			at = at[:0]
+			for _, tt := range terms {
+				tt.hmu.Lock()
+				at = append(at, tt.at...)
+				tt.hmu.Unlock()
+			}
+		}
+		if len(at) != 5 {
+			t.Fatalf("%d reads, want 5", len(at))
+		}
+		slices.SortFunc(at, func(a, b time.Time) int { return a.Compare(b) })
+		for i := 1; i < len(at); i++ {
+			if d := at[i].Sub(at[i-1]); d < historyEngineGap-5*time.Millisecond {
+				t.Fatalf("engine-wide reads %v apart, under %v", d, historyEngineGap)
+			}
+		}
+	})
 }
 
 // Once tag 6 ends on a stream, a read in progress and the requests queued
 // behind it go unanswered.
 func TestHistoryNoAnswerAfterClose(t *testing.T) {
 	historyAlone(t)
-	ts := newHistoryTerminal(numbered(30))
-	ts.hold = make(chan struct{})
-	h, s := histConn(t, ts)
-	ask(t, h, wire.HistoryRequest{Op: wire.HistoryOpen, Lines: 5})
-	ask(t, h, wire.HistoryRequest{Op: wire.HistoryPage, Snap: 1, From: 5, Lines: 5})
-	deadline := time.Now().Add(3 * time.Second)
-	for ts.busy.Load() == 0 && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
-	}
-	h.closeHistory()
-	close(ts.hold)
-	ask(t, h, wire.HistoryRequest{Op: wire.HistoryOpen, Lines: 5})
-	time.Sleep(300 * time.Millisecond)
-	if got := answers(t, s, 0, true); len(got) != 0 {
-		t.Fatalf("%d answers after tag 6 ended: %+v", len(got), got)
-	}
+	historyBubble(t, func(t *testing.T) {
+		ts := newHistoryTerminal(numbered(30))
+		ts.hold = make(chan struct{})
+		h, s := histConn(t, ts)
+		ask(t, h, wire.HistoryRequest{Op: wire.HistoryOpen, Lines: 5})
+		ask(t, h, wire.HistoryRequest{Op: wire.HistoryPage, Snap: 1, From: 5, Lines: 5})
+		deadline := time.Now().Add(3 * time.Second)
+		for ts.busy.Load() == 0 && time.Now().Before(deadline) {
+			time.Sleep(5 * time.Millisecond)
+		}
+		h.closeHistory()
+		close(ts.hold)
+		ask(t, h, wire.HistoryRequest{Op: wire.HistoryOpen, Lines: 5})
+		time.Sleep(300 * time.Millisecond)
+		if got := answers(t, s, 0, true); len(got) != 0 {
+			t.Fatalf("%d answers after tag 6 ended: %+v", len(got), got)
+		}
+	})
 }
 
 // Whether the capture was cut by lines, by bytes or not at all, the snapshot
@@ -409,236 +436,245 @@ func utf8Valid(b []byte) bool { return strings.ToValidUTF8(string(b), "�") == 
 // A frame cannot make the engine read the history in a loop. An open dropped
 // is answered unavailable, so the frame never waits for it.
 func TestHistoryRate(t *testing.T) {
-	// Serial: it measures the time between reads, which load from other
-	// tests skews.
-	oldGap := historyGap
-	historyGap = 80 * time.Millisecond
-	t.Cleanup(func() { historyGap = oldGap })
+	historyAlone(t)
+	historyBubble(t, func(t *testing.T) {
+		oldGap := historyGap
+		historyGap = 80 * time.Millisecond
+		t.Cleanup(func() { historyGap = oldGap })
 
-	ts := newHistoryTerminal(numbered(10))
-	h, s := histConn(t, ts)
-	for range 50 {
-		ask(t, h, wire.HistoryRequest{Op: wire.HistoryOpen, Lines: 5})
-	}
-	got := answers(t, s, 50, true)
-	read := 0
-	for _, a := range got {
-		if a.Flags&wire.HistoryUnavailable == 0 {
-			read++
+		ts := newHistoryTerminal(numbered(10))
+		h, s := histConn(t, ts)
+		for range 50 {
+			ask(t, h, wire.HistoryRequest{Op: wire.HistoryOpen, Lines: 5})
 		}
-	}
-	// One read at once, historyQueue waiting, one taken off the queue as
-	// the flood still arrives: the rest are dropped.
-	if n := ts.calls.Load(); n > int64(historyQueue)+2 || read > historyQueue+2 || read == 0 {
-		t.Fatalf("50 opens at once read the history %d times (%d answers with text)", n, read)
-	}
-	ts.hmu.Lock()
-	for i := 1; i < len(ts.at); i++ {
-		if d := ts.at[i].Sub(ts.at[i-1]); d < historyGap-5*time.Millisecond {
-			t.Fatalf("reads %v apart, under historyGap", d)
+		got := answers(t, s, 50, true)
+		read := 0
+		for _, a := range got {
+			if a.Flags&wire.HistoryUnavailable == 0 {
+				read++
+			}
 		}
-	}
-	ts.hmu.Unlock()
+		// One read at once, historyQueue waiting, one taken off the queue as
+		// the flood still arrives: the rest are dropped.
+		if n := ts.calls.Load(); n > int64(historyQueue)+2 || read > historyQueue+2 || read == 0 {
+			t.Fatalf("50 opens at once read the history %d times (%d answers with text)", n, read)
+		}
+		ts.hmu.Lock()
+		for i := 1; i < len(ts.at); i++ {
+			if d := ts.at[i].Sub(ts.at[i-1]); d < historyGap-5*time.Millisecond {
+				t.Fatalf("reads %v apart, under historyGap", d)
+			}
+		}
+		ts.hmu.Unlock()
 
-	hold := make(chan struct{})
-	var terms []*historyTerminal
-	for range 5 {
-		tt := newHistoryTerminal("a\n")
-		tt.hold = hold
-		terms = append(terms, tt)
-		hh, _ := histConn(t, tt)
-		ask(t, hh, wire.HistoryRequest{Op: wire.HistoryOpen, Lines: 1})
-	}
-	// Long enough for every one of them to start, were nothing in the way
-	// (historyEngineGap staggers them; historySlots caps them).
-	time.Sleep(5*historyEngineGap + 100*time.Millisecond)
-	var busy int64
-	for _, tt := range terms {
-		busy += tt.busy.Load()
-	}
-	close(hold)
-	if busy > int64(cap(historySlots)) {
-		t.Fatalf("%d history reads at once, over %d", busy, cap(historySlots))
-	}
-	if busy == 0 {
-		t.Fatal("no read started")
-	}
+		hold := make(chan struct{})
+		var terms []*historyTerminal
+		for range 5 {
+			tt := newHistoryTerminal("a\n")
+			tt.hold = hold
+			terms = append(terms, tt)
+			hh, _ := histConn(t, tt)
+			ask(t, hh, wire.HistoryRequest{Op: wire.HistoryOpen, Lines: 1})
+		}
+		// Long enough for every one of them to start, were nothing in the way
+		// (historyEngineGap staggers them; historySlots caps them).
+		time.Sleep(5*historyEngineGap + 100*time.Millisecond)
+		var busy int64
+		for _, tt := range terms {
+			busy += tt.busy.Load()
+		}
+		close(hold)
+		if busy > int64(cap(historySlots)) {
+			t.Fatalf("%d history reads at once, over %d", busy, cap(historySlots))
+		}
+		if busy == 0 {
+			t.Fatal("no read started")
+		}
+	})
 }
 
 func TestHistoryStates(t *testing.T) {
 	historyAlone(t)
-	oldIdle := historyIdle
-	historyIdle = 150 * time.Millisecond
-	t.Cleanup(func() { historyIdle = oldIdle })
-	ts := newHistoryTerminal(numbered(30))
-	h, s := histConn(t, ts)
-	page := func(snap uint32) wire.HistoryRequest {
-		return wire.HistoryRequest{Op: wire.HistoryPage, Snap: snap, From: 1, Lines: 1}
-	}
-	// One at a time, as the frame asks.
-	steps := []struct {
-		r    wire.HistoryRequest
-		want string
-	}{
-		{page(1), "gone"},
-		{wire.HistoryRequest{Op: wire.HistoryOpen, Lines: 1}, "open 1"},
-		{page(1), "page 1"},
-		{page(2), "gone"},
-		{wire.HistoryRequest{Op: wire.HistoryClose, Snap: 1}, ""},
-		{page(1), "gone"},
-		{wire.HistoryRequest{Op: wire.HistoryOpen, Lines: 1}, "open 2"},
-	}
-	n := 0
-	for i, st := range steps {
-		ask(t, h, st.r)
-		if st.want == "" {
-			continue
+	historyBubble(t, func(t *testing.T) {
+		oldIdle := historyIdle
+		historyIdle = 150 * time.Millisecond
+		t.Cleanup(func() { historyIdle = oldIdle })
+		ts := newHistoryTerminal(numbered(30))
+		h, s := histConn(t, ts)
+		page := func(snap uint32) wire.HistoryRequest {
+			return wire.HistoryRequest{Op: wire.HistoryPage, Snap: snap, From: 1, Lines: 1}
 		}
-		n++
-		a := answers(t, s, n, false)[n-1]
-		d := fmt.Sprintf("%s %d", map[byte]string{1: "open", 2: "page"}[a.Op], a.Snap)
-		if a.Flags == wire.HistoryGone {
-			d = "gone"
+		// One at a time, as the frame asks.
+		steps := []struct {
+			r    wire.HistoryRequest
+			want string
+		}{
+			{page(1), "gone"},
+			{wire.HistoryRequest{Op: wire.HistoryOpen, Lines: 1}, "open 1"},
+			{page(1), "page 1"},
+			{page(2), "gone"},
+			{wire.HistoryRequest{Op: wire.HistoryClose, Snap: 1}, ""},
+			{page(1), "gone"},
+			{wire.HistoryRequest{Op: wire.HistoryOpen, Lines: 1}, "open 2"},
 		}
-		if d != st.want {
-			t.Fatalf("step %d: %s, want %s (%+v)", i, d, st.want, a)
+		n := 0
+		for i, st := range steps {
+			ask(t, h, st.r)
+			if st.want == "" {
+				continue
+			}
+			n++
+			a := answers(t, s, n, false)[n-1]
+			d := fmt.Sprintf("%s %d", map[byte]string{1: "open", 2: "page"}[a.Op], a.Snap)
+			if a.Flags == wire.HistoryGone {
+				d = "gone"
+			}
+			if d != st.want {
+				t.Fatalf("step %d: %s, want %s (%+v)", i, d, st.want, a)
+			}
 		}
-	}
-	if historyHeld.Load() == 0 {
-		t.Fatal("an open snapshot holds nothing")
-	}
-	time.Sleep(3 * historyIdle)
-	ask(t, h, page(2))
-	if a := answers(t, s, n+1, false)[n]; a.Flags != wire.HistoryGone {
-		t.Fatalf("a snapshot outlived historyIdle: %+v", a)
-	}
-	if n := historyHeld.Load(); n != 0 {
-		t.Fatalf("%d bytes held after the snapshot went", n)
-	}
+		if historyHeld.Load() == 0 {
+			t.Fatal("an open snapshot holds nothing")
+		}
+		time.Sleep(3 * historyIdle)
+		ask(t, h, page(2))
+		if a := answers(t, s, n+1, false)[n]; a.Flags != wire.HistoryGone {
+			t.Fatalf("a snapshot outlived historyIdle: %+v", a)
+		}
+		if n := historyHeld.Load(); n != 0 {
+			t.Fatalf("%d bytes held after the snapshot went", n)
+		}
 
-	alt := newHistoryTerminal("")
-	alt.alt = true
-	ha, sa := histConn(t, alt)
-	ask(t, ha, wire.HistoryRequest{Op: wire.HistoryOpen, Lines: 1})
-	if a := answers(t, sa, 1, false)[0]; a.Flags != wire.HistoryAlt {
-		t.Fatalf("alt: %+v", a)
-	}
-	bad := newHistoryTerminal("")
-	bad.err = errors.New("tmux failed")
-	hb, sb := histConn(t, bad)
-	ask(t, hb, wire.HistoryRequest{Op: wire.HistoryOpen, Lines: 1})
-	if a := answers(t, sb, 1, false)[0]; a.Flags != wire.HistoryUnavailable {
-		t.Fatalf("error: %+v", a)
-	}
+		alt := newHistoryTerminal("")
+		alt.alt = true
+		ha, sa := histConn(t, alt)
+		ask(t, ha, wire.HistoryRequest{Op: wire.HistoryOpen, Lines: 1})
+		if a := answers(t, sa, 1, false)[0]; a.Flags != wire.HistoryAlt {
+			t.Fatalf("alt: %+v", a)
+		}
+		bad := newHistoryTerminal("")
+		bad.err = errors.New("tmux failed")
+		hb, sb := histConn(t, bad)
+		ask(t, hb, wire.HistoryRequest{Op: wire.HistoryOpen, Lines: 1})
+		if a := answers(t, sb, 1, false)[0]; a.Flags != wire.HistoryUnavailable {
+			t.Fatalf("error: %+v", a)
+		}
+	})
 }
 
 func TestHistoryBudget(t *testing.T) {
 	historyAlone(t)
-	deadline := time.Now().Add(2 * time.Second)
-	for historyHeld.Load() != 0 && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond) // earlier tests' streams, ending
-	}
-	ts := newHistoryTerminal(numbered(1000))
-	h, s := histConn(t, ts)
-	ask(t, h, wire.HistoryRequest{Op: wire.HistoryOpen, Lines: 1})
-	answers(t, s, 1, false)
-	held := historyHeld.Load()
-	if held < int64(len(ts.text)) {
-		t.Fatalf("held %d for %d bytes", held, len(ts.text))
-	}
-	old := historyBudget
-	historyBudget = held + held/2
-	t.Cleanup(func() { historyBudget = old })
-	ts2 := newHistoryTerminal(numbered(1000))
-	h2, s2 := histConn(t, ts2)
-	ask(t, h2, wire.HistoryRequest{Op: wire.HistoryOpen, Lines: 1})
-	if a := answers(t, s2, 1, false)[0]; a.Flags != wire.HistoryUnavailable {
-		t.Fatalf("over the budget: %+v", a)
-	}
-	_ = h.OnFIN(s, nil)
-	deadline = time.Now().Add(2 * time.Second)
-	for historyHeld.Load() != 0 && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
-	}
-	if n := historyHeld.Load(); n != 0 {
-		t.Fatalf("%d bytes held after the stream ended", n)
-	}
+	historyBubble(t, func(t *testing.T) {
+		deadline := time.Now().Add(2 * time.Second)
+		for historyHeld.Load() != 0 && time.Now().Before(deadline) {
+			time.Sleep(5 * time.Millisecond) // earlier tests' streams, ending
+		}
+		ts := newHistoryTerminal(numbered(1000))
+		h, s := histConn(t, ts)
+		ask(t, h, wire.HistoryRequest{Op: wire.HistoryOpen, Lines: 1})
+		answers(t, s, 1, false)
+		held := historyHeld.Load()
+		if held < int64(len(ts.text)) {
+			t.Fatalf("held %d for %d bytes", held, len(ts.text))
+		}
+		old := historyBudget
+		historyBudget = held + held/2
+		t.Cleanup(func() { historyBudget = old })
+		ts2 := newHistoryTerminal(numbered(1000))
+		h2, s2 := histConn(t, ts2)
+		ask(t, h2, wire.HistoryRequest{Op: wire.HistoryOpen, Lines: 1})
+		if a := answers(t, s2, 1, false)[0]; a.Flags != wire.HistoryUnavailable {
+			t.Fatalf("over the budget: %+v", a)
+		}
+		_ = h.OnFIN(s, nil)
+		deadline = time.Now().Add(2 * time.Second)
+		for historyHeld.Load() != 0 && time.Now().Before(deadline) {
+			time.Sleep(5 * time.Millisecond)
+		}
+		if n := historyHeld.Load(); n != 0 {
+			t.Fatalf("%d bytes held after the stream ended", n)
+		}
+	})
 }
 
 func TestHistoryRefused(t *testing.T) {
 	historyAlone(t)
-	nh := &noHistory{newHistoryTerminal(numbered(5))}
-	h, s := histConn(t, nh)
-	ask(t, h, wire.HistoryRequest{Op: wire.HistoryOpen, Lines: 1})
-	ts := newHistoryTerminal(numbered(5))
-	h2, s2 := histConn(t, ts)
-	open := wire.EncodeHistoryRequest(wire.HistoryRequest{Op: wire.HistoryOpen, Lines: 1})
-	for _, p := range [][]byte{
-		open[:11], append(append([]byte{}, open...), 0),
-		wire.EncodeHistoryRequest(wire.HistoryRequest{Op: wire.HistoryOpen, Lines: 1001}),
-		wire.EncodeHistoryRequest(wire.HistoryRequest{Op: wire.HistoryOpen, Snap: 3, Lines: 1}),
-		wire.EncodeHistoryRequest(wire.HistoryRequest{Op: 9, Snap: 3, Lines: 1}),
-	} {
-		if err := h2.OnDAT(nil, p); err != nil {
-			t.Fatal(err)
+	historyBubble(t, func(t *testing.T) {
+		nh := &noHistory{newHistoryTerminal(numbered(5))}
+		h, s := histConn(t, nh)
+		ask(t, h, wire.HistoryRequest{Op: wire.HistoryOpen, Lines: 1})
+		ts := newHistoryTerminal(numbered(5))
+		h2, s2 := histConn(t, ts)
+		open := wire.EncodeHistoryRequest(wire.HistoryRequest{Op: wire.HistoryOpen, Lines: 1})
+		for _, p := range [][]byte{
+			open[:11], append(append([]byte{}, open...), 0),
+			wire.EncodeHistoryRequest(wire.HistoryRequest{Op: wire.HistoryOpen, Lines: 1001}),
+			wire.EncodeHistoryRequest(wire.HistoryRequest{Op: wire.HistoryOpen, Snap: 3, Lines: 1}),
+			wire.EncodeHistoryRequest(wire.HistoryRequest{Op: 9, Snap: 3, Lines: 1}),
+		} {
+			if err := h2.OnDAT(nil, p); err != nil {
+				t.Fatal(err)
+			}
 		}
-	}
-	answers(t, s, 0, true)
-	answers(t, s2, 0, true)
-	if nh.calls.Load() != 0 || ts.calls.Load() != 0 {
-		t.Fatal("a refused request read the history")
-	}
+		answers(t, s, 0, true)
+		answers(t, s2, 0, true)
+		if nh.calls.Load() != 0 || ts.calls.Load() != 0 {
+			t.Fatal("a refused request read the history")
+		}
+	})
 }
 
 // Guests whose reads hang hold the one guest slot; the owner's history still
 // answers at once, and a second guest waits.
 func TestGuestHistoryOwnPool(t *testing.T) {
 	historyAlone(t)
-	guestConn := func(ts TerminalStream) (*terminalHandler, *unitStream) {
-		s := newUnitStream()
-		hc := unitConn(&unitResources{term: ts})
-		hc.asGuest = true
-		h := &terminalHandler{hc: hc, ref: protocol.Ref{Kind: "terminal", ID: "trm_x"}}
-		if err := h.OnSYN(s, []byte(`{"type":"terminal","resource":"trm_x","mode":"control","cols":80,"rows":24}`), false); err != nil {
-			t.Fatal(err)
+	historyBubble(t, func(t *testing.T) {
+		guestConn := func(ts TerminalStream) (*terminalHandler, *unitStream) {
+			s := newUnitStream()
+			hc := unitConn(&unitResources{term: ts})
+			hc.asGuest = true
+			h := &terminalHandler{hc: hc, ref: protocol.Ref{Kind: "terminal", ID: "trm_x"}}
+			if err := h.OnSYN(s, []byte(`{"type":"terminal","resource":"trm_x","mode":"control","cols":80,"rows":24}`), false); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				_ = h.OnFIN(s, nil)
+				_ = ts.Close()
+			})
+			return h, s
 		}
-		t.Cleanup(func() {
-			_ = h.OnFIN(s, nil)
-			_ = ts.Close()
-		})
-		return h, s
-	}
-	hold := make(chan struct{})
-	t.Cleanup(func() { close(hold) })
-	var hung []*historyTerminal
-	for range cap(historySlots) + 1 {
-		g := newHistoryTerminal("guest\n")
-		g.hold = hold
-		hung = append(hung, g)
-		h, _ := guestConn(g)
+		hold := make(chan struct{})
+		t.Cleanup(func() { close(hold) })
+		var hung []*historyTerminal
+		for range cap(historySlots) + 1 {
+			g := newHistoryTerminal("guest\n")
+			g.hold = hold
+			hung = append(hung, g)
+			h, _ := guestConn(g)
+			ask(t, h, wire.HistoryRequest{Op: wire.HistoryOpen, Lines: 1})
+		}
+		deadline := time.Now().Add(5 * time.Second)
+		for hung[0].calls.Load()+hung[1].calls.Load()+hung[2].calls.Load() == 0 && time.Now().Before(deadline) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		own := newHistoryTerminal("owner\n")
+		h, s := histConn(t, own)
 		ask(t, h, wire.HistoryRequest{Op: wire.HistoryOpen, Lines: 1})
-	}
-	deadline := time.Now().Add(5 * time.Second)
-	for hung[0].calls.Load()+hung[1].calls.Load()+hung[2].calls.Load() == 0 && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
-	own := newHistoryTerminal("owner\n")
-	h, s := histConn(t, own)
-	ask(t, h, wire.HistoryRequest{Op: wire.HistoryOpen, Lines: 1})
-	if a := answers(t, s, 1, false); a[0].Flags&wire.HistoryUnavailable != 0 {
-		t.Fatalf("the owner's history behind hung guests: %+v", a[0])
-	}
-	// Past two guest turns, still one guest read: the others wait for the
-	// guests' one slot.
-	time.Sleep(2*guestHistoryEngineGap + 200*time.Millisecond)
-	var reads int64
-	for _, g := range hung {
-		reads += g.calls.Load()
-	}
-	if reads != 1 {
-		t.Fatalf("%d guest reads at once, over the guests' one slot", reads)
-	}
-	if guestHistoryHeld.Load() != 0 || historyHeld.Load() == 0 {
-		t.Fatalf("held: guests %d, owner %d", guestHistoryHeld.Load(), historyHeld.Load())
-	}
+		if a := answers(t, s, 1, false); a[0].Flags&wire.HistoryUnavailable != 0 {
+			t.Fatalf("the owner's history behind hung guests: %+v", a[0])
+		}
+		// Past two guest turns, still one guest read: the others wait for the
+		// guests' one slot.
+		time.Sleep(2*guestHistoryEngineGap + 200*time.Millisecond)
+		var reads int64
+		for _, g := range hung {
+			reads += g.calls.Load()
+		}
+		if reads != 1 {
+			t.Fatalf("%d guest reads at once, over the guests' one slot", reads)
+		}
+		if guestHistoryHeld.Load() != 0 || historyHeld.Load() == 0 {
+			t.Fatalf("held: guests %d, owner %d", guestHistoryHeld.Load(), historyHeld.Load())
+		}
+	})
 }
