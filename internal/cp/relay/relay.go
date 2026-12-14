@@ -13,21 +13,8 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Package relay is the control plane's side of the per-user monthly relay
-// allowance: it counts the relay meter's signed usage reports into
-// relay_usage, answers the meter with the handles over
-// their allowance, and decides at every mint whether a user may relay:
-// yes, no because the allowance is used up ("exhausted"), or no for
-// everyone because the meter cannot be trusted now ("unavailable", fail
-// closed). Each user relays from two pools, own (the
-// user's own machines) and shared (what is shared with them), each with its
-// own handle and its own allowance, so a hostile shared app can spend the
-// shared pool only; the caller names the pool from the connection's
-// authorisation. Each allowance is the user's entitlement
-// (internal/cp/entitlements): the deployment's configured allowance for the
-// free plan, unless the operator overrode it. The meter itself, which
-// reads coturn's log beside coturn and ends over handles' sessions, is
-// internal/cp/relaymeter: it knows handles only, and needs no pool.
+// Fails closed: when the meter cannot be trusted no one relays. Two pools, own and shared, so a
+// hostile shared app spends the shared pool only; the caller names the pool from the authorisation.
 package relay
 
 import (
@@ -50,66 +37,41 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// The relay meter's timing.
 const (
-	// Interval is F, how often the meter reports, even empty.
 	Interval = 10 * time.Second
-	// StaleAfter: no counted report for this long fails closed, and the
-	// meter ends every mapped session once its reports go unacknowledged
-	// this long.
-	StaleAfter = 60 * time.Second
-	// Window is the span of the two other fail-closed triggers.
-	Window = 5 * time.Minute
-	// MinMints in Window with no allocation reported fails closed.
-	MinMints = 5
-	// UnmappedLimit is the unmapped bytes in Window that fail closed.
+	// No counted report for this long fails closed; the meter ends every mapped session once its
+	// reports go unacknowledged this long.
+	StaleAfter    = 60 * time.Second
+	Window        = 5 * time.Minute
+	MinMints      = 5
 	UnmappedLimit = 50_000_000
-	// Rate is R, the most one handle can be charged per second: user-quota
-	// 16 × the 2 charged directions of an allocation (out to the client,
-	// out to the peer: each delivered byte once) ×
-	// max-bps 625,000 B/s (deploy/coturn/turnserver.conf). A report
-	// charges each pool of a user (one handle each) at most R × the time
-	// it covers.
+	// user-quota 16 × 2 charged directions × max-bps 625,000 B/s: must stay in step with
+	// deploy/coturn/turnserver.conf.
 	Rate = 16 * 2 * 625_000
-	// mintSettle: a mint this recent may not have allocated yet, so the
-	// allocation trigger counts only older ones.
+	// A mint this recent may not have allocated yet.
 	mintSettle = 3 * Interval
-	// StartGrace: after a CP start with no fresh report, relay is allowed
-	// this long: the meter's next report can arrive a full interval after
-	// the CP is back, plus the network's time, so two.
+	// The meter's next report can arrive a full interval after the CP is back, plus the network's time.
 	StartGrace = 2 * Interval
 )
 
-// State is what a user may do with the relay now.
 type State int
 
 const (
-	// OK: relay credentials are minted.
 	OK State = iota
-	// Exhausted: the user's allowance for the month is used up.
 	Exhausted
-	// Unavailable: the meter is not trusted now; no one relays.
 	Unavailable
 )
 
-// Options are New's inputs.
 type Options struct {
-	// Metered: the deployment sets an allowance (turn.allowance), so the
-	// meter runs and each user's allowance is enforced. Without it every
-	// user relays without limit, whatever their entitlements say: there is
-	// no meter to count with.
-	Metered bool
-	// Entitlements gives each user's allowances (RelayBytes and
-	// SharedRelayBytes, bytes per UTC month; Unlimited, or at least 0).
-	// Required when Metered.
+	// Without it every user relays without limit, whatever their entitlements say: there is no meter.
+	Metered      bool
 	Entitlements *entitlements.Lookup
-	Secret       string // the TURN secret, which K_m and handles derive from
+	Secret       string
 	DB           *store.DB
-	Now          func() time.Time // nil = time.Now
+	Now          func() time.Time
 }
 
-// Ledger counts reports and decides mints. A nil *Ledger, or one not
-// metered, allows every user and serves no route.
+// A nil *Ledger, or one not metered, allows every user and serves no route.
 type Ledger struct {
 	metered bool
 	ents    *entitlements.Lookup
@@ -120,11 +82,11 @@ type Ledger struct {
 	started time.Time
 
 	mu      sync.Mutex
-	seen    time.Time // the last counted report's arrival
-	samples []sample  // counted reports in the last Window
+	seen    time.Time
+	samples []sample
 	mints   []time.Time
-	closed  string // the fail-closed reason last logged, "" when open
-	alerted string // the alert last logged, "" when none
+	closed  string
+	alerted string
 }
 
 type sample struct {
@@ -132,8 +94,6 @@ type sample struct {
 	allocs, unmapped int64
 }
 
-// New returns a ledger; with an allowance it reads when the meter last
-// reported, which a restart keeps.
 func New(ctx context.Context, o Options) (*Ledger, error) {
 	now := o.Now
 	if now == nil {
@@ -155,23 +115,18 @@ func New(ctx context.Context, o Options) (*Ledger, error) {
 	return l, nil
 }
 
-// Enabled reports whether the deployment meters relay (an allowance is
-// configured).
 func (l *Ledger) Enabled() bool { return l != nil && l.metered }
 
-// Status is the ledger's state as Run last evaluated it (at most Interval
-// old), for the admin dashboard, which must not change it:
-// reading it neither evaluates the triggers nor logs.
+// Reading it neither evaluates the triggers nor logs: the admin dashboard must not change it.
 type Status struct {
 	Enabled         bool
-	Allowance       int64     // the free plan's own, before any user's override
-	SharedAllowance int64     // the free plan's shared, before any user's override
-	FailClosed      string    // why relay is refused to everyone, or ""
-	Alert           string    // the warning that does not refuse relay, or ""
-	LastReport      time.Time // the last counted report's arrival; zero if none
+	Allowance       int64
+	SharedAllowance int64
+	FailClosed      string
+	Alert           string
+	LastReport      time.Time
 }
 
-// Status returns the ledger's state.
 func (l *Ledger) Status() Status {
 	if !l.Enabled() {
 		return Status{}
@@ -183,8 +138,6 @@ func (l *Ledger) Status() Status {
 		FailClosed: l.closed, Alert: l.alerted, LastReport: l.seen}
 }
 
-// AllowanceOf is e's allowance of pool: RelayBytes for Own,
-// SharedRelayBytes for Shared.
 func AllowanceOf(e entitlements.Entitlements, pool turn.Pool) int64 {
 	if pool == turn.Shared {
 		return e.SharedRelayBytes
@@ -192,11 +145,8 @@ func AllowanceOf(e entitlements.Entitlements, pool turn.Pool) int64 {
 	return e.RelayBytes
 }
 
-// Decide is what userID may do with the relay of pool now. Fail closed
-// first: a meter that cannot be trusted cannot say who is under the
-// allowance. The allowance is the user's entitlement of that pool, read at
-// every decision, so an operator's override takes effect at the user's
-// next connection; the other pool's usage never counts.
+// Fail closed first: a meter that cannot be trusted cannot say who is under the allowance.
+// The other pool's usage never counts.
 func (l *Ledger) Decide(ctx context.Context, userID string, pool turn.Pool) (State, error) {
 	if !pool.Valid() {
 		return Unavailable, errors.New("relay: no such pool")
@@ -226,12 +176,6 @@ func (l *Ledger) Decide(ctx context.Context, userID string, pool turn.Pool) (Sta
 	return OK, nil
 }
 
-// Over is every handle at or over its pool's allowance in now's UTC
-// month, sorted: what the meter is told to end. A handle is one user's
-// pool, so a user over the shared allowance has the shared handle ended
-// and the own one kept, and the reverse. Each allowance is the user's
-// entitlement, so a user whose override is lower than the plan's is ended
-// at it, and one whose allowance is 0 is ended whatever they used.
 func (l *Ledger) Over(ctx context.Context, now time.Time) ([]string, error) {
 	handles, err := l.db.RelayHandleUsage(ctx, store.Month(now))
 	if err != nil {
@@ -253,8 +197,7 @@ func (l *Ledger) Over(ctx context.Context, now time.Time) ([]string, error) {
 	for _, h := range handles {
 		e, ok := ents[h.UserID]
 		if !ok {
-			// A handle's user always exists (a foreign key); were one
-			// missing, nothing of theirs may relay.
+			// A handle's user always exists (a foreign key); were one missing, nothing of theirs may relay.
 			over = append(over, h.Handle)
 			continue
 		}
@@ -266,14 +209,8 @@ func (l *Ledger) Over(ctx context.Context, now time.Time) ([]string, error) {
 	return over, nil
 }
 
-// Minted records a relay credential minted for userID's pool: its handle
-// and pool, so the meter's reports reach that pool, before the credential
-// leaves the CP; and,
-// for a relay-only connection, the time, for the allocation trigger. Only
-// relay-only mints count there: the host end of a relay-only connection
-// always allocates (the engine's pion is given the relay alone), while a
-// browser on an auto connection that goes direct may never allocate
-// (WebKit in the harness did not).
+// Recorded before the credential leaves the CP. Only relay-only mints count toward the allocation
+// trigger: a browser on an auto connection that goes direct may never allocate.
 func (l *Ledger) Minted(ctx context.Context, userID string, pool turn.Pool, relayOnly bool) error {
 	if !pool.Valid() {
 		return errors.New("relay: no such pool")
@@ -292,17 +229,8 @@ func (l *Ledger) Minted(ctx context.Context, userID string, pool turn.Pool, rela
 	return nil
 }
 
-// FailClosed is why no one may relay at now, or "":
-//   - no counted report for StaleAfter, with StartGrace after the CP
-//     starts (seen_at survives a restart);
-//   - more than UnmappedLimit unmapped bytes reported in Window (the
-//     meter counts only relayed, peer-side bytes as unmapped, which need
-//     an authenticated allocation).
-//
-// A third trigger, relay-only mints with no allocation seen, is an
-// alert only (Alert): one user can make it happen with their own
-// connections, so it must not close relay for everyone. A change is
-// logged at Warn.
+// Relay-only mints with no allocation seen are an alert only: one user can cause that with their
+// own connections, so it must not close relay for everyone.
 func (l *Ledger) FailClosed(now time.Time) string {
 	if !l.Enabled() {
 		return ""
@@ -336,12 +264,6 @@ func (l *Ledger) FailClosed(now time.Time) string {
 	return reason
 }
 
-// Alert is a warning that does not refuse relay, or "": MinMints or more
-// relay-only mints in Window, each older than mintSettle, while the
-// reports of Window name no allocation. A meter blind to allocations, or
-// one user's connections that never reach the offer, look alike here, so
-// it goes to the operator (the CP's log at Warn, and the meter's status,
-// which raises the TURN host's warning), not to every user.
 func (l *Ledger) Alert(now time.Time) string {
 	if !l.Enabled() {
 		return ""
@@ -388,8 +310,6 @@ func (l *Ledger) prune(now time.Time) {
 	l.mints = l.mints[j:]
 }
 
-// Run evaluates FailClosed every Interval, so that a change is logged when
-// it happens rather than at the next connection, until ctx ends.
 func (l *Ledger) Run(ctx context.Context) {
 	if !l.Enabled() {
 		return
@@ -407,12 +327,8 @@ func (l *Ledger) Run(ctx context.Context) {
 	}
 }
 
-// Report is POST /v1/relay/report, the meter's report.
-// nginx passes it only from the TURN instance's address; here a request
-// with an Origin, Fetch Metadata or a cookie is refused (a browser's, never
-// the meter's), then the signature over the exact body, then the body.
-// A (coturn_boot, seq) is counted once; a replay is answered but counts
-// nothing and is no sign of life.
+// A request with an Origin, Fetch Metadata or a cookie is a browser's, never the meter's: refused.
+// A (coturn_boot, seq) is counted once; a replay is answered but counts nothing and is no sign of life.
 func (l *Ledger) Report(w http.ResponseWriter, r *http.Request) {
 	if len(r.Header.Values("Origin")) > 0 || r.Header.Get("Sec-Fetch-Site") != "" || len(r.Cookies()) > 0 {
 		httpx.Problem(w, "forbidden_origin")
@@ -455,11 +371,8 @@ func (l *Ledger) Report(w http.ResponseWriter, r *http.Request) {
 		httpx.Internal(w, r, err)
 		return
 	}
-	// A counted report is the meter's sign of life, and its allocations and
-	// unmapped bytes join the window, as soon as it is counted: if what
-	// follows fails, the meter sends the same report again, which is then
-	// a duplicate and would carry neither (an unmapped flood would never
-	// reach the trigger).
+	// Counted as soon as it is: should what follows fail, the meter resends it as a duplicate that
+	// carries nothing, and an unmapped flood would never reach the trigger.
 	if !got.Duplicate {
 		l.mu.Lock()
 		if now.After(l.seen) {
@@ -495,12 +408,6 @@ func writeJSON(w http.ResponseWriter, v any) {
 	_, _ = w.Write(b)
 }
 
-// Usage is GET /v1/relay/usage: the signed-in user's relayed bytes this
-// UTC month and their allowance, for each pool whose allowance is not
-// unlimited (own: their own machines; shared: what is shared with them),
-// and when the month resets. A user
-// both of whose allowances are unlimited is answered as a deployment
-// without an allowance is: not_found.
 func (l *Ledger) Usage(w http.ResponseWriter, r *http.Request, p auth.Principal) {
 	now := l.now().UTC()
 	e, err := l.ents.For(r.Context(), p.User.ID)
@@ -533,7 +440,6 @@ func (l *Ledger) Usage(w http.ResponseWriter, r *http.Request, p auth.Principal)
 	httpx.Reply(w, r, http.StatusOK, "relay.usage.response", resp)
 }
 
-// NextMonth is the start of the UTC month after t's.
 func NextMonth(t time.Time) time.Time {
 	t = t.UTC()
 	return time.Date(t.Year(), t.Month()+1, 1, 0, 0, 0, 0, time.UTC)

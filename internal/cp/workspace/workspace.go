@@ -13,25 +13,9 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Package workspace serves the user's dashboard workspace, one document per
-// user, the same on every device:
-// GET /v1/workspace and PUT /v1/workspace, both behind a live session (and
-// PUT behind the exact-Origin rule, as every cookie route that changes
-// state: server.HandleCookie).
-//
-// The document names resources by machine ID and resource ID, and in
-// version 2 shares by share ID, checked for format only. Nothing here
-// checks that the user owns them, and nothing needs to: a tab or pane
-// grants nothing. Opening it asks POST /v1/connections, which authorises
-// the machine and resource (and the share, whose machine and resource they
-// must be) for the caller as it always does (an unknown and another user's
-// resource get the same not_found), so a forged ID in the document gains
-// nothing.
-//
-// The document is version 1 (tabs, two panes) or version 2 (workspaces of
-// panes as flat cells). Both are accepted and stored as
-// decoded; a user with nothing stored reads the empty version 1, so a
-// dashboard that writes version 1 keeps working.
+// Nothing here checks that the user owns the IDs a document names, and nothing needs to: a pane grants
+// nothing, and opening one asks POST /v1/connections, which authorises it. A user with nothing stored
+// reads the empty version 1, so a dashboard that writes version 1 keeps working.
 package workspace
 
 import (
@@ -48,27 +32,15 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// MaxBody caps PUT /v1/workspace's body, read before it is parsed (the
-// wire contract's max_bytes for workspace.put.request). The largest
-// version-2 document the schema allows, 20 workspaces, 50 panes and 120
-// cells at their longest, is about 24 KB: over the
-// 16 KiB version 1 had, under this.
+// The wire contract's max_bytes for workspace.put.request.
 const MaxBody = 32 << 10
 
-// WritesPerMinute bounds a user's stored writes. The dashboard writes at
-// most about once a second while the workspace changes (debounced), so a
-// client that keeps to that never meets it. Only writes that store count:
-// a write refused as stale (409), which the dashboard merges and sends
-// again, costs none of it.
+// Only stored writes count: a stale write (409), which the dashboard merges and resends, costs none.
 const WritesPerMinute = 60
 
-// AttemptsPerMinute bounds every PUT of a user, stored or not, so refused
-// writes (stale, malformed, another user's) cannot run unbounded either.
-// Four per stored write leaves room for the dashboard's conflict loop
-// (a write, then at most a couple more after 409s).
+// Four per stored write leaves room for the dashboard's conflict loop.
 const AttemptsPerMinute = 4 * WritesPerMinute
 
-// Service serves the workspace document.
 type Service struct {
 	db       *store.DB
 	now      func() time.Time
@@ -76,19 +48,15 @@ type Service struct {
 	attempts *ratelimit.Window
 }
 
-// New returns the service over db.
 func New(db *store.DB, now func() time.Time) *Service {
 	return &Service{db: db, now: now, writes: ratelimit.New(WritesPerMinute, time.Minute),
 		attempts: ratelimit.New(AttemptsPerMinute, time.Minute)}
 }
 
-// Empty is the workspace of a user who has none stored.
 func Empty() wire.WorkspaceState {
 	return wire.WorkspaceState{V: 1, Tabs: []wire.WorkspaceTab{}, Layout: "single", Panes: []string{"", ""}, Focus: 0}
 }
 
-// Get handles GET /v1/workspace: the caller's own document, or revision 0
-// and the empty state. There is no way to name another user's.
 func (s *Service) Get(w http.ResponseWriter, r *http.Request, p auth.Principal) {
 	doc, err := s.db.Workspace(r.Context(), p.User.ID)
 	if err != nil {
@@ -104,16 +72,8 @@ func (s *Service) Get(w http.ResponseWriter, r *http.Request, p auth.Principal) 
 		wire.WorkspaceResponse{UserID: p.User.ID, Revision: uint64(doc.Revision), State: st})
 }
 
-// Put handles PUT /v1/workspace: the state is stored only if the request
-// is for the session's user and its revision is still the stored one;
-// otherwise 403 user_mismatch, or 409 with what is stored.
-//
-// The order: every attempt counts against AttemptsPerMinute (429); the
-// body (413, 400); the user (403 user_mismatch: a page left open as
-// another user, after the browser's session changed, never writes over
-// this user's document, nor reads it from a 409); the rules beyond the
-// schema (400); the stored-write budget (429), charged only once the
-// write stored.
+// 403 user_mismatch: a page left open as another user never writes over this user's document,
+// nor reads it from a 409.
 func (s *Service) Put(w http.ResponseWriter, r *http.Request, p auth.Principal) {
 	if !s.attempts.Allow(p.User.ID, s.now()) {
 		httpx.Problem(w, "rate_limited")
@@ -132,9 +92,8 @@ func (s *Service) Put(w http.ResponseWriter, r *http.Request, p auth.Principal) 
 		httpx.Problem(w, "bad_request")
 		return
 	}
-	// A peek, then a charge once stored: concurrent writes of one user may
-	// pass the peek together and overshoot the budget by as many, which the
-	// attempts limit bounds.
+	// A peek, then a charge once stored: concurrent writes may overshoot the budget together, which
+	// the attempts limit bounds.
 	if s.writes.Exceeded(p.User.ID, s.now()) {
 		httpx.Problem(w, "rate_limited")
 		return
@@ -163,9 +122,6 @@ func (s *Service) Put(w http.ResponseWriter, r *http.Request, p auth.Principal) 
 	conflict(w, r, p.User.ID, uint64(doc.Revision), cur)
 }
 
-// conflict answers 409: the conflict problem with the session's user and
-// the stored revision and state as extension members, checked against the
-// contract like any reply.
 func conflict(w http.ResponseWriter, r *http.Request, userID string, rev uint64, st wire.WorkspaceState) {
 	pr, err := wire.NewProblem("conflict")
 	if err != nil {
@@ -183,7 +139,6 @@ func conflict(w http.ResponseWriter, r *http.Request, userID string, rev uint64,
 	_, _ = w.Write(b)
 }
 
-// stateOf is the stored state, or the empty one when none is stored.
 func stateOf(doc store.Workspace) (wire.WorkspaceState, error) {
 	if doc.Revision == 0 {
 		return Empty(), nil
@@ -195,11 +150,8 @@ func stateOf(doc store.Workspace) (wire.WorkspaceState, error) {
 	return st, nil
 }
 
-// ErrInvalid is what Check finds wrong with a state the schema accepts.
 var ErrInvalid = errors.New("workspace: inconsistent state")
 
-// CheckError is a version-2 state refused by one rule of checkV2, Rule its
-// number. It wraps ErrInvalid.
 type CheckError struct {
 	Rule int
 	Why  string
@@ -213,20 +165,12 @@ func refuse(rule int, format string, args ...any) error {
 	return &CheckError{Rule: rule, Why: fmt.Sprintf(format, args...)}
 }
 
-// The tree's bounds: a split's weights sum to
-// WeightTotal over 2 to MaxChildren children; a workspace has at most
-// MaxLeaves leaves, at most one of them the empty pane.
 const (
 	WeightTotal = 10000
 	MaxChildren = 8
 	MaxLeaves   = 8
 )
 
-// Check applies the rules the schema cannot say, for the state's version.
-// Version 1: tab IDs are distinct; each pane is empty or names a tab of the
-// state; the two panes are not the same tab; a single layout has no second
-// pane and focus 0. Version 2: every rule of checkV2. A state is stored only
-// if Check passes it.
 func Check(st wire.WorkspaceState) error {
 	switch {
 	case st.V == 1 && st.V2 == nil:
@@ -237,14 +181,9 @@ func Check(st wire.WorkspaceState) error {
 	return ErrInvalid
 }
 
-// checkV2 checks the version-2 rules, each refusal a *CheckError naming its
-// rule. They keep an honest client's document consistent; none grants or
-// withholds access, which is decided when a pane is opened. The dashboard's
-// normalisation always produces a document that passes.
+// These keep an honest client's document consistent; none grants or withholds access.
 func checkV2(d wire.WorkspaceStateV2) error {
-	// 1. Workspace IDs are distinct; pane IDs are distinct; and no pane has
-	// a workspace's ID (stricter than needed: nothing in the dashboard can
-	// then key one map, DOM id or drop target by both and confuse them).
+	// Stricter than needed: nothing in the dashboard can then key one map, DOM id or drop target by both.
 	seen := make(map[string]bool, len(d.Workspaces))
 	for _, w := range d.Workspaces {
 		if seen[w.ID] {
@@ -262,13 +201,8 @@ func checkV2(d wire.WorkspaceStateV2) error {
 		}
 		panes[p.ID] = true
 	}
-	// 2. Every cell's workspace is below the number of workspaces; cells are
-	// grouped by workspace in ascending order; every workspace has a cell.
-	// A cell names its own workspace, the one after it (its first cell), or
-	// nothing else; the count of workspaces with cells is then exactly
-	// theirs, so a cell on workspace n or past it is refused too.
 	n := len(d.Workspaces)
-	starts := make([]int, 0, n) // each workspace's first cell
+	starts := make([]int, 0, n)
 	for i, c := range d.Cells {
 		switch {
 		case c.Workspace < len(starts)-1:
@@ -282,7 +216,6 @@ func checkV2(d wire.WorkspaceStateV2) error {
 	if len(starts) != n {
 		return refuse(2, "cells on %d workspaces of %d", len(starts), n)
 	}
-	// 3 to 5 per workspace, counting rule 6's leaves on the way.
 	named := make(map[string]int, len(d.Panes))
 	for w, s := range starts {
 		e := len(d.Cells)
@@ -293,16 +226,11 @@ func checkV2(d wire.WorkspaceStateV2) error {
 			return err
 		}
 	}
-	// 6. Every pane is named by exactly one leaf (checkTree refused a leaf
-	// naming no pane).
 	for _, p := range d.Panes {
 		if named[p.ID] != 1 {
 			return refuse(6, "pane %s is in %d leaves", p.ID, named[p.ID])
 		}
 	}
-	// 7. A resource is in at most one pane, whatever share (or none) it is
-	// reached through, except the user's own app, which may be duplicated;
-	// and no two panes have the same share_id.
 	resources := make(map[[3]string]bool, len(d.Panes))
 	shares := make(map[string]bool, len(d.Panes))
 	for _, p := range d.Panes {
@@ -323,20 +251,16 @@ func checkV2(d wire.WorkspaceStateV2) error {
 	return nil
 }
 
-// checkTree is rules 3 to 5 for workspace w's cells, in their order, and
-// counts in named the leaves naming each pane (rule 6).
 func checkTree(w int, cells []wire.WorkspaceCell, panes map[string]bool, named map[string]int) error {
 	kids := make([]int, len(cells))
 	sums := make([]int, len(cells))
-	path := make([]int, 0, len(cells)) // the root to the previous cell
+	path := make([]int, 0, len(cells))
 	leaves, empty := 0, 0
 	for k, c := range cells {
-		// 4. A cell has at most one of split and pane.
 		if c.Split != "" && c.Pane != "" {
 			return refuse(4, "workspace %d cell %d is a split and a leaf", w, k)
 		}
 		if k == 0 {
-			// 3. The first cell has no parent and weight 10000.
 			if c.Parent != nil {
 				return refuse(3, "workspace %d: its first cell has a parent", w)
 			}
@@ -344,9 +268,6 @@ func checkTree(w int, cells []wire.WorkspaceCell, panes map[string]bool, named m
 				return refuse(3, "workspace %d: its root weighs %d", w, c.Weight)
 			}
 		} else {
-			// 3. A later cell's parent is an earlier split cell of the same
-			// workspace, and the cell is in pre-order: its parent is the cell
-			// before it or an ancestor of that cell.
 			if c.Parent == nil {
 				return refuse(3, "workspace %d cell %d has no parent", w, k)
 			}
@@ -365,7 +286,6 @@ func checkTree(w int, cells []wire.WorkspaceCell, panes map[string]bool, named m
 			}
 			kids[p]++
 			sums[p] += c.Weight
-			// 4. A child split's direction differs from its parent's.
 			if c.Split != "" && c.Split == cells[p].Split {
 				return refuse(4, "workspace %d cell %d splits as its parent does", w, k)
 			}
@@ -379,13 +299,11 @@ func checkTree(w int, cells []wire.WorkspaceCell, panes map[string]bool, named m
 			empty++
 			continue
 		}
-		// 6. Every leaf's pane exists.
 		if !panes[c.Pane] {
 			return refuse(6, "workspace %d cell %d shows no pane of the document", w, k)
 		}
 		named[c.Pane]++
 	}
-	// 4. A split has 2 to 8 children whose weights sum to 10000.
 	for k, c := range cells {
 		if c.Split == "" {
 			continue
@@ -397,7 +315,6 @@ func checkTree(w int, cells []wire.WorkspaceCell, panes map[string]bool, named m
 			return refuse(4, "workspace %d cell %d's children weigh %d", w, k, sums[k])
 		}
 	}
-	// 5. At most 8 leaves, at most 1 of them empty.
 	if leaves > MaxLeaves {
 		return refuse(5, "workspace %d has %d leaves", w, leaves)
 	}

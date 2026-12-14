@@ -22,22 +22,16 @@ import (
 	"time"
 )
 
-// Workspace is a user's stored workspace document: the revision of the
-// last write (0 when there is none) and its state, the canonical JSON the
-// caller checked before storing it (nil when there is none).
 type Workspace struct {
 	Revision int64
 	State    []byte
 }
 
-// Workspace reads the user's workspace document; revision 0 and no state
-// when the user has none.
 func (d *DB) Workspace(ctx context.Context, userID string) (Workspace, error) {
 	return readWorkspace(ctx, d.db, userID)
 }
 
-// workspaceRace runs between PutWorkspace's read and its write: nil but
-// in tests, which move the row there (export_test.go).
+// nil outside tests.
 var workspaceRace func(ctx context.Context, tx *sql.Tx, userID string) error
 
 type queryRower interface {
@@ -54,15 +48,8 @@ func readWorkspace(ctx context.Context, q queryRower, userID string) (Workspace,
 	return w, err
 }
 
-// PutWorkspace stores state as the user's workspace if base is still the
-// stored revision (0: none stored yet), as revision base+1, and reports
-// stored true with that document. Otherwise nothing is written, and it
-// returns the stored document with stored false: the caller answers the
-// conflict with it. The read and the write are one transaction, so two
-// writers naming the same revision cannot both succeed; and the write
-// itself is conditional too (the UPDATE names the revision, the INSERT
-// meets the primary key), so a write that finds the row moved under it is
-// a conflict, never a lost update nor an error.
+// One transaction, and the write is itself conditional (the UPDATE names the revision, the INSERT
+// meets the primary key): a row moved underneath is a conflict, never a lost update.
 func (d *DB) PutWorkspace(ctx context.Context, userID string, base int64, state []byte, now time.Time) (w Workspace, stored bool, err error) {
 	err = d.tx(ctx, func(tx *sql.Tx) error {
 		cur, err := readWorkspace(ctx, tx, userID)
@@ -83,7 +70,6 @@ func (d *DB) PutWorkspace(ctx context.Context, userID string, base int64, state 
 		if base == 0 {
 			_, err = tx.ExecContext(ctx, `INSERT INTO workspaces (user_id, revision, state, updated_at)
 				VALUES (?, ?, ?, ?)`, userID, next, string(state), now.UnixMilli())
-			// Another first write got there: a conflict.
 			if isUniqueViolation(err) {
 				lost, err = true, nil
 			}
@@ -94,7 +80,7 @@ func (d *DB) PutWorkspace(ctx context.Context, userID string, base int64, state 
 			if err == nil {
 				var n int64
 				if n, err = res.RowsAffected(); err == nil && n == 0 {
-					lost = true // the revision moved on: a conflict
+					lost = true
 				}
 			}
 		}

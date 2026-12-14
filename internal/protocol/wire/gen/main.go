@@ -13,22 +13,7 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Command gen writes the wire contract's derived files:
-//
-//	protocol/vectors/wire/<channel>.json      golden examples, accept and reject
-//	protocol/vectors/wire/terminal-history.json  terminal DAT tag 6, accept and reject
-//	protocol/vectors/wire/terminal-size.json     terminal DAT tag 7, accept and reject
-//	protocol/vectors/wire/workspace-v2.json      workspace_state v2, the CP's checks
-//	docs/protocol/messages.md                the message catalogue
-//	internal/control/web/lem-wire-frame.js    the frame channel's contract, for frames
-//
-// Accepted examples are Go values encoded by wire.Encode, so the Go round
-// trip reproduces them byte for byte. Rejects are derived from each
-// accepted example and the schema (an unknown member, each required member
-// removed, a case-folded duplicate, another version), plus hand-written
-// cases. main_test.go fails if the committed files differ.
-//
-//	go run ./internal/protocol/wire/gen -root .
+// main_test.go fails if the committed generated files differ.
 package main
 
 import (
@@ -73,17 +58,13 @@ func main() {
 	}
 }
 
-// Case is one golden example.
 type Case struct {
-	ID   string `json:"id"`
-	Name string `json:"name"` // the message it is (ok) or claims to be; for http, the expected body
-	JSON string `json:"json"`
-	OK   bool   `json:"ok"`
-	Note string `json:"note,omitempty"`
-	// Version, on an operation document only, is the control version it is
-	// checked at: the version of the session that carries it. Absent, the
-	// newest (wire.Validate).
-	Version int `json:"version,omitempty"`
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	JSON    string `json:"json"`
+	OK      bool   `json:"ok"`
+	Note    string `json:"note,omitempty"`
+	Version int    `json:"version,omitempty"`
 }
 
 type vectorFile struct {
@@ -136,8 +117,6 @@ func generate() (map[string][]byte, error) {
 				id := m.Name + "-" + e.id
 				opVersion := 0
 				if c.Name == wire.ChanOperation && e.version != 0 {
-					// An operation document is checked at its session's
-					// version: the example must pass there.
 					if _, err := wire.ValidateOperationAt(b, e.version); err != nil {
 						return nil, fmt.Errorf("%s/%s example %d at version %d: %w", c.Name, m.Name, i, e.version, err)
 					}
@@ -178,9 +157,6 @@ func generate() (map[string][]byte, error) {
 	return files, nil
 }
 
-// ---------------------------------------------------------------------------
-// Terminal DAT tag 6 (wire/termhistory.go)
-
 type histReq struct {
 	ID    string `json:"id"`
 	Hex   string `json:"hex"`
@@ -204,8 +180,6 @@ type histAns struct {
 	Text  string `json:"text,omitempty"`
 }
 
-// historyVectors: every case is checked here against the Go decoder, so a
-// vector that disagrees with it stops the generator.
 func historyVectors() ([]byte, error) {
 	enc := wire.EncodeHistoryRequest
 	req := func(id string, r wire.HistoryRequest) histReq {
@@ -300,9 +274,6 @@ func historyVectors() ([]byte, error) {
 
 func hexBytes(s string) ([]byte, error) { return hex.DecodeString(s) }
 
-// ---------------------------------------------------------------------------
-// Terminal DAT tag 7 (wire/termsize.go)
-
 type sizeCase struct {
 	ID   string `json:"id"`
 	Hex  string `json:"hex"`
@@ -311,7 +282,6 @@ type sizeCase struct {
 	Rows uint16 `json:"rows,omitempty"`
 }
 
-// sizeVectors: every case is checked here against the Go decoder.
 func sizeVectors() ([]byte, error) {
 	ok := func(id string, c, r uint16) sizeCase {
 		return sizeCase{ID: id, Hex: fmt.Sprintf("%x", wire.EncodeSize(c, r)), OK: true, Cols: c, Rows: r}
@@ -354,9 +324,6 @@ func sizeVectors() ([]byte, error) {
 	return buf.Bytes(), err
 }
 
-// ---------------------------------------------------------------------------
-// The frame contract as an ES module
-
 const jsHeader = `// SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 //
@@ -385,8 +352,6 @@ func frameModule() ([]byte, error) {
 	types := schema["types"].(map[string]any)
 	frame := schema["channels"].(map[string]any)["frame"]
 	used := map[string]any{}
-	// walkSpec follows field specs only: a string is a type name, an object
-	// has fields, items or one_of.
 	var walkSpec func(v any)
 	walkSpec = func(v any) {
 		switch x := v.(type) {
@@ -437,9 +402,6 @@ func frameModule() ([]byte, error) {
 	}
 	return []byte(jsHeader + "export const FRAME_CONTRACT = Object.freeze(" + string(b) + ");\n"), nil
 }
-
-// ---------------------------------------------------------------------------
-// Derived rejects
 
 type kv struct {
 	k string
@@ -497,7 +459,7 @@ func derivedRejects(c *wire.Channel, m *wire.Message, ok []byte) ([]Case, error)
 		add("case-folded-duplicate", render(append(append([]kv(nil), ms...), kv{strings.ToUpper(f.k[:1]) + f.k[1:], f.v})),
 			"a member duplicated under ASCII case folding")
 	}
-	other := "2" // a version the channel does not define
+	other := "2"
 	if c.Name == wire.ChanControl {
 		other = fmt.Sprint(wire.MaxVersion + 1)
 	}
@@ -510,9 +472,6 @@ func derivedRejects(c *wire.Channel, m *wire.Message, ok []byte) ([]Case, error)
 	}
 	return out, nil
 }
-
-// ---------------------------------------------------------------------------
-// Values
 
 func b64(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
 
@@ -567,13 +526,8 @@ var (
 	opDoc   = `{"key":"opkey-1","kind":"terminal.create","target":{"kind":"machine","id":"` + machineID + `"},"args":{"label":"build","cols":80,"rows":24}}`
 )
 
-// sealedAnswer stands for an app.discover answer: opaque bytes, E (65)
-// and ciphertext and tag; protocol/app-discover-v1-vectors.json has real
-// ones.
 var sealedAnswer = b64(append([]byte{4}, bytesOf("sealed", 199)...))
 
-// replyKey is an uncompressed P-256 public key, as the dashboard makes one
-// for each app.discover.
 func replyKey() string {
 	k, err := ecdh.P256().NewPrivateKey(bytesOf("reply key", 32))
 	if err != nil {
@@ -590,16 +544,13 @@ func uid(n uint32) *wire.ListenerUID { return &wire.ListenerUID{UID: n} }
 type example struct {
 	id, note string
 	v        any
-	version  int // the control channel's v; 0 is wire.Version. An operation document's: the session's it is checked at
+	version  int
 }
 
 func ex(id string, v any) example { return example{id: id, v: v} }
 
-// exV is an example of a later control-channel version.
 func exV(version int, id string, v any) example { return example{id: id, v: v, version: version} }
 
-// The workspace examples: none stored, and a split with a terminal and two
-// tabs of one app, the second app tab in the right pane.
 var (
 	emptyWorkspace = wire.WorkspaceState{V: 1, Tabs: []wire.WorkspaceTab{}, Layout: "single", Panes: []string{"", ""}, Focus: 0}
 	splitWorkspace = wire.WorkspaceState{V: 1, Tabs: []wire.WorkspaceTab{
@@ -609,8 +560,6 @@ var (
 	}, Layout: "split", Panes: []string{"tab_Kq2mVbX1", "tab_nW9sKq2m"}, Focus: 1}
 )
 
-// The sharing examples: an invitation bound to an email, the same
-// accepted by Bob, then active, and one that ended with its resource.
 var (
 	invitedShare = wire.ShareView{ID: shareID, MachineID: machineID, MachineAlias: "build box", Resource: termID, ResourceLabel: "build",
 		Role: "terminal.viewer", State: "invited", Lifetime: 604800, CreatedAt: now, InviteExpiresAt: now + 7*86400000,
@@ -626,8 +575,6 @@ var (
 		Role: "terminal.viewer", State: "ended", Lifetime: 604800, CreatedAt: now - 86400000, InviteExpiresAt: now + 6*86400000,
 		OwnerID: userID, OwnerName: "Ada", OwnerProvider: "Google", GranteeID: guestID, GranteeName: "Bob", GranteeProvider: "Google",
 		NotAfter: ptr(int64(now + 6*86400000)), EndedAt: ptr(int64(now)), EndReason: "resource_gone"}
-	// Sharing apps: an app share, Can use, invited by link, and
-	// the same active and held (another program serves its port).
 	invitedAppShare = wire.ShareView{ID: appShare, MachineID: machineID, MachineAlias: "build box", Resource: appID, ResourceLabel: "grafana",
 		Upstream: &wire.FrameUpstream{Port: 3000, Family: "v4"}, Role: "app.user", State: "invited", Lifetime: 604800, CreatedAt: now,
 		InviteExpiresAt: now + 7*86400000, OwnerID: userID, OwnerName: "Ada", OwnerProvider: "Google"}
@@ -642,17 +589,13 @@ func workspaceConflict(rev uint64, st wire.WorkspaceState) wire.WorkspaceConflic
 	return wire.WorkspaceConflict{Type: p.Type, Title: p.Title, Status: p.Status, Code: p.Code, UserID: userID, Revision: rev, State: st}
 }
 
-// ---------------------------------------------------------------------------
-// Workspace version 2
-
 const (
 	wsMachine2 = "m_01JDX5Q0Z8K3M4N5P6R7S8T9MD"
 	wsTerm2    = "trm_01JDX5Q0Z8K3M4N5P6R7S8T9VY"
 	wsApp2     = "app_01JDX5Q0Z8K3M4N5P6R7S8T9VZ"
-	wsAppShare = "shr_01JDX5Q0Z8K3M4N5P6R7S8T9AQ" // a second share of wsApp2
+	wsAppShare = "shr_01JDX5Q0Z8K3M4N5P6R7S8T9AQ"
 )
 
-// wc is one cell; parent -1 is none (the root).
 func wc(ws, parent, weight int, split, pane string) wire.WorkspaceCell {
 	c := wire.WorkspaceCell{Workspace: ws, Weight: weight, Split: split, Pane: pane}
 	if parent >= 0 {
@@ -663,12 +606,6 @@ func wc(ws, parent, weight int, split, pane string) wire.WorkspaceCell {
 
 func v2(d *wire.WorkspaceStateV2) wire.WorkspaceState { return wire.WorkspaceState{V: 2, V2: d} }
 
-// wsBase is a valid version-2 document, fresh at every call: two
-// workspaces, the second named; a terminal, the user's own app twice (a
-// duplicate), a shared terminal and a shared app.
-//
-//	workspace 0: row [ terminal 6000 | column [ app 5000 / empty pane 5000 ] 4000 ]
-//	workspace 1: column [ app 3000 / row [ shared terminal 2500 | shared app 7500 ] 7000 ]
 func wsBase() *wire.WorkspaceStateV2 {
 	return &wire.WorkspaceStateV2{
 		Workspaces: []wire.WorkspaceItem{{ID: "ws_main_01"}, {ID: "ws_side_02", Name: "build"}},
@@ -688,16 +625,12 @@ func wsBase() *wire.WorkspaceStateV2 {
 	}
 }
 
-// wsEdit is wsBase changed by f.
 func wsEdit(f func(d *wire.WorkspaceStateV2)) *wire.WorkspaceStateV2 {
 	d := wsBase()
 	f(d)
 	return d
 }
 
-// wsChain is workspace w's tree over leaves (a pane ID, "" for the empty
-// pane), at least two: a chain of splits in alternating directions, each
-// holding a leaf and the next split, the last two leaves; 2n - 1 cells.
 func wsChain(w int, leaves []string) []wire.WorkspaceCell {
 	dirs := [2]string{"row", "column"}
 	var cells []wire.WorkspaceCell
@@ -710,8 +643,6 @@ func wsChain(w int, leaves []string) []wire.WorkspaceCell {
 	return append(cells, wc(w, parent, 5000, "", leaves[len(leaves)-1]))
 }
 
-// wsFlat is workspace w as one split of the given direction over leaves,
-// equal weights, the remainder to the last.
 func wsFlat(w int, split string, leaves []string) []wire.WorkspaceCell {
 	cells := []wire.WorkspaceCell{wc(w, -1, 10000, split, "")}
 	each := 10000 / len(leaves)
@@ -725,7 +656,6 @@ func wsFlat(w int, split string, leaves []string) []wire.WorkspaceCell {
 	return cells
 }
 
-// wsPanes is n terminal panes on machineID, pn_many_00 onwards.
 func wsPanes(n int) ([]wire.WorkspacePane, []string) {
 	var panes []wire.WorkspacePane
 	var ids []string
@@ -737,15 +667,7 @@ func wsPanes(n int) ([]wire.WorkspacePane, []string) {
 	return panes, ids
 }
 
-// maximalWorkspace is a near-maximal version-2 document, one the schema
-// allows that also passes the CP's version-2 checks: 20 workspaces
-// with 32-character IDs and names of 32 '<' (6 bytes each once the CP's
-// encoder escapes them); 50 panes with 32-character IDs and a share_id
-// each; every workspace's empty pane, so 70 leaves; each tree a chain of
-// alternating splits, so 2 × 70 − 20 = 120 cells. Not the exact maximum:
-// trees placed on two-digit workspaces, column-first chains and 15-cell
-// trees (two-digit parents) would add well under 1 KB, against a margin of
-// over 8 KB under the cap.
+// Not the exact maximum, but within 1 KB of it against a margin of over 8 KB under the cap.
 func maximalWorkspace() *wire.WorkspaceStateV2 {
 	long := func(prefix string, i int) string {
 		s := fmt.Sprintf("%s%02d", prefix, i)
@@ -777,13 +699,8 @@ func maximalWorkspace() *wire.WorkspaceStateV2 {
 	return d
 }
 
-// maximalUser is a 255-character user ID of '<', the longest str16 and
-// the costliest once escaped: with maximalWorkspace, the largest body.
 var maximalUser = strings.Repeat("<", 255)
 
-// wsCase is one case of protocol/vectors/wire/workspace-v2.json: a
-// version-2 state the schema accepts, and the number of the CP's check that
-// refuses it (0: none, accepted).
 type wsCase struct {
 	ID   string `json:"id"`
 	Rule int    `json:"rule"`
@@ -791,10 +708,6 @@ type wsCase struct {
 	JSON string `json:"json"`
 }
 
-// workspaceVectors: the CP's checks beyond the schema for version 2, one
-// case per way to break each rule, every case one edit of wsBase that
-// breaks that rule alone (or as noted). Each state is checked here to pass
-// the schema, so the cases exercise the checks, not the schema.
 func workspaceVectors() ([]byte, error) {
 	type c struct {
 		id   string
@@ -961,7 +874,6 @@ func workspaceVectors() ([]byte, error) {
 	return buf.Bytes(), err
 }
 
-// reparent gives cells parent p.
 func reparent(cells []wire.WorkspaceCell, p int) []wire.WorkspaceCell {
 	for i := range cells {
 		cells[i].Parent = ptr(p)
@@ -969,7 +881,6 @@ func reparent(cells []wire.WorkspaceCell, p int) []wire.WorkspaceCell {
 	return cells
 }
 
-// workspaceRejects are version-2 states the schema itself refuses, and the 32 KiB body cap.
 func workspaceRejects() ([]Case, error) {
 	put := func(state string) string { return `{"user_id":"` + userID + `","revision":0,"state":` + state + `}` }
 	pane := `{"id":"pn_term_01","machine_id":"` + machineID + `","kind":"terminal","ref":"` + termID + `"}`
@@ -982,8 +893,6 @@ func workspaceRejects() ([]Case, error) {
 	leaf := func(extra string) string { return `{"workspace":0,"weight":10000,"pane":"pn_term_01"` + extra + `}` }
 	many := func(item string, n int) string { return strings.TrimSuffix(strings.Repeat(item+",", n), ",") }
 	r := func(id, text, note string) Case { return rj("workspace-v2-"+id, "workspace.put.request", text, note) }
-	// The near-maximal put padded with spaces to one byte past the cap:
-	// every member valid, only the body cap refuses it.
 	b, err := wire.Encode(wire.ChanHTTP, wire.WorkspacePutRequest{UserID: maximalUser, Revision: 9007199254740991, State: v2(maximalWorkspace())})
 	if err != nil {
 		return nil, err
@@ -1045,7 +954,6 @@ func examples() map[string][]example {
 	}
 	hints := wire.Hints{Hostname: "build-box", OS: "linux", EngineVersion: "0.1.0"}
 	return map[string][]example{
-		// control
 		"control/auth.challenge": {ex("ok", wire.AuthChallenge{Envelope: env(), Challenge: b32("challenge")})},
 		"control/auth.response": {
 			ex("ok", wire.AuthResponse{Envelope: env(), MachineID: machineID, KeyVersion: 1, ContinuityToken: b32("ct"), EngineTime: now, Sig: b64sig("auth")}),
@@ -1116,7 +1024,6 @@ func examples() map[string][]example {
 				v: wire.ConnectionRestart{Envelope: env(), CID: cid, ICEServers: ice[:1]}}},
 		"control/connection.disconnected": {exV(wire.VersionRestart, "ok", wire.ConnectionDisconnected{Envelope: env(), CID: cid})},
 
-		// signaling
 		"signaling/connection.open":         {ex("ok", wire.ConnectionOpen{Envelope: env(), CID: cid})},
 		"signaling/connection.offer":        {ex("ok", wire.ConnectionOffer{Envelope: env(), CID: cid, SDP: sdp, HP: b64sig("hp")})},
 		"signaling/connection.answer":       {ex("ok", wire.ConnectionAnswer{Envelope: env(), CID: cid, SDP: sdp})},
@@ -1139,7 +1046,6 @@ func examples() map[string][]example {
 		"signaling/tab.auth":      {ex("ok", wire.TabAuth{Envelope: env(), JKT: b32("jkt"), Sig: tabSig})},
 		"signaling/tab.copy":      {ex("off", wire.TabCopy{Envelope: env(), Copy: "off"}), ex("ask", wire.TabCopy{Envelope: env(), Copy: "ask"})},
 
-		// http
 		"http/enrollment.start.request":    {ex("ok", wire.EnrollmentStartRequest{DevicePub: b32("device"), Hints: hints}), ex("no-hints", wire.EnrollmentStartRequest{DevicePub: b32("device"), Hints: wire.Hints{}})},
 		"http/enrollment.start.response":   {ex("ok", wire.EnrollmentStartResponse{EnrollmentID: "enr_01JDX5Q0Z8K3M4N5P6R7S8T9EN", DeviceCode: b32("device code"), UserCode: "BCDFGHJK", VerificationURI: cpOrigin + "/enroll", EnrollChallenge: b32("enroll"), ExpiresIn: 600, Interval: 5})},
 		"http/enrollment.exchange.request": {ex("ok", wire.EnrollmentExchangeRequest{DeviceCode: b32("device code")})},
@@ -1310,7 +1216,6 @@ func examples() map[string][]example {
 		"http/machine.rename.request":  {ex("ok", wire.MachineRenameRequest{Alias: "workstation"}), ex("unicode", wire.MachineRenameRequest{Alias: "Ada’s laptop"})},
 		"http/problem":                 {ex("not-found", mustProblem("not_found")), ex("pending", mustProblem("authorization_pending")), ex("internal", mustProblem("internal")), ex("not-reported", mustProblem("not_reported")), ex("relay-exhausted", mustProblem("relay_exhausted")), ex("alias-taken", mustProblem("alias_taken")), ex("invitation-mismatch", mustProblem("invitation_mismatch")), ex("limit-reached", mustProblem("limit_reached")), ex("limit-named", limitProblem("invitations_pending")), ex("engine-outdated", mustProblem("engine_outdated")), ex("rate-limited-network", networkProblem()), ex("unknown-key", mustProblem("unknown_key"))},
 
-		// frame
 		"frame/init": {
 			ex("terminal", wire.FrameInit{FrameEnvelope: fenv(), Kind: "terminal", UserID: userID, MachineID: machineID, ResourceID: termID}),
 			ex("terminal-scroll", wire.FrameInit{FrameEnvelope: fenv(), Kind: "terminal", UserID: userID, MachineID: machineID, ResourceID: termID, Scroll: ptr(false)}),
@@ -1349,7 +1254,6 @@ func examples() map[string][]example {
 		"frame/status":         {ex("none", wire.FrameStatus{FrameEnvelope: fenv(), S: "none"}), ex("idle", wire.FrameStatus{FrameEnvelope: fenv(), S: "idle"}), ex("working", wire.FrameStatus{FrameEnvelope: fenv(), S: "working"}), ex("blocked", wire.FrameStatus{FrameEnvelope: fenv(), S: "blocked"}), ex("done", wire.FrameStatus{FrameEnvelope: fenv(), S: "done"}), ex("error", wire.FrameStatus{FrameEnvelope: fenv(), S: "error"})},
 		"frame/content":        {ex("loading", wire.FrameContent{FrameEnvelope: fenv(), S: "loading"}), ex("loaded", wire.FrameContent{FrameEnvelope: fenv(), S: "loaded"}), ex("failed", wire.FrameContent{FrameEnvelope: fenv(), S: "failed"})},
 
-		// operation documents
 		"operation/terminal.create": {
 			ex("ok", wire.TerminalCreate{Key: "opkey-1", Target: wire.Ref{Kind: "machine", ID: machineID}, Args: wire.TerminalCreateArgs{Label: "build", Cols: 80, Rows: 24}}),
 			ex("cwd", wire.TerminalCreate{Key: "opkey-3", Target: wire.Ref{Kind: "machine", ID: machineID}, Args: wire.TerminalCreateArgs{Label: "café", Cols: 120, Rows: 40, Cwd: "/home/ada/src/lem"}}),
@@ -1394,28 +1298,22 @@ func mustProblem(code string) wire.Problem {
 	return p
 }
 
-// networkProblem is rate_limited by a wider network's limit.
 func networkProblem() wire.Problem {
 	p := mustProblem("rate_limited")
 	p.Scope = wire.ScopeNetwork
 	return p
 }
 
-// limitProblem is limit_reached naming the limit hit.
 func limitProblem(limit string) wire.Problem {
 	p := mustProblem("limit_reached")
 	p.Limit = limit
 	return p
 }
 
-// ---------------------------------------------------------------------------
-// Hand-written rejects, by channel
-
 func rj(id, name, text, note string) Case {
 	return Case{ID: id, Name: name, JSON: text, OK: false, Note: note}
 }
 
-// rjV is a refused operation document checked at a session's version.
 func rjV(version int, id, name, text, note string) Case {
 	c := rj(id, name, text, note)
 	c.Version = version

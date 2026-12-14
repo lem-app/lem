@@ -27,9 +27,6 @@ import (
 	"github.com/lem-app/lem/internal/cp/config"
 )
 
-// ConfigFile writes the core's configuration as a LEM_CONFIG file (once)
-// and returns its path: what `lem-control admin` reads to find the
-// database and the providers.
 func (h *Harness) ConfigFile() string {
 	h.T.Helper()
 	path := filepath.Join(h.Dir, "cp.json")
@@ -86,10 +83,6 @@ func (h *Harness) ConfigFile() string {
 	return path
 }
 
-// Admin runs `lem-control admin args...` against the harness's database,
-// in this process but through its own configuration load and database
-// handle, as the command does beside a running server. It returns the exit
-// code and what it wrote.
 func (h *Harness) Admin(args ...string) (code int, stdout, stderr string) {
 	h.T.Helper()
 	path := h.ConfigFile()
@@ -104,7 +97,6 @@ func (h *Harness) Admin(args ...string) (code int, stdout, stderr string) {
 	return code, out.String(), errb.String()
 }
 
-// MustAdmin is Admin that fails the test unless the command succeeds.
 func (h *Harness) MustAdmin(args ...string) string {
 	h.T.Helper()
 	code, out, errb := h.Admin(args...)

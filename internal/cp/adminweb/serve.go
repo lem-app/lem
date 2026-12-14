@@ -30,13 +30,8 @@ import (
 	"time"
 )
 
-// SocketMode is the socket's mode: its owner (the server) and its group
-// (the operators the bundle admits), no one else.
 const SocketMode = 0o660
 
-// Listen creates the Unix socket at path, replacing a stale socket left by
-// an earlier run (and nothing else: a file there that is not a socket is
-// an error), with SocketMode. There is no TCP listener.
 func Listen(path string) (net.Listener, error) {
 	if st, err := os.Lstat(path); err == nil {
 		if st.Mode().Type() != fs.ModeSocket {
@@ -59,17 +54,12 @@ func Listen(path string) (net.Listener, error) {
 	return l, nil
 }
 
-// TokenFile is the access token's file, beside the socket.
 const TokenFile = "admin.token"
 
-// TokenMode is the token file's mode: its owner (the server) and the
-// directory's group (lem-admin, by the directory's setgid bit) read it.
+// The directory's setgid bit gives the file the lem-admin group.
 const TokenMode = 0o640
 
-// WriteToken makes a new access token (32 random bytes, base64url) and
-// writes it to dir/TokenFile with TokenMode, replacing the file whole
-// (a temporary file renamed over it), so the token of an earlier start
-// stops working when this one starts. The token is never logged.
+// Renamed over the old file, so an earlier start's token stops working. Never logged.
 func WriteToken(dir string) (string, error) {
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
@@ -109,15 +99,11 @@ func WriteToken(dir string) (string, error) {
 
 type peerKey struct{}
 
-// Peer is the user id of the process at the other end of the request's
-// Unix connection (SO_PEERCRED): through `ssh -L`, the operator's login
-// on the server. "" when unknown (not a Unix connection).
 func Peer(ctx context.Context) string {
 	s, _ := ctx.Value(peerKey{}).(string)
 	return s
 }
 
-// WithPeer is ctx carrying the peer uid, as Server's ConnContext sets it.
 func WithPeer(ctx context.Context, uid uint32) context.Context {
 	return context.WithValue(ctx, peerKey{}, strconv.FormatUint(uint64(uid), 10))
 }
@@ -131,9 +117,6 @@ func connContext(ctx context.Context, c net.Conn) context.Context {
 	return ctx
 }
 
-// Server is the admin dashboard's HTTP server behind the loopback door,
-// admitting API requests that carry token; each request knows its peer's
-// uid (Peer).
 func Server(h http.Handler, token string) *http.Server {
 	return &http.Server{
 		Handler:           LoopbackDoor(h, token),

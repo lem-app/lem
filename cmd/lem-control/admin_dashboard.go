@@ -30,8 +30,6 @@ import (
 	"github.com/lem-app/lem/internal/cp/store"
 )
 
-// hubLive is the admin dashboard's view of the running server: counts read
-// from the hub and the relay ledger, which it cannot change.
 type hubLive struct {
 	hub    *live.Hub
 	ledger *relay.Ledger
@@ -54,11 +52,7 @@ func (h hubLive) Relay() adminweb.RelayState {
 		LastReport: s.LastReport}
 }
 
-// startAdmin serves the admin dashboard on its socket when the
-// configuration enables it, and returns its shutdown. It never
-// stops the server: a dashboard that cannot start (its directory's mode, a
-// file at the socket's path that is not a socket, an unreadable database)
-// is logged as an error and left off, and the public service runs on.
+// A dashboard that cannot start is logged and left off; it never stops the public service.
 func startAdmin(ctx context.Context, core *server.Core, started time.Time) func(context.Context) {
 	stop, err := openAdmin(ctx, core, started)
 	if err != nil {
@@ -93,7 +87,7 @@ func openAdmin(ctx context.Context, core *server.Core, started time.Time) (func(
 		reader.Close()
 		return nil, err
 	}
-	// A new access token at each start, beside the socket; never logged.
+	// A new access token at each start; never logged.
 	token, err := adminweb.WriteToken(filepath.Dir(cfg.Admin.Socket))
 	if err != nil {
 		reader.Close()

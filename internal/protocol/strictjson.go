@@ -25,26 +25,16 @@ import (
 	"unicode/utf8"
 )
 
-// Strict JSON for permit headers and claims. encoding/json alone is too
-// lenient for a security token: it keeps the last of duplicate members,
-// matches struct fields case-insensitively, replaces invalid UTF-8 with
-// U+FFFD, and decodes a JSON string into an int field's json.Number. Here a
-// document is refused unless it is valid UTF-8, a single object, at most
-// maxJSONDepth deep, and free of duplicate member names at every level,
-// compared after unescaping and ASCII case folding (so "a", "\u0061" and
-// "A" all collide). No Lem message has members differing only in case.
+// encoding/json alone is too lenient for a security token: it keeps the last duplicate member, matches
+// fields case-insensitively, replaces invalid UTF-8 and decodes a string into json.Number.
+// Member names collide after unescaping and ASCII case folding.
 
 var errStrictJSON = errors.New("protocol: JSON rejected by strict parser")
 
 const maxJSONDepth = 4
 
-// ParseStrictObject is strictObject for other Lem packages (the wire
-// contract): one JSON object, valid UTF-8, at most four levels deep, no
-// member duplicated even under ASCII case folding, at any level.
 func ParseStrictObject(b []byte) (map[string]json.RawMessage, error) { return strictObject(b) }
 
-// strictObject parses b as one JSON object under the rules above and
-// returns its members, undecoded.
 func strictObject(b []byte) (map[string]json.RawMessage, error) {
 	if !utf8.Valid(b) {
 		return nil, errStrictJSON
@@ -59,15 +49,12 @@ func strictObject(b []byte) (map[string]json.RawMessage, error) {
 	return m, nil
 }
 
-// frame is one open object or array during checkNoDuplicates.
 type frame struct {
 	object bool
-	keys   map[string]bool // ASCII-folded member names
-	expect bool            // in an object: the next token is a member name
+	keys   map[string]bool
+	expect bool
 }
 
-// checkNoDuplicates walks the token stream once. The top-level value must
-// be an object and the only value in b.
 func checkNoDuplicates(b []byte) error {
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.UseNumber()
@@ -86,7 +73,7 @@ func checkNoDuplicates(b []byte) error {
 				return errStrictJSON
 			}
 		} else if len(stack) == 0 {
-			return errStrictJSON // a second top-level value
+			return errStrictJSON
 		}
 		first = false
 
@@ -131,7 +118,6 @@ func checkNoDuplicates(b []byte) error {
 	return nil
 }
 
-// asciiFold lower-cases A-Z only.
 func asciiFold(s string) string {
 	b := []byte(s)
 	for i, c := range b {
@@ -140,16 +126,12 @@ func asciiFold(s string) string {
 	return string(b)
 }
 
-// markValueDone records that a member value has ended in the enclosing
-// object, so the next token is a member name again.
 func markValueDone(stack []*frame) {
 	if len(stack) > 0 && stack[len(stack)-1].object {
 		stack[len(stack)-1].expect = true
 	}
 }
 
-// claimSet reads typed members out of a strict object and remembers which
-// were read, so unread (unknown) members can be refused.
 type claimSet struct {
 	m    map[string]json.RawMessage
 	seen map[string]bool
@@ -175,7 +157,6 @@ func (c *claimSet) raw(name string) (json.RawMessage, bool) {
 	return v, ok
 }
 
-// str reads a member that must be a JSON string.
 func (c *claimSet) str(name string) string {
 	v, ok := c.raw(name)
 	if !ok {
@@ -192,15 +173,11 @@ func (c *claimSet) str(name string) string {
 	return s
 }
 
-// canonicalInt is a JSON integer with no sign, fraction, exponent or
-// leading zero.
 var canonicalInt = regexp.MustCompile(`^(?:0|[1-9][0-9]{0,15})$`)
 
-// maxSafeInt is 2^53 - 1, so every value round-trips through a JavaScript
-// number too.
+// So every value round-trips through a JavaScript number.
 const maxSafeInt = 1<<53 - 1
 
-// uint reads a member that must be a canonical JSON integer in [lo, hi].
 func (c *claimSet) uint(name string, lo, hi uint64) uint64 {
 	v, ok := c.raw(name)
 	if !ok {
@@ -218,7 +195,6 @@ func (c *claimSet) uint(name string, lo, hi uint64) uint64 {
 	return n
 }
 
-// object reads a member that must itself be a JSON object.
 func (c *claimSet) object(name string) *claimSet {
 	v, ok := c.raw(name)
 	if !ok {
@@ -236,8 +212,6 @@ func (c *claimSet) object(name string) *claimSet {
 	return newClaimSet(m)
 }
 
-// done returns the first error, or an error naming a member that was
-// never read.
 func (c *claimSet) done() error {
 	if c.err != nil {
 		return c.err

@@ -26,44 +26,21 @@ import (
 	"time"
 )
 
-// AdminSeed is what SeedAdmin wrote: the ids to look up, and every value
-// the admin dashboard must never show (Secrets) or must show only where
-// allowed (Personal), each as it would appear in a response.
 type AdminSeed struct {
 	Users, Tenants, Machines, Enrollments, Entries []string
-	// Disabled is a disabled user; Revoked a removed machine.
-	Disabled, Revoked string
+	Disabled, Revoked                              string
 	// Secrets: never in any admin response, in any encoding.
 	Secrets []string
-	// Personal: emails, names, aliases, addresses. A user's email and a
-	// machine's alias (its name) only beside that user's or machine's id;
+	// Personal: a user's email and a machine's alias only beside its id;
 	// a name only on its own User page; an address never.
 	Emails, Names, Aliases, Addresses []string
-	// Month is the relay month seeded.
-	Month string
-	// Reports are abuse reports (the second anonymous, about a grant);
-	// ReportTexts their words, shown only when one report's is revealed.
-	Reports, ReportTexts []string
-	// OverrideNote is the operator's note on Users[0]'s relay override
-	// (1 GB, under the 3 GB they used).
-	OverrideNote string
-	// OldName is a name Machines[0] had before a rename (its machine.renamed
-	// event's previous name), shown only on the User and Machine pages'
-	// events. OldEntryEmail is Entries[1]'s own address, which differs from
-	// its user's email now (the provider's address changed after binding),
-	// shown only in that entry's revealed row.
-	OldName, OldEntryEmail string
-	// EntryEmails are the allowlist entries' own addresses, by Entries.
-	EntryEmails []string
+	Month                             string
+	Reports, ReportTexts              []string
+	OverrideNote                      string
+	OldName, OldEntryEmail            string
+	EntryEmails                       []string
 }
 
-// SeedAdmin fills db, a migrated control-plane database, with a small but
-// complete deployment as raw rows: three users (one disabled), their
-// tenants, sessions (one revoked), a sign-in in progress, enrollments in
-// every state, machines with keys and inventories (one removed), a
-// workspace, allowlist entries (one email entry never bound), audit events
-// of most types, a signing key, relay usage and a meter stream. Every
-// secret column holds a marked value that SeedAdmin returns.
 func SeedAdmin(t testing.TB, db *sql.DB, now time.Time) AdminSeed {
 	t.Helper()
 	s := AdminSeed{Month: now.UTC().Format("2006-01")}
@@ -96,8 +73,7 @@ func SeedAdmin(t testing.TB, db *sql.DB, now time.Time) AdminSeed {
 		}
 		s.Users, s.Tenants = append(s.Users, u), append(s.Tenants, tn)
 		s.Emails, s.Names = append(s.Emails, email), append(s.Names, name)
-		// Users[1] is the oldest, so no order by creation is their order
-		// by email.
+		// Users[1] is the oldest, so no order by creation is their order by email.
 		created := at(-time.Duration(10-i) * 24 * time.Hour)
 		if i == 1 {
 			created = at(-11 * 24 * time.Hour)
@@ -135,7 +111,6 @@ func SeedAdmin(t testing.TB, db *sql.DB, now time.Time) AdminSeed {
 		exec(`INSERT INTO allowlist (id, issuer, email, subject, created_at, bound_at) VALUES (?, ?, ?, ?, ?, ?)`,
 			entry, issuers[i], entryEmail, fmt.Sprintf("seed-subject-%d", i), created-60, created)
 	}
-	// An email entry never bound: an invited person who never came.
 	pending := "al_01SEEDENTRYPENDING00000000"
 	s.Entries = append(s.Entries, pending)
 	s.Emails = append(s.Emails, "seed-invited@lem.test")
@@ -148,8 +123,6 @@ func SeedAdmin(t testing.TB, db *sql.DB, now time.Time) AdminSeed {
 		created_at, expires_at) VALUES (?, ?, ?, ?, 'idp', '/', '203.0.113.0/24', ?, ?)`,
 		secret(32), secret(32), secret(32), text("seed-pkce-verifier-never-shown-0001"), at(-time.Minute), at(9*time.Minute))
 
-	// Enrollments in every state; two became machines, Machines[0] of
-	// Users[0] and Machines[1] of Users[1].
 	states := []string{"confirmed", "confirmed", "pending", "approved", "denied"}
 	for i, st := range states {
 		e := fmt.Sprintf("e_01SEEDENROLL%013d", i)
@@ -204,11 +177,9 @@ func SeedAdmin(t testing.TB, db *sql.DB, now time.Time) AdminSeed {
 				`{"ref":{"kind":"app","id":"a1"},"name":"%s","port":8080,"state":"reachable"}]`,
 				text("seed-secret-terminal-name"), text("seed-secret-other-terminal"), text("seed-secret-app-name")), at(-4*time.Minute))
 	}
-	// Machines[0] was renamed from OldName to its alias now.
 	s.OldName = "seed-old-name-0"
 	exec(`INSERT INTO audit_events (at, type, actor_user_id, tenant_id, machine_id, alias, previous_alias)
 		VALUES (?, 'machine.renamed', ?, ?, ?, ?, ?)`, at(-90*time.Minute), s.Users[0], s.Tenants[0], s.Machines[0], s.Aliases[0], s.OldName)
-	// Security events and a refused sign-up.
 	for _, typ := range []string{"enrollment.user_code_flood", "machine.auth_failed", "machine.clone_or_rollback", "session.sign_in_failed"} {
 		exec(`INSERT INTO audit_events (at, type, machine_id, client_ip, reason) VALUES (?, ?, ?, '192.0.2.7', 'seed')`,
 			at(-30*time.Minute), typ, s.Machines[0])
@@ -216,15 +187,12 @@ func SeedAdmin(t testing.TB, db *sql.DB, now time.Time) AdminSeed {
 	exec(`INSERT INTO audit_events (at, type, client_ip, reason) VALUES (?, 'signup.refused', '192.0.2.99', 'not_invited')`, at(-10*time.Minute))
 	s.Addresses = append(s.Addresses, "192.0.2.99")
 	exec(`INSERT INTO relay_meter (coturn_boot, seq, seen_at) VALUES (?, 41, ?)`, "0123456789abcdef0123456789abcdef", at(-5*time.Second))
-	// Entitlements: two overrides for Users[0].
 	s.OverrideNote = "seed: relay trimmed after a report"
 	exec(`INSERT INTO entitlement_overrides (user_id, key, value, set_at, note) VALUES (?, 'relay', 1000000000, ?, ?)`,
 		s.Users[0], at(-2*time.Hour), s.OverrideNote)
 	exec(`INSERT INTO entitlement_overrides (user_id, key, value, set_at, note) VALUES (?, 'publications', 0, ?, 'seed: suspended')`,
 		s.Users[0], at(-2*time.Hour))
-	// Abuse reports: one by a user about a user, one anonymous about a
-	// grant whose text carries a right-to-left override. The first id is
-	// one the audit reason can carry (alphanumeric), the second is not.
+	// The first id is one the audit reason can carry (alphanumeric), the second is not.
 	s.Reports = []string{"01SEEDREPORT00000000000000", "rpt_seed_1"}
 	s.ReportTexts = []string{"seed-report-words: this app phishes", "seed-report-anon: fake login \u202e page"}
 	exec(`INSERT INTO reports (id, created_at, reporter_user_id, subject_user_id, reason, text) VALUES (?, ?, ?, ?, 'phishing', ?)`,

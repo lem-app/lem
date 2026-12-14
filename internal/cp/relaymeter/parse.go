@@ -20,65 +20,46 @@ import (
 	"strconv"
 )
 
-// The grammar of coturn's log lines that count,
-// pinned to coturn 4.19.2 by golden lines (testdata/golden-4.19.2.log,
-// re-captured at every coturn bump). A line counts only if it starts with
-// coturn's own prefix, an ISO timestamp and the level INFO, and then is
-// exactly one of four messages, each but the banner ending in coturn's
-// "(session <18 digits>)". Usernames hold no space (coturn refuses one,
-// ns_turn_utils.c is_secure_string), so a client-chosen username can fill
-// no field after it; a line coturn may have truncated is refused whole.
+// Pinned to coturn 4.19.2 by golden lines. Usernames hold no space (coturn refuses
+// one), so a client-chosen username can fill no field after it; a possibly
+// truncated line is refused whole.
 
-// Kind is what a counted line says.
 type Kind int
 
 const (
-	// Banner: "Coturn Version …", a new coturn process; its session IDs
-	// start again.
 	Banner Kind = iota + 1
-	// Alloc: "allocation new", plain or TLS: the session's username
-	// passed coturn's HMAC check, so its handle is one the CP minted.
+	// The username passed coturn's HMAC check, so its handle is one the CP minted.
 	Alloc
-	// Usage: "usage" or "peer usage", a delta of rb + sb. Peer tells them
-	// apart: coturn counts peer bytes only on a relay endpoint, which exists
-	// only after an authenticated Allocate (ns_turn_server.c:2268, 2325,
-	// 3375, 4660); client bytes it counts for every message a TCP or TLS
-	// client sends, before any authentication (:5149-5153).
+	// coturn counts peer bytes only after an authenticated Allocate, but client
+	// bytes for every TCP/TLS message, before any authentication.
 	Usage
-	// Closed: "closed (2nd stage)", after the session's final usage.
 	Closed
-	// Perm: "peer <address> lifetime updated", logged at every permission
-	// a session installs or refreshes, by CreatePermission or ChannelBind
-	// (ns_turn_server.c:1034, from :3409 and :1056), before any data from
-	// that peer can reach the client.
+	// Logged at every permission a session installs, before any data from that peer
+	// can reach the client.
 	Perm
 )
 
-// Line is one counted line.
 type Line struct {
 	Kind     Kind
-	Session  string // 18 digits; "" for a banner
-	Username string // Alloc: <expiry>:<handle>; Usage and Closed: as logged
-	Handle   string // Alloc only
-	Bytes    int64  // Usage only: rb + sb
-	RB, SB   int64  // Usage only: received and sent bytes
-	Peer     bool   // Usage only: a "peer usage" line
-	Addr     string // Perm only: the permitted peer address, as coturn prints it
+	Session  string
+	Username string
+	Handle   string
+	Bytes    int64
+	RB, SB   int64
+	Peer     bool
+	Addr     string
 }
 
-// maxLine: coturn renders a record into 1,024 bytes, newline included
-// (ns_turn_utils.c turn_log_func_default), so a line of 1,023 bytes or
-// more may have been cut short, and its end may be a client's text.
+// coturn renders a record into 1,024 bytes, newline included, so a longer line
+// may have been cut short and its end may be a client's text.
 const maxLine = 1023
 
 const prefix = `^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}[+-]\d{4} INFO `
 
-// Parser parses lines for one realm.
 type Parser struct {
 	banner, alloc, usage, closed, perm *regexp.Regexp
 }
 
-// NewParser returns a parser for coturn's configured realm.
 func NewParser(realm string) *Parser {
 	r := regexp.QuoteMeta(realm)
 	return &Parser{
@@ -92,8 +73,6 @@ func NewParser(realm string) *Parser {
 	}
 }
 
-// Parse returns the line's meaning, or false for a line that does not
-// count.
 func (p *Parser) Parse(s string) (Line, bool) {
 	if len(s) >= maxLine {
 		return Line{}, false
