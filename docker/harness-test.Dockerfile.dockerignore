@@ -1,10 +1,17 @@
 # Build context for docker/harness-test.Dockerfile: the scripts, the deploy
 # host scripts (lem_rotate_coturn_log), the Claude Code settings that
 # wire the host guard hook, and the workflows (their guards, sections 16
-# and 17).
+# and 17), and what carries LEM_RETRIED_PASS into the browser runners
+# (section 28).
 *
 !scripts/
 !deploy/bin/
 !.claude/settings.json
 !.github/workflows/
+!web/tests-runtime/compose.yaml
+!web/tests-runtime/tests/playwright.config.ts
+!web/tests-runtime/tests/lib/retry-reporter.ts
+!e2e/compose.yaml
+!e2e/tests/playwright.config.ts
+!e2e/tests/lib/retry-reporter.ts
 !web/dashboard/scripts/check-rules.mjs

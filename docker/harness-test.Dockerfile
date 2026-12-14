@@ -26,6 +26,16 @@ COPY --chown=10001:10001 scripts /work/repo/scripts
 # The workflows' guards: the reused suites behave the same on a pull request
 # as on main (section 16); every gate.yml event runs the whole gate (17).
 COPY --chown=10001:10001 .github/workflows /work/repo/.github/workflows
+# What carries LEM_RETRIED_PASS into the browser suites' runners and reads
+# it there: the compose files, the Playwright configs, the two
+# retry-reporter.ts copies (section 28). Outside the repository's tree,
+# which other sections plant.
+COPY --chown=10001:10001 web/tests-runtime/compose.yaml /work/carriers/web/tests-runtime/compose.yaml
+COPY --chown=10001:10001 web/tests-runtime/tests/playwright.config.ts /work/carriers/web/tests-runtime/tests/playwright.config.ts
+COPY --chown=10001:10001 web/tests-runtime/tests/lib/retry-reporter.ts /work/carriers/web/tests-runtime/tests/lib/retry-reporter.ts
+COPY --chown=10001:10001 e2e/compose.yaml /work/carriers/e2e/compose.yaml
+COPY --chown=10001:10001 e2e/tests/playwright.config.ts /work/carriers/e2e/tests/playwright.config.ts
+COPY --chown=10001:10001 e2e/tests/lib/retry-reporter.ts /work/carriers/e2e/tests/lib/retry-reporter.ts
 # lem_rotate_coturn_log (deploy/bin/lem-common.sh): the coturn log's size bound.
 COPY --chown=10001:10001 deploy/bin /work/repo/deploy/bin
 # The dashboard's test-only pattern, which section 13 compares with

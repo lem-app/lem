@@ -38,7 +38,8 @@ which tests or assertions run.
 **Retries.** With `CI` set, the Playwright suites, this one and
 `web/tests-runtime`, retry a failed test once; locally there are no retries.
 A test that passed only on its retry fails the run
-([`tests/lib/retry-reporter.ts`](tests/lib/retry-reporter.ts)).
+([`tests/lib/retry-reporter.ts`](tests/lib/retry-reporter.ts)); in the merge
+queue and on main's push runs it is reported instead, not fatal.
 
 ### Machines
 

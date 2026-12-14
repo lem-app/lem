@@ -72,7 +72,9 @@
 # 10-minute stream and 100 MB through the relay, where the default (pull
 # requests, local runs) streams 90 s and relays 10 MB. Same assertions either
 # way (e2e/README.md, "Short and full runs"). Under CI the browser suites
-# retry a failed test once (e2e/tests/playwright.config.ts).
+# retry a failed test once (e2e/tests/playwright.config.ts); a test that
+# passes only on its retry fails its lane unless LEM_RETRIED_PASS is exactly
+# `report` (the merge queue, main's push runs: tests/lib/retry-reporter.ts).
 #
 # Images: lem-e2e/<name>:dev-<checkout id> (scripts/lib/build.sh; E2E_TAG
 # overrides), this checkout's alone, so checkouts running at once never run
@@ -442,6 +444,7 @@ check_images() {
 # own topology, in parallel; a lane's output is $OUT/<lane>.log and $OUT/<lane>/.
 run_lanes() {
   local l nets=() pids=() names=() net lan phases i rc=0
+  [ "${LEM_RETRIED_PASS:-}" != report ] || say "a test that passes only on its retry is reported, not fatal (the merge queue, main)"
   say "mode: $([ "${E2E_FULL:-}" = 1 ] && echo 'full (E2E_FULL=1)' || echo 'short (E2E_FULL=1 for the full soak and transfers)')"
   build_images
   trap 'kill "${pids[@]}" 2>/dev/null; wait' INT TERM
@@ -574,10 +577,13 @@ phase() {
   serve_requests
   code="$(docker inspect --format '{{.State.ExitCode}}' "$RUNNER")"
   docker logs "$RUNNER" >"$OUT/$name.log" 2>&1
-  docker cp "$RUNNER:/e2e/tests/results" "$OUT/playwright-$name" >/dev/null 2>&1 || true
+  local copied=0
+  docker cp "$RUNNER:/e2e/tests/results" "$OUT/playwright-$name" >/dev/null 2>&1 || copied=$?
   grep -E -- '--- (PASS|FAIL|SKIP)|^(PASS|FAIL)$|✘|[0-9]+ (passed|failed|flaky|skipped)|^PASSED ONLY ON RETRY:' "$OUT/$name.log" | tail -80 || true
   say "phase $name: exit $code"
   [ "$code" = "0" ] || rc=1
+  # Where a pass only on retry is not fatal, a lost record fails the lane.
+  if [ "$1" = playwright ] && ! lem_retried_record_ok "$copied" "$OUT/playwright-$name" "$OUT/$name.log"; then rc=1; fi
 }
 
 rc=0
