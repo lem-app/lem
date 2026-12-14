@@ -26,72 +26,41 @@ import (
 	"time"
 )
 
-// The meter's report, POST /v1/relay/report. It is
-// not a browser message, so it is not in the wire catalogue: the meter and
-// the CP are one binary, and this file is the contract between them.
-//
-// The body is signed whole: SignatureHeader carries unpadded base64url of
-// HMAC-SHA256(K_m, body), K_m = turn.MeterKey(TURN secret). The body holds
-// coturn_boot and seq, so the signature covers boot ‖ seq ‖ usage.
+// The body is signed whole and holds coturn_boot and seq, so the signature covers
+// boot, seq and usage.
 
-// SignatureHeader carries a report's signature.
 const SignatureHeader = "X-Lem-Relay-Signature"
 
-// MaxReportBytes caps a report's body; MaxUsage its usage entries.
 const (
 	MaxReportBytes = 1 << 20
 	MaxUsage       = 4096
 )
 
-// maxCount is the largest count a report may carry (2^53: JSON-safe).
+// 2^53: JSON-safe.
 const maxCount = 1 << 53
 
-// Report is one report: the usage the meter read from coturn's log since
-// the previous report of the same coturn process.
 type Report struct {
-	// CoturnBoot names the coturn process whose log lines these are: 32
-	// lower-case hex characters, chosen by the meter at the process's
-	// "Coturn Version" banner.
 	CoturnBoot string `json:"coturn_boot"`
-	// Seq numbers the boot's reports from 1, each one higher.
-	Seq int64 `json:"seq"`
-	// SpanMS is the time the report covers, in milliseconds: since the
-	// meter's previous report (or its start). The CP clamps each user's
-	// bytes to R × max(this, the time since the previous report arrived,
-	// F), capped at MaxSpan.
-	SpanMS int64 `json:"span_ms"`
-	// Allocs is how many allocations coturn made in the interval
-	// ("allocation new" lines).
-	Allocs int64 `json:"allocs"`
-	// Unmapped is the bytes of sessions with no allocation the meter saw:
-	// charged to no one.
+	Seq        int64  `json:"seq"`
+	SpanMS     int64  `json:"span_ms"`
+	Allocs     int64  `json:"allocs"`
+	// Charged to no one.
 	Unmapped int64 `json:"unmapped"`
-	// Usage is each handle's bytes, rb + sb of its sessions' usage and
-	// peer usage lines.
-	Usage []Use `json:"usage"`
+	Usage    []Use `json:"usage"`
 }
 
-// Use is one handle's bytes.
 type Use struct {
 	Handle string `json:"handle"`
 	Bytes  int64  `json:"bytes"`
 }
 
-// Answer is the CP's reply to a counted (or already counted) report.
 type Answer struct {
-	// Over lists the handles of every user at or over the allowance this
-	// month: the meter ends their sessions and every new one it sees.
-	Over []string `json:"over"`
-	// FailClosed, when set, is why the CP refuses relay to everyone now;
-	// the meter raises the TURN host's warning.
-	FailClosed string `json:"fail_closed,omitempty"`
-	// Alert, when set, is a warning for the operator that refuses no one
-	// (the mint trigger): the meter raises the TURN host's warning.
-	Alert string `json:"alert,omitempty"`
+	Over       []string `json:"over"`
+	FailClosed string   `json:"fail_closed,omitempty"`
+	Alert      string   `json:"alert,omitempty"`
 }
 
-// MaxSpan caps the span a report may claim for its clamp: the meter ends
-// every session once its reports go unacknowledged for StaleAfter, so no
+// The meter ends every session once its reports go unacknowledged for StaleAfter, so no
 // honest report covers much more than that and an interval or two.
 const MaxSpan = 10 * time.Minute
 
@@ -100,14 +69,12 @@ var (
 	handleRe = regexp.MustCompile(`^[a-z2-7]{16}$`)
 )
 
-// Sign returns body's signature under key.
 func Sign(key, body []byte) string {
 	m := hmac.New(sha256.New, key)
 	m.Write(body)
 	return base64.RawURLEncoding.EncodeToString(m.Sum(nil))
 }
 
-// Verify checks sig against body under key, in constant time.
 func Verify(key, body []byte, sig string) bool {
 	got, err := base64.RawURLEncoding.DecodeString(sig)
 	if err != nil || len(got) != sha256.Size {
@@ -118,13 +85,9 @@ func Verify(key, body []byte, sig string) bool {
 	return hmac.Equal(got, m.Sum(nil))
 }
 
-// Encode is a report's one encoding: what the meter sends and signs.
 func (r Report) Encode() ([]byte, error) { return json.Marshal(r) }
 
-// ParseReport decodes a report strictly: exactly Encode's bytes for the
-// value it decodes to (so no unknown, missing, duplicate or case-folded
-// member, and no other spelling of a number), counts in range, handles in
-// the handle alphabet and each named once.
+// Strict: the body must be exactly Encode's bytes for the value it decodes to.
 func ParseReport(body []byte) (Report, error) {
 	var r Report
 	dec := json.NewDecoder(bytes.NewReader(body))

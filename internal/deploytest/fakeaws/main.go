@@ -13,35 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Command fakeaws is the bundle test's stand-in for AWS and DNS
-// (scripts/bundle-test.sh, deploy/test/): tests only, never deployed.
-//
-//	fakeaws serve   the Route 53 API lego's route53 provider calls, every
-//	                call decided by the IAM policy the operator is told to
-//	                attach (deploy/aws/route53-acme-policy.json, rendered),
-//	                and the zone's authoritative DNS server, which is also
-//	                the only resolver of the test's world
-//	fakeaws echo    a plain-HTTP backend that answers with what reached it,
-//	                put in lem-control's place behind the production nginx
-//
-// Environment for serve:
-//
-//	FAKEAWS_ZONE        the zone apex, e.g. lem.test (required)
-//	FAKEAWS_ZONE_ID     its hosted zone id (required)
-//	FAKEAWS_RECORDS     A records: space-separated name=address, "*." wildcards allowed
-//	FAKEAWS_STATIC_ZONES other zone apexes served from FAKEAWS_RECORDS and
-//	                    FAKEAWS_CNAMES only, never written through the API
-//	                    (a domain whose DNS is elsewhere), space-separated
-//	FAKEAWS_CNAMES      CNAME records: space-separated name=target
-//	FAKEAWS_VIEWS       per-client A records: space-separated client/name=address
-//	FAKEAWS_SELF_IP     this server's address: ns.<zone> (required)
-//	FAKEAWS_POLICY      the IAM policy file (required)
-//	FAKEAWS_ACCESS_KEY  the one access key id accepted (required)
-//	FAKEAWS_LOG         a file to append one JSON line per call and query to
-//	FAKEAWS_HTTP        the API's listen address (default :8080)
-//	FAKEAWS_DNS         the DNS listen address, UDP and TCP (default :53)
-//
-// Environment for echo: ECHO_LISTEN (default :8082).
 package main
 
 import (
@@ -164,7 +135,6 @@ func serve() error {
 	return <-errc
 }
 
-// ParseRecords reads FAKEAWS_RECORDS.
 func ParseRecords(s string) (map[string]string, error) {
 	out := map[string]string{}
 	for _, f := range strings.Fields(s) {
@@ -184,8 +154,7 @@ func or(a, b string) string {
 	return b
 }
 
-// newLogger writes each event to stderr and, if path is set, as one JSON
-// line to that file (made world-readable: the test's checks read it).
+// World-readable: the test's checks read the file.
 func newLogger(path string) (func(string, map[string]any), error) {
 	var mu sync.Mutex
 	var f *os.File

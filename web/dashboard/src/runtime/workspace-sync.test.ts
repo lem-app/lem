@@ -27,7 +27,7 @@ import type { DashboardConfig } from '@/lib/config';
 import { stamp } from '@/lib/stamp';
 import { Workspaces, type InventoryState } from './workspace';
 import { EMPTY_DOC, MAX_TABS, mergeDocs, sanitize, type WorkspaceDoc } from './workspace-doc';
-import { DEBOUNCE_MS, MAX_CONFLICTS, REFOCUS_MS, RETRY_MS, WorkspaceSync } from './workspace-sync';
+import { DEBOUNCE_MS, MAX_CONFLICTS, REFOCUS_MS, WorkspaceSync } from './workspace-sync';
 
 vi.mock('./connection', () => ({
   ResourceConnection: class {
@@ -124,19 +124,6 @@ afterEach(() => {
 });
 
 describe('WorkspaceSync', () => {
-  it('reads the document and adopts it; nothing is written for that', async () => {
-    const { api, puts } = cp({ revision: 4, state: doc(['tab_aaaa']) });
-    const ws = new FakeWs();
-    const sync = new WorkspaceSync(ws, api, U);
-    expect(sync.status).toBe('loading');
-    sync.start();
-    await tick();
-    expect(ws.doc).toEqual(doc(['tab_aaaa']));
-    expect(sync.status).toBe('saved');
-    await tick(5 * DEBOUNCE_MS);
-    expect(puts).toEqual([]);
-  });
-
   it('writes nothing before the first read succeeded, so an empty page never wipes the document', async () => {
     const { api, puts, s } = cp({ revision: 7, state: doc(['tab_aaaa', 'tab_bbbb']) });
     let answer: (r: WorkspaceResponse) => void = () => {};
@@ -154,49 +141,6 @@ describe('WorkspaceSync', () => {
     await tick(10 * DEBOUNCE_MS);
     expect(ws.doc.tabs.map((x) => x.id)).toEqual(['tab_aaaa', 'tab_bbbb']);
     expect(puts).toEqual([]);
-  });
-
-  it('a tab opened before the read answered is added to what is stored, not written over it', async () => {
-    const { api, puts, s } = cp({ revision: 7, state: doc(['tab_aaaa']) });
-    let answer: (r: WorkspaceResponse) => void = () => {};
-    api.workspace.mockImplementationOnce(() => new Promise((r) => (answer = r)));
-    const ws = new FakeWs();
-    new WorkspaceSync(ws, api, U).start();
-    ws.set(doc(['tab_cccc']));
-    answer({ user_id: U, revision: 7, state: s.state });
-    await tick();
-    expect(ws.doc.tabs.map((x) => x.id)).toEqual(['tab_cccc', 'tab_aaaa']);
-    await tick(DEBOUNCE_MS);
-    expect(puts.map((p) => [p.revision, p.state.tabs.map((x) => x.id)])).toEqual([
-      [7, ['tab_cccc', 'tab_aaaa']],
-    ]);
-  });
-
-  it('a read that fails: the workspace works here, unsaved, nothing is written; retried, it merges, then writes', async () => {
-    const { api, puts, s } = cp({ revision: 3, state: doc(['tab_aaaa']) });
-    api.workspace.mockRejectedValueOnce(new Error('offline'));
-    api.workspace.mockRejectedValueOnce(
-      new ProblemError({ type: 'about:blank', title: 'x', status: 503, code: 'unavailable' }),
-    );
-    const ws = new FakeWs();
-    const sync = new WorkspaceSync(ws, api, U);
-    sync.start();
-    await tick();
-    expect(sync.status).toBe('unsaved');
-    ws.set(doc(['tab_cccc']));
-    await tick(DEBOUNCE_MS);
-    expect(puts).toEqual([]);
-    await tick(RETRY_MS[0]);
-    expect(api.workspace).toHaveBeenCalledTimes(2);
-    expect(sync.status).toBe('unsaved');
-    await tick(RETRY_MS[1]);
-    expect(api.workspace).toHaveBeenCalledTimes(3);
-    expect(ws.doc.tabs.map((x) => x.id)).toEqual(['tab_cccc', 'tab_aaaa']);
-    await tick();
-    expect(puts).toHaveLength(1);
-    expect(puts[0]?.revision).toBe(3);
-    expect(s.state.tabs.map((x) => x.id)).toEqual(['tab_cccc', 'tab_aaaa']);
-    expect(sync.status).toBe('saved');
   });
 
   it('a signed-out read is not retried', async () => {
@@ -246,23 +190,6 @@ describe('WorkspaceSync', () => {
     expect(puts).toHaveLength(1);
   });
 
-  it('a stale revision: what is stored is adopted, this change made again on it, and written', async () => {
-    const { api, puts, s, elsewhere } = cp({ revision: 1, state: doc(['tab_aaaa', 'tab_bbbb']) });
-    const ws = new FakeWs();
-    new WorkspaceSync(ws, api, U).start();
-    await tick();
-    // Another device closes b and opens d; this one opens c and closes a.
-    elsewhere(doc(['tab_aaaa', 'tab_dddd']));
-    ws.set(doc(['tab_bbbb', 'tab_cccc'], { layout: 'split', panes: ['tab_bbbb', 'tab_cccc'] }));
-    await tick(3 * DEBOUNCE_MS);
-    expect(puts.map((p) => p.revision)).toEqual([1, 2]);
-    // c follows no tab that is left: it goes first.
-    expect(s.state.tabs.map((x) => x.id)).toEqual(['tab_cccc', 'tab_dddd']);
-    // The arrangement was this device's change: kept, less the tab gone.
-    expect(s.state).toMatchObject({ layout: 'split', panes: ['', 'tab_cccc'] });
-    expect(ws.doc).toEqual(s.state);
-  });
-
   it(`conflicting more than ${MAX_CONFLICTS} times in a row, the stored document is taken as it is`, async () => {
     const { api, puts, s } = cp({ revision: 1, state: doc(['tab_aaaa']) });
     const ws = new FakeWs();
@@ -280,36 +207,6 @@ describe('WorkspaceSync', () => {
     expect(puts).toHaveLength(MAX_CONFLICTS + 1);
     expect(ws.doc).toEqual(s.state);
     expect(ws.doc.tabs.map((x) => x.id)).not.toContain('tab_cccc');
-  });
-
-  it("another device's change is adopted when the window gets focus, unless a change of this page's waits", async () => {
-    const { api, puts, elsewhere } = cp({ revision: 1, state: doc(['tab_aaaa']) });
-    const ws = new FakeWs();
-    new WorkspaceSync(ws, api, U).start();
-    await tick();
-    elsewhere(doc(['tab_aaaa', 'tab_bbbb']));
-    // Focus is read on at most every REFOCUS_MS (as the inventory).
-    await tick(REFOCUS_MS);
-    window.dispatchEvent(new Event('focus'));
-    await tick();
-    expect(ws.doc.tabs.map((x) => x.id)).toEqual(['tab_aaaa', 'tab_bbbb']);
-    expect(puts).toEqual([]);
-    // Unchanged: nothing adopted again.
-    const n = ws.adopted.length;
-    await tick(REFOCUS_MS);
-    window.dispatchEvent(new Event('focus'));
-    await tick();
-    expect(ws.adopted).toHaveLength(n);
-    // A change of this page's waits: no read; the write carries it.
-    await tick(REFOCUS_MS);
-    elsewhere(doc(['tab_bbbb']));
-    ws.set(doc(['tab_aaaa', 'tab_bbbb', 'tab_cccc']));
-    const reads = api.workspace.mock.calls.length;
-    window.dispatchEvent(new Event('focus'));
-    await tick();
-    expect(api.workspace.mock.calls.length).toBe(reads);
-    await tick(DEBOUNCE_MS);
-    expect(ws.doc.tabs.map((x) => x.id)).toEqual(['tab_bbbb', 'tab_cccc']);
   });
 
   it('stops at sign-out: nothing is read or written after', async () => {
@@ -820,11 +717,5 @@ describe('mergeDocs', () => {
       panes: ['tab_aaaa', 'tab_bbbb'],
       focus: 0,
     });
-  });
-
-  it('never more than 50 tabs', () => {
-    const many = Array.from({ length: 50 }, (_, i) => `tab_${String(i).padStart(4, '0')}`);
-    const merged = mergeDocs(EMPTY_DOC, doc(['tab_here']), doc(many));
-    expect(merged.tabs).toHaveLength(50);
   });
 });

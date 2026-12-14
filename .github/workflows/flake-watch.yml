@@ -1,0 +1,147 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# Flake watch: every night, the whole browser runtime suite five times on
+# each engine on main's tip, retries on as in the gate, and one list of every
+# test that failed a first attempt: the flaky ones (passed only on retry)
+# and the failing ones, by engine, with their failures out of their runs.
+# A test that passes only on retry fails the merge queue's run and throws out
+# its whole group; this names it the morning after it lands, not when it
+# ejects someone else's group. A red run is the signal, its summary the
+# list (also the artifact flake-watch-report: report.json, machine-readable).
+# It files no issue: that would need write permission.
+#
+# Not a gate: no pull request, queue or push runs it, gate.yml does not call
+# it, and neither release-check.yml's full-green (scripts/ci-full-green.sh)
+# nor the hosts' deploy check (deploy/bin/lem-green) reads it: each names
+# its workflows in a table of its own, and this one is in neither.
+#
+# Size: 3 engines x 5 rounds x 2 shards = 30 jobs, each scripts/runtime-e2e.sh
+# on its own runner split between two Playwright runners (RT_SPLIT): about
+# 10 minutes of tests and 2 of build each, so about 15 minutes of wall time
+# and 6 runner-hours a night. At most 30 at once (max-parallel), half the
+# account's 60 concurrent runners, so a pull request opened at night still
+# finds its own; a round is a whole run of the suite, each with fresh fakes,
+# so an order-dependent flake has five chances to show.
+
+name: Flake watch
+
+on:
+  schedule:
+    # After the night's runs of runtime-e2e.yml (02:23), e2e.yml (02:47)
+    # and go.yml (03:11).
+    - cron: "7 4 * * *"
+  workflow_dispatch:
+
+# One night's run at a time; a manual run waits for it rather than end it.
+concurrency:
+  group: flake-watch
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    name: run (${{ matrix.engine }} ${{ matrix.shard }}/2, round ${{ matrix.round }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      max-parallel: 30
+      matrix:
+        engine: [chromium, webkit, firefox]
+        round: [1, 2, 3, 4, 5]
+        shard: [1, 2]
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Under CI the suite retries a failed test once and fails the run on
+      # one that passed only on its retry (retry-reporter.ts): this job is red
+      # then, and the report below names it.
+      - name: Run the runtime harness (scripts/runtime-e2e.sh)
+        env:
+          RT_OUT: ${{ runner.temp }}/rt-out
+          RT_ALL_ENGINES: "1"
+          RT_PROJECT: ${{ matrix.engine }}
+          RT_SHARD: ${{ matrix.shard }}/2
+          RT_SPLIT: "2"
+        run: ./scripts/runtime-e2e.sh
+      # The two runners' JSON reports, whatever the run's end, for the
+      # report job.
+      - name: Collect the reports
+        if: always()
+        shell: bash
+        env:
+          RT_OUT: ${{ runner.temp }}/rt-out
+          DEST: ${{ runner.temp }}/reports
+        run: |
+          mkdir -p "$DEST"
+          for p in playwright playwright-2; do
+            [ -s "$RT_OUT/$p/results.json" ] && cp "$RT_OUT/$p/results.json" "$DEST/$p.json"
+          done
+          ls "$DEST"
+      - name: Upload the reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: flake-watch-results-${{ matrix.engine }}-${{ matrix.shard }}-${{ matrix.round }}
+          path: ${{ runner.temp }}/reports
+          retention-days: 30
+          if-no-files-found: warn
+      - name: Upload logs and Playwright traces
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: flake-watch-${{ matrix.engine }}-${{ matrix.shard }}-${{ matrix.round }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/rt-out
+          retention-days: 14
+          if-no-files-found: warn
+
+  report:
+    name: report
+    needs: run
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download the reports
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: flake-watch-results-*
+          path: ${{ runner.temp }}/reports
+      # Every job's two reports must be there: a run cut short (a harness
+      # failure, a timeout) would otherwise shrink the count of runs unseen.
+      - name: One report (scripts/flake-report.sh)
+        shell: bash
+        env:
+          REPORTS: ${{ runner.temp }}/reports
+          OUT: ${{ runner.temp }}/flake-watch-report
+          RUN: ${{ needs.run.result }}
+        run: |
+          set -uo pipefail
+          mkdir -p "$OUT"
+          mapfile -t r < <(find "$REPORTS" -name '*.json' -size +0 | sort)
+          rc=0
+          scripts/flake-report.sh --title "Flake watch: main's tip, each engine five times" --json "$OUT/report.json" "${r[@]}" | tee "$OUT/report.md" >>"$GITHUB_STEP_SUMMARY" || rc=1
+          want=60
+          if [ "${#r[@]}" != "$want" ]; then
+            printf '\n**%s of %s runners left a report**: a run that ended before its tests is not in the counts.\n' "${#r[@]}" "$want" | tee -a "$OUT/report.md" >>"$GITHUB_STEP_SUMMARY"
+            rc=1
+          fi
+          [ "$RUN" = success ] || { echo "the runs ended $RUN" >&2; rc=1; }
+          exit "$rc"
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: flake-watch-report
+          path: ${{ runner.temp }}/flake-watch-report
+          retention-days: 30
+          if-no-files-found: warn

@@ -39,6 +39,11 @@
 #              shards; with --full, in place of the smoke lane, e2e.yml's
 #              control-plane set (the protocol suite in shards, the
 #              allowance, samesite and cut lanes too), each topology at once
+#   burn_in    the runtime specs the change adds or edits, alone, every test
+#              repeated on Chromium, WebKit and Firefox in turn with no retry
+#              (scripts/burn-in.sh, as gate.yml's burn-in job; one machine
+#              here, so it takes longer than CI's). It and runtime share
+#              runtime-e2e.sh's lock: one waits for the other.
 #
 #   scripts/gate.sh              # what the change needs on a pull request
 #   scripts/gate.sh --all        # every check above, whatever changed (not
@@ -47,6 +52,8 @@
 #                                # tier): run its checks above, name the
 #                                # full-tier suites the queue would add
 #   scripts/gate.sh --dry-run    # say what would run, run nothing
+#   scripts/gate.sh --files <f>  # the changed paths from <f>, one a line
+#   GATE_ONLY=burn_in scripts/gate.sh        # the burn-in of the changed specs alone
 #   GATE_ONLY="go runtime" scripts/gate.sh   # just those (of what is needed)
 #   scripts/gate.sh --quick      # the inner loop, not the gate (below)
 #
@@ -119,6 +126,11 @@ run_check() {
       local lanes="$E2E_CP_LANES_FAST"
       [ "$TIER" = queue ] && lanes="$E2E_CP_LANES_QUEUE"
       E2E_LANES="$lanes" E2E_OUT="$LOGS/e2e-cp-out" scripts/e2e.sh ;;
+    burn_in)
+      local -a s
+      read -ra s <<<"$GATE_BURN_IN_SPECS"
+      BURN_IN_OUT="$LOGS/burn-in-out" scripts/burn-in.sh --repeat "$GATE_BURN_IN_REPEAT" "${s[@]}"
+      ;;
     # --quick's two (the files and specs from its plan, in the environment).
     dev)
       local -a f
@@ -248,17 +260,20 @@ if [ "${1:-}" = --quick ]; then
   RACE=0 tier=fast
 else
   all=0 dry=0 tier=fast
-  for a in "$@"; do
-    case "$a" in
+  paths=()
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
       --all) all=1 ;;
       --full) tier=queue ;;
       --dry-run) dry=1 ;;
-      *) echo "gate: unknown argument $a (--all, --full, --dry-run, --quick)" >&2; exit 2 ;;
+      --files) [ "$#" -ge 2 ] || { echo "gate: --files <file>" >&2; exit 2; }; paths=(--files "$2"); shift ;;
+      *) echo "gate: unknown argument $1 (--all, --full, --dry-run, --files <file>, --quick)" >&2; exit 2 ;;
     esac
+    shift
   done
   [ "$all$tier" != 1queue ] || { echo "gate: --all or --full, not both" >&2; exit 2; }
 
-  if [ "$all" = 1 ]; then plan="$(CI_FULL=1 CI_TIER=fast scripts/ci-paths.sh)"; else plan="$(CI_TIER="$tier" scripts/ci-paths.sh)"; fi || exit 1
+  if [ "$all" = 1 ]; then plan="$(CI_FULL=1 CI_TIER=fast scripts/ci-paths.sh "${paths[@]}")"; else plan="$(CI_TIER="$tier" scripts/ci-paths.sh "${paths[@]}")"; fi || exit 1
   grep -qx 'plan_ok=true' <<<"$plan" || { echo "gate: scripts/ci-paths.sh gave no plan" >&2; exit 1; }
   # Where the full tier's Go job stands in for the gate's on CI (go_full),
   # the full tier is not run here: go and the harness tests run instead.
@@ -266,7 +281,14 @@ else
   need() { grep -qx "$1=true" <<<"$plan" && { [ -z "${GATE_ONLY:-}" ] || grep -qw -- "$1" <<<"$GATE_ONLY"; }; }
 
   checks=()
-  for c in dashboard go harness runtime e2e e2e_cp; do need "$c" && checks+=("$c"); done
+  for c in dashboard go harness runtime e2e e2e_cp burn_in; do need "$c" && checks+=("$c"); done
+  # The burn-in's specs and repeats, from the plan its CI job uses.
+  if [[ " ${checks[*]} " == *" burn_in "* ]]; then
+    bp="$(scripts/burn-in.sh --plan "${paths[@]}")" || { echo "gate: scripts/burn-in.sh --plan gave no specs" >&2; exit 1; }
+    GATE_BURN_IN_SPECS="$(sed -n 's/^specs=//p' <<<"$bp")" GATE_BURN_IN_REPEAT="$(sed -n 's/^repeat=//p' <<<"$bp")"
+    export GATE_BURN_IN_SPECS GATE_BURN_IN_REPEAT
+    echo "==> burn-in: $GATE_BURN_IN_SPECS, each test x$GATE_BURN_IN_REPEAT on chromium, webkit and firefox, no retry"
+  fi
   RACE=0
   grep -qx 'go_race_cp=true' <<<"$plan" && RACE=cp
   echo "==> gate ($tier tier): always${checks[*]:+, ${checks[*]}}$([ "$RACE" = cp ] && echo ' (go with -race over the control plane)')"

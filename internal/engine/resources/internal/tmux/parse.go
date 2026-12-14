@@ -21,20 +21,9 @@ import (
 	"strings"
 )
 
-// Output formats. tmux turns a tab into '_' when its client has no UTF-8
-// locale, so a parser that splits on tabs sees live sessions as gone. Lem's
-// formats therefore:
-//
-//   - separate fields with '|', which tmux prints as is in any locale;
-//   - start every line with a fixed tag, so a line that is not ours fails
-//     the parse instead of being misread;
-//   - put the one free-text field (the session name) last, so a '|' inside
-//     it cannot shift the other fields;
-//   - and every client runs with -u as well (ClientArgs).
-//
-// The observe call is two commands in one client invocation: the server
-// line first (it is printed even when there are no sessions, where
-// list-panes -a fails with "no current target"), then one line per pane.
+// tmux turns a tab into '_' without a UTF-8 locale, so fields are split on '|', every line starts with a
+// fixed tag, and the one free-text field (the session name) comes last. The server line comes first:
+// list-panes -a fails with "no current target" when there are no sessions.
 const (
 	sep          = "|"
 	serverFormat = "lem" + sep + "S" + sep + "#{pid}" + sep + "#{start_time}"
@@ -44,31 +33,25 @@ const (
 	createFormat = "lem" + sep + "N" + sep + "#{pane_id}" + sep + "#{pid}" + sep + "#{start_time}"
 )
 
-// observeArgs is the single tmux call behind Observe.
 func observeArgs() []string {
 	return []string{"display-message", "-p", serverFormat, ";", "list-panes", "-a", "-F", paneFormat}
 }
 
-// Server identifies one tmux server process.
 type Server struct {
 	PID   int
 	Start int64
 }
 
-// Pane is one line of list-panes.
 type Pane struct {
-	ID         string // "%N"
+	ID         string
 	Dead       bool
 	DeadStatus *int // nil when the pane is live or died by a signal
 	DeadSignal *int
-	Pipe       bool   // a pipe-pane is open on it
-	CopyToken  string // the engine's token on it (@lem-copy), or ""
+	Pipe       bool
+	CopyToken  string
 	Session    string
 }
 
-// ParseObserve reads the output of observeArgs. It accepts exactly one
-// server line, first, then zero or more pane lines; anything else is an
-// error.
 func ParseObserve(out string) (Server, []Pane, error) {
 	lines := strings.Split(out, "\n")
 	if len(lines) == 0 || lines[0] == "" {
@@ -144,7 +127,6 @@ func parsePaneLine(l string) (Pane, error) {
 	return p, nil
 }
 
-// ParseCreate reads new-session -P -F createFormat.
 func ParseCreate(out string) (pane string, srv Server, err error) {
 	f := strings.Split(strings.TrimSpace(out), sep)
 	if len(f) != 5 || f[0] != "lem" || f[1] != "N" || !validPaneID(f[2]) {
@@ -170,7 +152,6 @@ func posInt(s string) (int, error) {
 	return n, err
 }
 
-// posIntOrZero accepts only canonical decimal digits (no sign, no space).
 func posIntOrZero(s string) (int, error) {
 	if s == "" || len(s) > 9 || (len(s) > 1 && s[0] == '0') {
 		return 0, fmt.Errorf("not a canonical integer: %q", s)

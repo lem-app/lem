@@ -32,26 +32,12 @@ import (
 	"github.com/lem-app/lem/internal/cp/config"
 )
 
-// Sign-in with GitHub, through a GitHub App's web flow:
-// OAuth 2.0, not OIDC, so there is no ID token, nonce or iss, and the
-// id_token claim checks do not apply. The controls are the ones the callback
-// shares with OIDC issuers (state bound to the preauth cookie and single
-// use, the per-issuer callback path), PKCE S256 on the authorization
-// request and in the code exchange, and the exchange itself, which the CP
-// makes with its client secret. No discovery call is made.
-//
-// The CP then reads the account: GET /user for its numeric id (the sub, so
-// a login rename keeps the account), login and name; GET /user/emails for
-// the address marked primary, and whether it is verified. Then it revokes
-// the token at once (DELETE /applications/{client_id}/token): nothing of it
-// is stored or logged, and it opens nothing afterwards. A GitHub App needs
-// no installation to sign a user in, and its user token reaches only what
-// both the user and the app may (the app asks for "Email addresses: read").
+// OAuth 2.0, not OIDC: no ID token, nonce or iss. The controls are the state
+// bound to the preauth cookie, PKCE S256 and the secret-authenticated exchange.
+// The token is revoked at once and never stored or logged.
 
-// gitHubTimeout bounds each API call (the provider client bounds it too).
 const gitHubTimeout = ProviderTimeout
 
-// maxGitHubBody caps an API answer.
 const maxGitHubBody = 1 << 20
 
 var decimalID = regexp.MustCompile(`^[1-9][0-9]{0,18}$`)
@@ -67,8 +53,6 @@ func gitHubOAuth(iss config.Issuer, redirect string) oauth2.Config {
 	}
 }
 
-// gitHubIdentity exchanges the code (with the PKCE verifier and the client
-// secret), reads the account, and revokes the token whatever happened.
 func (s *Service) gitHubIdentity(ctx context.Context, p *provider, code, verifier string) (idClaims, error) {
 	tok, err := p.oauth.Exchange(context.WithValue(ctx, oauth2.HTTPClient, s.client), code,
 		oauth2.VerifierOption(verifier))
@@ -104,8 +88,7 @@ func (s *Service) gitHubIdentity(ctx context.Context, p *provider, code, verifie
 		return idClaims{}, refuse("github.emails")
 	}
 	out := idClaims{Issuer: p.iss.URL, Subject: user.ID.String()}
-	// The primary address, verified or not: verified only if GitHub says so.
-	// Without a primary there is no email.
+	// The primary address, verified only if GitHub says so.
 	for _, e := range emails {
 		if e.Primary {
 			out.Email, out.EmailVerified = e.Email, e.Verified
@@ -116,10 +99,9 @@ func (s *Service) gitHubIdentity(ctx context.Context, p *provider, code, verifie
 	if user.Name != nil && strings.TrimSpace(*user.Name) != "" {
 		out.Name = *user.Name
 	}
-	return out, nil // sanitised by sanitiseClaims, as for OIDC issuers
+	return out, nil
 }
 
-// gitHubGet is an authenticated GET of the REST API, decoded into v.
 func (s *Service) gitHubGet(ctx context.Context, p *provider, accessToken, path string, v any) error {
 	ctx, cancel := context.WithTimeout(ctx, gitHubTimeout)
 	defer cancel()
@@ -149,9 +131,7 @@ func (s *Service) gitHubGet(ctx context.Context, p *provider, accessToken, path 
 	return dec.Decode(v)
 }
 
-// revokeGitHubToken deletes the user token at GitHub, authenticated as the
-// app (basic auth with the client id and secret). A failure is logged,
-// never the token; a GitHub App's user token would expire within 8 hours.
+// A failure is logged, never the token.
 func (s *Service) revokeGitHubToken(ctx context.Context, p *provider, accessToken string) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), gitHubTimeout)
 	defer cancel()

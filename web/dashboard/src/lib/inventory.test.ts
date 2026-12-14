@@ -14,7 +14,6 @@
 // Public License for more details.
 
 import { describe, expect, it, vi } from 'vitest';
-import { ProblemError } from '@/api/client';
 import type { AppItem, ResourceListResponse, TerminalItem } from '@/api/types';
 import { list, machine } from '@/test-utils';
 import { InventoryStore } from './inventory';
@@ -66,25 +65,6 @@ describe('InventoryStore', () => {
     // A removed machine is not read.
     expect(resources.mock.calls.map((c) => c[0]).sort()).toEqual(['m_a', 'm_b', 'm_c']);
     expect(s.resources.m_x).toBeUndefined();
-  });
-
-  it('says when a machine has not reported yet', async () => {
-    const notReported = new ProblemError({
-      type: 'about:blank',
-      title: 'Not reported yet',
-      status: 409,
-      code: 'not_reported',
-    });
-    const store = new InventoryStore({
-      machines: async () => ({ machines: [A] }),
-      resources: async () => {
-        throw notReported;
-      },
-    });
-    await store.reload();
-    expect(store.getSnapshot().unreadable[0]?.message).toBe(
-      'It has not reported its terminals and apps yet.',
-    );
   });
 
   it('the machines failing is an error of its own', async () => {

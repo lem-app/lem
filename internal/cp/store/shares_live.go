@@ -21,17 +21,7 @@ import (
 	"time"
 )
 
-// The hub's sharing sweep (internal/cp/live) ends what a change elsewhere
-// left standing: an account disabled by the operator (lem-control admin),
-// a machine removed. Each is one transaction of compare-and-set
-// transitions with their audit events, as every other share transition,
-// and returns the shares it changed so that the hub closes their
-// connections and revokes their grants on the engines.
-
-// EndSharesOfDisabledOwners ends every pending and active share whose
-// owner is not active, as owner_disabled (the owner's grants are revoked
-// on the engines; every end is final, so enabling the owner again
-// restores none).
+// Every end is final: enabling the owner again restores none.
 func (d *DB) EndSharesOfDisabledOwners(ctx context.Context, now time.Time) ([]Share, error) {
 	return d.applyAll(ctx, now, From{}, func(s Share) (change, bool) {
 		c, err := endChange(s, EndOwnerDisabled)
@@ -40,9 +30,6 @@ func (d *DB) EndSharesOfDisabledOwners(ctx context.Context, now time.Time) ([]Sh
 		AND owner_user_id IN (SELECT id FROM users WHERE status <> 'active') ORDER BY id`)
 }
 
-// RevokeSharesOfDisabledGrantees is RevokeSharesOfGrantee for every
-// grantee who is not active: active shares revoked with their grants
-// pending revocation, accepted ones cancelled, as grantee_disabled.
 func (d *DB) RevokeSharesOfDisabledGrantees(ctx context.Context, now time.Time) ([]Share, error) {
 	return d.applyAll(ctx, now, From{}, func(s Share) (change, bool) {
 		c, err := revokeChange(s, "", EndGranteeDisabled)
@@ -51,9 +38,7 @@ func (d *DB) RevokeSharesOfDisabledGrantees(ctx context.Context, now time.Time) 
 		AND grantee_user_id IN (SELECT id FROM users WHERE status <> 'active') ORDER BY id`)
 }
 
-// EndSharesOfRemovedMachines ends every pending and active share on a
-// machine that is not active (removed for good), as machine_removed: its
-// engine never reconnects, so nothing is pending revocation.
+// Its engine never reconnects, so nothing is pending revocation.
 func (d *DB) EndSharesOfRemovedMachines(ctx context.Context, now time.Time) ([]Share, error) {
 	return d.applyAll(ctx, now, From{}, func(s Share) (change, bool) {
 		c, err := endChange(s, EndMachineRemoved)
@@ -62,11 +47,6 @@ func (d *DB) EndSharesOfRemovedMachines(ctx context.Context, now time.Time) ([]S
 		AND machine_id IN (SELECT id FROM machines WHERE status <> 'active') ORDER BY id`)
 }
 
-// LookupInvitation returns the invitation id as the invitee user may read
-// it, changing nothing: the same proof as Accept (the link's tokenHash, or
-// an invitation bound to the user's verifiedEmail), and the same refusals:
-// ErrNotFound, ErrInvitationMismatch, ErrConflict (not invited any more,
-// or past its expiry).
 func (d *DB) LookupInvitation(ctx context.Context, id string, tokenHash []byte, user, verifiedEmail string, now time.Time) (Share, error) {
 	if user == "" {
 		return Share{}, ErrNotFound

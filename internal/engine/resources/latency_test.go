@@ -491,6 +491,7 @@ func (r latResult) row() string {
 // (LEM_LATENCY=1; LEM_LATENCY_ROUNDS, default 2; LEM_LATENCY_ONLY, a
 // scenario name's substring).
 func TestTerminalLatencyReport(t *testing.T) {
+	// Serial: it measures latency and CPU, which other tests would skew.
 	if os.Getenv("LEM_LATENCY") == "" {
 		t.Skip("LEM_LATENCY not set")
 	}

@@ -25,10 +25,6 @@ import (
 	"github.com/lem-app/lem/internal/cp/audit"
 )
 
-// Tab sessions: a resource open in its own tab, bounded by
-// its parent sign-in session. The row holds no secret.
-
-// Why a tab session ended (end_reason).
 const (
 	TabSignedOut  = "signed_out"
 	TabExpired    = "expired"
@@ -37,29 +33,23 @@ const (
 	TabReplaced   = "replaced"
 )
 
-// TabsPerSession is how many live tab sessions one parent session holds: a
-// newer one past it ends the oldest, replaced.
 const TabsPerSession = 64
 
-// TabRetention is how long an ended row is kept, so that a tab loaded later
-// still learns why it ended.
+// So that a tab loaded later still learns why it ended.
 const TabRetention = 30 * 24 * time.Hour
 
-// ErrTabKeyKnown is OpenTab's refusal of a key some row at the host already
-// holds or held: every open makes a new key.
 var ErrTabKeyKnown = errors.New("store: tab key already recorded")
 
-// TabSession is one tab session.
 type TabSession struct {
 	ID         string
 	ParentSID  string
 	UserID     string
 	MachineID  string
 	ResourceID string
-	ShareID    string // a guest's; "" for the owner's own resource
-	Host       string // t<core>.<suffix>, lower case, no port
-	JKT        string // the current key's thumbprint
-	PublicKey  []byte // the current key, 0x04 || X || Y
+	ShareID    string
+	Host       string
+	JKT        string
+	PublicKey  []byte
 	Copy       string // off, ask or allow; always off with a share
 	CreatedAt  time.Time
 	LastUsedAt time.Time
@@ -67,14 +57,9 @@ type TabSession struct {
 	EndReason  string
 }
 
-// TabState is a tab session with its parent session and user, read in one
-// statement: what every token, tab API call and lease extension checks.
 type TabState struct {
 	TabSession
-	// Current reports whether the key it was looked up by is the row's
-	// current one (TabByKey); true for TabByID.
-	Current bool
-	// The parent session: revoked, and its two expiries.
+	Current        bool
 	ParentRevoked  bool
 	IdleExpiresAt  time.Time
 	AbsoluteExpiry time.Time
@@ -120,9 +105,6 @@ func scanTabState(row *sql.Row) (TabState, error) {
 	return st, nil
 }
 
-// TabByKey returns the tab session at host whose current or an earlier key
-// is jkt (Current says which), with its parent and user in the same read,
-// and that key's public key. ErrNotFound: no row has held it.
 func (d *DB) TabByKey(ctx context.Context, host, jkt string) (TabState, []byte, error) {
 	var pub []byte
 	var id string
@@ -142,17 +124,13 @@ func (d *DB) TabByKey(ctx context.Context, host, jkt string) (TabState, []byte, 
 	return st, pub, nil
 }
 
-// TabByID returns a tab session with its parent and user, read together.
 func (d *DB) TabByID(ctx context.Context, id string) (TabState, error) {
 	st, err := scanTabState(d.db.QueryRowContext(ctx, tabStateQuery+`WHERE t.id = ?`, id))
 	st.Current = err == nil
 	return st, err
 }
 
-// TabResourceOfHost returns the resource some tab session at host is for
-// (every row at a host is for the same one: the host is derived from the
-// user, machine and resource), for the shell's frame-src; ErrNotFound when
-// none is.
+// Every row at a host is for the same resource: the host is derived from user, machine and resource.
 func (d *DB) TabResourceOfHost(ctx context.Context, host string) (string, error) {
 	var r string
 	err := d.db.QueryRowContext(ctx, `SELECT resource_id FROM tab_sessions WHERE host = ? LIMIT 1`, host).Scan(&r)
@@ -162,13 +140,6 @@ func (d *DB) TabResourceOfHost(ctx context.Context, host string) (string, error)
 	return r, err
 }
 
-// OpenTab is a successful exchange, in one
-// transaction with its audit event e (tab.opened): the parent session's
-// live tab session at t.Host is re-keyed to t's key (rekeyed true, its
-// copy mode and share taken from t), or a new one is created; past
-// TabsPerSession the parent's oldest live rows end, replaced, and are
-// returned. A key some row at the host already holds or held is
-// ErrTabKeyKnown. The parent session must not be revoked (ErrNotFound).
 func (d *DB) OpenTab(ctx context.Context, t TabSession, now time.Time, e audit.Event) (out TabSession, rekeyed bool, replaced []TabSession, err error) {
 	err = d.tx(ctx, func(tx *sql.Tx) error {
 		var n int
@@ -244,15 +215,12 @@ func (d *DB) OpenTab(ctx context.Context, t TabSession, now time.Time, e audit.E
 	return t, rekeyed, replaced, err
 }
 
-// TouchTab records a tab session's use (a read token issued).
 func (d *DB) TouchTab(ctx context.Context, id string, now time.Time) error {
 	_, err := d.db.ExecContext(ctx, `UPDATE tab_sessions SET last_used_at = ? WHERE id = ? AND ended_at IS NULL`,
 		unix(now), id)
 	return err
 }
 
-// EndTabs ends the live tab sessions among ids for reason and returns those
-// it ended.
 func (d *DB) EndTabs(ctx context.Context, ids []string, reason string, now time.Time) ([]TabSession, error) {
 	if len(ids) == 0 {
 		return nil, nil
@@ -260,8 +228,6 @@ func (d *DB) EndTabs(ctx context.Context, ids []string, reason string, now time.
 	return d.endTabsWhere(ctx, d.db, `id IN (`+placeholders(len(ids))+`)`, reason, now, anys(ids)...)
 }
 
-// EndTabsOfShares ends the live tab sessions under these shares
-// (share_ended) and returns them.
 func (d *DB) EndTabsOfShares(ctx context.Context, shareIDs []string, now time.Time) ([]TabSession, error) {
 	var out []TabSession
 	for len(shareIDs) > 0 {
@@ -277,8 +243,6 @@ func (d *DB) EndTabsOfShares(ctx context.Context, shareIDs []string, now time.Ti
 	return out, nil
 }
 
-// EndTabsOfMachine ends the live tab sessions of a machine (gone): it was
-// removed.
 func (d *DB) EndTabsOfMachine(ctx context.Context, machineID string, now time.Time) ([]TabSession, error) {
 	return d.endTabsWhere(ctx, d.db, `machine_id = ?`, TabGone, now, machineID)
 }
@@ -305,17 +269,9 @@ func (d *DB) endTabsWhere(ctx context.Context, q queryExecer, where, reason stri
 	return out, rows.Err()
 }
 
-// endTabsOfSessions ends, inside a session revocation's transaction, the
-// live tab sessions of each parent sid, for its reason (the reason is
-// written in the transaction that revokes the parent, so a tab
-// that asks after it never reads another).
-//
-// A sign-out also rewrites the parent's rows that ended earlier as
-// replaced or gone, keeping their ended_at: the shell clears a frame's
-// data on signed_out, and only the control plane knows that a tab
-// ended for another reason has since lost its sign-in. A tab that ended
-// with its share (share_ended) is already cleared; one that expired was
-// never signed out.
+// The reason is written in the transaction that revokes the parent, so a tab asking after it never
+// reads another. A sign-out also rewrites earlier replaced or gone rows: the shell clears a frame's
+// data only on signed_out.
 func endTabsOfSessions(ctx context.Context, tx *sql.Tx, now time.Time, reasons map[string]string) error {
 	for sid, reason := range reasons {
 		if _, err := tx.ExecContext(ctx, `UPDATE tab_sessions SET ended_at = ?, end_reason = ?
@@ -334,9 +290,6 @@ func endTabsOfSessions(ctx context.Context, tx *sql.Tx, now time.Time, reasons m
 	return nil
 }
 
-// LowerTabCopy lowers to copy the program-copy mode of the parent session's
-// live owner tab sessions for the machine whose mode is higher (never
-// raises) and returns the IDs it changed.
 func (d *DB) LowerTabCopy(ctx context.Context, parentSID, machineID, copy string, now time.Time) ([]string, error) {
 	rank := map[string]int{"off": 0, "ask": 1, "allow": 2}
 	r, ok := rank[copy]
@@ -361,8 +314,6 @@ func (d *DB) LowerTabCopy(ctx context.Context, parentSID, machineID, copy string
 	return out, rows.Err()
 }
 
-// PruneTabs deletes tab sessions that ended before before, with every key
-// they held, and returns how many went.
 func (d *DB) PruneTabs(ctx context.Context, before time.Time) (int64, error) {
 	res, err := d.db.ExecContext(ctx, `DELETE FROM tab_sessions WHERE ended_at IS NOT NULL AND ended_at < ?`, unix(before))
 	if err != nil {

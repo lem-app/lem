@@ -132,6 +132,7 @@ func poolSetup(t *testing.T, opts ...func(*cptest.Setup)) *poolWorld {
 // machine still relays, the meter is told to end the shared handle only,
 // and only his connections through shares go direct only.
 func TestRelayHarvestedSharedCredentialSparesOwn(t *testing.T) {
+	parallel(t)
 	w := poolSetup(t)
 	harvested := w.bobShared(w.s1, "auto")
 	if harvested.handle == "" || harvested.note != "" {
@@ -177,6 +178,7 @@ func TestRelayHarvestedSharedCredentialSparesOwn(t *testing.T) {
 // only. Each pool's override is its own: relay_shared changes nothing of
 // the own pool, relay nothing of the shared.
 func TestRelayOwnSpentSharedRelays(t *testing.T) {
+	parallel(t)
 	w := poolSetup(t)
 	if m := w.bobOwnMachine("auto"); m.handle != w.own {
 		t.Fatalf("Bob's own connection: %+v", m)
@@ -218,6 +220,7 @@ func TestRelayOwnSpentSharedRelays(t *testing.T) {
 // and a share_id that does not authorise the caller as its grantee (the
 // owner of the share, a share of another resource, none) mints nothing.
 func TestRelayPoolIsTheCPs(t *testing.T) {
+	parallel(t)
 	w := poolSetup(t, withOwnTabs)
 	if m := w.bobOwnMachine("auto"); m.handle != w.own {
 		t.Fatalf("Bob's own connection carries %q, want his own handle", m.handle)
@@ -299,6 +302,7 @@ func handles(t *testing.T, w *poolWorld) map[string]string {
 // each pool as the first did. The meter needs no pool: a handle is all it
 // reports.
 func TestRelayPoolsAcrossRestart(t *testing.T) {
+	parallel(t)
 	w := poolSetup(t)
 	w.bobOwnMachine("auto")
 	w.bobShared(w.s1, "auto")

@@ -15,17 +15,7 @@
 
 package main
 
-// Busy terminals for the panes measurements: a program writing output without
-// pause, such as a build log, in terminals the specs choose, without typing
-// into them (typing would move the keys).
-//
-//	/stream?terminal=<id>&lines=<per second>  that terminal's open streams
-//	                                          write lines at that rate
-//	                                          (default 200, at most 2000)
-//	/stream?terminal=<id>&lines=0             they stop
-//	/stream?stop=all                          every one stops
-//
-// A stream stops by itself when its connection closes.
+// Specs choose busy terminals without typing into them: typing would move the keys.
 
 import (
 	"fmt"
@@ -44,17 +34,15 @@ type termRef struct {
 var (
 	termMu   sync.Mutex
 	termAll  []termRef
-	streamOn = map[string]chan struct{}{} // terminal -> its writers' stop
+	streamOn = map[string]chan struct{}{}
 )
 
-// termOpened records an open (not view) terminal stream.
 func termOpened(s *session, id uint32, res string) {
 	termMu.Lock()
 	defer termMu.Unlock()
 	termAll = append(termAll, termRef{s: s, id: id, res: res})
 }
 
-// liveTerms is every terminal stream of res whose connection is open.
 func liveTerms(res string) []termRef {
 	termMu.Lock()
 	defer termMu.Unlock()
@@ -77,7 +65,6 @@ func liveTerms(res string) []termRef {
 	return mine
 }
 
-// streamLine is one line of a coloured build log, about 80 columns.
 func streamLine(n int) string {
 	return fmt.Sprintf("\x1b[32m[%7d]\x1b[0m compiling module internal/pkg%03d/file%04d.go ... \x1b[1mok\x1b[0m (%3d ms)\r\n",
 		n, n%997, n%9973, n%613)
@@ -122,7 +109,7 @@ func streamAPI(w http.ResponseWriter, r *http.Request) {
 	termMu.Lock()
 	streamOn[res] = stop
 	termMu.Unlock()
-	// In ticks of 20 ms, as a program's output reaches the engine in reads.
+	// Ticks of 20 ms, as a program's output reaches the engine in reads.
 	per := max(1, lines/50)
 	for _, t := range terms {
 		go func(t termRef) {

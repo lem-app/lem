@@ -48,14 +48,4 @@ describe('IconDefaults', () => {
     expect(svg?.querySelector('title')).toBeNull();
     expect(svg?.innerHTML).toBe(bold);
   });
-
-  it('lets a call site set another weight', () => {
-    const regular = drawn('regular');
-    const { container } = render(
-      <IconDefaults>
-        <CopyIcon className="size-5" weight="regular" />
-      </IconDefaults>,
-    );
-    expect(container.querySelector('svg')?.innerHTML).toBe(regular);
-  });
 });

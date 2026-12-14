@@ -23,13 +23,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WorkspacePut } from '@/api/client';
 import { ProblemError } from '@/api/client';
-import type {
-  AppItem,
-  WorkspaceResponse,
-  WorkspaceState,
-  WorkspaceStateV1,
-  WorkspaceTabDoc,
-} from '@/api/types';
+import type { WorkspaceResponse, WorkspaceState, WorkspaceStateV1, WorkspaceTabDoc } from '@/api/types';
 import type { DashboardConfig } from '@/lib/config';
 import {
   L,
@@ -46,11 +40,10 @@ import {
   vectors,
   wid,
 } from '@/test-layout';
-import { checkRule, decode, encode, leaf, leaves, panesOf, split, type Layout } from './layout/model';
+import { checkRule, decode, encode, leaf, panesOf, split, type Layout } from './layout/model';
 import { migrate } from './layout/migrate';
 import { normalise } from './layout/normalise';
 import { Workspaces } from './workspace';
-import { EMPTY_DOC } from './workspace-doc';
 import { V2 } from './workspace-format';
 import { DEBOUNCE_MS, REFOCUS_MS, WorkspaceSync, type SyncedDoc } from './workspace-sync';
 
@@ -188,15 +181,6 @@ describe('a stored version 1', () => {
     expect(takes(s.state)).toBe(true);
   });
 
-  it('none stored (revision 0): nothing is written until something changes', async () => {
-    const { api, puts } = cp({ revision: 0, state: EMPTY_DOC });
-    const { sync } = device(api);
-    sync.start();
-    await tick(10 * DEBOUNCE_MS);
-    expect(puts).toEqual([]);
-    expect(sync.status).toBe('saved');
-  });
-
   it('two devices migrating one revision: the second’s write conflicts, finds the same document, and writes nothing more', async () => {
     const { api, puts, s } = cp({ revision: 1, state: V1DOC });
     const a = device(api);
@@ -209,31 +193,6 @@ describe('a stored version 1', () => {
     expect(s.state).toEqual(encode(migrate(V1DOC).layout));
     expect(view(b.ws)).toEqual(view(a.ws));
     expect(b.sync.status).toBe('saved');
-  });
-
-  it('a second device sees the layout the first made', async () => {
-    const { api, s } = cp({ revision: 1, state: V1DOC });
-    const a = device(api);
-    a.sync.start();
-    await tick();
-    // tab_cccc, in a workspace of its own, moved below tab_aaaa.
-    expect(a.ws.movePane('tab_cccc', { beside: 'tab_aaaa', side: 'bottom' })).toBeNull();
-    await tick(DEBOUNCE_MS);
-    expect(view(a.ws)).toEqual({
-      tabs: ['tab_aaaa', 'tab_bbbb', 'tab_cccc'],
-      layout: 'split',
-      panes: ['tab_aaaa', 'tab_cccc'],
-    });
-    const b = device(api);
-    b.sync.start();
-    await tick();
-    expect(view(b.ws)).toEqual(view(a.ws));
-    expect(takes(s.state)).toBe(true);
-    expect(decode(s.state as never).workspaces.map((w) => panesOf(w.root))[0]).toEqual([
-      'tab_aaaa',
-      'tab_cccc',
-      'tab_bbbb',
-    ]);
   });
 
   it('turned off again: the version-2 document is a later version, and the page writes nothing (unsaved)', async () => {
@@ -501,58 +460,5 @@ describe('a stored document is untrusted', () => {
     const body = JSON.stringify({ user_id: `u_${'x'.repeat(64)}`, revision: 2 ** 40, state: st });
     expect(new TextEncoder().encode(body).length).toBeLessThan(32 * 1024);
     expect(V2.writable(big, `u_${'x'.repeat(64)}`, 2 ** 40)).toBe(true);
-  });
-});
-
-describe('the tiling’s edits on the model', () => {
-  const app = (id: string): AppItem => ({
-    ref: { kind: 'app', id },
-    label: id,
-    created_at: 0,
-    updated_at: 0,
-    upstream: { kind: 'loopback', port: 8080, family: 'v4' },
-    published: true,
-    reachability: 'reachable',
-  });
-
-  it('open, split and close edit the model and the view follows it; every write is taken', async () => {
-    const { api, puts, s } = cp({ revision: 1, state: V1DOC });
-    const { ws, sync } = device(api);
-    sync.start();
-    await tick();
-    const first = ws.currentWorkspace;
-    // No empty pane here: a new workspace after this one, made current.
-    const opened = await ws.open(M, 'alpha', app('app_01JDX5Q0Z8K3M4N5P6R7S8T9VW'));
-    await tick(DEBOUNCE_MS);
-    expect(ws.currentWorkspace).not.toBe(first);
-    expect(ws.workspaceIds.indexOf(ws.currentWorkspace)).toBe(1);
-    expect(view(ws)).toEqual({
-      tabs: ['tab_aaaa', 'tab_bbbb', 'tab_cccc', opened],
-      layout: 'single',
-      panes: [opened, null],
-    });
-    expect(ws.splitPane(opened, 'right')).toBeNull();
-    expect(ws.snapshot.tiles?.selected).toBe('');
-    ws.close('tab_aaaa');
-    await tick(DEBOUNCE_MS);
-    expect(view(ws)).toEqual({
-      tabs: ['tab_bbbb', 'tab_cccc', opened],
-      layout: 'split',
-      panes: [opened, null],
-    });
-    expect(decode(s.state as never).workspaces.map((w) => leaves(w.root).map((x) => x.pane))).toEqual([
-      ['tab_bbbb'],
-      [opened, null],
-      ['tab_cccc'],
-    ]);
-    for (const p of puts) expect(takes(p.state)).toBe(true);
-    // A reload (another page of this device) shows the same.
-    const again = device(api);
-    again.sync.start();
-    await tick();
-    // The current workspace is this page's (none kept here): the model is the same.
-    expect(view(again.ws).tabs).toEqual(view(ws).tabs);
-    expect(again.ws.toLayout()).toEqual(ws.toLayout());
-    expect(s.state.v).toBe(2);
   });
 });

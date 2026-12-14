@@ -178,5 +178,49 @@ check "ci-paths fast: a dashboard page is the same as the queue's" bash -c '[ "$
 check "ci-paths fast: a doc-only change runs nothing" bash -c '[ "$1" = "plan_ok " ]' _ "$(fplan docs/operations/deploy.md)"
 check "ci-paths: no tier named is the queue's (the larger)" bash -c '[ "$1" = "$2" ]' _ "$(plan cmd/lem/main.go)" \
   "$(printf 'cmd/lem/main.go\n' >"$CP/files"; CI_TIER=queue bash scripts/ci-paths.sh --files "$CP/files" | sed -n 's/=true$//p' | sort | tr '\n' ' ')"
+# The dashboard's unit tests and helpers: its check alone, in both tiers.
+for f in web/dashboard/src/components/workspace/workspace.test.tsx web/dashboard/src/test-utils.tsx \
+  web/dashboard/src/runtime/frame-host.test.ts web/dashboard/src/admin/pages/Machines.test.tsx web/dashboard/src/test-layout.ts; do
+  check "ci-paths queue: $f runs the dashboard check alone" bash -c '[ "$1" = "dashboard plan_ok " ]' _ "$(plan "$f")"
+  check "ci-paths fast: $f runs the dashboard check alone" bash -c '[ "$1" = "dashboard plan_ok " ]' _ "$(fplan "$f")"
+done
+# Narrow: a helper below src/, a name that only looks like a test, or a
+# test outside src/ is product code (or unknown) as before.
+for f in web/dashboard/src/runtime/test-helpers.ts web/dashboard/src/lib/testing.ts web/dashboard/src/runtime/frame-host.test.ts.snap \
+  web/dashboard/src/test-utils.css web/dashboard/scripts/x.test.ts web/dashboard/src/components/workspace/Panes.tsx; do
+  check "ci-paths queue: $f is not test-only" bash -c '[ "$1" != "dashboard plan_ok " ]' _ "$(plan "$f")"
+done
+check "ci-paths queue: a test beside the frame runtime it tests runs the full tier" has runtime_full \
+  web/dashboard/src/runtime/frame-host.test.ts web/dashboard/src/runtime/frame-host.ts
+check "ci-paths fast: a test beside a dashboard page is the page's plan" bash -c '[ "$1" = "$2" ]' _ \
+  "$(fplan web/dashboard/src/test-utils.tsx web/dashboard/src/components/MachineView.tsx)" "$(fplan web/dashboard/src/components/MachineView.tsx)"
+check "ci-paths: a test file beside an unknown path still runs everything" is_all web/dashboard/src/test-utils.tsx newdir/x
+# The runtime and e2e suites' code runs the dashboard check (its imports of
+# dashboard tests are refused there), in both tiers; their other files do not.
+for f in web/tests-runtime/tests/lib/rt.ts e2e/tests/lib/lem.ts web/tests-runtime/fakecp/server.mjs e2e/tests/specs/x.spec.ts; do
+  check "ci-paths queue: $f runs the dashboard check" has dashboard "$f"
+  check "ci-paths fast: $f runs the dashboard check" fhas dashboard "$f"
+done
+for f in web/tests-runtime/README.md e2e/compose.yaml e2e/probe/probe.go; do
+  check "ci-paths: $f does not run the dashboard check" lacks dashboard "$f"
+done
+# DASH_TEST_ONLY and check-rules.mjs's TEST_ONLY_ERE (a POSIX ERE, which
+# JavaScript reads the same) give each path the same verdict.
+TO_ERE="$(sed -n "s/^const TEST_ONLY_ERE = '\(.*\)';\$/\1/p" web/dashboard/scripts/check-rules.mjs | sed 's/\\\\/\\/g')"
+check "ci-paths: check-rules.mjs's TEST_ONLY_ERE is found" test -n "$TO_ERE"
+same_verdict() {
+  local rules=no planner=no
+  if [[ "${1#web/dashboard/}" =~ $TO_ERE ]]; then rules=yes; fi
+  if [ "$(plan "$1")" = "dashboard plan_ok " ] || [ "$(fplan "$1")" = "dashboard plan_ok " ]; then planner=yes; fi
+  [ "$rules" = "$planner" ]
+}
+for f in src/App.test.tsx src/a/b/c.test.ts src/test-utils.tsx src/test-x.ts src/test-.ts src/x/test-y.ts src/x.test.js \
+  src/x.test.ts.snap src/x.test src/test-utils.css src/xtest-a.ts src/lib/a.ts src/runtime/a.test.tsx src/a.test.tsx/b.ts \
+  src/a.spec.ts; do
+  check "ci-paths: the planner and check-rules agree on web/dashboard/$f" same_verdict "web/dashboard/$f"
+done
+for k in harness dashboard; do
+  check "ci-paths: check-rules.mjs runs $k" has "$k" web/dashboard/scripts/check-rules.mjs
+done
 bad_tier() { ! CI_TIER=slow bash scripts/ci-paths.sh --files "$CP/files" 2>/dev/null | grep -q plan_ok; }
 check "ci-paths: an unknown tier fails, with no plan" bad_tier

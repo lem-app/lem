@@ -27,6 +27,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -40,6 +41,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -573,12 +575,69 @@ func newFakeCP(t *testing.T, device ed25519.PublicKey) *fakeCP {
 	t.Cleanup(cp.srv.Close)
 	cp.origin = cp.srv.URL
 	cp.owner = protocol.Principal{Issuer: cp.origin, Subject: "u_owner", Tenant: "t_owner"}
-	ca := filepath.Join(t.TempDir(), "ca.pem")
-	if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cp.srv.Certificate().Raw}), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv(tlstrust.CAFileEnv, ca)
+	trustTestCA(t, cp.srv.Certificate())
 	return cp
+}
+
+// testCA is the CA file LEM_CA_FILE names for the whole test process.
+// Every httptest TLS server presents the same built-in certificate, so one
+// file trusts every fake control plane, and the variable is set once
+// rather than per test: tests that change the environment cannot run in
+// parallel, and every engine reads it at each dial.
+var testCA struct {
+	once sync.Once
+	dir  string
+	cert []byte
+	err  error
+}
+
+// harnesses bounds how many of this package's tests run at once, at one
+// for every eight CPUs and at least two. Many tests prove that something
+// does not happen with a fixed wait (no redial, no ended connection, no
+// input reaching the shell); a busy machine stretches when a control
+// would act, and a removed control could then act just after the wait.
+// At this bound each test has CPUs to spare, as on a 4-core runner.
+var harnesses = make(chan struct{}, max(2, runtime.NumCPU()/8))
+
+// parallel is t.Parallel within the bound of harnesses.
+func parallel(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	harnesses <- struct{}{}
+	t.Cleanup(func() { <-harnesses })
+}
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if testCA.dir != "" {
+		_ = os.RemoveAll(testCA.dir)
+	}
+	os.Exit(code)
+}
+
+func trustTestCA(t *testing.T, cert *x509.Certificate) {
+	t.Helper()
+	testCA.once.Do(func() {
+		testCA.cert = cert.Raw
+		dir, err := os.MkdirTemp("", "lem-host-ca-")
+		if err != nil {
+			testCA.err = err
+			return
+		}
+		testCA.dir = dir
+		ca := filepath.Join(dir, "ca.pem")
+		if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw}), 0o600); err != nil {
+			testCA.err = err
+			return
+		}
+		testCA.err = os.Setenv(tlstrust.CAFileEnv, ca)
+	})
+	if testCA.err != nil {
+		t.Fatalf("the test CA file: %v", testCA.err)
+	}
+	if !bytes.Equal(cert.Raw, testCA.cert) {
+		t.Fatal("a fake control plane with another certificate than the test CA file's")
+	}
 }
 
 type cpSession struct {
@@ -894,6 +953,10 @@ type harness struct {
 	engine *Engine
 	stop   func()
 
+	// runReturned waits up to d for the engine's Run to return by itself,
+	// and gives what it returned.
+	runReturned func(d time.Duration) (returned bool, err error)
+
 	mu       sync.Mutex
 	sess     *cpSession
 	browsers map[string]*browser
@@ -1022,14 +1085,23 @@ func (h *harness) start() {
 	h.engine = a
 	h.mu.Unlock()
 	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- a.Run(ctx) }()
+	exited := make(chan struct{})
+	var runErr error
+	go func() { runErr = a.Run(ctx); close(exited) }()
+	h.runReturned = func(d time.Duration) (bool, error) {
+		select {
+		case <-exited:
+			return true, runErr
+		case <-time.After(d):
+			return false, nil
+		}
+	}
 	var once sync.Once
 	h.stop = func() {
 		once.Do(func() {
 			cancel()
 			select {
-			case <-done:
+			case <-exited:
 			case <-time.After(waitLong):
 				t.Error("engine did not stop")
 			}

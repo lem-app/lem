@@ -30,32 +30,20 @@ import (
 	"github.com/lem-app/lem/internal/protocol"
 )
 
-// Reader is the admin dashboard's view of the database: a
-// second handle on the same file, opened read-only by SQLite (mode=ro) with
-// query_only set on every connection, so that no statement through it can
-// write, whatever a caller passes. Its methods are queries; each is bounded
-// (row caps, an offset cap, at most MaxEventScan audit rows counted) and
-// runs under the caller's context, whose deadline interrupts it.
+// Opened read-only by SQLite (mode=ro) with query_only on every connection, so no statement
+// through it can write.
 type Reader struct {
 	db   *sql.DB
 	path string
 }
 
-// Bounds of the admin queries.
 const (
-	// MaxEventScan is the most audit rows one count reads: the newest.
 	MaxEventScan = 100_000
-	// MaxPage is the most rows a list returns; MaxOffset the deepest page.
-	MaxPage   = 100
-	MaxOffset = 10_000
-	// readerConns is the reader's pool: the admin pages hold at most this
-	// many read transactions at a time.
-	readerConns = 2
+	MaxPage      = 100
+	MaxOffset    = 10_000
+	readerConns  = 2
 )
 
-// OpenReader opens the database at path read-only. It never creates or
-// migrates: the server's Open has done that, and a schema other than this
-// binary's is refused.
 func OpenReader(ctx context.Context, path string) (*Reader, error) {
 	if !filepath.IsAbs(path) {
 		return nil, fmt.Errorf("store: path %q is not absolute", path)
@@ -84,7 +72,6 @@ func OpenReader(ctx context.Context, path string) (*Reader, error) {
 	return r, nil
 }
 
-// Close closes the handle.
 func (r *Reader) Close() error { return r.db.Close() }
 
 func clampPage(offset, limit int) (int, int) {
@@ -111,19 +98,12 @@ func dir(desc bool) string {
 	return "ASC"
 }
 
-// recentEvents is the newest MaxEventScan audit rows: what every count over
-// the audit table reads from.
 const recentEvents = `(SELECT * FROM audit_events ORDER BY id DESC LIMIT 100000)`
 
-// auditViewCols are an audit row's columns, the row as a, with its actor's
-// email (au, the users row) and its machine's name now (am, the machines
-// row): auditViewJoins.
 const auditViewCols = `a.id, a.at, a.type, coalesce(a.actor_user_id,''), coalesce(au.email,''), coalesce(a.tenant_id,''),
 	coalesce(a.machine_id,''), coalesce(am.alias,''), coalesce(a.enrollment_id,''), coalesce(a.session_sid,''), coalesce(a.kid,''),
 	coalesce(a.allowlist_id,''), coalesce(a.client_ip,''), coalesce(a.reason,''), coalesce(a.alias,''), coalesce(a.previous_alias,'')`
 
-// auditViewJoins join an audit row (a) to its actor and its machine, either
-// absent when deleted or never set.
 const auditViewJoins = ` LEFT JOIN users au ON au.id = a.actor_user_id LEFT JOIN machines am ON am.id = a.machine_id`
 
 func scanEvents(rows *sql.Rows) ([]adminview.AuditEvent, error) {
@@ -142,10 +122,6 @@ func scanEvents(rows *sql.Rows) ([]adminview.AuditEvent, error) {
 	return out, rows.Err()
 }
 
-// ---- overview ---------------------------------------------------------------
-
-// Overview reads the counts of the Overview page: totals now, events since,
-// 30 days by day, and relay usage in month against the plan's allowances.
 func (r *Reader) Overview(ctx context.Context, now, since time.Time, month string, allowance adminview.Allowances) (adminview.Overview, error) {
 	var o adminview.Overview
 	if err := r.db.QueryRowContext(ctx, `SELECT count(*), coalesce(sum(status = 'active'),0), coalesce(sum(status = 'disabled'),0),
@@ -172,7 +148,6 @@ func (r *Reader) Overview(ctx context.Context, now, since time.Time, month strin
 		unix(now.Add(-7*24*time.Hour))).Scan(&o.InvitedNotSignedIn); err != nil {
 		return o, err
 	}
-	// Event counts in the window, over the newest MaxEventScan rows.
 	o.EventCounts = map[string]int{}
 	rows, err := r.db.QueryContext(ctx, `SELECT type, count(*) FROM `+recentEvents+` WHERE at >= ? GROUP BY type`, unix(since))
 	if err != nil {
@@ -249,7 +224,6 @@ func (r *Reader) Overview(ctx context.Context, now, since time.Time, month strin
 	return o, nil
 }
 
-// Versions counts the active machines by engine version, most first.
 func (r *Reader) Versions(ctx context.Context) ([]adminview.VersionCount, error) {
 	rows, err := r.db.QueryContext(ctx, `SELECT engine_version, count(*) FROM machines WHERE status = 'active'
 		GROUP BY engine_version ORDER BY 2 DESC, 1 LIMIT 50`)
@@ -268,10 +242,7 @@ func (r *Reader) Versions(ctx context.Context) ([]adminview.VersionCount, error)
 	return out, rows.Err()
 }
 
-// ---- users ------------------------------------------------------------------
-
-// Users lists users (with their email, never their name) and counts those q
-// selects. q.Email matches a part of the address, case-insensitively.
+// With their email, never their name.
 func (r *Reader) Users(ctx context.Context, q adminview.UserQuery) ([]adminview.UserRow, int, error) {
 	q.Offset, q.Limit = clampPage(q.Offset, q.Limit)
 	where := ` FROM users u WHERE (?1 = '' OR substr(u.id, 1, length(?1)) = ?1) AND (?2 = '' OR u.status = ?2)
@@ -313,7 +284,6 @@ func (r *Reader) Users(ctx context.Context, q adminview.UserQuery) ([]adminview.
 	return out, total, rows.Err()
 }
 
-// User reads the User page. ErrNotFound for an unknown id.
 func (r *Reader) User(ctx context.Context, id string, now time.Time) (adminview.UserDetail, error) {
 	var d adminview.UserDetail
 	u := &d.User
@@ -437,8 +407,6 @@ func (r *Reader) User(ctx context.Context, id string, now time.Time) (adminview.
 	return d, err
 }
 
-// events is the newest 50 of the newest MaxEventScan audit rows matching
-// cond (on the row as a), every field shown (a detail page).
 func (r *Reader) events(ctx context.Context, cond string, args ...any) ([]adminview.AuditEvent, error) {
 	// The 50 first, then their actors and machines: the joins read 50 rows.
 	rows, err := r.db.QueryContext(ctx, `SELECT `+auditViewCols+` FROM (SELECT a.* FROM `+recentEvents+` a WHERE `+cond+
@@ -449,11 +417,6 @@ func (r *Reader) events(ctx context.Context, cond string, args ...any) ([]adminv
 	return scanEvents(rows)
 }
 
-// ---- machines ---------------------------------------------------------------
-
-// Machines lists machines, each with its name and its owner's email, and
-// counts those q selects. q.Search matches a part of the name or of the
-// owner's email, case-insensitively.
 func (r *Reader) Machines(ctx context.Context, q adminview.MachineQuery) ([]adminview.MachineRow, int, error) {
 	q.Offset, q.Limit = clampPage(q.Offset, q.Limit)
 	online := "[]"
@@ -476,7 +439,7 @@ func (r *Reader) Machines(ctx context.Context, q adminview.MachineQuery) ([]admi
 	var version any
 	if q.Version != "" {
 		version = q.Version
-		if q.Version == "-" { // no version said yet
+		if q.Version == "-" {
 			version = ""
 		}
 	}
@@ -512,7 +475,6 @@ func (r *Reader) Machines(ctx context.Context, q adminview.MachineQuery) ([]admi
 	return out, total, rows.Err()
 }
 
-// Machine reads the Machine page. ErrNotFound for an unknown id.
 func (r *Reader) Machine(ctx context.Context, id string, now time.Time) (adminview.MachineDetail, error) {
 	var d adminview.MachineDetail
 	m := &d.Machine
@@ -565,8 +527,7 @@ func (r *Reader) Machine(ctx context.Context, id string, now time.Time) (adminvi
 		Scan(&inv.Seq, &upd, &inv.Unknown); {
 	case err == nil:
 		inv.UpdatedMs = ms(upd)
-		// Counts by kind and state only: never a name, port or anything
-		// else an item carries.
+		// Counts by kind and state only: never a name, port or anything else an item carries.
 		rows, err := r.db.QueryContext(ctx, `SELECT coalesce(json_extract(i.value, '$.ref.kind'), ''),
 			coalesce(json_extract(i.value, '$.state'), ''), count(*)
 			FROM inventories, json_each(inventories.resources) AS i WHERE inventories.machine_id = ? GROUP BY 1, 2`, id)
@@ -599,10 +560,7 @@ func (r *Reader) Machine(ctx context.Context, id string, now time.Time) (adminvi
 	return d, err
 }
 
-// ---- enrollments ------------------------------------------------------------
-
-// Enrollments lists enrollments, newest first: no hostname, address or code;
-// the approver's email and the machines' names beside their ids.
+// No hostname, address or code.
 func (r *Reader) Enrollments(ctx context.Context, q adminview.EnrollmentQuery) ([]adminview.EnrollmentRow, int, error) {
 	q.Offset, q.Limit = clampPage(q.Offset, q.Limit)
 	where := ` WHERE (?1 = '' OR e.status = ?1) AND (?2 = '' OR e.id = ?2)`
@@ -645,12 +603,6 @@ func (r *Reader) Enrollments(ctx context.Context, q adminview.EnrollmentQuery) (
 	return out, total, rows.Err()
 }
 
-// ---- sign-ups ---------------------------------------------------------------
-
-// Signups reads the Sign-ups page: entries without their own email (with
-// the email of the user each is bound to), the newest refusals (when and
-// from which network), the users no entry admits, the newest users and the
-// disabled ones (with their emails).
 func (r *Reader) Signups(ctx context.Context, now time.Time) (adminview.Signups, error) {
 	var s adminview.Signups
 	rows, err := r.db.QueryContext(ctx, `SELECT a.id, a.issuer, a.email IS NOT NULL, coalesce(a.subject,''), a.created_at, a.bound_at,
@@ -717,8 +669,6 @@ func (r *Reader) Signups(ctx context.Context, now time.Time) (adminview.Signups,
 	return s, nil
 }
 
-// signupUsers reads a list of users for the Sign-ups page: q selects id,
-// email, issuer, status and created_at.
 func (r *Reader) signupUsers(ctx context.Context, q string) ([]adminview.SignupUser, error) {
 	rows, err := r.db.QueryContext(ctx, q)
 	if err != nil {
@@ -738,8 +688,6 @@ func (r *Reader) signupUsers(ctx context.Context, q string) ([]adminview.SignupU
 	return out, rows.Err()
 }
 
-// EntryEmail is one allowlist entry's email ("" for an (iss, sub) entry).
-// ErrNotFound for an unknown entry.
 func (r *Reader) EntryEmail(ctx context.Context, id string) (string, error) {
 	var e string
 	err := r.db.QueryRowContext(ctx, `SELECT coalesce(email,'') FROM allowlist WHERE id = ?`, id).Scan(&e)
@@ -749,14 +697,6 @@ func (r *Reader) EntryEmail(ctx context.Context, id string) (string, error) {
 	return e, err
 }
 
-// ---- relay ------------------------------------------------------------------
-
-// relayAllowed is month's relay_usage rows, one per user and pool, with
-// the pool's allowance for the user (allow: the operator's override of the
-// pool's key, relay or relay_shared, else the plan's, the first argument
-// for own and the third for shared; -1 unlimited) and whether it is an
-// override. Arguments: the plan's own allowance, the month, the plan's
-// shared allowance.
 const relayAllowed = `(SELECT ru.user_id, ru.pool, ru.bytes,
 		coalesce((SELECT o.value FROM entitlement_overrides o WHERE o.user_id = ru.user_id
 			AND o.key = CASE ru.pool WHEN 'shared' THEN 'relay_shared' ELSE 'relay' END),
@@ -765,15 +705,9 @@ const relayAllowed = `(SELECT ru.user_id, ru.pool, ru.bytes,
 			AND o.key = CASE ru.pool WHEN 'shared' THEN 'relay_shared' ELSE 'relay' END) AS overridden
 	FROM relay_usage ru WHERE ru.month = ?2)`
 
-// relayOverNear counts, over relayAllowed's rows, the users with a pool
-// at or over its allowance, and the users with a pool over 80% of its
-// allowance but not at it: each user once per count, whichever pool.
 const relayOverNear = `count(DISTINCT CASE WHEN allow >= 0 AND bytes >= allow THEN user_id END),
 		count(DISTINCT CASE WHEN allow > 0 AND bytes * 5 >= allow * 4 AND bytes < allow THEN user_id END)`
 
-// Relay reads the Relay page for month: the months with usage, totals by
-// month (12), the month's users' pools by bytes (the top 100), and the
-// meter's report streams.
 func (r *Reader) Relay(ctx context.Context, month string, allowance adminview.Allowances) (adminview.Relay, error) {
 	rel := adminview.Relay{MonthQueried: month}
 	rows, err := r.db.QueryContext(ctx, `SELECT month, sum(bytes), count(DISTINCT user_id) FROM relay_usage
@@ -844,9 +778,6 @@ func (r *Reader) Relay(ctx context.Context, month string, allowance adminview.Al
 	return rel, rows.Err()
 }
 
-// ---- audit ------------------------------------------------------------------
-
-// Audit lists audit events, newest first, by event id.
 func (r *Reader) Audit(ctx context.Context, q adminview.AuditQuery) ([]adminview.AuditEvent, error) {
 	_, q.Limit = clampPage(0, q.Limit)
 	var conds []string
@@ -898,13 +829,9 @@ func (r *Reader) Audit(ctx context.Context, q adminview.AuditQuery) ([]adminview
 	return scanEvents(rows)
 }
 
-// ---- system -----------------------------------------------------------------
-
-// countedTables are the tables the System page counts.
 var countedTables = []string{"users", "tenants", "sessions", "login_attempts", "enrollments", "machines", "machine_keys",
 	"inventories", "workspaces", "allowlist", "audit_events", "signing_keys", "relay_handles", "relay_usage", "relay_meter"}
 
-// Database reads the schema's history, the file's size and row counts.
 func (r *Reader) Database(ctx context.Context) (adminview.Database, error) {
 	db := adminview.Database{Counts: map[string]int{}, Migrations: []adminview.Migration{}}
 	rows, err := r.db.QueryContext(ctx, `SELECT version, name, applied_at FROM schema_migrations ORDER BY version`)
@@ -938,7 +865,6 @@ func (r *Reader) Database(ctx context.Context) (adminview.Database, error) {
 	return db, nil
 }
 
-// SigningKeys lists the permit-signing keys' public state.
 func (r *Reader) SigningKeys(ctx context.Context) ([]adminview.SigningKey, error) {
 	rows, err := r.db.QueryContext(ctx, `SELECT kid, state, created_at, withdrawn_at FROM signing_keys ORDER BY created_at DESC LIMIT 50`)
 	if err != nil {
@@ -959,10 +885,6 @@ func (r *Reader) SigningKeys(ctx context.Context) ([]adminview.SigningKey, error
 	return out, rows.Err()
 }
 
-// ---- reports ----------------------------------------------------------------
-
-// Reports lists abuse reports, newest first, without their text; the
-// reporter's and the subject's emails beside their ids.
 func (r *Reader) Reports(ctx context.Context, offset, limit int) ([]adminview.ReportRow, int, error) {
 	offset, limit = clampPage(offset, limit)
 	var total int
@@ -991,9 +913,6 @@ func (r *Reader) Reports(ctx context.Context, offset, limit int) ([]adminview.Re
 	return out, total, rows.Err()
 }
 
-// ReportText is one report's text as stored, and the reported user's
-// tenant ("" if none), for the view's audit row. ErrNotFound for an
-// unknown report.
 func (r *Reader) ReportText(ctx context.Context, id string) (text, tenantID string, err error) {
 	err = r.db.QueryRowContext(ctx, `SELECT p.text, coalesce((SELECT t.id FROM tenants t WHERE t.personal_of = p.subject_user_id), '')
 		FROM reports p WHERE p.id = ?`, id).Scan(&text, &tenantID)

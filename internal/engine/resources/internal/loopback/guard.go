@@ -26,20 +26,15 @@ import (
 	"github.com/lem-app/lem/internal/engine/resources/resource"
 )
 
-// Guard refusal reasons.
 const (
-	ReasonAddress   = "address"          // not 127.0.0.1 or ::1
-	ReasonTarget    = "target"           // not exactly the route's address and port
-	ReasonForeign   = "foreign_listener" // listener UID differs from the pin, or ambiguous
-	ReasonNoListen  = "not_listening"    // a UID is pinned and no listener row matches
-	ReasonProcTable = "proc"             // the listener tables could not be read
-	// ReasonProgram is a guest's dial refused by Guard.Program: the port is
-	// served by a program other than the one pinned for guests, or the
-	// program could not be told.
-	ReasonProgram = "program_changed"
+	ReasonAddress   = "address"
+	ReasonTarget    = "target"
+	ReasonForeign   = "foreign_listener"
+	ReasonNoListen  = "not_listening"
+	ReasonProcTable = "proc"
+	ReasonProgram   = "program_changed"
 )
 
-// GuardError is a dial the guard refused before connect.
 type GuardError struct {
 	Reason   string
 	Addr     string
@@ -48,7 +43,6 @@ type GuardError struct {
 
 func (e *GuardError) Error() string { return "loopback guard: " + e.Reason + ": " + e.Addr }
 
-// AsResourceError maps a dial error to a resource error.
 func AsResourceError(err error) *resource.Error {
 	var ge *GuardError
 	if errors.As(err, &ge) {
@@ -67,30 +61,14 @@ func AsResourceError(err error) *resource.Error {
 	return resource.Errorf(resource.ErrUnavailable, "app upstream is unreachable", err.Error())
 }
 
-// Guard is the dial-time guard. Every upstream dial goes through a
-// net.Dialer whose Control is Guard.Control, which independently requires,
-// before connect:
-//
-//  1. the address is in the literal set {127.0.0.1, ::1}, not read from
-//     the row, so a tampered row still cannot reach another host;
-//  2. addr:port equals Target exactly, so an in-process re-pointing is
-//     refused;
-//  3. the listener UID from /proc/net/tcp*, or pcblist_n on darwin
-//     (ReadTables, FindListener), equals the pin; with the "none" pin, no
-//     listener row may match;
-//  4. for a guest's dial, Program, given the same tables
-//     and the listener's rows, accepts the program that serves them.
-//
-// The microsecond window between this check and connect is accepted.
+// Checked independently before connect: the address is from the literal set {127.0.0.1, ::1},
+// never from the row; addr:port equals Target; the listener UID equals the pin. The window
+// between this check and connect is accepted.
 type Guard struct {
 	Target   netip.AddrPort
 	Pin      resource.ListenerPin
-	ProcRoot string // "/proc" (on darwin: pcblist_n) when empty
-	// Program, when set (a guest's transport), is check 4: called at each
-	// dial once checks 1-3 passed, with the tables read for them and the
-	// rows of the listener that will take the connection; an error refuses
-	// the dial (ReasonProgram).
-	Program func(t Tables, rows []Socket) error
+	ProcRoot string
+	Program  func(t Tables, rows []Socket) error
 }
 
 func (g Guard) procRoot() string {
@@ -100,7 +78,6 @@ func (g Guard) procRoot() string {
 	return g.ProcRoot
 }
 
-// Control is the net.Dialer Control function.
 func (g Guard) Control(_, address string, _ syscall.RawConn) error {
 	ap, err := netip.ParseAddrPort(address)
 	if err != nil || !resource.IsLoopbackLiteral(ap.Addr()) {
@@ -141,13 +118,10 @@ func (g Guard) checkListener(l Listener, address string) error {
 	return nil
 }
 
-// Dialer returns a dialer bound to the guard.
 func (g Guard) Dialer(timeout time.Duration) *net.Dialer {
 	return &net.Dialer{Timeout: timeout, Control: g.Control}
 }
 
-// Probe is the reachability probe: one guarded TCP connect with a
-// 1 s timeout, closed at once.
 func (g Guard) Probe(ctx context.Context) resource.AppReachability {
 	c, err := g.Dialer(time.Second).DialContext(ctx, "tcp", g.Target.String())
 	if err == nil {

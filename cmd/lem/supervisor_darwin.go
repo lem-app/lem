@@ -33,11 +33,6 @@ import (
 	"github.com/lem-app/lem/internal/install"
 )
 
-// The one seam between the platforms: on macOS the
-// installer drives launchd (LaunchAgents in gui/<uid>) and reads the host
-// through getfsstat and sysctl.
-
-// installOS is the installer's Layout.OS.
 const installOS = "darwin"
 
 func newSupervisor(r install.Runner, l install.Layout) install.Systemd {
@@ -46,17 +41,11 @@ func newSupervisor(r install.Runner, l install.Layout) install.Systemd {
 
 func newHost() install.Host { return install.DarwinHost{} }
 
-// detachedLaunchd is launchd plus what launchctl has no command for: the
-// re-run, outside the terminal server, of a command typed in a Lem
-// terminal (Linux's systemd-run --user). It lives here
-// because nothing below main executes a command.
 type detachedLaunchd struct {
 	install.Systemd
 	layout install.Layout
 }
 
-// RunTransient starts argv detached, its output in layout.ReRunLog(name),
-// and returns without waiting for it.
 func (d detachedLaunchd) RunTransient(_ context.Context, name string, argv []string) error {
 	if testing.Testing() {
 		return errTestBinary
@@ -64,18 +53,12 @@ func (d detachedLaunchd) RunTransient(_ context.Context, name string, argv []str
 	return spawnDetached(argv, d.layout.ReRunLog(name), os.Environ())
 }
 
-// spawnDetached starts argv in a session of its own (setsid: no
-// controlling terminal, so no SIGHUP when the pane closes, and outside the
-// tmux job's process group, which is what launchd kills at its bootout),
-// stdin /dev/null, stdout and stderr to log, a new file (O_EXCL, never
-// through a symlink, 0600), and TMUX removed from its environment. It does
-// not wait. The installer re-run there sees itself detached (DarwinHost.
-// Detached) and does not re-run again.
+// setsid: no controlling terminal, so no SIGHUP when the pane closes, and outside the tmux job's
+// process group, which launchd kills at bootout. TMUX is removed so the re-run sees itself detached.
 func spawnDetached(argv []string, log string, env []string) error {
 	if len(argv) == 0 || !filepath.IsAbs(argv[0]) {
 		return fmt.Errorf("detached re-run: %q is not an absolute path", argv)
 	}
-	// ~/Library/Logs is there on every Mac; made private if not.
 	if err := os.MkdirAll(filepath.Dir(log), 0o700); err != nil {
 		return err
 	}
@@ -106,13 +89,10 @@ func spawnDetached(argv []string, log string, env []string) error {
 	return cmd.Process.Release()
 }
 
-// platformStatus is lem status's macOS lines.
 func platformStatus(l install.Layout) []string {
 	return install.DarwinReport(context.Background(), newSupervisor(execRunner{}, l), l)
 }
 
-// darwinStartHint is how to start the engine of a machine lem install set up,
-// after lem enroll.
 func darwinStartHint(l install.Layout) (string, bool) {
 	p := filepath.Join(l.UnitDir(), install.EngineLabel+".plist")
 	if fi, err := os.Stat(p); err != nil || !fi.Mode().IsRegular() {
@@ -121,13 +101,10 @@ func darwinStartHint(l install.Layout) (string, bool) {
 	return fmt.Sprintf("Start Lem Engine: launchctl bootstrap gui/%d %s", os.Getuid(), p), true
 }
 
-// selfBootout is stopRevokedJob's bootout on macOS: launchd has
-// no RestartPreventExitStatus, so a revoked engine boots its own job out.
+// launchd has no RestartPreventExitStatus, so a revoked engine boots its own job out.
 var selfBootout = bootOutJob
 
-// bootOutJob asks launchd to boot this process's own job out. bootout is
-// asynchronous: launchd sends the job SIGTERM, which is ignored so that the
-// exit status stays the one the caller is about to return.
+// bootout is asynchronous; its SIGTERM is ignored so the exit status stays the caller's.
 func bootOutJob(label string, stderr io.Writer) error {
 	signal.Ignore(syscall.SIGTERM)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

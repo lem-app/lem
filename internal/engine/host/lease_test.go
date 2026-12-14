@@ -40,6 +40,7 @@ func (h *harness) barrier() {
 // The lease is 300 s on the monotonic clock, renewed by
 // lease.extend, and the connection closes when it ends.
 func TestLeaseEndsAt300sAndExtends(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOpts{fakeClock: true})
 	b := h.establish(browserOpts{res: trmA})
 	h.clock.Advance(298 * time.Second)
@@ -71,6 +72,7 @@ func TestLeaseEndsAt300sAndExtends(t *testing.T) {
 // A connection not established within 30 s closes at the
 // deadline, and an answer after that is never applied.
 func TestHandshakeDeadline(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOpts{fakeClock: true})
 	b := h.newBrowser(browserOpts{res: trmA, noAnswer: true})
 	offer := h.expect(func(v any) bool { m, ok := v.(*wire.ConnectionOffer); return ok && m.CID == b.cid }, "offer").(*wire.ConnectionOffer)
@@ -89,6 +91,7 @@ func TestHandshakeDeadline(t *testing.T) {
 // connection is never established, and the answer never reaches
 // SetRemoteDescription.
 func TestRevocationMidHandshake(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOpts{})
 	b := h.newBrowser(browserOpts{res: trmA, noAnswer: true})
 	offer := h.expect(func(v any) bool { m, ok := v.(*wire.ConnectionOffer); return ok && m.CID == b.cid }, "offer").(*wire.ConnectionOffer)
@@ -107,6 +110,7 @@ func TestRevocationMidHandshake(t *testing.T) {
 // seconds, and after an engine restart the same permit is still refused
 // (the revoked list is persisted; the replay cache is not).
 func TestRevocationMidSessionSurvivesRestart(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOpts{})
 	b := h.establish(browserOpts{res: trmA})
 	h.session().send(&wire.PolicyRevoke{Envelope: env(), Epoch: 0, PermitIDs: []string{b.jti}})
@@ -122,6 +126,7 @@ func TestRevocationMidSessionSurvivesRestart(t *testing.T) {
 
 // An epoch raise ends every grant minted below it, live or new.
 func TestEpochRaiseClosesEveryConnection(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOpts{})
 	b1 := h.establish(browserOpts{res: trmA})
 	b2 := h.establish(browserOpts{res: appA})
@@ -140,6 +145,7 @@ func TestEpochRaiseClosesEveryConnection(t *testing.T) {
 // A lost control channel does not end a connection;
 // with no lease.extend it ends at 300 s.
 func TestControlChannelCutConnectionRunsToLeaseEnd(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOpts{fakeClock: true})
 	b := h.establish(browserOpts{res: trmA})
 	h.session().close(4000)
@@ -163,6 +169,7 @@ func TestControlChannelCutConnectionRunsToLeaseEnd(t *testing.T) {
 // clock. A host wall clock 10 minutes off either way, or stepped by an
 // hour after authentication, changes nothing, and needs no new session.
 func TestHostClockDoesNotAffectPermits(t *testing.T) {
+	parallel(t)
 	for _, off := range []time.Duration{10 * time.Minute, -10 * time.Minute} {
 		h := newHarness(t, harnessOpts{wall: func() time.Time { return time.Now().Add(off) }})
 		h.establish(browserOpts{res: trmA})
@@ -186,6 +193,7 @@ func TestHostClockDoesNotAffectPermits(t *testing.T) {
 // engine.notice{cp_clock_regression}, and fresh permits on the corrected
 // clock are accepted.
 func TestCPClockRegressionIsReportedAndFreshPermitsWork(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOpts{})
 	h.establish(browserOpts{res: trmA})
 	h.cp.mu.Lock()

@@ -48,7 +48,6 @@ internal/engine/resources/internal/loopback/title.go	User-Agent	the HTTP header 
 internal/engine/resources/internal/loopback/discover_test.go	User-Agent	the HTTP header of app discovery's title request, checked byte for byte
 internal/cp/auth/auth.go	CreatedAgent: +AgentSummary\(r\.UserAgent\(\)\)	the sign-in's browser (User-Agent)
 internal/cp/auth/sessions.go	Agent: +sess\.CreatedAgent	the sign-in's browser in session.list
-internal/cp/cptest/cptest.go	a user agent	a browser, as HTTP calls it
 internal/cp/server/sessions_test.go	(User-Agent|\.Agent)	the sign-in's browser in session.list
 internal/cp/store/store.go	(CreatedAgent|created_agent)	the sign-in's browser: a column of sessions (migration 5)
 internal/cp/store/store_test.go	(CreatedAgent|created_agent)	the sign-in's browser: a column of sessions
@@ -103,7 +102,6 @@ THIRD_PARTY_NOTICES.md	internal/agent/	provenance: a removed vendored copy's pat
 docs/operations/upgrade.md	(hint_agent_version|agent_version|agent_rejected|/v1/agent/control|lem-agent\.service|gg\.lem\.agent|agent\.log|lem agent run)	Upgrading to v0.1.4 names what it renames
 cmd/lem/legacy.go	(lem-agent\.service|= "agent"|called the agent)	the hidden alias for the pre-v0.1.4 unit's command (delete after v0.2)
 cmd/lem/main_test.go	(\{"agent"(, "[a-z]+")*\}|LegacyAgentRun|"agent", "run"|agent run|"agent"\))	the hidden alias's tests (delete after v0.2)
-internal/install/preflight.go	lem-agent\.service	inside Lem on a machine not yet moved from before v0.1.4 (delete after v0.2)
 internal/install/internal_test.go	lem-agent\.service	inside Lem on a machine not yet moved from before v0.1.4 (delete after v0.2)
 internal/cp/server/server.go	(/v1/agent/control|called the agent)	the retired endpoint, answered 410 Gone (delete after v0.2)
 internal/cp/server/retired_test.go	/v1/agent/control	the retired endpoint, answered 410 Gone (delete after v0.2)

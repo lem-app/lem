@@ -28,45 +28,22 @@ import (
 	"github.com/lem-app/lem/internal/protocol"
 )
 
-// The minisign format (https://jedisct1.github.io/minisign/), parsed by
-// Lem's own strict code; the curve arithmetic is protocol.VerifyEd25519's
-// strict verification.
-//
-//	public key:  base64("Ed" || key ID (8) || Ed25519 public key (32))
-//	signature:   untrusted comment: <text>\n
-//	             base64("ED" || key ID (8) || Ed25519(BLAKE2b-512(message)))\n
-//	             trusted comment: <text>\n
-//	             base64(Ed25519(signature (64) || <trusted comment text>))\n
-//
-// "ED" is the prehashed algorithm, the only one accepted. The legacy
-// "Ed" (Ed25519 over the raw message) is refused.
+// Only the prehashed "ED" algorithm is accepted; legacy "Ed" over the raw message is refused.
 
-// Verification errors. Every refusal wraps one of these.
 var (
-	// ErrNoKeys: the binary pins no release key (a development build, or
-	// a fork's); it verifies nothing.
-	ErrNoKeys = errors.New("release: this lem pins no release key, so it cannot verify any release (a development build)")
-	// ErrSignatureFormat: the .minisig file is not exactly the format above.
+	ErrNoKeys          = errors.New("release: this lem pins no release key, so it cannot verify any release (a development build)")
 	ErrSignatureFormat = errors.New("release: the signature file is not a minisign signature")
-	// ErrLegacySignature: an "Ed" (non-prehashed) signature.
 	ErrLegacySignature = errors.New("release: legacy minisign signature (algorithm Ed); only prehashed ED signatures are accepted")
-	// ErrUnknownKey: the signature names a key ID this binary does not pin.
-	ErrUnknownKey = errors.New("release: signed by a key this lem does not trust")
-	// ErrBadSignature: the key ID is pinned but a signature does not verify.
-	ErrBadSignature = errors.New("release: the signature does not verify: the manifest or its signature was altered")
-	// ErrTrustedComment: the trusted comment is not "lem-release v2 <version>".
-	ErrTrustedComment = errors.New("release: the signature's trusted comment does not name this release")
+	ErrUnknownKey      = errors.New("release: signed by a key this lem does not trust")
+	ErrBadSignature    = errors.New("release: the signature does not verify: the manifest or its signature was altered")
+	ErrTrustedComment  = errors.New("release: the signature's trusted comment does not name this release")
 )
 
-// PublicKey is a minisign Ed25519 public key.
 type PublicKey struct {
 	ID  [8]byte
 	Key [32]byte
 }
 
-// ParsePublicKey parses the base64 line of a minisign public key (the
-// string minisign prints after -P). The key must canonically encode a
-// point of prime order (protocol.ValidatePublicKey).
 func ParsePublicKey(s string) (PublicKey, error) {
 	b, err := base64.StdEncoding.Strict().DecodeString(s)
 	if err != nil || len(b) != 42 || b[0] != 'E' || b[1] != 'd' {
@@ -81,13 +58,11 @@ func ParsePublicKey(s string) (PublicKey, error) {
 	return k, nil
 }
 
-// IDString is the key ID as minisign prints it: the 8 bytes read as a
-// little-endian integer, in upper-case hex.
+// As minisign prints it: the 8 bytes as a little-endian integer in upper-case hex.
 func (k PublicKey) IDString() string {
 	return fmt.Sprintf("%016X", binary.LittleEndian.Uint64(k.ID[:]))
 }
 
-// signature is a parsed .minisig file.
 type signature struct {
 	alg            [2]byte
 	keyID          [8]byte
@@ -101,15 +76,13 @@ const (
 	maxCommentLine    = 1024
 	untrustedPrefix   = "untrusted comment: "
 	trustedPrefix     = "trusted comment: "
-	sigLineLen        = 100 // base64 of 74 bytes
-	globalSigLineLen  = 88  // base64 of 64 bytes
+	sigLineLen        = 100
+	globalSigLineLen  = 88
 	algPrehashed      = "ED"
 	algLegacy         = "Ed"
 	trustedCommentFmt = "lem-release v2 %s"
 )
 
-// parseSignature parses exactly four LF-terminated lines; anything else
-// (CR, a fifth line, a missing final LF, non-canonical base64) is refused.
 func parseSignature(b []byte) (*signature, error) {
 	if len(b) > maxSignatureFile || len(b) == 0 || b[len(b)-1] != '\n' {
 		return nil, ErrSignatureFormat
@@ -149,8 +122,7 @@ func parseSignature(b []byte) (*signature, error) {
 	return s, nil
 }
 
-// verifySignature checks sigFile over msg against ks and returns the
-// trusted comment. Nothing of msg is interpreted.
+// Nothing of msg is interpreted.
 func (ks KeySet) verifySignature(msg, sigFile []byte) (string, PublicKey, error) {
 	if len(ks.keys) == 0 {
 		return "", PublicKey{}, ErrNoKeys
@@ -182,14 +154,11 @@ func (ks KeySet) verifySignature(msg, sigFile []byte) (string, PublicKey, error)
 	return s.trustedComment, k, nil
 }
 
-// KeySet is the set of release keys a binary trusts. It is a set so that a
-// rotation release can pin {K'}.
+// A set so a rotation release can pin the next key.
 type KeySet struct {
 	keys []PublicKey
 }
 
-// NewKeySet builds a key set from minisign public-key strings. Key IDs
-// must be distinct.
 func NewKeySet(keys ...string) (KeySet, error) {
 	var ks KeySet
 	for _, s := range keys {
@@ -214,7 +183,6 @@ func (ks KeySet) byID(id [8]byte) (PublicKey, bool) {
 	return PublicKey{}, false
 }
 
-// IDs lists the key IDs, as `lem version --keys` prints them.
 func (ks KeySet) IDs() []string {
 	out := make([]string, len(ks.keys))
 	for i, k := range ks.keys {
@@ -223,7 +191,6 @@ func (ks KeySet) IDs() []string {
 	return out
 }
 
-// Equal reports whether two sets hold exactly the same keys.
 func (ks KeySet) Equal(o KeySet) bool {
 	if len(ks.keys) != len(o.keys) {
 		return false

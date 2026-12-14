@@ -27,7 +27,6 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// CreateRequest is app.create's upstream part, from the decoded args.
 type CreateRequest struct {
 	Port        uint16
 	Addr        *netip.Addr       // nil: probe 127.0.0.1, then ::1
@@ -40,18 +39,6 @@ type candidate struct {
 	answers bool
 }
 
-// Choose decides app.create's upstream and listener pin:
-//
-//   - with no addr, the first of 127.0.0.1 and ::1 whose listener is the
-//     engine's UID, else the first that answers a TCP connect, else
-//     127.0.0.1;
-//   - with no listener_uid: an engine-UID listener, or nothing listening,
-//     pins the engine's UID; another UID fails foreign_listener with that
-//     UID and its user name; a connect that succeeds with no matching row
-//     fails foreign_listener with listener "none";
-//   - listener_uid U pins U if the listener is U or nothing listens;
-//     listener_uid "none" pins none if no row matches.
-//
 // The upstream never changes after this.
 func Choose(ctx context.Context, req CreateRequest, engineUID uint32, procRoot string) (resource.Upstream, resource.ListenerPin, error) {
 	if req.Port == 0 {
@@ -100,10 +87,8 @@ func pick(cs []candidate, engineUID uint32) candidate {
 }
 
 func decidePin(c candidate, want *wire.ListenerUID, engineUID uint32) (resource.ListenerPin, error) {
-	// An approval pins only what was observed now: "none"
-	// needs a connect that succeeds with no matching row, and another UID
-	// needs a listener of exactly that UID. Naming the engine's own UID is
-	// the default and needs neither.
+	// An approval pins only what is observed now: "none" needs a connect with no matching row,
+	// another UID a listener of exactly that UID.
 	switch {
 	case want != nil && want.None:
 		if c.l.Found {
@@ -141,8 +126,6 @@ func notObserved() error {
 	return resource.Errorf(resource.ErrInvalidArgument, "listener_uid does not match the current listener", "")
 }
 
-// foreign is the foreign_listener result, carrying the UID shown to the
-// owner (or "none") so that approval is a re-submission with that value.
 func foreign(c candidate) error {
 	e := resource.Errorf(resource.ErrForeignListener, "the port is held by another user", c.ap.String())
 	switch {
@@ -171,7 +154,7 @@ func printable64(s string) bool {
 	return true
 }
 
-// answers is one plain TCP connect with a 1 s timeout. No byte is sent.
+// No byte is sent.
 func answers(ctx context.Context, ap netip.AddrPort) bool {
 	d := net.Dialer{Timeout: time.Second}
 	c, err := d.DialContext(ctx, "tcp", ap.String())

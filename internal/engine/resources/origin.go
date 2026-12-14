@@ -23,12 +23,9 @@ import (
 	"github.com/lem-app/lem/internal/protocol"
 )
 
-// Origins is the engine's configuration of resource origins: the origin suffix and the explicit port the resource origins are
-// served on. The control plane delivers both in hello_ack; nothing in a stream open or a permit changes
-// them. Resource origins are always https.
 type Origins struct {
-	Suffix string // e.g. "u.lem.gg"; "" until hello_ack (every Origin is then foreign)
-	Port   int    // 0 for 443
+	Suffix string // "" until hello_ack: every Origin is then foreign
+	Port   int
 }
 
 func (o Origins) validate() error {
@@ -41,14 +38,7 @@ func (o Origins) validate() error {
 	return nil
 }
 
-// AppOrigin is an app resource's own origin for the viewing user: exactly the browser's location.origin in that app's frames
-// (lem-label.js resourceOrigin). Both sides are checked against
-// protocol/vectors/origin-v1.json:
-//
-//	https://<protocol.OriginHost(cp_origin, user_id, machine_id, resource_id, suffix)>[:port]
-//
-// The inputs come from enrollment (cp_origin, machine_id), the lease's
-// verified principal (user_id) and the lease's single resource.
+// Must equal lem-label.js resourceOrigin; both are checked against protocol/vectors/origin-v1.json.
 func (o Origins) AppOrigin(cpOrigin, userID, machineID, resourceID string) (string, error) {
 	if o.Suffix == "" {
 		return "", nil
@@ -64,10 +54,6 @@ func (o Origins) AppOrigin(cpOrigin, userID, machineID, resourceID string) (stri
 	return origin, nil
 }
 
-// SetOrigins replaces the resource-origin configuration. The transport
-// calls it with each hello_ack's origin_suffix and origin_port, before any
-// connection of that session can open a stream; app streams opened after
-// it use the new values.
 func (m *Manager) SetOrigins(o Origins) error {
 	if err := o.validate(); err != nil {
 		return err

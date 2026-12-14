@@ -26,28 +26,13 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// appDiscover is app.discover, called once admitGrant
-// admitted g (admission steps 1-4: live, the owner, the machine in scope with
-// the app.discover action). It lists the loopback ports the engine could
-// serve as an app (loopback.Discover), leaving out the ports already apps
-// here and the engine's own sockets, and seals the list to the request's
-// reply_key (protocol.SealDiscovery), so the control plane, which relays
-// operation.result, cannot read it.
-//
-// Nothing is kept: no operation record, no idempotency entry, no state
-// write, no cache; a resend scans again. The journal records that the
-// owner asked and the outcome, never the list. It is not read-only: the
-// listing reads tables only, but the titles send one bounded, guarded
-// HTTP GET to each of the engine's user's own listeners not on the skip
-// list, on every request, never to another user's, and a listener that
-// serves one client only can be used up by it (loopback/title.go). It
-// grants nothing: connecting an entry is app.create, with all of its checks.
+// Sealed to reply_key, so the control plane relaying operation.result cannot read it. Nothing is
+// kept, and the journal never records the list.
 func (m *Manager) appDiscover(ctx context.Context, g protocol.Grant, req protocol.OperationRequest, version int) Outcome {
 	fail := func(e *resource.Error) Outcome {
 		m.journalDiscover(g, req, e)
 		return Outcome{Key: req.Key, State: resource.OpFailed, Error: e}
 	}
-	// Step 5: the target is this machine.
 	_, err := m.admitResource(req.Target, resource.KindMachine)
 	m.logAdmission(g, protocol.ActAppDiscover, req.Target, err)
 	if err != nil {
@@ -84,8 +69,7 @@ func (m *Manager) appDiscover(ctx context.Context, g protocol.Grant, req protoco
 		Titles: true,
 	})
 	if err != nil {
-		// A table that cannot be read or does not parse: as the guard,
-		// refuse rather than answer from a partial view.
+		// Refuse rather than answer from a partial view.
 		return fail(resource.Errorf(resource.ErrInternal, "listener check failed", err.Error()))
 	}
 	d := wire.AppDiscovery{V: 1, Listeners: make([]wire.DiscoveredListener, 0, len(found)), Truncated: truncated}
@@ -105,7 +89,6 @@ func (m *Manager) appDiscover(ctx context.Context, g protocol.Grant, req protoco
 	return Outcome{Key: req.Key, State: resource.OpSucceeded, Sealed: protocol.EncodeBase64URL(sealed)}
 }
 
-// appPorts is the ports of this machine's apps, either address.
 func appPorts(st *state.State) map[uint16]bool {
 	ports := map[uint16]bool{}
 	if st == nil {
@@ -119,8 +102,6 @@ func appPorts(st *state.State) map[uint16]bool {
 	return ports
 }
 
-// journalDiscover records that the owner asked and how it ended: no args
-// and nothing of the answer.
 func (m *Manager) journalDiscover(g protocol.Grant, req protocol.OperationRequest, e *resource.Error) {
 	ent := state.Entry{Event: "operation", Principal: resource.PrincipalString(g.Principal), Resource: req.Target.ID,
 		Action: string(resource.OpAppDiscover), Outcome: string(resource.OpSucceeded), PermitID: g.PermitID}

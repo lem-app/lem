@@ -13,49 +13,9 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Package reports is the intake of abuse reports, with the limits that
-// come before any report button or form exists: every report goes through Intake.Submit, which
-// stores it in the one reports table only if
-//
-//   - it is a valid report (store.Report.Validate);
-//   - its reporter (a user) and its source network are within their
-//     hourly limits;
-//   - the grant it names, if any, exists and the reporter is a party to
-//     it (Options.GrantExists), by their account or by the link of an
-//     invitation they hold (Submission.LinkTokenHash);
-//   - its subjects (the user and the grant it names) are within their
-//     daily limit, and the deployment within its daily cap;
-//   - a csam report is refused by neither of those, nor by any limit
-//     other reporters can fill: only by its own network's and its own
-//     reporter's daily csam limits (CSAMPerNetwork, CSAMPerReporter).
-//     Past CSAMCeiling csam reports a day it is still stored, its text
-//     cut to CSAMOverflowText bytes, so that a flood bounds what the
-//     table takes without keeping a real report out.
-//
-// Every refusal is a *Refused naming the deployment's abuse mailbox
-// (config abuse_contact), so that the route can tell a
-// reporter a limit turned away where to write instead.
-//
-// The limits are in memory, as the control plane's other rate limits: a
-// restart forgets them. Nothing here holds an address:
-// the caller passes the reporter's network, an IPv4 /24 or an IPv6 /48,
-// and a submission naming anything finer is refused. The network must be
-// derived from the client address the control plane's other limits use
-// and nothing else: httpx.Network of httpx.ClientAddr(r,
-// cfg.TrustProxyHeaders), so that X-Real-IP is believed only behind a
-// proxy configured to overwrite it. The network limiters hold at most
-// MaxNetworks networks each and never evict a live one (a reporter cannot
-// reset its own count by flooding them with others). While the hourly one
-// is full, anonymous reports from networks it does not hold share one
-// allowance, NetworkOverflow an hour, so that reporting degrades rather
-// than stops; a signed-in reporter's own hourly limit holds theirs. While
-// the csam one is full, a network it does not hold has no daily csam
-// limit of its own (the hourly limits still hold it).
-//
-// The operator hears of reports through the log: one line with the prefix
-// AlertPrefix at most once per AlertEvery, carrying the count since the
-// last, and one when the daily cap is reached (docs/operations/deploy.md,
-// "Limits and abuse reports").
+// A csam report is refused only by its own network's and reporter's limits, never by one other
+// reporters can fill. The network limiters never evict a live network, so a reporter cannot reset
+// its count by flooding them with others.
 package reports
 
 import (
@@ -73,17 +33,11 @@ import (
 	"github.com/lem-app/lem/internal/cp/token"
 )
 
-// The intake limits. Reports are evidence for a person to read, not
-// traffic: a real reporter files a handful, so the limits are set to stop
-// one account or one network from burying the operator, and the daily cap
-// bounds what the table and the operator take on the worst day. A subject
-// that reaches its daily limit has been reported enough for the operator
-// to act; more of the same adds nothing they need that day.
 const (
-	PerReporter     = 10  // reports per reporting user per hour
-	PerNetwork      = 20  // reports per source network (/24 or /48) per hour
-	PerSubject      = 20  // reports naming one user, or one grant, per day
-	DailyCap        = 500 // reports per deployment per day
+	PerReporter     = 10
+	PerNetwork      = 20
+	PerSubject      = 20
+	DailyCap        = 500
 	reporterWindow  = time.Hour
 	subjectWindow   = 24 * time.Hour
 	AlertEvery      = time.Hour
@@ -95,53 +49,32 @@ const (
 	reporterKeyHead = "user:"
 )
 
-// The csam limits, apart from DailyCap and PerSubject, which anyone can
-// fill. A real reporter files one or two; a network or a reporter past
-// three a day is flooding. CSAMCeiling is no refusal: past it, csam
-// reports are stored with their text cut to CSAMOverflowText bytes (the
-// subjects, the reason and the time are kept whole).
+// CSAMCeiling refuses nothing: past it a csam report is stored with its text cut to CSAMOverflowText bytes.
 const (
-	CSAMPerNetwork   = 3    // csam reports per source network per day
-	CSAMPerReporter  = 3    // csam reports per reporting user per day
-	CSAMCeiling      = 1000 // csam reports per deployment per day stored whole
-	CSAMOverflowText = 280  // bytes of text kept past CSAMCeiling
+	CSAMPerNetwork   = 3
+	CSAMPerReporter  = 3
+	CSAMCeiling      = 1000
+	CSAMOverflowText = 280
 )
 
-// MaxNetworks bounds the networks each network limiter holds: IPv6 /48s
-// are cheap to churn through. NetworkOverflow is the hourly allowance the
-// networks the full hourly limiter does not hold share.
+// IPv6 /48s are cheap to churn through.
 const (
 	MaxNetworks     = 10000
 	NetworkOverflow = 100
 	overflowKey     = "overflow"
 )
 
-// ErrLimited is a report refused by a limit: the reporter's, the
-// network's, a subject's or the daily cap. Nothing was stored.
 var ErrLimited = errors.New("reports: limited")
 
-// ErrNoSuchGrant is a report naming a grant that does not exist, or one
-// the reporter is not a party to: the two are one refusal, so that a
-// report cannot probe for grants. Nothing was stored.
+// One refusal for both, so that a report cannot probe for grants.
 var ErrNoSuchGrant = errors.New("reports: no such grant")
 
-// GrantCheck reports whether a grant (a share or a publication) with this
-// ID exists and the reporter (a user ID, "" for an anonymous visitor) may
-// report it: for a share, its owner, its grantee, the invitee it is
-// addressed to, or one who holds its link (linkTokenHash, the hash of the
-// invitation's link token the reporter presented; nil for none)
-// (store.DB.ShareReportable). false for any other reporter, and for a
-// link that proves nothing, exactly as for a grant that does not exist.
+// false for a link that proves nothing, exactly as for a grant that does not exist.
 type GrantCheck func(ctx context.Context, grantID, reporterUserID string, linkTokenHash []byte) (bool, error)
 
-// Refused is every error Submit returns: the reason (ErrLimited,
-// ErrNoSuchGrant, store.ErrBadReport, or the database's error), which
-// errors.Is sees through it, and the deployment's abuse mailbox, which its
-// message names so that a route returning it tells the reporter where to
-// write instead.
 type Refused struct {
 	Err     error
-	Contact string // config abuse_contact; "" none configured
+	Contact string
 }
 
 func (e *Refused) Error() string {
@@ -153,34 +86,25 @@ func (e *Refused) Error() string {
 
 func (e *Refused) Unwrap() error { return e.Err }
 
-// Options are New's inputs.
 type Options struct {
-	DB  *store.DB
-	Now func() time.Time // nil = time.Now
-	// AbuseContact is the deployment's abuse mailbox (config
-	// abuse_contact), named by every refusal.
+	DB           *store.DB
+	Now          func() time.Time
 	AbuseContact string
-	// GrantExists checks a grant the report names. nil: any report naming
-	// a grant is refused (ErrNoSuchGrant), since there is nothing it could
-	// name (a control plane without sharing).
+	// nil: any report naming a grant is refused.
 	GrantExists GrantCheck
 }
 
-// Submission is one report as a caller files it.
 type Submission struct {
-	ReporterUserID string // "" anonymous
+	ReporterUserID string
 	Network        string // the reporter's network, already truncated (IPv4 /24, IPv6 /48); never a full IP
 	SubjectUserID  string
 	SubjectGrantID string
-	Reason         string // one of store.ReportReasons
+	Reason         string
 	Text           string
-	// LinkTokenHash is the hash of an invitation's link token the reporter
-	// presented as their standing to report SubjectGrantID: only the grant
-	// check sees it, and it is never stored.
+	// Only the grant check sees it; it is never stored.
 	LinkTokenHash []byte
 }
 
-// Intake files reports within the limits.
 type Intake struct {
 	db          *store.DB
 	now         func() time.Time
@@ -188,23 +112,22 @@ type Intake struct {
 	contact     string
 
 	reporter     *ratelimit.Window // user:<id>
-	network      *ratelimit.Window // the network prefix
-	overflow     *ratelimit.Window // overflowKey: networks the full network limiter does not hold
+	network      *ratelimit.Window
+	overflow     *ratelimit.Window
 	subject      *ratelimit.Window // user:<id>, grant:<id>
-	all          *ratelimit.Window // allKey
-	csamNetwork  *ratelimit.Window // the network prefix: csam reports
-	csamReporter *ratelimit.Window // user:<id>: csam reports
-	csamAll      *ratelimit.Window // allKey: csam reports stored whole
+	all          *ratelimit.Window
+	csamNetwork  *ratelimit.Window
+	csamReporter *ratelimit.Window
+	csamAll      *ratelimit.Window
 
 	mu        sync.Mutex
-	lastAlert time.Time // when the last coalesced line went out; zero: never
-	unalerted int       // reports stored since it
-	capAlert  time.Time // when the daily cap's line went out
-	csamAlert time.Time // when the csam ceiling's line went out
-	fullAlert time.Time // when the full network table's line went out
+	lastAlert time.Time
+	unalerted int
+	capAlert  time.Time
+	csamAlert time.Time
+	fullAlert time.Time
 }
 
-// New returns an intake.
 func New(o Options) *Intake {
 	now := o.Now
 	if now == nil {
@@ -223,9 +146,7 @@ func New(o Options) *Intake {
 	}
 }
 
-// networkKey returns s as the limiter's key: an IPv4 /24 or an IPv6 /48,
-// masked. Anything else (an address, another length) is refused, so that
-// no full address reaches the intake's memory.
+// Anything else is refused, so that no full address reaches the intake's memory.
 func networkKey(s string) (string, bool) {
 	p, err := netip.ParsePrefix(s)
 	if err != nil || p != p.Masked() {
@@ -238,19 +159,9 @@ func networkKey(s string) (string, bool) {
 	return "", false
 }
 
-// Submit validates s, applies the limits and stores it, returning its ID.
-// s.Network is httpx.Network(ip, 24, 48) of the ip httpx.ClientAddr gives
-// for the request with the configuration's TrustProxyHeaders, never an
-// address taken from anywhere else.
-// Every error is a *Refused naming the abuse contact, wrapping
-// store.ErrBadReport (not a valid report, or a network that is not a /24
-// or /48), ErrLimited, ErrNoSuchGrant, or the database's error.
-//
-// The reporter's and the network's limits are charged before the grant is
-// looked up, so the lookup cannot be used to probe grant IDs faster than a
-// reporter may report; the subjects' limits, the daily cap and the csam
-// limits only once the report would be stored, so that reports naming
-// nothing cannot use them up.
+// s.Network comes from httpx.ClientAddr with TrustProxyHeaders, never from anywhere else. The reporter's
+// and network's limits are charged before the grant lookup, so it cannot probe grant IDs faster than a
+// reporter may report; the rest only once the report would be stored.
 func (in *Intake) Submit(ctx context.Context, s Submission) (string, error) {
 	id, err := in.submit(ctx, s)
 	if err != nil {
@@ -321,10 +232,7 @@ func (in *Intake) submit(ctx context.Context, s Submission) (string, error) {
 	return r.ID, nil
 }
 
-// charge applies the subjects' daily limit and the daily cap, and counts
-// the report against each, as one step: two reports at once cannot both
-// pass a limit only one of them fits. A csam report is never charged
-// here (chargeCSAM).
+// One step, so two reports at once cannot both pass a limit only one of them fits.
 func (in *Intake) charge(subjects []string, now time.Time) bool {
 	in.mu.Lock()
 	defer in.mu.Unlock()
@@ -347,12 +255,7 @@ func (in *Intake) charge(subjects []string, now time.Time) bool {
 	return true
 }
 
-// chargeCSAM applies a csam report's own limits, as one step: its
-// reporter's (signed in) and its network's daily csam limits, which only
-// that reporter and that network can use up, refuse it (ok false); the
-// deployment's CSAMCeiling never does, but past it the report is stored
-// cut (whole false). A network the full csam limiter does not hold has no
-// daily csam limit of its own: the hourly limits held it already.
+// A network the full csam limiter does not hold has no daily csam limit of its own: the hourly limits held it.
 func (in *Intake) chargeCSAM(reporter, netKey string, now time.Time) (whole, ok bool) {
 	in.mu.Lock()
 	if reporter != "" && in.csamReporter.Exceeded(reporterKeyHead+reporter, now) {
@@ -375,7 +278,6 @@ func (in *Intake) chargeCSAM(reporter, netKey string, now time.Time) (whole, ok 
 	return whole, true
 }
 
-// truncate is s cut to at most n bytes, at a character boundary.
 func truncate(s string, n int) string {
 	if len(s) <= n {
 		return s
@@ -386,8 +288,6 @@ func truncate(s string, n int) string {
 	return s[:n]
 }
 
-// alertOnce logs line at most once per subjectWindow, *last recording
-// when it last did.
 func (in *Intake) alertOnce(last *time.Time, now time.Time, line string) {
 	in.mu.Lock()
 	due := last.IsZero() || now.Sub(*last) >= subjectWindow
@@ -400,8 +300,6 @@ func (in *Intake) alertOnce(last *time.Time, now time.Time, line string) {
 	}
 }
 
-// stored counts a stored report toward the coalesced alert and writes it
-// if it is due.
 func (in *Intake) stored(now time.Time) {
 	in.mu.Lock()
 	in.unalerted++
@@ -409,9 +307,6 @@ func (in *Intake) stored(now time.Time) {
 	in.flush(now)
 }
 
-// flush writes the coalesced line, "N new since the last alert", when
-// reports were stored since the last line and that line is at least
-// AlertEvery old (or there was none): at most one line per AlertEvery.
 func (in *Intake) flush(now time.Time) {
 	in.mu.Lock()
 	n := in.unalerted
@@ -426,12 +321,8 @@ func (in *Intake) flush(now time.Time) {
 	}
 }
 
-// Flush writes the coalesced line if it is due: Run calls it every
-// minute, so that the tail of a burst is reported within AlertEvery and a
-// minute of its last line even if no report follows.
 func (in *Intake) Flush() { in.flush(in.now()) }
 
-// Run calls Flush every minute until ctx ends.
 func (in *Intake) Run(ctx context.Context) {
 	t := time.NewTicker(time.Minute)
 	defer t.Stop()

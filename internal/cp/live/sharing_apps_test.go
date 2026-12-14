@@ -210,6 +210,7 @@ func (w *sworld) sharedView(b *cptest.Browser, id string) (wire.ShareView, bool)
 // be shared on it (the deployment's gate decides the routes, never the
 // version), and an engine that speaks 4 negotiates it.
 func TestAppSharingNegotiatesV4(t *testing.T) {
+	parallel(t)
 	for _, off := range []bool{false, true} {
 		w := appSetup(t, wire.VersionAppSharing, off)
 		if w.m.Negotiated != wire.VersionAppSharing {
@@ -234,6 +235,7 @@ func TestAppSharingNegotiatesV4(t *testing.T) {
 // admits an app's guests without any of sharing apps' controls, would be
 // sent one.
 func TestAppGrantNeverEncodedBelowV4(t *testing.T) {
+	parallel(t)
 	for _, v := range []int{wire.Version, wire.VersionSharing, wire.VersionDiscovery} {
 		for _, repin := range []bool{false, true} {
 			if b, err := live.EncodeGrantAt(v, store.KindApp, app1, protocol.RoleAppUser, repin); err == nil {
@@ -261,6 +263,7 @@ func TestAppGrantNeverEncodedBelowV4(t *testing.T) {
 // an app the engine did not report is not_found. Creating does not need
 // the engine at 4.
 func TestAppShareCreate(t *testing.T) {
+	parallel(t)
 	w := appSetup(t, wire.VersionAppSharing, false)
 	sv, _ := w.invite(app1, use, cptest.Bob.Email)
 	if sv.Resource != app1 || sv.Role != use || sv.Lifetime != 7*24*3600 || sv.ResourceLabel != "vite" ||
@@ -299,6 +302,7 @@ func TestAppShareCreate(t *testing.T) {
 // acceptance waits for the owner. Terminals are untouched. Without the
 // gate each of these would act on the app.
 func TestAppsOffIsNotFound(t *testing.T) {
+	parallel(t)
 	w := appSetup(t, wire.VersionAppSharing, true)
 	ghost := w.tryInvite(app3, use, "")
 	if r := w.tryInvite(app1, use, ""); r.Status != http.StatusNotFound || !same(r, ghost) {
@@ -361,6 +365,7 @@ func TestAppsOffIsNotFound(t *testing.T) {
 // controls (EncodeOperationAt refusing it is the last guard,
 // TestAppGrantNeverEncodedBelowV4).
 func TestAppShareEngineBelowV4(t *testing.T) {
+	parallel(t)
 	w := appSetup(t, wire.VersionDiscovery, false)
 	sv, tok := w.invite(app1, use, "")
 	w.accept(w.bob, tok)
@@ -407,6 +412,7 @@ func TestAppShareEngineBelowV4(t *testing.T) {
 // untouched. At 4 the same grant stays. Without it an engine at 3 would
 // keep admitting the app's guests with none of the controls.
 func TestReconcileBelowV4EndsAppShares(t *testing.T) {
+	parallel(t)
 	w := appSetup(t, wire.VersionDiscovery, false)
 	term := w.share(trm, "terminal.viewer")
 	s := w.plantApp(app1, false)
@@ -440,6 +446,7 @@ func TestReconcileBelowV4EndsAppShares(t *testing.T) {
 // app share's a terminal. App connections count under
 // guest_connections_per_person.
 func TestAppGuestConnection(t *testing.T) {
+	parallel(t)
 	w := appSetup(t, wire.VersionAppSharing, false, cptest.WithPlans(plan(map[string]string{"guest_connections": "8"})))
 	s := w.give(w.bob, app1, use)
 	ts := w.give(w.bob, trm, "terminal.viewer")
@@ -499,6 +506,7 @@ func TestAppGuestConnection(t *testing.T) {
 // role and not_after, clears held at once, and is audited (share.updated
 // "repin", by the owner).
 func TestRepin(t *testing.T) {
+	parallel(t)
 	w := appSetup(t, wire.VersionAppSharing, false)
 	carol, _ := w.login("idp", cptest.Carol.Subject)
 	dave, _ := w.login("other", cptest.Alice.Subject)
@@ -613,6 +621,7 @@ func TestRepin(t *testing.T) {
 // port is a new resource: no share of it, and the old share does not open
 // it.
 func TestAppLifecycle(t *testing.T) {
+	parallel(t)
 	w := appSetup(t, wire.VersionAppSharing, false)
 	s := w.share(app1, use)
 	w.apps[0].Label = "renamed"
@@ -648,6 +657,7 @@ func TestAppLifecycle(t *testing.T) {
 // attachments do, named for the parties. (Below 4 the socket refuses an
 // app's entry: the version's schema has none.)
 func TestAppPresence(t *testing.T) {
+	parallel(t)
 	w := appSetup(t, wire.VersionAppSharing, false)
 	s := w.share(app1, use)
 	w.attached = []wire.Attachment{{Resource: app1, Sub: w.aliceID, Mode: wire.ModeUse},
@@ -670,6 +680,7 @@ func TestAppPresence(t *testing.T) {
 // the owner's routes to the grantee, another grantee of the same app and
 // a stranger; the grantee's routes to the other grantee and the stranger.
 func TestAppShareRoutesWrongParty(t *testing.T) {
+	parallel(t)
 	w := appSetup(t, wire.VersionAppSharing, false)
 	carol, _ := w.login("idp", cptest.Carol.Subject)
 	dave, _ := w.login("other", cptest.Alice.Subject)
@@ -731,6 +742,7 @@ func TestAppShareRoutesWrongParty(t *testing.T) {
 // Stop sharing an app closes the guest's connection and revokes
 // the grant on the engine, as for a terminal.
 func TestStopSharingAnApp(t *testing.T) {
+	parallel(t)
 	w := appSetup(t, wire.VersionAppSharing, false)
 	s := w.share(app1, use)
 	sig := w.bob.Signal()

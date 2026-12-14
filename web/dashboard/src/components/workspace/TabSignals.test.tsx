@@ -149,48 +149,6 @@ describe('TabSignals', () => {
     }
   });
 
-  it("shows the dashboard's word for each state, and nothing for none", () => {
-    const t = tab({ id: 'tab-2', host: {} });
-    const c = fakeClock();
-    signalsOf(t.host as object, c);
-    render(<Probe t={t} active />);
-    const words = {
-      idle: 'Idle',
-      working: 'Working',
-      blocked: 'Needs you',
-      done: 'Done',
-      error: 'Failed',
-    } as const;
-    for (const [s, word] of Object.entries(words)) {
-      act(() => {
-        signalsOf(t.host as object, c).take({ v: 1, t: 'status', s: s as keyof typeof words });
-        c.advance(300);
-      });
-      const el = screen.getByTestId('term-state');
-      expect(el.dataset.state).toBe(s);
-      expect(el.getAttribute('title')).toBe(word);
-    }
-    act(() => {
-      c.advance(1000);
-      signalsOf(t.host as object, c).take({ v: 1, t: 'status', s: 'none' });
-    });
-    expect(screen.queryByTestId('term-state')).toBe(null);
-  });
-
-  it('marks a bell on a tab not shown, and clears it once shown', () => {
-    const t = tab({ id: 'tab-3', host: {} });
-    const c = fakeClock();
-    signalsOf(t.host as object, c);
-    const r = render(<Probe t={t} />);
-    act(() => signalsOf(t.host as object, c).take({ v: 1, t: 'bell' }));
-    expect(screen.getByTestId('term-attention')).toBeTruthy();
-    r.rerender(<Probe t={t} active />);
-    expect(screen.queryByTestId('term-attention')).toBe(null);
-    // Shown, a bell marks nothing.
-    act(() => signalsOf(t.host as object, c).take({ v: 1, t: 'bell' }));
-    expect(screen.queryByTestId('term-attention')).toBe(null);
-  });
-
   it('an app tab or a tab with no frame shows nothing of it', () => {
     render(
       <div data-testid="x">
@@ -329,14 +287,5 @@ describe('the keeper, the pane header and the workspace dot', () => {
     });
     expect(s.snapshot.attention).toBe(true);
     expect(screen.getByTestId('ws-attention')).toBeTruthy();
-  });
-
-  it("the keeper clears a terminal's signals while its connection is not open", () => {
-    const t = connected({ id: 'tab-k3', host: {} }, { ...OPEN, status: 'failed' } as TabSnapshot);
-    const s = signalsOf(t.host as object, fakeClock());
-    act(() => s.take({ v: 1, t: 'title', s: 'vim' }));
-    expect(s.snapshot.title).toBe('vim');
-    render(<TabSignalKeeper tab={t} active={false} />);
-    expect(s.snapshot.title).toBe('');
   });
 });

@@ -17,6 +17,7 @@ package resources
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -26,10 +27,12 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/gorilla/websocket"
+	"golang.org/x/sys/unix"
 
 	"github.com/lem-app/lem/internal/engine/resources/internal/loopback"
 	"github.com/lem-app/lem/internal/engine/resources/internal/tmuxtest"
@@ -51,25 +54,76 @@ import (
 type portApp struct {
 	t    *testing.T
 	port int
+	hold int // the socket that keeps port this app's (reservePort)
 	mu   sync.Mutex
 	srv  *http.Server
+	ln   net.Listener
 	from map[string]string // path -> client addresses, in order
 }
 
 func newPortApp(t *testing.T) *portApp {
 	a := &portApp{t: t, from: map[string]string{}}
+	a.port, a.hold = reservePort(t)
+	t.Cleanup(func() { _ = syscall.Close(a.hold) })
 	a.start()
-	t.Cleanup(func() { a.mu.Lock(); _ = a.srv.Close(); a.mu.Unlock() })
+	t.Cleanup(a.stop)
 	return a
 }
 
+// reservePort binds a loopback TCP socket that never listens and returns
+// its port and descriptor. While it is open no other socket can take the
+// port, so a restart (or a start after a stop) listens on it again without
+// it having been free in between, when any other test's listener or
+// outgoing connection could have been given it. Not listening, it accepts
+// nothing and is in no listener table: the port reads as nothing listening
+// until start. The app's listeners share the port with it by SO_REUSEPORT,
+// set on every socket of the port.
+func reservePort(t *testing.T) (port, fd int) {
+	t.Helper()
+	// Under ForkLock, as the net package does without SOCK_CLOEXEC: no
+	// child is forked between the socket and its close-on-exec.
+	syscall.ForkLock.RLock()
+	fd, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_STREAM, 0)
+	if err == nil {
+		syscall.CloseOnExec(fd)
+	}
+	syscall.ForkLock.RUnlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.SetsockoptInt(fd, syscall.SOL_SOCKET, unix.SO_REUSEPORT, 1); err != nil {
+		_ = syscall.Close(fd)
+		t.Fatal(err)
+	}
+	if err := syscall.Bind(fd, &syscall.SockaddrInet4{Addr: [4]byte{127, 0, 0, 1}}); err != nil {
+		_ = syscall.Close(fd)
+		t.Fatal(err)
+	}
+	sa, err := syscall.Getsockname(fd)
+	if err != nil {
+		_ = syscall.Close(fd)
+		t.Fatal(err)
+	}
+	return sa.(*syscall.SockaddrInet4).Port, fd
+}
+
+// reusePort sets SO_REUSEPORT on a listener before its bind (reservePort).
+var reusePort = net.ListenConfig{Control: func(_, _ string, c syscall.RawConn) error {
+	var serr error
+	if err := c.Control(func(fd uintptr) {
+		serr = syscall.SetsockoptInt(int(fd), syscall.SOL_SOCKET, unix.SO_REUSEPORT, 1)
+	}); err != nil {
+		return err
+	}
+	return serr
+}}
+
 func (a *portApp) start() {
 	a.t.Helper()
-	ln, err := net.Listen("tcp4", "127.0.0.1:"+strconv.Itoa(a.port))
+	ln, err := reusePort.Listen(context.Background(), "tcp4", "127.0.0.1:"+strconv.Itoa(a.port))
 	if err != nil {
 		a.t.Fatal(err)
 	}
-	a.port = ln.Addr().(*net.TCPAddr).Port
 	up := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
 	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		a.mu.Lock()
@@ -108,17 +162,42 @@ func (a *portApp) start() {
 	})}
 	go func() { _ = srv.Serve(ln) }()
 	a.mu.Lock()
-	a.srv = srv
+	a.srv, a.ln = srv, ln
 	a.mu.Unlock()
+}
+
+// stop closes the listener, and the idle connections (not a hijacked
+// WebSocket), and returns once the port refuses a dial. It closes the
+// listener itself: Serve may not have taken it yet, and srv.Close closes
+// only the listeners Serve has. And a process another test forks holds a
+// copy of every descriptor until it execs, the listener's among them,
+// which keeps the socket listening until then.
+func (a *portApp) stop() {
+	a.t.Helper()
+	a.mu.Lock()
+	_ = a.srv.Close()
+	_ = a.ln.Close()
+	a.mu.Unlock()
+	addr := "127.0.0.1:" + strconv.Itoa(a.port)
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		c, err := net.DialTimeout("tcp4", addr, time.Second)
+		if errors.Is(err, syscall.ECONNREFUSED) {
+			return
+		}
+		if err == nil {
+			_ = c.Close()
+		}
+		if time.Now().After(deadline) {
+			a.t.Fatalf("port %d still takes connections after its listener closed (%v)", a.port, err)
+		}
+	}
 }
 
 // restart closes the listener (and the idle connections; not a hijacked
 // WebSocket) and listens again on the same port: a new listening socket.
 func (a *portApp) restart() {
 	a.t.Helper()
-	a.mu.Lock()
-	_ = a.srv.Close()
-	a.mu.Unlock()
+	a.stop()
 	a.start()
 }
 
@@ -213,6 +292,7 @@ func (e *env) held(shareID string) string {
 // does the owner's repin, which requires the share's exact values and
 // changes nothing else. One resolve per listening socket.
 func TestAppShareProgramPin(t *testing.T) {
+	parallel(t)
 	e := newEnv(t)
 	web := newPortApp(t)
 	id := e.createApp(web.port)
@@ -340,6 +420,7 @@ func (e *env) seq() uint64 { snap, _ := e.m.Snapshot(); return snap.Seq }
 // so no pin is ever taken later at a guest's dial; once it runs, the grant
 // pins its program.
 func TestAppSharePinFailsClosed(t *testing.T) {
+	parallel(t)
 	e := newEnv(t)
 	web := newPortApp(t)
 	id := e.createApp(web.port)
@@ -359,9 +440,7 @@ func TestAppSharePinFailsClosed(t *testing.T) {
 	web2 := newPortApp(t)
 	id2 := e2.createApp(web2.port)
 	progs2 := e2.fakePrograms(progA)
-	web2.mu.Lock()
-	_ = web2.srv.Close()
-	web2.mu.Unlock()
+	web2.stop()
 	refused := func(what string) {
 		t.Helper()
 		o := e2.grantApp(shrA, id2, time.Hour, "")
@@ -385,9 +464,7 @@ func TestAppSharePinFailsClosed(t *testing.T) {
 		t.Fatalf("pin of a running app: %+v", p)
 	}
 	// A renewal keeps the pin, and needs no running app.
-	web2.mu.Lock()
-	_ = web2.srv.Close()
-	web2.mu.Unlock()
+	web2.stop()
 	if o := e2.grantApp(shrA, id2, 2*time.Hour, ""); o.State != resource.OpSucceeded {
 		t.Fatalf("renewal, the app stopped: %+v %v", o, o.Error)
 	}
@@ -405,6 +482,7 @@ func TestAppSharePinFailsClosed(t *testing.T) {
 // held grant is still refused within the second. Without the limit (the
 // control removed), every request reads the tables.
 func TestAppProgramCheckRate(t *testing.T) {
+	parallel(t)
 	for _, removed := range []bool{false, true} {
 		e := newEnv(t)
 		web := newPortApp(t)
@@ -453,6 +531,7 @@ func TestAppProgramCheckRate(t *testing.T) {
 // owner's opened, and the guest's own are reused; with one pool per app
 // (the control removed) they do.
 func TestAppPoolsPerPrincipal(t *testing.T) {
+	parallel(t)
 	for _, removed := range []bool{false, true} {
 		e := newEnv(t)
 		web := newPortApp(t)
@@ -500,6 +579,7 @@ func fieldsOf(s string) []string { return strings.Fields(s) }
 // response, WebSocket and upload on the engine's side, whatever the lease
 // says, and leave the owner's; without that control, they stay open.
 func TestAppShareEndClosesGuestStreams(t *testing.T) {
+	parallel(t)
 	for _, tc := range []struct {
 		name    string
 		removed bool
@@ -600,6 +680,7 @@ func TestAppShareEndClosesGuestStreams(t *testing.T) {
 // A held grant's guest WebSockets to the old program are closed; the
 // owner's stay.
 func TestHeldClosesGuestWebSockets(t *testing.T) {
+	parallel(t)
 	e := newEnv(t)
 	web := newPortApp(t)
 	id := e.createApp(web.port)
@@ -655,6 +736,7 @@ func TestHeldClosesGuestWebSockets(t *testing.T) {
 // version 4; below it, as if the app did not exist. The owner is not
 // affected. share.grant on an app below 4 is invalid_argument.
 func TestAppGuestOnlyAtVersionFour(t *testing.T) {
+	parallel(t)
 	e := newEnv(t)
 	web := newPortApp(t)
 	id := e.createApp(web.port)
@@ -689,6 +771,7 @@ func TestAppGuestOnlyAtVersionFour(t *testing.T) {
 // own clock and served too. With one limit per app (the control removed),
 // the second is still refused "app changed".
 func TestAppProgramCheckRatePerShare(t *testing.T) {
+	parallel(t)
 	for _, removed := range []bool{false, true} {
 		e := newEnv(t)
 		web := newPortApp(t)
@@ -734,6 +817,7 @@ func TestAppProgramCheckRatePerShare(t *testing.T) {
 // connection with a stream admitted, the owner's included, until its
 // lease ends; each change bumps inventory_seq.
 func TestAppPresence(t *testing.T) {
+	parallel(t)
 	e := newEnv(t)
 	web := newPortApp(t)
 	id := e.createApp(web.port)
@@ -779,6 +863,7 @@ func TestAppPresence(t *testing.T) {
 // must name the target (inScope), whatever the share admits. Each refusal
 // has a positive of the same shape beside it.
 func TestAppGuestStreamNeedsItsShare(t *testing.T) {
+	parallel(t)
 	const shrC = "shr_01JDX5Q0Z8K3M4N5P6R7S8T9SC"
 	e := newEnv(t)
 	x, y := e.createApp(newPortApp(t).port), e.createApp(newPortApp(t).port)

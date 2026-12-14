@@ -35,6 +35,7 @@ import (
 // through to its end, ^C interrupts an endless one at once, and the
 // stalled viewer, read again, is redrawn up to date.
 func TestTerminalStalledViewerStallsNoOne(t *testing.T) {
+	parallel(t)
 	e := newEnv(t)
 	a := e.createTerminal("a")
 	sa := tmux.SessionName(a)

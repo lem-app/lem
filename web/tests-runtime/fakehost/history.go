@@ -24,31 +24,9 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// Tag 6, the history view, as an engine with tmux answers it: a snapshot
-// of the pane's history and screen, taken on open and read a page at a
-// time. The history is planted (fakeHistory); the screen is what this
-// fake shell wrote since the "alt" command (tmux's attach client: the
-// alternate screen), padded to the terminal's rows, so the snapshot's
-// last rows are the screen the frame shows. "fullscreen" puts a
-// full-screen program in the pane: the answer is alt (no history), and the
-// frame scrolls with tag 5. "histbad" answers the next open outside the
-// rules (a line more than its count says): the frame must refuse it, and
-// fall back to tag 5 once the open goes unanswered. "histlate" holds the
-// next open's answer until another open comes, then answers that one
-// unavailable first and the held one after, as an engine whose queue is
-// full answers a dropped open ahead of the one queued before it. Every
-// request is logged as "history".
-
-// historyLen is the planted history's length.
 const historyLen = 1500
 
-// fakeHistory: history-1 .. history-1500, every hundredth bold red; at
-// 1400 a hostile line (what tmux never keeps, sent anyway: the frame must
-// render it as text, with no control character), at 1401 wide characters,
-// at 1402 a line wider than any screen (one line, -J), at 1403 a line under
-// a hidden attribute (SGR 8: copied as text, as a terminal does); at 1301 a
-// line with a bidi override (shown in cell order, as xterm shows it), at
-// 1302 markup in a styled run.
+// Line 1400 is hostile on purpose: the frame must render it as text.
 func fakeHistory() []string {
 	out := make([]string, 0, historyLen)
 	for i := 1; i <= historyLen; i++ {
@@ -79,14 +57,12 @@ func fakeHistory() []string {
 
 var escRE = regexp.MustCompile(`\x1b(\[[0-?]*[ -/]*[@-~]|\][^\x07]*\x07|[78])`)
 
-// histState is one terminal stream's: what it shows since "alt", its
-// rows, whether the pane holds a full-screen program, and its snapshot.
 type histState struct {
 	screen     strings.Builder
 	rows       int
 	fullscreen bool
-	bad        bool // the next open's answer is outside the rules
-	late       bool // the next open's answer waits for another open
+	bad        bool
+	late       bool
 	held       *wire.HistoryAnswer
 	snap       uint32
 	lines      []string
@@ -109,7 +85,6 @@ func histOf(st *stream) *histState {
 	return h
 }
 
-// historyWrote records output written to the terminal.
 func (s *session) historyWrote(id uint32, text string) {
 	s.mu.Lock()
 	st := s.streams[id]
@@ -151,7 +126,6 @@ func historyFullscreen(st *stream) {
 	histOf(st).fullscreen = true
 }
 
-// snapshot is the history, then the screen: its lines, padded to rows.
 func (h *histState) snapshot() []string {
 	scr := strings.Split(strings.ReplaceAll(escRE.ReplaceAllString(h.screen.String(), ""), "\r\n", "\n"), "\n")
 	for i, l := range scr {

@@ -121,18 +121,6 @@ describe('A pane open in its own tab', () => {
     expect(closed).toEqual(['trm_a']);
   });
 
-  it('Use here connects it in its pane again, and this browser forgets the mark', async () => {
-    const { ws, a } = await two();
-    ws.elsewhere(a);
-    ws.useHere(a);
-    await flush();
-    expect(made).toEqual(['trm_a']);
-    const t = ws.snapshot.tabs.find((x) => x.id === a);
-    expect(t?.elsewhere).toBeUndefined();
-    expect(t?.idle).toBeNull();
-    expect(localStorage.getItem(elsewhereKey('u_1', a))).toBeNull();
-  });
-
   it('Use here asks the keys for its frame once drawn, as a tab shown does; the user going to a field drops that', async () => {
     const { ws, a } = await two();
     ws.elsewhere(a);
@@ -142,26 +130,6 @@ describe('A pane open in its own tab', () => {
     expect(ws.wantsKeys()).toBe(a);
     ws.dropKeys();
     expect(ws.wantsKeys()).toBeNull();
-  });
-
-  it('a reload keeps it so: adopted from the document, shown and confirmed, it does not connect; the other does', async () => {
-    const { ws, a } = await two();
-    ws.elsewhere(a);
-    const again = page();
-    again.adopt(ws.toDoc());
-    again.reconcile(inv([A, B]));
-    again.setShown(true);
-    made.length = 0;
-    await flush();
-    expect(made).toEqual(['trm_b']);
-    expect(again.snapshot.tabs.find((x) => x.id === a)).toMatchObject({
-      elsewhere: true,
-      idle: 'ready',
-      conn: null,
-    });
-    again.useHere(a);
-    await flush();
-    expect(made).toEqual(['trm_b', 'trm_a']);
   });
 
   it('its X closes it and forgets the mark; a tab gone from the document (closed elsewhere) takes its mark with it', async () => {

@@ -22,24 +22,9 @@ import (
 	"strings"
 )
 
-// viewerAudit is, for every tmux release the view guard has been checked
-// against, the commands its source marks CMD_READONLY (cmd-*.c), oldest
-// first: the commands tmux runs for a read-only client, so the only ones a
-// viewer's key binding can run. The view guard
-// refuses a binding that runs any of them, except detach-client alone
-// (viewerCommandUnsafe) and the lines of viewerHarmless, and it serves a
-// tmux server only if the server's version is in this table
-// (viewerAudited): a newer tmux may have marked another command, which the
-// guard would not know to refuse.
-//
-// scripts/tmux-readonly.sh reads the sets from tmux's source; the tmux
-// canary (.github/workflows/tmux-canary.yml, TestViewerAuditCanary)
-// compares them with this table for every release and for master, and
-// fails when tmux releases a version that is not here. To add one: read
-// its CMD_READONLY commands, how a read-only client's keys and mouse reach
-// a binding (server_client_key_callback, key_bindings_dispatch), and its
-// default bindings (list-keys, testdata/list-keys-<v>.txt, which
-// TestViewerUnsafeStockBindings checks); then add the line here.
+// The commands tmux runs for a read-only client, per audited release. An unlisted version is refused:
+// a newer tmux may mark another command the guard would not know to refuse. The tmux canary
+// (TestViewerAuditCanary) fails when a release is missing here.
 var viewerAudit = []struct {
 	version  string
 	readOnly []string
@@ -62,8 +47,6 @@ var viewerAudit = []struct {
 	{"3.8a", []string{"attach-session", "copy-mode", "detach-client", "list-clients", "send-keys", "switch-client"}},
 }
 
-// tmuxAliases maps each alias of a command in viewerAudit to the command
-// (cmd_entry's .alias; list-keys prints the name, a user may type either).
 var tmuxAliases = map[string]string{
 	"attach":  "attach-session",
 	"detach":  "detach-client",
@@ -72,14 +55,9 @@ var tmuxAliases = map[string]string{
 	"switchc": "switch-client",
 }
 
-// releaseRe is a tmux release's version as #{version} prints it: 3.8,
-// 3.7a. A build from master or a next branch prints next-<n>, OpenBSD's
-// openbsd-<n>; neither is a release this table can speak for.
+// Builds from master (next-<n>) or OpenBSD (openbsd-<n>) are not releases this table can speak for.
 var releaseRe = regexp.MustCompile(`^(\d+)\.(\d+)([a-z]?)$`)
 
-// viewerAudited returns the read-only command set of the tmux server whose
-// #{version} is v, or, if v is not in viewerAudit, why the view guard
-// cannot serve it: a message for the owner's log, naming what to do.
 func viewerAudited(v string) (map[string]bool, string) {
 	v = strings.TrimSpace(v)
 	for _, a := range viewerAudit {
@@ -99,8 +77,6 @@ func viewerAudited(v string) (map[string]bool, string) {
 		v, viewerAudit[0].version, newest)
 }
 
-// releaseLess orders two releaseRe versions: 3.7c before 3.8, 3.8 before
-// 3.8a.
 func releaseLess(a, b string) bool {
 	ma, mb := releaseRe.FindStringSubmatch(a), releaseRe.FindStringSubmatch(b)
 	if ma == nil || mb == nil {

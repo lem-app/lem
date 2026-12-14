@@ -57,6 +57,7 @@ func wantRenamed(t *testing.T, e *env, o Outcome, id, label string) {
 // inventory reports the new name under a new seq, and the rename is
 // journalled.
 func TestRenameTerminal(t *testing.T) {
+	parallel(t)
 	e := newEnv(t)
 	id := e.createTerminal("shell")
 	before := *e.row(id)
@@ -89,6 +90,7 @@ func TestRenameTerminal(t *testing.T) {
 // Its own name is free for it: the same label, a change of case, outer
 // spaces. The exact same label changes nothing, not even updated_at.
 func TestRenameOwnName(t *testing.T) {
+	parallel(t)
 	e := newEnv(t)
 	id := e.createTerminal("shell")
 	e.createTerminal("other")
@@ -107,6 +109,7 @@ func TestRenameOwnName(t *testing.T) {
 // changes nothing; a resend of the refused key is the same refusal. An
 // app's name is free for a terminal, and a terminal's for an app.
 func TestRenameNameTaken(t *testing.T) {
+	parallel(t)
 	e := newEnv(t)
 	web := newWebApp(t)
 	a, b := e.createTerminal("shell"), e.createTerminal("other")
@@ -143,6 +146,7 @@ func TestRenameNameTaken(t *testing.T) {
 // The same key with the same bytes returns the recorded success; with
 // other args it is idempotency_mismatch, and the label stays.
 func TestRenameIdempotency(t *testing.T) {
+	parallel(t)
 	e := newEnv(t)
 	id := e.createTerminal("shell")
 	o1 := e.op("K", resource.OpTerminalRename, trm(id), renameArgs("one"))
@@ -163,6 +167,7 @@ func TestRenameIdempotency(t *testing.T) {
 
 // A blank or malformed label is invalid_argument before anything runs.
 func TestRenameInvalidLabel(t *testing.T) {
+	parallel(t)
 	e := newEnv(t)
 	id := e.createTerminal("shell")
 	for _, c := range []struct{ args, msg string }{
@@ -189,6 +194,7 @@ func TestRenameInvalidLabel(t *testing.T) {
 // renamed; renamed, its old name is free. A quarantined row, an unknown
 // ID and a ref of the other kind are not_found.
 func TestRenameStates(t *testing.T) {
+	parallel(t)
 	e := newEnv(t)
 	id := e.createTerminal("shell")
 	if o := e.op(randomID(), resource.OpTerminalStop, trm(id), `{}`); o.State != resource.OpSucceeded {
@@ -234,6 +240,7 @@ func TestRenameStates(t *testing.T) {
 // An app's rename leaves its route alone: the same upstream, reachability
 // and origin, and a stream opened before it still serves.
 func TestRenameApp(t *testing.T) {
+	parallel(t)
 	e := newEnv(t)
 	web := newWebApp(t)
 	o := e.op(randomID(), resource.OpAppCreate, machine, appArgs("web", web.port))
@@ -268,6 +275,7 @@ func TestRenameApp(t *testing.T) {
 // carries bytes both ways after the rename, and the tmux client is the
 // same one.
 func TestRenameKeepsStream(t *testing.T) {
+	parallel(t)
 	e := newEnv(t)
 	id := e.createTerminal("shell")
 	s, _ := e.attach(id)
@@ -294,6 +302,7 @@ func TestRenameKeepsStream(t *testing.T) {
 // Creates and renames of one name at once, terminals and apps alike:
 // exactly one gets it (run under -race).
 func TestConcurrentRenameAndCreate(t *testing.T) {
+	parallel(t)
 	e := newEnv(t)
 	web := newWebApp(t)
 	const n = 6
@@ -370,6 +379,7 @@ func TestConcurrentRenameAndCreate(t *testing.T) {
 // terminal, or for terminal.rename on another terminal, is not_found, and
 // renames nothing.
 func TestRenameNeedsItsOwnGrant(t *testing.T) {
+	parallel(t)
 	e := newEnv(t)
 	id, other := e.createTerminal("shell"), e.createTerminal("other")
 	for _, g := range []protocol.Grant{
@@ -403,6 +413,7 @@ func TestRenameNeedsItsOwnGrant(t *testing.T) {
 // terminal can be renamed through it (VerifierConfig.Named); without
 // Named, item 8 refuses it as a stop would be.
 func TestRenameThroughTheVerifier(t *testing.T) {
+	parallel(t)
 	e := newEnv(t)
 	ve := newVerifier(t, e)
 	id := e.createTerminal("shell")
@@ -452,6 +463,7 @@ func TestRenameThroughTheVerifier(t *testing.T) {
 // another app to that name, recased, is name_taken while it runs, and the
 // create then gets the name. A terminal may take it: names are per kind.
 func TestRenameWhileAppCreateRuns(t *testing.T) {
+	parallel(t)
 	e := newEnv(t)
 	web := newWebApp(t)
 	other := e.op(randomID(), resource.OpAppCreate, machine, appArgs("other", web.port))
@@ -490,6 +502,7 @@ func TestRenameWhileAppCreateRuns(t *testing.T) {
 // that operation, and changes nothing; once it has finished the rename
 // goes through.
 func TestRenameWhileBusy(t *testing.T) {
+	parallel(t)
 	e := newEnv(t)
 	web := newWebApp(t)
 	term := e.createTerminal("shell")

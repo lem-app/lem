@@ -26,9 +26,6 @@ import (
 	"strings"
 )
 
-// NewSystemd is the Systemd interface over the real commands, run by r.
-// uid names this user to loginctl. Its parsing is tested against canned
-// output; the commands themselves run only in the installer harness.
 func NewSystemd(r Runner, uid int) Systemd {
 	return &cliSystemd{r: r, uid: uid}
 }
@@ -38,7 +35,6 @@ type cliSystemd struct {
 	uid int
 }
 
-// run runs argv and fails on a non-zero exit status.
 func (c *cliSystemd) run(ctx context.Context, argv ...string) ([]byte, error) {
 	out, errOut, code, err := c.r.Run(ctx, argv)
 	if err != nil {
@@ -54,7 +50,6 @@ func (c *cliSystemd) run(ctx context.Context, argv ...string) ([]byte, error) {
 	return out, nil
 }
 
-// sanitize drops control characters from command output put into errors.
 func sanitize(s string) string {
 	return strings.Map(func(r rune) rune {
 		if r < 0x20 && r != '\n' || r == 0x7f {
@@ -80,8 +75,6 @@ func (c *cliSystemd) Environment(ctx context.Context) (map[string]string, error)
 	return parseEnvironment(out), nil
 }
 
-// parseEnvironment reads show-environment's NAME=value lines, including
-// values systemd quotes as $'...'.
 func parseEnvironment(b []byte) map[string]string {
 	env := map[string]string{}
 	sc := bufio.NewScanner(bytes.NewReader(b))
@@ -205,12 +198,8 @@ func parseShow(b []byte) (UnitStatus, error) {
 	return u, nil
 }
 
-// Verify runs systemd-analyze with XDG_RUNTIME_DIR pointed at runtimeDir.
-// systemd 249 (Ubuntu 22.04) starts its test manager with the private bus
-// set up, unlinking and rebinding $XDG_RUNTIME_DIR/systemd/private: run
-// against the real runtime directory, it leaves the running user manager
-// unreachable (every later systemctl --user: "Failed to connect to bus"),
-// as the first installer run on GitHub showed.
+// systemd 249 (Ubuntu 22.04) unlinks and rebinds $XDG_RUNTIME_DIR/systemd/private for its
+// test manager: against the real runtime directory the running user manager becomes unreachable.
 func (c *cliSystemd) Verify(ctx context.Context, runtimeDir string, paths []string) error {
 	if runtimeDir == "" || !filepath.IsAbs(runtimeDir) {
 		return fmt.Errorf("systemd-analyze verify needs a private runtime directory, not %q", runtimeDir)
@@ -242,7 +231,6 @@ func (c *cliSystemd) RunTransient(ctx context.Context, unit string, argv []strin
 	return err
 }
 
-// ProcHost is Host over the real /proc and /etc/os-release.
 type ProcHost struct{}
 
 func (ProcHost) Mountinfo() ([]byte, error) {

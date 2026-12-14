@@ -38,7 +38,10 @@
 #     where the engines differ or the engine changes, a suite's own paths;
 #     on a pull request only with the full-ci label): runtime-e2e.yml
 #     (WebKit, Firefox), e2e.yml with Firefox and WebKit, go.yml (-race,
-#     tmux), bundle.yml, installer.yml, macos.yml, macos-installer.yml.
+#     tmux), bundle.yml, installer.yml, macos.yml, macos-installer.yml;
+#   - on a pull request that adds or edits runtime specs (`burn_in`):
+#     burn-in.yml, those specs alone, every test ten times on each engine
+#     with no retry, so a flaky new test is caught before the queue.
 # `gate` checks each job against the plan: one the plan asked for must
 # have passed, one it did not must have been skipped, and a missing or
 # malformed plan fails it.
@@ -101,6 +104,7 @@ jobs:
       macos: ${{ steps.paths.outputs.macos }}
       macos_installer: ${{ steps.paths.outputs.macos_installer }}
       full: ${{ steps.paths.outputs.full }}
+      burn_in: ${{ steps.paths.outputs.burn_in }}
       tier: ${{ steps.paths.outputs.tier }}
       plan_ok: ${{ steps.paths.outputs.plan_ok }}
       tree: ${{ steps.tree.outputs.tree }}
@@ -141,6 +145,10 @@ jobs:
             [[ "$base" =~ ^[0-9a-f]{40}$ ]]
             git merge-base --is-ancestor "$base" "$QUEUE_HEAD"
             CI_TIER=queue scripts/ci-paths.sh "$base" "$QUEUE_HEAD" | tee -a "$GITHUB_OUTPUT"
+          elif [ "$EVENT" = pull_request ]; then
+            # The full-ci label: everything, and the burn-in of the specs
+            # the pull request changes.
+            CI_FULL=1 scripts/ci-paths.sh HEAD^1 HEAD | tee -a "$GITHUB_OUTPUT"
           else
             CI_FULL=1 scripts/ci-paths.sh | tee -a "$GITHUB_OUTPUT"
           fi
@@ -241,11 +249,13 @@ jobs:
       # CSS, a reason on any disabled `any` or `!` rule, tsc -b only, and no
       # external origin in dist (the allowed strings load nothing), each
       # first shown to fail on a planted tree. dist must exist
-      # here, or the origins check would not run.
+      # here, or the origins check would not run; so must the runtime and
+      # e2e suites, or no test import from them would be found.
       - name: Dashboard rules (scripts/check-rules.mjs)
         if: '!cancelled()'
         run: |
           test -d dist
+          test -d ../tests-runtime && test -d ../../e2e
           node scripts/check-rules.mjs --self-test
           node scripts/check-rules.mjs
 
@@ -454,13 +464,19 @@ jobs:
       actions: read
     uses: ./.github/workflows/macos-installer.yml
 
+  # The runtime specs a pull request adds or edits, repeated (burn_in).
+  burn-in:
+    needs: plan
+    if: needs.plan.outputs.burn_in == 'true'
+    uses: ./.github/workflows/burn-in.yml
+
   # The one check to require. It always runs and always reports, under the
   # one name: `always()`, not `!cancelled()`, since a skipped required check
   # counts as passed, and a cancelled run's gate must see its cancelled jobs.
   gate:
     name: gate
     if: always()
-    needs: [plan, license-headers, dashboard, go, harness, go-race-cp, runtime, e2e-smoke, e2e, runtime-full, go-full, bundle, installer, macos, macos-installer]
+    needs: [plan, license-headers, dashboard, go, harness, go-race-cp, runtime, e2e-smoke, e2e, runtime-full, go-full, bundle, installer, macos, macos-installer, burn-in]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -481,7 +497,7 @@ jobs:
           done
           # job:plan output
           for p in dashboard:dashboard go:go harness:harness go-race-cp:go_race_cp runtime:runtime e2e-smoke:e2e e2e:e2e_cp runtime-full:runtime_full \
-            go-full:go_full bundle:bundle installer:installer macos:macos macos-installer:macos_installer; do
+            go-full:go_full bundle:bundle installer:installer macos:macos macos-installer:macos_installer burn-in:burn_in; do
             j="${p%%:*}" k="${p#*:}" want="$(out "${p#*:}")" got="$(result "${p%%:*}")"
             echo "$j: plan $k=$want, $got"
             case "$want" in

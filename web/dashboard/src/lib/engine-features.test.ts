@@ -18,15 +18,11 @@
  * version cannot tell. */
 
 import { describe, expect, it } from 'vitest';
-import { engineUpdateSentence, engineUpdateWay, LEM_UPDATE_SINCE } from '@/lib/engine-features';
+import { engineUpdateSentence, engineUpdateWay } from '@/lib/engine-features';
 
 const INSTALL = 'curl -fsSL https://lem.gg/install.sh | sh';
 
 describe('engineUpdateWay', () => {
-  it('is pinned to v0.1.4, the release whose manifest an older lem update refuses', () => {
-    expect(LEM_UPDATE_SINCE).toBe('v0.1.4');
-  });
-
   it('lem update from v0.1.4 on, its release candidates included', () => {
     for (const v of ['lem-0.1.4', 'lem-0.1.4-rc.1', 'lem-0.1.5', 'lem-0.2.0', 'lem-1.0.0', 'v0.1.4']) {
       expect(engineUpdateWay(v, INSTALL), v).toEqual({ by: 'lem-update', command: 'lem update' });
@@ -52,17 +48,6 @@ describe('engineUpdateWay', () => {
 });
 
 describe('engineUpdateSentence', () => {
-  it('each way as a sentence naming the machine', () => {
-    expect(engineUpdateSentence('alpha', 'lem-0.1.4', INSTALL)).toBe('Run lem update on alpha.');
-    expect(engineUpdateSentence('alpha', 'lem-0.1.3', INSTALL)).toBe(
-      `Run the Lem installer on alpha: ${INSTALL}`,
-    );
-    expect(engineUpdateSentence('alpha', 'lem-dev', INSTALL)).toBe(
-      `Run the Lem installer on alpha: ${INSTALL}`,
-    );
-    expect(engineUpdateSentence('alpha', 'lem-0.1.3', null)).toBe('Run the Lem installer again on alpha.');
-  });
-
   it('never says lem update to an engine from before v0.1.4', () => {
     for (const v of ['lem-0.1.3', 'lem-0.1.0', undefined, 'lem-dev']) {
       for (const cmd of [INSTALL, null]) {

@@ -13,19 +13,8 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Package signing is the control plane's permit-signing key and its trust
-// anchor set. The private key lives in a file outside
-// the database, PKCS#8 PEM, mode 0600, owned by the process user,
-// checked on every load. The database records each key's kid and public
-// key, so a key that was withdrawn can never sign again.
-//
-// Signing itself is internal/protocol's (SignConnectionPermit,
-// SignOperationPermit); this package adds the key custody, the kid, the
-// issuer and the anchor set the control channel sends in auth.ok.
-//
-// There is no rotation (YAGNI). Replacing the file with another key
-// withdraws the old one at the next start, which raises every machine's
-// epoch.
+// The database records each key's kid and public key, so a withdrawn key can never sign again.
+// Replacing the key file withdraws the old key at the next start, which raises every machine's epoch.
 package signing
 
 import (
@@ -49,37 +38,23 @@ import (
 	"github.com/lem-app/lem/internal/protocol"
 )
 
-// Service holds the permit-signing key. Permits come only from the Issue
-// functions, whose claims are built from an authorisation decision and the
-// signed-in principal, never from request fields; the control channel
-// sends Anchors() in auth.ok.
+// Permits come only from the Issue functions, whose claims are built from an authorisation
+// decision and the signed-in principal, never from request fields.
 type Service interface {
-	// KID is the active key's id, the header kid of every permit.
 	KID() string
-	// Anchors is the current anchor set: kid → raw 32-byte public key.
-	// The map is a copy.
+	// kid → raw 32-byte public key; the map is a copy.
 	Anchors() map[string][]byte
-	// IssueConnection mints a connection permit for an allowed
-	// authz.MachineConnect decision (issue.go).
 	IssueConnection(ctx context.Context, p auth.Principal, t authz.Target, req ConnectionRequest, now time.Time) (Issued, error)
-	// IssueGuestConnection mints a guest permit for an allowed
-	// authz.ShareConnect decision.
 	IssueGuestConnection(ctx context.Context, p auth.Principal, t authz.Target, req ConnectionRequest, now time.Time) (Issued, error)
-	// IssueOperation mints an operation permit for an allowed
-	// authz.MachineOperate decision.
 	IssueOperation(ctx context.Context, p auth.Principal, t authz.Target, req OperationRequest, now time.Time) (Issued, error)
 }
 
-// KeyStore is the part of the database the service needs.
 type KeyStore interface {
 	SigningKeys(ctx context.Context) ([]store.SigningKey, error)
 	ActivateSigningKey(ctx context.Context, kid string, pub []byte, now time.Time) ([]string, error)
-	// LiveSessionBySID lets issuance confirm, at issue time, that the
-	// principal's session is still live.
 	LiveSessionBySID(ctx context.Context, sid string, now time.Time) (store.Session, error)
 }
 
-// FileSigner is the Service over a key file.
 type FileSigner struct {
 	keys   KeyStore
 	origin string
@@ -90,18 +65,14 @@ type FileSigner struct {
 
 var _ Service = (*FileSigner)(nil)
 
-// Errors from Load.
 var (
 	ErrKeyFileMissing = errors.New("signing: permit key file is missing but this database has signing keys; refusing to generate a new one")
 	ErrKeyFileMode    = errors.New("signing: permit key file must be a regular file, mode 0600 or 0400, owned by this user")
 )
 
-// Withdrawn is the kids Load withdrew because another key is now in the
-// file; the caller logs them.
 type Withdrawn []string
 
-// Load opens the key file at path, generating it only on a database that
-// has never recorded a signing key, and makes its key the active one.
+// Generates a key only on a database that has never recorded one.
 func Load(ctx context.Context, path, cpOrigin string, keys KeyStore, now time.Time) (*FileSigner, Withdrawn, error) {
 	if err := protocol.ValidateOrigin(cpOrigin); err != nil {
 		return nil, nil, fmt.Errorf("signing: %w", err)
@@ -139,17 +110,12 @@ func Load(ctx context.Context, path, cpOrigin string, keys KeyStore, now time.Ti
 	return s, withdrawn, nil
 }
 
-// KIDOf is a key's id: base64url of the first 16 bytes of SHA-256 of the
-// raw public key. It is derived, so the same file always gets the same kid.
 func KIDOf(pub []byte) string {
 	h := sha256.Sum256(pub)
 	return protocol.EncodeBase64URL(h[:16])
 }
 
-// Generate writes a new Ed25519 key to path, mode 0600. It never replaces
-// an existing file: the key is written to a temporary file in the same
-// directory, synced, and hard-linked into place, which fails if path
-// appeared meanwhile.
+// Never replaces an existing file: the key is hard-linked into place, which fails if path appeared meanwhile.
 func Generate(path string) error {
 	_, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -190,8 +156,7 @@ func Generate(path string) error {
 	return nil
 }
 
-// readKey opens the key file once, without following a symlink, and
-// checks the descriptor it reads from, so no check-then-use race remains.
+// Opened once without following a symlink, and the descriptor checked, so no check-then-use race remains.
 func readKey(path string) (ed25519.PrivateKey, error) {
 	f, err := os.OpenFile(path, os.O_RDONLY|noFollow, 0)
 	if err != nil {
@@ -235,11 +200,9 @@ func trimSpace(b []byte) []byte {
 	return b
 }
 
-// KID implements Service.
 func (s *FileSigner) KID() string { return s.kid }
 
-// Anchors implements Service. The set is the one active key: a withdrawn
-// key is never an anchor, and there is no second key without rotation.
+// A withdrawn key is never an anchor.
 func (s *FileSigner) Anchors() map[string][]byte {
 	return map[string][]byte{s.kid: append([]byte(nil), s.pub...)}
 }
@@ -251,8 +214,7 @@ func (s *FileSigner) issuer(iss string) (string, error) {
 	return s.origin, nil
 }
 
-// signConnection signs claims as given. Unexported: handlers reach the key
-// only through the Issue functions.
+// Unexported: handlers reach the key only through the Issue functions.
 func (s *FileSigner) signConnection(c protocol.ConnectionClaims, now time.Time) (string, error) {
 	iss, err := s.issuer(c.Issuer)
 	if err != nil {
@@ -262,7 +224,6 @@ func (s *FileSigner) signConnection(c protocol.ConnectionClaims, now time.Time) 
 	return protocol.SignConnectionPermit(c, now, s.kid, s.priv)
 }
 
-// signOperation is signConnection for operation permits.
 func (s *FileSigner) signOperation(c protocol.OperationClaims, now time.Time) (string, error) {
 	iss, err := s.issuer(c.Issuer)
 	if err != nil {

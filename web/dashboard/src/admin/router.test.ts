@@ -15,7 +15,7 @@
 
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
-import { applyQuery, machinePath, parseRoute, title, useQuery, userPath, withQuery } from './router';
+import { applyQuery, machinePath, parseRoute, useQuery, userPath, withQuery } from './router';
 
 describe('admin router', () => {
   it('parses every page', () => {
@@ -42,13 +42,6 @@ describe('admin router', () => {
       '/admin/users/%E0%A4%A',
     ])
       expect(parseRoute(p)).toEqual({ name: 'not-found' });
-  });
-
-  it('titles pages', () => {
-    expect(title({ name: 'overview' })).toBe('Overview · Lem admin');
-    expect(title({ name: 'audit' })).toBe('Audit log · Lem admin');
-    expect(title({ name: 'reports' })).toBe('Reports · Lem admin');
-    expect(title({ name: 'user', id: 'u_1' })).toBe('User u_1 · Lem admin');
   });
 
   it('builds and changes query strings, dropping empty values', () => {

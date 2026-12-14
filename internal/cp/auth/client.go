@@ -23,22 +23,15 @@ import (
 	"time"
 )
 
-// Every call to a provider (OIDC discovery, keys and code exchange;
-// GitHub's code exchange, API calls and token revocation) goes through one
-// client with a deadline and a cap on what it reads, so a stalled or
-// flooding provider holds a callback for at most ProviderTimeout and
-// MaxProviderBody bytes.
+// Every provider call goes through this client, so a stalled or flooding provider holds a
+// callback for at most ProviderTimeout and MaxProviderBody bytes.
 const (
 	ProviderTimeout = 15 * time.Second
 	MaxProviderBody = 1 << 20
 )
 
-// errProviderBody is a provider answer over MaxProviderBody.
 var errProviderBody = errors.New("auth: provider answer too large")
 
-// providerClient wraps base (nil: a fresh transport) with the deadline and
-// the body cap. base's own transport and TLS settings are kept (tests trust
-// their servers through it).
 func providerClient(base *http.Client, timeout time.Duration) *http.Client {
 	if timeout <= 0 {
 		timeout = ProviderTimeout
@@ -65,7 +58,6 @@ func providerClient(base *http.Client, timeout time.Duration) *http.Client {
 	return c
 }
 
-// capped refuses to read more than MaxProviderBody of any answer.
 type capped struct{ next http.RoundTripper }
 
 func (c capped) RoundTrip(r *http.Request) (*http.Response, error) {

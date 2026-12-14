@@ -14,3 +14,6 @@ preview-out/
 preview-out.old-*/
 # scripts/rt-box.sh output.
 box-out/
+# scripts/burn-in.sh output.
+burn-in-out/
+burn-in-out.old-*/

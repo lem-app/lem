@@ -13,14 +13,6 @@
 // or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General
 // Public License for more details.
 
-// Package host is the transport and identity side of the long-lived
-// engine (`lem engine run`): the authenticated control channel to the
-// control plane, connection handling with the
-// permit and peer-binding checks in order, leases and revocation,
-// and the stream router that admits every stream against the
-// connection's Grant before the resource side sees it.
-//
-// The resource side is reached only through Resources.
 package host
 
 import (
@@ -42,99 +34,81 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// ErrRevoked is returned by Run when the control plane closed the session
-// with 4010: the machine was removed, and the engine stops retrying.
 var ErrRevoked = errors.New("this machine was removed by its owner; to use it again, move the state directory aside and run lem enroll")
 
-// Config is everything the engine needs. Dir, Key, Enrollment, Policy and
-// Resources are required. Policy is the read side of the persisted policy
-// state (the resource side's state.json, which Resources
-// writes through HelloAck and PolicyRevoke).
 type Config struct {
 	Dir           *devstate.Dir
 	Key           *devstate.DeviceKey
 	Enrollment    *devstate.Enrollment
 	Policy        protocol.PolicyState
 	Resources     Resources
-	EngineVersion string // printable ASCII, at most 64 bytes
+	EngineVersion string
 
-	Clock     protocol.Clock   // monotonic: leases and CP time; nil = protocol.SystemClock()
-	WallClock func() time.Time // engine_time only; nil = time.Now
-	Logger    *log.Logger      // nil = log.Default()
+	Clock     protocol.Clock
+	WallClock func() time.Time
+	Logger    *log.Logger
 
-	// BackoffMin and BackoffMax bound the reconnect delay: 1 s doubling to
-	// 60 s, each wait ±20 %. Zero means those defaults.
 	BackoffMin, BackoffMax time.Duration
 
-	hooks hooks // test seams, set only by this package's tests
+	hooks hooks
 }
 
-// pairRead stands in for a read of pion's selected candidate pair: it gets
-// what pion returned and returns what the caller is to see.
 type pairRead func(*webrtc.ICECandidatePair, error) (*webrtc.ICECandidatePair, error)
 
-// hooks are test seams. Production leaves every one zero.
 type hooks struct {
-	disablePionFingerprintCheck bool                       // only the post-DTLS check may catch the mismatch
-	afterSetRemote              func()                     // widen the window after SetRemoteDescription
-	beforeCertCheck             func()                     // delay the post-DTLS check
-	pingInterval                time.Duration              // websocket keepalive
-	onDial                      func()                     // count control dials
-	onNewPeerConnection         func()                     // count PeerConnections
-	onGathered                  func(*webrtc.ICECandidate) // every candidate pion gathered, before filtering
-	maxOperations               int                        // overrides maxOperations
-	maxConns                    int                        // overrides maxConns
-	beforeOffer                 func()                     // stall between SetLocalDescription and the offer
-	bindOtherFingerprint        bool                       // bind the permit to a certificate the offer does not carry
-	requireRelayPair            bool                       // demand a relayed pair whatever the transport
-	restartRequireRelayPair     bool                       // demand a relayed pair after an ICE restart only
-	restartRemoteCert           func([]byte) []byte        // the peer certificate an ICE restart's re-check reads
-	restartSelectedPair         pairRead                   // what the wait for a relayed pair after a restart reads of pion's selected pair
-	engineStreams               *session.Budget            // overrides the engine-wide app budget
-	resourceBudget              func() *session.Budget     // overrides each resource's budget
-	beforeOpPolicyCheck         func(protocol.Grant)       // runs just before the operation's policy re-read
-	onBackoff                   func(time.Duration)        // the reconnect delay chosen, before jitter
-	noViewFilter                bool                       // a view stream without layer 3 (each layer alone)
-	beforeServe                 func()                     // between a session's handshake and its serving
-	relayFallbackAfter          time.Duration              // overrides wire.RelayFallbackAfter
-	retireGrace                 time.Duration              // overrides retireGrace
-	afterOfferWrite             func()                     // between the offer's write and offerSent
-	watchWoke                   func()                     // watch saw the lease end, before it closes
+	disablePionFingerprintCheck bool
+	afterSetRemote              func()
+	beforeCertCheck             func()
+	pingInterval                time.Duration
+	onDial                      func()
+	onNewPeerConnection         func()
+	onGathered                  func(*webrtc.ICECandidate)
+	maxOperations               int
+	maxConns                    int
+	beforeOffer                 func()
+	bindOtherFingerprint        bool
+	requireRelayPair            bool
+	restartRequireRelayPair     bool
+	restartRemoteCert           func([]byte) []byte
+	restartSelectedPair         pairRead
+	engineStreams               *session.Budget
+	resourceBudget              func() *session.Budget
+	beforeOpPolicyCheck         func(protocol.Grant)
+	onBackoff                   func(time.Duration)
+	noViewFilter                bool
+	beforeServe                 func()
+	relayFallbackAfter          time.Duration
+	retireGrace                 time.Duration
+	afterOfferWrite             func()
+	watchWoke                   func()
 
-	// guestBudget overrides a guest budget of kind "engine", "app" or
-	// "person"; noGuestBudgets gives guests none (the control removed).
 	guestBudget    func(kind string) *session.Budget
 	noGuestBudgets bool
 }
 
-// Engine is one running engine.
 type Engine struct {
 	cfg      Config
 	log      *log.Logger
 	verifier *protocol.PermitVerifier
 
-	mu    sync.Mutex
-	enr   devstate.Enrollment // current: continuity token and anchors rotate
-	ctrl  *ctrl               // the authenticated control session, nil between sessions
-	conns map[string]*hostConn
-	// closedKept is the connection.closed reports made while no session
-	// served, for the next one (sendClosed).
+	mu         sync.Mutex
+	enr        devstate.Enrollment
+	ctrl       *ctrl
+	conns      map[string]*hostConn
 	closedKept []*wire.ConnectionClosed
 
-	policyGen atomic.Uint64 // bumped on every persisted policy change
+	policyGen atomic.Uint64
 	opsCtx    context.Context
-	opSlots   chan struct{}   // bounds operation goroutines
-	streams   *session.Budget // every app connection's streams together
-	guests    *session.Budget // every guest app connection's streams together
+	opSlots   chan struct{}
+	streams   *session.Budget
+	guests    *session.Budget
 
 	resMu     sync.Mutex
-	resources map[string]*resourceEntry // each connected resource's connections together
+	resources map[string]*resourceEntry
 }
 
-// maxOperations bounds operations in flight on the engine.
 const maxOperations = 16
 
-// New checks the configuration and builds the verifier.
 func New(cfg Config) (*Engine, error) {
 	if cfg.Dir == nil || cfg.Key == nil || cfg.Enrollment == nil || cfg.Policy == nil || cfg.Resources == nil {
 		return nil, errors.New("host: Dir, Key, Enrollment, Policy and Resources are required")
@@ -185,8 +159,6 @@ func New(cfg Config) (*Engine, error) {
 		return nil, err
 	}
 	if sh, ok := cfg.Resources.(Sharer); ok {
-		// A change to the shares (a grant, a renewal, a revocation, a
-		// resource that ended) re-checks every lease at once.
 		sh.OnSharesChanged(v.PolicyChanged)
 	}
 	ops := maxOperations
@@ -206,15 +178,12 @@ func New(cfg Config) (*Engine, error) {
 	}, nil
 }
 
-// Run keeps a control session up until ctx ends or the machine is revoked.
-// Established connections outlive a lost control session until their
-// leases end; everything is closed when Run returns.
 func (a *Engine) Run(ctx context.Context) error {
 	a.opsCtx = ctx
 	final, finalErr := devstate.ControlStopped, ""
 	defer func() {
 		a.closeAll(closeReason{wire: "failed", audit: protocol.ReasonLease})
-		a.status(final, finalErr) // a revocation stays visible to lem status
+		a.status(final, finalErr)
 	}()
 	delay := a.cfg.BackoffMin
 	for {
@@ -226,8 +195,7 @@ func (a *Engine) Run(ctx context.Context) error {
 		if res.revoked {
 			a.logf("control: %v", ErrRevoked)
 			a.closeAll(closeReason{wire: "revoked", audit: protocol.ReasonRevoked})
-			// Durable, so that a supervisor's restart does not authenticate
-			// into 4010 again: New refuses a revoked state directory.
+			// Durable, so a supervisor's restart does not authenticate into 4010 again.
 			if err := a.cfg.Dir.MarkRevoked(); err != nil {
 				a.logf("control: record the revocation: %v", err)
 			}
@@ -240,11 +208,8 @@ func (a *Engine) Run(ctx context.Context) error {
 			a.logf("control: %v", err)
 		}
 		a.status(devstate.ControlDisconnected, msg)
-		// Only a healthy session resets the backoff (see healthySession):
-		// reaching hello_ack is not enough, so a control plane that closes
-		// right after it, or a clone and its original superseding each
-		// other, back off as any failure does. A 4003 never resets it,
-		// so a version mismatch settles at the maximum.
+		// Only a healthy session resets the backoff: a CP that closes right after hello_ack, or a
+		// clone and its original superseding each other, must still back off.
 		if res.healthy {
 			delay = a.cfg.BackoffMin
 		}
@@ -261,22 +226,15 @@ func (a *Engine) Run(ctx context.Context) error {
 	}
 }
 
-// CPNow is control-plane time, anchored at the last
-// hello_ack; false before the first one. The resource side reads it for
-// operation grants.
 func (a *Engine) CPNow() (time.Time, bool) { return a.verifier.CPNow() }
 
-// AppSharing reports whether the current control session negotiated
-// sharing apps (version 4): the resource side admits an app's guest only
-// then, as the verifier does.
+// The resource side admits an app's guest only then, as the verifier does.
 func (a *Engine) AppSharing() bool { return a.verifier.AppSharing() }
 
-// jitter is d ±20 %.
 func jitter(d time.Duration) time.Duration {
 	return time.Duration(float64(d) * (0.8 + 0.4*rand.Float64()))
 }
 
-// status writes status.json for `lem status`; failures are logged only.
 func (a *Engine) status(control, lastErr string) {
 	a.mu.Lock()
 	n := len(a.conns)
@@ -289,9 +247,6 @@ func (a *Engine) status(control, lastErr string) {
 	}
 }
 
-// send puts msg on the current control session, if there is one. A
-// message for a session that ended is dropped: the CP has forgotten the
-// connection or the request with that session.
 func (a *Engine) send(msg any) {
 	a.mu.Lock()
 	c := a.ctrl
@@ -304,18 +259,10 @@ func (a *Engine) send(msg any) {
 	}
 }
 
-// maxClosedKept bounds the connection.closed reports kept for the next
-// control session.
 const maxClosedKept = 256
 
-// sendClosed reports that an established connection ended. The control
-// plane keeps a machine's connections across its control sessions (it
-// takes a report for any connection it assigned to the machine), so a
-// report made while no session serves, or lost with a session that
-// ended, is kept, up to maxClosedKept, and sent once the next one serves
-// (serve). Without it the control plane kept the connection until its
-// lease lapsed. A report it no longer needs, for a
-// connection it forgot, it ignores.
+// The CP keeps a machine's connections across control sessions, so a report made with no
+// session serving is kept and sent once the next one serves.
 func (a *Engine) sendClosed(m *wire.ConnectionClosed) {
 	a.mu.Lock()
 	c := a.ctrl
@@ -341,8 +288,6 @@ func (a *Engine) keepClosedLocked(m *wire.ConnectionClosed) {
 	a.closedKept = append(a.closedKept, m)
 }
 
-// sharesOf is the verifier's share list: the resource side's, if it has
-// one (Sharer); none admits only the owner.
 func sharesOf(r Resources) protocol.ShareStore {
 	if sh, ok := r.(Sharer); ok {
 		return sh
@@ -350,15 +295,11 @@ func sharesOf(r Resources) protocol.ShareStore {
 	return nil
 }
 
-// logf is the engine's one way to log. Every string and error argument is
-// sanitised (display.Args): errors and details can carry text from the
-// control plane or a peer (close reasons, member names, permit header
-// names, SDP fragments, resource IDs from a SYN).
+// Every string and error argument is sanitised: they can carry text from the CP or a peer.
 func (a *Engine) logf(format string, args ...any) {
 	_ = a.log.Output(2, display.Sprintf(format, args...))
 }
 
-// engineBudget is the engine-wide app budget, or the test's.
 func engineBudget(cfg Config) *session.Budget {
 	if b := cfg.hooks.engineStreams; b != nil {
 		return b
@@ -366,9 +307,6 @@ func engineBudget(cfg Config) *session.Budget {
 	return session.NewEngineBudget()
 }
 
-// guestBudget is a new guest budget of kind: "engine" all
-// guests' app streams, "app" all guests' of one app, "person" one guest's
-// of one app; or the test's.
 func guestBudget(cfg Config, kind string) *session.Budget {
 	if f := cfg.hooks.guestBudget; f != nil {
 		if b := f(kind); b != nil {
@@ -385,12 +323,6 @@ func guestBudget(cfg Config, kind string) *session.Budget {
 	}
 }
 
-// guestBudgets is what a guest's connection to app id, as sub, counts
-// against besides the owner's budgets: all guests, all
-// guests of the app, and this guest on it; held, like resourceBudget's,
-// until releaseResourceBudget of each returned key. Every one is admitted
-// before a stream is (a busy reset otherwise), so the owner keeps the rest
-// of the app's and the engine's budgets.
 func (a *Engine) guestBudgets(id, sub string) ([]*session.Budget, []string) {
 	if a.cfg.hooks.noGuestBudgets {
 		return nil, nil
@@ -400,17 +332,12 @@ func (a *Engine) guestBudgets(id, sub string) ([]*session.Budget, []string) {
 		a.heldBudget(personKey, func() *session.Budget { return guestBudget(a.cfg, "person") })}, []string{appKey, personKey}
 }
 
-// resourceEntry is a resource's budget and how many connections hold it.
 type resourceEntry struct {
 	budget *session.Budget
 	conns  int
 }
 
-// resourceBudget is the budget every connection to resource id shares:
-// a resource open in many tabs exhausts only itself. The
-// caller holds it until releaseResourceBudget; the entry goes with the
-// resource's last connection, so the map holds only resources connected
-// now.
+// A resource open in many tabs exhausts only its own budget.
 func (a *Engine) resourceBudget(id string) *session.Budget {
 	return a.heldBudget(id, func() *session.Budget {
 		if f := a.cfg.hooks.resourceBudget; f != nil {
@@ -420,8 +347,6 @@ func (a *Engine) resourceBudget(id string) *session.Budget {
 	})
 }
 
-// heldBudget is the budget under key, made by mk for its first holder;
-// held until releaseResourceBudget(key).
 func (a *Engine) heldBudget(key string, mk func() *session.Budget) *session.Budget {
 	a.resMu.Lock()
 	defer a.resMu.Unlock()
@@ -434,7 +359,6 @@ func (a *Engine) heldBudget(key string, mk func() *session.Budget) *session.Budg
 	return e.budget
 }
 
-// releaseResourceBudget gives back a connection's hold on id's budget.
 func (a *Engine) releaseResourceBudget(id string) {
 	a.resMu.Lock()
 	defer a.resMu.Unlock()
@@ -445,7 +369,6 @@ func (a *Engine) releaseResourceBudget(id string) {
 	}
 }
 
-// heldResourceBudgets is how many resources' budgets are held (tests).
 func (a *Engine) heldResourceBudgets() int {
 	a.resMu.Lock()
 	defer a.resMu.Unlock()

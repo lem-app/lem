@@ -41,12 +41,9 @@ import (
 	"github.com/lem-app/lem/internal/release"
 )
 
-// installDeps is everything `lem install|update|uninstall` takes from the
-// process and the system. productionDeps builds it from
-// the real environment; tests build it from a temporary HOME and fakes.
 type installDeps struct {
 	env      map[string]string
-	goos     string // the installer's Layout.OS (installOS); tests leave it "" (Linux)
+	goos     string
 	euid     int
 	self     string
 	keys     release.KeySet
@@ -56,20 +53,17 @@ type installDeps struct {
 	clock    install.Clock
 	prompt   install.Prompter
 	enroller func(issuer, account, tenant string) install.Enroller
-	http     *http.Client // fetches releases (lem update without --from)
-	download string       // LEM_DOWNLOAD_URL: a mirror directory, https only
-	con      *console     // where questions are asked; nil in tests (prompt is a fake)
+	http     *http.Client
+	download string
+	con      *console
 }
 
-// errTestBinary: the real system is never driven from a test binary.
 var errTestBinary = errors.New("refusing to drive the real system from a test binary: tests inject a temporary HOME and fakes")
 
-// envKeys are the variables the installer is given; nothing below main
-// reads the environment.
+// Nothing below main reads the environment.
 var envKeys = []string{"HOME", "USER", "PATH", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR",
-	"TMUX"} // TMUX: on macOS, whether this runs in a Lem terminal
+	"TMUX"}
 
-// layoutFrom is the installer's layout on this platform.
 func layoutFrom(env map[string]string) install.Layout {
 	l := install.LayoutFrom(env)
 	l.OS = installOS
@@ -86,8 +80,7 @@ func environment() map[string]string {
 	return env
 }
 
-// productionDeps is the real system. In a test binary it refuses, so no
-// test can reach the host's HOME or user manager through it.
+// Refuses in a test binary, so no test can reach the host's HOME or user manager.
 func productionDeps(stdin io.Reader, stdout io.Writer, cmd string) (*installDeps, error) {
 	if testing.Testing() {
 		return nil, errTestBinary
@@ -97,10 +90,6 @@ func productionDeps(stdin io.Reader, stdout io.Writer, cmd string) (*installDeps
 		return nil, err
 	}
 	r := execRunner{}
-	// The console lives as long as the process. lem install asks on the
-	// controlling terminal when stdin is not one (curl | sh); lem update
-	// and lem uninstall keep the old rule, so that a
-	// script's </dev/null still means no.
 	con := openConsole(stdin, stdout, ttyOpenerFor(cmd))
 	env := environment()
 	return &installDeps{
@@ -123,9 +112,6 @@ func productionDeps(stdin io.Reader, stdout io.Writer, cmd string) (*installDeps
 	}, nil
 }
 
-// releaseClient fetches releases: system roots, the environment's proxy,
-// bounded waits. The installer itself keeps redirects on https and bounds
-// every body (internal/install/fetch.go).
 func releaseClient() *http.Client {
 	return &http.Client{
 		Timeout: 30 * time.Minute,
@@ -138,8 +124,6 @@ func releaseClient() *http.Client {
 	}
 }
 
-// execRunner runs real commands. It refuses inside a test binary: Go tests
-// never execute systemctl, loginctl or systemd-run.
 type execRunner struct{}
 
 func (execRunner) Run(ctx context.Context, argv []string) ([]byte, []byte, int, error) {
@@ -160,12 +144,11 @@ func (execRunner) Run(ctx context.Context, argv []string) ([]byte, []byte, int, 
 	return out.Bytes(), errOut.Bytes(), 0, nil
 }
 
-// termPrompter asks on the terminal; without one every answer is no.
 type termPrompter struct {
 	in          *bufio.Reader
 	out         io.Writer
 	interactive bool
-	flush       func() // discards typed-ahead input on the terminal; nil: nothing to flush
+	flush       func()
 }
 
 func (p *termPrompter) Interactive() bool { return p.interactive }
@@ -179,11 +162,7 @@ func (p *termPrompter) Confirm(q string) (bool, error) {
 	return a == "y" || a == "yes", err
 }
 
-// ConfirmDefaultYes asks a question whose recommended answer is yes: an
-// empty answer (Enter) is yes, "n" or "no" is no. Anything else asks once
-// more, and is no the second time. Without a terminal, or when the
-// terminal closes before an answer, it is no: consent is never assumed
-// without a person there to give it.
+// Without a terminal, or at EOF before an answer, it is no: consent is never assumed.
 func (p *termPrompter) ConfirmDefaultYes(q string) (bool, error) {
 	if !p.interactive {
 		return false, nil
@@ -210,14 +189,11 @@ func (p *termPrompter) Ask(q string) (string, error) {
 	return a, err
 }
 
-// ask is Ask that also says whether the input ended (EOF) before a newline.
 func (p *termPrompter) ask(q string) (string, bool, error) {
 	if !p.interactive {
 		return "", false, nil
 	}
-	// Nothing typed before the question answers it: not what was typed
-	// while the release downloaded, nor a second "yes" at the consent
-	// (as for the consent itself).
+	// Nothing typed before the question may answer it.
 	if p.flush != nil {
 		p.flush()
 	}
@@ -231,8 +207,6 @@ func (p *termPrompter) ask(q string) (string, bool, error) {
 	return strings.TrimSpace(line), eof, err
 }
 
-// cliEnroller is the `lem enroll` flow, unchanged, asked on
-// the install's console.
 type cliEnroller struct {
 	con                     *console
 	issuer, account, tenant string
@@ -247,9 +221,6 @@ func (e *cliEnroller) Enroll(ctx context.Context, cp string) error {
 	return e.mapErr(err)
 }
 
-// mapErr turns the enroll flow's outcomes the installer tells apart into
-// its own: no terminal to confirm on (one step left), and the approver not
-// accepted here (a failure that says so).
 func (e *cliEnroller) mapErr(err error) error {
 	switch {
 	case errors.Is(err, enroll.ErrNeedExpect):
@@ -273,10 +244,8 @@ func (d *installDeps) installer(stdout io.Writer, issuer, account, tenant string
 	}
 }
 
-// ttyOpenerFor is how a command may reach the controlling terminal:
-// lem install may (curl | sh hands it /dev/null as stdin);
-// lem update and lem uninstall may not, so that a script's </dev/null
-// still answers their questions no.
+// curl | sh hands lem install /dev/null as stdin; update and uninstall must not reach the
+// terminal, so a script's </dev/null still answers them no.
 func ttyOpenerFor(cmd string) func() (*os.File, error) {
 	if cmd == "install" {
 		return ttyOpener
@@ -286,7 +255,6 @@ func ttyOpenerFor(cmd string) func() (*os.File, error) {
 
 type depsFunc func(stdin io.Reader, stdout io.Writer, cmd string) (*installDeps, error)
 
-// runInstall dispatches lem install, update and uninstall.
 func runInstall(newDeps depsFunc, cmd string, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -362,9 +330,7 @@ func runInstall(newDeps depsFunc, cmd string, args []string, stdin io.Reader, st
 		err = in.Uninstall(ctx, xopt)
 	}
 	if errors.Is(err, install.ErrEnrollPending) {
-		// Installed, waiting for one step the person takes: an expected
-		// state, not a failure, and its own status (exitEnrollPending)
-		// so that install.sh and scripts can tell it apart.
+		// Installed and waiting on one step: its own exit status, so install.sh can tell it from a failure.
 		sayTo(stdout, "\n")
 		printRefusal(stdout, "", err)
 		return exitEnrollPending
@@ -376,9 +342,8 @@ func runInstall(newDeps depsFunc, cmd string, args []string, stdin io.Reader, st
 	return 0
 }
 
-// printRefusal prints an installer error line by line: each line is
-// sanitised on its own (an enrollment error may carry the control plane's
-// text), so a command to run keeps a line of its own.
+// Each line is sanitised on its own (errors may carry control-plane text), so a command to
+// run keeps a line of its own.
 func printRefusal(w io.Writer, prefix string, err error) {
 	text := err.Error()
 	var r *install.Refusal
@@ -393,18 +358,9 @@ func printRefusal(w io.Writer, prefix string, err error) {
 	}
 }
 
-// exitEnrollPending is lem install's status when Lem is installed and the
-// machine is not enrolled yet: what it printed is the one
-// command that finishes it. Any other non-zero status is a failure.
 const exitEnrollPending = 3
 
-// checkInstallFlags checks lem install's control-plane flags before
-// anything runs. --cp is an https origin (one trailing slash dropped);
-// without it an unenrolled machine is enrolled to the hosted service
-// (enroll.DefaultCPOrigin), and an enrolled one stays where it is.
-// --ca-file needs an explicit --cp: a private CA is for a self-hosted
-// control plane, never the hosted service. --no-enroll takes no
-// enrollment flag.
+// --ca-file needs an explicit --cp: a private CA is never for the hosted service.
 func checkInstallFlags(o *install.InstallOptions, issuer, account, tenant string) error {
 	if o.CP != "" {
 		cp, err := cpFlag(o.CP)
@@ -423,9 +379,7 @@ func checkInstallFlags(o *install.InstallOptions, issuer, account, tenant string
 	return nil
 }
 
-// absDir makes a --from or --release-dir path absolute, so the installer
-// recognises install.sh's staging directory as this run's (install.sh
-// runs `.staging-…/lem install --release-dir .staging-…`).
+// Absolute, so the installer recognises install.sh's staging directory as this run's.
 func absDir(p string) (string, error) {
 	if p == "" {
 		return "", nil
@@ -433,10 +387,6 @@ func absDir(p string) (string, error) {
 	return filepath.Abs(p)
 }
 
-// runVersion is `lem version [--keys | --formats]`: --keys prints the
-// pinned release key IDs, one per line; --formats prints the
-// manifest format lines this binary's persisted files have, for the
-// release build.
 func runVersion(args []string, stdout, stderr io.Writer) int {
 	ks := release.Pinned()
 	switch {
@@ -465,12 +415,8 @@ func runVersion(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// formats are the persisted files under the format rule and the schema
-// this binary writes for each, as the release's manifest
-// states them; state.json's is the one every engine writes
-// (state.ReleaseSchema), and statereads the newest it reads
-// (state.SchemaVersion: schema 2 once it holds a share, 3 an app's), which the
-// rollback floor compares with the schema on disk (release.Manifest.Reads).
+// state is the schema every engine writes; the reads entry is the newest it reads, which the
+// rollback floor compares with the schema on disk.
 func formats() []release.Format {
 	return []release.Format{
 		{Kind: "enrollment", Schema: devstate.EnrollmentSchema},
