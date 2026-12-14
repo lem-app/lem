@@ -50,6 +50,7 @@ func sessions(t *testing.T, e *env) []string {
 // with other args: idempotency_mismatch; same key after failed: the same
 // failed operation.
 func TestIdempotencyKeyReplaysOrMismatches(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	args := `{"label":"t","cols":80,"rows":24}`
 	o1 := e.op("key-1", resource.OpTerminalCreate, machine, args)
@@ -129,6 +130,7 @@ func (ve *verifierEnv) permit(t *testing.T, jti, key string, act protocol.Action
 // matching request runs end to end through ForOperationRequest and
 // ApplyOperation.
 func TestPermitBindsKeyAndHash(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ve := newVerifier(t, e)
 	req := []byte(fmt.Sprintf(`{"key":"K","kind":"terminal.create","target":{"kind":"machine","id":%q},"args":{"label":"t","cols":80,"rows":24}}`, machineID))
@@ -169,6 +171,7 @@ func TestPermitBindsKeyAndHash(t *testing.T) {
 // Revoke P, restart the engine, present P again within NotAfter:
 // refused. A lower hello_ack epoch does not lower policy_epoch_max.
 func TestRevocationSurvivesRestart(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	id := e.createTerminal("t")
 	ve := newVerifier(t, e)
@@ -214,6 +217,7 @@ func newVerifierWithKey(t *testing.T, e *env, old *verifierEnv) *verifierEnv {
 // the operation succeeded and there is no second session. Killed before
 // new-session: failed/interrupted and no session.
 func TestWriteAheadAndRestart(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.m.hooks.afterNewSession = func() error { return errKilled }
 	o := e.op("k1", resource.OpTerminalCreate, machine, `{"label":"t","cols":80,"rows":24}`)
@@ -259,6 +263,7 @@ func TestWriteAheadAndRestart(t *testing.T) {
 // busy (naming the active one); an operation on another resource
 // completes meanwhile.
 func TestPerResourceSerialisation(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	id := e.createTerminal("t")
 	entered, release := make(chan struct{}), make(chan struct{})
@@ -310,6 +315,7 @@ func (f *flaky) Run(ctx context.Context, args ...string) (string, error) {
 // List-panes failing with ECONNREFUSED, or timing out, for three
 // cycles: no terminal leaves running, and unavailable is set.
 func TestTransientIsNotLost(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := &flaky{Runner: e.runner}
 	e.runner = f
@@ -344,6 +350,7 @@ func TestTransientIsNotLost(t *testing.T) {
 // running terminals lost; an engine restart alone leaves
 // the shell (same PID) running and attachable.
 func TestRestartAndLost(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	id := e.createTerminal("t")
 	pid := e.srv.Must(t, "display-message", "-p", "-t", "=lem-"+id+":", "#{pane_pid}")
@@ -378,6 +385,7 @@ func TestRestartAndLost(t *testing.T) {
 // Without a user manager, terminal.create is
 // unsupported with a reason, no row is left and nothing is spawned.
 func TestCreateUnsupportedWithoutUserManager(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	id := e.createTerminal("t")
 	e.sysd = func() error { return errors.New("none") }
@@ -402,6 +410,7 @@ func TestCreateUnsupportedWithoutUserManager(t *testing.T) {
 // A newer-schema state is reported and refuses streams
 // and operations with state_unavailable.
 func TestNewerSchemaStateDegrades(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	id := e.createTerminal("t")
 	newer := []byte(`{"schema":4,"resources":"opaque"}`)
@@ -431,6 +440,7 @@ func TestNewerSchemaStateDegrades(t *testing.T) {
 // the ID from the name, and are attachable; other names are ignored and
 // nothing is killed. Without state loss orphans are left alone.
 func TestAdoptionAfterStateLoss(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	id := e.createTerminal("mine")
 	oldState := e.m.cfg.Store.Snapshot().StateID
@@ -479,6 +489,7 @@ func TestAdoptionAfterStateLoss(t *testing.T) {
 
 // app.create, a stream through it, and app.delete closing that stream.
 func TestAppLifecycle(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
@@ -531,6 +542,7 @@ func TestAppLifecycle(t *testing.T) {
 // The foreign_listener result carries the listener for approval (the
 // second UID comes from a fake proc root).
 func TestAppCreateForeignListener(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
@@ -568,6 +580,7 @@ func fakeProcRoot(t *testing.T, ap string, uid uint32) string {
 }
 
 func TestChangesAreDebounced(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	select {
 	case <-e.m.Changes():

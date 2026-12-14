@@ -58,6 +58,7 @@ func (b *browser) get(stream uint32, path string) (int, string, string) {
 // only on a session at it; at 3 the guest permit for a share the engine
 // holds admits nothing, and the owner is unaffected.
 func TestAppGuestNeedsVersionFour(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, harnessOpts{cp: appSharingCP})
 	h.cp.mu.Lock()
 	hello := h.cp.hello
@@ -89,6 +90,7 @@ func TestAppGuestNeedsVersionFour(t *testing.T) {
 // Below v4, a snapshot carries neither a grant's held nor an app's
 // attached_by entries (mode use); at v4 it carries both.
 func TestSnapshotBelowVersionFour(t *testing.T) {
+	t.Parallel()
 	grants := []wire.ShareItem{{ID: shareID, Resource: appA, Grantee: wire.ShareGrantee{Kind: "user", Sub: guestSub},
 		Role: string(protocol.RoleAppUser), NotAfter: time.Now().Add(time.Hour).UnixMilli(), Held: wire.HeldListenerChanged}}
 	attached := []wire.Attachment{{Resource: trmA, Sub: guestSub, Mode: "view"}, {Resource: appA, Sub: guestSub, Mode: wire.ModeUse}}
@@ -113,6 +115,7 @@ func TestSnapshotBelowVersionFour(t *testing.T) {
 // 502 text/plain "app changed", and for a WebSocket a reset unavailable
 // "app changed".
 func TestHeldGuestAnswers(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, harnessOpts{cp: appSharingCP})
 	h.shareApp(time.Hour)
 	g := h.establish(browserOpts{res: appA, permitMut: guestPermit(protocol.ActAppOpen)})
@@ -131,6 +134,7 @@ func TestHeldGuestAnswers(t *testing.T) {
 // CONNECT, TRACE and TRACK are reset invalid_argument for
 // everyone, in any letter case, before the resource side is asked.
 func TestRefusedMethodsAreReset(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, harnessOpts{cp: appSharingCP})
 	owner := h.establish(browserOpts{res: appA})
 	for i, m := range []string{"CONNECT", "connect", "TRACE", "trace", "TRACK", "Track"} {
@@ -152,6 +156,7 @@ func TestRefusedMethodsAreReset(t *testing.T) {
 // busy while the owner, on the same app, is not. Without the guest
 // budgets the guest's stream is admitted (the control removed).
 func TestGuestBudgetsWired(t *testing.T) {
+	t.Parallel()
 	for _, removed := range []bool{false, true} {
 		person := session.NewBudget(2, 1<<30)
 		h := newHarness(t, harnessOpts{cp: appSharingCP, hooks: hooks{noGuestBudgets: removed,

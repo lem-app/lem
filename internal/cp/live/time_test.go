@@ -27,6 +27,7 @@ import (
 // socket opened or authentication finished: the engine anchors CP time on
 // it, and the 30 s handshake deadline bounds the trip.
 func TestServerTimeAtHelloAck(t *testing.T) {
+	parallel(t)
 	w := enrolled(t)
 	s, ch := challenge(t, w)
 	s.Send(w.m.AuthResponse(t, ch, w.m.A.Priv))

@@ -127,6 +127,7 @@ func (c *tabClient) connectWith(replaces, sent string, signReplaces bool) *cptes
 // attempt, is created, and the attempt's permit is revoked on the engine
 // at once. An owner's attempt is replaced as a guest's is.
 func TestReplacesEndsTheAttemptGivenUp(t *testing.T) {
+	parallel(t)
 	w := sharingSetup(t, false, cptest.WithPlans(plan(map[string]string{"guest_connections": "8"})))
 	s := w.share(trm, "terminal.viewer")
 	sig := w.bob.Signal()
@@ -160,6 +161,7 @@ func TestReplacesEndsTheAttemptGivenUp(t *testing.T) {
 // one signed with it, the request is the uniform not_found and nothing is
 // replaced.
 func TestTabReplacesIsSigned(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	s := w.share(trm3, "terminal.viewer")
 	c := land(t, w.h, mint(t, w.bob, w.bobID, w.m.ID, trm3, s.ID, ""))
@@ -191,6 +193,7 @@ func TestTabReplacesIsSigned(t *testing.T) {
 // replaces nothing: that connection is kept and still counted, and the
 // request is decided as if it named nothing.
 func TestReplacesOnlyTheCallersOwnAttempt(t *testing.T) {
+	parallel(t)
 	guestPlan := cptest.WithPlans(plan(map[string]string{"guest_connections": "8"}))
 
 	t.Run("another user's", func(t *testing.T) {
@@ -330,6 +333,7 @@ func TestReplacesOnlyTheCallersOwnAttempt(t *testing.T) {
 // counting at once, and its permit's revocation is queued and sent to the
 // machine's next session, as every revocation is (hub.go, revokePermits).
 func TestReplacesRevocationReachesTheNextSession(t *testing.T) {
+	parallel(t)
 	w := sharingSetup(t, false)
 	// Created, not opened: an engine's end does not cut it (detach cuts
 	// only the attempts a browser opened), so it is still held to replace.
@@ -362,6 +366,7 @@ func TestReplacesRevocationReachesTheNextSession(t *testing.T) {
 // third; and a chain of attempts each replacing the one before leaves him
 // holding no more than two, every replaced one gone.
 func TestReplacesKeepsTheCap(t *testing.T) {
+	parallel(t)
 	guestPlan := cptest.WithPlans(plan(map[string]string{"guest_connections": "8"}))
 
 	t.Run("at the cap", func(t *testing.T) {

@@ -31,6 +31,7 @@ import (
 // no sign-out, disabled user or tab session's end finds, and a guest's
 // would count towards no limit.
 func TestClosedSocketRevokesItsHandshakes(t *testing.T) {
+	parallel(t)
 	for _, tc := range []struct {
 		name string
 		open func(w *sworld) (*cptest.Socket, string, string)
@@ -72,6 +73,7 @@ func TestClosedSocketRevokesItsHandshakes(t *testing.T) {
 // An established connection whose socket closes is an orphan, kept for a
 // restart: its permit is not revoked.
 func TestClosedSocketKeepsItsEstablishedAsOrphans(t *testing.T) {
+	parallel(t)
 	w := restartSetup(t, noLeaseRounds)
 	sig := w.alice.Signal()
 	cid, jti := w.own(sig, "auto")

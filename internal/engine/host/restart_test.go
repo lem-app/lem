@@ -102,6 +102,7 @@ var ufragLine = regexp.MustCompile(`a=ice-ufrag:(\S+)`)
 // ICE credentials, and the host reports established again only after the
 // stream-0 round trip.
 func TestRestartKeepsTheSession(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, harnessOpts{cp: restartCP})
 	b := h.establish(browserOpts{res: trmA})
 	if resp, reset := b.open(1, terminalSYN(trmA)); reset != nil || !resp.IsSYN() {
@@ -146,6 +147,7 @@ func TestRestartKeepsTheSession(t *testing.T) {
 // another n, or none, and the host stays silent; the restart's own n
 // ends it.
 func TestRestartNeedsTheRoundTrip(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, harnessOpts{cp: restartCP})
 	b := h.establish(browserOpts{res: trmA})
 	h.askRestart(b, nil)
@@ -167,6 +169,7 @@ func TestRestartNeedsTheRoundTrip(t *testing.T) {
 // a restart's answer whose fingerprint is not cnf ends the
 // connection before it is applied.
 func TestRestartAnswerWithAnotherFingerprintEnds(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, harnessOpts{cp: restartCP})
 	_, otherDER := mustCert(t)
 	other := protocol.CertificateFingerprint(otherDER)
@@ -191,6 +194,7 @@ func TestRestartAnswerWithAnotherFingerprintEnds(t *testing.T) {
 // no restart in flight and none in the last 5 s; any other restart ends
 // the connection, and no offer is made for it.
 func TestRestartRefusedEndsTheConnection(t *testing.T) {
+	t.Parallel()
 	t.Run("in its handshake", func(t *testing.T) {
 		h := newHarness(t, harnessOpts{cp: restartCP})
 		b := h.newBrowser(browserOpts{res: trmA, noAnswer: true})
@@ -239,6 +243,7 @@ func TestRestartRefusedEndsTheConnection(t *testing.T) {
 // host counts from their arrival, which jitter can bring closer. A restart
 // 4.5 s after the last must still be taken, not end the connection.
 func TestRestartPacedInsideTheControlPlanes(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, harnessOpts{cp: restartCP})
 	b := h.establish(browserOpts{res: trmA})
 	start := time.Now()
@@ -261,6 +266,7 @@ func TestRestartPacedInsideTheControlPlanes(t *testing.T) {
 // BeginRestart, which never decides here: TestRestartOnlyWhenTheLeaseGrants
 // is.)
 func TestRestartAfterRevocationFindsNoConnection(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, harnessOpts{cp: restartCP})
 	b := h.establish(browserOpts{res: trmA})
 	h.session().send(&wire.PolicyRevoke{Envelope: env(), Epoch: 0, PermitIDs: []string{b.jti}})
@@ -289,6 +295,7 @@ func TestRestartAfterRevocationFindsNoConnection(t *testing.T) {
 // reports it established again. The hook demands a relayed pair after a
 // restart only, so the connection is established direct first.
 func TestRestartedPairMustBeRelayedWhenRequired(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, harnessOpts{cp: restartCP, hooks: hooks{restartRequireRelayPair: true}})
 	b := h.establish(browserOpts{res: trmA})
 	h.askRestart(b, nil)
@@ -306,6 +313,7 @@ func TestRestartedPairMustBeRelayedWhenRequired(t *testing.T) {
 // established. DTLS is not renegotiated by a restart, so the hook stands
 // in for a stack that would.
 func TestRestartedCertificateMustBeCnf(t *testing.T) {
+	t.Parallel()
 	_, other := mustCert(t)
 	h := newHarness(t, harnessOpts{cp: restartCP, hooks: hooks{restartRemoteCert: func([]byte) []byte { return other }}})
 	b := h.establish(browserOpts{res: trmA})
@@ -323,6 +331,7 @@ func TestRestartedCertificateMustBeCnf(t *testing.T) {
 // relay servers it gathers relay candidates alone, sends no other, and its
 // restarted pair is relayed.
 func TestRestartKeepsRelayOnly(t *testing.T) {
+	t.Parallel()
 	var gmu sync.Mutex
 	var after []string
 	var restarting atomic.Bool
@@ -365,6 +374,7 @@ func TestRestartKeepsRelayOnly(t *testing.T) {
 // The host's connection.disconnected: once in 5 s, for an established
 // connection, and only on a session at version 5.
 func TestDisconnectedWord(t *testing.T) {
+	t.Parallel()
 	count := func(h *harness, cid string) int {
 		h.mu.Lock()
 		defer h.mu.Unlock()
@@ -401,6 +411,7 @@ func TestDisconnectedWord(t *testing.T) {
 
 // pongOf takes only a stream-0 SYN of exactly {type, n}.
 func TestPongOf(t *testing.T) {
+	t.Parallel()
 	ok := swsp.BuildFrame(0, swsp.FlagSYN|swsp.FlagFIN, []byte(`{"type":"session.pong","n":"abc"}`))
 	if n, is := pongOf(ok); !is || n != "abc" {
 		t.Fatalf("pong: %q %v", n, is)
@@ -429,6 +440,7 @@ func TestPongOf(t *testing.T) {
 // (ice candidate_base.go: "%w: %v in %s" with the raw line), so a remote
 // candidate that fails its round trip would put an address in the log.
 func TestPairWordsNeverPrintAnAddress(t *testing.T) {
+	t.Parallel()
 	raw := "candidate:1 1 udp 2130706431 203.0.113.7 notaport typ srflx raddr 198.51.100.9 rport 4242"
 	err := fmt.Errorf("%w: %v in %s", errors.New("failed to parse port"), errors.New(`strconv.ParseUint: parsing "notaport": invalid syntax`), raw)
 	got := pairWords(nil, err)
@@ -481,6 +493,7 @@ func pairOf(local, remote webrtc.ICECandidateType) *webrtc.ICECandidatePair {
 // check waits for it, within restartPairWait, and a relayed one is
 // accepted.
 func TestRestartedPairNominatedLateIsAccepted(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, harnessOpts{cp: restartCP, hooks: hooks{
 		restartRequireRelayPair: true,
 		restartSelectedPair:     lateRelayPair(restartPairWait/3, pairOf(webrtc.ICECandidateTypeRelay, webrtc.ICECandidateTypeRelay)),
@@ -500,6 +513,7 @@ func TestRestartedPairNominatedLateIsAccepted(t *testing.T) {
 // nominated late whose local candidate is not a relay one ends the
 // connection, which is never reported established again.
 func TestRestartedPairNominatedLateNotRelayedIsRefused(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, harnessOpts{cp: restartCP, hooks: hooks{
 		restartRequireRelayPair: true,
 		restartSelectedPair:     lateRelayPair(restartPairWait/3, pairOf(webrtc.ICECandidateTypeHost, webrtc.ICECandidateTypeRelay)),
@@ -519,6 +533,7 @@ func TestRestartedPairNominatedLateNotRelayedIsRefused(t *testing.T) {
 // connection ends, not before the wait is out, and is never reported
 // established again.
 func TestRestartedPairNoneByTheDeadlineIsRefused(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, harnessOpts{cp: restartCP, hooks: hooks{
 		restartRequireRelayPair: true,
 		restartSelectedPair:     lateRelayPair(0, nil),
@@ -561,6 +576,7 @@ func (l *lockedBuf) String() string {
 // its log says the restart was abandoned because it ended, never that
 // its pair was not relayed.
 func TestRestartedPairWaitEndedByARevocation(t *testing.T) {
+	t.Parallel()
 	var logs lockedBuf
 	var once sync.Once
 	var h *harness
@@ -595,6 +611,7 @@ func TestRestartedPairWaitEndedByARevocation(t *testing.T) {
 // would), it neither reports established nor ends the connection, and
 // leaves the restart in flight for the round that is.
 func TestRestartedPairWaitDoesNotJudgeALaterRound(t *testing.T) {
+	t.Parallel()
 	var logs lockedBuf
 	var once sync.Once
 	var h *harness

@@ -20,6 +20,7 @@ package resources
 import "testing"
 
 func TestDarwinHostNeverReportsLinger(t *testing.T) {
+	t.Parallel()
 	c := hostCapabilities()
 	if c.Provider != "host" || !c.Available || c.Has["host.linger"] {
 		t.Fatalf("host capabilities on darwin: %+v", c)

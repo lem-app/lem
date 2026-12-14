@@ -66,6 +66,7 @@ func (z *sizes) last() [2]uint16 {
 // size. Planted (noViewFollow, the control removed): the viewer keeps the
 // size it opened at, and alone sizes the owner's window back to it.
 func TestViewerFollowsOwnerSize(t *testing.T) {
+	t.Parallel()
 	for _, follow := range []bool{true, false} {
 		name := "follows"
 		if !follow {
@@ -186,6 +187,7 @@ func TestViewerFollowsOwnerSize(t *testing.T) {
 // as a stream out of credit does), the last size last; ignored on a
 // control attachment and out of 2..1000.
 func TestFollowCoalesces(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.m.hooks.noViewFollow = true // only this test's Follow calls
 	a := e.createTerminal("a")
@@ -267,6 +269,7 @@ func (b *blockedSizer) state() (int, int) {
 // Close stops the size followers and waits for them: a follower's tmux call in flight is cancelled and returns before
 // Close does, none runs after, and none starts once Close began.
 func TestCloseStopsViewFollowers(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	vs := &blockedSizer{entered: make(chan struct{})}
 	const id = "trm_closefollowtest0000000"

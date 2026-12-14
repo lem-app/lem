@@ -66,6 +66,7 @@ func closeSignal(t *testing.T, w *world, s *cptest.Socket) {
 // which goes nowhere. The page reconnects and resends: the engine gets the
 // same bytes under a fresh permit, and its answer reaches the new socket.
 func TestResendAfterSignalingReconnect(t *testing.T) {
+	parallel(t)
 	w := setup(t)
 	sig := w.b.Signal()
 	doc := stopDoc("op-r")
@@ -100,6 +101,7 @@ func TestResendAfterSignalingReconnect(t *testing.T) {
 // control plane keeps no result. The hub registers the socket before the
 // upgrade answers, so a handler slow to start serving it loses nothing.
 func TestOpenSocketHearsResultsAtOnce(t *testing.T) {
+	parallel(t)
 	w := setup(t)
 	w.h.Core.Hub.SlowUpgrades(500 * time.Millisecond)
 	sig := w.b.Signal()
@@ -114,6 +116,7 @@ func TestOpenSocketHearsResultsAtOnce(t *testing.T) {
 // first request's final result then reaches the new socket, and ends the
 // resend's route with it, so nothing more is relayed for the key.
 func TestResendWhileRunning(t *testing.T) {
+	parallel(t)
 	w := setup(t)
 	sig := w.b.Signal()
 	doc := stopDoc("op-w")
@@ -137,6 +140,7 @@ func TestResendWhileRunning(t *testing.T) {
 // uniform not_found, and nothing reaches the host), and neither it nor
 // another session of the same account hears the results of a resend.
 func TestResendIsolation(t *testing.T) {
+	parallel(t)
 	w := setup(t)
 	other := w.h.NewBrowser()
 	other.Login("idp", cptest.Alice.Subject)
@@ -174,6 +178,7 @@ func TestResendIsolation(t *testing.T) {
 // revoked on the host, since sign-out would no longer find it. Another
 // session's routes are not touched.
 func TestOperationRoutesPerSessionAreBounded(t *testing.T) {
+	parallel(t)
 	w := setup(t)
 	other := w.h.NewBrowser()
 	other.Login("idp", cptest.Alice.Subject)
@@ -204,6 +209,7 @@ func TestOperationRoutesPerSessionAreBounded(t *testing.T) {
 // Past the cap a resend's route goes before any first route: the engine
 // pushes an operation's final result to its first request's route.
 func TestRouteCapKeepsTheFirstRoute(t *testing.T) {
+	parallel(t)
 	w := setup(t)
 	sig := w.b.Signal()
 	first := post(t, w, w.b, stopDoc("op-long"))
@@ -224,6 +230,7 @@ func TestRouteCapKeepsTheFirstRoute(t *testing.T) {
 // reads the key. That refusal speaks for the resend only: it is not
 // relayed, and the first request's route still carries the outcome.
 func TestKeylessRefusalOfAResendIsNotTheOutcome(t *testing.T) {
+	parallel(t)
 	w := setup(t)
 	sig := w.b.Signal()
 	first := post(t, w, w.b, stopDoc("op-k"))
@@ -242,6 +249,7 @@ func TestKeylessRefusalOfAResendIsNotTheOutcome(t *testing.T) {
 // ... while a key-less refusal of a lone request is its outcome, relayed
 // under the key the CP returned.
 func TestKeylessRefusalOfALoneRequestIsRelayed(t *testing.T) {
+	parallel(t)
 	w := setup(t)
 	sig := w.b.Signal()
 	req := post(t, w, w.b, stopDoc("op-l"))
@@ -255,6 +263,7 @@ func TestKeylessRefusalOfALoneRequestIsRelayed(t *testing.T) {
 // A request that could not be queued for the engine leaves no route, and
 // drops none of the session's others to make room for itself.
 func TestUnsentRequestLeavesNoRoute(t *testing.T) {
+	parallel(t)
 	w := setup(t)
 	for i := 0; i < live.OpsPerSession; i++ {
 		post(t, w, w.b, stopDoc(fmt.Sprintf("op-%d", i)))

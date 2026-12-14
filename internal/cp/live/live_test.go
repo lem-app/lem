@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -49,6 +50,30 @@ type world struct {
 	b   *cptest.Browser
 	m   *cptest.Machine
 	ctl *cptest.Socket
+}
+
+// harnesses bounds how many of this package's tests run at once. Each
+// runs a whole control plane, and every control plane's SQLite allocates
+// under one process-wide lock (modernc.org/libc), so past a few at once
+// they add little throughput and wait on each other: at 128 at once the
+// package took as long as at 16, and each test seven times as long, past
+// the harness's 2 s waits for an answer. Under the race detector each
+// allocation is slower still, and 16 at once missed those waits too.
+var harnesses = make(chan struct{}, harnessBound())
+
+func harnessBound() int {
+	if raceDetector {
+		return 4
+	}
+	return max(4, runtime.NumCPU()/8)
+}
+
+// parallel is t.Parallel within the bound of harnesses.
+func parallel(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	harnesses <- struct{}{}
+	t.Cleanup(func() { <-harnesses })
 }
 
 func withTURN(s *cptest.Setup) {
@@ -106,6 +131,7 @@ func connect(t *testing.T, w *world, sig *cptest.Socket) (wire.ConnectionCreateR
 }
 
 func TestEndToEnd(t *testing.T) {
+	parallel(t)
 	w := setup(t, withTURN)
 	// The machine is listed online, with its resources.
 	ml := cptest.Body[wire.MachineListResponse](t, w.b.Do(http.MethodGet, "/v1/machines", nil), "machine.list.response")
@@ -204,6 +230,7 @@ func TestEndToEnd(t *testing.T) {
 }
 
 func TestOperationRelay(t *testing.T) {
+	parallel(t)
 	w := setup(t)
 	sig := w.b.Signal()
 	doc := []byte(`{"key":"op-1","kind":"terminal.create","target":{"kind":"machine","id":"` + w.m.ID + `"},"args":{"label":"build","cols":80,"rows":24}}`)
@@ -247,6 +274,7 @@ func TestOperationRelay(t *testing.T) {
 // Cross-tenant connect and operate, and a resource not on the machine,
 // answer exactly like an unknown machine.
 func TestCrossTenantLive(t *testing.T) {
+	parallel(t)
 	w := setup(t)
 	bob := w.h.NewBrowser()
 	bob.Login("idp", cptest.Bob.Subject)
@@ -269,6 +297,7 @@ func TestCrossTenantLive(t *testing.T) {
 // Routing: another session cannot open a cid; another machine
 // cannot answer for one.
 func TestRoutingIsPerSessionAndMachine(t *testing.T) {
+	parallel(t)
 	w := setup(t)
 	resp := w.b.Connections(w.m.ID, trm, "auto")
 	cr := cptest.Body[wire.ConnectionCreateResponse](t, resp, "connection.create.response")
@@ -298,6 +327,7 @@ func TestRoutingIsPerSessionAndMachine(t *testing.T) {
 
 // A browser socket closing ends its connections: no more lease.extend.
 func TestSocketCloseEndsLeases(t *testing.T) {
+	parallel(t)
 	w := setup(t)
 	sig := w.b.Signal()
 	cr, _ := connect(t, w, sig)
@@ -314,6 +344,7 @@ func TestSocketCloseEndsLeases(t *testing.T) {
 
 // Session expiry revokes like sign-out.
 func TestSessionExpiryRevokes(t *testing.T) {
+	parallel(t)
 	w := setup(t)
 	sig := w.b.Signal()
 	connect(t, w, sig)
@@ -334,6 +365,7 @@ func TestSessionExpiryRevokes(t *testing.T) {
 // dashboard's reconnect cap (3 automatic reconnects), so that a few
 // page reloads do not lock a user out of a terminal.
 func TestReconnectCap(t *testing.T) {
+	parallel(t)
 	w := setup(t)
 	if live.ConnectsPerResource <= 1+3 {
 		t.Fatalf("the ceiling %d leaves no room above the dashboard's reconnect cap", live.ConnectsPerResource)
@@ -351,6 +383,7 @@ func TestReconnectCap(t *testing.T) {
 // Relay-only needs a relay; without one the connection is refused rather
 // than silently going direct.
 func TestRelayOnlyNeedsTURN(t *testing.T) {
+	parallel(t)
 	w := setup(t)
 	if r := w.b.Connections(w.m.ID, trm, "relay"); r.Error() != "unavailable" {
 		t.Fatalf("relay without TURN: %d %s", r.Status, r.Body)
@@ -367,6 +400,7 @@ func TestRelayOnlyNeedsTURN(t *testing.T) {
 
 // The ICE cap: at most 100 candidates per cid each way.
 func TestICECap(t *testing.T) {
+	parallel(t)
 	w := setup(t)
 	sig := w.b.Signal()
 	cr, _ := connect(t, w, sig)
@@ -391,6 +425,7 @@ func TestICECap(t *testing.T) {
 // TURN credentials are minted only inside an authorised connection: a
 // refused connection gets none, and no other route hands them out.
 func TestTURNOnlyInsideAuthorisedConnections(t *testing.T) {
+	parallel(t)
 	w := setup(t, withTURN)
 	bob := w.h.NewBrowser()
 	bob.Login("idp", cptest.Bob.Subject)
@@ -436,6 +471,7 @@ func TestTURNOnlyInsideAuthorisedConnections(t *testing.T) {
 // gives it the STUN entries alone (the browser's relay still reaches it);
 // a relay one, the browser's credential too.
 func TestHostGetsRelayOnlyForRelayConnections(t *testing.T) {
+	parallel(t)
 	w := setup(t, withTURN)
 	sig := w.b.Signal()
 	for _, tc := range []struct {
@@ -474,6 +510,7 @@ func TestHostGetsRelayOnlyForRelayConnections(t *testing.T) {
 // browser is told nothing of a relay to fall back to, and relay only is
 // refused as unavailable, as with no TURN at all.
 func TestSTUNOnlyReachesBothEnds(t *testing.T) {
+	parallel(t)
 	w := setup(t, func(s *cptest.Setup) {
 		s.Config.TURN = config.TURN{URLs: []string{"stun:stun.example.net:3478"}, TTL: 10 * time.Minute}
 	})
@@ -497,6 +534,7 @@ func TestSTUNOnlyReachesBothEnds(t *testing.T) {
 // the audit only. The dashboard's "no network path" words are made from
 // what the browser itself saw (its candidates), never from this.
 func TestEngineRefusalIsUniformToTheBrowser(t *testing.T) {
+	parallel(t)
 	w := setup(t, withTURN)
 	sig := w.b.Signal()
 	var seen []string
@@ -528,6 +566,7 @@ func TestEngineRefusalIsUniformToTheBrowser(t *testing.T) {
 // connections carry another handle, so one user's full quota leaves the
 // other's relay alone. The handle is not the user ID.
 func TestTURNHandlePerUser(t *testing.T) {
+	parallel(t)
 	w := setup(t, withTURN)
 	_, _, aliceID := w.b.Me()
 	m2 := cptest.EnrollMachine(t, w.b, w.h.NewEngine("192.0.2.12"))
@@ -577,6 +616,7 @@ func TestTURNHandlePerUser(t *testing.T) {
 // Nothing is routed to a session before hello_ack: a connection to a
 // machine whose engine has not finished the handshake is refused.
 func TestNothingBeforeHelloAck(t *testing.T) {
+	parallel(t)
 	w := setup(t)
 	w.ctl.Close()
 	eventually(t, "offline", func() bool { return !w.h.Core.Hub.Online(w.m.ID) })
@@ -593,6 +633,7 @@ func TestNothingBeforeHelloAck(t *testing.T) {
 
 // Machine replacement ends the session holding the old key.
 func TestReplacementEndsOldSession(t *testing.T) {
+	parallel(t)
 	w := setup(t)
 	cptest.Enroll(t, w.b, w.h.NewEngine("192.0.2.12"), map[string]string{"replaces_machine_id": w.m.ID})
 	if code := w.ctl.CloseCode(wait); code != wire.CloseReauth {
@@ -610,6 +651,7 @@ func TestReplacementEndsOldSession(t *testing.T) {
 // Before a machine's first snapshot its resources are not_reported (409),
 // which is not the outage code unavailable.
 func TestResourcesBeforeFirstSnapshot(t *testing.T) {
+	parallel(t)
 	w := enrolled(t)
 	w.m.Connect(t, w.h)
 	r := w.b.Do(http.MethodGet, "/v1/machines/"+w.m.ID+"/resources", nil)
@@ -622,6 +664,7 @@ func TestResourcesBeforeFirstSnapshot(t *testing.T) {
 // the list is [] (integration: it was encoded as null and refused by the
 // store, so such a machine stayed not_reported until it had a resource).
 func TestEmptyFirstSnapshotIsStored(t *testing.T) {
+	parallel(t)
 	w := enrolled(t)
 	ctl := w.m.Connect(t, w.h)
 	w.m.Snapshot(t, ctl, 0)
@@ -643,6 +686,7 @@ func TestEmptyFirstSnapshotIsStored(t *testing.T) {
 // records on its way out; a handler that wrote after the database had
 // closed left a directory the test could not remove.
 func TestCloseWaitsForEverySocketHandler(t *testing.T) {
+	parallel(t)
 	w := setup(t)
 	w.b.Signal()                        // an authenticated browser socket
 	w.h.DialControl("192.0.2.77", true) // a control socket still in its handshake

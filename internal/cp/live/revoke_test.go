@@ -35,6 +35,7 @@ func revokePath(id string) string { return "/v1/machines/" + id + "/revoke" }
 // audit has the event, and a second revoke answers the same and changes
 // nothing.
 func TestMachineRevoke(t *testing.T) {
+	parallel(t)
 	w := setup(t)
 	sig := w.b.Signal()
 	establish(t, w, sig)
@@ -83,6 +84,7 @@ func TestMachineRevoke(t *testing.T) {
 // Anyone but the owner gets the uniform not_found, byte for byte what a
 // machine that does not exist gets, and the machine stays active.
 func TestMachineRevokeByAnotherAccount(t *testing.T) {
+	parallel(t)
 	w := setup(t)
 	bob := w.h.NewBrowser()
 	bob.Login("idp", cptest.Bob.Subject)
@@ -101,6 +103,7 @@ func TestMachineRevokeByAnotherAccount(t *testing.T) {
 // session only: no step-up, so a session past the re-authentication window
 // removes it.
 func TestMachineRevokeChecks(t *testing.T) {
+	parallel(t)
 	w := setup(t)
 	if r := w.b.DoHeader(http.MethodPost, revokePath(w.m.ID), nil, http.Header{}); r.Status != http.StatusForbidden || r.Error() != "forbidden_origin" {
 		t.Fatalf("no Origin: %d %s", r.Status, r.Body)

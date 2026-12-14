@@ -27,6 +27,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -573,12 +574,53 @@ func newFakeCP(t *testing.T, device ed25519.PublicKey) *fakeCP {
 	t.Cleanup(cp.srv.Close)
 	cp.origin = cp.srv.URL
 	cp.owner = protocol.Principal{Issuer: cp.origin, Subject: "u_owner", Tenant: "t_owner"}
-	ca := filepath.Join(t.TempDir(), "ca.pem")
-	if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cp.srv.Certificate().Raw}), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv(tlstrust.CAFileEnv, ca)
+	trustTestCA(t, cp.srv.Certificate())
 	return cp
+}
+
+// testCA is the CA file LEM_CA_FILE names for the whole test process.
+// Every httptest TLS server presents the same built-in certificate, so one
+// file trusts every fake control plane, and the variable is set once
+// rather than per test: tests that change the environment cannot run in
+// parallel, and every engine reads it at each dial.
+var testCA struct {
+	once sync.Once
+	dir  string
+	cert []byte
+	err  error
+}
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if testCA.dir != "" {
+		_ = os.RemoveAll(testCA.dir)
+	}
+	os.Exit(code)
+}
+
+func trustTestCA(t *testing.T, cert *x509.Certificate) {
+	t.Helper()
+	testCA.once.Do(func() {
+		testCA.cert = cert.Raw
+		dir, err := os.MkdirTemp("", "lem-host-ca-")
+		if err != nil {
+			testCA.err = err
+			return
+		}
+		testCA.dir = dir
+		ca := filepath.Join(dir, "ca.pem")
+		if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw}), 0o600); err != nil {
+			testCA.err = err
+			return
+		}
+		testCA.err = os.Setenv(tlstrust.CAFileEnv, ca)
+	})
+	if testCA.err != nil {
+		t.Fatalf("the test CA file: %v", testCA.err)
+	}
+	if !bytes.Equal(cert.Raw, testCA.cert) {
+		t.Fatal("a fake control plane with another certificate than the test CA file's")
+	}
 }
 
 type cpSession struct {

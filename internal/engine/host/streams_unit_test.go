@@ -150,6 +150,7 @@ func getSYN(t *testing.T) []byte {
 // What the browser gets for an upstream failure is fixed text, whatever
 // the error says (addresses, listener detail).
 func TestUpstreamFailureTextIsFixed(t *testing.T) {
+	t.Parallel()
 	secret := "dial tcp 127.0.0.1:8080: secret-detail"
 	for _, c := range []struct {
 		err    error
@@ -177,6 +178,7 @@ func TestUpstreamFailureTextIsFixed(t *testing.T) {
 // A reset of an HTTP stream cancels its upstream request and closes
 // the upstream.
 func TestHTTPResetCancelsTheUpstreamRequest(t *testing.T) {
+	t.Parallel()
 	cancelled := make(chan struct{})
 	up := &scriptedUpstream{roundTrip: func(r *http.Request) (*http.Response, error) {
 		<-r.Context().Done()
@@ -208,6 +210,7 @@ func answer(status int, hdr http.Header, body string) func(*http.Request) (*http
 // Response headers that do not fit one frame are a fixed 502, not a
 // frame the browser cannot take.
 func TestResponseHeadersTooLargeAre502(t *testing.T) {
+	t.Parallel()
 	up := &scriptedUpstream{roundTrip: answer(200, http.Header{"X-Big": {strings.Repeat("a", 40000)}}, "ok")}
 	h := &httpHandler{hc: unitConn(&unitResources{app: up})}
 	s := newUnitStream()
@@ -223,6 +226,7 @@ func TestResponseHeadersTooLargeAre502(t *testing.T) {
 // None of the RFC 9110 connection-specific headers is relayed
 // (Go's transport removes only some itself), and Set-Cookie stays a list.
 func TestResponseHopByHopHeadersAreDropped(t *testing.T) {
+	t.Parallel()
 	hop := []string{"Connection", "Proxy-Connection", "Keep-Alive", "Proxy-Authenticate", "Te", "Trailer", "Transfer-Encoding", "Upgrade"}
 	hdr := http.Header{"X-Ok": {"1"}, "Set-Cookie": {"a=1", "b=2"}}
 	for _, k := range hop {
@@ -313,6 +317,7 @@ func openWS(t *testing.T, w *wsServer, offer string) (*wsHandler, *unitStream, *
 // A message's first piece names its type, 0 text or 1 binary; any
 // other first byte, or none, is refused.
 func TestWebSocketFirstPieceTypeByte(t *testing.T) {
+	t.Parallel()
 	w := newWSServer(t, "")
 	h, s, _ := openWS(t, w, "")
 	for _, p := range [][]byte{{2, 'x'}, {0xff}, {}} {
@@ -342,6 +347,7 @@ func TestWebSocketFirstPieceTypeByte(t *testing.T) {
 // The subprotocol echoed to the browser is one it offered, never one the
 // upstream chose on its own.
 func TestWebSocketSubprotocolEchoedOnlyIfOffered(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ server, offer, want string }{
 		{"chat", "chat, json", "chat"},
 		{"evil", "chat", ""},
@@ -362,6 +368,7 @@ func TestWebSocketSubprotocolEchoedOnlyIfOffered(t *testing.T) {
 // A reset closes the upstream WebSocket itself, whatever the
 // upstream's Close does.
 func TestWebSocketResetClosesTheSocket(t *testing.T) {
+	t.Parallel()
 	w := newWSServer(t, "")
 	h, s, up := openWS(t, w, "")
 	h.OnReset(s, "cancel", "")
@@ -390,6 +397,7 @@ func (r *resizeTerminal) Resize(c, w uint16) {
 
 // A resize sent as data is held to the SYN's bounds, 2 to 1000 cells.
 func TestTerminalResizeIsClamped(t *testing.T) {
+	t.Parallel()
 	ts := &resizeTerminal{}
 	h := &terminalHandler{ts: ts}
 	for _, p := range [][]byte{{tagResize, 0xff, 0xff, 0xff, 0xff}, {tagResize, 1, 0, 0, 0}, {tagResize, 80, 0, 24, 0}} {
@@ -427,6 +435,7 @@ func (r *scrollTerminal) Scroll(n int) {
 // a frame of any other length is ignored, and a terminal that cannot scroll
 // ignores the tag.
 func TestTerminalScroll(t *testing.T) {
+	t.Parallel()
 	ts := &scrollTerminal{}
 	h := &terminalHandler{ts: ts}
 	for _, p := range [][]byte{{tagScroll, 3, 0}, {tagScroll, 0xfe, 0xff}, {tagScroll, 0, 0}, {tagScroll, 1}, {tagScroll, 1, 0, 0}, {tagScroll, 0xff, 0x7f}, {tagScroll, 0, 0x80}} {
@@ -455,6 +464,7 @@ func (*copyTerminal) CarriesCopies() bool { return true }
 // before the member; anything else is refused. The reply says "copy":true
 // where the engine carries copies, whatever the attachment asked.
 func TestTerminalSYNCopy(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		member string
 		want   bool
@@ -499,6 +509,7 @@ func TestTerminalSYNCopy(t *testing.T) {
 // that can scroll replies {"scroll":true}, one that cannot replies empty, as
 // an engine from before tag 5 does for every terminal.
 func TestTerminalSYNReplySaysScroll(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		term TerminalStream
 		want string

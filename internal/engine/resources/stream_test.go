@@ -47,6 +47,7 @@ func waitClients(t *testing.T, e *env, id string, n int, d time.Duration) {
 // The attach stream carries bytes both ways through the fork's
 // ShellHandler in a PTY.
 func TestTerminalStreamIO(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	id := e.createTerminal("t")
 	s, _ := e.attach(id)
@@ -75,6 +76,7 @@ func TestTerminalStreamIO(t *testing.T) {
 // as a redraw showing where copy mode now is, also once the pane has sat in
 // copy mode a while, and the time each takes is logged.
 func TestTerminalScrollRedraws(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	id := e.createTerminal("t")
 	s, _ := e.attach(id)
@@ -137,6 +139,7 @@ func TestTerminalScrollRedraws(t *testing.T) {
 // far end of an ssh would) queries, and the reply carries no text. The
 // same query with the option on reads A's copy: the probe sees a leak.
 func TestTerminalCopyQueryUnanswered(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	a := e.createTerminal("a")
 	b := e.createTerminal("b")
@@ -197,6 +200,7 @@ func TestTerminalCopyQueryUnanswered(t *testing.T) {
 // revocation (the lease's Done) and terminal.stop end the attach process
 // too (within 2 s); a 9th attachment is refused.
 func TestCloseRevokeStopAndCap(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	id := e.createTerminal("t")
 
@@ -253,6 +257,7 @@ func TestCloseRevokeStopAndCap(t *testing.T) {
 // Typed terminal bytes, the cwd and tmux names reach no
 // control message and not the journal; the label does reach the inventory.
 func TestNothingLeaks(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	cwd := filepath.Join(t.TempDir(), "cwdcanary")
 	if err := os.Mkdir(cwd, 0o700); err != nil {

@@ -115,6 +115,7 @@ func shareOf(t *testing.T, r *cptest.Response) wire.ShareView {
 // provider), Bob's guest connection works, and Stop sharing ends it at
 // once. Both sides see that it was addressed.
 func TestEmailInvitationGivesAccessOnAccept(t *testing.T) {
+	parallel(t)
 	w := sharingSetup(t, false)
 	sv, tok := w.invite(trm, "terminal.viewer", cptest.Bob.Email)
 	if !sv.Addressed || sv.Email != cptest.Bob.Email {
@@ -195,6 +196,7 @@ func TestEmailInvitationGivesAccessOnAccept(t *testing.T) {
 // as accepted; only Alice's confirm gives access. Without the rule
 // (giveOnAccept for any invitation) the acceptance sent share.grant.
 func TestLinkInvitationStillNeedsTheConfirm(t *testing.T) {
+	parallel(t)
 	w := sharingSetup(t, false)
 	sv, tok := w.invite(trm, "terminal.viewer", "")
 	if sv.Addressed {
@@ -229,6 +231,7 @@ func TestLinkInvitationStillNeedsTheConfirm(t *testing.T) {
 // account may accept, but as Bob holds the address too it is not given
 // at once (TestEmailAcceptanceTwoHoldersOfTheAddress): the owner confirms.
 func TestEmailInvitationOnlyForTheVerifiedAddress(t *testing.T) {
+	parallel(t)
 	w := sharingSetup(t, false)
 	for _, u := range []oidctest.User{
 		{Subject: "plus", Email: "bob+x@example.test", EmailVerified: true, Name: "Plus"},
@@ -278,6 +281,7 @@ func TestEmailInvitationOnlyForTheVerifiedAddress(t *testing.T) {
 // With one holder the acceptance gives access. Without the check the
 // acceptance sent share.grant.
 func TestEmailAcceptanceTwoHoldersOfTheAddress(t *testing.T) {
+	parallel(t)
 	w := sharingSetup(t, false)
 	one, _ := w.invite(trm, "terminal.viewer", cptest.Bob.Email)
 	if r, _, _ := w.acceptWith(w.bob, "", one.ID, succeeded); shareOf(t, r).State != "active" {
@@ -307,6 +311,7 @@ func TestEmailAcceptanceTwoHoldersOfTheAddress(t *testing.T) {
 // waits as accepted for the owner. Checking only before the grant missed
 // it.
 func TestEmailAcceptanceSecondHolderAppearsMeanwhile(t *testing.T) {
+	parallel(t)
 	w := sharingSetup(t, false)
 	sv, tok := w.invite(trm, "terminal.viewer", cptest.Bob.Email)
 	release := make(chan struct{})
@@ -344,6 +349,7 @@ func TestEmailAcceptanceSecondHolderAppearsMeanwhile(t *testing.T) {
 // on invited is what holds it: the second acceptance is not_found before
 // anything is given.
 func TestEmailInvitationTwoAcceptancesAtOnce(t *testing.T) {
+	parallel(t)
 	w := sharingSetup(t, false)
 	sv, tok := w.invite(trm, "terminal.viewer", cptest.Bob.Email)
 	answers := make(chan *cptest.Response, 2)
@@ -412,6 +418,7 @@ func TestEmailInvitationTwoAcceptancesAtOnce(t *testing.T) {
 // share.grant reaches the engine. The acceptance takes the confirm's own
 // path, one confirm per share at a time; a path of its own sent two.
 func TestEmailAcceptanceAndAConfirmAtOnce(t *testing.T) {
+	parallel(t)
 	w := sharingSetup(t, false)
 	sv, tok := w.invite(trm, "terminal.viewer", cptest.Bob.Email)
 	release := make(chan struct{})
@@ -455,6 +462,7 @@ func TestEmailAcceptanceAndAConfirmAtOnce(t *testing.T) {
 // (declined), the activation is refused, the engine's grant is revoked at
 // once, and Bob's answer is not access.
 func TestStopSharingWhileAnAcceptanceLands(t *testing.T) {
+	parallel(t)
 	w := sharingSetup(t, false)
 	sv, tok := w.invite(trm, "terminal.viewer", cptest.Bob.Email)
 	release := make(chan struct{})
@@ -497,6 +505,7 @@ func TestStopSharingWhileAnAcceptanceLands(t *testing.T) {
 // their start, leave exactly one active, the other's grant revoked at
 // once (the count in the activation's transaction).
 func TestEmailAcceptanceHoldsTheLimit(t *testing.T) {
+	parallel(t)
 	w := sharingSetup(t, false, cptest.WithPlans(plan(map[string]string{"shares": "1"})))
 	sa, tokA := w.invite(trm, "terminal.viewer", cptest.Bob.Email)
 	sb, tokB := w.invite(trm2, "terminal.viewer", cptest.Bob.Email)
@@ -543,6 +552,7 @@ func TestEmailAcceptanceHoldsTheLimit(t *testing.T) {
 // invitee accepted cannot be given: the acceptance is not_found and
 // nothing reaches the engine.
 func TestEmailInvitationEndedBeforeAcceptance(t *testing.T) {
+	parallel(t)
 	w := sharingSetup(t, false)
 	cancelled, tok := w.invite(trm, "terminal.viewer", cptest.Bob.Email)
 	if r := w.alice.Do(http.MethodPost, "/v1/shares/"+cancelled.ID+"/revoke", nil); r.Status != http.StatusNoContent {
@@ -576,6 +586,7 @@ func TestEmailInvitationEndedBeforeAcceptance(t *testing.T) {
 // invitation to view does not. Without it a stolen session cookie alone
 // could invite its thief's address and have access on acceptance.
 func TestEmailInvitationNeedsAFreshSignIn(t *testing.T) {
+	parallel(t)
 	w := sharingSetup(t, false)
 	w.h.Clock.Advance(11 * time.Minute) // past the re-authentication window
 	for _, role := range []string{"terminal.viewer", "terminal.typist"} {
@@ -608,6 +619,7 @@ func TestEmailInvitationNeedsAFreshSignIn(t *testing.T) {
 // session that made it revoked), Bob's acceptance sends nothing to the
 // engine and waits as accepted, for Alice to confirm from a new sign-in.
 func TestEmailAcceptanceNeedsTheOwnersSession(t *testing.T) {
+	parallel(t)
 	w := sharingSetup(t, false)
 	sv, tok := w.invite(trm, "terminal.viewer", cptest.Bob.Email)
 	again, _ := w.login("idp", cptest.Alice.Subject)
@@ -631,6 +643,7 @@ func TestEmailAcceptanceNeedsTheOwnersSession(t *testing.T) {
 // is granted and nothing is retried later on its own; the share waits as
 // accepted, and the owner's confirm gives access once the machine is back.
 func TestEmailAcceptanceWhileOffline(t *testing.T) {
+	parallel(t)
 	w := sharingSetup(t, false)
 	sv, tok := w.invite(trm, "terminal.viewer", cptest.Bob.Email)
 	w.ctl.Close()
@@ -681,6 +694,7 @@ func (w *sworld) sessionRefused(why string) (check func()) {
 // and waits as accepted; Alice confirms from the other browser. Minting
 // under any live session of the owner's would have given it.
 func TestEmailAcceptanceAfterTheInvitingSessionSignedOut(t *testing.T) {
+	parallel(t)
 	w := sharingSetup(t, false)
 	other, _ := w.login("idp", cptest.Alice.Subject)
 	sv, tok := w.invite(trm, "terminal.viewer", cptest.Bob.Email)
@@ -710,6 +724,7 @@ func TestEmailAcceptanceAfterTheInvitingSessionSignedOut(t *testing.T) {
 // own check that refused (sessionRefused): authz refuses an inactive owner
 // too, so the outcome alone would not show it.
 func TestEmailAcceptanceOwnerDisabled(t *testing.T) {
+	parallel(t)
 	// The share sweep ends a disabled owner's shares (owner_disabled) on
 	// its own; slowed here so that the acceptance always meets the check.
 	w := sharingSetup(t, false, func(s *cptest.Setup) { s.Server.Timing.ShareSweep = time.Hour })
@@ -732,6 +747,7 @@ func TestEmailAcceptanceOwnerDisabled(t *testing.T) {
 // inviting session's own check that refused (sessionRefused): the signer
 // checks the session again, so the outcome alone would not show it.
 func TestEmailAcceptanceInvitingSessionExpired(t *testing.T) {
+	parallel(t)
 	for _, c := range []struct {
 		name           string
 		idle, absolute time.Duration
@@ -788,6 +804,7 @@ func TestEmailAcceptanceInvitingSessionExpired(t *testing.T) {
 // never sees it, nobody else can dismiss it, and a share the owner
 // confirmed has none.
 func TestJoinedNoticeUntilDismissed(t *testing.T) {
+	parallel(t)
 	w := sharingSetup(t, false)
 	a, tokA := w.invite(trm, "terminal.viewer", cptest.Bob.Email)
 	shareOf(t, func() *cptest.Response { r, _, _ := w.acceptWith(w.bob, tokA, "", succeeded); return r }())

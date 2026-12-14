@@ -112,6 +112,7 @@ func standIn(t *testing.T, e *env, exe, a, way string, delay time.Duration) (orp
 // The engine dies (SIGKILL) with its window open: its pipes close as the
 // panes print, and the tmux server lives. No control client ever comes.
 func TestTerminalProgramCopyEngineKilled(t *testing.T) {
+	t.Parallel()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -145,6 +146,7 @@ func TestTerminalProgramCopyEngineKilled(t *testing.T) {
 // fails it too. Opt-in (LEM_COPY_STRESS=<rounds>): each round takes about
 // two seconds.
 func TestTerminalProgramCopyEndsStress(t *testing.T) {
+	t.Parallel()
 	n, _ := strconv.Atoi(os.Getenv("LEM_COPY_STRESS"))
 	if n <= 0 {
 		t.Skip("LEM_COPY_STRESS=<rounds> runs it")

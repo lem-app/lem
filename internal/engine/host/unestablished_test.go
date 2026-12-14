@@ -35,6 +35,7 @@ var anIPv4 = regexp.MustCompile(`\b\d{1,3}(\.\d{1,3}){3}\b`)
 // connection closed while the browser was still gathering (the tab
 // closed, Try again) says nothing of a path.
 func TestUnestablishedConnectionIsLogged(t *testing.T) {
+	t.Parallel()
 	const hint = "no STUN or relay candidate on either side, so no path unless both ends share a network"
 	for _, c := range []struct {
 		name        string
@@ -97,6 +98,7 @@ func TestUnestablishedConnectionIsLogged(t *testing.T) {
 // its type; server-reflexive and relay ones are what only STUN and TURN
 // give.
 func TestCandidateCounts(t *testing.T) {
+	t.Parallel()
 	var c candidateCount
 	for _, l := range []string{
 		"candidate:1 1 udp 2130706431 192.0.2.1 9 typ host",

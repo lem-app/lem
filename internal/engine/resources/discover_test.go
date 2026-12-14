@@ -106,6 +106,8 @@ func ownScan(t *testing.T) func(context.Context, loopback.DiscoverRequest) ([]lo
 // listing the test's own listener with its title, leaving out a port that
 // is already an app; nothing is recorded as an operation.
 func TestAppDiscoverOwner(t *testing.T) {
+	// Serial: its scan sends GET / to every listener of the process, other
+	// tests' apps among them.
 	if _, err := os.Stat("/proc/net/tcp"); err != nil {
 		t.Skip("no /proc/net/tcp")
 	}
@@ -166,6 +168,7 @@ func TestAppDiscoverOwner(t *testing.T) {
 // thing that reads a table or dials a title server: a refusal never
 // reaches it.
 func TestAppDiscoverRefused(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	var scans atomic.Int32
 	scan := ownScan(t)

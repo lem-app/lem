@@ -50,6 +50,7 @@ func postNonce(x *tabClient) *cptest.Response {
 // The per-address table filled with addresses refuses no
 // new address: the network's limit alone decides for it, and still does.
 func TestTabFullAddressTableRefusesNoOne(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	c := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
 	w.h.Core.Hub.FillTabAddrs(live.TabRateKeys)
@@ -73,6 +74,7 @@ func TestTabFullAddressTableRefusesNoOne(t *testing.T) {
 // refuses take no room in the address table; and a 429 by the network's
 // limit says so, one by the address's does not.
 func TestTabNetworkChargedFirst(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	c := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
 	ip := func(i int) string { return fmt.Sprintf("2001:db8:7:%x::1", i) }
@@ -127,6 +129,7 @@ func TestTabNetworkChargedFirst(t *testing.T) {
 // sends past its own limit charges nothing, so the rest of its network is
 // still served.
 func TestTabOneAddressCannotSpendItsNetwork(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	c := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
 	x := &tabClient{t: t, h: w.h, host: c.host, ip: "203.0.113.70"}
@@ -148,6 +151,7 @@ func TestTabOneAddressCannotSpendItsNetwork(t *testing.T) {
 // The network table filled with networks refuses no new
 // network either: those it does not hold share the overflow allowance.
 func TestTabFullNetworkTableRefusesNoOne(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	c := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
 	w.h.Core.Hub.FillTabNetworks(live.TabRateKeys)
@@ -161,6 +165,7 @@ func TestTabFullNetworkTableRefusesNoOne(t *testing.T) {
 // per wider network (429, scope network) and in all (503), so that a few
 // addresses cannot hold the whole.
 func TestTabPendingSocketsPerNetwork(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	host := tabHostFor(t, w.aliceID, w.m.ID, trm)
 	var socks []*cptest.Socket
@@ -234,6 +239,7 @@ func TestTabPendingSocketsPerNetwork(t *testing.T) {
 // Resending a code, with no fetch headers (a non-browser
 // client), counts against the rate and is audited spent once.
 func TestTabExchangeResendBounded(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	op := mint(t, w.alice, w.aliceID, w.m.ID, trm, "", "")
 	c := land(t, w.h, op)
@@ -267,6 +273,7 @@ func TestTabExchangeResendBounded(t *testing.T) {
 // One network's share of the spent set full refuses that
 // network's nonces only.
 func TestTabSpentSharePerNetwork(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	c := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
 	network := httpx.Network(c.ip, 24, 48)
@@ -285,6 +292,7 @@ func TestTabSpentSharePerNetwork(t *testing.T) {
 // Reads are limited per read token, so two windows of one tab
 // session each read at the shell's rate.
 func TestTabReadsPerToken(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	c := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
 	c2 := &tabClient{t: t, h: w.h, host: c.host, key: c.key, ip: c.ip}
@@ -307,6 +315,7 @@ func TestTabReadsPerToken(t *testing.T) {
 // A tab session reads TabReadsPerSession a minute in all,
 // however many tokens it mints.
 func TestTabReadsPerSession(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	c := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
 	for tok := 0; tok < live.TabReadsPerSession/live.TabReadsPerToken; tok++ {
@@ -337,6 +346,7 @@ func TestTabReadsPerSession(t *testing.T) {
 // Sec-Fetch-Site; the exact Origin and tab.auth's signature still gate
 // it, and any other value is refused.
 func TestTabSocketWithoutFetchMetadata(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	c := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
 	dial := func(hdr http.Header) (*cptest.Socket, int) {
@@ -401,6 +411,7 @@ func TestTabSocketWithoutFetchMetadata(t *testing.T) {
 // cache period at most, a host with no tab session included, and the cache
 // never hides an open's frame.
 func TestTabFrameHostCached(t *testing.T) {
+	parallel(t)
 	w := tabWorld(t)
 	host := tabHostFor(t, w.aliceID, w.m.ID, trm)
 	ctx := context.Background()

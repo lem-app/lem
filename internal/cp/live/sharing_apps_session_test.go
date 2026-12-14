@@ -71,6 +71,7 @@ func (w *sworld) openRefused(cr wire.ConnectionCreateResponse) {
 // controls. A new session at 4, reconciled, gets none either: the permit
 // was for the old one.
 func TestGuestPermitOnlyToItsSession(t *testing.T) {
+	parallel(t)
 	w := appSetup(t, wire.VersionAppSharing, false)
 	s := w.share(app1, use)
 	cr := w.mintApp(s)
@@ -96,6 +97,7 @@ func TestGuestPermitOnlyToItsSession(t *testing.T) {
 // lost_on_machine. Without it the app grant would be revoked only at that
 // snapshot, after the session was routable.
 func TestBelowV4RevokesAppGrantsFirst(t *testing.T) {
+	parallel(t)
 	w := appSetup(t, wire.VersionAppSharing, false)
 	s := w.give(w.bob, app1, use)
 	ts := w.give(w.bob, trm, "terminal.viewer")
@@ -126,6 +128,7 @@ func TestBelowV4RevokesAppGrantsFirst(t *testing.T) {
 // closed (revoked) before any snapshot. Without guestStillAllowed's app
 // branch the version-3 engine would be told to keep it.
 func TestOpenedAppGuestEndsBelowV4(t *testing.T) {
+	parallel(t)
 	w := appSetup(t, wire.VersionAppSharing, false)
 	s := w.share(app1, use)
 	sig := w.bob.Signal()
@@ -153,6 +156,7 @@ func TestOpenedAppGuestEndsBelowV4(t *testing.T) {
 // terminal's does: one share.grant on the app, built from the share, with
 // no display.
 func TestEmailInvitationGivesAnApp(t *testing.T) {
+	parallel(t)
 	w := appSetup(t, wire.VersionAppSharing, false)
 	sv, tok := w.invite(app1, use, cptest.Bob.Email)
 	r, doc, _ := w.acceptWith(w.bob, tok, "", succeeded)
@@ -169,6 +173,7 @@ func TestEmailInvitationGivesAnApp(t *testing.T) {
 // while a terminal's is sent. Without encodeGrant on the send path the
 // app's would go.
 func TestSendGrantEncodesAtTheSession(t *testing.T) {
+	parallel(t)
 	w := appSetup(t, wire.VersionDiscovery, false)
 	sv, tok := w.invite(app1, use, "")
 	w.accept(w.bob, tok)
@@ -192,6 +197,7 @@ func TestSendGrantEncodesAtTheSession(t *testing.T) {
 // stay refused, and the owner may continue sharing again). Without it the
 // CP would say not held while the engine holds.
 func TestRepinKeepsALaterHold(t *testing.T) {
+	parallel(t)
 	w := appSetup(t, wire.VersionAppSharing, false)
 	s := w.share(app1, use)
 	held := item(s)
@@ -223,6 +229,7 @@ func TestRepinKeepsALaterHold(t *testing.T) {
 // shares end lost_on_machine, not resource_gone: nothing says the app
 // was deleted.
 func TestDegradedEngineLosesAppShares(t *testing.T) {
+	parallel(t)
 	w := appSetup(t, wire.VersionAppSharing, false)
 	s := w.share(app1, use)
 	w.m.Degraded = "state_lost"
