@@ -12,7 +12,10 @@
 #                                       # cut at random places (default 20000 outputs)
 #
 # A failure prints the input that failed: add it to the target's seeds with
-# its fix. Runs in the Go test image, with no network.
+# its fix. Runs in the Go test image, with no network, within go-test.sh's
+# bounds: a fuzz run starts one worker a CPU, and each worker holds its own
+# corpus in memory, so LEM_GO_TEST_CPUS is how many workers and
+# LEM_GO_TEST_MEMORY what they may hold between them.
 
 set -euo pipefail
 
