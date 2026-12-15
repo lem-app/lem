@@ -77,8 +77,14 @@ type env struct {
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
+	return newEnvLimits(t, ptyholder.Limits{})
+}
+
+// newEnvLimits is newEnv with a holder that keeps those bounds.
+func newEnvLimits(t *testing.T, lim ptyholder.Limits) *env {
+	t.Helper()
 	e := &env{t: t, boot: "boot-a", cpAt: time.Unix(1_800_000_000, 0), key: true, origins: Origins{Suffix: "u.lem.test"}}
-	e.hold = startTestHolder(t, e.bootID)
+	e.hold = startTestHolder(t, e.bootID, lim)
 	e.dir = filepath.Join(t.TempDir(), "state")
 	if err := state.CheckDir(e.dir, os.Geteuid()); err != nil {
 		t.Fatal(err)
@@ -97,6 +103,7 @@ type testHolder struct {
 	sock string
 	c    *ptyholder.Client
 	boot func() (string, error)
+	lim  ptyholder.Limits
 
 	mu     sync.Mutex
 	cancel context.CancelFunc
@@ -106,7 +113,7 @@ type testHolder struct {
 	onRun  func(ptyholder.Info)
 }
 
-func startTestHolder(t *testing.T, boot func() (string, error)) *testHolder {
+func startTestHolder(t *testing.T, boot func() (string, error), lim ptyholder.Limits) *testHolder {
 	t.Helper()
 	// Short: a socket's path is limited to about a hundred bytes.
 	root, err := os.MkdirTemp("", "lh")
@@ -114,7 +121,7 @@ func startTestHolder(t *testing.T, boot func() (string, error)) *testHolder {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(root) })
-	h := &testHolder{t: t, root: root, home: filepath.Join(root, "home"), sock: filepath.Join(root, "run", "holder.sock"), boot: boot}
+	h := &testHolder{t: t, root: root, home: filepath.Join(root, "home"), sock: filepath.Join(root, "run", "holder.sock"), boot: boot, lim: lim}
 	if err := os.Mkdir(h.home, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +142,7 @@ func (h *testHolder) start() {
 	newScreen, done := ptyholder.Emulator(screen.Limits{})
 	served := make(chan error, 1)
 	go func() {
-		served <- ptyholder.Serve(ctx, ptyholder.Config{Socket: h.sock, NewScreen: newScreen,
+		served <- ptyholder.Serve(ctx, ptyholder.Config{Socket: h.sock, NewScreen: newScreen, Limits: h.lim,
 			Env:  []string{"PATH=" + os.Getenv("PATH"), "PS1=$ ", "ENV="},
 			User: hostuser.Account{UID: uint32(os.Getuid()), Home: h.home, Shell: "/bin/sh"}})
 	}()

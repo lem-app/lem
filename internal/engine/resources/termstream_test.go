@@ -4,6 +4,7 @@
 package resources
 
 import (
+	"github.com/lem-app/lem/internal/engine/resources/ptyholder"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -337,13 +338,14 @@ func TestTitleAndStatusRideTheStreamAndNothingElse(t *testing.T) {
 // it stands instead of what it missed.
 func TestProgramRunsAtThePaceOfTheFastestTypingFrame(t *testing.T) {
 	if raceBuild {
-		// The holder waits for a typist for a bounded moment at each read; under the race
-		// detector the reader here is slower than that by itself, and the test would show
-		// only the detector's cost.
-		t.Skip("a test of pace: not under the race detector")
+		t.Skip("five megabytes through the emulator take too long under the race detector")
 	}
-	// Not beside the other tests: what is measured is how far a reader of a set pace falls
-	// behind, and the holder gives a lone slow reader only so long.
+	parallel(t)
+	// The holder puts a read off for a typist that is behind, for a bounded moment. Here the
+	// moment is long, so that what the test sees is whom the program waits for and never
+	// how busy the machine is: a lone typist is waited for whatever its pace, and beside one
+	// that keeps up a slow one is not waited for at all.
+	lim := ptyholder.Limits{Pause: 20 * time.Second}
 	// About 5 MB of numbered lines, and a mark at the end.
 	const flood = "seq 1 700000; echo flood-$((6*7))\n"
 	slowly := func(s *TermStream, rest time.Duration) *collector {
@@ -371,10 +373,10 @@ func TestProgramRunsAtThePaceOfTheFastestTypingFrame(t *testing.T) {
 		return c
 	}
 	t.Run("alone", func(t *testing.T) {
-		e := newEnv(t)
+		e := newEnvLimits(t, lim)
 		id := e.createTerminal("t")
 		s, _ := e.attach(id)
-		c := slowly(s, time.Millisecond)
+		c := slowly(s, 3*time.Millisecond)
 		_, _ = s.Write([]byte(flood))
 		if !eventually(120*time.Second, func() bool { return c.has("flood-42") }) {
 			t.Fatal("the flood never ended")
@@ -384,12 +386,12 @@ func TestProgramRunsAtThePaceOfTheFastestTypingFrame(t *testing.T) {
 		}
 	})
 	t.Run("beside a frame that keeps up", func(t *testing.T) {
-		e := newEnv(t)
+		e := newEnvLimits(t, lim)
 		id := e.createTerminal("t")
 		fs, _ := e.attach(id)
 		fast := collect(fs)
 		ss, _ := e.attach(id)
-		slow := slowly(ss, 30*time.Millisecond)
+		slow := slowly(ss, 200*time.Millisecond)
 		_, _ = fs.Write([]byte(flood))
 		if !eventually(120*time.Second, func() bool { return fast.has("flood-42") }) {
 			t.Fatal("the flood never ended")
@@ -397,7 +399,7 @@ func TestProgramRunsAtThePaceOfTheFastestTypingFrame(t *testing.T) {
 		if n := strings.Count(fast.text(), "\n"); fast.snapshots() != 1 || n < 700000 {
 			t.Fatalf("the frame that keeps up was sent %d snapshots and %d of 700000 lines", fast.snapshots(), n)
 		}
-		if !eventually(60*time.Second, func() bool { return slow.has("flood-42") }) {
+		if !eventually(120*time.Second, func() bool { return slow.has("flood-42") }) {
 			t.Fatal("the slow frame never came to the terminal as it stands")
 		}
 		if n := strings.Count(slow.text(), "\n"); slow.snapshots() < 2 || n >= 700000 {

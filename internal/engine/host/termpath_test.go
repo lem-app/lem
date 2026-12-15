@@ -346,7 +346,7 @@ func TestTypingGuestCannotFlapTheTerminalsSize(t *testing.T) {
 		t.Fatalf("the owner's shell never answered: %q", own.out.String())
 	}
 	g := h.establish(browserOpts{res: id, permitMut: guestPermit(protocol.ActTerminalAttach)})
-	g.termOpen(1, fmt.Sprintf(`{"type":"terminal","resource":%q,"mode":"control","cols":100,"rows":30}`, id))
+	g.termOpen(1, fmt.Sprintf(`{"type":"terminal","resource":%q,"mode":"control","cols":80,"rows":24}`, id))
 
 	// The sizes the terminal has, read as fast as the holder says them, while the guest
 	// asks for two sizes in turn.

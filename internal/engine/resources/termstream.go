@@ -175,7 +175,8 @@ func (m *Manager) openStream(ctx context.Context, id string, view bool, cols, ro
 		// The terminal is at another size than this frame. The frame's is asked for, the
 		// holder's word on it waited for, and the attachment begun again: its snapshot is
 		// then one of the terminal at the size that holds, whichever that is.
-		if m.maySize(s, false) {
+		// A frame just opened is the window in use, as one typed in is.
+		if m.maySize(s, true) {
 			s.presize(cols, rows, deadline)
 			_ = s.sub.Close()
 			first, err = s.subscribe(ctx, subs, deadline)
@@ -892,9 +893,9 @@ func (m *Manager) reassertGap() time.Duration {
 // new attachment of another size, or a frame drawn at another's size that is typed in again.
 // With no one else typing there, it may: nobody's frame is put wrong by it. With another
 // typist attached the terminal is one attachment's to size at a time. That one sizes it as it
-// likes. Another takes it over no sooner than reassertGap after it was last taken over, and,
-// unless it is being typed in, not from a frame that was typed in within sizeInUse: the
-// window in use wins, and a frame that only resizes cannot take the size from one at work.
+// likes. Another takes it over no sooner than reassertGap after it was last taken over; a
+// frame that was just opened or is being typed in (typing) may then, and one that only
+// resizes may not while another was typed in within sizeInUse: the window in use wins.
 func (m *Manager) maySize(s *TermStream, typing bool) bool {
 	m.tsMu.Lock()
 	defer m.tsMu.Unlock()
