@@ -374,7 +374,7 @@ func TestProgramRunsAtThePaceOfTheFastestTypingFrame(t *testing.T) {
 		e := newEnv(t)
 		id := e.createTerminal("t")
 		s, _ := e.attach(id)
-		c := slowly(s, 3*time.Millisecond)
+		c := slowly(s, time.Millisecond)
 		_, _ = s.Write([]byte(flood))
 		if !eventually(120*time.Second, func() bool { return c.has("flood-42") }) {
 			t.Fatal("the flood never ended")

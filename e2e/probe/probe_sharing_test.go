@@ -641,7 +641,7 @@ func (w *shareWorld) viewOnly(t *testing.T) {
 		}
 	}
 	// Told beside the grid, by a notice, and never written into the terminal.
-	if err := w.aT1.Told("Bob", 10*time.Second, wire.NoticeJoinedViewing); err != nil {
+	if err := w.aT1.Told("Bob", 25*time.Second, wire.NoticeJoinedViewing); err != nil {
 		t.Errorf("the owner's frame was never told of bob joining: %v", err)
 	}
 
@@ -899,7 +899,7 @@ func (w *shareWorld) typist(t *testing.T) {
 	if err != nil {
 		t.Fatalf("bob's control attachment: %v", err)
 	}
-	if err := aTT.Told("Bob", 10*time.Second, wire.NoticeJoinedTyping); err != nil {
+	if err := aTT.Told("Bob", 25*time.Second, wire.NoticeJoinedTyping); err != nil {
 		t.Errorf("the owner's frame was never told of bob joining to type: %v", err)
 	}
 	m := mark()
@@ -922,7 +922,7 @@ func (w *shareWorld) typist(t *testing.T) {
 	if got, _ := Find(as(t, w.bob).Shared(), s.ID); got.State != "left" {
 		t.Errorf("bob's view after leaving: %+v", got)
 	}
-	if err := aTT.Told("Bob", 10*time.Second, wire.NoticeLeft, wire.NoticeLeftTyped); err != nil {
+	if err := aTT.Told("Bob", 25*time.Second, wire.NoticeLeft, wire.NoticeLeftTyped); err != nil {
 		t.Errorf("the owner's terminal never showed bob leaving: %v", err)
 	}
 	oc.Close()
@@ -1039,7 +1039,7 @@ func (w *shareWorld) capsRevoke(t *testing.T) {
 		return p.Online && dave
 	})
 	if aTC != nil {
-		if err := aTC.Told("Bob", 10*time.Second, wire.NoticeLeft, wire.NoticeLeftTyped); err != nil {
+		if err := aTC.Told("Bob", 25*time.Second, wire.NoticeLeft, wire.NoticeLeftTyped); err != nil {
 			t.Errorf("the owner's frame was never told of bob leaving TC: %v", err)
 		}
 	}

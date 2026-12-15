@@ -14,7 +14,7 @@ import (
 // The switch that takes a control away is linked into the engine. A binary that is not a
 // test's is built here and asks for each fault: it must be refused before anything is set.
 // Without the check in PlantFault this program prints "planted".
-func TestPlantFaultRefusesOutsideATest(t *testing.T) {
+func TestPlantFaultRefusesInAProgramThatIsNoTest(t *testing.T) {
 	parallel(t)
 	bin := filepath.Join(t.TempDir(), "plantfault")
 	if out, err := exec.Command("go", "build", "-o", bin, "./testdata/plantfault").CombinedOutput(); err != nil {
