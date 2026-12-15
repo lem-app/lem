@@ -17,6 +17,11 @@ type Screen interface {
 	// stood between sequences and characters. The bytes after it belong to something not yet
 	// complete; at rest it may be one character short of the end, while the next one could
 	// still join the last.
+	//
+	// A sequence that has not ended is kept, with ground at its start, up to a length of the
+	// screen's own choosing; a longer one the screen takes nothing of, and ground stays at
+	// its start until it has ended. After a restart (see Fault) ground is at or past the
+	// place the screen was begun again at, never before it.
 	Write(p []byte) (out []byte, ground uint64)
 	// Snapshot is VT text that redraws the terminal as it stood at that offset: the primary
 	// screen with its scrollback, the alternate screen when it is active, the modes, the cursor

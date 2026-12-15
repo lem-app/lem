@@ -25,6 +25,11 @@ const (
 	// A snapshot goes out in pieces of at most this many bytes, each ending between two
 	// characters of its text: a piece can be passed on to a browser as it is.
 	SnapshotPiece = 32766
+	// The most input a typist sends ahead of what the holder has said the terminal took. The
+	// holder reads a typist's connection without waiting, so that a signal or a resize is
+	// never behind input; this is what keeps what it then holds for a program that is not
+	// reading to a bound, with nothing of the input dropped.
+	InputWindow = 256 << 10
 )
 
 const (
@@ -50,14 +55,16 @@ const (
 	// On a subscription. msgSnap opens a snapshot and says how many bytes of msgSnapData carry
 	// it; what follows is the terminal's output from the snapshot's offset on. A second msgSnap
 	// replaces everything before it: the subscriber had fallen behind. While the program is in
-	// the middle of a sequence too long for the holder to keep, a snapshot comes alone, with no
-	// output after it, and the next thing sent is another snapshot, once the sequence has ended:
-	// a subscriber is never sent bytes that start inside a sequence.
+	// the middle of a sequence too long for the holder to keep, a snapshot comes alone and says
+	// so, with no output after it, and the next thing sent is another snapshot, once the
+	// sequence has ended: a subscriber is never sent bytes that start inside a sequence.
 	msgSnap     byte = 34
 	msgSnapData byte = 35
 	msgOutput   byte = 36
 	msgSize     byte = 37
 	msgExit     byte = 38
+	// To a typist: so many more bytes of its input have been written to the terminal.
+	msgTaken byte = 39
 )
 
 const (
@@ -113,7 +120,11 @@ type TermInfo struct {
 	Cols     uint16 `json:"cols"`
 	Rows     uint16 `json:"rows"`
 	// How many bytes of the shell's output reached the screen.
-	Output      uint64 `json:"output"`
+	Output uint64 `json:"output"`
+	// How many of them came after the last place between two sequences: the length so far of
+	// what the program has begun and not ended. A new subscriber is shown nothing of it when
+	// it is longer than the holder keeps.
+	Unfinished  uint64 `json:"unfinished,omitempty"`
 	Subscribers int    `json:"subscribers"`
 }
 
@@ -139,6 +150,8 @@ type Stats struct {
 	// Bytes of snapshots on their way to subscribers now, and the most there ever were.
 	Snapshots     int64 `json:"snapshots"`
 	SnapshotsPeak int64 `json:"snapshots_peak"`
+	// Snapshots made for viewers.
+	ViewerSnapshots int64 `json:"viewer_snapshots"`
 	// Times a screen failed and was begun again empty.
 	ScreenRestarts int64 `json:"screen_restarts"`
 }
@@ -150,6 +163,13 @@ type snapMsg struct {
 	Bytes  int    `json:"bytes"`
 	Title  string `json:"title,omitempty"`
 	Status string `json:"status,omitempty"`
+	// The screen as it stood before a sequence the program has not ended: nothing follows
+	// until it has.
+	Held bool `json:"held,omitempty"`
+}
+
+type takenMsg struct {
+	Bytes int `json:"bytes"`
 }
 
 type exitMsg struct {

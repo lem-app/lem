@@ -43,6 +43,9 @@ type Limits struct {
 	// How long a new subscriber waits for a sequence the program has not finished, before it
 	// is given the screen as it stood before that sequence.
 	GroundWait time.Duration
+	// The shortest time from one snapshot made for a terminal's viewers to the next: viewers
+	// that are owed one meanwhile wait, and are given the next together.
+	ViewerSnapshotGap time.Duration
 }
 
 func (l Limits) withDefaults() Limits {
@@ -79,6 +82,9 @@ func (l Limits) withDefaults() Limits {
 	if l.GroundWait <= 0 {
 		l.GroundWait = 250 * time.Millisecond
 	}
+	if l.ViewerSnapshotGap <= 0 {
+		l.ViewerSnapshotGap = 500 * time.Millisecond
+	}
 	return l
 }
 
@@ -96,7 +102,9 @@ const (
 	// Output kept past the last point between sequences, so a snapshot cut there can be followed
 	// by the start of the sequence in progress. A subscriber that arrives during a longer
 	// sequence is given the screen as it stood before it, and the stream once it has ended.
-	tailMax = 64 << 10
+	// A screen keeps a sequence that has not ended up to the same length, and takes nothing
+	// of a longer one.
+	tailMax = 256 << 10
 	// A title or status record longer than this is cut: both ride in every snapshot's header.
 	labelMax = 4 << 10
 	// How long a shell that has exited may leave output unread in its terminal.
@@ -106,9 +114,11 @@ const (
 	// A subscriber that takes nothing for this long is dropped; the engine attaches again.
 	writeTimeout = 30 * time.Second
 	staleRetry   = 50 * time.Millisecond
-	// Input that may wait for a program that is not reading. Past it the typist is refused:
-	// its connection is always read, so that a signal or a resize never waits behind input.
-	inputMax = 1 << 20
+	// A screen's answers that may wait for a program that is not reading. Past it they are
+	// dropped: a program that asks without end and reads nothing is owed no answer.
+	replyMax = 1 << 20
+	// How often a terminal being closed is looked at again.
+	killTick = 50 * time.Millisecond
 )
 
 type term struct {
@@ -135,22 +145,39 @@ type term struct {
 	queued, viewQueued int64
 	// The size of the last snapshot: what the next one is taken to need before it is made.
 	snapSize int64
+	// When a snapshot was last made for a viewer.
+	viewSnap time.Time
 	running  bool
-	// The shell has been waited for: its process ID no longer names it.
-	reaped   bool
-	closing  bool
-	killed   chan struct{}
 	lost     bool
 	exitCode *int
 	signal   string
 
-	inMu    sync.Mutex
-	inQ     [][]byte
-	inBytes int
+	// life orders the collecting of the shell against every signal sent by number. The shell
+	// is collected only with life held, so while life is held and reaped is false the shell,
+	// running or exited, still has its process ID: the number is its own, its session's and
+	// its process group's, and the kernel gives it to nothing else.
+	life   sync.Mutex
+	reaped bool
+	// Set once the terminal is being ended, and closed when that is done. The shell is not
+	// collected in between.
+	killed chan struct{}
+	// Closed when the shell has exited.
+	exited chan struct{}
+
+	inMu sync.Mutex
+	inQ  []input
+	// Bytes of the screen's answers among them.
+	replies int
 	inWake  chan struct{}
 
 	readDone chan struct{}
 	done     chan struct{}
+}
+
+// input is bytes for the shell and the typist they came from; nil for a screen's answer.
+type input struct {
+	p    []byte
+	from *sub
 }
 
 type sub struct {
@@ -173,12 +200,16 @@ type sub struct {
 	// It has the screen as it stood before a sequence the program has not finished, and is
 	// sent nothing more until that sequence has ended.
 	held bool
-	// It has had a snapshot before, the last of them sent by lastSnap.
+	// It has had a snapshot of the screen as it is, the last of them sent by lastSnap.
 	synced   bool
 	lastSnap time.Time
 	// Nothing follows what is queued.
 	last bool
 	gone bool
+	// Input of this typist's that the terminal has taken and the typist has not been told of.
+	taken int
+	// Under t.inMu: input of this typist's that waits for the program.
+	inWaiting int
 
 	wake chan struct{}
 }
@@ -362,6 +393,13 @@ func (t *term) screen(fn func(Screen)) (ok bool) {
 // may hold what the terminal showed, so none of it is logged.
 func (t *term) fail() {
 	t.srv.logf("holder: %s: its screen failed; the terminal is lost", t.id)
+	if scr := t.scr; scr != nil {
+		// Whatever it still holds outside the holder's own memory is given back.
+		func() {
+			defer func() { _ = recover() }()
+			scr.Close()
+		}()
+	}
 	t.scr, t.tail, t.lost = nil, nil, true
 	bye := jsonFrame(msgErr, errf(CodeInternal, "the terminal is lost"))
 	for s := range t.subs {
@@ -403,9 +441,23 @@ func (t *term) faulted() (ok bool) {
 		s.fallBehind()
 		t.srv.chargeSnap(-s.snapBytes, s.view)
 		s.snap, s.snapBytes = nil, 0
-		s.lastSnap = time.Time{}
+		// Not the time of its last snapshot set back: a piece of that one may still be on its
+		// way out, and its end would be taken for the end of a snapshot of this screen.
+		s.synced = false
 	}
 	return true
+}
+
+// outFrames is p as output frames, none longer than a frame may be: a screen may hand on more
+// at once than it was written.
+func outFrames(p []byte) [][]byte {
+	var fs [][]byte
+	for len(p) > 0 {
+		n := min(len(p), MaxFrame)
+		fs = append(fs, frame(msgOutput, p[:n]))
+		p = p[n:]
+	}
+	return fs
 }
 
 func (t *term) feed(p []byte) {
@@ -425,6 +477,8 @@ func (t *term) feed(p []byte) {
 	}
 	// Only what the screen hands on goes further, never what the program wrote.
 	p = out
+	// A screen that was begun again stands at or past the place it began again at, which is
+	// past where the tail starts: the tail is cut to it like any other.
 	t.tail = append(t.tail, p...)
 	if d := t.ground - t.tailStart; t.ground > t.tailStart {
 		t.tail = append(t.tail[:0], t.tail[d:]...)
@@ -440,10 +494,7 @@ func (t *term) feed(p []byte) {
 		t.status = clip(*e.Status)
 	}
 	// e.Clipboard goes nowhere yet: no subscriber is told of a program's copy.
-	var f []byte
-	if len(p) > 0 {
-		f = frame(msgOutput, p)
-	}
+	fs := outFrames(p)
 	// Typists first: what they need, viewers make room for.
 	for _, view := range []bool{false, true} {
 		for s := range t.subs {
@@ -454,7 +505,7 @@ func (t *term) feed(p []byte) {
 				s.poke() // a snapshot may be possible now
 				continue
 			}
-			if f != nil {
+			for _, f := range fs {
 				t.offer(s, f)
 			}
 		}
@@ -462,7 +513,7 @@ func (t *term) feed(p []byte) {
 	t.mu.Unlock()
 	if len(e.Reply) > 0 {
 		// Not waited for: a program that floods and reads nothing must not stop its own reader.
-		t.typed(append([]byte(nil), e.Reply...))
+		t.typed(append([]byte(nil), e.Reply...), nil)
 	}
 }
 
@@ -473,13 +524,29 @@ func clip(s string) string {
 	return s
 }
 
+// due says whether s, owed a snapshot, may be given one now. With the tail lost, the program
+// is in a sequence too long to keep: s waits GroundWait for its end and is then given the
+// screen as it stood before the sequence, once. A subscriber that keeps falling behind costs
+// a snapshot, made under the terminal's lock, each time: no more often than ResyncGap.
+func (t *term) due(s *sub, now time.Time, lost bool) bool {
+	lim := t.srv.lim
+	if lost && (s.held || now.Sub(s.staleSince) < lim.GroundWait) {
+		return false
+	}
+	return !s.synced || now.Sub(s.lastSnap) >= lim.ResyncGap
+}
+
 // cut gives s a snapshot and, from the snapshot's offset, everything after it, under the one
 // lock that also orders the reader: no byte falls between the two and none comes twice.
 //
 // A subscriber is never sent bytes from the middle of a sequence. When the program is in one
-// too long to be kept, s waits GroundWait for its end, and is then given the snapshot alone:
-// the screen as it stood before the sequence. It stays owed a snapshot, and gets it, with the
-// stream, once the sequence has ended.
+// too long to be kept, s is given the snapshot alone and told so: the screen as it stood
+// before the sequence. It stays owed a snapshot, and gets it, with the stream, once the
+// sequence has ended; if it never ends, what s has says that the screen is held.
+//
+// Making a snapshot holds the lock the reader needs, so viewers, who may come and go as they
+// like, are made one no more often than ViewerSnapshotGap between them all: the viewers owed
+// one when it is made are given the same. A typist's is made when the typist is due it.
 func (t *term) cut(s *sub, force bool) bool {
 	if t.scr == nil {
 		return false
@@ -487,22 +554,24 @@ func (t *term) cut(s *sub, force bool) bool {
 	lim := t.srv.lim
 	now := time.Now()
 	var rest []byte
-	alone := false
-	if t.ground >= t.tailStart {
+	lost := t.ground < t.tailStart
+	if !lost {
 		rest = t.tail[t.ground-t.tailStart:]
-	} else if !force {
-		if s.held || now.Sub(s.staleSince) < lim.GroundWait {
+	}
+	if !force {
+		if !t.due(s, now, lost) {
 			return false
 		}
-		alone = true
+		if s.view && now.Sub(t.viewSnap) < lim.ViewerSnapshotGap {
+			return false
+		}
 	}
-	// A subscriber that keeps falling behind costs a snapshot, made under this lock, each
-	// time: no more often than this.
-	if !force && s.synced && now.Sub(s.lastSnap) < lim.ResyncGap {
-		return false
+	// At the shell's exit the tail may be lost for good: the last snapshot goes alone.
+	alone := lost && !force
+	head := func(n int) []byte {
+		return jsonFrame(msgSnap, snapMsg{Cols: t.cols, Rows: t.rows, Offset: t.ground, Bytes: n, Title: t.title, Status: t.status, Held: alone})
 	}
-	head := jsonFrame(msgSnap, snapMsg{Cols: t.cols, Rows: t.rows, Offset: t.ground, Bytes: 0, Title: t.title, Status: t.status})
-	guess := int64(len(head)) + 16 + t.snapSize + int64(len(rest))
+	guess := int64(len(head(0))) + 16 + t.snapSize + int64(len(rest))
 	if force {
 		t.srv.chargeSnap(guess, s.view)
 	} else if !t.srv.reserveSnap(guess, s.view) {
@@ -519,7 +588,11 @@ func (t *term) cut(s *sub, force bool) bool {
 		t.srv.chargeSnap(-guess, s.view)
 		return false
 	}
-	frames := [][]byte{jsonFrame(msgSnap, snapMsg{Cols: t.cols, Rows: t.rows, Offset: t.ground, Bytes: len(snap), Title: t.title, Status: t.status})}
+	if s.view && !force {
+		t.viewSnap = time.Now()
+		t.srv.viewSnaps.Add(1)
+	}
+	frames := [][]byte{head(len(snap))}
 	size := int64(len(frames[0]))
 	for len(snap) > 0 {
 		n := pieceOf(snap)
@@ -527,9 +600,9 @@ func (t *term) cut(s *sub, force bool) bool {
 		size += int64(n) + 5
 		snap = snap[n:]
 	}
-	if len(rest) > 0 {
-		frames = append(frames, frame(msgOutput, rest))
-		size += int64(len(rest)) + 5
+	for _, f := range outFrames(rest) {
+		frames = append(frames, f)
+		size += int64(len(f))
 	}
 	t.snapSize = size - int64(len(frames[0])) - int64(len(rest))
 	if more := size - guess; more > 0 && !force && !t.srv.reserveSnap(more, s.view) {
@@ -539,18 +612,28 @@ func (t *term) cut(s *sub, force bool) bool {
 	} else if more <= 0 || force {
 		t.srv.chargeSnap(more, s.view)
 	}
-	s.snap = append(s.snap, frames...)
-	s.snapBytes += size
-	if s.synced {
-		t.srv.resyncs.Add(1)
+	give := func(to *sub) {
+		to.snap = append(to.snap, frames...)
+		to.snapBytes += size
+		if to.synced {
+			t.srv.resyncs.Add(1)
+		}
+		to.synced, to.lastSnap = true, now
+		if alone {
+			to.held = true
+		} else {
+			to.stale, to.held = false, false
+		}
+		to.poke()
 	}
-	s.synced, s.lastSnap = true, now
-	if alone {
-		s.held = true
-	} else {
-		s.stale, s.held = false, false
+	give(s)
+	if s.view && !force {
+		for o := range t.subs {
+			if o != s && o.view && o.stale && !o.gone && !o.last && len(o.snap) == 0 && t.due(o, now, lost) && t.srv.reserveSnap(size, true) {
+				give(o)
+			}
+		}
 	}
-	s.poke()
 	return true
 }
 
@@ -582,16 +665,24 @@ func (s *sub) run() {
 			t.cut(s, false)
 		}
 		var f []byte
-		snap := len(s.snap) > 0
+		snap := false
 		switch {
-		case snap:
+		case s.taken > 0:
+			// Ahead of everything, and kept apart from the output that may be dropped: a typist
+			// that was never told would wait with its next input for ever.
+			f = jsonFrame(msgTaken, takenMsg{Bytes: s.taken})
+			s.taken = 0
+		case len(s.snap) > 0:
+			snap = true
 			f, s.snap[0] = s.snap[0], nil
 			s.snap = s.snap[1:]
 			s.snapBytes -= int64(len(f))
+			s.writing, s.writingSnap = int64(len(f)), true
 		case len(s.q) > 0:
 			f, s.q[0] = s.q[0], nil
 			s.q = s.q[1:]
 			s.queued -= int64(len(f))
+			s.writing, s.writingSnap = int64(len(f)), false
 		default:
 			last, stale := s.last, s.stale
 			t.mu.Unlock()
@@ -609,7 +700,6 @@ func (s *sub) run() {
 			}
 			continue
 		}
-		s.writing, s.writingSnap = int64(len(f)), snap
 		t.mu.Unlock()
 		_ = s.conn.SetWriteDeadline(time.Now().Add(writeTimeout))
 		_, err := s.conn.Write(f)
@@ -675,9 +765,12 @@ func (t *term) subscribe(conn net.Conn, view bool) (*sub, *Error) {
 	return s, nil
 }
 
-// typed queues p as input for the shell and never waits: false when more input waits for a
-// program that is not reading than the holder keeps.
-func (t *term) typed(p []byte) bool {
+// typed queues p as input for the shell and never waits, so that a typist's connection is
+// always read and its signal or resize never waits behind input. Nothing of a typist's input
+// is dropped: the typist is told what the terminal has taken, and sends no more than
+// InputWindow ahead of that. False when it did, which ends its connection. A screen's answer,
+// from nil, is dropped when too many wait.
+func (t *term) typed(p []byte, from *sub) bool {
 	select {
 	case <-t.done:
 		return true
@@ -685,11 +778,18 @@ func (t *term) typed(p []byte) bool {
 	}
 	t.inMu.Lock()
 	defer t.inMu.Unlock()
-	if t.inBytes+len(p) > inputMax {
-		return false
+	if from == nil {
+		if t.replies+len(p) > replyMax {
+			return true
+		}
+		t.replies += len(p)
+	} else {
+		if from.inWaiting+len(p) > InputWindow {
+			return false
+		}
+		from.inWaiting += len(p)
 	}
-	t.inQ = append(t.inQ, p)
-	t.inBytes += len(p)
+	t.inQ = append(t.inQ, input{p: p, from: from})
 	select {
 	case t.inWake <- struct{}{}:
 	default:
@@ -700,13 +800,13 @@ func (t *term) typed(p []byte) bool {
 func (t *term) write() {
 	for {
 		t.inMu.Lock()
-		var p []byte
+		var in input
 		if len(t.inQ) > 0 {
-			p, t.inQ[0] = t.inQ[0], nil
+			in, t.inQ[0] = t.inQ[0], input{}
 			t.inQ = t.inQ[1:]
 		}
 		t.inMu.Unlock()
-		if p == nil {
+		if in.p == nil {
 			select {
 			case <-t.inWake:
 				continue
@@ -714,12 +814,22 @@ func (t *term) write() {
 				return
 			}
 		}
-		_, err := t.pty.Write(p)
+		_, err := t.pty.Write(in.p)
 		t.inMu.Lock()
-		t.inBytes -= len(p)
+		if in.from == nil {
+			t.replies -= len(in.p)
+		} else {
+			in.from.inWaiting -= len(in.p)
+		}
 		t.inMu.Unlock()
 		if err != nil {
 			return
+		}
+		if in.from != nil {
+			t.mu.Lock()
+			in.from.taken += len(in.p)
+			in.from.poke()
+			t.mu.Unlock()
 		}
 	}
 }
@@ -728,7 +838,9 @@ func clampSize(v uint16) uint16 { return min(max(v, 2), 1000) }
 
 // resize changes the size of the screen and of the program's terminal together. A size the
 // screen refuses, or the terminal, leaves both as they were, and the typist that asked is
-// told the size that was kept.
+// told the size that was kept. When the terminal refuses the size and the screen will not
+// take the old one back, the screen's is the terminal's size from then on, for everyone: it
+// is the size every snapshot has.
 func (t *term) resize(cols, rows uint16, from *sub) {
 	cols, rows = clampSize(cols), clampSize(rows)
 	t.mu.Lock()
@@ -741,9 +853,14 @@ func (t *term) resize(cols, rows uint16, from *sub) {
 		return
 	}
 	if err == nil {
-		if err = pty.Setsize(t.pty, &pty.Winsize{Rows: rows, Cols: cols}); err != nil {
-			if !t.screen(func(scr Screen) { _ = scr.Resize(t.cols, t.rows) }) || !t.faulted() {
+		if err = t.srv.setsize(t.pty, &pty.Winsize{Rows: rows, Cols: cols}); err != nil {
+			var back error
+			if !t.screen(func(scr Screen) { back = scr.Resize(t.cols, t.rows) }) || !t.faulted() {
 				return
+			}
+			if back != nil {
+				t.srv.logf("holder: %s: the terminal refused a size its screen then kept", t.id)
+				err = nil
 			}
 		}
 	}
@@ -777,128 +894,179 @@ func (t *term) foreground() int {
 }
 
 // To the terminal's foreground job, as the key would; the shell's own group when the kernel
-// does not say which that is.
+// does not say which that is. Only while the shell is not collected: after that the terminal
+// has no job, and the numbers may be another's.
 func (t *term) signalTo(name string) *Error {
 	sig, ok := signals[name]
 	if !ok {
 		return errf(CodeInvalid, "no such signal")
 	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if !t.running {
+	t.life.Lock()
+	defer t.life.Unlock()
+	if t.reaped {
 		return nil
 	}
+	// Asked for and used in one breath: the group is named by nothing better than its number.
 	pgrp := t.foreground()
 	if pgrp == 0 {
 		pgrp = t.pid
 	}
-	_ = syscall.Kill(-pgrp, sig)
+	t.srv.procs.group(pgrp, sig)
 	return nil
 }
 
-// members is every process of the shell's session that the holder can be sure of. The shell
-// leads the session, so the session has the shell's process ID for as long as one process is
-// in it; once the shell has been waited for, the number is the session's only while a process
-// seen in it before is still there, and what was seen is kept in known.
-func (t *term) members(known map[proc]bool) []proc {
-	t.mu.Lock()
-	reaped := t.reaped
-	t.mu.Unlock()
-	now, ok := sessionProcs(t.pid)
-	if !ok {
-		return nil
+// sweep sends sigs to every process of the shell's session, and returns how many there are;
+// not listed when the session cannot be listed, and then the signals go to the two process
+// groups the kernel names, the shell's and the foreground job's.
+//
+// The shell leads the session, so the session has the shell's process ID. The list is made
+// first and believed only if, after it, with life held, the shell is still not collected: the
+// number was the shell's for all of the list's making, so everything listed is the terminal's.
+// The signals go out with life still held, and each process is looked at again for being the
+// one that was listed just before it is signalled.
+func (t *term) sweep(sigs ...syscall.Signal) (left int, listed bool) {
+	now, listed := t.srv.procs.list(t.pid)
+	t.life.Lock()
+	defer t.life.Unlock()
+	if t.reaped {
+		return 0, listed
 	}
-	if reaped {
-		same := false
-		for _, p := range now {
-			if known[p] {
-				same = true
-				break
+	if !listed {
+		groups := []int{t.pid}
+		if fg := t.foreground(); fg != 0 && fg != t.pid {
+			groups = append(groups, fg)
+		}
+		for _, g := range groups {
+			for _, sig := range sigs {
+				t.srv.procs.group(g, sig)
 			}
 		}
-		if !same {
-			return nil
+		return 0, false
+	}
+	if len(sigs) > 0 {
+		for _, p := range now {
+			t.srv.procs.signal(p, t.pid, sigs...)
 		}
 	}
-	for _, p := range now {
-		known[p] = true
-	}
-	return now
+	return len(now), true
 }
 
 // kill ends everything that belongs to the terminal: every process of the shell's session is
 // hung up and, if it stays, killed. An interactive shell puts each job in a process group of
 // its own, so the shell's group alone would leave a job that ignores the hangup. The returned
-// channel closes when that is done.
+// channel closes when that is done, and until then the shell is not collected, so its number
+// names the session throughout.
 //
 // Not reached: a process that left the session (a daemon that called setsid), one the user
 // may not signal (it runs as another user), and whatever a shell that exited by itself left
 // running, because the session's number may by then be another session's.
 func (t *term) kill() <-chan struct{} {
-	t.mu.Lock()
-	if t.closing || t.reaped {
+	t.life.Lock()
+	if t.killed != nil {
 		end := t.killed
-		t.mu.Unlock()
-		if end == nil {
-			end = make(chan struct{})
-			close(end)
-		}
+		t.life.Unlock()
 		return end
 	}
 	end := make(chan struct{})
-	t.closing, t.killed = true, end
-	// Under the lock the shell is not yet waited for: its number names it and its session.
-	fg := t.foreground()
-	t.mu.Unlock()
-	known := map[proc]bool{}
-	hup := func(pid int) {
-		_ = syscall.Kill(pid, syscall.SIGHUP)
-		_ = syscall.Kill(pid, syscall.SIGCONT)
+	t.killed = end
+	reaped := t.reaped
+	t.life.Unlock()
+	if reaped {
+		// Collected already, or about to be without the holder knowing when: no number is
+		// the terminal's any more. The shell itself can still be named, by the handle it was
+		// started with.
+		go func() {
+			defer close(end)
+			_ = t.cmd.Process.Signal(syscall.SIGHUP)
+			_ = t.pty.Close()
+			select {
+			case <-t.exited:
+			case <-time.After(killGrace):
+				_ = t.cmd.Process.Kill()
+				select {
+				case <-t.exited:
+				case <-time.After(killGrace):
+				}
+			}
+		}()
+		return end
 	}
-	for _, p := range t.members(known) {
-		hup(p.pid)
-	}
-	// Where the session cannot be listed, the two groups the kernel names are all there is.
-	t.mu.Lock()
-	if !t.reaped {
-		hup(-t.pid)
-		if fg != 0 {
-			hup(-fg)
-		}
-	}
-	t.mu.Unlock()
+	t.sweep(syscall.SIGHUP, syscall.SIGCONT)
 	_ = t.pty.Close()
 	go func() {
 		defer close(end)
 		grace := time.Now().Add(killGrace)
-		for stop := grace.Add(killGrace); time.Now().Before(stop); time.Sleep(50 * time.Millisecond) {
-			left := t.members(known)
-			t.mu.Lock()
-			reaped := t.reaped
-			if len(left) == 0 && !reaped && time.Now().After(grace) {
-				_ = syscall.Kill(-t.pid, syscall.SIGKILL)
+		exited := false
+		for stop := grace.Add(killGrace); time.Now().Before(stop); {
+			if exited {
+				time.Sleep(killTick)
+			} else {
+				select {
+				case <-t.exited:
+					exited = true
+				case <-time.After(killTick):
+				}
 			}
-			t.mu.Unlock()
-			if len(left) == 0 && reaped {
+			var sigs []syscall.Signal
+			if time.Now().After(grace) {
+				sigs = []syscall.Signal{syscall.SIGKILL}
+			}
+			left, listed := t.sweep(sigs...)
+			if exited && (left == 0 || !listed) {
 				return
 			}
-			if time.Now().After(grace) {
-				for _, p := range left {
-					_ = syscall.Kill(p.pid, syscall.SIGKILL)
+			if listed && left == 0 && sigs != nil {
+				// The shell runs and is not listed: it is still its group's leader.
+				t.life.Lock()
+				if !t.reaped {
+					t.srv.procs.group(t.pid, syscall.SIGKILL)
 				}
+				t.life.Unlock()
 			}
 		}
 	}()
 	return end
 }
 
-// wait reaps the shell and keeps how it ended. The screen goes once the subscribers have what
-// it last showed: an ended terminal holds its exit status and nothing else.
-func (t *term) wait() {
+// reap collects the shell. Its exit is learnt first without collecting it, and it is then
+// collected with life held and never while the terminal is being ended: whoever holds life
+// and finds reaped false can still name the shell, its session and its group by its number.
+func (t *term) reap() error {
+	if err := t.srv.procs.await(t.pid); err != nil {
+		// The exit cannot be seen ahead of the collecting, so the number is given up now,
+		// before it: what ends the terminal from here on names only the shell itself.
+		t.srv.logf("holder: %s: waiting for the shell without collecting it: %v", t.id, err)
+		t.life.Lock()
+		t.reaped = true
+		t.life.Unlock()
+		err := t.cmd.Wait()
+		close(t.exited)
+		return err
+	}
+	close(t.exited)
+	t.life.Lock()
+	defer t.life.Unlock()
+	for t.killed != nil {
+		end := t.killed
+		select {
+		case <-end:
+		default:
+			t.life.Unlock()
+			<-end
+			t.life.Lock()
+			continue
+		}
+		break
+	}
 	err := t.cmd.Wait()
-	t.mu.Lock()
 	t.reaped = true
-	t.mu.Unlock()
+	return err
+}
+
+// wait keeps how the shell ended. The screen goes once the subscribers have what it last
+// showed: an ended terminal holds its exit status and nothing else.
+func (t *term) wait() {
+	err := t.reap()
 	select {
 	case <-t.readDone:
 	case <-time.After(drainWait):
@@ -944,7 +1112,7 @@ func (t *term) info() TermInfo {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return TermInfo{ID: t.id, Running: t.running && !t.lost, Lost: t.lost, ExitCode: t.exitCode, Signal: t.signal,
-		Cols: t.cols, Rows: t.rows, Output: t.total, Subscribers: len(t.subs)}
+		Cols: t.cols, Rows: t.rows, Output: t.total, Unfinished: t.total - t.ground, Subscribers: len(t.subs)}
 }
 
 func (t *term) memory() (n uint64) {

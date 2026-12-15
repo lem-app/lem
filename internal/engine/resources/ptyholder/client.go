@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"sync"
@@ -181,6 +182,10 @@ type Event struct {
 	Data          []byte
 	Offset        uint64
 	Title, Status string
+	// EventSnapshot: the program is in the middle of a sequence too long to be shown from its
+	// start. This is the terminal as it stood before it; nothing follows until the sequence
+	// has ended, and then a snapshot does.
+	Held bool
 	// EventSnapshot and EventSize.
 	Cols, Rows uint16
 	// EventExit.
@@ -192,15 +197,72 @@ type Event struct {
 // one, none.
 type View struct {
 	conn net.Conn
+	r    io.Reader
 	// A snapshot being put together.
 	snap *Event
 	want int
+	// A typist's.
+	win *window
 }
+
+// maxSnapshot is the longest snapshot taken from a holder: several times what a screen at the
+// bound on its memory can describe itself in. A longer one is a holder gone wrong.
+const maxSnapshot = 256 << 20
 
 // Typist is a subscription that may also type, size the terminal and signal its foreground job.
 type Typist struct {
 	View
 	wmu sync.Mutex
+	// One Input at a time: its pieces are not mixed with another's.
+	imu sync.Mutex
+}
+
+// window counts a typist's input that the holder has not yet said the terminal took.
+type window struct {
+	mu   sync.Mutex
+	cond *sync.Cond
+	out  int
+	err  error
+}
+
+func newWindow() *window {
+	w := &window{}
+	w.cond = sync.NewCond(&w.mu)
+	return w
+}
+
+// take waits until n more bytes may be sent.
+func (w *window) take(n int) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for w.err == nil && w.out+n > InputWindow {
+		w.cond.Wait()
+	}
+	if w.err != nil {
+		return w.err
+	}
+	w.out += n
+	return nil
+}
+
+func (w *window) taken(n int) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if n < 0 || n > w.out {
+		return false
+	}
+	w.out -= n
+	w.cond.Broadcast()
+	return true
+}
+
+func (w *window) end(err error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.err == nil {
+		w.err = err
+	}
+	w.cond.Broadcast()
 }
 
 func (c *Client) attach(ctx context.Context, id, role string) (net.Conn, error) {
@@ -219,7 +281,7 @@ func (c *Client) View(ctx context.Context, id string) (*View, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &View{conn: conn}, nil
+	return &View{conn: conn, r: conn}, nil
 }
 
 func (c *Client) Type(ctx context.Context, id string) (*Typist, error) {
@@ -227,23 +289,35 @@ func (c *Client) Type(ctx context.Context, id string) (*Typist, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Typist{View: View{conn: conn}}, nil
+	return &Typist{View: View{conn: conn, r: conn, win: newWindow()}}, nil
 }
 
 // Next waits for the next event. After an error, or an EventExit, there are no more.
 func (v *View) Next() (Event, error) {
+	ev, err := v.next()
+	if v.win != nil {
+		if err != nil {
+			v.win.end(err)
+		} else if ev.Kind == EventExit {
+			v.win.end(fmt.Errorf("%w: the shell has exited", ErrUnreachable))
+		}
+	}
+	return ev, err
+}
+
+func (v *View) next() (Event, error) {
 	for {
-		typ, body, err := readFrame(v.conn)
+		typ, body, err := readFrame(v.r)
 		if err != nil {
 			return Event{}, fmt.Errorf("%w: %v", ErrUnreachable, err)
 		}
 		switch typ {
 		case msgSnap:
 			var m snapMsg
-			if json.Unmarshal(body, &m) != nil || m.Bytes < 0 {
+			if json.Unmarshal(body, &m) != nil || m.Bytes < 0 || m.Bytes > maxSnapshot {
 				return Event{}, fmt.Errorf("%w: a snapshot that is not understood", ErrUnreachable)
 			}
-			ev := Event{Kind: EventSnapshot, Offset: m.Offset, Title: m.Title, Status: m.Status, Cols: m.Cols, Rows: m.Rows}
+			ev := Event{Kind: EventSnapshot, Offset: m.Offset, Title: m.Title, Status: m.Status, Cols: m.Cols, Rows: m.Rows, Held: m.Held}
 			if m.Bytes == 0 {
 				v.snap = nil
 				return ev, nil
@@ -258,6 +332,11 @@ func (v *View) Next() (Event, error) {
 				ev := *v.snap
 				v.snap = nil
 				return ev, nil
+			}
+		case msgTaken:
+			var m takenMsg
+			if v.win == nil || json.Unmarshal(body, &m) != nil || !v.win.taken(m.Bytes) {
+				return Event{}, fmt.Errorf("%w: an account of input that was not sent", ErrUnreachable)
 			}
 		case msgOutput:
 			if v.snap != nil {
@@ -288,7 +367,12 @@ func (v *View) Next() (Event, error) {
 	}
 }
 
-func (v *View) Close() error { return v.conn.Close() }
+func (v *View) Close() error {
+	if v.win != nil {
+		v.win.end(fmt.Errorf("%w: the subscription was closed", ErrUnreachable))
+	}
+	return v.conn.Close()
+}
 
 func (t *Typist) send(f []byte) error {
 	t.wmu.Lock()
@@ -299,10 +383,23 @@ func (t *Typist) send(f []byte) error {
 	return nil
 }
 
-// Input hands p to the shell as if typed.
+// A piece of input: several fit in the window, so that one long paste keeps moving while the
+// terminal takes it.
+const inputPiece = InputWindow / 4
+
+// Input hands p to the shell as if typed, all of it and in order. It waits while the program
+// has not read what was sent before: no more than InputWindow is ever ahead of what the
+// terminal has taken. The holder's word on that comes in through Next, so Next must be
+// running for a long input to go through; Close, or the shell's exit, ends the wait. A
+// Signal or a Resize does not wait behind it.
 func (t *Typist) Input(p []byte) error {
+	t.imu.Lock()
+	defer t.imu.Unlock()
 	for len(p) > 0 {
-		n := min(len(p), MaxFrame)
+		n := min(len(p), inputPiece)
+		if err := t.win.take(n); err != nil {
+			return err
+		}
 		if err := t.send(frame(msgInput, p[:n])); err != nil {
 			return err
 		}

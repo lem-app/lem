@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -48,25 +49,58 @@ type Config struct {
 	peerUID *int
 	// The protocol version spoken; the build's own unless a test says otherwise.
 	version int
+	// The host's processes and the terminal's size; the kernel's unless a test says otherwise.
+	procs   *procTable
+	setsize func(*os.File, *pty.Winsize) error
+}
+
+// procTable is what the holder asks of the host about processes it did not start itself.
+type procTable struct {
+	// The processes of a session that still run; false when they cannot be listed.
+	list func(sid int) ([]proc, bool)
+	// Signals p if it is still the process that was listed, in that session.
+	signal func(p proc, sid int, sigs ...syscall.Signal) bool
+	// Signals a process group.
+	group func(pgid int, sig syscall.Signal)
+	// Returns when the child pid has exited, and leaves it to be collected.
+	await func(pid int) error
+}
+
+var hostProcs = procTable{
+	list:   sessionProcs,
+	signal: signalProc,
+	group:  func(pgid int, sig syscall.Signal) { _ = syscall.Kill(-pgid, sig) },
+	await:  awaitExit,
 }
 
 type Server struct {
-	cfg  Config
-	lim  Limits
-	info Info
-	env  []string
-	uid  int
+	cfg     Config
+	lim     Limits
+	id      Info
+	env     []string
+	uid     int
+	procs   procTable
+	setsize func(*os.File, *pty.Winsize) error
 
 	mu    sync.Mutex
 	terms map[string]*term
-	// Terminals being made, each closed when it is there or has failed.
-	creating map[string]chan struct{}
+	// Terminals being made.
+	creating map[string]*making
+	// The holder is ending: no terminal is made or kept from here on.
+	stopping bool
 	conns    int
 
-	used, usedPeak, peakOfTerm, resyncs, pauses, restarts atomic.Int64
+	used, usedPeak, peakOfTerm, resyncs, pauses, restarts, viewSnaps atomic.Int64
 
 	snapMu                       sync.Mutex
 	snapView, snapType, snapPeak int64
+}
+
+// making is a terminal on its way: done closes when it is there, has failed, or was ended
+// because it was closed before it was there.
+type making struct {
+	done   chan struct{}
+	closed bool
 }
 
 const helloTimeout = 5 * time.Second
@@ -198,17 +232,24 @@ func Serve(ctx context.Context, cfg Config) error {
 	if cfg.version == 0 {
 		cfg.version = Version
 	}
-	s := &Server{cfg: cfg, lim: cfg.Limits.withDefaults(), terms: map[string]*term{}, creating: map[string]chan struct{}{}, uid: uid,
-		info: Info{V: cfg.version, PID: os.Getpid(), Start: time.Now().Unix(), Emulator: cfg.NewScreen != nil}}
+	s := &Server{cfg: cfg, lim: cfg.Limits.withDefaults(), terms: map[string]*term{}, creating: map[string]*making{}, uid: uid,
+		procs: hostProcs, setsize: pty.Setsize,
+		id:    Info{V: cfg.version, PID: os.Getpid(), Start: time.Now().Unix(), Emulator: cfg.NewScreen != nil}}
 	if cfg.peerUID != nil {
 		s.uid = *cfg.peerUID
+	}
+	if cfg.procs != nil {
+		s.procs = *cfg.procs
+	}
+	if cfg.setsize != nil {
+		s.setsize = cfg.setsize
 	}
 	s.env = shellEnv(cfg.Env, cfg.User, cfg.UserName)
 	go func() {
 		<-ctx.Done()
 		_ = ln.Close()
 	}()
-	s.logf("holder %d listening on %s", s.info.PID, cfg.Socket)
+	s.logf("holder %d listening on %s", s.id.PID, cfg.Socket)
 	// Only the listener's own end stops the holder. Any other failure to accept, such as the
 	// process being out of file descriptors, passes: the terminals are worth waiting for it.
 	var delay time.Duration
@@ -274,11 +315,18 @@ func shellEnv(base []string, u hostuser.Account, name string) []string {
 }
 
 // The holder is ending: every terminal is ended first, and waited for, so that nothing of
-// theirs is left running under a service manager that stops only the holder's own group.
+// theirs is left running under a service manager that stops only the holder's own group. A
+// terminal still being made ends itself when it is there, and is waited for as well, though
+// not for ever: one stuck on a directory that does not answer has started no shell.
 func (s *Server) closeAll() {
 	s.mu.Lock()
+	s.stopping = true
 	terms := s.terms
 	s.terms = map[string]*term{}
+	var coming []*making
+	for _, mk := range s.creating {
+		coming = append(coming, mk)
+	}
 	s.mu.Unlock()
 	var ends []<-chan struct{}
 	for _, t := range terms {
@@ -286,6 +334,14 @@ func (s *Server) closeAll() {
 	}
 	for _, end := range ends {
 		<-end
+	}
+	late := time.After(2 * killGrace)
+	for _, mk := range coming {
+		select {
+		case <-mk.done:
+		case <-late:
+			return
+		}
 	}
 }
 
@@ -313,7 +369,57 @@ func (s *Server) serve(c *net.UnixConn) {
 		s.conns--
 		s.mu.Unlock()
 	}()
-	_ = c.SetReadDeadline(time.Now().Add(helloTimeout))
+	converse(c, s.cfg.version, s, s.logf)
+}
+
+// backend is what a connection's messages can reach: the holder itself, or in a test whatever
+// records that it was reached.
+type backend interface {
+	info() Info
+	create(createMsg) (TermInfo, *Error)
+	list() listMsg
+	closeTerm(id string)
+	status(id string) (TermInfo, bool)
+	stats() Stats
+	// subscribe attaches c to a terminal. A viewer's subscription is never asked for anything
+	// but to leave.
+	subscribe(c io.ReadWriter, id string, view bool) (subscription, *Error)
+}
+
+// subscription is what a typist's messages reach.
+type subscription interface {
+	typed(p []byte) bool
+	resize(cols, rows uint16)
+	signal(name string)
+	leave()
+}
+
+// deadlines is a connection that can bound its reads and writes; one that cannot is not asked.
+type deadlines interface {
+	SetReadDeadline(time.Time) error
+	SetWriteDeadline(time.Time) error
+}
+
+func bound(c any, read bool, d time.Duration) {
+	dl, ok := c.(deadlines)
+	if !ok {
+		return
+	}
+	var at time.Time
+	if d > 0 {
+		at = time.Now().Add(d)
+	}
+	if read {
+		_ = dl.SetReadDeadline(at)
+	} else {
+		_ = dl.SetWriteDeadline(at)
+	}
+}
+
+// converse reads one connection: its hello, which says once and for all what it is for, and
+// then the messages of that role and no other.
+func converse(c io.ReadWriter, version int, b backend, logf func(string, ...any)) {
+	bound(c, true, helloTimeout)
 	typ, body, err := readFrame(c)
 	if err != nil {
 		return
@@ -323,30 +429,30 @@ func (s *Server) serve(c *net.UnixConn) {
 		refuse(c, errf(CodeInvalid, "a connection opens with a hello"))
 		return
 	}
-	if h.V != s.cfg.version {
-		e := errf(CodeVersion, "this holder speaks version %d", s.cfg.version)
-		e.V = s.cfg.version
+	if h.V != version {
+		e := errf(CodeVersion, "this holder speaks version %d", version)
+		e.V = version
 		refuse(c, e)
 		return
 	}
-	_ = c.SetReadDeadline(time.Time{})
+	bound(c, true, 0)
 	switch h.Role {
 	case roleControl:
-		s.control(c)
+		control(c, b)
 	case roleType, roleView:
-		s.attach(c, h.ID, h.Role == roleView)
+		attach(c, b, h.ID, h.Role == roleView, logf)
 	default:
 		refuse(c, errf(CodeInvalid, "no such role"))
 	}
 }
 
-func refuse(c net.Conn, e *Error) {
-	_ = c.SetWriteDeadline(time.Now().Add(helloTimeout))
+func refuse(c io.Writer, e *Error) {
+	bound(c, false, helloTimeout)
 	_, _ = c.Write(jsonFrame(msgErr, e))
 }
 
-func (s *Server) control(c net.Conn) {
-	if _, err := c.Write(jsonFrame(msgOK, s.info)); err != nil {
+func control(c io.ReadWriter, b backend) {
+	if _, err := c.Write(jsonFrame(msgOK, b.info())); err != nil {
 		return
 	}
 	for {
@@ -363,9 +469,9 @@ func (s *Server) control(c net.Conn) {
 				e = errf(CodeInvalid, "create: not understood")
 				break
 			}
-			out, e = s.create(m)
+			out, e = b.create(m)
 		case msgList:
-			out = s.list()
+			out = b.list()
 		case msgClose, msgStatus:
 			var m idMsg
 			if json.Unmarshal(body, &m) != nil || !resource.ParseID(resource.PrefixTerminal, m.ID) {
@@ -373,15 +479,15 @@ func (s *Server) control(c net.Conn) {
 				break
 			}
 			if typ == msgClose {
-				s.closeTerm(m.ID)
+				b.closeTerm(m.ID)
 				out = struct{}{}
-			} else if t := s.term(m.ID); t != nil {
-				out = t.info()
+			} else if ti, ok := b.status(m.ID); ok {
+				out = ti
 			} else {
 				e = errf(CodeNotFound, "no such terminal")
 			}
 		case msgStats:
-			out = s.stats()
+			out = b.stats()
 		default:
 			e = errf(CodeInvalid, "not a control message")
 		}
@@ -395,10 +501,19 @@ func (s *Server) control(c net.Conn) {
 	}
 }
 
+func (s *Server) info() Info { return s.id }
+
 func (s *Server) term(id string) *term {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.terms[id]
+}
+
+func (s *Server) status(id string) (TermInfo, bool) {
+	if t := s.term(id); t != nil {
+		return t.info(), true
+	}
+	return TermInfo{}, false
 }
 
 func (s *Server) list() listMsg {
@@ -408,7 +523,7 @@ func (s *Server) list() listMsg {
 		terms = append(terms, t)
 	}
 	s.mu.Unlock()
-	out := listMsg{Info: s.info, Terminals: []TermInfo{}}
+	out := listMsg{Info: s.id, Terminals: []TermInfo{}}
 	for _, t := range terms {
 		out.Terminals = append(out.Terminals, t.info())
 	}
@@ -435,7 +550,7 @@ func (s *Server) stats() Stats {
 	s.snapMu.Unlock()
 	return Stats{Terminals: n, Queued: s.used.Load(), QueuedPeak: s.usedPeak.Load(),
 		QueuedPeakOfTerm: s.peakOfTerm.Load(), Screens: screens, Resyncs: s.resyncs.Load(), Pauses: s.pauses.Load(),
-		Snapshots: snaps, SnapshotsPeak: snapPeak, ScreenRestarts: s.restarts.Load()}
+		Snapshots: snaps, SnapshotsPeak: snapPeak, ViewerSnapshots: s.viewSnaps.Load(), ScreenRestarts: s.restarts.Load()}
 }
 
 // The login shell is run directly, as [shell, "-l"], never through another shell, in a
@@ -477,36 +592,46 @@ func (s *Server) create(m createMsg) (TermInfo, *Error) {
 			s.mu.Unlock()
 			return t.info(), nil
 		}
-		wait := s.creating[m.ID]
-		if wait == nil {
+		mk := s.creating[m.ID]
+		if mk == nil {
 			break
 		}
 		s.mu.Unlock()
-		<-wait
+		<-mk.done
+	}
+	if s.stopping {
+		s.mu.Unlock()
+		return TermInfo{}, errf(CodeRefused, "the holder is stopping")
 	}
 	if len(s.terms)+len(s.creating) >= s.lim.Terminals {
 		n := len(s.terms)
 		s.mu.Unlock()
 		return TermInfo{}, errf(CodeExhausted, "the holder has %d terminals", n)
 	}
-	made := make(chan struct{})
-	s.creating[m.ID] = made
+	mk := &making{done: make(chan struct{})}
+	s.creating[m.ID] = mk
 	s.mu.Unlock()
+	defer close(mk.done)
 
 	t, e := s.start(m, shell, cwd)
 	s.mu.Lock()
 	delete(s.creating, m.ID)
-	if t != nil {
+	// Closed, or the holder stopped, while it was being made: nobody would end it later.
+	unwanted := mk.closed || s.stopping
+	if t != nil && !unwanted {
 		s.terms[m.ID] = t
 	}
 	s.mu.Unlock()
-	close(made)
 	if e != nil {
 		return TermInfo{}, e
 	}
 	go t.read()
 	go t.write()
 	go t.wait()
+	if unwanted {
+		<-t.kill()
+		return TermInfo{}, errf(CodeRefused, "the terminal was closed while it was being made")
+	}
 	return t.info(), nil
 }
 
@@ -535,38 +660,76 @@ func (s *Server) start(m createMsg, shell, cwd string) (t *term, e *Error) {
 		return nil, errf(CodeInternal, "terminal could not be created")
 	}
 	return &term{srv: s, id: m.ID, pid: cmd.Process.Pid, pty: f, cmd: cmd, cols: m.Cols, rows: m.Rows, scr: scr,
-		subs: map[*sub]struct{}{}, running: true,
+		subs: map[*sub]struct{}{}, running: true, exited: make(chan struct{}),
 		inWake: make(chan struct{}, 1), readDone: make(chan struct{}), done: make(chan struct{})}, nil
 }
 
-// Forgets the terminal at once; its shell is hung up and, if it stays, killed.
+// Forgets the terminal at once; its shell is hung up and, if it stays, killed. One that is
+// still being made is ended as soon as it is there.
 func (s *Server) closeTerm(id string) {
 	s.mu.Lock()
 	t := s.terms[id]
 	delete(s.terms, id)
+	if mk := s.creating[id]; mk != nil {
+		mk.closed = true
+	}
 	s.mu.Unlock()
 	if t != nil {
 		t.kill()
 	}
 }
 
-func (s *Server) attach(c net.Conn, id string, view bool) {
+// typing is a typist's subscription: the only thing through which a connection reaches a
+// terminal's input, size or jobs.
+type typing struct {
+	t *term
+	s *sub
+}
+
+func (y typing) typed(p []byte) bool      { return y.t.typed(p, y.s) }
+func (y typing) resize(cols, rows uint16) { y.t.resize(cols, rows, y.s) }
+func (y typing) signal(name string)       { _ = y.t.signalTo(name) }
+func (y typing) leave()                   { y.s.close() }
+
+func (s *Server) subscribe(c io.ReadWriter, id string, view bool) (subscription, *Error) {
+	conn, ok := c.(net.Conn)
+	if !ok {
+		return nil, errf(CodeInternal, "not a connection")
+	}
+	t := s.term(id)
+	if t == nil {
+		return nil, errf(CodeNotFound, "no such terminal")
+	}
+	sb, e := t.subscribe(conn, view)
+	if e != nil {
+		return nil, e
+	}
+	go sb.run()
+	if view {
+		return viewing{s: sb}, nil
+	}
+	return typing{t: t, s: sb}, nil
+}
+
+// viewing is a viewer's subscription. It holds no terminal: there is nothing it could pass on.
+type viewing struct{ s *sub }
+
+func (v viewing) typed([]byte) bool     { return false }
+func (v viewing) resize(uint16, uint16) {}
+func (v viewing) signal(string)         {}
+func (v viewing) leave()                { v.s.close() }
+
+func attach(c io.ReadWriter, b backend, id string, view bool, logf func(string, ...any)) {
 	if !resource.ParseID(resource.PrefixTerminal, id) {
 		refuse(c, errf(CodeInvalid, "bad terminal id"))
 		return
 	}
-	t := s.term(id)
-	if t == nil {
-		refuse(c, errf(CodeNotFound, "no such terminal"))
-		return
-	}
-	sb, e := t.subscribe(c, view)
+	sb, e := b.subscribe(c, id, view)
 	if e != nil {
 		refuse(c, e)
 		return
 	}
-	go sb.run()
-	defer sb.close()
+	defer sb.leave()
 	for {
 		typ, body, err := readFrame(c)
 		if err != nil {
@@ -575,7 +738,7 @@ func (s *Server) attach(c net.Conn, id string, view bool) {
 		// A viewer's connection carries nothing towards the terminal: there is no message it
 		// may send, so whatever arrives is refused before it is looked at.
 		if view {
-			s.logf("holder: %s: a message of type %d on a view subscription, refused", id, typ)
+			logf("holder: %s: a message of type %d on a view subscription, refused", id, typ)
 			refuse(c, errf(CodeRefused, "a view subscription takes no messages"))
 			return
 		}
@@ -583,19 +746,19 @@ func (s *Server) attach(c net.Conn, id string, view bool) {
 		// is not reading acts at once.
 		switch typ {
 		case msgInput:
-			if !t.typed(body) {
-				refuse(c, errf(CodeExhausted, "the program is not reading its input"))
+			if !sb.typed(body) {
+				refuse(c, errf(CodeInvalid, "more input than the terminal had taken room for"))
 				return
 			}
 		case msgResize:
 			var m sizeMsg
 			if json.Unmarshal(body, &m) == nil {
-				t.resize(m.Cols, m.Rows, sb)
+				sb.resize(m.Cols, m.Rows)
 			}
 		case msgSignal:
 			var m signalMsg
 			if json.Unmarshal(body, &m) == nil {
-				_ = t.signalTo(m.Name)
+				sb.signal(m.Name)
 			}
 		default:
 			refuse(c, errf(CodeInvalid, "not a subscription message"))

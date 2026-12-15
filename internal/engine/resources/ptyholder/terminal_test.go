@@ -4,9 +4,12 @@
 package ptyholder
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -173,12 +176,16 @@ func TestAttachDuringAnUnfinishedSequence(t *testing.T) {
 	h.create(id)
 	ty, f := h.typist(id)
 	run(t, ty, f, `echo up$((1))`, "up1")
-	// To the stand-in a line is a sequence: 100,000 digits and no end of line.
-	if err := ty.Input([]byte("printf %0100000d 0; read x\n")); err != nil {
+	// To the stand-in a line is a sequence: 400,000 digits and no end of line.
+	if err := ty.Input([]byte("printf %0400000d 0; read x\n")); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "the long line", func() bool { return h.status(id).Output > 100000 })
+	waitFor(t, "the long line", func() bool { return h.status(id).Output > 400000 })
 	out := h.status(id).Output
+	// Anyone who asks is told how much the program has begun and not ended.
+	if ti := h.status(id); ti.Unfinished < 400000 || ti.Unfinished > ti.Output {
+		t.Errorf("the sequence in progress is said to be %d bytes of %d", ti.Unfinished, ti.Output)
+	}
 
 	for name, attach := range map[string]func() *follower{
 		"a viewer":            func() *follower { return h.viewer(id) },
@@ -191,6 +198,15 @@ func TestAttachDuringAnUnfinishedSequence(t *testing.T) {
 		if s.failed() != nil || at >= out-tailMax {
 			t.Fatalf("%s: snapshot at %d of %d bytes (%v)", name, at, out, s.failed())
 		}
+		// The subscriber is told that what it has is not the terminal as it is now.
+		if !s.isHeld() {
+			t.Errorf("%s was given the screen from before the sequence, and not told so", name)
+		}
+		t.Cleanup(func() {
+			if s.isHeld() {
+				t.Errorf("%s is still told the screen is held, after the sequence ended", name)
+			}
+		})
 		time.Sleep(300 * time.Millisecond)
 		if now, _ := s.state(); now != at || s.snapshots() != 1 {
 			t.Errorf("%s was sent %d bytes from inside the sequence, and %d snapshots", name, now-at, s.snapshots())
@@ -353,7 +369,8 @@ func TestHolderOfAnotherVersion(t *testing.T) {
 }
 
 // A signal and a resize act at once, though input sent before them waits for a program that
-// is not reading; past what the holder keeps of such input, the typist is refused.
+// is not reading; and that input waits, none of it dropped, without the typist's connection
+// being closed on it.
 func TestSignalAndResizePassWaitingInput(t *testing.T) {
 	h := startHolder(t, nil)
 	id := termID()
@@ -363,28 +380,55 @@ func TestSignalAndResizePassWaitingInput(t *testing.T) {
 	// A terminal that takes no more input than its own small buffer, and a program that reads
 	// none of it.
 	run(t, ty, f, `sh -c 'trap "touch `+marker+`; stty sane; exit 0" INT; stty raw -echo; echo armed$((1)); sleep 600 & wait'`, "armed1")
-	chunk := []byte(strings.Repeat("x", 4<<10))
-	for range 30 {
-		if err := ty.Input(chunk); err != nil {
-			t.Fatal(err)
-		}
+	pasted := make(chan error, 1)
+	go func() { pasted <- ty.Input(bytes.Repeat([]byte("x"), 4<<20)) }()
+	time.Sleep(500 * time.Millisecond)
+	select {
+	case err := <-pasted:
+		t.Fatalf("4 MiB of input went to a program that reads none of it: %v", err)
+	default:
 	}
 	if err := ty.Resize(100, 30); err != nil {
 		t.Fatal(err)
 	}
 	soon(t, "the resize acts, ahead of the input that waits", func() bool { return h.status(id).Cols == 100 })
-
-	for range 400 {
-		if ty.Input(chunk) != nil {
-			break
-		}
-	}
-	soon(t, "the typist is refused past the bound on waiting input", func() bool { return CodeOf(f.failed()) == CodeExhausted })
-	again, _ := h.typist(id)
-	if err := again.Signal("INT"); err != nil {
+	if err := ty.Signal("INT"); err != nil {
 		t.Fatal(err)
 	}
 	soon(t, "the signal acts, ahead of the input that waits", func() bool { _, err := os.Stat(marker); return err == nil })
+	if err := f.failed(); err != nil {
+		t.Errorf("the typist was cut off: %v", err)
+	}
+}
+
+// A long paste arrives whole and in order at a program that reads slowly: the typist waits
+// for the terminal, and nothing is cut.
+func TestLongInputArrivesWhole(t *testing.T) {
+	h := startHolder(t, nil)
+	id := termID()
+	h.create(id)
+	ty, f := h.typist(id)
+	const size = 4 << 20
+	paste := make([]byte, size)
+	x := uint32(1)
+	for i := range paste {
+		x = x*1664525 + 1013904223
+		paste[i] = byte(x >> 24)
+	}
+	want := fmt.Sprintf("%x", sha256.Sum256(paste))
+	// The program reads nothing for a second, then all of it; what it read is told by its sum.
+	run(t, ty, f, `stty raw -echo; echo armed$((1)); sleep 1; head -c `+strconv.Itoa(size)+` | sha256sum; stty sane; echo`, "armed1")
+	start := time.Now()
+	if err := ty.Input(paste); err != nil {
+		t.Fatalf("the paste: %v", err)
+	}
+	if time.Since(start) < 500*time.Millisecond {
+		t.Errorf("4 MiB went in %v to a program that read nothing for a second: it was not waited for", time.Since(start))
+	}
+	waitFor(t, "the program's sum of what it read", func() bool { return f.saw("  -") || f.failed() != nil })
+	if !f.saw(want) || f.failed() != nil {
+		t.Errorf("the program did not read what was pasted: want %s, shown %q (%v)", want, f.shown()[max(0, len(f.shown())-200):], f.failed())
+	}
 }
 
 // A shell's environment is the user's and not the holder's service: home and name are the

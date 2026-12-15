@@ -123,7 +123,11 @@ const (
 	screenRefuses  = 999
 	screenRestarts = "RESTART1SCREEN"
 	screenEnds     = "END1SCREEN"
+	// The output at which it hands on more than one frame can carry.
+	screenGrows = "GROW1OUT"
 )
+
+var grown = bytes.Repeat([]byte("0123456789abcde\n"), (2*MaxFrame+MaxFrame/2)/16)
 
 // What a screen that fails holds, and must not be seen again: the output that broke it.
 const screenPanic = "BREAK1SCREEN"
@@ -160,6 +164,9 @@ func (s *standIn) Write(p []byte) ([]byte, uint64) {
 		s.eff.Clipboard = append(s.eff.Clipboard, []byte(screenDrops))
 	}
 	s.out = bytes.ReplaceAll(append(s.out[:0], p...), []byte(screenDrops), nil)
+	if bytes.Contains(p, []byte(screenGrows)) {
+		s.out = append(s.out, grown...)
+	}
 	p = s.out
 	if i := bytes.LastIndexByte(p, '\n'); i >= 0 {
 		s.groundHash = fnv(s.hash, p[:i+1])
@@ -342,6 +349,7 @@ type follower struct {
 	mu          sync.Mutex
 	count, hash uint64
 	snaps       int
+	held        bool
 	cols, rows  uint16
 	sizes       int
 	title       string
@@ -372,7 +380,7 @@ func follow(v *View) *follower {
 					return
 				}
 				f.count, f.hash, f.text = g, hsh, nil
-				f.cols, f.rows, f.title = ev.Cols, ev.Rows, ev.Title
+				f.cols, f.rows, f.title, f.held = ev.Cols, ev.Rows, ev.Title, ev.Held
 				f.snaps++
 			case EventOutput:
 				f.hash = fnv(f.hash, ev.Data)
@@ -434,6 +442,12 @@ func running(pid int) bool {
 	}
 	i := bytes.LastIndexByte(b, ')')
 	return i >= 0 && !bytes.HasPrefix(bytes.TrimSpace(b[i+1:]), []byte("Z"))
+}
+
+func (f *follower) isHeld() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.held
 }
 
 func (f *follower) titled() string {
@@ -1091,7 +1105,9 @@ func TestSlowSubscriberSlowsTheReader(t *testing.T) {
 // within the machine's bound however many subscribers stall.
 func TestTerminalFloodStaysWithinTheBounds(t *testing.T) {
 	const pad = 512 << 10
-	lim := Limits{Terminals: 6, SubQueue: 128 << 10, TerminalQueue: 256 << 10, MachineQueue: 400 << 10, Snapshots: 4 << 20}
+	// No wait between viewers' snapshots: here all of them are to be owed theirs at once.
+	lim := Limits{Terminals: 6, SubQueue: 128 << 10, TerminalQueue: 256 << 10, MachineQueue: 400 << 10, Snapshots: 4 << 20,
+		ViewerSnapshotGap: time.Millisecond}
 	h := startHolder(t, func(tc *testConfig) { tc.Limits, tc.SnapshotPad = lim, pad })
 	type one struct {
 		id   string
