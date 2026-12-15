@@ -15,7 +15,7 @@ import type { AppItem, FrameIn, FrameOut, ProblemCode, SignalingOut, TerminalIte
 import { ResourceConnection } from '@/runtime/connection';
 import type { FrameHostLike } from '@/runtime/frame-host';
 import { ProgramCopy } from '@/runtime/program-copy';
-import { ReconnectLimiter } from '@/runtime/reconnect';
+import { ReconnectLimiter, resourceKey } from '@/runtime/reconnect';
 
 export interface OfferVector {
   id: string;
@@ -81,6 +81,7 @@ export function setup(
     guest,
     mode,
     kind = 'terminal',
+    liveness = false,
   }: {
     /** What is connected to: a terminal, or an app. */
     kind?: 'terminal' | 'app';
@@ -94,10 +95,13 @@ export function setup(
     guest?: string;
     /** The stream mode the CP answers a guest connection with. */
     mode?: 'control' | 'view';
+    /** The connection pings its frame, as a pane's does. */
+    liveness?: boolean;
   } = {},
 ) {
   const posted: FrameOut[] = [];
   let reloads = 0;
+  let blanks = 0;
   const host: FrameHostLike = {
     onMessage: null,
     mount: () => {},
@@ -105,6 +109,9 @@ export function setup(
       reloads++;
     },
     unmount: () => {},
+    blank: () => {
+      blanks++;
+    },
     post: (m) => {
       posted.push(m);
       if (m.t === 'prepare' && autoFp)
@@ -214,6 +221,7 @@ export function setup(
     limiter,
     copy,
     ...(guest !== undefined ? { guest: { shareId: guest } } : {}),
+    ...(liveness ? { liveness: true as const } : {}),
   };
   const conn = new ResourceConnection(deps);
   const frame = (m: FrameIn) => host.onMessage?.(m);
@@ -242,6 +250,9 @@ export function setup(
     deps,
     meCalls: () => meCalls,
     reloads: () => reloads,
+    // What the limiter counts this connection's resource under.
+    key: resourceKey(v.machine_id, (kind === 'app' ? app : terminal).ref.id),
+    blanks: () => blanks,
   };
 }
 
@@ -254,6 +265,7 @@ export async function connected(
     guest?: string;
     mode?: 'control' | 'view';
     kind?: 'terminal' | 'app';
+    liveness?: boolean;
   } = {},
 ) {
   const s = setup(v, opts);

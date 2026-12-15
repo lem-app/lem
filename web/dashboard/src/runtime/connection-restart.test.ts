@@ -16,7 +16,7 @@ import {
   RESTART_TIMEOUT_MS,
   RESTARTS_MAX,
 } from './connection';
-import { identity, flush, FP, sdpWith, terminal, connected, base } from '@/test-connection';
+import { identity, flush, FP, sdpWith, connected, base } from '@/test-connection';
 
 describe('ResourceConnection: an ICE restart (17)', () => {
   const FRESH = [{ urls: ['turn:turn.example:3478'], username: '2:h', credential: 'c2' }];
@@ -308,7 +308,7 @@ describe('ResourceConnection: an ICE restart (17)', () => {
       vi.useFakeTimers();
       const s = await established();
       try {
-        const left = s.limiter.left(terminal.ref.id);
+        const left = s.limiter.left(s.key);
         const posted = s.posted.length;
         window.dispatchEvent(new Event('offline'));
         window.dispatchEvent(new Event('online'));
@@ -318,7 +318,7 @@ describe('ResourceConnection: an ICE restart (17)', () => {
           s.signal(base.cid, { type: 'connection.error', cid: base.cid, code: 'rejected' });
         await vi.advanceTimersByTimeAsync(RESTART_ACCEPT_MS + OPEN_JITTER_MS + LOST_MAX_MS);
         expect(s.creates, answer).toHaveLength(1);
-        expect(s.limiter.left(terminal.ref.id), answer).toBe(left);
+        expect(s.limiter.left(s.key), answer).toBe(left);
         expect(s.posted.length, `${answer}: nothing posted to the frame`).toBe(posted);
         expect(s.conn.snapshot, answer).toMatchObject({ status: 'open' });
         expect(s.conn.snapshot.reconnecting, answer).toBeUndefined();
@@ -390,7 +390,7 @@ describe('ResourceConnection: an ICE restart (17)', () => {
 
   it('a restart that fails over the reconnect cap ends the old attempt, as limited', async () => {
     const s = await established();
-    while (s.limiter.left(terminal.ref.id) > 0) s.limiter.take(terminal.ref.id);
+    while (s.limiter.left(s.key) > 0) s.limiter.take(s.key);
     s.signal(base.cid, { type: 'connection.disconnected', cid: base.cid });
     s.signal(base.cid, { type: 'connection.error', cid: base.cid, code: 'rejected' });
     await flush();
