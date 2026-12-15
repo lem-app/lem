@@ -973,6 +973,10 @@ type FrameStatus struct {
 
 type FrameCopyAsk struct{ FrameEnvelope }
 
+type FramePing struct{ FrameEnvelope }
+
+type FramePong struct{ FrameEnvelope }
+
 type FramePrepare struct{ FrameEnvelope }
 
 type FrameOffer struct {

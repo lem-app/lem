@@ -1384,6 +1384,8 @@ func examples() map[string][]example {
 		"frame/stream_end":     {ex("refused", wire.FrameStreamEnd{FrameEnvelope: fenv(), CID: cid, Reason: "refused"}), ex("ended", wire.FrameStreamEnd{FrameEnvelope: fenv(), CID: cid, Reason: "ended"})},
 		"frame/title":          {ex("ok", wire.FrameTitle{FrameEnvelope: fenv(), S: "vim main.go — ~/src/lem"}), ex("none", wire.FrameTitle{FrameEnvelope: fenv()}), ex("longest", wire.FrameTitle{FrameEnvelope: fenv(), S: strings.Repeat("é", 60)})},
 		"frame/bell":           {ex("ok", wire.FrameBell{FrameEnvelope: fenv()})},
+		"frame/ping":           {ex("ok", wire.FramePing{FrameEnvelope: fenv()})},
+		"frame/pong":           {ex("ok", wire.FramePong{FrameEnvelope: fenv()})},
 		"frame/status":         {ex("none", wire.FrameStatus{FrameEnvelope: fenv(), S: "none"}), ex("idle", wire.FrameStatus{FrameEnvelope: fenv(), S: "idle"}), ex("working", wire.FrameStatus{FrameEnvelope: fenv(), S: "working"}), ex("blocked", wire.FrameStatus{FrameEnvelope: fenv(), S: "blocked"}), ex("done", wire.FrameStatus{FrameEnvelope: fenv(), S: "done"}), ex("error", wire.FrameStatus{FrameEnvelope: fenv(), S: "error"})},
 		"frame/content":        {ex("loading", wire.FrameContent{FrameEnvelope: fenv(), S: "loading"}), ex("loaded", wire.FrameContent{FrameEnvelope: fenv(), S: "loaded"}), ex("failed", wire.FrameContent{FrameEnvelope: fenv(), S: "failed"})},
 
@@ -1734,6 +1736,9 @@ func handRejects(channel string) []Case {
 			rj("title-html", "title", `{"v":1,"t":"title","s":"x","html":"<b>x</b>"}`, "a title carries text only"),
 			rj("bell-text", "bell", `{"v":1,"t":"bell","s":"ding"}`, "bell carries nothing"),
 			rj("bell-count", "bell", `{"v":1,"t":"bell","n":5}`, "bell carries nothing"),
+			rj("ping-number", "ping", `{"v":1,"t":"ping","n":1}`, "ping carries nothing"),
+			rj("pong-number", "pong", `{"v":1,"t":"pong","n":1}`, "pong carries nothing"),
+			rj("pong-cid", "pong", `{"v":1,"t":"pong","cid":"AAAAAAAAAAAAAAAAAAAAAA"}`, "a pong names no connection and no frame: whose it is comes from the window that sent it"),
 			rj("status-other", "status", `{"v":1,"t":"status","s":"urgent"}`, "s is one of the six states"),
 			rj("status-clear", "status", `{"v":1,"t":"status","s":"clear"}`, "OSC 7501's clear is sent as none"),
 			rj("status-case", "status", `{"v":1,"t":"status","s":"Working"}`, "states are lower case"),

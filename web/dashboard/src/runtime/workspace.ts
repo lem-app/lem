@@ -77,6 +77,7 @@ import { MAX_TABS, newTabId, sanitize, type WorkspaceDoc } from './workspace-doc
 import { V2 } from './workspace-format';
 import type { SyncedDoc } from './workspace-sync';
 import { ReconnectLimiter } from './reconnect';
+import { stoppedUnexpectedly } from './crash-mark';
 import { ResourceConnection } from './connection';
 
 interface TabBase {
@@ -299,6 +300,12 @@ export class Workspaces {
   private readonly selectedIn = new Map<string, string>();
   private readonly zoomIn = new Map<string, string>();
   private cramped = false;
+  // The page before this one in the tab died without leaving: this load starts no app that someone
+  // else shares with the user (it may be what killed the page) until the user asks for that pane.
+  private readonly afterCrash: boolean;
+  // The shared apps that the load after a crash found in its first layout, until resumed: what
+  // the stopped page would have started again. Null until that layout is taken.
+  private held: Set<string> | null = null;
 
   constructor(
     cfg: DashboardConfig,
@@ -306,8 +313,9 @@ export class Workspaces {
     signaling: Signaling,
     userId: string,
     store: Storage | null = pageStorage(),
-    opts: { panes?: boolean } = {},
+    opts: { panes?: boolean; afterCrash?: boolean } = {},
   ) {
+    this.afterCrash = opts.afterCrash ?? stoppedUnexpectedly();
     this.cfg = cfg;
     this.api = api;
     this.signaling = signaling;
@@ -891,6 +899,7 @@ export class Workspaces {
         host,
         limiter: this.limiter,
         transport,
+        liveness: true,
         queue: this.queue,
         shown: () => this.shown && this.onScreen().includes(tabId),
         // A guest's terminal never gets program copies.
@@ -1172,9 +1181,25 @@ export class Workspaces {
     const v = this.view;
     for (const id of this.onScreen()) {
       const t = v.tabs.find((x) => x.id === id);
-      if (t !== undefined && t.idle === 'ready' && t.elsewhere !== true && !this.activating.has(t.id))
+      if (
+        t !== undefined &&
+        t.idle === 'ready' &&
+        t.elsewhere !== true &&
+        !this.activating.has(t.id) &&
+        !this.heldAfterCrash(t)
+      )
         void this.activate(t);
     }
+  }
+
+  heldAfterCrash(t: Tab): boolean {
+    return t.idle === 'ready' && this.held?.has(t.id) === true;
+  }
+
+  // The user's own press on the held pane's Resume.
+  resume(tabId: string): void {
+    if (this.held?.delete(tabId) !== true) return;
+    this.update({});
   }
 
   private async activate(t: IdleTab): Promise<void> {
@@ -1308,6 +1333,16 @@ export class Workspaces {
         host: null,
       };
     });
+    // A pane that comes later (another device's layout, the user's own opening) was not what the
+    // stopped page ran, and neither was one that is in use elsewhere.
+    if (this.afterCrash && this.held === null)
+      this.held = new Set(
+        tabs
+          .filter(
+            (t) => !have.has(t.id) && t.guest !== undefined && t.ref.kind === 'app' && t.elsewhere !== true,
+          )
+          .map((t) => t.id),
+      );
     const guests = shares === undefined ? this.view.tabs.filter((t) => t.guest !== undefined) : [];
     tabs.push(...guests.slice(0, Math.max(0, MAX_TABS - tabs.length)));
     const kept = new Set(tabs);

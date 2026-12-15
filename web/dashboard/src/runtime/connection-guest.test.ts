@@ -16,7 +16,7 @@ import {
   offerMode,
   VIEW_TEXT,
 } from './connection';
-import { BUILD, flush, FP, sdpWith, app, setup, connected, base, SHARE, refusal } from '@/test-connection';
+import { BUILD, flush, FP, sdpWith, setup, connected, base, SHARE, refusal } from '@/test-connection';
 
 describe('ResourceConnection: a terminal shared with the user (guest)', () => {
   it('names the share on the permit request, and the frame says program copy is Off', async () => {
@@ -501,7 +501,7 @@ describe("ResourceConnection: an app frame's content word (display only) and Rel
     const s = await openApp();
     const posted = s.posted.length;
     const sent = s.sent.length;
-    const left = s.limiter.left(app.ref.id);
+    const left = s.limiter.left(s.key);
     for (let i = 0; i < 50; i++) {
       for (const w of ['failed', 'loading', 'loaded'] as const) s.frame({ v: 1, t: 'content', s: w });
       // Not in the contract: never taken either.
@@ -513,14 +513,14 @@ describe("ResourceConnection: an app frame's content word (display only) and Rel
     expect(s.creates.length).toBe(1);
     expect(s.posted.length).toBe(posted);
     expect(s.sent.length).toBe(sent);
-    expect(s.limiter.left(app.ref.id)).toBe(left);
+    expect(s.limiter.left(s.key)).toBe(left);
     expect(s.conn.snapshot.status).toBe('open');
   });
 
   it("Reload (the user's): the frame loaded again, init again, a new permit; counted by the limiter", async () => {
     const s = await openApp();
     s.frame({ v: 1, t: 'content', s: 'failed' });
-    const left = s.limiter.left(app.ref.id);
+    const left = s.limiter.left(s.key);
     const inits = s.posted.filter((m) => m.t === 'init').length;
     const reloaded = s.conn.reloadFrame();
     await flush();
@@ -533,19 +533,19 @@ describe("ResourceConnection: an app frame's content word (display only) and Rel
     await flush();
     expect(s.posted.filter((m) => m.t === 'init').length).toBe(inits + 1);
     expect(s.creates.length).toBe(2);
-    expect(s.limiter.left(app.ref.id)).toBe(left - 1);
+    expect(s.limiter.left(s.key)).toBe(left - 1);
   });
 
   it("Reload and the Connection dialog's Reconnect do not fight: one token each, one permit for the reload", async () => {
     const s = await openApp();
-    const left = s.limiter.left(app.ref.id);
+    const left = s.limiter.left(s.key);
     const reloaded = s.conn.reloadFrame();
     await flush();
     expect(s.reloads()).toBe(1);
     // The frame is loading again: nothing to prepare yet, so nothing spent or posted.
     const posted = s.posted.length;
     await s.conn.reconnect('relay');
-    expect(s.limiter.left(app.ref.id)).toBe(left - 1);
+    expect(s.limiter.left(s.key)).toBe(left - 1);
     expect(s.posted.length).toBe(posted);
     expect(s.conn.snapshot.status).toBe('connecting');
     s.frame({ v: 1, t: 'ready', build: BUILD });
@@ -554,12 +554,12 @@ describe("ResourceConnection: an app frame's content word (display only) and Rel
     // The reload's own connect, on the transport chosen meanwhile.
     expect(s.creates.length).toBe(2);
     expect(s.creates[1]?.transport).toBe('relay');
-    expect(s.limiter.left(app.ref.id)).toBe(left - 1);
+    expect(s.limiter.left(s.key)).toBe(left - 1);
   });
 
   it('Reload over the cap (another tab took the last) does nothing, and leaves the live connection be', async () => {
     const s = await openApp();
-    while (s.limiter.left(app.ref.id) > 0) s.limiter.take(app.ref.id);
+    while (s.limiter.left(s.key) > 0) s.limiter.take(s.key);
     const posted = s.posted.length;
     await s.conn.reloadFrame();
     expect(s.reloads()).toBe(0);
