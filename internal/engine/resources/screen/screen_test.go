@@ -510,9 +510,11 @@ func TestTitleAndStatus(t *testing.T) {
 	}
 	step("\x1b]7501;state=clear\x07", nil, str(""))
 	step("\x1b]7501;state=done\x07", nil, str("done"))
-	step("\x1bc", str(""), str(""))
-	if snap := s.Snapshot(); bytes.Contains(snap, []byte("7501")) || bytes.Contains(snap, []byte("\x1b]2;")) {
-		t.Errorf("after a reset the snapshot still has a title or a status: %.80q", snap)
+	// A full reset ends the status, as the frame does, and leaves the
+	// title, as xterm.js does.
+	step("\x1bc", nil, str(""))
+	if snap := s.Snapshot(); bytes.Contains(snap, []byte("7501")) || !bytes.HasPrefix(snap, []byte("\x1b]2;two\x1b\\")) {
+		t.Errorf("after a reset the snapshot has a status, or not the title: %.80q", snap)
 	}
 }
 
@@ -625,5 +627,75 @@ func TestRepliesCarryNoProgramText(t *testing.T) {
 		if fixedReply.MatchString(r) {
 			t.Errorf("an answer of %q would be typed at the program", r)
 		}
+	}
+}
+
+// xterm.js keeps the title it has over a full reset, until the program sets
+// another; the library empties its own. The title reported and the one in a
+// snapshot are the frame's.
+func TestTitleIsKeptOverAFullReset(t *testing.T) {
+	s := newScreen(t, 80, 24)
+	s.Write([]byte("\x1b]2;a title\x07text\r\n"))
+	if e := s.Effects(); e.Title == nil || *e.Title != "a title" {
+		t.Fatalf("the title reported: %v", e.Title)
+	}
+	s.Write([]byte("\x1bcafter the reset\r\n"))
+	if e := s.Effects(); e.Title != nil {
+		t.Errorf("a full reset is reported as the title %q", *e.Title)
+	}
+	if snap := s.Snapshot(); !bytes.HasPrefix(snap, []byte("\x1b]2;a title\x1b\\")) {
+		t.Errorf("the snapshot after a full reset begins %q", snap[:min(len(snap), 40)])
+	}
+	s.Write([]byte("\x1b]2;\x07"))
+	if e := s.Effects(); e.Title == nil || *e.Title != "" {
+		t.Errorf("a title emptied after the reset is reported as %v", e.Title)
+	}
+	s.Write([]byte("\x1b]2;another\x07\x1bc\x1b]2;another\x07"))
+	if e := s.Effects(); e.Title == nil || *e.Title != "another" || !bytes.Contains(s.Snapshot(), []byte("\x1b]2;another\x1b\\")) {
+		t.Errorf("a title set around a reset is reported as %v", e.Title)
+	}
+}
+
+// The library has one scroll region and xterm.js one a screen: the
+// library's is the showing screen's, whichever way the program switched.
+func TestRegionFollowsTheScreen(t *testing.T) {
+	region := func(s *Screen) string {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return string(s.t.state(0, extraRegion, nil))
+	}
+	for _, enter := range []string{"\x1b[?1049h", "\x1b[?47h", "\x1b[?1047h", "\u009b?1049h", "\x1b[?1;1049h"} {
+		leave := strings.Replace(enter, "h", "l", 1)
+		s := newScreen(t, 80, 24)
+		s.Write([]byte("\x1b[5;10r\x1b[7;3Htext"))
+		primary := region(s)
+		if primary == "" {
+			t.Fatal("a region is written as nothing")
+		}
+		s.Write([]byte(enter + "\x1b[6n"))
+		if got := region(s); got != "" {
+			t.Errorf("%q: the alternate screen has the region %q", enter, got)
+		}
+		if got := string(s.Effects().Reply); enter != "\x1b[?1;1049h" && got != "\x1b[7;7R" {
+			t.Errorf("%q: the cursor is at %q after the switch", enter, got)
+		}
+		s.Write([]byte("\x1b[12;20r\x1b[15;9H"))
+		alternate := region(s)
+		s.Write([]byte(leave))
+		if got := region(s); got != primary || alternate == primary {
+			t.Errorf("%q: back on the primary screen the region is %q, it was %q (the alternate screen's: %q)", enter, got, primary, alternate)
+		}
+		s.Write([]byte(enter))
+		if got := region(s); got != "" {
+			t.Errorf("%q: entered again, the alternate screen has the region %q", enter, got)
+		}
+		s.Write([]byte(leave + "\x1b[r" + enter + "\x1b[2;4r" + leave))
+		if got := region(s); got != "" {
+			t.Errorf("%q: the alternate screen's region became the primary screen's: %q", enter, got)
+		}
+		if n := s.Faults(); n != 0 {
+			t.Errorf("%q: the library failed %d times", enter, n)
+		}
+		s.Close()
 	}
 }

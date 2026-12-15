@@ -84,10 +84,12 @@ type markKind uint8
 
 const (
 	markSave      markKind = iota // before the sequence's last byte: what it saves is the state then
-	markEnter                     // before the last byte of one that may switch to the alternate screen
+	markSwitch                    // before the last byte of one that may switch between the two screens
+	markSwitched                  // after it
 	markRestore                   // after it
 	markSoftReset                 // after it
 	markReset                     // after it
+	markTitle                     // after the byte that ends a title string
 )
 
 // A mark is a place in lib where the screen has to look at the library.
@@ -127,12 +129,12 @@ type stream struct {
 	// loose: the last bytes handed on were no character. A string removed
 	// whole from after them must leave something in its place, or they
 	// would meet such bytes after it, and the two could open a string.
-	loose bool
-	prefix         byte
-	inter          [2]byte
-	ninter         int
-	params         []byte
-	over           bool
+	loose  bool
+	prefix byte
+	inter  [2]byte
+	ninter int
+	params []byte
+	over   bool
 
 	osc struct {
 		phase  oscPhase
@@ -149,8 +151,6 @@ type stream struct {
 	status      string // the last record, as the program wrote it
 	state       string // its state, "" for none
 	statusSet   bool   // state changed since it was last asked for
-	titleSet    bool   // a title string ended, or the terminal was reset
-	titleAt     int    // how much of lib the library needs for it
 	cursorStyle int    // the last DECSCUSR parameter, -1 for none
 }
 
@@ -178,9 +178,11 @@ func (s *stream) mark(at int, kind markKind) {
 }
 
 // titled notes that the title may have changed, once the library has what
-// is in lib so far and so many bytes more.
-func (s *stream) titled(more int) {
-	s.titleSet, s.titleAt = true, len(s.lib)+more
+// is in lib so far and the byte that ends the string, which is still to
+// come. The library is asked right there, before whatever follows in the
+// same output: a reset after it would have emptied the library's title.
+func (s *stream) titled() {
+	s.mark(len(s.lib)+1, markTitle)
 }
 
 func plain(b byte) bool { return b >= 0x20 && b < 0x7f }
@@ -471,12 +473,13 @@ func (s *stream) escFinal(f byte, at int) {
 		s.mark(len(s.lib), markRestore)
 	case 'c':
 		// A full reset ends the cursor's style and every status record,
-		// as it does in the frame.
+		// as it does in the frame. Not the title: xterm.js keeps the one
+		// it has until the program sets another, so the library's, which
+		// the reset empties, is not asked for here.
 		s.cursorStyle = -1
 		if s.state != "" || s.status != "" {
 			s.status, s.state, s.statusSet = "", "", true
 		}
-		s.titled(0)
 		s.mark(len(s.lib), markReset)
 	}
 }
@@ -495,8 +498,9 @@ func (s *stream) csiFinal(f byte, at int) {
 		// 1048 saves and restores the cursor; 1049 does too, around the
 		// switch to the other screen.
 		n := s.numbers()
-		if f == 'h' && (slices.Contains(n, 47) || slices.Contains(n, 1047) || slices.Contains(n, 1049)) {
-			s.mark(at, markEnter)
+		switches := slices.Contains(n, 47) || slices.Contains(n, 1047) || slices.Contains(n, 1049)
+		if switches {
+			s.mark(at, markSwitch)
 		}
 		if slices.Contains(n, 1048) || slices.Contains(n, 1049) {
 			if f == 'h' {
@@ -504,6 +508,9 @@ func (s *stream) csiFinal(f byte, at int) {
 			} else {
 				s.mark(len(s.lib), markRestore)
 			}
+		}
+		if switches {
+			s.mark(len(s.lib), markSwitched)
 		}
 	case s.prefix == 0 && inter == "!" && f == 'p':
 		s.cursorStyle = -1
@@ -649,7 +656,7 @@ func (s *stream) oscEnd(c rune) (taken bool) {
 		s.release(oscNone)
 		s.printed, s.ascii = false, false
 		if done && o.digits > 0 && (o.num == 0 || o.num == 2) {
-			s.titled(1)
+			s.titled()
 		}
 		return false
 	case oscRemove:
@@ -675,7 +682,7 @@ func (s *stream) oscEnd(c rune) (taken bool) {
 	default:
 		s.printed, s.ascii = false, false
 		if done && o.digits > 0 && (o.num == 0 || o.num == 2) {
-			s.titled(1)
+			s.titled()
 		}
 		return false
 	}

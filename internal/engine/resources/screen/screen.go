@@ -17,9 +17,11 @@
 package screen
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -301,20 +303,29 @@ func (p *Pool) fit(cur *Screen, room uint64) {
 			if p.Memory()+room <= want {
 				return
 			}
-			if s != cur && !s.mu.TryLock() {
-				continue
-			}
-			if s.shrink() {
+			if p.shrunk(s, s != cur) {
 				cut = true
-			}
-			if s != cur {
-				s.mu.Unlock()
 			}
 		}
 		if !cut {
 			return
 		}
 	}
+}
+
+// shrunk cuts s's scrollback once. Another terminal's screen is locked for
+// it, and passed over when it is busy. However the cut ends the lock is
+// given back, and a failure in it is that terminal's: it ends there, and
+// neither holds its lock for good nor ends the terminal that asked for room.
+func (p *Pool) shrunk(s *Screen, other bool) bool {
+	if other {
+		if !s.mu.TryLock() {
+			return false
+		}
+		defer s.mu.Unlock()
+		defer func() { s.rescue(recover()) }()
+	}
+	return s.shrink()
 }
 
 // Effects is what a program's output asked of the terminal beyond drawing.
@@ -365,12 +376,19 @@ type Screen struct {
 	off, ground uint64
 	saved       [2]savedCursor
 	// The primary screen's scroll region while the alternate one is
-	// showing, as VT text. xterm.js keeps a region for each screen; the
-	// library keeps one, which is then the alternate screen's.
-	region   []byte
-	title    string
-	titleSet bool
-	closed   bool
+	// showing, as VT text; none when it is the whole screen. xterm.js keeps
+	// a region for each screen, and gives the alternate one the whole
+	// screen each time it is entered; the library keeps one for both. So
+	// the library's is made the alternate screen's on the way in and the
+	// primary screen's again on the way out.
+	region []byte
+	// Before a sequence that may switch screens: which screen showed, and
+	// its region.
+	wasAlt    bool
+	regionWas []byte
+	title     string
+	titleSet  bool
+	closed    bool
 	// A cut gave nothing back, and nothing was written since.
 	spent bool
 	fault error
@@ -599,24 +617,25 @@ func (s *Screen) flush() {
 		return
 	}
 	fed := 0
+	later := st.marks[:0]
 	for _, mk := range st.marks {
-		at := min(max(mk.at, fed), upto)
+		if mk.at > upto {
+			// Past what the library is given now: a string was ended by
+			// the first byte of a sequence that has not ended itself.
+			mk.at -= upto
+			later = append(later, mk)
+			continue
+		}
+		at := max(mk.at, fed)
 		s.t.write(st.lib[fed:at])
 		fed = at
 		s.event(mk.kind)
 	}
-	st.marks = st.marks[:0]
+	st.marks = later
 	s.t.write(st.lib[fed:upto])
 	st.lib = st.lib[:copy(st.lib, st.lib[upto:])]
 	st.seqAt = max(st.seqAt-upto, 0)
 	s.off += uint64(upto)
-	// Only once the library has the string that set it.
-	if st.titleAt -= upto; st.titleSet && st.titleAt <= 0 {
-		st.titleSet = false
-		if title := cleanTitle(s.t.title()); title != s.title {
-			s.title, s.titleSet = title, true
-		}
-	}
 	st.ground = 0
 	// The two parsers differ on input no program sends by accident, and a
 	// place may have been made inside what the library takes for a
@@ -654,9 +673,20 @@ func (s *Screen) event(kind markKind) {
 			x, y := s.t.cursor()
 			r.stale, r.x, r.row = false, x, y+base(s.t.scrollbackRows())
 		}
-	case markEnter:
-		if i == 0 {
-			s.region = s.t.state(0, extraRegion, s.region[:0])
+	case markSwitch:
+		s.wasAlt = i == 1
+		s.regionWas = s.t.state(0, extraRegion, s.regionWas[:0])
+	case markSwitched:
+		switch {
+		case !s.wasAlt && i == 1:
+			s.region = append(s.region[:0], s.regionWas...)
+			if len(s.region) > 0 {
+				s.setRegion(nil)
+			}
+		case s.wasAlt && i == 0:
+			if !bytes.Equal(s.regionWas, s.region) {
+				s.setRegion(s.region)
+			}
 		}
 	case markSoftReset:
 		// xterm.js saves the home position with a plain pen.
@@ -670,6 +700,33 @@ func (s *Screen) event(kind markKind) {
 	case markReset:
 		s.saved = [2]savedCursor{}
 		s.region = s.region[:0]
+	case markTitle:
+		if title := cleanTitle(s.t.title()); title != s.title {
+			s.title, s.titleSet = title, true
+		}
+	}
+}
+
+// setRegion makes region, as VT text, the library's scroll region; nil is
+// the whole screen. The sequence that sets a region also sends the cursor
+// home, so the cursor is put back where it was: on its cell, which is all
+// of its place but for a character waiting at the right edge to wrap. That
+// is lost here, where a region and a switch of screens meet it.
+func (s *Screen) setRegion(region []byte) {
+	x, y := s.t.cursor()
+	origin := s.t.mode(modeOrigin)
+	if origin {
+		// So that the position counts from the screen's corner.
+		s.t.setMode(modeOrigin, false)
+	}
+	if len(region) == 0 {
+		region = []byte("\x1b[r")
+	}
+	s.t.write(region)
+	s.t.write(strconv.AppendInt(append(strconv.AppendInt([]byte("\x1b["), int64(y+1), 10), ';'), int64(x+1), 10))
+	s.t.write([]byte{'H'})
+	if origin {
+		s.t.setMode(modeOrigin, true)
 	}
 }
 

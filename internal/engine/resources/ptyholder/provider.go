@@ -78,6 +78,10 @@ func mapErr(err error, internal string) error {
 		return resource.Errorf(resource.ErrUnsupported, e.Msg, "")
 	case CodeExhausted:
 		return resource.Errorf(resource.ErrTooLarge, "too many terminals", e.Msg)
+	case CodeRefused:
+		// The holder is on its way out, or the terminal was closed as it was made: asked
+		// again, the answer may be another.
+		return resource.Errorf(resource.ErrUnavailable, "terminal service is unavailable", e.Msg)
 	}
 	return resource.Errorf(resource.ErrInternal, internal, e.Msg)
 }

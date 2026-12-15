@@ -125,7 +125,11 @@ func TestStalledViewersCostTheTypistNothing(t *testing.T) {
 // A snapshot many times a subscriber's queue arrives whole while the program floods: what the
 // program writes after it does not throw it away, and the reader waits for the typist's.
 func TestSnapshotLargerThanAQueueArrivesWhole(t *testing.T) {
-	const pad = 3 << 20
+	pad := 3 << 20
+	if onEmulator(t) {
+		// The emulator's snapshot is as large as the megabyte of output before it makes it.
+		pad = 512 << 10
+	}
 	lim := Limits{SubQueue: 128 << 10, ResyncGap: 300 * time.Millisecond}
 	h := startHolder(t, func(tc *testConfig) { tc.Limits, tc.SnapshotPad = lim, pad })
 	id := termID()
@@ -149,7 +153,7 @@ func TestSnapshotLargerThanAQueueArrivesWhole(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("%d bytes; %+v", total, st)
-	if st.SnapshotsPeak < pad {
+	if st.SnapshotsPeak < int64(pad) {
 		t.Fatalf("no snapshot of %d bytes was on its way (%d): the test shows nothing", pad, st.SnapshotsPeak)
 	}
 	if n := late.snapshots(); n != 1 {

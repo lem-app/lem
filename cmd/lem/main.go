@@ -11,6 +11,7 @@ import (
 
 	"github.com/lem-app/lem/internal/engine/display"
 	"github.com/lem-app/lem/internal/engine/resources/ptyholder"
+	"github.com/lem-app/lem/internal/engine/resources/screen"
 )
 
 // Set at build time with -ldflags -X.
@@ -67,8 +68,10 @@ func runWith(newDeps depsFunc, args []string, stdin io.Reader, stdout, stderr io
 			return legacyEngineRun(stderr)
 		}
 	case holderCommand:
-		// No emulator is linked in yet: this holder answers the engine and creates no terminal.
-		return ptyholder.Main(args[1:], stderr, nil)
+		// The holder is the one command that keeps terminals' screens: nothing starts it yet.
+		newScreen, done := ptyholder.Emulator(screen.Limits{})
+		defer done()
+		return ptyholder.Main(args[1:], stderr, newScreen)
 	case "status":
 		if len(args) == 1 {
 			return runStatus(stdout, stderr)

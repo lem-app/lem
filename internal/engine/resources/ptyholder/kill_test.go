@@ -20,6 +20,7 @@ import (
 	"github.com/creack/pty"
 
 	"github.com/lem-app/lem/internal/engine/resources/internal/hostuser"
+	"github.com/lem-app/lem/internal/engine/resources/screen"
 )
 
 // hooked is the stand-in with a test's hand on what a screen is asked.
@@ -28,11 +29,16 @@ type hooked struct {
 	snapshot func()
 	resize   func(cols, rows uint16) error
 	closed   *atomic.Int32
+	// The screen has no snapshot to give this time.
+	none func() bool
 }
 
 func (h *hooked) Snapshot() []byte {
 	if h.snapshot != nil {
 		h.snapshot()
+	}
+	if h.none != nil && h.none() {
+		return nil
 	}
 	return h.standIn.Snapshot()
 }
@@ -65,6 +71,11 @@ func serveHere(t *testing.T, mod func(*Config)) (h *holderProc, stop func()) {
 		User:      hostuser.Account{UID: uint32(os.Getuid()), Home: filepath.Join(root, "home"), Shell: "/bin/sh"},
 		NewScreen: func(cols, rows uint16) (Screen, error) { return newStandIn(cols, rows), nil },
 		Env:       []string{"PATH=" + os.Getenv("PATH"), "PS1=$ ", "ENV="}}
+	if onEmulator(t) {
+		emulator, done := Emulator(screen.Limits{})
+		t.Cleanup(done)
+		cfg.NewScreen = countedScreens(emulator)
+	}
 	if mod != nil {
 		mod(&cfg)
 	}

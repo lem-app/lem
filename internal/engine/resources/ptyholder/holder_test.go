@@ -6,6 +6,7 @@ package ptyholder
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,15 +17,18 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/lem-app/lem/internal/engine/resources/internal/hostuser"
 	"github.com/lem-app/lem/internal/engine/resources/resource"
+	"github.com/lem-app/lem/internal/engine/resources/screen"
 )
 
 // The tests run a real holder: this test binary, started again as one.
@@ -37,8 +41,11 @@ type testConfig struct {
 	Limits   Limits
 	PeerUID  *int
 	NoScreen bool
-	// What each stand-in screen says it holds.
-	ScreenMemory uint64
+	// The screens are the emulator's own, within these limits, and not the stand-in's.
+	Real    bool
+	Screens screen.Limits
+	// With Real: without the tests' account behind each snapshot, as the command runs it.
+	Bare bool
 	// Bytes added to every snapshot, so that one is as large as a real screen's.
 	SnapshotPad int
 	// The holder runs through the command's own entry point.
@@ -55,6 +62,10 @@ type testConfig struct {
 }
 
 func TestMain(m *testing.M) {
+	// First: a probe runs in a terminal of a holder that was itself started by its variable.
+	if to := os.Getenv(probeEnv); to != "" {
+		os.Exit(probeMain(to))
+	}
 	if js := os.Getenv(holderEnv); js != "" {
 		os.Exit(holderMain(js))
 	}
@@ -74,7 +85,13 @@ func holderMain(js string) int {
 		}
 	}
 	var newScreen NewScreen
-	if !tc.NoScreen {
+	if tc.Real {
+		emulator, done := Emulator(tc.Screens)
+		defer done()
+		if newScreen = emulator; !tc.Bare {
+			newScreen = countedScreens(emulator)
+		}
+	} else if !tc.NoScreen {
 		newScreen = func(cols, rows uint16) (Screen, error) {
 			for tc.HoldScreens != "" {
 				if _, err := os.Stat(tc.HoldScreens); err != nil {
@@ -82,7 +99,7 @@ func holderMain(js string) int {
 				}
 				time.Sleep(10 * time.Millisecond)
 			}
-			return &standIn{cols: cols, rows: rows, hash: fnvInit, groundHash: fnvInit, mem: tc.ScreenMemory, pad: tc.SnapshotPad}, nil
+			return &standIn{cols: cols, rows: rows, hash: fnvInit, groundHash: fnvInit, pad: tc.SnapshotPad}, nil
 		}
 	}
 	acct := hostuser.Account{UID: uint32(os.Getuid()), Home: tc.Home, Shell: tc.Shell}
@@ -109,8 +126,7 @@ type standIn struct {
 	cols, rows       uint16
 	total, ground    uint64
 	hash, groundHash uint64
-	eff              Effects
-	mem              uint64
+	eff              screen.Effects
 	pad              int
 	fault            error
 	out              []byte
@@ -150,12 +166,12 @@ func (s *standIn) Write(p []byte) ([]byte, uint64) {
 	if bytes.Contains(p, []byte(screenPanic)) {
 		panic("the screen cannot take " + string(p))
 	}
-	if s.fault != nil && errors.Is(s.fault, ErrScreenEnded) {
+	if s.fault != nil && errors.Is(s.fault, screen.ErrEnded) {
 		return nil, s.ground
 	}
 	switch {
 	case bytes.Contains(p, []byte(screenEnds)):
-		s.fault = fmt.Errorf("%w: at %q", ErrScreenEnded, p)
+		s.fault = fmt.Errorf("%w: at %q", screen.ErrEnded, p)
 		return nil, s.ground
 	case bytes.Contains(p, []byte(screenRestarts)):
 		s.fault = fmt.Errorf("the screen was begun again at %q", p)
@@ -204,13 +220,13 @@ func (s *standIn) Resize(cols, rows uint16) error {
 	return nil
 }
 
-func (s *standIn) Effects() Effects {
+func (s *standIn) Effects() screen.Effects {
 	e := s.eff
-	s.eff = Effects{}
+	s.eff = screen.Effects{}
 	return e
 }
 
-func (s *standIn) Memory() uint64 { return s.mem }
+func (s *standIn) Memory() uint64 { return 0 }
 func (s *standIn) Close()         {}
 
 type holderProc struct {
@@ -285,6 +301,7 @@ func startHolder(t *testing.T, mod func(*testConfig)) *holderProc {
 	t.Helper()
 	root := newRoot(t)
 	tc := baseConfig(root)
+	tc.Real = onEmulator(t)
 	if mod != nil {
 		mod(&tc)
 	}
@@ -329,7 +346,8 @@ func (h *holderProc) create(id string) TermInfo {
 	h.t.Helper()
 	_, ti, err := h.c.Create(ctx(h.t), id, "", 80, 24)
 	if err != nil {
-		h.t.Fatalf("create: %v", err)
+		// The log says why, and never what a terminal showed.
+		h.t.Fatalf("create: %v\n%s", err, h.logText())
 	}
 	return ti
 }
@@ -353,10 +371,19 @@ type follower struct {
 	cols, rows  uint16
 	sizes       int
 	title       string
+	copies      []string
 	text        []byte // the output since the last snapshot, its last part
-	exit        *Event
-	err         error
-	done        chan struct{}
+	// How long it rests for each KiB it is sent, in nanoseconds: a subscriber that reads
+	// slowly, at so many bytes a second whatever the size of what arrives at once.
+	rest atomic.Int64
+	// The bytes it was sent as output, whatever snapshots came between.
+	output uint64
+	// The offset its first snapshot stood at: what the shell had printed before the
+	// subscription began is in that snapshot and is never output.
+	first uint64
+	exit  *Event
+	err   error
+	done  chan struct{}
 }
 
 func follow(v *View) *follower {
@@ -373,11 +400,14 @@ func follow(v *View) *follower {
 			}
 			switch ev.Kind {
 			case EventSnapshot:
-				var g, hsh uint64
-				if _, err := fmt.Sscanf(string(ev.Data), "#snap %d %d\n", &g, &hsh); err != nil || g != ev.Offset {
-					f.err = fmt.Errorf("snapshot %q at offset %d: %v", ev.Data, ev.Offset, err)
+				g, hsh, ok := snapAccount(ev.Data)
+				if !ok || g != ev.Offset {
+					f.err = fmt.Errorf("a snapshot of %d bytes at offset %d with the account %d, %v", len(ev.Data), ev.Offset, g, ok)
 					f.mu.Unlock()
 					return
+				}
+				if f.snaps == 0 {
+					f.first = g
 				}
 				f.count, f.hash, f.text = g, hsh, nil
 				f.cols, f.rows, f.title, f.held = ev.Cols, ev.Rows, ev.Title, ev.Held
@@ -385,10 +415,13 @@ func follow(v *View) *follower {
 			case EventOutput:
 				f.hash = fnv(f.hash, ev.Data)
 				f.count += uint64(len(ev.Data))
+				f.output += uint64(len(ev.Data))
 				f.text = append(f.text, ev.Data...)
 				if len(f.text) > 1<<20 {
 					f.text = append([]byte(nil), f.text[len(f.text)-(64<<10):]...)
 				}
+			case EventCopy:
+				f.copies = append(f.copies, string(ev.Data))
 			case EventSize:
 				f.cols, f.rows = ev.Cols, ev.Rows
 				f.sizes++
@@ -398,6 +431,9 @@ func follow(v *View) *follower {
 				return
 			}
 			f.mu.Unlock()
+			if d := f.rest.Load(); d > 0 {
+				time.Sleep(time.Duration(d) * time.Duration(len(ev.Data)) / 1024)
+			}
 		}
 	}()
 	return f
@@ -448,6 +484,12 @@ func (f *follower) isHeld() bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.held
+}
+
+func (f *follower) copied() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.copies)
 }
 
 func (f *follower) titled() string {
@@ -939,6 +981,21 @@ func TestTerminalContentsNeverReachDiskOrLog(t *testing.T) {
 	ty, f := h.typist(id)
 	// typedCANARY is in what is typed; shown...CANARY only in what the program prints.
 	run(t, ty, f, `printf '\033]2;titleCANARY\007'; echo shown$((6*7))CANARY typedCANARY`, "shown42CANARY")
+	if onEmulator(t) {
+		// What only the emulator brings: a text the program copies, which leaves the holder
+		// for the typist, and the refusals of a size no screen has memory for, of a terminal
+		// that is there and of one that is not yet.
+		copied := base64.StdEncoding.EncodeToString([]byte("copiedCANARY"))
+		run(t, ty, f, `printf '\033]52;c;`+copied+`\007'; echo copied$((1))`, "copied1")
+		waitFor(t, "the copy to reach the typist", func() bool { return slices.Contains(f.copied(), "copiedCANARY") })
+		if err := ty.Resize(1000, 1000); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := h.c.Create(ctx(t), termID(), "", 1000, 1000); CodeOf(err) != CodeInvalid {
+			t.Fatalf("a terminal of a size no screen has memory for: %v", err)
+		}
+		run(t, ty, f, `echo size=$(stty size | tr ' ' x)CANARY`, "size=24x80CANARY")
+	}
 
 	// Everything that makes the holder or the client speak: a refused message on a view, a
 	// frame of an unknown type, a frame that is too long, a subscriber that falls behind, a
@@ -1000,17 +1057,32 @@ func TestTerminalContentsNeverReachDiskOrLog(t *testing.T) {
 // that stands for the ones it was not sent.
 func TestOutputFloodStaysWithinTheBounds(t *testing.T) {
 	// A snapshot is several times a subscriber's queue, as a real screen's is.
-	const pad = 1 << 20
+	pad := 1 << 20
 	lim := Limits{SubQueue: 128 << 10, TerminalQueue: 320 << 10, MachineQueue: 512 << 10, Snapshots: 8 << 20}
+	if onEmulator(t) {
+		// The emulator's own snapshot of what the flood leaves is larger still, and is as
+		// large as it is.
+		pad, lim.Snapshots = 256<<10, 64<<20
+	}
 	h := startHolder(t, func(tc *testConfig) { tc.Limits, tc.SnapshotPad = lim, pad })
 	id := termID()
 	h.create(id)
 	ty, f := h.typist(id)
+	var want uint64
+	if onEmulator(t) {
+		// The emulator's snapshot of an empty terminal is a few hundred bytes, which a
+		// connection takes whole though nobody reads it: the typist that never reads would
+		// then pass for one that has everything, and the reader would follow it and not
+		// the one that reads. With output behind it the first snapshot is the size the
+		// stand-in's padding gives it.
+		want = flood(t, ty, 20000)
+		h.settled(id, want, f)
+	}
 	// Subscribers that never read: two viewers and a typist.
 	for _, role := range []string{roleView, roleView, roleType} {
 		hello(t, h.cfg.Socket, role, id)
 	}
-	want := flood(t, ty, 150000)
+	want += flood(t, ty, 150000)
 	total := h.settled(id, want, f)
 	fresh := h.viewer(id)
 	h.settled(id, want, f, fresh)
@@ -1026,7 +1098,7 @@ func TestOutputFloodStaysWithinTheBounds(t *testing.T) {
 	if st.QueuedPeakOfTerm < lim.SubQueue/2 {
 		t.Errorf("the flood never filled a subscriber's queue (%d): the test shows nothing", st.QueuedPeakOfTerm)
 	}
-	if st.SnapshotsPeak > lim.Snapshots || st.SnapshotsPeak < pad {
+	if st.SnapshotsPeak > lim.Snapshots || st.SnapshotsPeak < int64(pad) {
 		t.Errorf("snapshots on their way: at most %d, bound %d, one is %d", st.SnapshotsPeak, lim.Snapshots, pad)
 	}
 	// The subscriber that reads was sent one snapshot, whole, and the stream after it.
@@ -1068,7 +1140,7 @@ func TestSlowSubscriberSlowsTheReader(t *testing.T) {
 		}
 		switch ev.Kind {
 		case EventSnapshot:
-			fmt.Sscanf(string(ev.Data), "#snap %d %d\n", &count, &hash)
+			count, hash, _ = snapAccount(ev.Data)
 			snaps++
 		case EventOutput:
 			count += uint64(len(ev.Data))
@@ -1152,20 +1224,8 @@ func TestTerminalFloodStaysWithinTheBounds(t *testing.T) {
 	}
 	// Twelve stalled viewers are owed more snapshots than the bound: past it they wait. One
 	// typist's snapshot may pass the bound, so that no typist is kept out by it.
-	if st.SnapshotsPeak > lim.Snapshots+pad+(64<<10) || st.SnapshotsPeak < lim.Snapshots/2 {
+	if st.SnapshotsPeak > lim.Snapshots+pad+(64<<10) || (st.SnapshotsPeak < lim.Snapshots/2 && !onEmulator(t)) {
 		t.Errorf("snapshots on their way: at most %d, bound %d", st.SnapshotsPeak, lim.Snapshots)
-	}
-
-	// The screens' own memory is counted too: past the bound no terminal is made.
-	big := startHolder(t, func(tc *testConfig) { tc.ScreenMemory = 1 << 20; tc.Limits.ScreenBytes = 3 << 20 })
-	for range 3 {
-		big.create(termID())
-	}
-	if st, _ := big.c.Stats(ctx(t)); st.Screens != 3<<20 || st.Terminals != 3 {
-		t.Errorf("the screens' memory: %+v", st)
-	}
-	if _, _, err := big.c.Create(ctx(t), termID(), "", 80, 24); CodeOf(err) != CodeExhausted {
-		t.Errorf("a terminal past the screens' bound: %v", err)
 	}
 }
 

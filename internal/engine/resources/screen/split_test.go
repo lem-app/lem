@@ -26,6 +26,10 @@ type splitCase struct {
 	Hex  string  `json:"hex"`
 	Cuts [][]int `json:"cuts,omitempty"`
 	Long bool    `json:"long,omitempty"`
+	// A snapshot that xterm.js is fed before Hex as the frame feeds one:
+	// between the frame's own reset and its own end of a snapshot, which
+	// split.mjs takes from the frame's source.
+	Snapshot *string `json:"snapshot,omitempty"`
 }
 
 type splitResult struct {
@@ -76,17 +80,17 @@ func inXterm(t *testing.T, cases []splitCase) []splitResult {
 // byte is 0x80 when the cut falls after that byte, and reads on from the
 // byte after the character. QUJD is "ABC".
 var cutAttacks = []string{
-	"\x1b]52\xe2\x80\x9d;c;QUJD\x07",         // the character ends the number, until it is lost
-	"\x1b\xe2\x80\x9d]52;c;QUJD\x07",         // the character ends the escape, until it is lost
-	"\x1b]\xe2\x80\x9d52;c;QUJD\x07",         // before the number
-	"\x1b]5\xe2\x80\x9d2;c;QUJD\x1b\\",       // inside it
-	"\u009d52\xe2\x80\x9d;c;QUJD\u009c",      // begun and ended in 8 bits
-	"\x1b]52\xf0\x90\x80\x80;c;QUJD\x07",     // four bytes
-	"\x1b]52\xf0\x9f\x80\x80;c;QUJD\x1b\\",   //
-	"\x1b\xf0\x90\x80\xa0]52;c;QUJD\x07",     //
-	"\x1b]52\xe1\x80\x80;c;QUJD\x07",         //
+	"\x1b]52\xe2\x80\x9d;c;QUJD\x07",          // the character ends the number, until it is lost
+	"\x1b\xe2\x80\x9d]52;c;QUJD\x07",          // the character ends the escape, until it is lost
+	"\x1b]\xe2\x80\x9d52;c;QUJD\x07",          // before the number
+	"\x1b]5\xe2\x80\x9d2;c;QUJD\x1b\\",        // inside it
+	"\u009d52\xe2\x80\x9d;c;QUJD\u009c",       // begun and ended in 8 bits
+	"\x1b]52\xf0\x90\x80\x80;c;QUJD\x07",      // four bytes
+	"\x1b]52\xf0\x9f\x80\x80;c;QUJD\x1b\\",    //
+	"\x1b\xf0\x90\x80\xa0]52;c;QUJD\x07",      //
+	"\x1b]52\xe1\x80\x80;c;QUJD\x07",          //
 	"\x1b]52\xe2\x80\x9d\xe2\x80\x9d;c;?\x07", // two of them, and a query
-	"\x1b\x00\xe2\x80\x9d\x00]52;c;QUJD\x07", // with control characters around it
+	"\x1b\x00\xe2\x80\x9d\x00]52;c;QUJD\x07",  // with control characters around it
 	"\x1b\xe2\x80\x9d\xe2\x80\x9d]52;;QUJD\x07",
 }
 
@@ -109,9 +113,9 @@ var cutForms = []string{
 	"\x1b^\xe2\x80\x9d]52;c;QUJD\x07",
 	"\x1bX\xe2\x80\x9d\u009d52;c;QUJD\x07",
 	"\x1b(\xe2\x80\x9d\x1b]52;c;QUJD\x07",
-	"\x1b]52;c;QU\xe2\x80\x9dJD\x07",       // in the text
-	"\x1b]52;\xe2\x80\x9d;QUJD\x07",        // in the targets
-	"\xe2\x80\x1b]52;c;QUJD\x07",           // before the string
+	"\x1b]52;c;QU\xe2\x80\x9dJD\x07", // in the text
+	"\x1b]52;\xe2\x80\x9d;QUJD\x07",  // in the targets
+	"\xe2\x80\x1b]52;c;QUJD\x07",     // before the string
 	"\x1b]0;t\xe2\x80\x9d\x1b]52;c;QUJD\x07",
 	"\x1b]0\xe2\x80\x9d;\x1b]52;c;QUJD\x07",
 	"\x1b]7501\xe2\x80\x9d;state=working\x1b]52;c;QUJD\x07",
@@ -163,29 +167,30 @@ func TestNoCutMakesAClipboardString(t *testing.T) {
 		}
 		add(source{in, "snapshot", false}, s.Snapshot())
 		// And what a browser is sent that attaches after any count of the
-		// bytes: the frame's reset, the snapshot, and what was handed on
-		// from the snapshot's offset, each in a write of its own.
+		// bytes: the frame's reset, the snapshot, the frame's end of one,
+		// and what was handed on from the snapshot's offset, each in a
+		// write of its own.
 		for at := 1; at < len(in); at++ {
 			j := newScreen(t, 80, 24)
 			first, ground := j.Write([]byte(in[:at]))
 			tail := bytes.Clone(first)
-			snap := append([]byte("\x18\x1bc\x1b[?25h"), j.Snapshot()...)
+			snap := hex.EncodeToString(j.Snapshot())
 			rest, _ := j.Write([]byte(in[at:]))
 			j.Close()
 			tail = append(tail, rest...)[ground:]
-			cuts := []int{len(snap)}
+			cuts := []int{}
 			if n := len(first) - int(ground); n > 0 && n < len(tail) {
-				cuts = append(cuts, len(snap)+n)
+				cuts = append(cuts, n)
 			}
 			if len(tail) == 0 {
 				continue
 			}
-			h := hex.EncodeToString(append(snap, tail...))
-			if seen["join"+h] {
+			h := hex.EncodeToString(tail)
+			if seen["join"+snap+h] {
 				continue
 			}
-			seen["join"+h] = true
-			cases = append(cases, splitCase{Hex: h, Cuts: [][]int{cuts}})
+			seen["join"+snap+h] = true
+			cases = append(cases, splitCase{Hex: h, Cuts: [][]int{cuts}, Snapshot: &snap})
 			from = append(from, source{in, "join", false})
 		}
 	}
