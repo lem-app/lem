@@ -145,9 +145,14 @@ curl -fsSL https://lem.gg/install.sh | sh -s -- --cp https://lem.example.org    
 ```
 
 A release candidate is installed only by name: `sh -s -- --version vX.Y.Z-rc.N` on a new machine,
-`lem update --version vX.Y.Z-rc.N` on an installed one. Without `--version` both take the latest
-stable release and refuse a candidate, and a machine on a candidate moves to `X.Y.Z` with a plain
-`lem update` once it is published.
+`lem update --version vX.Y.Z-rc.N` on an installed one. Without `--version` both fetch the latest
+stable release, and refuse a fetched release that is a candidate; a release in a local directory
+given by flag (`lem update --from DIR`) is taken as asked. On a machine running a candidate:
+
+- a plain `lem update` before `X.Y.Z` is published is refused, because the latest stable release
+  is older than the candidate, and nothing changes;
+- a plain `lem update` once `X.Y.Z` is published moves it to `X.Y.Z`;
+- going from one candidate to the next (`rc.1` to `rc.2`) needs `--version` again.
 
 The cautious path, which is what actually protects a first install: fetch
 `install.sh` and `install.sh.minisig` (from either place), compare the key published at

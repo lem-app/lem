@@ -151,6 +151,16 @@ else
   fi
   list="$(cat "$WORK/out/publish.list")"
 fi
+# The gate checks the directory against its own manifest. Only this ties it to
+# the tag: without it another release's signed files, a candidate's among them,
+# would go out under this tag. The manifest's second and third lines are its
+# version and commit (internal/release/manifest.go).
+m_version="$(sed -n '2s/^version //p' "$V/lem-release.txt")"
+m_commit="$(sed -n '3s/^commit //p' "$V/lem-release.txt")"
+[ "$m_version" = "$VERSION" ] ||
+  die "$DIR holds release ${m_version:-of no version}, not $VERSION, the version of the tag $TAG: nothing was published"
+[ "$m_commit" = "$SHA" ] ||
+  die "$DIR was built from commit ${m_commit:-unknown}, not $SHA: nothing was published"
 files=()
 while read -r n; do
   [ -n "$n" ] || continue

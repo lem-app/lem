@@ -143,6 +143,25 @@ func TestUpdateWithoutAVersionRefusesACandidate(t *testing.T) {
 	}
 }
 
+// A lone "v" names no version: read as "none asked for", it would take whatever is served.
+func TestUpdateRefusesAVersionThatIsOnlyV(t *testing.T) {
+	for _, served := range []string{"0.2.0", "0.2.0-rc.1"} {
+		m := installed(t, "0.1.0")
+		rs := newReleaseServer(t, m.Release(spec(served)))
+		err := fetching(m, rs, "/rel").Update(ctx, install.UpdateOptions{Version: "v"})
+		if !errors.Is(err, install.ErrFetch) || !strings.Contains(err.Error(), "is not a release version") {
+			t.Fatalf("%s served: %v\n%s", served, err, m.Lines())
+		}
+		if got := link(t, lib(m, "current")); got != "0.1.0" {
+			t.Fatalf("%s served: current -> %q", served, got)
+		}
+		if len(rs.paths) != 0 {
+			t.Fatalf("%s served: requested %v", served, rs.paths)
+		}
+		noStaging(t, m)
+	}
+}
+
 func TestUpdateToACandidateByVersion(t *testing.T) {
 	m := installed(t, "0.1.0")
 	rs := newReleaseServer(t, m.Release(spec("0.2.0-rc.1")))
