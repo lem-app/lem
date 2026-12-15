@@ -62,13 +62,14 @@ interface B {
   keyP: Promise<KeyTimes>;
   shownP: Promise<Shown>;
   waitFor(text: string): Promise<{ at: number; rendered: number }>;
+  watchAsks(on: boolean): number;
   wire(): Promise<Wire>;
 }
 
 export function benchHook(): string {
   return `(() => {
   if (location.pathname !== '/__bb/term') return;
-  const B = { term: null, pcs: [], written: 0, renders: 0, key: null, keyP: null, connected: 0, firstMessage: 0, lastParsed: 0, lastRender: 0, frameStart: Date.now() };
+  const B = { term: null, pcs: [], written: 0, renders: 0, parses: 0, asks: 0, asking: false, key: null, keyP: null, connected: 0, firstMessage: 0, lastParsed: 0, lastRender: 0, frameStart: Date.now() };
   Object.defineProperty(window, '__tb', { value: B });
   // One listener a channel, gone after the first message: when the machine was first heard from.
   const heard = (ch) => {
@@ -159,13 +160,20 @@ export function benchHook(): string {
       }
     }, 4);
   };
+  // The mark is a short line of its own, and a result of some length and the
+  // prompt follow it: a screenful back from the cursor holds it at any width
+  // a terminal has. Looked for only after xterm parsed something new, so a
+  // flood pays for one look every 4 ms at most.
   B.waitFor = (text) => new Promise((res) => {
+    let seen = -1;
     const timer = setInterval(() => {
+      if (B.parses === seen) return;
+      seen = B.parses;
       const t = B.term;
       const b = t.buffer.active;
       let found = false;
-      for (let y = b.baseY + b.cursorY; y >= 0 && y >= b.baseY + b.cursorY - 3; y--) {
-        if ((b.getLine(y)?.translateToString(true) ?? '').includes(text)) found = true;
+      for (let y = b.baseY + b.cursorY; y >= 0 && y > b.baseY + b.cursorY - t.rows && !found; y--) {
+        found = (b.getLine(y)?.translateToString(true) ?? '').includes(text);
       }
       if (!found) return;
       clearInterval(timer);
@@ -179,6 +187,14 @@ export function benchHook(): string {
       }
     }, 4);
   });
+  // Cursor position requests handed to xterm while this is on: none means the
+  // machine answered them itself. One cut in two by a write's end is missed.
+  const latin = new TextDecoder('latin1');
+  B.watchAsks = (on) => {
+    B.asking = on;
+    if (on) B.asks = 0;
+    return B.asks;
+  };
   B.wire = async () => {
     const w = { connections: 0, channel: 0, messages: 0, transport: 0, xterm: B.written, renders: B.renders };
     for (const pc of B.pcs) {
@@ -222,8 +238,10 @@ export function benchHook(): string {
             if (k.tWrite === 0) k.tWrite = performance.now();
             mine = true;
           }
+          if (B.asking) B.asks += (typeof data === 'string' ? data : latin.decode(data)).split('\\x1b[6n').length - 1;
           return super.write(data, () => {
             B.lastParsed = Date.now();
+            B.parses++;
             if (mine && k.tParsed === 0) keyParsed(k);
             cb?.();
           });
@@ -250,4 +268,5 @@ export const keyTimes = (f: Frame): Promise<KeyTimes> => f.evaluate(() => (windo
 export const shown = (f: Frame): Promise<Shown> => f.evaluate(() => (window as unknown as { __tb: B }).__tb.shownP);
 export const waitFor = (f: Frame, text: string): Promise<{ at: number; rendered: number }> =>
   f.evaluate((t) => (window as unknown as { __tb: B }).__tb.waitFor(t), text);
+export const watchAsks = (f: Frame, on: boolean): Promise<number> => f.evaluate((o) => (window as unknown as { __tb: B }).__tb.watchAsks(o), on);
 export const wire = (f: Frame): Promise<Wire> => f.evaluate(() => (window as unknown as { __tb: B }).__tb.wire());

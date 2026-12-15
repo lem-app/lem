@@ -60,8 +60,16 @@ It reaches a terminal only through the dashboard, the terminal frame
 ([`tests/bench/`](tests/bench/term.bench.ts)) and a program run in the terminal
 ([`termload/`](termload/main.go)), and it sorts the machine's processes by their names, so it
 measures whatever keeps the terminals on the machine without a change. The report
-(`e2e/out/term-bench/playwright-bench/term-bench/report.md`) says what starts and stops each
-clock, how many runs were thrown away and kept, and the load the machine was under.
+(`e2e/bench-out/playwright-bench/term-bench/report.md`, or under `TERM_BENCH_OUT`) says what
+starts and stops each clock, how many runs were thrown away and kept, and the load the machine
+was under just before the first section. Its directory is beside `e2e/out`, which
+`scripts/e2e.sh` empties at each start. The sizes (`TERM_BENCH_MB`, `TERM_BENCH_TERMINALS` and
+the others the script's header lists) have bounds, and a size outside them is refused.
+
+The query figure is of the terminal server, not of the path to the browser. The report counts
+the requests the browser's xterm was handed: with tmux there are none, as tmux answers a
+program's cursor position request on the machine itself, so the figure is the same direct and
+relayed. It compares one terminal server with another.
 
 What it does not measure: the time from the frame's paint to light on a display (the browser is
 headless); packet loss; more than one browser on a terminal. The browser, the engine and the

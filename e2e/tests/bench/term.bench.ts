@@ -13,13 +13,16 @@ import { expect, test, type BrowserContext, type Frame, type Page } from '@playw
 import {
   activateFrame, closeTab, createTerminal, go, machineId, open, openButton, relayOnly, resourceFrame, signIn, sleep, tab, type Res,
 } from '../lib/lem.ts';
-import { armKey, expectRows, hasTerm, hookBench, keyTimes, rows, shown, waitFor, wire, type KeyTimes, type Shown, type Wire } from './hook.ts';
+import { armKey, expectRows, hasTerm, hookBench, keyTimes, rows, shown, waitFor, watchAsks, wire, type KeyTimes, type Shown, type Wire } from './hook.ts';
 
-const num = (name: string, d: number): number => {
+// The same bounds scripts/term-bench.sh refuses by before anything is built;
+// here for a run started another way. Above them a run takes hours, fills the
+// machine's memory with terminals, or waits out the control plane's limits.
+const num = (name: string, d: number, least: number, most: number, whole = true): number => {
   const v = process.env[name];
   if (v === undefined || v === '') return d;
   const n = Number(v);
-  if (!Number.isFinite(n) || n < 0) throw new Error(`${name} is ${v}, not a number`);
+  if (!Number.isFinite(n) || n < least || n > most || (whole && !Number.isInteger(n))) throw new Error(`${name} is ${least} to ${most}, not ${v}`);
   return n;
 };
 const SECTIONS = ['key', 'query', 'throughput', 'cost', 'attach', 'memory'] as const;
@@ -28,12 +31,13 @@ const only = (process.env.TERM_BENCH_ONLY ?? '').split(/[\s,]+/).filter((s) => s
 for (const s of only) if (!(SECTIONS as readonly string[]).includes(s)) throw new Error(`TERM_BENCH_ONLY: ${s} is not one of ${SECTIONS.join(', ')}`);
 const wanted = (s: Section): boolean => only.length === 0 || only.includes(s);
 const PATH = process.env.TERM_BENCH_PATH === 'relay' ? 'relay' : 'direct';
-const KEYS = num('TERM_BENCH_KEYS', 300);
-const QUERIES = num('TERM_BENCH_QUERIES', 500);
-const MB = num('TERM_BENCH_MB', 16);
-const RUNS = num('TERM_BENCH_RUNS', 5);
-const ATTACHES = num('TERM_BENCH_ATTACHES', 4);
-const TERMINALS = num('TERM_BENCH_TERMINALS', 50);
+const KEYS = num('TERM_BENCH_KEYS', 300, 1, 5000);
+const QUERIES = num('TERM_BENCH_QUERIES', 500, 1, 20_000);
+const MB = num('TERM_BENCH_MB', 16, 0.1, 256, false);
+const RUNS = num('TERM_BENCH_RUNS', 5, 1, 50);
+const ATTACHES = num('TERM_BENCH_ATTACHES', 4, 1, 20);
+// Two at least: the history is printed in terminals no browser is on, and one terminal has none.
+const TERMINALS = num('TERM_BENCH_TERMINALS', 50, 2, 200);
 const HISTORY = 10_000;
 const SCROLLBACK = 5000;
 /** Lines a second of the steady background output. */
@@ -278,6 +282,10 @@ async function keySection(t: T): Promise<Record<string, Keys>> {
 
 interface Query extends Sum {
   lost: number;
+  /** Answers that came after their two seconds, read away before the next request. */
+  late: number;
+  /** Requests xterm in the browser was handed. */
+  browser: number;
   rate: number;
   floor_ms: number;
   load: string;
@@ -289,8 +297,9 @@ async function querySection(t: T): Promise<Query[]> {
     await clear(t);
     // A short run first, thrown away: the first answers pay for cold caches.
     await run<Query>(t, `termload query -n 30 -gap 5ms -rate ${rate}`);
+    await watchAsks(t.f, true);
     const q = await run<Query>(t, `termload query -n ${QUERIES} -gap 10ms -rate ${rate}`, 60_000 + QUERIES * 2100);
-    out.push({ ...q, load: load() });
+    out.push({ ...q, browser: await watchAsks(t.f, false), load: load() });
   }
   await clear(t);
   return out;
@@ -381,8 +390,10 @@ async function throughputSection(t: T): Promise<Flood[]> {
 // ------------------------------------------------- what the hook itself costs
 
 /** Enter pressed to the end mark in the DOM renderer's rows, seen from here every 20 ms: a clock that needs no hook. */
-async function fromOutside(page: Page, f: Frame, mb: number): Promise<number> {
+async function fromOutside(page: Page, f: Frame, mb: number, hooked: boolean): Promise<number> {
   const id = nextId();
+  // The hook's own watch for the end mark is part of what it costs.
+  if (hooked) void waitFor(f, `TBEND${id}`).catch(() => {});
   await page.keyboard.type(`termload print -kind text -mb ${mb} -id ${id}`);
   const t0 = Date.now();
   await page.keyboard.press('Enter');
@@ -405,14 +416,14 @@ interface Cost {
 async function costSection(t: T, browser: import('@playwright/test').Browser): Promise<Cost> {
   const renderer = await t.f.evaluate(() => document.getElementById('terminal')?.dataset['renderer'] ?? '');
   if (renderer !== 'dom') return { hooked_s: [], bare_s: [], mb: MB, note: `not taken: the ${renderer} renderer keeps no text in the DOM to read without the hook` };
-  const series = async (page: Page, f: Frame): Promise<number[]> => {
+  const series = async (page: Page, f: Frame, hooked: boolean): Promise<number[]> => {
     const s: number[] = [];
-    await fromOutside(page, f, Math.min(MB, 2));
-    for (let i = 0; i < RUNS; i++) s.push(await fromOutside(page, f, MB));
+    await fromOutside(page, f, Math.min(MB, 2), hooked);
+    for (let i = 0; i < RUNS; i++) s.push(await fromOutside(page, f, MB, hooked));
     return s;
   };
   await clear(t);
-  const hooked_s = await series(t.page, t.f);
+  const hooked_s = await series(t.page, t.f, true);
   // Two browsers on one terminal would each be sent the output: the hooked one lets go first.
   await closeTab(t.page, t.r);
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
@@ -424,7 +435,7 @@ async function costSection(t: T, browser: import('@playwright/test').Browser): P
     await open(page, t.r);
     const f = await resourceFrame(page, t.r);
     await focus(page, f);
-    bare_s = await series(page, f);
+    bare_s = await series(page, f, false);
     await closeTab(page, t.r);
   } finally {
     await context.close();
@@ -687,15 +698,23 @@ function report(r: Results): string {
       `A program in the terminal writes a cursor position request (\`ESC [ 6 n\`) and reads its standard input until the \`R\` that ends the answer; the clock is the program's, from before the write to after that read, ${QUERIES} times 10 ms apart after 30 thrown away. The floor is the same clock around the same two system calls through a pipe.`,
       '',
     );
-    o.push(`meanwhile | ${LAT_HEAD} | unanswered in 2 s | floor | load`, `--- | ${LAT_RULE} | ---: | ---: | ---`);
-    for (const q of r.query) o.push(`${q.rate === 0 ? 'nothing printing' : `${q.rate} lines/s printing`} | ${lat(q, f3)} | ${q.lost} | ${f3(q.floor_ms)} | ${q.load}`);
-    o.push('');
+    const asked = r.query.reduce((a, q) => a + q.n + q.lost, 0);
+    const browser = r.query.reduce((a, q) => a + q.browser, 0);
+    o.push(
+      browser === 0
+        ? `**Who answers.** Of the ${asked} requests, xterm in the browser was handed none: what keeps the terminal on the machine answered them there, and neither request nor answer crossed to the browser. So this figure is of the terminal server alone, it is the same whatever the path to the browser (direct or relayed), and it says nothing of that path; it compares one terminal server with another. The environment above names the terminal server.`
+        : `**Who answers.** Of the ${asked} requests, xterm in the browser was handed ${browser} or more: on this path a request crosses to the browser, so the figure includes the path there and back wherever the browser's answer is the one the program reads.`,
+      '',
+    );
+    o.push(`meanwhile | ${LAT_HEAD} | unanswered in 2 s | answered late | floor | load`, `--- | ${LAT_RULE} | ---: | ---: | ---: | ---`);
+    for (const q of r.query) o.push(`${q.rate === 0 ? 'nothing printing' : `${q.rate} lines/s printing`} | ${lat(q, f3)} | ${q.lost} | ${q.late} | ${f3(q.floor_ms)} | ${q.load}`);
+    o.push('', 'An answer that comes after its 2 s is read away before the next request and counted as late, never taken for the next one.', '');
   }
 
   if (r.throughput !== undefined) {
     o.push('## 3 and 5. Throughput, CPU and bytes on the wire', '');
     o.push(
-      `A program writes ${MB} MiB to the terminal in 128 KiB writes and then an end mark. **Program** is its own time from the first write to the last returning: a terminal that takes the bytes slower than they are made holds it up there. **Buffer** is from the program's first write to the end mark on the rows of xterm's buffer (looked for every 4 ms between xterm's parse slices); **render** is to xterm's render of it. The two clocks are the machine's and the browser's wall clocks, which here are one host's. **Behind** is buffer less program: what was still on its way when the program was done. The screen must end with the program's last lines in order above the end mark. One run thrown away first, ${RUNS} kept; ± is the standard deviation over them.`,
+      `A program writes ${MB} MiB to the terminal in 128 KiB writes and then an end mark. **Program** is its own time from the first write to the last returning: a terminal that takes the bytes slower than they are made holds it up there. **Buffer** is from the program's first write to the end mark on the rows of xterm's buffer (a line of its own, looked for every 4 ms in the screenful above the cursor); **render** is to xterm's render of it. The two clocks are the machine's and the browser's wall clocks, which here are one host's. **Behind** is buffer less program: what was still on its way when the program was done. The screen must end with the program's last lines in order above the end mark. One run thrown away first, ${RUNS} kept; ± is the standard deviation over them.`,
       '',
     );
     o.push(
@@ -728,7 +747,7 @@ function report(r: Results): string {
       const h = summarize(r.cost.hooked_s);
       const b = summarize(r.cost.bare_s);
       o.push(
-        `The same ${r.cost.mb} MiB of mixed text, timed without the hook's help: from Enter pressed to the end mark in the DOM renderer's rows, read from outside the page every 20 ms. With the hook in the page: ${f2(h.p50)} s median (${f2(h.min)} to ${f2(h.max)}, n ${h.n}). In a browser context with no hook at all: ${f2(b.p50)} s median (${f2(b.min)} to ${f2(b.max)}, n ${b.n}). The hook wraps \`xterm.write\` to count bytes and stamp two times, and holds a subclass of \`RTCPeerConnection\` to read its statistics; per key its own check is in the table above.`,
+        `The same ${r.cost.mb} MiB of mixed text, timed without the hook's help: from Enter pressed to the end mark in the DOM renderer's rows, read from outside the page every 20 ms. With the hook in the page: ${f2(h.p50)} s median (${f2(h.min)} to ${f2(h.max)}, n ${h.n}). In a browser context with no hook at all: ${f2(b.p50)} s median (${f2(b.min)} to ${f2(b.max)}, n ${b.n}). The hook wraps \`xterm.write\` to count bytes and stamp two times, looks for the end mark every 4 ms, and holds a subclass of \`RTCPeerConnection\` to read its statistics; per key its own check is in the table above.`,
         '',
       );
     }

@@ -175,13 +175,15 @@ var words = strings.Fields("build compile link cache module request response wor
 	"src/main.go:42 internal/engine/host.go:318 ./cmd/lem node_modules/.bin/vite /usr/local/bin " +
 	"größe naïve café 設定 端末 出力 ├── └── │ → ✓ ✗")
 
+// The size cat and most programs hand to write at once.
+const block = 128 << 10
+
 // text is what a build or a test run prints: numbered lines of uneven length,
 // some coloured, some with characters outside ASCII and some two cells wide.
 // The same seed every time, so every run and every terminal server gets the
-// same bytes.
-func text(size int) ([]byte, int) {
+// same bytes. It sends them a block at a time and then the count of lines.
+func text(size int, out chan<- []byte) int {
 	var b bytes.Buffer
-	b.Grow(size + 256)
 	x := uint32(0x2545f491)
 	next := func() uint32 {
 		x ^= x << 13
@@ -190,8 +192,9 @@ func text(size int) ([]byte, int) {
 		return x
 	}
 	n := 0
-	for b.Len() < size {
+	for made := 0; made < size; {
 		n++
+		at := b.Len()
 		fmt.Fprintf(&b, "%07d ", n)
 		colour := next()%8 == 0
 		if colour {
@@ -207,48 +210,84 @@ func text(size int) ([]byte, int) {
 			b.WriteString("\x1b[0m")
 		}
 		b.WriteByte('\n')
+		made += b.Len() - at
+		for b.Len() >= block {
+			out <- bytes.Clone(b.Next(block))
+		}
 	}
-	return b.Bytes(), n
+	if b.Len() > 0 {
+		out <- bytes.Clone(b.Bytes())
+	}
+	return n
 }
 
+// The most megabytes of one load: scripts/term-bench.sh refuses more, and a
+// larger number typed at a prompt is a slip.
+const mostMB = 1024
+
 // print writes the load as fast as the terminal takes it and says how long
-// that took. The bytes are made before the clock starts.
+// that took. The bytes are made on another thread, a few megabytes ahead of
+// the writes and never the whole load in memory; the clock starts once that
+// lead is there, and making them is far faster than any terminal takes them,
+// so the writes do not wait for it.
 func print(id, kind string, mb float64) (map[string]any, error) {
+	if !(mb > 0 && mb <= mostMB) {
+		return nil, fmt.Errorf("-mb is above 0 and at most %d, not %v", mostMB, mb)
+	}
 	size := int(mb * (1 << 20))
-	var data []byte
-	var count int
+	ahead := make(chan []byte, 32)
+	count := make(chan int, 1)
 	switch kind {
 	case "text":
-		data, count = text(size)
+		go func() {
+			n := text(size, ahead)
+			close(ahead)
+			count <- n
+		}()
 	case "yes":
-		data = bytes.Repeat([]byte("y\n"), size/2)
-		count = size / 2
+		size -= size % 2
+		y := bytes.Repeat([]byte("y\n"), block/2)
+		go func() {
+			for rest := size; rest > 0; rest -= min(rest, block) {
+				ahead <- y[:min(rest, block)]
+			}
+			close(ahead)
+			count <- size / 2
+		}()
 	default:
 		return nil, fmt.Errorf("kind is text or yes, not %s", kind)
 	}
-	writes := 0
+	for len(ahead) < cap(ahead) && len(count) == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	writes, total := 0, 0
 	start := time.Now()
-	// The size cat and most programs hand to write at once.
-	for rest := data; len(rest) > 0; {
-		c := min(len(rest), 128<<10)
-		w, err := unix.Write(1, rest[:c])
-		if err != nil && err != unix.EINTR && err != unix.EAGAIN {
-			return nil, err
-		}
-		if w > 0 {
-			rest = rest[w:]
-			writes++
+	for rest := range ahead {
+		total += len(rest)
+		for len(rest) > 0 {
+			w, err := unix.Write(1, rest)
+			if err != nil && err != unix.EINTR && err != unix.EAGAIN {
+				return nil, err
+			}
+			if w > 0 {
+				rest = rest[w:]
+				writes++
+			}
 		}
 	}
 	end := time.Now()
+	// On a line of its own and short, so no width of terminal wraps it.
 	fmt.Printf("TBEND%s\n", id)
 	return map[string]any{
-		"kind": kind, "bytes": len(data), "lines": count, "writes": writes,
+		"kind": kind, "bytes": total, "lines": <-count, "writes": writes,
 		"start_ms": float64(start.UnixMicro()) / 1000, "end_ms": float64(end.UnixMicro()) / 1000,
 	}, nil
 }
 
 func lines(id string, n int) (map[string]any, error) {
+	if n < 0 || n > 1_000_000 {
+		return nil, fmt.Errorf("-n is at most 1000000, not %d", n)
+	}
 	var b bytes.Buffer
 	for i := 1; i <= n; i++ {
 		fmt.Fprintf(&b, "H%06d the quick brown fox jumps over the lazy dog 0123456789\n", i)
@@ -317,8 +356,23 @@ func query(n int, gap time.Duration, rate int) (map[string]any, error) {
 	buf := make([]byte, 64)
 	samples := make([]float64, 0, n)
 	lost := 0
+	late := 0
 	for i := 0; i < n; i++ {
 		time.Sleep(gap)
+		// An answer that comes after its two seconds must not be taken for the
+		// next request's: whatever is waiting is read away, and counted.
+		for {
+			fds := []unix.PollFd{{Fd: 0, Events: unix.POLLIN}}
+			if k, err := unix.Poll(fds, 0); err == unix.EINTR {
+				continue
+			} else if k <= 0 {
+				break
+			}
+			if c, _ := unix.Read(0, buf); c <= 0 {
+				break
+			}
+			late++
+		}
 		t0 := time.Now()
 		if _, err := unix.Write(1, ask); err != nil {
 			return nil, err
@@ -342,6 +396,7 @@ func query(n int, gap time.Duration, rate int) (map[string]any, error) {
 	}
 	out := summary(samples)
 	out["lost"] = lost
+	out["late"] = late
 	out["rate"] = rate
 	out["floor_ms"] = floor()
 	return out, nil

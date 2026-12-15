@@ -486,8 +486,35 @@ for ph in $PHASES; do
     # scripts/term-bench.sh's measurements, with its TERM_BENCH_* settings. No
     # lane has this phase: it asserts nothing about Lem.
     bench)
-      bench_env=()
-      for v in "${!TERM_BENCH_@}"; do bench_env+=("$v=${!v}"); done
+      # Quiet is judged here and not when the script started: the build is
+      # behind, the machines are enrolled, and the first figure is next. Busy
+      # is another harness run's containers, or a load average above an eighth
+      # of the processors: the browser, the engine and the terminal server
+      # each want a core to themselves.
+      bench_others() { docker ps --filter "label=$LEM_LABEL" --format '{{.Names}}' | grep -vc "^$E2E_PROJECT-" || true; }
+      bench_busy() {
+        local limit
+        limit="$(($(nproc) / 8))"
+        [ "$(bench_others)" != 0 ] || awk -v l="$((limit > 0 ? limit : 1))" '{ exit !($1 > l) }' /proc/loadavg
+      }
+      # The build's own load takes a minute to leave the average.
+      waited=0
+      while bench_busy && [ "$waited" -lt "$([ -n "${TERM_BENCH_WAIT:-}" ] && echo 1800 || echo 60)" ]; do
+        [ "$((waited % 300))" != 0 ] || say "waiting for a quiet machine: load $(cut -d' ' -f1-3 /proc/loadavg); containers of other harness runs: $(bench_others)"
+        sleep 15
+        waited=$((waited + 15))
+      done
+      if bench_busy; then
+        bench_host="TAKEN UNDER LOAD: load average $(cut -d' ' -f1-3 /proc/loadavg) and $(bench_others) containers of other harness runs just before the first section"
+      else
+        bench_host="quiet just before the first section: load average $(cut -d' ' -f1-3 /proc/loadavg), no other harness run"
+      fi
+      say "$bench_host"
+      # By name: the runner has no use for a path on the host.
+      bench_env=("TERM_BENCH_HOST=$bench_host")
+      for v in TERM_BENCH_ONLY TERM_BENCH_PATH TERM_BENCH_KEYS TERM_BENCH_QUERIES TERM_BENCH_MB TERM_BENCH_RUNS TERM_BENCH_ATTACHES TERM_BENCH_TERMINALS; do
+        [ -z "${!v:-}" ] || bench_env+=("$v=${!v}")
+      done
       phase bench playwright env "${bench_env[@]}" pnpm exec playwright test --config=bench/playwright.config.ts
       ;;
     # Last: it checks what every earlier phase asked the resolvers.
