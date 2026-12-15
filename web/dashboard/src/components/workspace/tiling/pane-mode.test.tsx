@@ -155,6 +155,24 @@ describe('usePaneMode: a terminal’s focus_out', () => {
     expect(mode(), 'the fifth focus_out in a second was taken').toBe('');
   });
 
+  it('unmounted in pane mode: no timer of the hook is left to fire', () => {
+    vi.useFakeTimers();
+    try {
+      const t = tab('terminal');
+      render(<Harness slots={[t]} />);
+      grant(guardOf(t), t);
+      focusOut(t);
+      expect(mode()).toBe('frame');
+      for (const s of stops) s();
+      stops = [];
+      const others = vi.getTimerCount() - 1;
+      cleanup();
+      expect(vi.getTimerCount(), 'the check that the keys are home outlived the hook').toBe(others);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('the keys not taken out of the frame: no pane mode', () => {
     const t = tab('terminal');
     // No Workspace region to take them to: they stay in the frame.
