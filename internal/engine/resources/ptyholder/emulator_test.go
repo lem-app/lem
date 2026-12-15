@@ -819,11 +819,12 @@ func TestProgramRunsAtThePaceOfTheFastestTypist(t *testing.T) {
 		n, hash := f.state()
 		fn, fh := fresh.state()
 		f.mu.Lock()
-		output := f.output
+		output, first := f.output, f.first
 		f.mu.Unlock()
-		if f.snapshots() != 1 || output != total || n != total || fn != total || hash != fh || f.failed() != nil {
-			t.Errorf("a slow typist alone was sent %d snapshots and %d of %d bytes as output (%v); it has %d with hash %x, a fresh snapshot %d with %x",
-				f.snapshots(), output, total, f.failed(), n, hash, fn, fh)
+		// Every byte after its first snapshot's offset, as output: none came in a second.
+		if f.snapshots() != 1 || first+output != total || n != total || fn != total || hash != fh || f.failed() != nil {
+			t.Errorf("a slow typist alone was sent %d snapshots, the first at %d, and %d of %d bytes as output (%v); it has %d with hash %x, a fresh snapshot %d with %x",
+				f.snapshots(), first, output, total, f.failed(), n, hash, fn, fh)
 		}
 		if st.Pauses == 0 {
 			t.Errorf("the reader never waited for the typist (%+v): the test shows nothing", st)
@@ -851,7 +852,7 @@ func TestProgramRunsAtThePaceOfTheFastestTypist(t *testing.T) {
 		fn, fh := fresh.state()
 		kn, kh := fast.state()
 		slow.mu.Lock()
-		output := slow.output
+		output, first := slow.output, slow.first
 		slow.mu.Unlock()
 		// How many snapshots it was sent is not held to one: the rule is the same for both,
 		// and whichever of two typists is a queue behind while the other has nothing waiting
@@ -859,8 +860,8 @@ func TestProgramRunsAtThePaceOfTheFastestTypist(t *testing.T) {
 		if kn != total || kh != fh || fast.failed() != nil {
 			t.Errorf("the typist that keeps up has %d of %d bytes, hash %x for %x (%v)", kn, total, kh, fh, fast.failed())
 		}
-		if slow.snapshots() < 2 || output >= total {
-			t.Errorf("the slow typist was sent %d snapshots and %d of %d bytes as output: the program waited for it", slow.snapshots(), output, total)
+		if slow.snapshots() < 2 || first+output >= total {
+			t.Errorf("the slow typist was sent %d snapshots, the first at %d, and %d of %d bytes as output: the program waited for it", slow.snapshots(), first, output, total)
 		}
 		if n != total || fn != total || hash != fh || slow.failed() != nil {
 			t.Errorf("the slow typist ends with %d bytes and hash %x (%v); a fresh snapshot has %d with %x; the screen %d", n, hash, slow.failed(), fn, fh, total)
