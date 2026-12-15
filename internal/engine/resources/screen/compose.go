@@ -21,11 +21,23 @@ const plainPen = "\x1b[0m\x1b(B\x1b)B\x1b*B\x1b+B\x0f"
 // over it the alternate screen when a full-screen program is showing; each
 // with its modes, its saved cursor and its cursor. Last the cursor's shape.
 // No clipboard string is in it, whatever the terminal holds.
-func (s *Screen) Snapshot() (out []byte) {
-	// A snapshot's text, and the copy of the terminal one may need, are
-	// held while it is composed: only so many at once.
+func (s *Screen) Snapshot() []byte {
+	defer s.Turn()()
+	return s.Composed()
+}
+
+// Turn waits for the screen's turn to compose a snapshot, and done gives it
+// up. A snapshot's text, and the copy of the terminal one may need, are held
+// while it is composed: only so many at once in a pool. Whoever must not
+// hold a lock of its own through that wait takes the turn first and then
+// calls Composed.
+func (s *Screen) Turn() (done func()) {
 	s.p.composing <- struct{}{}
-	defer func() { <-s.p.composing }()
+	return func() { <-s.p.composing }
+}
+
+// Composed is Snapshot for a caller that has the turn.
+func (s *Screen) Composed() (out []byte) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed || s.dead {

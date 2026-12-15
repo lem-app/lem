@@ -895,3 +895,85 @@ func TestMemoryThatIsNotCountedIsRefused(t *testing.T) {
 		t.Errorf("an instance of %d bytes: %d counted for it, %d in the pool", size, held, p.Memory())
 	}
 }
+
+// A terminal that needs room has the scrollback of others cut. The planted
+// fault: this package fails in the middle of cutting another terminal's.
+// The control: that terminal ends, alone; its lock is given back, so
+// whatever asks it anything next is answered; and the terminal that needed
+// the room goes on.
+func TestFailureCuttingAnotherTerminalIsThatTerminalsAlone(t *testing.T) {
+	p := livePool(t, Limits{Terminal: 16 << 20, Machine: 24 << 20})
+	rows := bytes.Repeat([]byte("a row of the scrollback that is to be cut, and long enough to take room\r\n"), 512)
+	idle, err := p.New(80, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for n := 0; n < 10<<20; n += len(rows) {
+		idle.Write(rows)
+	}
+	busy, err := p.New(80, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hit := false
+	p.planted = func(at string, _ *term) {
+		if at == "rebuild" && !hit {
+			hit = true
+			panic("planted in the package")
+		}
+	}
+	for n := 0; n < 64<<20 && !hit; n += len(rows) {
+		busy.Write(rows)
+	}
+	p.planted = nil
+	if !hit {
+		t.Fatal("no terminal was cut: the test shows nothing")
+	}
+	if !idle.mu.TryLock() {
+		t.Fatal("the lock of the terminal that was being cut is held for good")
+	}
+	idle.mu.Unlock()
+	if err := idle.Fault(); !errors.Is(err, ErrEnded) {
+		t.Errorf("the terminal whose cut failed goes on: %v", err)
+	}
+	if out, _ := idle.Write([]byte("more")); out != nil {
+		t.Errorf("the terminal whose cut failed handed on %q", out)
+	}
+	if err := busy.Fault(); err != nil {
+		t.Fatalf("the terminal that asked for room failed with the other: %v", err)
+	}
+	busy.Write([]byte("\r\nstill here\r\n"))
+	if snap := busy.Snapshot(); !bytes.Contains(snap, []byte("still here")) {
+		t.Errorf("the terminal that asked for room no longer shows what it is given: a snapshot of %d bytes, %v, %d of %d bytes held", len(snap), busy.Fault(), p.Memory(), p.lim.Machine)
+	}
+}
+
+// Between the count that lets a terminal be made and its instance's first
+// memory, other terminals grow. The planted case: the pool is full when the
+// instance asks. The control: the refusal is the one for a full machine,
+// which a caller reports as no room, and nothing stays counted.
+func TestInstanceThatGetsNoMemoryIsAFullMachine(t *testing.T) {
+	p := livePool(t, Limits{})
+	s, err := p.New(80, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	eng, err := p.engine()
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := p.Memory()
+	rest := p.lim.Machine - held
+	if !p.take(rest) {
+		t.Fatal("the pool could not be filled")
+	}
+	m, err := eng.machine()
+	p.give(rest)
+	if m != nil || !errors.Is(err, ErrFull) {
+		t.Fatalf("an instance made in a full pool: %v, %v", m != nil, err)
+	}
+	if now := p.Memory(); now != held {
+		t.Errorf("the pool counts %d bytes after the refusal, %d before", now, held)
+	}
+}

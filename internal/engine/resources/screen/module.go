@@ -121,6 +121,8 @@ type linear struct {
 	max  uint64
 	buf  []byte
 	held atomic.Uint64
+	// The pool had no room for what was asked.
+	full bool
 }
 
 func (l *linear) Reallocate(size uint64) []byte {
@@ -137,6 +139,7 @@ func (l *linear) Reallocate(size uint64) []byte {
 	want := min(max(size, held+held/4), l.max)
 	if !l.p.take(want - held) {
 		if want = size; !l.p.take(want - held) {
+			l.full = true
 			return nil
 		}
 	}
@@ -145,6 +148,16 @@ func (l *linear) Reallocate(size uint64) []byte {
 	l.buf = buf
 	l.held.Store(want)
 	return buf
+}
+
+// refused is err, or ErrFull when the instance failed for want of memory in
+// the pool: others grew between the count that let it be made and its own
+// first memory, and the pool may have room again by the time anyone looks.
+func (l *linear) refused(err error) error {
+	if l.full {
+		return fmt.Errorf("%w: an instance got no memory", ErrFull)
+	}
+	return err
 }
 
 func (l *linear) Free() {
@@ -191,7 +204,7 @@ func (e *engine) machine() (m *machine, err error) {
 				m.close()
 			}
 			mem.Free()
-			m, err = nil, fmt.Errorf("screen: %v", r)
+			m, err = nil, mem.refused(fmt.Errorf("screen: %v", r))
 		}
 	}()
 	ctx := e.ctx
@@ -204,7 +217,7 @@ func (e *engine) machine() (m *machine, err error) {
 	mod, err := e.rt.InstantiateModule(ctx, e.vt, wazero.NewModuleConfig().WithName(name))
 	if err != nil {
 		mem.Free()
-		return nil, err
+		return nil, mem.refused(err)
 	}
 	// Both limits are kept where the instance's memory is handed out. A
 	// runtime that handed out memory of its own would leave the count at
