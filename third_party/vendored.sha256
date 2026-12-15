@@ -1,7 +1,7 @@
 # Third-party files vendored verbatim into this repository (sha256sum
 # format; check with `sha256sum -c third_party/vendored.sha256` after
 # dropping these comment lines). Provenance and licences:
-# THIRD_PARTY_NOTICES.md section 3. scripts/check-license-headers.sh
+# THIRD_PARTY_NOTICES.md sections 3, 4 and 6. scripts/check-license-headers.sh
 # exempts a path listed here from the AGPL header only while its content
 # matches the hash, and fails on a mismatch: a vendored file that was
 # edited, or a new file beside them, does not inherit the exemption.
@@ -22,3 +22,5 @@ f28af62faa9eec1e5482cf6e2a3e06bc865fa2fa6937bd56c14d2be23c9b4c46  web/dashboard/
 65d25fc111c40fd6b481d9db860af365730752228dfd8a246e79648d8a01f02a  web/dashboard/src/assets/fonts/instrument-sans/InstrumentSans-Medium.woff2
 04235f235483213906d69cafb7a87ee197adaffacb081c8a7f809d00f9b353cd  web/dashboard/src/assets/fonts/instrument-sans/InstrumentSans-SemiBold.woff2
 9e27a72ed30eb49a08678f6a5d6ed98ec7ba5368f541637ee0683ec9134ef966  web/dashboard/src/assets/fonts/instrument-sans/OFL.txt
+db63f0ed3525b5b562bdc80158bdca2bbdc1e978f8db5baf28d0db56b3fbdc2a  internal/vtfidelity/testdata/ghostty-vt-1.0.2-small.wasm
+386211873e5b7a02f663ae4d7adf96285999f91608f8f9f31fecfd0f4095e6f1  internal/vtfidelity/testdata/LICENSE.libghostty-vt

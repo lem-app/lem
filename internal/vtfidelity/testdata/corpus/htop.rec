@@ -1,0 +1,83 @@
+[?2004h[1;32muser@box[0m:[1;34m~/w[0m$ ./lines.sh 80
+[?2004l[31m00001[0m [38;5;1mline[0m [38;2;1;7;13mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[32m00002[0m [38;5;2mline[0m [38;2;2;14;26mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[33m00003[0m [38;5;3mline[0m [38;2;3;21;39mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[34m00004[0m [38;5;4mline[0m [38;2;4;28;52mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[35m00005[0m [38;5;5mline[0m [38;2;5;35;65mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[36m00006[0m [38;5;6mline[0m [38;2;6;42;78mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[37m00007[0m [38;5;7mline[0m [38;2;7;49;91mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[30m00008[0m [38;5;8mline[0m [38;2;8;56;104mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[31m00009[0m [38;5;9mline[0m [38;2;9;63;117mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[32m00010[0m [38;5;10mline[0m [38;2;10;70;130mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[33m00011[0m [38;5;11mline[0m [38;2;11;77;143mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[34m00012[0m [38;5;12mline[0m [38;2;12;84;156mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[35m00013[0m [38;5;13mline[0m [38;2;13;91;169mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[36m00014[0m [38;5;14mline[0m [38;2;14;98;182mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[37m00015[0m [38;5;15mline[0m [38;2;15;105;195mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[30m00016[0m [38;5;16mline[0m [38;2;16;112;208mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[31m00017[0m [38;5;17mline[0m [38;2;17;119;221mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[32m00018[0m [38;5;18mline[0m [38;2;18;126;234mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[33m00019[0m [38;5;19mline[0m [38;2;19;133;247mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[34m00020[0m [38;5;20mline[0m [38;2;20;140;4mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[35m00021[0m [38;5;21mline[0m [38;2;21;147;17mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[36m00022[0m [38;5;22mline[0m [38;2;22;154;30mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[37m00023[0m [38;5;23mline[0m [38;2;23;161;43mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[30m00024[0m [38;5;24mline[0m [38;2;24;168;56mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[31m00025[0m [38;5;25mline[0m [38;2;25;175;69mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[32m00026[0m [38;5;26mline[0m [38;2;26;182;82mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[33m00027[0m [38;5;27mline[0m [38;2;27;189;95mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[34m00028[0m [38;5;28mline[0m [38;2;28;196;108mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[35m00029[0m [38;5;29mline[0m [38;2;29;203;121mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[36m00030[0m [38;5;30mline[0m [38;2;30;210;134mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[37m00031[0m [38;5;31mline[0m [38;2;31;217;147mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[30m00032[0m [38;5;32mline[0m [38;2;32;224;160mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[31m00033[0m [38;5;33mline[0m [38;2;33;231;173mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[32m00034[0m [38;5;34mline[0m [38;2;34;238;186mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[33m00035[0m [38;5;35mline[0m [38;2;35;245;199mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[34m00036[0m [38;5;36mline[0m [38;2;36;252;212mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[35m00037[0m [38;5;37mline[0m [38;2;37;3;225mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[36m00038[0m [38;5;38mline[0m [38;2;38;10;238mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[37m00039[0m [38;5;39mline[0m [38;2;39;17;251mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[30m00040[0m [38;5;40mline[0m [38;2;40;24;8mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[31m00041[0m [38;5;41mline[0m [38;2;41;31;21mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[32m00042[0m [38;5;42mline[0m [38;2;42;38;34mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[33m00043[0m [38;5;43mline[0m [38;2;43;45;47mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[34m00044[0m [38;5;44mline[0m [38;2;44;52;60mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[35m00045[0m [38;5;45mline[0m [38;2;45;59;73mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[36m00046[0m [38;5;46mline[0m [38;2;46;66;86mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[37m00047[0m [38;5;47mline[0m [38;2;47;73;99mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[30m00048[0m [38;5;48mline[0m [38;2;48;80;112mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[31m00049[0m [38;5;49mline[0m [38;2;49;87;125mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[32m00050[0m [38;5;50mline[0m [38;2;50;94;138mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m 中文 한국어 🎉 👍🏽 é
+[33m00051[0m [38;5;51mline[0m [38;2;51;101;151mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[34m00052[0m [38;5;52mline[0m [38;2;52;108;164mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[35m00053[0m [38;5;53mline[0m [38;2;53;115;177mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[36m00054[0m [38;5;54mline[0m [38;2;54;122;190mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[37m00055[0m [38;5;55mline[0m [38;2;55;129;203mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[30m00056[0m [38;5;56mline[0m [38;2;56;136;216mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[31m00057[0m [38;5;57mline[0m [38;2;57;143;229mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[32m00058[0m [38;5;58mline[0m [38;2;58;150;242mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[33m00059[0m [38;5;59mline[0m [38;2;59;157;255mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[34m00060[0m [38;5;60mline[0m [38;2;60;164;12mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[35m00061[0m [38;5;61mline[0m [38;2;61;171;25mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[36m00062[0m [38;5;62mline[0m [38;2;62;178;38mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[37m00063[0m [38;5;63mline[0m [38;2;63;185;51mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[30m00064[0m [38;5;64mline[0m [38;2;64;192;64mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[31m00065[0m [38;5;65mline[0m [38;2;65;199;77mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[32m00066[0m [38;5;66mline[0m [38;2;66;206;90mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[33m00067[0m [38;5;67mline[0m [38;2;67;213;103mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[34m00068[0m [38;5;68mline[0m [38;2;68;220;116mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[35m00069[0m [38;5;69mline[0m [38;2;69;227;129mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[36m00070[0m [38;5;70mline[0m [38;2;70;234;142mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[37m00071[0m [38;5;71mline[0m [38;2;71;241;155mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[30m00072[0m [38;5;72mline[0m [38;2;72;248;168mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[31m00073[0m [38;5;73mline[0m [38;2;73;255;181mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[32m00074[0m [38;5;74mline[0m [38;2;74;6;194mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[33m00075[0m [38;5;75mline[0m [38;2;75;13;207mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[34m00076[0m [38;5;76mline[0m [38;2;76;20;220mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[35m00077[0m [38;5;77mline[0m [38;2;77;27;233mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[36m00078[0m [38;5;78mline[0m [38;2;78;34;246mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[37m00079[0m [38;5;79mline[0m [38;2;79;41;3mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[30m00080[0m [38;5;80mline[0m [38;2;80;48;16mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[?2004h[1;32muser@box[0m:[1;34m~/w[0m$ htop
+[?2004l[?1049h[22;0;0t[1;30r(B[m[4l[?7h[?1h=[?25l[39;49m[?1006;1000h[39;49m(B[m[H[2J[2d  [36mAvg[39m(B[0;1m[(B[0m[32m||[31m||(B[0;1m[90m[34X[2;45H5.7%[39m](B[m [36mTasks: (B[0;1m[36m5[90m, 100 thr, 0 kthr(B[0m[36m; (B[0;1m[32m5(B[0m[36m running[4d[30m[42m    PID USER       PRI  NI  VIRT   RES   SHR S [30m[46m CPU%▽[30m[42mMEM%   TIME+  Command[K[5;6H[30m[46m[1K 1 user        20   0  2340  1408  1308 S   0.0  0.0  0:00.02 sh -c go test -count=1 -v -run "^[6;7H[39;49m(B[m7 user[6;21H20 (B[0;1m[90m  0 (B[0m[32m1[36m257M 42[39m(B[m768 [36m12[39m(B[m680 (B[0;1m[90mS   0.0  0.0 [39m(B[m 0:03.34 go test -count=1 -v -run ^TestRec[7;3H14572 user[7;21H20 (B[0;1m[90m  0 (B[0m[32m3[36m908M 15[39m(B[m748 [36m 5[39m(B[m804 (B[0;1m[90mS   0.0  0.0 [39m(B[m 0:00.17 /tmp/go-build562671945/b001/vtfid[8;3H14636 user[8;21H20 (B[0;1m[90m  0 (B[0m[36m 4[39m(B[m468 [36m 3[39m(B[m424 [36m 2[39m(B[m892 (B[0;1m[90mS   0.0  0.0 [39m(B[m 0:00.00 bash --noprofile --norc -i[9;3H14639 user[9;21H20 (B[0;1m[90m  0 (B[0m[36m 5[39m(B[m012 [36m 3[39m(B[m348 [36m 2[39m(B[m612 [32mR (B[0;1m[90m  0.0  0.0 [39m(B[m 0:00.01 htop[30dF1[30m[46mHelp  [39;49m(B[mF2[30m[46mSetup [39;49m(B[mF3[30m[46mSearch[39;49m(B[mF4[30m[46mFilter[39;49m(B[mF5[30m[46mTree  [39;49m(B[mF6[30m[46mSortBy[39;49m(B[mF7[30m[46mNice -[39;49m(B[mF8[30m[46mNice +[39;49m(B[mF9[30m[46mKill  [39;49m(B[mF10[30m[46mQuit[K  [39;49m(B[m[4d[30m[46m    PID△[4;48H[30m[42m CPU% [30;35H[30m[46mList[30;82H[39;49m(B[m[5;6H[1K 1 user        20 (B[0;1m[90m  0 (B[0m[36m 2[39m(B[m340 [36m 1[39m(B[m408 [36m 1[39m(B[m308 (B[0;1m[90mS   0.0  0.0 [39m(B[m 0:00.02 sh -c go test -count=1 -v -run "^[30;82H[5;6H[30m[46m[1K 1 user        20   1  2340  1408  1308 S   0.0  0.0  0:00.02 sh -c go test -count=1 -v -run "^[30;82H[39;49m(B[m[5;6H[1K 1 user        20 [32m  1 [36m 2[39m(B[m340 [36m 1[39m(B[m408 [36m 1[39m(B[m308 (B[0;1m[90mS   0.0  0.0 [39m(B[m 0:00.02 sh -c go test -count=1 -v -run "^[30;82H[5;6H[30m[46m[1K 1 user        20   2  2340  1408  1308 S   0.0  0.0  0:00.02 sh -c go test -count=1 -v -run "^[30;82H[39;49m(B[m

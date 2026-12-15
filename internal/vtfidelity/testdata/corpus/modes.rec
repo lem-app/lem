@@ -1,0 +1,36 @@
+[?2004h[1;32muser@box[0m:[1;34m~/w[0m$ ./modes.sh; sleep 30
+[?2004la line of 200 columns, wrapped while wraparound was still on: 000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+row 01 before the modes
+row 02 before the modes
+row 03 before the modes
+row 04 before the modes
+row 05 before the modes
+row 06 before the modes
+row 07 before the modes
+row 08 before the modes
+row 09 before the modes
+row 10 before the modes
+row 11 before the modes
+row 12 before the modes
+row 13 before the modes
+row 14 before the modes
+row 15 before the modes
+row 16 before the modes
+row 17 before the modes
+row 18 before the modes
+row 19 before the modes
+row 20 before the modes
+row 21 before the modes
+row 22 before the modes
+row 23 before the modes
+row 24 before the modes
+row 25 before the modes
+row 26 before the modes
+row 27 before the modes
+row 28 before the modes
+row 29 before the modes
+row 30 before the modes
+]0;a title[?1h=[?2004h[?1002h[?1006h[?1004h[3g[1;9HH[1;21HH[1;41HH[2;1Htab	stops	three	end[5;20r[?6h[1;1Hregion top[16;1Hregion bottom
+scrolled inside the region 1
+scrolled inside the region 2
+scrolled inside the region 3[3;10H[4h<ins>[4l[8;1H0123456789[8;4H[4hINSERTED[10;1H[?7lno wrap: 000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000[12;1H(0lqqqqk[13;1Hx    x[14;1Hmqqqqj[7;40H7[?25l[9;30H

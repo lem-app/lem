@@ -1,0 +1,124 @@
+{
+  "recordings": [
+    {
+      "name": "shell",
+      "about": "a shell session: listings, wrapped output and a wrapped command line, tabs, a line rewritten in place, 700 rows of scrollback, a pager and an editor entered and left",
+      "cols": 120,
+      "rows": 40,
+      "cuts": [
+        2053,
+        2438,
+        2578,
+        2918,
+        3109,
+        83936,
+        84139,
+        84303,
+        84535,
+        84607,
+        87118,
+        89919,
+        89961,
+        90150
+      ]
+    },
+    {
+      "name": "scrollback",
+      "about": "5,600 styled lines and 57 soft-wrapped ones: more rows than the frame keeps",
+      "cols": 120,
+      "rows": 40
+    },
+    {
+      "name": "vim",
+      "about": "vim on the alternate screen over a shell with scrollback, cut while it is on screen: syntax colours, line numbers, a search, typed text, a split",
+      "cols": 120,
+      "rows": 40,
+      "cuts": [
+        16040,
+        18841,
+        18883,
+        20204,
+        25973
+      ]
+    },
+    {
+      "name": "htop",
+      "about": "htop on the alternate screen over a shell with scrollback, cut while it is on screen: meters, a coloured table, the function-key bar",
+      "cols": 100,
+      "rows": 30,
+      "cuts": [
+        10273,
+        11877,
+        11969
+      ]
+    },
+    {
+      "name": "modes",
+      "about": "modes left set: cursor keys, keypad, bracketed paste, mouse, focus, origin and a scroll region, insert, wraparound off, tab stops, line drawing, a hidden cursor",
+      "cols": 80,
+      "rows": 24
+    },
+    {
+      "name": "wide",
+      "about": "wide characters, emoji, joined and flag sequences, variation selectors, combining marks: in the open, at the right edge, soft-wrapped, styled, and before text placed by column",
+      "cols": 80,
+      "rows": 24
+    },
+    {
+      "name": "styles",
+      "about": "the 16, 256 and truecolour colours, every text attribute alone and stacked, underline styles and colours, background erase, hyperlinks",
+      "cols": 80,
+      "rows": 24
+    },
+    {
+      "name": "resize",
+      "about": "a shell resized narrower, then wider than it began, with output between: wrapped lines and wide characters reflow",
+      "cols": 120,
+      "rows": 40,
+      "resizes": [
+        {
+          "at": 28876,
+          "cols": 72,
+          "rows": 20
+        },
+        {
+          "at": 32886,
+          "cols": 132,
+          "rows": 43
+        }
+      ],
+      "cuts": [
+        27023,
+        28876,
+        28917,
+        32776,
+        32886,
+        32927,
+        35513
+      ]
+    },
+    {
+      "name": "resize-vim",
+      "about": "vim on the alternate screen, resized narrower while on screen and cut there: the primary screen reflows underneath",
+      "cols": 120,
+      "rows": 40,
+      "resizes": [
+        {
+          "at": 21036,
+          "cols": 90,
+          "rows": 28
+        }
+      ],
+      "cuts": [
+        19930,
+        21036
+      ]
+    },
+    {
+      "name": "reset",
+      "about": "a soft reset under set modes, a clear that erases the scrollback, a full reset from the alternate screen, and output after each",
+      "cols": 80,
+      "rows": 24
+    }
+  ]
+}

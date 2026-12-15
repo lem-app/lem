@@ -1,0 +1,178 @@
+[?2004h[1;32muser@box[0m:[1;34m~/w[0m$ ./lines.sh 120
+[?2004l[31m00001[0m [38;5;1mline[0m [38;2;1;7;13mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[32m00002[0m [38;5;2mline[0m [38;2;2;14;26mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[33m00003[0m [38;5;3mline[0m [38;2;3;21;39mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[34m00004[0m [38;5;4mline[0m [38;2;4;28;52mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[35m00005[0m [38;5;5mline[0m [38;2;5;35;65mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[36m00006[0m [38;5;6mline[0m [38;2;6;42;78mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[37m00007[0m [38;5;7mline[0m [38;2;7;49;91mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[30m00008[0m [38;5;8mline[0m [38;2;8;56;104mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[31m00009[0m [38;5;9mline[0m [38;2;9;63;117mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[32m00010[0m [38;5;10mline[0m [38;2;10;70;130mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[33m00011[0m [38;5;11mline[0m [38;2;11;77;143mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[34m00012[0m [38;5;12mline[0m [38;2;12;84;156mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[35m00013[0m [38;5;13mline[0m [38;2;13;91;169mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[36m00014[0m [38;5;14mline[0m [38;2;14;98;182mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[37m00015[0m [38;5;15mline[0m [38;2;15;105;195mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[30m00016[0m [38;5;16mline[0m [38;2;16;112;208mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[31m00017[0m [38;5;17mline[0m [38;2;17;119;221mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[32m00018[0m [38;5;18mline[0m [38;2;18;126;234mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[33m00019[0m [38;5;19mline[0m [38;2;19;133;247mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[34m00020[0m [38;5;20mline[0m [38;2;20;140;4mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[35m00021[0m [38;5;21mline[0m [38;2;21;147;17mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[36m00022[0m [38;5;22mline[0m [38;2;22;154;30mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[37m00023[0m [38;5;23mline[0m [38;2;23;161;43mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[30m00024[0m [38;5;24mline[0m [38;2;24;168;56mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[31m00025[0m [38;5;25mline[0m [38;2;25;175;69mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[32m00026[0m [38;5;26mline[0m [38;2;26;182;82mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[33m00027[0m [38;5;27mline[0m [38;2;27;189;95mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[34m00028[0m [38;5;28mline[0m [38;2;28;196;108mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[35m00029[0m [38;5;29mline[0m [38;2;29;203;121mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[36m00030[0m [38;5;30mline[0m [38;2;30;210;134mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[37m00031[0m [38;5;31mline[0m [38;2;31;217;147mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[30m00032[0m [38;5;32mline[0m [38;2;32;224;160mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[31m00033[0m [38;5;33mline[0m [38;2;33;231;173mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[32m00034[0m [38;5;34mline[0m [38;2;34;238;186mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[33m00035[0m [38;5;35mline[0m [38;2;35;245;199mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[34m00036[0m [38;5;36mline[0m [38;2;36;252;212mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[35m00037[0m [38;5;37mline[0m [38;2;37;3;225mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[36m00038[0m [38;5;38mline[0m [38;2;38;10;238mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[37m00039[0m [38;5;39mline[0m [38;2;39;17;251mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[30m00040[0m [38;5;40mline[0m [38;2;40;24;8mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[31m00041[0m [38;5;41mline[0m [38;2;41;31;21mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[32m00042[0m [38;5;42mline[0m [38;2;42;38;34mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[33m00043[0m [38;5;43mline[0m [38;2;43;45;47mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[34m00044[0m [38;5;44mline[0m [38;2;44;52;60mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[35m00045[0m [38;5;45mline[0m [38;2;45;59;73mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[36m00046[0m [38;5;46mline[0m [38;2;46;66;86mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[37m00047[0m [38;5;47mline[0m [38;2;47;73;99mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[30m00048[0m [38;5;48mline[0m [38;2;48;80;112mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[31m00049[0m [38;5;49mline[0m [38;2;49;87;125mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[32m00050[0m [38;5;50mline[0m [38;2;50;94;138mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m 中文 한국어 🎉 👍🏽 é
+[33m00051[0m [38;5;51mline[0m [38;2;51;101;151mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[34m00052[0m [38;5;52mline[0m [38;2;52;108;164mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[35m00053[0m [38;5;53mline[0m [38;2;53;115;177mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[36m00054[0m [38;5;54mline[0m [38;2;54;122;190mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[37m00055[0m [38;5;55mline[0m [38;2;55;129;203mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[30m00056[0m [38;5;56mline[0m [38;2;56;136;216mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[31m00057[0m [38;5;57mline[0m [38;2;57;143;229mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[32m00058[0m [38;5;58mline[0m [38;2;58;150;242mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[33m00059[0m [38;5;59mline[0m [38;2;59;157;255mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[34m00060[0m [38;5;60mline[0m [38;2;60;164;12mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[35m00061[0m [38;5;61mline[0m [38;2;61;171;25mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[36m00062[0m [38;5;62mline[0m [38;2;62;178;38mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[37m00063[0m [38;5;63mline[0m [38;2;63;185;51mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[30m00064[0m [38;5;64mline[0m [38;2;64;192;64mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[31m00065[0m [38;5;65mline[0m [38;2;65;199;77mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[32m00066[0m [38;5;66mline[0m [38;2;66;206;90mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[33m00067[0m [38;5;67mline[0m [38;2;67;213;103mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[34m00068[0m [38;5;68mline[0m [38;2;68;220;116mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[35m00069[0m [38;5;69mline[0m [38;2;69;227;129mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[36m00070[0m [38;5;70mline[0m [38;2;70;234;142mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[37m00071[0m [38;5;71mline[0m [38;2;71;241;155mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[30m00072[0m [38;5;72mline[0m [38;2;72;248;168mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[31m00073[0m [38;5;73mline[0m [38;2;73;255;181mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[32m00074[0m [38;5;74mline[0m [38;2;74;6;194mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[33m00075[0m [38;5;75mline[0m [38;2;75;13;207mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[34m00076[0m [38;5;76mline[0m [38;2;76;20;220mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[35m00077[0m [38;5;77mline[0m [38;2;77;27;233mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[36m00078[0m [38;5;78mline[0m [38;2;78;34;246mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[37m00079[0m [38;5;79mline[0m [38;2;79;41;3mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[30m00080[0m [38;5;80mline[0m [38;2;80;48;16mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[31m00081[0m [38;5;81mline[0m [38;2;81;55;29mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[32m00082[0m [38;5;82mline[0m [38;2;82;62;42mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[33m00083[0m [38;5;83mline[0m [38;2;83;69;55mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[34m00084[0m [38;5;84mline[0m [38;2;84;76;68mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[35m00085[0m [38;5;85mline[0m [38;2;85;83;81mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[36m00086[0m [38;5;86mline[0m [38;2;86;90;94mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[37m00087[0m [38;5;87mline[0m [38;2;87;97;107mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[30m00088[0m [38;5;88mline[0m [38;2;88;104;120mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[31m00089[0m [38;5;89mline[0m [38;2;89;111;133mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[32m00090[0m [38;5;90mline[0m [38;2;90;118;146mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[33m00091[0m [38;5;91mline[0m [38;2;91;125;159mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[34m00092[0m [38;5;92mline[0m [38;2;92;132;172mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[35m00093[0m [38;5;93mline[0m [38;2;93;139;185mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[36m00094[0m [38;5;94mline[0m [38;2;94;146;198mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[37m00095[0m [38;5;95mline[0m [38;2;95;153;211mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[30m00096[0m [38;5;96mline[0m [38;2;96;160;224mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[31m00097[0m [38;5;97mline[0m [38;2;97;167;237mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[30mwrap00097 [0m[31mwrap00097 [0m[32mwrap00097 [0m[33mwrap00097 [0m[34mwrap00097 [0m[35mwrap00097 [0m[36mwrap00097 [0m[37mwrap00097 [0m[30mwrap00097 [0m[31mwrap00097 [0m[32mwrap00097 [0m[33mwrap00097 [0m[34mwrap00097 [0m[35mwrap00097 [0m[36mwrap00097 [0m[37mwrap00097 [0m[30mwrap00097 [0m[31mwrap00097 [0m[32mwrap00097 [0m[33mwrap00097 [0m[34mwrap00097 [0m[35mwrap00097 [0m[36mwrap00097 [0m[37mwrap00097 [0m[30mwrap00097 [0m[31mwrap00097 [0m[32mwrap00097 [0m[33mwrap00097 [0m[34mwrap00097 [0m[35mwrap00097 [0m[36mwrap00097 [0m[37mwrap00097 [0m[30mwrap00097 [0m
+[32m00098[0m [38;5;98mline[0m [38;2;98;174;250mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[33m00099[0m [38;5;99mline[0m [38;2;99;181;7mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[34m00100[0m [38;5;100mline[0m [38;2;100;188;20mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m 中文 한국어 🎉 👍🏽 é
+[35m00101[0m [38;5;101mline[0m [38;2;101;195;33mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[36m00102[0m [38;5;102mline[0m [38;2;102;202;46mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[37m00103[0m [38;5;103mline[0m [38;2;103;209;59mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[30m00104[0m [38;5;104mline[0m [38;2;104;216;72mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[31m00105[0m [38;5;105mline[0m [38;2;105;223;85mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[32m00106[0m [38;5;106mline[0m [38;2;106;230;98mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[33m00107[0m [38;5;107mline[0m [38;2;107;237;111mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[34m00108[0m [38;5;108mline[0m [38;2;108;244;124mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[35m00109[0m [38;5;109mline[0m [38;2;109;251;137mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[36m00110[0m [38;5;110mline[0m [38;2;110;2;150mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[37m00111[0m [38;5;111mline[0m [38;2;111;9;163mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[30m00112[0m [38;5;112mline[0m [38;2;112;16;176mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[31m00113[0m [38;5;113mline[0m [38;2;113;23;189mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[32m00114[0m [38;5;114mline[0m [38;2;114;30;202mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[33m00115[0m [38;5;115mline[0m [38;2;115;37;215mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[34m00116[0m [38;5;116mline[0m [38;2;116;44;228mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[35m00117[0m [38;5;117mline[0m [38;2;117;51;241mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[36m00118[0m [38;5;118mline[0m [38;2;118;58;254mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[37m00119[0m [38;5;119mline[0m [38;2;119;65;11mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[30m00120[0m [38;5;120mline[0m [38;2;120;72;24mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[?2004h[1;32muser@box[0m:[1;34m~/w[0m$ vim -u NONE -N -i NONE -c 'syntax on' -c 'set number mouse=a' sample.c
+[?2004l[?1049h[22;0;0t[>4;2m[?1h=[?2004h[?1004h[1;40r[?12h[?12l[22;2t[22;1t[27m[23m[29m[m[H[2J[?25l[40;1H"sample.c" 49L, 1170B[?1006;1000h[?1002h[2;1H▽[6n[2;1H  [3;1HPzz\[0%m[6n[3;1H           [1;1H[>c]10;?]11;?[1;1H[38;5;130m  1 [m[34m// SPDX-License-Identifier: AGPL-3.0-or-later[m
+[38;5;130m  2 [m[34m// Copyright (c) 2025 Lem[m[2;30H[K[3;1H[38;5;130m  3 [m[3;5H[K[4;1H[38;5;130m  4 [m[34m// A file for the recorded editor session to open: long enough to scroll,[m
+[38;5;130m  5 [m[34m// with a line wider than the screen and a few characters wider than a cell.[m
+[38;5;130m  6 [m[35m#include [m[31m<stdio.h>[m
+[38;5;130m  7 [m[35m#include [m[31m<string.h>[m
+[38;5;130m  8 
+  9 [m[32mstruct[m point { [32mint[m x, y; };
+[38;5;130m 10 
+ 11 [m[32mstatic[m [32mconst[m [32mchar[m *names[] = { [31m"alpha"[m, [31m"beta"[m, [31m"gamma"[m, [31m"delta"[m, [31m"epsilon"[m, [31m"zeta"[m, [31m"eta"[m, [31m"theta"[m, [31m"iota"[m, [31m"kappa""[m[12;1H[38;5;130m    [m, [31m"lambda"[m, [31m"mu"[m, [31m"nu"[m, [31m"xi"[m, [31m"omicron"[m, [31m"pi"[m, [31m"rho"[m, [31m"sigma"[m };
+[38;5;130m 12 
+ 13 [m[32mstatic[m [32mint[m sum([32mconst[m [32mint[m *v, [32mint[m n) {
+[38;5;130m 14 [m[8C[32mint[m s = [31m0[m;
+[38;5;130m 15 [8Cfor[m ([32mint[m i = [31m0[m; i < n; i++) {
+[38;5;130m 16 [m[16Cs += v[i];
+[38;5;130m 17 [m[8C}
+[38;5;130m 18 [8Creturn[m s;
+[38;5;130m 19 [m}
+[38;5;130m 20 
+ 21 [m[32mstatic[m [32mvoid[m greet([32mconst[m [32mchar[m *who) {
+[38;5;130m 22 [m[8Cprintf([31m"hello, [m[35m%s\n[m[31m"[m, who);     [34m/* 你好 🎉[23;55H */[m
+[38;5;130m 23 [m}
+[38;5;130m 24 
+ 25 [m[32mint[m main([32mint[m argc, [32mchar[m **argv) {
+[38;5;130m 26 [m[8C[32mint[m v[] = { [31m1[m, [31m2[m, [31m3[m, [31m5[m, [31m8[m, [31m13[m, [31m21[m, [31m34[m };
+[38;5;130m 27 [m[8C[32mstruct[m point p = { .x = [31m3[m, .y = [31m4[m };
+[38;5;130m 28 [8Cfor[m ([32mint[m i = [31m1[m; i < argc; i++) {
+[38;5;130m 29 [m[16Cgreet(argv[i]);
+[38;5;130m 30 [m[8C}
+[38;5;130m 31 [8Cfor[m ([32msize_t[m i = [31m0[m; i < [38;5;130msizeof[m names / [38;5;130msizeof[m names[[31m0[m]; i++) {
+[38;5;130m 32 [16Cif[m (strlen(names[i]) > [31m4[m) {
+[38;5;130m 33 [m[24Cputs(names[i]);
+[38;5;130m 34 [m[16C}
+[38;5;130m 35 [m[8C}
+[38;5;130m 36 [m[8Cprintf([31m"[m[35m%d[m[31m [m[35m%d[m[31m [m[35m%d\n[m[31m"[m, sum(v, [31m8[m), p.x, p.y);
+[38;5;130m 37 [8Cswitch[m (argc) {
+[38;5;130m 38 [8Ccase[m [31m1[m:[1;5H[?25h[?4m[?25l[40;1H[K[40;1H/sum[14;16H[?25h[?25l[40;1H[1m-- INSERT --[m[40;1H[K[15;32H[15;5Htyped in insert mode: 你好 🎉[16;13H[32mint[m s = [31m0[m;[16;24H[K[17;13H[38;5;130mfor[m ([32mint[m i = [31m0[m; i < n; i++) {[18;13H [7Cs += v[i];[19;13H}[19;14H[K[20;5H [7C[38;5;130mreturn[m s;[21;5H}[22;5H[K[23;5H[32mstatic[m [32mvoid[m greet([32mconst[m [32mchar[m *who) {[23;45H[K[24;5H [7Cprintf([31m"hello, [m[35m%s\n[m[31m"[m, who);     [34m/* 你好 🎉[24;55H */[m[25;5H}[26;5H[K[27;5H[32mint[m main([32mint[m argc, [32mchar[m **argv) {[27;38H[K[28;13H[32mint[m v[] = { [31m1[m, [31m2[m, [31m3[m, [31m5[m, [31m8[m, [31m13[m, [31m21[m, [31m34[m };[29;13H[32mstruct[m point p = { .x = [31m3[m, .y = [31m4[m };[30;13H[38;5;130mfor[m ([32mint[m i = [31m1[m; i < argc; i++) {[31;13H [7Cgreet(argv[i]);[32;13H}[32;14H[K[33;13H[38;5;130mfor[m ([32msize_t[m i = [31m0[m; i < [38;5;130msizeof[m names / [38;5;130msizeof[m names[[31m0[m]; i++) {[34;21H[38;5;130mif[m (strlen(names[i]) > [31m4[m) {[35;21H [7Cputs(names[i]);[36;13H [7C}[37;13H}[37;14H[K[38;13Hprintf([31m"[m[35m%d[m[31m [m[35m%d[m[31m [m[35m%d\n[m[31m"[m, sum(v, [31m8[m), p.x, p.y);[39;13H[38;5;130mswitch[m (argc) {
+[1m-- INSERT --[15;34H[?25h[?25l[m[40;1H[K[15;32H[?25h[?25l[40;1H:vsplit[1;61H[7m|[2;61H|[3;61H|[4;61H|[m[5;3H[38;5;130m [m[1C[34menough to scroll,[m                                       [7m|[m[6;3H[38;5;130m5[m[1C[34m// with a line wider than the screen and a few character[m[7m|[m[7;3H[38;5;130m [m[1C[34ms wider than a cell.[m[36C[7m|[m[8;3H[38;5;130m6[m[1C[35m#include [m[31m<stdio.h>[m[38C[7m|[m[9;3H[38;5;130m7[m[1C[35m#include [m[31m<string.h>[m        [29C[7m|[m[10;2H[38;5;130m 8[m[57C[7m|[m[11;2H[38;5;130m 9[m[3C[32mruct[m point { [32mint[m x, y; };                             [7m|[m[12;2H[38;5;130m10[m[1C                                                        [7m|[m[13;3H[38;5;130m1[m[1C[32mstatic[m [32mconst[m [32mchar[m *names[] = { [31m"alpha"[m, [31m"beta"[m, [31m"gamma"[m,[7m|[m[14;2H[38;5;130m  [m[1C [31m"delta"[m, [31m"epsilon"[m, [31m"zeta"[m, [31m"eta"[m, [31m"theta"[m, [31m"iota"[m, [31m"ka[m[7m|[m[15;2H[38;5;130m  [m[1C[31mppa"[m, [31m"lambda"[m, [31m"mu"[m, [31m"nu"[m, [31m"xi"[m, [31m"omicron"[m, [31m"pi"[m, [31m"rho"[m[7m|[m[16;2H[38;5;130m  [m[1C, [31m"sigma"[m };      [38C[7m|[m[17;3H[38;5;130m2[m[9C                             [19C[7m|[m[18;3H[38;5;130m3[m[1C[32mstatic[m [32mint[m sum([32mconst[m [32mint[m *v, [32mint[m n) {[19C[7m|[m[19;3H[38;5;130m4[m[1Ctyped in insert mode: 你好 🎉[19;61H[7m|[m[20;3H[38;5;130m5[m[9C[32mint[m s = [31m0[m;[38C[7m|[m[21;2H[38;5;130m16[m[1C [7C[38;5;130mfor[m ([32mint[m i = [31m0[m; i < n; i++) {[19C[7m|[m[22;2H[38;5;130m17[m[17Cs += v[i];[30C[7m|[m[23;2H[38;5;130m18[m[1C        }                           [20C[7m|[m[24;2H[38;5;130m19[9Creturn[m s;                                       [7m|[m[25;3H[38;5;130m0[m[57C[7m|[m[26;3H[38;5;130m1[m[57C[7m|[m[27;3H[38;5;130m2[m[1C[32mstatic[m [32mvoid[m greet([32mconst[m [32mchar[m *who) {[20C[7m|[m[28;3H[38;5;130m3[m[9Cprintf([31m"hello, [m[35m%s\n[m[31m"[m, who);     [34m/* 你好 🎉[28;55H */[m   [7m|[m[29;3H[38;5;130m4[m[1C}[7C                                    [12C[7m|[m[30;3H[38;5;130m5[m[9C                                [16C[7m|[m[31;2H[38;5;130m26[m[1C[32mint[m main([32mint[m argc, [32mchar[m **argv) {[23C[7m|[m[32;2H[38;5;130m27[m[9C[32mint[m v[] = { [31m1[m, [31m2[m, [31m3[m, [31m5[m, [31m8[m, [31m13[m, [31m21[m, [31m34[m };[8C[7m|[m[33;2H[38;5;130m28[m[9C[32mstruct[m point p = { .x = [31m3[m, .y = [31m4[m };            [7m|[m[34;2H[38;5;130m29[9Cfor[m ([32mint[m i = [31m1[m; i < argc; i++) {   [13C[7m|[m[35;3H[38;5;130m0[m[17Cgreet(argv[i]);        [17C[7m|[m[36;3H[38;5;130m1[m[9C}[7C [39C[7m|[m[37;3H[38;5;130m2[9Cfor[m ([32msize_t[m i = [31m0[m; i < [38;5;130msizeof[m names / [38;5;130msizeof[m nam[7m|[m[38;2H[38;5;130m  [m[1Ces[[31m0[m]; i++) {                                           [7m|[m
+[1m[7msample.c [+]                                                 [m[1;62H[38;5;130m  1 [m[34m// SPDX-License-Identifier: AGPL-3.0-or-later[m[2;62H[38;5;130m  2 [m[34m// Copyright (c) 2025 Lem[m[3;62H[38;5;130m  3 [4;62H  4 [m[34m// A file for the recorded editor session to open: long[m[5;62H[38;5;130m    [m[34m enough to scroll,[m[6;62H[38;5;130m  5 [m[34m// with a line wider than the screen and a few characte[m[7;62H[38;5;130m    [m[34mrs wider than a cell.[m[8;62H[38;5;130m  6 [m[35m#include [m[31m<stdio.h>[m[9;62H[38;5;130m  7 [m[35m#include [m[31m<string.h>[m[10;62H[38;5;130m  8 [11;62H  9 [m[32mstruct[m point { [32mint[m x, y; };[11;93H[K[12;62H[38;5;130m 10 [m[12;67H[K[13;62H[38;5;130m 11 [m[32mstatic[m [32mconst[m [32mchar[m *names[] = { [31m"alpha"[m, [31m"beta"[m, [31m"gamma"[m[14;62H[38;5;130m    [m, [31m"delta"[m, [31m"epsilon"[m, [31m"zeta"[m, [31m"eta"[m, [31m"theta"[m, [31m"iota"[m, [31m"[m[15;62H[38;5;130m    [m[31mkappa"[m, [31m"lambda"[m, [31m"mu"[m, [31m"nu"[m, [31m"xi"[m, [31m"omicron"[m, [31m"pi"[m, [31m"r[m[16;62H[38;5;130m    [m[31mho"[m, [31m"sigma"[m };[17;62H[38;5;130m 12 [18;62H 13 [m[32mstatic[m [32mint[m sum([32mconst[m [32mint[m *v, [32mint[m n) {[19;62H[38;5;130m 14 [mtyped in insert mode: 你好 🎉[20;62H[38;5;130m 15 [m[8C[32mint[m s = [31m0[m;[21;62H[38;5;130m 16 [8Cfor[m ([32mint[m i = [31m0[m; i < n; i++) {[22;62H[38;5;130m 17 [m[16Cs += v[i];[23;62H[38;5;130m 18 [m[8C}[24;62H[38;5;130m 19 [8Creturn[m s;[25;62H[38;5;130m 20 [m}[26;62H[38;5;130m 21 [27;62H 22 [m[32mstatic[m [32mvoid[m greet([32mconst[m [32mchar[m *who) {[28;62H[38;5;130m 23 [m[8Cprintf([31m"hello, [m[35m%s\n[m[31m"[m, who);     [34m/* 你好 🎉[28;116H */[m[29;62H[38;5;130m 24 [m}[30;62H[38;5;130m 25 [31;62H 26 [m[32mint[m main([32mint[m argc, [32mchar[m **argv) {[32;62H[38;5;130m 27 [m[8C[32mint[m v[] = { [31m1[m, [31m2[m, [31m3[m, [31m5[m, [31m8[m, [31m13[m, [31m21[m, [31m34[m };[33;62H[38;5;130m 28 [m        [32mstruct[m point p = { .x = [31m3[m, .y = [31m4[m };[34;62H[38;5;130m 29 [8Cfor[m ([32mint[m i = [31m1[m; i < argc; i++) {[35;62H[38;5;130m 30 [m[16Cgreet(argv[i]);[36;62H[38;5;130m 31 [m[8C}[37;62H[38;5;130m 32 [8Cfor[m ([32msize_t[m i = [31m0[m; i < [38;5;130msizeof[m names / [38;5;130msizeof[m na[38;62H[38;5;130m    [mmes[[31m0[m]; i++) {[39;62H[7msample.c [+]                                               [19;32H[?25h[?25l[m[1;2H[38;5;130m3[m[2C        }                                     [2;2H[38;5;130m3[m[2C        [38;5;130mfor[m ([32msize_t[m i = [31m0[m; i < [38;5;130msizeof[m names / [38;5;130msizeof[m nam[3;3H[38;5;130m [m[1Ces[[31m0[m]; i++) {[4;2H[38;5;130m33[m[1C                [38;5;130mif[m (strlen(names[i]) > [31m4[m) {             [5;2H[38;5;130m34[m[1C                 [7Cputs(names[i]);[6;2H[38;5;130m3[m[2C                }                                       [7;2H[38;5;130m36[m[1C        }            [8;2H[38;5;130m37[m[1C        printf([31m"[m[35m%d[m[31m [m[35m%d[m[31m [m[35m%d\n[m[31m"[m, sum(v, [31m8[m), p.x, p.y);[9;2H[38;5;130m38[m[1C        [38;5;130mswitch[m (argc) {[10;2H[38;5;130m39[9Ccase[m [31m1[m:[11;2H[38;5;130m40[m[1C                puts([31m"no arguments"[m);[12;2H[38;5;130m41[17Cbreak[m;[13;2H[38;5;130m42[m[1C        [38;5;130mcase[m [31m2[m:                                         [14;2H[38;5;130m43[m[2C               puts([1C[31mone argument"[m);                   [15;2H[38;5;130m44[m[1C                [38;5;130mbreak[m;                                  [16;2H[38;5;130m45[m[1C        [38;5;130mdefault[m:[17;2H[38;5;130m46[m[17Cputs([31m"several arguments"[m);[18;2H[38;5;130m47[m[1C                [38;5;130mbreak[m;               [19;2H[38;5;130m48[m[1C        }                    [20;2H[38;5;130m49[9Creturn[m [31m0[m; [21;2H[38;5;130m50[m[1C}[7C                             
+[94m~                                                           
+~                                                           
+~                                                           
+~                                                           
+~                                                           
+~                                                           
+~                                                           
+~                                                           
+~                                                           
+~                                                           
+~                                                           
+~                                                           
+~                                                           
+~                                                           
+~                                                           
+~                                                           
+~                                                           [m[40;1H[K[1;13H[?25h

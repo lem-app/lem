@@ -78,6 +78,7 @@ AGPL v3; its NOTICE requirement is met in §2.1.
 | github.com/pion/webrtc/v4 | v4.2.12 | MIT |
 | github.com/remyoudompheng/bigfft | v0.0.0-20230129092748-24d4a6f8daec | BSD-3-Clause |
 | github.com/skip2/go-qrcode | v0.0.0-20200617195104-da1b6568686e | MIT |
+| github.com/tetratelabs/wazero | v1.12.0 | Apache-2.0 (tests only, `internal/vtfidelity`: runs the libghostty-vt wasm module of §6 in pure Go; linked into no binary; NOTICE in §2.1) |
 | github.com/u-root/u-root (pkg/termios) | v0.16.0 | BSD-3-Clause |
 | github.com/wlynxg/anet | v0.0.5 | BSD-3-Clause |
 | golang.org/x/crypto | v0.54.0 | BSD-3-Clause |
@@ -109,6 +110,15 @@ This product includes software developed at CoreOS, Inc.
 ```
 
 `github.com/go-jose/go-jose/v4` v4.1.4 ships no NOTICE file.
+
+`github.com/tetratelabs/wazero` v1.12.0 (read from the module's LICENSE and
+NOTICE at that version; `go.sum` holds its checksum, which the Go checksum
+database confirmed when it was added) ships this NOTICE:
+
+```text
+wazero
+Copyright 2020-2023 wazero authors
+```
 
 The server code links the CLI's versions of `gorilla/websocket` and
 `golang.org/x/sys` (one module, higher version wins). Modules that are
@@ -420,3 +430,48 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## 6. libghostty-vt (a wasm module, tests only)
+
+The terminal fidelity tests (`internal/vtfidelity`) run
+[libghostty-vt](https://github.com/ghostty-org/ghostty), the terminal
+emulation library of Ghostty, as the `wasm32-freestanding` module its
+project publishes with each release. The module is vendored byte for byte
+and read by tests only: no binary, image or release of Lem contains it.
+
+| File (under `internal/vtfidelity/testdata/`) | Upstream | SHA-256 |
+|---|---|---|
+| `ghostty-vt-1.0.2-small.wasm` | `https://release.files.ghostty.org/libghostty-vt/1.0.2/ghostty-vt-1.0.2-small.wasm` (release 1.0.2, tag `vt-1.0.2`) | `db63f0ed3525b5b562bdc80158bdca2bbdc1e978f8db5baf28d0db56b3fbdc2a` |
+| `LICENSE.libghostty-vt` | `LICENSE` of `libghostty-vt-1.0.2.tar.gz` | `386211873e5b7a02f663ae4d7adf96285999f91608f8f9f31fecfd0f4095e6f1` |
+
+Fetched in an image build (`docker/vt.Dockerfile`, the only network access)
+on 2026-12-14. The release's `SHA256SUMS` carries a minisign signature
+(`SHA256SUMS.minisig`); the build verifies it against the public key the
+project publishes for its releases,
+`RWQlAjJC23149WL2sEpT/l0QKy7hMIFhYdQOFy0Z7z7PbneUgvlsnYcV`, then holds the
+module and the source tarball to the signed sums, and the module also to the
+sum above. `scripts/vt-corpus.sh wasm` does all of that again and compares
+the result with the vendored file; `third_party/vendored.sha256` lists both
+files, and the fidelity test refuses a module with another sum.
+
+Licence: MIT, Copyright (c) 2024 Mitchell Hashimoto, Ghostty contributors;
+the text is the vendored `LICENSE.libghostty-vt`. The release's
+`deps/libghostty-vt-third-party.json` lists the third-party code linked into
+the library:
+
+| Project | Version | Licence |
+|---|---|---|
+| highway | 1.2.0 | Apache-2.0 OR BSD-3-Clause |
+| simdutf | 9.0.0 | Apache-2.0 OR MIT |
+| translate_c | 2.0.0 | MIT |
+| uucode | 0.2.0 | MIT AND Unicode-3.0 |
+| wuffs | 0.4.0-alpha.10 | Apache-2.0 OR MIT |
+
+The benchmark (`scripts/vt-bench.sh`) uses three more things in its own
+image, none of them vendored or redistributed: the release's other published
+module (`ghostty-vt-1.0.2.wasm`) and its source tarballs, held to the same
+signed sums; Zig 0.17.1 (MIT), which builds the module without SIMD from that
+source, its tarball held to a pinned SHA-256 and to the minisign signature
+of the Zig project's key; and
+[wasm2go](https://github.com/ncruces/wasm2go) v0.4.25 (MIT), held to the
+checksum the Go checksum database gives that version.
