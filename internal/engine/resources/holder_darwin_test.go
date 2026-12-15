@@ -32,9 +32,10 @@ import (
 // A screen that keeps nothing: every offset is between sequences and a snapshot is empty.
 type darwinScreen struct{ n uint64 }
 
-func (s *darwinScreen) Write(p []byte) uint64      { s.n += uint64(len(p)); return s.n }
-func (s *darwinScreen) Snapshot() []byte           { return nil }
-func (s *darwinScreen) Resize(uint16, uint16)      {}
+func (s *darwinScreen) Write(p []byte) ([]byte, uint64) { s.n += uint64(len(p)); return p, s.n }
+func (s *darwinScreen) Snapshot() []byte                 { return nil }
+func (s *darwinScreen) Resize(uint16, uint16) error      { return nil }
+func (s *darwinScreen) Fault() error                     { return nil }
 func (s *darwinScreen) Effects() ptyholder.Effects { return ptyholder.Effects{} }
 func (s *darwinScreen) Memory() uint64             { return 0 }
 func (s *darwinScreen) Close()                     {}
@@ -124,6 +125,8 @@ func TestDarwinHolderTerminalAndPeer(t *testing.T) {
 		}
 	}
 	joined()
+	// A mark has underscores about it: a host's name, which the prompt shows, has none, and
+	// could hold any two letters and digits.
 	say := func(command, mark string) {
 		t.Helper()
 		if err := ty.Input([]byte(command + "\n")); err != nil {
@@ -132,7 +135,7 @@ func TestDarwinHolderTerminalAndPeer(t *testing.T) {
 		until(mark)
 	}
 	// The shell's own $PWD keeps the name it was given; /tmp is a link on macOS.
-	say(`echo "size=$(stty size)" "tty=$(tty)" "cwd=$(pwd -P)" a$((1))`, "a1")
+	say(`echo "size=$(stty size)" "tty=$(tty)" "cwd=$(pwd -P)" _a$((1))_`, "_a1_")
 	resolved, _ := filepath.EvalSymlinks(home)
 	for _, want := range []string{"size=24 80", "tty=/dev/ttys", "cwd=" + resolved} {
 		if !strings.Contains(shown.String(), want) {
@@ -142,7 +145,7 @@ func TestDarwinHolderTerminalAndPeer(t *testing.T) {
 	if err := ty.Resize(100, 30); err != nil {
 		t.Fatal(err)
 	}
-	say(`sleep 0.3; echo "size=$(stty size)" b$((1))`, "b1")
+	say(`sleep 0.3; echo "size=$(stty size)" _b$((1))_`, "_b1_")
 	if !strings.Contains(shown.String(), "size=30 100") {
 		t.Errorf("after the resize: %q", shown.String())
 	}
@@ -155,8 +158,8 @@ func TestDarwinHolderTerminalAndPeer(t *testing.T) {
 	if err := ty.Signal("INT"); err != nil {
 		t.Fatal(err)
 	}
-	say(`echo "rc=$?" c$((1))`, "c1")
-	if !strings.Contains(shown.String(), "rc=130 c1") {
+	say(`echo "rc=$?" _c$((1))_`, "_c1_")
+	if !strings.Contains(shown.String(), "rc=130 _c1_") {
 		t.Errorf("the foreground job was not interrupted: %q", shown.String())
 	}
 	if err := ty.Input([]byte("exit 7\n")); err != nil {
@@ -186,8 +189,8 @@ func TestDarwinHolderTerminalAndPeer(t *testing.T) {
 	shown.Reset()
 	joined()
 	// No quote after the "!": the system's shell would take the two for a history reference.
-	say(`set -m; trap '' HUP; sleep 600 & echo job=$! d$((1))`, "d1")
-	m := regexp.MustCompile(`job=(\d+) d1`).FindStringSubmatch(shown.String())
+	say(`set -m; trap '' HUP; sleep 600 & echo job=$! _d$((1))_`, "_d1_")
+	m := regexp.MustCompile(`job=(\d+) _d1_`).FindStringSubmatch(shown.String())
 	if m == nil {
 		t.Fatalf("the background job: %q", shown.String())
 	}

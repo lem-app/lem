@@ -63,7 +63,7 @@ type Server struct {
 	creating map[string]chan struct{}
 	conns    int
 
-	used, usedPeak, peakOfTerm, resyncs, pauses atomic.Int64
+	used, usedPeak, peakOfTerm, resyncs, pauses, restarts atomic.Int64
 
 	snapMu                       sync.Mutex
 	snapView, snapType, snapPeak int64
@@ -435,7 +435,7 @@ func (s *Server) stats() Stats {
 	s.snapMu.Unlock()
 	return Stats{Terminals: n, Queued: s.used.Load(), QueuedPeak: s.usedPeak.Load(),
 		QueuedPeakOfTerm: s.peakOfTerm.Load(), Screens: screens, Resyncs: s.resyncs.Load(), Pauses: s.pauses.Load(),
-		Snapshots: snaps, SnapshotsPeak: snapPeak}
+		Snapshots: snaps, SnapshotsPeak: snapPeak, ScreenRestarts: s.restarts.Load()}
 }
 
 // The login shell is run directly, as [shell, "-l"], never through another shell, in a
@@ -590,7 +590,7 @@ func (s *Server) attach(c net.Conn, id string, view bool) {
 		case msgResize:
 			var m sizeMsg
 			if json.Unmarshal(body, &m) == nil {
-				t.resize(m.Cols, m.Rows)
+				t.resize(m.Cols, m.Rows, sb)
 			}
 		case msgSignal:
 			var m signalMsg

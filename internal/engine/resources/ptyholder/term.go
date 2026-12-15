@@ -4,12 +4,14 @@
 package ptyholder
 
 import (
+	"errors"
 	"net"
 	"os"
 	"os/exec"
 	"sync"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/creack/pty"
 	"golang.org/x/sys/unix"
@@ -126,7 +128,9 @@ type term struct {
 	total, ground, tailStart uint64
 	tail                     []byte
 	title, status            string
-	subs                     map[*sub]struct{}
+	// The last fault the screen reported, so that the next one is seen to be new.
+	fault error
+	subs  map[*sub]struct{}
 	// Output waiting for all subscribers and for the viewers among them.
 	queued, viewQueued int64
 	// The size of the last snapshot: what the next one is taken to need before it is made.
@@ -372,19 +376,55 @@ func (t *term) fail() {
 	go t.kill()
 }
 
+// faulted looks at what the screen says of itself after a call, under t.mu. A screen that
+// cannot go on ends the terminal: false. One that was begun again empty no longer holds what
+// the subscribers were sent, so each of them is owed a snapshot before anything more, at once
+// and in place of whatever was on its way. What the fault says may hold what the terminal
+// showed, so it is not logged.
+func (t *term) faulted() (ok bool) {
+	var err error
+	if !t.screen(func(scr Screen) { err = scr.Fault() }) {
+		return false
+	}
+	if err == nil || err == t.fault {
+		return true
+	}
+	t.fault = err
+	if errors.Is(err, ErrScreenEnded) {
+		t.fail()
+		return false
+	}
+	t.srv.logf("holder: %s: its screen failed and was begun again empty", t.id)
+	t.srv.restarts.Add(1)
+	for s := range t.subs {
+		if s.last || s.gone {
+			continue
+		}
+		s.fallBehind()
+		t.srv.chargeSnap(-s.snapBytes, s.view)
+		s.snap, s.snapBytes = nil, 0
+		s.lastSnap = time.Time{}
+	}
+	return true
+}
+
 func (t *term) feed(p []byte) {
 	t.mu.Lock()
 	var e Effects
+	var out []byte
 	ok := t.screen(func(scr Screen) {
-		g := scr.Write(p)
-		t.total += uint64(len(p))
+		var g uint64
+		out, g = scr.Write(p)
+		t.total += uint64(len(out))
 		t.ground = min(max(g, t.ground), t.total)
 		e = scr.Effects()
 	})
-	if !ok {
+	if !ok || !t.faulted() {
 		t.mu.Unlock()
 		return
 	}
+	// Only what the screen hands on goes further, never what the program wrote.
+	p = out
 	t.tail = append(t.tail, p...)
 	if d := t.ground - t.tailStart; t.ground > t.tailStart {
 		t.tail = append(t.tail[:0], t.tail[d:]...)
@@ -400,7 +440,10 @@ func (t *term) feed(p []byte) {
 		t.status = clip(*e.Status)
 	}
 	// e.Clipboard goes nowhere yet: no subscriber is told of a program's copy.
-	f := frame(msgOutput, p)
+	var f []byte
+	if len(p) > 0 {
+		f = frame(msgOutput, p)
+	}
 	// Typists first: what they need, viewers make room for.
 	for _, view := range []bool{false, true} {
 		for s := range t.subs {
@@ -411,7 +454,9 @@ func (t *term) feed(p []byte) {
 				s.poke() // a snapshot may be possible now
 				continue
 			}
-			t.offer(s, f)
+			if f != nil {
+				t.offer(s, f)
+			}
 		}
 	}
 	t.mu.Unlock()
@@ -468,10 +513,16 @@ func (t *term) cut(s *sub, force bool) bool {
 		t.srv.chargeSnap(-guess, s.view)
 		return false
 	}
+	if before := t.fault; !t.faulted() || t.fault != before {
+		// The screen failed in making it: what it made is not sent, and every subscriber,
+		// this one too, is owed the next.
+		t.srv.chargeSnap(-guess, s.view)
+		return false
+	}
 	frames := [][]byte{jsonFrame(msgSnap, snapMsg{Cols: t.cols, Rows: t.rows, Offset: t.ground, Bytes: len(snap), Title: t.title, Status: t.status})}
 	size := int64(len(frames[0]))
 	for len(snap) > 0 {
-		n := min(len(snap), MaxFrame)
+		n := pieceOf(snap)
 		frames = append(frames, frame(msgSnapData, snap[:n]))
 		size += int64(n) + 5
 		snap = snap[n:]
@@ -501,6 +552,21 @@ func (t *term) cut(s *sub, force bool) bool {
 	}
 	s.poke()
 	return true
+}
+
+// pieceOf is how much of a snapshot's text goes in its next piece: at most SnapshotPiece
+// bytes, and not the first bytes of a character whose last are left for the piece after.
+func pieceOf(text []byte) int {
+	n := min(len(text), SnapshotPiece)
+	if n == len(text) {
+		return n
+	}
+	for back := 0; back < utf8.UTFMax && n-back > 1; back++ {
+		if utf8.RuneStart(text[n-back]) {
+			return n - back
+		}
+	}
+	return n
 }
 
 func (s *sub) run() {
@@ -660,17 +726,29 @@ func (t *term) write() {
 
 func clampSize(v uint16) uint16 { return min(max(v, 2), 1000) }
 
-func (t *term) resize(cols, rows uint16) {
+// resize changes the size of the screen and of the program's terminal together. A size the
+// screen refuses, or the terminal, leaves both as they were, and the typist that asked is
+// told the size that was kept.
+func (t *term) resize(cols, rows uint16, from *sub) {
 	cols, rows = clampSize(cols), clampSize(rows)
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.scr == nil || !t.running || (cols == t.cols && rows == t.rows) {
 		return
 	}
-	if err := pty.Setsize(t.pty, &pty.Winsize{Rows: rows, Cols: cols}); err != nil {
+	var err error
+	if !t.screen(func(scr Screen) { err = scr.Resize(cols, rows) }) || !t.faulted() {
 		return
 	}
-	if !t.screen(func(scr Screen) { scr.Resize(cols, rows) }) {
+	if err == nil {
+		if err = pty.Setsize(t.pty, &pty.Winsize{Rows: rows, Cols: cols}); err != nil {
+			if !t.screen(func(scr Screen) { _ = scr.Resize(t.cols, t.rows) }) || !t.faulted() {
+				return
+			}
+		}
+	}
+	if err != nil {
+		t.offer(from, jsonFrame(msgSize, sizeMsg{Cols: t.cols, Rows: t.rows}))
 		return
 	}
 	t.cols, t.rows = cols, rows

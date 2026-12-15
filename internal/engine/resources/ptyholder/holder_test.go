@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -111,7 +112,18 @@ type standIn struct {
 	eff              Effects
 	mem              uint64
 	pad              int
+	fault            error
+	out              []byte
 }
+
+// What the stand-in takes out of the output, as a screen does a program's clipboard string;
+// a size it refuses; and the output at which it fails and goes on empty, or cannot go on.
+const (
+	screenDrops    = "<DROP1>"
+	screenRefuses  = 999
+	screenRestarts = "RESTART1SCREEN"
+	screenEnds     = "END1SCREEN"
+)
 
 // What a screen that fails holds, and must not be seen again: the output that broke it.
 const screenPanic = "BREAK1SCREEN"
@@ -130,10 +142,25 @@ func fnv(h uint64, p []byte) uint64 {
 
 var titleRe = regexp.MustCompile(`\x1b\]2;([^\x07]*)\x07`)
 
-func (s *standIn) Write(p []byte) uint64 {
+func (s *standIn) Write(p []byte) ([]byte, uint64) {
 	if bytes.Contains(p, []byte(screenPanic)) {
 		panic("the screen cannot take " + string(p))
 	}
+	if s.fault != nil && errors.Is(s.fault, ErrScreenEnded) {
+		return nil, s.ground
+	}
+	switch {
+	case bytes.Contains(p, []byte(screenEnds)):
+		s.fault = fmt.Errorf("%w: at %q", ErrScreenEnded, p)
+		return nil, s.ground
+	case bytes.Contains(p, []byte(screenRestarts)):
+		s.fault = fmt.Errorf("the screen was begun again at %q", p)
+	}
+	if bytes.Contains(p, []byte(screenDrops)) {
+		s.eff.Clipboard = append(s.eff.Clipboard, []byte(screenDrops))
+	}
+	s.out = bytes.ReplaceAll(append(s.out[:0], p...), []byte(screenDrops), nil)
+	p = s.out
 	if i := bytes.LastIndexByte(p, '\n'); i >= 0 {
 		s.groundHash = fnv(s.hash, p[:i+1])
 		s.ground = s.total + uint64(i) + 1
@@ -147,15 +174,28 @@ func (s *standIn) Write(p []byte) uint64 {
 		t := string(m[1])
 		s.eff.Title = &t
 	}
-	return s.ground
+	return p, s.ground
 }
+
+func (s *standIn) Fault() error { return s.fault }
 
 func (s *standIn) Snapshot() []byte {
+	// The rest is text of two-byte characters, begun at an odd place, so that a piece cut
+	// anywhere but between characters is seen.
 	b := fmt.Appendf(nil, "#snap %d %d\n", s.ground, s.groundHash)
-	return append(b, bytes.Repeat([]byte{'.'}, s.pad)...)
+	if len(b)%2 == 0 {
+		b = append(b, '.')
+	}
+	return append(b, bytes.Repeat([]byte("é"), s.pad/2)...)
 }
 
-func (s *standIn) Resize(cols, rows uint16) { s.cols, s.rows = cols, rows }
+func (s *standIn) Resize(cols, rows uint16) error {
+	if cols == screenRefuses {
+		return errors.New("no memory for a screen of that size")
+	}
+	s.cols, s.rows = cols, rows
+	return nil
+}
 
 func (s *standIn) Effects() Effects {
 	e := s.eff
@@ -303,6 +343,7 @@ type follower struct {
 	count, hash uint64
 	snaps       int
 	cols, rows  uint16
+	sizes       int
 	title       string
 	text        []byte // the output since the last snapshot, its last part
 	exit        *Event
@@ -342,6 +383,7 @@ func follow(v *View) *follower {
 				}
 			case EventSize:
 				f.cols, f.rows = ev.Cols, ev.Rows
+				f.sizes++
 			case EventExit:
 				f.exit = &ev
 				f.mu.Unlock()

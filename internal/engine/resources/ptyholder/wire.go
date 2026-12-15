@@ -20,8 +20,11 @@ import (
 const (
 	Version = 1
 
-	// No frame is longer: a snapshot goes out as several.
+	// No frame is longer.
 	MaxFrame = 256 << 10
+	// A snapshot goes out in pieces of at most this many bytes, each ending between two
+	// characters of its text: a piece can be passed on to a browser as it is.
+	SnapshotPiece = 32766
 )
 
 const (
@@ -35,6 +38,8 @@ const (
 	msgStats  byte = 6
 	// Engine to holder, on a typist's connection only. A viewer's connection has none: any
 	// frame on it after the hello is refused and ends it.
+	// A resize the terminal cannot take changes nothing, and is answered to that typist with a
+	// msgSize of the size the terminal kept.
 	msgInput  byte = 16
 	msgResize byte = 17
 	msgSignal byte = 18
@@ -134,6 +139,8 @@ type Stats struct {
 	// Bytes of snapshots on their way to subscribers now, and the most there ever were.
 	Snapshots     int64 `json:"snapshots"`
 	SnapshotsPeak int64 `json:"snapshots_peak"`
+	// Times a screen failed and was begun again empty.
+	ScreenRestarts int64 `json:"screen_restarts"`
 }
 
 type snapMsg struct {

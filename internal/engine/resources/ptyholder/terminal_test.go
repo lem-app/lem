@@ -5,6 +5,7 @@ package ptyholder
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/lem-app/lem/internal/engine/resources/resource"
 )
@@ -453,5 +455,145 @@ func TestScreenPanicEndsOneTerminal(t *testing.T) {
 	}
 	if s := h.logText(); strings.Contains(s, screenPanic) || !strings.Contains(s, "its screen failed") {
 		t.Errorf("the holder's log:\n%s", s)
+	}
+}
+
+// A subscriber is sent what the screen hands on, never what the program wrote: what the
+// screen takes out, as it does a program's clipboard string, reaches no one, and every count
+// is of the bytes handed on.
+func TestOnlyWhatTheScreenHandsOnIsSent(t *testing.T) {
+	h := startHolder(t, nil)
+	id := termID()
+	h.create(id)
+	ty, f := h.typist(id)
+	v := h.viewer(id)
+	// The terminal's echo of what is typed does not hold the marker; the program's output does.
+	run(t, ty, f, `echo "kept<DROP$((1))>kept" o$((1))`, "o1")
+	total := h.settled(id, 1, f, v)
+	for name, s := range map[string]*follower{"the typist": f, "a viewer": v} {
+		if s.saw(screenDrops) || !s.saw("keptkept o1") {
+			t.Errorf("%s was sent what the screen took out: %q", name, s.shown())
+		}
+	}
+	fresh := h.viewer(id)
+	h.settled(id, total, f, v, fresh)
+	_, fh := f.state()
+	if c, hsh := fresh.state(); c != total || hsh != fh {
+		t.Errorf("a fresh snapshot stands at %d with hash %x; the typist was sent %d with %x", c, hsh, total, fh)
+	}
+}
+
+// A size the screen refuses changes nothing, and the typist that asked is told the size that
+// was kept.
+func TestResizeTheScreenRefuses(t *testing.T) {
+	h := startHolder(t, nil)
+	id := termID()
+	h.create(id)
+	ty, f := h.typist(id)
+	if err := ty.Resize(screenRefuses, 30); err != nil {
+		t.Fatal(err)
+	}
+	soon(t, "the typist is told the size that was kept", func() bool {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return f.sizes == 1 && f.cols == 80 && f.rows == 24
+	})
+	if ti := h.status(id); ti.Cols != 80 || ti.Rows != 24 {
+		t.Errorf("after a refused resize: %+v", ti)
+	}
+	run(t, ty, f, `echo "size=$(stty size)" r$((1))`, "r1")
+	if !f.saw("size=24 80") {
+		t.Errorf("the program's terminal changed size: %q", f.shown())
+	}
+	// A size it takes still goes through.
+	if err := ty.Resize(100, 30); err != nil {
+		t.Fatal(err)
+	}
+	soon(t, "the next resize", func() bool { c, r := f.size(); return c == 100 && r == 30 })
+}
+
+// A screen that failed and began again empty no longer holds what its subscribers were sent:
+// each is given a snapshot at once, whatever the wait between snapshots, and the terminal
+// goes on. A screen that cannot go on ends its terminal as lost. Neither is logged with what
+// the terminal showed.
+func TestScreenFaults(t *testing.T) {
+	h := startHolder(t, func(tc *testConfig) { tc.Limits.ResyncGap = time.Minute })
+	id, other := termID(), termID()
+	h.create(id)
+	h.create(other)
+	ty, f := h.typist(id)
+	v := h.viewer(id)
+	tyOther, fOther := h.typist(other)
+	run(t, ty, f, `echo up$((1))`, "up1")
+	if err := ty.Input([]byte("echo RESTART$((1))SCREEN\n")); err != nil {
+		t.Fatal(err)
+	}
+	soon(t, "every subscriber is given a snapshot after the screen began again", func() bool {
+		return f.snapshots() == 2 && v.snapshots() == 2
+	})
+	run(t, ty, f, `echo on$((1))`, "on1")
+	total := h.settled(id, 1, f, v)
+	fresh := h.viewer(id)
+	h.settled(id, total, fresh)
+	_, fh := f.state()
+	_, vh := v.state()
+	if _, hsh := fresh.state(); hsh != fh || hsh != vh {
+		t.Errorf("after the restart the typist has hash %x, the viewer %x, a fresh snapshot %x", fh, vh, hsh)
+	}
+	if st, _ := h.c.Stats(ctx(t)); st.ScreenRestarts != 1 {
+		t.Errorf("restarts counted: %+v", st)
+	}
+	if fOther.snapshots() != 1 {
+		t.Errorf("another terminal's subscriber was sent %d snapshots", fOther.snapshots())
+	}
+
+	if err := ty.Input([]byte("echo END$((1))SCREEN\n")); err != nil {
+		t.Fatal(err)
+	}
+	soon(t, "the terminal whose screen cannot go on is lost", func() bool {
+		_, ti, err := h.c.Status(ctx(t), id)
+		return err == nil && ti.Lost
+	})
+	<-f.done
+	if CodeOf(f.failed()) != CodeInternal {
+		t.Errorf("its subscriber: %v", f.failed())
+	}
+	run(t, tyOther, fOther, `echo still$((1))`, "still1")
+	s := h.logText()
+	if strings.Contains(s, screenRestarts) || strings.Contains(s, screenEnds) {
+		t.Errorf("the holder's log holds what the terminal showed:\n%s", s)
+	}
+	if !strings.Contains(s, "begun again empty") || !strings.Contains(s, "the terminal is lost") {
+		t.Errorf("the holder's log does not say what happened:\n%s", s)
+	}
+}
+
+// A snapshot goes out in pieces a browser's connection can carry, each ending between two
+// characters.
+func TestSnapshotGoesOutInPieces(t *testing.T) {
+	const pad = 200 << 10
+	h := startHolder(t, func(tc *testConfig) { tc.SnapshotPad = pad })
+	id := termID()
+	h.create(id)
+	c := hello(t, h.cfg.Socket, roleView, id)
+	_ = c.SetReadDeadline(time.Now().Add(20 * time.Second))
+	typ, body, err := readFrame(c)
+	var head snapMsg
+	if err != nil || typ != msgSnap || json.Unmarshal(body, &head) != nil || head.Bytes < pad {
+		t.Fatalf("the snapshot's header: type %d, %s, %v", typ, body, err)
+	}
+	pieces := 0
+	for got := 0; got < head.Bytes; pieces++ {
+		typ, body, err := readFrame(c)
+		if err != nil || typ != msgSnapData {
+			t.Fatalf("piece %d: type %d, %v", pieces, typ, err)
+		}
+		if len(body) < 1 || len(body) > SnapshotPiece || !utf8.Valid(body) {
+			t.Fatalf("piece %d: %d bytes, whole characters: %v", pieces, len(body), utf8.Valid(body))
+		}
+		got += len(body)
+	}
+	if pieces < pad/SnapshotPiece {
+		t.Errorf("%d bytes in %d pieces", head.Bytes, pieces)
 	}
 }
