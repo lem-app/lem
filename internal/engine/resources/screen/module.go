@@ -17,6 +17,7 @@ import (
 
 	"github.com/tetratelabs/wazero"
 	"github.com/tetratelabs/wazero/api"
+	"github.com/tetratelabs/wazero/experimental"
 )
 
 // libghostty-vt's published wasm32-freestanding build, the size-optimised
@@ -56,16 +57,27 @@ type engine struct {
 	rt  wazero.Runtime
 	vt  wazero.CompiledModule
 	seq atomic.Uint64
+	// The pool whose limit every instance's memory is counted against.
+	p *Pool
+	// The most one instance's memory may hold.
+	max uint64
+	// Instances made and not closed.
+	live atomic.Int64
 }
 
 type machineKey struct{}
 
 // newEngine compiles wasm, which takes most of a second. No instance's
 // memory can grow past maxBytes.
-func newEngine(wasm []byte, maxBytes uint64) (*engine, error) {
+func newEngine(p *Pool, wasm []byte, maxBytes uint64) (*engine, error) {
 	if err := checkModule(wasm); err != nil {
 		return nil, err
 	}
+	return compileEngine(p, wasm, maxBytes)
+}
+
+// compileEngine is newEngine after the checksum.
+func compileEngine(p *Pool, wasm []byte, maxBytes uint64) (*engine, error) {
 	ctx := context.Background()
 	rt := wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfig().WithMemoryLimitPages(uint32(maxBytes/pageSize)))
 	fail := func(err error) (*engine, error) {
@@ -90,7 +102,48 @@ func newEngine(wasm []byte, maxBytes uint64) (*engine, error) {
 	if n := len(cm.ImportedFunctions()) + len(cm.ImportedMemories()); n != 0 {
 		return fail(fmt.Errorf("%w: it has %d imports", ErrModule, n))
 	}
-	return &engine{ctx: ctx, rt: rt, vt: cm}, nil
+	return &engine{ctx: ctx, rt: rt, vt: cm, p: p, max: maxBytes}, nil
+}
+
+// linear is one instance's memory. It grows only while the instance stays
+// under its own limit and the pool under the machine's; refused, the module
+// is told it is out of memory, which the library answers by dropping
+// scrollback. Every byte an instance holds, a terminal's own or a copy's
+// made for a moment, is counted the same way.
+type linear struct {
+	p    *Pool
+	max  uint64
+	buf  []byte
+	held atomic.Uint64
+}
+
+func (l *linear) Reallocate(size uint64) []byte {
+	if size <= uint64(cap(l.buf)) {
+		l.buf = l.buf[:size]
+		return l.buf
+	}
+	if size > l.max {
+		return nil
+	}
+	// Room ahead, so that not every page more is a copy of the whole; and
+	// none ahead when the machine has no more than what is asked.
+	held := l.held.Load()
+	want := min(max(size, held+held/4), l.max)
+	if !l.p.take(want - held) {
+		if want = size; !l.p.take(want - held) {
+			return nil
+		}
+	}
+	buf := make([]byte, size, want)
+	copy(buf, l.buf)
+	l.buf = buf
+	l.held.Store(want)
+	return buf
+}
+
+func (l *linear) Free() {
+	l.p.give(l.held.Swap(0))
+	l.buf = nil
 }
 
 func (e *engine) close() { e.rt.Close(e.ctx) }
@@ -101,6 +154,8 @@ type machine struct {
 	e      *engine
 	ctx    context.Context
 	mod    api.Module
+	mem    *linear
+	closed bool
 	bridge api.Module
 	code   wazero.CompiledModule
 	fn     map[string]api.Function
@@ -122,18 +177,29 @@ const replyMax = 64 << 10
 func (e *engine) machine() (m *machine, err error) {
 	n := e.seq.Add(1)
 	name := fmt.Sprintf("vt%d", n)
-	mod, err := e.rt.InstantiateModule(e.ctx, e.vt, wazero.NewModuleConfig().WithName(name))
-	if err != nil {
-		return nil, err
-	}
-	m = &machine{e: e, mod: mod, fn: map[string]api.Function{}}
-	m.ctx = context.WithValue(e.ctx, machineKey{}, m)
+	mem := &linear{p: e.p, max: e.max}
 	defer func() {
 		if r := recover(); r != nil {
-			m.close()
+			// Also when the instance could not be given its first memory.
+			if m != nil {
+				m.close()
+			}
+			mem.Free()
 			m, err = nil, fmt.Errorf("screen: %v", r)
 		}
 	}()
+	ctx := experimental.WithMemoryAllocator(e.ctx, experimental.MemoryAllocatorFunc(func(_, most uint64) experimental.LinearMemory {
+		mem.max = min(mem.max, most)
+		return mem
+	}))
+	mod, err := e.rt.InstantiateModule(ctx, e.vt, wazero.NewModuleConfig().WithName(name))
+	if err != nil {
+		mem.Free()
+		return nil, err
+	}
+	m = &machine{e: e, mod: mod, mem: mem, fn: map[string]api.Function{}}
+	e.live.Add(1)
+	m.ctx = context.WithValue(e.ctx, machineKey{}, m)
 	if m.code, err = e.rt.CompileModule(e.ctx, bridgeModule(name)); err != nil {
 		m.close()
 		return nil, err
@@ -153,6 +219,11 @@ func (e *engine) machine() (m *machine, err error) {
 }
 
 func (m *machine) close() {
+	if m.closed {
+		return
+	}
+	m.closed = true
+	m.e.live.Add(-1)
 	if m.bridge != nil {
 		m.bridge.Close(m.e.ctx)
 	}
@@ -160,7 +231,13 @@ func (m *machine) close() {
 		m.code.Close(m.e.ctx)
 	}
 	m.mod.Close(m.e.ctx)
+	m.mem.Free()
 }
+
+// A trap is what a failure of the library is raised as, to tell it from a
+// failure of this package's own code: the first costs a terminal its
+// contents, the second ends it.
+type trap string
 
 // call panics when the module traps; the callers at the package's edge
 // recover.
@@ -168,7 +245,7 @@ func (m *machine) call(name string, args ...uint32) uint32 {
 	f := m.fn[name]
 	if f == nil {
 		if f = m.mod.ExportedFunction(name); f == nil {
-			panic("the module exports no " + name)
+			panic(trap("the module exports no " + name))
 		}
 		m.fn[name] = f
 	}
@@ -177,7 +254,7 @@ func (m *machine) call(name string, args ...uint32) uint32 {
 		stack[i] = uint64(a)
 	}
 	if err := f.CallWithStack(m.ctx, stack); err != nil {
-		panic(fmt.Sprintf("%s: %v", name, err))
+		panic(trap(fmt.Sprintf("%s: %v", name, err)))
 	}
 	return uint32(stack[0])
 }
@@ -186,12 +263,13 @@ func (m *machine) call(name string, args ...uint32) uint32 {
 func (m *machine) view(p, n uint32) []byte {
 	b, ok := m.mod.Memory().Read(p, n)
 	if !ok {
-		panic(fmt.Sprintf("memory range %d+%d is outside the module's %d bytes", p, n, m.mod.Memory().Size()))
+		panic(trap(fmt.Sprintf("memory range %d+%d is outside the module's %d bytes", p, n, m.mod.Memory().Size())))
 	}
 	return b
 }
 
-func (m *machine) memBytes() uint64 { return uint64(m.mod.Memory().Size()) }
+// memBytes is what the instance's memory holds of the machine's limit.
+func (m *machine) memBytes() uint64 { return m.mem.held.Load() }
 
 func hostMachine(ctx context.Context) *machine {
 	m, _ := ctx.Value(machineKey{}).(*machine)

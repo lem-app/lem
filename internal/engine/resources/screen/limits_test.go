@@ -296,7 +296,10 @@ func TestLibraryFailureIsOneTerminalsAlone(t *testing.T) {
 	if len(e.Clipboard) != 1 || e.Title == nil || *e.Title != "" {
 		t.Errorf("effects after the trap: %d clipboard writes, title %v", len(e.Clipboard), e.Title)
 	}
-	if snap := a.Snapshot(); a.Faults() != 1 || !bytes.Contains(snap, []byte("and on")) || bytes.Contains(snap, []byte("before")) {
+	// The sequence the failure fell in the middle of ended after it: the new
+	// screen has none of it, not its end as text.
+	if snap := a.Snapshot(); a.Faults() != 1 || !bytes.Contains(snap, []byte("and on")) || !bytes.Contains(snap, []byte("red")) ||
+		bytes.Contains(snap, []byte("before")) || bytes.Contains(snap, []byte("mred")) {
 		t.Fatalf("faults %d, snapshot %q", a.Faults(), snap)
 	}
 	if after := b.Snapshot(); b.Fault() != nil || !bytes.Equal(before, after) {

@@ -23,6 +23,10 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
+	"unicode/utf8"
+
+	"github.com/lem-app/lem/internal/engine/resources/internal/vtparse"
 )
 
 // Limits bound what screens hold. A zero member is its default.
@@ -30,9 +34,12 @@ type Limits struct {
 	// Terminal is the most one screen holds, 16 MiB: its instance of the
 	// module cannot grow past it, and its scrollback is cut before it would.
 	Terminal uint64
-	// Machine is the most all screens of a Pool hold together, 512 MiB.
-	// Past it the scrollback of the screens written to longest ago is cut,
-	// half at a time; a new screen that would not fit is refused.
+	// Machine is the most all screens of a Pool hold together, 512 MiB:
+	// every instance's memory, a terminal's own or a copy's made for a
+	// moment, and a fixed megabyte a terminal for what it holds beside its
+	// instance. Near it the scrollback of the screens written to longest
+	// ago is cut, half at a time; at it no instance's memory grows, a new
+	// screen is refused, and so is a resize to a larger one.
 	Machine uint64
 }
 
@@ -48,10 +55,23 @@ const (
 	// as that terminal would have it, which depends on this.
 	frameScrollback = 5000
 
-	// Bytes of a sequence that has not ended which are kept from the
-	// library, so that it stands exactly where the reported offset says.
-	// A longer one is a string whose text changes nothing until it ends.
+	// Bytes kept from the library because no place to cut at has come
+	// since them, so that it stands exactly where the reported offset says:
+	// a sequence that has not ended, or text with no end of a character in
+	// it that is known whole. Past this a place is made (stream.force).
 	tailMax = 256 << 10
+	// A longer title is cut: it is kept beside the instance, and written
+	// at the head of every snapshot.
+	titleMax = 4096
+	// Snapshots composed at once in a pool; a further one waits. Each holds
+	// its text, and a copy of the terminal when the alternate screen shows.
+	composeMax = 2
+	// A terminal whose library fails more often than this within
+	// restartWindow ends instead of beginning again.
+	restartsMax   = 3
+	restartWindow = time.Minute
+	// A side of a screen is at most this many cells.
+	sideMax = 1000
 	// No string the library buffers may be longer.
 	strMax = 1 << 20
 	// What of a terminal's limit is left for what is held beside the
@@ -68,11 +88,14 @@ const (
 var (
 	// ErrFull is returned for a screen that the machine's limit has no room for.
 	ErrFull = errors.New("screen: the machine's limit for terminals is reached")
-	// ErrSize is returned for a size whose screen alone would not fit a terminal's limit.
-	ErrSize = errors.New("screen: too large a terminal for its memory limit")
+	// ErrSize is returned for a size no screen has: a side of no cells or
+	// of more than 1000, or a screen that alone would not fit a terminal's limit.
+	ErrSize = errors.New("screen: no size for a terminal within its memory limit")
 	// ErrRestarted is in a Screen's Fault after the library failed.
 	ErrRestarted = errors.New("screen: the emulator failed and the terminal's screen was begun again empty")
-	// ErrEnded is in a Screen's Fault when it can hand on no more.
+	// ErrEnded is in a Screen's Fault when it can hand on no more: this
+	// package's own code failed, or the library failed again and again, or
+	// could not be begun again.
 	ErrEnded = errors.New("screen: the terminal cannot go on")
 	// ErrClosed is returned by a closed Pool or Screen.
 	ErrClosed = errors.New("screen: closed")
@@ -92,8 +115,44 @@ type Pool struct {
 	screens map[*Screen]struct{}
 	closed  bool
 	clock   atomic.Uint64
-	// What a new screen's instance holds before anything is written to it.
-	fresh atomic.Uint64
+	// Bytes counted against the machine's limit.
+	held atomic.Int64
+	// What an instance holds before it has a screen.
+	base atomic.Uint64
+	// One slot a snapshot being composed.
+	composing chan struct{}
+	now       func() time.Time
+	// For the tests: called with a terminal at the named place, to fail there.
+	planted func(where string, t *term)
+}
+
+// take counts n more bytes against the machine's limit, unless that would
+// pass it.
+func (p *Pool) take(n uint64) bool {
+	for {
+		h := p.held.Load()
+		if uint64(h)+n > p.lim.Machine {
+			return false
+		}
+		if p.held.CompareAndSwap(h, h+int64(n)) {
+			return true
+		}
+	}
+}
+
+func (p *Pool) give(n uint64) { p.held.Add(-int64(n)) }
+
+func (p *Pool) plant(where string, t *term) {
+	if p.planted != nil {
+		p.planted(where, t)
+	}
+}
+
+func cells(cols, rows int) uint64 { return uint64(cols) * uint64(rows) * cellBytes }
+
+// estimate is what a new terminal of this size is reckoned to hold.
+func (p *Pool) estimate(cols, rows int) uint64 {
+	return p.base.Load() + cells(cols, rows) + besideMax
 }
 
 // NewPool makes no instance and compiles nothing.
@@ -107,26 +166,18 @@ func newPool(lim Limits, wasm []byte) *Pool {
 		lim.Machine = defaultMachine
 	}
 	lim.Terminal = max(lim.Terminal, leastTerminal) / pageSize * pageSize
-	p := &Pool{lim: lim, wasm: wasm, screens: map[*Screen]struct{}{}}
-	p.fresh.Store(1 << 20)
+	p := &Pool{lim: lim, wasm: wasm, screens: map[*Screen]struct{}{}, composing: make(chan struct{}, composeMax), now: time.Now}
+	p.base.Store(3 << 19)
 	return p
 }
 
 func (p *Pool) engine() (*engine, error) {
-	p.once.Do(func() { p.eng, p.err = newEngine(p.wasm, p.lim.Terminal-besideMax) })
+	p.once.Do(func() { p.eng, p.err = newEngine(p, p.wasm, p.lim.Terminal-besideMax) })
 	return p.eng, p.err
 }
 
-// Memory is what every screen of the pool holds, in bytes.
-func (p *Pool) Memory() uint64 {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	var n uint64
-	for s := range p.screens {
-		n += s.used.Load()
-	}
-	return n
-}
+// Memory is what the pool holds of the machine's limit, in bytes.
+func (p *Pool) Memory() uint64 { return uint64(max(p.held.Load(), 0)) }
 
 // Close closes every screen and the module.
 func (p *Pool) Close() {
@@ -150,7 +201,10 @@ func (p *Pool) Close() {
 // what the terminal's limit leaves after the screens themselves and the
 // module's own needs.
 func (p *Pool) budget(cols, rows int) (uint32, error) {
-	fixed := uint64(cols)*uint64(rows)*cellBytes + p.lim.Terminal/4
+	if cols < 1 || rows < 1 || cols > sideMax || rows > sideMax {
+		return 0, ErrSize
+	}
+	fixed := cells(cols, rows) + p.lim.Terminal/4
 	if fixed > p.lim.Terminal {
 		return 0, ErrSize
 	}
@@ -167,36 +221,51 @@ func (p *Pool) New(cols, rows uint16) (*Screen, error) {
 	if err != nil {
 		return nil, err
 	}
-	if p.Memory()+p.fresh.Load() > p.high() {
-		p.fit(nil, p.fresh.Load())
-		if p.Memory()+p.fresh.Load() > p.high() {
+	need := p.estimate(int(cols), int(rows))
+	if p.Memory()+need > p.high() {
+		p.fit(nil, need)
+		if p.Memory()+need > p.high() {
 			return nil, ErrFull
 		}
+	}
+	if !p.take(besideMax) {
+		return nil, ErrFull
 	}
 	s := &Screen{p: p, cols: int(cols), rows: int(rows)}
 	s.st.init()
 	if err := s.start(eng, budget); err != nil {
+		p.give(besideMax)
+		if p.Memory()+need > p.lim.Machine {
+			// Others grew in the meantime, and its instance got no memory.
+			return nil, ErrFull
+		}
 		return nil, err
 	}
-	p.fresh.Store(s.m.memBytes())
+	if mem, c := s.m.memBytes(), cells(int(cols), int(rows)); mem > c {
+		p.base.Store(min(mem-c, leastTerminal))
+	}
 	s.account()
 	s.last.Store(p.clock.Add(1))
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.closed {
 		s.m.close()
+		p.give(besideMax)
 		return nil, ErrClosed
 	}
 	p.screens[s] = struct{}{}
 	return s, nil
 }
 
-// high is where cutting begins, a sixteenth under the machine's limit: the
-// screens being written to go on growing while others are cut.
-func (p *Pool) high() uint64 { return p.lim.Machine - p.lim.Machine/16 }
+// high is where cutting begins: a sixteenth under the machine's limit, and
+// at least a terminal's own limit under it. The screens being written to go
+// on growing while others are cut, and a cut needs room itself, for the
+// instance the terminal is moved to.
+func (p *Pool) high() uint64 { return p.lim.Machine - max(p.lim.Machine/16, p.lim.Terminal) }
 
-// fit cuts scrollback until the pool, with room more to come, is under the
-// machine's limit by an eighth: the screens written to longest ago first,
+// fit cuts scrollback until the pool, with room more to come, is a sixteenth
+// of the machine's limit under where cutting begins: the screens written to
+// longest ago first,
 // the one being written to last. cur's lock is held by the caller; a screen
 // that is busy is passed over.
 func (p *Pool) fit(cur *Screen, room uint64) {
@@ -217,7 +286,7 @@ func (p *Pool) fit(cur *Screen, room uint64) {
 	if cur != nil {
 		list = append(list, cur)
 	}
-	want := p.lim.Machine - p.lim.Machine/8
+	want := p.high() - p.lim.Machine/16
 	for p.Memory()+room > want {
 		cut := false
 		for _, s := range list {
@@ -298,6 +367,8 @@ type Screen struct {
 	spent bool
 	fault error
 	dead  bool
+	// When the library last failed, the latest last.
+	recent []time.Time
 
 	used   atomic.Uint64
 	last   atomic.Uint64
@@ -317,35 +388,75 @@ func (s *Screen) start(eng *engine, budget uint32) (err error) {
 	}()
 	t := m.newTerm(s.cols, s.rows)
 	t.configure(budget, true)
+	s.p.plant("start", t)
 	s.m, s.t, s.budget = m, t, budget
 	return nil
 }
 
 // guard runs fn, which calls into the module. Should the module trap, the
 // terminal's contents are lost and it goes on empty: the bytes handed on do
-// not depend on the library, so no reader loses any.
+// not depend on the library, so no reader loses any. A failure that is not
+// the library's is passed on, to rescue.
 func (s *Screen) guard(fn func()) {
 	if s.t == nil {
 		return
 	}
 	defer func() {
 		if r := recover(); r != nil {
-			s.faults.Add(1)
-			s.fault = fmt.Errorf("%w: %v", ErrRestarted, r)
-			// The instance is never used again: whatever state the
-			// failure left in its memory goes with it. The compiled
-			// module is code alone and is shared untouched.
-			s.m.close()
-			s.m, s.t = nil, nil
-			s.saved, s.region = [2]savedCursor{}, s.region[:0]
-			s.title, s.titleSet = "", s.title != ""
-			s.skip()
-			if eng, err := s.p.engine(); err == nil {
-				_ = s.start(eng, s.budget)
+			if _, library := r.(trap); !library {
+				panic(r)
 			}
+			s.restart(r)
 		}
 	}()
 	fn()
+}
+
+// restart begins the terminal again, empty, in a new instance.
+func (s *Screen) restart(r any) {
+	s.faults.Add(1)
+	// The instance is never used again: whatever state the failure left
+	// in its memory goes with it. The compiled module is code alone and
+	// is shared untouched.
+	s.m.close()
+	s.m, s.t = nil, nil
+	s.saved, s.region = [2]savedCursor{}, s.region[:0]
+	s.title, s.titleSet = "", s.title != ""
+	s.skip()
+	now := s.p.now()
+	recent := s.recent[:0]
+	for _, at := range s.recent {
+		if now.Sub(at) < restartWindow {
+			recent = append(recent, at)
+		}
+	}
+	s.recent = append(recent, now)
+	// Output that fails the library every time would otherwise cost an
+	// instance and a screen at each failure, without end.
+	if len(s.recent) > restartsMax {
+		s.end(fmt.Errorf("%w: the emulator failed %d times within %v, last: %v", ErrEnded, len(s.recent), restartWindow, r))
+		return
+	}
+	eng, err := s.p.engine()
+	if err == nil {
+		err = s.start(eng, s.budget)
+	}
+	if err != nil {
+		// With no instance there is no screen to describe, and a snapshot
+		// of nothing would pass for one of an empty terminal.
+		s.end(fmt.Errorf("%w: the emulator failed (%v) and could not be begun again: %v", ErrEnded, r, err))
+		return
+	}
+	s.fault = fmt.Errorf("%w: %v", ErrRestarted, r)
+}
+
+func (s *Screen) end(err error) {
+	s.fault, s.dead = err, true
+	if s.m != nil {
+		s.m.close()
+		s.m, s.t = nil, nil
+	}
+	s.st.out = nil
 }
 
 // rescue keeps a failure of this package's own code from leaving it: the
@@ -358,29 +469,27 @@ func (s *Screen) rescue(r any) bool {
 		return false
 	}
 	s.faults.Add(1)
-	s.fault = fmt.Errorf("%w: %v", ErrEnded, r)
-	s.dead = true
-	if s.m != nil {
-		s.m.close()
-		s.m, s.t = nil, nil
-	}
-	s.st.out = nil
+	s.end(fmt.Errorf("%w: %v", ErrEnded, r))
 	return true
 }
 
 // Fault is nil while nothing has failed. After a failure of the library it
 // wraps ErrRestarted: the terminal goes on, its screen and scrollback begun
-// again empty, and every byte is still handed on. After a failure of the
-// package itself it wraps ErrEnded: Write hands on nothing more, and the
-// terminal is to be closed. A failure is one terminal's alone.
+// again empty, and every byte is still handed on. It wraps ErrEnded after a
+// failure of the package itself, after more failures of the library than a
+// terminal is begun again for, or when it could not be begun again: Write
+// hands on nothing more, and the terminal is to be closed. A failure is one
+// terminal's alone.
 func (s *Screen) Fault() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.fault
 }
 
-// skip counts what the library was still to be given as given, when there
-// is no library to give it to.
+// skip counts what the library was still to be given as given, when the
+// library that was to have it is gone. A sequence the stream is in the
+// middle of is not for the next library either: it would get the end of it
+// as text.
 func (s *Screen) skip() {
 	st := &s.st
 	if st.ground >= 0 {
@@ -392,6 +501,7 @@ func (s *Screen) skip() {
 	if at {
 		st.ground = 0
 	}
+	st.drop = st.st != vtparse.Ground
 }
 
 // Faults counts the times the library failed and the terminal was begun
@@ -403,7 +513,10 @@ func (s *Screen) account() {
 	if s.m != nil {
 		n = s.m.memBytes()
 	}
-	n += uint64(cap(s.st.out) + cap(s.st.lib) + cap(s.st.osc.text) + cap(s.st.osc.held))
+	if s.m != nil {
+		n += uint64(cap(s.m.reply))
+	}
+	n += uint64(cap(s.st.out) + cap(s.st.lib) + cap(s.st.osc.text) + cap(s.st.osc.held) + len(s.title) + len(s.st.status))
 	for _, c := range s.st.copies {
 		n += uint64(cap(c))
 	}
@@ -435,11 +548,16 @@ func (s *Screen) Write(p []byte) (out []byte, ground uint64) {
 		}
 	}()
 	s.spent = false
-	s.st.feed(p)
-	if s.t == nil {
-		s.skip()
-	} else {
+	// A piece at a time, so that what waits for the library is bounded
+	// whatever the caller's read is.
+	for len(p) > 0 && !s.dead {
+		n := min(len(p), ioChunk)
+		s.st.feed(p[:n])
+		p = p[n:]
 		s.guard(s.flush)
+	}
+	if s.dead {
+		return nil, s.ground
 	}
 	if n := len(s.st.copies); n > copiesMax {
 		s.st.copies = append(s.st.copies[:0], s.st.copies[n-copiesMax:]...)
@@ -453,14 +571,23 @@ func (s *Screen) Write(p []byte) (out []byte, ground uint64) {
 }
 
 // flush gives the library what has been read up to the last place between
-// sequences, and looks at it wherever the stream marked.
+// sequences, and looks at it wherever the stream marked. The library then
+// stands exactly at the offset reported, so that a snapshot and the bytes
+// handed on after the offset never hold the same output twice.
 func (s *Screen) flush() {
 	st := &s.st
-	upto, whole := st.ground, true
-	if len(st.lib)-max(upto, 0) > tailMax {
-		upto, whole = len(st.lib), false
+	if len(st.lib)-max(st.ground, 0) > tailMax {
+		st.force()
 	}
-	if upto <= 0 {
+	// A sequence kept from the library has ended: the bytes of it are
+	// behind the library all the same.
+	passed := st.gap > 0 && !st.drop
+	if passed {
+		s.off += uint64(st.gap)
+		st.gap = 0
+	}
+	upto := st.ground
+	if upto < 0 || (upto == 0 && !passed) {
 		return
 	}
 	fed := 0
@@ -482,20 +609,18 @@ func (s *Screen) flush() {
 			s.title, s.titleSet = title, true
 		}
 	}
-	if !whole {
-		st.ground = -1
-		return
-	}
 	st.ground = 0
-	// The two parsers differ on input no program sends by accident. Where
-	// the frame's stands between sequences and the library's does not, CAN
-	// ends what the library was in.
+	// The two parsers differ on input no program sends by accident, and a
+	// place may have been made inside what the library takes for a
+	// sequence. Where the frame's stands between sequences and the
+	// library's does not, CAN ends what the library was in.
 	if !s.t.ground() {
 		s.t.write([]byte{can})
+		if !s.t.ground() {
+			panic(trap("the library stands inside a sequence after CAN"))
+		}
 	}
-	if s.t.ground() {
-		s.ground = s.off
-	}
+	s.ground = s.off
 }
 
 // base is the row xterm.js counts the screen's first row as, when the
@@ -540,7 +665,9 @@ func (s *Screen) event(kind markKind) {
 	}
 }
 
-// Resize changes the terminal's size.
+// Resize changes the terminal's size. A size no screen has is refused with
+// ErrSize, and a larger screen than the machine's limit has room for with
+// ErrFull; the terminal is then as it was.
 func (s *Screen) Resize(cols, rows uint16) (err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -559,8 +686,21 @@ func (s *Screen) Resize(cols, rows uint16) (err error) {
 	if err != nil {
 		return err
 	}
+	if to, from := cells(int(cols), int(rows)), cells(s.cols, s.rows); to > from {
+		if s.p.Memory()+to-from > s.p.high() {
+			s.p.fit(s, to-from)
+		}
+		if s.p.Memory()+to-from > s.p.lim.Machine {
+			return ErrFull
+		}
+	}
+	// Before the library is asked: should it fail, the terminal begins
+	// again at the size it is now meant to have.
+	was := s.budget
+	s.cols, s.rows, s.budget = int(cols), int(rows), budget
 	s.guard(func() {
-		if budget < s.budget {
+		s.p.plant("resize", s.t)
+		if budget < was {
 			s.t.setScrollback(budget)
 		}
 		active := 0
@@ -591,7 +731,9 @@ func (s *Screen) Resize(cols, rows uint16) (err error) {
 		}
 		s.t.setScrollback(budget)
 	})
-	s.cols, s.rows, s.budget = int(cols), int(rows), budget
+	if s.dead {
+		return s.fault
+	}
 	s.account()
 	return nil
 }
@@ -633,6 +775,7 @@ func (s *Screen) Close() {
 		}
 		s.st = stream{}
 		s.used.Store(0)
+		s.p.give(besideMax)
 	}
 	s.mu.Unlock()
 	s.p.mu.Lock()
@@ -643,16 +786,15 @@ func (s *Screen) Close() {
 // shrink drops the older half of the scrollback and reports whether
 // anything was given back.
 func (s *Screen) shrink() (cut bool) {
-	if s.closed || s.t == nil || s.spent {
+	if s.closed || s.dead || s.t == nil || s.spent {
 		return false
 	}
 	before := s.used.Load()
 	s.guard(func() {
-		if s.t.scrollbackRows() == 0 && s.m.memBytes() <= s.p.fresh.Load()+s.p.lim.Terminal/8 {
+		if s.t.scrollbackRows() == 0 && s.m.memBytes() <= s.p.base.Load()+cells(s.cols, s.rows)+s.p.lim.Terminal/8 {
 			return
 		}
-		s.t.setScrollback(uint32(s.t.scrollbackBytes() / 2))
-		s.rebuild()
+		s.cut()
 	})
 	s.account()
 	// The library drops whole pages of rows; a terminal down to its last
@@ -661,9 +803,31 @@ func (s *Screen) shrink() (cut bool) {
 	return !s.spent
 }
 
+// cut halves the scrollback's bytes and moves the terminal to an instance
+// that holds no more than what is left.
+func (s *Screen) cut() {
+	alt := s.t.alternate()
+	rows := s.t.scrollbackRows()
+	s.t.setScrollback(uint32(s.t.scrollbackBytes() / 2))
+	s.rebuild()
+	// The primary screen's saved row is counted from the top of the
+	// scrollback, which is now nearer: it moves by the rows that went, and
+	// one that was on a row that went is on the first there is. While the
+	// alternate screen shows, how many went is not known here; the row is
+	// asked of the library when it is next needed.
+	if r := &s.saved[0]; r.set {
+		if alt {
+			r.stale = true
+		} else {
+			r.row = max(r.row-(base(rows)-base(s.t.scrollbackRows())), 0)
+		}
+	}
+}
+
 // rebuild moves the terminal to a new instance of the module, which is the
 // only way an instance's memory goes back to the system: a wasm memory
-// grows and never shrinks.
+// grows and never shrinks. Should the copy fail, the terminal stays in the
+// instance it has, and the new one is closed.
 func (s *Screen) rebuild() {
 	eng, err := s.p.engine()
 	if err != nil {
@@ -673,25 +837,45 @@ func (s *Screen) rebuild() {
 	if err != nil {
 		return
 	}
+	moved := false
+	defer func() {
+		r := recover()
+		if !moved {
+			m.close()
+		}
+		if _, library := r.(trap); r != nil && !library {
+			panic(r)
+		}
+	}()
 	t, ok := s.t.copyTo(m)
 	if !ok {
-		m.close()
 		return
 	}
 	t.configure(s.budget, true)
+	s.p.plant("rebuild", t)
 	// Answers the old instance still held go with the terminal.
 	m.reply = append(m.reply, s.m.reply...)
 	s.m.close()
 	s.m, s.t = m, t
+	moved = true
 }
 
 // cleanTitle is a title without the control characters, which would end the
-// string that carries it and leave the rest as text.
+// string that carries it and leave the rest as text, and no longer than
+// titleMax bytes.
 func cleanTitle(title string) string {
-	return strings.Map(func(r rune) rune {
+	title = strings.Map(func(r rune) rune {
 		if r < 0x20 || (r >= 0x7f && r <= 0x9f) {
 			return -1
 		}
 		return r
 	}, strings.ToValidUTF8(title, ""))
+	if len(title) > titleMax {
+		n := titleMax
+		for n > 0 && !utf8.RuneStart(title[n]) {
+			n--
+		}
+		title = title[:n]
+	}
+	return title
 }

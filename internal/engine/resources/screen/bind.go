@@ -90,7 +90,7 @@ type term struct {
 
 func (m *machine) ok(name string, args ...uint32) {
 	if r := int32(m.call(name, args...)); r != 0 {
-		panic(fmt.Sprintf("%s returned %d", name, r))
+		panic(trap(fmt.Sprintf("%s returned %d", name, r)))
 	}
 }
 
@@ -102,7 +102,7 @@ func (m *machine) put32(p, x uint32)   { binary.LittleEndian.PutUint32(m.view(p,
 func (m *machine) handle(fn func(slot uint32)) uint32 {
 	slot := m.call("ghostty_wasm_alloc_opaque")
 	if slot == 0 {
-		panic("out of memory")
+		panic(trap("out of memory"))
 	}
 	defer m.call("ghostty_wasm_free_opaque", slot)
 	fn(slot)
@@ -112,7 +112,7 @@ func (m *machine) handle(fn func(slot uint32)) uint32 {
 func (m *machine) alloc(n uint32) uint32 {
 	p := m.call("ghostty_wasm_alloc", n)
 	if p == 0 {
-		panic("out of memory")
+		panic(trap("out of memory"))
 	}
 	return p
 }
@@ -294,7 +294,7 @@ func (t *term) state(lead, extras uint32, dst []byte) []byte {
 	dst = t.run(t.cell, lead|extras, dst)
 	both := dst[at+head:]
 	if len(both) < head || !bytes.Equal(both[:head], dst[at:at+head]) {
-		panic("the formatter's output with extras does not begin with its output without them")
+		panic(trap("the formatter's output with extras does not begin with its output without them"))
 	}
 	return append(dst[:at], both[head:]...)
 }
@@ -318,12 +318,11 @@ func (t *term) copyTo(to *machine) (*term, bool) {
 	m := t.m
 	var b []byte
 	m.sink = func(p []byte) bool { b = append(b, p...); return true }
+	defer func() { m.sink = nil }()
 	// GhosttyWriter and GhosttyReader: the function and its userdata.
 	m.put32(t.tmp, m.fnWrite)
 	m.put32(t.tmp+4, 0)
-	r := int32(m.call("ghostty_snapshot_encode", t.h, t.tmp))
-	m.sink = nil
-	if r != 0 {
+	if r := int32(m.call("ghostty_snapshot_encode", t.h, t.tmp)); r != 0 {
 		return nil, false
 	}
 	to.src = func(p []byte) int {

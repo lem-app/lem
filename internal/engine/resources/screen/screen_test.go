@@ -127,7 +127,9 @@ var clipboardAttacks = []struct {
 	{"write to the selection", "\x1b]52;s;QUJD\x07", 1, 1},
 	{"write with zeros before the number", "\x1b]0052;c;QUJD\x07", 1, 1},
 	{"write with a control character in the number", "\x1b]5\x002;c;QUJD\x07", 1, 1},
-	{"write with a broken character in the number", "\x1b]5\xff2;c;QUJD\x07", 1, 1},
+	// The frame reads 52 here; a string with such bytes in its number is taken
+	// out without a write reported.
+	{"write with a broken character in the number", "\x1b]5\xff2;c;QUJD\x07", 0, 1},
 	{"write with a newline in the payload", "\x1b]52;c;QU\nJD\x07", 1, 1},
 	{"write ended by an ESC that begins a sequence", "\x1b]52;c;QUJD\x1b[31m", 1, 1},
 	{"query ended by BEL", "\x1b]52;c;?\x07", 0, 1},

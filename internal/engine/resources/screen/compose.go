@@ -22,9 +22,13 @@ const plainPen = "\x1b[0m\x1b(B\x1b)B\x1b*B\x1b+B\x0f"
 // with its modes, its saved cursor and its cursor. Last the cursor's shape.
 // No clipboard string is in it, whatever the terminal holds.
 func (s *Screen) Snapshot() (out []byte) {
+	// A snapshot's text, and the copy of the terminal one may need, are
+	// held while it is composed: only so many at once.
+	s.p.composing <- struct{}{}
+	defer func() { <-s.p.composing }()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.dead {
+	if s.closed || s.dead {
 		return nil
 	}
 	defer func() {
@@ -32,24 +36,30 @@ func (s *Screen) Snapshot() (out []byte) {
 			out = nil
 		}
 	}()
-	if s.title != "" {
-		out = append(append(append(out, "\x1b]2;"...), s.title...), "\x1b\\"...)
-	}
-	if s.st.status != "" {
-		out = append(append(append(out, "\x1b]7501;"...), s.st.status...), "\x1b\\"...)
-	}
-	head, whole := len(out), false
-	s.guard(func() {
-		i := 0
-		if s.t.alternate() {
-			out = s.under(out)
-			i = 1
+	// Once more after a failure of the library: the terminal has begun
+	// again by then, and is described as the empty one it is.
+	drawn := false
+	for try := 0; try < 2 && s.t != nil && !drawn; try++ {
+		out = out[:0]
+		if s.title != "" {
+			out = append(append(append(out, "\x1b]2;"...), s.title...), "\x1b\\"...)
 		}
-		out = s.compose(s.t, &s.saved[i], false, out)
-		whole = true
-	})
-	if !whole {
-		out = out[:head]
+		if s.st.status != "" {
+			out = append(append(append(out, "\x1b]7501;"...), s.st.status...), "\x1b\\"...)
+		}
+		s.guard(func() {
+			s.p.plant("snapshot", s.t)
+			i := 0
+			if s.t.alternate() {
+				out = s.under(out)
+				i = 1
+			}
+			out = s.compose(s.t, &s.saved[i], false, out)
+			drawn = true
+		})
+	}
+	if s.dead || !drawn {
+		return nil
 	}
 	if n := s.st.cursorStyle; n >= 0 {
 		out = append(strconv.AppendInt(append(out, "\x1b["...), int64(n), 10), " q"...)
@@ -63,7 +73,13 @@ func (s *Screen) Snapshot() (out []byte) {
 // from a copy of the terminal that has left the alternate screen as the
 // program will. The copy lives in an instance of its own, for as long as
 // this takes: the terminal's own has no room for two.
-func (s *Screen) under(out []byte) []byte {
+//
+// Should making or reading the copy fail, the snapshot goes on without the
+// primary screen, which a browser then shows empty once the full-screen
+// program leaves; the terminal itself is as it was, and so is the next
+// snapshot's chance.
+func (s *Screen) under(out []byte) (res []byte) {
+	head := len(out)
 	eng, err := s.p.engine()
 	if err != nil {
 		return out
@@ -72,11 +88,21 @@ func (s *Screen) under(out []byte) []byte {
 	if err != nil {
 		return out
 	}
-	defer m.close()
+	defer func() {
+		r := recover()
+		m.close()
+		if r != nil {
+			if _, library := r.(trap); !library {
+				panic(r)
+			}
+			res = out[:head]
+		}
+	}()
 	c, ok := s.t.copyTo(m)
 	if !ok {
 		return out
 	}
+	s.p.plant("under", c)
 	leave := "\x1b[?47l"
 	switch {
 	case c.mode(modeAltSaveCursor):
@@ -115,18 +141,30 @@ func (s *Screen) compose(t *term, saved *savedCursor, under bool, out []byte) []
 	} else {
 		out = t.screen(extrasScreen, out)
 	}
+	origin := t.mode(modeOrigin)
+	cursor := t.state(extraModes|extraRegion, extrasCursor, nil)
+	if !wrap {
+		t.setMode(modeWraparound, false)
+	}
 	if saved.set {
-		origin := t.mode(modeOrigin)
+		row := min(max(saved.row-base(t.scrollbackRows()), 0), s.rows-1)
+		x := saved.x
+		if under && saved.stale {
+			// The row kept is from before the screen was resized or its
+			// scrollback cut. t is a copy that nothing more is read from,
+			// so it can be asked where a restore puts the cursor.
+			t.write([]byte("\x1b8"))
+			x, row = t.cursor()
+		}
 		if origin {
 			// So that the position counts from the screen's corner; it
 			// is not part of what is saved.
 			out = append(out, "\x1b[?6l"...)
 		}
-		row := min(max(saved.row-base(t.scrollbackRows()), 0), s.rows-1)
 		out = append(out, "\x1b["...)
 		out = strconv.AppendInt(out, int64(row+1), 10)
 		out = append(out, ';')
-		out = strconv.AppendInt(out, int64(saved.x+1), 10)
+		out = strconv.AppendInt(out, int64(x+1), 10)
 		out = append(out, 'H')
 		out = append(out, plainPen...)
 		out = append(out, saved.pen...)
@@ -136,9 +174,8 @@ func (s *Screen) compose(t *term, saved *savedCursor, under bool, out []byte) []
 			out = append(out, "\x1b[?6h"...)
 		}
 	}
-	out = t.state(extraModes|extraRegion, extrasCursor, out)
+	out = append(out, cursor...)
 	if !wrap {
-		t.setMode(modeWraparound, false)
 		out = append(out, "\x1b[?7l"...)
 	}
 	return out

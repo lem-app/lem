@@ -133,9 +133,12 @@ mods() { # the non-main modules a package of this tree links, for both arches
 # that wasm module, which no Go module accounts for: its licence, and those of
 # the code linked into it, go beside the Go modules'.
 vt_licenses() { # GOOS DIR
-  GOOS="$1" GOARCH=arm64 go list -mod=vendor ${TAGS:+-tags "$TAGS"} -deps ./cmd/lem |
-    grep -qx 'github.com/lem-app/lem/internal/engine/resources/screen' || return 0
-  local w=internal/engine/resources/screen/wasm f
+  local deps w=internal/engine/resources/screen/wasm f
+  # Asked on its own: in a pipe into grep, a go list that failed would read
+  # as a lem that does not link the package, and the licences would be left out.
+  deps="$(GOOS="$1" GOARCH=arm64 go list -mod=vendor ${TAGS:+-tags "$TAGS"} -deps ./cmd/lem)" ||
+    die "go list ./cmd/lem ($1): what lem links is not known, so neither is whether it holds libghostty-vt's module"
+  grep -qx 'github.com/lem-app/lem/internal/engine/resources/screen' <<<"$deps" || return 0
   cp "$w/LICENSE" "$2/libghostty-vt"
   (cd "$w/licenses" && find . -type f -printf '%P\n' | sort) >"$W/vt-licenses"
   while read -r f; do

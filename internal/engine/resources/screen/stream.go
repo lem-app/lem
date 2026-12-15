@@ -19,6 +19,15 @@ import (
 //     ended it and wherever it began. A write is reported; a query is not.
 //   - A code point that xterm.js takes as an 8-bit control is given to the
 //     library in its 7-bit form, which the library takes the same way.
+//   - Bytes past ASCII are handed on only where they are text to xterm.js
+//     whatever it makes of them. It reads a character that a write cut in
+//     two differently from one that arrived whole: it can lose the
+//     character, or make another of it and of the bytes after. Outside a
+//     sequence and inside a string's text that changes what is drawn. Inside
+//     a sequence's head it would change what the sequence is, so there CAN
+//     goes out in the bytes' place, which ends the sequence in xterm.js as
+//     the character would have had it arrived whole; and a string whose
+//     number has such bytes in it is taken out like a clipboard one.
 //   - The places where the cursor is saved, restored or reset are marked,
 //     because the library does not tell what it saved.
 //
@@ -66,8 +75,8 @@ const (
 type markKind uint8
 
 const (
-	markSave      markKind = iota // before the sequence: what it saves is the state then
-	markEnter                     // before a sequence that may switch to the alternate screen
+	markSave      markKind = iota // before the sequence's last byte: what it saves is the state then
+	markEnter                     // before the last byte of one that may switch to the alternate screen
 	markRestore                   // after it
 	markSoftReset                 // after it
 	markReset                     // after it
@@ -97,9 +106,19 @@ type stream struct {
 
 	// The sequence being read.
 	seqAt int // where it began in lib
+	// The sequence being read is not for the library: its start was taken
+	// back from lib, and the rest stays out until it ends.
+	drop bool
+	// Bytes handed on that the library is not given, all of them before
+	// what lib holds: lib is otherwise as long as what was handed on.
+	gap int
 	// A character was printed and nothing has made xterm.js forget it;
 	// and it was an ASCII one, the last code point there was.
 	printed, ascii bool
+	// loose: the last bytes handed on were no character. A string removed
+	// whole from after them must leave something in its place, or they
+	// would meet such bytes after it, and the two could open a string.
+	loose bool
 	prefix         byte
 	inter          [2]byte
 	ninter         int
@@ -133,7 +152,12 @@ func (s *stream) init() {
 
 func (s *stream) emit(raw, lib []byte) {
 	s.out = append(s.out, raw...)
-	if !s.quiet {
+	s.loose = false
+	switch {
+	case s.quiet:
+	case s.drop:
+		s.gap += len(raw)
+	default:
 		s.lib = append(s.lib, lib...)
 	}
 }
@@ -151,6 +175,50 @@ func (s *stream) titled(more int) {
 }
 
 func plain(b byte) bool { return b >= 0x20 && b < 0x7f }
+
+// strict holds for the states in which a code point past the 8-bit controls
+// ends the sequence: the head of an escape, control or device control
+// sequence, and the strings xterm.js reads nothing of.
+var strict = func() (t [vtparse.States]bool) {
+	for st := range t {
+		t[st] = vtparse.Step(vtparse.State(st), vtparse.NonASCII) != vtparse.State(st)
+	}
+	return t
+}()
+
+// cancel ends the sequence being read, for the readers and the library
+// alike, where bytes past ASCII stood in it.
+func (s *stream) cancel() {
+	s.drop = false
+	s.emit([]byte{can}, []byte{can})
+	s.st = vtparse.Ground
+	s.printed, s.ascii = false, false
+}
+
+// force makes a place to cut at when lib has grown long without one.
+//
+// Between sequences that is a long run of text with nothing in it that
+// shows a character whole (no control, no two ASCII characters side by
+// side): the place is its end, and a mark that comes next is drawn beside
+// the last character where it would have joined it.
+//
+// Inside a sequence the place is the sequence's start, and the library gets
+// nothing of the sequence: one this long is a string whose text the screen
+// does not show, and a screen that had taken half of it could not be
+// described from the place before it.
+func (s *stream) force() {
+	if s.st == vtparse.Ground {
+		s.ground = len(s.lib)
+		return
+	}
+	at := min(max(s.seqAt, s.ground, 0), len(s.lib))
+	s.gap += len(s.lib) - at
+	s.lib = s.lib[:at]
+	for len(s.marks) > 0 && s.marks[len(s.marks)-1].at > at {
+		s.marks = s.marks[:len(s.marks)-1]
+	}
+	s.ground, s.seqAt, s.drop = at, at, true
+}
 
 // feed reads p. Bytes of a character that has not ended, and the first few
 // of an OSC whose number is not known yet, are kept back.
@@ -173,9 +241,11 @@ func (s *stream) feed(p []byte) {
 		}
 		c, ok, again := s.dec.Byte(b)
 		if again {
+			// No place to cut at between the bytes of a character that
+			// broke off and the byte that broke it: to a reader of the
+			// bytes before, the character is still open there.
 			s.junk()
 			i--
-			s.settle()
 			continue
 		}
 		if b >= 0x80 && s.nmb < len(s.mb) {
@@ -196,21 +266,33 @@ func (s *stream) feed(p []byte) {
 	}
 }
 
+var nul [8]byte
+
 // junk disposes of bytes that are no code point to xterm.js, which drops
 // them: a character that broke off, an overlong form, a stray byte. They
 // stay where they were in the stream, inside a string as outside one.
 func (s *stream) junk() {
 	b := s.mb[:s.nmb]
 	s.nmb = 0
-	switch s.osc.phase {
-	case oscRemove:
-	case oscNumber:
-		if s.osc.held = append(s.osc.held, b...); len(s.osc.held) > heldMax {
-			s.osc.num = -1
-			s.remove()
-		}
+	switch {
+	case s.osc.phase == oscRemove:
+	case s.osc.phase == oscNumber:
+		// xterm.js passes over them whole, and cut in two can read a
+		// character of them, which would end the number.
+		s.osc.num = -1
+		s.remove()
+	case strict[s.st]:
+		s.cancel()
 	default:
-		s.emit(b, b)
+		// The library is not shown them: it reads some bytes that are no
+		// character as 8-bit controls, which xterm.js does not, and would
+		// go into a string the frame never saw. NUL does nothing in either
+		// and keeps the count of bytes.
+		s.emit(b, nul[:len(b)])
+		// The ASCII character before them is no longer the last thing
+		// handed on, so the place before the next one is not between two.
+		s.ascii = false
+		s.loose = true
 	}
 }
 
@@ -229,8 +311,28 @@ func (s *stream) settle() {
 }
 
 func (s *stream) code(c rune, raw []byte) {
+	s.step(c, raw)
+	if s.st == vtparse.Ground {
+		s.drop = false
+	}
+}
+
+func (s *stream) step(c rune, raw []byte) {
 	prev := s.st
+	if c > 0x9f && strict[prev] {
+		s.cancel()
+		return
+	}
+	begins := c == esc || (c >= 0x80 && c <= 0x9f)
+	if begins {
+		// Whatever was being kept from the library ends here, and this
+		// is the library's again.
+		s.drop = false
+	}
 	next := vtparse.Step(prev, c)
+	if begins && next != vtparse.Ground {
+		s.seqAt = len(s.lib)
+	}
 	s.st = next
 	if prev == vtparse.OSCString {
 		if next == vtparse.OSCString && c != c1OSC {
@@ -243,7 +345,7 @@ func (s *stream) code(c rune, raw []byte) {
 	}
 	if next == vtparse.OSCString {
 		s.osc.phase, s.osc.num, s.osc.digits = oscNumber, 0, 0
-		s.osc.bare = c == c1OSC && prev == vtparse.Ground
+		s.osc.bare = c == c1OSC && prev == vtparse.Ground && !s.loose
 		s.osc.text, s.osc.long = s.osc.text[:0], false
 		s.osc.held = append(s.osc.held[:0], raw...)
 		return
@@ -255,6 +357,8 @@ func (s *stream) code(c rune, raw []byte) {
 		lib = seven[:]
 	}
 	at := len(s.lib)
+	// The end of a sequence the library got nothing of does nothing there.
+	kept := !s.drop
 	s.emit(raw, lib)
 	switch {
 	case prev != vtparse.Ground && next == vtparse.Ground:
@@ -279,18 +383,15 @@ func (s *stream) code(c rune, raw []byte) {
 	}
 	switch {
 	case c == esc:
-		s.seqAt, s.ninter = at, 0
+		s.ninter = 0
 	case c == c1CSI, c == '[' && prev == vtparse.Escape:
-		if c == c1CSI {
-			s.seqAt = at
-		}
 		s.prefix, s.ninter, s.params, s.over = 0, 0, s.params[:0], false
-	case next == vtparse.Ground && c >= 0x30 && c <= 0x7e:
+	case next == vtparse.Ground && c >= 0x30 && c <= 0x7e && kept:
 		switch prev {
 		case vtparse.Escape, vtparse.EscapeIntermediate:
-			s.escFinal(byte(c))
+			s.escFinal(byte(c), at)
 		case vtparse.CSIEntry, vtparse.CSIParam, vtparse.CSIIntermediate:
-			s.csiFinal(byte(c))
+			s.csiFinal(byte(c), at)
 		}
 	case next == vtparse.EscapeIntermediate, next == vtparse.CSIIntermediate:
 		if c >= 0x20 && c <= 0x2f {
@@ -313,13 +414,16 @@ func (s *stream) code(c rune, raw []byte) {
 	}
 }
 
-func (s *stream) escFinal(f byte) {
+// escFinal and csiFinal take the last byte of a sequence, which is at at in
+// lib. What a sequence saves is the state when that byte is reached: a
+// control character inside the sequence has been carried out by then.
+func (s *stream) escFinal(f byte, at int) {
 	if s.ninter != 0 {
 		return
 	}
 	switch f {
 	case '7':
-		s.mark(s.seqAt, markSave)
+		s.mark(at, markSave)
 	case '8':
 		s.mark(len(s.lib), markRestore)
 	case 'c':
@@ -334,14 +438,14 @@ func (s *stream) escFinal(f byte) {
 	}
 }
 
-func (s *stream) csiFinal(f byte) {
+func (s *stream) csiFinal(f byte, at int) {
 	if s.over || s.ninter > len(s.inter) {
 		return
 	}
 	inter := string(s.inter[:s.ninter])
 	switch {
 	case s.prefix == 0 && inter == "" && f == 's':
-		s.mark(s.seqAt, markSave)
+		s.mark(at, markSave)
 	case s.prefix == 0 && inter == "" && f == 'u':
 		s.mark(len(s.lib), markRestore)
 	case s.prefix == '?' && inter == "" && (f == 'h' || f == 'l'):
@@ -349,11 +453,11 @@ func (s *stream) csiFinal(f byte) {
 		// switch to the other screen.
 		n := s.numbers()
 		if f == 'h' && (slices.Contains(n, 47) || slices.Contains(n, 1047) || slices.Contains(n, 1049)) {
-			s.mark(s.seqAt, markEnter)
+			s.mark(at, markEnter)
 		}
 		if slices.Contains(n, 1048) || slices.Contains(n, 1049) {
 			if f == 'h' {
-				s.mark(s.seqAt, markSave)
+				s.mark(at, markSave)
 			} else {
 				s.mark(len(s.lib), markRestore)
 			}
@@ -399,6 +503,12 @@ func (s *stream) oscPut(c rune, raw []byte) {
 			s.remove()
 		case c < 0x20:
 			// xterm.js passes over a control character here.
+		case c > 0x9f:
+			// A character ends the number for xterm.js when it arrives
+			// whole, and may be lost when a write cuts it, leaving the
+			// digits around it to be read as one number.
+			o.num = -1
+			s.remove()
 		case c >= '0' && c <= '9':
 			o.digits++
 			if o.num = o.num*10 + int(c-'0'); o.digits > oscDigitsMax {
@@ -443,7 +553,11 @@ func (s *stream) release(as oscPhase) {
 	if len(lib) >= 2 && lib[0] == 0xc2 && lib[1] == c1OSC {
 		// Its introducer as the library reads one.
 		s.out = append(s.out, lib...)
-		if !s.quiet {
+		switch {
+		case s.quiet:
+		case s.drop:
+			s.gap += len(lib)
+		default:
 			s.lib = append(append(s.lib, esc, ']'), lib[2:]...)
 		}
 	} else {
