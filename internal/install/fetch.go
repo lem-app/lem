@@ -44,17 +44,18 @@ func httpsOnly(c *http.Client) *http.Client {
 	return &cc
 }
 
-func (in *Installer) releaseBase(version string) (string, error) {
-	// Nothing but X.Y.Z[-rc.N] reaches a URL.
-	var want string
-	if v := strings.TrimPrefix(version, "v"); v != "" {
-		pv, err := release.ParseVersion(v)
+// want is the version asked for, without its v; empty when none was.
+func (in *Installer) releaseBase(version string) (base, want string, err error) {
+	// Nothing but X.Y.Z[-rc.N] reaches a URL. A value that is no version, a lone "v" too, is
+	// refused: taken as "none asked for" it would fetch the latest release instead.
+	if version != "" {
+		pv, err := release.ParseVersion(strings.TrimPrefix(version, "v"))
 		if err != nil {
-			return "", refuse(ErrFetch, fmt.Sprintf("--version %q is not a release version (vX.Y.Z or vX.Y.Z-rc.N)", version), "")
+			return "", "", refuse(ErrFetch, fmt.Sprintf("--version %q is not a release version (vX.Y.Z or vX.Y.Z-rc.N)", version), "")
 		}
 		want = pv.String()
 	}
-	base := in.Download
+	base = in.Download
 	if base == "" {
 		if want != "" {
 			base = ReleasesURL + "/download/v" + want
@@ -64,10 +65,10 @@ func (in *Installer) releaseBase(version string) (string, error) {
 	}
 	u, err := url.Parse(base)
 	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-		return "", refuse(ErrFetch, "the release URL must be an https:// directory URL: "+base,
+		return "", "", refuse(ErrFetch, "the release URL must be an https:// directory URL: "+base,
 			"LEM_DOWNLOAD_URL names a mirror holding lem-release.txt, its .minisig and the tarball")
 	}
-	return strings.TrimSuffix(base, "/"), nil
+	return strings.TrimSuffix(base, "/"), want, nil
 }
 
 func get(ctx context.Context, c *http.Client, base, name string, max int64, d *dir) (err error) {
@@ -117,7 +118,7 @@ func (in *Installer) fetch(ctx context.Context, version string, manifestOnly boo
 	if in.HTTP == nil {
 		return "", nop, refuse(ErrFetch, "this lem cannot fetch releases", "pass --from DIR, a directory holding the release")
 	}
-	base, err := in.releaseBase(version)
+	base, want, err := in.releaseBase(version)
 	if err != nil {
 		return "", nop, err
 	}
@@ -178,8 +179,14 @@ func (in *Installer) fetch(ctx context.Context, version string, manifestOnly boo
 	if err != nil {
 		return fail(err)
 	}
-	if want := strings.TrimPrefix(version, "v"); want != "" && want != rel.Manifest.Version.String() {
+	if want != "" && want != rel.Manifest.Version.String() {
 		return fail(refuse(ErrFetch, fmt.Sprintf("%s holds release %s, not %s", base, rel.Manifest.Version, want), ""))
+	}
+	// A candidate counts as newer than the stable release before it, so one that turns up where
+	// the latest release is expected would otherwise be installed as an ordinary update.
+	if v := rel.Manifest.Version; want == "" && v.RC != 0 {
+		return fail(refuse(ErrFetch, fmt.Sprintf("%s holds the release candidate %s, which is installed only when asked for by version", base, v),
+			"to install it, pass --version v"+v.String()))
 	}
 	if !manifestOnly {
 		tb, err := rel.TarballFor(in.Layout.goos(), in.Arch)

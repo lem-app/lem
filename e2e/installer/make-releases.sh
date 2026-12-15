@@ -29,6 +29,8 @@
 #   h-comment               v0.1.0 with its trusted comment changed
 #   h-no-arch               a signed release with no tarball for this arch
 #   h-other-version         v0.2.0 served where v0.1.0 is asked for
+#   h-candidate             v0.2.0's manifest naming 0.2.0-rc.1, signed (a
+#                           candidate served where no version was asked for)
 #   legacy-0.0.3            v0.1.3's source (LEGACY_SRC, its published
 #                           source tarball) built by its own package.sh as
 #                           0.0.3: its engine unit lem-agent.service, a
@@ -156,6 +158,10 @@ grep -v "lem_0.1.0_linux_${host}" "$OUT/v0.1.0/lem-release.txt" >"$OUT/h-no-arch
 minisign -S -s "$KEYS/test-a.key" -m "$OUT/h-no-arch/lem-release.txt" -t "lem-release v2 0.1.0" >/dev/null
 mkdir "$OUT/h-other-version"
 cp -a "$OUT/v0.2.0/." "$OUT/h-other-version/"
+mkdir "$OUT/h-candidate"
+sed '2s/^version 0\.2\.0$/version 0.2.0-rc.1/' "$OUT/v0.2.0/lem-release.txt" >"$OUT/h-candidate/lem-release.txt"
+grep -qx 'version 0.2.0-rc.1' "$OUT/h-candidate/lem-release.txt" || { echo "h-candidate: the manifest's version line was not rewritten" >&2; exit 1; }
+minisign -S -s "$KEYS/test-a.key" -m "$OUT/h-candidate/lem-release.txt" -t "lem-release v2 0.2.0-rc.1" >/dev/null
 
 # The test copy of install.sh, pinning test key A (as every release above).
 cp "$OUT/v0.1.0/install.sh" "$OUT/install.sh"
