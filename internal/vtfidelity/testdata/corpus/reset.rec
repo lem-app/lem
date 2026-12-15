@@ -1,0 +1,163 @@
+[?2004h[1;32muser@box[0m:[1;34m~/w[0m$ ./reset.sh; sleep 30
+[?2004l[31mbefore any reset 01[0m
+[32mbefore any reset 02[0m
+[33mbefore any reset 03[0m
+[34mbefore any reset 04[0m
+[35mbefore any reset 05[0m
+[36mbefore any reset 06[0m
+[37mbefore any reset 07[0m
+[30mbefore any reset 08[0m
+[31mbefore any reset 09[0m
+[32mbefore any reset 10[0m
+[33mbefore any reset 11[0m
+[34mbefore any reset 12[0m
+[35mbefore any reset 13[0m
+[36mbefore any reset 14[0m
+[37mbefore any reset 15[0m
+[30mbefore any reset 16[0m
+[31mbefore any reset 17[0m
+[32mbefore any reset 18[0m
+[33mbefore any reset 19[0m
+[34mbefore any reset 20[0m
+[35mbefore any reset 21[0m
+[36mbefore any reset 22[0m
+[37mbefore any reset 23[0m
+[30mbefore any reset 24[0m
+[31mbefore any reset 25[0m
+[32mbefore any reset 26[0m
+[33mbefore any reset 27[0m
+[34mbefore any reset 28[0m
+[35mbefore any reset 29[0m
+[36mbefore any reset 30[0m
+[37mbefore any reset 31[0m
+[30mbefore any reset 32[0m
+[31mbefore any reset 33[0m
+[32mbefore any reset 34[0m
+[33mbefore any reset 35[0m
+[34mbefore any reset 36[0m
+[35mbefore any reset 37[0m
+[36mbefore any reset 38[0m
+[37mbefore any reset 39[0m
+[30mbefore any reset 40[0m
+[31mbefore any reset 41[0m
+[32mbefore any reset 42[0m
+[33mbefore any reset 43[0m
+[34mbefore any reset 44[0m
+[35mbefore any reset 45[0m
+[36mbefore any reset 46[0m
+[37mbefore any reset 47[0m
+[30mbefore any reset 48[0m
+[31mbefore any reset 49[0m
+[32mbefore any reset 50[0m
+[33mbefore any reset 51[0m
+[34mbefore any reset 52[0m
+[35mbefore any reset 53[0m
+[36mbefore any reset 54[0m
+[37mbefore any reset 55[0m
+[30mbefore any reset 56[0m
+[31mbefore any reset 57[0m
+[32mbefore any reset 58[0m
+[33mbefore any reset 59[0m
+[34mbefore any reset 60[0m
+[?1h[?2004h[?1000h[?6h[5;15r[4h[?25l[1;35m[!pafter the soft reset
+between the resets 01
+between the resets 02
+between the resets 03
+between the resets 04
+between the resets 05
+between the resets 06
+between the resets 07
+between the resets 08
+between the resets 09
+between the resets 10
+between the resets 11
+between the resets 12
+between the resets 13
+between the resets 14
+between the resets 15
+between the resets 16
+between the resets 17
+between the resets 18
+between the resets 19
+between the resets 20
+between the resets 21
+between the resets 22
+between the resets 23
+between the resets 24
+between the resets 25
+between the resets 26
+between the resets 27
+between the resets 28
+between the resets 29
+between the resets 30
+[H[2J[3Jafter the clear 01
+after the clear 02
+after the clear 03
+after the clear 04
+after the clear 05
+after the clear 06
+after the clear 07
+after the clear 08
+after the clear 09
+after the clear 10
+after the clear 11
+after the clear 12
+after the clear 13
+after the clear 14
+after the clear 15
+after the clear 16
+after the clear 17
+after the clear 18
+after the clear 19
+after the clear 20
+after the clear 21
+after the clear 22
+after the clear 23
+after the clear 24
+after the clear 25
+after the clear 26
+after the clear 27
+after the clear 28
+after the clear 29
+after the clear 30
+after the clear 31
+after the clear 32
+after the clear 33
+after the clear 34
+after the clear 35
+after the clear 36
+after the clear 37
+after the clear 38
+after the clear 39
+after the clear 40
+[?1049h[2J[Hon the alternate screen[?1h[?2004h[?1002h[?1006h[3;10r[?7l[?25l(0[7mcafter the full reset 01
+after the full reset 02
+after the full reset 03
+after the full reset 04
+after the full reset 05
+after the full reset 06
+after the full reset 07
+after the full reset 08
+after the full reset 09
+after the full reset 10
+after the full reset 11
+after the full reset 12
+after the full reset 13
+after the full reset 14
+after the full reset 15
+after the full reset 16
+after the full reset 17
+after the full reset 18
+after the full reset 19
+after the full reset 20
+after the full reset 21
+after the full reset 22
+after the full reset 23
+after the full reset 24
+after the full reset 25
+after the full reset 26
+after the full reset 27
+after the full reset 28
+after the full reset 29
+after the full reset 30
+[33mstyled again[0m and a prompt-like end: $ 
