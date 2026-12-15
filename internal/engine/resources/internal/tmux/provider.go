@@ -9,10 +9,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"log"
 	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -21,6 +19,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/lem-app/lem/internal/engine/resources/internal/hostuser"
 	"github.com/lem-app/lem/internal/engine/resources/provider"
 	"github.com/lem-app/lem/internal/engine/resources/resource"
 )
@@ -92,17 +91,7 @@ func New(cfg Config) *Provider {
 	return &Provider{cfg: cfg}
 }
 
-func SystemdUserRunning() error {
-	rt := os.Getenv("XDG_RUNTIME_DIR")
-	if rt == "" {
-		return fmt.Errorf("XDG_RUNTIME_DIR is not set")
-	}
-	fi, err := os.Stat(filepath.Join(rt, "systemd", "private"))
-	if err != nil || fi.Mode()&os.ModeSocket == 0 {
-		return fmt.Errorf("no user manager socket")
-	}
-	return nil
-}
+func SystemdUserRunning() error { return hostuser.SystemdUserRunning() }
 
 var versionRe = regexp.MustCompile(`(\d+)\.(\d+)`)
 

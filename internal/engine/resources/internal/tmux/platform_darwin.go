@@ -7,16 +7,11 @@ package tmux
 
 import (
 	"context"
-	"fmt"
 	"log"
 	"os"
-	"os/exec"
-	"os/user"
 	"path/filepath"
-	"strconv"
-	"time"
 
-	"golang.org/x/sys/unix"
+	"github.com/lem-app/lem/internal/engine/resources/internal/hostuser"
 )
 
 // launchd is always the supervisor, and -N already keeps the engine from starting a server.
@@ -52,34 +47,8 @@ func DefaultCopyDir(sock string) string {
 	return filepath.Join(filepath.Dir(sock), "copy")
 }
 
-func ReadBootID() (string, error) {
-	s, err := unix.Sysctl("kern.bootsessionuuid")
-	if err != nil {
-		return "", fmt.Errorf("sysctl kern.bootsessionuuid: %w", err)
-	}
-	return parseBootSessionUUID(s)
-}
+func ReadBootID() (string, error) { return hostuser.ReadBootID() }
 
-// macOS has no getent, its users are not in /etc/passwd, and os/user has no shell.
 func LookupAccount(ctx context.Context, uid uint32) (Account, error) {
-	id := strconv.FormatUint(uint64(uid), 10)
-	idP := func(ctx context.Context) ([]byte, error) {
-		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		defer cancel()
-		return exec.CommandContext(ctx, "/usr/bin/id", "-P", id).Output()
-	}
-	home := func(uint32) (string, uint32, error) {
-		u, err := user.LookupId(id)
-		if err != nil {
-			return "", 0, err
-		}
-		n, err := strconv.ParseUint(u.Uid, 10, 32)
-		if err != nil {
-			return "", 0, fmt.Errorf("uid %q", u.Uid)
-		}
-		return u.HomeDir, uint32(n), nil
-	}
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	return lookupAccountBSD(ctx, uid, idP, home)
+	return hostuser.LookupAccount(ctx, uid)
 }

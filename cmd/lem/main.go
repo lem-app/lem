@@ -10,6 +10,7 @@ import (
 	"os"
 
 	"github.com/lem-app/lem/internal/engine/display"
+	"github.com/lem-app/lem/internal/engine/resources/ptyholder"
 )
 
 // Set at build time with -ldflags -X.
@@ -29,6 +30,9 @@ const usage = `usage:
   lem uninstall [--yes] [--purge-state] [--disable-linger]
   lem version [--keys | --formats]
 `
+
+// Run by the engine, never typed: the process that owns the shells' terminals.
+const holderCommand = "pty-holder"
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
@@ -62,6 +66,9 @@ func runWith(newDeps depsFunc, args []string, stdin io.Reader, stdout, stderr io
 		if len(args) == 2 && args[1] == "run" {
 			return legacyEngineRun(stderr)
 		}
+	case holderCommand:
+		// No emulator is linked in yet: this holder answers the engine and creates no terminal.
+		return ptyholder.Main(args[1:], stderr, nil)
 	case "status":
 		if len(args) == 1 {
 			return runStatus(stdout, stderr)

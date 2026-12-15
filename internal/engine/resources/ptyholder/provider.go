@@ -1,0 +1,229 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+package ptyholder
+
+import (
+	"context"
+	"errors"
+
+	"github.com/lem-app/lem/internal/engine/resources/internal/hostuser"
+	"github.com/lem-app/lem/internal/engine/resources/provider"
+	"github.com/lem-app/lem/internal/engine/resources/resource"
+)
+
+const SessionPrefix = "lem-"
+
+// Provider is the holder as the resource manager sees a terminal provider. A terminal is
+// reached by a subscription (View, Type), never by a command to run: Attach refuses.
+type Provider struct {
+	Client *Client
+	// nil reads the machine's.
+	BootID func() (string, error)
+	// Called when the holder does not answer, before a terminal is created; nil never starts
+	// one.
+	Ensure func(ctx context.Context) error
+}
+
+var _ provider.TerminalProvider = (*Provider)(nil)
+var _ provider.ViewSizer = (*Provider)(nil)
+
+func (p *Provider) boot() string {
+	f := p.BootID
+	if f == nil {
+		f = hostuser.ReadBootID
+	}
+	b, _ := f()
+	return b
+}
+
+func (p *Provider) Capabilities(ctx context.Context) provider.Capabilities {
+	c := provider.Capabilities{Provider: "holder", Has: map[provider.Capability]bool{}}
+	info, err := p.Client.Hello(ctx)
+	switch {
+	case errors.Is(err, ErrOtherVersion):
+		c.Reason = otherVersion
+		return c
+	case err != nil:
+		c.Reason = "terminal service is not running"
+		return c
+	case !info.Emulator:
+		c.Reason = "terminal service has no emulator"
+		return c
+	}
+	c.Available = true
+	c.Has[provider.CapTermPersistent] = true
+	c.Has[provider.CapTermSurvivesEngineRestart] = true
+	return c
+}
+
+// What the user is told while a holder from another version of Lem has the terminals.
+const otherVersion = "terminal service is from another version of Lem; its terminals must end before it can be replaced"
+
+// A refusal keeps the holder's fixed text; nothing a terminal showed is ever in one.
+func mapErr(err error, internal string) error {
+	if errors.Is(err, ErrOtherVersion) {
+		return resource.Errorf(resource.ErrUnavailable, otherVersion, err.Error())
+	}
+	var e *Error
+	if !errors.As(err, &e) {
+		return resource.Errorf(resource.ErrUnavailable, "terminal service is unavailable", err.Error())
+	}
+	switch e.Code {
+	case CodeInvalid:
+		return resource.Errorf(resource.ErrInvalidArgument, e.Msg, "")
+	case CodeNotFound:
+		return resource.Errorf(resource.ErrNotFound, e.Msg, "")
+	case CodeUnsupported, CodeVersion:
+		return resource.Errorf(resource.ErrUnsupported, e.Msg, "")
+	case CodeExhausted:
+		return resource.Errorf(resource.ErrTooLarge, "too many terminals", e.Msg)
+	}
+	return resource.Errorf(resource.ErrInternal, internal, e.Msg)
+}
+
+func (p *Provider) local(id string, info Info) *resource.TerminalLocal {
+	return &resource.TerminalLocal{Session: SessionPrefix + id, ServerPID: info.PID, ServerStart: info.Start, BootID: p.boot()}
+}
+
+func status(t TermInfo) resource.TerminalStatus {
+	if t.Lost {
+		return resource.TerminalStatus{State: resource.TermLost}
+	}
+	if t.Running {
+		return resource.TerminalStatus{State: resource.TermRunning}
+	}
+	return resource.TerminalStatus{State: resource.TermExited, ExitCode: t.ExitCode}
+}
+
+func (p *Provider) Create(ctx context.Context, id string, spec resource.TerminalSpec) (resource.TerminalStatus, error) {
+	if !resource.ParseID(resource.PrefixTerminal, id) {
+		return resource.TerminalStatus{}, resource.Errorf(resource.ErrInvalidArgument, "bad terminal id", id)
+	}
+	if spec.Cols < 2 || spec.Cols > 1000 || spec.Rows < 2 || spec.Rows > 1000 {
+		return resource.TerminalStatus{}, resource.Errorf(resource.ErrInvalidArgument, "cols and rows must be 2 to 1000", "")
+	}
+	info, t, err := p.Client.Create(ctx, id, spec.Cwd, spec.Cols, spec.Rows)
+	if err != nil && errors.Is(err, ErrUnreachable) && p.Ensure != nil {
+		if eerr := p.Ensure(ctx); errors.Is(eerr, ErrOtherVersion) {
+			return resource.TerminalStatus{}, mapErr(eerr, "")
+		} else if eerr != nil {
+			return resource.TerminalStatus{}, resource.Errorf(resource.ErrUnavailable, "terminal service is unavailable", eerr.Error())
+		}
+		info, t, err = p.Client.Create(ctx, id, spec.Cwd, spec.Cols, spec.Rows)
+	}
+	if err != nil {
+		return resource.TerminalStatus{}, mapErr(err, "terminal could not be created")
+	}
+	st := status(t)
+	st.Local = p.local(id, info)
+	return st, nil
+}
+
+// A terminal recorded under another boot or another run of the holder is lost: its shell went
+// with that holder. One this holder no longer has ended and was forgotten. With the holder
+// unreachable it still reports terminals whose boot ID changed.
+func (p *Provider) Observe(ctx context.Context, recorded map[string]resource.TerminalLocal) (map[string]resource.TerminalStatus, []string, error) {
+	boot := p.boot()
+	out := map[string]resource.TerminalStatus{}
+	for id, l := range recorded {
+		if boot != "" && l.BootID != "" && boot != l.BootID {
+			out[id] = resource.TerminalStatus{State: resource.TermLost}
+		}
+	}
+	info, terms, err := p.Client.List(ctx)
+	if err != nil {
+		return out, nil, mapErr(err, "terminals could not be listed")
+	}
+	have := map[string]TermInfo{}
+	for _, t := range terms {
+		have[t.ID] = t
+	}
+	for id, l := range recorded {
+		if _, lost := out[id]; lost {
+			continue
+		}
+		t, present := have[id]
+		switch {
+		case l.ServerPID != info.PID || l.ServerStart != info.Start:
+			out[id] = resource.TerminalStatus{State: resource.TermLost}
+		case !present:
+			out[id] = resource.TerminalStatus{State: resource.TermExited}
+		default:
+			out[id] = status(t)
+			if !t.Running {
+				// The exit status is in the answer; the holder need not keep it.
+				_ = p.Client.Close(ctx, id)
+			}
+		}
+	}
+	var orphans []string
+	for id := range have {
+		if _, known := recorded[id]; !known && resource.ParseID(resource.PrefixTerminal, id) {
+			orphans = append(orphans, id)
+		}
+	}
+	return out, orphans, nil
+}
+
+func (p *Provider) Stop(ctx context.Context, id string) error {
+	if !resource.ParseID(resource.PrefixTerminal, id) {
+		return resource.Errorf(resource.ErrInvalidArgument, "bad terminal id", id)
+	}
+	if err := p.Client.Close(ctx, id); err != nil {
+		return mapErr(err, "terminal could not be stopped")
+	}
+	return nil
+}
+
+func (p *Provider) Attach(context.Context, string, provider.AttachMode) (provider.AttachCommand, error) {
+	return provider.AttachCommand{}, resource.Errorf(resource.ErrUnsupported, "this terminal service attaches by subscription", "")
+}
+
+func (p *Provider) Adopt(ctx context.Context, id string) (resource.TerminalStatus, error) {
+	if !resource.ParseID(resource.PrefixTerminal, id) {
+		return resource.TerminalStatus{}, resource.Errorf(resource.ErrInvalidArgument, "bad terminal id", id)
+	}
+	info, t, err := p.Client.Status(ctx, id)
+	if err != nil {
+		return resource.TerminalStatus{}, mapErr(err, "terminal could not be read")
+	}
+	st := status(t)
+	st.Local = p.local(id, info)
+	return st, nil
+}
+
+// The one size every subscriber sees: the terminal's own.
+func (p *Provider) ViewSize(ctx context.Context, id string) (cols, rows uint16, err error) {
+	if !resource.ParseID(resource.PrefixTerminal, id) {
+		return 0, 0, resource.Errorf(resource.ErrInvalidArgument, "bad terminal id", id)
+	}
+	_, t, err := p.Client.Status(ctx, id)
+	if err != nil {
+		return 0, 0, mapErr(err, "terminal could not be read")
+	}
+	return t.Cols, t.Rows, nil
+}
+
+// View subscribes with no way to type, resize or signal.
+func (p *Provider) View(ctx context.Context, id string) (*View, error) {
+	if !resource.ParseID(resource.PrefixTerminal, id) {
+		return nil, resource.Errorf(resource.ErrInvalidArgument, "bad terminal id", id)
+	}
+	v, err := p.Client.View(ctx, id)
+	if err != nil {
+		return nil, mapErr(err, "terminal could not be attached")
+	}
+	return v, nil
+}
+
+func (p *Provider) Type(ctx context.Context, id string) (*Typist, error) {
+	if !resource.ParseID(resource.PrefixTerminal, id) {
+		return nil, resource.Errorf(resource.ErrInvalidArgument, "bad terminal id", id)
+	}
+	t, err := p.Client.Type(ctx, id)
+	if err != nil {
+		return nil, mapErr(err, "terminal could not be attached")
+	}
+	return t, nil
+}

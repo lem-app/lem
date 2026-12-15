@@ -9,9 +9,15 @@
 //	serve     HTTPS file server for install.sh (the container has no route
 //	          out) and an enrollment control plane that approves at once
 //	gen-cert  a test CA and a certificate for 127.0.0.1
+//	holder-start  start the terminal holder as the engine will: this binary as
+//	          the holder, under the user's service manager
+//	pty-holder    that holder; it has no emulator and creates no terminal
+//	holder-probe  SOCKET answered|refused: connect as whoever runs it and say
+//	          whether the holder answered a hello
 package main
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
@@ -33,6 +39,7 @@ import (
 	"time"
 
 	"github.com/lem-app/lem/internal/engine/devstate"
+	"github.com/lem-app/lem/internal/engine/resources/ptyholder"
 	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
@@ -54,6 +61,12 @@ func main() {
 		err = serve(os.Args[2:])
 	case "gen-cert":
 		err = genCert(os.Args[2:])
+	case "holder-start":
+		err = holderStart()
+	case "pty-holder":
+		os.Exit(ptyholder.Main(os.Args[2:], os.Stderr, nil))
+	case "holder-probe":
+		err = holderProbe(os.Args[2:])
 	default:
 		err = fmt.Errorf("unknown command %q", os.Args[1])
 	}
@@ -61,6 +74,65 @@ func main() {
 		fmt.Fprintf(os.Stderr, "lem-installer-fixture %s: %v\n", os.Args[1], err)
 		os.Exit(1)
 	}
+}
+
+func holderSocket() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	if s := ptyholder.DefaultSocket(home); s != "" {
+		return s, nil
+	}
+	return "", fmt.Errorf("no place for the holder's socket")
+}
+
+func holderStart() error {
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	sock, err := holderSocket()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	s := &ptyholder.Starter{Self: self, Args: []string{"pty-holder"}, Socket: sock}
+	if err := s.Ensure(ctx); err != nil {
+		return err
+	}
+	info, err := (&ptyholder.Client{Socket: sock}).Hello(ctx)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("holder %d on %s\n", info.PID, sock)
+	return nil
+}
+
+// Without the client's own checks, which would stop another user before the holder could:
+// the frame is written as the protocol has it, a type byte, a length and the hello.
+func holderProbe(args []string) error {
+	if len(args) != 2 || (args[1] != "answered" && args[1] != "refused") {
+		return fmt.Errorf("usage: holder-probe SOCKET answered|refused")
+	}
+	c, err := net.DialTimeout("unix", args[0], 5*time.Second)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	hello := fmt.Sprintf(`{"v":%d,"role":"control"}`, ptyholder.Version)
+	// A holder that refuses closes at once: the write may find the connection gone already.
+	_, _ = c.Write(append([]byte{1, 0, 0, 0, byte(len(hello))}, hello...))
+	_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
+	got := "refused"
+	if n, _ := io.ReadFull(c, make([]byte, 5)); n == 5 {
+		got = "answered"
+	}
+	if got != args[1] {
+		return fmt.Errorf("the holder %s uid %d", got, os.Getuid())
+	}
+	return nil
 }
 
 const cpOrigin = "https://cp.lem-installer-test.invalid"
