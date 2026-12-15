@@ -327,7 +327,13 @@ echo "==> holder: started by the engine, a transient unit of its own"
 HSOCK="$RUN/lem-holder/holder.sock"
 holder_pid() { show lem-pty-holder.service MainPID; }
 holder_up() { [ -S "$HSOCK" ] && [ "$(show lem-pty-holder.service ActiveState)" = active ]; }
-status_says() { su -l "$U" -c '~/.local/bin/lem status' </dev/null 2>&1 | grep -qF -- "$1"; }
+# lem status exits 1 on a machine whose engine is not connected, and this
+# script runs with pipefail: what it printed is looked at, not how it ended.
+status_says() {
+  local out
+  out="$(su -l "$U" -c '~/.local/bin/lem status' </dev/null 2>&1)" || true
+  grep -qF -- "$1" <<<"$out"
+}
 for _ in $(seq 1 100); do holder_up && break; sleep 0.2; done
 hpid="$(holder_pid)"
 if holder_up && [ "${hpid:-0}" -gt 0 ]; then
