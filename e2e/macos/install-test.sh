@@ -258,58 +258,68 @@ if [ "$runtime" = yes ]; then
   check "the engine wrote its own log, LEM_LOG_FILE" test -s "$HOME/.local/state/lem/engine.log"
   check "and lem install said the macOS lifetime text in place of the linger question" grep -q "macOS has no linger" "$OUTD/install-enrolled.log"
 
-  # ---- the terminal holder, started the way the engine starts it --------------------------------
-  # The engine does not start it yet. The fixture calls the engine's start
-  # function with itself as the holder: what this shows is launchd's part, a
-  # job of its own that the engine's job does not take along.
-  echo "==> holder: a launchd job of its own, beside the engine's"
+  # ---- the terminal holder, which the engine starts ----------------------------------------------
+  # The engine started it when lem install started the engine: a launchd job
+  # of its own that the engine's job does not take along. The terminal is
+  # made through the holder's own client (the fixture): the engine's
+  # terminals are not on it yet.
+  echo "==> holder: started by the engine, a launchd job of its own"
   HDIR="$LIB/run/holder"
+  HLOG="$HOME/.local/state/lem/holder.log"
   hrow() { row gg.lem.holder | cut -d' ' -f1; }
   epid() { launchctl list | awk -F '\t' '$3 == "gg.lem.engine" {print $1}'; }
-  "$LEM_FIXTURE" holder-start >"$OUTD/holder-start.log" 2>&1
-  rc=$?
-  sed 's/^/    | /' "$OUTD/holder-start.log"
+  hup() { local p; p="$(hrow)"; [ -n "$p" ] && [ "$p" != - ] && [ -S "$HDIR/holder.sock" ]; }
+  for _ in $(seq 1 30); do hup && break; sleep 1; done
   hpid="$(hrow)"
-  check "the start function: exit 0, gg.lem.holder loaded in gui/$uid and running [pid ${hpid:-none}]" \
-    bash -c '[ "$1" = 0 ] && [ "$2" = 0 ] && [ "$3" -gt 0 ] 2>/dev/null' _ "$rc" "$(print_rc gg.lem.holder)" "$hpid"
-  check "it runs what it was asked to run, on the socket in run/holder" \
-    bash -c 'ps -o args= -p "$1" | grep -q -- "pty-holder $2/holder.sock"' _ "$hpid" "$HDIR"
-  check "launchd is its parent, and it is in no process group of the engine's" bash -c '
-    [ "$(ps -o ppid= -p "$1" | tr -d " ")" = 1 ] && [ "$(ps -o pgid= -p "$1" | tr -d " ")" != "$(ps -o pgid= -p "$2" | tr -d " ")" ]' _ "$hpid" "$(epid)"
+  check "the engine started gg.lem.holder in gui/$uid, and it runs [pid ${hpid:-none}]" \
+    bash -c '[ "$1" = 0 ] && [ "$2" -gt 0 ] 2>/dev/null' _ "$(print_rc gg.lem.holder)" "$hpid"
+  check "it is this release's lem, run as the holder on the socket in run/holder" \
+    bash -c 'ps -o args= -p "$1" | grep -q -- "$2/0.1.0/lem pty-holder $3/holder.sock"' _ "$hpid" "$LIB" "$HDIR"
+  check "launchd is its parent, it is in no process group of the engine's, and it runs as this user" bash -c '
+    [ "$(ps -o ppid= -p "$1" | tr -d " ")" = 1 ] && [ "$(ps -o pgid= -p "$1" | tr -d " ")" != "$(ps -o pgid= -p "$2" | tr -d " ")" ] &&
+    [ "$(ps -o user= -p "$1" | tr -d " ")" = "$(id -un)" ]' _ "$hpid" "$(epid)"
   check "run/holder is a real directory, the runner's, mode 0700; the job's description in it lints" bash -c '
     [ -d "$1" ] && [ ! -L "$1" ] && test "$(stat -f "%Lp %Su" "$1")" = "700 $(id -un)" && plutil -lint "$1/gg.lem.holder.plist" >/dev/null' _ "$HDIR"
   check "nothing of it in ~/Library/LaunchAgents: no login starts a holder" test ! -e "$LA/gg.lem.holder.plist"
   check "it answers its user" "$LEM_FIXTURE" holder-probe "$HDIR/holder.sock" answered
   # Root passes the directory's mode, so only the check of the peer stops it.
   check "a peer of another uid (root) gets no answer" sudo -n "$LEM_FIXTURE" holder-probe "$HDIR/holder.sock" refused
+  check "the holder wrote its own log beside the engine's, mode 0600" bash -c '
+    [ -s "$1" ] && test "$(stat -f "%Lp %Su" "$1")" = "600 $(id -un)" && grep -q "listening on" "$1"' _ "$HLOG"
+  "$HOME/.local/bin/lem" status >"$OUTD/status-holder.log" 2>&1
+  check "lem status: the holder's job runs, and the holder answers" bash -c '
+    grep -q "gg.lem.holder: running, pid $2" "$1" && grep -q "terminal holder: answers, pid $2" "$1" && grep -q "terminal holder log: " "$1"' _ "$OUTD/status-holder.log" "$hpid"
+  hterm="$("$LEM_FIXTURE" holder-term create 2>"$OUTD/holder-term.log")"
+  hshell="$(pgrep -P "$hpid" | head -n 1)"
+  check "a terminal made through its client runs a shell [${hterm:-no terminal}, shell pid ${hshell:-none}]" bash -c '
+    [ "$1" -gt 0 ] 2>/dev/null && [ "$("$2" holder-term status "$3")" = running ]' _ "$hshell" "$LEM_FIXTURE" "$hterm"
+  hsame() { [ "$(hrow)" = "$hpid" ] && kill -0 "$hpid" 2>/dev/null && kill -0 "$hshell" 2>/dev/null; }
   e0="$(epid)"
   launchctl kickstart -k "gui/$uid/gg.lem.engine" >/dev/null 2>&1
   for _ in 1 2 3 4 5 6 7 8 9 10; do e1="$(epid)"; [ -n "$e1" ] && [ "$e1" != - ] && [ "$e1" != "$e0" ] && break; sleep 1; done
-  check "the engine's job restarted ($e0 -> $e1): the holder runs on under the same PID" \
-    bash -c '[ "$1" != "$2" ] && [ "$3" = "$4" ] && kill -0 "$4"' _ "$e0" "$e1" "$(hrow)" "$hpid"
+  check "the engine's job restarted ($e0 -> $e1): the holder and its shell run on under the same PIDs" \
+    bash -c '[ "$1" != "$2" ] && [ "$3" = "$4" ] && kill -0 "$4" && kill -0 "$5" && [ "$("$6" holder-term status "$7")" = running ]' _ \
+    "$e0" "$e1" "$(hrow)" "$hpid" "$hshell" "$LEM_FIXTURE" "$hterm"
   launchctl bootout "gui/$uid/gg.lem.engine" >/dev/null 2>&1
   for _ in 1 2 3 4 5 6 7 8 9 10; do [ "$(print_rc gg.lem.engine)" = 113 ] && break; sleep 1; done
   check "the engine's job booted out: the holder runs on, and answers" \
     bash -c '[ "$1" = 113 ] && [ "$2" = "$3" ] && "$4" holder-probe "$5" answered' _ "$(print_rc gg.lem.engine)" "$(hrow)" "$hpid" "$LEM_FIXTURE" "$HDIR/holder.sock"
   launchctl bootstrap "gui/$uid" "$LA/gg.lem.engine.plist"
   for _ in 1 2 3 4 5 6 7 8 9 10; do e1="$(epid)"; [ -n "$e1" ] && [ "$e1" != - ] && break; sleep 1; done
-  check "a second start finds the running holder and starts nothing" \
-    bash -c '"$1" holder-start | grep -q "^holder $2 on " && [ "$3" = "$2" ]' _ "$LEM_FIXTURE" "$hpid" "$(hrow)"
-  # A holder that ended stays loaded and not running; the next start loads
-  # the job again.
+  sleep 3
+  check "the engine that starts again finds the running holder and starts nothing" hsame
+  # A holder that ended stays loaded and not running; the engine, which
+  # watches it, loads the job again and a new holder runs.
   kill -TERM "$hpid"
-  for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$hpid" 2>/dev/null || break; sleep 1; done
-  # launchd's own table may name the PID a moment longer.
-  for _ in 1 2 3 4 5 6 7 8 9 10; do [ "$(hrow)" = - ] && break; sleep 1; done
-  "$LEM_FIXTURE" holder-start >"$OUTD/holder-start-2.log" 2>&1
-  rc=$?
-  sed 's/^/    | /' "$OUTD/holder-start-2.log"
-  check "after the holder ended, a start runs a new one [pid $(hrow)]" \
-    bash -c '[ "$1" = 0 ] && [ "$2" -gt 0 ] 2>/dev/null && [ "$2" != "$3" ]' _ "$rc" "$(hrow)" "$hpid"
-  launchctl bootout "gui/$uid/gg.lem.holder" >/dev/null 2>&1
-  for _ in 1 2 3 4 5 6 7 8 9 10; do [ "$(print_rc gg.lem.holder)" = 113 ] && break; sleep 1; done
-  rm -rf "$HDIR"
-  check "booted out: no holder job, no holder directory" bash -c '[ "$1" = 113 ] && [ ! -e "$2" ]' _ "$(print_rc gg.lem.holder)" "$HDIR"
+  for _ in $(seq 1 60); do h2="$(hrow)"; [ -n "$h2" ] && [ "$h2" != - ] && [ "$h2" != "$hpid" ] && [ -S "$HDIR/holder.sock" ] && break; sleep 1; done
+  check "after the holder ended, the engine starts a new one [pid $hpid -> ${h2:-none}]" \
+    bash -c '[ "$1" -gt 0 ] 2>/dev/null && [ "$1" != "$2" ] && "$3" holder-probe "$4" answered' _ "$h2" "$hpid" "$LEM_FIXTURE" "$HDIR/holder.sock"
+  # One holder and one shell for the rest of the run: the updates and the
+  # rollback below must leave both.
+  hpid="$h2"
+  hterm="$("$LEM_FIXTURE" holder-term create 2>>"$OUTD/holder-term.log")"
+  hshell="$(pgrep -P "$hpid" | head -n 1)"
+  check "a shell in the new holder [shell pid ${hshell:-none}]" bash -c '[ "$1" -gt 0 ] 2>/dev/null' _ "$hshell"
 else
   echo "note: the engine runtime half is not in this tree: lem engine run on darwin exits at start, so the health check fails; asserting the cleanup instead"
   check "without the runtime half: install.sh fails on the health check (exit 1)" \
@@ -417,6 +427,7 @@ if [ "$runtime" = yes ] && [ "$(print_rc gg.lem.engine)" = 0 ]; then
     sleep 0.2
   done
   check "a session on the restarted server" bash -c '[ "$1" = yes ] && tmux -N -S "$2" kill-session -t lemprobe2' _ "$probe" "$SOCK"
+  check "the terminal holder and its shell kept their PIDs through the updates and the rollback" hsame
 else
   bad "lem update on macOS: no healthy enrolled engine to update (runtime $runtime)"
 fi
@@ -430,6 +441,10 @@ sed 's/^/    | /' "$OUTD/uninstall-3.log"
 check "lem uninstall --yes after the enrolled run: exit 0, both jobs gone, the library gone (run/copy too), the state directory kept" \
   bash -c '[ "$1" = 0 ] && [ "$2" = 113 ] && [ "$3" = 113 ] && [ ! -e "$4" ] && [ -f "$5" ]' _ \
   "$rc" "$(print_rc gg.lem.tmux)" "$(print_rc gg.lem.engine)" "$LIB" "$HOME/.local/state/lem/enrollment.json"
+# The engine started the holder with no record of it; uninstall boots it
+# out all the same, and its directory in run/ goes with the library.
+check "and the terminal holder: its job booted out, no holder process, no shell of its" \
+  bash -c '[ "$1" = 113 ] && ! pgrep -f "lem pty-holder" >/dev/null && ! kill -0 "${2:-0}" 2>/dev/null' _ "$(print_rc gg.lem.holder)" "${hshell:-}"
 [ -e "$LIB" ] && ls -laR "$LIB" | sed 's/^/    left | /'
 
 echo "install-test: $n checks, $fails failed"

@@ -344,7 +344,7 @@ func (in *Installer) insideLem(ctx context.Context) bool {
 			}
 		}
 		for _, part := range strings.Split(path, "/") {
-			if part == unitTmux || part == unitEngine || part == legacyUnitEngine {
+			if part == unitTmux || part == unitEngine || part == legacyUnitEngine || part == unitHolder {
 				return true
 			}
 		}

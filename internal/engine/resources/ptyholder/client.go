@@ -12,6 +12,7 @@ import (
 	"net"
 	"os"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -58,6 +59,9 @@ func (c *Client) dial(ctx context.Context, h helloMsg) (*net.UnixConn, error) {
 	if err := checkDir(c.Socket, uid); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrUnreachable, err)
 	}
+	if err := checkSocket(c.Socket, uid); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrUnreachable, err)
+	}
 	var d net.Dialer
 	nc, err := d.DialContext(ctx, "unix", c.Socket)
 	if err != nil {
@@ -79,6 +83,28 @@ func (c *Client) dial(ctx context.Context, h helloMsg) (*net.UnixConn, error) {
 		return nil, fmt.Errorf("%w: %v", ErrUnreachable, err)
 	}
 	return conn, nil
+}
+
+// What is at the path must be a socket the user made for the user alone, as a holder leaves
+// it. The directory's check keeps other users from putting anything there; this one refuses
+// what got there all the same, by a mistake of the user's own or by root's hand, before a
+// connection is made: a symlink that leads out of the directory, another user's socket, or
+// one whose mode lets others connect should the directory ever be opened.
+func checkSocket(sock string, uid int) error {
+	fi, err := os.Lstat(sock)
+	if err != nil {
+		return err
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	switch {
+	case fi.Mode()&os.ModeSocket == 0:
+		return fmt.Errorf("holder socket %s is not a socket (%v)", sock, fi.Mode().Type())
+	case !ok || int(st.Uid) != uid:
+		return fmt.Errorf("holder socket %s is not owned by uid %d", sock, uid)
+	case fi.Mode().Perm()&0o077 != 0:
+		return fmt.Errorf("holder socket %s is open to others (%v)", sock, fi.Mode().Perm())
+	}
+	return nil
 }
 
 // reply reads one answer: msgOK into out, or the holder's refusal.

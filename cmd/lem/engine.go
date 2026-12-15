@@ -90,6 +90,18 @@ func runEngine(stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	// Arguments for the holder's command go here, before the socket: the terminals' memory
+	// limits, once the resource side says what they are.
+	var holderArgs []string
+	holder, err := newHolderSupervisor(logger, dir, layoutFrom(environment()), holderArgs)
+	if err != nil {
+		say(logger, "%v", err)
+		return 1
+	}
+	// The resource side takes the holder from here (its provider, and word of a new run) when
+	// terminals move onto it; until then the holder is started, watched and reported only.
+	go holder.Run(ctx)
+
 	// The resource side needs CP time, which the verifier keeps; the verifier needs the resource side.
 	var engine atomic.Pointer[host.Engine]
 	journal := state.OpenJournal(path)
@@ -196,6 +208,9 @@ func runStatus(stdout, stderr io.Writer) int {
 		sayTo(stdout, "%s\n", l)
 	}
 	for _, l := range platformStatus(layout) {
+		sayTo(stdout, "%s\n", l)
+	}
+	for _, l := range holderReport(dir, layout) {
 		sayTo(stdout, "%s\n", l)
 	}
 	enr, err := dir.LoadEnrollment()

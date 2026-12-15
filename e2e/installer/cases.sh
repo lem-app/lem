@@ -318,52 +318,81 @@ outside_diff
 check "fresh: ~/.tmux.conf was not read: the server runs Lem's config" bash -c \
   "su -l $U -c 'tmux -S $RUN/lem-tmux/tmux.sock show -g prefix' </dev/null | grep -q 'C-b'"
 
-# ==== the terminal holder, started the way the engine starts it ==================================
-# The engine does not start it yet. The fixture calls the engine's start
-# function with itself as the holder, from a unit that has the engine unit's
-# NoNewPrivileges: what it shows is where the user manager puts the holder
-# and what the holder inherits, not that `lem` runs one.
-echo "==> holder: a transient unit of its own, asked for from a restricted unit"
+# ==== the terminal holder, which the engine starts ===============================================
+# `lem install` started the engine, and the engine its user's holder: a
+# transient unit of the user manager, asked for from lem-engine.service,
+# which runs with NoNewPrivileges. The shell is made through the holder's own
+# client (the fixture), since the engine's terminals are not on it yet.
+echo "==> holder: started by the engine, a transient unit of its own"
 HSOCK="$RUN/lem-holder/holder.sock"
-as_user systemd-run --user --quiet --collect --unit=lemt-holder-starter -p NoNewPrivileges=yes \
-  /usr/local/bin/lem-installer-fixture holder-start
-for _ in $(seq 1 100); do [ -S "$HSOCK" ] && [ "$(show lemt-holder-starter.service LoadState)" = not-found ] && break; sleep 0.2; done
-if [ -S "$HSOCK" ]; then
-  ok "holder: started by a unit that runs with NoNewPrivileges, as lem-engine.service does"
+holder_pid() { show lem-pty-holder.service MainPID; }
+holder_up() { [ -S "$HSOCK" ] && [ "$(show lem-pty-holder.service ActiveState)" = active ]; }
+status_says() { su -l "$U" -c '~/.local/bin/lem status' </dev/null 2>&1 | grep -qF -- "$1"; }
+for _ in $(seq 1 100); do holder_up && break; sleep 0.2; done
+hpid="$(holder_pid)"
+if holder_up && [ "${hpid:-0}" -gt 0 ]; then
+  ok "holder: the engine started lem-pty-holder.service [pid $hpid]"
 else
-  bad "holder: started by a unit that runs with NoNewPrivileges, as lem-engine.service does"
+  bad "holder: the engine started lem-pty-holder.service"
   dump
-  su -l "$U" -c 'systemctl --user status lemt-holder-starter.service lem-pty-holder.service --no-pager -n 20' </dev/null 2>&1 | sed 's/^/       | /'
+  su -l "$U" -c 'systemctl --user status lem-engine.service lem-pty-holder.service --no-pager -n 20' </dev/null 2>&1 | sed 's/^/       | /'
 fi
-hpid="$(show lem-pty-holder.service MainPID)"
-check "holder: lem-pty-holder.service is active [pid ${hpid:-none}]" bash -c \
-  "test \"$(show lem-pty-holder.service ActiveState)\" = active && test \"${hpid:-0}\" -gt 0"
-check "holder: the starter's unit has ended and is gone, the holder runs on" bash -c \
-  "test \"$(show lemt-holder-starter.service LoadState)\" = not-found && kill -0 ${hpid:-0}"
-check "holder: its control group is its own unit's, not the starter's or the engine's" bash -c \
-  "grep -q '/lem-pty-holder\.service\$' /proc/${hpid:-0}/cgroup && ! grep -Eq 'lemt-holder-starter|lem-engine' /proc/${hpid:-0}/cgroup"
+check "holder: it is this release's lem, run as the holder on the socket in the runtime directory" bash -c \
+  "test \"$(exe_of "${hpid:-0}")\" = $LIB/0.1.0/lem && tr '\0' ' ' </proc/${hpid:-0}/cmdline | grep -q ' pty-holder $HSOCK \$'"
+check "holder: its control group is its own unit's, not the engine's" bash -c \
+  "grep -q '/lem-pty-holder\.service\$' /proc/${hpid:-0}/cgroup && ! grep -q 'lem-engine' /proc/${hpid:-0}/cgroup"
 check "holder: it is not the engine's child or in its process group" bash -c \
   "test \"\$(ps -o ppid= -p ${hpid:-0} | tr -d ' ')\" != \"$(engine_pid)\" && test \"\$(ps -o pgid= -p ${hpid:-0} | tr -d ' ')\" != \"\$(ps -o pgid= -p $(engine_pid) | tr -d ' ')\""
 check "holder: it did not inherit NoNewPrivileges, so sudo works in its shells" grep -qx $'NoNewPrivs:\t0' "/proc/${hpid:-0}/status"
-check "holder: its socket's directory is the user's alone" test "$(stat -c '%a %U' "$RUN/lem-holder" 2>/dev/null)" = "700 $U"
+check "holder: it runs as the user, with no capability" bash -c \
+  "test \"\$(stat -c %U /proc/${hpid:-0})\" = $U && grep -qx \$'CapEff:\t0000000000000000' /proc/${hpid:-0}/status && grep -qx \$'CapAmb:\t0000000000000000' /proc/${hpid:-0}/status"
+check "holder: its socket's directory is the user's alone, and so is the socket" bash -c \
+  "test \"\$(stat -c '%a %U' $RUN/lem-holder 2>/dev/null)\" = '700 $U' && test \"\$(stat -c '%a %U' $HSOCK 2>/dev/null)\" = '600 $U'"
 check "holder: it answers its user" as_user lem-installer-fixture holder-probe "$HSOCK" answered
 # Root passes the directory's mode, so only the check of the peer stops it.
 check "holder: a peer of another uid (root) gets no answer" lem-installer-fixture holder-probe "$HSOCK" refused
+check "holder: lem status says it answers [pid $hpid]" status_says "terminal holder: answers, pid $hpid"
+as_user lem-installer-fixture holder-term create
+hterm="$(cat "$OUT")"
+hshell="$(pgrep -P "${hpid:-0}" | head -n 1)"
+check "holder: a terminal made through its client runs a shell [${hterm:-no terminal}, shell pid ${hshell:-none}]" bash -c \
+  "test \"${hshell:-0}\" -gt 0 && su -l $U -c 'lem-installer-fixture holder-term status $hterm' </dev/null | grep -qx running"
+# The shell's environment is the account's: nothing of the engine's unit, and
+# nothing the user manager set for the holder's own service.
+henv() { runuser -u "$U" -- cat "/proc/${hshell:-0}/environ" 2>/dev/null | tr '\0' '\n'; }
+check "holder: the shell has the account's HOME, USER and SHELL" bash -c \
+  "e=\"\$(runuser -u $U -- cat /proc/${hshell:-0}/environ | tr '\0' '\n')\"; grep -qx 'HOME=$H' <<<\"\$e\" && grep -qx 'USER=$U' <<<\"\$e\" && grep -qx 'LOGNAME=$U' <<<\"\$e\" && grep -q '^SHELL=/' <<<\"\$e\""
+leaked="$(henv | grep -E '^(INVOCATION_ID|JOURNAL_STREAM|SYSTEMD_EXEC_PID|NOTIFY_SOCKET|MANAGERPID|LEM_[A-Z_]*)=' | cut -d= -f1 | tr '\n' ' ')"
+check "holder: the shell has nothing of the service manager's or of the engine's unit [${leaked:-none}]" test -z "$leaked"
+holder_same() { [ "$(holder_pid)" = "${hpid:-0}" ] && kill -0 "${hpid:-0}" 2>/dev/null && kill -0 "${hshell:-0}" 2>/dev/null; }
 su -l "$U" -c 'systemctl --user restart lem-engine.service' </dev/null 2>/dev/null
 for _ in $(seq 1 50); do engine_on 0.1.0 && break; sleep 0.2; done
-check "holder: an engine restart leaves it running (same PID)" bash -c \
-  "test \"$(show lem-pty-holder.service MainPID)\" = \"${hpid:-0}\" && kill -0 ${hpid:-0}"
+check "holder: an engine restart leaves it and its shell running (same PIDs)" holder_same
+check "holder: ... and the terminal is still the holder's, running" bash -c \
+  "su -l $U -c 'lem-installer-fixture holder-term status $hterm' </dev/null | grep -qx running"
 su -l "$U" -c 'systemctl --user stop lem-engine.service' </dev/null 2>/dev/null
 check "holder: an engine stop leaves it running, with its socket (RuntimeDirectory=lem is the engine's alone)" bash -c \
-  "kill -0 ${hpid:-0} && test -S $HSOCK"
+  "kill -0 ${hpid:-0} && kill -0 ${hshell:-0} && test -S $HSOCK"
 su -l "$U" -c 'systemctl --user start lem-engine.service' </dev/null 2>/dev/null
 for _ in $(seq 1 50); do engine_on 0.1.0 && break; sleep 0.2; done
-check "holder: a second start finds it and starts nothing" bash -c \
-  "su -l $U -c 'lem-installer-fixture holder-start' </dev/null | grep -q '^holder ${hpid:-0} on $HSOCK\$'"
-su -l "$U" -c 'systemctl --user stop lem-pty-holder.service' </dev/null 2>/dev/null
-for _ in $(seq 1 25); do [ "$(show lem-pty-holder.service LoadState)" = not-found ] && break; sleep 0.2; done
-check "holder: stopped, the process is gone and the user manager has forgotten the unit" bash -c \
-  "! kill -0 ${hpid:-0} 2>/dev/null && test \"$(show lem-pty-holder.service LoadState)\" = not-found"
+sleep 2
+check "holder: the engine that starts again finds it and starts nothing" holder_same
+# The holder killed: the user manager ends what is left of its unit, and the
+# engine, which watches it, starts the next one.
+kill -KILL "${hpid:-0}"
+for _ in $(seq 1 150); do h2="$(holder_pid)"; holder_up && [ "${h2:-0}" -gt 0 ] && [ "$h2" != "$hpid" ] && break; sleep 0.2; done
+check "holder: killed, the engine starts another [pid $hpid -> ${h2:-none}]" bash -c \
+  "test \"${h2:-0}\" -gt 0 && test \"${h2:-0}\" != \"${hpid:-0}\" && ! kill -0 ${hshell:-0} 2>/dev/null"
+check "holder: lem status names the new one" status_says "terminal holder: answers, pid ${h2:-0}"
+check "holder: the killed holder's terminal is not the new one's" bash -c \
+  "su -l $U -c 'lem-installer-fixture holder-term status $hterm' </dev/null | grep -qx gone"
+# One holder and one shell for the rest of the run: every update, rollback
+# and crash below must leave both.
+hpid="$h2"
+as_user lem-installer-fixture holder-term create
+hterm="$(cat "$OUT")"
+hshell="$(pgrep -P "${hpid:-0}" | head -n 1)"
+check "holder: a shell in the new holder [${hterm:-no terminal}, shell pid ${hshell:-none}]" test "${hshell:-0}" -gt 0
 
 # ==== reinstall ===================================================================================
 echo "==> reinstall"
@@ -425,6 +454,7 @@ check "chain: the engine healthy on 0.3.0" engine_on 0.3.0
 check "chain: the shell survived" alive
 
 if as_user "$H/.local/bin/lem" update --rollback; then ok "chain: lem update --rollback"; else bad "chain: lem update --rollback"; dump 30; fi
+check "chain: the rollback says the terminal holder was left running" said "The terminal holder (pid $hpid) was left running"
 check "chain: rolled back: current 0.2.0, the engine healthy on 0.2.0" bash -c "test \"\$(readlink $LIB/current)\" = 0.2.0" && check "chain: ... running 0.2.0" engine_on 0.2.0
 check "chain: the rollback re-rendered 0.2.0's units over 0.3.0's" bash -c "! grep -q 'this release changed its engine unit' $UNITS/lem-engine.service"
 check "chain: 0.3.0 is kept, marked failed" bash -c "test -x $LIB/0.3.0/lem && grep -A1 '\"0.3.0\"' $LIB/install.json | grep -q '\"failed\": true'"
@@ -509,6 +539,7 @@ second="$(engine_restarts)"
 check "chain: the crash-looping engine stops at its start limit and stays stopped [$first, then $second]" \
   bash -c "case '$first' in failed\ *) test '$second' = '$first' ;; *) false ;; esac"
 check "chain: the shell survived" alive
+check "chain: the terminal holder and its shell survived every update, rollback and crash (same PIDs)" holder_same
 
 # ==== uninstall ==================================================================================
 echo "==> uninstall"
@@ -517,6 +548,9 @@ check "uninstall: both units are gone from the user manager" bash -c \
   "test \"\$(su -l $U -c 'systemctl --user show lem-engine.service -p LoadState --value' </dev/null)\" = not-found &&
    test \"\$(su -l $U -c 'systemctl --user show lem-tmux.service -p LoadState --value' </dev/null)\" = not-found"
 check "uninstall: no lem or Lem tmux process is left" bash -c "! pgrep -u $UIDN -f '$LIB|lem-tmux/tmux.sock' >/dev/null"
+check "uninstall: the terminal holder is stopped: no unit, no process, no shell of its, no directory" bash -c \
+  "test \"$(show lem-pty-holder.service LoadState)\" = not-found && ! kill -0 ${hpid:-0} 2>/dev/null && ! kill -0 ${hshell:-0} 2>/dev/null &&
+   ! pgrep -u $UIDN -f 'pty-holder' >/dev/null && test ! -e $RUN/lem-holder"
 check "uninstall: the canaries survive" bash -c \
   "test \"\$(cat $H/.lem/keep)\" = keep && grep -q canary $H/.ssh/authorized_keys && grep -q canary $H/.tmux.conf && test -f $UNITS/foreign.service"
 check "uninstall: the state directory is kept" test -f "$H/.local/state/lem/enrollment.json"

@@ -78,12 +78,13 @@ func TestEnsureStartsAHolderOnlyWhenNoneAnswers(t *testing.T) {
 }
 
 func TestLaunchdPlist(t *testing.T) {
-	got := string(launchdPlist("gg.lem.holder", []string{"/Users/a&b/lem", "pty-holder", "/Users/a&b/run/holder/holder.sock"}))
+	got := string(launchdPlist("gg.lem.holder", []string{"/Users/a&b/lem", "pty-holder", "/Users/a&b/run/holder/holder.sock"}, "/Users/a&b/state/holder.log"))
 	for _, want := range []string{
 		"<key>Label</key><string>gg.lem.holder</string>",
 		"<string>/Users/a&amp;b/lem</string>\n    <string>pty-holder</string>\n    <string>/Users/a&amp;b/run/holder/holder.sock</string>",
 		"<key>RunAtLoad</key><true/>",
 		"<key>ProcessType</key><string>Interactive</string>",
+		"<key>LEM_LOG_FILE</key><string>/Users/a&amp;b/state/holder.log</string>",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("the job description lacks %q:\n%s", want, got)

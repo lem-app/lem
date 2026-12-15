@@ -68,7 +68,11 @@ func runWith(newDeps depsFunc, args []string, stdin io.Reader, stdout, stderr io
 			return legacyEngineRun(stderr)
 		}
 	case holderCommand:
-		// The holder is the one command that keeps terminals' screens: nothing starts it yet.
+		// Under launchd the holder's output goes nowhere unless it opens a file for it, as the
+		// engine does. The variable that names the file is the holder's alone: it is taken
+		// out before any shell could inherit it.
+		defer startEngineLog(stderr)()
+		_ = os.Unsetenv(ptyholder.LogFileEnv)
 		newScreen, done := ptyholder.Emulator(screen.Limits{})
 		defer done()
 		return ptyholder.Main(args[1:], stderr, newScreen)

@@ -27,6 +27,10 @@ type Starter struct {
 	Socket string
 	// The service's name; "" is the platform's.
 	Name string
+	// macOS only, where a job's output goes nowhere unless the job opens a file for it: the
+	// file the holder is told to log to, by the variable the engine's own job is told by.
+	// Elsewhere the service manager keeps the holder's output. "" is no file.
+	LogFile string
 	// How long the holder may take to answer; 0 is ten seconds.
 	Wait time.Duration
 	// Runs a command of the service manager; nil runs it for real.
@@ -109,10 +113,21 @@ func (s *Starter) Ensure(ctx context.Context) error {
 // does not answer. Either way it is waited for and never started over.
 var errStarting = errors.New("the holder's service is there already")
 
+// The service's name under each service manager, for whatever stops or reports it.
+const (
+	SystemdUnit  = "lem-pty-holder"
+	LaunchdLabel = "gg.lem.holder"
+)
+
+// LogFileEnv names the file a holder under launchd logs to. The command that runs the holder
+// takes it out of the environment before any shell is started.
+const LogFileEnv = "LEM_LOG_FILE"
+
 // A launchd job description that runs argv once, now, as a job of its own. No KeepAlive: a
-// holder that ended took its shells with it, and the engine starts the next one when a
-// terminal is asked for.
-func launchdPlist(label string, argv []string) []byte {
+// holder that ended took its shells with it, and the engine, which must learn of it, starts
+// the next one. The job is given no user, group or session of its own: it runs as whoever
+// loaded it, with what that user has and nothing more.
+func launchdPlist(label string, argv []string, logFile string) []byte {
 	var b bytes.Buffer
 	esc := func(s string) string {
 		var e bytes.Buffer
@@ -133,7 +148,11 @@ func launchdPlist(label string, argv []string) []byte {
 	// Interactive: the user's shells and builds run here, without background throttling.
 	b.WriteString(`  </array>
   <key>EnvironmentVariables</key>
-  <dict><key>LC_CTYPE</key><string>UTF-8</string></dict>
+  <dict><key>LC_CTYPE</key><string>UTF-8</string>`)
+	if logFile != "" {
+		b.WriteString("<key>" + LogFileEnv + "</key><string>" + esc(logFile) + "</string>")
+	}
+	b.WriteString(`</dict>
   <key>RunAtLoad</key><true/>
   <key>ProcessType</key><string>Interactive</string>
   <key>LimitLoadToSessionType</key><string>Aqua</string>

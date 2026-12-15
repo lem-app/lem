@@ -11,7 +11,7 @@ import (
 	"github.com/lem-app/lem/internal/engine/resources/internal/hostuser"
 )
 
-const defaultName = "lem-pty-holder"
+const defaultName = SystemdUnit
 
 // A transient unit of the user manager: its own control group, started by the manager and not
 // by the engine, gone from the manager when the holder ends.

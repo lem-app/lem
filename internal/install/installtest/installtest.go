@@ -197,6 +197,24 @@ func (s *Systemd) ResetFailed(_ context.Context, name string) error {
 	return nil
 }
 
+func isHolder(name string) bool {
+	return name == "lem-pty-holder.service" || name == "gg.lem.holder.plist"
+}
+
+// StartHolder is the engine starting the terminal holder: no installer call does.
+func (s *Systemd) StartHolder() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	name := "lem-pty-holder.service"
+	if s.Launchd {
+		name = "gg.lem.holder.plist"
+	}
+	u := s.u(name)
+	s.nextPID++
+	u.pid, u.active, u.enabled = 1000+s.nextPID, "active", s.Launchd
+	return u.pid
+}
+
 func isEngine(name string) bool { return name == "lem-engine.service" || name == "gg.lem.engine.plist" }
 
 func (s *Systemd) stop(name string) {
@@ -311,6 +329,10 @@ func (s *Systemd) Show(_ context.Context, name string) (install.UnitStatus, erro
 	u := s.u(name)
 	if err := s.ShowErr[name]; err != nil {
 		return install.UnitStatus{}, err
+	}
+	if isHolder(name) && !s.Launchd && u.active != "active" {
+		// A transient unit that is not running is not there.
+		return install.UnitStatus{LoadState: "not-found", ActiveState: "inactive"}, nil
 	}
 	if s.Launchd {
 		if u.pid > 0 && u.respawn > 0 && s.m.Clock.Now().Sub(u.start) >= u.respawn {
